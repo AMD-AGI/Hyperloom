@@ -16,6 +16,7 @@ from typing import Any, Awaitable, Callable
 
 from hyperloom.common.provenance import detect_kineto_backend
 from hyperloom.common.tracelens_report import analysis_json_path
+from hyperloom_common.env import env_bool
 from hyperloom_common.timeutil import now_iso
 from ...phases.machine_state import LifecycleMark, record_lifecycle_event
 from ...loop.sub_agent_runner import RunnerContext
@@ -732,7 +733,7 @@ def _wants_compute_bound_reprofile(ta_result: dict[str, Any]) -> bool:
     return (
         not hot_kernels(ta_result)
         and is_multi_node()
-        and os.environ.get(_AUTO_COMPUTE_BOUND_ENV, "1").strip() != "0"
+        and env_bool(_AUTO_COMPUTE_BOUND_ENV, default=True)
         and _trace_is_high_idle(ta_result)
     )
 

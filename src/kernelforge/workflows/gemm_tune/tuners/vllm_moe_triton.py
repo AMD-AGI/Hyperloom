@@ -8,7 +8,6 @@ from __future__ import annotations
 import itertools
 import json
 import logging
-import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -147,7 +146,6 @@ _AXES: dict[str, tuple[int, ...]] = {
 
 # The measurement above sampled 160 points of this grid; keep that as the default budget so --thorough reproduces a
 # search we have evidence for.
-_THOROUGH_CAP_ENV = "FORGE_MOE_TRITON_MAX_CONFIGS"
 _DEFAULT_THOROUGH_CAP = 160
 
 
@@ -157,15 +155,6 @@ def _grid_configs() -> list[dict[str, int]]:
     return [
         dict(zip(names, values, strict=True), SPLIT_K=1) for values in itertools.product(*(_AXES[n] for n in names))
     ]
-
-
-def _thorough_cap() -> int:
-    raw = os.environ.get(_THOROUGH_CAP_ENV, "").strip()
-    try:
-        cap = int(raw)
-    except ValueError:
-        return _DEFAULT_THOROUGH_CAP
-    return cap if cap > 0 else _DEFAULT_THOROUGH_CAP
 
 
 def build_search_space(thorough: bool) -> list[dict[str, int]]:
@@ -183,7 +172,7 @@ def build_search_space(thorough: bool) -> list[dict[str, int]]:
     # A cap below the seed count would truncate inside the seed prefix, which contradicts the reason the seeds are
     # first: a capped run is supposed to keep the configs already measured to work and give up only the generated
     # ones.
-    return space[: max(_thorough_cap(), len(_SEED_CONFIGS))]
+    return space[: max(_DEFAULT_THOROUGH_CAP, len(_SEED_CONFIGS))]
 
 
 #: Every timed batch size's config -- winner or vLLM's default -- in the layout of a vLLM tuned MoE config file.

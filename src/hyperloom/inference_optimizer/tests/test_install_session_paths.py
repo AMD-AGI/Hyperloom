@@ -453,7 +453,7 @@ def test_an_earlier_file_another_account_owns_is_replaced_not_rewritten(tmp_path
     own = tmp_path / "own"
     own.mkdir(mode=0o700)
     earlier = own / "kernel-agent.env.sh"
-    earlier.write_text("export KERNEL_AGENT_LOG_LEVEL=stale\n", encoding="utf-8")
+    earlier.write_text("export GEAK_RUN_MODE=stale\n", encoding="utf-8")
     if os.geteuid() == 0:
         os.chown(earlier, 65534, 65534)
         earlier.chmod(0o600)

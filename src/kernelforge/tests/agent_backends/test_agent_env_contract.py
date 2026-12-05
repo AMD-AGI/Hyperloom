@@ -15,13 +15,7 @@ import pytest
 
 from kernelforge.config import Config, resolve_agent_model, resolve_agent_reasoning_effort
 
-_MODEL_VARS = (
-    "FORGE_AGENT_MODEL",
-    "FORGE_CLAUDE_MODEL",
-    "FORGE_CODEX_MODEL",
-    "CLAUDE_MODEL",
-    "CODEX_MODEL",
-)
+_MODEL_VARS = ("CLAUDE_MODEL", "CODEX_MODEL")
 _EFFORT_VARS = ("FORGE_AGENT_REASONING_EFFORT", "HYPERLOOM_REASONING_EFFORT")
 
 
@@ -47,27 +41,6 @@ def test_orchestration_model_is_inherited(clean_env) -> None:
     assert resolve_agent_model("codex") == "gpt-5.6"
     # ``auto`` has no answer yet: the model variable is per-provider and which
     # provider runs is only known once the CLI check has run.
-    assert resolve_agent_model("auto") == ""
-
-
-def test_the_forge_private_model_vars_are_not_read(clean_env) -> None:
-    """Forge has no model variable of its own -- none of the three is read.
-
-    ``FORGE_CLAUDE_MODEL`` / ``FORGE_CODEX_MODEL`` were Forge naming its own
-    settings back when it was a separate project, and ``FORGE_AGENT_MODEL`` was
-    the provider-neutral one above them. Inside Hyperloom each is a second
-    spelling of ``CLAUDE_MODEL`` / ``CODEX_MODEL``, and a second spelling of one
-    setting is only ever a second place for a box to be misconfigured. The
-    Hyperloom-side resolver reads only the platform pair, so Forge reading more
-    than that is the two ladders disagreeing.
-    """
-    clean_env.setenv("CLAUDE_MODEL", "claude-opus-5")
-    clean_env.setenv("CODEX_MODEL", "gpt-5.6")
-    clean_env.setenv("FORGE_AGENT_MODEL", "claude-opus-4-8")
-    clean_env.setenv("FORGE_CLAUDE_MODEL", "claude-sonnet-5")
-    clean_env.setenv("FORGE_CODEX_MODEL", "gpt-5.5")
-    assert resolve_agent_model("claude") == "claude-opus-5"
-    assert resolve_agent_model("codex") == "gpt-5.6"
     assert resolve_agent_model("auto") == ""
 
 

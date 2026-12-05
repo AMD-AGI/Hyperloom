@@ -96,14 +96,14 @@ class TestGradeMarksTheRoundInfeasible:
     """``grade_integrate_accuracy`` must separate "eval broke" from "eval cannot run here"."""
 
     @staticmethod
-    def _grade(monkeypatch, tmp_path, server_args):
+    def _grade(monkeypatch, tmp_path, server_args, bench_result=None):
 
         # No score anywhere: the state this bug is about.
         monkeypatch.setattr(integrate_outcomes, "_maybe_revert_kernel_patch", lambda *_a, **_k: {})
         monkeypatch.setenv("MAX_MODEL_LEN", "6144")
         monkeypatch.delenv("HYPERLOOM_EVAL_MAX_TOKENS", raising=False)
         return integrate_accuracy.grade_integrate_accuracy(
-            {"accuracy": None},
+            {"accuracy": None, **(bench_result or {})},
             reference=ag.AccuracyReference(0.0, ""),
             workspace=tmp_path,
             server_args=server_args,
@@ -123,3 +123,13 @@ class TestGradeMarksTheRoundInfeasible:
         """MAX_MODEL_LEN 6144 against a 4096 budget leaves 2048 for the prompt."""
         out = self._grade(monkeypatch, tmp_path, "--kv-cache-dtype fp8")
         assert out["infeasible"] is False
+
+    def test_the_budget_is_the_launched_points_eval_max_tokens(self, monkeypatch, tmp_path):
+        """The eval reads ``HYPERLOOM_EVAL_MAX_TOKENS`` from the point, so the feasibility check reads it there too."""
+        config = tmp_path / "point.yaml"
+        config.write_text(
+            "benchmark:\n  framework: vllm\n  envs:\n    HYPERLOOM_EVAL_MAX_TOKENS: '8192'\n", encoding="utf-8"
+        )
+        out = self._grade(monkeypatch, tmp_path, "--kv-cache-dtype fp8", {"materialized_config": str(config)})
+        assert out["infeasible"] is True
+        assert "8192" in out["reason"]

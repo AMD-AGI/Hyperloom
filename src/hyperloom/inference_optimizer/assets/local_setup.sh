@@ -7,14 +7,8 @@
 # Scope: write local-setup.env.sh, the env file every later step sources
 # (REPO_ROOT / USER_DATA_PATH / HYPERLOOM_RUNTIME_DIR / HYPERLOOM_DEPS_ROOT /
 # HYPERLOOM_CACHE_DIR). Open-source deps (the InferenceSuite tools / TraceLens /
-# GEAK) are owned by install.sh.
-#
-# It used to also clone the private KernelForge repo and export $FORGE_PATH,
-# because the forge kernel backend lived in that separate checkout. forge now
-# ships inside this distribution as the `kernelforge` package, so there is
-# nothing to clone and nothing left to point at: no code reads $FORGE_PATH any
-# more, and it is not on env_safety's forwarding allowlist either. The dev
-# override that replaced it is $KERNELFORGE_PROJECT_ROOT.
+# GEAK) are owned by install.sh. forge ships inside this distribution as the
+# `kernelforge` package, so there is nothing to clone for it.
 
 set -euo pipefail
 

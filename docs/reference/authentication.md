@@ -40,9 +40,10 @@ preflight rather than being silently completed from the other provider.
 No key is derived for you under any other name. The one value the inference
 optimizer CLI preflight still fills is `LLM_API_BASE`, which addresses an
 OpenAI-protocol endpoint rather than authenticating to one, and which it takes
-from the resolved OpenAI-side URL. `GEAK_API_KEY` / `GEAK_BASE_URL` are never
-filled from either side: GEAK runs on the Anthropic side, so set them only to
-point GEAK at something else.
+from the resolved OpenAI-side URL. `GEAK_BASE_URL` is never filled from either
+side: GEAK runs on the Anthropic side, so set it only to point GEAK at something
+else. `GEAK_API_KEY` is a retired spelling (see below): GEAK authenticates with
+the Anthropic-side key.
 
 ---
 
@@ -70,7 +71,7 @@ shell-exported value (if any) is kept.
 If neither source supplies a usable LLM endpoint (at least one of
 `OPENAI_BASE_URL` / `ANTHROPIC_BASE_URL` and at least one of
 `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` /
-`DEEPSEEK_API_KEY` / `CLAUDE_CODE_OAUTH_TOKEN`), the CLI fails fast at startup
+`CLAUDE_CODE_OAUTH_TOKEN`), the CLI fails fast at startup
 with a message naming the missing pieces.
 
 Preflight also rejects a *mispaired* configuration: a base URL whose only key
@@ -95,7 +96,8 @@ container started without `--user` on your bind-mounted checkout, as in
 owns the checkout as its own: a checkout only you can write keeps the
 credentials in `.env` for root too. In a checkout another account can write,
 `install.sh` also removes those an earlier install, you or another account left
-in `.env`, with their retired spellings (`ANTHROPIC_AUTH_TOKEN`, `DEEPSEEK_*`,
+in `.env`, with their retired spellings (`ANTHROPIC_AUTH_TOKEN`, retired only
+as a `.env` line and still read from the shell,
 `SAFE_API_KEY`, `AMD_LLM_API_KEY`, `LLM_GATEWAY_KEY`, `GEAK_API_KEY`), and every
 other line such a `.env` does not lend (below): it rebuilds `.env` from the
 assignments it lends alone, each written afresh as `NAME=VALUE`, and keeps no
@@ -286,8 +288,9 @@ you pick that gateway. Supply it per side with `ANTHROPIC_CUSTOM_HEADERS` or
 `Name: value` form, and a JSON object as a convenience for launchers that already
 store structured values.
 
-`${VAR}` references are expanded by Hyperloom from the same environment, so a
-single copy of the secret is enough. Quote the value so the space and the colon
+`${ANTHROPIC_API_KEY}`, `${ANTHROPIC_AUTH_TOKEN}` and `${OPENAI_API_KEY}`
+references are expanded by Hyperloom from the same environment, so a single copy
+of the secret is enough; a reference to any other variable is sent as written. Quote the value so the space and the colon
 survive: use single quotes when exporting in a shell, and double quotes in
 `.env`, which setup and the launch scripts might load with `source`.
 

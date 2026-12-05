@@ -142,9 +142,6 @@ def profile_environment(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.delenv("PYTHONPATH", raising=False)
     for name in (
         "PROFILE_OSL",
-        "HYPERLOOM_PROFILE_MAX_ITERS",
-        "HYPERLOOM_PROFILE_DELAY_ITERS",
-        "HYPERLOOM_PROFILE_SHAPE_DISCOVERY",
         "HYPERLOOM_VLLM_IMAGE_SOURCE",
         "ISL",
         "OSL",

@@ -11,7 +11,6 @@ import os
 from typing import Any, Iterable, Mapping
 
 from hyperloom_common.coerce import to_int
-from hyperloom_common.env import env_flag
 from hyperloom.common.env_safety import filter_untrusted_env_mapping, is_allowed_variant_env_key, operator_extra_env
 from hyperloom.common.gpu_partition import published_shape
 from hyperloom.inference_optimizer.multi_node._internal.external_state import (
@@ -30,11 +29,6 @@ _REMOTE_SERVER_ENV = "BENCHMARK_BASE_URL"
 def _read_state() -> dict[str, Any]:
     """Best-effort read of multi-node state (file, else external env synthesis)."""
     return load_multi_node_state()
-
-
-def mn_bench_warmup_enabled() -> bool:
-    """Whether multi-node runs a discarded client warmup pass before measuring."""
-    return env_flag("INFERENCE_OPTIMIZER_MN_BENCH_WARMUP", default=True)
 
 
 def is_multi_node() -> bool:

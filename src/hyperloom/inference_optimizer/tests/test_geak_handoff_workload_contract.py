@@ -52,7 +52,6 @@ def _isolate_workload_env(monkeypatch: pytest.MonkeyPatch) -> None:
             "SEED",
             "TP",
             "MAX_MODEL_LEN",
-            "GPU_MEMORY_UTILIZATION",
             "ROCR_VISIBLE_DEVICES",
             "HIP_VISIBLE_DEVICES",
             "CUDA_VISIBLE_DEVICES",

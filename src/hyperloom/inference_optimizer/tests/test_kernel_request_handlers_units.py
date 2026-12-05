@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import asyncio
 import json
 import logging
@@ -283,28 +282,6 @@ class TestForgeGemmHelperCoverage:
         state.current_best = {"extra_server_args": server_args, "extra_envs": {}}
         assert forge_gemm_probe._resolve_forge_precision_and_quant(state) == expected
 
-    def test_resolve_aiter_root_from_editable_source_layout(self, tmp_path, monkeypatch):
-        monkeypatch.delenv("AITER_ROOT_DIR", raising=False)
-        root = tmp_path / "sgl-workspace" / "aiter"
-        package = root / "aiter"
-        package.mkdir(parents=True)
-        (root / "csrc").mkdir()
-        origin = package / "__init__.py"
-        origin.write_text("", encoding="utf-8")
-
-        def _find_spec(name):
-            if name == "aiter_meta":
-                return None
-            assert name == "aiter"
-            return types.SimpleNamespace(
-                origin=str(origin),
-                submodule_search_locations=[str(package)],
-            )
-
-        monkeypatch.setattr(importlib.util, "find_spec", _find_spec)
-
-        assert forge_gemm_probe._resolve_aiter_root_for_forge() == str(root)
-
     def test_forge_gemm_tune_available_probes_the_command_it_will_run(self, monkeypatch):
         # The probe must be the same invocation the tool makes, in the same interpreter.
         seen: list[list[str]] = []
@@ -464,7 +441,6 @@ class TestForgeGemmHelperCoverage:
             tmp_path
         )
         monkeypatch.setattr(forge_gemm_tuning, "_forge_gemm_tune_available", lambda: True)
-        monkeypatch.setattr(forge_gemm_tuning, "_resolve_aiter_root_for_forge", lambda: "")
         request = {"task_id": "gemm_result_json"}
         skipped = [{"tuner": "a8w8", "skip_reason": "needs csv"}]
 
@@ -1206,7 +1182,6 @@ class TestForgeGemmHelperCoverage:
             "resolve_local_model_dir",
             lambda _model_path: snapshot,
         )
-        monkeypatch.setattr(forge_gemm_tuning, "_resolve_aiter_root_for_forge", lambda: "/opt/aiter")
         durable = {}
 
         def _capture_durable_envs(extra_envs, *, model_path, session_dir):
@@ -1244,8 +1219,7 @@ class TestForgeGemmHelperCoverage:
         workspace = forge_lane_budget._gemm_tuning_workspace(payload["task_id"], session_dir=tmp_path)
         written = _FORGE_GEMM_PAYLOADS[-1]
         assert written["model_path"] == str(snapshot)
-        assert subprocess_cmd[:2] == ["env", "AITER_ROOT_DIR=/opt/aiter"]
-        assert subprocess_cmd[2] == sys.executable
+        assert subprocess_cmd[0] == sys.executable
         assert result["model_path"] == "amd/DeepSeek-V4-Pro-MXFP4"
         assert durable["model_path"] == "amd/DeepSeek-V4-Pro-MXFP4"
 
@@ -1265,7 +1239,6 @@ class TestForgeGemmHelperCoverage:
         )
         state.save(tmp_path)
         monkeypatch.setattr(forge_gemm_tuning, "_forge_gemm_tune_available", lambda: True)
-        monkeypatch.setattr(forge_gemm_tuning, "_resolve_aiter_root_for_forge", lambda: "")
         monkeypatch.setattr(forge_gemm_tuning, "_persist_forge_gemm_csv_durably", lambda envs, **_k: (envs, ""))
 
         async def _fake_subprocess(_cmd, *, timeout_sec, **_kwargs):
@@ -1277,6 +1250,33 @@ class TestForgeGemmHelperCoverage:
         await forge_gemm_tuning._run_forge_gemm_tuning(request, session_dir=tmp_path)
         workspace = forge_lane_budget._gemm_tuning_workspace(request["task_id"], session_dir=tmp_path)
         return _FORGE_GEMM_PAYLOADS[-1]
+
+    @pytest.mark.asyncio
+    async def test_gemm_tune_command_does_not_repoint_aiter_cache_root(self, tmp_path, monkeypatch):
+        """AITER_ROOT_DIR is aiter's cpp_itfs build cache; the tuner child must inherit the serving value."""
+        model = tmp_path / "model"
+        model.mkdir()
+        (model / "config.json").write_text(json.dumps({"model_type": "llama"}), encoding="utf-8")
+        SharedState(precision="fp8", framework="sglang", model_path=str(model), gpu_type="mi300x", tp=1, conc=64).save(
+            tmp_path
+        )
+        monkeypatch.setenv("AITER_ROOT_DIR", str(tmp_path / "aiter_cache"))
+        monkeypatch.setattr(forge_gemm_tuning, "_forge_gemm_tune_available", lambda: True)
+        monkeypatch.setattr(forge_gemm_tuning, "_persist_forge_gemm_csv_durably", lambda envs, **_k: (envs, ""))
+        calls = []
+
+        async def _fake_subprocess(cmd, *, timeout_sec, **kwargs):
+            calls.append((list(cmd), kwargs.get("env")))
+            body = json.dumps({"status": "ok", "micro_decision": "no_improvement"})
+            return 0, f"FORGE_GEMM_TUNE_RESULT_BEGIN\n{body}\nFORGE_GEMM_TUNE_RESULT_END\n", ""
+
+        monkeypatch.setattr(forge_gemm_tuning, "_run_subprocess", _fake_subprocess)
+        await forge_gemm_tuning._run_forge_gemm_tuning({"task_id": "gemm_aiter_root"}, session_dir=tmp_path)
+
+        [(cmd, env)] = calls
+        assert cmd[0] == sys.executable
+        assert not any("AITER_ROOT_DIR" in str(part) for part in cmd)
+        assert env is None
 
     @pytest.mark.asyncio
     async def test_an_unbounded_session_sends_no_gemm_tuner_ceiling(self, tmp_path, monkeypatch):
@@ -1984,20 +1984,6 @@ def _vllm_block_fp8_roofline_state(tmp_path):
 
 
 class TestRunGemmTuningHandler:
-    def test_resolves_split_aiter_meta_root_for_forge(self, tmp_path, monkeypatch):
-        from types import SimpleNamespace
-
-        package_dir = tmp_path / "site-packages" / "aiter_meta"
-        (package_dir / "csrc").mkdir(parents=True)
-        spec = SimpleNamespace(submodule_search_locations=[str(package_dir)])
-        monkeypatch.setattr(
-            importlib.util,
-            "find_spec",
-            lambda name: spec if name == "aiter_meta" else None,
-        )
-
-        assert forge_gemm_probe._resolve_aiter_root_for_forge() == str(package_dir)
-
     def test_vllm_shape_capture_merges_per_device_native_rows(self, tmp_path, monkeypatch):
         from hyperloom.orchestrator.actions.executors import baseline as baseline_module
 
@@ -3828,7 +3814,6 @@ class TestBuildTraceAnalyzeCmd:
     """argv golden for ``_build_trace_analyze_cmd``: the splitter surface and the route flag."""
 
     def _common(self, monkeypatch, tmp_path):
-        monkeypatch.delenv("INFERENCE_OPTIMIZER_STEADY_STATE_MODE", raising=False)
         return tmp_path / "sess"
 
     def test_tracelens_splitter_cmd(self, monkeypatch, tmp_path):
@@ -3971,11 +3956,10 @@ class TestBuildTraceAnalyzeCmd:
         assert cmd[cmd.index("--trajectory-task-id") + 1] == "t-roof"
         assert cmd[cmd.index("--trajectory-parent-span-id") + 1] == "span-roof"
 
-    def test_steady_state_mode_from_env(self, monkeypatch, tmp_path):
+    def test_steady_state_mode_from_payload(self, monkeypatch, tmp_path):
         session_dir = self._common(monkeypatch, tmp_path)
-        monkeypatch.setenv("INFERENCE_OPTIMIZER_STEADY_STATE_MODE", "median")
         cmd, steady = ta._build_trace_analyze_cmd(
-            {"trace_input": "/t/trace"},
+            {"trace_input": "/t/trace", "steady_state_mode": "median"},
             ta._AnalysisRun(
                 trace_input="/t/trace",
                 workspace_path="/ws",
@@ -4022,7 +4006,6 @@ class TestTheGemmLaneBudgetReachesTheInputJson:
         # Pinned: a live clock would tick between the split and the assertion.
         monkeypatch.setattr(SharedState, "remaining_minutes", lambda _self, **_kw: remaining_minutes)
 
-        monkeypatch.delenv("HYPERLOOM_GEMM_TUNING_TIMEOUT_SEC", raising=False)
         monkeypatch.setattr(forge_gemm_tuning, "_forge_gemm_tune_available", lambda: True)
         monkeypatch.setattr(forge_lane_budget, "_gemm_router_targets", lambda **_kwargs: targets)
 

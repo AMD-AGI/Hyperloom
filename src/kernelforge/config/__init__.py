@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -13,7 +12,7 @@ from enum import Enum
 from pathlib import Path
 
 from hyperloom_common.llm import llm_config
-from hyperloom_common.env import env_bool, env_flag
+from hyperloom_common.env import env_bool
 from hyperloom_common.llm.reasoning_effort import (
     DEFAULT_REASONING_EFFORT,
     REASONING_EFFORT_LEVELS,
@@ -78,17 +77,6 @@ def resolve_agent_reasoning_effort() -> str:
             )
         return effort
     return DEFAULT_REASONING_EFFORT
-
-
-def _env_json_object(name: str) -> dict:
-    """Parse one optional JSON object environment variable."""
-    raw = os.getenv(name, "").strip()
-    if not raw:
-        return {}
-    value = json.loads(raw)
-    if not isinstance(value, dict):
-        raise ValueError(f"{name} must contain a JSON object")
-    return value
 
 
 class KnowledgeStoreMode(str, Enum):
@@ -296,11 +284,8 @@ class Config:
     # deferred arm were each followed by a card read, where the inlined arm read
     # INDEX.md zero times in 98 sessions.
     #
-    # Set KERNELFORGE_DEFER_KNOWLEDGE_MAPS=0 to inline the maps again. Note the
-    # A/B covers one kernel at n=4 a side, so that escape hatch is deliberate.
-    # None means "unset, defer to the env var" -- see include_mori_kb above for
-    # why a plain bool would make an explicit False indistinguishable.
-    defer_knowledge_maps: bool | None = field(default=None)
+    # Pass defer_knowledge_maps=False to inline the maps again.
+    defer_knowledge_maps: bool = True
 
     def __post_init__(self):
         """Derive paths and validate the settings that need no other package.
@@ -334,10 +319,6 @@ class Config:
         # wins over the environment.
         if self.include_mori_kb is None:
             self.include_mori_kb = env_bool("KERNELFORGE_INCLUDE_MORI_KB")
-        if self.defer_knowledge_maps is None:
-            # Defaults on, so the env var reads as an opt-*out*: anything that
-            # is not an explicit "off" leaves the pointers in place.
-            self.defer_knowledge_maps = env_flag("KERNELFORGE_DEFER_KNOWLEDGE_MAPS", default=True)
 
     @classmethod
     def from_env(cls, **overrides) -> Config:
@@ -355,16 +336,11 @@ class Config:
             gpu_target=overrides.get("gpu_target", os.getenv("GPU_TARGET", "")),
             gpu_type=str(overrides.get("gpu_type") or ""),
             producer=str(overrides.get("producer", "")).strip().lower(),
-            workspace=overrides.get("workspace", os.getenv("KERNEL_WORKSPACE", "")),
+            workspace=overrides.get("workspace", ""),
             agent_backend=agent_backend,
             agent_model=overrides.get("agent_model", resolve_agent_model(agent_backend)),
             agent_cli=overrides.get("agent_cli", os.getenv("FORGE_AGENT_CLI", "")),
-            agent_timeout_sec=int(
-                overrides.get(
-                    "agent_timeout_sec",
-                    os.getenv("FORGE_AGENT_TIMEOUT_SEC", "1800"),
-                )
-            ),
+            agent_timeout_sec=int(overrides.get("agent_timeout_sec", 1800)),
             # Resolved lazily: the env ladder refuses an off-ladder value by
             # raising, and a caller who named an effort explicitly must not be
             # made to answer for a variable their value was going to override.
@@ -377,16 +353,11 @@ class Config:
                 "agent_sandbox_mode",
                 os.getenv("FORGE_AGENT_SANDBOX_MODE", "bypass"),
             ),
-            agent_precheck=overrides.get("agent_precheck", env_flag("FORGE_AGENT_PRECHECK", default=True)),
-            agent_fallback_provider=overrides.get(
-                "agent_fallback_provider",
-                os.getenv("FORGE_AGENT_FALLBACK_PROVIDER", default_fallback),
-            ),
-            agent_options=overrides.get("agent_options")
-            if "agent_options" in overrides
-            else _env_json_object("FORGE_AGENT_OPTIONS_JSON"),
+            agent_precheck=overrides.get("agent_precheck", True),
+            agent_fallback_provider=overrides.get("agent_fallback_provider", default_fallback),
+            agent_options=overrides.get("agent_options", {}),
             max_turns=int(overrides.get("max_turns", 500)),
             knowledge_config=overrides.get("knowledge_config"),
             include_mori_kb=overrides.get("include_mori_kb"),
-            defer_knowledge_maps=overrides.get("defer_knowledge_maps"),
+            defer_knowledge_maps=overrides.get("defer_knowledge_maps", True),
         )

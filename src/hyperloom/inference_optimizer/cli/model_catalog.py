@@ -24,15 +24,6 @@ from .credentials import (
 
 log = logging.getLogger("hyperloom.inference_optimizer.cli")
 
-# Per-attempt read timeout for the gateway /models catalog probe.
-try:
-    _CATALOG_REQUEST_TIMEOUT_SEC = float(
-        os.environ.get("INFERENCE_OPTIMIZER_CATALOG_PROBE_TIMEOUT_SEC", "5.0") or "5.0"
-    )
-except (TypeError, ValueError):
-    _CATALOG_REQUEST_TIMEOUT_SEC = 5.0
-
-
 # Sentinel returned by _probe_llm_catalog when the gateway has no /models route (HTTP 404/405).
 _CATALOG_NO_MODELS_ENDPOINT: frozenset[str] = frozenset()
 
@@ -69,7 +60,7 @@ def _probe_llm_catalog(
             resp = httpx.get(
                 probe_url,
                 headers=headers,
-                timeout=_CATALOG_REQUEST_TIMEOUT_SEC,
+                timeout=5.0,
             )
         except (httpx.HTTPError, httpx.InvalidURL) as exc:
             last_err = f"{type(exc).__name__}: {exc}"
@@ -231,20 +222,12 @@ def _probe_claude_catalog(
     cannot authenticate one -- the static allowlist gate has already run, and
     it is the only check the probe would have added.
     """
-    override_url = os.environ.get("INFERENCE_OPTIMIZER_CATALOG_PROBE_URL", "").strip()
-    if not override_url and _catalog_probe_has_no_credential():
+    if _catalog_probe_has_no_credential():
         print(
             "Preflight: catalog probe skipped: oauth-only credential "
             f"(CLAUDE_CODE_OAUTH_TOKEN); cannot verify --claude-model={chosen!r}. Proceeding."
         )
         return None, False
-    if override_url:
-        api_key = (
-            os.environ.get("ANTHROPIC_API_KEY", "")
-            or os.environ.get("ANTHROPIC_AUTH_TOKEN", "")
-            or os.environ.get("OPENAI_API_KEY", "")
-        )
-        return _probe_llm_catalog(base_url=override_url, api_key=api_key), True
     catalog_ids: set[str] | frozenset[str] | None = None
     seen_urls: set[str] = set()
     for cand_url, cand_key in _catalog_probe_candidates(resolved_urls, claude_follows_codex=claude_follows_codex):
@@ -364,9 +347,7 @@ def _smoke_test_codex_model(
 
     Steps down the ladder before Coordinator starts.
     """
-    openai_url = os.environ.get("INFERENCE_OPTIMIZER_CATALOG_PROBE_URL", "").strip()
-    if not openai_url:
-        openai_url = os.environ.get("OPENAI_BASE_URL", "").strip()
+    openai_url = os.environ.get("OPENAI_BASE_URL", "").strip()
     if not openai_url:
         openai_url = resolved_urls[1]
     # OpenAI-side key only.

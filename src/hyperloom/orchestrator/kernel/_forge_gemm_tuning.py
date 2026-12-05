@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from hyperloom_common import gpu_card
+from hyperloom_common.env import env_int
 from kernelforge.workflows.gemm_tune import RoutingEvidence, RoutingTarget
 
 from . import forge_gemm_tuning
@@ -26,7 +27,6 @@ from ._forge_gemm_probe import (
     _forge_gemm_tune_available,
     _parse_forge_gemm_sentinel,
     _read_forge_result_json,
-    _resolve_aiter_root_for_forge,
     _resolve_forge_precision_and_quant,
 )
 from ._forge_lane_budget import (
@@ -66,9 +66,6 @@ async def _invoke_forge_gemm_tune(input_payload: dict[str, Any], timeout: int) -
             "error_class": exc.__class__.__name__,
             "error": repr(exc),
         }
-    aiter_root = _resolve_aiter_root_for_forge()
-    if aiter_root:
-        cmd = ["env", f"AITER_ROOT_DIR={aiter_root}", *cmd]
     try:
         rc, stdout, stderr = await _run_subprocess(cmd, timeout_sec=timeout, label="forge_gemm_tuning")
     except subprocess.TimeoutExpired as exc:
@@ -192,10 +189,9 @@ def _forge_gemm_run(state: Any, task_id: str, session_dir: Path) -> _ForgeGemmRu
     model_id = _state_setting(state, "model_path", os.environ.get("MODEL_PATH") or "")
     model_dir = resolve_local_model_dir(resolve_serving_model_path(model_id) or model_id) if model_id else None
 
-    tp = int(state.tp or os.environ.get("TP") or 1)
-    # Default mp = all visible GPUs.
-    detected_gpus = detect_gpu_count() or tp
-    mp = int(os.environ.get("FORGE_GEMM_TUNE_MP") or detected_gpus)
+    tp = int(state.tp or env_int("TP", 1))
+    # Tune on every visible GPU.
+    mp = detect_gpu_count() or tp
     return _ForgeGemmRun(
         session_dir=session_dir,
         workspace=workspace,
@@ -205,7 +201,7 @@ def _forge_gemm_run(state: Any, task_id: str, session_dir: Path) -> _ForgeGemmRu
         quant_type=quant_type,
         gfx=gpu_card.session_gfx(),
         tp=tp,
-        conc=int(state.conc or os.environ.get("CONC") or 64),
+        conc=int(state.conc or env_int("CONC", 64)),
         mp=mp,
         model_dir=str(model_dir) if model_dir is not None else "",
         model_id=model_id,

@@ -190,7 +190,6 @@ def _arm_sglang_shape_tool(monkeypatch, tmp_path) -> Path:
     tool_dir.mkdir()
     clear_env(monkeypatch)
     monkeypatch.setenv("HYPERLOOM_ENABLE_PATCH", "0")
-    monkeypatch.delenv("HYPERLOOM_PROFILE_SHAPE_DISCOVERY", raising=False)
     monkeypatch.setattr(_server_patcher, "resolve_sglang_shape_mode", lambda: "sitecustomize")
     monkeypatch.setattr(_server_patcher, "kernel_shape_tool_dir", lambda: tool_dir)
     return tool_dir

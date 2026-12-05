@@ -96,12 +96,13 @@ def env_flag(name: str, default: bool = False) -> bool:
     return is_truthy(raw, default=default)
 
 
-def env_int(name: str, default: int = 0) -> int:
+def env_int(name: str, default: int = 0, *, env: Mapping[str, str] | None = None) -> int:
     """Read an integer env var.
 
     Args:
         name: Environment variable to read.
         default: Returned when the variable is unset or blank.
+        env: Environment to read from; ``os.environ`` when omitted.
 
     Returns:
         The integer the variable spells.
@@ -109,7 +110,7 @@ def env_int(name: str, default: int = 0) -> int:
     Raises:
         EnvValueError: The variable is set to a value that is not an integer.
     """
-    raw = (os.environ.get(name) or "").strip()
+    raw = ((os.environ if env is None else env).get(name) or "").strip()
     if not raw:
         return default
     try:
@@ -118,12 +119,13 @@ def env_int(name: str, default: int = 0) -> int:
         raise EnvValueError(f"{name}={raw!r} is not an integer") from exc
 
 
-def env_float(name: str, default: float = 0.0) -> float:
+def env_float(name: str, default: float = 0.0, *, env: Mapping[str, str] | None = None) -> float:
     """Read a float env var.
 
     Args:
         name: Environment variable to read.
         default: Returned when the variable is unset or blank.
+        env: Environment to read from; ``os.environ`` when omitted.
 
     Returns:
         The float the variable spells.
@@ -131,7 +133,7 @@ def env_float(name: str, default: float = 0.0) -> float:
     Raises:
         EnvValueError: The variable is set to a value that is not a number.
     """
-    raw = (os.environ.get(name) or "").strip()
+    raw = ((os.environ if env is None else env).get(name) or "").strip()
     if not raw:
         return default
     try:

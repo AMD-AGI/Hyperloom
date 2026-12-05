@@ -190,10 +190,7 @@ def test_a_first_point_the_sheet_cannot_read_its_gpus_from_is_refused(tmp_path, 
 
 
 @pytest.mark.parametrize(("agentx", "warmup"), [(False, 1), (True, 0)], ids=["inferencex", "agentx"])
-def test_the_sheet_plans_a_warmup_round_for_a_fixed_shape_point_and_none_for_an_agentx_one(
-    tmp_path, monkeypatch, agentx, warmup
-):
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_RUN_GRID_WARMUP", "1")
+def test_the_sheet_plans_a_warmup_round_for_a_fixed_shape_point_and_none_for_an_agentx_one(tmp_path, agentx, warmup):
     point = tmp_path / "point.yaml"
     bench = {"agentx": {"enabled": agentx}, "envs": {"TP": "1", "RUN_EVAL": "false"}}
     point.write_text(yaml.safe_dump({"benchmark": bench}), encoding="utf-8")

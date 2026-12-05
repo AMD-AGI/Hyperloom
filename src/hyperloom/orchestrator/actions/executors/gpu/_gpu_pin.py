@@ -11,7 +11,7 @@ import os
 from collections.abc import Mapping
 from typing import Any
 
-from hyperloom_common.env import env_float, env_int
+from hyperloom_common.env import env_int
 from hyperloom.common.outside_facts import ROCR_VISIBLE_DEVICES_ENV
 from hyperloom.common.visible_devices import (
     HIP_LEVEL_VARS,
@@ -544,8 +544,6 @@ def _resolve_serving_fidelity(
         mem = float(v) if v else 0.0
     except (TypeError, ValueError):
         mem = 0.0
-    if mem <= 0:
-        mem = env_float("GPU_MEMORY_UTILIZATION", default=0.0)
     if mem > 0:
         out["mem_fraction"] = mem
 

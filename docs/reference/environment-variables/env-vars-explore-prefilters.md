@@ -22,8 +22,10 @@ No filter ever drops a variant in a stack-revalidation round or a config replay
 (`geak_revalidate`).
 
 Boolean switches below are on for `1`, `true`, `yes` or `on`
-(case-insensitive) and off for anything else. A malformed number falls back to
-its default.
+(case-insensitive) and off for anything else, except
+`HYPERLOOM_INFERASIM_HARVEST`, which is on unless set to `0`, `false`, `no` or
+`off`. A malformed number falls back to its default, except
+`HYPERLOOM_INFERASIM_HBM_GB`.
 
 ## Measurement store
 
@@ -65,7 +67,7 @@ Without it every projection fails, and the round is benchmarked untouched.
 | `HYPERLOOM_INFERASIM_MODEL` | inferred | InferaSim model preset to project, for example `gpt_oss_120B`. By default it is inferred from the model path: the most specific match wins, and a distilled checkpoint uses its student. With no match and neither this nor `HYPERLOOM_INFERASIM_WORKLOAD` set, the round is benchmarked. |
 | `HYPERLOOM_INFERASIM_WORKLOAD` | bundled template | Full InferaSim workload YAML; takes precedence over `HYPERLOOM_INFERASIM_MODEL`. |
 | `HYPERLOOM_INFERASIM_GPU_ARCH` | unset | Part to price when the session has no GPU type. When it has one, the session's GPU type always wins. With neither, the projection is refused and the variant is benchmarked. |
-| `HYPERLOOM_INFERASIM_HBM_GB` | the session card's memory | Per-GPU HBM capacity in GB. By default the memory size of the session's card in GiB, rounded to 0.1 (256.0 on an MI325X, 288.0 on an MI355X); without a card, InferaSim is given no `--hbm-capacity-gb`. |
+| `HYPERLOOM_INFERASIM_HBM_GB` | the session card's memory | Per-GPU HBM capacity in GB. By default the memory size of the session's card in GiB, rounded to 0.1 (256.0 on an MI325X, 288.0 on an MI355X); without a card, InferaSim is given no `--hbm-capacity-gb`. A set value is passed to InferaSim as given, so a malformed one makes the projection fail and the round is benchmarked. |
 | `HYPERLOOM_INFERASIM_SERVING_MODEL` | `continuous` | InferaSim serving model: `continuous` or `static` batching. |
 
 ## InferaSim anchors

@@ -416,7 +416,7 @@ class BenchmarkRunExecutor(_BaselineAccuracyMixin, _BenchmarkLaunchMixin, _Bench
         warmup_round: bool = False,
     ) -> dict[str, Any]:
         """Run one benchmark round and parse its result; ``warmup_round`` marks a discarded round."""
-        from ._multi_node_env import is_multi_node, log_mn_banner, mn_bench_warmup_enabled
+        from ._multi_node_env import is_multi_node, log_mn_banner
         from .agentx_point import bind_source_evidence
 
         await asyncio.to_thread(bind_source_evidence, config_path, attempt.params.get("patches") or [])
@@ -457,7 +457,7 @@ class BenchmarkRunExecutor(_BaselineAccuracyMixin, _BenchmarkLaunchMixin, _Bench
             return restart_failure
         log_mn_banner("baseline_executor", log, output_dir=str(output_dir))
         round_warnings: list[str] = []
-        if is_multi_node() and mn_bench_warmup_enabled() and not ctx_extra.get("mn_round_restarted"):
+        if is_multi_node() and not ctx_extra.get("mn_round_restarted"):
             warmup = await self._mn_warmup_pass(round_, round_warnings, attempt.suite)
             if warmup is not None:
                 return warmup

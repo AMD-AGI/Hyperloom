@@ -35,8 +35,6 @@ def clean_creds_env(monkeypatch):
         "_".join(("OPENAI", "API", "KEY")),
         "_".join(("ANTHROPIC", "API", "KEY")),
         "_".join(("ANTHROPIC", "AUTH", "TOKEN")),
-        "_".join(("DEEPSEEK", "API", "KEY")),
-        "DEEPSEEK_BASE_URL",
         _OAUTH_ENV,
     ):
         monkeypatch.delenv(var, raising=False)
@@ -134,7 +132,6 @@ def test_validate_credentials_rejects_a_cross_provider_pairing(clean_creds_env, 
     [
         pytest.param(("_".join(("ANTHROPIC", "API", "KEY")), "sk-ant-api"), id="api-key"),
         pytest.param((_OAUTH_ENV, "sk-ant-oat01-fake"), id="oauth-token"),
-        pytest.param(("_".join(("DEEPSEEK", "API", "KEY")), "sk-deepseek"), id="deepseek-key"),
     ],
 )
 def test_validate_credentials_accepts_implied_endpoints_on_both_sides(clean_creds_env, anthropic_env):

@@ -52,10 +52,8 @@ _AGENT_ENV = (
     "ANTHROPIC_AUTH_TOKEN",
     "ANTHROPIC_BASE_URL",
     "CLAUDE_CODE_USE_BEDROCK",
-    "CLAUDE_CODE_USE_VERTEX",
     "CLAUDE_MODEL",
     "CODEX_MODEL",
-    "FORGE_API_KEY",
     "FORGE_AGENT_SANDBOX_MODE",
     "OPENAI_API_KEY",
     "OPENAI_BASE_URL",
@@ -921,23 +919,6 @@ def test_prepare_author_harness_marks_an_occupied_staging_target_deterministic(
     assert ready is False
     assert "already exists" in reason
     assert deterministic is True
-
-
-class TestAgentTimeoutSetting:
-    def test_default_is_two_hours(self, monkeypatch):
-        monkeypatch.delenv("FORGE_FUSION_AGENT_TIMEOUT_SEC", raising=False)
-        assert agent_selection._agent_timeout_sec() == 7200
-
-    def test_override_is_honoured(self, monkeypatch):
-        monkeypatch.setenv("FORGE_FUSION_AGENT_TIMEOUT_SEC", "900")
-        assert agent_selection._agent_timeout_sec() == 900
-
-    @pytest.mark.parametrize("value", ["not-a-number", "0", "-1"])
-    def test_unusable_override_fails_loudly(self, monkeypatch, value):
-        """A silently ignored budget would leave the two-hour default in place."""
-        monkeypatch.setenv("FORGE_FUSION_AGENT_TIMEOUT_SEC", value)
-        with pytest.raises(FuseUsageError, match="FORGE_FUSION_AGENT_TIMEOUT_SEC"):
-            agent_selection._agent_timeout_sec()
 
 
 def _venv_in_git_layout(tmp_path):

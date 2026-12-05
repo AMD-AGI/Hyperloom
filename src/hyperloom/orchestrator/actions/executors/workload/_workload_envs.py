@@ -34,6 +34,7 @@ from hyperloom.common.agentx_workload import is_agentx_client_key, is_agentx_cli
 from hyperloom.common.visible_devices import mask_tokens
 from hyperloom.common.session_files import shared_options
 from hyperloom_common.coerce import to_str_list
+from hyperloom_common.env import env_float
 from hyperloom_common.io import atomic_write_text
 from hyperloom.inference_optimizer.runtime_environment import prepend_launch_path
 from hyperloom_common import gpu_card
@@ -358,9 +359,8 @@ def _pin_workload_shape_envs(envs: dict[str, Any], *, in_session: bool) -> None:
             envs[env_key] = _coerce_workload_int_env(env_key, val)
     # RANDOM_RANGE_RATIO is a float feeding the steady-state formulas below; do
     # NOT coerce to int.
-    r_env = os.environ.get("RANDOM_RANGE_RATIO", "").strip()
-    if r_env:
-        envs["RANDOM_RANGE_RATIO"] = float(r_env)
+    if os.environ.get("RANDOM_RANGE_RATIO", "").strip():
+        envs["RANDOM_RANGE_RATIO"] = env_float("RANDOM_RANGE_RATIO")
     dataset = os.environ.get(DATASET_PATH_ENV, "").strip()
     if dataset:
         envs[DATASET_PATH_ENV] = dataset

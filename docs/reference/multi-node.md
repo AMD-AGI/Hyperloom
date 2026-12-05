@@ -210,7 +210,7 @@ copy of their captured trace, both truncated of same-stream overlaps. Other
 multi-node sessions profile as before.
 
 Forge is not in that list and does not need to be: it ships inside the Hyperloom
-wheel, so there is no checkout to export. `FORGE_PATH` is removed. Set
+wheel, so there is no checkout to export. Set
 `KERNELFORGE_PROJECT_ROOT` only to point forge's writable state, or a resource
 override, somewhere other than the default.
 

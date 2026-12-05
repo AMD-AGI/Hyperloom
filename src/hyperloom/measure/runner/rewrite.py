@@ -14,6 +14,7 @@ import yaml
 
 from hyperloom.common.benchmark_config import BenchmarkPoint, BenchmarkPointError
 from hyperloom.common.outside_facts import ROCR_VISIBLE_DEVICES_ENV
+from hyperloom.common.visible_devices import GPU_MASK_ENV_NAMES
 from hyperloom.measure.attachments import substitute
 from hyperloom.measure.farm import Farm, place_farm
 
@@ -22,7 +23,6 @@ __all__ = ["Placement", "rewrite_config"]
 
 _UTF8 = "utf-8"
 _PATH = "PATH"
-_DEVICE_MASKS = (ROCR_VISIBLE_DEVICES_ENV, "HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES")
 
 
 def _without_device_masks(cfg: dict[str, Any]) -> dict[str, Any]:
@@ -31,7 +31,7 @@ def _without_device_masks(cfg: dict[str, Any]) -> dict[str, Any]:
         envs = BenchmarkPoint.from_document(cfg).envs
     except BenchmarkPointError:
         return cfg
-    for key in _DEVICE_MASKS:
+    for key in GPU_MASK_ENV_NAMES:
         if key in envs:
             del cfg["benchmark"]["envs"][key]
     return cfg

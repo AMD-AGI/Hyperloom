@@ -21,7 +21,7 @@ from urllib.parse import urlsplit
 
 from hyperloom.common.agent_cli import resolve_claude_executable
 from hyperloom_common.llm.llm_config import claude_sdk_env_options
-from hyperloom_common.llm.reasoning_effort import REASONING_EFFORT_RANK
+from hyperloom_common.llm.reasoning_effort import normalize_reasoning_effort
 from hyperloom.inference_optimizer.protocol.intent import Intent
 from ..prompts.transport import TRANSPORT_TOOLS
 from hyperloom.inference_optimizer.trace.llm_trace import new_call_id
@@ -252,12 +252,6 @@ class _StreamedTurn:
         usage = getattr(message, "usage", None)
         if isinstance(usage, dict) and usage:
             self.usages.append(dict(usage))
-
-
-# Env-driven reasoning effort / extended thinking.
-_EFFORT_ENV: str = "INFERENCE_OPTIMIZER_CLAUDE_EFFORT"
-_EFFORT_ENV_ORCH: str = "INFERENCE_OPTIMIZER_CLAUDE_ORCHESTRATION_EFFORT"
-_THINKING_ENV: str = "INFERENCE_OPTIMIZER_CLAUDE_THINKING"
 
 
 #: What this backend calls on the SDK: the turn, its options, and the two halves of an in-process MCP server.
@@ -551,18 +545,10 @@ class ClaudeBackend:
             )
         )
 
-    def _resolve_effort(self) -> str:
-        """Reasoning-effort tier: the orchestration override, else the shared override, else ``medium``."""
-        return (os.environ.get(_EFFORT_ENV_ORCH) or os.environ.get(_EFFORT_ENV) or "medium").strip().lower()
-
     def _apply_effort_options(self, kwargs: dict[str, Any]) -> None:
-        """Add env-driven reasoning effort + adaptive thinking to the options."""
-        effort = self._resolve_effort()
-        if effort in REASONING_EFFORT_RANK:
-            kwargs["effort"] = effort
-        thinking = (os.environ.get(_THINKING_ENV) or "adaptive").strip().lower()
-        if thinking and thinking != "off":
-            kwargs["thinking"] = {"type": thinking}
+        """Add the ``HYPERLOOM_REASONING_EFFORT`` effort (``medium`` when unset or unrecognized) + adaptive thinking."""
+        kwargs["effort"] = normalize_reasoning_effort(os.environ.get("HYPERLOOM_REASONING_EFFORT")) or "medium"
+        kwargs["thinking"] = {"type": "adaptive"}
 
     def _instantiate_options(self, kwargs: dict[str, Any]) -> Any:
         """Build the SDK options."""

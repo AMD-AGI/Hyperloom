@@ -576,7 +576,7 @@ def _infera_apply_tracelens_patch(args: argparse.Namespace) -> int:
     failures: list[dict] = []
     # Pod-side interpreter: sglang lives in /opt/venv on the canonical ROCm sglang-infera images; /usr/bin/python3
     # lacks sglang so _apply_on_pod's `import sglang` fails with "No module named 'sglang'".
-    pod_python = os.environ.get("HYPERLOOM_MN_POD_PYTHON", "/opt/venv/bin/python")
+    pod_python = "/opt/venv/bin/python"
     for target in gpu_targets:
         ip = target["podIP"]
         port = int(target.get("sshPort") or _mn_cli._infera_default_ssh_port(state))

@@ -24,7 +24,6 @@ from hyperloom_common.llm import claude_oneshot
 from hyperloom_common.env import EnvValueError
 from hyperloom_common.llm.llm_config import (
     AGENT_BACKEND_CHOICES,
-    deepseek_compat_env,
     expand_custom_header_env_refs,
     resolve_forge_llm_model,
 )
@@ -96,8 +95,6 @@ def clean_url_env(monkeypatch):
         "LLM_API_BASE",
         "_".join(("ANTHROPIC", "API", "KEY")),
         "_".join(("ANTHROPIC", "AUTH", "TOKEN")),
-        "_".join(("DEEPSEEK", "API", "KEY")),
-        "DEEPSEEK_BASE_URL",
         "_".join(("OPENAI", "API", "KEY")),
         "_".join(("GEAK", "API", "KEY")),
         "_".join(("LLM", "API", "KEY")),
@@ -169,21 +166,21 @@ def test_runtime_loader_fills_missing_values_and_corrects_only_invalid_paths(mon
     runtime.write_text(
         f"TRACELENS_ROOT='{installed}'\n"
         "GEAK_ROOT=/installed/GEAK\n"
-        "KERNEL_AGENT_LOG_LEVEL=INFO\n"
+        "GEAK_RUN_MODE=full\n"
         "PYTHONPATH=/untrusted/raw/path\nPATH=/untrusted/raw/bin\n",
         encoding="utf-8",
     )
     monkeypatch.setenv("KERNEL_AGENT_ENV", str(runtime))
     monkeypatch.delenv("GEAK_ROOT", raising=False)
     monkeypatch.setenv("TRACELENS_ROOT", str(override))
-    monkeypatch.setenv("KERNEL_AGENT_LOG_LEVEL", "DEBUG")
+    monkeypatch.setenv("GEAK_RUN_MODE", "quick")
     monkeypatch.delenv("PYTHONPATH", raising=False)
     path_before = os.environ.get("PATH")
 
     cli_preflight_env._load_kernel_agent_env_fallback()
 
     assert os.environ["GEAK_ROOT"] == "/installed/GEAK"
-    assert os.environ["KERNEL_AGENT_LOG_LEVEL"] == "DEBUG"
+    assert os.environ["GEAK_RUN_MODE"] == "quick"
     assert os.environ["TRACELENS_ROOT"] == str(override if valid_override else installed)
     assert "PYTHONPATH" not in os.environ
     assert os.environ.get("PATH") == path_before
@@ -531,23 +528,6 @@ def test_custom_header_ref_to_the_other_anthropic_credential_is_filled_in(monkey
 
     assert os.environ["ANTHROPIC_CUSTOM_HEADERS"] == "Ocp-Apim-Subscription-Key: gw-token"
     assert referenced_var not in os.environ
-
-
-def test_preflight_expands_header_refs_to_credentials_from_legacy_deepseek_env(
-    monkeypatch,
-    tmp_path,
-    clean_url_env,
-    stub_install_steps,
-):
-    """A header may reference a key that only the legacy ``DEEPSEEK_*`` normalization creates."""
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("_".join(("DEEPSEEK", "API", "KEY")), "ds-legacy-token")
-    anthropic_key_var = "_".join(("ANTHROPIC", "API", "KEY"))
-    monkeypatch.setenv("ANTHROPIC_CUSTOM_HEADERS", f"Ocp-Apim-Subscription-Key: ${{{anthropic_key_var}}}")
-
-    cli_preflight._preflight(argparse.Namespace())
-
-    assert cli.os.environ["ANTHROPIC_CUSTOM_HEADERS"] == "Ocp-Apim-Subscription-Key: ds-legacy-token"
 
 
 def test_preflight_does_not_export_a_derived_url_for_a_subscription_token(
@@ -922,35 +902,6 @@ def test_preflight_rewrites_stale_proxy_even_when_operator_set(
     assert "127.0.0.1:4002" not in cli.os.environ["LLM_API_BASE"]
 
 
-def test_preflight_keeps_official_anthropic_endpoint_despite_leftover_deepseek_key(
-    monkeypatch,
-    tmp_path,
-    clean_url_env,
-    stub_install_steps,
-):
-    """Regression: a forgotten DEEPSEEK_API_KEY must not hijack a real Anthropic key."""
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("_".join(("ANTHROPIC", "API", "KEY")), "sk-real-anthropic")
-    monkeypatch.setenv("_".join(("DEEPSEEK", "API", "KEY")), "sk-legacy-deepseek")
-    monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
-    monkeypatch.delenv("_".join(("ANTHROPIC", "AUTH", "TOKEN")), raising=False)
-    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
-    monkeypatch.delenv("_".join(("OPENAI", "API", "KEY")), raising=False)
-
-    cli_preflight._preflight(argparse.Namespace())
-
-    assert cli.os.environ["ANTHROPIC_BASE_URL"] == "https://api.anthropic.com"
-    assert cli.os.environ.get("OPENAI_BASE_URL", "") == ""
-    assert cli.os.environ.get("_".join(("OPENAI", "API", "KEY")), "") == ""
-
-
-def test_provider_fallback_keys_strip_retired_deepseek_vars_in_either_mode():
-    """A stale .env must not hand a single-provider run the other side."""
-    for key in ("DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL", "DEEPSEEK_MODEL"):
-        assert key in cli_preflight_env._PROVIDER_FALLBACK_KEYS, key
-        assert key in cli_preflight_env._ANTHROPIC_FALLBACK_KEYS, key
-
-
 def test_is_stale_proxy_url_matches_legacy_only():
     assert cli_credentials._is_stale_proxy_url("http://127.0.0.1:4002/api/v1/llm-proxy/v1")
     assert not cli_credentials._is_stale_proxy_url("https://127.0.0.1:18444/api/v1/llm-proxy/v1")
@@ -1031,53 +982,6 @@ def test_preflight_anthropic_only_sets_geak_v4_claude_model(
     cli._preflight(argparse.Namespace())
 
     assert cli.os.environ["GEAK_CLAUDE_MODEL"] == "claude-opus-4-6"
-
-
-def test_preflight_migrates_retired_deepseek_env_to_both_sides(
-    monkeypatch,
-    tmp_path,
-    clean_url_env,
-    stub_install_steps,
-):
-    """A retired DEEPSEEK_* config resolves to both protocol sides plus its model."""
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("_".join(("DEEPSEEK", "API", "KEY")), "deepseek-token")
-    monkeypatch.delenv("DEEPSEEK_MODEL", raising=False)
-    monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
-    monkeypatch.delenv("_".join(("ANTHROPIC", "API", "KEY")), raising=False)
-    monkeypatch.delenv("_".join(("ANTHROPIC", "AUTH", "TOKEN")), raising=False)
-    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
-    monkeypatch.delenv("_".join(("OPENAI", "API", "KEY")), raising=False)
-    monkeypatch.delenv("CLAUDE_MODEL", raising=False)
-    monkeypatch.delenv("GEAK_CLAUDE_MODEL", raising=False)
-
-    cli._preflight(argparse.Namespace())
-
-    assert cli.os.environ["ANTHROPIC_BASE_URL"] == "https://api.deepseek.com/anthropic"
-    assert cli.os.environ["OPENAI_BASE_URL"] == "https://api.deepseek.com/v1"
-    assert cli.os.environ["GEAK_CLAUDE_MODEL"] == "deepseek-v4-pro"
-
-
-def test_preflight_retired_deepseek_env_exports_claude_cli_auth_aliases(
-    monkeypatch,
-    tmp_path,
-    clean_url_env,
-    stub_install_steps,
-):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("_".join(("DEEPSEEK", "API", "KEY")), "deepseek-token")
-    monkeypatch.delenv("DEEPSEEK_MODEL", raising=False)
-    monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
-    monkeypatch.delenv("_".join(("ANTHROPIC", "API", "KEY")), raising=False)
-    monkeypatch.delenv("_".join(("ANTHROPIC", "AUTH", "TOKEN")), raising=False)
-    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
-    monkeypatch.delenv("_".join(("OPENAI", "API", "KEY")), raising=False)
-
-    cli._preflight(argparse.Namespace())
-
-    assert cli.os.environ["ANTHROPIC_BASE_URL"] == "https://api.deepseek.com/anthropic"
-    assert cli.os.environ["_".join(("ANTHROPIC", "API", "KEY"))] == "deepseek-token"
-    assert cli.os.environ["_".join(("ANTHROPIC", "AUTH", "TOKEN"))] == "deepseek-token"
 
 
 def test_sync_geak_config_empty_args_are_safe(tmp_path):
@@ -1281,6 +1185,12 @@ def test_normalize_hip_visible_devices_keeps_hip_when_rocr_unset(monkeypatch):
     assert _os.environ["HIP_VISIBLE_DEVICES"] == "0,1,2,3"
 
 
+def _pin_catalog_gateway(monkeypatch, url: str) -> None:
+    """Configure one keyed gateway so the stubbed catalog probe runs."""
+    monkeypatch.setenv("OPENAI_BASE_URL", url)
+    monkeypatch.setenv("OPENAI_API_KEY", "gateway-key")
+
+
 def _make_args(**overrides) -> argparse.Namespace:
     """Build a minimal Namespace."""
     base = dict(
@@ -1317,8 +1227,7 @@ def test_validate_claude_model_rejects_unsupported_arg(monkeypatch, capsys):
 def test_validate_claude_model_custom_allowed_when_optout_set(monkeypatch, capsys):
     """Opt-out lets a non-AMD orchestration model pass when in catalog."""
     monkeypatch.setenv("INFERENCE_OPTIMIZER_ALLOW_CUSTOM_ORCH_MODEL", "1")
-    # Pin a probe URL so the stubbed catalog probe runs.
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_CATALOG_PROBE_URL", "https://gw.example/v1")
+    _pin_catalog_gateway(monkeypatch, "https://gw.example/v1")
     monkeypatch.setattr(
         model_catalog,
         "_probe_llm_catalog",
@@ -1335,7 +1244,7 @@ def test_validate_claude_model_custom_allowed_when_optout_set(monkeypatch, capsy
 def test_validate_claude_model_custom_optout_no_amd_fallback(monkeypatch, capsys):
     """Under opt-out a catalog miss errors with no silent opus-4-6 fallback."""
     monkeypatch.setenv("INFERENCE_OPTIMIZER_ALLOW_CUSTOM_ORCH_MODEL", "1")
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_CATALOG_PROBE_URL", "https://gw.example/v1")
+    _pin_catalog_gateway(monkeypatch, "https://gw.example/v1")
     monkeypatch.setattr(
         model_catalog,
         "_probe_llm_catalog",
@@ -1377,7 +1286,7 @@ def test_validate_claude_model_custom_allowed_by_default(monkeypatch, capsys, pr
     gateway's catalog contains them.
     """
     monkeypatch.delenv("INFERENCE_OPTIMIZER_ALLOW_CUSTOM_ORCH_MODEL", raising=False)
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_CATALOG_PROBE_URL", probe_url)
+    _pin_catalog_gateway(monkeypatch, probe_url)
     monkeypatch.setattr(model_catalog, "_probe_llm_catalog", lambda **kw: catalog)
     args = _make_args(claude_model=model)
     model_catalog._validate_and_resolve_claude_model(args, ("", ""), claude_follows_codex=False)
@@ -1419,7 +1328,7 @@ def test_validate_claude_model_custom_explicitly_disabled_still_hard_gates(monke
 @pytest.mark.parametrize("model", ["claude-opus-5", "claude-opus-4-7"])
 def test_validate_claude_model_in_catalog_keeps_choice(monkeypatch, capsys, model):
     """An allowlisted model the gateway lists is kept, not swapped for a lower rung it also lists."""
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_CATALOG_PROBE_URL", "https://gw.example/v1")
+    _pin_catalog_gateway(monkeypatch, "https://gw.example/v1")
     monkeypatch.setattr(
         model_catalog,
         "_probe_llm_catalog",
@@ -1434,7 +1343,6 @@ def test_validate_claude_model_in_catalog_keeps_choice(monkeypatch, capsys, mode
 
 def test_validate_claude_model_probes_anthropic_url_in_dual_entry(monkeypatch):
     """Dual entry: the Claude catalog probe targets the Anthropic URL + key, not OpenAI."""
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_CATALOG_PROBE_URL", raising=False)
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://api.anthropic.com")
     monkeypatch.setenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
     monkeypatch.setenv("_".join(("ANTHROPIC", "API", "KEY")), "anthropic-user-token")
@@ -1457,7 +1365,6 @@ def test_validate_claude_model_probes_anthropic_url_in_dual_entry(monkeypatch):
 
 def test_validate_claude_model_falls_back_to_openai_url_single_gateway(monkeypatch):
     """Single gateway: with no ANTHROPIC_BASE_URL, the probe uses the OpenAI URL."""
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_CATALOG_PROBE_URL", raising=False)
     monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
     monkeypatch.setenv("OPENAI_BASE_URL", "https://gateway.example/v1")
     monkeypatch.delenv("_".join(("ANTHROPIC", "API", "KEY")), raising=False)
@@ -1481,14 +1388,12 @@ def test_validate_claude_model_falls_back_to_openai_url_single_gateway(monkeypat
 
 def test_validate_claude_model_skips_probe_for_oauth_only(monkeypatch, capsys):
     """The catalog probe is bearer-authenticated; a subscription token has nothing to send, so probing would only fail with a misleading auth error."""
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_CATALOG_PROBE_URL", raising=False)
     monkeypatch.delenv("INFERENCE_OPTIMIZER_ALLOW_CUSTOM_ORCH_MODEL", raising=False)
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://api.anthropic.com")
     monkeypatch.setenv("_".join(("CLAUDE", "CODE", "OAUTH", "TOKEN")), "sk-ant-oat01-fake")
     for var in (
         "_".join(("ANTHROPIC", "API", "KEY")),
         "_".join(("ANTHROPIC", "AUTH", "TOKEN")),
-        "_".join(("DEEPSEEK", "API", "KEY")),
         "_".join(("OPENAI", "API", "KEY")),
     ):
         monkeypatch.delenv(var, raising=False)
@@ -1510,7 +1415,6 @@ def _oauth_only_env(monkeypatch, *, base_url: str) -> None:
     for var in (
         "_".join(("ANTHROPIC", "API", "KEY")),
         "_".join(("ANTHROPIC", "AUTH", "TOKEN")),
-        "_".join(("DEEPSEEK", "API", "KEY")),
         "_".join(("OPENAI", "API", "KEY")),
         "OPENAI_BASE_URL",
         "LLM_GATEWAY_KEY",
@@ -1583,7 +1487,6 @@ def test_claude_config_json_still_written_for_a_gateway_bearer_token(monkeypatch
 
 def test_validate_claude_model_still_probes_when_oauth_accompanies_an_api_key(monkeypatch):
     """An API key alongside the token can authenticate the probe, so it still runs."""
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_CATALOG_PROBE_URL", raising=False)
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://api.anthropic.com")
     monkeypatch.setenv("_".join(("CLAUDE", "CODE", "OAUTH", "TOKEN")), "sk-ant-oat01-fake")
     monkeypatch.setenv("_".join(("ANTHROPIC", "API", "KEY")), "anthropic-user-token")
@@ -1604,7 +1507,6 @@ def test_validate_claude_model_still_probes_when_oauth_accompanies_an_api_key(mo
 
 def test_validate_claude_model_split_entry_no_models_route_proceeds(monkeypatch, capsys):
     """Dual entry: Anthropic side returns 404/405 for /models (no catalog route) → proceed without probing the OpenAI side."""
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_CATALOG_PROBE_URL", raising=False)
     monkeypatch.delenv("INFERENCE_OPTIMIZER_ALLOW_CUSTOM_ORCH_MODEL", raising=False)
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://api.deepseek.com/anthropic")
     monkeypatch.setenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
@@ -1632,7 +1534,6 @@ def test_validate_claude_model_split_entry_no_models_route_proceeds(monkeypatch,
 
 def test_validate_claude_model_split_entry_auth_error_refuses(monkeypatch):
     """Dual entry: Anthropic catalog probe fails with auth/network (None, not the 404 sentinel) and custom models disabled → refuse to start."""
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_CATALOG_PROBE_URL", raising=False)
     monkeypatch.setenv("INFERENCE_OPTIMIZER_ALLOW_CUSTOM_ORCH_MODEL", "0")
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://api.deepseek.com/anthropic")
     monkeypatch.setenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
@@ -1649,7 +1550,6 @@ def test_validate_claude_model_split_entry_auth_error_refuses(monkeypatch):
 
 def test_catalog_probe_retries_the_other_side_only_when_a_route_is_missing(monkeypatch, capsys):
     """A dual-protocol gateway lists its models on the OpenAI side only."""
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_CATALOG_PROBE_URL", raising=False)
     monkeypatch.setenv("INFERENCE_OPTIMIZER_ALLOW_CUSTOM_ORCH_MODEL", "1")
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://api.deepseek.com/anthropic")
     monkeypatch.setenv("OPENAI_BASE_URL", "https://api.deepseek.com/v1")
@@ -1679,7 +1579,6 @@ def test_catalog_probe_retries_the_other_side_only_when_a_route_is_missing(monke
 
 def test_catalog_probe_does_not_retry_the_other_side_when_a_gateway_is_flaky(monkeypatch, capsys):
     """An unreachable Anthropic side must degrade, not get answered by OpenAI."""
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_CATALOG_PROBE_URL", raising=False)
     monkeypatch.setenv("INFERENCE_OPTIMIZER_ALLOW_CUSTOM_ORCH_MODEL", "1")
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://llm.amd.example/Anthropic")
     monkeypatch.setenv("OPENAI_BASE_URL", "https://llm.amd.example/Unified/v1")
@@ -1705,7 +1604,6 @@ def test_catalog_probe_does_not_retry_the_other_side_when_a_gateway_is_flaky(mon
 
 def test_validate_claude_model_custom_model_warns_when_catalog_unreachable(monkeypatch, capsys):
     """ALLOW_CUSTOM=1 + catalog unreachable → WARN and proceed (no sys.exit)."""
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_CATALOG_PROBE_URL", raising=False)
     monkeypatch.setenv("INFERENCE_OPTIMIZER_ALLOW_CUSTOM_ORCH_MODEL", "1")
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://api.anthropic.com")
     monkeypatch.setenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
@@ -1722,7 +1620,7 @@ def test_validate_claude_model_custom_model_warns_when_catalog_unreachable(monke
 
 def test_validate_claude_model_4_7_missing_falls_back_to_4_6(monkeypatch, capsys):
     """Catalog has 4-6 only → arg rewritten with a WARN."""
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_CATALOG_PROBE_URL", "https://gw.example/v1")
+    _pin_catalog_gateway(monkeypatch, "https://gw.example/v1")
     monkeypatch.setattr(
         model_catalog,
         "_probe_llm_catalog",
@@ -1740,7 +1638,7 @@ def test_validate_claude_model_4_7_missing_falls_back_to_4_6(monkeypatch, capsys
 
 def test_validate_claude_model_opus_5_missing_falls_back_to_next_rung(monkeypatch, capsys):
     """A gateway that predates opus-5 must land on 4-8, not skip to the last rung."""
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_CATALOG_PROBE_URL", "https://gw.example/v1")
+    _pin_catalog_gateway(monkeypatch, "https://gw.example/v1")
     monkeypatch.setattr(
         model_catalog,
         "_probe_llm_catalog",
@@ -1757,7 +1655,7 @@ def test_validate_claude_model_opus_5_missing_falls_back_to_next_rung(monkeypatc
 
 def test_validate_claude_model_fallback_walks_the_allowlist_order(monkeypatch, capsys):
     """The ladder skips rungs the gateway lacks and stops at the first it serves."""
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_CATALOG_PROBE_URL", "https://gw.example/v1")
+    _pin_catalog_gateway(monkeypatch, "https://gw.example/v1")
     monkeypatch.setattr(
         model_catalog,
         "_probe_llm_catalog",
@@ -1771,7 +1669,7 @@ def test_validate_claude_model_fallback_walks_the_allowlist_order(monkeypatch, c
 
 def test_validate_claude_model_neither_in_catalog_aborts(monkeypatch, capsys):
     """Catalog missing all allowed Claude models -> sys.exit(2)."""
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_CATALOG_PROBE_URL", "https://gw.example/v1")
+    _pin_catalog_gateway(monkeypatch, "https://gw.example/v1")
     monkeypatch.setattr(
         model_catalog,
         "_probe_llm_catalog",
@@ -1963,7 +1861,6 @@ def test_probe_llm_catalog_returns_none_on_401(monkeypatch):
 
 def test_smoke_test_codex_model_probes_openai_side(monkeypatch, capsys):
     """Dual entry: Codex smoke probes the OpenAI URL, not the Anthropic one."""
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_CATALOG_PROBE_URL", raising=False)
     monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
     seen: dict[str, str] = {}
 
@@ -2038,11 +1935,8 @@ def test_openai_only_deploy_walks_the_codex_ladder_before_deriving_claude(monkey
         "ANTHROPIC_BASE_URL",
         "ANTHROPIC_API_KEY",
         "ANTHROPIC_AUTH_TOKEN",
-        "DEEPSEEK_BASE_URL",
-        "DEEPSEEK_API_KEY",
     ):
         monkeypatch.delenv(var, raising=False)
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_CATALOG_PROBE_URL", "https://gw.example/v1")
     # A gateway that has not picked up the new default yet.
     monkeypatch.setattr(model_catalog, "_probe_llm_catalog", lambda **kw: {"gpt-5.5", "gpt-5.4"})
 
@@ -2081,65 +1975,13 @@ def test_parser_anthropic_only_empty_codex_model_uses_claude_model(monkeypatch):
     assert cli.llm_config.is_anthropic_only() is True
 
 
-def test_parser_dual_protocol_gateway_empty_codex_model_uses_gateway_model(monkeypatch):
-    """An empty CODEX_MODEL is filled by the shim, not left to the GPT default."""
-    monkeypatch.setenv("_".join(("DEEPSEEK", "API", "KEY")), "deepseek-token")
-    monkeypatch.delenv("DEEPSEEK_BASE_URL", raising=False)
-    monkeypatch.delenv("DEEPSEEK_MODEL", raising=False)
-    monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)
-    monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN", raising=False)
-    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    monkeypatch.setenv("CLAUDE_MODEL", "deepseek-v4-pro")
-    monkeypatch.setenv("CODEX_MODEL", "")
-
-    for key, value in deepseek_compat_env().items():
-        monkeypatch.setenv(key, value)
-    args = cli._build_parser().parse_args(["optimize", "--model", "/m", "--framework", "vllm"])
-
-    assert args.claude_model == "deepseek-v4-pro"
-    assert args.codex_model == "deepseek-v4-pro"
-    # Both protocol sides now resolve, so Codex no longer has to follow Claude.
-    assert cli.llm_config.is_anthropic_only() is False
-
-
-def test_parser_retired_deepseek_key_only_defaults_to_gateway_model(monkeypatch):
-    """A key-only legacy config must not inherit the Claude Opus / GPT defaults."""
-    monkeypatch.setenv("_".join(("DEEPSEEK", "API", "KEY")), "deepseek-token")
-    for name in (
-        "DEEPSEEK_BASE_URL",
-        "DEEPSEEK_MODEL",
-        "ANTHROPIC_BASE_URL",
-        "ANTHROPIC_API_KEY",
-        "ANTHROPIC_AUTH_TOKEN",
-        "CLAUDE_CODE_OAUTH_TOKEN",
-        "OPENAI_BASE_URL",
-        "OPENAI_API_KEY",
-        "CLAUDE_MODEL",
-        "CODEX_MODEL",
-    ):
-        monkeypatch.delenv(name, raising=False)
-
-    args = cli._build_parser().parse_args(["optimize", "--model", "/m", "--framework", "vllm"])
-
-    assert args.claude_model == "deepseek-v4-pro"
-    assert args.codex_model == "deepseek-v4-pro"
-
-
 def test_parser_standard_dual_protocol_config_defaults_to_gateway_model(monkeypatch):
     """The configuration the docs recommend resolves its own models."""
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://api.deepseek.com/anthropic")
     monkeypatch.setenv("OPENAI_BASE_URL", "https://api.deepseek.com/v1")
     monkeypatch.setenv("_".join(("ANTHROPIC", "API", "KEY")), "sk-deepseek")
     monkeypatch.setenv("_".join(("OPENAI", "API", "KEY")), "sk-deepseek")
-    for name in (
-        "DEEPSEEK_API_KEY",
-        "DEEPSEEK_BASE_URL",
-        "CLAUDE_MODEL",
-        "CODEX_MODEL",
-    ):
+    for name in ("CLAUDE_MODEL", "CODEX_MODEL"):
         monkeypatch.delenv(name, raising=False)
 
     args = cli._build_parser().parse_args(["optimize", "--model", "/m", "--framework", "vllm"])

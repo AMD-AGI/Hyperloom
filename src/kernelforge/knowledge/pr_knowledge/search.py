@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import os
 import re
 import time
 from collections.abc import Mapping
@@ -328,21 +327,12 @@ def _order_candidates(candidates: dict[int, set[str]], cap: int) -> list[int]:
     return ranked[:cap]
 
 
-def worth_floors() -> tuple[float, float]:
-    """Read the (global, fallback-only) score floors from the environment."""
-    return (
-        float(os.environ.get("PR_KB_MIN_WORTH", "").strip() or DEFAULT_MIN_WORTH),
-        float(os.environ.get("PR_KB_FALLBACK_MIN_WORTH", "").strip() or FALLBACK_MIN_WORTH),
-    )
-
-
-def _below_worth_floor(reference: PRReference, floors: tuple[float, float]) -> bool:
+def _below_worth_floor(reference: PRReference) -> bool:
     """Apply the global or recent-only score floor by provenance."""
-    minimum, fallback_minimum = floors
     worth = reference.worth_trying
     if tuple(reference.hit_via) == (HIT_RECENT,):
-        return worth is None or worth < fallback_minimum
-    return worth is not None and worth < minimum
+        return worth is None or worth < FALLBACK_MIN_WORTH
+    return worth is not None and worth < DEFAULT_MIN_WORTH
 
 
 def _build_reference(repo: str, number: int, detail: dict, hit_via: set[str]) -> PRReference | None:
@@ -435,15 +425,10 @@ def _path_terms(path: str) -> list[str]:
 
 @dataclass(frozen=True)
 class SearchLimits:
-    """How many references discovery returns and how many candidates it enriches; zero reads ``PR_KB_*``."""
+    """How many references discovery returns and how many candidates it enriches."""
 
-    top_k: int = 0
-    candidate_cap: int = 0
-
-
-def _explicit_or_env(value: float, name: str, default: float, kind: type) -> float:
-    """The caller's non-zero value, else the environment's, else the default."""
-    return value or kind(os.environ.get(name) or default)
+    top_k: int = DEFAULT_TOP_K
+    candidate_cap: int = DEFAULT_CANDIDATE_CAP
 
 
 def discover(
@@ -451,16 +436,15 @@ def discover(
     context: PRQueryContext,
     *,
     limits: SearchLimits = SearchLimits(),
-    budget_sec: float = 0.0,
+    budget_sec: float = 30.0,
     deadline: float | None = None,
 ) -> SearchOutcome:
-    """Discover ranked references; zero-valued limits use ``PR_KB_*`` settings."""
+    """Discover ranked references within ``limits``."""
     if context.reason:
         return SearchOutcome(reason=context.reason, stats={"http_calls": 0})
-    top_k = _explicit_or_env(limits.top_k, "PR_KB_TOP_K", DEFAULT_TOP_K, int)
-    candidate_cap = _explicit_or_env(limits.candidate_cap, "PR_KB_CANDIDATE_CAP", DEFAULT_CANDIDATE_CAP, int)
+    top_k, candidate_cap = limits.top_k, limits.candidate_cap
     if deadline is None:
-        deadline = time.monotonic() + _explicit_or_env(budget_sec, "PR_KB_BUDGET_SEC", 30, float)
+        deadline = time.monotonic() + budget_sec
     stats: dict[str, Any] = {"http_calls": 0, "fallback_used": False}
 
     candidates, failure_reason = _collect_candidates(client, context, deadline=deadline, stats=stats)
@@ -503,8 +487,7 @@ def discover(
     stats["distill_dropped"] = dropped
     stats["distill_absent"] = absent
 
-    floors = worth_floors()
-    kept = [ref for ref in references if not _below_worth_floor(ref, floors)]
+    kept = [ref for ref in references if not _below_worth_floor(ref)]
     interest = components_of_interest(context)
     relevant = filter_references_by_relevance(kept, interest)
     stats["relevance_dropped"] = len(kept) - len(relevant)

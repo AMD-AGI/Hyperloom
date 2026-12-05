@@ -226,12 +226,11 @@ _runtime_env_not_private() {
 # preflight_load_dotenv). Preflight's copy of this list is _DOTENV_CREDENTIAL_KEYS in cli/preflight_env.py;
 # test_dotenv_credentials_private.py holds the two equal.
 RUNTIME_ENV_DOTENV_CREDENTIAL_KEYS="ANTHROPIC_BASE_URL ANTHROPIC_API_KEY ANTHROPIC_CUSTOM_HEADERS CLAUDE_CODE_OAUTH_TOKEN"
-# The retired spellings of those credentials (with the DeepSeek configuration that normalizes into them). A .env that
-# keeps no credentials (runtime_env_dotenv_credentials_elsewhere) lends none of these either: load_dotenv_no_clobber
-# skips them there, so a gateway URL, headers or key another account writes into a shared .env never pairs with this
-# account's key, and write_env_file removes them with the keys above. Preflight's copy is
+# The retired spellings of those credentials. A .env that keeps no credentials (runtime_env_dotenv_credentials_elsewhere)
+# lends none of these either: load_dotenv_no_clobber skips them there, so a gateway URL, headers or key another account
+# writes into a shared .env never pairs with this account's key, and write_env_file removes them with the keys above. Preflight's copy is
 # _DOTENV_RETIRED_CREDENTIAL_KEYS in cli/preflight_env.py.
-RUNTIME_ENV_DOTENV_RETIRED_CREDENTIAL_KEYS="ANTHROPIC_AUTH_TOKEN DEEPSEEK_API_KEY DEEPSEEK_BASE_URL DEEPSEEK_MODEL SAFE_API_KEY AMD_LLM_API_KEY LLM_GATEWAY_KEY GEAK_API_KEY"
+RUNTIME_ENV_DOTENV_RETIRED_CREDENTIAL_KEYS="ANTHROPIC_AUTH_TOKEN SAFE_API_KEY AMD_LLM_API_KEY LLM_GATEWAY_KEY GEAK_API_KEY"
 
 # Why another account can write the checkout's .env $1, or nothing when this account alone can: the checkout directory
 # is held to runtime_env_private_kernel_agent_env's rule for a directory and the file, when there is one, to its rule

@@ -14,26 +14,6 @@ from pathlib import Path
 from hyperloom.orchestrator.trace_analysis import _idle_gate as ig
 
 
-def test_threshold_default(monkeypatch):
-    monkeypatch.delenv(ig.HIGH_IDLE_PCT_THRESHOLD_ENV, raising=False)
-    assert ig.resolve_idle_pct_threshold() == ig.HIGH_IDLE_PCT_THRESHOLD_DEFAULT == 80.0
-
-
-def test_threshold_env_override(monkeypatch):
-    monkeypatch.setenv(ig.HIGH_IDLE_PCT_THRESHOLD_ENV, "42.5")
-    assert ig.resolve_idle_pct_threshold() == 42.5
-
-
-def test_threshold_bad_value_falls_back(monkeypatch):
-    monkeypatch.setenv(ig.HIGH_IDLE_PCT_THRESHOLD_ENV, "not-a-number")
-    assert ig.resolve_idle_pct_threshold() == 80.0
-
-
-def test_threshold_negative_falls_back(monkeypatch):
-    monkeypatch.setenv(ig.HIGH_IDLE_PCT_THRESHOLD_ENV, "-5")
-    assert ig.resolve_idle_pct_threshold() == 80.0
-
-
 def test_high_idle_warning_shape():
     w = ig.build_high_idle_warning(
         idle_pct=91.234,
@@ -50,26 +30,6 @@ def test_high_idle_warning_shape():
 
 
 # Low-compute gate
-
-
-def test_min_compute_threshold_default(monkeypatch):
-    monkeypatch.delenv(ig.LOW_COMPUTE_PCT_THRESHOLD_ENV, raising=False)
-    assert ig.resolve_min_compute_pct_threshold() == ig.LOW_COMPUTE_PCT_THRESHOLD_DEFAULT == 10.0
-
-
-def test_min_compute_threshold_env_override(monkeypatch):
-    monkeypatch.setenv(ig.LOW_COMPUTE_PCT_THRESHOLD_ENV, "20")
-    assert ig.resolve_min_compute_pct_threshold() == 20.0
-
-
-def test_min_compute_threshold_bad_value_falls_back(monkeypatch):
-    monkeypatch.setenv(ig.LOW_COMPUTE_PCT_THRESHOLD_ENV, "nope")
-    assert ig.resolve_min_compute_pct_threshold() == 10.0
-
-
-def test_min_compute_threshold_negative_falls_back(monkeypatch):
-    monkeypatch.setenv(ig.LOW_COMPUTE_PCT_THRESHOLD_ENV, "-1")
-    assert ig.resolve_min_compute_pct_threshold() == 10.0
 
 
 def test_low_compute_warning_shape():

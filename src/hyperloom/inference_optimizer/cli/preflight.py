@@ -28,7 +28,7 @@ from hyperloom_common.llm.llm_config import (
     expand_custom_header_env_refs,
     preferred_agent_backend,
 )
-from hyperloom_common.env import forge_explicitly_enabled
+from hyperloom_common.env import env_bool, forge_explicitly_enabled
 from hyperloom.common.platform_probe import probe_cpu_platform
 from hyperloom_common.pr_monitor_urls import kb_store_url
 from hyperloom.common.provenance import (
@@ -56,10 +56,10 @@ from .ir3_probe import run_ir3_probe_script
 from .preflight_env import (
     _ANTHROPIC_FALLBACK_KEYS,
     _PROVIDER_FALLBACK_KEYS,
+    _apply_gateway_model_defaults,
     _derive_runtime_paths,
     _load_dotenv_fallback,
     _load_kernel_agent_env_fallback,
-    _normalize_legacy_deepseek_env,
     _provider_only_mode,
     _restore_provider_only_mode,
 )
@@ -185,7 +185,7 @@ def _check_serving_framework(args, benchmark_python: str) -> dict[str, Any]:
     framework = _selected_framework(args)
     if framework_registry.is_scriptable(framework):
         return {"status": "skipped", "skip_reason": "scriptable_framework", "target": framework}
-    if os.environ.get(SKIP_FRAMEWORK_CHECK_ENV, "").strip():
+    if env_bool(SKIP_FRAMEWORK_CHECK_ENV):
         print(f"Preflight: {SKIP_FRAMEWORK_CHECK_ENV} set; skipping the {framework} importability check")
         return {"status": "skipped", "skip_reason": "skip_framework_check_env", "target": framework}
     remote_base_url = os.environ.get("BENCHMARK_BASE_URL", "").strip()
@@ -790,11 +790,10 @@ def _normalize_preflight_env(args: argparse.Namespace, install_event: dict[str, 
     _restore_provider_only_mode(provider_mode, provider_snapshot)
     _run_install_step(
         install_event,
-        step_id="normalize_legacy_deepseek_env",
+        step_id="apply_gateway_model_defaults",
         category="normalize",
-        action=_normalize_legacy_deepseek_env,
+        action=_apply_gateway_model_defaults,
     )
-    # After the legacy normalization, which can create the credentials a header references.
     expand_custom_header_env_refs()
 
     # Fail fast on missing credentials after the fallback loaders.

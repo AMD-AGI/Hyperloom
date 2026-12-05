@@ -380,9 +380,7 @@ brief:
   host (`_default_gpu_specialist_capacity()`), so Orchestration may dispatch
   `delegate{action_name='specialist', params={needs_gpu: true, gpu_count: ...}}`
   without any extra flag. Pass `--gpu-specialist-capacity N` to clamp the pool,
-  and `--gpu-specialist-capacity 0` to disable GPU specialists entirely. The
-  legacy `INFERENCE_OPTIMIZER_GPU_SPECIALIST_CAPACITY` env is ignored by the CLI
-  default resolver; use the explicit flag for operator control. When enabled, GPU
+  and `--gpu-specialist-capacity 0` to disable GPU specialists entirely. When enabled, GPU
   specialists serialize against serving through `gpu_research_lane` and
   exclusively own their leased cards: they may start/stop their own servers
   (any port that is not the production serving port 8888), profile, autotune,
@@ -830,8 +828,7 @@ python3 -m hyperloom optimize \
 - Master switch: quantization runs only when `$HYPERLOOM_QUANTIZE_ENABLED` is
   truthy (`1`/`true`/`yes`/`on`). Without it `--quantize` and
   `--quantize-scheme` are **skipped**: the run prints a `QUANTIZATION_SKIPPED:`
-  line, sets `$HYPERLOOM_QUANTIZATION_SKIPPED`, and continues on the
-  un-quantized model. The frontend or operator sets the switch on the sandbox;
+  line and continues on the un-quantized model. The frontend or operator sets the switch on the sandbox;
   do not export it yourself. When a run is skipped for it, report the line and
   that setting `HYPERLOOM_QUANTIZE_ENABLED=1` enables quantization.
 - Behavior: one-shot, **never runs on a resume**. On a failed/unusable
@@ -840,8 +837,7 @@ python3 -m hyperloom optimize \
   With the switch on, the one exception is a **pre-flight scheme/GPU mismatch** via
   `--quantize-scheme` (e.g. `mxfp4` on a gfx942 card): this is **skipped**
   (not a hard stop) and continues on the un-quantized model, emitting a
-  `QUANTIZATION_SKIPPED:` line on stdout and setting
-  `$HYPERLOOM_QUANTIZATION_SKIPPED` so the caller can detect it.
+  `QUANTIZATION_SKIPPED:` line on stdout, which is how the caller detects it.
 - Prerequisites (in addition to the normal Setup): `$QUARK_ROOT` must point at
   a Quark checkout containing `.claude/skills/quark-torch-*`, and the installed
   `amd-quark` package version must match that checkout (install editable from

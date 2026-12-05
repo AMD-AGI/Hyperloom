@@ -8,9 +8,10 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-import os
 import time
 from typing import Any
+
+from hyperloom_common.env import env_float
 
 from .serving import _pd_round_server as pd_round
 from .serving._multi_node_restart_settings import profile_stop_timeout
@@ -45,8 +46,8 @@ async def _open_pd_windows_when_busy(prof_body: dict[str, Any], opened: list[str
     Waits ``HYPERLOOM_MN_PROFILE_WARMUP_S`` (default 60) first. A role whose load cannot be read, or that is still idle
     after ``HYPERLOOM_MN_PROFILE_WARMUP_MAX_S`` (default 1800), is started anyway with a warning.
     """
-    await asyncio.sleep(float(os.environ.get("HYPERLOOM_MN_PROFILE_WARMUP_S", "60") or 60))
-    deadline = time.monotonic() + float(os.environ.get("HYPERLOOM_MN_PROFILE_WARMUP_MAX_S", "1800") or 1800)
+    await asyncio.sleep(env_float("HYPERLOOM_MN_PROFILE_WARMUP_S", 60.0))
+    deadline = time.monotonic() + env_float("HYPERLOOM_MN_PROFILE_WARMUP_MAX_S", 1800.0)
     pending = list(pd_round.PD_PROFILE_ROLES)
     while pending:
         busy = await pd_round.pd_role_busy(pending)

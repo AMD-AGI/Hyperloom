@@ -264,6 +264,22 @@ def bind_source_evidence(config_path: Path, patches: list[dict[str, Any]]) -> No
     config_path.write_text(yaml.safe_dump(config, sort_keys=False), encoding=_ENCODING)
 
 
+#: vLLM's per-step timeout; a profiled step exports its trace inside it, so a profile launch floors it.
+_VLLM_STEP_TIMEOUT_ENV = "VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS"
+_PROFILE_STEP_TIMEOUT_FLOOR_S = 1200
+
+
+def _profile_step_timeout(server_env: Mapping[str, Any], unset_env: list[str]) -> str:
+    """The launch's vLLM step timeout, floored at 1200 s; a value that is not a number is replaced by the floor."""
+    inherited = "" if _VLLM_STEP_TIMEOUT_ENV in unset_env else os.environ.get(_VLLM_STEP_TIMEOUT_ENV, "")
+    raw = str(server_env.get(_VLLM_STEP_TIMEOUT_ENV) or inherited).strip()
+    try:
+        current = int(float(raw)) if raw else 0
+    except ValueError:
+        current = 0
+    return str(max(_PROFILE_STEP_TIMEOUT_FLOOR_S, current))
+
+
 def enable_profile(config_path: Path) -> None:
     """Prepare TraceLens instrumentation and fill any missing AgentX capture settings.
 
@@ -299,9 +315,7 @@ def enable_profile(config_path: Path) -> None:
     if patch.sitecustomize:
         apply_sglang_shape_tool(profile_env, shape_discovery=shape_discovery_enabled(bench))
     if framework == "vllm":
-        name = "VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS"
-        inherited = "1200" if name in launch["unset_env"] else os.environ.get(name, "1200")
-        profile_env[name] = str(max(1200, int(server_env.get(name, inherited))))
+        profile_env[_VLLM_STEP_TIMEOUT_ENV] = _profile_step_timeout(server_env, launch["unset_env"])
     apply_launch_changes(bench, LaunchChanges(env=profile_env))
     torch_profiler = bench.setdefault("profiler", {}).setdefault("torch_profiler", {})
     torch_profiler["enabled"] = True

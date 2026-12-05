@@ -64,7 +64,6 @@ def _run_with_sitecustomize(tmp_path, *, torch_root, extra_env=None, program=_US
         {
             "HL_TUNABLEOP_MODE": "candidate",
             "HL_TUNABLEOP_FILE": str(candidate_file),
-            "HL_TUNABLEOP_VERBOSE": "1",
             "PYTHONPATH": os.pathsep.join([str(site_dir), str(torch_root)]),
         }
     )

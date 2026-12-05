@@ -165,30 +165,14 @@ CLAUDE_GATEWAY_SIGNAL_KEYS: tuple[str, ...] = (
     "OPENAI_CUSTOM_HEADERS",
 )
 
-# Retired provider-specific variables.
-LEGACY_DEEPSEEK_ENV_KEYS: tuple[str, ...] = (
-    "DEEPSEEK_API_KEY",
-    "DEEPSEEK_BASE_URL",
-    "DEEPSEEK_MODEL",
-)
-
-_DEEPSEEK_ANTHROPIC_BASE_URL = "https://api.deepseek.com/anthropic"
-_DEEPSEEK_OPENAI_BASE_URL = "https://api.deepseek.com/v1"
-_DEEPSEEK_MODEL = "deepseek-v4-pro"
-
-# Hosts known to serve the Anthropic protocol on ``/anthropic`` and OpenAI chat-completions on ``/v1``.
-_DUAL_PROTOCOL_HOSTS: frozenset[str] = frozenset({"api.deepseek.com"})
-
 # Gateways that serve only their own models.
-_HOST_DEFAULT_MODELS: dict[str, str] = {"api.deepseek.com": _DEEPSEEK_MODEL}
+_HOST_DEFAULT_MODELS: dict[str, str] = {"api.deepseek.com": "deepseek-v4-pro"}
 
-# The retired variables are Anthropic-side shaped, so they are adopted only when that whole side is empty -- and then
-# for BOTH protocols, since they describe one gateway.
 _ANTHROPIC_SIDE_KEYS: tuple[str, ...] = ("ANTHROPIC_BASE_URL", *ANTHROPIC_CREDENTIAL_ENV_ORDER)
 _OPENAI_SIDE_KEYS: tuple[str, ...] = ("OPENAI_BASE_URL", "OPENAI_API_KEY")
 
 # A managed gateway carries the credential itself, so it can drive the Claude CLI without naming a key.
-_ANTHROPIC_MANAGED_GATEWAY_ENVS: tuple[str, ...] = ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX")
+_ANTHROPIC_MANAGED_GATEWAY_ENVS: tuple[str, ...] = ("CLAUDE_CODE_USE_BEDROCK",)
 
 # The agent CLIs that can drive this repository's agentic roles.
 AGENT_BACKEND_CLAUDE = "claude"
@@ -233,7 +217,7 @@ def anthropic_agent_credentialed(env: Mapping[str, str] | None = None) -> bool:
     carry the credential themselves and so name no key. It is a predicate of its
     own rather than a widening of that one because the credential checks in
     ``cli/credentials.py`` hand a key to the Anthropic Messages API or persist it
-    to ``~/.claude/config.json``, and a Bedrock or Vertex box satisfies neither.
+    to ``~/.claude/config.json``, and a Bedrock box satisfies neither.
     """
     source = env if env is not None else os.environ
     if has_anthropic_credential(source):
@@ -366,64 +350,6 @@ ANTHROPIC_CONNECT_RETRIES = 2
 _ANTHROPIC_CONNECT_BACKOFF_S = 0.5
 
 
-def _is_dual_protocol_host(url: str | None) -> bool:
-    """True when ``url`` points at a known ``/anthropic`` + ``/v1`` gateway."""
-    if not url:
-        return False
-    return urlsplit(str(url).strip()).hostname in _DUAL_PROTOCOL_HOSTS
-
-
-def dual_protocol_endpoint_pair(base_url: str) -> tuple[str, str]:
-    """Return ``(anthropic_base_url, openai_base_url)`` for a dual-protocol gateway."""
-    base = base_url.strip().rstrip("/")
-    if not base:
-        return _DEEPSEEK_ANTHROPIC_BASE_URL, _DEEPSEEK_OPENAI_BASE_URL
-    lowered = base.lower()
-    # Swap the trailing path segment when a recognized protocol suffix is present.
-    if lowered.endswith("/anthropic"):
-        return base, f"{base.rsplit('/', 1)[0]}/v1"
-    if lowered.endswith("/v1"):
-        return f"{base.rsplit('/', 1)[0]}/anthropic", base
-    # No recognized protocol suffix.
-    if _is_dual_protocol_host(base):
-        parsed = urlsplit(base)
-        if not parsed.path or parsed.path == "/":
-            return f"{base}/anthropic", f"{base}/v1"
-    return base, f"{base}/v1"
-
-
-def deepseek_compat_env(env: Mapping[str, str] | None = None) -> dict[str, str]:
-    """Translate a legacy ``DEEPSEEK_*`` configuration into the standard variables."""
-    source = env if env is not None else os.environ
-    api_key = (source.get("DEEPSEEK_API_KEY") or "").strip()
-    legacy_url = (source.get("DEEPSEEK_BASE_URL") or "").strip()
-    if not api_key and not legacy_url:
-        return {}
-    if has_anthropic_side(source):
-        return {}
-
-    anthropic_url, openai_url = dual_protocol_endpoint_pair(legacy_url)
-    model = (source.get("DEEPSEEK_MODEL") or "").strip() or _DEEPSEEK_MODEL
-    candidates: dict[str, str] = {
-        "ANTHROPIC_BASE_URL": anthropic_url,
-        "CLAUDE_MODEL": model,
-        # GEAKv4 drives Claude Code with its own model variable, so it follows whichever Claude model is actually in
-        # effect -- an explicit CLAUDE_MODEL must not be contradicted by the gateway default.
-        "GEAK_CLAUDE_MODEL": (source.get("CLAUDE_MODEL") or "").strip() or model,
-    }
-    if api_key:
-        # Two spellings of one credential: x-api-key and bearer.
-        candidates["ANTHROPIC_API_KEY"] = api_key
-        candidates["ANTHROPIC_AUTH_TOKEN"] = api_key
-    # The OpenAI side is adopted only when it is entirely free.
-    if not has_openai_side(source):
-        candidates["OPENAI_BASE_URL"] = openai_url
-        candidates["CODEX_MODEL"] = model
-        if api_key:
-            candidates["OPENAI_API_KEY"] = api_key
-    return {key: value for key, value in candidates.items() if value and not (source.get(key) or "").strip()}
-
-
 def endpoint_default_model(base_url: str | None) -> str:
     """Return the model a known gateway host serves, or ``""`` for anything else."""
     if not base_url:
@@ -434,16 +360,14 @@ def endpoint_default_model(base_url: str | None) -> str:
 def provider_model_defaults(env: Mapping[str, str] | None = None) -> dict[str, str]:
     """Return the model variables implied by the configured endpoints."""
     source = env if env is not None else os.environ
-    resolved = dict(source)
-    resolved.update(deepseek_compat_env(resolved))
-    claude_model = (resolved.get("CLAUDE_MODEL") or "").strip() or endpoint_default_model(
-        resolved.get("ANTHROPIC_BASE_URL")
+    claude_model = (source.get("CLAUDE_MODEL") or "").strip() or endpoint_default_model(
+        source.get("ANTHROPIC_BASE_URL")
     )
-    codex_model = (resolved.get("CODEX_MODEL") or "").strip() or endpoint_default_model(resolved.get("OPENAI_BASE_URL"))
+    codex_model = (source.get("CODEX_MODEL") or "").strip() or endpoint_default_model(source.get("OPENAI_BASE_URL"))
     candidates = {
         "CLAUDE_MODEL": claude_model,
         "CODEX_MODEL": codex_model,
-        "GEAK_CLAUDE_MODEL": (resolved.get("GEAK_CLAUDE_MODEL") or "").strip() or claude_model,
+        "GEAK_CLAUDE_MODEL": (source.get("GEAK_CLAUDE_MODEL") or "").strip() or claude_model,
     }
     return {key: value for key, value in candidates.items() if value and not (source.get(key) or "").strip()}
 
@@ -662,16 +586,15 @@ def claude_sdk_env_options(
 ) -> dict[str, object]:
     """Return Claude SDK options that isolate a run from global Claude config."""
     source = dict(env if env is not None else os.environ)
-    # Callers that never reach CLI preflight (library-mode backends) may still carry a legacy DeepSeek configuration;
-    # normalize before probing signals.
-    source.update(deepseek_compat_env(source))
     if not any((source.get(key) or "").strip() for key in CLAUDE_GATEWAY_SIGNAL_KEYS):
         return {}
 
     source = with_synthesized_anthropic_keys(source)
     # Claude/Anthropic side reads only ANTHROPIC_CUSTOM_HEADERS.
     if source.get("ANTHROPIC_CUSTOM_HEADERS"):
-        source["ANTHROPIC_CUSTOM_HEADERS"] = expand_env_refs(source["ANTHROPIC_CUSTOM_HEADERS"], source)
+        source["ANTHROPIC_CUSTOM_HEADERS"] = expand_env_refs(
+            source["ANTHROPIC_CUSTOM_HEADERS"], source, only=HEADER_REF_ALLOWLIST
+        )
     # Disable the advisor-tool beta header by default since strict gateways reject it.
     source.setdefault("CLAUDE_CODE_DISABLE_ADVISOR_TOOL", "1")
     if model:
@@ -692,7 +615,7 @@ def apply_reasoning_effort(
     ``max`` is a Claude-only level and comes back a 400 here, so it is sent as ``xhigh``.
     """
     source = env if env is not None else os.environ
-    raw = source.get("HYPERLOOM_REASONING_EFFORT") or source.get("OPENAI_REASONING_EFFORT") or ""
+    raw = source.get("HYPERLOOM_REASONING_EFFORT") or ""
     val = gateway_reasoning_effort(raw)
     if val:
         params["reasoning_effort"] = val
@@ -1123,7 +1046,6 @@ __all__ = [
     "DEFAULT_CLAUDE_MODEL",
     "DEFAULT_CODEX_MODEL",
     "DEFAULT_DEEPSEEK_HARNESS_MODEL",
-    "LEGACY_DEEPSEEK_ENV_KEYS",
     "LLMConfigError",
     "OpenAIClientConfig",
     "UNRUNNABLE_AGENT_RANK",
@@ -1143,10 +1065,8 @@ __all__ = [
     "claude_agent_sdk_installed",
     "claude_sdk_env_options",
     "codex_agent_sdk_installed",
-    "deepseek_compat_env",
     "deepseek_harness_sdk_installed",
     "derive_openai_base_url",
-    "dual_protocol_endpoint_pair",
     "endpoint_default_model",
     "expand_custom_header_env_refs",
     "get_anthropic_client",

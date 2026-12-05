@@ -27,7 +27,7 @@ from ._trace_split import (
     UNSPLIT_MODE,
     TraceSplitJob,
     copy_unsplit_trace,
-    default_split_num_steps,
+    DEFAULT_SPLIT_NUM_STEPS,
     run_trace_split,
 )
 
@@ -113,7 +113,7 @@ def _decode_chunk(
     if mode == UNSPLIT_MODE:
         return copy_unsplit_trace(trace_path, split_dir)
     options = SimpleNamespace(
-        split_num_steps=default_split_num_steps(),
+        split_num_steps=DEFAULT_SPLIT_NUM_STEPS,
         steady_state_mode=mode,
         budget_minutes=_SPLIT_BUDGET_MINUTES,
         split_llm_inference=False,

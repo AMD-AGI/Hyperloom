@@ -30,7 +30,6 @@ def test_env_only_mapping():
         "FRAMEWORK": "sglang",
         "GPU_TYPE": "MI355X",
         "HYPERLOOM_GFX_ARCH": "gfx950",
-        "HYPERLOOM_GRAPH_MODE": "graph_capture",
         "TP": "1",
         "EP": "8",
         "PRECISION": "bf16",
@@ -43,7 +42,6 @@ def test_env_only_mapping():
     assert p["framework"] == "sglang"
     assert p["gpu_type"] == "MI355X"
     assert p["gfx_arch"] == "gfx950"
-    assert p["graph_mode"] == "graph_capture"
     assert p["tp"] == 1 and p["ep"] == 8
     assert p["dtype"] == "bf16"
     assert p["concurrency"] == 64
@@ -69,7 +67,6 @@ def test_args_override_env():
         isl=1024,
         osl=2048,
         precision="fp8",
-        graph_mode="eager",
         model="/models/DeepSeek-V4-Flash",
         model_display_name="DeepSeek-V4-Flash",
     )
@@ -79,7 +76,6 @@ def test_args_override_env():
     assert p["tp"] == 1 and p["ep"] == 4
     assert p["isl"] == 1024 and p["osl"] == 2048
     assert p["dtype"] == "fp8"
-    assert p["graph_mode"] == "eager"
     assert p["model_path"] == "/models/DeepSeek-V4-Flash"
     assert p["model_name"] == "DeepSeek-V4-Flash"
 
@@ -99,7 +95,6 @@ def test_missing_degrades_to_none_never_raises():
         "framework",
         "gpu_type",
         "gfx_arch",
-        "graph_mode",
         "tp",
         "ep",
         "dtype",
@@ -166,16 +161,10 @@ def test_server_args_hash_stable_and_sensitive():
     assert server_args_hash([]) == ""
 
 
-def test_server_args_from_env_string_tokenized():
-    p = build_provenance(args=None, env={"SERVER_ARGS": "--tp 1 --mem-fraction 0.9"}, probe=False)
+def test_server_args_string_tokenized():
+    p = build_provenance(args=_ns(server_args="--tp 1 --mem-fraction 0.9"), env={}, probe=False)
     assert p["server_args"] == ["--tp", "1", "--mem-fraction", "0.9"]
     assert p["server_args_hash"]  # non-empty
-
-
-def test_server_args_from_args_list_preferred_over_env():
-    args = _ns(server_args=["--x", "1"])
-    p = build_provenance(args=args, env={"SERVER_ARGS": "--y 2"}, probe=False)
-    assert p["server_args"] == ["--x", "1"]
 
 
 def test_int_coercion_rejects_garbage():
@@ -224,7 +213,7 @@ def pid1_cgroup(monkeypatch, tmp_path):
 
 def test_detect_image_env_wins_over_markers(monkeypatch):
     monkeypatch.setattr(_prov, "_read_first_line", lambda p: "myrepo/img:tag")
-    assert _prov.detect_image({"CONTAINER_IMAGE": " env/img:1 "}) == "env/img:1"
+    assert _prov.detect_image({"HYPERLOOM_IMAGE": " env/img:1 "}) == "env/img:1"
 
 
 def test_detect_image_none_when_absent(pid1_cgroup):

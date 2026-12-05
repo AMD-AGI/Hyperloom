@@ -30,9 +30,6 @@ _HUGE_MAX_POS = 1_024_000
 def _hermetic_env(monkeypatch):
     """Clear the workload env knobs so the rendered YAML is hermetic."""
     for key in (
-        "SGLANG_CONTEXT_HEADROOM_TOKENS",
-        "SGLANG_CONTEXT_FLOOR_TOKENS",
-        "SGLANG_WATCHDOG_TIMEOUT",
         "CONC",
         "ISL",
         "OSL",
@@ -134,20 +131,6 @@ def test_cap_uses_floor_for_small_workload():
 def test_cap_uses_workload_plus_headroom_above_floor():
     # 4096 + 4096 + 2048 = 10240 > 8192 -> workload+headroom wins.
     assert resolve_sglang_context_cap(4096, 4096) == 10240
-
-
-def test_cap_reads_env_overrides(monkeypatch):
-    monkeypatch.setenv("SGLANG_CONTEXT_HEADROOM_TOKENS", "1024")
-    monkeypatch.setenv("SGLANG_CONTEXT_FLOOR_TOKENS", "4096")
-    assert resolve_sglang_context_cap(2048, 2048) == 2048 + 2048 + 1024
-    assert resolve_sglang_context_cap(256, 256) == 4096
-
-
-@pytest.mark.parametrize("bad", ["", "  ", "abc", "1.5", "-5"])
-def test_cap_bad_env_falls_back_to_default(monkeypatch, bad):
-    monkeypatch.setenv("SGLANG_CONTEXT_HEADROOM_TOKENS", bad)
-    monkeypatch.setenv("SGLANG_CONTEXT_FLOOR_TOKENS", bad)
-    assert resolve_sglang_context_cap(256, 256) == 8192
 
 
 # inject_sglang_context_length (pure helper)

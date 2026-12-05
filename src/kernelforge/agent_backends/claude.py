@@ -689,7 +689,7 @@ class ClaudeBackend:
             # MCP tools are not part of the built-in set and are carried by
             # ``allowed_tools`` alone.
             "tools": _builtin_tools(declared_tools),
-            "permission_mode": (policy.permission_mode or os.environ.get("FORGE_PERMISSION_MODE", "acceptEdits")),
+            "permission_mode": policy.permission_mode or "acceptEdits",
         }
         if policy.max_turns is not None:
             options["max_turns"] = policy.max_turns

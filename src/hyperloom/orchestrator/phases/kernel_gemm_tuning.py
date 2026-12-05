@@ -36,6 +36,8 @@ def _gemm_candidate_runtime(tuner_name: str, env: Mapping[str, str]) -> dict[str
 
 # Last-resort location of the aiter checkout inside the standard serving container.
 _CONTAINER_AITER_CONFIG_DIR = Path("/sgl-workspace/aiter/aiter/configs")
+#: Where aiter writes the merged runtime config tables it loads.
+_AITER_RUNTIME_CONFIG_DIR = Path("/tmp/aiter_configs")
 #: What the lane says it does while it holds this host's preflight lock (``_aiter_serving_once``), moving serving modules
 #: aside: never while a launch preflight of another session builds or installs them.
 _GEMM_LANE_MOVE = "the GEMM tuning lane's move of serving modules"
@@ -483,9 +485,6 @@ class _GemmTuningMixin:
         import importlib.util
 
         config_dirs: list[Path] = []
-        explicit_root = os.environ.get("AITER_ROOT_DIR", "").strip()
-        if explicit_root:
-            config_dirs.extend((Path(explicit_root) / "aiter" / "configs", Path(explicit_root) / "configs"))
         try:
             spec = importlib.util.find_spec("aiter")
         except (ImportError, ValueError):
@@ -505,8 +504,7 @@ class _GemmTuningMixin:
         config_dirs: list[Path], *, runtime_filename: str, tuned_stem: str, untuned_stem: str
     ) -> tuple[list[Path], Path | None]:
         # The complete runtime tables to merge the candidate into, plus the dir that defines their keys.
-        cache_dir = os.environ.get("INFERENCE_OPTIMIZER_AITER_CONFIG_CACHE_DIR", "/tmp/aiter_configs")
-        runtime_path = Path(cache_dir) / runtime_filename
+        runtime_path = _AITER_RUNTIME_CONFIG_DIR / runtime_filename
         if runtime_path.is_file():
             keys_from = next((d for d in config_dirs if (d / f"{untuned_stem}.csv").is_file()), None)
             return [runtime_path], keys_from

@@ -44,7 +44,7 @@ export KERNEL_OPT_BACKEND_ORDER=forge
 Nothing else has to be installed or configured for this:
 
 - KernelForge is vendored into Hyperloom. There is no repository to clone and
-  no `FORGE_PATH` to point anywhere.
+  no path to point anywhere.
 - The runtime installer already installs the `claude` CLI that the forge
   backend drives, unconditionally — the backend is chosen per session, later.
 - Forge reuses the LLM credentials setup already wrote. It reads

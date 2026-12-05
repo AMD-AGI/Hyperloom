@@ -547,10 +547,12 @@ class TestForgeGemmRuntimeConfigMerge:
             + "gfx950,256,64,512,7168,asm,4,1,8.0,new_kernel\n",
             encoding="utf-8",
         )
-        monkeypatch.setenv("AITER_ROOT_DIR", str(aiter_root))
-        monkeypatch.setenv(
-            "INFERENCE_OPTIMIZER_AITER_CONFIG_CACHE_DIR",
-            str(tmp_path / "missing-runtime-cache"),
+        monkeypatch.setattr(
+            "importlib.util.find_spec", lambda _name: SimpleNamespace(origin=str(aiter_root / "aiter" / "__init__.py"))
+        )
+        monkeypatch.setattr(
+            "hyperloom.orchestrator.phases.kernel_gemm_tuning._AITER_RUNTIME_CONFIG_DIR",
+            tmp_path / "missing-runtime-cache",
         )
 
         merged_path = phase._merge_gemm_candidate_with_runtime(
@@ -589,10 +591,12 @@ class TestForgeGemmRuntimeConfigMerge:
             tuned_header + "gfx950,256,64,7168,2048,128,8,Silu,bf16,fp8,fp8,per_token,1,0,3,7.0,tuned_per_token\n",
             encoding="utf-8",
         )
-        monkeypatch.setenv("AITER_ROOT_DIR", str(aiter_root))
-        monkeypatch.setenv(
-            "INFERENCE_OPTIMIZER_AITER_CONFIG_CACHE_DIR",
-            str(tmp_path / "missing-runtime-cache"),
+        monkeypatch.setattr(
+            "importlib.util.find_spec", lambda _name: SimpleNamespace(origin=str(aiter_root / "aiter" / "__init__.py"))
+        )
+        monkeypatch.setattr(
+            "hyperloom.orchestrator.phases.kernel_gemm_tuning._AITER_RUNTIME_CONFIG_DIR",
+            tmp_path / "missing-runtime-cache",
         )
 
         merged_path = phase._merge_gemm_candidate_with_runtime("AITER_CONFIG_FMOE", str(candidate))
@@ -622,16 +626,15 @@ class TestForgeGemmRuntimeConfigMerge:
         fake = _make_integrate([{"decision": "KEEP", "new_tput": 110.0, "gain_pct": 10.0}])
         monkeypatch.setattr(krh_mod, "integrate_handler", fake)
         monkeypatch.setattr("importlib.util.find_spec", lambda _name: None)
-        monkeypatch.delenv("AITER_ROOT_DIR", raising=False)
         # The merge also probes the baked-in container config dir, which really exists on an aiter image.
         monkeypatch.setattr(
             kernel_gemm_tuning_mod,
             "_CONTAINER_AITER_CONFIG_DIR",
             tmp_path / "missing-container-configs",
         )
-        monkeypatch.setenv(
-            "INFERENCE_OPTIMIZER_AITER_CONFIG_CACHE_DIR",
-            str(tmp_path / "missing-runtime-cache"),
+        monkeypatch.setattr(
+            "hyperloom.orchestrator.phases.kernel_gemm_tuning._AITER_RUNTIME_CONFIG_DIR",
+            tmp_path / "missing-runtime-cache",
         )
         # Point the last-resort container config dir at a non-existent path so the "no complete aiter config anywhere"
         # branch is exercised even on a dev box that has the real /sgl-workspace/aiter checkout mounted.

@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 
-from hyperloom_common.env import env_int
+from hyperloom_common.env import env_float, env_int
 from hyperloom.inference_optimizer import multi_node
 
 # Default /health poll timeout; override per-run via HYPERLOOM_MN_HEALTH_WAIT_S.
@@ -26,7 +26,7 @@ PROFILE_START_TIMEOUT_S = 30.0
 
 def profile_stop_timeout() -> float:
     """HTTP timeout in seconds of an engine profile stop request, which returns after the trace export."""
-    return float(os.environ.get("HYPERLOOM_MN_STOP_PROFILE_TIMEOUT_S", "600") or 600)
+    return env_float("HYPERLOOM_MN_STOP_PROFILE_TIMEOUT_S", 600.0)
 
 
 @dataclass(frozen=True)
@@ -38,7 +38,6 @@ class RestartSettings:
     health_wait_explicit: bool
     health_wait_aiter_s: int
     health_poll_s: int
-    worker_port: int
     worker_wedge_grace_s: int
     worker_crash_grace_s: int
     completion_probe_count: int
@@ -62,7 +61,6 @@ class RestartSettings:
             health_wait_explicit=bool((os.environ.get("HYPERLOOM_MN_HEALTH_WAIT_S") or "").strip()),
             health_wait_aiter_s=env_int("HYPERLOOM_MN_HEALTH_WAIT_AITER_S", 1800),
             health_poll_s=env_int("HYPERLOOM_MN_HEALTH_POLL_S", 10),
-            worker_port=env_int("HYPERLOOM_MN_WORKER_PORT", 30000),
             worker_wedge_grace_s=env_int("HYPERLOOM_MN_WORKER_WEDGE_GRACE_S", 420),
             worker_crash_grace_s=env_int("HYPERLOOM_MN_WORKER_CRASH_GRACE_S", 45),
             completion_probe_count=env_int("HYPERLOOM_MN_COMPLETION_PROBE_COUNT", 2),

@@ -321,8 +321,6 @@ prepare_vllm_image_git_tree() {
        [ "$upstream_ref" != "$VLLM_IMAGE_SOURCE_COMMIT" ]; then
       die "vLLM image source HEAD is not the managed synthetic baseline: ${root}"; return 1
     fi
-    export VLLM_IMAGE_UPSTREAM_SHA="$VLLM_IMAGE_SOURCE_COMMIT"
-    export VLLM_IMAGE_BASELINE_SHA="$head"
     return 0
   fi
   git -C "$root" fetch --quiet origin "$VLLM_IMAGE_SOURCE_COMMIT" ||
@@ -332,10 +330,7 @@ prepare_vllm_image_git_tree() {
      ! GIT_INDEX_FILE="$index_tmp" git -C "$root" add -u -- .; then
     rm -f "$index_tmp"; die "failed to capture vLLM image tracked deltas"; return 1
   fi
-  commit_image_baseline "$root" "$VLLM_IMAGE_SOURCE_COMMIT" "$index_tmp" "Hyperloom prebuilt vLLM image baseline" ||
-    return 1
-  export VLLM_IMAGE_UPSTREAM_SHA="$VLLM_IMAGE_SOURCE_COMMIT"
-  export VLLM_IMAGE_BASELINE_SHA="$IMAGE_BASELINE_SHA"
+  commit_image_baseline "$root" "$VLLM_IMAGE_SOURCE_COMMIT" "$index_tmp" "Hyperloom prebuilt vLLM image baseline"
 }
 
 copy_missing_vllm_wheel_artifacts() {
@@ -444,9 +439,7 @@ persist_vllm_image_source_env() {
     "FRAMEWORK_REPO_PATH=${VLLM_IMAGE_SOURCE_ROOT}" \
     "VLLM_REPO_PATH=${VLLM_IMAGE_SOURCE_ROOT}" \
     "VLLM_DIR=${VLLM_IMAGE_SOURCE_ROOT}" \
-    "HYPERLOOM_VLLM_IMAGE_SOURCE=1" \
-    "VLLM_IMAGE_UPSTREAM_SHA=${VLLM_IMAGE_UPSTREAM_SHA}" \
-    "VLLM_IMAGE_BASELINE_SHA=${VLLM_IMAGE_BASELINE_SHA}"; do
+    "HYPERLOOM_VLLM_IMAGE_SOURCE=1"; do
     name="${pair%%=*}"
     value="${pair#*=}"
     if grep -q "^export ${name}=" "$KERNEL_AGENT_ENV" 2>/dev/null; then
@@ -513,52 +506,6 @@ preflight_load_dotenv() {
   fi
 }
 
-# Translate a retired DEEPSEEK_* configuration into the standard variables.
-# DeepSeek is a dual-protocol gateway, not a third provider: /anthropic speaks
-# the Anthropic API and /v1 speaks OpenAI chat-completions, both with the same
-# key. Endpoint and model derivation matches
-# hyperloom_common.llm.llm_config.deepseek_compat_env.
-normalize_legacy_deepseek_env() {
-  [ -n "${DEEPSEEK_API_KEY:-}" ] || [ -n "${DEEPSEEK_BASE_URL:-}" ] || return 0
-  # Adopt the gateway whole or not at all. Anything already on the Anthropic
-  # side means the retired variables are stale leftovers: half-adopting them
-  # would send an explicit Anthropic credential to DeepSeek's host.
-  if [ -n "${ANTHROPIC_BASE_URL:-}" ] || [ -n "${ANTHROPIC_API_KEY:-}" ] \
-     || [ -n "${ANTHROPIC_AUTH_TOKEN:-}" ] || [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
-    warn "DEEPSEEK_* is retired and ignored here: the Anthropic side is already configured"
-    return 0
-  fi
-  local base lowered anthropic_url openai_url model
-  base="${DEEPSEEK_BASE_URL:-}"
-  base="${base%/}"
-  # Case-insensitive match (AMD spells it /Anthropic); ${base%/*} drops the
-  # final segment whatever its casing.
-  lowered="$(printf '%s' "$base" | tr '[:upper:]' '[:lower:]')"
-  case "$lowered" in
-    "")           anthropic_url="https://api.deepseek.com/anthropic"; openai_url="https://api.deepseek.com/v1" ;;
-    */anthropic)  anthropic_url="$base"; openai_url="${base%/*}/v1" ;;
-    */v1)         anthropic_url="${base%/*}/anthropic"; openai_url="$base" ;;
-    https://api.deepseek.com|http://api.deepseek.com)
-                  anthropic_url="${base}/anthropic"; openai_url="${base}/v1" ;;
-    *)            anthropic_url="$base"; openai_url="${base}/v1" ;;
-  esac
-  model="${DEEPSEEK_MODEL:-deepseek-v4-pro}"
-  export ANTHROPIC_BASE_URL="$anthropic_url"
-  [ -n "${DEEPSEEK_API_KEY:-}" ] && export ANTHROPIC_API_KEY="$DEEPSEEK_API_KEY"
-  [ -n "${CLAUDE_MODEL:-}" ] || export CLAUDE_MODEL="$model"
-  # GEAKv4 follows whichever Claude model is actually in effect.
-  [ -n "${GEAK_CLAUDE_MODEL:-}" ] || export GEAK_CLAUDE_MODEL="${CLAUDE_MODEL:-$model}"
-  # The OpenAI side is adopted only when it is entirely free; otherwise some
-  # other gateway already runs there and keeps its own key and model.
-  if [ -z "${OPENAI_BASE_URL:-}" ] && [ -z "${OPENAI_API_KEY:-}" ]; then
-    export OPENAI_BASE_URL="$openai_url"
-    [ -n "${DEEPSEEK_API_KEY:-}" ] && export OPENAI_API_KEY="$DEEPSEEK_API_KEY"
-    [ -n "${CODEX_MODEL:-}" ] || export CODEX_MODEL="$model"
-  fi
-  unset DEEPSEEK_API_KEY DEEPSEEK_BASE_URL DEEPSEEK_MODEL
-  warn "DEEPSEEK_* is retired; normalized to ANTHROPIC_*/OPENAI_*"
-}
-
 # Reject one provider's base URL paired with only the other provider's key.
 preflight_reject_cross_provider() {
   local a_key a_endpoint conflict=""
@@ -596,7 +543,6 @@ EOF
 
 preflight_validate_credentials() {
   preflight_load_dotenv
-  normalize_legacy_deepseek_env
   local missing=()
   local has_anthropic=0 has_openai=0
   # Each side needs its own base URL and key; an unset side is fine.
@@ -1048,19 +994,14 @@ ensure_hosted_extra() {
 # --- 1b. forge GEMM tuning (`kernelforge gemm-tune`) ---
 # Nothing to install: the tuner is a subpackage of the kernelforge that ships in
 # this distribution, so `pip install -e "${REPO_ROOT}[test]"` above already put
-# it in place. It used to be its own wheel, resolved from a checkout via
-# FORGE_GEMM_TUNE_ROOT / FORGE_PATH and pip-installed editable on the side; that
-# whole resolver is gone with the separate distribution. What remains is worth
-# keeping as a probe, because a partial install shows up here rather than in the
-# middle of a tuning run.
+# it in place. It stays as a probe, because a partial install shows up here
+# rather than in the middle of a tuning run.
 ensure_forge_gemm_tune() {
   # Ask whether the subcommand is REGISTERED, not merely whether the module
   # imports. Tuning runs as `python -m kernelforge.cli gemm-tune run`, and a
   # tree whose module imports fine while the command never registered passes an
   # import probe and then dies mid-run on "No such command 'gemm-tune'".
   # Registration happens at import, so main.commands is populated by then.
-  # (Absorbed from the FORGE_PATH-era probe this replaced, which learned the
-  # same lesson against a checkout instead of against a packaged subpackage.)
   local probe='
 import sys
 import kernelforge.workflows.gemm_tune.pipeline  # noqa: F401
@@ -1812,23 +1753,6 @@ ensure_bubblewrap
 # forge session inherits still gets rocprof-compute + pandas<3.
 ensure_rocprof_compute
 
-_write_specialist_secret_env_opt_in() {
-  if [ "$DRY_RUN" -eq 1 ] || [ "$CHECK_ONLY" -eq 1 ]; then
-    log "would append HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=1 to ${KERNEL_AGENT_ENV}"
-    return 0
-  fi
-  runtime_env_private_kernel_agent_env "$KERNEL_AGENT_ENV" write || die "kernel-agent env file not updated"
-  if [ -f "$KERNEL_AGENT_ENV" ] && grep -q '^export HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=' "$KERNEL_AGENT_ENV" 2>/dev/null; then
-    sed -i 's|^export HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=.*|export HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=1|' "$KERNEL_AGENT_ENV"
-  else
-    {
-      echo ""
-      echo "# Production bootstrap: specialist subprocesses need env credentials unless claude CLI auth is preconfigured"
-      echo "export HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=1"
-    } >> "$KERNEL_AGENT_ENV"
-  fi
-}
-
 # Runtime caches a framework checkout writes into itself without ignoring them.
 IMAGE_BASELINE_RUNTIME_CACHES=("aiter/jit/flydsl_cache/")
 IMAGE_BASELINE_UNTRACKED_LIMIT_BYTES=$((256 * 1024 * 1024))
@@ -1923,7 +1847,6 @@ PY
   fi
 }
 
-_write_specialist_secret_env_opt_in
 _probe_framework_source_roots
 pin_framework_image_baselines
 

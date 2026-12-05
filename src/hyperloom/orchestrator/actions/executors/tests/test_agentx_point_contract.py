@@ -254,8 +254,6 @@ def test_profile_uses_same_workload(source, tmp_path, monkeypatch):
     monkeypatch.setenv("HYPERLOOM_ENABLE_PATCH", "0")
     monkeypatch.setattr(_server_patcher, "resolve_sglang_shape_mode", lambda: "patched")
     monkeypatch.delenv("PROFILE_OSL", raising=False)
-    monkeypatch.delenv("HYPERLOOM_PROFILE_MAX_ITERS", raising=False)
-    monkeypatch.delenv("HYPERLOOM_PROFILE_DELAY_ITERS", raising=False)
     rendered = materialize_benchmark_config(source, tmp_path / "profile")
     enable_profile(rendered)
     bench = load_benchmark(rendered)

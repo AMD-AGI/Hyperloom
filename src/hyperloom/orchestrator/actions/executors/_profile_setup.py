@@ -23,7 +23,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Callable, Mapping, NamedTuple
 
-from hyperloom_common.env import env_bool, env_flag, is_truthy
+from hyperloom_common.env import env_bool, is_truthy
 from hyperloom.common.workload_defaults import DEFAULT_CONC, DEFAULT_OSL
 from hyperloom.inference_optimizer.model_config_utils import model_is_gemma2
 from hyperloom.inference_optimizer.runtime_environment import prepend_launch_path
@@ -56,10 +56,9 @@ _SPECULATIVE_BOUNDS = (
     (re.compile(r"--speculative[-_]num[-_]draft[-_]tokens[=\s]+(\d+)"), 0),
 )
 _SPECULATIVE_FALLBACK_TOKENS_PER_STEP = 8
-# vLLM ``--profiler-config`` keys that bound the capture window, and the delay an operator-set window defaults to.
+# vLLM ``--profiler-config`` keys that bound the capture window.
 _DELAY_ITERATIONS = "delay_iterations"
 _MAX_ITERATIONS = "max_iterations"
-_DEFAULT_PROFILE_DELAY_ITERS = 8
 #: The ``PROFILE_EXTRA_BODY`` keys that bound SGLang's capture window, in engine forward steps: its delay and length.
 SGLANG_START_STEP, SGLANG_NUM_STEPS = "start_step", "num_steps"
 _VLLM_DELAY_FLAG = re.compile(r"(--profiler-config\.delay_iterations[=\s]+)\d+")
@@ -148,7 +147,7 @@ def _tracelens_patch_enabled() -> bool:
     Returns:
         True when runtime patching is enabled (default), else False.
     """
-    return os.environ.get("HYPERLOOM_ENABLE_PATCH", "1").strip() != "0"
+    return env_bool("HYPERLOOM_ENABLE_PATCH", default=True)
 
 
 _PROFILER_FLAG_RE = re.compile(r"--profiler-config\.(\w+)[=\s]+(\S+)")
@@ -207,30 +206,6 @@ def _profile_steps_cap(policy_env: Mapping[str, Any]) -> int:
     except ValueError:
         cap = _DEFAULT_PROFILE_MAX_STEPS
     return cap if cap > 0 else _DEFAULT_PROFILE_MAX_STEPS
-
-
-def _explicit_capture_window(policy_env: Mapping[str, Any]) -> int:
-    """The operator's ``HYPERLOOM_PROFILE_MAX_ITERS``, or 0 when the window is computed."""
-    override = str(policy_env.get("HYPERLOOM_PROFILE_MAX_ITERS") or "").strip()
-    return int(override) if override.isdigit() else 0
-
-
-def _profile_capture_window(
-    policy_env: Mapping[str, Any], *, cap: int, delay_iters: int = 0, steady_floor: int | None = None
-) -> tuple[int, int]:
-    """Resolve the synthetic workload's capture steps and delay."""
-    max_iters = _explicit_capture_window(policy_env)
-    if max_iters <= 0:
-        return delay_iters, cap
-    try:
-        delay_iters = max(0, int(policy_env.get("HYPERLOOM_PROFILE_DELAY_ITERS") or _DEFAULT_PROFILE_DELAY_ITERS))
-    except ValueError:
-        delay_iters = _DEFAULT_PROFILE_DELAY_ITERS
-    if steady_floor is not None and max_iters < steady_floor:
-        log.warning("HYPERLOOM_PROFILE_MAX_ITERS=%d is below the steady-state floor of %d", max_iters, steady_floor)
-    elif max_iters > cap:
-        log.warning("HYPERLOOM_PROFILE_MAX_ITERS=%d exceeds the serialization-safe cap of %d", max_iters, cap)
-    return delay_iters, max_iters
 
 
 class ProfileInstrumentation(NamedTuple):
@@ -295,16 +270,8 @@ def _capture_plan(envs: dict[str, Any]) -> CapturePlan:
         osl_val = min(osl_val, _PROFILE_DEFAULT_OSL)
     osl_val = _fit_profile_osl(osl_val, cap=cap, ratio=ratio, safe_conc=safe_conc, explicit=profile_osl_explicit)
     safe_osl = max(osl_val, 1)
-    steady_floor = math.ceil(safe_osl * (1.0 + ratio) / (2.0 * safe_conc))
-    delay_iters, max_iters = _profile_capture_window(
-        os.environ,
-        cap=cap,
-        delay_iters=max(0, int(osl_val * (ratio + 1) * 3 - cap / 2)),
-        steady_floor=steady_floor,
-    )
-    return CapturePlan(
-        delay_iters, max_iters, osl_val, _prompts_for_steps(delay_iters + max_iters, safe_conc, safe_osl)
-    )
+    delay_iters = max(0, int(osl_val * (ratio + 1) * 3 - cap / 2))
+    return CapturePlan(delay_iters, cap, osl_val, _prompts_for_steps(delay_iters + cap, safe_conc, safe_osl))
 
 
 def _prompts_for_steps(steps: int, conc: int, osl: int) -> int:
@@ -340,11 +307,10 @@ def fit_capture_to_speculative(envs: dict[str, Any], framework_env: str) -> None
     ``/start_profile`` and writes no trace. The delay is divided by that upper bound, and the prompt count is
     raised so the run still outlasts the window even when every draft token is accepted. Runs after every
     server-args merge, because the speculative flags usually arrive with the reference recipe or the candidate.
-    An operator-set window (``HYPERLOOM_PROFILE_MAX_ITERS``) is left as written.
     """
     server_args = str(envs.get(framework_env, ""))
     tokens = speculative_tokens_per_step(server_args)
-    if tokens == 1 or _explicit_capture_window(os.environ) > 0:
+    if tokens == 1:
         return
     body = _profile_extra_body(envs)
     vllm_delay = _profiler_flag_value(server_args, _DELAY_ITERATIONS)
@@ -603,18 +569,15 @@ def apply_sglang_shape_tool(envs: dict[str, Any], *, shape_discovery: bool) -> N
 
 
 def shape_discovery_enabled(bench: dict[str, Any]) -> bool:
-    enabled = env_flag("HYPERLOOM_PROFILE_SHAPE_DISCOVERY", default=True)
-    forced = env_bool("HYPERLOOM_PROFILE_SHAPE_DISCOVERY_FORCE")
-    model = str(bench.get("model") or "")
-    if enabled and not forced and model_is_gemma2(model):
-        enabled = False
-        log.info(
-            "Gemma2 roofline: disabling shape-discovery to avoid "
-            "CUDA-graph capture crash (hipErrorStreamCapture"
-            "Unsupported); CUDA graph + profiling kept. Set "
-            "HYPERLOOM_PROFILE_SHAPE_DISCOVERY_FORCE=1 to override.",
-        )
-    return enabled
+    if env_bool("HYPERLOOM_PROFILE_SHAPE_DISCOVERY_FORCE") or not model_is_gemma2(str(bench.get("model") or "")):
+        return True
+    log.info(
+        "Gemma2 roofline: disabling shape-discovery to avoid "
+        "CUDA-graph capture crash (hipErrorStreamCapture"
+        "Unsupported); CUDA graph + profiling kept. Set "
+        "HYPERLOOM_PROFILE_SHAPE_DISCOVERY_FORCE=1 to override.",
+    )
+    return False
 
 
 def _profile_extra_body(envs: dict[str, Any]) -> dict[str, Any]:

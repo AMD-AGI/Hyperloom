@@ -22,7 +22,6 @@ from kernelforge.workflows.gemm_tune.utils import (
 
 # ── aiter resolution ─────────────────────────────────────────────────────────
 def test_resolve_aiter_root_wellknown_fallback(monkeypatch):
-    monkeypatch.delenv("AITER_ROOT_DIR", raising=False)
     import builtins
 
     real_import = builtins.__import__
@@ -40,7 +39,6 @@ def test_resolve_aiter_root_wellknown_fallback(monkeypatch):
 
 
 def test_resolve_aiter_root_none(monkeypatch):
-    monkeypatch.delenv("AITER_ROOT_DIR", raising=False)
     import builtins
 
     real_import = builtins.__import__

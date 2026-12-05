@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Protocol, runtime_checkable
 
+from hyperloom_common.env import env_float, env_int
 from hyperloom_common.llm import llm_config
 from hyperloom_common.llm.llm_headers import parse_custom_headers
 from hyperloom_kb.query_view import QueryViewRef, RepeatAnnotations, RetrievalCapability
@@ -156,8 +157,8 @@ class PlannerGatewayConfig:
         object.__setattr__(self, "base_url", self.base_url.rstrip("/"))
         object.__setattr__(self, "api_key", _required_text(self.api_key, "planner api_key"))
         object.__setattr__(self, "model", _required_text(self.model, "planner model"))
-        if self.timeout_seconds <= 0 or self.max_output_tokens < 1:
-            raise QueryPlanValidationError("planner gateway limits must be positive")
+        if not math.isfinite(self.timeout_seconds) or self.timeout_seconds <= 0 or self.max_output_tokens < 1:
+            raise QueryPlanValidationError("planner gateway limits must be positive and finite")
 
     @classmethod
     def from_env(
@@ -166,8 +167,8 @@ class PlannerGatewayConfig:
     ) -> PlannerGatewayConfig:
         source = os.environ if env is None else env
         limits = (
-            float(source.get("LOCAL_KB_PLANNER_TIMEOUT_SECONDS") or DEFAULT_PLANNER_TIMEOUT_SECONDS),
-            int(source.get("LOCAL_KB_PLANNER_MAX_OUTPUT_TOKENS") or 1_400),
+            env_float("LOCAL_KB_PLANNER_TIMEOUT_SECONDS", DEFAULT_PLANNER_TIMEOUT_SECONDS, env=source),
+            env_int("LOCAL_KB_PLANNER_MAX_OUTPUT_TOKENS", 1_400, env=source),
         )
         model = str(source.get("LOCAL_KB_PLANNER_MODEL") or "")
         if key := llm_config.anthropic_synthesizable_key(source):

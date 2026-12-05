@@ -289,8 +289,6 @@ async def test_the_splitter_hints_and_the_mode_come_from_the_request_never_from_
         ("OSL", "99"),
         ("ISL", "99"),
         ("RANDOM_RANGE_RATIO", "0.5"),
-        ("TRACELENS_SPLIT_CONC", "9"),
-        ("INFERENCE_OPTIMIZER_STEADY_STATE_MODE", "decode_only"),
     ):
         monkeypatch.setenv(name, value)
     status, _, record = await _run(tmp_path, {}, rig)

@@ -50,10 +50,10 @@ kernelforge forge-loop --help
 
 ## Step 2: Configure
 
-Set your workspace and GPU target, then whichever Anthropic setup you use:
+Set your GPU target, then whichever Anthropic setup you use (the workspace is
+passed to each command with `--workspace`):
 
 ```bash
-export KERNEL_WORKSPACE=/work/aiter-amd
 export GPU_TARGET=gfx950
 ```
 

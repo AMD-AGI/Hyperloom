@@ -16,11 +16,11 @@ from kernelforge.knowledge import KERNEL_RECIPE_PRODUCERS, normalize_operator_na
 from hyperloom_common.coerce import to_float, to_int
 
 from .patch_landing import (
+    DEFAULT_PATCH_BUDGET,
     INTEGRATING_STACK_ACTIONS,
     VERDICT_STATUSES,
     IntegratedStack,
     evict_terminal,
-    patch_budget,
     record_matches_task,
     record_source_path,
 )
@@ -168,16 +168,11 @@ def _refresh_queued_nomination(queued: dict[str, Any], record: dict[str, Any], l
     return True
 
 
-def _patch_budget_for() -> int:
-    """How many sibling patches one round may land, env-overridable."""
-    return patch_budget(os.environ.get("HL_KERNEL_PATCH_BUDGET"))
-
-
 def _evict_settled_integrations(state) -> None:
     """Reap stale terminal records from the integration queue -- the queue's only deletion point."""
     state.pending_kernel_integrations = evict_terminal(
         state.pending_kernel_integrations,
-        budget=_patch_budget_for(),
+        budget=DEFAULT_PATCH_BUDGET,
     )
 
 
@@ -236,7 +231,7 @@ def pending_kernel_integration_records(state) -> list[dict[str, Any]]:
             claimed_sources.add(source_file)
         deduped.append(record)
     # Cap how many siblings dispatch this round.
-    return deduped[: _patch_budget_for()]
+    return deduped[:DEFAULT_PATCH_BUDGET]
 
 
 def _resolve_kernel_patch_identity(payload: dict[str, Any] | None) -> tuple[str, str, str, str]:

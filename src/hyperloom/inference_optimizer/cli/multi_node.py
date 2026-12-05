@@ -71,7 +71,6 @@ def _resolve_mn_backend(args: argparse.Namespace) -> str:
         (getattr(args, "mn_backend", None) or "").strip()
         or from_file
         or os.environ.get("INFERENCE_OPTIMIZER_MN_BACKEND", "").strip()
-        or os.environ.get("MN_BACKEND", "").strip()
         or (node_list_backend(nodes) if (nodes := _hand_off_node_list()) is not None else "rayjob")
     ).lower()
     choices = ("rayjob", *SSH_BACKENDS)

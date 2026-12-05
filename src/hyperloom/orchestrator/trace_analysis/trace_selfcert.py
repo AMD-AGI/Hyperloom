@@ -12,8 +12,8 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from ._capture_shapes import is_capture_fragment
-from ._idle_gate import resolve_idle_pct_threshold
-from ._trace_gates import CHUNK_QUALITY_ALTERNATE_MARGIN, resolve_min_busy_ratio
+from ._idle_gate import HIGH_IDLE_PCT_THRESHOLD
+from ._trace_gates import CHUNK_QUALITY_ALTERNATE_MARGIN, CHUNK_QUALITY_MIN_BUSY_RATIO
 from ._trace_inputs import discover_trace_inputs
 from ._trace_reader import (
     _GRAPH_RECORDED_LAUNCH_COVERAGE_MAX,
@@ -61,11 +61,11 @@ def _ratio(num: float | None, den: float | None) -> float | None:
 
 
 def effective_thresholds() -> dict[str, Any]:
-    """Resolve the thresholds the shipping gates apply, through the gates' own resolvers."""
+    """The thresholds the shipping gates apply."""
     return {
         "graph_launch_coverage_max": _GRAPH_RECORDED_LAUNCH_COVERAGE_MAX,
-        "idle_pct_threshold": resolve_idle_pct_threshold(),
-        "chunk_quality_min_busy_ratio": resolve_min_busy_ratio(),
+        "idle_pct_threshold": HIGH_IDLE_PCT_THRESHOLD,
+        "chunk_quality_min_busy_ratio": CHUNK_QUALITY_MIN_BUSY_RATIO,
         "chunk_quality_alternate_margin": CHUNK_QUALITY_ALTERNATE_MARGIN,
         "trace_prefix_max_chars": _MAX_TRACE_PREFIX_CHARS,
         "event_max_chars": _MAX_EVENT_CHARS,

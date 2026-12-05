@@ -13,7 +13,6 @@ import yaml
 from hyperloom.inference_optimizer.grid_server_args import (
     DEFAULT_SGLANG_WATCHDOG_TIMEOUT_SEC,
     inject_sglang_watchdog_timeout,
-    resolve_sglang_watchdog_timeout,
 )
 from hyperloom.orchestrator.actions.executors.workload._workload_envs import (
     materialize_config_with_envs,
@@ -23,8 +22,7 @@ from hyperloom.orchestrator.actions.executors.workload._workload_envs import (
 
 @pytest.fixture(autouse=True)
 def _hermetic_env(monkeypatch):
-    """Clear the watchdog env knob so the rendered YAML is hermetic."""
-    monkeypatch.delenv("SGLANG_WATCHDOG_TIMEOUT", raising=False)
+    """Clear the workload env knobs so the rendered YAML is hermetic."""
     for key in (
         "CONC",
         "ISL",
@@ -82,37 +80,14 @@ def _materialize_envs(
     return cfg["benchmark"]["envs"]
 
 
-def test_resolve_defaults_to_1800(monkeypatch):
-    monkeypatch.delenv("SGLANG_WATCHDOG_TIMEOUT", raising=False)
+def test_inject_appends_default_for_sglang():
     assert DEFAULT_SGLANG_WATCHDOG_TIMEOUT_SEC == 1800
-    assert resolve_sglang_watchdog_timeout() == 1800
-
-
-def test_resolve_reads_env_override(monkeypatch):
-    monkeypatch.setenv("SGLANG_WATCHDOG_TIMEOUT", "900")
-    assert resolve_sglang_watchdog_timeout() == 900
-
-
-@pytest.mark.parametrize("bad", ["", "   ", "abc", "1.5", "0", "-5"])
-def test_resolve_bad_value_falls_back_to_default(monkeypatch, bad):
-    monkeypatch.setenv("SGLANG_WATCHDOG_TIMEOUT", bad)
-    assert resolve_sglang_watchdog_timeout() == 1800
-
-
-def test_inject_appends_default_for_sglang(monkeypatch):
-    monkeypatch.delenv("SGLANG_WATCHDOG_TIMEOUT", raising=False)
     assert inject_sglang_watchdog_timeout("--foo bar", "sglang") == "--foo bar --watchdog-timeout 1800"
 
 
-def test_inject_appends_when_args_empty(monkeypatch):
-    monkeypatch.delenv("SGLANG_WATCHDOG_TIMEOUT", raising=False)
+def test_inject_appends_when_args_empty():
     assert inject_sglang_watchdog_timeout("", "sglang") == "--watchdog-timeout 1800"
     assert inject_sglang_watchdog_timeout(None, "sglang") == "--watchdog-timeout 1800"
-
-
-def test_inject_uses_env_override(monkeypatch):
-    monkeypatch.setenv("SGLANG_WATCHDOG_TIMEOUT", "900")
-    assert inject_sglang_watchdog_timeout("", "sglang") == "--watchdog-timeout 900"
 
 
 @pytest.mark.parametrize(
@@ -130,9 +105,8 @@ def test_inject_does_not_double_user_value(existing):
     assert "1800" not in out
 
 
-def test_inject_empty_or_unknown_framework_treated_as_sglang(monkeypatch):
+def test_inject_empty_or_unknown_framework_treated_as_sglang():
     """An empty/unknown framework routes to EXTRA_SGLANG_ARGS, so the watchdog is injected there too."""
-    monkeypatch.delenv("SGLANG_WATCHDOG_TIMEOUT", raising=False)
     assert inject_sglang_watchdog_timeout("", "") == "--watchdog-timeout 1800"
     assert inject_sglang_watchdog_timeout("", None) == "--watchdog-timeout 1800"
 
@@ -150,13 +124,6 @@ def test_inject_noop_for_non_sglang(framework):
 def test_materialize_sglang_injects_default_watchdog(tmp_path):
     envs = _materialize_envs(tmp_path, framework="sglang")
     assert "--watchdog-timeout 1800" in envs["EXTRA_SGLANG_ARGS"]
-
-
-def test_materialize_sglang_respects_env_override(tmp_path, monkeypatch):
-    monkeypatch.setenv("SGLANG_WATCHDOG_TIMEOUT", "900")
-    envs = _materialize_envs(tmp_path, framework="sglang")
-    assert "--watchdog-timeout 900" in envs["EXTRA_SGLANG_ARGS"]
-    assert "1800" not in envs["EXTRA_SGLANG_ARGS"]
 
 
 def test_materialize_sglang_does_not_double_user_watchdog(tmp_path):

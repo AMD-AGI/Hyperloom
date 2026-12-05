@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 from typing import Any
 
+from hyperloom_common.env import env_int
 from hyperloom.common.agentx_workload import is_agentx_client_script, pin_mlperf_round_concurrency
 from hyperloom.inference_optimizer.session.paths import session_dir
 from hyperloom.orchestrator.state.base_launch import session_cards
@@ -20,13 +21,12 @@ from ..gpu._gpu_pin import pin_rocr_visible_devices
 def _apply_sizing_env_overrides(envs: dict[str, Any]) -> None:
     """Pull the round's shape (ISL/OSL/MAX_MODEL_LEN/TP/CONC) out of the ambient env into ``envs``."""
     for env_key in ("ISL", "OSL", "MAX_MODEL_LEN", "TP", "CONC"):
-        val = os.environ.get(env_key, "").strip()
-        if not val:
+        if not os.environ.get(env_key, "").strip():
             continue
         # TP yaml-explicit wins: a stale state.tp must not downgrade a YAML-pinned TP.
         if env_key == "TP" and envs.get("TP") not in (None, 0, "", "0"):
             continue
-        envs[env_key] = int(val)
+        envs[env_key] = env_int(env_key)
 
 
 def apply_runtime_benchmark_overrides(

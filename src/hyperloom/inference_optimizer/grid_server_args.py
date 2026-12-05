@@ -352,38 +352,10 @@ def dedup_vllm_server_args(
 # firing SIGQUIT mid-warmup.
 DEFAULT_SGLANG_WATCHDOG_TIMEOUT_SEC = 1800
 
-SGLANG_WATCHDOG_TIMEOUT_ENV = "SGLANG_WATCHDOG_TIMEOUT"
-
 _SGLANG_WATCHDOG_FLAG = "--watchdog-timeout"
 
 # Matches space- or equals-separated form without false-matching a longer flag.
 _SGLANG_WATCHDOG_RE = re.compile(r"--watchdog-timeout(?:[=\s]|$)")
-
-
-def resolve_sglang_watchdog_timeout() -> int:
-    """Resolve the sglang scheduler watchdog timeout in seconds."""
-    raw = os.environ.get(SGLANG_WATCHDOG_TIMEOUT_ENV, "").strip()
-    if not raw:
-        return DEFAULT_SGLANG_WATCHDOG_TIMEOUT_SEC
-    try:
-        val = int(raw)
-    except ValueError:
-        log.warning(
-            "%s=%r is not an integer; using default %ds.",
-            SGLANG_WATCHDOG_TIMEOUT_ENV,
-            raw,
-            DEFAULT_SGLANG_WATCHDOG_TIMEOUT_SEC,
-        )
-        return DEFAULT_SGLANG_WATCHDOG_TIMEOUT_SEC
-    if val <= 0:
-        log.warning(
-            "%s=%d is not positive; using default %ds.",
-            SGLANG_WATCHDOG_TIMEOUT_ENV,
-            val,
-            DEFAULT_SGLANG_WATCHDOG_TIMEOUT_SEC,
-        )
-        return DEFAULT_SGLANG_WATCHDOG_TIMEOUT_SEC
-    return val
 
 
 def inject_sglang_watchdog_timeout(
@@ -396,8 +368,7 @@ def inject_sglang_watchdog_timeout(
         return args
     if _SGLANG_WATCHDOG_RE.search(args):
         return args
-    timeout = resolve_sglang_watchdog_timeout()
-    return merge_server_args(args, f"{_SGLANG_WATCHDOG_FLAG} {timeout}")
+    return merge_server_args(args, f"{_SGLANG_WATCHDOG_FLAG} {DEFAULT_SGLANG_WATCHDOG_TIMEOUT_SEC}")
 
 
 # sglang ``--context-length`` cap injection: sglang sizes ``max_total_tokens`` off the model's
@@ -405,10 +376,6 @@ def inject_sglang_watchdog_timeout(
 DEFAULT_SGLANG_CONTEXT_HEADROOM_TOKENS = 2048
 
 DEFAULT_SGLANG_CONTEXT_FLOOR_TOKENS = 8192
-
-SGLANG_CONTEXT_HEADROOM_ENV = "SGLANG_CONTEXT_HEADROOM_TOKENS"
-
-SGLANG_CONTEXT_FLOOR_ENV = "SGLANG_CONTEXT_FLOOR_TOKENS"
 
 _SGLANG_CONTEXT_LENGTH_FLAG = "--context-length"
 
@@ -427,43 +394,9 @@ _SGLANG_ATTN_BACKEND_RE = re.compile(r"--attention-backend(?:[=\s]|$)")
 _SGLANG_DUAL_CHUNK_BACKEND = "dual_chunk_flash_attn"
 
 
-def _resolve_nonneg_int_env(name: str, default: int) -> int:
-    """Read a non-negative integer env override, else return ``default``."""
-    raw = os.environ.get(name, "").strip()
-    if not raw:
-        return default
-    try:
-        val = int(raw)
-    except ValueError:
-        log.warning(
-            "%s=%r is not an integer; using default %d.",
-            name,
-            raw,
-            default,
-        )
-        return default
-    if val < 0:
-        log.warning(
-            "%s=%d is negative; using default %d.",
-            name,
-            val,
-            default,
-        )
-        return default
-    return val
-
-
 def resolve_sglang_context_cap(isl: int, osl: int) -> int:
     """Resolve the sglang ``--context-length`` cap for an ISL+OSL workload."""
-    headroom = _resolve_nonneg_int_env(
-        SGLANG_CONTEXT_HEADROOM_ENV,
-        DEFAULT_SGLANG_CONTEXT_HEADROOM_TOKENS,
-    )
-    floor = _resolve_nonneg_int_env(
-        SGLANG_CONTEXT_FLOOR_ENV,
-        DEFAULT_SGLANG_CONTEXT_FLOOR_TOKENS,
-    )
-    return max(int(isl) + int(osl) + headroom, floor)
+    return max(int(isl) + int(osl) + DEFAULT_SGLANG_CONTEXT_HEADROOM_TOKENS, DEFAULT_SGLANG_CONTEXT_FLOOR_TOKENS)
 
 
 def validate_warm_replay_context_length(

@@ -23,27 +23,13 @@ def test_normalize_precision() -> None:
 
 
 # -- _gemm_tuning_timeout_sec ---------------------------------------------
-def test_gemm_tuning_timeout_env_and_invalid(monkeypatch) -> None:
-    monkeypatch.setenv("HYPERLOOM_GEMM_TUNING_TIMEOUT_SEC", "300")
-    assert forge_lane_budget._gemm_tuning_timeout_sec() == 300
-    monkeypatch.setenv("HYPERLOOM_GEMM_TUNING_TIMEOUT_SEC", "bad")
-    assert forge_lane_budget._gemm_tuning_timeout_sec() == max(60, forge_lane_budget._DEFAULT_GEMM_TUNING_TIMEOUT_SEC)
-
-
-def test_gemm_tuning_timeout_takes_the_lane_share(monkeypatch) -> None:
-    monkeypatch.delenv("HYPERLOOM_GEMM_TUNING_TIMEOUT_SEC", raising=False)
+def test_gemm_tuning_timeout_takes_the_lane_share() -> None:
     assert forge_lane_budget._gemm_tuning_timeout_sec(lane_budget_sec=7140) == 7140
 
 
-def test_gemm_tuning_timeout_without_an_allocation_keeps_the_module_default(monkeypatch) -> None:
+def test_gemm_tuning_timeout_without_an_allocation_keeps_the_module_default() -> None:
     """An unbounded phase must not collapse the lane to a zero-second session."""
-    monkeypatch.delenv("HYPERLOOM_GEMM_TUNING_TIMEOUT_SEC", raising=False)
     assert forge_lane_budget._gemm_tuning_timeout_sec(lane_budget_sec=0) == 18000
-
-
-def test_the_gemm_timeout_env_outranks_the_lane_share(monkeypatch) -> None:
-    monkeypatch.setenv("HYPERLOOM_GEMM_TUNING_TIMEOUT_SEC", "300")
-    assert forge_lane_budget._gemm_tuning_timeout_sec(lane_budget_sec=7140) == 300
 
 
 # -- _forge_fusion_timeout_sec --------------------------------------------

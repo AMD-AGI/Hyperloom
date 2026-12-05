@@ -137,10 +137,9 @@ async def test_no_inferencex_data_graceful(session_dir, monkeypatch):
 @pytest.mark.asyncio
 async def test_model_mapping_miss_writes_skipped(session_dir, monkeypatch):
     """Unknown model → skipped without any HTTP traffic."""
-    # URL points at a hang-if-hit port; mapping miss must short-circuit before any fetch
-    monkeypatch.setenv("INFERENCEX_BASE_URL", "http://127.0.0.1:1")
-    monkeypatch.setenv("INFERENCEX_TIMEOUT_SEC", "5.0")
-    monkeypatch.setenv("INFERENCEX_MAX_ATTEMPTS", "1")
+    from hyperloom.inference_optimizer.baseline_comparison import inferencex_client
+
+    monkeypatch.setattr(inferencex_client, "_fetch_raw", lambda _url: pytest.fail("a mapping miss must not fetch"))
 
     executor = TargetAnalysisExecutor(compare_against_gpu="b300")
     result = await executor(

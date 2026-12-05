@@ -35,7 +35,6 @@ def _clean_framework_env(monkeypatch):
         "INFERENCE_OPTIMIZER_ATOM_ARG_UTILS",
         "VIRTUAL_ENV",
         "VLLM_VENV_ROOT",
-        "DSL2_ROOT",
         "FLYDSL_ROOT",
         "FLYDSL_EXTRA_SOURCE_DIRS",
     ):
@@ -67,9 +66,8 @@ class TestGlobInstallPackageRoots:
 
 
 class TestResolveFlydslSourceRoots:
-    @pytest.mark.parametrize("env_key", ["DSL2_ROOT", "FLYDSL_ROOT"])
-    def test_honours_flydsl_root_env(self, monkeypatch, env_key):
-        monkeypatch.setenv(env_key, "/checkouts/FlyDSL")
+    def test_honours_flydsl_root_env(self, monkeypatch):
+        monkeypatch.setenv("FLYDSL_ROOT", "/checkouts/FlyDSL")
         roots = fp.resolve_flydsl_source_roots()
         # Both variants: the apply gate matches a lower-cased path verbatim,
         # while a path-resolving consumer needs the real case.

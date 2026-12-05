@@ -32,9 +32,6 @@ def profile_environment(monkeypatch):
     monkeypatch.setenv("HYPERLOOM_ENABLE_PATCH", "1")
     for name in (
         "PROFILE_OSL",
-        "HYPERLOOM_PROFILE_MAX_ITERS",
-        "HYPERLOOM_PROFILE_DELAY_ITERS",
-        "HYPERLOOM_PROFILE_SHAPE_DISCOVERY",
         "ISL",
         "OSL",
         "CONC",
@@ -118,8 +115,6 @@ def test_native_and_fixed_profiles_share_patches_not_launch_controls(tmp_path, m
 @pytest.mark.parametrize("framework", ["sglang", "vllm"])
 @pytest.mark.parametrize("detailed", [False, True])
 def test_native_profile_preserves_explicit_capture_settings(tmp_path, monkeypatch, framework, detailed):
-    monkeypatch.setenv("HYPERLOOM_PROFILE_MAX_ITERS", "7")
-    monkeypatch.setenv("HYPERLOOM_PROFILE_DELAY_ITERS", "2")
     monkeypatch.setenv("PROFILE_OSL", "3")
     requested = {
         "enabled": False,
@@ -217,7 +212,7 @@ def test_shape_tool_does_not_reintroduce_an_explicitly_unset_pythonpath(tmp_path
     assert actual["unset_env"] == []
 
 
-@pytest.mark.parametrize("timeout,expected", [("600", "1200"), ("2400", "2400")])
+@pytest.mark.parametrize("timeout,expected", [("600", "1200"), ("2400", "2400"), ("2400.0", "2400")])
 def test_native_vllm_timeout_preserves_a_longer_server_timeout(tmp_path, timeout, expected):
     launch = {
         "version": 1,
@@ -262,8 +257,6 @@ def test_native_shape_setup_preserves_annotations_without_rewriting_client_body(
 
 def test_fixed_shape_setup_preserves_request_options_and_capture_window(tmp_path, monkeypatch):
     monkeypatch.setattr(_server_patcher, "resolve_sglang_shape_mode", lambda: "sitecustomize")
-    monkeypatch.setenv("HYPERLOOM_PROFILE_MAX_ITERS", "9")
-    monkeypatch.setenv("HYPERLOOM_PROFILE_DELAY_ITERS", "2")
     tool_dir = tmp_path / "kernel_shape_tool"
     tool_dir.mkdir()
     monkeypatch.setattr(_server_patcher, "kernel_shape_tool_dir", lambda: tool_dir)
@@ -278,8 +271,8 @@ def test_fixed_shape_setup_preserves_request_options_and_capture_window(tmp_path
     assert json.loads(envs["PROFILE_EXTRA_BODY"]) == {
         "detailed_annotations": False,
         "client_option": "retained",
-        "start_step": 2,
-        "num_steps": 9,
+        "start_step": 3008,
+        "num_steps": 128,
     }
     assert envs["TRACELENS_SHAPE_DISCOVERY"] == "1"
     assert "--enable-shape-discovery-for-cuda-graph-profile" not in envs.get("EXTRA_SGLANG_ARGS", "")
@@ -335,7 +328,9 @@ def test_native_profile_keeps_the_operator_annotation_choice_through_a_failed_pa
     assert load_benchmark(path)["profiler"]["torch_profiler"]["detailed_annotations"] is True
 
 
-@pytest.mark.parametrize("enable_patch,expected_status", [("1", "ok"), ("0", "not_attempted")])
+@pytest.mark.parametrize(
+    "enable_patch,expected_status", [("1", "ok"), ("0", "not_attempted"), ("false", "not_attempted")]
+)
 def test_native_patch_retry_clears_its_stale_failure(tmp_path, monkeypatch, enable_patch, expected_status):
     path = _native_config(tmp_path, "sglang")
     monkeypatch.setattr(_server_patcher, "ensure_sglang_patched_for_tracelens", lambda: None)
@@ -446,10 +441,3 @@ def test_vllm_speculative_launch_reaches_the_profile_window(tmp_path, args_mode)
     assert f"--profiler-config.delay_iterations {6080 // 4}" in args
     assert int(envs["NUM_PROMPTS"]) == 824
     assert 6080 // 4 + 128 <= _steps_at_full_acceptance(envs, 4) // 2
-
-
-def test_an_operator_capture_window_is_left_as_written(tmp_path, monkeypatch):
-    monkeypatch.setenv("HYPERLOOM_PROFILE_MAX_ITERS", "16")
-    monkeypatch.setenv("HYPERLOOM_PROFILE_DELAY_ITERS", "40")
-    body = json.loads(_materialized_profile(tmp_path, "sglang", _SGLANG_MTP)["PROFILE_EXTRA_BODY"])
-    assert (body["start_step"], body["num_steps"]) == (40, 16)

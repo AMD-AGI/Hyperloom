@@ -58,15 +58,14 @@ from .pod_entrypoints import (
     read_pod_script,
 )
 from .restart_pd_args import add_restart_pd_role_arguments, add_restart_pd_shape_arguments
-from ._internal.env_safety import filter_forward_env
+from ._internal.env_safety import filter_forward_env, is_forward_env_key_allowed
 from ._internal.graph_captures import drop_graph_captures
 from ._internal.serving_probe import cluster_is_serving
 
 
 # Overall budget for the HTTP serving probe, spanning every request it makes: one /health per leg, /v1/models, then a
 # /v1/completions that has to generate real tokens.
-_RESUME_PROBE_TIMEOUT_ENV = "HYPERLOOM_MN_RESUME_PROBE_TIMEOUT_S"
-_DEFAULT_RESUME_PROBE_TIMEOUT_S = 30
+_RESUME_PROBE_TIMEOUT_S = 30
 
 
 # Infera idle-pod backend helpers
@@ -201,8 +200,15 @@ def _exec_kill_submission(
 
 
 def _forward_runtime_env(overrides: dict[str, Any]) -> dict[str, Any] | None:
-    """Build the Ray runtime_env carrying per-round env overrides to every rank."""
+    """Build the Ray runtime_env carrying per-round env overrides to every rank.
+
+    A runtime_env cannot unset a variable, so the unset names (less any the round also sets) travel as
+    HYPERLOOM_MN_UNSET_FWD_ENV and launch_multinode drops them from the server env.
+    """
     env_vars = filter_forward_env(dict(overrides.get("set") or {}))
+    unset = [key for key in overrides.get("unset") or [] if key not in env_vars and is_forward_env_key_allowed(key)]
+    if unset:
+        env_vars["HYPERLOOM_MN_UNSET_FWD_ENV"] = json.dumps(unset)
     if not env_vars:
         return None
     info(f"forwarding per-round env to all ranks: {sorted(env_vars)}")
@@ -434,14 +440,6 @@ def cmd_apply_tracelens_patch(args: argparse.Namespace) -> int:
     return EXIT_TRANSIENT
 
 
-def _resume_probe_timeout_s() -> int:
-    """Overall budget for the HTTP serving probe, across all of its requests."""
-    try:
-        return max(1, int(os.environ.get(_RESUME_PROBE_TIMEOUT_ENV, "") or _DEFAULT_RESUME_PROBE_TIMEOUT_S))
-    except ValueError:
-        return _DEFAULT_RESUME_PROBE_TIMEOUT_S
-
-
 def _rayjob_topology_fingerprint(
     args: argparse.Namespace,
     nnodes: int,
@@ -541,7 +539,7 @@ def _resume_prior_launch(args: argparse.Namespace, state: dict, *, topology: dic
         return "", False
     # The driver waits for the servers it spawned before exiting, so a terminal-OK status means this
     # cluster served once.
-    if cluster_is_serving(state, pd_mode=topology["pd_mode"], timeout_s=_resume_probe_timeout_s()):
+    if cluster_is_serving(state, pd_mode=topology["pd_mode"], timeout_s=_RESUME_PROBE_TIMEOUT_S):
         info(
             f"resume: prior launch_sub={prev_sub} SUCCEEDED and every leg serves generated tokens; skipping KILL+LAUNCH"
         )

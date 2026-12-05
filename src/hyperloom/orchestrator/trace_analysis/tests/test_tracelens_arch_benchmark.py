@@ -459,31 +459,6 @@ def test_write_vendor_peak_arch_spec_writes_the_session_card(tmp_path: Path, mon
     assert not (tmp_path / "none.json").exists()
 
 
-@pytest.mark.parametrize(
-    ("raw", "expected"),
-    [
-        (None, 600),  # unset -> floor
-        ("", 600),  # empty -> floor
-        ("   ", 600),  # whitespace -> floor
-        ("abc", 600),  # non-numeric -> floor (no ValueError)
-        ("12.5", 600),  # float string -> floor (int() would raise)
-        ("0", 600),  # below floor -> clamped up
-        ("-5", 600),  # negative -> clamped up to floor
-        ("300", 600),  # under floor -> floor
-        ("600", 600),  # exactly floor
-        ("1800", 1800),  # valid override
-        ("  900  ", 900),  # surrounding whitespace tolerated
-    ],
-)
-def test_resolve_arch_benchmark_timeout_s(tla, monkeypatch: pytest.MonkeyPatch, raw, expected) -> None:
-    """Malformed TRACELENS_ARCH_BENCHMARK_TIMEOUT_SEC falls back to the 600s floor instead of raising ValueError before the microbenchmark."""
-    if raw is None:
-        monkeypatch.delenv(tla.ARCH_BENCHMARK_TIMEOUT_ENV, raising=False)
-    else:
-        monkeypatch.setenv(tla.ARCH_BENCHMARK_TIMEOUT_ENV, raw)
-    assert tla._resolve_arch_benchmark_timeout_s() == expected
-
-
 def test_sanitize_drops_zero_maf_keys(tmp_path: Path) -> None:
     """0-valued MAF entries are dropped so roofline skips (not divides by) them."""
     payload = {

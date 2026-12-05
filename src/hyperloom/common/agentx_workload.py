@@ -20,6 +20,8 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from hyperloom.common.outside_facts import AIPERF_EXPORT_DIR, ENV_CONC
+from hyperloom_common.env import EnvValueError
+from inference_suite import AGENTX_TRACE_ENV
 
 #: The ``benchmark_script`` that marks an MLPerf point; inference_suite runs the MLPerf harness for it, and no script by
 #: this name ships.
@@ -31,8 +33,6 @@ AGENTX_CLIENT_SCRIPTS = frozenset({MLPERF_CLIENT_SCRIPT})
 AIPERF_ARTIFACT_DIRS = (AIPERF_EXPORT_DIR, f"*/{AIPERF_EXPORT_DIR}")
 
 BACKEND_ENV = "HYPERLOOM_AGENTIC_BACKEND"
-#: The client environment variable naming the trace corpus a canonical AgentX replay loads.
-AGENTX_TRACE_ENV = "WEKA_LOADER_OVERRIDE"
 
 # The MLPerf agentic v6 corpus and the two flows ``run_agentic.sh`` accepts.
 MLPERF_CORPUS = "agentic_combined_v6"
@@ -88,9 +88,17 @@ CANON_FINALISATION_SEC = 300.0
 
 
 def agentic_backend(env: Mapping[str, str] | None = None) -> str:
-    """Return ``mlperf`` or ``inferencex`` from ``HYPERLOOM_AGENTIC_BACKEND``."""
+    """Return ``mlperf`` or ``inferencex`` from ``HYPERLOOM_AGENTIC_BACKEND``; unset or blank is ``inferencex``.
+
+    Raises:
+        EnvValueError: The variable names neither backend.
+    """
     runtime = os.environ if env is None else env
-    return "mlperf" if str(runtime.get(BACKEND_ENV) or "").strip().lower() == "mlperf" else "inferencex"
+    raw = str(runtime.get(BACKEND_ENV) or "")
+    backend = raw.strip().lower() or "inferencex"
+    if backend not in ("mlperf", "inferencex"):
+        raise EnvValueError(f"{BACKEND_ENV}={raw!r} names no AgentX backend; expected mlperf or inferencex")
+    return backend
 
 
 def is_mlperf_backend(env: Mapping[str, str] | None = None) -> bool:

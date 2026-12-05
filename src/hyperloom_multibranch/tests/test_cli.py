@@ -1203,7 +1203,7 @@ def _codex_specialists(monkeypatch: pytest.MonkeyPatch, model: str) -> None:
     """Credential only the OpenAI side, so every agent of the session runs Codex on ``model``; its SDK counts as
     installed."""
 
-    for name in (*ANTHROPIC_CREDENTIAL_ENV_ORDER, "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"):
+    for name in (*ANTHROPIC_CREDENTIAL_ENV_ORDER, "CLAUDE_CODE_USE_BEDROCK"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("OPENAI_API_KEY", "dummy")
     monkeypatch.setenv("OPENAI_BASE_URL", "https://gateway.invalid/v1")

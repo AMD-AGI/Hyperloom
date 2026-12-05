@@ -100,7 +100,7 @@ def _site_packages_patterns(packages: Sequence[str], *, flavours: Sequence[str])
 
 
 # FlyDSL checkout roots. Env overrides come first, then the image defaults.
-_FLYDSL_ROOT_ENV_KEYS: tuple[str, ...] = ("DSL2_ROOT", "FLYDSL_ROOT")
+_FLYDSL_ROOT_ENV_KEYS: tuple[str, ...] = ("FLYDSL_ROOT",)
 _FLYDSL_DEFAULT_ROOTS: tuple[str, ...] = ("/opt/flydsl/", "/sgl-workspace/flydsl/")
 
 
