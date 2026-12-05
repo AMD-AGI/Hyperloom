@@ -6,18 +6,17 @@
 A session killed before CLOSE ended leaves no ``session_breakdown.json``, and one killed before its stop ended no
 ``MB-report.json`` either. :func:`rebuild` reads the blackboard as an observer, the manifest, the decision log and the
 report, and builds both documents with the builders CLOSE uses (:func:`~.scheduling.exports.session_breakdown`,
-:func:`~.scheduling.close.report_document`). It starts no toolbox, asks no LLM, writes to no knowledge base and runs
-no FINAL, so what it writes says so:
+:func:`~.scheduling.close.report_document`). It runs no FINAL and makes none of CLOSE's exports, so what it writes
+says so:
 
 * the breakdown records the Recipe KB write-back and every knowledge step as skipped for :data:`NOT_MADE`, and names
   no framework image or node, which only the process that ran the session knew;
 * the report keeps ``exports_status: pending``, so the session still counts as one whose CLOSE did not end and
   ``final-only`` or a resume takes it as before, and carries a ``rebuilt`` object (:data:`REBUILT`).
 
-A session that left no report is reported as killed, as ``final-only`` takes it, whatever its decision log says of a
-stop that began: that reason is kept under ``rebuilt``, and so is a choice FINAL made whose checks no report holds,
-which is not a final choice a sweep could read. That report is the rebuild's and not the session's: a later rebuild
-reads the ending from the decision log again. The report of a session whose CLOSE ended is left as it is.
+A session that left no report is reported as killed, as ``final-only`` takes it; the stop its decision log records
+and a choice FINAL made, whose checks no report holds, are kept under ``rebuilt``, and a later rebuild reads them from
+the decision log again. The report of a session whose CLOSE ended is left as it is.
 """
 
 from __future__ import annotations
@@ -65,9 +64,7 @@ from hyperloom_multibranch.scheduling.stops import SessionStopReason, StopReport
 REBUILD_READER = "offline-rebuild"
 #: Why a rebuilt breakdown records the Recipe KB write-back and every knowledge step as skipped.
 NOT_MADE = "rebuilt offline from the session directory: the outcome of CLOSE's exports was not recorded"
-#: The key of ``MB-report.json`` only a rebuilt report carries: when and by which build it was rebuilt, the build that
-#: wrote the session, the breakdown, the record its ending was read from (:data:`ENDING_SOURCE`), and what the
-#: decision log says that the report does not.
+#: The key of ``MB-report.json`` only a rebuilt report carries (:func:`_rebuilt`).
 REBUILT = "rebuilt"
 #: The key of the :data:`REBUILT` object that names the :class:`EndingSource` the report was rebuilt from.
 ENDING_SOURCE = "ending_source"
@@ -120,11 +117,10 @@ class RebuiltReports:
     def summary(self) -> str:
         """One line for the operator: the session, how it ended and what its breakdown holds."""
 
-        tests = self.breakdown["tests"]
         return (
             f"session_id={self.layout.session_id}  stop_reason={self.ending.stop_reason.value}"
             f"  stop_reason_source={self.ending.source.value}  chosen={self.ending.chosen or '(none)'}"
-            f"  tests={len(tests) if isinstance(tests, list) else 0}"
+            f"  tests={len(self.breakdown['tests'])}"  # type: ignore[arg-type]
             f"  report={'rebuilt' if self.report is not None else 'left as CLOSE wrote it'}"
         )
 
@@ -134,8 +130,6 @@ def rebuild(root: Path, now: float) -> RebuiltReports:
     raises ValueError when ``root`` holds no multi-branch session that ran, or when its report or decision log does
     not say how it ended. Writes nothing, the blackboard included. Blocks, and runs an event loop of its own."""
 
-    if not root.is_dir():
-        raise ValueError(f"{root} is not a directory")
     layout = SessionLayout(root)
     try:
         manifest = read_manifest(layout.manifest)
@@ -168,7 +162,7 @@ def _ending(layout: SessionLayout) -> SessionEnding:
     ending = session_ending(layout)
     if ending.source is EndingSource.REPORT:
         rebuilt = read_json_strict(layout.report, require_dict=True).get(REBUILT)
-        if isinstance(rebuilt, Mapping) and rebuilt.get(ENDING_SOURCE) != EndingSource.REPORT.value:
+        if rebuilt is not None and rebuilt[ENDING_SOURCE] != EndingSource.REPORT.value:
             return logged_ending(layout)
     return ending
 
@@ -230,9 +224,8 @@ def _logged_choice(decisions: list[dict[str, object]]) -> object:
     """The candidate the last FINAL decision of ``decisions`` chose, ``None`` when FINAL did not run or chose none."""
 
     for row in reversed(decisions):
-        detail = row.get("detail")
-        if row.get("kind") == DecisionKind.FINAL.value and isinstance(detail, Mapping):
-            return detail.get("chosen")
+        if row["kind"] == DecisionKind.FINAL.value:
+            return row["detail"]["chosen"]
     return None
 
 
