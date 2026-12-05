@@ -39,6 +39,7 @@ from hyperloom_multibranch.contracts.toolbox import QueueState
 from hyperloom_multibranch.blackboard import LocalBlackboard
 from hyperloom_multibranch.blackboard.knowledge.recipe_writeback import FinalRecipe
 from hyperloom.inference_optimizer.session.base_launch import write_base_launch
+from hyperloom.orchestrator.state.base_launch import freeze_base
 from hyperloom_multibranch.blackboard.knowledge.tests.fakes import FakeRecipeStore
 from hyperloom_multibranch.blackboard.knowledge.tests.test_breakdown import frozen_base_launch
 from hyperloom_multibranch.blackboard.knowledge.tests.test_recipe_writeback import final
@@ -457,6 +458,52 @@ async def test_a_session_stopped_before_its_baseline_asks_no_llm_and_leaves_the_
     unarchived = CloseStep(SKIPPED, "no_profile_or_baseline")
     assert (report.exports.knowledge.archive, report.exports.playbook, report.exports.curation) == (unarchived,) * 3
     assert not [path for path in archive.rglob("*") if path.is_file()]
+
+
+async def test_close_leaves_the_launch_script_of_the_final_choice_and_a_close_without_one_removes_it(
+    layout: SessionLayout, blackboard: LocalBlackboard, final: FinalRecipe
+) -> None:
+    freeze_base(layout.toolbox, frozen_base_launch())
+
+    await _closer(layout, blackboard, _clean(), final, None).close(SessionStopReason.SIGNAL, CHOICE, "", HARD_STOP)
+
+    script = layout.launch_script
+    assert json.loads(layout.report.read_text())["exports"]["launch_script"] == {
+        "status": "finished",
+        "reason": "",
+        "path": str(script),
+        "reference_caveat": "",
+    }
+    assert f"Launch script: {script}" in layout.report_markdown.read_text().splitlines()
+    assert f"commit {CHOSEN}" in script.read_text() and "python3 -m sglang.launch_server" in script.read_text()
+
+    no_choice = FinalChoice(None, (), "no candidate passed the final validation", METRIC, 64)
+    await _closer(layout, blackboard, _clean(), final, None).close(SessionStopReason.SIGNAL, no_choice, "", HARD_STOP)
+
+    report = json.loads(layout.report.read_text())
+    assert (report["exports"]["launch_script"]["status"], report["exports"]["launch_script"]["path"]) == (
+        "skipped",
+        None,
+    )
+    assert "Launch script: skipped no final choice" in layout.report_markdown.read_text().splitlines()
+    assert not script.exists()
+
+
+async def test_a_launch_script_that_cannot_be_written_is_reported_and_close_carries_on(
+    layout: SessionLayout, blackboard: LocalBlackboard, final: FinalRecipe
+) -> None:
+    """The base in the toolbox is not the one the session recorded; the script an earlier CLOSE left goes."""
+    layout.toolbox.mkdir(parents=True, exist_ok=True)
+    write_base_launch(layout.toolbox, frozen_base_launch())
+    layout.launch_script.write_text("stale\n")
+
+    await _closer(layout, blackboard, _clean(), final, None).close(SessionStopReason.SIGNAL, CHOICE, "", HARD_STOP)
+
+    report = json.loads(layout.report.read_text())
+    written = report["exports"]["launch_script"]
+    assert (report["exports_status"], written["status"], written["path"]) == ("finished", "failed", None)
+    assert written["reason"].startswith("BaseLaunchMismatch: ") and not layout.launch_script.exists()
+    assert f"Launch script: failed {written['reason']}" in layout.report_markdown.read_text().splitlines()
 
 
 async def test_without_a_kb_client_or_a_final_choice_the_write_back_is_recorded_as_not_made(

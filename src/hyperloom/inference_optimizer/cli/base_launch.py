@@ -19,7 +19,7 @@ import argparse
 import dataclasses
 import os
 import sys
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NoReturn
@@ -177,11 +177,10 @@ def _run_at_base_topology(args: argparse.Namespace, base: BaseLaunch) -> None:
     os.environ["TP"], os.environ["EP"] = str(base.topology.tp), str(base.topology.ep)
 
 
-def _refused_env(base: BaseLaunch) -> list[str]:
-    """The env names of ``base`` no launch may take from a source: a loader, a path, a traffic route or a workload key.
-    A credential among them is frozen as its sha256 and filled by the runner, so it is not one."""
-    layers = {**base.env, **(base.golden_al.env if base.golden_al is not None else {})}
-    return [f"env {name}" for name in layers if name in BLOCKED_EXTERNAL_ENV_NAMES and not is_credential_name(name)]
+def refused_base_env(names: Iterable[str]) -> list[str]:
+    """Those of the env ``names`` no base launch may take from a source: a loader, a path, a traffic route or a
+    workload key. A credential among them is frozen as its sha256 and filled by the runner, so it is not one."""
+    return [name for name in names if name in BLOCKED_EXTERNAL_ENV_NAMES and not is_credential_name(name)]
 
 
 def _frozen_form(base: BaseLaunch) -> BaseLaunch:
@@ -194,11 +193,12 @@ def _frozen_form(base: BaseLaunch) -> BaseLaunch:
             f"the base launch holds a credential in {', '.join(found)}; pass it through the environment instead, "
             "which is frozen as its sha256 and read from the runner host's variable of the same name"
         )
-    refused = _refused_env(redacted)
+    golden = redacted.golden_al.env if redacted.golden_al is not None else {}
+    refused = refused_base_env({**redacted.env, **golden})
     if refused:
         raise BaseLaunchUnresolved(
-            f"the base launch sets {', '.join(refused)}, which the session or the runner owns or no launch may take "
-            "from a source; drop it from the launch"
+            f"the base launch sets {', '.join(f'env {name}' for name in refused)}, which the session or the runner "
+            "owns or no launch may take from a source; drop it from the launch"
         )
     return redacted
 
@@ -341,6 +341,7 @@ def _freeze(args: argparse.Namespace, session_dir: Path, base: BaseLaunch) -> Ba
 __all__ = [
     "BaseLaunchUnresolved",
     "SessionLaunch",
+    "refused_base_env",
     "resolve_base_launch",
     "resolve_server_base",
     "server_session_query",

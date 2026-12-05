@@ -11,7 +11,9 @@ reaches the network or runs a source's own code, and :func:`resolve_base` reads 
 InferenceX is read at the head of its ``main`` unless :func:`fetch_sources` is given a commit, which
 :func:`parse_inferencex_commit` checks and :class:`InferencexCommitRefused` refuses.
 The operator's own launch file enters both as the :class:`UserFile` :func:`parse_user_file` reads from its bytes;
-:func:`fetch_response` reads one at a URL. A scriptable session's base is its script, which :func:`scriptable_base`
+:func:`fetch_response` reads one at a URL. :func:`render_launch_script` writes a launch on a base as such a file, a
+:class:`LaunchScript` that says whether the file reads the launch back, and raises :class:`LaunchScriptError` for a
+launch no script states. A scriptable session's base is its script, which :func:`scriptable_base`
 freezes with its content.
 
 A runner runs one round with :func:`run_round`, and reaps a server a round left running with :func:`stop`, which
@@ -56,6 +58,7 @@ from inference_suite.framework_probe import FrameworkProbeError, native_executab
 from inference_suite.parser_check import HelpOption, help_options
 from inference_suite.load.dataset_client import read_prompts
 from inference_suite.load.fixed import ClientPass, ClientTarget, ClientTool, client_argv, fixed_client_env, warmup_pass
+from inference_suite.recipe.launch_script import LaunchScript, LaunchScriptError, render_launch_script
 from inference_suite.recipe.resolve import Miss, SourceSnapshot, resolve_base
 from inference_suite.recipe.sources import (
     InferencexCommitRefused,
@@ -103,6 +106,8 @@ __all__ = [
     "INFERENCEX_CLIENT_COMMIT",
     "InferencexCommitRefused",
     "LaunchQuery",
+    "LaunchScript",
+    "LaunchScriptError",
     "Miss",
     "NormalisedManifest",
     "PidfileError",
@@ -128,6 +133,7 @@ __all__ = [
     "parse_inferencex_commit",
     "parse_user_file",
     "read_prompts",
+    "render_launch_script",
     "resolve_base",
     "run_round",
     "runner_owned",
