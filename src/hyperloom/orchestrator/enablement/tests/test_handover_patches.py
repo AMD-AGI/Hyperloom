@@ -97,6 +97,34 @@ def test_a_patch_no_single_component_holds_is_not_sorted(text):
     assert found.unsorted == ("fix.patch",)
 
 
+BINARY = "diff --git a/{0} b/{0}\nindex 1111111..2222222 100644\nGIT binary patch\nliteral 0\n"
+
+
+@pytest.mark.parametrize(
+    ("carried", "section"),
+    [
+        ("python/sglang/srt/a.py", BINARY.format("python/sglang/srt/logo.png")),
+        ("vllm/a.py", _section("vllm/_C.so")),
+        ("python/sglang/srt/a.py", _section("python/sglang/srt/b.py", "scripts/b.py")),
+        ("python/sglang/srt/a.py", _section("python/sglang/srt/b.py", "vllm/b.py")),
+        ("python/sglang/srt/a.py", "diff --git a/python/sglang/srt/b c.py b/python/sglang/srt/b c.py\n"),
+    ],
+    ids=["binary", "compiled-file", "renamed-out-of-the-layout", "renamed-into-another-component", "unread-header"],
+)
+def test_a_patch_with_a_change_to_its_component_it_cannot_carry_is_not_sorted(carried, section):
+    found = _sorted(_section(carried) + section)
+
+    assert found.stacks == {}
+    assert found.unsorted == ("fix.patch",)
+
+
+def test_a_binary_file_of_the_specialist_workspace_is_left_out_like_any_other():
+    found = _sorted(_section("python/sglang/srt/a.py") + BINARY.format("scratch/plot.png"))
+
+    assert found.unsorted == ()
+    assert found.stacks["sglang"][0].text == _section("python/sglang/srt/a.py")
+
+
 def test_each_component_keeps_its_patches_in_the_order_they_were_applied():
     patches = [
         NamedPatch("0001.patch", _section("python/sglang/srt/a.py")),

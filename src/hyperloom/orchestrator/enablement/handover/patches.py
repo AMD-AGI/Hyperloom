@@ -7,7 +7,9 @@ A kept patch names its files from wherever its round applied it: the top of the 
 (``python/sglang/srt/a.py``), the directory the package is installed in (``sglang/srt/a.py``) or the package itself
 (``srt/a.py``). A component's layout says where its upstream paths lie, so each file section of a patch is placed by
 it and renamed to its upstream path. A section no layout places (a file of the specialist's workspace that rode along)
-is left out; a patch with no placed section, or with sections of two components, is not sorted at all.
+is left out. A patch is not sorted at all when no section of it is placed, when its sections are of two components, or
+when a placed section cannot be handed over as text: a binary change, a file the layout refuses, or a rename that
+leaves the component.
 """
 
 from __future__ import annotations
@@ -64,7 +66,7 @@ def _upstream_path(path: str, spec: ComponentLayoutSpec, package_dir: str) -> st
             candidates.append(str(PurePosixPath(package, *parts[1:])))
         if package_dir == spec.import_name:
             candidates.append(str(PurePosixPath(package, path)))
-    return next((found for found in candidates if spec.place(found) and not spec.refused_by(found)), None)
+    return next((found for found in candidates if spec.place(found)), None)
 
 
 def _placed(path: str, package_dir: str) -> tuple[str, str] | None:
@@ -105,15 +107,33 @@ def _renamed(section: Sequence[str], old: tuple[str, str], new: tuple[str, str])
     return "".join(lines)
 
 
-def _component_section(section: Sequence[str], package_dir: str) -> tuple[str, str] | None:
-    """The component a file section belongs to and the section relative to its upstream; ``None`` when it has none."""
-    header = _DIFF_HEADER.match(section[0].rstrip("\n"))
-    if header is None or any(line.startswith(_BINARY_MARKERS) for line in section):
-        return None
-    old, new = _placed(header["old"], package_dir), _placed(header["new"], package_dir)
-    if old is None or new is None or old[0] != new[0]:
-        return None
-    return old[0], _renamed(section, (header["old"], old[1]), (header["new"], new[1]))
+def _carried(section: Sequence[str], old: tuple[str, str], new: tuple[str, str]) -> bool:
+    """Whether a section placed at ``old`` and ``new`` is a text change inside one component."""
+    spec = component_layouts()[new[0]]
+    return (
+        old[0] == new[0]
+        and not any(spec.refused_by(path) for path in (old[1], new[1]))
+        and not any(line.startswith(_BINARY_MARKERS) for line in section)
+    )
+
+
+def _component_patch(text: str, package_dir: str) -> tuple[str, str] | None:
+    """The one component the patch ``text`` changes and the patch relative to its upstream, without the sections no
+    layout places; ``None`` for a patch that is not sorted."""
+    components: set[str] = set()
+    sections: list[str] = []
+    for section in _file_sections(text):
+        header = _DIFF_HEADER.match(section[0].rstrip("\n"))
+        if header is None:
+            return None
+        old, new = _placed(header["old"], package_dir), _placed(header["new"], package_dir)
+        if old is None and new is None:
+            continue
+        if old is None or new is None or not _carried(section, old, new):
+            return None
+        components.add(new[0])
+        sections.append(_renamed(section, (header["old"], old[1]), (header["new"], new[1])))
+    return (components.pop(), "".join(sections)) if len(components) == 1 else None
 
 
 def sort_patches(patches: Sequence[NamedPatch], package_dir: str = "") -> SortedPatches:
@@ -127,15 +147,12 @@ def sort_patches(patches: Sequence[NamedPatch], package_dir: str = "") -> Sorted
     stacks: dict[str, list[NamedPatch]] = {}
     unsorted: list[str] = []
     for patch in patches:
-        placed = [
-            found for section in _file_sections(patch.text) if (found := _component_section(section, package_dir))
-        ]
-        components = {component for component, _ in placed}
-        if len(components) != 1:
+        sorted_patch = _component_patch(patch.text, package_dir)
+        if sorted_patch is None:
             unsorted.append(patch.name)
             continue
-        text = "".join(section for _, section in placed)
-        stacks.setdefault(components.pop(), []).append(NamedPatch(patch.name, text))
+        component, text = sorted_patch
+        stacks.setdefault(component, []).append(NamedPatch(patch.name, text))
     return SortedPatches({component: tuple(stack) for component, stack in stacks.items()}, tuple(unsorted))
 
 
