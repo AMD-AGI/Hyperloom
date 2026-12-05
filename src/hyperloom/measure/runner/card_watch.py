@@ -10,8 +10,9 @@ remembered with the time it was first seen. Before the test, a holder is read ag
 counts only if it is still there: the previous test's server, as it exits, stays listed for a few seconds. While the test
 runs and after it, what the first read of a look finds is always remembered; an enforcing guard reads the cards again for
 up to ``EXCESS_SETTLE_SEC`` from that read, and a holder gone by then (a short-lived process that opened a card for a
-moment, the test's own process as it exits) is remembered as gone when read again and refuses nothing. That is the one
-re-read: :func:`card_occupancy.read_holders` reads once.
+moment, the test's own process as it exits) refuses nothing: the signed result says ``clean`` for it and the runner's note
+names what the first read saw, the card and when. That is the one re-read: :func:`card_occupancy.read_holders` reads
+once.
 
 While the test runs and after it, the test's own server stops: its descriptors close and the kernel still lists its memory
 for as long as the driver takes to free it, which can be longer for hundreds of GiB. In a pod
@@ -348,13 +349,14 @@ class CardWatch:
             return sorted(self._sightings.values(), key=lambda s: (s.first_seen_unix, str(s.intrusion.key)))
 
     def statement(self) -> CardStatement | None:
-        """What the signed result says of its cards: ``foreign`` and who when a process outside the test held one,
-        ``clean`` for a test every look of which read the list and found none, ``unobservable`` and why when this view
+        """What the signed result says of its cards: ``foreign`` and who when a process outside the test held one (enforcing,
+        one still there when the look read again), ``clean`` for a test every look of which read the list and found none
+        but holders gone when read again (which the runner's note names), ``unobservable`` and why when this view
         of the machine refused a look the list, ``unknown`` and why when a look could not read it for another reason;
         ``None`` for a test with no card."""
         if not self._cards:
             return None
-        found = self._seen()
+        found = [sighting for sighting in self._seen() if sighting.confirmed]
         with self._lock:
             checks, unavailable, method = self._checks, self._unavailable, self._method
             unobservable = self._unobservable

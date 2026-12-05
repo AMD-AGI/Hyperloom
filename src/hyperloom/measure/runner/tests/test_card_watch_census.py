@@ -189,8 +189,8 @@ def _a_holder_for(
 def test_a_second_holder_gone_when_the_look_reads_again_neither_ends_the_test_nor_refuses_it_and_is_noted(
     pod: KernelTree, monkeypatch: pytest.MonkeyPatch, settle_clock: SettleClock
 ) -> None:
-    """A short-lived process that opened each card for a moment, gone before the look has read the card again: what the
-    first read saw stays on record, and the result is kept."""
+    """A short-lived process that opened each card for a moment, gone before the look has read the card again: the result
+    is kept and signed clean, and the runner's note names what the first read saw, the card and when."""
     _server(pod)
     _a_holder_for(pod, monkeypatch, settle_clock, 1.0)
     watch = CardWatch((CARD,), OwnProcesses(frozenset({100}), procfs=pod.procfs), CardGuard.ENFORCE, poll_sec=0.01)
@@ -204,11 +204,11 @@ def test_a_second_holder_gone_when_the_look_reads_again_neither_ends_the_test_no
 
     assert not ended.is_set() and _checks(watch) >= 3
     statement = watch.statement()
-    assert statement is not None and statement.state == CARD_FOREIGN
-    assert "2 processes with memory on card 5 at once" in (statement.reason or "")
-    assert f"during the test, {GONE_ON_REREAD}" in (statement.reason or "")
+    assert statement is not None and (statement.state, statement.reason) == (CARD_CLEAN, None)
     note = watch.observation()
     assert note is not None and note.startswith("CARD GUARD DID NOT REFUSE: this result was kept although")
+    assert "2 processes with memory on card 5 at once" in note and "host pid 1900000 with 0.1 GiB" in note
+    assert f"during the test, {GONE_ON_REREAD}" in note
 
 
 @pytest.mark.parametrize("stay_sec", [7.0, 9.5, 12.0])

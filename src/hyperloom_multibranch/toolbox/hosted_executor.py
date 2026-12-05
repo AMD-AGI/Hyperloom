@@ -819,8 +819,8 @@ def _warnings_of(rounds: tuple[RoundOutcome, ...]) -> tuple[str, ...]:
 
 def _card_warnings(state: str, reason: str | None) -> tuple[str, ...]:
     """The warning of a result whose cards were not shown to be the test's alone: ``foreign`` is a result that was kept
-    although a process outside the test was seen on its cards (its reason says who, when, and whether it was gone when
-    read again; a runner whose guard observes keeps every such result, one that enforces only those it did not refuse),
+    although a process outside the test was seen on its cards (its reason says who and when; a runner whose guard
+    observes keeps every such result, one that enforces only one with a holder first seen after a test that completed),
     ``unknown`` is one nobody could look at the cards of, in either mode, and ``unobservable`` one
     whose runner's view of the machine refused the look and was kept (observing, or with the refusal of it switched off).
     The same text is derived again from the signed manifest when the result is verified again."""
