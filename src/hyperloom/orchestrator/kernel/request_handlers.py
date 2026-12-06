@@ -18,19 +18,13 @@ from dataclasses import dataclass
 from functools import partial
 from typing import Any, Awaitable, Callable
 
-from hyperloom.inference_optimizer.native_builds import NativeBuildsRefused
+from hyperloom.inference_optimizer.native_builds import NativeBuildsRefused, start_candidate_builds
 from hyperloom.inference_optimizer.protocol.action_surfaces import AGENT_REQUESTABLE_KERNEL_REQUEST_KINDS
 
 from ..actions.executors._kernel_agent_tool import HandlerResult, _maybe_revert_kernel_patch
 from ._forge_fusion_run import run_fusion_handler
 from ._forge_gemm_tuning import _run_forge_gemm_tuning
-from ._integrate_native import (
-    DEFERRED_NATIVE_KEEP,
-    build_native_candidate,
-    measured_on_build,
-    native_builds_refused,
-    session_native_builds,
-)
+from ._integrate_native import DEFERRED_NATIVE_KEEP, build_native_candidate, measured_on_build, native_builds_refused
 from .integrate_accuracy import _integrate_accuracy_verdict
 from ._integrate_outcomes import (
     _applied_patch_result,
@@ -136,14 +130,15 @@ async def integrate_handler(
     # Coordinator-internal: config-only measurements opt in explicitly; agent
     # integrate requests retain main's patch-resolution contract.
     mode = _integrate_mode(payload)
-    if mode != "env_only":
+    applies_patch = mode != "env_only"
+    if applies_patch:
         payload, missing_inputs = _resolve_integrate_payload(payload, session_dir=session_dir)
         if missing_inputs is not None:
             return missing_inputs
 
     state = SharedState.load_or_init(session_dir)
     try:
-        native = session_native_builds(str(state.framework or ""), session_dir) if mode != "env_only" else None
+        native = start_candidate_builds(session_dir, str(state.framework or "")) if applies_patch else None
     except NativeBuildsRefused as exc:
         return native_builds_refused(payload, exc)
     if native is not None:

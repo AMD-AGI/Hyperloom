@@ -566,7 +566,7 @@ class _NativeBuilds:
 
 def _serve_from(monkeypatch, native: _NativeBuilds | None) -> None:
     monkeypatch.setattr(
-        krh, "session_native_builds", lambda framework, _session_dir: native if framework == "llamacpp" else None
+        krh, "start_candidate_builds", lambda _session_dir, framework: native if framework == "llamacpp" else None
     )
 
 
@@ -677,10 +677,10 @@ async def test_a_server_that_cannot_be_built_here_leaves_the_kernel_patch_unappl
 ):
     payload, target = unbenched_native_case
 
-    def _refused(_framework, _session_dir):
+    def _refused(_session_dir, _framework):
         raise NativeBuildsRefused("--framework llamacpp builds its server from its source: pass --framework-path")
 
-    monkeypatch.setattr(krh, "session_native_builds", _refused)
+    monkeypatch.setattr(krh, "start_candidate_builds", _refused)
 
     result = await krh.integrate_handler(payload, session_dir=session_dir)
 

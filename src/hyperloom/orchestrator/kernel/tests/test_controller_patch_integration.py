@@ -640,7 +640,7 @@ async def test_controller_activates_a_measured_native_build_only_after_commit(
         assert _git(repo, "rev-parse", "HEAD") == base
         return {"status": "ok", "decision": "KEEP", "base_tput": 100.0, "new_tput": 120.0, "gain_pct": 20.0}
 
-    monkeypatch.setattr(request_handlers, "session_native_builds", lambda *_args: NativeBuilds())
+    monkeypatch.setattr(request_handlers, "start_candidate_builds", lambda *_args: NativeBuilds())
     monkeypatch.setattr(request_handlers, "_measure_applied_integration", measure)
     session_dir = tmp_path / "session"
     session_dir.mkdir()

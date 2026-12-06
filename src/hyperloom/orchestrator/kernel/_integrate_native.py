@@ -18,7 +18,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from hyperloom.inference_optimizer.native_builds import NativeBuildsRefused, start_candidate_builds
+from hyperloom.inference_optimizer.native_builds import NativeBuildsRefused
 
 from ..actions.executors._kernel_agent_tool import HandlerResult
 from ..actions.executors.candidate_builds import (
@@ -36,16 +36,6 @@ log = logging.getLogger(__name__)
 
 #: In-process handoff from the pre-applied validator to the owner of the Git commit, not a persisted result field.
 DEFERRED_NATIVE_KEEP = "deferred_native_keep"
-
-
-def session_native_builds(framework: str, session_dir: Path) -> CandidateBuilds | None:
-    """The session's builds of ``framework``'s server when it is built from its checkout; ``None`` when it is the
-    image's.
-
-    Raises:
-        NativeBuildsRefused: The server is built from source and that cannot be done here.
-    """
-    return start_candidate_builds(session_dir, framework)
 
 
 def native_builds_refused(payload: dict[str, Any], exc: NativeBuildsRefused) -> HandlerResult:
@@ -114,5 +104,4 @@ __all__ = [
     "build_native_candidate",
     "measured_on_build",
     "native_builds_refused",
-    "session_native_builds",
 ]
