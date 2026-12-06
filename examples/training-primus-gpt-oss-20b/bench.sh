@@ -1,0 +1,214 @@
+#!/bin/bash
+# One Hyperloom training test of Megatron GPT-OSS-20B BF16 pretraining with Primus, run from the root of a Primus
+# checkout this directory is copied into. The modes:
+#   HL_MODE=perf     throughput: the recipe as shipped (mock data, forced load balancing), HL_ITERS default 25
+#   HL_MODE=loss     loss parity: real data (HL_DATA), its tokenizer, real routing, lr ramp to 3e-4, HL_ITERS default 10
+#                    and, through grad_probe.py, the norms of iteration 1's gradients in $RGPU_OUT/grad_norms.json
+#   HL_MODE=profile  the perf run for 8 iterations with the torch profiler on iteration 6; the trace lands in
+#                    $RGPU_OUT/trace/rank-0.json.gz
+#   HL_MODE=kernel_check  the Primus-Turbo tests named by "$@" (paths in the Turbo checkout, pytest selectors) run
+#                    against the checkout's Turbo; $RGPU_OUT/junit.xml and a result.json of their outcomes, and with
+#                    HL_TIMING=1 the time of every GPU kernel they ran ($RGPU_OUT/kernel_times.json)
+#   HL_MODE=run      the script "$1" (in the checkout) with the checkout's Turbo first on PYTHONPATH
+#   HL_MODE=gemm_tune  the perf run for HL_ITERS (default 3) iterations with hipBLASLt's runtime tuning on rank 0
+#                    (gemm_tuning.py): each GEMM shape it meets is benchmarked once and its winner appended to the table
+#                    $HL_ROOT/gemm-tables/$HL_GEMM_TABLE.txt (kept there, so a stopped tuning resumes where it was),
+#                    copied to $RGPU_OUT/tuned_gemm.txt; candidate overrides as in perf
+# Writes $RGPU_OUT/train.log and $RGPU_OUT/result.json.
+#
+# Inputs (env):
+#   HL_MODE         perf | loss | profile | kernel_check | run | gemm_tune (default perf)
+#   HL_ROOT         shared directory holding data/ and tokenizer/ (prepare_data.sh), and turbo-builds/ (the builds of a
+#                   changed Primus-Turbo csrc); required by the loss mode and by a csrc change
+#   HL_GPU_ARCH     the GPU architecture a Primus-Turbo build targets (default gfx942); aiter-builds/ under HL_ROOT keeps
+#                   the kernels aiter compiles from a changed third_party/aiter
+#   HL_ITERS        iterations (the defaults above)
+#   HL_WARMUP       iterations left out of the throughput (default 5)
+#   HL_CONFIG       the recipe (default the MI325X GPT-OSS-20B BF16 one)
+#   HL_DATA         the loss mode's Megatron dataset prefix (default $HL_ROOT/data/c4_gptoss) and HL_TOKENIZER the
+#                   tokenizer it was made with (default $HL_ROOT/tokenizer/gpt-oss-20b); prepare_data.sh writes both
+#   HL_LOSS_ARGS    overrides every loss run of the session adds before the candidate's, for a recipe whose real routing
+#                   needs more memory than the shipped recipe's forced balancing (e.g. full recompute, which changes no
+#                   number the run computes)
+#   HIPBLASLT_TUNING_CACHE_PATH  with HIPBLASLT_TUNING_MODE=cache, a tuned GEMM table (gemm_tune's) the run's hipBLASLt
+#                   calls replay; a relative path is in the checkout
+#   "$@"            candidate Primus overrides, e.g. --micro_batch_size 2 --recompute_granularity full; in the
+#                   kernel_check mode, the tests to run
+set -euo pipefail
+HERE=$(cd "$(dirname "$0")" && pwd)
+cd "$HERE/.."
+
+OUT=${RGPU_OUT:-$PWD/output/hl/$(date +%H%M%S)}
+MODE=${HL_MODE:-perf}
+WARMUP=${HL_WARMUP:-5}
+CONFIG=${HL_CONFIG:-examples/megatron/configs/MI325X/gpt_oss_20B-BF16-pretrain.yaml}
+mkdir -p "$OUT"
+if [ -n "${HIPBLASLT_TUNING_CACHE_PATH:-}" ] && [ "${HIPBLASLT_TUNING_CACHE_PATH#/}" = "$HIPBLASLT_TUNING_CACHE_PATH" ]; then
+  export HIPBLASLT_TUNING_CACHE_PATH=$PWD/$HIPBLASLT_TUNING_CACHE_PATH
+fi
+
+export PRIMUS_EXP_NAME=${PRIMUS_EXP_NAME:-hl_${RGPU_RUN_ID:-local}}
+export PRIMUS_WORKSPACE=${PRIMUS_WORKSPACE:-$OUT/primus}
+export HF_HUB_OFFLINE=1
+
+# Primus-Turbo's compiled kernels: the image's build, unless the checkout's csrc differs from the source the image built
+# (compared over the files the checkout holds: the image's build left hipified copies beside them). Then the checkout's
+# csrc is built once per content and kept in $HL_ROOT/turbo-builds for every container and node; each container builds
+# in one stable tree, so ninja recompiles only what changed since its last build.
+TURBO_IMAGE_SRC=/workspace/Primus-Turbo
+TURBO_CSRC=$PWD/third_party/Primus-Turbo/csrc
+tree_hash() {  # the hash of the files under $2 that the checkout's tree $1 holds
+  (cd "$1" && find . -type f | LC_ALL=C sort) | (cd "$2" && xargs sha1sum 2>&1) | sha1sum | cut -c1-16
+}
+TURBO_BUILD=""
+if [ -d "$TURBO_CSRC" ]; then
+  WANT=$(tree_hash "$TURBO_CSRC" "$TURBO_CSRC")
+  if [ "$WANT" != "$(tree_hash "$TURBO_CSRC" "$TURBO_IMAGE_SRC/csrc")" ]; then
+    TURBO_BUILD=${HL_ROOT:?the shared directory keeps the Primus-Turbo builds}/turbo-builds/$WANT
+    if [ ! -f "$TURBO_BUILD/done" ]; then
+      WORK=/workspace/hl-turbo-build
+      [ -d "$WORK" ] || cp -a "$TURBO_IMAGE_SRC" "$WORK"
+      (cd "$TURBO_CSRC" && find . -type f) | while read -r f; do
+        cmp -s "$TURBO_CSRC/$f" "$WORK/csrc/$f" || { mkdir -p "$(dirname "$WORK/csrc/$f")"; cp "$TURBO_CSRC/$f" "$WORK/csrc/$f"; }
+      done
+      echo "building Primus-Turbo's csrc $WANT in $WORK"
+      if ! (cd "$WORK" && GPU_ARCHS=${HL_GPU_ARCH:-gfx942} MAX_JOBS=${HL_BUILD_JOBS:-128} \
+            python3 setup.py build_ext --inplace) > "$OUT/turbo_build.log" 2>&1; then
+        grep -E "error:|Error" "$OUT/turbo_build.log" | tail -20
+        echo "Primus-Turbo build failed: $(grep -m1 'error:' "$OUT/turbo_build.log" || echo 'see turbo_build.log')" >&2
+        exit 1
+      fi
+      mkdir -p "$TURBO_BUILD.tmp.$$"
+      # The newest _C: the build tree also holds the image's own, from its first build.
+      cp "$(find "$WORK/build" -name '_C*.so' -path '*primus_turbo/pytorch/*' -printf '%T@ %p\n' | sort -n | tail -1 | cut -d' ' -f2-)" \
+        "$TURBO_BUILD.tmp.$$/"
+      cp "$WORK/primus_turbo/lib/libprimus_turbo_kernels.so" "$TURBO_BUILD.tmp.$$/"
+      touch "$TURBO_BUILD.tmp.$$/done"
+      mv -T "$TURBO_BUILD.tmp.$$" "$TURBO_BUILD" 2>/dev/null || rm -rf "$TURBO_BUILD.tmp.$$"
+    fi
+  fi
+fi
+
+# The run imports primus_turbo from this checkout: a copy of the installed package (its compiled libraries) with
+# third_party/Primus-Turbo/primus_turbo (Python, Triton and FlyDSL sources) laid over it, first on PYTHONPATH. The
+# checkout is at the commit the image built its package from, so an unpatched run imports the installed code.
+# primus-cli puts site-packages ahead of the PYTHONPATH it is started with; an --env file is sourced after that, so
+# the overlay is prepended there.
+TURBO=$PWD/third_party/Primus-Turbo/primus_turbo
+INSTALLED=$(python3 -c 'import importlib.util; print(importlib.util.find_spec("primus_turbo").submodule_search_locations[0])')
+OVERLAY=$(mktemp -d "${TMPDIR:-/tmp}/hl-turbo.XXXXXX")
+trap 'rm -rf "$OVERLAY"' EXIT
+cp -r "$INSTALLED" "$OVERLAY/primus_turbo"
+cp -r "$TURBO/." "$OVERLAY/primus_turbo/"
+if [ -n "$TURBO_BUILD" ]; then
+  cp "$TURBO_BUILD"/_C*.so "$OVERLAY/primus_turbo/pytorch/"
+  cp "$TURBO_BUILD/libprimus_turbo_kernels.so" "$OVERLAY/primus_turbo/lib/"
+  echo "Primus-Turbo's compiled kernels: the build of csrc $(basename "$TURBO_BUILD")"
+fi
+echo "export PYTHONPATH=\"$OVERLAY\${PYTHONPATH:+:\$PYTHONPATH}\"" > "$OVERLAY/turbo.env"
+
+# aiter (its Python, and the C++ and CK sources it compiles its kernels from at run time): the installed package,
+# unless the checkout's third_party/aiter differs from it; then a copy with the checkout's files laid over it, beside
+# primus_turbo in the overlay, whose kernels aiter compiles into $HL_ROOT/aiter-builds/<content> once for every
+# container and node (aiter compiles what its JIT directory lacks).
+AITER_SRC=$PWD/third_party/aiter
+SITE=$(python3 -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')
+if [ -d "$AITER_SRC" ]; then
+  AITER_WANT=$(tree_hash "$AITER_SRC" "$AITER_SRC")
+  if [ "$AITER_WANT" != "$(tree_hash "$AITER_SRC" "$SITE")" ]; then
+    cp -r "$SITE/aiter" "$SITE/aiter_meta" "$OVERLAY/"
+    cp -r "$AITER_SRC/." "$OVERLAY/"
+    AITER_JIT=${HL_ROOT:?the shared directory keeps the aiter builds}/aiter-builds/$AITER_WANT
+    mkdir -p "$AITER_JIT"
+    export AITER_JIT_DIR=$AITER_JIT
+    echo "export AITER_JIT_DIR=$AITER_JIT" >> "$OVERLAY/turbo.env"
+    echo "aiter: the checkout's, its kernels compiled into $AITER_JIT"
+  fi
+fi
+
+if [ "$MODE" = kernel_check ]; then
+  # The tests run from a copy of Turbo's tests beside the overlaid package: pytest puts the directory holding the
+  # tests package first on sys.path, so primus_turbo is the overlay (with the installed build's libraries), never the
+  # checkout's source tree, which has none.
+  [ $# -gt 0 ] || { echo "the kernel_check mode takes the Primus-Turbo tests to run" >&2; exit 2; }
+  cp -r "$PWD/third_party/Primus-Turbo/tests" "$OVERLAY/tests"
+  TIMING=()
+  if [ "${HL_TIMING:-}" = 1 ]; then
+    # The timed run follows an untimed one: the first run of a test compiles and autotunes its kernels (inductor and
+    # Triton benchmark each candidate kernel many times), which would swamp the kernels' own time.
+    (cd "$OVERLAY" && python3 -m pytest -p no:cacheprovider -q "$@") > "$OUT/warmup.log" 2>&1 || true
+    cp "$HERE/kernel_timing.py" "$OVERLAY/"
+    export HL_KERNEL_TRACE=$OUT/kernel_trace.json
+    TIMING=(-p kernel_timing)
+  fi
+  (cd "$OVERLAY" && python3 -m pytest -p no:cacheprovider "${TIMING[@]}" -q --junitxml "$OUT/junit.xml" "$@") > "$OUT/train.log" 2>&1 || true
+  if [ "${HL_TIMING:-}" = 1 ]; then
+    python3 "$HERE/parse_log.py" kernels "$HL_KERNEL_TRACE" --out "$OUT/kernel_times.json" && rm -f "$HL_KERNEL_TRACE"
+  fi
+  exec python3 "$HERE/parse_log.py" junit "$OUT/junit.xml" --out "$OUT/result.json"
+fi
+if [ "$MODE" = run ]; then
+  [ $# -eq 1 ] || { echo "the run mode takes the script to run" >&2; exit 2; }
+  # shellcheck source=/dev/null
+  source "$OVERLAY/turbo.env"
+  bash "$1"
+  exit $?
+fi
+
+LAUNCH_ARGS=(--log_file "$OUT/train.log" --env "$OVERLAY/turbo.env")
+case "$MODE" in
+  perf)
+    ITERS=${HL_ITERS:-25}
+    MODE_ARGS=()
+    ;;
+  loss)
+    ITERS=${HL_ITERS:-10}
+    DATA=${HL_DATA:-$HL_ROOT/data/c4_gptoss}_text_document
+    [ -f "$DATA.bin" ] && [ -f "$DATA.idx" ] || { echo "missing dataset $DATA.{bin,idx}" >&2; exit 2; }
+    # A 10-iteration warmup inside a 1000-iteration schedule: lr 3e-4 with the recipe's 2-iteration warmup spikes at
+    # iteration 3 and makes the run chaotic, so legitimate tiny numeric differences diverge by ~1.1 in loss.
+    # grad_probe.py runs Primus's entry point and writes the norms of iteration 1's gradients.
+    export HL_GRAD_NORMS=$OUT/grad_norms.json
+    LAUNCH_ARGS+=(--script "$HERE/grad_probe.py")
+    MODE_ARGS=(--lr 3.0e-4 --lr_warmup_iters 10 --lr_decay_iters 1000
+               --moe_router_force_load_balancing false --mock_data false
+               --train_data_path "$DATA"
+               --tokenizer_type HuggingFaceTokenizer --tokenizer_model "${HL_TOKENIZER:-$HL_ROOT/tokenizer/gpt-oss-20b}")
+    # shellcheck disable=SC2206
+    MODE_ARGS+=(${HL_LOSS_ARGS:-})
+    ;;
+  profile)
+    ITERS=${HL_ITERS:-8}
+    MODE_ARGS=(--profile true --use_pytorch_profiler true --profile_step_start 6 --profile_step_end 7
+               --disable_tensorboard false --tensorboard_dir "$OUT/primus/tb")
+    ;;
+  gemm_tune)
+    ITERS=${HL_ITERS:-3}
+    # The searches run inside the first iteration, rank 0's GEMMs waiting on each, and the other ranks wait for rank 0
+    # at their next collective: far longer than the default timeout of a collective, and than the five minutes after
+    # which a DeepEP kernel waiting for its peers aborts, so the run dispatches its tokens with Megatron's all-to-all
+    # (the GEMMs hipBLASLt tunes are the same).
+    mkdir -p "${HL_ROOT:?the shared directory keeps the GEMM tables}/gemm-tables"
+    export HL_GEMM_TABLE=$HL_ROOT/gemm-tables/${HL_GEMM_TABLE:?name the GEMM table to tune into}.txt
+    export HIPBLASLT_TUNING_COLD_ITERS=${HIPBLASLT_TUNING_COLD_ITERS:-20} HIPBLASLT_TUNING_HOT_ITERS=${HIPBLASLT_TUNING_HOT_ITERS:-50}
+    export HIPBLASLT_TUNING_BUDGET_MS_PER_SHAPE=${HIPBLASLT_TUNING_BUDGET_MS_PER_SHAPE:-120000}
+    LAUNCH_ARGS+=(--script "$HERE/gemm_tuning.py")
+    MODE_ARGS=(--distributed_timeout_minutes 120 --use_turbo_deepep false --turbo_sync_free_moe_stage 0)
+    ;;
+  *) echo "HL_MODE must be perf, loss, profile, kernel_check, run or gemm_tune, got $MODE" >&2; exit 2 ;;
+esac
+
+./primus-cli direct "${LAUNCH_ARGS[@]}" -- train pretrain --config "$CONFIG" \
+  --train_iters "$ITERS" "${MODE_ARGS[@]}" "$@" || echo "primus-cli exit $?" >&2
+if [ "$MODE" = profile ]; then
+  mkdir -p "$OUT/trace"
+  # Megatron writes torch_profile/rank-0.json.gz; Primus patches the profiler to write <exp>-rank[0].<id>.pt.trace.json.gz
+  TRACE=$(find "$OUT/primus" \( -path '*torch_profile/rank-0.json.gz' -o -name '*-rank\[0\].*.pt.trace.json.gz' \) | head -1)
+  if [ -n "$TRACE" ]; then mv "$TRACE" "$OUT/trace/rank-0.json.gz"; fi
+fi
+if [ "$MODE" = gemm_tune ] && [ -f "$HL_GEMM_TABLE" ]; then cp "$HL_GEMM_TABLE" "$OUT/tuned_gemm.txt"; fi
+
+# Exits non-zero when the run did not reach its last iteration, which fails the candidate.
+PARSE=(parse "$OUT/train.log" --out "$OUT/result.json" --warmup "$WARMUP")
+if [ "$MODE" = loss ]; then PARSE+=(--grad-norms "$HL_GRAD_NORMS"); fi
+python3 "$HERE/parse_log.py" "${PARSE[@]}"

@@ -1,0 +1,20 @@
+# rgpu project file for the Primus checkout the training session runs from: copy it to <checkout>/.rgpu.yaml and
+# set the shared directory. Every test of the session runs in one persistent container, so the kernels it compiles on
+# its first runs are reused by the rest.
+name: primus-hyperloom
+image: docker.io/rocm/primus:v26.10
+persist: true
+container_opts:
+  - --ulimit=memlock=-1:-1
+  - --ulimit=stack=67108864:67108864
+  - --ulimit=core=0:0
+mounts:
+  - /shared/<you>/hyperloom:/shared/<you>/hyperloom
+env:
+  HL_ROOT: /shared/<you>/hyperloom
+sync:
+  exclude:
+    - /output
+    - /logs
+    - /data
+    - /.pytest_cache
