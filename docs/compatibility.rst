@@ -41,7 +41,8 @@ The following table lists the minimum requirements for running Hyperloom.
 +---------------------+--------------------------------------------------------+
 | AMD Radeon™ GPU     | Radeon AI PRO R9700 (gfx1201), vLLM, SGLang, llama.cpp;|
 |                     | Radeon AI PRO R9600D (gfx1201), vLLM and SGLang;       |
-|                     | Radeon PRO W7900D (gfx1100), vLLM and llama.cpp        |
+|                     | Radeon PRO W7900D (gfx1100), vLLM and llama.cpp;       |
+|                     | Radeon PRO W7900 (gfx1100), vLLM, SGLang, llama.cpp    |
 +---------------------+--------------------------------------------------------+
 | Operating System    | Ubuntu 24.04 (recommended); Ubuntu 22.04 (legacy)      |
 +---------------------+--------------------------------------------------------+

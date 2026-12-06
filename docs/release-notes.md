@@ -239,8 +239,14 @@ it.
   path, Hyperloom adds `--disable-overlap-schedule` to keep radix cache enabled
   without selecting the unsupported Mamba `extra_buffer` strategy on ROCm. An
   arch without a tuned row still runs the fallback with a warning (`the default
-  table has no sglang launch tuned for gfx1100, so its fallback launch runs
+  table has no sglang launch tuned for <gfx>, so its fallback launch runs
   it`).
+
+- **On gfx1100 (W7900), SGLang uses its own architecture default when no recipe
+  serves the workload:** Triton attention, `--mem-fraction-static 0.9`, radix
+  cache off and `SGLANG_USE_AITER=0`. It previously ran the bare SGLang
+  fallback with a warning. The Qwen3.5 hybrid `--disable-overlap-schedule`
+  default stays gfx1201-only: this row already turns the radix cache off.
 
 ## Hyperloom 1.2.1 release
 

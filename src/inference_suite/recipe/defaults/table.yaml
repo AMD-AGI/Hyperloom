@@ -28,6 +28,16 @@ rows:
       - --disable-cuda-graph
     env: {SGLANG_USE_AITER: "0"}
   - framework: sglang
+    gfx: [gfx1100]
+    args:
+      - --trust-remote-code
+      - --mem-fraction-static
+      - "0.9"
+      - --attention-backend
+      - triton
+      - --disable-radix-cache
+    env: {SGLANG_USE_AITER: "0"}
+  - framework: sglang
     gfx: [gfx1201]
     args:
       - --trust-remote-code
