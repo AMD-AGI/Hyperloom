@@ -62,6 +62,15 @@ def test_a_trace_replay_and_a_fixed_length_workload_share_nothing_however_alike_
     assert task_similarity(replay, replay) == pytest.approx(1.0)
 
 
+def test_a_training_session_is_its_own_kind_and_carries_no_agentx_objective() -> None:
+    training = task_conditions(profile(isl=None, osl=None, workload="training"))
+    replay = task_conditions(profile(isl=None, osl=None))
+
+    assert workload_kind(training) == "training" and "objective" not in training.labels
+    assert task_similarity(training, replay) == task_similarity(training, task_conditions(profile())) == 0.0
+    assert task_similarity(training, training) == pytest.approx(1.0)
+
+
 def test_a_session_on_a_prompt_dataset_is_a_lead_to_one_on_random_prompts_and_names_what_differs() -> None:
     random_prompts = task_conditions(profile())
     on_a_dataset = task_conditions(profile(dataset="/data/prompts.jsonl"))

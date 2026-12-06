@@ -782,13 +782,14 @@ INFERENCEX_PROMPT_CACHE_TTL = "1h"
 
 def specialist_env(workload: Workload) -> dict[str, str]:
     """The environment a branch's specialist runs with: the main flow's allowlisted one, which carries the prompt-cache
-    TTL an operator sets, with :data:`INFERENCEX_PROMPT_CACHE_TTL` for each TTL it lacks on an InferenceX workload; on
-    an AgentX one, whose test outlasts even an hour's cache, the CLI keeps its own default."""
+    TTL an operator sets, with :data:`INFERENCEX_PROMPT_CACHE_TTL` for each TTL it lacks on an InferenceX or training
+    workload, whose tests a specialist waits for within the hour; on an AgentX one, whose test outlasts even an hour's
+    cache, the CLI keeps its own default."""
 
     from hyperloom.orchestrator.specialists.agent_runner import build_specialist_env
 
     env = dict(build_specialist_env())
-    if workload.inferencex is not None:
+    if workload.kind is not WorkloadKind.AGENTX:
         for name in PROMPT_CACHE_TTL_ENV:
             env.setdefault(name, INFERENCEX_PROMPT_CACHE_TTL)
     return env

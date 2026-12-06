@@ -19,6 +19,10 @@ A component no image installs as a package lies over the pinned checkout of its 
 every section: its sections are the directories a patch may change, and a ``native`` pattern ``<prefix>/*`` names every
 file of each, since only a build of the checkout measures any of them. Everything outside the sections is refused.
 
+A component that runs from its checkout as plain source, with no build (a training framework's Python tree), lies over
+that checkout too, as a ``tree``, in every section: a test runs a copy of the checkout with the patches applied, so its
+sections' files need no native build. Everything outside the sections is refused.
+
 The pack carries the layouts (``component_layout`` entries); this module reads and applies them, and the loader pins each
 entry to its own examples with :func:`check_examples`.
 """
@@ -36,6 +40,8 @@ __all__ = [
     "CHECKOUT_BASE",
     "META_BASE",
     "PACKAGE_BASE",
+    "SOURCE_TREE_BASES",
+    "TREE_BASE",
     "ComponentLayoutSpec",
     "LayoutSection",
     "LayoutSpecError",
@@ -49,9 +55,13 @@ PACKAGE_BASE = "package"
 META_BASE = "meta"
 #: The pinned checkout of the component's upstream, for a component no image installs as a package.
 CHECKOUT_BASE = "checkout"
-BASES = (PACKAGE_BASE, META_BASE, CHECKOUT_BASE)
+#: The checkout of the component's upstream, run as plain source with no build: a test runs a patched copy of it.
+TREE_BASE = "tree"
+BASES = (PACKAGE_BASE, META_BASE, CHECKOUT_BASE, TREE_BASE)
+#: The bases a component's source is found at as a checkout of its upstream, rather than as an installed package.
+SOURCE_TREE_BASES = (CHECKOUT_BASE, TREE_BASE)
 #: The bases a layout's first section may lie over: what the component is found by.
-_SOURCE_BASES = (PACKAGE_BASE, CHECKOUT_BASE)
+_SOURCE_BASES = (PACKAGE_BASE, CHECKOUT_BASE, TREE_BASE)
 _EVERY_FILE = "*"
 _REFUSE, _NATIVE, _GENERATED, _INTO, _PLACE = "refuse", "native", "generated", "into", "place"
 _FIELDS = frozenset({"import_name", "sections", _REFUSE, _NATIVE, _GENERATED})
@@ -159,12 +169,13 @@ def _section(where: str, index: int, raw: Any) -> LayoutSection:
 
 
 def _check_checkout(where: str, sections: tuple[LayoutSection, ...], native: tuple[str, ...]) -> None:
-    """A checkout is the base of every section or of none, and every file of a checkout's section is native: a patch
-    the native build does not take must find no other way in."""
-    if all(section.base != CHECKOUT_BASE for section in sections):
+    """A checkout, or a tree, is the base of every section or of none, and every file of a checkout's section is native:
+    a patch the native build does not take must find no other way in. A tree's files are run as they are."""
+    for base in SOURCE_TREE_BASES:
+        if any(section.base == base for section in sections) and any(section.base != base for section in sections):
+            raise LayoutSpecError(f"{where}: a layout lies over the {base} in every section or in none")
+    if sections[0].base != CHECKOUT_BASE:
         return
-    if any(section.base != CHECKOUT_BASE for section in sections):
-        raise LayoutSpecError(f"{where}: a layout lies over the checkout in every section or in none")
     uncovered = [s.prefix for s in sections if f"{s.prefix}{_SLASH}{_EVERY_FILE}" not in native]
     if uncovered:
         raise LayoutSpecError(

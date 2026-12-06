@@ -38,6 +38,9 @@ DEFAULT_AGENTX_OBJECTIVE = AgentXObjective.P50_INTERACTIVITY
 #: The round raises the serving framework's own ready timeout above the budget (``inference_suite.compose``), so the
 #: whole range buys the boot time it promises.
 MAX_BOOT_BUDGET_SEC = 6 * 3600
+#: How long a training session's rgpu allocation runs unless the run says otherwise: the general Slurm QoS's limit on
+#: the clusters rgpu holds nodes on.
+DEFAULT_RGPU_HOURS = 12.0
 #: The conc sweep's tests in flight by default: a concurrency's baseline and optimized point side by side.
 DEFAULT_CONC_SWEEP_PARALLEL = 2
 
@@ -77,6 +80,28 @@ class InferenceXShape:
 
 
 @dataclass(frozen=True)
+class TrainingShape:
+    """A training workload: the framework checkout every test runs from (a Primus tree), the bench script in it that
+    runs one test and writes its result (``HL_MODE=perf`` for throughput, ``HL_MODE=loss`` for the loss-parity run;
+    relative to the checkout), and where the tests run: on a node rgpu holds on ``rgpu_cluster`` for ``rgpu_hours``
+    (charged to the Slurm account ``rgpu_account``, rgpu's default for the cluster when ``""``), or on this machine's
+    cards when it is ``""``."""
+
+    checkout: str
+    bench_script: str
+    rgpu_cluster: str = ""
+    rgpu_hours: float = DEFAULT_RGPU_HOURS
+    rgpu_account: str = ""
+
+    def __post_init__(self) -> None:
+        if not Path(self.checkout).is_absolute():
+            raise ValueError(f"a training checkout is an absolute path, got {self.checkout!r}")
+        script = Path(self.bench_script)
+        if not self.bench_script or script.is_absolute() or ".." in script.parts:
+            raise ValueError(f"a training bench script is a path inside the checkout, got {self.bench_script!r}")
+
+
+@dataclass(frozen=True)
 class Workload:
     """The fixed workload, spelled as the single-lineage command line spells it, and the kernel optimizer its recipes
     are scoped to. ``inferencex`` is the request shape of an InferenceX workload and ``None`` for an AgentX trace
@@ -89,6 +114,9 @@ class Workload:
     never shortens either; ``None`` for the defaults of both.
 
     ``gpu_type`` is named, not detected: the toolbox writes it into every measurement spec, built before PRELUDE runs.
+
+    ``training`` makes it a training workload (:class:`TrainingShape`), graded on the tokens/s/GPU its bench script
+    reports; it has no InferenceX shape, and ``conc`` is a single nominal point.
     """
 
     model: str
@@ -103,6 +131,11 @@ class Workload:
     agentx_duration_sec: int | None = None
     agentx_objective: AgentXObjective = DEFAULT_AGENTX_OBJECTIVE
     boot_budget_sec: int | None = None
+    training: TrainingShape | None = None
+
+    def __post_init__(self) -> None:
+        if self.training is not None and self.inferencex is not None:
+            raise ValueError("a training workload has no InferenceX request shape")
 
     @property
     def model_basename(self) -> str:
@@ -110,45 +143,49 @@ class Workload:
 
     @property
     def kind(self) -> WorkloadKind:
+        if self.training is not None:
+            return WorkloadKind.TRAINING
         return WorkloadKind.AGENTX if self.inferencex is None else WorkloadKind.INFERENCEX
 
     @property
     def metric(self) -> str:
         """The metric the session's values are read in: the frontier policy, final selection, the dashboard and the
         final recipe's metric. AgentX is graded on its objective's metric, the key its rule gate's baseline is written
-        under."""
+        under; training on the tokens/s/GPU its bench script reports as its output throughput."""
 
-        return self.agentx_objective.metric if self.inferencex is None else GRADED_OUTPUT
+        return self.agentx_objective.metric if self.kind is WorkloadKind.AGENTX else GRADED_OUTPUT
 
     @property
     def profiles_moved_head_on_merge(self) -> bool:
         """Whether the integration head a large merge moved is profiled at once, or only once a branch opens on it.
         An AgentX profile replays the trace window, as long as a test, on one of the integration branch's slots, where
-        it would hold up the merge tests offered on the moved head."""
+        it would hold up the merge tests offered on the moved head. A training session profiles nothing."""
 
-        return self.inferencex is not None
+        return self.kind is WorkloadKind.INFERENCEX
 
     @property
     def integration_k(self) -> int:
         """The K the integration branch opens at: 2 for InferenceX, whose merge tests and profiles are short; 1 for
-        AgentX, whose merge test holds one of a few large slots for its whole trace window."""
+        AgentX, whose merge test holds one of a few large slots for its whole trace window, and for training, whose
+        test holds the whole node."""
 
-        return 1 if self.inferencex is None else 2
+        return 2 if self.kind is WorkloadKind.INFERENCEX else 1
 
     @property
     def bundles_merges(self) -> bool:
         """Whether a merge round tests the commits it is offered together, in one merge test, before it tests them one
-        by one. An AgentX merge test holds one of a few large slots for its whole trace window, so one test per commit
-        is the integration branch's bottleneck; an InferenceX one is short, and attributes its gain to one commit."""
+        by one. An AgentX or training merge test holds one of a few large slots (for training, the node) for long, so
+        one test per commit is the integration branch's bottleneck; an InferenceX one is short, and attributes its gain
+        to one commit."""
 
-        return self.inferencex is None
+        return self.kind is not WorkloadKind.INFERENCEX
 
     @property
     def final_concs(self) -> tuple[int, ...]:
         """The concs FINAL measures a candidate at: the sweep around ``conc`` for InferenceX, and ``conc`` alone for
-        AgentX, which defines no other operating point."""
+        AgentX and training, which define no other operating point."""
 
-        return (self.conc,) if self.inferencex is None else sweep_concs(self.conc)
+        return sweep_concs(self.conc) if self.kind is WorkloadKind.INFERENCEX else (self.conc,)
 
 
 @dataclass(frozen=True)

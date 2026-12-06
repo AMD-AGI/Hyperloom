@@ -44,7 +44,8 @@ KB_URL_ENV = "HYPERLOOM_KB_URL"
 ENSURE_COMMAND = ("-m", "hyperloom.inference_optimizer.experience_kb_service", "ensure", "--no-restart")
 #: Past the local service's start (60 s) plus one health check (30 s), so a start fails there first and says why.
 ENSURE_TIMEOUT_SECONDS = 120.0
-#: The mappings each kind of session publishes its tests through, the schema of each one read.
+#: The mappings each kind of session publishes its tests through, the schema of each one read. A training session
+#: has no test schema in the Experience KB yet, so it reads only learnings.
 TEST_MAPPINGS: dict[WorkloadKind, tuple[Path, ...]] = {
     WorkloadKind.AGENTX: (experience.MULTIBRANCH_MAPPING_PATH,),
     WorkloadKind.INFERENCEX: (experience.MAPPING_PATH, experience.MULTIBRANCH_MAPPING_PATH),
@@ -103,7 +104,9 @@ def experience_readers(kind: WorkloadKind) -> ExperienceReaders:
     def reader(mapping: Path) -> RemoteExperienceKB:
         return RemoteExperienceKB(RemoteClient(config), load_mapping(mapping).declaration)
 
-    tests = tuple(reader(mapping) for mapping in TEST_MAPPINGS[kind])
+    tests = tuple(reader(mapping) for mapping in TEST_MAPPINGS.get(kind, ()))
+    if not tests:
+        return ExperienceReaders(None, reader(learnings.MAPPING_PATH))
     return ExperienceReaders(tests[0] if len(tests) == 1 else SchemaReaders(tests), reader(learnings.MAPPING_PATH))
 
 

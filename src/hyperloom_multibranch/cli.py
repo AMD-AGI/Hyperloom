@@ -120,6 +120,7 @@ import argparse
 import asyncio
 import contextlib
 import io
+import json
 import logging
 import os
 import sys
@@ -142,6 +143,7 @@ from hyperloom_multibranch.cli_options import (
     CONC_SWEEP_COMMAND,
     ENCODING,
     FINAL_ONLY_COMMAND,
+    TRAINING_RECIPE_COMMAND,
     HOSTED_COMMAND,
     HOSTED_MEASUREMENT,
     PROG,
@@ -183,6 +185,7 @@ from hyperloom_multibranch.scheduling.hosted_run import (
     take_over_swept_session,
     write_final_exit,
 )
+from hyperloom_multibranch.contracts.toolbox import WorkloadKind
 from hyperloom_multibranch.scheduling import review
 from hyperloom_multibranch.scheduling.layout import SessionLayout, create_session
 from hyperloom_multibranch.scheduling.lifecycle import Session
@@ -641,9 +644,20 @@ def _run_settings(args: argparse.Namespace, grant: HandedGrant | None) -> RunSet
     return settings
 
 
+def peer_loader(workload: Workload) -> Callable[[Workload], PeerFactory]:
+    """What loads the peers of a session of ``workload`` measured without a grant: a training session's tests run its
+    bench script (:func:`~.scheduling.training_peers.load_training_peers`), any other's on this machine's cards."""
+
+    if workload.kind is WorkloadKind.TRAINING:
+        from hyperloom_multibranch.scheduling.training_peers import load_training_peers
+
+        return load_training_peers
+    return load_peers
+
+
 def _start(settings: RunSettings, grant: HandedGrant | None) -> int:
     if grant is None:
-        ready = ready_session(settings.workload, load_peers)
+        ready = ready_session(settings.workload, peer_loader(settings.workload))
     else:
         ready = hosted_ready_session(grant.host, settings.workload)
         _stop_before_grant_ends(grant.host)
@@ -658,6 +672,15 @@ def main(argv: list[str] | None = None) -> int:
         return hosted_run()
     if args.command == "review":
         return review.main(args)
+    if args.command == TRAINING_RECIPE_COMMAND:
+        from hyperloom_multibranch.training.export import export_recipe
+
+        try:
+            print(json.dumps(export_recipe(args.session_dir, args.commit, args.stage), indent=1))
+        except ValueError as exc:
+            print(f"{PROG}: {exc}", file=sys.stderr)
+            return EXIT_FAILED
+        return 0
     persisted = grant = swept = None
     try:
         if args.command == CONC_SWEEP_COMMAND:
@@ -683,10 +706,10 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format=LOG_FORMAT)
     try:
         if swept is not None:
-            ready = ready_session(settings.workload, load_peers)
+            ready = ready_session(settings.workload, peer_loader(settings.workload))
             return conc_sweep(swept, settings, ready.peer_factory, ready.services)
         if persisted is not None:
-            ready = ready_session(settings.workload, load_peers)
+            ready = ready_session(settings.workload, peer_loader(settings.workload))
             if args.command == FINAL_ONLY_COMMAND:
                 return final_only(persisted, ready.peer_factory, ready.services)
             deadline = deadline_after_downtime(persisted.layout, Clock().now())

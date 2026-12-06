@@ -1,0 +1,71 @@
+#!/bin/bash
+# A bench script with the training test contract and no GPU: it writes $RGPU_OUT/result.json for HL_MODE and records
+# its arguments, environment and the tree it ran in. FAKE_FAIL=oom fails as an out-of-memory, FAKE_FAIL=hang sleeps,
+# FAKE_TPS sets the throughput, FAKE_NAN counts NaN iterations, FAKE_GRAD_SCALE scales one parameter group's gradient
+# norm and FAKE_NO_GRADS writes none. The kernel_check mode records the tests it was given and passes them; FAKE_KERNEL
+# fails one and FAKE_KERNEL=none collects none.
+set -euo pipefail
+echo "args: $*" > "$RGPU_OUT/train.log"
+case "${FAKE_FAIL:-}" in
+  oom) echo "torch.OutOfMemoryError: HIP error: out of memory" >> "$RGPU_OUT/train.log"; exit 1 ;;
+  hang) sleep 30 ;;
+esac
+if [ "$HL_MODE" = kernel_check ]; then
+  python3 - "$*" <<'PY' > "$RGPU_OUT/result.json"
+import json, os, sys
+tests = sys.argv[1].split()
+outcome = os.environ.get("FAKE_KERNEL", "")
+if outcome == "none":
+    print(json.dumps({"completed": False}))
+else:
+    failed = 1 if outcome == "fail" else 0
+    failures = [f"{tests[0]}::test_backward: grad_x mismatch"] if failed else []
+    check = {"tests": len(tests), "passed": len(tests) - failed, "failed": failed, "errors": 0, "skipped": 0,
+             "failures": failures}
+    print(json.dumps({"completed": True, "kernel_check": check, "ran": tests}))
+PY
+  [ "${FAKE_KERNEL:-}" = none ] && exit 1
+  exit 0
+fi
+if [ "$HL_MODE" = profile ] && [ -z "${FAKE_NO_TRACE:-}" ]; then
+  mkdir -p "$RGPU_OUT/trace"
+  python3 - "$RGPU_OUT/trace/rank-0.json.gz" <<'PY'
+import gzip, json, sys
+kernels = [
+    ("kernel", "Cijk_Alik_Bljk_BBS_BH_MT256x256", 600.0, 1),
+    ("kernel", "Cijk_Alik_Bljk_BBS_BH_MT256x256", 400.0, 1),
+    ("kernel", "ncclDevKernel_ReduceScatter_Sum_bf16", 300.0, 2),
+    ("kernel", "deepep_dispatch_kernel", 200.0, 3),
+    ("kernel", "fmha_bwd_kernel", 250.0, 4),
+    ("gpu_memcpy", "Memcpy DtoD (Device -> Device)", 50.0, 5),
+]
+mm = {"External id": 1, "Input Dims": [[4096, 2880], [2880, 5760]], "Input type": ["c10::BFloat16", "c10::BFloat16"]}
+events = [{"ph": "X", "cat": "cpu_op", "name": "aten::mm", "pid": 1, "tid": 1, "ts": 0.0, "dur": 50.0, "args": mm}]
+ts = 100.0
+for n, (cat, name, dur, external) in enumerate(kernels):
+    link = {"correlation": 100 + n, "External id": external}
+    events.append({"ph": "X", "cat": "cuda_runtime", "name": "hipLaunchKernel", "pid": 1, "tid": 1,
+                   "ts": n * 10.0 + (1.0 if external == 1 else 60.0), "dur": 2.0, "args": link})
+    events.append({"ph": "X", "cat": cat, "name": name, "pid": 0, "tid": 7, "ts": ts, "dur": dur,
+                   "args": {**link, "stream": 7, "device": 0}})
+    ts += dur + 10.0
+with gzip.open(sys.argv[1], "wt") as handle:
+    json.dump({"traceEvents": events}, handle)
+PY
+fi
+python3 - "$HL_MODE" "$*" "$(cat marker.txt 2>/dev/null || echo none)" <<'PY' > "$RGPU_OUT/result.json"
+import json, os, sys
+mode, args, marker = sys.argv[1], sys.argv[2], sys.argv[3]
+tps = float(os.environ.get("FAKE_TPS", "17584"))
+loss = [12.28918, 12.29056, 11.44917, 10.7746, 10.36795, 10.12875, 9.72034, 9.287173, 8.844587, 8.487016]
+grads = {"L1/mlp.experts.linear_fc1.weights": 0.03963 * float(os.environ.get("FAKE_GRAD_SCALE", "1")),
+         "embedding.word_embeddings.weight": 2.18028, "output_layer.weight": 2.22523}
+extra = {} if mode != "loss" or os.environ.get("FAKE_NO_GRADS") else {"grad_norms": grads}
+print(json.dumps({
+    **extra,
+    "output_throughput": tps, "step_ms_median": 18600.0, "peak_mem_gb": 135.6, "tflops_median": 300.0,
+    "completed": True, "skipped_total": 0, "nan_total": int(os.environ.get("FAKE_NAN", "0")),
+    "per_iter": {"iteration": list(range(1, 11)), "loss": loss, "grad_norm": [3.0] * 10},
+    "hl_mode": mode, "args": args, "marker": marker, "knob": os.environ.get("KNOB", ""),
+}))
+PY

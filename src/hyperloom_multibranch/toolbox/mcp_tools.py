@@ -81,7 +81,13 @@ from hyperloom_multibranch.contracts.toolbox import (
     ToolboxError,
 )
 from hyperloom_multibranch.blackboard.tools import ERROR, blackboard_tools
-from hyperloom_multibranch.toolbox.analysis import CODE_NO_EXECUTOR, AnalysisStarter
+from hyperloom_multibranch.toolbox.analysis import (
+    CODE_NO_EXECUTOR,
+    GEMM_TUNE_TOOL,
+    GPU_RUN_TOOL,
+    KERNEL_CHECK_TOOL,
+    AnalysisStarter,
+)
 from hyperloom_multibranch.toolbox.option_reviews import (
     NOTE_CHARS,
     OPTIONS_UNREVIEWED_CODE,
@@ -216,6 +222,9 @@ _ANALYSIS_BLURBS = {
     KERNEL_TUNE_TOOL: "tune GEMM shapes on one card",
     KNOB_TUNE_TOOL: "sweep a compile-time kernel knob on one card",
     UPSTREAM_PR_TOOL: "search upstream pull requests",
+    KERNEL_CHECK_TOOL: "run the framework's tests of a candidate's kernels on one idle card",
+    GPU_RUN_TOOL: "run your own command in a candidate's tree on one idle card",
+    GEMM_TUNE_TOOL: "tune the GEMMs of a candidate's training run on the idle node",
 }
 #: Whose tests ``test_result`` reads, and ``wait_test`` waits for: as a session of an installed framework is told,
 #: and as one whose server is built from its checkout is, which shares its baseline tests and their timing lines.
@@ -307,6 +316,36 @@ _KNOB_TUNE_GUIDE = (
 )
 
 
+_KERNEL_CHECK_GUIDE = (
+    " kernel_check: checks a candidate rather than this branch's head: params.parent_commit and params.delta are the "
+    "parent commit and delta worktree_patch returned, and params.selectors (optional) the Primus-Turbo tests to run, "
+    "pytest selectors relative to the Turbo checkout (tests/pytorch/ops/test_activation.py::test_glu_with_probs); by "
+    "default the tests the delta adds or changes. It runs on one card while the node runs no test, several at once on "
+    "different cards, and a test that arrives stops it and puts it back in line, so it costs no measured time. With "
+    "params.timing (true by default) the same tests also run against the parent's tree and the result names each "
+    "kernel whose GPU time changed (kernel_time_changes). poll_inbox shows how many tests passed and the largest "
+    "changes; analysis_result returns the failures with their messages."
+)
+_GPU_RUN_GUIDE = (
+    " gpu_run: runs params.command (a shell command, from the root of the candidate's tree: params.parent_commit and, "
+    "optionally, params.delta from worktree_patch) on one idle card with the candidate's Primus-Turbo first on "
+    "PYTHONPATH, for the experiments a kernel needs: a microbenchmark at the recipe's shapes, a profiler over one op, a "
+    "sweep of tile sizes. params.timeout_minutes (default 15, at most 60). Write what you want back to $RGPU_OUT; the "
+    "result lists those files and the end of the output. A test that arrives stops the command and it runs again from "
+    "the start later, so keep it short and repeatable. Nothing it measures is judged; only a submitted test is."
+)
+_GEMM_TUNE_GUIDE = (
+    " gemm_tune: tunes the hipBLASLt GEMMs of a candidate's training run (params.parent_commit and, optionally, "
+    "params.delta from worktree_patch): a short run of it on every card of the idle node, in which hipBLASLt "
+    "benchmarks the kernels that can run each GEMM shape and records the fastest in a table. A test that arrives stops "
+    "it once; it resumes where it stopped in the next idle slot and then runs to its end; a first tuning takes about "
+    "forty minutes. analysis_result returns the "
+    "table's path (table) and how many shapes it holds. To use it, copy the table into your worktree under runner/ "
+    "and set extra_envs HIPBLASLT_TUNING_MODE=cache and HIPBLASLT_TUNING_CACHE_PATH to its path in the tree (a path "
+    "relative to the tree's root); the GEMMs of a run then launch the tuned kernels. The session keeps one table for "
+    "every branch: a candidate with other GEMM shapes (micro batch, parallelism) needs a tuning of its own, which "
+    "benchmarks only the shapes the table lacks. A tuned table is a candidate like any other: only its test is judged."
+)
 _UPSTREAM_PR_GUIDE = (
     " upstream_pr_search: reads no commit and no profile test (leave profile_request_id out); params.repo_url is "
     f"required, the GitHub URL of one of {', '.join(UPSTREAM_PR_REPOS)}. A search takes params.keywords, the words or "
@@ -369,6 +408,9 @@ def _start_analysis_description(served: Sequence[str]) -> str:
         + (_KERNEL_TUNE_GUIDE if KERNEL_TUNE_TOOL in served else "")
         + (_KNOB_TUNE_GUIDE if KNOB_TUNE_TOOL in served else "")
         + (_UPSTREAM_PR_GUIDE if UPSTREAM_PR_TOOL in served else "")
+        + (_KERNEL_CHECK_GUIDE if KERNEL_CHECK_TOOL in served else "")
+        + (_GPU_RUN_GUIDE if GPU_RUN_TOOL in served else "")
+        + (_GEMM_TUNE_GUIDE if GEMM_TUNE_TOOL in served else "")
     )
 
 

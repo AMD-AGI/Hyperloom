@@ -63,7 +63,7 @@ def task_conditions(profile: SessionProfile) -> TaskConditions:
     """The conditions of a session with ``profile``."""
 
     identity = experience_identity(profile)
-    kind = AGENTX if profile.isl is None else INFERENCEX
+    kind = profile.workload or (AGENTX if profile.isl is None else INFERENCEX)
     objective = {OBJECTIVE: profile.agentx_objective.value} if kind == AGENTX else {}
     return TaskConditions(
         labels={
@@ -97,7 +97,8 @@ def _label(key: str, value: str) -> str:
 
 
 def workload_kind(task: TaskConditions) -> str:
-    """``agentx`` for an AgentX trace replay, ``inferencex`` for a fixed-length InferenceX workload."""
+    """``agentx`` for an AgentX trace replay, ``inferencex`` for a fixed-length InferenceX workload, ``training`` for a
+    training recipe."""
 
     return task.labels.get(WORKLOAD, INFERENCEX)
 

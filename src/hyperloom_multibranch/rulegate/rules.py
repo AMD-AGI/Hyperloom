@@ -20,7 +20,7 @@ from hyperloom.contracts.measurement import Purpose, TestKind, TestRequest, Test
 from hyperloom_multibranch.contracts.judgement import AccuracyVerdict, Judgement, Verdict
 from hyperloom_multibranch.contracts.blackboard.interfaces import CommitQuery, GateRecords
 from hyperloom_multibranch.contracts.blackboard.records import BaselineRecord, TestRecord
-from hyperloom_multibranch.rulegate import agentx, inferencex
+from hyperloom_multibranch.rulegate import agentx, inferencex, training
 from hyperloom_multibranch.rulegate.accuracy import agentx_accuracy_ok, inferencex_accuracy_ok
 from hyperloom_multibranch.rulegate.baseline import (
     read_inferencex_baseline,
@@ -153,6 +153,42 @@ class AgentXRule(Rule):
         return agentx_reading(_result(record), self.objective.metric)
 
 
+@dataclass(frozen=True)
+class TrainingRule(Rule):
+    """Tokens/s/GPU against the PRELUDE bar, never below :data:`~.training.MIN_GAIN_PCT`, settled by a retest whose
+    loss-parity run must stay on the baseline's loss curve (the rule's "accuracy").
+
+    A test holds the whole node for ten to twenty minutes, so the confirm is submitted only when the judgement asks
+    for it.
+    """
+
+    blackboard: CommitQuery
+    accuracy_round = True
+    speed_gates = training.SPEED_GATES
+    runs_consistency_checks = False
+    baseline_tests = training.BASELINE_TESTS
+    min_baselines = training.MIN_BASELINES
+    confirms_ahead = False
+
+    async def baseline(self, store: GateRecords, root_commit: str, records: Sequence[TestRecord]) -> BaselineRecord:
+        return await training.write_training_baseline(store, root_commit, records)
+
+    async def first(self, record: TestRecord, parent: Mapping[str, float]) -> Judgement:
+        baseline = await training.read_training_baseline(self.blackboard)
+        return training.compare(training.training_reading(_result(record)), baseline, parent, record.request_id)
+
+    async def retest(self, first: Judgement, record: TestRecord, parent: Mapping[str, float]) -> Judgement:
+        baseline = await training.read_training_baseline(self.blackboard)
+        reading = training.training_reading(_result(record))
+        return training.confirm(first, reading, baseline, parent, record.request_id)
+
+    async def accuracy_passes(self, record: TestRecord) -> bool:
+        reading = training.training_reading(_result(record))
+        if reading.curve is None or (reading.kernel_check is not None and not reading.kernel_check.ok):
+            return False
+        return (await training.read_training_baseline(self.blackboard)).accuracy_ok(reading.curve)
+
+
 def ran_accuracy(request: TestRequest, rule: Rule) -> bool:
     """Whether the test ran the eval the rule reads; an InferenceX explore may skip it, recorded as ``accuracy=False``
     on its accepted request."""
@@ -239,6 +275,7 @@ __all__ = [
     "RETRACTION_ID",
     "AgentXRule",
     "InferenceXRule",
+    "TrainingRule",
     "Rule",
     "lands_as_retraction",
     "ran_accuracy",

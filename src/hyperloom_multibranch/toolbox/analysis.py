@@ -44,8 +44,39 @@ from hyperloom_multibranch.toolbox.tools.tracelens_report import WORKLOAD_HINTS,
 from hyperloom_multibranch.toolbox.tools.tune_inputs import POINT_CONFIG_GLOB, read_point
 from hyperloom_multibranch.toolbox.tools.upstream_pr import UPSTREAM_PR_TOOL, build_search
 
+#: The tool that runs the framework's tests of the kernels a candidate changes against its code, on one card of an
+#: idle node (a training session's).
+KERNEL_CHECK_TOOL = "kernel_check"
+KERNEL_CHECK_PARENT = "parent_commit"
+KERNEL_CHECK_DELTA = "delta"
+KERNEL_CHECK_SELECTORS = "selectors"
+KERNEL_CHECK_TIMING = "timing"
+#: The tool that runs a specialist's own command in a candidate's tree on one card of an idle node (a training
+#: session's), for the experiments kernel work needs: microbenchmarks, a profiler over one op, a sweep of tile sizes.
+GPU_RUN_TOOL = "gpu_run"
+GPU_RUN_PARENT = "parent_commit"
+GPU_RUN_DELTA = "delta"
+GPU_RUN_COMMAND = "command"
+GPU_RUN_TIMEOUT = "timeout_minutes"
+GPU_RUN_DEFAULT_MINUTES = 15
+GPU_RUN_MAX_MINUTES = 60
+GPU_RUN_MAX_COMMAND = 20_000
+#: The tool that tunes the GEMMs of a candidate's training run with hipBLASLt's runtime tuning, on every card of an idle
+#: node (a training session's).
+GEMM_TUNE_TOOL = "gemm_tune"
+GEMM_TUNE_PARENT = "parent_commit"
+GEMM_TUNE_DELTA = "delta"
 #: The ceiling of what a specialist may start; the toolbox serves those of them its registry holds, never more.
-ANALYSIS_TOOLS = (TRACELENS_TOOL, ROOFLINE_TOOL, KERNEL_TUNE_TOOL, KNOB_TUNE_TOOL, UPSTREAM_PR_TOOL)
+ANALYSIS_TOOLS = (
+    TRACELENS_TOOL,
+    ROOFLINE_TOOL,
+    KERNEL_TUNE_TOOL,
+    KNOB_TUNE_TOOL,
+    UPSTREAM_PR_TOOL,
+    KERNEL_CHECK_TOOL,
+    GPU_RUN_TOOL,
+    GEMM_TUNE_TOOL,
+)
 CODE_TOOL_NOT_ALLOWED = "tool_not_allowed"
 CODE_SERVER_OWNED_PARAM = "server_owned_param"
 CODE_COMMIT_UNKNOWN = "commit_unknown"
@@ -242,6 +273,12 @@ async def analysis_request(
         return _pr_search_request(ask)
     if ask.tool == KNOB_TUNE_TOOL:
         return _knob_request(ask)
+    if ask.tool == KERNEL_CHECK_TOOL:
+        return _kernel_check_request(ask)
+    if ask.tool == GPU_RUN_TOOL:
+        return _gpu_run_request(ask)
+    if ask.tool == GEMM_TUNE_TOOL:
+        return ToolRequest(ask.tool, ask.branch, _candidate_tree(ask, GEMM_TUNE_PARENT, GEMM_TUNE_DELTA))
     if not ask.profile_request_id:
         raise RequestRejected(
             f"{ask.tool} reads the trace of a profile test: name the profile test with profile_request_id",
@@ -255,6 +292,57 @@ async def analysis_request(
         if ask.tool == TRACELENS_TOOL:
             params.update(await _workload_hints(records, record, trace_root))
     return ToolRequest(ask.tool, ask.branch, params)
+
+
+def _kernel_check_request(ask: AnalysisAsk) -> ToolRequest:
+    """The ``kernel_check`` request: the parent commit and delta of the candidate to check, and the tests to run
+    (by default the tests its delta writes). The tool plans the candidate when it runs."""
+
+    if ask.profile_request_id:
+        raise RequestRejected(f"{KERNEL_CHECK_TOOL} reads no profile test: leave profile_request_id out")
+    parent, delta = ask.params.get(KERNEL_CHECK_PARENT), ask.params.get(KERNEL_CHECK_DELTA)
+    selectors = ask.params.get(KERNEL_CHECK_SELECTORS, [])
+    if not isinstance(parent, str) or not parent:
+        raise RequestRejected(f"{KERNEL_CHECK_TOOL} checks a candidate: name its {KERNEL_CHECK_PARENT}")
+    if not isinstance(delta, Mapping):
+        raise RequestRejected(f"{KERNEL_CHECK_TOOL} checks a candidate: give its {KERNEL_CHECK_DELTA} (worktree_patch)")
+    if not isinstance(selectors, list) or not all(isinstance(item, str) and item for item in selectors):
+        raise RequestRejected(f"{KERNEL_CHECK_SELECTORS} is a list of tests to run (pytest selectors in Primus-Turbo)")
+    timing = ask.params.get(KERNEL_CHECK_TIMING, True)
+    if not isinstance(timing, bool):
+        raise RequestRejected(f"{KERNEL_CHECK_TIMING} is true (time the kernels against the parent's) or false")
+    return ToolRequest(
+        ask.tool, ask.branch, {**ask.params, KERNEL_CHECK_SELECTORS: selectors, KERNEL_CHECK_TIMING: timing}
+    )
+
+
+def _gpu_run_request(ask: AnalysisAsk) -> ToolRequest:
+    """The ``gpu_run`` request: the candidate's tree to run in (its parent commit and, optionally, its delta), the
+    command and how long it may take."""
+
+    tree = _candidate_tree(ask, GPU_RUN_PARENT, GPU_RUN_DELTA)
+    command = ask.params.get(GPU_RUN_COMMAND)
+    minutes = ask.params.get(GPU_RUN_TIMEOUT, GPU_RUN_DEFAULT_MINUTES)
+    if not isinstance(command, str) or not command.strip() or len(command) > GPU_RUN_MAX_COMMAND:
+        raise RequestRejected(
+            f"{GPU_RUN_COMMAND} is the shell command to run, at most {GPU_RUN_MAX_COMMAND} characters"
+        )
+    if isinstance(minutes, bool) or not isinstance(minutes, int) or not 1 <= minutes <= GPU_RUN_MAX_MINUTES:
+        raise RequestRejected(f"{GPU_RUN_TIMEOUT} is a whole number of minutes from 1 to {GPU_RUN_MAX_MINUTES}")
+    return ToolRequest(ask.tool, ask.branch, {**tree, GPU_RUN_COMMAND: command, GPU_RUN_TIMEOUT: minutes})
+
+
+def _candidate_tree(ask: AnalysisAsk, parent_key: str, delta_key: str) -> dict[str, Any]:
+    """The candidate tree a tool runs in: its parent commit and, optionally, its delta."""
+
+    if ask.profile_request_id:
+        raise RequestRejected(f"{ask.tool} reads no profile test: leave profile_request_id out")
+    parent, delta = ask.params.get(parent_key), ask.params.get(delta_key, {})
+    if not isinstance(parent, str) or not parent:
+        raise RequestRejected(f"{ask.tool} runs in a candidate's tree: name its {parent_key}")
+    if not isinstance(delta, Mapping):
+        raise RequestRejected(f"{delta_key} is the candidate's delta (worktree_patch), or leave it out")
+    return {parent_key: parent, delta_key: dict(delta)}
 
 
 def _knob_request(ask: AnalysisAsk) -> ToolRequest:
@@ -308,6 +396,16 @@ async def _tune_request(records: RecordSearch | None, ask: AnalysisAsk, root: Pa
 
 __all__ = [
     "ANALYSIS_TOOLS",
+    "KERNEL_CHECK_DELTA",
+    "KERNEL_CHECK_PARENT",
+    "KERNEL_CHECK_SELECTORS",
+    "KERNEL_CHECK_TIMING",
+    "KERNEL_CHECK_TOOL",
+    "GPU_RUN_COMMAND",
+    "GPU_RUN_DELTA",
+    "GPU_RUN_PARENT",
+    "GPU_RUN_TIMEOUT",
+    "GPU_RUN_TOOL",
     "AnalysisAsk",
     "AnalysisStarter",
     "analysis_request",

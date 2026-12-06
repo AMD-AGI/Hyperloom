@@ -896,7 +896,8 @@ class SessionProfile:
     workload, empty when it models none. ``agentx_objective`` is what an AgentX session is graded on; a profile written
     before sessions chose one was graded on P50 interactivity. ``dataset`` is the ``DATASET_PATH`` file the fixed
     rounds send in place of random prompts, as given, empty when none: ``isl`` and ``osl`` then do not describe the
-    requests.
+    requests. ``workload`` is the session's workload kind (``WorkloadKind`` value); a profile written before it was
+    recorded is an AgentX or an InferenceX one by its sequence lengths.
     """
 
     session_id: str
@@ -915,6 +916,7 @@ class SessionProfile:
     roofline_ceiling: Mapping[str, float] = field(default_factory=dict)
     agentx_objective: AgentXObjective = AgentXObjective.P50_INTERACTIVITY
     dataset: str = ""
+    workload: str = ""
 
 
 @dataclass(frozen=True)

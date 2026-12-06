@@ -72,6 +72,9 @@ ONLINE_TUNING_REASON = (
 # Every purpose whose result the InferenceX rule gate reads an eval score from: explore and confirm are compared,
 # integration and final are checked (accuracy_passes), baseline sets the accuracy bar (write_inferencex_baseline).
 _ACCURACY_PURPOSES = (Purpose.BASELINE, Purpose.EXPLORE, Purpose.CONFIRM, Purpose.INTEGRATION, Purpose.FINAL)
+# The workloads whose rule reads an accuracy from those purposes: InferenceX its eval score, training its loss-parity
+# run (the training rule's baseline curve, a confirm's and a merge's check).
+_ACCURACY_WORKLOADS = (WorkloadKind.INFERENCEX, WorkloadKind.TRAINING)
 
 
 def backend_kind(kind: TestKind) -> str:
@@ -313,14 +316,16 @@ class Acceptance:
         self._root: tuple[str, LaunchConfig] | None = None
 
     def with_required_accuracy(self, request: TestRequest) -> TestRequest:
-        """The request an InferenceX campaign runs: ``baseline``, ``explore``, ``confirm``, ``integration`` and
-        ``final`` tests always carry accuracy, except a plain explore when ``explore_accuracy`` is off, which never does.
+        """The request an InferenceX or training campaign runs: ``baseline``, ``explore``, ``confirm``, ``integration``
+        and ``final`` tests always carry accuracy, except a plain explore when ``explore_accuracy`` is off, which never
+        does.
 
-        The rule gate refuses to judge an InferenceX result that has no score, so acceptance sets the flag (the
-        accepted request records it) rather than refusing. AgentX campaigns and every other purpose are unchanged.
+        The rule gate refuses to settle an InferenceX gain without a score, or a training gain without a loss-parity
+        run, so acceptance sets the flag (the accepted request records it) rather than refusing. AgentX campaigns and
+        every other purpose are unchanged.
         """
 
-        if self._workload is not WorkloadKind.INFERENCEX or request.purpose not in _ACCURACY_PURPOSES:
+        if self._workload not in _ACCURACY_WORKLOADS or request.purpose not in _ACCURACY_PURPOSES:
             return request
         plain_explore = request.purpose is Purpose.EXPLORE and not request.forces_consistency_check
         exempt = plain_explore and not self._explore_accuracy and request.kind is not TestKind.ACCURACY

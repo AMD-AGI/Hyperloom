@@ -44,9 +44,9 @@ from hyperloom.common.outside_facts import (
     component_layouts,
 )
 from hyperloom.common.outside_facts.component_layout import (
-    CHECKOUT_BASE,
     META_BASE,
     PACKAGE_BASE,
+    SOURCE_TREE_BASES,
     ComponentLayoutSpec,
     LayoutSection,
 )
@@ -308,9 +308,10 @@ def locate_checkout(layout: ComponentLayout, environ: Mapping[str, str] = os.env
 
 def locate_source(layout: ComponentLayout) -> PackageBase:
     """What the component's patches are laid over, as its layout says: its installed package, or the pinned checkout of
-    its upstream (:attr:`~hyperloom.common.outside_facts.component_layout.ComponentLayoutSpec.source_base`)."""
+    its upstream, built or run as a tree
+    (:attr:`~hyperloom.common.outside_facts.component_layout.ComponentLayoutSpec.source_base`)."""
 
-    if layout.spec.source_base == CHECKOUT_BASE:
+    if layout.spec.source_base in SOURCE_TREE_BASES:
         return locate_checkout(layout)
     return locate_installed_package(layout)
 

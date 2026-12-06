@@ -33,15 +33,21 @@ class CheckFailed(Exception):
     """The change does not compile, or its package does not import with it."""
 
 
-def check_change(worktree: BranchWorktree, component: str, layout: ComponentLayout, package: PackageBase) -> int:
-    """Check the worktree's change to ``component``; returns how many Python files compiled."""
-    changes = worktree.changed(component)
-    written = [path for path in changes.written if path.endswith(".py")]
+def compile_change(worktree: BranchWorktree, component: str) -> int:
+    """Check that the Python files the worktree's change to ``component`` writes compile; returns how many did."""
+    written = [path for path in worktree.changed(component).written if path.endswith(".py")]
     for path in written:
         try:
             compile((worktree.path / path).read_bytes(), path, "exec")
         except (SyntaxError, ValueError) as error:
             raise CheckFailed(f"{path} does not compile: {error}") from error
+    return len(written)
+
+
+def check_change(worktree: BranchWorktree, component: str, layout: ComponentLayout, package: PackageBase) -> int:
+    """Check the worktree's change to ``component``; returns how many Python files compiled."""
+    compiled = compile_change(worktree, component)
+    changes = worktree.changed(component)
     with tempfile.TemporaryDirectory(prefix="mb-check-") as scratch:
         _mirror(package.path, Path(scratch) / layout.import_name, worktree.path, layout.upstream_prefix, changes)
         try:
@@ -57,7 +63,7 @@ def check_change(worktree: BranchWorktree, component: str, layout: ComponentLayo
     if done.returncode != 0:
         output = (done.stdout + done.stderr).decode(errors="replace")[-OUTPUT_CHARS:]
         raise CheckFailed(f"import {layout.import_name} failed with the change:\n{output}")
-    return len(written)
+    return compiled
 
 
 def _import_env(layout: ComponentLayout, package: PackageBase) -> dict[str, str] | None:
@@ -100,4 +106,4 @@ def _link(source: Path, destination: Path) -> None:
         shutil.copy2(source, destination)
 
 
-__all__ = ["IMPORT_TIMEOUT_S", "OUTPUT_CHARS", "CheckFailed", "check_change"]
+__all__ = ["IMPORT_TIMEOUT_S", "OUTPUT_CHARS", "CheckFailed", "check_change", "compile_change"]

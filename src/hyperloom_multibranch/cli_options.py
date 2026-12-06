@@ -29,6 +29,7 @@ from hyperloom_multibranch.scheduling.settings import (
     AGENT_PORT,
     DEFAULT_AGENTX_OBJECTIVE,
     DEFAULT_CONC_SWEEP_PARALLEL,
+    DEFAULT_RGPU_HOURS,
     DOSSIER_MINUTES,
     MAX_BOOT_BUDGET_SEC,
     SHARE_MINUTES,
@@ -36,6 +37,7 @@ from hyperloom_multibranch.scheduling.settings import (
     KernelOptimizer,
     PlaybookMode,
     RunSettings,
+    TrainingShape,
     Workload,
     session_early_stop,
 )
@@ -67,6 +69,8 @@ SWITCH = "store_true"
 LOCAL_MEASUREMENT, HOSTED_MEASUREMENT = "local", "hosted"
 #: The command that runs FINAL and CLOSE alone over a session directory.
 FINAL_ONLY_COMMAND = "final-only"
+#: The command that prints a training session's recipe and stages its patched checkout.
+TRAINING_RECIPE_COMMAND = "training-recipe"
 #: The command that runs the concurrency sweep of a closed session.
 CONC_SWEEP_COMMAND = "conc-sweep"
 #: The command a host runs a session under, with the campaign spec it injects.
@@ -99,6 +103,17 @@ def build_parser() -> argparse.ArgumentParser:
     conc_sweep.add_argument("session_dir", type=Path, help="The session directory of a closed run.")
     _add_conc_sweep_options(conc_sweep, concs=None, parallel=None)
     _add_verbose_option(conc_sweep)
+    recipe = commands.add_parser(
+        TRAINING_RECIPE_COMMAND,
+        help=(
+            "Print a training session's recipe (by default the commit FINAL chose) as the framework overrides,"
+            " environment and patches it runs, and with --stage lay out its checkout with the patches applied, for the"
+            " long convergence run a kept recipe gets before it is adopted."
+        ),
+    )
+    recipe.add_argument("session_dir", type=Path, help="The session directory of a training run.")
+    recipe.add_argument("--commit", default="", help="The commit to export; default the one FINAL chose.")
+    recipe.add_argument("--stage", type=Path, default=None, help="Lay out the patched checkout in this directory.")
     hosted = commands.add_parser(HOSTED_COMMAND, help="Run under a host that injects the campaign spec and its inputs.")
     hosted_commands = hosted.add_subparsers(dest="hosted_command", required=True)
     hosted_commands.add_parser(
@@ -144,12 +159,53 @@ def _add_agentx_options(run: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_training_options(run: argparse.ArgumentParser) -> None:
+    """A training workload's checkout, bench script and the cluster its tests run on; refused for the others."""
+
+    run.add_argument(
+        "--training-checkout",
+        type=Path,
+        default=None,
+        help="Training: the framework checkout every test runs from (a Primus tree); required for training.",
+    )
+    run.add_argument(
+        "--training-bench-script",
+        default=None,
+        help=(
+            "Training: the script in the checkout that runs one test (HL_MODE=perf for throughput, HL_MODE=loss for the"
+            " loss-parity run) and writes result.json; required for training."
+        ),
+    )
+    run.add_argument(
+        "--rgpu-hours",
+        type=float,
+        default=None,
+        help=f"Training: how long the rgpu allocation runs, default {DEFAULT_RGPU_HOURS:g} h; only with --rgpu-cluster.",
+    )
+    run.add_argument(
+        "--rgpu-account",
+        default=None,
+        help="Training: the Slurm account rgpu charges the node to (one of the cluster's accounts); only with --rgpu-cluster.",
+    )
+    run.add_argument(
+        "--rgpu-cluster",
+        default=None,
+        help=(
+            "Training: the rgpu cluster the session holds a node on for its tests, so the agents run on this machine."
+            " Not given, the tests run on this machine's cards."
+        ),
+    )
+
+
 def _add_workload_options(run: argparse.ArgumentParser) -> None:
     """The fixed workload, spelled as ``hyperloom optimize`` spells it, and the kernel optimizer its recipes are scoped
     to."""
 
     run.add_argument("--model", help="Model path, or an id found under HL_MODEL_BASE or in the Hugging Face cache.")
-    run.add_argument("--framework", help="Inference framework, e.g. vllm or sglang.")
+    run.add_argument(
+        "--framework",
+        help="Inference framework, e.g. vllm or sglang; for training, primus (Megatron-LM) or primus_maxtext (MaxText).",
+    )
     run.add_argument("--gpu-type", type=str.lower, choices=SESSION_GPU_TYPES, help=_GPU_TYPE_HELP)
     run.add_argument("--workload", choices=[kind.value for kind in WorkloadKind], help="Workload kind.")
     run.add_argument("--tp", type=int, help="Tensor-parallel size; must fit the machine's cards.")
@@ -160,6 +216,7 @@ def _add_workload_options(run: argparse.ArgumentParser) -> None:
     for name in SEQUENCE_LENGTHS:
         run.add_argument(f"--{name}", type=int, default=None, help="Required for inferencex; refused for agentx.")
     _add_agentx_options(run)
+    _add_training_options(run)
     run.add_argument("--precision", help="Model precision, as hyperloom optimize spells it.")
     run.add_argument(
         "--boot-budget-sec",
@@ -472,19 +529,64 @@ def _shape_errors(args: argparse.Namespace) -> list[str]:
     given = [name for name in SEQUENCE_LENGTHS if getattr(args, name) is not None]
     if WorkloadKind(args.workload) is WorkloadKind.AGENTX:
         return [f"--{name} is not taken by an agentx workload, whose trace fixes its requests" for name in given]
+    if WorkloadKind(args.workload) is WorkloadKind.TRAINING:
+        return [f"--{name} is not taken by a training workload, whose recipe fixes its sequences" for name in given]
     missing = [f"--{name} is required for an inferencex workload" for name in SEQUENCE_LENGTHS if name not in given]
     return missing or _positive(args, SEQUENCE_LENGTHS)
 
 
 def _agentx_only_errors(args: argparse.Namespace) -> list[str]:
     given = [name for name in ("agentx_duration_sec", "agentx_objective") if getattr(args, name) is not None]
-    if WorkloadKind(args.workload) is WorkloadKind.INFERENCEX:
-        return [f"--{name.replace('_', '-')} is not taken by an inferencex workload" for name in given]
+    kind = WorkloadKind(args.workload)
+    if kind is not WorkloadKind.AGENTX:
+        return [f"--{name.replace('_', '-')} is not taken by an {kind.value} workload" for name in given]
     return _positive(args, tuple(name for name in given if name != "agentx_objective"))
 
 
+#: The training workload's options, by their argparse names.
+TRAINING_OPTIONS = ("training_checkout", "training_bench_script", "rgpu_cluster", "rgpu_hours", "rgpu_account")
+
+
+def _training_errors(args: argparse.Namespace) -> list[str]:
+    """A training workload names its checkout and bench script and takes none of the server-only features; any other
+    workload takes none of the training options."""
+
+    given = [name for name in TRAINING_OPTIONS if getattr(args, name) is not None]
+    if WorkloadKind(args.workload) is not WorkloadKind.TRAINING:
+        return [f"--{name.replace('_', '-')} is taken only by a training workload" for name in given]
+    errors = [
+        f"--{name.replace('_', '-')} is required for a training workload"
+        for name in TRAINING_OPTIONS[:2]
+        if getattr(args, name) is None
+    ]
+    unserved = {
+        "--autonomous-agent": bool(args.agents),
+        "--dev-leases": args.dev_leases > 0,
+        "--reference-script": args.reference_script is not None,
+        "--boot-budget-sec": args.boot_budget_sec is not None,
+    }
+    if args.rgpu_hours is not None and (args.rgpu_cluster is None or args.rgpu_hours <= 0):
+        errors.append("--rgpu-hours must be positive and comes with --rgpu-cluster")
+    if args.rgpu_account is not None and (args.rgpu_cluster is None or not args.rgpu_account.strip()):
+        errors.append("--rgpu-account names an account and comes with --rgpu-cluster")
+    return errors + [f"{flag} is not taken by a training workload" for flag, set_ in unserved.items() if set_]
+
+
+def _training_shape(args: argparse.Namespace) -> TrainingShape | None:
+    if WorkloadKind(args.workload) is not WorkloadKind.TRAINING:
+        return None
+    hours = DEFAULT_RGPU_HOURS if args.rgpu_hours is None else args.rgpu_hours
+    return TrainingShape(
+        str(args.training_checkout.expanduser().resolve()),
+        args.training_bench_script,
+        args.rgpu_cluster or "",
+        hours,
+        args.rgpu_account or "",
+    )
+
+
 def _workload_shape(args: argparse.Namespace) -> InferenceXShape | None:
-    if WorkloadKind(args.workload) is WorkloadKind.AGENTX:
+    if WorkloadKind(args.workload) is not WorkloadKind.INFERENCEX:
         return None
     return InferenceXShape(args.isl, args.osl, os.environ.get(DATASET_PATH_ENV, "").strip())
 
@@ -657,11 +759,13 @@ def settings_from(
     if missing:
         raise ValueError(f"the following arguments are required: {', '.join(missing)}")
     sizes = tuple(name for name in ("tp", "ep", "conc") if getattr(args, name) is not None)
-    errors = _shape_errors(args) + _agentx_only_errors(args) + _positive(args, sizes)
+    errors = _shape_errors(args) + _agentx_only_errors(args) + _training_errors(args) + _positive(args, sizes)
     errors += _limit_errors(args) + _board_errors(args)
     if errors:
         raise ValueError("; ".join(errors))
-    parallel = _parallel_tests(args, tests_that_fit)
+    # A training test holds the whole node it runs on, wherever that is: one at a time.
+    training = WorkloadKind(args.workload) is WorkloadKind.TRAINING
+    parallel = 1 if training else _parallel_tests(args, tests_that_fit)
     workload = Workload(
         _workload_model(args),
         args.framework,
@@ -675,6 +779,7 @@ def settings_from(
         args.agentx_duration_sec,
         AgentXObjective(args.agentx_objective or DEFAULT_AGENTX_OBJECTIVE),
         args.boot_budget_sec,
+        _training_shape(args),
     )
     caps = RosterCaps(args.max_branches, args.max_k_per_branch, parallel)
     prompts, agents = args.specialist_prompts or [], args.agents or []
@@ -703,7 +808,7 @@ def settings_from(
         review_gate=args.review_gate,
         inferencex_commit=parse_inferencex_commit(args.inferencex_commit) if args.inferencex_commit else "",
         agentx_early_stop=session_early_stop(os.environ),
-        conc_sweep=args.enable_conc_sweep,
+        conc_sweep=args.enable_conc_sweep and not training,
         conc_sweep_concs=args.conc_sweep_concs,
         conc_sweep_parallel=args.conc_sweep_parallel,
     )

@@ -18,11 +18,11 @@ from typing import Any, TypeVar
 
 from hyperloom.contracts.recipe import ComponentChange, RecipeDelta
 from hyperloom.hosted.mcp_server import CallContext, InvalidParamsError, McpServer, ToolError
-from hyperloom.common.outside_facts.component_layout import CHECKOUT_BASE
+from hyperloom.common.outside_facts.component_layout import CHECKOUT_BASE, TREE_BASE
 from hyperloom.measure.compile import COMPONENT_LAYOUTS, UnsupportedComponentError, locate_source
 from hyperloom_multibranch.contracts.repo import ExperimentRepo
 from hyperloom_multibranch.contracts.toolbox import SCOPE_SPECIALIST
-from hyperloom_multibranch.specialist.precheck import CheckFailed, check_change
+from hyperloom_multibranch.specialist.precheck import CheckFailed, check_change, compile_change
 from hyperloom_multibranch.specialist.worktree import BranchWorktree, component_upstream
 
 _T = TypeVar("_T")
@@ -93,7 +93,10 @@ def register_worktree_tools(
     )
     server.register(
         "worktree_check",
-        description="Check your worktree's change to one component: its files compile and the package imports with it.",
+        description=(
+            "Check your worktree's change to one component: its files compile and, for an installed package, the "
+            "package imports with it."
+        ),
         schema=_PATCH,
         handler=_check(worktrees),
         **own,
@@ -132,6 +135,13 @@ def _check(worktrees: WorktreeFor) -> Callable[[dict[str, Any], CallContext], An
                 f"{component} is compiled from its checkout, not imported: submit_test builds your change before the "
                 "test, and a change that does not compile ends the test as compile_error with the compiler's lines"
             )
+        if layout.spec.source_base == TREE_BASE:
+            # A tree imports only beside the GPU stack its tests run on: the test is its import check.
+            try:
+                compiled = await asyncio.to_thread(_holding, worktree, lambda: compile_change(worktree, component))
+            except CheckFailed as error:
+                raise ToolError(str(error)) from error
+            return {"component": component, "compiled": compiled, "imported": None}
         try:
             package = locate_source(layout)
             compiled = await asyncio.to_thread(

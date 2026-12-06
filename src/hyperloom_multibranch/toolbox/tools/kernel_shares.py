@@ -31,7 +31,8 @@ excluded, in the windows without a replay in flight. The window is **degraded**,
   wrongly, because every kept share is that much too high and an excluded kernel might outrank a listed one.
 
 A kernel is named by its function, with the template arguments and the parameter list dropped; a hipBLASLt (Tensile)
-kernel by its signature, without the tile (``_MT...``) that makes every shape its own name. A name that several modules
+kernel by its signature, without the tile (``_MT...``) that makes every shape its own name; a CK tile kernel, which
+every one launches through ``ck_tile::kentry``, by the kernel struct it instantiates (``ck_tile::FmhaBwdDQDKDVKernel``). A name that several modules
 launch (the four FlyDSL GEMMs of a layer are all ``kernel_gemm_0``) is split, ``name [Module.Submodule]``, when the events
 say which module launched each (:mod:`~.kernel_launchers`); an event without a known launcher keeps the plain name.
 """
@@ -81,6 +82,10 @@ _FUNCTION = re.compile(r"(?:\(anonymous namespace\)|[^<(])+")
 _MANGLED = re.compile(r"_Z(?:N[KV]*)?(?=\d)")
 _LENGTH = re.compile(r"\d+")
 _TENSILE_TILE = re.compile(r"_MT\d.*$")
+#: A return type that only gates a template (``std::enable_if<...>::type``), which a CK tile kernel is declared with.
+_ENABLE_IF = re.compile(r"^std::enable_if<.*?>::type\s+")
+#: CK's entry point launches every tile kernel; the kernel struct it instantiates is the kernel's identity.
+_CK_ENTRY = re.compile(r"^ck_tile::kentry<.*?(ck_tile::\w*Kernel)\b")
 _ENCODING = "utf-8"
 _UNREADABLE = (OSError, EOFError, ValueError, zlib.error)
 
@@ -223,8 +228,10 @@ def kernel_label(name: str) -> str:
             rest = rest[end:]
         label = "::".join(parts)
     else:
-        found = _FUNCTION.match(text.removeprefix("void "))
-        label = found.group().strip() if found else ""
+        text = _ENABLE_IF.sub("", text.removeprefix("void "))
+        entry = _CK_ENTRY.match(text)
+        found = entry or _FUNCTION.match(text)
+        label = (entry.group(1) if entry else found.group().strip()) if found else ""
     if label.startswith("Cijk_"):
         label = _TENSILE_TILE.sub("", label)
     return (label or text)[:_LABEL_CHARS]

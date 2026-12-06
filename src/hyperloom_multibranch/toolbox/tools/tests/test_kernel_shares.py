@@ -235,6 +235,18 @@ def test_a_window_with_no_gpu_events_is_degraded_not_empty_shares() -> None:
         ("kernel_gemm_0", GEMM),
         ("Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT64x64x256_MI16x16x1_SN_LDSB0_AFC0", TENSILE_GEMM),
         ("Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT192x128x128_MI16x16x1_SN_LDSB1", TENSILE_GEMM),
+        (
+            "std::enable_if<!(kattr_no_packed_fp32_ops_v<ck_tile::gfx9_t>), void>::type ck_tile::kentry<ck_tile::gfx9_t, "
+            "1, ck_tile::FmhaBwdDQDKDVKernel<ck_tile::BlockFmhaBwdDQDKDVPipeline<ck_tile::BlockFmhaBwdPipelineProblem<"
+            "std::bfloat16_t, float> > >, ck_tile::FmhaBwdDQDKDVKernel<int>::Kargs>(ck_tile::FmhaBwdDQDKDVKernel<int>::"
+            "Kargs) [clone .kd]",
+            "ck_tile::FmhaBwdDQDKDVKernel",
+        ),
+        (
+            "void ck_tile::kentry<256, 1, ck_tile::FmhaFwdKernel<ck_tile::BlockFmhaPipelineQRKSVS<int> > >(int)",
+            "ck_tile::FmhaFwdKernel",
+        ),
+        ("std::enable_if<(N > 0), void>::type my::gated_kernel<4>(float*)", "my::gated_kernel"),
     ],
 )
 def test_a_kernel_is_named_by_its_function_without_templates_parameters_or_gemm_tile(raw: str, label: str) -> None:

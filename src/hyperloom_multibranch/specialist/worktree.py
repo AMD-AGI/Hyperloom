@@ -32,7 +32,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from hyperloom.contracts.recipe import Recipe
-from hyperloom.common.outside_facts.component_layout import CHECKOUT_BASE
+from hyperloom.common.outside_facts.component_layout import SOURCE_TREE_BASES
 from hyperloom.measure.compile import (
     COMPONENT_LAYOUTS,
     ComponentLayout,
@@ -147,8 +147,9 @@ def installed_upstream(package: PackageBase) -> Upstream | None:
 
 def source_upstream(layout: ComponentLayout, source: PackageBase) -> Upstream | None:
     """Where the component of ``layout`` found at ``source`` (:func:`~hyperloom.measure.compile.locate_source`) came
-    from: the pinned checkout's ``HEAD`` and origin for a component built from one, else :func:`installed_upstream`."""
-    if layout.spec.source_base == CHECKOUT_BASE:
+    from: the pinned checkout's ``HEAD`` and origin for a component built or run from one, else
+    :func:`installed_upstream`."""
+    if layout.spec.source_base in SOURCE_TREE_BASES:
         return _checkout_upstream(source.path, _HEAD)
     return installed_upstream(source)
 
@@ -310,6 +311,22 @@ def _git(cwd: Path, *args: str, index: Path | None = None, common: Path | None =
     return done.stdout.decode()
 
 
+def _repository_of(path: Path) -> Path:
+    """The working tree of the git repository that holds ``path``: the nearest directory at or above it whose ``.git``
+    is a directory or a gitfile naming one that exists. A gitfile naming nothing (an installed package's leftover
+    submodule link, as aiter's composable_kernel ships) is passed over, where git itself would stop there and fail."""
+    for candidate in (path, *path.parents):
+        git = candidate / _GIT_DIR
+        if git.is_dir() or (git.is_file() and _gitfile_target(git).is_dir()):
+            return candidate
+    return path
+
+
+def _gitfile_target(gitfile: Path) -> Path:
+    text = gitfile.read_text(errors="replace").strip()
+    return gitfile.parent / text.removeprefix("gitdir:").strip() if text.startswith("gitdir:") else gitfile
+
+
 def _base_is_shared(cwd: Path) -> bool:
     """Whether the source base ``cwd`` holds a shared repository, checked before git runs there as a session's
     (:func:`~hyperloom_common.git_safety.check_session_repository`).
@@ -441,8 +458,8 @@ class SourceBase:
 
         Built files stay out of the base and, through ``info/exclude``, out of every worktree's stage.
 
-        A component built from the checkout the session pins is laid out from that checkout alone
-        (:meth:`_lay_checkout`): its trees are its native sources, so no native tree is laid over them.
+        A component built or run from the checkout the session pins is laid out from that checkout alone
+        (:meth:`_lay_checkout`): its trees are its sources, so no native tree is laid over them.
 
         Raises:
             UnsupportedComponentError: For a component with meta trees whose upstream commit
@@ -464,8 +481,8 @@ class SourceBase:
         for component in components:
             layout = self._layout(component)
             source = locate_source(layout)
-            if layout.spec.source_base == CHECKOUT_BASE:
-                self._lay_checkout(source_roots(layout, source.path), source.path)
+            if layout.spec.source_base in SOURCE_TREE_BASES:
+                self._lay_checkout(source_roots(layout, source.path))
                 continue
             package, *metas = source_roots(layout, _with_checkout(component, source, layout))
             target = self.path / package.prefix
@@ -533,18 +550,21 @@ class SourceBase:
             )
             return None
 
-    def _lay_checkout(self, roots: Sequence[SourceRoot], checkout: Path) -> None:
-        """Copy the files ``checkout`` tracks under each of ``roots`` to the root's upstream path: what a build of its
-        ``HEAD`` compiles, which the toolbox refuses to start on when tracked files differ from it. Its ``.git``, its
-        build directories and anything else untracked stay out, as do :data:`SKIPPED`."""
+    def _lay_checkout(self, roots: Sequence[SourceRoot]) -> None:
+        """Copy the files tracked under each of ``roots`` to the root's upstream path: what a build or run of the
+        checkout's ``HEAD`` reads, which the toolbox refuses to start on when tracked files differ from it. Each root's
+        files are listed by the repository that holds it, so a root inside a nested repository (a Primus tree's
+        Megatron-LM) is laid out from that repository's files. Its ``.git``, its build directories and anything else
+        untracked stay out, as do :data:`SKIPPED`."""
         skipped = shutil.ignore_patterns(*SKIPPED)
         for root in roots:
-            inside = root.path.relative_to(checkout).as_posix()
-            for name in filter(None, _git(checkout, "ls-files", "-z", "--", inside).split("\0")):
-                source = checkout / name
+            repository = _repository_of(root.path)
+            inside = root.path.relative_to(repository).as_posix()
+            for name in filter(None, _git(repository, "ls-files", "-z", "--", inside).split("\0")):
+                source = repository / name
                 if skipped(str(source.parent), [source.name]) or not (source.is_file() or source.is_symlink()):
                     continue
-                target = self.path / root.prefix / PurePosixPath(name).relative_to(inside)
+                target = self.path / root.prefix / (name if inside == "." else PurePosixPath(name).relative_to(inside))
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source, target, follow_symlinks=False)
 

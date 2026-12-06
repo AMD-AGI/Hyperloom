@@ -132,6 +132,8 @@ def component_layouts() -> Mapping[str, ComponentLayoutSpec]:
             "sgl_kernel": _PACK.component_layout("component_layout_sgl_kernel"),
             "flydsl": _PACK.component_layout("component_layout_flydsl"),
             "llamacpp": _PACK.component_layout("component_layout_llamacpp"),
+            "primus": _PACK.component_layout("component_layout_primus"),
+            "primus_maxtext": _PACK.component_layout("component_layout_primus_maxtext"),
         }
     )
 

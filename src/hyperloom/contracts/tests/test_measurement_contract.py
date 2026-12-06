@@ -23,6 +23,8 @@ from hyperloom.contracts.measurement import (
     BuildCharge,
     BuildPayment,
     FailureClass,
+    KernelCheck,
+    LossCurve,
     MeasurementError,
     NOT_REPRODUCED,
     PhaseTiming,
@@ -784,3 +786,86 @@ def test_round_metrics_are_named_by_the_report_fixed_key_table() -> None:
     assert graded <= set(FIXED_METRIC_KEYS)
     metrics = dict.fromkeys(FIXED_METRIC_KEYS, 1.0)
     assert _roundtrip(RoundValue("measure", 8, metrics)).metrics == metrics
+
+
+# --- loss curve ----------------------------------------------------------------------------------------------------
+
+CURVE = LossCurve(
+    iterations=(1, 2, 3),
+    loss=(12.28918, 12.29056, None),
+    grad_norm=(33.157, 32.972, None),
+    skipped_iterations=0,
+    nan_iterations=1,
+    gradients=(("L1/mlp.experts.linear_fc1.weight", 4.25), ("embedding.word_embeddings.weight", 0.5)),
+)
+
+
+def test_a_loss_curve_round_trips_with_its_missing_steps_and_an_old_document_loads_without_one() -> None:
+    assert _roundtrip(_result(loss_curve=CURVE)).loss_curve == CURVE
+    assert CURVE.to_document()["gradients"] == {
+        "L1/mlp.experts.linear_fc1.weight": 4.25,
+        "embedding.word_embeddings.weight": 0.5,
+    }
+    document = _result().to_document()
+    assert "loss_curve" not in document
+    assert TestResult.from_document(document).loss_curve is None
+    without = replace(CURVE, gradients=())
+    assert "gradients" not in without.to_document() and LossCurve.from_document(without.to_document()) == without
+
+
+@pytest.mark.parametrize(
+    ("fields", "why"),
+    [
+        ({"iterations": (2, 1, 3)}, "strictly increasing"),
+        ({"iterations": (1, 1, 3)}, "strictly increasing"),
+        ({"iterations": (0, 1, 2)}, "loss curve iteration must be an integer of at least 1"),
+        ({"iterations": (True, 2, 3)}, "loss curve iteration must be an integer"),
+        ({"loss": (1.0, float("nan"), 2.0)}, "loss curve losses must be a finite number"),
+        ({"grad_norm": (1.0, 2.0)}, "one loss and one grad norm per iteration"),
+        ({"loss": [1.0, 2.0, 3.0]}, "loss curve losses must be a tuple"),
+        ({"nan_iterations": -1}, "nan_iterations must be an integer of at least 0"),
+        ({"gradients": {"L1/x": 1.0}}, "loss curve gradients must be a tuple"),
+        ({"gradients": (("L1/x", float("inf")),)}, "the gradient norm of L1/x must be a finite number"),
+        ({"gradients": (("b", 1.0), ("a", 1.0))}, "sorted by key"),
+        ({"gradients": (("", 1.0),)}, "a .key, norm. pair"),
+    ],
+)
+def test_a_loss_curve_refuses_steps_out_of_order_non_finite_values_and_unmatched_lengths(
+    fields: dict[str, object], why: str
+) -> None:
+    with pytest.raises(MeasurementError, match=why):
+        replace(CURVE, **fields)
+
+
+def test_a_result_refuses_a_loss_curve_of_the_wrong_type() -> None:
+    with pytest.raises(MeasurementError, match="loss_curve must be a LossCurve"):
+        _result(loss_curve=CURVE.to_document())
+
+
+# --- kernel check ---------------------------------------------------------------------------------------------------
+
+KERNEL_CHECK = KernelCheck(
+    tests=6, passed=4, failed=1, errors=0, skipped=1, failures=("tests/pytorch/ops/test_activation.py::t[a]: grad",)
+)
+
+
+def test_a_kernel_check_round_trips_and_passes_only_with_a_passing_test_and_no_failure() -> None:
+    assert _roundtrip(_result(kernel_check=KERNEL_CHECK)).kernel_check == KERNEL_CHECK
+    assert "kernel_check" not in _result().to_document()
+    assert not KERNEL_CHECK.ok
+    assert KernelCheck(tests=2, passed=2, failed=0, errors=0).ok
+    assert not KernelCheck(tests=1, passed=0, failed=0, errors=0, skipped=1).ok
+    assert not KernelCheck(tests=1, passed=0, failed=0, errors=1).ok
+
+
+@pytest.mark.parametrize(
+    ("fields", "why"),
+    [
+        ({"passed": -1}, "passed must be an integer of at least 0"),
+        ({"tests": 3}, "counts more outcomes than its 3 tests"),
+        ({"failures": ["x"]}, "failures"),
+    ],
+)
+def test_a_kernel_check_refuses_impossible_counts(fields: dict[str, object], why: str) -> None:
+    with pytest.raises(MeasurementError, match=why):
+        replace(KERNEL_CHECK, **fields)

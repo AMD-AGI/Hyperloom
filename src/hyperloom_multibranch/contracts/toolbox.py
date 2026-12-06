@@ -115,6 +115,7 @@ class WorkloadKind(str, Enum):
 
     INFERENCEX = "inferencex"  # fixed workload: the rule gate refuses a result without an accuracy score
     AGENTX = "agentx"  # accuracy is a separate ``accuracy`` test after a positive result
+    TRAINING = "training"  # tokens/s/GPU of a training script; a confirm also runs the loss-parity check
 
 
 class CancelOutcome(str, Enum):

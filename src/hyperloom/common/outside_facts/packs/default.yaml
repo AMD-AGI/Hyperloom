@@ -1110,6 +1110,105 @@ facts:
         - "python/flydsl/_mlir/_mlir_libs/_mlir.cpython-310-x86_64-linux-gnu.so"
         - "lib/Conversion/pass.cpp"
 
+  component_layout_primus:
+    kind: component_layout
+    project: Primus
+    reason: >-
+      Primus is AMD's training launcher. A training session runs it from its checkout as plain Python (no build): every
+      test runs a copy of the checkout with the candidate's patches applied, so the layout lies over that checkout as a
+      tree. A patch may change the Primus package (its runtime, its backend adapters and the patches it lays over
+      Megatron-LM, TorchTitan and MaxText), its launcher (runner), the Megatron-LM tree it vendors under third_party,
+      and the Python package of the Primus-Turbo checkout laid beside it at third_party/Primus-Turbo (the image's
+      installed primus_turbo, which the bench script overlays with that package's Python, Triton and FlyDSL files, and
+      with a build of its C++ and HIP sources, csrc, when they differ from the source the image built) with Turbo's
+      tests, which a change to its kernels adds to and the kernel check runs against the change, and the aiter
+      snapshot at third_party/aiter (the image's installed aiter and aiter_meta): its Python, the C++ it compiles its
+      kernels from at run time, and the CK tile headers and attention generator those kernels are made of, which a
+      test compiles into a JIT directory of its own when they differ from the installed ones. The recipe configurations (examples)
+      lie outside the sections: they define the workload the session measures, which a candidate changes only through
+      the framework overrides the training session checks against the settings it pins (it refuses a patch to the
+      model configurations under primus/configs the same way). A compiled file is refused wherever it lies.
+    import_name: primus
+    sections:
+      - {prefix: primus, base: tree, into: primus}
+      - {prefix: runner, base: tree, into: runner}
+      - {prefix: third_party/Megatron-LM, base: tree, into: third_party/Megatron-LM}
+      - {prefix: third_party/Primus-Turbo/primus_turbo, base: tree, into: third_party/Primus-Turbo/primus_turbo}
+      - {prefix: third_party/Primus-Turbo/csrc, base: tree, into: third_party/Primus-Turbo/csrc}
+      - {prefix: third_party/Primus-Turbo/tests, base: tree, into: third_party/Primus-Turbo/tests}
+      - {prefix: third_party/aiter/aiter, base: tree, into: third_party/aiter/aiter}
+      - {prefix: third_party/aiter/aiter_meta/csrc, base: tree, into: third_party/aiter/aiter_meta/csrc}
+      - {prefix: third_party/aiter/aiter_meta/3rdparty/composable_kernel/include/ck_tile, base: tree, into: third_party/aiter/aiter_meta/3rdparty/composable_kernel/include/ck_tile}
+      - {prefix: third_party/aiter/aiter_meta/3rdparty/composable_kernel/example/ck_tile/01_fmha, base: tree, into: third_party/aiter/aiter_meta/3rdparty/composable_kernel/example/ck_tile/01_fmha}
+    refuse:
+      - "*.so"
+      - "*.so.*"
+      - "*.o"
+      - "*.co"
+      - "*.hsaco"
+    native: []
+    generated: []
+    examples:
+      place:
+        - "primus/backends/megatron/patches/training_log/print_rank_last_patches.py -> tree:primus/backends/megatron/patches/training_log/print_rank_last_patches.py"
+        - "runner/helpers/envs/MI325X.sh -> tree:runner/helpers/envs/MI325X.sh"
+        - "third_party/Megatron-LM/megatron/core/transformer/moe/token_dispatcher.py -> tree:third_party/Megatron-LM/megatron/core/transformer/moe/token_dispatcher.py"
+        - "third_party/Primus-Turbo/primus_turbo/triton/activation/swiglu_kernel.py -> tree:third_party/Primus-Turbo/primus_turbo/triton/activation/swiglu_kernel.py"
+        - "third_party/Primus-Turbo/tests/pytorch/ops/test_activation.py -> tree:third_party/Primus-Turbo/tests/pytorch/ops/test_activation.py"
+        - "third_party/Primus-Turbo/csrc/kernels/deep_ep/intranode.cu -> tree:third_party/Primus-Turbo/csrc/kernels/deep_ep/intranode.cu"
+        - "third_party/aiter/aiter_meta/3rdparty/composable_kernel/include/ck_tile/ops/fmha/pipeline/block_fmha_bwd_dq_dk_dv_pipeline_kr_ktr_vr.hpp -> tree:third_party/aiter/aiter_meta/3rdparty/composable_kernel/include/ck_tile/ops/fmha/pipeline/block_fmha_bwd_dq_dk_dv_pipeline_kr_ktr_vr.hpp"
+      refuse:
+        - "examples/megatron/configs/MI325X/gpt_oss_20B-BF16-pretrain.yaml"
+        - "pyproject.toml"
+        - "primus/backends/megatron/core/extensions/_C.so"
+        - "third_party/Primus-Turbo/primus_turbo/pytorch/_C.cpython-312-x86_64-linux-gnu.so"
+  component_layout_primus_maxtext:
+    kind: component_layout
+    project: Primus
+    reason: >-
+      Primus running MaxText on JAX (the rocm/jax-training image), laid over a Primus checkout as a tree, as the
+      Megatron layout is: every test runs a copy of the checkout with the candidate's patches applied. A patch may change
+      the Primus package (its MaxText adapter, the environment and XLA flags it manages, and the patches it lays over
+      MaxText), its launcher (runner), MaxText's package in the MaxText tree Primus vendors under third_party (which the
+      bench script runs in place of the image's installed copy, at the same commit), and the Python package of the
+      Primus-Turbo checkout laid beside it at third_party/Primus-Turbo (the image's installed primus_turbo, which the
+      bench script overlays with that package's Python, FlyDSL and Triton files, and with a JAX build of its C++ and HIP
+      sources, csrc, when they differ from the source the image built) with Turbo's tests, which a change to its kernels
+      adds to and the kernel check runs against the change. JAX, XLA and Transformer Engine are compiled into the image
+      and have no section. The recipe configurations (examples) lie outside the sections: they define the workload the
+      session measures, which a candidate changes only through the framework overrides the training session checks
+      against the settings it pins (it refuses a patch to the model configurations under primus/configs the same way).
+      A compiled file is refused wherever it lies.
+    import_name: primus
+    sections:
+      - {prefix: primus, base: tree, into: primus}
+      - {prefix: runner, base: tree, into: runner}
+      - {prefix: third_party/maxtext/src/maxtext, base: tree, into: third_party/maxtext/src/maxtext}
+      - {prefix: third_party/Primus-Turbo/primus_turbo, base: tree, into: third_party/Primus-Turbo/primus_turbo}
+      - {prefix: third_party/Primus-Turbo/csrc, base: tree, into: third_party/Primus-Turbo/csrc}
+      - {prefix: third_party/Primus-Turbo/tests, base: tree, into: third_party/Primus-Turbo/tests}
+    refuse:
+      - "*.so"
+      - "*.so.*"
+      - "*.o"
+      - "*.co"
+      - "*.hsaco"
+    native: []
+    generated: []
+    examples:
+      place:
+        - "primus/backends/maxtext/env_spec.py -> tree:primus/backends/maxtext/env_spec.py"
+        - "runner/helpers/envs/MI355X.sh -> tree:runner/helpers/envs/MI355X.sh"
+        - "third_party/maxtext/src/maxtext/layers/moe.py -> tree:third_party/maxtext/src/maxtext/layers/moe.py"
+        - "third_party/Primus-Turbo/primus_turbo/jax/lax/grouped_gemm.py -> tree:third_party/Primus-Turbo/primus_turbo/jax/lax/grouped_gemm.py"
+        - "third_party/Primus-Turbo/tests/jax/lax/test_grouped_gemm.py -> tree:third_party/Primus-Turbo/tests/jax/lax/test_grouped_gemm.py"
+        - "third_party/Primus-Turbo/csrc/jax/grouped_gemm.cpp -> tree:third_party/Primus-Turbo/csrc/jax/grouped_gemm.cpp"
+      refuse:
+        - "examples/maxtext/configs/MI355X/mixtral_8x7B-bf16-pretrain.yaml"
+        - "third_party/maxtext/tests/unit/moe_test.py"
+        - "third_party/maxtext/pyproject.toml"
+        - "third_party/Megatron-LM/megatron/core/transformer/moe/token_dispatcher.py"
+        - "third_party/Primus-Turbo/primus_turbo/jax/_C.cpython-312-x86_64-linux-gnu.so"
   component_layout_llamacpp:
     kind: component_layout
     project: llama.cpp

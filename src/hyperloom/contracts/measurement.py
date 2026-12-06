@@ -505,6 +505,123 @@ class AccuracyValue:
         return cls(task=f.get("task"), metric=f.get("metric"), score=f.get("score"), version=f.get("version", ""))
 
 
+def _optional_numbers(values: object, what: str) -> None:
+    if not isinstance(values, tuple):
+        raise MeasurementError(f"{what} must be a tuple, got {values!r}")
+    for value in values:
+        _optional_number(value, what)
+
+
+@dataclass(frozen=True)
+class LossCurve:
+    """The per-iteration loss of a training test's loss-parity run: ``iterations`` in order, the language-model loss and
+    the gradient norm each logged, ``None`` where it logged none or a non-finite one, and how many iterations the run
+    counted as skipped or NaN. ``gradients`` is the run's gradient fingerprint: the norm of iteration 1's reduced
+    gradient of each parameter group (a key such as ``L12/mlp.experts.linear_fc1.weight``), sorted by key. A curve
+    compared against the baseline's is judged by the training rule (:mod:`hyperloom_multibranch.rulegate.training`)."""
+
+    iterations: tuple[int, ...]
+    loss: tuple[float | None, ...]
+    grad_norm: tuple[float | None, ...]
+    skipped_iterations: int = 0
+    nan_iterations: int = 0
+    gradients: tuple[tuple[str, float], ...] = ()
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.iterations, tuple):
+            raise MeasurementError(f"loss curve iterations must be a tuple, got {self.iterations!r}")
+        for iteration in self.iterations:
+            _int(iteration, "a loss curve iteration", minimum=1)
+        if list(self.iterations) != sorted(set(self.iterations)):
+            raise MeasurementError(f"loss curve iterations must be strictly increasing, got {self.iterations!r}")
+        _optional_numbers(self.loss, "loss curve losses")
+        _optional_numbers(self.grad_norm, "loss curve grad norms")
+        if not len(self.loss) == len(self.grad_norm) == len(self.iterations):
+            raise MeasurementError("a loss curve has one loss and one grad norm per iteration")
+        _int(self.skipped_iterations, "skipped_iterations", minimum=0)
+        _int(self.nan_iterations, "nan_iterations", minimum=0)
+        if not isinstance(self.gradients, tuple):
+            raise MeasurementError(f"loss curve gradients must be a tuple, got {self.gradients!r}")
+        for pair in self.gradients:
+            if not (isinstance(pair, tuple) and len(pair) == 2 and isinstance(pair[0], str) and pair[0]):
+                raise MeasurementError(f"a loss curve gradient is a (key, norm) pair, got {pair!r}")
+            _number(pair[1], f"the gradient norm of {pair[0]}")
+        keys = [key for key, _ in self.gradients]
+        if keys != sorted(set(keys)):
+            raise MeasurementError("loss curve gradients must be sorted by key, each key once")
+
+    def to_document(self) -> dict[str, object]:
+        document: dict[str, object] = {
+            "iterations": list(self.iterations),
+            "loss": list(self.loss),
+            "grad_norm": list(self.grad_norm),
+            "skipped_iterations": self.skipped_iterations,
+            "nan_iterations": self.nan_iterations,
+        }
+        if self.gradients:
+            document["gradients"] = dict(self.gradients)
+        return document
+
+    @classmethod
+    def from_document(cls, document: object) -> LossCurve:
+        f = _mapping(document, "a loss curve")
+        return cls(
+            iterations=tuple(_items(f.get("iterations", ()), "loss curve iterations")),
+            loss=tuple(_items(f.get("loss", ()), "loss curve losses")),
+            grad_norm=tuple(_items(f.get("grad_norm", ()), "loss curve grad norms")),
+            skipped_iterations=f.get("skipped_iterations", 0),
+            nan_iterations=f.get("nan_iterations", 0),
+            gradients=tuple(sorted(_mapping(f.get("gradients", {}), "loss curve gradients").items())),
+        )
+
+
+@dataclass(frozen=True)
+class KernelCheck:
+    """What a training test's kernel check found: the framework's own tests of the kernels a candidate changed, run
+    against its code (:mod:`hyperloom_multibranch.training`). ``failures`` names each test that failed or errored, with
+    the start of its message. The check passes when at least one test passed and none failed or errored."""
+
+    tests: int
+    passed: int
+    failed: int
+    errors: int
+    skipped: int = 0
+    failures: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        for name in ("tests", "passed", "failed", "errors", "skipped"):
+            _int(getattr(self, name), f"a kernel check's {name}", minimum=0)
+        if self.passed + self.failed + self.errors + self.skipped > self.tests:
+            raise MeasurementError(f"a kernel check counts more outcomes than its {self.tests} tests")
+        _strings(self.failures, "a kernel check's failures")
+
+    @property
+    def ok(self) -> bool:
+        return self.passed > 0 and not self.failed and not self.errors
+
+    def to_document(self) -> dict[str, object]:
+        return {
+            "tests": self.tests,
+            "passed": self.passed,
+            "failed": self.failed,
+            "errors": self.errors,
+            "skipped": self.skipped,
+            "failures": list(self.failures),
+        }
+
+    @classmethod
+    def from_document(cls, document: object) -> KernelCheck:
+        f = _mapping(document, "a kernel check")
+        return cls(
+            tests=f.get("tests"),
+            passed=f.get("passed"),
+            failed=f.get("failed"),
+            errors=f.get("errors"),
+            skipped=f.get("skipped", 0),
+            failures=tuple(_items(f.get("failures", ()), "a kernel check's failures")),
+        )
+
+
 def _check_failure(failure_class: object, reason: object) -> None:
     if failure_class is not None:
         _enum(FailureClass, failure_class, _FAILURE_CLASS)
@@ -973,6 +1090,8 @@ class TestResult:
     agentx_checkpoint: AgentxCheckpointRuling | None = None
     jit_cache: tuple[JitCacheState, ...] = ()
     timing_lines: tuple[str, ...] = ()
+    loss_curve: LossCurve | None = None
+    kernel_check: KernelCheck | None = None
 
     def __post_init__(self) -> None:
         _text(self.request_id, "request_id")
@@ -1017,6 +1136,8 @@ class TestResult:
             ("short_prompt_consistency", ShortPromptConsistency),
             ("long_context", LongContextResult),
             ("agentx_checkpoint", AgentxCheckpointRuling),
+            ("loss_curve", LossCurve),
+            ("kernel_check", KernelCheck),
         ):
             value = getattr(self, name)
             if value is not None and not isinstance(value, kind):
@@ -1087,13 +1208,18 @@ class TestResult:
             document["jit_cache"] = [value.to_document() for value in self.jit_cache]
         if self.timing_lines:
             document["timing_lines"] = list(self.timing_lines)
+        if self.loss_curve is not None:
+            document["loss_curve"] = self.loss_curve.to_document()
+        if self.kernel_check is not None:
+            document["kernel_check"] = self.kernel_check.to_document()
         return document
 
     @classmethod
     def from_document(cls, document: object) -> TestResult:
         f = _mapping(document, "a test result")
         sandbox, failure, consistency = f.get("sandbox"), f.get("failure_class"), f.get("short_prompt_consistency")
-        long_context, checkpoint = f.get("long_context"), f.get("agentx_checkpoint")
+        long_context, checkpoint, curve = f.get("long_context"), f.get("agentx_checkpoint"), f.get("loss_curve")
+        kernel_check = f.get("kernel_check")
         return cls(
             request_id=f.get("request_id"),
             validity=_enum(Validity, f.get("validity"), "validity"),
@@ -1129,6 +1255,8 @@ class TestResult:
             agentx_checkpoint=None if checkpoint is None else AgentxCheckpointRuling.from_document(checkpoint),
             jit_cache=tuple(map(JitCacheState.from_document, _items(f.get("jit_cache", ()), "jit_cache"))),
             timing_lines=tuple(_items(f.get("timing_lines", ()), "timing_lines")),
+            loss_curve=None if curve is None else LossCurve.from_document(curve),
+            kernel_check=None if kernel_check is None else KernelCheck.from_document(kernel_check),
         )
 
 
@@ -1169,6 +1297,8 @@ __all__ = [
     "LongContextPrompt",
     "LongContextResult",
     "LongContextTask",
+    "KernelCheck",
+    "LossCurve",
     "MAX_PHASE_SECONDS",
     "MeasurementError",
     "OutputCounts",
