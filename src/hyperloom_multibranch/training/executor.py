@@ -127,7 +127,7 @@ class TrainingSetup:
         return self.toolbox_dir / "tests" / request_id
 
 
-class _Failed(Exception):
+class RunFailed(Exception):
     def __init__(self, validity: Validity, failure: FailureClass, reason: str) -> None:
         super().__init__(reason)
         self.validity, self.failure, self.reason = validity, failure, reason
@@ -150,13 +150,13 @@ def _log_hint(out_dir: Path | None) -> str:
     return tail[-300:]
 
 
-def _result_of(outcome: RunOutcome, mode: str) -> Mapping[str, Any]:
-    """The complete result a run wrote; raises :class:`_Failed` for a run that wrote none, saying whose failure it is."""
+def result_of(outcome: RunOutcome, mode: str) -> Mapping[str, Any]:
+    """The complete result a run wrote; raises :class:`RunFailed` for a run that wrote none, saying whose failure it is."""
 
     if outcome.lost:
-        raise _Failed(Validity.MEASUREMENT_FAILED, FailureClass.INFRA, f"{RUNNER_LOST}: {outcome.lost}")
+        raise RunFailed(Validity.MEASUREMENT_FAILED, FailureClass.INFRA, f"{RUNNER_LOST}: {outcome.lost}")
     if outcome.exit_code == TIMEOUT_EXIT:
-        raise _Failed(Validity.MEASUREMENT_FAILED, FailureClass.UNCLEAR, f"{TEST_TIMEOUT_REASON}: the {mode} run")
+        raise RunFailed(Validity.MEASUREMENT_FAILED, FailureClass.UNCLEAR, f"{TEST_TIMEOUT_REASON}: the {mode} run")
     path = None if outcome.out_dir is None else outcome.out_dir / RESULT_FILE
     result: Mapping[str, Any] = {}
     if path is not None and path.is_file():
@@ -166,7 +166,7 @@ def _result_of(outcome: RunOutcome, mode: str) -> Mapping[str, Any]:
             result = {}
     if outcome.exit_code != 0 or not result.get("completed"):
         hint = _log_hint(outcome.out_dir)
-        raise _Failed(Validity.CANDIDATE_FAILED, FailureClass.CANDIDATE, f"{TRAINING_FAILED}: {mode} run: {hint}")
+        raise RunFailed(Validity.CANDIDATE_FAILED, FailureClass.CANDIDATE, f"{TRAINING_FAILED}: {mode} run: {hint}")
     return result
 
 
@@ -179,7 +179,7 @@ def measure_round(result: Mapping[str, Any]) -> RoundValue:
         if isinstance(result.get(name), (int, float)) and math.isfinite(result[name])
     }
     if not metrics.get(GRADED_OUTPUT, 0.0) > 0:
-        raise _Failed(Validity.CANDIDATE_FAILED, FailureClass.CANDIDATE, f"{TRAINING_FAILED}: no throughput")
+        raise RunFailed(Validity.CANDIDATE_FAILED, FailureClass.CANDIDATE, f"{TRAINING_FAILED}: no throughput")
     return RoundValue("measure", None, metrics, 0, 0)
 
 
@@ -194,7 +194,7 @@ def loss_curve(result: Mapping[str, Any]) -> LossCurve:
     per_iter = result.get("per_iter") or {}
     gradients = result.get("grad_norms")
     if not isinstance(gradients, Mapping) or not gradients:
-        raise _Failed(
+        raise RunFailed(
             Validity.CANDIDATE_FAILED,
             FailureClass.CANDIDATE,
             f"{TRAINING_FAILED}: the loss run wrote no gradient norms",
@@ -209,7 +209,7 @@ def loss_curve(result: Mapping[str, Any]) -> LossCurve:
             gradients=tuple(sorted((str(key), float(norm)) for key, norm in gradients.items())),
         )
     except (MeasurementError, TypeError, ValueError) as error:
-        raise _Failed(
+        raise RunFailed(
             Validity.CANDIDATE_FAILED, FailureClass.CANDIDATE, f"{TRAINING_FAILED}: unreadable loss curve: {error}"
         ) from error
 
@@ -220,7 +220,7 @@ def kernel_check(result: Mapping[str, Any]) -> KernelCheck:
     try:
         return KernelCheck.from_document(result.get("kernel_check"))
     except (MeasurementError, TypeError) as error:
-        raise _Failed(
+        raise RunFailed(
             Validity.CANDIDATE_FAILED, FailureClass.CANDIDATE, f"{TRAINING_FAILED}: unreadable kernel check: {error}"
         ) from error
 
@@ -315,7 +315,7 @@ class TrainingExecutor:
                 for mode in modes:
                     outcome = await self._run(request.request_id, environment, mode)
                     node = outcome.node or node
-                    written = _result_of(outcome, mode)
+                    written = result_of(outcome, mode)
                     if mode == PERF:
                         rounds = (measure_round(written),)
                     elif mode == LOSS:
@@ -324,7 +324,7 @@ class TrainingExecutor:
                         checked = kernel_check(written)
             if request.kind is TestKind.PROFILE:
                 profile = await self._summarize(request.request_id)
-        except _Failed as failed:
+        except RunFailed as failed:
             return self._result(request.request_id, failed.validity, started, node, failure=failed)
         return self._result(
             request.request_id,
@@ -346,7 +346,7 @@ class TrainingExecutor:
         try:
             report = await _in_child(profile_report, trace, kept / TRACELENS_DIR, self._setup.gpu_type)
         except (OSError, ValueError, KernelTraceError, BrokenProcessPool) as error:
-            raise _Failed(
+            raise RunFailed(
                 Validity.MEASUREMENT_FAILED, FailureClass.INFRA, f"{PROFILER_SNAPSHOT_FAILED}: {error}"
             ) from error
         (kept / PROFILE_REPORT).write_text(report.render())
@@ -357,7 +357,7 @@ class TrainingExecutor:
         try:
             await asyncio.to_thread(stage_tree, self._setup.checkout, self._setup.staging, job.patches, self._blobs)
         except PatchDoesNotApply as error:
-            raise _Failed(Validity.CANDIDATE_FAILED, FailureClass.CANDIDATE, f"{PATCH_FAILED}: {error}") from error
+            raise RunFailed(Validity.CANDIDATE_FAILED, FailureClass.CANDIDATE, f"{PATCH_FAILED}: {error}") from error
 
     async def _run(self, request_id: str, job: TrainingJob, mode: str) -> RunOutcome:
         args = job.kernel_tests if mode == KERNEL_CHECK else job.args
@@ -378,7 +378,7 @@ class TrainingExecutor:
         started: float,
         node: str | None,
         *,
-        failure: _Failed | None = None,
+        failure: RunFailed | None = None,
         rounds: tuple[RoundValue, ...] = (),
         curve: LossCurve | None = None,
         profile: str = "",
@@ -430,7 +430,7 @@ class TrainingExecutor:
                 curve = loss_curve(json.loads((kept / LOSS / RESULT_FILE).read_text()))
             if result.kernel_check is not None:
                 checked = kernel_check(json.loads((kept / KERNEL_CHECK / RESULT_FILE).read_text()))
-        except (OSError, ValueError, _Failed) as error:
+        except (OSError, ValueError, RunFailed) as error:
             raise ResultUnverified(result.request_id, f"its runs' outputs cannot be read: {error}") from error
         if result.rounds != (measured,):
             raise ResultUnverified(result.request_id, "its throughput is not its run's")

@@ -1,0 +1,146 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""The runner a harness outside the scheduler calls: what a candidate tree's ``perf`` and ``check`` summaries say, and
+whose a failure is, through its command line on this machine with the fake bench script."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from hyperloom.contracts.measurement import LossCurve
+from hyperloom_multibranch.rulegate.training import TrainingBaseline
+from hyperloom_multibranch.training.runner import LAUNCH_FILE, REFERENCE_FILE, RunnerConfig, main
+
+FAKE_BENCH = Path(__file__).with_name("fake_bench.sh")
+LOSS = (12.28918, 12.29056, 11.44917, 10.7746, 10.36795, 10.12875, 9.72034, 9.287173, 8.844587, 8.487016)
+GRADS = (
+    ("L1/mlp.experts.linear_fc1.weights", 0.03963),
+    ("embedding.word_embeddings.weight", 2.18028),
+    ("output_layer.weight", 2.22523),
+)
+
+
+def _git(tree: Path, *args: str) -> str:
+    return subprocess.run(["git", "-C", str(tree), *args], check=True, capture_output=True, text=True).stdout.strip()
+
+
+@pytest.fixture
+def campaign(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
+    for key, value in (("GIT_AUTHOR_NAME", "t"), ("GIT_AUTHOR_EMAIL", "t@t"), ("GIT_COMMITTER_NAME", "t")):
+        monkeypatch.setenv(key, value)
+    monkeypatch.setenv("GIT_COMMITTER_EMAIL", "t@t")
+    tree = tmp_path / "tree"
+    (tree / "primus").mkdir(parents=True)
+    (tree / "primus" / "step.py").write_text("x = 1\n")
+    (tree / "examples").mkdir()
+    (tree / "examples" / "recipe.yaml").write_text("global_batch_size: 128\n")
+    _git(tree, "init", "-q")
+    _git(tree, "add", "-A")
+    _git(tree, "commit", "-q", "-m", "root")
+    bench = tmp_path / "bench"
+    bench.mkdir()
+    shutil.copy(FAKE_BENCH, bench / "bench.sh")
+    home = tmp_path / "home"
+    home.mkdir()
+    RunnerConfig("primus", "", "", "s1", str(bench), _git(tree, "rev-parse", "HEAD")).dump(home / "runner.json")
+    curve = LossCurve(tuple(range(1, 11)), LOSS, (3.0,) * 10, gradients=GRADS)
+    reference = TrainingBaseline.of_runs([curve, curve], None)
+    (home / REFERENCE_FILE).write_text(json.dumps(reference.to_document()))
+    return tree, home
+
+
+def _summary(capsys: pytest.CaptureFixture[str], command: str, tree: Path, home: Path, out: Path) -> dict:
+    assert main([command, "--config", str(home / "runner.json"), "--tree", str(tree), "--out", str(out)]) == 0
+    printed = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert json.loads((out / "summary.json").read_text()) == printed
+    return printed
+
+
+def _commit(tree: Path, path: str, text: str) -> None:
+    target = tree / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text)
+    _git(tree, "add", "-A")
+    _git(tree, "commit", "-q", "-m", "candidate")
+
+
+def test_a_candidate_s_throughput_runs_with_its_launch(campaign, capsys, tmp_path):
+    tree, home = campaign
+    _commit(tree, LAUNCH_FILE, json.dumps({"overrides": "--micro_batch_size 2", "envs": {"KNOB": "on"}}))
+    summary = _summary(capsys, "perf", tree, home, tmp_path / "o1")
+    assert summary["status"] == "ok" and summary["tokens_per_sec_per_gpu"] == 17584.0
+    result = json.loads((tmp_path / "o1" / "perf" / "result.json").read_text())
+    assert (result["args"], result["knob"]) == ("--micro_batch_size 2", "on")
+
+
+@pytest.mark.parametrize(
+    "path,text,says",
+    [
+        (
+            LAUNCH_FILE,
+            json.dumps({"overrides": "--global_batch_size 64"}),
+            "refused: the session pins global_batch_size",
+        ),
+        (LAUNCH_FILE, json.dumps({"envs": {"HL_MODE": "loss"}}), "refused: the training script's environment cannot"),
+        ("examples/recipe.yaml", "global_batch_size: 64\n", "refused: the change writes examples/recipe.yaml"),
+        ("third_party/Primus-Turbo/csrc/gemm.cu", "// faster\n", "refused: kernel_test_required"),
+    ],
+)
+def test_a_candidate_the_planner_refuses_is_the_change_s_failure(campaign, capsys, tmp_path, path, text, says):
+    tree, home = campaign
+    _commit(tree, path, text)
+    summary = _summary(capsys, "perf", tree, home, tmp_path / "o")
+    assert (summary["status"], summary["blame"]) == ("failed", "change") and summary["error"].startswith(says)
+    assert _summary(capsys, "check", tree, home, tmp_path / "c") == {
+        "status": "ok",
+        "passed": False,
+        "reason": summary["error"],
+    }
+
+
+def test_a_run_that_ran_out_of_memory_is_the_change_s_and_one_that_timed_out_is_the_run_s(
+    campaign, capsys, tmp_path, monkeypatch
+):
+    tree, home = campaign
+    monkeypatch.setenv("FAKE_FAIL", "oom")
+    summary = _summary(capsys, "perf", tree, home, tmp_path / "oom")
+    assert (summary["blame"], summary["error"]) == ("change", "training_failed: perf run: out of memory")
+    config = json.loads((home / "runner.json").read_text())
+    (home / "runner.json").write_text(json.dumps({**config, "timeouts": {"perf_sec": 1}}))
+    monkeypatch.setenv("FAKE_FAIL", "hang")
+    assert _summary(capsys, "perf", tree, home, tmp_path / "hang")["blame"] == "run"
+
+
+def test_the_check_holds_the_loss_and_the_gradients_to_the_root_s(campaign, capsys, tmp_path, monkeypatch):
+    tree, home = campaign
+    assert _summary(capsys, "check", tree, home, tmp_path / "same") == {"status": "ok", "passed": True, "reason": ""}
+    monkeypatch.setenv("FAKE_GRAD_SCALE", "2")
+    summary = _summary(capsys, "check", tree, home, tmp_path / "grads")
+    assert (summary["passed"], summary["reason"]) == (False, "gradients_diverged")
+
+
+def test_a_turbo_kernel_change_runs_its_own_tests_before_the_loss(campaign, capsys, tmp_path, monkeypatch):
+    tree, home = campaign
+    (tree / "third_party" / "Primus-Turbo" / "tests").mkdir(parents=True)
+    _commit(tree, "third_party/Primus-Turbo/primus_turbo/swiglu.py", "fast = True\n")
+    _commit(tree, "third_party/Primus-Turbo/tests/test_swiglu.py", "def test_backward(): pass\n")
+    assert _summary(capsys, "check", tree, home, tmp_path / "ok")["passed"] is True
+    ran = json.loads((tmp_path / "ok" / "kernel_check" / "result.json").read_text())["ran"]
+    assert ran == ["tests/test_swiglu.py"]
+    monkeypatch.setenv("FAKE_KERNEL", "fail")
+    summary = _summary(capsys, "check", tree, home, tmp_path / "bad")
+    assert summary["passed"] is False and summary["reason"].startswith("kernel_check_failed: tests/test_swiglu.py")
+
+
+def test_a_reference_round_trips_and_needs_two_runs():
+    curve = LossCurve(tuple(range(1, 11)), LOSS, (3.0,) * 10, gradients=GRADS)
+    reference = TrainingBaseline.of_runs([curve, curve], 128.0)
+    assert TrainingBaseline.from_document(json.loads(json.dumps(reference.to_document()))) == reference
+    with pytest.raises(ValueError, match="at least two loss runs"):
+        TrainingBaseline.of_runs([curve], None)

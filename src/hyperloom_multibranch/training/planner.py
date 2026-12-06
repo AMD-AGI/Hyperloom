@@ -106,26 +106,19 @@ def _checked_token(token: str, what: str) -> str:
     return token
 
 
-def training_job(recipe: Recipe, backend: TrainingBackend) -> TrainingJob:
-    """The job ``recipe`` runs on ``backend``. Raises :class:`RecipeError` for an argument or environment value the
-    script cannot be given, a setting or environment variable the backend pins, an environment name the session
-    reserves, an argument removed
-    from the base launch (a training base launch has none: the script takes overrides only) or a kernel artifact (a
-    training test runs none)."""
+def launch_job(server_args: str, envs: Mapping[str, str], backend: TrainingBackend) -> TrainingJob:
+    """The job a launch runs on ``backend``: ``server_args``, the framework overrides, as the bench script's arguments,
+    and ``envs`` as its environment. Raises :class:`RecipeError` for an argument or environment value the script cannot
+    be given, a setting or environment variable the backend pins, or an environment name the session reserves."""
 
-    launch = recipe.launch
-    if launch.remove_args:
-        raise RecipeError("a training recipe overrides the framework config; it removes no argument")
-    if recipe.kernels:
-        raise RecipeError("a training test runs no kernel artifact: change the source through a component patch")
-    _, tokens = tokenize_server_args_preserving_json(launch.server_args) or ("", [])
+    _, tokens = tokenize_server_args_preserving_json(server_args) or ("", [])
     args = tuple(_checked_token(token, "the argument") for token in tokens)
     pinned = sorted({name for name in map(override_name, args) if name in backend.pinned})
     if pinned:
         raise RecipeError(
             f"the session pins {', '.join(pinned)}: a candidate changes how a step runs, not what it trains"
         )
-    for name, value in launch.envs.items():
+    for name, value in envs.items():
         if not _ENV_NAME.fullmatch(name) or name in RESERVED_ENVS:
             raise RecipeError(f"the training script's environment cannot set {name!r}")
         if name in backend.pinned_envs:
@@ -137,12 +130,48 @@ def training_job(recipe: Recipe, backend: TrainingBackend) -> TrainingJob:
             raise RecipeError(
                 f"the value of {name} cannot be passed to the training script: one line of printable text"
             )
+    return TrainingJob(args, dict(envs))
+
+
+def training_job(recipe: Recipe, backend: TrainingBackend) -> TrainingJob:
+    """The job ``recipe`` runs on ``backend``: its launch as :func:`launch_job` takes it, and its patch stacks. Raises
+    :class:`RecipeError` as :func:`launch_job` does, for an argument removed from the base launch (a training base
+    launch has none: the script takes overrides only) and for a kernel artifact (a training test runs none)."""
+
+    launch = recipe.launch
+    if launch.remove_args:
+        raise RecipeError("a training recipe overrides the framework config; it removes no argument")
+    if recipe.kernels:
+        raise RecipeError("a training test runs no kernel artifact: change the source through a component patch")
     patches = tuple(
         PatchFile(component.component, patch.path, patch.sha256)
         for component in recipe.components
         for patch in component.patches
     )
-    return TrainingJob(args, dict(launch.envs), patches, recipe.digest())
+    job = launch_job(launch.server_args, launch.envs, backend)
+    return replace(job, patches=patches, recipe_digest=recipe.digest())
+
+
+def checked_patches(texts: list[str], backend: TrainingBackend) -> tuple[str, ...]:
+    """The Primus-Turbo tests the unified diffs ``texts`` write, after checking them: raises :class:`RecipeError` for a
+    diff that changes a file the workload's definition lives in (the backend's protected paths), and for diffs that
+    change its kernel sources without writing a Turbo test (:data:`KERNEL_TEST_REQUIRED`)."""
+
+    for text in texts:
+        protected = sorted(path for path in patched_paths(text) if path.startswith(backend.protected_paths))
+        if protected:
+            raise RecipeError(
+                f"the change writes {', '.join(protected)}, which define the workload the session measures: change "
+                "how a step runs through the framework overrides instead"
+            )
+    tests = kernel_tests(texts)
+    sources = backend.kernel_sources
+    if not tests and any(path.startswith(sources) for text in texts for path in patched_paths(text)):
+        raise RecipeError(
+            f"{KERNEL_TEST_REQUIRED}: a change to {', '.join(sources)} must add or change a test_*.py "
+            f"under {TURBO_TESTS} that runs the changed kernels, forward and backward, at this recipe's shapes"
+        )
+    return tests
 
 
 class TrainingPlanner:
@@ -157,30 +186,16 @@ class TrainingPlanner:
         return self._blobs
 
     def plan(self, request: TestRequest, parent: Recipe) -> TrainingJob:
-        """The job of ``request`` on ``parent``. Raises :class:`RecipeError` as :func:`training_job` does, for a patch of
-        the request's that changes a file the workload's definition lives in (the backend's protected paths), and for
-        patches that change its kernel sources without writing a Turbo test (:data:`KERNEL_TEST_REQUIRED`)."""
+        """The job of ``request`` on ``parent``. Raises :class:`RecipeError` as :func:`training_job` does, and as
+        :func:`checked_patches` does for the request's own patches."""
 
-        backend = self._backend
-        texts = []
-        for change in request.delta.components:
-            for patch in change.add_patches:
-                text = self._blobs.get(patch.sha256).decode(errors="replace")
-                protected = sorted(path for path in patched_paths(text) if path.startswith(backend.protected_paths))
-                if protected:
-                    raise RecipeError(
-                        f"{patch.path} changes {', '.join(protected)}, which define the workload the session "
-                        "measures: change how a step runs through the framework overrides instead"
-                    )
-                texts.append(text)
-        tests = kernel_tests(texts)
-        sources = backend.kernel_sources
-        if not tests and any(path.startswith(sources) for text in texts for path in patched_paths(text)):
-            raise RecipeError(
-                f"{KERNEL_TEST_REQUIRED}: a change to {', '.join(sources)} must add or change a test_*.py "
-                f"under {TURBO_TESTS} that runs the changed kernels, forward and backward, at this recipe's shapes"
-            )
-        return replace(training_job(apply(parent, request.delta), backend), kernel_tests=tests)
+        texts = [
+            self._blobs.get(patch.sha256).decode(errors="replace")
+            for change in request.delta.components
+            for patch in change.add_patches
+        ]
+        tests = checked_patches(texts, self._backend)
+        return replace(training_job(apply(parent, request.delta), self._backend), kernel_tests=tests)
 
 
 __all__ = [
@@ -189,7 +204,9 @@ __all__ = [
     "PatchFile",
     "TrainingJob",
     "TrainingPlanner",
+    "checked_patches",
     "kernel_tests",
+    "launch_job",
     "override_name",
     "patched_paths",
     "training_job",

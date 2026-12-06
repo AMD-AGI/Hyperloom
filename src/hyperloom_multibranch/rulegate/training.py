@@ -42,6 +42,7 @@ import re
 import statistics
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 from hyperloom.common.gain_math import gain_pct
 from hyperloom.common.perf_metric import GRADED_OUTPUT
@@ -196,6 +197,37 @@ class TrainingBaseline:
 
     def accuracy_ok(self, curve: LossCurve) -> bool:
         return not self.diverged(curve)
+
+    @classmethod
+    def of_runs(cls, curves: Sequence[LossCurve], global_batch: float | None) -> TrainingBaseline:
+        """The baseline of the root's loss-parity runs ``curves``, outside a session's gate: the per-iteration median
+        curve and its range, the median fingerprint, and the root's ``global_batch``; the bar is the floor,
+        :data:`MIN_GAIN_PCT` (a harness that measures throughput sets its own)."""
+
+        if len(curves) < 2:
+            raise BaselineAccuracyError(f"a baseline needs at least two loss runs, got {len(curves)}")
+        curve, spread = _baseline_curve(curves)
+        return cls(MIN_GAIN_PCT, curve, spread, _median_gradients(curves), global_batch)
+
+    def to_document(self) -> dict[str, object]:
+        return {
+            "bar_pct": self.bar_pct,
+            "curve": {str(it): loss for it, loss in self.curve.items()},
+            "spread": {str(it): width for it, width in self.spread.items()},
+            "gradients": dict(self.gradients),
+            "global_batch": self.global_batch,
+        }
+
+    @classmethod
+    def from_document(cls, document: Mapping[str, Any]) -> TrainingBaseline:
+        batch = document.get("global_batch")
+        return cls(
+            float(document["bar_pct"]),
+            {int(it): float(loss) for it, loss in document["curve"].items()},
+            {int(it): float(width) for it, width in document["spread"].items()},
+            {str(key): float(norm) for key, norm in document["gradients"].items()},
+            None if batch is None else float(batch),
+        )
 
 
 def training_reading(result: TestResult) -> TrainingReading:

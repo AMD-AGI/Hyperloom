@@ -1,0 +1,364 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""Hyperloom as Arbor's launcher for a training campaign: Hyperloom holds the node and measures, Arbor searches.
+
+``python -m hyperloom_multibranch.training.arbor`` runs one campaign in a session directory:
+
+1. **The node.** It allocates the rgpu session (or adopts the one the session holds) and warms its container with one
+   throughput and one loss run, whose results are discarded.
+2. **The workspace.** It lays the checkout out as one git repository (:func:`flatten_checkout`): Primus and the
+   framework and Primus-Turbo trees beside it, every file each one tracks, committed as the root. Arbor edits and
+   commits in it; the runner measures it as it is.
+3. **The reference.** It runs the root's loss-parity run :data:`REFERENCE_RUNS` times and keeps their baseline
+   (:class:`~hyperloom_multibranch.rulegate.training.TrainingBaseline`), which every candidate's check is held to, and
+   profiles the root for the agent (:func:`~.profile.profile_report`).
+4. **The campaign.** It writes Arbor's config (component mode, the campaign owning its KEEPs, the backend's directions
+   as its plan, the backend's facts and rules as directives, the measured bar) and runs ``python3 -m arbor run`` in the
+   Arbor checkout until it ends, the runner (:mod:`.runner`) as the command the pack's validators call.
+5. **The final check.** It measures the root and the kept tree :data:`FINAL_RUNS` times each, interleaved, and the kept
+   tree's loss once more, and writes ``final.json`` and ``final.patch``.
+6. **The release.** It gives the node back, whatever happened before.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+import re
+import shutil
+import statistics
+import subprocess
+import sys
+import time
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+from hyperloom_multibranch.rulegate.training import TrainingBaseline
+from hyperloom_multibranch.training.backends import TrainingBackend, training_backend
+from hyperloom_multibranch.training.executor import LOSS, PERF, PROFILE, TRACE_FILES, RunFailed, loss_curve
+from hyperloom_multibranch.training.planner import TrainingJob
+from hyperloom_multibranch.training.profile import profile_report
+from hyperloom_multibranch.training.runner import (
+    BENCH_DIR,
+    LAUNCH_FILE,
+    REFERENCE_FILE,
+    Runner,
+    RunnerConfig,
+    check,
+    perf,
+    transport_of,
+)
+
+logger = logging.getLogger(__name__)
+
+REFERENCE_RUNS = 3
+FINAL_RUNS = 3
+#: The measured bar Arbor sets from the root's screens: twice their spread, never under the training rule's 2 %.
+BAR = {"from": "spread", "screens": 3, "factor": 2, "min_pct": 2.0}
+#: The pack the campaign runs (Arbor's ``packs/primus-training``).
+PACK = "primus-training"
+#: The seconds the bench and the correctness check may take: a first build of changed Turbo sources and two runs.
+VALIDATOR_SECONDS = 7200
+#: The paths the workspace's repository never tracks: the bench script's copy, rgpu's project file, the launcher
+#: scripts a run writes.
+_UNTRACKED = (BENCH_DIR + "/", ".rgpu.yaml", ".hyperloom-launch/")
+
+
+def _git(repo: Path, *args: str) -> str:
+    return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def flatten_checkout(checkout: Path, dest: Path, nested: Sequence[str]) -> str:
+    """Lay ``checkout`` out in ``dest`` as one git repository: the files its own repository tracks and those each of
+    the ``nested`` repositories (paths inside it, such as ``third_party/Megatron-LM``) tracks, its ``.rgpu.yaml`` beside
+    them untracked, and an empty launch file; returns the root commit."""
+
+    roots = [(checkout, "")] + [(checkout / path, path.rstrip("/") + "/") for path in nested]
+    dest.mkdir(parents=True)
+    for root, prefix in roots:
+        listed = subprocess.run(
+            ["git", "-C", str(root), "ls-files", "-z", "--stage"], check=True, capture_output=True
+        ).stdout.split(b"\0")
+        for entry in filter(None, listed):
+            mode, _, path = entry.decode().partition("\t")
+            # A gitlink is a nested repository's place in its parent: its files come from that repository.
+            if mode.startswith("160000") or not (root / path).is_file():
+                continue
+            target = dest / prefix / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(root / path, target)
+    if (checkout / ".rgpu.yaml").is_file():
+        shutil.copy2(checkout / ".rgpu.yaml", dest / ".rgpu.yaml")
+    (dest / LAUNCH_FILE).parent.mkdir(parents=True, exist_ok=True)
+    (dest / LAUNCH_FILE).write_text(json.dumps({"overrides": "", "envs": {}}, indent=1) + "\n")
+    _git(dest, "init", "-q")
+    (dest / ".git" / "info" / "exclude").write_text("\n".join(_UNTRACKED) + "\n")
+    _git(dest, "add", "-A")
+    _git(dest, "-c", "user.name=hyperloom", "-c", "user.email=hyperloom@localhost", "commit", "-q", "-m", "root")
+    return _git(dest, "rev-parse", "HEAD")
+
+
+def plan_of(backend: TrainingBackend) -> list[dict[str, Any]]:
+    """The backend's directions as Arbor's plan: one increment per direction, in the backend's order, its title the
+    direction's name and its description why."""
+
+    plan = []
+    for rank, direction in enumerate(backend.directions, start=1):
+        title, _, why = direction.partition(": ")
+        slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
+        plan.append({"id": f"m-{slug}", "kind": "increment", "title": title, "why": why, "rank": rank})
+    return plan
+
+
+def directives_of(backend: TrainingBackend) -> list[str]:
+    """The host's rules and the framework's facts, as lines every agent reads."""
+
+    return [
+        f"Host rule: the framework is Primus running {backend.name}. Where the code lies: {backend.sources}.",
+        f"Host rule: how a change is measured. {backend.measures}.",
+        "Host rule: these settings define what a step trains and are pinned (an override of one is refused): "
+        + ", ".join(sorted(backend.pinned))
+        + ".",
+        "Host rule: these paths define the workload and are protected (an edit to one is refused): "
+        + ", ".join(backend.protected_paths)
+        + ".",
+        *(
+            [
+                "Host rule: these environment variables are pinned (setting one is refused): "
+                + ", ".join(sorted(backend.pinned_envs))
+                + "."
+            ]
+            if backend.pinned_envs
+            else []
+        ),
+        "Host rule: a change to "
+        + ", ".join(backend.kernel_sources)
+        + " must add or change a test_*.py under third_party/Primus-Turbo/tests/ that runs the changed kernels, forward"
+        " and backward, at this recipe's shapes; the check runs it before the loss run.",
+        f"Host rule: the framework overrides go in {LAUNCH_FILE}, as `{backend.overrides_example}` would be written"
+        " there: the overrides string and the envs object.",
+    ]
+
+
+def arbor_config(
+    *,
+    workspace: Path,
+    session: Path,
+    root: str,
+    seconds: int,
+    backend: TrainingBackend,
+    validators: Path,
+    profile: Path | None,
+    goal: str,
+) -> dict[str, Any]:
+    """Arbor's campaign config: a host's run of the training pack on this host, the campaign owning its KEEPs."""
+
+    component: dict[str, Any] = {
+        "host": "hyperloom-training",
+        "seconds": seconds,
+        "keeps": "campaign",
+        "review": "host",
+        "root": root,
+        "plan": plan_of(backend),
+    }
+    if profile is not None:
+        component["profile"] = str(profile)
+    return {
+        "pack": PACK,
+        "identity": f"training:{goal}",
+        "goal": goal,
+        "mode": "component",
+        "component": component,
+        "docker_container": "@host",
+        "workspace_root": str(workspace),
+        "session_root": str(session),
+        "bench_script": str(validators / "bench.sh"),
+        "correctness_script": str(validators / "correctness.sh"),
+        "bench_timeout": VALIDATOR_SECONDS,
+        "bar": BAR,
+        "keep_checks": False,
+        "round_ab": False,
+        "review_gate": False,
+        "directives": directives_of(backend),
+    }
+
+
+class Campaign:
+    """One campaign's session directory and what it holds."""
+
+    def __init__(self, session: Path) -> None:
+        self.session = session
+        self.workspace = session / "workspace"
+        self.arbor_session = session / "arbor"
+        self.runner_config = session / "runner.json"
+        self.reference = session / REFERENCE_FILE
+        self.runs = session / "runs"
+
+
+def _reference(runner: Runner, tree: Path, out: Path) -> TrainingBaseline:
+    """The root's loss runs and the global batch its throughput run trained, as the baseline a check is held to."""
+
+    job = TrainingJob(())
+    throughput = perf(runner, tree, out / "perf", None)
+    if throughput["status"] != "ok":
+        raise RuntimeError(f"the root's throughput run failed: {throughput.get('error')}")
+    curves = [loss_curve(runner.run(tree, LOSS, job, out / f"loss{n}")) for n in range(1, REFERENCE_RUNS + 1)]
+    return TrainingBaseline.of_runs(curves, throughput.get("global_batch"))
+
+
+def _profile(runner: Runner, tree: Path, out: Path, gpu_type: str) -> Path | None:
+    """The root's profile report for the agent; None when the profile run or its analysis failed (the campaign runs
+    without it)."""
+
+    try:
+        runner.run(tree, PROFILE, TrainingJob(()), out)
+    except RunFailed as failed:
+        logger.warning("the root's profile run failed (%s): the campaign runs without the host's profile", failed)
+        return None
+    kept = out / PROFILE
+    trace = next((kept / name for name in TRACE_FILES if (kept / name).is_file()), None)
+    if trace is None:
+        logger.warning("the root's profile run left no trace under %s", kept)
+        return None
+    report = profile_report(trace, kept / "tracelens", gpu_type)
+    path = kept / "profile.md"
+    path.write_text(report.render())
+    return path
+
+
+def _final(runner: Runner, campaign: Campaign, root: str, reference: TrainingBaseline) -> dict[str, Any]:
+    """The kept tree against the root: :data:`FINAL_RUNS` throughput runs of each, interleaved on the same node, and
+    the kept tree's check."""
+
+    root_tree = campaign.session / "root-tree"
+    if not root_tree.exists():
+        _git(campaign.workspace, "worktree", "add", "-q", "--detach", str(root_tree), root)
+        if (campaign.workspace / ".rgpu.yaml").is_file():
+            shutil.copy2(campaign.workspace / ".rgpu.yaml", root_tree / ".rgpu.yaml")
+    readings: dict[str, list[float]] = {"root": [], "kept": []}
+    out = campaign.runs / "final"
+    for n in range(1, FINAL_RUNS + 1):
+        for name, tree in (("root", root_tree), ("kept", campaign.workspace)):
+            summary = perf(runner, tree, out / f"{name}{n}", reference)
+            if summary["status"] == "ok":
+                readings[name].append(float(summary["tokens_per_sec_per_gpu"]))
+    checked = check(runner, campaign.workspace, out / "check", reference)
+    means = {name: statistics.fmean(values) if values else None for name, values in readings.items()}
+    root_mean, kept_mean = means["root"], means["kept"]
+    gain = 100.0 * (kept_mean / root_mean - 1.0) if root_mean and kept_mean else None
+    patch = _git(campaign.workspace, "diff", root, "HEAD", "--", ".", ":(exclude)arbor")
+    (campaign.session / "final.patch").write_text(patch + "\n" if patch else "")
+    return {
+        "readings": readings,
+        "means": means,
+        "gain_pct": gain,
+        "check": checked,
+        "kept": _git(campaign.workspace, "rev-parse", "HEAD"),
+    }
+
+
+def run_campaign(options: argparse.Namespace) -> int:
+    backend = training_backend(options.framework)
+    campaign = Campaign(options.session.resolve())
+    campaign.session.mkdir(parents=True, exist_ok=True)
+    if not campaign.workspace.exists():
+        root = flatten_checkout(options.checkout.resolve(), campaign.workspace, options.nested)
+    else:
+        root = _git(campaign.workspace, "rev-list", "--max-parents=0", "HEAD")
+    config = RunnerConfig(
+        framework=options.framework,
+        cluster=options.rgpu_cluster,
+        record=str(campaign.session / "rgpu_session"),
+        owner=f"hyperloom-arbor-{campaign.session.name}",
+        bench=str(options.bench.resolve()),
+        root=root,
+        account=options.rgpu_account,
+        hours=options.rgpu_hours,
+        envs=dict(env.split("=", 1) for env in options.env),
+    )
+    config.dump(campaign.runner_config)
+    transport = transport_of(config, campaign.session)
+    runner = Runner(config, transport)
+    started = time.time()
+    try:
+        transport.start()
+        if not campaign.reference.exists():
+            for mode in (PERF, LOSS):
+                # A cold container compiles and tunes its kernels in its first runs of each mode: discarded.
+                try:
+                    runner.run(campaign.workspace, mode, TrainingJob((), {"HL_ITERS": "10"}), campaign.runs / "warmup")
+                except RunFailed as failed:
+                    logger.warning("the %s warm-up run failed: %s", mode, failed)
+            reference = _reference(runner, campaign.workspace, campaign.runs / "reference")
+            campaign.reference.write_text(json.dumps(reference.to_document(), indent=1) + "\n")
+        reference = TrainingBaseline.from_document(json.loads(campaign.reference.read_text()))
+        profile = campaign.runs / PROFILE / PROFILE / "profile.md"
+        if not profile.is_file():
+            profile = _profile(runner, campaign.workspace, campaign.runs / PROFILE, options.gpu_type)
+        arbor_root = options.arbor.resolve()
+        seconds = int(options.hours * 3600 - (time.time() - started))
+        cfg = arbor_config(
+            workspace=campaign.workspace,
+            session=campaign.arbor_session,
+            root=root,
+            seconds=seconds,
+            backend=backend,
+            validators=arbor_root / "packs" / PACK / "validator",
+            profile=profile,
+            goal=options.goal,
+        )
+        cfg_path = campaign.session / "arbor.json"
+        cfg_path.write_text(json.dumps(cfg, indent=1) + "\n")
+        command = f"{sys.executable} -m hyperloom_multibranch.training.runner --config {campaign.runner_config}"
+        env = {
+            **os.environ,
+            "ARBOR_TRAINING_RUN": command,
+            "ARBOR_ROOT": str(arbor_root),
+            "ARBOR_SETTINGS": "/dev/null",
+        }
+        with open(campaign.session / "arbor.log", "ab") as log:
+            ended = subprocess.run(
+                [sys.executable, "-m", "arbor", "run", "--config", str(cfg_path)],
+                cwd=arbor_root,
+                env=env,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                check=False,
+            )
+        logger.info("arbor ended with exit code %s", ended.returncode)
+        final = _final(runner, campaign, root, reference)
+        final["arbor_exit"] = ended.returncode
+        final["hours"] = (time.time() - started) / 3600
+        (campaign.session / "final.json").write_text(json.dumps(final, indent=1) + "\n")
+        print(json.dumps(final))
+        return 0
+    finally:
+        transport.close()
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m hyperloom_multibranch.training.arbor", description=__doc__)
+    parser.add_argument("--session", type=Path, required=True, help="the campaign's session directory")
+    parser.add_argument("--checkout", type=Path, required=True, help="the Primus checkout, laid out as the backend's")
+    parser.add_argument("--nested", nargs="*", default=["third_party/Megatron-LM", "third_party/Primus-Turbo"])
+    parser.add_argument("--framework", default="primus", choices=("primus", "primus_maxtext"))
+    parser.add_argument("--bench", type=Path, required=True, help="the bench script's directory (an example's)")
+    parser.add_argument("--arbor", type=Path, required=True, help="the Arbor checkout")
+    parser.add_argument("--rgpu-cluster", default="", help="the cluster; empty: this machine")
+    parser.add_argument("--rgpu-account", default="")
+    parser.add_argument("--rgpu-hours", type=float, default=None, help="the allocation's length; default the cluster's")
+    parser.add_argument("--gpu-type", default="MI325X")
+    parser.add_argument("--hours", type=float, default=6.0, help="the campaign's whole budget, setup included")
+    parser.add_argument("--goal", default="training throughput")
+    parser.add_argument("--env", action="append", default=[], help="NAME=VALUE every run is given (HL_CONFIG, ...)")
+    options = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    return run_campaign(options)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
