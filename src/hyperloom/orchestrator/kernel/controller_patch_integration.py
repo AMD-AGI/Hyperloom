@@ -35,6 +35,7 @@ from hyperloom.orchestrator.actions.stop_attribution import StoppedByTheRun
 from hyperloom.orchestrator.enablement.runtime.adapters import get_adapter
 from hyperloom.orchestrator.source_snapshot import MANIFEST_NAME, SourceLayer, snapshot_source_layer
 
+from ._integrate_native import DEFERRED_NATIVE_KEEP
 from .campaign_baseline import RepoBaseline
 from .controller_publication import (
     ControllerPatchPublication,
@@ -210,6 +211,30 @@ def _settle_apply_manifest(validation: dict[str, Any], *, kept: bool) -> str:
     if str(outcome.get("status") or "") in {"ok", "skipped"}:
         return ""
     return f" (patch {stage} incomplete: {outcome.get('error') or outcome.get('status')})"
+
+
+def _activate_native_keep(
+    publication: ControllerPatchPublication, validation: dict[str, Any], head_before: str, keep_commit: str
+) -> str:
+    """Activate the measured build after commit, or undo that commit if activation failed."""
+    promote = validation.pop(DEFERRED_NATIVE_KEEP, None)
+    if promote is None:
+        return ""
+    try:
+        promote()
+    except OSError as error:
+        repo = publication.repo_root
+        # Move only this newly created commit, preserving the index and any paths outside the patch.
+        _git_output(
+            repo, "update-ref", "-m", "Hyperloom: native build activation failed", "HEAD", head_before, keep_commit
+        )
+        settled = _settle_apply_manifest(validation, kept=False)
+        return (
+            f"could not activate the measured native build: {error}"
+            + settled
+            + _revert_note(repo, publication.patch_path)
+        )
+    return ""
 
 
 def _write_result(results_dir: Path, index: int, result: PatchIntegrationResult) -> None:
@@ -448,6 +473,11 @@ class _ControllerIntegration:
             settled = _settle_apply_manifest(validation, kept=False) + _revert_note(repo, publication.patch_path)
             reason = (commit_note or "git commit did not advance HEAD") + settled
             return _refusal(publication, "reverted_commit_failed", reason, head_before)
+
+        if activation_error := _activate_native_keep(publication, validation, head_before, keep_commit):
+            return _refusal(
+                publication, "reverted_native_activation_failed", activation_error, head_before, **_measured(validation)
+            )
 
         record_reason = await self._persist_keep(publication, validation, keep_commit)
         self._landed.setdefault(repo, []).append((publication.operator_id, publication.patch_path))

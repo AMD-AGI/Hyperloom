@@ -34,6 +34,9 @@ from .served_imports import PATCH_OUTSIDE_SERVED_ROOTS
 
 log = logging.getLogger(__name__)
 
+#: In-process handoff from the pre-applied validator to the owner of the Git commit, not a persisted result field.
+DEFERRED_NATIVE_KEEP = "deferred_native_keep"
+
 
 def session_native_builds(framework: str, session_dir: Path) -> CandidateBuilds | None:
     """The session's builds of ``framework``'s server when it is built from its checkout; ``None`` when it is the
@@ -106,4 +109,10 @@ def measured_on_build(payload: dict[str, Any], build: TreeBuild) -> dict[str, An
     return {**payload, "runtime_override": override}
 
 
-__all__ = ["build_native_candidate", "measured_on_build", "native_builds_refused", "session_native_builds"]
+__all__ = [
+    "DEFERRED_NATIVE_KEEP",
+    "build_native_candidate",
+    "measured_on_build",
+    "native_builds_refused",
+    "session_native_builds",
+]

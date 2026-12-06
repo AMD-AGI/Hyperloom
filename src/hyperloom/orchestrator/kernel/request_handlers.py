@@ -15,6 +15,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 from dataclasses import dataclass
+from functools import partial
 from typing import Any, Awaitable, Callable
 
 from hyperloom.inference_optimizer.native_builds import NativeBuildsRefused
@@ -23,7 +24,13 @@ from hyperloom.inference_optimizer.protocol.action_surfaces import AGENT_REQUEST
 from ..actions.executors._kernel_agent_tool import HandlerResult, _maybe_revert_kernel_patch
 from ._forge_fusion_run import run_fusion_handler
 from ._forge_gemm_tuning import _run_forge_gemm_tuning
-from ._integrate_native import build_native_candidate, measured_on_build, native_builds_refused, session_native_builds
+from ._integrate_native import (
+    DEFERRED_NATIVE_KEEP,
+    build_native_candidate,
+    measured_on_build,
+    native_builds_refused,
+    session_native_builds,
+)
 from .integrate_accuracy import _integrate_accuracy_verdict
 from ._integrate_outcomes import (
     _applied_patch_result,
@@ -97,8 +104,9 @@ async def integrate_handler(
     candidate that already cleared the throughput bar -- see
     :func:`grade_integrate_accuracy`. A framework whose server is built from
     its checkout gets no rebuild from the apply: the checkout is built as the
-    patch left it, the re-baseline runs that build, and a KEEP makes it the
-    session's accepted build (:mod:`._integrate_native`).
+    patch left it, and the re-baseline runs that build. A KEEP makes it the
+    session's accepted build; for a pre-applied patch the commit owner does
+    this after committing (:mod:`._integrate_native`).
 
     Payload: ``base_tput`` must be > 0 at decision time, but is auto-filled from
     SharedState when a baseline has been recorded, so a bare ``{kernel_id}`` (or
@@ -169,7 +177,10 @@ async def integrate_handler(
             log.error("integrate_handler: raised after the apply and its revert failed: %s", reverted)
         raise
     if native is not None and build is not None and result.get("decision") == "KEEP":
-        native.accept(build)
+        if preapplied_git_patch:
+            result[DEFERRED_NATIVE_KEEP] = partial(native.accept, build)
+        else:
+            native.accept(build)
     return result
 
 
