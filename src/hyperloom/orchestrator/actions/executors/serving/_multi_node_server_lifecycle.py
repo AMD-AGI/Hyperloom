@@ -169,7 +169,8 @@ class RoundServer:
     """The server one multi-node round restarts; unset identity fields fall back to state.json, then env.
 
     ``compute_bound`` (the roofline's compute-bound re-profile) strips DP-attention / dp-size from the prefill, decode
-    and shared server args, so the profiled server runs single-rank full-batch.
+    and shared server args, so the profiled server runs single-rank full-batch. ``aiter_rebuild`` (the re-baseline of
+    a cpp_itfs patch) has the SSH-launched ranks rebuild aiter's runtime-compiled kernels on import.
     """
 
     extra_server_args: str = ""
@@ -178,9 +179,12 @@ class RoundServer:
     tp: int | None = None
     ep: int | None = None
     compute_bound: bool = False
+    aiter_rebuild: bool = False
 
     @classmethod
-    def from_env(cls, extra_server_args: str, model_path: str | None, *, compute_bound: bool = False) -> RoundServer:
+    def from_env(
+        cls, extra_server_args: str, model_path: str | None, *, compute_bound: bool = False, aiter_rebuild: bool = False
+    ) -> RoundServer:
         """This round's args and model on the framework, TP and EP the launch environment names."""
         return cls(
             extra_server_args,
@@ -189,6 +193,7 @@ class RoundServer:
             tp=int(os.environ.get("TP") or 0) or None,
             ep=int(os.environ.get("EP") or 0) or None,
             compute_bound=compute_bound,
+            aiter_rebuild=aiter_rebuild,
         )
 
 
@@ -251,8 +256,11 @@ def _uses_aiter(
     return bool(extra_env) and is_truthy(extra_env.get("SGLANG_USE_AITER"))
 
 
-def _round_forward(extra_env: dict[str, str] | None, unset_env, torch_profiler_dir: str) -> RoundForward:
-    """What this restart hands the ranks: the round's env overrides and unsets, and its torch trace dir."""
+def _round_forward(
+    server: RoundServer, extra_env: dict[str, str] | None, unset_env, torch_profiler_dir: str
+) -> RoundForward:
+    """What this restart hands the ranks: the round's env overrides and unsets, its torch trace dir and whether the
+    ranks rebuild aiter."""
     # Local import to keep httpx out of the single-node import path.
     from hyperloom.inference_optimizer.multi_node.cluster_access import RoundForward, resume_running_from_env
 
@@ -262,6 +270,7 @@ def _round_forward(extra_env: dict[str, str] | None, unset_env, torch_profiler_d
         overrides={"set": overrides, "unset": unset},
         trace_dir=torch_profiler_dir,
         resume_running=resume_running_from_env(),
+        aiter_rebuild="1" if server.aiter_rebuild else "",
     )
 
 
@@ -416,7 +425,7 @@ async def restart_server_for_round(
             "restart_server_for_round: external service URL (benchmark-only, no SSH control); skipping server restart"
         )
         return
-    forward = _round_forward(extra_env, unset_env, torch_profiler_dir)
+    forward = _round_forward(server, extra_env, unset_env, torch_profiler_dir)
     if is_pd_session():
         from ._pd_round_server import restart_pd_round
 

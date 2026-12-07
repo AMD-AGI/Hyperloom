@@ -281,3 +281,30 @@ async def test_a_compute_bound_reprofile_strips_dp_attention_from_its_own_restar
     assert "--enable-dp-attention" not in launched["/models/reprofiled"]
     assert "--dp-size" not in launched["/models/reprofiled"]
     assert "--enable-dp-attention --dp-size 8" in launched["/models/unrelated"]
+
+
+async def test_a_cpp_itfs_rebaseline_rebuilds_aiter_on_the_ranks_and_not_in_the_process(monkeypatch, tmp_path):
+    from hyperloom.orchestrator.kernel import request_handlers
+
+    launches = _infera_cluster(monkeypatch)
+    monkeypatch.delenv("AITER_REBUILD", raising=False)
+    monkeypatch.setenv("FRAMEWORK", "sglang")
+    monkeypatch.setenv("TP", "8")
+
+    async def _rebaseline(*_args, **_kwargs):
+        return {"status": "failed"}
+
+    monkeypatch.setattr(request_handlers, "_run_integrate_rebaseline_with_lock_retry", _rebaseline)
+    cpp_itfs = {"status": "ok", "cpp_itfs_cache_backup": {"is_cpp_itfs": True}}
+
+    await request_handlers._measure_applied_integration(
+        {"kernel_id": "mha_fwd", "model_path": "/m", "base_tput": 100.0},
+        SimpleNamespace(),
+        cpp_itfs,
+        session_dir=tmp_path,
+        preapplied_git_patch=False,
+    )
+
+    [(launch_env, process_env)] = launches
+    assert launch_env["AITER_REBUILD"] == "1"
+    assert "AITER_REBUILD" not in process_env

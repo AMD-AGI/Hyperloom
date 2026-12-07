@@ -285,6 +285,9 @@ class RoundForward:
     trace_dir: str = ""
     #: Whether a launch matching the last one may be kept instead of killed and relaunched.
     resume_running: bool = True
+    #: ``AITER_REBUILD`` for the SSH-launched servers: set, aiter wipes its build dir and recompiles the patched
+    #: runtime-compiled (cpp_itfs) kernels on import.
+    aiter_rebuild: str = ""
 
     @classmethod
     def from_env(cls) -> RoundForward:
@@ -293,6 +296,7 @@ class RoundForward:
             overrides=per_round_forward_overrides(),
             trace_dir=os.environ.get("HYPERLOOM_MN_PROFILE_TRACE_DIR", "").strip(),
             resume_running=resume_running_from_env(),
+            aiter_rebuild=os.environ.get("AITER_REBUILD", "").strip(),
         )
 
 

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 import json
+import os
 import types
 from pathlib import Path
 from types import SimpleNamespace
@@ -1063,3 +1064,36 @@ def test_single_node_cpp_itfs_patch_takes_the_rebuild_verdict_of_its_backup(monk
 
     assert result == {"verified": False, "status": "stale_cpp_itfs_cache"}
     assert seen == [backup]
+
+
+@pytest.mark.asyncio
+async def test_a_cpp_itfs_rebaseline_rebuilds_aiter_in_its_own_launch_only(
+    session_dir, integrate_recipe_case, monkeypatch
+):
+    """A child spawned from the process env during the re-baseline must not inherit AITER_REBUILD and wipe aiter's
+    build dir under it."""
+    from hyperloom.orchestrator.actions.executors.baseline import BaselineExecutor
+
+    _, _, benchmarks = integrate_recipe_case
+    backup = {"is_cpp_itfs": True, "build_dir": "/aiter/jit/build", "module_names": ["module_custom"]}
+    monkeypatch.setattr(
+        krh, "_apply_for_integrate", lambda payload, **_kw: {"status": "ok", "cpp_itfs_cache_backup": backup}
+    )
+    monkeypatch.setattr(integrate_rebaseline.patch_jit_cache, "verify_cpp_itfs_rebuilt", lambda _b: {"verified": True})
+    monkeypatch.delenv("AITER_REBUILD", raising=False)
+    measure = BaselineExecutor._run_single_benchmark
+    process_env: list[dict[str, str]] = []
+
+    async def _launch(executor, attempt, **kwargs):
+        process_env.append(dict(os.environ))
+        return await measure(executor, attempt, **kwargs)
+
+    monkeypatch.setattr(BaselineExecutor, "_run_single_benchmark", _launch)
+
+    await krh.integrate_handler(
+        {"kernel_id": "mha_fwd", "mode": "env_only", "extra_server_args": "", "extra_envs": {}},
+        session_dir=session_dir,
+    )
+
+    assert benchmarks[0]["envs"]["AITER_REBUILD"] == "1"
+    assert "AITER_REBUILD" not in process_env[0]

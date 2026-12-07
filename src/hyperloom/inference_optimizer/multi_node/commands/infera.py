@@ -95,11 +95,10 @@ def _collect_forward_env(forward: _mn_cli.RoundForward) -> dict[str, str]:
         fwd["SGLANG_TORCH_PROFILER_DIR"] = os.path.expandvars(fwd["SGLANG_TORCH_PROFILER_DIR"])
     # The SSH-launched server writes server.log and GPU metrics to shared storage the client reads, not pod-local /tmp.
     fwd["HYPERLOOM_MN_SERVER_LOG_DIR"] = server_log_dir()
-    # aiter/cpp_itfs runtime-compiled kernels (GH #458): the integrate re-baseline sets AITER_REBUILD=1 (transiently)
-    # so aiter wipes its build dir and recompiles the patched kernel on import.
-    aiter_rebuild = os.environ.get("AITER_REBUILD", "").strip()
-    if aiter_rebuild:
-        fwd["AITER_REBUILD"] = aiter_rebuild
+    # aiter/cpp_itfs runtime-compiled kernels: the integrate re-baseline of a cpp_itfs patch asks for
+    # AITER_REBUILD=1 so aiter wipes its build dir and recompiles the patched kernel on import.
+    if forward.aiter_rebuild:
+        fwd["AITER_REBUILD"] = forward.aiter_rebuild
     return filter_forward_env(fwd)
 
 
