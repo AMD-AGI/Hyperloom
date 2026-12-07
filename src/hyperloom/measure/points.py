@@ -80,9 +80,8 @@ class ProfileUnsupported(PointError):
 
 @dataclass(frozen=True)
 class QualityGate:
-    """How a scriptable test's image-quality gate runs: against ``reference``, the session's reference image, which the
-    test ships as an attachment; or, with none, establishing that image, which the test leaves at
-    :data:`~hyperloom.measure.accuracy.QUALITY_REFERENCE_FILE` below its output."""
+    """How a scriptable test's image-quality gate runs: against ``reference``, which the test ships as an attachment,
+    or, with none, establishing it at :data:`~hyperloom.measure.accuracy.QUALITY_REFERENCE_FILE` below its output."""
 
     reference: AttachmentRef | None = None
 
@@ -105,7 +104,8 @@ class CanonicalMeasurement:
 
     ``materialize`` holds the keyword arguments the base is rendered with (model path, GPU type, InferenceX path,
     benchmark script), the same for every test of the session. ``frozen_base`` is the session's frozen base launch,
-    whose source launch at a level a point at that level is seeded with; ``None`` seeds every level alike.
+    whose source launch at a level a point at that level is seeded with; ``None`` seeds every level alike. ``quality``
+    is how a scriptable test's quality gate runs; ``None`` for none.
     """
 
     config_path: Path
@@ -113,6 +113,7 @@ class CanonicalMeasurement:
     primary_concurrency: int
     materialize: Mapping[str, Any] = field(default_factory=dict)
     frozen_base: BaseLaunch | None = None
+    quality: QualityGate | None = None
 
     def seed_at(self, level: int) -> dict[str, Any]:
         """The rendering options that seed a point at ``level`` with the source's own launch there."""
@@ -310,10 +311,8 @@ def generate_points(
     *,
     concurrency: Sequence[int] = (),
     accuracy: bool = False,
-    quality: QualityGate | None = None,
 ) -> tuple[Path, ...]:
-    """One YAML per concurrency level, all sharing one service, each checked against its request; a scriptable
-    point's quality gate runs as ``quality`` says, the session's own default when it says nothing.
+    """One YAML per concurrency level, all sharing one service, each checked against its request.
 
     Raises :class:`~hyperloom.measure.surface.SurfaceViolation` when the recipe or the rendered point changes the
     measurement surface, :class:`PointError` when the rendered point does not carry the recipe's launch settings, and
@@ -344,7 +343,7 @@ def generate_points(
             extra_envs={**launch.envs, **environment.envs, **pins},
             remove_args=launch.remove_args,
             **seed,
-            **({} if quality is None else quality.render_options()),
+            **({} if canonical.quality is None else canonical.quality.render_options()),
         )
         check_surface(config, canonical.surface)
         check_point(config, concurrency=level, accuracy=accuracy, reference=point_values(reference))
@@ -462,22 +461,20 @@ def accept_measurement(
     compiler: EnvironmentCompiler,
     canonical: CanonicalMeasurement,
     out_dir: Path,
-    quality: QualityGate | None = None,
 ) -> AcceptedMeasurement:
     """Acceptance after the request's own checks: compile, generate the points, check the measurement surface.
 
-    ``parent_recipe`` is the recipe of ``request.parent_commit``; ``quality`` is how a scriptable test's quality gate
-    runs (a profile runs none). Any refusal is a :class:`~hyperloom.contracts.recipe.RecipeError`, raised before the
-    request is queued.
+    ``parent_recipe`` is the recipe of ``request.parent_commit``. Any refusal is a
+    :class:`~hyperloom.contracts.recipe.RecipeError`, raised before the request is queued.
     """
 
     environment = compiler.compile(parent_recipe, request.delta)
     if request.kind is TestKind.PROFILE:
         return AcceptedMeasurement(environment, generate_profile_point(environment, canonical, out_dir))
     points = generate_points(
-        environment, canonical, out_dir, concurrency=request.concurrency, accuracy=request.accuracy, quality=quality
+        environment, canonical, out_dir, concurrency=request.concurrency, accuracy=request.accuracy
     )
-    return AcceptedMeasurement(environment if quality is None else quality.environment(environment), points)
+    return AcceptedMeasurement(canonical.quality.environment(environment) if canonical.quality else environment, points)
 
 
 __all__ = [

@@ -27,13 +27,11 @@ class FrameworkSpec:
     # The native component the session builds the server from out of the framework checkout; ``None`` when the server
     # is the image's.
     native_component: str | None = None
-    # What fixes the workload a scriptable framework's shipped script measures (the image it makes and the runs it
-    # times), which no test of a session may change: the point variables that set it, and the options of the
-    # framework's CLI, appended from ``extra_args_env``, that would set it again. Empty for every other framework.
+    # The point variables, and the CLI options appended from ``extra_args_env``, that fix what a scriptable framework's
+    # shipped script measures, which no test may change.
     workload_envs: tuple[str, ...] = ()
     workload_options: tuple[str, ...] = ()
-    # The variable a scriptable framework's shipped script reads the name the framework's own registry knows the model
-    # by from; ``None`` when the model directory alone names it.
+    # The variable a scriptable framework's script reads the model's registry name from; ``None`` for none.
     model_name_env: str | None = None
 
 

@@ -62,8 +62,7 @@ class _HitLogging:
 
 class HostedPlanner:
     """Compiles with ``compiler`` and renders each request's points under ``points_root``, one directory per request,
-    held to ``canonical``; a scriptable session's points run their quality gate as its ``quality`` reference says. The
-    returned :class:`AcceptedMeasurement` travels with the queued test to the executor."""
+    held to ``canonical``. The returned :class:`AcceptedMeasurement` travels with the queued test to the executor."""
 
     def __init__(
         self,
@@ -96,5 +95,6 @@ class HostedPlanner:
         canonical = self._canonical
         if not (request.kind is TestKind.SWEEP and request.purpose is Purpose.HEALTH):
             canonical = replace(canonical, frozen_base=None)
-        quality = None if self._quality is None else self._quality.gate(request)
-        return accept_measurement(request, parent, self._compiler, canonical, out_dir, quality)  # type: ignore[arg-type]
+        if self._quality is not None:
+            canonical = replace(canonical, quality=self._quality.gate(request))
+        return accept_measurement(request, parent, self._compiler, canonical, out_dir)  # type: ignore[arg-type]

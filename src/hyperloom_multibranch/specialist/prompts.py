@@ -551,8 +551,7 @@ _INFERENCEX_GRADING = _Grading(
 
 
 def _scriptable_grading() -> _Grading:
-    """How a scriptable session is graded, the image-quality limits as the main flow's gate holds them; its executors
-    are imported here, as the session's command loads none of the main flow's runtime."""
+    """How a scriptable session is graded; the main flow's executors are imported here, not by the session's command."""
 
     from hyperloom.orchestrator.actions.executors import SCRIPTABLE_QUALITY_LIMITS
 
@@ -619,7 +618,10 @@ class RoleWorkload:
     def grading(self) -> _Grading:
         if self.kind is WorkloadKind.SCRIPTABLE:
             return _scriptable_grading()
-        return _agentx_grading(self.objective) if self.objective is not None else _INFERENCEX_GRADING
+        if self.kind is WorkloadKind.AGENTX:
+            assert self.objective is not None, "an AgentX session is graded on its objective"
+            return _agentx_grading(self.objective)
+        return _INFERENCEX_GRADING
 
     @property
     def wait_slots(self) -> str:
@@ -954,18 +956,8 @@ def prompt_versions() -> dict[str, str]:
     checkout = (_CHECKOUT, _CHECKOUT_KERNELS, _CHECKOUT_KNOBS, _CHECKOUT_UPSTREAM, _CHECKOUT_REVIEW)
     checkout = (*checkout, _FIRST_IDEA_CHECKOUT, _UNPROFILED)
     discovery = (_CHECKOUT_CARRIED, _CHECKOUT_LOGS, *DISCOVERY_TEXTS, _direction_names(CHECKOUT_DIRECTIONS))
-    scriptable = (*astuple(_scriptable_grading()), _direction_names(SCRIPTABLE_DIRECTIONS))
-    settings = (
-        _DEV_SANDBOX,
-        _NATIVE,
-        *checkout,
-        *discovery,
-        _REFERENCES,
-        _BASE,
-        *_HOLDS.values(),
-        *agentx,
-        *scriptable,
-    )
+    settings = (_DEV_SANDBOX, _NATIVE, *checkout, *discovery, _REFERENCES, _BASE, *_HOLDS.values(), *agentx)
+    settings += (*astuple(_scriptable_grading()), _direction_names(SCRIPTABLE_DIRECTIONS))
     texts = {
         "specialist_role": "\n".join((role, *settings)),
         "specialist_launch": "\n".join((*_LAUNCH, _LEASE_WAKE, _WAIT_WAKE)),

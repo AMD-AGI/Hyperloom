@@ -5,19 +5,16 @@
 quantize the checkpoint's weights as it loads them set the served weights' precision, and its parallel degrees set how
 many ranks it starts, which must be the test's cards.
 
-The ``xdit`` CLI (xDiT 0.8, ``xfuser/cli.py``) starts ``torchrun`` with ``--nproc_per_node`` when it is given, else
-the product of its parallel degrees, doubled by ``--use_cfg_parallel``, which it reads by their whole names only
-(``_`` or ``-``, abbreviations off). Each rank's runner then reads the degrees again with abbreviations on
-(``xfuser/config/args.py``), and needs as many ranks as their product: ``--ring_deg 2`` is a degree to the runner and
-none to the CLI. Both read the last occurrence of an option. The shipped script gives ``--ulysses_degree`` from
-``XDIT_ULYSSES_DEGREE``, the test's ``TP`` without it, before the point's own options.
+The ``xdit`` CLI (xDiT 0.8) starts ``--nproc_per_node`` ranks when given, else the product of its parallel degrees,
+doubled by ``--use_cfg_parallel``, read by their whole names; each rank's runner reads the degrees again, abbreviations
+included, and needs as many ranks as their product. The last occurrence of an option wins. The shipped script gives
+``--ulysses_degree`` from ``XDIT_ULYSSES_DEGREE``, the test's ``TP`` without it, before the point's own options.
 """
 
 from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
 
 from hyperloom.common.outside_facts import ENV_TP
 from hyperloom.inference_optimizer.framework_registry import extra_args_env
@@ -39,18 +36,6 @@ _CFG_PARALLEL = "--use_cfg_parallel"
 _NPROC = "--nproc_per_node"
 
 
-class _Unreadable(ValueError):
-    """A degree the launch gives that is no integer."""
-
-
-@dataclass(frozen=True)
-class _Ranks:
-    """The ranks one reading of a launch's options needs, and how it arrives at them."""
-
-    count: int
-    how: str
-
-
 def _whole_name(occurrence: OptionOccurrence) -> bool:
     return occurrence.spelling in (occurrence.option, occurrence.option.replace("_", "-"))
 
@@ -59,20 +44,16 @@ def _last_value(occurrences: Sequence[OptionOccurrence], option: str) -> int | N
     given = [occurrence for occurrence in occurrences if occurrence.option == option]
     if not given:
         return None
-    last = given[-1]
     try:
-        return int(last.values[0])
+        return int(given[-1].values[0])
     except (IndexError, ValueError):
-        raise _Unreadable(f"{last.spelling} {' '.join(last.values)!r} is no integer") from None
+        raise ValueError(f"{given[-1].spelling} {' '.join(given[-1].values)!r} is no integer") from None
 
 
-def _ranks(occurrences: Sequence[OptionOccurrence]) -> _Ranks:
-    given = {option: _last_value(occurrences, option) for option in _DEGREES}
-    degrees = {option: 1 if value is None else value for option, value in given.items()}
+def _ranks(occurrences: Sequence[OptionOccurrence]) -> int:
+    degrees = [_last_value(occurrences, option) for option in _DEGREES]
     cfg = any(occurrence.option == _CFG_PARALLEL for occurrence in occurrences)
-    named = [f"{option} {value}" for option, value in degrees.items() if value != 1]
-    how = " x ".join([*named, *([f"{_CFG_PARALLEL} (x2)"] if cfg else [])]) or "no parallel degree"
-    return _Ranks(math.prod(degrees.values()) * (2 if cfg else 1), how)
+    return math.prod(1 if degree is None else degree for degree in degrees) * (2 if cfg else 1)
 
 
 class XDiT(FrameworkTraits):
@@ -98,17 +79,17 @@ class XDiT(FrameworkTraits):
         whole = [occurrence for occurrence in read if _whole_name(occurrence)]
         try:
             nproc = _last_value(whole, _NPROC)
+            started = _ranks(whole) if nproc is None else nproc
             runner = _ranks([occurrence for occurrence in read if occurrence.option != _NPROC])
-            started = _Ranks(nproc, f"{_NPROC} {nproc}") if nproc is not None else _ranks(whole)
-        except _Unreadable as error:
+        except ValueError as error:
             return f"xdit cannot read its parallel degrees: {error}"
-        where = f"on the test's {cards} cards ({ENV_TP})"
-        if started.count != cards:
-            return f"xdit would start {started.count} ranks ({started.how}) {where}"
-        if runner.count != cards:
+        given = f"on the test's {cards} cards ({ENV_TP}), given {' '.join(words)}"
+        if started != cards:
+            return f"xdit would start {started} ranks {given}"
+        if runner != cards:
             abbreviated = sorted({o.spelling for o in read if o.abbreviated and o.option != _NPROC})
             note = f"; the CLI does not count the abbreviated {', '.join(abbreviated)}" if abbreviated else ""
-            return f"xdit's runner would need {runner.count} ranks ({runner.how}) {where}{note}"
+            return f"xdit's runner would need {runner} ranks {given}{note}"
         return None
 
 

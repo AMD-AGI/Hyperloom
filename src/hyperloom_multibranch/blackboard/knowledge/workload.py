@@ -1,9 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The kind of workload a session profile names, which decides what the knowledge records say it was graded on: a
-scriptable framework's script (xDiT) runs one, an AgentX trace replay names no input length, and any other session is
-an InferenceX one."""
+"""The kind of workload a session profile names: a scriptable framework's (xDiT), an AgentX trace replay, which names
+no input length, or else an InferenceX one."""
 
 from __future__ import annotations
 

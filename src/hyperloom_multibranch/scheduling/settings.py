@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""What one multi-branch run is given: the InferenceX, AgentX or scriptable workload, the wall-clock and GPU-hour
-budgets and the hard limits."""
+"""What one multi-branch run is given: the InferenceX or AgentX workload, the wall-clock and GPU-hour budgets and the
+hard limits."""
 
 from __future__ import annotations
 
@@ -91,10 +91,9 @@ class ScriptableShape:
 @dataclass(frozen=True)
 class Workload:
     """The fixed workload, spelled as the single-lineage command line spells it, and the kernel optimizer its recipes
-    are scoped to. ``inferencex`` is the request shape of an InferenceX workload and ``scriptable`` what a scriptable
-    one's script is asked for; both are ``None`` for an AgentX trace replay, whose shape the trace fixes, and at most
-    one is set. ``conc`` is the primary operating point of each (a scriptable script runs one at a time). ``ep`` is the
-    expert-parallel size each is served at.
+    are scoped to. ``inferencex`` is the request shape of an InferenceX workload and ``None`` for an AgentX trace
+    replay, whose shape the trace fixes; ``conc`` is the primary operating point of either. ``ep`` is the
+    expert-parallel size either is served at. ``scriptable`` is what a scriptable workload's script is asked for.
     ``agentx_duration_sec`` is an AgentX workload's trace window, ``None`` for the measuring harness's default.
     ``agentx_objective`` is the axis an AgentX workload is graded on; an InferenceX one is graded on output throughput.
     ``boot_budget_sec`` is at least how long the server of a test may take to be ready, which may also lengthen how
@@ -139,8 +138,7 @@ class Workload:
     @property
     def metric(self) -> str:
         """The metric the session's values are read in: the frontier policy, final selection and the final recipe's
-        metric. AgentX is graded on its objective's metric, the key its rule gate's baseline is written under; a
-        scriptable workload on its output throughput, the images it makes per second."""
+        metric. AgentX is graded on its objective's metric, the key its rule gate's baseline is written under."""
 
         return self.agentx_objective.metric if self.agentx else GRADED_OUTPUT
 
@@ -154,8 +152,8 @@ class Workload:
 
     @property
     def integration_k(self) -> int:
-        """The K the integration branch opens at: 2 for InferenceX and scriptable workloads, whose merge tests and
-        profiles are short; 1 for AgentX, whose merge test holds one of a few large slots for its whole trace window."""
+        """The K the integration branch opens at: 2 for InferenceX, whose merge tests and profiles are short; 1 for
+        AgentX, whose merge test holds one of a few large slots for its whole trace window."""
 
         return 1 if self.agentx else 2
 
@@ -163,16 +161,14 @@ class Workload:
     def bundles_merges(self) -> bool:
         """Whether a merge round tests the commits it is offered together, in one merge test, before it tests them one
         by one. An AgentX merge test holds one of a few large slots for its whole trace window, so one test per commit
-        is the integration branch's bottleneck; an InferenceX or scriptable one is short, and attributes its gain to one
-        commit."""
+        is the integration branch's bottleneck; an InferenceX one is short, and attributes its gain to one commit."""
 
         return self.agentx
 
     @property
     def final_sweep_concs(self) -> tuple[int, ...]:
         """The concs FINAL sweeps a candidate at beside ``conc``, which its reproduction measures: the sweep around
-        ``conc`` for InferenceX, none for AgentX, which defines no other operating point, nor for a scriptable script,
-        which runs one at a time."""
+        ``conc`` for InferenceX, none for AgentX, which defines no other operating point."""
 
         return sweep_concs(self.conc) if self.kind is WorkloadKind.INFERENCEX else ()
 

@@ -354,25 +354,19 @@ class Acceptance:
         self._root: tuple[str, LaunchConfig] | None = None
 
     def with_required_accuracy(self, request: TestRequest) -> TestRequest:
-        """The request an InferenceX or scriptable campaign runs: ``baseline``, ``explore``, ``confirm``,
-        ``integration`` and ``final`` tests always carry accuracy, except, in an InferenceX campaign, a plain explore
-        when ``explore_accuracy`` is off, which never does: a scriptable test's accuracy is the quality gate its own
-        round writes, which costs it nothing.
+        """The request an InferenceX campaign runs: ``baseline``, ``explore``, ``confirm``, ``integration`` and
+        ``final`` tests always carry accuracy, except a plain explore when ``explore_accuracy`` is off, which never does.
+        A scriptable campaign's always do: its accuracy is the quality gate its round writes anyway.
 
-        The rule gate refuses to judge such a result that has no score, so acceptance sets the flag (the accepted
+        The rule gate refuses to judge an InferenceX result that has no score, so acceptance sets the flag (the accepted
         request records it) rather than refusing. AgentX campaigns and every other purpose are unchanged.
         """
 
         if self._workload is WorkloadKind.AGENTX or request.purpose not in _ACCURACY_PURPOSES:
             return request
         plain_explore = request.purpose is Purpose.EXPLORE and not request.forces_long_context_check
-        exempt = (
-            self._workload is WorkloadKind.INFERENCEX
-            and plain_explore
-            and not self._explore_accuracy
-            and request.kind is not TestKind.ACCURACY
-        )
-        wanted = not exempt
+        exempt = plain_explore and not self._explore_accuracy and request.kind is not TestKind.ACCURACY
+        wanted = self._workload is WorkloadKind.SCRIPTABLE or not exempt
         return request if request.accuracy == wanted else replace(request, accuracy=wanted)
 
     async def prepare(self, request: TestRequest, *, replay: bool = False) -> Prepared:
@@ -418,8 +412,7 @@ class Acceptance:
     async def _long_context_setup(self, planned: object) -> LongContextSetup | None:
         """The prompt set a test planned as ``planned`` would run the long-context check with: the named one, or the
         model's own at the context the planned launch serves (read, and staged, in a worker thread: staging builds the
-        prompts with the model's tokenizer). An AgentX test gets none: its server is not held up for the check; nor
-        does a scriptable one, which serves nothing."""
+        prompts with the model's tokenizer). An AgentX test gets none: its server is not held up for the check."""
         source = self._long_context
         if self._workload is not WorkloadKind.INFERENCEX:
             return None

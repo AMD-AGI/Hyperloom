@@ -282,8 +282,7 @@ def workload_environment(workload: Workload) -> Mapping[str, str]:
     takes its backend from ``KERNEL_OPT_BACKEND_ORDER``; ``hyperloom optimize`` exports the same, the model resolved to
     the directory a server loads it from. ``GPU_TYPE`` and ``TARGET_GPU_TYPE`` are both the board, as ``hyperloom optimize``
     sets them. An InferenceX workload carries its sequence lengths, the prompt dataset it names and the context it was
-    settled at; an AgentX one carries :data:`AGENTX_ENV` instead, and a scriptable one the name its framework knows the
-    model by, under the variable its script reads it from."""
+    settled at; an AgentX one carries :data:`AGENTX_ENV` instead."""
 
     shape = workload.inferencex
     if workload.scriptable is not None:
@@ -311,10 +310,10 @@ def workload_environment(workload: Workload) -> Mapping[str, str]:
 
 def attempt_timeout_sec(workload: Workload) -> int:
     """How long one attempt of a test of ``workload`` may run on either backend: the toolbox's default for an
-    InferenceX or scriptable workload, and for an AgentX one its trace window (the workload's, else
-    :data:`AGENTX_TRACE_SEC`) plus what the test spends outside it (:data:`AGENTX_OUTSIDE_TRACE_SEC`). A boot budget
-    (``Workload.boot_budget_sec``) only lengthens it: an attempt then runs for its trace window, if any, what it spends
-    besides its boot (:data:`OUTSIDE_BOOT_SEC`) and that budget when that is longer, and for the default otherwise."""
+    InferenceX workload, and for an AgentX one its trace window (the workload's, else :data:`AGENTX_TRACE_SEC`) plus
+    what the test spends outside it (:data:`AGENTX_OUTSIDE_TRACE_SEC`). A boot budget (``Workload.boot_budget_sec``)
+    only lengthens it: an attempt then runs for its trace window, if any, what it spends besides its boot
+    (:data:`OUTSIDE_BOOT_SEC`) and that budget when that is longer, and for the default otherwise."""
 
     from hyperloom_multibranch.toolbox.hosted_executor import DEFAULT_TEST_TIMEOUT_SEC
 
@@ -359,8 +358,7 @@ def _export_workload(workload: Workload, toolbox_dir: Path, image_ref: str) -> N
 
 def workload_rule(workload: Workload, blackboard: CommitQuery) -> Rule:
     """The rule a session of ``workload`` is judged on: InferenceX throughput at the workload's conc against the
-    PRELUDE bar ``blackboard`` holds, a scriptable script's images per second against it, or the AgentX objective with
-    its guards."""
+    PRELUDE bar ``blackboard`` holds, or the AgentX objective with its guards."""
 
     if workload.agentx:
         return AgentXRule(workload.agentx_objective)
@@ -788,12 +786,13 @@ def _specialist_role(workload: Workload) -> str:
     """The workload as the specialists' role prompt names it."""
 
     shape = workload.inferencex
+    requests = (
+        f"AgentX trace replay graded on {workload.agentx_objective.title} ({workload.metric})"
+        if shape is None
+        else f"ISL {shape.isl}, OSL {shape.osl}"
+    )
     if workload.scriptable is not None:
         requests = f"a server-less script graded on images per second ({workload.metric}) and image quality"
-    elif shape is None:
-        requests = f"AgentX trace replay graded on {workload.agentx_objective.title} ({workload.metric})"
-    else:
-        requests = f"ISL {shape.isl}, OSL {shape.osl}"
     return (
         f"{workload.model_basename} on {workload.framework}, {workload.precision}, TP {workload.tp}, "
         f"{requests}, concurrency {workload.conc}, {workload.gpu_type}"
@@ -813,8 +812,8 @@ def specialist_env(workload: Workload, backend: AgentBackend) -> dict[str, str]:
     """The environment a branch's specialist runs ``backend``'s CLI with: the main flow's allowlisted one, which
     carries the prompt-cache TTL an operator sets, with the operator's variables only that CLI reads
     (``backend.operator_env``) and with :data:`INFERENCEX_PROMPT_CACHE_TTL` for each TTL the CLI reads
-    (``backend.prompt_cache_ttl_env``) and the environment lacks on an InferenceX or scriptable workload; on an AgentX
-    one, whose test outlasts even an hour's cache, the CLI keeps its own default."""
+    (``backend.prompt_cache_ttl_env``) and the environment lacks on an InferenceX workload; on an AgentX one, whose
+    test outlasts even an hour's cache, the CLI keeps its own default."""
 
     from hyperloom.orchestrator.specialists.agent_runner import build_specialist_env
 

@@ -6,11 +6,7 @@
 Only the run_dir of the round that evaluated is read: the evaluation round a graded test runs after its measured bench
 on a held server, which is its one evaluation, or else the measured round.
 
-A scriptable round runs no evaluation; its correctness is the image-quality gate its script wrote against the session's
-quality reference, judged as the main flow judges it (``quality_gate_passed``) and reported as a pass (1) or a failure
-(0) of :data:`QUALITY_GATE_METRIC`. The test that establishes the reference leaves the image at
-:data:`QUALITY_REFERENCE_FILE` below its output, and every later test ships it as the attachment
-:data:`QUALITY_REFERENCE_ID`.
+A scriptable round runs no evaluation: its image-quality gate, judged as the main flow judges it, is its score.
 """
 
 from __future__ import annotations
@@ -19,12 +15,8 @@ from pathlib import Path, PurePosixPath
 
 from hyperloom.common.gain_math import ACCURACY_METRICS
 from hyperloom.contracts.measurement import AccuracyValue
-from hyperloom.orchestrator.actions.executors import (
-    SCRIPTABLE_QUALITY_LIMITS,
-    RoundFolder,
-    is_round_folder,
-    quality_gate_passed,
-)
+from hyperloom.orchestrator.actions.executors import RoundFolder, is_round_folder
+from hyperloom.orchestrator.actions.executors import SCRIPTABLE_QUALITY_LIMITS, quality_gate_passed
 from inference_suite.contracts import EvalResult, ScriptableResult
 
 __all__ = [

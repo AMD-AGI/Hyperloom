@@ -12,9 +12,8 @@ canonical measurement configuration, are hashed into ``surface_sha256``, and eve
 * the YAML generated for a test is compared with the canonical value, and a difference refuses the request;
 * a runner takes the same fields from the YAML it actually executes and signs the hash into its result.
 
-A scriptable framework's script fixes its workload itself (the image it makes and the runs it times): the point
-variables and the options of its CLI that set it (``FrameworkSpec.workload_envs`` and ``workload_options``) are surface
-fields of its points alone, so a serving point's surface is what it was.
+A scriptable framework's point variables and CLI options that fix what its script makes (``FrameworkSpec.workload_envs``
+and ``workload_options``) are surface fields of its points alone.
 
 The concurrency level and ``RUN_EVAL`` are decided by the test request, so they stay out of the hash. The number of
 warmups follows from the concurrency, and the number of prompts from the concurrency or, for a point with a prompt
@@ -166,16 +165,20 @@ def _scriptable_workload(framework: str, envs: Mapping[str, Any]) -> dict[str, s
     spec = framework_registry.FRAMEWORKS.get(framework.lower())
     if spec is None or not (spec.workload_envs or spec.workload_options):
         return {}
-    given = _option_values(str(envs.get(spec.extra_args_env) or ""), spec.workload_options)
+    given: dict[str, list[str]] = {}
+    for occurrence in option_occurrences(str(envs.get(spec.extra_args_env) or "").split(), spec.workload_options):
+        given.setdefault(occurrence.option, []).extend(occurrence.values)
     return {
         **{f"envs.{name}": _script_text(envs.get(name)) for name in spec.workload_envs},
-        **{f"{_OPTIONS_FIELD}.{option}": _script_text(given.get(option)) for option in spec.workload_options},
+        **{
+            f"{_OPTIONS_FIELD}.{option}": _script_text(" ".join(given[option]) if option in given else None)
+            for option in spec.workload_options
+        },
     }
 
 
 def _script_text(value: object) -> str | None:
-    """:func:`_text`, each word of it that is a number spelled as the number: a script parses ``4`` and ``"4.0"`` as
-    one value, and a point's variables are strings once a rendering pins them."""
+    """:func:`_text` with each number word spelled as the number: a script reads ``4`` and ``"4.0"`` alike."""
 
     text = _text(value)
     return None if text is None else " ".join(_number_word(word) for word in text.split(" "))
@@ -187,19 +190,6 @@ def _number_word(word: str) -> str:
     except ValueError:
         return word
     return _text(number) if math.isfinite(number) else word
-
-
-def _option_values(args: str, options: Collection[str]) -> dict[str, str]:
-    """What ``args`` gives each of ``options`` it names, every value in the order given, an option given bare as ``""``.
-
-    ``args`` splits into words at whitespace, as the script splits them, quotes and all, and names options as the
-    framework's parser reads them (:func:`~inference_suite.argv.option_occurrences`).
-    """
-
-    found: dict[str, list[str]] = {}
-    for occurrence in option_occurrences(args.split(), options):
-        found.setdefault(occurrence.option, []).extend(occurrence.values)
-    return {option: " ".join(values) for option, values in found.items()}
 
 
 def point_values(config: Mapping[str, Any]) -> dict[str, str | None]:

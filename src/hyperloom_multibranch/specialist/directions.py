@@ -13,10 +13,8 @@ image installs it, under a torch profile, with tuned kernel tables; :data:`CHECK
 built from the checkout its worktrees hold, which has no profile and no tables to read, and whose levers are the
 options its launch leaves unset, the upstream's open pull requests, the kernels' launch choices, the auxiliary model
 files beside the served one and the host work between GPU launches; or :data:`SCRIPTABLE_DIRECTIONS` when it runs a
-diffusion script (xDiT's) that makes one image at a time, whose levers are the compilation of its denoising
-transformer, its attention, the split of each step across the session's cards, the GEMMs and the elementwise work of
-its blocks, and the work around the steps. Those name a method and the evidence it asks for, never an option, a file
-or a constant: which one pays is what the branch finds.
+diffusion script (xDiT's). Those name a method and the evidence it asks for, never an option, a file or a constant:
+which one pays is what the branch finds.
 """
 
 from __future__ import annotations

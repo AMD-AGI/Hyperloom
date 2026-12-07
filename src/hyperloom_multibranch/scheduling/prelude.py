@@ -14,9 +14,7 @@ the opening judge call reads the root's op shares, and which a backend that cann
 decision only; and the replay of the Recipe KB's champion. An AgentX root's analysis is submitted once the baseline
 measurement has ended, since its phase windows are weighted by the lengths the baseline measured; PRELUDE waits for that
 measurement anyway, so the opening judge call reads shares weighted by them. The longest of the root tests, start to finish, is how long
-one test of this workload takes; it is FINAL's reserve. A scriptable session's root tests make the image every later
-test's quality gate compares with, kept once the baseline is anchored
-(:mod:`~hyperloom_multibranch.toolbox.quality_reference`).
+one test of this workload takes; it is FINAL's reserve.
 
 The session profile is known once the root is committed, so the Recipe KB's champions for it are read as warm-start
 leads for the specialists at once, the best of them prepared for replay on the root's image and offered to the
@@ -149,8 +147,7 @@ ProfileRoot = Callable[[str, Awaitable[object] | None], Awaitable[ProfileOutcome
 class PreludeServices:
     """The experiment repository the root is committed to, the rule gate and the session's tests the baseline is
     measured with, the toolbox whose acceptance checks the warm-start replays, what opens the integration branch on
-    the root, what replays the Recipe KB's champion on it (the integrator), what profiles it and, in a scriptable
-    session, the quality reference its root tests make (``None`` in any other)."""
+    the root, what replays the Recipe KB's champion on it (the integrator) and what profiles it."""
 
     repo: ExperimentRepo
     gate: SessionGate
@@ -246,10 +243,9 @@ class Prelude:
     async def _replay(self, opened: _OpenedRoot, anchored: Awaitable[object]) -> _Replayed:
         """Read the warm-start leads and replay the best champion among them on the root, judged once ``anchored``
         has ended; with none, EXPLORE opens on the root. A champion not kept says why in its lead instead of its
-        replay. A scriptable session's leads wait for ``anchored``: acceptance holds every later test to the quality
-        reference the baseline makes."""
+        replay."""
 
-        if self._quality is not None:
+        if self._quality is not None:  # acceptance holds every later test to the reference the baseline makes
             await anchored
         leads = await self._warm_start(opened.profile, opened.recipe, opened.commit)
         champion = next((lead.replay for lead in leads if lead.replay is not None), None)
@@ -308,9 +304,8 @@ class Prelude:
 
     async def _measure_baseline(self, root: str) -> float:
         """Measure the baseline on ``root`` with the root tests the rule gate asks for and have it anchor them; return
-        the longest wall time, in seconds, of the root tests it anchored on, and keep the quality reference they made
-        in a scriptable session. Raises :class:`PreludeFailed` when a baseline test is refused, which takes back the
-        ones accepted before it, the baseline anchors nothing, or none of its tests made a quality reference; a
+        the longest wall time, in seconds, of the root tests it anchored on. Raises :class:`PreludeFailed` when a
+        baseline test is refused, which takes back the ones accepted before it, or the baseline anchors nothing; a
         cancelled measurement takes its root tests back. The other tests of the integration branch, the root's profile
         and the champion's replay, are their own callers' to take back."""
 

@@ -121,10 +121,8 @@ class InferenceXRule(Rule):
 
 @dataclass(frozen=True)
 class ScriptableRule(InferenceXRule):
-    """The InferenceX rule over a server-less script's images per second, the image-quality gate its round reports the
-    score it reads: a failed gate scores 0, below the accuracy floor, so it fails the test's accuracy as a failed eval
-    does. The script's run sends no requests, so none counts as dropped, and it holds no server for the long-context
-    check."""
+    """The InferenceX rule over a server-less script's images per second, its image-quality gate the accuracy score (a
+    failed gate scores 0). The script sends no requests and holds no server, so no consistency check applies."""
 
     runs_consistency_checks = False
 

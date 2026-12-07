@@ -284,8 +284,7 @@ def _hardware_section(ctx: SpecContext, gpus: int) -> dict[str, Any]:
 
 def _tools_section(call: TestCall) -> dict[str, Any]:
     """The application's staging as its normalised manifest and that manifest's sha256, which the runner compares with
-    its own, and the InferenceX commit the carried base's client is pinned at: the staging's pin for a scriptable base,
-    which runs no client."""
+    its own, and the InferenceX commit the carried base's client, or else the staging, is pinned at."""
     staging = call.session_facts.staging if call.session_facts else None
     if staging is None:
         raise SpecRefused("tools_unknown", "the test carries no inference_suite staging")
@@ -297,8 +296,7 @@ def _tools_section(call: TestCall) -> dict[str, Any]:
 
 
 def _frozen_base(call: TestCall) -> BaseLaunch:
-    """The session's frozen base; a scriptable one runs a script the staging ships, since the path of an operator's own
-    names a file of the application's host, not of the runner's."""
+    """The session's frozen base; a scriptable one runs a script the staging ships, not a file of the host's."""
     base = call.session_facts.base_launch if call.session_facts else None
     if base is None:
         raise SpecRefused("base_launch_missing", f"a {SPEC_SCHEMA} sheet carries the session's frozen base launch")

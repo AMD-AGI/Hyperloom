@@ -11,9 +11,7 @@ froze one, a resumed one, keeps it. The operator's ``--reference-script`` is the
 optimize``: a base launch record is frozen without reading any recipe source. The session's component agents are served
 the frozen base, the one the gate measures on, unless the operator gave them a launch file (:func:`served_launch`). The
 workload fixes the topology every test is sized by, so a base on another one is refused. A scriptable workload's base
-is the script its framework ships, frozen with its content as ``hyperloom optimize`` freezes it; it launches no server,
-so it takes no launch file, and it runs no operator's script in place of the shipped one, as ``hyperloom optimize`` runs
-one it finds in ``HYPERLOOM_BYPASS_SCRIPTS_DIR``: a session that names that directory is refused.
+is the script its framework ships; it takes no launch file, and no operator's script in its place.
 """
 
 from __future__ import annotations

@@ -807,7 +807,7 @@ QUALITY_REF = AttachmentRef("quality_ref", "file", "a" * 64)
 
 def test_a_scriptable_point_establishes_its_quality_reference_into_its_output(xdit_canonical, blobs, tmp_path):
     env = environment(blobs, tmp_path)
-    (point,) = generate_points(env, xdit_canonical, tmp_path / "points", accuracy=True, quality=QualityGate())
+    (point,) = generate_points(env, replace(xdit_canonical, quality=QualityGate()), tmp_path / "points", accuracy=True)
 
     envs = load(point)["benchmark"]["envs"]
     assert envs["HYPERLOOM_QUALITY_REF_WRITE"] == envs["XDIT_QUALITY_REF_WRITE"] == "quality_ref/reference.png"
@@ -827,9 +827,8 @@ def test_a_scriptable_test_compares_with_the_reference_it_ships(xdit_canonical, 
     base = PackageBase("sglang", tmp_path, None, None)
     compiler = EnvironmentCompiler(blobs=blobs, active_image_digest=IMAGE, locator=lambda _l: base)
 
-    accepted = accept_measurement(
-        request, recipe_with(), compiler, xdit_canonical, tmp_path / "points", QualityGate(QUALITY_REF)
-    )
+    canonical = replace(xdit_canonical, quality=QualityGate(QUALITY_REF))
+    accepted = accept_measurement(request, recipe_with(), compiler, canonical, tmp_path / "points")
 
     envs = load(accepted.points[0])["benchmark"]["envs"]
     assert envs["HYPERLOOM_QUALITY_REF"] == envs["XDIT_QUALITY_REF"] == "${HL_ATTACH:quality_ref}"

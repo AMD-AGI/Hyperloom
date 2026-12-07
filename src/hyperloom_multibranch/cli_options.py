@@ -122,6 +122,21 @@ def _add_verbose_option(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("-v", "--verbose", action=SWITCH, help="Log at debug level.")
 
 
+def _add_scriptable_options(run: argparse.ArgumentParser) -> None:
+    """The options only a scriptable workload takes."""
+
+    run.add_argument(
+        "--xdit-model-name",
+        dest="xdit_model_name",
+        default=None,
+        help=(
+            "The name xDiT's model registry knows --model by, its Hugging Face id (e.g. black-forest-labs/FLUX.2-dev),"
+            " as for hyperloom optimize; required for a scriptable workload of --framework xdit, refused for any"
+            " other."
+        ),
+    )
+
+
 def _add_agentx_options(run: argparse.ArgumentParser) -> None:
     """The options only an agentx workload takes."""
 
@@ -155,26 +170,11 @@ def _add_workload_options(run: argparse.ArgumentParser) -> None:
     run.add_argument(
         "--ep", type=int, default=None, help=f"Expert-parallel size the server runs at, default {DEFAULT_EP}."
     )
-    run.add_argument(
-        "--conc",
-        type=int,
-        help=f"Concurrency of the primary operating point; {SCRIPTABLE_CONC} for a scriptable workload.",
-    )
+    run.add_argument("--conc", type=int, help="Concurrency of the primary operating point.")
     for name in SEQUENCE_LENGTHS:
-        run.add_argument(
-            f"--{name}", type=int, default=None, help="Required for inferencex; refused for agentx and scriptable."
-        )
+        run.add_argument(f"--{name}", type=int, default=None, help="Required for inferencex; refused otherwise.")
     _add_agentx_options(run)
-    run.add_argument(
-        "--xdit-model-name",
-        dest="xdit_model_name",
-        default=None,
-        help=(
-            "The name xDiT's model registry knows --model by, its Hugging Face id (e.g. black-forest-labs/FLUX.2-dev),"
-            " as for hyperloom optimize; required for a scriptable workload of --framework xdit, refused for any"
-            " other."
-        ),
-    )
+    _add_scriptable_options(run)
     run.add_argument("--precision", help="Model precision, as hyperloom optimize spells it.")
     run.add_argument(
         "--boot-budget-sec",
@@ -494,19 +494,16 @@ def _shape_errors(args: argparse.Namespace) -> list[str]:
 
 def _agentx_only_errors(args: argparse.Namespace) -> list[str]:
     given = [name for name in ("agentx_duration_sec", "agentx_objective") if getattr(args, name) is not None]
-    kind = WorkloadKind(args.workload)
-    if kind is WorkloadKind.INFERENCEX:
+    if WorkloadKind(args.workload) is WorkloadKind.INFERENCEX:
         return [f"--{name.replace('_', '-')} is not taken by an inferencex workload" for name in given]
-    if kind is WorkloadKind.SCRIPTABLE:
+    if WorkloadKind(args.workload) is WorkloadKind.SCRIPTABLE:
         return [f"--{name.replace('_', '-')} is not taken by a scriptable workload" for name in given]
     return _positive(args, tuple(name for name in given if name != "agentx_objective"))
 
 
 def _scriptable_errors(args: argparse.Namespace) -> list[str]:
-    """What a scriptable workload's options say wrong, or any other's that only a scriptable one takes: a scriptable
-    workload runs the script a scriptable framework ships (xDiT's), asked for the model by its registry name, one image
-    at a time, and launches no server, so takes no launch file, no autonomous agent to serve one to and no concurrency to
-    sweep (the sweep after CLOSE finds none in its base, and measures nothing)."""
+    """What a scriptable workload's options say wrong, or any other's that only a scriptable one takes: its script
+    makes one image at a time and launches no server, so it takes no launch file, agent or concurrency sweep."""
 
     if WorkloadKind(args.workload) is not WorkloadKind.SCRIPTABLE:
         runs_script = f"--framework {args.framework} runs a script: give --workload scriptable"

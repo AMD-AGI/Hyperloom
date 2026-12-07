@@ -1,17 +1,10 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The image every test of a scriptable session is held to: the one a baseline test of its root made.
-
-A scriptable test's accuracy is its round's image-quality gate (``hyperloom.measure.accuracy``). Every root test PRELUDE
-measures establishes the reference instead of comparing with it: its script saves its last image, which the test's
-signed result carries back at :data:`~hyperloom.measure.accuracy.QUALITY_REFERENCE_FILE` below its output. Once the
-baseline is anchored, PRELUDE keeps the image of the first of its tests in the session's blob store and records it in
-the toolbox's directory (:meth:`QualityReference.establish`); every later test ships that image and compares with it
-(:meth:`QualityReference.gate`). A resumed session reads the record back. A profile runs no gate.
-
-The session's command imports this module, and must load none of the main flow's runtime, which the measurement
-modules do: they are imported where a reference is established or a gate built.
+"""The image every test of a scriptable session is held to: the last image of the first baseline test of its root,
+kept by PRELUDE in the session's blob store (:meth:`QualityReference.establish`) and shipped by every later test
+(:meth:`QualityReference.gate`). The measurement modules load the main flow's runtime, which the session's command must
+not, so they are imported where a reference is established or a gate built.
 """
 
 from __future__ import annotations
@@ -55,23 +48,22 @@ class QualityReference:
         Raises:
             QualityReferenceMissing: When the session has recorded no reference yet.
         """
+        from hyperloom.measure.accuracy import QUALITY_REFERENCE_ID
         from hyperloom.measure.points import QualityGate
 
         if request.kind is TestKind.PROFILE:
             return None
         if request.purpose is Purpose.BASELINE:
             return QualityGate()
-        reference = self._recorded()
-        if reference is None:
-            raise QualityReferenceMissing(
-                "the session's quality reference is not established yet: the baseline's root tests make it, and a test "
-                "that compares with it is accepted once PRELUDE has anchored the baseline"
-            )
-        return QualityGate(reference)
+        if self._reference is None and self._record.is_file():
+            sha256 = json.loads(self._record.read_text(encoding="utf-8"))[_SHA256]
+            self._reference = AttachmentRef(QUALITY_REFERENCE_ID, "file", sha256)
+        if self._reference is None:
+            raise QualityReferenceMissing("the session's quality reference is not established yet")
+        return QualityGate(self._reference)
 
     def establish(self, landed: Iterable[Path], blobs: BlobStore) -> AttachmentRef:
-        """Keep the reference the first of the baseline tests that ``landed`` in those directories left, and record
-        it.
+        """Keep and record the reference the first of the baseline tests that ``landed`` in those directories left.
 
         Raises:
             QualityReferenceMissing: When none of them left one.
@@ -81,25 +73,13 @@ class QualityReference:
 
         found = next((path for path in (Path(d) / QUALITY_REFERENCE_FILE for d in landed) if path.is_file()), None)
         if found is None:
-            raise QualityReferenceMissing(
-                f"no baseline test left a quality reference at {QUALITY_REFERENCE_FILE} below its output: the script "
-                "saved no image"
-            )
+            raise QualityReferenceMissing(f"no baseline test left {QUALITY_REFERENCE_FILE}: the script saved no image")
         reference = store_attachment(blobs, QUALITY_REFERENCE_ID, "file", found.read_bytes())
         atomic_write_json(self._record, {_SHA256: reference.sha256}, options=SHARED)
         self._reference = reference
         return reference
 
-    def _recorded(self) -> AttachmentRef | None:
-        from hyperloom.measure.accuracy import QUALITY_REFERENCE_ID
-
-        if self._reference is None and self._record.is_file():
-            sha256 = json.loads(self._record.read_text(encoding="utf-8"))[_SHA256]
-            self._reference = AttachmentRef(QUALITY_REFERENCE_ID, "file", sha256)
-        return self._reference
-
 
 def session_quality_reference(toolbox_dir: Path, workload: WorkloadKind) -> QualityReference | None:
-    """The quality reference of a session of ``workload`` whose toolbox directory is ``toolbox_dir``; ``None`` for a
-    workload that is not scriptable, whose tests run no image-quality gate."""
+    """The quality reference of a ``workload`` session with ``toolbox_dir``; ``None`` unless it is scriptable."""
     return QualityReference(toolbox_dir / QUALITY_REFERENCE_RECORD) if workload is WorkloadKind.SCRIPTABLE else None
