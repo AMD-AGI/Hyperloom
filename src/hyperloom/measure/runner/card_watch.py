@@ -35,8 +35,8 @@ to its end: the signed result says ``foreign`` with the process, the card and wh
 Where the probe cannot say who holds the cards (no driver list, ``/proc`` hiding other accounts' processes), the test goes
 on in both modes and the signed result says ``unknown`` and why; it is never written as clean. Where the runner's view of
 the machine refuses it the list for its cards (a container that is shown no GPU node, not its card's, or no process list),
-the result is ``unobservable`` and why: enforcing, it is refused as ``cards_unobservable`` before the test starts while
-:data:`REFUSE_UNOBSERVABLE` is set, and kept with a note when it is not; observing, it is kept with a note. In a pid namespace of its
+the result is ``unobservable`` and why: enforcing, it is refused as ``cards_unobservable`` before the test starts;
+observing, the test runs to its end and the result is kept with a note. In a pid namespace of its
 own the probe counts instead of naming (before the test nothing may hold a card; during it one process may hold memory
 on each, and beside it, on the one card where a launcher of the test's server holds memory, one with no more than a
 launcher's memory, not counting one with a few MiB and no queue; more than that only when every holder of the card pairs
@@ -100,7 +100,6 @@ __all__ = [
     "DURING_TEST",
     "ENDED_AT_SIGHTING",
     "GONE_ON_REREAD",
-    "REFUSE_UNOBSERVABLE",
     "CardStatement",
     "CardWatch",
 ]
@@ -118,10 +117,6 @@ AFTER_TEST = "after the test"
 ENDED_AT_SIGHTING = "the test was ended at that look"
 #: What the record of a holder adds when an enforcing look no longer found it when it read the cards again.
 GONE_ON_REREAD = "gone when read again"
-#: Whether an enforcing guard refuses a result whose cards it could not look at because the runner's view of the machine
-#: refused it the kernel's list (``unobservable``). Refused, nothing is signed that the guard could not check; kept, the
-#: result says ``unobservable`` and why, and carries a warning. The one switch for it.
-REFUSE_UNOBSERVABLE = True
 #: How many intruders the failure names, and how much of each one's command line.
 _NAMED = 2
 _COMMAND_CHARS = 80
@@ -305,7 +300,7 @@ class CardWatch:
     def enforce_guard(self, *, test_failed: bool = False) -> None:
         """Raise the failure that refuses the result when the guard enforces and a process outside the test held a card
         and was still there when the look read again, at a look before the test had ended or, for a test that failed, at
-        any look; or (while :data:`REFUSE_UNOBSERVABLE` is set) a look was refused the list. Observing, do nothing
+        any look; or a look was refused the list. Observing, do nothing
         (:meth:`observation` and :meth:`statement` carry what was seen)."""
         if self._guard is not CardGuard.ENFORCE:
             return
@@ -314,13 +309,13 @@ class CardWatch:
             ended = f"; {ENDED_AT_SIGHTING}" if self._ended_early else ""
             raise RunnerFailure(FOREIGN_PROCESS_ON_CARD, _describe(found) + ended)
         unobservable = self._unobservable_reason()
-        if unobservable and REFUSE_UNOBSERVABLE:
+        if unobservable:
             raise RunnerFailure(CARDS_UNOBSERVABLE, f"the test's cards cannot be looked at: {unobservable}")
 
     def observation(self) -> str | None:
         """The note a runner leaves when it keeps a result the guard did not refuse although a process outside the test
         held a card (observing), or one the enforcing guard did not refuse (gone when read again, or first seen once a
-        test that completed had ended), or no look could see the cards (``unobservable``, kept), else ``None``."""
+        test that completed had ended), or no look could see the cards (``unobservable``, observing), else ``None``."""
         found = self._seen()
         if self._guard is CardGuard.OBSERVE and found:
             return (
