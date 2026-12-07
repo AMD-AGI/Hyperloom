@@ -307,7 +307,7 @@ else:
 """
 
 
-def _run_xdit_script(tmp_path: Path, profile: bool) -> tuple[dict, subprocess.CompletedProcess]:
+def _run_xdit_script(tmp_path: Path, profile: bool, **envs: str) -> tuple[dict, subprocess.CompletedProcess]:
     bins = tmp_path / "bin"
     bins.mkdir()
     (bins / "xdit").write_text(_FAKE_XDIT)
@@ -320,6 +320,7 @@ def _run_xdit_script(tmp_path: Path, profile: bool) -> tuple[dict, subprocess.Co
         "MODEL": "/models/FLUX.2-dev",
         "TP": "1",
         **({"PROFILE": "1", "VLLM_TORCH_PROFILER_DIR": str(trace_dir)} if profile else {}),
+        **envs,
     }
     done = subprocess.run(
         ["bash", str(ShippedScript.XDIT.path)], env=env, capture_output=True, text=True, check=True, timeout=60
@@ -336,11 +337,13 @@ def test_the_xdit_script_reads_its_latency_from_the_timed_runs_at_full_precision
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the script runs under a POSIX shell")
-def test_the_xdit_script_rendezvous_on_a_port_of_its_own_so_runs_a_host_holds_at_once_do_not_collide(tmp_path: Path):
-    _, done = _run_xdit_script(tmp_path, profile=False)
+@pytest.mark.parametrize(("envs", "port"), [({"PORT": "31234"}, "31234"), ({}, "29500")])
+def test_the_xdit_script_rendezvous_on_the_port_its_round_names_and_on_torchruns_default_without_one(
+    tmp_path: Path, envs: dict[str, str], port: str
+):
+    _, done = _run_xdit_script(tmp_path, profile=False, **envs)
     argv = next(line for line in done.stdout.splitlines() if line.startswith("ARGV ")).split()
-    port = int(argv[argv.index("--master_port") + 1])
-    assert 0 < port < 65536 and port != 29500
+    assert argv[argv.index("--master_port") + 1] == port
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the script runs under a POSIX shell")

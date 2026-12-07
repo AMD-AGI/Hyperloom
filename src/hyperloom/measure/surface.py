@@ -49,6 +49,7 @@ from hyperloom.common.perf_metric import DATASET_PATH_ENV
 from hyperloom.contracts.recipe import RecipeError
 from hyperloom.inference_optimizer import framework_registry
 from hyperloom_common.fs_utils import file_sha256
+from inference_suite.argv import option_occurrences
 
 #: ``benchmark`` keys that fix what is measured.
 SURFACE_BENCH_KEYS: tuple[str, ...] = ("framework", "model", "benchmark_script")
@@ -191,24 +192,13 @@ def _number_word(word: str) -> str:
 def _option_values(args: str, options: Collection[str]) -> dict[str, str]:
     """What ``args`` gives each of ``options`` it names, every value in the order given, an option given bare as ``""``.
 
-    ``args`` splits into words at whitespace, as the script splits them, quotes and all. A word names an option as
-    argparse reads it: ``_`` and ``-`` alike, ``--option=value`` as ``--option value``, and a
-    prefix of an option for the option (of each it begins, which a parser refuses or reads as one of them).
+    ``args`` splits into words at whitespace, as the script splits them, quotes and all, and names options as the
+    framework's parser reads them (:func:`~inference_suite.argv.option_occurrences`).
     """
 
-    spelled = {option.replace("_", "-"): option for option in options}
     found: dict[str, list[str]] = {}
-    named: list[str] = []
-    for word in args.split():
-        if not word.startswith("--"):
-            for option in named:
-                found[option].append(word)
-            continue
-        name, assigned, value = word.partition("=")
-        name = name.replace("_", "-")
-        named = [option for spelling, option in spelled.items() if name != "--" and spelling.startswith(name)]
-        for option in named:
-            found.setdefault(option, []).extend([value] if assigned else [])
+    for occurrence in option_occurrences(args.split(), options):
+        found.setdefault(occurrence.option, []).extend(occurrence.values)
     return {option: " ".join(values) for option, values in found.items()}
 
 

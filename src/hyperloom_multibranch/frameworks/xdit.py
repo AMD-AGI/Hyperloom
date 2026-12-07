@@ -6,47 +6,73 @@ quantize the checkpoint's weights as it loads them set the served weights' preci
 many ranks it starts, which must be the test's cards.
 
 The ``xdit`` CLI (xDiT 0.8, ``xfuser/cli.py``) starts ``torchrun`` with ``--nproc_per_node`` when it is given, else
-the product of its parallel degrees, doubled by ``--use_cfg_parallel``; it reads them with argparse, abbreviations
-off, ``_`` or ``-`` in each name, the last occurrence winning. The shipped script gives ``--ulysses_degree`` from
+the product of its parallel degrees, doubled by ``--use_cfg_parallel``, which it reads by their whole names only
+(``_`` or ``-``, abbreviations off). Each rank's runner then reads the degrees again with abbreviations on
+(``xfuser/config/args.py``), and needs as many ranks as their product: ``--ring_deg 2`` is a degree to the runner and
+none to the CLI. Both read the last occurrence of an option. The shipped script gives ``--ulysses_degree`` from
 ``XDIT_ULYSSES_DEGREE``, the test's ``TP`` without it, before the point's own options.
 """
 
 from __future__ import annotations
 
-import argparse
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 
 from hyperloom.common.outside_facts import ENV_TP
 from hyperloom.inference_optimizer.framework_registry import extra_args_env
 from hyperloom_multibranch.frameworks.base import FrameworkTraits
+from inference_suite.argv import OptionOccurrence, option_occurrences
 from inference_suite.frameworks import Framework
 
 #: The variable the shipped script reads ``--ulysses_degree`` from.
 ULYSSES_DEGREE_ENV = "XDIT_ULYSSES_DEGREE"
 #: The CLI's parallel degrees, whose product is the ranks it starts.
 _DEGREES = (
-    "ulysses_degree",
-    "tensor_parallel_degree",
-    "ring_degree",
-    "pipefusion_parallel_degree",
-    "data_parallel_degree",
+    "--ulysses_degree",
+    "--tensor_parallel_degree",
+    "--ring_degree",
+    "--pipefusion_parallel_degree",
+    "--data_parallel_degree",
 )
-_CFG_PARALLEL = "use_cfg_parallel"
-_NPROC = "nproc_per_node"
+_CFG_PARALLEL = "--use_cfg_parallel"
+_NPROC = "--nproc_per_node"
 
 
-def _spellings(name: str) -> tuple[str, str]:
-    return f"--{name}", f"--{name.replace('_', '-')}"
+class _Unreadable(ValueError):
+    """A degree the launch gives that is no integer."""
 
 
-def _rank_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False, exit_on_error=False)
-    for name in _DEGREES:
-        parser.add_argument(*_spellings(name), dest=name, type=int, default=1)
-    parser.add_argument(*_spellings(_CFG_PARALLEL), dest=_CFG_PARALLEL, action="store_true")
-    parser.add_argument(*_spellings(_NPROC), dest=_NPROC, type=int, default=None)
-    return parser
+@dataclass(frozen=True)
+class _Ranks:
+    """The ranks one reading of a launch's options needs, and how it arrives at them."""
+
+    count: int
+    how: str
+
+
+def _whole_name(occurrence: OptionOccurrence) -> bool:
+    return occurrence.spelling in (occurrence.option, occurrence.option.replace("_", "-"))
+
+
+def _last_value(occurrences: Sequence[OptionOccurrence], option: str) -> int | None:
+    given = [occurrence for occurrence in occurrences if occurrence.option == option]
+    if not given:
+        return None
+    last = given[-1]
+    try:
+        return int(last.values[0])
+    except (IndexError, ValueError):
+        raise _Unreadable(f"{last.spelling} {' '.join(last.values)!r} is no integer") from None
+
+
+def _ranks(occurrences: Sequence[OptionOccurrence]) -> _Ranks:
+    given = {option: _last_value(occurrences, option) for option in _DEGREES}
+    degrees = {option: 1 if value is None else value for option, value in given.items()}
+    cfg = any(occurrence.option == _CFG_PARALLEL for occurrence in occurrences)
+    named = [f"{option} {value}" for option, value in degrees.items() if value != 1]
+    how = " x ".join([*named, *([f"{_CFG_PARALLEL} (x2)"] if cfg else [])]) or "no parallel degree"
+    return _Ranks(math.prod(degrees.values()) * (2 if cfg else 1), how)
 
 
 class XDiT(FrameworkTraits):
@@ -68,21 +94,22 @@ class XDiT(FrameworkTraits):
         cards = int(envs[ENV_TP])
         words = ["--ulysses_degree", str(envs.get(ULYSSES_DEGREE_ENV) or cards)]
         words += str(envs.get(extra_args_env(self.name.value)) or "").split()
+        read = option_occurrences(words, (*_DEGREES, _CFG_PARALLEL, _NPROC))
+        whole = [occurrence for occurrence in read if _whole_name(occurrence)]
         try:
-            parsed, _ = _rank_parser().parse_known_args(words)
-        except argparse.ArgumentError as error:
+            nproc = _last_value(whole, _NPROC)
+            runner = _ranks([occurrence for occurrence in read if occurrence.option != _NPROC])
+            started = _Ranks(nproc, f"{_NPROC} {nproc}") if nproc is not None else _ranks(whole)
+        except _Unreadable as error:
             return f"xdit cannot read its parallel degrees: {error}"
-        given = getattr(parsed, _NPROC)
-        degrees = {name: getattr(parsed, name) for name in _DEGREES}
-        ranks = math.prod(degrees.values()) * (2 if getattr(parsed, _CFG_PARALLEL) else 1)
-        if given is not None:
-            ranks, how = given, f"--{_NPROC} {given}"
-        else:
-            named = [f"--{name} {value}" for name, value in degrees.items() if value != 1]
-            how = " x ".join([*named, *(["--use_cfg_parallel (x2)"] if getattr(parsed, _CFG_PARALLEL) else [])])
-        if ranks == cards:
-            return None
-        return f"xdit would start {ranks} ranks ({how or 'no parallel degree'}) on the test's {cards} cards ({ENV_TP})"
+        where = f"on the test's {cards} cards ({ENV_TP})"
+        if started.count != cards:
+            return f"xdit would start {started.count} ranks ({started.how}) {where}"
+        if runner.count != cards:
+            abbreviated = sorted({o.spelling for o in read if o.abbreviated and o.option != _NPROC})
+            note = f"; the CLI does not count the abbreviated {', '.join(abbreviated)}" if abbreviated else ""
+            return f"xdit's runner would need {runner.count} ranks ({runner.how}) {where}{note}"
+        return None
 
 
 __all__ = ["ULYSSES_DEGREE_ENV", "XDiT"]

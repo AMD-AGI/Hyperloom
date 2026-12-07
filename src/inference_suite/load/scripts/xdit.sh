@@ -8,7 +8,8 @@
 #
 # Set by inference_suite.load.scriptable: RESULT_DIR, RESULT_FILENAME, MODEL, TP, ROCR_VISIBLE_DEVICES, when the
 # workload names one, QUALITY_REFERENCE and, in a profile round, PROFILE=1 with the trace directory in
-# VLLM_TORCH_PROFILER_DIR, which the profiled run's torch traces are moved into. The workload's params set the knobs below.
+# VLLM_TORCH_PROFILER_DIR, which the profiled run's torch traces are moved into. The workload's params set the knobs
+# below, and PORT, which a Hyperloom round names (a free port below the ephemeral range), the ranks' rendezvous port.
 #   XDIT_ATTENTION_BACKEND (aiter) XDIT_USE_TORCH_COMPILE (1) XDIT_HEIGHT (1024) XDIT_WIDTH (1024)
 #   XDIT_NUM_STEPS (28) XDIT_NUM_ITERATIONS (25) XDIT_WARMUP_CALLS (5) XDIT_GUIDANCE_SCALE (4.0) XDIT_SEED (42)
 #   XDIT_MAX_SEQ_LEN (512) XDIT_ULYSSES_DEGREE (${TP}) XDIT_MODEL_ARG (name|path) XDIT_INPUT_IMAGE XDIT_PROMPT
@@ -47,9 +48,8 @@ esac
 ATTENTION_BACKEND="${XDIT_ATTENTION_BACKEND:-aiter}"
 ULYSSES="${XDIT_ULYSSES_DEGREE:-${TP:?TP must be set}}"
 NUM_ITERATIONS="${XDIT_NUM_ITERATIONS:-25}"
-# xDiT starts its ranks with torchrun, whose rendezvous port defaults to 29500: runs a host holds at once each take a
-# free port, else all but the first fail to listen.
-MASTER_PORT="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+# torchrun's rendezvous port, its default 29500 without one: runs a host holds at once each need their own.
+MASTER_PORT="${PORT:-29500}"
 QUALITY_REF="${QUALITY_REFERENCE:-}"
 
 EXTRA_FLAGS=()
