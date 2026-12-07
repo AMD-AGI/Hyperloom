@@ -58,8 +58,9 @@ def test_a_draft_step_runs_in_decode_but_only_its_target_step_is_counted() -> No
     assert windows.steps[DECODE] == 2 and windows.batch_sizes[DECODE] == {2: 2}
 
 
-def test_the_drafters_prefill_after_a_target_extend_runs_in_prefill_and_is_not_counted_as_a_step() -> None:
-    """EAGLE/MTP drafts a prefill after each target EXTEND; SGLang names it DRAFT, with the prompt tokens."""
+def test_the_drafters_prefill_runs_in_prefill_and_its_draft_extend_after_a_verify_in_decode() -> None:
+    """EAGLE/MTP drafts a prefill after each target EXTEND, SGLang's only DRAFT step with ``toks=``; the draft-extend
+    after each VERIFY (``DRAFT_EXTEND_V2``) carries ``c_sq=`` only and is decode."""
     names = ("step[EXTEND bs=2 toks=512]", "step[DRAFT bs=2 toks=512]", "step[DRAFT bs=2 c_sq=512]", "step[DRAFT bs=2]")
     raw = [{"cat": "user_annotation", "name": name, "ts": 10.0 * i, "dur": 5.0} for i, name in enumerate(names)]
 
@@ -69,7 +70,7 @@ def test_the_drafters_prefill_after_a_target_extend_runs_in_prefill_and_is_not_c
     assert [(step.phase, step.draft) for step in steps] == [
         (PREFILL, False),
         (PREFILL, True),
-        (PREFILL, True),
+        (DECODE, True),
         (DECODE, True),
     ]
     assert (windows.steps[PREFILL], windows.tokens[PREFILL]) == (1, 512)

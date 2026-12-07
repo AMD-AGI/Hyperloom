@@ -73,11 +73,13 @@ def _number(pattern: re.Pattern[str], text: str) -> int:
 
 
 def _sglang(mode: str, rest: str) -> _StepKind:
-    """SGLang names every draft-model step ``DRAFT``: one with prompt tokens is the drafter's prefill after a target
-    EXTEND, the others its decode."""
-    tokens = _number(_TOKENS, rest) or _number(_CONTEXT_TOKENS, rest)
+    """SGLang names every draft-model step ``DRAFT`` and writes ``toks=`` on EXTEND-mode steps only: a ``DRAFT`` step
+    with ``toks=`` is the drafter's prefill after a target EXTEND; every other one, the draft-extend after each VERIFY
+    (``c_sq=`` only) included, is decode."""
     if mode == _SGLANG_DRAFT:
-        return _StepKind(PREFILL if tokens else DECODE, _number(_BS, rest), tokens, draft=True)
+        prefill = _number(_TOKENS, rest)
+        return _StepKind(PREFILL if prefill else DECODE, _number(_BS, rest), prefill, draft=True)
+    tokens = _number(_TOKENS, rest) or _number(_CONTEXT_TOKENS, rest)
     phase = PREFILL if mode in _SGLANG_PREFILL else MIXED if mode == "MIXED" else DECODE
     return _StepKind(phase, _number(_BS, rest), tokens if phase != DECODE else 0)
 
