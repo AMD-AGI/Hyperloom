@@ -357,6 +357,7 @@ async def test_a_refused_measurement_is_not_retried_and_is_stored_as_measurement
     assert len(executor.jobs) == 1
     assert record.withdrawn_at is None and record.result is not None
     assert record.result.validity is Validity.MEASUREMENT_FAILED and "spec_rejected" in record.result.failure_reason
+    assert record.result.attempts == ()  # an attempt is recorded only when the executor returned a result
 
 
 async def test_a_crashing_executor_is_a_measurement_failed_result_not_a_lost_test(tmp_path: Path) -> None:

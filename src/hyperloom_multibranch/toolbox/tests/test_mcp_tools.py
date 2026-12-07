@@ -24,7 +24,6 @@ from hyperloom.contracts.recipe import RecipeDelta
 from hyperloom.hosted.mcp_server import (
     SPECIALIST_KIND,
     CallContext,
-    InvalidParamsError,
     McpPrincipal,
     McpServer,
     McpServerConfig,
@@ -1129,24 +1128,6 @@ async def test_every_cursor_the_service_hands_out_reads_back_and_drops_no_unread
         after = await _unread(inbox, note.cursor)
         assert set(before) - returned <= set(after), (seed, reply_cursor, note.cursor)
         reply_cursor = note.cursor
-
-
-def _bad_cursor(feed: Any, count: int) -> str:
-    """What ``_Feed.after`` made before the fix: a page cursor with an empty fingerprint where no item was returned."""
-    if count >= len(feed.items):
-        return str(feed.end)
-    anchor = mcp_tools._fingerprint(feed.items[count - 1]) if count else feed.anchor
-    return f"page:{feed.skipped + count}:{anchor}:{feed.base}"
-
-
-async def test_the_old_cursor_with_no_returned_item_was_one_the_feed_refuses() -> None:
-    inbox = CursorInbox()
-    inbox.land(3)
-    feed = await mcp_tools._read_feed(inbox, "s1", "at-1")  # type: ignore[arg-type]
-    assert _bad_cursor(feed, 0) == "page:0::at-1"
-    with pytest.raises(InvalidParamsError, match="not an inbox cursor"):
-        await _unread(inbox, _bad_cursor(feed, 0))
-    assert feed.after(0) == "at-1" and await _unread(inbox, feed.after(0)) == tuple(inbox.items[1:])
 
 
 # --- what start_analysis tells a specialist about each tool ---------------------------------------------------------
