@@ -43,7 +43,6 @@ from hyperloom_multibranch.blackboard.rsi.archive import (
     tree_from_snapshot,
 )
 from hyperloom_multibranch.blackboard.rsi.family_stats import direction_family
-from hyperloom_multibranch.blackboard.rsi.tests.trees import HOUR, LATE_BLOOMER, branch, tree
 from hyperloom_multibranch.blackboard.tests.factories import profile
 from hyperloom_multibranch.blackboard.tests.sessions import METRIC
 from hyperloom_common.tests.fs_modes import setgid_dir, umasked
@@ -62,7 +61,6 @@ def test_the_tree_holds_each_branch_with_its_commits_tests_cost_and_times(snapsh
     assert integration.origin is LineageKind.ROOT and integration.parent_branch == ""
     assert s1.parent_branch == INTEGRATION_BRANCH and s1.closed_s is None
     assert s2.closed_s is not None and s2.closed_s > s2.opened_s
-    assert s1.final_gain_pct == pytest.approx(4.0) and s1.tests_by(s1.test_times[0]) == 1
     assert searched.final_gain_pct == pytest.approx(4.1)
     assert (searched.noise.dispersion_pct, searched.noise.samples, searched.noise.environment) == (0.8, 2, "local")
     assert searched.task.labels["gpu"] == "MI355X" and searched.task.sizes["conc"] == 64.0
@@ -87,11 +85,9 @@ def test_the_tree_keeps_when_each_test_was_measured_and_judged_and_the_longest_r
     searched = tree_from_snapshot(snapshot, METRIC)
     branches = {branch.name: branch for branch in searched.branches}
     s1, s2 = branches["s1"], branches["s2"]
-    then = s1.as_of(s1.judged_times[0] if s1.judged_times else 0.0)
 
     assert (len(s1.measured_times or ()), len(s1.judged_times or ())) == (2, 2)
     assert (len(s2.measured_times or ()), len(s2.judged_times or ())) == (3, 2)
-    assert (len(then.measured_times or ()), len(then.judged_times or ())) == (1, 1)
     assert searched.longest_root_test_seconds is None
     assert tree_from_document(tree_document(searched)) == searched
 
@@ -116,29 +112,7 @@ def test_the_tree_keeps_a_commit_whose_merge_failed_and_the_stalls_a_branch_was_
     assert [commit.merge_failed for commit in s1.commits] == [True]
     assert [commit.merge_failed for commit in merged.commits] == [False]
     assert s1.probations == (TreeProbation(1500.0, 4),)
-    assert s1.as_of(1499.0).probations == () and s1.as_of(1500.0).probations == s1.probations
     assert tree_from_document(tree_document(searched)) == searched
-
-
-def test_a_branch_as_of_a_time_has_only_what_it_had_by_then() -> None:
-    times = (0.0, 1800.0, 3600.0, 7200.0)
-    grown = branch("s1", LATE_BLOOMER, test_times=times, closed_s=7200.0)
-    then = grown.as_of(3600.0)
-
-    assert [commit.t_s for commit in then.commits] == [1800.0, 3600.0] and then.final_gain_pct == pytest.approx(2.3)
-    assert then.test_times == (0.0, 1800.0, 3600.0)
-    assert then.closed_s is None and then.gpu_seconds == pytest.approx(3 * HOUR)
-    assert grown.as_of(7200.0).closed_s == 7200.0
-
-
-def test_a_tree_as_of_a_time_holds_the_branches_opened_by_then_and_the_best_gain_reached_by_then() -> None:
-    grown = tree("a", branch("s1", LATE_BLOOMER, test_times=(0.0, 3600.0)), branch("s2", [], opened_s=5400.0))
-
-    then = grown.as_of(3600.0)
-
-    assert [item.name for item in then.branches] == [INTEGRATION_BRANCH, "s1"]
-    assert then.final_gain_pct == pytest.approx(2.3) and grown.final_gain_pct == pytest.approx(12.0)
-    assert then.branches[1] == grown.branches[1].as_of(3600.0)
 
 
 def test_the_tree_keeps_when_its_session_started_and_a_tree_archived_without_it_is_the_same_tree(

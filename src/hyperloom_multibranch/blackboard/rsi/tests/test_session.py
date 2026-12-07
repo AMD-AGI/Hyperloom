@@ -20,6 +20,7 @@ from hyperloom.measure.pins import IMAGE_DIGEST_VAR, IMAGE_REF_VAR
 from hyperloom_multibranch.contracts.blackboard.peers import IntentLayer
 from hyperloom_multibranch.contracts.blackboard.records import Learning, LearningRecord, BlackboardSnapshot
 from hyperloom_multibranch.contracts.blackboard.vocab import LearningKind
+from hyperloom_multibranch.blackboard.codec import encode
 from hyperloom_multibranch.blackboard.knowledge import experience, learnings
 from hyperloom_multibranch.blackboard.knowledge.breakdown import CloseOutcome, build_breakdown
 from hyperloom_multibranch.blackboard.knowledge.tests.kb_service import TOKEN, experience_service
@@ -448,13 +449,8 @@ def test_close_writes_the_registered_cases_beside_the_archive(
     done = close_knowledge(_registered(snapshot, blobs, "p1"), METRIC, targets=targets)
     without = close_knowledge(snapshot, METRIC, targets=targets)
 
-    assert (done.regression_cases.status, done.regression_cases.counts) == (WRITTEN, {"written": 1, "skipped": 0})
+    assert done.regression_cases == CloseStep(WRITTEN, "", {"written": 1, "skipped": 0})
     assert len(CasePool.beside(TreeArchive(tmp_path / "archive")).entries()) == 1
-    assert done.document()["regression_cases"] == {
-        "status": WRITTEN,
-        "reason": "",
-        "counts": {"written": 1, "skipped": 0},
-    }
     assert without.regression_cases.reason == NO_CASE
 
 
@@ -574,7 +570,9 @@ def test_the_breakdown_records_the_knowledge_steps_only_when_given(snapshot: Bla
     counts = {"created": 2, "skipped": 0, "errors": 0}
     done = KnowledgeClose(CloseStep(WRITTEN, counts=counts), CloseStep(DISABLED, NO_KB), CloseStep(ARCHIVED))
 
-    close = build_breakdown(snapshot, CloseOutcome(knowledge=done.document()))["close"]
+    stepped = {name: encode(step) for name, step in done.steps().items()}
+
+    close = build_breakdown(snapshot, CloseOutcome(knowledge=stepped))["close"]
 
     assert close["knowledge"] == {
         "experiences": {"status": WRITTEN, "reason": "", "counts": counts},

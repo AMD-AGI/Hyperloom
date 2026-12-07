@@ -290,12 +290,9 @@ class PlaybookPool:
     def playbooks(self) -> tuple[Playbook, ...]:
         """Every readable playbook, the earliest registered first."""
 
-        found = [
-            item
-            for item in published_records(self.root, Playbook, PLAYBOOK_FORMAT, "playbook")
-            if isinstance(item, Playbook) and written_by(self.as_of, item.registered_at)
-        ]
-        return tuple(sorted(found, key=lambda item: item.registered_at))
+        found = published_records(self.root, Playbook, PLAYBOOK_FORMAT, "playbook")
+        held = (item for item in found if written_by(self.as_of, item.registered_at))
+        return tuple(sorted(held, key=lambda item: item.registered_at))
 
     def register(self, playbook: Playbook) -> Playbook:
         """``playbook`` written once under its label, or the one already there with the same numbers and rules;
@@ -317,20 +314,14 @@ class PlaybookPool:
         return next((item for item in self.playbooks() if item.label == label), None)
 
     def crowned(self) -> tuple[Crowned, ...]:
-        found = [
-            item
-            for item in published_records(self.root / _CROWNED, Crowned, CROWNED_FORMAT, "crowned playbook")
-            if isinstance(item, Crowned) and written_by(self.as_of, item.crowned_at)
-        ]
-        return tuple(sorted(found, key=lambda item: item.crowned_at))
+        found = published_records(self.root / _CROWNED, Crowned, CROWNED_FORMAT, "crowned playbook")
+        held = (item for item in found if written_by(self.as_of, item.crowned_at))
+        return tuple(sorted(held, key=lambda item: item.crowned_at))
 
     def retired(self) -> tuple[Retired, ...]:
-        found = [
-            item
-            for item in published_records(self.root / _RETIRED, Retired, RETIRED_FORMAT, "retired playbook")
-            if isinstance(item, Retired) and written_by(self.as_of, item.retired_at)
-        ]
-        return tuple(sorted(found, key=lambda item: item.retired_at))
+        found = published_records(self.root / _RETIRED, Retired, RETIRED_FORMAT, "retired playbook")
+        held = (item for item in found if written_by(self.as_of, item.retired_at))
+        return tuple(sorted(held, key=lambda item: item.retired_at))
 
     def champion(self) -> Playbook:
         """The latest champion crowned whose playbook the pool still reads; :data:`H0` before any."""
@@ -370,9 +361,6 @@ class PlaybookChoice:
     playbook: Playbook
     champion: Playbook
     challenger: bool = False
-
-    def render(self) -> str:
-        return self.playbook.render(challenger=self.challenger)
 
 
 def session_playbook(pool: PlaybookPool | None, *, challenger: bool) -> PlaybookChoice:

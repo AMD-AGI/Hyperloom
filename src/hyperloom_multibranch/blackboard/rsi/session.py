@@ -16,8 +16,8 @@
   branches beside its control, go beside the receipts and the archive (:mod:`rsi.outcomes`), and, given the judge's
   transcript, its exchanges beside the archive for R2 to ask again (:mod:`rsi.decisions`). The regression cases the
   session registered go to the case pool beside the archive, for the sessions after it on the same image and model
-  (:mod:`rsi.cases`). A step that cannot be done says why and never stops CLOSE; :meth:`KnowledgeClose.document` is
-  what the breakdown records of the steps (``CloseOutcome.knowledge`` of ``build_breakdown``).
+  (:mod:`rsi.cases`). A step that cannot be done says why and never stops CLOSE; :meth:`KnowledgeClose.steps` are
+  what the breakdown records (``CloseOutcome.knowledge`` of ``build_breakdown``).
 * :func:`judge_history` is the stall odds the judge reads every round, as text (:mod:`rsi.history`): how often a
   stalled branch and a new one went on to commit, here and in the archived sessions, and the stop bar they set;
   :func:`judge_open_areas` is where a new branch could open, and whether one should open at all
@@ -173,11 +173,6 @@ class KnowledgeClose:
             "judge_decisions": self.judge_decisions,
             "regression_cases": self.regression_cases,
         }
-
-    def document(self) -> dict[str, object]:
-        """The steps as JSON-ready data: the breakdown's ``close.knowledge``."""
-
-        return {name: encode(step) for name, step in self.steps().items()}
 
 
 def _failed(what: str, exc: Exception) -> CloseStep:
