@@ -1765,7 +1765,9 @@ async def test_an_agentx_session_s_specialists_are_told_its_objective(
 
     objective = AgentXObjective.TOTAL_TOKEN_THROUGHPUT
     assert setup.role == role_prompt(
-        RoleWorkload(_specialist_role(TOTAL_AGENTX), objective), references={}, server=RoleServer(BASE)
+        RoleWorkload(_specialist_role(TOTAL_AGENTX), WorkloadKind.AGENTX, objective),
+        references={},
+        server=RoleServer(BASE),
     )
     assert objective.description in " ".join(setup.role.split())
 

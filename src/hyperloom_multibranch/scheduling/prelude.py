@@ -351,6 +351,8 @@ class Prelude:
             quality.establish(landed, self._toolbox.blobs)
         except QualityReferenceMissing as exc:
             raise PreludeFailed(f"the baseline made no quality reference: {exc}") from exc
+        except RequestRejected as exc:
+            raise PreludeFailed(f"the baseline's quality reference cannot be kept: {exc}") from exc
 
     async def _withdraw(self, request_ids: list[str]) -> None:
         await asyncio.gather(*(self._tests.withdraw(request_id) for request_id in request_ids))
@@ -372,8 +374,9 @@ def _longest_wall_seconds(results: Iterable[TestResult]) -> float:
 def roofline_ceiling(workload: Workload) -> dict[str, float]:
     """The decode ceiling the main flow's roofline snapshot records for ``workload``
     (:func:`~hyperloom.inference_optimizer.roofline_ceiling.compute_roofline_breakdown_from_state`), keyed by the output
-    throughput it bounds. Empty for an AgentX workload, which is graded on interactivity, and when the model's
-    checkpoint cannot be read on this host or the session published no card."""
+    throughput it bounds. Empty for an AgentX workload, which is graded on interactivity, for a scriptable one, which
+    is graded on its script's images per second, and when the model's checkpoint cannot be read on this host or the
+    session published no card."""
 
     shape = workload.inferencex
     if shape is None:

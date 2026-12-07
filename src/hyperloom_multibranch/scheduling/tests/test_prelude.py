@@ -308,12 +308,12 @@ async def test_prelude_starts_no_process_and_roots_on_the_checkout_with_root_tes
 class _Quality:
     """Stands in for a scriptable session's quality reference: notes what PRELUDE keeps it from, or refuses."""
 
-    refusal: str = ""
+    refusal: Exception | None = None
     kept: list[tuple[tuple[Path, ...], object]] = field(default_factory=list)
 
     def establish(self, landed: Sequence[Path], blobs: object) -> None:
-        if self.refusal:
-            raise QualityReferenceMissing(self.refusal)
+        if self.refusal is not None:
+            raise self.refusal
         self.kept.append((tuple(landed), blobs))
 
 
@@ -331,14 +331,21 @@ async def test_a_scriptable_prelude_keeps_the_quality_reference_its_anchored_bas
     assert quality.kept == [(landed, peers.toolbox.blobs)] and _established(layout)
 
 
-async def test_a_scriptable_baseline_that_made_no_quality_reference_fails_prelude(
-    tmp_path: Path, framework: Path
+@pytest.mark.parametrize(
+    ("refusal", "why"),
+    [
+        (QualityReferenceMissing("the script saved no image"), "the baseline made no quality reference"),
+        (RequestRejected("attachment is 70000000 bytes"), "the baseline's quality reference cannot be kept"),
+    ],
+)
+async def test_a_scriptable_baseline_whose_quality_reference_cannot_be_kept_fails_prelude(
+    tmp_path: Path, framework: Path, refusal: Exception, why: str
 ) -> None:
     layout = _layout(tmp_path)
     peers = _peers(layout)
 
-    with pytest.raises(PreludeFailed, match="the baseline made no quality reference: the script saved no image"):
-        await _run(_prelude(layout, peers, quality=_Quality(refusal="the script saved no image")))
+    with pytest.raises(PreludeFailed, match=f"{why}: {refusal}"):
+        await _run(_prelude(layout, peers, quality=_Quality(refusal=refusal)))
     assert not _established(layout)
 
 

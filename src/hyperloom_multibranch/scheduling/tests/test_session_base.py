@@ -17,6 +17,7 @@ import pytest
 
 from hyperloom.inference_optimizer.cli import base_launch as cli_base_launch
 from hyperloom.measure.tests.bundle_factory import base_launch
+from hyperloom.inference_optimizer.framework_paths import OPERATOR_SCRIPTS_DIR_ENV
 from hyperloom.inference_optimizer.session.base_launch import write_base_launch
 from hyperloom.orchestrator.state.base_launch import FrozenBase, freeze_base, frozen_base
 from hyperloom_multibranch.scheduling.peers import PeersUnavailable
@@ -284,3 +285,15 @@ def test_a_scriptable_session_takes_no_launch_file(tmp_path: Path, asked: list) 
     with pytest.raises(PeersUnavailable, match="launches none"):
         freeze_session_base(tmp_path, SCRIPTABLE, str(tmp_path / "launch.sh"))
     assert frozen_base(tmp_path) is None
+
+
+def test_a_scriptable_session_runs_no_operators_script_in_place_of_the_shipped_one(
+    tmp_path: Path, asked: list, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "xdit_mi355x.sh").write_text("#!/bin/bash\n", encoding="utf-8")
+    monkeypatch.setenv(OPERATOR_SCRIPTS_DIR_ENV, str(tmp_path / "scripts"))
+
+    with pytest.raises(PeersUnavailable, match=f"runs the script xdit ships; unset {OPERATOR_SCRIPTS_DIR_ENV}"):
+        freeze_session_base(tmp_path / "toolbox", SCRIPTABLE, "")
+    assert frozen_base(tmp_path / "toolbox") is None

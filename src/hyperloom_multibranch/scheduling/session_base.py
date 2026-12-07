@@ -12,11 +12,13 @@ optimize``: a base launch record is frozen without reading any recipe source. Th
 the frozen base, the one the gate measures on, unless the operator gave them a launch file (:func:`served_launch`). The
 workload fixes the topology every test is sized by, so a base on another one is refused. A scriptable workload's base
 is the script its framework ships, frozen with its content as ``hyperloom optimize`` freezes it; it launches no server,
-so it takes no launch file.
+so it takes no launch file, and it runs no operator's script in place of the shipped one, as ``hyperloom optimize`` runs
+one it finds in ``HYPERLOOM_BYPASS_SCRIPTS_DIR``: a session that names that directory is refused.
 """
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -68,11 +70,16 @@ def freeze_session_base(
 def _scriptable_base(launch: SessionLaunch, workload: Workload) -> BaseLaunch:
     """The base of a scriptable session: the script its framework ships, at the workload's topology."""
 
+    from hyperloom.inference_optimizer.framework_paths import OPERATOR_SCRIPTS_DIR_ENV
     from inference_suite import scriptable_base
     from inference_suite.contracts import LaunchModel, Topology
 
     if launch.reference:
         raise BaseLaunchError(f"--reference-script is a server launch; a {workload.framework} workload launches none")
+    if os.environ.get(OPERATOR_SCRIPTS_DIR_ENV, "").strip():
+        raise BaseLaunchError(
+            f"a multi-branch session runs the script {workload.framework} ships; unset {OPERATOR_SCRIPTS_DIR_ENV}"
+        )
     model = LaunchModel(launch.model_id, launch.model_path)
     return scriptable_base(launch.query(), None, model, Topology(tp=workload.tp, ep=workload.ep))
 

@@ -550,7 +550,6 @@ _INFERENCEX_GRADING = _Grading(
 )
 
 
-#: The image-quality limits a scriptable test's image is held to, as the role names them.
 def _scriptable_grading() -> _Grading:
     """How a scriptable session is graded, the image-quality limits as the main flow's gate holds them; its executors
     are imported here, as the session's command loads none of the main flow's runtime."""
@@ -609,28 +608,22 @@ _AGENTX_WAIT_SLOTS = (
 
 @dataclass(frozen=True)
 class RoleWorkload:
-    """What a session optimizes, as its specialists' role tells it: the workload in words, the objective of an AgentX
-    session (none: an InferenceX or scriptable one), and whether it runs a scriptable framework's script."""
+    """What a session optimizes, as its specialists' role tells it: the workload in words, its kind, and the objective
+    an AgentX session is graded on (given for an AgentX session alone)."""
 
     named: str
-    agentx: AgentXObjective | None = None
-    scriptable: bool = False
+    kind: WorkloadKind = WorkloadKind.INFERENCEX
+    objective: AgentXObjective | None = None
 
     @property
     def grading(self) -> _Grading:
-        if self.scriptable:
+        if self.kind is WorkloadKind.SCRIPTABLE:
             return _scriptable_grading()
-        return _INFERENCEX_GRADING if self.agentx is None else _agentx_grading(self.agentx)
+        return _agentx_grading(self.objective) if self.objective is not None else _INFERENCEX_GRADING
 
     @property
     def wait_slots(self) -> str:
-        return "" if self.agentx is None else _AGENTX_WAIT_SLOTS
-
-    @property
-    def kind(self) -> WorkloadKind:
-        if self.scriptable:
-            return WorkloadKind.SCRIPTABLE
-        return WorkloadKind.INFERENCEX if self.agentx is None else WorkloadKind.AGENTX
+        return _AGENTX_WAIT_SLOTS if self.kind is WorkloadKind.AGENTX else ""
 
 
 @dataclass(frozen=True)

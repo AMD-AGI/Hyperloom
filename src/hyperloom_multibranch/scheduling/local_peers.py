@@ -854,9 +854,7 @@ def model_backed_sessions(command: AgentCommand) -> SpecialistSessions:
             command=command,
             role=role_prompt(
                 RoleWorkload(
-                    _specialist_role(workload),
-                    workload.agentx_objective if workload.agentx else None,
-                    scriptable=workload.scriptable is not None,
+                    _specialist_role(workload), workload.kind, workload.agentx_objective if workload.agentx else None
                 ),
                 references=wiring.setup.references,
                 server=RoleServer(wiring.base, _checkout_built((workload.framework,)), layout.toolbox, profiled),
