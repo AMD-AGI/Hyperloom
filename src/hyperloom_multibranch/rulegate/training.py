@@ -337,6 +337,13 @@ def _baseline_curve(curves: Sequence[LossCurve]) -> tuple[dict[int, float], dict
     return median, spread
 
 
+def training_bar_pct(threshold: DispersionThreshold) -> float:
+    """The gain a candidate must show over the root, in percent: :data:`MIN_GAIN_PCT`, or :data:`NOISE_MULTIPLE` times
+    the spread of the root's throughputs where they disagree more."""
+
+    return max(MIN_GAIN_PCT, NOISE_MULTIPLE * threshold.spread_pct)
+
+
 async def write_training_baseline(
     store: GateRecords, root_commit: str, baselines: Sequence[TestRecord]
 ) -> BaselineRecord:
@@ -367,7 +374,7 @@ async def write_training_baseline(
     if len(batches) > 1:
         raise BaselineAccuracyError(f"the baselines trained different global batches: {sorted(map(str, batches))}")
     batch = batches.pop()
-    bar = max(MIN_GAIN_PCT, NOISE_MULTIPLE * threshold.spread_pct)
+    bar = training_bar_pct(threshold)
     logger.info("training baseline %s tok/s/GPU, spread %.2f%%, bar %.2f%%", throughputs, threshold.spread_pct, bar)
     record = BaselineRecord(
         root_commit,
@@ -430,8 +437,8 @@ __all__ = [
     "GRAD_REL_TOL",
     "KERNEL_CHECK_FAILED",
     "LOSS_ABS_TOL",
-    "LOSS_SPREAD_MULTIPLE",
     "LOSS_DIVERGED",
+    "LOSS_SPREAD_MULTIPLE",
     "MIN_BASELINES",
     "MIN_GAIN_PCT",
     "SPEED_GATES",
@@ -443,6 +450,7 @@ __all__ = [
     "loss_key",
     "loss_matches",
     "read_training_baseline",
+    "training_bar_pct",
     "training_reading",
     "write_training_baseline",
 ]
