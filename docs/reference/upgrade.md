@@ -826,6 +826,61 @@ and the helpers only the dashboard called: `direction_occupancy` and
 `hypothesis_ledger` in `hyperloom_multibranch.blackboard.rsi.analysis`, and
 `PENDING_CONFIRM_HOLD` in `hyperloom_multibranch.blackboard.rsi.frontier`.
 
+### Required: multi-branch blackboard names nothing uses are removed
+
+Nothing inside Hyperloom uses any of these any more, and no session file
+changes. Reading a removed attribute fails with `AttributeError`, importing a
+removed name with `ImportError`, and passing a removed field with
+`TypeError`. Every name is under `hyperloom_multibranch`.
+
+- `blackboard.LocalBlackboard.lineage()`, `manifest_fingerprints()` and
+  `learnings()`, with `ProgressQuery.lineage`,
+  `SessionRecords.manifest_fingerprints` and `LearningStore.learnings` in
+  `contracts.blackboard.interfaces`: read `lineage`, `fingerprints` and
+  `learnings` off `await blackboard.snapshot()`. `learnings` there holds
+  every branch's; `learnings(branch=...)` kept one branch's, so filter on
+  `record.learning.branch`.
+- `LocalBlackboard.current_plan()` and `BranchLogStore.current_plan`: read
+  `branch_log(branch)` and take the last `PLAN` entry no other entry
+  supersedes.
+- `blackboard.rsi.frontier.FrontierScoring.lineage()`: read the lineage off
+  the blackboard's snapshot.
+- In `blackboard.rsi.archive`, `TreeBranch.as_of`, `tests_by`,
+  `final_gain_pct`, `spent_times`, `judged_by`, `ended_by` and `settled_by`,
+  and `SearchTree.as_of`: read the branch's `commits` and its `test_times`,
+  `measured_times`, `judged_times`, `ended_times` and `settled_times`.
+  `final_gain_pct` was `gain_at(math.inf)`; `tests_by(t)`, `judged_by(t)`,
+  `ended_by(t)` and `settled_by(t)` counted the entries of `test_times`,
+  `judged_times`, `ended_times` and `settled_times` no later than `t`, the
+  last three giving `None` for a tuple that is `None`; `spent_times` was
+  `measured_times`, else `test_times`; and `as_of(t)` gave the branch, or the
+  tree's branches opened by then, with the commits and tests no later than
+  `t`.
+  `blackboard.rsi.frontier.is_young` counts `settled_times` alone: for a tree
+  archived before they were kept it counts none, where it used to fall back
+  to the ended tests, the judged tests and the window. The `tests` component
+  of `trend_estimate` and `score_at` counts `measured_times` alone, where it
+  fell back to `test_times`. A session scores only its own tree, which has
+  both.
+- `blackboard.rsi.menu.DirectionMenu.items` and `lines`: read `settings` and
+  `code`, or `lists`, and each item's `lines()`. `lines` gave a menu whose
+  `control` is set no line, so check `control` first.
+- `blackboard.rsi.session.KnowledgeClose.document()`: encode each step of
+  `steps()` with `blackboard.codec.encode`.
+- `blackboard.rsi.family_stats.Discrimination.tells_apart`: it was true when
+  `family_auc` and `layer_auc` are both set and the first is the larger.
+- `blackboard.rsi.playbook.PlaybookChoice.render()`: use
+  `PlaybookPlay(choice).render()`.
+- `blackboard.rsi.learning_eval.BranchTest.intent` and `ended`: a
+  `BranchTest` is `(at, committed, change, families)`.
+- `blackboard.rsi.stranded.FAILED`: use
+  `contracts.blackboard.vocab.FAILED_MERGES`.
+- `blackboard.learning_search.learning_family(record, snapshot)`: call
+  `family_of_learning(record.learning, snapshot.records, snapshot.intents)`.
+- `blackboard.knowledge.warm_start.WarmLead.render()` and
+  `blackboard.knowledge.reference_leads.ReferenceLead.render()`: use
+  `describe()`, the same text without the leading `- `.
+
 ### Recommended: hosted runners are served the compiled-code cache
 
 A hosted multi-branch session with `HYPERLOOM_JIT_STORE` set now serves the
