@@ -22,6 +22,60 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **Legacy `DEEPSEEK_*` input, `HYPERLOOM_LLM_MODE` and
+  `CLAUDE_CODE_USE_VERTEX` are no longer read.** **Breaking:** a DeepSeek
+  gateway is configured with `ANTHROPIC_*` / `OPENAI_*` like any other; the
+  `DEEPSEEK_API_KEY` / `DEEPSEEK_BASE_URL` / `DEEPSEEK_MODEL` rewrite and the
+  installers' `.env` purge of them are removed, while the DeepSeek Harness
+  child interface is unchanged. `install_baremetal.sh` always infers an
+  Anthropic-only setup. `CLAUDE_CODE_USE_VERTEX` no longer counts as an
+  Anthropic credential (a Vertex-only host picked Claude and every specialist
+  failed); Bedrock is unchanged. See [Upgrade](reference/upgrade.md).
+- **Boolean variables read `0`, `false` and `off` as off, and malformed values
+  stop the run.** **Breaking:** `HYPERLOOM_SKIP_FRAMEWORK_CHECK` (`=0` used to
+  skip the framework check), `HYPERLOOM_ENABLE_PATCH`,
+  `HYPERLOOM_PROFILE_AUTO_COMPUTE_BOUND`, `FORGE_FUSION_SERVING_CHECK`,
+  `HYPERLOOM_ENABLEMENT_DISABLE_TARGETED_BUILD`, `HYPERLOOM_RSI_WRITE_ONLY` and
+  `HYPERLOOM_WEIGHT_PREFETCH` take `1/true/yes/on` or `0/false/no/off` (blank is
+  off) and refuse anything else with an `EnvValueError` naming the variable;
+  `AITER_LOG_TUNED_CONFIG` (Forge GEMM tune) and `SGLANG_USE_AITER` (multi-node
+  health budget) use the same words. `HYPERLOOM_AGENTIC_BACKEND`,
+  `GEAK_FLUSH_GRACE_S` (`0` now means no grace, not 180 s),
+  `HYPERLOOM_GEMM_SHAPE_CAPTURE_TIMEOUT_SEC` and `KNOWLEDGE_STORE_MODE` refuse a
+  value they used to ignore; the `FORGE_PREPARE_*` / `FORGE_PREFLIGHT_*`
+  budgets, the multi-node profile window and stop timeouts and
+  `LOCAL_KB_PLANNER_*` name the variable in their error.
+  `VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS=1200.0` no longer crashes AgentX profile
+  setup. See [Upgrade](reference/upgrade.md).
+- **A Slurm job needs `HL_SHARED_MOUNT`, and the docker runtime keeps
+  credentials off the command line.** **Breaking:** `run_hyperloom.sbatch` stops
+  when `HL_SHARED_MOUNT` is unset instead of using a `/path` placeholder. The
+  docker branch passes forwarded variables as `-e NAME`, so keys no longer show
+  in `ps`, and now forwards `KB_STORE_URL`, `KB_STORE_TOKEN`,
+  `HL_ALLOW_DANGEROUS_AGENT_PERMISSIONS` and `HL_CODEX_WIRE_API` as pyxis does.
+  See [Upgrade](reference/upgrade.md).
+- **Settings that now take effect as documented.** `--framework-path` (and
+  `--benchmark-scripts-dir`, `--xdit-model-name`) wins over a stale
+  `<FW>_REPO_PATH` / `<FW>_DIR` export on a fresh launch, and a resume keeps the
+  recorded framework root. `HYPERLOOM_REASONING_EFFORT` sets the Claude
+  orchestrator's effort; `INFERENCE_OPTIMIZER_STRICT_STOP_REASON` is removed,
+  so an unknown stop reason is always recorded as `unknown` with a warning.
+  `install.sh` no longer overwrites `HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=0`.
+  `AITER_ROOT_DIR` keeps aiter's meaning (its build root) in the Forge GEMM
+  tuner. `ANTHROPIC_CUSTOM_HEADERS` on the Claude SDK path expands only the
+  three allowlisted key references. Unset `HYPERLOOM_MN_SERVER_LOG_DIR` means
+  `<session>/runtime/server_logs` on every multi-node backend, and RayJob
+  applies `HYPERLOOM_MN_UNSET_FWD_ENV`. See [Upgrade](reference/upgrade.md).
+- **About 125 variables nothing set are no longer read.** Each keeps its
+  previous default; among them `INFERENCE_OPTIMIZER_CATALOG_PROBE_URL`, which
+  sent a provider key to any URL, the Forge retry and budget knobs,
+  `HYPERLOOM_ROOT` / `HYPERLOOM_GEAK_SRC` (multi-node `install-geak` now
+  installs from `GEAK_ROOT`, so it no longer fails on every pod) and
+  `HYPERLOOM_IMAGE` (the breakdown's `image` now comes from
+  `HYPERLOOM_ACTIVE_IMAGE_REF`). `manifest.json` drops the always-null
+  `graph_mode`, provenance the always-null `model_revision`, and the launch
+  line its always-empty `run_log`. See [Upgrade](reference/upgrade.md) for
+  the full list.
 - **A multi-branch session no longer writes a dashboard.** EXPLORE no longer
   rebuilds `MB-dashboard/dashboard.html` and `dashboard.json` after each judge
   call, CLOSE and `final-only` no longer write them, `MB-report.json` drops
@@ -37,7 +91,7 @@ it.
   renamed to, and a round's environment carries only those; the shipped
   `xdit.sh` reads `HYPERLOOM_QUALITY_REF_WRITE`. An operator script that
   still reads or exports the `XDIT_` names must switch to the `HYPERLOOM_`
-  ones.
+  ones. See [Upgrade](reference/upgrade.md).
 - **A published TunableOp GEMM win replays with its tuned results.** A
   `vllm_dense_tunableop` KEEP is now loaded through PyTorch's own variables
   (`PYTORCH_TUNABLEOP_ENABLED=1`, `PYTORCH_TUNABLEOP_TUNING=0`,
