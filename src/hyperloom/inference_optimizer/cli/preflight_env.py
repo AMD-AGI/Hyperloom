@@ -122,7 +122,7 @@ _HOST_PYTHON_ENV_KEYS = frozenset({"PYTHON", "VIRTUAL_ENV", "INFERENCE_OPTIMIZER
 # Paths install.sh derives from USER_DATA_PATH. The checkout's .env is shared by every session run from it, so when the
 # caller names its own workspace these come from that root, not from whichever workspace last wrote .env (mirrors
 # RUNTIME_ENV_WORKSPACE_DERIVED_KEYS in assets/runtime_env.sh). The kernel-agent.env.sh loaded next carries them.
-_WORKSPACE_DERIVED_ENV_KEYS = frozenset({"HYPERLOOM_RUNTIME_DIR", "KERNEL_AGENT_ENV", "HYPERLOOM_ROOT"})
+_WORKSPACE_DERIVED_ENV_KEYS = frozenset({"HYPERLOOM_RUNTIME_DIR", "KERNEL_AGENT_ENV"})
 _KERNEL_AGENT_ENV_NAME = "kernel-agent.env.sh"
 # The credentials install_kernel_tools.sh write_env_file keeps in a private checkout's .env and, on a checkout another
 # account can write (_dotenv_not_private), in the kernel-agent env file alone (RUNTIME_ENV_DOTENV_CREDENTIAL_KEYS in

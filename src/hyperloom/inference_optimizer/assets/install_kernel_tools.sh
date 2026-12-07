@@ -645,7 +645,6 @@ write_env_file() {
       echo "export TRACELENS_INTERNAL_ROOT='${TRACELENS_INTERNAL_ROOT}'"
       echo "export TL_EXTENSION='TraceLens_internal'"
     fi
-    [ -n "${HYPERLOOM_ROOT:-}" ] && echo "export HYPERLOOM_ROOT='${HYPERLOOM_ROOT}'"
     # e2e optimizer ("geak") checkout + runner (GEAK_ROOT / GEAK_E2E_RUNNER),
     # consumed by src/hyperloom/orchestrator/kernel/geak_runner.py.
     [ -n "${GEAK_E2E_RUNNER}" ] && echo "export GEAK_E2E_RUNNER='${GEAK_E2E_RUNNER}'"
@@ -709,7 +708,6 @@ write_env_file() {
   [ -n "${USER_DATA_PATH:-}" ] && upsert_dotenv_var USER_DATA_PATH "$USER_DATA_PATH"
   remove_derived_dotenv_path HYPERLOOM_RUNTIME_DIR /runtime
   remove_derived_dotenv_path KERNEL_AGENT_ENV /runtime/kernel-agent.env.sh
-  remove_derived_dotenv_path HYPERLOOM_ROOT /runtime/source-mirrors
   [ -n "${PYTHONPATH:-}" ] && upsert_dotenv_var PYTHONPATH "$PYTHONPATH"
   [ -n "${ROCM_PATH:-}" ] && upsert_dotenv_var ROCM_PATH "$ROCM_PATH"
   remove_dotenv_var INFERENCEX_PATH

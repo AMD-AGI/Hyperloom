@@ -105,7 +105,7 @@ fi
 if [ -z "${_user_data_was_set}" ]; then
   echo "[install WARN] USER_DATA_PATH not set; defaulting to ${USER_DATA_PATH}. Set USER_DATA_PATH to persist artifacts under your data root." >&2
 fi
-# HYPERLOOM_RUNTIME_DIR, KERNEL_AGENT_ENV and HYPERLOOM_ROOT (legacy, kept for compatibility).
+# HYPERLOOM_RUNTIME_DIR and KERNEL_AGENT_ENV.
 runtime_env_derive_runtime_paths
 VLLM_IMAGE_SOURCE_ROOT="/app/vllm"
 VLLM_IMAGE_SOURCE_COMMIT="f46a9dfe2c5f57bebbd29556cbbb25eabd874226"
@@ -196,7 +196,7 @@ Env overrides:
   TRACELENS_INTERNAL_ROOT (set to enable the optional internal extension;
     unset => open-source-only),
   USER_DATA_PATH,
-  HYPERLOOM_RUNTIME_DIR, KERNEL_AGENT_ENV, HYPERLOOM_ROOT
+  HYPERLOOM_RUNTIME_DIR, KERNEL_AGENT_ENV
 EOF
 }
 
@@ -793,7 +793,6 @@ ensure_torch_compatible_with_gpu
 log "REPO_ROOT=${REPO_ROOT}"
 log "USER_DATA_PATH=${USER_DATA_PATH}"
 log "HYPERLOOM_RUNTIME_DIR=${HYPERLOOM_RUNTIME_DIR}"
-log "HYPERLOOM_ROOT=${HYPERLOOM_ROOT}"
 log "open_source_root=${_open_source_root}"
 log "KERNEL_AGENT_ENV=${KERNEL_AGENT_ENV}"
 log "INFERENCEX_REPO=${INFERENCEX_REPO}"
@@ -1713,7 +1712,7 @@ install_kernel_agent_tools() {
   # A subshell keeps the steps' variables and PATH out of the steps that follow;
   # the pins it finds stale come back through a file, as its _STALE_KEYS ends with it.
   (
-    export REPO_ROOT HYPERLOOM_ROOT
+    export REPO_ROOT
     [ -n "${INFERENCEX_PATH:-}" ] && export INFERENCEX_PATH
     [ -n "${TRACELENS_INTERNAL_ROOT:-}" ] && export TRACELENS_INTERNAL_ROOT
     _STALE_KEYS=()

@@ -133,7 +133,6 @@ def test_setup_cli_scrubs_stale_workspace_runtime_env_when_dotenv_exists(tmp_pat
     monkeypatch.setenv("USER_DATA_PATH", "/old/workspace/session")
     monkeypatch.setenv("HYPERLOOM_RUNTIME_DIR", "/old/workspace/session/runtime")
     monkeypatch.setenv("KERNEL_AGENT_ENV", "/old/workspace/session/runtime/kernel-agent.env.sh")
-    monkeypatch.setenv("HYPERLOOM_ROOT", "/old/workspace/session/runtime/source-mirrors")
     monkeypatch.setenv("HYPERLOOM_SKILL_PATH", "/old/workspace/hyperloom/inference_optimizer/SKILL.md")
     monkeypatch.setenv("PYTHONPATH", "/old/workspace:/old/site-packages")
     monkeypatch.setattr(setup, "_INSTALL_BAREMETAL_SH", installer)
@@ -151,7 +150,6 @@ def test_setup_cli_scrubs_stale_workspace_runtime_env_when_dotenv_exists(tmp_pat
         "USER_DATA_PATH",
         "HYPERLOOM_RUNTIME_DIR",
         "KERNEL_AGENT_ENV",
-        "HYPERLOOM_ROOT",
         "PYTHONPATH",
     ):
         assert key not in env
@@ -2575,7 +2573,6 @@ def test_install_sh_scrubs_stale_runtime_env_for_setup_dotenv(tmp_path: Path):
                 "USER_DATA_PATH=/old/workspace/session",
                 "HYPERLOOM_RUNTIME_DIR=/old/workspace/session/runtime",
                 "KERNEL_AGENT_ENV=/old/workspace/session/runtime/kernel-agent.env.sh",
-                "HYPERLOOM_ROOT=/old/workspace/session/runtime/source-mirrors",
                 "KERNEL_AGENT_ROOT=/old/workspace/kernel-agent",
                 "HYPERLOOM_KERNEL_AGENT_ROOT=/old/workspace/kernel-agent",
                 "FRAMEWORK_AGENT_ROOT=/old/workspace/hyperloom/agents/framework",
@@ -2671,7 +2668,6 @@ def test_kernel_env_authoritative_anthropic_mode_does_not_emit_openai_aliases(tm
                 "INFERENCEX_PATH=",
                 "TRACELENS_ROOT=",
                 "TRACELENS_INTERNAL_ROOT=",
-                "HYPERLOOM_ROOT=",
                 "GEAK_E2E_RUNNER=",
                 "GEAK_ROOT=",
                 "GEAK_CLAUDE_MODEL_VAL=",
@@ -2745,7 +2741,6 @@ def test_kernel_env_keeps_anthropic_creds_in_dotenv(tmp_path: Path):
                 "INFERENCEX_PATH=",
                 "TRACELENS_ROOT=",
                 "TRACELENS_INTERNAL_ROOT=",
-                "HYPERLOOM_ROOT=",
                 "GEAK_E2E_RUNNER=",
                 "GEAK_ROOT=",
                 "GEAK_CLAUDE_MODEL_VAL=",
@@ -2821,7 +2816,6 @@ def test_kernel_env_persists_geak_claude_model_to_dotenv(tmp_path: Path):
                 "INFERENCEX_PATH=",
                 "TRACELENS_ROOT=",
                 "TRACELENS_INTERNAL_ROOT=",
-                "HYPERLOOM_ROOT=",
                 "GEAK_E2E_RUNNER=",
                 "GEAK_ROOT=",
                 "GEAK_CLAUDE_MODEL_VAL=claude-opus-4-8",

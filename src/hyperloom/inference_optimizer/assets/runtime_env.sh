@@ -65,13 +65,13 @@ _runtime_env_read_quoted_value() {
 #     checkout, so a copy of a derived path there belongs to whichever workspace wrote it last: when the caller
 #     names its own USER_DATA_PATH these come from that root, never from .env. This is how several sessions share
 #     one checkout, each exporting only its own USER_DATA_PATH.
-RUNTIME_ENV_WORKSPACE_DERIVED_KEYS="HYPERLOOM_RUNTIME_DIR KERNEL_AGENT_ENV HYPERLOOM_ROOT"
+RUNTIME_ENV_WORKSPACE_DERIVED_KEYS="HYPERLOOM_RUNTIME_DIR KERNEL_AGENT_ENV"
 
 # Drop the caller's workspace selection when .env is setup-written; a readonly USER_DATA_PATH cannot be dropped.
 runtime_env_forget_stale_workspace() {
   setup_dotenv_is_authoritative || return 0
   runtime_env_var_is_readonly USER_DATA_PATH || unset USER_DATA_PATH
-  unset HYPERLOOM_RUNTIME_DIR KERNEL_AGENT_ENV HYPERLOOM_ROOT
+  unset HYPERLOOM_RUNTIME_DIR KERNEL_AGENT_ENV
 }
 
 # Fill the runtime paths from USER_DATA_PATH; call once the workspace is selected.
@@ -90,8 +90,6 @@ runtime_env_derive_runtime_paths() {
     key="$(runtime_env_absolute_path "$HYPERLOOM_RUNTIME_DIR" | sha256sum)"
     KERNEL_AGENT_ENV="${TMPDIR:-/tmp}/hyperloom-$(id -u)-${key:0:16}/kernel-agent.env.sh"
   fi
-  # Legacy variable kept for compatibility; open-source checkouts use install.sh's _open_source_root.
-  HYPERLOOM_ROOT="${HYPERLOOM_ROOT:-${HYPERLOOM_RUNTIME_DIR}/source-mirrors}"
 }
 
 # Print $1 as an absolute path, without a newline: a leading ~ or ~name expanded as Python's os.path.expanduser

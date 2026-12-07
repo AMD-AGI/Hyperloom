@@ -37,8 +37,6 @@ The **workspace root** is ``$USER_DATA_PATH`` (default
 ```text
 $USER_DATA_PATH/                          # workspace_root — set by operator / Claw / SaFE
 ├── runtime/                              # workspace-shared (install.sh; no credentials)
-│   └── source-mirrors/{TraceLens[,TraceLens-internal]}/
-│       # Open-source deps are installed by install.sh.
 ├── logs/                                 # workspace-shared launcher stdout
 └── <model_basename>/                     # e.g. DeepSeek-R1-0528, deepseek-ai-DeepSeek-V3
     └── <UTC_YYYYMMDDTHHMMSSZ>-<rand8>/   # session_dir — manifest.json, state.json, runs/, …
@@ -78,9 +76,9 @@ credentials, so it is kept on the container's own disk, never under `$USER_DATA_
 | Session dir | ``$INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR`` → ``session.paths.session_dir()`` | Per-run directory containing ``manifest.json`` / ``state.json`` / ``storage/coordinator.db`` |
 
 **Launcher rule:** do not hand-build, create, delete, or repair paths
-under ``$USER_DATA_PATH/runtime/`` (especially ``source-mirrors/``).
+under ``$USER_DATA_PATH/runtime/``.
 Those are workspace-shared assets owned by `install.sh`, including
-GEAK, TraceLens mirrors, env files, and config; the InferenceSuite tool
+env files and config; the InferenceSuite tool
 cache (`$INFERENCE_SUITE_TOOL_CACHE`) is `install.sh`'s too.
 Manual edits there can corrupt another run's checkout. If install state looks wrong,
 rerun `install.sh` or follow the Recovery section; do not clone or clean
@@ -553,7 +551,7 @@ of `src/hyperloom/inference_optimizer/assets/install.sh`):
 | Component | Provided by |
 |---|---|
 | TraceLens public (editable install) | `ensure_tracelens` (`pip install -e` at `$TRACELENS_ROOT`; skills, patches, CLI, analysis orchestrator) |
-| TraceLens-internal (editable install, **optional**) | `ensure_tracelens` (`pip install -e` at `$TRACELENS_INTERNAL_ROOT` only when set; mirrors read-only checkout to `${HYPERLOOM_ROOT}/TraceLens-internal`; rehydration module). Unset => open-source-only. |
+| TraceLens-internal (editable install, **optional**) | `ensure_tracelens` (`pip install -e` at `$TRACELENS_INTERNAL_ROOT` only when set; mirrors read-only checkout to `${HYPERLOOM_CACHE_DIR:-$REPO_ROOT/.cache}/TraceLens-internal`; rehydration module). Unset => open-source-only. |
 | GEAKv4 Claude Code workflow checkout + SDK deps | `ensure_geak` |
 
 `kernel-agent.env.sh` (`$KERNEL_AGENT_ENV`, else a mode-`0700` directory of this account's under
@@ -918,15 +916,15 @@ bash "$REPO_ROOT/src/hyperloom/inference_optimizer/assets/install.sh"
 ```
 
 If install repeatedly fails while building GEAK / `mini-swe-agent` with
-missing files such as `src/minisweagent/...`, the workspace-shared GEAK
-mirror may be half-created (`.git` exists but `src/` is incomplete) or
-the filesystem may be showing stale metadata. Do not manually clone GEAK,
-delete only `build/`, or edit `source-mirrors/` in place. Stop any other
-installer using the same `$USER_DATA_PATH`, remove the entire
-`${HYPERLOOM_ROOT:-${USER_DATA_PATH:-/workspace/hyperloom}/runtime/source-mirrors}/geak`
-directory, then rerun the full install so `install.sh` owns the fresh
-clone. Multiple concurrent installs sharing one `$USER_DATA_PATH` also
-share `source-mirrors/`; avoid running them at the same time.
+missing files such as `src/minisweagent/...`, the GEAK checkout
+(`$GEAK_ROOT`, `${HYPERLOOM_CACHE_DIR:-$REPO_ROOT/.cache}/GEAK@<sha>`) may
+be half-created (`.git` exists but `src/` is incomplete) or the filesystem
+may be showing stale metadata. Do not manually clone GEAK, delete only
+`build/`, or edit the checkout in place. Stop any other installer using the
+same cache directory, remove the entire `$GEAK_ROOT` directory, then rerun
+the full install so `install.sh` owns the fresh clone. Multiple concurrent
+installs sharing one cache directory also share the checkout; avoid running
+them at the same time.
 
 In sandboxes where `/workspace/hyperloom` is unwritable, override the
 **workspace root** with `USER_DATA_PATH` (not the per-session subdir):
