@@ -18,7 +18,7 @@ from hyperloom.inference_optimizer.session.session_paths import runs_root
 from hyperloom.inspector import derive
 from hyperloom.inspector.collectors import parse_ts, tail_file
 from hyperloom.inspector.digest import _clip, _compact, _fields, _task_times, ago, hms
-from hyperloom.inspector.redact import redact, redact_text
+from hyperloom.inspector.redact import redact, redact_lines, redact_text
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -322,7 +322,7 @@ def _log_tail(watcher: Watcher, task: dict, clock: float) -> list[str]:
     except PermissionError as exc:
         return [f"Log {rel} cannot be read: {exc.strerror or exc}"]
     # Masked before a line is clipped: a secret cut by the clip would no longer match a pattern.
-    lines = redact_text(tail).splitlines()[-_LOG_LINES:]
+    lines = redact_lines(tail).splitlines()[-_LOG_LINES:]
     if not lines:
         return [f"Log {rel} is empty"]
     return [f"Last {len(lines)} lines of {rel}:"] + ["  " + _clip(line, _LOG_LINE) for line in lines]

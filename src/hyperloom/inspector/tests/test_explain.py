@@ -143,6 +143,17 @@ def test_task_has_its_history_result_and_redacted_log_tail(session_dir):
     assert FAKE_KEY not in text and "<redacted>" in text
 
 
+def test_a_json_line_in_a_specialist_log_tail_is_masked_by_key(session_dir):
+    # A tool result in process.log: JSON escaping puts \n before an assignment and \" around a keyed value.
+    result = 'ok\nLLM_GATEWAY_KEY=GATEWAYVALUE\n{"api_key": "KEYEDVALUE"}\nAuthorization: Basic BASICVALUE01\n'
+    line = {"type": "user", "message": {"content": [{"type": "tool_result", "content": result}]}}
+    log = session_dir / "runs" / "specialist" / "t-scout" / "process.log"
+    log.write_text(json.dumps(line) + "\n")
+    _, text = _section(_live(session_dir), {"kind": "task", "id": "t-scout"})
+    assert "tool_result" in text
+    assert not any(v in text for v in ("GATEWAYVALUE", "KEYEDVALUE", "BASICVALUE01")), text
+
+
 def test_a_log_that_may_not_be_read_is_said_so_not_shown_as_empty(session_dir, monkeypatch):
     real_open = Path.open
 
