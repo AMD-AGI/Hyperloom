@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 import re
@@ -33,10 +32,6 @@ from hyperloom.inference_optimizer.recipe_snapshot_constants import (
     RecipeIdentity,
     detect_framework_version,
     kb_hardware_slug,
-)
-from hyperloom.inference_optimizer.session.session_paths import (
-    recipe_kb_lessons_json,
-    recipe_kb_pitfalls_json,
 )
 
 
@@ -796,36 +791,12 @@ def _stamp_local_authority_row(
         log.exception("T0 anchor put_recipe raised unexpectedly")
 
 
-def _publish_warm_start_experience(
-    shared_state: Any,
-    session_dir: Path,
-    *,
-    identity: Mapping[str, Any],
-    context: Mapping[str, Any],
-) -> dict[str, list[dict[str, Any]]]:
-    """Snapshot the matched pitfalls and lessons, and hand the non-empty ones to SharedState."""
-    header = {
-        "workload": identity["model"],
-        "hw": identity["hardware"],
-        "framework": identity["framework_name"],
-    }
+def _publish_warm_start_experience(shared_state: Any, context: Mapping[str, Any]) -> dict[str, list[dict[str, Any]]]:
+    """Hand the matched pitfalls and lessons, the non-empty ones, to SharedState."""
     experience: dict[str, list[dict[str, Any]]] = {}
-    for key, required_key, json_path in (
-        ("pitfalls", "description", recipe_kb_pitfalls_json),
-        ("lessons", "statement", recipe_kb_lessons_json),
-    ):
+    for key, required_key in (("pitfalls", "description"), ("lessons", "statement")):
         rows = _experience_rows(context.get(key), required_key, key)
         experience[key] = rows
-        path = json_path(session_dir)
-        try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(
-                json.dumps({**header, key: rows}, indent=2),
-                encoding="utf-8",
-            )
-        except OSError as exc:
-            log.warning("warm_start_%s snapshot write failed: %s", key, exc)
-            continue
         if rows:
             setattr(shared_state, f"warm_start_{key}", rows)
     return experience
@@ -947,7 +918,7 @@ def run_t0_anchor(
     match, context = _warm_start_lookup(kb, shared_state, identity)
     shared_state.warm_start_recipe = match
     shared_state.warm_start_context = context
-    experience = _publish_warm_start_experience(shared_state, sd, identity=identity, context=context)
+    experience = _publish_warm_start_experience(shared_state, context)
 
     # Settled before the state save so the event stands even if the save fails: the lookup happened either way.
     if ws_recorder is not None:

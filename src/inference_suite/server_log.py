@@ -296,13 +296,6 @@ class LogCursor:
                 continue
             self.identities[path] = (stat.st_dev, stat.st_ino)
 
-    def open_log(self, path: str) -> bool:
-        """Begin reading ``path`` from its start, reporting whether it had not been read before."""
-        if path in self.offsets:
-            return False
-        self.offsets[path] = 0
-        return True
-
     def advance(self, server_log_path: str) -> LogScan:
         """Scan the bytes every watched log gained; replacing or truncating one is not activity."""
         found = LogScan(False, False)

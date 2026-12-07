@@ -728,27 +728,24 @@ def test_a_restart_closes_the_runs_sandboxes_that_no_unfinished_attempt_names(tm
     assert [info.sandbox_id for info in r.provider.find({}, role="measurement")] == [unfinished]
 
 
-@pytest.mark.parametrize("when", ["before it runs", "while it measures"])
-def test_a_restarted_application_that_withdraws_the_test_a_dead_one_left_ends_its_sandbox(tmp_path, when, r) -> None:
+def test_a_restarted_application_that_withdraws_the_test_a_dead_one_left_ends_its_sandbox(tmp_path, r) -> None:
     """A session taken up again after its process died withdraws the tests it left: the sandbox still measuring is
-    closed and gives its slot back, whether the withdrawal reaches the test before or after it re-attached."""
+    closed and gives its slot back when the withdrawal reaches the test after it re-attached (before it, in
+    ``test_hosted_withdraw``)."""
     call = make_call(tmp_path, point=point_yaml(tmp_path, fake_mode="hang"))
     _crash_mid_wait(r, call)
     left = r.backend.journal.latest("req-1")
     assert left.sandbox_id in {info.sandbox_id for info in r.provider.find({}, role="measurement")}
     backend = r.another_backend()
     result: list = []
-    if when == "before it runs":
-        backend.withdraw("req-1")
     worker = threading.Thread(target=lambda: result.append(backend.run_test(call)))
     worker.start()
     try:
-        if when == "while it measures":
-            deadline = time.monotonic() + 20
-            while backend.pool.active == 0 and time.monotonic() < deadline:
-                time.sleep(0.02)
-            assert backend.pool.active == 1, "the restarted application re-attached to the sandbox"
-            backend.withdraw("req-1")
+        deadline = time.monotonic() + 20
+        while backend.pool.active == 0 and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert backend.pool.active == 1, "the restarted application re-attached to the sandbox"
+        backend.withdraw("req-1")
     finally:
         worker.join(30)
     assert not worker.is_alive() and result[0].returncode == STOPPED_RETURNCODE
@@ -968,25 +965,27 @@ def test_a_sandbox_gone_error_from_the_provider_surfaces_as_lost(tmp_path, r) ->
     assert isinstance(SandboxGone("x"), Exception)
 
 
-def test_the_scores_of_an_accuracy_round_reach_the_outcome_from_the_signed_rounds_file(tmp_path, r) -> None:
-    _, outcome = _run(r, tmp_path, fake_accuracy="0.64")
+def test_the_scores_their_version_and_the_warnings_of_the_rounds_reach_the_outcome_from_the_signed_rounds_file(
+    tmp_path, r
+) -> None:
+    _, outcome = _run(
+        r,
+        tmp_path,
+        fake_accuracy="0.64",
+        fake_accuracy_version="lm_eval=0.4.13;gsm8k=3",
+        fake_warnings='["warmup_round_seed:1", "other", "warmup_round_seed:1"]',
+    )
     assert [x.phase for x in outcome.rounds] == ["measure", "accuracy"]
     assert outcome.rounds[0].accuracy == ()
-    assert outcome.rounds[1].accuracy == (AccuracyValue("gsm8k", "exact_match,flexible-extract", 0.64),)
-
-
-def test_the_version_of_a_score_reaches_the_outcome_from_the_signed_rounds_file(tmp_path, r) -> None:
-    _, outcome = _run(r, tmp_path, fake_accuracy="0.64", fake_accuracy_version="lm_eval=0.4.13;gsm8k=3")
     assert outcome.rounds[1].accuracy == (
         AccuracyValue("gsm8k", "exact_match,flexible-extract", 0.64, "lm_eval=0.4.13;gsm8k=3"),
     )
+    assert [x.nonfatal_warnings for x in outcome.rounds] == [
+        ("warmup_round_seed:1", "other", "warmup_round_seed:1"),
+        (),
+    ]
 
 
 def test_an_accuracy_round_without_scores_reaches_the_outcome_without_scores(tmp_path, r) -> None:
     _, outcome = _run(r, tmp_path, fake_accuracy="null")
     assert [(x.phase, x.accuracy) for x in outcome.rounds] == [("measure", ()), ("accuracy", ())]
-
-
-def test_the_warnings_of_a_round_reach_the_outcome_from_the_signed_rounds_file(tmp_path, r) -> None:
-    _, outcome = _run(r, tmp_path, fake_warnings='["warmup_round_seed:1", "other", "warmup_round_seed:1"]')
-    assert [x.nonfatal_warnings for x in outcome.rounds] == [("warmup_round_seed:1", "other", "warmup_round_seed:1")]

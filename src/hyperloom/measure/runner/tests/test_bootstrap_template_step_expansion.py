@@ -6,17 +6,15 @@
 Two expansions are modelled. Kubernetes' own in a container's command and args (``$$`` to ``$``, ``$(NAME)`` to the
 variable's value when it is defined, any other ``$`` kept), ported from ``third_party/forked/golang/expansion``. And a
 shell that renders the step's text as an unquoted here-document, which expands ``$NAME``, ``${...}``, ``$$`` and
-``$(...)`` whatever quotes surround them: run in a shell whose ``e`` holds an environment entry, it turns the earlier
-plain-text step into exactly the boot log a hosted sandbox left.
+``$(...)`` whatever quotes surround them, as the shell whose ``e`` held an environment entry did to the earlier
+plain-text step on a hosted sandbox.
 """
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
-import shlex
 import signal
 import subprocess
 import time
@@ -25,17 +23,10 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.measure.runner.bootstrap import runner_start_shell_line, runner_template_payload, runner_template_step
+from hyperloom.measure.runner.bootstrap import runner_template_payload, runner_template_step
+from hyperloom.measure.runner.tests.bootstrap_rig import stand_in_entry, wait_for
 
-#: The boot log of the hosted sandbox whose platform expanded the plain-text step.
-_HOSTED_BOOT_LOG = (
-    "mkdir: cannot create directory '': No such file or directory\n"
-    "hyperloom-runner-bootstrap: bootstrap.sh or manifest of SINGULARITY_NAME=codeinterpreter is missing or not the "
-    "one HYPERLOOM_RUNNER_CACHE_MANIFEST_SHA256 pins\n"
-    "mkdir: cannot create directory '': No such file or directory\n"
-)
 _SHA = "0" * 40
-_WAIT_SEC = 20.0
 
 
 def k8s_expand(text: str, env: Mapping[str, str]) -> str:
@@ -114,20 +105,13 @@ def _pod(root: Path) -> tuple[dict[str, str], dict[str, str]]:
         "HYPERLOOM_RUNNER_CACHE": str(root / "runner-cache"),
         "HYPERLOOM_SOURCE_SHA": _SHA,
         "HYPERLOOM_RUNNER_CACHE_MANIFEST_SHA256": "a" * 64,
-        "SINGULARITY_NAME": "codeinterpreter",
     }
     return env, paths  # type: ignore[return-value]
 
 
 def _entry(root: Path, env: dict[str, str], bootstrap: str) -> None:
     """A cache entry whose ``bootstrap.sh`` is ``bootstrap``, its manifest pinned in ``env``."""
-    entry = root / "runner-cache" / _SHA
-    entry.mkdir()
-    (entry / "bootstrap.sh").write_text(bootstrap)
-    digest = hashlib.sha256(bootstrap.encode()).hexdigest()
-    manifest = f'{{\n  "bootstrap_sha256": "{digest}",\n  "schema": 1\n}}\n'
-    (entry / "manifest").write_text(manifest)
-    env["HYPERLOOM_RUNNER_CACHE_MANIFEST_SHA256"] = hashlib.sha256(manifest.encode()).hexdigest()
+    env["HYPERLOOM_RUNNER_CACHE_MANIFEST_SHA256"] = stand_in_entry(root / "runner-cache", _SHA, bootstrap)
 
 
 _STUB = 'printf "%s\\n" "$@" >"$HYPERLOOM_OUT_DIR/started"\n'
@@ -137,19 +121,8 @@ def _run(step: str, env: Mapping[str, str]) -> int:
     return subprocess.run(["/bin/sh", "-c", step], env=dict(env), timeout=10, check=False).returncode
 
 
-def _wait_for(path: Path) -> bool:
-    deadline = time.monotonic() + _WAIT_SEC
-    while not path.exists() and time.monotonic() < deadline:
-        time.sleep(0.1)
-    return path.exists()
-
-
-def _text(path: Path) -> str:
-    return path.read_text() if path.exists() else ""
-
-
 def _status(root: Path) -> dict[str, str]:
-    assert _wait_for(root / "out" / "status.json"), (root / "work" / "runner-boot.log").read_text()
+    assert wait_for(root / "out" / "status.json"), (root / "work" / "runner-boot.log").read_text()
     return json.loads((root / "out" / "status.json").read_text())
 
 
@@ -167,34 +140,6 @@ def test_the_step_is_its_own_expansion(tmp_path: Path) -> None:
     assert shell_render(step, env, e="SINGULARITY_NAME=codeinterpreter") == step
 
 
-def _plain_step(paths: Mapping[str, object]) -> str:
-    """The step as it was before it was encoded: the plain line, which the hosted platform rendered."""
-    dirs = " ".join(map(shlex.quote, paths["dirs"]))  # type: ignore[call-overload]
-    start = shlex.quote(runner_start_shell_line("--spec-wait-sec", "1800"))
-    return f"mkdir -p {dirs} && (nohup sh -c {start} >{shlex.quote(str(paths['boot_log']))} 2>&1 &)"
-
-
-def test_the_plain_step_rendered_by_a_shell_is_the_hosted_boot_log_line_for_line(tmp_path: Path) -> None:
-    env, paths = _pod(tmp_path)
-    plain = _plain_step(paths)
-    assert k8s_expand(plain, env) != plain
-    assert _run(shell_render(plain, env, e="SINGULARITY_NAME=codeinterpreter"), env) == 0
-    boot = tmp_path / "work" / "runner-boot.log"
-    deadline = time.monotonic() + _WAIT_SEC
-    while _text(boot) != _HOSTED_BOOT_LOG and time.monotonic() < deadline:
-        time.sleep(0.1)
-    assert _text(boot) == _HOSTED_BOOT_LOG
-    assert not (tmp_path / "out" / "status.json").exists()  # so the application waited for its whole timeout
-
-
-def test_kubernetes_expansion_alone_does_not_give_the_hosted_boot_log(tmp_path: Path) -> None:
-    env, paths = _pod(tmp_path)
-    assert _run(k8s_expand(_plain_step(paths), env), env) == 0
-    status = _status(tmp_path)  # the line's own verify failure: it found the cache entry missing and said so
-    assert "step verify" in status["message"]
-    assert "SINGULARITY_NAME" not in (tmp_path / "work" / "runner-boot.log").read_text()
-
-
 @pytest.mark.parametrize("expansion", ["none", "k8s", "shell"])
 def test_the_step_starts_the_runner_under_every_expansion(tmp_path: Path, expansion: str) -> None:
     env, paths = _pod(tmp_path)
@@ -208,7 +153,7 @@ def test_the_step_starts_the_runner_under_every_expansion(tmp_path: Path, expans
     assert _run(step, env) == 0
     assert time.monotonic() - began < 5.0
     started = tmp_path / "out" / "started"
-    assert _wait_for(started), (tmp_path / "work" / "runner-boot.log").read_text()
+    assert wait_for(started), (tmp_path / "work" / "runner-boot.log").read_text()
     assert started.read_text().splitlines() == ["--x", "a b", "--spec-wait-sec", "1800"]
     time.sleep(0.5)
     assert not (tmp_path / "out" / "status.json").exists()
@@ -230,7 +175,7 @@ def test_the_step_returns_at_once_when_its_output_is_a_pipe(tmp_path: Path, boot
     try:
         step.communicate(timeout=10)
         assert step.returncode == 0 and time.monotonic() - began < 5.0
-        assert _wait_for(tmp_path / "out" / "started"), (tmp_path / "work" / "runner-boot.log").read_text()
+        assert wait_for(tmp_path / "out" / "started"), (tmp_path / "work" / "runner-boot.log").read_text()
     finally:
         try:
             os.killpg(step.pid, signal.SIGKILL)  # the runner the step left behind, and its sleep

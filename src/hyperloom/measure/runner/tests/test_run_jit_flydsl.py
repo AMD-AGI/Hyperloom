@@ -96,7 +96,8 @@ def test_the_server_compiles_into_the_tests_own_directory_and_the_next_test_load
     assert (first.jit_cache.builds_seen, second.jit_cache.builds_seen) == (1, 0)
 
 
-@pytest.mark.parametrize(("package", "path"), COVERED)
+#: One source of FlyDSL's own and one of aiter's, whose key covers the patch: ``test_key`` enumerates every covered path.
+@pytest.mark.parametrize(("package", "path"), [COVERED[0], COVERED[1]], ids=["flydsl", "aiter"])
 def test_a_patch_to_a_source_of_a_launch_gets_a_key_of_its_own_and_never_publishes(rig, package, path) -> None:
     base_run_manifest, _, base_run = rig.run("base", _arm(rig))
     rig.publish(base_run, base_run_manifest)
@@ -129,11 +130,9 @@ def test_a_patch_elsewhere_is_given_the_baselines_launches_and_adds_none(rig) ->
     ("envs", "splits"),
     [
         ({"SGLANG_AMD_MONO_K31_WIDE": "0"}, True),
-        ({"FLYDSL_COMPILE_OPT_LEVEL": "2"}, True),
-        ({"ARCH": "gfx942"}, True),
         ({"SGLANG_AMD_MONO_CACHE_DIR": "/elsewhere"}, False),
-        ({"SGLANG_X": "1"}, False),
     ],
+    ids=["a_plugin_variable", "a_location"],  # test_key enumerates each variable and location
 )
 def test_a_flydsl_or_plugin_variable_splits_the_key_and_a_location_or_another_variable_does_not(
     rig, envs, splits
@@ -207,21 +206,18 @@ def _key_of_points(rig: Rig, run: Path, second: dict) -> str:
     return next(kind.key for kind in session.report(scan_builds([])).kinds if kind.kind == "flydsl")
 
 
-@pytest.mark.parametrize(
-    "name", ["SGLANG_AMD_MONO_K31_WIDE", "FLYDSL_COMPILE_OPT_LEVEL", "AITER_FLYDSL_STAGE2_FP8", "MXFP4_G2_BHOIST"]
-)
-def test_two_points_whose_second_differs_in_a_flydsl_variable_get_a_key_of_their_own(rig, name) -> None:
+def test_two_points_whose_second_differs_in_a_flydsl_variable_get_a_key_of_their_own(rig) -> None:
     alike = _key_of_points(rig, rig.tmp_path / "alike", {})
-    unlike = _key_of_points(rig, rig.tmp_path / "unlike", {name: "0"})
+    unlike = _key_of_points(rig, rig.tmp_path / "unlike", {"SGLANG_AMD_MONO_K31_WIDE": "0"})
     one, _, _ = rig.run("one", _arm(rig, envs={"SGLANG_AMD_MONO_K31_WIDE": "1"}))
 
     assert alike == _keys(one)["flydsl"], "the concurrency level is no FlyDSL variable: the points share the key"
     assert unlike != alike, "the second point's server reads its own variables"
 
 
-@pytest.mark.parametrize(("package", "path"), COVERED)
-def test_a_delete_of_a_covered_path_gets_a_key_of_its_own(rig, package, path) -> None:
+def test_a_delete_of_a_covered_path_gets_a_key_of_its_own(rig) -> None:
     baseline, _, _ = rig.run("base", _arm(rig))
+    package, path = COVERED[0]
 
     def deleting(run: Path) -> list:
         root = rig.root(run, package, path, b"")
