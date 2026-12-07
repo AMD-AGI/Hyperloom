@@ -76,7 +76,7 @@ def build_parser() -> argparse.ArgumentParser:
         FINAL_ONLY_COMMAND,
         help=(
             "Emergency recovery: run FINAL and CLOSE over a session directory that ended before FINAL, a session"
-            " killed with its machine included. It rewrites that session's report, dashboard, breakdown and"
+            " killed with its machine included. It rewrites that session's report, breakdown and"
             " manifest, and exits as that session did, so a session that did not run its course still fails."
             " Refused if the session is still running, already chose in FINAL, or was written by another tree than"
             " this one."

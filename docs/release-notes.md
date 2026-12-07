@@ -22,6 +22,15 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **A multi-branch session no longer writes a dashboard.** EXPLORE no longer
+  rebuilds `MB-dashboard/dashboard.html` and `dashboard.json` after each judge
+  call, CLOSE and `final-only` no longer write them, `MB-report.json` drops
+  `exports.dashboard` and `MB-report.md` its `Dashboard:` line. Nothing in a
+  session read the page: the judge, the open areas and the playbook read the
+  blackboard. `MB-reports/frontier.jsonl` no longer gets a second line after
+  each judge call from the rebuild. `MB-reports/session_breakdown.json` and
+  `MB-scheduling/MB-decisions.jsonl` are written as before. See
+  [Upgrade](reference/upgrade.md).
 - **`XDIT_QUALITY_REF` and `XDIT_QUALITY_REF_WRITE` are no longer read or
   written.** The scriptable quality gate's reference path is read only from
   `HYPERLOOM_QUALITY_REF` / `HYPERLOOM_QUALITY_REF_WRITE`, the names it was
