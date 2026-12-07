@@ -206,6 +206,46 @@ def test_a_proposal_listing_one_unwritten_table_beside_a_written_one_is_still_dr
     assert missing in dropped[0]
 
 
+# ---- proposals that name a file of the session (--no-source-changes) ------------
+def test_a_proposal_whose_setting_names_a_session_file_is_dropped(tmp_path):
+    """The file is what would be kept, whichever setting names it: a server argument or an environment variable."""
+    session = tmp_path / "session"
+    written = session / "runs" / "specialist" / "spec-1" / "worktree" / "scratch" / "template.jinja"
+    shipped = tmp_path / "image" / "default.csv"
+    payload = {
+        "proposal_set": [
+            {"name": "templated", "extra_args": f"--chat-template {written}"},
+            {"name": "tuned", "extra_envs": {"AITER_CONFIG_GEMM_BF16": str(written.with_name("tuned.csv"))}},
+            {"name": "shipped", "extra_envs": {"AITER_CONFIG_GEMM_BF16": str(shipped)}},
+            {"name": "flag-only", "extra_args": "--max-num-seqs 64", "extra_envs": {"VLLM_USE_V1": "1"}},
+        ]
+    }
+
+    dropped = ps.drop_session_file_proposals(payload, session)
+
+    assert [p["name"] for p in payload["proposal_set"]] == ["shipped", "flag-only"]
+    assert [d.split(":")[0] for d in dropped] == ["proposal 'templated'", "proposal 'tuned'"]
+    assert "server arguments name a file under the session directory" in dropped[0]
+    assert "AITER_CONFIG_GEMM_BF16 name a file under the session directory" in dropped[1]
+    assert all("--no-source-changes" in d for d in dropped)
+    assert ps.drop_session_file_proposals({"proposal_set": "not a list"}, session) == []
+
+
+def test_admission_drops_session_file_proposals_only_when_given_the_session_directory(tmp_path):
+    session = tmp_path / "session"
+    proposal = {"name": "templated", "extra_args": f"--chat-template {session / 'template.jinja'}"}
+    vetted: tuple = ([], [], {}, False)
+
+    untouched = {"proposal_set": [dict(proposal)]}
+    assert ps.admit_payload(untouched, vetted, {}).session_files == []
+    assert untouched["proposal_set"] == [proposal] and "proposals_naming_session_file" not in untouched
+
+    refused = {"proposal_set": [dict(proposal)]}
+    report = ps.admit_payload(refused, vetted, {}, session)
+    assert refused["proposal_set"] == [] and report.session_files == refused["proposals_naming_session_file"]
+    assert any(note.startswith("proposal_names_session_file:proposal 'templated'") for note in report.notes())
+
+
 def test_admit_payload_books_the_gate_and_reports_the_env_drops(tmp_path):
     missing = str(tmp_path / "never_written.csv")
     payload = {

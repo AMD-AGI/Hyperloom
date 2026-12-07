@@ -163,3 +163,27 @@ async def test_no_enqueue_when_it_must_not_run():
     for fp in blocked:
         await fp._maybe_bench_untested_proposals()
         assert not _explores(fp)
+
+
+@pytest.mark.parametrize("no_source_changes", [True, False])
+async def test_a_proposal_naming_a_session_file_is_not_benched_under_no_source_changes(tmp_path, no_source_changes):
+    """The automatic bench asks no admission of its own: the proposal is dropped when the specialist's payload is
+    admitted, so the queue this bench reads never holds it."""
+    from hyperloom.orchestrator.specialists import patch_safety
+
+    session = tmp_path / "session"
+    template = session / "runs" / "specialist" / "spec-1" / "scratch" / "template.jinja"
+    payload = {
+        "proposal_set": [
+            {"name": "templated", "extra_args": f"--chat-template {template}", "reason": "why"},
+            {"name": "plain", "extra_args": "--plain", "reason": "why"},
+        ]
+    }
+    patch_safety.admit_payload(payload, ([], [], {}, False), {}, session if no_source_changes else None)
+    fp = _phase(rounds=[{**_round(), "proposal_set": payload["proposal_set"]}])
+
+    await fp._maybe_bench_untested_proposals()
+
+    (call,) = _explores(fp)
+    benched = sorted(v["name"] for v in call["params"]["grid"])
+    assert benched == (["plain"] if no_source_changes else ["plain", "templated"])

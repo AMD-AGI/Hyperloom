@@ -915,7 +915,19 @@ class SpecialistRunner:
                 patch_roots=sub_result.patch_roots,
             ),
         )
-        return notes + _patch_safety.admit_payload(done_payload, vetted, sub_result.patch_roots).notes()
+        return notes + self._patch_safety_notes(ctx, done_payload, vetted, sub_result.patch_roots)
+
+    def _patch_safety_notes(
+        self, ctx: RunnerContext, done_payload: dict[str, Any], vetted: Any, patch_roots: dict[str, str]
+    ) -> list[str]:
+        """Apply the patch-safety gate to ``done_payload`` in place; its audit notes.
+
+        Under ``--no-source-changes`` a proposal may not name a file of this session. An enablement round is
+        left to ``integrate_patch``, which skips such a fix and ends the lane on it.
+        """
+        params = ctx.task.params or {}
+        refused = self.session_dir if params.get("no_source_changes") and not params.get("enablement") else None
+        return _patch_safety.admit_payload(done_payload, vetted, patch_roots, refused).notes()
 
     # Worktree helpers
     def _maybe_setup_worktree(

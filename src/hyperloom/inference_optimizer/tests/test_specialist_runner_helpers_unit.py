@@ -240,6 +240,28 @@ def _finalize(r, tmp_path, payload, params=None):
     return result, json.loads((tmp_path / "specialist_done.json").read_text(encoding="utf-8"))
 
 
+@pytest.mark.parametrize(
+    ("params", "kept"),
+    [
+        ({"no_source_changes": True}, False),
+        ({}, True),
+        # An enablement round is left to integrate_patch, which skips such a fix and ends the lane on it.
+        ({"no_source_changes": True, "enablement": True}, True),
+    ],
+    ids=["under the flag", "without the flag", "an enablement round"],
+)
+def test_a_proposal_naming_a_session_file_is_dropped_under_no_source_changes(tmp_path, params, kept):
+    session = tmp_path / "session"
+    proposal = {"name": "templated", "extra_args": f"--chat-template {session / 'runs' / 'template.jinja'}"}
+    payload = {"proposal_set": [dict(proposal), {"name": "plain", "extra_args": "--max-num-seqs 64"}], "summary": "s"}
+
+    _result, done = _finalize(_runner(session_dir=session), tmp_path, payload, params)
+
+    names = [p["name"] for p in done["proposal_set"]]
+    assert names == (["templated", "plain"] if kept else ["plain"])
+    assert ("proposals_naming_session_file" in done) is not kept
+
+
 def _vetted_by_finalize(tmp_path, monkeypatch, sub_result, **prep):
     """The patch lists ``_finalize`` hands the patch-safety gate for ``sub_result``."""
     vetted: list[list[str]] = []

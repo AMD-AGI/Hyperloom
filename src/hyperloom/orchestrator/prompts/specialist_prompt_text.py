@@ -27,6 +27,12 @@ KEPT_LAUNCH_CONFIG_ONLY_ROW = (
     "wrote; deliver configuration proposals."
 )
 
+#: Mandate row of a research-mode specialist in a ``--no-source-changes`` session: it delivers proposals only.
+KEPT_PROPOSALS_ONLY_ROW = (
+    "- kept: only server arguments and environment variables (`--no-source-changes`). A proposal with a setting "
+    "that names a file you wrote is dropped."
+)
+
 #: Closing block of the enablement playbook in a ``--no-source-changes`` session: which rung is kept, and what the
 #: session does with a fix above it.
 ENABLEMENT_LAUNCH_CONFIG_ONLY_LINES: tuple[str, ...] = (

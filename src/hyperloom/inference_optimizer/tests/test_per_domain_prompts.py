@@ -721,3 +721,22 @@ def test_a_patch_mode_mandate_says_only_configuration_is_kept_exactly_under_no_s
     text = system + "\n" + user
     assert ("deliver configuration proposals" in text) is no_source_changes
     assert ("Altitude — where the durable wins are" in text) is not no_source_changes
+
+
+@pytest.mark.parametrize("no_source_changes", [True, False])
+def test_a_research_mode_mandate_says_what_is_kept_exactly_under_no_source_changes(no_source_changes):
+    """Research is the common mode under the flag; its proposals are what the session benches."""
+    domain = get_domain("serving_specialist")
+    inp = SpecialistPromptInputs(
+        domain=domain,
+        mode="research",
+        gap_canonical_id="gap.serving.example",
+        gap_symptom="example symptom",
+        framework="vllm",
+        workspace_path="/tmp/test/serving",
+        no_source_changes=no_source_changes,
+    )
+    system, user = build_specialist_prompts(inp)
+    text = system + "\n" + user
+    assert ("A proposal with a setting that names a file you wrote is dropped." in text) is no_source_changes
+    assert "deliver configuration proposals" not in text

@@ -23,14 +23,14 @@ import re
 import subprocess
 import tempfile
 import tokenize
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 from hyperloom_common.fs_utils import read_bytes_nofollow
 from hyperloom_common.git_safety import repo_root, safe_directory_args
-from hyperloom.common.env_safety import ungrounded_env_file_reason
+from hyperloom.common.env_safety import launch_settings_naming_path_under, ungrounded_env_file_reason
 from hyperloom_common.unified_diff import strip_diff_path, strip_path_components
 
 
@@ -440,6 +440,7 @@ class PatchSafetyReport:
     ungrounded: list[dict[str, str]] = field(default_factory=list)
     grounding: dict[str, str] = field(default_factory=dict)
     env_ungrounded: list[str] = field(default_factory=list)
+    session_files: list[str] = field(default_factory=list)
 
     def notes(self) -> list[str]:
         """Render audit notes for SpecialistRunResult / session_breakdown.
@@ -475,6 +476,8 @@ class PatchSafetyReport:
             out.append("patch_safety_stale:" + ",".join(stale[:8]))
         if self.env_ungrounded:
             out.append("proposal_env_file_missing:" + "; ".join(self.env_ungrounded[:4]))
+        if self.session_files:
+            out.append("proposal_names_session_file:" + "; ".join(self.session_files[:4]))
         return out
 
 
@@ -715,13 +718,41 @@ def drop_env_ungrounded_proposals(payload: dict[str, Any]) -> list[str]:
     the backstop for values no proposal carried. A replayed recipe's refs are not an exception to it: warm replay
     re-grounds them onto this run's downloaded files, dropping what it cannot read, before the grid sees them.
     """
+    return _drop_proposals(payload, lambda proposal: ungrounded_env_file_reason(proposal.get("extra_envs")))
+
+
+def drop_session_file_proposals(payload: dict[str, Any], session_dir: Path) -> list[str]:
+    """Remove the ``proposal_set`` entries with a setting that names a file under ``session_dir``; why, per entry.
+
+    A ``--no-source-changes`` session keeps no file it wrote, and a setting that points the server at one keeps it by
+    name. The entry is refused here, where its value enters and the orchestrator hears why, so no bench of the
+    proposal queue ever holds it. ``integrate_patch`` asks the same of a deliverable.
+    """
+
+    def refusal(proposal: dict[str, Any]) -> str | None:
+        envs = proposal.get("extra_envs")
+        naming = launch_settings_naming_path_under(
+            session_dir, str(proposal.get("extra_args") or ""), envs if isinstance(envs, dict) else None
+        )
+        if not naming:
+            return None
+        return (
+            f"{', '.join(naming)} name a file under the session directory; --no-source-changes keeps server arguments "
+            "and environment variables only, not a file this session wrote"
+        )
+
+    return _drop_proposals(payload, refusal)
+
+
+def _drop_proposals(payload: dict[str, Any], refusal: Callable[[dict[str, Any]], str | None]) -> list[str]:
+    """Remove the ``proposal_set`` entries ``refusal`` gives a reason for; that reason per entry, led by its name."""
     proposals = payload.get("proposal_set")
     if not isinstance(proposals, list):
         return []
     kept: list[Any] = []
     dropped: list[str] = []
     for proposal in proposals:
-        reason = ungrounded_env_file_reason(proposal.get("extra_envs")) if isinstance(proposal, dict) else None
+        reason = refusal(proposal) if isinstance(proposal, dict) else None
         if reason is None:
             kept.append(proposal)
             continue
@@ -735,13 +766,18 @@ def admit_payload(
     payload: dict[str, Any],
     vetted: tuple[list[str], list[dict[str, str]], dict[str, str], bool],
     patch_roots: dict[str, str],
+    session_files_refused_under: Path | None = None,
 ) -> PatchSafetyReport:
     """Apply the patch-safety gate to a specialist_done ``payload`` in place; the report of what it found.
 
-    It books what :func:`vet_patches` kept and drops the proposals whose env files are missing.
+    It books what :func:`vet_patches` kept and drops the proposals whose env files are missing, and, when
+    ``session_files_refused_under`` names the session directory, those with a setting that names a file there.
     """
     kept, ungrounded, grounding, spans_roots = vetted
     env_ungrounded = drop_env_ungrounded_proposals(payload)
+    session_files = (
+        drop_session_file_proposals(payload, session_files_refused_under) if session_files_refused_under else []
+    )
     payload["patches_written"] = kept
     if patch_roots:
         payload["patch_roots"] = {p: r for p, r in patch_roots.items() if p in kept}
@@ -749,12 +785,15 @@ def admit_payload(
         payload["patches_ungrounded"] = [d["detail"] for d in ungrounded[:8]]
     if env_ungrounded:
         payload["proposals_env_ungrounded"] = env_ungrounded[:8]
+    if session_files:
+        payload["proposals_naming_session_file"] = session_files[:8]
     if spans_roots:
         payload["patches_span_multiple_roots"] = True
     return PatchSafetyReport(
         ungrounded=ungrounded,
         grounding=grounding,
         env_ungrounded=env_ungrounded,
+        session_files=session_files,
     )
 
 
@@ -771,6 +810,7 @@ __all__ = [
     "SPECIALIST_WORK_ARTIFACT_PATHSPECS",
     "admit_payload",
     "drop_env_ungrounded_proposals",
+    "drop_session_file_proposals",
     "is_unified_diff",
     "patch_escapes_tree",
     "patch_file_targets",

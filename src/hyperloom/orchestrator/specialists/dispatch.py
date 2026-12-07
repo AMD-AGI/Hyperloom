@@ -38,6 +38,7 @@ __all__ = ["SpecialistDispatchCollaborator"]
 _ADMISSION_DROPS: tuple[tuple[str, str], ...] = (
     ("patches_ungrounded", "patch_targets_ungrounded"),
     ("proposals_env_ungrounded", "proposal_env_file_missing"),
+    ("proposals_naming_session_file", "proposal_names_session_file"),
 )
 
 #: Domains whose focus reads the target's ``config.json`` summary from ``model_info``.

@@ -83,8 +83,9 @@ def explore_session_file_denial(
     """Refuse, under ``--no-source-changes``, an explore with a variant whose setting names a file of this session.
 
     Everything a specialist or a stage writes lands under the session directory, so a setting that points the server
-    there carries that file into the kept launch by name: a tuned table, a template, a script. The integrate gate
-    refuses the same file when it arrives as a deliverable; a grid is the other way a setting reaches a kept step.
+    there carries that file into the kept launch by name: a tuned table, a template, a script. A specialist's
+    proposal with such a setting is dropped when its payload is admitted, and ``integrate_patch`` skips a
+    deliverable that carries one; this answers for a grid the coordinator writes itself.
     """
     if action_name != EXPLORE_ACTION_NAME or not getattr(shared_state, "no_source_changes", False):
         return None

@@ -36,6 +36,7 @@ from .specialist_prompt_text import (
     IDENTITY_MANDATE_LINES,
     ENABLEMENT_LAUNCH_CONFIG_ONLY_LINES,
     KEPT_LAUNCH_CONFIG_ONLY_ROW,
+    KEPT_PROPOSALS_ONLY_ROW,
     ORCHESTRATOR_CHANNEL_LINES,
     PATCH_FIELD_LINES,
     PROPOSAL_SET_RULES,
@@ -381,6 +382,13 @@ def _cross_domain_block(inp: SpecialistPromptInputs) -> list[str]:
     ]
 
 
+def _mandate_kept_row(inp: SpecialistPromptInputs) -> list[str]:
+    """What a ``--no-source-changes`` session keeps, as the dispatch delivers it: patches or proposals only."""
+    if not inp.no_source_changes:
+        return []
+    return [KEPT_LAUNCH_CONFIG_ONLY_ROW if _authors_patches(inp) else KEPT_PROPOSALS_ONLY_ROW]
+
+
 # Section 0 — Mandate (deliverable contract + run status)
 def _section_mandate(inp: SpecialistPromptInputs) -> list[str]:
     """Render §0: deliverable contract, run status, and task-kind brief."""
@@ -404,7 +412,7 @@ def _section_mandate(inp: SpecialistPromptInputs) -> list[str]:
     ]
     if anchor:
         rows.append(f"- anchor: `{anchor}`")
-    rows.extend([KEPT_LAUNCH_CONFIG_ONLY_ROW] if inp.no_source_changes and _authors_patches(inp) else [])
+    rows.extend(_mandate_kept_row(inp))
     rows.extend(_mandate_run_status(inp))
 
     rows.extend(
