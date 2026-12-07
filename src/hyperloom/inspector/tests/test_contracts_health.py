@@ -108,18 +108,22 @@ async def test_failed_variant_outcome_is_matched_to_its_progress_note(tmp_path: 
     )
 
 
+@pytest.mark.parametrize("kind", ["explore", "integrate_patch"])
 @pytest.mark.parametrize("name", ["mnbt_8192", "max-num-seqs=64 tp=2"])
-async def test_a_failed_variant_s_server_log_is_found(tmp_path: Path, name: str) -> None:
+async def test_a_failed_variant_s_server_log_is_found(tmp_path: Path, name: str, kind: str) -> None:
     from hyperloom.inference_optimizer.session.session_paths import runs_dir, variant_slug
     from hyperloom.orchestrator.actions.executors.grid._grid_base import variant_slot
 
     session = producers.new_session(tmp_path)
     notes = producers.variant_progress_notes([name], ["failed"], [None])
     async with producers.coordinator_db(session) as coord:
-        task = await producers.run_task(coord, producers.TaskRun(kind="explore", progress=notes))
-    # explore.py names the slot f"v{idx:02d}_{variant_slug(gv.name)}"; run_grid puts the variant's own slot below it.
-    slot = runs_dir(session, "explore", task.task_id) / f"v00_{variant_slug(name)}"
-    log = variant_slot(slot, 0, name) / "suite_run_0" / "server.log"
+        task = await producers.run_task(coord, producers.TaskRun(kind=kind, progress=notes))
+    grid_root = runs_dir(session, kind, task.task_id)
+    if kind == "explore":
+        # explore.py names its slot f"v{idx:02d}_{variant_slug(gv.name)}" and runs the grid below it; integrate_patch
+        # runs the grid on its task's run directory, so the grid runner's own slot is the unit's directory.
+        grid_root = grid_root / f"v00_{variant_slug(name)}"
+    log = variant_slot(grid_root, 0, name) / "suite_run_0" / "server.log"
     log.parent.mkdir(parents=True)
     log.write_text("INFO start\nRuntimeError: HIP out of memory\n", encoding="utf-8")
     units = producers.watch(session).tasks_at(float("inf"))[0]["progress"]["units"]

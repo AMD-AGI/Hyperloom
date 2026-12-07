@@ -24,7 +24,6 @@ import contextlib
 import json
 import logging
 import os
-import re
 import socket
 import threading
 import time
@@ -684,15 +683,17 @@ def _conversation_matches(rec: dict, call_id: str, task_id: str, turn: str) -> b
 
 
 def _unit_dirs(base: Path, label: str) -> list[Path]:
-    """The directories directly below a task's *base* that hold unit *label*'s logs: a variant's slot,
-    ``v<NN>_<variant_slug(label)>`` with two or more digits as ``{index:02d}`` writes them, matched whole so variant
-    ``tp2`` does not take ``x_tp2``'s slot, and a baseline round's ``<label>_round``."""
-    slot = re.compile(rf"v\d{{2,}}_{re.escape(variant_slug(label))}")
+    """The directories directly below a task's *base* that hold unit *label*'s logs: a variant's slot, whose slug
+    (:func:`derive.variant_slot_slug`) is ``variant_slug(label)`` whole, so variant ``tp2`` does not take ``x_tp2``'s
+    slot, and a baseline round's ``<label>_round``."""
+    slug = variant_slug(label)
     try:
         children = list(base.iterdir())
     except FileNotFoundError:
         return []
-    return [d for d in children if d.is_dir() and (slot.fullmatch(d.name) or d.name == f"{label}_round")]
+    return [
+        d for d in children if d.is_dir() and (derive.variant_slot_slug(d.name) == slug or d.name == f"{label}_round")
+    ]
 
 
 def _read_jsonl(path: Path) -> list[dict]:
