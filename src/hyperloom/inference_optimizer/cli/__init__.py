@@ -12,12 +12,13 @@ import logging
 import os
 import sys
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 from hyperloom_common import gpu_card
 from hyperloom_common.llm import llm_config
+from hyperloom.common.reexec import ReexecRoots
 from hyperloom_common.env import EnvValueError, env_bool
 from hyperloom.common import agent_isolation
 from hyperloom.common.gpu_partition import PartitionModel
@@ -153,6 +154,84 @@ from .session_setup import (
 def _orchestration_rules_fragment_path() -> Path:
     """Path to the rules-only ``orchestration.md`` fragment consumed by ``prompt_builder``."""
     return asset_system_prompts_dir() / "orchestration.md"
+
+
+def reexec_roots(argv: list[str]) -> ReexecRoots:
+    """What an ``optimize`` run writes and reads, from its own flags (see :mod:`hyperloom.common.reexec`)."""
+    from ..session.paths import workspace_root
+
+    if {"-h", "--help"} & set(argv):
+        return ReexecRoots()
+    try:
+        args, _ = _build_parser().parse_known_args(argv)
+    except SystemExit:
+        # Malformed; the strict parse inside the sandbox is what reports it.
+        return ReexecRoots()
+    except RecursionError:
+        # An argument file that expands to itself: argparse's @file expansion follows it
+        # without a depth limit. Nothing can be derived, and declaring no roots is what lets
+        # the parse inside report the real problem rather than this traceback.
+        return ReexecRoots()
+    if getattr(args, "command", "") != "optimize":
+        return ReexecRoots()
+    writable = [workspace_root().absolute()]
+    framework_path = args.framework_path or os.environ.get("FRAMEWORK_REPO_PATH", "").strip()
+    if framework_path:
+        writable.append(Path(framework_path).expanduser().resolve())
+    readonly: list[Path] = []
+    if args.model and Path(args.model).expanduser().exists():
+        model = Path(args.model).expanduser().resolve()
+        readonly.append(model if model.is_dir() else model.parent)
+    scripts = args.benchmark_scripts_dir or os.environ.get("HYPERLOOM_BYPASS_SCRIPTS_DIR", "").strip()
+    if scripts:
+        readonly.append(Path(scripts).expanduser().resolve())
+    # The declared boundary answers the rest. Whatever a benchmark reads from outside the
+    # session -- a model script, its working directory, its interpreter -- is already named
+    # by --extra-read-path for the specialist sandbox, so the outer one does not have to know
+    # any workspace's layout to find it. Reading a prepared workspace's own config here would
+    # put knowledge of one tool's file format back into core.
+    writable += _declared(getattr(args, "allowed_write_path", None))
+    readonly += _declared(getattr(args, "extra_read_path", None))
+    readonly += _argument_files(argv)
+    return ReexecRoots(writable=tuple(writable), readonly=tuple(readonly))
+
+
+def _argument_files(argv: Sequence[str]) -> list[Path]:
+    """Every ``@file`` the parser expands, which the process inside the sandbox expands again.
+
+    The outer process reads the argument file to derive these roots, then re-executes, and the
+    inner process parses the same command line from inside the sandbox. A file that is not
+    bound there fails with a bare "No such file or directory" naming a path that plainly
+    exists outside, which reads as a typo rather than an unbound mount. Binding it read-only
+    removes the trap instead of documenting it.
+
+    Expansion is recursive in argparse, so a file naming another is followed too.
+    """
+    found: list[Path] = []
+    seen: set[Path] = set()
+    pending = [token[1:] for token in argv if len(token) > 1 and token.startswith("@")]
+    while pending:
+        path = Path(pending.pop()).expanduser()
+        if not path.is_file() or (resolved := path.resolve()) in seen:
+            continue
+        seen.add(resolved)
+        found.append(resolved)
+        try:
+            lines = resolved.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue  # the parse reports an unreadable argument file on its own terms
+        pending += [line.strip()[1:] for line in lines if len(line.strip()) > 1 and line.strip().startswith("@")]
+    return found
+
+
+def _declared(values) -> list[Path]:
+    """Operator-declared paths that exist, resolved; the launch itself reports the rest."""
+    resolved = []
+    for value in values or ():
+        path = Path(str(value)).expanduser()
+        if path.exists():
+            resolved.append(path.resolve())
+    return resolved
 
 
 def _objective_summary_for_prompt(objective: Objective) -> tuple[str, float | str | None]:

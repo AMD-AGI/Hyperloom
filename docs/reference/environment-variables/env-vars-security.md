@@ -249,3 +249,17 @@ under it; a spec measured there ends before anything starts while one of them wo
 The tests that launch real sandboxes (marker `agent_isolation`) skip on a host without bubblewrap or a user namespace
 for it; with `HYPERLOOM_REQUIRE_ISOLATION_TESTS=1`, which CI sets after allowing unprivileged user namespaces, they
 fail instead.
+
+## Confining the whole run (`HYPERLOOM_REEXEC*`)
+
+A different thing from the agent isolation above, which bounds what a specialist may reach, and from the `HYPERLOOM_SANDBOX_*` variables on the [Hosted run inputs](env-vars-hosted-inputs.md) page, which configure the hosted measurement-sandbox service. These re-execute the operator's own `hyperloom` process inside bubblewrap, bounding what the *run* can touch; the per-agent sandboxes still apply inside it, and nest.
+
+| Variable | Required | Meaning |
+|---|---|---|
+| `HYPERLOOM_REEXEC` | No | `off` (default) or `bwrap`. Any other value refuses the run rather than leaving it unconfined. Must be exported in the real environment: the `.env` is read after the re-exec, so it cannot request or disable one. |
+| `HYPERLOOM_REEXEC_WRITABLE`<br>`HYPERLOOM_REEXEC_READONLY` | No | `os.pathsep`-separated paths bound writable / read-only, beside the ones the sub-command derives from its own flags. Republished with the derived set so the in-sandbox check covers both. |
+| `HYPERLOOM_REEXEC_TMP` | No | An existing directory to take the sandbox's `/tmp` from; the host's `/tmp` when unset. Worth setting when `/tmp` is a small partition — an AOTInductor build unpacks its package there on every load. |
+| `HYPERLOOM_REEXEC_BWRAP` | No | The bubblewrap to use, when the one first on `PATH` is not the one wanted. A host that installs a `bwrap` wrapper for something else — an IDE's own sandbox — leaves it ahead of `/usr/bin/bwrap`, and the probe then judges the wrapper. The refusal names the binary it probed and points here. |
+| `HYPERLOOM_REEXEC_ACTIVE` | Set by the sandbox | Marks the process inside, so the second pass verifies the binds instead of re-execing again. Not read by agents. |
+
+A declared write boundary (`--allowed-write-path`, see [Optimize a custom workload](../../how-to/optimize-custom-workload.md)) and this are complementary rather than alternatives: the boundary constrains what Hyperloom's own apply routes will write, and cannot cover a setup command, which runs arbitrary shell before any of them. This bounds the process, so it does.
