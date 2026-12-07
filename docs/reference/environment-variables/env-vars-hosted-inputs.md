@@ -36,11 +36,10 @@ without an explicit `env=` does not inherit it; `HostInfo` holds the values and 
 stay, because other code reads them. The sandbox keys are held in an object that prints as
 `Secret(<redacted>)`, and are also on the credential list in `hyperloom.common.env_safety`. `HYPERLOOM_EVENTS_DIR`,
 `HYPERLOOM_MCP_HOST`, `HYPERLOOM_MCP_PORT` and `HYPERLOOM_MCP_TOKEN`, inputs of the retired single-session flow, and
-`HYPERLOOM_MCP_PUBLIC_URL`, `HYPERLOOM_SANDBOX_KEY_SUBRUN`, `HYPERLOOM_RESULT_ARCHIVE`, `AWS_ACCESS_KEY_ID`,
-`AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_ENDPOINT_URL_S3`, `AWS_REGION` and `HYPERLOOM_SANDBOX_WORKSPACE`, which no
-hosted run uses (a Claw grant's sandbox key names its own workspace), are no longer
-read or checked; a host that still sets them is harmless, since they are removed from the environment with the others and no
-child process inherits them.
+`HYPERLOOM_SANDBOX_KEY_SUBRUN`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_ENDPOINT_URL_S3` and
+`AWS_REGION`, which no hosted run uses, are no longer read or checked; a host that still sets them is harmless, since they are
+removed from the environment with the others and no child process inherits them. `HYPERLOOM_MCP_PUBLIC_URL`,
+`HYPERLOOM_RESULT_ARCHIVE` and `HYPERLOOM_SANDBOX_WORKSPACE` are neither read nor removed: no host sets them.
 
 ## The hosted entry and its bootstrap
 

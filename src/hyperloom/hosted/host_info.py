@@ -44,22 +44,20 @@ class Var:
     RUN_ID = "HYPERLOOM_RUN_ID"
     RUN_CREATED_AT = "HYPERLOOM_RUN_CREATED_AT"
     STATE_DIR = "HYPERLOOM_STATE_DIR"
-    # No longer read: the progress events and the MCP server of the retired single flow, and the sub-run callback
-    # URL.  Named so that :data:`HOST_ONLY_VARS` still removes them from the environment a host may still set them in.
+    # No longer read: the progress events and the MCP server of the retired single flow.  Named so that
+    # :data:`HOST_ONLY_VARS` still removes them from the environment: the Claw manifest still maps them.
     EVENTS_DIR = "HYPERLOOM_EVENTS_DIR"
     MCP_HOST = "HYPERLOOM_MCP_HOST"
     MCP_PORT = "HYPERLOOM_MCP_PORT"
     MCP_TOKEN = "HYPERLOOM_MCP_TOKEN"
-    MCP_PUBLIC_URL = "HYPERLOOM_MCP_PUBLIC_URL"
     SANDBOX_TEMPLATES = "HYPERLOOM_SANDBOX_TEMPLATES"
     E2B_API_URL = "E2B_API_URL"
     E2B_SANDBOX_URL = "E2B_SANDBOX_URL"
     SANDBOX_KEY_MEASUREMENT = "HYPERLOOM_SANDBOX_KEY_MEASUREMENT"
-    SANDBOX_KEY_SUBRUN = "HYPERLOOM_SANDBOX_KEY_SUBRUN"  # not read; still removed
+    SANDBOX_KEY_SUBRUN = "HYPERLOOM_SANDBOX_KEY_SUBRUN"  # not read; still removed (Claw can grant a subrun key)
     SANDBOX_KEY_DEV = "HYPERLOOM_SANDBOX_KEY_DEV"
-    SANDBOX_WORKSPACE = "HYPERLOOM_SANDBOX_WORKSPACE"  # not read (a Claw grant's key names its own); still removed
-    # Not read (no result archive outside the shared storage was built); still removed.
-    RESULT_ARCHIVE = "HYPERLOOM_RESULT_ARCHIVE"
+    # Not read (no result archive outside the shared storage was built); still removed, as generic AWS names an
+    # environment may carry for something else.
     ARCHIVE_ENDPOINT_URL = "AWS_ENDPOINT_URL_S3"
     ARCHIVE_REGION = "AWS_REGION"
     AWS_ACCESS_KEY_ID = "AWS_ACCESS_KEY_ID"

@@ -33,11 +33,9 @@ def env(tmp_path):
         Var.STATE_DIR: str(tmp_path / "state"),
         Var.MCP_HOST: "0.0.0.0",
         Var.MCP_PORT: "8765",
-        Var.MCP_PUBLIC_URL: "https://app.example.test:8765",
         Var.SANDBOX_TEMPLATES: json.dumps({"measurement": {"1": "r1", "8": "r8"}, "dev": "d"}),
         Var.E2B_API_URL: "https://api.sandbox.example.test",
         Var.E2B_SANDBOX_URL: "https://sbx.example.test",
-        Var.RESULT_ARCHIVE: "s3://results-bucket/hl/runs",
         Var.ARCHIVE_ENDPOINT_URL: "https://s3.example.test",
         Var.ARCHIVE_REGION: "us-east-1",
         Var.SOURCE_REPO: "AMD-AGI/Hyperloom",
@@ -45,7 +43,6 @@ def env(tmp_path):
         Var.GRANT_LIMITS: json.dumps({"max_sandboxes": 2, "max_gpus": 8, "gpu_hours": 4, "max_runtime_sec": 3600}),
         Var.NODE_NAME: "node-3",
         Var.CLAW_SESSION_ID: "sess-9",
-        Var.SANDBOX_WORKSPACE: "workspace-a",
         **_SECRETS,
     }
 
@@ -65,8 +62,7 @@ def test_the_retired_events_and_mcp_inputs_are_not_read_but_still_taken_from_the
     env[Var.EVENTS_DIR] = "relative/events"
     env[Var.MCP_PORT] = "not a port"
     env[Var.MCP_TOKEN] = "short"
-    env[Var.SANDBOX_WORKSPACE] = "top models"
-    retired = (Var.EVENTS_DIR, Var.MCP_HOST, Var.MCP_PORT, Var.MCP_TOKEN, Var.SANDBOX_WORKSPACE)
+    retired = (Var.EVENTS_DIR, Var.MCP_HOST, Var.MCP_PORT, Var.MCP_TOKEN)
 
     info = take_host_info(env, require=_ALL_GROUPS)
 
