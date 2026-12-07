@@ -245,6 +245,21 @@ def _add_parallelism_arguments(opt: argparse.ArgumentParser) -> None:
         '--gpu-memory-utilization 0.85".',
     )
     opt.add_argument(
+        "--ep",
+        type=int,
+        default=None,
+        help="Expert-parallel size for MoE inference. 1 (default) keeps "
+        "experts sharded by TP (legacy behaviour). >=2 enables true "
+        "expert parallelism: sglang adds `--ep-size N`, vllm and atom "
+        "add `--enable-expert-parallel` (EP then spans all TP ranks). "
+        "Typical: EP=TP. Default: 1. An EP that does "
+        "not divide TP is dropped with a warning.",
+    )
+
+
+def _add_pin_argument(opt: argparse.ArgumentParser) -> None:
+    """Add ``optimize``'s ``--pin-server-args``."""
+    opt.add_argument(
         "--pin-server-args",
         dest="pin_server_args",
         type=pin_names,
@@ -258,17 +273,6 @@ def _add_parallelism_arguments(opt: argparse.ArgumentParser) -> None:
         "--context-length). A round whose launch serves a pinned flag at another value, without it, or sets an unset "
         "one, is refused (pinned_arg_changed). --max-model-len alone pins nothing. On a resume, passing it again "
         "re-pins; otherwise the session's pins are kept.",
-    )
-    opt.add_argument(
-        "--ep",
-        type=int,
-        default=None,
-        help="Expert-parallel size for MoE inference. 1 (default) keeps "
-        "experts sharded by TP (legacy behaviour). >=2 enables true "
-        "expert parallelism: sglang adds `--ep-size N`, vllm and atom "
-        "add `--enable-expert-parallel` (EP then spans all TP ranks). "
-        "Typical: EP=TP. Default: 1. An EP that does "
-        "not divide TP is dropped with a warning.",
     )
 
 
@@ -425,6 +429,7 @@ def _build_parser() -> argparse.ArgumentParser:
     add_framework_arguments(opt)
     add_cluster_arguments(opt)
     _add_parallelism_arguments(opt)
+    _add_pin_argument(opt)
     _add_budget_arguments(opt)
     add_workload_arguments(opt)
     add_base_launch_arguments(opt)
