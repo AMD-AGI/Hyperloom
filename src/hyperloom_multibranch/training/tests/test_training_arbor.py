@@ -131,3 +131,40 @@ def test_the_launcher_detaches_into_a_session_of_its_own(tmp_path):
         time.sleep(0.1)
     assert log.read_text().strip() == "detached True"
     assert log.with_name("launcher.pid").read_text().strip().isdigit()
+
+
+def _arbor_session(path: Path, *, reason: str, exhausted: bool, keeps: int) -> Path:
+    path.mkdir(parents=True)
+    (path / "exit.json").write_text(json.dumps({"reason": reason, "keeps": keeps, "map": {"exhausted": exhausted}}))
+    lessons = [
+        {"decision": "BASELINE", "metric": 100.0},
+        {"decision": "KEEP", "change": "m-fusions: TE fused RoPE", "metric": 103.4},
+        {"decision": "REVERT", "change": "m-moe-dispatch: autotune", "metric": 103.0},
+    ]
+    (path / "session.json").write_text(json.dumps({"lessons": lessons}))
+    ledger = [
+        {"type": "FACT", "claim": "RoPE runs unfused", "status": "closed"},
+        {"type": "DEAD_END", "claim": "Turbo qk-norm RoPE is gfx950 only", "revisit_if": "it gains gfx942"},
+        {"type": "UNKNOWN", "claim": "whether the wgrad GEMM is wave-quantized", "status": "open"},
+        {"type": "ASSUMPTION", "claim": "split-K pays at S=3", "status": "closed"},
+    ]
+    (path / "ledger.jsonl").write_text("".join(json.dumps(entry) + "\n" for entry in ledger))
+    return path
+
+
+def test_a_round_that_closed_its_plan_says_so_with_its_keeps(tmp_path):
+    from hyperloom_multibranch.training.arbor import plan_exhausted
+
+    assert plan_exhausted(_arbor_session(tmp_path / "a", reason="done", exhausted=True, keeps=6)) == (True, 6)
+    assert plan_exhausted(_arbor_session(tmp_path / "b", reason="deadline", exhausted=False, keeps=2)) == (False, 2)
+    assert plan_exhausted(tmp_path / "none") == (False, 0)
+
+
+def test_the_next_round_s_notes_carry_the_keeps_the_dead_ends_and_the_open_leads(tmp_path):
+    from hyperloom_multibranch.training.arbor import round_notes
+
+    notes = round_notes([_arbor_session(tmp_path / "r1", reason="done", exhausted=True, keeps=1)])
+    assert "- m-fusions: TE fused RoPE (103.4)" in notes and "autotune" not in notes
+    assert "- Turbo qk-norm RoPE is gfx950 only (revisit if: it gains gfx942)" in notes
+    assert "- whether the wgrad GEMM is wave-quantized" in notes
+    assert "RoPE runs unfused" not in notes and "split-K pays" not in notes

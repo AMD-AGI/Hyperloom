@@ -70,6 +70,9 @@ FINAL_MARGIN_SECONDS = 600
 ROOT_FILE = "root.json"
 #: Where Arbor records its agents' spend in its session (Arbor's ``arbor/spend.py``).
 SPEND_FILE = "spend.jsonl"
+#: A new round starts only with this much of Arbor's time left, and the campaign runs at most this many.
+MIN_ROUND_SECONDS = 3600
+MAX_ROUNDS = 4
 #: The pack the campaign runs (Arbor's ``packs/primus-training``).
 PACK = "primus-training"
 #: The seconds the bench and the correctness check may take: a first build of changed Turbo sources and two runs.
@@ -166,6 +169,7 @@ def arbor_config(
     profile: Path | None,
     goal: str,
     root_measure: dict[str, Any],
+    notes: Path | None = None,
 ) -> dict[str, Any]:
     """Arbor's campaign config: a host's run of the training pack on this host, the campaign owning its KEEPs, its
     baseline and bar the root's measurement (``root_measure``), so Arbor measures the root no more."""
@@ -180,6 +184,8 @@ def arbor_config(
     }
     if profile is not None:
         component["profile"] = str(profile)
+    if notes is not None:
+        component["notes"] = str(notes)
     return {
         "pack": PACK,
         "identity": f"training:{goal}",
@@ -214,34 +220,45 @@ class Campaign:
         self.runs = session / "runs"
 
 
-def measure_root(runner: Runner, tree: Path, out: Path) -> tuple[TrainingBaseline, dict[str, Any]]:
-    """The root, measured once for the campaign: :data:`SCREENS` throughput runs and :data:`REFERENCE_RUNS` loss runs.
-    Returns the reference a check is held to and what the throughput says: the runs, their mean and the bar, both read
-    as the training rule reads its baselines (:class:`DispersionThreshold`, :func:`training_bar_pct`), and how long a
-    run of each mode took."""
+def _screens(runner: Runner, tree: Path, out: Path) -> tuple[list[float], list[float], float | None]:
+    """:data:`SCREENS` throughput runs of ``tree``: their tokens/s/GPU, their lengths and the global batch."""
 
     runs: list[float] = []
-    perf_seconds: list[float] = []
+    seconds: list[float] = []
     batch = None
     for n in range(1, SCREENS + 1):
         started = time.time()
         summary = perf(runner, tree, out / f"perf{n}", None)
         if summary["status"] != "ok":
-            raise RuntimeError(f"the root's throughput run {n} failed: {summary.get('error')}")
-        perf_seconds.append(time.time() - started)
+            raise RuntimeError(f"throughput run {n} of {tree} failed: {summary.get('error')}")
+        seconds.append(time.time() - started)
         runs.append(float(summary["tokens_per_sec_per_gpu"]))
         batch = summary.get("global_batch")
+    return runs, seconds, batch
+
+
+def _baseline(runs: list[float]) -> dict[str, Any]:
+    """The baseline and bar of throughput ``runs``, read as the training rule reads its baselines
+    (:class:`DispersionThreshold`, :func:`training_bar_pct`)."""
+
+    threshold = DispersionThreshold(tuple(runs))
+    return {"runs": runs, "mean": statistics.fmean(threshold.kept), "bar_pct": training_bar_pct(threshold)}
+
+
+def measure_root(runner: Runner, tree: Path, out: Path) -> tuple[TrainingBaseline, dict[str, Any]]:
+    """The root, measured once for the campaign: :data:`SCREENS` throughput runs and :data:`REFERENCE_RUNS` loss runs.
+    Returns the reference a check is held to and what the throughput says: the runs, their mean and the bar
+    (:func:`_baseline`), and how long a run of each mode took."""
+
+    runs, perf_seconds, batch = _screens(runner, tree, out)
     curves = []
     loss_seconds: list[float] = []
     for n in range(1, REFERENCE_RUNS + 1):
         started = time.time()
         curves.append(loss_curve(runner.run(tree, LOSS, TrainingJob(()), out / f"loss{n}")))
         loss_seconds.append(time.time() - started)
-    threshold = DispersionThreshold(tuple(runs))
     measured = {
-        "runs": runs,
-        "mean": statistics.fmean(threshold.kept),
-        "bar_pct": training_bar_pct(threshold),
+        **_baseline(runs),
         "perf_seconds": statistics.median(perf_seconds),
         "loss_seconds": statistics.median(loss_seconds),
     }
@@ -261,6 +278,59 @@ def arbor_seconds(budget_seconds: float, elapsed: float, root_measure: dict[str,
             f"in {budget_seconds / 3600:.1f} h"
         )
     return seconds
+
+
+def plan_exhausted(arbor_session: Path) -> tuple[bool, int]:
+    """Whether Arbor ended because every direction of its plan was closed (its exit record's ``done`` with the map
+    exhausted), and how many KEEPs the run made."""
+
+    try:
+        record = json.loads((arbor_session / "exit.json").read_text())
+    except (OSError, ValueError):
+        return False, 0
+    exhausted = record.get("reason") == "done" and bool((record.get("map") or {}).get("exhausted"))
+    return exhausted, int(record.get("keeps") or 0)
+
+
+def round_notes(arbor_sessions: Sequence[Path]) -> str:
+    """What the earlier rounds found, for the next round's agent: each KEEP it booked, and its ledger's dead ends,
+    open unknowns and assumptions (Arbor's ``ledger.jsonl``)."""
+
+    kept, dead, open_ = [], [], []
+    for session in arbor_sessions:
+        try:
+            lessons = json.loads((session / "session.json").read_text()).get("lessons", [])
+        except (OSError, ValueError):
+            lessons = []
+        kept += [f"- {row.get('change', '')} ({row.get('metric')})" for row in lessons if row.get("decision") == "KEEP"]
+        ledger = session / "ledger.jsonl"
+        for line in ledger.read_text().splitlines() if ledger.is_file() else ():
+            entry = json.loads(line)
+            said = f"- {entry.get('claim', '')}" + (
+                f" (revisit if: {entry['revisit_if']})" if entry.get("revisit_if") else ""
+            )
+            if entry.get("type") == "DEAD_END":
+                dead.append(said)
+            elif entry.get("type") in ("UNKNOWN", "ASSUMPTION") and entry.get("status") != "closed":
+                open_.append(said)
+    return "\n".join(
+        [
+            "# What earlier rounds of this campaign found",
+            "",
+            "The tree you start from already holds every change below; the directions are dealt again because the "
+            "profile moved. Do not redo a kept change or a dead end unless its revisit condition now holds.",
+            "",
+            "## Kept",
+            *(kept or ["- nothing"]),
+            "",
+            "## Dead ends",
+            *(dead or ["- none"]),
+            "",
+            "## Open unknowns and assumptions",
+            *(open_ or ["- none"]),
+            "",
+        ]
+    )
 
 
 def arbor_spend(arbor_session: Path) -> float:
@@ -364,20 +434,6 @@ def run_campaign(options: argparse.Namespace) -> int:
         if not profile.is_file():
             profile = _profile(runner, campaign.workspace, campaign.runs / PROFILE, options.gpu_type)
         arbor_root = options.arbor.resolve()
-        seconds = arbor_seconds(options.hours * 3600, time.time() - started, root_measure)
-        cfg = arbor_config(
-            workspace=campaign.workspace,
-            session=campaign.arbor_session,
-            root=root,
-            seconds=seconds,
-            backend=backend,
-            validators=arbor_root / "packs" / PACK / "validator",
-            profile=profile,
-            goal=options.goal,
-            root_measure=root_measure,
-        )
-        cfg_path = campaign.session / "arbor.json"
-        cfg_path.write_text(json.dumps(cfg, indent=1) + "\n")
         command = f"{sys.executable} -m hyperloom_multibranch.training.runner --config {campaign.runner_config}"
         env = {
             **os.environ,
@@ -385,19 +441,64 @@ def run_campaign(options: argparse.Namespace) -> int:
             "ARBOR_ROOT": str(arbor_root),
             "ARBOR_SETTINGS": "/dev/null",
         }
-        with open(campaign.session / "arbor.log", "ab") as log:
-            ended = subprocess.run(
-                [sys.executable, "-m", "arbor", "run", "--config", str(cfg_path)],
-                cwd=arbor_root,
-                env=env,
-                stdout=log,
-                stderr=subprocess.STDOUT,
-                check=False,
+        sessions: list[Path] = []
+        baseline, notes, codes = root_measure, None, []
+        for number in range(1, MAX_ROUNDS + 1):
+            session = campaign.arbor_session if number == 1 else campaign.session / f"arbor-r{number}"
+            sessions.append(session)
+            cfg = arbor_config(
+                workspace=campaign.workspace,
+                session=session,
+                root=_git(campaign.workspace, "rev-parse", "HEAD"),
+                seconds=arbor_seconds(options.hours * 3600, time.time() - started, root_measure),
+                backend=backend,
+                validators=arbor_root / "packs" / PACK / "validator",
+                profile=profile,
+                goal=options.goal,
+                root_measure=baseline,
+                notes=notes,
             )
-        logger.info("arbor ended with exit code %s", ended.returncode)
+            cfg_path = campaign.session / ("arbor.json" if number == 1 else f"arbor-r{number}.json")
+            cfg_path.write_text(json.dumps(cfg, indent=1) + "\n")
+            with open(campaign.session / "arbor.log", "ab") as log:
+                ended = subprocess.run(
+                    [sys.executable, "-m", "arbor", "run", "--config", str(cfg_path)],
+                    cwd=arbor_root,
+                    env=env,
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                    check=False,
+                )
+            codes.append(ended.returncode)
+            logger.info("arbor round %s ended with exit code %s", number, ended.returncode)
+            exhausted, keeps = plan_exhausted(session)
+            if not exhausted or not keeps or number == MAX_ROUNDS:
+                break
+            try:
+                left = arbor_seconds(options.hours * 3600, time.time() - started, root_measure)
+            except ValueError:
+                break
+            if left < MIN_ROUND_SECONDS:
+                break
+            # The plan ran out with time left: the next round starts from the kept tree, measured and profiled anew,
+            # with what this one found as its notes.
+            out = campaign.runs / f"round{number + 1}"
+            runs, _, _ = _screens(runner, campaign.workspace, out / "screens")
+            baseline = {**root_measure, **_baseline(runs)}
+            profile = _profile(runner, campaign.workspace, out / PROFILE, options.gpu_type) or profile
+            notes = campaign.session / f"notes-r{number + 1}.md"
+            notes.write_text(round_notes(sessions))
+            logger.info(
+                "arbor round %s closed its plan with %s KEEPs: round %s starts from %s",
+                number,
+                keeps,
+                number + 1,
+                baseline["mean"],
+            )
         final = _final(runner, campaign, root, reference)
-        final["arbor_exit"] = ended.returncode
-        final["llm_usd"] = arbor_spend(campaign.arbor_session)
+        final["arbor_exits"] = codes
+        final["rounds"] = len(sessions)
+        final["llm_usd"] = sum(arbor_spend(session) for session in sessions)
         final["hours"] = (time.time() - started) / 3600
         (campaign.session / "final.json").write_text(json.dumps(final, indent=1) + "\n")
         print(json.dumps(final))
