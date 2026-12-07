@@ -24,7 +24,7 @@ from hyperloom_multibranch.contracts.judgement import AccuracyVerdict, Judgement
 from hyperloom_multibranch.contracts.lifecycle import BranchTask
 from hyperloom_multibranch.contracts.blackboard.records import BranchLogRecord, InboxItem
 from hyperloom_multibranch.contracts.blackboard.vocab import InboxKind
-from hyperloom_multibranch.rulegate.agentx import AgentXObjective
+from hyperloom_multibranch.rulegate.agentx import DECODE_SPEED_BELOW_ROOT, DECODE_SPEED_FLOOR_PCT, AgentXObjective
 from hyperloom_multibranch.specialist import prompts
 from hyperloom_multibranch.specialist.directions import CHECKOUT_DIRECTIONS, DIRECTIONS
 from hyperloom_multibranch.contracts.blackboard.exhausted import EXHAUSTED_PREFIX, ExhaustedWhy
@@ -98,6 +98,25 @@ def test_the_role_names_the_workload_every_step_s_tool_and_the_rules():
     assert prompt.index("blackboard_learn, citing the candidate") < prompt.index("then call decline_repair")
     with pytest.raises(ValueError, match="names the workload"):
         role_prompt(RoleWorkload(" \n"))
+
+
+def test_an_agentx_role_tests_as_a_batch_too_and_alone_reads_the_slots_wait_test_replies_with():
+    agentx = " ".join(role_prompt(RoleWorkload(NAMED, AgentXObjective.P50_INTERACTIVITY)).split())
+    inferencex = " ".join(role_prompt(WORKLOAD).split())
+
+    assert "submit every independent candidate you have for your head as soon as it is ready" in agentx
+    assert "one submitted otherwise waits in the queue" in agentx and "rather than queue it" not in agentx
+    assert ("branch_free_slots" in agentx, "branch_free_slots" in inferencex) == (True, False)
+
+
+def test_the_role_tests_independent_candidates_as_a_batch_and_never_to_fill_a_slot():
+    prompt = " ".join(role_prompt(WORKLOAD).split())
+
+    assert "submit every independent candidate you have for your head as soon as it is ready" in prompt
+    assert "do not wait for its result before you submit another independent candidate" in prompt
+    assert "Up to K of your tests run at once and the rest wait in the queue" in prompt
+    assert "never a test just to fill a slot" in prompt
+    assert "you submit that one again on the new head" in prompt
 
 
 def test_the_role_reads_the_briefs_two_direction_lists_before_claiming_and_chooses_as_before_without_them():
@@ -195,9 +214,26 @@ def test_an_agentx_role_tells_its_objective_bar_and_guards(monkeypatch, objectiv
     assert f"bar of +{objective.bar_pct:g}% on it" in role and "+2%" in role
     assert " and ".join(f"{guard.name} ({guard.metric})" for guard in guards) + " each hold within 4%" in role
     assert all(f"{guard.name} as {guard.refusal}" in role for guard in guards)
-    assert f"a {objective.title} gain bought with {guards[0].name} or {guards[1].name}" in role
+    assert f"a {objective.title} gain bought with {' or '.join(guard.name for guard in guards)}" in role
     assert "output throughput" not in role and "dropped_requests" not in role
     assert "spread of the baseline measurements" not in role
+
+
+def test_a_p50_interactivity_role_names_the_decode_speed_guard():
+    role = " ".join(role_prompt(RoleWorkload(NAMED, AgentXObjective.P50_INTERACTIVITY)).split())
+
+    assert "P50 decode speed (decode_speed_p50)" in role
+    assert "P50 decode speed as decode_speed_regressed" in role
+    assert (
+        f"its P50 decode speed within {DECODE_SPEED_FLOOR_PCT:g}% of the root's baseline, a bound on the whole chain "
+        f"of commits ({DECODE_SPEED_BELOW_ROOT})"
+    ) in role
+
+
+def test_a_total_token_throughput_role_holds_nothing_to_the_root():
+    role = " ".join(role_prompt(RoleWorkload(NAMED, AgentXObjective.TOTAL_TOKEN_THROUGHPUT)).split())
+
+    assert DECODE_SPEED_BELOW_ROOT not in role
 
 
 def test_a_resumed_cli_hears_why_it_stopped_its_worktree_and_what_arrived_meanwhile():

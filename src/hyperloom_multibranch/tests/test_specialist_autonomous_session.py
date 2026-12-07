@@ -2230,7 +2230,7 @@ async def test_a_retraction_of_a_keep_that_landed_is_imported_with_both_checks_a
     assert attachment.id == RETRACTION_ID
     landed = (await rig.toolbox_blackboard.record(first.request_id or "")).commit_id
     assert json.loads(rig.toolbox.attachments[attachment.sha256]) == {**FINDING, "retracted_commit": landed}
-    assert (retraction.consistency_check, retraction.long_context_check) == (True, True)
+    assert retraction.long_context_check is True
     assert first.attachments == ()
     named = "the agent's iteration 7 (its keep 1), found invalid by iter7-agentx-283-selection-invalid"
     assert f"{NOTICE} keep 2 retracts {named}: r2 is not held to the speed gate" in await rig.notices()
@@ -2242,7 +2242,7 @@ async def test_a_retraction_that_does_more_than_undo_its_keep_is_held_to_the_spe
 
     _, retraction = await _landed_in_turn(rig, tmp_path, landed=1)
 
-    assert (retraction.attachments, retraction.consistency_check) == ((), None)
+    assert (retraction.attachments, retraction.long_context_check) == ((), None)
     held = "r2 is held to the speed gate: it also changes --max-num-seqs"
     assert any(note.endswith(held) for note in await rig.notices())
 
@@ -2295,7 +2295,7 @@ async def test_a_retraction_whose_import_measured_nothing_goes_once_more_as_the_
     assert rig.patch(again) == rig.patch(retraction) and again.parent_commit == retraction.parent_commit
     assert [attachment.id for attachment in again.attachments] == [RETRACTION_ID]
     assert again.attachments == retraction.attachments
-    assert (again.consistency_check, again.long_context_check) == (True, True)
+    assert again.long_context_check is True
     assert any(note.endswith("r3 is not held to the speed gate") for note in await rig.notices())
 
 
@@ -2316,7 +2316,7 @@ async def test_a_snapshot_that_retracts_nothing_is_imported_as_before(tmp_path: 
 
     request = await _imported(rig)
 
-    assert (request.attachments, request.consistency_check, request.long_context_check) == ((), None, None)
+    assert (request.attachments, request.long_context_check) == ((), None)
     assert rig.toolbox.attachments == {}
 
 

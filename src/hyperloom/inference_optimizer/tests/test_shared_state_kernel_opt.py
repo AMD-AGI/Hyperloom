@@ -10,7 +10,6 @@ import pytest
 from hyperloom.orchestrator.kernel import kernel_decisions as kd
 from hyperloom.orchestrator.state.shared_state import SharedState
 
-from .conftest import seed_integrate_verdict
 from .conftest import seed_kernel_keep as _seed_keep
 
 
@@ -20,7 +19,6 @@ def state() -> SharedState:
 
 
 # Invariant 1: empty kernel_id is a no-op Invariant 2: KEEP wins; non-KEEP never overwrites a pending KEEP
-# Vendor-playbook KEEPs (e.g. mori dispatch/combine) must never auto-deploy.
 # Pending-KEEP queue semantics
 def test_pending_keep_drains_in_micro_speedup_order(state: SharedState):
     """KEEPs on different source_files drain highest-micro-first as the stack fills."""
@@ -117,11 +115,8 @@ def test_pending_keep_excludes_rejected_and_integrated(state: SharedState):
 
 
 # untried_hot_reusable_kernels report gate.
-def _set_trace(state: SharedState, *, hot_kernels, task_groups=None):
-    state.last_trace_analyze = {
-        "hot_kernels": hot_kernels,
-        "task_groups": task_groups or [],
-    }
+def _set_trace(state: SharedState, *, hot_kernels):
+    state.last_trace_analyze = {"hot_kernels": hot_kernels}
 
 
 def test_untried_hot_kernels_returns_only_reusable_above_threshold(state: SharedState):
@@ -201,193 +196,21 @@ def test_untried_hot_kernels_reproduces_log1_session_164910Z(state: SharedState)
     assert "k006" not in untried  # non-reusable despite 15.6%
 
 
-def test_untried_hot_kernels_vendor_playbook_group_gated_on_aggregate(state: SharedState):
-    """mori's dispatch (7%) + combine (5%) must clear the gate together."""
-    _set_trace(
-        state,
-        hot_kernels=[
-            {
-                "kernel_id": "k010",
-                "gpu_pct": 7.0,
-                "vendor_playbook_aggregate_gpu_pct": 12.0,
-                "reusable_native_kernel": True,
-                "source_file": "/opt/venv/.../mori_ep_config.py",
-                "name": "mori::EpDispatchCombineOp::dispatch",
-            },
-            {
-                "kernel_id": "k011",
-                "gpu_pct": 5.0,
-                "vendor_playbook_aggregate_gpu_pct": 12.0,
-                "reusable_native_kernel": True,
-                "source_file": "/opt/venv/.../mori_ep_config.py",
-                "name": "mori::EpDispatchCombineOp::combine",
-            },
-        ],
-    )
-    untried = kd.untried_hot_reusable_kernels(state)
-    # Both members carry the group's full aggregate and must both clear the gate.
-    assert set(untried) == {"k010", "k011"}, "vendor-playbook group must not be dropped as below_min_gpu_pct"
-
-
-def test_untried_hot_kernels_vendor_playbook_floor_still_applies(state: SharedState, monkeypatch):
-    """A playbook's min_gpu_pct_floor is a floor on the *threshold*, not a bypass: an aggregate that clears a loosened env override but not the playbook's own floor must still be gated out."""
-    _set_trace(
-        state,
-        hot_kernels=[
-            {
-                "kernel_id": "k010",
-                "gpu_pct": 2.0,
-                "vendor_playbook_aggregate_gpu_pct": 3.0,
-                "vendor_playbook_min_gpu_pct_floor": 10.0,
-                "reusable_native_kernel": True,
-                "source_file": "/opt/venv/.../mori_ep_config.py",
-                "name": "mori::EpDispatchCombineOp::dispatch",
-            },
-        ],
-    )
-    # Loosening the env default to 1.0% must not let this in: the playbook's own floor (10.0) still applies.
-    monkeypatch.setenv("HYPERLOOM_KERNEL_OPT_MIN_GPU_PCT", "1.0")
-    untried = kd.untried_hot_reusable_kernels(state)
-    assert untried == []
-
-
-def test_untried_hot_kernels_vendor_playbook_gate_survives_real_projection(state: SharedState):
-    """Regression for PR #1191 tech-lead finding: the aggregate/floor gate was a no-op on the production path because ``untried_hot_reusable_kernels()`` reads ``hot_kernels_top15`` (SharedState._build_hot_kernel_summaries()'s projected ``summary_entry``, an explicit key whitelist) in preference to raw ``hot_kernels``, and that whitelist dropped ``vendor_playbook_aggregate_gpu_pct`` / ``vendor_playbook_min_gpu_pct_floor`` / ``vendor_playbook_group_id`` / ``patch_strategy`` entirely."""
-    state.record_trace_analyze(
-        {"trace_input": "/tmp/trace.json"},
-        {
-            "status": "ok",
-            "hot_kernels": [
-                {
-                    "kernel_id": "k010",
-                    "gpu_pct": 7.0,
-                    "vendor_playbook_aggregate_gpu_pct": 12.0,
-                    "vendor_playbook_group_id": "mori_ep_dispatch_combine",
-                    "patch_strategy": "vendor_playbook",
-                    "reusable_native_kernel": True,
-                    "source_file": "/opt/venv/.../mori_ep_config.py",
-                    "name": "mori::EpDispatchCombineOp::dispatch",
-                },
-                {
-                    "kernel_id": "k011",
-                    "gpu_pct": 5.0,
-                    "vendor_playbook_aggregate_gpu_pct": 12.0,
-                    "vendor_playbook_group_id": "mori_ep_dispatch_combine",
-                    "patch_strategy": "vendor_playbook",
-                    "reusable_native_kernel": True,
-                    "source_file": "/opt/venv/.../mori_ep_config.py",
-                    "name": "mori::EpDispatchCombineOp::combine",
-                },
-            ],
-        },
-    )
-    # The projection must actually carry the fields through -- this is the exact assertion that fails without the
-    # _build_hot_kernel_summaries() fix.
-    projected = {row["kernel_id"]: row for row in state.last_trace_analyze["hot_kernels_top15"]}
-    assert projected["k010"]["vendor_playbook_aggregate_gpu_pct"] == 12.0
-    assert projected["k010"]["patch_strategy"] == "vendor_playbook"
-    assert projected["k010"]["vendor_playbook_group_id"] == "mori_ep_dispatch_combine"
-
-    # Split-load pass-through direction: neither member clears the 10% default alone (7%, 5%), but the pair's
-    # aggregate (12%) must.
-    untried = kd.untried_hot_reusable_kernels(state)
-    assert set(untried) == {"k010", "k011"}, (
-        "aggregate gate must not degrade to bare gpu_pct on the real "
-        "record_trace_analyze() -> hot_kernels_top15 production path"
-    )
-
-
-def test_untried_hot_kernels_vendor_playbook_floor_still_applies_via_real_projection(
-    state: SharedState,
-    monkeypatch,
-):
-    """Unsafe-direction counterpart of the test above: a playbook's own ``min_gpu_pct_floor`` must still block dispatch through the real projection path, even when the caller has loosened ``HYPERLOOM_KERNEL_OPT_MIN_GPU_PCT``."""
-    state.record_trace_analyze(
-        {"trace_input": "/tmp/trace.json"},
-        {
-            "status": "ok",
-            "hot_kernels": [
-                {
-                    "kernel_id": "k010",
-                    "gpu_pct": 2.0,
-                    "vendor_playbook_aggregate_gpu_pct": 3.0,
-                    "vendor_playbook_min_gpu_pct_floor": 10.0,
-                    "reusable_native_kernel": True,
-                    "source_file": "/opt/venv/.../mori_ep_config.py",
-                    "name": "mori::EpDispatchCombineOp::dispatch",
-                },
-            ],
-        },
-    )
-    projected = state.last_trace_analyze["hot_kernels_top15"][0]
-    assert projected["vendor_playbook_min_gpu_pct_floor"] == 10.0
-
-    monkeypatch.setenv("HYPERLOOM_KERNEL_OPT_MIN_GPU_PCT", "1.0")
-    untried = kd.untried_hot_reusable_kernels(state)
-    assert untried == [], (
-        "the playbook's own floor must survive the real projection path "
-        "and still block dispatch even under a loosened env override"
-    )
-
-
-def test_untried_hot_kernels_collapses_by_task_group(state: SharedState):
-    """task_group dedup: same AST function -> one slot."""
-    _set_trace(
-        state,
-        hot_kernels=[
-            {"kernel_id": "k001", "gpu_pct": 24.0, "reusable_native_kernel": True, "source_file": "/p/moe_op.py"},
-            {"kernel_id": "k002", "gpu_pct": 37.0, "reusable_native_kernel": True, "source_file": "/p/moe_op.py"},
-        ],
-        task_groups=[
-            {"primary_kernel_id": "k002", "kernel_ids": ["k001", "k002"]},
-        ],
-    )
-    untried = kd.untried_hot_reusable_kernels(state)
-    assert len(untried) == 1  # shared task_group -> one slot
-
-
-def test_untried_hot_kernels_rank_on_tracelens_order_via_real_projection(state: SharedState, monkeypatch):
-    """TraceLens' task priority beats a hotter kernel, its group slot goes to the highest-impact member, and an
-    unranked collective keeps a slot of its own past the cap."""
+def test_untried_hot_kernels_rank_on_gpu_share_via_real_projection(state: SharedState, monkeypatch):
+    """The hottest reusable kernel first, one row per kernel (its rows in other phases collapse onto it), capped."""
     hot = [
-        {"kernel_id": kid, "gpu_pct": pct, "tracelens_pitem_rank": rank, "impact_score": score}
-        for kid, pct, rank, score in [
-            ("k001", 20.0, 2, 7.6),
-            ("k002", 5.5, 1, 3.3),
-            ("k003", 5.2, 1, 3.6),
-            ("k004", 15.0, 0, 0.0),
+        {"kernel_id": kid, "name": name, "gpu_pct": pct, "reusable_native_kernel": True}
+        for kid, name, pct in [
+            ("k001", "fused_moe", 20.0),
+            ("k002", "rmsnorm", 15.0),
+            ("k003", "fused_moe", 12.0),
+            ("k004", "silu_and_mul", 11.0),
         ]
     ]
-    for row in hot:
-        row.update(reusable_native_kernel=True, source_file=f"/p/{row['kernel_id']}.py")
-    state.record_trace_analyze(
-        {"trace_input": "/tmp/trace.json"},
-        {
-            "status": "ok",
-            "hot_kernels": hot,
-            "task_groups": [{"primary_kernel_id": "k002", "kernel_ids": ["k002", "k003"]}],
-        },
-    )
-    assert kd.untried_hot_reusable_kernels(state) == ["k003", "k001", "k004"]
+    state.record_trace_analyze({"trace_input": "/tmp/trace.json"}, {"status": "ok", "hot_kernels": hot})
+    assert kd.untried_hot_reusable_kernels(state) == ["k001", "k002", "k004"]
     monkeypatch.setenv("HYPERLOOM_KERNEL_OPT_GATE_TOP_N", "1")
-    assert kd.untried_hot_reusable_kernels(state) == ["k003", "k004"]
-
-
-def test_untried_hot_kernels_skips_when_any_group_member_attempted(state: SharedState):
-    """An attempted group member marks the whole task_group tried."""
-    _set_trace(
-        state,
-        hot_kernels=[
-            {"kernel_id": "k001", "gpu_pct": 24.0, "reusable_native_kernel": True, "source_file": "/p/moe_op.py"},
-            {"kernel_id": "k002", "gpu_pct": 37.0, "reusable_native_kernel": True, "source_file": "/p/moe_op.py"},
-        ],
-        task_groups=[
-            {"primary_kernel_id": "k002", "kernel_ids": ["k001", "k002"]},
-        ],
-    )
-    seed_integrate_verdict(state, "k002", source_file="/p/moe_op.py", task_group_key="k002")
-    untried = kd.untried_hot_reusable_kernels(state)
-    assert untried == []
+    assert kd.untried_hot_reusable_kernels(state) == ["k001"]
 
 
 def test_untried_hot_kernels_skips_when_source_file_integrated(state: SharedState):
@@ -471,7 +294,7 @@ def test_integrate_fault_does_not_consume_revert_quota(state: SharedState):
     assert entry["verdict_attempt_count"] == 0
     assert entry.get("retryable") is True
     assert "rejected" not in entry
-    assert state.rejected_kernel_patches == []
+    assert kd.rejected_kernel_patches(state) == []
     assert "k001" not in state.rejected_kernel_ids
 
 
@@ -489,7 +312,7 @@ def test_a_run_stopped_integrate_does_not_consume_revert_quota(state: SharedStat
     assert entry is not None
     assert entry["verdict_attempt_count"] == 0
     assert entry.get("retryable") is True
-    assert state.rejected_kernel_patches == []
+    assert kd.rejected_kernel_patches(state) == []
 
 
 def test_integrate_attempt_is_stamped_with_macro_cycle(state: SharedState):
@@ -544,6 +367,23 @@ def test_integrate_genuine_revert_rejects_immediately(state: SharedState):
     assert "k001" in state.rejected_kernel_ids
 
 
+def test_a_rejected_patch_is_looked_up_and_listed_from_its_attempts_entry(state: SharedState):
+    """The attempts ledger is the one record of a rejection: the re-validation gate and the prompt both read it."""
+    first = _integrate_result("k001", decision="REVERT", status="ok", gain_pct=-3.0)
+    second = _integrate_result("k002", decision="REVERT", status="ok", gain_pct=-1.0)
+    kept = _integrate_result("k003", decision="KEEP", status="ok", gain_pct=4.0)
+    for result in (first, kept, second):
+        state.record_kernel_integrate_result(result)
+
+    assert [row["kernel_id"] for row in kd.rejected_kernel_patches(state)] == ["k001", "k002"]
+    assert kd.find_rejected_kernel_patch(state, first)["reason"] == "revert_decision"
+    assert kd.find_rejected_kernel_patch(state, kept) is None
+    assert kd.find_rejected_kernel_patch(state, {"kernel_id": "k001"}) is None
+    line = next(ln for ln in state.to_prompt_summary().splitlines() if ln.startswith("rejected_kernel_patches="))
+    assert "k001: attempts=1 best_gain=-3.0 reason=revert_decision" in line
+    assert line.index("k001") < line.index("k002")
+
+
 def test_integrate_bare_apply_fault_is_retryable_without_error_class(
     state: SharedState,
 ):
@@ -557,7 +397,7 @@ def test_integrate_bare_apply_fault_is_retryable_without_error_class(
     assert entry["verdict_attempt_count"] == 0
     assert entry.get("retryable") is True
     assert "rejected" not in entry
-    assert state.rejected_kernel_patches == []
+    assert kd.rejected_kernel_patches(state) == []
     assert "k001" not in state.rejected_kernel_ids
 
 
@@ -574,7 +414,7 @@ def test_integrate_keep_is_terminal_and_not_rejected(state: SharedState):
     )
     assert "rejected" not in entry
     assert entry.get("retryable") is not True
-    assert state.rejected_kernel_patches == []
+    assert kd.rejected_kernel_patches(state) == []
 
 
 def test_pending_keep_includes_kernel_with_unexhausted_fault(state: SharedState):

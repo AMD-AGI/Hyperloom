@@ -9,8 +9,8 @@ an axis it does not name takes all of its values), the values to force (``values
 the weight shapes each key is timed at (``shapes``: ``[m, k]`` pairs, the model's), the copies of each weight in
 one launch (``copies``, so the weights read are past the GPU's cache as a model's are) and the rounds. The builds are the
 toolbox's native builds (:class:`~hyperloom.measure.runner.native.session.NativeBuildSession`), keyed by their patch and
-run on the build CPUs with no card held. Each timed round leases one card from the pool the tests take theirs from, as
-``kernel_tune``'s job does, and gives it back at the round's end, so a sweep never holds a card through its builds and
+run on the build CPUs with no card held. Each timed round leases one card from the pool the tests take theirs from
+and gives it back at the round's end, so a sweep never holds a card through its builds and
 a lease that would leave fewer cards than one test needs is refused (``lease_leaves_no_measurement``). The sweep runs
 in a thread a cancelled job does not end, so a cancelled job's sweep starts no further build or benchmark and leases
 no further card.
@@ -52,7 +52,6 @@ from hyperloom_multibranch.contracts.blackboard.vocab import LeaseKind
 from hyperloom_multibranch.contracts.toolbox import LeaseCharge, RequestRejected
 from hyperloom_multibranch.toolbox.branch_leases import BranchLeases
 from hyperloom_multibranch.toolbox.tools.base import InvalidRequest, ToolFailure, ToolOutput, ToolRequest
-from hyperloom_multibranch.toolbox.tools.kernel_tune import HOLDER_PREFIX
 
 __all__ = [
     "KNOB_TUNE_TOOL",
@@ -71,6 +70,8 @@ _COPIES_PARAM = "copies"
 _PARAMS = frozenset({_KNOB_PARAM, _AXES_PARAM, _VALUES_PARAM, _SHAPES_PARAM, _ROUNDS_PARAM, _COPIES_PARAM})
 _DEFAULT_ROUNDS = 5
 _CARDS = 1
+#: The holder prefix of a tool job's lease.
+_HOLDER_PREFIX = "tool:"
 _PARALLEL_BUILDS = 2
 _RUN_TIMEOUT_SEC = 300
 _T = TypeVar("_T")
@@ -193,7 +194,7 @@ class KnobTuneTool:
     def _held(self, loop: asyncio.AbstractEventLoop, branch: str, workdir: Path) -> Iterator[Mapping[str, str]]:
         """One card for one round, leased by ``tool:<job id>`` and charged to ``branch``, given back at its end."""
         charge = LeaseCharge(LeaseKind.TOOL_JOB, branch, KNOB_TUNE_TOOL)
-        leasing = self._leases.lease(f"{HOLDER_PREFIX}{workdir.name}", _CARDS, workdir, charge=charge)
+        leasing = self._leases.lease(f"{_HOLDER_PREFIX}{workdir.name}", _CARDS, workdir, charge=charge)
         try:
             lease = asyncio.run_coroutine_threadsafe(leasing, loop).result()
         except (RequestRejected, SandboxUnavailable) as exc:

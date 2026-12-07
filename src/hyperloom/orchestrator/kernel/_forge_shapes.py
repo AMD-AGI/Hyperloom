@@ -14,7 +14,7 @@ log = logging.getLogger(__name__)
 
 
 def _resolve_forge_shapes(state, *, precision: str = "") -> str:
-    """The forge shapes JSON extracted from the latest TraceLens candidates; ``""`` when they yield none.
+    """The forge shapes JSON extracted from the latest kernel candidates; ``""`` when they yield none.
 
     ``precision`` scopes the traced shapes to the dtype the tuner will actually
     tune (a trace carries every GEMM dtype the model runs, e.g. FP8 projections
@@ -23,8 +23,7 @@ def _resolve_forge_shapes(state, *, precision: str = "") -> str:
     """
     if not state.profile_trace_matches_workload():
         log.info(
-            "Forge GEMM shapes: latest TraceLens profile does not match the "
-            "active workload/config; ignoring its shape artifacts"
+            "Forge GEMM shapes: latest profile does not match the active workload/config; ignoring its shape artifacts"
         )
         return ""
     last_trace = getattr(state, "last_trace_analyze", None) or {}

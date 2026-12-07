@@ -14,7 +14,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import MappingProxyType
@@ -31,6 +31,7 @@ from hyperloom.contracts.measurement import (
 )
 from hyperloom.contracts.recipe import KernelArtifact, KernelKind
 from hyperloom_multibranch.contracts.blackboard.interfaces import (
+    BlackboardError,
     ClaimLost,
     ClaimService,
     ConflictingWrite,
@@ -50,6 +51,7 @@ from hyperloom_multibranch.contracts.toolbox import (
     TestProgress,
     TestRecordSink,
     TestWithdrawn,
+    ToolboxError,
     UnknownTestRequest,
 )
 from hyperloom_multibranch.contracts.gate import ResultUnverified
@@ -82,7 +84,6 @@ from hyperloom_multibranch.toolbox.pending_builds import (
 )
 from hyperloom_multibranch.toolbox.quarantine import Quarantine
 from hyperloom_multibranch.toolbox.long_context import with_root_reading
-from hyperloom_multibranch.toolbox.short_prompt_pool import ShortPromptPool, pooled_result
 from hyperloom_multibranch.toolbox.queue import QueuedTest, QueuePolicy, State, WorkQueue
 from hyperloom_multibranch.toolbox.resume_guard import MeasuredOn
 from hyperloom_multibranch.toolbox.submission_log import LogEntry, SubmissionLog
@@ -112,10 +113,8 @@ class ToolboxStores:
 
     ``sink`` takes the requests, results and withdrawals, ``health`` holds the quarantine list, ``claims`` hands the
     claim of a request over, ``records`` is searched when a restart recovers unfinished tests (both may be ``None``).
-    ``builds`` drives the native build store; without one no test waits for a build. ``short_prompt_pool`` keeps the
-    short-prompt answers of every test per recipe (``short_prompt_pool``); without one no test's check is pooled and each
-    test is judged on its own server's answers alone. ``leases`` keeps the leases of cards outside the tests; without it
-    no lease is recorded.
+    ``builds`` drives the native build store; without one no test waits for a build. ``leases`` keeps the leases of
+    cards outside the tests; without it no lease is recorded.
     """
 
     log: SubmissionLog
@@ -124,7 +123,6 @@ class ToolboxStores:
     claims: ClaimService | None = None
     records: RecordSearch | None = None
     builds: BuildDriver | None = None
-    short_prompt_pool: ShortPromptPool | None = None
     leases: LeaseSink | None = None
 
 
@@ -179,7 +177,6 @@ class RealToolbox:
         self._executor = executor
         self._queue = WorkQueue(tuning.policy or QueuePolicy())
         self._quarantine = Quarantine(stores.health)
-        self._pool = stores.short_prompt_pool
         self._acceptance = Acceptance(
             acceptance,
             is_accepted=self._is_accepted,
@@ -204,6 +201,7 @@ class RealToolbox:
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._outcome_events: dict[str, asyncio.Event] = {}
         self._ticker: asyncio.Task[None] | None = None
+        self._failure: BaseException | None = None
         hooks = BuildHooks(ready=self._builds_ready, ended=self._builds_ended, notify=self._notify_build)
         self._builds = PendingBuilds(
             stores.builds, hooks, max_infra_retries=tuning.max_infra_retries, retry_seconds=tuning.build_retry_seconds
@@ -216,7 +214,7 @@ class RealToolbox:
 
         await self._quarantine.load()
         await self.recover()
-        self._ticker = asyncio.create_task(self._tick_loop())
+        self._ticker = self._spawn(self._tick_loop())
 
     async def close(self) -> None:
         """Stop without withdrawing anything: running tests are picked up from the log by the next start.
@@ -235,6 +233,26 @@ class RealToolbox:
         if self._tools is not None:
             await self._tools.close()
 
+    def _spawn(self, work: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
+        task = asyncio.create_task(work)
+        task.add_done_callback(self._keep_failure)
+        return task
+
+    def _keep_failure(self, task: asyncio.Task[None]) -> None:
+        """Keep the first error that ended a test's task or the tick loop: ``submit_test`` and ``queue_state`` raise it
+        from then on, as without them a result may go unwritten, a refused outcome unretried, or a freed card unreturned.
+        ``close`` does not, so a subclass still tears down its leases and sandboxes."""
+        if task.cancelled() or (error := task.exception()) is None:
+            return
+        logger.error("a toolbox task ended on an error; the toolbox now refuses every call", exc_info=error)
+        self._failure = self._failure or error
+
+    def _raise_failure(self) -> None:
+        if self._failure is not None:
+            raise ToolboxError(
+                f"the toolbox stopped: {type(self._failure).__name__}: {self._failure}"
+            ) from self._failure
+
     async def drain(self) -> None:
         """Wait until nothing is building, queued or running (for tests and orderly shutdown)."""
 
@@ -250,6 +268,7 @@ class RealToolbox:
     # --- the Toolbox interface -----------------------------------------------------------------------------------
 
     async def submit_test(self, request: TestRequest) -> str:
+        self._raise_failure()
         check_kind(request, self._kinds)
         async with self._lock:
             request = self._acceptance.with_required_accuracy(request)
@@ -257,8 +276,7 @@ class RealToolbox:
             self._queue.check_branch_listed(request)
             self._queue.check_backpressure(request)
             needs = self._builds.plan(request, prepared.environment)
-            if needs:
-                self._check_build_deadline(request, needs)
+            self._check_deadline(request, needs)
             if request.purpose is Purpose.BASELINE:
                 await self._record_measured_on()
             priority = self._queue.policy.priority_of(request)
@@ -300,7 +318,7 @@ class RealToolbox:
             return None
         return min(ends) - median_test_seconds(self._log.entries(), request.kind)
 
-    def _check_build_deadline(self, request: TestRequest, needs: tuple[BuildNeed, ...]) -> None:
+    def _check_deadline(self, request: TestRequest, needs: tuple[BuildNeed, ...]) -> None:
         deadline = self._queue.policy.branch_deadline.get(request.branch_id, 0.0)
         if deadline:
             test_seconds = median_test_seconds(self._log.entries(), request.kind)
@@ -314,7 +332,8 @@ class RealToolbox:
         return CancelOutcome.WITHDRAWN if "withdrawal" in (entry.outcome or {}) else CancelOutcome.FINISHED
 
     async def queue_state(self) -> QueueState:
-        return replace(self._queue.state(), builds=self._builds.ledger())
+        self._raise_failure()
+        return replace(self._queue.state(self._parallel_limit()), builds=self._builds.ledger())
 
     async def progress(self, request_id: str) -> TestProgress | None:
         item = self._queue.get(request_id)
@@ -471,7 +490,7 @@ class RealToolbox:
         return tuple([entry.request_id for entry in pending if await self._withdraw(entry, reason)])
 
     def cancel_tool_jobs(self, branch_id: str) -> int:
-        """Cancel the tool jobs (profile, roofline, build, kernel_tune, ...) ``branch_id`` started or joined and that have
+        """Cancel the tool jobs (profile, trace, build, knob_tune, ...) ``branch_id`` started or joined and that have
         not ended; its queued and running tests are left as they are. A shared analysis other branches still wait on runs
         on for them, without ``branch_id``. Returns how many were cancelled."""
 
@@ -480,7 +499,7 @@ class RealToolbox:
         return sum(self._tools.leave(job, branch_id) for job in self._tool_jobs.pop(branch_id, []))
 
     def submit_tool(self, request: ToolRequest, *, job_id: str | None = None) -> str:
-        """Start an asynchronous tool (profile, roofline, build, ...) for a branch; returns its job id at once.
+        """Start an asynchronous tool (profile, trace, build, ...) for a branch; returns its job id at once.
 
         Tool jobs are not tests: they take no slot of K and write no test record. Their result reaches the branch's
         inbox through the blackboard, and a stopped branch's running jobs are cancelled with :meth:`cancel_branch`.
@@ -517,13 +536,12 @@ class RealToolbox:
     async def submit_analysis(
         self, branch: str, tool: str, params: Mapping[str, Any], profile_request_id: str = ""
     ) -> str:
-        """Start ``tracelens``, ``roofline`` or ``kernel_tune`` (those of :attr:`analysis_tools`) for ``branch``; returns the job id at once.
+        """Start ``trace`` or another tool of :attr:`analysis_tools` for ``branch``; returns the job id at once.
 
-        The commit of ``tracelens`` and ``roofline`` is the head of the branch in the experiment repository, read here at
+        The commit of ``trace`` is the head of the branch in the experiment repository, read here at
         submission; it is never taken from ``params``. ``profile_request_id`` is kept only for a PROFILE test of that
-        commit's recipe, whichever branch ran it. ``kernel_tune`` reads the landed output of the test ``params`` names (the blackboard's record
-        of it) and leases a card of the toolbox for the job, which ``lease_leaves_no_measurement`` refuses when the card
-        cannot be spared.
+        commit's recipe, whichever branch ran it. ``knob_tune`` leases a card of the toolbox for each timed round, which
+        ``lease_leaves_no_measurement`` refuses when the card cannot be spared.
 
         An analysis of a profile test is one job per profile test and tool, whichever branch asks: a
         job of that pair that is running is joined (its result goes to every branch that asked) and one that succeeded is
@@ -695,8 +713,23 @@ class RealToolbox:
         if self._closed:
             return
         while (item := self._queue.take(self._parallel_limit())) is not None:
+            try:  # it waited for cards, or its deadline came forward, since it was admitted; its builds are ready
+                self._check_deadline(item.request, ())
+            except RequestRejected as late:
+                self._queue.remove(item.request_id)
+                self._builds.forget(item.request_id)
+                self._tasks[item.request_id] = self._spawn(self._withdraw_unstarted(item.request_id, str(late)))
+                continue
             item.started_at = self._clock()
-            self._tasks[item.request_id] = asyncio.create_task(self._run(item))
+            self._tasks[item.request_id] = self._spawn(self._run(item))
+
+    async def _withdraw_unstarted(self, request_id: str, reason: str) -> None:
+        try:
+            entry = self._log.get(request_id)
+            if entry is not None:
+                await self._record_and_write(entry, {"withdrawal": reason})
+        finally:
+            self._tasks.pop(request_id, None)
 
     async def _run(self, item: QueuedTest) -> None:
         try:
@@ -708,8 +741,10 @@ class RealToolbox:
                 await self._record_and_write(entry, {"result": result.to_document()})
             try:
                 await self._housekeeping()
-            except Exception:  # the result is logged and written already, so it stands; every tick runs this again
-                logger.exception("housekeeping after test %s ended failed; its result stands", item.request_id)
+            except OSError:  # the host could not be read; the result is written already, and every tick runs this again
+                logger.warning(
+                    "housekeeping after test %s ended failed; its result stands", item.request_id, exc_info=True
+                )
         finally:
             self._queue.remove(item.request_id)
             self._builds.forget(item.request_id)
@@ -732,17 +767,8 @@ class RealToolbox:
                 builds=self._builds.charges(item.request_id),
             )
         builds = self._builds.charges(item.request_id)
-        result = await asyncio.to_thread(self._pooled, item.request_id, result)
         result = with_root_reading(item.request, result, self._log.entries())
         return replace(result, request_id=item.request_id, queued_at=item.queued_at, builds=builds)
-
-    def _pooled(self, request_id: str, result: TestResult) -> TestResult:
-        """``result`` with its short-prompt check compared over every process pooled for its recipe; as it is when the
-        toolbox keeps no pool or does not know where the test's output landed."""
-        entry = self._log.get(request_id)
-        if self._pool is None or self.trace_root is None or entry is None:
-            return result
-        return pooled_result(self._pool, entry.recipe_digest, result, self.trace_root)
 
     # --- native builds -------------------------------------------------------------------------------------------
 
@@ -806,7 +832,7 @@ class RealToolbox:
                     await self._sink.write_result(TestResult.from_document(outcome["result"]))
             except ConflictingWrite:
                 break  # the blackboard already holds another final state for this request; there is nothing to write
-            except Exception:
+            except (BlackboardError, OSError, ValueError):  # the blackboard refused or could not store the outcome
                 logger.warning(
                     "the blackboard refused the outcome of %s (try %d)", entry.request_id, attempt + 1, exc_info=True
                 )
@@ -845,8 +871,8 @@ class RealToolbox:
             await asyncio.sleep(self._tick_seconds)
             try:
                 await self.tick()
-            except Exception:  # ended, the loop would retry no refused outcome again, and close() says nothing
-                logger.exception("a tick failed; the next one runs in %.0f s", self._tick_seconds)
+            except OSError:  # the host could not be read; any other error ends the loop and the toolbox raises it
+                logger.warning("a tick failed; the next one runs in %.0f s", self._tick_seconds, exc_info=True)
 
 
 __all__ = ["AcceptanceSetup", "RealToolbox", "ToolboxStores", "ToolboxTuning"]

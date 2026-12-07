@@ -76,9 +76,6 @@ _KIND_STAGE: Mapping[str, LadderStage] = {
     rules.EVAL_RUNTIME_FAILURE: LadderStage.ACCURACY_OK,
 }
 
-#: Kinds no source change can repair: the host lacks the resources asked for.
-_ENV_FAULT_KINDS: frozenset[str] = frozenset({rules.RESOURCE_CONSTRAINT})
-
 _LADDER: tuple[LadderStage, ...] = tuple(LadderStage)
 
 # Traceback structure, not failure classification: keying a failure needs the
@@ -114,18 +111,16 @@ def _next_stage(stage: LadderStage) -> LadderStage:
     return _LADDER[min(index + 1, len(_LADDER) - 1)]
 
 
-def _witness_progress(text: str) -> tuple[LadderStage | None, dict[str, str]]:
+def _witness_progress(text: str) -> LadderStage | None:
     """Scan ``text`` for milestone markers."""
     lowered = text.lower()
-    witness: dict[str, str] = {}
     deepest: LadderStage | None = None
     for stage, marker in _PROGRESS_MARKERS:
         if marker not in lowered:
             continue
-        witness.setdefault(stage.name, marker)
         if deepest is None or stage > deepest:
             deepest = stage
-    return deepest, witness
+    return deepest
 
 
 def _root_traceback(text: str) -> _Traceback | None:
@@ -253,23 +248,14 @@ def _classified_streams(streams: BootStreams) -> tuple[tuple[str, str, rules.Fai
     return tuple(out)
 
 
-def _progress_across(
-    streams: Sequence[tuple[str, str, rules.FailureSignature]],
-) -> tuple[LadderStage | None, dict[str, str]]:
-    """Return the highest milestone any stream witnessed and the markers proving it.
-
-    The first stream to carry a marker owns it: streams arrive in precedence
-    order, so a later one restating a milestone does not overwrite the witness.
-    """
+def _progress_across(streams: Sequence[tuple[str, str, rules.FailureSignature]]) -> LadderStage | None:
+    """Return the highest milestone any stream witnessed."""
     witnessed: LadderStage | None = None
-    markers: dict[str, str] = {}
     for _name, text, _sig in streams:
-        stage, witness = _witness_progress(text)
-        for key, marker in witness.items():
-            markers.setdefault(key, marker)
+        stage = _witness_progress(text)
         if stage is not None and (witnessed is None or stage > witnessed):
             witnessed = stage
-    return witnessed, markers
+    return witnessed
 
 
 def _failing_stream(
@@ -304,7 +290,6 @@ def _placed_stage(kind: str, witnessed: LadderStage | None, floor: LadderStage) 
 def classify(
     streams: BootStreams,
     *,
-    server_elapsed_sec: float,
     trees: Sequence[TreeIdentity] = (),
     session_root: str = "",
 ) -> BootObservation:
@@ -312,8 +297,6 @@ def classify(
 
     Args:
         streams: The server log and the launcher's fallback streams.
-        server_elapsed_sec: Seconds from server start to this observation, on
-            the server child's clock.
         trees: Pinned trees frames are normalised against.
         session_root: Absolute session root redacted out of the excerpt.
 
@@ -325,7 +308,7 @@ def classify(
     redact_roots = (session_root,) if session_root.strip() else ()
     classified = _classified_streams(streams)
 
-    witnessed, progress_witness = _progress_across(classified)
+    witnessed = _progress_across(classified)
     chosen = _failing_stream(classified)
 
     floor = LadderStage.PROCESS_START if classified else LadderStage.ARGV_PARSE
@@ -336,8 +319,6 @@ def classify(
             producer=PRODUCER,
             stage_reached=stage_reached,
             stage_failed=None,
-            progress_witness=progress_witness or None,
-            server_elapsed_sec=server_elapsed_sec,
         )
 
     stream_name, text, signature = chosen
@@ -350,9 +331,7 @@ def classify(
             producer=PRODUCER,
             stage_reached=stage_reached,
             stage_failed=None,
-            progress_witness=progress_witness or None,
             evidence_ref=stream_name,
-            server_elapsed_sec=server_elapsed_sec,
         )
 
     mapped = _placed_stage(signature.kind, witnessed, floor)
@@ -369,14 +348,11 @@ def classify(
         producer=PRODUCER,
         stage_reached=min(stage_reached, mapped),
         stage_failed=mapped,
-        progress_witness=progress_witness or None,
         terminal_frame=frame,
         matched_marker=signature.kind if signature.is_actionable else "",
         failure_text=redact(failure_line, roots=redact_roots),
         excerpt=excerpt,
         evidence_ref=stream_name,
-        server_elapsed_sec=server_elapsed_sec,
-        env_fault=(signature.kind if signature.kind in _ENV_FAULT_KINDS else None),
     )
 
 

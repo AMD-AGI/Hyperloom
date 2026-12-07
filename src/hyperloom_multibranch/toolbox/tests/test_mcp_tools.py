@@ -22,10 +22,8 @@ import pytest
 from hyperloom.contracts.measurement import Purpose, TestRequest
 from hyperloom.contracts.recipe import RecipeDelta
 from hyperloom.hosted.mcp_server import (
-    HOST_KIND,
     SPECIALIST_KIND,
     CallContext,
-    InvalidParamsError,
     McpPrincipal,
     McpServer,
     McpServerConfig,
@@ -43,6 +41,7 @@ from hyperloom_multibranch.contracts.toolbox import (
     QueueState,
     RequestRejected,
     TestProgress,
+    WorkloadKind,
 )
 from hyperloom_multibranch.blackboard import LocalBlackboard
 from hyperloom_multibranch.blackboard.tests.factories import TTL, FakeClock, delta, intent, request, result
@@ -64,7 +63,6 @@ from hyperloom_multibranch.toolbox.mcp_tools import (
     wait_budget,
 )
 
-HOST_TOKEN = "host-token-0123456789abcdef"
 CLAIM = {"parent_commit": "c1", "target": "attention", "mechanism": "flash decode", "layer": "source"}
 
 
@@ -74,6 +72,7 @@ class FakeToolbox:
         self.cancelled: list[str] = []
         self.refuse: Exception | None = None
         self.progress_of: dict[str, TestProgress] = {}
+        self.state = QueueState(queued_by_priority={0: 1, 1: 2, 2: 0, 3: 0, 4: 0}, running_by_branch={"s1": 1})
 
     async def submit_test(self, request: TestRequest) -> str:
         if self.refuse is not None:
@@ -86,7 +85,7 @@ class FakeToolbox:
         return CancelOutcome.WITHDRAWN
 
     async def queue_state(self) -> QueueState:
-        return QueueState(queued_by_priority={0: 1, 1: 2, 2: 0, 3: 0, 4: 0}, running_by_branch={"s1": 1})
+        return self.state
 
     async def progress(self, request_id: str) -> TestProgress | None:
         return self.progress_of.get(request_id)
@@ -139,7 +138,7 @@ async def seeded(tmp_path: Path) -> tuple[Path, FakeClock]:
 def _running(seeded: tuple[Path, FakeClock], options: SpecialistToolOptions) -> Iterator[Rig]:
     root, clock = seeded
     toolbox = FakeToolbox()
-    server = McpServer(McpServerConfig(host_token=HOST_TOKEN), campaign="camp")
+    server = McpServer(McpServerConfig(), campaign="camp")
 
     def blackboards(branch: str) -> LocalBlackboard:
         return LocalBlackboard(root, Writer(Role.SPECIALIST_RUNTIME, branch, branch), clock=clock)
@@ -205,12 +204,6 @@ def test_a_specialist_sees_exactly_the_specialist_tools(rig: Rig) -> None:
             "blackboard_replay",
         ]
     )
-
-
-def test_the_host_token_cannot_call_any_specialist_tool(rig: Rig) -> None:
-    for tool in ("queue_state", "blackboard_search", "test_result"):
-        status, reply = rig.call(HOST_TOKEN, tool)
-        assert (status, reply["error"]["code"]) == (200, -32001)
 
 
 def test_submit_test_takes_the_branch_from_the_token(rig: Rig) -> None:
@@ -321,6 +314,12 @@ async def waiting(seeded: tuple[Path, FakeClock]) -> Writers:
 @pytest.fixture
 def wait_rig(seeded: tuple[Path, FakeClock], waiting: Writers) -> Iterator[Rig]:
     yield from _running(seeded, SpecialistToolOptions(claim_ttl_seconds=60.0, wait_poll_seconds=0.05))
+
+
+@pytest.fixture
+def agentx_wait_rig(seeded: tuple[Path, FakeClock], waiting: Writers) -> Iterator[Rig]:
+    options = SpecialistToolOptions(claim_ttl_seconds=60.0, wait_poll_seconds=0.05, workload=WorkloadKind.AGENTX)
+    yield from _running(seeded, options)
 
 
 def _wait(rig: Rig, branch: str = "s1", **arguments: Any) -> dict[str, Any]:
@@ -449,6 +448,53 @@ def test_wait_test_reports_how_many_tests_are_queued_ahead_of_a_waiting_one(wait
     body = _wait(wait_rig, request_id="r9", wait_seconds=1)
     assert time.monotonic() - started >= 1
     assert body == {"request_id": "r9", "state": "queued", "waited_seconds": 1, "progress": {"queued_ahead": 2}}
+
+
+def _slots(rig: Rig, free: int, free_test_slots: int = 1) -> None:
+    rig.toolbox.state = QueueState(
+        k_by_branch={"s1": 2, "s2": 4}, free_slots_by_branch={"s1": free, "s2": 4}, free_test_slots=free_test_slots
+    )
+
+
+def test_the_first_wait_on_a_test_returns_at_once_and_says_to_submit_while_a_test_would_start_now(
+    agentx_wait_rig: Rig,
+) -> None:
+    _slots(agentx_wait_rig, free=1)
+    agentx_wait_rig.toolbox.progress_of["r9"] = TestProgress("running", running_seconds=12.0)
+    started = time.monotonic()
+    body = _wait(agentx_wait_rig, request_id="r9", wait_seconds=5)
+    assert time.monotonic() - started < 1
+    assert (body["state"], body["branch_k"], body["branch_free_slots"], body["free_test_slots"]) == ("running", 2, 1, 1)
+    assert body["hint"] == "1 free slot(s): prepare and submit your next candidate"
+
+
+def test_a_later_wait_on_the_same_test_blocks_though_a_slot_is_free(agentx_wait_rig: Rig) -> None:
+    _slots(agentx_wait_rig, free=1)
+    _wait(agentx_wait_rig, request_id="r9", wait_seconds=5)
+    started = time.monotonic()
+    body = _wait(agentx_wait_rig, request_id="r9", wait_seconds=1)
+    assert time.monotonic() - started >= 1
+    assert (body["waited_seconds"], body["branch_free_slots"]) == (1, 1)
+
+
+@pytest.mark.parametrize(("free", "free_test_slots"), [(0, 1), (1, 0)])
+def test_a_wait_where_a_test_submitted_now_would_only_queue_blocks_and_says_it_would_wait_in_the_queue(
+    agentx_wait_rig: Rig, free: int, free_test_slots: int
+) -> None:
+    _slots(agentx_wait_rig, free, free_test_slots)
+    started = time.monotonic()
+    body = _wait(agentx_wait_rig, request_id="r9", wait_seconds=1)
+    assert time.monotonic() - started >= 1
+    assert (body["branch_free_slots"], body["free_test_slots"]) == (free, free_test_slots)
+    assert body["hint"] == "no slot free: a test submitted now waits in the queue"
+
+
+def test_an_inferencex_wait_blocks_and_tells_nothing_of_the_slots(wait_rig: Rig) -> None:
+    _slots(wait_rig, free=1)
+    started = time.monotonic()
+    body = _wait(wait_rig, request_id="r9", wait_seconds=1)
+    assert time.monotonic() - started >= 1
+    assert body == {"request_id": "r9", "state": "in_flight", "waited_seconds": 1}
 
 
 def test_wait_test_reports_how_long_a_running_test_ran_and_what_it_wrote_last(wait_rig: Rig) -> None:
@@ -610,11 +656,15 @@ def test_jsonable_turns_contract_objects_into_json_data() -> None:
         "builds": [
             {"key": "k1", "component": "sgl_kernel", "state": "building", "eta_seconds": 34.0, "build_seconds": 0.0}
         ],
+        "k_by_branch": {},
+        "free_slots_by_branch": {},
+        "free_test_slots": 0,
+        "idle_test_slots": 0,
     }
 
 
 def test_the_grants_heartbeat_sink_beats_during_a_blocking_call_over_http(rig: Rig) -> None:
-    server = McpServer(McpServerConfig(host_token=HOST_TOKEN), campaign="camp", heartbeat_seconds=0.1)
+    server = McpServer(McpServerConfig(), campaign="camp", heartbeat_seconds=0.1)
     server.register(
         "block",
         schema={"type": "object"},
@@ -666,7 +716,7 @@ async def test_toolbox_calls_run_on_the_loop_the_toolbox_was_registered_from() -
             seen.append(asyncio.get_running_loop())
             return await super().queue_state()
 
-    server = McpServer(McpServerConfig(host_token=HOST_TOKEN), campaign="camp")
+    server = McpServer(McpServerConfig(), campaign="camp")
     toolbox = LoopRecordingToolbox()
 
     class Blackboards:
@@ -842,18 +892,6 @@ async def test_a_poll_inbox_reply_carries_no_block_and_its_items_count_as_seen(w
     assert _news(wait_rig, token) == []
 
 
-async def test_the_host_token_gets_no_block_and_leaves_the_specialists_unread(wait_rig: Rig, waiting: Writers) -> None:
-    wait_rig.server.register(
-        "host_ping", schema={"type": "object"}, handler=lambda arguments, ctx: {"ok": True}, scopes={HOST_KIND}
-    )
-    token = wait_rig.token("s1")
-    _news(wait_rig, token)
-    await _land(waiting, 1)
-    _, reply = wait_rig.call(HOST_TOKEN, "host_ping")
-    assert len(_texts(reply)) == 1
-    assert _news(wait_rig, token)[1].startswith("result x1: ")
-
-
 def _pages(rig: Rig, token: str, cursor: str = "") -> list[dict[str, Any]]:
     """Every page ``poll_inbox`` gives from ``cursor`` until it says nothing remains, each page as the reply read."""
     pages: list[dict[str, Any]] = []
@@ -982,7 +1020,7 @@ class ScriptedInbox:
 
 
 def _scripted_rig(inbox: ScriptedInbox) -> Rig:
-    server = McpServer(McpServerConfig(host_token=HOST_TOKEN), campaign="camp")
+    server = McpServer(McpServerConfig(), campaign="camp")
     register_specialist_tools(server, toolbox=FakeToolbox(), blackboards=lambda branch: inbox)  # type: ignore[arg-type,return-value]
     server.start()
     return Rig(server, FakeToolbox(), Path(), FakeClock())
@@ -1090,24 +1128,6 @@ async def test_every_cursor_the_service_hands_out_reads_back_and_drops_no_unread
         after = await _unread(inbox, note.cursor)
         assert set(before) - returned <= set(after), (seed, reply_cursor, note.cursor)
         reply_cursor = note.cursor
-
-
-def _bad_cursor(feed: Any, count: int) -> str:
-    """What ``_Feed.after`` made before the fix: a page cursor with an empty fingerprint where no item was returned."""
-    if count >= len(feed.items):
-        return str(feed.end)
-    anchor = mcp_tools._fingerprint(feed.items[count - 1]) if count else feed.anchor
-    return f"page:{feed.skipped + count}:{anchor}:{feed.base}"
-
-
-async def test_the_old_cursor_with_no_returned_item_was_one_the_feed_refuses() -> None:
-    inbox = CursorInbox()
-    inbox.land(3)
-    feed = await mcp_tools._read_feed(inbox, "s1", "at-1")  # type: ignore[arg-type]
-    assert _bad_cursor(feed, 0) == "page:0::at-1"
-    with pytest.raises(InvalidParamsError, match="not an inbox cursor"):
-        await _unread(inbox, _bad_cursor(feed, 0))
-    assert feed.after(0) == "at-1" and await _unread(inbox, feed.after(0)) == tuple(inbox.items[1:])
 
 
 # --- what start_analysis tells a specialist about each tool ---------------------------------------------------------

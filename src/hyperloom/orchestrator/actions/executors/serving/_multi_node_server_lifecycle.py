@@ -10,7 +10,6 @@ import asyncio
 import json
 import logging
 import os
-import shlex
 import subprocess
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -27,10 +26,6 @@ from hyperloom.inference_optimizer.multi_node._internal.server_args_safety impor
 )
 from .._multi_node_env import _read_state, is_multi_node, is_pd_session
 from ._multi_node_restart_settings import RestartSettings, ServerRestartFailed
-
-# Scoped env flag (set by the roofline compute-bound re-profile) that tells this restart to strip DP-attention /
-# dp-size from prefill+decode+shared server args, so the profiled server runs single-rank full-batch (compute-bound).
-_COMPUTE_BOUND_PROFILE_ENV = "HYPERLOOM_MN_PROFILE_COMPUTE_BOUND"
 
 # Control variables the multi-node launcher reads out of this process' environment for one restart.
 _PROFILE_TRACE_DIR_ENV = "HYPERLOOM_MN_PROFILE_TRACE_DIR"
@@ -62,30 +57,6 @@ def _scoped_env(values: Mapping[str, str | None]) -> Iterator[None]:
         yield
     finally:
         _apply_env(saved)
-
-
-def _strip_dp_parallel_flags(extra_args: str) -> str:
-    """Remove DP-attention / dp-size flags from a server-args string."""
-    try:
-        toks = shlex.split(extra_args or "")
-    except ValueError:
-        return extra_args or ""
-    out: list[str] = []
-    i = 0
-    while i < len(toks):
-        tok = toks[i]
-        if tok in ("--enable-dp-attention", "--enable-dp-lm-head"):
-            i += 1
-            continue
-        if tok == "--dp-size":
-            i += 2  # skip flag and its value
-            continue
-        if tok.startswith("--dp-size="):
-            i += 1
-            continue
-        out.append(tok)
-        i += 1
-    return " ".join(shlex.quote(x) for x in out)
 
 
 log = logging.getLogger(__name__)
@@ -286,48 +257,6 @@ def _restart_env_scope(extra_env: dict[str, str] | None, unset_env, torch_profil
     )
 
 
-# Multi-node TraceLens SGLang patch fan-out (fail-soft). The patch set (roofline vs sglang_gc_patch) follows
-# this controller's shape mode; sglang_gc_patch only matters while capturing, so it waits for a profiling round.
-async def _apply_tracelens_patch_fanout(patch_set: str, torch_profiler_dir: str, poll_timeout_s: int) -> None:
-    from .._profile_setup import _tracelens_patch_enabled
-
-    if patch_set == "none":
-        log.info("restart_server_for_round: this SGLang needs no TraceLens patch set; skipping fan-out")
-        return
-    if patch_set == "graph-capture" and not torch_profiler_dir:
-        log.info("restart_server_for_round: not a profiling round; skipping sglang_gc_patch fan-out")
-        return
-    if not _tracelens_patch_enabled() or not os.environ.get("TRACELENS_ROOT", "").strip():
-        return
-    import httpx
-
-    try:
-        from hyperloom.inference_optimizer.multi_node.cli import cmd_apply_tracelens_patch
-
-        patch_ns = argparse.Namespace(
-            tracelens_root=os.environ.get("TRACELENS_ROOT", "").strip(),
-            sglang_version_pin=os.environ.get("HYPERLOOM_SGLANG_VERSION_PIN", "").strip() or None,
-            patch_set=patch_set,
-            print_logs=False,
-            poll_interval=_POLL_INTERVAL_S,
-            poll_timeout=poll_timeout_s,
-        )
-        patch_rc = await asyncio.to_thread(cmd_apply_tracelens_patch, patch_ns)
-        if patch_rc != 0:
-            log.warning(
-                "restart_server_for_round: TraceLens SGLang patch fan-out "
-                "returned rc=%d; proceeding with restart (trace may be "
-                "unannotated, or CUDA-graph capture may IndexError on "
-                "0.5.18 to 0.5.21, until patches succeed)",
-                patch_rc,
-            )
-    except (RuntimeError, ValueError, OSError, KeyError, httpx.HTTPError, httpx.InvalidURL) as exc:
-        log.warning(
-            "restart_server_for_round: TraceLens patch fan-out raised (%s); proceeding with restart (fail-soft)",
-            exc,
-        )
-
-
 def _read_restart_settings(extra_server_args: str) -> RestartSettings:
     """The restart's settings once ``extra_server_args`` pass the server-args safety check; a rejected arg or a
     malformed setting fails the restart before it touches the cluster."""
@@ -463,27 +392,11 @@ async def restart_server_for_round(
     # Apply the sglang launcher's default args only for sglang (vllm has its own).
     extra_server_args = _merge_sglang_defaults(server.extra_server_args) if fw == "sglang" else server.extra_server_args
 
-    # Compute-bound profile override (multi-node only; already gated by the is_multi_node() no-op above).
-    if os.environ.get(_COMPUTE_BOUND_PROFILE_ENV, "").strip() == "1":
-        extra_server_args = _strip_dp_parallel_flags(extra_server_args)
-        for _pd_key in ("pd_prefill_extra_args", "pd_decode_extra_args"):
-            if pd.get(_pd_key):
-                pd[_pd_key] = _strip_dp_parallel_flags(str(pd[_pd_key]))
-        log.info(
-            "restart_server_for_round: compute-bound profile override active "
-            "(%s=1) — stripped DP-attention/dp-size for this capture",
-            _COMPUTE_BOUND_PROFILE_ENV,
-        )
-
     settings = _read_restart_settings(extra_server_args)
 
     async with _get_restart_lock():
         _make_profiler_dir(torch_profiler_dir)
         with _restart_env_scope(extra_env, unset_env, torch_profiler_dir):
-            from .._server_patcher import resolve_sglang_patch_set
-
-            await _apply_tracelens_patch_fanout(resolve_sglang_patch_set(), torch_profiler_dir, settings.poll_timeout_s)
-
             # Local import to keep httpx out of the single-node import path.
             from hyperloom.inference_optimizer.multi_node.cli import cmd_restart_server
 

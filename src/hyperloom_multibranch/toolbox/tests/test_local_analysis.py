@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import secrets
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -57,7 +56,7 @@ class Local:
     toolbox: LocalHostedToolbox
     blackboard: LocalBlackboard
     session: Path
-    tracelens: _Analysis
+    trace: _Analysis
 
     async def profile_test(self, location: str = LOCATION, branch: str = "b1") -> str:
         """A PROFILE test of ``branch`` on its head commit that left ``location``, as the blackboard holds it."""
@@ -84,15 +83,15 @@ def _shares(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(op_shares_module, "read_op_shares", lambda result: dict(SHARES))
 
 
-@pytest.fixture
-async def local(tmp_path: Path) -> AsyncIterator[Local]:
+async def serve(tmp_path: Path, campaign: str, trace: _Analysis, **options: Any) -> AsyncIterator[Local]:
+    """The started local toolbox (``options`` are its factory's) behind an MCP server of ``campaign`` with the
+    specialist tools registered, both stopped after the test."""
     blackboard = LocalBlackboard(tmp_path / "blackboard", Writer(Role.TOOLBOX, "toolbox"))
     repo = FakeRepo()
     repo.heads["b1"] = PARENT
-    tracelens = _Analysis("tracelens")
-    toolbox = _toolbox(tmp_path, blackboard, repo, tools=[tracelens])
+    toolbox = _toolbox(tmp_path, blackboard, repo, **options)
     await toolbox.start()
-    server = McpServer(McpServerConfig(host_token=secrets.token_hex(16)), campaign="analysis")
+    server = McpServer(McpServerConfig(), campaign=campaign)
     register_specialist_tools(
         server,
         toolbox=toolbox,
@@ -102,19 +101,26 @@ async def local(tmp_path: Path) -> AsyncIterator[Local]:
     server.start()
     try:
         stack = Stack(None, toolbox._tools, None, {}, server, McpSpecialistTokens(server))  # type: ignore[arg-type]
-        yield Local(stack, toolbox, blackboard, tmp_path / "session", tracelens)
+        yield Local(stack, toolbox, blackboard, tmp_path / "session", trace)
     finally:
         server.stop()
         await toolbox.close()
 
 
+@pytest.fixture
+async def local(tmp_path: Path) -> AsyncIterator[Local]:
+    trace = _Analysis("trace")
+    async for served in serve(tmp_path, "analysis", trace, tools=[trace]):
+        yield served
+
+
 async def test_a_specialist_analyses_the_trace_of_its_profile_test_on_the_real_local_toolbox(local: Local) -> None:
     profile = await local.profile_test()
-    reply = await local.stack.start(tool="tracelens", profile_request_id=profile)
+    reply = await local.stack.start(tool="trace", profile_request_id=profile)
     assert reply["result"]["isError"] is False, reply
     job = json.loads(reply["result"]["content"][0]["text"])["job_id"]
     await local.toolbox._tools.wait(job)  # type: ignore[union-attr]
-    (request,) = local.tracelens.requests
+    (request,) = local.trace.requests
     assert request.params["trace_input"] == str((local.session / LOCATION).resolve())
     page = await LocalBlackboard(local.blackboard.root, Writer(Role.SPECIALIST_RUNTIME, "b1", "b1")).poll("b1")
     assert [(item.kind.value, item.pointer) for item in page.items if item.pointer == job] == [("tool_result", job)]
@@ -122,66 +128,37 @@ async def test_a_specialist_analyses_the_trace_of_its_profile_test_on_the_real_l
 
 async def test_the_local_backend_advertises_only_the_analysis_tool_it_serves(local: Local) -> None:
     entry = local.stack.advertised()
-    assert local.toolbox._tools.tool_names == ("tracelens",)  # type: ignore[union-attr]
-    assert entry["inputSchema"]["properties"]["tool"]["enum"] == list(local.toolbox.analysis_tools) == ["tracelens"]
-    assert "roofline" not in entry["description"] and "roofline" not in json.dumps(entry["inputSchema"])
+    assert local.toolbox._tools.tool_names == ("trace",)  # type: ignore[union-attr]
+    assert entry["inputSchema"]["properties"]["tool"]["enum"] == list(local.toolbox.analysis_tools) == ["trace"]
+    assert "knob_tune" not in entry["description"] and "knob_tune" not in json.dumps(entry["inputSchema"])
 
 
 async def test_a_tool_the_options_leave_out_is_refused_on_the_local_backend(local: Local) -> None:
-    assert "must be one of ['tracelens']" in await local.stack.refused(tool="roofline")
+    assert "must be one of ['trace']" in await local.stack.refused(tool="knob_tune")
     with pytest.raises(RequestRejected) as stale:  # the toolbox's own guard, for a client with an older tool list
-        await local.toolbox.submit_analysis("b1", "roofline", {}, "p1")
+        await local.toolbox.submit_analysis("b1", "knob_tune", {}, "p1")
     assert stale.value.code == "tool_unavailable_on_backend"
-
-
-@pytest.mark.parametrize("with_profile", [True, False])
-async def test_a_trace_input_of_the_callers_is_refused_with_or_without_a_profile_request_id(
-    local: Local, with_profile: bool
-) -> None:
-    profile = await local.profile_test() if with_profile else ""
-    text = await local.stack.refused(tool="tracelens", params={"trace_input": "/etc"}, profile_request_id=profile)
-    assert "server_owned_param" in text
-    assert local.tracelens.requests == []
-
-
-async def test_tracelens_without_a_profile_request_id_is_refused_by_name(local: Local) -> None:
-    text = await local.stack.refused(tool="tracelens")
-    assert "profile_required" in text and local.tracelens.requests == []
 
 
 async def test_an_absolute_trace_location_outside_the_session_is_refused(local: Local, tmp_path: Path) -> None:
     profile = await local.profile_test(str(tmp_path))  # a real directory, but not the session's
-    text = await local.stack.refused(tool="tracelens", profile_request_id=profile)
-    assert "profile_without_trace" in text and local.tracelens.requests == []
+    text = await local.stack.refused(tool="trace", profile_request_id=profile)
+    assert "profile_without_trace" in text and local.trace.requests == []
 
 
 async def test_an_absolute_trace_location_inside_the_session_is_accepted_resolved(local: Local) -> None:
     inside = local.session / LOCATION
     profile = await local.profile_test(str(inside))
-    reply = await local.stack.start(tool="tracelens", profile_request_id=profile)
+    reply = await local.stack.start(tool="trace", profile_request_id=profile)
     await local.toolbox._tools.wait(json.loads(reply["result"]["content"][0]["text"])["job_id"])  # type: ignore[union-attr]
-    (request,) = local.tracelens.requests
+    (request,) = local.trace.requests
     assert request.params["trace_input"] == str(inside.resolve())
 
 
 async def test_a_trace_location_that_leaves_the_session_is_refused(local: Local) -> None:
     profile = await local.profile_test("../../outside")
-    text = await local.stack.refused(tool="tracelens", profile_request_id=profile)
-    assert "profile_without_trace" in text and local.tracelens.requests == []
-
-
-async def test_a_profile_test_without_a_trace_location_is_refused_by_name(local: Local) -> None:
-    profile = await local.profile_test()
-    bare = tuple(
-        replace(r, result=replace(r.result, profile_location="")) for r in await local.blackboard.profiles(PARENT)
-    )
-
-    async def profiles(commit: str) -> Any:
-        return bare
-
-    local.toolbox._records.profiles = profiles  # type: ignore[method-assign,union-attr]
-    text = await local.stack.refused(tool="tracelens", profile_request_id=profile)
-    assert "profile_without_trace" in text and local.tracelens.requests == []
+    text = await local.stack.refused(tool="trace", profile_request_id=profile)
+    assert "profile_without_trace" in text and local.trace.requests == []
 
 
 async def test_the_default_options_serve_every_analysis_tool(tmp_path: Path) -> None:
@@ -189,8 +166,8 @@ async def test_the_default_options_serve_every_analysis_tool(tmp_path: Path) -> 
     toolbox = _toolbox(tmp_path, blackboard, FakeRepo())
     try:
         assert toolbox._tools is not None
-        assert toolbox._tools.tool_names == ("kernel_tune", "roofline", "tracelens", "upstream_pr_search")
-        assert toolbox.analysis_tools == ("tracelens", "roofline", "kernel_tune", "upstream_pr_search")
+        assert toolbox._tools.tool_names == ("trace", "upstream_pr_search")
+        assert toolbox.analysis_tools == ("trace", "upstream_pr_search")
     finally:
         await toolbox.close()
 

@@ -25,6 +25,7 @@ from hyperloom.common.perf_metric import (
     GRADED_INTVTY_P50,
     GRADED_INTVTY_P50_CHECKPOINT,
     GRADED_OUTPUT,
+    TPOT_P50_MS,
     VERDICT_REVERT,
     GradingAnchor,
     agentx_active,
@@ -83,7 +84,6 @@ from .explore_prefilter.launch_filters import (
 )
 from .grid._explore_variants import (
     LOSER_FIELDS,
-    REJECTED_FIELDS,
     decision_fields,
     outcome_row,
     staged_variant,
@@ -92,7 +92,7 @@ from .grid._explore_variants import (
     variant_with_eval_off,
 )
 from .grid._grid_inputs import SessionDirField, session_grid_bounds
-from .grid._grid_inputs import sanitize_result_dir, sanitize_script_name
+from .grid._grid_inputs import sanitize_script_name
 from .grid._grid_runner import (
     GridLaunch,
     GridRecipe,
@@ -111,7 +111,7 @@ from .grid._grid_variant_filter import (
     resolve_skip_spec,
 )
 from hyperloom.inference_optimizer.framework_registry import is_scriptable, server_args_env_name
-from hyperloom.inference_optimizer.grid_server_args import compose_server_args
+from hyperloom.inference_optimizer.grid_server_args import compose_server_args, removals_absent_from_args
 from .framework_change._spec_decode_context_copy import CONTEXT_COPY_REFUSAL
 
 from .workload._launch_restatement import observed_launch_after
@@ -203,9 +203,10 @@ def _anchor_the_params(params: dict[str, Any], ss: Any) -> None:
         params.update(stack_base_params(cb))
 
 
-def _sanitized_overrides(params: dict[str, Any]) -> tuple[str | None, str | None]:
+def _sanitized_script(params: dict[str, Any]) -> str | None:
+    """The ``benchmark_script`` override; a malformed one refuses the round."""
     try:
-        return sanitize_script_name(params.get("benchmark_script")), sanitize_result_dir(params.get("result_dir"))
+        return sanitize_script_name(params.get("benchmark_script"))
     except ValueError as exc:
         raise _RoundRefused("bad_param", str(exc)) from exc
 
@@ -223,7 +224,7 @@ class _ExploreRound:
         self.output_root = output_root
         self.ss = extra.get("shared_state")
         self.phase_deadline = extra.get("phase_deadline")
-        script, self.result_dir = _sanitized_overrides(params)
+        script = _sanitized_script(params)
         self.target = BenchmarkTarget(
             model_path=resolve_session_model_path(
                 params=params,
@@ -277,7 +278,6 @@ class _ExploreRound:
         self.skipped: list[dict[str, Any]] = []
         self.winners: list[dict[str, Any]] = []
         self.losers: list[dict[str, Any]] = []
-        self.rejected: list[dict[str, Any]] = []
         self.winners_history: list[dict[str, Any]] = []
         self.tested: dict[str, dict[str, Any]] = {}
         # Servers this round launched, and the variants that reached the measured check and were answered by the
@@ -345,9 +345,16 @@ class _ExploreRound:
         }
 
     def _composed_args(self, args: str, remove_args: list[str]) -> str:
-        """``args`` as the run launches them: the recipe's inherited args folded in, ``remove_args`` stripped."""
+        """``args`` as the run launches them: the recipe's inherited args folded in, ``remove_args`` stripped.
+
+        A replacing stack's own removals are not applied again, as ``_build_variant_yaml`` does not: its args already
+        carry them, and a flag a KEEP removed and set again stays.
+        """
         return compose_server_args(
-            inherited_args=self.inherited_args, base_extra_args=args, remove_args=remove_args, args_mode=self.args_mode
+            inherited_args=self.inherited_args,
+            base_extra_args=args,
+            remove_args=[] if self.args_mode == "replace" else remove_args,
+            args_mode=self.args_mode,
         )
 
     def launched_stack(self) -> dict[str, Any]:
@@ -422,7 +429,6 @@ class _ExploreRound:
         # Honour an operator-pinned SGLANG_USE_AITER=0: drop variants that would re-enable the (hang-prone) aiter
         # MoE runner.
         runnable, aiter_pinned = apply_aiter_moe_pin_filter(runnable)
-        # xDiT do-not-set list, plus flags the model class does not support.
         runnable, incompatible = apply_compatibility_filter(
             runnable,
             serving=ServingStack.of_recipe(
@@ -691,7 +697,6 @@ class _ExploreRound:
             output_root=slot,
             recipe=self._recipe(),
             launch=GridLaunch(
-                result_dir=self.result_dir,
                 server_lifecycle=lifecycle,
                 server_already_ready=self.use_warm_decision,
                 ready_server_log=warmup.server_log_path if warmup is not None else None,
@@ -711,11 +716,7 @@ class _ExploreRound:
             grid=[run_gv],
             output_root=warmup_slot,
             recipe=self._recipe(),
-            launch=GridLaunch(
-                result_dir=self.result_dir,
-                server_lifecycle=lifecycle,
-                warmup_round=True,
-            ),
+            launch=GridLaunch(server_lifecycle=lifecycle, warmup_round=True),
             stop=GridStop(
                 session_deadline_sec=self.session_deadline_sec, variant_expected_sec=self.warmup_expected_sec
             ),
@@ -776,6 +777,7 @@ class _ExploreRound:
             "total_throughput": r.total_token_throughput,
             GRADED_INTVTY: r.intvty_p90,
             "tpot_p90_ms": r.tpot_p90_ms,
+            TPOT_P50_MS: r.tpot_p50_ms,
             GRADED_INTVTY_P50: r.intvty_p50,
             GRADED_INTVTY_P50_CHECKPOINT: r.intvty_p50_checkpoint,
             GRADED_DURATION: r.duration_seconds,
@@ -917,19 +919,12 @@ class _ExploreRound:
     def _record(self, gv: GridVariant, row: dict[str, Any]) -> None:
         self.tested[row["fingerprint"]] = row
         if row["outcome"] != "KEEP":
-            rejected = {**ledger_view(row, REJECTED_FIELDS), **decision_fields(gv)}
-            self.rejected.append(rejected)
             self.losers.append(ledger_view(row, LOSER_FIELDS))
             if self.ss is not None and self.session_dir is not None:
                 # A preempted round keeps the verdicts it judged; a KEEP lands at settlement.
-                outcome = outcome_row(row, row["fingerprint"], str(row.get("reason") or ""), str(self.ctx.task.task_id))
+                outcome = outcome_row(row, row["fingerprint"], str(self.ctx.task.task_id))
                 attributions = framework_lever_attributions([outcome], self.lever_payload)
-                land_verdict(
-                    self.ss,
-                    self.session_dir,
-                    {"tested": {row["fingerprint"]: row}, "rejected": [rejected]},
-                    attributions,
-                )
+                land_verdict(self.ss, self.session_dir, {"tested": {row["fingerprint"]: row}}, attributions)
             return
         self.winners_history.append(
             {
@@ -947,13 +942,18 @@ class _ExploreRound:
         )
 
     def _next_effective_args(self, gv: GridVariant, run_remove_args: list[str]) -> str:
-        """The full server argv string ``gv`` ran with on top of the inherited and accumulated args."""
+        """The full server argv string ``gv`` ran with on top of the inherited and accumulated args.
+
+        Composed as ``_build_variant_yaml`` launches it: a replacing stack drops the inherited args, and the variant
+        keeps its own mode, so an append variant that removes a flag and sets it again keeps the value it set.
+        """
+        replacing = self.args_mode == "replace"
         return compose_server_args(
-            inherited_args=self.inherited_args,
+            inherited_args="" if replacing else self.inherited_args,
             base_extra_args=self.args,
             variant_extra_args=gv.extra_server_args,
             remove_args=run_remove_args,
-            args_mode="replace" if self.args_mode == "replace" else gv.args_mode,
+            args_mode=gv.args_mode,
         )
 
     def _next_stack_args(self, gv: GridVariant) -> str:
@@ -983,7 +983,9 @@ class _ExploreRound:
         # The variant KEEPs on the round that graded it.
         self.args = next_effective_args if persist else next_stack_args
         self.envs = dict(run_gv.extra_envs)
-        self.remove_args = list(run_remove_args)
+        # A replace snapshot already carries the removals it ran with; an AgentX launch applies the stack's removals
+        # to that snapshot, so one naming a flag the snapshot sets would drop it from the rest of the round.
+        self.remove_args = removals_absent_from_args(self.args, run_remove_args) if persist else list(run_remove_args)
         self.unset_envs = list(run_gv.unset_envs)
         self.args_mode = "replace" if persist else "append"
         if row["tput"] and row["tput"] > 0:
@@ -1028,10 +1030,10 @@ class _ExploreRound:
             "ts": _now_iso(),
         }
 
-    def _per_variant_outcomes(self, reasons: dict[str, str]) -> list[dict[str, Any]]:
+    def _per_variant_outcomes(self) -> list[dict[str, Any]]:
         task_id = str(self.ctx.task.task_id)
         outcomes = [
-            outcome_row(te, fingerprint, reasons.get(fingerprint, ""), task_id)
+            outcome_row(te, fingerprint, task_id)
             for fingerprint, te in self.tested.items()
             if te.get("outcome") in ("KEEP", "REVERT", TS_FAILED)
         ]
@@ -1049,8 +1051,7 @@ class _ExploreRound:
         return outcomes
 
     def _result(self) -> dict[str, Any]:
-        rejected = {row["fingerprint"]: row for row in self.rejected if row["fingerprint"]}
-        outcomes = self._per_variant_outcomes({fp: str(row.get("reason") or "") for fp, row in rejected.items()})
+        outcomes = self._per_variant_outcomes()
         levers = framework_lever_attributions(outcomes, self.lever_payload)
         if levers:
             log.info(
@@ -1084,7 +1085,6 @@ class _ExploreRound:
             "framework_lever_attributions": levers,
             "explore_search_update": {
                 "tested": self.tested,
-                "rejected": list(rejected.values()),
                 "winners_history": self.winners_history,
                 "last_round": self._last_round_summary(),
             },

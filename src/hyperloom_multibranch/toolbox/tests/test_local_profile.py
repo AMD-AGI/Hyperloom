@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""A profile test on a toolbox built by the local factory, then TraceLens on its trace (CPU only).
+"""A profile test on a toolbox built by the local factory, then the trace digest on its trace (CPU only).
 
 The shipped runner and the real local backend run in a local sandbox; only ``run_grid`` is replaced (no GPU), by a
 stand-in that leaves the trace a profiled round leaves. What this proves is the wiring: acceptance accepts the kind,
@@ -11,7 +11,6 @@ analysis route resolves it.
 
 from __future__ import annotations
 
-import asyncio
 import shlex
 import stat
 from pathlib import Path
@@ -32,7 +31,7 @@ from hyperloom_multibranch.toolbox.local_hosted import (
     build_local_toolbox,
 )
 from hyperloom_multibranch.toolbox.queue import QueuePolicy
-from hyperloom_multibranch.toolbox.tests.helpers import IMAGE, FakeRepo, freeze_base_at, req
+from hyperloom_multibranch.toolbox.tests.helpers import IMAGE, FakeRepo, freeze_base_at, req, settled_result
 from hyperloom_multibranch.toolbox.tests.test_analysis_route import _Analysis
 from hyperloom_multibranch.toolbox.tests.test_hosted_executor import PointPlanner
 from hyperloom_multibranch.toolbox.tests.test_local_hosted import _require_tool_checkout
@@ -83,17 +82,14 @@ def _toolbox(tmp_path: Path, blackboard: LocalBlackboard, commit: str, repo: Pat
             python=_runner_python(tmp_path),
             poll_interval_sec=0.1,
             timeout_sec=120,
-            tools=[_Analysis("tracelens")],
+            tools=[_Analysis("trace")],
         ),
     )
 
 
 async def _profile(toolbox: LocalHostedToolbox) -> TestResult:
     request_id = await toolbox.submit_test(req(kind=TestKind.PROFILE, purpose=Purpose.PROFILE))
-    await asyncio.wait_for(toolbox.drain(), 120)
-    entry = toolbox._log.get(request_id)
-    assert entry is not None and entry.outcome is not None and "result" in entry.outcome, entry
-    return TestResult.from_document(entry.outcome["result"])
+    return await settled_result(toolbox, request_id, 120)
 
 
 @pytest.fixture
@@ -105,7 +101,7 @@ def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, str
     return repo, commit
 
 
-async def test_a_profile_test_leaves_a_verified_trace_that_tracelens_is_started_on(
+async def test_a_profile_test_leaves_a_verified_trace_that_the_digest_is_started_on(
     tmp_path: Path, checkout: tuple[Path, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(op_shares_module, "read_op_shares", lambda result: {"gemm": 0.5})
@@ -120,9 +116,9 @@ async def test_a_profile_test_leaves_a_verified_trace_that_tracelens_is_started_
         assert (trace_dir / "torch_trace" / "rank0.pt.trace.json.gz").read_bytes() == b"stub trace bytes"
         await toolbox._executor.reverify(result)  # type: ignore[attr-defined]
 
-        job = await toolbox.submit_analysis("b1", "tracelens", {}, profile_request_id=result.request_id)
+        job = await toolbox.submit_analysis("b1", "trace", {}, profile_request_id=result.request_id)
         await toolbox._tools.wait(job)  # type: ignore[union-attr]
-        (request,) = toolbox._tools._tools["tracelens"].requests  # type: ignore[union-attr]
+        (request,) = toolbox._tools._tools["trace"].requests  # type: ignore[union-attr]
         assert request.params["trace_input"] == str(trace_dir.resolve())
     finally:
         await toolbox.close()

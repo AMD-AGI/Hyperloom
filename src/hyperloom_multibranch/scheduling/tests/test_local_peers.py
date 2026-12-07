@@ -14,6 +14,7 @@ import logging
 import os
 import sys
 import subprocess
+import sys
 import urllib.request
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
@@ -28,7 +29,7 @@ import yaml
 from inference_suite import INFERENCEX_CLIENT_COMMIT
 from inference_suite.staging import INFERENCEX_REQUIRED
 from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV, benchmark_config_path, is_agentx
-from hyperloom.common import agent_isolation
+from hyperloom.common import agent_isolation, codex_session
 from hyperloom.common.agent_isolation import BWRAP, NONE
 from hyperloom.common.env_safety import SPECIALIST_USER_ENV
 from hyperloom.contracts.measurement import AttachmentRef, Purpose, TestKind, TestRequest
@@ -39,6 +40,8 @@ from hyperloom_common.amd_smi import AmdSmiError
 from hyperloom_common.bwrap import BwrapProbe
 from hyperloom_common.gpu_card import GpuCard, session_card
 from hyperloom_common.env import forge_explicitly_enabled
+from hyperloom_common.llm import llm_config
+from hyperloom_common.llm.llm_config import DEFAULT_DEEPSEEK_HARNESS_MODEL
 from hyperloom.common.perf_metric import agentx_enabled
 from hyperloom.common import visible_devices
 from hyperloom.common.visible_devices import COUNTING_VISIBLE_DEVICE_VARS
@@ -54,6 +57,7 @@ from hyperloom.measure.hosted_spec import SpecContext
 from hyperloom.measure.pins import ActiveImage
 from hyperloom.orchestrator.actions.executors import TOOL_CACHE_ENV
 from hyperloom_multibranch.contracts.gate import RegressionOutcome
+from hyperloom_multibranch.contracts.llm_prices import price_of
 from hyperloom_multibranch.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer
 from hyperloom_multibranch.contracts.blackboard.records import BlackboardSnapshot, JudgementWrite, LineageEvent
 from hyperloom_multibranch.contracts.blackboard.vocab import Conclusion, InboxKind, LearningKind, LeaseKind, LineageKind
@@ -114,12 +118,12 @@ from hyperloom_multibranch.scheduling.local_peers import (
     machine_cards,
     machine_parallel_tests,
     measurement_host,
-    PROMPT_CACHE_TTL_ENV,
     model_backed_sessions,
     native_trees,
     render_nodes,
     require_framework_package,
     specialist_command,
+    specialist_model,
     specialist_recall,
     workload_environment,
     workload_rule,
@@ -144,6 +148,7 @@ from hyperloom_multibranch.specialist import model_sessions as model_sessions_mo
 from hyperloom_multibranch.specialist import worktree as worktree_module
 from hyperloom_multibranch.specialist.agent_session import AgentCommand, AgentSetup
 from hyperloom_multibranch.specialist.agent_sessions import LocalAgentSandboxes, RemoteAgentSandboxes
+from hyperloom_multibranch.specialist.backends.claude import PROMPT_CACHE_TTL_ENV
 from hyperloom_multibranch.specialist.dev_sandbox import DEV_DIR, DevLeases
 from hyperloom_multibranch.specialist.directions import CHECKOUT_DIRECTIONS, DIRECTIONS, direction_name
 from hyperloom_multibranch.specialist.remote_sandbox import RemoteAgentSandbox
@@ -257,6 +262,16 @@ def test_a_workload_on_a_prompt_dataset_reaches_the_renderer_with_it(monkeypatch
 
     assert workload_environment(ON_A_DATASET)["DATASET_PATH"] == DATASET
     assert "DATASET_PATH" not in workload_environment(WORKLOAD)
+
+
+def test_a_workload_reaches_the_renderer_at_the_context_it_was_settled_at_and_an_earlier_one_at_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("HL_MODEL_BASE", raising=False)
+    settled = replace(WORKLOAD, inferencex=InferenceXShape(8192, 1024, max_model_len=13312))
+
+    assert workload_environment(settled)["MAX_MODEL_LEN"] == "13312"
+    assert "MAX_MODEL_LEN" not in workload_environment(WORKLOAD)
 
 
 @pytest.mark.parametrize(
@@ -441,6 +456,111 @@ def test_a_specialist_model_the_price_sheet_lacks_runs_on_its_tokens_and_says_so
 
     assert command.model == "glm-5-3"
     assert "the specialists run on glm-5-3, which the price sheet does not list" in caplog.text
+
+
+HARNESS_ENV = {
+    "INFERENCE_OPTIMIZER_AGENT_BACKEND": "deepseek",
+    "OPENAI_BASE_URL": "https://gateway.invalid/v1",
+    "OPENAI_API_KEY": "dummy",
+}
+
+
+@pytest.fixture
+def harness_sdk(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The DeepSeek Harness SDK counts as installed, whatever this environment holds."""
+    monkeypatch.setattr(llm_config, "deepseek_harness_sdk_installed", lambda: True)
+
+
+@pytest.mark.usefixtures("harness_sdk")
+def test_the_specialists_run_the_deepseek_harness_when_the_operator_names_it(tmp_path: Path) -> None:
+    # The Anthropic credential would otherwise pick claude; the harness is run only when named, on this Python.
+    env = {**HARNESS_ENV, "PATH": str(tmp_path), "ANTHROPIC_API_KEY": "dummy", "DSH_MODEL": "deepseek-v4-pro"}
+
+    command = specialist_command(env)
+
+    assert (command.backend, command.executable, command.model) == ("deepseek", sys.executable, "deepseek-v4-pro")
+    assert specialist_command({**HARNESS_ENV, "PATH": str(tmp_path)}).model == DEFAULT_DEEPSEEK_HARNESS_MODEL
+
+
+@pytest.mark.usefixtures("harness_sdk")
+def test_a_deepseek_harness_without_a_gateway_refuses_the_peers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("OPENAI_BASE_URL", "OPENAI_API_KEY", "ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "LLM_GATEWAY_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    env = {"PATH": str(tmp_path), "INFERENCE_OPTIMIZER_AGENT_BACKEND": "deepseek"}
+
+    with pytest.raises(PeersUnavailable, match="DeepSeek Harness the specialists run cannot reach a model.*OPENAI_"):
+        specialist_command(env)
+
+
+def test_a_deepseek_harness_named_without_its_sdk_is_a_usage_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(llm_config, "deepseek_harness_sdk_installed", lambda: False)
+
+    with pytest.raises(ValueError, match="requires the DeepSeek Harness SDK"):
+        specialist_command({**HARNESS_ENV, "PATH": str(tmp_path)})
+    with pytest.raises(ValueError, match="requires the DeepSeek Harness SDK"):
+        specialist_model(HARNESS_ENV)
+
+
+def test_a_backend_nobody_knows_is_a_usage_error(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="INFERENCE_OPTIMIZER_AGENT_BACKEND='gemini'"):
+        specialist_command({"PATH": str(tmp_path), "INFERENCE_OPTIMIZER_AGENT_BACKEND": "gemini"})
+
+
+CODEX_ENV = {"OPENAI_BASE_URL": "https://gateway.invalid/v1", "OPENAI_API_KEY": "dummy"}
+
+
+@pytest.fixture
+def codex_sdk(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The Codex SDK counts as installed, whatever this environment holds."""
+    monkeypatch.setattr(codex_session, "load_codex_sdk", SimpleNamespace)
+
+
+@pytest.mark.usefixtures("codex_sdk")
+def test_a_backend_the_operator_names_wins_over_the_one_the_credentials_pick(tmp_path: Path) -> None:
+    # Codex runs as its bridge on this Python, with no codex program on PATH.
+    env = {
+        **CODEX_ENV,
+        "PATH": str(tmp_path),
+        "ANTHROPIC_API_KEY": "dummy",
+        "INFERENCE_OPTIMIZER_AGENT_BACKEND": "codex",
+        "CODEX_MODEL": "gpt-6-astra",
+    }
+
+    command = specialist_command(env)
+
+    assert (command.backend, command.executable, command.model) == ("codex", sys.executable, "gpt-6-astra")
+
+
+def test_codex_without_its_sdk_refuses_the_peers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def missing() -> None:
+        raise codex_session.CodexSessionUnavailableError("openai_codex is not installed")
+
+    monkeypatch.setattr(codex_session, "load_codex_sdk", missing)
+
+    with pytest.raises(PeersUnavailable, match="Codex the specialists run cannot start: openai_codex is not installed"):
+        specialist_command({**CODEX_ENV, "PATH": str(tmp_path)})
+
+
+@pytest.mark.usefixtures("codex_sdk")
+def test_codex_without_a_gateway_url_refuses_the_peers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("OPENAI_BASE_URL", "ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "LLM_GATEWAY_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    env = {"PATH": str(tmp_path), "INFERENCE_OPTIMIZER_AGENT_BACKEND": "codex", "OPENAI_API_KEY": "dummy"}
+
+    with pytest.raises(PeersUnavailable, match="Codex the specialists run cannot reach a model: .*OPENAI_BASE_URL"):
+        specialist_command(env)
+
+
+@pytest.mark.usefixtures("harness_sdk")
+def test_the_dollar_cap_is_counted_at_the_harness_model_s_rates_when_the_harness_is_named() -> None:
+    assert specialist_model({**HARNESS_ENV, "ANTHROPIC_API_KEY": "dummy", "CLAUDE_MODEL": "claude-sonnet-5-5"}) == (
+        DEFAULT_DEEPSEEK_HARNESS_MODEL
+    )
+    assert price_of(DEFAULT_DEEPSEEK_HARNESS_MODEL) is not None
 
 
 @pytest.fixture
@@ -1574,8 +1694,10 @@ async def test_a_session_without_agents_reads_no_canonical(built: _Built, monkey
     assert clients == [None]
 
 
-def _specialist_setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, workload: Workload) -> AgentSetup:
-    """The setup ``model_backed_sessions`` builds every branch's specialist from, on ``workload``."""
+def _specialist_setup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, workload: Workload, backend: str = "claude"
+) -> AgentSetup:
+    """The setup ``model_backed_sessions`` builds every branch's specialist from, on ``workload`` and ``backend``."""
     built: list[AgentSetup] = []
 
     def sessions(setup: AgentSetup, **_: object) -> ModelSessions:
@@ -1616,7 +1738,7 @@ def _specialist_setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, workload:
         agent_sandboxes=None,
         base=BASE,
     )
-    model_backed_sessions(AgentCommand("claude", "claude"))(wiring)
+    model_backed_sessions(AgentCommand(backend, backend))(wiring)
     [setup] = built
     return setup
 
@@ -1655,6 +1777,48 @@ def test_the_operator_s_prompt_cache_ttl_reaches_the_specialist_on_either_worklo
     env = _specialist_setup(tmp_path, monkeypatch, workload).env
 
     assert (env.get("CLAUDE_CODE_PROMPT_CACHE_TTL"), env.get("CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL")) == ("5m", "1h")
+
+
+@pytest.mark.parametrize("cap", ["64000", None])
+def test_the_operator_s_cap_on_the_harness_s_output_tokens_reaches_the_specialist(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cap: str | None
+) -> None:
+    # The harness's runtime starts below the specialist's CLI, so it reads the cap from the specialist's environment.
+    monkeypatch.delenv("HYPERLOOM_DSH_MAX_TOKENS", raising=False)
+    if cap is not None:
+        monkeypatch.setenv("HYPERLOOM_DSH_MAX_TOKENS", cap)
+
+    env = _specialist_setup(tmp_path, monkeypatch, WORKLOAD, "deepseek").env
+
+    assert env.get("HYPERLOOM_DSH_MAX_TOKENS") == cap
+
+
+def test_a_codex_specialist_is_not_told_the_claude_cli_s_prompt_cache_ttl(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in PROMPT_CACHE_TTL_ENV:
+        monkeypatch.delenv(name, raising=False)
+
+    env = _specialist_setup(tmp_path, monkeypatch, WORKLOAD, "codex").env
+
+    assert [env.get(name) for name in PROMPT_CACHE_TTL_ENV] == [None, None]
+
+
+def test_a_harness_specialist_is_told_the_ttl_its_bridge_reads_and_no_other_cli_s_variables(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in PROMPT_CACHE_TTL_ENV:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HYPERLOOM_DSH_MAX_TOKENS", "64000")
+    own, subagents = PROMPT_CACHE_TTL_ENV
+
+    harness = _specialist_setup(tmp_path, monkeypatch, WORKLOAD, "deepseek").env
+    codex = _specialist_setup(tmp_path, monkeypatch, WORKLOAD, "codex").env
+    claude = _specialist_setup(tmp_path, monkeypatch, WORKLOAD).env
+
+    assert (harness.get(own), harness.get(subagents)) == ("1h", None)
+    assert (codex.get(own), codex.get(subagents)) == (None, None)
+    assert "HYPERLOOM_DSH_MAX_TOKENS" not in codex and "HYPERLOOM_DSH_MAX_TOKENS" not in claude
 
 
 async def test_the_specialists_are_told_of_and_give_back_the_dev_sandboxes_the_session_lends(

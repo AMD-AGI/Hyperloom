@@ -1,12 +1,14 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""``record_trace_analyze`` caches TraceLens analysis.md (full text, monotonic snapshot id, point-in-time gain capture, silent read failures)."""
+"""``record_trace_analyze`` records the trace digest (its path, whether it held anything, monotonic snapshot id, point-in-time gain capture)."""
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
+
+import pytest
 
 from hyperloom.orchestrator.state.shared_state import SharedState
 
@@ -23,8 +25,8 @@ def _result_with_report(analysis_md: Path) -> dict:
     }
 
 
-def test_caches_analysis_md_full_text(tmp_path: Path) -> None:
-    """Path provided → file content cached verbatim."""
+def test_records_the_report_path_and_that_the_report_held_text(tmp_path: Path) -> None:
+    """The report stays on disk: the state names it and says it was there, and holds none of its text."""
     analysis_md = tmp_path / "analysis.md"
     analysis_md.write_text(
         "# Executive Summary\nCompute 51.6%, Idle 48.3%\n## Top Operations\n| aten::mm | 25% |\n",
@@ -36,37 +38,11 @@ def test_caches_analysis_md_full_text(tmp_path: Path) -> None:
 
     cached = state.last_trace_analyze
     assert cached["analysis_md_path"] == str(analysis_md)
-    assert "Executive Summary" in cached["analysis_md_text"]
-    assert "Compute 51.6%" in cached["analysis_md_text"]
-    assert "Top Operations" in cached["analysis_md_text"]
+    assert cached["has_analysis_md"] is True
+    assert "Executive Summary" not in json.dumps(cached)
 
 
-def test_records_the_fusion_findings_of_the_json_beside_the_md(tmp_path: Path) -> None:
-    analysis_md = tmp_path / "analysis.md"
-    analysis_md.write_text("# Executive Summary\n", encoding="utf-8")
-    fusion = {
-        "operation": "Unfused Add + RMSNorm in `DecoderLayer`",
-        "kind": "add_norm",
-        "members": [{"kernel_name": ["add_kernel"], "kernel_launcher_path": "modeling.py(88): forward"}],
-        "impact": {"mid": 2.4},
-    }
-    (tmp_path / "analysis.json").write_text(json.dumps({"fusion_optimizations": [fusion]}), encoding="utf-8")
-
-    state = SharedState()
-    state.record_trace_analyze(_payload(tmp_path / "trace.json"), _result_with_report(analysis_md))
-
-    assert state.last_trace_analyze["fusion_findings"] == [
-        {
-            "kind": "add_norm",
-            "operation": "Unfused Add + RMSNorm in `DecoderLayer`",
-            "projected_e2e_pct": 2.4,
-            "members": [{"kernel_names": ["add_kernel"], "kernel_launcher_path": "modeling.py(88): forward"}],
-        }
-    ]
-
-
-def test_missing_trace_report_path_yields_empty_text() -> None:
-    """No ``trace_report_path`` field → ``analysis_md_text`` is ``""``."""
+def test_missing_trace_report_path_records_no_report() -> None:
     state = SharedState()
     state.record_trace_analyze(
         {"trace_input": "x"},
@@ -74,47 +50,27 @@ def test_missing_trace_report_path_yields_empty_text() -> None:
     )
     cached = state.last_trace_analyze
     assert cached["analysis_md_path"] == ""
-    assert cached["analysis_md_text"] == ""
-    assert cached["fusion_findings"] == []
+    assert cached["has_analysis_md"] is False
 
 
-def test_unreadable_analysis_md_degrades_silently(tmp_path: Path) -> None:
-    """Path points at a nonexistent file → empty text, no exception."""
-    missing = tmp_path / "does_not_exist.md"
+@pytest.mark.parametrize("written", [None, ""], ids=["missing", "empty"])
+def test_a_report_path_with_nothing_behind_it_records_no_report(tmp_path: Path, written: str | None) -> None:
+    report = tmp_path / "analysis.md"
+    if written is not None:
+        report.write_text(written, encoding="utf-8")
 
     state = SharedState()
     state.record_trace_analyze(
         {"trace_input": "x"},
         {
             "hot_kernels": [],
-            "trace_report_path": str(missing),
+            "trace_report_path": str(report),
             "trace_health_warnings": [],
         },
     )
     cached = state.last_trace_analyze
-    assert cached["analysis_md_path"] == str(missing)
-    assert cached["analysis_md_text"] == ""
-
-
-def test_caches_large_analysis_md_without_truncation(tmp_path: Path) -> None:
-    """A 200 KB report round-trips intact (no truncation)."""
-    analysis_md = tmp_path / "big_analysis.md"
-    big_content = "# Analysis\n" + ("filler line\n" * 20000)
-    analysis_md.write_text(big_content, encoding="utf-8")
-
-    state = SharedState()
-    state.record_trace_analyze(
-        {"trace_input": "x"},
-        {
-            "hot_kernels": [],
-            "trace_report_path": str(analysis_md),
-            "trace_health_warnings": [],
-        },
-    )
-    cached_text = state.last_trace_analyze["analysis_md_text"]
-    assert len(cached_text) > 200_000
-    assert cached_text.startswith("# Analysis\n")
-    assert cached_text.endswith("filler line\n")
+    assert cached["analysis_md_path"] == str(report)
+    assert cached["has_analysis_md"] is False
 
 
 def test_snapshot_id_monotonically_increases(tmp_path: Path) -> None:
@@ -213,7 +169,7 @@ def test_existing_fields_still_populated(tmp_path: Path) -> None:
     assert len(cached["trace_health_warnings"]) == 1
     assert cached["trace_health_warnings"][0]["code"] == "high_gpu_idle_pct"
     assert cached["analysis_md_path"] == str(analysis_md)
-    assert cached["analysis_md_text"] == "# hi"
+    assert cached["has_analysis_md"] is True
     assert cached["roofline_snapshot_id"] == 1
     assert cached["roofline_baseline_gain_at_snapshot"] == 0.0
     assert cached["ts"]
@@ -222,11 +178,11 @@ def test_existing_fields_still_populated(tmp_path: Path) -> None:
 def test_record_trace_analyze_preserves_kernel_roofline_fields(
     tmp_path: Path,
 ) -> None:
-    """Kernel-roofline fields from TraceLens candidates survive caching."""
-    analysis_md = tmp_path / "analysis.md"
+    """The roofline and launcher fields of a kernel candidate survive caching."""
+    analysis_md = tmp_path / "digest.md"
     analysis_md.write_text("# hi", encoding="utf-8")
     sidecar = tmp_path / "kernel_roofline.json"
-    sidecar.write_text(json.dumps({"kernels": [{"kernel_id": "k1"}]}), encoding="utf-8")
+    sidecar.write_text(json.dumps({"kernels": [{"kernel_id": "k001"}]}), encoding="utf-8")
 
     state = SharedState()
     state.record_trace_analyze(
@@ -234,22 +190,20 @@ def test_record_trace_analyze_preserves_kernel_roofline_fields(
         {
             "hot_kernels": [
                 {
-                    "kernel_id": "k1",
-                    "name": "rmsnorm_kernel",
-                    "kernel_category": "LayerNorm",
+                    "kernel_id": "k001",
+                    "name": "Cijk_Alik_Bljk_BBS_BH",
+                    "kernel_name": "Cijk_Alik_Bljk_BBS_BH_MT64x16x256",
+                    "module": "DecoderMLP.RowParallelLinear",
+                    "op": "aten::mm",
+                    "phase": "decode",
+                    "kernel_category": "GEMM",
                     "gpu_pct": 8.2,
-                    "bottleneck": "memory",
                     "bound_type": "memory",
                     "flops_per_byte": 0.45,
                     "efficiency_percent": 31.2,
-                    "compute_utilization_pct": 9.1,
-                    "bandwidth_utilization_pct": 72.4,
-                    "suggestion": "reduce memory traffic",
-                    "roofline_name": "rmsnorm_kernel",
-                    "source_file": "/tmp/rmsnorm.py",
-                    "shapes": ["(16,64) bf16"],
-                    "recommended_actions": ["fuse adjacent ops"],
-                    "reusable_native_kernel": True,
+                    "input_shapes": [{"inputs": ["(16,64) c10::BFloat16"], "call_num": 4}],
+                    "source_file": "",
+                    "reusable_native_kernel": False,
                 },
             ],
             "candidates_path": "/some/kc.json",
@@ -262,83 +216,15 @@ def test_record_trace_analyze_preserves_kernel_roofline_fields(
     cached = state.last_trace_analyze
     assert cached["kernel_roofline_path"] == str(sidecar)
     row = cached["hot_kernels_top15"][0]
-    assert row["bound_type"] == "memory"
-    assert row["arithmetic_intensity"] == 0.45
-    assert row["flops_per_byte"] == 0.45
-    assert row["efficiency_percent"] == 31.2
-    assert row["compute_utilization_pct"] == 9.1
-    assert row["bandwidth_utilization_pct"] == 72.4
-    assert row["suggestion"] == "reduce memory traffic"
-    assert row["shapes"] == ["(16,64) bf16"]
-    # kernel_category propagates from TraceLens hot_kernels through to the cached row.
-    assert row["kernel_category"] == "LayerNorm"
-    assert cached["kernel_roofline_top15"][0] == row
-
-
-# skipped_kernels projection: when all candidates are skipped, project them for the prompt.
-
-
-def _result_with_skipped(skipped: list[dict]) -> dict:
-    return {
-        "hot_kernels": [],
-        "skipped_kernels": skipped,
-        "trace_health_warnings": [],
-    }
-
-
-def test_skipped_kernels_projected_when_hot_empty() -> None:
-    state = SharedState()
-    state.record_trace_analyze(
-        {"trace_input": "x"},
-        _result_with_skipped(
-            [
-                {"kernel_id": "k001", "name": "aten::mm", "skip_reason": "source file not resolved", "gpu_pct": 3.3},
-                {"kernel_id": "k003", "name": "aten::mm", "skip_reason": "source file not resolved", "gpu_pct": 17.1},
-            ]
-        ),
+    assert (row["module"], row["op"], row["phase"], row["kernel_category"]) == (
+        "DecoderMLP.RowParallelLinear",
+        "aten::mm",
+        "decode",
+        "GEMM",
     )
-    proj = state.last_trace_analyze["skipped_kernels_top"]
-    # Sorted by gpu_pct desc.
-    assert [p["kernel_id"] for p in proj] == ["k003", "k001"]
-    assert proj[0]["name"] == "aten::mm"
-    assert proj[0]["skip_reason"] == "source file not resolved"
-
-
-def test_skipped_projection_truncates_to_15() -> None:
-    state = SharedState()
-    many = [
-        {"kernel_id": f"k{i:03d}", "name": "aten::mm", "skip_reason": "source file not resolved", "gpu_pct": float(i)}
-        for i in range(1, 26)
-    ]
-    state.record_trace_analyze({"trace_input": "x"}, _result_with_skipped(many))
-    proj = state.last_trace_analyze["skipped_kernels_top"]
-    assert len(proj) == 15
-    assert proj[0]["kernel_id"] == "k025"  # highest gpu_pct first
-
-
-def test_skipped_top_empty_when_no_skipped() -> None:
-    state = SharedState()
-    state.record_trace_analyze(
-        {"trace_input": "x"},
-        {"hot_kernels": [], "trace_health_warnings": []},
-    )
-    assert state.last_trace_analyze["skipped_kernels_top"] == []
-
-
-def test_blob_renders_skipped_when_no_routable_candidates() -> None:
-    state = SharedState()
-    blob = {
-        "trace_input": "/t.json",
-        "candidates_path": "/kc.json",
-        "hot_kernels_top15": [],
-        "reusable_native_kernel_ids": [],
-        "skipped_kernels_top": [
-            {"kernel_id": "k001", "name": "aten::mm", "skip_reason": "source file not resolved", "gpu_pct": 3.3},
-        ],
-        "trace_health_warnings": [],
-    }
-    rendered = state._format_trace_analyze_blob(blob)
-    assert "skipped_kernels_top=[k001:aten::mm:source file not resolved]" in rendered
+    assert (row["bound_type"], row["arithmetic_intensity"], row["efficiency_percent"]) == ("memory", 0.45, 31.2)
+    assert row["shapes"] == ["(16,64) c10::BFloat16"]
+    assert cached["reusable_native_kernel_ids"] == []
 
 
 def test_blob_format_stable_when_candidates_present() -> None:
@@ -348,12 +234,7 @@ def test_blob_format_stable_when_candidates_present() -> None:
         "candidates_path": "/kc.json",
         "hot_kernels_top15": [{"kernel_id": "k002", "name": "rmsnorm"}],
         "reusable_native_kernel_ids": ["k002"],
-        "skipped_kernels_top": [
-            {"kernel_id": "k001", "name": "aten::mm", "skip_reason": "x", "gpu_pct": 3.3},
-        ],
         "trace_health_warnings": [],
     }
     rendered = state._format_trace_analyze_blob(blob)
-    # Candidates present → legacy format, no skipped suffix injected.
-    assert "skipped_kernels_top=" not in rendered
     assert "top=['k002']" in rendered

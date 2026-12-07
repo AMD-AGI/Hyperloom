@@ -21,7 +21,7 @@ def _loose_gate(monkeypatch):
 
 def _state(hot, *, integrate_attempts=None, pending=None, controller=None):
     return SimpleNamespace(
-        last_trace_analyze={"hot_kernels_top15": hot, "task_groups": []},
+        last_trace_analyze={"hot_kernels_top15": hot},
         optimization_stack=[],
         kernel_integrate_attempts=dict(integrate_attempts or {}),
         pending_kernel_integrations=dict(pending or {}),
@@ -176,3 +176,14 @@ def test_forge_loop_integration_retires_its_hot_kernel_by_operator_name():
 def test_hot_kernel_floor_falls_back_on_an_unparseable_override(monkeypatch):
     monkeypatch.setenv("HYPERLOOM_KERNEL_OPT_MIN_GPU_PCT", "not-a-number")
     assert kds.resolve_hot_kernel_min_gpu_pct() == kds._DEFAULT_HOT_KERNEL_MIN_GPU_PCT
+
+
+def test_a_kernel_split_across_phase_rows_is_gated_on_its_summed_share(monkeypatch):
+    monkeypatch.setenv("HYPERLOOM_KERNEL_OPT_MIN_GPU_PCT", "5.0")
+    hot = [
+        _hot("k001", name="allreduce_twoshot", gpu_pct=3.2),
+        _hot("k002", name="rms_norm", gpu_pct=4.0),
+        _hot("k003", name="allreduce_twoshot", gpu_pct=3.3),
+    ]
+
+    assert kd.untried_hot_reusable_kernels(_state(hot)) == ["k003"]

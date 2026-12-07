@@ -1,6 +1,6 @@
 # Copyright Advanced Micro Devices, Inc. All rights reserved.
 
-"""The task's declared suite, judged the way the arena judges it."""
+"""The task's declared suite: compilation, then correctness, stopping at the first failure."""
 
 from __future__ import annotations
 
@@ -11,11 +11,8 @@ import textwrap
 import pytest
 import yaml
 
-from kernelforge.evaluation.correctness.canonical import (
-    ARENA_DEFAULT_COMPILE_TIMEOUT_SEC,
-    ARENA_DEFAULT_CORRECTNESS_TIMEOUT_SEC,
-    accept_candidate,
-)
+from kernelforge.evaluation.correctness import canonical
+from kernelforge.evaluation.correctness.canonical import accept_candidate
 
 
 def _python(*commands: str) -> list[str]:
@@ -23,7 +20,7 @@ def _python(*commands: str) -> list[str]:
 
 
 def _config(workspace, *commands: str, **settings) -> None:
-    """Declare a task whose compilation is a no-op and whose Step 2 is ``commands``."""
+    """Declare a task whose compilation is a no-op and whose correctness step is ``commands``."""
     document = {
         "compile_command": _python("pass"),
         "correctness_command": _python(*commands),
@@ -105,7 +102,7 @@ def test_missing_config_leaves_the_candidate_unverified_rather_than_failed(tmp_p
 
 
 def test_config_without_a_correctness_command_fails_the_gate(tmp_path):
-    # The ``compile_command`` is well-formed filler: without it the gate would stop on Step 1's declaration and never
+    # The ``compile_command`` is well-formed filler: without it the gate would stop on the compilation step's declaration and never
     # reach the case this test names.
     tmp_path.joinpath("config.yaml").write_text('compile_command:\n  - "true"\n')
 
@@ -172,14 +169,26 @@ def test_declared_timeout_binds_when_it_is_below_the_stage_ceiling(tmp_path):
     assert "timed out after 1s" in result.detail
 
 
-def test_arena_default_timeout_is_the_one_the_arena_applies():
-    # AgentKernelArena src/evaluator.py::_DEFAULT_CORRECTNESS_TIMEOUT_S.
-    assert ARENA_DEFAULT_CORRECTNESS_TIMEOUT_SEC == 3600
+@pytest.mark.parametrize(
+    ("default", "step", "slow"),
+    [
+        ("DEFAULT_COMPILE_TIMEOUT_SEC", "compilation", {"compile_command": _python("import time; time.sleep(30)")}),
+        (
+            "DEFAULT_CORRECTNESS_TIMEOUT_SEC",
+            "correctness",
+            {"correctness_command": _python("import time; time.sleep(30)")},
+        ),
+    ],
+)
+def test_an_undeclared_timeout_falls_back_to_the_step_default(tmp_path, monkeypatch, default, step, slow):
+    monkeypatch.setattr(canonical, default, 1)
+    document = {"compile_command": _python("pass"), "correctness_command": _python("pass"), **slow}
+    tmp_path.joinpath("config.yaml").write_text(yaml.safe_dump(document))
 
+    result = _run(tmp_path, timeout_cap_sec=600)
 
-def test_arena_default_compile_timeout_is_the_one_the_arena_applies():
-    # AgentKernelArena src/evaluator.py::_DEFAULT_COMPILE_TIMEOUT_S.
-    assert ARENA_DEFAULT_COMPILE_TIMEOUT_SEC == 3600
+    assert result.passed is False
+    assert result.detail.startswith(f"{step}:") and "timed out after 1s" in result.detail
 
 
 @pytest.mark.parametrize("declared", ["correctness_command: []", "correctness_command:"])
@@ -192,7 +201,7 @@ def test_an_empty_correctness_command_fails_the_gate(tmp_path, declared):
     assert "declares no 'correctness_command'" in result.detail
 
 
-# --- The arena's Step 1, which forge reaches before Step 2 -------------------
+# --- Compilation, which the suite runs before correctness ----------------------
 
 
 def _two_step_config(workspace, *, compile_: list[str], correctness: list[str], **settings) -> None:
@@ -217,11 +226,11 @@ def test_a_failing_compile_fails_the_gate_before_correctness_is_run(tmp_path):
     assert result.passed is False
     assert "compilation" in result.detail
     assert "exited 2" in result.detail
-    # The arena stops the whole evaluation at Step 1; a kernel that does not build has nothing for Step 2 to measure.
+    # The suite stops at compilation; a kernel that does not build has nothing for correctness to measure.
     assert not marker.exists()
 
 
-def test_a_passing_compile_followed_by_a_failing_correctness_names_step_two(tmp_path):
+def test_a_passing_compile_followed_by_a_failing_correctness_names_correctness(tmp_path):
     marker = tmp_path / "compiled"
     _two_step_config(
         tmp_path,

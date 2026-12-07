@@ -11,6 +11,7 @@ import pytest
 
 from hyperloom.inference_optimizer import framework_registry as fr
 from hyperloom.inference_optimizer.roofline_ceiling import RooflineBreakdown
+from hyperloom.measure.tests.run_dirs import write_scriptable_run_dir
 from hyperloom.orchestrator.actions.executors import _accuracy_gate as ag
 from hyperloom.orchestrator.actions.executors import benchmark_result as br
 from hyperloom.orchestrator.actions.executors.grid import _grid_runner as gr
@@ -89,20 +90,17 @@ class TestServerArgsEnvName:
 
 
 class TestXditBlacklist:
-    def test_precision_lock_and_quantized_attn(self):
+    def test_precision_lock(self):
         assert vf.xdit_blacklist_reason({"XDIT_USE_FP4_GEMMS": "1"}) is not None
         assert vf.xdit_blacklist_reason({"XDIT_USE_FP8_GEMMS": "1"}) is not None
-        assert vf.xdit_blacklist_reason({"XDIT_ATTENTION_BACKEND": "aiter_fp8"}) is not None
-        assert vf.xdit_blacklist_reason({"RCCL_MSCCL_ENABLE": "1"}) is not None
 
     def test_combo_crash(self):
         reason = vf.xdit_blacklist_reason({"AMD_DIRECT_DISPATCH": "1", "AMDGCN_USE_BUFFER_OPS": "1"})
         assert reason is not None
 
     def test_safe_envs_pass(self):
-        assert vf.xdit_blacklist_reason({"XDIT_ATTENTION_BACKEND": "aiter"}) is None
-        assert vf.xdit_blacklist_reason({"AMDGCN_USE_BUFFER_OPS": "1"}) is None
         assert vf.xdit_blacklist_reason({"XDIT_USE_FP4_GEMMS": "0"}) is None
+        assert vf.xdit_blacklist_reason({"AMDGCN_USE_BUFFER_OPS": "1"}) is None
         assert vf.xdit_blacklist_reason({}) is None
 
     def test_compatibility_filter_drops_blacklisted(self):
@@ -165,21 +163,19 @@ class TestQualityGate:
         assert ag.quality_gate_passed(bad) is False
 
     def test_parse_quality_gate(self, tmp_path):
-        report = tmp_path / "benchmark_report.json"
-        report.write_text(json.dumps({"quality_gate": {"passed": True, "ssim": 0.97}}), encoding="utf-8")
+        run_dir = write_scriptable_run_dir(tmp_path / "suite_run_0", {"passed": True, "ssim": 0.97})
         out = ag.parse_quality_gate(tmp_path)
         assert out["quality_gate"]["passed"] is True
+        assert out["source_file"] == str(run_dir / "report.json")
 
     def test_parse_eval_results_maps_quality_to_accuracy(self, tmp_path):
-        report = tmp_path / "benchmark_report.json"
-        report.write_text(json.dumps({"quality_gate": {"passed": False}}), encoding="utf-8")
+        write_scriptable_run_dir(tmp_path / "suite_run_0", {"passed": False})
         out = ag.parse_eval_results(tmp_path)
         assert out["accuracy"] == 0.0
         assert out["task"] == "quality_gate"
 
     def test_parse_eval_results_quality_pass(self, tmp_path):
-        report = tmp_path / "benchmark_report.json"
-        report.write_text(json.dumps({"quality_gate": {"passed": True}}), encoding="utf-8")
+        write_scriptable_run_dir(tmp_path / "suite_run_0", {"passed": True})
         out = ag.parse_eval_results(tmp_path)
         assert out["accuracy"] == 1.0
 
@@ -190,16 +186,8 @@ class TestQualityGate:
         assert out["task"] == "quality_gate"
         assert "error" in out
 
-    def test_parse_eval_results_scriptable_report_without_gate_fails_closed(self, tmp_path):
-        report = tmp_path / "benchmark_report.json"
-        report.write_text(json.dumps({"output_throughput": 0.42}), encoding="utf-8")
-        out = ag.parse_eval_results(tmp_path, framework="xdit")
-        assert out["accuracy"] == 0.0
-        assert out["task"] == "quality_gate"
-
     def test_parse_eval_results_scriptable_gate_without_limits_is_judged_by_hyperloom(self, tmp_path):
-        report = tmp_path / "benchmark_report.json"
-        report.write_text(json.dumps({"quality_gate": {"ssim": 0.5}}), encoding="utf-8")
+        write_scriptable_run_dir(tmp_path / "suite_run_0", {"ssim": 0.5})
         out = ag.parse_eval_results(tmp_path, framework="xdit")
         assert out["accuracy"] == 0.0
 
@@ -240,20 +228,6 @@ class TestScriptableMeasurement:
     def test_serving_still_requires_completed(self):
         m = {"framework": "sglang", "output_throughput": 100.0, "completed_requests": None}
         assert br.is_valid_measurement(m) is False
-
-    def test_extract_carries_quality_gate(self):
-        report = {
-            "success": True,
-            "framework": "xdit",
-            "workload_kind": "scriptable",
-            "throughput_unit": "img/s",
-            "quality_gate": {"passed": True},
-            "throughput": {"output_throughput": 0.29, "completed_requests": 25},
-        }
-        m = br.extract_benchmark_measurement(report)
-        assert m["workload_kind"] == "scriptable"
-        assert m["quality_gate"] == {"passed": True}
-        assert m["valid_measurement"] is True
 
 
 class TestExploreGrid:
@@ -444,7 +418,6 @@ class TestRooflineSnapshotUnits:
         snap = rs.build_roofline_snapshot(
             snapshot_id=1,
             ts="t",
-            analysis_md_path="",
             reading=rs.RooflineReading(achieved_tok_per_sec=0.155),
             framework="xdit",
         )
@@ -456,7 +429,6 @@ class TestRooflineSnapshotUnits:
         snap = rs.build_roofline_snapshot(
             snapshot_id=1,
             ts="t",
-            analysis_md_path="",
             reading=rs.RooflineReading(achieved_tok_per_sec=0.15528),
             framework="xdit",
         )
@@ -470,7 +442,6 @@ class TestRooflineSnapshotUnits:
         snap = rs.build_roofline_snapshot(
             snapshot_id=1,
             ts="t",
-            analysis_md_path="",
             reading=rs.RooflineReading(
                 ceiling=RooflineBreakdown(
                     mem_tok_per_sec=0.0, cmp_tok_per_sec=2.0, peak_tok_per_sec=2.0, bound_kind="compute"
@@ -563,16 +534,9 @@ class TestQualityGateReportSelection:
     def test_mtime_preferred_over_name_sort(self, tmp_path):
         import time
 
-        sub_a = tmp_path / "aaa"
-        sub_a.mkdir()
-        sub_z = tmp_path / "zzz"
-        sub_z.mkdir()
-
-        report_a = sub_a / "benchmark_report.json"
-        report_a.write_text(json.dumps({"quality_gate": {"passed": False}}), encoding="utf-8")
+        write_scriptable_run_dir(tmp_path / "aaa", {"passed": False})
         time.sleep(0.05)
-        report_z = sub_z / "benchmark_report.json"
-        report_z.write_text(json.dumps({"quality_gate": {"passed": True}}), encoding="utf-8")
+        write_scriptable_run_dir(tmp_path / "zzz", {"passed": True})
 
         out = ag.parse_quality_gate(tmp_path)
         assert out["quality_gate"]["passed"] is True
@@ -584,17 +548,7 @@ class TestSuiteQualityGate:
 
     @staticmethod
     def _round(tmp_path, quality_gate):
-        from hyperloom.common.tests.test_round_measurement import _fixed
-        from inference_suite.contracts import RunLayout, ScriptableResult, WorkloadKind
-
-        result = {"output_throughput": 0.5, "completed": 4, "quality_gate": quality_gate}
-        report = _fixed(
-            workload_kind=WorkloadKind.SCRIPTABLE, fixed=None, scriptable=ScriptableResult("client/r.json", result)
-        )
-        layout = RunLayout(tmp_path / "round" / "suite_run_0")
-        layout.root.mkdir(parents=True)
-        layout.report.write_text(json.dumps(report.to_document()), encoding="utf-8")
-        return tmp_path / "round"
+        return write_scriptable_run_dir(tmp_path / "round" / "suite_run_0", quality_gate).parent
 
     @pytest.mark.parametrize(
         ("scores", "passed"),

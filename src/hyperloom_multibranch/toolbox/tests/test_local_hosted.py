@@ -66,6 +66,7 @@ from hyperloom_multibranch.toolbox.tests.helpers import (
     pinned_runner_python,
     req,
     stage_runner_cache,
+    settled_result,
 )
 from hyperloom_multibranch.toolbox.tests.test_hosted_executor import PointPlanner
 
@@ -80,18 +81,16 @@ def test_a_test_that_needs_more_cards_than_the_pool_is_refused() -> None:
         max_parallel_tests(2, 4)
 
 
-def test_runner_envs_add_to_the_image_variables_rather_than_replace_them(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Without the image's ``ROCM_PATH`` and ``LD_LIBRARY_PATH`` the runner dies importing torch on an image whose ROCm
-    libraries are not in the loader's path; a runner given ``runner_envs`` keeps them, and the process sees them."""
-    monkeypatch.setenv("ROCM_PATH", "/opt/rocm")
-    monkeypatch.setenv("LD_LIBRARY_PATH", "/opt/rocm/lib")
+def test_runner_envs_add_to_the_launch_variables_rather_than_replace_them(tmp_path: Path) -> None:
+    """Without the launch environment's ``ROCM_PATH`` and ``LD_LIBRARY_PATH`` the runner dies importing torch on an
+    image whose ROCm libraries are not in the loader's path; a runner given ``runner_envs`` keeps them, and the process
+    sees them."""
+    launched = {"ROCM_PATH": "/opt/rocm", "LD_LIBRARY_PATH": "/opt/rocm/lib"}
     options = LocalOptions(runner_envs={"INFERENCEX_REPO": "/repo", "ROCM_PATH": "/opt/rocm-own"})
-    template = _runner_template(LocalSession(tmp_path, "run-1", [0]), options)
+    template = _runner_template(LocalSession(tmp_path, "run-1", [0]), options, launched)
     assert template.envs["LD_LIBRARY_PATH"] == "/opt/rocm/lib"
     assert template.envs["INFERENCEX_REPO"] == "/repo"
-    assert template.envs["ROCM_PATH"] == "/opt/rocm-own", "runner_envs win over the image's value"
+    assert template.envs["ROCM_PATH"] == "/opt/rocm-own", "runner_envs win over the launch value"
     probe = ("/bin/sh", "-c", 'printf "%s|%s" "$ROCM_PATH" "$LD_LIBRARY_PATH" > "$HYPERLOOM_SANDBOX_ROOT/out/env"')
     provider = LocalSandboxProvider([replace(template, command=probe)], gpus=(0,), base_dir=tmp_path / "sandboxes")
     sandbox = provider.create(template.name, role="measurement", timeout_sec=60, metadata={})
@@ -106,14 +105,14 @@ def test_the_host_tool_repositories_reach_the_runner_template(tmp_path: Path, mo
     """A local runner starts from an emptied environment, so the repository it clones InferenceX from is carried from
     the host's."""
     monkeypatch.setenv("INFERENCEX_REPO", "/mirrors/inferencex.git")
-    template = _runner_template(LocalSession(tmp_path, "run-1", [0]), LocalOptions())
+    template = _runner_template(LocalSession(tmp_path, "run-1", [0]), LocalOptions(), {})
     assert template.envs["INFERENCEX_REPO"] == "/mirrors/inferencex.git"
 
 
 def test_runner_envs_win_over_the_host_tool_repositories(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("INFERENCEX_REPO", "/mirrors/inferencex.git")
     options = LocalOptions(runner_envs={"INFERENCEX_REPO": "/explicit/inferencex"})
-    template = _runner_template(LocalSession(tmp_path, "run-1", [0]), options)
+    template = _runner_template(LocalSession(tmp_path, "run-1", [0]), options, {})
     assert template.envs["INFERENCEX_REPO"] == "/explicit/inferencex"
 
 
@@ -121,7 +120,7 @@ def test_a_host_tool_repository_that_is_not_set_is_not_in_the_runner_template(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("INFERENCEX_REPO", "  ")
-    template = _runner_template(LocalSession(tmp_path, "run-1", [0]), LocalOptions())
+    template = _runner_template(LocalSession(tmp_path, "run-1", [0]), LocalOptions(), {})
     assert "INFERENCEX_REPO" not in template.envs, "a blank value is absent, not empty"
 
 
@@ -131,7 +130,7 @@ def test_the_host_hugging_face_settings_reach_the_runner_template(
     """A draft model named by repo id resolves in the host's Hugging Face cache; the runner's own home has none."""
     monkeypatch.setenv("HF_HOME", "/data/hf")
     monkeypatch.setenv("HF_HUB_OFFLINE", "1")
-    template = _runner_template(LocalSession(tmp_path, "run-1", [0]), LocalOptions())
+    template = _runner_template(LocalSession(tmp_path, "run-1", [0]), LocalOptions(), {})
     assert template.envs["HF_HOME"] == "/data/hf"
     assert template.envs["HF_HUB_OFFLINE"] == "1"
 
@@ -141,7 +140,7 @@ def test_a_measured_runner_pins_its_server_to_the_cpus_the_host_names(
 ) -> None:
     """A local runner starts from an emptied environment, so the CPUs a round pins its server to come from the host."""
     session = LocalSession(tmp_path, "run-1", [0])
-    template = _runner_template(session, LocalOptions())
+    template = _runner_template(session, LocalOptions(), {})
     monkeypatch.setenv(SERVER_CPUS_ENV, "32-47,96-111")
 
     assert _measured_template(session, template, LocalOptions(), {}).envs[SERVER_CPUS_ENV] == "32-47,96-111"
@@ -152,7 +151,7 @@ def test_a_measured_runner_pins_its_server_to_the_cpus_the_host_names(
 
 def test_a_measured_runner_is_named_the_base_builds_executables(tmp_path: Path) -> None:
     session = LocalSession(tmp_path, "run-1", [0])
-    template = _runner_template(session, LocalOptions())
+    template = _runner_template(session, LocalOptions(), {})
     base = {BASE_BINS_ENV: str(tmp_path / "base-builds" / "k" / "llamacpp" / "bin")}
 
     measured = _measured_template(session, template, LocalOptions(), {}, base)
@@ -734,10 +733,7 @@ async def test_the_factory_builds_a_toolbox_that_runs_a_test_end_to_end(
         assert toolbox._queue.policy.global_concurrency == 8, "the policy is held to 8 / TP"
         await toolbox.start()
         request_id = await toolbox.submit_test(req())
-        await asyncio.wait_for(toolbox.drain(), 120)
-        entry = toolbox._log.get(request_id)
-        assert entry is not None and entry.outcome is not None and "result" in entry.outcome, entry.outcome
-        result = TestResult.from_document(entry.outcome["result"])
+        result = await settled_result(toolbox, request_id, 120)
         # No GPU here, so the shipped runner cannot serve a model: what this proves is the wiring. The real runner
         # started from the local template, signed a bundle, the backend verified it, and the toolbox took the cause
         # the suite's framework probe names, quoted (no sglang package in an image the test did not rebuild) as the
@@ -778,10 +774,7 @@ async def test_every_test_of_the_session_reads_private_copies_of_the_tables_the_
         assert snapshot.source == configs and "AITER_CONFIG_GEMM" in snapshot.variables
         await toolbox.start()
         request_id = await toolbox.submit_test(req())
-        await asyncio.wait_for(toolbox.drain(), 120)
-        entry = toolbox._log.get(request_id)
-        assert entry is not None and entry.outcome is not None and "result" in entry.outcome, entry.outcome
-        result = TestResult.from_document(entry.outcome["result"])
+        result = await settled_result(toolbox, request_id, 120)
         landed = json.loads((session / result.output_dir / FRAMEWORK_BASE_FILE).read_text())
         assert landed["isolation"] == "private_copies" and landed["matches_session"] is True
         assert landed["session_sha256"] == snapshot.sha256 and landed["framework_base_changed"] is False
@@ -828,10 +821,7 @@ async def test_every_test_of_a_session_runs_with_the_rule_pack_the_session_names
     try:
         await toolbox.start()
         request_id = await toolbox.submit_test(req())
-        await asyncio.wait_for(toolbox.drain(), 120)
-        entry = toolbox._log.get(request_id)
-        assert entry is not None and entry.outcome is not None and "result" in entry.outcome, entry.outcome
-        result = TestResult.from_document(entry.outcome["result"])
+        result = await settled_result(toolbox, request_id, 120)
         assert result.manifest_sha256
         assert toolbox.backend.journal.latest(request_id).extra["verified"] is True  # type: ignore[union-attr]
         archived = DirResultArchive(session / "archive").bundle_path(request_id, result.manifest_sha256)
@@ -858,10 +848,7 @@ async def test_a_result_of_a_runner_that_read_another_pack_than_the_session_is_n
     try:
         await toolbox.start()
         request_id = await toolbox.submit_test(req())
-        await asyncio.wait_for(toolbox.drain(), 120)
-        entry = toolbox._log.get(request_id)
-        assert entry is not None and entry.outcome is not None and "result" in entry.outcome, entry.outcome
-        result = TestResult.from_document(entry.outcome["result"])
+        result = await settled_result(toolbox, request_id, 120)
         assert result.validity is Validity.MEASUREMENT_FAILED and result.failure_class is FailureClass.INFRA
         assert result.failure_reason and "(rule_pack_mismatch)" in result.failure_reason, result.failure_reason
         assert identity_of(other)["digest"] in result.failure_reason

@@ -21,6 +21,7 @@ from kernelforge.workflows.forge_loop.policy.analysis_refresh_policy import Anal
 from kernelforge.workflows.forge_loop.campaign.run_state import BestRecord, LoopStateStore, RunState
 from kernelforge.workflows.forge_loop.iteration.runner import IterationResult
 from kernelforge.workflows.forge_loop.roles.contracts import EvidenceRef
+from kernelforge.workflows.forge_loop.roles.analysis_bundle import AnalysisBundleError
 from kernelforge.workflows.forge_loop.roles.analysis_session import AnalysisAttemptLimitError
 from kernelforge.tests.workflows.forge_loop.iteration._iteration_loop import _make_loop, _unused_supervisor
 
@@ -45,7 +46,7 @@ def test_runner_uses_analysis_checkpoint_after_session_failure(
         profiling_enabled = True
 
         async def ensure_bundle(self, context, **_kwargs):
-            raise RuntimeError("analysis interrupted")
+            raise AnalysisBundleError("analysis interrupted")
 
         def apply_checkpoint(self, context):
             return replace(
@@ -108,7 +109,7 @@ def test_failed_initial_analysis_retries_next_planning_iteration(
             nonlocal calls
             calls += 1
             if calls == 1:
-                raise RuntimeError("transient gateway failure")
+                raise AnalysisBundleError("transient gateway failure")
             return Bundle()
 
         def apply_checkpoint(self, context):
@@ -798,7 +799,7 @@ def test_analysis_refresh_state_save_failure_propagates(tmp_path, monkeypatch):
         profiling_enabled = True
 
         async def ensure_bundle(self, _context, **_kwargs):
-            raise RuntimeError("bundle unavailable")
+            raise AnalysisBundleError("bundle unavailable")
 
         def apply_checkpoint(self, context):
             return context

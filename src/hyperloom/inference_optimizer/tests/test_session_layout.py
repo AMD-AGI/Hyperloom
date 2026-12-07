@@ -19,7 +19,6 @@ from hyperloom.inference_optimizer.session.manifest import (
     load_manifest,
     write_manifest,
 )
-from hyperloom.orchestrator.roles.agent_role import default_role_registry
 from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
 from hyperloom.orchestrator.policy.denial import PolicyDenied
 from hyperloom.orchestrator.policy.gate import PolicyGate
@@ -27,6 +26,7 @@ from hyperloom.orchestrator.bus.resource_lock import (
     SqliteLeaseBackend,
 )
 from hyperloom.orchestrator.loop.sub_agent_runner import SubAgentRunner
+from hyperloom.orchestrator.state.round_store import RoundStore
 from hyperloom.orchestrator.state.task_registry import TaskRegistry, TaskSpec
 from hyperloom.inference_optimizer.session.session_paths import (
     agent_prompt_snapshot,
@@ -213,8 +213,8 @@ def test_deps_cache_root_honours_explicit_override(tmp_path, monkeypatch):
 def test_resolve_dep_dir_prefers_env_var(tmp_path, monkeypatch):
     # The installer-exported env var is the exact, preferred checkout.
     monkeypatch.setenv("HYPERLOOM_CACHE_DIR", str(tmp_path / "cache"))
-    monkeypatch.setenv("TRACELENS_ROOT", str(tmp_path / "operator-tl"))
-    assert paths.resolve_dep_dir("TraceLens", "TRACELENS_ROOT") == tmp_path / "operator-tl"
+    monkeypatch.setenv("GEAK_ROOT", str(tmp_path / "operator-geak"))
+    assert paths.resolve_dep_dir("GEAK", "GEAK_ROOT") == tmp_path / "operator-geak"
 
 
 def test_resolve_dep_dir_globs_pinned_checkout_when_env_unset(tmp_path, monkeypatch):
@@ -222,11 +222,10 @@ def test_resolve_dep_dir_globs_pinned_checkout_when_env_unset(tmp_path, monkeypa
     # env var must still resolve that checkout, not the bare path the installer
     # never created (the #3 regression).
     monkeypatch.setenv("HYPERLOOM_CACHE_DIR", str(tmp_path / "cache"))
-    monkeypatch.delenv("TRACELENS_ROOT", raising=False)
-    pinned = tmp_path / "cache" / "TraceLens@deadbeef"
+    monkeypatch.delenv("GEAK_ROOT", raising=False)
+    pinned = tmp_path / "cache" / "GEAK@deadbeef"
     pinned.mkdir(parents=True)
-    assert paths.resolve_dep_dir("TraceLens", "TRACELENS_ROOT") == pinned
-    assert paths.tracelens_root() == pinned  # rides the same resolver
+    assert paths.resolve_dep_dir("GEAK", "GEAK_ROOT") == pinned
 
 
 def test_resolve_dep_dir_picks_newest_pinned_checkout(tmp_path, monkeypatch):
@@ -248,21 +247,6 @@ def test_resolve_dep_dir_falls_back_to_bare_when_no_pinned(tmp_path, monkeypatch
     monkeypatch.setenv("HYPERLOOM_CACHE_DIR", str(tmp_path / "cache"))
     monkeypatch.delenv("GEAK_ROOT", raising=False)
     assert paths.resolve_dep_dir("GEAK", "GEAK_ROOT") == tmp_path / "cache" / "GEAK"
-
-
-# TraceLens root resolution: trace analysis resolves the
-# same checkout as install.sh even when TRACELENS_ROOT was not inherited.
-def test_tracelens_root_derives_from_cache_root_when_env_unset(tmp_path, monkeypatch):
-    monkeypatch.delenv("TRACELENS_ROOT", raising=False)
-    monkeypatch.setenv("HYPERLOOM_CACHE_DIR", str(tmp_path / "cache"))
-    expected = tmp_path / "cache" / "TraceLens"
-    assert paths.tracelens_root() == expected
-
-
-def test_tracelens_root_honours_explicit_override(tmp_path, monkeypatch):
-    monkeypatch.setenv("TRACELENS_ROOT", str(tmp_path / "operator-tracelens"))
-    monkeypatch.setenv("HYPERLOOM_CACHE_DIR", str(tmp_path / "ignored"))
-    assert paths.tracelens_root() == tmp_path / "operator-tracelens"
 
 
 def test_write_manifest_writes_v1_schema(tmp_path, monkeypatch):
@@ -411,7 +395,7 @@ async def _run_one_task(tmp_path, monkeypatch, kind: str, idempotency_key: str):
         captured["session_dir"] = ctx.extra.get("session_dir")
         return {"status": "succeeded"}
 
-    sub = SubAgentRunner(locks, tasks, session_dir=sd)
+    sub = SubAgentRunner(locks, tasks, RoundStore(db), session_dir=sd)
     sub.register_executor(kind, runner)
     task, _ = await tasks.create_or_return_existing(
         TaskSpec(
@@ -444,7 +428,7 @@ async def test_sub_agent_runner_skips_unknown_action(tmp_path, monkeypatch):
 
 
 def _gate(tmp_path: Path) -> PolicyGate:
-    return PolicyGate(role_registry=default_role_registry(), session_dir=tmp_path)
+    return PolicyGate(session_dir=tmp_path)
 
 
 def test_policy_path_inside_session_dir_passes(tmp_path):
@@ -453,8 +437,8 @@ def test_policy_path_inside_session_dir_passes(tmp_path):
         type=IntentType.REQUEST,
         payload={
             "target_agent": "kernel_agent",
-            "kind": "trace_analyze",
-            "params": {"trace_input": str(tmp_path / "runs" / "profile" / "x.json.gz")},
+            "kind": "integrate",
+            "params": {"patch_path": str(tmp_path / "runs" / "kernel" / "k001.patch")},
         },
     )
     gate.validate_intent("orchestration", intent)
@@ -466,8 +450,8 @@ def test_policy_path_outside_session_dir_denied(tmp_path):
         type=IntentType.REQUEST,
         payload={
             "target_agent": "kernel_agent",
-            "kind": "trace_analyze",
-            "params": {"trace_input": "/tmp/some-trace.json.gz"},
+            "kind": "integrate",
+            "params": {"patch_path": "/tmp/k001.patch"},
         },
     )
     with pytest.raises(PolicyDenied) as exc:

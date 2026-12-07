@@ -46,8 +46,8 @@ they name is where something is kept or made, never an input of what is made:
 
 What a build compiles is decided by the source, the flags and the variables that select them, all of which stay in the key.
 A tool of the image that read its configuration from one of these directories would be reading a per-sandbox accident that
-no test is meant to depend on; the key already fixes the image, and treats code the candidate itself can run as read only
-(``KindPlan.read_only``).
+no test is meant to depend on; the key already fixes the image, and code the candidate itself can run that a key does not
+cover adds only under a key of that candidate's own patch tree (:func:`extended_key`, ``KindPlan.extended``).
 """
 
 from __future__ import annotations
@@ -73,6 +73,7 @@ __all__ = [
     "build_surface",
     "entry_env_names",
     "env_names_in",
+    "extended_key",
     "flydsl_covers",
     "flydsl_environment",
     "flydsl_key",
@@ -242,6 +243,13 @@ def flydsl_key(machine: Machine, tree: str, environments: Iterable[Mapping[str, 
     )
 
 
+def extended_key(key: str, patches: Iterable[tuple[str, str, str]]) -> str:
+    """The key of one patch tree's own snapshots of a kind keyed by ``key``: ``key`` and the (package, path, blob) of each
+    patched file it does not cover, in no particular order. A test that carries such files adds what its compilers made
+    under this key, never under ``key``, which every tree without them shares (``KindPlan.extended``)."""
+    return _hash({"key": key, "patches": sorted({tuple(patch) for patch in patches})})
+
+
 def flydsl_covers(package: str, path: str) -> bool:
     """Whether ``path`` below the package imported as ``package`` is a source of a FlyDSL launch (:data:`FLYDSL_SOURCES`)."""
     return any(package == name and path.startswith(prefix) for name, prefix in FLYDSL_SOURCES)
@@ -257,19 +265,17 @@ def flydsl_environment(environment: Mapping[str, str]) -> dict[str, str]:
     }
 
 
-def tree_identity(
-    overlay: Iterable[tuple[str, ...]], runtime_manifest: str | None, framework: Iterable[tuple[str, ...]]
-) -> str:
+def tree_identity(overlay: Iterable[tuple[str, ...]], framework: Iterable[tuple[str, ...]]) -> str:
     """The identity of the aiter source tree the test builds from, beyond the image's own.
 
-    ``overlay`` is every entry the sheet lays over the aiter package (path, operation, blob, mode); ``runtime_manifest`` the
-    hash of a runtime snapshot (it carries the sources outside the package, so its presence is part of the identity);
-    ``framework`` the (package, path, blob) of each framework patch that touches the build surface.
+    ``overlay`` is every entry the sheet lays over the aiter package (path, operation, blob, mode); ``framework`` the
+    (package, path, blob) of each framework patch that touches the build surface. The hashed document keeps a null
+    ``runtime`` so that keys stay the ones earlier releases computed.
     """
     return _hash(
         {
             "overlay": sorted(list(entry) for entry in overlay),
-            "runtime": runtime_manifest,
+            "runtime": None,
             "framework": sorted(list(entry) for entry in framework),
         }
     )

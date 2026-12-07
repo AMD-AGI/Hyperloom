@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from .domains import DEFAULT_SPECIALIST_MAX_TURNS, SpecialistDomain
+from .domains import SpecialistDomain
 from .profile import MODE_PATCH
 
 
@@ -18,7 +18,6 @@ class SpecialistPromptInputs:
 
     # Identity
     domain: SpecialistDomain
-    max_turns: int = DEFAULT_SPECIALIST_MAX_TURNS
 
     # ``tp`` defaults to 0 (sentinel for "unspecified"), not 1, so
     # comm_specialist doesn't veto its own TP proposals.
@@ -63,7 +62,7 @@ class SpecialistPromptInputs:
     # Experience service ``prompt_block`` read for this dispatch; empty when no Experience was rendered.
     experience_kb_block: str = ""
 
-    # Roofline / TraceLens evidence from ``SharedState.last_trace_analyze``;
+    # Roofline / trace digest evidence from ``SharedState.last_trace_analyze``;
     # empty dict renders a placeholder.
     roofline_evidence: dict[str, Any] = field(default_factory=dict)
     # Rendered runtime findings of the current best's server log; empty omits the section.

@@ -25,9 +25,11 @@ from hyperloom.inference_optimizer.cli import bootstrap
 from hyperloom.inference_optimizer.cli import multi_node as cli_mn
 from hyperloom.inference_optimizer.multi_node import TopologyHandoffError
 from hyperloom.inference_optimizer.multi_node import cli as mn_cli
+from hyperloom.inference_optimizer.multi_node import cluster_access
 from hyperloom.inference_optimizer.multi_node import pd_session
 from hyperloom.inference_optimizer.multi_node._internal import external_state as ext
 from hyperloom.orchestrator.actions.executors import _pd_profile_round, profile
+from hyperloom.orchestrator.actions.executors import roofline as rf
 from hyperloom.orchestrator.actions.executors.benchmark_run.launch import _BenchmarkLaunchMixin
 from hyperloom.orchestrator.actions.executors.serving import _multi_node_server_lifecycle as lifecycle
 from hyperloom.orchestrator.actions.executors.serving import _pd_round_server as pd_round
@@ -320,7 +322,7 @@ def test_an_engine_profile_call_that_fails_fails_the_window(monkeypatch) -> None
     monkeypatch.setenv("HYPERLOOM_MN_PROFILE_WARMUP_S", "0")
 
     async def run_window() -> None:
-        async with profile._engine_profile_window(""):
+        async with profile._engine_profile_window("", 0.0):
             await asyncio.sleep(0.05)
 
     with pytest.raises(pd_session.PdSessionError):
@@ -451,6 +453,81 @@ def test_adoption_records_why_the_trace_root_is_not_shared(
     assert list((tmp_path / "traces").iterdir()) == []
 
 
+def test_a_pd_profile_is_handed_to_geak_by_pod_and_a_reload_keeps_it(session: Path, tmp_path: Path) -> None:
+    _adopt(session)
+    decode = tmp_path / "traces" / "decode" / "0" / "1-TP-8.trace.json.gz"
+    prefill = tmp_path / "traces" / "prefill" / "0" / "1-TP-0-EXTEND.trace.json.gz"
+    for trace in (decode, prefill):
+        trace.parent.mkdir(parents=True)
+        trace.write_bytes(trace.name.encode())
+    steady = str(tmp_path / "steady.trace.json.gz")
+    root = session / "geak_profile_trace" / "t-pd"
+
+    pd_session.stage_geak_profile({"decode": [str(decode)], "prefill": [str(prefill)]}, steady, root)
+
+    state = ext.load_multi_node_state()
+    assert state[pd_session.PROFILE_TRACE_KEY] == str(root)
+    assert state[pd_session.STEADY_STATE_TRACE_KEY] == steady
+    staged = {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*.gz")}
+    assert staged == {
+        "d0_decode/1-TP-0.trace.json.gz": decode.name.encode(),
+        "p0_prefill/1-TP-0-EXTEND.trace.json.gz": prefill.name.encode(),
+    }
+
+
+@pytest.mark.parametrize(
+    "role_node_traces",
+    [{"decode": ["/t/1-TP-0.trace.json.gz"]}, {"mixed": ["/t/x", "/t/y"]}],
+    ids=["single-trace", "no-decode"],
+)
+def test_a_roofline_that_stages_no_pd_profile_drops_the_last_one(
+    session: Path, tmp_path: Path, role_node_traces: dict
+) -> None:
+    _adopt(session)
+    trace = tmp_path / "traces" / "decode" / "0" / "1-TP-0.trace.json.gz"
+    trace.parent.mkdir(parents=True)
+    trace.write_bytes(b"t")
+    pd_session.stage_geak_profile(
+        {"decode": [str(trace)]}, "/s/old.trace.json.gz", session / "geak_profile_trace" / "t1"
+    )
+
+    rf._hand_pd_profile_to_geak(
+        session / "geak_profile_trace" / "t2", {"role_node_traces": role_node_traces}, "/s/new.trace.json.gz"
+    )
+
+    state = ext.load_multi_node_state()
+    assert pd_session.PROFILE_TRACE_KEY not in state
+    assert pd_session.STEADY_STATE_TRACE_KEY not in state
+
+
+def test_a_pd_profile_without_a_state_file_is_a_session_error(
+    session: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _adopt(session)
+    trace = tmp_path / "traces" / "decode" / "0" / "1-TP-0.trace.json.gz"
+    trace.parent.mkdir(parents=True)
+    trace.write_bytes(b"t")
+    monkeypatch.setattr(cluster_access, "_state_file", _unresolvable_state_file)
+
+    with pytest.raises(pd_session.PdSessionError, match="cannot be written"):
+        pd_session.stage_geak_profile({"decode": [str(trace)]}, "", session / "geak_profile_trace" / "t-pd")
+
+
+def test_a_pd_profile_placed_on_no_pod_leaves_the_state_alone(session: Path, tmp_path: Path) -> None:
+    _adopt(session)
+    trace = tmp_path / "traces" / "decode" / "0" / "1-TP-0.trace.json.gz"
+    trace.parent.mkdir(parents=True)
+    trace.write_bytes(b"t")
+
+    with pytest.raises(pd_session.PdSessionError, match="no PD node trace"):
+        pd_session.stage_geak_profile({"mixed": [str(trace)]}, "", session / "geak_profile_trace" / "t-pd")
+    assert pd_session.PROFILE_TRACE_KEY not in ext.load_multi_node_state()
+
+
+def _unresolvable_state_file() -> Path:
+    raise RuntimeError("cannot resolve multi-node state file")
+
+
 def test_a_profiling_round_gives_each_engine_role_its_own_profiler_dir() -> None:
     options = pd_session.launch_options({SGLANG_PROFILER_DIR_ENV: "/t/", "SGLANG_X": "1"}, 60)
     assert options.extra_env == {"SGLANG_X": "1"}
@@ -474,7 +551,6 @@ def test_a_node_list_cluster_installs_geak_over_ssh(monkeypatch, backend):
         ("cmd_apply_patch", "_infera_apply_patch"),
         ("cmd_revert_patch", "_infera_revert_patch"),
         ("cmd_finalize_patch", "_infera_finalize_patch"),
-        ("cmd_apply_tracelens_patch", "_infera_apply_tracelens_patch"),
     ],
 )
 @pytest.mark.parametrize("backend", ["atomesh", "sglangrouter"])
@@ -511,8 +587,14 @@ def test_pd_engine_profile_reaches_every_engine_of_the_frozen_launch(
     asyncio.run(pd_round.trigger_pd_engine_profile("stop"))
 
     assert seen == [
-        ("http://p0:8010/start_profile", {"output_dir": str(out / "prefill" / "0"), "with_stack": False}),
-        ("http://d0:8020/start_profile", {"output_dir": str(out / "decode" / "0"), "with_stack": False}),
+        (
+            "http://p0:8010/start_profile",
+            {"output_dir": str(out / "prefill" / "0"), "with_stack": False, "detailed_annotations": True},
+        ),
+        (
+            "http://d0:8020/start_profile",
+            {"output_dir": str(out / "decode" / "0"), "with_stack": False, "detailed_annotations": True},
+        ),
         ("http://p0:8010/stop_profile", {}),
         ("http://d0:8020/stop_profile", {}),
     ]
@@ -526,6 +608,6 @@ def test_pd_engine_profile_with_stack_follows_env(session: Path, monkeypatch: py
     seen = _record_posts(monkeypatch)
     asyncio.run(pd_round.trigger_pd_engine_profile("start"))
     assert seen == [
-        ("http://p0:8000/start_profile", {"with_stack": True}),
-        ("http://d0:8000/start_profile", {"with_stack": True}),
+        ("http://p0:8000/start_profile", {"with_stack": True, "detailed_annotations": True}),
+        ("http://d0:8000/start_profile", {"with_stack": True, "detailed_annotations": True}),
     ]

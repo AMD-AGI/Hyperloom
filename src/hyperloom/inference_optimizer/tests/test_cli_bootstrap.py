@@ -399,11 +399,11 @@ def test_snapshot_skeleton_and_session_dir_helpers(
     monkeypatch,
     capsys,
 ) -> None:
-    cb._snapshot_system_prompts(tmp_path, prompts={"orch": "hello", "critic": ""}, macro_cycle=0)
+    cb._snapshot_system_prompts(tmp_path, prompts={"orch": "hello", "kernel_agent": ""}, macro_cycle=0)
     assert (tmp_path / "agents" / "orch" / "system_prompt.snapshot.md").read_text(
         encoding="utf-8",
     ) == "hello"
-    assert (tmp_path / "agents" / "critic" / "system_prompt.snapshot.md").read_text(
+    assert (tmp_path / "agents" / "kernel_agent" / "system_prompt.snapshot.md").read_text(
         encoding="utf-8",
     ) == "(empty)"
 
@@ -508,19 +508,6 @@ def test_a_resume_banks_what_the_stopped_leg_spent_in_its_phase() -> None:
     cb._begin_resume_leg(state)
 
     assert state.phase_elapsed_totals["PRELUDE"] == 1800.0
-    assert state.stop_ts == ""
-
-
-def test_a_resume_banks_a_resumable_legs_own_boundary() -> None:
-    state = SharedState(session_id="s", start_ts="2026-08-01T00:00:00+00:00")
-    state.phase = "PRELUDE"
-    state.phase_started_unix = 1785_542_400.0
-    state.leg_ended_ts = "2026-08-01T00:30:00+00:00"
-
-    cb._begin_resume_leg(state)
-
-    assert state.phase_elapsed_totals == {"PRELUDE": 1800.0}
-    assert state.leg_ended_ts == ""
     assert state.stop_ts == ""
 
 

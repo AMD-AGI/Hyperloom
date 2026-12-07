@@ -20,6 +20,8 @@ from .infera_support import ssh_role_port_offset
 from .pd_handoff import (
     NODE_LIST_KEY,
     PODS_KEY,
+    PROFILE_TRACE_KEY,
+    STEADY_STATE_TRACE_KEY,
     TRACE_SHARE_ERROR_KEY,
     TRACE_SHARED_KEY,
     handed_node_list,
@@ -44,6 +46,8 @@ _HANDOFF_CARRIED_KEYS = (
     "pd_launch_digest",
     TRACE_SHARED_KEY,
     TRACE_SHARE_ERROR_KEY,
+    PROFILE_TRACE_KEY,
+    STEADY_STATE_TRACE_KEY,
 )
 
 # The fields that identify *which* cluster a state describes.
@@ -213,6 +217,10 @@ def build_external_state_from_env() -> dict[str, Any]:
         "worker_pod_ips": worker,
         "worker_pods": _external_pods(worker, "worker", ssh_port),
     }
+    router = _ips("HYPERLOOM_MN_EXT_ROUTER_IPS")
+    if router:
+        state["router_pod_ips"] = router
+        state["router_pods"] = _external_pods(router, "router", ssh_port)
     if ssh_key:
         state["ssh_key_path"] = ssh_key
     if known_hosts:

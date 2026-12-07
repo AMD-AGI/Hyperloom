@@ -8,8 +8,11 @@ from __future__ import annotations
 import json
 import os
 import stat
+import sys
 import time
+from importlib.machinery import ModuleSpec
 from pathlib import Path
+from types import ModuleType, SimpleNamespace
 from typing import Any
 from unittest import mock
 
@@ -17,6 +20,7 @@ import pytest
 import yaml
 
 from hyperloom.inference_optimizer.session.paths import make_session_dir
+from hyperloom.orchestrator.mcp_tool_names import EMIT_INTENT_TOOL_QUALIFIED, MCP_SERVER_NAME
 from hyperloom.orchestrator.tests._helpers import git_commit_all, init_git_repo  # noqa: F401
 from hyperloom.orchestrator.tests._fixtures import (  # noqa: F401
     NoLaunchBackendInstalled,
@@ -198,7 +202,6 @@ def make_coordinator(session_dir: Path, *, shared_state_overrides: dict[str, Any
     by assigning to the returned instance directly after construction.
     """
     from hyperloom.orchestrator.loop.coordinator import Coordinator
-    from hyperloom.orchestrator.roles.agent_role import default_role_registry
     from hyperloom.orchestrator.tests.mock_backend import MockBackend, ScriptedPlan
     from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
 
@@ -210,18 +213,83 @@ def make_coordinator(session_dir: Path, *, shared_state_overrides: dict[str, Any
 
     backends = coord_kwargs.pop("backends", None) or {
         "orchestration": MockBackend(_idle_plan(), name="orchestration"),
-        "critic": MockBackend(_idle_plan(), name="critic"),
     }
     coord = Coordinator(
         session_dir=session_dir,
         backends=backends,
-        role_registry=coord_kwargs.pop("role_registry", None) or default_role_registry(),
         **coord_kwargs,
     )
+    coord.orch_prompt.set("orchestration", "SYSTEM PROMPT")
     if shared_state_overrides:
         for k, v in shared_state_overrides.items():
             setattr(coord.shared_state, k, v)
     return coord
+
+
+class SdkOptions:
+    """Stand-in for ``ClaudeAgentOptions`` that keeps the keyword arguments it was built with."""
+
+    def __init__(self, **kwargs: Any) -> None:
+        self.kwargs = kwargs
+
+
+async def _no_sdk_messages(*, prompt: Any, options: Any):
+    for message in ():
+        yield message
+
+
+def _sdk_tool(name: str, description: str, input_schema: dict[str, Any]):
+    return lambda handler: SimpleNamespace(
+        name=name, description=description, input_schema=input_schema, handler=handler
+    )
+
+
+async def call_emit_intent(options: Any, tool_input: Any) -> dict[str, Any]:
+    """Call the ``emit_intent`` tool ``options`` registers the way the SDK does: its input schema first, then its handler."""
+    tool = options.kwargs["mcp_servers"][MCP_SERVER_NAME]["tools"][0]
+    import jsonschema
+
+    try:
+        jsonschema.validate(instance=tool_input, schema=tool.input_schema)
+    except jsonschema.ValidationError as exc:
+        return {"content": [{"type": "text", "text": f"Input validation error: {exc.message}"}], "is_error": True}
+    return await tool.handler(tool_input)
+
+
+def sdk_messages(messages: list[Any]):
+    """A ``claude_agent_sdk.query`` that streams ``messages`` and makes each ``emit_intent`` call they carry.
+
+    Claude Code runs a tool call when the assistant message that carries it is complete, so the call is made before
+    the message is streamed on.
+    """
+
+    async def _query(*, prompt: Any, options: Any):
+        for message in messages:
+            for block in getattr(message, "content", None) or ():
+                if getattr(block, "name", None) == EMIT_INTENT_TOOL_QUALIFIED:
+                    await call_emit_intent(options, block.input)
+            yield message
+
+    return _query
+
+
+@pytest.fixture
+def claude_sdk(monkeypatch) -> ModuleType:
+    """A stand-in ``claude_agent_sdk`` that the Claude backend imports in place of the installed SDK.
+
+    ``query`` streams no messages and ``ClaudeAgentOptions`` keeps its keyword arguments; a test assigns its own to
+    either before it builds or runs the backend. ``tool`` and ``create_sdk_mcp_server`` hand back what they were
+    given, so the tools a server was built with can be read off its config under ``"tools"``.
+    """
+    sdk = ModuleType("claude_agent_sdk")
+    sdk.__spec__ = ModuleSpec("claude_agent_sdk", loader=None)
+    sdk.__version__ = "0.0.0+stand-in"
+    sdk.query = _no_sdk_messages
+    sdk.ClaudeAgentOptions = SdkOptions
+    sdk.tool = _sdk_tool
+    sdk.create_sdk_mcp_server = lambda name, version, tools: {"name": name, "version": version, "tools": tools}
+    monkeypatch.setitem(sys.modules, "claude_agent_sdk", sdk)
+    return sdk
 
 
 @pytest.fixture
@@ -618,7 +686,6 @@ def write_benchmark_yaml(
         "profiler": {
             "torch_profiler": {"enabled": False},
             "system_profiler": {"enabled": False},
-            "tracelens": {"enabled": False},
         },
         "gpu_selection": {"auto": False},
     }
@@ -628,57 +695,25 @@ def write_benchmark_yaml(
         yaml.safe_dump({"benchmark": benchmark}, f)
 
 
-def make_mock_critic_coordinator(session_dir: Path):
-    """A real Coordinator whose orchestration plan is empty and whose critic is the mock critic."""
+def make_idle_coordinator(session_dir: Path):
+    """A real Coordinator whose orchestration plan is empty."""
     from hyperloom.orchestrator.loop.coordinator import Coordinator
-    from hyperloom.orchestrator.roles import MockCriticBackend
     from hyperloom.orchestrator.tests.mock_backend import MockBackend, ScriptedPlan
 
     backends = {
         "orchestration": MockBackend(ScriptedPlan(turns=[]), name="orchestration"),
-        "critic": MockCriticBackend(),
     }
-    return Coordinator(session_dir, backends=backends)
-
-
-async def seed_pending_critic_proposal(coordinator):
-    """Give a test a real proposal that keeps the Critic eligible to run."""
-    from hyperloom.orchestrator.loop.proposals import record_proposal
-
-    return await record_proposal(
-        coordinator,
-        from_agent="orchestration",
-        action_name="baseline",
-        predicted_gain_pct=0.0,
-        payload={"action_name": "baseline", "params": {}},
-    )
+    coordinator = Coordinator(session_dir, backends=backends)
+    coordinator.orch_prompt.set("orchestration", "SYSTEM PROMPT")
+    return coordinator
 
 
 def silent_backends() -> dict[str, object]:
-    """Orchestration and critic mock backends sharing one plan that only sends heartbeats."""
+    """An orchestration mock backend whose plan only sends heartbeats."""
     from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
     from hyperloom.orchestrator.tests.mock_backend import MockBackend, ScriptedPlan
 
     silent = ScriptedPlan(
         turns=[], default_intent=Intent(type=IntentType.SEND_MESSAGE, payload={"topic": "heartbeat", "body_md": "ok"})
     )
-    return {
-        "orchestration": MockBackend(silent, name="o"),
-        "critic": MockBackend(silent, name="c"),
-    }
-
-
-def heartbeat_orchestration_with_mock_critic() -> dict[str, object]:
-    """A heartbeat-only orchestration backend beside the default mock critic."""
-    from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
-    from hyperloom.orchestrator.roles import MockCriticBackend
-    from hyperloom.orchestrator.tests.mock_backend import MockBackend, ScriptedPlan
-
-    silent = ScriptedPlan(
-        turns=[],
-        default_intent=Intent(type=IntentType.SEND_MESSAGE, payload={"topic": "heartbeat", "body_md": "ok"}),
-    )
-    return {
-        "orchestration": MockBackend(silent, name="orch"),
-        "critic": MockCriticBackend(),
-    }
+    return {"orchestration": MockBackend(silent, name="o")}

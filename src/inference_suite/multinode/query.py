@@ -10,15 +10,8 @@ from dataclasses import dataclass
 
 from inference_suite.contracts.base_launch import Workload
 from inference_suite.frameworks import Framework
+from inference_suite.multinode.engines import multinode_facts
 from inference_suite.multinode.record import FrontendType, PdMode, Role
-
-#: The router each framework serves through when the session names none.
-DEFAULT_FRONTEND = {Framework.SGLANG: FrontendType.SGLANG_ROUTER, Framework.ATOM: FrontendType.ATOMESH}
-#: The frontends a session may name, by framework.
-SERVED_FRONTENDS = {
-    Framework.SGLANG: (FrontendType.SGLANG_ROUTER, FrontendType.ATOMESH, FrontendType.INFERA),
-    Framework.ATOM: (FrontendType.SGLANG_ROUTER, FrontendType.ATOMESH),
-}
 
 
 class PdQueryError(ValueError):
@@ -70,11 +63,11 @@ class PdQuery:
     @property
     def served_frontend(self) -> FrontendType:
         """The router the session runs: the one it names, else the framework's."""
-        return self.frontend or DEFAULT_FRONTEND[self.framework]
+        return self.frontend or multinode_facts(self.framework).default_frontend
 
     @property
     def target_concurrency(self) -> int:
         return max(self.concurrencies)
 
 
-__all__ = ["DEFAULT_FRONTEND", "SERVED_FRONTENDS", "PdQuery", "PdQueryError", "RoleAsk"]
+__all__ = ["PdQuery", "PdQueryError", "RoleAsk"]

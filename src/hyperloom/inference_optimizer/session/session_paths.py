@@ -195,7 +195,7 @@ def trace_dir(session_dir: Path) -> Path:
 
 
 def llm_calls_path(session_dir: Path) -> Path:
-    """``<sd>/reports/trace/llm_calls.jsonl`` — append-only ledger of every in-process LLM call; the ``component`` label is drawn from the closed set :data:`hyperloom.inference_optimizer.trace.llm_trace.VALID_COMPONENTS` (e.g. orchestration / kernel_agent / specialist / critic)."""
+    """``<sd>/reports/trace/llm_calls.jsonl`` — append-only ledger of every in-process LLM call; the ``component`` label is drawn from the closed set :data:`hyperloom.inference_optimizer.trace.llm_trace.VALID_COMPONENTS` (e.g. orchestration / kernel_agent / specialist)."""
     return trace_dir(session_dir) / "llm_calls.jsonl"
 
 
@@ -207,16 +207,6 @@ def trajectory_dir(session_dir: Path) -> Path:
 def decision_trace_path(session_dir: Path) -> Path:
     """``<sd>/reports/trace/decision_trace.jsonl`` — collector output joining every decision to its LLM token spend along the phase→tick timeline."""
     return trace_dir(session_dir) / "decision_trace.jsonl"
-
-
-def proposal_task_map_path(session_dir: Path) -> Path:
-    """``<sd>/reports/trace/proposal_task_map.jsonl`` — append-only map of ``{proposal_msg_id -> task_id}`` stamped when an approved proposal is materialized into a task."""
-    return trace_dir(session_dir) / "proposal_task_map.jsonl"
-
-
-def forge_steps_path(session_dir: Path) -> Path:
-    """``<sd>/reports/trace/forge_steps.jsonl`` — append-only audit of the Kernel-Forge autonomous loop's key steps (per-iteration rationale / validation / bench / keep-revert + a run summary), recovered from the forge kernel-backend stdout."""
-    return trace_dir(session_dir) / "forge_steps.jsonl"
 
 
 def gemm_tuning_steps_path(session_dir: Path) -> Path:
@@ -325,38 +315,6 @@ def target_analysis_report_md(session_dir: Path) -> Path:
     return target_analysis_dir(session_dir) / "target_analysis_report.md"
 
 
-# Recipe KB integration paths — single source of truth for every file under ``<sd>/runtime/recipe_kb/``.
-
-
-def recipe_kb_dir(session_dir: Path) -> Path:
-    """Compute ``<sd>/runtime/recipe_kb/``, the Recipe KB per-session bookkeeping root.
-
-    This directory holds only *derived* bookkeeping — the authoritative recipe
-    store is the local KB root (``$KNOWLEDGE_LOCAL_ROOT``,
-    mirrored to gbrain), which lives outside the session tree. The snapshots
-    here (``.kb_pitfalls.json`` / ``.kb_lessons.json``) are rewritten by every
-    T0 anchor, so a session that predates the ``runtime/cortex`` ->
-    ``runtime/recipe_kb`` rename simply regenerates them; no migration is needed.
-
-    Args:
-        session_dir (Path): The session root directory.
-
-    Returns:
-        Path: The absolute path to ``<session_dir>/runtime/recipe_kb``.
-    """
-    return Path(session_dir) / "runtime" / "recipe_kb"
-
-
-def recipe_kb_pitfalls_json(session_dir: Path) -> Path:
-    """Compute the path to ``.kb_pitfalls.json``, the T0 ``traps`` snapshot."""
-    return recipe_kb_dir(session_dir) / ".kb_pitfalls.json"
-
-
-def recipe_kb_lessons_json(session_dir: Path) -> Path:
-    """Compute the path to ``.kb_lessons.json``, the T0 ``lessons`` snapshot."""
-    return recipe_kb_dir(session_dir) / ".kb_lessons.json"
-
-
 # recipe-snapshot per-session bookkeeping.
 def recipe_snapshot_dir(session_dir: Path) -> Path:
     """Compute ``<sd>/runtime/recipe_snapshot/``, the dispatcher bookkeeping root."""
@@ -366,46 +324,6 @@ def recipe_snapshot_dir(session_dir: Path) -> Path:
 def recipe_snapshot_audit_jsonl(session_dir: Path) -> Path:
     """``<sd>/runtime/recipe_snapshot/.audit.jsonl`` — append-only audit of local Recipe operations and remote KB Store publish attempts."""
     return recipe_snapshot_dir(session_dir) / ".audit.jsonl"
-
-
-def _prune_old_workdirs(root: Path, *, keep: int) -> None:
-    """Delete all but the newest ``keep`` per-turn workdirs under *root*."""
-    try:
-        entries = sorted((p for p in root.iterdir() if p.is_dir()), key=lambda p: p.name)
-    except OSError:
-        return
-    if len(entries) <= keep:
-        return
-    for stale in entries[: len(entries) - keep]:
-        try:
-            _remove_workdir(stale)
-        except OSError:
-            continue
-
-
-def _remove_workdir(stale: Path) -> None:
-    """Remove one workdir tree: its files first, then its directories deepest first."""
-    for child in stale.rglob("*"):
-        if child.is_file():
-            child.unlink(missing_ok=True)
-    for child in sorted(stale.rglob("*"), key=lambda p: -len(p.parts)):
-        if child.is_dir():
-            try:
-                child.rmdir()
-            except OSError:
-                # Best-effort cleanup; the outer rmdir / next sweep retries.
-                pass
-    stale.rmdir()
-
-
-def allocate_turn_workdir(session_dir: Path, subdir: str, turn_idx: int, *, keep: int) -> Path:
-    """Allocate (and create) ``<sd>/<subdir>/<turn_idx:06d>/`` for a subprocess agent's per-turn scratch, pruning stale turn dirs down to the newest *keep*."""
-    root = Path(session_dir) / subdir
-    root.mkdir(parents=True, exist_ok=True)
-    _prune_old_workdirs(root, keep=keep)
-    wd = root / f"{turn_idx:06d}"
-    wd.mkdir(parents=True, exist_ok=True)
-    return wd
 
 
 def session_failures_dir(session_dir: Path) -> Path:
@@ -424,19 +342,13 @@ __all__ = [
     "CONTAINER_RECORD_KIND",
     "RESOURCES_RELATIVE_PATH",
     "SPECIALIST_RECORD_KIND",
-    "allocate_turn_workdir",
     "agent_dir",
     "agent_mcp_setup_path",
     "agent_prompt_snapshot",
     "breakdown_parts_dir",
     "competitor_target_json",
     "conversations_path",
-    "recipe_kb_dir",
-    "recipe_kb_lessons_json",
-    "recipe_kb_pitfalls_json",
     "decision_trace_path",
-    "proposal_task_map_path",
-    "forge_steps_path",
     "gemm_tuning_steps_path",
     "llm_calls_path",
     "manifest_path",

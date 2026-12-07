@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from hyperloom.common.benchmark_config import configured_benchmark, is_agentx
+from hyperloom.common.benchmark_config import DATASET_PATH_ENV, configured_benchmark, is_agentx
 from hyperloom_common.coerce import optional_positive_float
 
 import os
@@ -18,8 +18,6 @@ from hyperloom_common.env import env_bool, env_float, env_str
 INTVTY_V1 = "intvty_v1"
 
 _AGENTX_ENV = "HYPERLOOM_AGENTX"
-#: The JSONL file of real prompts a fixed round sends in place of InferenceX's random ones.
-DATASET_PATH_ENV = "DATASET_PATH"
 _PROMPT_DATASET_FIELD = "prompt_dataset"
 
 # The value ``SharedState.benchmark_mode`` carries for an AgentX session, stamped at seed so it outlives the shell
@@ -39,6 +37,12 @@ GRADED_OUTPUT = "output_throughput"
 # Total token throughput as a round measurement records it, per server rather than per GPU; ``graded_axes_of``
 # normalises it onto GRADED_TOTAL.
 TOTAL_TOKEN_THROUGHPUT = "total_token_throughput"
+
+# Each user's decode speed in tokens per second: the inverse of the median request's TPOT, so that larger is better as
+# on every other guarded axis. No round records it; a reading derives it from ``TPOT_P50_MS`` (``decode_speed_of``).
+DECODE_SPEED_P50 = "decode_speed_p50"
+TPOT_P50_MS = "tpot_p50_ms"
+_MS_PER_SECOND = 1000.0
 
 # Every percentile of the interactivity family. A consumer asking "was this graded on interactivity" must read this
 # rather than one axis name, or it silently answers no the next time the graded percentile moves.
@@ -79,11 +83,12 @@ ERROR_RATE_SLACK_PCT = 0.5
 #
 # Duration and error rate are members because they are decision inputs, not decoration: ``incomparability_reason``
 # refuses a pair whose windows differ by more than ``DURATION_DRIFT_PCT`` or whose candidate dropped too many requests,
-# and a published verdict that omits them cannot be re-derived from the record. The objective and its two guards
-# are here for the same reason -- every input the verdict reads is recoverable from one block. The exceptions are the
-# unserved and total request counts the guard prefers when both sides carry them: they join once a ``main`` producer
-# stamps them, together with dropping the error-rate fallback in ``_failure_rates_pct``. The checkpoint median is
-# record-only: it gates the early stop, which ``agentx_checkpoint.json`` and the REVERT reason record, not the verdict.
+# and a published verdict that omits them cannot be re-derived from the record. The objective and its guards are here
+# for the same reason -- every input the verdict reads is recoverable from one block, the decode-speed guard as the
+# ``tpot_p50_ms`` it is derived from. The exceptions are the unserved and total request counts the guard prefers when
+# both sides carry them: they join once a ``main`` producer stamps them, together with dropping the error-rate fallback
+# in ``_failure_rates_pct``. The checkpoint median is record-only: it gates the early stop, which
+# ``agentx_checkpoint.json`` and the REVERT reason record, not the verdict.
 GRADED_AXIS_KEYS = (
     GRADED_INTVTY,
     GRADED_INTVTY_P50,
@@ -215,10 +220,18 @@ def _non_negative(value: Any) -> float | None:
 _AGENTX_EVIDENCE = ("valid_measurement", "diagnostic_only", "workload_identity")
 
 
+def decode_speed_of(source: Mapping[str, Any]) -> float | None:
+    """Each user's decode speed in tokens per second from *source*'s ``tpot_p50_ms``; None without a positive one."""
+    tpot_ms = optional_positive_float(source.get(TPOT_P50_MS))
+    return None if tpot_ms is None else _MS_PER_SECOND / tpot_ms
+
+
 def perf_snapshot_from_mapping(source: Mapping[str, Any] | None) -> dict[str, float] | None:
-    """The graded axes from a measurement or a ``current_best``; None unless objective and guards are all positive."""
+    """The graded axes from a measurement or a ``current_best``; None unless both interactivity percentiles and the
+    total throughput are positive."""
     # Requiring all of them is what stops a lane half-applying the objective. A total that is absent, null or
-    # non-positive coalesces to input plus output.
+    # non-positive coalesces to input plus output. The decode speed is the exception: it is added only with a positive
+    # TPOT, and :func:`guard_holds` breaks its guard when one side has it and the other does not.
     if not isinstance(source, Mapping):
         return None
     intvty = optional_positive_float(source.get(GRADED_INTVTY))
@@ -245,7 +258,8 @@ def perf_snapshot_from_mapping(source: Mapping[str, Any] | None) -> dict[str, fl
         ("tpot_p90_ms", optional_positive_float(source.get("tpot_p90_ms"))),
         ("ttft_p50_ms", optional_positive_float(source.get("ttft_p50_ms"))),
         ("ttft_p90_ms", optional_positive_float(source.get("ttft_p90_ms"))),
-        ("tpot_p50_ms", optional_positive_float(source.get("tpot_p50_ms"))),
+        (TPOT_P50_MS, optional_positive_float(source.get(TPOT_P50_MS))),
+        (DECODE_SPEED_P50, decode_speed_of(source)),
         (GRADED_OUTPUT_PER_GPU, optional_positive_float(source.get(GRADED_OUTPUT_PER_GPU))),
         (GRADED_INTVTY_P50_CHECKPOINT, optional_positive_float(source.get(GRADED_INTVTY_P50_CHECKPOINT))),
         (GRADED_DURATION, duration),
@@ -432,6 +446,21 @@ def holds_within_band(
     return _within_band(axis_of(candidate, key), axis_of(anchor, key), band)
 
 
+def guard_holds(
+    candidate: Mapping[str, float],
+    anchor: Mapping[str, float],
+    key: str,
+    *,
+    noise_pct: float | None = None,
+) -> bool:
+    """Whether a KEEP guard on *key* holds: the candidate is within the noise band below the anchor, and one side
+    reporting the axis while the other does not breaks it, where :func:`holds_within_band` would read the missing side
+    as 0.0 and let it pass. A snapshot always has the interactivity and total axes, so this only bites on the decode
+    speed of a measurement without a positive ``tpot_p50_ms``; with neither side reporting it there is nothing to
+    hold."""
+    return (key in candidate) == (key in anchor) and holds_within_band(candidate, anchor, key, noise_pct=noise_pct)
+
+
 def _ceiling_veto(observed: Any, ceiling: float | None, *, exceeded: str, unmeasured: str) -> str:
     """``exceeded`` over the ceiling, ``unmeasured`` without a usable reading, else ""; "" when no ceiling is set.
 
@@ -602,6 +631,7 @@ __all__ = [
     "AGENTX_CHECKPOINT_SEC",
     "CONSTRAINT_FIELDS",
     "DATASET_PATH_ENV",
+    "DECODE_SPEED_P50",
     "DURATION_DRIFT_PCT",
     "ERROR_RATE_SLACK_PCT",
     "GradedComparison",
@@ -617,6 +647,7 @@ __all__ = [
     "GRADED_REQUESTS_TOTAL",
     "GRADED_TOTAL",
     "TOTAL_TOKEN_THROUGHPUT",
+    "TPOT_P50_MS",
     "GRADED_UNSERVED_REQUESTS",
     "INTVTY_OBJECTIVES",
     "INTVTY_V1",
@@ -625,8 +656,10 @@ __all__ = [
     "agentx_active",
     "axis_of",
     "baseline_on_axis",
+    "decode_speed_of",
     "graded_axes_of",
     "graded_metric_key",
+    "guard_holds",
     "holds_within_band",
     "incomparability_reason",
     "intvty_grading_enabled",

@@ -10,11 +10,12 @@ from dataclasses import dataclass, field, fields
 from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
+from collections.abc import Mapping
 from typing import Any
 
 from hyperloom_common.coerce import to_float
 from hyperloom.common.gain_math import gain_pct, gain_pct_or_zero
-from hyperloom.common.agentx_objective import AgentXObjective
+from hyperloom.common.agentx_objective import DECODE_SPEED_BELOW_ROOT, AgentXObjective, holds_root_decode_speed
 from hyperloom.common.perf_metric import (
     GRADED_OUTPUT,
     GradedComparison,
@@ -23,7 +24,7 @@ from hyperloom.common.perf_metric import (
     VERDICT_REVERT,
     axis_of,
     constraint_veto_reason,
-    holds_within_band,
+    guard_holds,
     incomparability_reason,
     output_tput_of,
     perf_snapshot_from_mapping,
@@ -36,8 +37,6 @@ from hyperloom_common.jsonio import read_json_strict
 from hyperloom.inference_optimizer.grading import resolved_grading
 from hyperloom.inference_optimizer.grid_server_args import strip_benchmark_harness_flags
 
-from .kernel_decision_settings import _DEFAULT_ATTEMPTS_HISTORY
-from ._shared_state.attempt_audit import _AUDIT_ACTIONS, _KEY_METRIC_MAP
 from ._shared_state.budget import _BudgetStateMixin
 from ._shared_state.enablement_round import EnablementRound
 from ._shared_state.roofline import _RooflineStateMixin, first_positive_tput
@@ -45,22 +44,11 @@ from ._shared_state.roofline import _RooflineStateMixin, first_positive_tput
 log = logging.getLogger(__name__)
 
 
-# escalate_strategy_change hint vocabulary (closed enum; unknown hints are denied). ``skip_to_kernel`` is the
-# "exhausted the current lever" signal from FRAMEWORK_AGENT; it advances to KERNEL.
-# KERNEL exits automatically when settled with no pending work — the LLM does not self-set a sweep hint.
+# The two hints the FRAMEWORK_AGENT exit reads. ``skip_to_kernel`` is the model's "this lever is exhausted", sent as
+# ``escalate_strategy_change``; ``skip_to_sweep`` is the Coordinator's own, set when a custom-specialist-only cycle
+# has run all its work.
 ESCALATE_HINT_SKIP_TO_KERNEL: str = "skip_to_kernel"
 ESCALATE_HINT_SKIP_TO_SWEEP: str = "skip_to_sweep"
-ESCALATE_HINT_VOCAB: frozenset[str] = frozenset(
-    {
-        ESCALATE_HINT_SKIP_TO_KERNEL,
-        ESCALATE_HINT_SKIP_TO_SWEEP,
-    }
-)
-
-
-def is_valid_escalate_hint(hint: str) -> bool:
-    """Return True for any hint Coordinator should act on (closed vocab)."""
-    return (hint or "").strip() in ESCALATE_HINT_VOCAB
 
 
 def resolve_anchor_with_drift(snapshot_tput: float, state: Any) -> tuple[float, bool]:
@@ -80,6 +68,15 @@ def resolve_grading_anchor_tput(state: Any) -> float:
         return best
     baseline = getattr(state, "baseline_tput", 0.0)
     return float(baseline) if isinstance(baseline, (int, float)) and baseline > 0 else 0.0
+
+
+def _root_decode_gate(
+    objective: AgentXObjective, cand_perf: Mapping[str, float], baseline_perf: Any
+) -> tuple[str, bool]:
+    """The KEEP gate on the candidate's decode speed against the session baseline's: named only under an objective that
+    guards decode speed, so a gate with no name refuses nothing."""
+    name = DECODE_SPEED_BELOW_ROOT if objective.holds_decode_speed else ""
+    return name, holds_root_decode_speed(cand_perf, baseline_perf)
 
 
 def resolve_graded_comparison(
@@ -115,10 +112,11 @@ def resolve_graded_comparison(
             objective = AgentXObjective.P50_INTERACTIVITY
             gain = gain_pct_or_zero(axis_of(cand_perf, objective.metric), axis_of(ref_perf, objective.metric))
             # The chip count divides both sides of each throughput ratio, so the band holds identically per GPU.
-            holds = partial(holds_within_band, cand_perf, ref_perf, noise_pct=noise_pct)
+            holds = partial(guard_holds, cand_perf, ref_perf, noise_pct=noise_pct)
             gates = (
                 (objective.below_threshold, gain >= objective.bar_pct),
                 *((guard.refusal, holds(snapshot_axis(guard.metric))) for guard in objective.guards),
+                _root_decode_gate(objective, cand_perf, getattr(state, "baseline_perf", None)),
                 (incomparability_reason(cand_perf, ref_perf), False),
             )
             refused = [gate for gate, held in gates if gate and not held]
@@ -209,18 +207,14 @@ class KbInjection:
 
 
 @dataclass(frozen=True)
-class ActionAttempt:
-    """One settled attempt of an audited action, as ``record_action_attempt`` ledgers it."""
+class BaselineAttempt:
+    """One settled baseline and what the write-back decided about it, as ``record_baseline_attempt`` keeps it."""
 
     task_id: str
     status: str
     decision: str
-    result: dict[str, Any] | None
-    extras: dict[str, Any] | None = None
-
-
-#: top-level state.json schema version, stamped on every save.
-LATEST_STATE_SCHEMA_VERSION: int = 6
+    result: dict[str, Any]
+    extras: dict[str, Any]
 
 
 def effective_closing_grace_sec(
@@ -256,8 +250,6 @@ class SharedState(
     _RooflineStateMixin,
     _BudgetStateMixin,
 ):
-    # versioned state.json schema; bumped by from_dict migration. Fresh sessions born at latest.
-    schema_version: int = LATEST_STATE_SCHEMA_VERSION
     session_id: str = ""
     # Primus-Claw session UUID (empty standalone); joins Hyperloom to claw sessions in manifest/breakdown.
     claw_session_id: str = ""
@@ -308,11 +300,8 @@ class SharedState(
     # runs, which need not be this host.
     # Compared on resume, and no store keyed on ISL/OSL files a session that records one.
     prompt_dataset: str = ""
-    # Generation of the measurement path this session was measured on; resume refuses one below the build's epoch.
-    measurement_epoch: int = 0
     # Which AgentX client measured this session: "inferencex" or "mlperf"; empty outside AgentX. Compared on resume so
-    # the two workloads cannot anchor each other without bumping the measurement epoch (which would invalidate
-    # unchanged sessions of the other client).
+    # the two workloads cannot anchor each other.
     agentx_backend: str = ""
     agentx_accuracy: bool = True  # Native AgentX GSM8K round; off only by ``--no-agentx-accuracy`` at seed.
     # The grading configuration this session was seeded with: {"objective": GRADED_INTVTY|GRADED_OUTPUT,
@@ -346,12 +335,9 @@ class SharedState(
     baseline_failure_streak: int = 0
     # The live leg's share of ``baseline_failure_streak``; ``begin_leg`` and every reset of the streak zero it.
     baseline_failures_this_leg: int = 0
-    baseline_arg_error_streak: int = 0  # Nothing advances it; old sessions' state.json and close-out records carry it.
     # Combined backstop counting ANY baseline failure regardless of error_class, catching mixed classes that never
     # trip a per-class streak (anti time-exhaustion).
     baseline_total_failures: int = 0
-    # One-shot: a cuda-graph capture failure asks the next baseline to retry with cuda-graph capture disabled.
-    baseline_eager_fallback: bool = False
     # Admission for both enablement lanes, from ``--enablement``: ``launch``, ``eval``, ``all`` (default) or ``off`` —
     # with ``off`` a broken baseline fast-fails instead of opening an authoring loop.
     enablement_mode: str = "all"
@@ -369,8 +355,6 @@ class SharedState(
     baseline_workload_extra: dict = field(default_factory=dict)
     # One-shot guard for PRELUDE warm-recipe replay (resume can't re-enqueue).
     warm_replay_attempted: bool = False
-    # One-shot guard for injecting warm-recipe history into explore ledger.
-    warm_history_injected: bool = False
     # Structured warm-replay outcome for reports/prompts (status reproduced|drift|failed|skipped, etc.).
     warm_replay_outcome: dict = field(default_factory=dict)
     # Crash-safe rollback/bookkeeping state for the combined Recipe + Kernel PRELUDE validation.
@@ -399,8 +383,6 @@ class SharedState(
     # The COLD round above from the server-ready marker onward (benchmark and accuracy eval), and that eval's own time.
     baseline_post_ready_runtime_sec: float = 0.0
     baseline_eval_runtime_sec: float = 0.0
-    # Wall-clock of the slowest roofline (profile + TraceLens) this session finished; CLOSE sizes its own from it.
-    roofline_runtime_sec: float = 0.0
     current_best: dict[str, Any] = field(default_factory=dict)
     # Immutable measurement evidence captured with the current-best promotion.
     current_best_measurement: dict[str, Any] = field(default_factory=dict)
@@ -425,8 +407,6 @@ class SharedState(
     compute_partition: dict[str, Any] = field(default_factory=dict)
     # ``--nodes``, feeding the IR-8 check.
     nodes: int = 1
-    # Per-agent Unix timestamp of the most recent completed reactor pass.
-    agent_last_active: dict[str, float] = field(default_factory=dict)
     # Warm-recipe replay gates (``--no-warm-replay`` / ``--warm-replay-min-confidence``).
     warm_replay_enabled: bool = True
     warm_replay_min_confidence: float = 0.7
@@ -454,8 +434,6 @@ class SharedState(
     stop_reason: str = ""
     # When the session first stopped, and therefore its end time for consumers.
     stop_ts: str = ""
-    # When the current run leg ended without ending the session.
-    leg_ended_ts: str = ""
     # When the current run leg began, i.e. the most recent ``--resume``; empty for a session that has only ever run
     # once.
     resumed_ts: str = ""
@@ -506,7 +484,7 @@ class SharedState(
     # Roofline-v2 trace-analyze cache written by record_trace_analyze. roofline_snapshot_id is a property derived from
     # this dict.
     last_trace_analyze: dict[str, Any] = field(default_factory=dict)
-    # PD cluster only: compact TraceLens summary per role ("prefill" / "decode") from the latest roofline.
+    # PD cluster only: compact trace digest summary per role ("prefill" / "decode") from the latest roofline.
     last_trace_analyze_by_role: dict[str, Any] = field(default_factory=dict)
     # Append-only compact roofline snapshots for report.py; capped at ``_ROOFLINE_SNAPSHOTS_CAP`` (snapshot #1 always retained as the report's baseline anchor).
     roofline_snapshots: list[dict[str, Any]] = field(default_factory=list)
@@ -549,15 +527,6 @@ class SharedState(
     framework_agent_specialist_candidate_map: dict[str, str] = field(
         default_factory=dict,
     )
-    # Re-author rounds per candidate id (capped); needs_review verdicts increment.
-    specialist_reauthor_attempts: dict[str, int] = field(
-        default_factory=dict,
-    )
-    # Backstop: per-candidate-key count of Critic-review submissions; past the abort threshold the pump force-stamps
-    # ``repeated_review_abort`` and stops re-selecting it, bounding one candidate's share of the phase budget.
-    framework_agent_review_counts: dict[str, int] = field(
-        default_factory=dict,
-    )
     # Apply-failure re-author attempts per candidate id, capped by ``_AUTHORED_LANE_MAX_ATTEMPTS``.
     apply_fail_reauthor_attempts: dict[str, int] = field(
         default_factory=dict,
@@ -566,7 +535,7 @@ class SharedState(
     apply_fail_retry_pending: list[dict[str, Any]] = field(
         default_factory=list,
     )
-    # Default True: Coordinator auto-analysis is ``roofline`` (profile+trace_analyze+analysis.md); False enqueues plain ``profile``.
+    # Default True: Coordinator auto-analysis is ``roofline`` (profile+trace_analyze+trace digest); False enqueues plain ``profile``.
     enable_roofline: bool = True
     # Most recent forge-fusion run result and its e2e integrate result; persisted so resume does not rerun a completed
     # fusion loop or lose the adoption audit.
@@ -578,47 +547,28 @@ class SharedState(
     # How many times a fusion round left targets its lane ceiling never funded, counted here for the same reason as
     # the aborts above.
     fusion_withheld_retries: int = 0
-    # Per-action audit (kernel parity): each ``last_<action>`` is the most recent attempt snapshot; ``<action>_attempts`` is a capped list.
+    # The latest baseline attempt, failed or measured, with the write-back's decision on it. A result is announced
+    # before it is promoted, so this is the only record of a re-baseline the anchor was held against.
     last_baseline: dict[str, Any] = field(default_factory=dict)
-    last_profile: dict[str, Any] = field(default_factory=dict)
     # GEAK FP8 GEMM tuning snapshot (kernel_agent-owned): aiter A8W8 tuned CSV + SGLang dispatch patch before kernel_opt.
     last_gemm_tuning: dict[str, Any] = field(default_factory=dict)
-    # merged explore action snapshot (same schema as other ``last_<action>`` mirrors).
-    last_explore: dict[str, Any] = field(default_factory=dict)
-    last_roofline: dict[str, Any] = field(default_factory=dict)
-    baseline_attempts: list[dict[str, Any]] = field(default_factory=list)
-    profile_attempts: list[dict[str, Any]] = field(default_factory=list)
-    gemm_tuning_attempts: list[dict[str, Any]] = field(default_factory=list)
-    # explore audit log (capped per _DEFAULT_ATTEMPTS_HISTORY).
-    explore_attempts: list[dict[str, Any]] = field(default_factory=list)
-    # Capped roofline audit log with snapshot ids and analysis paths.
-    roofline_attempts: list[dict[str, Any]] = field(default_factory=list)
     # Global rolling log of unpromotable task results (cap _DEFAULT_LAST_FAILURES); rich failure context for self-correction. Covers every task kind.
     last_action_failures: list[dict[str, Any]] = field(default_factory=list)
-    # Structured per-variant failure evidence, capped and keyed by failure_id (last-wins).
-    failures: list[dict[str, Any]] = field(default_factory=list)
     # Immutable KEEP snapshots awaiting E2E integration, keyed by integration_id.
     pending_kernel_integrations: dict[str, Any] = field(default_factory=dict)
-    # Consecutive grid-runner tasks with no new current_best; Robustness nudges Orch off the plateau. Reset on advance.
-    params_no_promote_streak: int = 0
-    # Cumulative count of explore/integrate_patch rounds that produced at least one valid throughput measurement.
-    gain_gated_action_count: int = 0
-    # Unified persistent explore-search ledger; ``tested`` keyed by canonical_fingerprint, ``accepted`` holds the round's KEEPs, everything graded down moves to rejected.
+    # Unified persistent explore-search ledger; ``tested`` holds every variant a round judged, keyed by canonical_fingerprint.
     explore_search: dict[str, Any] = field(default_factory=dict)
     # specialist sub-agent rolling state; one entry per config-arm round (round_id, tasks, proposals_total/kept/rejected/skipped, etc.).
     specialist_rounds: list[dict[str, Any]] = field(default_factory=list)
-    # Patch verdict ledger keyed by review subject (a specialist task_id, or a candidate id for a PR pre-screen); Critic must approve/advise before PolicyGate allows the integrate_patch delegate.
-    specialist_patch_verdicts: dict[str, str] = field(default_factory=dict)
     # Intervention-mix ledger ({change_type∈{config,code_patch,config_attempt,code_patch_attempt}}); Robustness detects config-only loops.
     intervention_mix: list[dict[str, Any]] = field(default_factory=list)
-    # Research scout bookkeeping; master switch ``--no-research-scout``; seen_pr_ids shared with FRAMEWORK to avoid re-mining.
+    # Research scout bookkeeping; master switch ``--no-research-scout``.
     research_scout_enabled: bool = True
     research_scout_interval: int = 3
     # Master switch for advisory "External target gap" prompt block (``--no-target-advisory``); never gates Objective.
     target_advisory_enabled: bool = True
     # Master switch for sedimenting KEEP/REVERT provenance into the persistent recipe; off => recipe stays ephemeral.
     recipe_sediment_enabled: bool = True
-    research_scout_seen_pr_ids: list[str] = field(default_factory=list)
     # Round id of last scout dispatch so K-round re-dispatch fires once per qualifying round.
     research_scout_last_round: int = -1
     # Static-recon specialist bookkeeping (explore-opt-5 capability A); master switch ``--no-static-recon``.
@@ -627,11 +577,8 @@ class SharedState(
     research_lane_capacity: int = 1
     # GPU pool capacity for needs_gpu specialists (0 disables); locked at session start.
     gpu_specialist_capacity: int = 0
-    # escalate_strategy_change carry-over: Coordinator writes validated next_action_hint here for compute_next_phase, then clears it either by consuming it (drove a transition) or discarding it (an unrelated transition fired while it was pending).
+    # The hint the FRAMEWORK_AGENT exit reads on the next phase decision; every phase transition clears it.
     pending_escalate_hint: str = ""
-    # last hint thrown away by an unrelated transition, never acted on (audit only) for the breakdown.
-    last_discarded_escalate_hint: str = ""
-    last_discarded_escalate_hint_ts: str = ""
     # per-phase plateau threshold overrides locked at session start (CLI flags); empty => library defaults.
     plateau_overrides: dict[str, Any] = field(default_factory=dict)
     # E2E integrate bookkeeping keyed by kernel_id+patch_path+args; prevents re-validating the same patch after NEEDS_REVIEW/REVERT.
@@ -639,7 +586,6 @@ class SharedState(
     # Crash-safe stack-validation checkpoints (CYCLE_END-entry combo E2E).
     pending_stack_validation_result: dict[str, Any] = field(default_factory=dict)
     pending_stack_validation_apply_results: list[dict[str, Any]] = field(default_factory=list)
-    rejected_kernel_patches: list[dict[str, Any]] = field(default_factory=list)
     # Kernel ids with no remaining automated path (from REVERTs + exhausted integrate attempts).
     rejected_kernel_ids: list[str] = field(default_factory=list)
     # Consecutive KERNEL_AGENT ticks that observed no forward motion AND no kernel-lane task in flight.
@@ -706,7 +652,7 @@ class SharedState(
     # Model-facing advisory context built by ``recipe_kb_t0``.
     warm_start_context: dict[str, Any] = field(default_factory=dict)
 
-    # structured gaps ledger: dedup'd unresolved bottlenecks (Coordinator-only refresh_gaps); dedup keyed by canonical_id, attempts capped 20/gap, list capped _GAPS_MAX_ENTRIES.
+    # structured gaps ledger: dedup'd unresolved bottlenecks (Coordinator-only writer); dedup keyed by canonical_id, attempts capped 20/gap, list capped _GAPS_MAX_ENTRIES.
     gaps: list[dict[str, Any]] = field(default_factory=list)
 
     # The CYCLE_END handoff turn's result: ``next_cycle_directive``, its ``for_cycle``, and ``parse_error``. Coordinator-only writer.
@@ -737,12 +683,6 @@ class SharedState(
         # The charge anchor belongs to a live leg, not to the file: only
         # ``begin_leg`` arms it, so ``elapsed_charged_sec`` alone survives a load.
         filtered["leg_anchor_unix"] = 0.0
-        if not isinstance(filtered.get("specialist_patch_verdicts"), dict):
-            filtered["specialist_patch_verdicts"] = {}
-        if not isinstance(filtered.get("pending_kernel_integrations"), dict):
-            filtered["pending_kernel_integrations"] = {}
-        if not isinstance(filtered.get("current_best"), dict):
-            filtered["current_best"] = {}
         # Normalize the unified ``explore_search`` ledger at load.
         filtered["explore_search"] = cls._build_explore_search(
             existing=filtered.get("explore_search"),
@@ -750,10 +690,6 @@ class SharedState(
 
         if isinstance(filtered.get("enablement"), dict):
             filtered["enablement"] = EnablementRound.from_dict(filtered["enablement"])
-        elif not isinstance(filtered.get("enablement"), EnablementRound):
-            filtered["enablement"] = EnablementRound()
-
-        filtered["schema_version"] = LATEST_STATE_SCHEMA_VERSION
 
         return cls(**filtered)
 
@@ -780,33 +716,6 @@ class SharedState(
     def is_pruned(self, family: str) -> bool:
         """Report whether an action family has been pruned."""
         return family in self.pruned_families
-
-    # escalate hint plumbing
-    def set_pending_escalate_hint(self, hint: str) -> str:
-        """Stash the LLM-supplied hint for the next phase compute pass; unknown hints dropped (Inv-8.2: closed vocab). Returns value written."""
-        text = str(hint or "").strip()
-        if text and not is_valid_escalate_hint(text):
-            return ""
-        self.pending_escalate_hint = text
-        return text
-
-    def consume_pending_escalate_hint(self) -> str:
-        """Pop the pending hint because it drove a phase transition; returns cleared hint."""
-        hint = (self.pending_escalate_hint or "").strip()
-        if not hint:
-            return ""
-        self.pending_escalate_hint = ""
-        return hint
-
-    def discard_pending_escalate_hint(self) -> str:
-        """Pop the pending hint because an unrelated transition fired without acting on it; returns cleared hint."""
-        hint = (self.pending_escalate_hint or "").strip()
-        if not hint:
-            return ""
-        self.pending_escalate_hint = ""
-        self.last_discarded_escalate_hint = hint
-        self.last_discarded_escalate_hint_ts = now_iso()
-        return hint
 
     def accepted_baseline_script(self) -> str | None:
         """Benchmark script belonging to the accepted baseline anchor, or None."""
@@ -872,45 +781,27 @@ class SharedState(
             row["seq"] = index
         self.lifecycle = merged
 
-    def record_action_attempt(self, action: str, attempt: ActionAttempt) -> dict[str, Any] | None:
-        """Append one attempt to ``<action>_attempts`` and refresh ``last_<action>``. Entry schema {ts, task_id, status, decision, key_metric, key_metric_kind, workspace, error_class, error_excerpt, stderr_tail, stderr_log_path, raw_result_path, reported_success, variant_name, extras}. Returns the entry, or None when ``action`` not in the audit set (kernel_agent-owned actions use bespoke recorders). Does NOT call :meth:`save`."""
-        if action not in _AUDIT_ACTIONS:
-            return None
-        attempts_attr = f"{action}_attempts"
-        last_attr = f"last_{action}"
-        result = attempt.result or {}
-        metric_key, metric_kind = _KEY_METRIC_MAP[action]
-        raw_metric = result.get(metric_key)
-        try:
-            key_metric: float | None = float(raw_metric) if isinstance(raw_metric, (int, float)) else None
-        except (TypeError, ValueError):
-            key_metric = None
-        entry: dict[str, Any] = {
+    def record_baseline_attempt(self, attempt: BaselineAttempt) -> None:
+        """Replace ``last_baseline`` with ``attempt`` and tell the breakdown its decision. Does NOT call :meth:`save`."""
+        measured = attempt.result.get("output_throughput")
+        self.last_baseline = {
             "ts": now_iso(),
-            "task_id": str(attempt.task_id or ""),
-            "status": str(attempt.status or ""),
-            "decision": str(attempt.decision or ""),
-            "key_metric": key_metric,
-            "key_metric_kind": metric_kind,
-            **self._common_result_fields(result),
-            "extras": dict(attempt.extras or {}),
+            "task_id": attempt.task_id,
+            "status": attempt.status,
+            "decision": attempt.decision,
+            "key_metric": float(measured) if isinstance(measured, (int, float)) else None,
+            "key_metric_kind": "output_throughput",
+            **self._common_result_fields(attempt.result),
+            "extras": dict(attempt.extras),
         }
-        history: list[dict[str, Any]] = list(getattr(self, attempts_attr) or [])
-        history.append(entry)
-        if len(history) > _DEFAULT_ATTEMPTS_HISTORY:
-            history = history[-_DEFAULT_ATTEMPTS_HISTORY:]
-        setattr(self, attempts_attr, history)
-        setattr(self, last_attr, dict(entry))
-        if action == "baseline":
-            from hyperloom.inference_optimizer.breakdown.recorder.baseline_event import record_action_decision
+        from hyperloom.inference_optimizer.breakdown.recorder.baseline_event import record_action_decision
 
-            record_action_decision(
-                phase=str(getattr(self, "phase", "") or "unphased"),
-                macro_cycle=int(getattr(self, "macro_cycle", 0) or 0),
-                task_id=str(entry.get("task_id") or ""),
-                decision=str(entry.get("decision") or ""),
-            )
-        return entry
+        record_action_decision(
+            phase=str(getattr(self, "phase", "") or "unphased"),
+            macro_cycle=int(getattr(self, "macro_cycle", 0) or 0),
+            task_id=attempt.task_id,
+            decision=attempt.decision,
+        )
 
     # No action-score API; ``increment_tick`` is a pure monotonic counter for plateau/phase budget math.
     def increment_tick(self) -> int:

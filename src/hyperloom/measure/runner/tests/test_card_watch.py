@@ -89,34 +89,6 @@ def test_a_process_outside_the_test_that_holds_a_card_before_it_starts_refuses_t
     )
 
 
-def test_a_process_that_arrives_while_the_test_runs_is_seen_by_the_poll_and_remembered_after_it_left(
-    tree: KernelTree,
-) -> None:
-    watch = _watch(tree, poll_sec=0.01)
-
-    with watch.watching():
-        tree.process(901, command=("python3", "intruder.py"))
-        tree.holds(901, 0)
-        deadline = time.monotonic() + 10
-        while not watch._sightings and time.monotonic() < deadline:  # the poll thread finds it on its own
-            time.sleep(0.01)
-        tree.exit(901)
-
-    with pytest.raises(RunnerFailure, match=r"pid 901 on card 0, first seen \S+ during the test: python3 intruder.py"):
-        watch.enforce_guard()
-
-
-def test_a_process_that_is_still_there_when_the_test_ends_is_seen_by_the_last_look(tree: KernelTree) -> None:
-    watch = _watch(tree, poll_sec=3600)
-
-    with watch.watching():
-        tree.process(902)
-        tree.holds(902, 1)
-
-    with pytest.raises(RunnerFailure, match=rf"pid 902 on card 1, first seen \S+ {AFTER_TEST}"):
-        watch.enforce_guard()
-
-
 def test_the_time_a_process_was_first_seen_is_kept_and_it_is_one_process_per_card(tree: KernelTree) -> None:
     tree.process(903)
     tree.holds(903, 0)
@@ -171,16 +143,33 @@ def test_a_probe_that_cannot_say_once_leaves_the_result_unknown_with_its_reason_
     assert watch.statement() == CardStatement(CARD_UNKNOWN, "no AMD GPU driver", 2, METHOD_PID_MATCH)
 
 
-def test_a_probe_that_fails_outright_is_unknown_not_clean(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_probe_that_fails_outright_reaches_the_caller(monkeypatch: pytest.MonkeyPatch) -> None:
     def broken(cards: Sequence[int]) -> CardReading:
         raise RuntimeError("the list went away")
 
     monkeypatch.setattr(card_occupancy, "read_holders", broken)
     watch = CardWatch((0,), OwnProcesses(frozenset({1})), CardGuard.ENFORCE)
 
-    watch.check(BEFORE_TEST)
+    with pytest.raises(RuntimeError, match="the list went away"):
+        watch.check(BEFORE_TEST)
 
-    assert watch.statement() == CardStatement(CARD_UNKNOWN, "a look at the cards failed (RuntimeError)", 0)
+
+def test_a_look_that_fails_while_the_test_runs_is_raised_when_the_block_ends(monkeypatch: pytest.MonkeyPatch) -> None:
+    looks: list[str] = []
+
+    def once_broken(cards: Sequence[int]) -> CardReading:
+        looks.append("look")
+        if len(looks) == 1:
+            raise KeyError("a field the list lacked")
+        return CardReading()
+
+    monkeypatch.setattr(card_occupancy, "read_holders", once_broken)
+    watch = CardWatch((0,), OwnProcesses(frozenset({1})), CardGuard.ENFORCE, poll_sec=0.01)
+
+    with pytest.raises(KeyError, match="a field the list lacked"):
+        with watch.watching():
+            while not looks:
+                time.sleep(0.01)
 
 
 def test_a_watch_that_never_looked_does_not_call_the_cards_clean(tree: KernelTree) -> None:
@@ -236,14 +225,6 @@ def test_an_enforcing_watch_ends_the_test_once_at_the_first_look_that_finds_a_pr
         watch.enforce_guard()
 
 
-def test_an_observing_watch_never_ends_the_test(tree: KernelTree) -> None:
-    watch, ends = _watch(tree, guard=CardGuard.OBSERVE, poll_sec=0.01), []
-
-    _watch_an_intruder_arrive(watch, tree, ends)
-
-    assert ends == [] and watch.statement().state == CARD_FOREIGN  # type: ignore[union-attr]
-
-
 def test_an_enforcing_watch_ends_nothing_while_only_the_test_holds_its_cards(tree: KernelTree) -> None:
     tree.holds(SERVER, 0)
     watch, ends = _watch(tree, poll_sec=0.01), []
@@ -280,19 +261,6 @@ def test_a_guard_that_observes_refuses_nothing_and_the_result_says_who_was_seen(
         METHOD_PID_MATCH,
     )
     assert statement.to_document()["state"] == "foreign"  # type: ignore[union-attr]
-
-
-def test_a_guard_that_observes_leaves_a_note_that_says_the_result_was_kept(tree: KernelTree) -> None:
-    watch = _watch(tree, guard=CardGuard.OBSERVE)
-    _intruder_seen_by(watch, tree)
-
-    note = watch.observation()
-
-    assert note is not None
-    assert note.startswith(
-        "CARD GUARD OBSERVES ONLY (HYPERLOOM_CARD_GUARD=observe): this result was kept although 1 held"
-    )
-    assert "pid 950 on card 1" in note
 
 
 def test_a_guard_that_observes_leaves_no_note_for_cards_nobody_but_the_test_held(tree: KernelTree) -> None:
@@ -346,7 +314,7 @@ def test_a_holder_that_leaves_within_the_settle_time_before_the_test_is_not_fore
     assert looks == [0.0, 0.5, 1.0, 1.5, 2.0]
 
 
-def test_a_holder_that_outlasts_the_settle_time_before_the_test_is_foreign_and_a_look_during_it_does_not_wait(
+def test_a_holder_that_outlasts_the_settle_time_before_the_test_is_foreign_and_a_look_during_it_waits_as_long(
     tree: KernelTree, settle_clock: SettleClock
 ) -> None:
     tree.process(900)
@@ -358,6 +326,6 @@ def test_a_holder_that_outlasts_the_settle_time_before_the_test_is_foreign_and_a
     settle_clock.sleeps.clear()
     watch.check(DURING_TEST)
 
-    assert settle_clock.sleeps == []
+    assert sum(settle_clock.sleeps) == pytest.approx(EXCESS_SETTLE_SEC)
     with pytest.raises(RunnerFailure, match=r"pid 900 on card 1, first seen \S+ before the test"):
         watch.enforce_guard()

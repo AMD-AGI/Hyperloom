@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import json
-import os
 import stat
 import zipfile
 from pathlib import Path
@@ -23,6 +22,7 @@ from hyperloom.inference_optimizer.breakdown.session_package import (
     RESERVED_PATHS,
     package_session_artifacts,
 )
+from hyperloom_common.tests.fs_modes import setgid_dir, umasked
 
 
 @pytest.fixture(autouse=True)
@@ -56,22 +56,17 @@ def _build_session(sd: Path) -> None:
     _write(sd / "target_analysis" / "target_baseline.json", "{}")
     _write(sd / "target_analysis" / "target_analysis_report.md", "# t")
     _write(sd / "storage" / "coordinator.db", "sqlite")
-    # tracelens family under a dynamic <ts>/<tl-id> path
-    tl = sd / "kernel-agent" / "runs" / "20260609T010022Z" / "20260609T012416Z_tl-abc" / "tracelens"
-    _write(tl / "analysis.md", "# analysis")
-    _write(tl / "tracelens_report.json", "{}")
-    _write(tl / "summary.json", "{}")
-    _write(tl / "priority_data.json", "{}")
-    _write(tl.parent / "kernel_candidates.json", "[]")
-    _write(tl.parent / "trace_input_manifest.json", "{}")
-    _write(tl / "category_findings" / "gemm_findings.md", "# g")
-    _write(tl / "system_findings" / "cpu_idle_findings.md", "# c")
-    _write(tl / "perf_report_csvs" / "GEMM.csv", "a,b\n1,2\n")
+    # a trace digest run under a dynamic <ts>_<id> path
+    digest = sd / "kernel-agent" / "runs" / "trace_digest" / "20260609T012416_abc"
+    _write(digest / "digest.md", "# digest")
+    _write(digest / "trace_digest.json", "{}")
+    _write(digest / "ops.csv", "a,b\n1,2\n")
+    _write(digest / "kernel_candidates.json", "{}")
+    _write(digest / "kernel_shares.csv", "a,b\n1,2\n")
     # per-run reports (curated)
-    run = sd / "runs" / "baseline" / "abc" / "measure_round" / "benchmark_sglang_x"
-    _write(run / "benchmark_report.json", "{}")
-    _write(run / "summary.txt", "ok")
-    _write(run / "inferencex_result.json", "{}")
+    run = sd / "runs" / "baseline" / "abc" / "measure_round" / "suite_run_0"
+    _write(run / REPORT_FILE, "{}")
+    _write(run / "client" / "inferencex_result.json", "{}")
     _write(sd / "runs" / "gemm_tuning" / "k" / "logs" / "final_report.json", "{}")
     _write(sd / "runs" / "gemm_tuning" / "k" / "logs" / "best_results.json", "{}")
     _write(sd / "runs" / "specialist" / "s1" / "specialist_done.json", "{}")
@@ -79,8 +74,6 @@ def _build_session(sd: Path) -> None:
 
     # NOISE — must be excluded
     _write(run / "torch_trace" / "x.trace.json.gz", "BLOB")
-    _write(tl / "trace_split" / "y.trace.json.gz", "BLOB")
-    _write(sd / "critic-workdir" / "000001" / "request.json", "{}")
     _write(sd / "robustness-workdir" / "000001" / "request.json", "{}")
     _write(sd / "hands.log", "log")
     _write(sd / "runs" / "specialist" / "s1" / "prompt.md", "prompt")
@@ -119,18 +112,12 @@ def test_package_includes_curated_excludes_noise(tmp_path: Path, dest: Path) -> 
         "target_analysis/target_baseline.json",
         "target_analysis/target_analysis_report.md",
         "storage/coordinator.db",
-        "kernel-agent/runs/20260609T010022Z/20260609T012416Z_tl-abc/tracelens/analysis.md",
-        "kernel-agent/runs/20260609T010022Z/20260609T012416Z_tl-abc/tracelens/tracelens_report.json",
-        "kernel-agent/runs/20260609T010022Z/20260609T012416Z_tl-abc/tracelens/summary.json",
-        "kernel-agent/runs/20260609T010022Z/20260609T012416Z_tl-abc/tracelens/priority_data.json",
-        "kernel-agent/runs/20260609T010022Z/20260609T012416Z_tl-abc/kernel_candidates.json",
-        "kernel-agent/runs/20260609T010022Z/20260609T012416Z_tl-abc/trace_input_manifest.json",
-        "kernel-agent/runs/20260609T010022Z/20260609T012416Z_tl-abc/tracelens/category_findings/gemm_findings.md",
-        "kernel-agent/runs/20260609T010022Z/20260609T012416Z_tl-abc/tracelens/system_findings/cpu_idle_findings.md",
-        "kernel-agent/runs/20260609T010022Z/20260609T012416Z_tl-abc/tracelens/perf_report_csvs/GEMM.csv",
-        "runs/baseline/abc/measure_round/benchmark_sglang_x/benchmark_report.json",
-        "runs/baseline/abc/measure_round/benchmark_sglang_x/summary.txt",
-        "runs/baseline/abc/measure_round/benchmark_sglang_x/inferencex_result.json",
+        "kernel-agent/runs/trace_digest/20260609T012416_abc/digest.md",
+        "kernel-agent/runs/trace_digest/20260609T012416_abc/trace_digest.json",
+        "kernel-agent/runs/trace_digest/20260609T012416_abc/ops.csv",
+        "kernel-agent/runs/trace_digest/20260609T012416_abc/kernel_candidates.json",
+        f"runs/baseline/abc/measure_round/suite_run_0/{REPORT_FILE}",
+        "runs/baseline/abc/measure_round/suite_run_0/client/inferencex_result.json",
         "runs/gemm_tuning/k/logs/final_report.json",
         "runs/gemm_tuning/k/logs/best_results.json",
         "runs/specialist/s1/specialist_done.json",
@@ -141,8 +128,7 @@ def test_package_includes_curated_excludes_noise(tmp_path: Path, dest: Path) -> 
     # noise excluded
     for rel in (
         "runs/baseline/abc/measure_round/benchmark_sglang_x/torch_trace/x.trace.json.gz",
-        "kernel-agent/runs/20260609T010022Z/20260609T012416Z_tl-abc/tracelens/trace_split/y.trace.json.gz",
-        "critic-workdir/000001/request.json",
+        "kernel-agent/runs/trace_digest/20260609T012416_abc/kernel_shares.csv",
         "robustness-workdir/000001/request.json",
         "hands.log",
         "runs/specialist/s1/prompt.md",
@@ -217,14 +203,14 @@ def test_loose_files_dropped_at_dest_root(tmp_path: Path, dest: Path) -> None:
         "reports/sbd_v6/timeline/000001-install.json",
         "reports/sbd_v6/timeline/000002-model_gate.json",
         "reports/trace/decision_trace.jsonl",
-        "kernel-agent/runs/20260609T010022Z/20260609T012416Z_tl-abc/tracelens/analysis.md",
-        "runs/baseline/abc/measure_round/benchmark_sglang_x/benchmark_report.json",
+        "kernel-agent/runs/trace_digest/20260609T012416_abc/digest.md",
+        f"runs/baseline/abc/measure_round/suite_run_0/{REPORT_FILE}",
     ):
         assert (dest / rel).is_file(), f"missing loose file: {rel}"
 
     # noise stays out of the loose tree too
     assert not (dest / "hands.log").exists()
-    assert not (dest / "critic-workdir" / "000001" / "request.json").exists()
+    assert not (dest / "robustness-workdir" / "000001" / "request.json").exists()
 
     # manifest also written loose at the root
     assert (dest / MANIFEST_JSON_NAME).is_file()
@@ -297,16 +283,14 @@ def test_current_setting_sh_is_included(tmp_path: Path) -> None:
 
 
 def test_enablement_artifacts_are_included(tmp_path: Path) -> None:
-    """reports/enablement/** covers patches and the setting script."""
+    """reports/enablement/** covers a round's patches."""
     sd = tmp_path / "session"
     _write(sd / "session_breakdown.json", "{}")
     _write(sd / "reports" / "enablement" / "tid-abc" / "patches" / "001_fix.patch", "diff\n")
-    _write(sd / "reports" / "enablement" / "enablement_setting.sh", "#!/usr/bin/env bash\n")
     out = package_session_artifacts(sd, session_id="en-sid")
     assert out is not None
     names = _zip_names(out)
     assert "reports/enablement/tid-abc/patches/001_fix.patch" in names
-    assert "reports/enablement/enablement_setting.sh" in names
 
 
 # ---- session boundary ------------------------------------------------------
@@ -341,7 +325,7 @@ def test_symlink_out_of_the_session_is_not_bundled(tmp_path: Path, dest: Path) -
 def test_symlink_staying_inside_the_session_is_still_bundled(tmp_path: Path) -> None:
     sd = tmp_path / "session"
     _write(sd / "session_breakdown.json", "{}")
-    real = sd / "runs" / "b1" / "benchmark_report.json"
+    real = sd / "runs" / "b1" / REPORT_FILE
     _write(real, '{"tput":1}')
     (sd / "reports").mkdir(parents=True, exist_ok=True)
     (sd / "reports" / "final.json").symlink_to(real)
@@ -479,7 +463,7 @@ def _build_pressure_session(sd: Path) -> None:
     _write(sd / "reports" / "bringup" / "measure_round-abc123def456-000.json", "{}")
     # Low-priority bulk: the last entries in the glob order.
     for i in range(4):
-        _write(sd / "runs" / f"b{i}" / "summary.txt", _BLOB)
+        _write(sd / "runs" / f"b{i}" / "inferencex_result.json", _BLOB)
         _write(sd / "runs" / f"b{i}" / "attempts" / "000" / "server.log.gz", _BLOB)
 
 
@@ -590,15 +574,15 @@ def test_double_star_matches_zero_directories(tmp_path: Path) -> None:
     """``a/**/b`` must select ``a/b``, not only ``a/<dir>/b``."""
     sd = tmp_path / "session"
     _write(sd / "session_breakdown.json", "{}")
-    _write(sd / "runs" / "benchmark_report.json", "{}")
-    _write(sd / "runs" / "x" / "y" / "benchmark_report.json", "{}")
+    _write(sd / "runs" / REPORT_FILE, "{}")
+    _write(sd / "runs" / "x" / "y" / REPORT_FILE, "{}")
 
     out = package_session_artifacts(sd, session_id="sid-glob")
 
     assert out is not None
     names = _zip_names(out)
-    assert "runs/benchmark_report.json" in names
-    assert "runs/x/y/benchmark_report.json" in names
+    assert f"runs/{REPORT_FILE}" in names
+    assert f"runs/x/y/{REPORT_FILE}" in names
 
 
 def test_single_star_stays_within_one_segment(tmp_path: Path) -> None:
@@ -646,28 +630,6 @@ def test_per_attempt_server_logs_are_gzip(tmp_path: Path) -> None:
     names = _zip_names(out)
     assert "runs/measure/t1/attempts/000/server.log.gz" in names
     assert "runs/measure/t1/server.log" not in names
-
-
-def test_the_keep_source_overlay_every_snapshot_ref_points_at_is_packaged(tmp_path):
-    """A ``snapshot_ref`` the bundle does not carry is a dangling pointer.
-
-    ``capture_root_snapshots`` writes into ``optimization_stack/enablement/``
-    and ``session_breakdown.json`` references it by relative path, so the
-    replay-sufficiency verdict certifies a capture the consumer never receives
-    unless this tree ships with it.
-    """
-    from hyperloom.inference_optimizer.breakdown.session_package import PACKAGE_GLOBS, _select
-
-    overlay = tmp_path / "optimization_stack" / "enablement" / "roota" / "files" / "srt"
-    overlay.mkdir(parents=True)
-    (overlay / "module.py").write_text("value = 2\n", encoding="utf-8")
-    (tmp_path / "optimization_stack" / "enablement" / "roota" / "manifest.json").write_text("{}", encoding="utf-8")
-
-    matched, _unmatched, _refused = _select(tmp_path)
-    rels = {p.relative_to(tmp_path).as_posix() for p in matched}
-    assert "optimization_stack/enablement/roota/files/srt/module.py" in rels
-    assert "optimization_stack/enablement/roota/manifest.json" in rels
-    assert any(g.startswith("optimization_stack/") for g in PACKAGE_GLOBS)
 
 
 def test_exported_state_json_masks_extra_env_credentials_but_keeps_knobs(tmp_path: Path, dest: Path) -> None:
@@ -753,19 +715,11 @@ def test_an_inference_suite_run_dir_ships_its_report_launch_config_and_phase_mar
 
 
 # -- a destination the accounts of one group share ----------------------------------------------------------------
-def _group_dest(dest: Path) -> Path:
-    dest.mkdir()
-    dest.chmod(0o2770)
-    if not dest.stat().st_mode & stat.S_ISGID:
-        pytest.skip("this filesystem does not keep the setgid bit for the test user")
-    return dest
-
-
 def test_below_a_setgid_root_each_directory_takes_its_mode_and_each_file_is_a_new_one_renamed_into_place(
     tmp_path: Path, dest: Path
 ) -> None:
     """The hosted archive: the next leg may be another account of the group, which replaces what this one left."""
-    _group_dest(dest)
+    setgid_dir(dest, 0o2770)
     sd = tmp_path / "session"
     _build_session(sd)
     package_session_artifacts(sd, session_id="s")
@@ -821,11 +775,8 @@ def test_the_zip_takes_the_mode_its_loose_copies_take_and_never_one_others_can_w
         pytest.skip("this filesystem does not keep the mode for the test user")
     sd = tmp_path / "session"
     _build_session(sd)
-    previous = os.umask(umask)
-    try:
+    with umasked(umask):
         out = package_session_artifacts(sd, session_id="s")
-    finally:
-        os.umask(previous)
     assert out is not None
     loose = {stat.S_IMODE(path.stat().st_mode) for path in dest.rglob("*") if path.is_file() and path != out}
     assert loose == {expected}

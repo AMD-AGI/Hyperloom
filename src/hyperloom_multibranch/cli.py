@@ -98,15 +98,16 @@ cards, as the spec says. Started again over a run whose ``session.json`` names a
 It tells the host the run is over -- ``final: true`` in ``exit.json`` -- once CLOSE ran, or when the spec, the
 environment, agents it cannot isolate, a missing ``hosted`` package, the runner cache or an unreadable file keeps a
 session from running (exit 2 for a refused spec or session, else 1); a crash leaves no ``exit.json`` and is restarted.
+
 ``final-only SESSION_DIR`` is the emergency recovery of a session that ended before FINAL ran, and takes nothing but
 that directory: it runs FINAL and CLOSE over what the session persisted -- the settings and the frontier policy its
-manifest holds, the branches its roster and blackboard hold -- and rewrites its report, dashboard, breakdown and
-manifest. It
+manifest holds, the branches its roster and blackboard hold -- and rewrites its report, breakdown and manifest. It
 creates no session directory, so it cannot start one. It carries the stop reason that session ended with, which is
 also what its exit code says: a session that did not run its course stays a failed session however FINAL goes. A
 session that was killed with its machine wrote no report at all; it ends for ``killed``, and so fails too. The
 search tree the session's own CLOSE archived is left as it was. It is refused with exit code 2, having written
-nothing, when the directory is no session that ran, ran on another build than this one, committed no root, is still
+nothing, when the directory is no session that ran, was written by another tree than this one, committed no
+root, is still
 running -- any process ``MB-pids.jsonl`` records, the scheduler included, still alive in this environment -- already
 chose in FINAL, or has another ``final-only`` running over it.
 ``run --resume SESSION_DIR`` continues such a session on its manifest's settings and no option but ``-v``: no PRELUDE,
@@ -149,7 +150,7 @@ from hyperloom_multibranch.cli_options import (
     refuse_options_beside_resume,
     settings_from,
 )
-from hyperloom_multibranch.rulegate.critic import LlmCritic, anthropic_critic
+from hyperloom_multibranch.rulegate.critic import CRITIC_MAX_TOKENS, CRITIC_TIMEOUT_SECONDS, LlmCritic
 from hyperloom_multibranch.scheduling.clock import Clock
 from hyperloom.orchestrator.conc_sweep.report import SETTLED
 from hyperloom_multibranch.scheduling.final import FrozenBaseUnusable, sweep_plan, write_skipped
@@ -188,8 +189,7 @@ from hyperloom_multibranch.scheduling.lifecycle import Session
 from hyperloom_multibranch.scheduling.llm import (
     MB_RESOLVER_MAX_TOKENS,
     MB_RESOLVER_READ_TIMEOUT_SECONDS,
-    anthropic_completion,
-    default_model,
+    completion,
 )
 from hyperloom_multibranch.scheduling.experience_kb import start_experience_kb
 from hyperloom_multibranch.scheduling.manifest import read_manifest
@@ -211,6 +211,7 @@ from hyperloom_multibranch.scheduling.session_environment import (
     recipe_kb_from_env,
     require_session_environment,
     require_writable_storage,
+    single_call,
 )
 from hyperloom_multibranch.scheduling.session_types import SessionHost, SessionOutcome, SessionServices
 from hyperloom_multibranch.scheduling.specialist_reach import require_specialist_reach
@@ -230,21 +231,27 @@ HANDED_GRANT = (HostGroup.SANDBOX, HostGroup.MEASUREMENT_KEY, HostGroup.GRANT, H
 
 
 def session_services(recipe_kb: RemoteRecipeClient | None) -> SessionServices:
-    """The judge, the patch resolver, the fix critic and CLOSE's playbook author and curator on the default model,
-    and ``recipe_kb``."""
+    """The judge, the patch resolver, the fix critic and CLOSE's playbook author and curator, each asked where the
+    backend the session runs on sends its single questions, and ``recipe_kb``."""
 
-    model = default_model()
-    judge = anthropic_completion(model, component=PROG, operation="judge")
-    resolver = anthropic_completion(
-        model,
+    call = single_call(os.environ)
+    judge = completion(call, component=PROG, operation="judge")
+    resolver = completion(
+        call,
         component=PROG,
         operation="patch_resolve",
         read_seconds=MB_RESOLVER_READ_TIMEOUT_SECONDS,
         max_tokens=MB_RESOLVER_MAX_TOKENS,
     )
-    critic = partial(LlmCritic, anthropic_critic(model, component=PROG))
-    author = anthropic_completion(model, component=PROG, operation="rsi_authoring")
-    return SessionServices(judge, resolver, recipe_kb, critic, author, model, model)
+    critic = completion(
+        call,
+        component=PROG,
+        operation="fix_critic",
+        read_seconds=CRITIC_TIMEOUT_SECONDS,
+        max_tokens=CRITIC_MAX_TOKENS,
+    )
+    author = completion(call, component=PROG, operation="rsi_authoring")
+    return SessionServices(judge, resolver, recipe_kb, partial(LlmCritic, critic), author, call.model, call.model)
 
 
 def _print_root(root: Path) -> None:
@@ -679,6 +686,9 @@ def main(argv: list[str] | None = None) -> int:
         parser.print_usage(sys.stderr)
         print(f"{parser.prog}: error: {exc}", file=sys.stderr)
         raise SystemExit(EXIT_USAGE) from exc
+    except EnvironmentIncomplete as exc:
+        print(f"{PROG}: cannot run a session, {exc}", file=sys.stderr)
+        return EXIT_FAILED
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format=LOG_FORMAT)
     try:
         if swept is not None:

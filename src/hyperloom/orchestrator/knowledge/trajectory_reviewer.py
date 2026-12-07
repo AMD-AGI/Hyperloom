@@ -83,7 +83,7 @@ def build_trajectory_digest(
         lines.append(f"progress: stalled_cycles={stalled}")
 
     if dead:
-        lines.append("exhausted_directions (avoid re-proposing):")
+        lines.append("exhausted_directions:")
         for row in dead[:_MAX_EXHAUSTED_DIRECTIONS]:
             gain = row["max_gain"]
             gain_str = f"max_gain {gain:.2f}%" if isinstance(gain, (int, float)) else "no positive gain"

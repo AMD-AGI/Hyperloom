@@ -25,10 +25,6 @@ log = logging.getLogger(__name__)
 
 # Path-like keys surfaced from a kernel handler payload/result so operators can see where a step's artifacts went.
 _LIFECYCLE_PATH_KEYS: tuple[str, ...] = (
-    "trace_input",
-    "trace_dir",
-    "candidates_path",
-    "analysis_md_path",
     "kernel_candidates",
     "best_artifact_path",
     "patch_path",
@@ -41,13 +37,6 @@ _LIFECYCLE_PATH_KEYS: tuple[str, ...] = (
     "report_path",
     "json_path",
     "md_path",
-    "tracelens_agent_report",
-    # TraceLens analysis outputs surfaced by trace_analyze_handler.
-    "trace_report_path",
-    "analysis_report_path",
-    "tracelens_summary_path",
-    "kernel_roofline_path",
-    "cli_log_path",
 )
 
 
@@ -76,23 +65,10 @@ class KernelRequestOutcome(NamedTuple):
 
     result: dict[str, Any]
     reply_source: str
-    from_cache: bool
 
 
 def remembered_outcome(router: Any, request: KernelRequest) -> KernelRequestOutcome | None:
     """The outcome shared state already holds for *request*, or ``None`` when its handler must run."""
-    # Roofline data is read from the last_trace_analyze cache rather than auto-injected here.
-    cached = router._coord.phase_kernel.cached_kernel_request(request.kind, request.payload)
-    if cached is not None:
-        # A cache hit never runs the handler; emit a single END (detail=cache_hit) so the lifecycle log
-        # records the step.
-        router._coord.writeback.emit_lifecycle(
-            step=request.kind,
-            status="END",
-            artifacts=lifecycle_paths(cached),
-            detail="cache_hit",
-        )
-        return KernelRequestOutcome(cached, "shared_state_cache", True)
     if request.kind != "integrate":
         return None
     rejected = kernel_decisions.find_rejected_kernel_patch(router.shared_state, request.payload)
@@ -118,21 +94,12 @@ def remembered_outcome(router: Any, request: KernelRequest) -> KernelRequestOutc
         artifacts=lifecycle_paths(result),
         detail="rejected",
     )
-    return KernelRequestOutcome(result, "shared_state_kernel_rejection", True)
-
-
-def seed_integrate_base_tput(router: Any, request: KernelRequest) -> None:
-    """Fill in the baseline throughput an integrate request left out, from the session's current best."""
-    if request.kind != "integrate" or request.payload.get("base_tput"):
-        return
-    cb_tput = (router.shared_state.current_best or {}).get("tput")
-    if isinstance(cb_tput, (int, float)) and cb_tput > 0:
-        request.payload["base_tput"] = float(cb_tput)
+    return KernelRequestOutcome(result, "shared_state_kernel_rejection")
 
 
 @asynccontextmanager
-async def kernel_step_heartbeat(router: Any, kind: str, started: float):
-    """Keep orchestration's bus timestamp moving through an inline step."""
+async def kernel_step_heartbeat(router: Any):
+    """Keep the inline step's liveness stamp fresh while the step runs."""
     # Imported here: ``phases`` reaches back into ``loop``, so taking it at module level would close an import cycle.
     from ..phases.machine_state import KERNEL_HEARTBEAT_SEC
 
@@ -145,18 +112,6 @@ async def kernel_step_heartbeat(router: Any, kind: str, started: float):
         while True:
             await asyncio.sleep(KERNEL_HEARTBEAT_SEC)
             _mark_running()
-            await router.bus.append_and_seq(
-                Message.new(
-                    "orchestration",
-                    "*",
-                    "observation",
-                    {
-                        "kind": "kernel_step_running",
-                        "step": kind,
-                        "elapsed_sec": round(time.monotonic() - started, 1),
-                    },
-                )
-            )
 
     _mark_running()
     task = asyncio.create_task(_beat())
@@ -196,7 +151,6 @@ async def run_kernel_handler(router: Any, request: KernelRequest, handler: Any) 
     Returns ``None`` once the lanes the handler needs were busy and the request has been
     answered with a deferral instead.
     """
-    seed_integrate_base_tput(router, request)
     # A handler that benchmarks runs under its action's catalogue lanes, so it waits out the
     # kernel_agent task instead of sharing the GPUs with it.
     action = REQUEST_KIND_TO_OWNED_ACTION.get(request.kind, request.kind)
@@ -225,7 +179,7 @@ async def run_kernel_handler(router: Any, request: KernelRequest, handler: Any) 
         artifacts=lifecycle_paths(request.payload),
     )
     try:
-        async with kernel_step_heartbeat(router, request.kind, started):
+        async with kernel_step_heartbeat(router):
             result = await handler(request.payload, session_dir=router.session_dir)
     except Exception as exc:
         log.exception(
@@ -242,4 +196,4 @@ async def run_kernel_handler(router: Any, request: KernelRequest, handler: Any) 
         if handler_lease is not None:
             await router.locks.release(handler_lease)
     close_kernel_step(router, request.kind, result, started)
-    return KernelRequestOutcome(result, "programmatic_handler", False)
+    return KernelRequestOutcome(result, "programmatic_handler")

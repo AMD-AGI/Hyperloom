@@ -12,6 +12,7 @@ import os
 from collections.abc import Callable
 from pathlib import Path
 
+from hyperloom.common.model_paths import resolve_serving_model_path
 from hyperloom.common.perf_metric import DATASET_PATH_ENV
 from hyperloom.common.url_userinfo import CREDENTIALED_URL_RE
 from hyperloom.common.workload_defaults import DEFAULT_EP
@@ -45,7 +46,6 @@ from inference_suite.contracts import BaseLaunchError
 PROG = "hyperloom-multibranch"
 MAX_PORT = 65535
 DEFAULT_MAX_BRANCHES = 4
-DEFAULT_MAX_K_PER_BRANCH = 2
 DEFAULT_JUDGE_INTERVAL_SECONDS = 600.0
 ENCODING = "utf-8"
 FILE_METAVAR = "FILE"
@@ -76,9 +76,10 @@ def build_parser() -> argparse.ArgumentParser:
         FINAL_ONLY_COMMAND,
         help=(
             "Emergency recovery: run FINAL and CLOSE over a session directory that ended before FINAL, a session"
-            " killed with its machine included. It rewrites that session's report, dashboard, breakdown and"
+            " killed with its machine included. It rewrites that session's report, breakdown and"
             " manifest, and exits as that session did, so a session that did not run its course still fails."
-            " Refused if the session is still running, already chose in FINAL, or ran on another build than this one."
+            " Refused if the session is still running, already chose in FINAL, or was written by another tree than"
+            " this one."
         ),
     )
     final_only.add_argument("session_dir", type=Path, help="The session directory of the run to finish.")
@@ -240,7 +241,12 @@ def _add_concurrency_options(run: argparse.ArgumentParser) -> None:
         default=None,
         help="Tests running at once; default as many as the machine's cards, or the grant, run at TP.",
     )
-    run.add_argument("--max-k-per-branch", type=int, default=DEFAULT_MAX_K_PER_BRANCH, help="Highest specialist K.")
+    run.add_argument(
+        "--max-k-per-branch",
+        type=int,
+        default=None,
+        help="Highest specialist K, which a specialist's branch opens at; default --max-parallel-tests.",
+    )
     run.add_argument(
         "--dev-leases",
         type=int,
@@ -474,7 +480,12 @@ def _agentx_only_errors(args: argparse.Namespace) -> list[str]:
 def _workload_shape(args: argparse.Namespace) -> InferenceXShape | None:
     if WorkloadKind(args.workload) is WorkloadKind.AGENTX:
         return None
-    return InferenceXShape(args.isl, args.osl, os.environ.get(DATASET_PATH_ENV, "").strip())
+    from hyperloom.inference_optimizer.cli.launch_shape import resolve_run_max_model_len
+
+    dataset = os.environ.get(DATASET_PATH_ENV, "").strip()
+    served = resolve_serving_model_path(args.model)
+    max_model_len, _ = resolve_run_max_model_len(served, args.isl, args.osl, lengths_from_data=bool(dataset))
+    return InferenceXShape(args.isl, args.osl, dataset, max_model_len)
 
 
 def _workload_model(args: argparse.Namespace) -> str:
@@ -664,7 +675,7 @@ def settings_from(
         AgentXObjective(args.agentx_objective or DEFAULT_AGENTX_OBJECTIVE),
         args.boot_budget_sec,
     )
-    caps = RosterCaps(args.max_branches, args.max_k_per_branch, parallel)
+    caps = RosterCaps(args.max_branches, parallel if args.max_k_per_branch is None else args.max_k_per_branch, parallel)
     prompts, agents = args.specialist_prompts or [], args.agents or []
     return RunSettings(
         workload,

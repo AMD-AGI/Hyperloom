@@ -4,7 +4,7 @@
 """Read-only resource sampling for specialists and their container.
 
 Per specialist: the process-tree resident memory peak and cumulative CPU seconds,
-read from ``/proc``, and the disk the worktree and its self-check venv use.
+read from ``/proc``.
 Per container: cgroup v2 memory limit, peak, OOM-kill count and CPU limit. Every
 reader returns ``None`` for what it cannot read instead of guessing, and nothing
 here writes anything or signals the processes it observes.
@@ -19,14 +19,12 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from stat import S_ISDIR
 
 from hyperloom_common.proctree import cpu_ticks, descendants, rss_bytes
 
 __all__ = [
     "ContainerSnapshot",
     "ProcessTreeSampler",
-    "dir_usage_bytes",
     "read_container_cgroup",
 ]
 
@@ -146,49 +144,3 @@ def read_container_cgroup(root: Path = Path("/sys/fs/cgroup")) -> ContainerSnaps
         cpu_quota_us=quota,
         cpu_period_us=period,
     )
-
-
-def _entry_blocks(entry: os.DirEntry[str]) -> tuple[int, Path | None]:
-    """Disk bytes of one directory entry, and the directory to descend into, if it is one."""
-    try:
-        info = entry.stat(follow_symlinks=False)
-        is_dir = entry.is_dir(follow_symlinks=False)
-    except OSError:
-        return 0, None
-    return info.st_blocks * 512, Path(entry.path) if is_dir else None
-
-
-def _directory_blocks(directory: Path, subdirs: list[Path]) -> int:
-    """Disk bytes of the entries directly in ``directory``, and its subdirectories appended to ``subdirs``.
-
-    A directory that cannot be read, or fails part way, counts what was read before the failure.
-    """
-    total = 0
-    try:
-        with os.scandir(directory) as entries:
-            for entry in entries:
-                size, subdir = _entry_blocks(entry)
-                total += size
-                if subdir is not None:
-                    subdirs.append(subdir)
-    except OSError:
-        # Keep the partial count: an unreadable directory adds nothing, a failed scan what it read first.
-        pass
-    return total
-
-
-def dir_usage_bytes(path: Path) -> int | None:
-    """Disk blocks used under ``path``, following no symlink (one at ``path`` neither); ``None`` (unknown) when ``path``
-    is not a directory of its own: a link a specialist left at its worktree's path would have the app walk whatever
-    directory it names."""
-    root = Path(path)
-    try:
-        if not S_ISDIR(os.lstat(root).st_mode):
-            return None
-    except OSError:
-        return None
-    total = 0
-    stack = [root]
-    while stack:
-        total += _directory_blocks(stack.pop(), stack)
-    return total

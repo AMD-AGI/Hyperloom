@@ -7,7 +7,7 @@ myst:
 # `session_breakdown.json` integration in Hyperloom
 
 ```{note}
-This page is for **integrators and downstream consumers** — teams building
+This page is for integrators and downstream consumers — teams building
 dashboards, reporting pipelines, or services
 that read Hyperloom session output programmatically. If you just ran an
 optimization and want to check your results, read the three headline fields
@@ -57,7 +57,6 @@ disposition `removed in 6.1, never populated`:
 - `framework_agent` `policy.force_exit_budget_pct`, `policy.variant_timeout_sec`
   and `policy.overtime_kill_ratio`
 - `kernel_agent` `trace_analyze_runs[].trace_validate_ref`
-- `critic_review.iteration` on framework proposals
 - `kernel_agent` `geak.product.cfg_hash` and `geak.product.final_overlay_digest`
 - `kernel_agent` `entry.budget_remaining_sec`
 - `roofline` event `ext.actions[].kernel_roofline.kernels[].rocprof_roofline`
@@ -74,14 +73,14 @@ types: they were already stripped before export and never appeared on the wire.
 Four keys that only ever carried a constant are removed with the disposition
 `removed in 6.1, constant`: `roofline` event
 `ext.actions[].kernel_roofline.kernels[].roofline_measured` (always `false`;
-`roofline_source` states whether a row's bound is analytical or a placeholder),
+every row of the table carries a computed bound),
 `baseline` event `ext.actions[].convergence` (always `insufficient_rounds`), and
 `conc_sweep` `budget.raised` (always `false`) and `budget.granted_total_sec`
 (always equal to `budget.declared_total_sec`).
 
-Keys that existed only for the diffusion latency roofline or the `bypass`
-analysis route, both removed in this release, are removed with the disposition
-`removed in 6.1, producer removed`:
+Keys that existed only for the diffusion latency roofline, the `bypass`
+analysis route or the trace certificate's step annotations, all removed in this
+release, are removed with the disposition `removed in 6.1, producer removed`:
 
 - `close.roofline_progress.ceiling_kind`: read `ceiling_available`. `true` was
   `"throughput"` and `false` was `"none"`; `"latency"` came only from the
@@ -103,28 +102,106 @@ analysis route, both removed in this release, are removed with the disposition
   and `production_would_analyze_split_chunk`: they compared the certified file
   with the `bypass` route's resolver. The certificate now reads the file the
   analysis reads, so `selected_role` answers both.
+- `roofline` event
+  `ext.actions[].profile.runs[].validate.thresholds_effective.min_repeats`: the
+  trace certificate no longer finds iteration roots, and their count was the
+  only thing compared with it.
 - `steady_state.source` and `steady_state.aggregation_scope` in
   `roofline` event `ext.actions[].analysis.effective_run` and `kernel_agent`
   `trace_analyze_runs[]`: only the `bypass` route varied them.
 
-The value `bypass` is no longer written either: `route` is `agent` or
-`non-llm` and `tool` is `tracelens`, `metadata.versions.tools` has no `bypass`
-entry, a trace certificate's `usable_by` names only `tracelens`, and the
-warning code `bypass_graph_under_recorded` is now `graph_under_recorded`.
+The value `bypass` is no longer written either, and the warning code
+`bypass_graph_under_recorded` is now `graph_under_recorded`.
 
-The loop no longer holds a Critic verdict to an advisory rule, so the keys that
-recorded the hold are removed with the disposition
-`removed in 6.1, producer removed`: `critic_review.held_to_rule`,
-`critic_review.effective_verdict` and `critic_review.failure_reason_code` on
-phase and framework proposals and on each of their `critic_review.variants[]`
-rows, and `effective_verdict` and `failure_reason_code` on
-`critic.iterations[].framework_reviews[]`. Read `verdict`: it is the verdict
-the loop acted on.
+Hyperloom's own trace digest replaces the TraceLens analysis. In the
+`roofline` event's `ext.actions[].analysis` blocks, `tool` is `trace_digest`
+and `duration_sec` is new; `route`, `tool_run_id`, `steady_state`,
+`preflight`, `split`, `selection`, `steps` and `route_ext`, and the artifact
+keys `analysis_report_path`, `tracelens_summary_path` and `cli_log_path`, are
+removed with the disposition `removed in 6.1, producer removed`. `artifacts`
+gains `ops_csv_path` and `trace_digest_path`, and `trace_report_path` names
+the digest's `digest.md`. `metadata.versions.tools` has no `tracelens` entry. A
+trace certificate's `usable_by` names `trace_digest`, its
+`file_count_by_role` has no `split_chunk`, and it writes no
+`split_chunk_annotations`, `steady_state_split_naming`, `sglang_shape_profiler`
+or `instrumentation_preflight` check. In `ext.actions[].kernel_roofline`,
+`schema_version` and `trace_input_type`, and on its `kernels[]` rows
+`bottleneck`, `compute_utilization_pct`, `bandwidth_utilization_pct`,
+`roofline_name`, `roofline_source`, `suggestion` and `recommended_actions`, are
+removed with the same disposition. Sessions recorded before keep the old
+values.
+On `kernel_agent` `ext.forge.discovered_kernels[]` rows the keys stay, but
+the digest's rows carry no bottleneck, utilization, suggestion or
+recommendation: `bottleneck` and `optimization_notes` are empty,
+`bandwidth_util_pct` and `compute_util_pct` are null,
+`recommended_backends` and `recommended_actions` are empty lists, and
+`selected` now means `reusable_native_kernel`.
 
-A Critic ruling is one verdict on one proposal, so `critic_review.variants` on
-phase and framework proposals is removed with the same disposition: nothing
-produced a per-variant ruling, and the key was an empty list wherever it was
-written.
+The PerfModel now rests on the card's vendor peak rather than TraceLens'
+measured achievable peak, so its key is renamed. Disposition: `roofline` event
+`ext.actions[].outcome.snapshot.perfmodel_breakdown.peak_achievable_tflops` →
+`perfmodel_breakdown.peak_tflops`. Snapshots recorded before keep the old key,
+so readers must accept both.
+
+Orchestration can no longer request a trace analysis of the kernel agent, so
+`kernel_agent` `ext.forge.trace_analyze_runs` is removed with the disposition
+`removed in 6.1, producer removed`, and no `ext.forge.discovered_kernels[]` row
+carries the provenance `trace_analyze_run`. An analysis is recorded by the
+roofline action that ran it: on a `roofline` event, or under
+`ext.forge.reprofile.run` when the KERNEL entry re-profile ran it.
+
+A proposal is queued as a task without a review step, so the keys that recorded
+one are removed with the disposition `removed in 6.1, producer removed`:
+
+- the top-level `critic` section, with `critic.iterations[]` and every key
+  under it. Nothing replaces it.
+- `timeline[type=phase].ext.proposals`, with its `count`, `reviewed` and
+  `materialized` counters and its `rows[]`, including each row's
+  `critic_review` and `outcome`. The task a proposal became is the dispatch
+  row in `ext.actions.rows[]` of the same phase event; a refused intent is a
+  row in `ext.denials.rows[]`.
+- `critic_review` on the `proposals[]` rows of a `framework_agent` event, with
+  every key under it, and the `reviewed` step of those rows' `lifecycle`.
+
+`timeline[type=phase].ext.denials.rows[].proposal_msg_id` is still written,
+because the packaged schema requires it; no intent type names a proposal any
+more, so it is `null`.
+
+The enablement lane no longer derives a replay recipe or writes replay scripts
+when it closes, so the keys that recorded them are removed from the
+`timeline[type=enablement]` event with the disposition
+`removed in 6.1, producer removed`:
+
+- `ext.recipe`, with every key under it: `recipe_steps`, `replay_sufficiency`,
+  `dependency_closure_status`, `setup_script`, `accepted_config_source`,
+  `launch_evidence`, `roots`, `source_snapshots`, `accepted_stack_targets`,
+  `base_sha`, `runtime_provenance`, `environment_closure`,
+  `installed_versions_at_keep`, `build_extensions_not_carried`,
+  `levers_without_readers` and `kept_rounds`. Read the accepted stack from
+  `enablement` in `state.json`.
+- `ext.result.setting_script`. Nothing replaces it.
+- `ext.human_review`, with its `count` and `rows[]`. Nothing replaces it.
+
+The same event no longer repeats what `state.json` and its own rows already
+hold. These keys are removed with the same disposition:
+
+- `ext.result.kept_patches`, `kept_artifacts`, `setup_commands`,
+  `accepted_config`, `accepted_config_path`, `framework_root`,
+  `active_runtime` and `attempt_runtimes`: read the fields of the same names
+  under `enablement` in `state.json`. `ext.result` keeps `outcome`, `reason`
+  and `stall_streak`.
+- `ext.engaged`: the event exists only for a lane that was engaged.
+- `ext.attempts.count`, `settled`, `landed`, `validation_pending` and
+  `advanced`, and `ext.revalidations.count` and `promoted`: count
+  `ext.attempts.rows[]` by `status` and `advanced`, and
+  `ext.revalidations.rows[]` by `verdict`.
+- `landed` and `validation_pending` on each `ext.attempts.rows[]` row, and
+  `keep_ref` on each `ext.revalidations.rows[]` row: a kept round landed when
+  a later window's `verdict` is `promoted`.
+- `files` on each `ext.attempts.rows[]` row: list
+  `reports/enablement/<task_id>/`.
+- `ext.builds`, with its `count`, `failed` and `rows[]`: read
+  `enablement.build_manifest` in `state.json`.
 
 Two figures are null instead of a fabricated default when they were not
 measured or not provided. `outcome.validation.attributed_gain_pct` and
@@ -160,7 +237,7 @@ Because the sweep runs after CLOSE, the breakdown CLOSE sends to Langfuse never
 carries it, and a consumer that read the breakdown at CLOSE has to read it again
 for the sweep.
 
-The section is the schema `2.0` report, under the key breakdowns carried the
+The section is the schema `2.1` report, under the key breakdowns carried the
 sweep under before #1455. Its point rows, `comparison` and `summary` keep the
 fields of that earlier block; its header does not: `concs` and `concs_source`
 replace `concs_requested`, the budget keys, `was_skipped` and the report paths
@@ -242,25 +319,23 @@ The following JSON structure shows all top-level fields in `session_breakdown.js
   "outcome":            { /* terminal result — SaFE contract core */ },
   "timeline":           [ /* the run itself: one event per stage, in order */ ],
   "close":              { /* what the session settled at close */ },
-  "critic":             { /* the critic agent's own run, iteration by iteration */ },
 
   "conc_sweep_summary": { /* optional: the concurrency sweep run after CLOSE */ }
 }
 ```
 
-The first eight keys are always present; a section the run produced nothing for
+The first seven keys are always present; a section the run produced nothing for
 is `{}` or `[]` rather than absent. `conc_sweep_summary` is the exception: it
 is absent until a concurrency sweep has run after CLOSE, and then holds that
 sweep's report.
 
-Two things a reader of an older export will look for and not find. The flat
-per-topic sections (`baseline`, `final`, `phase_timeline`,
-`capability_summary`, `kernel_lifecycle`, `param_search`, `geak`,
-`telemetry`, `optimizations`, `source_files` and the optional tail) are gone:
+A reader of an older export will look for the flat per-topic sections
+(`baseline`, `final`, `phase_timeline`, `capability_summary`,
+`kernel_lifecycle`, `param_search`, `geak`, `telemetry`, `optimizations`,
+`source_files` and the optional tail) and not find them:
 each was a projection of the run rather than a fact of it, and they now come
 out of `timeline`, whose events carry the same facts attached to the stage
-that produced them. The old combined `critic_robustness` key is absent. Critic
-activity lives under `critic`.
+that produced them.
 
 How the export itself went is reported once, on `metadata.warnings`. An
 earlier shape also carried a top-level `warnings`, taken partway through the
@@ -390,7 +465,7 @@ entrypoint, model, topology, args, env, golden acceptance and client), not
 The starting point Hyperloom measured before any modifications.
 Includes throughput, accuracy, optional time to first token (TTFT) and end-to-end latency (E2EL), the materialised
 benchmark config path, attempt history (in case the baseline required
-retries), and the `BenchmarkInvocation` record needed to **replay**
+retries), and the `BenchmarkInvocation` record needed to replay
 the exact baseline benchmark.
 
 Disposition: `baseline.throughput_tok_s_per_gpu` (6.0) → `baseline.output_throughput` (6.1).
@@ -420,8 +495,9 @@ tensor-parallel degree is known. The set is
 `common/perf_metric.py:GRADED_AXIS_KEYS`, which both publishing projections
 read, and it is grouped as:
 
-* the objective and its two guards — `e2e_norm_intvty_p50`,
-  `e2e_norm_intvty_p90`, `output_tput_per_gpu`;
+* the objective and its guards — `e2e_norm_intvty_p50`,
+  `e2e_norm_intvty_p90`, `output_tput_per_gpu`; the decode-speed guard,
+  `1000 / tpot_p50_ms`, is published as the `tpot_p50_ms` below;
 * the comparability inputs a candidate/anchor pair is refused on —
   `duration_seconds`, `request_error_rate`. A pair is graded only when both
   replayed a window of the same length and the candidate's error rate exceeds
@@ -460,7 +536,7 @@ downstream consumers:
 | `invocation`                       | Same shape as `baseline.invocation`; lets a consumer replay the final benchmark.          |
 | `closing_phase_entered`            | True iff Coordinator entered the closing phase cleanly (vs SIGTERM exit).                  |
 
-> **Scope of `output_throughput`: whole-server total in `throughput_unit`, not per-GPU.**
+> Scope of `output_throughput`: whole-server total in `throughput_unit`, not per-GPU.
 > Do not divide it by a GPU count.
 > `cumulative_gain_pct_validated` is a ratio of two such numbers and is unaffected.
 > Disposition: `throughput_tok_s_per_gpu` (6.0) → `output_throughput` (6.1).
@@ -505,34 +581,6 @@ ran and the `artifacts` it published.
 `V6Outcome`, `V6TimelineEvent` and `V6Close` in
 `src/hyperloom/inference_optimizer/breakdown/schema.py` are the authority on
 the fields of each; they are typed and versioned with the export.
-
----
-
-## `critic`
-
-The critic agent's own run, iteration by iteration. The per-proposal verdicts
-are not here — those stay with the proposals they judge — so this key answers
-a different question: how often the agent was asked, about what, and how its
-rulings fell each time.
-
-| Field | Type | Meaning |
-|---|---|---|
-| `iterations` | list | One row per review pass, in the order the agent ran them |
-
-Each iteration carries `iter`, `ts`, `phase`, `macro_cycle`, the `topic` it
-spoke about and the `summary` it wrote, plus the four artifacts it left
-behind (`request_path`, `judge_bundle_path`, `emit_path`, `review_path`).
-
-An iteration rules on every proposal in front of it, so it has no single
-verdict. `verdict_counts` is the distribution of its rulings and `verdict`
-reads the same thing as one line (`2 approve, 1 reject`). A pass that only
-spoke — a heartbeat, a request for context — rules on nothing and leaves both
-empty; such a pass is still reported, because a session where the critic was
-asked forty times and ruled on nothing reads very differently from one where
-it was never asked.
-
-`framework_reviews` holds the framework-phase rulings of that pass, each with
-the `verdict` the Critic wrote.
 
 ---
 
@@ -711,7 +759,7 @@ The following example shows a complete `session_breakdown.json` for a finished G
       "start_time": "2026-05-17T12:10:00Z",
       "end_time": "2026-05-17T12:41:33Z",
       "status": "succeeded",
-      "ext": { "actions": [], "proposals": [] }
+      "ext": { "actions": { "count": 0, "rows": [] }, "denials": { "count": 0, "rows": [] } }
     }
   ],
 
@@ -722,34 +770,6 @@ The following example shows a complete `session_breakdown.json` for a finished G
     "end_time": "2026-05-17T13:58:42Z",
     "steps": [],
     "artifacts": {}
-  },
-
-  "critic": {
-    "iterations": [
-      {
-        "iteration_id": "critic-iteration:7:9f8e7d6c",
-        "iter": 7,
-        "ts": "2026-05-17T12:38:02Z",
-        "phase": "FRAMEWORK_AGENT",
-        "macro_cycle": 2,
-        "topic": "backends:nsa_decode_aiter",
-        "verdict": "2 approve, 1 reject",
-        "verdict_counts": { "approve": 2, "reject": 1 },
-        "summary": "the decode backend pays for itself; the allreduce change needs a measurement first",
-        "request_path": "critic-workdir/000007/request.json",
-        "judge_bundle_path": "critic-workdir/000007/judge_bundle.json",
-        "emit_path": "critic-workdir/000007/emit.json",
-        "review_path": "critic-workdir/000007/review.json",
-        "framework_reviews": [
-          {
-            "proposal_msg_id": "msg-4f21",
-            "arm": "config",
-            "verdict": "reject",
-            "reasoning": "no measurement backs the projected gain"
-          }
-        ]
-      }
-    ]
   }
 }
 ```

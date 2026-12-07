@@ -65,6 +65,15 @@ def _listed(tmp_path: Path, name: str, kind: str) -> list[str]:
     return sorted(json.loads((tmp_path / name / "out" / kind / "manifest.json").read_text())["files"])
 
 
+def _published_module_a(store: DirJitStore, tmp_path: Path, data: bytes) -> None:
+    """A first test, ``one``, that compiled ``module_a.so`` holding ``data`` and published what it compiled."""
+    first = _session(store, tmp_path, "one", plans=[KindPlan(AITER_JIT, KEY)])
+    first.seed()
+    _write(_dirs(first)["AITER_JIT_DIR"], "module_a.so", data)
+    first.collect()
+    _publish(store, first, tmp_path, "one")
+
+
 @pytest.fixture
 def store(tmp_path) -> DirJitStore:
     return DirJitStore(tmp_path / "store")
@@ -105,11 +114,7 @@ def test_the_second_test_is_given_what_the_first_compiled_and_has_nothing_left_t
 
 
 def test_a_second_test_that_compiles_one_more_module_extends_the_snapshot_and_names_its_parent(store, tmp_path) -> None:
-    first = _session(store, tmp_path, "one", plans=[KindPlan(AITER_JIT, KEY)])
-    first.seed()
-    _write(_dirs(first)["AITER_JIT_DIR"], "module_a.so", b"a")
-    first.collect()
-    _publish(store, first, tmp_path, "one")
+    _published_module_a(store, tmp_path, b"a")
     second = _session(store, tmp_path, "two", plans=[KindPlan(AITER_JIT, KEY)])
     second.seed()
     _write(_dirs(second)["AITER_JIT_DIR"], "module_b.so", b"b")
@@ -196,11 +201,7 @@ def test_the_prebuilt_modules_of_the_image_are_linked_in_and_a_cached_module_of_
 
 
 def test_a_file_the_test_changed_under_a_name_the_snapshot_holds_is_not_contributed(store, tmp_path) -> None:
-    first = _session(store, tmp_path, "one", plans=[KindPlan(AITER_JIT, KEY)])
-    first.seed()
-    _write(_dirs(first)["AITER_JIT_DIR"], "module_a.so", b"original")
-    first.collect()
-    _publish(store, first, tmp_path, "one")
+    _published_module_a(store, tmp_path, b"original")
     second = _session(store, tmp_path, "two", plans=[KindPlan(AITER_JIT, KEY)])
     second.seed()
     _write(_dirs(second)["AITER_JIT_DIR"], "module_a.so", b"rebuilt differently")
@@ -216,33 +217,6 @@ def test_a_file_the_test_changed_under_a_name_the_snapshot_holds_is_not_contribu
         and hashlib.sha256(b"rebuilt differently").hexdigest() not in staged
     )
     assert report.kinds[0].contribution.files == 1, "only the new module counts as new"
-
-
-def test_a_tampered_cache_is_dropped_with_a_note_and_the_test_builds_cold_and_still_contributes(
-    store, tmp_path
-) -> None:
-    first = _session(store, tmp_path, "one", plans=[KindPlan(AITER_JIT, KEY)])
-    first.seed()
-    _write(_dirs(first)["AITER_JIT_DIR"], "module_a.so", MODULE)
-    first.collect()
-    _publish(store, first, tmp_path, "one")
-    blob = store.root / "blobs" / hashlib.sha256(MODULE).hexdigest()[:2] / hashlib.sha256(MODULE).hexdigest()
-    blob.chmod(0o644)
-    blob.write_bytes(bytes(reversed(MODULE)))
-
-    second = _session(store, tmp_path, "two", plans=[KindPlan(AITER_JIT, KEY)])
-    second.seed()
-
-    directory = _dirs(second)["AITER_JIT_DIR"]
-    report = second.report(NO_BUILDS)
-    assert report.kinds[0].state == VERIFY_FAILED and report.kinds[0].seed_files == 0
-    assert any(
-        "module_a.so: the bytes are not the 16 bytes whose hash is listed; ignored" in note for note in report.notes
-    )
-    assert list(directory.iterdir()) == [], "no file of the tampered cache reaches the server"
-    _write(directory, "module_a.so", MODULE)  # the test builds it cold
-    second.collect()
-    assert second.report(NO_BUILDS).kinds[0].contribution is not None
 
 
 def test_a_store_that_cannot_be_read_is_a_note_and_a_cold_start_not_a_failed_test(tmp_path) -> None:
@@ -334,11 +308,7 @@ def test_the_report_carries_what_the_logs_say_aiter_built(store, tmp_path) -> No
 
 
 def test_a_kind_the_key_does_not_cover_is_given_the_cache_and_stages_nothing(store, tmp_path) -> None:
-    first = _session(store, tmp_path, "one", plans=[KindPlan(AITER_JIT, KEY)])
-    first.seed()
-    _write(_dirs(first)["AITER_JIT_DIR"], "module_a.so", b"a")
-    first.collect()
-    _publish(store, first, tmp_path, "one")
+    _published_module_a(store, tmp_path, b"a")
     reason = "the test carries patched code that the key does not cover"
     second = _session(store, tmp_path, "two", plans=[KindPlan(AITER_JIT, KEY, read_only=reason)])
     second.seed()
@@ -428,11 +398,7 @@ def test_a_compiler_that_writes_the_same_bytes_again_has_changed_nothing_and_a_d
 
 
 def test_a_file_of_the_same_size_and_time_but_other_content_is_a_change(store, tmp_path) -> None:
-    first = _session(store, tmp_path, "one", plans=[KindPlan(AITER_JIT, KEY)])
-    first.seed()
-    _write(_dirs(first)["AITER_JIT_DIR"], "module_a.so", b"original")
-    first.collect()
-    _publish(store, first, tmp_path, "one")
+    _published_module_a(store, tmp_path, b"original")
     second = _session(store, tmp_path, "two", plans=[KindPlan(AITER_JIT, KEY)])
     second.seed()
     path = _dirs(second)["AITER_JIT_DIR"] / "module_a.so"

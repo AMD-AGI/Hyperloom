@@ -68,9 +68,7 @@ def test_a_single_branch_specialist_of_a_source_built_framework_reads_the_sectio
     monkeypatch,
 ):
     monkeypatch.setenv(ENV_CURRENT_SESSION_DIR, "/session")
-    inputs = SpecialistPromptInputs(
-        domain=get_domain("serving_specialist"), max_turns=4, framework="llamacpp", worktree_base="/f"
-    )
+    inputs = SpecialistPromptInputs(domain=get_domain("serving_specialist"), framework="llamacpp", worktree_base="/f")
 
     system, _ = build_specialist_prompts(inputs)
 
@@ -90,7 +88,7 @@ def test_a_single_branch_prompt_of_a_source_built_framework_names_no_option_but_
     monkeypatch, domain, dispatch
 ):
     monkeypatch.setenv(ENV_CURRENT_SESSION_DIR, "/session")
-    inputs = SpecialistPromptInputs(domain=get_domain(domain), max_turns=4, framework="llamacpp", **dispatch)
+    inputs = SpecialistPromptInputs(domain=get_domain(domain), framework="llamacpp", **dispatch)
 
     prompts = " ".join(build_specialist_prompts(inputs))
 
@@ -101,7 +99,7 @@ def test_a_single_branch_prompt_of_a_source_built_framework_names_no_option_but_
 @pytest.mark.parametrize("domain", ["custom_specialist", "serving_specialist"])
 def test_a_specialist_told_its_timing_lines_are_handed_to_it_has_them_in_its_task(monkeypatch, domain):
     monkeypatch.setenv(ENV_CURRENT_SESSION_DIR, "/session")
-    common = {"domain": get_domain(domain), "max_turns": 4, "runtime_findings": _FINDINGS, "mode": "research"}
+    common = {"domain": get_domain(domain), "runtime_findings": _FINDINGS, "mode": "research"}
 
     system, user = build_specialist_prompts(SpecialistPromptInputs(framework="llamacpp", **common))
     image_system, image_user = build_specialist_prompts(SpecialistPromptInputs(framework="sglang", **common))
@@ -124,7 +122,7 @@ def _prompts(monkeypatch, isolation: str = NONE, gfx: str = "gfx1100", **dispatc
     for name in ("HYPERLOOM_GFX_ARCH", "GFX_ARCH"):
         monkeypatch.delenv(name, raising=False)
     given = {"framework": "llamacpp", "gpu_type": "w7900d", **_PATCH_WITH_CARDS, **dispatch}
-    inputs = SpecialistPromptInputs(domain=get_domain("serving_specialist"), max_turns=4, **given)
+    inputs = SpecialistPromptInputs(domain=get_domain("serving_specialist"), **given)
     return " ".join(build_specialist_prompts(inputs))
 
 

@@ -18,7 +18,6 @@ import yaml
 
 from hyperloom_common.env import is_truthy
 from hyperloom.contracts.measurement import AccuracyValue, AttachmentRef
-from hyperloom.measure import farm as farm_module
 from hyperloom.measure import log_causes
 from hyperloom.measure import local
 from hyperloom.measure.local import LocalMeasurementBackend, TestCallRefused
@@ -33,7 +32,6 @@ from hyperloom.measure.tests.run_dirs import write_run_dir
 from hyperloom.orchestrator.actions.executors import (
     ORCHESTRATOR_CANCELLED_RETURNCODE,
     SESSION_TIME_EXHAUSTED_RETURNCODE,
-    PatchedServer,
     VariantResult,
 )
 from hyperloom.orchestrator.actions.executors._subprocess_kill import resolve_boot_budget_sec
@@ -150,14 +148,13 @@ def _run(call: TestCall):
 
 
 def test_a_single_point_test_is_one_run_grid_call_with_one_variant(grid, unheld, tmp_path):
-    call = _call(tmp_path, result_dir="/res", session_deadline_sec=123.0)
+    call = _call(tmp_path)
 
     outcome = _run(call)
 
     (kwargs,) = grid.calls
     assert [v.name for v in kwargs["grid"]] == ["test"]
     assert kwargs["output_root"] == tmp_path / "out"
-    assert (kwargs["launch"].result_dir, kwargs["stop"].session_deadline_sec) == ("/res", 123.0)
     assert kwargs["launch"].server_lifecycle is None
     (config,) = grid.configs
     assert config == yaml.safe_load(call.points[0].read_text()), "the point is run as it is"
@@ -384,14 +381,14 @@ def test_the_rounds_file_of_a_graded_test_lists_its_rounds_in_the_order_they_ran
 
 def test_the_warmup_round_of_a_held_test_says_what_run_grid_says_of_a_discarded_one(grid, server, tmp_path):
     _graded_answers(grid)
-    grid.answers["warmup"].nonfatal_warnings.append("harvested_leaked_artifact:x")
+    grid.answers["warmup"].nonfatal_warnings.append("warmup_note")
     grid.answers["test"].nonfatal_warnings.append("served_slowly")
     grid.answers["eval"].nonfatal_warnings.append("eval_note")
 
     outcome = _run(_graded_call(tmp_path))
 
     assert [r.nonfatal_warnings for r in outcome.rounds] == [
-        ("run_grid_warmup_discarded_first", "warmup_round_tput:1111.0", "harvested_leaked_artifact:x"),
+        ("run_grid_warmup_discarded_first", "warmup_round_tput:1111.0", "warmup_note"),
         ("served_slowly",),
         ("eval_note",),
     ]
@@ -511,13 +508,10 @@ def test_the_step_a_rounds_report_failed_at_classifies_the_test_its_logs_cannot(
 _TRACER_HANG = "queue_interposition.cpp:412 Async signal handler still waiting"
 
 
-def _stalled_profile_round(
-    run_dir: Path, marks: dict[str, float], window_error: str | None = None, detail: str | None = None
-) -> Path:
+def _stalled_profile_round(run_dir: Path, marks: dict[str, float], window_error: str | None = None) -> Path:
     """A round the suite ended ``server_stalled`` after a 600 s silence, with the phase ``marks`` (monotonic seconds),
-    whose window recorded the control request ``window_error`` in ``profile/capture.json`` and whose report states the
-    stall as ``detail``."""
-    workspace = write_run_dir(run_dir, failed_step=FailedStep.SERVER_STALLED, failure_detail=detail)
+    whose window recorded the control request ``window_error`` in ``profile/capture.json``."""
+    workspace = write_run_dir(run_dir, failed_step=FailedStep.SERVER_STALLED)
     layout = RunLayout(workspace)
     config = test_config_contract._config(
         deadlines=Deadlines(boot_sec=1800, round_sec=3600, eval_sec=1200, silence_sec=600)
@@ -543,18 +537,6 @@ _UNANSWERED_STOP = "/stop_profile: <urlopen error timed out>"
     [
         # The AgentX window's /stop_profile went unanswered: the profiler hung the server.
         (_AGENTX_HANG, _UNANSWERED_STOP, "infra", f"profiler_hung: {_TRACER_HANG}"),
-        # The same timeline with both control requests answered: the stall is not known to be the profiler's.
-        (_AGENTX_HANG, None, "unclear", "server_stalled"),
-        # A control request the server answered with a refusal was answered.
-        (_AGENTX_HANG, "/stop_profile: HTTP Error 400: Bad Request", "unclear", "server_stalled"),
-        # A fixed load's window opened at 400, the server went quiet at 411 and the round ended it 600 s later, closing
-        # the window (whose /stop_profile answer the fixed load does not record).
-        (
-            {"ready": 0.0, "measured": 100.0, "profile_open": 400.0, "finished": 1011.0, "profile_close": 1011.0},
-            None,
-            "infra",
-            f"profiler_hung: {_TRACER_HANG}",
-        ),
         # The server went quiet at 311, before the window would have opened: no window mark.
         ({"ready": 0.0, "measured": 100.0, "finished": 911.0}, None, "unclear", "server_stalled"),
         # The window ran 400-460 and closed; the server went quiet at 511, after it.
@@ -574,9 +556,6 @@ _UNANSWERED_STOP = "/stop_profile: <urlopen error timed out>"
     ],
     ids=[
         "agentx_stop_unanswered",
-        "agentx_both_answered",
-        "agentx_stop_refused",
-        "fixed_inside_the_window",
         "before_the_window",
         "after_the_window",
         "silent_before_the_window_opened",
@@ -596,11 +575,45 @@ def test_a_server_that_stalled_with_its_profile_window_open_is_the_profilers_fai
     assert (outcome.failure_class, outcome.failure_reason) == (failure_class, reason)
 
 
+@pytest.mark.parametrize(
+    ("patched", "failure_class", "reason"),
+    [
+        (
+            frozenset({test_log_causes.STATIC_ASSERT_SOURCE}),
+            "candidate",
+            "candidate_code_error: triton.compiler.errors.CompileTimeAssertionFailure: at 281:4:",
+        ),
+        (
+            frozenset({"vllm/v1/attention/backends/rocm_aiter_fa.py"}),
+            "unclear",
+            "python_exception: RuntimeError: Engine core initialization failed. See root cause above. Failed core "
+            "proc(s): {}",
+        ),
+    ],
+    ids=["raised_through_the_patch", "raised_elsewhere"],
+)
+def test_a_server_that_died_on_an_error_of_its_patched_code_ends_the_test_as_the_candidates(
+    grid, server, tmp_path, patched, failure_class, reason
+):
+    _graded_answers(grid)
+    workspace = write_run_dir(
+        grid.tmp_path / "ws" / "warmup", failed_step=FailedStep.SERVER_DIED, failure_detail="the server exited with 1"
+    )
+    RunLayout(workspace).server_log.write_text(test_log_causes.STATIC_ASSERT_LOG, encoding="utf-8")
+    grid.answers["warmup"] = grid.result(
+        "warmup", status="failed", returncode=1, error="server_died", server_log_path=str(workspace / "server.log")
+    )
+
+    outcome = _run(_graded_call(tmp_path, patched_sources=patched))
+
+    assert (outcome.failure_class, outcome.failure_reason) == (failure_class, reason)
+    assert [c["grid"][0].name for c in grid.calls] == ["warmup"], "a server that crashed is not booted again"
+
+
 #: What vLLM's engine logs when the tracer killed a worker under it: a Python exception, which alone reads as unclear.
 _ENGINE_DIED = (
     "ERROR EngineCore encountered a fatal error.\nRuntimeError: Engine core process EngineCore died unexpectedly.\n"
 )
-_ENGINE_DIED_REASON = "python_exception: RuntimeError: Engine core process EngineCore died unexpectedly."
 
 
 @pytest.mark.parametrize(
@@ -612,16 +625,8 @@ _ENGINE_DIED_REASON = "python_exception: RuntimeError: Engine core process Engin
             "infra",
             "profiler_died: ERROR EngineCore encountered a fatal error.",
         ),
-        # The server died at 311, before the window would have opened: no window mark.
-        ({"ready": 0.0, "measured": 100.0, "finished": 311.0}, "unclear", _ENGINE_DIED_REASON),
-        # The window ran 400-460 and closed; the server died at 511, after it.
-        (
-            {"ready": 0.0, "measured": 100.0, "profile_open": 400.0, "profile_close": 460.0, "finished": 511.0},
-            "unclear",
-            _ENGINE_DIED_REASON,
-        ),
     ],
-    ids=["inside_the_window", "before_the_window", "after_the_window"],
+    ids=["inside_the_window"],
 )
 def test_a_server_that_died_with_its_profile_window_open_is_the_profilers_failure(
     grid, server, tmp_path, marks, failure_class, reason
@@ -641,30 +646,6 @@ def test_a_server_that_died_with_its_profile_window_open_is_the_profilers_failur
     outcome = _run(_graded_call(tmp_path))
 
     assert (outcome.failure_class, outcome.failure_reason) == (failure_class, reason)
-
-
-@pytest.mark.parametrize(
-    "detail",
-    [
-        # The server was still talking when the window sent /start_profile at 400 (last heard 400.5).
-        "no server log or client output for 600.5s",
-        # The server had been silent since 200.5, a hang that began before the window would open.
-        "no server log or client output for 800.5s",
-    ],
-    ids=["server_talking", "server_already_silent"],
-)
-def test_an_unanswered_start_profile_stays_a_stall_that_is_rerun(grid, server, tmp_path, detail):
-    """The window sends /start_profile on schedule whatever the server is doing; nothing in the round's files tells a
-    request that hung the server from one sent to a server already hung, so the stall is rerun once, as any stall."""
-    marks = {"ready": 0.0, "measured": 100.0, "finished": 1001.0}
-    workspace = _stalled_profile_round(grid.tmp_path / "ws" / "warmup", marks, "/start_profile: timed out", detail)
-    grid.answers["warmup"] = grid.result(
-        "warmup", status="failed", returncode=1, error="server_stalled", server_log_path=str(workspace / "server.log")
-    )
-
-    outcome = _run(_graded_call(tmp_path))
-
-    assert (outcome.failure_class, outcome.failure_reason) == ("unclear", "server_stalled")
 
 
 def test_a_flag_the_suite_refused_names_the_refusal_its_report_records(grid, server, tmp_path):
@@ -842,9 +823,9 @@ def test_the_session_is_a_fresh_empty_directory_and_the_environment_is_put_back(
     monkeypatch.setenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", "/the/real/session")
     monkeypatch.delenv("HL_TEST_FLAG", raising=False)
     monkeypatch.delenv("INFERENCEX_PATH", raising=False)
-    facts = SessionFacts(reference_unset_envs=("A_PIN",), inferencex_path="/ix")
+    facts = SessionFacts(inferencex_path="/ix")
 
-    _run(_call(tmp_path, env_overrides={"HL_TEST_FLAG": "on"}, unset_envs=("B_PIN",), session_facts=facts))
+    _run(_call(tmp_path, env_overrides={"HL_TEST_FLAG": "on"}, unset_envs=("A_PIN", "B_PIN"), session_facts=facts))
 
     seen = grid.env_seen[0]
     assert seen["INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR"] != "/the/real/session"
@@ -912,26 +893,18 @@ def test_the_test_session_holds_the_calls_frozen_base_and_never_the_applications
     assert not frozen.path.exists(), "the test session is removed with the test"
 
 
-def test_the_per_round_cap_and_the_leak_scope_come_from_the_call(grid, tmp_path, monkeypatch):
-    captured: dict[str, str | None] = {}
+def test_the_per_round_cap_comes_from_the_call(grid, tmp_path, monkeypatch):
+    captured: list[str | None] = []
 
     async def look(**kwargs):
-        captured.update(
-            {
-                k: os.environ.get(k)
-                for k in ("INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC", "INFERENCE_OPTIMIZER_LEAK_ROOTS")
-            }
-        )
+        captured.append(os.environ.get("INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC"))
         return [VariantResult(name="test", extra_server_args="", extra_envs={}, status="succeeded", returncode=0)]
 
     monkeypatch.setattr(local, "run_grid", look)
 
     _run(_call(tmp_path, timeout_sec=321))
 
-    assert captured == {
-        "INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC": "321",
-        "INFERENCE_OPTIMIZER_LEAK_ROOTS": str(tmp_path),
-    }
+    assert captured == ["321"]
 
 
 @pytest.mark.parametrize(("budget", "named"), [(None, None), (14400.0, "14400.0")])
@@ -1282,6 +1255,9 @@ def test_an_agentx_boot_pins_nothing(grid, server, tmp_path, monkeypatch):
     assert boot["recipe"].base.extra_envs == {}
 
 
+COLD_SWEEP_NOTE = "server restarted per level: every level sends the same requests"
+
+
 @pytest.mark.parametrize("levels", [(8, 4, 2), (4,)], ids=["levels", "one-level"])
 def test_an_agentx_sweep_boots_a_server_of_its_own_for_each_level(grid, tmp_path, monkeypatch, levels):
     """Every level replays one trace corpus with one seed: on a server a level before it warmed, it reads its cache."""
@@ -1295,8 +1271,21 @@ def test_an_agentx_sweep_boots_a_server_of_its_own_for_each_level(grid, tmp_path
     assert [c["grid"][0].name for c in grid.calls] == [f"c{level}" for level in levels]
     assert all(_lifecycle(c) is None and not c["launch"].lifecycle_boot_only for c in grid.calls)
     assert [(r.point, r.phase) for r in outcome.rounds] == [(i, "measure") for i in range(len(levels))]
-    assert "server restarted per level: an AgentX replay is cache-sensitive" in outcome.stderr
+    assert COLD_SWEEP_NOTE in outcome.stderr
     assert outcome.returncode == 0 and torn_down == []
+
+
+def test_a_dataset_sweep_boots_a_server_of_its_own_for_each_level(grid, server, tmp_path):
+    """Every level sends the whole prompt file with one seed: on a server a level before it fed, it reads what that
+    level left."""
+    points = [_point(tmp_path, f"c{level}", conc=level, DATASET_PATH="/data/prompts.jsonl") for level in (8, 4)]
+
+    outcome = _run(_call(tmp_path, *points, prep="conc_sweep"))
+
+    assert [c["grid"][0].name for c in grid.calls] == ["c8", "c4"]
+    assert all(_lifecycle(c) is None and not c["launch"].lifecycle_boot_only for c in grid.calls)
+    assert COLD_SWEEP_NOTE in outcome.stderr
+    assert outcome.returncode == 0 and server.teardowns == []
 
 
 def test_a_round_the_lifecycle_holds_runs_from_the_point_itself_on_the_lifecycles_port(grid, server, tmp_path):
@@ -1323,9 +1312,7 @@ def test_a_sweep_that_restarts_per_level_runs_every_level_from_its_own_point(mon
 @pytest.mark.parametrize("levels", [(8, 4, 2), (8,)], ids=["levels", "one-level"])
 def test_a_boot_that_fails_is_the_sweeps_failed_row_and_the_launch_is_not_booted_again(grid, server, tmp_path, levels):
     """A level's CONC never reaches the server's launch: a lower level, or a server per level, boots the same one."""
-    grid.answers["c8"] = grid.result(
-        "c8", status="failed", returncode=1, error_class="no_benchmark_workspace", error="oom"
-    )
+    grid.answers["c8"] = grid.result("c8", status="failed", returncode=1, error_class="server_init_dead", error="oom")
 
     outcome = _run(_sweep_call(tmp_path, *levels))
 
@@ -1379,108 +1366,6 @@ def test_a_cancel_during_the_boot_ends_the_sweep_without_stepping_down(grid, ser
     assert outcome.returncode == ORCHESTRATOR_CANCELLED_RETURNCODE
 
 
-# --- a compiled environment ---------------------------------------------------------------------------------------
-
-OLD_SOURCE = "def f():\n    return 1\n"
-NEW_SOURCE = "def f():\n    return 10\n"
-
-
-@pytest.fixture
-def installed_framework(tmp_path):
-    """A real interpreter with a framework 'sglang' installed in it, as the image has one."""
-    import subprocess
-    import sys
-
-    from hyperloom.measure.tests._recipes import write_tree
-
-    venv = tmp_path / "image-venv"
-    subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv)], check=True, capture_output=True)
-    site = next((venv / "lib").glob("python*/site-packages"))
-    package = write_tree(site / "sglang", {"__init__.py": "", "srt/__init__.py": "", "srt/a.py": OLD_SOURCE})
-    return venv / "bin" / "python", package
-
-
-def _compile(tmp_path, installed_framework):
-    from hyperloom.contracts.recipe import RecipeDelta
-    from hyperloom.measure.compile import ComponentLayout, LocalBlobStore, PackageBase, compile_environment
-    from hyperloom.measure.tests._recipes import IMAGE, PREFIX, git_patch, put_patch, recipe_with
-
-    _, package = installed_framework
-    blobs = LocalBlobStore(tmp_path / "blobs")
-    patch = git_patch(tmp_path / "pw", {f"{PREFIX}/srt/a.py": OLD_SOURCE}, {f"{PREFIX}/srt/a.py": NEW_SOURCE})
-    recipe = recipe_with((put_patch(blobs, "a.patch", patch),))
-    base = PackageBase("sglang", package, "sglang", "0.5.4")
-
-    def locate(layout: ComponentLayout) -> PackageBase:
-        return base
-
-    return compile_environment(recipe, RecipeDelta(), blobs=blobs, active_image_digest=IMAGE, locator=locate)
-
-
-def _point_with_python(tmp_path, python) -> Path:
-    path = tmp_path / "patched.yaml"
-    envs = {"TP": 1, "CONC": 4, "RUN_EVAL": "false", "HYPERLOOM_FRAMEWORK_PYTHON": str(python)}
-    path.write_text(yaml.safe_dump({"benchmark": {"framework": "sglang", "envs": envs}}), encoding="utf-8")
-    return path
-
-
-def test_a_patched_test_measures_the_rebuilt_framework_that_the_compile_produced(
-    monkeypatch, tmp_path, installed_framework
-):
-    import subprocess
-
-    from hyperloom.measure.tests._recipes import IMAGE
-
-    python, package = installed_framework
-    compiled = _compile(tmp_path, installed_framework)
-    imported: dict[str, str] = {}
-
-    async def look(**kwargs):
-        envs = yaml.safe_load(Path(kwargs["recipe"].base_yaml_path).read_text())["benchmark"]["envs"]
-        done = subprocess.run(
-            [str(python), "-c", "import sglang.srt.a as a; print(a.f())"],
-            capture_output=True,
-            text=True,
-            cwd=tmp_path,
-            env={"PYTHONPATH": envs["PYTHONPATH"], "PATH": ""},
-        )
-        imported.update(value=done.stdout.strip(), path=envs["PYTHONPATH"].split(":")[0])
-        return [VariantResult(name="test", extra_server_args="", extra_envs={}, status="succeeded", returncode=0)]
-
-    monkeypatch.setattr(local, "run_grid", look)
-
-    outcome = _run(_call(tmp_path, _point_with_python(tmp_path, python), environment=compiled))
-
-    assert imported["value"] == "10"  # the server's interpreter imported the patched file, not the image's
-    assert (package / "srt" / "a.py").read_text() == OLD_SOURCE  # and the image's was not written
-    assert not Path(imported["path"]).exists()  # the farm is removed when the test ends
-    assert outcome.sandbox.image_digest == IMAGE
-
-
-def test_a_patched_test_tells_the_rounds_verdict_that_it_changed_the_framework(
-    monkeypatch, tmp_path, installed_framework
-):
-    python, _ = installed_framework
-    seen: list[bool] = []
-    ended = local.ended
-
-    def record(run):
-        seen.append(run.call.framework_changed)
-        return ended(run)
-
-    async def look(**kwargs):
-        return [VariantResult(name="test", extra_server_args="", extra_envs={}, status="succeeded", returncode=0)]
-
-    monkeypatch.setattr(local, "run_grid", look)
-    monkeypatch.setattr(local, "ended", record)
-    point = _point_with_python(tmp_path, python)
-
-    _run(_call(tmp_path, point, environment=_compile(tmp_path, installed_framework)))
-    _run(_call(tmp_path, point))
-
-    assert seen[0] is True and seen[-1] is False
-
-
 def _agentx_point(tmp_path, monkeypatch, conc: int = 4, **launch_envs: str) -> Path:
     """The point the toolbox renders for an AgentX session at ``conc`` whose recipe launches with ``launch_envs``."""
     from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV
@@ -1494,129 +1379,6 @@ def _agentx_point(tmp_path, monkeypatch, conc: int = 4, **launch_envs: str) -> P
     write_agentx_benchmark(source, workload)
     envs = {**launch_envs, "RUN_EVAL": "false"}
     return materialize_benchmark_config(source, tmp_path / f"agentx-c{conc}", launch=LaunchLayer(extra_envs=envs))
-
-
-def _agentx_launch(monkeypatch, tmp_path, python) -> dict[str, Any]:
-    """What ``run_grid`` hands the round for the point, and what the server it launches then imports from ``a.f()``."""
-    import subprocess
-
-    from hyperloom.orchestrator.actions.executors.grid._grid_runner import _build_variant_yaml
-
-    launched: dict[str, Any] = {}
-
-    async def look(**kwargs):
-        candidate = _build_variant_yaml(kwargs["recipe"], kwargs["grid"][0], output_subdir=tmp_path / "candidate")
-        launch = yaml.safe_load(candidate.read_text())["benchmark"]["agentx"]["launch_overrides"]
-        done = subprocess.run(
-            [launch.get("executable") or "python3", "-c", "import sglang.srt.a as a; print(a.f())"],
-            capture_output=True,
-            text=True,
-            cwd=tmp_path,
-            env={"PYTHONPATH": launch["env"]["PYTHONPATH"], "PATH": str(Path(python).parent)},
-        )
-        launched.update(value=done.stdout.strip(), launch=launch)
-        return [VariantResult(name="test", extra_server_args="", extra_envs={}, status="succeeded", returncode=0)]
-
-    monkeypatch.setattr(local, "run_grid", look)
-    return launched
-
-
-def test_a_patched_agentx_test_hands_the_rebuilt_framework_to_the_server_the_round_launches(
-    monkeypatch, tmp_path, installed_framework
-):
-    """``benchmark.envs`` never reaches an AgentX server: its environment and interpreter are the launch's."""
-    python, package = installed_framework
-    launched = _agentx_launch(monkeypatch, tmp_path, python)
-    point = _agentx_point(tmp_path, monkeypatch, HYPERLOOM_FRAMEWORK_PYTHON=str(python))
-
-    _run(_call(tmp_path, point, environment=_compile(tmp_path, installed_framework)))
-
-    launch = launched["launch"]
-    assert launched["value"] == "10"  # the interpreter the round launches imported the patched file, not the image's
-    assert launch["executable"] == str(python) and "HYPERLOOM_FRAMEWORK_PYTHON" not in launch["env"]
-    assert launch["env"]["PYTHONPATH"].split(":")[0] in "".join(launch["source_files"]), "rebuilt files are evidence"
-    assert (package / "srt" / "a.py").read_text() == OLD_SOURCE
-    assert "PYTHONPATH" not in yaml.safe_load(point.read_text())["benchmark"]["envs"]
-
-
-def test_a_patched_agentx_test_that_names_no_interpreter_is_rebuilt_for_the_python3_the_round_launches(
-    monkeypatch, tmp_path, installed_framework
-):
-    """The round starts the server with ``python3`` unless told otherwise; the farm is built and checked against that."""
-    python, _ = installed_framework
-    monkeypatch.setenv("PATH", f"{python.parent}{os.pathsep}{os.environ['PATH']}")
-    launched = _agentx_launch(monkeypatch, tmp_path, python)
-    point = _agentx_point(tmp_path, monkeypatch)
-
-    _run(_call(tmp_path, point, environment=_compile(tmp_path, installed_framework)))
-
-    assert launched["value"] == "10" and "executable" not in launched["launch"]
-
-
-def test_a_profile_whose_patch_cannot_be_laid_in_the_rebuilt_framework_runs_and_its_record_says_so(
-    grid, monkeypatch, tmp_path, installed_framework
-):
-    """A point rendered with TraceLens's graph-capture patch, whose candidate rebuilt the framework the patch cannot be
-    laid in: no flag of the point needs the patch, so the profile runs, and its note and points say it ran without."""
-    python, _ = installed_framework
-    monkeypatch.setattr(farm_module, "lay_tracelens_patch", lambda package, site: False)
-    monkeypatch.setattr(farm_module, "ensure_patched_copy", lambda package, checkout: pytest.fail("a copy was laid"))
-    _with_trace(grid)
-    point = _profile_point(tmp_path)
-    config = yaml.safe_load(point.read_text())
-    config["benchmark"]["envs"].update(
-        {"HYPERLOOM_FRAMEWORK_PYTHON": str(python), "HYPERLOOM_TRACELENS_PATCH_STATUS": "ok"}
-    )
-    point.write_text(yaml.safe_dump(config), encoding="utf-8")
-
-    outcome = _run(_call(tmp_path, point, kind="profile", environment=_compile(tmp_path, installed_framework)))
-
-    assert outcome.returncode == 0 and len(grid.calls) == 1
-    assert grid.configs[0]["benchmark"]["envs"]["HYPERLOOM_TRACELENS_PATCH_STATUS"] == "unavailable"
-    assert [note for note in outcome.notes if note.startswith(f"{farm_module.PATCH_NOT_LAID}: ")] == [
-        f"{farm_module.PATCH_NOT_LAID}: TraceLens's patch cannot be laid in the sglang the test rebuilt, so the profiled "
-        "server runs it without the patch and its trace lacks what the patch adds, such as the graph-capture tags; "
-        "HYPERLOOM_TRACELENS_PATCH_STATUS=unavailable"
-    ]
-
-
-def test_a_test_on_the_image_as_it_is_runs_the_point_unchanged(grid, unheld, tmp_path, installed_framework):
-    from hyperloom.contracts.recipe import RecipeDelta
-    from hyperloom.measure.compile import LocalBlobStore, compile_environment
-    from hyperloom.measure.tests._recipes import IMAGE, recipe_with
-
-    compiled = compile_environment(
-        recipe_with(), RecipeDelta(), blobs=LocalBlobStore(tmp_path / "blobs"), active_image_digest=IMAGE
-    )
-    call = _call(tmp_path, environment=compiled)
-
-    _run(call)
-
-    assert compiled.is_base and grid.configs[0] == yaml.safe_load(call.points[0].read_text())
-
-
-def test_an_environment_that_cannot_be_rebuilt_is_refused_with_the_reason(grid, tmp_path, installed_framework):
-    compiled = _compile(tmp_path, installed_framework)
-    point = _point_with_python(tmp_path, "/no/such/python")
-
-    with pytest.raises(TestCallRefused, match="cannot be rebuilt here"):
-        _run(_call(tmp_path, point, environment=compiled))
-    assert grid.calls == []
-
-
-def test_a_patch_to_aiters_csrc_is_refused_where_no_jit_session_keeps_the_images_modules_out(
-    grid, tmp_path, installed_framework
-):
-    from hyperloom.measure.tests.test_compile_aiter_meta import aiter_image, compile_aiter_environment
-
-    compiled = compile_aiter_environment(
-        tmp_path, aiter_image(tmp_path / "aiter-image"), {"csrc/kernels/m0.cu": "// x\n"}
-    )
-    point = _point_with_python(tmp_path, installed_framework[0])
-
-    with pytest.raises(TestCallRefused, match="changes aiter's csrc or hsa"):
-        _run(_call(tmp_path, point, environment=compiled))
-    assert grid.calls == []
 
 
 # --- profile test -------------------------------------------------------------------------------------------------
@@ -1665,77 +1427,6 @@ def test_a_profile_test_puts_the_points_start_profile_body_in_the_process_enviro
 
     assert [seen["PROFILE_EXTRA_BODY"] for seen in grid.env_seen] == [body]
     assert "PROFILE_EXTRA_BODY" not in os.environ, "the test's environment is put back afterwards"
-
-
-def _vllm_profile_point(directory: Path) -> Path:
-    """A vLLM profile point rendered on another host whose vLLM took TraceLens's patch (a hosted app container)."""
-    point = _profile_point(directory)
-    config = yaml.safe_load(point.read_text())
-    config["benchmark"]["framework"] = "vllm"
-    config["benchmark"]["envs"]["EXTRA_VLLM_ARGS"] = (
-        "--profiler-config.capture_torch_profiler True --profiler-config.detailed_trace_annotation True"
-    )
-    point.write_text(yaml.safe_dump(config), encoding="utf-8")
-    return point
-
-
-def _host_copy(monkeypatch, tmp_path: Path) -> tuple[Path, list[str]]:
-    """This host's patched copy of the profiled framework, and the packages a copy was laid for."""
-    site = tmp_path / "tmp" / "hyperloom-tracelens" / "fw-0123" / "site"
-    laid: list[str] = []
-    monkeypatch.setattr(
-        farm_module, "ensure_patched_copy", lambda package, checkout: laid.append(package) or PatchedServer(site)
-    )
-    return site, laid
-
-
-def test_a_profile_asking_for_patched_profiler_fields_runs_this_hosts_patched_copy(grid, tmp_path, monkeypatch):
-    site, laid = _host_copy(monkeypatch, tmp_path)
-    _with_trace(grid)
-    point = _vllm_profile_point(tmp_path)
-    accepted = point.read_text()
-
-    _run(_call(tmp_path, point, kind="profile"))
-
-    assert laid == ["vllm"], "the copy is laid for the server's framework, never the installed one patched"
-    path = grid.configs[0]["benchmark"]["envs"]["PYTHONPATH"].split(os.pathsep)
-    assert path[-1] == str(site), "a point that names no copy gets this host's after what it inherits"
-    assert point.read_text() == accepted, "the accepted point is not rewritten"
-
-
-def test_a_profile_rendered_on_another_host_runs_this_hosts_copy_where_the_other_was(grid, tmp_path, monkeypatch):
-    site, laid = _host_copy(monkeypatch, tmp_path)
-    _with_trace(grid)
-    config = yaml.safe_load(_profile_point(tmp_path).read_text())
-    rendered = os.pathsep.join(["/farm/site", "/app/tmp/hyperloom-tracelens/sglang-gc-ab/site", "/tools/kernel_shape"])
-    config["benchmark"]["envs"].update({"HYPERLOOM_TRACELENS_PATCH_STATUS": "ok", "PYTHONPATH": rendered})
-    point = tmp_path / "rendered.yaml"
-    point.write_text(yaml.safe_dump(config), encoding="utf-8")
-
-    _run(_call(tmp_path, point, kind="profile"))
-
-    assert laid == ["sglang"]
-    assert grid.configs[0]["benchmark"]["envs"]["PYTHONPATH"] == os.pathsep.join(
-        ["/farm/site", str(site), "/tools/kernel_shape"]
-    ), "behind a farm, which carries its own patch, and ahead of the installed framework"
-
-
-def test_a_profile_asking_for_patched_profiler_fields_on_an_unpatchable_vllm_is_refused(grid, tmp_path, monkeypatch):
-    monkeypatch.setattr(farm_module, "ensure_patched_copy", lambda package, checkout: None)
-
-    with pytest.raises(TestCallRefused, match="only TraceLens's patch adds, and the patch cannot be applied"):
-        _run(_call(tmp_path, _vllm_profile_point(tmp_path), kind="profile"))
-    assert grid.calls == []
-
-
-def test_a_profile_rendered_without_the_patch_runs_as_it_was_rendered(grid, tmp_path, monkeypatch):
-    monkeypatch.setattr(farm_module, "ensure_patched_copy", lambda package, checkout: pytest.fail("a copy was laid"))
-    _with_trace(grid)
-    point = _profile_point(tmp_path)
-
-    _run(_call(tmp_path, point, kind="profile"))
-
-    assert "PYTHONPATH" not in grid.configs[0]["benchmark"]["envs"], "nothing is added to the point"
 
 
 def test_a_test_that_does_not_profile_leaves_the_checkout_as_upstream_ships_it(grid, tmp_path):

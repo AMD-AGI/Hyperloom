@@ -1,4 +1,11 @@
-# Framework Experience publication
+---
+myst:
+    html_meta:
+        "description": "Learn how Hyperloom records and publishes Framework Experience data, including attempt facts, session breakdowns, and Knowledge Base integration."
+        "keywords": "Hyperloom, Framework Experience, Knowledge Base, session breakdown, SBD V6, experience publication"
+---
+
+# Hyperloom framework experience publication
 
 Framework Experience publication is a side effect of SBD V6 export.
 It is separate from Recipe KB reads and writes.
@@ -51,9 +58,8 @@ declared in `breakdown/schema_framework.py` (`V6FrameworkAttempt`, `V6FrameworkP
 
 Configuration variants preserve their authored action-time `reasoning` (and
 record which payload field supplied it in `reasoning_origin`) on the measured
-attempt. Every explore grid the orchestration agent emits, whether proposed
-for review or delegated to run directly, records one proposal, and its task
-carries that proposal's id so its attempts join it. Source candidates preserve discovery reasoning. Gap
+attempt. Every explore grid the orchestration agent delegates records one
+proposal, and its task carries that proposal's id so its attempts join it. Source candidates preserve discovery reasoning. Gap
 context and post-action result text are recorded when present but are not
 accepted as original decision reasoning, and a provenance label such as
 `llm_direct` is not a substitute for reasoning.

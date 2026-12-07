@@ -44,7 +44,6 @@ attempts. The Coordinator pod itself is small.
 | Component                          | CPU       | RAM       | GPU                                       | Disk                                                                                       |
 |------------------------------------|-----------|-----------|-------------------------------------------|--------------------------------------------------------------------------------------------|
 | Coordinator + Orchestration        | 4 cores   | 16 GiB    | none                                      | minimal                                                                                    |
-| Critic (subprocess)                | 1 core    | 2 GiB     | none                                      | <100 MB (knowledge base (KB) drafts)                                                       |
 | GEAK (kernel optimization)         | 4 cores   | 16 GiB    | none for the driver; attempts below       | varies                                                                                     |
 | GEAK attempt                       | 8 cores   | 32 GiB    | 1 × MI300X, MI325X, or MI355X             | ~10 GB per attempt for build artifacts                                                     |
 | Inference server (sglang or vllm)  | 16 cores  | 128 GiB   | 1–8 × MI300X, MI325X, or MI355X (matches TP)| weights + KV cache; depends on model                                                      |
@@ -75,10 +74,11 @@ The largest contributors are:
 
 * `$SESSION_DIR/runs/<action>/<task_id>/` InferenceSuite run directories
   (server and client logs, `report.json`, profile traces).
-* `$SESSION_DIR/kernel-agent/runs/<session_id>/` kernel optimization and
-  TraceLens artifacts (especially GEAK reports, prompts, traces, and patches).
-* `$SESSION_DIR/kernel-agent/runs/<session_id>/tracelens/` per-session traces
-  (compressed but still GB-scale).
+* `$SESSION_DIR/kernel-agent/runs/<session_id>/` kernel optimization
+  artifacts (especially GEAK reports, prompts, traces, and patches).
+* `$SESSION_DIR/kernel-agent/runs/trace_digest/` trace digests (each
+  `ops.csv` and `trace_digest.json` is small; the traces they read stay in the
+  profile run directories).
 
 If you only need long-term observability, the only file you must
 preserve is `session_breakdown.json` (1–10 MB; see
@@ -88,7 +88,7 @@ When `USER_DATA_PATH` must stay on a cluster-wide shared mount, keep session
 directories there but, for Codex SDK turns, set `HYPERLOOM_RUNTIME_DIR` to a
 private node-local directory outside source checkouts (installers often default
 it to `$USER_DATA_PATH/runtime`, which follows the shared mount). See
-[Codex SDK turns stall](troubleshooting.md#codex-sdk-turns-stall-or-tracelens-roofline-times-out).
+[Codex SDK turns stall](troubleshooting.md#codex-sdk-turns-stall).
 
 ---
 
@@ -106,10 +106,8 @@ self-hosters:
 namespace: hyperloom
 ├── Job: hyperloom-session-<session_id>   # short-lived, one per optimization run
 │   ├── Pod: coordinator                  # Python CLI
-│   ├── (subprocess) critic-agent
 │   └── (subprocess) GEAK (launched by the kernel GEAK dispatch phase)
 ├── PersistentVolumeClaim: user-data       # mounted at /workspace/hyperloom
-├── PersistentVolumeClaim: tracelens-extension  # optional read-only private extension mount
 ├── Secret: hyperloom-creds                # OPENAI_API_KEY
 └── ConfigMap: hyperloom-env               # path env, KB env, observability env
 ```
@@ -140,7 +138,7 @@ The following table describes the key lifecycle events for a Hyperloom session.
 | Phase           | Trigger                                            | Action                                                  |
 |-----------------|----------------------------------------------------|---------------------------------------------------------|
 | Session start   | API call / Job creation                            | Coordinator creates `$SESSION_DIR` and writes `manifest.json`, `state.json`. |
-| Heartbeat       | Every Coordinator tick (`--tick-interval-sec`, default `0` = no sleep) | Coordinator atomically rewrites `state.json` (temp `.state.json.*.tmp` + `os.replace`) inside `$SESSION_DIR`. |
+| Heartbeat       | Every Coordinator tick: back to back while work moves, else when running work finishes or every 10 s (`--tick-interval-sec` adds a wait after each tick, ended early when running work finishes or a stop arrives; default `0`) | Coordinator atomically rewrites `state.json` (temp `.state.json.*.tmp` + `os.replace`) inside `$SESSION_DIR`. |
 | Session end     | `target_reached` / `time_exhausted` / `global_converged` | Coordinator writes `session_breakdown.json`, exits 0. |
 | Crash recovery  | Pod OOM / preemption                               | Re-launch with `--resume-from "$SESSION_DIR"`; reads `manifest.json` + `state.json`. If the resume is refused because the lost pod's execution ownership cannot be established, confirm that pod is gone with `hyperloom recover --confirm-scope-gone` first ([Scenario A](#scenario-a-pod-was-oom-killed-mid-session)). |
 
@@ -202,7 +200,7 @@ or the split Anthropic/OpenAI credentials.
 
 Launchers can rely on these outputs of `hyperloom optimize`.
 
-**Exit codes**
+### Exit codes
 
 | Code | Meaning |
 |---|---|
@@ -215,7 +213,7 @@ Launchers can rely on these outputs of `hyperloom optimize`.
 `hyperloom recover` exits 0 on success (including a cleanup confirmation that found nothing to confirm), 1 when the breakdown
 rebuild fails, and 2 on invalid arguments or when a `--confirm-stopped` / `--confirm-scope-gone` confirmation is refused.
 
-**Launch line**
+### Launch line
 
 Once the session directory exists, stdout carries one line
 
@@ -237,7 +235,6 @@ is JSONL-on-disk + (optional) downstream collectors.
 |--------------------------------|----------------------------------------------------------------------------------|-----------------|
 | Per-tick Coordinator state     | `$SESSION_DIR/state.json`                                                        | JSON, snapshot  |
 | Session breakdown (final)      | `$SESSION_DIR/session_breakdown.json`                                            | JSON, snapshot  |
-| Critic verdicts                | `$SESSION_DIR/critic-workdir/<turn>/emit.json` (memory in `$SESSION_DIR/critic-session-memory/`) | JSON per call   |
 | Kernel-opt attempts            | `$SESSION_DIR/kernel-agent/runs/<session_id>/optimization_attempts.jsonl`        | JSONL, append   |
 | Inference server logs          | `$SESSION_DIR/runs/<action>/<task>/server.log`                                  | text            |
 
@@ -266,7 +263,7 @@ and inspect the failure before relaunching. SIGHUP follows normal terminal drain
 `--max-hours` is cooperative and cannot guarantee termination of a frozen
 Coordinator. Historical stop reasons remain readable but do not trigger a restart.
 
-**When the resume is refused.** A relaunch in a new pod (or a restarted
+When the resume is refused: A relaunch in a new pod (or a restarted
 container) is a different execution environment, so it cannot observe whether
 the tasks the lost pod was running have exited. The resume then exits 2 with
 `resume blocked: prior execution exit cannot be established in this
@@ -302,11 +299,8 @@ changed, when:
   environment may still be writing the session);
 * a task under the named scope also holds a lease recorded under a different
   scope;
-* the scope is an older two-part one recorded for this same boot and PID
-  namespace and one of its recorded holder processes still runs here;
 * the session lock is held (an optimizer is still running on the session), or
   POSIX session locking is unavailable;
-* the session's ownership database predates owner scopes; use `--confirm-stopped`;
 * `--confirmation-reason` is missing or empty, or the option is combined with
   `--confirm-stopped` or `--force`.
 
@@ -368,7 +362,8 @@ confirmation that lets a refused resume proceed.
 
 See [Upgrade Hyperloom version](upgrade.md) for per-version migration steps.
 The summary policy: `USER_DATA_PATH` is forward-compatible across
-patch releases; minor releases might add new fields to
+patch releases, except that a session is resumed only by the release that
+wrote it; minor releases might add new fields to
 `session_breakdown.json` (backwards-compatible) without bumping
 `schema_version`.
 

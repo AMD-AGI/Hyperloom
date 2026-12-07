@@ -18,7 +18,6 @@ from typing import Any
 from hyperloom_common.shared_storage import copy_shared_file, make_shared_dirs
 from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom_multibranch.toolbox.tools.base import InvalidRequest, ToolOutput, ToolRequest
-from hyperloom_multibranch.toolbox.tools.op_shares import ANALYSIS_JSON, OPS_SUMMARY
 
 _FAILED = frozenset({"failed", "error", "timeout", "cancelled"})
 
@@ -39,10 +38,9 @@ def describe(result: Mapping[str, Any], *, ok_text: str) -> str:
 Handler = Callable[..., Awaitable[dict]]
 
 
-class HandlerTool:
-    """A kernel-request handler ``handler(payload, session_dir=...)`` of the orchestrator, run as one tool."""
-
-    local_scratch = False
+class ScratchHandlerTool:
+    """A kernel-request handler ``handler(payload, session_dir=...)`` of the orchestrator, run as one tool in a local
+    scratch directory, its named results copied back into the job's working directory."""
 
     def __init__(
         self,
@@ -67,9 +65,6 @@ class HandlerTool:
         return ToolOutput(result=result, summary=describe(result, ok_text=self._ok_text), ok=not result_failed(result))
 
     async def run(self, request: ToolRequest, workdir: Path) -> ToolOutput:
-        if not self.local_scratch:
-            result = await self._handler(dict(request.params), session_dir=workdir)
-            return self.output(result, request)
         scratch = Path(tempfile.mkdtemp(prefix="hl-tool-"))
         try:
             state = SharedState.state_path(workdir)
@@ -82,10 +77,10 @@ class HandlerTool:
 
 
 def _copy_back(result: Mapping[str, Any], scratch: Path, workdir: Path) -> dict[str, Any]:
-    """Copy the files ``result`` names (and the ``analysis.json`` and ops summary beside a report) from ``scratch`` into ``workdir``.
+    """Copy the files ``result`` names from ``scratch`` into ``workdir``, with the modes shared storage takes.
 
-    The handler ran on local disk because shared storage rejects the ``:`` in the names TraceLens' splitter writes;
-    such files are never copied. Paths in the result are rewritten to the copies.
+    A file whose name holds a ``:``, which shared storage rejects, is never copied. Paths in the result are rewritten to
+    the copies.
     """
     moved: dict[str, str] = {}
 
@@ -111,16 +106,4 @@ def _copy_back(result: Mapping[str, Any], scratch: Path, workdir: Path) -> dict[
             return [walk(v) for v in value]
         return land(value)
 
-    out = walk(result)
-    for key in ("trace_report_path", "analysis_md_path"):
-        for name in (ANALYSIS_JSON, OPS_SUMMARY):
-            sibling = Path(str(result.get(key) or "")).parent / name
-            if str(sibling).startswith(str(scratch) + "/"):
-                land(str(sibling))
-    return out
-
-
-class ScratchHandlerTool(HandlerTool):
-    """A handler run in a local scratch directory, its named results copied back into the job's working directory."""
-
-    local_scratch = True
+    return walk(result)

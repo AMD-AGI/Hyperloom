@@ -26,6 +26,7 @@ from hyperloom.measure.runner.tests.test_run_jit import (  # noqa: F401 - fixtur
     key,
     rig,
 )
+from hyperloom.measure.tests._recipes import write_tree
 
 PATCHED_K = b"// patched k.cu\n"
 CSRC = "f'{AITER_CSRC_DIR}/kernels/"
@@ -46,10 +47,7 @@ def image(rig: Rig) -> Rig:
         "csrc/kernels/k.cu": "// image k.cu\n",
         "csrc/kernels/other.cu": "// other.cu\n",
     }
-    for relative, text in files.items():
-        path = rig.bases / relative
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+    write_tree(rig.bases, files)
     return rig
 
 
@@ -112,6 +110,27 @@ def test_a_runner_without_a_cache_refuses_a_csrc_patch_instead_of_running_the_im
     assert "HYPERLOOM_JIT_CACHE is not set" in status["message"]
 
 
+def test_a_runner_the_host_offered_the_cache_measures_a_csrc_patch_and_one_not_offered_refuses_it(image) -> None:
+    """With no ``HYPERLOOM_JIT_CACHE``, an offer from the host (even one that serves nothing) gives the test a store and so
+    its own JIT directory; without the offer there is none, and the patch is refused as before."""
+    arm = _arm(image, roots=_meta_patch(image))
+
+    def offered(run: Path) -> dict:
+        inbox = run / "in" / "jit-cache"
+        inbox.mkdir(parents=True)
+        (inbox / "SERVING").write_bytes(b"")
+        (inbox / "DONE").write_bytes(b"")
+        return arm(run)
+
+    manifest, _, _ = image.run("offered", offered, cache=False)
+    assert manifest.outcome.failure_class is None and _states(manifest)["aiter_jit"] == "miss"
+    assert _kind(manifest, "aiter_jit").contribution is not None, "what it built is staged for the host to publish"
+
+    status = image.refused("not-offered", arm, cache=False)
+    assert status["error_class"] == "preflight_mismatch"
+    assert "the host serves no cache" in status["message"]
+
+
 def test_a_sheet_that_sets_the_aiter_jit_directory_itself_is_refused_for_a_csrc_patch(image) -> None:
     status = image.refused("own", _arm(image, roots=_meta_patch(image), envs={"AITER_JIT_DIR": "/somewhere"}))
 
@@ -163,11 +182,3 @@ def test_a_server_that_failed_while_building_a_touched_module_is_the_candidates_
     assert manifest.outcome.failure_reason == (
         "compile_error: module_gemm: kernels/k.cu:12: use of undeclared identifier 'x'"
     )
-
-
-def test_the_same_failure_in_a_module_the_patch_did_not_touch_is_not_the_candidates(image, monkeypatch) -> None:
-    monkeypatch.setattr(test_run_jit, "BUILD_LOG", _failed_build("module_other"))
-
-    manifest, _, _ = image.run("other", _arm(image, roots=_meta_patch(image)), fail=True)
-
-    assert not (manifest.outcome.failure_reason or "").startswith("compile_error")

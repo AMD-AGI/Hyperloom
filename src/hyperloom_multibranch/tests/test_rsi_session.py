@@ -155,7 +155,7 @@ class PlaybookJudge(ScriptedCompletion):
         self.calls.append((system, user))
         state = _judge_state(user)
         if state["opening"]:
-            return self._answer({"open": self.opening, "open_k": 2, "branches": [], "stop": []})
+            return self._answer({"open": self.opening, "branches": [], "stop": []})
         stops = [
             {"branch": row["branch"], "reason": STALLED if _candidate(row) else INSISTED}
             for row in state["branches"]
@@ -163,7 +163,7 @@ class PlaybookJudge(ScriptedCompletion):
             and "stopped" not in row
             and (_candidate(row) or row["branch"] in self.insist)
         ]
-        refill = {"open": self.refill, "open_k": 2, "focus": list(self.focus), "branches": [], "stop": stops}
+        refill = {"open": self.refill, "focus": list(self.focus), "branches": [], "stop": stops}
         return self._answer(refill)
 
     def _answer(self, document: dict[str, object]) -> CompletionReply:
@@ -562,15 +562,13 @@ async def test_refills_the_judge_names_no_focus_for_take_the_open_areas_in_turn_
 
 
 class UnanalysedToolbox(ProfilingToolbox):
-    """The profiling toolbox whose TraceLens analysis ends at once and leaves no op shares, as a degraded report does."""
+    """The profiling toolbox whose trace digest ends at once and leaves no op shares, as a degraded report does."""
 
     async def submit_analysis(
         self, branch: str, tool: str, params: Mapping[str, Any], profile_request_id: str = ""
     ) -> str:
         commit = self.requests[profile_request_id].parent_commit
-        pointer = ToolResultPointer(
-            branch, "tracelens-1", "/a", "trace analysed, no op shares", commit, profile_request_id
-        )
+        pointer = ToolResultPointer(branch, "trace-1", "/a", "trace analysed, no op shares", commit, profile_request_id)
         await self.blackboard.notify_tool_result(pointer)
         return pointer.job_id
 

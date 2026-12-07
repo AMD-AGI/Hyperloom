@@ -8,8 +8,10 @@ and the environment of the server. This module reads those facts, asks :mod:`hyp
 each kind and hands the backend a :class:`~hyperloom.measure.jit.session.JitCacheSession`. Nothing here is a reason
 for a test to fail: a fact that cannot be read switches the kind that needs it off, with a note, and the test builds cold.
 
-``HYPERLOOM_JIT_CACHE`` names the cache's directory, for a runner on the store's own machine (the local toolbox sets it);
-a hosted ``measurement`` template must not set it. Without it there is no cache.
+A hosted runner never sees the store: its host serves the snapshots it asks for into the sandbox
+(:mod:`hyperloom.measure.jit.serve`), and the session reads the directory they were unpacked in (``Surroundings.served``).
+``HYPERLOOM_JIT_CACHE`` names a store the runner reads directly instead, for a runner on the store's own machine (the
+local toolbox); a hosted ``measurement`` template must not set it. Without either there is no cache.
 """
 
 from __future__ import annotations
@@ -40,6 +42,7 @@ from hyperloom.measure.jit.key import (
     Machine,
     aiter_key,
     build_surface,
+    extended_key,
     flydsl_covers,
     flydsl_key,
     scan_env_names,
@@ -62,29 +65,26 @@ from hyperloom.measure.jit.modules import (
     touched_modules,
 )
 from hyperloom.measure.jit.native.config import BuildStoreConfigError, store_from_environment
-from hyperloom.measure.jit.native.laying import NamedBuild, NativeLayError, SheetBuilds, sheet_builds
+from hyperloom.measure.jit.native.laying import NativeLayError, SheetBuilds, sheet_builds
 from hyperloom.measure.jit.native.needs import PACKAGE_ROOT
 from hyperloom.measure.jit.native.record import COMPILE_ENV_PREFIX, BuildRecord
 from hyperloom.measure.jit.prewarmed import unlike_prewarmed
 from hyperloom.measure.jit.session import GivenModules, JitCacheSession, KindPlan, files_below
 from hyperloom.measure.framework.table_modules import file_identity, stale_table_modules
 from hyperloom.measure.jit.store import DirJitStore
-from hyperloom.measure.round_marks import boot_parts
 from hyperloom.measure.runner.hardware import GpuFacts
 from hyperloom.measure.runner.service import RunnerFailure
 from hyperloom.measure.spec import EnvRoot, MeasurementSpec
-from hyperloom.orchestrator.actions.executors import is_kernel_shape_tool, is_patched_copy
 
 __all__ = [
     "FRAMEWORK_PYTHON_ENV",
     "JIT_CACHE_ENV",
     "STAGING_DIR",
-    "ColdStart",
     "Surroundings",
     "build_session",
     "card_arch",
-    "cold_start",
     "interpreter_identity",
+    "server_builds",
 ]
 
 JIT_CACHE_ENV = "HYPERLOOM_JIT_CACHE"
@@ -117,6 +117,8 @@ class Surroundings:
     staging: Path
     read_blob: Callable[[str], bytes]
     notes: list[str]
+    #: The directory the snapshots the host serves are unpacked in, when the host offered to serve the cache.
+    served: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -160,10 +162,14 @@ def build_session(
     be what runs. It is refused (``preflight_mismatch``) when this runner cannot give the test its own JIT directory.
     """
     needs_jit_dir = patches_aiter_sources(spec.environment.roots)
-    root = around.environ.get(JIT_CACHE_ENV, "").strip()
+    root = around.environ.get(JIT_CACHE_ENV, "").strip() or (str(around.served) if around.served else "")
     arch = card_arch(spec, gpu)
     if not root or arch is None:
-        why = f"{JIT_CACHE_ENV} is not set" if not root else "the GPU architecture is not known"
+        why = (
+            f"{JIT_CACHE_ENV} is not set and the host serves no cache"
+            if not root
+            else "the GPU architecture is not known"
+        )
         if needs_jit_dir:
             raise RunnerFailure(_PREFLIGHT_MISMATCH, _NEEDS_JIT_DIR.format(why=why))
         if root:
@@ -174,7 +180,7 @@ def build_session(
     inherited = {name: value for name, value in around.environ.items() if name not in spec.unset_envs}
     environment = {**inherited, **sheet}
     servers = (environment, *({**inherited, **_sheet_environment(spec, _point(path))} for path in points[1:]))
-    machine = Machine(spec.image.digest, arch, spec.hardware.gpu_type, spec.hardware.partition_mode)
+    machine = Machine(spec.image.digest, arch, spec.hardware.gpu_type, None)
     python = server_python(config, default="python3")
     inputs = _Inputs(spec, machine, environment, sheet, farm, python, around, servers, _module_build(spec, around))
     plans, disabled = _plans(inputs)
@@ -202,9 +208,7 @@ def _module_build(spec: MeasurementSpec, around: Surroundings) -> _ModuleBuild |
         raise RunnerFailure(_SPEC_REJECTED, f"{foreign[0]}: a package root whose modules no CPU build makes")
     try:
         store = store_from_environment(around.environ)
-        builds = sheet_builds(
-            tuple(NamedBuild(r.root_id, r.key, r.manifest_sha256) for r in named), store, spec.image.digest
-        )
+        builds = sheet_builds(tuple(named), store, spec.image.digest)
         record = builds.module_record(named[0].root_id)  # type: ignore[union-attr]  # sheet_builds refused None
     except (BuildStoreConfigError, NativeLayError) as exc:
         raise RunnerFailure(_SPEC_REJECTED, str(exc)) from None
@@ -242,7 +246,11 @@ def _plans(inputs: _Inputs) -> tuple[list[KindPlan], dict[str, str]]:
         if kind.env_var in inputs.sheet_environment:
             disabled[kind.name] = f"the sheet sets {kind.env_var} itself"
     if TRITON.name not in disabled:
-        plans.append(KindPlan(TRITON, triton_key(inputs.machine), read_only=_patched_read_only(inputs, "Triton's")))
+        key = triton_key(inputs.machine)
+        read_only, extended = _patched_read_only(
+            inputs, "Triton's cache", key, _patched_files(inputs.spec.environment.roots)
+        )
+        plans.append(KindPlan(TRITON, key, read_only=read_only, extended=extended))
     if FLYDSL.name not in disabled:
         flydsl = _flydsl_plan(inputs)
         if isinstance(flydsl, str):
@@ -264,14 +272,24 @@ def _directory_attachments(spec: MeasurementSpec) -> list[str]:
     return [attachment.id for attachment in spec.attachments if attachment.kind == _DIRECTORY]
 
 
-def _patched_read_only(inputs: _Inputs, whose: str) -> str | None:
-    """Why this test may use a cache whose key does not cover every patch (``whose`` names it) but not add to it: any
-    patched code (a framework, aiter, Triton or FlyDSL package, or a directory attachment) runs in the server and can write
-    files that other tests would then load."""
-    patched = any(entry.op == "upsert" for root in inputs.spec.environment.roots for entry in root.entries)
-    if patched or _directory_attachments(inputs.spec):
-        return f"the test carries patched code that the key of {whose} cache does not cover"
-    return None
+def _patched_read_only(
+    inputs: _Inputs, whose: str, key: str, uncovered: list[tuple[str, str, str]]
+) -> tuple[str | None, str | None]:
+    """Why this test may use the cache of ``key`` (``whose`` names it) but not add to it, and the extended key it adds to
+    instead: patched code ``key`` does not cover (``uncovered``: a file of a framework, aiter, Triton or FlyDSL package)
+    runs in the server and can write files that other tests would then load, so what this test adds goes under a key of
+    its own patch tree (:func:`~hyperloom.measure.jit.key.extended_key`), which only a test carrying the same files reads.
+    A file the sheet deletes (blob ``""``) is part of the tree too: a test that deletes one ``key`` does not cover adds
+    under its tree's key, never under ``key``. A directory attachment can hold code too, and no key names it: a test that
+    carries one adds nothing."""
+    if _directory_attachments(inputs.spec):
+        return f"the test carries patched code that the key of {whose} does not cover", None
+    return None, extended_key(key, uncovered) if uncovered else None
+
+
+def _patched_files(roots: Iterable[EnvRoot]) -> list[tuple[str, str, str]]:
+    """The (package, path, blob) of every file the sheet lays over a package or deletes from it (blob ``""``)."""
+    return [(root.import_name, e.path, e.blob or "") for root in roots for e in root.entries]
 
 
 def _flydsl_plan(inputs: _Inputs) -> KindPlan | str:
@@ -297,9 +315,9 @@ def _flydsl_plan(inputs: _Inputs) -> KindPlan | str:
         for e in root.entries
         if flydsl_covers(root.import_name, e.path)
     ]
-    runtime = environment.runtime.manifest_sha256 if environment.runtime is not None else None
-    key = flydsl_key(inputs.machine, tree_identity(covered, runtime, ()), inputs.servers or (inputs.environment,))
-    return KindPlan(FLYDSL, key, prebuilt, _patched_read_only(inputs, "FlyDSL's"))
+    key = flydsl_key(inputs.machine, tree_identity(covered, ()), inputs.servers or (inputs.environment,))
+    read_only, extended = _patched_read_only(inputs, "FlyDSL's cache", key, _patched_files(environment.roots))
+    return KindPlan(FLYDSL, key, prebuilt, read_only, extended=extended)
 
 
 def _flydsl_prebuilt(inputs: _Inputs) -> Path | None:
@@ -330,16 +348,15 @@ def _aiter_plans(inputs: _Inputs, kinds: list[CacheKind]) -> list[KindPlan] | st
         return f"{REBUILD_VARIABLE} is set, so the test rebuilds what the cache would give"
     tree = _tree(inputs, names)
     key = aiter_key(inputs.machine, tree.identity, surface)
-    uncovered = tree.uncovered or _directory_attachments(inputs.spec)
-    read_only = "the test carries patched code that the key of aiter's caches does not cover" if uncovered else None
+    read_only, extended = _patched_read_only(inputs, "aiter's caches", key, tree.uncovered)
     touched = _touched(inputs, base, effective)
     if isinstance(touched, str):
         return touched
     given = _given(inputs, environment, (base, effective), touched.names)
     return [
-        KindPlan(kind, key, effective / _JIT, read_only, touched.names, given)
+        KindPlan(kind, key, effective / _JIT, read_only, touched.names, given, extended)
         if kind is AITER_JIT
-        else KindPlan(kind, key, None, read_only)
+        else KindPlan(kind, key, None, read_only, extended=extended)
         for kind in kinds
     ]
 
@@ -444,16 +461,9 @@ def _touched(inputs: _Inputs, base: Path, effective: Path) -> Touched | str:
 
 def _build_environment(environment: Mapping[str, str], farm: Farm | None) -> dict[str, str]:
     """The server's environment with the places of the test's own farm left out, its place on ``PYTHONPATH`` and its copy
-    of the meta directory: a path of this test's own is no input (the patched tree is, and the key holds that). Nor is a
-    profile's copy of its framework with TraceLens's patch laid in, or the TraceLens shape tool a profile puts on the path
-    instead, which change nothing aiter builds."""
+    of the meta directory: a path of this test's own is no input (the patched tree is, and the key holds that)."""
     result = dict(environment)
     own = {str(farm.site)} if farm is not None else set()
-    own.update(
-        part
-        for part in result.get(_PYTHONPATH, "").split(os.pathsep)
-        if is_patched_copy(part) or is_kernel_shape_tool(part)
-    )
     if own and _PYTHONPATH in result:
         parts = [part for part in result.pop(_PYTHONPATH).split(os.pathsep) if part and part not in own]
         if parts:
@@ -477,7 +487,7 @@ class _Tree:
     cover (they cannot change the build, but the code in them runs in the server and can write into the cache)."""
 
     identity: str
-    uncovered: list[str]
+    uncovered: list[tuple[str, str, str]]
 
 
 def _tree(inputs: _Inputs, names: frozenset[str]) -> _Tree:
@@ -486,42 +496,31 @@ def _tree(inputs: _Inputs, names: frozenset[str]) -> _Tree:
     meta_roots = [root for root in environment.roots if root.import_name == AITER_META_WHEEL_DIR]
     overlay = [(e.path, e.op, e.blob or "", e.mode or "") for root in aiter_roots for e in root.entries]
     overlay += [(root.id, e.path, e.op, e.blob or "", e.mode or "") for root in meta_roots for e in root.entries]
-    runtime = environment.runtime.manifest_sha256 if environment.runtime is not None else None
     others = [root for root in environment.roots if root.import_name not in (AITER_PACKAGE, AITER_META_WHEEL_DIR)]
     touching, uncovered = _framework_patches(others, names, inputs.around.read_blob)
-    return _Tree(tree_identity(overlay, runtime, touching), uncovered)
+    return _Tree(tree_identity(overlay, touching), uncovered)
 
 
 def _framework_patches(
     roots: Iterable[EnvRoot], names: frozenset[str], read_blob: Callable[[str], bytes]
-) -> tuple[list[tuple[str, ...]], list[str]]:
+) -> tuple[list[tuple[str, ...]], list[tuple[str, str, str]]]:
     """The patched files of other packages that can change what aiter builds from inside the server, which join the key,
-    and the rest, which do not."""
+    and the rest, which do not, deleted files among them (blob ``""``); each as (package, path, blob)."""
     touching: list[tuple[str, ...]] = []
-    other: list[str] = []
+    other: list[tuple[str, str, str]] = []
     for root in roots:
         for entry in root.entries:
             if entry.op != "upsert" or entry.blob is None:
+                other.append((root.import_name, entry.path, entry.blob or ""))
                 continue
             text = read_blob(entry.blob).decode(_UTF8, errors="replace")
             if touches_build_surface(text, names):
                 touching.append((root.import_name, entry.path, entry.blob))
             else:
-                other.append(f"{root.import_name}/{entry.path}")
+                other.append((root.import_name, entry.path, entry.blob))
     return touching, other
 
 
-@dataclass(frozen=True)
-class ColdStart:
-    """What the server's logs (``logs`` of them) say of its start: what aiter built and how long loading the weights took."""
-
-    builds: BuildLog
-    model_load_sec: float | None
-    logs: int
-
-
-def cold_start(files: Path) -> ColdStart:
-    """Read the server logs under ``files`` for the two parts of a start that the result states beside its phases."""
-    logs = server_logs(files)
-    loads = [seconds for log in logs if (seconds := boot_parts(log).weights_load) is not None]
-    return ColdStart(scan_builds(logs), max(loads, default=None), len(logs))
+def server_builds(files: Path) -> BuildLog:
+    """What the server logs under ``files`` say aiter built while the server started and ran."""
+    return scan_builds(server_logs(files))

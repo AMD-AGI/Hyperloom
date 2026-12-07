@@ -273,7 +273,9 @@ class _GeakDispatchMixin:
             benchmark_mode=str(self.shared_state.benchmark_mode or ""),
             grading=self.shared_state.grading or None,
         )
-        runner_env = {**os.environ, **client_env}
+        from hyperloom.inference_optimizer.multi_node.state_paths import multi_node_state_env
+
+        runner_env = {**os.environ, **client_env, **multi_node_state_env()}
         runner_env["E2E_METRIC"] = metric
         runner_env[REAP_MARK_ENV] = uuid.uuid4().hex
         # Only injection point needed for the whole GEAK chain: geak_runner and run_e2e both hand their full
@@ -426,12 +428,15 @@ class _GeakDispatchMixin:
         # resolve through one helper: a handoff that named a different axis than the one KEEP is
         # decided on would have GEAK searching against a reference it was never measured against.
         e2e_metric, _ = geak_metric_axis(benchmark_mode=str(state.benchmark_mode or ""), grading=state.grading or None)
+        # GEAK picks its hardware-counter set from the perf level; an undeclared level leaves GEAK's own default.
+        perf_level = str(((state.gpu_power_settings or {}).get("declared") or {}).get("perf_level") or "")
         return {
             # v2 adds baseline_env_spec; v3 adds actual GPU-pinning metadata.
             "schema_version": 3,
             "model_path": str(state.model_path or os.environ.get("MODEL_PATH", "")),
             "framework": str(state.framework or os.environ.get("FRAMEWORK", "") or "sglang"),
             "gpu_type": str(state.gpu_type or os.environ.get("GPU_TYPE", "")),
+            **({"gpu_perf_level": perf_level} if perf_level else {}),
             "workload": {"isl": int(state.isl), "osl": int(state.osl), "conc": int(state.conc or 64)},
             # AgentX canonical throughput is not a reference for GEAK's proxy workload.
             "raw_baseline_tput": 0.0 if agentx else float(state.baseline_tput or 0.0),
@@ -788,7 +793,6 @@ class _GeakDispatchMixin:
                 "orchestration",
                 "response",
                 {
-                    "in_reply_to": "",
                     "kind": "geak_e2e_done",
                     "status": str(result.get("status") or "unknown"),
                     "speedup": result.get("throughput_speedup"),

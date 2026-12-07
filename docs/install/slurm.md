@@ -95,8 +95,8 @@ curl -sS --resolve <your-gateway-host>:443:<GATEWAY_JUMP_HOST_IP> \
   "$OPENAI_BASE_URL/models" -H "Authorization: Bearer $OPENAI_API_KEY"
 ```
 
-HTTP 200 plus a model list means the key works. **Note the model names in the
-list** — they are needed in [LLM model-name constraints](#llm-model-name-constraints).
+HTTP 200 plus a model list means the key works. Note the model names in the
+list — they are needed in [LLM model-name constraints](#llm-model-name-constraints).
 
 See [Authentication and credentials](../reference/authentication.md) for the full
 credential model, including the split Anthropic-/OpenAI-compatible provider setup.
@@ -330,7 +330,7 @@ The following are known limitations of the Slurm integration.
 - The docker path exposes all node GPUs to the container, so TP=8 occupies a
   whole node. Running multiple jobs per node requires isolating devices with
   `HIP_VISIBLE_DEVICES` / `ROCR_VISIBLE_DEVICES` (the scripts do not do this).
-- The installer clones InferenceX, GEAK and TraceLens from GitHub, and a fresh
+- The installer clones InferenceX and GEAK from GitHub, and a fresh
   session reads its base launch from InferenceX and the framework's cookbook there,
   so nodes need GitHub egress. A fully offline setup must bake the checkouts and the
   InferenceSuite tool cache into the image and pre-stage model weights on the

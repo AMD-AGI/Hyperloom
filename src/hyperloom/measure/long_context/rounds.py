@@ -3,7 +3,7 @@
 
 """The pass of the check: one server of the test's own launch answers every prompt, and what it answered is recorded.
 
-The server is the test's own, which the backend gives (``short_prompts.rounds.PassHost``); the check boots none. This module
+The server is the test's own, which the backend gives (:class:`PassHost`); the check boots none. This module
 owns the order, the time budget and what is recorded. A launch that serves less context than the prompts need is refused
 before a prompt is sent; a server that cannot be reached, a request that fails
 and a phase cap that leaves prompts unsent each end the check ``incomplete`` with the reason, never as a pass.
@@ -12,28 +12,68 @@ and a phase cap that leaves prompts unsent each end the check ``incomplete`` wit
 from __future__ import annotations
 
 import asyncio
-import logging
 import time
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
-from typing import NamedTuple
+from typing import NamedTuple, Protocol
 
-from hyperloom.contracts.long_context import LONG_CONTEXT_HELD, PROMPT_ERROR, PROMPT_NOT_RUN, PROMPT_OK
-from hyperloom.measure.long_context.client import complete_text
+from hyperloom.contracts.long_context import PROMPT_ERROR, PROMPT_NOT_RUN, PROMPT_OK
+from hyperloom.measure.long_context.client import CompletionError, complete_text, discover_model, request_timeout
 from hyperloom.measure.long_context.outputs import OutputsFile, PromptEntry, RunFacts, read_outputs, write_outputs
 from hyperloom.measure.long_context.plan import LongContextPlan
 from hyperloom.measure.long_context.prompts import Prompt
-from hyperloom.measure.short_prompts.client import CompletionError, request_timeout
-from hyperloom.measure.short_prompts.rounds import PassFailed, PassHost, Serving, model_of
 
-__all__ = ["CheckServer", "run_long_context"]
+__all__ = ["PassFailed", "PassHost", "Serving", "model_of", "run_long_context"]
 
-log = logging.getLogger(__name__)
 
 _PHASE_CAP = "the phase cap ended the check before every prompt was sent"
 _REQUEST_CAP = "the phase cap ended this prompt's request"
+
+
+class PassFailed(Exception):
+    """A server that could not be reached; the message is the reason recorded for it."""
+
+
+@dataclass(frozen=True)
+class Serving:
+    """A running server: where it listens, and the model name to fall back on when it does not list its own."""
+
+    base_url: str
+    model: str = ""
+
+
+class PassHost(Protocol):
+    """Gives a check the test's own server; it starts no server of its own."""
+
+    async def start(self, index: int, deadline: float) -> Serving:
+        """The server of process ``index`` (the test's own: 0), to answer before ``deadline`` (a ``time.monotonic()``
+        instant).
+
+        Raises:
+            PassFailed: There is no server to ask.
+        """
+
+    async def stop(self) -> None:
+        """Release what ``start`` gave; called after every start, also one that raised."""
+
+    def should_stop(self) -> bool:
+        """Whether the run is being stopped, so the check is to end."""
+
+
+def model_of(serving: Serving, deadline: float) -> str:
+    """The model the server lists, else the name ``serving`` falls back on.
+
+    Raises:
+        CompletionError: The server lists no model and ``serving`` names none.
+    """
+    try:
+        return discover_model(serving.base_url, request_timeout(deadline))
+    except CompletionError:
+        if serving.model:
+            return serving.model
+        raise
 
 
 def _unanswered(prompt: Prompt, status: str, reason: str, seconds: float = 0.0) -> PromptEntry:
@@ -96,33 +136,20 @@ async def _answered(plan: LongContextPlan, prompts: Sequence[Prompt], host: Pass
         entries = await asyncio.to_thread(_ask_all, plan, prompts, serving, deadline)
     except (PassFailed, CompletionError) as exc:
         return _Answered([], str(exc), time.monotonic() - started)
-    except Exception as exc:  # an unforeseen end is the check's incomplete, not the test's failure
-        log.warning("the long-context check ended on an unforeseen error; it is incomplete", exc_info=True)
-        return _Answered([], f"{type(exc).__name__} while running the check", time.monotonic() - started)
     finally:
         await host.stop()
     unsent = any(entry.status == PROMPT_NOT_RUN for entry in entries)
     return _Answered(entries, _PHASE_CAP if unsent else "", booted)
 
 
-@dataclass(frozen=True)
-class CheckServer:
-    """The server a check asks, as its outputs file records it: the context its launch serves (``None`` when it states
-    none) and which server it is (``LONG_CONTEXT_SERVERS``: the test's held one unless said otherwise)."""
-
-    served_context: int | None
-    kind: str = LONG_CONTEXT_HELD
-
-
 async def run_long_context(
-    plan: LongContextPlan, prompts: Sequence[Prompt], host: PassHost, output_dir: Path, *, server: CheckServer
+    plan: LongContextPlan, prompts: Sequence[Prompt], host: PassHost, output_dir: Path, *, served_context: int | None
 ) -> OutputsFile:
     """Start one server, ask it every prompt, write ``outputs.json`` below ``output_dir`` and return what was written.
 
-    ``server`` is the server ``host`` gives: a launch that serves less context than ``plan.needed_context`` starts no
-    server.
+    ``served_context`` is the context the point's launch serves, when it states one: a launch that serves less than
+    ``plan.needed_context`` starts no server.
     """
-    served_context = server.served_context
     started = time.monotonic()
     stopped = _too_short(plan, served_context)
     if not stopped and host.should_stop():
@@ -132,6 +159,6 @@ async def run_long_context(
         answered = await _answered(plan, prompts, host, started + plan.phase_cap_sec)
     entries = answered.entries or [_unanswered(prompt, PROMPT_NOT_RUN, answered.stopped) for prompt in prompts]
     spent = max(0.0, time.monotonic() - started - answered.boot_seconds)
-    facts = RunFacts(served_context, answered.stopped, answered.boot_seconds, spent, server.kind)
+    facts = RunFacts(served_context, answered.stopped, answered.boot_seconds, spent)
     write_outputs(output_dir, plan, entries, facts)
     return read_outputs(output_dir)

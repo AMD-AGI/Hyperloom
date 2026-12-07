@@ -14,7 +14,7 @@ session directory.
 When no explicit `--session-dir` is given, scripts resolve the active session in
 two steps: `INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR` when set, otherwise the
 workspace root (`USER_DATA_PATH`, falling back to `/workspace/hyperloom`). This
-does **not** auto-discover the latest `$USER_DATA_PATH/<model>/<ts>/` per-session
+does not auto-discover the latest `$USER_DATA_PATH/<model>/<ts>/` per-session
 subdir — under the per-model timestamp layout, pass `--session-dir` explicitly
 (or rely on `INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR`, which the CLI sets during
 a run). See [Hyperloom authentication and credentials](authentication.md).
@@ -104,9 +104,7 @@ The script emits a JSON object of event categories and counts.
 ```json
 {
   "delegated:kernel_optimization:succeeded": 7,
-  "delegated:tracelens_analysis:succeeded": 1,
   "kernel_request:kernel_optimization": 7,
-  "kernel_request:tracelens_analysis": 1,
   "kernel_response:kernel_optimization:KEEP": 3,
   "kernel_response:kernel_optimization:NEEDS_REVIEW": 4,
   "proposal:explore": 12,

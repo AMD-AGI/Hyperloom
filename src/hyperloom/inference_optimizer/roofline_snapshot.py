@@ -5,17 +5,13 @@
 
 from __future__ import annotations
 
-import csv
 import logging
 import os
-import re
 from dataclasses import dataclass
-from pathlib import Path
+from collections.abc import Mapping
 from typing import Any
 
 from hyperloom_common.coerce import dict_rows, first_str
-from hyperloom_common.jsonio import read_json
-from hyperloom.common.tracelens_report import member_name, system_finding_summary
 from hyperloom.inference_optimizer import framework_registry
 from hyperloom.inference_optimizer.roofline_ceiling import (
     ComputeTarget,
@@ -28,12 +24,9 @@ from hyperloom.inference_optimizer.roofline_ceiling import (
 
 log = logging.getLogger(__name__)
 
-_TABLE_ROW_RE = re.compile(
-    r"^\|\s*(?P<label>[^|]+?)\s*\|\s*(?P<value>[^|]+?)\s*\|",
-    re.MULTILINE,
-)
-_PCT_NUM_RE = re.compile(r"([-+]?\d+(?:\.\d+)?)")
 DEFAULT_SATURATION_WITHIN_PCT: float = 95.0
+#: The snapshot fields of the GPU span's compute, idle and exposed-communication shares.
+_COMPUTE_PCT, _IDLE_PCT, _COMM_PCT = "compute_pct", "idle_pct", "comm_pct"
 
 
 def saturation_within_threshold_pct() -> float:
@@ -46,152 +39,6 @@ def saturation_within_threshold_pct() -> float:
     except (TypeError, ValueError):
         return DEFAULT_SATURATION_WITHIN_PCT
     return val if 0.0 < val <= 100.0 else DEFAULT_SATURATION_WITHIN_PCT
-
-
-def _parse_pct(raw: str | None) -> float | None:
-    """Extract a leading percentage number from a raw table cell."""
-    if raw is None:
-        return None
-    m = _PCT_NUM_RE.search(str(raw).replace(",", ""))
-    if not m:
-        return None
-    try:
-        return round(float(m.group(1)), 2)
-    except (TypeError, ValueError):
-        return None
-
-
-def _parse_executive_table(text: str) -> dict[str, str]:
-    """Parse a markdown Executive Summary table into a label→value map."""
-    rows: dict[str, str] = {}
-    for m in _TABLE_ROW_RE.finditer(text):
-        label = m.group("label").strip()
-        value = m.group("value").strip()
-        if label.lower() in ("metric", "--------"):
-            continue
-        rows[label] = value
-    return rows
-
-
-def _parse_top_bottleneck(raw: str | None) -> str | None:
-    """Strip the trailing ``(pct%)`` annotation from a bottleneck label."""
-    if not raw:
-        return None
-    name = raw.split("(")[0].strip()
-    return name or None
-
-
-def _exposed_memcpy_pct(tracelens_dir: Path) -> float | None:
-    """Exposed memcpy share from ``perf_report_csvs/gpu_timeline.csv``; analysis.md omits it."""
-    try:
-        with (tracelens_dir / "perf_report_csvs" / "gpu_timeline.csv").open(encoding="utf-8", newline="") as fh:
-            row = next((r for r in csv.DictReader(fh) if r.get("type") == "exposed_memcpy_time"), None)
-    except OSError:
-        return None
-    return _parse_pct(row.get("percent")) if row else None
-
-
-def _shares_from_md(path: Path) -> dict[str, Any]:
-    """Workload shares from the markdown Executive Summary table."""
-    try:
-        text = path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return {}
-    rows = _parse_executive_table(text)
-    return {
-        "compute_pct": _parse_pct(rows.get("Compute %")),
-        "idle_pct": _parse_pct(rows.get("Idle %")),
-        "comm_pct": _parse_pct(rows.get("Exposed Communication %") or rows.get("Communication %")),
-        "top_bottleneck": _parse_top_bottleneck(rows.get("Top Bottleneck Category")),
-    }
-
-
-def _shares_from_json(path: Path) -> dict[str, Any]:
-    """Workload shares from ``analysis.json``: ``executive_summary.metrics`` and the first top operation."""
-    data = read_json(path, default={}, require_dict=True)
-    metrics = (data.get("executive_summary") or {}).get("metrics") or {}
-    top_operations = data.get("top_operations")
-    return {
-        "top_bottleneck": top_operations[0]["category"] if top_operations else None,
-        "compute_pct": metrics.get("compute_pct"),
-        "idle_pct": metrics.get("idle_pct"),
-        "comm_pct": metrics.get("exposed_communication_pct"),
-    }
-
-
-def extract_workload_summary(analysis_md_path: str | Path) -> dict[str, Any]:
-    """Best-effort workload-level metrics from the report's Executive Summary (``analysis.md`` or ``analysis.json``)."""
-    path = Path(analysis_md_path)
-    out: dict[str, Any] = {
-        "compute_pct": None,
-        "idle_pct": None,
-        "comm_pct": None,
-        "memcpy_pct": None,
-        "top_bottleneck": None,
-    }
-    if not path.is_file():
-        return out
-    out.update(_shares_from_json(path) if path.suffix == ".json" else _shares_from_md(path))
-    out["memcpy_pct"] = _exposed_memcpy_pct(path.parent)
-    return out
-
-
-def _top_kernel_from_json(path: Path) -> dict[str, Any] | None:
-    """The ``compute_optimizations`` member with the highest ``pct_e2e`` of an ``analysis.json``."""
-    data = read_json(path, default={}, require_dict=True)
-    members = [(task, m) for task in data.get("compute_optimizations") or [] for m in task["members"]]
-    if not members:
-        return None
-    task, best = max(members, key=lambda pair: pair[1]["pct_e2e"])
-    return {
-        "name": member_name(task, best),
-        "gpu_pct": round(best["pct_e2e"], 2),
-        "efficiency_pct": _parse_pct(None if best["efficiency_percent"] is None else str(best["efficiency_percent"])),
-        "bound_type": best["bound"] or "",
-    }
-
-
-def extract_top_kernel(analysis_md_path: str | Path) -> dict[str, Any] | None:
-    """Return the highest-share operation: from ``category_data`` metrics, or from an ``analysis.json`` path."""
-    md_path = Path(analysis_md_path)
-    if md_path.suffix == ".json":
-        return _top_kernel_from_json(md_path)
-    cat_dir = md_path.parent / "category_data"
-    if not cat_dir.is_dir():
-        return None
-
-    best: dict[str, Any] | None = None
-    best_pct = -1.0
-
-    for metrics_path in sorted(cat_dir.glob("*_metrics.json")):
-        data = read_json(metrics_path, default=None, require_dict=True)
-        if data is None:
-            continue
-        category = str(data.get("category") or metrics_path.stem.replace("_metrics", ""))
-        for op in data.get("operations") or []:
-            if not isinstance(op, dict):
-                continue
-            pct_raw = op.get("percent_of_total")
-            try:
-                pct = float(pct_raw)
-            except (TypeError, ValueError):
-                continue
-            if pct <= best_pct:
-                continue
-            eff = op.get("efficiency") if isinstance(op.get("efficiency"), dict) else {}
-            best_pct = pct
-            best = {
-                "name": str(op.get("name") or ""),
-                "gpu_pct": round(pct, 2),
-                "efficiency_pct": _parse_pct(
-                    str(eff.get("efficiency_percent")) if eff.get("efficiency_percent") is not None else None
-                ),
-                "bound_type": str(eff.get("bound_type") or op.get("bound_type") or ""),
-                "category": category,
-            }
-    if best and not best.get("name"):
-        return None
-    return best
 
 
 def within_roofline_pct(*, peak: float, achieved: float) -> float | None:
@@ -224,7 +71,6 @@ def attach_perfmodel_breakdown(snapshot: dict[str, Any], state: Any, *, arm: str
     meta = apply_runtime_dtype(meta, rt)
     target = ComputeTarget(
         card=runtime.card,
-        platform=runtime.gpu_type,
         num_gpus=runtime.tp,
         precision_tag=rt.compute_precision_tag or runtime.precision or "bf16",
     )
@@ -256,7 +102,8 @@ def attach_perfmodel_breakdown(snapshot: dict[str, Any], state: Any, *, arm: str
             "decode_cmp_tok_per_s": pm_bd.decode_cmp_tok_per_s,
             "bound_kind": pm_bd.bound_kind,
             "hbm_bw_gbps": pm_bd.hbm_bw_gbps,
-            "peak_achievable_tflops": pm_bd.peak_achievable_tflops,
+            # Snapshots recorded before vendor peaks were used everywhere name this ``peak_achievable_tflops``.
+            "peak_tflops": pm_bd.peak_tflops,
             "ops": [
                 {
                     "name": op.name,
@@ -285,11 +132,12 @@ def build_roofline_snapshot(
     *,
     snapshot_id: int | None,
     ts: str,
-    analysis_md_path: str,
+    workload: Mapping[str, Any] | None = None,
     reading: RooflineReading = RooflineReading(),
     framework: str = "",
 ) -> dict[str, Any]:
-    """Materialise one side (baseline or latest) of the comparison."""
+    """Materialise one side (baseline or latest) of the comparison; ``workload`` is the trace digest's workload summary
+    (``hyperloom.orchestrator.trace_analysis.hl_trace.digest.workload_summary``), ``None`` without a digest."""
     ceiling = reading.ceiling
     peak, achieved = ceiling.peak_tok_per_sec, reading.achieved_tok_per_sec
     within_raw = within_roofline_pct(peak=peak, achieved=achieved)
@@ -322,15 +170,11 @@ def build_roofline_snapshot(
         "within_roofline_pct_uncapped": within_raw,
         "roofline_ceiling_exceeded": bool(within_raw is not None and within_raw > 100.0),
     }
-    if not analysis_md_path:
+    if not workload:
         return snap
-    wl = extract_workload_summary(analysis_md_path)
-    snap["compute_pct"] = wl.get("compute_pct")
-    snap["idle_pct"] = wl.get("idle_pct")
-    snap["comm_pct"] = wl.get("comm_pct")
-    snap["memcpy_pct"] = wl.get("memcpy_pct")
-    snap["top_bottleneck"] = wl.get("top_bottleneck")
-    top_k = extract_top_kernel(analysis_md_path)
+    for key in (_COMPUTE_PCT, _IDLE_PCT, _COMM_PCT, "memcpy_pct", "top_bottleneck"):
+        snap[key] = workload.get(key)
+    top_k = workload.get("top_kernel")
     if top_k:
         snap["top_kernel"] = {
             "name": top_k.get("name"),
@@ -574,9 +418,9 @@ def format_roofline_metrics_table(cmp: dict[str, Any]) -> list[str]:
         lines += ["| Metric | Value |", "|--------|-------|"]
     else:
         lines += ["| Metric | Base | Opt | Δ |", "|--------|------|-----|---|"]
-    lines.append(row("Compute %", _pct_cells(sides, "compute_pct"), delta.get("compute_pct")))
-    lines.append(row("Idle %", _pct_cells(sides, "idle_pct"), delta.get("idle_pct")))
-    lines.append(row("Comm %", _pct_cells(sides, "comm_pct"), delta.get("comm_pct")))
+    lines.append(row("Compute %", _pct_cells(sides, _COMPUTE_PCT), delta.get(_COMPUTE_PCT)))
+    lines.append(row("Idle %", _pct_cells(sides, _IDLE_PCT), delta.get(_IDLE_PCT)))
+    lines.append(row("Comm %", _pct_cells(sides, _COMM_PCT), delta.get(_COMM_PCT)))
     lines.append(row("Top bottleneck", [str(snap.get("top_bottleneck") or "—") for snap in sides]))
     lines.append(
         row("Top kernel efficiency", _pct_cells(kernels, "efficiency_pct"), delta.get("top_kernel_efficiency_pct"))
@@ -608,7 +452,7 @@ BOTTLENECK_DOMAIN_HINTS: dict[str, tuple[str, str]] = {
     "memory": ("serving_specialist", "framework"),
 }
 
-_DIRECTION_PCT_KEYS = (("compute", "compute_pct"), ("idle", "idle_pct"), ("comm", "comm_pct"))
+_DIRECTION_PCT_KEYS = (("compute", _COMPUTE_PCT), ("idle", _IDLE_PCT), ("comm", _COMM_PCT))
 
 
 def dominant_direction(snapshot: dict[str, Any] | None) -> tuple[str, float]:
@@ -648,12 +492,6 @@ def direction_saturation(snapshot: dict[str, Any] | None) -> dict[str, Any]:
         "bound_kind": snap.get("roofline_bound_kind"),
         "domain_hint": {"domain": hint[0], "tag": hint[1]} if hint else {},
     }
-
-
-def _system_findings_lines(trace_analyze: dict[str, Any]) -> list[str]:
-    """The digest's ``system_findings`` block; empty when TraceLens reported none."""
-    rows = [f"  {system_finding_summary(f)}" for f in trace_analyze.get("system_findings") or []]
-    return ["system_findings:", *rows] if rows else []
 
 
 def build_profiler_digest(
@@ -704,8 +542,6 @@ def build_profiler_digest(
     lever = BOTTLENECK_DOMAIN_HINTS.get(direction)
     if lever:
         lines.append(f"suggested_lever (dominant={direction}): {lever[0]}")
-
-    lines.extend(_system_findings_lines(ta))
 
     reusable = ta.get("reusable_native_kernel_ids")
     if reusable:

@@ -18,12 +18,12 @@ from hyperloom_common.llm.deepseek_session import (
     DeepSeekSessionError,
     DeepSeekSessionResult,
     DeepSeekSessionUnavailableError,
+    compaction_usage,
     normalize_run_result,
     usage_from_events,
 )
 from hyperloom.inference_optimizer.protocol.intent import IntentType, NoIntentEmitted
 from hyperloom.orchestrator.roles import deepseek as deepseek_module
-from hyperloom.orchestrator.roles.agent_role import _ORCHESTRATION_INTENTS
 from hyperloom.orchestrator.roles.base import LLMCallFailed
 from hyperloom.orchestrator.roles.deepseek import DeepSeekBackend, decode_intent_envelope
 
@@ -49,7 +49,6 @@ def _reply(intent_type: str, payload: dict[str, Any]) -> str:
 
 def _backend(tmp_path: Path) -> DeepSeekBackend:
     return DeepSeekBackend(
-        allowed_intents=_ORCHESTRATION_INTENTS,
         model="deepseek-v4-flash",
         cwd=tmp_path / "orchestration",
     )
@@ -186,7 +185,7 @@ def test_braces_in_the_prose_before_the_envelope_do_not_hide_it() -> None:
     """A live run lost most intents: prose like `delegate:{action_name}` was taken for the envelope."""
     envelope = _reply("alert", {"severity": "high", "summary": "explore lane stalled"})
     text = (
-        "The contract says delegate:{action_name} and propose_action:{action_name,predicted_gain_pct}; "
+        "The contract says delegate:{action_name} and request:{target_agent,kind}; "
         "an escalation is warranted.\n\n" + envelope
     )
     decoded = decode_intent_envelope(text)
@@ -240,7 +239,7 @@ async def test_instructions_and_every_turn_carry_the_whole_envelope_contract(
     await _backend(tmp_path).run("status?", system_prompt="You are the Coordinator.")
 
     instructions = captured["instructions"]
-    legal = ", ".join(sorted(t.value for t in _ORCHESTRATION_INTENTS))
+    legal = ", ".join(sorted(t.value for t in IntentType))
     # Carried on the first message: the runtime mapping, the system prompt, the output format, the exact legal names
     # (a live run emitted 'send_message:kernel'), and a payload written inline (a serialized one broke on 1 tick in 5).
     assert deepseek_session.DEEPSEEK_RUNTIME_MAPPING.strip() in instructions
@@ -264,8 +263,8 @@ async def test_a_changed_system_prompt_reaches_the_next_round(
     backend = _backend(tmp_path)
     await backend.run("status?", system_prompt="You are the Coordinator.")
     assert "You are the Coordinator." in captured["instructions"]
-    await backend.run("status?", system_prompt="You are the Critic.")
-    assert "You are the Critic." in captured["instructions"]
+    await backend.run("status?", system_prompt="You are the Coordinator of a resumed session.")
+    assert "You are the Coordinator of a resumed session." in captured["instructions"]
     assert captured["resets"] == 1
 
 
@@ -700,3 +699,18 @@ async def test_an_open_trajectory_span_owns_the_call_id(
 def test_a_turn_reporting_no_usage_reports_no_fields() -> None:
     """Zeroed counts would be indistinguishable from a turn that really cost nothing."""
     assert usage_from_events([{"type": "tool/call", "data": {"name": "read"}}]) == {}
+
+
+def test_a_compaction_s_summary_reports_the_tokens_of_its_own_model_call() -> None:
+    spent = {"inputTokens": 4, "outputTokens": 1837, "cacheReadTokens": 17535, "cacheWriteTokens": 11864}
+    summary = {"type": "compaction/summary", "data": {"model": "m", "usage": {**spent, "totalTokens": 31240}}}
+
+    assert compaction_usage(summary) == {
+        "input_tokens": 4,
+        "output_tokens": 1837,
+        "cache_read_input_tokens": 17535,
+        "cache_creation_input_tokens": 11864,
+    }
+    # A compaction that only pruned called no model, and a step's reply is not a compaction's.
+    assert compaction_usage({"type": "compaction/summary", "data": {"summary": []}}) is None
+    assert compaction_usage({"type": "assistant/message", "data": {"usage": spent}}) is None

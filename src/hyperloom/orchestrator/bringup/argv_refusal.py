@@ -43,9 +43,4 @@ def argv_invalid_observation(detail: str, *, session_dir: Path | None = None) ->
     )
 
 
-def is_argv_invalid(observation: BootObservation | None) -> bool:
-    """True when ``observation`` records a server argv the installed parser refused."""
-    return observation is not None and observation.producer == PRODUCER and observation.matched_marker == ARGV_INVALID
-
-
-__all__ = ["ARGV_INVALID", "PRODUCER", "argv_invalid_observation", "is_argv_invalid"]
+__all__ = ["ARGV_INVALID", "PRODUCER", "argv_invalid_observation"]

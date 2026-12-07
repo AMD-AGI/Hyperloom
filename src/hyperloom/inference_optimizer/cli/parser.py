@@ -16,7 +16,6 @@ from .optimize_args import (
     add_base_launch_arguments,
     add_cluster_arguments,
     add_conc_sweep_arguments,
-    add_critic_arguments,
     add_framework_agent_arguments,
     add_framework_arguments,
     add_gpu_partition_arguments,
@@ -25,6 +24,7 @@ from .optimize_args import (
     add_pd_topology_arguments,
     add_phase_budget_arguments,
     add_plateau_arguments,
+    add_prompt_arguments,
     add_recon_arguments,
     add_research_arguments,
     add_run_mode_arguments,
@@ -399,7 +399,12 @@ def _add_model_context_arguments(opt: argparse.ArgumentParser) -> None:
         ),
     )
     opt.add_argument("--max-ticks", type=int, default=None, help="Hard tick cap (None = unlimited; mostly for tests)")
-    opt.add_argument("--tick-interval-sec", type=float, default=0.0, help="Sleep between ticks (0 = no sleep)")
+    opt.add_argument(
+        "--tick-interval-sec",
+        type=float,
+        default=0.0,
+        help="Wait after each tick, ended early when a running action finishes or a stop arrives (0 = none)",
+    )
     opt.add_argument("--claude-model", type=str, default=_default_claude_model_env())
     opt.add_argument("--codex-model", type=str, default=_default_codex_model_env())
 
@@ -437,11 +442,7 @@ def _add_capacity_arguments(opt: argparse.ArgumentParser) -> None:
 
 
 def _add_specialist_arguments(opt: argparse.ArgumentParser) -> None:
-    """Add the specialist model, turn-cap and MCP-config flags of ``optimize``."""
-    from hyperloom.orchestrator.specialists.domains import (
-        DEFAULT_SPECIALIST_MAX_TURNS as _DEFAULT_SPECIALIST_MAX_TURNS,
-    )
-
+    """Add the specialist model and MCP-config flags of ``optimize``."""
     # Specialist model override; provider shape selects Claude or Codex.
     opt.add_argument(
         "--specialist-model",
@@ -451,15 +452,6 @@ def _add_specialist_arguments(opt: argparse.ArgumentParser) -> None:
         help="Generic model override for the selected specialist backend. "
         "When omitted, Codex specialists use --codex-model and Claude "
         "specialists use --claude-model. KB_design §3.5 §6.",
-    )
-    opt.add_argument(
-        "--specialist-max-turns",
-        dest="specialist_max_turns",
-        type=int,
-        default=_DEFAULT_SPECIALIST_MAX_TURNS,
-        help="Hard cap on LLM turns per specialist task (KB_design "
-        "§3.5 §6). On exhaustion the runner synthesises an empty "
-        "specialist_done (Inv-5.3).",
     )
     opt.add_argument(
         "--specialist-mcp-config",
@@ -499,7 +491,7 @@ def _build_parser() -> argparse.ArgumentParser:
     _add_model_context_arguments(opt)
     add_run_mode_arguments(opt)
     add_framework_agent_arguments(opt)
-    add_critic_arguments(opt)
+    add_prompt_arguments(opt)
     _add_custom_specialist_args(opt)
     add_kb_arguments(opt)
     add_service_arguments(opt)

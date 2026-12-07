@@ -18,17 +18,19 @@ from hyperloom_multibranch.contracts.blackboard import Role, Writer
 from hyperloom_multibranch.contracts.intent import Intent, IntentLayer, intent_fingerprint
 from hyperloom_multibranch.contracts.blackboard.peers import Validity, Verdict
 from hyperloom_multibranch.contracts.blackboard.records import (
+    REPLAY_TARGET,
     Claim,
     ClaimKey,
     DedupAnswer,
     BlackboardSnapshot,
+    JudgementWrite,
     OpShares,
     StartupBrief,
     TestRecord,
     TriedDirection,
 )
 from hyperloom_multibranch.contracts.blackboard.vocab import ClaimStatus, Conclusion, DedupStatus
-from hyperloom_multibranch.blackboard.changes import NO_CHANGE
+from hyperloom_multibranch.blackboard.changes import NO_CHANGE, describe_change
 from hyperloom_multibranch.blackboard import LocalBlackboard
 from hyperloom_multibranch.contracts.blackboard.records import REPLAY_TOOL, PeerReplay, WarmReplay
 from hyperloom_multibranch.blackboard.learning_search import (
@@ -36,8 +38,10 @@ from hyperloom_multibranch.blackboard.learning_search import (
     NOTES_HEADING,
     RetrievalLog,
     SessionLearnings,
+    note_lines,
+    notes_within,
 )
-from hyperloom_multibranch.blackboard.tests.factories import FakeClock, intent, request, result
+from hyperloom_multibranch.blackboard.tests.factories import TTL, FakeClock, delta, intent, judgement, request, result
 from hyperloom_multibranch.blackboard.tests.sessions import scripted_session
 from hyperloom_multibranch.blackboard.tools import (
     CEILING_OPS,
@@ -46,6 +50,8 @@ from hyperloom_multibranch.blackboard.tools import (
     MAX_LINES,
     MAX_REPLY_CHARS,
     PATCH_PAGE_CHARS,
+    RELATED_TITLE,
+    RELATED_WORK,
     BlackboardTool,
     lines,
     blackboard_tools,
@@ -59,15 +65,21 @@ from hyperloom_multibranch.blackboard.tools import (
 GEMM_ON_C0 = {"parent_commit": "c0", "target": "moe gemm", "mechanism": "tuned kernel", "layer": "kernel"}
 FLASH_ON_C1 = {"parent_commit": "c1", "target": "attention", "mechanism": "flash decode", "layer": "source"}
 TUNED = {"config": {"extra_server_args": "--max-num-seqs 256"}}
+SAMPLER_ON_C1 = {
+    "parent_commit": "c1",
+    "target": "sampler",
+    "mechanism": "top-k fusion",
+    "layer": "config",
+    "change": {"config": {"extra_server_args": "--enable-sampler-fusion"}},
+}
 LESSON = "lsn-0123456789ab"
 
 Tools = Callable[..., dict[str, BlackboardTool]]
+Open = Callable[..., LocalBlackboard]
 
 
 @pytest.fixture
-async def tools_of(tmp_path: Path) -> Tools:
-    clock = FakeClock()
-    root = tmp_path / "blackboard"
+async def tools_of(root: Path, clock: FakeClock) -> Tools:
     await scripted_session(root, clock)
 
     def bind(branch: str, briefing: object = None, learnings: object = None) -> dict[str, BlackboardTool]:
@@ -237,7 +249,7 @@ async def test_a_claim_is_the_handles_and_a_taken_one_is_refused_with_who_holds_
     released = await _call(s1, "release", **FLASH_ON_C1)
     again = await _call(s1, "release", **FLASH_ON_C1)
 
-    assert claimed.splitlines() == [
+    assert claimed.splitlines()[:2] == [
         "claimed attention / flash decode on c1 for s1, expires in 60s",
         f"intent fingerprint (submit tests with it): {intent_fingerprint('attention', 'flash decode', IntentLayer.SOURCE)}",
     ]
@@ -436,9 +448,111 @@ async def test_a_granted_claim_lists_this_sessions_learnings_about_its_direction
         change={"config": {"extra_server_args": "--enable-sampler-fusion"}},
     )
 
-    assert len(claimed) == 4 and claimed[2] == NOTES_HEADING
-    assert claimed[3].startswith(f"- [s2, pitfall about flash decode / block size] {pitfall} [")
-    assert len(plain.splitlines()) == 2 and plain.startswith("claimed sampler / top-k fusion on c1")
+    assert claimed[-2] == NOTES_HEADING
+    assert claimed[-1].startswith(f"- [s2, pitfall about flash decode / block size] {pitfall} [")
+    assert NOTES_HEADING not in plain and plain.startswith("claimed sampler / top-k fusion on c1")
+
+
+async def _start(open_as: Open, request_id: str, of: Intent, server_args: str) -> None:
+    """``of``'s branch claims it and the toolbox starts its test of ``server_args``, left in flight."""
+
+    change = delta(server_args)
+    claim = await open_as(Role.SPECIALIST_RUNTIME, of.branch).acquire(of, change.fingerprint(), ttl_seconds=TTL)
+    toolbox = open_as(Role.TOOLBOX)
+    await toolbox.write_request(request(request_id, of, change))
+    await toolbox.attach_request(claim.key, request_id)
+
+
+def _related(reply: str) -> list[str]:
+    found = reply.splitlines()
+    return found[found.index(RELATED_TITLE) + 1 :]
+
+
+async def test_a_granted_claim_lists_other_branches_work_with_its_state_and_change(
+    tools_of: Tools, open_as: Open
+) -> None:
+    norm = intent("s4", "c1", "rms norm", "fused kernel")
+    await open_as(Role.SPECIALIST_RUNTIME, "s4").acquire(norm, delta("--fuse-norm").fingerprint(), ttl_seconds=TTL)
+    await _start(open_as, "r6", intent("s4", "c1", "qkv projection", "single mmvq launch"), "--fuse-qkv")
+    await _start(open_as, "r7", intent("s4", "c1", "rope", "fused rotary", IntentLayer.SOURCE), "--fuse-rope")
+    await open_as(Role.TOOLBOX).write_result(result("r7"))
+    flat = judgement(0.3, ("r7",), verdict=Verdict.FLAT)
+    await open_as(Role.GATE).write_judgement(JudgementWrite("r7", flat, Conclusion.RECORDED_ONLY))
+    qkv, rope = describe_change(delta("--fuse-qkv")), describe_change(delta("--fuse-rope"))
+
+    related = _related(await _call(tools_of("s3"), "claim", **SAMPLER_ON_C1))
+
+    assert related[:3] == [
+        "- s4 claimed rms norm / fused kernel (kernel) on c1",
+        f"- r6 s4, in flight: qkv projection / single mmvq launch (kernel) on c1; {qkv}",
+        f"- r7 s4, flat +0.30%, recorded_only: rope / fused rotary (source) on c1; {rope}",
+    ]
+    assert any(line.startswith("- r2 s2, regressed -2.00%, recorded_only") for line in related[3:])
+
+
+async def test_a_granted_claim_lists_neither_its_own_branchs_work_nor_replays(
+    tools_of: Tools, open_as: Open, root: Path, clock: FakeClock
+) -> None:
+    s1 = tools_of("s1")
+    replay = Intent("s4", "c1", REPLAY_TARGET, "r2", IntentLayer.CONFIG)
+    await open_as(Role.SPECIALIST_RUNTIME, "s4").acquire(replay, delta("--replayed").fingerprint(), ttl_seconds=TTL)
+
+    unrelated = _related(await _call(s1, "claim", **FLASH_ON_C1))
+    again = _related(await _call(s1, "claim", **{**GEMM_ON_C0, "parent_commit": "c7"}, change=TUNED))
+    replaying = await _call(
+        tools_of("s5"), "claim", parent_commit="c1", target=REPLAY_TARGET, mechanism="r5", layer="config"
+    )
+    alone = LocalBlackboard(root.parent / "alone", Writer(Role.SPECIALIST_RUNTIME, "s1", "s1"), clock=clock)
+    lonely = {tool.name: tool for tool in blackboard_tools(alone, branch="s1", ttl_seconds=60.0)}
+
+    assert not any(line.startswith(("- r1 ", "- r4 ")) for line in unrelated)
+    assert any(line.startswith("- r2 s2, ") for line in unrelated)
+    assert not any(REPLAY_TARGET in line for line in unrelated)
+    assert again[0].startswith("- r4 s1, flat +0.30%, recorded_only: moe gemm / tuned kernel (kernel) on c1; ")
+    assert again[1].startswith("- r1 s1, improved +4.00%, committed as c1: moe gemm / tuned kernel (kernel) on c0; ")
+    assert sum(line.startswith(("- r1 ", "- r4 ")) for line in again) == 2
+    assert RELATED_TITLE not in replaying and replaying.startswith("claimed warm start / r5 on c1")
+    assert RELATED_TITLE not in await _call(lonely, "claim", **FLASH_ON_C1)
+
+
+async def test_a_granted_claims_list_is_capped_newest_first_and_fits_a_reply(tools_of: Tools, open_as: Open) -> None:
+    mechanism = "fuse the q, k and v matvecs of every decode step into one kernel launch so the gpu idles less"
+    for n in range(20):
+        await _start(open_as, f"q{n}", intent("s4", "c1", f"qkv projection {n}", mechanism), f"--fuse-qkv-{n}")
+
+    reply = await _call(tools_of("s3"), "claim", **SAMPLER_ON_C1)
+    related = _related(reply)
+
+    assert [line.split(" ", 2)[1] for line in related] == [f"q{n}" for n in range(19, 19 - RELATED_WORK, -1)]
+    assert all(", in flight: qkv projection " in line and len(line) <= LINE_CHARS for line in related)
+
+
+async def test_a_granted_claim_keeps_its_list_whole_and_drops_the_notes_that_do_not_fit(
+    tools_of: Tools, open_as: Open
+) -> None:
+    notes = [f"- note {n}: " + "the block size decides whether flash decode stalls " * 8 for n in range(5)]
+
+    class _Long:
+        async def about(
+            self, snapshot: BlackboardSnapshot, query: str, *, branch: str, room: int, family: object = None
+        ) -> list[str]:
+            return note_lines([notes[index] for index in notes_within(notes, room)])
+
+        def knows(self, lesson_id: str) -> bool:
+            return False
+
+    mechanism = "fuse the q, k and v matvecs of every decode step into one kernel launch so the gpu idles less"
+    for n in range(20):
+        await _start(open_as, f"q{n}", intent("s4", "c1", f"qkv projection {n}", mechanism), f"--fuse-qkv-{n}")
+
+    reply = await _call(tools_of("s3", learnings=_Long()), "claim", **SAMPLER_ON_C1)
+    after = _related(reply)
+    shown = after[RELATED_WORK:]
+
+    assert len(reply) <= MAX_REPLY_CHARS
+    assert [line.split(" ", 2)[1] for line in after[:RELATED_WORK]] == [f"q{n}" for n in range(19, 4, -1)]
+    assert shown[0] == NOTES_HEADING and 0 < len(shown) - 1 < len(notes)
+    assert shown[1:] == notes[: len(shown) - 1]
 
 
 async def test_the_learnings_tool_finds_this_sessions_and_what_its_finder_adds(tools_of: Tools) -> None:
@@ -481,6 +595,27 @@ async def test_a_claim_and_the_learnings_tool_log_what_they_showed_the_branch(to
         ("s1", "claim", "attention flash decode", 1),
         ("s1", "tool", "block size", 1),
     ]
+
+
+async def test_a_claims_log_line_names_just_the_notes_its_reply_had_room_for(
+    tools_of: Tools, open_as: Open, tmp_path: Path
+) -> None:
+    path = tmp_path / "reports" / LEARNINGS_LOG
+    s2 = tools_of("s2")
+    for n in range(5):
+        content = f"pitfall {n}: " + "the block size decides whether flash decode stalls " * 10
+        await _call(s2, "learn", kind="pitfall", content=content, target="flash decode", mechanism="block size")
+    mechanism = "fuse the q, k and v matvecs of every decode step into one kernel launch so the gpu idles less"
+    for n in range(20):
+        await _start(open_as, f"q{n}", intent("s4", "c1", f"qkv projection {n}", mechanism), f"--fuse-qkv-{n}")
+
+    reply = await _call(tools_of("s1", learnings=SessionLearnings(RetrievalLog(path))), "claim", **FLASH_ON_C1)
+    found = reply.splitlines()
+    shown = [line[line.rindex("[") + 1 : -1] for line in found[found.index(NOTES_HEADING) + 1 :]]
+    (logged,) = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+    assert len(reply) <= MAX_REPLY_CHARS and 0 < len(shown) < 5
+    assert logged["here"] == shown
 
 
 async def test_the_brief_comes_from_the_briefing_the_tools_are_given(tools_of: Tools) -> None:

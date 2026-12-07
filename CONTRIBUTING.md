@@ -11,7 +11,7 @@ Thank you for helping improve Hyperloom. This guide covers the expected workflow
 
 ## Proposing a new framework or platform
 
-Hyperloom includes external components (GEAK, TraceLens, IntelliKit, frameworks). Work bring-up for a new framework or platform through the owning components before integration code lands, and open a tracking issue for it. Owners are named in [`.github/CODEOWNERS`](.github/CODEOWNERS).
+Hyperloom includes external components (GEAK, TraceLens, frameworks). Work bring-up for a new framework or platform through the owning components before integration code lands, and open a tracking issue for it. Owners are named in [`.github/CODEOWNERS`](.github/CODEOWNERS).
 
 ## CI and documentation-only changes
 
@@ -24,7 +24,7 @@ This repository treats **documentation-only** pushes and pull requests the same 
 | **Pytest** (full suite with coverage reporting) | [`.github/workflows/tests-coverage.yml`](.github/workflows/tests-coverage.yml) (reads ``[tool.hyperloom.tests_coverage]`` / coverage config from ``pyproject.toml`` via inline Python) | Starts; the test shards do not run and the required `coverage (Python 3.x)` checks report success without measuring |
 | **CodeQL** | [`.github/workflows/codeql.yml`](.github/workflows/codeql.yml) | Does not start on **PR and push** (`paths-ignore`); the **weekly schedule** on the default branch still runs a full analysis |
 | **Ruff** (lint + format check) | [`.github/workflows/lint.yml`](.github/workflows/lint.yml) (`ruff check` / `ruff format --check` / `check_broad_suppress.py`; hard gate) | Runs (required check `ruff`) |
-| **Pylint** (errors-only) | [`.github/workflows/lint.yml`](.github/workflows/lint.yml) (`pylint --errors-only` on `hyperloom.inference_optimizer`, `hyperloom.orchestrator`, `hyperloom.agents.framework`, `hyperloom.agents.critic.runtime`, and `hyperloom.agents.quantization`; advisory `continue-on-error`) | Skipped (job condition) |
+| **Pylint** (errors-only) | [`.github/workflows/lint.yml`](.github/workflows/lint.yml) (`pylint --errors-only` on `hyperloom.inference_optimizer`, `hyperloom.orchestrator`, `hyperloom.agents.framework`, and `hyperloom.agents.quantization`; advisory `continue-on-error`) | Skipped (job condition) |
 | **Mypy** | [`.github/workflows/lint.yml`](.github/workflows/lint.yml) (advisory `continue-on-error`; config in `[tool.mypy]`) | Skipped (job condition) |
 
 The decision is made once per event by [`.github/workflows/code-changes.yml`](.github/workflows/code-changes.yml), which runs [`scripts/ci_code_changed.py`](scripts/ci_code_changed.py) and exposes `code=true|false` to the calling workflow. A workflow whose check is required on `main` must not use `paths-ignore` (a workflow that does not start leaves its required check pending forever); call `code-changes.yml` and condition its jobs instead. Other workflows may copy the `paths-ignore` block from `codeql.yml`.

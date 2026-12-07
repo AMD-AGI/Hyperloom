@@ -44,6 +44,9 @@ class _StubTaskRegistry:
         self._tasks: dict[str, Any] = {}
         self._by_idem: dict[str, Any] = {}
 
+    async def find_by_idempotency_key(self, idempotency_key: str):
+        return self._by_idem.get(idempotency_key)
+
     async def create_or_return_existing(self, spec):
         existing = self._by_idem.get(spec.idempotency_key)
         if existing is not None:
@@ -78,7 +81,6 @@ def coord(tmp_path: Path, monkeypatch) -> Coordinator:
     c.tasks = _StubTaskRegistry()
     c.knowledge_plane = None
     c._run_deadline = None
-    c._run_started_monotonic = None
 
     # KERNEL entry ends by handing rewrite control to a controller subprocess.
     async def _skip_controller(
@@ -206,8 +208,7 @@ def test_prelude_initial_roofline_boots_the_configuration_enablement_established
         {
             "extra_envs": {"SGLANG_DSA_KPOOL_HIP_RECENCY_FALLBACK": "1"},
             "extra_server_args": "--dsa-decode-backend triton",
-        },
-        source="kept_bench",
+        }
     )
     coord.shared_state.current_best = {"extra_envs": {"SGLANG_LATER_KEEP": "1"}}
 
@@ -384,7 +385,7 @@ async def test_a_condemned_stack_enqueues_no_analysis_at_all(coord: Coordinator)
     """
     coord.shared_state.gpu_trace_unsupported_reason = "no GPU kernels on this stack"
 
-    for reason in ("prelude_initial", "cycle_start", "kernel_entry_g1_abc", "close_post_opt"):
+    for reason in ("prelude_initial", "cycle_start", "kernel_entry_g1_abc"):
         assert await coord.phase_prelude.enqueue_internal_analysis_task(reason=reason) is None
 
     assert coord.tasks._tasks == {}
@@ -897,15 +898,10 @@ def test_roofline_watermark_ratio():
 _TRACE = "/runs/roofline/t/torch_trace/rank0.trace.json.gz"
 _PROFILED = {"status": "succeeded", "main_trace_path": _TRACE, "workspace": "/runs/roofline/t"}
 _ANALYSED = {"status": "ok", "hot_kernels": [], "trace_health_warnings": []}
-_SPLIT_FAILED = {
-    "status": "failed",
-    "error": "RuntimeError: trace_split_no_steady_state: TraceLens splitter produced no steady-state chunks; "
-    "refusing to run TraceLens analysis on the raw trace",
-}
 _ANALYSIS_TIMED_OUT = {
     "status": "failed",
     "error_class": "subprocess_timeout",
-    "error": "TimeoutExpired after 3600s: python tracelens_analysis.py",
+    "error": "TimeoutExpired after 3600s",
 }
 _NO_TRACE_FILES = {
     "status": "failed",
@@ -920,7 +916,6 @@ _TRANSIENT = {
 
 #: (profile result, trace analysis result) of a roofline whose failure recurs on the same configuration.
 _DETERMINISTIC_FAILURES = {
-    "trace_split_no_steady_state": (_PROFILED, _SPLIT_FAILED),
     "analysis_timeout": (_PROFILED, _ANALYSIS_TIMED_OUT),
 }
 
@@ -971,7 +966,7 @@ async def test_a_deterministic_roofline_failure_is_not_re_run_on_the_same_recipe
     state.current_best = {"action": "baseline", "tput": 100.0}
     await _fail_prelude_roofline(coord, *_DETERMINISTIC_FAILURES[failure])
 
-    for reason in ("cycle_start", "close_post_opt", "kernel_entry_g0_abc"):
+    for reason in ("cycle_start", "kernel_entry_g0_abc"):
         assert await coord.phase_prelude.enqueue_internal_analysis_task(reason=reason) is None, reason
     _past_the_watermark(state)
     assert await coord.phase_kernel.maybe_enqueue_watermark_roofline(reason="integrate_keep_watermark") is False
@@ -986,7 +981,7 @@ async def test_a_keep_re_arms_the_roofline_that_failed(coord: Coordinator):
     """A new recipe is a new input: the failure on the old one says nothing about it."""
     state = coord.shared_state
     state.current_best = {"action": "baseline", "tput": 100.0}
-    await _fail_prelude_roofline(coord, _PROFILED, _SPLIT_FAILED)
+    await _fail_prelude_roofline(coord, _PROFILED, _ANALYSIS_TIMED_OUT)
 
     state.current_best = {"action": "explore", "tput": 110.0, "extra_server_args": "--chunked-prefill-size 8192"}
     state.working_recipe_generation += 1
@@ -1025,7 +1020,7 @@ async def test_a_failed_baseline_arm_does_not_block_a_current_best_that_moved_of
     state = coord.shared_state
     state.current_best = {"action": "replay_warm_recipe", "tput": 120.0, "extra_server_args": "--enable-dp-attention"}
     state.working_recipe_generation = 1
-    await _fail_prelude_roofline(coord, _PROFILED, _SPLIT_FAILED)
+    await _fail_prelude_roofline(coord, _PROFILED, _ANALYSIS_TIMED_OUT)
 
     assert await coord.phase_prelude.enqueue_internal_analysis_task(reason="cycle_start") is not None
 
@@ -1039,9 +1034,9 @@ async def test_a_cancelled_initial_analysis_is_asked_for_again_until_its_keys_ru
     from hyperloom.orchestrator.state import task_registry
     from hyperloom.orchestrator.state.task_registry import TaskSpec
 
-    from .conftest import make_mock_critic_coordinator
+    from .conftest import make_idle_coordinator
 
-    c = make_mock_critic_coordinator(session_dir)
+    c = make_idle_coordinator(session_dir)
     state = c.shared_state
     now = datetime.now(timezone.utc)
     state.phase = ps.PHASE_PRELUDE

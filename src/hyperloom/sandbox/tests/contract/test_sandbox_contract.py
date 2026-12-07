@@ -28,16 +28,7 @@ from hyperloom.sandbox.socket import (
     SandboxDenied,
     SandboxGone,
 )
-
-
-def _wait_for_file(sandbox, path: str, seconds: float = 20.0) -> bytes:
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        try:
-            return sandbox.read_file(path)
-        except FileNotFoundError:
-            time.sleep(0.05)
-    raise AssertionError(f"{path} did not appear within {seconds}s")
+from hyperloom_common.tests.host_processes import read_when_present
 
 
 def _create(h, template: str, role: str, **kw):
@@ -64,7 +55,7 @@ def test_info_carries_platform_metadata(harness) -> None:
 def test_sealed_runner_answers_through_in_and_out(harness) -> None:
     sb = _create(harness, harness.sealed_template, "measurement")
     sb.write_file("/in/spec.json", b'{"id": 1}')
-    assert _wait_for_file(sb, "/out/status.json") == b'{"id": 1}'
+    assert read_when_present(sb, "/out/status.json", 20.0) == b'{"id": 1}'
     assert "status.json" in [e.name for e in sb.list_entries("/out")]
 
 
@@ -123,9 +114,9 @@ def test_a_key_only_sees_its_own_sandboxes(harness) -> None:
     sb = _create(harness, harness.dev_template, "dev", metadata={"hyperloom.purpose": "p"})
     assert harness.provider.connect(sb.sandbox_id, role="dev").sandbox_id == sb.sandbox_id
     with pytest.raises(SandboxGone):
-        harness.provider.connect(sb.sandbox_id, role="subrun")
+        harness.provider.connect(sb.sandbox_id, role="measurement")
     assert [i.sandbox_id for i in harness.provider.find({"hyperloom.purpose": "p"}, role="dev")] == [sb.sandbox_id]
-    assert harness.provider.find({"hyperloom.purpose": "p"}, role="subrun") == []
+    assert harness.provider.find({"hyperloom.purpose": "p"}, role="measurement") == []
     assert harness.provider.find({"hyperloom.purpose": "other"}, role="dev") == []
 
 

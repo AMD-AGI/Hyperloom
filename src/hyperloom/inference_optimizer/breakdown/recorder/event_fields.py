@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import functools
-import json
 from collections.abc import Iterable
 from typing import Any
 
@@ -14,14 +13,12 @@ from hyperloom_common.coerce import to_float, to_int, to_list, to_mapping
 from hyperloom_common.timeutil import now_iso
 
 __all__ = [
-    "MAX_EXT_BLOCK_BYTES",
     "MAX_HOT_KERNELS",
     "MAX_WARNING_MESSAGE_CHARS",
     "STATUS_ORDER",
     "analysis_artifacts",
     "analysis_detail",
     "bool_or_none",
-    "bounded_block",
     "clip",
     "failure_row",
     "graded_axes",
@@ -48,9 +45,6 @@ MAX_HOT_KERNELS = 15
 
 # Warning payloads carry long remediation prose.
 MAX_WARNING_MESSAGE_CHARS = 600
-
-# Ceiling for the open-ended blocks a tool fills freely (``route_ext``, per-step ``detail``).
-MAX_EXT_BLOCK_BYTES = 8192
 
 
 def clip(value: Any, limit: int = MAX_WARNING_MESSAGE_CHARS) -> str:
@@ -85,9 +79,9 @@ def graded_axes(source: Any) -> dict[str, Any]:
     present.
 
     Recorded beside a round's output-axis figures rather than instead of them: an AgentX session is ranked on the
-    median interactivity percentile with the slow tail and total token throughput held as guards, and none of that is
-    recoverable from the output axis -- on the canonical corpus the two throughputs differ by roughly two orders
-    of magnitude.
+    median interactivity percentile with the slow tail, total token throughput and decode speed held as guards, and
+    none of that is recoverable from the output axis -- on the canonical corpus the two throughputs differ by roughly
+    two orders of magnitude.
     """
     from hyperloom.common.perf_metric import GRADED_AXIS_KEYS, graded_axes_of
 
@@ -103,11 +97,11 @@ def summarize_hot_kernels(rows: Any) -> dict[str, Any]:
         top.append(
             {
                 "name": clip(row.get("name"), 200),
-                "op_name": clip(row.get("op_name"), 200),
-                "category": str(row.get("category") or ""),
-                "gpu_time_us": to_float(row.get("gpu_time_us")),
+                "op_name": clip(row.get("op"), 200),
+                "category": str(row.get("kernel_category") or ""),
+                "gpu_time_us": to_float(row.get("duration_us")),
                 "gpu_pct": to_float(row.get("gpu_pct")),
-                "count": to_int(row.get("count")),
+                "count": to_int(row.get("call_count")),
             }
         )
     return {"count": len(candidates), "top": top}
@@ -133,28 +127,6 @@ def summarize_warnings(rows: Any) -> list[dict[str, Any]]:
             }
         )
     return out
-
-
-def bounded_block(value: Any, *, label: str, limit_bytes: int = MAX_EXT_BLOCK_BYTES) -> Any:
-    """Drop an open-ended sub-block that would blow up the event payload."""
-    if not isinstance(value, (dict, list)):
-        return value
-    try:
-        size = len(json.dumps(value, ensure_ascii=False, default=str))
-    except (TypeError, ValueError):
-        return {"omitted": True, "reason": f"{label} is not JSON-serializable"}
-    if size <= limit_bytes:
-        return value
-    shape: dict[str, Any] = {
-        "omitted": True,
-        "reason": f"{label} exceeded {limit_bytes} bytes",
-        "bytes": size,
-    }
-    if isinstance(value, dict):
-        shape["keys"] = sorted(str(key) for key in value)[:40]
-    else:
-        shape["length"] = len(value)
-    return shape
 
 
 #: Action statuses from worst to best, for the event types whose event holds an
@@ -207,40 +179,23 @@ def failure_row(
 
 
 def analysis_artifacts(result: dict[str, Any]) -> dict[str, Any]:
-    """Project the artifact paths a ``trace_analyze`` result surfaces, absent ones as ``""``."""
+    """Project the artifact paths a trace analysis result surfaces, absent ones as ``""``."""
     return {
-        "trace_report_path": str(result.get("trace_report_path") or ""),
-        "analysis_report_path": str(result.get("analysis_report_path") or ""),
-        "candidates_path": str(result.get("candidates_path") or ""),
-        "kernel_roofline_path": str(result.get("kernel_roofline_path") or ""),
-        "tracelens_summary_path": str(result.get("tracelens_summary_path") or ""),
-        "cli_log_path": str(result.get("cli_log_path") or ""),
+        key: str(result.get(key) or "")
+        for key in ("trace_report_path", "candidates_path", "kernel_roofline_path", "ops_csv_path", "trace_digest_path")
     }
 
 
 def analysis_detail(result: Any) -> dict[str, Any]:
-    """Project one ``trace_analyze`` result into the shared detail block.
+    """Project one trace analysis result into the roofline event's detail block.
 
-    ``route`` and ``tool`` both come from ``_build_analysis_meta`` -- the agent
-    route reports ``agent`` / ``tracelens``, the no-LLM route ``non-llm`` /
-    ``tracelens`` -- so keeping both preserves routing policy and tool
-    provenance. Tool-specific output stays in ``route_ext``.
+    ``tool`` is ``trace_digest``; docs/reference/session-breakdown.md lists the blocks older events also carry.
     """
     payload = to_mapping(result)
     meta = to_mapping(payload.get("analysis_meta"))
     return {
-        "route": str(meta.get("route") or ""),
         "tool": str(meta.get("tool") or ""),
-        "tool_run_id": str(payload.get("run_id") or ""),
-        "steady_state": bounded_block(to_mapping(meta.get("steady_state")), label="steady_state"),
-        "preflight": bounded_block(to_mapping(meta.get("preflight")), label="preflight"),
-        "split": bounded_block(to_mapping(meta.get("split")), label="split"),
-        "selection": bounded_block(to_mapping(meta.get("selection")), label="selection"),
-        "steps": bounded_block(
-            [to_mapping(row) for row in to_list(meta.get("steps")) if isinstance(row, dict)],
-            label="steps",
-        ),
-        "route_ext": bounded_block(to_mapping(meta.get("route_ext")), label="route_ext"),
+        "duration_sec": meta.get("duration_sec"),
         "hot_kernels": summarize_hot_kernels(payload.get("hot_kernels_top15") or payload.get("hot_kernels")),
         "warnings": summarize_warnings(payload.get("trace_health_warnings")),
         "artifacts": analysis_artifacts(payload),

@@ -9,9 +9,9 @@ family first, the same family before the same target (:func:`kinship`), then by 
 direction the learning is about counting double; among equals the newer comes first. A word is lower-cased, and a
 compound one, such as a server flag, also counts as each of its parts, so ``--cuda-graph-max-bs`` matches a query for
 "cuda graph"; a number under four digits, the batch size or concurrency nearly every learning mentions, does not count.
-A granted claim lists :data:`NOTES` notes about its direction, this session's and past sessions' in one list.
-:class:`LearningFinder` is what the tools ask for learnings: :class:`SessionLearnings` answers from this session
-alone, the knowledge package's ``LearningRecall`` adds past sessions' from the Experience KB, and RSI's
+A granted claim lists :data:`NOTES` notes about its direction, this session's and past sessions' in one list, those
+its reply has room for. :class:`LearningFinder` is what the tools ask for learnings: :class:`SessionLearnings` answers
+from this session alone, the knowledge package's ``LearningRecall`` adds past sessions' from the Experience KB, and RSI's
 ``LessonRecall`` past sessions' lessons from the lesson pool, which a learning of this session may revise or retire.
 
 Given a :class:`RetrievalLog`, a finder appends one :data:`LEARNINGS_LOG_FORMAT` line per retrieval: when, to which
@@ -130,10 +130,11 @@ class LearningFinder(Protocol):
         """The learnings that bear on ``query`` for ``branch``, as headed lines; empty when none does."""
 
     async def about(
-        self, snapshot: BlackboardSnapshot, query: str, *, branch: str, family: Family | None = None
+        self, snapshot: BlackboardSnapshot, query: str, *, branch: str, room: int, family: Family | None = None
     ) -> list[str]:
         """What ``branch``'s granted claim lists about its direction ``query`` of ``family``: :data:`NOTES` notes in
-        one list under :data:`NOTES_HEADING`, logged as one retrieval; empty when nothing bears on it."""
+        one list under :data:`NOTES_HEADING`, those that fit ``room`` characters (:func:`notes_within`), logged as one
+        retrieval of just those; empty when none bears on it or fits."""
 
     def knows(self, lesson_id: str) -> bool:
         """Whether ``lesson_id`` names a past session's lesson, live, that a learning of this session may revise or
@@ -289,15 +290,29 @@ def render_session_learning(record: LearningRecord, snapshot: BlackboardSnapshot
     return f"- [{learning.branch}, {learning.kind.value}{about}] {learning.content}{evidence} [{record.entry_id}]"
 
 
-def fit_lines(lines: Sequence[str], max_chars: int) -> list[str]:
-    """Whole lines, in order, within ``max_chars``; a line that does not fit is left out and the next ones tried."""
+def _fitting(lines: Sequence[str], max_chars: int) -> list[int]:
+    """The indices of the whole lines, in order, within ``max_chars``; a line that does not fit is left out and the next
+    ones tried."""
 
     kept, used = [], 0
-    for line in lines:
+    for index, line in enumerate(lines):
         if used + len(line) + 1 <= max_chars:
-            kept.append(line)
+            kept.append(index)
             used += len(line) + 1
     return kept
+
+
+def fit_lines(lines: Sequence[str], max_chars: int) -> list[str]:
+    """The whole lines of ``lines``, in order, within ``max_chars`` (:func:`_fitting`)."""
+
+    return [lines[index] for index in _fitting(lines, max_chars)]
+
+
+def notes_within(rendered: Sequence[str], room: int) -> list[int]:
+    """The indices of the notes of ``rendered`` that fit, whole and under :data:`NOTES_HEADING`, in ``room`` characters
+    after a line break; none when no note fits, so a reply never ends on the heading."""
+
+    return _fitting(rendered, room - len(NOTES_HEADING) - 1)
 
 
 class SessionLearnings:
@@ -326,12 +341,17 @@ class SessionLearnings:
         return [SESSION_HEADING, *rendered] if rendered else []
 
     async def about(
-        self, snapshot: BlackboardSnapshot, query: str, *, branch: str, family: Family | None = None
+        self, snapshot: BlackboardSnapshot, query: str, *, branch: str, room: int, family: Family | None = None
     ) -> list[str]:
-        """This session's :data:`NOTES` best matches under :data:`NOTES_HEADING`; empty when none matched."""
+        """This session's :data:`NOTES` best matches that fit ``room`` under :data:`NOTES_HEADING`; empty when none
+        matched or fits."""
 
-        found = self.here(snapshot, Retrieval(branch, RetrievalSource.CLAIM, query), limit=NOTES, family=family)
-        return note_lines([render_session_learning(record, snapshot) for record in found])
+        found = session_matches(snapshot, query, limit=NOTES, family=family)
+        rendered = [render_session_learning(record, snapshot) for record in found]
+        kept = notes_within(rendered, room)
+        if self.log is not None:
+            self.log.record(snapshot, Retrieval(branch, RetrievalSource.CLAIM, query), [found[index] for index in kept])
+        return note_lines([rendered[index] for index in kept])
 
     def knows(self, lesson_id: str) -> bool:
         """``False``: this finder holds no past session's lesson."""
@@ -366,6 +386,7 @@ __all__ = [
     "learning_family",
     "names",
     "note_lines",
+    "notes_within",
     "note_score",
     "outcome_of",
     "query_family",

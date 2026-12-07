@@ -1,13 +1,11 @@
 # triton2flydsl softmax rewrite task.
 #
-# Task-format metadata (mirrors the AgentKernelArena triton2flydsl task layout).
 # The actual end-to-end run is launched by run_example.sh via
 # `kernelforge forge-rewrite-by-flydsl`, which drives the port + optimize.
 #
-# Unlike a plain forge-loop task, this driver uses the forge stdout contract
-# (--bench-mode / --ref-bench-mode / --profile-run) rather than
-# the arena --compile/--correctness/--full-benchmark harness: the rewrite pipeline
-# needs to time BOTH the source kernel (oracle/baseline) and the FlyDSL candidate.
+# This driver uses the forge stdout contract (--bench-mode / --ref-bench-mode /
+# --profile-run): the rewrite pipeline needs to time BOTH the source kernel
+# (oracle/baseline) and the FlyDSL candidate.
 
 # Source kernel to rewrite (protected; read-only reference + live oracle).
 source_file_path:

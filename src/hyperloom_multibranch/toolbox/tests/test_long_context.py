@@ -20,14 +20,11 @@ from hyperloom.contracts.long_context import (
     PROMPT_OK,
     LongContextRoot,
 )
-from hyperloom.contracts.measurement import Purpose, TestKind
 from hyperloom.measure.long_context.plan import LONG_CONTEXT_DIR, OUTPUTS_FILE
-from hyperloom.measure.long_context.rounds import CheckServer, run_long_context
+from hyperloom.measure.long_context.rounds import Serving, run_long_context
 from hyperloom.measure.long_context.prompts import PER_TASK
 from hyperloom.measure.long_context.tests.support import LENGTH, PROMPTS, FakeServer, prompt_set, staged_plan
-from hyperloom.measure.points import AcceptedMeasurement
-from hyperloom.measure.short_prompts.rounds import Serving
-from hyperloom_multibranch.toolbox.acceptance import Acceptance, AcceptanceSetup
+from hyperloom_multibranch.toolbox.acceptance import AcceptanceSetup
 from hyperloom_multibranch.toolbox.leased_toolbox import with_long_context
 from hyperloom_multibranch.toolbox.long_context import (
     LONG_CONTEXT_ENV,
@@ -40,9 +37,9 @@ from hyperloom_multibranch.toolbox.long_context import (
     rederive,
     staged_long_context,
 )
-from hyperloom_multibranch.toolbox.short_prompts import no_patch_files
+from hyperloom_multibranch.toolbox.check_triggers import no_patch_files
 from hyperloom_multibranch.toolbox.tests.helpers import IMAGE, FakeRepo, req
-from hyperloom_multibranch.toolbox.tests.test_short_prompts import PARENT, _accepted, _Planner
+from hyperloom_multibranch.toolbox.tests.test_check_lines import PARENT, _Planner
 
 SETUP = LongContextSetup("long-context-test", "a" * 64, LENGTH)
 NIAH = ("niah_single", "niah_multikey")
@@ -66,7 +63,7 @@ def _landed(tmp_path: Path, *, served: int | None = 4096, **server: object) -> t
     """The output directory a runner leaves after a check whose server behaves as ``server`` says."""
     plan = staged_plan(tmp_path / "cache")
     with FakeServer(**server) as fake:  # type: ignore[arg-type]
-        asyncio.run(run_long_context(plan, prompt_set(), _Host(fake), tmp_path / "out", server=CheckServer(served)))
+        asyncio.run(run_long_context(plan, prompt_set(), _Host(fake), tmp_path / "out", served_context=served))
     return tmp_path / "out", plan
 
 
@@ -93,44 +90,6 @@ def test_a_request_that_forces_the_check_gets_the_plan_the_setup_names_and_says_
         *vars(SETUP).values(),
     )
     assert (plan.max_new_tokens, plan.concurrency, plan.trigger) == (128, 4, ("request long_context_check",))
-
-
-@pytest.mark.parametrize("forced", [None, False])
-def test_a_request_that_does_not_force_the_check_and_touches_no_lever_runs_none(forced) -> None:
-    assert _decided(req(long_context_check=forced)) is None
-
-
-def test_a_toolbox_with_no_prompt_set_and_a_kind_the_check_does_not_cover_run_none() -> None:
-    assert _decided(req(long_context_check=True), None) is None
-    assert _decided(req(long_context_check=True, kind=TestKind.PROFILE)) is None
-    assert _decided(req(purpose=Purpose.FINAL)) is not None
-
-
-class _Accept:
-    @staticmethod
-    def prepare(request, setup, accepted) -> object:
-        acceptance = Acceptance(
-            AcceptanceSetup(FakeRepo(None), _Planner(accepted), IMAGE, long_context=setup),  # type: ignore[arg-type]
-            is_accepted=lambda _id: True,
-        )
-        return asyncio.run(acceptance.prepare(request))
-
-
-def test_acceptance_hands_the_executor_the_plan_with_the_accepted_measurement(tmp_path) -> None:
-    prepared = _Accept.prepare(req(long_context_check=True), SETUP, _accepted(tmp_path))
-
-    environment = prepared.environment  # type: ignore[attr-defined]
-    assert isinstance(environment, AcceptedMeasurement) and environment.long_context is not None
-    assert environment.short_prompts is None and environment.points == (tmp_path / "point.yaml",)
-    assert _Accept.prepare(req(), SETUP, _accepted(tmp_path)).environment.long_context is None  # type: ignore[attr-defined]
-    assert _Accept.prepare(req(long_context_check=True), None, _accepted(tmp_path)).environment.long_context is None  # type: ignore[attr-defined]
-
-
-def test_a_planner_whose_accepted_measurement_cannot_carry_a_plan_is_left_as_it_is() -> None:
-    accepted = {"env": "x"}
-
-    assert _Accept.prepare(req(long_context_check=True), SETUP, accepted).environment is accepted  # type: ignore[attr-defined]
-    assert PARENT
 
 
 # --- switched on -----------------------------------------------------------------------------------------------------
@@ -277,22 +236,6 @@ def test_a_check_derived_again_from_the_verified_bundle_agrees_with_the_one_reco
     assert first_difference(recorded, rederive(recorded, directory)) is None
     with_root = replace(recorded, root=root)
     assert first_difference(with_root, rederive(with_root, directory)) is None, "the root's reading is other bundles'"
-
-
-def test_a_recorded_score_the_bundles_answers_do_not_support_is_named(tmp_path) -> None:
-    directory, plan = _landed(tmp_path, broken={"words"})
-    recorded = long_context_of(plan, directory)  # type: ignore[arg-type]
-    inflated = replace(
-        recorded,
-        passed=PROMPTS,
-        score=1.0,
-        tasks=tuple(replace(t, passed=t.n, score=1.0) for t in recorded.tasks),
-        prompts=tuple(replace(p, passed=True) for p in recorded.prompts),
-    )
-
-    message = first_difference(inflated, rederive(recorded, directory))
-
-    assert message == f"long_context.passed: recorded {PROMPTS}, the bundle's outputs give {PROMPTS - PER_TASK}"
 
 
 def test_an_answer_changed_in_the_bundle_after_the_record_was_made_is_found(tmp_path) -> None:

@@ -15,21 +15,13 @@ from hyperloom.contracts.measurement import TestResult, Validity
 from hyperloom.measure.archive import ArchiveError
 from hyperloom.measure.bundle import RecordedBundle, RejectReason, ResultRejected
 from hyperloom.measure.hosted_log import STATE_FINISHED, Record
-from hyperloom.measure.tests.hosted_fixtures import Rig, make_rig, point_yaml
+from hyperloom.measure.tests.hosted_fixtures import Rig, point_yaml
 from hyperloom_multibranch.contracts.gate import ResultUnverified
 from hyperloom_multibranch.toolbox.hosted_executor import HostedExecutor
 from hyperloom_multibranch.toolbox.tests.helpers import build
 from hyperloom_multibranch.toolbox.tests.test_hosted_executor import POLICY, PointPlanner, _run
 
 THROUGHPUT = "output_throughput"
-
-
-@pytest.fixture
-def rig(tmp_path: Path):
-    made = make_rig(tmp_path)
-    yield made
-    made.backend.close()
-    made.provider.close()
 
 
 async def _accepted(tmp_path: Path, r: Rig, **fake: object) -> tuple[HostedExecutor, TestResult]:
@@ -335,13 +327,11 @@ FOREIGN_REASON = (
 KEPT_BESIDE_A_PROCESS = {"state": "foreign", "reason": FOREIGN_REASON, "checks": 5}
 
 
-async def test_a_result_kept_beside_a_process_by_a_guard_that_observes_reverifies_with_its_warning(
-    tmp_path: Path, rig
-) -> None:
+async def test_a_result_kept_beside_a_process_reverifies_with_its_warning(tmp_path: Path, rig) -> None:
     executor, result = await _accepted(tmp_path, rig, fake_card_occupancy=json.dumps(KEPT_BESIDE_A_PROCESS))
 
     assert result.nonfatal_warnings == (
-        f"foreign_process_on_card, kept because the card guard only observes: {FOREIGN_REASON}",
+        f"foreign_process_on_card, a process outside the test was seen on its cards and the result kept: {FOREIGN_REASON}",
     )
     assert executor.difference(result) is None
 
@@ -360,7 +350,9 @@ async def test_a_clean_result_that_claims_the_warning_of_a_process_is_named(tmp_
 
     forged = replace(
         result,
-        nonfatal_warnings=(f"foreign_process_on_card, kept because the card guard only observes: {FOREIGN_REASON}",),
+        nonfatal_warnings=(
+            f"foreign_process_on_card, a process outside the test was seen on its cards and the result kept: {FOREIGN_REASON}",
+        ),
     )
 
     difference = executor.difference(forged)

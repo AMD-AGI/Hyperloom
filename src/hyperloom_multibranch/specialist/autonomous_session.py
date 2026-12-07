@@ -715,7 +715,7 @@ class AutonomousSession:
 
     async def _warn_disabled(self, kept: KeptChange) -> None:
         """Warn, in the log and on the branch, of each server flag the keep is imported without because a variable it
-        sets needs it off (``FLAG_CONFLICTS``): a flag the launch set is turned off."""
+        sets needs it off (``flag_conflicts``): a flag the launch set is turned off."""
 
         for flag, setting in kept.disabled.items():
             said = f"keep {kept.seq} is imported without {flag}, which was set: {setting} needs it off"
@@ -951,8 +951,8 @@ class AutonomousSession:
     async def _retraction(self, request: TestRequest, retraction: Retraction, watch: KeepWatch) -> TestRequest:
         """``request`` as the test of a retraction: it carries what it retracts (``RETRACTION_ID``, a
         :class:`RetractionRef` naming the commit of the first import that carried the retracted keep), so the judge
-        holds it to the rule's errors, guards and accuracy and, under a rule whose tests can run them, its consistency
-        checks, and not to its speed, and the gate records what it undoes; it asks for both consistency checks."""
+        holds it to the rule's errors, guards and accuracy and, under a rule whose tests can run it, its long-context
+        check, and not to its speed, and the gate records what it undoes; it asks for the long-context check."""
 
         first = min((int(seq) for seq in watch.imported if int(seq) >= retraction.keep))
         snapshot = await self._place.blackboard.snapshot()
@@ -963,7 +963,6 @@ class AutonomousSession:
         return replace(
             request,
             attachments=(*request.attachments, attachment),
-            consistency_check=True,
             long_context_check=True,
         )
 

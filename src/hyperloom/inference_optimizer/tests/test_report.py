@@ -450,7 +450,7 @@ def test_report_performance_summary_does_not_alias_live_measurements(report_perf
 
 # ---- _extract_executive_summary ----
 def test_extract_exec_summary_no_path():
-    assert "no analysis.md" in rp._extract_executive_summary("")
+    assert "no trace digest" in rp._extract_executive_summary("")
 
 
 def test_extract_exec_summary_missing_file(tmp_path):
@@ -464,16 +464,12 @@ def test_extract_exec_summary_no_block(tmp_path):
     assert "does not contain" in rp._extract_executive_summary(str(md))
 
 
-def test_extract_exec_summary_present_and_image_stripped(tmp_path):
+def test_extract_exec_summary_stops_at_the_next_section(tmp_path):
     md = tmp_path / "a.md"
-    md.write_text(
-        "## Executive Summary\n![chart](data:image/png;base64,AAAA)\ncompute 70%\n## Next Section\nignored\n",
-        encoding="utf-8",
-    )
+    md.write_text("## Executive Summary\n- GPU span 10.0 ms\n## decode\nignored\n", encoding="utf-8")
     out = rp._extract_executive_summary(str(md))
-    assert "Executive Summary" in out
-    assert "[image stripped]" in out
-    assert "Next Section" not in out
+    assert "GPU span" in out
+    assert "decode" not in out
 
 
 def test_extract_exec_summary_truncates(tmp_path):
@@ -510,15 +506,13 @@ def test_read_ko_summary_totals_missing(tmp_path):
 
 # ---- _highlight ----
 def test_highlight_topics():
-    assert "action_name" in rp._highlight({"action_name": "x"}, "proposal", "a")["summary"]
-    assert "verdict" in rp._highlight({"verdict": "keep", "reasoning": "ok"}, "review_verdict", "a")["summary"]
-    assert (
-        "kind" in rp._highlight({"kind": "k", "action_name": "n", "task_id": "12345678abc"}, "decision", "a")["summary"]
-    )
-    dr = rp._highlight(
-        {"kind": "k", "state": "s", "result": {"output_throughput": 1, "decision": "keep"}}, "delegated_result", "a"
-    )
-    assert "tput=1" in dr["summary"]
+    booked = {"task_id": "t", "kind": "k", "state": "s"}
+    assert rp._highlight(booked, "delegated_result", "a") == {
+        "topic": "delegated_result",
+        "from_agent": "a",
+        "summary": "kind=k state=s",
+        "payload": booked,
+    }
     assert "status" in rp._highlight({"kind": "k", "status": "ok"}, "response", "a")["summary"]
     assert "sev" in rp._highlight({"severity": "high", "summary": "boom"}, "alert", "a")["summary"]
     # fallback branch

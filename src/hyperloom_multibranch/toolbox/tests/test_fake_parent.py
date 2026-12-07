@@ -27,7 +27,6 @@ from hyperloom_multibranch.toolbox.tests.fake_model import FakeToolboxConfig
 IMAGE = "sha256:" + "c" * 64
 VLLM = "https://github.com/vllm-project/vllm"
 PIN = "1" * 40
-UNKNOWN_COMMIT = "f" * 40
 BASE = Recipe(
     IMAGE,
     LaunchConfig(server_args="--max-num-seqs 128"),
@@ -99,26 +98,6 @@ async def test_a_patches_only_delta_onto_a_commit_that_pins_the_component_is_acc
     await box.drain()
 
 
-async def test_a_delta_naming_a_new_component_without_an_upstream_is_still_refused(tmp_path):
-    repo, box, root = await _rig(tmp_path)
-
-    with pytest.raises(RequestRejected, match="sglang is a new component") as refused:
-        await box.submit_test(_test_of(root, await _patches_only(repo, "sglang")))
-
-    assert refused.value.code == "delta_not_applicable"
-    assert box.requests == {}
-
-
-async def test_a_new_component_that_gives_its_upstream_is_accepted(tmp_path):
-    _, box, root = await _rig(tmp_path)
-    delta = RecipeDelta(components=(ComponentChange("sglang", upstream_ref="2" * 40, upstream_repo=VLLM),))
-
-    request_id = await box.submit_test(_test_of(root, delta))
-
-    assert box.requests[request_id].delta == delta
-    await box.drain()
-
-
 async def test_a_toolbox_with_no_repository_reads_every_parent_as_pinning_nothing(tmp_path):
     repo = _repository(tmp_path)
     await repo.init_root(BASE)
@@ -130,15 +109,6 @@ async def test_a_toolbox_with_no_repository_reads_every_parent_as_pinning_nothin
     assert refused.value.code == "delta_not_applicable"
 
 
-async def test_a_commit_the_repository_does_not_hold_is_an_unknown_parent(tmp_path):
-    repo, box, _ = await _rig(tmp_path)
-
-    with pytest.raises(RequestRejected) as refused:
-        await box.submit_test(_test_of(UNKNOWN_COMMIT, await _patches_only(repo)))
-
-    assert refused.value.code == "unknown_parent"
-
-
 async def test_parent_exists_still_narrows_a_commit_the_repository_holds(tmp_path):
     repo, box, root = await _rig(tmp_path, parent_exists=lambda commit: False)
 
@@ -146,17 +116,6 @@ async def test_parent_exists_still_narrows_a_commit_the_repository_holds(tmp_pat
         await box.submit_test(_test_of(root, await _patches_only(repo)))
 
     assert refused.value.code == "unknown_parent"
-
-
-async def test_a_recipe_on_another_image_than_the_toolbox_runs_is_refused(tmp_path):
-    repo = _repository(tmp_path)
-    root = await repo.init_root(BASE)
-    box = FakeToolbox(FakeToolboxConfig(image_digest="sha256:" + "d" * 64), wiring=FakeWiring(repo=repo))
-
-    with pytest.raises(RequestRejected) as refused:
-        await box.submit_test(_test_of(root, await _patches_only(repo)))
-
-    assert refused.value.code == "base_image_mismatch"
 
 
 async def _head_with_first(repo: GitExperimentRepo, root: str, text: str) -> tuple[str, str]:

@@ -12,7 +12,6 @@ from hyperloom.common.concurrencies import parse_concurrencies
 from hyperloom.common.workload_defaults import DEFAULT_PRECISION
 
 from .. import framework_registry
-from .backends import CRITIC_PROTOCOL_CHOICES
 from .benchmark_config import add_benchmark_argument
 
 
@@ -435,46 +434,11 @@ def add_framework_agent_arguments(opt: argparse.ArgumentParser) -> None:
     )
 
 
-def add_critic_arguments(opt: argparse.ArgumentParser) -> None:
-    """Add the Critic backend, protocol and prompt-override flags of ``optimize``."""
-    # Critic backend selection; flags are aliases setting the same dest.
-    opt.add_argument(
-        "--critic-mock",
-        dest="critic_backend",
-        action="store_const",
-        const="mock",
-        default=None,
-        help="Force the always-approve mock Critic (offline / smoke tests).",
-    )
-    opt.add_argument(
-        "--critic-agent",
-        dest="critic_backend",
-        action="store_const",
-        const="agent",
-        help="Force the critic-agent runtime backend (KB + session memory + "
-        "review_constraints). Requires CRITIC_AGENT_ROOT or a sibling "
-        "$REPO_ROOT/critic-agent/ directory.",
-    )
-    opt.add_argument(
-        "--critic-protocol",
-        dest="critic_protocol",
-        choices=CRITIC_PROTOCOL_CHOICES,
-        default="auto",
-        help="Protocol for the Critic's review inference. 'openai' uses the "
-        "OpenAI SDK; 'anthropic' uses the Messages API, or the Claude CLI when a "
-        "CLAUDE_CODE_OAUTH_TOKEN subscription is the only credential. "
-        "'auto' (default) reviews with the orchestration model over the protocol "
-        "orchestration runs on; an explicit value reviews with that side's model "
-        "(CLAUDE_MODEL or CODEX_MODEL) and fails at startup when that side has no "
-        "credential. Preflight sends the review model one request and refuses to "
-        "start when it does not answer; there is no fallback model. "
-        "Ignored (with a warning) under --critic-mock, which runs no review "
-        "inference.",
-    )
+def add_prompt_arguments(opt: argparse.ArgumentParser) -> None:
+    """Add the Orchestration prompt-override flag of ``optimize``."""
     opt.add_argument(
         "--orch-prompt", type=str, default=None, help="Override Orchestration system prompt (file path or inline)"
     )
-    opt.add_argument("--critic-prompt", type=str, default=None, help="Override Critic system prompt")
 
 
 def add_kb_arguments(opt: argparse.ArgumentParser) -> None:
@@ -562,9 +526,11 @@ def add_research_arguments(opt: argparse.ArgumentParser) -> None:
         help="Select which analysis action the Coordinator enqueues at "
         "PRELUDE bootstrap and on every +10%% watermark crossing. "
         "Default on: ``roofline`` (composite profile + "
-        "trace_analyze + analysis.md). Pass ``--no-enable-roofline`` "
+        "trace_analyze + trace digest). Pass ``--no-enable-roofline`` "
         "to use plain ``profile`` instead (lighter — captures the "
-        "trace only, skips trace_analyze). Behaviour is otherwise "
+        "trace only, skips trace_analyze): the session then has no "
+        "trace analysis, trace digest or hot-kernel list unless the "
+        "block-FP8 GEMM shape capture runs one. Scheduling is "
         "identical (same idempotency keys, same pending-task "
         "dispatch gate, same watermark anchor update).",
     )
@@ -577,9 +543,8 @@ def add_research_arguments(opt: argparse.ArgumentParser) -> None:
         "every --research-scout-interval optimisation rounds) that "
         "collects proven priors — reference launch scripts, model "
         "config.json architecture features, and cross-framework / "
-        "NVIDIA research — into ``research_hints.md`` and seeds "
-        "high-priority gaps. Default on; pass ``--no-research-scout`` "
-        "to disable the whole feature.",
+        "NVIDIA research — into ``research_hints.md``. Default on; "
+        "pass ``--no-research-scout`` to disable the whole feature.",
     )
     opt.add_argument(
         "--research-scout-interval",
@@ -613,11 +578,11 @@ def add_recon_arguments(opt: argparse.ArgumentParser) -> None:
         action=argparse.BooleanOptionalAction,
         default=True,
         help="Sediment KEEP/REVERT provenance into the persistent recipe: "
-        "KEEP optimizations traceable to a research hint carry their "
-        "source + measured gain into ``what_worked``; REVERTs land in "
-        "``what_failed`` so the next warm-start avoids re-testing them. "
-        "Default on; pass ``--no-recipe-sediment`` to keep the recipe "
-        "purely ephemeral.",
+        "KEEP optimizations traceable to a static-recon bridge candidate "
+        "carry its predicate file + measured gain into ``what_worked``; "
+        "REVERTs land in ``what_failed`` so the next warm-start avoids "
+        "re-testing them. Default on; pass ``--no-recipe-sediment`` to "
+        "keep the recipe purely ephemeral.",
     )
     opt.add_argument(
         "--target-advisory",
@@ -666,7 +631,10 @@ def add_plateau_arguments(opt: argparse.ArgumentParser) -> None:
         default=False,
         help="Back up the existing ``state.json`` (if any) to "
         "``state.json.preReset.<unix_ts>`` and start the session "
-        "from a blank SharedState. Recipe KB is NOT touched.",
+        "from a blank SharedState. Recipe KB is NOT touched. Patches the "
+        "discarded state had kept stay on the framework tree and the new "
+        "state does not record them: put the tree back first, or the new "
+        "baseline is measured with them.",
     )
     # plateau threshold tuning: override defaults; locked at session start.
     opt.add_argument(

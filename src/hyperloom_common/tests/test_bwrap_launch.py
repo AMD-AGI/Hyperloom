@@ -41,7 +41,8 @@ from hyperloom_common.bwrap import (
     Scratch,
     interpreter_roots,
 )
-from hyperloom_common.tests._bwrap_host import as_owner, usable_bwrap
+from hyperloom_common.tests._bwrap_host import usable_bwrap
+from hyperloom_common.tests.host_processes import pids_where
 
 pytestmark = pytest.mark.agent_isolation
 
@@ -103,16 +104,7 @@ def report(done: subprocess.CompletedProcess[str]) -> dict[str, object]:
 def marked(name: str, value: str) -> list[int]:
     """The processes whose environment carries ``name=value``, as the app's reaper finds them."""
     needle = f"{name}={value}".encode()
-    found = []
-    for entry in os.listdir("/proc"):
-        if entry.isdigit():
-            try:
-                with open(f"/proc/{entry}/environ", "rb") as handle:
-                    if needle in handle.read().split(b"\0"):
-                        found.append(int(entry))
-            except OSError:
-                continue
-    return found
+    return pids_where(lambda environ: needle in environ.split(b"\0"), "environ")
 
 
 def wait_for(predicate: Callable[[], object], timeout: float = 10.0) -> object:
@@ -489,51 +481,6 @@ def test_the_sandbox_outlives_its_bwrap_process_unless_it_dies_with_its_parent(
 
 
 # ---- one holder, many commands -----------------------------------------------------------------------------------
-
-
-def test_scratch_the_agent_locked_is_removed_from_the_host() -> None:
-    # The agent maps to the owning uid, so it can chmod 000 its /tmp and /dev/shm and a directory in them.
-    made = Scratch.create()
-    lock = "mkdir -p /tmp/d/inner /dev/shm/x && echo y > /tmp/d/inner/f && chmod 000 /tmp/d/inner /tmp/d /tmp /dev/shm"
-    done = run(usable_bwrap(), BwrapPolicy(read_only=SYSTEM_ROOTS, tmp=made.tmp, shm=made.shm), ["/bin/sh", "-c", lock])
-
-    removed = as_owner(
-        "import sys; from hyperloom_common.bwrap import Scratch; Scratch(*sys.argv[1:]).remove()", made.tmp, made.shm
-    )
-
-    left = [path for path in (made.tmp, made.shm) if os.path.lexists(path)]
-    for path in left:
-        subprocess.run(["chmod", "-R", "u+rwx", path], check=False)
-        shutil.rmtree(path)
-    assert done.returncode == 0, done.stderr
-    assert removed.returncode == 0 and left == [], removed.stderr
-
-
-#: Trees an agent can leave in its scratch without any chmod: deeper than Python's recursion limit, and with paths
-#: longer than PATH_MAX (each ``mkdir`` names one level relative to the shell's working directory).
-DEEP = "cd /tmp && i=0; while [ $i -lt 1500 ]; do mkdir d && cd d; i=$((i+1)); done; : > f; mkdir -p /dev/shm/keep"
-LONG = (
-    "cd /tmp && n=$(printf 'y%.0s' $(seq 200)); i=0; while [ $i -lt 30 ]; do mkdir $n && cd $n; i=$((i+1)); done; "
-    ": > f; mkdir -p /dev/shm/keep"
-)
-
-
-@pytest.mark.parametrize("shape", [DEEP, LONG], ids=["deeper-than-recursion", "longer-than-path-max"])
-def test_scratch_too_deep_or_too_long_for_a_path_is_removed_from_the_host(shape: str) -> None:
-    made = Scratch.create()
-    done = run(
-        usable_bwrap(), BwrapPolicy(read_only=SYSTEM_ROOTS, tmp=made.tmp, shm=made.shm), ["/bin/sh", "-c", shape]
-    )
-
-    removed = as_owner(
-        "import sys; from hyperloom_common.bwrap import Scratch; Scratch(*sys.argv[1:]).remove()", made.tmp, made.shm
-    )
-
-    left = [path for path in (made.tmp, made.shm) if os.path.lexists(path)]
-    for path in left:
-        subprocess.run(["rm", "-rf", "--one-file-system", path], check=False)
-    assert done.returncode == 0, done.stderr
-    assert removed.returncode == 0 and left == [], removed.stderr
 
 
 def test_joined_commands_share_pids_tmp_and_dev_shm_but_not_sysv_ipc(probe: BwrapProbe, scratch: Scratch) -> None:

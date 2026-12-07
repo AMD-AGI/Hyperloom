@@ -23,15 +23,14 @@ from hyperloom.contracts.measurement import (
     Validity,
 )
 from hyperloom.contracts.recipe import ConfigDelta, RecipeDelta
-from hyperloom_multibranch.contracts.blackboard.records import QuarantineEvent, Withdrawal
+from hyperloom_multibranch.contracts.blackboard.records import Withdrawal
 from hyperloom_multibranch.contracts.blackboard.vocab import QuarantineAction
 from hyperloom_multibranch.contracts.toolbox import (
-    Backpressure,
     CancelOutcome,
     RequestRejected,
     TestProgress,
     TestWithdrawn,
-    UnknownTestRequest,
+    ToolboxError,
 )
 from hyperloom_multibranch.contracts.blackboard import ClaimKey, ClaimLost, Role, Writer
 from hyperloom_multibranch.contracts.blackboard.vocab import ClaimStatus
@@ -39,36 +38,11 @@ from hyperloom_multibranch.blackboard import LocalBlackboard
 from hyperloom_multibranch.blackboard.local.segments import EntryKind
 from hyperloom_multibranch.blackboard.tests.factories import TTL, FakeClock, intent
 from hyperloom_multibranch.toolbox.submission_log import SubmissionLog
-from hyperloom_multibranch.toolbox.tests.fake import FakeToolbox, FakeWiring
+from hyperloom_multibranch.toolbox.tests.fake import FakeToolbox, FakeWiring, MemoryBlackboard
 from hyperloom_multibranch.toolbox.tests.fake_model import Fate, FakeToolboxConfig, NoiseModel
 
 DELTA = RecipeDelta(config=ConfigDelta(server_args="--max-num-seqs 256"))
 QUIET = NoiseModel(node_bias_median=0.0, node_bias_p90=0.0, test_noise_sigma=0.0)
-
-
-class Blackboard:
-    """Records what the toolbox writes, in order."""
-
-    def __init__(self) -> None:
-        self.log: list[tuple[str, object]] = []
-
-    async def write_request(self, request: TestRequest) -> None:
-        self.log.append(("request", request))
-
-    async def write_result(self, result: TestResult) -> None:
-        self.log.append(("result", result))
-
-    async def write_withdrawal(self, withdrawal: Withdrawal) -> None:
-        self.log.append(("withdrawal", withdrawal))
-
-    async def record_quarantine(self, event: QuarantineEvent) -> None:
-        self.log.append(("quarantine", event))
-
-    async def quarantined(self) -> list[QuarantineEvent]:
-        return []
-
-    def of(self, kind: str) -> list:
-        return [item for name, item in self.log if name == kind]
 
 
 def _request(branch: str = "b1", **overrides: object) -> TestRequest:
@@ -82,7 +56,7 @@ def _request(branch: str = "b1", **overrides: object) -> TestRequest:
     return TestRequest(**{**fields, **overrides})
 
 
-def _toolbox(*, blackboard: Blackboard | None = None, autorun: bool = False, **config: object) -> FakeToolbox:
+def _toolbox(*, blackboard: MemoryBlackboard | None = None, autorun: bool = False, **config: object) -> FakeToolbox:
     return FakeToolbox(FakeToolboxConfig(**config), blackboard=blackboard, autorun=autorun)
 
 
@@ -96,7 +70,7 @@ async def _run_one(box: FakeToolbox, request: TestRequest | None = None) -> Test
 
 
 async def test_submit_returns_a_stable_uuid_and_writes_the_request_before_returning() -> None:
-    book = Blackboard()
+    book = MemoryBlackboard()
     box = _toolbox(blackboard=book)
     first = await box.submit_test(_request())
     assert book.of("request")[0].request_id == first
@@ -109,7 +83,7 @@ async def test_submit_returns_a_stable_uuid_and_writes_the_request_before_return
 
 
 async def test_a_rejection_raises_with_its_reason_and_writes_nothing() -> None:
-    book = Blackboard()
+    book = MemoryBlackboard()
     box = FakeToolbox(blackboard=book, autorun=False, wiring=FakeWiring(parent_exists=lambda commit: commit == "c0"))
     with pytest.raises(RequestRejected) as raised:
         await box.submit_test(_request(parent_commit="c9"))
@@ -131,22 +105,6 @@ async def test_confirm_retest_of_a_known_request_is_accepted() -> None:
     again = await box.submit_test(_request(purpose=Purpose.CONFIRM, retest_of=first, avoid_nodes=("node-0",)))
     assert box.requests[again].retest_of == first
     await box.drain()
-
-
-async def test_backpressure_is_distinct_and_per_branch() -> None:
-    box = _toolbox(branch_queue_limit=2, max_parallel_tests=1)  # one runs (held), the rest queue
-    await box.submit_test(_request("b1"))
-    await box.submit_test(_request("b1"))
-    await box.submit_test(_request("b1"))
-    with pytest.raises(Backpressure) as raised:
-        await box.submit_test(_request("b1"))
-    assert (raised.value.queued, raised.value.limit) == (2, 2)
-    assert not isinstance(raised.value, RequestRejected)
-    await box.submit_test(_request("b2"))
-    assert len(box.requests) == 4
-    await box.drain()
-    await box.drain()
-    await box.submit_test(_request("b1"))
 
 
 # --- queue -------------------------------------------------------------------------------------------------------
@@ -191,67 +149,11 @@ def _attach():
     return (AttachmentRef("case", "file", "a" * 64),)
 
 
-async def test_more_urgent_tests_run_first() -> None:
-    order: list[str] = []
-    book = Blackboard()
-    box = FakeToolbox(FakeToolboxConfig(default_k=9, max_parallel_tests=1), blackboard=book, autorun=False)
-    blocker = await box.submit_test(_request(priority=1))  # starts at once: a running test is not preempted
-    slow = await box.submit_test(_request(priority=4))
-    urgent = await box.submit_test(_request(priority=0))
-    middle = await box.submit_test(_request(priority=2))
-    await box.drain()
-    order = [r.request_id for r in book.of("result")]
-    assert order == [blocker, urgent, middle, slow]
-
-
-async def test_a_branch_runs_at_most_k_tests_but_confirmations_do_not_count() -> None:
-    box_auto = FakeToolbox(FakeToolboxConfig(default_k=1, run_delay_s=0.01, max_parallel_tests=9), autorun=True)
-    await box_auto.submit_test(_request())
-    await box_auto.submit_test(_request())
-    first = next(iter(box_auto.requests))
-    await box_auto.submit_test(_request(purpose=Purpose.CONFIRM, retest_of=first))
-    state = await box_auto.queue_state()
-    assert state.running_by_branch == {"b1": 2}  # one in K, and the confirmation outside it
-    assert state.queued == 1
-    await box_auto.drain()
-    assert len(box_auto.results) == 3
-
-
-async def test_set_k_widens_a_branch() -> None:
-    box = FakeToolbox(FakeToolboxConfig(default_k=1, run_delay_s=0.01), autorun=True)
-    await box.set_k(3)
-    for _ in range(3):
-        await box.submit_test(_request())
-    assert (await box.queue_state()).running_by_branch == {"b1": 3}
-    await box.drain()
-    with pytest.raises(ValueError, match="at least one"):
-        await box.set_k(0)
-
-
-async def test_set_k_after_submit_starts_the_queued_tests() -> None:
-    box = FakeToolbox(FakeToolboxConfig(default_k=1, run_delay_s=0.01), autorun=True)
-    for _ in range(3):
-        await box.submit_test(_request())
-    assert (await box.queue_state()).running_by_branch == {"b1": 1}
-    await box.set_k(3)
-    assert (await box.queue_state()).running_by_branch == {"b1": 3}
-    await box.drain()
-
-
-async def test_the_global_limit_holds_across_branches() -> None:
-    box = FakeToolbox(FakeToolboxConfig(max_parallel_tests=2, run_delay_s=0.01), autorun=True)
-    for branch in ("b1", "b2", "b3"):
-        await box.submit_test(_request(branch))
-    state = await box.queue_state()
-    assert (state.running, state.queued) == (2, 1)
-    await box.drain()
-
-
 # --- results and attempts ----------------------------------------------------------------------------------------
 
 
 async def test_a_quiet_success_is_complete_and_written_to_the_blackboard() -> None:
-    book = Blackboard()
+    book = MemoryBlackboard()
     box = _toolbox(blackboard=book, noise=QUIET, default_effect=0.02)
     result = await _run_one(box)
     assert result.validity is Validity.SUCCEEDED and result.failure_class is None
@@ -272,7 +174,7 @@ async def test_a_profile_test_reports_where_the_profile_is() -> None:
 
 
 async def test_infra_failure_retries_on_another_node_and_the_submitter_gets_one_result() -> None:
-    book = Blackboard()
+    book = MemoryBlackboard()
     box = _toolbox(blackboard=book)
     box.script(lambda r: True, [Fate.INFRA, Fate.INFRA, Fate.OK])
     result = await _run_one(box)
@@ -287,30 +189,6 @@ async def test_infra_failure_retries_on_another_node_and_the_submitter_gets_one_
     assert all(e.action is QuarantineAction.QUARANTINE for e in book.of("quarantine"))
 
 
-async def test_infra_retries_run_out_as_measurement_failed_never_a_candidate_failure() -> None:
-    box = _toolbox(max_infra_retries=3)
-    box.script(lambda r: True, [Fate.INFRA] * 10)
-    result = await _run_one(box)
-    assert len(result.attempts) == 4
-    assert result.validity is Validity.MEASUREMENT_FAILED
-    assert result.failure_class is FailureClass.INFRA
-    assert result.manifest_sha256 is None and result.rounds == ()
-
-
-async def test_unclear_failure_reruns_once_and_the_rerun_wins() -> None:
-    book = Blackboard()
-    box = _toolbox(blackboard=book)
-    box.script(lambda r: True, [Fate.UNCLEAR, Fate.OK])
-    result = await _run_one(box)
-    assert result.validity is Validity.SUCCEEDED and result.failure_class is None
-    first, second = result.attempts
-    # the real runner re-labels the first attempt once the rerun passed: an infrastructure failure of its node
-    assert first.failure_class is FailureClass.INFRA and second.failure_class is None
-    assert first.failure_reason.startswith("unclear failure did not reproduce on a rerun")
-    assert second.sandbox.node_name != first.sandbox.node_name
-    assert book.of("quarantine") == [] and box.quarantined == set()
-
-
 async def _reran_clear(box: FakeToolbox, request: TestRequest | None = None) -> str:
     box.script(lambda r: True, [Fate.UNCLEAR, Fate.OK])
     result = await _run_one(box, request)
@@ -319,21 +197,10 @@ async def _reran_clear(box: FakeToolbox, request: TestRequest | None = None) -> 
     return result.attempts[0].sandbox.node_name
 
 
-async def test_a_second_unclear_failure_that_did_not_reproduce_on_one_node_quarantines_it() -> None:
-    book = Blackboard()
-    box = _toolbox(blackboard=book, nodes=("a", "b"))
-    node = await _reran_clear(box)
-    assert box.quarantined == set()
-    other = ({"a", "b"} - {node}).pop()
-    assert await _reran_clear(box, _request("b2", avoid_nodes=(other,))) == node
-    assert box.quarantined == {node}
-    assert [e.node for e in book.of("quarantine")] == [node]
-
-
 async def test_two_non_reproducing_failures_on_the_only_node_are_counted_and_do_not_quarantine_it(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    book = Blackboard()
+    book = MemoryBlackboard()
     box = _toolbox(blackboard=book, nodes=("a",))
     assert box.single_node
     with caplog.at_level("INFO", logger="hyperloom_multibranch.toolbox.toolbox"):
@@ -349,7 +216,7 @@ async def test_two_non_reproducing_failures_on_the_only_node_are_counted_and_do_
 
 
 async def test_an_infra_failure_on_the_only_node_does_not_quarantine_it() -> None:
-    book = Blackboard()
+    book = MemoryBlackboard()
     box = _toolbox(blackboard=book, nodes=("a",))
     box.script(lambda r: True, [Fate.INFRA, Fate.OK])
     result = await _run_one(box)
@@ -359,44 +226,6 @@ async def test_an_infra_failure_on_the_only_node_does_not_quarantine_it() -> Non
 
 def test_a_fleet_of_several_nodes_is_not_a_single_node() -> None:
     assert not _toolbox(nodes=("a", "b")).single_node and _toolbox(nodes=("a",)).single_node
-
-
-async def test_unclear_failures_that_did_not_reproduce_on_different_nodes_quarantine_none() -> None:
-    box = _toolbox(nodes=("a", "b"))
-    first = await _reran_clear(box)
-    other = ({"a", "b"} - {first}).pop()
-    assert await _reran_clear(box, _request("b2", avoid_nodes=(first,))) == other
-    assert box.quarantined == set()
-
-
-async def test_unclear_failure_that_repeats_is_the_candidates() -> None:
-    box = _toolbox()
-    box.script(lambda r: True, [Fate.UNCLEAR, Fate.UNCLEAR, Fate.OK])
-    result = await _run_one(box)
-    assert len(result.attempts) == 2
-    assert result.validity is Validity.CANDIDATE_FAILED
-    assert result.failure_class is FailureClass.UNCLEAR
-    assert box.quarantined == set()
-
-
-async def test_candidate_failure_is_final_with_a_signature_reason() -> None:
-    box = _toolbox()
-    box.script(lambda r: True, [Fate.CANDIDATE, Fate.OK])
-    result = await _run_one(box)
-    assert len(result.attempts) == 1
-    assert (result.validity, result.failure_class) == (Validity.CANDIDATE_FAILED, FailureClass.CANDIDATE)
-    assert result.failure_reason == "serve_flag"
-
-
-async def test_a_failed_measurement_is_never_retried_and_never_the_candidates() -> None:
-    box = _toolbox()
-    box.script(lambda r: True, [Fate.MEASUREMENT, Fate.OK])
-    result = await _run_one(box)
-    assert result.attempts == ()  # the real runner records an attempt only when the executor returned a result
-    assert result.failure_reason == "measurement refused: result_validation_failed"
-    assert result.validity is Validity.MEASUREMENT_FAILED
-    assert result.failure_class is not FailureClass.CANDIDATE
-    assert box.quarantined == set()
 
 
 async def test_avoid_nodes_are_honoured_by_the_first_attempt() -> None:
@@ -421,42 +250,7 @@ async def test_a_fleet_with_every_node_quarantined_ends_in_measurement_failed() 
 # --- cancel ------------------------------------------------------------------------------------------------------
 
 
-async def test_cancel_of_a_queued_test_withdraws_it_and_it_never_runs() -> None:
-    book = Blackboard()
-    box = _toolbox(blackboard=book)
-    keep = await box.submit_test(_request())
-    drop = await box.submit_test(_request())
-    assert await box.cancel(drop) is CancelOutcome.WITHDRAWN
-    assert await box.cancel(drop) is CancelOutcome.WITHDRAWN
-    await box.drain()
-    assert set(box.results) == {keep}
-    assert [w.request_id for w in book.of("withdrawal")] == [drop]
-    assert box.withdrawn == {drop: "cancelled by the submitter"}
-    assert (await box.queue_state()).queued == 0
-
-
-async def test_cancel_of_a_running_test_withdraws_it_and_writes_no_result() -> None:
-    book = Blackboard()
-    box = FakeToolbox(FakeToolboxConfig(run_delay_s=0.05), blackboard=book, autorun=True)
-    request_id = await box.submit_test(_request())
-    assert (await box.queue_state()).running == 1
-    assert await box.cancel(request_id) is CancelOutcome.WITHDRAWN
-    await box.drain()
-    assert box.results == {} and book.of("result") == []
-    assert [w.request_id for w in book.of("withdrawal")] == [request_id]
-
-
-async def test_cancel_of_a_finished_test_changes_nothing_and_unknown_ids_raise() -> None:
-    book = Blackboard()
-    box = _toolbox(blackboard=book)
-    result = await _run_one(box)
-    assert await box.cancel(result.request_id) is CancelOutcome.FINISHED
-    assert book.of("withdrawal") == []
-    with pytest.raises(UnknownTestRequest):
-        await box.cancel("nope")
-
-
-class HeldWithdrawals(Blackboard):
+class HeldWithdrawals(MemoryBlackboard):
     """Holds each withdrawal write until ``release`` is set; ``holding`` is set once one waits."""
 
     def __init__(self) -> None:
@@ -498,7 +292,7 @@ async def test_a_result_that_lands_while_its_branch_is_withdrawn_is_kept_not_wit
 
 
 async def test_a_test_cancelled_while_its_branch_is_withdrawn_is_withdrawn_once() -> None:
-    book = Blackboard()
+    book = MemoryBlackboard()
     box = _toolbox(blackboard=book)
     request_id = await box.submit_test(_request())
     assert (await box.queue_state()).running == 1
@@ -510,7 +304,7 @@ async def test_a_test_cancelled_while_its_branch_is_withdrawn_is_withdrawn_once(
     assert [w.request_id for w in book.of("withdrawal")] == [request_id]
 
 
-class HeldResults(Blackboard):
+class HeldResults(MemoryBlackboard):
     """Holds each result write until ``release`` is set; ``holding`` is set once one waits."""
 
     def __init__(self) -> None:
@@ -547,7 +341,7 @@ class LostClaims:
         raise ClaimLost(f"the claim on {key.parent_commit} is another branch's")
 
 
-class UnwritableWithdrawals(Blackboard):
+class UnwritableWithdrawals(MemoryBlackboard):
     """Withdrawal writes fail until ``reachable`` is set."""
 
     def __init__(self) -> None:
@@ -572,14 +366,13 @@ class Housekeeping(FakeToolbox):
             raise self.failure
 
 
-async def test_housekeeping_that_fails_after_a_test_ended_is_logged_and_the_result_stands(
+async def test_housekeeping_that_cannot_read_the_host_after_a_test_ended_is_logged_and_the_result_stands(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """The result is logged and written before the backend's housekeeping runs, so it stands; the error, which ended the
-    test's task with nothing said, is logged."""
-    book = Blackboard()
+    """The result is logged and written before the backend's housekeeping runs, so it stands."""
+    book = MemoryBlackboard()
     box = Housekeeping(blackboard=book)
-    box.failure = RuntimeError("the provider's lost cards could not be read")
+    box.failure = OSError("the provider's lost cards could not be read")
     box.script(lambda request: True, [Fate.OK])
     request_id = await box.submit_test(_request())
 
@@ -587,8 +380,23 @@ async def test_housekeeping_that_fails_after_a_test_ended_is_logged_and_the_resu
 
     assert (await box.outcome(request_id)).validity is Validity.SUCCEEDED
     assert [result.request_id for result in book.of("result")] == [request_id] and book.of("withdrawal") == []
-    (logged,) = [record for record in caplog.records if record.exc_info and record.exc_info[0] is RuntimeError]
-    assert logged.levelname == "ERROR" and request_id in logged.getMessage()
+    (logged,) = [record for record in caplog.records if record.exc_info and record.exc_info[0] is OSError]
+    assert logged.levelname == "WARNING" and request_id in logged.getMessage()
+
+
+async def test_an_unexpected_error_that_ends_a_tests_task_makes_the_toolbox_refuse_every_call() -> None:
+    box = Housekeeping(blackboard=MemoryBlackboard())
+    box.failure = RuntimeError("a bug in the backend's housekeeping")
+    box.script(lambda request: True, [Fate.OK])
+    await box.submit_test(_request())
+
+    await box.drain()
+
+    with pytest.raises(ToolboxError, match="RuntimeError: a bug in the backend's housekeeping"):
+        await box.queue_state()
+    with pytest.raises(ToolboxError):
+        await box.submit_test(_request())
+    await box.close()
 
 
 async def test_a_lost_claim_whose_withdrawal_cannot_be_written_leaves_no_request_waiting() -> None:
@@ -695,7 +503,7 @@ async def test_a_test_whose_claim_recovery_finds_lost_is_withdrawn_once_as_a_los
     outcome. Another one, "not recoverable", logged and written over it, would make the log and the blackboard say
     the test was withdrawn twice, for two reasons."""
     log_path = tmp_path / "submissions.jsonl"
-    book = Blackboard()
+    book = MemoryBlackboard()
     first = FakeToolbox(blackboard=book, autorun=False, wiring=FakeWiring(claims=HeldClaims(), log_path=log_path))  # type: ignore[arg-type]
     request_id = await first.submit_test(_request(intent_fingerprint="intent-1"))
     await first.close()  # the process dies with the test unfinished

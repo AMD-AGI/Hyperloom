@@ -189,18 +189,6 @@ def test_full_gap_summary_empty():
     assert rh.full_gap_summary(None) == ""
 
 
-def test_full_gap_summary_with_priority():
-    gap = {
-        "throughput_gap_pct": 10.0,
-        "tpot_ratio": 1.5,
-        "interactivity_gap_pct": 5.0,
-        "source": "v",
-    }
-    out = rh.full_gap_summary(gap)
-    assert "TPOT ratio" in out
-    assert "Priority" in out
-
-
 def test_agentx_summary_keeps_missing_axes_independent():
     gap = {"benchmark_mode": "agentx", "throughput_gap_pct": 50.0, "interactivity_gap_pct": None}
     text = rh.full_gap_summary(gap)
@@ -407,13 +395,6 @@ def test_match_variants_skips_bad_hints_and_variants():
     out = rh.match_variants_to_priors(variants, hints)
     assert list(out.keys()) == ["v1"]
     assert "enable cudagraph decode" in out["v1"]["hints"]
-
-
-def test_summarise_for_prompt_extra_more(tmp_path):
-    incoming = [{"what": f"hint {i}", "source": f"s{i}"} for i in range(10)]
-    rh.append_hints(tmp_path, incoming)
-    out = rh.summarise_for_prompt(tmp_path)
-    assert "... and 2 more in research_hints.md." in out
 
 
 def _agentx_target():
