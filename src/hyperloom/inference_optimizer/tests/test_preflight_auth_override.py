@@ -158,16 +158,9 @@ def test_env_loaders_respect_explicit_mode_and_python_pins(monkeypatch, tmp_path
             assert os.environ[key] == value
 
 
-@pytest.mark.parametrize("valid_override", [False, True])
-def test_runtime_loader_fills_missing_values_and_corrects_only_invalid_paths(monkeypatch, tmp_path, valid_override):
-    installed = tmp_path / "TraceLens installed"
-    installed.mkdir()
-    override = tmp_path / "TraceLens override"
-    if valid_override:
-        override.mkdir()
+def test_runtime_loader_fills_missing_values_and_drops_raw_paths(monkeypatch, tmp_path):
     runtime = tmp_path / "runtime.env.sh"
     runtime.write_text(
-        f"TRACELENS_ROOT='{installed}'\n"
         "GEAK_ROOT=/installed/GEAK\n"
         "KERNEL_AGENT_LOG_LEVEL=INFO\n"
         "PYTHONPATH=/untrusted/raw/path\nPATH=/untrusted/raw/bin\n",
@@ -175,7 +168,6 @@ def test_runtime_loader_fills_missing_values_and_corrects_only_invalid_paths(mon
     )
     monkeypatch.setenv("KERNEL_AGENT_ENV", str(runtime))
     monkeypatch.delenv("GEAK_ROOT", raising=False)
-    monkeypatch.setenv("TRACELENS_ROOT", str(override))
     monkeypatch.setenv("KERNEL_AGENT_LOG_LEVEL", "DEBUG")
     monkeypatch.delenv("PYTHONPATH", raising=False)
     path_before = os.environ.get("PATH")
@@ -184,17 +176,16 @@ def test_runtime_loader_fills_missing_values_and_corrects_only_invalid_paths(mon
 
     assert os.environ["GEAK_ROOT"] == "/installed/GEAK"
     assert os.environ["KERNEL_AGENT_LOG_LEVEL"] == "DEBUG"
-    assert os.environ["TRACELENS_ROOT"] == str(override if valid_override else installed)
     assert "PYTHONPATH" not in os.environ
     assert os.environ.get("PATH") == path_before
     child = subprocess.run(
-        [sys.executable, "-c", "import os; print(os.environ['GEAK_ROOT']); print(os.environ['TRACELENS_ROOT'])"],
+        [sys.executable, "-c", "import os; print(os.environ['GEAK_ROOT'])"],
         capture_output=True,
         text=True,
         timeout=20,
     )
     assert child.returncode == 0, child.stderr
-    assert child.stdout.splitlines() == ["/installed/GEAK", str(override if valid_override else installed)]
+    assert child.stdout.splitlines() == ["/installed/GEAK"]
 
 
 def test_runtime_loader_rejects_a_missing_env_file(monkeypatch, tmp_path):
@@ -435,13 +426,11 @@ def test_dotenv_fallback_parses_safe_lines_and_preserves_env_wins(tmp_path, monk
     monkeypatch.setenv("REPO_ROOT", str(tmp_path))
     monkeypatch.setenv("OPENAI_BASE_URL", "https://operator.example/v1")
     monkeypatch.delenv("HYPERLOOM_RUNTIME_DIR", raising=False)
-    monkeypatch.delenv("TRACELENS_ROOT", raising=False)
     (tmp_path / ".env").write_text(
         "\n"
         "# comment\n"
         "export HYPERLOOM_RUNTIME_DIR='/runtime from env'\n"
         "OPENAI_BASE_URL=https://from-file.example/v1\n"
-        "TRACELENS_ROOT=/path/to/your/TraceLens\n"
         "NO_EQUALS_LINE\n"
         "BAD-NAME=drop\n",
         encoding="utf-8",
@@ -451,7 +440,6 @@ def test_dotenv_fallback_parses_safe_lines_and_preserves_env_wins(tmp_path, monk
 
     assert os.environ["HYPERLOOM_RUNTIME_DIR"] == "/runtime from env"
     assert os.environ["OPENAI_BASE_URL"] == "https://operator.example/v1"
-    assert "TRACELENS_ROOT" not in os.environ
     err = capsys.readouterr().err
     assert "BAD-NAME" in err
 

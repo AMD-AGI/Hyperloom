@@ -44,9 +44,8 @@ _LEAKY_ENV = (
 def _isolate(monkeypatch):
     for k in _LEAKY_ENV:
         monkeypatch.delenv(k, raising=False)
-    # Pin what would otherwise depend on the host (GPU count, runtime patching, and the reference recipe in the host's
-    # session state), keeping the golden output byte-stable.
-    monkeypatch.setenv("HYPERLOOM_ENABLE_PATCH", "0")
+    # Pin what would otherwise depend on the host (GPU count and the reference recipe in the host's session state),
+    # keeping the golden output byte-stable.
     monkeypatch.setattr(we, "session_server_base", ServerBase)
 
 
@@ -101,9 +100,8 @@ benchmark:
     TP: 1
     ROCR_VISIBLE_DEVICES: '0'
     HYPERLOOM_ROCR_AUTOFILL: '0'
-    HYPERLOOM_TRACELENS_PATCH_STATUS: not_attempted
-    PROFILE_EXTRA_BODY: '{"start_step": 6080, "num_steps": 128, "shape_discovery":
-      true, "detailed_annotations": true}'
+    PROFILE_EXTRA_BODY: '{"start_step": 6080, "num_steps": 128, "detailed_annotations":
+      true}'
     NUM_PROMPTS: 776
     NUM_WARMUPS: 8
     AITER_LOG_TUNED_CONFIG: '1'

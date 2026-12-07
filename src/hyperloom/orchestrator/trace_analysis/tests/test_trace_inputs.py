@@ -12,8 +12,6 @@ from pathlib import Path
 import pytest
 
 from hyperloom.orchestrator.trace_analysis._trace_inputs import (
-    _count_kernels_if_readable,
-    _is_derived_trace,
     _trace_file_size,
     count_gpu_kernel_events,
     discover_trace_inputs,
@@ -63,21 +61,6 @@ def test_a_size_that_cannot_be_read_is_zero(tmp_path: Path):
     assert _trace_file_size(tmp_path / "gone.json") == 0
 
 
-def test_an_unreadable_candidate_is_not_readable(tmp_path: Path):
-    """``_count_kernels_if_readable`` answers the readability question for the caller that orders candidates."""
-    assert _count_kernels_if_readable(tmp_path / "gone.json") == (False, 0)
-    not_a_trace = tmp_path / "notes.json"
-    not_a_trace.write_text(json.dumps({"something": "else"}), encoding="utf-8")
-    assert _count_kernels_if_readable(not_a_trace) == (False, 0)
-
-
-def test_a_candidate_outside_the_capture_root_is_judged_by_name_alone(tmp_path: Path):
-    """A path the root does not contain cannot be demoted by its directory, only by its own name."""
-    outside = tmp_path / "elsewhere" / "trace.json"
-    outside.parent.mkdir()
-    assert _is_derived_trace(outside, root=tmp_path / "capture") is False
-
-
 def test_a_missing_trace_input_names_itself(tmp_path: Path):
     """Neither a file nor a directory: the operator gets the path they passed, not a later shape error."""
     missing = tmp_path / "gone"
@@ -99,3 +82,13 @@ def test_a_single_file_resolves_to_itself(tmp_path: Path):
     resolved = discover_trace_inputs(trace)
     assert resolved.input_type == "file"
     assert resolved.files == [trace]
+
+
+def test_a_directory_resolves_to_its_lowest_rank_trace_first_whatever_the_sizes(tmp_path: Path):
+    for name, size in (("1.2-TP-1.trace.json.gz", 9000), ("1.2-TP-0.trace.json.gz", 10), ("rank_10.json", 99999)):
+        (tmp_path / name).write_bytes(b"x" * size)
+
+    assert [path.name for path in discover_trace_inputs(tmp_path).files][:2] == [
+        "1.2-TP-0.trace.json.gz",
+        "1.2-TP-1.trace.json.gz",
+    ]

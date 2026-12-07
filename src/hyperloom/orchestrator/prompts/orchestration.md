@@ -483,28 +483,26 @@ The Coordinator owns the analysis lifecycle: it enqueues at PRELUDE
 A refresh in flight is advisory only — dispatches are no longer
 denied while it runs, and any concurrent GPU work is serialised by
 the resource lease (lane / GPU pool), so you may keep proposing
-actions against the current `analysis.md` snapshot even if it is
+actions against the current snapshot even if it is
 about to be refreshed.
 
-The SharedState dump does not inline TraceLens `analysis.md`: its
+The SharedState dump does not inline the trace digest (`digest.md`): its
 `analysis_md=` line names the newest snapshot (id, gain at the snapshot)
-and the report's file, and `profiler_digest` carries the digest. Treat the
-newest snapshot as ground truth for bottleneck classification. The report's
-sections, ranked by its priority markers `🔴`/`🟡`/`🟢`, map to actions:
+and the digest's file, and `profiler_digest` carries its timeline and top
+kernels. Treat the newest snapshot as ground truth for bottleneck
+classification. The digest is a table per phase of each kernel, the module
+and host op that launched it, its shapes, its share and, for a GEMM, its
+roofline; it ranks, it does not prescribe:
 
-* **`## Compute Kernel Optimizations` / `## Kernel Fusion Opportunities`**
-  → the Coordinator-owned rewrite and fusion lanes in KERNEL_AGENT (`🔴`
-  before `🟡`; fusion rows want a fused rewrite). You dispatch neither: the
-  rewrite controller selects its own operators and integrates its own patches,
-  and fusion queues its KEEPs for you to `integrate`.
-* **System bottlenecks** → an `explore` variant where the framework exposes
-  the lever as a server arg or env (e.g. "capture the decode step in a graph"
-  → CUDA-graph settings), otherwise a specialist patch at the call site the
-  fix names (a host read such as `.item()`, a redundant `.contiguous()` or
-  clone); neither is a kernel rewrite. TraceLens lists them under
-  `system_findings` in `profiler_digest` (priority, title, share of GPU
-  time), and a dispatched specialist gets the same lines; each fix is under
-  `## System-Level Optimizations` in analysis.md. For a variant, prefer
+* **A hot rewritable kernel** → the Coordinator-owned rewrite and fusion
+  lanes in KERNEL_AGENT. You dispatch neither: the rewrite controller selects
+  its own operators and integrates its own patches, and fusion queues its
+  KEEPs for you to `integrate`.
+* **GPU idle, exposed communication or exposed copies** in the timeline → an
+  `explore` variant where the framework exposes the lever as a server arg or
+  env (e.g. CUDA-graph settings for idle), otherwise a specialist patch at the
+  call site (a host read such as `.item()`, a redundant `.contiguous()` or
+  clone); neither is a kernel rewrite. For a variant, prefer
   `provenance='specialist:<domain>'` targeting it.
 
 <!-- phase: FRAMEWORK_AGENT -->
@@ -639,6 +637,6 @@ stated at the end of these instructions.
 ### Message discipline
 
 Communicate only NEW information: do not restate context already present in
-SharedState, your inbox, or analysis.md — reference it and summarize only what
+SharedState, your inbox, or the trace digest — reference it and summarize only what
 changed. Keep task descriptions to specialists fully detailed; keep status
 updates brief.
