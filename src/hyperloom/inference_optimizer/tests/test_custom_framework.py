@@ -46,24 +46,22 @@ class TestEntrypointAndCheckout:
         return {"framework": "custom"}
 
     def test_an_unnamed_mi300a_selects_its_own_custom_script(self, tmp_path, monkeypatch):
-        from hyperloom_common import amd_smi, gpu_card
+        from hyperloom_common import gpu_card
 
         from hyperloom.orchestrator.actions.executors.workload import _framework_runtime as fr
 
         asic = {"market_name": "N/A", "target_graphics_version": "gfx942", "num_compute_units": 228}
         row = {"gpu": 0, "asic": asic, "vram": {"size": 131072}}
-        monkeypatch.setattr(amd_smi, "read_amd_smi_json", lambda *_: {"gpu_data": [row]})
-        monkeypatch.setattr(amd_smi, "gpus_in_rocm_order", lambda: [0])
+        smi_output = json.dumps({"gpu_data": [row]})
         torch_card = {"name": "AMD Instinct MI300A", "gcnArchName": "gfx942", "total_memory": 128 << 30}
         torch_output = json.dumps({"torch": [torch_card]})
-        monkeypatch.setattr(gpu_card, "_probe_output", {gpu_card.PROBES[-1]: torch_output}.__getitem__)
         for script in ("custom_mi300a.sh", "custom_mi300x.sh"):
             (tmp_path / script).write_text("#!/bin/sh\n")
         monkeypatch.setenv("HYPERLOOM_BYPASS_SCRIPTS_DIR", str(tmp_path))
         monkeypatch.delenv("GPU_TYPE", raising=False)
         monkeypatch.delenv("RUNNER_TYPE", raising=False)
 
-        (card,) = gpu_card.read_cards()
+        (card,) = gpu_card.probed_cards(smi_output, torch_output=lambda: torch_output)
         bench = self._bench()
         fr.apply_scriptable_runtime_defaults(
             bench, {}, gpu_type=gpu_card.board_label(card.name), explicit_benchmark_script=False
