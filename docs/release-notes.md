@@ -1234,6 +1234,13 @@ variables, report fields and defaults move; see the
   AMD Instinct MI325X (gfx942)`) and no longer warns `GPU arch <gfx> untested
   (supported: gfx942/gfx950)`.
 
+- **The validated SGLang stack is 1.0.0.** The recommended images are
+  `lmsysorg/sglang-rocm:v1.0.0-rocm10-mi30x-20261206` and
+  `-mi35x-20261206` (docs, examples, `models.tsv` and the quick-start
+  Dockerfile), and a bare-metal install defaults to `SGLANG_REF` at the
+  `v1.0.0` release commit with `SGLANG_PRETEND_VERSION=1.0.0`. Upgrade note:
+  move from `v0.5.23-rocm10-*-20261111` to `v1.0.0-rocm10-*-20261206`.
+
 - **The validated vLLM stack is 0.34.0.** The recommended image is
   `vllm/vllm-openai-rocm:v0.34.0-rocm100` (docs, examples, `models.tsv` and
   the installer hint), and a bare-metal install defaults to

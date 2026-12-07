@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.4
-FROM lmsysorg/sglang-rocm:v0.5.23-rocm10-mi30x-20261111
+FROM lmsysorg/sglang-rocm:v1.0.0-rocm10-mi30x-20261206
 
 
 #install AMD self-signed certificate
