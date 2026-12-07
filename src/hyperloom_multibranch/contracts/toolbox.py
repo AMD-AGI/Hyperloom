@@ -96,6 +96,7 @@ REJECTION_CODES = (
     "online_tuning_unsupported",  # the candidate runs TunableOp with tuning on: its test never ends in a bounded time
     "context_below_eval",  # an accuracy test whose launch serves less context than its evaluation runs in (every request answers 400)
     "quality_reference_missing",  # a scriptable test that compares with the quality reference before PRELUDE established it
+    "ranks_not_cards",  # the launch would start its framework on more or fewer ranks than the cards its test holds
     "attachment_too_large",  # ``put_attachment``: the data, or what a directory archive expands to, passes the cap
     "attachment_unreadable",  # ``put_attachment``: a ``dir`` attachment is not a tar archive
     "attachment_unsafe",  # ``put_attachment``: a ``dir`` archive has a path that escapes, a link, or too many entries
