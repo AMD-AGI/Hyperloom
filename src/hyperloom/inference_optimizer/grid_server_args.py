@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
 import shlex
 from dataclasses import dataclass
@@ -521,12 +520,9 @@ def inject_sglang_attention_backend(
 
     if not _model_has_dual_chunk_attention(str(model_path or "")):
         return args
-    backend = os.environ.get("HYPERLOOM_DUAL_CHUNK_BACKEND", "").strip() or _SGLANG_DUAL_CHUNK_BACKEND
-    if backend != _SGLANG_DUAL_CHUNK_BACKEND:
-        log.info("dual-chunk model: injecting --attention-backend %s from HYPERLOOM_DUAL_CHUNK_BACKEND.", backend)
     return merge_server_args(
         args,
-        f"{_SGLANG_ATTN_BACKEND_FLAG} {backend}",
+        f"{_SGLANG_ATTN_BACKEND_FLAG} {_SGLANG_DUAL_CHUNK_BACKEND}",
     )
 
 

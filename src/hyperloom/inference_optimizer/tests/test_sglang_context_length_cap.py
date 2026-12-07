@@ -340,9 +340,7 @@ def test_materialize_vllm_no_context_length(tmp_path):
 # inject_sglang_attention_backend (dual chunk attention)
 @pytest.fixture(autouse=True)
 def _default_dual_chunk_env(monkeypatch: pytest.MonkeyPatch):
-    """Clear operator overrides so the default ``dual_chunk_flash_attn`` assertions hold."""
     monkeypatch.delenv("GPU_TYPE", raising=False)
-    monkeypatch.delenv("HYPERLOOM_DUAL_CHUNK_BACKEND", raising=False)
 
 
 def _write_dual_chunk_model(tmp_path: Path, *, dual_chunk: bool, nested: bool = False) -> str:
@@ -371,14 +369,6 @@ def test_dual_chunk_injects_via_nested_text_config(tmp_path):
     model = _write_dual_chunk_model(tmp_path, dual_chunk=True, nested=True)
     out = inject_sglang_attention_backend("", "sglang", model)
     assert "--attention-backend dual_chunk_flash_attn" in out
-
-
-def test_dual_chunk_backend_env_override(tmp_path, monkeypatch):
-    """HYPERLOOM_DUAL_CHUNK_BACKEND replaces the default backend."""
-    monkeypatch.setenv("HYPERLOOM_DUAL_CHUNK_BACKEND", "flashinfer")
-    model = _write_dual_chunk_model(tmp_path, dual_chunk=True)
-    out = inject_sglang_attention_backend("", "sglang", model)
-    assert "--attention-backend flashinfer" in out
 
 
 def test_dual_chunk_noop_without_config(tmp_path):
