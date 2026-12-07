@@ -52,6 +52,7 @@ _EXTRA = {
     "vllm": ("EXTRA_VLLM_ARGS", "--max-num-seqs 64 --gpu-memory-utilization 0.9"),
     "atom": ("EXTRA_ATOM_ARGS", "--trust-remote-code"),
     "llamacpp": ("EXTRA_LLAMACPP_ARGS", "-np 4"),
+    "loom": ("EXTRA_LOOM_ARGS", "--workers=4"),
 }
 _PYTHON = "/opt/venv/bin/python"
 _SGLANG_ENTRY = (_PYTHON, "-m", "sglang.launch_server")

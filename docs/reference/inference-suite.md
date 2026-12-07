@@ -159,6 +159,48 @@ its base is the operator's launch script. An eval reads the context the server
 serves from the launch's `-c` / `--ctx-size`, else from the model directory's
 `config.json`; a round with neither stops as `eval_context_too_short`.
 
+AMD Loom (`loom`) is a native server too: the round runs `loom-serve` from the
+installed `hrx-loom` SDK, records the version its `--version` banner prints
+(`loom-serve 0.3.0 (commit ...)`), and holds its flags to the ones `--help=all`
+lists. It reads a flag's value only joined to it, so `launch.json` records flags
+and values apart as for any framework and the argv it runs spells each one
+`--flag=value`. Its model directory is a Loom model package (`model.json`, its
+`.loom` programs and the weights its card names, as `loom-fetch` writes it)
+beside the Hugging Face tokenizer files (`config.json`, `tokenizer_config.json`)
+the load client and the eval read. The guard passes the package as `--model` and
+the address as one `--listen=<host>:<port>`, and passes no served name: the
+server answers to the package's `model.id`, which the round sends as the model.
+HRX opens the GPU through its own driver layer, not ROCr, so `ROCR_VISIBLE_DEVICES`
+does not confine it: the guard also sets `HAL_AMD_GPU_ASSIGNMENT` to the round's
+cards by DRM render node (`linux_device:226:<minor>`, read from each card's KFD
+topology node), and a round that cannot read them stops as `gpus_unavailable`.
+The server does not inherit HRX's `HAL_VISIBLE_AMDGPU_DEVICES`,
+`HAL_VISIBLE_RDNA_DEVICES`, or `HAL_VISIBLE_CDNA_DEVICES`: those selectors could
+narrow the guard's assignment.
+`loom-serve` has no `/v1/completions`, so a fixed round runs
+`inference_suite.load.dataset_client` in place of InferenceX: it builds the
+random prompts as InferenceX does (`ISL` tokens of the model's tokenizer, from
+the round's seed, lengths from `RANDOM_RANGE_RATIO`) and sends each as one user
+message to `/v1/chat/completions`. The server applies the chat template, `OSL`
+caps the output rather than fixing it, and the token counts are the server's
+`usage`. A point with `DATASET_PATH` sends the file on its measured pass and these
+random prompts on its warmup, through the same client. Its time to first token ends at the first chunk that carries text:
+`loom-serve` opens each stream with an empty assistant-role chunk at admission,
+before its prefill, which InferenceX's chat backend would time instead.
+Its context and request rows are the package preset's; no flag sets them, so the
+eval reads the context from `config.json`. With the model's default
+`pending_requests` (32), 32 of 64 concurrent requests are served and the rest
+answered 503 `pending request queue is full`; `--connections` does not change
+that. A Loom deployment document in the package, `deployment.json` (for example
+`{"name": "Qwen/Qwen3.5-9B", "model": {"path": "model.json"}, "definition":
+{"kind": "text", "pending_requests": 128}}`), does: when the package holds one,
+the guard passes it as `--model` in place of the directory and the round sends
+its `name` as the model.
+A package that fails to prepare leaves the server up with `/health` at 503 and
+nothing in its log, so once the server has logged its ready line the round asks
+`GET /v1/status` every 5 s and stops as `server_model_failed` on a model it
+reports `failed`, with the server's own error.
+
 ## Launch layers
 
 A round's launch is composed in a fixed order, and `launch.json` records the layer
@@ -483,7 +525,7 @@ A round that did not complete names one `failed_step`:
 | Stage | `failed_step` |
 |---|---|
 | Before start | `config_invalid`, `base_digest_mismatch`, `framework_version_too_old`, `framework_version_unknown`, `reuse_not_owned`, `eval_context_too_short`, `staging_missing`, `source_files_changed`, `flag_unknown`, `golden_owned_touched`, `port_in_use`, `gpus_unavailable` |
-| Server | `server_exited_before_ready`, `server_silent_before_ready`, `server_boot_timeout`, `server_stalled`, `server_died` |
+| Server | `server_exited_before_ready`, `server_model_failed`, `server_silent_before_ready`, `server_boot_timeout`, `server_stalled`, `server_died` |
 | Client | `client_failed`, `client_output_missing` |
 | Eval | `eval_failed` |
 | Profile | `profile_refused` |

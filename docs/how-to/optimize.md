@@ -222,6 +222,16 @@ base's, and copy its `point.source_concs` and `point.source_launches` into the
 base. A base so backfilled is read only by a Hyperloom that knows those fields. Multi-node and MLPerf sessions are skipped, and so are a
 session whose server is built from its checkout (`checkout_built_server`) and one
 whose retained overlay cannot load (`optimized_overlay_unavailable`).
+A Loom session's framework checkout (`--framework-path`) is the model package
+its server loads, so the source patches the session kept there, committed on
+the checkout, are the optimized arm: it serves the checkout as the session left
+it, and the baseline arm serves a detached worktree of the checkout at the
+commit before the first of them, in the sweep's workspace as `baseline_source`.
+It links the checkout's Git-ignored artifacts (including weights) and known
+untracked Hugging Face tokenizer files, without replacing the baseline's tracked
+files. If the baseline package cannot be prepared, the sweep is skipped
+(`baseline_source_unavailable`). A Loom sweep remeasures both arms on every run:
+the report's launch fields do not identify the source package it measured.
 The session package is rebuilt after the sweep so it carries the report.
 
 The latency columns follow InferenceX's own reports: for an AgentX workload its

@@ -71,6 +71,8 @@ class FailedStep(str, Enum):
     #: A requested GPU is not visible or another process holds it; refused before boot.
     GPUS_UNAVAILABLE = "gpus_unavailable"
     SERVER_EXITED_BEFORE_READY = "server_exited_before_ready"
+    #: The server stayed up but reports a model it could not prepare (``FrameworkFacts.prepare_status``).
+    SERVER_MODEL_FAILED = "server_model_failed"
     #: ``hung_before_ready``.
     SERVER_SILENT_BEFORE_READY = "server_silent_before_ready"
     #: ``SERVER_BOOT_TIMEOUT_RC``.

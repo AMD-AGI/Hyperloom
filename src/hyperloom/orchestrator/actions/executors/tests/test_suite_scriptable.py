@@ -131,9 +131,27 @@ def _llamacpp_base() -> BaseLaunch:
     return base
 
 
+def _loom_session(tmp_path: Path) -> tuple[dict, BaseLaunch]:
+    """A Loom package on disk, since the server answers to its model card's ``model.id``, and the operator's script as
+    the base, since no recipe source knows Loom."""
+    package = tmp_path / "Qwen3-8B-loom"
+    package.mkdir()
+    (package / "model.json").write_text(json.dumps({"model": {"id": _MODEL_ID}}))
+    user_file = parse_user_file("launch.sh", b"loom-serve --pool_backing=fixed\n", framework="loom")
+    snapshot = SourceSnapshot(None, 1_793_000_000, unread=UnreadSource("InferenceX", "offline"), user_file=user_file)
+    query = LaunchQuery(_MODEL_ID, "loom", "mi355x", Workload.FIXED, (64,), isl=1024, osl=1024, tp=1)
+    base = resolve_base(query, snapshot, gpus=8)
+    assert isinstance(base, BaseLaunch), base
+    point = _point(Framework.LOOM.value, TP="1")
+    point["benchmark"]["model"] = str(package)
+    return point, base
+
+
 def _session_point(framework: Framework, tmp_path: Path) -> tuple[dict, BaseLaunch]:
     if framework is Framework.LLAMACPP:
         return _point(framework.value, TP="1"), _llamacpp_base()
+    if framework is Framework.LOOM:
+        return _loom_session(tmp_path)
     if framework_facts(framework).kind is FrameworkKind.SERVING:
         return _point(framework.value), _base(framework.value)
     script = None
@@ -141,6 +159,14 @@ def _session_point(framework: Framework, tmp_path: Path) -> tuple[dict, BaseLaun
         script = tmp_path / "custom_mi355x.sh"
         script.write_text("exit 0\n")
     return _scriptable_point(framework.value), _script_base(framework.value, script and str(script))
+
+
+def test_a_loom_point_is_served_under_its_packages_model_id(tmp_path):
+    point, base = _loom_session(tmp_path)
+
+    config = suite_config(point, base, replace(_settings(), lifecycle=Lifecycle(LifecycleMode.OWN)))
+
+    assert (config.server.model_path, config.server.served_model_name) == (point["benchmark"]["model"], _MODEL_ID)
 
 
 @pytest.mark.parametrize("framework", list(Framework))

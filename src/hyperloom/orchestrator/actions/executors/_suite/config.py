@@ -100,7 +100,7 @@ from inference_suite.contracts import (
     Telemetry,
     WorkloadKind,
 )
-from inference_suite.frameworks import Framework, FrameworkKind, framework_facts
+from inference_suite.frameworks import Framework, FrameworkKind, ModelFileError, framework_facts
 
 from ..gpu._gpu_pin import ROCR_AUTOFILL_ENV
 from ..workload._workload_envs import QUALITY_REF_ENVS
@@ -374,10 +374,14 @@ def _server(
 ) -> ServerConfig:
     if not point.model:
         raise ConfigError("the point names no model")
+    try:
+        served_model_name = framework_facts(point.framework).served_name(point.model)
+    except ModelFileError as error:
+        raise ConfigError(str(error)) from error
     return ServerConfig(
         base=BaseRef(settings.base_path, base.digest()),
         model_path=point.model,
-        served_model_name=point.model,
+        served_model_name=served_model_name,
         host=SERVER_HOST if external is None else external.host,
         port=point.integer(_PORT_ENV, _LAUNCHER_PORT) if external is None else external.port,
         gpus=_gpus(point, base.cards),

@@ -24,6 +24,7 @@ from hyperloom_common.coerce import first_text
 from hyperloom.common.prompt_safety import defang_prompt_structure
 from hyperloom.inference_optimizer.framework_registry import python_package
 from .native_server_blocks import carries_timing_lines, native_server_blocks
+from .served_package_blocks import served_package_blocks
 from .roofline_evidence_section import roofline_evidence_section
 from .proposal_schemas import (
     EXPLORE_VARIANT_CONTRACT,
@@ -222,6 +223,7 @@ def _section_identity(inp: SpecialistPromptInputs) -> list[str]:
         body.extend(_gpu_autonomy_block(inp))
     body.extend(_cpu_selfcheck_block(inp))
     body.extend(native_server_blocks(inp))
+    body.extend(served_package_blocks(inp))
     if inp.auto_retry_reason.strip():
         body.extend(_auto_retry_note_block(inp))
     return body

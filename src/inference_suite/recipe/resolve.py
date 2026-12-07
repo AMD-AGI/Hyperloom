@@ -51,7 +51,7 @@ from inference_suite.contracts.base_launch import (
     UpstreamSource,
     Workload,
 )
-from inference_suite.frameworks import Cookbook, framework_facts, framework_named
+from inference_suite.frameworks import HRX_GPU_SCHEME_MASK_ENVS, Cookbook, framework_facts, framework_named
 from inference_suite.golden import GOLDEN_OWNED_ENV_PREFIXES, GOLDEN_OWNED_SPEC_CONFIG_KEYS, is_golden_owned_flag
 from inference_suite.pins import INFERENCEX_CLIENT_COMMIT, INFERENCEX_TOOL
 from inference_suite.recipe.atom_catalog import atom_catalog_launches
@@ -76,8 +76,16 @@ from inference_suite.recipe.vllm_recipes import VllmRecipesSnapshot, vllm_recipe
 _FIELDS = ContractFields(RecipeSourceError)
 _T = TypeVar("_T")
 
-#: The GPU masks the runner sets for each server it starts; a source's own are stripped.
-_RUNNER_OWNED_ENV = frozenset({"CUDA_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES"})
+#: The GPU masks and HRX card assignments the runner sets for each server it starts; a source's own are stripped.
+_RUNNER_OWNED_ENV = frozenset(
+    {
+        "CUDA_VISIBLE_DEVICES",
+        "HIP_VISIBLE_DEVICES",
+        "ROCR_VISIBLE_DEVICES",
+        "HAL_AMD_GPU_ASSIGNMENT",
+        *HRX_GPU_SCHEME_MASK_ENVS,
+    }
+)
 _NO_KV_OFFLOADING = "none"
 
 

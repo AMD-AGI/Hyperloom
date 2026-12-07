@@ -27,7 +27,7 @@
 #   kernel_table  reserved: no rule reads one yet, so a pack that holds one is refused
 # Every entry names its project, says why the fact exists and carries examples. A pack that fails its own examples, or
 # lacks an entry the code reads, is refused when it is loaded; nothing falls back to a default.
-version: "29"
+version: "30"
 facts:
   aiter_meta_dir:
     kind: names
@@ -1258,6 +1258,32 @@ facts:
       - "hyperloom.orchestrator.specialists.model_dirs: a launch that spells one of aux_model_flags names an auxiliary model file, whose directory the specialist lists"
       - "slot print_timing: id  0 | task 6888 |        eval time =   15449.58 ms /   512 tokens (   30.23 ms per token,    33.08 tokens per second)"
       - "slot print_timing: id  0 | task 6888 | draft acceptance = 0.30000 (  306 accepted /  1020 generated), mean len =  2.49"
+
+  served_package_loom:
+    kind: names
+    project: AMD Loom (hrx-loom)
+    reason: >-
+      What a specialist of a session whose framework checkout is the Loom model package the server loads reads before
+      it proposes a change. loom-serve takes no flag for how the package executes: the card's preset holds it
+      (presets.<preset>.execution in model.json: rows, the request slots resident at once; prefill_capacity, the
+      prompt tokens of one prefill chunk; draft_depth, the speculative tokens drafted per step, 0 for none;
+      context_capacity and max_tokens), and so do the package's .loom programs, which loom-serve compiles when it loads
+      them. A change to either is a source patch of the checkout, measured like any other; the same name passed as a
+      launch flag is refused, since loom-serve --help=all lists only its server and runtime flags. The requests queued
+      beyond the running ones are capped by the deployment's pending_requests (32 by default): a deployment.json in the
+      package referencing the card sets it under definition, and the server loads that document in place of the card.
+    names:
+      card: model.json
+      execution: "presets.<preset>.execution"
+      execution_keys: "rows prefill_capacity draft_depth context_capacity max_tokens"
+      programs: "program/*.loom"
+      deployment_document: deployment.json
+      request_queue: "definition.pending_requests"
+      help_command: loom-serve --help=all
+    examples:
+      - "hyperloom.orchestrator.prompts.served_package_blocks: the section that tells a specialist of a Loom session where the package's execution knobs are and that they are patched, not passed as flags"
+      - "model.json presets.chat.execution: {\"rows\": 4, \"context_capacity\": 262144, \"prefill_capacity\": 1024, \"max_tokens\": 4096, \"draft_depth\": 3}"
+      - "deployment.json: {\"name\": \"Qwen/Qwen3.5-9B\", \"model\": {\"path\": \"model.json\"}, \"definition\": {\"kind\": \"text\", \"pending_requests\": 128}}"
 
   native_request_timing_llamacpp:
     kind: log_regex

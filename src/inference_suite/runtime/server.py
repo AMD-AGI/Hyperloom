@@ -12,6 +12,9 @@ it owns that server. ``external`` runs against a server something else starts an
 copies the bytes the server logged during the round into its run_dir's ``server.log`` and records their range.
 
 Ready means three things at once: ``/health`` answers 200, the process is alive, and the log shows a ready marker.
+A server that stays up when it cannot prepare its model (loom-serve) is asked, once it has logged its ready marker, on
+its framework's status route (``FrameworkFacts.prepare_status``) every few seconds, and a model it reports failed ends
+the boot at once rather than at its boot limit.
 Until then, when ``HYPERLOOM_WEIGHT_PREFETCH`` says so, the model's checkpoint is read into the page cache alongside the
 boot (:mod:`hyperloom_common.weight_prefetch`), and what that did is written to the run_dir's ``weight_prefetch.json``.
 The reads end earlier when the log says every rank has ended all the weight loads the launch runs, a speculative server's
@@ -22,7 +25,9 @@ is not known from its flags and its checkpoint is read until ready.
 
 from __future__ import annotations
 
+import hashlib
 import http.client
+import json
 import os
 import time
 import urllib.request
@@ -37,7 +42,7 @@ from hyperloom_common.weight_prefetch import WeightPrefetch, start_weight_prefet
 from inference_suite.contracts.config import LifecycleMode, ServerConfig, SuiteConfig
 from inference_suite.contracts.layout import SERVER_LOG, SERVER_PID, ReadyStamp, RunLayout
 from inference_suite.contracts.report import FailedStep, LogRange
-from inference_suite.frameworks import Framework
+from inference_suite.frameworks import Framework, PrepareStatus, framework_facts
 from inference_suite.runtime.gpus import await_free_gpus
 from inference_suite.runtime.phases import Phase, PhaseClock
 from inference_suite.runtime.process import (
@@ -56,6 +61,8 @@ from inference_suite.runtime.weight_loads import weight_loads
 _HEALTH_PATH = "/health"
 _HEALTH_TIMEOUT_SEC = 5.0
 _HTTP_OK = 200
+#: How often a server that logged its ready marker but answers ``/health`` with an error is asked about its models.
+_PREPARE_STATUS_SEC = 5.0
 _COPY_CHUNK = 1 << 20
 #: Why a boot's checkpoint prefetch was stopped, as ``weight_prefetch.json``'s ``stopped_by`` records it.
 _PREFETCH_WEIGHTS_LOADED = "weights_loaded"
@@ -71,6 +78,15 @@ class ServerLaunch:
     env: Mapping[str, str]
     framework: Framework
     digest: str
+
+    @property
+    def reuse_digest(self) -> str:
+        """The launch digest with the GPU assignment exclusions in effect when the server was started."""
+        excludes = framework_facts(self.framework).gpu_assignment_excludes
+        if not excludes:
+            return self.digest
+        identity = "\0".join((self.digest, *excludes))
+        return "sha256:" + hashlib.sha256(identity.encode()).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -110,6 +126,15 @@ def _healthy(base_url: str) -> bool:
             return response.status == _HTTP_OK
     except (OSError, http.client.HTTPException):
         return False
+
+
+def _prepare_failures(base_url: str, status: PrepareStatus) -> tuple[str, ...]:
+    """The models the server at ``base_url`` reports it could not prepare; none when it does not answer."""
+    try:
+        with urllib.request.urlopen(base_url + status.path, timeout=_HEALTH_TIMEOUT_SEC) as response:  # nosec B310
+            return status.failures(json.loads(response.read()))
+    except (OSError, http.client.HTTPException, ValueError):
+        return ()
 
 
 def _size(path: Path) -> int:
@@ -165,6 +190,13 @@ def stop(pid_dir: Path | str) -> Reaped:
 def server_url(server: ServerConfig) -> str:
     """The URL the round's server answers at; the client argv ``launch.json`` records and the one run share it."""
     return f"http://{server.host}:{server.port}"
+
+
+def server_process_env(server: ServerConfig, framework: Framework, env: Mapping[str, str]) -> dict[str, str]:
+    """Make the server environment with its launch settings winning over the allowed host variables."""
+    excluded = framework_facts(framework).gpu_assignment_excludes
+    inherited = {name: os.environ[name] for name in server.env_inherit if name in os.environ}
+    return {name: value for name, value in {**inherited, **env}.items() if name not in excluded}
 
 
 class ServerLifecycle:
@@ -225,8 +257,9 @@ class ServerLifecycle:
             return f"pid {record.pid} is no longer the process started at {record.start_time}"
         if record.port != port or not group_listens(record.pgid, port):
             return f"process group {record.pgid} does not hold the listener on port {port}"
-        if record.launch_digest != self._launch.digest:
-            return f"the server runs launch {record.launch_digest}, this round's is {self._launch.digest}"
+        digest = self._launch.reuse_digest
+        if record.launch_digest != digest:
+            return f"the server runs launch {record.launch_digest}, this round's is {digest}"
         return None
 
     def _boot(self) -> Server | Stop:
@@ -244,7 +277,9 @@ class ServerLifecycle:
         started = time.monotonic()
         self._clock.mark(Phase.SPAWN, started)
         place = ChildPlace(self._layout.framework_cwd, cpus)
-        spawned = self._spawned = spawn(self._launch.argv, self._server_env(), self._log, place=place)
+        launch = self._launch
+        env = server_process_env(self._config.server, launch.framework, launch.env)
+        spawned = self._spawned = spawn(launch.argv, env, self._log, place=place)
         # Alongside the boot, not before it: the boot's own steps overlap the reads (hyperloom_common.weight_prefetch).
         prefetch = start_weight_prefetch(self._config.server.model_path, os.environ)
         self._record(spawned)
@@ -274,10 +309,6 @@ class ServerLifecycle:
         watch.mark_ready(ready)
         return Server(self.base_url, False, watch, lambda: spawned.proc.poll() is None)
 
-    def _server_env(self) -> dict[str, str]:
-        inherited = {name: os.environ[name] for name in self._config.server.env_inherit if name in os.environ}
-        return {**inherited, **self._launch.env}
-
     def _record(self, spawned: Spawned) -> None:
         identity = proc_identity(spawned.proc.pid)
         if identity is None:
@@ -291,12 +322,14 @@ class ServerLifecycle:
             run_mark=spawned.mark,
             port=self._config.server.port,
             framework=self._launch.framework,
-            launch_digest=self._launch.digest,
+            launch_digest=self._launch.reuse_digest,
         ).write(self._pidfile)
 
     def _await_ready(self, spawned: Spawned, watch: ServerWatch, prefetch: WeightPrefetch | None) -> Stop | None:
         stamped: float | None = None
         loads = weight_loads(self._launch.argv, self._config.server.model_path)
+        status = framework_facts(self._launch.framework).prepare_status
+        asked = 0.0
         while True:
             now = time.monotonic()
             stop = self._gate.check(now)
@@ -314,6 +347,11 @@ class ServerLifecycle:
                 return stop
             if watch.ready_logged and _healthy(self.base_url) and spawned.proc.poll() is None:
                 return None
+            if watch.ready_logged and status is not None and now - asked >= _PREPARE_STATUS_SEC:
+                asked = now
+                if failed := _prepare_failures(self.base_url, status):
+                    detail = f"the server reports a model it could not prepare: {'; '.join(failed)}"
+                    return Stop(FailedStep.SERVER_MODEL_FAILED, detail)
             time.sleep(POLL_SEC)
 
     def _teardown(self) -> Stop | None:
@@ -330,4 +368,4 @@ class ServerLifecycle:
         return LogRange(self._log_start, self._log_start + copied)
 
 
-__all__ = ["Released", "Server", "ServerLaunch", "ServerLifecycle", "server_url", "stop"]
+__all__ = ["Released", "Server", "ServerLaunch", "ServerLifecycle", "server_process_env", "server_url", "stop"]

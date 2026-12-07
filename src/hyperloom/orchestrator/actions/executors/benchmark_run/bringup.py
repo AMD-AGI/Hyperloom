@@ -203,6 +203,7 @@ _DISABLE_CUDA_GRAPH_FLAGS = {
     "vllm": "--compilation-config.cudagraph_mode NONE",
     "atom": "--enforce-eager",
     "llamacpp": "",  # llama-server takes no option for it
+    "loom": "",  # nor does loom-serve
 }
 
 

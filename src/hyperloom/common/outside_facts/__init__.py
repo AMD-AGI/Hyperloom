@@ -87,6 +87,7 @@ __all__ = [
     "LONG_CONTEXT_TOUCH",
     "NATIVE_AUX_MODEL_FLAGS",
     "NATIVE_SERVING",
+    "SERVED_PACKAGE",
     "NATIVE_TIMING_LINES",
     "PID_NAMESPACE_LINK",
     "PY_IMPORT_ERROR",
@@ -167,6 +168,26 @@ NATIVE_SERVING: Mapping[str, Mapping[str, str]] = MappingProxyType(
                 "request_timing",
                 "speculative_stats",
                 "host_loop",
+            )
+        )
+    }
+)
+
+#: What a framework checkout that is the served model gives a specialist to read, by framework: the file and key path
+#: of its execution knobs and their names, its programs, its deployment document and request-queue key, and the
+#: command that lists the server's own flags.
+SERVED_PACKAGE: Mapping[str, Mapping[str, str]] = MappingProxyType(
+    {
+        "loom": MappingProxyType(
+            _PACK.names(
+                "served_package_loom",
+                "card",
+                "execution",
+                "execution_keys",
+                "programs",
+                "deployment_document",
+                "request_queue",
+                "help_command",
             )
         )
     }

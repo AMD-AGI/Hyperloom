@@ -7,6 +7,7 @@ import asyncio
 import json
 import logging
 import os
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -77,7 +78,9 @@ def grid(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     calls: list[dict[str, Any]] = []
     failing: set[str] = set()
 
-    async def run_grid(*, grid: SimpleNamespace[GridVariant], launch: Any, **_: Any) -> list[VariantResult]:
+    async def run_grid(
+        *, grid: SimpleNamespace[GridVariant], launch: Any, recipe: Any = None, **_: Any
+    ) -> list[VariantResult]:
         (variant,) = grid
         calls.append(
             {
@@ -87,6 +90,7 @@ def grid(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
                 "args": variant.extra_server_args,
                 "remove": variant.remove_args,
                 "mode": variant.args_mode,
+                "model": None if recipe is None else recipe.target.model_path,
             }
         )
         return [_result(variant, status="failed" if variant.name in failing else "succeeded")]
@@ -154,6 +158,179 @@ def test_a_session_without_a_validated_gain_records_a_skip_and_runs_nothing(sess
 
     assert (payload["status"], payload["skip_reason"]) == ("skipped", "no_optimization")
     assert _summary(session_dir)["status"] == "skipped" and grid.calls == []
+
+
+def _git(root: Path, *args: str) -> str:
+    env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t"}
+    env["GIT_COMMITTER_EMAIL"] = "t@t"
+    return subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, text=True, env=env).stdout
+
+
+def _loom_package(tmp_path: Path) -> tuple[Path, str, str]:
+    """A Loom package checkout with its weights git-ignored: its base commit, then one KEEP raising its rows."""
+    root = tmp_path / "Qwen3.5-9B-loom"
+    (root / "parameter").mkdir(parents=True)
+    (root / "parameter" / "weights.gguf").write_text("weights")
+    (root / ".gitignore").write_text("parameter/\n")
+    (root / "model.json").write_text(json.dumps({"rows": 4}))
+    (root / "tokenizer.json").write_text("baseline tokenizer")
+    _git(root, "init", "-q")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "package")
+    base = _git(root, "rev-parse", "HEAD").strip()
+    (root / "model.json").write_text(json.dumps({"rows": 16}))
+    _git(root, "commit", "-q", "-am", "hyperloom KEEP rows16 (+40.00%)")
+    return root, base, _git(root, "rev-parse", "HEAD").strip()
+
+
+def _loom_state(session_dir: Path, root: Path, keep: str) -> SharedState:
+    stack = [{"lever_kind": "source_patch", "framework_root": str(root), "base_sha": keep}]
+    return _state(
+        session_dir,
+        framework="loom",
+        model_path=str(root),
+        framework_repo_path=str(root),
+        current_best={"extra_server_args": "", "extra_envs": {}},
+        optimization_stack=stack,
+    )
+
+
+@pytest.mark.parametrize("suffix", ["", "/"])
+def test_a_loom_session_sweeps_its_kept_package_against_the_package_at_its_base(
+    session_dir: Path, grid: SimpleNamespace, tmp_path: Path, suffix: str
+):
+    root, base, keep = _loom_package(tmp_path)
+    state = _loom_state(session_dir, root, keep)
+    state.framework_repo_path = f"{root}{suffix}"
+    state.save(session_dir)
+
+    payload = asyncio.run(runner.run_conc_sweep(session_dir))
+
+    baseline = {call["model"] for call in grid.calls if call["name"].startswith("baseline")}
+    optimized = {call["model"] for call in grid.calls if call["name"].startswith("optimized")}
+    (checkout,) = (Path(model) for model in baseline)
+    assert payload["status"] == "succeeded" and optimized == {str(root)}
+    assert checkout.name == "baseline_source" and _git(checkout, "rev-parse", "HEAD").strip() == base
+    assert json.loads((checkout / "model.json").read_text()) == {"rows": 4}
+    assert (checkout / "parameter" / "weights.gguf").read_text() == "weights"
+    assert _git(root, "rev-parse", "HEAD").strip() == keep
+
+
+def test_a_loom_baseline_has_untracked_hf_assets_but_no_optimized_source(
+    session_dir: Path, grid: SimpleNamespace, tmp_path: Path
+):
+    root, _base, _keep = _loom_package(tmp_path)
+    (root / "tokenizer.json").write_text("optimized tokenizer")
+    (root / "merges.txt").write_text("optimized tokenizer merges")
+    (root / "deployment.json").write_text("optimized deployment")
+    _git(root, "add", "tokenizer.json", "merges.txt", "deployment.json")
+    _git(root, "commit", "-qm", "KEEP tokenizer and deployment")
+    keep = _git(root, "rev-parse", "HEAD").strip()
+    extra = {"config.json": "HF config", "tokenizer_config.json": "HF tokenizer config", "vocab.json": "HF vocabulary"}
+    for name, value in extra.items():
+        (root / name).write_text(value)
+    (root / "untracked_notes.txt").write_text("not a package asset")
+    _loom_state(session_dir, root, keep)
+
+    payload = asyncio.run(runner.run_conc_sweep(session_dir))
+
+    assert payload["status"] == "succeeded"
+    checkout = Path(grid.calls[0]["model"])
+    assert checkout.name == "baseline_source"
+    for name, value in extra.items():
+        assert (checkout / name).read_text() == value
+    assert (checkout / "tokenizer.json").read_text() == "baseline tokenizer"
+    assert not (checkout / "merges.txt").exists()
+    assert not (checkout / "deployment.json").exists()
+    assert not (checkout / "untracked_notes.txt").exists()
+
+
+def test_ignored_weights_have_a_parent_even_when_their_tracked_sibling_is_only_in_the_keep(
+    session_dir: Path, grid: SimpleNamespace, tmp_path: Path
+):
+    root, _base, _keep = _loom_package(tmp_path)
+    (root / "assets" / "weights").mkdir(parents=True)
+    (root / "assets" / "weights" / "weights.bin").write_text("weights")
+    (root / "assets" / "layout.json").write_text("KEEP layout")
+    (root / ".git" / "info" / "exclude").write_text("assets/weights/\n")
+    _git(root, "add", "assets/layout.json")
+    _git(root, "commit", "-qm", "KEEP package layout")
+    _loom_state(session_dir, root, _git(root, "rev-parse", "HEAD").strip())
+
+    payload = asyncio.run(runner.run_conc_sweep(session_dir))
+
+    assert payload["status"] == "succeeded"
+    checkout = Path(grid.calls[0]["model"])
+    assert (checkout / "assets" / "weights" / "weights.bin").read_text() == "weights"
+    assert not (checkout / "assets" / "layout.json").exists()
+
+
+def test_failed_asset_link_skips_the_sweep_and_removes_the_incomplete_worktree(
+    session_dir: Path, grid: SimpleNamespace, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    root, _base, keep = _loom_package(tmp_path)
+    (root / "config.json").write_text("config")
+    _loom_state(session_dir, root, keep)
+    monkeypatch.setattr(runner, "utc_now_compact", lambda: "20261205T000001Z")
+    symlink_to = Path.symlink_to
+
+    def deny_config_link(path: Path, source: Path) -> None:
+        if path.name == "config.json":
+            assert (path.parent / "parameter" / "weights.gguf").is_file()
+            raise PermissionError("could not link config")
+        symlink_to(path, source)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "symlink_to", deny_config_link)
+        skipped = asyncio.run(runner.run_conc_sweep(session_dir))
+
+    assert (skipped["status"], skipped["skip_reason"]) == ("skipped", "baseline_source_unavailable")
+    assert grid.calls == []
+    assert "baseline_source" not in _git(root, "worktree", "list", "--porcelain")
+    assert not list(session_dir.rglob("baseline_source"))
+    assert asyncio.run(runner.run_conc_sweep(session_dir))["status"] == "succeeded"
+
+
+@pytest.mark.parametrize("earlier_schema", [runner.SCHEMA_VERSION, "2.0"])
+def test_another_source_only_keep_remeasures_both_loom_arms_with_unchanged_launch_layers(
+    session_dir: Path, grid: SimpleNamespace, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, earlier_schema: str
+):
+    timestamps = iter(("20261205T000001Z", "20261205T000002Z"))
+    monkeypatch.setattr(runner, "utc_now_compact", lambda: next(timestamps))
+    root, _base, keep = _loom_package(tmp_path)
+    state = _loom_state(session_dir, root, keep)
+    earlier = asyncio.run(runner.run_conc_sweep(session_dir))
+    summaries = session_dir / "reports"
+    summary = summaries / "conc_sweep_summary.json"
+    if earlier_schema != runner.SCHEMA_VERSION:
+        summary.write_text(json.dumps({**_summary(session_dir), "schema_version": earlier_schema}))
+    old_calls = grid.calls[:]
+    grid.calls.clear()
+    (root / "model.json").write_text(json.dumps({"rows": 32}))
+    _git(root, "commit", "-qam", "KEEP rows32")
+    state.optimization_stack.append(
+        {"lever_kind": "source_patch", "framework_root": str(root), "base_sha": _git(root, "rev-parse", "HEAD").strip()}
+    )
+    state.save(session_dir)
+
+    payload = asyncio.run(runner.run_conc_sweep(session_dir))
+
+    assert payload["status"] == earlier["status"] == "succeeded"
+    assert [call["name"] for call in grid.calls] == [call["name"] for call in old_calls]
+    if earlier_schema != runner.SCHEMA_VERSION:
+        assert (summaries / f"conc_sweep_summary.{earlier_schema}.json").is_file()
+
+
+def test_a_loom_session_whose_base_git_cannot_give_skips_without_running(
+    session_dir: Path, grid: SimpleNamespace, tmp_path: Path
+):
+    root, _base, _keep = _loom_package(tmp_path)
+    _loom_state(session_dir, root, "0" * 40)
+
+    payload = asyncio.run(runner.run_conc_sweep(session_dir))
+
+    assert (payload["status"], payload["skip_reason"]) == ("skipped", "baseline_source_unavailable")
+    assert grid.calls == []
 
 
 def test_each_arm_runs_the_session_conc_first_then_low_to_high_on_one_held_server(

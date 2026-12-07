@@ -8,7 +8,7 @@ publishes, with the session's own CONC among them. Each arm runs its
 points serially, the session's CONC first and then low to high; an arm keeps one server across its points unless the
 workload is an AgentX replay or sends a prompt dataset, whose points each boot their own
 (``BenchmarkPoint.sweeps_on_cold_servers``). The report
-is rewritten after every point, and a later run measures only the points not yet measured.
+is rewritten after every point. A later run can reuse points when the saved launch identifies what was measured.
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ from hyperloom.common.perf_metric import (
     is_agentx_mode,
     prompt_dataset_session,
 )
-from hyperloom.inference_optimizer.framework_registry import is_scriptable, native_component
+from hyperloom.inference_optimizer.framework_registry import is_scriptable, native_component, serves_framework_source
 from hyperloom.inference_optimizer.grid_server_args import (
     merge_server_args,
     server_args_delta,
@@ -66,6 +66,7 @@ from inference_suite.contracts import BaseLaunch
 
 from .plot import ConcCurveOptions
 from .points import SCHEMA_VERSION, SweepPoints, ladder, launches_missing, sweep_points
+from .served_source import ServedSourceError, baseline_checkout, kept_source_commits
 from .report import (
     ArmCurves,
     build_roofline_ceiling,
@@ -85,13 +86,15 @@ _SUCCEEDED = "succeeded"
 
 @dataclass(frozen=True)
 class Arm:
-    """One side of the comparison: the launch every point of its ladder runs with."""
+    """One side of the comparison: the launch every point of its ladder runs with, and the model directory it serves
+    (``model_path``; empty for the session's)."""
 
     name: str
     args: str = ""
     envs: dict[str, str] = field(default_factory=dict)
     overlay: str = ""
     controls: Mapping[str, Any] = field(default_factory=dict)
+    model_path: str = ""
 
 
 BASELINE = Arm(name="baseline")
@@ -105,6 +108,14 @@ def optimized_arm(state: SharedState) -> Arm | None:
     if not (is_executable(config) or overlay):
         return None
     return Arm("optimized", config["extra_args"], config["extra_envs"], overlay, controls_of(config))
+
+
+def _kept_served_source(state: SharedState) -> list[str]:
+    """The source patches the session kept on a framework checkout its server loads as the model, in keep order."""
+    root = str(state.framework_repo_path or "")
+    if not root or not serves_framework_source(state.framework):
+        return []
+    return kept_source_commits(state.optimization_stack, root)
 
 
 def decline_reason(state: SharedState) -> str | None:
@@ -243,6 +254,7 @@ class _Sweep:
     points: SweepPoints
     optimized: Arm
     frozen: BaseLaunch | None = None
+    baseline: Arm = BASELINE
     estimated_sec: float = 0.0
     started_at: float = field(default_factory=time.time)
     measured: dict[str, dict[int, dict[str, Any]]] = field(default_factory=lambda: {"baseline": {}, "optimized": {}})
@@ -250,7 +262,7 @@ class _Sweep:
 
     @property
     def arms(self) -> tuple[Arm, Arm]:
-        return BASELINE, self.optimized
+        return self.baseline, self.optimized
 
     def pending(self, arm: Arm) -> list[int]:
         done = self.measured[arm.name]
@@ -387,7 +399,8 @@ def _resume(sweep: _Sweep) -> None:
     """Keep the points an earlier run of the same sweep measured on the same launch of each arm, so only the rest
     are run."""
     earlier = take_earlier_summary(reports_dir(sweep.session_dir))
-    if not earlier:
+    # A source-serving launch can change with no change to these fields. The report does not identify its source.
+    if not earlier or serves_framework_source(sweep.state.framework):
         return
     for arm in sweep.arms:
         section = earlier[arm.name]
@@ -417,13 +430,17 @@ def _log_plan(sweep: _Sweep, per_point_sec: float) -> None:
     )
 
 
+def _arm_target(target: BenchmarkTarget, arm: Arm) -> BenchmarkTarget:
+    return replace(target, model_path=arm.model_path) if arm.model_path else target
+
+
 async def _run_rung(sweep: _Sweep, arm: Arm, conc: int, launch: GridLaunch) -> VariantResult:
     variant = sweep.variant(arm, conc)
     try:
         (result,) = await run_grid(
             grid=[variant],
             output_root=sweep.setup.workspace,
-            recipe=GridRecipe(base_yaml_path=sweep.setup.base_yaml_path, target=sweep.setup.target),
+            recipe=GridRecipe(base_yaml_path=sweep.setup.base_yaml_path, target=_arm_target(sweep.setup.target, arm)),
             launch=launch,
         )
     except Exception as exc:  # isolation boundary: a round that raised is its point's failure
@@ -512,7 +529,9 @@ async def run_conc_sweep(session_dir: Path, *, concs: Sequence[int] = ()) -> dic
     reason = decline_reason(state)
     if reason is not None:
         return _skipped(state, session_dir, reason)
-    optimized = optimized_arm(state)
+    kept_source = _kept_served_source(state)
+    # A kept package commit is the optimized model even with no launch change to run it with.
+    optimized = optimized_arm(state) or (Arm(name="optimized") if kept_source else None)
     if optimized is None or state.cumulative_gain_validated <= 0:
         return _skipped(state, session_dir, "no_optimization")
     if optimized.overlay and not (is_safe_path_entry(optimized.overlay) and overlay_is_loadable(optimized.overlay)):
@@ -527,8 +546,16 @@ async def run_conc_sweep(session_dir: Path, *, concs: Sequence[int] = ()) -> dic
     setup = _prepare(state, session_dir)
     if isinstance(setup, str):
         return _skipped(state, session_dir, setup)
+    baseline = BASELINE
+    if kept_source:
+        try:
+            checkout = baseline_checkout(Path(state.framework_repo_path), kept_source[0], setup.workspace)
+        except ServedSourceError as exc:
+            log.warning("conc_sweep: %s", exc)
+            return _skipped(state, session_dir, "baseline_source_unavailable")
+        baseline = replace(BASELINE, model_path=str(checkout))
     per_point_sec = state.baseline_runtime_sec
-    sweep = _Sweep(state, session_dir, setup, points, optimized, base)
+    sweep = _Sweep(state, session_dir, setup, points, optimized, base, baseline=baseline)
     _resume(sweep)
     sweep.estimated_sec = per_point_sec * sum(len(sweep.pending(arm)) for arm in sweep.arms)
     _log_plan(sweep, per_point_sec)

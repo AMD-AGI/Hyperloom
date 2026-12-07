@@ -4,7 +4,7 @@
 """Compose a round's launch from its frozen base and the config's layers.
 
 The order is fixed: base, user removals, user additions, candidate removals, candidate additions, the golden layer (when
-the round applies it), the guard (the round's model path, address, GPU mask, the framework's own ready timeout and its crash-dump switch), the runner's layer
+the round applies it), the guard (the round's model path, address, GPU mask or HRX card assignment, the framework's own ready timeout and its crash-dump switch), the runner's layer
 (with the framework's metrics flag when the round scrapes ``/metrics``), then the profiler layer of a profile round. A
 layer's flag beats every earlier group of the same flag; a later alias of it wins only because the engine applies the
 last one. Neither the user nor the candidate may set what the guard or the runner owns, nor, under a golden layer, what
@@ -52,6 +52,7 @@ from inference_suite.contracts.report import FailedStep
 from inference_suite.frameworks import (
     Framework,
     FrameworkFacts,
+    HRX_GPU_SCHEME_MASK_ENVS,
     ModelFileError,
     ServerCommand,
     ServerFlags,
@@ -66,8 +67,16 @@ GPU_MASK_ENV = "ROCR_VISIBLE_DEVICES"
 #: HIP's mask beneath it: ROCr numbers the cards it enumerates from 0, so HIP takes all of them, in that order. It must
 #: be set, since Ray (which vLLM imports at start) refuses a ROCr mask without it.
 HIP_MASK_ENV = "HIP_VISIBLE_DEVICES"
-#: Every device mask a launch's processes read; the guard sets the first two and no layer may set any.
-_DEVICE_MASK_ENVS = (GPU_MASK_ENV, HIP_MASK_ENV, "CUDA_VISIBLE_DEVICES")
+#: Every device mask a launch's processes read: ROCr's and HIP's, which the guard sets, and HRX's, through which the
+#: guard assigns the cards of a server that reads no ROCr mask (``FrameworkFacts.gpu_assignment_env``). No layer may
+#: set any.
+_DEVICE_MASK_ENVS = (
+    GPU_MASK_ENV,
+    HIP_MASK_ENV,
+    "CUDA_VISIBLE_DEVICES",
+    "HAL_AMD_GPU_ASSIGNMENT",
+    *HRX_GPU_SCHEME_MASK_ENVS,
+)
 #: What the guard sets a framework's ready timeout (``FrameworkFacts.ready_timeout_env``) to: the largest value an
 #: InferenceX recipe sets, and above Hyperloom's default boot limit (7200 s), so the round's ``boot_sec`` ends a slow
 #: start and names the step before the server gives up on its own. ``boot_sec`` leaves aiter builds out and the
@@ -93,6 +102,9 @@ class RoundFacts:
     eval: EvalInvocation | None = None
     #: The profile round's profiler layer, from ``inference_suite.profile.inject.profiler_layer``.
     profiler: LaunchDelta | None = None
+    #: The round's cards as the OS names them, in order, which the guard gives a server that reads no ROCr mask
+    #: (``inference_suite.runtime.gpus.gpu_assignment``); ``None`` when the round starts no such server.
+    gpu_assignment: str | None = None
 
 
 @dataclass(frozen=True)
@@ -273,14 +285,17 @@ def _guard(
     model: str,
     spec: FrameworkFacts,
     boot_budget_sec: float | None,
+    gpu_assignment: str | None,
 ) -> tuple[tuple[str, ...], dict[str, EnvValue]]:
-    args = [server_flags.model, model, server_flags.host, server.host, server_flags.port, str(server.port)]
+    args = [server_flags.model, model, *server_flags.address(server.host, server.port)]
     if server_flags.served_model_name is not None:
         args += [server_flags.served_model_name, server.served_model_name]
     env: dict[str, EnvValue] = {
         GPU_MASK_ENV: ",".join(map(str, server.gpus)),
         HIP_MASK_ENV: ",".join(map(str, range(len(server.gpus)))),
     }
+    if spec.gpu_assignment_env is not None and gpu_assignment is not None:
+        env[spec.gpu_assignment_env] = gpu_assignment
     if spec.ready_timeout_env is not None:
         env[spec.ready_timeout_env] = str(ready_timeout_sec(boot_budget_sec))
     if spec.crash_dump_env is not None:
@@ -339,6 +354,7 @@ def compose(config: SuiteConfig, base: BaseLaunch, facts: RoundFacts) -> Launch 
             spec.served_model(server.model_path),
             spec,
             config.deadlines.boot_budget_sec,
+            facts.gpu_assignment,
         )
     except ModelFileError as error:
         return Refusal(FailedStep.CONFIG_INVALID, LayerSource.GUARD, str(error))

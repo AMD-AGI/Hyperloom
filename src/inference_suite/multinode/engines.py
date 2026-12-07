@@ -89,8 +89,8 @@ def _sglang_engine(launch: PdLaunch, role: Role, seat: EngineSeat) -> str:
     facts = framework_facts(Framework.SGLANG)
     flags = facts.server_flags
     argv = [*facts.server_command.argv(_PYTHON), flags.model, launch.model]
-    argv += [flags.served_model_name, launch.served_model_name, flags.host, _BIND_ADDRESS]
-    argv += [flags.port, str(seat.port), "--tp-size", str(launched.tp)]
+    argv += [flags.served_model_name, launch.served_model_name, *flags.address(_BIND_ADDRESS, seat.port)]
+    argv += ["--tp-size", str(launched.tp)]
     argv += _disaggregation_args(launch, role, _BOOTSTRAP.get(role, 0))
     argv += _rendezvous_args(seat.hosts, seat.rank, DIST_INIT_PORT)
     argv += _context_args(Framework.SGLANG, launch.context_length)
@@ -131,7 +131,7 @@ def _atom_engine(launch: PdLaunch, role: Role, seat: EngineSeat) -> str:
     flags = facts.server_flags
     hosts = seat.hosts
     argv = [*facts.server_command.argv(_PYTHON), flags.model, launch.model]
-    argv += [flags.host, _BIND_ADDRESS, flags.port, str(seat.port), "-tp", str(launched.tp)]
+    argv += [*flags.address(_BIND_ADDRESS, seat.port), "-tp", str(launched.tp)]
     if role in PD_ROLES:
         kv = {
             "kv_role": _ATOM_KV_ROLE[role],

@@ -61,6 +61,11 @@ _KFD_ROOT = Path("/sys/class/kfd/kfd")
 _KFD_PROCESSES = "proc"
 _KFD_NODES = "topology/nodes"
 _KFD_NODE_GPU_ID = "gpu_id"
+_KFD_NODE_PROPERTIES = "properties"
+#: The ``properties`` line naming a GPU node's DRM render node, ``drm_render_minor 128``; a CPU node's reads 0.
+_KFD_RENDER_MINOR = "drm_render_minor"
+#: The major number of every DRM character device on Linux.
+_DRM_MAJOR = 226
 _KFD_VRAM_PREFIX = "vram_"
 #: A process or node entry that went away while it was read.
 _GONE = (FileNotFoundError, ProcessLookupError, NotADirectoryError)
@@ -133,8 +138,18 @@ def _read_number(path: Path) -> int | None:
 
 
 def _kfd_gpu_ids(kfd: Path) -> list[int]:
-    """The kernel's id of every GPU this view can read, in the order ROCm numbers them: the topology nodes that are not
-    a CPU, by node number, leaving out the nodes whose ``gpu_id`` this view is refused (another container's GPUs).
+    """The kernel's id of every GPU this view can read, in the order ROCm numbers them.
+
+    Raises:
+        _KfdUnreadable: As :func:`_kfd_gpu_nodes`.
+    """
+    return [gpu_id for _node, gpu_id in _kfd_gpu_nodes(kfd)]
+
+
+def _kfd_gpu_nodes(kfd: Path) -> list[tuple[int, int]]:
+    """The topology node and kernel id of every GPU this view can read, in the order ROCm numbers them: the topology
+    nodes that are not a CPU, by node number, leaving out the nodes whose ``gpu_id`` this view is refused (another
+    container's GPUs).
 
     Raises:
         _KfdUnreadable: There is no driver interface, the topology cannot be listed, a node went away or is unreadable
@@ -146,7 +161,7 @@ def _kfd_gpu_ids(kfd: Path) -> list[int]:
         nodes = sorted(int(entry.name) for entry in (kfd / _KFD_NODES).iterdir() if entry.name.isdigit())
     except OSError as exc:
         raise _KfdUnreadable(f"the topology {kfd / _KFD_NODES} cannot be listed ({type(exc).__name__})") from exc
-    gpu_ids = []
+    gpu_nodes: list[tuple[int, int]] = []
     refused = 0
     for node in nodes:
         try:
@@ -159,10 +174,52 @@ def _kfd_gpu_ids(kfd: Path) -> list[int]:
         if gpu_id is None:
             raise _KfdUnreadable(f"topology node {node} went away while it was read")
         if gpu_id:
-            gpu_ids.append(gpu_id)
-    if refused and not gpu_ids:
+            gpu_nodes.append((node, gpu_id))
+    if refused and not gpu_nodes:
         raise _KfdUnreadable(f"every one of the {refused} GPU nodes of {kfd / _KFD_NODES} is refused to this view")
-    return gpu_ids
+    return gpu_nodes
+
+
+def _render_minor(kfd: Path, node: int) -> int:
+    """The minor number of the DRM render node of topology ``node``, from its ``properties`` file.
+
+    Raises:
+        _KfdUnreadable: The file cannot be read or names no render node.
+    """
+    path = kfd / _KFD_NODES / str(node) / _KFD_NODE_PROPERTIES
+    try:
+        lines = path.read_text(encoding="ascii").splitlines()
+    except OSError as exc:
+        raise _KfdUnreadable(f"{path} cannot be read ({type(exc).__name__})") from exc
+    for line in lines:
+        key, _, value = line.partition(" ")
+        if key == _KFD_RENDER_MINOR and value.strip().isdigit() and int(value):
+            return int(value)
+    raise _KfdUnreadable(f"{path} names no {_KFD_RENDER_MINOR}")
+
+
+class GpuAssignmentError(RuntimeError):
+    """The OS identity of a round's card cannot be read."""
+
+
+def gpu_assignment(gpus: Sequence[int], *, kfd: Path = _KFD_ROOT) -> str:
+    """``gpus`` (``ROCR_VISIBLE_DEVICES`` numbers), in order, as HRX's ``HAL_AMD_GPU_ASSIGNMENT`` names cards: the DRM
+    render node of each GPU's topology node, ``linux_device:226:<minor>``, comma-separated.
+
+    Raises:
+        GpuAssignmentError: The topology cannot be read, a GPU is not visible, or its node names no render node.
+    """
+    try:
+        nodes = _kfd_gpu_nodes(kfd)
+        invisible = [gpu for gpu in gpus if gpu >= len(nodes)]
+        if invisible:
+            raise _KfdUnreadable(
+                f"GPUs {', '.join(map(str, invisible))} are not visible (this view reads {len(nodes)})"
+            )
+        minors = [_render_minor(kfd, nodes[gpu][0]) for gpu in gpus]
+    except _KfdUnreadable as exc:
+        raise GpuAssignmentError(str(exc)) from exc
+    return ",".join(f"linux_device:{_DRM_MAJOR}:{minor}" for minor in minors)
 
 
 def _kfd_resident(gpus: Sequence[int], card_count: int, kfd: Path) -> dict[int, list[int]]:
@@ -272,4 +329,11 @@ def await_free_gpus(gpus: Sequence[int], gate: RoundGate) -> Stop | None:
     return None
 
 
-__all__ = ["RELEASE_STEP_SEC", "RELEASE_WAIT_SEC", "amd_smi_cards", "await_free_gpus"]
+__all__ = [
+    "RELEASE_STEP_SEC",
+    "RELEASE_WAIT_SEC",
+    "GpuAssignmentError",
+    "amd_smi_cards",
+    "await_free_gpus",
+    "gpu_assignment",
+]
