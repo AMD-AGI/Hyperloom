@@ -94,6 +94,21 @@ def add_framework_arguments(opt: argparse.ArgumentParser) -> None:
         "is built from); for the other built-in frameworks it overrides the "
         "checkout they would otherwise clone.",
     )
+    opt.add_argument(
+        "--allowed-write-path",
+        action="append",
+        default=None,
+        metavar="PATH",
+        help="A path this session's agents may modify; repeat for more than one. "
+        "Without any, the session is unconstrained.",
+    )
+    opt.add_argument(
+        "--extra-read-path",
+        action="append",
+        default=None,
+        metavar="PATH",
+        help="An extra path specialists may read; repeat for more than one.",
+    )
     add_benchmark_argument(opt)
     opt.add_argument(
         "--benchmark-scripts-dir",

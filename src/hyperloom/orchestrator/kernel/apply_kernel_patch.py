@@ -488,6 +488,48 @@ class KernelPatchRequest:
     producer_manifest: str | Path | None = None
 
 
+def _refused_by_write_boundary(request: KernelPatchRequest) -> str | None:
+    """Name the boundary violation this request would commit, or ``None``.
+
+    This route writes whole files rather than diffs, so there is no vetted patch text
+    for ``check_patch_targets`` to read; the request's own write/delete destinations are
+    checked directly instead. Those come from the manifest at ``patch_path`` -- the same
+    descriptors ``_snapshot_plan`` parses for the apply itself -- rather than walking
+    ``snapshot_dir``, which holds only WRITE sources and so has nothing to walk into for
+    a DELETE, descends into a symlinked directory instead of refusing it like
+    ``contained_dest`` does, and walks to nothing at all when the snapshot is empty.
+    """
+    from hyperloom.inference_optimizer.write_scope import refuse_write, writes_are_bounded
+
+    if not writes_are_bounded():
+        return None
+    if request.snapshot_dir is None:
+        return refuse_write(request.target_file)
+    strategy = _detect_strategy(Path(request.target_file))
+    # The same root the apply will use, derived the same way: a request that names no repo is
+    # routine (fusion snapshots rely on the strategy's root), so refusing one outright would
+    # disable that route for every bounded session.
+    resolved_root = str(request.repo_root or "") or strategy["root"]
+    if not resolved_root:
+        return None  # the apply refuses this itself, with a message about the missing root
+    repo_root = Path(resolved_root)
+    deploy_roots = [Path(path) for path in strategy.get("deploy_roots") or []] or [repo_root]
+    try:
+        text = Path(request.patch_path).read_text(encoding="utf-8", errors="replace")
+        descriptors = repo_relative_manifest(text)
+    except (OSError, ValueError) as exc:
+        return f"A bounded session refuses a snapshot patch whose targets cannot be read: {exc}"
+    for desc in descriptors:
+        try:
+            dest = contained_dest(repo_root, desc.path, deploy_roots=deploy_roots)
+        except ValueError:
+            continue  # the apply refuses this descriptor on its own terms
+        refusal = refuse_write(dest)
+        if refusal is not None:
+            return refusal
+    return None
+
+
 def apply_kernel_patch(request: KernelPatchRequest) -> dict[str, Any]:
     """Apply an optimized kernel file with backup, rebuild, and fan-out.
 
@@ -514,6 +556,12 @@ def apply_kernel_patch(request: KernelPatchRequest) -> dict[str, Any]:
             cache-clear / rebuild / jit-build records, and an optional
             ``multinode`` block.
     """
+    refusal = _refused_by_write_boundary(request)
+    if refusal is not None:
+        # Returned rather than raised: the ``try`` below catches only ``_PatchRefused``,
+        # so an exception here would crash the executor where every other failure
+        # comes back as a result.
+        return {"status": "failed", "error_class": "write_boundary", "error": refusal}
     try:
         if request.snapshot_dir is not None:
             return _apply_kernel_patch_snapshot(request)

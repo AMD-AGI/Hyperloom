@@ -66,6 +66,7 @@ from hyperloom_common.proctree import (
 )
 from hyperloom.common.visible_devices import GPU_MASK_ENV_NAMES
 from hyperloom.inference_optimizer.framework_paths import resolve_kernel_search_roots
+from hyperloom.inference_optimizer.write_scope import write_scope
 from hyperloom_common.llm.llm_attribution import inject_env as inject_attribution_env
 
 from .agent_cli_config import SpecialistAgentUnavailableError, _build_specialist_env, load_mcp_servers
@@ -711,9 +712,12 @@ def specialist_confinement(place: LaunchPlace, argv0: str, env: Mapping[str, str
 
 
 def _readable_extras(place: LaunchPlace) -> list[Path]:
-    """``place.readable`` and the framework source roots that exist, but not those in a tree the specialist writes,
-    which shows them already; one the app cannot look at (below a directory it cannot search) is none."""
-    found = [*place.readable, *map(Path, resolve_kernel_search_roots())]
+    """``place.readable``, the declared write boundary's extra-read paths, and the framework source roots that
+    exist, but not those in a tree the specialist writes, which shows them already; one the app cannot look at
+    (below a directory it cannot search) is none."""
+    scope = write_scope()
+    declared_readable = [Path(entry) for entry in scope.readable] if scope is not None else []
+    found = [*place.readable, *declared_readable, *map(Path, resolve_kernel_search_roots())]
     trees = [str(tree) for tree in place.writable]
     return [
         path

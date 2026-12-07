@@ -8,6 +8,7 @@ from __future__ import annotations
 import pytest
 
 from hyperloom.orchestrator.state._shared_state.variant_line import role_trace_text
+from hyperloom.inference_optimizer.write_scope import READABLE_ENV, WRITABLE_ENV
 from hyperloom.orchestrator.state.shared_state import SharedState
 
 
@@ -252,3 +253,26 @@ def test_role_trace_text_summarises_each_pd_role():
     )
     assert text == "prefill: gemm/gemm/compute 41.2%; copy warn=clock_lag | decode: analysis_failed(no trace)"
     assert role_trace_text({"prefill": {"status": "ok"}}) == "prefill: (no hot kernels)"
+
+
+def test_to_constraint_sections_has_no_write_boundary_section_when_none_is_declared(monkeypatch):
+    monkeypatch.delenv(WRITABLE_ENV, raising=False)
+    monkeypatch.delenv(READABLE_ENV, raising=False)
+
+    sections = SharedState().to_constraint_sections()
+
+    assert not any("Write boundary" in s for s in sections)
+
+
+def test_to_constraint_sections_carries_the_declared_write_boundary(monkeypatch, tmp_path):
+    writable = tmp_path / "patches_only"
+    # Rendered from state, not the environment: a resumed session must describe the
+    # boundary it persisted rather than whatever happens to be exported.
+    monkeypatch.delenv(WRITABLE_ENV, raising=False)
+    monkeypatch.delenv(READABLE_ENV, raising=False)
+
+    sections = SharedState(allowed_write_paths=(str(writable),)).to_constraint_sections()
+
+    assert "=== Write boundary (constraint) ===" in sections
+    body = sections[sections.index("=== Write boundary (constraint) ===") + 1]
+    assert str(writable) in body

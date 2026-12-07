@@ -91,6 +91,7 @@ from ..protocol.action_surfaces import ACTION_CATALOGUE
 from hyperloom.orchestrator.loop.coordinator import AdvisoryServices, Coordinator, CoordinatorSettings, RunOptions
 from hyperloom.orchestrator.collaborator import OrchestrationPrompt as _OrchestrationPrompt
 from hyperloom.inference_optimizer.framework_paths import resolve_framework_tree, resolve_kernel_search_roots
+from hyperloom.inference_optimizer.write_scope import READABLE_ENV, WRITABLE_ENV, decode_paths, display_paths
 from hyperloom.orchestrator.state.objective import AnyObjective, Objective, build_objective
 from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom.orchestrator.prompts.prompt_builder import (
@@ -531,6 +532,16 @@ def _restore_platform_state(args: argparse.Namespace, state: SharedState, sessio
         print(f"  re-exported FRAMEWORK_REPO_PATH: {state.framework_repo_path}")
     if state.bypass_scripts_dir:
         print(f"  re-exported HYPERLOOM_BYPASS_SCRIPTS_DIR: {state.bypass_scripts_dir}")
+    # Read back out of the environment rather than off the archive: a repassed flag or a value
+    # exported before the resume both outrank the archive (see
+    # _restore_operator_supplied_paths_from_state), so the archived value can describe a boundary
+    # that is not the one in force. Rendered as a list, not joined on os.pathsep -- the
+    # environment carries JSON, and a pathsep-joined line invites pasting back a value that
+    # decodes to the deny-all sentinel.
+    for env_name in (WRITABLE_ENV, READABLE_ENV):
+        in_force = decode_paths(os.environ.get(env_name)) or ()
+        if in_force:
+            print(f"  {env_name}: " + ", ".join(display_paths(in_force)))
     # Feeds the IR-8 check.
     if state.nodes > 1 and int(getattr(args, "nodes", 1) or 1) <= 1:
         args.nodes = state.nodes

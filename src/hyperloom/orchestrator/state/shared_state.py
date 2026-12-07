@@ -400,6 +400,9 @@ class SharedState(
     # Operator-supplied custom-workload paths; a promoted enablement runtime replaces framework_repo_path with its checkout.
     bypass_scripts_dir: str = ""
     framework_repo_path: str = ""
+    # Operator-declared write/read boundary (``--allowed-write-path`` / ``--extra-read-path``); empty is unconstrained.
+    allowed_write_paths: tuple[str, ...] = ()
+    extra_read_paths: tuple[str, ...] = ()
     # xDiT model registry name (``--xdit-model-name``).
     xdit_model_name: str = ""
     # The card's compute-partition shape this session was measured in, as observed at launch: mode, partition count,

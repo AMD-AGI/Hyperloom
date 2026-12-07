@@ -525,3 +525,262 @@ class TestResumeReappliesOperatorPaths:
         _apply_operator_supplied_paths(args, "custom")
         assert os.environ["HYPERLOOM_BYPASS_SCRIPTS_DIR"] == str(new_scripts.resolve())
         assert os.environ["FRAMEWORK_REPO_PATH"] == str(new_repo.resolve())
+
+
+class TestWriteScopeFlags:
+    """``--allowed-write-path`` / ``--extra-read-path``: the same launch/resume contract as --framework-path."""
+
+    def _args(self, **kw):
+        from argparse import Namespace
+
+        defaults = {
+            "framework_path": None,
+            "benchmark_scripts_dir": None,
+            "allowed_write_path": None,
+            "extra_read_path": None,
+        }
+        defaults.update(kw)
+        return Namespace(**defaults)
+
+    def test_flags_absent_leave_the_session_unconstrained(self, monkeypatch):
+        from hyperloom.inference_optimizer.cli.session_setup import (
+            _apply_operator_supplied_paths,
+            _persist_operator_supplied_paths,
+        )
+        from hyperloom.inference_optimizer.write_scope import READABLE_ENV, WRITABLE_ENV, write_scope
+        from hyperloom.orchestrator.state.shared_state import SharedState
+
+        monkeypatch.setenv(WRITABLE_ENV, "")
+        monkeypatch.setenv(READABLE_ENV, "")
+
+        _apply_operator_supplied_paths(self._args(), "sglang")
+        assert os.environ[WRITABLE_ENV] == ""
+        assert os.environ[READABLE_ENV] == ""
+        assert write_scope() is None
+
+        state = SharedState(session_id="s", framework="sglang")
+        _persist_operator_supplied_paths(state)
+        assert state.allowed_write_paths == ()
+        assert state.extra_read_paths == ()
+
+    def test_flags_present_export_env_and_populate_state(self, monkeypatch, tmp_path):
+        from hyperloom.inference_optimizer.cli.session_setup import (
+            _apply_operator_supplied_paths,
+            _persist_operator_supplied_paths,
+        )
+        from hyperloom.inference_optimizer.write_scope import (
+            READABLE_ENV,
+            WRITABLE_ENV,
+            decode_paths,
+            display_paths,
+        )
+        from hyperloom.orchestrator.state.shared_state import SharedState
+
+        write_dir = tmp_path / "write"
+        write_dir.mkdir()
+        read_dir = tmp_path / "read"
+        read_dir.mkdir()
+        monkeypatch.setenv(WRITABLE_ENV, "")
+        monkeypatch.setenv(READABLE_ENV, "")
+        args = self._args(allowed_write_path=[str(write_dir)], extra_read_path=[str(read_dir)])
+
+        _apply_operator_supplied_paths(args, "sglang")
+        assert display_paths(decode_paths(os.environ[WRITABLE_ENV])) == [str(write_dir.resolve())]
+        assert display_paths(decode_paths(os.environ[READABLE_ENV])) == [str(read_dir.resolve())]
+
+        state = SharedState(session_id="s", framework="sglang")
+        _persist_operator_supplied_paths(state)
+        assert display_paths(state.allowed_write_paths) == [str(write_dir.resolve())]
+        assert display_paths(state.extra_read_paths) == [str(read_dir.resolve())]
+
+    def test_a_declared_path_containing_the_path_separator_is_not_split(self, monkeypatch, tmp_path):
+        """A real directory may itself contain ``:`` (POSIX pathsep); the encoding must not read it back as two."""
+        from hyperloom.inference_optimizer.cli.session_setup import _apply_operator_supplied_paths
+        from hyperloom.inference_optimizer.write_scope import (
+            READABLE_ENV,
+            WRITABLE_ENV,
+            decode_paths,
+            display_paths,
+        )
+
+        tricky = tmp_path / "a:b"
+        tricky.mkdir()
+        monkeypatch.setenv(WRITABLE_ENV, "")
+        monkeypatch.setenv(READABLE_ENV, "")
+        args = self._args(allowed_write_path=[str(tricky)])
+
+        _apply_operator_supplied_paths(args, "sglang")
+
+        assert display_paths(decode_paths(os.environ[WRITABLE_ENV])) == [str(tricky.resolve())]
+
+    def test_a_pre_exported_env_wins_over_the_flag_with_a_warning(self, monkeypatch, tmp_path, capsys):
+        from hyperloom.inference_optimizer.cli.session_setup import _apply_operator_supplied_paths
+        from hyperloom.inference_optimizer.write_scope import READABLE_ENV, WRITABLE_ENV, encode_paths
+
+        pre_exported = tmp_path / "pre"
+        pre_exported.mkdir()
+        flagged = tmp_path / "flagged"
+        flagged.mkdir()
+        monkeypatch.setenv(WRITABLE_ENV, encode_paths([pre_exported]))
+        monkeypatch.setenv(READABLE_ENV, "")
+        args = self._args(allowed_write_path=[str(flagged)])
+
+        _apply_operator_supplied_paths(args, "sglang")
+
+        assert os.environ[WRITABLE_ENV] == encode_paths([pre_exported])
+        assert "already exported" in capsys.readouterr().err
+
+    def test_a_pre_exported_env_does_not_skip_validation_of_a_bad_flag_value(self, monkeypatch, tmp_path):
+        """Even when the pre-exported env will win, a bad --allowed-write-path must still be caught."""
+        from hyperloom.inference_optimizer.cli.session_setup import _apply_operator_supplied_paths
+        from hyperloom.inference_optimizer.write_scope import READABLE_ENV, WRITABLE_ENV, encode_paths
+
+        pre_exported = tmp_path / "pre"
+        pre_exported.mkdir()
+        monkeypatch.setenv(WRITABLE_ENV, encode_paths([pre_exported]))
+        monkeypatch.setenv(READABLE_ENV, "")
+        args = self._args(allowed_write_path=["relative/bad"])
+
+        with pytest.raises(SystemExit) as exc:
+            _apply_operator_supplied_paths(args, "sglang")
+        assert exc.value.code == 2
+
+    def test_a_tilde_relative_path_is_expanded(self, monkeypatch, tmp_path):
+        from hyperloom.inference_optimizer.cli.session_setup import _apply_operator_supplied_paths
+        from hyperloom.inference_optimizer.write_scope import (
+            READABLE_ENV,
+            WRITABLE_ENV,
+            decode_paths,
+            display_paths,
+        )
+
+        sub = tmp_path / "ws" / "mod"
+        sub.mkdir(parents=True)
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv(WRITABLE_ENV, "")
+        monkeypatch.setenv(READABLE_ENV, "")
+        args = self._args(allowed_write_path=["~/ws/mod"])
+
+        _apply_operator_supplied_paths(args, "sglang")
+
+        assert display_paths(decode_paths(os.environ[WRITABLE_ENV])) == [str(sub.resolve())]
+
+    def test_a_relative_path_exits(self, monkeypatch):
+        from hyperloom.inference_optimizer.cli.session_setup import _apply_operator_supplied_paths
+        from hyperloom.inference_optimizer.write_scope import READABLE_ENV, WRITABLE_ENV
+
+        monkeypatch.setenv(WRITABLE_ENV, "")
+        monkeypatch.setenv(READABLE_ENV, "")
+        args = self._args(allowed_write_path=["relative/path"])
+        with pytest.raises(SystemExit) as exc:
+            _apply_operator_supplied_paths(args, "sglang")
+        assert exc.value.code == 2
+
+    def test_a_non_existent_path_exits(self, monkeypatch, tmp_path):
+        from hyperloom.inference_optimizer.cli.session_setup import _apply_operator_supplied_paths
+        from hyperloom.inference_optimizer.write_scope import READABLE_ENV, WRITABLE_ENV
+
+        monkeypatch.setenv(WRITABLE_ENV, "")
+        monkeypatch.setenv(READABLE_ENV, "")
+        args = self._args(extra_read_path=[str(tmp_path / "does-not-exist")])
+        with pytest.raises(SystemExit) as exc:
+            _apply_operator_supplied_paths(args, "sglang")
+        assert exc.value.code == 2
+
+    def test_resume_with_flags_omitted_restores_the_boundary(self, monkeypatch, tmp_path):
+        """A resume that silently dropped the boundary would let an agent write outside it."""
+        from hyperloom.inference_optimizer.cli.session_setup import (
+            _apply_operator_supplied_paths,
+            _restore_operator_supplied_paths_from_state,
+        )
+        from hyperloom.inference_optimizer.write_scope import (
+            READABLE_ENV,
+            WRITABLE_ENV,
+            display_paths,
+            write_scope,
+        )
+        from hyperloom.orchestrator.state.shared_state import SharedState
+
+        write_dir = tmp_path / "write"
+        write_dir.mkdir()
+        monkeypatch.setenv(WRITABLE_ENV, "")
+        monkeypatch.setenv(READABLE_ENV, "")
+        state = SharedState(
+            session_id="s",
+            framework="sglang",
+            allowed_write_paths=(str(write_dir),),
+        )
+        args = self._args()
+
+        _restore_operator_supplied_paths_from_state(args, state)
+        _apply_operator_supplied_paths(args, "sglang")
+        scope = write_scope()
+        assert scope is not None
+        assert display_paths(scope.writable) == [str(write_dir)]
+
+    def test_a_repassed_flag_outranks_the_archive(self, monkeypatch, tmp_path):
+        from hyperloom.inference_optimizer.cli.session_setup import (
+            _apply_operator_supplied_paths,
+            _restore_operator_supplied_paths_from_state,
+        )
+        from hyperloom.inference_optimizer.write_scope import (
+            READABLE_ENV,
+            WRITABLE_ENV,
+            decode_paths,
+            display_paths,
+        )
+        from hyperloom.orchestrator.state.shared_state import SharedState
+
+        archived_dir = tmp_path / "old"
+        archived_dir.mkdir()
+        new_dir = tmp_path / "new"
+        new_dir.mkdir()
+        monkeypatch.setenv(WRITABLE_ENV, "")
+        monkeypatch.setenv(READABLE_ENV, "")
+        state = SharedState(
+            session_id="s",
+            framework="sglang",
+            allowed_write_paths=(str(archived_dir),),
+        )
+        args = self._args(allowed_write_path=[str(new_dir)])
+
+        _restore_operator_supplied_paths_from_state(args, state)
+        _apply_operator_supplied_paths(args, "sglang")
+        assert display_paths(decode_paths(os.environ[WRITABLE_ENV])) == [str(new_dir.resolve())]
+
+
+class TestDeclaredEntryKindDecidesContainment:
+    """A declared directory keeps containment; a declared file permits only that exact path."""
+
+    def test_a_declared_file_does_not_permit_a_path_beneath_it(self, monkeypatch, tmp_path):
+        from hyperloom.inference_optimizer.write_scope import WRITABLE_ENV, encode_paths, path_is_writable
+
+        declared_file = tmp_path / "mod.py"
+        declared_file.write_text("x = 1\n")
+        monkeypatch.setenv(WRITABLE_ENV, encode_paths([declared_file]))
+
+        assert path_is_writable(declared_file) is True
+        assert path_is_writable(tmp_path / "mod.py" / "evil.py") is False
+
+    def test_a_declared_directory_still_permits_a_path_beneath_it(self, monkeypatch, tmp_path):
+        from hyperloom.inference_optimizer.write_scope import WRITABLE_ENV, encode_paths, path_is_writable
+
+        declared_dir = tmp_path / "ws"
+        declared_dir.mkdir()
+        monkeypatch.setenv(WRITABLE_ENV, encode_paths([declared_dir]))
+
+        assert path_is_writable(declared_dir / "sub" / "file.py") is True
+
+
+def test_an_argument_file_supplies_the_write_boundary(tmp_path):
+    """`hyperloom optimize @file` is how a prepared workspace hands over its own flags."""
+    from hyperloom.inference_optimizer.cli.parser import _build_parser
+
+    module = tmp_path / "model_run_opt.py"
+    argfile = tmp_path / "launch.args"
+    argfile.write_text(f"--allowed-write-path\n{module}\n--extra-read-path\n{tmp_path}\n")
+
+    parsed, _ = _build_parser().parse_known_args(["optimize", f"@{argfile}"])
+
+    assert parsed.allowed_write_path == [str(module)]
+    assert parsed.extra_read_path == [str(tmp_path)]

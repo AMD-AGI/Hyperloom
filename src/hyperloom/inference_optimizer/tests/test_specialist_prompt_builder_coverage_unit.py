@@ -9,7 +9,8 @@ import pytest
 
 from hyperloom.common.failure_signature import classify_failure
 from hyperloom.orchestrator.specialists.prompt_inputs import SpecialistPromptInputs
-from hyperloom.orchestrator.prompts.specialist_prompt_builder import build_specialist_prompts
+from hyperloom.inference_optimizer.write_scope import WRITABLE_ENV, encode_paths
+from hyperloom.orchestrator.prompts.specialist_prompt_builder import _source_root_row, build_specialist_prompts
 from hyperloom.orchestrator.prompts.specialist_context_sections import _render_measured_impact, _format_version_note
 from hyperloom.orchestrator.specialists.domains import SPECIALIST_DOMAINS, get_domain
 
@@ -192,6 +193,34 @@ def test_format_version_note_empty_when_same_or_unknown():
     assert _format_version_note(inp, {}) == ""
     note = _format_version_note(inp, {"framework_version": "0.9"})
     assert "0.9" in note
+
+
+def test_source_root_row_without_a_declared_boundary_is_unchanged(tmp_path, monkeypatch):
+    monkeypatch.delenv(WRITABLE_ENV, raising=False)
+    root = tmp_path / "vllm"
+    (root / ".git").mkdir(parents=True)
+
+    assert _source_root_row(str(root), worktree_base="") == f"- {root} — git checkout"
+
+
+def test_source_root_row_outside_the_declared_boundary_is_not_shown_as_writable(tmp_path, monkeypatch):
+    root = tmp_path / "vllm"
+    (root / ".git").mkdir(parents=True)
+    monkeypatch.setenv(WRITABLE_ENV, encode_paths([tmp_path / "elsewhere"]))
+
+    row = _source_root_row(str(root), worktree_base="")
+
+    assert "outside the declared write boundary: read only" in row
+
+
+def test_source_root_row_inside_the_declared_boundary_still_reads_writable(tmp_path, monkeypatch):
+    root = tmp_path / "vllm"
+    (root / ".git").mkdir(parents=True)
+    monkeypatch.setenv(WRITABLE_ENV, encode_paths([root]))
+
+    row = _source_root_row(str(root), worktree_base="")
+
+    assert row == f"- {root} — git checkout"
 
 
 class TestTheAgentXWorkloadBranch:

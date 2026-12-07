@@ -473,7 +473,15 @@ def _build_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--verbose", "-v", action="count", default=0, help="Verbose logging (-v INFO, -vv DEBUG)")
     sub = p.add_subparsers(dest="command", required=True)
-    opt = sub.add_parser("optimize", parents=[common], help="Drive a multi-agent optimization run on a model")
+    opt = sub.add_parser(
+        "optimize",
+        parents=[common],
+        help="Drive a multi-agent optimization run on a model",
+        # `hyperloom optimize @file` reads arguments from that file, one per line. A tool
+        # that prepares a workspace can write the flags its layout requires instead of
+        # asking an operator to retype them, without Hyperloom discovering anything itself.
+        fromfile_prefix_chars="@",
+    )
     _add_model_arguments(opt)
     add_gpu_partition_arguments(opt)
     add_framework_arguments(opt)

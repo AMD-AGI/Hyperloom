@@ -23,6 +23,7 @@ from hyperloom.common.visible_devices import HIP_LEVEL_VARS, ROCR_LEVEL_VARS, ef
 
 from .. import framework_registry
 from ..session.lock import SessionAlreadyRunning, SessionLock
+from ..write_scope import READABLE_ENV, WRITABLE_ENV, decode_paths, encode_paths, malformed_declaration
 from .launch_shape import _refuse_multinode_partition_shape
 from .parser import DEFAULT_MAX_HOURS
 
@@ -64,6 +65,49 @@ def _apply_operator_supplied_paths(args: Any, framework: str) -> None:
         elif framework == "custom" and not already:
             fatal.append(f"{flag} is required for --framework custom (or export {env_name})")
 
+    for flag, values, env_name in (
+        ("--allowed-write-path", getattr(args, "allowed_write_path", None), WRITABLE_ENV),
+        ("--extra-read-path", getattr(args, "extra_read_path", None), READABLE_ENV),
+    ):
+        if values is None:
+            continue
+        # Validate unconditionally even when env is already set, so a bad --allowed-write-path is
+        # still caught rather than silently discarded by the "env already set" check below.
+        already = os.environ.get(env_name, "").strip()
+        declared: list[Path] = []
+        for raw_path in values:
+            path = Path(str(raw_path).strip()).expanduser()
+            if not path.is_absolute():
+                fatal.append(f"{flag}={raw_path!r} must be an absolute path")
+            elif not path.exists():
+                fatal.append(f"{flag}={raw_path!r} does not exist")
+            else:
+                declared.append(path)
+        if already:
+            print(
+                f"WARNING: {env_name} is already exported; {flag} is ignored ({already!r} wins).",
+                file=sys.stderr,
+            )
+        elif declared:
+            os.environ[env_name] = encode_paths(path.resolve() for path in declared)
+
+    # A pre-exported declaration that will not parse refuses every write once the run starts.
+    # Catching it here means the only way to reach that state is to corrupt the environment after
+    # launch, so no operator ever sees the deny-all refusal without being told why at the start.
+    unparseable = malformed_declaration()
+    if unparseable:
+        fatal.append(f"{unparseable} is set to a value that is not a JSON array of paths")
+
+    # An extra read path is only consulted for a session that declares a boundary, so one on its
+    # own would be accepted and then ignored. Refuse rather than widen: making it bind without a
+    # boundary would mean an empty writable list no longer reads as "unconstrained".
+    if getattr(args, "extra_read_path", None) and not os.environ.get(WRITABLE_ENV, "").strip():
+        fatal.append(
+            "--extra-read-path has no effect without --allowed-write-path "
+            f"(or an exported {WRITABLE_ENV}): extra read paths are granted only to a session "
+            "that declares a write boundary"
+        )
+
     if framework == "xdit":
         xdit_name = str(getattr(args, _XDIT_MODEL_NAME_ATTR, None) or "").strip()
         already_xdit = os.environ.get(_XDIT_MODEL_NAME_ENV, "").strip()
@@ -102,6 +146,14 @@ def _restore_operator_supplied_paths_from_state(args: Any, state: SharedState) -
         archived = str(getattr(state, _XDIT_MODEL_NAME_ATTR, "") or "").strip()
         if archived:
             os.environ[_XDIT_MODEL_NAME_ENV] = archived
+    if getattr(args, "allowed_write_path", None) is None and not os.environ.get(WRITABLE_ENV, "").strip():
+        archived_writable = tuple(getattr(state, "allowed_write_paths", ()) or ())
+        if archived_writable:
+            os.environ[WRITABLE_ENV] = encode_paths(archived_writable)
+    if getattr(args, "extra_read_path", None) is None and not os.environ.get(READABLE_ENV, "").strip():
+        archived_readable = tuple(getattr(state, "extra_read_paths", ()) or ())
+        if archived_readable:
+            os.environ[READABLE_ENV] = encode_paths(archived_readable)
 
 
 def read_session_card(nodes: int) -> GpuCard | None:
@@ -198,6 +250,8 @@ def _persist_operator_supplied_paths(state: SharedState) -> None:
     state.framework_repo_path = os.environ.get("FRAMEWORK_REPO_PATH", "").strip()
     state.bypass_scripts_dir = os.environ.get("HYPERLOOM_BYPASS_SCRIPTS_DIR", "").strip()
     state.xdit_model_name = os.environ.get(_XDIT_MODEL_NAME_ENV, "").strip()
+    state.allowed_write_paths = decode_paths(os.environ.get(WRITABLE_ENV)) or ()
+    state.extra_read_paths = decode_paths(os.environ.get(READABLE_ENV)) or ()
 
 
 def _registered_framework_or_exit(requested: str, *, hint: str) -> str:

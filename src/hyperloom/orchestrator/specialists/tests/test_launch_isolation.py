@@ -32,6 +32,7 @@ from hyperloom.common.agent_isolation import (
     session_isolation_lines,
 )
 from hyperloom.common.env_safety import RunAs
+from hyperloom.inference_optimizer.write_scope import READABLE_ENV, WRITABLE_ENV, encode_paths
 from hyperloom_common.proctree import REAP_MARK_ENV, running
 from hyperloom.orchestrator.specialists import launch_env
 from hyperloom.orchestrator.specialists import subprocess_ as ss
@@ -385,6 +386,59 @@ def test_the_confinement_reads_the_model_and_the_worktrees_git_and_writes_only_i
     assert model in confinement.readable and (repo / ".git") in confinement.readable
     assert not any(path == place.workspace / "x" for path in confinement.readable)
     assert confinement.devices == ()
+
+
+def test_no_declared_write_boundary_leaves_the_readable_set_unchanged(tmp_path, monkeypatch):
+    """A declared extra-read path only takes effect once a write boundary is also declared:
+    ``write_scope()`` returns ``None`` -- so ``_readable_extras`` adds nothing from it -- while
+    ``WRITABLE_ENV`` is unset, even though ``READABLE_ENV`` names a real path."""
+    extra = tmp_path / "extra_read"
+    extra.mkdir()
+    place = _place(tmp_path)
+    monkeypatch.delenv(WRITABLE_ENV, raising=False)
+    monkeypatch.setenv(READABLE_ENV, encode_paths([extra]))
+
+    confinement = specialist_confinement(place, sys.executable, _env())
+    assert extra not in confinement.readable
+
+    write_dir = tmp_path / "write"
+    write_dir.mkdir()
+    monkeypatch.setenv(WRITABLE_ENV, encode_paths([write_dir]))
+    confinement = specialist_confinement(place, sys.executable, _env())
+    assert extra in confinement.readable
+
+
+def test_a_declared_write_boundarys_extra_read_paths_are_added_to_the_sandbox(tmp_path, monkeypatch):
+    extra = tmp_path / "extra_read"
+    extra.mkdir()
+    place = _place(tmp_path)
+    monkeypatch.setenv(WRITABLE_ENV, encode_paths([place.worktree]))
+    monkeypatch.setenv(READABLE_ENV, encode_paths([extra]))
+
+    confinement = specialist_confinement(place, sys.executable, _env())
+
+    assert extra in confinement.readable
+
+
+def test_a_declared_extra_read_path_already_writable_is_not_added_twice(tmp_path, monkeypatch):
+    """The declared write boundary's extra-read paths go through the same "already writable"
+    exclusion as ``place.readable``: one that sits under a tree the specialist writes is not also
+    listed as read-only, even though it only reaches ``_readable_extras`` via the new
+    ``declared_readable`` splice."""
+    place = _place(tmp_path)
+    outside = tmp_path / "outside_read"
+    outside.mkdir()
+    monkeypatch.setenv(WRITABLE_ENV, encode_paths([place.worktree]))
+    monkeypatch.setenv(READABLE_ENV, encode_paths([outside]))
+
+    confinement = specialist_confinement(place, sys.executable, _env())
+    assert outside in confinement.readable  # positive control: the declared extra-read path does take effect
+
+    already_writable = place.worktree / "already_writable"
+    already_writable.mkdir()
+    monkeypatch.setenv(READABLE_ENV, encode_paths([already_writable]))
+    confinement = specialist_confinement(place, sys.executable, _env())
+    assert already_writable not in confinement.readable
 
 
 def test_the_sandbox_shows_the_git_metadata_the_repository_records_never_what_the_worktrees_git_names(tmp_path):

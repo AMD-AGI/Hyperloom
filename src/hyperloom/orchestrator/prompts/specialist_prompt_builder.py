@@ -23,6 +23,7 @@ from typing import Any
 from hyperloom_common.coerce import first_text
 from hyperloom.common.prompt_safety import defang_prompt_structure
 from hyperloom.inference_optimizer.framework_registry import python_package
+from hyperloom.inference_optimizer.write_scope import path_is_writable
 from .native_server_blocks import carries_timing_lines, native_server_blocks
 from .roofline_evidence_section import roofline_evidence_section
 from .proposal_schemas import (
@@ -521,13 +522,15 @@ def _source_root_row(root: str, *, worktree_base: str) -> str:
     Returns:
         str: A markdown list row for the root.
     """
+    # A declared write boundary overrides what the tree shape alone would suggest.
+    boundary_note = "" if path_is_writable(root) else " — outside the declared write boundary: read only, do not patch"
     base = (worktree_base or "").rstrip("/")
     if base and Path(root.rstrip("/")).is_relative_to(base):
         if (Path(base) / ".git").exists():
-            return f"- {root} — git checkout; your worktree was cut from it"
-        return f"- {root} — installed package; your worktree holds a git snapshot of it, so edit its files there"
+            return f"- {root} — git checkout; your worktree was cut from it{boundary_note}"
+        return f"- {root} — installed package; your worktree holds a git snapshot of it, so edit its files there{boundary_note}"
     if (Path(root) / ".git").is_dir():
-        return f"- {root} — git checkout"
+        return f"- {root} — git checkout{boundary_note}"
     return f"- {root} — installed package, no git tree: re-author upstream diffs against it, never apply them"
 
 

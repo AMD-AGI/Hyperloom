@@ -18,9 +18,12 @@ from hyperloom.inference_optimizer.framework_paths import (
     resolve_kernel_search_roots,
     resolve_session_framework_root,
 )
+from hyperloom.inference_optimizer.write_scope import writes_are_bounded
+from hyperloom_common.unified_diff import strip_path_components
 
-from ....specialists.patch_safety import resolve_patch_apply_root
+from ....specialists.patch_safety import patch_file_targets, resolve_patch_apply_root
 from ._nogit_patch import _is_within
+from ._patch_snapshot import _commit_strip_level
 
 log = logging.getLogger(__name__)
 
@@ -170,6 +173,67 @@ def _sole_patch_root(
     return roots.pop() if covered == selected and len(roots) == 1 else None
 
 
+def framework_root_refused_by_boundary(root: Path, patch_paths: list[Path] | None = None) -> str | None:
+    """The declared boundary's refusal of ``root`` for these patches, or ``None``.
+
+    The one checkpoint every branch that settles a framework root must call, so a
+    future branch that resolves a root its own way still cannot land patches
+    without checking in here -- the check does not live inside any one branch.
+
+    The refusal is returned rather than reduced to a flag so the caller can report the
+    boundary as the cause. Collapsing it into "no usable root" would send the specialist
+    back to re-author against a different root, which no boundary will accept either.
+    """
+    from ....framework.write_boundary import refuse_targets
+
+    if not writes_are_bounded():
+        return None
+    paths = patch_paths or []
+    texts = _read_patch_texts(paths)
+    # A patch that could not be read contributes no targets, so checking the remainder
+    # would pass on content the apply step still lands. Under a boundary, refuse instead.
+    if len(texts) != len(paths):
+        refusal = (
+            f"{len(paths) - len(texts)} of {len(paths)} patches could not be read, so their targets "
+            "cannot be checked against the declared write boundary"
+        )
+        log.warning("integrate_patch: %s", refusal)
+        return refusal
+    destinations: list[Path] = []
+    for text in texts:
+        resolved = _patch_destinations(root, text)
+        if resolved is None:
+            refusal = f"a patch declares no target this boundary can resolve against {root}"
+            log.warning("integrate_patch: %s", refusal)
+            return refusal
+        destinations += resolved
+    refusal = refuse_targets(destinations)
+    if refusal is not None:
+        log.warning("integrate_patch: %s", refusal)
+    return refusal
+
+
+def _patch_destinations(root: Path, text: str) -> list[Path] | None:
+    """Where ``text`` would land under ``root``, or ``None`` when it names no usable target.
+
+    Resolved with the apply's own helpers rather than re-derived: ``_commit_strip_level``
+    picks the ``-p`` level that makes the most targets exist, and that level decides the file
+    the patch really writes. A diff header may carry extra leading components -- a specialist
+    writing the path relative to the run directory rather than the tree -- and reading it at a
+    fixed level names a different file than the apply touches, in both directions.
+    """
+    pairs = patch_file_targets(text)
+    if not pairs:
+        return None
+    level = _commit_strip_level(root, pairs)
+    return [
+        root / strip_path_components(raw, level)
+        for old, new in pairs
+        for raw in (old, new)
+        if raw and raw != "/dev/null"
+    ]
+
+
 def _resolve_framework_root(
     explicit: str | None,
     patch_paths: list[Path] | None = None,
@@ -317,5 +381,6 @@ __all__ = [
     "_read_done_payload",
     "_resolve_framework_root",
     "_resolve_patch_paths",
+    "framework_root_refused_by_boundary",
     "resolved_explicit_root",
 ]

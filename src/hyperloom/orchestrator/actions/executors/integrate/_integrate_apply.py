@@ -14,6 +14,7 @@ from typing import Any
 
 from hyperloom.inference_optimizer.session.session_paths import runs_dir
 
+from ....framework.write_boundary import artifacts_refused_by_boundary
 from ....specialists.patch_safety import is_unified_diff, patch_escapes_tree
 from ..patching._apply_feedback import ApplyFeedback, PatchApplyResult
 from ..framework_change._enablement_config import _established_enablement_config, _merge_established_server_args
@@ -33,6 +34,7 @@ from ..patching._patch_git import _git_apply_collect_feedback, _git_stash_if_dir
 from ..patching._patch_sources import (
     _resolve_framework_root,
     _sole_patch_root,
+    framework_root_refused_by_boundary,
     resolved_explicit_root,
 )
 from .._setup_replay import replay_setup_commands
@@ -184,6 +186,42 @@ def _refuse_unswitched_bridge(
     )
 
 
+def _unusable_artifact_refusal(attempt: IntegrateAttempt, deliverable: _Deliverable) -> dict[str, Any] | None:
+    """Refuse an attempt whose artifacts cannot be used where they would land, or ``None``.
+
+    Both checks run before anything is backed up, so a refusal leaves the tree untouched.
+    """
+    if deliverable.artifact_runtime_errors:
+        return _apply_failed(
+            attempt,
+            "artifact_not_runtime_ready",
+            deliverable.artifact_runtime_errors,
+            artifacts_applied=[],
+            artifact_errors=deliverable.artifact_runtime_errors,
+            reason=(
+                "AITER GEMM model-config artifacts must contain measured, "
+                "non-placeholder rows for the target GPU architecture and CU count"
+            ),
+        )
+    # The spec already carries the one root `_resolve_artifact_target` resolved
+    # it against, so this checks that target directly instead of re-deriving a
+    # candidate set.
+    refused = artifacts_refused_by_boundary([spec.target for spec in deliverable.artifact_specs])
+    if refused:
+        return _apply_failed(
+            attempt,
+            "artifact_refused_by_write_boundary",
+            refused,
+            artifacts_applied=[],
+            artifact_errors=refused,
+            reason=(
+                "An installed artifact lands outside the declared write boundary, so it would join the "
+                "measured configuration without the operator being able to reproduce it"
+            ),
+        )
+    return None
+
+
 class ApplyStageMixin:
     """Open the mutation window, apply the patch series to the live tree, and refuse the attempt when it does not apply."""
 
@@ -210,18 +248,10 @@ class ApplyStageMixin:
 
         deliverable = _Deliverable.resolve(attempt, params)
         attempt.switch_manifest = deliverable.switch_manifest
-        if deliverable.artifact_runtime_errors:
-            return _apply_failed(
-                attempt,
-                "artifact_not_runtime_ready",
-                deliverable.artifact_runtime_errors,
-                artifacts_applied=[],
-                artifact_errors=deliverable.artifact_runtime_errors,
-                reason=(
-                    "AITER GEMM model-config artifacts must contain measured, "
-                    "non-placeholder rows for the target GPU architecture and CU count"
-                ),
-            )
+        # Off the loop: the boundary check stats every artifact target.
+        unusable = await asyncio.to_thread(_unusable_artifact_refusal, attempt, deliverable)
+        if unusable is not None:
+            return unusable
         bridge_refusal = _refuse_unswitched_bridge(attempt, params, deliverable)
         if bridge_refusal is not None:
             return bridge_refusal
@@ -348,6 +378,29 @@ class ApplyStageMixin:
                 ),
             )
         )
+        if framework_root is not None and patch_paths:
+            # The single checkpoint for both branches above: an acquired runtime
+            # root skips patch-root resolution (and with it the boundary check
+            # embedded there) entirely, so without this an acquired-runtime round
+            # would never have its patch targets checked against the boundary.
+            refusal = await asyncio.to_thread(framework_root_refused_by_boundary, framework_root, patch_paths)
+            if refusal is not None:
+                # Reported as its own class rather than folded into "no usable root": the
+                # specialist's answer to an unresolved root is to author against a different
+                # tree, which the boundary refuses just as flatly, so it would retry forever.
+                return None, _apply_failed(
+                    attempt,
+                    "patch_refused_by_write_boundary",
+                    [refusal],
+                    **_reauthor_fields(
+                        params,
+                        patch_paths,
+                        advisory=(
+                            "this session declares a write boundary; author the patch so every "
+                            "file it touches is inside it, rather than against another tree"
+                        ),
+                    ),
+                )
         if patch_paths and framework_root is None:
             unresolved = _apply_failed(
                 attempt,

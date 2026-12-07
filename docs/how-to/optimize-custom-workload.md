@@ -303,6 +303,55 @@ however the previous leg ended. To let a run that has spent its budget carry
 on, grant more explicitly with `--extend-hours <n>`; the grant is recorded in
 the session state with its reason.
 
+## Confine what agents may change
+
+By default a specialist may edit anything under the tree `--framework-path`
+names. `--allowed-write-path` narrows that to the paths you list:
+
+```bash
+--allowed-write-path /path/to/ws/optimization/model_run_opt.py
+```
+
+Repeat it for more than one. A declared file permits that file alone, so nothing
+can be created beside it; a declared directory permits anything under it. All
+three apply routes check the same boundary — unified diffs, whole-file kernel
+writes, and installed artifacts. A session that declares none is unconstrained,
+so existing campaigns are unaffected.
+
+```{warning}
+Setup commands are not covered. They run arbitrary shell before any apply route
+resolves, so a boundary expressed as a set of paths cannot constrain what they
+install. Treat the boundary as confining the optimization Hyperloom applies, not
+as a sandbox around everything a round can run.
+```
+
+Specialists read as well as write. `--extra-read-path` grants reads outside the
+session without granting writes, which is what a script under optimization, its
+working directory and its interpreter need:
+
+```bash
+--extra-read-path /path/to/script-dir --extra-read-path /path/to/model-venv
+```
+
+It is granted only to a session that declares a boundary, so passing it without
+`--allowed-write-path` is a launch error rather than a flag that quietly does
+nothing.
+
+Both flags are persisted in the session, so `--resume-from` keeps the boundary
+without being given them again.
+
+Several paths make for a long command line, so `optimize` also reads arguments
+from a file, one argument per line:
+
+```bash
+python3 -m hyperloom optimize @/path/to/launch.args --model /path/to/weights
+```
+
+```{warning}
+The boundary exists only if you pass it. Hyperloom never looks for one, so a
+launch that omits these flags is an ordinary unconstrained campaign.
+```
+
 ## Monitor the run and read the output
 
 The benchmark output does not go to the launcher log; it lands in the session
@@ -330,6 +379,7 @@ denominator. For the full artifact schema, see
 | Whole budget spent in `PRELUDE` | Credentials not exported from the launching shell; every orchestration turn returns 401 |
 | Specialist patches never land | `--framework-path` not given, so PolicyGate does not recognize the tree |
 | Baseline higher than expected | `--extra-env` pins optimization switches, so the search is incrementing on already-optimized code |
+| Agents create files beside the optimized module | No `--allowed-write-path`, so nothing confines writes to one file |
 
 For failures unrelated to this path, see [Troubleshooting
 Hyperloom](../reference/troubleshooting.md).

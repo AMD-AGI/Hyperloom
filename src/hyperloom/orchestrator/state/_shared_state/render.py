@@ -17,6 +17,7 @@ from hyperloom.inference_optimizer.session.geak_rebench_verdict import (
     REBENCH_FAILED_STATUSES,
     REBENCH_UNMEASURED_GIVEN_UP,
 )
+from hyperloom.inference_optimizer.write_scope import scope_instructions
 from . import gap_rows, variant_line, warm_start
 
 # Failure rows rendered into the prompt, and per-row excerpt budget.
@@ -270,11 +271,14 @@ class _RenderMixin:
         )
 
     def to_constraint_sections(self) -> list[str]:
-        """A header and the summary line for each session budget that is set, latency first."""
+        """A header and the summary line for each session budget that is set, latency first, then the declared
+        write boundary, if any."""
         sections: list[str] = []
         for title, block in (("Latency", self.to_latency_budget_summary()), ("Power", self.to_power_budget_summary())):
             if block:
                 sections += [f"=== {title} budget (constraint) ===", block]
+        if boundary := scope_instructions(self.allowed_write_paths):
+            sections += ["=== Write boundary (constraint) ===", boundary]
         return sections
 
     def to_power_budget_summary(self) -> str:
