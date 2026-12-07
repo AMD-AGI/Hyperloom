@@ -12,6 +12,7 @@ import yaml
 
 from hyperloom.inference_optimizer.session.paths import asset_root
 from hyperloom.orchestrator.actions.executors._profile_setup import prepare_profile, speculative_tokens_per_step
+from hyperloom.orchestrator.actions.executors import _profile_setup
 from hyperloom.orchestrator.actions.executors.workload._workload_envs import LaunchLayer, materialize_config_with_envs
 from hyperloom.orchestrator.actions.executors.agentx_point import enable_profile
 
@@ -114,6 +115,17 @@ def test_native_profile_preserves_explicit_capture_settings(tmp_path, monkeypatc
     path = _native_config(tmp_path, framework, profiler={"torch_profiler": deepcopy(requested)})
     enable_profile(path)
     assert load_benchmark(path)["profiler"]["torch_profiler"] == {**requested, "enabled": True}
+
+
+@pytest.mark.parametrize(("served", "annotated"), [("0.25.1", False), ("0.34.0rc1", True), ("", True)])
+def test_a_vllm_profile_asks_for_detailed_annotations_only_of_a_vllm_that_takes_them(monkeypatch, served, annotated):
+    """vLLM's profiler config has detailed_trace_annotation from 0.26 and refuses a field it lacks; unread is current."""
+    monkeypatch.setattr(_profile_setup, "framework_distribution_version", lambda environ, framework: served)
+
+    extra = _fixed_profile("vllm")["envs"]["EXTRA_VLLM_ARGS"]
+
+    assert ("--profiler-config.detailed_trace_annotation True" in extra) is annotated
+    assert "--profiler-config.torch_profiler_record_shapes True" in extra
 
 
 def test_fixed_sequence_materialization_keeps_its_capture_plan(tmp_path):

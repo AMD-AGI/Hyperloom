@@ -19,7 +19,10 @@ from dataclasses import replace
 from types import MappingProxyType
 from typing import Any, Callable, Mapping, NamedTuple
 
+from packaging.version import InvalidVersion, Version
+
 from hyperloom_common.env import is_truthy
+from hyperloom.common.provenance import framework_distribution_version
 from hyperloom.common.workload_defaults import DEFAULT_CONC, DEFAULT_OSL
 from inference_suite.argv import argv_flag_occurrences, canonical_flag_name
 from inference_suite.contracts import BaseLaunch, ConfigError, LaunchDelta, ProfileConfig, ServerConfig
@@ -312,17 +315,29 @@ def _apply_framework_profile(bench: dict[str, Any], envs: dict[str, Any], plan: 
     return ProfileInstrumentation(plan.num_prompts, [], 0)
 
 
-#: The ``--profiler-config`` fields every vLLM profile passes beside its trace dir and window: step annotations and
-#: shapes (both off by default; stacks are on by default), no frontend, and no summary table built after the trace is
-#: written.
+#: The ``--profiler-config`` fields every vLLM profile passes beside its trace dir and window: shapes (off by default;
+#: stacks are on by default), no frontend, and no summary table built after the trace is written.
 VLLM_PROFILER_FIELDS: Mapping[str, str] = MappingProxyType(
     {
-        "detailed_trace_annotation": _TRUE,
         "torch_profiler_record_shapes": _TRUE,
         "ignore_frontend": _TRUE,
         "torch_profiler_dump_cuda_time_total": "False",
     }
 )
+#: The detailed step annotation (each step's query and key token sums), which vLLM's profiler config has from 0.26: its
+#: config refuses a field it does not have, so an older server is profiled with the plain step annotation instead.
+_VLLM_ANNOTATION_FIELD, _VLLM_ANNOTATION_SINCE = "detailed_trace_annotation", (0, 26)
+
+
+def vllm_annotation_fields(environ: Mapping[str, str] = os.environ) -> dict[str, str]:
+    """The profiler fields of an annotated vLLM profile: :data:`VLLM_PROFILER_FIELDS` and the detailed step annotation,
+    unless the vLLM preflight resolved to serve is older than 0.26 (an unread version is taken as a current one)."""
+    try:
+        release = Version(framework_distribution_version(environ, "vllm")).release
+    except InvalidVersion:
+        release = _VLLM_ANNOTATION_SINCE
+    annotated = tuple(release[:2]) >= _VLLM_ANNOTATION_SINCE
+    return {**VLLM_PROFILER_FIELDS, **({_VLLM_ANNOTATION_FIELD: _TRUE} if annotated else {})}
 
 
 def _apply_vllm_profile(
@@ -341,7 +356,7 @@ def _apply_vllm_profile(
     # directory by last-wins.
     if _profiler_flag_value(existing, "profiler") is None:
         flags.append(("profiler", "--profiler-config.profiler torch"))
-    flags.extend((name, f"--profiler-config.{name} {value}") for name, value in VLLM_PROFILER_FIELDS.items())
+    flags.extend((name, f"--profiler-config.{name} {value}") for name, value in vllm_annotation_fields().items())
     # Repeated flags last-win, so the computed cap replaces a YAML pin.
     # ``ignore_frontend`` is already in the shipped YAML; vLLM warns on the duplicate.
     profiler_args = " ".join(
@@ -427,16 +442,14 @@ def _sglang_annotation(user: LaunchDelta, base: BaseLaunch) -> LaunchDelta:
     return LaunchDelta(args_add=graph)
 
 
-#: What a vLLM AgentX profile adds to its server whether or not the point asks for annotations.
-_VLLM_PROFILER_CONFIG = LaunchDelta(
-    args_add=tuple(
-        token for name, value in VLLM_PROFILER_FIELDS.items() for token in (f"--profiler-config.{name}", value)
+def _vllm_profiler_config(fields: Mapping[str, str]) -> LaunchDelta:
+    return LaunchDelta(
+        args_add=tuple(token for name, value in fields.items() for token in (f"--profiler-config.{name}", value))
     )
-)
 
 
 def _vllm_annotation(user: LaunchDelta, base: BaseLaunch) -> LaunchDelta:
-    return _VLLM_PROFILER_CONFIG
+    return _vllm_profiler_config(vllm_annotation_fields())
 
 
 def _atom_annotation(user: LaunchDelta, base: BaseLaunch) -> LaunchDelta:
@@ -462,7 +475,7 @@ class _AgentxProfileSpelling(NamedTuple):
 _AGENTX_PROFILES: Mapping[Framework, _AgentxProfileSpelling] = MappingProxyType(
     {
         Framework.SGLANG: _AgentxProfileSpelling(_sglang_annotation, annotates_on_start=True),
-        Framework.VLLM: _AgentxProfileSpelling(_vllm_annotation, plain=_VLLM_PROFILER_CONFIG),
+        Framework.VLLM: _AgentxProfileSpelling(_vllm_annotation, plain=_vllm_profiler_config(VLLM_PROFILER_FIELDS)),
         Framework.ATOM: _AgentxProfileSpelling(_atom_annotation, default_capture_sec=_ATOM_AGENTX_CAPTURE_SEC),
     }
 )

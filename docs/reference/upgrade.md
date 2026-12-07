@@ -222,9 +222,11 @@ installs or runs it unless asked to.
   TraceLens patch of a known xDiT commit made available, so the trace carries
   no Python stack and few kernels get a module.
 * **Profile rounds.** A vLLM profile round now passes
-  `--profiler-config.detailed_trace_annotation True` and
-  `torch_profiler_record_shapes True`, so its trace carries step annotations
-  and shapes. An ATOM profile round sets `ATOM_ENABLE_DETAILED_ANNOTATION=1`
+  `--profiler-config.torch_profiler_record_shapes True` and, on vLLM 0.26 or
+  later (whose profiler config has the field; an older one refuses it),
+  `detailed_trace_annotation True`, so its trace carries shapes and detailed
+  step annotations; on an older vLLM the digest reads the plain annotation.
+  An ATOM profile round sets `ATOM_ENABLE_DETAILED_ANNOTATION=1`
   and `ATOM_PROFILER_MORE=1` for step annotations and shapes, but not
   `--mark-trace`: on gfx942 it faults the first warmup forward of a dense FP8
   model, so ATOM graph replays are labelled by kernel name only. A multi-node roofline whose

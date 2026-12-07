@@ -345,8 +345,9 @@ def test_a_vllm_agentx_profile_passes_the_profiler_fields_its_analysis_needs(ann
     config = suite_config(point, base, _settings())
 
     args = config.server.user.args_add
-    for field in ("ignore_frontend", "detailed_trace_annotation", "torch_profiler_record_shapes"):
+    for field in ("ignore_frontend", "torch_profiler_record_shapes"):
         assert args[args.index(f"--profiler-config.{field}") + 1] == "True"
+    assert ("--profiler-config.detailed_trace_annotation" in args) is annotated
     assert args[args.index("--profiler-config.torch_profiler_dump_cuda_time_total") + 1] == "False"
     assert config.profile.start_body is None
     assert config.profile.agentx_duration_sec == 600.0
