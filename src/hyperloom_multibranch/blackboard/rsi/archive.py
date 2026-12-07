@@ -155,6 +155,12 @@ class TreeBranch:
 
         return self.name != INTEGRATION_BRANCH and self.driver is BranchDriver.SPECIALIST
 
+    @property
+    def own_commits(self) -> tuple[TreeCommit, ...]:
+        """The commits the branch made itself that did not fail to merge."""
+
+        return tuple(c for c in self.commits if c.origin is CommitOrigin.COMMIT and not c.merge_failed)
+
     def gain_at(self, t_s: float) -> float:
         """The cumulative gain of the branch's latest commit at ``t_s``, or the gain it forked at."""
 
