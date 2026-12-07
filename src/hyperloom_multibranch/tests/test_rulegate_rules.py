@@ -76,10 +76,9 @@ PARENT = {GRADED_OUTPUT: 1000.0}
 class _Baseline:
     """The session's baseline record."""
 
-    def __init__(self):
-        self.record = BaselineRecord(
-            "c0", {GRADED_OUTPUT: 1000.0, ACCURACY_SCORE: 0.90}, {}, {GRADED_OUTPUT: 2.0}, ("b0", "b1", "b2")
-        )
+    def __init__(self, values: dict[str, float] | None = None):
+        values = values or {GRADED_OUTPUT: 1000.0, ACCURACY_SCORE: 0.90}
+        self.record = BaselineRecord("c0", values, {}, {GRADED_OUTPUT: 2.0}, ("b0", "b1", "b2"))
 
     async def baseline(self):
         return self.record
@@ -239,25 +238,22 @@ def _scriptable(images_per_second: float, quality: float, *, completed: int = 1,
     return TestRecord(asked, replace(result("r1"), rounds=rounds, accuracy=scores))
 
 
-class _ScriptableBaseline(_Baseline):
-    def __init__(self):
-        self.record = BaselineRecord(
-            "c0", {GRADED_OUTPUT: 0.5, ACCURACY_SCORE: 1.0}, {}, {GRADED_OUTPUT: 2.0}, ("b0", "b1", "b2")
-        )
+def _scriptable_baseline() -> _Baseline:
+    return _Baseline({GRADED_OUTPUT: 0.5, ACCURACY_SCORE: 1.0})
 
 
 async def test_a_scriptable_test_counts_no_dropped_request_and_is_judged_on_its_images_per_second():
-    judgement = await ScriptableRule(_ScriptableBaseline(), 1).first(_scriptable(0.6, 1.0), {GRADED_OUTPUT: 0.5}, {})
+    judgement = await ScriptableRule(_scriptable_baseline(), 1).first(_scriptable(0.6, 1.0), {GRADED_OUTPUT: 0.5}, {})
 
     assert DROPPED_REQUESTS not in judgement.refused_by
     assert judgement.verdict is Verdict.NEEDS_CONFIRM
 
 
 async def test_a_scriptable_test_whose_image_failed_the_quality_gate_fails_its_accuracy_however_fast():
-    judgement = await ScriptableRule(_ScriptableBaseline(), 1).first(_scriptable(0.9, 0.0), {GRADED_OUTPUT: 0.5}, {})
+    judgement = await ScriptableRule(_scriptable_baseline(), 1).first(_scriptable(0.9, 0.0), {GRADED_OUTPUT: 0.5}, {})
 
     assert judgement.accuracy is AccuracyVerdict.FAILED
-    assert await ScriptableRule(_ScriptableBaseline(), 1).accuracy_passes(_scriptable(0.6, 0.0)) is False
+    assert await ScriptableRule(_scriptable_baseline(), 1).accuracy_passes(_scriptable(0.6, 0.0)) is False
 
 
 def test_a_scriptable_test_holds_no_server_for_a_long_context_check():

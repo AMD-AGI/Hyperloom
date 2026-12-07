@@ -73,9 +73,11 @@ def test_a_missing_directory_has_no_accuracy(tmp_path: Path) -> None:
 def test_a_scriptable_round_reports_its_quality_gate_as_a_pass_or_a_failure(
     tmp_path: Path, gate: dict | None, score: float
 ) -> None:
-    (value,) = read_accuracy(write_scriptable_run_dir(tmp_path, gate))
-    assert (value.task, value.metric, value.score) == (QUALITY_GATE_TASK, QUALITY_GATE_METRIC, score)
-    assert value.version == "quality_gate=lpips_max=0.15;ssim_min=0.85;mse_max=0.006"
+    values = read_accuracy(write_scriptable_run_dir(tmp_path, gate))
+    version = "quality_gate=lpips_max=0.15;ssim_min=0.85;mse_max=0.006"
+    assert [(v.task, v.metric, v.score, v.version) for v in values] == [
+        (QUALITY_GATE_TASK, QUALITY_GATE_METRIC, score, version)
+    ]
 
 
 def test_the_quality_gate_fills_a_metric_the_rule_gate_reads() -> None:
