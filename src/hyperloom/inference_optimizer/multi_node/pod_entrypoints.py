@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import inference_suite.multinode
-from hyperloom_common import aiter_jit_cache
+from hyperloom_common import aiter_jit_cache, gpu_mask_names
 
 from ._internal.server_args_safety import ServerArgsRejected, prepare_shell_safe_extra_args
 
@@ -36,6 +36,7 @@ SHAPE_GATE_DEPS = (_SCRIPTS_DIR / "sglang_shape_gate.py",)
 INFERA_ENGINE_DEPS = (Path(inference_suite.multinode.__file__).with_name("infera_engine.py"),)
 LAUNCHER_DEPS = (
     Path(__file__).parent / "_internal" / "server_args_safety.py",
+    Path(gpu_mask_names.__file__),
     *SHAPE_GATE_DEPS,
     *INFERA_ENGINE_DEPS,
 )

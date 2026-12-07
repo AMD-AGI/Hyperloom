@@ -12,6 +12,7 @@ import pytest
 from hyperloom.common.ports import DEV_SANDBOX_PORTS
 from hyperloom.orchestrator.actions.executors.grid._grid_base import VariantResult
 from hyperloom.orchestrator.specialists import rebench as sr
+from hyperloom_common.gpu_mask_names import GPU_MASK_ENV_NAMES
 
 
 def _variant_result(**overrides) -> VariantResult:
@@ -41,9 +42,11 @@ def test_resolve_port_auto_and_explicit() -> None:
 
 
 def test_current_leased_cards_precedence(monkeypatch) -> None:
-    for var in ("ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES"):
+    for var in GPU_MASK_ENV_NAMES:
         monkeypatch.delenv(var, raising=False)
     assert sr._current_leased_cards() == ""
+    monkeypatch.setenv("GPU_DEVICE_ORDINAL", "3")
+    assert sr._current_leased_cards() == "3"
     monkeypatch.setenv("HIP_VISIBLE_DEVICES", "4,5")
     assert sr._current_leased_cards() == "4,5"
     monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "6,7")

@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import ray
+from gpu_mask_names import GPU_MASK_ENV_NAMES
 from ray.util.scheduling_strategies import NodeAffinitySchedulingStrategy
 from server_args_safety import find_denied_flags, find_unsafe_flag_values
 from sglang_shape_gate import activate_kernel_shape_tool
@@ -243,7 +244,7 @@ def _subprocess_env() -> dict[str, str]:
     env = dict(os.environ)
     # Strip Ray's empty *_VISIBLE_DEVICES mask so the detached framework child re-discovers all GPUs; honour non-empty
     # overrides.
-    for _vis in ("ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES", "GPU_DEVICE_ORDINAL"):
+    for _vis in GPU_MASK_ENV_NAMES:
         if _vis in env and env[_vis].strip() == "":
             env.pop(_vis, None)
     # Prevent the MI300X fused-decode-MLA crash (the sglang image sets 1) unless the round forwards its own value.

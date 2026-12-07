@@ -759,6 +759,16 @@ def test_subprocess_env_prepends_venv_bin(monkeypatch):
     assert env["PATH"].startswith("/opt/venv/bin:")
 
 
+def test_subprocess_env_drops_every_empty_gpu_mask(monkeypatch):
+    lm = _load_script_module("lm_test_env_masks", "launch_multinode.py")
+    monkeypatch.setenv("HSA_VISIBLE_DEVICES", "")
+    monkeypatch.setenv("HIP_VISIBLE_DEVICES", "")
+    monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "0,1")
+    env = lm._subprocess_env()
+    assert "HSA_VISIBLE_DEVICES" not in env and "HIP_VISIBLE_DEVICES" not in env
+    assert env["ROCR_VISIBLE_DEVICES"] == "0,1"
+
+
 def test_subprocess_env_idempotent_if_already_first(monkeypatch):
     lm = _load_script_module("lm_test_env2", "launch_multinode.py")
     monkeypatch.setenv("PATH", "/opt/venv/bin:/usr/bin")

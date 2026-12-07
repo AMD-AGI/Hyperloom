@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from functools import partial
 from typing import Any, Callable
 
+from hyperloom_common.gpu_mask_names import GPU_MASK_ENV_NAMES
 from kernelforge.evaluation.scoring import CaseAggregate
 from kernelforge.utils.process_group import kill_process_group
 
@@ -63,10 +64,7 @@ _RESERVED_ENV_NAMES = frozenset(
         "LDFLAGS",
         "CPATH",
         "LIBRARY_PATH",
-        "HIP_VISIBLE_DEVICES",
-        "ROCR_VISIBLE_DEVICES",
-        "CUDA_VISIBLE_DEVICES",
-        "GPU_DEVICE_ORDINAL",
+        *GPU_MASK_ENV_NAMES,
         "TRITON_CACHE_DIR",
         "TRITON_HOME",
         "TORCHINDUCTOR_CACHE_DIR",

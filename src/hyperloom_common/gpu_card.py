@@ -16,6 +16,7 @@ from typing import Any
 
 from hyperloom_common import amd_smi
 from hyperloom_common.amd_smi import AmdSmiError
+from hyperloom_common.gpu_mask_names import GPU_MASK_ENV_NAMES
 
 __all__ = [
     "PEAK_PRECISIONS",
@@ -52,7 +53,7 @@ _PEAK_RATES: dict[str, dict[str, int]] = {
 #: Unmasked, so torch numbers the cards as ROCm does.
 _TORCH_PROBE = (
     "import json, os; "
-    "[os.environ.pop(v, None) for v in ('ROCR_VISIBLE_DEVICES', 'HIP_VISIBLE_DEVICES', 'CUDA_VISIBLE_DEVICES')]; "
+    f"[os.environ.pop(v, None) for v in {GPU_MASK_ENV_NAMES!r}]; "
     "import torch; "
     "facts = ('name', 'gcnArchName', 'total_memory'); "
     "cards = map(torch.cuda.get_device_properties, range(torch.cuda.device_count())); "

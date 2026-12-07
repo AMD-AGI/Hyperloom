@@ -50,6 +50,7 @@ from time import monotonic
 from typing import Protocol
 
 from hyperloom.sandbox import SandboxError
+from hyperloom_common.gpu_mask_names import GPU_MASK_ENV_NAMES
 from hyperloom_common.shared_storage import (
     child_umask,
     copy_shared_file,
@@ -110,7 +111,7 @@ DOCKER_SHIM = """#!/usr/bin/env python3
 # ROCR_VISIBLE_DEVICES set as given would reach other cards of the host.
 import os, shutil, subprocess, sys
 
-MASKS = ("ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES")
+MASKS = %r
 
 
 def own_cards(value):
@@ -142,7 +143,7 @@ if args[:1] == ["cp"]:
     copy(source, target)
     sys.exit(0)
 sys.exit(f"docker {' '.join(args[:1])}: this sandbox runs commands in place and has no docker daemon")
-"""
+""" % (GPU_MASK_ENV_NAMES,)
 
 
 @dataclass(frozen=True)
