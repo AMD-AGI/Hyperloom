@@ -47,6 +47,9 @@ esac
 ATTENTION_BACKEND="${XDIT_ATTENTION_BACKEND:-aiter}"
 ULYSSES="${XDIT_ULYSSES_DEGREE:-${TP:?TP must be set}}"
 NUM_ITERATIONS="${XDIT_NUM_ITERATIONS:-25}"
+# xDiT starts its ranks with torchrun, whose rendezvous port defaults to 29500: runs a host holds at once each take a
+# free port, else all but the first fail to listen.
+MASTER_PORT="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
 QUALITY_REF="${QUALITY_REFERENCE:-}"
 
 EXTRA_FLAGS=()
@@ -92,6 +95,7 @@ xdit \
     --max_sequence_length "${XDIT_MAX_SEQ_LEN:-512}" \
     --warmup_calls "${XDIT_WARMUP_CALLS:-5}" \
     --ulysses_degree "${ULYSSES}" \
+    --master_port "${MASTER_PORT}" \
     --guidance_scale "${XDIT_GUIDANCE_SCALE:-4.0}" \
     --num_iterations "${NUM_ITERATIONS}" \
     --attention_backend "${ATTENTION_BACKEND}" \

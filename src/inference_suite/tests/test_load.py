@@ -336,6 +336,14 @@ def test_the_xdit_script_reads_its_latency_from_the_timed_runs_at_full_precision
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the script runs under a POSIX shell")
+def test_the_xdit_script_rendezvous_on_a_port_of_its_own_so_runs_a_host_holds_at_once_do_not_collide(tmp_path: Path):
+    _, done = _run_xdit_script(tmp_path, profile=False)
+    argv = next(line for line in done.stdout.splitlines() if line.startswith("ARGV ")).split()
+    port = int(argv[argv.index("--master_port") + 1])
+    assert 0 < port < 65536 and port != 29500
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the script runs under a POSIX shell")
 def test_the_xdit_script_profiles_a_profile_round_into_its_trace_directory(tmp_path: Path):
     _, done = _run_xdit_script(tmp_path, profile=True)
     assert " --profile" in done.stdout
