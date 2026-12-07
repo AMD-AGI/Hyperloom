@@ -115,10 +115,11 @@ nothing, when the directory is no session that ran, was written by another tree 
 root or already chose in FINAL, and with exit code 3, having written nothing, when the session is still
 running -- any process ``MB-pids.jsonl`` records, the scheduler included, still alive in this environment -- or
 another run over it holds its lock file.
-``run --resume SESSION_DIR`` continues such a session on its manifest's settings and no option but ``-v`` and
-``--launch-info-file``: no PRELUDE,
-new branches on the integration head, the deadline moved by the time it was down. It is refused, holds the lock and
-archives as ``final-only`` does, and is refused too as :func:`resumable_run` says.
+``run --resume SESSION_DIR`` continues such a session on its manifest's settings and no option but ``-v``,
+``--launch-info-file`` and ``--extend-hours N``: no PRELUDE, new branches on the integration head, the deadline moved
+by the time it was down and by those N hours. It logs the deadline it resumes up to, with a warning when that leaves
+EXPLORE no time. It is refused, holds the lock and archives as ``final-only`` does, and is refused too as
+:func:`resumable_run` says.
 """
 
 from __future__ import annotations
@@ -209,9 +210,10 @@ from hyperloom_multibranch.scheduling.peers import PeerFactory, PeersUnavailable
 from hyperloom_multibranch.scheduling.processes import ProcessRegistry, adopting_orphans
 from hyperloom_multibranch.scheduling.resumption import (
     PersistedRun,
-    deadline_after_downtime,
+    ResumeDeadline,
     persisted_run,
     resumable_run,
+    resume_deadline,
 )
 from hyperloom_multibranch.scheduling.session_environment import (
     EnvironmentIncomplete,
@@ -407,7 +409,7 @@ def final_only(
 def resume(
     persisted: PersistedRun,
     ready: ReadySession,
-    until: float,
+    until: ResumeDeadline,
     grant: GrantEnd | None,
     announce: SessionAnnouncer = announce_session,
 ) -> int:
@@ -415,7 +417,13 @@ def resume(
     explore cap, and its conc sweep starting no test that would end past ``grant``'s tests end."""
 
     cap, end = (None, None) if grant is None else (grant.explore_cap, grant.tests_end_by)
-    return _over_session(persisted, ready, lambda session, ended: session.resume(ended, until, cap), announce, end)
+    return _over_session(
+        persisted,
+        ready,
+        lambda session, ended: session.resume(ended, until.until, cap, until.extended_seconds),
+        announce,
+        end,
+    )
 
 
 #: What a run over a session directory runs on the session it builds there, given how that session ended.
@@ -709,7 +717,7 @@ def main(argv: list[str] | None = None) -> int:
             settings = persisted.settings
         elif args.resume is not None:
             refuse_options_beside_resume(args)
-            persisted = resumable_run(args.resume)
+            persisted = resumable_run(args.resume, args.extend_hours)
             settings = persisted.settings
         else:
             grant = _handed_grant(args) if args.measurement == HOSTED_MEASUREMENT else None
@@ -734,7 +742,7 @@ def main(argv: list[str] | None = None) -> int:
             ready = ready_session(settings.workload, load_peers)
             if args.command == FINAL_ONLY_COMMAND:
                 return final_only(persisted, ready, announce=announce)
-            deadline = deadline_after_downtime(persisted.layout, Clock().now())
+            deadline = resume_deadline(persisted.layout, Clock().now(), args.extend_hours)
             require_specialist_reach(persisted.layout.branches)
             return resume(persisted, ready, deadline, None, announce)
         return _start(settings, grant, announce)

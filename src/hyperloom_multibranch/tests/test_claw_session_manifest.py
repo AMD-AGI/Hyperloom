@@ -28,7 +28,7 @@ from hyperloom_multibranch.blackboard.knowledge.breakdown import (
 from hyperloom_multibranch.scheduling import lifecycle
 from hyperloom_multibranch.scheduling.manifest import read_manifest
 from hyperloom_multibranch.scheduling.peers import PeerSetup, Peers, PeersUnavailable
-from hyperloom_multibranch.scheduling.resumption import deadline_after_downtime, persisted_run, resumable_run
+from hyperloom_multibranch.scheduling.resumption import persisted_run, resumable_run, resume_deadline
 from hyperloom_multibranch.scheduling.session_base import freeze_session_base
 from hyperloom_multibranch.tests.test_skeleton import (
     SCRIPTS,
@@ -50,7 +50,7 @@ async def _resume(stage: Stage) -> Stage:
     persisted = await asyncio.to_thread(resumable_run, stage.layout.root)
     resumed = _resumed(stage, persisted.settings)
     with resumed._polls_on_virtual_time():
-        deadline = deadline_after_downtime(resumed.layout, resumed.time.now())
+        deadline = resume_deadline(resumed.layout, resumed.time.now()).until
         await resumed._session().resume(persisted.ended, deadline)
     return resumed
 

@@ -17,7 +17,7 @@ import pytest
 from hyperloom_multibranch.scheduling import budget
 from hyperloom_multibranch.scheduling.budget import ExploreCap, FinalWork, SessionBudget
 from hyperloom_multibranch.scheduling.explore import EXPLORE_TICK_SECONDS
-from hyperloom_multibranch.scheduling.resumption import deadline_after_downtime, resumable_run
+from hyperloom_multibranch.scheduling.resumption import resumable_run, resume_deadline
 from hyperloom_multibranch.scheduling.session_types import SessionOutcome
 from hyperloom_multibranch.scheduling.stops import SessionStopReason
 from hyperloom_multibranch.tests.test_skeleton import SETTINGS, START, Stage, _decisions, _resumed, _signalling, _stage
@@ -154,7 +154,7 @@ async def test_a_resumed_session_ends_explore_at_the_cap_it_is_given_and_final_s
         return START
 
     with resumed._polls_on_virtual_time():
-        deadline = deadline_after_downtime(resumed.layout, resumed.time.now())
+        deadline = resume_deadline(resumed.layout, resumed.time.now()).until
         outcome = await resumed._session().resume(persisted.ended, deadline, cap)
 
     assert asked and asked[0].test_seconds > 0.0, "the resume asks the cap with the longest root test"

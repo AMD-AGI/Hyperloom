@@ -458,31 +458,41 @@ class Session:
             await self._stopper.release(TOOLBOX_CLOSE_SECONDS)
 
     async def resume(
-        self, ended: SessionStopReason, deadline: float, explore_cap: ExploreCap | None = None
+        self,
+        ended: SessionStopReason,
+        deadline: float,
+        explore_cap: ExploreCap | None = None,
+        extended_seconds: float = 0.0,
     ) -> SessionOutcome:
         """Continue the session an earlier run left here, which ended for ``ended`` before FINAL, with EXPLORE, FINAL
         and CLOSE and no PRELUDE (:meth:`Prelude.landed`), up to ``deadline``, which the manifest keeps: the caller
-        decides whether the time the session was down is given back
-        (:func:`~hyperloom_multibranch.scheduling.resumption.deadline_after_downtime`) or not, so that its budget counts
+        decides whether the time the session was down is given back and ``extended_seconds`` of ``--extend-hours``
+        added (:func:`~hyperloom_multibranch.scheduling.resumption.resume_deadline`) or not, so that its budget counts
         from the original start (:func:`~hyperloom_multibranch.scheduling.hosted_run.hosted_resume_deadline`). That run's tests are withdrawn and its
         open branches stopped, the roster and the integration branch open again, and EXPLORE opens new branches on the
         integration head. ``explore_cap`` is :meth:`run`'s."""
 
-        budget = self._resumed_budget(ended, deadline)
+        budget = self._resumed_budget(ended, deadline, extended_seconds)
         self._explore_cap = explore_cap
         self._processes.record_scheduler()
         hard_stop = HardStop(budget, self._clock)
         aborted = SessionOutcome(SessionStopReason.ABORTED, None, None, "")
         return await self._run_and_close(self._resumed_phases(budget, ended), aborted, budget, hard_stop)
 
-    def _resumed_budget(self, ended: SessionStopReason, deadline: float) -> SessionBudget:
+    def _resumed_budget(self, ended: SessionStopReason, deadline: float, extended_seconds: float) -> SessionBudget:
         """The session's budget up to ``deadline``, written to the manifest and recorded as a ``resume`` phase with the
-        time the session was down."""
+        time the session was down and the ``extended_seconds`` the deadline holds of ``--extend-hours``."""
 
         manifest = read_manifest(self._layout.manifest)
         downtime = downtime_until(self._layout.decisions, self._clock.now())
         self._write_leg_manifest(replace(manifest, deadline=deadline))
-        self._phase("resume", ended=ended.value, downtime_seconds=downtime, deadline=deadline)
+        self._phase(
+            "resume",
+            ended=ended.value,
+            downtime_seconds=downtime,
+            extended_seconds=extended_seconds,
+            deadline=deadline,
+        )
         return SessionBudget(manifest.started_at, deadline - manifest.started_at)
 
     def _write_leg_manifest(self, manifest: SessionManifest) -> None:
