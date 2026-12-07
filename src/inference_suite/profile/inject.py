@@ -35,29 +35,14 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from inference_suite.argv import argv_flag_occurrences, last_alias_value
+from inference_suite.argv import argv_flag_occurrences, canonical_flag_name, last_alias_value
 from inference_suite.contracts.config import LaunchDelta, ProfileConfig, SuiteConfig
 from inference_suite.contracts.launch import LaunchError
 from inference_suite.contracts.layout import CAPTURE_TRACE_DIRS, RunLayout, answered_with_status
 from inference_suite.contracts.report import FailedStep
-from inference_suite.frameworks import Framework
+from inference_suite.frameworks import Framework, ServerProfiler, framework_facts
 from inference_suite.runtime.watch import Stop
 
-SGLANG_PROFILER_DIR_ENV = "SGLANG_TORCH_PROFILER_DIR"
-#: Where SGLang's server reads its admin key from when ``--admin-api-key`` is not given.
-SGLANG_ADMIN_KEY_ENV = "SGLANG_ADMIN_API_KEY"
-_SGLANG_ADMIN_KEY_FLAG = frozenset({"admin-api-key"})
-#: SGLang refuses to start with an admin key beside its native gRPC listener, which bypasses HTTP auth; the listener is
-#: on when either is set.
-_SGLANG_GRPC_FLAG = "grpc-port"
-_SGLANG_GRPC_ENV = "SGLANG_GRPC_PORT"
-ATOM_PROFILER_DIR_FLAG = "--torch-profiler-dir"
-#: How long ATOM's server waits for its engine to write the trace before ``/stop_profile`` fails (300 s by default);
-#: set to the round's own wait, so a capture the round would still wait for is not cut short by the server.
-ATOM_PROFILER_TIMEOUT_ENV = "ATOM_PROFILER_TIMEOUT"
-VLLM_PROFILER_CONFIG = "--profiler-config."
-#: The ``/start_profile`` body keys that bound SGLang's capture window, in engine forward steps.
-SGLANG_WINDOW_KEYS = ("start_step", "num_steps")
 START_PROFILE_PATH = "/start_profile"
 STOP_PROFILE_PATH = "/stop_profile"
 #: ``/stop_profile`` answers once the trace is written, and a large capture serializes for minutes.
@@ -68,11 +53,17 @@ _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 SERVER_REQUEST_ERRORS = (urllib.error.URLError, http.client.HTTPException, OSError)
 
 
-def _vllm_args(profile: ProfileConfig, trace_dir: str) -> tuple[str, ...]:
+def _profiler(framework: Framework) -> ServerProfiler | None:
+    """The profiler of ``framework``'s server; ``None`` as well for a plain string spelling a framework, which is not
+    the member here although it hashes and compares as one."""
+    return framework_facts(framework).profiler if isinstance(framework, Framework) else None
+
+
+def _config_args(prefix: str, profile: ProfileConfig, trace_dir: str) -> tuple[str, ...]:
     settings: list[tuple[str, object]] = [("profiler", "torch"), ("torch_profiler_dir", trace_dir)]
     if profile.delay_iters is not None:
         settings += [("delay_iterations", profile.delay_iters), ("max_iterations", profile.max_iters)]
-    return tuple(token for name, value in settings for token in (VLLM_PROFILER_CONFIG + name, str(value)))
+    return tuple(token for name, value in settings for token in (prefix + name, str(value)))
 
 
 def profiler_layer(config: SuiteConfig, framework: Framework) -> LaunchDelta | None:
@@ -84,37 +75,40 @@ def profiler_layer(config: SuiteConfig, framework: Framework) -> LaunchDelta | N
     if not config.profile.enabled:
         return None
     trace_dir = str(RunLayout(Path(config.paths.run_dir)).profile_torch_trace)
-    if framework is Framework.SGLANG:
-        return LaunchDelta(env_set={SGLANG_PROFILER_DIR_ENV: trace_dir})
-    if framework is Framework.VLLM:
-        return LaunchDelta(args_add=_vllm_args(config.profile, trace_dir))
-    if framework is Framework.ATOM:
-        return LaunchDelta(
-            args_add=(ATOM_PROFILER_DIR_FLAG, trace_dir),
-            env_set={ATOM_PROFILER_TIMEOUT_ENV: f"{_CONTROL_TIMEOUT_SEC:g}"},
-        )
-    raise LaunchError(f"{framework.value} runs no server to profile")
+    profiler = _profiler(framework)
+    if profiler is None:
+        raise LaunchError(f"{framework.value} runs no server to profile")
+    args = (profiler.dir_flag, trace_dir) if profiler.dir_flag is not None else ()
+    if profiler.config_flag is not None:
+        args = (*args, *_config_args(profiler.config_flag, config.profile, trace_dir))
+    env = ((profiler.dir_env, trace_dir), (profiler.timeout_env, f"{_CONTROL_TIMEOUT_SEC:g}"))
+    return LaunchDelta(args_add=args, env_set={name: value for name, value in env if name is not None})
 
 
 def start_body(profile: ProfileConfig, framework: Framework) -> dict[str, object]:
-    """The ``/start_profile`` body the client sends: SGLang's carries the step window, the others take it as given."""
+    """The ``/start_profile`` body the client sends: the step window when the server bounds it by the body's keys,
+    else the body as given."""
     body = dict(profile.start_body or {})
-    if framework is Framework.SGLANG and profile.delay_iters is not None:
-        body.update(zip(SGLANG_WINDOW_KEYS, (profile.delay_iters, profile.max_iters)))
+    profiler = _profiler(framework)
+    if profiler is not None and profiler.window_keys is not None and profile.delay_iters is not None:
+        body.update(zip(profiler.window_keys, (profile.delay_iters, profile.max_iters)))
     return body
 
 
 def admin_key(framework: Framework, argv: Sequence[str], env: Mapping[str, str]) -> str | None:
-    """The admin key of a profile round's server launched with ``argv`` and ``env``: the one its ``--admin-api-key``
-    names, which SGLang takes over the variable, else a fresh one; ``None`` for a server that takes none: not SGLang, or
-    SGLang with its gRPC listener on, whose profiler then stays refused."""
-    if framework is not Framework.SGLANG:
+    """The admin key of a profile round's server launched with ``argv`` and ``env``: the one its key flag names, else
+    a fresh one; ``None`` for a server that takes none: one whose profiler takes no key, or one with the listener on
+    that bypasses it, whose profiler then stays refused."""
+    profiler = _profiler(framework)
+    gate = None if profiler is None else profiler.admin_key
+    if gate is None:
         return None
     occurrences = argv_flag_occurrences(argv)
-    given = last_alias_value(occurrences, _SGLANG_ADMIN_KEY_FLAG)
+    given = last_alias_value(occurrences, frozenset({canonical_flag_name(gate.flag)}))
     if given is not None:
         return given
-    if _SGLANG_GRPC_ENV in env or any(name == _SGLANG_GRPC_FLAG for name, _ in occurrences):
+    listener = canonical_flag_name(gate.listener_flag)
+    if gate.listener_env in env or any(name == listener for name, _ in occurrences):
         return None
     return secrets.token_urlsafe(32)
 
@@ -186,8 +180,6 @@ def settle_traces(layout: RunLayout) -> tuple[str, ...]:
 
 __all__ = [
     "SERVER_REQUEST_ERRORS",
-    "SGLANG_ADMIN_KEY_ENV",
-    "SGLANG_PROFILER_DIR_ENV",
     "START_PROFILE_PATH",
     "STOP_PROFILE_PATH",
     "WindowCapture",

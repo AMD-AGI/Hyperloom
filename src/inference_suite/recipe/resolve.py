@@ -51,6 +51,7 @@ from inference_suite.contracts.base_launch import (
     UpstreamSource,
     Workload,
 )
+from inference_suite.frameworks import Cookbook, framework_facts, framework_named
 from inference_suite.golden import GOLDEN_OWNED_ENV_PREFIXES, GOLDEN_OWNED_SPEC_CONFIG_KEYS, is_golden_owned_flag
 from inference_suite.pins import INFERENCEX_CLIENT_COMMIT, INFERENCEX_TOOL
 from inference_suite.recipe.atom_catalog import atom_catalog_launches
@@ -59,24 +60,14 @@ from inference_suite.recipe.golden_curve import GoldenLength, GoldenTable, launc
 from inference_suite.recipe.image_version import NO_RECIPE_IMAGE, recipe_image_facts
 from inference_suite.recipe.inferencex import AGENTX_TRACE_ENV, agentx_trace, inferencex_launches
 from inference_suite.recipe.model import (
-    ATOM_ENTRYPOINT,
-    ATOM_RUNNER_OWNED,
-    ATOM_TOPOLOGY,
-    LLAMACPP_ENTRYPOINT,
-    LLAMACPP_RUNNER_OWNED,
-    LLAMACPP_TOPOLOGY,
-    SGLANG_ENTRYPOINT,
-    SGLANG_RUNNER_OWNED,
-    SGLANG_TOPOLOGY,
-    VLLM_ENTRYPOINT,
-    VLLM_RUNNER_OWNED,
-    VLLM_TOPOLOGY,
     InferencexSnapshot,
     RecipeSourceError,
     RepoBundle,
     SourceGolden,
     SourceLaunch,
     SourceMiss,
+    TopologySpelling,
+    runner_owned,
 )
 from inference_suite.recipe.sglang_cookbook import sglang_cookbook_launches
 from inference_suite.recipe.user_file import UserFile
@@ -85,26 +76,8 @@ from inference_suite.recipe.vllm_recipes import VllmRecipesSnapshot, vllm_recipe
 _FIELDS = ContractFields(RecipeSourceError)
 _T = TypeVar("_T")
 
-_ENTRYPOINTS = {
-    "sglang": SGLANG_ENTRYPOINT,
-    "vllm": VLLM_ENTRYPOINT,
-    "atom": ATOM_ENTRYPOINT,
-    "llamacpp": LLAMACPP_ENTRYPOINT,
-}
-_RUNNER_OWNED = {
-    "sglang": SGLANG_RUNNER_OWNED,
-    "vllm": VLLM_RUNNER_OWNED,
-    "atom": ATOM_RUNNER_OWNED,
-    "llamacpp": LLAMACPP_RUNNER_OWNED,
-}
 #: The GPU masks the runner sets for each server it starts; a source's own are stripped.
 _RUNNER_OWNED_ENV = frozenset({"CUDA_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES"})
-_TOPOLOGY = {
-    "sglang": SGLANG_TOPOLOGY,
-    "vllm": VLLM_TOPOLOGY,
-    "atom": ATOM_TOPOLOGY,
-    "llamacpp": LLAMACPP_TOPOLOGY,
-}
 _NO_KV_OFFLOADING = "none"
 
 
@@ -215,12 +188,17 @@ def _atom_catalog(query: LaunchQuery, snapshot: SourceSnapshot) -> tuple[SourceL
     return atom_catalog_launches(query, _carried(snapshot.atom_catalog, "ATOM catalog"))
 
 
-_COOKBOOKS: Mapping[str, _Reader] = {"sglang": _sglang_cookbook, "vllm": _vllm_recipes, "atom": _atom_catalog}
+_COOKBOOKS: Mapping[Cookbook, _Reader] = {
+    Cookbook.SGLANG_COOKBOOK: _sglang_cookbook,
+    Cookbook.VLLM_RECIPES: _vllm_recipes,
+    Cookbook.ATOM_CATALOG: _atom_catalog,
+}
 
 
 def _readers(framework: str) -> tuple[_Reader, ...]:
-    cookbook = _COOKBOOKS.get(framework)
-    return (_inferencex,) if cookbook is None else (_inferencex, cookbook)
+    named = framework_named(framework)
+    cookbook = None if named is None else framework_facts(named).cookbook
+    return (_inferencex,) if cookbook is None else (_inferencex, _COOKBOOKS[cookbook])
 
 
 def _where(source: LaunchSource) -> str:
@@ -331,8 +309,9 @@ def _golden_warning(launch: SourceLaunch) -> tuple[str, ...]:
 
 
 def _runner_owned(framework: str) -> RunnerOwned:
+    named = framework_named(framework)
     return RunnerOwned(
-        args=tuple(f"--{name}" for name in sorted(_RUNNER_OWNED.get(framework, ()))),
+        args=tuple(f"--{name}" for name in sorted(() if named is None else runner_owned(named))),
         env=tuple(sorted(_RUNNER_OWNED_ENV)),
     )
 
@@ -355,7 +334,14 @@ def _operator_env(env: Mapping[str, str]) -> dict[str, EnvValue]:
 
 
 def _entrypoint(framework: str) -> tuple[str, ...]:
-    return _carried(_ENTRYPOINTS.get(framework), f"{framework} serving entrypoint")
+    named = framework_named(framework)
+    command = None if named is None else framework_facts(named).server_command
+    return _carried(None if command is None else command.entrypoint, f"{framework} serving entrypoint")
+
+
+def _topology(framework: str) -> TopologySpelling:
+    named = framework_named(framework)
+    return _carried(None if named is None else TopologySpelling.of(named), f"{framework} topology spellings")
 
 
 def _client(env: Mapping[str, str]) -> ClientLaunch:
@@ -454,7 +440,7 @@ def _user_file_base(query: LaunchQuery, snapshot: SourceSnapshot, user_file: Use
             return Miss((SourceMiss(SourceKind.USER_FILE, rebound),))
         return dataclasses.replace(user_file.launch, query=query)
     shell = user_file.launch
-    spelling = _carried(_TOPOLOGY.get(query.framework), f"{query.framework} topology spellings")
+    spelling = _topology(query.framework)
     env = _operator_env(shell.env)
     warnings: list[str] = []
     if shell.unresolved_env:
@@ -496,7 +482,7 @@ def _default_base(query: LaunchQuery, snapshot: SourceSnapshot, misses: tuple[So
         missing = SourceMiss(SourceKind.DEFAULT_TABLE, f"it has no {query.framework} row")
         return Miss((*misses, missing), snapshot.unread)
     topology = Topology(tp=query.tp or 1, ep=query.ep or 1)
-    topology_args = _TOPOLOGY[query.framework].argv(topology)
+    topology_args = _topology(query.framework).argv(topology)
     if isinstance(topology_args, str):
         return Miss(
             (*misses, SourceMiss(SourceKind.DEFAULT_TABLE, f"{query.framework} {topology_args}")), snapshot.unread

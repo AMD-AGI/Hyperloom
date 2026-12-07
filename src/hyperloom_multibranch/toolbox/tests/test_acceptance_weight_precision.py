@@ -224,6 +224,43 @@ async def test_an_override_flag_removed_from_the_resolved_launch_is_refused(tmp_
     await _refused_naming(tmp_path, _repo(), removal, f"{HF}: (not set) -> <removed>")
 
 
+@pytest.mark.parametrize(
+    ("root_args", "server_args"),
+    [
+        ("", "--hf-overrides '{\"max_position_embeddings\": 65536}'"),
+        ("", "--hf-overrides.rope_scaling.factor 2"),
+        ("", "--hf-overrides.text_config.max_position_embeddings 4096"),
+        ("", '--json-model-override-args \'{"rope_scaling": {"type": "yarn", "factor": 4}}\''),
+        # A JSON key that only contains a key's name is not that key; only a value that is not JSON counts by its text.
+        ("", '--hf-overrides \'{"kv_cache_dtype": "fp8"}\''),
+        ("", "--hf-overrides max_position_embeddings=65536"),
+        # vLLM reads a dotted value that is not JSON as its text: these set a string under a key that is none of them.
+        ("", "--hf-overrides.text_config torch_dtype=float16"),
+        ("", "--hf-overrides.max_position_embeddings dtype"),
+        (
+            '--hf-overrides \'{"torch_dtype": "bfloat16", "max_position_embeddings": 32768}\'',
+            '--hf-overrides \'{"max_position_embeddings": 65536, "torch_dtype": "bfloat16"}\'',
+        ),
+        ('--hf-overrides \'{"torch_dtype": "bfloat16"}\'', "--hf-overrides.torch_dtype bfloat16"),
+        # Given more than once: vLLM merges the dotted occurrences of one spelling, ``_`` read as ``-``, into one value.
+        ("--hf-overrides.torch_dtype bfloat16", "--hf-overrides.max_position_embeddings 4096"),
+        ("--hf-overrides.torch_dtype bfloat16", "--hf_overrides.max_position_embeddings 4096"),
+        # Given more than once, no occurrence sets a key.
+        ("--hf-overrides '{\"max_position_embeddings\": 32768}'", "--hf_overrides '{\"rope_theta\": 1000000}'"),
+        ("--hf-overrides '{\"max_position_embeddings\": 32768}'", "--hf-overrides.rope_theta 1000000"),
+        # Given more than once, every occurrence sets the root's value under the keys.
+        (
+            '--hf-overrides \'{"torch_dtype": "bfloat16"}\'',
+            '--hf_overrides \'{"torch_dtype": "bfloat16", "max_position_embeddings": 4096}\'',
+        ),
+    ],
+)
+async def test_an_override_that_keeps_what_the_root_sets_under_the_keys_is_accepted(
+    tmp_path: Path, root_args: str, server_args: str
+) -> None:
+    assert await _refusal(tmp_path, _repo(root_args), _delta(server_args)) is None
+
+
 # --- an override flag given more than once ---------------------------------------------------------------------------
 
 

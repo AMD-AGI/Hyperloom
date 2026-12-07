@@ -18,6 +18,7 @@ from inference_suite.multinode.launch import (
     engines_gone,
     fit_to_engine,
     launch_script,
+    probe_engine_flags,
     replace_flags,
     restart,
     start,
@@ -282,6 +283,41 @@ def test_engine_script_waits_for_released_gpus_and_runs_under_bash():
 def test_router_script_skips_engine_steps():
     script = launch_script(HostCommand("router", "r0", 0, "atomesh launch"), {}, Framework.SGLANG, "/logs")
     assert "hl_gpu_holders" not in script and "HL_IB_DEVICE" not in script
+
+
+@pytest.mark.parametrize(
+    ("framework", "finds_its_address"),
+    [
+        (Framework.SGLANG, True),
+        (Framework.ATOM, False),
+        (Framework.VLLM, False),
+        (Framework.CUSTOM, False),
+        ("sglang", False),
+    ],
+    ids=("sglang", "atom", "vllm", "custom", "str-sglang"),
+)
+def test_only_an_sglang_engine_script_sets_its_host_address_and_rdma_device(framework, finds_its_address):
+    script = launch_script(HostCommand("decode", "d0", 0, "serve"), {}, framework, "/logs")
+
+    assert ("export SGLANG_HOST_IP=" in script) is finds_its_address
+    assert ("HL_IB_DEVICE" in script) is finds_its_address
+    assert "hl_gpu_holders" in script
+
+
+@pytest.mark.parametrize(
+    ("framework", "probed"),
+    [(Framework.SGLANG, True), (Framework.ATOM, False), (Framework.VLLM, False), ("sglang", False)],
+    ids=("sglang", "atom", "vllm", "str-sglang"),
+)
+def test_only_an_sglang_engine_is_probed_for_the_flags_it_lists(tmp_path, framework, probed):
+    hosts = FakeHosts()
+
+    flags = probe_engine_flags(replace(_launch(), framework=framework), _cluster(tmp_path, hosts), 5)
+
+    assert bool(flags) is probed
+    helps = [stdin for kind, _host, stdin in hosts.calls if kind == "ssh" and "--help" in stdin]
+    assert bool(helps) is probed
+    assert all("python3 -m sglang.launch_server --help" in stdin for stdin in helps)
 
 
 def test_atom_launch_does_not_probe_sglang(tmp_path):

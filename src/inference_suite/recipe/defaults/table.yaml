@@ -45,12 +45,12 @@ rows:
     env: {VLLM_ROCM_USE_AITER: "1"}
   - framework: vllm
     gfx: [gfx1201]
-    args: [--trust-remote-code, --gpu-memory-utilization, "0.9"]
-    env: {VLLM_ROCM_USE_AITER: "0", FLASH_ATTENTION_TRITON_AMD_ENABLE: "TRUE"}
+    args: [--trust-remote-code, --gpu-memory-utilization, "0.9", --attention-backend, ROCM_AITER_UNIFIED_ATTN]
+    env: {VLLM_ROCM_USE_AITER: "1", VLLM_ROCM_USE_AITER_RMSNORM: "0", FLASH_ATTENTION_TRITON_AMD_ENABLE: "TRUE"}
   - framework: vllm
     gfx: [gfx1100, gfx1151]
-    args: [--trust-remote-code, --gpu-memory-utilization, "0.95"]
-    env: {VLLM_ROCM_USE_AITER: "0", VLLM_ROCM_USE_AITER_MHA: "0", VLLM_ROCM_USE_AITER_RMSNORM: "0"}
+    args: [--trust-remote-code, --gpu-memory-utilization, "0.95", --attention-backend, ROCM_AITER_UNIFIED_ATTN]
+    env: {VLLM_ROCM_USE_AITER: "1", VLLM_ROCM_USE_AITER_RMSNORM: "0", FLASH_ATTENTION_TRITON_AMD_ENABLE: "TRUE"}
   - framework: vllm
     args: [--trust-remote-code]
     env: {}

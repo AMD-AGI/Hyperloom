@@ -85,17 +85,18 @@ The following table lists the validated Hyperloom version and component combinat
 +-------------------+---------------------------+------------------------+------------------------------------+---------------+-------------+-----------------------------+
 | Hyperloom version | Component                 | GPU                    | ROCm version                       | Ubuntu        | Python      | GitHub                      |
 +===================+===========================+========================+====================================+===============+=============+=============================+
-| 1.2.0             | `TraceLens 1.1.0`_        | Hardware-agnostic      | No dependency                      | OS-independent| >= 3.6      | |tracelens-github|          |
+| 1.2.1             | `TraceLens a601b9d`_      | Hardware-agnostic      | No dependency                      | OS-independent| >= 3.6      | |tracelens-github|          |
+|                   | (pinned commit)           |                        |                                    |               |             |                             |
 +                   +---------------------------+------------------------+------------------------------------+---------------+-------------+-----------------------------+
-|                   | `GEAK 4.3.0`_             | MI300X, MI325X, MI355X | 6.4.x, 7.0.x, 7.1.x, 7.2.x, 10.0.0 | 22.04, 24.04  | 3.8, 3.12   | |geak-github|               |
-|                   |                           | Radeon AI PRO R9700,   |                                    |               |             |                             |
+|                   | `GEAK 4.3.0`_ or later    | MI300X, MI325X, MI355X | 6.4.x, 7.0.x, 7.1.x, 7.2.x, 10.0.0 | 22.04, 24.04  | 3.8, 3.12   | |geak-github|               |
+|                   | (installed from main)     | Radeon AI PRO R9700,   |                                    |               |             |                             |
 |                   |                           | Radeon AI PRO R9600D,  |                                    |               |             |                             |
 |                   |                           | Strix Halo             |                                    |               |             |                             |
 +                   +---------------------------+------------------------+------------------------------------+---------------+-------------+-----------------------------+
-|                   | KernelForge 1.2.0         | MI300X, MI325X, MI355X | 7.2.x, 10.0.0                      | 22.04, 24.04  | >= 3.10     | |kernelforge-github|        |
+|                   | KernelForge 1.2.1         | MI300X, MI325X, MI355X | 7.2.x, 10.0.0                      | 22.04, 24.04  | >= 3.10     | |kernelforge-github|        |
 +-------------------+---------------------------+------------------------+------------------------------------+---------------+-------------+-----------------------------+
 
-.. _TraceLens 1.1.0: https://rocm.docs.amd.com/projects/tracelens/en/docs-1.1.0/
+.. _TraceLens a601b9d: https://github.com/AMD-AGI/TraceLens/commit/a601b9d0530fb5b5e53b99bcb29ab26a6acf8d65
 .. _GEAK 4.3.0: https://rocm.docs.amd.com/projects/geak/en/docs-4.3.0/
 
 .. note::
@@ -166,7 +167,7 @@ mirror, set the registry prefix accordingly.
    * - ``lmsysorg/sglang-rocm:v0.5.23-rocm10-mi35x-20261111``
      - MI355X
    * - ``vllm/vllm-openai-rocm:v0.34.0-rocm100``
-     - MI300X / MI325X / MI355X
+     - MI300X / MI325X / MI355X; Radeon (gfx1201, gfx1100, gfx1151)
    * - ``rocm/atom-dev:v0.1.7-rc0``
      - MI355X (verified); MI300X / MI325X untested
 

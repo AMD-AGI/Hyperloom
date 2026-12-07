@@ -237,7 +237,7 @@ def test_a_multi_part_value_whose_copy_does_not_match_its_sha256_or_is_missing_i
         _read(tmp_path / "unlisted", tuple(map(str, defaults)))
 
 
-#: A framework variable and the server flag it needs off (agent_import.FLAG_CONFLICTS).
+#: A framework variable and the server flag it needs off (frameworks.flag_conflicts).
 MONOKERNEL, REPLAYSSM = "SGLANG_ENABLE_QWEN4_MONOKERNEL", "--enable-linear-replayssm-spec"
 
 

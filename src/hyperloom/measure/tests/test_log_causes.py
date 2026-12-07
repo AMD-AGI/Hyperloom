@@ -12,6 +12,7 @@ out-of-bounds read and an invalidated CUDA graph capture.
 
 from __future__ import annotations
 
+import pytest
 
 from hyperloom.measure import log_causes
 from hyperloom.measure.failures import FailureClass, FailureEvidence, classify_test_failure
@@ -135,6 +136,20 @@ def test_the_kv_cache_token_limit_is_an_engine_capacity_error() -> None:
         "engine_capacity: (EngineCore pid=7) ERROR 01-01 00:00:00 [core.py:700] ValueError: The model's max seq len "
         "(131072) is larger than the maximum number of tokens that can be stored in KV cache (65536)."
     )
+
+
+@pytest.mark.parametrize(
+    "log",
+    [
+        '  File "/venv/torch/cuda/memory.py", line 1059, in _dump_snapshot\n'
+        "[aiter] Registering 2820 cuda graph addresses\n"
+        "RuntimeError: stoi\n",
+        "Memory Usage is saved to cuda_graph_runner_memory_usage.pickle\nRuntimeError: stoi\n",
+    ],
+    ids=["a_line_of_another_process_inside_the_dumps_traceback", "a_log_without_the_dump"],
+)
+def test_a_log_that_does_not_end_the_dumps_traceback_on_its_exception_has_no_snapshot_failure(log: str) -> None:
+    assert log_causes.profiler_snapshot_failure(log) is None
 
 
 # The four logs below are cut from servers that died on a candidate's patched code, their paths shortened: the files a

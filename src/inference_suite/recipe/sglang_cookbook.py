@@ -29,27 +29,30 @@ from typing import Any
 
 from inference_suite.argv import argv_flag_occurrences, canonical_flag_name, last_alias_value
 from inference_suite.contracts.base_launch import LaunchQuery, LaunchSource, SourceKind, Topology, Workload
+from inference_suite.frameworks import Framework, framework_facts
 from inference_suite.recipe.jslit import JsLiteralError, exported_value, has_expression
 from inference_suite.recipe.model import (
-    SGLANG_ENTRYPOINT,
-    SGLANG_RUNNER_OWNED,
-    SGLANG_TOPOLOGY,
     RecipeSourceError,
     RepoBundle,
     SourceLaunch,
     SourceMiss,
+    TopologySpelling,
+    runner_owned,
 )
 
-SGLANG_REPO = "https://github.com/sgl-project/sglang"
+SGLANG_REPO = framework_facts(Framework.SGLANG).release_repo
 CONFIG_DIR = "docs/src/snippets/configs/"
 AGENTX_DIR = "docs/src/snippets/agentx/"
 COOKBOOK_DIR = "docs/cookbook/"
 #: The deployment cells of a model, and of an AgentX worker, are components in files of this suffix.
 _CELLS_SUFFIX = ".jsx"
 
-_FRAMEWORK = "sglang"
+_FRAMEWORK = Framework.SGLANG.value
+_ENTRYPOINT = framework_facts(Framework.SGLANG).server_command.entrypoint
+_RUNNER_OWNED = runner_owned(Framework.SGLANG)
+_TOPOLOGY = TopologySpelling.of(Framework.SGLANG)
 #: The command lines that start an sglang server, as the cookbook spells them.
-_ENTRYPOINTS = (("python", "-m", "sglang.launch_server"), SGLANG_ENTRYPOINT, ("sglang", "serve"))
+_ENTRYPOINTS = (("python", "-m", "sglang.launch_server"), _ENTRYPOINT, ("sglang", "serve"))
 _MODEL_FLAGS = frozenset({"model-path", "model"})
 _MAX_RUNNING = frozenset({"max-running-requests"})
 _DEFAULT_STRATEGY = "balanced"
@@ -111,7 +114,7 @@ def _command(groups: Sequence[Sequence[str]], env: Mapping[str, str]) -> _Comman
         if any("$" in word for word in values):
             raise RecipeSourceError(f"it sets {flag} from a shell variable")
         name = canonical_flag_name(flag)
-        if name in _MODEL_FLAGS or name in SGLANG_RUNNER_OWNED:
+        if name in _MODEL_FLAGS or name in _RUNNER_OWNED:
             stripped.append(flag)
             model = values[-1] if name in _MODEL_FLAGS and values else model
         else:
@@ -174,7 +177,7 @@ def _misfit(recipe: _Recipe, topology: Topology, query: LaunchQuery) -> str | No
 def _launch(recipe: _Recipe, query: LaunchQuery, bundle: RepoBundle) -> SourceLaunch | str:
     """The launch ``recipe`` gives ``query``, or why it gives none."""
     try:
-        topology = SGLANG_TOPOLOGY.read(recipe.command.args)
+        topology = _TOPOLOGY.read(recipe.command.args)
     except RecipeSourceError as error:
         return f"{recipe.path} {recipe.locator}: {error}"
     misfit = _misfit(recipe, topology, query)
@@ -201,7 +204,7 @@ def _launch(recipe: _Recipe, query: LaunchQuery, bundle: RepoBundle) -> SourceLa
     return SourceLaunch(
         source=source,
         framework=_FRAMEWORK,
-        entrypoint=SGLANG_ENTRYPOINT,
+        entrypoint=_ENTRYPOINT,
         topology=topology,
         conc=recipe.fit.conc,
         exact=recipe.fit.exact,

@@ -113,7 +113,7 @@ def test_sglangs_jit_cache_is_on_the_hosts_temporary_disk_unless_the_command_nam
 
     cache = Path(sandbox.env({})[SGLANG_JIT_CACHE_ENV])
 
-    assert cache == sandbox.cache_root / agent_sandbox.SGLANG_JIT_DIR
+    assert cache == sandbox.cache_root / "sglang-jit"
     assert Path(tempfile.gettempdir()) in cache.parents
     assert sandbox.env({SGLANG_JIT_CACHE_ENV: "/own"})[SGLANG_JIT_CACHE_ENV] == "/own"
 

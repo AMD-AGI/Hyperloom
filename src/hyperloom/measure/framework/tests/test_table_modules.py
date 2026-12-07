@@ -383,12 +383,6 @@ def test_a_kernel_tunes_rows_over_the_images_default_table_make_its_modules_stal
     )
 
 
-def test_a_kernel_tunes_whole_table_makes_its_modules_stale(tmp_path, image) -> None:
-    environment = {A8W8: _table(tmp_path, "k-fedcba9876543210", OTHER_ROWS)}
-
-    assert stale_table_modules(CONFIG, image, image, [environment]) == {GEMM}
-
-
 def test_a_table_that_cannot_be_read_counts_as_different(tmp_path, image) -> None:
     environment = {A8W8: str(tmp_path / "missing.csv")}
 

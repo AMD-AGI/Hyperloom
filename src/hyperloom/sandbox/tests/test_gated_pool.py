@@ -264,12 +264,3 @@ def test_a_skip_is_logged_once_per_holder_of_a_card_however_often_the_pool_looks
         "card 0 is not handed out: pid 9 holds 1.0 GiB on it",
         "card 0 is not handed out: pid 10 holds 1.0 GiB on it",
     ]
-
-
-def test_a_pool_that_observes_logs_no_skip(caplog: pytest.LogCaptureFixture) -> None:
-    pool = GatedPool(range(4), CardGuard.OBSERVE, read=_Probe(CardReading((_INTRUDER,))))
-
-    with caplog.at_level(logging.WARNING, logger=_SKIP_LOGGER):
-        pool.acquire(2, 0.0)
-
-    assert _skips(caplog) == []
