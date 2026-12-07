@@ -11,8 +11,6 @@ import os
 import pytest
 import yaml
 
-from hyperloom_common.gpu_card import read_cards
-
 
 class TestRegistryEntry:
     def test_custom_is_offered_by_the_cli(self):
@@ -65,7 +63,7 @@ class TestEntrypointAndCheckout:
         monkeypatch.delenv("GPU_TYPE", raising=False)
         monkeypatch.delenv("RUNNER_TYPE", raising=False)
 
-        (card,) = read_cards()
+        (card,) = gpu_card.read_cards()
         bench = self._bench()
         fr.apply_scriptable_runtime_defaults(
             bench, {}, gpu_type=gpu_card.board_label(card.name), explicit_benchmark_script=False

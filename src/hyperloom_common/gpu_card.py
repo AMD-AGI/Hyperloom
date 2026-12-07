@@ -157,7 +157,11 @@ def _probe_documents(output: str) -> Iterable[Any]:
 
 
 def read_cards() -> list[GpuCard]:
-    """This machine's cards, indexed by ROCm device number, from the first of :data:`PROBES` that describes any.
+    """Read this machine's cards in ROCm device order using :data:`PROBES`.
+
+    The first probe that describes the cards supplies their hardware facts. If SMI leaves a product name
+    unusable, ask PyTorch for that name only. A recovered name is the card's own when callers resolve
+    the GPU type. Keep the SMI record when no matching name can be recovered.
 
     Raises:
         AmdSmiError: no probe describes a card; the message gives each one's reason.
