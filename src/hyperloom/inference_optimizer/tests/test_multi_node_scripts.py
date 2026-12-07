@@ -791,6 +791,25 @@ def test_rayjob_round_unset_reaches_the_server_env(monkeypatch):
     )
 
 
+def test_rayjob_round_fused_decode_mla_wins_over_the_launcher_default(monkeypatch):
+    """A round that forwards SGLANG_ROCM_FUSED_DECODE_MLA runs with it; otherwise the launcher pins 0 over the image's 1."""
+    from hyperloom.inference_optimizer.multi_node import cli as mncli
+
+    lm = _load_script_module("lm_test_env_fused_mla", "launch_multinode.py")
+    monkeypatch.delenv("HYPERLOOM_MN_UNSET_FWD_ENV", raising=False)
+    monkeypatch.setenv("SGLANG_ROCM_FUSED_DECODE_MLA", "1")
+
+    monkeypatch.setenv("HYPERLOOM_MN_EXTRA_FWD_ENV", json.dumps({"MORI_X": "1"}))
+    for key, value in mncli._forward_runtime_env(mncli.per_round_forward_overrides())["env_vars"].items():
+        monkeypatch.setenv(key, value)
+    assert lm._subprocess_env()["SGLANG_ROCM_FUSED_DECODE_MLA"] == "0"
+
+    monkeypatch.setenv("HYPERLOOM_MN_EXTRA_FWD_ENV", json.dumps({"SGLANG_ROCM_FUSED_DECODE_MLA": "1"}))
+    for key, value in mncli._forward_runtime_env(mncli.per_round_forward_overrides())["env_vars"].items():
+        monkeypatch.setenv(key, value)
+    assert lm._subprocess_env()["SGLANG_ROCM_FUSED_DECODE_MLA"] == "1"
+
+
 def test_detach_framework_launch_starts_sleep(tmp_path):
     lm = _load_script_module("lm_test_detach_sleep", "launch_multinode.py")
     log_f = tmp_path / "r0.log"

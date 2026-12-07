@@ -246,8 +246,9 @@ def _subprocess_env() -> dict[str, str]:
     for _vis in ("ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES", "GPU_DEVICE_ORDINAL"):
         if _vis in env and env[_vis].strip() == "":
             env.pop(_vis, None)
-    # Prevent the MI300X fused-decode-MLA crash.
-    env["SGLANG_ROCM_FUSED_DECODE_MLA"] = "0"
+    # Prevent the MI300X fused-decode-MLA crash (the sglang image sets 1) unless the round forwards its own value.
+    if "SGLANG_ROCM_FUSED_DECODE_MLA" not in json.loads(env.get("HYPERLOOM_MN_EXTRA_FWD_ENV") or "{}"):
+        env["SGLANG_ROCM_FUSED_DECODE_MLA"] = "0"
     env.setdefault("SGLANG_USE_AITER", "1")
     if "HSA_NO_SCRATCH_RECLAIM" not in env and _probe_mec_firmware_lt_177():
         env["HSA_NO_SCRATCH_RECLAIM"] = "1"

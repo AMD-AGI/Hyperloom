@@ -203,10 +203,13 @@ def _forward_runtime_env(overrides: dict[str, Any]) -> dict[str, Any] | None:
     """Build the Ray runtime_env carrying per-round env overrides to every rank.
 
     A runtime_env cannot unset a variable, so the unset names (less any the round also sets) travel as
-    HYPERLOOM_MN_UNSET_FWD_ENV and launch_multinode drops them from the server env.
+    HYPERLOOM_MN_UNSET_FWD_ENV and launch_multinode drops them from the server env. The set itself also travels
+    as HYPERLOOM_MN_EXTRA_FWD_ENV, so launch_multinode can tell a round's value from the pod's.
     """
     env_vars = filter_forward_env(dict(overrides.get("set") or {}))
     unset = [key for key in overrides.get("unset") or [] if key not in env_vars and is_forward_env_key_allowed(key)]
+    if env_vars:
+        env_vars["HYPERLOOM_MN_EXTRA_FWD_ENV"] = json.dumps(env_vars)
     if unset:
         env_vars["HYPERLOOM_MN_UNSET_FWD_ENV"] = json.dumps(unset)
     if not env_vars:

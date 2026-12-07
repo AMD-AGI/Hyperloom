@@ -474,7 +474,9 @@ def test_rayjob_forward_runtime_env_carries_extra_env(monkeypatch: pytest.Monkey
         "HYPERLOOM_MN_EXTRA_FWD_ENV",
         json.dumps({"SGLANG_USE_AITER": "0", "LD_PRELOAD": "/evil.so"}),
     )
-    assert runtime_env() == {"env_vars": {"SGLANG_USE_AITER": "0"}}, "denied keys must not reach the pods"
+    assert runtime_env() == {
+        "env_vars": {"SGLANG_USE_AITER": "0", "HYPERLOOM_MN_EXTRA_FWD_ENV": '{"SGLANG_USE_AITER": "0"}'}
+    }, "denied keys must not reach the pods"
 
     monkeypatch.setenv("HYPERLOOM_MN_EXTRA_FWD_ENV", "{bad")
     assert runtime_env() is None
