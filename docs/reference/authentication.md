@@ -47,10 +47,9 @@ when `OPENAI_CUSTOM_HEADERS` is unset. Any other Anthropic endpoint (for example
 side explicitly to use those features there. Nothing is taken the other way: the
 Anthropic side never falls back to the OpenAI one.
 
-No key or endpoint is derived for you under any other name. `GEAK_BASE_URL`
-is never filled from either side: GEAK runs on the Anthropic side, so set it only to point GEAK at something
-else. `GEAK_API_KEY` is a retired spelling (see below): GEAK authenticates with
-the Anthropic-side key.
+No key or endpoint is derived for you under any other name. GEAK runs on the
+Anthropic side: it takes that side's endpoint and key, and reads no
+`GEAK_BASE_URL` or `GEAK_API_KEY` (a retired spelling, see below).
 
 ---
 
@@ -140,7 +139,7 @@ Every other line is skipped: the loader and interpreter variables (`LD_PRELOAD`,
 `PYTHONPATH`, `NODE_OPTIONS`, `BASH_ENV`, ...), the proxies, what an install
 fetches or runs (`GEAK_REPO`, `GEAK_REF`, `VLLM_ROCM_INDEX`, the `*_REPO` names,
 the interpreter and `*_ROOT` paths), where your key goes (`OPENAI_BASE_URL`,
-`OPENAI_CUSTOM_HEADERS`, `GEAK_BASE_URL`), the model names, the tuning knobs
+`OPENAI_CUSTOM_HEADERS`), the model names, the tuning knobs
 and `USER_DATA_PATH`. Each skipped key is named in a warning, never its value;
 export any you need in the shell. Such a `.env` never selects the workspace
 either, even with a `HYPERLOOM_RUN_MODE` line: the `USER_DATA_PATH` you export

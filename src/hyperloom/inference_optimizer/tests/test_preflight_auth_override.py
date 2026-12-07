@@ -91,7 +91,6 @@ def clean_url_env(monkeypatch):
     for var in (
         "ANTHROPIC_BASE_URL",
         "OPENAI_BASE_URL",
-        "GEAK_BASE_URL",
         "_".join(("ANTHROPIC", "API", "KEY")),
         "_".join(("ANTHROPIC", "AUTH", "TOKEN")),
         "_".join(("OPENAI", "API", "KEY")),
@@ -585,7 +584,6 @@ def test_preflight_resolves_urls_and_fans_out_only_the_url_alias(
         "_".join(("AMD_LLM", "API", "KEY")),
     ):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.delenv("GEAK_BASE_URL", raising=False)
 
     config_dir = tmp_path / ".claude"
     config_dir.mkdir()
@@ -607,9 +605,8 @@ def test_preflight_resolves_urls_and_fans_out_only_the_url_alias(
     # The Anthropic-side keys are never cross-filled from the OpenAI key.
     assert "_".join(("ANTHROPIC", "API", "KEY")) not in cli.os.environ
     assert "_".join(("ANTHROPIC", "AUTH", "TOKEN")) not in cli.os.environ
-    # GEAK runs on the Anthropic side, so its aliases are never derived here.
+    # GEAK runs on the Anthropic side, so its retired key alias is never derived here.
     assert "_".join(("GEAK", "API", "KEY")) not in cli.os.environ
-    assert "GEAK_BASE_URL" not in cli.os.environ
     assert "_".join(("legacy backend", "API", "KEY")) not in cli.os.environ
     assert "_".join(("legacy backend", "BASE", "URL")) not in cli.os.environ
 
@@ -757,7 +754,6 @@ def test_preflight_anthropic_only_leaves_openai_protocol_aliases_unset(
     # Official Anthropic is not OpenAI-compatible; only Anthropic side resolved.
     assert resolved == ("https://api.anthropic.com", "")
     for name in (
-        "GEAK_BASE_URL",
         "_".join(("GEAK", "API", "KEY")),
         "_".join(("LLM", "API", "KEY")),
         "_".join(("AMD_LLM", "API", "KEY")),
@@ -845,82 +841,6 @@ def test_preflight_both_official_keys_without_urls_uses_default_endpoints(
     assert cli.os.environ["OPENAI_BASE_URL"] == "https://api.openai.com/v1"
 
 
-def test_preflight_preserves_operator_geak_tunnel_url(
-    monkeypatch,
-    tmp_path,
-    clean_url_env,
-    stub_install_steps,
-):
-    """An operator-pinned GEAK tunnel URL survives preflight."""
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("_".join(("OPENAI", "API", "KEY")), "gateway-key")
-    monkeypatch.setenv(
-        "OPENAI_BASE_URL",
-        "https://gateway.example/api/v1/llm-proxy/v1",
-    )
-    tunnel = "https://127.0.0.1:18444/api/v1/llm-proxy/v1"
-    monkeypatch.setenv("GEAK_BASE_URL", tunnel)
-
-    cli_preflight._preflight(argparse.Namespace())
-
-    assert cli.os.environ["GEAK_BASE_URL"] == tunnel
-    assert "_".join(("legacy backend", "BASE", "URL")) not in cli.os.environ
-
-
-_GEAK_CFG_TEMPLATE = """model:
-  model_class: litellm
-  model_name: openai/claude-opus-4-7
-  api_key: test-token
-  base_url: {url}
-  model_kwargs:
-    max_tokens: 16384
-run:
-  mode: full
-"""
-
-
-def test_sync_geak_config_rewrites_stale_base_url(tmp_path):
-    """An install-time gateway URL is rewritten to the operator tunnel."""
-    cfg = tmp_path / "geak.yaml"
-    cfg.write_text(
-        _GEAK_CFG_TEMPLATE.format(
-            url="https://old-gateway.example.invalid/api/v1/llm-proxy/v1",
-        ),
-        encoding="utf-8",
-    )
-    tunnel = "https://127.0.0.1:18444/api/v1/llm-proxy/v1"
-
-    changed = cli_credentials._sync_geak_config_base_url(str(cfg), tunnel)
-
-    assert changed is True
-    text = cfg.read_text(encoding="utf-8")
-    assert f"base_url: {tunnel}" in text
-    assert "old-gateway.example.invalid" not in text
-    assert "model_class: litellm" in text
-    assert "api_key: test-token" in text
-
-
-def test_sync_geak_config_noop_when_already_in_sync(tmp_path):
-    cfg = tmp_path / "geak.yaml"
-    url = "https://127.0.0.1:18444/api/v1/llm-proxy/v1"
-    cfg.write_text(_GEAK_CFG_TEMPLATE.format(url=url), encoding="utf-8")
-    before = cfg.read_text(encoding="utf-8")
-
-    assert cli_credentials._sync_geak_config_base_url(str(cfg), url) is False
-    assert cfg.read_text(encoding="utf-8") == before
-
-
-def test_sync_geak_config_missing_file_is_safe(tmp_path):
-    missing = tmp_path / "nope.yaml"
-    assert cli_credentials._sync_geak_config_base_url(str(missing), "https://x/v1") is False
-
-
-def test_sync_geak_config_no_base_url_line_is_safe(tmp_path):
-    cfg = tmp_path / "geak.yaml"
-    cfg.write_text("model:\n  model_class: litellm\n", encoding="utf-8")
-    assert cli_credentials._sync_geak_config_base_url(str(cfg), "https://x/v1") is False
-
-
 def test_preflight_anthropic_only_sets_geak_v4_claude_model(
     monkeypatch,
     tmp_path,
@@ -939,26 +859,6 @@ def test_preflight_anthropic_only_sets_geak_v4_claude_model(
     cli._preflight(argparse.Namespace())
 
     assert cli.os.environ["GEAK_CLAUDE_MODEL"] == "claude-opus-4-6"
-
-
-def test_sync_geak_config_empty_args_are_safe(tmp_path):
-    cfg = tmp_path / "geak.yaml"
-    cfg.write_text(_GEAK_CFG_TEMPLATE.format(url="https://x/v1"), encoding="utf-8")
-    assert cli_credentials._sync_geak_config_base_url("", "https://y/v1") is False
-    assert cli_credentials._sync_geak_config_base_url(str(cfg), "") is False
-
-
-def test_sync_geak_config_preserves_url_with_special_chars(tmp_path):
-    """A replacement URL with regex-special chars must land verbatim."""
-    cfg = tmp_path / "geak.yaml"
-    cfg.write_text(
-        _GEAK_CFG_TEMPLATE.format(url="https://old/v1"),
-        encoding="utf-8",
-    )
-    weird = r"https://host/api\g<0>/v1"
-
-    assert cli_credentials._sync_geak_config_base_url(str(cfg), weird) is True
-    assert f"base_url: {weird}" in cfg.read_text(encoding="utf-8")
 
 
 class _RecordingRun:

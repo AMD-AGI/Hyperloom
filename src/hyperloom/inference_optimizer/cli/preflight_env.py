@@ -31,7 +31,6 @@ _PROVIDER_FALLBACK_KEYS: tuple[str, ...] = (
     "OPENAI_BASE_URL",
     "OPENAI_API_KEY",
     "OPENAI_CUSTOM_HEADERS",
-    "GEAK_BASE_URL",
     # Legacy: nothing reads these, but they are stripped if present.
     "LLM_GATEWAY_KEY",
     "SAFE_API_KEY",

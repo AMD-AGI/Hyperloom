@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import os
-import re
 import sys
 from pathlib import Path
 
@@ -45,47 +44,6 @@ _CODEX_FALLBACK_MODELS = (
 # Catalog probe retry delays: sleep N seconds before attempt i+1; the length is the retry count after the initial
 # attempt.
 _CATALOG_RETRY_DELAYS_SEC = (1.0, 3.0, 5.0)
-
-# Matches the ``base_url:`` line in a legacy / explicitly supplied GEAK litellm yaml.
-_GEAK_BASE_URL_RE = re.compile(r"(?m)^([ \t]*base_url[ \t]*:[ \t]*).*$")
-
-
-def _sync_geak_config_base_url(geak_config_path: str, base_url: str) -> bool:
-    """Rewrite ``base_url:`` in the GEAK litellm config to match ``base_url``."""
-    if not geak_config_path or not base_url:
-        return False
-    path = Path(geak_config_path)
-    try:
-        if not path.is_file():
-            return False
-        text = path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return False
-    match = _GEAK_BASE_URL_RE.search(text)
-    if match is None:
-        return False
-    current = match.group(0)[len(match.group(1)) :].strip()
-    if current == base_url:
-        return False
-    # Function replacement so a URL with regex backreference chars can't corrupt it.
-    new_text = _GEAK_BASE_URL_RE.sub(
-        lambda m: m.group(1) + base_url,
-        text,
-        count=1,
-    )
-    try:
-        path.write_text(new_text, encoding="utf-8")
-    except OSError:
-        return False
-    return True
-
-
-def _sync_geak_config_endpoint() -> None:
-    """A supplied GEAK_CONFIG yaml may carry its own endpoint; sync it so an override reaches GEAK."""
-    geak_cfg = os.environ.get("GEAK_CONFIG", "").strip()
-    geak_url = os.environ.get("GEAK_BASE_URL", "").strip()
-    if geak_cfg and geak_url and _sync_geak_config_base_url(geak_cfg, geak_url):
-        print(f"Preflight: synced GEAK config base_url -> {geak_url} ({geak_cfg})")
 
 
 def _has_claude_oauth_token() -> bool:

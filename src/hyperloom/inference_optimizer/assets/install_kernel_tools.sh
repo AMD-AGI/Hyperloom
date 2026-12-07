@@ -178,9 +178,9 @@ _ANTHROPIC_KEY_VAL="${ANTHROPIC_API_KEY:-${ANTHROPIC_AUTH_TOKEN:-}}"
 # not derivable from the key, so it is persisted alongside the URL and key.
 _ANTHROPIC_CUSTOM_HEADERS_VAL="${ANTHROPIC_CUSTOM_HEADERS:-}"
 # GEAK_BASE_URL / GEAK_API_KEY are neither derived nor written here: GEAKv4 runs
-# on the Anthropic side via GEAK_CLAUDE_MODEL + Claude Code auth, and an operator
-# value reaches it from the environment. write_env_file removes both from the
-# shared .env so a stale entry cannot outlive this install.
+# on the Anthropic side via GEAK_CLAUDE_MODEL + Claude Code auth and reads
+# neither. write_env_file removes both from the shared .env so a stale entry
+# cannot outlive this install.
 upsert_dotenv_var() {
   local key="$1" value="$2" tmp found=0 line stripped
   [ -n "$key" ] || return 0

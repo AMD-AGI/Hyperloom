@@ -68,7 +68,6 @@ from .server_args import validate_server_args
 from .credentials import (
     _resolve_llm_endpoints,
     _reset_claude_config_to_upstream,
-    _sync_geak_config_endpoint,
     _validate_credentials,
 )
 from ..session.paths import (
@@ -650,7 +649,6 @@ def _export_llm_endpoints() -> tuple[str, str]:
         geak_claude_model = os.environ.get("CLAUDE_MODEL", "").strip() or DEFAULT_CLAUDE_MODEL
         os.environ["GEAK_CLAUDE_MODEL"] = geak_claude_model
         print(f"Preflight: GEAK_CLAUDE_MODEL <unset> -> {geak_claude_model} (GEAKv4 Claude workflow)")
-    _sync_geak_config_endpoint()
     return anthropic_url, openai_url
 
 

@@ -237,7 +237,7 @@ DOTENV_PREFIX_ALLOWLIST: tuple[str, ...] = (
 # What a ``.env`` another account can write (a checkout on shared storage) lends: each name with the values it may carry,
 # choices among what this account ships, none naming a program, package, path, host, model or credential. Every other
 # allowed name picks what an install fetches or runs (GEAK_REPO, VLLM_ROCM_INDEX, *_ROOT), where this account's traffic
-# or key goes (the proxies, OPENAI_BASE_URL, GEAK_BASE_URL) or is written unquoted into a file this account sources
+# or key goes (the proxies, OPENAI_BASE_URL) or is written unquoted into a file this account sources
 # (model names), so only a private ``.env`` lends it. A listed name with an unlisted value is refused too (FRAMEWORK
 # names a script path); each value is compared whole. The shell's copy is RUNTIME_ENV_DOTENV_NOT_PRIVATE_LENT in
 # assets/runtime_env.sh; test_dotenv_allow_list.py holds the two equal and FRAMEWORK's values to the registry.
