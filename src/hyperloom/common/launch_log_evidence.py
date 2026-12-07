@@ -59,7 +59,6 @@ _RUN_SPECIFIC_LAUNCH_FLAGS: frozenset[str] = frozenset(
 _PROFILING_LAUNCH_FLAGS: frozenset[str] = frozenset(
     {
         "--enable-profile-cuda-graph",
-        "--enable-shape-discovery-for-cuda-graph-profile",
         "--enable-profile",
         "--enable-torch-compile-debug-mode",
         "--debug-cuda-graph",

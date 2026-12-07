@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""ROOFLINE EVIDENCE names vendor-backend substitution for hot ATen ops."""
+"""ROOFLINE EVIDENCE names vendor-backend substitution for hot kernels an ATen op launches."""
 
 from __future__ import annotations
 
@@ -28,43 +28,41 @@ def _inp(hot_kernels: list[dict]) -> SpecialistPromptInputs:
 
 def _sdpa_row(gpu_pct: float = 29.8) -> dict:
     return {
-        "kernel_id": "k2",
-        "name": "aten::_scaled_dot_product_flash_attention",
-        "kernel_category": "SDPA",
+        "kernel_id": "k002",
+        "name": "pytorch_flash::flash_fwd_kernel",
+        "op": "aten::_scaled_dot_product_flash_attention",
+        "module": "DoubleStreamBlock.Attention",
+        "kernel_category": "Attention",
         "gpu_pct": gpu_pct,
-        "bottleneck": "compute",
-        "source_file": "hyvideo/models/transformers/modules/attention.py(243): sequence_parallel_attention_vision",
     }
 
 
 def test_hot_aten_op_is_a_substitution_candidate():
-    """A material ``aten::`` op is surfaced with its call site."""
+    """A material kernel an ``aten::`` op launches is surfaced with its module."""
     rows = vendor_substitution_candidates([_sdpa_row()])
-    assert len(rows) == 1
-    assert rows[0]["name"] == "aten::_scaled_dot_product_flash_attention"
-    assert "attention.py" in rows[0]["source_file"]
+    assert [row["op"] for row in rows] == ["aten::_scaled_dot_product_flash_attention"]
 
 
 def test_immaterial_ops_are_not_candidates():
     """Sub-threshold ops stay out; the point is to redirect attention, not add noise."""
     glue = {
-        "kernel_id": "k9",
-        "name": "aten::cat",
+        "kernel_id": "k009",
+        "name": "CatArrayBatchedCopy",
+        "op": "aten::cat",
         "kernel_category": "Other",
         "gpu_pct": 1.66,
-        "source_file": "hyvideo/models/transformers/modules/attention.py(243)",
     }
     assert vendor_substitution_candidates([glue]) == []
 
 
 def test_non_aten_kernels_are_not_candidates():
-    """Already-vendor kernels have no backend left to swap."""
+    """A vendor kernel a framework op launches directly has no backend left to swap."""
     row = {
-        "kernel_id": "k3",
+        "kernel_id": "k003",
         "name": "fmha_v3_fwd_kernel",
-        "kernel_category": "SDPA",
+        "op": "aiter::mha_fwd",
+        "kernel_category": "Attention",
         "gpu_pct": 40.0,
-        "source_file": "/sgl-workspace/aiter/aiter/ops/mha.py",
     }
     assert vendor_substitution_candidates([row]) == []
 
@@ -73,11 +71,11 @@ def test_candidates_are_ordered_by_gpu_share():
     """The largest share leads, so the specialist reads the biggest lever first."""
     rows = vendor_substitution_candidates(
         [
-            {"name": "aten::addmm", "gpu_pct": 6.0, "kernel_category": "GEMM", "source_file": "a.py"},
+            {"name": "Cijk_Alik_Bljk_BBS_BH", "op": "aten::addmm", "gpu_pct": 6.0, "kernel_category": "GEMM"},
             _sdpa_row(29.8),
         ]
     )
-    assert [r["name"] for r in rows] == [
+    assert [r["op"] for r in rows] == [
         "aten::_scaled_dot_product_flash_attention",
         "aten::addmm",
     ]

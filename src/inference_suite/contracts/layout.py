@@ -42,7 +42,8 @@ PROFILE_DIR = "profile"
 TORCH_TRACE_DIR = "torch_trace"
 CAPTURE_TRACES_DIR = "capture_traces"
 GRAPH_CAPTURE_DIR = "graph_capture_profile"
-#: Where TraceLens-patched servers write the CUDA-graph capture sidecars of boot: never a serving step.
+#: Where ATOM (``capture_traces``) and SGLang (``graph_capture_profile``) write the CUDA-graph capture traces of boot:
+#: never a serving step.
 CAPTURE_TRACE_DIRS = (CAPTURE_TRACES_DIR, GRAPH_CAPTURE_DIR)
 #: The profiler's trace subdirectories, kept apart rather than flattened so a reader tells a step from a sidecar.
 PROFILE_TRACE_DIRS = (TORCH_TRACE_DIR, *CAPTURE_TRACE_DIRS)

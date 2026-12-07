@@ -52,7 +52,6 @@ def _write_yaml(path: Path, *, framework: str = "sglang") -> None:
             "profiler": {
                 "torch_profiler": {"enabled": False},
                 "system_profiler": {"enabled": False},
-                "tracelens": {"enabled": False},
             },
             "gpu_selection": {"auto": False},
         }

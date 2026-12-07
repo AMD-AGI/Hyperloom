@@ -70,13 +70,6 @@ def _run_installer_for_geak(tmp_path: Path, geak_root: Path, geak_repo: Path) ->
     harness.write_text(
         f"""#!/usr/bin/env bash
 set -euo pipefail
-git() {{
-  if [ "${{1:-}}" = ls-remote ] && [ "${{2:-}}" = https://github.com/AMD-AGI/TraceLens.git ]; then
-    printf '%s\\t%s\\n' 1111111111111111111111111111111111111111 refs/heads/main
-    return 0
-  fi
-  command git "$@"
-}}
 export REPO_ROOT={shlex.quote(str(tmp_path / "hyperloom"))}
 export USER_DATA_PATH={shlex.quote(str(tmp_path / "userdata"))}
 export HYPERLOOM_CACHE_DIR={shlex.quote(str(tmp_path / "cache"))}

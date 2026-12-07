@@ -82,7 +82,7 @@ def task_payload(identity_payload: dict[str, str], tmp_path: Path) -> dict:
         "shape_cases": [{"name": "decode", "args": [[1, 4096]]}],
         "priority": 1,
         "reason": "High cumulative GPU time",
-        "evidence": [{"path": "/trace/analysis.md", "kind": "tracelens"}],
+        "evidence": [{"path": "/trace/digest.md", "kind": "trace_digest"}],
     }
 
 

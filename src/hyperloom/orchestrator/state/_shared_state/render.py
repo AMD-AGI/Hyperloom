@@ -111,7 +111,7 @@ def _stamp_round_attribution(
 
 
 def _trace_health_warnings_suffix(blob: dict[str, Any]) -> str:
-    """The TraceLens routing signals on this trace, inline; omitted in steady-state."""
+    """The trace-health warnings on this trace, inline; omitted when there are none."""
     warnings = blob.get("trace_health_warnings") or []
     if not warnings:
         return ""
@@ -458,7 +458,7 @@ class _RenderMixin:
         # Advisory architecture profile; prompt-context only. Omitted when no profile.
         _arch_line = render_model_arch_compact(self.model_arch)
         if _arch_line:
-            lines.append(f"model_arch(advisory; subordinate to TraceLens analysis_md)={_arch_line}")
+            lines.append(f"model_arch(advisory; subordinate to the trace digest)={_arch_line}")
         lines += [
             f"baseline_tput={self.baseline_tput}  baseline_acc={self.baseline_accuracy}",
             f"baseline_failure_streak={self.baseline_failure_streak}",
@@ -625,15 +625,15 @@ class _RenderMixin:
         return parts or "(none)"
 
     def _format_analysis_md_pointer(self) -> str:
-        """Name the TraceLens report's file once a snapshot exists; before that, say the Coordinator owns the analysis."""
+        """Name the trace digest's file once a snapshot exists; before that, say the Coordinator owns the analysis."""
         cached = self.last_trace_analyze or {}
         if not cached.get("has_analysis_md"):
             return (
-                "(no TraceLens snapshot yet — analysis is auto-enqueued "
+                "(no roofline snapshot yet — analysis is auto-enqueued "
                 "by the Coordinator at the end of PRELUDE and on every "
                 "+10% validated-gain crossing; wait for the pending "
                 "task to land, or continue with specialist / explore "
-                "work that does not need analysis.md. `roofline` and "
+                "work that does not need the trace digest. `roofline` and "
                 "`profile` are Coordinator-managed; a delegate for either "
                 "is denied.)"
             )
@@ -641,9 +641,9 @@ class _RenderMixin:
         gain = to_float(cached.get("roofline_baseline_gain_at_snapshot", 0.0))
         gain_str = "?" if gain is None else f"{gain:.2f}"
         return (
-            f"(TraceLens snapshot #{snap}, gain at snapshot = {gain_str}% — "
-            "full report not inlined; see profiler_digest above. "
-            f"Report file: {cached.get('analysis_md_path')})"
+            f"(roofline snapshot #{snap}, gain at snapshot = {gain_str}% — "
+            "trace digest not inlined; see profiler_digest above. "
+            f"Digest file: {cached.get('analysis_md_path')})"
         )
 
     def _format_profiler_digest(self) -> str:

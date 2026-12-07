@@ -130,6 +130,72 @@ def test_a_read_only_test_on_an_empty_store_leaves_it_empty(rig, tmp_path) -> No
     assert _fetch(store, tmp_path / "private").snapshot is None and not (tmp_path / "jit-store" / "blobs").exists()
 
 
+# -- the warning a session that never found the cache warm gives as it closes -------------------------------------
+
+_NEVER_WARM = "found the cache warm"
+
+
+def _warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [record.getMessage() for record in caplog.records if _NEVER_WARM in record.getMessage()]
+
+
+def test_a_restarted_session_whose_earlier_results_found_the_cache_warm_closes_without_the_warning(
+    rig, tmp_path, caplog
+) -> None:
+    """The process that closes the session accepted one result, a cold one that published; the results an earlier
+    process of the same session accepted were warm, and the archive the judgement reads holds them."""
+    store = DirJitStore(tmp_path / "jit-store")
+    earlier = rig(jit_store=store)
+    assert _run(earlier, tmp_path, "req-1", fake_jit="read_only")[1].returncode == 0
+    earlier.backend.close()
+    restarted = rig(jit_store=store)
+
+    _, outcome = _run(restarted, tmp_path, "req-2", fake_jit="true")
+    restarted.backend.close()
+
+    assert outcome.returncode == 0 and (store.root / "blobs").exists(), "the restarted process published"
+    assert _warnings(caplog) == []
+
+
+def test_a_session_none_of_whose_archived_results_found_the_cache_warm_says_so_with_their_number(
+    rig, tmp_path, caplog
+) -> None:
+    store = DirJitStore(tmp_path / "jit-store")
+    earlier = rig(jit_store=store)
+    _run(earlier, tmp_path, "req-1", fake_jit="true")
+    earlier.backend.close()
+    restarted = rig(jit_store=store)
+    _run(restarted, tmp_path, "req-2", fake_jit="true")
+    caplog.clear()
+
+    restarted.backend.close()
+
+    (warning,) = _warnings(caplog)
+    assert f"this process published 1 contribution(s) to {store.root}" in warning
+    assert "none of the session's 2 archived test result(s)" in warning, "both processes' results are judged"
+    assert "judged over the whole session" in warning
+
+
+def test_a_journal_that_cannot_be_read_at_close_judges_nothing_and_the_close_goes_on(
+    rig, tmp_path, caplog, monkeypatch
+) -> None:
+    """The judgement is a diagnostic: an I/O error reading the journal (shared storage gone stale, say) is logged and
+    never fails the session's teardown."""
+    store = DirJitStore(tmp_path / "jit-store")
+    hosted = rig(jit_store=store)
+    _run(hosted, tmp_path, "req-1", fake_jit="true")
+
+    def unreadable():
+        raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr(hosted.backend.journal, "records", unreadable)
+
+    hosted.backend.close()
+
+    assert _warnings(caplog) == []
+    assert "the journal cannot be read (OSError); the session's archived results are not judged" in caplog.text
+
+
 # -- serving the cache to the runner (``jit.serve``) ---------------------------------------------------------------
 
 

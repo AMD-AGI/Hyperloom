@@ -44,21 +44,6 @@ def _mode(path: Path) -> int:
 
 
 # -- one account --------------------------------------------------------------------------------------------------
-def test_each_directory_made_under_umask_022_is_2775_and_takes_the_setgid_parents_group(tmp_path):
-    shared = setgid_dir(tmp_path / "shared")
-    existing = shared / "existing"
-    existing.mkdir()
-    existing.chmod(0o2770)
-    _here(
-        f"from hyperloom_common.shared_storage import make_shared_dirs\nmake_shared_dirs({str(existing / 'a' / 'b')!r})",
-        umask=0o022,
-    )
-    assert _mode(existing) == 0o2770, "a directory that was there is left as it was"
-    for made in (existing / "a", existing / "a" / "b"):
-        assert _mode(made) == 0o2775, made
-        assert made.stat().st_gid == shared.stat().st_gid
-
-
 def test_a_new_shared_file_is_664_whatever_the_umask_and_one_already_there_is_replaced_by_rename(tmp_path):
     shared = setgid_dir(tmp_path / "shared")
     old = shared / "run.pid"

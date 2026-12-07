@@ -16,7 +16,7 @@ from hyperloom_multibranch.toolbox.tools import (
     ToolOutput,
     ToolRequest,
     UpstreamPrSearch,
-    tracelens_tool,
+    trace_tool,
 )
 
 
@@ -36,7 +36,7 @@ def _with_tools(tmp_path: Path, tool: Slow | None = None):
 
     def make(blackboard):
         made.append(
-            ToolJobs([tool] if tool else [tracelens_tool(), UpstreamPrSearch()], blackboard, tmp_path / "tool-results")
+            ToolJobs([tool] if tool else [trace_tool(), UpstreamPrSearch()], blackboard, tmp_path / "tool-results")
         )
         return made[0]
 
@@ -66,8 +66,8 @@ async def test_a_stopped_branch_has_its_running_tool_jobs_cancelled(tmp_path: Pa
 
 async def test_every_registered_tool_is_served_and_a_toolbox_without_tools_refuses(tmp_path: Path) -> None:
     rig, jobs = _with_tools(tmp_path)
-    assert {"tracelens", "upstream_pr_search"} <= set(jobs.tool_names)
+    assert {"trace", "upstream_pr_search"} <= set(jobs.tool_names)
     with pytest.raises(RequestRejected, match="no asynchronous tools"):
-        build(tmp_path / "other").toolbox.submit_tool(ToolRequest("tracelens", "b1"))
+        build(tmp_path / "other").toolbox.submit_tool(ToolRequest("trace", "b1"))
     with pytest.raises(UnknownTestRequest):
         build(tmp_path / "third").toolbox.tool_result("job-1")

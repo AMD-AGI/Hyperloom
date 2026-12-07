@@ -335,7 +335,6 @@ class SharedState(
     baseline_failure_streak: int = 0
     # The live leg's share of ``baseline_failure_streak``; ``begin_leg`` and every reset of the streak zero it.
     baseline_failures_this_leg: int = 0
-    baseline_arg_error_streak: int = 0  # Nothing advances it; old sessions' state.json and close-out records carry it.
     # Combined backstop counting ANY baseline failure regardless of error_class, catching mixed classes that never
     # trip a per-class streak (anti time-exhaustion).
     baseline_total_failures: int = 0
@@ -435,8 +434,6 @@ class SharedState(
     stop_reason: str = ""
     # When the session first stopped, and therefore its end time for consumers.
     stop_ts: str = ""
-    # When the current run leg ended without ending the session.
-    leg_ended_ts: str = ""
     # When the current run leg began, i.e. the most recent ``--resume``; empty for a session that has only ever run
     # once.
     resumed_ts: str = ""
@@ -487,7 +484,7 @@ class SharedState(
     # Roofline-v2 trace-analyze cache written by record_trace_analyze. roofline_snapshot_id is a property derived from
     # this dict.
     last_trace_analyze: dict[str, Any] = field(default_factory=dict)
-    # PD cluster only: compact TraceLens summary per role ("prefill" / "decode") from the latest roofline.
+    # PD cluster only: compact trace digest summary per role ("prefill" / "decode") from the latest roofline.
     last_trace_analyze_by_role: dict[str, Any] = field(default_factory=dict)
     # Append-only compact roofline snapshots for report.py; capped at ``_ROOFLINE_SNAPSHOTS_CAP`` (snapshot #1 always retained as the report's baseline anchor).
     roofline_snapshots: list[dict[str, Any]] = field(default_factory=list)
@@ -538,7 +535,7 @@ class SharedState(
     apply_fail_retry_pending: list[dict[str, Any]] = field(
         default_factory=list,
     )
-    # Default True: Coordinator auto-analysis is ``roofline`` (profile+trace_analyze+analysis.md); False enqueues plain ``profile``.
+    # Default True: Coordinator auto-analysis is ``roofline`` (profile+trace_analyze+trace digest); False enqueues plain ``profile``.
     enable_roofline: bool = True
     # Most recent forge-fusion run result and its e2e integrate result; persisted so resume does not rerun a completed
     # fusion loop or lose the adoption audit.

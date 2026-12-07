@@ -12,11 +12,10 @@ import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 import yaml
 
-from hyperloom.common.benchmark_config import read_benchmark_point
 from hyperloom.orchestrator.trace_analysis._capture_shapes import is_capture_fragment
 from hyperloom_common.io import atomic_write_json, safe_mtime, safe_size
 from hyperloom.common.profile_args import sanitize_profile_server_args as _sanitize_profile_server_args
@@ -28,6 +27,7 @@ from inference_suite.contracts import RunLayout
 from inference_suite.contracts.layout import CAPTURE_TRACE_DIRS
 from .baseline import BenchmarkRunExecutor
 from ._pd_profile_round import graph_capture_round, leave_capture_to_engines, trace_fs_round_start
+from ._profile_setup import profile_writes_graph_captures
 
 
 log = logging.getLogger(__name__)
@@ -90,13 +90,9 @@ def _sample_trace_text(path: Path) -> str | None:
 
 
 # Structured verdict ids for the post-profile trace validation.
-CHECK_INSTRUMENTATION_PREFLIGHT = "instrumentation_preflight"
 CHECK_CAPTURE_TRACES_PRESENT = "capture_traces_present"
 CHECK_CAPTURE_INPUT_DIMS = "capture_input_dims"
 CHECK_STEP_ANNOTATIONS = "step_annotations"
-CHECK_SPLIT_CHUNK_ANNOTATIONS = "split_chunk_annotations"
-CHECK_SGLANG_SHAPE_PROFILER = "sglang_shape_profiler"
-CHECK_STEADY_STATE_SPLIT_NAMING = "steady_state_split_naming"
 CHECK_TRACE_HAS_OPS = "trace_has_ops"
 CHECK_GRAPH_LAUNCH_COVERAGE = "graph_launch_coverage"
 CHECK_RANK_SHAPE = "rank_shape"
@@ -111,37 +107,6 @@ def _check_row(
 ) -> dict[str, Any]:
     """Build one structured check row."""
     return {"check_id": check_id, "status": status, "skip_reason": skip_reason, "detail": detail}
-
-
-def _instrumentation_preflight_row(envs: Mapping[str, Any]) -> dict[str, Any]:
-    """State, before the run, whether the annotations the trace checks look for can land at all.
-
-    When the TraceLens runtime patch is unavailable the env layer turns ``detailed_annotations`` and
-    ``shape_discovery`` off, which makes checks 3 and 5 certain to fail. Recording that decision here gives the
-    post-hoc failures their cause. This only reports it -- the run proceeds unchanged, because a trace without
-    annotations is still a trace.
-    """
-    degraded = str(envs.get("HYPERLOOM_PROFILE_DEGRADED_REASON") or "")
-    try:
-        extra_body = json.loads(str(envs.get("PROFILE_EXTRA_BODY") or "{}"))
-    except (TypeError, ValueError):
-        extra_body = {}
-    if not isinstance(extra_body, dict):
-        extra_body = {}
-    return _check_row(
-        CHECK_INSTRUMENTATION_PREFLIGHT,
-        status="failed" if degraded else "passed",
-        degraded_reason=degraded,
-        tracelens_patch_status=str(envs.get("HYPERLOOM_TRACELENS_PATCH_STATUS") or ""),
-        detailed_annotations=extra_body.get("detailed_annotations"),
-        shape_discovery=extra_body.get("shape_discovery"),
-        # The sglang flag the patched build exposes; absent means capture-time shapes were never requested.
-        shape_discovery_flag_present=(
-            "shape-discovery-for-cuda-graph-profile" in str(envs.get("EXTRA_SGLANG_ARGS") or "")
-        ),
-        # Named so a reader knows which post-hoc checks this predicts rather than having to rediscover the link.
-        predicts_failure_of=[CHECK_STEP_ANNOTATIONS, CHECK_SGLANG_SHAPE_PROFILER] if degraded else [],
-    )
 
 
 def _probe_check_rows(certificate: dict[str, Any]) -> list[dict[str, Any]]:
@@ -227,17 +192,9 @@ class _TraceProbe:
 def _build_trace_validate(
     health: dict[str, Any],
     probe: _TraceProbe,
-    *,
-    preflight: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Assemble the profile-stage trace validation block.
-
-    ``preflight`` leads the check list because it was known before the run: when it failed, the trace checks that
-    follow are consequences rather than independent findings.
-    """
+    """Assemble the profile-stage trace validation block."""
     checks = [row for row in (health.get("checks") or []) if isinstance(row, dict)]
-    if isinstance(preflight, dict):
-        checks = [preflight] + checks
     certificate = probe.certificate or {}
     if certificate:
         checks = checks + _probe_check_rows(certificate)
@@ -311,8 +268,8 @@ def _check_capture_traces(capture: Path | None, capture_files: list[Path]) -> tu
     if capture is None:
         return _check_row(CHECK_CAPTURE_TRACES_PRESENT, status="failed", capture_dir_present=False, file_count=0), (
             "[1] graph-capture subdirectory missing — graph capture "
-            "didn't fire. Verify EXTRA_VLLM_ARGS / EXTRA_SGLANG_ARGS "
-            "include the TraceLens flag and the server-side patch landed."
+            "didn't fire. Verify the profiled server ran with SGLang "
+            "--enable-profile-cuda-graph."
         )
     row = _check_row(
         CHECK_CAPTURE_TRACES_PRESENT,
@@ -361,10 +318,8 @@ def _check_capture_input_dims(capture_files: list[Path]) -> tuple[dict, str]:
             f"[2] capture file {target.name} has no literal "
             f"'cpu_op' events in the first "
             f"{_TRACE_INSPECT_BYTES // 1_000_000} MB — on ROCm/SGLang "
-            "this is often just an event-naming difference (kernels "
-            "logged under 'sglang_profiler::*'); cross-check Check "
-            "[5] (kernel_shape_profiler) and the server log before "
-            "treating it as a capture regression."
+            "this is often just an event-naming difference; cross-check "
+            "the server log before treating it as a capture regression."
         )
     fraction = input_dims_count / cpu_op_count
     row = _check_row(
@@ -382,8 +337,8 @@ def _check_capture_input_dims(capture_files: list[Path]) -> tuple[dict, str]:
         f"[2] capture file {target.name}: only {100.0 * fraction:.1f}% of "
         f"cpu_op events carry 'Input Dims' (expected ≥ "
         f"{int(_INPUT_DIMS_FRACTION_FLOOR * 100)}%). Shape-"
-        "discovery instrumentation may not be fully active — "
-        "verify TraceLens server patch and capture flag."
+        "recording may not be on for the capture — verify the "
+        "profiler's record_shapes setting reached the server."
     )
 
 
@@ -429,71 +384,6 @@ def _check_step_annotations(main_trace: Path | None, main_text: str | None, scri
     )
 
 
-# Checks 4 and 6: the per-step split chunks carry annotations and are named for the steady state.
-def _check_split_chunks(split: Path, scriptable: bool) -> list[tuple[dict, str]]:
-    if not split.is_dir() or scriptable:
-        skip_reason = "scriptable framework has no per-step split" if scriptable else "no trace_split/ directory"
-        return [
-            (_check_row(CHECK_SPLIT_CHUNK_ANNOTATIONS, status="skipped", skip_reason=skip_reason), ""),
-            (_check_row(CHECK_STEADY_STATE_SPLIT_NAMING, status="skipped", skip_reason=skip_reason), ""),
-        ]
-    split_files = sorted(p for p in split.iterdir() if p.is_file())
-    return [_check_split_chunk_annotations(split_files), _check_steady_state_naming(split_files)]
-
-
-def _check_split_chunk_annotations(split_files: list[Path]) -> tuple[dict, str]:
-    empty_splits = [sp.name for sp in split_files if _split_chunk_is_empty(sp)]
-    chunk_row = _check_row(
-        CHECK_SPLIT_CHUNK_ANNOTATIONS,
-        status="failed" if (split_files and empty_splits) else "passed",
-        split_file_count=len(split_files),
-        empty_chunk_count=len(empty_splits),
-        empty_chunk_samples=empty_splits[:3],
-    )
-    if not (split_files and empty_splits):
-        return chunk_row, ""
-    return chunk_row, (
-        f"[4] {len(empty_splits)} trace_split/ file(s) have NO "
-        "execute_* user_annotations: "
-        f"{', '.join(empty_splits[:3])}"
-        + (f" (and {len(empty_splits) - 3} more)" if len(empty_splits) > 3 else "")
-        + " — splitter ran but the chunks are empty. Likely the "
-        "trace lacks the per-step annotations needed for splitting "
-        "(see check [3])."
-    )
-
-
-def _check_steady_state_naming(split_files: list[Path]) -> tuple[dict, str]:
-    names = [p.name for p in split_files]
-    has_extend = any("_extend_" in n or "extend_only_" in n for n in names)
-    has_decode = any("_decode_" in n or "decode_only_" in n for n in names)
-    has_steady_state = any("steady_state" in n for n in names)
-    unnamed = (has_extend or has_decode) and not has_steady_state
-    naming_row = _check_row(
-        CHECK_STEADY_STATE_SPLIT_NAMING,
-        status="failed" if unnamed else "passed",
-        has_extend=has_extend,
-        has_decode=has_decode,
-        has_steady_state=has_steady_state,
-    )
-    if not unnamed:
-        return naming_row, ""
-    return naming_row, (
-        "[6] trace_split/ has _extend_* / _decode_* files but NO "
-        "_steady_state_* — profile_by_stage=True leaked through, "
-        "PROFILE_EXTRA_BODY env was not consumed by the framework. "
-        "Check that the round's profile start request carried "
-        "PROFILE_EXTRA_BODY with profile_by_stage disabled."
-    )
-
-
-def _split_chunk_is_empty(chunk: Path) -> bool:
-    if not chunk.name.endswith(".json.gz"):
-        return False
-    text = _sample_trace_text(chunk)
-    return text is not None and text.count('"execute_') == 0
-
-
 def _check_trace_has_ops(main_trace: Path | None) -> tuple[dict, str]:
     # A metadata-only trace (no ``cpu_op`` / ``kernel`` events) means the profiler active window never recorded
     # real execution; flag it so roofline re-profiles rather than caching an empty snapshot.
@@ -509,45 +399,12 @@ def _check_trace_has_ops(main_trace: Path | None) -> tuple[dict, str]:
     if has_ops:
         return row, ""
     return row, (
-        f"[7] main trace {main_trace.name} has NO cpu_op / kernel "
+        f"[4] main trace {main_trace.name} has NO cpu_op / kernel "
         "events — the torch-profiler active window recorded nothing "
         "(metadata-only trace). On xDiT/diffusion this is the "
         "torch.profiler.schedule repeat=0 discard (the active window is "
         "dropped when the schedule restarts after the last active "
         "step). The trace is unusable for roofline; re-profile needed."
-    )
-
-
-def _check_sglang_shape_profiler(framework: str, main_trace: Path | None, main_text: str | None) -> tuple[dict, str]:
-    if framework.lower() != "sglang":
-        return _check_row(
-            CHECK_SGLANG_SHAPE_PROFILER,
-            status="skipped",
-            skip_reason=f"framework is {framework or 'unset'}, not sglang",
-        ), ""
-    if main_text is None or main_trace is None:
-        return _check_row(
-            CHECK_SGLANG_SHAPE_PROFILER, status="skipped", skip_reason="main trace could not be sampled"
-        ), ""
-    # Shape markers left by either mechanism: the sglang_profiler:: op
-    # namespace, or the kernel_shape_profiler frame (when with_stack is on).
-    present = any(marker in main_text for marker in ("sglang_profiler::", "kernel_shape_profiler"))
-    row = _check_row(
-        CHECK_SGLANG_SHAPE_PROFILER,
-        status="passed" if present else "failed",
-        sampled_file=main_trace.name,
-        sampled_bytes=_TRACE_INSPECT_BYTES,
-    )
-    if present:
-        return row, ""
-    return row, (
-        f"[5] sglang main trace ({main_trace.name}, sampled "
-        f"first {_TRACE_INSPECT_BYTES // 1_000_000} MB) lacks "
-        "kernel-shape events — shape discovery didn't reach the live "
-        "SGLang. For SGLang < 0.5.18 verify the _server_patcher "
-        "git-apply succeeded; for >= 0.5.18 verify the kernel_shape_tool "
-        "is on the server PYTHONPATH and TRACELENS_SHAPE_DISCOVERY=1 "
-        "(check log warnings)."
     )
 
 
@@ -560,14 +417,18 @@ def _validate_trace_structure(
     # every serving-only check below against a scriptable trace. $FRAMEWORK is the session-wide lock, so fall back to
     # it.
     framework = str(framework or os.environ.get("FRAMEWORK", "") or "")
-    # Scriptable image frameworks (xDiT diffusion) produce a plain torch-profiler trace, so checks 1-6
-    # (LLM/serving-specific) would emit spurious warnings; only check 7 (zero_ops) is meaningful and always runs.
+    # Scriptable image frameworks (xDiT diffusion) produce a plain torch-profiler trace, so checks 1-3
+    # (LLM/serving-specific) would emit spurious warnings; only check 4 (zero_ops) is meaningful and always runs.
     from hyperloom.inference_optimizer import framework_registry as _fw_reg
 
     scriptable = _fw_reg.is_scriptable(framework)
     capture_files: list[Path] = []
-    if scriptable:
-        skip = "scriptable framework writes a plain torch-profiler trace"
+    if scriptable or not profile_writes_graph_captures(framework):
+        skip = (
+            "scriptable framework writes a plain torch-profiler trace"
+            if scriptable
+            else f"a {framework} profile writes no graph-capture trace"
+        )
         capture_result = (_check_row(CHECK_CAPTURE_TRACES_PRESENT, status="skipped", skip_reason=skip), "")
     else:
         capture, capture_files = _capture_trace_files(trace_dir)
@@ -578,9 +439,7 @@ def _validate_trace_structure(
         capture_result,
         _check_capture_input_dims(capture_files),
         _check_step_annotations(main_trace, main_text, scriptable),
-        *_check_split_chunks(trace_dir / "trace_split", scriptable),
         _check_trace_has_ops(main_trace),
-        _check_sglang_shape_profiler(framework, main_trace, main_text),
     ]
     # Structured mirror of ``issues``: same findings, but with the measured values attached so a consumer can
     # compare attempts instead of diffing prose.
@@ -591,8 +450,8 @@ def _validate_trace_structure(
         for issue in issues:
             log.warning("trace structure check: %s", issue)
         log.warning(
-            "trace structure check: %d issue(s) detected — TraceLens "
-            "downstream analysis may be degraded. See per-issue messages "
+            "trace structure check: %d issue(s) detected — downstream "
+            "trace analysis may be degraded. See per-issue messages "
             "above for the actionable check.",
             len(issues),
         )
@@ -716,14 +575,15 @@ async def _trigger_engine_profiles(action: str, body: dict[str, Any] | None = No
 
 
 def _profile_start_body(round_trace_root: str) -> dict[str, Any]:
-    """The ``/start_profile`` body of a multi-node round: ``PROFILE_EXTRA_BODY``'s ``output_dir``, else the round's."""
-    prof_body: dict[str, Any] = {}
+    """The ``/start_profile`` body of a multi-node round: ``PROFILE_EXTRA_BODY``'s ``output_dir``, else the round's, and
+    the per-step annotations the trace digest splits the trace by."""
+    prof_body: dict[str, Any] = {"detailed_annotations": True}
     try:
         parsed = json.loads(os.environ.get("PROFILE_EXTRA_BODY") or "{}")
     except (ValueError, TypeError):
         parsed = {}
     if isinstance(parsed, dict):
-        prof_body = {k: v for (k, v) in parsed.items() if k in ("output_dir",)}
+        prof_body.update({k: v for (k, v) in parsed.items() if k == "output_dir"})
     if round_trace_root:
         prof_body.setdefault("output_dir", round_trace_root)
     return prof_body
@@ -835,9 +695,7 @@ def _first_trace_dir_with(workspace: Path, finder: Any) -> tuple[Path | None, li
     return None, []
 
 
-def _record_trace_validation(
-    result: dict[str, Any], trace_dir: Path, main_trace: Path, framework: str, preflight: Any
-) -> None:
+def _record_trace_validation(result: dict[str, Any], trace_dir: Path, main_trace: Path, framework: str) -> None:
     health = _validate_trace_structure(trace_dir, framework)
     result["trace_health"] = health
     certificate: dict[str, Any] = {}
@@ -850,7 +708,6 @@ def _record_trace_validation(
     result["trace_validate"] = _build_trace_validate(
         health,
         _TraceProbe(trace_dir, framework, certificate=certificate, error=probe_error),
-        preflight=preflight,
     )
     result["trace_validate_path"] = _write_trace_certificate(trace_dir, result["trace_validate"])
 
@@ -878,7 +735,7 @@ def _record_missing_traces(result: dict[str, Any], workspace: Path, workspace_st
 
 
 # Attaches the single-node trace dir this run produced, and certifies it.
-def _record_workspace_traces(result: dict[str, Any], workspace_str: str, framework: str, preflight: Any) -> None:
+def _record_workspace_traces(result: dict[str, Any], workspace_str: str, framework: str) -> None:
     workspace = Path(workspace_str)
     trace_dir, trace_files = _first_trace_dir_with(workspace, _trace_files_for_dir)
     capture_only = False
@@ -905,7 +762,7 @@ def _record_workspace_traces(result: dict[str, Any], workspace_str: str, framewo
         )
     result["main_trace_path"] = str(main_trace)
     try:
-        _record_trace_validation(result, trace_dir, main_trace, framework, preflight)
+        _record_trace_validation(result, trace_dir, main_trace, framework)
     except (OSError, RuntimeError, ValueError, TypeError) as exc:
         log.debug("profile_executor: trace structure validator failed: %s", exc)
 
@@ -920,22 +777,9 @@ def profile_trace_path(result: Any) -> str:
 PROFILE_DEFAULT_TIMEOUT_SEC = 14400  # 4 h wall cap
 
 
-def _is_split_chunk(path: Path, root: Path) -> bool:
-    """True when ``path`` is steady-state splitter output below ``root``."""
-    try:
-        relative = path.relative_to(root)
-    except ValueError:
-        relative = path
-    return any(part == "trace_split" for part in relative.parts)
-
-
 def _trace_files_for_dir(trace_dir: Path) -> list[Path]:
     """Return annotated ``*.trace.json.gz`` files under ``trace_dir``."""
-    candidates = [
-        p
-        for p in trace_dir.rglob("*.trace.json.gz")
-        if not is_capture_fragment(p, trace_dir) and not _is_split_chunk(p, trace_dir)
-    ]
+    candidates = [p for p in trace_dir.rglob("*.trace.json.gz") if not is_capture_fragment(p, trace_dir)]
     return sorted(candidates, key=lambda p: (-safe_size(p), str(p)))
 
 
@@ -945,7 +789,7 @@ def _capture_sidecar_traces_for_dir(trace_dir: Path) -> list[Path]:
 
 
 def _preferred_main_trace_path(trace_dir: Path, trace_files: list[Path]) -> Path:
-    """Trace path to pass downstream to TraceLens: the first ``merged-*`` trace, else ``trace_dir``."""
+    """Trace path to pass downstream to the trace analysis: the first ``merged-*`` trace, else ``trace_dir``."""
     merged = sorted(p for p in trace_files if p.name.startswith("merged-"))
     return merged[0] if merged else trace_dir
 
@@ -982,9 +826,6 @@ class ProfileExecutor(BenchmarkRunExecutor):
         self._host_probe_dir: str = ""
         # Non-empty only when arming failed, and then says why (an empty probe dir cannot tell never-asked from failed).
         self._host_probe_status: str = ""
-        # Set by ``_prepare_point`` from the config the run will actually execute, so the post-hoc trace checks ship
-        # alongside the pre-run statement of whether their subject could have been produced.
-        self._instrumentation_preflight: dict[str, Any] | None = None
 
     def _resolve_default_config(self) -> Path:
         """Use the session workload for native AgentX diagnostics."""
@@ -1073,20 +914,7 @@ class ProfileExecutor(BenchmarkRunExecutor):
             log.warning("profile_executor: host-probe injection failed: %s", exc, exc_info=True)
             self._host_probe_dir = ""
             self._host_probe_status = f"probe_injection_failed: {exc}"
-        with contextlib.suppress(OSError, ValueError, yaml.YAMLError):
-            self._instrumentation_preflight = _instrumentation_preflight_row(read_benchmark_point(config_path).envs)
         leave_capture_to_engines(config_path)
-
-    def drain_instrumentation_report(self) -> dict[str, Any] | None:
-        """Take the instrumentation report this executor produced, clearing it.
-
-        Draining rather than reading: the caller runs several profile attempts against this module-level singleton,
-        and an attempt that dies before materializing a config must report nothing rather than inherit the
-        previous attempt's report. Exposed because the report has to survive the paths where no result dict does
-        -- an executor that raises still patched, or still failed to.
-        """
-        report, self._instrumentation_preflight = self._instrumentation_preflight, None
-        return report
 
     def _collect_rewrite_evidence(self, result: dict[str, Any]) -> None:
         """Merge the per-rank host-probe reports onto ``result``."""
@@ -1164,10 +992,7 @@ class ProfileExecutor(BenchmarkRunExecutor):
             _record_mn_round_traces(result, round_trace_root, task_started_unix)
         elif workspace_str:
             _record_workspace_traces(
-                result,
-                workspace_str,
-                str(getattr(ctx, "framework", "") or extra.get("framework") or ""),
-                self._instrumentation_preflight,
+                result, workspace_str, str(getattr(ctx, "framework", "") or extra.get("framework") or "")
             )
         if result.get("main_trace_path"):
             result["trace_input_ready"] = True
@@ -1182,7 +1007,7 @@ class ProfileExecutor(BenchmarkRunExecutor):
         if result.get("status") != "succeeded":
             return result
         framework = str(result.get("framework") or "")
-        _record_workspace_traces(result, result["workspace"], framework, self._instrumentation_preflight)
+        _record_workspace_traces(result, result["workspace"], framework)
         result["trace_input_ready"] = bool(result.get("main_trace_path"))
         return result
 

@@ -129,7 +129,7 @@ def _default_runtime_dir() -> None:
 def _put_interpreter_first_on_path() -> None:
     """Make the directory of the running interpreter the first entry of ``PATH`` for the installer and the command.
 
-    The console scripts the installer puts into the run's environment (the TraceLens CLIs) live there.
+    The console scripts of the installed wheel live there, the multi-branch command among them.
     """
     bin_dir = str(Path(sys.executable).parent)
     entries = [item for item in os.environ.get("PATH", "").split(os.pathsep) if item and item != bin_dir]

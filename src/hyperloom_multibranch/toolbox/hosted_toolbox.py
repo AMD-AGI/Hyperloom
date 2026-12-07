@@ -68,7 +68,7 @@ from hyperloom_multibranch.toolbox.queue import QueuePolicy
 from hyperloom_multibranch.toolbox.resume_guard import MeasuredOn
 from hyperloom_multibranch.toolbox.native_builds import base_bins_env, native_builds, with_native_plan
 from hyperloom_multibranch.toolbox.long_context import environment_long_context, sees_runner_cache
-from hyperloom_multibranch.toolbox.tools import AsyncTool, tracelens_tool
+from hyperloom_multibranch.toolbox.tools import AsyncTool, trace_tool
 from hyperloom_multibranch.toolbox.toolbox import AcceptanceSetup, ToolboxTuning
 
 __all__ = [
@@ -180,9 +180,9 @@ class HostedOptions:
     infrastructure retries per test before it ends as ``measurement_failed``, ``infra_backoff_seconds`` the wait before each
     one after a failure that is not the node's (:class:`~.attempts.InfraBackoff`) and ``poll_interval_sec`` how often
     the backend polls a runner sandbox for its result.
-    ``tools`` are the asynchronous tools ``start_analysis`` may reach; ``None`` is the hosted set, TraceLens: it reads the
-    traces a profile test lands below ``session_dir``. ``knob_tune`` leases a card of a local pool and the roofline
-    profiles on host cards, and the hosted toolbox has neither. ``retry`` is how the service client repeats a control-plane
+    ``tools`` are the asynchronous tools ``start_analysis`` may reach; ``None`` is the hosted set, the trace digest: it
+    reads the traces a profile test lands below ``session_dir``. ``knob_tune`` leases a card of a local pool, and the
+    hosted toolbox has none. ``retry`` is how the service client repeats a control-plane
     call, ``lease_tuning`` the lifetime and waits of a branch's ``dev`` sandbox. The long-context check's prompt set is
     ``acceptance.long_context``, else the key in ``HYPERLOOM_LONG_CONTEXT`` of the host environment (``off`` there runs no
     check), else the model's own set at the context each test's launch serves (``long_context.ServedLongContext``). The
@@ -536,7 +536,7 @@ def build_hosted_toolbox(
         ),
         executor,
         acceptance,
-        tools=session_tools(options.tools if options.tools is not None else (tracelens_tool(),), blackboard, directory),
+        tools=session_tools(options.tools if options.tools is not None else (trace_tool(),), blackboard, directory),
         tuning=ToolboxTuning(
             policy=capped_policy(options.policy, parallel),
             max_infra_retries=options.max_infra_retries,
