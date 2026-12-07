@@ -11,7 +11,7 @@
 #   XDIT_ATTENTION_BACKEND (aiter) XDIT_USE_TORCH_COMPILE (1) XDIT_HEIGHT (1024) XDIT_WIDTH (1024)
 #   XDIT_NUM_STEPS (28) XDIT_NUM_ITERATIONS (25) XDIT_WARMUP_CALLS (5) XDIT_GUIDANCE_SCALE (4.0) XDIT_SEED (42)
 #   XDIT_MAX_SEQ_LEN (512) XDIT_ULYSSES_DEGREE (${TP}) XDIT_MODEL_ARG (name|path) XDIT_INPUT_IMAGE XDIT_PROMPT
-#   XDIT_QUALITY_REF_WRITE (save the last image as the reference when no reference is given) EXTRA_XDIT_ARGS
+#   HYPERLOOM_QUALITY_REF_WRITE (save the last image as the reference when no reference is given) EXTRA_XDIT_ARGS
 # Precision is BF16: XDIT_USE_FP4_GEMMS / XDIT_USE_FP8_GEMMS are ignored, since another precision is another model.
 set -euo pipefail
 
@@ -92,7 +92,7 @@ xdit \
 WALL_MS=$(( ($(date +%s%N) - START_NS) / 1000000 ))
 
 python3 - "${XDIT_LOG}" "${OUTPUT_FILE}" "${WALL_MS}" "${NUM_ITERATIONS}" "${XDIT_RUN_DIR}" \
-          "${QUALITY_REF}" "${XDIT_QUALITY_REF_WRITE:-}" "${MODEL_PATH}" "${ATTENTION_BACKEND}" <<'PYEOF'
+          "${QUALITY_REF}" "${HYPERLOOM_QUALITY_REF_WRITE:-}" "${MODEL_PATH}" "${ATTENTION_BACKEND}" <<'PYEOF'
 import glob
 import json
 import os

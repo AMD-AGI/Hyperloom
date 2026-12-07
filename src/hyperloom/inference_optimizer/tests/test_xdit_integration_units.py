@@ -135,22 +135,22 @@ class TestQualityGate:
     def test_quality_gate_passed_skipped_reference_established(self, monkeypatch):
         # The baseline establishing the reference (skipped) must pass even when required and a reference is
         # configured.
-        monkeypatch.setenv("XDIT_QUALITY_REF", "/tmp/ref.png")
+        monkeypatch.setenv("HYPERLOOM_QUALITY_REF", "/tmp/ref.png")
         gate = {"passed": True, "skipped": True, "reason": "reference_established"}
         assert ag.quality_gate_passed(gate, require=True) is True
 
     def test_quality_gate_passed_skipped_fails_closed_when_ref_configured(self, monkeypatch):
         # A variant that SKIPPED the gate while a reference was configured did not actually compare -> fail closed
         # (scriptable require=True).
-        monkeypatch.setenv("XDIT_QUALITY_REF", "/tmp/ref.png")
+        monkeypatch.setenv("HYPERLOOM_QUALITY_REF", "/tmp/ref.png")
         for reason in ("no_reference_or_image", "reference_missing", "image_libs_unavailable"):
             gate = {"passed": True, "skipped": True, "reason": reason}
             assert ag.quality_gate_passed(gate, require=True) is False, reason
 
     def test_quality_gate_passed_skipped_fails_closed_regardless_of_env(self, monkeypatch):
         # A comparison is always expected, so a non-established skip is unverifiable and fails closed even when the
-        # process env carries no XDIT_QUALITY_REF.
-        monkeypatch.delenv("XDIT_QUALITY_REF", raising=False)
+        # process env carries no HYPERLOOM_QUALITY_REF.
+        monkeypatch.delenv("HYPERLOOM_QUALITY_REF", raising=False)
         gate = {"passed": True, "skipped": True, "reason": "no_reference_or_image"}
         assert ag.quality_gate_passed(gate, require=True) is False
         # Serving (require=False) never fails closed on a skip.

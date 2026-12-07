@@ -22,6 +22,13 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **`XDIT_QUALITY_REF` and `XDIT_QUALITY_REF_WRITE` are no longer read or
+  written.** The scriptable quality gate's reference path is read only from
+  `HYPERLOOM_QUALITY_REF` / `HYPERLOOM_QUALITY_REF_WRITE`, the names it was
+  renamed to, and a round's environment carries only those; the shipped
+  `xdit.sh` reads `HYPERLOOM_QUALITY_REF_WRITE`. An operator script that
+  still reads or exports the `XDIT_` names must switch to the `HYPERLOOM_`
+  ones.
 - **A hosted result carries aiperf's diagnostic exports gzipped.** The
   runner replaces `server_metrics_export.json` and
   `profile_export_aiperf_timeslices.csv` / `.json` in each round's

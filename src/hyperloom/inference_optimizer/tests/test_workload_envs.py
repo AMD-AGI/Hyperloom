@@ -6,6 +6,8 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -16,8 +18,10 @@ from hyperloom.common.perf_metric import DATASET_PATH_ENV
 from hyperloom.inference_optimizer.framework_registry import server_args_env_name
 from hyperloom.inference_optimizer.recipe_snapshot_constants import KbTopology
 from hyperloom.orchestrator.actions.executors import _profile_setup as profile_setup
+from hyperloom.orchestrator.actions.executors._suite.config import scriptable_workload
 from hyperloom.orchestrator.actions.executors.workload import _workload_envs as we
 from hyperloom.orchestrator.state.base_launch import ServerBase
+from inference_suite.load.scriptable import script_path
 from inference_suite.recipe.defaults import default_table
 
 from ._workload_envs_helpers import clear_env, materialize, write_config
@@ -569,21 +573,21 @@ def test_profile_explicit_osl_over_cap_warns_not_lowered(monkeypatch, tmp_path, 
 def test_quality_ref_variant_compares(monkeypatch, tmp_path):
     # A non-baseline scriptable variant must COMPARE against the operator reference and must NOT write.
     clear_env(monkeypatch)
-    monkeypatch.setenv("XDIT_QUALITY_REF", "/ref/q.png")
-    src = write_config(tmp_path / "cfg.yaml", framework="xdit", envs={"XDIT_QUALITY_REF": ""})
+    monkeypatch.setenv("HYPERLOOM_QUALITY_REF", "/ref/q.png")
+    src = write_config(tmp_path / "cfg.yaml", framework="xdit", envs={"HYPERLOOM_QUALITY_REF": ""})
     bench = materialize(src, tmp_path / "out")
-    assert bench["envs"]["XDIT_QUALITY_REF"] == "/ref/q.png"
-    assert bench["envs"]["XDIT_QUALITY_REF_WRITE"] == ""
+    assert bench["envs"]["HYPERLOOM_QUALITY_REF"] == "/ref/q.png"
+    assert bench["envs"]["HYPERLOOM_QUALITY_REF_WRITE"] == ""
 
 
 def test_quality_ref_baseline_establishes(monkeypatch, tmp_path):
     # The baseline ESTABLISHES the reference: compare off and write it fresh.
     clear_env(monkeypatch)
-    monkeypatch.setenv("XDIT_QUALITY_REF", "/ref/q.png")
-    src = write_config(tmp_path / "cfg.yaml", framework="xdit", envs={"XDIT_QUALITY_REF": ""})
+    monkeypatch.setenv("HYPERLOOM_QUALITY_REF", "/ref/q.png")
+    src = write_config(tmp_path / "cfg.yaml", framework="xdit", envs={"HYPERLOOM_QUALITY_REF": ""})
     bench = materialize(src, tmp_path / "out", options=we.MaterializeOptions(establish_quality_ref=True))
-    assert bench["envs"]["XDIT_QUALITY_REF"] == ""
-    assert bench["envs"]["XDIT_QUALITY_REF_WRITE"] == "/ref/q.png"
+    assert bench["envs"]["HYPERLOOM_QUALITY_REF"] == ""
+    assert bench["envs"]["HYPERLOOM_QUALITY_REF_WRITE"] == "/ref/q.png"
 
 
 _XDIT_ONLY_ENVS = ("XDIT_MODEL_ROOT", "XDIT_ATTENTION_BACKEND")
@@ -611,58 +615,45 @@ def test_xdit_baseline_still_gets_xdit_only_envs(monkeypatch, tmp_path):
     assert bench["envs"]["XDIT_ATTENTION_BACKEND"] == "aiter"
 
 
-def test_quality_ref_emitted_under_both_names(monkeypatch, tmp_path):
+def test_quality_ref_reaches_a_custom_workload(monkeypatch, tmp_path):
     # The gate itself IS generic, so a custom workload keeps it.
     clear_env(monkeypatch)
     monkeypatch.setenv("HYPERLOOM_QUALITY_REF", "/ref/q.png")
     src = write_config(tmp_path / "cfg.yaml", framework="custom", envs={})
     bench = materialize(src, tmp_path / "out")
     assert bench["envs"]["HYPERLOOM_QUALITY_REF"] == "/ref/q.png"
-    assert bench["envs"]["XDIT_QUALITY_REF"] == "/ref/q.png"
     assert bench["envs"]["HYPERLOOM_QUALITY_REF_WRITE"] == ""
-    assert bench["envs"]["XDIT_QUALITY_REF_WRITE"] == ""
-
-
-def test_quality_ref_legacy_name_still_resolves(monkeypatch, tmp_path):
-    # Operator scripts that predate the rename set only the XDIT_ name; it must still select the reference until they
-    # migrate.
-    clear_env(monkeypatch)
-    monkeypatch.setenv("XDIT_QUALITY_REF", "/ref/legacy.png")
-    src = write_config(tmp_path / "cfg.yaml", framework="custom", envs={})
-    bench = materialize(src, tmp_path / "out")
-    assert bench["envs"]["HYPERLOOM_QUALITY_REF"] == "/ref/legacy.png"
-    assert bench["envs"]["XDIT_QUALITY_REF"] == "/ref/legacy.png"
 
 
 def test_quality_ref_baseline_write_env_override(monkeypatch, tmp_path):
-    # Explicit XDIT_QUALITY_REF_WRITE wins over the derived path on baseline.
+    # Explicit HYPERLOOM_QUALITY_REF_WRITE wins over the derived path on baseline.
     clear_env(monkeypatch)
-    monkeypatch.setenv("XDIT_QUALITY_REF", "/ref/q.png")
-    monkeypatch.setenv("XDIT_QUALITY_REF_WRITE", "/ref/write.png")
-    src = write_config(tmp_path / "cfg.yaml", framework="xdit", envs={"XDIT_QUALITY_REF": ""})
+    monkeypatch.setenv("HYPERLOOM_QUALITY_REF", "/ref/q.png")
+    monkeypatch.setenv("HYPERLOOM_QUALITY_REF_WRITE", "/ref/write.png")
+    src = write_config(tmp_path / "cfg.yaml", framework="xdit", envs={"HYPERLOOM_QUALITY_REF": ""})
     bench = materialize(src, tmp_path / "out", options=we.MaterializeOptions(establish_quality_ref=True))
-    assert bench["envs"]["XDIT_QUALITY_REF_WRITE"] == "/ref/write.png"
+    assert bench["envs"]["HYPERLOOM_QUALITY_REF_WRITE"] == "/ref/write.png"
 
 
 def test_quality_ref_profile_disabled_and_no_write(monkeypatch, tmp_path):
     # Profiling/roofline must never gate AND never write.
     clear_env(monkeypatch)
-    monkeypatch.setenv("XDIT_QUALITY_REF", "/ref/q.png")
-    monkeypatch.setenv("XDIT_QUALITY_REF_WRITE", "/ref/q.png")
+    monkeypatch.setenv("HYPERLOOM_QUALITY_REF", "/ref/q.png")
+    monkeypatch.setenv("HYPERLOOM_QUALITY_REF_WRITE", "/ref/q.png")
     src = write_config(tmp_path / "cfg.yaml", framework="xdit", envs={"PROFILE": "1"})
     bench = materialize(src, tmp_path / "out")
-    assert bench["envs"]["XDIT_QUALITY_REF"] == ""
-    assert bench["envs"]["XDIT_QUALITY_REF_WRITE"] == ""
+    assert bench["envs"]["HYPERLOOM_QUALITY_REF"] == ""
+    assert bench["envs"]["HYPERLOOM_QUALITY_REF_WRITE"] == ""
 
 
 def test_quality_ref_untouched_for_serving_framework(monkeypatch, tmp_path):
-    # Serving frameworks inject no XDIT_QUALITY_* keys even when the env is set.
+    # Serving frameworks inject no quality-reference keys even when the env is set.
     clear_env(monkeypatch)
-    monkeypatch.setenv("XDIT_QUALITY_REF", "/ref/q.png")
+    monkeypatch.setenv("HYPERLOOM_QUALITY_REF", "/ref/q.png")
     src = write_config(tmp_path / "cfg.yaml", framework="sglang", envs={})
     bench = materialize(src, tmp_path / "out")
-    assert "XDIT_QUALITY_REF" not in bench["envs"]
-    assert "XDIT_QUALITY_REF_WRITE" not in bench["envs"]
+    assert "HYPERLOOM_QUALITY_REF" not in bench["envs"]
+    assert "HYPERLOOM_QUALITY_REF_WRITE" not in bench["envs"]
 
 
 def test_quality_ref_zero_config_variant_defaults_to_session_ref(monkeypatch, tmp_path):
@@ -673,8 +664,8 @@ def test_quality_ref_zero_config_variant_defaults_to_session_ref(monkeypatch, tm
     src = write_config(tmp_path / "cfg.yaml", framework="xdit", envs={})
     bench = materialize(src, tmp_path / "out")
     expected = str(sess / "storage" / "quality_ref" / "baseline.png")
-    assert bench["envs"]["XDIT_QUALITY_REF"] == expected
-    assert bench["envs"]["XDIT_QUALITY_REF_WRITE"] == ""
+    assert bench["envs"]["HYPERLOOM_QUALITY_REF"] == expected
+    assert bench["envs"]["HYPERLOOM_QUALITY_REF_WRITE"] == ""
 
 
 def test_quality_ref_zero_config_baseline_writes_session_ref(monkeypatch, tmp_path):
@@ -686,8 +677,47 @@ def test_quality_ref_zero_config_baseline_writes_session_ref(monkeypatch, tmp_pa
     src = write_config(tmp_path / "cfg.yaml", framework="xdit", envs={})
     bench = materialize(src, tmp_path / "out", options=we.MaterializeOptions(establish_quality_ref=True))
     expected = str(sess / "storage" / "quality_ref" / "baseline.png")
-    assert bench["envs"]["XDIT_QUALITY_REF"] == ""
-    assert bench["envs"]["XDIT_QUALITY_REF_WRITE"] == expected
+    assert bench["envs"]["HYPERLOOM_QUALITY_REF"] == ""
+    assert bench["envs"]["HYPERLOOM_QUALITY_REF_WRITE"] == expected
+
+
+_FAKE_XDIT = """\
+import sys
+from PIL import Image
+
+out = sys.argv[sys.argv.index("--output_directory") + 1]
+Image.new("RGB", (4, 4), (200, 10, 10)).save(f"{out}/out.png")
+print("Average time over 1 runs: 0.5s")
+"""
+
+
+def test_quality_ref_baseline_write_path_reaches_the_xdit_script(monkeypatch, tmp_path):
+    # The baseline's write path travels materializer -> scriptable round params -> the shipped xdit.sh, which saves
+    # its last image there as the reference.
+    clear_env(monkeypatch)
+    monkeypatch.setenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", str(tmp_path / "sess"))
+    src = write_config(tmp_path / "cfg.yaml", framework="xdit", envs={})
+    bench = materialize(src, tmp_path / "out", options=we.MaterializeOptions(establish_quality_ref=True))
+    workload = scriptable_workload(bench, bench["envs"])
+    assert workload.quality_reference is None
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "python3").symlink_to(sys.executable)
+    (bin_dir / "xdit").write_text(f"#!{sys.executable}\n{_FAKE_XDIT}")
+    (bin_dir / "xdit").chmod(0o755)
+    env = {
+        **{name: str(value) for name, value in workload.params.items()},
+        "PATH": f"{bin_dir}:/usr/bin:/bin",
+        "RESULT_DIR": str(tmp_path / "result"),
+        "RESULT_FILENAME": "inferencex_result",
+        "MODEL": "/models/FLUX.1-dev",
+        "TP": "1",
+    }
+    subprocess.run(["bash", str(script_path("xdit"))], env=env, check=True, capture_output=True)
+    reference = tmp_path / "sess" / "storage" / "quality_ref" / "baseline.png"
+    assert reference.is_file()
+    gate = json.loads((tmp_path / "result" / "inferencex_result.json").read_text())["quality_gate"]
+    assert gate == {"skipped": True, "reason": "reference_established", "reference": str(reference)}
 
 
 # ---- naming the client's tokenizer, only when HF cannot ----------------------

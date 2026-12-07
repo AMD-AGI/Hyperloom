@@ -112,29 +112,10 @@ def without_dead_cuda_graph_profile(tokens: list[str]) -> list[str]:
     return [token for token in tokens if token != _SGLANG_PROFILE_CUDA_GRAPH_FLAG]
 
 
-# Quality-reference env names, in resolution order. Every scriptable workload
-# needs this gate, so the contract is the framework-neutral ``HYPERLOOM_`` pair.
-# The ``XDIT_`` pair predates ``--framework custom`` and is still both read and
-# written because operator bench scripts live outside this repo and cannot be
-# renamed in lockstep; drop it once those scripts have moved over.
-QUALITY_REF_ENVS = ("HYPERLOOM_QUALITY_REF", "XDIT_QUALITY_REF")
-_QUALITY_REF_WRITE_ENVS = ("HYPERLOOM_QUALITY_REF_WRITE", "XDIT_QUALITY_REF_WRITE")
-
-
-def _first_env(names: tuple[str, ...]) -> str:
-    """Return the first non-empty stripped value among ``names`` in ``os.environ``.
-
-    Args:
-        names (tuple[str, ...]): Env var names in resolution order.
-
-    Returns:
-        str: The first non-empty value, or ``""`` when none is set.
-    """
-    for name in names:
-        value = os.environ.get(name, "").strip()
-        if value:
-            return value
-    return ""
+# The scriptable quality gate's reference artifact: the baseline writes it via
+# the ``_WRITE`` name, every later candidate compares against the other.
+QUALITY_REF_ENV = "HYPERLOOM_QUALITY_REF"
+_QUALITY_REF_WRITE_ENV = "HYPERLOOM_QUALITY_REF_WRITE"
 
 
 def _model_requires_remote_code(model_path: str | None) -> bool:
@@ -595,19 +576,17 @@ def _publish_scriptable_wiring(bench: dict[str, Any], window: _RequestWindow, es
     # ``$INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR``) so baseline + variants
     # resolve the same file.
     if not window.serves_requests:
-        _qref = _first_env(QUALITY_REF_ENVS)
+        _qref = os.environ.get(QUALITY_REF_ENV, "").strip()
         if not _qref:
             _qref = str(session_dir() / "storage" / "quality_ref" / "baseline.png")
         if window.profiling:
             _ref_compare, _ref_write = "", ""
         elif establish_quality_ref:
-            _ref_compare, _ref_write = "", (_first_env(_QUALITY_REF_WRITE_ENVS) or _qref)
+            _ref_compare, _ref_write = "", (os.environ.get(_QUALITY_REF_WRITE_ENV, "").strip() or _qref)
         else:
             _ref_compare, _ref_write = _qref, ""
-        for _name in QUALITY_REF_ENVS:
-            envs[_name] = _ref_compare
-        for _name in _QUALITY_REF_WRITE_ENVS:
-            envs[_name] = _ref_write
+        envs[QUALITY_REF_ENV] = _ref_compare
+        envs[_QUALITY_REF_WRITE_ENV] = _ref_write
     # These three are read by the xDiT runner and by nothing else, so they are
     # keyed on the framework rather than on scriptability: an operator-supplied
     # ``custom`` workload must not have its baseline altered by settings it
