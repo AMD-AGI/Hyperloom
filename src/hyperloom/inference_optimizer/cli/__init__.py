@@ -136,7 +136,6 @@ from .session_setup import (
     _apply_atom_auto_tighten,
     _apply_default_budget,
     _apply_operator_supplied_paths,
-    _enforce_expected_framework,
     _export_partition_shape,
     _publish_gpu_power_settings,
     read_session_card,
@@ -615,7 +614,6 @@ async def _seed_fresh_session(args: argparse.Namespace, *, nodes_resolved: int) 
         args.framework or os.environ.get("FRAMEWORK", ""),
         hint="set $FRAMEWORK accordingly or pass --framework",
     )
-    _enforce_expected_framework(framework)
     os.environ["FRAMEWORK"] = framework
     print(f"Framework       : {framework}")
     _apply_operator_supplied_paths(args, framework)

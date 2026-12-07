@@ -279,7 +279,6 @@ def test_generated_snapshot_records_the_base_topology_and_precedes_manifest(tmp_
     configure_benchmark(args)
     launch_shape._resolve_run_topology(args)
     for name in (
-        "_enforce_expected_framework",
         "_apply_operator_supplied_paths",
         "_require_custom_entrypoint",
     ):

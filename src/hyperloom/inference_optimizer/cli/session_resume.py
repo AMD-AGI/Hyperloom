@@ -39,7 +39,6 @@ from .session_setup import (
     _apply_atom_auto_tighten,
     _apply_default_budget,
     _apply_operator_supplied_paths,
-    _enforce_expected_framework,
     _persist_operator_supplied_paths,
     read_session_card,
     _registered_framework_or_exit,
@@ -162,7 +161,6 @@ def _reexport_session_identity(args: argparse.Namespace, state, session_dir: Pat
         state.framework or os.environ.get("FRAMEWORK", ""),
         hint="it comes from the resumed session, or from $FRAMEWORK when the session recorded none",
     )
-    _enforce_expected_framework(state.framework)
     os.environ["FRAMEWORK"] = state.framework
     print(f"  re-exported FRAMEWORK : {state.framework}")
     if state.framework == "atom":

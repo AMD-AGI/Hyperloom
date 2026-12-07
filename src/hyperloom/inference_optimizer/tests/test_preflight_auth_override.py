@@ -2370,49 +2370,6 @@ def test_cli_parser_exposes_degraded_flags():
     assert args.degraded_pr is False
 
 
-# Framework guard
-
-
-def test_expected_framework_guard_rejects_mismatch(monkeypatch, capsys):
-    monkeypatch.setenv("EXPECTED_FRAMEWORK", "vllm")
-    with pytest.raises(SystemExit) as exc:
-        session_setup._enforce_expected_framework("sglang")
-    assert exc.value.code == 2
-    err = capsys.readouterr().err
-    assert "EXPECTED_FRAMEWORK" in err
-    assert "vllm" in err
-    assert "sglang" in err
-
-
-def test_expected_framework_guard_accepts_match(monkeypatch):
-    monkeypatch.setenv("EXPECTED_FRAMEWORK", "VLLM")
-    session_setup._enforce_expected_framework("vllm")
-
-
-def test_expected_framework_guard_namespaced_env_var(monkeypatch):
-    monkeypatch.delenv("EXPECTED_FRAMEWORK", raising=False)
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_EXPECTED_FRAMEWORK", "vllm")
-    with pytest.raises(SystemExit) as exc:
-        session_setup._enforce_expected_framework("sglang")
-    assert exc.value.code == 2
-
-
-def test_expected_framework_guard_namespaced_takes_precedence(monkeypatch):
-    # Namespaced var wins over the compact one.
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_EXPECTED_FRAMEWORK", "vllm")
-    monkeypatch.setenv("EXPECTED_FRAMEWORK", "sglang")
-    with pytest.raises(SystemExit):
-        session_setup._enforce_expected_framework("sglang")
-
-
-def test_expected_framework_guard_unset_is_noop(monkeypatch):
-    monkeypatch.delenv("EXPECTED_FRAMEWORK", raising=False)
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_EXPECTED_FRAMEWORK", raising=False)
-    # No env pins -> guard is a no-op.
-    session_setup._enforce_expected_framework("sglang")
-    session_setup._enforce_expected_framework("anything")
-
-
 def test_session_framework_blank_resolves_to_the_default():
     assert session_setup._registered_framework_or_exit("", hint="h") == "sglang"
     assert session_setup._registered_framework_or_exit(" VLLM ", hint="h") == "vllm"

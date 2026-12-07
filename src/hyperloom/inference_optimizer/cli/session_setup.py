@@ -30,11 +30,6 @@ if TYPE_CHECKING:
     from hyperloom.orchestrator.state.shared_state import SharedState
 
 
-def _normalise_framework_name(value: str | None) -> str:
-    """Normalize a framework string for equality checks."""
-    return str(value or "").strip().lower().replace("_", "-")
-
-
 _XDIT_MODEL_NAME_ATTR = "xdit_model_name"
 _XDIT_MODEL_NAME_ENV = "XDIT_MODEL_NAME"
 
@@ -216,25 +211,6 @@ def _registered_framework_or_exit(requested: str, *, hint: str) -> str:
         )
         sys.exit(2)
     return framework
-
-
-def _enforce_expected_framework(framework: str) -> None:
-    """Fail fast when a launcher-pinned expected framework is violated."""
-    actual = _normalise_framework_name(framework)
-    wanted = _normalise_framework_name(
-        os.environ.get("INFERENCE_OPTIMIZER_EXPECTED_FRAMEWORK", "") or os.environ.get("EXPECTED_FRAMEWORK", "")
-    )
-    if not wanted:
-        return
-    if wanted != actual:
-        print(
-            "ERROR: framework mismatch: "
-            f"EXPECTED_FRAMEWORK={wanted!r} but resolved framework={actual!r}. "
-            "Refusing to launch because this would run a different backend "
-            "than the operator requested.",
-            file=sys.stderr,
-        )
-        raise SystemExit(2)
 
 
 def _apply_atom_auto_tighten(args: argparse.Namespace) -> None:
