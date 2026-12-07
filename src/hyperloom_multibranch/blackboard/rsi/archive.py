@@ -155,29 +155,6 @@ class TreeBranch:
 
         return self.name != INTEGRATION_BRANCH and self.driver is BranchDriver.SPECIALIST
 
-    @property
-    def spent_times(self) -> tuple[float, ...]:
-        """When the branch's tests were measured; their request times in a tree archived before that was kept."""
-
-        return self.measured_times if self.measured_times is not None else self.test_times
-
-    def judged_by(self, t_s: float) -> int | None:
-        """How many of the branch's tests were judged by ``t_s``; ``None`` in a tree archived before that was kept."""
-
-        return None if self.judged_times is None else sum(1 for when in self.judged_times if when <= t_s)
-
-    def ended_by(self, t_s: float) -> int | None:
-        """How many of the branch's explore tests had a result by ``t_s``; ``None`` in a tree archived before that was
-        kept."""
-
-        return None if self.ended_times is None else sum(1 for when in self.ended_times if when <= t_s)
-
-    def settled_by(self, t_s: float) -> int | None:
-        """How many of the branch's explore tests had succeeded and been judged by ``t_s``; ``None`` in a tree
-        archived before that was kept."""
-
-        return None if self.settled_times is None else sum(1 for when in self.settled_times if when <= t_s)
-
     def gain_at(self, t_s: float) -> float:
         """The cumulative gain of the branch's latest commit at ``t_s``, or the gain it forked at."""
 
@@ -296,7 +273,7 @@ def _judged_times(records: Sequence[TestRecord], start: float) -> tuple[float, .
 
 
 def _ended_times(records: Sequence[TestRecord], start: float) -> tuple[float, ...]:
-    """When the explore tests got a result, whatever its validity: what the judge's grace counts."""
+    """When the explore tests got a result, whatever its validity: what the trend window reaches back over."""
 
     return tuple(
         sorted(

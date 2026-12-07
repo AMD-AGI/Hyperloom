@@ -28,7 +28,6 @@ and the Amdahl ceiling cap it; and it is never negative.
 ``frontier-v1`` expects the trend, and a branch under observation keeps at least ``observation_floor_pct``.
 ``basis`` names which part of either layer the score rests on, and ``scorer`` the formula, :data:`FRONTIER_V1_LABEL`.
 The formula is a prototype: what the score means is the scheduler's call, and it stays here until then.
-:func:`score_at` scores a branch as an archived tree has it, so the live scoring and a replay score alike.
 
 In a session that plays a scheduling playbook the scoring writes, beside every score of a running branch, its stall
 evidence (:func:`stall_evidence`), the facts the judge's stop rule turns on: ``stalled_tests``, its tests judged
@@ -202,20 +201,15 @@ class Estimate:
 def is_young(branch: TreeBranch, t_s: float, policy: FrontierPolicy) -> bool:
     """Too new to have a trend: fewer than ``policy.settled_tests`` explore tests succeeded and were judged, as the
     judge's grace counts them, so the floor and the grace end at the same test, and a branch whose tests failed keeps
-    its floor. A tree archived before that was kept counts its ended explore tests, then its judged tests; one
-    archived before judgements were kept, too, is young while open less than a window and without a commit."""
+    its floor."""
 
-    for counted in (branch.settled_by, branch.ended_by, branch.judged_by):
-        settled = counted(t_s)
-        if settled is not None:
-            return settled < policy.settled_tests
-    return t_s - branch.opened_s < policy.window_seconds and not branch.commits
+    return sum(1 for when in branch.settled_times or () if when <= t_s) < policy.settled_tests
 
 
 def trend_start(branch: TreeBranch, t_s: float, window_seconds: float) -> float:
     """Where the trend window starts: ``window_seconds`` back, or earlier, at the branch's :data:`WINDOW_TESTS`-th
-    last explore test that ended by ``t_s``, so a long profile or a wait for a slot cannot empty the window; a tree
-    archived before ended tests were kept, or a branch with fewer, keeps the wall-clock window."""
+    last explore test that ended by ``t_s``, so a long profile or a wait for a slot cannot empty the window; a branch
+    with fewer keeps the wall-clock window."""
 
     start = t_s - window_seconds
     ended = sorted(when for when in branch.ended_times or () if when <= t_s)
@@ -229,7 +223,7 @@ def trend_estimate(branch: TreeBranch, t_s: float, policy: FrontierPolicy, readi
     trend = branch.gain_at(t_s) - branch.gain_at(trend_start(branch, t_s, policy.window_seconds))
     components = {
         TREND_COMPONENT: trend,
-        "tests": float(len(branch.spent_times)),
+        "tests": float(len(branch.measured_times or ())),
         "gpu_hours": branch.gpu_seconds / HOUR,
         "observing": float(readings.observing),
     }
@@ -272,8 +266,7 @@ def enveloped(
 
 def score_at(branch: TreeBranch, t_s: float, policy: FrontierPolicy, readings: Readings = Readings()) -> FrontierScore:
     """The frontier score of ``branch`` as it stood at ``t_s`` on its session's clock: ``frontier-v1``'s estimate held
-    to the envelope. The scoring reads the ``readings`` off the blackboard; a replay reads them, and the branch as of
-    ``t_s``, off an archived tree."""
+    to the envelope. The scoring reads the ``readings`` off the blackboard."""
 
     estimate = trend_estimate(branch, t_s, policy, readings)
     return replace(enveloped(estimate, branch, t_s, policy, readings), scorer=FRONTIER_V1_LABEL)
