@@ -237,11 +237,29 @@ longer carries the note `patch_safety_forbidden_fields`. Stop matching on them.
 CLOSE no longer profiles the final stack once more after a kernel-level
 optimization landed. `close.steps` in `session_breakdown.json` no longer has a
 `post_opt_roofline` step, `reports/kernel_roofline_opt.json` is no longer
-written, `state.json` drops `roofline_runtime_sec`, and new sessions stamp the
-workflow-evaluation contract digest
-`85d2c5564e1dc82e62ab2cec6979ae0c9503f61bd2b3cab45e2f14b32f08da05`. The
-report's Roofline Comparison still sets the PRELUDE snapshot against the latest
-roofline the session ran. Stop reading the step and the file.
+written, `state.json` drops `roofline_runtime_sec`, and the workflow-evaluation
+contract digest changes with it. The report's Roofline Comparison still sets
+the PRELUDE snapshot against the latest roofline the session ran. Stop reading
+the step and the file.
+
+### Recommended: records nothing wrote or read are removed
+
+These were always empty, always zero, or written and never read. Stop reading
+them:
+
+* `close.baseline_progress.arg_error_streak` in `session_breakdown.json`, and
+  `baseline_arg_error_streak` and `leg_ended_ts` in `state.json`.
+* `forge_steps_read` in the Langfuse receipt's counts; nothing writes the
+  `reports/trace/forge_steps.jsonl` it counted.
+* The `ndjson_drain` close step, which the workflow-evaluation contract still
+  listed though no session recorded it. New sessions stamp the contract digest
+  `f095ea5704e31135e2a07a2697f43c2781eaa9080d782cc9ec5f965bd1198238`.
+* `integration/summary.json` and `integration/results/*.json` under
+  `kernel-agent/forge/`, and `results_dir` in the integration summary the
+  KERNEL phase records; the summary itself still carries every patch's result.
+* `runtime/recipe_kb/.kb_pitfalls.json` and `.kb_lessons.json` in the session
+  directory; the matched rows are still in `state.json` as
+  `warm_start_pitfalls` and `warm_start_lessons`.
 
 ### Recommended: hosted runners are served the compiled-code cache
 

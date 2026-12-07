@@ -335,7 +335,6 @@ class SharedState(
     baseline_failure_streak: int = 0
     # The live leg's share of ``baseline_failure_streak``; ``begin_leg`` and every reset of the streak zero it.
     baseline_failures_this_leg: int = 0
-    baseline_arg_error_streak: int = 0  # Nothing advances it; old sessions' state.json and close-out records carry it.
     # Combined backstop counting ANY baseline failure regardless of error_class, catching mixed classes that never
     # trip a per-class streak (anti time-exhaustion).
     baseline_total_failures: int = 0
@@ -435,8 +434,6 @@ class SharedState(
     stop_reason: str = ""
     # When the session first stopped, and therefore its end time for consumers.
     stop_ts: str = ""
-    # When the current run leg ended without ending the session.
-    leg_ended_ts: str = ""
     # When the current run leg began, i.e. the most recent ``--resume``; empty for a session that has only ever run
     # once.
     resumed_ts: str = ""
