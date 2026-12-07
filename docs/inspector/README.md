@@ -29,8 +29,8 @@ Options:
 
 - `--session-dir DIR`: a session directory, or a directory above sessions (`$USER_DATA_PATH/<model>`), where the
   newest session is used.
-- `--host`, `--port`: bind address and port. Default `127.0.0.1:8765`. The Inspector has no authentication. Bound to a
-  wildcard address (`0.0.0.0`, `::`) it listens on all interfaces and serves requests whose `Host` header names a
+- `--host`, `--port`: bind address and port. Default `127.0.0.1:8765`. The Inspector has no authentication. It binds IPv4 only.
+  Bound to the wildcard address `0.0.0.0` it listens on all interfaces and serves requests whose `Host` header names a
   loopback address, as a `kubectl port-forward`'s does: open it at `http://localhost:<port>/`. A client that reaches
   the machine by its IP is refused, but one on the network that sends `Host: localhost` is served. Bound to another
   address it serves anyone who can reach that address. Either way a warning says so at start-up. Keep `127.0.0.1` and
