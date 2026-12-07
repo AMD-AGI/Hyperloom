@@ -18,6 +18,7 @@ from __future__ import annotations
 import logging
 import tempfile
 import threading
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from hyperloom.measure.jit_kinds import kind_named
@@ -44,33 +45,44 @@ _HIT = "hit"
 
 
 class PublishTally:
-    """How many contributions a session published and how many of its tests found the cache warm, so that a session that
-    only ever published says, as it closes, that its runners may not have been given what it publishes."""
+    """How many contributions this process published, so that a session that published and none of whose archived
+    results found the cache warm says, as it closes, that its runners may not have been given what it publishes.
+
+    Whether a test found the cache warm is judged over the whole session, every result it archived, read when the
+    session closes, not over the results this process accepted: a session's process may have been restarted, and the one
+    that closes it may have accepted only a few results, all of them cold. A result does not name the store its runner
+    was served from, so a hit of an earlier process counts even when the store changed at a restart."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._published = 0
-        self._hits = 0
 
-    def note(self, facts: JitCacheFacts, published: int) -> None:
+    def note(self, published: int) -> None:
         with self._lock:
             self._published += published
-            self._hits += sum(1 for kind in facts.kinds if kind.state == _HIT)
 
-    def warn_if_never_hit(self, store: DirJitStore) -> None:
-        """Log one warning when contributions were published and no test found any kind warm; once per tally."""
+    def warn_if_never_hit(self, store: DirJitStore, archived: Callable[[], Sequence[JitCacheFacts]]) -> None:
+        """Log one warning when this process published contributions and none of the cache blocks of the session's
+        archived results (``archived``, read only when something was published) states a kind found warm; once per
+        tally. Nothing is said when no archived result can be read: there is nothing to judge."""
         with self._lock:
-            published, hits = self._published, self._hits
+            published = self._published
             self._published = 0
-        if published and not hits:
-            log.warning(
-                "jit cache: this session published %d contribution(s) to %s and none of its tests found the cache warm; "
-                "its runners may not have been given this store (a runner on this host reads it only where "
-                "HYPERLOOM_JIT_CACHE names it, a runner in a sandbox only what this host serves it, and a measurement "
-                "template must not set HYPERLOOM_JIT_CACHE; each test's notes say what it found)",
-                published,
-                store.root,
-            )
+        if not published:
+            return
+        results = archived()
+        if not results or any(kind.state == _HIT for facts in results for kind in facts.kinds):
+            return
+        log.warning(
+            "jit cache: this process published %d contribution(s) to %s and none of the session's %d archived test "
+            "result(s) found the cache warm (judged over the whole session, every process and store of it); its "
+            "runners may not have been given this store (a runner on this host "
+            "reads it only where HYPERLOOM_JIT_CACHE names it, a runner in a sandbox only what this host serves it, "
+            "and a measurement template must not set HYPERLOOM_JIT_CACHE; each test's notes say what it found)",
+            published,
+            store.root,
+            len(results),
+        )
 
 
 def publish_contributions(store: DirJitStore, handle: Sandbox, facts: JitCacheFacts, scratch: Path) -> int:

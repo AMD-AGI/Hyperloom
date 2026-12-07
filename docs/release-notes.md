@@ -22,6 +22,16 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **A restarted hosted session no longer warns that its runners never found
+  the compiled-code cache warm when earlier results did.** The closing warning
+  `jit cache: ... none of the session's N archived test result(s) found the
+  cache warm` now judges every result the session's journal accepted, read
+  from the archived manifests' `jit_cache` block, instead of only the results
+  the closing process accepted, so a session whose app restarted no longer
+  warns because its last process saw only cold tests. The warning states how
+  many archived results it judged; the contribution count it names is still
+  the closing process's.
+
 - **A card holder seen for a moment no longer throws away a finished test.**
   Enforcing, when a look during or after the test finds a holder outside the
   test, the card watch reads the cards again every 0.5 s for up to 6 s from
