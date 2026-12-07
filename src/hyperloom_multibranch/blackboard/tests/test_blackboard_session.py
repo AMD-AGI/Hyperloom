@@ -7,7 +7,6 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import replace
-from pathlib import Path
 
 import pytest
 
@@ -32,7 +31,6 @@ from hyperloom_multibranch.blackboard.tests.factories import (
     request,
     result,
 )
-from hyperloom_multibranch.blackboard.tests.sessions import scripted_session
 
 Open = Callable[..., LocalBlackboard]
 GEMM = MapDirection("m-gemm", "Dense GEMMs: tuned kernels", "open", holder="b02", ops=("gemm_a8w8.kd",))
@@ -110,12 +108,6 @@ async def test_a_map_with_a_direction_without_an_id_or_with_anothers_is_refused_
     assert (await scheduler.snapshot()).agent_map == ()
 
 
-async def test_a_blackboard_written_without_an_agent_map_reads_an_empty_one_held_by_nobody(tmp_path: Path) -> None:
-    snap = await (await scripted_session(tmp_path / "blackboard", FakeClock())).snapshot()
-
-    assert (snap.agent_map, snap.map_holders()) == ((), {})
-
-
 async def test_an_open_direction_is_held_while_its_holder_runs_and_free_once_it_stops(open_as: Open) -> None:
     scheduler = open_as(Role.SCHEDULER)
     await scheduler.record_lineage(LineageEvent(LineageKind.ROOT, INTEGRATION_BRANCH, commit_id="c0"))
@@ -188,3 +180,4 @@ async def test_an_empty_blackboard_has_an_empty_snapshot(open_as: Open) -> None:
 
     assert (snap.profile, snap.records, snap.claims, snap.baseline) == (None, (), (), None)
     assert snap.lineage.commits == () and snap.branch_logs == {}
+    assert (snap.agent_map, snap.map_holders()) == ((), {})

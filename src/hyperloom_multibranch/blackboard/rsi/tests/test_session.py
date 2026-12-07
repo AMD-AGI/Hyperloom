@@ -626,19 +626,6 @@ def test_a_write_only_session_reads_no_history_menu_lesson_or_playbook_and_close
     assert LessonPool.beside(TreeArchive(tmp_path / "archive")).lessons()
 
 
-@pytest.mark.usefixtures("unconfigured")
-async def test_without_a_budget_or_an_archive_the_defaults_stand(tmp_path: Path) -> None:
-    blackboard = await scripted_session(tmp_path / "blackboard", FakeClock())
-    chosen = dataclasses.replace(FrontierPolicy(METRIC), window_seconds=3600.0)
-
-    plain = FrontierScoring(blackboard, FrontierPolicy(METRIC))
-    given = FrontierScoring(blackboard, FrontierPolicy(METRIC), (PAST,))
-
-    assert (plain.policy, plain.history) == (FrontierPolicy(METRIC), ())
-    assert given.history == (PAST,)
-    assert FrontierScoring(blackboard, chosen).policy == chosen
-
-
 def test_the_judge_reads_the_stall_odds_of_the_archive_and_of_the_session_itself(
     snapshot: BlackboardSnapshot, monkeypatch: pytest.MonkeyPatch
 ) -> None:

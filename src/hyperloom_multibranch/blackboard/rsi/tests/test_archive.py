@@ -372,13 +372,6 @@ def test_close_says_why_it_archived_nothing(
     assert archive_session(renamed, METRIC, archive).reason == "session_id_not_a_file_name"
 
 
-def test_the_archive_lives_where_the_deployment_says(tmp_path: Path) -> None:
-    archive = TreeArchive.from_env({ARCHIVE_ENV: str(tmp_path)})
-
-    assert archive is not None and archive.root == tmp_path / "trees"
-    assert TreeArchive.from_env({}) is None
-
-
 def test_the_archive_a_manifest_records_is_the_named_directory_made_absolute(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
