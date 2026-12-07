@@ -66,7 +66,6 @@ from .preflight_env import (
 from .server_args import validate_server_args
 
 from .credentials import (
-    _is_stale_proxy_url,
     _resolve_llm_endpoints,
     _reset_claude_config_to_upstream,
     _sync_geak_config_endpoint,
@@ -651,37 +650,8 @@ def _export_llm_endpoints() -> tuple[str, str]:
         geak_claude_model = os.environ.get("CLAUDE_MODEL", "").strip() or DEFAULT_CLAUDE_MODEL
         os.environ["GEAK_CLAUDE_MODEL"] = geak_claude_model
         print(f"Preflight: GEAK_CLAUDE_MODEL <unset> -> {geak_claude_model} (GEAKv4 Claude workflow)")
-    _export_gateway_alias(openai_url)
     _sync_geak_config_endpoint()
     return anthropic_url, openai_url
-
-
-def _export_gateway_alias(gateway_url: str) -> None:
-    """Point ``LLM_API_BASE`` at the gateway.
-
-    It addresses an OpenAI-protocol endpoint, so it defaults to the resolved
-    OpenAI-side URL and stays unset when that side is not configured.
-    """
-    if not gateway_url:
-        return
-    for alias in ("LLM_API_BASE",):
-        current = os.environ.get(alias, "").strip()
-        if current and current != gateway_url:
-            # A genuine operator override is preserved, but a leftover install-time proxy is unreachable and
-            # force-rewritten.
-            if _is_stale_proxy_url(current):
-                os.environ[alias] = gateway_url
-                print(
-                    f"Preflight: {alias} {current} -> {gateway_url} "
-                    "(stale install-time proxy; force-rewritten to gateway)"
-                )
-                continue
-            print(f"Preflight: {alias} kept at {current} (operator override; not forced to gateway)")
-            continue
-        if os.environ.get(alias) != gateway_url:
-            prev = os.environ.get(alias, "")
-            os.environ[alias] = gateway_url
-            print(f"Preflight: {alias} {prev or '<unset>'} -> {gateway_url} (direct to gateway)")
 
 
 def _check_kernel_and_tracelens_clis(install_event: Any, args: argparse.Namespace) -> None:

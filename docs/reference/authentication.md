@@ -47,11 +47,8 @@ when `OPENAI_CUSTOM_HEADERS` is unset. Any other Anthropic endpoint (for example
 side explicitly to use those features there. Nothing is taken the other way: the
 Anthropic side never falls back to the OpenAI one.
 
-No key is derived for you under any other name. The one value the inference
-optimizer CLI preflight still fills is `LLM_API_BASE`, which addresses an
-OpenAI-protocol endpoint rather than authenticating to one, and which it takes
-from the resolved OpenAI-side URL. `GEAK_BASE_URL` is never filled from either
-side: GEAK runs on the Anthropic side, so set it only to point GEAK at something
+No key or endpoint is derived for you under any other name. `GEAK_BASE_URL`
+is never filled from either side: GEAK runs on the Anthropic side, so set it only to point GEAK at something
 else. `GEAK_API_KEY` is a retired spelling (see below): GEAK authenticates with
 the Anthropic-side key.
 
@@ -373,9 +370,8 @@ At preflight, the inference optimizer CLI:
   Anthropic-side base URL, and `primaryApiKey` to the Anthropic-side key
   (explicit `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` wins, else
   `OPENAI_API_KEY`). A `CLAUDE_CODE_OAUTH_TOKEN` is never written here.
-- Sets `LLM_API_BASE` to the resolved OpenAI-side URL. No key is filled: the
-  per-provider primary keys and the GEAK aliases all stay as the operator left
-  them.
+- Fills no other key or endpoint: the per-provider primary keys and the GEAK
+  aliases all stay as the operator left them.
 
 **401 recovery:**
 

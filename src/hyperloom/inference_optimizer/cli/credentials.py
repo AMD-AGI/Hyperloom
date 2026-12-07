@@ -93,21 +93,6 @@ def _has_claude_oauth_token() -> bool:
     return bool(os.environ.get(CLAUDE_OAUTH_TOKEN_ENV, "").strip())
 
 
-def _is_stale_proxy_url(value: str | None) -> bool:
-    """Return true for the retired local llm-proxy endpoint."""
-    if not value:
-        return False
-    from urllib.parse import urlparse
-
-    parsed = urlparse(str(value).strip())
-    if parsed.hostname not in {"127.0.0.1", "localhost"}:
-        return False
-    try:
-        return parsed.port == 4002
-    except ValueError:
-        return False
-
-
 def _resolve_llm_endpoints() -> tuple[str, str]:
     """Resolve ``(anthropic_base_url, openai_base_url)`` for split entrypoints."""
     openai_url = os.environ.get("OPENAI_BASE_URL", "").strip()

@@ -92,7 +92,6 @@ def clean_url_env(monkeypatch):
         "ANTHROPIC_BASE_URL",
         "OPENAI_BASE_URL",
         "GEAK_BASE_URL",
-        "LLM_API_BASE",
         "_".join(("ANTHROPIC", "API", "KEY")),
         "_".join(("ANTHROPIC", "AUTH", "TOKEN")),
         "_".join(("OPENAI", "API", "KEY")),
@@ -586,9 +585,7 @@ def test_preflight_resolves_urls_and_fans_out_only_the_url_alias(
         "_".join(("AMD_LLM", "API", "KEY")),
     ):
         monkeypatch.delenv(name, raising=False)
-    # Base-url aliases start unset -> default to the resolved gateway.
-    for name in ("GEAK_BASE_URL", "LLM_API_BASE"):
-        monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv("GEAK_BASE_URL", raising=False)
 
     config_dir = tmp_path / ".claude"
     config_dir.mkdir()
@@ -610,7 +607,6 @@ def test_preflight_resolves_urls_and_fans_out_only_the_url_alias(
     # The Anthropic-side keys are never cross-filled from the OpenAI key.
     assert "_".join(("ANTHROPIC", "API", "KEY")) not in cli.os.environ
     assert "_".join(("ANTHROPIC", "AUTH", "TOKEN")) not in cli.os.environ
-    assert cli.os.environ["LLM_API_BASE"] == resolved[1]
     # GEAK runs on the Anthropic side, so its aliases are never derived here.
     assert "_".join(("GEAK", "API", "KEY")) not in cli.os.environ
     assert "GEAK_BASE_URL" not in cli.os.environ
@@ -762,7 +758,6 @@ def test_preflight_anthropic_only_leaves_openai_protocol_aliases_unset(
     assert resolved == ("https://api.anthropic.com", "")
     for name in (
         "GEAK_BASE_URL",
-        "LLM_API_BASE",
         "_".join(("GEAK", "API", "KEY")),
         "_".join(("LLM", "API", "KEY")),
         "_".join(("AMD_LLM", "API", "KEY")),
@@ -803,7 +798,6 @@ def test_preflight_anthropic_only_ignores_stale_kernel_env_openai_fallback(
     def _stale_kernel_env_loader():
         monkeypatch.setenv("OPENAI_BASE_URL", "https://llm.example.invalid/Unified/v1")
         monkeypatch.setenv("_".join(("SAFE", "API", "KEY")), "old-gateway-key")
-        monkeypatch.setenv("LLM_API_BASE", "https://llm.example.invalid/Unified/v1")
 
     monkeypatch.setattr(cli_preflight, "_load_kernel_agent_env_fallback", _stale_kernel_env_loader)
 
@@ -816,8 +810,6 @@ def test_preflight_anthropic_only_ignores_stale_kernel_env_openai_fallback(
     # Defense-in-depth: a stray legacy gateway key from the installer env is stripped too, so it never reaches child
     # processes.
     assert "_".join(("SAFE", "API", "KEY")) not in cli.os.environ
-    # The stale OpenAI-side LLM_API_BASE is dropped, not rewritten to Anthropic.
-    assert "LLM_API_BASE" not in cli.os.environ
 
 
 def test_preflight_official_openai_key_only_uses_default_endpoint(
@@ -868,46 +860,11 @@ def test_preflight_preserves_operator_geak_tunnel_url(
     )
     tunnel = "https://127.0.0.1:18444/api/v1/llm-proxy/v1"
     monkeypatch.setenv("GEAK_BASE_URL", tunnel)
-    # LLM_API_BASE left unset → should default to the gateway.
 
-    resolved = cli_preflight._preflight(argparse.Namespace())
+    cli_preflight._preflight(argparse.Namespace())
 
-    gateway = resolved[1]
     assert cli.os.environ["GEAK_BASE_URL"] == tunnel
-    assert cli.os.environ["LLM_API_BASE"] == gateway
     assert "_".join(("legacy backend", "BASE", "URL")) not in cli.os.environ
-
-
-def test_preflight_rewrites_stale_proxy_even_when_operator_set(
-    monkeypatch,
-    tmp_path,
-    clean_url_env,
-    stub_install_steps,
-):
-    """A leftover 127.0.0.1:4002 value is force-rewritten, not preserved."""
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("_".join(("OPENAI", "API", "KEY")), "gateway-key")
-    monkeypatch.setenv(
-        "OPENAI_BASE_URL",
-        "https://gateway.example/api/v1/llm-proxy/v1",
-    )
-    monkeypatch.setenv(
-        "LLM_API_BASE",
-        "http://127.0.0.1:4002/api/v1/llm-proxy/v1",
-    )
-
-    resolved = cli_preflight._preflight(argparse.Namespace())
-
-    assert cli.os.environ["LLM_API_BASE"] == resolved[1]
-    assert "127.0.0.1:4002" not in cli.os.environ["LLM_API_BASE"]
-
-
-def test_is_stale_proxy_url_matches_legacy_only():
-    assert cli_credentials._is_stale_proxy_url("http://127.0.0.1:4002/api/v1/llm-proxy/v1")
-    assert not cli_credentials._is_stale_proxy_url("https://127.0.0.1:18444/api/v1/llm-proxy/v1")
-    assert not cli_credentials._is_stale_proxy_url("https://gateway.example/v1")
-    assert not cli_credentials._is_stale_proxy_url("")
-    assert not cli_credentials._is_stale_proxy_url(None)
 
 
 _GEAK_CFG_TEMPLATE = """model:
