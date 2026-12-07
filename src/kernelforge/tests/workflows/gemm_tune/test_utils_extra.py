@@ -233,6 +233,14 @@ def test_the_device_mask_names_the_cards(monkeypatch):
     assert utils.visible_gpu_count() == 4
 
 
+def test_a_hip_mask_inside_a_wider_rocr_mask_names_the_cards(monkeypatch):
+    for variable in ("ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES"):
+        monkeypatch.delenv(variable, raising=False)
+    monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "0,1,2,3,4,5,6,7")
+    monkeypatch.setenv("HIP_VISIBLE_DEVICES", "0")
+    assert utils.visible_gpu_count() == 1
+
+
 def test_without_a_mask_torch_counts(monkeypatch):
     for variable in ("ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES"):
         monkeypatch.delenv(variable, raising=False)

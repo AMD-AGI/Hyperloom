@@ -263,11 +263,12 @@ def _drain(proc: subprocess.Popen) -> tuple[str, str]:
 
 
 def visible_gpu_count(gpu_ids: str = "") -> int:
-    """The cards a tuner here can spread over: ``gpu_ids`` when given, else the device mask, else what torch counts."""
+    """The cards a tuner here can spread over: ``gpu_ids`` when given, else the innermost device mask, else what torch
+    counts. A HIP-level mask narrows the ROCr one beneath it, so it is read first."""
     listed = [gpu for gpu in gpu_ids.split(",") if gpu.strip()]
     if listed:
         return len(listed)
-    for variable in ("ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES"):
+    for variable in ("HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES"):
         masked = [gpu for gpu in os.environ.get(variable, "").split(",") if gpu.strip()]
         if masked:
             return len(masked)
