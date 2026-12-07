@@ -288,7 +288,8 @@ async def test_the_full_sweep_whose_checks_all_fail_with_long_output_is_read_who
     ("pinned", "gfx", "served"),
     [
         ("llamacpp", "gfx1100", True),
-        ("llamacpp", "gfx1201", False),
+        ("llamacpp", "gfx1201", True),
+        ("llamacpp", "gfx942", False),
         ("sgl_kernel", "gfx1100", False),
         (None, "", False),
     ],
