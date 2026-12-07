@@ -490,7 +490,7 @@ class RealToolbox:
         return tuple([entry.request_id for entry in pending if await self._withdraw(entry, reason)])
 
     def cancel_tool_jobs(self, branch_id: str) -> int:
-        """Cancel the tool jobs (profile, roofline, build, knob_tune, ...) ``branch_id`` started or joined and that have
+        """Cancel the tool jobs (profile, trace, build, knob_tune, ...) ``branch_id`` started or joined and that have
         not ended; its queued and running tests are left as they are. A shared analysis other branches still wait on runs
         on for them, without ``branch_id``. Returns how many were cancelled."""
 
@@ -499,7 +499,7 @@ class RealToolbox:
         return sum(self._tools.leave(job, branch_id) for job in self._tool_jobs.pop(branch_id, []))
 
     def submit_tool(self, request: ToolRequest, *, job_id: str | None = None) -> str:
-        """Start an asynchronous tool (profile, roofline, build, ...) for a branch; returns its job id at once.
+        """Start an asynchronous tool (profile, trace, build, ...) for a branch; returns its job id at once.
 
         Tool jobs are not tests: they take no slot of K and write no test record. Their result reaches the branch's
         inbox through the blackboard, and a stopped branch's running jobs are cancelled with :meth:`cancel_branch`.
@@ -536,9 +536,9 @@ class RealToolbox:
     async def submit_analysis(
         self, branch: str, tool: str, params: Mapping[str, Any], profile_request_id: str = ""
     ) -> str:
-        """Start ``tracelens``, ``roofline`` or another tool of :attr:`analysis_tools` for ``branch``; returns the job id at once.
+        """Start ``trace`` or another tool of :attr:`analysis_tools` for ``branch``; returns the job id at once.
 
-        The commit of ``tracelens`` and ``roofline`` is the head of the branch in the experiment repository, read here at
+        The commit of ``trace`` is the head of the branch in the experiment repository, read here at
         submission; it is never taken from ``params``. ``profile_request_id`` is kept only for a PROFILE test of that
         commit's recipe, whichever branch ran it. ``knob_tune`` leases a card of the toolbox for each timed round, which
         ``lease_leaves_no_measurement`` refuses when the card cannot be spared.

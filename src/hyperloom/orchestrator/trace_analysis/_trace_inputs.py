@@ -15,7 +15,33 @@ from typing import Any, NamedTuple
 # Capture-vs-workload trace classification, shared across routes so a sidecar is
 # recognised identically whichever backend reads the profile.
 from ._capture_shapes import is_capture_fragment
-from ._kernel_classification import is_kernel_event
+
+#: The rank in a trace's name: SGLang's ``TP-<n>``, vLLM's ``rank<n>``, ATOM's ``rank_<n>``.
+_RANK = re.compile(r"(?:TP-|rank_?)(\d+)")
+_NO_RANK = 1 << 30
+#: Host runtime calls a mis-tagged trace can record under ``cat == 'kernel'``.
+_RUNTIME_API_NAMES = frozenset(
+    {
+        "hipeventsynchronize",
+        "hipdevicesynchronize",
+        "hipstreamsynchronize",
+        "hipgraphlaunch",
+        "hiplaunchkernel",
+        "hipmodulelaunchkernel",
+        "hipmemcpy",
+        "hipmemset",
+        "cudaeventsynchronize",
+        "cudadevicesynchronize",
+        "cudastreamsynchronize",
+    }
+)
+
+
+def is_kernel_event(event: dict[str, Any]) -> bool:
+    """Whether a trace event is a GPU kernel: ``cat == 'kernel'`` and not a host runtime call recorded as one."""
+    if str(event.get("cat") or event.get("category") or "").lower() != "kernel":
+        return False
+    return str(event.get("name") or event.get("kernel_name") or "").lower() not in _RUNTIME_API_NAMES
 
 
 def open_json(path: Path) -> dict[str, Any]:
@@ -65,72 +91,6 @@ def count_gpu_kernel_events(trace_file: Path, max_events: int = 1_000_000) -> in
     return count
 
 
-#: Categories that live on the device timeline. Everything else in a torch
-#: trace -- ``cpu_op``, ``python_function``, ``user_annotation``,
-#: ``cuda_runtime`` -- is host-side.
-_SPLIT_DIR_NAME = "trace_split"
-
-#: Per-phase fragment names the splitter emits. Matched as well as the directory
-#: because a flat layout would otherwise leave them in the default bucket, and a
-#: capture with eight ranks would then spend the whole probe budget on fragments
-#: before reaching a rank file.
-_PHASE_FRAGMENT_RE = re.compile(
-    r"^(?:decode_only|mixed|prefill_only|prefilldecode)\w*_steady_state\w*"
-    r"_rank_\d+\.trace\.json(?:\.gz)?$"
-)
-
-
-def _capture_classification_root(trace_input: Path) -> Path:
-    """Root to classify candidates discovered from ``trace_input`` against.
-
-    A directory input is its own root, so a ``capture_traces/`` component below
-    it counts. A file input resolves to its parent, which leaves the filename as
-    the only component and keeps an unrelated ancestor directory out of the
-    decision.
-
-    Args:
-        trace_input: The ``--trace-input`` path.
-
-    Returns:
-        The directory candidate paths are made relative to.
-    """
-    return trace_input if trace_input.is_dir() else trace_input.parent
-
-
-def _is_derived_trace(path: Path, root: Path | None = None) -> bool:
-    """Whether a trace path is splitter output rather than a raw capture.
-
-    Three shapes, all derived: anything under the splitter's own output
-    directory, the per-iteration annotation sidecars it writes beside a capture,
-    and the per-phase fragment names themselves. They are a few hundred bytes
-    each and cover one phase of one iteration, so an analysis pointed at them
-    describes a sliver of the run.
-
-    The name test is not redundant with the directory test. Production nests
-    these under ``trace_split/`` today -- 276 of 276 capture directories with
-    fragments -- but the demotion should not depend on a layout that the
-    splitter is free to change.
-
-    ``root`` bounds the directory test to the capture being analysed. Paths
-    arrive absolute, so testing every component would demote *every* candidate
-    whenever an ancestor happened to be named ``trace_split`` -- pointing
-    ``--trace-input`` inside a previous split, say. With all candidates in the
-    same bucket the ordering collapses back to alphabetical and the original bug
-    returns, which is a lot of damage for a coincidence of naming.
-    """
-    relative = path
-    if root is not None:
-        try:
-            relative = path.relative_to(root)
-        except ValueError:
-            relative = path
-    if _SPLIT_DIR_NAME in relative.parts:
-        return True
-    if _PHASE_FRAGMENT_RE.match(path.name):
-        return True
-    return bool(re.search(r"trace_annotation_iteration_\d+", path.name))
-
-
 def _trace_file_size(path: Path) -> int:
     """Size in bytes, or 0 when it cannot be read."""
     try:
@@ -139,61 +99,27 @@ def _trace_file_size(path: Path) -> int:
         return 0
 
 
-def _count_kernels_if_readable(path: Path) -> tuple[bool, int]:
-    """``(readable, kernel_count)`` for a candidate trace.
-
-    :func:`count_gpu_kernel_events` answers 0 both for a trace with no GPU work
-    and for one it could not parse. Those need different readers: the first is a
-    profiler problem, the second is a truncated or corrupt file. Collapsing them
-    is the same misdirection this module already sent people on once.
-
-    Still counts through :func:`count_gpu_kernel_events`, so it remains the one
-    place kernel events are recognised. The disambiguating parse runs only on a
-    zero answer, which is the only answer that is ambiguous -- a trace with
-    kernels in it demonstrably parsed.
-    """
-    count = count_gpu_kernel_events(path)
-    if count:
-        return True, count
-    try:
-        payload = open_json(path)
-    except UNREADABLE_TRACE_ERRORS:
-        return False, 0
-    if not isinstance(payload, dict) or not isinstance(payload.get("traceEvents"), list):
-        return False, 0
-    return True, 0
+def _rank(path: Path) -> int:
+    """The rank a trace's name gives (``TP-1``, ``rank0``, ``rank_2``); one past every rank when it gives none."""
+    found = _RANK.search(path.name)
+    return int(found.group(1)) if found else _NO_RANK
 
 
-def _trace_input_sort_key(path: Path, root: Path | None = None) -> tuple[int, int, str]:
-    """Compute the discovery sort key for a trace input path.
-
-    Prefers the merged annotated trace over rank/phase shards (the TraceLens
-    splitter needs the large trace).
-
-    Sorts by (priority bucket, -size, name). Size is bucket-independent: a real capture is
-    orders of magnitude larger than any phase shard or sidecar, so descending size puts the
-    right file first even for unrecognised fragment names.
-
-    Args:
-        path: The trace file path to rank.
-        root: The capture directory being analysed, so the ``trace_split``
-            component is looked for below it rather than anywhere in an
-            absolute path.
-
-    Returns:
-        A ``(priority, -size, name)`` sort key (lower sorts first).
-    """
+def _trace_input_sort_key(path: Path, root: Path | None = None) -> tuple[int, int, int, str]:
+    """The discovery sort key of a trace: the merged annotated trace first, then the rank traces lowest rank first, then a
+    phase shard, then a capture sidecar; within one, the largest first. ``root`` is the capture directory, so a capture
+    sidecar's directory is looked for below it rather than anywhere in an absolute path."""
     name = path.name
     size = _trace_file_size(path)
-    if _is_derived_trace(path, root):
-        return (4, -size, name)
     if name.startswith("merged-"):
-        return (0, -size, name)
-    if re.search(r"TP-\d+-DECODE\.trace\.json(?:\.gz)?$", name):
-        return (2, -size, name)
-    if is_capture_fragment(path, root):
-        return (3, -size, name)
-    return (1, -size, name)
+        bucket = 0
+    elif re.search(r"TP-\d+-DECODE\.trace\.json(?:\.gz)?$", name):
+        bucket = 2
+    elif is_capture_fragment(path, root):
+        bucket = 3
+    else:
+        bucket = 1
+    return (bucket, _rank(path), -size, name)
 
 
 class TraceInputs(NamedTuple):

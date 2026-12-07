@@ -62,7 +62,7 @@ class SpecialistPromptInputs:
     # Experience service ``prompt_block`` read for this dispatch; empty when no Experience was rendered.
     experience_kb_block: str = ""
 
-    # Roofline / TraceLens evidence from ``SharedState.last_trace_analyze``;
+    # Roofline / trace digest evidence from ``SharedState.last_trace_analyze``;
     # empty dict renders a placeholder.
     roofline_evidence: dict[str, Any] = field(default_factory=dict)
     # Rendered runtime findings of the current best's server log; empty omits the section.

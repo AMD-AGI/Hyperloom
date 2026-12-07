@@ -1,23 +1,18 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The op shares are a complete per-op (or per-kernel) GPU time table, not the few optimisation tasks of TraceLens' report.
+"""The op shares are the complete GPU time table the trace digest names (``kernel_shares_path``).
 
-``data/tracelens_ops_summary.csv`` is a synthetic table with the columns and rows of a TraceLens perf report's
-``ops_summary.csv`` (an SGLang server at TP2, one steady-state window), its times made up so that the shares are round.
-The shares are read from the kernel table the report names (here a copy of it), never from the ops summary. A report
-marked degraded keeps the report's kernel shares, and its tool summary says they are kernel shares; a kernel table the
-report found hollow gives none.
+``data/kernel_shares.csv`` is a synthetic table of an SGLang server at TP2, one steady-state window, its times made up so
+that the shares are round. A kernel table the trace digest found hollow gives no op shares, and the tool summary says
+why.
 """
 
 from __future__ import annotations
 
 import csv
-import json
 import shutil
-from dataclasses import replace
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -25,25 +20,20 @@ from hyperloom_multibranch.contracts.blackboard.records import MAX_OP_SHARES
 from hyperloom_multibranch.toolbox.tools import ToolOutput, ToolRequest
 from hyperloom_multibranch.toolbox.tools.executor_tool import _copy_back
 from hyperloom_multibranch.toolbox.tools.op_shares import (
-    ANALYSIS_JSON,
     DEGRADED_NOTICE,
     KERNEL_SHARES_KEY,
-    KERNEL_SHARES_NOTICE,
-    OPS_SUMMARY,
     read_op_shares,
     with_op_shares,
 )
 
-FIXTURE = Path(__file__).parent / "data" / "tracelens_ops_summary.csv"
+FIXTURE = Path(__file__).parent / "data" / "kernel_shares.csv"
 
 
-def _report(directory: Path, table: Path = FIXTURE, info: dict[str, Any] | None = None) -> dict[str, str]:
-    (directory / OPS_SUMMARY).parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy(table, directory / OPS_SUMMARY)
+def _report(directory: Path, table: Path = FIXTURE) -> dict[str, str]:
+    """What a digest names: its report and the kernel table beside it."""
     shutil.copy(table, directory / "kernel_shares.csv")
-    (directory / ANALYSIS_JSON).write_text(json.dumps({"report_info": info or {"mode": "agentic"}}))
-    (directory / "analysis.md").write_text("report")
-    return {"analysis_md_path": str(directory / "analysis.md"), KERNEL_SHARES_KEY: str(directory / "kernel_shares.csv")}
+    (directory / "digest.md").write_text("report")
+    return {"digest_md_path": str(directory / "digest.md"), KERNEL_SHARES_KEY: str(directory / "kernel_shares.csv")}
 
 
 def test_the_full_table_sums_to_the_whole_gpu_time_with_gemm_and_attention_present(tmp_path: Path) -> None:
@@ -84,17 +74,6 @@ def test_a_report_without_the_table_gives_no_shares(tmp_path: Path) -> None:
     assert read_op_shares(result) == {}
 
 
-def test_the_table_is_copied_back_from_the_scratch_directory_with_the_report(tmp_path: Path) -> None:
-    scratch, workdir = tmp_path / "scratch", tmp_path / "work"
-    scratch.mkdir()
-    result = _report(scratch)
-    out = _copy_back(result, scratch, workdir)
-    landed = Path(out["analysis_md_path"])
-    assert landed.is_relative_to(workdir)
-    assert (landed.parent / OPS_SUMMARY).is_file() and (landed.parent / ANALYSIS_JSON).is_file()
-    assert sum(read_op_shares(out).values()) == pytest.approx(100.0, abs=0.01)
-
-
 def _kernel_table(directory: Path) -> Path:
     table = directory / "kernel_shares.csv"
     table.write_text(
@@ -103,19 +82,10 @@ def _kernel_table(directory: Path) -> Path:
     return table
 
 
-def test_a_result_naming_a_kernel_table_has_its_shares_read_from_it_not_from_the_ops_summary_beside_the_report(
-    tmp_path: Path,
-) -> None:
-    result = {**_report(tmp_path), KERNEL_SHARES_KEY: str(_kernel_table(tmp_path))}
-    assert read_op_shares(result) == {"kernel_gemm_0": 60.5, "reshape_and_cache_flash": 39.5}
-
-
 @pytest.mark.parametrize("named", ["", None, "nowhere/kernel_shares.csv"])
-def test_a_result_whose_kernel_table_is_empty_or_missing_gives_no_shares_even_beside_an_ops_summary(
-    tmp_path: Path, named: str | None
-) -> None:
+def test_a_result_whose_kernel_table_is_empty_or_missing_gives_no_shares(tmp_path: Path, named: str | None) -> None:
     result = {**_report(tmp_path), KERNEL_SHARES_KEY: named}
-    assert (tmp_path / OPS_SUMMARY).is_file() and read_op_shares(result) == {}
+    assert read_op_shares(result) == {}
 
 
 def test_the_kernel_table_is_copied_back_from_the_scratch_directory_and_read_there(tmp_path: Path) -> None:
@@ -128,7 +98,7 @@ def test_the_kernel_table_is_copied_back_from_the_scratch_directory_and_read_the
 
 def test_the_summary_says_how_many_misreported_events_the_shares_leave_out(tmp_path: Path) -> None:
     result = {KERNEL_SHARES_KEY: str(_kernel_table(tmp_path)), "excluded_events": 6, "excluded_claimed_ms": 2.59}
-    request = ToolRequest("tracelens", "b1", {"commit_id": "c1"})
+    request = ToolRequest("trace", "b1", {"commit_id": "c1"})
     noted = with_op_shares(ToolOutput(result, "trace analysed"), request)
     assert (
         noted.summary
@@ -138,26 +108,13 @@ def test_the_summary_says_how_many_misreported_events_the_shares_leave_out(tmp_p
     assert quiet.summary == "trace analysed" and quiet.op_shares
 
 
-FALLBACK_WARNING = "graph-under-recorded (graph-replay fraction 100%)"
-REQUEST = ToolRequest(tool="tracelens", branch="b1", params={"commit_id": "c1", "profile_request_id": "p1"})
-
-
-def test_a_degraded_report_keeps_the_report_routes_kernel_shares_and_says_they_are_kernel_shares(
-    tmp_path: Path,
-) -> None:
-    info = {"mode": "deterministic-fallback", "trace_quality": "poor", "warnings": [FALLBACK_WARNING]}
-    (tmp_path / ANALYSIS_JSON).write_text(json.dumps({"report_info": info}))
-    (tmp_path / "analysis.md").write_text("report")
+def test_a_hollow_kernel_table_gives_no_shares_and_says_why(tmp_path: Path) -> None:
     table = tmp_path / "kernel_shares.csv"
     table.write_text("name,Percentage (%)\nCijk_gemm,61.5\npaged_attention,20.0\n", encoding="utf-8")
-    result = {"analysis_md_path": str(tmp_path / "analysis.md"), "kernel_shares_path": str(table)}
-    routed = ToolOutput(result=result, summary="analysed")
+    result = {"kernel_shares_path": str(table), "window_degraded_reason": "kernels fill 0.6% of the span"}
+    request = ToolRequest(tool="trace", branch="b1", params={"commit_id": "c1", "profile_request_id": "p1"})
 
-    output = with_op_shares(routed, REQUEST)
+    withheld = with_op_shares(ToolOutput(result=result, summary="analysed"), request)
 
-    assert output.op_shares == {"Cijk_gemm": 61.5, "paged_attention": 20.0} and output.commit_id == "c1"
-    assert KERNEL_SHARES_NOTICE in output.summary and FALLBACK_WARNING in output.summary
-    assert DEGRADED_NOTICE not in output.summary
-    hollow = replace(routed, result={**routed.result, "window_degraded_reason": "kernels fill 0.6% of the span"})
-    withheld = with_op_shares(hollow, REQUEST)
-    assert not withheld.op_shares and "kernels fill 0.6% of the span" in withheld.summary
+    assert not withheld.op_shares
+    assert f"{DEGRADED_NOTICE} (kernels fill 0.6% of the span)" in withheld.summary

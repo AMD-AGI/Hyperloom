@@ -450,7 +450,7 @@ def test_report_performance_summary_does_not_alias_live_measurements(report_perf
 
 # ---- _extract_executive_summary ----
 def test_extract_exec_summary_no_path():
-    assert "no analysis.md" in rp._extract_executive_summary("")
+    assert "no trace digest" in rp._extract_executive_summary("")
 
 
 def test_extract_exec_summary_missing_file(tmp_path):
@@ -464,16 +464,12 @@ def test_extract_exec_summary_no_block(tmp_path):
     assert "does not contain" in rp._extract_executive_summary(str(md))
 
 
-def test_extract_exec_summary_present_and_image_stripped(tmp_path):
+def test_extract_exec_summary_stops_at_the_next_section(tmp_path):
     md = tmp_path / "a.md"
-    md.write_text(
-        "## Executive Summary\n![chart](data:image/png;base64,AAAA)\ncompute 70%\n## Next Section\nignored\n",
-        encoding="utf-8",
-    )
+    md.write_text("## Executive Summary\n- GPU span 10.0 ms\n## decode\nignored\n", encoding="utf-8")
     out = rp._extract_executive_summary(str(md))
-    assert "Executive Summary" in out
-    assert "[image stripped]" in out
-    assert "Next Section" not in out
+    assert "GPU span" in out
+    assert "decode" not in out
 
 
 def test_extract_exec_summary_truncates(tmp_path):

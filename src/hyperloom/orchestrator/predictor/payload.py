@@ -18,6 +18,7 @@ from typing import Any, Mapping
 
 from hyperloom_common.coerce import optional_positive_float, text_or_none, to_float, to_unix
 from hyperloom.common.predictor_config import PHASE_LABEL
+from hyperloom.orchestrator.predictor.sidecars import predictor_category
 from hyperloom.orchestrator.predictor.view import SessionView
 
 
@@ -42,7 +43,7 @@ HOT_KERNEL_TOP_N = 8
 _MODEL_INFO_KEYS = ("model_type", "attention_type", "num_hidden_layers", "num_experts", "hidden_size", "head_dim")
 
 #: Fields copied as-is from a ``hot_kernels_top15`` row.
-_KERNEL_KEYS = ("name", "gpu_pct", "efficiency_percent", "arithmetic_intensity", "kernel_category")
+_KERNEL_KEYS = ("name", "gpu_pct", "efficiency_percent", "arithmetic_intensity")
 
 
 def _bound(value: Any) -> str | None:
@@ -72,13 +73,17 @@ def _roofline(snapshot: dict[str, Any]) -> dict[str, Any] | None:
         "achieved_tok_per_sec": optional_positive_float(snapshot.get("achieved_tok_per_sec")),
         "gap_to_roofline_pct": to_float(snapshot.get("gap_to_roofline_pct")),
         "hbm_bw_gbps": optional_positive_float(perfmodel.get("hbm_bw_gbps")),
-        "peak_achievable_tflops": optional_positive_float(perfmodel.get("peak_achievable_tflops")),
+        # The service's request field keeps its name; the value is the card's vendor peak (a snapshot recorded before the
+        # trace digest holds TraceLens' measured one under the old key).
+        "peak_achievable_tflops": optional_positive_float(
+            perfmodel.get("peak_tflops") or perfmodel.get("peak_achievable_tflops")
+        ),
         "n_ops_total": len(ops) if ops else None,
         "n_ops_memory_bound": sum(str(op.get("bound") or "").lower() == "memory" for op in ops) if ops else None,
     }
 
 
-def _hot_kernels(trace: dict[str, Any], sites: Mapping[str, dict[str, Any]]) -> list[dict[str, Any]] | None:
+def _hot_kernels(trace: dict[str, Any]) -> list[dict[str, Any]] | None:
     """Top hot kernels; the operand args are the row's shapes, joined."""
     rows = trace.get("hot_kernels_top15")
     if not isinstance(rows, list) or not rows:
@@ -87,14 +92,13 @@ def _hot_kernels(trace: dict[str, Any], sites: Mapping[str, dict[str, Any]]) -> 
     for row in rows[:HOT_KERNEL_TOP_N]:
         if not isinstance(row, dict):
             continue
-        keys = (str(row.get("kernel_id") or "").strip(), str(row.get("name") or "").strip())
-        site = next((sites[key] for key in keys if key and key in sites), {})
         kernel = {key: row.get(key) for key in _KERNEL_KEYS}
         kernel.update(
+            kernel_category=predictor_category(str(row.get("kernel_category") or "")) or None,
             bound_type=_bound(row.get("bound_type")),
-            source_file=site.get("source_file", row.get("source_file")),
-            source_line=site.get("source_line", row.get("source_line")),
-            source_function=site.get("source_function", row.get("source_function")),
+            source_file=row.get("source_file") or None,
+            source_line=None,
+            source_function=None,
             time_us=row.get("duration_us"),
             args=", ".join(row.get("shapes") or []) or None,
             call_count=row.get("call_count"),
@@ -103,9 +107,8 @@ def _hot_kernels(trace: dict[str, Any], sites: Mapping[str, dict[str, Any]]) -> 
     return out or None
 
 
-def _evidence(state: SessionView, sites: Mapping[str, dict[str, Any]], sidecars: Mapping[str, Any]) -> dict[str, Any]:
+def _evidence(state: SessionView, sidecars: Mapping[str, Any]) -> dict[str, Any]:
     trace = state.last_trace_analyze
-    # Hot kernels alone count: a trace whose quality gate withheld analysis.md still names where device time went.
     if not (trace.get("has_analysis_md") or trace.get("hot_kernels_top15")):
         return {"profile_available": False}
     snapshot = state.roofline_snapshots[-1] if state.roofline_snapshots else {}
@@ -115,7 +118,7 @@ def _evidence(state: SessionView, sites: Mapping[str, dict[str, Any]], sidecars:
         "roofline": _roofline(snapshot),
         "window": sidecars.get("window"),
         "operators": sidecars.get("operators"),
-        "hot_kernels": _hot_kernels(trace, sites),
+        "hot_kernels": _hot_kernels(trace),
     }
     return {key: value for key, value in block.items() if value is not None}
 
@@ -138,14 +141,12 @@ def _stack(state: SessionView) -> list[dict[str, Any]]:
 def build_request(
     state: SessionView,
     *,
-    sites: Mapping[str, dict[str, Any]],
     sidecars: Mapping[str, Any],
     budget: PhaseBudget,
 ) -> dict[str, Any]:
     """Build the request body for the current decision point.
 
-    ``sites`` and ``sidecars`` are :func:`~hyperloom.orchestrator.predictor.source_sites.load_source_sites`
-    and :func:`~hyperloom.orchestrator.predictor.sidecars.load_sidecars` for the session's analysis
+    ``sidecars`` is :func:`~hyperloom.orchestrator.predictor.sidecars.load_sidecars` for the session's analysis
     run, read by the caller off the event loop. ``budget`` is the phase's clock and KEEP bar as
     FRAMEWORK reads them when it asks.
     """
@@ -186,5 +187,5 @@ def build_request(
             "keep_threshold_pct": budget.keep_threshold_pct,
             "optimization_stack": _stack(state),
         },
-        "evidence": _evidence(state, sites, sidecars),
+        "evidence": _evidence(state, sidecars),
     }

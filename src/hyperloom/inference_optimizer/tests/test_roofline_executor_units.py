@@ -20,7 +20,6 @@ import pytest
 from hyperloom.orchestrator.actions.executors import roofline as rf
 from hyperloom.orchestrator.actions.executors.roofline import (
     RooflineExecutor,
-    _extract_steady_state_retry_mode,
     _profile_err_text,
     _profile_server_log_tail,
 )
@@ -102,52 +101,6 @@ def _seed_session_dir(session_dir: Path, state: SharedState) -> None:
     session_dir.mkdir(parents=True, exist_ok=True)
     state.save(session_dir)
     assert (session_dir / "state.json").exists()
-
-
-# _extract_steady_state_retry_mode guards
-def test_extract_returns_none_when_warnings_not_a_list():
-    res = {"status": "failed", "trace_health_warnings": {"code": "x"}}
-    assert _extract_steady_state_retry_mode(res) is None
-
-
-def test_extract_skips_non_dict_warning_entries():
-    # A non-dict entry in the warnings list is skipped; a valid entry after it is still honoured.
-    res = {
-        "status": "failed",
-        "trace_health_warnings": [
-            "not-a-dict",
-            123,
-            {
-                "code": "steady_state_chunk_low_quality",
-                "non_empty_modes": ["prefilldecode"],
-            },
-        ],
-    }
-    out = _extract_steady_state_retry_mode(res)
-    assert out is not None
-    assert out[0] == "prefilldecode"
-
-
-def test_extract_skips_warning_when_modes_not_a_list():
-    # The recovery warning names an alternate field that is not a list -> skip it; a later well-formed warning still
-    # matches.
-    res = {
-        "status": "failed",
-        "trace_health_warnings": [
-            {
-                "code": "steady_state_chunk_missing",
-                "non_empty_modes": "prefilldecode",  # str, not a list
-            },
-            {
-                "code": "steady_state_chunk_low_quality",
-                "available_modes": ["decode_only"],
-            },
-        ],
-    }
-    out = _extract_steady_state_retry_mode(res)
-    assert out is not None
-    assert out[0] == "decode_only"
-    assert out[1]["code"] == "steady_state_chunk_low_quality"
 
 
 # _profile_err_text
@@ -329,88 +282,6 @@ async def test_executor_records_preflight_and_liveness_on_every_attempt(tmp_path
     assert action["profile"]["runs"][0]["server_liveness"] == {"reports": 0}
 
 
-class _DrainingProfiler:
-    """A profile executor substitute that keeps one instrumentation report per call."""
-
-    def __init__(self, results: list):
-        self.results = list(results)
-        self.calls = 0
-        self._report: dict | None = None
-
-    async def __call__(self, ctx):
-        self.calls += 1
-        self._report = {"check_id": "instrumentation_preflight", "call": self.calls}
-        out = self.results.pop(0)
-        if isinstance(out, BaseException):
-            raise out
-        return out
-
-    def drain_instrumentation_report(self):
-        report, self._report = self._report, None
-        return report
-
-
-@pytest.mark.asyncio
-async def test_instrumentation_is_drained_for_a_profile_that_raised(tmp_path):
-    """A profile that raised and left no result dict still carries its own report."""
-    md = tmp_path / "analysis.md"
-    md.write_text("# Executive Summary\n", encoding="utf-8")
-    profiler = _DrainingProfiler([RuntimeError("boot")])
-
-    async def fake_ta(payload, *, session_dir):
-        return _ta_ok(md)
-
-    with (
-        patch("hyperloom.orchestrator.actions.executors.profile.profile_executor", new=profiler),
-        patch("hyperloom.orchestrator.actions.executors.trace_analyze.trace_analyze_handler", new=fake_ta),
-    ):
-        await RooflineExecutor(shared_state=_state())(_ctx(tmp_path))
-
-    runs = _recorded_action(tmp_path)["profile"]["runs"]
-    assert [run["instrumentation"] for run in runs] == [{"check_id": "instrumentation_preflight", "call": 1}]
-    assert profiler.calls == 1
-
-
-@pytest.mark.asyncio
-async def test_instrumentation_tolerates_a_profiler_without_a_report(tmp_path):
-    """The executor is reached through a module-level name a substitute can occupy; the probe must tolerate that."""
-    md = tmp_path / "analysis.md"
-    md.write_text("# Executive Summary\n", encoding="utf-8")
-
-    async def fake_profile(ctx):
-        return _profile_success()
-
-    async def fake_ta(payload, *, session_dir):
-        return _ta_ok(md)
-
-    with (
-        patch("hyperloom.orchestrator.actions.executors.profile.profile_executor", new=fake_profile),
-        patch("hyperloom.orchestrator.actions.executors.trace_analyze.trace_analyze_handler", new=fake_ta),
-    ):
-        result = await RooflineExecutor(shared_state=_state())(_ctx(tmp_path))
-
-    assert result["status"] == "succeeded"
-    assert _recorded_action(tmp_path)["profile"]["runs"][0]["instrumentation"] is None
-
-
-def test_drain_instrumentation_takes_the_report_once():
-    """Draining, not reading: a later attempt must not inherit an earlier attempt's report."""
-    from hyperloom.orchestrator.actions.executors.profile import ProfileExecutor
-    from hyperloom.orchestrator.actions.executors.serving._profile_evidence import drain_instrumentation
-
-    executor = ProfileExecutor()
-    executor._instrumentation_preflight = {"check_id": "instrumentation_preflight", "status": "passed"}
-
-    assert drain_instrumentation(executor)["status"] == "passed"
-    assert drain_instrumentation(executor) is None
-
-
-def test_drain_instrumentation_tolerates_an_executor_without_one():
-    from hyperloom.orchestrator.actions.executors.serving._profile_evidence import drain_instrumentation
-
-    assert drain_instrumentation(object()) is None
-
-
 # Exception-path cuda-graph classification
 @pytest.mark.asyncio
 async def test_profile_exception_with_capture_signature_fails_without_escalating(tmp_path):
@@ -484,23 +355,11 @@ async def test_prelude_roofline_keeps_the_baseline_report_name(tmp_path):
     assert captured["payload"].get("roofline_arm") == "baseline"
 
 
-# Auto-retry returns non-dict
 @pytest.mark.asyncio
-async def test_retry_returns_non_dict_fails_and_keeps_the_previous_analysis(tmp_path):
-    """First trace_analyze fails with a recovery hint; the auto-retry then returns a non-dict -> fail, and the analysis
-    of the previously recorded trace stays as it was.
+async def test_an_analysis_returning_a_non_dict_fails_and_keeps_the_previous_analysis(tmp_path):
+    """A trace_analyze that returns a non-dict fails the action, and the analysis of the previously recorded trace
+    stays as it was.
     """
-    fail = {
-        "status": "failed",
-        "error": "steady_state_chunk_low_quality",
-        "trace_health_warnings": [
-            {
-                "code": "steady_state_chunk_low_quality",
-                "requested_mode": "mixed",
-                "non_empty_modes": ["prefilldecode"],
-            },
-        ],
-    }
     calls = {"n": 0}
 
     async def fake_profile(ctx):
@@ -508,8 +367,6 @@ async def test_retry_returns_non_dict_fails_and_keeps_the_previous_analysis(tmp_
 
     async def fake_ta(payload, *, session_dir):
         calls["n"] += 1
-        if calls["n"] == 1:
-            return fail
         return "definitely-not-a-dict"
 
     state = _state()
@@ -531,9 +388,7 @@ async def test_retry_returns_non_dict_fails_and_keeps_the_previous_analysis(tmp_
     assert result["status"] == "failed"
     assert result["error_class"] == "trace_analyze_failed"
     assert "non-dict" in result["error"]
-    assert "N26" in result["error"]
-    assert "prefilldecode" in result["error"]
-    assert calls["n"] == 2
+    assert calls["n"] == 1
     assert state.last_profile_trace == "/prev/trace.gz"
     assert state.last_trace_analyze == {
         "trace_input": "/prev/trace.gz",
@@ -634,30 +489,13 @@ def test_resolve_framework_prefers_params(monkeypatch):
     assert exe._resolve_framework(ctx) == "sglang"
 
 
-@pytest.mark.asyncio
-async def test_the_framework_env_outranks_shared_state(tmp_path, monkeypatch):
+def test_the_framework_env_outranks_shared_state(monkeypatch):
     """Without a framework param, FRAMEWORK in the environment names the stack ahead of shared_state.framework."""
     monkeypatch.setenv("FRAMEWORK", "vllm")
     state = _state()
     state.framework = "atom"
-    md = tmp_path / "analysis.md"
-    md.write_text("# Executive Summary\n", encoding="utf-8")
-    payloads: list[dict] = []
-
-    async def fake_profile(ctx):
-        return _profile_success()
-
-    async def fake_ta(payload, *, session_dir):
-        payloads.append(payload)
-        return _ta_ok(md)
-
-    with (
-        patch("hyperloom.orchestrator.actions.executors.profile.profile_executor", new=fake_profile),
-        patch("hyperloom.orchestrator.actions.executors.trace_analyze.trace_analyze_handler", new=fake_ta),
-    ):
-        await RooflineExecutor(shared_state=state)(_ctx(tmp_path))
-
-    assert payloads[0]["framework"] == "vllm"
+    ctx = _ctx(params={"base_extra_args": ""})
+    assert RooflineExecutor(shared_state=state)._resolve_framework(ctx) == "vllm"
 
 
 async def test_orphan_reap_failure_propagates(monkeypatch, tmp_path):

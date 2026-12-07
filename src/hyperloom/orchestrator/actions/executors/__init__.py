@@ -18,8 +18,6 @@ from .workload._workload_envs import (
     materialize_benchmark_config,
 )
 from .grid._grid_base import GridVariant, VariantResult, grid_run_dirs, variant_slot
-from ._profile_setup import VLLM_PATCH_PROFILER_FIELDS
-from ._server_patcher import ensure_vllm_patched_for_tracelens
 from .grid._grid_runner import _run_grid_warmup_enabled as run_grid_warmup_enabled
 from .grid._grid_runner import GridLaunch, GridRecipe, GridStop, run_grid, teardown_variant_server
 from .serving._server_lifecycle import resolve_lifecycle_params
@@ -50,21 +48,10 @@ from .framework_change._spec_decode_pin import (
     refuse_unpinned_speculative_change,
     speculative_pin_reason,
 )
-from .patching._patch_laying import PatchedServer, is_patched_copy
-from ._profile_setup import SGLANG_PATCH_SERVER_FLAG
-from ._server_patcher import ensure_patched_copy, is_kernel_shape_tool, lay_tracelens_patch
 
 __all__ = [
     "BOOT_BUDGET_ENV",
-    "SGLANG_PATCH_SERVER_FLAG",
-    "VLLM_PATCH_PROFILER_FIELDS",
-    "PatchedServer",
-    "ensure_patched_copy",
-    "ensure_vllm_patched_for_tracelens",
     "PREFIX_CACHE_OFF_ERROR_CLASS",
-    "is_kernel_shape_tool",
-    "is_patched_copy",
-    "lay_tracelens_patch",
     "CONTEXT_COPY_REFUSAL",
     "BenchmarkTarget",
     "COOPERATIVE_REAP_BUDGET_SEC",

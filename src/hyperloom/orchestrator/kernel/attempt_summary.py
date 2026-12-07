@@ -280,7 +280,7 @@ def _top_takeaways(
 
 def build_kernel_optimization_summary(state: SharedState, session_dir: Path | str) -> dict[str, Any]:
     """Build the kernel-optimization summary for one session from its KERNEL timeline events."""
-    trace = _TraceIndex(state.last_trace_analyze.get("kernel_roofline_top15", []))
+    trace = _TraceIndex(state.last_trace_analyze.get("hot_kernels_top15", []))
     rows = [_attempt_row(attempt, trace) for attempt in _session_kernel_attempts(Path(session_dir))]
     lane_totals = {lane: _lane_totals([row for row in rows if row["lane"] == lane]) for lane in _LANES}
     totals = _totals(rows, top_candidates=len(trace.rows))

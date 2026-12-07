@@ -418,7 +418,6 @@ class TestRooflineSnapshotUnits:
         snap = rs.build_roofline_snapshot(
             snapshot_id=1,
             ts="t",
-            analysis_md_path="",
             reading=rs.RooflineReading(achieved_tok_per_sec=0.155),
             framework="xdit",
         )
@@ -430,7 +429,6 @@ class TestRooflineSnapshotUnits:
         snap = rs.build_roofline_snapshot(
             snapshot_id=1,
             ts="t",
-            analysis_md_path="",
             reading=rs.RooflineReading(achieved_tok_per_sec=0.15528),
             framework="xdit",
         )
@@ -444,7 +442,6 @@ class TestRooflineSnapshotUnits:
         snap = rs.build_roofline_snapshot(
             snapshot_id=1,
             ts="t",
-            analysis_md_path="",
             reading=rs.RooflineReading(
                 ceiling=RooflineBreakdown(
                     mem_tok_per_sec=0.0, cmp_tok_per_sec=2.0, peak_tok_per_sec=2.0, bound_kind="compute"

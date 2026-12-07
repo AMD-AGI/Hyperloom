@@ -154,7 +154,6 @@ def test_resume_carries_the_persisted_kernel_toggle(tmp_path, kernel_enabled, ex
     preflight._pin_resumed_session_args(args)
 
     assert args.no_kernel is expected_no_kernel
-    assert preflight._tracelens_required_at_preflight(args.no_kernel, False) is (not expected_no_kernel)
 
 
 @pytest.mark.parametrize(

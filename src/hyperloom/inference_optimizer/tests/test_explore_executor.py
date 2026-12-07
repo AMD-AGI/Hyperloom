@@ -705,7 +705,6 @@ def _write_atom_baseline_yaml(path: Path) -> None:
             "profiler": {
                 "torch_profiler": {"enabled": False},
                 "system_profiler": {"enabled": False},
-                "tracelens": {"enabled": False},
             },
             "gpu_selection": {"auto": False},
         },

@@ -173,7 +173,7 @@ def build_roofline_ceiling(
         return None
 
     t_cmp = compute_compute_bound_ceiling_tok_per_sec(
-        ComputeTarget(card=card, platform=gpu_type, num_gpus=num_gpus, precision_tag=precision),
+        ComputeTarget(card=card, num_gpus=num_gpus, precision_tag=precision),
         active_weight_bytes=meta.active_weight_bytes,
         weight_bytes=meta.weight_bytes,
         weight_dtype_bytes=meta.weight_dtype_bytes,

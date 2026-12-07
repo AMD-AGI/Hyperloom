@@ -33,7 +33,6 @@ from hyperloom.orchestrator.predictor.mandate import patch_mandate
 from hyperloom.orchestrator.predictor.payload import PhaseBudget, build_request
 from hyperloom.orchestrator.predictor.rows import PROVENANCE, QUEUE_DOMAIN, QUEUE_PRIORITY, proposal_rows
 from hyperloom.orchestrator.predictor.sidecars import load_sidecars
-from hyperloom.orchestrator.predictor.source_sites import load_source_sites
 from hyperloom.orchestrator.predictor.view import SessionView
 
 
@@ -154,9 +153,8 @@ class PredictorPump:
         # Before anything can raise: a request that fails is not retried at the same decision point.
         state.predictor_asked_keys.append(key)
         report_path = state.last_trace_analyze.get("analysis_md_path")
-        sites = await asyncio.to_thread(load_source_sites, report_path)
         sidecars = await asyncio.to_thread(load_sidecars, report_path)
-        request = build_request(state, sites=sites, sidecars=sidecars, budget=budget)
+        request = build_request(state, sidecars=sidecars, budget=budget)
         self._inflight = asyncio.create_task(
             asyncio.to_thread(predict, request, endpoint=conf.endpoint, timeout_sec=conf.timeout_sec)
         )
