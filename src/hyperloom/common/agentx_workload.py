@@ -157,14 +157,6 @@ def mlperf_benchmark_timeout_sec(env: Mapping[str, str] | None = None) -> float:
     return derived + AGENTX_BOOT_ALLOWANCE_SEC
 
 
-def is_canonical_agentx(env: Mapping[str, str] | None = None) -> bool:
-    """True for an AgentX run the canonical replay drives, rather than the MLPerf client."""
-    from hyperloom_common.env import env_bool
-
-    runtime = os.environ if env is None else env
-    return env_bool("HYPERLOOM_AGENTX", env=runtime) and not is_mlperf_backend(runtime)
-
-
 def agentx_concurrency(env: Mapping[str, str] | None = None) -> int:
     """The concurrency this invocation was composed for, or 0 when it pins none.
 
