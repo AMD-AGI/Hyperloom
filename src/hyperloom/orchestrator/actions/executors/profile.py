@@ -679,9 +679,16 @@ def _pd_profile_refusal(round_trace_root: str) -> dict[str, Any] | None:
 
 # Restarts the multi-node server for this profiling round, with graph-capture profiling on for a PD node-list
 # session; returns the refusal result when it failed.
-async def _restart_round_server(params: dict[str, Any], round_trace_root: str) -> dict[str, Any] | None:
+async def _restart_round_server(
+    params: dict[str, Any], round_trace_root: str, extra: Mapping[str, Any]
+) -> dict[str, Any] | None:
     from ._multi_node_env import round_server_env
-    from .serving._multi_node_server_lifecycle import RoundServer, ServerRestartFailed, restart_server_for_round
+    from .serving._multi_node_server_lifecycle import (
+        COMPUTE_BOUND_PROFILE,
+        RoundServer,
+        ServerRestartFailed,
+        restart_server_for_round,
+    )
 
     extra_server_args, extra_env = graph_capture_round(
         str(params.get("extra_server_args") or ""), _default_profile_config()
@@ -692,6 +699,7 @@ async def _restart_round_server(params: dict[str, Any], round_trace_root: str) -
             RoundServer.from_env(
                 extra_server_args,
                 str(params.get("model_path") or "").strip() or os.environ.get("MODEL_PATH") or None,
+                compute_bound=bool(extra.get(COMPUTE_BOUND_PROFILE)),
             ),
             extra_env={**round_server_env(params.get("extra_envs"), unset_envs), **extra_env} or None,
             unset_env=unset_envs or None,
@@ -1144,7 +1152,7 @@ class ProfileExecutor(BenchmarkRunExecutor):
             if refusal is not None:
                 return refusal
             task_started_unix = trace_fs_round_start(round_trace_root, task_started_unix)
-            refusal = await _restart_round_server(params, round_trace_root)
+            refusal = await _restart_round_server(params, round_trace_root, extra)
             if refusal is not None:
                 return refusal
             extra["mn_round_restarted"] = True

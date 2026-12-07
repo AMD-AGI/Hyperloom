@@ -36,7 +36,7 @@ def test_pd_restart_against_an_aggregated_state_fails_instead_of_reporting_succe
     )
 
     with pytest.raises(inf._mn_cli.ConfigurationError, match="no prefill or decode pods"):
-        inf._infera_restart_server(_restart_args(pd_mode="disaggregated"))
+        inf._infera_restart_server(_restart_args(pd_mode="disaggregated"), inf._mn_cli.RoundForward())
 
     assert fanout_calls == []
 

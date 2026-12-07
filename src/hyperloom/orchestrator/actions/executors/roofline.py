@@ -32,6 +32,7 @@ from ._multi_node_env import is_multi_node
 from ._pd_role_trace import ROLE_STEADY_STATE_MODE, hot_kernels, node_trace_summaries
 from .trace_analyze import PD_ROLE_TRACE_KEY
 from .profile import profile_trace_path
+from .serving._multi_node_server_lifecycle import COMPUTE_BOUND_PROFILE
 from .serving._profile_evidence import (
     drain_instrumentation,
     marker_hit_context,
@@ -980,14 +981,11 @@ class RooflineExecutor:
         A re-profile or re-analysis that returns a failure leaves the original analysis standing; one that raises does
         not, and the action crashes with its attempt rows already written.
         """
-        from .serving._multi_node_server_lifecycle import _COMPUTE_BOUND_PROFILE_ENV, _scoped_env
-
         log.info(
             "roofline: host-bound trace (0 hot kernels + high GPU idle); "
             "attempting one compute-bound re-profile (DP-attention stripped)"
         )
-        with _scoped_env({_COMPUTE_BOUND_PROFILE_ENV: "1"}):
-            adopted, outcome = await self._compute_bound_attempt(ctx, recorder, analysis.payload)
+        adopted, outcome = await self._compute_bound_attempt(ctx, recorder, analysis.payload)
         if recorder is not None:
             recorder.record_compute_bound_reprofile(attempted=True, adopted=adopted is not None, reason=outcome)
         return adopted
@@ -998,6 +996,7 @@ class RooflineExecutor:
         """Profile and analyse once under the compute-bound override; return the pair to adopt and why."""
         session_dir = Path(ctx.extra["session_dir"])
         cb_ctx = self._wrap_profile_ctx(ctx)
+        cb_ctx.extra[COMPUTE_BOUND_PROFILE] = True
         profile_run, cb_profile = await _compute_bound_profile(recorder, session_dir, cb_ctx)
         cb_trace = profile_trace_path(cb_profile)
         if not cb_trace:

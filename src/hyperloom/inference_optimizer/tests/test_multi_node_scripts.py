@@ -21,6 +21,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom_common import aiter_jit_cache
+from hyperloom.inference_optimizer.multi_node.cluster_access import per_round_forward_overrides
 from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
 
 
@@ -784,7 +785,7 @@ def test_rayjob_round_unset_reaches_the_server_env(monkeypatch):
     lm = _load_script_module("lm_test_env_unset", "launch_multinode.py")
     monkeypatch.setenv("HYPERLOOM_MN_UNSET_FWD_ENV", json.dumps(["SGLANG_USE_AITER", "MORI_X"]))
     monkeypatch.setenv("HYPERLOOM_MN_EXTRA_FWD_ENV", json.dumps({"MORI_X": "1"}))
-    runtime_env = mncli._forward_runtime_env(mncli.per_round_forward_overrides())
+    runtime_env = mncli._forward_runtime_env(per_round_forward_overrides())
     assert runtime_env is not None
 
     # The head pod runs with the image env plus the runtime_env vars.
@@ -810,12 +811,12 @@ def test_rayjob_round_fused_decode_mla_wins_over_the_launcher_default(monkeypatc
     monkeypatch.setenv("SGLANG_ROCM_FUSED_DECODE_MLA", "1")
 
     monkeypatch.setenv("HYPERLOOM_MN_EXTRA_FWD_ENV", json.dumps({"MORI_X": "1"}))
-    for key, value in mncli._forward_runtime_env(mncli.per_round_forward_overrides())["env_vars"].items():
+    for key, value in mncli._forward_runtime_env(per_round_forward_overrides())["env_vars"].items():
         monkeypatch.setenv(key, value)
     assert lm._subprocess_env()["SGLANG_ROCM_FUSED_DECODE_MLA"] == "0"
 
     monkeypatch.setenv("HYPERLOOM_MN_EXTRA_FWD_ENV", json.dumps({"SGLANG_ROCM_FUSED_DECODE_MLA": "1"}))
-    for key, value in mncli._forward_runtime_env(mncli.per_round_forward_overrides())["env_vars"].items():
+    for key, value in mncli._forward_runtime_env(per_round_forward_overrides())["env_vars"].items():
         monkeypatch.setenv(key, value)
     assert lm._subprocess_env()["SGLANG_ROCM_FUSED_DECODE_MLA"] == "1"
 
@@ -1432,7 +1433,9 @@ def test_multinode_launch_entrypoint_neutralizes_malicious_extra_args(monkeypatc
         ep=1,
         pd_mode="aggregated",
     )
-    ep = pod_entrypoints._build_multinode_launch_entrypoint(ns, nnodes=2, pid_dir="/tmp/pids", log_dir="/tmp/logs")
+    ep = pod_entrypoints._build_multinode_launch_entrypoint(
+        ns, nnodes=2, pid_dir="/tmp/pids", log_dir="/tmp/logs", trace_dir=""
+    )
     assert "1; touch /tmp/pwned" not in ep
     assert "'1;'" in ep
 

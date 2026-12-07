@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from hyperloom.inference_optimizer.multi_node.cluster_access import RoundForward
 from hyperloom.inference_optimizer.multi_node.state_paths import server_log_dir
 
 
@@ -95,7 +96,7 @@ def test_pods_write_where_the_client_reads(monkeypatch: pytest.MonkeyPatch, tmp_
     stale.mkdir(parents=True)
     (stale / "gpu_metrics_10.0.0.9.csv").write_text(f"{header}\n1000,999\n", encoding="utf-8")
 
-    shared = Path(infera._collect_forward_env()["HYPERLOOM_MN_SERVER_LOG_DIR"])
+    shared = Path(infera._collect_forward_env(RoundForward())["HYPERLOOM_MN_SERVER_LOG_DIR"])
     assert shared == session / "runtime" / "server_logs"
     shared.mkdir(parents=True)
     (shared / "gpu_metrics_10.0.0.1.csv").write_text(f"{header}\n1000,300\n", encoding="utf-8")

@@ -6,7 +6,10 @@ round's own envs over both, on the baseline and the grid path alike."""
 
 from __future__ import annotations
 
+import asyncio
 import json
+import os
+import subprocess
 from pathlib import Path
 from types import MappingProxyType, SimpleNamespace
 
@@ -65,7 +68,7 @@ async def _restart_grid(tmp_path: Path, variant: GridVariant | None = None) -> N
 
 async def _restart_profile(tmp_path: Path, extra_envs=None, unset_envs=()) -> None:
     params = {"extra_envs": dict(extra_envs or {}), "unset_envs": list(unset_envs), "model_path": "/models/m"}
-    assert await profile._restart_round_server(params, str(tmp_path)) is None
+    assert await profile._restart_round_server(params, str(tmp_path), {}) is None
 
 
 async def _restart_integrate(tmp_path: Path, extra_envs=None, unset_envs=()) -> None:
@@ -161,3 +164,120 @@ async def test_a_rounds_own_env_wins_over_the_pin_and_its_unset_drops_the_base(
     await restart(tmp_path, {"VLLM_ROCM_USE_AITER": "candidate"}, ["SGLANG_REF_KNOB"])
 
     assert forwarded == [{"VLLM_ROCM_USE_AITER": "candidate"}]
+
+
+# A child spawned while a restart is in flight is spawned from ``os.environ``: what it would inherit is what the
+# process environment holds at that moment.
+_RESTART_CONTROLS = (
+    "HYPERLOOM_MN_EXTRA_FWD_ENV",
+    "HYPERLOOM_MN_UNSET_FWD_ENV",
+    "HYPERLOOM_MN_PROFILE_TRACE_DIR",
+    "MULTI_NODE_RESTART_RESUME_RUNNING",
+)
+
+
+def _infera_cluster(monkeypatch) -> list[tuple[dict[str, str], dict[str, str]]]:
+    """An Infera cluster whose SSH launch records the env it forwards and the process env it was launched beside."""
+    from hyperloom.inference_optimizer.multi_node import cli, cluster_access
+    from hyperloom.inference_optimizer.multi_node._internal import external_state
+    from hyperloom.inference_optimizer.multi_node.commands import infera
+    from hyperloom.orchestrator.actions.executors import _server_patcher
+
+    state = {"backend": "infera", "nodes": 2, "worker_pod_ips": ["10.0.1.0"], "ssh_key_path": "/k", "ssh_port": 22}
+    for module in (cli, cluster_access):
+        monkeypatch.setattr(module, "_load_state", lambda: dict(state))
+    monkeypatch.setattr(cluster_access, "_save_state", lambda _state: None)
+    monkeypatch.setattr(lifecycle, "is_multi_node", lambda: True)
+    monkeypatch.setattr(lifecycle, "is_pd_session", lambda: False)
+    monkeypatch.setattr(lifecycle, "_read_state", dict)
+    monkeypatch.setattr(external_state, "external_service_url", lambda: "")
+    monkeypatch.setattr(_server_patcher, "resolve_sglang_patch_set", lambda: "none")
+    monkeypatch.setattr(infera, "_infera_ensure_frontend", lambda _state, _model: (0, []))
+    for wait in ("_wait_for_workers_ready_async", "_wait_for_server_health_async"):
+        monkeypatch.setattr(lifecycle, wait, _no_wait)
+    monkeypatch.setattr(lifecycle, "_wait_for_published_service_ready_async", _no_wait)
+    launches: list[tuple[dict[str, str], dict[str, str]]] = []
+
+    def _ssh(_state, _ip, script, **_kwargs):
+        launches.append((dict(script.env), dict(os.environ)))
+        return subprocess.CompletedProcess([], 0, stdout='{"status": "ok"}', stderr="")
+
+    monkeypatch.setattr(cluster_access, "_infera_ssh_run_script", _ssh)
+    return launches
+
+
+async def _no_wait(*_args, **_kwargs) -> None:
+    return None
+
+
+async def test_a_restart_hands_its_round_env_to_the_launch_and_leaves_the_process_env_alone(monkeypatch, tmp_path):
+    launches = _infera_cluster(monkeypatch)
+    monkeypatch.setenv("MORI_STALE", "pod-default")
+    trace_dir = str(tmp_path / "trace")
+
+    await lifecycle.restart_server_for_round(
+        lifecycle.RoundServer(framework="sglang", model_path="/models/m", tp=8, ep=1),
+        extra_env={"MORI_ROUND": "1"},
+        unset_env=["MORI_STALE"],
+        torch_profiler_dir=trace_dir,
+        force_full_restart=True,
+    )
+
+    [(launch_env, process_env)] = launches
+    assert launch_env["MORI_ROUND"] == "1"
+    assert launch_env["SGLANG_TORCH_PROFILER_DIR"] == trace_dir
+    assert "MORI_STALE" not in launch_env, "the round's unset drops a forwarded pod default"
+    assert not set(_RESTART_CONTROLS) & process_env.keys(), "a child spawned beside the launch inherits none of it"
+    assert "MORI_ROUND" not in process_env
+
+
+async def test_a_compute_bound_reprofile_strips_dp_attention_from_its_own_restart_only(monkeypatch, tmp_path):
+    """A restart from another coroutine during the re-profile window keeps its DP attention."""
+    from hyperloom.inference_optimizer.multi_node import cli
+    from hyperloom.inference_optimizer.multi_node._internal import external_state
+    from hyperloom.orchestrator.actions.executors import _server_patcher
+    from hyperloom.orchestrator.actions.executors.roofline import RooflineExecutor, _AnalysisOutcome
+    from hyperloom.orchestrator.loop.sub_agent_runner import RunnerContext
+    from hyperloom.orchestrator.state.task_registry import Task
+
+    dp_args = "--enable-dp-attention --dp-size 8"
+    monkeypatch.setenv("FRAMEWORK", "sglang")
+    monkeypatch.setenv("TP", "8")
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+    monkeypatch.setenv("HYPERLOOM_MN_RESTART_RECLAIM_RETRY", "0")
+    monkeypatch.setattr(lifecycle, "is_multi_node", lambda: True)
+    monkeypatch.setattr(lifecycle, "is_pd_session", lambda: False)
+    monkeypatch.setattr(lifecycle, "_read_state", dict)
+    monkeypatch.setattr(_multi_node_env, "_read_state", dict)
+    monkeypatch.setattr(external_state, "external_service_url", lambda: "")
+    monkeypatch.setattr(_server_patcher, "resolve_sglang_patch_set", lambda: "none")
+    monkeypatch.setenv("MODEL_PATH", "/models/reprofiled")
+    launched: dict[str, str] = {}
+
+    def _launch(ns, *_forward) -> int:
+        launched[ns.model] = ns.extra_args
+        return 1
+
+    monkeypatch.setattr(cli, "cmd_restart_server", _launch)
+    task = Task(
+        task_id="roofline", kind="roofline", state="running", params={"extra_server_args": dp_args}, idempotency_key="r"
+    )
+    ctx = RunnerContext(task=task, lease=None, extra={"session_dir": str(tmp_path), "workspace": str(tmp_path)})
+    analysis = _AnalysisOutcome(payload={"framework": "sglang"}, result={}, run_index=0)
+
+    async def _unrelated_restart() -> None:
+        with pytest.raises(lifecycle.ServerRestartFailed):
+            await lifecycle.restart_server_for_round(
+                lifecycle.RoundServer(dp_args, framework="sglang", model_path="/models/unrelated", tp=8, ep=1)
+            )
+
+    reprofile = asyncio.create_task(
+        RooflineExecutor.__new__(RooflineExecutor)._compute_bound_reprofile(ctx, None, analysis)
+    )
+    await asyncio.sleep(0)
+    await _unrelated_restart()
+    assert await reprofile is None
+
+    assert "--enable-dp-attention" not in launched["/models/reprofiled"]
+    assert "--dp-size" not in launched["/models/reprofiled"]
+    assert "--enable-dp-attention --dp-size 8" in launched["/models/unrelated"]

@@ -537,7 +537,6 @@ def test_launch_entrypoint_quotes_state_derived_paths(monkeypatch: pytest.Monkey
     """Same for the launch entrypoint's pid/log directories."""
     from hyperloom.inference_optimizer.multi_node import pod_entrypoints
 
-    monkeypatch.setenv("HYPERLOOM_MN_PROFILE_TRACE_DIR", "")
     args = argparse.Namespace(
         framework="sglang",
         model="/models/test",
@@ -548,7 +547,9 @@ def test_launch_entrypoint_quotes_state_derived_paths(monkeypatch: pytest.Monkey
         no_wait_health=False,
     )
 
-    entrypoint = pod_entrypoints._build_multinode_launch_entrypoint(args, 2, "/tmp/my pids", "/tmp/my logs")
+    entrypoint = pod_entrypoints._build_multinode_launch_entrypoint(
+        args, 2, "/tmp/my pids", "/tmp/my logs", trace_dir=""
+    )
 
     assert "--pid-dir '/tmp/my pids'" in entrypoint
     assert "--log-dir '/tmp/my logs'" in entrypoint

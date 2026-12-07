@@ -7,15 +7,13 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import json
 import logging
 import os
 import shlex
 import subprocess
-from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Iterator, Mapping
+from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 from hyperloom_common.timeutil import format_exc_brief
 from hyperloom_common.env import EnvValueError, env_flag, is_truthy
@@ -29,40 +27,16 @@ from hyperloom.inference_optimizer.multi_node._internal.server_args_safety impor
 from .._multi_node_env import _read_state, is_multi_node, is_pd_session
 from ._multi_node_restart_settings import RestartSettings, ServerRestartFailed
 
-# Scoped env flag (set by the roofline compute-bound re-profile) that tells this restart to strip DP-attention /
-# dp-size from prefill+decode+shared server args, so the profiled server runs single-rank full-batch (compute-bound).
-_COMPUTE_BOUND_PROFILE_ENV = "HYPERLOOM_MN_PROFILE_COMPUTE_BOUND"
-
-# Control variables the multi-node launcher reads out of this process' environment for one restart.
-_PROFILE_TRACE_DIR_ENV = "HYPERLOOM_MN_PROFILE_TRACE_DIR"
-_EXTRA_FWD_ENV = "HYPERLOOM_MN_EXTRA_FWD_ENV"
-_UNSET_FWD_ENV = "HYPERLOOM_MN_UNSET_FWD_ENV"
-_RESUME_RUNNING_ENV = "MULTI_NODE_RESTART_RESUME_RUNNING"
+if TYPE_CHECKING:
+    from hyperloom.inference_optimizer.multi_node.cluster_access import RoundForward
 
 # Gate for the reclaim-and-retry path in ``restart_server_for_round``: when a restart fails, best-effort remote
 # ``kill-inference`` (Infera SSH fan-out / RayJob Dashboard kill job) reclaims VRAM pinned by a crashed prior server,
 # then exactly one forced fresh restart is retried.
 _MN_RESTART_RECLAIM_RETRY_ENV = "HYPERLOOM_MN_RESTART_RECLAIM_RETRY"
 
-
-def _apply_env(values: Mapping[str, str | None]) -> None:
-    """Set each variable, removing the ones whose value is ``None``."""
-    for name, value in values.items():
-        if value is None:
-            os.environ.pop(name, None)
-        else:
-            os.environ[name] = value
-
-
-@contextmanager
-def _scoped_env(values: Mapping[str, str | None]) -> Iterator[None]:
-    """Apply each variable for the block, restoring what was there on exit."""
-    saved: dict[str, str | None] = {name: os.environ.get(name) for name in values}
-    try:
-        _apply_env(values)
-        yield
-    finally:
-        _apply_env(saved)
+# The ``ctx.extra`` key the roofline's compute-bound re-profile sets on its profile (``RoundServer.compute_bound``).
+COMPUTE_BOUND_PROFILE = "compute_bound_profile"
 
 
 def _strip_dp_parallel_flags(extra_args: str) -> str:
@@ -192,16 +166,21 @@ def _resolve_pd_args(*, tp_int: int) -> dict:
 
 @dataclass(frozen=True)
 class RoundServer:
-    """The server one multi-node round restarts; unset identity fields fall back to state.json, then env."""
+    """The server one multi-node round restarts; unset identity fields fall back to state.json, then env.
+
+    ``compute_bound`` (the roofline's compute-bound re-profile) strips DP-attention / dp-size from the prefill, decode
+    and shared server args, so the profiled server runs single-rank full-batch.
+    """
 
     extra_server_args: str = ""
     framework: str | None = None
     model_path: str | None = None
     tp: int | None = None
     ep: int | None = None
+    compute_bound: bool = False
 
     @classmethod
-    def from_env(cls, extra_server_args: str, model_path: str | None) -> RoundServer:
+    def from_env(cls, extra_server_args: str, model_path: str | None, *, compute_bound: bool = False) -> RoundServer:
         """This round's args and model on the framework, TP and EP the launch environment names."""
         return cls(
             extra_server_args,
@@ -209,6 +188,7 @@ class RoundServer:
             model_path=model_path,
             tp=int(os.environ.get("TP") or 0) or None,
             ep=int(os.environ.get("EP") or 0) or None,
+            compute_bound=compute_bound,
         )
 
 
@@ -271,17 +251,17 @@ def _uses_aiter(
     return bool(extra_env) and is_truthy(extra_env.get("SGLANG_USE_AITER"))
 
 
-# Per-variant env overrides -> forwarded to the SSH-launched sglang via
-# ``multi_node/commands/infera.py::_collect_forward_env`` (reads these control envs).
-def _restart_env_scope(extra_env: dict[str, str] | None, unset_env, torch_profiler_dir: str):
-    forwarded = json.dumps(filter_forward_env({str(k): str(v) for k, v in extra_env.items()})) if extra_env else None
-    unset_keys = [str(k).strip() for k in (unset_env or []) if str(k).strip()]
-    return _scoped_env(
-        {
-            _PROFILE_TRACE_DIR_ENV: torch_profiler_dir or None,
-            _EXTRA_FWD_ENV: forwarded,
-            _UNSET_FWD_ENV: json.dumps(unset_keys) if unset_keys else None,
-        }
+def _round_forward(extra_env: dict[str, str] | None, unset_env, torch_profiler_dir: str) -> RoundForward:
+    """What this restart hands the ranks: the round's env overrides and unsets, and its torch trace dir."""
+    # Local import to keep httpx out of the single-node import path.
+    from hyperloom.inference_optimizer.multi_node.cluster_access import RoundForward, resume_running_from_env
+
+    overrides = filter_forward_env({str(k): str(v) for k, v in extra_env.items()}) if extra_env else {}
+    unset = sorted({str(k).strip() for k in (unset_env or []) if str(k).strip()})
+    return RoundForward(
+        overrides={"set": overrides, "unset": unset},
+        trace_dir=torch_profiler_dir,
+        resume_running=resume_running_from_env(),
     )
 
 
@@ -436,14 +416,14 @@ async def restart_server_for_round(
             "restart_server_for_round: external service URL (benchmark-only, no SSH control); skipping server restart"
         )
         return
+    forward = _round_forward(extra_env, unset_env, torch_profiler_dir)
     if is_pd_session():
         from ._pd_round_server import restart_pd_round
 
         settings = _read_restart_settings(server.extra_server_args)
         async with _get_restart_lock():
             _make_profiler_dir(torch_profiler_dir)
-            with _restart_env_scope(extra_env, unset_env, torch_profiler_dir):
-                await restart_pd_round(server.extra_server_args, settings.poll_timeout_s)
+            await restart_pd_round(server.extra_server_args, settings.poll_timeout_s, forward)
         return
 
     round_args = _resolve_round_args(server)
@@ -463,68 +443,66 @@ async def restart_server_for_round(
     extra_server_args = _merge_sglang_defaults(server.extra_server_args) if fw == "sglang" else server.extra_server_args
 
     # Compute-bound profile override (multi-node only; already gated by the is_multi_node() no-op above).
-    if os.environ.get(_COMPUTE_BOUND_PROFILE_ENV, "").strip() == "1":
+    if server.compute_bound:
         extra_server_args = _strip_dp_parallel_flags(extra_server_args)
         for _pd_key in ("pd_prefill_extra_args", "pd_decode_extra_args"):
             if pd.get(_pd_key):
                 pd[_pd_key] = _strip_dp_parallel_flags(str(pd[_pd_key]))
         log.info(
-            "restart_server_for_round: compute-bound profile override active "
-            "(%s=1) — stripped DP-attention/dp-size for this capture",
-            _COMPUTE_BOUND_PROFILE_ENV,
+            "restart_server_for_round: compute-bound profile override active — stripped DP-attention/dp-size for "
+            "this capture"
         )
 
     settings = _read_restart_settings(extra_server_args)
 
     async with _get_restart_lock():
         _make_profiler_dir(torch_profiler_dir)
-        with _restart_env_scope(extra_env, unset_env, torch_profiler_dir):
-            from .._server_patcher import resolve_sglang_patch_set
+        from .._server_patcher import resolve_sglang_patch_set
 
-            await _apply_tracelens_patch_fanout(resolve_sglang_patch_set(), torch_profiler_dir, settings.poll_timeout_s)
+        await _apply_tracelens_patch_fanout(resolve_sglang_patch_set(), torch_profiler_dir, settings.poll_timeout_s)
 
-            # Local import to keep httpx out of the single-node import path.
-            from hyperloom.inference_optimizer.multi_node.cli import cmd_restart_server
+        # Local import to keep httpx out of the single-node import path.
+        from hyperloom.inference_optimizer.multi_node.cli import cmd_restart_server
 
-            # Align launch-driver poll with /health wait for JIT-heavy MoE runs.
-            poll_timeout_s, health_wait_s = _health_wait_budget(settings, extra_server_args, pd, extra_env)
-            ns = _restart_namespace(round_args, extra_server_args, poll_timeout_s, pd)
-            _log_restart_plan(round_args, pd, extra_server_args, torch_profiler_dir)
+        # Align launch-driver poll with /health wait for JIT-heavy MoE runs.
+        poll_timeout_s, health_wait_s = _health_wait_budget(settings, extra_server_args, pd, extra_env)
+        ns = _restart_namespace(round_args, extra_server_args, poll_timeout_s, pd)
+        _log_restart_plan(round_args, pd, extra_server_args, torch_profiler_dir)
 
-            # One kill+launch attempt + post-launch /health wait.
-            async def _restart_and_wait(force_full: bool) -> None:
-                """Run one restart attempt and wait for /health readiness."""
-                with _scoped_env({_RESUME_RUNNING_ENV: "0"} if force_full else {}):
-                    try:
-                        rc = await asyncio.to_thread(cmd_restart_server, ns)
-                    except Exception as exc:
-                        raise ServerRestartFailed(f"cmd_restart_server raised: {exc!r}") from exc
+        # One kill+launch attempt + post-launch /health wait.
+        async def _restart_and_wait(force_full: bool) -> None:
+            """Run one restart attempt and wait for /health readiness."""
+            attempt = replace(forward, resume_running=False) if force_full else forward
+            try:
+                rc = await asyncio.to_thread(cmd_restart_server, ns, attempt)
+            except Exception as exc:
+                raise ServerRestartFailed(f"cmd_restart_server raised: {exc!r}") from exc
 
-                if rc != 0:
-                    raise ServerRestartFailed(
-                        f"cmd_restart_server returned non-zero rc={rc} "
-                        f"(framework={fw} tp={tp_int} extra_args={extra_server_args!r})"
-                    )
+            if rc != 0:
+                raise ServerRestartFailed(
+                    f"cmd_restart_server returned non-zero rc={rc} "
+                    f"(framework={fw} tp={tp_int} extra_args={extra_server_args!r})"
+                )
 
-                # cmd_restart_server returns when actors are spawned, but a cold MoE weight-load can need 20-30 min
-                # before /health flips; poll it here so the downstream baseline doesn't fire against a not-yet-ready
-                # server.
-                try:
-                    # PD restart: ensure BOTH prefill+decode legs are /health-ready (mooncake init done) before the
-                    # frontend completions probe, so its grace does not expire against a half-ready pair.
-                    await _wait_for_workers_ready_async(settings, timeout_s=health_wait_s)
-                    await _wait_for_server_health_async(settings, timeout_s=health_wait_s)
-                    # The reachable /health above can be a pod-pinned head address; the benchmark dials the published
-                    # ClusterIP Service, whose endpoints lag readiness after a restart.
-                    await _wait_for_published_service_ready_async(settings)
-                except ServerRestartFailed as exc:
-                    _collect_worker_server_logs(_read_state(), str(exc))
-                    raise
-                except Exception as exc:
-                    _collect_worker_server_logs(_read_state(), repr(exc))
-                    raise ServerRestartFailed(f"post-launch /health wait raised: {exc!r}") from exc
+            # cmd_restart_server returns when actors are spawned, but a cold MoE weight-load can need 20-30 min
+            # before /health flips; poll it here so the downstream baseline doesn't fire against a not-yet-ready
+            # server.
+            try:
+                # PD restart: ensure BOTH prefill+decode legs are /health-ready (mooncake init done) before the
+                # frontend completions probe, so its grace does not expire against a half-ready pair.
+                await _wait_for_workers_ready_async(settings, timeout_s=health_wait_s)
+                await _wait_for_server_health_async(settings, timeout_s=health_wait_s)
+                # The reachable /health above can be a pod-pinned head address; the benchmark dials the published
+                # ClusterIP Service, whose endpoints lag readiness after a restart.
+                await _wait_for_published_service_ready_async(settings)
+            except ServerRestartFailed as exc:
+                _collect_worker_server_logs(_read_state(), str(exc))
+                raise
+            except Exception as exc:
+                _collect_worker_server_logs(_read_state(), repr(exc))
+                raise ServerRestartFailed(f"post-launch /health wait raised: {exc!r}") from exc
 
-            await _restart_with_reclaim_retry(_restart_and_wait, force_full_restart)
+        await _restart_with_reclaim_retry(_restart_and_wait, force_full_restart)
 
 
 def _log_restart_plan(round_args: tuple[str, str, int, int], pd: dict, extra_args: str, trace_dir: str) -> None:

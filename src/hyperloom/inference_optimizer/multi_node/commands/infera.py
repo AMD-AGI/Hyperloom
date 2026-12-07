@@ -64,13 +64,13 @@ def _infera_require_state() -> dict[str, Any]:
 _FORWARD_ENV_PREFIXES = ("MORI_", "SGLANG_MORI_", "SGLANG_DISAGGREGATION_", "MC_")
 
 
-def _collect_forward_env() -> dict[str, str]:
-    """Read prompt-provided tuning vars from os.environ for SSH forwarding."""
+def _collect_forward_env(forward: _mn_cli.RoundForward) -> dict[str, str]:
+    """The env the SSH-launched servers get: prompt-provided tuning vars from os.environ, then the round's own."""
     fwd = {k: v for k, v in os.environ.items() if any(k.startswith(p) for p in _FORWARD_ENV_PREFIXES)}
     # Multi-node torch profiler: the infera SSH path (unlike the RayJob path in launch_multinode.py) never pins
     # SGLANG_TORCH_PROFILER_DIR, so sglang writes traces to pod-local /tmp where the sandbox cannot read them ->
     # roofline's profile_no_trace_failed.
-    trace_dir = os.environ.get("HYPERLOOM_MN_PROFILE_TRACE_DIR", "").strip()
+    trace_dir = forward.trace_dir
     if trace_dir and "SGLANG_TORCH_PROFILER_DIR" not in fwd:
         fwd["SGLANG_TORCH_PROFILER_DIR"] = trace_dir
     # Forward no-patch shape-discovery config; the pod-side launcher sets
@@ -85,7 +85,7 @@ def _collect_forward_env() -> dict[str, str]:
             fwd[_shape_key] = _shape_val
     # Explicit per-variant overrides are forwarded verbatim regardless of prefix and take precedence over
     # prefix-matched values for the same key; the unsets are applied first so an override can reinstate a key.
-    overrides = _mn_cli.per_round_forward_overrides()
+    overrides = forward.overrides
     for key in overrides["unset"]:
         fwd.pop(key, None)
     fwd.update(overrides["set"])
@@ -105,10 +105,12 @@ def _collect_forward_env() -> dict[str, str]:
 
 @dataclass(frozen=True)
 class _FanoutOptions:
-    """How one infera command runs its SSH fan-outs: the per-pod timeout and whether pod output is echoed."""
+    """How one infera command runs its SSH fan-outs: the per-pod timeout, whether pod output is echoed, and the env
+    the launched children get (:func:`_collect_forward_env`)."""
 
     poll_timeout: int
     print_logs: bool
+    forward_env: dict[str, str]
 
 
 def _ssh_timeout_record(ip: str, port: int) -> dict[str, Any]:
@@ -127,7 +129,7 @@ def _infera_fanout_launch(
     """Ship + run launch_infera_node.py on each GPU pod over SSH."""
     poll_timeout = options.poll_timeout
     script = read_bundled_pod_python_script("launch_infera_node.py", LAUNCHER_DEPS)
-    forward_env = _collect_forward_env()
+    forward_env = options.forward_env
     if forward_env:
         info(f"{label}: forwarding {len(forward_env)} tuning env vars to SSH child")
     results: list[dict] = []
@@ -222,7 +224,8 @@ def _infera_restart_config_matches(
     args: argparse.Namespace,
     framework: str,
     pd_mode: str,
-    kv_transfer_backend: str = "",
+    *,
+    forward_overrides: dict[str, Any],
 ) -> bool:
     """Whether the requested restart matches the last successful Infera launch."""
     base_match = (
@@ -235,18 +238,22 @@ def _infera_restart_config_matches(
         == _mn_cli._normalize_extra_args(getattr(args, "extra_args", ""))
         # The servers were launched over SSH with these, so a round that changes only them needs a relaunch to take
         # effect; resuming would benchmark the previous environment and report the new one.
-        and state.get("last_restart_forward_env") == _mn_cli.per_round_forward_overrides()
+        and state.get("last_restart_forward_env") == forward_overrides
     )
     if not base_match:
         return False
-    if pd_mode != "disaggregated":
-        return True
+    return pd_mode != "disaggregated" or _pd_restart_matches(state, args)
+
+
+def _pd_restart_matches(state: dict[str, Any], args: argparse.Namespace) -> bool:
+    """Whether a disaggregated restart asks for the PD topology and transfer backend last launched."""
     for name, unset in _PD_ROLE_OVERRIDES.items():
         if (state.get(f"last_restart_{name}") or unset) != getattr(args, name):
             return False
     # Compare effective PD topology (CLI explicit > pod-list inference), not raw CLI zeros left unset by the operator.
     prefill_n, decode_n = _pd_role_pod_counts(state)
     args_pn, args_dn = _resolve_pd_node_counts(args, state)
+    kv_transfer_backend = getattr(args, "pd_transfer_backend", "") or ""
     return (
         args_pn == (state.get("last_restart_pd_prefill_nodes") or prefill_n)
         and args_dn == (state.get("last_restart_pd_decode_nodes") or decode_n)
@@ -361,7 +368,9 @@ def _infera_launch_workers(
     return rc, {"worker": results}
 
 
-def _record_last_restart(state: dict[str, Any], args: argparse.Namespace, framework: str, pd_mode: str) -> None:
+def _record_last_restart(
+    state: dict[str, Any], args: argparse.Namespace, framework: str, pd_mode: str, forward_overrides: dict[str, Any]
+) -> None:
     """Stamp the launched config onto ``state`` for the next restart's resume fast-path."""
     state["last_restart_framework"] = framework
     state["last_restart_model"] = args.model
@@ -369,7 +378,7 @@ def _record_last_restart(state: dict[str, Any], args: argparse.Namespace, framew
     state["last_restart_ep"] = int(getattr(args, "ep", 1) or 1)
     state["last_restart_pd_mode"] = pd_mode
     state["last_restart_extra_args"] = _mn_cli._normalize_extra_args(getattr(args, "extra_args", ""))
-    state["last_restart_forward_env"] = _mn_cli.per_round_forward_overrides()
+    state["last_restart_forward_env"] = forward_overrides
 
 
 def _infera_ensure_frontend(state: dict[str, Any], model: str) -> tuple[int, list[dict]]:
@@ -402,7 +411,7 @@ def _infera_ensure_frontend(state: dict[str, Any], model: str) -> tuple[int, lis
     return rc_total, results
 
 
-def _infera_restart_server(args: argparse.Namespace) -> int:
+def _infera_restart_server(args: argparse.Namespace, forward: _mn_cli.RoundForward) -> int:
     """Infera restart: SSH fan-out launch_infera_node.py to every worker pod."""
     state = _infera_require_state()
     framework = (args.framework or state.get("framework") or "sglang").lower()
@@ -426,18 +435,16 @@ def _infera_restart_server(args: argparse.Namespace) -> int:
     # Empty is a valid answer: it leaves the flag off so sglang picks its own default, which is the backend preferred
     # on this fabric anyway.
     kv = getattr(args, "pd_transfer_backend", "") or ""
-    fanout = _FanoutOptions(_mn_cli._poll_timeout_from_args(args), getattr(args, "print_logs", False))
+    fanout = _FanoutOptions(
+        _mn_cli._poll_timeout_from_args(args), getattr(args, "print_logs", False), _collect_forward_env(forward)
+    )
 
     # Resume fast-path (parity with the RayJob path): if this restart's config matches the last successful launch AND
     # every GPU pod's prior server is still alive, skip the SSH kill+relaunch (which re-triggers a multi-minute MoE
     # cold start).
-    resume_enabled = os.environ.get("MULTI_NODE_RESTART_RESUME_RUNNING", "1").strip().lower() not in (
-        "0",
-        "false",
-        "no",
-        "off",
-    )
-    if resume_enabled and _infera_restart_config_matches(state, args, framework, pd_mode, kv):
+    if forward.resume_running and _infera_restart_config_matches(
+        state, args, framework, pd_mode, forward_overrides=forward.overrides
+    ):
         probe_timeout = min(30, max(10, int(fanout.poll_timeout)))
         if _infera_servers_alive(state, infera_support.gpu_ssh_targets_from_state(state), timeout=probe_timeout):
             info(
@@ -453,7 +460,7 @@ def _infera_restart_server(args: argparse.Namespace) -> int:
             )
             return 0 if rc == 0 else 1
 
-    drop_graph_captures()
+    drop_graph_captures(forward.trace_dir)
     if pd_mode == "disaggregated":
         rc_total, all_results = _infera_launch_pd_groups(state, args, framework, kv, fanout)
     else:
@@ -461,7 +468,7 @@ def _infera_restart_server(args: argparse.Namespace) -> int:
     rc, all_results["router"] = _infera_ensure_frontend(state, args.model)
     rc_total = rc_total or rc
 
-    _record_last_restart(state, args, framework, pd_mode)
+    _record_last_restart(state, args, framework, pd_mode, forward.overrides)
     _mn_cli._save_state(state)
     print(
         json.dumps(
@@ -488,7 +495,11 @@ def _infera_kill_inference(args: argparse.Namespace) -> int:
         launch_args,
         gpu_targets,
         label="kill",
-        options=_FanoutOptions(_mn_cli._poll_timeout_from_args(args), getattr(args, "print_logs", False)),
+        options=_FanoutOptions(
+            _mn_cli._poll_timeout_from_args(args),
+            getattr(args, "print_logs", False),
+            _collect_forward_env(_mn_cli.RoundForward.from_env()),
+        ),
     )
     print(
         json.dumps(

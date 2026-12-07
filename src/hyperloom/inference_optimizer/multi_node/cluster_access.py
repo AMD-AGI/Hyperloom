@@ -11,7 +11,7 @@ import os
 import subprocess
 import time
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -269,3 +269,33 @@ def per_round_forward_overrides() -> dict[str, Any]:
             unset = sorted({str(k).strip() for k in parsed_unset if str(k).strip()})
 
     return {"set": overrides, "unset": unset}
+
+
+@dataclass(frozen=True)
+class RoundForward:
+    """What one server restart hands the ranks on top of its server args.
+
+    The coordinator builds one for each restart; the ``restart-server`` command reads it from its own environment
+    (:meth:`from_env`).
+    """
+
+    #: The round's env, ``{"set": {...}, "unset": [...]}`` as :func:`per_round_forward_overrides` parses it.
+    overrides: dict[str, Any] = field(default_factory=lambda: {"set": {}, "unset": []})
+    #: The shared dir the servers write torch traces to; ``""`` on a round that does not profile.
+    trace_dir: str = ""
+    #: Whether a launch matching the last one may be kept instead of killed and relaunched.
+    resume_running: bool = True
+
+    @classmethod
+    def from_env(cls) -> RoundForward:
+        """The forwarding the ``restart-server`` command was started with."""
+        return cls(
+            overrides=per_round_forward_overrides(),
+            trace_dir=os.environ.get("HYPERLOOM_MN_PROFILE_TRACE_DIR", "").strip(),
+            resume_running=resume_running_from_env(),
+        )
+
+
+def resume_running_from_env() -> bool:
+    """``$MULTI_NODE_RESTART_RESUME_RUNNING``: whether a restart may keep a matching launch (default yes)."""
+    return os.environ.get("MULTI_NODE_RESTART_RESUME_RUNNING", "1").strip().lower() not in ("0", "false", "no", "off")

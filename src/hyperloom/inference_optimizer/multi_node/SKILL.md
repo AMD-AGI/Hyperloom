@@ -269,8 +269,8 @@ in-flight launch (`MULTI_NODE_RESTART_RESUME_RUNNING=1`, default).
   the SSH fan-out). It confirms the cause rather than fixing it: TCP is far
   slower, and the lasting fix is working RDMA on the pods, or the pin in the
   platform's create-time pod env. Do not export `HYPERLOOM_MN_EXTRA_FWD_ENV`
-  yourself: each restart sets or clears that variable for its own round, so a
-  value exported before `optimize` does not reach a restarted server.
+  yourself: each restart of `optimize` passes its own round's env, so a value
+  exported before `optimize` does not reach a restarted server.
 * **Variant aborts with no benchmark output** → read the variant's packet
   `<session_dir>/reports/failures/<failure_id>.json` (`error_class`,
   `error_excerpt`, `server_log_path`; one per variant that was not measured)

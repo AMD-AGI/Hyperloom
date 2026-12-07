@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import shlex
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -180,8 +179,13 @@ def _build_multinode_launch_entrypoint(
     nnodes: int,
     pid_dir: str,
     log_dir: str,
+    *,
+    trace_dir: str,
 ) -> str:
-    """Compose the head-pod entrypoint that spawns one rank per node via heredoc-embedded launch_multinode.py."""
+    """Compose the head-pod entrypoint that spawns one rank per node via heredoc-embedded launch_multinode.py.
+
+    ``trace_dir`` is the round's shared torch trace dir; empty, the servers get no ``--torch-profiler-dir``.
+    """
     py = read_bundled_pod_python_script("launch_multinode.py", LAUNCHER_DEPS)
     wait_flag = "--no-wait-health" if args.no_wait_health else ""
     try:
@@ -191,8 +195,8 @@ def _build_multinode_launch_entrypoint(
         )
     except ServerArgsRejected as exc:
         raise RuntimeError(str(exc)) from exc
-    # Pin SGLANG_TORCH_PROFILER_DIR to a shared-FS path from env; empty => skip the flag.
-    profiler_dir = os.environ.get("HYPERLOOM_MN_PROFILE_TRACE_DIR", "").strip()
+    # Pin SGLANG_TORCH_PROFILER_DIR to the round's shared-FS path; empty => skip the flag.
+    profiler_dir = trace_dir.strip()
     profiler_arg = f"--torch-profiler-dir {shlex.quote(str(profiler_dir))} " if profiler_dir else ""
     # Expert-parallel size; ep <= 1 emits no flag.
     ep_arg = f"--ep {args.ep} " if args.ep > 1 else ""
