@@ -20,9 +20,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom_common import weight_prefetch as wp
-from hyperloom_common.env import EnvValueError
 from hyperloom_common.weight_prefetch import (
-    WEIGHT_PREFETCH_ENV,
     LinuxHost,
     Memory,
     WeightPrefetch,
@@ -962,18 +960,12 @@ def test_an_outcome_that_cannot_be_written_is_logged(tmp_path, caplog) -> None:
     assert caplog.records and caplog.records[0].exc_info is not None
 
 
-def test_it_is_off_unless_the_environment_turns_it_on(tmp_path, machine) -> None:
+def test_a_started_prefetch_reads_the_checkpoint(tmp_path, machine) -> None:
     sizes = _names(1, GIB)
     model = _model(tmp_path, sizes)
     host = FakeHost(sizes)
     machine(host)
-    assert start_weight_prefetch(str(model), {}) is None
-    assert start_weight_prefetch(str(model), {WEIGHT_PREFETCH_ENV: "0"}) is None
-    assert start_weight_prefetch(str(model), {WEIGHT_PREFETCH_ENV: "false"}) is None
-    with pytest.raises(EnvValueError, match=WEIGHT_PREFETCH_ENV):
-        start_weight_prefetch(str(model), {WEIGHT_PREFETCH_ENV: "ture"})
-
-    prefetch = start_weight_prefetch(str(model), {WEIGHT_PREFETCH_ENV: "1"})
+    prefetch = start_weight_prefetch(str(model))
     assert prefetch is not None
     assert host.read_seen.wait(10.0)
     prefetch.stop("ready")
@@ -981,11 +973,10 @@ def test_it_is_off_unless_the_environment_turns_it_on(tmp_path, machine) -> None
 
 
 def test_a_model_that_is_not_a_directory_reads_nothing_and_says_so(tmp_path, machine) -> None:
-    on = {WEIGHT_PREFETCH_ENV: "1"}
     host = FakeHost({})
     machine(host)
     for model in ("org/model-name", str(tmp_path / "missing")):
-        prefetch = start_weight_prefetch(model, on)
+        prefetch = start_weight_prefetch(model)
         assert prefetch is not None and prefetch.join(10.0)
         assert prefetch.outcome.skipped == "the model is not a local directory"
     assert host.reads == []
@@ -999,7 +990,7 @@ def test_a_thread_that_cannot_start_starts_nothing(tmp_path, machine, monkeypatc
 
     monkeypatch.setattr(threading.Thread, "start", refuse)
     with caplog.at_level(logging.WARNING, logger=wp.__name__):
-        assert start_weight_prefetch(str(tmp_path), {WEIGHT_PREFETCH_ENV: "1"}) is None
+        assert start_weight_prefetch(str(tmp_path)) is None
     assert caplog.records[0].exc_info is not None
 
 
