@@ -29,7 +29,7 @@ _INFERENCE_PORT = 8888
 # external URL is mode-independent).
 _PD_PREFILL_PORT = 30000
 _PD_DECODE_PORT = 30001
-# Default collective port ($RAYJOB_DIST_INIT_PORT else 29500).
+# Default collective port.
 _DEFAULT_DIST_INIT_PORT = 29500
 # vLLM PD connectors named in ``--pd-transfer-backend`` help.
 _VLLM_KV_CONNECTORS: frozenset[str] = frozenset(
@@ -665,9 +665,8 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--dist-init-port",
         type=int,
-        default=int(os.environ.get("RAYJOB_DIST_INIT_PORT") or _DEFAULT_DIST_INIT_PORT),
-        help=f"sglang collective rendezvous port (default {_DEFAULT_DIST_INIT_PORT}, "
-        f"resolution: --dist-init-port > $RAYJOB_DIST_INIT_PORT > {_DEFAULT_DIST_INIT_PORT})",
+        default=_DEFAULT_DIST_INIT_PORT,
+        help=f"sglang collective rendezvous port (default {_DEFAULT_DIST_INIT_PORT})",
     )
     p.add_argument("--no-wait-health", action="store_true", help="don't poll /health on rank 0 before returning")
     p.add_argument("--extra-args", default="", help="extra args appended verbatim to the framework launcher")

@@ -678,7 +678,7 @@ def test_pd_decode_dist_init_port_derives_from_prefill():
     assert not hasattr(lm, "_PD_DECODE_DIST_INIT_PORT"), (
         "_PD_DECODE_DIST_INIT_PORT was reintroduced — decode port must "
         "derive from args.dist_init_port + 1, not a separate constant, "
-        "or override of $RAYJOB_DIST_INIT_PORT silently collides."
+        "or override of --dist-init-port silently collides."
     )
 
 
