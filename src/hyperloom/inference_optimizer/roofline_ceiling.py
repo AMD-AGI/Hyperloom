@@ -62,6 +62,10 @@ _RADEON8060S_PEAK_TFLOPS: dict[str, float] = {
     "fp32": 2.2,
     "float32": 2.2,
 }
+# radeon820m (gfx1153) is intentionally absent. The 8060S peaks were measured
+# on a 32 CU Strix Halo part and do not apply to a 4 CU Krackan 2E APU. A
+# missing row makes the ceiling helpers return 0 / None until this board is
+# measured.
 HW_SPECS: dict[str, dict[str, Any]] = {
     "radeon8060s": {
         # GPU-visible carveout from unified LPDDR5X, not a dedicated pool, and

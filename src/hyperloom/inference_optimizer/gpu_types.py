@@ -23,6 +23,7 @@ _GFX_TO_RUNNER: dict[str, str] = {
     "gfx942": "mi300x",
     "gfx950": "mi355x",
     "gfx1151": "radeon8060s",
+    "gfx1153": "radeon820m",
 }
 
 #: rocm-smi ``Card SKU`` fragment -> gpu_type, for boards whose product name does
@@ -31,6 +32,11 @@ _GFX_TO_RUNNER: dict[str, str] = {
 #: cannot identify it and only the SKU distinguishes the part.
 _SKU_TO_GPU_TYPE: dict[str, str] = {
     "STRXLGEN": "radeon8060s",
+    # Krackan 2E IFWI / 820M marketing name. The gfx1153 torch probe above is
+    # the path that hits when rocm-smi prints only "AMD Radeon Graphics".
+    "KRACKAN2E": "radeon820m",
+    "KRK2EGENERIC": "radeon820m",
+    "820M": "radeon820m",
 }
 
 #: Re-exported from ``hyperloom.common`` so provenance and this module cannot

@@ -93,6 +93,7 @@ def _arch_phrase(gpu_arch: str) -> str:
         "gfx950": "MI355X",
         "gfx942": "MI300X/MI325X",
         "gfx1151": "Radeon 8060S",
+        "gfx1153": "Radeon 820M",
     }.get(arch, "")
     if not arch:
         return "an AMD ROCm GPU"

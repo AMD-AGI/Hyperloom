@@ -17,11 +17,15 @@ AMD_GPU_DISPATCH_IDENTITIES: dict[str, tuple[str, int]] = {
     # CDNA rows this identity never selects an AITER dispatch target, because
     # AITER has no RDNA build.
     "radeon8060s": ("gfx1151", 32),
+    # Krackan 2E / gfx1153. amd-smi on HYD-KOR-KRA2e-02 (device 0x1902) reports
+    # 4 CUs. The Radeon 820M bin of the same ISA reports 2. One runner covers
+    # the ISA; the count here is the 4 CU engineering sample.
+    "radeon820m": ("gfx1153", 4),
 }
 
 #: gfx arches without an AITER build. Callers that would otherwise assume an
 #: AITER operator path from a dispatch identity must check this first.
-NON_AITER_GFX_ARCHES: frozenset[str] = frozenset({"gfx1151"})
+NON_AITER_GFX_ARCHES: frozenset[str] = frozenset({"gfx1151", "gfx1153"})
 
 
 def gfx_arch_for_gpu_type(gpu_type: str | None) -> str | None:

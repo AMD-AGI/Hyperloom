@@ -19,7 +19,7 @@ MI355X_ONLY: frozenset[str] = frozenset({"mxfp4", "mxfp4_fp8"})
 # MXFP4 in hardware, so every scheme here would fall back to an emulated path
 # that costs more than the bf16 baseline it replaces. Offering none is the
 # honest answer; the alternative is a session spending its budget proving that.
-UNQUANTIZED_ONLY_GPUS: frozenset[str] = frozenset({"radeon8060s"})
+UNQUANTIZED_ONLY_GPUS: frozenset[str] = frozenset({"radeon8060s", "radeon820m"})
 
 # argparse ``choices=`` for the structured CLI flag (``none`` = no quantization).
 QUANT_SCHEME_CHOICES: list[str] = [NO_QUANTIZATION, *SUPPORTED_SCHEMES]

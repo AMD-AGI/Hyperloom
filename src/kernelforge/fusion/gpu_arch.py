@@ -14,11 +14,13 @@ _ARCH_ALIASES = {
     "gfx942": "gfx942",
     "gfx950": "gfx950",
     "gfx1151": "gfx1151",
+    "gfx1153": "gfx1153",
     "mi300x": "gfx942",
     "mi308x": "gfx942",
     "mi325x": "gfx942",
     "mi355x": "gfx950",
     "radeon8060s": "gfx1151",
+    "radeon820m": "gfx1153",
 }
 _GFX_RE = re.compile(r"\bgfx[0-9a-f]+\b", re.IGNORECASE)
 
