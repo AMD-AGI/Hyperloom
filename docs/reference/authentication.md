@@ -31,11 +31,21 @@ Hyperloom needs at most two classes of configuration:
    is writable, otherwise to `session/` under the current directory); setup
    writes the runtime env files and updates `.env`.
 
-Hyperloom never borrows one provider's key or endpoint for the other. A side is
-configured by `ANTHROPIC_BASE_URL` + `ANTHROPIC_API_KEY`, or by
-`OPENAI_BASE_URL` + `OPENAI_API_KEY`, or both. A side you leave unset
-disables the features that speak its protocol; a half-configured side fails
+A side is configured by `ANTHROPIC_BASE_URL` + `ANTHROPIC_API_KEY`, or by
+`OPENAI_BASE_URL` + `OPENAI_API_KEY`, or both. A half-configured side fails
 preflight rather than being silently completed from the other provider.
+
+One fallback is deliberate: the OpenAI-side clients Hyperloom runs itself (the
+Codex backend and every role that runs on it, and the gateway the DeepSeek
+Harness is pointed at) take the Anthropic side's gateway when the OpenAI side is
+unset, because AMD's LLM gateway serves both protocols behind one key. They use
+`OPENAI_API_KEY`, else `ANTHROPIC_AUTH_TOKEN`, else `ANTHROPIC_API_KEY`; and
+`OPENAI_BASE_URL`, else `ANTHROPIC_BASE_URL` with a final `/Anthropic` or
+`/Unified` segment turned into `/Unified/v1`, sending `ANTHROPIC_CUSTOM_HEADERS`
+when `OPENAI_CUSTOM_HEADERS` is unset. Any other Anthropic endpoint (for example
+`https://api.anthropic.com`) has no OpenAI-compatible line, so set the OpenAI
+side explicitly to use those features there. Nothing is taken the other way: the
+Anthropic side never falls back to the OpenAI one.
 
 No key is derived for you under any other name. The one value the inference
 optimizer CLI preflight still fills is `LLM_API_BASE`, which addresses an
