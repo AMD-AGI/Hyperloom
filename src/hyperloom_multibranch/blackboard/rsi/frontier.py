@@ -53,7 +53,6 @@ from hyperloom_multibranch.contracts.blackboard.records import (
     BranchProgress,
     FrontierScore,
     LineageEvent,
-    LineageView,
     BlackboardSnapshot,
     OpShares,
     TestRecord,
@@ -525,9 +524,6 @@ class FrontierScoring(ProgressQuery):
         snapshot = await self.blackboard.snapshot()
         rule = self.stop_rule() if self.stop_rule is not None else None
         return score_progress(snapshot, self.history, self.policy, rule)
-
-    async def lineage(self) -> LineageView:
-        return (await self.blackboard.snapshot()).lineage
 
 
 __all__ = [

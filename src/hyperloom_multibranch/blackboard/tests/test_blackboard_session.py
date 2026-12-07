@@ -60,7 +60,7 @@ async def test_manifest_fingerprints_keep_every_activity_in_order(open_as: Open)
     await scheduler.write_manifest_fingerprint(first)
     await scheduler.write_manifest_fingerprint(second)
 
-    assert await open_as(Role.OBSERVER).manifest_fingerprints() == (first, second)
+    assert (await open_as(Role.OBSERVER).snapshot()).fingerprints == (first, second)
     assert [hit.summary for hit in await open_as(Role.OBSERVER).search("manifest")] == [
         "manifest of act-2: 0 prompts, 0 policies",
         "manifest of act-1: 1 prompts, 1 policies",

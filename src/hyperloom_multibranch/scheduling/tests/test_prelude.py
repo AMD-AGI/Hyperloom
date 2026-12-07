@@ -267,7 +267,7 @@ async def test_prelude_starts_no_process_and_roots_on_the_checkout_with_root_tes
     assert (component.upstream_ref, component.patches) == (head_of(framework), ())
     assert (recipe.launch, recipe.base_image_digest) == (LaunchConfig(), IMAGE)
     assert json.loads(layout.root_recipe.read_text()) == recipe.to_document()
-    lineage_root = (await _blackboard(layout).lineage()).commit(root)
+    lineage_root = (await _blackboard(layout).snapshot()).lineage.commit(root)
     assert lineage_root is not None
     assert (lineage_root.branch, lineage_root.recipe_digest) == (INTEGRATION_BRANCH, recipe.digest())
     baseline_tests, [profile] = (

@@ -507,7 +507,6 @@ async def test_the_scoring_is_the_blackboards_progress_query(tmp_path: Path) -> 
     played = {row.branch: row for row in await ruled.progress()}
 
     assert rows["s1"].frontier is not None and rows["s1"].frontier.expected_gain_pct == pytest.approx(4.0)
-    assert (await scoring.lineage()) == (await blackboard.lineage())
     assert STALLED_COMPONENT not in rows["s1"].frontier.components
     assert played["s1"].frontier is not None and STALLED_COMPONENT in played["s1"].frontier.components
 
