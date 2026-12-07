@@ -48,12 +48,12 @@
 # InferenceSuite
 /src/inference_suite/                                           @AMD-AGI/SaFE
 
-# TraceLens Agent integration
-/src/hyperloom/orchestrator/trace_analysis/tracelens_analysis.py        @tsrikris @devalshahamd @AMD-AGI/SaFE
-/src/hyperloom/orchestrator/trace_analysis/tracelens_skill_runner.py    @tsrikris @devalshahamd @AMD-AGI/SaFE
-/src/hyperloom/orchestrator/trace_analysis/_idle_gate.py                @tsrikris @devalshahamd @AMD-AGI/SaFE
-/src/hyperloom/orchestrator/trace_analysis/tracelens_arch_benchmark.py  @devalshahamd @AMD-AGI/SaFE
-/docs/components/tracelens.md                                           @tsrikris @devalshahamd @AMD-AGI/SaFE
+# TraceLens Agent integration (the optional TraceLens report)
+/src/hyperloom/orchestrator/trace_analysis/tracelens/tracelens_analysis.py        @tsrikris @devalshahamd @AMD-AGI/SaFE
+/src/hyperloom/orchestrator/trace_analysis/tracelens/tracelens_skill_runner.py    @tsrikris @devalshahamd @AMD-AGI/SaFE
+/src/hyperloom/orchestrator/trace_analysis/tracelens/_idle_gate.py                @tsrikris @devalshahamd @AMD-AGI/SaFE
+/src/hyperloom/orchestrator/trace_analysis/tracelens/tracelens_arch_benchmark.py  @devalshahamd @AMD-AGI/SaFE
+/docs/components/tracelens.md                                                     @tsrikris @devalshahamd @AMD-AGI/SaFE
 
 # Profile and roofline executors
 /src/hyperloom/orchestrator/actions/executors/profile.py           @devalshahamd @haofrank @AMD-AGI/SaFE

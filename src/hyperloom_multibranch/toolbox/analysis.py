@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""What a specialist may start from the MCP service: ``tracelens`` and ``roofline`` on its own branch's commit,
+"""What a specialist may start from the MCP service: ``trace`` on its own branch's commit,
 ``knob_tune`` on the pinned commit of a component the toolbox builds,
 and ``upstream_pr_search`` on an upstream repository, those of them the toolbox's tool registry serves
 (:attr:`AnalysisStarter.analysis_tools`).
@@ -10,7 +10,7 @@ The caller names the tool and its own parameters. The commit the analysis is abo
 head of the caller's branch in the experiment repository, read here. ``profile_request_id`` is kept only when the
 blackboard holds a PROFILE test of that id of that commit's recipe, whichever branch asked for it: a profile describes
 a recipe, and ``submit_test`` refuses a second profile of a recipe with the id of the first (``profile_exists``). The
-trace and the trace splitter's workload hints are that profile test's own: the caller names neither. A point that names no
+trace and the workload hints of its graded wave are that profile test's own: the caller names neither. A point that names no
 prompt and output length (an AgentX replay) has its phase windows weighted by the lengths the session's baseline
 measured (:mod:`~.tools.baseline_lengths`), which the caller names no more than the hints.
 A ``knob_tune`` request is about the pinned commit its builds start from, not the branch's: it names the knob, the
@@ -38,13 +38,12 @@ from hyperloom_multibranch.toolbox.tools.baseline_lengths import baseline_length
 from hyperloom_multibranch.toolbox.tools.knob_tune import KNOB_TUNE_TOOL
 from hyperloom_multibranch.toolbox.tools.knob_tune import check_params as check_knob_params
 from hyperloom_multibranch.toolbox.tools.op_shares import COMMIT_PARAM, PROFILE_REQUEST_PARAM
-from hyperloom_multibranch.toolbox.tools.phase_mix import ISL_KEY, MEASURED_LENGTH_KEYS, OSL_KEY
-from hyperloom_multibranch.toolbox.tools.roofline import ROOFLINE_TOOL, TRACELENS_TOOL
-from hyperloom_multibranch.toolbox.tools.tracelens_report import WORKLOAD_HINTS, split_hint
+from hyperloom.orchestrator.trace_analysis.hl_trace.phase_mix import ISL_KEY, MEASURED_LENGTH_KEYS, OSL_KEY
+from hyperloom_multibranch.toolbox.tools.trace import TRACE_TOOL, WORKLOAD_HINTS, split_hint
 from hyperloom_multibranch.toolbox.tools.upstream_pr import UPSTREAM_PR_TOOL, build_search
 
 #: The ceiling of what a specialist may start; the toolbox serves those of them its registry holds, never more.
-ANALYSIS_TOOLS = (TRACELENS_TOOL, ROOFLINE_TOOL, KNOB_TUNE_TOOL, UPSTREAM_PR_TOOL)
+ANALYSIS_TOOLS = (TRACE_TOOL, KNOB_TUNE_TOOL, UPSTREAM_PR_TOOL)
 CODE_TOOL_NOT_ALLOWED = "tool_not_allowed"
 CODE_SERVER_OWNED_PARAM = "server_owned_param"
 CODE_COMMIT_UNKNOWN = "commit_unknown"
@@ -57,7 +56,7 @@ TRACE_INPUT_PARAM = "trace_input"
 #: The YAML the grid runner wrote for each point a test ran, in the test's landed directory.
 _POINT_CONFIG_GLOB = "variant_*/config.yaml"
 _POINT_CONFIG_MAX_BYTES = 1 << 20
-SPLIT_HINT_PARAMS = tuple(key for _, key, _ in WORKLOAD_HINTS)
+SPLIT_HINT_PARAMS = tuple(key for key, _ in WORKLOAD_HINTS)
 #: What the server sets from the branch's commit and the profile test a request names, never the caller.
 _SERVER_OWNED_PARAMS = frozenset(
     {COMMIT_PARAM, PROFILE_REQUEST_PARAM, TRACE_INPUT_PARAM, *SPLIT_HINT_PARAMS, *MEASURED_LENGTH_KEYS}
@@ -165,19 +164,18 @@ def _point_envs(path: Path, root: Path) -> Mapping[str, Any]:
 
 
 def point_split_hints(point: Path, root: Path) -> dict[str, str]:
-    """The workload hints (the splitter's, and the prompt length the op shares are weighted by), by request key, read from
+    """The workload hints the op shares are weighted by, by request key, read from
     the point YAML at ``point`` inside ``root``.
 
-    A point that cannot be read, a missing variable or a value the splitter would not take gives no hint for it, and the
-    splitter then picks its window without that hint (a report without the workload has no op shares to weight).
+    A point that cannot be read, a missing variable or a value out of range gives no hint for it (a digest without the workload has no op shares to weight).
     """
     envs = _point_envs(point, root.resolve())
-    found = {key: split_hint(flag, envs[name]) for flag, key, name in WORKLOAD_HINTS if name in envs}
+    found = {key: split_hint(name, envs[name]) for key, name in WORKLOAD_HINTS if name in envs}
     return {key: hint for key, hint in found.items() if hint is not None}
 
 
 def _split_hints(record: TestRecord, root: Path | None) -> dict[str, str]:
-    """The splitter's hints from the point the PROFILE ``record`` measured.
+    """The workload hints from the point the PROFILE ``record`` measured.
 
     The record's landed test directory (``output_dir``, relative to ``root``) holds the point YAML the profile test ran,
     in the signed bundle. A profile test runs one point: a directory without exactly one gives no hint.
@@ -231,7 +229,7 @@ async def analysis_request(
 
     With a verified ``profile_request_id`` the ``trace_input`` is the record's own trace (see :func:`_trace_input`,
     resolved against ``trace_root``); the caller never names one, because the trace must be that profile's. The same
-    holds for the ``split_*`` hints tracelens' splitter takes: they are the workload of the point that profile measured
+    holds for the ``split_*`` workload hints: they are the workload of the point that profile measured
     (see :func:`_split_hints`), and for the lengths measured on the baseline that weight a point naming none
     (see :func:`_workload_hints`).
     """
@@ -259,7 +257,7 @@ async def analysis_request(
     params = {**ask.params, COMMIT_PARAM: commit, PROFILE_REQUEST_PARAM: ask.profile_request_id}
     if records is not None and record is not None:
         params[TRACE_INPUT_PARAM] = _trace_input(record, trace_root)
-        if ask.tool == TRACELENS_TOOL:
+        if ask.tool == TRACE_TOOL:
             params.update(await _workload_hints(records, record, trace_root))
     return ToolRequest(ask.tool, ask.branch, params)
 

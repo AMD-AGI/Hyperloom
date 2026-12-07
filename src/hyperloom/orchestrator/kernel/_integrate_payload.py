@@ -50,25 +50,6 @@ def _preapplied_snapshot_payload(payload: dict) -> dict:
     return {**payload, "snapshot_dir": str(snapshot)}
 
 
-def _find_selected_kernel_source(state: Any, kernel_id: str) -> str:
-    """Look up a kernel's source file from the last trace-analyze result.
-
-    Searches ``state.last_trace_analyze`` (preferring ``hot_kernels_top15``,
-    falling back to ``hot_kernels``) for the entry matching ``kernel_id``.
-    """
-    kernels = (
-        (state.last_trace_analyze or {}).get("hot_kernels_top15")
-        or (state.last_trace_analyze or {}).get("hot_kernels")
-        or []
-    )
-    for item in kernels:
-        if not isinstance(item, dict):
-            continue
-        if str(item.get("kernel_id") or "") == kernel_id:
-            return str(item.get("source_file") or "")
-    return ""
-
-
 class AmbiguousIntegrationTarget(Exception):
     """A bare ``kernel_id`` named several pending integration records.
 
@@ -305,7 +286,7 @@ def _missing_integration_inputs(resolved: dict) -> HandlerResult | None:
 
 
 def _resolve_integrate_payload(payload: dict, *, session_dir: Path) -> tuple[dict, HandlerResult | None]:
-    """Fill integrate inputs from SharedState when Orchestration sends only kernel_id (artifact from the queued integration, source from ``last_trace_analyze``).
+    """Fill integrate inputs from the queued integration in SharedState when Orchestration sends only kernel_id.
 
     Args:
         payload: The integrate request payload.
@@ -326,13 +307,6 @@ def _resolve_integrate_payload(payload: dict, *, session_dir: Path) -> tuple[dic
     )
     if pending_record is not None:
         _bind_integrate_to_pending_record(resolved, pending_record)
-    kernel_id = str(resolved.get("kernel_id") or "")
-
-    if kernel_id and not (resolved.get("target_file") or resolved.get("source_file")):
-        source = _find_selected_kernel_source(state, kernel_id)
-        if source:
-            resolved["source_file"] = source
-
     return resolved, _missing_integration_inputs(resolved)
 
 

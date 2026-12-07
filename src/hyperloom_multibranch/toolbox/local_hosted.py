@@ -82,8 +82,8 @@ from hyperloom.sandbox.card_occupancy import (
     CardGuard,
     CardReading,
     card_guard,
-    read_holders,
     read_listed,
+    read_settled_holders,
 )
 from hyperloom.sandbox.gated_pool import GatedPool
 from hyperloom.sandbox.gpu_pool import GpuPool
@@ -124,8 +124,7 @@ from hyperloom_multibranch.toolbox.tools import (
     AsyncTool,
     UpstreamPrSearch,
     knob_tune_tool,
-    roofline_tool,
-    tracelens_tool,
+    trace_tool,
 )
 from hyperloom_multibranch.toolbox.toolbox import AcceptanceSetup, ToolboxTuning
 
@@ -364,12 +363,10 @@ class LocalOptions:
     each one after a failure that is not the node's (:class:`~.attempts.InfraBackoff`) and ``poll_interval_sec`` how
     often the backend polls a runner for its result. ``tools`` are the asynchronous tools ``start_analysis``
     may reach; ``None``
-    is the local set: TraceLens, the roofline of a profile test's trace (``non-llm`` analysis, no model, and a leased card
-    only to measure a board TraceLens has no arch spec for), the
+    is the local set: the digest of a profile test's trace (no model and no card), the
     upstream PR search (GitHub is asked from this process, never from a sandbox) and ``knob_tune`` where the native builds
     pin a component with a kernel knob compiled for the session's GPU architecture and the pool can spare a card for it
-    without leaving fewer than one test needs (it leases the card from the pool the branches' sandboxes lease from). The orchestrator's own
-    roofline profiles on a host card outside the card leases, so it is not offered.
+    without leaving fewer than one test needs (it leases the card from the pool the branches' sandboxes lease from).
     ``framework_configs`` is the directory of aiter's tuned tables that every test reads private
     copies of, snapshotted below ``session_dir/framework`` as the toolbox is built: the image's when omitted, ``""`` for
     none (the tests then share the tables). ``jit_store`` is the directory of the shared compiled-code cache: the
@@ -411,7 +408,7 @@ class LocalOptions:
     framework_configs: str | None = None
     jit_store: Path | None = None
     card_guard: CardGuard | None = None
-    card_holders: Callable[[Sequence[int]], CardReading] = read_holders
+    card_holders: Callable[[Sequence[int]], CardReading] = read_settled_holders
     card_memory: Callable[[Sequence[int]], CardReading] = read_listed
     long_context: LongContextSetup | None = None
     tests_end_by: float | None = None
@@ -697,10 +694,10 @@ def _provider(
 def _local_tools(
     leases: BranchLeases, options: LocalOptions, native: NativeBuilds | None, directory: Path
 ) -> Sequence[AsyncTool]:
-    """What ``options`` serves: its own tools, or TraceLens, the roofline, the upstream PR search and, where the native
-    builds pin a component with a kernel knob compiled for their GPU architecture, the knob sweep (its builds laid below
-    ``directory``); the last is served only where a card can be spared for it. The first three read a trace that is already there, or
-    ask GitHub from this process; the roofline leases a card from ``leases`` only to measure a board's arch spec."""
+    """What ``options`` serves: its own tools, or the trace digest, the upstream PR search and, where the native builds
+    pin a component with a kernel knob compiled for their GPU architecture, the knob sweep (its builds laid below
+    ``directory``); the last is served only where a card can be spared for it. The first two read a trace that is
+    already there, or ask GitHub from this process."""
     if options.tools is not None:
         return options.tools
     tuners: list[AsyncTool] = []
@@ -715,7 +712,7 @@ def _local_tools(
             "environment, so it asks GitHub anonymously, which allows this address few requests "
             '(docs/how-to/run-multibranch.md, "Upstream pull-request search")'
         )
-    return (tracelens_tool(), roofline_tool(leases), UpstreamPrSearch(), *tuners)
+    return (trace_tool(), UpstreamPrSearch(), *tuners)
 
 
 def _accepting_local_kinds(acceptance: AcceptanceSetup) -> AcceptanceSetup:

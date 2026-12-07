@@ -183,8 +183,8 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
   `--boot-budget-sec` (see **Boot budget** below);
   `--inferencex-commit SHA` to resolve the session's base launch from InferenceX at that commit instead of `main`
   (see [Base launch](../reference/inference-suite.md#base-launch)).
-- **GPU type and card:** `--gpu-type` is the label the session files its results under (recipes, the Recipe KB, the
-  TraceLens arch spec the analyses read), in any case; any name is accepted. The facts come from the card itself: when
+- **GPU type and card:** `--gpu-type` is the label the session files its results under (recipes and the Recipe KB),
+  in any case; any name is accepted. The facts come from the card itself: when
   the session starts it reads the cards it measures on (`amd-smi`, else `rocm-smi`, else torch; in a hosted session,
   the recording `HYPERLOOM_RUNNER_GPU_CARD` names) and every test's base launch, roofline and measurement sheet follow
   that card's arch, compute units, memory and clocks. Cards of more than one kind, or cards no probe describes, refuse the
@@ -209,7 +209,7 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
   suits a high `--conc` only: at a low one the trace's tool and think time paces the lanes, so a server gain barely
   moves it (the same stack on GLM-5.3 TP4/EP4 gained +1.8% total per GPU at conc 4 and +7–14% at conc 8–16). The
   bar and guards are read from the code, so a resumed session judges by the current rule. The manifest records the
-  objective, so a resumed session keeps it; the frontier, FINAL, the dashboard and `MB-report.md` all read that metric. A
+  objective, so a resumed session keeps it; the frontier, FINAL and `MB-report.md` all read that metric. A
   `total_token_throughput` session writes no Recipe KB record: the KB partitions by workload, not objective.
 - **Boot budget:** `--boot-budget-sec SECONDS` (a positive whole number, at most 21600, 6 h) is how long, at least, the
   server of a test may take to be ready, for a model whose checkpoint takes long to load. Without it, a test's timeout

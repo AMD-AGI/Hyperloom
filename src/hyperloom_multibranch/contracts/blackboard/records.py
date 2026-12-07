@@ -366,7 +366,7 @@ class CardHold:
 class ToolResultPointer:
     """Where an asynchronous tool's result is; the result itself never enters the blackboard.
 
-    The one exception is ``op_shares``, which a TraceLens analysis fills with each op's ``percent_of_total`` on
+    The one exception is ``op_shares``, which a trace digest fills with each op's ``percent_of_total`` on
     ``commit_id``, at most :data:`MAX_OP_SHARES` of them, so the Amdahl ceiling of a claim can be read on that commit.
     ``profile_request_id`` names the profile test whose trace was analysed, when it came from one.
     """
@@ -407,7 +407,7 @@ def amdahl_ceiling_pct(share_pct: float) -> float:
 
 @dataclass(frozen=True)
 class OpShares:
-    """The latest TraceLens op shares on one commit, with the tool job and the profile test they came from."""
+    """The latest op shares on one commit, with the tool job and the profile test they came from."""
 
     commit_id: str
     job_id: str
@@ -971,7 +971,7 @@ def _environment_changes(records: Iterable[TestRecord]) -> tuple[EnvironmentChan
 
 @dataclass(frozen=True)
 class BlackboardSnapshot:
-    """Everything the blackboard held at ``taken_at``, read at once: what the RSI, the dashboard and the exports use.
+    """Everything the blackboard held at ``taken_at``, read at once: what the RSI and the exports use.
     ``resolved_patches`` are the model-written patches of every merge recorded, in the order the merges were.
     ``op_shares`` holds, by commit, the op shares :meth:`RecordSearch.op_shares` gives it: a commit no tool profiled
     has those of the last profiled commit of the same recipe. ``agent_map`` holds the directions of the agent map the

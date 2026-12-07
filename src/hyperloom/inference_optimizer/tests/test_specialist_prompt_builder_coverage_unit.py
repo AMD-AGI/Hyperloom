@@ -121,7 +121,7 @@ def _rich_inputs(**overrides):
 
 def test_build_rich_user_prompt_sections():
     sys_p, user_p = build_specialist_prompts(_rich_inputs())
-    assert "TraceLens snapshot #7" in user_p
+    assert "Roofline snapshot #7" in user_p
     assert "Executive Summary" in user_p
     assert "`h1`" in user_p
     assert "find-recipe result" in user_p

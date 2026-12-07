@@ -10,8 +10,10 @@ from pathlib import Path
 import yaml
 
 from hyperloom.common.benchmark_config import read_benchmark_point
+from inference_suite.frameworks import Framework
 
 from ._multi_node_env import is_pd_session
+from ._profile_setup import ATOM_PROFILE_ENVS
 from .workload._workload_envs import _SGLANG_PROFILE_CUDA_GRAPH_FLAG, without_dead_cuda_graph_profile
 
 _ENCODING = "utf-8"
@@ -41,15 +43,19 @@ def trace_fs_round_start(round_trace_root: str, client_unix: float) -> float:
 
 def graph_capture_round(extra_server_args: str, config_path: Path) -> tuple[str, dict[str, str]]:
     """Return the round's server args and extra env with graph-capture profiling on, as the profile YAML at
-    ``config_path`` sets it, in a PD node-list session; the args unchanged and no env elsewhere.
+    ``config_path`` sets it, in a PD node-list session; the args unchanged and no env elsewhere. An ATOM round also
+    gets the step annotations and shapes of :data:`ATOM_PROFILE_ENVS`.
 
     Raises:
         OSError, ValueError, yaml.YAMLError: the shipped profile YAML cannot be read.
     """
     if not is_pd_session():
         return extra_server_args, {}
-    envs = read_benchmark_point(config_path).envs
+    point = read_benchmark_point(config_path)
+    envs = point.envs
     env = {key: str(envs[key]) for key in _GRAPH_CAPTURE_PROFILE_ENV_KEYS if key in envs}
+    if point.framework == Framework.ATOM:
+        env.update(ATOM_PROFILE_ENVS)
     tokens = extra_server_args.split()
     if _SGLANG_PROFILE_CUDA_GRAPH_FLAG in str(envs.get("EXTRA_SGLANG_ARGS") or "").split():
         if _SGLANG_PROFILE_CUDA_GRAPH_FLAG not in tokens:

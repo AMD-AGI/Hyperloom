@@ -518,7 +518,7 @@ _PHASE_AWARE_SELECTION_LINES: tuple[str, ...] = (
     "      does not already hold, except predictor rows, which you copy",
     "      verbatim unless the block names them as already in a grid.",
     "   e. **Ordering facts**: baseline runs before anything else",
-    "      (invariant). ``analysis.md`` / ``last_profile_trace`` arrive",
+    "      (invariant). The trace digest / ``last_profile_trace`` arrive",
     "      automatically from the Coordinator-owned analysis task at",
     "      PRELUDE and at every +10% watermark crossing — you do not",
     "      need a manually-proposed profile.",

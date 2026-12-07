@@ -229,11 +229,12 @@ the same way, so read the code on the top operator's path, log its dispatch path
 instead. To profile: \
 submit_test with kind "profile", purpose "profile", your head as the parent commit and no delta. A profile refused \
 as profile_exists names the one already queued, running or measured on that commit, maybe another branch's: \
-wait_test on it rather than profiling again. Once the profile succeeded, start_analysis with tool "tracelens" and that test's id as profile_request_id reports each operator's share through \
-poll_inbox; when a second tracer traced the profile, the result also names module_shares_path, a table of decode and prefill GPU \
-time per module with graph-replayed kernels attributed, which you may read. When start_analysis lists roofline, the same profile test with tool "roofline" reports how far \
-each kernel is from the card's compute or memory bound: a kernel far below its bound is one a kernel change can gain \
-on. When start_analysis lists upstream_pr_search, search with tool "upstream_pr_search" (params repo_url and \
+wait_test on it rather than profiling again. Once the profile succeeded, start_analysis with tool "trace" and that test's id as profile_request_id reports each operator's share through \
+poll_inbox; its result (analysis_result) carries the digest, which lists each phase's hot kernels with the module, host op and \
+shapes that launched them and how far a GEMM is from the card's compute or memory bound: a kernel far below its bound is one \
+a kernel change can gain on. When the digest warns, the raw trace it names holds what it lacks, where your sandbox shows it. When a second tracer \
+traced the profile, the result also names module_shares_path, a table of decode and prefill GPU time per module with \
+graph-replayed kernels attributed, which you may read. When start_analysis lists upstream_pr_search, search with tool "upstream_pr_search" (params repo_url and \
 keywords) before you write a source or kernel change: an upstream PR that already does it is the patch to start from. \
 When the brief lists "Settings this session has not tried" or "Source and kernel changes", read them before you \
 claim: each line is a family of directions (its target, mechanism and layer) with its odds of a commit and its tests \
@@ -362,8 +363,8 @@ and writes) by its time: near the device's HBM bandwidth no kernel change pays w
 a device-to-device copy is the bound, not the datasheet figure), so take the next operator. A kernel at roughly 65 to \
 80% of what a plain copy reaches is not near it: measure the bytes, do not assume them from a share. A claim that an \
 operator is at its bound, as the reason for an EXHAUSTED record or for leaving the operator, cites the bandwidth or \
-roofline figure a tool reported for that operator (the roofline analysis of a profile, or a timing with the bytes it \
-moved); a hand estimate of its bytes is a hypothesis to measure, not a bound, and a roofline report with no kernels \
+roofline figure a tool reported for that operator (the GEMM roofline of a trace digest, or a timing with the bytes it \
+moved); a hand estimate of its bytes is a hypothesis to measure, not a bound, and a digest row with no roofline \
 bounds nothing. Three branches once called an MoE kernel bound on estimates of the experts read a layer; measured, it \
 ran at about four fifths of a copy's rate.
 - Count the copy, cast and elementwise kernels in a decode step and trace each to the source line that launches it: \

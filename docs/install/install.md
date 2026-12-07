@@ -234,11 +234,11 @@ An exported value still wins. `rocm700` additionally requires Python 3.10 and
 setup fails outright on any other interpreter, because the source install would
 pull a mismatched ROCm 7.2 Triton. Any other ROCm stack derives nothing and takes
 the source install, which is a fallback rather than a validated path.
-The kernel-agent paths `TRACELENS_ROOT`, `GEAK_ROOT` and
+The kernel-agent paths `GEAK_ROOT` and
 `GEAK_E2E_RUNNER` follow their pins and reach the runtime through the
-kernel-agent env file, not `.env`. To override a TraceLens or GEAK checkout
+kernel-agent env file, not `.env`. To override the GEAK checkout
 persistently, write its path into `.env` yourself; the installer leaves a path
-outside its cache as written. A `TRACELENS_ROOT` or `GEAK_ROOT` override that
+outside its cache as written. A `GEAK_ROOT` override that
 does not exist is reported and replaced by the pinned checkout. Nothing clones
 InferenceX into `INFERENCEX_PATH`; an InferenceX checkout of your own exported
 there in the shell reaches the runtime the same way.
@@ -247,10 +247,8 @@ The installer also stages the InferenceX client at the commit
 `INFERENCE_SUITE_TOOL_CACHE`, which every benchmark round reads without fetching
 anything; see [Staging and pins](../reference/inference-suite.md#staging-and-pins).
 After a code update that moves a pin, `install.sh --check-only` exits non-zero
-and names each stale key (`TRACELENS_ROOT`, `GEAK_ROOT`,
-`INFERENCE_SUITE_TOOL_CACHE`), and the
-optimizer's preflight refuses to start on a `TraceLens@<sha>` checkout that is
-not the pinned one; rerun `install.sh` to update them.
+and names each stale key (`GEAK_ROOT`, `INFERENCE_SUITE_TOOL_CACHE`); rerun
+`install.sh` to update them.
 
 Specialist subprocesses inherit a minimal environment including LLM provider
 credentials (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, AWS Bedrock vars, etc.)
@@ -434,7 +432,7 @@ configure it. To run on it:
 3. Set `INFERENCE_OPTIMIZER_AGENT_BACKEND=deepseek`, and `DSH_MODEL` to the model
    id the gateway serves.
 
-The backend then runs orchestration, specialists, Forge, TraceLens and
+The backend then runs orchestration, specialists, Forge and
 quantization. Specialists run on the `dsh` CLI without a sandbox of their own.
 A `hyperloom-multibranch` session runs its specialists on the harness the same
 way; see [Run a multi-branch session](../how-to/run-multibranch.md).

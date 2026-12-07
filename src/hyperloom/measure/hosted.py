@@ -30,7 +30,7 @@ from typing import Any, Protocol, runtime_checkable
 
 from hyperloom.contracts.measurement import AccuracyValue, FailureClass, SandboxFacts
 from hyperloom.measure import bundle as bundle_mod
-from hyperloom.measure.archive import ArchiveError, ResultArchive
+from hyperloom.measure.archive import MANIFEST_NAME as ARCHIVED_MANIFEST, ArchiveError, ResultArchive
 from hyperloom.measure.bundle import (
     BundleExpectation,
     MaterializeError,
@@ -69,7 +69,7 @@ from hyperloom.measure.jit.prune import note_used
 from hyperloom.measure.jit import serve as jit_serve
 from hyperloom.measure.jit.publish import PublishTally, publish_contributions
 from hyperloom.measure.jit.store import DirJitStore
-from hyperloom.measure.manifest import ResultManifest
+from hyperloom.measure.manifest import JitCacheFacts, ResultManifest
 from hyperloom.measure.phases import ACQUIRED, LANDED, RUNNER_DONE, HostTimeline
 from hyperloom.measure.boot_watch import HUNG_BEFORE_READY, PRE_READY_SILENCE_SEC, PreReadySilence
 from hyperloom.measure.runner.rounds import ROUNDS_FILE, WARMUP_DIR
@@ -368,7 +368,33 @@ class HostedMeasurementBackend:
         self._stops.close()
         self._pool.close()
         if self._config.jit_store is not None:
-            self._jit_tally.warn_if_never_hit(self._config.jit_store)
+            self._jit_tally.warn_if_never_hit(self._config.jit_store, self._archived_jit_facts)
+
+    def _archived_jit_facts(self) -> list[JitCacheFacts]:
+        """The cache block of every result the session's journal accepted, read from its archived manifest: the results
+        of every process of the session, not only this one's, whatever store each process served (a manifest does not
+        name the store). A result whose manifest cannot be read, or that states no cache block, is left out; a journal
+        that cannot be read judges nothing, so the close goes on. Called only after this process published, which a
+        started backend did."""
+        try:
+            records = self.journal.records()
+        except (JournalCorrupt, OSError) as exc:
+            log.warning(
+                "jit cache: the journal cannot be read (%s); the session's archived results are not judged",
+                type(exc).__name__,
+            )
+            return []
+        accepted = {(record.request_id, record.extra["manifest_sha256"]) for record in records if _accepts(record)}
+        found = []
+        for request_id, sha256 in sorted(accepted):
+            try:
+                raw = (self._config.archive.bundle_path(request_id, sha256) / ARCHIVED_MANIFEST).read_bytes()
+                facts = ResultManifest.from_bytes(raw).jit_cache
+            except (ArchiveError, OSError, ValueError):
+                continue
+            if facts is not None:
+                found.append(facts)
+        return found
 
     @property
     def pool(self) -> SandboxPool:
@@ -737,7 +763,7 @@ class HostedMeasurementBackend:
             published = publish_contributions(store, _handle(attempt.runner), facts, scratch)
         except OSError as exc:
             log.warning("jit cache: nothing was published (%s)", type(exc).__name__)
-        self._jit_tally.note(facts, published)
+        self._jit_tally.note(published)
         for kind in facts.kinds:  # the keys this test read or filled are in use: pruning keeps them
             note_used(store, kind.kind, kind.key)
 
@@ -898,8 +924,7 @@ class HostedMeasurementBackend:
             record
             for record in self.journal.records()
             if record.request_id == request_id
-            and record.state == STATE_FINISHED
-            and record.extra.get("verified") is True
+            and _accepts(record)
             and record.extra.get("manifest_sha256") == manifest_sha256
         ]
         if not found:
@@ -1000,6 +1025,15 @@ def _blob_refs(spec: MeasurementSpec) -> set[str]:
     refs = [attachment.blob for attachment in spec.attachments]
     refs.extend(entry.blob for root in spec.environment.roots for entry in root.entries if entry.blob)
     return set(refs)
+
+
+def _accepts(record: Record) -> bool:
+    """Whether a journal line is the acceptance of a verified result (it names the archived bundle's manifest hash)."""
+    return (
+        record.state == STATE_FINISHED
+        and record.extra.get("verified") is True
+        and isinstance(record.extra.get("manifest_sha256"), str)
+    )
 
 
 def _handle(runner: RunnerSandbox) -> Sandbox:

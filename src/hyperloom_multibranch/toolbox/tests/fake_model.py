@@ -140,34 +140,6 @@ class NoiseModel:
 
 
 @dataclass(frozen=True)
-class FailureRatios:
-    """The chance an attempt ends in each failure; the rest succeed. The four add up to at most one."""
-
-    infra: float = 0.0
-    unclear: float = 0.0
-    candidate: float = 0.0
-    measurement: float = 0.0
-
-    def __post_init__(self) -> None:
-        ratios = (self.infra, self.unclear, self.candidate, self.measurement)
-        if any(not 0 <= ratio <= 1 for ratio in ratios) or sum(ratios) > 1:
-            raise ValueError(f"failure ratios must lie in [0, 1] and add up to at most 1, got {ratios}")
-
-    def draw(self, rng: random.Random) -> Fate:
-        point = rng.random()
-        for fate, ratio in (
-            (Fate.INFRA, self.infra),
-            (Fate.UNCLEAR, self.unclear),
-            (Fate.CANDIDATE, self.candidate),
-            (Fate.MEASUREMENT, self.measurement),
-        ):
-            if point < ratio:
-                return fate
-            point -= ratio
-        return Fate.OK
-
-
-@dataclass(frozen=True)
 class FakeToolboxConfig:
     """Everything configurable about the fake; the defaults give a quiet, healthy fleet."""
 
@@ -185,7 +157,6 @@ class FakeToolboxConfig:
     main_concurrency: tuple[int, ...] = (64,)
     measure_rounds: int = DEFAULT_MEASURE_ROUNDS
     noise: NoiseModel = field(default_factory=NoiseModel)
-    failures: FailureRatios = field(default_factory=FailureRatios)
     #: What a delta is worth, as a fraction (0.02 is two percent more throughput), by ``delta.fingerprint()``.
     effects: Mapping[str, float] = field(default_factory=dict)
     #: Overrides ``effects`` when given; the request is the accepted one.
@@ -204,8 +175,6 @@ class FakeToolboxConfig:
     #: Virtual seconds one attempt takes; it sets the timestamps and the GPU seconds, nothing sleeps.
     attempt_seconds: float = 600.0
     start_time: float = 1_800_000_000.0
-    #: Real seconds an attempt waits before it finishes, to let tests overlap in a test of the queue.
-    run_delay_s: float = 0.0
     #: Real seconds between two of the toolbox's ticks.
     tick_seconds: float = TICK_SECONDS
 
@@ -261,7 +230,7 @@ def _rng(seed: int, *parts: object) -> random.Random:
 @dataclass(frozen=True)
 class AttemptConstraints:
     """Where an attempt may run and how it is forced to end: nodes to prefer not to use (best effort), nodes it cannot
-    use at all (quarantined ones) and a fate to use instead of drawing one."""
+    use at all (quarantined ones) and a fate to end in instead of success."""
 
     avoid: frozenset[str] = frozenset()
     unavailable: frozenset[str] = frozenset()
@@ -269,7 +238,7 @@ class AttemptConstraints:
 
 
 class FakeMeasurer:
-    """Draws the fate of an attempt, picks its node and produces its values."""
+    """Ends an attempt as forced (a success otherwise), picks its node and produces its values."""
 
     def __init__(self, config: FakeToolboxConfig) -> None:
         self.config = config
@@ -285,7 +254,7 @@ class FakeMeasurer:
 
         rng = _rng(self.config.seed, request_id, attempt)
         forced = constraints.forced
-        fate = forced if forced is not None else self.config.failures.draw(rng)
+        fate = forced if forced is not None else Fate.OK
         sandbox = self._sandbox(request_id, attempt, rng, constraints)
         if sandbox is None:
             return AttemptOutcome(Fate.INFRA, None)
