@@ -40,7 +40,10 @@ _XDIT_MODEL_NAME_ENV = "XDIT_MODEL_NAME"
 
 
 def _apply_operator_supplied_paths(args: Any, framework: str) -> None:
-    """Publish ``--framework-path`` / ``--benchmark-scripts-dir`` as env."""
+    """Publish ``--framework-path`` / ``--benchmark-scripts-dir`` / ``--xdit-model-name`` as env; a flag beats an
+    exported value."""
+    from hyperloom.inference_optimizer.framework_paths import point_session_framework_root
+
     fatal: list[str] = []
     for flag, value, env_name in (
         ("--framework-path", getattr(args, "framework_path", None), "FRAMEWORK_REPO_PATH"),
@@ -52,14 +55,17 @@ def _apply_operator_supplied_paths(args: Any, framework: str) -> None:
     ):
         raw = str(value or "").strip()
         # An exported-but-empty var is not a choice, it is an unset one; treating it as set would let a stray `export
-        # FRAMEWORK_REPO_PATH=` silently swallow the flag.
+        # FRAMEWORK_REPO_PATH=` satisfy the custom requirement below.
         already = os.environ.get(env_name, "").strip()
         if raw:
             path = Path(raw).expanduser()
             if not path.is_dir():
                 fatal.append(f"{flag}={raw!r} is not a directory")
                 continue
-            if not already:
+            if env_name == "FRAMEWORK_REPO_PATH":
+                # The resolvers rank <FW>_REPO_PATH / <FW>_DIR first, so a stale export of either would win.
+                point_session_framework_root(str(path.resolve()), framework)
+            else:
                 os.environ[env_name] = str(path.resolve())
         elif framework == "custom" and not already:
             fatal.append(f"{flag} is required for --framework custom (or export {env_name})")
@@ -67,9 +73,9 @@ def _apply_operator_supplied_paths(args: Any, framework: str) -> None:
     if framework == "xdit":
         xdit_name = str(getattr(args, _XDIT_MODEL_NAME_ATTR, None) or "").strip()
         already_xdit = os.environ.get(_XDIT_MODEL_NAME_ENV, "").strip()
-        if xdit_name and not already_xdit:
+        if xdit_name:
             os.environ[_XDIT_MODEL_NAME_ENV] = xdit_name
-        elif not xdit_name and not already_xdit:
+        elif not already_xdit:
             fatal.append(
                 "--xdit-model-name is required for xDiT runs. "
                 "Pass the HuggingFace repo ID, e.g. 'black-forest-labs/FLUX.2-dev'."

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 import pytest
 import yaml
@@ -295,6 +296,7 @@ class TestMeasurementContract:
         assert [gv.name for gv in rnd.grid] == expected
 
 
+@pytest.mark.usefixtures("process_environ")
 class TestLaunchValidation:
     def _args(self, **kw):
         from argparse import Namespace
@@ -367,26 +369,38 @@ class TestLaunchValidation:
             _apply_operator_supplied_paths(args, "xdit")
         assert exc.value.code == 2
 
-    def test_an_exported_env_outranks_the_flag(self, monkeypatch, tmp_path):
-        """Matches every other path override in the loop."""
+    @pytest.mark.parametrize("stale_env", ["FRAMEWORK_REPO_PATH", "SGLANG_REPO_PATH", "SGLANG_DIR"])
+    def test_the_flag_outranks_a_stale_export(self, monkeypatch, tmp_path, stale_env):
+        """The tree the session patches is the one the flag names, whatever alias a stale export used."""
         from hyperloom.inference_optimizer.cli.session_setup import _apply_operator_supplied_paths
+        from hyperloom.inference_optimizer.framework_paths import (
+            resolve_framework_tree,
+            resolve_session_framework_root,
+        )
 
-        repo = tmp_path / "fw"
-        repo.mkdir()
-        monkeypatch.setenv("FRAMEWORK_REPO_PATH", "/already/exported")
-        monkeypatch.setenv("HYPERLOOM_BYPASS_SCRIPTS_DIR", "/already/exported")
+        old, repo, scripts = tmp_path / "old", tmp_path / "fw", tmp_path / "sc"
+        for path in (old, repo, scripts):
+            path.mkdir()
+        for name in ("FRAMEWORK_REPO_PATH", "SGLANG_REPO_PATH", "SGLANG_DIR"):
+            monkeypatch.delenv(name, raising=False)
+        monkeypatch.setenv(stale_env, str(old))
+        monkeypatch.setenv("HYPERLOOM_BYPASS_SCRIPTS_DIR", str(old))
+        monkeypatch.setenv("FRAMEWORK", "sglang")
         args = self._args()
         args.framework_path = str(repo)
+        args.benchmark_scripts_dir = str(scripts)
 
-        _apply_operator_supplied_paths(args, "custom")
-        assert os.environ["FRAMEWORK_REPO_PATH"] == "/already/exported"
+        _apply_operator_supplied_paths(args, "sglang")
+        assert Path(resolve_session_framework_root()) == repo.resolve()
+        assert Path(resolve_framework_tree("sglang")) == repo.resolve()
+        assert os.environ["FRAMEWORK_REPO_PATH"] == str(repo.resolve())
+        assert os.environ["HYPERLOOM_BYPASS_SCRIPTS_DIR"] == str(scripts.resolve())
 
-    def test_an_exported_xdit_model_name_outranks_the_flag(self, monkeypatch):
-        """XDIT_MODEL_NAME follows the same env-wins rule as the path overrides."""
+    def test_the_xdit_model_name_flag_outranks_an_export(self, monkeypatch):
         from hyperloom.inference_optimizer.cli.session_setup import _apply_operator_supplied_paths
 
-        monkeypatch.setenv("XDIT_MODEL_NAME", "black-forest-labs/FLUX.2-dev")
-        _apply_operator_supplied_paths(self._args(xdit_model_name="stale/override"), "xdit")
+        monkeypatch.setenv("XDIT_MODEL_NAME", "stale/model")
+        _apply_operator_supplied_paths(self._args(xdit_model_name="black-forest-labs/FLUX.2-dev"), "xdit")
         assert os.environ["XDIT_MODEL_NAME"] == "black-forest-labs/FLUX.2-dev"
 
 
@@ -445,6 +459,7 @@ class TestEntrypointFailFast:
         _require_custom_entrypoint("xdit", gpu_type="mi300x")
 
 
+@pytest.mark.usefixtures("process_environ")
 class TestResumeReappliesOperatorPaths:
     def _args(self, **kw):
         from argparse import Namespace
