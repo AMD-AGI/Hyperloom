@@ -22,6 +22,20 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **`HYPERLOOM_SANDBOX_METADATA` adds the host's metadata to every sandbox
+  create.** An optional host input, a JSON object of strings, added as it is
+  to the metadata of every create of a hosted run, test and dev sandboxes
+  alike, for a sandbox service that routes a create by a metadata pair (for
+  example `{"agent-sandbox.io/workspace": "my-gpu-workspace"}` for a session
+  started by hand on an API key that must name its workspace). A key Hyperloom
+  writes (`agent-sandbox.io/idempotency-key`, `pending-timeout`, `priority`,
+  `avoid-nodes`, `async`, the platform-written keys, any `hyperloom.` key) is
+  refused at start-up, naming the key; a run with the variable unset sends
+  what it sent before. A Claw grant's sandbox key names its own workspace and
+  the service ignores the metadata for it, so a hosted run on a grant should
+  leave it unset. See [Environment
+  variables](reference/environment-variables.md).
+
 - **A test whose patch the compiled-code cache key does not cover adds to a
   key of its own patch tree.** A test that carries a patched framework file a
   kind's key does not cover (an SGLang file that does not touch aiter's build,
