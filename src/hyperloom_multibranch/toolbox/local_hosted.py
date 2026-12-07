@@ -81,8 +81,8 @@ from hyperloom.sandbox.card_occupancy import (
     CardGuard,
     CardReading,
     card_guard,
-    read_holders,
     read_listed,
+    read_settled_holders,
 )
 from hyperloom.sandbox.gated_pool import GatedPool
 from hyperloom.sandbox.gpu_pool import GpuPool
@@ -410,7 +410,7 @@ class LocalOptions:
     framework_configs: str | None = None
     jit_store: Path | None = None
     card_guard: CardGuard | None = None
-    card_holders: Callable[[Sequence[int]], CardReading] = read_holders
+    card_holders: Callable[[Sequence[int]], CardReading] = read_settled_holders
     card_memory: Callable[[Sequence[int]], CardReading] = read_listed
     long_context: LongContextSetup | None = None
     tests_end_by: float | None = None

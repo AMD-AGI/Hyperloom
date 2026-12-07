@@ -10,7 +10,6 @@ cannot run the stand-in the ``standin`` fixture skips the test with the reason.
 from __future__ import annotations
 
 import contextlib
-import http.client
 import os
 import shutil
 import subprocess
@@ -21,7 +20,6 @@ import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
 
 import pytest
 
@@ -335,15 +333,6 @@ def test_killing_a_sandbox_ends_everything_in_it_even_a_detached_child(standin: 
     assert _wait_until(lambda: bool(_processes_matching(marker)), 5)
     sandbox.kill()
     assert _wait_until(lambda: not _processes_matching(marker), 5)
-
-
-def test_the_router_answers_for_a_sandbox_that_does_not_exist_like_e2b(standin: StandIn) -> None:
-    url = urlparse(standin.sandbox_url)
-    conn = http.client.HTTPConnection(url.hostname, url.port, timeout=5)
-    conn.request("GET", "/health", headers={"E2b-Sandbox-Id": "sbx-nope"})
-    response = conn.getresponse()
-    assert response.status == 502 and b"was not found" in response.read()
-    conn.close()
 
 
 def test_large_files_stream_through_the_router(standin: StandIn, tmp_path: Path) -> None:

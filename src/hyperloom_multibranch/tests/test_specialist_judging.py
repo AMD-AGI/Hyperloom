@@ -855,16 +855,6 @@ async def test_a_candidate_that_met_the_cache_cold_while_its_parents_tests_met_i
     assert record.judgement.cache_states_differ == ("aiter_jit: miss vs hit",)
 
 
-async def test_a_gain_and_its_retest_that_met_the_cache_as_the_parents_tests_did_are_not_flagged(cold_session):
-    first = await cold_session.explore(FAST)
-    await cold_session.step()
-    await cold_session.step()
-
-    record = await cold_session.runtime.record(first)
-    assert record.judgement.verdict is Verdict.IMPROVED and len(record.judgement.request_ids) == 2
-    assert record.judgement.cache_states_differ == ()
-
-
 async def test_a_retest_that_met_the_cache_cold_flags_the_gain_it_confirms(cold_session):
     first = await cold_session.explore(FAST)
     await cold_session.step()

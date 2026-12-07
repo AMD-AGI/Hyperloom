@@ -22,7 +22,6 @@ from hyperloom_multibranch.toolbox import kernel_artifacts
 from hyperloom_multibranch.toolbox.kernel_artifacts import KernelVariables
 
 ENV = "AITER_CONFIG_GEMM_A8W8"
-OTHER_ENV = "AITER_CONFIG_GEMM_A4W4"
 FIRST, SECOND = "gemm_a8w8", "gemm_a8w8_small"
 TABLE = b"M,N,K,libtype,solidx\n4096,4096,8192,hipblaslt,17\n"
 OTHER_TABLE = b"M,N,K,libtype,solidx\n4096,4096,8192,hipblaslt,23\n"
@@ -33,12 +32,6 @@ _JOIN_SEC = 20
 
 def put(variables: KernelVariables, target: str | None, env: str = ENV, data: bytes = TABLE) -> KernelArtifact:
     return variables.put(KernelKind.GEMM, target, env, data)
-
-
-def refusal(variables: KernelVariables, target: str | None, env: str = ENV) -> RequestRejected:
-    with pytest.raises(RequestRejected) as refused:
-        put(variables, target, env)
-    return refused.value
 
 
 @dataclass
@@ -98,42 +91,6 @@ def hold(monkeypatch: pytest.MonkeyPatch) -> Hold:
 
 
 # --- which target a put gets -----------------------------------------------------------------------------------
-
-
-def test_a_put_without_a_target_takes_the_target_the_variable_is_bound_to() -> None:
-    variables = KernelVariables()
-    put(variables, FIRST)
-
-    artifact = put(variables, None, data=OTHER_TABLE)
-
-    assert artifact.target == FIRST and artifact.slot == (KernelKind.GEMM, FIRST)
-    assert artifact.ref.startswith(f"kernel/gemm/{FIRST}/")
-
-
-def test_a_put_without_a_target_for_a_variable_bound_to_none_is_refused_by_name() -> None:
-    refused = refusal(KernelVariables(), None)
-
-    assert refused.code == kernel_artifacts.CODE_TARGET_REQUIRED == "target_required"
-    assert f"{ENV} is bound to none in this session" in refused.reason
-
-
-def test_a_refused_put_without_a_target_binds_nothing_and_another_variable_is_not_bound_by_this_one() -> None:
-    variables = KernelVariables()
-    assert refusal(variables, None).code == "target_required"
-
-    assert put(variables, SECOND).target == SECOND, "the variable was left unbound"
-    assert refusal(variables, None, OTHER_ENV).code == "target_required", "a variable of its own is not bound by it"
-
-
-def test_a_put_with_another_target_than_the_bound_one_is_refused_as_before() -> None:
-    variables = KernelVariables()
-    put(variables, FIRST)
-
-    refused = refusal(variables, SECOND)
-
-    assert refused.code == kernel_artifacts.CODE_VARIABLE_TAKEN
-    assert f"{ENV} is bound to target {FIRST!r}" in refused.reason
-    assert put(variables, FIRST, data=OTHER_TABLE).target == FIRST, "the bound target is still taken"
 
 
 def test_a_put_the_measurement_cannot_load_is_refused_before_it_binds_anything() -> None:

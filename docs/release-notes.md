@@ -76,6 +76,57 @@ it.
   `graph_mode`, provenance the always-null `model_revision`, and the launch
   line its always-empty `run_log`. See [Upgrade](reference/upgrade.md) for
   the full list.
+- **A test whose patch the compiled-code cache key does not cover adds to a
+  key of its own patch tree.** A test that carries a patched framework file a
+  kind's key does not cover (an SGLang file that does not touch aiter's build,
+  say, or any patched file for Triton and FlyDSL) was read only for that kind:
+  it read the shared key and published nothing, so every such test built its
+  aiter modules again, for minutes each on a large model. It now reads the key
+  of its own patch tree first, the shared key plus the package, path and blob
+  of each patched or deleted file it does not cover, and then the shared key,
+  and publishes what it compiled under its tree's key, which only a test
+  carrying the same files reads. A test hitting the shared
+  key today still hits it; a test without such files is unchanged. The
+  runner's `/out/jit-want.json` names up to two keys of a kind, its tree's
+  first, and the app serves the first it holds a snapshot of, so a session's
+  app and runners must run this release together (as they do). The result's
+  `jit_cache` keeps its fields: `key` is the key whose snapshot the test was
+  given, else the shared one. The store grows by at most one key per distinct
+  patch tree per kind, which the 14-day idle and 200 GiB size bounds retire
+  and remove like any other. A test carrying a directory attachment stays
+  read only for every kind. One narrowing: a test that only deletes files a
+  kind's key does not cover (any deletion, for Triton and FlyDSL) published
+  under the shared key and now publishes under its tree's own key.
+
+- **A restarted hosted session no longer warns that its runners never found
+  the compiled-code cache warm when earlier results did.** The closing warning
+  `jit cache: ... none of the session's N archived test result(s) found the
+  cache warm` now judges every result the session's journal accepted, read
+  from the archived manifests' `jit_cache` block, instead of only the results
+  the closing process accepted, so a session whose app restarted no longer
+  warns because its last process saw only cold tests. The warning states how
+  many archived results it judged; the contribution count it names is still
+  the closing process's.
+
+- **A card holder seen for a moment no longer throws away a finished test.**
+  Enforcing, when a look during or after the test finds a holder outside the
+  test, the card watch reads the cards again every 0.5 s for up to 6 s from
+  that first read, and ends the test and refuses the result only if the
+  holder is still there. The watch's settle is the only one on that path
+  (the census reads once per look; the card pool still settles its own
+  reads), so 6 s is the whole spare: a holder listed longer is refused. A
+  holder gone by then (such as a process that opened the cards in the second
+  the server shut down) is not dropped: the card statement says `clean`, and
+  `status.json` carries the note `CARD GUARD DID NOT REFUSE` with what the
+  first read saw, the card, when, and "gone when read again". A holder first
+  seen by the look after a test that completed (its measured work done, its
+  server stopped) is kept with the same note and a `foreign` card statement;
+  after a test that failed it is refused as `foreign_process_on_card` as
+  before, since it may be the failure's cause. Observe mode is unchanged: it does not read again and records
+  every holder the first read finds. The toolbox warning of a `foreign` result
+  now reads `foreign_process_on_card, a process outside the test was seen on
+  its cards and the result kept: <reason>`.
+
 - **A multi-branch session no longer writes a dashboard.** EXPLORE no longer
   rebuilds `MB-dashboard/dashboard.html` and `dashboard.json` after each judge
   call, CLOSE and `final-only` no longer write them, `MB-report.json` drops

@@ -20,6 +20,7 @@ from hyperloom.measure.jit.key import (
     build_surface,
     entry_env_names,
     env_names_in,
+    extended_key,
     flydsl_covers,
     flydsl_environment,
     flydsl_key,
@@ -478,3 +479,13 @@ def test_the_flydsl_key_holds_every_servers_variables_and_the_machine() -> None:
     assert flydsl_key(MACHINE, TREE, [FLYDSL_ENV, FLYDSL_ENV]) == base, "two points alike are one environment"
     assert flydsl_key(Machine(MACHINE.image_digest, "gfx942", "MI300X", None), TREE, [FLYDSL_ENV]) != base
     assert base not in {aiter_key(MACHINE, TREE, BuildSurface()), triton_key(MACHINE)}, "the kinds never share a key"
+
+
+def test_the_key_of_a_patch_tree_is_the_shared_key_and_its_uncovered_files_in_no_particular_order() -> None:
+    one, two = ("sglang", "srt/a.py", "sha256:" + "1" * 64), ("sglang", "srt/b.py", "sha256:" + "2" * 64)
+    shared = "a" * 64
+
+    assert extended_key(shared, [one, two]) == extended_key(shared, [two, one, one])
+    assert extended_key(shared, [one, two]) not in (shared, extended_key("b" * 64, [one, two]))
+    assert extended_key(shared, [one]) != extended_key(shared, [one, two])
+    assert extended_key(shared, [one]) != extended_key(shared, [(*one[:2], "sha256:" + "3" * 64)]), "the blob, too"
