@@ -8,7 +8,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
-import os
 from collections.abc import Mapping
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -25,13 +24,6 @@ from ..kernel import kernel_decisions
 from ..kernel.lane_budget import INSUFFICIENT_BUDGET
 
 log = logging.getLogger(__name__)
-
-
-def _gemm_candidate_runtime(tuner_name: str, env: Mapping[str, str]) -> dict[str, str]:
-    """Startup runtime needed to activate a tuner's saved candidate."""
-    if tuner_name != "vllm_dense_tunableop":
-        return {}
-    return {"pythonpath_prefix": env.get("PYTHONPATH", "").split(os.pathsep)[0]}
 
 
 # Last-resort location of the aiter checkout inside the standard serving container.
@@ -828,7 +820,6 @@ class _GemmTuningMixin:
             "model_path": resolve_session_model_path(state_model_path=str(self.shared_state.model_path or "")),
             "extra_server_args": self._gemm_candidate_server_args(tuner_name),
             "extra_envs": test_envs,
-            "runtime_override": _gemm_candidate_runtime(tuner_name, test_envs),
             "keep_threshold_pct": 1.0,
             "mode": "env_only",
         }
@@ -983,7 +974,6 @@ class _GemmTuningMixin:
                 "name": f"{backend}_{tuner_name}",
                 "candidate_extra_server_args": self._gemm_candidate_server_args(tuner_name),
                 "extra_envs": dict(env),
-                "final_overlay": _gemm_candidate_runtime(tuner_name, env).get("pythonpath_prefix", ""),
                 "source_phase": "KERNEL_AGENT",
                 **integrate_measurement_fields(verdict.get("bench_result") or verdict),
             },

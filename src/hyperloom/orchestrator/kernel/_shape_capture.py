@@ -113,7 +113,7 @@ async def _capture_tunableop_recording(run: _ShapeCaptureRun, state: Any) -> Han
     task_params.update(
         {
             "extra_envs": _tunableop_recording_envs(run.envs, capture_port, run.capture_dir),
-            "unset_envs": [*kept_unset, "HL_TUNABLEOP_MODE", "HL_TUNABLEOP_FILE"],
+            "unset_envs": kept_unset,
             "remove_args": [*run.remove_args, "--port"],
             "config_path": config_path,
             "timeout_sec": max(60, timeout_sec),
@@ -562,15 +562,11 @@ def _capture_task_params(run: _ShapeCaptureRun, state: Any) -> dict[str, Any]:
 
 
 def _tunableop_recording_envs(inherited: Mapping[str, str], port: int, capture_dir: Path) -> dict[str, str]:
-    envs = {
-        key: value for key, value in inherited.items() if not key.startswith(("PYTORCH_TUNABLEOP_", "HL_TUNABLEOP_"))
-    }
+    envs = {key: value for key, value in inherited.items() if not key.startswith("PYTORCH_TUNABLEOP_")}
     envs.update(
         {
             "PORT": str(port),
             "RUN_EVAL": "false",
-            "HL_TUNABLEOP_MODE": "",
-            "HL_TUNABLEOP_FILE": "",
             "PYTORCH_TUNABLEOP_ENABLED": "1",
             "PYTORCH_TUNABLEOP_TUNING": "0",
             "PYTORCH_TUNABLEOP_RECORD_UNTUNED": "1",

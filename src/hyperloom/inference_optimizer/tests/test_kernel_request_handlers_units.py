@@ -2005,7 +2005,6 @@ class TestRunGemmTuningHandler:
                     "CONC": "128",
                     "KEEP_ME": "1",
                     "PYTORCH_TUNABLEOP_TUNING": "1",
-                    "HL_TUNABLEOP_MODE": "candidate",
                 },
                 "unset_envs": ["PYTORCH_TUNABLEOP_ENABLED", "DROP_ME"],
             },
@@ -2056,7 +2055,6 @@ class TestRunGemmTuningHandler:
         assert task.params["extra_envs"]["PYTORCH_TUNABLEOP_ENABLED"] == "1"
         assert task.params["extra_envs"]["PYTORCH_TUNABLEOP_TUNING"] == "0"
         assert task.params["extra_envs"]["PYTORCH_TUNABLEOP_RECORD_UNTUNED"] == "1"
-        assert task.params["extra_envs"]["HL_TUNABLEOP_MODE"] == ""
         capture_port = int(task.params["extra_envs"]["PORT"])
         ephemeral_start = int(Path("/proc/sys/net/ipv4/ip_local_port_range").read_text(encoding="utf-8").split()[0])
         assert capture_port < ephemeral_start and capture_port not in DEV_SANDBOX_PORTS
@@ -2065,7 +2063,6 @@ class TestRunGemmTuningHandler:
         assert task.params["extra_envs"]["ISL"] == "1024"
         assert task.params["extra_envs"]["OSL"] == "512"
         assert task.params["extra_envs"]["MAX_MODEL_LEN"] == "4096"
-        assert "HL_TUNABLEOP_MODE" in task.params["unset_envs"]
         assert "DROP_ME" in task.params["unset_envs"]
         assert not [name for name in task.params["unset_envs"] if name.startswith("PYTORCH_TUNABLEOP_")]
         assert captured["init"]["shared_state"] is not state
@@ -2089,7 +2086,6 @@ class TestRunGemmTuningHandler:
             envs["PYTORCH_TUNABLEOP_UNTUNED_FILENAME"]
             == task.params["extra_envs"]["PYTORCH_TUNABLEOP_UNTUNED_FILENAME"]
         )
-        assert "HL_TUNABLEOP_MODE" not in envs
 
     def test_vllm_block_fp8_profile_capture_extracts_runtime_shapes(self, tmp_path, monkeypatch):
         import gzip

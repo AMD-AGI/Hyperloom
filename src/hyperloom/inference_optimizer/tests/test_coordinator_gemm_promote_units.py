@@ -1875,10 +1875,9 @@ class TestValidateForgeGemmTuningE2E:
         result = {
             "workspace": str(tmp_path),
             "recommended_env": {
-                "PYTHONPATH": "/candidate/site",
-                "HL_TUNABLEOP_MODE": "candidate",
-                "HL_TUNABLEOP_FILE": "/tunableop.csv",
                 "PYTORCH_TUNABLEOP_FILENAME": "/tunableop.csv",
+                "PYTORCH_TUNABLEOP_ENABLED": "1",
+                "PYTORCH_TUNABLEOP_TUNING": "0",
             },
             "extra_envs": {},
             "requires_e2e_validation": True,
@@ -1886,10 +1885,9 @@ class TestValidateForgeGemmTuningE2E:
                 {
                     "tuner": "vllm_dense_tunableop",
                     "env": {
-                        "PYTHONPATH": "/candidate/site",
-                        "HL_TUNABLEOP_MODE": "candidate",
-                        "HL_TUNABLEOP_FILE": "/tunableop.csv",
                         "PYTORCH_TUNABLEOP_FILENAME": "/tunableop.csv",
+                        "PYTORCH_TUNABLEOP_ENABLED": "1",
+                        "PYTORCH_TUNABLEOP_TUNING": "0",
                     },
                 }
             ],
@@ -1899,10 +1897,9 @@ class TestValidateForgeGemmTuningE2E:
 
         assert len(fake.calls) == 1
         assert fake.calls[0]["extra_envs"] == {
-            "PYTHONPATH": "/candidate/site",
-            "HL_TUNABLEOP_MODE": "candidate",
-            "HL_TUNABLEOP_FILE": "/tunableop.csv",
             "PYTORCH_TUNABLEOP_FILENAME": "/tunableop.csv",
+            "PYTORCH_TUNABLEOP_ENABLED": "1",
+            "PYTORCH_TUNABLEOP_TUNING": "0",
         }
         assert result["decision"] == "KEEP"
         assert result["e2e_gain_pct"] == pytest.approx(12.0)
