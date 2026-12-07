@@ -12,7 +12,7 @@ from enum import Enum
 from pathlib import Path
 
 from hyperloom_common.llm import llm_config
-from hyperloom_common.env import env_bool
+from hyperloom_common.env import env_bool, knowledge_store_env
 from hyperloom_common.llm.reasoning_effort import (
     DEFAULT_REASONING_EFFORT,
     REASONING_EFFORT_LEVELS,
@@ -112,30 +112,13 @@ class KnowledgeConfig:
     ) -> "KnowledgeConfig":
         """Parse the cross-repository environment contract with strict validation."""
         env = os.environ if environ is None else environ
-        raw_mode = mode.value if isinstance(mode, KnowledgeStoreMode) else mode
-        if raw_mode is None:
-            raw_mode = env.get("KNOWLEDGE_STORE_MODE", KnowledgeStoreMode.LOCAL.value)
-        normalized_mode = str(raw_mode).strip()
-        try:
-            parsed_mode = KnowledgeStoreMode(normalized_mode)
-        except ValueError as exc:
-            supported = ", ".join(item.value for item in KnowledgeStoreMode)
-            raise ValueError(f"KNOWLEDGE_STORE_MODE must be one of: {supported}; got {raw_mode!r}") from exc
+        env_mode, env_root = knowledge_store_env(env)
+        parsed_mode = KnowledgeStoreMode(mode or env_mode)
 
-        raw_root = local_root
+        raw_root = local_root or env_root
         if raw_root is None:
-            configured_root = env.get("KNOWLEDGE_LOCAL_ROOT")
-            if configured_root is not None:
-                if not configured_root.strip():
-                    raise ValueError("KNOWLEDGE_LOCAL_ROOT must not be empty")
-                raw_root = configured_root
-            else:
-                user_data_path = env.get("USER_DATA_PATH", "").strip()
-                raw_root = (
-                    Path(user_data_path) / "knowledge" if user_data_path else Path("~/.cache/hyperloom/knowledge")
-                )
-        if not str(raw_root).strip():
-            raise ValueError("KNOWLEDGE_LOCAL_ROOT must not be empty")
+            user_data_path = env.get("USER_DATA_PATH", "").strip()
+            raw_root = Path(user_data_path) / "knowledge" if user_data_path else Path("~/.cache/hyperloom/knowledge")
         root = Path(raw_root).expanduser()
 
         store_url = (env.get("KB_STORE_URL", "") if kb_store_url is None else str(kb_store_url)).strip()

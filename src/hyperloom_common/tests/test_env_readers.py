@@ -15,6 +15,7 @@ from hyperloom_common.env import (
     env_int,
     env_str,
     is_truthy,
+    knowledge_store_env,
 )
 
 
@@ -122,3 +123,20 @@ def test_env_str_strips_and_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_env_value_error_is_a_value_error() -> None:
     assert issubclass(EnvValueError, ValueError)
+
+
+@pytest.mark.parametrize(
+    ("env", "expected"),
+    [
+        ({}, ("local", None)),
+        ({"KNOWLEDGE_STORE_MODE": "  ", "KNOWLEDGE_LOCAL_ROOT": "  "}, ("local", None)),
+        ({"KNOWLEDGE_STORE_MODE": " Remote ", "KNOWLEDGE_LOCAL_ROOT": " /kb "}, ("remote", "/kb")),
+    ],
+)
+def test_knowledge_store_env_strips_and_reads_blank_as_unset(env: dict[str, str], expected: tuple) -> None:
+    assert knowledge_store_env(env) == expected
+
+
+def test_knowledge_store_env_rejects_an_unknown_mode() -> None:
+    with pytest.raises(EnvValueError, match="KNOWLEDGE_STORE_MODE"):
+        knowledge_store_env({"KNOWLEDGE_STORE_MODE": "hybrid"})

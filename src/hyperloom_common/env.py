@@ -150,6 +150,16 @@ def env_str(name: str, default: str = "") -> str:
     return raw.strip()
 
 
+def knowledge_store_env(env: Mapping[str, str] | None = None) -> tuple[str, str | None]:
+    """Return ``(KNOWLEDGE_STORE_MODE, KNOWLEDGE_LOCAL_ROOT)``: stripped, blank as unset, mode ``local`` by default."""
+    source = os.environ if env is None else env
+    raw_mode = (source.get("KNOWLEDGE_STORE_MODE") or "").strip()
+    mode = raw_mode.lower() or "local"
+    if mode not in ("local", "remote"):
+        raise EnvValueError(f"invalid KNOWLEDGE_STORE_MODE={raw_mode!r}; expected 'local' or 'remote'")
+    return mode, (source.get("KNOWLEDGE_LOCAL_ROOT") or "").strip() or None
+
+
 def forge_explicitly_enabled() -> bool:
     """Whether per-kernel forge is opted in."""
     return env_str("KERNEL_OPT_BACKEND_ORDER").lower() == "forge"
@@ -164,4 +174,5 @@ __all__ = [
     "env_float",
     "env_str",
     "forge_explicitly_enabled",
+    "knowledge_store_env",
 ]

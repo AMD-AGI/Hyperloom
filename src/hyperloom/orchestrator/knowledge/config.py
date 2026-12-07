@@ -11,6 +11,8 @@ from enum import Enum
 from pathlib import Path
 from typing import Mapping
 
+from hyperloom_common.env import knowledge_store_env
+
 
 class KnowledgeStoreMode(str, Enum):
     """The selected knowledge backend."""
@@ -44,16 +46,9 @@ class KnowledgeConfig:
         """Resolve and strictly validate the shared environment contract."""
 
         source = os.environ if env is None else env
-        raw_mode = str(source.get("KNOWLEDGE_STORE_MODE") or "local").strip()
-        try:
-            mode = KnowledgeStoreMode(raw_mode)
-        except ValueError as exc:
-            raise ValueError(f"invalid KNOWLEDGE_STORE_MODE={raw_mode!r}; expected 'local' or 'remote'") from exc
-
-        explicit_root = source.get("KNOWLEDGE_LOCAL_ROOT")
-        local_root = (
-            _expanded(str(explicit_root).strip()) if explicit_root not in (None, "") else _default_local_root(source)
-        )
+        raw_mode, raw_root = knowledge_store_env(source)
+        mode = KnowledgeStoreMode(raw_mode)
+        local_root = _expanded(raw_root) if raw_root else _default_local_root(source)
         if mode is KnowledgeStoreMode.REMOTE:
             missing = [name for name in ("KB_STORE_URL", "KB_STORE_TOKEN") if not str(source.get(name) or "").strip()]
             if missing:

@@ -27,7 +27,7 @@ def test_config_defaults_local_under_user_data_path() -> None:
     assert config.local_root == "/data/user/knowledge"
 
 
-@pytest.mark.parametrize("mode", ["REMOTE", "hybrid"])
+@pytest.mark.parametrize("mode", ["hybrid", "local_remote"])
 def test_config_rejects_unknown_mode(mode: str) -> None:
     with pytest.raises(ValueError, match="invalid KNOWLEDGE_STORE_MODE"):
         KnowledgeConfig.from_env({"KNOWLEDGE_STORE_MODE": mode})

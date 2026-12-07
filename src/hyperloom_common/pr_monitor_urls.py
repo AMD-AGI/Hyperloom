@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 
+from hyperloom_common.env import knowledge_store_env
+
 
 KB_STORE_URL_ENV = "KB_STORE_URL"
 PR_MONITOR_MOUNT = "pr-monitor"
@@ -22,8 +24,7 @@ def kb_store_url(
     configured = str(value if value is not None else source.get(KB_STORE_URL_ENV, "")).strip().rstrip("/")
     if configured:
         return configured
-    mode = str(source.get("KNOWLEDGE_STORE_MODE") or "local").strip().lower()
-    return DEFAULT_KB_STORE_URL if mode == "local" else ""
+    return DEFAULT_KB_STORE_URL if knowledge_store_env(source)[0] == "local" else ""
 
 
 def pr_monitor_base_url(
