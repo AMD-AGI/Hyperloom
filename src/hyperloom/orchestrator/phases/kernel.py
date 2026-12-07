@@ -218,7 +218,7 @@ class KernelPhase(_GeakDispatchMixin, _GeakPromotionMixin, _GemmTuningMixin, Coo
         state = self.shared_state
         landed = bool(state.last_profile_trace) and self._reprofile_evidence() != evidence_before
         if not landed:
-            log.warning("kernel-entry reprofile produced no new trace; the phase targets the existing trace")
+            log.warning("kernel-entry reprofile produced no new trace; the roofline anchor is unchanged")
             state.last_roofline_tput = anchors[0]
         else:
             # The anchor is the projection the trace was taken at, the quantity the watermark compares it with.
