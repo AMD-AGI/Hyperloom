@@ -261,6 +261,24 @@ them:
   directory; the matched rows are still in `state.json` as
   `warm_start_pitfalls` and `warm_start_lessons`.
 
+### Recommended: a multi-branch session no longer writes a dashboard
+
+A multi-branch session no longer writes `MB-dashboard/`: EXPLORE no longer
+rebuilds `dashboard.json` and `dashboard.html` after each judge call, and CLOSE
+and `final-only` no longer write them. `MB-report.json` drops
+`exports.dashboard`, and `MB-report.md` drops its `Dashboard:` line. Stop
+reading the directory and the field; `MB-reports/session_breakdown.json` and
+`MB-scheduling/MB-decisions.jsonl` are written as before.
+`MB-reports/frontier.jsonl` no longer gets a second line after each judge call,
+which the EXPLORE rebuild appended when it scored the branches again, so a
+reader that counts its lines sees about half as many. The
+`hyperloom_multibranch.blackboard.dashboard` package and
+`hyperloom_multibranch.scheduling.dashboard` are removed, with
+`SessionLayout.dashboard`, `ExportSources.dashboard`, `CloseExports.dashboard`
+and the helpers only the dashboard called: `direction_occupancy` and
+`hypothesis_ledger` in `hyperloom_multibranch.blackboard.rsi.analysis`, and
+`PENDING_CONFIRM_HOLD` in `hyperloom_multibranch.blackboard.rsi.frontier`.
+
 ### Recommended: hosted runners are served the compiled-code cache
 
 A hosted multi-branch session with `HYPERLOOM_JIT_STORE` set now serves the
