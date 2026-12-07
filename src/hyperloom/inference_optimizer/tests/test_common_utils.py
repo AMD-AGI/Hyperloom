@@ -770,14 +770,12 @@ def test_infera_tracelens_and_geak_install(monkeypatch: pytest.MonkeyPatch, tmp_
     assert calls[0][1] == "/opt/venv/bin/python"
     assert "--sglang-version-pin v1" in calls[0][2]
 
-    monkeypatch.delenv("HYPERLOOM_GEAK_SRC", raising=False)
-    monkeypatch.delenv("HYPERLOOM_ROOT", raising=False)
-    monkeypatch.delenv("USER_DATA_PATH", raising=False)
+    monkeypatch.delenv("GEAK_ROOT", raising=False)
     assert (
         inf.cmd_install_geak(argparse.Namespace(geak_src="", poll_timeout=5, print_logs=False))
         == inf._mn_cli.EXIT_CONFIG_ERROR
     )
-    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+    monkeypatch.setenv("GEAK_ROOT", str(tmp_path))
     monkeypatch.setattr(
         inf._mn_cli,
         "_infera_ssh_run_script",

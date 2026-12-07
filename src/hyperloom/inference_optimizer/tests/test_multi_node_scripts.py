@@ -1079,19 +1079,28 @@ def test_infera_pid_probe_reads_the_pid_file_the_launcher_and_kill_use(tmp_path)
 # Infera kernel ops routing/isolation (apply-patch / install-geak).
 
 
-def test_resolve_geak_src_resolution_order(monkeypatch):
+def test_bootstrap_install_geak_installs_the_geak_root_checkout_on_every_pod(monkeypatch):
+    # The bootstrap hook passes no --geak-src: the pods get the GEAK_ROOT checkout install.sh cloned.
+    from hyperloom.inference_optimizer.multi_node import cli as mn_cli
     from hyperloom.inference_optimizer.multi_node.commands import infera as mn_infera
 
-    monkeypatch.delenv("HYPERLOOM_GEAK_SRC", raising=False)
-    monkeypatch.delenv("HYPERLOOM_ROOT", raising=False)
-    monkeypatch.delenv("USER_DATA_PATH", raising=False)
-    assert mn_infera._resolve_geak_src("/x/geak") == "/x/geak"  # explicit wins
-    monkeypatch.setenv("USER_DATA_PATH", "/data")
-    assert mn_infera._resolve_geak_src(None) == "/data/runtime/geak"
-    monkeypatch.setenv("HYPERLOOM_ROOT", "/r")
-    assert mn_infera._resolve_geak_src(None) == "/r/geak"
-    monkeypatch.setenv("HYPERLOOM_GEAK_SRC", "/explicit/geak")
-    assert mn_infera._resolve_geak_src(None) == "/explicit/geak"
+    state = {"backend": "infera", "worker_pod_ips": ["10.0.0.1", "10.0.0.2"], "ssh_key_path": "/k"}
+    monkeypatch.setattr(mn_cli, "_load_state", lambda: dict(state))
+    monkeypatch.setattr(mn_infera, "_infera_require_state", lambda: dict(state))
+    monkeypatch.setattr(mn_infera, "read_pod_script", lambda name: f"script:{name}")
+    monkeypatch.setenv("GEAK_ROOT", "/shared/cache/GEAK@abc")
+    calls: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        mn_infera._mn_cli,
+        "_infera_ssh_run_script",
+        lambda st, ip, script, **kw: (
+            calls.append((ip, script.args))
+            or subprocess.CompletedProcess([], 0, stdout='{"status":"installed"}', stderr="")
+        ),
+    )
+
+    assert mn_cli.install_geak_on_pods_best_effort() == 0
+    assert calls == [("10.0.0.1", "/shared/cache/GEAK@abc"), ("10.0.0.2", "/shared/cache/GEAK@abc")]
 
 
 def test_apply_patch_routes_to_infera_only_when_backend_infera(tmp_path, monkeypatch):

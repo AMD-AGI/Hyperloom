@@ -1010,9 +1010,7 @@ def _add_install_geak_parser(sub: argparse._SubParsersAction) -> None:
     sp.add_argument(
         "--geak-src",
         default=None,
-        help="GEAK source dir on the shared mount (default: "
-        "$HYPERLOOM_GEAK_SRC > $HYPERLOOM_ROOT/geak > "
-        "$USER_DATA_PATH/runtime/geak)",
+        help="GEAK source dir on the shared mount (default: $GEAK_ROOT)",
     )
     sp.add_argument("--print-logs", action="store_true")
     _add_common_poll_flags(sp)

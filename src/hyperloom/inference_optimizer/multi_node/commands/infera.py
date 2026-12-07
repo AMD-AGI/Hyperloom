@@ -769,19 +769,10 @@ def _infera_finalize_patch(args: argparse.Namespace) -> int:
 
 
 def _resolve_geak_src(explicit: str | None) -> str:
-    """Resolve the shared-FS GEAK source dir the sandbox install.sh cloned."""
+    """The shared-FS GEAK source dir: ``--geak-src``, else the ``GEAK_ROOT`` checkout install.sh cloned."""
     if explicit and explicit.strip():
         return explicit.strip()
-    env = os.environ.get("HYPERLOOM_GEAK_SRC", "").strip()
-    if env:
-        return env
-    root = os.environ.get("HYPERLOOM_ROOT", "").strip()
-    if root:
-        return f"{root.rstrip('/')}/geak"
-    udp = os.environ.get("USER_DATA_PATH", "").strip()
-    if udp:
-        return f"{udp.rstrip('/')}/runtime/geak"
-    return ""
+    return os.environ.get("GEAK_ROOT", "").strip()
 
 
 def cmd_install_geak(args: argparse.Namespace) -> int:
@@ -789,7 +780,7 @@ def cmd_install_geak(args: argparse.Namespace) -> int:
     state = _infera_require_state()
     geak_src = _resolve_geak_src(getattr(args, "geak_src", None))
     if not geak_src:
-        err("install-geak: cannot resolve GEAK source dir; pass --geak-src or set $HYPERLOOM_ROOT / $USER_DATA_PATH")
+        err("install-geak: cannot resolve GEAK source dir; pass --geak-src or set $GEAK_ROOT")
         return _mn_cli.EXIT_CONFIG_ERROR
     script = read_pod_script("install_geak_node.sh")
     gpu_targets = infera_support.gpu_ssh_targets_from_state(state)
