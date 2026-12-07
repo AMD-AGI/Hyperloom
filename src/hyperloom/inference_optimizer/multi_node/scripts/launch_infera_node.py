@@ -18,7 +18,6 @@ from pathlib import Path
 
 from infera_engine import VLLM_ONLY_EP_SWITCH, EngineHost, sglang_argv
 from server_args_safety import find_denied_flags, find_unsafe_flag_values
-from sglang_shape_gate import activate_kernel_shape_tool
 
 # Rendezvous port for torch.distributed (matches SaFE common.InferaMultinodeDistInitPort = 5000).
 _DEFAULT_DIST_INIT_PORT = 5000
@@ -533,7 +532,6 @@ def main() -> int:
     if shared:
         log_file = Path(shared_dir) / f"mn_infera_server_{advertise_host}_r{node_rank}.log"
     if args.framework == "sglang":
-        activate_kernel_shape_tool(env)
         cmd = _build_sglang_cmd(args, node_rank, leader, advertise_host=advertise_host)
     else:
         _ray_start("head" if node_rank == 0 else "worker", leader, env)

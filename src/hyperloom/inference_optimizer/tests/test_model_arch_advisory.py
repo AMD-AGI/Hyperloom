@@ -228,7 +228,7 @@ def test_render_skips_blank_notes():
 def test_prompt_summary_renders_block_when_set():
     state = SharedState(model_name="m", model_arch=dict(_VALID_ARCH))
     text = state.to_prompt_summary()
-    assert "model_arch(advisory; subordinate to TraceLens analysis_md)=" in text
+    assert "model_arch(advisory; subordinate to the trace digest)=" in text
     assert "attention=MLA" in text
 
 

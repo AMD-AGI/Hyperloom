@@ -25,7 +25,6 @@ def _manifest_dict() -> dict:
         "manifest_kind": MANIFEST_KIND,
         "manifest_hash": "cafef00d",
         "generated_from": {
-            "tracelens_revision": "tl-1.2.3",
             "main_trace_hash": "abc123",
             "capture_trace_hashes": {"bs_512_piecewise": "deadbeef"},
         },
@@ -129,7 +128,6 @@ def test_schema_and_provenance(tmp_path):
     assert src["present"] is True
     assert src["manifest_hash"] == "cafef00d"
     assert src["main_trace_hash"] == "abc123"
-    assert src["tracelens_revision"] == "tl-1.2.3"
     # per-tuner csv hash present
     assert am["tuners"][0]["csv_sha256"]  # non-empty sha256 of the real file
     assert am["invalidation"]["keys"]

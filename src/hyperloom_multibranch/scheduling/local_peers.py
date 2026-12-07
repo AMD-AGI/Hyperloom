@@ -530,8 +530,7 @@ def _publish_session_card(backend: ToolboxBackend, workload: Workload) -> GpuCar
     named = gpu_card.board_label(card.name)
     if named and named != workload.gpu_type:
         logger.warning(
-            "the GPU type is given as %r, but the cards are %r (%s); recipes, KB rows and TraceLens specs are looked "
-            "up under %r",
+            "the GPU type is given as %r, but the cards are %r (%s); recipes and KB rows are looked up under %r",
             workload.gpu_type,
             named,
             card.describe(),

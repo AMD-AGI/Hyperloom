@@ -74,10 +74,11 @@ The largest contributors are:
 
 * `$SESSION_DIR/runs/<action>/<task_id>/` InferenceSuite run directories
   (server and client logs, `report.json`, profile traces).
-* `$SESSION_DIR/kernel-agent/runs/<session_id>/` kernel optimization and
-  TraceLens artifacts (especially GEAK reports, prompts, traces, and patches).
-* `$SESSION_DIR/kernel-agent/runs/<session_id>/tracelens/` per-session traces
-  (compressed but still GB-scale).
+* `$SESSION_DIR/kernel-agent/runs/<session_id>/` kernel optimization
+  artifacts (especially GEAK reports, prompts, traces, and patches).
+* `$SESSION_DIR/kernel-agent/runs/trace_digest/` trace digests (each
+  `ops.csv` and `trace_digest.json` is small; the traces they read stay in the
+  profile run directories).
 
 If you only need long-term observability, the only file you must
 preserve is `session_breakdown.json` (1–10 MB; see
@@ -87,7 +88,7 @@ When `USER_DATA_PATH` must stay on a cluster-wide shared mount, keep session
 directories there but, for Codex SDK turns, set `HYPERLOOM_RUNTIME_DIR` to a
 private node-local directory outside source checkouts (installers often default
 it to `$USER_DATA_PATH/runtime`, which follows the shared mount). See
-[Codex SDK turns stall](troubleshooting.md#codex-sdk-turns-stall-or-tracelens-roofline-times-out).
+[Codex SDK turns stall](troubleshooting.md#codex-sdk-turns-stall).
 
 ---
 
@@ -107,7 +108,6 @@ namespace: hyperloom
 │   ├── Pod: coordinator                  # Python CLI
 │   └── (subprocess) GEAK (launched by the kernel GEAK dispatch phase)
 ├── PersistentVolumeClaim: user-data       # mounted at /workspace/hyperloom
-├── PersistentVolumeClaim: tracelens-extension  # optional read-only private extension mount
 ├── Secret: hyperloom-creds                # OPENAI_API_KEY
 └── ConfigMap: hyperloom-env               # path env, KB env, observability env
 ```

@@ -73,7 +73,7 @@ types: they were already stripped before export and never appeared on the wire.
 Four keys that only ever carried a constant are removed with the disposition
 `removed in 6.1, constant`: `roofline` event
 `ext.actions[].kernel_roofline.kernels[].roofline_measured` (always `false`;
-`roofline_source` states whether a row's bound is analytical or a placeholder),
+every row of the table carries a computed bound),
 `baseline` event `ext.actions[].convergence` (always `insufficient_rounds`), and
 `conc_sweep` `budget.raised` (always `false`) and `budget.granted_total_sec`
 (always equal to `budget.declared_total_sec`).
@@ -110,10 +110,38 @@ release, are removed with the disposition `removed in 6.1, producer removed`:
   `roofline` event `ext.actions[].analysis.effective_run` and `kernel_agent`
   `trace_analyze_runs[]`: only the `bypass` route varied them.
 
-The value `bypass` is no longer written either: `route` is `agent` or
-`non-llm` and `tool` is `tracelens`, `metadata.versions.tools` has no `bypass`
-entry, a trace certificate's `usable_by` names only `tracelens`, and the
-warning code `bypass_graph_under_recorded` is now `graph_under_recorded`.
+The value `bypass` is no longer written either, and the warning code
+`bypass_graph_under_recorded` is now `graph_under_recorded`.
+
+Hyperloom's own trace digest replaces the TraceLens analysis. In the
+`roofline` event's `ext.actions[].analysis` blocks, `tool` is `trace_digest`
+and `duration_sec` is new; `route`, `tool_run_id`, `steady_state`,
+`preflight`, `split`, `selection`, `steps` and `route_ext`, and the artifact
+keys `analysis_report_path`, `tracelens_summary_path` and `cli_log_path`, are
+removed with the disposition `removed in 6.1, producer removed`. `artifacts`
+gains `ops_csv_path` and `trace_digest_path`, and `trace_report_path` names
+the digest's `digest.md`. `metadata.versions.tools` has no `tracelens` entry. A
+trace certificate's `usable_by` names `trace_digest`, its
+`file_count_by_role` has no `split_chunk`, and it writes no
+`split_chunk_annotations`, `steady_state_split_naming`, `sglang_shape_profiler`
+or `instrumentation_preflight` check. In `ext.actions[].kernel_roofline`,
+`schema_version` and `trace_input_type`, and on its `kernels[]` rows
+`bottleneck`, `compute_utilization_pct`, `bandwidth_utilization_pct`,
+`roofline_name`, `roofline_source`, `suggestion` and `recommended_actions`, are
+removed with the same disposition. Sessions recorded before keep the old
+values.
+On `kernel_agent` `ext.forge.discovered_kernels[]` rows the keys stay, but
+the digest's rows carry no bottleneck, utilization, suggestion or
+recommendation: `bottleneck` and `optimization_notes` are empty,
+`bandwidth_util_pct` and `compute_util_pct` are null,
+`recommended_backends` and `recommended_actions` are empty lists, and
+`selected` now means `reusable_native_kernel`.
+
+The PerfModel now rests on the card's vendor peak rather than TraceLens'
+measured achievable peak, so its key is renamed. Disposition: `roofline` event
+`ext.actions[].outcome.snapshot.perfmodel_breakdown.peak_achievable_tflops` →
+`perfmodel_breakdown.peak_tflops`. Snapshots recorded before keep the old key,
+so readers must accept both.
 
 Orchestration can no longer request a trace analysis of the kernel agent, so
 `kernel_agent` `ext.forge.trace_analyze_runs` is removed with the disposition

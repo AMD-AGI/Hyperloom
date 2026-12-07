@@ -476,12 +476,12 @@ def test_a_pd_profile_is_handed_to_geak_by_pod_and_a_reload_keeps_it(session: Pa
 
 
 @pytest.mark.parametrize(
-    ("pd_jobs", "role_node_traces"),
-    [([], {"decode": ["/t/1-TP-0.trace.json.gz"]}), ([{"phase": "decode", "node": 0}], {"mixed": ["/t/x"]})],
-    ids=["single-trace", "not-staged"],
+    "role_node_traces",
+    [{"decode": ["/t/1-TP-0.trace.json.gz"]}, {"mixed": ["/t/x", "/t/y"]}],
+    ids=["single-trace", "no-decode"],
 )
 def test_a_roofline_that_stages_no_pd_profile_drops_the_last_one(
-    session: Path, tmp_path: Path, pd_jobs: list, role_node_traces: dict
+    session: Path, tmp_path: Path, role_node_traces: dict
 ) -> None:
     _adopt(session)
     trace = tmp_path / "traces" / "decode" / "0" / "1-TP-0.trace.json.gz"
@@ -490,13 +490,10 @@ def test_a_roofline_that_stages_no_pd_profile_drops_the_last_one(
     pd_session.stage_geak_profile(
         {"decode": [str(trace)]}, "/s/old.trace.json.gz", session / "geak_profile_trace" / "t1"
     )
-    analysis = rf._AnalysisOutcome(
-        payload={"pd_node_traces": {"role_node_traces": role_node_traces}},
-        result={"analysis_meta": {"selection": {"pd_jobs": pd_jobs}}},
-        run_index=1,
-    )
 
-    rf._hand_pd_profile_to_geak(session / "geak_profile_trace" / "t2", analysis, "/s/new.trace.json.gz")
+    rf._hand_pd_profile_to_geak(
+        session / "geak_profile_trace" / "t2", {"role_node_traces": role_node_traces}, "/s/new.trace.json.gz"
+    )
 
     state = ext.load_multi_node_state()
     assert pd_session.PROFILE_TRACE_KEY not in state
@@ -554,7 +551,6 @@ def test_a_node_list_cluster_installs_geak_over_ssh(monkeypatch, backend):
         ("cmd_apply_patch", "_infera_apply_patch"),
         ("cmd_revert_patch", "_infera_revert_patch"),
         ("cmd_finalize_patch", "_infera_finalize_patch"),
-        ("cmd_apply_tracelens_patch", "_infera_apply_tracelens_patch"),
     ],
 )
 @pytest.mark.parametrize("backend", ["atomesh", "sglangrouter"])
@@ -591,8 +587,14 @@ def test_pd_engine_profile_reaches_every_engine_of_the_frozen_launch(
     asyncio.run(pd_round.trigger_pd_engine_profile("stop"))
 
     assert seen == [
-        ("http://p0:8010/start_profile", {"output_dir": str(out / "prefill" / "0"), "with_stack": False}),
-        ("http://d0:8020/start_profile", {"output_dir": str(out / "decode" / "0"), "with_stack": False}),
+        (
+            "http://p0:8010/start_profile",
+            {"output_dir": str(out / "prefill" / "0"), "with_stack": False, "detailed_annotations": True},
+        ),
+        (
+            "http://d0:8020/start_profile",
+            {"output_dir": str(out / "decode" / "0"), "with_stack": False, "detailed_annotations": True},
+        ),
         ("http://p0:8010/stop_profile", {}),
         ("http://d0:8020/stop_profile", {}),
     ]
@@ -606,6 +608,6 @@ def test_pd_engine_profile_with_stack_follows_env(session: Path, monkeypatch: py
     seen = _record_posts(monkeypatch)
     asyncio.run(pd_round.trigger_pd_engine_profile("start"))
     assert seen == [
-        ("http://p0:8000/start_profile", {"with_stack": True}),
-        ("http://d0:8000/start_profile", {"with_stack": True}),
+        ("http://p0:8000/start_profile", {"with_stack": True, "detailed_annotations": True}),
+        ("http://d0:8000/start_profile", {"with_stack": True, "detailed_annotations": True}),
     ]

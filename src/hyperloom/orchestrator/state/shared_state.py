@@ -484,7 +484,7 @@ class SharedState(
     # Roofline-v2 trace-analyze cache written by record_trace_analyze. roofline_snapshot_id is a property derived from
     # this dict.
     last_trace_analyze: dict[str, Any] = field(default_factory=dict)
-    # PD cluster only: compact TraceLens summary per role ("prefill" / "decode") from the latest roofline.
+    # PD cluster only: compact trace digest summary per role ("prefill" / "decode") from the latest roofline.
     last_trace_analyze_by_role: dict[str, Any] = field(default_factory=dict)
     # Append-only compact roofline snapshots for report.py; capped at ``_ROOFLINE_SNAPSHOTS_CAP`` (snapshot #1 always retained as the report's baseline anchor).
     roofline_snapshots: list[dict[str, Any]] = field(default_factory=list)
@@ -535,7 +535,7 @@ class SharedState(
     apply_fail_retry_pending: list[dict[str, Any]] = field(
         default_factory=list,
     )
-    # Default True: Coordinator auto-analysis is ``roofline`` (profile+trace_analyze+analysis.md); False enqueues plain ``profile``.
+    # Default True: Coordinator auto-analysis is ``roofline`` (profile+trace_analyze+trace digest); False enqueues plain ``profile``.
     enable_roofline: bool = True
     # Most recent forge-fusion run result and its e2e integrate result; persisted so resume does not rerun a completed
     # fusion loop or lose the adoption audit.

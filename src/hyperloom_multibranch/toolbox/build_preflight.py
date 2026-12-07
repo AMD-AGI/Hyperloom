@@ -26,8 +26,6 @@ configured, so a host that is set up wrong refuses at start, naming every item, 
   ``build_setup --sglang-ref`` records); for a component built from the checkout the operator pinned, no image names
   one: it is the ``HEAD`` of the framework checkout ``FRAMEWORK_REPO_PATH``, whose checkout is a worktree of it. Each
   checkout's directory is its full commit id;
-- the importable TraceLens is the commit this repository pins (``TRACELENS_REF``): read from a git checkout or the
-  installed version's ``+g<commit>``; when neither names a commit, the toolbox's TraceLens imports must succeed.
 
 The signing key's mode and owner are checked where it is loaded (:func:`signing_key_problem`). Access is judged from
 mode bits as user 65534 with no supplementary groups (``setpriv --clear-groups``), or from an access ACL entry naming
@@ -59,7 +57,6 @@ from urllib.parse import unquote, urlparse
 from hyperloom.common.agent_isolation import NoIsolation
 from hyperloom.measure.jit.native.config import BuildStoreConfigError
 from hyperloom.measure.runner.native.isolated import NOBODY, SOURCE_ROOT, account_problem, compile_bwrap, unisolated
-from hyperloom.orchestrator.trace_analysis import TRACELENS_REF
 from hyperloom_multibranch.frameworks import image_components
 
 __all__ = [
@@ -78,7 +75,6 @@ __all__ = [
     "site_upstreams",
     "sources_problems",
     "tamper_problems",
-    "tracelens_problem",
     "unreachable",
 ]
 
@@ -92,13 +88,6 @@ IMAGE_CHECKOUTS = {
     for component, framework in image_components().items()
     if framework.image_checkout is not None
 }
-_TRACELENS = "TraceLens"
-#: The modules of this repository that import TraceLens when the toolbox starts or analyses a trace.
-_TRACELENS_USERS = (
-    "hyperloom.orchestrator.trace_analysis.tracelens_skill_runner",
-    "hyperloom.orchestrator.trace_analysis.tracelens_analysis",
-)
-_VERSION_COMMIT = re.compile(r"\+g([0-9a-f]{7,40})")
 _GIT_TIMEOUT_SEC = 30
 _READ, _RUN = stat.S_IROTH, stat.S_IXOTH
 _OWNER_SHIFT, _GROUP_SHIFT = 6, 3
@@ -417,46 +406,6 @@ def sources_problems(site: PreflightSite, upstreams: Sequence[ImageUpstream]) ->
         yield f"HYPERLOOM_BUILD_SOURCES holds no checkout of what the image installs: wanted one of {wanted}"
 
 
-def _same_commit(found: str, pin: str) -> bool:
-    return pin.startswith(found) or found.startswith(pin)
-
-
-def _installed_commit(package: str, location: Path) -> str | None:
-    """The commit of the installed distribution ``package`` when it is the one at ``location``."""
-    try:
-        distribution = importlib.metadata.distribution(package)
-    except importlib.metadata.PackageNotFoundError:
-        return None
-    if Path(str(distribution.locate_file(""))).resolve() != location.resolve():
-        return None
-    commit = (_direct_url(distribution).get("vcs_info") or {}).get("commit_id")
-    if isinstance(commit, str) and commit:
-        return commit
-    match = _VERSION_COMMIT.search(distribution.version or "")
-    return match.group(1) if match else None
-
-
-def tracelens_problem(
-    pin: str = TRACELENS_REF, *, package: str = _TRACELENS, users: Sequence[str] = _TRACELENS_USERS
-) -> str | None:
-    """Why the importable ``package`` is not the pinned TraceLens ``pin`` (see the module); ``None`` when it is."""
-    spec = importlib.util.find_spec(package)
-    if spec is None or not spec.submodule_search_locations:
-        return f"{package} is not importable; install the pinned commit {pin}"
-    location = Path(next(iter(spec.submodule_search_locations))).parent
-    found = git_head(location) if (location / ".git").exists() else _installed_commit(package, location)
-    if found is not None:
-        if _same_commit(found, pin):
-            return None
-        return f"{package} at {location} is commit {found}, not the pinned {pin}"
-    for user in users:
-        try:
-            importlib.import_module(user)
-        except ImportError as exc:
-            return f"{package} at {location} names no commit and {user} cannot import it: {exc}; install {pin}"
-    return None
-
-
 def _isolation_problems(account: str | None) -> list[str]:
     """Why the compile can be isolated in neither tier, ``account`` naming why not as user 65534; nothing where one
     works, nor where bubblewrap's probe gave no answer in time, which is logged instead: a later probe may answer, and
@@ -492,9 +441,6 @@ def build_preflight(site: PreflightSite) -> list[ImageUpstream]:
     problems.extend(sources_problems(site, upstreams))
     problems.extend((reach_problems if account is None else missing_problems)(site, checkouts))
     problems.extend(tamper_problems(site, checkouts))
-    tracelens_issue = tracelens_problem()
-    if tracelens_issue is not None:
-        problems.append(tracelens_issue)
     if problems:
         raise BuildStoreConfigError(
             "native builds are configured (HYPERLOOM_BUILD_STORE) and this host is not ready for them: "

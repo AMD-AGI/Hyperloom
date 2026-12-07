@@ -15,13 +15,12 @@ from hyperloom_multibranch.toolbox.tools.base import (
     UnknownTool,
 )
 from hyperloom_multibranch.toolbox.tools.knob_tune import KNOB_TUNE_TOOL, knob_tune_tool
-from hyperloom_multibranch.toolbox.tools.roofline import ROOFLINE_TOOL, TRACELENS_TOOL, roofline_tool, tracelens_tool
+from hyperloom_multibranch.toolbox.tools.trace import TRACE_TOOL, trace_tool
 from hyperloom_multibranch.toolbox.tools.upstream_pr import UPSTREAM_PR_TOOL, UpstreamPrSearch
 
 __all__ = [
     "KNOB_TUNE_TOOL",
-    "ROOFLINE_TOOL",
-    "TRACELENS_TOOL",
+    "TRACE_TOOL",
     "UPSTREAM_PR_TOOL",
     "AsyncTool",
     "InvalidRequest",
@@ -34,6 +33,5 @@ __all__ = [
     "UnknownTool",
     "UpstreamPrSearch",
     "knob_tune_tool",
-    "roofline_tool",
-    "tracelens_tool",
+    "trace_tool",
 ]

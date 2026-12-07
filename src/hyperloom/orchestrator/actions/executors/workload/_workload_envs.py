@@ -36,7 +36,6 @@ from hyperloom.common.session_files import shared_options
 from hyperloom_common.coerce import to_str_list
 from hyperloom_common.env import env_float
 from hyperloom_common.io import atomic_write_text
-from hyperloom.inference_optimizer.runtime_environment import prepend_launch_path
 from hyperloom_common import gpu_card
 from hyperloom.common.perf_metric import DATASET_PATH_ENV, agentx_enabled
 from hyperloom.common.env_safety import (
@@ -76,14 +75,13 @@ from ..serving._server_argv import (
     seal_server_argv,
     server_trusts_remote_code,
 )
-from .._profile_setup import _AtomTracelensCaps, _profiler_bound_holds, _profiler_flag_value, apply_atom_profile_caps
+from .._profile_setup import _profiler_bound_holds, _profiler_flag_value, apply_atom_profile
 from .._profile_setup import fit_capture_to_speculative
 from ._agentx_switch import agentx_env_for_conc, apply_agentx_switch
 from ._framework_runtime import (
     _apply_vllm_source_runtime,
     _operator_extra_env,
     _sync_repo_aliases,
-    _vllm_image_source,
     apply_scriptable_runtime_defaults,
 )
 from hyperloom.inference_optimizer.model_config_utils import (
@@ -294,10 +292,8 @@ class _RequestWindow(NamedTuple):
     #: The serialization-safe cap, above which (or at zero, which vLLM reads as no
     #: limit) a surviving ``max_iterations`` is rejected rather than trusted.
     vllm_profiler_cap: int
-    atom_caps: _AtomTracelensCaps | None
+    atom_profile: bool
     xdit_profiler_args: tuple[str, ...] = ()
-    #: The copy of the framework TraceLens's patch was laid in (``_server_patcher``), which the server must import.
-    patched_copy: Path | None = None
 
 
 def _pin_benchmark_target(bench: dict[str, Any], target: BenchmarkTarget) -> None:
@@ -359,21 +355,13 @@ def _pin_workload_shape_envs(envs: dict[str, Any], *, in_session: bool) -> None:
 
 
 def _apply_xdit_profile(envs: dict[str, Any]) -> tuple[str, ...]:
-    """Set xDiT profiler flags and write patch status; return the flags for restore."""
-    from .._server_patcher import ensure_xdit_patched_for_tracelens
-    from .._profile_setup import _tracelens_patch_enabled, write_tracelens_patch_status
-
-    xdit_patch_attempted = _tracelens_patch_enabled()
-    xdit_patched = xdit_patch_attempted and ensure_xdit_patched_for_tracelens()
-    needed = ["--profile_wait 1"]
-    if xdit_patched:
-        needed += ["--profile_capture_phase", "--profile_with_stack"]
+    """Set xDiT profiler flags; return the flags for restore."""
+    needed = ("--profile_wait 1",)
     existing = str(envs.get(_XDIT_EXTRA_ARGS_ENV, "")).strip()
     missing = [f for f in needed if f not in existing]
     if missing:
         envs[_XDIT_EXTRA_ARGS_ENV] = f"{existing} {' '.join(missing)}".strip()
-    write_tracelens_patch_status(envs, attempted=xdit_patch_attempted, patched=xdit_patched, fw="xdit")
-    return tuple(needed)
+    return needed
 
 
 def num_prompts_per_conc(isl: int, osl: int) -> int:
@@ -440,22 +428,16 @@ def _shape_request_window(bench: dict[str, Any]) -> _RequestWindow:
     _is_xdit_profile = is_profile and framework_registry.extra_args_env(bench.get("framework")) == _XDIT_EXTRA_ARGS_ENV
     xdit_saved_args = _apply_xdit_profile(envs) if _is_xdit_profile else ()
     profile_num_prompts: int | None = None
-    atom_caps: _AtomTracelensCaps | None = None
     vllm_flags: list[tuple[str, str]] = []
     vllm_cap = 0
-    patched_copy: Path | None = None
     if is_profile and serves_requests:
         from .._profile_setup import prepare_profile
 
-        checkout = _vllm_image_source(bench, envs)
-        # The copy TraceLens's patch is laid in goes ahead of that checkout (``materialize_config_with_envs``).
-        outcome = prepare_profile(bench, envs, vllm_checkout=Path(checkout) if checkout else None)
+        outcome = prepare_profile(bench, envs)
         osl_val = int(envs["OSL"])
         profile_num_prompts = outcome.num_prompts
-        atom_caps = outcome.atom_caps
         vllm_flags = outcome.vllm_flags
         vllm_cap = outcome.vllm_cap
-        patched_copy = outcome.patched_copy
     if serves_requests:
         # NUM_PROMPTS / NUM_WARMUPS are serving-request concepts; xDiT drives its
         # own iteration count, so leave them untouched.
@@ -467,8 +449,9 @@ def _shape_request_window(bench: dict[str, Any]) -> _RequestWindow:
             envs["NUM_PROMPTS"] = round_num_prompts(conc_val, isl_val, osl_val, _sent_dataset(bench))
         if "NUM_WARMUPS" not in envs:
             envs["NUM_WARMUPS"] = min(conc_val, 8)
+    atom_profile = is_profile and serves_requests and "atom" in str(bench.get("framework") or "").lower()
     return _RequestWindow(
-        isl_val, osl_val, is_profile, serves_requests, vllm_flags, vllm_cap, atom_caps, xdit_saved_args, patched_copy
+        isl_val, osl_val, is_profile, serves_requests, vllm_flags, vllm_cap, atom_profile, xdit_saved_args
     )
 
 
@@ -815,9 +798,10 @@ def _restate_profile_capture(
     # After the restore, so a vLLM delay it re-added is divided like any other.
     if window.profiling and window.serves_requests:
         fit_capture_to_speculative(envs, framework_env)
-    # After extra_envs / replace_args / remove_args so TraceLens knobs survive the
+    # After extra_envs / replace_args / remove_args so the ATOM profile knobs survive the
     # same last-wins path as vLLM profiler bounds, and before the seal.
-    apply_atom_profile_caps(envs, window.atom_caps)
+    if window.atom_profile:
+        apply_atom_profile(envs)
 
 
 def _drop_benchmark_credentials(envs: dict[str, Any]) -> None:
@@ -1011,9 +995,6 @@ def materialize_config_with_envs(
     _apply_caller_removals(envs, framework_env, launch.remove_args, launch.unset_envs)
     _restate_profile_capture(envs, framework_env, window, replace_args)
     _apply_vllm_source_runtime(bench, envs)
-    if window.patched_copy is not None:
-        # Last, as a vLLM source checkout put first on the path above would shadow the copy.
-        prepend_launch_path(envs, "PYTHONPATH", str(window.patched_copy))
     _drop_benchmark_credentials(envs)
     seal_server_argv(envs, bench.get("framework"))
     materialized = output_dir / options.out_name

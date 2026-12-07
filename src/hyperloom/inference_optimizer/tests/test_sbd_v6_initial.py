@@ -794,8 +794,6 @@ def test_preflight_records_install_steps_in_execution_order(tmp_path, monkeypatc
         "ensure_bench_serving_deps",
         "check_serving_framework",
         "check_kernel_tuning_clis",
-        "check_tracelens_cli",
-        "check_tracelens_root",
         "ir3_pr_monitor_probe",
         "diagnostics_snapshot",
     ]

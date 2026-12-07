@@ -21,7 +21,6 @@ import ray
 from gpu_mask_names import GPU_MASK_ENV_NAMES
 from ray.util.scheduling_strategies import NodeAffinitySchedulingStrategy
 from server_args_safety import find_denied_flags, find_unsafe_flag_values
-from sglang_shape_gate import activate_kernel_shape_tool
 
 # Inference port.
 _INFERENCE_PORT = 8888
@@ -352,7 +351,6 @@ def _spawn_remote(group: _ServerGroup, node_rank: int, dirs: _LaunchDirs, *, pid
 
     fw = group.framework.lower()
     if fw == "sglang":
-        activate_kernel_shape_tool(sub_env)
         cmd = _build_sglang_cmd(group, node_rank)
     elif fw == "vllm":
         # vLLM multi-node: workers are already KubeRay-joined to the GCS, so worker actors do nothing; rank-0 vllm

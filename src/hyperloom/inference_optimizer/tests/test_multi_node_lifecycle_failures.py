@@ -159,7 +159,6 @@ def test_log_sweep_lets_an_unexpected_ssh_failure_propagate(collect) -> None:
 def test_an_invalid_restart_setting_fails_before_the_cluster_is_touched(monkeypatch, tmp_path, name) -> None:
     from hyperloom.inference_optimizer.multi_node import cli
     from hyperloom.inference_optimizer.multi_node._internal import external_state
-    from hyperloom.orchestrator.actions.executors import _server_patcher
 
     calls: list[str] = []
     monkeypatch.setattr(life, "is_multi_node", lambda: True)
@@ -167,10 +166,6 @@ def test_an_invalid_restart_setting_fails_before_the_cluster_is_touched(monkeypa
     monkeypatch.setattr(external_state, "external_service_url", lambda: "")
     monkeypatch.setenv(name, "invalid")
     monkeypatch.setenv("HYPERLOOM_MN_RESTART_RECLAIM_RETRY", "1")
-    monkeypatch.setenv("TRACELENS_ROOT", str(tmp_path))
-    monkeypatch.delenv("HYPERLOOM_ENABLE_PATCH", raising=False)
-    monkeypatch.setattr(_server_patcher, "resolve_sglang_patch_set", lambda: "roofline")
-    monkeypatch.setattr(cli, "cmd_apply_tracelens_patch", lambda _ns: calls.append("patch") or 0)
     monkeypatch.setattr(cli, "cmd_restart_server", lambda _ns, _forward: calls.append("restart") or 0)
     monkeypatch.setattr(cli, "kill_inference_for_kernel_agent_best_effort", lambda: calls.append("reclaim"))
     monkeypatch.setattr(life, "_collect_worker_server_logs", lambda _state, _why: calls.append("logs"))
@@ -226,7 +221,7 @@ def test_only_a_pd_node_list_profiling_round_enables_graph_capture_profiling(
     monkeypatch.setattr(life, "restart_server_for_round", _restart)
 
     for args in ("--context-length 11264", "--disable-cuda-graph"):
-        assert asyncio.run(profile._restart_round_server({"extra_server_args": args}, str(tmp_path), {})) is None
+        assert asyncio.run(profile._restart_round_server({"extra_server_args": args}, str(tmp_path))) is None
 
     graph, eager = calls
     flag = ["--enable-profile-cuda-graph"] if graph_capture else []

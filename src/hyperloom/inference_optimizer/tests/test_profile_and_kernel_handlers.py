@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import sys
 import asyncio
 import dataclasses
 import json
@@ -22,9 +21,7 @@ from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, publish_card
 from hyperloom.orchestrator.kernel import request_handlers as krh
 
 from .conftest import seed_kernel_keep
-from hyperloom.inference_optimizer.session import paths as session_paths
 from hyperloom.orchestrator.actions.executors import trace_analyze as ta
-from hyperloom.orchestrator.actions.executors import VLLM_PATCH_PROFILER_FIELDS
 from hyperloom.orchestrator.actions.executors.baseline import (
     BaselineExecutor,
     BenchmarkRunExecutor,
@@ -67,10 +64,6 @@ _PROFILE_VLLM_CONFIG = asset_root() / "assets" / "configs" / "profile_vllm.yaml"
 @pytest.fixture
 def session_dir(tmp_path, monkeypatch) -> Path:
     monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
-    tracelens_root = tmp_path / "TraceLens"
-    # A usable checkout needs .git (completeness gate).
-    (tracelens_root / ".git").mkdir(parents=True)
-    monkeypatch.setenv("TRACELENS_ROOT", str(tracelens_root))
     session = make_session_dir()
     # A session whose card was read records its label; trace analysis names its platform by it.
     from hyperloom.orchestrator.state.shared_state import SharedState
@@ -325,7 +318,6 @@ def test_materialize_config_rocr_unchanged_when_tp1(tmp_path, monkeypatch):
     assert envs.get("ROCR_VISIBLE_DEVICES") == "1"
 
 
-# steady-state window follows the TraceLens skill formulas.
 def _profile_yaml(tmp_path, framework: str, envs: dict) -> Path:
     """Synthesize a minimal profile YAML the materializer recognises as PROFILE=1 + torch_profiler.enabled=True."""
     import yaml as _yaml
@@ -440,7 +432,6 @@ def test_materialize_profile_bounds_survive_a_replacing_candidate(
     import yaml
 
     _clear_workload_env(monkeypatch)
-    _mock_patchers(monkeypatch, vllm=True, sglang=False)
     src = _profile_yaml(
         tmp_path,
         "vllm",
@@ -465,7 +456,7 @@ def test_materialize_profile_bounds_survive_a_replacing_candidate(
     assert "--profiler-config.max_iterations 128" in extra, extra
     # The frontend profiler tracks no iterations, so it has to come back too.
     assert "--profiler-config.ignore_frontend True" in extra, extra
-    assert "--profiler-config.capture_torch_profiler True" in extra, extra
+    assert "--profiler-config.torch_profiler_record_shapes True" in extra, extra
     assert "--profiler-config.detailed_trace_annotation True" in extra, extra
     # The candidate's own flags must still take effect, JSON value unmangled.
     assert "--no-enable-prefix-caching" in extra, extra
@@ -481,7 +472,6 @@ def test_materialize_profile_bounds_survive_an_extra_envs_override(
     import yaml
 
     _clear_workload_env(monkeypatch)
-    _mock_patchers(monkeypatch, vllm=True, sglang=False)
     src = _profile_yaml(tmp_path, "vllm", {"CONC": 32, "ISL": 256, "OSL": 1024})
     out = materialize_benchmark_config(
         src,
@@ -502,7 +492,6 @@ def test_materialize_profile_states_ignore_frontend_exactly_once(
     import yaml
 
     _clear_workload_env(monkeypatch)
-    _mock_patchers(monkeypatch, vllm=False, sglang=False)
     src = _profile_yaml(
         tmp_path,
         "vllm",
@@ -526,7 +515,6 @@ def test_materialize_profile_adds_ignore_frontend_when_yaml_omits_it(
     import yaml
 
     _clear_workload_env(monkeypatch)
-    _mock_patchers(monkeypatch, vllm=False, sglang=False)
     src = _profile_yaml(tmp_path, "vllm", {"CONC": 32, "ISL": 256, "OSL": 1024})
     out = materialize_benchmark_config(src, tmp_path)
     extra = yaml.safe_load(out.read_text())["benchmark"]["envs"]["EXTRA_VLLM_ARGS"]
@@ -541,7 +529,6 @@ def test_materialize_profile_cap_wins_over_a_max_iterations_pinned_in_the_yaml(
     import yaml
 
     _clear_workload_env(monkeypatch)
-    _mock_patchers(monkeypatch, vllm=False, sglang=False)
     src = _profile_yaml(
         tmp_path,
         "vllm",
@@ -559,15 +546,14 @@ def test_materialize_profile_cap_wins_over_a_max_iterations_pinned_in_the_yaml(
     assert extra.rindex("max_iterations 128") > extra.rindex("max_iterations 100000"), extra
 
 
-def test_materialize_profile_capture_flag_wins_over_a_stale_yaml_value(
+def test_materialize_profile_shapes_flag_wins_over_a_stale_yaml_value(
     tmp_path,
     monkeypatch,
 ):
-    """A YAML that disables graph-capture profiling must not win over the injected True."""
+    """A YAML that disables shape recording must not win over the injected True."""
     import yaml
 
     _clear_workload_env(monkeypatch)
-    _mock_patchers(monkeypatch, vllm=True, sglang=False)
     src = _profile_yaml(
         tmp_path,
         "vllm",
@@ -575,13 +561,13 @@ def test_materialize_profile_capture_flag_wins_over_a_stale_yaml_value(
             "CONC": 32,
             "ISL": 256,
             "OSL": 1024,
-            "EXTRA_VLLM_ARGS": "--profiler-config.capture_torch_profiler False",
+            "EXTRA_VLLM_ARGS": "--profiler-config.torch_profiler_record_shapes False",
         },
     )
     out = materialize_benchmark_config(src, tmp_path)
     extra = yaml.safe_load(out.read_text())["benchmark"]["envs"]["EXTRA_VLLM_ARGS"]
-    assert "--profiler-config.capture_torch_profiler True" in extra, extra
-    assert extra.rindex("capture_torch_profiler True") > extra.rindex("capture_torch_profiler False"), extra
+    assert "--profiler-config.torch_profiler_record_shapes True" in extra, extra
+    assert extra.rindex("torch_profiler_record_shapes True") > extra.rindex("torch_profiler_record_shapes False"), extra
 
 
 def test_materialize_profile_annotation_flag_wins_over_a_stale_yaml_value(
@@ -594,7 +580,6 @@ def test_materialize_profile_annotation_flag_wins_over_a_stale_yaml_value(
     import yaml
 
     _clear_workload_env(monkeypatch)
-    _mock_patchers(monkeypatch, vllm=True, sglang=False)
     src = _profile_yaml(
         tmp_path,
         "vllm",
@@ -620,7 +605,6 @@ def test_materialize_profile_restore_rejects_a_zero_max_iterations(
     import yaml
 
     _clear_workload_env(monkeypatch)
-    _mock_patchers(monkeypatch, vllm=True, sglang=False)
     src = _profile_yaml(tmp_path, "vllm", {"CONC": 32, "ISL": 256, "OSL": 1024})
     caplog.set_level("WARNING")
     out = materialize_benchmark_config(
@@ -642,7 +626,6 @@ def test_materialize_profile_restore_rejects_a_max_iterations_above_the_cap(
     import yaml
 
     _clear_workload_env(monkeypatch)
-    _mock_patchers(monkeypatch, vllm=True, sglang=False)
     src = _profile_yaml(tmp_path, "vllm", {"CONC": 32, "ISL": 256, "OSL": 1024})
     out = materialize_benchmark_config(
         src,
@@ -663,7 +646,6 @@ def test_materialize_profile_restore_rejects_ignore_frontend_false(
     import yaml
 
     _clear_workload_env(monkeypatch)
-    _mock_patchers(monkeypatch, vllm=True, sglang=False)
     src = _profile_yaml(tmp_path, "vllm", {"CONC": 32, "ISL": 256, "OSL": 1024})
     out = materialize_benchmark_config(
         src,
@@ -685,7 +667,6 @@ def test_materialize_profile_disables_the_summary_table_even_when_a_candidate_re
     import yaml
 
     _clear_workload_env(monkeypatch)
-    _mock_patchers(monkeypatch, vllm=True, sglang=False)
     src = _profile_yaml(tmp_path, "vllm", {"CONC": 32, "ISL": 256, "OSL": 1024})
     out = materialize_benchmark_config(
         src,
@@ -708,7 +689,6 @@ def test_materialize_profile_restore_accepts_a_bound_that_already_holds(
     import yaml
 
     _clear_workload_env(monkeypatch)
-    _mock_patchers(monkeypatch, vllm=True, sglang=False)
     src = _profile_yaml(tmp_path, "vllm", {"CONC": 32, "ISL": 256, "OSL": 1024})
     caplog.set_level("WARNING")
     out = materialize_benchmark_config(
@@ -722,7 +702,7 @@ def test_materialize_profile_restore_accepts_a_bound_that_already_holds(
                     "--profiler-config.delay_iterations 6080 "
                     "--profiler-config.max_iterations 64 "
                     "--profiler-config.ignore_frontend True "
-                    "--profiler-config.capture_torch_profiler True "
+                    "--profiler-config.torch_profiler_record_shapes True "
                     "--profiler-config.detailed_trace_annotation True "
                     "--profiler-config.torch_profiler_dump_cuda_time_total False"
                 ),
@@ -744,7 +724,6 @@ def test_materialize_profile_bounds_outlive_remove_args(
     import yaml
 
     _clear_workload_env(monkeypatch)
-    _mock_patchers(monkeypatch, vllm=True, sglang=False)
     src = _profile_yaml(tmp_path, "vllm", {"CONC": 32, "ISL": 256, "OSL": 1024})
     caplog.set_level("WARNING")
     out = materialize_benchmark_config(
@@ -769,7 +748,6 @@ def test_materialize_profile_restores_max_iterations_even_when_delay_survives(
     import yaml
 
     _clear_workload_env(monkeypatch)
-    _mock_patchers(monkeypatch, vllm=True, sglang=False)
     src = _profile_yaml(tmp_path, "vllm", {"CONC": 32, "ISL": 256, "OSL": 1024})
     out = materialize_benchmark_config(
         src,
@@ -779,7 +757,7 @@ def test_materialize_profile_restores_max_iterations_even_when_delay_survives(
     extra = yaml.safe_load(out.read_text())["benchmark"]["envs"]["EXTRA_VLLM_ARGS"]
     assert "--profiler-config.max_iterations 128" in extra, extra
     assert "--profiler-config.ignore_frontend True" in extra, extra
-    assert "--profiler-config.capture_torch_profiler True" in extra, extra
+    assert "--profiler-config.torch_profiler_record_shapes True" in extra, extra
     assert "--profiler-config.detailed_trace_annotation True" in extra, extra
     # The candidate's own delay value is left alone; only the missing flags return.
     assert extra.count("--profiler-config.delay_iterations") == 1, extra
@@ -793,7 +771,6 @@ def test_materialize_profile_restore_does_not_duplicate_surviving_flags(
     import yaml
 
     _clear_workload_env(monkeypatch)
-    _mock_patchers(monkeypatch, vllm=True, sglang=False)
     src = _profile_yaml(tmp_path, "vllm", {"CONC": 32, "ISL": 256, "OSL": 1024})
     out = materialize_benchmark_config(
         src,
@@ -935,207 +912,6 @@ def test_materialize_non_profile_keeps_legacy_seq_cost_factor(
     assert envs["NUM_PROMPTS"] == 160, envs.get("NUM_PROMPTS")
 
 
-def _mock_patchers(monkeypatch, *, vllm: bool, sglang: bool) -> dict[str, int]:
-    """Replace the two patchers with stubs that record which framework a profile tried to patch."""
-    from hyperloom.orchestrator.actions.executors import PatchedServer, _server_patcher
-
-    counts = {"vllm": 0, "sglang": 0}
-
-    def _vllm_stub(checkout: Path | None = None) -> PatchedServer | None:
-        counts["vllm"] += 1
-        return PatchedServer(None) if vllm else None
-
-    def _sglang_stub() -> PatchedServer | None:
-        counts["sglang"] += 1
-        return PatchedServer(None) if sglang else None
-
-    monkeypatch.setattr(_server_patcher, "ensure_vllm_patched_for_tracelens", _vllm_stub)
-    monkeypatch.setattr(_server_patcher, "ensure_sglang_patched_for_tracelens", _sglang_stub)
-    return counts
-
-
-def test_materialize_profile_vllm_injects_tracelens_flags_when_patched(
-    tmp_path,
-    monkeypatch,
-):
-    """Patcher True for vLLM ⇒ EXTRA_VLLM_ARGS gains capture_torch_profiler and detailed_trace_annotation."""
-    import yaml
-
-    _clear_workload_env(monkeypatch)
-    counts = _mock_patchers(monkeypatch, vllm=True, sglang=False)
-    src = _profile_yaml(tmp_path, "vllm", {"CONC": 32, "ISL": 256, "OSL": 1024})
-    out = materialize_benchmark_config(src, tmp_path)
-    extra = yaml.safe_load(out.read_text())["benchmark"]["envs"]["EXTRA_VLLM_ARGS"]
-    assert "--profiler-config.delay_iterations 6080" in extra, extra
-    assert "--profiler-config.max_iterations 128" in extra, extra
-    assert "--profiler-config.capture_torch_profiler True" in extra, extra
-    assert "--profiler-config.detailed_trace_annotation True" in extra, extra
-    for field in VLLM_PATCH_PROFILER_FIELDS:
-        assert f"--profiler-config.{field} True" in extra, extra
-    # Per-framework dispatch: the SGLang patcher must NOT run for a vLLM YAML.
-    assert counts == {"vllm": 1, "sglang": 0}, counts
-
-
-def test_materialize_profile_vllm_omits_tracelens_flags_when_patch_fails(
-    tmp_path,
-    monkeypatch,
-    caplog,
-):
-    """Patcher False ⇒ EXTRA_VLLM_ARGS keeps only the default safe set (else unpatched vLLM crashes on unknown JSON key)."""
-    import yaml
-
-    _clear_workload_env(monkeypatch)
-    _mock_patchers(monkeypatch, vllm=False, sglang=False)
-    src = _profile_yaml(tmp_path, "vllm", {"CONC": 32, "ISL": 256, "OSL": 1024})
-    caplog.set_level("WARNING")
-    out = materialize_benchmark_config(src, tmp_path)
-    envs = yaml.safe_load(out.read_text())["benchmark"]["envs"]
-    extra = envs["EXTRA_VLLM_ARGS"]
-    assert "--profiler-config.delay_iterations 6080" in extra, extra
-    assert "capture_torch_profiler" not in extra, extra
-    assert "detailed_trace_annotation" not in extra, extra
-    assert not any(field in extra for field in VLLM_PATCH_PROFILER_FIELDS), extra
-    assert envs["HYPERLOOM_TRACELENS_PATCH_STATUS"] == "unavailable"
-    assert envs["HYPERLOOM_PROFILE_DEGRADED_REASON"] == "tracelens_runtime_patch_unavailable"
-    assert "TraceLens runtime patch unavailable" in caplog.text
-
-
-def test_tracelens_patch_status_separates_fine_from_never_tried(tmp_path, monkeypatch):
-    """Three outcomes, three values: no status used to mean both "patched fine" and "never looked"."""
-    import yaml
-
-    def _status(*, sglang: bool, enable_patch: str | None) -> str:
-        _clear_workload_env(monkeypatch)
-        _mock_patchers(monkeypatch, vllm=False, sglang=sglang)
-        if enable_patch is None:
-            monkeypatch.delenv("HYPERLOOM_ENABLE_PATCH", raising=False)
-        else:
-            monkeypatch.setenv("HYPERLOOM_ENABLE_PATCH", enable_patch)
-        src = _profile_yaml(tmp_path, "sglang", {"CONC": 32, "ISL": 256, "OSL": 1024})
-        out = materialize_benchmark_config(src, tmp_path)
-        return yaml.safe_load(out.read_text())["benchmark"]["envs"]["HYPERLOOM_TRACELENS_PATCH_STATUS"]
-
-    assert _status(sglang=True, enable_patch=None) == "ok"
-    assert _status(sglang=False, enable_patch=None) == "unavailable"
-    assert _status(sglang=True, enable_patch="0") == "not_attempted"
-
-
-def _force_sitecustomize_shape_mode(monkeypatch):
-    from hyperloom.orchestrator.actions.executors import _server_patcher
-
-    monkeypatch.setattr(_server_patcher, "resolve_sglang_shape_mode", lambda: "sitecustomize")
-    monkeypatch.setattr(_server_patcher, "resolve_sglang_gc_patch_needed", lambda: True)
-
-
-def test_sitecustomize_profile_records_successful_gc_patch(tmp_path, monkeypatch):
-    """Record the graph patch outcome without adding legacy shape-discovery flags."""
-    import yaml
-
-    _clear_workload_env(monkeypatch)
-    counts = _mock_patchers(monkeypatch, vllm=False, sglang=True)
-    _force_sitecustomize_shape_mode(monkeypatch)
-    src = _profile_yaml(tmp_path, "sglang", {"CONC": 32, "ISL": 256, "OSL": 1024})
-    out = materialize_benchmark_config(src, tmp_path)
-    envs = yaml.safe_load(out.read_text())["benchmark"]["envs"]
-
-    assert counts == {"vllm": 0, "sglang": 1}, counts
-    assert envs["HYPERLOOM_TRACELENS_PATCH_STATUS"] == "ok"
-    assert "--enable-shape-discovery-for-cuda-graph-profile" not in envs.get("EXTRA_SGLANG_ARGS", "")
-
-
-def test_sitecustomize_profile_proceeds_when_gc_patch_is_unavailable(tmp_path, monkeypatch, caplog):
-    """No gc set for this SGLang: warn, but still materialize the profile round undegraded."""
-    import yaml
-
-    _clear_workload_env(monkeypatch)
-    counts = _mock_patchers(monkeypatch, vllm=False, sglang=False)
-    _force_sitecustomize_shape_mode(monkeypatch)
-    src = _profile_yaml(tmp_path, "sglang", {"CONC": 32, "ISL": 256, "OSL": 1024})
-    caplog.set_level("WARNING")
-    out = materialize_benchmark_config(src, tmp_path)
-    envs = yaml.safe_load(out.read_text())["benchmark"]["envs"]
-
-    assert counts == {"vllm": 0, "sglang": 1}, counts
-    assert envs["HYPERLOOM_TRACELENS_PATCH_STATUS"] == "unavailable"
-    assert "HYPERLOOM_PROFILE_DEGRADED_REASON" not in envs
-    assert "--enable-shape-discovery-for-cuda-graph-profile" not in envs.get("EXTRA_SGLANG_ARGS", "")
-    assert "profiling continues" in caplog.text
-
-
-def test_sitecustomize_non_profile_round_does_not_patch_sglang(tmp_path, monkeypatch):
-    """Baseline / optimize rounds capture no traces, so the installed SGLang is left alone."""
-    import yaml
-
-    _clear_workload_env(monkeypatch)
-    counts = _mock_patchers(monkeypatch, vllm=False, sglang=True)
-    _force_sitecustomize_shape_mode(monkeypatch)
-    src = tmp_path / "baseline_sglang.yaml"
-    src.write_text(
-        yaml.safe_dump(
-            {"benchmark": {"framework": "sglang", "model": "/m", "envs": {"CONC": 32, "ISL": 256, "OSL": 1024}}}
-        )
-    )
-    materialize_benchmark_config(src, tmp_path)
-
-    assert counts == {"vllm": 0, "sglang": 0}, counts
-
-
-def test_instrumentation_preflight_names_the_checks_it_dooms(tmp_path, monkeypatch):
-    """A degraded patch makes checks 3 and 5 certain to fail, and the run says so before it starts."""
-    import yaml
-
-    from hyperloom.orchestrator.actions.executors.profile import (
-        CHECK_INSTRUMENTATION_PREFLIGHT,
-        CHECK_SGLANG_SHAPE_PROFILER,
-        CHECK_STEP_ANNOTATIONS,
-        _TraceProbe,
-        _build_trace_validate,
-        _instrumentation_preflight_row,
-    )
-
-    _clear_workload_env(monkeypatch)
-    _mock_patchers(monkeypatch, vllm=False, sglang=False)
-    src = _profile_yaml(tmp_path, "sglang", {"CONC": 32, "ISL": 256, "OSL": 1024})
-    out = materialize_benchmark_config(src, tmp_path)
-    envs = yaml.safe_load(out.read_text())["benchmark"]["envs"]
-
-    row = _instrumentation_preflight_row(envs)
-
-    assert row["check_id"] == CHECK_INSTRUMENTATION_PREFLIGHT
-    assert row["status"] == "failed"
-    assert row["detail"]["degraded_reason"] == "tracelens_runtime_patch_unavailable"
-    assert row["detail"]["detailed_annotations"] is False
-    assert row["detail"]["shape_discovery"] is False
-    assert row["detail"]["shape_discovery_flag_present"] is False
-    assert row["detail"]["predicts_failure_of"] == [CHECK_STEP_ANNOTATIONS, CHECK_SGLANG_SHAPE_PROFILER]
-
-    # It has to lead the list: everything after it is a consequence, not an independent finding.
-    validate = _build_trace_validate(
-        {"checks": [{"check_id": "later"}]}, _TraceProbe(tmp_path, "sglang"), preflight=row
-    )
-    assert [c["check_id"] for c in validate["checks"]] == [CHECK_INSTRUMENTATION_PREFLIGHT, "later"]
-
-
-def test_instrumentation_preflight_passes_on_a_healthy_patch(tmp_path, monkeypatch):
-    """With the patch in place nothing is predicted to fail, so the row claims no consequences."""
-    import yaml
-
-    from hyperloom.orchestrator.actions.executors.profile import _instrumentation_preflight_row
-
-    _clear_workload_env(monkeypatch)
-    _mock_patchers(monkeypatch, vllm=False, sglang=True)
-    src = _profile_yaml(tmp_path, "sglang", {"CONC": 32, "ISL": 256, "OSL": 1024})
-    out = materialize_benchmark_config(src, tmp_path)
-
-    row = _instrumentation_preflight_row(yaml.safe_load(out.read_text())["benchmark"]["envs"])
-
-    assert row["status"] == "passed"
-    assert row["detail"]["degraded_reason"] == ""
-    assert row["detail"]["shape_discovery"] is True
-    assert row["detail"]["shape_discovery_flag_present"] is True
-    assert row["detail"]["predicts_failure_of"] == []
-
-
 def test_trace_certificate_stays_out_of_the_resolver_namespace(tmp_path):
     """The certificate must not become a trace candidate for the directory it describes.
 
@@ -1179,100 +955,6 @@ def test_trace_certificate_stays_out_of_the_resolver_namespace(tmp_path):
     assert _write_trace_certificate(other, {}) != path
 
 
-def test_materialize_profile_sglang_injects_shape_discovery_when_patched(
-    tmp_path,
-    monkeypatch,
-):
-    """Patcher returns True for SGLang ⇒ EXTRA_SGLANG_ARGS gains --enable-shape-discovery-for-cuda-graph-profile."""
-    import yaml
-
-    _clear_workload_env(monkeypatch)
-    counts = _mock_patchers(monkeypatch, vllm=False, sglang=True)
-    src = _profile_yaml(tmp_path, "sglang", {"CONC": 32, "ISL": 256, "OSL": 1024})
-    out = materialize_benchmark_config(src, tmp_path)
-    extra = yaml.safe_load(out.read_text())["benchmark"]["envs"].get(
-        "EXTRA_SGLANG_ARGS",
-        "",
-    )
-    assert "--enable-shape-discovery-for-cuda-graph-profile" in extra, extra
-    # Per-framework dispatch in reverse: the vLLM patcher must NOT be invoked when the YAML's framework is SGLang.
-    assert counts == {"vllm": 0, "sglang": 1}, counts
-
-
-def test_materialize_profile_sglang_omits_shape_discovery_when_patch_fails(
-    tmp_path,
-    monkeypatch,
-):
-    """Patcher returns False ⇒ no shape-discovery flag (otherwise SGLang argparse errors on the unknown flag)."""
-    import yaml
-
-    _clear_workload_env(monkeypatch)
-    _mock_patchers(monkeypatch, vllm=False, sglang=False)
-    src = _profile_yaml(tmp_path, "sglang", {"CONC": 32, "ISL": 256, "OSL": 1024})
-    out = materialize_benchmark_config(src, tmp_path)
-    extra = yaml.safe_load(out.read_text())["benchmark"]["envs"].get(
-        "EXTRA_SGLANG_ARGS",
-        "",
-    )
-    assert "shape-discovery" not in extra, extra
-
-
-def test_materialize_profile_sglang_drops_annotations_when_patch_fails(
-    tmp_path,
-    monkeypatch,
-):
-    """A failed patch also clears the annotation-only capture options."""
-    import yaml
-
-    _clear_workload_env(monkeypatch)
-    _mock_patchers(monkeypatch, vllm=False, sglang=False)
-    src = _profile_yaml(tmp_path, "sglang", {"CONC": 32, "ISL": 256, "OSL": 1024})
-    out = materialize_benchmark_config(src, tmp_path)
-    envs = yaml.safe_load(out.read_text())["benchmark"]["envs"]
-    assert envs["HYPERLOOM_PROFILE_DEGRADED_REASON"] == "tracelens_runtime_patch_unavailable"
-    body = json.loads(envs["PROFILE_EXTRA_BODY"])
-    assert body["shape_discovery"] is False, body
-    assert body["detailed_annotations"] is False, body
-
-
-def test_materialize_profile_sglang_keeps_annotations_when_patch_succeeds(
-    tmp_path,
-    monkeypatch,
-):
-    """The healthy path is untouched: annotations stay on when the patch lands."""
-    import yaml
-
-    _clear_workload_env(monkeypatch)
-    _mock_patchers(monkeypatch, vllm=False, sglang=True)
-    src = _profile_yaml(tmp_path, "sglang", {"CONC": 32, "ISL": 256, "OSL": 1024})
-    out = materialize_benchmark_config(src, tmp_path)
-    envs = yaml.safe_load(out.read_text())["benchmark"]["envs"]
-    assert "HYPERLOOM_PROFILE_DEGRADED_REASON" not in envs
-    body = json.loads(envs["PROFILE_EXTRA_BODY"])
-    assert body["shape_discovery"] is True, body
-    assert body["detailed_annotations"] is True, body
-
-
-def test_materialize_profile_sglang_keeps_annotations_when_patch_not_attempted(
-    tmp_path,
-    monkeypatch,
-):
-    """HYPERLOOM_ENABLE_PATCH=0 must not degrade the capture options."""
-    import yaml
-
-    _clear_workload_env(monkeypatch)
-    monkeypatch.setenv("HYPERLOOM_ENABLE_PATCH", "0")
-    counts = _mock_patchers(monkeypatch, vllm=False, sglang=False)
-    src = _profile_yaml(tmp_path, "sglang", {"CONC": 32, "ISL": 256, "OSL": 1024})
-    out = materialize_benchmark_config(src, tmp_path)
-    envs = yaml.safe_load(out.read_text())["benchmark"]["envs"]
-    assert counts == {"vllm": 0, "sglang": 0}, counts
-    assert "HYPERLOOM_PROFILE_DEGRADED_REASON" not in envs
-    body = json.loads(envs["PROFILE_EXTRA_BODY"])
-    assert body["shape_discovery"] is True, body
-    assert body["detailed_annotations"] is True, body
-
-
 def test_materialize_profile_sglang_drops_graph_capture_flag_when_eager(
     tmp_path,
     monkeypatch,
@@ -1281,7 +963,6 @@ def test_materialize_profile_sglang_drops_graph_capture_flag_when_eager(
     import yaml
 
     _clear_workload_env(monkeypatch)
-    _mock_patchers(monkeypatch, vllm=False, sglang=True)
     src = _profile_yaml(
         tmp_path,
         "sglang",
@@ -1301,7 +982,6 @@ def test_materialize_profile_sglang_keeps_graph_capture_flag_without_eager(
     import yaml
 
     _clear_workload_env(monkeypatch)
-    _mock_patchers(monkeypatch, vllm=False, sglang=True)
     src = _profile_yaml(
         tmp_path,
         "sglang",
@@ -1310,189 +990,6 @@ def test_materialize_profile_sglang_keeps_graph_capture_flag_without_eager(
     out = materialize_benchmark_config(src, tmp_path)
     extra = yaml.safe_load(out.read_text())["benchmark"]["envs"]["EXTRA_SGLANG_ARGS"]
     assert "--enable-profile-cuda-graph" in extra.split(), extra
-
-
-def test_materialize_profile_kill_switch_skips_patcher_entirely(
-    tmp_path,
-    monkeypatch,
-):
-    """HYPERLOOM_ENABLE_PATCH=0 short-circuits the patcher entirely; no TraceLens-only flags land in the YAML."""
-    import yaml
-
-    _clear_workload_env(monkeypatch)
-    monkeypatch.setenv("HYPERLOOM_ENABLE_PATCH", "0")
-    counts = _mock_patchers(monkeypatch, vllm=True, sglang=True)
-    src = _profile_yaml(tmp_path, "vllm", {"CONC": 32, "ISL": 256, "OSL": 1024})
-    out = materialize_benchmark_config(src, tmp_path)
-    extra = yaml.safe_load(out.read_text())["benchmark"]["envs"]["EXTRA_VLLM_ARGS"]
-    # Safe profiler flags still present.
-    assert "--profiler-config.delay_iterations 6080" in extra, extra
-    # TraceLens-only flags absent.
-    assert "detailed_trace_annotation" not in extra, extra
-    # Patchers never invoked.
-    assert counts == {"vllm": 0, "sglang": 0}, counts
-
-
-def test_materialize_profile_kill_switch_default_is_on(
-    tmp_path,
-    monkeypatch,
-):
-    """Unset HYPERLOOM_ENABLE_PATCH == default-on; the patcher must be invoked."""
-    _clear_workload_env(monkeypatch)
-    monkeypatch.delenv("HYPERLOOM_ENABLE_PATCH", raising=False)
-    counts = _mock_patchers(monkeypatch, vllm=True, sglang=False)
-    src = _profile_yaml(tmp_path, "vllm", {"CONC": 32, "ISL": 256, "OSL": 1024})
-    materialize_benchmark_config(src, tmp_path)
-    assert counts["vllm"] == 1, counts
-
-
-def test_materialize_profile_sglang_does_not_duplicate_shape_discovery(
-    tmp_path,
-    monkeypatch,
-):
-    """If EXTRA_SGLANG_ARGS already has --enable-shape-discovery-for-cuda-graph-profile, the materializer must NOT duplicate it."""
-    import yaml
-
-    _clear_workload_env(monkeypatch)
-    _mock_patchers(monkeypatch, vllm=False, sglang=True)
-    src = _profile_yaml(
-        tmp_path,
-        "sglang",
-        {
-            "CONC": 32,
-            "ISL": 256,
-            "OSL": 1024,
-            "EXTRA_SGLANG_ARGS": ("--enable-profile-cuda-graph --enable-shape-discovery-for-cuda-graph-profile"),
-        },
-    )
-    out = materialize_benchmark_config(src, tmp_path)
-    extra = yaml.safe_load(out.read_text())["benchmark"]["envs"]["EXTRA_SGLANG_ARGS"]
-    assert extra.count("--enable-shape-discovery-for-cuda-graph-profile") == 1, extra
-
-
-def _profile_yaml_model(tmp_path, framework: str, model: str, envs: dict) -> Path:
-    """Like _profile_yaml but with an explicit model path (for Gemma2 gating)."""
-    import yaml as _yaml
-
-    src = tmp_path / f"src_{framework}_model.yaml"
-    src.write_text(
-        _yaml.safe_dump(
-            {
-                "benchmark": {
-                    "framework": framework,
-                    "model": model,
-                    "envs": {"PROFILE": "1", **envs},
-                    "profiler": {"torch_profiler": {"enabled": True}},
-                },
-            }
-        )
-    )
-    return src
-
-
-def _sglang_profile_envs(tmp_path, monkeypatch, model: str, *, config: str | None = None, force: str | None = None):
-    """Materialize a patched-SGLang profile run of ``model``; ``config`` is written as its config.json when given."""
-    import yaml
-
-    _clear_workload_env(monkeypatch)
-    if force is None:
-        monkeypatch.delenv("HYPERLOOM_PROFILE_SHAPE_DISCOVERY_FORCE", raising=False)
-    else:
-        monkeypatch.setenv("HYPERLOOM_PROFILE_SHAPE_DISCOVERY_FORCE", force)
-    _mock_patchers(monkeypatch, vllm=False, sglang=True)
-    if config is not None:
-        Path(model).mkdir()
-        (Path(model) / "config.json").write_text(config, encoding="utf-8")
-    src = _profile_yaml_model(tmp_path, "sglang", model, {"CONC": 32, "ISL": 256, "OSL": 1024})
-    out = materialize_benchmark_config(src, tmp_path)
-    return yaml.safe_load(out.read_text())["benchmark"]["envs"]
-
-
-_GEMMA2_CONFIG = json.dumps({"model_type": "gemma2", "architectures": ["Gemma2ForCausalLM"]})
-
-
-def test_materialize_profile_sglang_skips_shape_discovery_for_gemma2(
-    tmp_path,
-    monkeypatch,
-):
-    """Gemma2 + patched SGLang must NOT inject shape-discovery (it crashes CUDA-graph capture); --enable-profile-cuda-graph still applies."""
-    envs = _sglang_profile_envs(tmp_path, monkeypatch, str(tmp_path / "gemma2_model"), config=_GEMMA2_CONFIG)
-    assert "shape-discovery" not in envs.get("EXTRA_SGLANG_ARGS", ""), envs
-    assert json.loads(envs["PROFILE_EXTRA_BODY"])["shape_discovery"] is False
-
-
-def test_materialize_profile_sglang_keeps_shape_discovery_for_non_gemma2(
-    tmp_path,
-    monkeypatch,
-):
-    """A non-Gemma2 model still gets shape-discovery when patched."""
-    envs = _sglang_profile_envs(
-        tmp_path,
-        monkeypatch,
-        str(tmp_path / "llama_model"),
-        config=json.dumps({"model_type": "llama", "architectures": ["LlamaForCausalLM"]}),
-    )
-    extra = envs.get("EXTRA_SGLANG_ARGS", "")
-    assert "--enable-shape-discovery-for-cuda-graph-profile" in extra, extra
-
-
-def test_materialize_profile_sglang_skips_shape_discovery_gemma2_by_path(
-    tmp_path,
-    monkeypatch,
-):
-    """No config.json but a gemma-2 path -> heuristic skips shape-discovery."""
-    # Path looks like Gemma2 but ships no config.json (not-yet-materialized).
-    envs = _sglang_profile_envs(tmp_path, monkeypatch, "/path/models/google-gemma-2-9b-it")
-    assert "shape-discovery" not in envs.get("EXTRA_SGLANG_ARGS", ""), envs
-    assert json.loads(envs["PROFILE_EXTRA_BODY"])["shape_discovery"] is False
-
-
-def test_materialize_profile_sglang_no_config_non_gemma_keeps_shape_discovery(
-    tmp_path,
-    monkeypatch,
-):
-    """No config.json and a non-Gemma2 path -> shape-discovery stays on."""
-    envs = _sglang_profile_envs(tmp_path, monkeypatch, "/path/models/meta-llama-3-8b-instruct")
-    extra = envs.get("EXTRA_SGLANG_ARGS", "")
-    assert "--enable-shape-discovery-for-cuda-graph-profile" in extra, extra
-
-
-def test_materialize_profile_sglang_skips_shape_discovery_nested_gemma2(
-    tmp_path,
-    monkeypatch,
-):
-    """Gemma2 declared only in text_config still trips the shape-discovery gate."""
-    envs = _sglang_profile_envs(
-        tmp_path,
-        monkeypatch,
-        str(tmp_path / "wrapper_model"),
-        config=json.dumps({"model_type": "wrapper", "text_config": {"model_type": "gemma2"}}),
-    )
-    assert "shape-discovery" not in envs.get("EXTRA_SGLANG_ARGS", ""), envs
-    assert json.loads(envs["PROFILE_EXTRA_BODY"])["shape_discovery"] is False
-
-
-def test_materialize_profile_sglang_residual_config_gemma2_path(
-    tmp_path,
-    monkeypatch,
-):
-    """Empty config.json + gemma-2 path -> heuristic still skips shape-discovery."""
-    envs = _sglang_profile_envs(tmp_path, monkeypatch, str(tmp_path / "google-gemma-2-9b-it"), config="{}")
-    assert "shape-discovery" not in envs.get("EXTRA_SGLANG_ARGS", ""), envs
-    assert json.loads(envs["PROFILE_EXTRA_BODY"])["shape_discovery"] is False
-
-
-def test_materialize_profile_sglang_force_overrides_gemma2_gate(
-    tmp_path,
-    monkeypatch,
-):
-    """HYPERLOOM_PROFILE_SHAPE_DISCOVERY_FORCE=1 keeps shape-discovery on for Gemma2 (escape hatch for debugging the TraceLens root-cause fix)."""
-    envs = _sglang_profile_envs(tmp_path, monkeypatch, str(tmp_path / "gemma2_model"), config=_GEMMA2_CONFIG, force="1")
-    assert "--enable-shape-discovery-for-cuda-graph-profile" in envs.get(
-        "EXTRA_SGLANG_ARGS",
-        "",
-    ), envs
-    assert json.loads(envs["PROFILE_EXTRA_BODY"])["shape_discovery"] is True
 
 
 def test_profile_server_args_sanitizer_drops_torch_compile_flags():
@@ -1536,7 +1033,7 @@ def test_server_args_env_name_atom():
     assert server_args_env_name("sglang") == "EXTRA_SGLANG_ARGS"
 
 
-def test_materialize_config_atom_profile_skips_tracelens_flags(
+def test_materialize_config_atom_profile_skips_profiler_flags(
     tmp_path,
     monkeypatch,
 ):
@@ -1553,7 +1050,7 @@ def test_materialize_config_atom_profile_skips_tracelens_flags(
     assert "--profiler-config" not in extra, f"atom EXTRA_ATOM_ARGS leaked sglang/vllm profiler flag: {extra!r}"
     # --trust-remote-code from the baseline YAML must survive untouched.
     assert "--trust-remote-code" in extra, f"atom EXTRA_ATOM_ARGS lost base --trust-remote-code: {extra!r}"
-    # baseline YAML is not a profile materialize; do not inject ATOM TraceLens knobs.
+    # baseline YAML is not a profile materialize; do not inject the ATOM profile knobs.
     assert "--mark-trace" not in extra
 
 
@@ -1927,6 +1424,22 @@ def test_a_healthy_input_dims_fraction_passes_the_check(tmp_path):
     assert _check_row(health, pf.CHECK_CAPTURE_INPUT_DIMS)["status"] == "passed"
 
 
+@pytest.mark.parametrize("framework", ["atom", "vllm", "sglang"])
+def test_only_a_framework_whose_profile_writes_graph_captures_is_failed_for_missing_ones(tmp_path, framework):
+    """ATOM's profile passes no --mark-trace (it faults gfx942) and vLLM writes no capture: neither is told to."""
+    import shutil
+
+    from hyperloom.orchestrator.actions.executors import profile as pf
+
+    shutil.rmtree(_capture_trace_dir(tmp_path, cpu_ops=10, with_input_dims=10, dirname="graph_capture_profile"))
+    health = pf._validate_trace_structure(tmp_path, framework)
+
+    row = _check_row(health, pf.CHECK_CAPTURE_TRACES_PRESENT)
+    assert row["status"] == ("failed" if framework == "sglang" else "skipped")
+    assert not any("--mark-trace" in issue for issue in health["issues"])
+    assert any("subdirectory missing" in issue for issue in health["issues"]) is (framework == "sglang")
+
+
 def test_upstream_sglang_capture_directory_passes_health_check(tmp_path):
     from hyperloom.orchestrator.actions.executors import profile as pf
 
@@ -1945,723 +1458,11 @@ def test_upstream_sglang_capture_directory_passes_health_check(tmp_path):
     assert not any("subdirectory missing" in issue for issue in health["issues"])
 
 
-# kernel_request_handlers — direct unit
-@pytest.mark.asyncio
-async def test_trace_analyze_handler_rejects_non_string_analysis_route(session_dir):
-    """A non-string route is coerced into a structured validation error."""
-    fake_trace = session_dir / "fake_trace_dir"
-    fake_trace.mkdir()
-    for bad_route in (True, ["non-llm"], {"route": "agent"}, 1):
-        payload = {
-            "trace_input": str(fake_trace),
-            "session_id": session_dir.name,
-            "framework": "sglang",
-            "top_k": 5,
-            "dry_run": True,
-            "budget_minutes": 1,
-            "analysis_route": bad_route,
-        }
-        res = await ta.trace_analyze_handler(payload, session_dir=session_dir)
-        assert res["status"] == "failed"
-        assert res["error_class"] == "invalid_analysis_route"
-        assert res["requested_route"] == str(bad_route).strip().lower()
-
-
-def _capture_tool_cmd(monkeypatch, stdout: dict | None = None) -> dict:
-    """Stub the TraceLens subprocess to print ``stdout`` and record the command it ran under ``cmd``."""
-    captured: dict = {}
-
-    async def fake_run_subprocess(cmd, *, timeout_sec, **_kwargs):
-        captured["cmd"] = list(cmd)
-        return 0, json.dumps(stdout or {"status": "ok", "hot_kernels": []}), ""
-
-    monkeypatch.setattr(ta, "_run_subprocess", fake_run_subprocess)
-    return captured
-
-
-async def _analyze_fake_trace(session_dir, monkeypatch, *, stdout: dict | None = None, **payload):
-    """Run the handler on an empty trace dir with ``top_k=5``; return the result and the tool command."""
-    fake_trace = session_dir / "fake_trace_dir"
-    fake_trace.mkdir()
-    captured = _capture_tool_cmd(monkeypatch, stdout)
-    res = await ta.trace_analyze_handler(
-        {"trace_input": str(fake_trace), "session_id": session_dir.name, "top_k": 5, **payload},
-        session_dir=session_dir,
-    )
-    return res, captured["cmd"]
-
-
-def _stub_tracelens_root(monkeypatch, session_dir) -> None:
-    monkeypatch.setattr(session_paths, "tracelens_root", lambda: session_dir)
-    monkeypatch.setattr(ta, "_tracelens_root_error", lambda root: None)
-
-
-def _save_session_framework(session_dir, framework: str) -> None:
-    from hyperloom.orchestrator.state.shared_state import SharedState
-
-    state = SharedState.load_or_init(session_dir)
-    state.framework = framework
-    state.save(session_dir)
-
-
-@pytest.mark.asyncio
-async def test_trace_analyze_handler_xdit_defaults_to_tracelens_agent(session_dir, monkeypatch):
-    """With no explicit route, every framework (incl. xDiT) DEFAULTS to the TraceLens ``agent`` route (the shipped default); ``non-llm`` is an explicit route."""
-    monkeypatch.setattr(sys, "executable", "/task/deps/venv/bin/python")
-    monkeypatch.setenv("PATH", "/opt/venv/bin:/usr/bin")
-    monkeypatch.delenv("HYPERLOOM_TRACE_ANALYSIS_ROUTE", raising=False)
-    _stub_tracelens_root(monkeypatch, session_dir)
-    res, cmd = await _analyze_fake_trace(session_dir, monkeypatch, framework="xdit", model_name="FLUX.1-dev")
-    assert res["status"] == "ok"
-    assert cmd[:3] == ["/task/deps/venv/bin/python", "-m", ta._TRACELENS_ANALYSIS_MODULE]
-    assert "--tracelens-root" in cmd
-    assert "--steady-state-mode" in cmd and cmd[cmd.index("--steady-state-mode") + 1] == "generic"
-
-
-@pytest.mark.asyncio
-async def test_trace_analyze_handler_xdit_state_overrides_stale_payload_framework(
-    session_dir,
-    monkeypatch,
-):
-    """A stale text-generation payload must not make xDiT split its raw trace."""
-    _save_session_framework(session_dir, "xdit")
-    res, cmd = await _analyze_fake_trace(session_dir, monkeypatch, framework="sglang")
-
-    assert res["status"] == "ok"
-    assert "--framework" in cmd and cmd[cmd.index("--framework") + 1] == "xdit"
-    assert "--steady-state-mode" in cmd and cmd[cmd.index("--steady-state-mode") + 1] == "generic"
-    warnings = res["trace_health_warnings"]
-    assert warnings[0]["code"] == "stale_framework_overridden"
-    assert warnings[0]["payload_framework"] == "sglang"
-    assert warnings[0]["session_framework"] == "xdit"
-
-
-@pytest.mark.asyncio
-async def test_trace_analyze_handler_custom_state_overrides_stale_payload_framework(
-    session_dir,
-    monkeypatch,
-):
-    """All scriptable session frameworks preserve their raw trace."""
-    _save_session_framework(session_dir, "custom")
-    res, cmd = await _analyze_fake_trace(session_dir, monkeypatch, framework="sglang")
-
-    assert res["status"] == "ok"
-    assert "--framework" in cmd and cmd[cmd.index("--framework") + 1] == "custom"
-    assert "--steady-state-mode" in cmd and cmd[cmd.index("--steady-state-mode") + 1] == "generic"
-    assert res["trace_health_warnings"][0]["code"] == "stale_framework_overridden"
-
-
-@pytest.mark.asyncio
-async def test_trace_analyze_handler_payload_framework_overrides_serving_state(
-    session_dir,
-    monkeypatch,
-):
-    """Explicit serving-framework payloads keep their existing precedence."""
-    _save_session_framework(session_dir, "vllm")
-    res, cmd = await _analyze_fake_trace(session_dir, monkeypatch, framework="sglang")
-
-    assert res["status"] == "ok"
-    assert "--framework" in cmd and cmd[cmd.index("--framework") + 1] == "sglang"
-
-
-@pytest.mark.asyncio
-async def test_trace_analyze_handler_env_route_selects_non_llm(session_dir, monkeypatch):
-    """HYPERLOOM_TRACE_ANALYSIS_ROUTE=non-llm selects the no-LLM route even for a text-gen framework (explicit env route wins over the default)."""
-    monkeypatch.setenv("HYPERLOOM_TRACE_ANALYSIS_ROUTE", "non-llm")
-    _stub_tracelens_root(monkeypatch, session_dir)
-    res, cmd = await _analyze_fake_trace(
-        session_dir,
-        monkeypatch,
-        stdout={"status": "ok", "orchestrator_mode": "non-llm", "hot_kernels": []},
-        framework="sglang",
-    )
-    assert res["status"] == "ok"
-    assert cmd[1:3] == ["-m", ta._TRACELENS_ANALYSIS_MODULE]
-    assert cmd[cmd.index("--route") + 1] == "non-llm"
-
-
-@pytest.mark.asyncio
-async def test_trace_analyze_handler_text_gen_defaults_to_tracelens_agent(session_dir, monkeypatch):
-    """Text-gen with no explicit route DEFAULTS to the TraceLens ``agent`` route (the shipped default)."""
-    monkeypatch.delenv("HYPERLOOM_TRACE_ANALYSIS_ROUTE", raising=False)
-    _stub_tracelens_root(monkeypatch, session_dir)
-    res, cmd = await _analyze_fake_trace(session_dir, monkeypatch, framework="sglang")
-    assert res["status"] == "ok"
-    assert cmd[1:3] == ["-m", ta._TRACELENS_ANALYSIS_MODULE]
-    assert cmd[cmd.index("--route") + 1] == "agent"
-
-
-@pytest.mark.parametrize(
-    ("payload_route", "env_route", "requested_route"),
-    [
-        ("foobar", "non-llm", "foobar"),
-        ("deterministic", "agent", "deterministic"),
-        (False, "non-llm", "false"),
-        (0, "non-llm", "0"),
-        (None, "deterministic", "deterministic"),
-    ],
-)
-@pytest.mark.asyncio
-async def test_trace_analyze_handler_rejects_invalid_route_before_dispatch(
-    session_dir,
-    monkeypatch,
-    payload_route,
-    env_route,
-    requested_route,
-):
-    """An explicit invalid route must fail before resolving TraceLens or spending LLM."""
-    monkeypatch.setenv("HYPERLOOM_TRACE_ANALYSIS_ROUTE", env_route)
-    fake_trace = session_dir / "fake_trace_dir"
-    fake_trace.mkdir()
-
-    def fail_resolve_tracelens_root():
-        pytest.fail("invalid route must not resolve TraceLens")
-
-    async def fail_run_subprocess(cmd, *, timeout_sec, **_kwargs):
-        pytest.fail("invalid route must not launch a subprocess")
-
-    monkeypatch.setattr(session_paths, "tracelens_root", fail_resolve_tracelens_root)
-    monkeypatch.setattr(ta, "_run_subprocess", fail_run_subprocess)
-    payload = {
-        "trace_input": str(fake_trace),
-        "session_id": session_dir.name,
-        "framework": "sglang",
-    }
-    if payload_route is not None:
-        payload["analysis_route"] = payload_route
-
-    res = await ta.trace_analyze_handler(
-        payload,
-        session_dir=session_dir,
-    )
-    assert res["status"] == "failed"
-    assert res["error_class"] == "invalid_analysis_route"
-    assert res["requested_route"] == requested_route
-    assert res["valid_routes"] == ["agent", "non-llm"]
-    assert "no-LLM" in res["error"]
-
-
-@pytest.mark.asyncio
-async def test_trace_analyze_handler_scriptable_converges_route_params(session_dir, monkeypatch):
-    """Scriptable (xDiT) params reach the tool on both routes: --steady-state-mode generic."""
-    monkeypatch.delenv("HYPERLOOM_TRACE_ANALYSIS_ROUTE", raising=False)
-    _stub_tracelens_root(monkeypatch, session_dir)
-    fake_trace = session_dir / "fake_trace_dir"
-    fake_trace.mkdir()
-    captured = _capture_tool_cmd(monkeypatch)
-    base = {
-        "trace_input": str(fake_trace),
-        "session_id": session_dir.name,
-        "framework": "xdit",
-        "top_k": 5,
-    }
-    for route in ("agent", "non-llm"):
-        await ta.trace_analyze_handler({**base, "analysis_route": route}, session_dir=session_dir)
-        cmd = captured["cmd"]
-        assert cmd[1:3] == ["-m", ta._TRACELENS_ANALYSIS_MODULE]
-        assert cmd[cmd.index("--steady-state-mode") + 1] == "generic"
-
-
-@pytest.mark.asyncio
-async def test_trace_analyze_handler_records_non_llm_discovery_success(
-    session_dir,
-    monkeypatch,
-):
-    """The non-llm route surfaces a kernel_journey discovery run labelled source="tracelens", carrying the real hot kernels."""
-    from hyperloom.inference_optimizer.breakdown.recorder import assemble_parts
-
-    fake_trace = session_dir / "fake_trace_dir"
-    fake_trace.mkdir()
-
-    captured: dict = {}
-
-    async def fake_run_subprocess(cmd, *, timeout_sec, **_kwargs):
-        captured["cmd"] = list(cmd)
-        payload = {
-            "status": "ok",
-            "orchestrator_mode": "non-llm",
-            "hot_kernels": [
-                {
-                    "kernel_id": "k001",
-                    "name": "fused_moe",
-                    "gpu_pct": 42.0,
-                    "bottleneck": "memory",
-                    "reusable_native_kernel": True,
-                },
-                {"kernel_id": "k002", "name": "rms_norm", "gpu_pct": 7.5},
-            ],
-            "artifact_paths": {"kernel_candidates": "/tmp/kc.json"},
-        }
-        return 0, json.dumps(payload), ""
-
-    monkeypatch.setattr(ta, "_run_subprocess", fake_run_subprocess)
-    res = await ta.trace_analyze_handler(
-        {
-            "trace_input": str(fake_trace),
-            "session_id": session_dir.name,
-            "analysis_route": "non-llm",
-            "top_k": 5,
-        },
-        session_dir=session_dir,
-    )
-    assert res["status"] == "ok"
-    assert captured["cmd"][captured["cmd"].index("--route") + 1] == "non-llm"
-
-    meta = res["analysis_meta"]
-    assert meta["route"] == "non-llm"
-    assert meta["tool"] == "tracelens"
-    assert {k["name"] for k in res["hot_kernels"]} == {"fused_moe", "rms_norm"}
-    # The build of the tool that produced these kernels is in scope only
-    # here, so the handler records it rather than leaving it to a caller.
-    assert "tracelens" in assemble_parts(session_dir)["metadata"]["versions"]["tools"]
-
-
-@pytest.mark.asyncio
-async def test_trace_analyze_handler_omits_top_k_when_not_requested(
-    session_dir,
-    monkeypatch,
-):
-    """Without an explicit ``top_k`` the handler must NOT pass ``--top-k`` so tracelens_analysis.py applies its own large-pool default (candidate-build cap decoupled from the dispatch-side budget)."""
-    fake_trace = session_dir / "fake_trace_dir"
-    fake_trace.mkdir()
-    captured: dict = {}
-
-    async def fake_run_subprocess(cmd, *, timeout_sec, **_kwargs):
-        captured["cmd"] = list(cmd)
-        return 0, json.dumps({"status": "ok", "hot_kernels": []}), ""
-
-    monkeypatch.setattr(ta, "_run_subprocess", fake_run_subprocess)
-    res = await ta.trace_analyze_handler(
-        {
-            "trace_input": str(fake_trace),
-            "session_id": session_dir.name,
-            "analysis_route": "non-llm",
-        },
-        session_dir=session_dir,
-    )
-    assert res["status"] in ("ok", "succeeded", "failed")
-    assert "--top-k" not in captured["cmd"]
-
-
-@pytest.mark.asyncio
-async def test_trace_analyze_handler_does_not_forward_top_k(
-    session_dir,
-    monkeypatch,
-):
-    """``top_k`` is not a tool flag."""
-    fake_trace = session_dir / "fake_trace_dir"
-    fake_trace.mkdir()
-    captured: dict = {}
-
-    async def fake_run_subprocess(cmd, *, timeout_sec, **_kwargs):
-        captured["cmd"] = list(cmd)
-        return 0, json.dumps({"status": "ok", "hot_kernels": []}), ""
-
-    monkeypatch.setattr(ta, "_run_subprocess", fake_run_subprocess)
-    res = await ta.trace_analyze_handler(
-        {
-            "trace_input": str(fake_trace),
-            "session_id": session_dir.name,
-            "analysis_route": "non-llm",
-            "top_k": 20,
-        },
-        session_dir=session_dir,
-    )
-    assert res["status"] in ("ok", "succeeded", "failed")
-    assert "--top-k" not in captured["cmd"]
-
-
-@pytest.mark.asyncio
-async def test_trace_analyze_handler_records_non_llm_discovery_failed(
-    session_dir,
-    monkeypatch,
-):
-    """A failed non-llm run -> discovery run status=failed with the error text and an empty hot-kernel list, still labelled source="tracelens"."""
-    from hyperloom.inference_optimizer.breakdown.recorder import assemble_parts
-
-    fake_trace = session_dir / "fake_trace_dir"
-    fake_trace.mkdir()
-
-    async def fake_run_subprocess(cmd, *, timeout_sec, **_kwargs):
-        payload = {
-            "status": "failed",
-            "orchestrator_mode": "non-llm",
-            "error": "trace has no GPU kernel events",
-            "hot_kernels": [],
-        }
-        return 1, json.dumps(payload), "boom"
-
-    monkeypatch.setattr(ta, "_run_subprocess", fake_run_subprocess)
-    res = await ta.trace_analyze_handler(
-        {
-            "trace_input": str(fake_trace),
-            "session_id": session_dir.name,
-            "analysis_route": "non-llm",
-        },
-        session_dir=session_dir,
-    )
-    assert res["status"] == "failed"
-
-    meta = res["analysis_meta"]
-    assert meta["route"] == "non-llm"
-    assert meta["tool"] == "tracelens"
-    assert not res.get("hot_kernels")
-    assert res["error"]
-    # A failed run still identifies the build that failed.
-    assert "tracelens" in assemble_parts(session_dir)["metadata"]["versions"]["tools"]
-
-
-@pytest.mark.asyncio
-async def test_trace_analyze_handler_records_non_llm_discovery_high_idle_empty(
-    session_dir,
-    monkeypatch,
-):
-    """High-idle gate suppresses hot kernels but the run still succeeds -> a
-    non-llm discovery run with status=ok and hot_kernel_count=0."""
-
-    fake_trace = session_dir / "fake_trace_dir"
-    fake_trace.mkdir()
-
-    async def fake_run_subprocess(cmd, *, timeout_sec, **_kwargs):
-        payload = {
-            "status": "ok",
-            "orchestrator_mode": "non-llm",
-            "hot_kernels": [],
-            "trace_health_warnings": [
-                {"code": "high_gpu_idle", "severity": "warning"},
-            ],
-        }
-        return 0, json.dumps(payload), ""
-
-    monkeypatch.setattr(ta, "_run_subprocess", fake_run_subprocess)
-    res = await ta.trace_analyze_handler(
-        {
-            "trace_input": str(fake_trace),
-            "session_id": session_dir.name,
-            "analysis_route": "non-llm",
-        },
-        session_dir=session_dir,
-    )
-    assert res["status"] == "ok"
-
-    meta = res["analysis_meta"]
-    assert meta["route"] == "non-llm"
-    assert meta["tool"] == "tracelens"
-    assert not res.get("hot_kernels")
-
-
-@pytest.mark.asyncio
-async def test_trace_analyze_handler_agent_route_stays_tracelens(
-    session_dir,
-    monkeypatch,
-):
-    """The LLM/agent route keeps source="tracelens" (the same tool as the non-llm route), while the scan still names the route the caller asked for."""
-    from hyperloom.inference_optimizer.breakdown.recorder import assemble_parts
-
-    fake_trace = session_dir / "fake_trace_dir"
-    fake_trace.mkdir()
-
-    async def fake_run_subprocess(cmd, *, timeout_sec, **_kwargs):
-        payload = {
-            "status": "ok",
-            "orchestrator_mode": "claude_agent_sdk",
-            "hot_kernels": [
-                {"kernel_id": "k001", "name": "fused_moe", "gpu_pct": 30.0},
-            ],
-        }
-        return 0, json.dumps(payload), ""
-
-    monkeypatch.setattr(ta, "_run_subprocess", fake_run_subprocess)
-    res = await ta.trace_analyze_handler(
-        {
-            "trace_input": str(fake_trace),
-            "session_id": session_dir.name,
-            "analysis_route": "agent",
-        },
-        session_dir=session_dir,
-    )
-
-    meta = res["analysis_meta"]
-    assert meta["tool"] == "tracelens"
-    assert meta["route"] == "agent"
-    assert "tracelens" in assemble_parts(session_dir)["metadata"]["versions"]["tools"]
-
-
-@pytest.mark.asyncio
-async def test_trace_analyze_handler_surfaces_candidates_path(session_dir, monkeypatch):
-    captured: dict = {}
-
-    async def fake_run_subprocess(cmd, *, timeout_sec, **_kwargs):
-        captured["cmd"] = list(cmd)
-        payload = {
-            "status": "ok",
-            "hot_kernels": [],
-            "artifact_paths": {
-                "kernel_candidates": "/tmp/kernel_candidates.json",
-            },
-        }
-        return 0, json.dumps(payload), ""
-
-    monkeypatch.setattr(ta, "_run_subprocess", fake_run_subprocess)
-    res = await ta.trace_analyze_handler(
-        {
-            "trace_input": str(session_dir),
-            "dry_run": True,
-            "roofline_json": "/tmp/roofline.json",
-            "capture_folder": "/tmp/capture_traces",
-        },
-        session_dir=session_dir,
-    )
-    assert res["candidates_path"] == "/tmp/kernel_candidates.json"
-    assert "--roofline-json" not in captured["cmd"]
-    assert "/tmp/roofline.json" not in captured["cmd"]
-    assert "--capture-folder" in captured["cmd"]
-    assert "/tmp/capture_traces" in captured["cmd"]
-
-
-@pytest.mark.asyncio
-async def test_trace_analyze_handler_backfills_workload_context_from_state(
-    session_dir,
-    monkeypatch,
-):
-    """When the payload omits framework/gpu_type/model, the handler falls back to SharedState for the real workload context."""
-    from hyperloom.orchestrator.state.shared_state import SharedState
-
-    state = SharedState.load_or_init(session_dir)
-    state.framework = "vllm"
-    state.gpu_type = "mi300x"
-    state.model_path = "/path/models/Qwen3-30B-A3B"
-    state.model_name = "Qwen3-30B-A3B"
-    state.save(session_dir)
-
-    captured: dict = {}
-
-    async def fake_run_subprocess(cmd, *, timeout_sec, **_kwargs):
-        captured["cmd"] = list(cmd)
-        return 0, json.dumps({"status": "ok"}), ""
-
-    monkeypatch.setattr(ta, "_run_subprocess", fake_run_subprocess)
-    res = await ta.trace_analyze_handler(
-        {"trace_input": str(session_dir), "dry_run": True},
-        session_dir=session_dir,
-    )
-    assert res["status"] == "ok"
-    cmd = captured["cmd"]
-    assert "--framework" in cmd and "vllm" in cmd
-    assert "--target-platform" in cmd and "mi300x" in cmd
-    assert "--model-name" in cmd and "Qwen3-30B-A3B" in cmd
-
-
-@pytest.mark.asyncio
-async def test_trace_analyze_handler_surfaces_trace_report_path(
-    session_dir,
-    monkeypatch,
-):
-    """The handler must forward the TraceLens v0.3 analysis.md path."""
-    captured: dict = {}
-
-    async def fake_run_subprocess(cmd, *, timeout_sec, **_kwargs):
-        captured["cmd"] = list(cmd)
-        payload = {
-            "status": "ok",
-            "hot_kernels": [],
-            "trace_report_path": "/tmp/runs/abc/tracelens/analysis.md",
-            "artifact_paths": {
-                "trace_report_path": "/tmp/runs/abc/tracelens/analysis.md",
-                "kernel_candidates": "/tmp/runs/abc/kernel_candidates.json",
-            },
-        }
-        return 0, json.dumps(payload), ""
-
-    monkeypatch.setattr(ta, "_run_subprocess", fake_run_subprocess)
-    res = await ta.trace_analyze_handler(
-        {"trace_input": str(session_dir), "dry_run": True},
-        session_dir=session_dir,
-    )
-    assert res["trace_report_path"] == "/tmp/runs/abc/tracelens/analysis.md"
-
-
-@pytest.mark.asyncio
-async def test_trace_analyze_handler_splits_on_the_baseline_workload(
-    session_dir,
-    tmp_path,
-    monkeypatch,
-):
-    """A request that names no split hints takes them from the materialized baseline config."""
-    from hyperloom.orchestrator.state.shared_state import SharedState
-
-    config_path = tmp_path / "profile_config.with_envs.yaml"
-    config_path.write_text(
-        """
-benchmark:
-  framework: sglang
-  model: /models/Qwen3
-  precision: bf16
-  envs:
-    TP: 8
-    CONC: 64
-    ISL: 1024
-    OSL: 1024
-    RANDOM_RANGE_RATIO: "0.5"
-""",
-        encoding="utf-8",
-    )
-    state = SharedState.load_or_init(session_dir)
-    state.baseline_config_path = str(config_path)
-    state.save(session_dir)
-    captured: dict = {}
-
-    async def fake_run_subprocess(cmd, *, timeout_sec, **_kwargs):
-        captured["cmd"] = list(cmd)
-        return 0, json.dumps({"status": "ok", "hot_kernels": []}), ""
-
-    monkeypatch.setattr(ta, "_run_subprocess", fake_run_subprocess)
-
-    await ta.trace_analyze_handler(
-        {"trace_input": str(session_dir), "dry_run": True},
-        session_dir=session_dir,
-    )
-
-    cmd = captured["cmd"]
-    split = cmd.index("--split-llm-inference")
-    assert cmd[split : split + 7] == [
-        "--split-llm-inference",
-        "--split-conc",
-        "64",
-        "--split-osl",
-        "1024",
-        "--split-r",
-        "0.5",
-    ]
-
-
-@pytest.mark.asyncio
-async def test_trace_analyze_handler_uses_artifact_trace_report_path(
-    session_dir,
-    monkeypatch,
-):
-    """TraceLens now surfaces the upstream analysis.md as trace_report_path."""
-
-    async def fake_run_subprocess(cmd, *, timeout_sec, **_kwargs):
-        payload = {
-            "status": "ok",
-            "hot_kernels": [],
-            "artifact_paths": {
-                "trace_report_path": "/tmp/tracelens/analysis.md",
-            },
-        }
-        return 0, json.dumps(payload), ""
-
-    monkeypatch.setattr(ta, "_run_subprocess", fake_run_subprocess)
-    res = await ta.trace_analyze_handler(
-        {"trace_input": str(session_dir), "dry_run": True},
-        session_dir=session_dir,
-    )
-    assert res["trace_report_path"] == "/tmp/tracelens/analysis.md"
-
-
 @pytest.mark.asyncio
 async def test_trace_analyze_handler_missing_trace_input(session_dir):
     res = await ta.trace_analyze_handler({}, session_dir=session_dir)
     assert res["status"] == "failed"
     assert "trace_input" in res["error"]
-
-
-# TraceLens permanent failure stays failed (no fallback).
-
-
-@pytest.mark.asyncio
-async def test_trace_analyze_handler_t4_keeps_tool_failure_failed(
-    session_dir,
-    monkeypatch,
-):
-    """When tracelens_analysis.py returns ``status=failed`` the handler keeps the failure status, clears stale candidates, and appends a diagnostic warning."""
-
-    async def fake_run_subprocess(cmd, *, timeout_sec, **_kwargs):
-        payload = {
-            "status": "failed",
-            "tool": "tracelens_analysis",
-            "error": "RuntimeError: TraceLens perf CLI crashed",
-            "returncode": 1,
-            "stderr_tail": "RuntimeError: graph capture folder missing",
-            # Seed a non-empty list to prove the handler clears stale candidates on failure.
-            "hot_kernels": [{"kernel_id": "stale_1"}],
-        }
-        return 1, json.dumps(payload), "stderr noise"
-
-    monkeypatch.setattr(ta, "_run_subprocess", fake_run_subprocess)
-    res = await ta.trace_analyze_handler(
-        {"trace_input": str(session_dir), "dry_run": True},
-        session_dir=session_dir,
-    )
-    assert res["status"] == "failed"
-    assert res["hot_kernels"] == [], "stale hot_kernels must be cleared on tool failure"
-    warnings = res.get("trace_health_warnings") or []
-    assert any(w.get("code") == "tracelens_analysis_failed" for w in warnings), (
-        "operator must see WHY hot_kernels[] is empty"
-    )
-    failure_w = next(w for w in warnings if w["code"] == "tracelens_analysis_failed")
-    assert failure_w["severity"] == "warning"
-    assert "TraceLens perf CLI crashed" in failure_w.get("error", "")
-    assert failure_w.get("returncode") == 1
-
-
-@pytest.mark.asyncio
-async def test_trace_analyze_handler_t4_passes_through_idle_warning(
-    session_dir,
-    monkeypatch,
-):
-    """A T3 idle-gate ``trace_health_warnings`` (status=ok, empty hot_kernels) must pass through verbatim."""
-    idle_warning = {
-        "code": "high_gpu_idle_pct",
-        "severity": "warning",
-        "idle_pct": 35.0,
-        "threshold_pct": 20.0,
-        "source": "/tmp/runs/abc/tracelens/analysis.md",
-        "message": "GPU was idle 35.00% …",
-    }
-
-    async def fake_run_subprocess(cmd, *, timeout_sec, **_kwargs):
-        payload = {
-            "status": "ok",
-            "tool": "tracelens_analysis",
-            "hot_kernels": [],
-            "trace_health_warnings": [idle_warning],
-        }
-        return 0, json.dumps(payload), ""
-
-    monkeypatch.setattr(ta, "_run_subprocess", fake_run_subprocess)
-    res = await ta.trace_analyze_handler(
-        {"trace_input": str(session_dir), "dry_run": True},
-        session_dir=session_dir,
-    )
-    assert res["status"] == "ok"
-    assert res["hot_kernels"] == []
-    assert res["trace_health_warnings"] == [idle_warning]
-
-
-@pytest.mark.asyncio
-async def test_trace_analyze_handler_t4_defaults_warnings_to_empty_list(
-    session_dir,
-    monkeypatch,
-):
-    """With no ``trace_health_warnings`` (steady state), the handler still surfaces an empty list (no ``None`` guard needed downstream)."""
-
-    async def fake_run_subprocess(cmd, *, timeout_sec, **_kwargs):
-        payload = {
-            "status": "ok",
-            "tool": "tracelens_analysis",
-            "hot_kernels": [{"kernel_id": "fake_1"}],
-        }
-        return 0, json.dumps(payload), ""
-
-    monkeypatch.setattr(ta, "_run_subprocess", fake_run_subprocess)
-    res = await ta.trace_analyze_handler(
-        {"trace_input": str(session_dir), "dry_run": True},
-        session_dir=session_dir,
-    )
-    assert res["status"] == "ok"
-    assert res["trace_health_warnings"] == []
 
 
 # trace_health_warnings must reach the Orchestration LLM.
@@ -2821,17 +1622,17 @@ def test_format_last_trace_analyze_renders_failure_warning_with_rc(session_dir):
             "hot_kernels": [],
             "trace_health_warnings": [
                 {
-                    "code": "tracelens_analysis_failed",
+                    "code": "trace_analysis_failed",
                     "severity": "warning",
                     "returncode": 1,
                     "error": "RuntimeError: …",
-                    "message": "TraceLens failed",
+                    "message": "trace analysis failed",
                 }
             ],
         },
     )
     rendered = state._format_trace_analyze_blob(state.last_trace_analyze)
-    assert "tracelens_analysis_failed" in rendered
+    assert "trace_analysis_failed" in rendered
     assert "rc=1" in rendered
 
 
@@ -2849,119 +1650,6 @@ def test_format_last_trace_analyze_omits_warnings_suffix_in_steady_state(session
     )
     rendered = state._format_trace_analyze_blob(state.last_trace_analyze)
     assert "warnings=" not in rendered, "no warnings → no warnings= suffix; this keeps existing prompt snapshots stable"
-
-
-@pytest.mark.asyncio
-async def test_t5_handler_to_sharedstate_e2e_idle_warning_reaches_prompt(
-    session_dir,
-    monkeypatch,
-):
-    """End-to-end: T3 idle warning flows handler → SharedState.last_trace_analyze → Orchestration prompt line."""
-    from hyperloom.orchestrator.state.shared_state import SharedState
-
-    async def fake_run_subprocess(cmd, *, timeout_sec, **_kwargs):
-        payload = {
-            "status": "ok",
-            "tool": "tracelens_analysis",
-            "hot_kernels": [],
-            "trace_health_warnings": [
-                {
-                    "code": "high_gpu_idle_pct",
-                    "severity": "warning",
-                    "idle_pct": 42.0,
-                    "threshold_pct": 20.0,
-                    "source": "/tmp/runs/abc/tracelens/analysis.md",
-                    "message": "high idle",
-                }
-            ],
-        }
-        return 0, json.dumps(payload), ""
-
-    monkeypatch.setattr(ta, "_run_subprocess", fake_run_subprocess)
-    res = await ta.trace_analyze_handler(
-        {"trace_input": str(session_dir), "dry_run": True},
-        session_dir=session_dir,
-    )
-    # Handler boundary carries the warning.
-    assert res["trace_health_warnings"][0]["code"] == "high_gpu_idle_pct"
-
-    # SharedState persists it.
-    state = SharedState.load_or_init(session_dir)
-    state.record_trace_analyze({"trace_input": str(session_dir)}, res)
-    assert state.last_trace_analyze["trace_health_warnings"][0]["code"] == "high_gpu_idle_pct"
-
-    # Prompt rendering surfaces it.
-    rendered = state._format_trace_analyze_blob(state.last_trace_analyze)
-    assert "high_gpu_idle_pct" in rendered
-    assert "42.0%" in rendered
-
-
-@pytest.mark.asyncio
-async def test_t5_handler_to_sharedstate_e2e_failure_warning_reaches_prompt(
-    session_dir,
-    monkeypatch,
-):
-    """T4: a permanent TraceLens failure warning must reach the Orchestration prompt."""
-    from hyperloom.orchestrator.state.shared_state import SharedState
-
-    async def fake_run_subprocess(cmd, *, timeout_sec, **_kwargs):
-        payload = {
-            "status": "failed",
-            "tool": "tracelens_analysis",
-            "error": "RuntimeError: TraceLens crashed",
-            "returncode": 1,
-            "hot_kernels": [],
-        }
-        return 1, json.dumps(payload), "stderr"
-
-    monkeypatch.setattr(ta, "_run_subprocess", fake_run_subprocess)
-    res = await ta.trace_analyze_handler(
-        {"trace_input": str(session_dir), "dry_run": True},
-        session_dir=session_dir,
-    )
-    state = SharedState.load_or_init(session_dir)
-    state.record_trace_analyze({"trace_input": str(session_dir)}, res)
-    rendered = state._format_trace_analyze_blob(state.last_trace_analyze)
-    assert "tracelens_analysis_failed" in rendered
-    assert "rc=1" in rendered
-
-
-@pytest.mark.asyncio
-async def test_trace_analyze_handler_t4_failure_appends_to_existing_warnings(
-    session_dir,
-    monkeypatch,
-):
-    """When the tool emits ``status=failed`` plus a pre-existing warnings list, the handler appends the failure warning rather than overwriting."""
-    pre_existing = {
-        "code": "high_gpu_idle_pct",
-        "severity": "warning",
-        "idle_pct": 60.0,
-        "threshold_pct": 20.0,
-        "source": "/tmp/x/analysis.md",
-        "message": "high idle",
-    }
-
-    async def fake_run_subprocess(cmd, *, timeout_sec, **_kwargs):
-        payload = {
-            "status": "failed",
-            "tool": "tracelens_analysis",
-            "error": "RuntimeError: ran out of disk",
-            "returncode": 2,
-            "hot_kernels": [],
-            "trace_health_warnings": [pre_existing],
-        }
-        return 2, json.dumps(payload), ""
-
-    monkeypatch.setattr(ta, "_run_subprocess", fake_run_subprocess)
-    res = await ta.trace_analyze_handler(
-        {"trace_input": str(session_dir), "dry_run": True},
-        session_dir=session_dir,
-    )
-    assert res["status"] == "failed"
-    warnings = res["trace_health_warnings"]
-    assert len(warnings) == 2, "must preserve pre-existing + append failure"
-    assert warnings[0] == pre_existing
-    assert warnings[1]["code"] == "tracelens_analysis_failed"
 
 
 # Coordinator — REQUEST programmatic handler integration
@@ -3182,18 +1870,12 @@ def _gz_trace(path: Path, payload_bytes: int) -> Path:
     return path
 
 
-def test_trace_files_for_dir_excludes_split_chunks_and_leads_with_the_capture(tmp_path):
-    """Splitter chunks must never lead the discovered trace list."""
+def test_trace_files_for_dir_excludes_capture_sidecars(tmp_path):
     trace_dir = tmp_path / "torch_trace"
-    chunk = _gz_trace(trace_dir / "trace_split" / "aaa_mixed_0.trace.json.gz", 32)
     capture = _gz_trace(trace_dir / "zzz_rank_0.trace.json.gz", 40_000)
-    sidecar = _gz_trace(trace_dir / "capture_traces" / "aaa_graph_capture_0.pt.trace.json.gz", 32)
+    _gz_trace(trace_dir / "capture_traces" / "aaa_graph_capture_0.pt.trace.json.gz", 32)
 
-    found = _trace_files_for_dir(trace_dir)
-
-    assert chunk not in found, "trace_split chunks must be excluded"
-    assert sidecar not in found, "capture_traces sidecars must stay excluded"
-    assert found[0] == capture
+    assert _trace_files_for_dir(trace_dir) == [capture]
 
 
 def test_certificate_selects_the_trace_profile_hands_the_analysis(tmp_path):
@@ -3201,7 +1883,7 @@ def test_certificate_selects_the_trace_profile_hands_the_analysis(tmp_path):
     _gz_trace(trace_dir / "merged-a.trace.json.gz", 32)
     _gz_trace(trace_dir / "merged-b.trace.json.gz", 40_000)
     result: dict = {}
-    _record_workspace_traces(result, str(tmp_path), "sglang", None)
+    _record_workspace_traces(result, str(tmp_path), "sglang")
 
     assert result["trace_validate"]["trace_dir_level"]["selected_path"] == result["main_trace_path"]
 
@@ -3236,13 +1918,3 @@ def test_trace_files_for_dir_orders_by_size_not_name(tmp_path):
 )
 def test_trace_rank_supports_framework_naming(relative_path, rank):
     assert _trace_rank(Path(relative_path)) == rank
-
-
-def test_trace_files_for_dir_survives_an_ancestor_named_trace_split(tmp_path):
-    """An ancestor named ``trace_split`` must not empty the list."""
-    trace_dir = tmp_path / "trace_split" / "run" / "torch_trace"
-    capture = _gz_trace(trace_dir / "rank_0.trace.json.gz", 40_000)
-
-    found = _trace_files_for_dir(trace_dir)
-
-    assert found == [capture]

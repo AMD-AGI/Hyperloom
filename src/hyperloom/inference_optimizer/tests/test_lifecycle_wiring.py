@@ -226,10 +226,10 @@ async def test_roofline_executor_emits_lifecycle_end(tmp_path):
     # Paired START + END.
     assert [e["status"] for e in rf_events] == ["START", "END"], rf_events
     start, ev = rf_events
-    assert start["label"] == "TraceLens"
+    assert start["label"] == "Roofline"
     assert "duration_s" not in start
     assert ev["status"] == "END"
-    assert ev["label"] == "TraceLens"
+    assert ev["label"] == "Roofline"
     assert ev["artifacts"]["trace_input"] == "/tmp/trace.gz"
     assert ev["artifacts"]["analysis_md_path"] == str(md)
     assert "duration_s" in ev

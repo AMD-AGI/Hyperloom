@@ -257,30 +257,12 @@ ensure_python() {
   python3 -m pip --version >/dev/null || die "pip is required"
 }
 
-# PR-D §3: pin `git` and `patch` so the TraceLens server patcher has the
-# binaries it expects on every deployment.
-#
-# Background: `src/hyperloom/orchestrator/actions/executors/_server_patcher.py`
-# uses two binaries to apply TraceLens patches to vLLM/SGLang installs:
-#   * `git apply` — strict path, default; bails immediately on context drift.
-#   * `patch -p<N> --fuzz=2` — PR-C fuzzy fallback (tightened from
-#     PR-C's original `--fuzz=10` to GNU patch's default `--fuzz=2` in
-#     PR-D §6 to reject multi-line context drift that could mis-apply
-#     patch CHANGE lines to wrong-but-similar-looking call sites).
-#     Still tolerates whitespace and single-line drift, the common
-#     point-release case the fuzzy fallback was designed for.
-#
-# Stripped upstream runtime images (minimal SGLang/vLLM serving images, as
-# opposed to the `rocm/hyperloom` ones) sometimes ship without one or both
-# binaries.
-# `_server_patcher` fail-softs in that case → `--enable-shape-discovery-
-# for-cuda-graph-profile` is silently never injected → graph-replayed
-# kernels stay opaque, exactly what #194 §5 was trying to fix.
-#
-# Apt-installing here is the cheap, framework-agnostic safety net for the
-# TraceLens server patcher, so it carries no new failure modes.
+# Pin `git` and `patch`: applying a kernel or recipe patch to a framework tree
+# runs `git apply`, and `patch` where the tree is not a git checkout
+# (orchestrator/actions/executors/patching/). Stripped upstream runtime images
+# sometimes ship without one or both.
 ensure_patch_tools() {
-  log "ensuring git + patch (required by src/hyperloom/orchestrator/actions/executors/_server_patcher.py fuzzy-fallback path)"
+  log "ensuring git + patch (required to apply kernel and recipe patches)"
   local need_git=0 need_patch=0
   command -v git >/dev/null 2>&1   || need_git=1
   command -v patch >/dev/null 2>&1 || need_patch=1
@@ -290,8 +272,8 @@ ensure_patch_tools() {
     return 0
   fi
   if [ "$CHECK_ONLY" -eq 1 ]; then
-    [ "$need_git" -eq 1 ]   && warn "git missing; TraceLens server-patch strict path (\`git apply\`) will fail-soft"
-    [ "$need_patch" -eq 1 ] && warn "patch missing; TraceLens server-patch fuzzy fallback (\`patch --fuzz=2\`) will fail-soft"
+    [ "$need_git" -eq 1 ]   && warn "git missing; patches to a git checkout cannot be applied"
+    [ "$need_patch" -eq 1 ] && warn "patch missing; patches to a tree that is not a git checkout cannot be applied"
     return 0
   fi
   if [ "$DRY_RUN" -eq 1 ]; then
@@ -299,8 +281,8 @@ ensure_patch_tools() {
     return 0
   fi
   if ! command -v apt-get >/dev/null 2>&1; then
-    [ "$need_git" -eq 1 ]   && warn "git missing and apt-get unavailable; install \`git\` manually for TraceLens server patching"
-    [ "$need_patch" -eq 1 ] && warn "patch missing and apt-get unavailable; install \`patch\` manually for TraceLens server patching fuzzy fallback"
+    [ "$need_git" -eq 1 ]   && warn "git missing and apt-get unavailable; install \`git\` manually"
+    [ "$need_patch" -eq 1 ] && warn "patch missing and apt-get unavailable; install \`patch\` manually"
     return 0
   fi
   local pkgs=()
@@ -309,7 +291,7 @@ ensure_patch_tools() {
   log "apt-get installing: ${pkgs[*]}"
   apt-get update >/dev/null 2>&1 || warn "apt-get update failed; install may pull stale package indices"
   if ! apt-get -y install "${pkgs[@]}" >/dev/null; then
-    warn "apt-get install of ${pkgs[*]} failed; TraceLens server patching may fail-soft on this host"
+    warn "apt-get install of ${pkgs[*]} failed; patches may not apply on this host"
     return 0
   fi
   command -v git >/dev/null 2>&1   || warn "git still missing after apt-get install"
@@ -450,6 +432,15 @@ _tracelens_internal_enabled() {
   [ -n "${TRACELENS_INTERNAL_ROOT:-}" ]
 }
 
+# TraceLens runs only as an optional reference report beside the trace digest
+# (HYPERLOOM_TRACELENS_REPORT; orchestrator/trace_analysis/tracelens/report.py).
+_tracelens_enabled() {
+  case "$(printf '%s' "${HYPERLOOM_TRACELENS_REPORT:-}" | tr '[:upper:]' '[:lower:]')" in
+    1|true|yes|on) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 ensure_tracelens() {
   if [ -n "${_tracelens_root_was_set:-}" ]; then
     # Operator override: never auto-clone, but still fail fast when the checkout
@@ -520,6 +511,11 @@ ensure_tracelens() {
   _pip_install_editable "$TRACELENS_ROOT" "TraceLens (public)" "kernel_source" || {
     [ "$DRY_RUN" -eq 1 ] || [ "$CHECK_ONLY" -eq 1 ] || die "install AMD-AGI/TraceLens at TRACELENS_ROOT=${TRACELENS_ROOT}"
   }
+  # TraceLens at this commit fails on pandas 3's string dtype, as rocprof-compute
+  # does (install.sh pins pandas<3 for it too).
+  if [ "$DRY_RUN" -eq 0 ] && [ "$CHECK_ONLY" -eq 0 ]; then
+    run python3 -m pip install -q --no-cache-dir --break-system-packages "pandas<3"
+  fi
 
   if ! _tracelens_internal_enabled; then
     log "TraceLens-internal: not provided (open-source-only; set TRACELENS_INTERNAL_ROOT to enable)"
@@ -990,17 +986,19 @@ ensure_geak_node() {
 }
 
 report_status() {
-  # The analysis agent's report step runs through this config-driven CLI.
-  if command -v TraceLens_generate_perf_report_from_config >/dev/null 2>&1; then
-    log "found TraceLens_generate_perf_report_from_config: $(command -v TraceLens_generate_perf_report_from_config)"
-  else
-    warn "TraceLens_generate_perf_report_from_config not found"
+  # The optional TraceLens reference report runs through this config-driven CLI.
+  if _tracelens_enabled; then
+    if command -v TraceLens_generate_perf_report_from_config >/dev/null 2>&1; then
+      log "found TraceLens_generate_perf_report_from_config: $(command -v TraceLens_generate_perf_report_from_config)"
+    else
+      warn "TraceLens_generate_perf_report_from_config not found"
+    fi
   fi
   for tool in git patch; do
     if command -v "$tool" >/dev/null 2>&1; then
       log "found ${tool}: $(command -v "$tool")"
     else
-      warn "${tool} not found (TraceLens server patcher will fail-soft without it)"
+      warn "${tool} not found (kernel and recipe patches need it)"
     fi
   done
   if _is_git_checkout_root "${GEAK_ROOT}"; then
@@ -1020,7 +1018,9 @@ install_kernel_tools() {
   ensure_patch_tools
   ensure_moreutils
   # TraceLens / GEAK clones run under the install lock install.sh holds.
-  ensure_tracelens
+  if _tracelens_enabled; then
+    ensure_tracelens
+  fi
   ensure_claude_cli
   ensure_geak_node
   _geak_codex_bin="$(_resolve_geak_codex_bin)"

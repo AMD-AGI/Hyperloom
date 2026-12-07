@@ -17,8 +17,6 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from hyperloom.orchestrator.trace_analysis._idle_gate import HIGH_IDLE_PCT_THRESHOLD
-from hyperloom.orchestrator.trace_analysis._trace_gates import CHUNK_QUALITY_MIN_BUSY_RATIO
 from hyperloom.orchestrator.trace_analysis.trace_selfcert import (
     CoverageMeasures,
     TraceHealth,
@@ -163,11 +161,3 @@ def test_measures_do_not_change_any_decision():
 
     for key in ("usable_by", "decode_conclusions_valid", "silently_wrong", "blocking_reasons", "warnings"):
         assert plain[key] == annotated[key], key
-
-
-def test_effective_thresholds_echo_the_values_the_gates_apply():
-    """The certificate reports the thresholds the shipping gates apply."""
-    thresholds = effective_thresholds()
-
-    assert thresholds["idle_pct_threshold"] == HIGH_IDLE_PCT_THRESHOLD == 80.0
-    assert thresholds["chunk_quality_min_busy_ratio"] == CHUNK_QUALITY_MIN_BUSY_RATIO == 0.05

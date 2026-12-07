@@ -4,7 +4,7 @@ description: |
   Launches and monitors Hyperloom's multi-agent inference optimizer for LLM
   serving on AMD GPUs. Use when the user asks to optimize an inference model,
   run benchmark/profile rounds, resume an inference_optimizer session, tune
-  SGLang/vLLM serving parameters, run TraceLens/kernel-agent, or validate
+  SGLang/vLLM serving parameters, run the kernel-agent, or validate
   end-to-end throughput gains in a new inference environment.
 globs:
   - "**/inference*optim*"
@@ -99,21 +99,7 @@ the latest ``*T*Z/`` timestamp dir — overlapping sessions on the same
 host make "latest" pick the wrong run.
 
 Inputs that stay outside `$USER_DATA_PATH` by design (read-only sources
-or warm-start caches): **TraceLens** — `$TRACELENS_ROOT` (default
-`${HYPERLOOM_CACHE_DIR:-$REPO_ROOT/.cache}/TraceLens`; when unset,
-`src/hyperloom/inference_optimizer/assets/install.sh` clones
-[AMD-AGI/TraceLens](https://github.com/AMD-AGI/TraceLens) there and pins
-it to a fixed SHA. A pre-existing checkout you maintain is only used as
-an explicit operator override — export `TRACELENS_ROOT=<path>` to opt
-in, which skips both the clone and the SHA pin) with an **optional**
-internal
-extension at `$TRACELENS_INTERNAL_ROOT` (no default; internal users set
-it to their own existing checkout to opt in,
-otherwise open-source-only; rehydration module — Hyperloom keeps no internal
-URL/path). The per-version
-`sglang_roofline_patches/sglang_<minor>_<patch>/` layout under
-TraceLens is required by `_server_patcher`),
-`/sgl-workspace/{aiter,sglang,vllm}/`,
+or warm-start caches): `/sgl-workspace/{aiter,sglang,vllm}/`,
 `~/.cache/amd-ai-devtool/semantic-index/`
 (GEAK RAG embedding cache), `/shared/hyperloom/geak-memory/memory.db`
 (GEAK cross-session memory). Each is overridable via its own env if
@@ -318,7 +304,7 @@ in [Step 1](#step-1--install-one-time-per-pod--venv-rebuild). CLI preflight read
 the regenerated `kernel-agent.env.sh` in-process, from the place `install.sh`
 selected (`assets/runtime_env.sh` decides it for both); the launch shell must not
 source it. Skipping install can leave
-TraceLens/GEAK unavailable. A missing runtime env fails
+GEAK unavailable. A missing runtime env fails
 preflight before optimization. `install.sh --check-only` is a *diagnostic*,
 never a substitute.
 
@@ -464,7 +450,7 @@ still waiting then is left unbenched.
 EXCEPT multi-node: `_apply_atom_auto_tighten` in `cli/session_setup.py` rejects
 `--nodes >= 2` with `SystemExit(2)` (atom upstream has no multi-node TP
 wiring). No other flag is auto-flipped — kernel-agent, framework-agent,
-profile / roofline / TraceLens all run on atom. The atom-specific
+profile / roofline / trace digest all run on atom. The atom-specific
 behaviors (configs, cold-start seed grid, source roots) are summarized
 under **Framework Selection** below.
 
@@ -533,7 +519,7 @@ first, then the kernel optimization environment from the steps in
 
 The install phase always initializes the full Hyperloom runtime. Even if the
 user later passes `--no-kernel` at runtime, the installer still prepares
-kernel-agent / TraceLens / GEAK; `--no-kernel` only means
+kernel-agent / GEAK; `--no-kernel` only means
 that this `optimize` run skips the kernel optimization phase.
 
 `install.sh` installs everything in one shot (no `--with-*` flags to
@@ -550,8 +536,6 @@ of `src/hyperloom/inference_optimizer/assets/install.sh`):
 
 | Component | Provided by |
 |---|---|
-| TraceLens public (editable install) | `ensure_tracelens` (`pip install -e` at `$TRACELENS_ROOT`; skills, patches, CLI, analysis orchestrator) |
-| TraceLens-internal (editable install, **optional**) | `ensure_tracelens` (`pip install -e` at `$TRACELENS_INTERNAL_ROOT` only when set; mirrors read-only checkout to `${HYPERLOOM_CACHE_DIR:-$REPO_ROOT/.cache}/TraceLens-internal`; rehydration module). Unset => open-source-only. |
 | GEAKv4 Claude Code workflow checkout + SDK deps | `ensure_geak` |
 
 `kernel-agent.env.sh` (`$KERNEL_AGENT_ENV`, else a mode-`0700` directory of this account's under
@@ -660,15 +644,12 @@ these.
 |---|---|---|
 | `INFERENCE_SUITE_TOOL_CACHE: <path>` | `$INFERENCE_SUITE_TOOL_CACHE` | `src/hyperloom/inference_optimizer/assets/install.sh:ensure_inference_suite_staging` |
 | `INFERENCEX_PATH: <path>` (optional) | `$INFERENCEX_PATH` | `src/hyperloom/inference_optimizer/assets/install_kernel_tools.sh:write_env_file`; the research scout reads reference launch scripts under it, benchmark rounds do not |
-| `TRACELENS_ROOT: <path>` | `$TRACELENS_ROOT` | `src/hyperloom/inference_optimizer/assets/install_kernel_tools.sh:ensure_tracelens` (public) |
-| `TRACELENS_INTERNAL_ROOT: <path>` (optional) | `$TRACELENS_INTERNAL_ROOT` | `src/hyperloom/inference_optimizer/assets/install_kernel_tools.sh:ensure_tracelens` (internal; only when set) |
 
-**Multi-node escape hatch**: if `$TRACELENS_ROOT` / `$TRACELENS_INTERNAL_ROOT` / `$GEAK_ROOT` /
+**Multi-node escape hatch**: if `$GEAK_ROOT` /
 `$INFERENCE_SUITE_TOOL_CACHE` may move or differ across nodes,
 `rsync -a` them into `$SESSION_DIR/vendor/<name>/` and override the matching
 env vars BEFORE running `install.sh`. Single-node WekaFS-mount setups (the
-production default) need none of this — `ensure_tracelens`
-already handles the read-only-source case.
+production default) need none of this.
 
 ### Step 1.5 — Write the advisory `model_arch` profile (best-effort)
 
@@ -677,7 +658,7 @@ architecture profile so the orchestration + specialist prompts carry richer
 model context than the coarse `--model-class` tag. This is **best-effort
 and non-fatal**: a missing / invalid file simply causes Hyperloom to omit
 the section — it never blocks launch, never replaces `--model-class`
-(still required), and is always **subordinate to live TraceLens evidence**
+(still required), and is always **subordinate to live trace-digest evidence**
 at runtime (it drives no deterministic gating — atom seed grid, framework
 gap token, recipe key, and prompt label all stay on `model_class`).
 
@@ -850,15 +831,6 @@ node; do not stop for an extra confirmation. After IR-2, smoke-test the
 CLI:
 
 ```bash
-# TRACELENS_ROOT: leave unset to let install.sh clone AMD-AGI/TraceLens
-# to ${HYPERLOOM_CACHE_DIR:-$REPO_ROOT/.cache}/TraceLens@<sha> and pin it
-# to a fixed SHA. Only export it as an operator override to point at a
-# pre-existing checkout you maintain; this skips both the clone and the
-# SHA pin.
-# export TRACELENS_ROOT=/path/to/your/TraceLens
-# Optional TraceLens-internal checkout; export only to enable it (open-source-only if unset):
-# export TRACELENS_INTERNAL_ROOT=/workspace/TraceLens-internal
-
 export PYTHON="${PYTHON:-$(command -v python3)}"
 export PATH="$(dirname "$PYTHON"):/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}"
 
@@ -1120,7 +1092,7 @@ shell — set it when you resume a non-default session.
 **`--framework atom` specifics (IR-8):** single-node only
 (`--nodes>=2` fails fast). Shipped configs `baseline_atom.yaml` /
 `profile_atom.yaml`; a profile round passes atom
-`--torch-profiler-dir`, and TraceLens consumes the resulting
+`--torch-profiler-dir`, and the trace digest reads the resulting
 `*.pt.trace.json.gz` unchanged. atom source roots (`/app/ATOM/atom/`)
 are in the kernel search roots + `_REUSABLE_SOURCE_ROOTS`, and the repo
 URL `https://github.com/ROCm/ATOM.git` is atom's `FrameworkSpec.repo_url` in `framework_registry`.
@@ -1485,7 +1457,7 @@ connection open for its whole duration. Overlap it with a `roofline` trace flush
 MoE — and the connection can drop; the agent harness reads that as an
 unreachable sandbox and rebuilds it, which kills the optimizer and the in-flight
 profile with it. Session `Kimi-K3_20260818T062936Z_a62853e5` lost 3/3 rooflines,
-its `analysis.md`, and its whole KERNEL phase to a `sleep 110; sleep 110;
+their trace analyses, and its whole KERNEL phase to a `sleep 110; sleep 110;
 sleep 80` progress loop. Launch, check once, and report.
 
 Resolve `$SESSION` from the launch-info JSON — never from `$USER_DATA_PATH`,
@@ -1524,8 +1496,8 @@ The optimizer should:
 2. **Coordinator** auto-enqueues an analysis task at the end of
   PRELUDE (after baseline) and at each validated-tput watermark
   (`current_tput / last_roofline_tput >= 1.10`; compound). Default is
-  `roofline` (profile + trace_analyze + analysis.md); `--no-enable-roofline`
-  switches to plain `profile`. The LLM cannot propose either —
+  `roofline` (profile + trace digest: `digest.md`, `trace_digest.json`,
+  `ops.csv`); `--no-enable-roofline` switches to plain `profile`. The LLM cannot propose either —
   both names are Coordinator-managed and a proposal for either is denied with
   `rule="phase_incompatible"`. Concurrent GPU work is
   serialised by the lane / GPU lease rather than a policy deny, so

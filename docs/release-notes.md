@@ -33,8 +33,7 @@ it.
   failed); Bedrock is unchanged. See [Upgrade](reference/upgrade.md).
 - **Boolean variables read `0`, `false` and `off` as off, and malformed values
   stop the run.** **Breaking:** `HYPERLOOM_SKIP_FRAMEWORK_CHECK` (`=0` used to
-  skip the framework check), `HYPERLOOM_ENABLE_PATCH`,
-  `HYPERLOOM_PROFILE_AUTO_COMPUTE_BOUND`, `FORGE_FUSION_SERVING_CHECK`,
+  skip the framework check), `FORGE_FUSION_SERVING_CHECK`,
   `HYPERLOOM_ENABLEMENT_DISABLE_TARGETED_BUILD`, `HYPERLOOM_RSI_WRITE_ONLY` and
   `HYPERLOOM_WEIGHT_PREFETCH` take `1/true/yes/on` or `0/false/no/off` (blank is
   off) and refuse anything else with an `EnvValueError` naming the variable;
@@ -76,6 +75,29 @@ it.
   `graph_mode`, provenance the always-null `model_revision`, and the launch
   line its always-empty `run_log`. See [Upgrade](reference/upgrade.md) for
   the full list.
+- **Hyperloom's own trace digest analyses every profile; TraceLens is
+  optional.** No session needs TraceLens, and no profile round patches the
+  framework. The digest reads the profile's trace in process, with no model,
+  and writes `digest.md`, `ops.csv` and `trace_digest.json`; a roofline adds
+  `kernel_candidates.json`. The session no longer reads `analysis.md`,
+  `analysis.json` or `perf_report.xlsx`, and fusion and system findings are
+  gone. The multi-branch `tracelens` and `roofline` tools are one tool,
+  `trace`, whose result carries the digest. Efficiencies and ceilings are
+  against the card's vendor peaks, so they read lower than TraceLens'
+  achievable-peak figures. With `HYPERLOOM_TRACELENS_REPORT=1`, `install.sh`
+  still clones TraceLens and each digest also starts TraceLens's analysis of
+  the same trace in the background, into `tracelens/` beside it: on the
+  single-branch side its `agent` route by default, whose `analysis.md` GEAK's
+  profiler reads as before (on vLLM, which writes no graph-capture traces,
+  TraceLens's deterministic fallback). TraceLens's modules moved to
+  `hyperloom.orchestrator.trace_analysis.tracelens`. The TraceLens variables
+  are read only by that report; `HYPERLOOM_ENABLE_PATCH`,
+  `HYPERLOOM_PROFILE_AUTO_COMPUTE_BOUND` and the other patch and
+  shape-discovery variables are no longer read. A vLLM profile round now
+  records shapes and detailed step annotations, an ATOM profile round records
+  step annotations and shapes, and only the latest framework versions are
+  supported for profiling. See [Upgrade](reference/upgrade.md).
+
 - **A test whose patch the compiled-code cache key does not cover adds to a
   key of its own patch tree.** A test that carries a patched framework file a
   kind's key does not cover (an SGLang file that does not touch aiter's build,

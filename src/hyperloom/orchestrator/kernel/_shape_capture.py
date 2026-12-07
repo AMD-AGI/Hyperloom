@@ -59,7 +59,7 @@ async def _capture_block_fp8_profile_shapes(run: _ShapeCaptureRun, state: Any) -
     from ..actions.executors.roofline import RooflineExecutor
 
     task_params = _capture_task_params(run, state)
-    task_params["workspace_path"] = str(run.capture_dir / "tracelens")
+    task_params["workspace_path"] = str(run.capture_dir / "trace_digest")
     benchmark_script = state.accepted_baseline_script()
     if benchmark_script:
         task_params["benchmark_script"] = benchmark_script

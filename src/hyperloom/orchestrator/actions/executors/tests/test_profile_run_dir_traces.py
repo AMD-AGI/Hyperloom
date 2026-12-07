@@ -49,7 +49,7 @@ def test_the_executor_takes_the_step_trace_and_finds_the_capture_beside_it(tmp_p
     _trace(capture / "rank0.pt.trace.json.gz", [{"cat": "cpu_op", "name": "aten::mm"}], pad=100_000)
     result: dict = {}
 
-    pf._record_workspace_traces(result, str(layout.root), "sglang", None)
+    pf._record_workspace_traces(result, str(layout.root), "sglang")
 
     assert result["trace_dir"] == str(layout.profile_torch_trace)
     assert result["trace_files"] == [str(step)]
@@ -66,7 +66,7 @@ def test_a_run_dir_with_only_capture_sidecars_falls_back_to_them(tmp_path: Path)
     layout.profile_torch_trace.mkdir(parents=True)
     result: dict = {}
 
-    pf._record_workspace_traces(result, str(layout.root), "sglang", None)
+    pf._record_workspace_traces(result, str(layout.root), "sglang")
 
     assert result["profile_trace_selection_reason"] == "capture_only_fallback"
     assert result["trace_files"] == [str(sidecar)]
@@ -76,7 +76,7 @@ def test_a_run_dir_without_a_trace_fails_naming_its_trace_dirs(tmp_path: Path) -
     layout = _run_dir(tmp_path)
     result: dict = {}
 
-    pf._record_workspace_traces(result, str(layout.root), "sglang", None)
+    pf._record_workspace_traces(result, str(layout.root), "sglang")
 
     assert result["error_class"] == "no_trace_files"
     assert all(str(path) in result["error"] for path in layout.profile_trace_dirs())

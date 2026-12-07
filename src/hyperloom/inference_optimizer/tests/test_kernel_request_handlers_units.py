@@ -8,7 +8,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import shutil
 import subprocess
 import sys
 import types
@@ -23,8 +22,6 @@ from hyperloom.common.codex_session import (
     DEFAULT_CODEX_SANDBOX_MODE,
 )
 from hyperloom.orchestrator.actions.executors import _kernel_agent_tool as tool
-from hyperloom.orchestrator.actions.executors import trace_analyze as ta
-from hyperloom.orchestrator.trace_analysis.analysis_route import AnalysisRoute
 from hyperloom.inference_optimizer.framework_paths import resolve_known_source_prefixes
 from hyperloom.orchestrator.kernel import request_handlers as krh
 from hyperloom.orchestrator.kernel import lane_budget
@@ -94,19 +91,6 @@ def _fresh_profile(state: SharedState) -> SharedState:
     """A state whose recorded profile matches the active workload, so its shape artifacts are read."""
     state.profile_trace_matches_workload = lambda *_args, **_kwargs: True
     return state
-
-
-def _stub_tracelens_analysis(monkeypatch, ensure_checkout):
-    """Serve a stand-in ``tracelens_analysis`` to the self-heal's lazy import.
-
-    ``from package import module`` reads the package attribute before ``sys.modules``, so both are replaced.
-    """
-    from hyperloom.orchestrator import trace_analysis
-
-    stub = types.ModuleType(f"{trace_analysis.__name__}.tracelens_analysis")
-    stub._ensure_tracelens_checkout = ensure_checkout  # type: ignore[attr-defined]
-    monkeypatch.setitem(sys.modules, stub.__name__, stub)
-    monkeypatch.setattr(trace_analysis, "tracelens_analysis", stub, raising=False)
 
 
 #: A candidate server.log must now carry an aiter dispatch line; these tests
@@ -925,7 +909,7 @@ class TestForgeGemmHelperCoverage:
 
         assert forge_lane_budget._forge_fusion_timeout_sec() == 7200
 
-    async def _fusion_input_payload(self, tmp_path, monkeypatch, *, max_minutes, fusion_findings=()):
+    async def _fusion_input_payload(self, tmp_path, monkeypatch, *, max_minutes):
         """Run the fusion lane against a faked forge runner and return the payload it was handed."""
         trace_dir = tmp_path / "trace"
         trace_dir.mkdir()
@@ -934,7 +918,6 @@ class TestForgeGemmHelperCoverage:
             framework="sglang",
             model_path="/models/zaya",
             last_profile_trace=str(trace_dir),
-            last_trace_analyze={"fusion_findings": list(fusion_findings)},
             max_minutes=max_minutes,
         )
         state.save(tmp_path)
@@ -961,28 +944,6 @@ class TestForgeGemmHelperCoverage:
 
         assert "max_recipes" not in payload
         assert payload["timeout"] == forge_lane_budget._forge_fusion_timeout_sec()
-
-    async def test_tracelens_fusion_findings_reach_llm_discovery_as_hints(self, tmp_path, monkeypatch):
-        finding = {
-            "kind": "add_norm",
-            "operation": "Unfused Add + RMSNorm in `DecoderLayer`",
-            "projected_e2e_pct": 2.4,
-            "members": [{"kernel_names": ["add_kernel"], "kernel_launcher_path": "modeling.py(88): forward"}],
-        }
-
-        payload = await self._fusion_input_payload(tmp_path, monkeypatch, max_minutes=120, fusion_findings=[finding])
-
-        assert payload["discover_mode"] == "llm"
-        hints = tmp_path / "runs" / "fusion" / "fusion_task" / "fusion_hints.json"
-        assert payload["fusion_hints"] == str(hints)
-        assert json.loads(hints.read_text(encoding="utf-8")) == [finding]
-
-    async def test_no_fusion_findings_sends_no_hints(self, tmp_path, monkeypatch):
-        payload = await self._fusion_input_payload(tmp_path, monkeypatch, max_minutes=120)
-
-        assert payload["discover_mode"] == "llm"
-        assert payload["fusion_hints"] == ""
-        assert not (tmp_path / "runs" / "fusion" / "fusion_task" / "fusion_hints.json").exists()
 
     def test_forge_fusion_timeout_infinite_env_falls_back(self, monkeypatch):
         monkeypatch.setenv("FORGE_FUSION_TIMEOUT", "inf")
@@ -1680,10 +1641,8 @@ class TestForgeGemmHelperCoverage:
                     "hot_kernels": [
                         {
                             "name": "aiter::gemm_a8w8_blockscale_ck",
-                            "input_shapes": [
-                                {"call_num": 1440, "shape": "(64,3072) fp8"},
-                                {"call_num": 1440, "shape": "(10240,3072) fp8"},
-                            ],
+                            "kernel_category": "GEMM",
+                            "input_shapes": [{"inputs": ["(64,3072) fp8", "(10240,3072) fp8"], "call_num": 1440}],
                         }
                     ]
                 }
@@ -1826,7 +1785,8 @@ class TestForgeGemmHelperCoverage:
                     "hot_kernels": [
                         {
                             "name": "aiter::gemm_a8w8_blockscale",
-                            "input_shapes": [{"shape": "(1024,5120) fp8<br>(34816,5120) fp8"}],
+                            "kernel_category": "GEMM",
+                            "input_shapes": [{"inputs": ["(1024,5120) fp8", "(34816,5120) fp8"], "call_num": 1}],
                         }
                     ]
                 }
@@ -1890,52 +1850,6 @@ def _ensure_torch_module(monkeypatch):
         )
         monkeypatch.setitem(sys.modules, "torch", torch)
     return torch
-
-
-class TestCoerceRuntimeValue:
-    @pytest.mark.parametrize(
-        "value, expected",
-        [
-            ("42", 42),
-            ("  17  ", 17),
-            ("3.14", pytest.approx(3.14)),
-            ("not-a-number", "not-a-number"),
-            ("3.14.invalid", "3.14.invalid"),
-            (5, 5),
-            (3.5, 3.5),
-            (None, None),
-        ],
-    )
-    def test_roundtrips(self, value, expected):
-        assert ta._coerce_runtime_value(value) == expected
-
-
-class TestMaterializedWorkload:
-    def test_empty_when_no_path(self):
-        assert ta._materialized_workload("") == {}
-
-    def test_empty_when_path_missing(self, tmp_path):
-        assert ta._materialized_workload(str(tmp_path / "no.yaml")) == {}
-
-    def test_empty_when_the_config_has_no_benchmark_block(self, tmp_path):
-        cfg = tmp_path / "other.yaml"
-        cfg.write_text("other: {}\n")
-        assert ta._materialized_workload(str(cfg)) == {}
-
-    def test_reads_the_split_hints_as_numbers(self, tmp_path):
-        cfg = tmp_path / "point.yaml"
-        cfg.write_text(
-            "benchmark:\n"
-            "  framework: sglang\n"
-            "  model: /weights/m\n"
-            "  precision: bf16\n"
-            "  envs:\n"
-            "    CONC: 16\n"
-            "    OSL: 512\n"
-            "    RANDOM_RANGE_RATIO: '0.5'\n"
-            "    EXTRA_SGLANG_ARGS: '--foo 1'\n"
-        )
-        assert ta._materialized_workload(str(cfg)) == {"conc": 16, "osl": 512, "random_range_ratio": 0.5}
 
 
 class TestReusableSourceRootsAtom:
@@ -2071,7 +1985,6 @@ class TestRunGemmTuningHandler:
 
         from hyperloom.orchestrator.actions.executors.workload._workload_envs import materialize_config_with_envs
 
-        monkeypatch.setenv("HYPERLOOM_ENABLE_PATCH", "0")
         base = tmp_path / "base.yaml"
         base.write_text(yaml.safe_dump({"benchmark": {"framework": "vllm", "model": "/models/m", "envs": {}}}))
         materialized = materialize_config_with_envs(
@@ -2119,7 +2032,7 @@ class TestRunGemmTuningHandler:
 
             async def __call__(self, ctx):
                 captured["task"] = ctx.task
-                trace_dir = Path(ctx.task.params["output_dir"]) / "tracelens"
+                trace_dir = Path(ctx.task.params["output_dir"]) / "profile"
                 trace_dir.mkdir(parents=True)
                 trace = {
                     "traceEvents": [
@@ -3344,7 +3257,8 @@ class TestRunGemmTuningHandler:
                         "hot_kernels": [
                             {
                                 "name": "aiter::gemm_a8w8_blockscale",
-                                "input_shapes": [{"shape": f"({m},5120) fp8<br>(34816,5120) fp8"}],
+                                "kernel_category": "GEMM",
+                                "input_shapes": [{"inputs": [f"({m},5120) fp8", "(34816,5120) fp8"], "call_num": 1}],
                             }
                         ]
                     }
@@ -3360,31 +3274,8 @@ class TestRunGemmTuningHandler:
 
         assert json.loads(Path(shapes_path).read_text(encoding="utf-8")) == [{"M": 4096, "N": 34816, "K": 5120}]
 
-    def test_extract_gemm_shapes_tolerates_whitespace_after_comma(self, tmp_path):
-        # TraceLens may render tuples with a space after the comma ("(1024, 5120)"); the extractor must still parse
-        # M/N/K instead of silently dropping every shape and falling back to config defaults.
-        candidates = tmp_path / "kernel_candidates.json"
-        candidates.write_text(
-            json.dumps(
-                {
-                    "hot_kernels": [
-                        {
-                            "name": "aiter::gemm_a8w8_blockscale",
-                            "input_shapes": [{"shape": "(1024, 5120) fp8<br>(34816, 5120) fp8"}],
-                        }
-                    ]
-                }
-            ),
-            encoding="utf-8",
-        )
-
-        out = forge_shapes._extract_gemm_shapes_from_candidates(str(candidates))
-
-        assert json.loads(Path(out).read_text(encoding="utf-8")) == [{"M": 1024, "N": 34816, "K": 5120}]
-
-    def test_extract_gemm_shapes_parses_per_tensor_input_shapes(self, tmp_path):
-        # Current TraceLens emits one entry per tensor ({"call_num": .., "shape": "(M,K) fp8"}) instead of a single
-        # <br>-joined string.
+    def test_extract_gemm_shapes_parses_per_call_shape_input_shapes(self, tmp_path):
+        # A candidate row carries one entry per call shape ({"inputs": ["(M,K) fp8", ...], "call_num": ..}).
         candidates = tmp_path / "kernel_candidates.json"
         candidates.write_text(
             json.dumps(
@@ -3392,28 +3283,24 @@ class TestRunGemmTuningHandler:
                     "hot_kernels": [
                         {
                             "name": "aiter::gemm_a8w8_blockscale_ck",
+                            "kernel_category": "GEMM",
                             "input_shapes": [
-                                {"call_num": 48, "shape": "(3126,512) fp8"},
-                                {"call_num": 48, "shape": "(3072,512) fp8"},
-                                {"call_num": 48, "shape": "(0,) fp32"},
+                                {"inputs": ["(3126,512) fp8", "(3072,512) fp8", "(0,) fp32"], "call_num": 48}
                             ],
                         },
                         {
                             "name": "aiter::gemm_a8w8_blockscale_ck",
+                            "kernel_category": "GEMM",
                             "input_shapes": [
-                                {"call_num": 1440, "shape": "(64,3072) fp8"},
-                                {"call_num": 1440, "shape": "(10240,3072) fp8"},
-                                {"call_num": 1440, "shape": "(0,) fp32"},
+                                {"inputs": ["(64,3072) fp8", "(10240,3072) fp8", "(0,) fp32"], "call_num": 1440}
                             ],
                         },
                         {
                             # Matrix-vector head: highest call count, but N==1 is not a tunable GEMM tile and must be
                             # dropped.
                             "name": "vllm::rocm_unquantized_gemm",
-                            "input_shapes": [
-                                {"call_num": 9999, "shape": "(64,3072) bf16"},
-                                {"call_num": 9999, "shape": "(1,3072) bf16"},
-                            ],
+                            "kernel_category": "GEMM",
+                            "input_shapes": [{"inputs": ["(64,3072) bf16", "(1,3072) bf16"], "call_num": 9999}],
                         },
                     ]
                 }
@@ -3440,19 +3327,15 @@ class TestRunGemmTuningHandler:
                     "hot_kernels": [
                         {
                             "name": "aiter::gemm_a8w8_blockscale_ck",
-                            "input_shapes": [
-                                {"call_num": 360, "shape": "(64,3072) fp8"},
-                                {"call_num": 360, "shape": "(8704,3072) fp8"},
-                            ],
+                            "kernel_category": "GEMM",
+                            "input_shapes": [{"inputs": ["(64,3072) fp8", "(8704,3072) fp8"], "call_num": 360}],
                         },
                         {
                             # BF16 router head: most-called, so without dtype scoping it displaces the FP8 shape being
                             # tuned.
                             "name": "vllm::rocm_unquantized_gemm",
-                            "input_shapes": [
-                                {"call_num": 1440, "shape": "(64,3072) bf16"},
-                                {"call_num": 1440, "shape": "(256,3072) bf16"},
-                            ],
+                            "kernel_category": "GEMM",
+                            "input_shapes": [{"inputs": ["(64,3072) bf16", "(256,3072) bf16"], "call_num": 1440}],
                         },
                     ]
                 }
@@ -3488,18 +3371,19 @@ class TestRunGemmTuningHandler:
         ]
 
     @pytest.mark.parametrize(
-        ("precision", "traced"),
+        ("precision", "traced", "k"),
         [
-            ("fp8", "fp8_e4m3"),
-            ("fp8", "e4m3fnuz"),
-            ("fp8", "torch.float8_e4m3fn"),
-            ("fp16", "f16"),  # the compact spelling kernel_candidates.json from earlier runs carries
-            ("bf16", "b16"),
-            ("mxfp4", "fp4x2"),
-            ("fp4", "mxfp4"),
+            ("fp8", "fp8_e4m3", 3072),
+            ("fp8", "c10::Float8_e4m3fnuz", 3072),
+            ("fp8", "torch.float8_e4m3fn", 3072),
+            ("fp16", "f16", 3072),  # the compact spelling kernel_candidates.json from earlier runs carries
+            ("bf16", "c10::BFloat16", 3072),
+            # A packed FP4 element holds two values, so the GEMM's K is twice the traced one.
+            ("mxfp4", "unsigned char", 6144),
+            ("fp4", "fp4x2", 6144),
         ],
     )
-    def test_extract_gemm_shapes_matches_dtype_aliases(self, tmp_path, precision, traced):
+    def test_extract_gemm_shapes_matches_dtype_aliases(self, tmp_path, precision, traced, k):
         """A precision and a traced token spell the same dtype many ways; exact string matching would drop shapes that do belong to the tuned family."""
         candidates = tmp_path / "kernel_candidates.json"
         candidates.write_text(
@@ -3508,9 +3392,9 @@ class TestRunGemmTuningHandler:
                     "hot_kernels": [
                         {
                             "name": "aiter::gemm",
+                            "kernel_category": "GEMM",
                             "input_shapes": [
-                                {"call_num": 8, "shape": f"(64,3072) {traced}"},
-                                {"call_num": 8, "shape": f"(8704,3072) {traced}"},
+                                {"inputs": [f"(64,3072) {traced}", f"(8704,3072) {traced}"], "call_num": 8}
                             ],
                         }
                     ]
@@ -3522,7 +3406,7 @@ class TestRunGemmTuningHandler:
         out = forge_shapes._extract_gemm_shapes_from_candidates(str(candidates), precision=precision)
 
         assert out, f"{precision!r} rejected the equivalent traced token {traced!r}"
-        assert json.loads(Path(out).read_text(encoding="utf-8")) == [{"M": 64, "N": 8704, "K": 3072}]
+        assert json.loads(Path(out).read_text(encoding="utf-8")) == [{"M": 64, "N": 8704, "K": k}]
 
     def test_extract_gemm_shapes_keeps_the_highest_call_count(self, tmp_path):
         """The same (M,N,K) can be reported by several kernels; the hot sighting must win, otherwise a rare first one buries the real decode hotspot."""
@@ -3533,24 +3417,18 @@ class TestRunGemmTuningHandler:
                     "hot_kernels": [
                         {
                             "name": "aiter::gemm_cold_first",
-                            "input_shapes": [
-                                {"call_num": 10, "shape": "(64,3072) fp8"},
-                                {"call_num": 10, "shape": "(8704,3072) fp8"},
-                            ],
+                            "kernel_category": "GEMM",
+                            "input_shapes": [{"inputs": ["(64,3072) fp8", "(8704,3072) fp8"], "call_num": 10}],
                         },
                         {
                             "name": "aiter::gemm_other",
-                            "input_shapes": [
-                                {"call_num": 100, "shape": "(64,3072) fp8"},
-                                {"call_num": 100, "shape": "(10240,3072) fp8"},
-                            ],
+                            "kernel_category": "GEMM",
+                            "input_shapes": [{"inputs": ["(64,3072) fp8", "(10240,3072) fp8"], "call_num": 100}],
                         },
                         {
                             "name": "aiter::gemm_same_shape_hot",
-                            "input_shapes": [
-                                {"call_num": 1000, "shape": "(64,3072) fp8"},
-                                {"call_num": 1000, "shape": "(8704,3072) fp8"},
-                            ],
+                            "kernel_category": "GEMM",
+                            "input_shapes": [{"inputs": ["(64,3072) fp8", "(8704,3072) fp8"], "call_num": 1000}],
                         },
                     ]
                 }
@@ -3565,28 +3443,6 @@ class TestRunGemmTuningHandler:
             {"M": 64, "N": 10240, "K": 3072},  # 100
         ]
 
-    @pytest.mark.parametrize("sep", ["<br>", "<br/>", "<BR/>", "<BR>"])
-    def test_extract_gemm_shapes_accepts_legacy_separator_spellings(self, tmp_path, sep):
-        candidates = tmp_path / "kernel_candidates.json"
-        candidates.write_text(
-            json.dumps(
-                {
-                    "hot_kernels": [
-                        {
-                            "name": "aiter::gemm_a8w8_blockscale",
-                            "input_shapes": [{"shape": f"(1024, 5120) fp8{sep}(34816, 5120) fp8"}],
-                        }
-                    ]
-                }
-            ),
-            encoding="utf-8",
-        )
-
-        out = forge_shapes._extract_gemm_shapes_from_candidates(str(candidates))
-
-        assert out, f"separator {sep!r} was not recognised"
-        assert json.loads(Path(out).read_text(encoding="utf-8")) == [{"M": 1024, "N": 34816, "K": 5120}]
-
     def test_resolve_forge_shapes_scopes_candidates_to_the_tuned_precision(self, tmp_path):
         """The BF16 router shapes the trace also carries do not reach an FP8 tuner."""
         candidates = tmp_path / "kernel_candidates.json"
@@ -3596,383 +3452,6 @@ class TestRunGemmTuningHandler:
         resolved = forge_shapes._resolve_forge_shapes(_fresh_profile(state), precision="fp8")
 
         assert json.loads(Path(resolved).read_text(encoding="utf-8")) == [{"M": 64, "N": 8704, "K": 3072}]
-
-
-# _default_kernel_batch_parallel — adaptive batch fanout scaling with visible GPUs. _resolve_candidate_id /
-# _all_kernel_candidates — canonicalizes an aliased id against the full hot ∪ skipped set (no fallback).
-class TestTracelensRootResolution:
-    """The resolved TraceLens root is validated before trace analysis uses it."""
-
-    def test_root_error_none_when_present(self, tmp_path):
-        tl = tmp_path / "tl"
-        (tl / ".git").mkdir(parents=True)  # usable git checkout
-        assert ta._tracelens_root_error(tl) is None
-
-    def test_root_error_message_when_missing(self, tmp_path):
-        err = ta._tracelens_root_error(tmp_path / "ghost")
-        assert err is not None
-        assert "TraceLens root not found" in err
-
-    def test_root_error_message_when_incomplete(self, tmp_path):
-        # Dir exists but is not a git checkout (no .git) -> unusable.
-        tl = tmp_path / "tl"
-        tl.mkdir()
-        err = ta._tracelens_root_error(tl)
-        assert err is not None
-        assert "incomplete" in err
-
-    @pytest.mark.parametrize("route", ["agent", "non-llm"])
-    def test_trace_analyze_handler_selfheals_default_root_then_fails_if_unrecovered(self, tmp_path, monkeypatch, route):
-        # Default root missing: handler attempts self-heal before failing. The non-llm route runs TraceLens
-        # in-process, so it is provisioned like the agent route instead of crashing the subprocess at import time.
-        monkeypatch.delenv("TRACELENS_ROOT", raising=False)
-        monkeypatch.setenv("HYPERLOOM_CACHE_DIR", str(tmp_path / "no-tracelens-here"))
-        called = {"n": 0}
-
-        def _fake_heal(root, *, log=None):
-            called["n"] += 1
-
-        monkeypatch.setattr(ta, "_maybe_selfheal_tracelens_root", _fake_heal)
-        out = asyncio.run(
-            ta.trace_analyze_handler(
-                {"trace_input": str(tmp_path / "trace"), "analysis_route": route, "target_platform": "MI355X"},
-                session_dir=tmp_path,
-            )
-        )
-        assert called["n"] == 1  # self-heal was attempted
-        assert out["status"] == "failed"
-        assert out["error_class"] == "tracelens_root_missing"
-
-    def test_trace_analyze_handler_selfheals_incomplete_default_root(self, tmp_path, monkeypatch):
-        # an incomplete default checkout (dir present, no .git) must still trigger self-heal.
-        monkeypatch.delenv("TRACELENS_ROOT", raising=False)
-        monkeypatch.setenv("HYPERLOOM_CACHE_DIR", str(tmp_path / "podlocal"))
-        # Create an incomplete default checkout: the dir exists but has no .git.
-        incomplete = tmp_path / "podlocal" / "TraceLens"
-        incomplete.mkdir(parents=True)
-        (incomplete / "partial").write_text("half", encoding="utf-8")
-        called = {"n": 0}
-
-        def _fake_heal(root, *, log=None):
-            called["n"] += 1
-            # Simulate an unrecoverable heal so the handler fail-fasts here.
-            shutil.rmtree(root, ignore_errors=True)
-
-        monkeypatch.setattr(ta, "_maybe_selfheal_tracelens_root", _fake_heal)
-        out = asyncio.run(
-            ta.trace_analyze_handler(
-                {"trace_input": str(tmp_path / "trace"), "analysis_route": "agent", "target_platform": "MI355X"},
-                session_dir=tmp_path,
-            )
-        )
-        assert called["n"] == 1  # self-heal attempted despite the dir existing
-        assert out["status"] == "failed"
-        assert out["error_class"] == "tracelens_root_missing"
-
-    def test_trace_analyze_handler_reports_missing_root_when_heal_module_cannot_import(self, tmp_path, monkeypatch):
-        # tracelens_analysis imports TraceLens from the checkout, so a vanished checkout fails the heal's own import.
-        from hyperloom.orchestrator import trace_analysis
-
-        monkeypatch.delenv("TRACELENS_ROOT", raising=False)
-        monkeypatch.setenv("HYPERLOOM_CACHE_DIR", str(tmp_path / "podlocal"))
-        monkeypatch.delattr(trace_analysis, "tracelens_analysis", raising=False)
-        monkeypatch.setitem(sys.modules, f"{trace_analysis.__name__}.tracelens_analysis", None)
-
-        out = asyncio.run(
-            ta.trace_analyze_handler(
-                {"trace_input": str(tmp_path / "trace"), "analysis_route": "agent", "target_platform": "MI355X"},
-                session_dir=tmp_path,
-            )
-        )
-
-        assert out == {
-            "status": "failed",
-            "error_class": "tracelens_root_missing",
-            "error": ta._tracelens_root_error(tmp_path / "podlocal" / "TraceLens"),
-        }
-
-    def test_trace_analyze_handler_failfast_on_incomplete_override(self, tmp_path, monkeypatch):
-        # an incomplete non-default operator override (dir present, no .git) must fail fast — never adopted, never
-        # auto-cloned.
-        monkeypatch.setenv("HYPERLOOM_CACHE_DIR", str(tmp_path / "podlocal"))
-        override = tmp_path / "operator-tl"
-        override.mkdir()
-        (override / "partial").write_text("half", encoding="utf-8")  # no .git
-        monkeypatch.setenv("TRACELENS_ROOT", str(override))
-        heal_called = {"n": 0}
-        monkeypatch.setattr(
-            ta,
-            "_maybe_selfheal_tracelens_root",
-            lambda *_a, **_k: heal_called.__setitem__("n", heal_called["n"] + 1),
-        )
-        out = asyncio.run(
-            ta.trace_analyze_handler(
-                {"trace_input": str(tmp_path / "trace"), "analysis_route": "agent", "target_platform": "MI355X"},
-                session_dir=tmp_path,
-            )
-        )
-        assert out["status"] == "failed"
-        assert out["error_class"] == "tracelens_root_missing"
-
-    def test_selfheal_skips_non_default_override(self, tmp_path, monkeypatch):
-        # An operator override at a NON-default path is never auto-cloned, even though TRACELENS_ROOT is set in env.
-        monkeypatch.setenv("HYPERLOOM_CACHE_DIR", str(tmp_path / "podlocal"))
-        override = tmp_path / "operator-tl"
-        monkeypatch.setenv("TRACELENS_ROOT", str(override))
-        called = {"n": 0}
-
-        def _fake_ensure(root, *, log_path=None):
-            called["n"] += 1
-
-        _stub_tracelens_analysis(monkeypatch, _fake_ensure)
-        ta._maybe_selfheal_tracelens_root(override)
-        assert called["n"] == 0
-
-    def test_selfheal_runs_on_default_path_even_when_env_set(self, tmp_path, monkeypatch):
-        # the default path is persisted as TRACELENS_ROOT in kernel-agent.env.sh, so "env set" must NOT be treated as
-        # an override.
-        monkeypatch.setenv("HYPERLOOM_CACHE_DIR", str(tmp_path / "podlocal"))
-        default_root = tmp_path / "podlocal" / "TraceLens"
-        monkeypatch.setenv("TRACELENS_ROOT", str(default_root))
-        called = {"n": 0, "root": None}
-
-        def _fake_ensure(root, *, log_path=None):
-            called["n"] += 1
-            called["root"] = Path(root)
-
-        _stub_tracelens_analysis(monkeypatch, _fake_ensure)
-        ta._maybe_selfheal_tracelens_root(default_root)
-        assert called["n"] == 1
-        assert called["root"] == default_root
-
-    def test_selfheal_runs_on_pinned_at_sha_default(self, tmp_path, monkeypatch):
-        # install.sh clones the default checkout as TraceLens@<sha>; a vanished per-revision default must still
-        # self-heal, not be misread as an operator override (the bare-only default_root check missed @sha dirs).
-        monkeypatch.setenv("HYPERLOOM_CACHE_DIR", str(tmp_path / "podlocal"))
-        default_root = tmp_path / "podlocal" / "TraceLens@deadbeef"
-        monkeypatch.setenv("TRACELENS_ROOT", str(default_root))
-        called = {"n": 0, "root": None}
-
-        def _fake_ensure(root, *, log_path=None):
-            called["n"] += 1
-            called["root"] = Path(root)
-
-        _stub_tracelens_analysis(monkeypatch, _fake_ensure)
-        ta._maybe_selfheal_tracelens_root(default_root)
-        assert called["n"] == 1
-        assert called["root"] == default_root
-
-    @pytest.mark.parametrize(
-        "error",
-        [OSError("disk gone"), subprocess.TimeoutExpired(cmd="git", timeout=600)],
-        ids=["os-error", "clone-timeout"],
-    )
-    def test_trace_analyze_handler_reports_missing_root_when_the_selfheal_fails(self, tmp_path, monkeypatch, error):
-        monkeypatch.delenv("TRACELENS_ROOT", raising=False)
-        monkeypatch.setenv("HYPERLOOM_CACHE_DIR", str(tmp_path / "podlocal"))
-
-        def _fail(root, *, log_path=None):
-            raise error
-
-        _stub_tracelens_analysis(monkeypatch, _fail)
-        out = asyncio.run(
-            ta.trace_analyze_handler(
-                {"trace_input": str(tmp_path / "trace"), "analysis_route": "agent", "target_platform": "MI355X"},
-                session_dir=tmp_path,
-            )
-        )
-
-        assert out == {
-            "status": "failed",
-            "error_class": "tracelens_root_missing",
-            "error": ta._tracelens_root_error(tmp_path / "podlocal" / "TraceLens"),
-        }
-
-    def test_selfheal_lets_an_unexpected_failure_propagate(self, tmp_path, monkeypatch):
-        monkeypatch.setenv("HYPERLOOM_CACHE_DIR", str(tmp_path / "podlocal"))
-
-        def _fail(root, *, log_path=None):
-            raise RuntimeError("heal bug")
-
-        _stub_tracelens_analysis(monkeypatch, _fail)
-
-        with pytest.raises(RuntimeError, match="heal bug"):
-            ta._maybe_selfheal_tracelens_root(tmp_path / "podlocal" / "TraceLens")
-
-    def test_trace_analyze_handler_fails_without_a_gpu_label(self, tmp_path):
-        """Neither the payload nor the session names the GPU: the analysis is not started on a guessed one."""
-        out = asyncio.run(ta.trace_analyze_handler({"trace_input": str(tmp_path / "trace")}, session_dir=tmp_path))
-        assert (out["status"], out["error_class"]) == ("failed", "gpu_label_missing")
-        assert "no GPU label" in out["error"]
-
-
-class TestBuildTraceAnalyzeCmd:
-    """argv golden for ``_build_trace_analyze_cmd``: the splitter surface and the route flag."""
-
-    def _common(self, monkeypatch, tmp_path):
-        return tmp_path / "sess"
-
-    def test_tracelens_splitter_cmd(self, monkeypatch, tmp_path):
-        session_dir = self._common(monkeypatch, tmp_path)
-        cmd, steady = ta._build_trace_analyze_cmd(
-            {"session_id": "sid", "trace_input": "/t/trace", "split_conc": "64", "split_osl": "1024"},
-            ta._AnalysisRun(
-                trace_input="/t/trace",
-                workspace_path="/ws",
-                tracelens_root=Path("/tl"),
-                route=AnalysisRoute.AGENT,
-                scriptable=False,
-                model_name="Qwen",
-                framework="sglang",
-                target_platform="MI300X",
-            ),
-            session_dir=session_dir,
-            workload={"conc": 8, "osl": 256, "random_range_ratio": "0.5"},
-        )
-        assert cmd == [
-            sys.executable,
-            "-m",
-            ta._TRACELENS_ANALYSIS_MODULE,
-            "--trace-input",
-            "/t/trace",
-            "--session-id",
-            "sid",
-            "--workspace-path",
-            "/ws",
-            "--route",
-            "agent",
-            "--tracelens-root",
-            "/tl",
-            "--target-platform",
-            "MI300X",
-            "--model-name",
-            "Qwen",
-            "--framework",
-            "sglang",
-            # LLM inference flag + splitter hints: payload override wins over workload metadata.
-            "--split-llm-inference",
-            "--split-conc",
-            "64",
-            "--split-osl",
-            "1024",
-            "--split-r",
-            "0.5",
-        ]
-        assert steady == ""
-
-    def test_splitter_forwards_zero_workload_hints(self, monkeypatch, tmp_path):
-        """A zero conc/osl/ratio is a real workload value, not an unset one."""
-        session_dir = self._common(monkeypatch, tmp_path)
-        cmd, _steady = ta._build_trace_analyze_cmd(
-            {"trace_input": "/t/trace"},
-            ta._AnalysisRun(
-                trace_input="/t/trace",
-                workspace_path="/ws",
-                tracelens_root=Path("/tl"),
-                route=AnalysisRoute.AGENT,
-                scriptable=False,
-                model_name="",
-                framework="",
-                target_platform="",
-            ),
-            session_dir=session_dir,
-            workload={"conc": 0, "osl": 0, "random_range_ratio": 0.0},
-        )
-        assert cmd[cmd.index("--split-conc") :] == ["--split-conc", "0", "--split-osl", "0", "--split-r", "0.0"]
-
-    def test_cmd_carries_the_requested_route(self, monkeypatch, tmp_path):
-        session_dir = self._common(monkeypatch, tmp_path)
-        cmd, _steady = ta._build_trace_analyze_cmd(
-            {"trace_input": "/t/trace"},
-            ta._AnalysisRun(
-                trace_input="/t/trace",
-                workspace_path="/ws",
-                tracelens_root=Path("/tl"),
-                route=AnalysisRoute.NON_LLM,
-                scriptable=False,
-                model_name="",
-                framework="",
-                target_platform="",
-            ),
-            session_dir=session_dir,
-            workload={},
-        )
-        assert cmd[cmd.index("--route") + 1] == "non-llm"
-
-    @pytest.mark.parametrize(("gpus", "flag"), [([3], ["--arch-gpus", "3"]), ([], ["--arch-gpus", ""]), (None, [])])
-    def test_cmd_carries_the_cards_held_for_the_arch_microbenchmark(self, monkeypatch, tmp_path, gpus, flag):
-        session_dir = self._common(monkeypatch, tmp_path)
-        payload = {"trace_input": "/t/trace"} if gpus is None else {"trace_input": "/t/trace", ta.ARCH_GPUS_PARAM: gpus}
-        cmd, _steady = ta._build_trace_analyze_cmd(
-            payload,
-            ta._AnalysisRun(
-                trace_input="/t/trace",
-                workspace_path="/ws",
-                tracelens_root=Path("/tl"),
-                route=AnalysisRoute.NON_LLM,
-                scriptable=False,
-                model_name="",
-                framework="",
-                target_platform="MI355X",
-            ),
-            session_dir=session_dir,
-            workload={},
-        )
-        index = cmd.index("--arch-gpus") if "--arch-gpus" in cmd else len(cmd)
-        assert cmd[index : index + 2] == flag
-
-    def test_tracelens_cmd_carries_the_ambient_trajectory_scope(self, monkeypatch, tmp_path):
-        from hyperloom.inference_optimizer.trace.trajectory_trace import trajectory_scope
-
-        session_dir = self._common(monkeypatch, tmp_path)
-        run = dict(
-            workspace_path="/ws",
-            trace_input="/t/trace",
-            model_name="",
-            framework="",
-            target_platform="",
-            scriptable=False,
-        )
-        with trajectory_scope(
-            session_dir=session_dir,
-            component="coordinator",
-            phase_tick_source=lambda: ("roofline", 3),
-            task_id="t-roof",
-            parent_span_id="span-roof",
-        ):
-            cmd, _steady = ta._build_trace_analyze_cmd(
-                {"trace_input": "/t/trace"},
-                ta._AnalysisRun(tracelens_root=Path("/tl"), route=AnalysisRoute.AGENT, **run),
-                session_dir=session_dir,
-                workload={},
-            )
-        assert cmd[cmd.index("--trajectory-session-dir") + 1] == str(session_dir)
-        assert cmd[cmd.index("--trajectory-phase") + 1] == "roofline"
-        assert cmd[cmd.index("--trajectory-tick") + 1] == "3"
-        assert cmd[cmd.index("--trajectory-task-id") + 1] == "t-roof"
-        assert cmd[cmd.index("--trajectory-parent-span-id") + 1] == "span-roof"
-
-    def test_steady_state_mode_from_payload(self, monkeypatch, tmp_path):
-        session_dir = self._common(monkeypatch, tmp_path)
-        cmd, steady = ta._build_trace_analyze_cmd(
-            {"trace_input": "/t/trace", "steady_state_mode": "median"},
-            ta._AnalysisRun(
-                trace_input="/t/trace",
-                workspace_path="/ws",
-                tracelens_root=Path("/tl"),
-                route=AnalysisRoute.AGENT,
-                scriptable=False,
-                model_name="",
-                framework="",
-                target_platform="",
-            ),
-            session_dir=session_dir,
-            workload={},
-        )
-        assert steady == "median"
-        assert cmd[cmd.index("--steady-state-mode") + 1] == "median"
-        # session-id falls back to the session dir name when payload omits it.
-        assert cmd[cmd.index("--session-id") + 1] == session_dir.name
 
 
 class TestTheGemmLaneBudgetReachesTheInputJson:

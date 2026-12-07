@@ -6,7 +6,7 @@ rewrite features. Each subdirectory contains its task files and a
 
 The softmax examples are single-kernel tasks (one file each) only because that is
 the smallest thing that exercises the whole loop. Three additional tasks use
-**real Hyperloom TraceLens hot kernels** from production serving traces on MI355X
+**real Hyperloom hot kernels** from production serving traces on MI355X
 (gfx950) — same layout, shapes and semantics from traced models, no AITER
 dependency. forge-loop is **not** limited to single-file kernels — it also
 optimizes multi-file operators and whole repositories (e.g. AITER) via

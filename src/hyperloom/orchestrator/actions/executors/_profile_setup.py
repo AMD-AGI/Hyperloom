@@ -1,9 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""TraceLens profile setup shared by fixed-sequence and native AgentX runs.
+"""Profile setup shared by fixed-sequence and native AgentX runs: what each framework's profiled server is launched with.
 
-Runtime patching and shape discovery are shared with native AgentX.
 Fixed-sequence capture planning and shell arguments stay on the synthetic path.
 An AgentX point's ``profiler.torch_profiler`` becomes its inference_suite round's capture window
 (:func:`agentx_profile`) and the layer the profiled server adds to its own launch (:func:`profiled_server`).
@@ -16,21 +15,18 @@ import logging
 import math
 import os
 import re
-import subprocess
 from dataclasses import replace
-from functools import cache
-from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Callable, Mapping, NamedTuple
 
-from hyperloom_common.env import env_bool, is_truthy
+from packaging.version import InvalidVersion, Version
+
+from hyperloom_common.env import is_truthy
+from hyperloom.common.provenance import framework_distribution_version
 from hyperloom.common.workload_defaults import DEFAULT_CONC, DEFAULT_OSL
-from hyperloom.inference_optimizer.model_config_utils import model_is_gemma2
-from hyperloom.inference_optimizer.runtime_environment import prepend_launch_path
 from inference_suite.argv import argv_flag_occurrences, canonical_flag_name
 from inference_suite.contracts import BaseLaunch, ConfigError, LaunchDelta, ProfileConfig, ServerConfig
 from inference_suite.frameworks import Framework
-from ._benchmark_interpreter import _resolve_probe_python
 
 log = logging.getLogger(__name__)
 
@@ -63,91 +59,11 @@ _MAX_ITERATIONS = "max_iterations"
 SGLANG_START_STEP, SGLANG_NUM_STEPS = "start_step", "num_steps"
 _VLLM_DELAY_FLAG = re.compile(r"(--profiler-config\.delay_iterations[=\s]+)\d+")
 
-# ``HYPERLOOM_PROFILE_DEGRADED_REASON`` value meaning the TraceLens runtime patch
-# was attempted and did not apply. Distinct from "never attempted": patching can
-# be disabled for an image that already ships the patch.
-_TRACELENS_PATCH_UNAVAILABLE = "tracelens_runtime_patch_unavailable"
-
-# Installed ATOM (docker) TraceLens knobs. One subprocess; cached for the process.
-_ATOM_CAPS_PROBE = (
-    "import argparse\n"
-    "from atom.model_engine.arg_utils import EngineArgs\n"
-    "from atom.utils import envs\n"
-    "p = argparse.ArgumentParser(); EngineArgs.add_cli_args(p)\n"
-    "h = p.format_help()\n"
-    'print(int("--mark-trace" in h))\n'
-    'print(int(hasattr(envs, "ATOM_ENABLE_DETAILED_ANNOTATION")))\n'
-    'print(int(hasattr(envs, "ATOM_PROFILER_MORE")))\n'
-)
-
-
-class _AtomTracelensCaps(NamedTuple):
-    """Installed-atom support for TraceLens profile knobs."""
-
-    mark_trace: bool
-    detailed_annotation: bool
-    profiler_more: bool
-
-
-_ATOM_CAPS_NONE = _AtomTracelensCaps(False, False, False)
-
-
-@cache
-def _atom_tracelens_caps() -> _AtomTracelensCaps:
-    """Probe the installed atom for ``--mark-trace`` and annotation envs.
-
-    Fail-soft: import / help / parse errors return all-false so an older ATOM
-    argparse never sees ``--mark-trace``. Cached after the first call.
-    """
-    try:
-        proc = subprocess.run(
-            [_resolve_probe_python("atom"), "-c", _ATOM_CAPS_PROBE],
-            capture_output=True,
-            text=True,
-            timeout=10,
-        )
-    except (OSError, subprocess.SubprocessError) as exc:
-        log.warning(
-            "atom TraceLens caps probe failed (%s); omitting --mark-trace / annotation envs",
-            exc,
-        )
-        return _ATOM_CAPS_NONE
-    lines = [ln.strip() for ln in (proc.stdout or "").splitlines() if ln.strip()]
-    if proc.returncode != 0 or len(lines) < 3 or any(ln not in {"0", "1"} for ln in lines[:3]):
-        log.warning(
-            "atom TraceLens caps probe unavailable (exit=%s); omitting --mark-trace / annotation envs",
-            proc.returncode,
-        )
-        return _ATOM_CAPS_NONE
-    return _AtomTracelensCaps(
-        mark_trace=lines[0] == "1",
-        detailed_annotation=lines[1] == "1",
-        profiler_more=lines[2] == "1",
-    )
-
-
-def _tracelens_patch_enabled() -> bool:
-    """Read the ``HYPERLOOM_ENABLE_PATCH`` kill switch (default on).
-
-    Set ``HYPERLOOM_ENABLE_PATCH=0`` to disable runtime patching of vLLM /
-    SGLang. Default on because the patches are backward-compatible.
-
-    With the switch off, no *server flag* that only a patched build accepts is
-    injected (vLLM ``--profiler-config.detailed_trace_annotation``, SGLang
-    ``--enable-shape-discovery-for-cuda-graph-profile``), because an unpatched
-    argparse rejects them. The SGLang ``PROFILE_EXTRA_BODY`` annotations
-    (``shape_discovery`` / ``detailed_annotations``) are a different case and are
-    **kept**: they ride the ``/start_profile`` API, which an unpatched server
-    accepts, and the switch is also how a pre-patched image opts out of runtime
-    patching while still supporting them. Only a patch that was *attempted and
-    failed* clears them, which is why that gate reads
-    ``HYPERLOOM_PROFILE_DEGRADED_REASON`` (set solely on the attempted-and-failed
-    path) rather than ``tracelens_patch_ok``.
-
-    Returns:
-        True when runtime patching is enabled (default), else False.
-    """
-    return env_bool("HYPERLOOM_ENABLE_PATCH", default=True)
+#: What a fixed-sequence ATOM profile launches its server with: step and layer annotations, and the shapes and stacks
+#: that come only with ``ATOM_PROFILER_MORE``. Not ``--mark-trace``: its capture traces would label graph replays, but
+#: on gfx942 it faults the first warmup forward of a dense FP8 model (Qwen3-14B-FP8, TP2), so no profile is taken.
+_ATOM_ANNOTATION_ENV = "ATOM_ENABLE_DETAILED_ANNOTATION"
+ATOM_PROFILE_ENVS: Mapping[str, str] = MappingProxyType({_ATOM_ANNOTATION_ENV: "1", "ATOM_PROFILER_MORE": "1"})
 
 
 _PROFILER_FLAG_RE = re.compile(r"--profiler-config\.(\w+)[=\s]+(\S+)")
@@ -209,38 +125,23 @@ def _profile_steps_cap(policy_env: Mapping[str, Any]) -> int:
 
 
 class ProfileInstrumentation(NamedTuple):
-    """What one profile setup wrote, so later steps can restore it, and the patched copy of the framework that goes
-    first on the server's ``PYTHONPATH`` once every other step has written it (``None``: none)."""
+    """What one profile setup wrote, so later steps can restore it."""
 
     num_prompts: int
-    atom_caps: _AtomTracelensCaps | None
     vllm_flags: list[tuple[str, str]]
     vllm_cap: int
-    patched_copy: Path | None = None
 
 
-def prepare_profile(
-    bench: dict[str, Any], envs: dict[str, Any], *, vllm_checkout: Path | None = None
-) -> ProfileInstrumentation:
-    """Prepare runtime instrumentation and the fixed-sequence capture workload; ``vllm_checkout`` is the vLLM source
-    checkout the launch puts on the server's path, which the patched copy then mirrors (:func:`patch_for_profile`)."""
+def prepare_profile(bench: dict[str, Any], envs: dict[str, Any]) -> ProfileInstrumentation:
+    """Prepare the fixed-sequence capture workload and the profiled server's flags."""
     plan = _capture_plan(envs)
     envs["OSL"] = plan.osl
-    return _apply_framework_profile(bench, envs, plan, vllm_checkout=vllm_checkout)
+    return _apply_framework_profile(bench, envs, plan)
 
 
-def apply_atom_profile_caps(envs: dict[str, Any], caps: _AtomTracelensCaps | None) -> None:
-    """Write the ATOM TraceLens knobs the installed package accepts."""
-    if caps is None:
-        return
-    if caps.detailed_annotation:
-        envs["ATOM_ENABLE_DETAILED_ANNOTATION"] = "1"
-    if caps.profiler_more:
-        envs["ATOM_PROFILER_MORE"] = "1"
-    if caps.mark_trace:
-        extra = str(envs.get("EXTRA_ATOM_ARGS", "")).strip()
-        if "--mark-trace" not in extra:
-            envs["EXTRA_ATOM_ARGS"] = f"{extra} --mark-trace".strip()
+def apply_atom_profile(envs: dict[str, Any]) -> None:
+    """Write what a fixed-sequence ATOM profile launches its server with."""
+    envs.update(ATOM_PROFILE_ENVS)
 
 
 class CapturePlan(NamedTuple):
@@ -343,7 +244,7 @@ def _fit_profile_osl(osl: int, *, cap: int, ratio: float, safe_conc: int, explic
         log.warning(
             "PROFILE_OSL=%d needs %d captured steps to reach steady "
             "state, above the profile cap of %d; the trace may lack a "
-            "steady-state window (trace_split_no_steady_state). Lower "
+            "steady-state window. Lower "
             "--profile-osl or raise HYPERLOOM_PROFILE_MAX_STEPS_CAP.",
             osl,
             steady_floor,
@@ -363,116 +264,46 @@ def _fit_profile_osl(osl: int, *, cap: int, ratio: float, safe_conc: int, explic
     return fitted_osl
 
 
-def _apply_framework_profile(
-    bench: dict[str, Any], envs: dict[str, Any], plan: CapturePlan, *, vllm_checkout: Path | None = None
-) -> ProfileInstrumentation:
+def profile_writes_graph_captures(framework: str) -> bool:
+    """Whether a profile of ``framework``'s server writes graph-capture traces beside its trace: SGLang's does
+    (``--enable-profile-cuda-graph``); vLLM writes none, and ATOM's would need ``--mark-trace``, which no profile passes."""
+    return "sglang" in framework.lower()
+
+
+def _apply_framework_profile(bench: dict[str, Any], envs: dict[str, Any], plan: CapturePlan) -> ProfileInstrumentation:
     framework = str(bench.get("framework") or "").lower()
-    patch_ok, sitecustomize, site, _annotations = patch_for_profile(envs, framework, vllm_checkout=vllm_checkout)
     if "atom" in framework:
-        caps = _atom_tracelens_caps()
-        conc = int(envs.get("CONC") or DEFAULT_CONC)
-        return ProfileInstrumentation(conc, caps, [], 0)
+        return ProfileInstrumentation(int(envs.get("CONC") or DEFAULT_CONC), [], 0)
     if "vllm" in framework:
-        flags = _apply_vllm_profile(envs, delay_iters=plan.delay_iters, max_iters=plan.max_iters, patch_ok=patch_ok)
-        return ProfileInstrumentation(plan.num_prompts, None, flags, plan.max_iters, site)
-    _apply_sglang_profile(
-        bench,
-        envs,
-        capture_window=(plan.delay_iters, plan.max_iters),
-        sitecustomize=sitecustomize,
-        patch_ok=patch_ok,
-    )
-    return ProfileInstrumentation(plan.num_prompts, None, [], 0, site)
+        flags = _apply_vllm_profile(envs, delay_iters=plan.delay_iters, max_iters=plan.max_iters)
+        return ProfileInstrumentation(plan.num_prompts, flags, plan.max_iters)
+    _apply_sglang_profile(envs, capture_window=(plan.delay_iters, plan.max_iters))
+    return ProfileInstrumentation(plan.num_prompts, [], 0)
 
 
-def write_tracelens_patch_status(envs: dict[str, Any], *, attempted: bool, patched: bool, fw: str) -> None:
-    """Write ``HYPERLOOM_TRACELENS_PATCH_STATUS`` and the degraded reason from a single owner."""
-    if envs.get("HYPERLOOM_PROFILE_DEGRADED_REASON") == _TRACELENS_PATCH_UNAVAILABLE:
-        envs.pop("HYPERLOOM_PROFILE_DEGRADED_REASON")
-    if not attempted:
-        envs["HYPERLOOM_TRACELENS_PATCH_STATUS"] = "not_attempted"
-    elif patched:
-        envs["HYPERLOOM_TRACELENS_PATCH_STATUS"] = "ok"
-    else:
-        envs["HYPERLOOM_TRACELENS_PATCH_STATUS"] = "unavailable"
-        envs["HYPERLOOM_PROFILE_DEGRADED_REASON"] = _TRACELENS_PATCH_UNAVAILABLE
-        log.warning(
-            "TraceLens runtime patch unavailable for framework=%s; "
-            "profile will omit annotation-only flags and roofline "
-            "analysis may be degraded.",
-            fw or "<unset>",
-        )
+#: The ``--profiler-config`` fields every vLLM profile passes beside its trace dir and window: shapes (off by default;
+#: stacks are on by default), no frontend, and no summary table built after the trace is written.
+VLLM_PROFILER_FIELDS: Mapping[str, str] = MappingProxyType(
+    {
+        "torch_profiler_record_shapes": _TRUE,
+        "ignore_frontend": _TRUE,
+        "torch_profiler_dump_cuda_time_total": "False",
+    }
+)
+#: The detailed step annotation (each step's query and key token sums), which vLLM's profiler config has from 0.26: its
+#: config refuses a field it does not have, so an older server is profiled with the plain step annotation instead.
+_VLLM_ANNOTATION_FIELD, _VLLM_ANNOTATION_SINCE = "detailed_trace_annotation", (0, 26)
 
 
-class ProfilePatch(NamedTuple):
-    """What patching for a profile gave its server: whether it takes the flags only the patch adds, whether SGLang
-    discovers shapes through ``sitecustomize``, ``site``, the patched copy of the framework to put first on its
-    ``PYTHONPATH`` (``None``: nothing to put there), and whether its graph capture survives step ``annotations``
-    (false only when the patch, the graph-capture one in ``sitecustomize`` mode, was attempted and failed)."""
-
-    patched: bool
-    sitecustomize: bool
-    site: Path | None
-    annotations: bool
-
-
-def patch_for_profile(envs: dict[str, Any], framework: str, *, vllm_checkout: Path | None = None) -> ProfilePatch:
-    """Lay TraceLens's patch for the server the way the fixed-sequence profile does, in a copy of the installed
-    framework (``_server_patcher``), or of the vLLM source checkout ``vllm_checkout`` the server imports ahead of it,
-    and write the patch status into ``envs``."""
-    from hyperloom.orchestrator.actions.executors._server_patcher import (
-        ensure_sglang_patched_for_tracelens,
-        ensure_vllm_patched_for_tracelens,
-        resolve_sglang_gc_patch_needed,
-        resolve_sglang_shape_mode,
-    )
-
-    is_atom = "atom" in framework
-    is_sglang = "sglang" in framework
-    sitecustomize = is_sglang and resolve_sglang_shape_mode() == "sitecustomize"
-    write_tracelens_patch_status(envs, attempted=False, patched=False, fw=framework)
-    if is_atom or not _tracelens_patch_enabled():
-        return ProfilePatch(False, sitecustomize, None, True)
-    if sitecustomize and not resolve_sglang_gc_patch_needed():
-        return ProfilePatch(False, sitecustomize, None, True)
-    if "vllm" in framework:
-        patched = ensure_vllm_patched_for_tracelens(vllm_checkout)
-    else:
-        patched = ensure_sglang_patched_for_tracelens()
-    patch_ok = patched is not None
-    site = None if patched is None else patched.site
-    if sitecustomize:
-        envs["HYPERLOOM_TRACELENS_PATCH_STATUS"] = "ok" if patch_ok else "unavailable"
-        if not patch_ok:
-            log.warning(
-                "SGLang graph-capture patch (sglang_gc_patch) not applied; profiling "
-                "continues on the unpatched server, where per-batch-size CUDA-graph "
-                "capture can IndexError on multi-variant models (DSA dense+sparse). "
-                "It needs TRACELENS_ROOT with an exact "
-                "examples/custom_workflows/inference_analysis/sglang_gc_patch/sglang_<X_Y_Z> dir."
-            )
-        return ProfilePatch(False, sitecustomize, site, patch_ok)
-    write_tracelens_patch_status(envs, attempted=True, patched=patch_ok, fw=framework)
-    return ProfilePatch(patch_ok, sitecustomize, site, patch_ok)
-
-
-#: The server flag only TraceLens's SGLang roofline patch adds (``server_args.patch``, SGLang < 0.5.18), which an SGLang
-#: that was not patched refuses with its whole command line.
-SGLANG_PATCH_SERVER_FLAG = "--enable-shape-discovery-for-cuda-graph-profile"
-
-
-#: The ``--profiler-config`` fields only TraceLens's vLLM patch adds (``_server_patcher``): a vLLM that was not patched
-#: refuses them, so the server they are passed to must run a patched vLLM.
-VLLM_PATCH_PROFILER_FIELDS: tuple[str, ...] = ("capture_torch_profiler", "detailed_trace_annotation")
-
-
-def vllm_profiler_fields(*, patched: bool) -> dict[str, str]:
-    """The ``--profiler-config`` fields every vLLM profile passes beside its trace dir and window, by value.
-
-    ``patched`` says the server runs TraceLens's patched vLLM, the only one that takes the patch's fields.
-    """
-    fields = dict.fromkeys(VLLM_PATCH_PROFILER_FIELDS, _TRUE) if patched else {}
-    return {**fields, "ignore_frontend": _TRUE, "torch_profiler_dump_cuda_time_total": "False"}
+def vllm_annotation_fields(environ: Mapping[str, str] = os.environ) -> dict[str, str]:
+    """The profiler fields of an annotated vLLM profile: :data:`VLLM_PROFILER_FIELDS` and the detailed step annotation,
+    unless the vLLM preflight resolved to serve is older than 0.26 (an unread version is taken as a current one)."""
+    try:
+        release = Version(framework_distribution_version(environ, "vllm")).release
+    except InvalidVersion:
+        release = _VLLM_ANNOTATION_SINCE
+    annotated = tuple(release[:2]) >= _VLLM_ANNOTATION_SINCE
+    return {**VLLM_PROFILER_FIELDS, **({_VLLM_ANNOTATION_FIELD: _TRUE} if annotated else {})}
 
 
 def _apply_vllm_profile(
@@ -480,7 +311,6 @@ def _apply_vllm_profile(
     *,
     delay_iters: int,
     max_iters: int,
-    patch_ok: bool,
 ) -> list[tuple[str, str]]:
     existing = str(envs.get("EXTRA_VLLM_ARGS", ""))
     flags = [
@@ -492,8 +322,7 @@ def _apply_vllm_profile(
     # directory by last-wins.
     if _profiler_flag_value(existing, "profiler") is None:
         flags.append(("profiler", "--profiler-config.profiler torch"))
-    fields = vllm_profiler_fields(patched=patch_ok).items()
-    flags.extend((name, f"--profiler-config.{name} {value}") for name, value in fields)
+    flags.extend((name, f"--profiler-config.{name} {value}") for name, value in vllm_annotation_fields().items())
     # Repeated flags last-win, so the computed cap replaces a YAML pin.
     # ``ignore_frontend`` is already in the shipped YAML; vLLM warns on the duplicate.
     profiler_args = " ".join(
@@ -504,80 +333,13 @@ def _apply_vllm_profile(
     return flags
 
 
-def annotations_supported(envs: Mapping[str, Any]) -> bool:
-    """Whether the server this round launches will accept TraceLens step annotations.
-
-    False only after a patch was attempted and failed: ``patch_for_profile`` writes the reason on
-    exactly that path, and an image that ships the patch (``HYPERLOOM_ENABLE_PATCH=0``) keeps them.
-    The fixed-sequence request body asks it because an unpatched server rejects the field; the native
-    path reads :attr:`ProfilePatch.annotations`, which also covers the ``sitecustomize`` graph-capture patch.
-    """
-    return envs.get("HYPERLOOM_PROFILE_DEGRADED_REASON") != _TRACELENS_PATCH_UNAVAILABLE
-
-
-def _apply_sglang_profile(
-    bench: dict[str, Any],
-    envs: dict[str, Any],
-    *,
-    capture_window: tuple[int, int],
-    sitecustomize: bool,
-    patch_ok: bool,
-) -> None:
+def _apply_sglang_profile(envs: dict[str, Any], *, capture_window: tuple[int, int]) -> None:
     delay_iters, max_iters = capture_window
     extra_body = _profile_extra_body(envs)
     extra_body[SGLANG_START_STEP] = delay_iters
     extra_body[SGLANG_NUM_STEPS] = max_iters
-    shape_discovery = shape_discovery_enabled(bench)
-    if sitecustomize:
-        apply_sglang_shape_tool(envs, shape_discovery=shape_discovery)
-        # Unpatched SGLang rejects shape_discovery in the profiling request.
-        extra_body.pop("shape_discovery", None)
-        extra_body.setdefault("detailed_annotations", True)
-        envs["PROFILE_EXTRA_BODY"] = json.dumps(extra_body)
-        return
-    degraded = not annotations_supported(envs)
-    if degraded:
-        shape_discovery = False
-    extra_body["shape_discovery"] = shape_discovery
-    if degraded:
-        extra_body["detailed_annotations"] = False
-    else:
-        extra_body.setdefault("detailed_annotations", True)
+    extra_body.setdefault("detailed_annotations", True)
     envs["PROFILE_EXTRA_BODY"] = json.dumps(extra_body)
-    if patch_ok and shape_discovery:
-        existing = str(envs.get("EXTRA_SGLANG_ARGS", ""))
-        if "shape-discovery-for-cuda-graph-profile" not in existing:
-            envs["EXTRA_SGLANG_ARGS"] = f"{existing} {SGLANG_PATCH_SERVER_FLAG}".strip()
-
-
-def apply_sglang_shape_tool(envs: dict[str, Any], *, shape_discovery: bool) -> None:
-    """Configure the server environment for kernel_shape_tool discovery."""
-    from hyperloom.orchestrator.actions.executors._server_patcher import kernel_shape_tool_dir
-
-    tool_dir = kernel_shape_tool_dir()
-    if shape_discovery and tool_dir is not None:
-        prepend_launch_path(envs, "PYTHONPATH", str(tool_dir))
-        envs["TRACELENS_SHAPE_DISCOVERY"] = "1"
-    else:
-        envs["TRACELENS_SHAPE_DISCOVERY"] = "0"
-        if shape_discovery and tool_dir is None:
-            log.warning(
-                "SGLang shape mode=sitecustomize but kernel_shape_tool "
-                "not found under TRACELENS_ROOT; shapes will be absent "
-                "(set TRACELENS_ROOT to an NFS path visible to the server).",
-            )
-
-
-def shape_discovery_enabled(bench: dict[str, Any]) -> bool:
-    if env_bool("HYPERLOOM_PROFILE_SHAPE_DISCOVERY_FORCE") or not model_is_gemma2(str(bench.get("model") or "")):
-        return True
-    log.info(
-        "Gemma2 roofline: disabling shape-discovery to avoid "
-        "CUDA-graph capture crash (hipErrorStreamCapture"
-        "Unsupported); CUDA graph + profiling kept. Set "
-        "HYPERLOOM_PROFILE_SHAPE_DISCOVERY_FORCE=1 to override.",
-    )
-    return False
 
 
 def _profile_extra_body(envs: dict[str, Any]) -> dict[str, Any]:
@@ -646,24 +408,21 @@ def _sglang_annotation(user: LaunchDelta, base: BaseLaunch) -> LaunchDelta:
     return LaunchDelta(args_add=graph)
 
 
-def _vllm_profiler_config(patched: bool) -> LaunchDelta:
-    fields = vllm_profiler_fields(patched=patched).items()
+def _vllm_profiler_config(fields: Mapping[str, str]) -> LaunchDelta:
     return LaunchDelta(
-        args_add=tuple(token for name, value in fields for token in (f"--profiler-config.{name}", value))
+        args_add=tuple(token for name, value in fields.items() for token in (f"--profiler-config.{name}", value))
     )
 
 
 def _vllm_annotation(user: LaunchDelta, base: BaseLaunch) -> LaunchDelta:
-    return _vllm_profiler_config(patched=True)
+    return _vllm_profiler_config(vllm_annotation_fields())
 
 
 def _atom_annotation(user: LaunchDelta, base: BaseLaunch) -> LaunchDelta:
     # Only the light knobs: --mark-trace writes a capture trace for every captured batch size at boot (two hours on
     # DeepSeek-V4.1-Flash), and ATOM_PROFILER_MORE's stacks and memory stall a replay that runs on through the window.
-    env = {"ATOM_PROFILER_RECORD_SHAPES": "1"}
-    if _atom_tracelens_caps().detailed_annotation:
-        env["ATOM_ENABLE_DETAILED_ANNOTATION"] = "1"
-    return LaunchDelta(env_set=env)
+    # ATOM before v0.1.7 ignores ATOM_PROFILER_RECORD_SHAPES and records no shapes.
+    return LaunchDelta(env_set={_ATOM_ANNOTATION_ENV: "1", "ATOM_PROFILER_RECORD_SHAPES": "1"})
 
 
 class _AgentxProfileSpelling(NamedTuple):
@@ -682,7 +441,7 @@ class _AgentxProfileSpelling(NamedTuple):
 _AGENTX_PROFILES: Mapping[Framework, _AgentxProfileSpelling] = MappingProxyType(
     {
         Framework.SGLANG: _AgentxProfileSpelling(_sglang_annotation, annotates_on_start=True),
-        Framework.VLLM: _AgentxProfileSpelling(_vllm_annotation, plain=_vllm_profiler_config(patched=False)),
+        Framework.VLLM: _AgentxProfileSpelling(_vllm_annotation, plain=_vllm_profiler_config(VLLM_PROFILER_FIELDS)),
         Framework.ATOM: _AgentxProfileSpelling(_atom_annotation, default_capture_sec=_ATOM_AGENTX_CAPTURE_SEC),
     }
 )

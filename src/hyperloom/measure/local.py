@@ -53,10 +53,6 @@ from hyperloom.measure.failures import (
     Disposition,
     decides_test,
 )
-from hyperloom.measure.farm import (
-    FarmError,
-    place_host_copies,
-)
 from hyperloom.measure.framework.copies import PrivateFramework, private_framework
 from hyperloom.measure.framework.rows import RowsOnlyRefused
 from hyperloom.measure.long_context.held import (
@@ -209,10 +205,8 @@ def _staged(outcome: TestOutcome, call: TestCall, phases: PhaseRecorder) -> Test
 def _measure(call: TestCall, phases: PhaseRecorder, tracer: _Tracer | None, notes: list[str]) -> Run:
     """Lay out the test's environment, run its rounds and give what they produced; ``tracer`` traces the server of a
     profile, when it can be given the points (a note says why not)."""
-    with (
-        _framework_tables(call) as private,
-        _patched_server(private.call) as call,
-    ):
+    with _framework_tables(call) as private:
+        call = private.call
         with _test_environment(call) as unset_envs:
             call, tracer = _traced(call, tracer, notes)
             run = Run(call, [name for name in unset_envs if name not in private.redirected], phases=phases)
@@ -329,24 +323,6 @@ def _check_sweep_levels(points: Sequence[Path]) -> None:
     levels = _levels(points)
     if any(level <= 0 for level in levels) or len(set(levels)) != len(levels):
         raise TestCallRefused(f"every sweep point names its own CONC, got {levels}")
-
-
-@contextlib.contextmanager
-def _patched_server(call: TestCall) -> Iterator[TestCall]:
-    """The call whose profile server imports its framework with TraceLens's patch from this host's copy (a point may
-    have been rendered on another host), refused when a point asks for what only the patch adds and none can be laid."""
-    if call.kind != _PROFILE:
-        yield call
-        return
-    work = Path(tempfile.mkdtemp(prefix="hl-profile-"))
-    try:
-        try:
-            points = place_host_copies(call.points, work)
-        except FarmError as exc:
-            raise TestCallRefused(str(exc)) from exc
-        yield dataclasses.replace(call, points=points)
-    finally:
-        shutil.rmtree(work, ignore_errors=True)
 
 
 # --- the process environment --------------------------------------------------------------------------------------
