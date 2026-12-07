@@ -178,6 +178,23 @@ def test_a_diff_of_structured_files_masks_by_key(session_dir, name):
     assert not any(v in shown for v in ("HEADERVALUE", "LISTVALUE", "31415926535")), shown
 
 
+def _process_log_line(n: int) -> str:
+    """A specialist's process.log line: a tool result whose credentials sit behind JSON escaping (an escaped line
+    break before an assignment, escaped quotes around a keyed value)."""
+    result = f'step {n}\nLLM_GATEWAY_KEY=GATEWAYVALUE\n{{"api_key": "KEYEDVALUE"}}\nAuthorization: Basic BASICVALUE01\n'
+    return json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "content": result}]}}) + "\n"
+
+
+def test_json_lines_in_a_log_are_masked_by_key_in_the_viewer_and_the_diff(session_dir):
+    for side, n in (("a", 1), ("b", 2)):
+        (session_dir / f"{side}_process.log").write_text(f"plain start {n}\n" + _process_log_line(n), encoding="utf-8")
+    viewed = artifacts.view(session_dir, "a_process.log")["text"]
+    diffed = json.dumps(artifacts.diff(session_dir, "a_process.log", "b_process.log", context=10))
+    for shown in (viewed, diffed):
+        assert "step " in shown and "plain start" in shown
+        assert not any(v in shown for v in ("GATEWAYVALUE", "KEYEDVALUE", "BASICVALUE01")), shown
+
+
 def test_a_diff_of_repeated_lines_is_bounded(session_dir):
     alternating = ["x" if i % 2 else "y" for i in range(artifacts.MAX_DIFF_LINES)]
     (session_dir / "a.txt").write_text("\n".join(alternating) + "\n", encoding="utf-8")

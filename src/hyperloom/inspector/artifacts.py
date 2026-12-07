@@ -16,7 +16,7 @@ from typing import Any, BinaryIO
 from hyperloom.inference_optimizer.session import paths
 from hyperloom.inspector.collectors import resolve_inside
 from hyperloom.inspector.graph import producer_for
-from hyperloom.inspector.redact import redact, redact_text
+from hyperloom.inspector.redact import redact, redact_lines, redact_text
 
 _KIB = 1024
 _MIB = _KIB * _KIB
@@ -255,7 +255,7 @@ def view(session_dir: Path, rel: str, mode: str | None = None, offset: int | Non
     out.update(
         {
             "mode": Mode.TEXT,
-            "text": redact_text(window.text),
+            "text": redact_lines(window.text),
             "start": window.start,
             "end": window.end,
             "truncated": window.start > 0 and offset is None,
@@ -289,22 +289,22 @@ def _jsonl_page(path: Path, offset: int, limit: int) -> dict:
 
 def _masked_json_lines(text: str) -> list[str]:
     """A JSON document's lines, masked by key, in the file's key order. Text that does not parse is masked as
-    :func:`view` shows it: by pattern, and by the key a quoted value follows."""
+    :func:`view` shows it (:func:`redact_lines`)."""
     try:
         doc = json.loads(text)
     except json.JSONDecodeError:
-        return redact_text(text).splitlines()
+        return redact_lines(text).splitlines()
     return json.dumps(redact(doc), indent=1, ensure_ascii=False).splitlines()
 
 
 def _masked_lines(data: bytes, kind: Kind) -> list[str]:
     """The lines of a file as a diff shows them, masked as :func:`view` masks the same file: a JSON document and each
-    JSONL row by key, other text by pattern."""
+    JSONL row by key, other text by :func:`redact_lines`."""
     if kind is Kind.JSONL:
         return [json.dumps(_jsonl_row(line), ensure_ascii=False) if line.strip() else "" for line in data.splitlines()]
     if kind is Kind.JSON:
         return _masked_json_lines(_decode(data))
-    return redact_text(_decode(data)).splitlines()
+    return redact_lines(_decode(data)).splitlines()
 
 
 def _diffable_lines(session_dir: Path, rel: str) -> list[str]:
