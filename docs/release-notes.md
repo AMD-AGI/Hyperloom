@@ -22,6 +22,28 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **A test whose patch the compiled-code cache key does not cover adds to a
+  key of its own patch tree.** A test that carries a patched framework file a
+  kind's key does not cover (an SGLang file that does not touch aiter's build,
+  say, or any patched file for Triton and FlyDSL) was read only for that kind:
+  it read the shared key and published nothing, so every such test built its
+  aiter modules again, for minutes each on a large model. It now reads the key
+  of its own patch tree first, the shared key plus the package, path and blob
+  of each patched or deleted file it does not cover, and then the shared key,
+  and publishes what it compiled under its tree's key, which only a test
+  carrying the same files reads. A test hitting the shared
+  key today still hits it; a test without such files is unchanged. The
+  runner's `/out/jit-want.json` names up to two keys of a kind, its tree's
+  first, and the app serves the first it holds a snapshot of, so a session's
+  app and runners must run this release together (as they do). The result's
+  `jit_cache` keeps its fields: `key` is the key whose snapshot the test was
+  given, else the shared one. The store grows by at most one key per distinct
+  patch tree per kind, which the 14-day idle and 200 GiB size bounds retire
+  and remove like any other. A test carrying a directory attachment stays
+  read only for every kind. One narrowing: a test that only deletes files a
+  kind's key does not cover (any deletion, for Triton and FlyDSL) published
+  under the shared key and now publishes under its tree's own key.
+
 - **A restarted hosted session no longer warns that its runners never found
   the compiled-code cache warm when earlier results did.** The closing warning
   `jit cache: ... none of the session's N archived test result(s) found the

@@ -31,7 +31,7 @@ from hyperloom.measure.jit.store import (
     Snapshot,
     read_staged_snapshot,
 )
-from hyperloom.measure.manifest import JitCacheFacts, JitContribution
+from hyperloom.measure.manifest import JitCacheFacts, JitContribution, JitKindFacts
 from hyperloom.sandbox.socket import DirEntry, Sandbox, SandboxError
 
 __all__ = ["STAGING_PATH", "PublishTally", "publish_contributions"]
@@ -93,7 +93,7 @@ def publish_contributions(store: DirJitStore, handle: Sandbox, facts: JitCacheFa
             continue
         try:
             kind_named(kind.kind)
-            _publish_kind(store, handle, kind.kind, kind.contribution, scratch)
+            _publish_kind(store, handle, kind, kind.contribution, scratch)
         except (JitStoreError, SandboxError, OSError, KeyError) as exc:
             log.warning("jit cache: a contribution was not published (%s)", type(exc).__name__)
             continue
@@ -101,8 +101,11 @@ def publish_contributions(store: DirJitStore, handle: Sandbox, facts: JitCacheFa
     return added
 
 
-def _publish_kind(store: DirJitStore, handle: Sandbox, kind: str, signed: JitContribution, scratch: Path) -> None:
+def _publish_kind(
+    store: DirJitStore, handle: Sandbox, facts: JitKindFacts, signed: JitContribution, scratch: Path
+) -> None:
     """Fetch the staged list, check it is the signed one, fetch the blobs the store does not have, and publish."""
+    kind = facts.kind
     staged = Path(tempfile.mkdtemp(prefix=f"{kind}-", dir=scratch))
     source = f"{STAGING_PATH}/{kind}"
     (staged / BLOBS_DIR).mkdir()
@@ -112,7 +115,7 @@ def _publish_kind(store: DirJitStore, handle: Sandbox, kind: str, signed: JitCon
         raise JitStoreError("the staged list is larger than a snapshot list may be")
     (staged / MANIFEST_NAME).write_bytes(raw)
     snapshot = _verified_snapshot(staged, signed.sha256)
-    staged_by_runner = _staged_by_runner(store, snapshot)
+    staged_by_runner = _staged_by_runner(store, snapshot, facts.key or snapshot.key)
     wanted = {
         entry.sha256: entry.size
         for relative, entry in snapshot.files.items()
@@ -145,14 +148,15 @@ def _sized_entry(entry: DirEntry | None, shown: str, size: int | None) -> None:
         raise JitStoreError(f"the staged {shown[:12]} is not of the size its list allows")
 
 
-def _staged_by_runner(store: DirJitStore, snapshot: Snapshot) -> frozenset[str]:
+def _staged_by_runner(store: DirJitStore, snapshot: Snapshot, found: str) -> frozenset[str]:
     """The files the runner staged itself: those the snapshot it extended did not have. Those are brought even when the
     store holds a blob of that name, so a stored blob that is damaged is repaired by the bytes the test built; a file taken
     from the cache was not staged, and is not fetched back. The parent's listing is read once for the whole snapshot: a
-    snapshot holds thousands of files and each read parses the whole listing."""
+    snapshot holds thousands of files and each read parses the whole listing. ``found`` is the key the result says the
+    parent came from: a test that adds under its patch tree's own key may have extended a snapshot of the shared one."""
     if snapshot.parent is None:
         return frozenset(snapshot.files)
-    parent = store.listing(kind_named(snapshot.kind), snapshot.key, snapshot.parent)
+    parent = store.listing(kind_named(snapshot.kind), found, snapshot.parent)
     if parent is None:
         return frozenset()
     return frozenset(relative for relative, entry in snapshot.files.items() if parent.get(relative) != entry)
