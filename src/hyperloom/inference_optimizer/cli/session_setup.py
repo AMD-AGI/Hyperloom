@@ -198,8 +198,11 @@ def _require_custom_entrypoint(framework: str, gpu_type: str | None = None) -> N
 
 
 def _persist_operator_supplied_paths(state: SharedState) -> None:
-    """Mirror the live custom-workload env back onto ``state`` for the next resume."""
-    state.framework_repo_path = os.environ.get("FRAMEWORK_REPO_PATH", "").strip()
+    """Mirror the live custom-workload env back onto ``state`` for the next resume: the framework tree as the
+    resolver names it, so the recorded root is the one this session patches."""
+    from hyperloom.inference_optimizer.framework_paths import resolve_session_framework_root
+
+    state.framework_repo_path = resolve_session_framework_root()
     state.bypass_scripts_dir = os.environ.get("HYPERLOOM_BYPASS_SCRIPTS_DIR", "").strip()
     state.xdit_model_name = os.environ.get(_XDIT_MODEL_NAME_ENV, "").strip()
 
