@@ -26,7 +26,7 @@ from hyperloom_multibranch.contracts.blackboard.records import BranchLogRecord, 
 from hyperloom_multibranch.contracts.blackboard.vocab import InboxKind
 from hyperloom_multibranch.rulegate.agentx import DECODE_SPEED_BELOW_ROOT, DECODE_SPEED_FLOOR_PCT, AgentXObjective
 from hyperloom_multibranch.specialist import prompts
-from hyperloom_multibranch.specialist.directions import CHECKOUT_DIRECTIONS, DIRECTIONS
+from hyperloom_multibranch.specialist.directions import CHECKOUT_DIRECTIONS, DIRECTIONS, SCRIPTABLE_DIRECTIONS
 from hyperloom_multibranch.contracts.blackboard.exhausted import EXHAUSTED_PREFIX, ExhaustedWhy
 from hyperloom_multibranch.contracts.sources import NativeTree, SourceRoot
 from hyperloom_multibranch.specialist.prompts import (
@@ -204,6 +204,16 @@ def test_an_inferencex_role_names_its_bar_and_defects_and_no_agentx_objective():
     assert not any(word in role for word in ("P50", "P90", "interactivity", "output throughput"))
 
 
+def test_a_scriptable_role_names_what_its_script_makes_fixed_and_its_image_quality_gate():
+    role = " ".join(role_prompt(RoleWorkload(NAMED, scriptable=True)).split())
+
+    assert "graded on the images it makes per second" in role and "a change of any of them is refused" in role
+    assert "options of the xDiT CLI, given after the script's own" in role
+    assert "the image-quality gate" in role and "LPIPS at most 0.15, SSIM at least 0.85, MSE at most 0.006" in role
+    assert "dropped_requests" not in role and "long_context_dropped" not in role
+    assert "; ".join(text.split(":")[0] for text in SCRIPTABLE_DIRECTIONS) in role
+
+
 @pytest.mark.parametrize("objective", list(AgentXObjective))
 def test_an_agentx_role_tells_its_objective_bar_and_guards(monkeypatch, objective):
     monkeypatch.setenv("HYPERLOOM_PERF_NOISE_PCT", "4")
@@ -350,6 +360,11 @@ def test_the_directions_of_a_checkout_built_server_name_no_answer():
     assert [_handed_over(text) for text in CHECKOUT_DIRECTIONS] == [set()] * len(CHECKOUT_DIRECTIONS)
 
 
+def test_the_directions_of_a_scriptable_script_are_distinct_and_name_no_answer():
+    assert len({text.split(":")[0] for text in SCRIPTABLE_DIRECTIONS}) == len(SCRIPTABLE_DIRECTIONS) == 5
+    assert [_handed_over(text) for text in SCRIPTABLE_DIRECTIONS] == [set()] * len(SCRIPTABLE_DIRECTIONS)
+
+
 def test_each_prompt_is_versioned_by_its_own_text(monkeypatch):
     versions = prompt_versions()
 
@@ -373,6 +388,8 @@ def test_each_prompt_is_versioned_by_its_own_text(monkeypatch):
         ("_BASE", lambda text: text + " One more rule.", "specialist_role"),
         ("_HOLDS", lambda holds: {**holds, "geak": holds["geak"] + " more"}, "specialist_role"),
         ("_INFERENCEX_GRADING", lambda grading: replace(grading, trade_off=", more"), "specialist_role"),
+        ("_scriptable_grading", lambda grading: lambda: replace(grading(), trade_off=", more"), "specialist_role"),
+        ("SCRIPTABLE_DIRECTIONS", lambda texts: (*texts, "Another: one more."), "specialist_role"),
         ("_LEASE_WAKE", lambda text: text + " One more rule.", "specialist_launch"),
         ("_UNPROFILED", lambda text: text + " One more rule.", "specialist_role"),
         ("_CHECKOUT_REVIEW", lambda text: text + " One more rule.", "specialist_role"),

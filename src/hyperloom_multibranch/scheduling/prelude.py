@@ -14,7 +14,9 @@ the opening judge call reads the root's op shares, and which a backend that cann
 decision only; and the replay of the Recipe KB's champion. An AgentX root's analysis is submitted once the baseline
 measurement has ended, since its phase windows are weighted by the lengths the baseline measured; PRELUDE waits for that
 measurement anyway, so the opening judge call reads shares weighted by them. The longest of the root tests, start to finish, is how long
-one test of this workload takes; it is FINAL's reserve.
+one test of this workload takes; it is FINAL's reserve. A scriptable session's root tests make the image every later
+test's quality gate compares with, kept once the baseline is anchored
+(:mod:`~hyperloom_multibranch.toolbox.quality_reference`).
 
 The session profile is known once the root is committed, so the Recipe KB's champions for it are read as warm-start
 leads for the specialists at once, the best of them prepared for replay on the root's image and offered to the
@@ -35,6 +37,7 @@ import asyncio
 import os
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
+from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
@@ -76,6 +79,7 @@ from hyperloom_multibranch.scheduling.prelude_reader import (
 )
 from hyperloom_multibranch.scheduling.requests import SessionTests, integration_test_request, together
 from hyperloom_multibranch.scheduling.settings import Workload
+from hyperloom_multibranch.toolbox.quality_reference import QualityReference, QualityReferenceMissing
 
 if TYPE_CHECKING:
     from hyperloom_multibranch.toolbox.toolbox import RealToolbox
@@ -145,7 +149,8 @@ ProfileRoot = Callable[[str, Awaitable[object] | None], Awaitable[ProfileOutcome
 class PreludeServices:
     """The experiment repository the root is committed to, the rule gate and the session's tests the baseline is
     measured with, the toolbox whose acceptance checks the warm-start replays, what opens the integration branch on
-    the root, what replays the Recipe KB's champion on it (the integrator) and what profiles it."""
+    the root, what replays the Recipe KB's champion on it (the integrator), what profiles it and, in a scriptable
+    session, the quality reference its root tests make (``None`` in any other)."""
 
     repo: ExperimentRepo
     gate: SessionGate
@@ -154,6 +159,7 @@ class PreludeServices:
     open_integration: OpenIntegration
     replay_champion: ReplayChampion
     profile_root: ProfileRoot
+    quality: QualityReference | None = None
 
 
 class Prelude:
@@ -172,6 +178,7 @@ class Prelude:
         self._open_integration = services.open_integration
         self._replay_champion = services.replay_champion
         self._profile_root = services.profile_root
+        self._quality = services.quality
         self._decisions = context.decisions
         self._clock = context.clock
 
@@ -188,7 +195,7 @@ class Prelude:
         )
         baseline = asyncio.ensure_future(self._measure_baseline(opened.commit))
         # An AgentX point names no prompt and output length: its analysis waits for the lengths the baseline measures.
-        lengths = baseline if workload.inferencex is None else None
+        lengths = baseline if workload.agentx else None
         profiled = asyncio.ensure_future(self._profile_root_commit(opened.commit, lengths))
         replayed = asyncio.ensure_future(self._replay(opened, baseline))
         await together(baseline, profiled, replayed)
@@ -239,8 +246,11 @@ class Prelude:
     async def _replay(self, opened: _OpenedRoot, anchored: Awaitable[object]) -> _Replayed:
         """Read the warm-start leads and replay the best champion among them on the root, judged once ``anchored``
         has ended; with none, EXPLORE opens on the root. A champion not kept says why in its lead instead of its
-        replay."""
+        replay. A scriptable session's leads wait for ``anchored``: acceptance holds every later test to the quality
+        reference the baseline makes."""
 
+        if self._quality is not None:
+            await anchored
         leads = await self._warm_start(opened.profile, opened.recipe, opened.commit)
         champion = next((lead.replay for lead in leads if lead.replay is not None), None)
         if champion is None:
@@ -298,8 +308,9 @@ class Prelude:
 
     async def _measure_baseline(self, root: str) -> float:
         """Measure the baseline on ``root`` with the root tests the rule gate asks for and have it anchor them; return
-        the longest wall time, in seconds, of the root tests it anchored on. Raises :class:`PreludeFailed` when a
-        baseline test is refused, which takes back the ones accepted before it, or the baseline anchors nothing; a
+        the longest wall time, in seconds, of the root tests it anchored on, and keep the quality reference they made
+        in a scriptable session. Raises :class:`PreludeFailed` when a baseline test is refused, which takes back the
+        ones accepted before it, the baseline anchors nothing, or none of its tests made a quality reference; a
         cancelled measurement takes its root tests back. The other tests of the integration branch, the root's profile
         and the champion's replay, are their own callers' to take back."""
 
@@ -318,7 +329,10 @@ class Prelude:
             await asyncio.shield(self._withdraw(request_ids))
             raise
         records = [await self._blackboard.record(request_id) for request_id in baseline.request_ids]
-        longest = _longest_wall_seconds(record.result for record in records if record.result is not None)
+        results = [record.result for record in records if record.result is not None]
+        if self._quality is not None:
+            await asyncio.to_thread(self._keep_quality_reference, self._quality, results)
+        longest = _longest_wall_seconds(results)
         self._decisions.record(
             Decision(
                 DecisionKind.PRELUDE,
@@ -328,6 +342,15 @@ class Prelude:
             )
         )
         return longest
+
+    def _keep_quality_reference(self, quality: QualityReference, results: Iterable[TestResult]) -> None:
+        """Keep the quality reference the first of the baseline's ``results`` made, in the session's blob store."""
+        root = self._toolbox.trace_root
+        landed = [Path(root or "", result.output_dir) for result in results if result.output_dir]
+        try:
+            quality.establish(landed, self._toolbox.blobs)
+        except QualityReferenceMissing as exc:
+            raise PreludeFailed(f"the baseline made no quality reference: {exc}") from exc
 
     async def _withdraw(self, request_ids: list[str]) -> None:
         await asyncio.gather(*(self._tests.withdraw(request_id) for request_id in request_ids))

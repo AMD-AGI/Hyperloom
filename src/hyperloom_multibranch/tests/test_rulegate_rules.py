@@ -24,6 +24,7 @@ from hyperloom_multibranch.rulegate.rules import (
     RETRACTION_ID,
     AgentXRule,
     InferenceXRule,
+    ScriptableRule,
     lands_as_retraction,
     retest_request,
     retracts,
@@ -228,3 +229,36 @@ async def test_an_inferencex_rule_holds_nothing_to_the_root_s_decode_speed():
     rule = InferenceXRule(_Baseline(), 64)
     root = {DECODE_SPEED_P50: 1.0e9}
     assert await rule.first(_checked(1000.0), PARENT, root) == await rule.first(_checked(1000.0), PARENT, {})
+
+
+def _scriptable(images_per_second: float, quality: float, *, completed: int = 1, requested: int = 25) -> TestRecord:
+    """A scriptable test: its round made ``completed`` images over the ``requested`` runs it timed."""
+    asked = replace(request("r1", intent("s1", "c0")), accuracy=True)
+    rounds = (RoundValue("measure", 1, {GRADED_OUTPUT: images_per_second}, failed_requests=requested - completed),)
+    scores = (AccuracyValue("quality_gate", "acc,none", quality),)
+    return TestRecord(asked, replace(result("r1"), rounds=rounds, accuracy=scores))
+
+
+class _ScriptableBaseline(_Baseline):
+    def __init__(self):
+        self.record = BaselineRecord(
+            "c0", {GRADED_OUTPUT: 0.5, ACCURACY_SCORE: 1.0}, {}, {GRADED_OUTPUT: 2.0}, ("b0", "b1", "b2")
+        )
+
+
+async def test_a_scriptable_test_counts_no_dropped_request_and_is_judged_on_its_images_per_second():
+    judgement = await ScriptableRule(_ScriptableBaseline(), 1).first(_scriptable(0.6, 1.0), {GRADED_OUTPUT: 0.5}, {})
+
+    assert DROPPED_REQUESTS not in judgement.refused_by
+    assert judgement.verdict is Verdict.NEEDS_CONFIRM
+
+
+async def test_a_scriptable_test_whose_image_failed_the_quality_gate_fails_its_accuracy_however_fast():
+    judgement = await ScriptableRule(_ScriptableBaseline(), 1).first(_scriptable(0.9, 0.0), {GRADED_OUTPUT: 0.5}, {})
+
+    assert judgement.accuracy is AccuracyVerdict.FAILED
+    assert await ScriptableRule(_ScriptableBaseline(), 1).accuracy_passes(_scriptable(0.6, 0.0)) is False
+
+
+def test_a_scriptable_test_holds_no_server_for_a_long_context_check():
+    assert ScriptableRule(None, 1).runs_consistency_checks is False

@@ -13,6 +13,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from hyperloom.common.model_paths import resolve_serving_model_path
+from hyperloom.inference_optimizer.framework_registry import is_scriptable, is_supported, model_name_env
 from hyperloom.common.perf_metric import DATASET_PATH_ENV
 from hyperloom.common.url_userinfo import CREDENTIALED_URL_RE
 from hyperloom.common.workload_defaults import DEFAULT_EP
@@ -36,6 +37,7 @@ from hyperloom_multibranch.scheduling.settings import (
     KernelOptimizer,
     PlaybookMode,
     RunSettings,
+    ScriptableShape,
     Workload,
     session_early_stop,
 )
@@ -51,8 +53,10 @@ ENCODING = "utf-8"
 FILE_METAVAR = "FILE"
 #: The options ``run`` requires unless it is given ``--resume``, by their argparse names.
 RUN_REQUIRED = ("model", "framework", "gpu_type", "workload", "tp", "conc", "precision")
-#: The options an inferencex workload requires and an agentx one refuses.
+#: The options an inferencex workload requires and an agentx or scriptable one refuses.
 SEQUENCE_LENGTHS = ("isl", "osl")
+#: The concurrency of a scriptable workload: its script makes one image at a time.
+SCRIPTABLE_CONC = 1
 #: The argparse action of an option the user may give more than once, each giving one more value.
 REPEATABLE = "append"
 #: The argparse action of a switch, an option that takes no value and is on when given.
@@ -151,10 +155,26 @@ def _add_workload_options(run: argparse.ArgumentParser) -> None:
     run.add_argument(
         "--ep", type=int, default=None, help=f"Expert-parallel size the server runs at, default {DEFAULT_EP}."
     )
-    run.add_argument("--conc", type=int, help="Concurrency of the primary operating point.")
+    run.add_argument(
+        "--conc",
+        type=int,
+        help=f"Concurrency of the primary operating point; {SCRIPTABLE_CONC} for a scriptable workload.",
+    )
     for name in SEQUENCE_LENGTHS:
-        run.add_argument(f"--{name}", type=int, default=None, help="Required for inferencex; refused for agentx.")
+        run.add_argument(
+            f"--{name}", type=int, default=None, help="Required for inferencex; refused for agentx and scriptable."
+        )
     _add_agentx_options(run)
+    run.add_argument(
+        "--xdit-model-name",
+        dest="xdit_model_name",
+        default=None,
+        help=(
+            "The name xDiT's model registry knows --model by, its Hugging Face id (e.g. black-forest-labs/FLUX.2-dev),"
+            " as for hyperloom optimize; required for a scriptable workload of --framework xdit, refused for any"
+            " other."
+        ),
+    )
     run.add_argument("--precision", help="Model precision, as hyperloom optimize spells it.")
     run.add_argument(
         "--boot-budget-sec",
@@ -466,19 +486,49 @@ def _shape_errors(args: argparse.Namespace) -> list[str]:
     given = [name for name in SEQUENCE_LENGTHS if getattr(args, name) is not None]
     if WorkloadKind(args.workload) is WorkloadKind.AGENTX:
         return [f"--{name} is not taken by an agentx workload, whose trace fixes its requests" for name in given]
+    if WorkloadKind(args.workload) is WorkloadKind.SCRIPTABLE:
+        return [f"--{name} is not taken by a scriptable workload, whose script fixes what it makes" for name in given]
     missing = [f"--{name} is required for an inferencex workload" for name in SEQUENCE_LENGTHS if name not in given]
     return missing or _positive(args, SEQUENCE_LENGTHS)
 
 
 def _agentx_only_errors(args: argparse.Namespace) -> list[str]:
     given = [name for name in ("agentx_duration_sec", "agentx_objective") if getattr(args, name) is not None]
-    if WorkloadKind(args.workload) is WorkloadKind.INFERENCEX:
+    kind = WorkloadKind(args.workload)
+    if kind is WorkloadKind.INFERENCEX:
         return [f"--{name.replace('_', '-')} is not taken by an inferencex workload" for name in given]
+    if kind is WorkloadKind.SCRIPTABLE:
+        return [f"--{name.replace('_', '-')} is not taken by a scriptable workload" for name in given]
     return _positive(args, tuple(name for name in given if name != "agentx_objective"))
 
 
+def _scriptable_errors(args: argparse.Namespace) -> list[str]:
+    """What a scriptable workload's options say wrong, or any other's that only a scriptable one takes: a scriptable
+    workload runs the script a scriptable framework ships (xDiT's), asked for the model by its registry name, one image
+    at a time, and launches no server, so takes no launch file, no autonomous agent to serve one to and no concurrency to
+    sweep (the sweep after CLOSE finds none in its base, and measures nothing)."""
+
+    if WorkloadKind(args.workload) is not WorkloadKind.SCRIPTABLE:
+        runs_script = f"--framework {args.framework} runs a script: give --workload scriptable"
+        checks = (
+            (not is_scriptable(args.framework), runs_script),
+            (not args.xdit_model_name, "--xdit-model-name is taken by a scriptable workload only"),
+        )
+    else:
+        ships = is_supported(args.framework) and model_name_env(args.framework) is not None
+        checks = (
+            (ships, f"--framework {args.framework} ships no script a scriptable workload runs; xdit does"),
+            (bool(args.xdit_model_name), "--xdit-model-name is required for a scriptable workload"),
+            (args.conc == SCRIPTABLE_CONC, f"--conc must be {SCRIPTABLE_CONC} for a scriptable workload"),
+            (not args.reference_script, "--reference-script is a server launch; a scriptable workload launches none"),
+            (not args.conc_sweep_concs, "--conc-sweep-concs are a server's; a scriptable workload serves none"),
+            (not args.agents, "--autonomous-agent is served the session's server; a scriptable workload launches none"),
+        )
+    return [message for holds, message in checks if not holds]
+
+
 def _workload_shape(args: argparse.Namespace) -> InferenceXShape | None:
-    if WorkloadKind(args.workload) is WorkloadKind.AGENTX:
+    if WorkloadKind(args.workload) is not WorkloadKind.INFERENCEX:
         return None
     from hyperloom.inference_optimizer.cli.launch_shape import resolve_run_max_model_len
 
@@ -656,7 +706,7 @@ def settings_from(
     if missing:
         raise ValueError(f"the following arguments are required: {', '.join(missing)}")
     sizes = tuple(name for name in ("tp", "ep", "conc") if getattr(args, name) is not None)
-    errors = _shape_errors(args) + _agentx_only_errors(args) + _positive(args, sizes)
+    errors = _shape_errors(args) + _agentx_only_errors(args) + _scriptable_errors(args) + _positive(args, sizes)
     errors += _limit_errors(args)
     if errors:
         raise ValueError("; ".join(errors))
@@ -674,6 +724,7 @@ def settings_from(
         args.agentx_duration_sec,
         AgentXObjective(args.agentx_objective or DEFAULT_AGENTX_OBJECTIVE),
         args.boot_budget_sec,
+        ScriptableShape(args.xdit_model_name) if WorkloadKind(args.workload) is WorkloadKind.SCRIPTABLE else None,
     )
     caps = RosterCaps(args.max_branches, parallel if args.max_k_per_branch is None else args.max_k_per_branch, parallel)
     prompts, agents = args.specialist_prompts or [], args.agents or []

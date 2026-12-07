@@ -6,8 +6,9 @@
 # against a BF16 reference when one is given, and writes the result JSON to ${RESULT_DIR}/${RESULT_FILENAME}.json.
 # Its quality_gate carries the scores raw, or says the reference was established; whoever reads the result judges it.
 #
-# Set by inference_suite.load.scriptable: RESULT_DIR, RESULT_FILENAME, MODEL, TP, ROCR_VISIBLE_DEVICES and, when the
-# workload names one, QUALITY_REFERENCE. The workload's params set the knobs below.
+# Set by inference_suite.load.scriptable: RESULT_DIR, RESULT_FILENAME, MODEL, TP, ROCR_VISIBLE_DEVICES, when the
+# workload names one, QUALITY_REFERENCE and, in a profile round, PROFILE=1 with the trace directory in
+# VLLM_TORCH_PROFILER_DIR, which the profiled run's torch traces are moved into. The workload's params set the knobs below.
 #   XDIT_ATTENTION_BACKEND (aiter) XDIT_USE_TORCH_COMPILE (1) XDIT_HEIGHT (1024) XDIT_WIDTH (1024)
 #   XDIT_NUM_STEPS (28) XDIT_NUM_ITERATIONS (25) XDIT_WARMUP_CALLS (5) XDIT_GUIDANCE_SCALE (4.0) XDIT_SEED (42)
 #   XDIT_MAX_SEQ_LEN (512) XDIT_ULYSSES_DEGREE (${TP}) XDIT_MODEL_ARG (name|path) XDIT_INPUT_IMAGE XDIT_PROMPT
@@ -51,6 +52,12 @@ QUALITY_REF="${QUALITY_REFERENCE:-}"
 EXTRA_FLAGS=()
 if [ "${XDIT_USE_TORCH_COMPILE:-1}" = "1" ]; then
     EXTRA_FLAGS+=(--use_torch_compile)
+fi
+# xDiT writes a profiled run's traces beside its images, which the round does not read; they are moved below.
+TRACE_DIR=""
+if [ "${PROFILE:-0}" = "1" ]; then
+    TRACE_DIR="${VLLM_TORCH_PROFILER_DIR:?a profile round names its trace directory}"
+    EXTRA_FLAGS+=(--profile)
 fi
 case "${ATTENTION_BACKEND}" in
     aiter_fp8|aiter_sage|aiter_sage_v2|aiter_sparse_sage|aiter_sparse_sage_v2)
@@ -96,6 +103,14 @@ xdit \
 
 WALL_MS=$(( ($(date +%s%N) - START_NS) / 1000000 ))
 
+if [ -n "${TRACE_DIR}" ]; then
+    mkdir -p "${TRACE_DIR}"
+    find "${XDIT_RUN_DIR}" -maxdepth 1 -name 'profile_trace_rank_*.json.gz' -exec mv -t "${TRACE_DIR}" {} +
+    if [ -d "${XDIT_RUN_DIR}/capture_traces" ]; then
+        mv "${XDIT_RUN_DIR}/capture_traces" "${TRACE_DIR}/"
+    fi
+fi
+
 python3 - "${XDIT_LOG}" "${OUTPUT_FILE}" "${WALL_MS}" "${NUM_ITERATIONS}" "${XDIT_RUN_DIR}" \
           "${QUALITY_REF}" "${XDIT_QUALITY_REF_WRITE:-}" "${MODEL_PATH}" "${ATTENTION_BACKEND}" <<'PYEOF'
 import glob
@@ -119,14 +134,30 @@ LATENCY_PATTERNS = (
     r"(?:average|mean|avg)\s+(?:e2e|end.to.end|latency|time)\s*[:\s=]+\s*([\d.]+)\s*(?:s|sec)",
     r"(?:e2e|latency|inference)\s*[:\s=]+\s*([\d.]+)\s*s",
 )
+
+def _timed_runs(directory):
+    """The seconds of each timed run, which xDiT writes to timings.json at full precision (its log rounds the average
+    to 10 ms); none when it wrote no such file, as a profiled run does not."""
+    try:
+        with open(os.path.join(directory, "timings.json"), encoding="utf-8") as handle:
+            return [float(value) for value in json.load(handle)]
+    except (OSError, ValueError, TypeError):
+        return []
+
+
 latency_s = None
 latency_source = "wall_clock"
-for pattern in LATENCY_PATTERNS:
-    matches = re.findall(pattern, log_text, re.IGNORECASE)
-    if matches:
-        latency_s = float(matches[-1])
-        latency_source = "log"
-        break
+timings = _timed_runs(run_dir)
+if timings:
+    latency_s = sum(timings) / len(timings)
+    latency_source = "timings"
+else:
+    for pattern in LATENCY_PATTERNS:
+        matches = re.findall(pattern, log_text, re.IGNORECASE)
+        if matches:
+            latency_s = float(matches[-1])
+            latency_source = "log"
+            break
 if latency_s is None:
     latency_s = wall_s / max(num_iterations, 1)
 throughput = 1.0 / latency_s if latency_s > 0 else 0.0

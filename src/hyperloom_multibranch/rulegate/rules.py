@@ -120,6 +120,19 @@ class InferenceXRule(Rule):
 
 
 @dataclass(frozen=True)
+class ScriptableRule(InferenceXRule):
+    """The InferenceX rule over a server-less script's images per second, the image-quality gate its round reports the
+    score it reads: a failed gate scores 0, below the accuracy floor, so it fails the test's accuracy as a failed eval
+    does. The script's run sends no requests, so none counts as dropped, and it holds no server for the long-context
+    check."""
+
+    runs_consistency_checks = False
+
+    def _candidate(self, record: TestRecord) -> inferencex.InferenceXReading:
+        return inferencex_reading(_result(record), self.concurrency)
+
+
+@dataclass(frozen=True)
 class AgentXRule(Rule):
     """The session's ``objective`` with its guards; the error rate the run reports is its accuracy.
 
@@ -255,6 +268,7 @@ __all__ = [
     "AgentXRule",
     "InferenceXRule",
     "Rule",
+    "ScriptableRule",
     "lands_as_retraction",
     "ran_accuracy",
     "repeats",

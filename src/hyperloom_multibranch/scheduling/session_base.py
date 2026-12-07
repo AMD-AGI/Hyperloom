@@ -10,7 +10,9 @@ workload, on the cards one test runs on, InferenceX read at the operator's commi
 froze one, a resumed one, keeps it. The operator's ``--reference-script`` is the base as it is for ``hyperloom
 optimize``: a base launch record is frozen without reading any recipe source. The session's component agents are served
 the frozen base, the one the gate measures on, unless the operator gave them a launch file (:func:`served_launch`). The
-workload fixes the topology every test is sized by, so a base on another one is refused.
+workload fixes the topology every test is sized by, so a base on another one is refused. A scriptable workload's base
+is the script its framework ships, frozen with its content as ``hyperloom optimize`` freezes it; it launches no server,
+so it takes no launch file.
 """
 
 from __future__ import annotations
@@ -21,12 +23,21 @@ from typing import TYPE_CHECKING
 from hyperloom.common.model_paths import resolve_serving_model_path
 from hyperloom_multibranch.scheduling.peers import PeersUnavailable
 from hyperloom_multibranch.scheduling.settings import Workload
+from hyperloom_multibranch.contracts.toolbox import WorkloadKind
 from inference_suite.contracts import BaseLaunchError
 from inference_suite.contracts import Workload as LaunchWorkload
 
 if TYPE_CHECKING:
     from hyperloom.inference_optimizer.cli.base_launch import SessionLaunch
     from hyperloom.orchestrator.state.base_launch import FrozenBase
+    from inference_suite.contracts import BaseLaunch
+
+#: The workload a base launch is resolved for, by the session's.
+_LAUNCH_WORKLOADS = {
+    WorkloadKind.INFERENCEX: LaunchWorkload.FIXED,
+    WorkloadKind.AGENTX: LaunchWorkload.AGENTX,
+    WorkloadKind.SCRIPTABLE: LaunchWorkload.SCRIPTABLE,
+}
 
 
 def freeze_session_base(
@@ -46,11 +57,24 @@ def freeze_session_base(
             return frozen
     except (BaseLaunchMismatch, BaseLaunchError) as exc:
         raise PeersUnavailable(f"the session's frozen base launch cannot be read: {exc}") from exc
+    launch = _session_launch(workload, reference_script, inferencex_commit)
     try:
-        base = resolve_server_base(_session_launch(workload, reference_script, inferencex_commit))
-    except BaseLaunchUnresolved as exc:
+        base = _scriptable_base(launch, workload) if workload.scriptable else resolve_server_base(launch)
+    except (BaseLaunchUnresolved, BaseLaunchError) as exc:
         raise PeersUnavailable(str(exc)) from exc
     return freeze_base(toolbox, base)
+
+
+def _scriptable_base(launch: SessionLaunch, workload: Workload) -> BaseLaunch:
+    """The base of a scriptable session: the script its framework ships, at the workload's topology."""
+
+    from inference_suite import scriptable_base
+    from inference_suite.contracts import LaunchModel, Topology
+
+    if launch.reference:
+        raise BaseLaunchError(f"--reference-script is a server launch; a {workload.framework} workload launches none")
+    model = LaunchModel(launch.model_id, launch.model_path)
+    return scriptable_base(launch.query(), None, model, Topology(tp=workload.tp, ep=workload.ep))
 
 
 def served_launch(frozen: FrozenBase, agent_launch: str) -> str:
@@ -69,7 +93,7 @@ def _session_launch(workload: Workload, reference_script: str, inferencex_commit
         model=served,
         framework=workload.framework,
         board=workload.gpu_type,
-        workload=LaunchWorkload.AGENTX if shape is None else LaunchWorkload.FIXED,
+        workload=_LAUNCH_WORKLOADS[workload.kind],
         concurrencies=(workload.conc,),
         gpus=workload.tp,
         tp=workload.tp,

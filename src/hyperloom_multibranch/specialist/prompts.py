@@ -50,6 +50,7 @@ from hyperloom_multibranch.rulegate.fix_case import CASE_SCRIPT
 from hyperloom_multibranch.specialist.directions import (
     CHECKOUT_DIRECTIONS,
     DIRECTIONS,
+    SCRIPTABLE_DIRECTIONS,
     direction_name,
     session_directions,
 )
@@ -548,6 +549,30 @@ _INFERENCEX_GRADING = _Grading(
 )
 
 
+#: The image-quality limits a scriptable test's image is held to, as the role names them.
+def _scriptable_grading() -> _Grading:
+    """How a scriptable session is graded, the image-quality limits as the main flow's gate holds them; its executors
+    are imported here, as the session's command loads none of the main flow's runtime."""
+
+    from hyperloom.orchestrator.actions.executors import SCRIPTABLE_QUALITY_LIMITS
+
+    limits = ", ".join(
+        f"{key.rsplit('_', 1)[0].upper()} {'at least' if key.endswith('_min') else 'at most'} {limit:g}"
+        for key, limit in SCRIPTABLE_QUALITY_LIMITS.items()
+    )
+    return _Grading(
+        bar="The session's script makes one image at a time and is graded on the images it makes per second. What it "
+        "makes is fixed: the model, the prompt and input image, the seed, the image size, the denoising steps, the "
+        "guidance, and the warmup calls and timed runs it measures over, as its variables and as its CLI's options "
+        "alike, and so is the BF16 precision of the weights; a change of any of them is refused. Your server arguments "
+        "are options of the xDiT CLI, given after the script's own. A gain must clear the session's bar, set from the "
+        "spread of the baseline measurements, and hold when it is measured again on another node;",
+        blocked_by="the image-quality gate: the last image the run makes must stay within xDiT's tolerance of the "
+        f"session's reference image, the one the baseline made ({limits})",
+        trade_off="",
+    )
+
+
 def _agentx_grading(objective: AgentXObjective) -> _Grading:
     guards = objective.guards
     held = " and ".join(f"{guard.name} ({guard.metric})" for guard in guards)
@@ -583,14 +608,17 @@ _AGENTX_WAIT_SLOTS = (
 
 @dataclass(frozen=True)
 class RoleWorkload:
-    """What a session optimizes, as its specialists' role tells it: the workload in words, and the objective of an
-    AgentX session (none: an InferenceX one)."""
+    """What a session optimizes, as its specialists' role tells it: the workload in words, the objective of an AgentX
+    session (none: an InferenceX or scriptable one), and whether it runs a scriptable framework's script."""
 
     named: str
     agentx: AgentXObjective | None = None
+    scriptable: bool = False
 
     @property
     def grading(self) -> _Grading:
+        if self.scriptable:
+            return _scriptable_grading()
         return _INFERENCEX_GRADING if self.agentx is None else _agentx_grading(self.agentx)
 
     @property
@@ -637,7 +665,7 @@ def role_prompt(
     role = _ROLE.format(
         workload=named,
         fake_gains=_fake_gains(),
-        directions=_direction_names(session_directions(server.checkouts)),
+        directions=_direction_names(session_directions(server.checkouts, workload.scriptable)),
         first_idea=_FIRST_IDEA_CHECKOUT if server.checkouts else _FIRST_IDEA_INSTALLED,
         gpu_rule=gpu_rule,
         **asdict(workload.grading),
@@ -926,7 +954,18 @@ def prompt_versions() -> dict[str, str]:
     checkout = (_CHECKOUT, _CHECKOUT_KERNELS, _CHECKOUT_KNOBS, _CHECKOUT_UPSTREAM, _CHECKOUT_REVIEW)
     checkout = (*checkout, _FIRST_IDEA_CHECKOUT, _UNPROFILED)
     discovery = (_CHECKOUT_CARRIED, _CHECKOUT_LOGS, *DISCOVERY_TEXTS, _direction_names(CHECKOUT_DIRECTIONS))
-    settings = (_DEV_SANDBOX, _NATIVE, *checkout, *discovery, _REFERENCES, _BASE, *_HOLDS.values(), *agentx)
+    scriptable = (*astuple(_scriptable_grading()), _direction_names(SCRIPTABLE_DIRECTIONS))
+    settings = (
+        _DEV_SANDBOX,
+        _NATIVE,
+        *checkout,
+        *discovery,
+        _REFERENCES,
+        _BASE,
+        *_HOLDS.values(),
+        *agentx,
+        *scriptable,
+    )
     texts = {
         "specialist_role": "\n".join((role, *settings)),
         "specialist_launch": "\n".join((*_LAUNCH, _LEASE_WAKE, _WAIT_WAKE)),

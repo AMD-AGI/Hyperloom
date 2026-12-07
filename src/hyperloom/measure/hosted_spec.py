@@ -37,7 +37,7 @@ from hyperloom.measure.compile import BlobError
 from hyperloom.measure.docs import DocumentError, canonical_json
 from hyperloom.measure.spec import DEFAULT_MAX_TOTAL_BYTES, PLATFORM_ENV_NAMES, SPEC_SCHEMA, MeasurementSpec
 from hyperloom.measure.socket import TestCall
-from inference_suite.contracts import BaseLaunch
+from inference_suite.contracts import BaseLaunch, SourceKind
 
 __all__ = [
     "MAX_ATTACHMENT_BYTES",
@@ -284,23 +284,28 @@ def _hardware_section(ctx: SpecContext, gpus: int) -> dict[str, Any]:
 
 def _tools_section(call: TestCall) -> dict[str, Any]:
     """The application's staging as its normalised manifest and that manifest's sha256, which the runner compares with
-    its own, and the InferenceX commit the carried base's client is pinned at."""
+    its own, and the InferenceX commit the carried base's client is pinned at: the staging's pin for a scriptable base,
+    which runs no client."""
     staging = call.session_facts.staging if call.session_facts else None
     if staging is None:
         raise SpecRefused("tools_unknown", "the test carries no inference_suite staging")
+    client = _frozen_base(call).client
     return {
         "inference_suite": {"staging": staging.sha256(), "normalised": staging.to_document()},
-        "inferencex": {"commit": _frozen_base(call).client.commit},
+        "inferencex": {"commit": staging.inferencex if client is None else client.commit},
     }
 
 
 def _frozen_base(call: TestCall) -> BaseLaunch:
+    """The session's frozen base; a scriptable one runs a script the staging ships, since the path of an operator's own
+    names a file of the application's host, not of the runner's."""
     base = call.session_facts.base_launch if call.session_facts else None
     if base is None:
         raise SpecRefused("base_launch_missing", f"a {SPEC_SCHEMA} sheet carries the session's frozen base launch")
-    if base.scriptable:
+    if base.scriptable and base.source.kind is not SourceKind.DEFAULT_TABLE:
         raise SpecRefused(
-            "base_launch_scriptable", f"a {SPEC_SCHEMA} sheet measures a server; {base.framework} runs a script"
+            "base_launch_operator_script",
+            f"a {SPEC_SCHEMA} sheet runs a script the staging ships; {base.script} is the operator's own",
         )
     return base
 

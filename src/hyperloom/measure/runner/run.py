@@ -59,6 +59,7 @@ from hyperloom.measure.jit.session import JitCacheSession
 from hyperloom.measure.runner import hardware
 from hyperloom.measure.runner.card_watch import BEFORE_TEST, CardWatch
 from hyperloom.measure.attachments import AttachmentError, place_attachments
+from hyperloom.measure.accuracy import QUALITY_REFERENCE_FILE
 from hyperloom.measure.farm import (
     Farm,
     FarmError,
@@ -112,7 +113,7 @@ from hyperloom.orchestrator.actions.executors import TOOL_CACHE_ENV
 from hyperloom.orchestrator.actions.executors._aiter_serving_once import build_image_own_once
 from hyperloom.sandbox.card_occupancy import card_guard, own_sandbox_processes
 from inference_suite.contracts import NormalisedManifest
-from inference_suite.frameworks import Framework, FrameworkKind, framework_facts
+from inference_suite.frameworks import Framework
 from inference_suite import inferencex_root
 
 __all__ = ["run"]
@@ -204,20 +205,20 @@ def _parse(raw: bytes) -> MeasurementSpec:
         raise RunnerFailure(_SPEC_REJECTED, str(exc)) from exc
 
 
-_SERVING = frozenset(item.value for item in Framework if framework_facts(item).kind is FrameworkKind.SERVING)
+_MEASURED = frozenset(item.value for item in Framework)
 
 
 def _check_runs_on_inference_suite(spec: MeasurementSpec) -> None:
-    """A sheet measures a server on inference_suite: a scriptable session writes no sheet, so a point that serves
-    nothing is refused here rather than handed to the benchmark backend."""
+    """A sheet's points are rounds of inference_suite: a point of a framework it does not run is refused here rather
+    than handed to the benchmark backend."""
     for index, point in enumerate(spec.config):
         try:
             framework = BenchmarkPoint.from_document(yaml.safe_load(point.yaml), source=f"point {index}").framework
         except BenchmarkPointError as exc:
             raise RunnerFailure(_SPEC_REJECTED, str(exc)) from exc
-        if framework.strip().lower() not in _SERVING:
+        if framework.strip().lower() not in _MEASURED:
             raise RunnerFailure(
-                _SPEC_REJECTED, f"point {index}: {framework!r} serves nothing; a {SPEC_SCHEMA} sheet measures a server"
+                _SPEC_REJECTED, f"point {index}: {framework!r} is no framework a {SPEC_SCHEMA} sheet's rounds run"
             )
 
 
@@ -310,6 +311,7 @@ def _prepare(ctx: _Context, spec: MeasurementSpec) -> tuple[list[Path], Path, Fa
             farm=farm,
             path=ctx.environ.get("PATH"),
             inherited=inherited,
+            quality_reference=ctx.files / QUALITY_REFERENCE_FILE,
         )
         points = [
             rewrite_config(point.yaml, ctx.work / f"point_{index}.yaml", placement)

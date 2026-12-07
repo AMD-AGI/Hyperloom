@@ -39,11 +39,19 @@ SPELLINGS = {
     "--modelopt-export-path": {"--modelopt-export-path"},
     "--load-format": {"--load-format"},
     "--model-loader-extra-config": {"--model-loader-extra-config"},
+    "--use_fp8_gemms": {"--use_fp8_gemms"},
+    "--use_fp4_gemms": {"--use_fp4_gemms"},
+    "--use_fp6_gemms": {"--use_fp6_gemms"},
+    "--use_int8_gemms": {"--use_int8_gemms"},
+    "--gemm_quantization": {"--gemm_quantization"},
+    "--use_fp8_t5_encoder": {"--use_fp8_t5_encoder"},
+    "--use_fp8_text_encoder": {"--use_fp8_text_encoder"},
+    "--vae_dtype": {"--vae_dtype"},
 }
 
 
-def test_a_sandbox_keeps_sglang_and_vllm_read_only_and_each_is_a_known_component() -> None:
-    assert read_only_components() == ("sglang", "vllm")
+def test_a_sandbox_keeps_sglang_vllm_and_xdit_read_only_and_each_is_a_known_component() -> None:
+    assert read_only_components() == ("sglang", "vllm", "xdit")
     assert set(read_only_components()) <= set(COMPONENT_LAYOUTS)
 
 

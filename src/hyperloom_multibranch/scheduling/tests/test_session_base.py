@@ -21,7 +21,7 @@ from hyperloom.inference_optimizer.session.base_launch import write_base_launch
 from hyperloom.orchestrator.state.base_launch import FrozenBase, freeze_base, frozen_base
 from hyperloom_multibranch.scheduling.peers import PeersUnavailable
 from hyperloom_multibranch.scheduling.session_base import freeze_session_base, served_launch
-from hyperloom_multibranch.scheduling.settings import InferenceXShape, KernelOptimizer, Workload
+from hyperloom_multibranch.scheduling.settings import InferenceXShape, KernelOptimizer, ScriptableShape, Workload
 from hyperloom_multibranch.specialist.component_agent import read_launch
 from hyperloom_multibranch.tests.base_records import MODEL_ID, base_record, write_record
 from inference_suite import InferencexCommitRefused, SourceSnapshot
@@ -253,4 +253,34 @@ def test_a_refused_inferencex_commit_leaves_the_session_unavailable(
 
     with pytest.raises(PeersUnavailable, match="8a76a78e41 lacks infx.srt_slurm.x.verifier"):
         freeze_session_base(tmp_path, WORKLOAD, "", "8a76a78e41")
+    assert frozen_base(tmp_path) is None
+
+
+SCRIPTABLE = Workload(
+    "/models/FLUX.2-dev",
+    "xdit",
+    2,
+    1,
+    "bf16",
+    "mi355x",
+    KernelOptimizer.FORGE,
+    None,
+    scriptable=ScriptableShape("black-forest-labs/FLUX.2-dev"),
+)
+
+
+def test_a_scriptable_session_freezes_the_script_its_framework_ships_and_reads_no_source(
+    tmp_path: Path, asked: list
+) -> None:
+    freeze_session_base(tmp_path, SCRIPTABLE, "")
+
+    frozen = frozen_base(tmp_path)
+    assert asked == [] and frozen is not None and frozen.launch.scriptable
+    assert frozen.launch.script == "xdit" and frozen.launch.source.kind is SourceKind.DEFAULT_TABLE
+    assert frozen.launch.query.workload is LaunchWorkload.SCRIPTABLE and frozen.launch.topology.tp == 2
+
+
+def test_a_scriptable_session_takes_no_launch_file(tmp_path: Path, asked: list) -> None:
+    with pytest.raises(PeersUnavailable, match="launches none"):
+        freeze_session_base(tmp_path, SCRIPTABLE, str(tmp_path / "launch.sh"))
     assert frozen_base(tmp_path) is None

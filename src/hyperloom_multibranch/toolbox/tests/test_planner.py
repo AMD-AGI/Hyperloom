@@ -275,7 +275,7 @@ def test_only_a_concurrency_sweep_seeds_each_level_with_the_recipes_launch_there
     canonical = CanonicalMeasurement(tmp_path / "c.yaml", MeasurementSurface({}), 16, {}, frozen)  # type: ignore[arg-type]
     taken: list[CanonicalMeasurement] = []
     monkeypatch.setattr(
-        planner, "accept_measurement", lambda request, parent, compiler, canon, out: taken.append(canon)
+        planner, "accept_measurement", lambda request, parent, compiler, canon, out, quality: taken.append(canon)
     )
     request = integration_test_request(kind, purpose, "c0ffee", concurrency=(8, 16, 32))
 

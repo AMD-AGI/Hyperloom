@@ -37,11 +37,12 @@ from hyperloom.common.outside_facts import (
     ENV_RUN_EVAL,
     ENV_TP,
 )
-from hyperloom.contracts.measurement import TestKind, TestRequest
+from hyperloom.contracts.measurement import AttachmentRef, TestKind, TestRequest
 from hyperloom.contracts.recipe import LaunchConfig, Recipe, RecipeError
 from hyperloom.inference_optimizer import framework_registry
 from hyperloom.inference_optimizer.grid_server_args import merge_server_args
-from hyperloom.measure.compile import CompiledEnvironment, EnvironmentCompiler
+from hyperloom.measure.accuracy import QUALITY_REFERENCE_FILE
+from hyperloom.measure.compile import CompiledEnvironment, EnvironmentCompiler, attachment_placeholder
 from hyperloom.measure.eval_context import check_eval_context
 from hyperloom.measure.checkpoint import CheckpointPlan
 from hyperloom.measure.long_context.plan import LongContextPlan
@@ -75,6 +76,27 @@ class PointError(RecipeError):
 
 class ProfileUnsupported(PointError):
     """The framework runs under no torch profiler, so none of its tests can be profiled."""
+
+
+@dataclass(frozen=True)
+class QualityGate:
+    """How a scriptable test's image-quality gate runs: against ``reference``, the session's reference image, which the
+    test ships as an attachment; or, with none, establishing that image, which the test leaves at
+    :data:`~hyperloom.measure.accuracy.QUALITY_REFERENCE_FILE` below its output."""
+
+    reference: AttachmentRef | None = None
+
+    def render_options(self) -> dict[str, Any]:
+        """The rendering options that make a point's script compare with the reference, or write it."""
+        if self.reference is None:
+            return {"establish_quality_ref": True, "quality_ref": str(QUALITY_REFERENCE_FILE)}
+        return {"quality_ref": attachment_placeholder(self.reference)}
+
+    def environment(self, environment: CompiledEnvironment) -> CompiledEnvironment:
+        """``environment`` with the reference among its attachments, when the gate compares with one."""
+        if self.reference is None:
+            return environment
+        return replace(environment, attachments=(*environment.attachments, self.reference))
 
 
 @dataclass(frozen=True)
@@ -288,8 +310,10 @@ def generate_points(
     *,
     concurrency: Sequence[int] = (),
     accuracy: bool = False,
+    quality: QualityGate | None = None,
 ) -> tuple[Path, ...]:
-    """One YAML per concurrency level, all sharing one service, each checked against its request.
+    """One YAML per concurrency level, all sharing one service, each checked against its request; a scriptable
+    point's quality gate runs as ``quality`` says, the session's own default when it says nothing.
 
     Raises :class:`~hyperloom.measure.surface.SurfaceViolation` when the recipe or the rendered point changes the
     measurement surface, :class:`PointError` when the rendered point does not carry the recipe's launch settings, and
@@ -320,6 +344,7 @@ def generate_points(
             extra_envs={**launch.envs, **environment.envs, **pins},
             remove_args=launch.remove_args,
             **seed,
+            **({} if quality is None else quality.render_options()),
         )
         check_surface(config, canonical.surface)
         check_point(config, concurrency=level, accuracy=accuracy, reference=point_values(reference))
@@ -338,10 +363,14 @@ _PROFILE_SURFACE_EXEMPT = (f"envs.{ENV_OSL}",)
 _PROFILE_PINNED = (ENV_TP, ENV_EP, ENV_ISL, ENV_RANDOM_RANGE_RATIO, ENV_MAX_MODEL_LEN)
 
 
+def _framework(canonical: CanonicalMeasurement) -> str:
+    return str(canonical.surface.fields.get("benchmark.framework") or framework_registry.DEFAULT_FRAMEWORK)
+
+
 def _profile_canonical(canonical: CanonicalMeasurement) -> CanonicalMeasurement:
     """The canonical measurement rendered from the shipped profile configuration of its framework."""
 
-    framework = str(canonical.surface.fields.get("benchmark.framework") or framework_registry.DEFAULT_FRAMEWORK)
+    framework = _framework(canonical)
     if not framework_registry.torch_profiled(framework):
         raise ProfileUnsupported(f"framework {framework!r} runs under no torch profiler, so it has no profile")
     path = default_baseline_config().parent / framework_registry.shipped_config_name("profile", framework)
@@ -396,13 +425,24 @@ def generate_profile_point(
         out_dir,
         "point-profile.yaml",
         extra_server_args=_seeded(launch.server_args, rendered),
-        extra_envs={**launch.envs, **environment.envs, **workload, **pins},
+        extra_envs={**_scriptable_program(canonical, reference), **launch.envs, **environment.envs, **workload, **pins},
         remove_args=launch.remove_args,
     )
     check_surface(config, canonical.surface, ignore=_PROFILE_SURFACE_EXEMPT)
     check_point(config, concurrency=level, accuracy=False, reference={})
     _check_launch_present(config, launch, environment.envs)
     return (out_dir / "point-profile.yaml",)
+
+
+def _scriptable_program(canonical: CanonicalMeasurement, reference: Mapping[str, Any]) -> dict[str, str]:
+    """The variables of the canonical point ``reference`` a scriptable framework's profile takes, the recipe's set over
+    them: its shipped profile configuration runs another program (torch.compile on, fewer runs), and the profile must
+    trace the one the tests time. None for a serving framework, whose profile configuration is its own."""
+
+    if not framework_registry.is_scriptable(_framework(canonical)):
+        return {}
+    given = {name: str(value) for name, value in reference.items() if value is not None}
+    return filter_untrusted_env_mapping(given, allow_predicate=is_allowed_variant_env_key)[0]
 
 
 @dataclass(frozen=True)
@@ -422,20 +462,22 @@ def accept_measurement(
     compiler: EnvironmentCompiler,
     canonical: CanonicalMeasurement,
     out_dir: Path,
+    quality: QualityGate | None = None,
 ) -> AcceptedMeasurement:
     """Acceptance after the request's own checks: compile, generate the points, check the measurement surface.
 
-    ``parent_recipe`` is the recipe of ``request.parent_commit``. Any refusal is a
-    :class:`~hyperloom.contracts.recipe.RecipeError`, raised before the request is queued.
+    ``parent_recipe`` is the recipe of ``request.parent_commit``; ``quality`` is how a scriptable test's quality gate
+    runs (a profile runs none). Any refusal is a :class:`~hyperloom.contracts.recipe.RecipeError`, raised before the
+    request is queued.
     """
 
     environment = compiler.compile(parent_recipe, request.delta)
     if request.kind is TestKind.PROFILE:
         return AcceptedMeasurement(environment, generate_profile_point(environment, canonical, out_dir))
     points = generate_points(
-        environment, canonical, out_dir, concurrency=request.concurrency, accuracy=request.accuracy
+        environment, canonical, out_dir, concurrency=request.concurrency, accuracy=request.accuracy, quality=quality
     )
-    return AcceptedMeasurement(environment, points)
+    return AcceptedMeasurement(environment if quality is None else quality.environment(environment), points)
 
 
 __all__ = [
@@ -446,6 +488,7 @@ __all__ = [
     "CanonicalMeasurement",
     "PointError",
     "ProfileUnsupported",
+    "QualityGate",
     "accept_measurement",
     "default_canonical",
     "generate_points",
