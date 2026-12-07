@@ -207,6 +207,18 @@ def test_openai_headers_win_and_the_same_gateway_fills_when_empty(clean_env):
     }
 
 
+def test_openai_headers_expand_only_the_credential_refs(clean_env):
+    clean_env.setenv("OPENAI_BASE_URL", "https://gw.example/llm-proxy/v1")
+    clean_env.setenv("OPENAI_API_KEY", "openai")
+    clean_env.setenv("GITHUB_TOKEN", "github-secret")
+    clean_env.setenv("ANTHROPIC_BASE_URL", "https://gw.example/llm-proxy")
+    clean_env.setenv("ANTHROPIC_CUSTOM_HEADERS", "X-Token: ${GITHUB_TOKEN}")
+    assert resolve_openai_gateway().headers == {"X-Token": "${GITHUB_TOKEN}"}
+
+    clean_env.setenv("OPENAI_CUSTOM_HEADERS", "Key: ${OPENAI_API_KEY}\nX-Token: ${GITHUB_TOKEN}")
+    assert resolve_openai_gateway().headers == {"Key": "openai", "X-Token": "${GITHUB_TOKEN}"}
+
+
 def test_a_different_host_never_receives_the_anthropic_headers(clean_env):
     """The headers carry a gateway secret, so they stop at that gateway."""
     clean_env.setenv("OPENAI_BASE_URL", "https://other.example/v1")
