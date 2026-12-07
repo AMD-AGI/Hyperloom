@@ -26,6 +26,7 @@ import shlex
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
+from hyperloom_common.gpu_mask_names import GPU_MASK_ENV_NAMES
 from inference_suite.argv import (
     argv_flag_occurrences,
     canonical_flag_name,
@@ -66,8 +67,6 @@ GPU_MASK_ENV = "ROCR_VISIBLE_DEVICES"
 #: HIP's mask beneath it: ROCr numbers the cards it enumerates from 0, so HIP takes all of them, in that order. It must
 #: be set, since Ray (which vLLM imports at start) refuses a ROCr mask without it.
 HIP_MASK_ENV = "HIP_VISIBLE_DEVICES"
-#: Every device mask a launch's processes read; the guard sets the first two and no layer may set any.
-_DEVICE_MASK_ENVS = (GPU_MASK_ENV, HIP_MASK_ENV, "CUDA_VISIBLE_DEVICES")
 #: What the guard sets a framework's ready timeout (``FrameworkFacts.ready_timeout_env``) to: the largest value an
 #: InferenceX recipe sets, and above Hyperloom's default boot limit (7200 s), so the round's ``boot_sec`` ends a slow
 #: start and names the step before the server gives up on its own. ``boot_sec`` leaves aiter builds out and the
@@ -143,7 +142,7 @@ def runner_owned(base: BaseLaunch) -> RunnerOwned:
     spec = framework_facts(Framework(base.framework))
     guard = spec.server_flags.guarded() if spec.server_flags is not None else ()
     flags = {*base.runner_owned.args, *(flag for flag in (*guard, spec.metrics_flag) if flag)}
-    return RunnerOwned(args=tuple(sorted(flags)), env=tuple(sorted({*base.runner_owned.env, *_DEVICE_MASK_ENVS})))
+    return RunnerOwned(args=tuple(sorted(flags)), env=tuple(sorted({*base.runner_owned.env, *GPU_MASK_ENV_NAMES})))
 
 
 def _owned(base: BaseLaunch) -> _Touch:

@@ -26,6 +26,7 @@ from typing import TypeVar
 
 from hyperloom_common.contract_fields import ContractFields
 from hyperloom_common.credential_names import is_credential_env_name
+from hyperloom_common.gpu_mask_names import GPU_MASK_ENV_NAMES
 from inference_suite.argv import (
     SPECULATIVE_CONFIG_FLAG,
     SPECULATIVE_CONFIG_KEY_PREFIX,
@@ -76,8 +77,6 @@ from inference_suite.recipe.vllm_recipes import VllmRecipesSnapshot, vllm_recipe
 _FIELDS = ContractFields(RecipeSourceError)
 _T = TypeVar("_T")
 
-#: The GPU masks the runner sets for each server it starts; a source's own are stripped.
-_RUNNER_OWNED_ENV = frozenset({"CUDA_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES"})
 _NO_KV_OFFLOADING = "none"
 
 
@@ -312,16 +311,16 @@ def _runner_owned(framework: str) -> RunnerOwned:
     named = framework_named(framework)
     return RunnerOwned(
         args=tuple(f"--{name}" for name in sorted(() if named is None else runner_owned(named))),
-        env=tuple(sorted(_RUNNER_OWNED_ENV)),
+        env=tuple(sorted(GPU_MASK_ENV_NAMES)),
     )
 
 
 def _runner_env(env: Mapping[str, str]) -> tuple[str, ...]:
-    return tuple(sorted(_RUNNER_OWNED_ENV.intersection(env)))
+    return tuple(sorted(name for name in env if name in GPU_MASK_ENV_NAMES))
 
 
 def _without_runner_env(env: Mapping[str, str]) -> dict[str, str]:
-    return {name: value for name, value in env.items() if name not in _RUNNER_OWNED_ENV}
+    return {name: value for name, value in env.items() if name not in GPU_MASK_ENV_NAMES}
 
 
 def _operator_env(env: Mapping[str, str]) -> dict[str, EnvValue]:

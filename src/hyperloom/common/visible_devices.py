@@ -6,10 +6,11 @@ The same tuple of mask variables and the same "split on ``,``/``;``, keep the
 first occurrence of each non-negative int" parser had accumulated separate
 copies (``bus/gpu_pool``, ``policy/gate``, ``common/env_safety``,
 ``actions/executors/gpu/_gpu_pin``), and their empty-mask
-semantics had already drifted apart. This module is the single definition; it
-imports nothing outside the standard library and ``outside_facts`` (constants
-only) so the pure-helper layers can use it without dragging in the SQLite
-connection ``gpu_pool`` owns.
+semantics had already drifted apart. This module is the single definition of
+the parsing; the names come from ``hyperloom_common.gpu_mask_names``, which
+inference_suite reads too. It imports nothing outside the standard library,
+``hyperloom_common`` and ``outside_facts`` (constants only) so the pure-helper
+layers can use it without dragging in the SQLite connection ``gpu_pool`` owns.
 
 Two var tuples, deliberately distinct:
 
@@ -37,6 +38,7 @@ import os
 from typing import Any
 
 from hyperloom.common.outside_facts import ROCR_VISIBLE_DEVICES_ENV
+from hyperloom_common.gpu_mask_names import HIP_LEVEL_MASK_NAMES, ROCR_LEVEL_MASK_NAMES
 
 __all__ = [
     "COUNTING_VISIBLE_DEVICE_VARS",
@@ -56,17 +58,10 @@ __all__ = [
 #: ROCr-level masks: these slice the device set and renumber it ``0..N-1``.
 #: ``HSA_VISIBLE_DEVICES`` is the legacy spelling; ``ROCR_VISIBLE_DEVICES``
 #: wins when both are set.
-ROCR_LEVEL_VARS: tuple[str, ...] = (
-    ROCR_VISIBLE_DEVICES_ENV,
-    "HSA_VISIBLE_DEVICES",
-)
+ROCR_LEVEL_VARS: tuple[str, ...] = ROCR_LEVEL_MASK_NAMES
 
 #: HIP-level masks: these index INTO whatever ROCr exposed.
-HIP_LEVEL_VARS: tuple[str, ...] = (
-    "HIP_VISIBLE_DEVICES",
-    "CUDA_VISIBLE_DEVICES",
-    "GPU_DEVICE_ORDINAL",
-)
+HIP_LEVEL_VARS: tuple[str, ...] = HIP_LEVEL_MASK_NAMES
 
 #: Full pin-resolution precedence: ROCr level before HIP level, canonical
 #: spelling before legacy within each level.

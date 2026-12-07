@@ -169,7 +169,9 @@ that set each flag and environment variable and what it overrode:
 3. the candidate's layer: removals, then additions;
 4. the golden layer, when the round applies it;
 5. the guard: the model path, address and GPU masks of the round
-   (`ROCR_VISIBLE_DEVICES` the round's cards, `HIP_VISIBLE_DEVICES` `0..n-1`),
+   (`ROCR_VISIBLE_DEVICES` the round's cards, `HIP_VISIBLE_DEVICES` `0..n-1`;
+   no other layer may set these, `HSA_VISIBLE_DEVICES`, `CUDA_VISIBLE_DEVICES`
+   or `GPU_DEVICE_ORDINAL`, and a recipe's own are stripped),
    and the framework's own ready timeout (`VLLM_ENGINE_READY_TIMEOUT_S`,
    `SGLANG_WARMUP_TIMEOUT`) at 10800 s, the largest value an InferenceX recipe
    sets and above Hyperloom's default boot limit, so a slow start ends at the

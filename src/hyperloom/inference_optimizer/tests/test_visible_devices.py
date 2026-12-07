@@ -72,6 +72,13 @@ def test_the_chain_is_rocr_level_before_hip_level() -> None:
     assert not any(is_rocr_level(var) for var in HIP_LEVEL_VARS)
 
 
+def test_the_rule_pack_leases_through_the_canonical_rocr_mask() -> None:
+    """The pack states the leasing mask; ``hyperloom_common`` the mask names inference_suite reads too."""
+    from hyperloom.common.outside_facts import ROCR_VISIBLE_DEVICES_ENV
+
+    assert ROCR_VISIBLE_DEVICES_ENV == ROCR_LEVEL_VARS[0]
+
+
 def test_the_scrub_set_covers_the_whole_chain() -> None:
     """Env scrubbing must not leave a mask behind that pin resolution honours."""
     assert GPU_MASK_ENV_NAMES == frozenset(VISIBLE_DEVICE_VARS)

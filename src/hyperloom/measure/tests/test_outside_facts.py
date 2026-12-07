@@ -158,7 +158,7 @@ _PROBE = textwrap.dedent(
         "hints": [tracelens_report.SPLIT_HINTS, tracelens_report.WORKLOAD_HINTS],
         "blocked": sorted(env_safety.BLOCKED_EXTERNAL_ENV_NAMES),
         "reserved": sorted(templates.RESERVED_ENV_NAMES),
-        "rocr": visible_devices.ROCR_LEVEL_VARS[0],
+        "rocr": visible_devices.hip_mask_within_rocr({"ROCR_VISIBLE_DEVICES_ENV": "0,2"}),
         "gpus": hosted_spec.gpu_count_of(BenchmarkPoint.from_document({"benchmark": {"envs": {"ENV_TP": "4"}}})),
         "concurrency": hosted_executor._concurrency_in("benchmark: {envs: {ENV_CONC: 7}}"),
         "visible": run._visible({"ROCR_VISIBLE_DEVICES_ENV": "0,2"}),
@@ -268,8 +268,8 @@ _READ = {
     "local": [["ENV_NUM_PROMPTS", "ENV_RUN_EVAL"], ["ENV_RUN_EVAL"], ["ENV_EVAL_ONLY", "ENV_RUN_EVAL"]],
     "gpus": 4,
     "concurrency": 7,
-    # The ROCR mask's name in the mask chain and the runner's reader.
-    "rocr": "ROCR_VISIBLE_DEVICES_ENV",
+    # The ROCR mask's name where the HIP mask beneath it is derived, and in the runner's reader.
+    "rocr": "0,1",
     "visible": [0, 2],
     # The card-occupancy probe finds the GPU processes by the owner's names and tells its namespace by the owner's link.
     "kfd": [
