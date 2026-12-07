@@ -314,7 +314,7 @@ def test_a_holder_that_leaves_within_the_settle_time_before_the_test_is_not_fore
     assert looks == [0.0, 0.5, 1.0, 1.5, 2.0]
 
 
-def test_a_holder_that_outlasts_the_settle_time_before_the_test_is_foreign_and_a_look_during_it_does_not_wait(
+def test_a_holder_that_outlasts_the_settle_time_before_the_test_is_foreign_and_a_look_during_it_waits_as_long(
     tree: KernelTree, settle_clock: SettleClock
 ) -> None:
     tree.process(900)
@@ -326,6 +326,6 @@ def test_a_holder_that_outlasts_the_settle_time_before_the_test_is_foreign_and_a
     settle_clock.sleeps.clear()
     watch.check(DURING_TEST)
 
-    assert settle_clock.sleeps == []
+    assert sum(settle_clock.sleeps) == pytest.approx(EXCESS_SETTLE_SEC)
     with pytest.raises(RunnerFailure, match=r"pid 900 on card 1, first seen \S+ before the test"):
         watch.enforce_guard()
