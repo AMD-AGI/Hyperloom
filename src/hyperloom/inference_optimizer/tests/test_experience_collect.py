@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import logging
 import os
 import signal
 import socket
@@ -114,7 +113,7 @@ def _configured_kb(monkeypatch, *, collect: Any, schema_ref: str | None = None) 
     monkeypatch.setattr(experience_collect, "collect", collect)
     monkeypatch.setattr(experience_collect, "experience_kb_from_env", lambda **_kwargs: target)
     monkeypatch.setenv("HYPERLOOM_KB_URL", "http://kb.invalid")
-    for key in ("HYPERLOOM_KB_AUTO_PUSH", "HYPERLOOM_GLOBAL_KB_URL", "HYPERLOOM_GLOBAL_KB_TOKEN"):
+    for key in ("HYPERLOOM_GLOBAL_KB_URL", "HYPERLOOM_GLOBAL_KB_TOKEN"):
         monkeypatch.delenv(key, raising=False)
     return target
 
@@ -158,60 +157,6 @@ def test_startup_rejects_a_mapping_that_cannot_load(monkeypatch) -> None:
 
     with pytest.raises(kb_collect.MappingError):
         experience_collect.validate_config()
-
-
-# A dotenv value keeps an inline comment, which is how a first run once lost its push after three hours.
-_UNREADABLE_SWITCH = {"HYPERLOOM_KB_AUTO_PUSH": "1        # push after every run"}
-_NO_GLOBAL_KB = {"HYPERLOOM_KB_AUTO_PUSH": "1"}
-
-
-@pytest.mark.parametrize(
-    ("env", "reason"),
-    [(_UNREADABLE_SWITCH, "is not a boolean"), (_NO_GLOBAL_KB, "HYPERLOOM_GLOBAL_KB_URL is not configured")],
-)
-def test_an_unusable_auto_push_setting_is_a_warning_at_launch(monkeypatch, caplog, env, reason) -> None:
-    _configured_kb(monkeypatch, collect=_unexpected_collect)
-    for key, value in env.items():
-        monkeypatch.setenv(key, value)
-
-    with caplog.at_level(logging.WARNING):
-        experience_collect.validate_config()
-
-    assert "auto push is off for this run" in caplog.text
-    assert reason in caplog.text
-
-
-def test_a_run_with_an_unusable_auto_push_setting_still_exports_and_collects(
-    monkeypatch, caplog, session_dir: Path
-) -> None:
-    collected: list[str] = []
-
-    def collect(mapping: str, *_args: Any, **_kwargs: Any) -> Any:
-        collected.append(mapping)
-        return SimpleNamespace(to_dict=lambda: {"counts": {"collected": 0}})
-
-    _configured_kb(monkeypatch, collect=collect)
-    monkeypatch.setattr(experience_kb_service, "sync_with_global", _unexpected_collect)
-    monkeypatch.setenv(*next(iter(_UNREADABLE_SWITCH.items())))
-
-    with caplog.at_level(logging.WARNING):
-        written = exporter.write_breakdown_json(session_dir)
-
-    assert written.is_file()
-    assert collected == ["hyperloom-sbd-v6"]
-    assert "auto push is off for this run" in caplog.text
-
-
-def test_auto_push_with_a_global_kb_is_quiet_at_launch(monkeypatch, caplog) -> None:
-    _configured_kb(monkeypatch, collect=_unexpected_collect)
-    monkeypatch.setenv("HYPERLOOM_KB_AUTO_PUSH", "1")
-    monkeypatch.setenv("HYPERLOOM_GLOBAL_KB_URL", "http://global.invalid")
-    monkeypatch.setenv("HYPERLOOM_GLOBAL_KB_TOKEN", "global-token")
-
-    with caplog.at_level(logging.WARNING):
-        experience_collect.validate_config()
-
-    assert "auto push" not in caplog.text
 
 
 def _record_framework_attempts(session_dir: Path, source_status: str = "kept") -> list[dict[str, Any]]:
@@ -409,7 +354,7 @@ def _stop_workspace_service() -> None:
     os.kill(int(service.health["pid"]), signal.SIGTERM)
 
 
-def test_an_auto_pushed_run_reaches_another_workspace_that_pulls(
+def test_a_pushed_run_reaches_another_workspace_that_pulls(
     monkeypatch, session_dir: Path, tmp_path: Path, new_database
 ) -> None:
     for key in ("ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"):
@@ -424,11 +369,11 @@ def test_an_auto_pushed_run_reaches_another_workspace_that_pulls(
     try:
         monkeypatch.setenv("HYPERLOOM_GLOBAL_KB_URL", f"http://127.0.0.1:{server.server_address[1]}")
         monkeypatch.setenv("HYPERLOOM_GLOBAL_KB_TOKEN", "global-token")
-        monkeypatch.setenv("HYPERLOOM_KB_AUTO_PUSH", "1")
 
         _workspace(monkeypatch, tmp_path / "first")
         try:
             experience_collect.collect_session(session_dir, _breakdown(session_dir))
+            experience_kb_service.sync_with_global("push")
         finally:
             _stop_workspace_service()
         receipt = json.loads((session_dir / experience_collect.RECEIPT).read_text(encoding="utf-8"))

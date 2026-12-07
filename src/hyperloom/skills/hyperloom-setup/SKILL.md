@@ -302,8 +302,8 @@ Write the Anthropic keys plus the common keys:
   still `<PLEASE_FILL_IN>`; it keeps every other value. It prints only whether
   each key was `written` or `kept`, never the token.
 - `Global Experience KB`: do not ask for one and do not write its keys.
-  `HYPERLOOM_GLOBAL_KB_URL`, `HYPERLOOM_GLOBAL_KB_TOKEN`, and
-  `HYPERLOOM_KB_AUTO_PUSH` are optional and the user's to set; keep any value
+  `HYPERLOOM_GLOBAL_KB_URL` and `HYPERLOOM_GLOBAL_KB_TOKEN` are optional and
+  the user's to set; keep any value
   already in `.env`. Unset, the workspace uses only its local KB. With them
   set, `python3 -m hyperloom.inference_optimizer.experience_kb_service push`
   and `python3 -m hyperloom.inference_optimizer.experience_kb_service pull`

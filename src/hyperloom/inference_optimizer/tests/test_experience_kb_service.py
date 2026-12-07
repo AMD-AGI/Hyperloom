@@ -222,62 +222,6 @@ def test_a_launch_continues_when_the_packaged_mapping_cannot_load(monkeypatch, c
     assert "the run continues without them" in caplog.text
 
 
-def _push_report(**overrides: Any) -> dict[str, Any]:
-    return {
-        "status": "completed",
-        "global_url": "https://global.example",
-        "created": 2,
-        "unchanged": 0,
-        "skipped": 0,
-        "held_back": 1,
-        "rejected": [],
-        **overrides,
-    }
-
-
-def _opt_into_auto_push(monkeypatch) -> None:
-    monkeypatch.setenv("HYPERLOOM_KB_AUTO_PUSH", "1")
-    monkeypatch.setenv("HYPERLOOM_GLOBAL_KB_URL", "https://global.example")
-    monkeypatch.setenv("HYPERLOOM_GLOBAL_KB_TOKEN", "global-token")
-
-
-def test_auto_push_is_off_until_the_workspace_opts_in(monkeypatch, caplog) -> None:
-    pushed: list[str] = []
-    monkeypatch.setattr(experience_kb_service, "sync_with_global", lambda direction: pushed.append(direction))
-    monkeypatch.delenv("HYPERLOOM_KB_AUTO_PUSH", raising=False)
-    experience_kb_service.auto_push()
-    assert pushed == []
-
-    monkeypatch.setattr(experience_kb_service, "sync_with_global", lambda direction: _push_report())
-    _opt_into_auto_push(monkeypatch)
-    with caplog.at_level(logging.INFO):
-        experience_kb_service.auto_push()
-    assert "push with https://global.example: 2 created, 0 unchanged, 0 skipped, 1 held_back, 0 rejected" in caplog.text
-
-
-@pytest.mark.parametrize(
-    "outcome",
-    [
-        LocalServiceError("Experience service exited with status 1"),
-        _push_report(status="incomplete", created=1, error="global KB went away"),
-    ],
-)
-def test_a_failed_auto_push_is_logged_and_never_fails_the_run(monkeypatch, caplog, outcome: Any) -> None:
-    def push(_direction: str) -> Any:
-        if isinstance(outcome, Exception):
-            raise outcome
-        return outcome
-
-    monkeypatch.setattr(experience_kb_service, "sync_with_global", push)
-    _opt_into_auto_push(monkeypatch)
-
-    with caplog.at_level(logging.WARNING):
-        experience_kb_service.auto_push()
-
-    assert "auto push" in caplog.text
-    assert "the next push" in caplog.text
-
-
 def test_push_without_a_global_kb_explains_what_is_missing(monkeypatch, capsys) -> None:
     monkeypatch.delenv("HYPERLOOM_GLOBAL_KB_URL", raising=False)
 
@@ -392,7 +336,7 @@ def test_skills_describe_the_service_by_the_commands_and_variables_it_reads() ->
     assert "hyperloom_kb-" not in setup
     assert "[kb]" not in setup
     assert "experience_kb_injections" in optimizer
-    for name in (GLOBAL_URL_ENV, GLOBAL_TOKEN_ENV, experience_kb_service.AUTO_PUSH_ENV):
+    for name in (GLOBAL_URL_ENV, GLOBAL_TOKEN_ENV):
         for text in (setup, optimizer):
             assert name in text
     for command in ("push", "pull"):
