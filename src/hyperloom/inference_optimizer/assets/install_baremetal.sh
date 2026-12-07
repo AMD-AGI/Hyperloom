@@ -2442,8 +2442,6 @@ resolve_credentials() {
   dv_codex_url="$(read_dotenv_var OPENAI_BASE_URL || true)"
   setup_llm_mode="$(read_dotenv_var HYPERLOOM_LLM_MODE || true)"
   setup_llm_mode="$(echo "$setup_llm_mode" | tr '[:upper:]' '[:lower:]')"
-  # ``deepseek`` was a mode of its own; it is now an Anthropic-side endpoint value.
-  [ "$setup_llm_mode" = "deepseek" ] && setup_llm_mode="anthropic"
   if [ "${HYPERLOOM_SETUP_ENV_AUTHORITATIVE:-}" = "1" ]; then
     setup_env_authoritative=1
   fi

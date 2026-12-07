@@ -127,7 +127,7 @@ or see your traffic. `install.sh` and the CLI preflight take from it only a few
 choices among values Hyperloom ships, each with one of its listed values:
 `FRAMEWORK` (`atom`, `custom`, `llamacpp`, `sglang`, `vllm`, `xdit`), `HF_HUB_OFFLINE` and
 `HF_DATASETS_OFFLINE` (`0`, `1`), `HYPERLOOM_RUN_MODE` (`baremetal`, `docker`),
-`HYPERLOOM_LLM_MODE` (`anthropic`, `deepseek`, `openai`),
+`HYPERLOOM_LLM_MODE` (`anthropic`, `openai`),
 `HYPERLOOM_FRAMEWORK_ENV` (`isolated`, `shared`) and `HYPERLOOM_DOTENV_CREDENTIALS`
 (`kernel-agent-env`).
 Every other line is skipped: the loader and interpreter variables (`LD_PRELOAD`,

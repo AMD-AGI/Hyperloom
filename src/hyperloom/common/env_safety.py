@@ -249,7 +249,7 @@ DOTENV_NOT_PRIVATE_LENT_VALUES: Mapping[str, frozenset[str]] = MappingProxyType(
         "HF_HUB_OFFLINE": frozenset({"0", "1"}),
         "HYPERLOOM_DOTENV_CREDENTIALS": frozenset({"kernel-agent-env"}),
         "HYPERLOOM_FRAMEWORK_ENV": frozenset({"isolated", "shared"}),
-        "HYPERLOOM_LLM_MODE": frozenset({"anthropic", "deepseek", "openai"}),
+        "HYPERLOOM_LLM_MODE": frozenset({"anthropic", "openai"}),
         "HYPERLOOM_RUN_MODE": frozenset({"baremetal", "docker"}),
     }
 )
