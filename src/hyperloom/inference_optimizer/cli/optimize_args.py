@@ -383,7 +383,7 @@ def add_run_mode_arguments(opt: argparse.ArgumentParser) -> None:
         type=str,
         default=None,
         help="Write a JSON file with the launched session's pid, "
-        "session_dir, session_id, run_log, manifest path, gpu_type, "
+        "session_dir, session_id, manifest path, gpu_type, "
         "framework and model. Launcher scripts can ``jq -r .pid`` / "
         "``jq -r .session_dir`` instead of grepping stdout or "
         "pgrep'ing. Always emitted alongside the ``HYPERLOOM_LAUNCH "

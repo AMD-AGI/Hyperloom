@@ -197,7 +197,6 @@ def _reexport_session_environment(
         pid=os.getpid(),
         session_dir=session_dir,
         session_id=session_id,
-        run_log=os.environ.get("INFERENCE_OPTIMIZER_RUN_LOG", ""),
         gpu_type=state.gpu_type or "",
         framework=state.framework,
         model=str(state.model_path or ""),

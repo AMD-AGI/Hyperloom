@@ -891,7 +891,6 @@ class LaunchInfo:
     pid: int
     session_dir: Path
     session_id: str
-    run_log: str
     gpu_type: str
     framework: str
     model: str
@@ -904,7 +903,6 @@ def _emit_launch_info(info: LaunchInfo, *, launch_info_file: str | None) -> None
         "pid": info.pid,
         "session_dir": str(info.session_dir),
         "session_id": info.session_id,
-        "run_log": info.run_log,
         "manifest": str(info.session_dir / "manifest.json"),
         "gpu_type": info.gpu_type,
         "framework": info.framework,

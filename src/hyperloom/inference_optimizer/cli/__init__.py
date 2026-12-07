@@ -459,12 +459,11 @@ def _create_fresh_session(args: argparse.Namespace, *, framework: str, nodes_res
     print(f"Session id      : {manifest['session_id']}  (manifest label only)")
     _print_session_skeleton(session_dir)
 
-    # Machine-readable launch info: stable point for launcher scripts to harvest pid/session_dir/run_log.
+    # Machine-readable launch info: stable point for launcher scripts to harvest pid/session_dir.
     info = LaunchInfo(
         pid=os.getpid(),
         session_dir=session_dir,
         session_id=str(manifest["session_id"]),
-        run_log=os.environ.get("INFERENCE_OPTIMIZER_RUN_LOG", ""),
         gpu_type=args.gpu_type or "",
         framework=args.framework or "",
         model=str(args.model),

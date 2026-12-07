@@ -218,7 +218,7 @@ rebuild fails, and 2 on invalid arguments or when a `--confirm-stopped` / `--con
 Once the session directory exists, stdout carries one line
 
 ```text
-HYPERLOOM_LAUNCH event=launch pid=... session_dir=... session_id=... run_log=... manifest=... gpu_type=... framework=... model=...
+HYPERLOOM_LAUNCH event=launch pid=... session_dir=... session_id=... manifest=... gpu_type=... framework=... model=...
 ```
 
 with shell-quoted values, and `--launch-info-file PATH` writes the same keys as JSON. A skipped quantization prelude prints a line starting
