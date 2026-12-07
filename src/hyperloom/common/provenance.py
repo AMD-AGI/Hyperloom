@@ -71,7 +71,7 @@ RESOLVED_FRAMEWORK_ENV: str = "HYPERLOOM_RESOLVED_FRAMEWORK"
 #: it names the archs a wheel is *compiled* for, not the installed device, and
 #: ``enablement/runtime/targeted_build.py`` sets it for exactly that purpose.
 _GFX_ENVS = ("HYPERLOOM_GFX_ARCH", "GFX_ARCH")
-_IMAGE_ENVS = ("HYPERLOOM_IMAGE", "IMAGE")
+_IMAGE_ENVS = ("IMAGE",)
 
 _GFX_RE = re.compile(r"gfx\d+[a-z0-9]*", re.IGNORECASE)
 _CONTAINER_ID_RE = re.compile(r"[0-9a-f]{12,64}")

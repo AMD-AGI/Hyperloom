@@ -213,7 +213,7 @@ def pid1_cgroup(monkeypatch, tmp_path):
 
 def test_detect_image_env_wins_over_markers(monkeypatch):
     monkeypatch.setattr(_prov, "_read_first_line", lambda p: "myrepo/img:tag")
-    assert _prov.detect_image({"HYPERLOOM_IMAGE": " env/img:1 "}) == "env/img:1"
+    assert _prov.detect_image({"IMAGE": " env/img:1 "}) == "env/img:1"
 
 
 def test_detect_image_none_when_absent(pid1_cgroup):

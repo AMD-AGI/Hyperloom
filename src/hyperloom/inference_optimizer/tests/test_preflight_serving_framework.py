@@ -36,7 +36,7 @@ def _clear_env(monkeypatch):
         "HYPERLOOM_MN_EXT_SERVICE_URL",
         "INFERENCE_OPTIMIZER_NODES",
         "KUBERNETES_SERVICE_HOST",
-        "HYPERLOOM_IMAGE",
+        "IMAGE",
         # The check publishes these; without the reset they leak into every later test in the session and into
         # provenance lookups.
         RESOLVED_FRAMEWORK_PYTHON_ENV,
@@ -649,8 +649,8 @@ def test_in_container_trusts_an_on_disk_image_marker(monkeypatch):
 
 
 def test_host_image_env_is_not_container_proof(monkeypatch):
-    """The demo skills export HYPERLOOM_IMAGE on the *host* to pick an image."""
-    monkeypatch.setenv("HYPERLOOM_IMAGE", "rocm-image")
+    """The slurm job exports IMAGE on the *host* to pick an image."""
+    monkeypatch.setenv("IMAGE", "rocm-image")
     _fake_container_fs(monkeypatch)
 
     assert framework_probe._in_container() is False
