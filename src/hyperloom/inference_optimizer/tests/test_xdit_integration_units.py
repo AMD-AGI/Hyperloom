@@ -296,7 +296,6 @@ def _default_config(kind: str):
 
 
 def _per_framework_tables() -> dict[str, dict]:
-    from hyperloom.orchestrator.actions.executors.benchmark_run import bringup
     from hyperloom.orchestrator.enablement.runtime import adapters
     from inference_suite.frameworks import Framework, framework_facts
 
@@ -309,7 +308,6 @@ def _per_framework_tables() -> dict[str, dict]:
             if framework_facts(item).parser_source is not None
             or (framework_facts(item).server_command is not None and framework_facts(item).server_command.native)
         },
-        "_DISABLE_CUDA_GRAPH_FLAGS": bringup._DISABLE_CUDA_GRAPH_FLAGS,
     }
 
 

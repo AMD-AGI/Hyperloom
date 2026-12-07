@@ -1526,13 +1526,6 @@ def test_profile_server_args_sanitizer_degrades_on_unbalanced_quote():
     assert "--bar" in result
 
 
-def test_atom_disables_cuda_graphs_with_its_own_flag():
-    """atom's argparse knows ``--enforce-eager``, not sglang's ``--disable-cuda-graph``."""
-    from hyperloom.orchestrator.actions.executors.benchmark_run.bringup import _with_cuda_graph_disabled
-
-    assert _with_cuda_graph_disabled("--trust-remote-code", "atom") == "--trust-remote-code --enforce-eager"
-
-
 def test_server_args_env_name_atom():
     """atom maps to EXTRA_ATOM_ARGS (the atom branch sits before vllm to avoid substring collisions)."""
     from hyperloom.inference_optimizer.framework_registry import server_args_env_name

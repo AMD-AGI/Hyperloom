@@ -159,7 +159,6 @@ def test_a_run_that_succeeded_still_reports_its_engine_dying(tmp_path: Path) -> 
         recorder.begin_profile_run(attempt_reason=PROFILE_ATTEMPT_INITIAL),
         ProfileRunOutcome(
             status="succeeded",
-            disable_cuda_graph=False,
             profile_result=_profile_result(),
             server_liveness={"reports": 1, "server_died": 1, "server_outlived_teardown": 0},
         ),
@@ -267,7 +266,6 @@ def test_selfcert_scalars_reach_the_event_and_the_tables_do_not(tmp_path: Path) 
         recorder.begin_profile_run(attempt_reason=PROFILE_ATTEMPT_INITIAL),
         ProfileRunOutcome(
             status="succeeded",
-            disable_cuda_graph=False,
             profile_result=_profile_result(
                 trace_validate=_validate(),
                 trace_validate_path="/w/traces/selfcert.json",
@@ -313,7 +311,6 @@ def test_an_attempt_that_produced_no_trace_still_carries_its_patch_state(tmp_pat
         recorder.begin_profile_run(attempt_reason=PROFILE_ATTEMPT_INITIAL),
         ProfileRunOutcome(
             status="failed",
-            disable_cuda_graph=False,
             profile_result=None,
             failure={"stage": "profile", "error_class": "RuntimeError", "message": "boom"},
             instrumentation={
@@ -345,7 +342,6 @@ def test_a_successful_attempt_records_the_patchers_that_worked(tmp_path: Path) -
         recorder.begin_profile_run(attempt_reason=PROFILE_ATTEMPT_INITIAL),
         ProfileRunOutcome(
             status="succeeded",
-            disable_cuda_graph=False,
             profile_result=_profile_result(trace_validate=_validate()),
             instrumentation={
                 "check_id": "instrumentation_preflight",
@@ -374,14 +370,13 @@ def test_profile_runs_collapse_into_one_action(tmp_path: Path) -> None:
         recorder.begin_profile_run(attempt_reason=PROFILE_ATTEMPT_INITIAL),
         ProfileRunOutcome(
             status="failed",
-            disable_cuda_graph=False,
             profile_result=_profile_result(trace_health={"zero_ops": True, "issues": ["[7] no ops"], "checks": []}),
             failure={"stage": "profile_zero_ops", "error_class": "zero_ops", "message": "metadata-only trace"},
         ),
     )
     recorder.end_profile_run(
         recorder.begin_profile_run(attempt_reason=PROFILE_ATTEMPT_COMPUTE_BOUND),
-        ProfileRunOutcome(status="succeeded", disable_cuda_graph=True, profile_result=_profile_result()),
+        ProfileRunOutcome(status="succeeded", profile_result=_profile_result()),
     )
     recorder.adopt_profile_run(run_index=2, profile_result=_profile_result(), params={"reason": "kernel_followup"})
     recorder.finish_succeeded(
@@ -404,7 +399,6 @@ def test_profile_runs_collapse_into_one_action(tmp_path: Path) -> None:
     ]
     assert [row["effective"] for row in profile["runs"]] == [False, True]
     assert profile["effective_run_index"] == 2
-    assert profile["graph_capture_disabled"] is True
     assert profile["effective_run"]["trace"]["main_path"].endswith("merged-a.pt.trace.json.gz")
 
 
@@ -422,7 +416,7 @@ def test_the_recorder_numbers_each_half_and_times_each_run_from_its_begin(tmp_pa
     second_analysis = recorder.begin_analysis_run(attempt_reason=ANALYSIS_ATTEMPT_N26_RETRY)
     assert (first_profile, first_analysis, second_analysis) == (1, 1, 2)
     recorder.end_analysis_run(second_analysis, AnalysisRunOutcome(status="succeeded", trace_input="/w/traces/a.gz"))
-    recorder.end_profile_run(first_profile, ProfileRunOutcome(status="succeeded", disable_cuda_graph=False))
+    recorder.end_profile_run(first_profile, ProfileRunOutcome(status="succeeded"))
     recorder.finish_failed(phase="analysis", message="stop")
 
     action = _actions(tmp_path)[0]
@@ -925,7 +919,6 @@ def test_validate_lands_per_profile_attempt(tmp_path: Path) -> None:
         recorder.begin_profile_run(attempt_reason=PROFILE_ATTEMPT_INITIAL),
         ProfileRunOutcome(
             status="failed",
-            disable_cuda_graph=False,
             profile_result=_profile_result(
                 trace_validate={
                     "verdict": {"usable_by": [], "decode_conclusions_valid": None, "silently_wrong": False},
@@ -941,7 +934,6 @@ def test_validate_lands_per_profile_attempt(tmp_path: Path) -> None:
         recorder.begin_profile_run(attempt_reason=PROFILE_ATTEMPT_COMPUTE_BOUND),
         ProfileRunOutcome(
             status="succeeded",
-            disable_cuda_graph=False,
             profile_result=_profile_result(
                 trace_validate={
                     "verdict": {
@@ -984,7 +976,7 @@ def test_a_crash_after_the_profile_was_adopted_blames_the_analysis(tmp_path: Pat
     recorder.begin()
     recorder.end_profile_run(
         recorder.begin_profile_run(attempt_reason=PROFILE_ATTEMPT_INITIAL),
-        ProfileRunOutcome(status="succeeded", disable_cuda_graph=False, profile_result=_profile_result()),
+        ProfileRunOutcome(status="succeeded", profile_result=_profile_result()),
     )
     recorder.adopt_profile_run(run_index=1, profile_result=_profile_result(), params={"reason": "kernel_followup"})
     recorder.finish_crashed(RuntimeError("trace_analyze_handler blew up"))

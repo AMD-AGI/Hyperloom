@@ -11,7 +11,6 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
-from hyperloom.inference_optimizer.grid_server_args import with_capture_disabled
 
 log = logging.getLogger(__name__)
 
@@ -194,27 +193,3 @@ def _classify_cuda_graph_capture_failure(*texts: str) -> tuple[str, str]:
     if saw_pure_weak and not blob_has_oom and not blob_has_non_recoverable:
         return CUDA_GRAPH_CAPTURE_CONFIG, _CUDA_GRAPH_WEAK_MARKER
     return "", ""
-
-
-# Disable cuda-graph capture per framework: sglang uses --disable-cuda-graph, vllm uses the dotted
-# --compilation-config.cudagraph_mode NONE (which keeps inductor), atom still uses --enforce-eager.
-_DISABLE_CUDA_GRAPH_FLAGS = {
-    "sglang": "--disable-cuda-graph",
-    "vllm": "--compilation-config.cudagraph_mode NONE",
-    "atom": "--enforce-eager",
-    "llamacpp": "",  # llama-server takes no option for it
-}
-
-
-def _disable_cuda_graph_flag(framework: str) -> str:
-    """Return the framework-correct flag that disables cuda-graph capture."""
-    return _DISABLE_CUDA_GRAPH_FLAGS.get(
-        (framework or "").strip().lower(),
-        "--disable-cuda-graph",
-    )
-
-
-def _with_cuda_graph_disabled(extra_server_args: str, framework: str) -> str:
-    """Apply the framework-correct disable-cuda-graph flag once (idempotent)."""
-    flag = _disable_cuda_graph_flag(framework)
-    return with_capture_disabled(extra_server_args or "", flag) if flag else extra_server_args or ""
