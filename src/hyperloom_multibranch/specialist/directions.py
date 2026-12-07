@@ -23,6 +23,8 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+from hyperloom_multibranch.contracts.toolbox import WorkloadKind
+
 DIRECTIONS = (
     "Fast path checks: make sure every setting the recipe asks for and every patch really takes its fast path. Read "
     "the server.log of your branch's tests for what fell back: an eager or plain torch path, CUDA graphs off, a kernel "
@@ -207,11 +209,11 @@ SCRIPTABLE_DIRECTIONS = (
 )
 
 
-def session_directions(checkouts: Sequence[str], scriptable: bool = False) -> tuple[str, ...]:
-    """The directions a session deals whose worktrees hold ``checkouts``, the components built from their checkout:
-    those of a scriptable script when it runs one (``scriptable``), else those of a server built from its checkout when
-    there is one, else those of a framework run as installed."""
-    if scriptable:
+def session_directions(checkouts: Sequence[str], workload: WorkloadKind) -> tuple[str, ...]:
+    """The directions a session of ``workload`` deals whose worktrees hold ``checkouts``, the components built from
+    their checkout: those of a scriptable script for a scriptable workload, else those of a server built from its
+    checkout when there is one, else those of a framework run as installed."""
+    if workload is WorkloadKind.SCRIPTABLE:
         return SCRIPTABLE_DIRECTIONS
     return CHECKOUT_DIRECTIONS if checkouts else DIRECTIONS
 

@@ -492,7 +492,7 @@ def _specialist_runtime(
         judging,
         sessions,
         pacing=RuntimePacing(claim_ttl_seconds=CLAIM_TTL_SECONDS),
-        directions=session_directions(_checkout_built((workload.framework,)), workload.scriptable is not None),
+        directions=session_directions(_checkout_built((workload.framework,)), workload.kind),
     )
 
 

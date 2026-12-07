@@ -45,6 +45,7 @@ from hyperloom_multibranch.contracts.branch_log import BranchLogType
 from hyperloom_multibranch.contracts.fork import RepairRequest
 from hyperloom_multibranch.contracts.blackboard.records import BranchLogRecord, InboxItem
 from hyperloom_multibranch.contracts.sources import NativeTree
+from hyperloom_multibranch.contracts.toolbox import WorkloadKind
 from hyperloom_multibranch.rulegate.agentx import DECODE_SPEED_BELOW_ROOT, DECODE_SPEED_FLOOR_PCT, AgentXObjective
 from hyperloom_multibranch.rulegate.fix_case import CASE_SCRIPT
 from hyperloom_multibranch.specialist.directions import (
@@ -625,6 +626,12 @@ class RoleWorkload:
     def wait_slots(self) -> str:
         return "" if self.agentx is None else _AGENTX_WAIT_SLOTS
 
+    @property
+    def kind(self) -> WorkloadKind:
+        if self.scriptable:
+            return WorkloadKind.SCRIPTABLE
+        return WorkloadKind.INFERENCEX if self.agentx is None else WorkloadKind.AGENTX
+
 
 @dataclass(frozen=True)
 class RoleServer:
@@ -665,7 +672,7 @@ def role_prompt(
     role = _ROLE.format(
         workload=named,
         fake_gains=_fake_gains(),
-        directions=_direction_names(session_directions(server.checkouts, workload.scriptable)),
+        directions=_direction_names(session_directions(server.checkouts, workload.kind)),
         first_idea=_FIRST_IDEA_CHECKOUT if server.checkouts else _FIRST_IDEA_INSTALLED,
         gpu_rule=gpu_rule,
         **asdict(workload.grading),

@@ -26,9 +26,15 @@ from hyperloom_multibranch.contracts.blackboard.records import BranchLogRecord, 
 from hyperloom_multibranch.contracts.blackboard.vocab import InboxKind
 from hyperloom_multibranch.rulegate.agentx import DECODE_SPEED_BELOW_ROOT, DECODE_SPEED_FLOOR_PCT, AgentXObjective
 from hyperloom_multibranch.specialist import prompts
-from hyperloom_multibranch.specialist.directions import CHECKOUT_DIRECTIONS, DIRECTIONS, SCRIPTABLE_DIRECTIONS
+from hyperloom_multibranch.specialist.directions import (
+    CHECKOUT_DIRECTIONS,
+    DIRECTIONS,
+    SCRIPTABLE_DIRECTIONS,
+    session_directions,
+)
 from hyperloom_multibranch.contracts.blackboard.exhausted import EXHAUSTED_PREFIX, ExhaustedWhy
 from hyperloom_multibranch.contracts.sources import NativeTree, SourceRoot
+from hyperloom_multibranch.contracts.toolbox import WorkloadKind
 from hyperloom_multibranch.specialist.prompts import (
     ENTRY_CHARS,
     RECENT_ENTRIES,
@@ -363,6 +369,19 @@ def test_the_directions_of_a_checkout_built_server_name_no_answer():
 def test_the_directions_of_a_scriptable_script_are_distinct_and_name_no_answer():
     assert len({text.split(":")[0] for text in SCRIPTABLE_DIRECTIONS}) == len(SCRIPTABLE_DIRECTIONS) == 5
     assert [_handed_over(text) for text in SCRIPTABLE_DIRECTIONS] == [set()] * len(SCRIPTABLE_DIRECTIONS)
+
+
+@pytest.mark.parametrize(
+    ("kind", "checkouts", "dealt"),
+    [
+        (WorkloadKind.INFERENCEX, (), DIRECTIONS),
+        (WorkloadKind.AGENTX, ("vllm",), CHECKOUT_DIRECTIONS),
+        (WorkloadKind.SCRIPTABLE, (), SCRIPTABLE_DIRECTIONS),
+        (WorkloadKind.SCRIPTABLE, ("xdit",), SCRIPTABLE_DIRECTIONS),
+    ],
+)
+def test_a_session_deals_the_directions_of_its_workload_and_its_server(kind, checkouts, dealt):
+    assert session_directions(checkouts, kind) == dealt
 
 
 def test_each_prompt_is_versioned_by_its_own_text(monkeypatch):
