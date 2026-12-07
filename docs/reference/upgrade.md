@@ -333,11 +333,9 @@ These names are removed:
 These are no longer read. A setup that configures its gateway only through them
 has no LLM credential, and preflight stops, until you replace them:
 
-* `DEEPSEEK_API_KEY`, `DEEPSEEK_BASE_URL` and `DEEPSEEK_MODEL` as your input.
-  1.2.1 rewrote them into the standard variables with a "retired" warning; the
-  rewrite, preflight's loading of them from `.env` and the installers' `.env`
-  purge of them are gone. Configure a DeepSeek gateway like any other, with one
-  or both provider sides:
+* `DEEPSEEK_API_KEY`, `DEEPSEEK_BASE_URL`, `DEEPSEEK_MODEL`: configure a DeepSeek gateway like any other and delete
+  these lines (the DeepSeek Harness child interface is unchanged; `deepseek-v4-pro` is still implied on
+  `api.deepseek.com`):
 
   ```bash
   ANTHROPIC_BASE_URL=https://api.deepseek.com/anthropic
@@ -346,24 +344,10 @@ has no LLM credential, and preflight stops, until you replace them:
   OPENAI_API_KEY=<key>
   ```
 
-  On `api.deepseek.com` the model `deepseek-v4-pro` is still implied; for
-  another model set `CLAUDE_MODEL` and `CODEX_MODEL` (`DSH_MODEL` for the
-  DeepSeek Harness). Then delete the `DEEPSEEK_*` lines from `.env`. The DeepSeek
-  Harness child interface is unchanged: Hyperloom itself still sets
-  `DEEPSEEK_BASE_URL` / `DEEPSEEK_API_KEY` for the harness from the resolved
-  gateway. See [Authentication](authentication.md).
-* `HYPERLOOM_LLM_MODE`. `hyperloom setup` and the setup skill no longer write
-  it, and `install_baremetal.sh` always infers an Anthropic-only setup (Anthropic
-  credentials and no complete, distinct OpenAI route), as it did when the
-  variable was unset. An older `.env` that still carries the line differs in two
-  cases: `anthropic` no longer removes a complete, distinct OpenAI route, and
-  `openai` no longer keeps an incomplete one. Delete the line; to drop an
-  OpenAI route, delete its `OPENAI_*` lines.
-* `CLAUDE_CODE_USE_VERTEX`. It no longer counts as an Anthropic credential.
-  It only steered backend selection to Claude: it was never forwarded to
-  specialists or sandboxes, so a Vertex-only host picked Claude and every
-  specialist failed. Vertex is not supported; configure `ANTHROPIC_BASE_URL`
-  with a key. `CLAUDE_CODE_USE_BEDROCK` is unchanged.
+* `HYPERLOOM_LLM_MODE`: `install_baremetal.sh` always infers an Anthropic-only setup, as it did when the variable was
+  unset; delete the line (to drop an OpenAI route, delete its `OPENAI_*` lines).
+* `CLAUDE_CODE_USE_VERTEX`: Vertex is not supported (a Vertex-only host picked Claude and every specialist failed);
+  configure `ANTHROPIC_BASE_URL` with a key. `CLAUDE_CODE_USE_BEDROCK` is unchanged.
 
 ### Required: rename `XDIT_QUALITY_REF` to `HYPERLOOM_QUALITY_REF`
 
@@ -455,41 +439,18 @@ Pass `submit.sh --shared-mount <path>` or export `HL_SHARED_MOUNT`. Keep
 
 ### Required: settings that now take effect, or take effect differently
 
-Check these against your launchers; the variables are the same, what they do
-is not:
-
-* `--framework-path` (and `--benchmark-scripts-dir`, `--xdit-model-name`) now
-  wins over a stale `FRAMEWORK_REPO_PATH`, `<FW>_REPO_PATH` or `<FW>_DIR` export
-  on a fresh launch. 1.2.1 patched the exported tree while recording the flag's
-  path. A resume keeps the session's recorded framework root over such an
-  export; `--framework-path` still wins.
-* `HYPERLOOM_REASONING_EFFORT` now sets the Claude orchestrator's effort, as
-  documented (`medium` when unset), so a value set for the Codex roles applies
-  to Claude Orchestration too. `INFERENCE_OPTIMIZER_CLAUDE_EFFORT`,
-  `INFERENCE_OPTIMIZER_CLAUDE_ORCHESTRATION_EFFORT`,
-  `INFERENCE_OPTIMIZER_CLAUDE_THINKING` and `OPENAI_REASONING_EFFORT` are no
-  longer read; thinking stays adaptive.
-* `INFERENCE_OPTIMIZER_STRICT_STOP_REASON` is removed. A stop reason outside the
-  vocabulary is always recorded as `unknown` with a warning; it no longer
-  raises.
-* `HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=0` in `kernel-agent.env` is now
-  honoured: `install.sh` no longer rewrites it to `1`. The default stays on.
-* `AITER_ROOT_DIR` has only aiter's own meaning, the cpp_itfs build and cache
-  root (default `~/.aiter`). The Forge GEMM tuner no longer takes it as the
-  aiter source checkout or sets it for `kernelforge gemm-tune`; the source root
-  is where `aiter` imports from. If you pointed it at a source tree for Forge,
-  unset it.
-* `ANTHROPIC_CUSTOM_HEADERS` on the Claude SDK path expands only
-  `${ANTHROPIC_API_KEY}`, `${ANTHROPIC_AUTH_TOKEN}` and `${OPENAI_API_KEY}`, as
-  every other path does; any other `${VAR}` is no longer expanded.
-* Unset `HYPERLOOM_MN_SERVER_LOG_DIR` now means `<session>/runtime/server_logs`
-  for every multi-node backend. Infera used `$USER_DATA_PATH/server_logs`,
-  shared by every session; look for `server.log` and `gpu_metrics_*.csv` in the
-  session directory.
-* RayJob restarts apply `HYPERLOOM_MN_UNSET_FWD_ENV`, as Infera does, and a
-  round that forwards `SGLANG_ROCM_FUSED_DECODE_MLA` runs with its value.
-* A hosted app no longer copies `INFERENCE_OPTIMIZER_EXTRA_ENV` or
-  `INFERENCE_OPTIMIZER_SERVER_ARGS` from its own environment into the
+* `--framework-path` (and `--benchmark-scripts-dir`, `--xdit-model-name`) wins over a stale `FRAMEWORK_REPO_PATH`,
+  `<FW>_REPO_PATH` or `<FW>_DIR`; a resume keeps the tree the session recorded, which is the tree it patched.
+* `HYPERLOOM_REASONING_EFFORT` sets the Claude orchestrator's effort (`medium` when unset);
+  `INFERENCE_OPTIMIZER_CLAUDE_{EFFORT,ORCHESTRATION_EFFORT,THINKING}` and `OPENAI_REASONING_EFFORT` are gone.
+* `INFERENCE_OPTIMIZER_STRICT_STOP_REASON` is gone: an unknown stop reason is recorded as `unknown` with a warning.
+* `HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=0` in `kernel-agent.env` is honoured (`install.sh` no longer resets it).
+* `AITER_ROOT_DIR` is only aiter's build/cache root; Forge finds the aiter source where `aiter` imports from.
+* `${VAR}` in `ANTHROPIC_CUSTOM_HEADERS` / `OPENAI_CUSTOM_HEADERS` expands only `ANTHROPIC_API_KEY`,
+  `ANTHROPIC_AUTH_TOKEN` and `OPENAI_API_KEY`, on every path including Forge.
+* Unset `HYPERLOOM_MN_SERVER_LOG_DIR` means `<session>/runtime/server_logs` on every multi-node backend.
+* RayJob applies `HYPERLOOM_MN_UNSET_FWD_ENV` and a round's forwarded `SGLANG_ROCM_FUSED_DECODE_MLA`.
+* A hosted app no longer copies `INFERENCE_OPTIMIZER_EXTRA_ENV` / `INFERENCE_OPTIMIZER_SERVER_ARGS` into the
   measurement spec.
 
 ### Recommended: a `p50_interactivity` session also guards decode speed
@@ -588,92 +549,36 @@ sets `AITER_JIT_DIR` itself, say). To deploy:
 
 ### Recommended: drop variables Hyperloom no longer reads
 
-Hyperloom no longer reads these, so a value you set is silently ignored; each
-setting keeps the default it had when unset. Drop them from launchers, `.env`
+Nothing reads these any more; each setting keeps the default it had when unset. Drop them from launchers, `.env`
 and `kernel-agent.env`:
 
-* Optimizer CLI and preflight: `INFERENCE_OPTIMIZER_CATALOG_PROBE_URL`,
-  `INFERENCE_OPTIMIZER_CATALOG_PROBE_TIMEOUT_SEC`,
-  `INFERENCE_OPTIMIZER_EXPECTED_FRAMEWORK`, `EXPECTED_FRAMEWORK`,
-  `INFERENCE_OPTIMIZER_RUN_LOG`, `INFERENCE_OPTIMIZER_SATURATION_WITHIN_PCT`,
-  `MN_BACKEND` (use `INFERENCE_OPTIMIZER_MN_BACKEND` or `--mn-backend`),
-  `HYPERLOOM_DUAL_CHUNK_BACKEND`, `SGLANG_WATCHDOG_TIMEOUT`,
-  `SGLANG_CONTEXT_HEADROOM_TOKENS`, `SGLANG_CONTEXT_FLOOR_TOKENS`,
-  `INFERENCEX_BASE_URL`, `INFERENCEX_TIMEOUT_SEC`, `INFERENCEX_MAX_ATTEMPTS`,
-  `GEAK_CONFIG`, `GEAK_BASE_URL`, `FRAMEWORK_EXPLORER_DISK_MIN_GB`.
-* Orchestrator, profiling and TraceLens: `HYPERLOOM_PROFILE_MAX_ITERS`,
-  `HYPERLOOM_PROFILE_DELAY_ITERS`, `HYPERLOOM_PROFILE_DISABLE_CUDA_GRAPH`, `HYPERLOOM_RECIPE_SITES`,
-  `INFERENCE_OPTIMIZER_KV_METRICS`, `INFERENCE_OPTIMIZER_KV_SCRAPE_INTERVAL_SEC`,
-  `INFERENCE_OPTIMIZER_RUN_GRID_WARMUP`, `INFERENCE_OPTIMIZER_STEADY_STATE_MODE`,
-  `INFERENCE_OPTIMIZER_CHUNK_QUALITY_MIN_BUSY_RATIO`,
-  `INFERENCE_OPTIMIZER_AITER_CONFIG_CACHE_DIR`,
-  `INFERENCE_OPTIMIZER_TRAJECTORY_LLM_REVIEW`,
-  `INFERENCE_OPTIMIZER_SPECIALIST_AUTO_RETRY`,
-  `INFERENCE_OPTIMIZER_SPECIALIST_AUTO_RETRY_MAX`, `TRACELENS_SPLIT_NUM_STEPS`,
-  `TRACELENS_SPLIT_CONC`, `TRACELENS_SPLIT_OSL`, `TRACELENS_SPLIT_R`,
-  `TRACELENS_CAPTURE_FOLDER`, `TRACELENS_ARCH_BENCHMARK_TIMEOUT_SEC`,
-  `HYPERLOOM_TRACELENS_IDLE_PCT_THRESHOLD`,
-  `HYPERLOOM_TRACELENS_MIN_COMPUTE_PCT_THRESHOLD`, `TRACELENS_REPO`,
-  `TRACELENS_REF` (TraceLens is cloned at the pinned commit), `DSL2_ROOT`
-  (`FLYDSL_ROOT` stays), `GPU_MEMORY_UTILIZATION` as the GEAK handoff fallback,
-  `ENABLE_TORCH_COMPILE` as a point-environment fallback.
-* GEMM kernel lane: `FORGE_GEMM_TUNE_MP`, `FORGE_GEMM_TUNE_KB_CURRENT_LIB`,
-  `HYPERLOOM_GEMM_TUNING_TIMEOUT_SEC`, `HYPERLOOM_GEMM_ALIGN_SHAPES`,
-  `HYPERLOOM_GEMM_ALIGN_MAX_SHAPES`, `HYPERLOOM_GEMM_TUNE_SEC_PER_SHAPE`,
+* Optimizer and preflight: `INFERENCE_OPTIMIZER_{CATALOG_PROBE_URL,CATALOG_PROBE_TIMEOUT_SEC,EXPECTED_FRAMEWORK,RUN_LOG,SATURATION_WITHIN_PCT}`,
+  `EXPECTED_FRAMEWORK`, `MN_BACKEND`, `HYPERLOOM_DUAL_CHUNK_BACKEND`, `SGLANG_WATCHDOG_TIMEOUT`, `SGLANG_CONTEXT_*`,
+  `INFERENCEX_{BASE_URL,TIMEOUT_SEC,MAX_ATTEMPTS}`, `GEAK_CONFIG`, `GEAK_BASE_URL`, `FRAMEWORK_EXPLORER_DISK_MIN_GB`.
+* Profiling and TraceLens: `HYPERLOOM_PROFILE_{MAX_ITERS,DELAY_ITERS,DISABLE_CUDA_GRAPH}`, `HYPERLOOM_RECIPE_SITES`,
+  `TRACELENS_SPLIT_*`, `TRACELENS_{CAPTURE_FOLDER,ARCH_BENCHMARK_TIMEOUT_SEC,REPO,REF}`, `HYPERLOOM_TRACELENS_*_THRESHOLD`,
+  `INFERENCE_OPTIMIZER_{KV_METRICS,KV_SCRAPE_INTERVAL_SEC,RUN_GRID_WARMUP,STEADY_STATE_MODE,CHUNK_QUALITY_MIN_BUSY_RATIO,AITER_CONFIG_CACHE_DIR,TRAJECTORY_LLM_REVIEW,SPECIALIST_AUTO_RETRY*}`,
+  `DSL2_ROOT`, and `GPU_MEMORY_UTILIZATION` / `ENABLE_TORCH_COMPILE` as fallbacks.
+* GEMM kernel lane: `FORGE_GEMM_TUNE_{MP,KB_CURRENT_LIB}`, `HYPERLOOM_GEMM_{TUNING_TIMEOUT_SEC,ALIGN_*,TUNE_SEC_PER_SHAPE}`,
   `HL_KERNEL_PATCH_BUDGET`.
-* KernelForge: `FORGE_AGENT_API_MAX_RESUMES`,
-  `FORGE_AGENT_API_RETRY_BASE_SEC`, `FORGE_AGENT_API_RETRY_MAX_SEC`,
-  `FORGE_AGENT_API_RETRY_DEADLINE_SEC`, `FORGE_AGENT_TIMEOUT_SEC`,
-  `FORGE_AGENT_PRECHECK`, `FORGE_AGENT_FALLBACK_PROVIDER`,
-  `FORGE_AGENT_OPTIONS_JSON`, `KERNELFORGE_DEFER_KNOWLEDGE_MAPS`,
-  `KERNEL_WORKSPACE` (every Forge command takes `--workspace`),
-  `FORGE_PERMISSION_MODE`, `FORGE_KERNEL_BACKEND` (use `--kernel-backend`),
-  `FORGE_PROFILE_TIMEOUT_SEC` (use `--profile-timeout-sec`),
-  `FORGE_FINALIZE_RESERVE_SEC`, `FORGE_SALVAGE_RESERVE`,
-  `FORGE_TUNE_TASK_TIMEOUT`, `FORGE_FAULTED_BLOCKLIST`,
-  `FORGE_MOE_DEMAND_DISABLE`, `FORGE_MOE_TRITON_MAX_CONFIGS`,
-  `FORGE_SCRIPT_PROBE_CACHE`, `FORGE_SPLITK_TRIAL`, `FORGE_MAX_SPLITK`,
-  `FORGE_TIER3_ALLOW`, `FORGE_TIER3_DISABLE`, `FORGE_TIER3_MIN_MISSES`
-  (`FORGE_TIER3_TRUSTED` stays), `FORGE_LOCAL_KNOWLEDGE`, `FORGE_MAX_FUSIONS`,
-  `FORGE_FUSION_VENDOR`, `FORGE_HARNESS_ALIGN_ATTEMPTS`,
-  `FORGE_FUSION_DISCOVERY_TURNS`, `FORGE_FUSION_LLM_ATTEMPTS`,
-  `FORGE_FUSION_AUTHOR_ATTEMPTS`, `FORGE_FUSION_LLM_RETRY_BASE_SEC`,
-  `FORGE_FUSION_LLM_RETRY_MAX_SEC`, `FORGE_FUSION_AGENT_TIMEOUT_SEC`,
-  `FORGE_LLM_RETRY_DEADLINE_SEC`, `FORGE_KB_WARMSTART_TOP_K`,
-  `FORGE_KB_WARMSTART_MIN_SPEEDUP`, `FORGE_KB_WARMSTART_BUDGET_SEC`,
-  `PR_KB_TIMEOUT_SEC`, `PR_KB_BUDGET_SEC`, `PR_KB_TOP_K`,
-  `PR_KB_CANDIDATE_CAP`, `PR_KB_MIN_WORTH`, `PR_KB_FALLBACK_MIN_WORTH`,
-  `PR_KB_MAX_BYTES`, `HL_TUNABLEOP_VERBOSE`.
-* Multi-node: `HYPERLOOM_MN_WORKER_PORT` (pods serve on 30000),
-  `HYPERLOOM_MN_SERVER_LOG_PATH`, `INFERENCE_OPTIMIZER_MN_BENCH_WARMUP`,
-  `HYPERLOOM_MN_RESUME_PROBE_TIMEOUT_S`, `HYPERLOOM_MN_POD_PYTHON`,
-  `HYPERLOOM_MN_KILL_WAIT_S`, `HYPERLOOM_MN_GPU_SAMPLE_INTERVAL_S`,
-  `RAY_NODES_DISCOVERY_TIMEOUT_SEC`, `SGLANG_HEALTH_PROBE_TIMEOUT_SEC`,
-  `RAYJOB_DIST_INIT_PORT` (29500; `--dist-init-port` still overrides).
-* Knowledge base and hosted runs: `HYPERLOOM_KB_AUTO_PUSH` (manual `push` and
-  `pull` stay), `HYPERLOOM_PR_MONITOR_ENABLED` (the monitor is always on);
-  a hosted app no longer strips `HYPERLOOM_MCP_PUBLIC_URL`,
-  `HYPERLOOM_RESULT_ARCHIVE` or `HYPERLOOM_SANDBOX_WORKSPACE`, which no host
-  sets.
-* Provenance: `HYPERLOOM_GRAPH_MODE`, `GRAPH_MODE`, `MODEL_REVISION`,
-  `HYPERLOOM_SERVER_ARGS`, `SERVER_ARGS`, `HYPERLOOM_GIT_SHA` (use
-  `HYPERLOOM_CODE_REVISION`), `CONTAINER_IMAGE`, `HYPERLOOM_IMAGE`. The
-  breakdown's `metadata.session.image`, always `null` before, is now filled
-  from `HYPERLOOM_ACTIVE_IMAGE_REF`; keep exporting `HYPERLOOM_IMAGE` on the
-  host if your own `docker run` line uses it.
-* Install, Slurm and GEAK: `HYPERLOOM_ROOT` and `HYPERLOOM_GEAK_SRC` (the
-  multi-node `install-geak`, which bootstrap runs, installs from `--geak-src`,
-  else `$GEAK_ROOT`), `HL_EXTRA_MOUNTS`, and `LLM_MODEL`,
-  `CURSOR_DEFAULT_MODEL`, `GBRAIN_BASE_URL`, `GBRAIN_TOKEN` in the Slurm
-  `proxy.env`.
+* KernelForge: `FORGE_AGENT_API_*`, `FORGE_AGENT_{TIMEOUT_SEC,PRECHECK,FALLBACK_PROVIDER,OPTIONS_JSON}`, `FORGE_FUSION_*`
+  retry/attempt/turn/timeout knobs, `FORGE_LLM_RETRY_DEADLINE_SEC`, `FORGE_KB_WARMSTART_*`, `PR_KB_*`,
+  `FORGE_TIER3_{ALLOW,DISABLE,MIN_MISSES}` (`FORGE_TIER3_TRUSTED` stays), `FORGE_PERMISSION_MODE`, `FORGE_KERNEL_BACKEND`
+  (use `--kernel-backend`), `FORGE_PROFILE_TIMEOUT_SEC` (use `--profile-timeout-sec`), `KERNEL_WORKSPACE` (use
+  `--workspace`), `KERNELFORGE_DEFER_KNOWLEDGE_MAPS`, and `FORGE_{FINALIZE_RESERVE_SEC,SALVAGE_RESERVE,TUNE_TASK_TIMEOUT,FAULTED_BLOCKLIST,MOE_DEMAND_DISABLE,MOE_TRITON_MAX_CONFIGS,SCRIPT_PROBE_CACHE,SPLITK_TRIAL,MAX_SPLITK,LOCAL_KNOWLEDGE,MAX_FUSIONS,FUSION_VENDOR,HARNESS_ALIGN_ATTEMPTS}`,
+  `HL_TUNABLEOP_*`.
+* Multi-node: `HYPERLOOM_MN_{WORKER_PORT,SERVER_LOG_PATH,RESUME_PROBE_TIMEOUT_S,POD_PYTHON,KILL_WAIT_S,GPU_SAMPLE_INTERVAL_S}`,
+  `INFERENCE_OPTIMIZER_MN_BENCH_WARMUP`, `RAY_NODES_DISCOVERY_TIMEOUT_SEC`, `SGLANG_HEALTH_PROBE_TIMEOUT_SEC`,
+  `RAYJOB_DIST_INIT_PORT` (`--dist-init-port` still overrides).
+* Knowledge base, hosted and provenance: `HYPERLOOM_KB_AUTO_PUSH` (manual `push`/`pull` stay),
+  `HYPERLOOM_PR_MONITOR_ENABLED` (always on), `HYPERLOOM_{GRAPH_MODE,SERVER_ARGS,GIT_SHA,IMAGE}`, `GRAPH_MODE`,
+  `SERVER_ARGS`, `MODEL_REVISION`, `CONTAINER_IMAGE` (the breakdown `image` now comes from `HYPERLOOM_ACTIVE_IMAGE_REF`).
+* Install and Slurm: `HYPERLOOM_ROOT`, `HYPERLOOM_GEAK_SRC` (`install-geak` uses `--geak-src`, else `$GEAK_ROOT`),
+  `HL_EXTRA_MOUNTS`, and `LLM_MODEL`, `CURSOR_DEFAULT_MODEL`, `GBRAIN_*` in the Slurm `proxy.env`.
 
-Hyperloom also stops writing these; a script of yours that read them must
-stop: `LLM_API_BASE` (preflight), `VLLM_IMAGE_UPSTREAM_SHA` and
-`VLLM_IMAGE_BASELINE_SHA` (`kernel-agent.env`; the `refs/hyperloom/*` refs
-hold the SHAs), `HYPERLOOM_SETUP_LLM_MODE`, `HYPERLOOM_ROOT`,
-`HYPERLOOM_WHEEL_REPO` and `HYPERLOOM_WHEEL_TAG` in `.env` (still read from the
-process environment), and `HYPERLOOM_QUANTIZATION_SKIPPED` (read the
-`QUANTIZATION_SKIPPED:` line on stdout).
+Hyperloom also stops writing `LLM_API_BASE`, `VLLM_IMAGE_{UPSTREAM,BASELINE}_SHA`, `HYPERLOOM_SETUP_LLM_MODE`,
+`HYPERLOOM_WHEEL_{REPO,TAG}` (to `.env`) and `HYPERLOOM_QUANTIZATION_SKIPPED` (read the `QUANTIZATION_SKIPPED:` stdout
+line instead).
 
 ### Recommended: always-empty record fields are removed
 
