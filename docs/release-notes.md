@@ -44,6 +44,35 @@ it.
   kind's key does not cover (any deletion, for Triton and FlyDSL) published
   under the shared key and now publishes under its tree's own key.
 
+- **A restarted hosted session no longer warns that its runners never found
+  the compiled-code cache warm when earlier results did.** The closing warning
+  `jit cache: ... none of the session's N archived test result(s) found the
+  cache warm` now judges every result the session's journal accepted, read
+  from the archived manifests' `jit_cache` block, instead of only the results
+  the closing process accepted, so a session whose app restarted no longer
+  warns because its last process saw only cold tests. The warning states how
+  many archived results it judged; the contribution count it names is still
+  the closing process's.
+
+- **A card holder seen for a moment no longer throws away a finished test.**
+  Enforcing, when a look during or after the test finds a holder outside the
+  test, the card watch reads the cards again every 0.5 s for up to 6 s from
+  that first read, and ends the test and refuses the result only if the
+  holder is still there. The watch's settle is the only one on that path
+  (the census reads once per look; the card pool still settles its own
+  reads), so 6 s is the whole spare: a holder listed longer is refused. A
+  holder gone by then (such as a process that opened the cards in the second
+  the server shut down) is not dropped: the card statement says `clean`, and
+  `status.json` carries the note `CARD GUARD DID NOT REFUSE` with what the
+  first read saw, the card, when, and "gone when read again". A holder first
+  seen by the look after a test that completed (its measured work done, its
+  server stopped) is kept with the same note and a `foreign` card statement;
+  after a test that failed it is refused as `foreign_process_on_card` as
+  before, since it may be the failure's cause. Observe mode is unchanged: it does not read again and records
+  every holder the first read finds. The toolbox warning of a `foreign` result
+  now reads `foreign_process_on_card, a process outside the test was seen on
+  its cards and the result kept: <reason>`.
+
 - **A multi-branch session no longer writes a dashboard.** EXPLORE no longer
   rebuilds `MB-dashboard/dashboard.html` and `dashboard.json` after each judge
   call, CLOSE and `final-only` no longer write them, `MB-report.json` drops
