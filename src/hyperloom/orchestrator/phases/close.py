@@ -231,7 +231,6 @@ class ClosePhase(CoordinatorCollaborator):
             self.session_dir,
             failure_streak=state.baseline_failure_streak,
             total_failures=state.baseline_total_failures,
-            arg_error_streak=state.baseline_arg_error_streak,
         )
 
     async def _record_close_final_recipe(self) -> None:
