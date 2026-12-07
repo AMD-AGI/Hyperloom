@@ -529,7 +529,7 @@ def build_hosted_toolbox(
         boot_budget_sec=options.boot_budget_sec,
         workload_kind=acceptance.workload_kind,
     )
-    executor.smoke = merge_smoke_from(os.environ)
+    executor.smoke = merge_smoke_from(os.environ, spec.card)
     toolbox = HostedToolbox(
         session_stores(
             blackboard, directory, inputs.run_id, native.driver if native else None, inputs.session_id or ""
