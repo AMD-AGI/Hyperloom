@@ -79,7 +79,7 @@ def add_inspect_arguments(insp: argparse.ArgumentParser) -> None:
         "--host",
         default="127.0.0.1",
         help="Bind address. Default: 127.0.0.1; reach it from a laptop with kubectl port-forward. The Inspector has "
-        "no authentication. A wildcard address (0.0.0.0, ::) serves requests whose Host names localhost, as a "
+        "no authentication. The wildcard address 0.0.0.0 serves requests whose Host names localhost, as a "
         "port-forward's does, and so serves the session's prompts, logs and artifacts to any client on the network "
         "that sends that Host. Another address serves them to anyone who can reach it. A warning says so.",
     )

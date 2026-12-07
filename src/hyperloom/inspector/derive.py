@@ -63,6 +63,17 @@ STALE_RUNNER = {"stale", "partial", _CRASHED, "crash", "timeout", "killed"}
 # producer and fail when a token changes.
 _SUBPROCESS_FAILURES = ("subprocess_timeout", "subprocess_stale_heartbeat", "subprocess_error", "subprocess_exit_code")
 _CLEAN_EXIT = "subprocess_exit_code:0"
+# A variant's slot directory, named by one of its two writers: explore.py's ``v<NN>_<slug>`` and the grid runner's
+# ``variant_<NN>_<slug>`` (_grid_base.variant_slot, which integrate_patch runs on its task's run directory), with
+# ``{index:02d}`` digits and session_paths.variant_slug's slug. The Inspector may not import the orchestrator; the
+# health contract tests build both slots with their writers and fail when a name changes.
+_VARIANT_SLOT = re.compile(r"(?:v|variant_)\d{2,}_(?P<slug>.+)")
+
+
+def variant_slot_slug(dir_name: str) -> str | None:
+    """The variant slug of a slot directory named *dir_name*, matched whole; None for any other directory."""
+    m = _VARIANT_SLOT.fullmatch(dir_name)
+    return m["slug"] if m else None
 
 
 def state_summary(state: dict | None) -> dict:
@@ -298,15 +309,6 @@ def _has_latency(latency: dict) -> bool:
 # the Inspector may not import the orchestrator (the import-linter layers and acyclic contracts), and _grid_base would
 # add about half a second to its start; test_discarded_rounds_are_not_points reads the producer's constants.
 DISCARDED_ROUND_DIRS = frozenset({"warmup_round", "mn_warmup"})
-# A grid variant's slot directory: v<NN>_<session_paths.variant_slug(name)>, with two or more digits as explore.py and
-# _grid_base.variant_slot write {index:02d}.
-_VARIANT_SLOT = re.compile(r"v\d{2,}_(?P<slug>.+)")
-
-
-def variant_slot_slug(dir_name: str) -> str | None:
-    """The variant slug of a grid slot directory named *dir_name*, matched whole; None for any other directory."""
-    m = _VARIANT_SLOT.fullmatch(dir_name)
-    return m["slug"] if m else None
 
 
 def benchmark_point(parts: tuple[str, ...], raw: Any, mtime: float | None) -> dict | None:

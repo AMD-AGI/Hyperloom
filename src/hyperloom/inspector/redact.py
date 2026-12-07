@@ -16,6 +16,7 @@ Inspector's own (URL credentials, ``x-api-key``).
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Callable
 from typing import Any
@@ -89,6 +90,36 @@ def redact_text(text: str) -> str:
     text = _ENV_ASSIGN.sub(_mask_named, text)
     text = _FLAG.sub(_mask_named, text)
     return _URL_CRED.sub(lambda m: f"{m.group(1)}{m.group(2)}:{MASK}@", text)
+
+
+def redact_lines(text: str) -> str:
+    """Mask *text* that may hold JSON lines, as a log or a specialist's ``process.log`` does: a line that is a JSON
+    object is masked by key and its strings after decoding, since JSON escaping (a line break written ``\\n``, a quote
+    written ``\\"``) hides a credential from the patterns; each run of other lines is masked by pattern as one block,
+    so a pattern that spans a line break still matches."""
+    out: list[str] = []
+    plain: list[str] = []
+    for line in text.splitlines(keepends=True):
+        obj = _json_object(line)
+        if obj is None:
+            plain.append(line)
+            continue
+        out.append(redact_text("".join(plain)))
+        plain = []
+        ending = line[len(line.rstrip("\r\n")) :]
+        out.append(json.dumps(redact(obj), ensure_ascii=False) + ending)
+    out.append(redact_text("".join(plain)))
+    return "".join(out)
+
+
+def _json_object(line: str) -> dict | None:
+    if not line.lstrip().startswith("{"):
+        return None
+    try:
+        value = json.loads(line)
+    except json.JSONDecodeError:
+        return None
+    return value if isinstance(value, dict) else None
 
 
 def is_secret_key(key: str) -> bool:
