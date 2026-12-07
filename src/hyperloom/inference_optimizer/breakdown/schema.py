@@ -621,7 +621,6 @@ class V6BaselineProgress(TypedDict, total=False):
 
     failure_streak: int
     total_failures: int
-    arg_error_streak: int
 
 
 class V6GeakCandidate(TypedDict, total=False):

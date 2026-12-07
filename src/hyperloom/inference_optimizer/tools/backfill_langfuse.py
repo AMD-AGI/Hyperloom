@@ -9,7 +9,7 @@ path mirrors calls into Langfuse while a run is in flight, this CLI replays
 one finished session's ``reports/trace/`` after the fact. Both share the same
 projection (:mod:`hyperloom.inference_optimizer.trace.langfuse_mapping`), so the spans
 this CLI does emit are shaped like the live ones. Not replayed here:
-specialist-intel, forge-step, GEMM-tuning and trajectory
+specialist-intel, GEMM-tuning and trajectory
 (``reports/trace/trajectory/*.jsonl``) spans, which only the live emitter's
 ``flush_session`` backfills.
 

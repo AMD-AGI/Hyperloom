@@ -43,6 +43,16 @@ it.
   read only for every kind. One narrowing: a test that only deletes files a
   kind's key does not cover (any deletion, for Triton and FlyDSL) published
   under the shared key and now publishes under its tree's own key.
+
+- **A multi-branch session no longer writes a dashboard.** EXPLORE no longer
+  rebuilds `MB-dashboard/dashboard.html` and `dashboard.json` after each judge
+  call, CLOSE and `final-only` no longer write them, `MB-report.json` drops
+  `exports.dashboard` and `MB-report.md` its `Dashboard:` line. Nothing in a
+  session read the page: the judge, the open areas and the playbook read the
+  blackboard. `MB-reports/frontier.jsonl` no longer gets a second line after
+  each judge call from the rebuild. `MB-reports/session_breakdown.json` and
+  `MB-scheduling/MB-decisions.jsonl` are written as before. See
+  [Upgrade](reference/upgrade.md).
 - **A hosted result carries aiperf's diagnostic exports gzipped.** The
   runner replaces `server_metrics_export.json` and
   `profile_export_aiperf_timeslices.csv` / `.json` in each round's

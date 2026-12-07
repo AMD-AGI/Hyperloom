@@ -122,8 +122,6 @@ PROBATION_TESTS = HORIZON_TESTS
 #: What of the safety envelope holds a branch (:func:`envelope_hold`), named as the scheduler names its holds.
 PROBATION_HOLD = "probation"
 STRANDED_HOLD = "stranded_lead"
-#: What holds a branch outside the envelope: a candidate of it waiting for its confirm.
-PENDING_CONFIRM_HOLD = "pending_confirm"
 
 
 @dataclass(frozen=True)
@@ -590,7 +588,7 @@ class FrontierScoring(ProgressQuery):
     def _append(path: Path, data: bytes) -> None:
         # Losing a round of the log costs the record one round; the scheduler's decision must not wait on it.
         try:
-            # 664 below shared storage: a later leg's final-only appends to it
+            # 664 below shared storage: a resumed leg appends to it
             with os.fdopen(open_shared_append(path, make_parents=True), "ab") as handle:
                 handle.write(data)
         except OSError as exc:
@@ -612,7 +610,6 @@ __all__ = [
     "OBSERVATION_FLOOR_PCT",
     "OBSERVATION_SECONDS",
     "PENDING_COMPONENT",
-    "PENDING_CONFIRM_HOLD",
     "PROBATION_COMPONENT",
     "PROBATION_HOLD",
     "PROBATION_SHARE",

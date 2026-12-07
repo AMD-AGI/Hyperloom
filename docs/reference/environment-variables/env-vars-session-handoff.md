@@ -21,7 +21,7 @@ package to populate `session_breakdown.json` for downstream consumers.
 Primary switch (default off) for live Langfuse trace push.
 
 - **SDK install**: when this flag is on, `src/hyperloom/inference_optimizer/assets/install.sh` auto-installs the optional `langfuse` SDK on demand and skips it entirely when off — no separate `pip install '...[trace]'` is required.
-- **Live push**: when set to `1/true/yes/on` and the three `LANGFUSE_*` credentials are present, every in-process LLM call is mirrored into Langfuse while the run is live. A session-end flush backfills calls still missing their token or text half, the recipe-KB, specialist-intel, Forge-step, GEMM-tuning and trajectory logs, and KEEP/REVERT decision Scores.
+- **Live push**: when set to `1/true/yes/on` and the three `LANGFUSE_*` credentials are present, every in-process LLM call is mirrored into Langfuse while the run is live. A session-end flush backfills calls still missing their token or text half, the recipe-KB, specialist-intel, GEMM-tuning and trajectory logs, and KEEP/REVERT decision Scores.
 - **Local ledger**: `reports/trace/*.jsonl` is always written regardless of this flag. If the SDK is unavailable, live push degrades to a no-op.
 - **Correlation**: the Langfuse trace ID and `session_id` grouping are derived from `claw_session_id` (env `CLAW_SESSION_ID`), falling back to the internal session ID for standalone runs. Live push and the offline `backfill_langfuse` CLI collapse onto one trace per Primus-Claw session.
 - **Span layout**: `trace → phase span (PRELUDE/ENABLEMENT/FRAMEWORK_AGENT/KERNEL_AGENT/CYCLE_END/…) → agent span (component: orchestration/kernel/specialist/geak/forge/…) → Generation`. Each KEEP/REVERT/`gain_pct` Score attaches to the agent span that produced the decision, with a trace-level fallback when no matching span exists.
@@ -55,7 +55,7 @@ Primary switch (default off) for live Langfuse trace push.
   recovery tool only when live push did not run.
 * **`flush_session` is idempotent, and retries only what failed**: the
   session-end reconcile runs as named steps (leftover halves,
-  recipe-KB audit, specialist intel, forge steps, GEMM tuning, trajectory,
+  recipe-KB audit, specialist intel, GEMM tuning, trajectory,
   decision scores, span close, final SDK flush). Every call runs every step,
   and each step sends only what is still owed, so a duplicated CLOSE step
   won't double-push, a row that failed is retried by the next call, and a
@@ -67,7 +67,7 @@ Primary switch (default off) for live Langfuse trace push.
   same trace. `rows_sent` maps each
   append-only log, by its path under the session directory, to how many of its
   rows were sent: the `trajectory/*.jsonl` shards, the
-  recipe-KB audit, specialist intel, forge steps and GEMM tuning logs. A call
+  recipe-KB audit, specialist intel and GEMM tuning logs. A call
   sends only the rows past that count, advancing it one row at a time and
   stopping at the first row it could not send, so that row is retried by the
   next call or the next leg. `decision_trace.jsonl` is rewritten ts-sorted on
