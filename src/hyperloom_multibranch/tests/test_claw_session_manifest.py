@@ -50,7 +50,7 @@ async def _resume(stage: Stage) -> Stage:
     persisted = await asyncio.to_thread(resumable_run, stage.layout.root)
     resumed = _resumed(stage, persisted.settings)
     with resumed._polls_on_virtual_time():
-        deadline = resume_deadline(resumed.layout, resumed.time.now()).until
+        deadline = resume_deadline(resumed.layout, resumed.time.now())
         await resumed._session().resume(persisted.ended, deadline)
     return resumed
 

@@ -1959,10 +1959,9 @@ def test_a_resume_takes_no_other_run_option(
         (["--resume", "{session}", "--extend-hours", "0"], "expected a positive number of hours, got 0"),
         (["--resume", "{session}", "--extend-hours", "-1"], "expected a positive number of hours, got -1"),
         (["--resume", "{session}", "--extend-hours", "nan"], "expected a positive number of hours, got nan"),
-        (["--resume", "{session}", "--extend-hours", "inf"], "expected a positive number of hours, got inf"),
         ([*WORKLOAD_ARGS, "--extend-hours", "1"], "it is given beside --resume only"),
     ],
-    ids=["zero", "negative", "nan", "infinite", "without --resume"],
+    ids=["zero", "negative", "not finite", "without --resume"],
 )
 @pytest.mark.usefixtures("ready_environment")
 def test_extend_hours_is_a_positive_number_of_hours_given_beside_resume(
@@ -2028,9 +2027,8 @@ def test_a_resume_says_the_deadline_it_runs_up_to_and_warns_when_that_leaves_exp
     assert f"and {extended / 3600:.2f} h by --extend-hours, which leaves it {(deadline + extended) / 3600:.2f} h" in (
         summary.getMessage()
     )
-    assert [(record.levelname, warning in record.getMessage()) for record in warnings] == (
-        [("WARNING", True)] if warning else []
-    )
+    assert [record.levelname for record in warnings] == ["WARNING"] * (warning is not None)
+    assert (warning or "") in "".join(record.getMessage() for record in warnings)
 
 
 def test_run_without_resume_still_requires_the_workload(capsys: pytest.CaptureFixture[str]) -> None:

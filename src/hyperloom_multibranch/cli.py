@@ -417,13 +417,7 @@ def resume(
     explore cap, and its conc sweep starting no test that would end past ``grant``'s tests end."""
 
     cap, end = (None, None) if grant is None else (grant.explore_cap, grant.tests_end_by)
-    return _over_session(
-        persisted,
-        ready,
-        lambda session, ended: session.resume(ended, until.until, cap, until.extended_seconds),
-        announce,
-        end,
-    )
+    return _over_session(persisted, ready, lambda session, ended: session.resume(ended, until, cap), announce, end)
 
 
 #: What a run over a session directory runs on the session it builds there, given how that session ended.

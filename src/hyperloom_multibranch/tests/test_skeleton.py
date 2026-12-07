@@ -145,6 +145,7 @@ from hyperloom_multibranch.scheduling.local_peers import workload_rule
 from hyperloom_multibranch.scheduling.manifest import read_manifest
 from hyperloom_multibranch.scheduling.resumption import (
     PersistedRun,
+    ResumeDeadline,
     ResumeRefused,
     persisted_run,
     resumable_run,
@@ -608,12 +609,12 @@ class Stage:
         runs them; by default up to the deadline ``run --resume`` gives, moved by the time the session was down and by
         ``extend_hours``."""
 
-        extended = 0.0
         if deadline is None:
-            given = resume_deadline(self.layout, self.time.now(), extend_hours)
-            deadline, extended = given.until, given.extended_seconds
+            until = resume_deadline(self.layout, self.time.now(), extend_hours)
+        else:
+            until = ResumeDeadline(deadline)
         with self._polls_on_virtual_time():
-            return await self._session().resume(ended, deadline, None, extended)
+            return await self._session().resume(ended, until)
 
     @contextlib.contextmanager
     def _polls_on_virtual_time(self) -> Iterator[pytest.MonkeyPatch]:
