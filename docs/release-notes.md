@@ -29,6 +29,20 @@ it.
   `xdit.sh` reads `HYPERLOOM_QUALITY_REF_WRITE`. An operator script that
   still reads or exports the `XDIT_` names must switch to the `HYPERLOOM_`
   ones.
+- **A published TunableOp GEMM win replays with its tuned results.** A
+  `vllm_dense_tunableop` KEEP is now loaded through PyTorch's own variables
+  (`PYTORCH_TUNABLEOP_ENABLED=1`, `PYTORCH_TUNABLEOP_TUNING=0`,
+  `PYTORCH_TUNABLEOP_FILENAME`) rather than a generated `sitecustomize` on
+  `PYTHONPATH` driven by `HL_TUNABLEOP_MODE` / `HL_TUNABLEOP_FILE`. Its results
+  file travels with the published Recipe as an artifact the way the
+  `AITER_CONFIG_*` tables do, and warm replay points
+  `PYTORCH_TUNABLEOP_FILENAME` at the downloaded copy, which it also places
+  under each device-ordinal name PyTorch reads (`<name>0.csv` …
+  `<name>7.csv`). Before, publishing dropped the file path and the
+  `sitecustomize`, so a replay carried only `HL_TUNABLEOP_MODE=candidate`
+  and served untuned. A proposal or grid variant that names a
+  `PYTORCH_TUNABLEOP_FILENAME` not on disk is now refused like an
+  `AITER_CONFIG_*` one.
 - **A hosted result carries aiperf's diagnostic exports gzipped.** The
   runner replaces `server_metrics_export.json` and
   `profile_export_aiperf_timeslices.csv` / `.json` in each round's

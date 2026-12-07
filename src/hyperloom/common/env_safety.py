@@ -33,6 +33,7 @@ from hyperloom.common.outside_facts import (
     ENV_RANDOM_RANGE_RATIO,
     ENV_RUN_EVAL,
     ENV_TP,
+    TUNABLEOP_TABLE_ENV,
 )
 from hyperloom.common.url_userinfo import CREDENTIALED_URL_RE
 from hyperloom.common.visible_devices import GPU_MASK_ENV_NAMES
@@ -536,8 +537,10 @@ def filter_untrusted_env_mapping(
 # Env vars whose value names the config files the serving stack reads unconditionally: aiter's tuned-GEMM loader
 # skips its merge default and reads exactly the AITER_CONFIG_* list when one is set, so a value with nothing loadable
 # in it kills the server at config load instead of falling back to the default table. Values that are not file paths
-# (e.g. geak's JSON-payload AITER_CONFIG) do not carry the trailing underscore and stay untouched.
+# (e.g. geak's JSON-payload AITER_CONFIG) do not carry the trailing underscore and stay untouched. PyTorch's TunableOp
+# results file is one more such table, named by one exact variable.
 FILE_REFERENCING_ENV_PREFIXES: tuple[str, ...] = ("AITER_CONFIG_",)
+FILE_REFERENCING_ENV_NAMES: frozenset[str] = frozenset({TUNABLEOP_TABLE_ENV})
 
 # A set value holds one or more config files, joined the way aiter splits them again (``os.pathsep``).
 ENV_FILE_LIST_SEP = ":"
@@ -545,7 +548,8 @@ ENV_FILE_LIST_SEP = ":"
 
 def is_file_referencing_env_name(name: object) -> bool:
     """Whether this env var's value names config files the serving stack reads (a ``:``-joined list of paths)."""
-    return str(name or "").strip().upper().startswith(FILE_REFERENCING_ENV_PREFIXES)
+    upper = str(name or "").strip().upper()
+    return upper in FILE_REFERENCING_ENV_NAMES or upper.startswith(FILE_REFERENCING_ENV_PREFIXES)
 
 
 def env_file_list_elements(value: object) -> list[str]:
@@ -902,6 +906,7 @@ __all__ = [
     "BLOCKED_UNTRUSTED_ENV_NAMES",
     "BLOCKED_VARIANT_ENV_NAMES",
     "ENV_FILE_LIST_SEP",
+    "FILE_REFERENCING_ENV_NAMES",
     "FILE_REFERENCING_ENV_PREFIXES",
     "LAUNCH_PROVIDED_ENV_NAMES",
     "LAUNCH_PROVIDED_ENV_PREFIXES",

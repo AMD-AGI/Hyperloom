@@ -15,7 +15,9 @@ import sys
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from hyperloom.common.outside_facts import TUNABLEOP_TABLE_ENV
 from hyperloom_common import gpu_card
+from hyperloom_common.tunableop import place_device_tables
 from hyperloom_common.env import env_int
 from kernelforge.workflows.gemm_tune import RoutingEvidence, RoutingTarget
 
@@ -574,7 +576,8 @@ def _persist_forge_gemm_csv_durably(extra_envs: dict, *, model_path: str, sessio
     E2E rejected the candidate, and including servers for other models, since the
     scan does not discriminate by model. Replay does not need the scan: it
     restores the env var explicitly (see ``prelude_warm_kernel._warm_kernel_extra_envs``) and
-    defers a GEMM column that has no env at all.
+    defers a GEMM column that has no env at all. A TunableOp results file rides the same path, with the copy each
+    device ordinal reads it under beside it.
 
     The snapshot lands under ``<session_dir>/optimization_stack/src/`` (the same
     durable, run-cleanup-surviving location integrate_patch uses) -- NOT under the
@@ -594,6 +597,7 @@ def _persist_forge_gemm_csv_durably(extra_envs: dict, *, model_path: str, sessio
         "AITER_CONFIG_GEMM_A4W4": "a4w4_blockscale_tuned_gemm",
         "AITER_CONFIG_GEMM_BF16": "bf16_tuned_gemm",
         "AITER_CONFIG_FMOE": "tuned_fmoe",
+        TUNABLEOP_TABLE_ENV: "tunableop_results",
     }
     slug = (
         "".join(c if (c.isalnum() or c in "._-") else "_" for c in Path(model_path).name).strip("_").lower() or "model"
@@ -626,6 +630,8 @@ def _persist_forge_gemm_csv_durably(extra_envs: dict, *, model_path: str, sessio
         shutil.copy2(src_path, dst)
         updated[env_key] = str(dst)
         rel_paths.append(rel)
+        if env_key == TUNABLEOP_TABLE_ENV:
+            rel_paths.extend(str(path.relative_to(aiter_pkg)) for path in place_device_tables(dst))
 
     # Step 2 -- recipe-portability snapshot. Separate best-effort concern: a
     # snapshot failure must NOT discard the copy + repoint committed above.
