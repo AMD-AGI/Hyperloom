@@ -70,10 +70,7 @@ _REPO_TASK_TYPES = {"repository", "image_kernel"}
 _DEFAULT_SESSION_TIMEOUT_SEC = 90 * 60
 
 # PR KB settings forwarded to the MCP child.
-_PR_KB_CHILD_ENV_VARS = (
-    "KB_STORE_URL",
-    "HYPERLOOM_PR_MONITOR_ENABLED",
-)
+_PR_KB_CHILD_ENV_VARS = ("KB_STORE_URL",)
 
 _WORKSPACE_HYGIENE_RULE = (
     "Do NOT create or leave new non-ignored files outside the campaign's "

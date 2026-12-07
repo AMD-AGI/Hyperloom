@@ -2023,7 +2023,6 @@ def _fake_run_writes_marker(marker_path: Path, **marker_kwargs):
 def marker_path(tmp_path, monkeypatch) -> Path:
     user_data = tmp_path / "user_data"
     monkeypatch.setenv("USER_DATA_PATH", str(user_data))
-    monkeypatch.delenv("HYPERLOOM_PR_MONITOR_ENABLED", raising=False)
     return user_data / "runtime" / "recipe_kb" / ".kb_preflight.json"
 
 
@@ -2179,7 +2178,6 @@ def test_ir3_unreachable_local_default_disables_pr_monitor(marker_path, monkeypa
     assert seen_env["KB_STORE_URL"] == DEFAULT_KB_STORE_URL
     assert args.pr_monitor_enabled is False
     assert args.pr_degraded_reason == "ir3_auto"
-    assert "HYPERLOOM_PR_MONITOR_ENABLED" not in os.environ
     assert outcome["detail"]["pr_monitor"] == {
         "enabled": False,
         "reason": "ir3_unreachable",

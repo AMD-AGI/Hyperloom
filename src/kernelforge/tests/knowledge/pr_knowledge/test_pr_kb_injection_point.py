@@ -106,12 +106,10 @@ def test_the_service_endpoint_reaches_the_position_c_child(monkeypatch, build_ag
 def test_unset_settings_are_not_forwarded_as_empty(monkeypatch, build_agent_fn):
     """Do not replace child defaults with empty values."""
     monkeypatch.delenv("KB_STORE_URL", raising=False)
-    monkeypatch.setenv("HYPERLOOM_PR_MONITOR_ENABLED", "   ")
 
     entry = build_agent_fn(pr_kb_repo="ROCm/FlyDSL")["pr_mcp_servers"]["pr_monitor"]
 
     assert "KB_STORE_URL" not in entry.env
-    assert "HYPERLOOM_PR_MONITOR_ENABLED" not in entry.env
 
 
 @pytest.fixture()

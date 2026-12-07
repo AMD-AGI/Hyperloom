@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from typing import Any
 
-from hyperloom_common.pr_monitor_urls import pr_monitor_base_url, pr_monitor_enabled
+from hyperloom_common.pr_monitor_urls import pr_monitor_base_url
 
 log = logging.getLogger(__name__)
 
@@ -65,8 +65,6 @@ class FetchOutcome:
 
 def normalize_base_url(raw: str = "") -> str:
     """Return the service root without a trailing ``/v1``."""
-    if not pr_monitor_enabled():
-        return ""
     base = (raw or pr_monitor_base_url()).strip()
     base = base.rstrip("/")
     if base.endswith("/v1"):
@@ -115,8 +113,6 @@ class PRMonitorClient:
     def _url(self, path: str, params: dict[str, Any] | None = None) -> str:
         """Build one absolute ``/v1`` URL, dropping parameters left as None."""
         if not self._base:
-            if not pr_monitor_enabled():
-                raise PRMonitorError("PR Monitor is disabled by runtime preflight")
             raise PRMonitorError("KB_STORE_URL is required when PR Monitor knowledge is enabled")
         url = f"{self._base}/v1{path}"
         if params:
