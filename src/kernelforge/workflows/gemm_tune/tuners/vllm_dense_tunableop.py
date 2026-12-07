@@ -126,8 +126,7 @@ def main():
     try:
         # Use PyTorch's built-in file-based tuning. PyTorch builds differ:
         # older APIs accept (input, output), while current ROCm APIs accept
-        # input only and keep results in memory. Configure through Python APIs
-        # because some ROCm builds ignore PYTORCH_TUNABLEOP_* env vars.
+        # input only and keep results in memory. Configure through the Python API.
         tunable = torch.cuda.tunable
         tunable.enable(True)
         tunable.tuning_enable(True)
