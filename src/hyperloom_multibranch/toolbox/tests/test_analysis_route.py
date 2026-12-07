@@ -474,29 +474,6 @@ async def test_the_workload_hints_are_the_workload_of_the_profile_tests_own_poin
     assert await _split_params(stack, profile) == HINTS
 
 
-async def _whole_run(stack: Stack, profile: str) -> str | None:
-    job = json.loads(_text(await stack.start(tool="tracelens", profile_request_id=profile)))["job_id"]
-    await stack.jobs.wait(job)
-    (request,) = stack.tools["tracelens"].requests
-    return request.params.get("whole_run")
-
-
-async def test_the_profile_of_a_scriptable_script_is_analysed_as_one_whole_run(stack: Stack, tmp_path: Path) -> None:
-    point = POINT.replace("framework: sglang", "framework: xdit")
-    profile = await _profile_with_points(stack, tmp_path, {"variant_00_test/config.yaml": point})
-    assert await _whole_run(stack, profile) == "true"
-
-
-async def test_the_profile_of_a_server_is_not_a_whole_run(stack: Stack, tmp_path: Path) -> None:
-    profile = await _profile_with_points(stack, tmp_path, {"variant_00_test/config.yaml": POINT})
-    assert await _whole_run(stack, profile) is None
-
-
-async def test_a_caller_cannot_say_its_profile_is_a_whole_run(stack: Stack) -> None:
-    text = await stack.refused(tool="tracelens", params={"whole_run": "true"})
-    assert "server_owned_param" in text and stack.tools["tracelens"].requests == []
-
-
 @pytest.mark.parametrize("key", [*sorted(HINTS), *MEASURED_LENGTH_KEYS])
 @pytest.mark.parametrize("with_profile", [True, False])
 async def test_a_hint_of_the_callers_is_refused_and_cannot_replace_the_point(

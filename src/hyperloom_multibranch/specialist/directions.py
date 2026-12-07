@@ -187,8 +187,8 @@ SCRIPTABLE_DIRECTIONS = (
     "run's log for graph breaks and recompiles: a break inside a block leaves its eager region on every step, so fix "
     "its cause with a source patch to xfuser rather than settle for a mode that hides it. Graph capture of the step, "
     "where xDiT offers it, removes the launches the compiled graph still makes.",
-    "Attention: at this image size the attention of each block holds a large share of a step. Read the profile for the "
-    "attention kernels' share and how far each is from the card's bound (start_analysis roofline), then measure the "
+    "Attention: at this image size the attention of each block holds a large share of a step. Read the attention "
+    "kernels' share of the run in the profile's trace digest (start_analysis trace), then measure the "
     "attention backends xDiT takes for this model at full precision; a backend that computes attention at lower "
     "precision changes the image, and is kept only when the image-quality gate passes it on its retest as well.",
     "Parallel split: the session's cards share each step by splitting its sequence (Ulysses and ring attention) or its "
