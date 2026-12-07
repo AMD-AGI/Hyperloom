@@ -2412,7 +2412,7 @@ resolve_credentials() {
   local anthropic_key anthropic_token anthropic_url
   local oauth_token dv_oauth_token
   local dv_anthropic_key dv_anthropic_token dv_anthropic_url dv_codex_secret dv_codex_url
-  local has_url=0 has_key=0 setup_env_authoritative=0 setup_llm_mode=""
+  local has_url=0 has_key=0 setup_env_authoritative=0 anthropic_only=0
 
   if [ ! -f "$DOTENV" ] && [ "$CHECK_ONLY" -eq 0 ] && [ "$DRY_RUN" -eq 0 ]; then
     if [ -f "$ENV_TEMPLATE" ]; then
@@ -2440,17 +2440,15 @@ resolve_credentials() {
   dv_anthropic_url="$(read_dotenv_var ANTHROPIC_BASE_URL || true)"
   dv_codex_secret="$(read_dotenv_var OPENAI_API_KEY || true)"
   dv_codex_url="$(read_dotenv_var OPENAI_BASE_URL || true)"
-  setup_llm_mode="$(read_dotenv_var HYPERLOOM_LLM_MODE || true)"
-  setup_llm_mode="$(echo "$setup_llm_mode" | tr '[:upper:]' '[:lower:]')"
   if [ "${HYPERLOOM_SETUP_ENV_AUTHORITATIVE:-}" = "1" ]; then
     setup_env_authoritative=1
   fi
-  if [ "$setup_env_authoritative" -eq 1 ] && [ -z "$setup_llm_mode" ]; then
+  if [ "$setup_env_authoritative" -eq 1 ]; then
     if [ -n "$dv_anthropic_key" ] || [ -n "$dv_anthropic_token" ] || [ -n "$dv_oauth_token" ] || [ -n "$dv_anthropic_url" ]; then
       # A complete, distinct OpenAI route is intentional even when it lives on
       # another host. Only infer Anthropic-only mode for a stale/absent route.
       if [ -z "$dv_codex_url" ] || [ -z "$dv_codex_secret" ] || [ "$dv_codex_url" = "$dv_anthropic_url" ]; then
-        setup_llm_mode="anthropic"
+        anthropic_only=1
       fi
     fi
   fi
@@ -2487,7 +2485,7 @@ resolve_credentials() {
   # In the interactive setup flow, .env is the source of truth the user just
   # confirmed. Clear stale OpenAI credentials only for Anthropic-only mode;
   # complete OpenAI routes on either the same or a different host must survive.
-  if [ "$setup_env_authoritative" -eq 1 ] && [ "$setup_llm_mode" = "anthropic" ]; then
+  if [ "$anthropic_only" -eq 1 ]; then
     unset LLM_GATEWAY_KEY
     if [ "$DUAL_PROTOCOL_GATEWAY" -eq 0 ]; then
       unset OPENAI_API_KEY OPENAI_BASE_URL OPENAI_CUSTOM_HEADERS
@@ -2583,7 +2581,7 @@ resolve_credentials() {
       [ -n "${OPENAI_API_KEY:-}" ] && upsert_dotenv_var OPENAI_API_KEY "$OPENAI_API_KEY"
       [ -n "${CLAUDE_MODEL:-}" ] && upsert_dotenv_var CLAUDE_MODEL "$CLAUDE_MODEL"
       [ -n "${CODEX_MODEL:-}" ] && upsert_dotenv_var CODEX_MODEL "$CODEX_MODEL"
-    elif [ "$setup_env_authoritative" -eq 1 ] && [ "$setup_llm_mode" = "anthropic" ]; then
+    elif [ "$anthropic_only" -eq 1 ]; then
       # Anthropic-only deployment: scrub the other provider's entries. The
       # custom header belongs to that side, so it leaves with its URL and key --
       # a complete second route takes the branch above and keeps all three.

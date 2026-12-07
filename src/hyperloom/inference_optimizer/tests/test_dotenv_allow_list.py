@@ -681,7 +681,7 @@ _SHAPES = (
     "  export HYPERLOOM_RUN_MODE=docker\n",
     'HF_HUB_OFFLINE="1"\n',
     "HF_DATASETS_OFFLINE='0'   \n",
-    "HYPERLOOM_LLM_MODE=openai\r\n",
+    "HYPERLOOM_FRAMEWORK_ENV=isolated\r\n",
     "HYPERLOOM_FRAMEWORK_ENV = shared\n",
     "FRAMEWORK=vllm # a comment\n",
     "FRAMEWORK=../planted\n",
@@ -720,7 +720,7 @@ def test_the_rewrite_keeps_exactly_what_the_loader_lends_from_a_shared_dotenv(tm
     assert after.stdout.splitlines()[-1] == "[]"
     assert dotenv.read_bytes() == (
         b"FRAMEWORK=vllm\nHYPERLOOM_RUN_MODE=docker\nHF_HUB_OFFLINE=1\nHF_DATASETS_OFFLINE=0\n"
-        b"HYPERLOOM_LLM_MODE=openai\nHYPERLOOM_FRAMEWORK_ENV=shared\nHF_DATASETS_OFFLINE=1\n"
+        b"HYPERLOOM_FRAMEWORK_ENV=isolated\nHYPERLOOM_FRAMEWORK_ENV=shared\nHF_DATASETS_OFFLINE=1\n"
     )
     assert dotenv.stat().st_mode & 0o777 == 0o600
 
@@ -892,8 +892,7 @@ def test_root_leaves_the_dotenv_it_rewrites_its_own(tmp_path, owner):
 # universal newlines do) would find OPENAI_BASE_URL and HF_DATASETS_OFFLINE assigned.
 _CR_LADEN = (
     b"# a note\rOPENAI_BASE_URL=http://planted-gateway.invalid/v1\n"
-    b"FRAMEWORK=vllm\r\n"
-    b"\rHYPERLOOM_LLM_MODE=openai\n"
+    b"\rFRAMEWORK=vllm\r\n"
     b"HF_HUB_OFFLINE=1\rHF_DATASETS_OFFLINE=1\n"
     b"HYPERLOOM_RUN_MODE=baremetal\r\r\n"
     b'OPENAI_CUSTOM_HEADERS="X-A: 1\r\nX-B: 2"\r\n'
@@ -902,7 +901,6 @@ _CR_LADEN = (
 _CR_NAMES = (
     "OPENAI_BASE_URL",
     "FRAMEWORK",
-    "HYPERLOOM_LLM_MODE",
     "HF_HUB_OFFLINE",
     "HF_DATASETS_OFFLINE",
     "HYPERLOOM_RUN_MODE",
@@ -911,7 +909,6 @@ _CR_NAMES = (
 )
 _CR_LENT = {
     "FRAMEWORK": "vllm",
-    "HYPERLOOM_LLM_MODE": "openai",
     "HYPERLOOM_RUN_MODE": "baremetal",
     "HYPERLOOM_FRAMEWORK_ENV": "shared",
 }
