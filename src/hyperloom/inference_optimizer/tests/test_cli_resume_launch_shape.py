@@ -650,7 +650,9 @@ def test_restore_operator_paths_fills_env_from_state(monkeypatch):
 
 
 @pytest.mark.parametrize("stale_env", ["SGLANG_REPO_PATH", "SGLANG_DIR", "FRAMEWORK_REPO_PATH"])
-def test_a_resume_keeps_its_recorded_framework_root_over_a_stale_export(monkeypatch, tmp_path, stale_env):
+def test_a_resume_keeps_its_recorded_framework_root_over_a_stale_export(
+    monkeypatch, tmp_path, stale_env, process_environ
+):
     from hyperloom.inference_optimizer.cli.session_setup import (
         _apply_operator_supplied_paths,
         _restore_operator_supplied_paths_from_state,
