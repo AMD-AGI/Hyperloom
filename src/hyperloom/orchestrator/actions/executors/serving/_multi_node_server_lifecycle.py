@@ -1170,6 +1170,7 @@ async def _wait_for_published_service_ready_async(settings: RestartSettings) -> 
 
 
 __all__ = [
+    "COMPUTE_BOUND_PROFILE",
     "RoundServer",
     "ServerRestartFailed",
     "_merge_sglang_defaults",
