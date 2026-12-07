@@ -38,7 +38,8 @@ stay, because other code reads them. The sandbox keys are held in an object that
 `HYPERLOOM_MCP_HOST`, `HYPERLOOM_MCP_PORT` and `HYPERLOOM_MCP_TOKEN`, inputs of the retired single-session flow, and
 `HYPERLOOM_SANDBOX_KEY_SUBRUN`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_ENDPOINT_URL_S3` and
 `AWS_REGION`, which no hosted run uses, are no longer read or checked; a host that still sets them is harmless, since they are
-removed from the environment with the others and no child process inherits them. `HYPERLOOM_MCP_PUBLIC_URL`,
+removed from the environment with the others and no child process inherits them, which also means a hosted run
+cannot route Claude through AWS Bedrock (`CLAUDE_CODE_USE_BEDROCK`). `HYPERLOOM_MCP_PUBLIC_URL`,
 `HYPERLOOM_RESULT_ARCHIVE` and `HYPERLOOM_SANDBOX_WORKSPACE` are neither read nor removed: no host sets them.
 
 ## The hosted entry and its bootstrap
