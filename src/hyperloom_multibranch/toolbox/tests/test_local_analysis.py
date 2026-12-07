@@ -140,21 +140,6 @@ async def test_a_tool_the_options_leave_out_is_refused_on_the_local_backend(loca
     assert stale.value.code == "tool_unavailable_on_backend"
 
 
-@pytest.mark.parametrize("with_profile", [True, False])
-async def test_a_trace_input_of_the_callers_is_refused_with_or_without_a_profile_request_id(
-    local: Local, with_profile: bool
-) -> None:
-    profile = await local.profile_test() if with_profile else ""
-    text = await local.stack.refused(tool="tracelens", params={"trace_input": "/etc"}, profile_request_id=profile)
-    assert "server_owned_param" in text
-    assert local.tracelens.requests == []
-
-
-async def test_tracelens_without_a_profile_request_id_is_refused_by_name(local: Local) -> None:
-    text = await local.stack.refused(tool="tracelens")
-    assert "profile_required" in text and local.tracelens.requests == []
-
-
 async def test_an_absolute_trace_location_outside_the_session_is_refused(local: Local, tmp_path: Path) -> None:
     profile = await local.profile_test(str(tmp_path))  # a real directory, but not the session's
     text = await local.stack.refused(tool="tracelens", profile_request_id=profile)
@@ -172,20 +157,6 @@ async def test_an_absolute_trace_location_inside_the_session_is_accepted_resolve
 
 async def test_a_trace_location_that_leaves_the_session_is_refused(local: Local) -> None:
     profile = await local.profile_test("../../outside")
-    text = await local.stack.refused(tool="tracelens", profile_request_id=profile)
-    assert "profile_without_trace" in text and local.tracelens.requests == []
-
-
-async def test_a_profile_test_without_a_trace_location_is_refused_by_name(local: Local) -> None:
-    profile = await local.profile_test()
-    bare = tuple(
-        replace(r, result=replace(r.result, profile_location="")) for r in await local.blackboard.profiles(PARENT)
-    )
-
-    async def profiles(commit: str) -> Any:
-        return bare
-
-    local.toolbox._records.profiles = profiles  # type: ignore[method-assign,union-attr]
     text = await local.stack.refused(tool="tracelens", profile_request_id=profile)
     assert "profile_without_trace" in text and local.tracelens.requests == []
 

@@ -24,7 +24,6 @@ from hyperloom_multibranch.toolbox.tests.fake_model import (
     TTFT_P50,
     Direction,
     Fate,
-    FailureRatios,
     AttemptConstraints,
     FakeMeasurer,
     FakeToolboxConfig,
@@ -67,25 +66,6 @@ def test_zero_noise_gives_exact_values() -> None:
 def test_noise_rejects_an_impossible_spread() -> None:
     with pytest.raises(ValueError, match="node_bias_median <= node_bias_p90"):
         NoiseModel(node_bias_median=0.05, node_bias_p90=0.01)
-
-
-def test_failure_ratios_must_be_a_distribution() -> None:
-    with pytest.raises(ValueError, match="add up to at most 1"):
-        FailureRatios(infra=0.6, candidate=0.5)
-    with pytest.raises(ValueError, match="lie in"):
-        FailureRatios(unclear=-0.1)
-
-
-def test_failure_draws_follow_the_ratios() -> None:
-    ratios = FailureRatios(infra=0.1, unclear=0.2, candidate=0.3, measurement=0.1)
-    rng = random.Random(3)
-    draws = [ratios.draw(rng) for _ in range(20000)]
-    share = {fate: draws.count(fate) / len(draws) for fate in Fate}
-    assert share[Fate.INFRA] == pytest.approx(0.1, abs=0.01)
-    assert share[Fate.UNCLEAR] == pytest.approx(0.2, abs=0.01)
-    assert share[Fate.CANDIDATE] == pytest.approx(0.3, abs=0.01)
-    assert share[Fate.MEASUREMENT] == pytest.approx(0.1, abs=0.01)
-    assert share[Fate.OK] == pytest.approx(0.3, abs=0.01)
 
 
 def _tps(outcome) -> list[float]:

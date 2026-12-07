@@ -32,6 +32,25 @@ it.
   many archived results it judged; the contribution count it names is still
   the closing process's.
 
+- **A card holder seen for a moment no longer throws away a finished test.**
+  Enforcing, when a look during or after the test finds a holder outside the
+  test, the card watch reads the cards again every 0.5 s for up to 6 s from
+  that first read, and ends the test and refuses the result only if the
+  holder is still there. The watch's settle is the only one on that path
+  (the census reads once per look; the card pool still settles its own
+  reads), so 6 s is the whole spare: a holder listed longer is refused. A
+  holder gone by then (such as a process that opened the cards in the second
+  the server shut down) is not dropped: the card statement says `clean`, and
+  `status.json` carries the note `CARD GUARD DID NOT REFUSE` with what the
+  first read saw, the card, when, and "gone when read again". A holder first
+  seen by the look after a test that completed (its measured work done, its
+  server stopped) is kept with the same note and a `foreign` card statement;
+  after a test that failed it is refused as `foreign_process_on_card` as
+  before, since it may be the failure's cause. Observe mode is unchanged: it does not read again and records
+  every holder the first read finds. The toolbox warning of a `foreign` result
+  now reads `foreign_process_on_card, a process outside the test was seen on
+  its cards and the result kept: <reason>`.
+
 - **A multi-branch session no longer writes a dashboard.** EXPLORE no longer
   rebuilds `MB-dashboard/dashboard.html` and `dashboard.json` after each judge
   call, CLOSE and `final-only` no longer write them, `MB-report.json` drops

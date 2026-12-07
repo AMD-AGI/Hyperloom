@@ -659,7 +659,7 @@ def _run_sheet(ctx: _Context, spec_path: Path, key, progress: Progress) -> None:
         outcome, timed_out = _execute_watched(ctx, call)
     if outcome is not None:
         ctx.notes.extend(outcome.notes)
-    ctx.cards.enforce_guard()
+    ctx.cards.enforce_guard(test_failed=timed_out or _verdict_of(outcome).disposition is not Disposition.SUCCEEDED)
     observed = ctx.cards.observation()
     if observed is not None:
         ctx.notes.append(observed)
