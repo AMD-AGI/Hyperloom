@@ -25,6 +25,7 @@ from .. import cluster_access as _mn_cli
 from .._internal.pd_handoff import is_ssh_backed
 from ..pod_entrypoints import KERNEL_NODE_OPS_DEPS, LAUNCHER_DEPS, SHAPE_GATE_DEPS, extract_pod_json
 from ..pod_entrypoints import read_bundled_pod_python_script, read_pod_script
+from ..state_paths import server_log_dir
 
 
 def _infera_target_for_host(state: dict[str, Any], ip: str) -> dict[str, Any]:
@@ -92,13 +93,8 @@ def _collect_forward_env() -> dict[str, str]:
     # those vars are undefined) writes traces to an absolute shared-FS path, not an unresolved literal.
     if fwd.get("SGLANG_TORCH_PROFILER_DIR"):
         fwd["SGLANG_TORCH_PROFILER_DIR"] = os.path.expandvars(fwd["SGLANG_TORCH_PROFILER_DIR"])
-    # Forward a shared-FS (WekaFS) server-log dir so the SSH-launched sglang writes server.log to shared storage the
-    # client can read, not pod-local /tmp.
-    _slog = os.path.expandvars(
-        os.environ.get("HYPERLOOM_MN_SERVER_LOG_DIR", "").strip() or "$USER_DATA_PATH/server_logs"
-    )
-    if _slog.startswith("/") and "$" not in _slog:
-        fwd["HYPERLOOM_MN_SERVER_LOG_DIR"] = _slog
+    # The SSH-launched server writes server.log and GPU metrics to shared storage the client reads, not pod-local /tmp.
+    fwd["HYPERLOOM_MN_SERVER_LOG_DIR"] = server_log_dir()
     # aiter/cpp_itfs runtime-compiled kernels (GH #458): the integrate re-baseline sets AITER_REBUILD=1 (transiently)
     # so aiter wipes its build dir and recompiles the patched kernel on import.
     aiter_rebuild = os.environ.get("AITER_REBUILD", "").strip()

@@ -21,6 +21,7 @@ from hyperloom_common.timeutil import format_exc_brief
 from hyperloom_common.env import EnvValueError, env_flag, is_truthy
 from hyperloom.inference_optimizer import multi_node
 from hyperloom.inference_optimizer.multi_node._internal.env_safety import filter_forward_env
+from hyperloom.inference_optimizer.multi_node.state_paths import server_log_dir
 from hyperloom.inference_optimizer.multi_node._internal.server_args_safety import (
     ServerArgsRejected,
     validate_server_args,
@@ -841,18 +842,11 @@ async def _wait_for_workers_ready_async(settings: RestartSettings, timeout_s: in
             await asyncio.sleep(settings.health_poll_s)
 
 
-def _shared_server_log_dir() -> str:
-    shared = os.path.expandvars(os.environ.get("HYPERLOOM_MN_SERVER_LOG_DIR", "").strip())
-    return shared if shared.startswith("/") and "$" not in shared else ""
-
-
 def _shared_worker_log_tail(ip: str, max_bytes: int = 2_000_000) -> str | None:
     """Best-effort tail of a worker's shared-FS sglang server log."""
     import glob as _glob
 
-    shared = _shared_server_log_dir()
-    if not shared:
-        return None
+    shared = server_log_dir()
     matches = _glob.glob(os.path.join(shared, "mn_infera_server_" + str(ip) + "_r*.log"))
     if not matches:
         return None

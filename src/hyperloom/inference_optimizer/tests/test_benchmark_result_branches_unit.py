@@ -84,11 +84,12 @@ def test_is_valid_measurement_scriptable_gate(monkeypatch):
 
 
 def test_harvest_mn_gpu_metrics_non_absolute_dir(monkeypatch, tmp_path):
-    # Unresolved / relative shared dir is treated as absent.
+    # An unresolved / relative override falls back to the session default, which holds no CSVs.
     import hyperloom.orchestrator.actions.executors._multi_node_env as mn
 
     monkeypatch.setattr(mn, "is_multi_node", lambda: True)
     monkeypatch.setenv("HYPERLOOM_MN_SERVER_LOG_DIR", "relative/path")
+    monkeypatch.setenv("MULTI_NODE_STATE_FILE", str(tmp_path / "runtime" / "multi_node_state.json"))
     assert br.harvest_mn_gpu_metrics(tmp_path / "ws") == {}
 
 

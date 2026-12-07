@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import stat
+import tempfile
 from pathlib import Path
 
 from ..session.paths import ENV_CURRENT_SESSION_DIR
@@ -25,6 +26,18 @@ def resolve_state_file() -> Path:
         "cannot resolve multi-node state file: set $MULTI_NODE_STATE_FILE explicitly "
         "or call bind_state_file_to_session() to pin it under the active session dir"
     )
+
+
+def server_log_dir() -> str:
+    """Where the pods write their server logs and GPU metrics: ``$HYPERLOOM_MN_SERVER_LOG_DIR`` when it expands to an
+    absolute path, else ``server_logs`` beside this session's state file, which the pods see on the shared mount."""
+    explicit = os.path.expandvars(os.environ.get("HYPERLOOM_MN_SERVER_LOG_DIR", "").strip())
+    if explicit.startswith("/") and "$" not in explicit:
+        return explicit
+    try:
+        return str(resolve_state_file().parent / "server_logs")
+    except RuntimeError:  # state file unresolvable (dev/single box)
+        return str(Path(tempfile.gettempdir()) / "multi_node_logs")
 
 
 def multi_node_state_env() -> dict[str, str]:

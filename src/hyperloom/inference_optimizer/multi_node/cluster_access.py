@@ -9,7 +9,6 @@ import argparse
 import json
 import os
 import subprocess
-import tempfile
 import time
 from collections.abc import Callable
 from dataclasses import replace
@@ -80,17 +79,6 @@ def _state_file() -> Path:
 def _infera_ssh_dir() -> Path:
     """Session-scoped directory for the ephemeral multi-node SSH keypair."""
     return _state_file().parent / "mn_ssh"
-
-
-def _multinode_server_log_dir() -> str:
-    """Resolve a cross-node-visible directory for the per-rank server logs."""
-    explicit = os.path.expandvars(os.environ.get("HYPERLOOM_MN_SERVER_LOG_DIR", "").strip())
-    if explicit.startswith("/") and "$" not in explicit:
-        return explicit
-    try:
-        return str(_state_file().parent / "server_logs")
-    except RuntimeError:  # state file unresolvable (dev/single box)
-        return str(Path(tempfile.gettempdir()) / "multi_node_logs")
 
 
 def _load_state() -> dict[str, Any]:

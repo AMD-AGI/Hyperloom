@@ -32,7 +32,6 @@ from .cluster_access import (
     _DEFAULT_POLL_TIMEOUT_S,
     _TERMINAL_OK_STATUSES,
     _load_state,
-    _multinode_server_log_dir,
     _normalize_extra_args,
     _poll_timeout_from_args,
     _ray_dashboard_client,
@@ -58,6 +57,7 @@ from .pod_entrypoints import (
     read_pod_script,
 )
 from .restart_pd_args import add_restart_pd_role_arguments, add_restart_pd_shape_arguments
+from .state_paths import server_log_dir
 from ._internal.env_safety import filter_forward_env, is_forward_env_key_allowed
 from ._internal.graph_captures import drop_graph_captures
 from ._internal.serving_probe import cluster_is_serving
@@ -608,7 +608,7 @@ def _persist_multinode_restart(state: dict, args: argparse.Namespace, *, router_
 def _restart_multinode(args: argparse.Namespace, state: dict, nnodes: int) -> int:
     """Restart the server group across every node, with a dir-based PID/log layout (one file per rank)."""
     pid_dir = args.pid_file or state.get("last_server_pid_dir") or str(Path(tempfile.gettempdir()) / "multi_node_pids")
-    log_dir = args.log_file or state.get("last_server_log_dir") or _multinode_server_log_dir()
+    log_dir = args.log_file or state.get("last_server_log_dir") or server_log_dir()
     info(f"restart-server (multi-node): framework={args.framework} model={args.model} tp={args.tp} nnodes={nnodes}")
 
     kill_ep = _build_multinode_kill_entrypoint(pid_dir)
