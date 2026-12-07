@@ -495,38 +495,34 @@ def test_the_launch_preflights_build_is_the_commands_in_this_process_with_its_re
 
 
 def test_the_build_runs_under_what_a_tests_server_has_with_the_cards_cu_count() -> None:
-    """The build takes the image's variables of the runner's environment (``local_templates.image_env``): a variable
-    only the orchestrator has (``FLATMM_HIP_CLANG_PATH``, ``ENABLE_CK``) is none of them, so the build does not see it;
-    ``CU_NUM`` is the card's, ``GPU_ARCHS`` the build's own target."""
-    orchestrator = {
+    """The build takes the runner's environment, which a test's server inherits, whatever a variable's name
+    (``FLATMM_HIP_CLANG_PATH``, ``ENABLE_CK``, ``CC``), less the GPU masks and credentials; ``CU_NUM`` is the card's,
+    ``GPU_ARCHS`` the build's own target."""
+    runner = {
         "FLATMM_HIP_CLANG_PATH": "/custom/llvm/bin",
         "ENABLE_CK": "0",
         "CC": "/usr/bin/gcc-13",
         "GPU_ARCHS": "gfx942",
         "CU_NUM": "304",
         "HIP_CLANG_PATH": "/opt/rocm/llvm/bin",
-        "HIP_VISIBLE_DEVICES": "0,1",
         "AITER_LOG_MORE": "1",
         "ROCM_PATH": "/opt/rocm",
         "LD_LIBRARY_PATH": "/opt/rocm/lib",
         "PATH": "/usr/bin",
     }
+    masks_and_secrets = {"HIP_VISIBLE_DEVICES": "0,1", "ROCR_VISIBLE_DEVICES": "0", "HF_TOKEN": "hf_secret"}
 
-    assert prewarm.build_environment(orchestrator, 256) == {
-        "HIP_CLANG_PATH": "/opt/rocm/llvm/bin",
-        "AITER_LOG_MORE": "1",
-        "ROCM_PATH": "/opt/rocm",
-        "LD_LIBRARY_PATH": "/opt/rocm/lib",
-        "CU_NUM": "256",
-    }
-    assert "CU_NUM" not in prewarm.build_environment(orchestrator, None)
+    built = prewarm.build_environment({**runner, **masks_and_secrets}, 256)
+
+    assert built == {**runner, "CU_NUM": "256"}
+    assert "CU_NUM" not in prewarm.build_environment(runner, None)
 
 
 def test_the_command_builds_under_a_tests_environment_and_records_what_the_build_read(
     tmp_path, monkeypatch, capsys
 ) -> None:
-    """A ``*_HIP_CLANG_PATH`` set only in the orchestrator was baked into a module every test linked.
-    The module is built without it, and a test whose server sets a variable its build read otherwise builds its own."""
+    """A variable the build reads (``FLATMM_HIP_CLANG_PATH``, ``ENABLE_CK``) is built under as the environment has it,
+    and recorded, so a test whose server sets it otherwise builds its own."""
     package = _a8w8_image(tmp_path / "image", built_from="k")
     config_file = package / "jit" / "optCompilerConfig.json"
     config = json.loads(config_file.read_text(encoding="utf-8"))
@@ -554,14 +550,15 @@ def test_the_command_builds_under_a_tests_environment_and_records_what_the_build
     assert json.loads(capsys.readouterr().out)["built"] == ["module_gemm_a8w8"]
     [environ] = built_under
     assert environ["CU_NUM"] == "256" and environ["AITER_LOG_MORE"] == "1"
-    assert "FLATMM_HIP_CLANG_PATH" not in environ and "ENABLE_CK" not in environ
+    assert environ["FLATMM_HIP_CLANG_PATH"] == "/custom/llvm/bin" and environ["ENABLE_CK"] == "0"
     entry = read_prewarm_manifest(package / "jit")["module_gemm_a8w8"]
     assert {"FLATMM_HIP_CLANG_PATH", "ENABLE_CK", "GPU_ARCHS"} <= set(entry["build_variables"])
-    assert entry["build_environment"] == {} and entry["cu_num"] == 256 and entry["gfx"] == GFX
-    untouched = {"AITER_LOG_MORE": "1", "ROCM_PATH": "/opt/rocm"}
-    assert unlike_prewarmed(package / "jit", [untouched], GFX) == frozenset()
-    orchestrators = {**untouched, "FLATMM_HIP_CLANG_PATH": "/custom/llvm/bin"}
-    assert unlike_prewarmed(package / "jit", [orchestrators], GFX) == {"module_gemm_a8w8"}
+    assert entry["build_environment"] == {"FLATMM_HIP_CLANG_PATH": "/custom/llvm/bin", "ENABLE_CK": "0"}
+    assert entry["cu_num"] == 256 and entry["gfx"] == GFX
+    same = {"AITER_LOG_MORE": "1", "FLATMM_HIP_CLANG_PATH": "/custom/llvm/bin", "ENABLE_CK": "0"}
+    assert unlike_prewarmed(package / "jit", [same], GFX) == frozenset()
+    without = {name: value for name, value in same.items() if name != "FLATMM_HIP_CLANG_PATH"}
+    assert unlike_prewarmed(package / "jit", [without], GFX) == {"module_gemm_a8w8"}
 
 
 def test_a_test_that_starts_while_a_module_is_installed_links_none_or_the_whole_module(tmp_path, monkeypatch) -> None:

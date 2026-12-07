@@ -27,12 +27,10 @@ the built modules must pass the launch preflight's own coverage test for it
 (:func:`~hyperloom.orchestrator.actions.executors._aiter_jit.serving_modules_cover_rows`, over every table the image's
 launch loads) before anything is installed, or that preflight would move them aside again.
 
-The build runs under the image's prefixed variables of the runner's environment (:func:`build_environment`), not
-every variable of the process that runs this. A test's server starts from the whole launch environment
-(:func:`~hyperloom.measure.local_templates.launch_env`), so it may hold a build variable outside those prefixes; the
-manifest records the value of each variable a module's build reads
-(:func:`~hyperloom.measure.jit.prewarmed.build_record`), and a test whose server has one otherwise is not given the
-module (:func:`~hyperloom.measure.jit.prewarmed.unlike_prewarmed`) and builds its own.
+The build runs under the environment of the process that runs this (:func:`build_environment`): in the runner, the
+one a test's server inherits, whatever the variables' names; run by hand, the shell's. The manifest records the value of
+each variable a module's build reads (:func:`~hyperloom.measure.jit.prewarmed.build_record`), and a test whose server has
+one otherwise is not given the module (:func:`~hyperloom.measure.jit.prewarmed.unlike_prewarmed`) and builds its own.
 
 The measure runner runs it before each test for the modules the launch preflight's check of the image's own tables moves
 aside (:func:`preflight_build`, which the runner gives
@@ -61,6 +59,8 @@ from typing import Any
 from hyperloom_common.coerce import optional_positive_int
 
 from hyperloom.common.aiter_layout import image_aiter_meta
+from hyperloom.common.env_safety import is_secret_shaped_env_name
+from hyperloom.common.visible_devices import GPU_MASK_ENV_NAMES
 from hyperloom.measure.compile import EnvRoot, LocalBlobStore
 from hyperloom.measure.farm import FarmError, locate_package
 from hyperloom.measure.framework.table_modules import table_modules
@@ -70,7 +70,6 @@ from hyperloom.measure.jit.prewarmed import CU_NUM, build_record
 from hyperloom.measure.jit.native.record import READY
 from hyperloom.measure.jit.native.store import BuildInfraError
 from hyperloom.measure.jit.store import BLOBS_DIR
-from hyperloom.measure.local_templates import image_env
 from hyperloom.measure.runner.cache_layout import file_sha256
 from hyperloom.measure.runner.native.aiter_modules import (
     AITER_COMPONENT,
@@ -153,10 +152,13 @@ def _missing(jit: Path, config: Mapping[str, Any], tables: Collection[str] | Non
 
 
 def build_environment(environ: Mapping[str, str], cu_num: int | None) -> dict[str, str]:
-    """The environment the modules are built under: the image's prefixed variables of ``environ``
-    (:func:`~hyperloom.measure.local_templates.image_env`), with the card's CU count as ``CU_NUM`` when it is given. The
-    build sets ``GPU_ARCHS`` to the target itself."""
-    built = image_env(environ)
+    """The environment the modules are built under: ``environ`` less the GPU masks and credential-shaped names, with
+    the card's CU count as ``CU_NUM`` when it is given. The build sets ``GPU_ARCHS`` to the target itself."""
+    built = {
+        name: value
+        for name, value in environ.items()
+        if name not in GPU_MASK_ENV_NAMES and not is_secret_shaped_env_name(name)
+    }
     built.pop(CU_NUM, None)
     if cu_num is not None:
         built[CU_NUM] = str(cu_num)

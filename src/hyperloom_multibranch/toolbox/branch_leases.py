@@ -91,7 +91,7 @@ class BranchLeases:
 
     ``area`` is the directory the leases' working directories are made in, each holder's in a directory of its own
     (:meth:`holder_area`), so a holder's agent may be shown its own leases and no other's; ``cards_per_test`` the
-    cards one test of the session needs, ``image_env`` the environment a lease's commands start from. All state is
+    cards one test of the session needs, ``env`` the environment a lease's commands start from. All state is
     guarded by one lock, so a lease and its release may race from any task or thread: a lease's cards go back exactly
     once. ``on_release`` is called after cards went back (on the thread that released, or on the one that waited for
     them to be freed), so the toolbox can start the tests they now let run. ``drain`` says how a released lease's
@@ -104,13 +104,13 @@ class BranchLeases:
         provider: LocalSandboxProvider,
         area: Path,
         cards_per_test: int,
-        image_env: Mapping[str, str],
+        env: Mapping[str, str],
         drain: CardDrain = CardDrain(),
     ) -> None:
         self._provider = provider
         self._area = area
         self.cards_per_test = cards_per_test
-        self._env = _agent_env(image_env)
+        self._env = _agent_env(env)
         self._guard = threading.Lock()
         self._promised: dict[str, int] = {}
         self._pausing: set[str] = set()
@@ -428,12 +428,12 @@ def _nothing() -> None:
     """The release hook of a holder of cards that has nothing to start when they come back."""
 
 
-def _agent_env(image_env: Mapping[str, str]) -> dict[str, str]:
-    """``image_env`` without credentials, hooks that run code at start-up, or a mask of the visible cards."""
+def _agent_env(env: Mapping[str, str]) -> dict[str, str]:
+    """``env`` without credentials, hooks that run code at start-up, or a mask of the visible cards."""
 
     kept = {
         name: value
-        for name, value in image_env.items()
+        for name, value in env.items()
         if name not in GPU_MASK_ENV_NAMES and not is_secret_shaped_env_name(name)
     }
     return scrub_benchmark_process_env(kept)

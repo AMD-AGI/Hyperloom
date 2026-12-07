@@ -68,7 +68,6 @@ from hyperloom.measure.jit.native.config import BUILD_STORE_ENV, BUILD_TRUST_ENV
 from hyperloom.measure.local_templates import (
     host_hf_env,
     host_prefetch_env,
-    image_env,
     launch_env,
     local_runner_template,
 )
@@ -783,11 +782,10 @@ def build_local_toolbox(
         jit_store=jit_store,
     )
     template = _runner_template(session, options, launch_env())
-    # An agent's lease takes the image's variables of this process alone, not the operator's or the Pod's others.
-    lease_envs = _runner_template(session, options, image_env()).envs
     if jit_root is None:  # a refused store is not read either, whatever the runner environment names
         template = replace(template, envs={name: v for name, v in template.envs.items() if name != JIT_CACHE_ENV})
-        lease_envs = {name: v for name, v in lease_envs.items() if name != JIT_CACHE_ENV}
+    # An agent's lease starts where a test's runner does, so what it tries on its cards runs as the test will measure it.
+    lease_envs = template.envs
     shared_dirs = {**_shared_dirs(jit_root, os.environ), **(native.runner_envs if native else {})}
     acceptance = replace(acceptance, aiter_builds_missing=aiter_builds_missing({**template.envs, **shared_dirs}))
     base_bins = base_bins_env(native, directory / _BASE_BUILDS)
