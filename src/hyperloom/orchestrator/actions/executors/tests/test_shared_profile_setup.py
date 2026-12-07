@@ -5,6 +5,7 @@
 
 from copy import deepcopy
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -12,7 +13,7 @@ import yaml
 
 from hyperloom.inference_optimizer.session.paths import asset_root
 from hyperloom.orchestrator.actions.executors._profile_setup import prepare_profile, speculative_tokens_per_step
-from hyperloom.orchestrator.actions.executors import _profile_setup
+from hyperloom.common.provenance import RESOLVED_FRAMEWORK_ENV, RESOLVED_FRAMEWORK_PYTHON_ENV
 from hyperloom.orchestrator.actions.executors.workload._workload_envs import LaunchLayer, materialize_config_with_envs
 from hyperloom.orchestrator.actions.executors.agentx_point import enable_profile
 
@@ -117,10 +118,27 @@ def test_native_profile_preserves_explicit_capture_settings(tmp_path, monkeypatc
     assert load_benchmark(path)["profiler"]["torch_profiler"] == {**requested, "enabled": True}
 
 
-@pytest.mark.parametrize(("served", "annotated"), [("0.25.1", False), ("0.34.0rc1", True), ("", True)])
-def test_a_vllm_profile_asks_for_detailed_annotations_only_of_a_vllm_that_takes_them(monkeypatch, served, annotated):
-    """vLLM's profiler config has detailed_trace_annotation from 0.26 and refuses a field it lacks; unread is current."""
-    monkeypatch.setattr(_profile_setup, "framework_distribution_version", lambda environ, framework: served)
+def _site_with_vllm(root: Path, version: str) -> Path:
+    info = root / f"vllm-{version}.dist-info"
+    info.mkdir(parents=True)
+    (info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: vllm\nVersion: {version}\n", encoding="utf-8")
+    return root
+
+
+@pytest.mark.parametrize(("served", "annotated"), [("0.25.1", False), ("0.34.0rc1", True), (None, True)])
+def test_a_vllm_profile_asks_for_detailed_annotations_only_of_a_vllm_that_takes_them(
+    tmp_path, monkeypatch, served, annotated
+):
+    """vLLM's profiler config has detailed_trace_annotation from 0.26 and refuses a field it lacks. A vLLM served from
+    this interpreter (the image's Python) is read here; a served venv with no vLLM found is taken as a current one."""
+    monkeypatch.setenv(RESOLVED_FRAMEWORK_ENV, "vllm")
+    if served is None:
+        venv = tmp_path / "venv"
+        (venv / "lib" / "python3.12" / "site-packages").mkdir(parents=True)
+        monkeypatch.setenv(RESOLVED_FRAMEWORK_PYTHON_ENV, str(venv / "bin" / "python"))
+    else:
+        monkeypatch.setenv(RESOLVED_FRAMEWORK_PYTHON_ENV, sys.executable)
+        monkeypatch.syspath_prepend(str(_site_with_vllm(tmp_path / "site", served)))
 
     extra = _fixed_profile("vllm")["envs"]["EXTRA_VLLM_ARGS"]
 
