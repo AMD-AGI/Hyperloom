@@ -344,12 +344,166 @@ Several paths make for a long command line, so `optimize` also reads arguments
 from a file, one argument per line:
 
 ```bash
-python3 -m hyperloom optimize @/path/to/launch.args --model /path/to/weights
+python3 -m hyperloom optimize @/path/to/ws/launch.args --model /path/to/weights
 ```
 
 ```{warning}
 The boundary exists only if you pass it. Hyperloom never looks for one, so a
 launch that omits these flags is an ordinary unconstrained campaign.
+```
+
+## Optimize a single script
+
+If what you have is one script and no checkout, `scripts/script_workload/`
+builds the workspace for you. It runs from a clone rather than an installed
+Hyperloom, and it must run on a host with the model's own environment and GPU,
+because it runs the model once to record references.
+
+Your script needs one change: import the module the campaign will optimize, and
+pass your model through it.
+
+```python
+from model_run_opt import apply
+
+model = apply(model)
+```
+
+Then prepare the workspace:
+
+```bash
+python3 scripts/script_workload/script_workload.py prepare \
+  --workspace /path/to/ws \
+  --script /path/to/model_run.py \
+  --cwd /path/to/script-dir \
+  --python /path/to/model-venv/bin/python \
+  --error-limit 0.02
+```
+
+What it produces is an ordinary custom workspace:
+
+| Path | What it is |
+|------|------------|
+| `<ws>/optimization/<module>.py` | The identity module, and the only file a campaign may change |
+| `<ws>/benchmark/` | `benchmark.sh`, the harness, and the recorded references |
+| `<ws>/launch.args` | The `--allowed-write-path` and `--extra-read-path` flags this layout needs |
+
+Launch it as you would any other custom campaign, adding the argument file:
+
+```bash
+python3 -m hyperloom optimize -v \
+  --framework custom \
+  --framework-path /path/to/ws/optimization \
+  --benchmark-scripts-dir /path/to/ws/benchmark \
+  @/path/to/ws/launch.args \
+  --model /path/to/weights --gpu-type mi355x --max-hours 12
+```
+
+### What `prepare` settles before you spend a budget
+
+`prepare` records references with the identity module, then measures that same
+module against them. The identity module changes nothing, so whatever error it
+still shows is the model's own run-to-run variation. If that variation is at or
+above the error limit you asked for, the gate cannot tell a correct candidate
+from a broken one, and `prepare` refuses rather than let a campaign spend its
+budget grading noise. Raise `--error-limit`, or give `--scorer` a metric that
+tolerates it.
+
+`prepare` refuses on the same grounds if the model writes each result into a
+buffer it reuses, because a captured output then changes under the comparison.
+Warning instead would only defer the failure: the gate applies that check to
+every later measurement, so the baseline and every candidate would fail it too.
+Return a clone from the entry point, or point `--function` at a wrapper that
+clones, and record again.
+
+The same run catches a recorded argument the harness cannot replay. Anything
+that is not a tensor is stored as the object itself, so a KV cache or a
+generator is mutated by the calls that follow and the recorded input stops
+matching the output recorded beside it. The refusal names the argument.
+
+```{warning}
+Integer and boolean tensors are copied unchanged when held-out inputs are
+derived, because noise on a token id or a mask yields an out-of-vocabulary value
+or a differently shaped valid region. For a model whose inputs are all
+non-floating, the held-out inputs equal the recorded ones, and a candidate that
+memoises on input identity passes the gate. Use `--scorer` with a task metric
+for those models.
+```
+
+## Optimize a single script
+
+If what you have is one script and no checkout, `scripts/script_workload/`
+builds the workspace for you. It runs from a clone rather than an installed
+Hyperloom, and it must run on a host with the model's own environment and GPU,
+because it runs the model once to record references.
+
+Your script needs one change: import the module the campaign will optimize, and
+pass your model through it.
+
+```python
+from model_run_opt import apply
+
+model = apply(model)
+```
+
+Then prepare the workspace:
+
+```bash
+python3 scripts/script_workload/script_workload.py prepare \
+  --workspace /path/to/ws \
+  --script /path/to/model_run.py \
+  --cwd /path/to/script-dir \
+  --python /path/to/model-venv/bin/python \
+  --error-limit 0.02
+```
+
+What it produces is an ordinary custom workspace:
+
+| Path | What it is |
+|------|------------|
+| `<ws>/optimization/<module>.py` | The identity module, and the only file a campaign may change |
+| `<ws>/benchmark/` | `benchmark.sh`, the harness, and the recorded references |
+| `<ws>/launch.args` | The `--allowed-write-path` and `--extra-read-path` flags this layout needs |
+
+Launch it as you would any other custom campaign, adding the argument file:
+
+```bash
+python3 -m hyperloom optimize -v \
+  --framework custom \
+  --framework-path /path/to/ws/optimization \
+  --benchmark-scripts-dir /path/to/ws/benchmark \
+  @/path/to/ws/launch.args \
+  --model /path/to/weights --gpu-type mi355x --max-hours 12
+```
+
+### What `prepare` settles before you spend a budget
+
+`prepare` records references with the identity module, then measures that same
+module against them. The identity module changes nothing, so whatever error it
+still shows is the model's own run-to-run variation. If that variation is at or
+above the error limit you asked for, the gate cannot tell a correct candidate
+from a broken one, and `prepare` refuses rather than let a campaign spend its
+budget grading noise. Raise `--error-limit`, or give `--scorer` a metric that
+tolerates it.
+
+`prepare` refuses on the same grounds if the model writes each result into a
+buffer it reuses, because a captured output then changes under the comparison.
+Warning instead would only defer the failure: the gate applies that check to
+every later measurement, so the baseline and every candidate would fail it too.
+Return a clone from the entry point, or point `--function` at a wrapper that
+clones, and record again.
+
+The same run catches a recorded argument the harness cannot replay. Anything
+that is not a tensor is stored as the object itself, so a KV cache or a
+generator is mutated by the calls that follow and the recorded input stops
+matching the output recorded beside it. The refusal names the argument.
+
+```{warning}
+Integer and boolean tensors are copied unchanged when held-out inputs are
+derived, because noise on a token id or a mask yields an out-of-vocabulary value
+or a differently shaped valid region. For a model whose inputs are all
+non-floating, the held-out inputs equal the recorded ones, and a candidate that
+memoises on input identity passes the gate. Use `--scorer` with a task metric
+for those models.
 ```
 
 ## Monitor the run and read the output
@@ -380,6 +534,10 @@ denominator. For the full artifact schema, see
 | Specialist patches never land | `--framework-path` not given, so PolicyGate does not recognize the tree |
 | Baseline higher than expected | `--extra-env` pins optimization switches, so the search is incrementing on already-optimized code |
 | Agents create files beside the optimized module | No `--allowed-write-path`, so nothing confines writes to one file |
+| `prepare` refuses with `output_buffer_reuse` | The model returns a buffer it overwrites on the next call; return a clone from the entry point |
+| `prepare` refuses, naming an error against a limit | The limit is tighter than the model's own run-to-run variation, or a recorded argument carries state that cannot be replayed |
+| `prepare` refuses with `output_buffer_reuse` | The model returns a buffer it overwrites on the next call; return a clone from the entry point |
+| `prepare` refuses, naming an error against a limit | The limit is tighter than the model's own run-to-run variation, or a recorded argument carries state that cannot be replayed |
 
 For failures unrelated to this path, see [Troubleshooting
 Hyperloom](../reference/troubleshooting.md).
