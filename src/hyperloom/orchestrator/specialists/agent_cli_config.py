@@ -22,6 +22,7 @@ from urllib.parse import urlsplit
 
 from hyperloom_common.env import env_bool
 from hyperloom_common.fs_utils import write_text_nofollow
+from hyperloom_common.proxy_names import PROXY_ENV_NAMES
 from hyperloom.common.env_safety import BLOCKED_CHILD_ENV_NAMES, scrub_child_process_env, valid_env_key
 from hyperloom.common.visible_devices import GPU_MASK_ENV_NAMES
 
@@ -58,8 +59,6 @@ _SPECIALIST_ENV_ALLOWLIST: frozenset[str] = frozenset(
         "HOME",
         # A specialist's rebench reads the session's card, as the gate's rounds do.
         "HYPERLOOM_GPU_CARD",
-        "HTTPS_PROXY",
-        "HTTP_PROXY",
         "INFERENCEX_PATH",
         "LANG",
         "LC_ALL",
@@ -67,9 +66,9 @@ _SPECIALIST_ENV_ALLOWLIST: frozenset[str] = frozenset(
         # TLS-intercepting gateway these are the only trust knobs that reach them.
         "NODE_EXTRA_CA_CERTS",
         "NODE_TLS_REJECT_UNAUTHORIZED",
-        "NO_PROXY",
         "OPENAI_BASE_URL",
         "PATH",
+        *PROXY_ENV_NAMES,
         "REQUESTS_CA_BUNDLE",
         "SSL_CERT_FILE",
         "TEMP",

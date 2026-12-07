@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, MutableMapping, Sequence
 from hyperloom_common.credential_names import env_name_spelled_by, is_credential_env_name
+from hyperloom_common.proxy_names import PROXY_ENV_NAMES
 from hyperloom_common.git_safety import trusted_admin_dir
 from hyperloom_common.fs_utils import rewrite_lines_nofollow
 
@@ -168,8 +169,6 @@ _SECRET_REDACTION_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     ),
 )
 
-# Route this account's traffic: allowed from a private .env, never from an untrusted source or a shared .env.
-_PROXY_ENV_NAMES: tuple[str, ...] = ("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY")
 # Where this account's runtime dir and kernel-agent env file are: read from a private .env and the kernel-agent env
 # file, never from a shared .env.
 _RUNTIME_PATH_ENV_NAMES: tuple[str, ...] = ("HYPERLOOM_RUNTIME_DIR", "KERNEL_AGENT_ENV")
@@ -214,7 +213,8 @@ DOTENV_EXACT_ALLOWLIST: frozenset[str] = frozenset(
         "VIRTUAL_ENV",
         "VLLM_PYTHON",
         "VLLM_VENV_ROOT",
-        *_PROXY_ENV_NAMES,
+        # Route this account's traffic: allowed from a private .env, never from an untrusted source or a shared .env.
+        *PROXY_ENV_NAMES,
         *_RUNTIME_PATH_ENV_NAMES,
     }
 )
@@ -322,7 +322,7 @@ BLOCKED_EXTERNAL_ENV_NAMES: frozenset[str] = (
             # Reroute traffic, model downloads or TLS trust.
             "CURL_CA_BUNDLE",
             "HF_ENDPOINT",
-            *_PROXY_ENV_NAMES,
+            *PROXY_ENV_NAMES,
             "REQUESTS_CA_BUNDLE",
             "SSL_CERT_DIR",
             "SSL_CERT_FILE",

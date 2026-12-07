@@ -50,6 +50,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 from hyperloom.common.visible_devices import GPU_MASK_ENV_NAMES
+from hyperloom_common.proxy_names import PROXY_ENV_NAMES
 from hyperloom_common.shared_storage import child_umask, create_shared_file, make_shared_dirs, write_shared_text
 from hyperloom.sandbox import RunSettings, Sandbox, SandboxGone, SandboxUnavailable
 from hyperloom_multibranch.frameworks import sandbox_env
@@ -76,7 +77,7 @@ _SCRIPT_MODE = 0o755
 _START_TENTHS = 100
 
 #: What a command takes from this host's environment: the LLM gateway, its credentials (a ``claude setup-token`` login
-#: too) and models, and the CA bundle, by prefix and by name.
+#: too) and models, the proxy in whichever case the host spells it, and the CA bundle, by prefix and by name.
 FORWARDED_PREFIXES = ("ANTHROPIC_", "OPENAI_")
 FORWARDED_NAMES = frozenset(
     {
@@ -87,15 +88,13 @@ FORWARDED_NAMES = frozenset(
         "GEAK_CLAUDE_MODEL",
         "HF_ENDPOINT",
         "HF_HUB_OFFLINE",
-        "HTTPS_PROXY",
-        "HTTP_PROXY",
         "NODE_TLS_REJECT_UNAUTHORIZED",
-        "NO_PROXY",
         "CURL_CA_BUNDLE",
         "GIT_SSL_CAINFO",
         "NODE_EXTRA_CA_CERTS",
         "REQUESTS_CA_BUNDLE",
         "SSL_CERT_FILE",
+        *PROXY_ENV_NAMES,
     }
 )
 

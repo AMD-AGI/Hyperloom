@@ -226,6 +226,12 @@ def test_only_the_gateway_its_credentials_and_the_ca_bundle_are_forwarded():
     }
 
 
+def test_a_proxy_is_forwarded_in_whichever_case_the_host_spells_it():
+    environ = {"https_proxy": "http://proxy.example:3128", "no_proxy": "localhost", "HTTP_PROXY": "http://p:8080"}
+
+    assert forwarded_env(environ) == environ
+
+
 # -- the root is the group's: the sandbox's account, this host's and the next leg's may differ ---------------------
 def _mode(path: Path) -> int:
     return stat.S_IMODE(os.lstat(path).st_mode)

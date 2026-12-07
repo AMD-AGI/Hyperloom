@@ -93,6 +93,16 @@ def test_build_specialist_env_forwards_hub_settings_but_not_the_hub_token(monkey
     assert "HF_TOKEN" not in env
 
 
+def test_build_specialist_env_forwards_a_proxy_the_host_sets_only_in_lower_case(monkeypatch):
+    for name in ("HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("https_proxy", "http://proxy.example:3128")
+    monkeypatch.setenv("no_proxy", "localhost")
+    env = _build_specialist_env()
+    assert (env.get("https_proxy"), env.get("no_proxy")) == ("http://proxy.example:3128", "localhost")
+    assert "HTTPS_PROXY" not in env
+
+
 def test_build_specialist_env_forwards_the_session_card(monkeypatch):
     from hyperloom_common import gpu_card
     from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, publish_card

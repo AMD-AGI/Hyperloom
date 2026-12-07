@@ -119,8 +119,9 @@ each region named by `AWS_REGION`, `AWS_DEFAULT_REGION`, `ANTHROPIC_SMALL_FAST_M
 and `sso_region` keys of `AWS_CONFIG_FILE`, `us-east-1` where none of the first two is set, and the global
 `sts.amazonaws.com`), and the HTTP servers of the MCP config (for an agent runner launch, the one it writes from
 `AgentLaunchSpec.mcp_servers`, for codex as for claude). A `CONNECT` reaches any of those; a plain `http` request only
-one named with `http://`. Through the app's own `HTTPS_PROXY`/`HTTP_PROXY` (with any login in its URL), unless
-`NO_PROXY` exempts the host, the bridge opens its own `CONNECT` to the checked host and port and carries the
+one named with `http://`. Through the app's own `HTTPS_PROXY`/`HTTP_PROXY` (with any login in its URL; the
+lower-case `https_proxy`/`http_proxy` where the upper-case one is unset), unless `NO_PROXY` (or `no_proxy`) exempts
+the host, the bridge opens its own `CONNECT` to the checked host and port and carries the
 specialist's bytes only inside that tunnel, so nothing it sends later on the connection reaches that proxy as a
 request; the app's proxy settings are not shown inside. Anything else gets a 403:
 a sandboxed specialist downloads no model or package; what it reads must be on the host already (a Hugging Face
