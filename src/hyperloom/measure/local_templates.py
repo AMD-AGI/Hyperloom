@@ -21,7 +21,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Final
 
-from hyperloom.common.env_safety import is_credential_name, is_secret_shaped_env_name, scrub_benchmark_process_env
+from hyperloom.common.env_safety import is_credential_name, scrub_benchmark_process_env
 from hyperloom.common.visible_devices import GPU_MASK_ENV_NAMES
 from hyperloom.hosted.host_info import HOST_ONLY_VARS
 from hyperloom.sandbox.local import LocalTemplate
@@ -31,21 +31,14 @@ from hyperloom_common.weight_prefetch import WEIGHT_PREFETCH_ENV
 
 __all__ = [
     "HOST_HF_ENV_NAMES",
-    "IMAGE_ENV_NAMES",
-    "IMAGE_ENV_PREFIXES",
     "RUNNER_SCRIPT",
     "host_hf_env",
     "host_prefetch_env",
-    "image_env",
     "launch_env",
     "local_runner_command",
     "local_runner_template",
 ]
 
-#: Variables a framework image sets for itself (kernel backends, allocator and compiler settings, library paths): what
-#: a sandbox that must not see the whole environment is given of it.
-IMAGE_ENV_PREFIXES: Final = ("SGLANG_", "HIP_", "HSA_", "AITER_", "ROCM", "PYTORCH_", "TORCH", "TRITON_")
-IMAGE_ENV_NAMES: Final = frozenset({"LD_LIBRARY_PATH"})
 #: The host's Hugging Face caches, offline switches and mirror. A model named by repo id (a speculative draft, say)
 #: resolves through them; the token stays out. ``HF_DATASETS_CACHE`` is where ``datasets`` prepares an evaluation's
 #: dataset and takes its locks: without it that is below ``HF_HOME``, which a host may hold read-only.
@@ -83,23 +76,6 @@ def launch_env() -> dict[str, str]:
     launched = scrub_benchmark_process_env({name: value for name, _, value in pairs})
     dropped = BASE_ENV_NAMES | RESERVED_ENV_NAMES | GPU_MASK_ENV_NAMES | set(HOST_ONLY_VARS)
     return {name: value for name, value in launched.items() if name not in dropped and not is_credential_name(name)}
-
-
-def image_env(environ: Mapping[str, str] | None = None) -> dict[str, str]:
-    """The image's own variables in ``environ`` (the application's, which shares the image): a named list, never all of it.
-
-    Credential-shaped names stay out even when a prefix matches, and so do the GPU masks (``HIP_VISIBLE_DEVICES``,
-    ``HSA_VISIBLE_DEVICES``): the sandbox sets the mask of its leased cards, and an inherited one naming more cards
-    than that makes torch refuse to start.
-    """
-    source = os.environ if environ is None else environ
-    return {
-        name: value
-        for name, value in source.items()
-        if (name in IMAGE_ENV_NAMES or name.startswith(IMAGE_ENV_PREFIXES))
-        and name not in GPU_MASK_ENV_NAMES
-        and not is_secret_shaped_env_name(name)
-    }
 
 
 def host_hf_env(environ: Mapping[str, str] | None = None) -> dict[str, str]:

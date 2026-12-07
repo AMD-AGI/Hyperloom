@@ -226,7 +226,10 @@ def frameworks(area: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str
     installed_frameworks.cache_clear()
 
 
-def _sandbox(area: Path, probe: BwrapProbe, *, readable: tuple[Path, ...] = (), **base: str) -> LocalAgentSandbox:
+def _sandbox(
+    area: Path, probe: BwrapProbe, *, readable: tuple[Path, ...] = (), app: Mapping[str, str] = {}, **lease: str
+) -> LocalAgentSandbox:
+    """A confined sandbox of a lease whose environment is ``lease``, made by an app that also has ``app``."""
     agent, worktree = area / "agent", area / "worktree"
     agent.mkdir(exist_ok=True)
     worktree.mkdir(exist_ok=True)
@@ -235,12 +238,13 @@ def _sandbox(area: Path, probe: BwrapProbe, *, readable: tuple[Path, ...] = (), 
         cards=(0,),
         python_path=(),
         root=area / "lease",
-        base_env={**os.environ, **base},
+        base_env={**os.environ, **app, **lease},
         grace_seconds=5.0,
         poll_seconds=0.05,
         isolation=BwrapIsolation(probe),
         paths=paths,
         forwarded={"ANTHROPIC_BASE_URL": "http://127.0.0.1:1/gateway"},
+        lease_env=lease,
     )
 
 
@@ -366,7 +370,7 @@ async def test_a_confined_command_reaches_its_trees_and_frameworks_and_nothing_o
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
     monkeypatch.setenv("HOME", str(app_home))
-    first = _sandbox(area, probe, HF_HOME=str(hf), HYPERLOOM_TEST_APP_VALUE=CANARY, GH_TOKEN=CANARY)
+    first = _sandbox(area, probe, app={"HYPERLOOM_TEST_APP_VALUE": CANARY, "GH_TOKEN": CANARY}, HF_HOME=str(hf))
     worktree, agent = area / "worktree", area / "agent"
     (worktree / "source.py").write_text("source")
     (worktree / "3rdparty").symlink_to(base / "third-party")
@@ -378,6 +382,7 @@ async def test_a_confined_command_reaches_its_trees_and_frameworks_and_nothing_o
         isolation=first.isolation,
         paths=SandboxPaths(first.paths.writable, (worktree, base / "third-party"), first.paths.home),
         forwarded=first.forwarded,
+        lease_env=first.lease_env,
     )
     await first.stop()  # a confined sandbox makes its private /tmp as it is made; its stop deletes it
     home = agent / "sandbox" / "home"
