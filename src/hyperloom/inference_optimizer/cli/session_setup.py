@@ -83,12 +83,15 @@ def _apply_operator_supplied_paths(args: Any, framework: str) -> None:
 
 
 def _restore_operator_supplied_paths_from_state(args: Any, state: SharedState) -> None:
-    """Re-export the session paths persisted on ``state`` when this resume omitted them."""
+    """Re-export the session paths persisted on ``state`` when this resume omitted them.
+
+    The recorded framework root also beats an exported one: the shell a session resumes from may hold another tree.
+    """
     from hyperloom.inference_optimizer.framework_paths import point_session_framework_root
 
     cli_repo = str(getattr(args, "framework_path", None) or "").strip()
     cli_scripts = str(getattr(args, "benchmark_scripts_dir", None) or "").strip()
-    if not cli_repo and not os.environ.get("FRAMEWORK_REPO_PATH", "").strip():
+    if not cli_repo:
         archived = str(getattr(state, "framework_repo_path", "") or "").strip()
         if archived:
             point_session_framework_root(archived, state.framework)

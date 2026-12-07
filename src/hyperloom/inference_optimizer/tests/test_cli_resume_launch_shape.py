@@ -649,6 +649,31 @@ def test_restore_operator_paths_fills_env_from_state(monkeypatch):
     assert os.environ["HYPERLOOM_BYPASS_SCRIPTS_DIR"] == "/archived/scripts"
 
 
+@pytest.mark.parametrize("stale_env", ["SGLANG_REPO_PATH", "SGLANG_DIR", "FRAMEWORK_REPO_PATH"])
+def test_a_resume_keeps_its_recorded_framework_root_over_a_stale_export(monkeypatch, tmp_path, stale_env):
+    from hyperloom.inference_optimizer.cli.session_setup import (
+        _apply_operator_supplied_paths,
+        _restore_operator_supplied_paths_from_state,
+    )
+    from hyperloom.inference_optimizer.framework_paths import resolve_session_framework_root
+
+    recorded, stale = tmp_path / "recorded", tmp_path / "stale"
+    recorded.mkdir()
+    stale.mkdir()
+    for name in ("SGLANG_REPO_PATH", "SGLANG_DIR", "HYPERLOOM_BYPASS_SCRIPTS_DIR"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("FRAMEWORK", "sglang")
+    monkeypatch.setenv("FRAMEWORK_REPO_PATH", str(recorded))
+    monkeypatch.setenv(stale_env, str(stale))
+    state = SharedState(session_id="s", framework="sglang", framework_repo_path=str(recorded))
+    args = _ns(framework_path=None, benchmark_scripts_dir=None)
+
+    _restore_operator_supplied_paths_from_state(args, state)
+    _apply_operator_supplied_paths(args, state.framework)
+
+    assert resolve_session_framework_root() == f"{recorded}/"
+
+
 def test_restore_operator_paths_leaves_env_when_cli_repasses(monkeypatch):
     from hyperloom.inference_optimizer.cli.session_setup import _restore_operator_supplied_paths_from_state
 
