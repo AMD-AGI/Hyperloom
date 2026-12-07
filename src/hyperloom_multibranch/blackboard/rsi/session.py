@@ -55,7 +55,7 @@ from hyperloom_multibranch.blackboard.rsi.archive import (
     archive_session,
     tree_from_snapshot,
 )
-from hyperloom_multibranch.blackboard.rsi.cases import CasePool, image_digest_from_env, pool_cases
+from hyperloom_multibranch.blackboard.rsi.cases import NO_PROFILE, CasePool, image_digest_from_env, pool_cases
 from hyperloom_multibranch.blackboard.rsi.decisions import archive_decisions
 from hyperloom_multibranch.blackboard.rsi.history import MAX_CHARS, session_stall_odds, stall_odds
 from hyperloom_multibranch.blackboard.rsi.lesson_close import publish_lessons, session_standings
@@ -90,7 +90,6 @@ WRITTEN = "written"
 DISABLED = "disabled"
 FAILED = "failed"
 NO_KB = "no_experience_kb_configured"
-NO_PROFILE = "no_session_profile"
 EXPERIENCE_RECEIPT = "experience_kb_experiences.json"
 MULTIBRANCH_RECEIPT = "experience_kb_multibranch_experiences.json"
 LEARNING_RECEIPT = "experience_kb_learnings.json"
