@@ -20,7 +20,7 @@ from hyperloom_common.env import env_float
 from hyperloom_common.io import atomic_write_json, safe_mtime, safe_size
 from hyperloom.common.profile_args import sanitize_profile_server_args as _sanitize_profile_server_args
 from hyperloom_common.timeutil import now_iso
-from hyperloom.inference_optimizer.session.paths import asset_root, mn_profile_trace_root, mn_provisioned_trace_dir
+from hyperloom.inference_optimizer.session.paths import asset_root, mn_profile_trace_root
 from hyperloom.inference_optimizer import framework_registry
 from hyperloom.inference_optimizer.framework_registry import session_framework
 from .benchmark_result import round_succeeded
@@ -506,9 +506,6 @@ def _mn_round_trace_root() -> str:
 
     if not is_multi_node():
         return ""
-    provisioned = mn_provisioned_trace_dir()
-    if provisioned:
-        return provisioned
     scoped = mn_profile_trace_root() / f"default-{os.getpid()}" / "torch_trace"
     try:
         scoped.mkdir(parents=True, exist_ok=True)

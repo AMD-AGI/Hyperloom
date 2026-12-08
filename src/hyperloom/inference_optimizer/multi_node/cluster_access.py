@@ -290,7 +290,6 @@ class RoundForward:
         """The forwarding the ``restart-server`` command was started with."""
         return cls(
             overrides=per_round_forward_overrides(),
-            trace_dir=os.environ.get("HYPERLOOM_MN_PROFILE_TRACE_DIR", "").strip(),
             resume_running=resume_running_from_env(),
             aiter_rebuild=os.environ.get("AITER_REBUILD", "").strip(),
         )

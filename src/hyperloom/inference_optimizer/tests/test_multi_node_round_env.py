@@ -172,7 +172,6 @@ async def test_a_rounds_own_env_wins_over_the_pin_and_its_unset_drops_the_base(
 _RESTART_CONTROLS = (
     "HYPERLOOM_MN_EXTRA_FWD_ENV",
     "HYPERLOOM_MN_UNSET_FWD_ENV",
-    "HYPERLOOM_MN_PROFILE_TRACE_DIR",
     "MULTI_NODE_RESTART_RESUME_RUNNING",
 )
 

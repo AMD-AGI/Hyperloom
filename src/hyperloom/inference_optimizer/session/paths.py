@@ -322,14 +322,9 @@ def is_path_within(path: Path, root: Path) -> bool:
 def mn_profile_trace_root() -> Path:
     """``<workspace_root>/profile-traces/`` — multi-node torch profile shared root.
 
-    A profile run without ``$HYPERLOOM_MN_PROFILE_TRACE_DIR`` writes its traces to ``default-<pid>/torch_trace/`` below it.
+    A profile run writes its traces to ``default-<pid>/torch_trace/`` below it.
     """
     return workspace_root() / "profile-traces"
-
-
-def mn_provisioned_trace_dir() -> str:
-    """``$HYPERLOOM_MN_PROFILE_TRACE_DIR`` with environment variables expanded, or ``""`` when it is unset."""
-    return os.path.expandvars(os.environ.get("HYPERLOOM_MN_PROFILE_TRACE_DIR", "").strip())
 
 
 __all__ = [
@@ -353,7 +348,6 @@ __all__ = [
     "is_path_within",
     "make_session_dir",
     "mn_profile_trace_root",
-    "mn_provisioned_trace_dir",
     "ledger_mark_path",
     "named_ledger_dir",
     "private_db_exists",

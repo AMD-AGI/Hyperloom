@@ -75,7 +75,7 @@ def session(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv(pd_session.NODE_LIST_ENV, json.dumps(_NODES))
     monkeypatch.setenv("INFERENCE_OPTIMIZER_NODES", "2")
-    monkeypatch.setenv("HYPERLOOM_MN_PROFILE_TRACE_DIR", str(tmp_path / "traces"))
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
     _ssh_through(monkeypatch, _run_here)
     directory = tmp_path / "session"
     directory.mkdir()
@@ -411,14 +411,12 @@ def test_adoption_records_that_the_engine_hosts_share_the_trace_root(session: Pa
     state = _adopt(session)
     assert state[pd_session.TRACE_SHARED_KEY] is True
     assert pd_session.TRACE_SHARE_ERROR_KEY not in state
-    assert list((tmp_path / "traces").iterdir()) == []
+    assert list((tmp_path / "profile-traces").iterdir()) == []
 
 
 def test_a_profile_round_writes_under_the_trace_root_adoption_probed(
     session: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("HL_TRACE_BASE", str(tmp_path))
-    monkeypatch.setenv("HYPERLOOM_MN_PROFILE_TRACE_DIR", "$HL_TRACE_BASE/traces")
     probed: list[Path] = []
     real_probe = pd_session._record_trace_share
     monkeypatch.setattr(
@@ -427,8 +425,8 @@ def test_a_profile_round_writes_under_the_trace_root_adoption_probed(
         lambda state, cluster, root: probed.append(root) or real_probe(state, cluster, root),
     )
     _adopt(session)
-    assert probed == [tmp_path / "traces"]
-    assert profile._mn_round_trace_root() == str(tmp_path / "traces")
+    assert probed == [tmp_path / "profile-traces"]
+    assert Path(profile._mn_round_trace_root()).is_relative_to(tmp_path / "profile-traces")
 
 
 @pytest.mark.parametrize(
@@ -447,13 +445,13 @@ def test_adoption_records_why_the_trace_root_is_not_shared(
     state = _adopt(session)
     assert state[pd_session.TRACE_SHARED_KEY] is False
     assert state[pd_session.TRACE_SHARE_ERROR_KEY].startswith("engine host p0:")
-    assert list((tmp_path / "traces").iterdir()) == []
+    assert list((tmp_path / "profile-traces").iterdir()) == []
 
 
 def test_a_pd_profile_is_handed_to_geak_by_pod_and_a_reload_keeps_it(session: Path, tmp_path: Path) -> None:
     _adopt(session)
-    decode = tmp_path / "traces" / "decode" / "0" / "1-TP-8.trace.json.gz"
-    prefill = tmp_path / "traces" / "prefill" / "0" / "1-TP-0-EXTEND.trace.json.gz"
+    decode = tmp_path / "profile-traces" / "decode" / "0" / "1-TP-8.trace.json.gz"
+    prefill = tmp_path / "profile-traces" / "prefill" / "0" / "1-TP-0-EXTEND.trace.json.gz"
     for trace in (decode, prefill):
         trace.parent.mkdir(parents=True)
         trace.write_bytes(trace.name.encode())
@@ -481,7 +479,7 @@ def test_a_roofline_that_stages_no_pd_profile_drops_the_last_one(
     session: Path, tmp_path: Path, role_node_traces: dict
 ) -> None:
     _adopt(session)
-    trace = tmp_path / "traces" / "decode" / "0" / "1-TP-0.trace.json.gz"
+    trace = tmp_path / "profile-traces" / "decode" / "0" / "1-TP-0.trace.json.gz"
     trace.parent.mkdir(parents=True)
     trace.write_bytes(b"t")
     pd_session.stage_geak_profile(
@@ -501,7 +499,7 @@ def test_a_pd_profile_without_a_state_file_is_a_session_error(
     session: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _adopt(session)
-    trace = tmp_path / "traces" / "decode" / "0" / "1-TP-0.trace.json.gz"
+    trace = tmp_path / "profile-traces" / "decode" / "0" / "1-TP-0.trace.json.gz"
     trace.parent.mkdir(parents=True)
     trace.write_bytes(b"t")
     monkeypatch.setattr(cluster_access, "_state_file", _unresolvable_state_file)
@@ -512,7 +510,7 @@ def test_a_pd_profile_without_a_state_file_is_a_session_error(
 
 def test_a_pd_profile_placed_on_no_pod_leaves_the_state_alone(session: Path, tmp_path: Path) -> None:
     _adopt(session)
-    trace = tmp_path / "traces" / "decode" / "0" / "1-TP-0.trace.json.gz"
+    trace = tmp_path / "profile-traces" / "decode" / "0" / "1-TP-0.trace.json.gz"
     trace.parent.mkdir(parents=True)
     trace.write_bytes(b"t")
 

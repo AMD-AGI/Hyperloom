@@ -232,7 +232,9 @@ it.
 - **The multi-node readiness waits are fixed.** The twelve
   `HYPERLOOM_MN_*` readiness settings (worker grace periods, completion-probe
   counts, the published-service gate) are no longer read and keep their
-  defaults; `HYPERLOOM_MN_HEALTH_WAIT_S` still sets the overall wait. See
+  defaults; `HYPERLOOM_MN_HEALTH_WAIT_S` still sets the overall wait.
+  `HYPERLOOM_MN_PROFILE_TRACE_DIR` is no longer read either: multi-node torch
+  traces go to `<workspace>/profile-traces/`. See
   [Upgrade](reference/upgrade.md).
 - **`hyperloom optimize` exports fewer workload variables.** It no longer
   exports `EP`, `ISL`, `OSL`, `MAX_MODEL_LEN` or, on a multi-node run,

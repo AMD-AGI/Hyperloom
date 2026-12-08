@@ -153,12 +153,12 @@ def _bind_pd_launch(ext_state: dict[str, Any], session_dir: Path) -> None:
 
     from ..multi_node._internal.external_state import load_multi_node_state
     from ..multi_node.pd_session import PD_DIGEST_KEY, PdSessionError, bind_launch
-    from ..session.paths import mn_profile_trace_root, mn_provisioned_trace_dir
+    from ..session.paths import mn_profile_trace_root
 
     frozen = str(load_multi_node_state().get(PD_DIGEST_KEY) or "")
-    root = mn_provisioned_trace_dir() or str(mn_profile_trace_root())
+    root = mn_profile_trace_root()
     try:
-        reason = bind_launch(ext_state, session_dir / RECORD_NAME, frozen, Path(root))
+        reason = bind_launch(ext_state, session_dir / RECORD_NAME, frozen, root)
     except PdSessionError as exc:
         _exit_refused(str(exc))
     if reason:

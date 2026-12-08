@@ -11,6 +11,7 @@ import os
 import shutil
 import socket
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -406,7 +407,6 @@ def test_infera_forward_env_and_fanout(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setenv("MORI_FOO", "1")
     monkeypatch.setenv("SGLANG_MORI_BAR", "2")
-    monkeypatch.setenv("HYPERLOOM_MN_PROFILE_TRACE_DIR", "/shared/traces")
     monkeypatch.setenv(
         "HYPERLOOM_MN_EXTRA_FWD_ENV",
         json.dumps({"SGLANG_USE_AITER": "1", "MORI_FOO": "override", "SGLANG_MORI_BAR": "explicit"}),
@@ -414,7 +414,7 @@ def test_infera_forward_env_and_fanout(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HYPERLOOM_MN_UNSET_FWD_ENV", json.dumps(["SGLANG_MORI_BAR"]))
     for k in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_BASE_URL"):
         monkeypatch.setenv(k, f"secret-{k}")
-    fwd = inf._collect_forward_env(RoundForward.from_env())
+    fwd = inf._collect_forward_env(replace(RoundForward.from_env(), trace_dir="/shared/traces"))
     assert fwd["MORI_FOO"] == "override"
     assert fwd["SGLANG_TORCH_PROFILER_DIR"] == "/shared/traces"
     assert fwd["SGLANG_USE_AITER"] == "1"
@@ -616,7 +616,6 @@ def test_infera_restart_ensures_the_frontend_and_drops_captures_only_when_it_lau
 
     capture = tmp_path / "trace" / "decode" / "graph_capture_profile"
     capture.mkdir(parents=True)
-    monkeypatch.setenv("HYPERLOOM_MN_PROFILE_TRACE_DIR", str(tmp_path / "trace"))
 
     state = {
         "backend": "infera",
@@ -644,7 +643,8 @@ def test_infera_restart_ensures_the_frontend_and_drops_captures_only_when_it_lau
         ),
     )
 
-    assert inf._infera_restart_server(_restart_args(), RoundForward.from_env()) == 0
+    forward = replace(RoundForward.from_env(), trace_dir=str(tmp_path / "trace"))
+    assert inf._infera_restart_server(_restart_args(), forward) == 0
     assert [(ip, port) for ip, port, _ in sent] == [("10.0.0.9", 2242)]
     assert "python3 -m infera.server --host 0.0.0.0 --port 8000 --router-tokenizer-path /models/m" in sent[0][2]
     assert capture.is_dir() is resumed

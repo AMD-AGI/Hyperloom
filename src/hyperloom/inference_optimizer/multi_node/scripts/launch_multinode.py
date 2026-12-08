@@ -334,9 +334,7 @@ def _spawn_remote(group: _ServerGroup, node_rank: int, dirs: _LaunchDirs, *, pid
     log_file = Path(dirs.log_dir) / log_fname
 
     sub_env = _subprocess_env()
-    # Fall back to $HYPERLOOM_MN_PROFILE_TRACE_DIR so traces still reach a shared dir when a reused server skips this
-    # launch.
-    tpd = (dirs.torch_profiler_dir or "").strip() or os.environ.get("HYPERLOOM_MN_PROFILE_TRACE_DIR", "").strip()
+    tpd = (dirs.torch_profiler_dir or "").strip()
     if tpd:
         # Pin profiler output to a shared dir; mkdir failure is non-fatal.
         try:
@@ -672,8 +670,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--torch-profiler-dir",
         default="",
         help="when set, exported as SGLANG_TORCH_PROFILER_DIR on every "
-        "rank's framework subprocess; intended for a wekafs path "
-        "shared with the sandbox (see HYPERLOOM_MN_PROFILE_TRACE_DIR)",
+        "rank's framework subprocess; intended for a path shared with the sandbox",
     )
     p.add_argument(
         "--ep",
