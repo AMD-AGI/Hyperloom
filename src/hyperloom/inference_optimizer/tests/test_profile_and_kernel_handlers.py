@@ -407,8 +407,6 @@ def test_materialize_profile_window_vllm_skill_formula_explicit_R(
     monkeypatch,
 ):
     """vLLM: a pinned R=0.5 must shrink delay (warmup: 3*OSL*(R+1) term)."""
-    import json
-
     import yaml
 
     _clear_workload_env(monkeypatch)

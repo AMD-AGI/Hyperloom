@@ -33,8 +33,11 @@ def test_a_multi_node_forward_keeps_tuning_keys_and_drops_hooks_credentials_and_
 
     env_vars = _forward_runtime_env({"set": {**tuning, **refused}, "unset": ["LD_PRELOAD", "SGLANG_FOO"]})["env_vars"]
 
-    assert json.loads(env_vars.pop("HYPERLOOM_MN_EXTRA_FWD_ENV")) == tuning
-    assert json.loads(env_vars.pop("HYPERLOOM_MN_UNSET_FWD_ENV")) == ["SGLANG_FOO"]
+    forwarded = env_vars.pop("HYPERLOOM_MN_EXTRA_FWD_ENV")
+    unset = env_vars.pop("HYPERLOOM_MN_UNSET_FWD_ENV")
+
+    assert json.loads(forwarded) == tuning
+    assert json.loads(unset) == ["SGLANG_FOO"]
     assert env_vars == tuning
 
 
