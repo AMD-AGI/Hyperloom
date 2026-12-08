@@ -486,7 +486,7 @@ def test_install_baremetal_writes_no_credential_into_a_shared_dotenv(monkeypatch
         assert "credentials kept out of" in proc.stdout
 
         # The next run, from a shell that exports none, takes them from that file, never the planted gateway.
-        rerun = _run_baremetal(script, checkout, workspace, tmp, ANTHROPIC_BASE_URL="")
+        rerun = _run_baremetal(script, checkout, workspace, tmp)
         assert rerun.returncode == 0, rerun.stdout + rerun.stderr
         assert "loaded 3 missing credential(s) from" in rerun.stdout
         assert {k: v for k, v in _credentials_in(env_file).items() if v} == _BAREMETAL_CREDENTIALS

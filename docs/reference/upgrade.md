@@ -520,6 +520,9 @@ Pass `submit.sh --shared-mount <path>` or export `HL_SHARED_MOUNT`. Keep
   `ROCM_HOME`, `CUDA_HOME`, `ROCM_PATH` and `HIP_PATH` (else `/opt/rocm`), as native recipes do; Forge read only
   `ROCM_PATH`, and the targeted build let a blank `ROCM_HOME` hide `ROCM_PATH`.
 * `local_setup.sh --user-data-path` keeps an exported `HYPERLOOM_RUNTIME_DIR` and `LOCAL_SETUP_ENV`.
+* `install.sh` and the shell recipes keep a variable exported empty (`NAME=`), as preflight does, instead of filling
+  it from `.env` or the kernel-agent env file; only an empty `HYPERLOOM_RUN_MODE` is still filled. Unset it to take
+  the file's value.
 * Forge fusion source backups and serving-smoke logs move from `$USER_DATA_PATH/forge_fusion` (or
   `/tmp/forge_fusion`) to `<forge project root>/forge_fusion`, the root `KERNELFORGE_PROJECT_ROOT` names.
 

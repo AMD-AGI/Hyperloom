@@ -468,7 +468,7 @@ _runtime_env_quote_ends() {
   [ $((${#run} % 2)) -eq 0 ]
 }
 
-# Export, as data and only where the variable is unset or empty, the RUNTIME_ENV_DOTENV_CREDENTIAL_KEYS lines of the
+# Export, as data and only where the variable is unset, the RUNTIME_ENV_DOTENV_CREDENTIAL_KEYS lines of the
 # kernel-agent env file $1 that install.sh wrote in this container: what a checkout's .env no longer carries once
 # another account can write it. Nothing when there is no such file; status 1, with runtime_env_private_kernel_agent_env's
 # refusal on stderr, for one another account could have written, which is not read. RUNTIME_ENV_CREDENTIALS_LOADED
@@ -492,7 +492,7 @@ runtime_env_load_kernel_agent_credentials() {
         value="$REPLY" ;;
       *) value="${value%"${value##*[![:space:]]}"}" ;;
     esac
-    [ -n "$value" ] && [ -z "${!key:-}" ] || continue
+    [ -n "$value" ] && [ -z "${!key+x}" ] || continue
     export "$key=$value"
     RUNTIME_ENV_CREDENTIALS_LOADED=$((RUNTIME_ENV_CREDENTIALS_LOADED + 1))
   done < "$file"
@@ -582,7 +582,7 @@ runtime_env_dotenv_lent() {
   return 1
 }
 
-# Export, where unset or empty, the assignments of $REPO_ROOT/.env. A .env that keeps no credentials
+# Export, where unset, the assignments of $REPO_ROOT/.env. A .env that keeps no credentials
 # (runtime_env_dotenv_credentials_elsewhere: another account can write it, or it carries
 # HYPERLOOM_DOTENV_CREDENTIALS=kernel-agent-env) lends none: its RUNTIME_ENV_DOTENV_CREDENTIAL_KEYS and
 # RUNTIME_ENV_DOTENV_RETIRED_CREDENTIAL_KEYS lines are skipped and counted in DOTENV_SKIPPED_CREDENTIAL_COUNT, and
@@ -666,7 +666,8 @@ load_dotenv_no_clobber() {
         fi
         continue
       fi
-      if [ -z "${!key:-}" ]; then
+      # A variable the caller set is kept even when empty, as preflight keeps it; only an empty run mode is filled.
+      if [ -z "${!key+x}" ] || { [ "$pass" = mode ] && [ -z "${!key}" ]; }; then
         export "$key=$value" || return 1
         loaded=$((loaded + 1))
       fi

@@ -155,8 +155,8 @@ def _install(script: Path, checkout: Path, workspace: Path, shell: dict[str, str
 
 
 def _no_credentials() -> dict[str, str]:
-    """A shell that exports none (empty is unset to every loader; _run always passes the gateway otherwise)."""
-    return {"ANTHROPIC_BASE_URL": ""}
+    """A shell that exports none."""
+    return {}
 
 
 def _openai_side_only() -> dict[str, str]:

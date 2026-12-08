@@ -48,11 +48,12 @@ def test_runtime_env_source_only_defines_functions(tmp_path: Path):
     assert proc.stdout == proc.stderr == ""
 
 
-def test_runtime_env_preserves_assignment_syntax_and_gap_filling(tmp_path: Path):
+def test_runtime_env_preserves_assignment_syntax_and_fills_only_unset_names(tmp_path: Path):
     (tmp_path / ".env").write_bytes(
         b"  # comment\r\n\r\nnot an assignment\r\n"
         b"export LOADER_TEST_KEEP=from-file\r\n"
-        b" LOADER_TEST_EMPTY = 'filled value' \r\n"
+        b" LOADER_TEST_EMPTY = 'file value' \r\n"
+        b"LOADER_TEST_FILLED = 'filled value' \r\n"
         b'LOADER_TEST_QUOTES="double value"\r\n'
         b"LOADER_TEST_HASH=literal # not a comment\r\n"
         b"LOADER_TEST_EQUALS=a=b\r\n"
@@ -66,7 +67,8 @@ def test_runtime_env_preserves_assignment_syntax_and_gap_filling(tmp_path: Path)
         after="\n".join(
             [
                 '[ "$LOADER_TEST_KEEP" = caller ]',
-                '[ "$LOADER_TEST_EMPTY" = "filled value" ]',
+                '[ "${LOADER_TEST_EMPTY+x}" = x ] && [ -z "$LOADER_TEST_EMPTY" ]',
+                '[ "$LOADER_TEST_FILLED" = "filled value" ]',
                 '[ "$LOADER_TEST_QUOTES" = "double value" ]',
                 '[ "$LOADER_TEST_HASH" = "literal # not a comment" ]',
                 '[ "$LOADER_TEST_EQUALS" = a=b ]',
@@ -74,7 +76,7 @@ def test_runtime_env_preserves_assignment_syntax_and_gap_filling(tmp_path: Path)
                 '[ "$LOADER_TEST_DUP" = first ]',
                 '[ "$LOADER_TEST_LAST" = "without newline" ]',
                 '[ "$DOTENV_LOADED_COUNT" = 7 ]',
-                'bash -c \'[ "$LOADER_TEST_EMPTY" = "filled value" ]\'',
+                'bash -c \'[ "$LOADER_TEST_FILLED" = "filled value" ]\'',
             ]
         ),
     )
@@ -104,8 +106,8 @@ def test_runtime_env_python_isolation_uses_selected_mode_not_line_order(
         if selected_mode == "docker":
             expected = caller_python
         else:
-            expected = caller_python or f"host-{key}"
-            count += int(not caller_python)
+            expected = f"host-{key}" if caller_python is None else caller_python
+            count += int(caller_python is None)
         if expected is None:
             checks.append(f'[ -z "${{{key}+x}}" ]')
         else:

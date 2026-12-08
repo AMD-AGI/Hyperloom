@@ -482,8 +482,8 @@ Both are idempotent; do not replicate them inside chat.
 
 The common single-gateway setup uses `OPENAI_API_KEY` and `OPENAI_BASE_URL`.
 Split-gateway deployments may provide provider-specific `ANTHROPIC_*` /
-`OPENAI_*` credentials instead. Shell-exported values win; `$REPO_ROOT/.env`
-is loaded only to fill missing or empty values. The recipes and `install.sh`
+`OPENAI_*` credentials instead. Shell-exported values win, an empty one too;
+`$REPO_ROOT/.env` fills only unset names. The recipes and `install.sh`
 use `assets/runtime_env.sh` without executing dotenv contents. Docker mode
 excludes dotenv-provided `PYTHON`, `VIRTUAL_ENV`, and
 `INFERENCE_OPTIMIZER_FORCE_PYTHON`; explicit shell selections remain intact.

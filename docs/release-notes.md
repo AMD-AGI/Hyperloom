@@ -59,6 +59,11 @@ it.
 - **`local_setup.sh --user-data-path` keeps an exported
   `HYPERLOOM_RUNTIME_DIR`.** It reset the runtime dir (and `LOCAL_SETUP_ENV`)
   to `<path>/runtime`, while without the flag an exported one was kept.
+- **A variable exported empty is kept by the shell loaders too.** **Breaking:**
+  `install.sh` and the shell recipes filled a `NAME=` exported in the shell
+  from `.env`, while preflight kept it empty, so the two saw different
+  values. Both now keep it (an empty `HYPERLOOM_RUN_MODE` is still filled);
+  unset it to take the file's value. See [Upgrade](reference/upgrade.md).
 - **A packaged workspace finds its `.env` without `REPO_ROOT`.** In a
   `pip install --target` workspace, a shell that did not export `REPO_ROOT`
   ran preflight with nothing from `.env`, and `install_baremetal.sh` read and
