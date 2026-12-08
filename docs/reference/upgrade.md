@@ -465,6 +465,8 @@ Pass `submit.sh --shared-mount <path>` or export `HL_SHARED_MOUNT`. Keep
 * `${VAR}` in `ANTHROPIC_CUSTOM_HEADERS` / `OPENAI_CUSTOM_HEADERS` expands only `ANTHROPIC_API_KEY`,
   `ANTHROPIC_AUTH_TOKEN` and `OPENAI_API_KEY`, on every path including Forge.
 * A `CLAUDE_CODE_USE_BEDROCK`-only host passes the credential preflight (it stopped with exit 2).
+* `install.sh` and `install_baremetal.sh` apply the CLI preflight's credential rules, so a key for the provider's own
+  endpoint, or Bedrock, needs no `*_BASE_URL` there either (they stopped). `install.sh` checks once it has found Python.
 * Unset `HYPERLOOM_MN_SERVER_LOG_DIR` means `<session>/runtime/server_logs` on every multi-node backend.
 * RayJob applies `HYPERLOOM_MN_UNSET_FWD_ENV` and a round's forwarded `SGLANG_ROCM_FUSED_DECODE_MLA`.
 * A hosted app no longer copies `INFERENCE_OPTIMIZER_EXTRA_ENV` / `INFERENCE_OPTIMIZER_SERVER_ARGS` into the

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import os
+import shlex
 import shutil
 import subprocess
 
@@ -12,6 +13,8 @@ from pathlib import Path
 import pytest
 
 from hyperloom.inference_optimizer import setup
+
+from ._kernel_tools_harness import RUNTIME_ENV_SH
 
 
 class _Completed:
@@ -179,6 +182,11 @@ def test_setup_cli_scrubs_stale_workspace_runtime_env_when_dotenv_exists(tmp_pat
         assert key not in env
 
 
+# Every assignment exported, as the operator's shell and the installers' .env loaders export them: the credential
+# checks run in a Python child (runtime_env_llm_config).
+_CREDENTIAL_SHELL = ("set -a", f". {shlex.quote(RUNTIME_ENV_SH.as_posix())}")
+
+
 def _credential_functions() -> str:
     """The credential half of ``install_baremetal.sh``, runnable on its own with stubbed log/die helpers."""
     install_script = Path(setup.__file__).resolve().parent / "assets" / "install_baremetal.sh"
@@ -198,6 +206,7 @@ def test_baremetal_setup_accepts_a_codex_only_gateway(tmp_path: Path):
             [
                 "#!/usr/bin/env bash",
                 "set -euo pipefail",
+                *_CREDENTIAL_SHELL,
                 f"DOTENV={dotenv}",
                 "CHECK_ONLY=0",
                 "DRY_RUN=0",
@@ -239,6 +248,7 @@ def test_baremetal_setup_still_rejects_a_half_configured_openai_side(tmp_path: P
             [
                 "#!/usr/bin/env bash",
                 "set -euo pipefail",
+                *_CREDENTIAL_SHELL,
                 f"DOTENV={dotenv}",
                 "CHECK_ONLY=0",
                 "DRY_RUN=0",
@@ -293,6 +303,7 @@ def test_baremetal_setup_authoritative_anthropic_env_removes_openai_keys(tmp_pat
             [
                 "#!/usr/bin/env bash",
                 "set -euo pipefail",
+                *_CREDENTIAL_SHELL,
                 f"DOTENV={dotenv}",
                 "CHECK_ONLY=0",
                 "DRY_RUN=0",
@@ -374,6 +385,7 @@ def test_baremetal_setup_keeps_hand_written_dual_protocol_openai_side(tmp_path: 
             [
                 "#!/usr/bin/env bash",
                 "set -euo pipefail",
+                *_CREDENTIAL_SHELL,
                 *_CLEAN_PROVIDER_ENV,
                 f"DOTENV={dotenv}",
                 "CHECK_ONLY=0",
@@ -428,6 +440,7 @@ def test_baremetal_setup_keeps_both_providers_on_separate_hosts(tmp_path: Path):
             [
                 "#!/usr/bin/env bash",
                 "set -euo pipefail",
+                *_CREDENTIAL_SHELL,
                 *_CLEAN_PROVIDER_ENV,
                 f"DOTENV={dotenv}",
                 "CHECK_ONLY=0",
@@ -470,15 +483,14 @@ def test_install_preflights_accept_dual_protocol_gateway(tmp_path: Path):
         # Start at the cross-provider check so the extracted slice is the whole credential preflight, including the
         # rejection helper it calls.
         start = script_text.index("preflight_reject_cross_provider() {")
-        end = script_text.index(
-            "\npreflight_validate_credentials", script_text.index("preflight_validate_credentials() {")
-        )
+        end = script_text.index("\n}\n", script_text.index("preflight_validate_credentials() {")) + 3
         runner = tmp_path / f"{name}-dual-protocol-preflight.sh"
         runner.write_text(
             "\n".join(
                 [
                     "#!/usr/bin/env bash",
                     "set -euo pipefail",
+                    *_CREDENTIAL_SHELL,
                     f"REPO_ROOT={tmp_path}",
                     "CHECK_ONLY=0",
                     "DRY_RUN=0",
@@ -513,15 +525,14 @@ def test_install_preflights_reject_cross_provider_pairing(tmp_path: Path):
     for name, script_path, stubs in script_paths:
         script_text = script_path.read_text(encoding="utf-8")
         start = script_text.index("preflight_reject_cross_provider() {")
-        end = script_text.index(
-            "\npreflight_validate_credentials", script_text.index("preflight_validate_credentials() {")
-        )
+        end = script_text.index("\n}\n", script_text.index("preflight_validate_credentials() {")) + 3
         runner = tmp_path / f"{name}-cross-provider.sh"
         runner.write_text(
             "\n".join(
                 [
                     "#!/usr/bin/env bash",
                     "set -uo pipefail",
+                    *_CREDENTIAL_SHELL,
                     f"REPO_ROOT={tmp_path}",
                     "CHECK_ONLY=0",
                     "DRY_RUN=0",
@@ -561,6 +572,7 @@ def test_baremetal_setup_rejects_cross_provider_pairing(tmp_path: Path):
             [
                 "#!/usr/bin/env bash",
                 "set -uo pipefail",
+                *_CREDENTIAL_SHELL,
                 f"DOTENV={dotenv}",
                 "CHECK_ONLY=0",
                 "DRY_RUN=0",
@@ -590,11 +602,22 @@ def _oauth_only_env() -> dict[str, str]:
     """Ambient provider credentials would mask an oauth-only preflight."""
     env = {k: v for k, v in os.environ.items() if not k.startswith(("ANTHROPIC_", "OPENAI_"))}
     env.pop("CLAUDE_CODE_OAUTH_TOKEN", None)
+    env.pop("CLAUDE_CODE_USE_BEDROCK", None)
     return env
 
 
-def test_install_preflights_accept_oauth_only_credentials(tmp_path: Path):
-    """A Claude subscription token alone is a self-consistent Anthropic side."""
+@pytest.mark.parametrize(
+    "credential",
+    [
+        pytest.param("CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-test", id="oauth-token"),
+        pytest.param("ANTHROPIC_API_KEY=sk-ant-test", id="official-anthropic-key"),
+        pytest.param("OPENAI_API_KEY=sk-openai-test", id="official-openai-key"),
+        pytest.param("CLAUDE_CODE_USE_BEDROCK=1", id="bedrock"),
+    ],
+)
+def test_install_preflights_accept_a_side_that_needs_no_base_url(tmp_path: Path, credential: str):
+    """A key for the provider's own endpoint, a subscription token or Bedrock is a self-consistent side alone, as in
+    the CLI preflight."""
     script_paths = [
         (
             "install",
@@ -605,19 +628,18 @@ def test_install_preflights_accept_oauth_only_credentials(tmp_path: Path):
     for name, script_path, stubs in script_paths:
         script_text = script_path.read_text(encoding="utf-8")
         start = script_text.index("preflight_reject_cross_provider() {")
-        end = script_text.index(
-            "\npreflight_validate_credentials", script_text.index("preflight_validate_credentials() {")
-        )
+        end = script_text.index("\n}\n", script_text.index("preflight_validate_credentials() {")) + 3
         runner = tmp_path / f"{name}-oauth-preflight.sh"
         runner.write_text(
             "\n".join(
                 [
                     "#!/usr/bin/env bash",
                     "set -uo pipefail",
+                    *_CREDENTIAL_SHELL,
                     f"REPO_ROOT={tmp_path}",
                     "CHECK_ONLY=0",
                     "DRY_RUN=0",
-                    "CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-test",
+                    credential,
                     "log() { :; }",
                     'warn() { echo "$*" >&2; }',
                     'die() { echo "$*" >&2; exit 99; }',
@@ -632,7 +654,7 @@ def test_install_preflights_accept_oauth_only_credentials(tmp_path: Path):
 
         proc = subprocess.run(["bash", str(runner)], capture_output=True, text=True, env=_oauth_only_env())
 
-        assert proc.returncode == 0, f"{name}: oauth-only rejected: {proc.stderr}"
+        assert proc.returncode == 0, f"{name}: {credential} rejected: {proc.stderr}"
 
 
 def test_baremetal_setup_accepts_oauth_only_without_mirroring_it(tmp_path: Path):
@@ -651,6 +673,7 @@ def test_baremetal_setup_accepts_oauth_only_without_mirroring_it(tmp_path: Path)
             [
                 "#!/usr/bin/env bash",
                 "set -uo pipefail",
+                *_CREDENTIAL_SHELL,
                 f"DOTENV={dotenv}",
                 "CHECK_ONLY=0",
                 "DRY_RUN=0",
@@ -691,15 +714,14 @@ def test_install_preflights_accept_oauth_alongside_bare_openai_key(tmp_path: Pat
     for name, script_path, stubs in script_paths:
         script_text = script_path.read_text(encoding="utf-8")
         start = script_text.index("preflight_reject_cross_provider() {")
-        end = script_text.index(
-            "\npreflight_validate_credentials", script_text.index("preflight_validate_credentials() {")
-        )
+        end = script_text.index("\n}\n", script_text.index("preflight_validate_credentials() {")) + 3
         runner = tmp_path / f"{name}-oauth-openai-pair.sh"
         runner.write_text(
             "\n".join(
                 [
                     "#!/usr/bin/env bash",
                     "set -uo pipefail",
+                    *_CREDENTIAL_SHELL,
                     f"REPO_ROOT={tmp_path}",
                     "CHECK_ONLY=0",
                     "DRY_RUN=0",
@@ -734,15 +756,14 @@ def test_install_preflights_still_reject_gateway_url_with_bare_openai_key(tmp_pa
     for name, script_path, stubs in script_paths:
         script_text = script_path.read_text(encoding="utf-8")
         start = script_text.index("preflight_reject_cross_provider() {")
-        end = script_text.index(
-            "\npreflight_validate_credentials", script_text.index("preflight_validate_credentials() {")
-        )
+        end = script_text.index("\n}\n", script_text.index("preflight_validate_credentials() {")) + 3
         runner = tmp_path / f"{name}-gateway-bare-openai.sh"
         runner.write_text(
             "\n".join(
                 [
                     "#!/usr/bin/env bash",
                     "set -uo pipefail",
+                    *_CREDENTIAL_SHELL,
                     f"REPO_ROOT={tmp_path}",
                     "CHECK_ONLY=0",
                     "DRY_RUN=0",
@@ -782,6 +803,7 @@ def test_baremetal_setup_accepts_oauth_alongside_bare_openai_key(tmp_path: Path)
             [
                 "#!/usr/bin/env bash",
                 "set -uo pipefail",
+                *_CREDENTIAL_SHELL,
                 f"DOTENV={dotenv}",
                 "CHECK_ONLY=0",
                 "DRY_RUN=0",

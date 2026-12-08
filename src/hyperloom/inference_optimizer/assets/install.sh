@@ -468,25 +468,8 @@ preflight_load_dotenv() {
 
 # Reject one provider's base URL paired with only the other provider's key.
 preflight_reject_cross_provider() {
-  local a_key a_endpoint conflict=""
-  a_key="${ANTHROPIC_API_KEY:-${ANTHROPIC_AUTH_TOKEN:-${CLAUDE_CODE_OAUTH_TOKEN:-}}}"
-  a_endpoint="${ANTHROPIC_BASE_URL:-}"
-  # A subscription token only validates against Anthropic itself, so it implies
-  # the official endpoint and needs no ANTHROPIC_BASE_URL.
-  if [ -z "$a_endpoint" ] && [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
-    a_endpoint="https://api.anthropic.com"
-  fi
-  if [ -n "${OPENAI_BASE_URL:-}" ] && [ -z "${OPENAI_API_KEY:-}" ] && [ -n "$a_key" ]; then
-    conflict="OPENAI_BASE_URL is set without an OPENAI_API_KEY, while an Anthropic-side key is configured"
-  elif [ -n "${ANTHROPIC_BASE_URL:-}" ] && [ -z "$a_key" ] && [ -n "${OPENAI_API_KEY:-}" ]; then
-    conflict="ANTHROPIC_BASE_URL is set without an Anthropic-side key, while an OPENAI_API_KEY is configured"
-  elif [ -n "${OPENAI_BASE_URL:-}" ] && [ -n "$a_key" ] && [ -z "$a_endpoint" ]; then
-    conflict="an Anthropic-side key is configured without ANTHROPIC_BASE_URL, while the OpenAI side points at OPENAI_BASE_URL"
-  # Only an explicit ANTHROPIC_BASE_URL signals a gateway-shaped deploy whose
-  # OPENAI_API_KEY is likely a gateway key missing its own URL.
-  elif [ -n "${ANTHROPIC_BASE_URL:-}" ] && [ -n "${OPENAI_API_KEY:-}" ] && [ -z "${OPENAI_BASE_URL:-}" ]; then
-    conflict="OPENAI_API_KEY is configured without OPENAI_BASE_URL, while the Anthropic side points at ANTHROPIC_BASE_URL"
-  fi
+  local conflict
+  conflict="$(runtime_env_llm_config credential_shape_conflict)" || die "credential check failed under PYTHON=${PYTHON:-python3}"
   [ -z "$conflict" ] && return 0
   if [ "$CHECK_ONLY" -eq 1 ] || [ "$DRY_RUN" -eq 1 ]; then
     warn "conflicting LLM credentials: ${conflict}; continuing because --check-only / --dry-run is active."
@@ -503,21 +486,14 @@ EOF
 
 preflight_validate_credentials() {
   preflight_load_dotenv
-  local missing=()
-  local has_anthropic=0 has_openai=0
-  # Each side needs its own base URL and key; an unset side is fine.
-  { [ -n "${ANTHROPIC_BASE_URL:-}" ] &&
-    { [ -n "${ANTHROPIC_API_KEY:-}" ] || [ -n "${ANTHROPIC_AUTH_TOKEN:-}" ]; }; } &&
-    has_anthropic=1
-  # A subscription token carries its own endpoint, so it is self-consistent alone.
-  [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && has_anthropic=1
-  { [ -n "${OPENAI_BASE_URL:-}" ] && [ -n "${OPENAI_API_KEY:-}" ]; } && has_openai=1
+  local missing=() usable
   preflight_reject_cross_provider || return 1
-  if [ "$has_anthropic" -eq 1 ] || [ "$has_openai" -eq 1 ]; then
+  usable="$(runtime_env_llm_config has_usable_provider_side)" || die "credential check failed under PYTHON=${PYTHON:-python3}"
+  if [ "$usable" = True ]; then
     log "credentials preflight: at least one self-consistent provider side present"
     return 0
   fi
-  missing+=("a self-consistent provider side: ANTHROPIC_BASE_URL + ANTHROPIC_API_KEY, or OPENAI_BASE_URL + OPENAI_API_KEY")
+  missing+=("a provider side with its own key: ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN / CLAUDE_CODE_OAUTH_TOKEN, or OPENAI_API_KEY, each with its *_BASE_URL unless it is the provider's own endpoint")
   local env_file_status elsewhere kernel_agent_source=""
   if [ -f "$REPO_ROOT/.env" ]; then
     env_file_status="present"
@@ -564,7 +540,6 @@ Fix one of:
 EOF
   exit 2
 }
-preflight_validate_credentials
 
 # --- 0. Resolve PYTHON ---
 # On hyperloom / sgl-workspace containers the canonical ROCm stack lives in
@@ -631,6 +606,7 @@ resolve_python() {
 
 resolve_python
 log "PYTHON=${PYTHON}"
+preflight_validate_credentials
 # Export PYTHON + prepend its bin dir so the kernel-agent steps'
 # bare `python3 -m pip ...` calls (install_kernel_tools.sh) land in
 # the same interpreter. Otherwise PATH-only resolution can split the

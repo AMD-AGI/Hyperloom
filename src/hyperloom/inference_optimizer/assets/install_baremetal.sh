@@ -2407,7 +2407,7 @@ resolve_credentials() {
   local anthropic_key anthropic_token anthropic_url
   local oauth_token dv_oauth_token
   local dv_anthropic_key dv_anthropic_token dv_anthropic_url dv_codex_secret dv_codex_url
-  local has_url=0 has_key=0 setup_env_authoritative=0 anthropic_only=0
+  local setup_env_authoritative=0 anthropic_only=0
 
   if [ ! -f "$DOTENV" ] && [ "$CHECK_ONLY" -eq 0 ] && [ "$DRY_RUN" -eq 0 ]; then
     if [ -f "$ENV_TEMPLATE" ]; then
@@ -2493,27 +2493,11 @@ resolve_credentials() {
     read -rsp "[install-baremetal] Enter Anthropic API key (or leave blank if already configured): " anthropic_key; echo >&2
   fi
 
-  # Reject one provider's base URL paired with only the other provider's key,
-  # matching the CLI preflight.
-  local _x_akey _x_aend _x_conflict=""
-  _x_akey="${anthropic_key:-${anthropic_token:-${oauth_token:-}}}"
-  _x_aend="${anthropic_url:-}"
-  # A subscription token only validates against Anthropic itself, so it implies
-  # the official endpoint and needs no ANTHROPIC_BASE_URL.
-  if [ -z "$_x_aend" ] && [ -n "$oauth_token" ]; then
-    _x_aend="https://api.anthropic.com"
-  fi
-  if [ -n "${OPENAI_BASE_URL:-}" ] && [ -z "${OPENAI_API_KEY:-}" ] && [ -n "$_x_akey" ]; then
-    _x_conflict="OPENAI_BASE_URL is set without an OPENAI_API_KEY, while an Anthropic-side key is configured"
-  elif [ -n "$anthropic_url" ] && [ -z "$_x_akey" ] && [ -n "${OPENAI_API_KEY:-}" ]; then
-    _x_conflict="ANTHROPIC_BASE_URL is set without an Anthropic-side key, while an OPENAI_API_KEY is configured"
-  elif [ -n "${OPENAI_BASE_URL:-}" ] && [ -n "$_x_akey" ] && [ -z "$_x_aend" ]; then
-    _x_conflict="an Anthropic-side key is configured without ANTHROPIC_BASE_URL, while the OpenAI side points at OPENAI_BASE_URL"
-  # Only an explicit ANTHROPIC_BASE_URL signals a gateway-shaped deploy whose
-  # OPENAI_API_KEY is likely a gateway key missing its own URL.
-  elif [ -n "$anthropic_url" ] && [ -n "${OPENAI_API_KEY:-}" ] && [ -z "${OPENAI_BASE_URL:-}" ]; then
-    _x_conflict="OPENAI_API_KEY is configured without OPENAI_BASE_URL, while the Anthropic side points at ANTHROPIC_BASE_URL"
-  fi
+  # The CLI preflight's rules, on the values resolved above.
+  local _x_conflict _x_usable
+  _x_conflict="$(ANTHROPIC_API_KEY="$anthropic_key" ANTHROPIC_AUTH_TOKEN="$anthropic_token" \
+    CLAUDE_CODE_OAUTH_TOKEN="$oauth_token" ANTHROPIC_BASE_URL="$anthropic_url" \
+    runtime_env_llm_config credential_shape_conflict)" || die "credential check failed under PYTHON=${PYTHON:-python3}"
   if [ -n "$_x_conflict" ]; then
     if [ "$CHECK_ONLY" -eq 1 ] || [ "$DRY_RUN" -eq 1 ]; then
       warn "conflicting LLM credentials: ${_x_conflict} (continuing: --check-only / --dry-run)"
@@ -2522,8 +2506,6 @@ resolve_credentials() {
     fi
   fi
 
-  { [ -n "$anthropic_url" ] || [ -n "$oauth_token" ]; } && has_url=1
-  { [ -n "$anthropic_key" ] || [ -n "$anthropic_token" ] || [ -n "$oauth_token" ]; } && has_key=1
   # The codex backend drives the OpenAI side on its own, which ``llm_config.has_openai_side`` and the CLI's
   # ``_provider_only_mode`` both already accept, so that pair is a complete credential here and not only a rider.
   local has_openai_side=0
@@ -2532,11 +2514,14 @@ resolve_credentials() {
     export OPENAI_BASE_URL="$dual_url"
     export OPENAI_API_KEY="$dual_secret"
   fi
-  if { [ "$has_url" -eq 0 ] || [ "$has_key" -eq 0 ]; } && [ "$has_openai_side" -eq 0 ]; then
+  _x_usable="$(ANTHROPIC_API_KEY="$anthropic_key" ANTHROPIC_AUTH_TOKEN="$anthropic_token" \
+    CLAUDE_CODE_OAUTH_TOKEN="$oauth_token" ANTHROPIC_BASE_URL="$anthropic_url" OPENAI_API_KEY="$dual_secret" \
+    runtime_env_llm_config has_usable_provider_side)" || die "credential check failed under PYTHON=${PYTHON:-python3}"
+  if [ "$_x_usable" != True ]; then
     if [ "$CHECK_ONLY" -eq 1 ] || [ "$DRY_RUN" -eq 1 ]; then
       warn "LLM credentials not fully resolved (continuing: --check-only / --dry-run)"
     else
-      die "no usable LLM endpoint: for the claude backend configure ANTHROPIC_BASE_URL + ANTHROPIC_API_KEY/ANTHROPIC_AUTH_TOKEN, or a Claude subscription token (CLAUDE_CODE_OAUTH_TOKEN); for the codex backend configure OPENAI_BASE_URL + OPENAI_API_KEY. A dual-protocol gateway serves both sides from one host and sets all four."
+      die "no usable LLM endpoint: for the claude backend configure ANTHROPIC_API_KEY/ANTHROPIC_AUTH_TOKEN (with ANTHROPIC_BASE_URL unless it is Anthropic's own), a Claude subscription token (CLAUDE_CODE_OAUTH_TOKEN) or CLAUDE_CODE_USE_BEDROCK; for the codex backend configure OPENAI_API_KEY (with OPENAI_BASE_URL unless it is OpenAI's own). A dual-protocol gateway serves both sides from one host and sets all four."
     fi
   fi
 

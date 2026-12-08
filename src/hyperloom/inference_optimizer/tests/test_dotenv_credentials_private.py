@@ -32,7 +32,13 @@ from hyperloom.common.env_safety import is_lent_not_private_dotenv_assignment as
 from hyperloom.inference_optimizer.cli import preflight as cli_preflight
 from hyperloom.inference_optimizer.cli import preflight_env
 
-from ._kernel_tools_harness import INSTALL_SH, RUNTIME_ENV_SH, install_sh_function, sourceable_kernel_tools
+from ._kernel_tools_harness import (
+    INSTALL_SH,
+    RUNTIME_ENV_SH,
+    install_sh_function,
+    packaged_assets,
+    sourceable_kernel_tools,
+)
 from .test_install_session_paths import (
     _DERIVATION_END,
     _GATEWAY,
@@ -109,7 +115,7 @@ def _write_installer(where: Path, before_write: str = "") -> Path:
     account can read."""
     text = INSTALL_SH.read_text(encoding="utf-8")
     head = text[: text.index(_DERIVATION_END) + len(_DERIVATION_END)]
-    where.mkdir(parents=True)
+    where = packaged_assets(where)
     shutil.copyfile(RUNTIME_ENV_SH, where / "runtime_env.sh")
     kernel_tools = sourceable_kernel_tools(where)
     # The steps source runtime_env.sh from this tree, which a second account may not be able to enter: the copy here.

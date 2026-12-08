@@ -22,8 +22,8 @@ first — it does not survive a new shell.
 
 Hyperloom needs at most two classes of configuration:
 
-- **LLM gateway credentials**: At least one provider side, configured with both
-   its base URL and its own key (see
+- **LLM gateway credentials**: At least one provider side, configured with its
+   own key and, unless that key is for the provider's own endpoint, its base URL (see
    [LLM gateway credentials](#llm-gateway-credentials)).
 - **Path / workspace layout**: Run bare-metal setup from the installed
    Hyperloom target directory. You normally only set `USER_DATA_PATH`
@@ -74,11 +74,11 @@ A key is considered "set" in `.env` if the line is uncommented and the
 value is non-empty. Empty / commented lines are ignored; the
 shell-exported value (if any) is kept.
 
-If neither source supplies a usable LLM endpoint (at least one of
-`OPENAI_BASE_URL` / `ANTHROPIC_BASE_URL` and at least one of
-`OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` /
-`CLAUDE_CODE_OAUTH_TOKEN`), the CLI fails fast at startup
-with a message naming the missing pieces.
+If neither source supplies a provider side that can authenticate (one of
+`ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` / `CLAUDE_CODE_OAUTH_TOKEN` /
+`CLAUDE_CODE_USE_BEDROCK`, or `OPENAI_API_KEY`), the CLI, `install.sh` and
+`install_baremetal.sh` fail fast with a message naming the missing pieces. The
+installers apply the CLI's rules, not a copy of them.
 
 Preflight also rejects a *mispaired* configuration: a base URL whose only key
 belongs to the other provider, or a key whose only endpoint would come from the

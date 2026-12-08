@@ -709,3 +709,13 @@ runtime_env_kernel_agent_env_path() {
   runtime_env_private_kernel_agent_env "$KERNEL_AGENT_ENV" || return 1
   printf '%s\n' "$KERNEL_AGENT_ENV"
 }
+
+# Print what the hyperloom_common.llm.llm_config query $1 returns for this shell's exported environment, so the
+# installers apply the CLI preflight's credential rules rather than a copy. That module imports only the standard
+# library, so it runs before Hyperloom is installed: it is imported from the tree this file ships in.
+runtime_env_llm_config() {
+  local root
+  root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)" || return 1
+  PYTHONPATH="${root}${PYTHONPATH:+:${PYTHONPATH}}" "${PYTHON:-python3}" -c \
+    'import sys; from hyperloom_common.llm import llm_config; print(getattr(llm_config, sys.argv[1])())' "$1"
+}

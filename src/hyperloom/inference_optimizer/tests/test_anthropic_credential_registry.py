@@ -167,7 +167,8 @@ def test_heredoc_bodies_are_excluded_from_the_shell_scan():
     )
 
 
-@pytest.mark.parametrize("script", _install_scripts(), ids=lambda p: f"{p.parent.name}/{p.name}")
+# install.sh reads no credential itself: its checks ask llm_config (runtime_env_llm_config).
+@pytest.mark.parametrize("script", _install_scripts()[1:], ids=lambda p: f"{p.parent.name}/{p.name}")
 def test_shell_credential_checks_know_every_credential_form(script: Path):
     """Shell entrypoints cannot import the tuple, so assert textually that each registered form is read or assigned by their credential handling."""
     code = _executable_lines(script)

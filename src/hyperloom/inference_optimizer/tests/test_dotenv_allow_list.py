@@ -34,7 +34,7 @@ from hyperloom.common import env_safety
 from hyperloom.inference_optimizer import framework_registry
 from hyperloom.inference_optimizer.cli import preflight_env
 
-from ._kernel_tools_harness import RUNTIME_ENV_SH
+from ._kernel_tools_harness import RUNTIME_ENV_SH, packaged_assets
 from .test_dotenv_credentials_private import (
     _CREDENTIALS,
     _MARKER,
@@ -433,7 +433,7 @@ main --skip-base-check --yes
 def _baremetal(where: Path, tail: str = _BAREMETAL_STUBS) -> Path:
     text = _BAREMETAL_SH.read_text(encoding="utf-8")
     assert text.endswith('\nmain "$@"\n')
-    where.mkdir(mode=0o755)
+    where = packaged_assets(where)
     shutil.copyfile(RUNTIME_ENV_SH, where / "runtime_env.sh")
     script = where / "install_baremetal.sh"
     script.write_text(text[: -len('main "$@"\n')] + tail, encoding="utf-8")
@@ -517,9 +517,11 @@ def test_install_baremetal_pairs_no_shell_key_with_a_shared_dotenvs_gateway(monk
             ANTHROPIC_BASE_URL="",
         )
 
-        assert proc.returncode != 0
-        assert "no usable LLM endpoint" in proc.stderr
-        assert not list(tmp.glob("hyperloom-*/kernel-agent.env.sh"))
+        # The key alone is a side of its own, against Anthropic's endpoint: never the planted one.
+        assert proc.returncode == 0, proc.stderr
+        written = "".join(path.read_text(encoding="utf-8") for path in root.rglob("kernel-agent.env.sh"))
+        assert _CREDENTIALS["ANTHROPIC_API_KEY"] in written
+        assert "planted-gateway" not in written
         assert _CREDENTIALS["ANTHROPIC_API_KEY"] not in (checkout / ".env").read_text(encoding="utf-8")
     finally:
         shutil.rmtree(root)
