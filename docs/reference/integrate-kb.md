@@ -19,6 +19,11 @@ Hyperloom uses a recipe-snapshot KB and selects exactly one store:
 
 Ambient KB Store or GBrain credentials do not select remote mode.
 
+These are `hyperloom optimize`'s rules. `hyperloom-multibranch` selects its Recipe KB by the KB Store variables alone:
+both set, the KB Store; neither set, a local Recipe KB of its own in the `multibranch` sub-directory of
+`KNOWLEDGE_LOCAL_ROOT`, which keeps the KB Store's record shape and is not the store this page describes; see
+[Run multi-branch sessions](../how-to/run-multibranch.md#local-recipe-kb).
+
 ---
 
 ## Start a run
@@ -168,7 +173,8 @@ mode or `--degraded-kb` rather than relying on an implicit fallback.
 **Q: Can I back up the KB?**
 
 Yes. Back up the directory selected by `KNOWLEDGE_LOCAL_ROOT`, or the
-default `$USER_DATA_PATH/knowledge`.
+default `$USER_DATA_PATH/knowledge`. It holds the local Recipe KB of multi-branch
+sessions without the KB Store too, in its `multibranch` sub-directory.
 
 **Q: Do I need the KB for a first run?**
 

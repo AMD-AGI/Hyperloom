@@ -38,7 +38,8 @@ fails it the same way when that directory cannot be written.
 | `HYPERLOOM_RUNNER_CACHE` | with `--measurement hosted` | This host's runner cache directory, which holds the inference_suite staging every test runs. Hosted: an absolute path on storage the measurement sandboxes mount, no default. Local: `/runner-cache` when unset, and it must be writable. |
 | `HYPERLOOM_RUNNER_GPU_CARD` | with `--measurement hosted` | A recording of `amd-smi static --json` on a node the measurement sandboxes run on, which the session takes its card from (see `--gpu-type` below and [Run hosted multi-branch on a new cluster](hosted-multibranch-new-cluster.md#app-host)). Read in the new session, as said above. A local session reads its own cards and ignores it. |
 | `INFERENCE_SUITE_TOOL_CACHE` | no | The tool cache `install.sh` staged the pinned InferenceX client in, which every test runs. Default `inference-suite-tools` under the dependency cache. Without a staging there that verifies, the command fails, naming `python -m inference_suite stage --tool-cache <dir>`. |
-| `KB_STORE_URL`, `KB_STORE_TOKEN` | no | Both set: PRELUDE reads warm-start leads from the Recipe KB and CLOSE writes the final recipe back. Neither set: no Recipe KB. Only one set is refused. |
+| `KB_STORE_URL`, `KB_STORE_TOKEN` | no | The Recipe KB PRELUDE reads warm-start leads from and CLOSE writes the final recipe back to. Both set: the KB Store's. Neither set: the local Recipe KB in `multibranch` under `KNOWLEDGE_LOCAL_ROOT` (see below); with `--measurement hosted` or `hosted run`, no Recipe KB. Only one set is refused. Each leg of a session (`run`, `run --resume`, `final-only`, `conc-sweep`) takes the Recipe KB its own environment names. |
+| `KNOWLEDGE_LOCAL_ROOT` | no | The local knowledge root ([knowledge base variables](../reference/environment-variables/env-vars-knowledge-base.md)); a session without `KB_STORE_*` reads and writes its local Recipe KB in its `multibranch` sub-directory. Not read by a hosted session. That directory, or its nearest existing parent, must be writable: the command fails naming the variable otherwise. A session made with another directory, an empty one included, starts cold. See [Local Recipe KB](#local-recipe-kb). |
 | `HYPERLOOM_KB_URL`, `HYPERLOOM_KB_TOKEN` | no | The Experience KB: the workspace's loopback service, whose URL and token `hyperloom-setup` writes into the workspace `.env`. Export them as the other variables here: `hyperloom-multibranch` reads no `.env`. Set: the briefs and the learnings tool recall past sessions' tests and learnings from it, and CLOSE writes this session's there; what the service does not take waits in the spool beside its data. A loopback service that is not serving is started before the session and left serving after it; one serving with other settings is not restarted. A service that cannot start, or a URL without its token, logs a warning and the session runs without it. Unset: no Experience KB. |
 | `HYPERLOOM_AGENTX_EARLY_STOP` | no | AgentX checkpoint mode: `shadow` (default here), `enforce` or `off`. Read once when the session starts and kept in `MB-manifest.json`, so a resumed session keeps it. Any other value is a usage error. |
 | `GITHUB_TOKEN` | no | Not checked when the session starts. The GitHub token this process asks GitHub with when a specialist searches an upstream repository's pull requests. `GH_TOKEN` is read when it is unset. Without either the session runs, logs one WARNING when its toolbox is built and asks GitHub anonymously, which GitHub refuses once the address's small quota is spent. See [Upstream pull-request search](#upstream-pull-request-search). |
@@ -104,6 +105,31 @@ device as well. Every other import failure (a device probe that finds no GPU, a 
 where a GPU is seen, a missing module, a `NameError`) is logged and not judged, and the test is measured. A smoke that cannot run is an infrastructure failure
 (`smoke_not_run`), retried once. `HYPERLOOM_MERGE_SMOKE=off` in the session's environment turns it off; any
 value but `on`, `off` or empty is refused when the toolbox is built.
+
+## Local Recipe KB
+
+A session run on this machine without `KB_STORE_URL` and `KB_STORE_TOKEN` keeps its Recipe KB in the `multibranch`
+sub-directory of the local knowledge root, `KNOWLEDGE_LOCAL_ROOT`. The command names it on standard error when it starts,
+before the session's own log is opened (`Recipe KB: the local one in ...`). It answers what the KB Store would:
+PRELUDE reads the champions of the session's identity and scope as warm-start leads and replays the best one's launch
+config, patches and kernel files; CLOSE writes the final recipe and its files back when it beats the scope's champion
+(`close.kb_write_back` in `session_breakdown.json` is `written`, `skipped` with `not_better_than_champion`, or
+`failed`, as for the KB Store). The directory is created by the first write, not when the session starts.
+
+- It is not `hyperloom optimize`'s local Recipe KB: the two hold different records and neither reads the other's.
+  Both live under one `KNOWLEDGE_LOCAL_ROOT`; the multi-branch records sit in its `multibranch` sub-directory.
+- The layout is one directory per part of the canonical id
+  (`multibranch/<scheme>/<model>/<hardware>/<framework>/<model type>/<architectures>/<framework version>/<precision>/`),
+  holding the identity's sessions (knowledge, file manifest and files) and one champion file per scope
+  (`champions/conc=64,isl=1024,kernel_optimizer=forge,osl=1024,tp=8.json`).
+- Several sessions, and several accounts of one group, can share the directory: a write holds the identity's lock and
+  replaces each file by rename, and a directory set up to be shared (`chmod 2775`) keeps what is written in it
+  group-writable.
+- Nothing expires. To retire an identity's records, for example after an image update whose champion no longer
+  applies, remove its directory; to retire one scope's champion, remove its file under `champions/`.
+- A comparison that must start cold, or must not be steered by another session's champion, points
+  `KNOWLEDGE_LOCAL_ROOT` at a directory of its own (an empty one starts cold).
+- Back it up as you would the KB Store's data: it is the only copy.
 
 ## Upstream pull-request search
 
