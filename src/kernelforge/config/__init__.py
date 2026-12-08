@@ -23,34 +23,18 @@ from kernelforge.utils.gpu_arch import canonical_gpu_type
 
 
 def resolve_agent_model(agent_backend: str) -> str:
-    """Resolve the model id from the environment ladder Hyperloom publishes.
+    """Resolve the model id a settled backend runs: Hyperloom's ladder,
+    :func:`hyperloom_common.llm.llm_config.resolve_forge_llm_model`, so an operator learns one vocabulary.
 
-    Forge ships inside Hyperloom, so an operator configuring a box learns one
-    vocabulary for the decision. There is exactly one rung, and it is the
-    platform's: ``CLAUDE_MODEL`` / ``CODEX_MODEL`` / ``DSH_MODEL``, the same
-    variables :func:`hyperloom_common.llm.llm_config.resolve_forge_llm_model` reads.
-    The first two are written out separately rather than sharing one helper
-    because they answer different questions -- that one picks the model for
-    Hyperloom's own calls into a Forge campaign, this one picks the model an
-    agent session runs -- and the shared piece is the variable names. The
-    DeepSeek Harness model has one rung and one resolver, so it is asked of
-    that function directly. A Forge-private spelling of the same setting would
-    only be a second place for a box to be misconfigured.
-
-    Only a settled backend has an answer here. ``auto`` gets ``""``: which
-    provider runs is not known until :func:`kernelforge.agent_backends.runtime.agent_runtime` has checked
-    which CLI is actually installed, and answering early with ``CLAUDE_MODEL``
-    would hand a Claude model id to Codex on a box where the Claude CLI is
-    missing -- a 400 from the gateway, not a fallback.
+    ``auto`` gets ``""``: which provider runs is not known until
+    :func:`kernelforge.agent_backends.runtime.agent_runtime` has checked which CLI is actually installed, and answering
+    early with the Claude model would hand a Claude model id to Codex on a box where the Claude CLI is missing -- a 400
+    from the gateway, not a fallback.
     """
     backend = (agent_backend or "").strip().lower()
-    if backend == "codex":
-        return os.getenv("CODEX_MODEL", "").strip()
-    if backend == "claude":
-        return os.getenv("CLAUDE_MODEL", "").strip()
-    if backend == llm_config.AGENT_BACKEND_DEEPSEEK:
-        return llm_config.resolve_forge_llm_model(backend)
-    return ""
+    if backend not in llm_config.AGENT_BACKEND_CHOICES:
+        return ""
+    return llm_config.resolve_forge_llm_model(backend)
 
 
 def resolve_agent_reasoning_effort() -> str:

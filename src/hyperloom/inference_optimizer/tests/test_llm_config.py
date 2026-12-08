@@ -369,20 +369,35 @@ def test_provider_model_defaults_never_overrides_explicit_models():
 
 
 @pytest.mark.parametrize(
-    "env",
+    ("env", "geak_model"),
     [
-        {"ANTHROPIC_BASE_URL": "https://api.anthropic.com"},
-        {"OPENAI_BASE_URL": "https://api.openai.com/v1"},
-        {
-            "ANTHROPIC_BASE_URL": "https://llm.amd.example/Anthropic",
-            "OPENAI_BASE_URL": "https://llm.amd.example/Unified/v1",
-        },
-        {},
+        ({"ANTHROPIC_BASE_URL": "https://api.anthropic.com"}, DEFAULT_CLAUDE_MODEL),
+        ({"OPENAI_BASE_URL": "https://api.openai.com/v1"}, None),
+        (
+            {
+                "ANTHROPIC_BASE_URL": "https://llm.amd.example/Anthropic",
+                "OPENAI_BASE_URL": "https://llm.amd.example/Unified/v1",
+            },
+            DEFAULT_CLAUDE_MODEL,
+        ),
+        ({}, None),
     ],
 )
-def test_provider_model_defaults_is_silent_for_unknown_gateways(env):
-    """Only hosts we know the catalog of get a model; everything else is left alone."""
-    assert provider_model_defaults(env) == {}
+def test_provider_model_defaults_is_silent_for_unknown_gateways(env, geak_model):
+    """Only hosts we know the catalog of get a model; GEAK, which runs on the Anthropic side, gets the Claude model."""
+    assert provider_model_defaults(env) == ({"GEAK_CLAUDE_MODEL": geak_model} if geak_model else {})
+
+
+def test_a_known_gateway_host_names_the_model_when_its_variable_is_unset():
+    assert resolve_forge_llm_model("claude", env={"ANTHROPIC_BASE_URL": "https://api.deepseek.com/anthropic"}) == (
+        "deepseek-v4-pro"
+    )
+    assert resolve_forge_llm_model("codex", env={"OPENAI_BASE_URL": "https://api.deepseek.com/v1"}) == (
+        "deepseek-v4-pro"
+    )
+    assert resolve_forge_llm_model("deepseek", env={"ANTHROPIC_BASE_URL": "https://api.deepseek.com/anthropic"}) == (
+        DEFAULT_DEEPSEEK_HARNESS_MODEL
+    )
 
 
 def test_the_harness_model_comes_from_dsh_model_alone():

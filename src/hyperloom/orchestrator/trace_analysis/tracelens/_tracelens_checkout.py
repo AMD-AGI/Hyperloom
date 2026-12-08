@@ -14,7 +14,12 @@ from pathlib import Path
 
 import httpx
 
-from hyperloom_common.llm.llm_config import LLMConfigError, get_anthropic_client
+from hyperloom_common.llm.llm_config import (
+    AGENT_BACKEND_CLAUDE,
+    LLMConfigError,
+    get_anthropic_client,
+    resolve_forge_llm_model,
+)
 
 from ._io_utils import append_log
 
@@ -64,21 +69,19 @@ def _fetch_gateway_model_ids() -> set[str]:
 
 
 def _resolve_tracelens_model() -> str:
-    """Resolve ``ANTHROPIC_MODEL``, else ``CLAUDE_MODEL``, to the id the gateway serves (#574).
+    """Resolve the Claude model (:func:`resolve_forge_llm_model`) to the id the gateway serves (#574).
 
     A Claude id on a strict SAFE/LiteLLM gateway must match an id the gateway
     lists exactly, and the gateway mixes forms (``claude-opus-5.5`` beside
     ``claude-opus-4-7``). The id is sent as given when listed; otherwise its
     dash form and its dot form are tried, and an id in none of them, or from a
     gateway that lists nothing, is sent unchanged. Other families keep the raw
-    id, as do other backends; both vars unset yields ``""`` (SDK default).
+    id.
 
     Returns:
         The model id to pass to the SDK.
     """
-    raw = os.environ.get("ANTHROPIC_MODEL", "").strip() or os.environ.get("CLAUDE_MODEL", "").strip()
-    if not raw:
-        return ""
+    raw = resolve_forge_llm_model(AGENT_BACKEND_CLAUDE)
     if not _is_safe_litellm_gateway() or not raw.lower().startswith("claude"):
         return raw
     listed = _fetch_gateway_model_ids()

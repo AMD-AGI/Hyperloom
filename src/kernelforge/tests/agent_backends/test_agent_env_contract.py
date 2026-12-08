@@ -13,9 +13,10 @@ from __future__ import annotations
 
 import pytest
 
+from hyperloom_common.llm.llm_config import DEFAULT_CLAUDE_MODEL, DEFAULT_CODEX_MODEL
 from kernelforge.config import Config, resolve_agent_model, resolve_agent_reasoning_effort
 
-_MODEL_VARS = ("CLAUDE_MODEL", "CODEX_MODEL")
+_MODEL_VARS = ("CLAUDE_MODEL", "CODEX_MODEL", "ANTHROPIC_BASE_URL", "OPENAI_BASE_URL")
 _EFFORT_VARS = ("FORGE_AGENT_REASONING_EFFORT", "HYPERLOOM_REASONING_EFFORT")
 
 
@@ -27,10 +28,12 @@ def clean_env(monkeypatch):
     return monkeypatch
 
 
-def test_nothing_configured_defers_to_the_provider(clean_env) -> None:
-    """No env var set means no model, so the provider default stands."""
-    assert resolve_agent_model("claude") == ""
-    assert resolve_agent_model("codex") == ""
+def test_nothing_configured_takes_hyperloom_default_or_the_gateway_host_model(clean_env) -> None:
+    """No model variable set: the model the configured gateway host serves, else Hyperloom's default."""
+    assert resolve_agent_model("claude") == DEFAULT_CLAUDE_MODEL
+    assert resolve_agent_model("codex") == DEFAULT_CODEX_MODEL
+    clean_env.setenv("ANTHROPIC_BASE_URL", "https://api.deepseek.com/anthropic")
+    assert resolve_agent_model("claude") == "deepseek-v4-pro"
 
 
 def test_orchestration_model_is_inherited(clean_env) -> None:

@@ -120,7 +120,9 @@ it.
   tuner. `ANTHROPIC_CUSTOM_HEADERS` on the Claude SDK path expands only the
   three allowlisted key references. A `CLAUDE_CODE_USE_BEDROCK`-only host
   passes the credential preflight, and the installers accept every shape the
-  CLI preflight does (an official-endpoint key alone used to stop them). Unset `HYPERLOOM_MN_SERVER_LOG_DIR` means
+  CLI preflight does (an official-endpoint key alone used to stop them). Forge
+  and TraceLens default to the model a known gateway host serves, and
+  `ANTHROPIC_MODEL` no longer names TraceLens's model. Unset `HYPERLOOM_MN_SERVER_LOG_DIR` means
   `<session>/runtime/server_logs` on every multi-node backend, and RayJob
   applies `HYPERLOOM_MN_UNSET_FWD_ENV`. See [Upgrade](reference/upgrade.md).
 - **GPU masks are read the way ROCm reads them.** **Breaking:** the GPU

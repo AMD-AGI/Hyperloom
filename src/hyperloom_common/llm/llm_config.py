@@ -386,6 +386,15 @@ ANTHROPIC_CONNECT_RETRIES = 2
 _ANTHROPIC_CONNECT_BACKOFF_S = 0.5
 
 
+# Per backend: the variable naming its model, the base URL whose host may imply one, and its default. The harness's
+# default is its own, whatever its gateway serves.
+_MODEL_LADDERS: dict[str, tuple[str, str, str]] = {
+    AGENT_BACKEND_CLAUDE: ("CLAUDE_MODEL", "ANTHROPIC_BASE_URL", DEFAULT_CLAUDE_MODEL),
+    AGENT_BACKEND_CODEX: ("CODEX_MODEL", "OPENAI_BASE_URL", DEFAULT_CODEX_MODEL),
+    AGENT_BACKEND_DEEPSEEK: ("DSH_MODEL", "", DEFAULT_DEEPSEEK_HARNESS_MODEL),
+}
+
+
 def endpoint_default_model(base_url: str | None) -> str:
     """Return the model a known gateway host serves, or ``""`` for anything else."""
     if not base_url:
@@ -394,16 +403,15 @@ def endpoint_default_model(base_url: str | None) -> str:
 
 
 def provider_model_defaults(env: Mapping[str, str] | None = None) -> dict[str, str]:
-    """Return the model variables implied by the configured endpoints."""
+    """Return the model variables to set where unset: those a known gateway host implies, and, where the Anthropic
+    side GEAK runs on is configured, GEAK's Claude model."""
     source = env if env is not None else os.environ
-    claude_model = (source.get("CLAUDE_MODEL") or "").strip() or endpoint_default_model(
-        source.get("ANTHROPIC_BASE_URL")
-    )
-    codex_model = (source.get("CODEX_MODEL") or "").strip() or endpoint_default_model(source.get("OPENAI_BASE_URL"))
     candidates = {
-        "CLAUDE_MODEL": claude_model,
-        "CODEX_MODEL": codex_model,
-        "GEAK_CLAUDE_MODEL": (source.get("GEAK_CLAUDE_MODEL") or "").strip() or claude_model,
+        "CLAUDE_MODEL": endpoint_default_model(source.get("ANTHROPIC_BASE_URL")),
+        "CODEX_MODEL": endpoint_default_model(source.get("OPENAI_BASE_URL")),
+        "GEAK_CLAUDE_MODEL": resolve_forge_llm_model(AGENT_BACKEND_CLAUDE, env=source)
+        if has_anthropic_side(source)
+        else "",
     }
     return {key: value for key, value in candidates.items() if value and not (source.get(key) or "").strip()}
 
@@ -414,7 +422,8 @@ def resolve_forge_llm_model(
     env: Mapping[str, str] | None = None,
     explicit: str | None = None,
 ) -> str:
-    """Resolve the Forge LLM model id for a chosen agent backend.
+    """Resolve the model id for a chosen agent backend: ``explicit``, else the backend's model variable, else the
+    model its configured gateway host serves, else the backend's default.
 
     The backend decides the last rung, so callers never have to: ``CLAUDE_MODEL``
     is unset on every run that authenticates by OAuth token, and a caller that
@@ -425,11 +434,8 @@ def resolve_forge_llm_model(
     if explicit_model:
         return explicit_model
     backend = (agent_backend or "").strip().lower()
-    if backend == AGENT_BACKEND_CODEX:
-        return str(source.get("CODEX_MODEL") or "").strip() or DEFAULT_CODEX_MODEL
-    if backend == AGENT_BACKEND_DEEPSEEK:
-        return str(source.get("DSH_MODEL") or "").strip() or DEFAULT_DEEPSEEK_HARNESS_MODEL
-    return str(source.get("CLAUDE_MODEL") or "").strip() or DEFAULT_CLAUDE_MODEL
+    model_env, base_url_env, default = _MODEL_LADDERS.get(backend, _MODEL_LADDERS[AGENT_BACKEND_CLAUDE])
+    return (source.get(model_env) or "").strip() or endpoint_default_model(source.get(base_url_env)) or default
 
 
 def derive_openai_base_url(anthropic_base_url: str | None) -> str | None:

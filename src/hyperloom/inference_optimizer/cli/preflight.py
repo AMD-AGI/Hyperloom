@@ -22,7 +22,6 @@ from hyperloom.common.agent_cli import resolve_claude_executable, resolve_codex_
 from hyperloom_common.llm.llm_config import (
     AGENT_BACKEND_CODEX,
     CLAUDE_OAUTH_TOKEN_ENV,
-    DEFAULT_CLAUDE_MODEL,
     anthropic_synthesizable_key,
     expand_custom_header_env_refs,
     preferred_agent_backend,
@@ -527,10 +526,6 @@ def _export_llm_endpoints() -> tuple[str, str]:
     # Claude CLI primary key: Anthropic-side credentials only, and only the synthesizable subset so a subscription
     # token never lands in config.json.
     _reset_claude_config_to_upstream(anthropic_synthesizable_key(), anthropic_url)
-    if anthropic_url and not openai_url and not os.environ.get("GEAK_CLAUDE_MODEL"):
-        geak_claude_model = os.environ.get("CLAUDE_MODEL", "").strip() or DEFAULT_CLAUDE_MODEL
-        os.environ["GEAK_CLAUDE_MODEL"] = geak_claude_model
-        print(f"Preflight: GEAK_CLAUDE_MODEL <unset> -> {geak_claude_model} (GEAKv4 Claude workflow)")
     return anthropic_url, openai_url
 
 
