@@ -264,8 +264,6 @@ def _write_discovered_kernels(
     produced = _as_dict(snapshot)
     rows = _as_list(produced.get("hot_kernels_top15"))
     if not rows:
-        rows = _as_list(produced.get("kernel_roofline_top15"))
-    if not rows:
         return
     snapshot_id = _int_or_none(produced.get("roofline_snapshot_id"))
     reusable = {str(item) for item in _as_list(produced.get("reusable_native_kernel_ids"))}

@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-from inference_suite.frameworks import Framework
+from inference_suite.frameworks import Framework, framework_facts
 from inference_suite.multinode.render import PD_RUNNER_OWNED, render_role
 from inference_suite.recipe.inferencex import srtctl_cli_args
 
@@ -36,7 +36,7 @@ def test_host_env_is_stripped():
 
 def test_recipe_role_args_follow_srtctl():
     args = {"mem_fraction_static": 0.8, "disable-radix-cache": True, "skip": False, "cuda-graph-bs": [1, 2]}
-    assert srtctl_cli_args(Framework.SGLANG.value, args) == (
+    assert srtctl_cli_args(framework_facts(Framework.SGLANG).srtctl, args) == (
         "--cuda-graph-bs",
         "1",
         "2",

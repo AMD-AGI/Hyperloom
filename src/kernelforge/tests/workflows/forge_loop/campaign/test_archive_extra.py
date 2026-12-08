@@ -36,7 +36,44 @@ def test_the_recorded_delta_vs_best_is_a_signed_percentage(tmp_path, mean_case_s
     assert archive.load_meta(1)["delta_vs_best_pct"] == expected
 
 
+def test_record_writes_all_files_and_meta(tmp_path):
+    archive = CandidateArchive(str(tmp_path), kernel_file="flash.py")
+    d = archive.record(
+        CandidateRecord(
+            iteration=1,
+            commit_hash="abc",
+            decision="KEEP",
+            kept=True,
+            validation_passed=True,
+            wall_ms=1.0,
+            mean_case_speedup=2.0,
+            snr_db=40.0,
+            baseline_wall_ms=2.0,
+            best_wall_ms_before=2.0,
+            best_mean_case_speedup_before=1.0,
+            kernel_source="print(1)\n",
+            change_diff="+ added\n",
+            validation_text="validation ok",
+            plan="vectorize",
+        )
+    )
+    assert d is not None
+    assert (d / "flash.py").read_text() == "print(1)\n"
+    assert (d / "change.diff").exists()
+    assert (d / "validation.txt").exists()
+    meta = archive.load_meta(1)
+    assert meta["decision"] == "KEEP"
+    assert meta["mean_case_speedup"] == 2.0
+    assert "speedup_vs_baseline" not in meta
+    assert meta["files"]["kernel"] == "flash.py"
+
+
 # ── robust read paths ──────────────────────────────────────────────────────────
+
+
+def test_load_index_missing_is_empty(tmp_path):
+    archive = CandidateArchive(str(tmp_path))
+    assert archive.load_index() == []
 
 
 def test_read_index_file_skips_malformed_lines(tmp_path):
@@ -46,6 +83,16 @@ def test_read_index_file_skips_malformed_lines(tmp_path):
     archive.index_path.write_text('{"iter": 1}\nnot-json\n\n{"iter": 2}\n')
     entries = archive._read_index_file()
     assert [e["iter"] for e in entries] == [1, 2]
+
+
+def test_load_meta_missing_is_empty(tmp_path):
+    archive = CandidateArchive(str(tmp_path))
+    assert archive.load_meta(9) == {}
+
+
+def test_read_candidate_file_missing_is_empty(tmp_path):
+    archive = CandidateArchive(str(tmp_path))
+    assert archive.read_candidate_file(9, "change.diff") == ""
 
 
 # ── digest ──────────────────────────────────────────────────────────────────────
@@ -292,6 +339,19 @@ def test_load_meta_on_unstattable_directory_degrades(tmp_path, monkeypatch):
 
 
 # ── reconcile / index repair ────────────────────────────────────────────────────
+
+
+def test_reconcile_ignores_non_directory_iter_entries(tmp_path):
+    archive = CandidateArchive(str(tmp_path))
+    archive.record(CandidateRecord(iteration=1, decision="KEEP", kept=True))
+    stray = archive.root / "iter_005"
+    stray.write_text("a file, not an iteration directory\n")
+    archive._invalidate_cache()
+
+    assert [entry["iter"] for entry in archive.load_index()] == [1]
+    assert archive.max_iteration() == 1
+    # A non-directory is skipped, not quarantined or removed.
+    assert stray.is_file()
 
 
 def test_unreadable_index_does_not_clobber_it(tmp_path, monkeypatch):

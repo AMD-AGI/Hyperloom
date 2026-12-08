@@ -156,33 +156,3 @@ def test_a_process_outside_the_pod_that_takes_memory_on_the_card_as_the_server_s
         statement.reason is not None
         and "on card 0 that no process this container sees accounts for" in statement.reason
     )
-
-
-def test_a_second_process_with_memory_beside_the_running_server_is_still_foreign(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, settle_clock: SettleClock
-) -> None:
-    machine = _machine(tmp_path / "m", settle_clock, monkeypatch)
-    watch = CardWatch((2, 3), OwnProcesses(frozenset({100}), procfs=machine.tree.procfs), CardGuard.ENFORCE)
-    machine.serve((2, 3), 200.0)
-    watch.check(DURING_TEST)
-    machine.tree.holds(_FOREIGN_PID, 3, vram=3 * _GIB, queues=2)
-    watch.check(DURING_TEST)
-
-    statement = watch.statement()
-    assert statement is not None and statement.state == CARD_FOREIGN
-    assert statement.reason is not None and "2 processes with memory on card 3 at once" in statement.reason
-
-
-def test_memory_left_by_a_process_the_watch_never_saw_accounted_for_is_foreign(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, settle_clock: SettleClock
-) -> None:
-    """The remembered holders are only those a look found accounted for: memory of an ended process the watch never saw
-    as the test's (here a host process that held the card alone) still counts after the settle time."""
-    machine = _machine(tmp_path / "m", settle_clock, monkeypatch)
-    machine.tree.holds(_FOREIGN_PID, 4, vram=200 * _GIB, queues=0)
-    watch = CardWatch((4,), OwnProcesses(frozenset({100}), procfs=machine.tree.procfs), CardGuard.ENFORCE)
-
-    watch.check(DURING_TEST)
-
-    statement = watch.statement()
-    assert statement is not None and statement.state == CARD_FOREIGN

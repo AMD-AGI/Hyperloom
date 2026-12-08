@@ -45,11 +45,13 @@ from hyperloom_multibranch.contracts.branch_log import BranchLogType
 from hyperloom_multibranch.contracts.fork import RepairRequest
 from hyperloom_multibranch.contracts.blackboard.records import BranchLogRecord, InboxItem
 from hyperloom_multibranch.contracts.sources import NativeTree
-from hyperloom_multibranch.rulegate.agentx import AgentXObjective
+from hyperloom_multibranch.contracts.toolbox import WorkloadKind
+from hyperloom_multibranch.rulegate.agentx import DECODE_SPEED_BELOW_ROOT, DECODE_SPEED_FLOOR_PCT, AgentXObjective
 from hyperloom_multibranch.rulegate.fix_case import CASE_SCRIPT
 from hyperloom_multibranch.specialist.directions import (
     CHECKOUT_DIRECTIONS,
     DIRECTIONS,
+    SCRIPTABLE_DIRECTIONS,
     direction_name,
     session_directions,
 )
@@ -229,11 +231,12 @@ the same way, so read the code on the top operator's path, log its dispatch path
 instead. To profile: \
 submit_test with kind "profile", purpose "profile", your head as the parent commit and no delta. A profile refused \
 as profile_exists names the one already queued, running or measured on that commit, maybe another branch's: \
-wait_test on it rather than profiling again. Once the profile succeeded, start_analysis with tool "tracelens" and that test's id as profile_request_id reports each operator's share through \
-poll_inbox; when a second tracer traced the profile, the result also names module_shares_path, a table of decode and prefill GPU \
-time per module with graph-replayed kernels attributed, which you may read. When start_analysis lists roofline, the same profile test with tool "roofline" reports how far \
-each kernel is from the card's compute or memory bound: a kernel far below its bound is one a kernel change can gain \
-on. When start_analysis lists upstream_pr_search, search with tool "upstream_pr_search" (params repo_url and \
+wait_test on it rather than profiling again. Once the profile succeeded, start_analysis with tool "trace" and that test's id as profile_request_id reports each operator's share through \
+poll_inbox; its result (analysis_result) carries the digest, which lists each phase's hot kernels with the module, host op and \
+shapes that launched them and how far a GEMM is from the card's compute or memory bound: a kernel far below its bound is one \
+a kernel change can gain on. When the digest warns, the raw trace it names holds what it lacks, where your sandbox shows it. When a second tracer \
+traced the profile, the result also names module_shares_path, a table of decode and prefill GPU time per module with \
+graph-replayed kernels attributed, which you may read. When start_analysis lists upstream_pr_search, search with tool "upstream_pr_search" (params repo_url and \
 keywords) before you write a source or kernel change: an upstream PR that already does it is the patch to start from. \
 When the brief lists "Settings this session has not tried" or "Source and kernel changes", read them before you \
 claim: each line is a family of directions (its target, mechanism and layer) with its odds of a commit and its tests \
@@ -362,8 +365,8 @@ and writes) by its time: near the device's HBM bandwidth no kernel change pays w
 a device-to-device copy is the bound, not the datasheet figure), so take the next operator. A kernel at roughly 65 to \
 80% of what a plain copy reaches is not near it: measure the bytes, do not assume them from a share. A claim that an \
 operator is at its bound, as the reason for an EXHAUSTED record or for leaving the operator, cites the bandwidth or \
-roofline figure a tool reported for that operator (the roofline analysis of a profile, or a timing with the bytes it \
-moved); a hand estimate of its bytes is a hypothesis to measure, not a bound, and a roofline report with no kernels \
+roofline figure a tool reported for that operator (the GEMM roofline of a trace digest, or a timing with the bytes it \
+moved); a hand estimate of its bytes is a hypothesis to measure, not a bound, and a digest row with no roofline \
 bounds nothing. Three branches once called an MoE kernel bound on estimates of the experts read a layer; measured, it \
 ran at about four fifths of a copy's rate.
 - Count the copy, cast and elementwise kernels in a decode step and trace each to the source line that launches it: \
@@ -547,14 +550,42 @@ _INFERENCEX_GRADING = _Grading(
 )
 
 
+def _scriptable_grading() -> _Grading:
+    """How a scriptable session is graded; the main flow's executors are imported here, not by the session's command."""
+
+    from hyperloom.orchestrator.actions.executors import SCRIPTABLE_QUALITY_LIMITS
+
+    limits = ", ".join(
+        f"{key.rsplit('_', 1)[0].upper()} {'at least' if key.endswith('_min') else 'at most'} {limit:g}"
+        for key, limit in SCRIPTABLE_QUALITY_LIMITS.items()
+    )
+    return _Grading(
+        bar="The session's script makes one image at a time and is graded on the images it makes per second. What it "
+        "makes is fixed: the model, the prompt and input image, the seed, the image size, the denoising steps, the "
+        "guidance, and the warmup calls and timed runs it measures over, as its variables and as its CLI's options "
+        "alike, and so is the BF16 precision of the weights; a change of any of them is refused. Your server arguments "
+        "are options of the xDiT CLI, given after the script's own. A gain must clear the session's bar, set from the "
+        "spread of the baseline measurements, and hold when it is measured again on another node;",
+        blocked_by="the image-quality gate: the last image the run makes must stay within xDiT's tolerance of the "
+        f"session's reference image, the one the baseline made ({limits})",
+        trade_off="",
+    )
+
+
 def _agentx_grading(objective: AgentXObjective) -> _Grading:
     guards = objective.guards
     held = " and ".join(f"{guard.name} ({guard.metric})" for guard in guards)
     refusals = ", ".join(f"{guard.name} as {guard.refusal}" for guard in guards)
+    root = (
+        f", and its P50 decode speed within {DECODE_SPEED_FLOOR_PCT:g}% of the root's baseline, a bound on the whole "
+        f"chain of commits ({DECODE_SPEED_BELOW_ROOT})"
+        if objective.holds_decode_speed
+        else ""
+    )
     bar = (
         f"The session is graded on {objective.title} ({objective.metric}): {objective.description} A gain must clear "
         f"the session's bar of +{objective.bar_pct:g}% on it while {held} each hold within "
-        f"{objective.guard_band_pct:g}% of the parent; that one measurement is final unless a guard, more failed "
+        f"{objective.guard_band_pct:g}% of the parent{root}; that one measurement is final unless a guard, more failed "
         "requests or the request error rate holds the gain back for a retest;"
     )
     return _Grading(
@@ -576,19 +607,25 @@ _AGENTX_WAIT_SLOTS = (
 
 @dataclass(frozen=True)
 class RoleWorkload:
-    """What a session optimizes, as its specialists' role tells it: the workload in words, and the objective of an
-    AgentX session (none: an InferenceX one)."""
+    """What a session optimizes, as its specialists' role tells it: the workload in words, its kind, and the objective
+    an AgentX session is graded on (given for an AgentX session alone)."""
 
     named: str
-    agentx: AgentXObjective | None = None
+    kind: WorkloadKind = WorkloadKind.INFERENCEX
+    objective: AgentXObjective | None = None
 
     @property
     def grading(self) -> _Grading:
-        return _INFERENCEX_GRADING if self.agentx is None else _agentx_grading(self.agentx)
+        if self.kind is WorkloadKind.SCRIPTABLE:
+            return _scriptable_grading()
+        if self.kind is WorkloadKind.AGENTX:
+            assert self.objective is not None, "an AgentX session is graded on its objective"
+            return _agentx_grading(self.objective)
+        return _INFERENCEX_GRADING
 
     @property
     def wait_slots(self) -> str:
-        return "" if self.agentx is None else _AGENTX_WAIT_SLOTS
+        return _AGENTX_WAIT_SLOTS if self.kind is WorkloadKind.AGENTX else ""
 
 
 @dataclass(frozen=True)
@@ -630,7 +667,7 @@ def role_prompt(
     role = _ROLE.format(
         workload=named,
         fake_gains=_fake_gains(),
-        directions=_direction_names(session_directions(server.checkouts)),
+        directions=_direction_names(session_directions(server.checkouts, workload.kind)),
         first_idea=_FIRST_IDEA_CHECKOUT if server.checkouts else _FIRST_IDEA_INSTALLED,
         gpu_rule=gpu_rule,
         **asdict(workload.grading),
@@ -920,6 +957,7 @@ def prompt_versions() -> dict[str, str]:
     checkout = (*checkout, _FIRST_IDEA_CHECKOUT, _UNPROFILED)
     discovery = (_CHECKOUT_CARRIED, _CHECKOUT_LOGS, *DISCOVERY_TEXTS, _direction_names(CHECKOUT_DIRECTIONS))
     settings = (_DEV_SANDBOX, _NATIVE, *checkout, *discovery, _REFERENCES, _BASE, *_HOLDS.values(), *agentx)
+    settings += (*astuple(_scriptable_grading()), _direction_names(SCRIPTABLE_DIRECTIONS))
     texts = {
         "specialist_role": "\n".join((role, *settings)),
         "specialist_launch": "\n".join((*_LAUNCH, _LEASE_WAKE, _WAIT_WAKE)),

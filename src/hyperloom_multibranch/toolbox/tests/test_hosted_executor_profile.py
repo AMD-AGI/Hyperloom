@@ -14,6 +14,7 @@ from hyperloom.contracts.measurement import Purpose, RoundValue, TestKind, TestR
 from hyperloom.measure.points import AcceptedMeasurement
 from hyperloom.measure.tests.hosted_fixtures import Rig, point_yaml
 from hyperloom_multibranch.contracts.gate import ResultUnverified
+from hyperloom_multibranch.contracts.toolbox import WorkloadKind
 from hyperloom_multibranch.toolbox.attempts import MeasurementRefused, TestJob
 from hyperloom_multibranch.toolbox.hosted_executor import PROFILE_WITHOUT_STEPS, HostedExecutor
 from hyperloom_multibranch.toolbox.tests.helpers import BackendSpy, req
@@ -98,6 +99,15 @@ async def test_a_plain_test_has_no_profile_location_and_the_default_warmup_plan(
     )
 
     assert result.profile_location == "" and spy.calls[0].rounds.warmup_rounds is None
+
+
+async def test_a_scriptable_test_runs_no_warmup_round_as_its_script_warms_itself(tmp_path: Path, rig: Rig) -> None:
+    spy = BackendSpy(rig.backend)
+    executor = HostedExecutor(spy, tmp_path / "session", workload_kind=WorkloadKind.SCRIPTABLE)  # type: ignore[arg-type]
+
+    await executor.run(_job(tmp_path, TestKind.TEST, fake_trace="true"))
+
+    assert spy.calls[0].rounds.warmup_rounds == 0
 
 
 async def test_a_profile_result_verifies_again_from_its_bundle(tmp_path: Path, rig: Rig) -> None:

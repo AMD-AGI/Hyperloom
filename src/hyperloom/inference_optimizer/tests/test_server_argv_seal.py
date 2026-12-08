@@ -62,7 +62,7 @@ _WRITERS = frozenset(
         "seal_server_argv",
         "_apply_vllm_profile",
         "_apply_sglang_profile",
-        "apply_atom_profile_caps",
+        "apply_atom_profile",
     }
 )
 
@@ -178,7 +178,7 @@ def test_profile_argument_writers_only_run_through_the_sealed_composer():
         "_apply_sglang_profile": (_profile_setup, "_apply_framework_profile"),
         "_apply_framework_profile": (_profile_setup, "prepare_profile"),
         "prepare_profile": (_workload_envs, "_shape_request_window"),
-        "apply_atom_profile_caps": (_workload_envs, "_restate_profile_capture"),
+        "apply_atom_profile": (_workload_envs, "_restate_profile_capture"),
         "fit_capture_to_speculative": (_workload_envs, "_restate_profile_capture"),
     }
     calls = {name: [] for name in owners}

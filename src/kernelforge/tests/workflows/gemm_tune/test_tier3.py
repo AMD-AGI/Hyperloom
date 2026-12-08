@@ -22,6 +22,7 @@ from kernelforge.workflows.gemm_tune.tier3 import (
 from kernelforge.workflows.gemm_tune.tier3.coverage import CoverageGap
 from kernelforge.workflows.gemm_tune.tier3.referee import ShapeHarness
 from kernelforge.workflows.gemm_tune.tier3.dispatch import MAX_MOE_MEAN_ERROR, MOE_CORRECTNESS_TRIALS, MOE_TABLE
+from kernelforge.workflows.gemm_tune.tuners.base import TuneResult
 
 
 def _demand(table="odd_tuned_gemm.csv", tuner=None, misses=40, keys=7):
@@ -41,6 +42,51 @@ def _demand(table="odd_tuned_gemm.csv", tuner=None, misses=40, keys=7):
 
 
 class TestCoverageGaps:
+    def test_a_table_no_tuner_owns_is_a_gap(self):
+        (gap,) = coverage_gaps(_demand(tuner=None), [TunerSpec("a8w8")])
+        assert gap.table == "odd_tuned_gemm.csv"
+        assert "no tuner is registered" in gap.reason
+        assert gap.miss_count == 40
+        assert gap.warrants_generated_tuner
+
+    def test_a_tuner_that_exists_but_was_not_selected_is_a_routing_gap(self):
+        # A real vLLM log missed 122 bf16 keys while sglang_dense_bf16 -- the tuner that owns that exact table --
+        # simply was not selected by the framework branch.
+        (gap,) = coverage_gaps(_demand(tuner="sglang_dense_bf16"), [TunerSpec("a8w8")])
+        assert gap.kind == "not_selected"
+        assert not gap.warrants_generated_tuner
+
+    def test_a_tuner_that_declined_for_no_reason_of_substance_is_tier3_work(self):
+        # A missing script is an implementation gap; substantive skips were filtered earlier.
+        specs = [TunerSpec("fmoe_ck", skip_reason="the tuner script is missing")]
+        (gap,) = coverage_gaps(_demand(tuner="fmoe_ck"), specs)
+        assert gap.kind == "skipped"
+        assert gap.warrants_generated_tuner
+
+    def test_an_owner_that_ran_and_landed_nothing_is_tier3_work(self):
+        # The distinction that matters is not whether a tuner exists but
+        # whether the table got tuned. Selecting an owner that then hands back
+        # nothing leaves the runtime missing every key it asked about.
+        specs = [TunerSpec("sglang_dense_bf16")]
+        demand = _demand(tuner="sglang_dense_bf16")
+        assert coverage_gaps(demand, specs, results=None) == []
+        empty = TuneResult(tuner_name="sglang_dense_bf16", status="no_improvement")
+        (gap,) = coverage_gaps(demand, specs, results=[empty])
+        assert gap.kind == "empty"
+        assert gap.warrants_generated_tuner
+        assert "produced nothing landable" in gap.reason
+
+    def test_an_owner_that_landed_something_is_not_a_gap(self):
+        specs = [TunerSpec("sglang_dense_bf16")]
+        landed = TuneResult(
+            tuner_name="sglang_dense_bf16",
+            status="ok",
+            artifact_path="/tmp/tuned.csv",
+            improved_shapes=3,
+            best_micro_speedup=1.4,
+        )
+        assert coverage_gaps(_demand(tuner="sglang_dense_bf16"), specs, results=[landed]) == []
+
     def test_routing_is_the_one_kind_that_stays_out(self):
         report = {
             "demands": [
@@ -54,6 +100,10 @@ class TestCoverageGaps:
         assert [g.table for g in gaps if not g.warrants_generated_tuner] == ["unrouted.csv"]
         assert {g.table for g in gaps if g.warrants_generated_tuner} == {"none.csv", "declined.csv"}
 
+    def test_a_covered_table_is_not_a_gap(self):
+        specs = [TunerSpec("sglang_dense_bf16")]
+        assert coverage_gaps(_demand(tuner="sglang_dense_bf16"), specs) == []
+
     def test_a_skip_that_is_an_answer_is_not_a_gap(self):
         # The capability exists and said no.
         for reason in (
@@ -65,6 +115,11 @@ class TestCoverageGaps:
         ):
             specs = [TunerSpec("fmoe_ck", skip_reason=reason)]
             assert coverage_gaps(_demand(tuner="fmoe_ck"), specs) == [], reason
+
+    def test_a_skip_with_no_such_explanation_is_still_recorded(self):
+        specs = [TunerSpec("fmoe_ck", skip_reason="the tuner script is missing")]
+        (gap,) = coverage_gaps(_demand(tuner="fmoe_ck"), specs)
+        assert "script is missing" in gap.reason
 
     def test_no_demand_means_nothing_is_missing(self):
         assert coverage_gaps(None, [TunerSpec("a8w8")]) == []
@@ -97,10 +152,27 @@ class TestMandate:
             framework="sglang",
         )
 
+    def test_columns_are_keys_then_search_then_timings(self):
+        assert self._mandate().output_columns == [
+            "M",
+            "N",
+            "K",
+            "backend",
+            "config",
+            "default_us",
+            "tuned_us",
+            "improved",
+        ]
+
     def test_the_brief_names_the_shapes_and_the_reason(self):
         text = self._mandate().render()
         assert "M=16, N=1536, K=7168" in text
         assert "no tuner is registered" in text
+
+    def test_round_trips_as_json(self):
+        d = self._mandate().to_dict()
+        assert json.loads(json.dumps(d))["table"] == "odd_tuned_gemm.csv"
+        assert d["correctness_trials"] == 8
 
     def _moe_mandate(self):
         gap = CoverageGap(
@@ -112,6 +184,26 @@ class TestMandate:
             reason="fmoe_ck produced empty output",
         )
         return build_mandate(gap, [{"token": 512, "model_dim": 6144}])
+
+    def test_the_fused_moe_brief_quotes_the_screen_its_referee_applies(self):
+        # The first real authoring session was handed the dense rule: fp32 reference, limit 0.05. Its author cannot
+        # build an fp32 reference at all -- aiter's weights arrive quantized and pre-shuffled -- so it invented a
+        # screen of its own, passed fifteen candidates, and the referee rejected all fifteen at ~0.144.
+        m = self._moe_mandate()
+        assert m.correctness_trials == MOE_CORRECTNESS_TRIALS
+        assert m.max_relative_error == MAX_MOE_MEAN_ERROR
+        text = m.render()
+        assert "0.01" in text
+        assert "4 times" in text
+        assert "There is no fp32 reference to build here" in text
+        assert "empty tuned-config CSV" in text
+        assert "1.375" not in text, "the dense rationale does not apply here and reads as authoritative"
+
+    def test_the_dense_rule_is_still_the_default(self):
+        # Only a table whose adapter screens differently overrides it; everything else keeps what was learned on dense.
+        m = self._mandate()
+        assert (m.correctness_trials, m.max_relative_error) == (8, 5e-2)
+        assert "1.375" in m.render()
 
     def test_the_moe_rule_reaches_the_machine_readable_form(self):
         d = self._moe_mandate().to_dict()
@@ -132,10 +224,20 @@ class TestContract:
 
     _HDR = "M,N,K,backend,config,default_us,tuned_us,improved"
 
+    def test_a_good_file_passes(self, tmp_path):
+        p = self._write(tmp_path, self._HDR, ["16,1536,7168,hipblaslt,solidx=1,11.1,8.2,True"])
+        assert validate_output_csv(p, self._mandate()) == []
+
     def test_a_wrong_header_is_named(self, tmp_path):
         p = self._write(tmp_path, "M,N,K,us", ["16,1536,7168,8.2"])
         (v, *_) = validate_output_csv(p, self._mandate())
         assert v.where == "header"
+
+    def test_improved_must_agree_with_its_own_numbers(self, tmp_path):
+        # The cheapest possible tell that a script is not measuring what it reports.
+        p = self._write(tmp_path, self._HDR, ["16,1536,7168,x,c=1,8.0,11.0,True"])
+        problems = [str(v) for v in validate_output_csv(p, self._mandate())]
+        assert any("contradicts" in s for s in problems)
 
     def test_a_missing_demanded_shape_is_reported(self, tmp_path):
         p = self._write(tmp_path, self._HDR, ["32,1536,7168,x,c=1,11.1,8.2,True"])
@@ -218,6 +320,14 @@ def clock(monkeypatch):
 
 
 class TestReferee:
+    def test_a_faster_candidate_is_reported_as_faster(self, clock):
+        t = time_paired(clock.call(2e-6), clock.call(1e-6), repeats=3)
+        assert t.usable and t.speedup == pytest.approx(2.0)
+
+    def test_a_slower_candidate_is_reported_as_slower(self, clock):
+        t = time_paired(clock.call(1e-6), clock.call(2e-6), repeats=3)
+        assert t.usable and t.speedup == pytest.approx(0.5)
+
     def test_interference_on_one_side_only_is_refused(self, clock):
         # One clean baseline window and four disturbed ones.
         from kernelforge.workflows.gemm_tune.tier3 import referee
@@ -255,6 +365,45 @@ class TestReferee:
 
         t = time_paired(clock.call(1e-6), flaky, repeats=3)
         assert (t.usable, t.reason) == (False, "RuntimeError: kernel faulted mid-timing")
+
+    def test_the_generated_tuners_own_numbers_are_never_consulted(self, clock):
+        # Its claim is 100x; ours is what the clock says.
+        cands = [{"config": "a", "tuned_us": 0.01, "self_reported_speedup": 100.0}]
+        j = judge_candidates(
+            "16x1536x7168",
+            cands,
+            ShapeHarness(
+                baseline=clock.call(2e-6),
+                dispatch=lambda c: clock.call(1e-6),
+            ),
+        )
+        assert j.improved
+        assert j.best_timing.speedup == pytest.approx(2.0)
+
+    def test_an_incorrect_candidate_is_rejected_before_being_timed(self, clock):
+        cands = [{"config": "wrong"}, {"config": "right"}]
+        j = judge_candidates(
+            "s",
+            cands,
+            ShapeHarness(
+                baseline=clock.call(2e-6),
+                dispatch=lambda c: clock.call(1e-6),
+                is_correct=lambda call: True,
+            ),
+        )
+        assert j.rejected_incorrect == 0
+
+        j2 = judge_candidates(
+            "s",
+            cands,
+            ShapeHarness(
+                baseline=clock.call(2e-6),
+                dispatch=lambda c: clock.call(1e-6),
+                is_correct=lambda call: False,
+            ),
+        )
+        assert j2.rejected_incorrect == 2
+        assert j2.best is None and not j2.improved
 
     def test_an_undispatchable_candidate_is_recorded_not_dropped(self, clock):
         j = judge_candidates(
@@ -303,8 +452,43 @@ def test_shape_key_rejects_a_shape_it_cannot_turn_into_m_n_k(bad: str) -> None:
         shape_key(bad)
 
 
+def test_shape_key_parses_the_well_formed_case() -> None:
+    from kernelforge.workflows.gemm_tune.tier3.dispatch import shape_key
+
+    assert shape_key("16x1536x7168") == (16, 1536, 7168)
+
+
 class TestAWinHasToClearTheNoise:
     """Require a speedup above the measured 1.00925x null-comparison noise."""
+
+    @pytest.mark.parametrize("null_speedup", [1.0076, 1.00925], ids=["torch-against-itself", "widest-null-reading"])
+    def test_a_speedup_inside_the_noise_is_not_an_improvement(self, clock, null_speedup):
+        # Both are null readings: the unmodified path measured against itself on hardware.
+        j = judge_candidates(
+            "8192x3456x1152",
+            [{"backend": "torch", "config": ""}],
+            ShapeHarness(
+                baseline=clock.call(null_speedup * 1e-6),
+                dispatch=lambda c: clock.call(1e-6),
+            ),
+        )
+        assert j.best_timing.usable
+        assert j.best_timing.speedup == pytest.approx(null_speedup)
+        assert not j.improved, "the unmodified path is not an improvement over itself"
+
+    def test_a_win_that_clears_the_floor_still_counts(self, clock):
+        from kernelforge.workflows.gemm_tune.tier3 import referee
+
+        clearly_over = (referee.MIN_SPEEDUP + 0.01) * 1e-6
+        j = judge_candidates(
+            "s",
+            [{"n": "a"}],
+            ShapeHarness(
+                baseline=clock.call(clearly_over),
+                dispatch=lambda c: clock.call(1e-6),
+            ),
+        )
+        assert j.improved
 
     def test_the_timing_is_still_reported_when_it_falls_short(self, clock):
         """Refusing to call it a win is not the same as hiding the number."""
@@ -318,6 +502,63 @@ class TestAWinHasToClearTheNoise:
         )
         assert not j.improved
         assert j.to_dict()["best_timing"]["speedup"] == pytest.approx(1.002)
+
+
+class TestHipblasltCannotTakeTheRunDownWithIt:
+    """Reject invalid hipBLASLt state before its C++ handler terminates the process."""
+
+    @pytest.fixture
+    def aiter(self, monkeypatch):
+        import sys
+        import types
+
+        mod = types.ModuleType("aiter")
+        mod.calls = []
+        mod.created = False
+        mod.sols = [17, 42, 99]
+
+        def create_extension():
+            mod.created = True
+
+        def findallsols(*a, **k):
+            # The real one dies here when the extension was never created.
+            assert mod.created, "hipb_findallsols before hipb_create_extension"
+            mod.calls.append("findallsols")
+            return list(mod.sols)
+
+        def hipb_mm(a, bt, sol, *rest, **k):
+            assert mod.created, "hipb_mm before hipb_create_extension"
+            assert sol in mod.sols, f"invented solidx {sol} would abort the process"
+            return "out"
+
+        mod.hipb_create_extension = create_extension
+        mod.hipb_findallsols = findallsols
+        mod.hipb_mm = hipb_mm
+        monkeypatch.setitem(sys.modules, "aiter", mod)
+        return mod
+
+    @pytest.fixture
+    def adapter(self, monkeypatch):
+        import types
+
+        from kernelforge.workflows.gemm_tune.tier3.dispatch import _Bf16DenseAdapter
+
+        a = _Bf16DenseAdapter()
+        operand = types.SimpleNamespace(t=lambda: "bt")
+        monkeypatch.setattr(a, "_ops", lambda key: (operand, operand))
+        monkeypatch.setattr(a, "_torch", lambda: types.SimpleNamespace(bfloat16="bf16"))
+        return a
+
+    @pytest.mark.parametrize("solidx", ["999999999", "fastest"], ids=["never-offered", "not-a-number"])
+    def test_a_solidx_hipblaslt_never_offered_is_refused_not_run(self, adapter, aiter, solidx):
+        call = adapter._build((512, 512, 512), {"backend": "hipblaslt", "config": f"solidx={solidx}"})
+        assert call is None, "dispatching this would end the process, not raise"
+
+    def test_a_different_shape_asks_again(self, adapter, aiter):
+        """Solutions are per-operand; reusing one shape's set would invent indices."""
+        adapter._build((512, 512, 512), {"backend": "hipblaslt", "config": "solidx=17"})
+        adapter._build((1024, 512, 512), {"backend": "hipblaslt", "config": "solidx=17"})
+        assert aiter.calls == ["findallsols", "findallsols"]
 
 
 class TestTheAuthorIsToldWhatACandidateHasToLookLike:
@@ -343,6 +584,68 @@ class TestTheAuthorIsToldWhatACandidateHasToLookLike:
         for backend in DENSE_BF16_BACKENDS:
             assert backend in text, f"{backend} is dispatchable but the author is never told"
 
+    def test_the_shape_key_the_config_grammar_and_the_required_keys_are_spelled_out(self):
+        text = self._brief()
+        assert "MxNxK" in text, "the keys of candidates.json are parsed, not free text"
+        assert "8192x3456x1152" in text, "an example beats a description of one"
+        assert "key=value" in text and "`;`" in text
+        # A candidate missing these is refused, so leaving them implicit costs
+        # the whole shape.
+        assert "solidx" in text
+        assert "kernelName" in text
+        assert "kernelId" in text
+
+    def test_a_table_with_no_adapter_is_told_so_rather_than_told_nothing(self):
+        text = self._brief("odd_tuned_gemm.csv")
+        assert "re-dispatch" in text
+        assert "hipblaslt" not in text, "naming backends that cannot re-time this table misleads"
+
+    def test_the_protocol_reaches_the_machine_readable_form(self):
+        d = build_mandate(self._gap(), [{"M": 16, "N": 1536, "K": 7168}]).to_dict()
+        assert "hipblaslt" in d["candidate_protocol"]
+
+    def test_a_caller_can_still_supply_its_own(self):
+        m = build_mandate(self._gap(), [], candidate_protocol="say it however you like")
+        assert "say it however you like" in m.render()
+        assert "hipblaslt" not in m.render()
+
+
+class TestTheVocabularyIsOneObject:
+    """Keep the advertised and dispatchable backend sets identical."""
+
+    def test_a_backend_nobody_advertised_is_refused_before_anything_is_touched(self, monkeypatch):
+        from kernelforge.workflows.gemm_tune.tier3.dispatch import _Bf16DenseAdapter
+
+        adapter = _Bf16DenseAdapter()
+
+        def explode(*_a, **_k):
+            raise AssertionError("an unknown backend must not reach the operands")
+
+        monkeypatch.setattr(adapter, "_ops", explode)
+        assert adapter._build((16, 16, 16), {"backend": "cutlass", "config": "tile=128"}) is None
+
+    def test_the_advertised_names_are_the_ones_build_implements(self, monkeypatch):
+        """Each advertised backend reaches its own branch, not the fallthrough."""
+        import sys
+        import types
+
+        from kernelforge.workflows.gemm_tune.tier3 import dispatch as d
+
+        # Enough of aiter to be imported; the branches are reached and then
+        # bail on their own missing config, which is the point.
+        monkeypatch.setitem(sys.modules, "aiter", types.ModuleType("aiter"))
+        reached = []
+        monkeypatch.setattr(d.log, "warning", lambda msg, *a: reached.append(a[0] if a else msg))
+        adapter = d._Bf16DenseAdapter()
+        operand = types.SimpleNamespace(t=lambda: "bt")
+        monkeypatch.setattr(adapter, "_ops", lambda key: (operand, operand))
+        monkeypatch.setattr(adapter, "_torch", lambda: types.SimpleNamespace(bfloat16="bf16"))
+        for backend in d.DENSE_BF16_BACKENDS:
+            # Deliberately configless: every branch then returns None early or
+            # raises inside its own try, and neither is the fallthrough.
+            adapter._build((16, 16, 16), {"backend": backend, "config": ""})
+        assert reached == [], f"advertised but not implemented: {reached}"
+
 
 class TestTheAuthoringSessionHasSomewhereItIsAllowedToWrite:
     """Run writable authoring sessions in an isolated git repository."""
@@ -351,6 +654,42 @@ class TestTheAuthoringSessionHasSomewhereItIsAllowedToWrite:
         d = tmp_path / "tier3" / "bf16_tuned_gemm_csv"
         d.mkdir(parents=True)
         return d
+
+    def test_an_output_directory_becomes_a_worktree_of_its_own(self, tmp_path):
+        from kernelforge.workflows.gemm_tune.tier3.generate import _isolate
+
+        work = self._work_dir(tmp_path)
+        assert _isolate(work) is None
+        assert (work / ".git").exists()
+
+    def test_the_guard_can_resolve_a_baseline_afterwards(self, tmp_path):
+        """Exactly what the guard asks for, asked the same way it asks."""
+        import subprocess
+
+        from kernelforge.workflows.gemm_tune.tier3.generate import _isolate
+
+        work = self._work_dir(tmp_path)
+        _isolate(work)
+        top = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"], cwd=work, capture_output=True, text=True, check=True
+        )
+        assert top.stdout.strip(), "the guard refuses an empty toplevel"
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=work, capture_output=True, text=True, check=False)
+        assert head.returncode == 0, "rollback needs a commit to roll back to"
+
+    def test_the_sandbox_is_its_own_root_even_inside_a_checkout(self, tmp_path):
+        """Otherwise the guard judges the operator's real tree, not the sandbox."""
+        import subprocess
+
+        from kernelforge.workflows.gemm_tune.tier3.generate import _isolate
+
+        subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+        work = self._work_dir(tmp_path)
+        _isolate(work)
+        top = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"], cwd=work, capture_output=True, text=True, check=True
+        ).stdout.strip()
+        assert Path(top).resolve() == work.resolve()
 
     def test_an_existing_worktree_is_left_alone(self, tmp_path):
         """The retry loop calls this twice; the second must not wipe the first."""
@@ -426,6 +765,20 @@ class TestTheAuthoringSessionIsAllowedToDoTheJob:
         )
         assert out.ok, out.reason
         return seen["spec"]
+
+    def test_the_tools_it_needs_are_pre_approved(self, monkeypatch, tmp_path):
+        policy = self._spec(monkeypatch, tmp_path).tool_policy
+        assert policy is not None, "a None policy leaves allowed_tools unset and the session asks"
+        assert policy.write, "it cannot deliver tuner.py without Write"
+        # solidx, ASM kernel names and opus kernel ids only exist in the
+        # installed library; the mandate says inventing one kills the process.
+        assert policy.shell, "it cannot enumerate what is callable without running python"
+
+    def test_it_gets_more_than_one_turn(self, monkeypatch, tmp_path):
+        policy = self._spec(monkeypatch, tmp_path).tool_policy
+        assert policy.max_turns is None or policy.max_turns > 1, (
+            "the mandate tells it to explore before searching, which is several turns"
+        )
 
     def test_what_the_agent_said_survives_into_the_reason(self, monkeypatch, tmp_path):
         """Otherwise every failure reads the same and explains nothing."""

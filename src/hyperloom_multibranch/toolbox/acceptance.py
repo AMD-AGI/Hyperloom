@@ -16,7 +16,7 @@ seam.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, replace
 from typing import Protocol
 
@@ -24,6 +24,7 @@ from hyperloom.common.outside_facts import TUNABLEOP_ENABLED_ENV, TUNABLEOP_TABL
 from hyperloom.contracts.measurement import Purpose, TestKind, TestRequest
 from hyperloom.contracts.recipe import LaunchConfig, Recipe, RecipeDelta, RecipeError, apply, diff
 from hyperloom.common.outside_facts import AITER_META_WHEEL_DIR
+from hyperloom.common.benchmark_config import read_benchmark_point
 from hyperloom.measure.compile import BaseImageMismatchError, BlobStore, CompiledEnvironment
 from hyperloom.measure.eval_context import EvalContextError
 from hyperloom.measure.points import AcceptedMeasurement, ProfileUnsupported
@@ -38,11 +39,19 @@ from hyperloom.measure.surface import SurfaceViolation
 from hyperloom_multibranch.contracts.blackboard.vocab import INTEGRATION_BRANCH
 from hyperloom_multibranch.contracts.repo import ExperimentRepo
 from hyperloom_multibranch.contracts.toolbox import RequestRejected, WorkloadKind
+from hyperloom_multibranch.frameworks import framework_traits
 from hyperloom_multibranch.toolbox.agentx_checkpoint import CheckpointReferences
 from hyperloom_multibranch.toolbox.check_triggers import blob_patch_files, no_patch_files
 from hyperloom_multibranch.toolbox.long_context import LongContextSetup, ServedLongContext, launch_served_context
 from hyperloom_multibranch.toolbox.long_context import decide as decide_long_context
-from hyperloom_multibranch.toolbox.weight_precision import ambiguous_words, weight_precision_changes
+from hyperloom_multibranch.toolbox.quality_reference import QualityReferenceMissing
+from hyperloom_multibranch.toolbox.weight_precision import (
+    SPEED_ONLY_LOAD_FORMATS,
+    WEIGHT_PRECISION_KEYS,
+    WEIGHT_PRECISION_OVERRIDE_FLAGS,
+    ambiguous_words,
+    weight_precision_changes,
+)
 from inference_suite.argv import tokenize_server_args_preserving_json
 from inference_suite.contracts.launch import unlaunchable_flags
 
@@ -55,6 +64,8 @@ CONTEXT_BELOW_EVAL_CODE = "context_below_eval"
 NO_EFFECTIVE_CHANGE_CODE = "no_effective_change"
 DELTA_NOT_APPLICABLE_CODE = "delta_not_applicable"
 PARENT_NOT_HEAD_CODE = "parent_not_head"
+QUALITY_REFERENCE_MISSING_CODE = "quality_reference_missing"
+RANKS_NOT_CARDS_CODE = "ranks_not_cards"
 #: The refusal of a candidate that patches aiter's ``csrc`` or ``hsa`` on a toolbox whose tests cannot build the modules
 #: the patch touches; the reason the toolbox gives (``AcceptanceSetup.aiter_builds_missing``) follows it.
 AITER_SOURCES_REASON = "aiter csrc/hsa patches need native builds; this toolbox has none configured"
@@ -148,6 +159,12 @@ def _check_launch_flags(candidate: Recipe) -> None:
         )
 
 
+def _series(items: Iterable[str], conjunction: str) -> str:
+    """``items`` as a sentence lists them, the last after ``conjunction``: ``a, b and c``."""
+    *rest, last = items
+    return f"{', '.join(rest)} {conjunction} {last}" if rest else last
+
+
 def _check_weight_precision(root_commit: str, root: LaunchConfig, candidate: Recipe) -> None:
     """Refuse a candidate whose launch changes the model's weight precision from the session's root recipe, up or down.
 
@@ -179,9 +196,10 @@ def _check_weight_precision(root_commit: str, root: LaunchConfig, candidate: Rec
             f"the candidate changes the model's weight precision from the session's root recipe (commit "
             f"{root_commit}): {'; '.join(changed)}; the weight precision of the session cannot change, down or up: "
             "keep the weights' quantization, dtype, checkpoint, revision and config-file flags (--config, "
-            "--hf-config-path, --decrypted-config-file), the load format (a change only among auto, pt, safetensors, "
-            "npcache and fastsafetensors excepted), and what --hf-overrides or --json-model-override-args sets "
-            "under torch_dtype, dtype, quantization_config or compression_config at any depth, as the root sets them, "
+            "--hf-config-path, --decrypted-config-file), the load format (a change only among "
+            f"{_series(SPEED_ONLY_LOAD_FORMATS, 'and')} excepted), and what "
+            f"{_series(WEIGHT_PRECISION_OVERRIDE_FLAGS, 'or')} sets under {_series(WEIGHT_PRECISION_KEYS, 'or')} at "
+            "any depth, as the root sets them, "
             "giving such a flag the root sets under the root's spelling with its keys kept, and the values of a flag "
             "the root gives more than once in the root's order, since the server keeps one occurrence (the KV cache "
             "dtype, attention compute precision and activation quantization may change); a flag counts in every form "
@@ -204,6 +222,18 @@ def _check_aiter_sources(accepted: object, missing: str | None) -> None:
     ]
     if paths:
         raise RequestRejected(f"{paths[0]}: {AITER_SOURCES_REASON}: {missing}", DELTA_NOT_APPLICABLE_CODE)
+
+
+def _check_ranks(accepted: object) -> None:
+    """Refuse a candidate whose points would start their framework on a number of ranks other than the cards their test
+    holds (each framework says how it counts them, :meth:`~.frameworks.base.FrameworkTraits.ranks_not_cards`): the
+    test would take its cards and fail on them, and the failure would not say why."""
+    for path in getattr(accepted, "points", ()):
+        point = read_benchmark_point(path)
+        envs = {name: str(value) for name, value in point.envs.items() if value is not None}
+        reason = framework_traits(point.framework).ranks_not_cards(envs)
+        if reason:
+            raise RequestRejected(reason, RANKS_NOT_CARDS_CODE)
 
 
 def _check_upstream_label(parent: Recipe, request: TestRequest) -> None:
@@ -326,16 +356,17 @@ class Acceptance:
     def with_required_accuracy(self, request: TestRequest) -> TestRequest:
         """The request an InferenceX campaign runs: ``baseline``, ``explore``, ``confirm``, ``integration`` and
         ``final`` tests always carry accuracy, except a plain explore when ``explore_accuracy`` is off, which never does.
+        A scriptable campaign's always do: its accuracy is the quality gate its round writes anyway.
 
-        The rule gate refuses to judge an InferenceX result that has no score, so acceptance sets the flag (the
-        accepted request records it) rather than refusing. AgentX campaigns and every other purpose are unchanged.
+        The rule gate refuses to judge an InferenceX result that has no score, so acceptance sets the flag (the accepted
+        request records it) rather than refusing. AgentX campaigns and every other purpose are unchanged.
         """
 
-        if self._workload is not WorkloadKind.INFERENCEX or request.purpose not in _ACCURACY_PURPOSES:
+        if self._workload is WorkloadKind.AGENTX or request.purpose not in _ACCURACY_PURPOSES:
             return request
         plain_explore = request.purpose is Purpose.EXPLORE and not request.forces_long_context_check
         exempt = plain_explore and not self._explore_accuracy and request.kind is not TestKind.ACCURACY
-        wanted = not exempt
+        wanted = self._workload is WorkloadKind.SCRIPTABLE or not exempt
         return request if request.accuracy == wanted else replace(request, accuracy=wanted)
 
     async def prepare(self, request: TestRequest, *, replay: bool = False) -> Prepared:
@@ -365,6 +396,7 @@ class Acceptance:
         planned = self._plan(recipe, request)
         if not replay:
             _check_aiter_sources(planned, self._aiter_builds_missing)
+            _check_ranks(planned)
         setup = await self._long_context_setup(planned)
         accepted = self._with_long_context(planned, recipe, candidate, request, setup)
         return Prepared(await self._with_checkpoint(accepted, request), digest)
@@ -382,7 +414,7 @@ class Acceptance:
         model's own at the context the planned launch serves (read, and staged, in a worker thread: staging builds the
         prompts with the model's tokenizer). An AgentX test gets none: its server is not held up for the check."""
         source = self._long_context
-        if self._workload is WorkloadKind.AGENTX:
+        if self._workload is not WorkloadKind.INFERENCEX:
             return None
         if not isinstance(source, ServedLongContext):
             return source
@@ -515,5 +547,7 @@ class Acceptance:
             raise RequestRejected(str(error), CONTEXT_BELOW_EVAL_CODE) from error
         except ProfileUnsupported as error:
             raise RequestRejected(str(error), "unsupported_kind") from error
+        except QualityReferenceMissing as error:
+            raise RequestRejected(str(error), QUALITY_REFERENCE_MISSING_CODE) from error
         except RecipeError as error:
             raise RequestRejected(f"the environment does not compile: {error}", DELTA_NOT_APPLICABLE_CODE) from error

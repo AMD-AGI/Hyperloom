@@ -26,6 +26,7 @@ import subprocess
 import sys
 import tarfile
 import threading
+import time
 import zipfile
 import zlib
 from collections.abc import Callable, Iterator
@@ -53,8 +54,10 @@ __all__ = [
     "read_probe",
     "rewrite_wheel",
     "run_script",
+    "stand_in_entry",
     "tripwire",
     "unicode_path_name",
+    "wait_for",
 ]
 
 PROBE_FILE = "probe.json"
@@ -490,3 +493,21 @@ def run_script(
 def read_probe(out: Path) -> dict[str, object]:
     """What the fake runner recorded in ``out``."""
     return json.loads((out / PROBE_FILE).read_text())
+
+
+def stand_in_entry(cache: Path, sha: str, bootstrap: str) -> str:
+    """A cache entry ``cache/sha`` whose ``bootstrap.sh`` is ``bootstrap`` and nothing else; returns its manifest's pin."""
+    entry = cache / sha
+    entry.mkdir(parents=True)
+    (entry / "bootstrap.sh").write_text(bootstrap)
+    manifest = f'{{\n  "bootstrap_sha256": "{hashlib.sha256(bootstrap.encode()).hexdigest()}",\n  "schema": 1\n}}\n'
+    (entry / "manifest").write_text(manifest)
+    return hashlib.sha256(manifest.encode()).hexdigest()
+
+
+def wait_for(path: Path, seconds: float = 20.0) -> bool:
+    """Whether ``path``, which a start left running in the background writes, appears within ``seconds``."""
+    deadline = time.monotonic() + seconds
+    while not path.exists() and time.monotonic() < deadline:
+        time.sleep(0.1)
+    return path.exists()

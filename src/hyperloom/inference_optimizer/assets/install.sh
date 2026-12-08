@@ -15,7 +15,7 @@
 #      AgentX harness at the commit inference_suite.pins pins, in
 #      INFERENCE_SUITE_TOOL_CACHE
 #   3. Benchmark client and scriptable quality-gate deps in $PYTHON
-#   4. Kernel-agent tools: TraceLens, GEAK, the
+#   4. Kernel-agent tools: TraceLens (HYPERLOOM_TRACELENS_REPORT=1), GEAK, the
 #      Claude CLI and the LLM gateway env, from the steps in the sibling
 #      install_kernel_tools.sh (sourced, not run on its own).
 
@@ -181,7 +181,7 @@ Installs:
   - Stages the InferenceSuite tools (InferenceX client, GSM8K task, AgentX
     harness) at the pinned commit into INFERENCE_SUITE_TOOL_CACHE
   - Benchmark client deps and scriptable quality-gate deps (SSIM/LPIPS)
-  - TraceLens, GEAK, and LLM gateway env for the kernel agent.
+  - TraceLens (only with HYPERLOOM_TRACELENS_REPORT=1), GEAK, and LLM gateway env for the kernel agent.
   - src/hyperloom/agents/framework/ is part of this editable install (candidate records, pull-request search, isolation helpers).
 
 Options:
@@ -192,7 +192,7 @@ Options:
 Env overrides:
   REPO_ROOT, INFERENCEX_REPO (where the pinned InferenceX commit is fetched
     from), INFERENCE_SUITE_TOOL_CACHE,
-  PYTHON, TRACELENS_ROOT,
+  PYTHON, HYPERLOOM_TRACELENS_REPORT, TRACELENS_ROOT,
   TRACELENS_INTERNAL_ROOT (set to enable the optional internal extension;
     unset => open-source-only),
   USER_DATA_PATH,
@@ -1763,10 +1763,10 @@ ensure_langfuse_when_enabled() {
 # --- 4. Kernel-agent tools ---
 install_kernel_agent_tools() {
   if [ "$DRY_RUN" -eq 1 ]; then
-    log "would install TraceLens + GEAK + LLM gateway env"
+    log "would install GEAK + LLM gateway env (and TraceLens with HYPERLOOM_TRACELENS_REPORT=1)"
     return 0
   fi
-  log "installing TraceLens + GEAK + LLM gateway env"
+  log "installing GEAK + LLM gateway env (and TraceLens with HYPERLOOM_TRACELENS_REPORT=1)"
   local stale_keys_file key
   stale_keys_file="$(mktemp)"
   # A subshell keeps the steps' variables and PATH out of the steps that follow;

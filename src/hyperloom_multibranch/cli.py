@@ -98,10 +98,10 @@ cards, as the spec says. Started again over a run whose ``session.json`` names a
 It tells the host the run is over -- ``final: true`` in ``exit.json`` -- once CLOSE ran, or when the spec, the
 environment, agents it cannot isolate, a missing ``hosted`` package, the runner cache or an unreadable file keeps a
 session from running (exit 2 for a refused spec or session, else 1); a crash leaves no ``exit.json`` and is restarted.
+
 ``final-only SESSION_DIR`` is the emergency recovery of a session that ended before FINAL ran, and takes nothing but
 that directory: it runs FINAL and CLOSE over what the session persisted -- the settings and the frontier policy its
-manifest holds, the branches its roster and blackboard hold -- and rewrites its report, dashboard, breakdown and
-manifest. It
+manifest holds, the branches its roster and blackboard hold -- and rewrites its report, breakdown and manifest. It
 creates no session directory, so it cannot start one. It carries the stop reason that session ended with, which is
 also what its exit code says: a session that did not run its course stays a failed session however FINAL goes. A
 session that was killed with its machine wrote no report at all; it ends for ``killed``, and so fails too. The
@@ -189,7 +189,7 @@ from hyperloom_multibranch.scheduling.lifecycle import Session
 from hyperloom_multibranch.scheduling.llm import (
     MB_RESOLVER_MAX_TOKENS,
     MB_RESOLVER_READ_TIMEOUT_SECONDS,
-    anthropic_completion,
+    completion,
 )
 from hyperloom_multibranch.scheduling.experience_kb import start_experience_kb
 from hyperloom_multibranch.scheduling.manifest import read_manifest
@@ -235,22 +235,22 @@ def session_services(recipe_kb: RemoteRecipeClient | None) -> SessionServices:
     backend the session runs on sends its single questions, and ``recipe_kb``."""
 
     call = single_call(os.environ)
-    judge = anthropic_completion(call, component=PROG, operation="judge")
-    resolver = anthropic_completion(
+    judge = completion(call, component=PROG, operation="judge")
+    resolver = completion(
         call,
         component=PROG,
         operation="patch_resolve",
         read_seconds=MB_RESOLVER_READ_TIMEOUT_SECONDS,
         max_tokens=MB_RESOLVER_MAX_TOKENS,
     )
-    critic = anthropic_completion(
+    critic = completion(
         call,
         component=PROG,
         operation="fix_critic",
         read_seconds=CRITIC_TIMEOUT_SECONDS,
         max_tokens=CRITIC_MAX_TOKENS,
     )
-    author = anthropic_completion(call, component=PROG, operation="rsi_authoring")
+    author = completion(call, component=PROG, operation="rsi_authoring")
     return SessionServices(judge, resolver, recipe_kb, partial(LlmCritic, critic), author, call.model, call.model)
 
 

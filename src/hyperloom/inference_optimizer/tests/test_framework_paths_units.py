@@ -494,21 +494,6 @@ class TestDerivedFromTheRegistry:
         assert declared - set(fp._DEFAULT_SOURCE_ROOTS) == set()
 
 
-class TestBothReusableRootListsHoldTheSameAtomPaths:
-    """The orchestrator's and the trace classifier's reusable roots carry the same non-empty set of atom paths."""
-
-    def test_kernel_request_handlers_and_tracelens_analysis_atom_paths_in_sync(self):
-        """The orchestrator gate and kernel-agent classifier derive reusable roots from the same source, so their atom subsets must match."""
-        from hyperloom.orchestrator.trace_analysis import _kernel_classification as kernel_classification
-
-        orch_atom = frozenset(r.lower() for r in fp.resolve_known_source_prefixes() if "/atom/" in r.lower())
-        kernel_classification._framework_source_roots.cache_clear()
-        ka_atom = frozenset(r.lower() for r in kernel_classification._reusable_roots() if "/atom/" in r.lower())
-        assert orch_atom, "orchestrator reusable roots carry no atom entry"
-        assert ka_atom, "tracelens reusable roots carry no atom entry"
-        assert orch_atom == ka_atom, f"atom subsets diverged — orch={sorted(orch_atom)!r} ka={sorted(ka_atom)!r}"
-
-
 # Source-root resolution + prompt injection
 def test_prompt_renders_framework_source_roots(registry=None):
     registry = registry or ACTION_CATALOGUE

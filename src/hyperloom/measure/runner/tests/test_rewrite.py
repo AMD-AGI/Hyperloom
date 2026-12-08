@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import pytest
 import yaml
 
 from hyperloom.measure.farm import Farm
@@ -31,7 +32,7 @@ benchmark:
 """
 
 
-def _rewrite(tmp_path, farm=None, visible="0,1", sheet=SHEET, path=None):
+def _rewrite(tmp_path, farm=None, visible="0,1", sheet=SHEET, path=None, quality_reference=None):
     out = tmp_path / "point.yaml"
     rewrite_config(
         sheet,
@@ -44,9 +45,34 @@ def _rewrite(tmp_path, farm=None, visible="0,1", sheet=SHEET, path=None):
             farm=farm,
             inherited={},
             path=path,
+            quality_reference=quality_reference,
         ),
     )
     return yaml.safe_load(out.read_text())["benchmark"]
+
+
+SCRIPTABLE_SHEET = """
+benchmark:
+  framework: xdit
+  envs:
+    TP: 1
+    HYPERLOOM_QUALITY_REF: ""
+    XDIT_QUALITY_REF: ""
+    HYPERLOOM_QUALITY_REF_WRITE: quality_ref/reference.png
+    XDIT_QUALITY_REF_WRITE: quality_ref/reference.png
+"""
+
+
+def test_a_quality_reference_a_point_establishes_is_written_into_the_sandboxs_output(tmp_path):
+    reference = tmp_path / "out" / "files" / "quality_ref" / "reference.png"
+    envs = _rewrite(tmp_path, sheet=SCRIPTABLE_SHEET, quality_reference=reference)["envs"]
+    assert envs["HYPERLOOM_QUALITY_REF_WRITE"] == envs["XDIT_QUALITY_REF_WRITE"] == str(reference)
+    assert envs["HYPERLOOM_QUALITY_REF"] == envs["XDIT_QUALITY_REF"] == ""
+
+
+def test_a_point_that_writes_no_quality_reference_is_left_writing_none(tmp_path):
+    envs = _rewrite(tmp_path, quality_reference=tmp_path / "reference.png")["envs"]
+    assert "HYPERLOOM_QUALITY_REF_WRITE" not in envs and "XDIT_QUALITY_REF_WRITE" not in envs
 
 
 HOST_PATH_SHEET = """
@@ -58,24 +84,23 @@ benchmark:
 """
 
 
-def test_the_servers_path_is_the_sandboxes_not_the_hosts_that_rendered_the_sheet(tmp_path):
-    # A sheet rendered on the application host carried the host's PATH, so the hosted server started with
-    # /usr/bin/python3, which has no sglang; the image's interpreter is first on the sandbox's own PATH.
-    bench = _rewrite(tmp_path, sheet=HOST_PATH_SHEET, path="/opt/venv/bin:/usr/bin")
-
-    assert bench["envs"]["PATH"] == "/opt/venv/bin:/usr/bin"
-
-
-def test_a_sheet_that_names_no_path_is_given_none(tmp_path):
-    bench = _rewrite(tmp_path, path="/opt/venv/bin:/usr/bin")
-
-    assert "PATH" not in bench["envs"]
-
-
-def test_without_the_sandboxes_path_the_sheets_path_stays(tmp_path):
-    bench = _rewrite(tmp_path, sheet=HOST_PATH_SHEET)
-
-    assert bench["envs"]["PATH"] == "/root/.local/bin:/usr/local/bin:/usr/bin"
+@pytest.mark.parametrize(
+    ("sheet", "path", "expected"),
+    [
+        # A sheet rendered on the application host carried the host's PATH, so the hosted server started with
+        # /usr/bin/python3, which has no sglang; the image's interpreter is first on the sandbox's own PATH.
+        (HOST_PATH_SHEET, "/opt/venv/bin:/usr/bin", "/opt/venv/bin:/usr/bin"),
+        (SHEET, "/opt/venv/bin:/usr/bin", None),
+        (HOST_PATH_SHEET, None, "/root/.local/bin:/usr/local/bin:/usr/bin"),
+    ],
+    ids=[
+        "the_sandboxes_not_the_hosts_that_rendered_the_sheet",
+        "a_sheet_that_names_no_path_is_given_none",
+        "without_the_sandboxes_path_the_sheets_stays",
+    ],
+)
+def test_the_servers_path_is_the_sandboxes_and_else_the_sheets(tmp_path, sheet, path, expected):
+    assert _rewrite(tmp_path, sheet=sheet, path=path)["envs"].get("PATH") == expected
 
 
 def test_the_yaml_is_made_this_sandboxes(tmp_path):
@@ -88,12 +113,6 @@ def test_the_yaml_is_made_this_sandboxes(tmp_path):
     assert bench["inferencex_path"] == f"{tmp_path}/ix"
     assert bench["envs"]["PYTHONPATH"] == "/rt/site"
     assert not list(tmp_path.glob("*.mask*"))
-
-
-def test_the_rebuilt_framework_goes_first_on_the_servers_path(tmp_path):
-    bench = _rewrite(tmp_path, farm=Farm(tmp_path / "farm" / "site", ("sglang",)))
-
-    assert bench["envs"]["PYTHONPATH"] == f"{tmp_path}/farm/site:/rt/site"
 
 
 def test_the_rebuilt_framework_goes_first_on_an_agentx_servers_path_not_in_the_benchmark_envs(tmp_path):

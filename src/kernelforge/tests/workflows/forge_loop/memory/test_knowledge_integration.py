@@ -11,6 +11,7 @@ import pytest
 from kernelforge.workflows.forge_loop.memory import knowledge_integration as integ
 from kernelforge.workflows.forge_loop.memory import kb_warmstart as warmstart
 from kernelforge.knowledge.kb_store import record_store
+from kernelforge.knowledge.kb_store.identity.implementation import implementation_signature
 from kernelforge.workflows.flydsl_rewrite import driver_contract, runner
 from kernelforge.workflows.flydsl_rewrite.flydsl_rewrite_driver_preparation import (
     DriverPreflight,
@@ -49,6 +50,14 @@ new file mode 100644
 +++ b/helper.py
 @@ -0,0 +1 @@
 +helper
+"""
+
+OUTSIDE_PATCH = """diff --git a/helper.py b/helper.py
+--- a/helper.py
++++ b/helper.py
+@@ -1 +1 @@
+-old
++new
 """
 
 
@@ -133,6 +142,23 @@ def _indexed_reference(root: Path, rank: int) -> Path:
     return root / line.split("`", 2)[1]
 
 
+def test_git_apply_normalizes_strip_depth_for_deeper_workspace(tmp_path):
+    # Producer recorded the diff relative to a repo root ('pkg/kernel.py'), but the consumer workspace root sits one
+    # level deeper (inside 'pkg/'), so the file is just 'kernel.py' here. -p1 would miss; the normalizer must find the
+    # right strip depth and apply cleanly.
+    repo = _init_repo(tmp_path)  # repo/kernel.py == "old\n"
+    deep_patch = """diff --git a/pkg/kernel.py b/pkg/kernel.py
+--- a/pkg/kernel.py
++++ b/pkg/kernel.py
+@@ -1 +1 @@
+-old
++new
+"""
+    assert integ._git_apply(str(repo), deep_patch, check_only=True) is True
+    assert integ._git_apply(str(repo), deep_patch) is True
+    assert (repo / "kernel.py").read_text() == "new\n"
+
+
 _PRODUCER_PATCH = """diff --git a/packages/src/aiter_meta/ops/kernel.py b/packages/src/aiter_meta/ops/kernel.py
 --- a/packages/src/aiter_meta/ops/kernel.py
 +++ b/packages/src/aiter_meta/ops/kernel.py
@@ -199,6 +225,100 @@ def test_kb_warmstart_uses_canonical_path_mapping_end_to_end(
     assert consumer.read_text() == "new\n"
 
 
+def test_kb_read_status_is_compact_and_stable():
+    status = integ.kb_read_status(
+        {
+            "candidate": True,
+            "read_reason": "hit",
+            "read_error": "",
+            "applied": True,
+            "match_mode": "",
+            "reference_reason": "",
+            "solution_slug": "solution",
+            "speedup": 1.5,
+            "pristine_ms": 10.0,
+            "keep_baseline_ms": 5.0,
+            "applied_commit": "",
+            "program_md_addition": "large prompt text",
+        }
+    )
+
+    assert status == {
+        "measured_writebacks": 0,
+        "measured_writeback_failures": [],
+        "candidate": True,
+        "read_reason": "hit",
+        "read_error": "",
+        "applied": True,
+        "match_mode": "",
+        "reference_reason": "",
+        "solution_slug": "solution",
+        "speedup": 1.5,
+        "pristine_ms": 10.0,
+        "keep_baseline_ms": 5.0,
+        "applied_commit": "",
+    }
+
+
+def test_kb_read_status_keeps_a_refused_amendment():
+    """A store that refused a correction must reach the persisted record."""
+    status = integ.kb_read_status(
+        {
+            "candidate": True,
+            "applied": True,
+            "measured_writebacks": [
+                {"rank": 1, "recorded": True, "reason": ""},
+                {"rank": 2, "recorded": False, "reason": "error:KBStoreError:refused"},
+            ],
+        }
+    )
+
+    assert status["measured_writebacks"] == 2
+    assert status["measured_writeback_failures"] == ["error:KBStoreError:refused"]
+
+
+def test_kb_warmstart_cold_starts_without_candidate(monkeypatch, tmp_path):
+    repo = _init_repo(tmp_path)
+    monkeypatch.setattr(
+        "kernelforge.knowledge.kb_store.reader.read_top_solutions",
+        lambda **_kwargs: [],
+    )
+
+    warm = _warmstart(repo)
+
+    assert warm == {
+        "candidate": False,
+        "read_reason": "solution_pages_missing",
+        "read_error": "",
+    }
+
+
+def test_kb_warmstart_propagates_reader_no_hit_status(monkeypatch, tmp_path):
+    repo = _init_repo(tmp_path)
+
+    def no_hit(**kwargs):
+        kwargs["read_status"].update(
+            {
+                "read_reason": "kernel_page_not_found",
+                "read_error": "",
+            }
+        )
+        return []
+
+    monkeypatch.setattr(
+        "kernelforge.knowledge.kb_store.reader.read_top_solutions",
+        no_hit,
+    )
+
+    warm = _warmstart(repo)
+
+    assert warm == {
+        "candidate": False,
+        "read_reason": "kernel_page_not_found",
+        "read_error": "",
+    }
+
+
 @pytest.mark.parametrize("lookup_mode", ["empty", "error"])
 def test_fresh_kb_lookup_clears_stale_references(
     monkeypatch,
@@ -254,6 +374,125 @@ def test_clear_kb_references_does_not_follow_root_symlink(tmp_path):
 
     assert not (experiments / "kb_references").exists()
     assert (external / "index.md").read_text() == "preserve\n"
+
+
+def test_kb_warmstart_tries_next_candidate_when_first_ranked_fails(
+    monkeypatch,
+    tmp_path,
+):
+    # The first-ranked candidate fails to apply, so the loop must fall through to the next-ranked candidate and adopt
+    # it if it is safe.
+    repo = _init_repo(tmp_path)
+    _patch_read_solutions(
+        monkeypatch,
+        _solution(BAD_PATCH, solution_slug="kernelforge-exp/kernel/first"),
+        _solution(APPLICABLE_PATCH, solution_slug="kernelforge-exp/kernel/second"),
+    )
+    benches = _three_measurements(_bench(10.0), _bench(5.0))
+    monkeypatch.setattr(warmstart, "_bench_once", lambda *_a, **_k: next(benches))
+    monkeypatch.setattr(warmstart, "_correctness_once", lambda *_a, **_k: True)
+
+    warm = _warmstart(repo)
+
+    assert warm["applied"] is True
+    assert warm["solution_slug"] == "kernelforge-exp/kernel/second"
+    assert (repo / "kernel.py").read_text() == "new\n"
+    assert _run(["git", "log", "-1", "--pretty=%s"], repo) == ("kb warm-start: apply kernelforge-exp/kernel/second")
+    index = (repo / "forge_experiments" / "kb_references" / "index.md").read_text()
+    assert "Rank 1:" in index
+    assert "rejected:patch_touches_protected_path_or_not_applicable" in index
+    assert "Rank 2:" in index
+    assert "status `applied`" in index
+
+
+def test_kb_warmstart_persists_all_available_references_without_truncation(
+    monkeypatch,
+    tmp_path,
+):
+    repo = _init_repo(tmp_path)
+    long_patch = APPLICABLE_PATCH + ("# complete patch payload\n" * 600)
+    _patch_read_solutions(
+        monkeypatch,
+        _solution(long_patch, solution_slug="solution/fast", speedup=4.0),
+        _solution(BAD_PATCH, solution_slug="solution/second", speedup=2.0),
+    )
+    monkeypatch.setattr(warmstart, "_bench_once", lambda *_args: None)
+
+    warm = _warmstart(repo)
+
+    root = repo / "forge_experiments" / "kb_references"
+    assert warm["num_references"] == 2
+    assert (root / "index.md").is_file()
+    assert _indexed_reference(root, 1).is_file()
+    assert _indexed_reference(root, 2).is_file()
+    assert "reference_03.md" not in (root / "index.md").read_text()
+    assert long_patch in _indexed_reference(root, 1).read_text()
+    assert "strategy" in _indexed_reference(root, 1).read_text().lower()
+    generation_dirs = [path for path in (root / "sets").iterdir() if path.is_dir()]
+    assert len(generation_dirs) == 1
+    assert long_patch not in warm["program_md_addition"]
+    assert "kb_references/index.md" in warm["program_md_addition"]
+
+
+def test_reference_generation_swap_removes_old_set_only_after_publish(tmp_path):
+    workspace = tmp_path / "workspace"
+    old_solution = _solution(BAD_PATCH, solution_slug="solution/old")
+    new_solution = _solution(APPLICABLE_PATCH, solution_slug="solution/new")
+
+    integ._persist_kb_references(
+        str(workspace),
+        [old_solution],
+        ["rejected:old"],
+    )
+    root = workspace / "forge_experiments" / "kb_references"
+    old_reference = _indexed_reference(root, 1)
+    old_index = (root / "index.md").read_text()
+
+    integ._persist_kb_references(
+        str(workspace),
+        [new_solution],
+        ["applied"],
+    )
+    new_index = (root / "index.md").read_text()
+    new_reference = _indexed_reference(root, 1)
+
+    assert old_index != new_index
+    assert new_reference.is_file()
+    assert APPLICABLE_PATCH in new_reference.read_text()
+    assert not old_reference.exists()
+    assert list((root / "sets").iterdir()) == [new_reference.parent]
+
+
+def test_reference_generation_failure_before_index_keeps_old_index_valid(
+    monkeypatch,
+    tmp_path,
+):
+    workspace = tmp_path / "workspace"
+    integ._persist_kb_references(
+        str(workspace),
+        [_solution(BAD_PATCH, solution_slug="solution/old")],
+        ["rejected:old"],
+    )
+    root = workspace / "forge_experiments" / "kb_references"
+    old_index = (root / "index.md").read_text()
+    old_reference = _indexed_reference(root, 1)
+    real_atomic_write = integ.atomic_write_text
+
+    def fail_index(path, text, **kwargs):
+        if path == root / "index.md":
+            raise OSError("simulated index replacement failure")
+        return real_atomic_write(path, text, **kwargs)
+
+    monkeypatch.setattr(integ, "atomic_write_text", fail_index)
+    with pytest.raises(OSError, match="index replacement"):
+        integ._persist_kb_references(
+            str(workspace),
+            [_solution(APPLICABLE_PATCH, solution_slug="solution/new")],
+            ["applied"],
+        )
+
+    assert (root / "index.md").read_text() == old_index
+    assert old_reference.is_file()
 
 
 def test_reference_generation_cleanup_failure_keeps_new_index_valid(
@@ -330,6 +569,29 @@ def test_kb_warmstart_resume_skips_read_and_restores_reference_pointer(
     assert reference.is_file()
 
 
+def test_kb_warmstart_applies_benches_and_commits(monkeypatch, tmp_path):
+    repo = _init_repo(tmp_path)
+    _patch_read_solution(monkeypatch, APPLICABLE_PATCH)
+    benches = _three_measurements(_bench(10.0), _bench(5.0))
+    monkeypatch.setattr(warmstart, "_bench_once", lambda *_a, **_k: next(benches))
+    monkeypatch.setattr(warmstart, "_correctness_once", lambda *_a, **_k: True)
+
+    warm = _warmstart(repo)
+
+    assert warm["candidate"] is True
+    assert warm["applied"] is True
+    assert warm["pristine_ms"] == 10.0
+    assert warm["keep_baseline_ms"] == 5.0
+    assert "kb_references/index.md" in warm["program_md_addition"]
+    assert "already applied" in warm["program_md_addition"]
+    assert APPLICABLE_PATCH not in warm["program_md_addition"]
+    references = repo / "forge_experiments" / "kb_references"
+    assert "status `applied`" in (references / "index.md").read_text()
+    assert APPLICABLE_PATCH in _indexed_reference(references, 1).read_text()
+    assert (repo / "kernel.py").read_text() == "new\n"
+    assert _run(["git", "log", "-1", "--pretty=%s"], repo) == ("kb warm-start: apply kernelforge-exp/kernel/prev")
+
+
 def test_kb_warmstart_preserves_candidate_measurements_and_repeat(
     monkeypatch,
     tmp_path,
@@ -370,6 +632,131 @@ def test_kb_warmstart_preserves_candidate_measurements_and_repeat(
     assert received_repeats == [4] * 6
     assert warm["case_times"] == {"scored": 5.0, "noisy": 2.0}
     assert warm["unscored_cases"] == ["noisy"]
+
+
+def test_kb_warmstart_uses_three_measurement_medians(monkeypatch, tmp_path):
+    """Use three-run case medians for pristine and candidate measurements."""
+    repo = _init_repo(tmp_path)
+    _patch_read_solution(monkeypatch, APPLICABLE_PATCH)
+    benches = iter(
+        [
+            {
+                "success": True,
+                "median_ms": 10.0,
+                "case_times": {"case": 10.0},
+            },
+            {
+                "success": True,
+                "median_ms": 12.0,
+                "case_times": {"case": 12.0},
+            },
+            {
+                "success": True,
+                "median_ms": 9.0,
+                "case_times": {"case": 9.0},
+            },
+            {
+                "success": True,
+                "median_ms": 5.2,
+                "case_times": {"case": 5.2},
+            },
+            {
+                "success": True,
+                "median_ms": 5.0,
+                "case_times": {"case": 5.0},
+            },
+            {
+                "success": True,
+                "median_ms": 4.9,
+                "case_times": {"case": 4.9},
+            },
+        ]
+    )
+    monkeypatch.setattr(
+        warmstart,
+        "_bench_once",
+        lambda *_args, **_kwargs: next(benches),
+    )
+    monkeypatch.setattr(warmstart, "_correctness_once", lambda *_args: True)
+
+    warm = _warmstart(repo)
+
+    assert warm["applied"] is True
+    assert warm["pristine_ms"] == 10.0
+    assert warm["baseline_case_times"] == {"case": 10.0}
+    assert warm["keep_baseline_ms"] == 5.0
+
+
+@pytest.mark.parametrize(
+    ("pristine_bench", "candidate_bench", "expected_applied", "expected_reason"),
+    [
+        (
+            {
+                "success": True,
+                "median_ms": 2.0,
+                "case_times": {"a": 1.0, "b": 1.0},
+            },
+            {
+                "success": True,
+                "median_ms": 0.4,
+                "case_times": {"a": 0.2},
+            },
+            False,
+            "case_coverage_failed",
+        ),
+        (
+            {
+                "success": True,
+                "median_ms": 2.0,
+                "case_times": {"a": 1.0, "b": 1.0},
+            },
+            {
+                "success": True,
+                "median_ms": 1.4,
+                "case_times": {"a": 0.2, "b": 1.2},
+            },
+            True,
+            "",
+        ),
+        (
+            {
+                "success": True,
+                "median_ms": 2.0,
+                "case_times": {"a": 1.0, "b": 1.0},
+            },
+            {
+                "success": True,
+                "median_ms": 1.0,
+                "case_times": {"a": 0.5, "b": 0.5},
+            },
+            True,
+            "",
+        ),
+    ],
+)
+def test_kb_warmstart_matches_mean_only_keep_policy(
+    monkeypatch,
+    tmp_path,
+    pristine_bench,
+    candidate_bench,
+    expected_applied,
+    expected_reason,
+):
+    """Require complete cases but ignore individual case and group regressions."""
+    repo = _init_repo(tmp_path)
+    _patch_read_solution(monkeypatch, APPLICABLE_PATCH)
+    benches = _three_measurements(pristine_bench, candidate_bench)
+    monkeypatch.setattr(
+        warmstart,
+        "_bench_once",
+        lambda *_args, **_kwargs: next(benches),
+    )
+    monkeypatch.setattr(warmstart, "_correctness_once", lambda *_args: True)
+
+    warm = _warmstart(repo)
+
+    assert warm["applied"] is expected_applied
+    assert warm["reference_reason"] == expected_reason
 
 
 def test_kb_warmstart_is_reference_only_without_pristine_baseline(
@@ -420,6 +807,37 @@ def test_kb_warmstart_preserves_preexisting_staged_changes(
     assert kernel.read_text() == "caller staged change\n"
 
 
+def test_kb_warmstart_rollback_preserves_existing_untracked_and_removes_new(
+    monkeypatch,
+    tmp_path,
+):
+    repo = _init_repo(tmp_path)
+    existing = repo / "existing.txt"
+    existing.write_text("keep me\n")
+    helper = repo / "helper.py"
+    _patch_read_solution(monkeypatch, NEW_FILE_PATCH)
+    monkeypatch.setattr(warmstart, "_bench_once", lambda *_a, **_k: _bench(10.0))
+    monkeypatch.setattr(warmstart, "_correctness_once", lambda *_a, **_k: False)
+
+    warm = warmstart.kb_warmstart(
+        config=object(),
+        kernel=LoopKernel(
+            kernel_path=str(repo / "kernel.py"),
+            kernel_backend="triton",
+            source_files=[str(helper)],
+            workspace=str(repo),
+        ),
+        harness=WarmStartHarness(driver="driver.py"),
+    )
+
+    assert warm["applied"] is False
+    assert existing.read_text() == "keep me\n"
+    assert not helper.exists()
+    status = _run(["git", "status", "--short"], repo).splitlines()
+    assert "?? existing.txt" in status
+    assert "?? forge_experiments/" in status
+
+
 def test_kb_warmstart_commits_allowed_new_source_file(monkeypatch, tmp_path):
     repo = _init_repo(tmp_path)
     helper = repo / "helper.py"
@@ -442,6 +860,32 @@ def test_kb_warmstart_commits_allowed_new_source_file(monkeypatch, tmp_path):
     assert warm["applied"] is True
     assert helper.read_text() == "helper\n"
     assert _run(["git", "show", "--format=", "--name-only", "HEAD"], repo) == ("helper.py")
+
+
+def test_kb_warmstart_mismatched_candidate_falls_back_when_patch_does_not_apply(
+    monkeypatch,
+    tmp_path,
+):
+    repo = _init_repo(tmp_path)
+    _patch_read_solutions(
+        monkeypatch,
+        _solution(BAD_PATCH, implementation_match=False),
+    )
+    monkeypatch.setattr(warmstart, "_bench_once", lambda *_a, **_k: _bench(10.0))
+
+    warm = _warmstart(repo)
+
+    assert warm["candidate"] is True
+    assert warm["applied"] is False
+    assert warm["pristine_ms"] == 10.0
+    assert warm["keep_baseline_ms"] == 10.0
+    assert "kb_references/index.md" in warm["program_md_addition"]
+    assert BAD_PATCH not in warm["program_md_addition"]
+    references = repo / "forge_experiments" / "kb_references"
+    assert "patch_touches_protected_path_or_not_applicable" in (references / "index.md").read_text()
+    assert BAD_PATCH in _indexed_reference(references, 1).read_text()
+    assert (repo / "kernel.py").read_text() == "old\n"
+    assert _run(["git", "log", "-1", "--pretty=%s"], repo) == "initial"
 
 
 @pytest.mark.parametrize(
@@ -500,6 +944,112 @@ def test_rejected_warmstart_removes_only_new_untracked_probe_artifacts(
     assert not (repo / ".probe-cache" / "generated.bin").exists()
     assert not (repo / "probe-output").exists()
     assert (repo / "kernel.py").read_text() == "old\n"
+
+
+@pytest.mark.parametrize(
+    "kernel_backend",
+    [
+        "triton",
+        "hip",
+        "ck",
+        "flydsl",
+        "aiter",
+        "hipblaslt",
+    ],
+)
+def test_kb_warmstart_applies_for_every_backend_when_driver_validates(
+    monkeypatch,
+    tmp_path,
+    kernel_backend,
+):
+    repo = _init_repo(tmp_path)
+    _patch_read_solution(monkeypatch, APPLICABLE_PATCH)
+    benches = _three_measurements(_bench(10.0), _bench(5.0))
+    monkeypatch.setattr(
+        warmstart,
+        "_bench_once",
+        lambda *_a, **_k: next(benches),
+    )
+    monkeypatch.setattr(warmstart, "_correctness_once", lambda *_a, **_k: True)
+
+    warm = warmstart.kb_warmstart(
+        config=object(),
+        kernel=LoopKernel(kernel_path=str(repo / "kernel.py"), kernel_backend=kernel_backend, workspace=str(repo)),
+        harness=WarmStartHarness(driver="driver.py"),
+    )
+
+    assert warm["candidate"] is True
+    assert warm["applied"] is True
+    assert warm["pristine_ms"] == 10.0
+    assert warm["keep_baseline_ms"] == 5.0
+    assert "already applied" in warm["program_md_addition"]
+    assert (repo / "kernel.py").read_text() == "new\n"
+    assert _run(["git", "log", "-1", "--pretty=%s"], repo).startswith("kb warm-start: apply ")
+
+
+def test_kb_warmstart_attempts_candidate_on_implementation_mismatch(
+    monkeypatch,
+    tmp_path,
+):
+    repo = _init_repo(tmp_path)
+    _patch_read_solutions(
+        monkeypatch,
+        _solution(APPLICABLE_PATCH, implementation_match=False),
+    )
+    benches = _three_measurements(_bench(10.0), _bench(5.0))
+    monkeypatch.setattr(
+        warmstart,
+        "_bench_once",
+        lambda *_a, **_k: next(benches),
+    )
+    monkeypatch.setattr(warmstart, "_correctness_once", lambda *_a, **_k: True)
+
+    warm = _warmstart(repo)
+
+    assert warm["applied"] is True
+    assert warm["reference_reason"] == ""
+    assert warm["keep_baseline_ms"] == 5.0
+    assert (repo / "kernel.py").read_text() == "new\n"
+
+
+def test_kb_warmstart_reference_only_when_pristine_baseline_unavailable(
+    monkeypatch,
+    tmp_path,
+):
+    repo = _init_repo(tmp_path)
+    _patch_read_solution(monkeypatch, APPLICABLE_PATCH)
+    monkeypatch.setattr(warmstart, "_bench_once", lambda *_args: None)
+
+    warm = _warmstart(repo)
+
+    assert warm["applied"] is False
+    assert warm["reference_reason"] == "baseline_unavailable"
+
+
+def test_kb_warmstart_applies_patch_to_undeclared_non_protected_source(
+    monkeypatch,
+    tmp_path,
+):
+    repo = _init_repo(tmp_path)
+    (repo / "helper.py").write_text("old\n")
+    _run(["git", "add", "helper.py"], repo)
+    _run(["git", "commit", "-m", "helper"], repo)
+    _patch_read_solutions(monkeypatch, _solution(OUTSIDE_PATCH))
+    benches = _three_measurements(_bench(10.0), _bench(5.0))
+    monkeypatch.setattr(warmstart, "_bench_once", lambda *_args: next(benches))
+    monkeypatch.setattr(warmstart, "_correctness_once", lambda *_args: True)
+
+    warm = warmstart.kb_warmstart(
+        config=object(),
+        kernel=LoopKernel(
+            kernel_path=str(repo / "kernel.py"), kernel_backend="triton", source_files=[], workspace=str(repo)
+        ),
+        harness=WarmStartHarness(driver="driver.py"),
+    )
+
+    assert warm["applied"] is True
+    assert warm["reference_reason"] == ""
+    assert (repo / "helper.py").read_text() == "new\n"
 
 
 def test_kb_warmstart_rejects_patch_to_protected_config(
@@ -640,6 +1190,106 @@ def test_write_experience_to_kb_extracts_run_context(monkeypatch, tmp_path):
     assert captured["outcome"].snr_db == 42.0
     assert "workload_key" not in captured
     assert captured["usage"] is usage
+
+
+@pytest.mark.parametrize(
+    ("stage", "failure", "message"),
+    [
+        ("write_run_experience", RuntimeError("boom"), "boom"),
+        ("_git_cumulative_diff", ValueError("bad diff"), "bad diff"),
+    ],
+)
+def test_write_experience_to_kb_lets_a_pipeline_failure_reach_the_publication_boundary(
+    monkeypatch,
+    tmp_path,
+    stage,
+    failure,
+    message,
+):
+    kernel = tmp_path / "kernel.py"
+    kernel.write_text("def kernel(x):\n    return x\n")
+
+    def fail(*_args, **_kwargs):
+        raise failure
+
+    if stage == "write_run_experience":
+        monkeypatch.setattr("kernelforge.knowledge.kb_store.writer.write_run_experience", fail)
+    else:
+        monkeypatch.setattr(integ, stage, fail)
+
+    with pytest.raises(type(failure), match=message):
+        integ.write_experience_to_kb(
+            config=object(),
+            loop_runner=_FakeLoopRunner(),
+            kernel=LoopKernel(kernel_path=str(kernel), kernel_backend="triton", workspace=str(tmp_path)),
+            publication=ExperiencePublication(base_sha="base", gpu_target="gfx942"),
+        )
+
+
+def test_write_uses_pristine_campaign_signature_after_helper_is_added(
+    monkeypatch,
+    tmp_path,
+):
+    kernel = tmp_path / "vllm" / "ops" / "kernel.py"
+    kernel.parent.mkdir(parents=True)
+    kernel.write_text("import triton\n@triton.jit\ndef target_kernel(x):\n    return x\n")
+    pristine_signature, pristine_identity = implementation_signature(
+        workspace=str(tmp_path),
+        kernel_path=str(kernel),
+        source_files=[],
+        framework="vllm",
+    )
+    kernel.write_text(kernel.read_text() + "\n@triton.jit\ndef optimization_helper(x):\n    return x\n")
+    optimized_signature, _ = implementation_signature(
+        workspace=str(tmp_path),
+        kernel_path=str(kernel),
+        source_files=[],
+        framework="vllm",
+    )
+    assert optimized_signature != pristine_signature
+    captured = {}
+
+    def fake_write_run_experience(**kwargs):
+        captured.update(kwargs)
+        return {"written": True, "solution": "solution", "speedup": 2.0}
+
+    monkeypatch.setattr(
+        "kernelforge.knowledge.kb_store.writer.write_run_experience",
+        fake_write_run_experience,
+    )
+    monkeypatch.setattr(integ, "_git_cumulative_diff", lambda *_args: "diff")
+
+    class Runner:
+        experiment = _FakeExperiment()
+        best_wall_ms = 4.0
+        best_mean_case_speedup = 2.0
+        archive = None
+        ic = type(
+            "IC",
+            (),
+            {
+                "baseline_wall_ms": 8.0,
+                "pristine_baseline_wall_ms": 8.0,
+                "implementation_signature": pristine_signature,
+                "implementation_identity": pristine_identity,
+            },
+        )()
+
+    integ.write_experience_to_kb(
+        config=object(),
+        loop_runner=Runner(),
+        kernel=LoopKernel(
+            kernel_path=str(kernel),
+            kernel_backend="triton",
+            target_functions=["different_caller_target"],
+            framework="vllm",
+            workspace=str(tmp_path),
+        ),
+        publication=ExperiencePublication(base_sha="base", gpu_target="gfx942"),
+    )
+
+    assert captured["outcome"].implementation_signature == pristine_signature
+    assert captured["outcome"].implementation_identity == pristine_identity
 
 
 # --- the rewrite warm start's persisted read error --------------------------- #

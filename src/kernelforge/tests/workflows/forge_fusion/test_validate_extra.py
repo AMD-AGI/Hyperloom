@@ -12,6 +12,7 @@ from kernelforge.workflows.forge_fusion.serving_smoke import (
     DecodeLoad,
     SmokeServer,
     _runtime_dir,
+    _serving_crash_reason,
     _serving_smoke_launch_cmd,
     _tail_text,
     _vllm_decode_probe,
@@ -145,6 +146,29 @@ def test_serving_smoke_tp_exposes_enough_gpus(monkeypatch, tmp_path):
     assert captured["cmd"][captured["cmd"].index("--tensor-parallel-size") + 1] == "8"
 
 
+def test_serving_smoke_vllm_uses_vllm_launcher_and_probe(monkeypatch, tmp_path):
+    _patch_smoke_common(monkeypatch, tmp_path)
+    captured = {}
+
+    def fake_popen(cmd, *a, **k):
+        captured["cmd"] = cmd
+        return _FakeServer([None, None])
+
+    monkeypatch.setattr(serving_smoke_mod.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(serving_smoke_mod, "_tail_text", lambda *a, **k: "Application startup complete.\n")
+    # vLLM path must NOT use sglang.bench_serving; it uses the HTTP decode probe.
+    monkeypatch.setattr(serving_smoke_mod, "_vllm_decode_probe", lambda *a, **k: (True, "3 decode completions ok"))
+    import time
+
+    monkeypatch.setattr(time, "sleep", lambda *_: None)
+    ok, reason = serving_smoke(
+        SmokeServer("/m", {"F": "1"}, framework="vllm"), timeout_s=5, log_path=str(tmp_path / "v.log")
+    )
+    assert ok is True and "survives" in reason
+    assert captured["cmd"][:2] == ["vllm", "serve"]
+    assert not any("sglang" in str(c) for c in captured["cmd"])
+
+
 def _recipe(**over) -> Recipe:
     base = dict(
         pattern_id="p",
@@ -182,6 +206,15 @@ def test_tail_text_missing_and_present(tmp_path):
     assert _tail_text(str(p), n=3) == "fgh"
 
 
+def test_serving_crash_reason_finds_marker():
+    tail = "boot ok\nMemory access fault by GPU node-1\nother"
+    assert "Memory access fault" in _serving_crash_reason(tail)
+
+
+def test_serving_crash_reason_default_when_no_marker():
+    assert "no explicit GPU-fault" in _serving_crash_reason("all fine\nstill fine")
+
+
 # ── serving_smoke ────────────────────────────────────────────────────────────
 class _FakeServer:
     def __init__(self, poll_seq):
@@ -201,6 +234,19 @@ def _patch_smoke_common(monkeypatch, tmp_path):
     monkeypatch.setattr(serving_smoke_mod.subprocess, "run", lambda *a, **k: _Proc())
     monkeypatch.setattr(serving_smoke_mod.os, "killpg", lambda *a, **k: None)
     monkeypatch.setattr(serving_smoke_mod.os, "getpgid", lambda pid: pid)
+
+
+def test_serving_smoke_server_exits_before_ready(monkeypatch, tmp_path):
+    # _tail_text returns a static string: serving_smoke truncates the log file.
+    _patch_smoke_common(monkeypatch, tmp_path)
+    slog = tmp_path / "s.log"
+    monkeypatch.setattr(serving_smoke_mod, "_tail_text", lambda *a, **k: "boot...\nCUDA error: illegal\n")
+    monkeypatch.setattr(serving_smoke_mod.subprocess, "Popen", lambda *a, **k: _FakeServer([0]))
+    import time
+
+    monkeypatch.setattr(time, "sleep", lambda *_: None)
+    ok, reason = serving_smoke(SmokeServer("/m", {"F": "1"}), timeout_s=5, log_path=str(slog))
+    assert ok is False and "before ready" in reason
 
 
 def test_serving_smoke_ready_then_bench_ok(monkeypatch, tmp_path):
@@ -245,6 +291,21 @@ def test_serving_smoke_crash_during_decode(monkeypatch, tmp_path):
     assert ok is False and "scheduler crashed" in reason
 
 
+def test_serving_smoke_harness_error_is_soft_fail(monkeypatch, tmp_path):
+    monkeypatch.setattr(serving_smoke_mod, "_runtime_dir", lambda kind: tmp_path)
+    monkeypatch.setattr(serving_smoke_mod.subprocess, "run", lambda *a, **k: _Proc())
+
+    def boom(*a, **k):
+        raise RuntimeError("popen exploded")
+
+    monkeypatch.setattr(serving_smoke_mod.subprocess, "Popen", boom)
+    import time
+
+    monkeypatch.setattr(time, "sleep", lambda *_: None)
+    ok, reason = serving_smoke(SmokeServer("/m", {"F": "1"}), timeout_s=1, log_path=str(tmp_path / "x.log"))
+    assert ok is False and "harness error" in reason
+
+
 # ── HarnessKernelRunner error paths ──────────────────────────────────────────
 def test_harness_timeout(tmp_path, monkeypatch):
     h = tmp_path / "h.py"
@@ -272,9 +333,32 @@ def test_harness_oserror(tmp_path, monkeypatch):
     assert comp.ok is False and "could not run" in comp.error
 
 
+def test_harness_cache_reused(tmp_path, monkeypatch):
+    h = tmp_path / "h.py"
+    h.write_text("x")
+    calls = {"n": 0}
+
+    def fake_run(*a, **k):
+        calls["n"] += 1
+        return _Proc(stdout='{"compiled": true, "is_triton": false}')
+
+    monkeypatch.setattr(validate.subprocess, "run", fake_run)
+    runner = HarnessKernelRunner(str(h), workdir=str(tmp_path))
+    runner.compile_check(_recipe())
+    runner.parity_samples(_recipe())
+    runner.microbench(_recipe())
+    assert calls["n"] == 1  # cached across the three gate calls
+
+
 def test_parse_harness_json_no_json_fallback():
     d = _parse_harness_json("no json here", "stderr blob", 3)
     assert d["compiled"] is False and "no JSON" in d["error"]
+
+
+def test_parse_harness_json_skips_bad_line_uses_last_valid():
+    stdout = '{"bad": }\n{"compiled": true, "is_triton": true}\n'
+    d = _parse_harness_json(stdout, "", 0)
+    assert d["compiled"] is True and d["is_triton"] is True
 
 
 def test_validate_parity_all_none_fails():
@@ -310,3 +394,109 @@ def test_validate_bench_no_timing_not_kept():
     vr = validate_recipe(_recipe(), R())
     assert vr.correctness_passed is True and vr.kept is False
     assert "no timing" in vr.note
+
+
+def test_apply_serving_gate_env_boot_failure_keeps_micro_keep(tmp_path, monkeypatch):
+    """A MiniMax-style KV boot failure is not a fused-kernel loss."""
+    from types import SimpleNamespace
+
+    from kernelforge.workflows.forge_fusion import serving_gate
+    from kernelforge.workflows.forge_fusion.models import ValidationResult
+
+    from kernelforge.workflows.forge_fusion.serving_smoke import SMOKE_STAGE_STARTUP_CRASH, SmokeVerdict
+
+    monkeypatch.setattr(serving_gate, "_serving_check_enabled", lambda: True)
+    captured = {}
+
+    def fake_smoke(server, *a, **k):
+        captured["server"] = server
+        return SmokeVerdict(
+            ok=False,
+            reason="server exited rc=1 before ready: ValueError: No common block size for 16",
+            stage=SMOKE_STAGE_STARTUP_CRASH,
+            blames_kernel=False,
+        )
+
+    monkeypatch.setattr(serving_gate, "serving_smoke_verdict", fake_smoke)
+    vr = ValidationResult(
+        correctness_passed=True,
+        max_abs_err=0.0,
+        rtol=0.02,
+        kernel_speedup=2.5,
+        eager_us=100.0,
+        fused_us=40.0,
+        kept=True,
+        note="KERNEL OK",
+    )
+    result = SimpleNamespace(
+        kept=True,
+        best=vr,
+        best_recipe=SimpleNamespace(
+            env_flag="X_FUSED",
+            pattern_id="llm:x",
+            source_file="/s.py",
+        ),
+        termination_reason="",
+    )
+    serving_gate.apply_serving_gate(
+        result,
+        serving_gate.ServingSession(
+            framework="vllm", model_path="/m", gpu="0", isl=8, osl=8, tp=8, block_size=128, max_model_len=13312
+        ),
+        tmp_path,
+    )
+    assert result.kept is True
+    assert vr.kernel_speedup == 2.5
+    assert "defer" in vr.note.lower() or "e2e" in vr.note.lower()
+    assert captured["server"].tp == 8
+    assert captured["server"].block_size == 128
+    assert captured["server"].max_model_len == 13312
+
+
+def test_apply_serving_gate_cuda_graph_crash_clears_keep(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from kernelforge.workflows.forge_fusion import serving_gate
+    from kernelforge.workflows.forge_fusion.models import ValidationResult
+
+    from kernelforge.workflows.forge_fusion.serving_smoke import SMOKE_STAGE_DECODE_CRASH, SmokeVerdict
+
+    monkeypatch.setattr(serving_gate, "_serving_check_enabled", lambda: True)
+    monkeypatch.setattr(
+        serving_gate,
+        "serving_smoke_verdict",
+        lambda *a, **k: SmokeVerdict(
+            ok=False,
+            reason="scheduler crashed during CUDA-graph decode: HSA_STATUS_ERROR_EXCEPTION",
+            stage=SMOKE_STAGE_DECODE_CRASH,
+            blames_kernel=True,
+        ),
+    )
+    vr = ValidationResult(
+        correctness_passed=True,
+        max_abs_err=0.0,
+        rtol=0.02,
+        kernel_speedup=2.5,
+        eager_us=100.0,
+        fused_us=40.0,
+        kept=True,
+        note="KERNEL OK",
+    )
+    result = SimpleNamespace(
+        kept=True,
+        best=vr,
+        best_recipe=SimpleNamespace(
+            env_flag="X_FUSED",
+            pattern_id="llm:x",
+            source_file="/s.py",
+        ),
+        termination_reason="",
+    )
+    serving_gate.apply_serving_gate(
+        result, serving_gate.ServingSession(framework="sglang", model_path="/m", gpu="0", isl=8, osl=8), tmp_path
+    )
+    assert result.kept is False
+    assert vr.kept is False
+    assert vr.kernel_speedup is None
+    assert "SERVING CRASHED" in vr.note
+    assert not (tmp_path / "kernel_keep_checkpoint.json").exists()

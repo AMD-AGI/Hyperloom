@@ -715,7 +715,7 @@ class AutonomousSession:
 
     async def _warn_disabled(self, kept: KeptChange) -> None:
         """Warn, in the log and on the branch, of each server flag the keep is imported without because a variable it
-        sets needs it off (``FLAG_CONFLICTS``): a flag the launch set is turned off."""
+        sets needs it off (``flag_conflicts``): a flag the launch set is turned off."""
 
         for flag, setting in kept.disabled.items():
             said = f"keep {kept.seq} is imported without {flag}, which was set: {setting} needs it off"

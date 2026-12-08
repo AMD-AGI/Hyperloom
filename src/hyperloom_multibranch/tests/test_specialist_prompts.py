@@ -24,11 +24,17 @@ from hyperloom_multibranch.contracts.judgement import AccuracyVerdict, Judgement
 from hyperloom_multibranch.contracts.lifecycle import BranchTask
 from hyperloom_multibranch.contracts.blackboard.records import BranchLogRecord, InboxItem
 from hyperloom_multibranch.contracts.blackboard.vocab import InboxKind
-from hyperloom_multibranch.rulegate.agentx import AgentXObjective
+from hyperloom_multibranch.rulegate.agentx import DECODE_SPEED_BELOW_ROOT, DECODE_SPEED_FLOOR_PCT, AgentXObjective
 from hyperloom_multibranch.specialist import prompts
-from hyperloom_multibranch.specialist.directions import CHECKOUT_DIRECTIONS, DIRECTIONS
+from hyperloom_multibranch.specialist.directions import (
+    CHECKOUT_DIRECTIONS,
+    DIRECTIONS,
+    SCRIPTABLE_DIRECTIONS,
+    session_directions,
+)
 from hyperloom_multibranch.contracts.blackboard.exhausted import EXHAUSTED_PREFIX, ExhaustedWhy
 from hyperloom_multibranch.contracts.sources import NativeTree, SourceRoot
+from hyperloom_multibranch.contracts.toolbox import WorkloadKind
 from hyperloom_multibranch.specialist.prompts import (
     ENTRY_CHARS,
     RECENT_ENTRIES,
@@ -101,7 +107,7 @@ def test_the_role_names_the_workload_every_step_s_tool_and_the_rules():
 
 
 def test_an_agentx_role_tests_as_a_batch_too_and_alone_reads_the_slots_wait_test_replies_with():
-    agentx = " ".join(role_prompt(RoleWorkload(NAMED, AgentXObjective.P50_INTERACTIVITY)).split())
+    agentx = " ".join(role_prompt(RoleWorkload(NAMED, WorkloadKind.AGENTX, AgentXObjective.P50_INTERACTIVITY)).split())
     inferencex = " ".join(role_prompt(WORKLOAD).split())
 
     assert "submit every independent candidate you have for your head as soon as it is ready" in agentx
@@ -204,19 +210,48 @@ def test_an_inferencex_role_names_its_bar_and_defects_and_no_agentx_objective():
     assert not any(word in role for word in ("P50", "P90", "interactivity", "output throughput"))
 
 
+def test_a_scriptable_role_names_what_its_script_makes_fixed_and_its_image_quality_gate():
+    role = " ".join(role_prompt(RoleWorkload(NAMED, WorkloadKind.SCRIPTABLE)).split())
+
+    assert "graded on the images it makes per second" in role and "a change of any of them is refused" in role
+    assert "options of the xDiT CLI, given after the script's own" in role
+    assert "the image-quality gate" in role and "LPIPS at most 0.15, SSIM at least 0.85, MSE at most 0.006" in role
+    assert "dropped_requests" not in role and "long_context_dropped" not in role
+    assert "; ".join(text.split(":")[0] for text in SCRIPTABLE_DIRECTIONS) in role
+
+
 @pytest.mark.parametrize("objective", list(AgentXObjective))
 def test_an_agentx_role_tells_its_objective_bar_and_guards(monkeypatch, objective):
     monkeypatch.setenv("HYPERLOOM_PERF_NOISE_PCT", "4")
-    role = " ".join(role_prompt(RoleWorkload(NAMED, objective)).split())
+    role = " ".join(role_prompt(RoleWorkload(NAMED, WorkloadKind.AGENTX, objective)).split())
     guards = objective.guards
 
     assert f"graded on {objective.title} ({objective.metric}): {objective.description}" in role
     assert f"bar of +{objective.bar_pct:g}% on it" in role and "+2%" in role
     assert " and ".join(f"{guard.name} ({guard.metric})" for guard in guards) + " each hold within 4%" in role
     assert all(f"{guard.name} as {guard.refusal}" in role for guard in guards)
-    assert f"a {objective.title} gain bought with {guards[0].name} or {guards[1].name}" in role
+    assert f"a {objective.title} gain bought with {' or '.join(guard.name for guard in guards)}" in role
     assert "output throughput" not in role and "dropped_requests" not in role
     assert "spread of the baseline measurements" not in role
+
+
+def test_a_p50_interactivity_role_names_the_decode_speed_guard():
+    role = " ".join(role_prompt(RoleWorkload(NAMED, WorkloadKind.AGENTX, AgentXObjective.P50_INTERACTIVITY)).split())
+
+    assert "P50 decode speed (decode_speed_p50)" in role
+    assert "P50 decode speed as decode_speed_regressed" in role
+    assert (
+        f"its P50 decode speed within {DECODE_SPEED_FLOOR_PCT:g}% of the root's baseline, a bound on the whole chain "
+        f"of commits ({DECODE_SPEED_BELOW_ROOT})"
+    ) in role
+
+
+def test_a_total_token_throughput_role_holds_nothing_to_the_root():
+    role = " ".join(
+        role_prompt(RoleWorkload(NAMED, WorkloadKind.AGENTX, AgentXObjective.TOTAL_TOKEN_THROUGHPUT)).split()
+    )
+
+    assert DECODE_SPEED_BELOW_ROOT not in role
 
 
 def test_a_resumed_cli_hears_why_it_stopped_its_worktree_and_what_arrived_meanwhile():
@@ -333,6 +368,24 @@ def test_the_directions_of_a_checkout_built_server_name_no_answer():
     assert [_handed_over(text) for text in CHECKOUT_DIRECTIONS] == [set()] * len(CHECKOUT_DIRECTIONS)
 
 
+def test_the_directions_of_a_scriptable_script_are_distinct_and_name_no_answer():
+    assert len({text.split(":")[0] for text in SCRIPTABLE_DIRECTIONS}) == len(SCRIPTABLE_DIRECTIONS) == 5
+    assert [_handed_over(text) for text in SCRIPTABLE_DIRECTIONS] == [set()] * len(SCRIPTABLE_DIRECTIONS)
+
+
+@pytest.mark.parametrize(
+    ("kind", "checkouts", "dealt"),
+    [
+        (WorkloadKind.INFERENCEX, (), DIRECTIONS),
+        (WorkloadKind.AGENTX, ("vllm",), CHECKOUT_DIRECTIONS),
+        (WorkloadKind.SCRIPTABLE, (), SCRIPTABLE_DIRECTIONS),
+        (WorkloadKind.SCRIPTABLE, ("xdit",), SCRIPTABLE_DIRECTIONS),
+    ],
+)
+def test_a_session_deals_the_directions_of_its_workload_and_its_server(kind, checkouts, dealt):
+    assert session_directions(checkouts, kind) == dealt
+
+
 def test_each_prompt_is_versioned_by_its_own_text(monkeypatch):
     versions = prompt_versions()
 
@@ -356,6 +409,8 @@ def test_each_prompt_is_versioned_by_its_own_text(monkeypatch):
         ("_BASE", lambda text: text + " One more rule.", "specialist_role"),
         ("_HOLDS", lambda holds: {**holds, "geak": holds["geak"] + " more"}, "specialist_role"),
         ("_INFERENCEX_GRADING", lambda grading: replace(grading, trade_off=", more"), "specialist_role"),
+        ("_scriptable_grading", lambda grading: lambda: replace(grading(), trade_off=", more"), "specialist_role"),
+        ("SCRIPTABLE_DIRECTIONS", lambda texts: (*texts, "Another: one more."), "specialist_role"),
         ("_LEASE_WAKE", lambda text: text + " One more rule.", "specialist_launch"),
         ("_UNPROFILED", lambda text: text + " One more rule.", "specialist_role"),
         ("_CHECKOUT_REVIEW", lambda text: text + " One more rule.", "specialist_role"),

@@ -10,6 +10,7 @@ from .report import report_executor
 from .session_breakdown import session_breakdown_executor
 from .target_analysis import TargetAnalysisExecutor
 from .workload._workload_envs import (
+    QUALITY_REF_WRITE_ENVS,
     BenchmarkTarget,
     LaunchLayer,
     MaterializeOptions,
@@ -17,9 +18,8 @@ from .workload._workload_envs import (
     default_baseline_config,
     materialize_benchmark_config,
 )
+from ._accuracy_gate import SCRIPTABLE_QUALITY_LIMITS, quality_gate_passed
 from .grid._grid_base import GridVariant, VariantResult, grid_run_dirs, variant_slot
-from ._profile_setup import VLLM_PATCH_PROFILER_FIELDS
-from ._server_patcher import ensure_vllm_patched_for_tracelens
 from .grid._grid_runner import _run_grid_warmup_enabled as run_grid_warmup_enabled
 from .grid._grid_runner import GridLaunch, GridRecipe, GridStop, run_grid, teardown_variant_server
 from .serving._server_lifecycle import resolve_lifecycle_params
@@ -50,21 +50,10 @@ from .framework_change._spec_decode_pin import (
     refuse_unpinned_speculative_change,
     speculative_pin_reason,
 )
-from .patching._patch_laying import PatchedServer, is_patched_copy
-from ._profile_setup import SGLANG_PATCH_SERVER_FLAG
-from ._server_patcher import ensure_patched_copy, is_kernel_shape_tool, lay_tracelens_patch
 
 __all__ = [
     "BOOT_BUDGET_ENV",
-    "SGLANG_PATCH_SERVER_FLAG",
-    "VLLM_PATCH_PROFILER_FIELDS",
-    "PatchedServer",
-    "ensure_patched_copy",
-    "ensure_vllm_patched_for_tracelens",
     "PREFIX_CACHE_OFF_ERROR_CLASS",
-    "is_kernel_shape_tool",
-    "is_patched_copy",
-    "lay_tracelens_patch",
     "CONTEXT_COPY_REFUSAL",
     "BenchmarkTarget",
     "COOPERATIVE_REAP_BUDGET_SEC",
@@ -78,8 +67,10 @@ __all__ = [
     "MaterializeOptions",
     "ORCHESTRATOR_CANCELLED_RETURNCODE",
     "PromptDatasetError",
+    "QUALITY_REF_WRITE_ENVS",
     "RoundFolder",
     "RoundWatch",
+    "SCRIPTABLE_QUALITY_LIMITS",
     "SESSION_TIME_EXHAUSTED_RETURNCODE",
     "SpeculativeDecodingPinnedError",
     "SERVER_CPUS_ENV",
@@ -101,6 +92,7 @@ __all__ = [
     "is_round_folder",
     "materialize_benchmark_config",
     "normalize_proposal",
+    "quality_gate_passed",
     "read_round_launch",
     "declared_acceptance_reason",
     "refuse_cacheless_agentx_baseline",

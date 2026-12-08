@@ -59,6 +59,7 @@ from hyperloom.measure.jit.session import JitCacheSession
 from hyperloom.measure.runner import hardware
 from hyperloom.measure.runner.card_watch import BEFORE_TEST, CardWatch
 from hyperloom.measure.attachments import AttachmentError, place_attachments
+from hyperloom.measure.accuracy import QUALITY_REFERENCE_FILE
 from hyperloom.measure.farm import (
     Farm,
     FarmError,
@@ -66,11 +67,9 @@ from hyperloom.measure.farm import (
     build_farm,
     built_roots,
     inherited_environment,
-    lay_profile_patch,
     patched_configs,
     patched_sources,
     prepend_base_bins,
-    record_unpatched,
     server_environment,
     server_python,
     verify_farm,
@@ -89,6 +88,7 @@ from hyperloom.measure.runner.jit_outcome import refine_outcome
 from hyperloom.measure.runner.native.prewarm import preflight_build
 from hyperloom.measure.runner.own_jit import OWN_AITER_JIT_DIR, own_aiter_jit
 from hyperloom.measure.runner.rebuild_watchdog import raise_rebuild_watchdog
+from hyperloom.measure.runner.aiperf_gzip import gzip_aiperf_diagnostics
 from hyperloom.measure.runner.trace_fit import fit_failed_output, fit_traces
 from hyperloom.measure.runner.own_tmp import own_tmpdir
 from hyperloom.measure.runner.inventory import OutputRejected, drop_agentx_runtime, inventory, write_farm_inventory
@@ -113,7 +113,7 @@ from hyperloom.orchestrator.actions.executors import TOOL_CACHE_ENV
 from hyperloom.orchestrator.actions.executors._aiter_serving_once import build_image_own_once
 from hyperloom.sandbox.card_occupancy import card_guard, own_sandbox_processes
 from inference_suite.contracts import NormalisedManifest
-from inference_suite.frameworks import Framework, FrameworkKind, framework_facts
+from inference_suite.frameworks import Framework
 from inference_suite import inferencex_root
 
 __all__ = ["run"]
@@ -205,20 +205,20 @@ def _parse(raw: bytes) -> MeasurementSpec:
         raise RunnerFailure(_SPEC_REJECTED, str(exc)) from exc
 
 
-_SERVING = frozenset(item.value for item in Framework if framework_facts(item).kind is FrameworkKind.SERVING)
+_MEASURED = frozenset(item.value for item in Framework)
 
 
 def _check_runs_on_inference_suite(spec: MeasurementSpec) -> None:
-    """A sheet measures a server on inference_suite: a scriptable session writes no sheet, so a point that serves
-    nothing is refused here rather than handed to the benchmark backend."""
+    """A sheet's points are rounds of inference_suite: a point of a framework it does not run is refused here rather
+    than handed to the benchmark backend."""
     for index, point in enumerate(spec.config):
         try:
             framework = BenchmarkPoint.from_document(yaml.safe_load(point.yaml), source=f"point {index}").framework
         except BenchmarkPointError as exc:
             raise RunnerFailure(_SPEC_REJECTED, str(exc)) from exc
-        if framework.strip().lower() not in _SERVING:
+        if framework.strip().lower() not in _MEASURED:
             raise RunnerFailure(
-                _SPEC_REJECTED, f"point {index}: {framework!r} serves nothing; a {SPEC_SCHEMA} sheet measures a server"
+                _SPEC_REJECTED, f"point {index}: {framework!r} is no framework a {SPEC_SCHEMA} sheet's rounds run"
             )
 
 
@@ -301,11 +301,6 @@ def _prepare(ctx: _Context, spec: MeasurementSpec) -> tuple[list[Path], Path, Fa
             read_blob=ctx.read_blob,
             inherited=inherited,
         )
-        unpatched = (
-            lay_profile_patch(farm, yaml.safe_load(spec.config[0].yaml) or {}) if spec.kind == _PROFILE else None
-        )
-        if unpatched:
-            ctx.notes.append(unpatched)
         if farm is not None:
             install_import_watch(farm)
         placement = Placement(
@@ -316,14 +311,12 @@ def _prepare(ctx: _Context, spec: MeasurementSpec) -> tuple[list[Path], Path, Fa
             farm=farm,
             path=ctx.environ.get("PATH"),
             inherited=inherited,
+            quality_reference=ctx.files / QUALITY_REFERENCE_FILE,
         )
         points = [
             rewrite_config(point.yaml, ctx.work / f"point_{index}.yaml", placement)
             for index, point in enumerate(spec.config)
         ]
-        if unpatched:
-            for point in points:
-                record_unpatched(point)
         if farm is not None:
             for point in points:
                 verify_farm(farm, server_environment(yaml.safe_load(point.read_text())), python=python, cwd=ctx.work)
@@ -658,7 +651,7 @@ def _run_sheet(ctx: _Context, spec_path: Path, key, progress: Progress) -> None:
         outcome, timed_out = _execute_watched(ctx, call)
     if outcome is not None:
         ctx.notes.extend(outcome.notes)
-    ctx.cards.enforce_guard()
+    ctx.cards.enforce_guard(test_failed=timed_out or _verdict_of(outcome).disposition is not Disposition.SUCCEEDED)
     observed = ctx.cards.observation()
     if observed is not None:
         ctx.notes.append(observed)
@@ -684,8 +677,10 @@ def _run_sheet(ctx: _Context, spec_path: Path, key, progress: Progress) -> None:
 
 
 def _inventory(ctx: _Context, spec: MeasurementSpec, outcome: dict) -> tuple[ManifestFile, ...]:
-    """The output's files, first fitted under the size cap as far as they can be (``trace_fit``): a profile's traces,
-    then, when ``outcome`` says the test failed, its largest files."""
+    """The output's files, after aiperf's diagnostic exports are gzipped (``aiperf_gzip``; the test, and with it the
+    round's KV telemetry that reads one of them, has ended) and the output is fitted under the size cap as far as it can
+    be (``trace_fit``): a profile's traces, then, when ``outcome`` says the test failed, its largest files."""
+    gzip_aiperf_diagnostics(ctx.files)
     cap = spec.outputs.max_total_bytes
     fitted = [fit_traces(ctx.files, cap)]
     if outcome["failure_class"] or outcome["error_class"]:

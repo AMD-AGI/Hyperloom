@@ -72,7 +72,7 @@ nothing around it:
 - Required keys per intent_type: {contract}.{constraints_line}
 - Emit several intents by adding entries to `intents`.
 - Put only NEW information in payload bodies; do not restate context already
-  in SharedState, your inbox, or analysis.md. Keep length proportional to
+  in SharedState, your inbox, or the trace digest (digest.md). Keep length proportional to
   substance.
 - ALWAYS emit at least one intent.
 ==== END OUTPUT FORMAT ====

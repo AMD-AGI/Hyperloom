@@ -18,7 +18,6 @@ from hyperloom.inference_optimizer.breakdown.recorder import record_metadata_lan
 from hyperloom.inference_optimizer.session.session_paths import (
     BREAKDOWN_FILENAME,
     decision_trace_path,
-    forge_steps_path,
     gemm_tuning_steps_path,
     manifest_path,
     recipe_snapshot_audit_jsonl,
@@ -229,29 +228,6 @@ def _specialist_intel_span(row: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     }
 
 
-def _forge_step_span(row: dict[str, Any]) -> tuple[str, dict[str, Any]]:
-    """``forge:*`` span for one Kernel-Forge loop step."""
-    if str(row.get("kind") or "iteration") == "summary":
-        return "forge:summary", {
-            "kind": "forge_summary",
-            "kernel_id": row.get("kernel_id"),
-            "iterations": row.get("iterations"),
-            "kept": row.get("kept"),
-            "speedup": row.get("speedup"),
-            "improved": row.get("improved"),
-            "termination_reason": row.get("termination_reason"),
-        }
-    return f"forge:iter:{row.get('iteration')}", {
-        "kind": "forge_iteration",
-        "kernel_id": row.get("kernel_id"),
-        "iteration": row.get("iteration"),
-        "decision": row.get("decision"),
-        "wall_ms": row.get("wall_ms"),
-        "snr_db": row.get("snr_db"),
-        "validation_passed": row.get("validation_passed"),
-    }
-
-
 def _gemm_tuning_span(row: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     """``gemm_tuning:<engine>`` span for one deterministic GEMM-tuning run."""
     engine = str(row.get("engine") or row.get("backend") or "unknown")
@@ -303,11 +279,10 @@ class LangfuseEmitter:
             "scores_sent": 0,  # decision Scores created (span + trace)
             "spans_opened": 0,  # phase + agent spans created
             "breakdown_recorded": 0,  # 1 once the full SBD JSON was attached
-            "kb_spans_sent": 0,  # non-LLM spans (recipe-KB / specialist intel / forge / gemm)
+            "kb_spans_sent": 0,  # non-LLM spans (recipe-KB / specialist intel / gemm)
             "recipe_audit_read": 0,  # recipe_snapshot/.audit.jsonl read rows swept
             "recipe_write_audit_read": 0,  # of which were recipe-KB writes
             "specialist_intel_read": 0,  # specialist_intel.jsonl rows swept
-            "forge_steps_read": 0,  # forge_steps.jsonl rows swept
             "gemm_tuning_read": 0,  # gemm_tuning.jsonl rows swept
             "trajectory_spans_sent": 0,  # closed trajectory spans + point events projected
             "errors": 0,  # swallowed send failures
@@ -561,7 +536,6 @@ class LangfuseEmitter:
         kb_backfills: dict[str, tuple[Callable[[Path], Path], str, str, _SpanBuilder]] = {
             "recipe_kb_audit": (recipe_snapshot_audit_jsonl, "recipe_audit_read", "recipe_kb", self._recipe_audit_span),
             "specialist_intel": (specialist_intel_path, "specialist_intel_read", "specialist", _specialist_intel_span),
-            "forge_steps": (forge_steps_path, "forge_steps_read", "forge", _forge_step_span),
             "gemm_tuning": (gemm_tuning_steps_path, "gemm_tuning_read", "gemm_tuning", _gemm_tuning_span),
         }
         steps: dict[str, Callable[[], None]] = {

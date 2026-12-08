@@ -5,29 +5,37 @@
 price sheet, refuses a model the sheet cannot price, and turns every transport failure into one error; a recorded
 completion writes what each reply cost to the blackboard as the scheduler's own spend.
 
-``aanthropic_completion`` is the network boundary, so these tests replace it in place.
+``aanthropic_completion``, the OpenAI client and ``achat_completion`` are the network boundaries, so these tests
+replace them in place.
 """
 
 from __future__ import annotations
 
+from typing import Any
+
 import httpx
+import openai
 import pytest
 from claude_agent_sdk import ClaudeSDKError
 
 from hyperloom_common.llm.llm_config import (
+    DEFAULT_CODEX_MODEL,
     DEFAULT_DEEPSEEK_HARNESS_MODEL,
     AnthropicCompletionRequest,
     AnthropicMessageResult,
+    ChatCompletionResult,
 )
-from hyperloom_multibranch.contracts.llm import CompletionFailed, CompletionReply
+from hyperloom_multibranch.contracts.llm import STOPPED_AT_MAX_TOKENS, CompletionFailed, CompletionReply
 from hyperloom_multibranch.contracts.llm_prices import TokenCounts, price_of
 from hyperloom_multibranch.contracts.blackboard.records import LlmUsage, LlmUsageRecord
 from hyperloom_multibranch.contracts.blackboard.vocab import UsageSource
 from hyperloom_multibranch.scheduling import llm
 from hyperloom_multibranch.specialist.backends import BACKENDS, BackendUnavailable, SingleCall
+from hyperloom_multibranch.specialist.backends.base import CHAT_COMPLETIONS
 
 MODEL = "claude-sonnet-5-5"
 CALL = SingleCall(MODEL)
+CHAT = SingleCall("gpt-5.6-sol", protocol=CHAT_COMPLETIONS)
 #: The harness's gateway beside a whole Anthropic configuration, which a session on the harness must not read.
 HARNESS_GATEWAY = {"OPENAI_BASE_URL": "https://gateway.invalid/v1", "OPENAI_API_KEY": "gateway-key"}
 CLAUDE_SIDE = {
@@ -211,9 +219,22 @@ def test_a_deepseek_harness_without_a_gateway_serves_no_single_question() -> Non
         BACKENDS["deepseek"].single_call({"CLAUDE_MODEL": "claude-opus-5-5"})
 
 
-@pytest.mark.parametrize("backend", ["claude", "codex"])
-def test_claude_and_codex_ask_their_single_questions_on_the_anthropic_line(backend: str) -> None:
-    assert BACKENDS[backend].single_call({**HARNESS_GATEWAY, **CLAUDE_SIDE}) == SingleCall("claude-opus-5-5")
+def test_claude_asks_its_single_questions_on_the_anthropic_line() -> None:
+    assert BACKENDS["claude"].single_call({**HARNESS_GATEWAY, **CLAUDE_SIDE}) == SingleCall("claude-opus-5-5")
+
+
+def test_codex_asks_its_single_questions_of_its_own_model_over_chat_completions() -> None:
+    codex = BACKENDS["codex"]
+
+    assert codex.single_call({**HARNESS_GATEWAY, **CLAUDE_SIDE}) == SingleCall(
+        DEFAULT_CODEX_MODEL, protocol=CHAT_COMPLETIONS
+    )
+    assert codex.single_call({**HARNESS_GATEWAY, "CODEX_MODEL": "gpt-6-astra"}).model == "gpt-6-astra"
+
+
+def test_a_codex_without_a_gateway_serves_no_single_question() -> None:
+    with pytest.raises(BackendUnavailable, match="cannot reach a model"):
+        BACKENDS["codex"].single_call({"CLAUDE_MODEL": "claude-opus-5-5"})
 
 
 async def test_a_question_is_asked_where_its_call_says(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -231,3 +252,88 @@ async def test_a_question_is_asked_where_its_call_says(monkeypatch: pytest.Monke
         await llm.anthropic_completion(call, component="c", operation="judge")("sys", "user")
 
     assert sent == [(DEFAULT_DEEPSEEK_HARNESS_MODEL, GATEWAY_MESSAGES), (MODEL, None)]
+
+
+class _Client:
+    """An OpenAI client the call opens and closes."""
+
+    def __init__(self, timeout: httpx.Timeout) -> None:
+        self.timeout = timeout
+        self.closed = False
+
+    async def __aenter__(self) -> _Client:
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        self.closed = True
+
+
+def _chat_answering(monkeypatch: pytest.MonkeyPatch, answer: ChatCompletionResult | Exception) -> list[dict[str, Any]]:
+    """A gateway that answers every chat completion with ``answer``; the Anthropic side must not be asked."""
+
+    asked: list[dict[str, Any]] = []
+
+    async def chat(client: _Client, *, component: str = "", operation: str = "", **params: object) -> object:
+        asked.append({"client": client, "component": component, "operation": operation, **params})
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    async def messages(**kwargs: object) -> AnthropicMessageResult:
+        raise AssertionError("a chat completions call asked the Anthropic side")
+
+    monkeypatch.setattr(llm, "get_async_openai_client", lambda *, timeout: _Client(timeout))
+    monkeypatch.setattr(llm, "achat_completion", chat)
+    monkeypatch.setattr(llm, "aanthropic_completion", messages)
+    return asked
+
+
+async def test_a_chat_completions_call_asks_the_gateway_and_prices_the_reply(monkeypatch: pytest.MonkeyPatch) -> None:
+    usage = {"prompt_tokens": 1000, "completion_tokens": 25, "prompt_tokens_details": {"cached_tokens": 900}}
+    asked = _chat_answering(monkeypatch, ChatCompletionResult("reply", "stop", usage))
+
+    reply = await llm.completion(CHAT, component="c", operation="judge")("sys", "user")
+
+    tokens = TokenCounts(input=100, output=25, cache_read=900)
+    assert reply == CompletionReply("reply", tokens, price_of(CHAT.model).cost_usd(tokens), "stop")
+    (call,) = asked
+    assert (call["model"], call["component"], call["operation"]) == (CHAT.model, "c", "judge")
+    assert call["messages"] == [{"role": "system", "content": "sys"}, {"role": "user", "content": "user"}]
+    assert call["max_completion_tokens"] == llm.COMPLETION_MAX_TOKENS
+    assert call["client"].closed
+    timeout = call["client"].timeout
+    assert (timeout.connect, timeout.read) == (llm.MB_LLM_CONNECT_TIMEOUT_SECONDS, llm.MB_LLM_READ_TIMEOUT_SECONDS)
+
+
+async def test_a_chat_reply_cut_off_at_its_cap_stops_as_a_capped_message_does(monkeypatch: pytest.MonkeyPatch) -> None:
+    _chat_answering(monkeypatch, ChatCompletionResult("--- a/x", llm.LENGTH_FINISH, {}))
+
+    reply = await llm.completion(CHAT, component="c", operation="patch_resolve")("sys", "user")
+
+    assert reply.stop_reason == STOPPED_AT_MAX_TOKENS
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        RuntimeError("OPENAI_API_KEY not set"),
+        httpx.ReadTimeout("slow"),
+        OSError("reset"),
+        openai.APIConnectionError(request=httpx.Request("POST", "https://gateway.invalid/v1/chat/completions")),
+    ],
+)
+async def test_every_chat_transport_failure_is_a_completion_failure(
+    monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    _chat_answering(monkeypatch, error)
+
+    with pytest.raises(CompletionFailed, match=type(error).__name__):
+        await llm.completion(CHAT, component="c", operation="judge")("sys", "user")
+
+
+async def test_a_messages_call_is_still_asked_over_messages(monkeypatch: pytest.MonkeyPatch) -> None:
+    asked = _answering(monkeypatch, {})
+
+    await llm.completion(CALL, component="c", operation="judge")("sys", "user")
+
+    assert [request.model for request in asked] == [MODEL]

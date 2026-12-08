@@ -23,6 +23,22 @@ from kernelforge.workflows.forge_fusion.locate import (
 )
 
 
+def test_resolve_empty_model_type_returns_empty(monkeypatch):
+    # model_type unresolvable from config -> ("", ...)
+    monkeypatch.setattr(locate, "load_model_config", lambda p: {})
+    path, note = resolve_framework_source_file("/m", "sglang")
+    assert path == ""
+
+
+def test_first_source_file_uses_package_dir(tmp_path, monkeypatch):
+    pkg_dir = tmp_path / "sglang"
+    (pkg_dir / "srt" / "models").mkdir(parents=True)
+    (pkg_dir / "srt" / "models" / "lfm2.py").write_text("# m")
+    monkeypatch.setattr(locate, "_package_dir", lambda pkg: str(pkg_dir))
+    got = _first_source_file("lfm2", "", ("srt/models",), pkg="sglang", pkg_models=("srt", "models"))
+    assert got.endswith("srt/models/lfm2.py")
+
+
 def test_first_source_file_none_found(monkeypatch):
     monkeypatch.setattr(locate, "_package_dir", lambda pkg: "")
     got = _first_source_file("nope", "", ("srt/models",), pkg="sglang", pkg_models=("srt", "models"))
@@ -80,6 +96,31 @@ class TestVllmRegisteredSource:
             "load_model_config",
             lambda p: {"model_type": model_type, "architectures": [arch]},
         )
+
+    @pytest.mark.parametrize(
+        "arch, module_name, class_name, model_type",
+        [
+            ("LlamaForCausalLM", "vllm.model_executor.models.llama", "LlamaForCausalLM", "llama"),
+            ("DeepseekV4ForCausalLM", "vllm.models.deepseek_v4", "DeepseekV4ForCausalLM", "deepseek_v4"),
+            (
+                "DeepseekV32ForCausalLM",
+                "vllm.model_executor.models.deepseek_v2",
+                "DeepseekV3ForCausalLM",
+                "deepseek_v2",
+            ),
+        ],
+    )
+    def test_follows_the_registered_entry(self, tmp_path, monkeypatch, arch, module_name, class_name, model_type):
+        impl, _ = self._module(tmp_path, monkeypatch, module_name, class_name)
+        self._registry(
+            monkeypatch,
+            {
+                arch: types.SimpleNamespace(module_name=module_name, class_name=class_name),
+            },
+        )
+        self._config(monkeypatch, model_type, arch)
+
+        assert resolve_framework_source_file("/m", "vllm") == (str(impl), "vllm registry")
 
     def test_follows_an_out_of_tree_class(self, tmp_path, monkeypatch):
         """``register_model(arch, cls)`` stores the class, not a module name."""
@@ -145,3 +186,13 @@ def test_the_real_registry_resolves_to_a_file_in_the_vllm_package(tmp_path):
 
 def test_read_source_empty_path():
     assert _read_source("") == ""
+
+
+def test_read_source_missing_file(tmp_path):
+    assert _read_source(str(tmp_path / "nope.py")) == ""
+
+
+def test_read_source_ok(tmp_path):
+    f = tmp_path / "m.py"
+    f.write_text("# content\n")
+    assert _read_source(str(f)) == "# content\n"

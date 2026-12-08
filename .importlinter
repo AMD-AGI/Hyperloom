@@ -283,6 +283,7 @@ type = layers
 # A parenthesised layer is optional: it is not on main yet.
 layers =
     hyperloom_multibranch.cli : hyperloom_multibranch.scheduling : (hyperloom_multibranch.specialist) : (hyperloom_multibranch.blackboard) : (hyperloom_multibranch.rulegate) : (hyperloom_multibranch.repo) : (hyperloom_multibranch.toolbox)
+    hyperloom_multibranch.frameworks
     hyperloom_multibranch.contracts
 
 
@@ -522,7 +523,7 @@ ignore_imports =
     hyperloom.orchestrator.state._shared_state.render -> hyperloom.orchestrator.kernel.kernel_decisions
     hyperloom.orchestrator.state._shared_state.action_records -> hyperloom.orchestrator.kernel.kernel_decisions
     hyperloom.orchestrator.state._shared_state.persistence -> hyperloom.orchestrator.phases.machine_state
-    hyperloom.orchestrator.trace_analysis.tracelens_skill_runner -> hyperloom.orchestrator.roles.claude_requests
+    hyperloom.orchestrator.trace_analysis.tracelens.tracelens_skill_runner -> hyperloom.orchestrator.roles.claude_requests
     kernelforge.workflows.gemm_tune.dense_shapes -> kernelforge.workflows.gemm_tune.tuners._aiter_dense_inputs
     kernelforge.kernel_backends.fusion.prompts -> kernelforge.workflows.forge_fusion.harness_contract
     kernelforge.kernel_backends.fusion.prompts -> kernelforge.workflows.forge_fusion.validate

@@ -582,21 +582,13 @@ def _format_completeness_annotations(summary: dict[str, Any]) -> list[str]:
 
 
 def _extract_executive_summary(analysis_md_path: str) -> str:
-    """Extract the ``## Executive Summary`` block (up to the next level-2 heading) from analysis.md."""
+    """Extract the ``## Executive Summary`` block (up to the next level-2 heading) from the trace digest."""
     if not analysis_md_path:
-        return "(no analysis.md path recorded)"
+        return "(no trace digest path recorded)"
     try:
         text = Path(analysis_md_path).read_text(encoding="utf-8", errors="replace")
     except OSError as exc:
         return f"(could not read {analysis_md_path}: {exc})"
-    # Strip base64 image data URLs so the report stays compact.
-    import re
-
-    text = re.sub(
-        r"!\[[^\]]*\]\(data:image/[^)]+\)",
-        "[image stripped]",
-        text,
-    )
     lines = text.splitlines()
     start = None
     end = len(lines)
@@ -662,7 +654,7 @@ def _format_roofline_comparison_section(cmp: dict[str, Any]) -> list[str]:
         return lines + _snapshot_summary_lines(f"### Snapshot #{base_id} — Executive Summary", baseline)
 
     lines.append(
-        "Before/after comparison of TraceLens Executive Summaries. "
+        "Before/after comparison of the trace digests' Executive Summaries. "
         "The baseline snapshot was captured at PRELUDE; the latest "
         "snapshot was captured after a +10% gain watermark refresh "
         "(see `KernelPhase.maybe_enqueue_watermark_roofline`)."

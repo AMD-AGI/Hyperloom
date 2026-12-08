@@ -21,6 +21,7 @@ from typing import Any
 import pytest
 import pytest_asyncio
 
+from hyperloom.measure import local_templates
 from hyperloom.measure.tests.hosted_fixtures import freeze_session_base, point_yaml, runner_template, spec_context
 from hyperloom.sandbox.card_occupancy import CardGuard, Holder, read_holders, read_listed
 from hyperloom.sandbox.socket import SandboxUnavailable
@@ -324,6 +325,22 @@ async def test_the_lease_env_is_the_image_env_without_secrets_or_a_mask_of_other
         "PYTORCH_TUNABLEOP_ENABLED": "0",
         "HIP_VISIBLE_DEVICES": ",".join(map(str, lease.gpu_ids)),
     }
+
+
+async def test_the_runner_starts_from_the_launch_environment_and_a_lease_from_the_image_variables_alone(
+    local: Make, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The measurement runner carries what the process was launched with, whatever its name:
+    ``ROCPROFILER_QUEUE_INTERPOSITION=0`` is what keeps the vLLM ROCm image's torch profile from hanging. An agent's
+    lease takes the image's prefixed variables alone."""
+    launched = tmp_path / "environ"
+    launched.write_bytes(b"ROCPROFILER_QUEUE_INTERPOSITION=0\0")
+    monkeypatch.setattr(local_templates, "_LAUNCH_ENVIRON", launched)
+    box = await local(cards=2)
+    [runner] = [template for template in box.provider._templates.values() if template.role == "measurement"]
+    lease = await box.lease_branch_sandbox("b02", 1)
+    assert runner.envs["ROCPROFILER_QUEUE_INTERPOSITION"] == "0"
+    assert "ROCPROFILER_QUEUE_INTERPOSITION" not in lease.env
 
 
 async def test_a_toolbox_without_cards_of_its_own_refuses_a_lease(tmp_path: Path) -> None:

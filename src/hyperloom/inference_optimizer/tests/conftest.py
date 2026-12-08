@@ -686,7 +686,6 @@ def write_benchmark_yaml(
         "profiler": {
             "torch_profiler": {"enabled": False},
             "system_profiler": {"enabled": False},
-            "tracelens": {"enabled": False},
         },
         "gpu_selection": {"auto": False},
     }

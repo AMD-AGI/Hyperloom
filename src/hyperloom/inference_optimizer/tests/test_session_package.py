@@ -56,17 +56,13 @@ def _build_session(sd: Path) -> None:
     _write(sd / "target_analysis" / "target_baseline.json", "{}")
     _write(sd / "target_analysis" / "target_analysis_report.md", "# t")
     _write(sd / "storage" / "coordinator.db", "sqlite")
-    # tracelens family under a dynamic <ts>/<tl-id> path
-    tl = sd / "kernel-agent" / "runs" / "20260609T010022Z" / "20260609T012416Z_tl-abc" / "tracelens"
-    _write(tl / "analysis.md", "# analysis")
-    _write(tl / "tracelens_report.json", "{}")
-    _write(tl / "summary.json", "{}")
-    _write(tl / "priority_data.json", "{}")
-    _write(tl.parent / "kernel_candidates.json", "[]")
-    _write(tl.parent / "trace_input_manifest.json", "{}")
-    _write(tl / "category_findings" / "gemm_findings.md", "# g")
-    _write(tl / "system_findings" / "cpu_idle_findings.md", "# c")
-    _write(tl / "perf_report_csvs" / "GEMM.csv", "a,b\n1,2\n")
+    # a trace digest run under a dynamic <ts>_<id> path
+    digest = sd / "kernel-agent" / "runs" / "trace_digest" / "20260609T012416_abc"
+    _write(digest / "digest.md", "# digest")
+    _write(digest / "trace_digest.json", "{}")
+    _write(digest / "ops.csv", "a,b\n1,2\n")
+    _write(digest / "kernel_candidates.json", "{}")
+    _write(digest / "kernel_shares.csv", "a,b\n1,2\n")
     # per-run reports (curated)
     run = sd / "runs" / "baseline" / "abc" / "measure_round" / "suite_run_0"
     _write(run / REPORT_FILE, "{}")
@@ -78,7 +74,6 @@ def _build_session(sd: Path) -> None:
 
     # NOISE — must be excluded
     _write(run / "torch_trace" / "x.trace.json.gz", "BLOB")
-    _write(tl / "trace_split" / "y.trace.json.gz", "BLOB")
     _write(sd / "robustness-workdir" / "000001" / "request.json", "{}")
     _write(sd / "hands.log", "log")
     _write(sd / "runs" / "specialist" / "s1" / "prompt.md", "prompt")
@@ -117,15 +112,10 @@ def test_package_includes_curated_excludes_noise(tmp_path: Path, dest: Path) -> 
         "target_analysis/target_baseline.json",
         "target_analysis/target_analysis_report.md",
         "storage/coordinator.db",
-        "kernel-agent/runs/20260609T010022Z/20260609T012416Z_tl-abc/tracelens/analysis.md",
-        "kernel-agent/runs/20260609T010022Z/20260609T012416Z_tl-abc/tracelens/tracelens_report.json",
-        "kernel-agent/runs/20260609T010022Z/20260609T012416Z_tl-abc/tracelens/summary.json",
-        "kernel-agent/runs/20260609T010022Z/20260609T012416Z_tl-abc/tracelens/priority_data.json",
-        "kernel-agent/runs/20260609T010022Z/20260609T012416Z_tl-abc/kernel_candidates.json",
-        "kernel-agent/runs/20260609T010022Z/20260609T012416Z_tl-abc/trace_input_manifest.json",
-        "kernel-agent/runs/20260609T010022Z/20260609T012416Z_tl-abc/tracelens/category_findings/gemm_findings.md",
-        "kernel-agent/runs/20260609T010022Z/20260609T012416Z_tl-abc/tracelens/system_findings/cpu_idle_findings.md",
-        "kernel-agent/runs/20260609T010022Z/20260609T012416Z_tl-abc/tracelens/perf_report_csvs/GEMM.csv",
+        "kernel-agent/runs/trace_digest/20260609T012416_abc/digest.md",
+        "kernel-agent/runs/trace_digest/20260609T012416_abc/trace_digest.json",
+        "kernel-agent/runs/trace_digest/20260609T012416_abc/ops.csv",
+        "kernel-agent/runs/trace_digest/20260609T012416_abc/kernel_candidates.json",
         f"runs/baseline/abc/measure_round/suite_run_0/{REPORT_FILE}",
         "runs/baseline/abc/measure_round/suite_run_0/client/inferencex_result.json",
         "runs/gemm_tuning/k/logs/final_report.json",
@@ -138,7 +128,7 @@ def test_package_includes_curated_excludes_noise(tmp_path: Path, dest: Path) -> 
     # noise excluded
     for rel in (
         "runs/baseline/abc/measure_round/benchmark_sglang_x/torch_trace/x.trace.json.gz",
-        "kernel-agent/runs/20260609T010022Z/20260609T012416Z_tl-abc/tracelens/trace_split/y.trace.json.gz",
+        "kernel-agent/runs/trace_digest/20260609T012416_abc/kernel_shares.csv",
         "robustness-workdir/000001/request.json",
         "hands.log",
         "runs/specialist/s1/prompt.md",
@@ -213,7 +203,7 @@ def test_loose_files_dropped_at_dest_root(tmp_path: Path, dest: Path) -> None:
         "reports/sbd_v6/timeline/000001-install.json",
         "reports/sbd_v6/timeline/000002-model_gate.json",
         "reports/trace/decision_trace.jsonl",
-        "kernel-agent/runs/20260609T010022Z/20260609T012416Z_tl-abc/tracelens/analysis.md",
+        "kernel-agent/runs/trace_digest/20260609T012416_abc/digest.md",
         f"runs/baseline/abc/measure_round/suite_run_0/{REPORT_FILE}",
     ):
         assert (dest / rel).is_file(), f"missing loose file: {rel}"

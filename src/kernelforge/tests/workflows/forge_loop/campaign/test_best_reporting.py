@@ -93,6 +93,73 @@ def test_each_keep_publishes_versioned_bundle_and_best_only_report(tmp_path):
     assert "0.8000 ms" in report
 
 
+def test_report_marks_raw_wall_as_non_monotonic_diagnostic(tmp_path):
+    kernel = tmp_path / "kernel.py"
+    kernel.write_text("selected candidate\n")
+    publisher = BestResultPublisher(str(tmp_path))
+
+    manifest = _publish(
+        publisher,
+        iteration=1,
+        wall_ms=0.95,
+        mean_case_speedup=2.0,
+        plan="improve equal-weight case score",
+        changed_files=["kernel.py"],
+    )
+    report = (tmp_path / "forge_experiments" / "optimization_report.md").read_text()
+
+    assert manifest["best_wall_ms"] == 0.95
+    assert manifest["total_improved"] is True
+    assert manifest["aggregate_regression"] == ""
+    assert (
+        "- Selected candidate raw mean (diagnostic; not monotonic, but it "
+        "withdraws the improvement above when it contradicts the score): "
+        "0.9500 ms"
+    ) in report
+
+
+def test_manifest_withholds_improvement_when_slower_than_baseline(tmp_path):
+    """The score can rise while the aggregate wall time regresses."""
+    kernel = tmp_path / "kernel.py"
+    kernel.write_text("selected candidate\n")
+    publisher = BestResultPublisher(str(tmp_path))
+
+    manifest = _publish(
+        publisher,
+        iteration=1,
+        wall_ms=1.2,
+        mean_case_speedup=2.0,
+        plan="improve equal-weight case score",
+        changed_files=["kernel.py"],
+    )
+
+    assert manifest["best_wall_ms"] == 1.2
+    assert manifest["total_improved"] is False
+    assert "is not faster than the pristine baseline" in manifest["aggregate_regression"]
+
+
+def test_report_names_the_contradiction_the_manifest_withheld_the_badge_for(
+    tmp_path,
+):
+    """optimization_report.md is the artifact a human actually opens."""
+    kernel = tmp_path / "kernel.py"
+    kernel.write_text("selected candidate\n")
+    publisher = BestResultPublisher(str(tmp_path))
+
+    manifest = _publish(
+        publisher,
+        iteration=1,
+        wall_ms=1.2,
+        mean_case_speedup=2.0,
+        plan="improve equal-weight case score",
+        changed_files=["kernel.py"],
+    )
+    report = (tmp_path / "forge_experiments" / "optimization_report.md").read_text()
+
+    assert "- Improved overall: no" in report
+    assert f"- Aggregate regression: {manifest['aggregate_regression']}" in report
+
+
 def test_a_consistent_report_states_the_improvement_without_a_regression(tmp_path):
     kernel = tmp_path / "kernel.py"
     kernel.write_text("selected candidate\n")
@@ -154,6 +221,25 @@ def test_describes_current_best_recognizes_a_complete_matching_bundle(tmp_path):
     assert publisher.describes_current_best(iteration=1, commit_hash="commit-1")
     assert not publisher.describes_current_best(iteration=1, commit_hash="commit-2")
     assert not publisher.describes_current_best(iteration=2, commit_hash="commit-1")
+
+
+def test_describes_current_best_is_false_when_manifest_or_bundle_is_missing(tmp_path):
+    """A missing manifest or a partial bundle is exactly what reconcile repairs."""
+    kernel = tmp_path / "kernel.py"
+    kernel.write_text("selected candidate\n")
+    publisher = BestResultPublisher(str(tmp_path))
+
+    assert not publisher.describes_current_best(iteration=1, commit_hash="commit-1")
+
+    _publish(
+        publisher,
+        iteration=1,
+        wall_ms=0.9,
+        plan="first",
+        changed_files=["kernel.py"],
+    )
+    (tmp_path / "forge_experiments" / "best" / "iter_001" / "benchmark.json").unlink()
+    assert not publisher.describes_current_best(iteration=1, commit_hash="commit-1")
 
 
 def test_failed_manifest_replace_preserves_previous_best(tmp_path, monkeypatch):
@@ -433,6 +519,21 @@ def test_the_restatement_declines_when_there_is_no_published_best(tmp_path):
 
 class TestPublishedBestLoader:
     """What every consumer of a finished campaign is allowed to treat as published."""
+
+    def test_a_published_best_is_returned_whole(self, tmp_path):
+        kernel = tmp_path / "src" / "kernel.py"
+        kernel.parent.mkdir()
+        kernel.write_text("one\n")
+        publisher = BestResultPublisher(str(tmp_path))
+        manifest = _publish(
+            publisher,
+            iteration=1,
+            wall_ms=0.9,
+            plan="verified improvement",
+            changed_files=["src/kernel.py"],
+        )
+
+        assert load_published_best(str(tmp_path)) == manifest
 
     def test_no_campaign_has_no_published_best(self, tmp_path):
         assert load_published_best(str(tmp_path)) is None

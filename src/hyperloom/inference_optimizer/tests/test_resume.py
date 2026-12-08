@@ -5,14 +5,12 @@
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 import pytest
 
 from hyperloom.orchestrator.tests.mock_backend import MockBackend, ScriptedPlan
 from hyperloom.orchestrator.loop.coordinator import Coordinator
-from hyperloom.inference_optimizer.cli import preflight as cli_preflight
 from hyperloom.inference_optimizer.cli import preflight_env as cli_preflight_env
 from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
 from hyperloom.orchestrator.state.shared_state import SharedState
@@ -392,120 +390,6 @@ class TestN24KernelAgentEnvHardFail:
         outcome = cli_preflight_env._load_kernel_agent_env_fallback()
 
         assert outcome["detail"]["env_file"] == str(custom)
-
-
-# A stale/placeholder TRACELENS_ROOT is corrected from the installer-written env file; template placeholders are
-# treated as unset.
-class TestTracelensRootEnvCorrection:
-    @pytest.fixture(autouse=True)
-    def _isolate_env(self, monkeypatch):
-        import os
-
-        snapshot = dict(os.environ)
-        for var in (
-            "KERNEL_AGENT_ENV",
-            "USER_DATA_PATH",
-            "TRACELENS_ROOT",
-            "INFERENCEX_PATH",
-        ):
-            monkeypatch.delenv(var, raising=False)
-        try:
-            yield
-        finally:
-            os.environ.clear()
-            os.environ.update(snapshot)
-
-    def _write_env_file(self, tmp_path, monkeypatch, tracelens_dir):
-        _installed_env_file(tmp_path, monkeypatch).write_text(
-            f"export TRACELENS_ROOT='{tracelens_dir}'\n",
-            encoding="utf-8",
-        )
-
-    def test_corrects_invalid_inherited_root_from_env_file(self, tmp_path, monkeypatch, capsys):
-        """An inherited TRACELENS_ROOT that points nowhere is corrected from the file."""
-        good = tmp_path / "deps" / "TraceLens"
-        good.mkdir(parents=True)
-        self._write_env_file(tmp_path, monkeypatch, good)
-        monkeypatch.setenv("TRACELENS_ROOT", str(tmp_path / "ghost" / "TraceLens"))
-
-        outcome = cli_preflight_env._load_kernel_agent_env_fallback()
-
-        import os as _os
-
-        assert _os.environ["TRACELENS_ROOT"] == str(good)
-        assert outcome["detail"]["corrected_keys"] == ["TRACELENS_ROOT"]
-        assert "TRACELENS_ROOT" in capsys.readouterr().err
-
-    def test_keeps_valid_inherited_root(self, tmp_path, monkeypatch):
-        """A valid inherited TRACELENS_ROOT wins over the env file (env-wins)."""
-        file_dir = tmp_path / "file" / "TraceLens"
-        file_dir.mkdir(parents=True)
-        inherited = tmp_path / "inherited" / "TraceLens"
-        inherited.mkdir(parents=True)
-        self._write_env_file(tmp_path, monkeypatch, file_dir)
-        monkeypatch.setenv("TRACELENS_ROOT", str(inherited))
-
-        outcome = cli_preflight_env._load_kernel_agent_env_fallback()
-
-        import os as _os
-
-        assert _os.environ["TRACELENS_ROOT"] == str(inherited)
-        assert outcome["detail"]["corrected_keys"] == []
-
-    @pytest.mark.parametrize("override_kind", ["missing", "non-checkout", "empty"])
-    def test_another_explicit_path_is_not_corrected(self, tmp_path, monkeypatch, override_kind):
-        """TraceLens correction must not replace another explicit path value, even an invalid one."""
-        installed_dir = tmp_path / "installed-inferencex"
-        installed_dir.mkdir()
-        override = tmp_path / "not-an-inferencex-checkout"
-        if override_kind == "non-checkout":
-            override.mkdir()
-        selected = "" if override_kind == "empty" else str(override)
-        _installed_env_file(tmp_path, monkeypatch).write_text(
-            f"export INFERENCEX_PATH='{installed_dir}'\n",
-            encoding="utf-8",
-        )
-        monkeypatch.setenv("INFERENCEX_PATH", selected)
-
-        outcome = cli_preflight_env._load_kernel_agent_env_fallback()
-
-        import os as _os
-
-        assert _os.environ["INFERENCEX_PATH"] == selected
-        assert "INFERENCEX_PATH" not in outcome["detail"]["corrected_keys"]
-
-    def test_placeholder_path_to_your_is_unset(self):
-        assert cli_preflight_env._is_placeholder_tracelens_path("/path/to/your/TraceLens") is True
-        assert cli_preflight_env._is_placeholder_tracelens_path("<your-tracelens>") is True
-        assert cli_preflight_env._is_placeholder_tracelens_path("/tmp/hyperloom/TraceLens") is False
-
-    def test_check_root_exits_when_set_but_missing(self, tmp_path, monkeypatch):
-        monkeypatch.setenv("TRACELENS_ROOT", str(tmp_path / "ghost"))
-        with pytest.raises(SystemExit) as excinfo:
-            cli_preflight._check_tracelens_root_exists()
-        assert excinfo.value.code == 2
-
-    def test_check_root_noop_when_valid_or_unset(self, tmp_path, monkeypatch):
-        monkeypatch.delenv("TRACELENS_ROOT", raising=False)
-        cli_preflight._check_tracelens_root_exists()
-        good = tmp_path / "TraceLens"
-        good.mkdir()
-        monkeypatch.setenv("TRACELENS_ROOT", str(good))
-        cli_preflight._check_tracelens_root_exists()
-
-    def test_check_root_exits_when_an_installer_checkout_is_behind_the_pin(self, tmp_path, monkeypatch):
-        script = (cli_preflight._ASSETS / "install_kernel_tools.sh").read_text(encoding="utf-8")
-        pin = re.search(r'^TRACELENS_REF="([0-9a-f]{40})"$', script, re.M).group(1)
-        pinned = tmp_path / f"TraceLens@{pin}"
-        stale = tmp_path / "TraceLens@0000000"
-        pinned.mkdir()
-        stale.mkdir()
-        monkeypatch.setenv("TRACELENS_ROOT", str(pinned))
-        cli_preflight._check_tracelens_root_exists()
-        monkeypatch.setenv("TRACELENS_ROOT", str(stale))
-        with pytest.raises(SystemExit) as excinfo:
-            cli_preflight._check_tracelens_root_exists()
-        assert excinfo.value.code == 2
 
 
 @pytest.mark.asyncio

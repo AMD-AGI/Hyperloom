@@ -1,14 +1,12 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Section 4a of the specialist prompt: the TraceLens roofline evidence of the latest snapshot."""
+"""Section 4a of the specialist prompt: the trace digest's roofline evidence of the latest snapshot."""
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
-from hyperloom.common.tracelens_report import system_finding_summary
 from hyperloom.inference_optimizer import framework_registry
 
 from ..specialists.prompt_inputs import SpecialistPromptInputs
@@ -19,11 +17,11 @@ _VENDOR_SUBSTITUTION_MIN_GPU_PCT = 5.0
 
 
 def vendor_substitution_candidates(hot_kernels: Any) -> list[dict[str, Any]]:
-    """Select hot ``aten::`` ops worth re-dispatching to a different backend.
+    """Select hot kernels launched by an ``aten::`` op, worth re-dispatching to a different backend.
 
-    An ``aten::`` name means the op still runs through PyTorch's own dispatch, so
-    an alternative backend is available to the call site. A vendor kernel that is
-    already in the trace under its own name has nothing left to swap.
+    An ``aten::`` host op means the kernel still runs through PyTorch's own dispatch, so
+    an alternative backend is available to the call site. A vendor kernel that a
+    framework op launches directly has nothing left to swap.
 
     Args:
         hot_kernels: The ``hot_kernels_top15`` rows from the roofline evidence.
@@ -37,8 +35,7 @@ def vendor_substitution_candidates(hot_kernels: Any) -> list[dict[str, Any]]:
     for entry in hot_kernels:
         if not isinstance(entry, dict):
             continue
-        name = str(entry.get("name") or "")
-        if not name.startswith("aten::"):
+        if not str(entry.get("op") or "").startswith("aten::"):
             continue
         gpu_pct = entry.get("gpu_pct")
         if not isinstance(gpu_pct, (int, float)) or float(gpu_pct) < _VENDOR_SUBSTITUTION_MIN_GPU_PCT:
@@ -54,16 +51,16 @@ def _vendor_substitution_directive(hot_kernels: Any) -> list[str]:
     if not candidates:
         return []
     rows = [
-        "**Backend substitution — these ops still dispatch through PyTorch:**",
+        "**Backend substitution — these kernels still dispatch through PyTorch:**",
         "",
-        "| name | gpu_pct | category | call site |",
-        "|---|---:|---|---|",
+        "| op | kernel | gpu_pct | category | module |",
+        "|---|---|---:|---|---|",
     ]
     for entry in candidates:
         gpu_pct = float(entry.get("gpu_pct") or 0.0)
         rows.append(
-            f"| {entry.get('name')} | {gpu_pct:.2f}% | "
-            f"{entry.get('kernel_category') or ''} | {entry.get('source_file') or ''} |"
+            f"| {entry.get('op')} | {entry.get('name')} | {gpu_pct:.2f}% | "
+            f"{entry.get('kernel_category') or ''} | {entry.get('module') or ''} |"
         )
     rows.extend(
         [
@@ -84,65 +81,31 @@ def _vendor_substitution_directive(hot_kernels: Any) -> list[str]:
     return rows
 
 
-_ANALYSIS_MD_READ_GUIDE = (
-    "Use the `Read` tool on this path for the full TraceLens report (~10-20 KB). All section headings are stable: "
-    "`## Executive Summary` / `## Top Operations` / `## Compute Kernel Optimizations` / "
-    "`## Kernel Fusion Opportunities` / `## System-Level Optimizations` / `## Recommendations`."
+_DIGEST_READ_GUIDE = (
+    "Use the `Read` tool on this path for the trace digest: its `## Executive Summary`, then each phase's op table "
+    "(kernel, module, host op, shapes, category, GEMM roofline). `ops.csv` beside it holds every row. When the digest "
+    "warns, the raw trace it names holds what it lacks: read that yourself, any way you need."
 )
 
 
-def _fusion_findings_rows(findings: Any) -> list[str]:
-    """Render TraceLens' unfused kernel runs; empty when the report has none."""
-    if not findings:
-        return []
+_HOT_KERNEL_COLUMNS = ("kernel_id", "name", "phase", "module", "op", "gpu_pct", "kernel_category", "bound_type")
+
+
+def _hot_kernel_table(hot: list[dict[str, Any]]) -> list[str]:
+    """The hot kernels as a table, the share of all stepped kernel time each."""
     rows = [
-        "**Kernel fusion opportunities (TraceLens, largest projected saving first):**",
+        "**Top hot kernels (share of all stepped kernel time):**",
         "",
-        "| pattern | operation | projected E2E saving | launcher |",
-        "|---|---|---:|---|",
+        "| kernel_id | kernel | phase | module | op | gpu_pct | category | bound |",
+        "|---|---|---|---|---|---:|---|---|",
     ]
-    for finding in findings:
-        pct = finding.get("projected_e2e_pct")
-        pct_str = f"{float(pct):.2f}%" if isinstance(pct, (int, float)) else "—"
-        launchers = sorted(
-            {m["kernel_launcher_path"] for m in finding.get("members") or [] if m["kernel_launcher_path"]}
-        )
-        rows.append(
-            f"| {finding.get('kind') or '—'} | {finding.get('operation') or ''} | {pct_str} | {'; '.join(launchers)} |"
-        )
-    rows += [
-        "",
-        "A pattern here whose fused path the framework already ships (attention backend, fused add/norm/quant, "
-        "RoPE+KV store, activation-and-mul, compiler fusion passes) is a server-arg or env variant to propose; "
-        "a pattern still listed with that path enabled needs a new fused kernel.",
-        "",
-    ]
-    return rows
-
-
-_SYSTEM_FINDINGS_GUIDE = (
-    "Each one's fix, which names its lever, is under `## System-Level Optimizations` in the report below: read it "
-    "before acting on one. Idle points at CUDA-graph capture, batch size and async scheduling; exposed "
-    "communication at parallel layout and compute/communication overlap; memory copies at pinned memory, "
-    "non-blocking copies and keeping tensors on device. A lever the framework exposes as a server arg or env is an "
-    "`explore` variant; a fix naming a source change at a call site (a host read such as `.item()`, a redundant "
-    "`.contiguous()`) is a patch there; neither is a kernel rewrite. A family not listed is one TraceLens did not "
-    "flag on this trace."
-)
-
-
-def _system_findings_rows(findings: Any) -> list[str]:
-    """List TraceLens' system bottlenecks one line each and point at their fixes; empty when the report has none."""
-    if not findings:
-        return []
-    return [
-        "**System bottlenecks (TraceLens, largest share of GPU time first):**",
-        "",
-        *(f"- {system_finding_summary(finding)}" for finding in findings),
-        "",
-        _SYSTEM_FINDINGS_GUIDE,
-        "",
-    ]
+    for kernel in hot:
+        cells = [str(kernel.get(column) or "") for column in _HOT_KERNEL_COLUMNS]
+        gpu_pct = kernel.get("gpu_pct")
+        cells[0] = f"`{cells[0]}`"
+        cells[5] = f"{float(gpu_pct):.2f}%" if isinstance(gpu_pct, (int, float)) else "—"
+        rows.append(f"| {' | '.join(cells)} |")
+    return [*rows, ""]
 
 
 def _no_snapshot(framework: str) -> str:
@@ -179,7 +142,7 @@ def roofline_evidence_section(inp: SpecialistPromptInputs) -> list[str]:
 
     snap_id = ev.get("roofline_snapshot_id")
     if snap_id is not None:
-        rows.append(f"**TraceLens snapshot #{snap_id}**")
+        rows.append(f"**Roofline snapshot #{snap_id}**")
         rows.append("")
 
     summary = ev.get("executive_summary")
@@ -203,31 +166,14 @@ def roofline_evidence_section(inp: SpecialistPromptInputs) -> list[str]:
 
     hot = ev.get("hot_kernels_top15")
     if hot:
-        rows.append("**Top hot kernels (kernel_id | name | gpu_pct | bottleneck | source_file):**")
-        rows.append("")
-        rows.append("| kernel_id | name | gpu_pct | bottleneck | source_file |")
-        rows.append("|---|---|---:|---|---|")
-        for k in hot:
-            kid = str(k.get("kernel_id") or "")
-            name = str(k.get("name") or "")
-            gpu_pct = k.get("gpu_pct")
-            gpu_pct_str = f"{float(gpu_pct):.2f}%" if isinstance(gpu_pct, (int, float)) else "—"
-            bottleneck = str(k.get("bottleneck") or "")
-            src = str(k.get("source_file") or "")
-            rows.append(f"| `{kid}` | {name} | {gpu_pct_str} | {bottleneck} | {src} |")
-        rows.append("")
+        rows.extend(_hot_kernel_table(hot))
 
     directive = _vendor_substitution_directive(hot)
     if directive:
         rows.extend(directive)
         rows.append("")
 
-    rows.extend(_fusion_findings_rows(ev.get("fusion_findings")))
-    rows.extend(_system_findings_rows(ev.get("system_findings")))
-
     analysis_path = ev.get("analysis_md_path")
     if analysis_path:
-        is_md = Path(analysis_path).suffix == ".md"
-        guide = _ANALYSIS_MD_READ_GUIDE if is_md else "Use the `Read` tool on this path for the full TraceLens report."
-        rows += [f"**Full {'analysis.md' if is_md else 'TraceLens report'} path:** `{analysis_path}`", "", guide]
+        rows += [f"**Trace digest path:** `{analysis_path}`", "", _DIGEST_READ_GUIDE]
     return rows

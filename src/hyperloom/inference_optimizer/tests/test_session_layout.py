@@ -213,8 +213,8 @@ def test_deps_cache_root_honours_explicit_override(tmp_path, monkeypatch):
 def test_resolve_dep_dir_prefers_env_var(tmp_path, monkeypatch):
     # The installer-exported env var is the exact, preferred checkout.
     monkeypatch.setenv("HYPERLOOM_CACHE_DIR", str(tmp_path / "cache"))
-    monkeypatch.setenv("TRACELENS_ROOT", str(tmp_path / "operator-tl"))
-    assert paths.resolve_dep_dir("TraceLens", "TRACELENS_ROOT") == tmp_path / "operator-tl"
+    monkeypatch.setenv("GEAK_ROOT", str(tmp_path / "operator-geak"))
+    assert paths.resolve_dep_dir("GEAK", "GEAK_ROOT") == tmp_path / "operator-geak"
 
 
 def test_resolve_dep_dir_globs_pinned_checkout_when_env_unset(tmp_path, monkeypatch):
@@ -222,11 +222,10 @@ def test_resolve_dep_dir_globs_pinned_checkout_when_env_unset(tmp_path, monkeypa
     # env var must still resolve that checkout, not the bare path the installer
     # never created (the #3 regression).
     monkeypatch.setenv("HYPERLOOM_CACHE_DIR", str(tmp_path / "cache"))
-    monkeypatch.delenv("TRACELENS_ROOT", raising=False)
-    pinned = tmp_path / "cache" / "TraceLens@deadbeef"
+    monkeypatch.delenv("GEAK_ROOT", raising=False)
+    pinned = tmp_path / "cache" / "GEAK@deadbeef"
     pinned.mkdir(parents=True)
-    assert paths.resolve_dep_dir("TraceLens", "TRACELENS_ROOT") == pinned
-    assert paths.tracelens_root() == pinned  # rides the same resolver
+    assert paths.resolve_dep_dir("GEAK", "GEAK_ROOT") == pinned
 
 
 def test_resolve_dep_dir_picks_newest_pinned_checkout(tmp_path, monkeypatch):
@@ -248,21 +247,6 @@ def test_resolve_dep_dir_falls_back_to_bare_when_no_pinned(tmp_path, monkeypatch
     monkeypatch.setenv("HYPERLOOM_CACHE_DIR", str(tmp_path / "cache"))
     monkeypatch.delenv("GEAK_ROOT", raising=False)
     assert paths.resolve_dep_dir("GEAK", "GEAK_ROOT") == tmp_path / "cache" / "GEAK"
-
-
-# TraceLens root resolution: trace analysis resolves the
-# same checkout as install.sh even when TRACELENS_ROOT was not inherited.
-def test_tracelens_root_derives_from_cache_root_when_env_unset(tmp_path, monkeypatch):
-    monkeypatch.delenv("TRACELENS_ROOT", raising=False)
-    monkeypatch.setenv("HYPERLOOM_CACHE_DIR", str(tmp_path / "cache"))
-    expected = tmp_path / "cache" / "TraceLens"
-    assert paths.tracelens_root() == expected
-
-
-def test_tracelens_root_honours_explicit_override(tmp_path, monkeypatch):
-    monkeypatch.setenv("TRACELENS_ROOT", str(tmp_path / "operator-tracelens"))
-    monkeypatch.setenv("HYPERLOOM_CACHE_DIR", str(tmp_path / "ignored"))
-    assert paths.tracelens_root() == tmp_path / "operator-tracelens"
 
 
 def test_write_manifest_writes_v1_schema(tmp_path, monkeypatch):

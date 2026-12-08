@@ -60,6 +60,43 @@ def _spec(tmp_path, **kw) -> RewriteSpec:
 # ── prompts.build_port_program_md ────────────────────────────────────────────
 
 
+def test_port_program_md_embeds_driver_source_and_contract(tmp_path):
+    s = _spec(tmp_path)
+    driver = tmp_path / "driver.py"
+    driver.write_text("# DRIVER_MARKER\nprint('drive')\n")
+    md = prompts.build_port_program_md(s, str(driver))
+    assert "build_softmax_module" in md  # interface contract
+    assert "DRIVER_MARKER" in md  # driver embedded read-only
+    assert "def softmax(x)" in md  # source embedded read-only
+    assert "source host entry `softmax`" in md  # entry hint present
+
+
+@pytest.mark.parametrize(
+    ("language", "fence", "banned"),
+    [
+        ("triton", "```python", "Triton, torch"),
+        ("hip", "```cpp", "HIP, torch"),
+        ("cuda", "```cpp", "CUDA, torch"),
+    ],
+)
+def test_port_program_md_describes_the_source_in_its_own_language(
+    tmp_path,
+    language,
+    fence,
+    banned,
+):
+    """A HIP kernel fenced as ``python``, and a rule naming only Triton, both misled the agent in the block it reads most closely."""
+    s = _spec(tmp_path)
+    s.source_language = language
+    driver = tmp_path / "driver.py"
+    driver.write_text("print('drive')\n")
+
+    md = prompts.build_port_program_md(s, str(driver))
+
+    assert fence in md
+    assert f"Do NOT call {banned}" in md
+
+
 def test_port_program_md_stays_language_neutral_when_none_is_known(tmp_path):
     s = _spec(tmp_path)
     driver = tmp_path / "driver.py"
@@ -85,6 +122,36 @@ def test_port_program_md_handles_missing_and_oversized(tmp_path):
 
 
 # ── optimize: forge-loop launch + result trust ───────────────────────────────
+
+
+def test_optimize_announced_experiment_id():
+    assert optimize._announced_experiment_id("x\nExperiment: abc123\ny") == "abc123"
+    assert optimize._announced_experiment_id("no id here") is None
+
+
+def test_optimize_does_not_forward_shapes_to_forge_loop(tmp_path, monkeypatch):
+    captured = {}
+
+    def fake_popen(command, **_kwargs):
+        captured["command"] = command
+        return _FakeProc(
+            [
+                '__FORGE_RESULT__{"best_ms": 0.7}__FORGE_RESULT__\n',
+            ]
+        )
+
+    monkeypatch.setattr(optimize.subprocess, "Popen", fake_popen)
+    result = optimize.run_optimize(
+        _spec(tmp_path),
+        "driver.py",
+        Config.from_env(workspace=str(tmp_path)),
+        optimize.OptimizeRequest(str(tmp_path), result_json=str(tmp_path / "missing.json")),
+    )
+
+    assert result["best_ms"] == 0.7
+    assert "--shapes-json" not in captured["command"]
+    assert "--no-experience-kb" in captured["command"]
+    assert "--no-prepare-task" in captured["command"]
 
 
 class _FakeProc:
@@ -128,6 +195,24 @@ def test_optimize_anchors_the_loop_on_the_source_when_given_its_timings(tmp_path
     }
 
 
+def test_optimize_leaves_the_loop_on_its_own_baseline_when_not_given_one(tmp_path, monkeypatch):
+    """The anchor is optional: without it the loop keeps measuring its own, as every other caller expects."""
+    captured = {}
+
+    def fake_popen(command, **_kwargs):
+        captured["command"] = command
+        return _FakeProc(["Experiment: EXP-NOANCHOR\n"])
+
+    monkeypatch.setattr(optimize.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(optimize, "_restore_best_kernel", lambda *a, **k: None)
+    optimize.run_optimize(
+        _spec(tmp_path), "driver.py", Config.from_env(workspace=str(tmp_path)), optimize.OptimizeRequest(str(tmp_path))
+    )
+
+    assert "--baseline-json" not in captured["command"]
+    assert not (tmp_path / "forge_loop_baseline.json").exists()
+
+
 @pytest.mark.parametrize(("requested", "passed"), [({}, "off"), ({"roofline_ceiling": True}, "on")])
 def test_optimize_spells_the_roofline_switch_out_for_the_nested_loop(tmp_path, monkeypatch, requested, passed):
     """Spelled out even when off, so the loop never falls back on a default this caller did not choose."""
@@ -149,6 +234,63 @@ def test_optimize_spells_the_roofline_switch_out_for_the_nested_loop(tmp_path, m
     command = captured["command"]
     assert command.count("--roofline-ceiling") == 1
     assert command[command.index("--roofline-ceiling") + 1] == passed
+
+
+def test_run_rewrite_hands_the_source_timings_to_optimize(tmp_path, monkeypatch):
+    """Without them every score the loop reports would divide by the port instead of the source."""
+    src = tmp_path / "softmax.py"
+    src.write_text("def softmax(x):\n    return x\n")
+    driver = tmp_path / "driver.py"
+    driver.write_text("print('drive')\n")
+    _wire_stub_pipeline(monkeypatch, port_ok=True, best_ms=0.5, source_ms=1.0)
+    seen = {}
+
+    def capture_optimize(_spec, _driver_path, _config, request):
+        seen["request"] = request
+        return {"best_ms": 0.4, "mean_case_speedup": 2.5, "best_commit": "flydsl-best"}
+
+    monkeypatch.setattr(runner, "run_optimize", capture_optimize)
+    out = runner.run_rewrite(
+        RewriteRun(
+            RewriteSubject("softmax", str(src), ["softmax"]),
+            DriverSetup(str(driver)),
+            RewriteWorkspace(str(tmp_path), str(tmp_path / "exp")),
+        ),
+        Config.from_env(workspace=str(tmp_path)),
+    )
+
+    assert seen["request"].source_ms == pytest.approx(1.0)
+    assert seen["request"].source_case_ms == {"case0": 1.0}
+    # Anchored on the source, the loop's own score is what the run publishes.
+    assert out["speedup"] == pytest.approx(2.5)
+    # Nobody asked for a ceiling, so the loop is not handed one to estimate.
+    assert seen["request"].roofline_ceiling is False
+
+
+def test_run_rewrite_hands_the_roofline_switch_to_optimize(tmp_path, monkeypatch):
+    src = tmp_path / "softmax.py"
+    src.write_text("def softmax(x):\n    return x\n")
+    driver = tmp_path / "driver.py"
+    driver.write_text("print('drive')\n")
+    _wire_stub_pipeline(monkeypatch, port_ok=True, best_ms=0.5, source_ms=1.0)
+    seen = {}
+
+    def capture_optimize(_spec, _driver_path, _config, request):
+        seen["request"] = request
+        return {"best_ms": 0.4, "mean_case_speedup": 2.5, "best_commit": "flydsl-best"}
+
+    monkeypatch.setattr(runner, "run_optimize", capture_optimize)
+    runner.run_rewrite(
+        RewriteRun(
+            RewriteSubject("softmax", str(src), ["softmax"]),
+            DriverSetup(str(driver)),
+            RewriteWorkspace(str(tmp_path), str(tmp_path / "exp")),
+            roofline_ceiling=True,
+        ),
+        Config.from_env(workspace=str(tmp_path)),
+    )
+
+    assert seen["request"].roofline_ceiling is True
 
 
 def test_optimize_trusts_result_json_by_experiment_id(tmp_path, monkeypatch):
@@ -241,6 +383,30 @@ def test_optimize_hands_over_every_new_best_exactly_once(tmp_path, monkeypatch):
     assert out["best_commit"] == "c3"
 
 
+def test_optimize_hands_over_a_best_recorded_after_the_last_poll(tmp_path, monkeypatch):
+    """The final KEEP can land between the last poll and the loop's exit."""
+    rj = tmp_path / "res.json"
+    rj.write_text(json.dumps({"experiment_id": "EXP-LATE", "best_ms": 4.0, "best_commit": "final"}))
+    monkeypatch.setattr(
+        optimize.subprocess,
+        "Popen",
+        _fake_popen(["Experiment: EXP-LATE\n"]),
+    )
+    monkeypatch.setattr(optimize, "_restore_best_kernel", lambda *a, **k: None)
+    seen = []
+
+    optimize.run_optimize(
+        _spec(tmp_path),
+        "driver.py",
+        Config.from_env(workspace=str(tmp_path)),
+        optimize.OptimizeRequest(
+            str(tmp_path), result_json=str(rj), on_new_best=lambda payload: seen.append(payload["best_commit"])
+        ),
+    )
+
+    assert seen == ["final"]
+
+
 def test_optimize_never_hands_over_another_run_s_result(tmp_path, monkeypatch):
     """A stale result file must not be published as this run's progress."""
     rj = tmp_path / "res.json"
@@ -308,6 +474,32 @@ def _record_loop_usage(experiments_dir, experiment_id, usage):
     tracker.set_llm_usage(experiment_id, usage)
 
 
+def test_optimize_recovers_the_loop_ledger_from_its_experiment_record(tmp_path, monkeypatch):
+    """A run that keeps nothing writes no result file, and its whole spend used to go unreported."""
+    _record_loop_usage(
+        str(tmp_path),
+        "EXP-NOKEEP",
+        {"input_tokens": 400, "output_tokens": 60, "total_cost_usd": 2.0, "calls": 4},
+    )
+    monkeypatch.setattr(
+        optimize.subprocess,
+        "Popen",
+        _fake_popen(["Experiment: EXP-NOKEEP\n", "no keep here\n"], returncode=-15),
+    )
+    monkeypatch.setattr(optimize, "_restore_best_kernel", lambda *a, **k: None)
+
+    out = optimize.run_optimize(
+        _spec(tmp_path),
+        "driver.py",
+        Config.from_env(workspace=str(tmp_path)),
+        optimize.OptimizeRequest(str(tmp_path), result_json=str(tmp_path / "never-written.json")),
+    )
+
+    assert out["llm_usage"]["input_tokens"] == 400
+    assert out["llm_usage"]["calls"] == 4
+    assert "llm_usage_complete" not in out
+
+
 def test_optimize_prefers_the_furthest_along_ledger_snapshot(tmp_path, monkeypatch):
     """The result file stops at the last KEEP; the experiment record keeps going, and the two never sum."""
     rj = tmp_path / "res.json"
@@ -337,6 +529,32 @@ def test_optimize_prefers_the_furthest_along_ledger_snapshot(tmp_path, monkeypat
 
     assert out["llm_usage"] == {"input_tokens": 300, "calls": 3}
     assert "llm_usage_complete" not in out
+
+
+def test_optimize_marks_a_cleanly_finished_ledger_complete(tmp_path, monkeypatch):
+    rj = tmp_path / "res.json"
+    rj.write_text(
+        json.dumps(
+            {
+                "experiment_id": "EXP-DONE",
+                "best_ms": 0.5,
+                "llm_usage": {"input_tokens": 500, "calls": 5},
+            }
+        )
+    )
+    _record_loop_usage(str(tmp_path), "EXP-DONE", {"input_tokens": 500, "calls": 5})
+    monkeypatch.setattr(optimize.subprocess, "Popen", _fake_popen(["Experiment: EXP-DONE\n"]))
+    monkeypatch.setattr(optimize, "_restore_best_kernel", lambda *a, **k: None)
+
+    out = optimize.run_optimize(
+        _spec(tmp_path),
+        "driver.py",
+        Config.from_env(workspace=str(tmp_path)),
+        optimize.OptimizeRequest(str(tmp_path), result_json=str(rj)),
+    )
+
+    assert out["llm_usage"] == {"input_tokens": 500, "calls": 5}
+    assert out["llm_usage_complete"] is True
 
 
 def test_optimize_no_trusted_result_returns_empty(tmp_path, monkeypatch):
@@ -369,6 +587,12 @@ def _run_with_launch_failure(tmp_path, monkeypatch, failure: BaseException) -> d
 )
 def test_optimize_returns_empty_on_launch_failure(tmp_path, monkeypatch, failure):
     assert _run_with_launch_failure(tmp_path, monkeypatch, failure) == {}
+
+
+@pytest.mark.parametrize("run", [_run_with_new_best_handler, _run_with_launch_failure], ids=lambda run: run.__name__)
+def test_optimize_propagates_an_unexpected_error(tmp_path, monkeypatch, run):
+    with pytest.raises(TypeError, match="^seam drifted$"):
+        run(tmp_path, monkeypatch, TypeError("seam drifted"))
 
 
 def test_optimize_cutoff_terminates_loop_and_restores_port_kernel(
@@ -421,6 +645,45 @@ def test_optimize_cutoff_terminates_loop_and_restores_port_kernel(
 # ── runner: git helper + setup-failure + end-to-end wiring ───────────────────
 
 
+def test_rewrite_runner_missing_gpu_type_does_not_block_setup(
+    tmp_path,
+):
+    experiments = tmp_path / "experiments"
+    config = Config.from_env(workspace=str(tmp_path), agent_precheck=False)
+    config.gpu_type = ""
+
+    result = runner.run_rewrite(
+        RewriteRun(
+            RewriteSubject("softmax", str(tmp_path / "missing.py"), []),
+            DriverSetup(str(tmp_path / "driver.py")),
+            RewriteWorkspace(str(tmp_path), str(experiments)),
+        ),
+        config,
+    )
+
+    assert result["failure_class"] == runner.SOURCE_KERNEL_MISSING
+    assert experiments.is_dir()
+
+
+def test_rewrite_runner_can_disable_kb_without_gpu_type(tmp_path):
+    experiments = tmp_path / "experiments"
+    config = Config.from_env(workspace=str(tmp_path), agent_precheck=False)
+    config.gpu_type = ""
+
+    result = runner.run_rewrite(
+        RewriteRun(
+            RewriteSubject("softmax", str(tmp_path / "missing.py"), []),
+            DriverSetup(str(tmp_path / "driver.py")),
+            RewriteWorkspace(str(tmp_path), str(experiments)),
+            rewrite_kb_enabled=False,
+        ),
+        config,
+    )
+
+    assert result["failure_class"] == runner.SOURCE_KERNEL_MISSING
+    assert experiments.is_dir()
+
+
 def test_ensure_git_committed_leaves_the_caller_branch_untouched(tmp_path):
     subprocess.run(["git", "-C", str(tmp_path), "init", "-q"], check=True)
     subprocess.run(["git", "-C", str(tmp_path), "config", "user.email", "t@e.com"], check=True)
@@ -466,6 +729,27 @@ def test_ensure_git_committed_leaves_the_caller_branch_untouched(tmp_path):
 
     assert current == "forge-rewrite-optimize"
     assert caller_now == caller_head
+    assert (
+        subprocess.run(
+            ["git", "-C", str(tmp_path), "ls-files", "--error-unmatch", "--", f"{attempt.relative_root}/kernel.py"],
+            capture_output=True,
+        ).returncode
+        == 0
+    )
+
+
+def test_ensure_git_committed_tracks_an_ignored_producer_path(tmp_path):
+    subprocess.run(["git", "-C", str(tmp_path), "init", "-q"], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "config", "user.email", "t@e.com"], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "config", "user.name", "T"], check=True)
+    # A caller ignoring dot-directories must not silently disable keep/revert.
+    (tmp_path / ".gitignore").write_text(".forge_rewrite/\n")
+    attempt = create_attempt_workspace(tmp_path)
+    candidate = attempt.candidate_path("kernel.py")
+    candidate.write_text("import flydsl\n")
+
+    runner._ensure_git_committed(str(tmp_path), "port", [str(candidate)])
+
     assert (
         subprocess.run(
             ["git", "-C", str(tmp_path), "ls-files", "--error-unmatch", "--", f"{attempt.relative_root}/kernel.py"],
@@ -556,6 +840,27 @@ def test_run_rewrite_ingest_error_is_scorable(tmp_path, monkeypatch, capsys):
     assert out["port_ok"] is False
     assert out["failure_class"] == runner.INGEST_FAILED
     assert report.SENTINEL in capsys.readouterr().out
+
+
+def test_run_rewrite_optimize_no_best_falls_back_to_port_baseline(tmp_path, monkeypatch):
+    src = tmp_path / "softmax.py"
+    src.write_text("def softmax(x):\n    return x\n")
+    driver = tmp_path / "driver.py"
+    driver.write_text("print('drive')\n")
+    _wire_stub_pipeline(monkeypatch, port_ok=True, best_ms=0.4, source_ms=1.0)
+    # OPTIMIZE returns no best -> the final result falls back to the port baseline.
+    monkeypatch.setattr(runner, "run_optimize", lambda *a, **k: {})
+    out = runner.run_rewrite(
+        RewriteRun(
+            RewriteSubject("softmax", str(src), ["softmax"]),
+            DriverSetup(str(driver)),
+            RewriteWorkspace(str(tmp_path), str(tmp_path / "exp")),
+        ),
+        Config.from_env(workspace=str(tmp_path)),
+    )
+    assert out["port_ok"] is True
+    assert out["flydsl_best_ms"] == 0.4
+    assert out["speedup"] == pytest.approx(2.5)
 
 
 def test_run_rewrite_rejects_a_driver_without_ref_bench_mode_before_porting(
@@ -707,6 +1012,21 @@ def test_run_rewrite_setup_failure_missing_source(tmp_path, capsys):
     assert out["port_ok"] is False and out["correct"] is False
     assert out["failure_class"] == runner.SOURCE_KERNEL_MISSING
     assert report.SENTINEL in capsys.readouterr().out
+
+
+def test_run_rewrite_setup_failure_missing_driver(tmp_path, capsys):
+    src = tmp_path / "softmax.py"
+    src.write_text("def softmax(x):\n    return x\n")
+    out = runner.run_rewrite(
+        RewriteRun(
+            RewriteSubject("softmax", str(src), ["softmax"]),
+            DriverSetup(str(tmp_path / "absent_driver.py"), prepare_driver=False),
+            RewriteWorkspace(str(tmp_path), str(tmp_path / "exp")),
+        ),
+        Config.from_env(workspace=str(tmp_path)),
+    )
+    assert out["port_ok"] is False
+    assert out["failure_class"] == driver_contract.DRIVER_MISSING
 
 
 def test_run_rewrite_prepares_a_missing_driver_before_port(
@@ -881,6 +1201,17 @@ def _capture_kb_writes(monkeypatch) -> list[dict]:
     return writes
 
 
+def test_applyback_is_required_by_default(tmp_path, monkeypatch):
+    """The framework patch stays part of a default run's success."""
+    src, driver, head = _rewrite_repo(tmp_path)
+    _wire_stub_pipeline(monkeypatch, port_ok=True, best_ms=0.5, source_ms=1.0)
+    out = _run_rewrite_in(tmp_path, src, driver)
+    assert out["applyback_required"] is True and out["applyback_ok"] is True
+    assert out["base_commit"] == ""  # the stub publishes no base commit of its own
+    assert out["best_commit"] == "framework-best" != out["flydsl_best_commit"]
+    assert out["budget_policy"]["applyback_reserve_sec"] == 1200
+
+
 def test_declined_applyback_skips_the_stage_and_returns_its_reserve(tmp_path, monkeypatch, capsys):
     """Declining the patch must not run the stage nor judge the run on it."""
     src, driver, head = _rewrite_repo(tmp_path)
@@ -932,6 +1263,81 @@ def test_run_rewrite_happy_path_reports_speedup(tmp_path, monkeypatch, capsys):
     assert out["changed_files"] == ["framework/op.py"]
     assert report.SENTINEL in capsys.readouterr().out
     assert rj.exists()
+
+
+def test_run_rewrite_reports_total_usage_across_local_and_forge_loop_agents(
+    tmp_path,
+    monkeypatch,
+):
+    src = tmp_path / "softmax.py"
+    src.write_text("def softmax(x):\n    return x\n")
+    driver = tmp_path / "driver.py"
+    driver.write_text("print('drive')\n")
+    _wire_stub_pipeline(monkeypatch, port_ok=True, best_ms=0.5, source_ms=1.0)
+    seen_usage = []
+
+    async def counted_port(spec, driver_path, config, request, **kwargs):
+        del spec, driver_path, config
+        usage = kwargs["usage"]
+        seen_usage.append(usage)
+        usage.add_usage(
+            {"input_tokens": 10, "output_tokens": 2},
+            total_cost_usd=0.1,
+        )
+        return port_loop.PortResult(ok=True, attempts=1, snr_db=143.0)
+
+    def counted_applyback(*args, **kwargs):
+        del args
+        usage = kwargs["usage"]
+        seen_usage.append(usage)
+        usage.add_usage(
+            {"input_tokens": 20, "output_tokens": 4},
+            total_cost_usd=0.2,
+        )
+        return ApplybackResult(ok=True)
+
+    monkeypatch.setattr(runner, "run_port_loop", counted_port)
+    monkeypatch.setattr(
+        runner,
+        "run_optimize",
+        lambda *args, **kwargs: {
+            "best_ms": 0.5,
+            "experiment_id": "E",
+            "llm_usage": {
+                "input_tokens": 100,
+                "output_tokens": 30,
+                "cache_creation_input_tokens": 8,
+                "cache_read_input_tokens": 40,
+                "total_cost_usd": 1.0,
+                "cost_available": True,
+                "cost_source": "provider",
+                "calls": 3,
+            },
+            "llm_usage_complete": True,
+        },
+    )
+    monkeypatch.setattr(runner, "generate_applyback_patch", counted_applyback)
+
+    out = runner.run_rewrite(
+        RewriteRun(
+            RewriteSubject("softmax", str(src), ["softmax"]),
+            DriverSetup(str(driver)),
+            RewriteWorkspace(str(tmp_path), str(tmp_path / "exp")),
+        ),
+        Config.from_env(workspace=str(tmp_path)),
+    )
+
+    assert seen_usage[0] is seen_usage[1]
+    assert out["llm_usage"] == {
+        "input_tokens": 130,
+        "output_tokens": 36,
+        "cache_creation_input_tokens": 8,
+        "cache_read_input_tokens": 40,
+        "total_cost_usd": 1.3,
+        "cost_available": True,
+        "cost_source": "provider",
+        "calls": 5,
+    }
 
 
 def test_run_rewrite_publishes_partial_usage_when_the_forge_loop_ledger_is_truncated(
@@ -1055,6 +1461,56 @@ def test_run_rewrite_keeps_the_candidate_out_of_the_workspace_root(
     assert str(Path(seeded["path"]).parent) in os.environ["PYTHONPATH"]
 
 
+def test_run_rewrite_never_reuses_a_previous_attempts_kernel(tmp_path, monkeypatch):
+    src = tmp_path / "softmax.py"
+    src.write_text("def softmax(x):\n    return x\n")
+    driver = tmp_path / "driver.py"
+    driver.write_text("print('drive')\n")
+    stale = tmp_path / ".forge_rewrite" / "20200101-000000-deadbeef"
+    stale.mkdir(parents=True)
+    (stale / "kernel.py").write_text("# a previous run's finished port\n")
+    seeded: dict = {}
+    _wire_stub_pipeline(monkeypatch, port_ok=True, best_ms=0.5, source_ms=1.0)
+
+    async def capture_candidate(spec, *args, **kwargs):
+        seeded["path"] = spec.flydsl_kernel
+        return port_loop.PortResult(ok=True, attempts=1, snr_db=143.0)
+
+    monkeypatch.setattr(runner, "run_port_loop", capture_candidate)
+    runner.run_rewrite(
+        RewriteRun(
+            RewriteSubject("softmax", str(src), ["softmax"]),
+            DriverSetup(str(driver)),
+            RewriteWorkspace(str(tmp_path), str(tmp_path / "exp")),
+        ),
+        Config.from_env(workspace=str(tmp_path)),
+    )
+
+    assert Path(seeded["path"]).parent != stale
+    assert "previous run" not in Path(seeded["path"]).read_text()
+    assert (stale / "kernel.py").read_text() == "# a previous run's finished port\n"
+
+
+def test_run_rewrite_declares_temporary_paths_on_every_outcome(tmp_path, monkeypatch):
+    src = tmp_path / "softmax.py"
+    src.write_text("def softmax(x):\n    return x\n")
+    driver = tmp_path / "driver.py"
+    driver.write_text("print('drive')\n")
+    _wire_stub_pipeline(monkeypatch, port_ok=False, best_ms=0.5, source_ms=1.0)
+    failed = runner.run_rewrite(
+        RewriteRun(
+            RewriteSubject("softmax", str(src), ["softmax"]),
+            DriverSetup(str(driver)),
+            RewriteWorkspace(str(tmp_path), str(tmp_path / "exp")),
+        ),
+        Config.from_env(workspace=str(tmp_path)),
+    )
+
+    assert failed["port_ok"] is False
+    assert len(failed["temporary_paths"]) == 1
+    assert failed["temporary_paths"][0].startswith(".forge_rewrite/")
+
+
 def test_run_rewrite_declares_no_temporary_paths_before_it_creates_any(tmp_path):
     # A workspace that cannot host an attempt directory fails before making one.
     blocked = tmp_path / "workspace"
@@ -1142,6 +1598,80 @@ def test_run_rewrite_interim_result_claims_no_framework_best(tmp_path, monkeypat
     assert interim["patch_path"] == ""
 
 
+def test_run_rewrite_interim_result_claims_the_mean_of_case_ratios(tmp_path, monkeypatch):
+    src = tmp_path / "softmax.py"
+    src.write_text("def softmax(x):\n    return x\n")
+    driver = tmp_path / "driver.py"
+    driver.write_text("print('drive')\n")
+    # Shapes two orders of magnitude apart, where the equal-weight mean and the ratio of aggregates disagree.
+    source_case_ms = {"small": 1.0, "big": 100.0}
+    candidate_case_ms = {"small": 0.25, "big": 90.0}
+    _wire_stub_pipeline(monkeypatch, port_ok=True, best_ms=90.25, source_ms=101.0)
+    monkeypatch.setattr(
+        runner.driver_contract,
+        "preflight_reference",
+        lambda *a, **k: driver_contract.PreflightReport(
+            ok=True,
+            timing_ms=101.0,
+            timing_metric="median_ms",
+            case_ids=tuple(source_case_ms),
+            case_ms=dict(source_case_ms),
+        ),
+    )
+    monkeypatch.setattr(
+        runner.driver_contract,
+        "preflight_candidate",
+        lambda *a, **k: driver_contract.PreflightReport(
+            ok=True,
+            timing_ms=90.25,
+            timing_metric="median_ms",
+            case_ids=tuple(candidate_case_ms),
+            case_ms=dict(candidate_case_ms),
+        ),
+    )
+    result_json = tmp_path / "result.json"
+    interim: dict = {}
+
+    def capture_interim(*args, **kwargs):
+        interim.update(json.loads(result_json.read_text()))
+        return {"best_ms": 80.0, "mean_case_speedup": 3.0, "best_commit": "flydsl-best"}
+
+    monkeypatch.setattr(runner, "run_optimize", capture_interim)
+    runner.run_rewrite(
+        RewriteRun(
+            RewriteSubject("softmax", str(src), ["softmax"]),
+            DriverSetup(str(driver)),
+            RewriteWorkspace(str(tmp_path), str(tmp_path / "exp")),
+            result_json=str(result_json),
+        ),
+        Config.from_env(workspace=str(tmp_path)),
+    )
+
+    # A kill during OPTIMIZE leaves this file as the run's whole claim, so it states the metric the run is graded
+    # on. The two wall times travel with it as evidence, and their ratio is a different number.
+    assert interim["speedup"] == pytest.approx((1.0 / 0.25 + 100.0 / 90.0) / 2)
+    assert interim["speedup"] != pytest.approx(101.0 / 90.25)
+    assert interim["source_ms"] == pytest.approx(101.0)
+    assert interim["flydsl_best_ms"] == pytest.approx(90.25)
+
+
+def test_run_rewrite_publishes_correct_port_before_optimize(
+    tmp_path,
+    monkeypatch,
+):
+    _wire_stub_pipeline(monkeypatch, port_ok=True, best_ms=1.5, source_ms=1.0)
+    writes = _capture_kb_writes(monkeypatch)
+
+    out = _run_softmax_rewrite(tmp_path)
+
+    assert out["port_ok"] is True
+    assert len(writes) == 2
+    # The port is slower than the source it replaces (1.5 ms against 1.0 ms) and is published anyway: correctness is
+    # what makes it reusable, and banking it is what lets the next run skip PORT.
+    assert writes[0]["flydsl_ms"] == 1.5
+    assert writes[0]["source_ms"] == 1.0
+
+
 def test_run_rewrite_publishes_each_keep_from_its_own_commit(tmp_path, monkeypatch):
     """Each KEEP is banked, from the commit, under one name for the run.
 
@@ -1226,6 +1756,26 @@ def test_run_rewrite_records_accuracy_only_for_the_artifact_it_measured(
     assert final["snr_db"] is None
 
 
+def test_run_rewrite_keeps_the_port_reading_when_optimize_never_moved_the_best(
+    tmp_path,
+    monkeypatch,
+):
+    """A fallback to the ported commit still describes the artifact PORT measured.
+
+    With no best of its own the run's final record names the port commit and, sharing that name, replaces the record
+    PORT wrote. Dropping the reading here would erase a measurement that was genuinely taken.
+    """
+    # The default OPTIMIZE stub reports no best_commit, so the run falls back.
+    _wire_stub_pipeline(monkeypatch, port_ok=True, best_ms=1.5, source_ms=1.0)
+    writes = _capture_kb_writes(monkeypatch)
+
+    _run_softmax_rewrite(tmp_path)
+
+    port, final = writes
+    assert final["session_key"] == port["session_key"]
+    assert final["snr_db"] == port["snr_db"] == 143.0
+
+
 def test_run_rewrite_skips_a_keep_whose_commit_lacks_the_kernel(tmp_path, monkeypatch):
     """An unreadable commit costs the publication, not the run."""
     _wire_stub_pipeline(monkeypatch, port_ok=True, best_ms=1.5, source_ms=1.0)
@@ -1249,6 +1799,54 @@ def test_run_rewrite_skips_a_keep_whose_commit_lacks_the_kernel(tmp_path, monkey
     # PORT session and lands on its record rather than beside it.
     assert len(writes) == 2
     assert writes[1]["session_key"] == writes[0]["session_key"]
+
+
+def test_run_rewrite_port_failure_short_circuits(tmp_path, monkeypatch, capsys):
+    src = tmp_path / "softmax.py"
+    src.write_text("def softmax(x):\n    return x\n")
+    driver = tmp_path / "driver.py"
+    driver.write_text("print('drive')\n")
+    _wire_stub_pipeline(monkeypatch, port_ok=False)
+    out = runner.run_rewrite(
+        RewriteRun(
+            RewriteSubject("softmax", str(src), ["softmax"]),
+            DriverSetup(str(driver)),
+            RewriteWorkspace(str(tmp_path), str(tmp_path / "exp")),
+        ),
+        Config.from_env(workspace=str(tmp_path)),
+    )
+    assert out["port_ok"] is False
+    assert report.SENTINEL in capsys.readouterr().out
+
+
+def test_run_rewrite_skips_forge_loop_when_port_reaches_finalization_reserve(
+    tmp_path,
+    monkeypatch,
+):
+    clock = {"now": 0.0}
+    monkeypatch.setattr(runner.time, "time", lambda: clock["now"])
+    _stub_preflight(monkeypatch)
+
+    async def port_until_cutoff(*args, **kwargs):
+        clock["now"] = 101.0
+        return port_loop.PortResult(ok=True, attempts=1, snr_db=100.0)
+
+    monkeypatch.setattr(runner, "run_port_loop", port_until_cutoff)
+    monkeypatch.setattr(runner, "_ensure_git_committed", lambda *a, **k: None)
+
+    def unexpected_optimize(*args, **kwargs):
+        raise AssertionError("forge-loop must not start in the finalization reserve")
+
+    monkeypatch.setattr(runner, "run_optimize", unexpected_optimize)
+    monkeypatch.setattr(
+        runner,
+        "generate_applyback_patch",
+        lambda *a, **k: ApplybackResult(ok=True, patch_path="/tmp/forge.patch"),
+    )
+
+    out = _run_softmax_rewrite(tmp_path, budget=RewriteBudget(deadline_unix=1300.0))
+    assert out["success"] is True
+    assert out["best_ms"] is None
 
 
 def test_run_rewrite_skips_port_after_validated_kb_warmstart(
@@ -1524,3 +2122,37 @@ def test_port_loop_does_not_create_an_agent_after_the_search_cutoff(
     assert res.ok is False
     assert res.attempts == 0
     assert "20-minute" in res.error_tail
+
+
+def test_port_loop_injects_rejected_kb_candidates_as_reference_context(
+    tmp_path,
+    monkeypatch,
+):
+    s = _spec(tmp_path)
+    (tmp_path / "driver.py").write_text("print('drive')\n")
+    import kernelforge.workflows.forge_loop.api as agent_mod
+
+    captured = {}
+
+    def make_agent(_config, setup, **kwargs):
+        captured["pre_task_context"] = setup.task.pre_task_context
+
+        async def agent(kernel_path, *args, **agent_kwargs):
+            from pathlib import Path
+
+            Path(kernel_path).write_text(_REAL_FLYDSL)
+
+        return agent
+
+    monkeypatch.setattr(agent_mod, "make_agent_fn", make_agent)
+    monkeypatch.setattr(port_loop, "run_validation_pipeline", _passing_validation)
+    res = _run(
+        port_loop.run_port_loop(
+            s,
+            str(tmp_path / "driver.py"),
+            Config.from_env(workspace=str(tmp_path)),
+            port_loop.PortRequest(pre_task_context="## Historical FlyDSL rewrite references\nREFERENCE"),
+        )
+    )
+    assert res.ok is True
+    assert "Historical FlyDSL" in captured["pre_task_context"]

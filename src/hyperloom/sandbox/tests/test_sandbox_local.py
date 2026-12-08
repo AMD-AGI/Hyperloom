@@ -413,14 +413,6 @@ def _assert_all_gone(pids: list[int]) -> None:
     assert not alive, f"processes survived: {alive}"
 
 
-def test_kill_reaps_children_grandchildren_and_a_detached_daemon(sb) -> None:
-    _start_family(sb)
-    pids = _family_pids(sb)
-    assert len(pids) == 4 and all(proctree.running(p) for p in pids)  # leader, child, grandchild, daemon
-    sb.kill()
-    _assert_all_gone(pids)
-
-
 def test_kill_reaps_the_sealed_runners_whole_tree(make) -> None:
     code = _FAMILY.replace(
         "os.environ.get('FAMILY_OUT','pids.json')", "os.environ['HYPERLOOM_SANDBOX_ROOT']+'/out/pids.json'"
@@ -447,6 +439,7 @@ def test_killing_one_sandbox_leaves_its_neighbour_running(provider) -> None:
     for sb in (victim, bystander):
         _start_family(sb)
     mine, theirs = _family_pids(victim), _family_pids(bystander)
+    assert len(mine) == 4 and all(proctree.running(p) for p in mine)  # leader, child, grandchild, daemon
     victim.kill()
     _assert_all_gone(mine)
     assert all(proctree.running(p) for p in theirs)
@@ -947,6 +940,30 @@ def test_a_tree_that_keeps_forking_past_the_window_is_unseen(monkeypatch) -> Non
     fresh = itertools.count(100)
     left = reaper._signal_until_gone(lambda: [(next(fresh), 1)], signal.SIGKILL, 0.1)
     assert left.unseen and not left.clean
+
+
+def test_a_look_slower_than_both_windows_still_signals_what_it_found(monkeypatch) -> None:
+    """A loaded host can take longer than the window and the one after it to list ``/proc`` once: what that look found
+    is signalled, not named unseen without a signal."""
+    sent: list[proctree.ProcessId] = []
+
+    def _send(processes, sig):
+        sent.extend(processes)
+        return list(processes)
+
+    monkeypatch.setattr(proctree, "signal_processes", _send)
+    window = 0.1
+    looks: list[None] = []
+
+    def _find() -> list[proctree.ProcessId]:
+        looks.append(None)
+        if len(looks) == 1:
+            time.sleep(2.5 * window)
+            return [(10, 1)]
+        return []
+
+    assert reaper._signal_until_gone(_find, signal.SIGKILL, window) == reaper.Leftovers()
+    assert sent == [(10, 1)]
 
 
 def test_withheld_cards_come_back_once_what_outlived_the_reap_is_gone(make, monkeypatch) -> None:

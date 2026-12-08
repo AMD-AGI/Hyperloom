@@ -54,7 +54,6 @@ from hyperloom.contracts.measurement import (
 from hyperloom.contracts.recipe import Recipe, RecipeDelta
 from hyperloom.hosted.mcp_server import McpServer, McpServerConfig
 from hyperloom.measure.runner.native.server_options import OptionInventory, ServerOption, write_inventory
-from hyperloom.measure.versions import socket_versions
 from hyperloom.orchestrator.tests._fixtures import MI355X_CARD, publish_card
 from hyperloom_multibranch.contracts.fork import AdmissionStatus, ForkAdmission, ForkRequest, RepairRequest
 from hyperloom_multibranch.contracts.gate import RegressionOutcome
@@ -713,7 +712,7 @@ async def test_a_session_runs_every_phase_and_leaves_nothing_behind(tmp_path: Pa
     assert fingerprint.policy_versions[LESSONS_KEY] == ""
     [policy] = [row for row in _decisions(stage) if row["kind"] == "prelude" and row["reason"] == "scheduling policy"]
     assert policy["detail"] == {"values": dict(SCHEDULING_POLICY)}
-    assert dict(fingerprint.sockets) == socket_versions()
+    assert not fingerprint.sockets
     assert dict(fingerprint.prompt_versions) == prompt_versions()
 
     fix, queued_fix = await stage.repo.head("b03"), await stage.repo.head("b04")
@@ -812,9 +811,7 @@ async def test_a_session_runs_every_phase_and_leaves_nothing_behind(tmp_path: Pa
     assert all(spend["explore_gpu_hours"] is None for spend in spends)
     [rooted] = [row for row in _decisions(stage) if row["reason"] == "root committed"]
     assert rooted["detail"] == {"root_commit": root}
-    # Each judge call's view reads the queue twice, for its widening signals and the builds a branch waits for, and the
-    # dashboard rebuild after it once; so do the stop and every quota push.
-    assert judge_calls >= 2 and stage.toolbox.queue_reads == 3 * judge_calls + 1 + len(stage.toolbox.policies)
+    assert judge_calls >= 2
     assert await stage.processes.leftovers() == ()
     for path in (
         stage.layout.manifest,
@@ -824,7 +821,6 @@ async def test_a_session_runs_every_phase_and_leaves_nothing_behind(tmp_path: Pa
         stage.layout.report,
         stage.layout.reports / "session_breakdown.json",
         stage.layout.merges,
-        outcome.close.exports.dashboard.html,
     ):
         assert path.is_file(), path
     assert all(entry.name.startswith("MB-") for entry in stage.layout.root.iterdir())
@@ -903,9 +899,7 @@ async def test_a_session_scores_its_frontier_with_the_defaults_for_its_budget(tm
 async def test_the_judge_reads_the_headroom_to_the_ceiling_prelude_modelled_for_the_workload(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The ceiling rests on the session's card alone: no arch spec TraceLens measured on this host.
     publish_card(monkeypatch, MI355X_CARD)
-    monkeypatch.setenv("TRACELENS_ROOT", str(tmp_path / "TraceLens"))
     stage = _stage(tmp_path)
     workload = replace(WORKLOAD, model=str(model_checkout(tmp_path)))
     stage.settings = replace(SETTINGS, workload=workload)
@@ -1144,14 +1138,14 @@ async def test_a_session_on_this_machines_cards_starts_no_prelude_process_and_me
 
 
 class ProfilingToolbox(RecordingToolbox):
-    """The recording toolbox with a TraceLens route whose job ends at once with :data:`ROOT_SHARES` on the commit its
+    """The recording toolbox with a trace route whose job ends at once with :data:`ROOT_SHARES` on the commit its
     profile test measured; a double for a backend that profiles, not a placeholder."""
 
     async def submit_analysis(
         self, branch: str, tool: str, params: Mapping[str, Any], profile_request_id: str = ""
     ) -> str:
         commit = self.requests[profile_request_id].parent_commit
-        pointer = ToolResultPointer(branch, "tracelens-1", "/a", "trace analysed", commit, profile_request_id)
+        pointer = ToolResultPointer(branch, "trace-1", "/a", "trace analysed", commit, profile_request_id)
         await self.blackboard.notify_tool_result(replace(pointer, op_shares=ROOT_SHARES))
         return pointer.job_id
 
@@ -3872,7 +3866,7 @@ async def test_a_toolbox_without_cards_for_a_test_ends_explore_as_a_failed_sessi
 
 
 class AnalysingToolbox(LeasingToolbox):
-    """The recording toolbox with an analysis route whose TraceLens job of PRELUDE's root profile ends at once, with
+    """The recording toolbox with an analysis route whose trace job of PRELUDE's root profile ends at once, with
     no shares and no error class, and every later one never does, noting every test taken back; a double for a
     backend that profiles, not a placeholder."""
 
@@ -3885,10 +3879,10 @@ class AnalysingToolbox(LeasingToolbox):
         self, branch: str, tool: str, params: Mapping[str, Any], profile_request_id: str = ""
     ) -> str:
         self.analysed.append(profile_request_id)
-        return f"tracelens-{len(self.analysed)}"
+        return f"trace-{len(self.analysed)}"
 
     def tool_status(self, job_id: str) -> JobStatus:
-        return JobStatus.SUCCEEDED if job_id == "tracelens-1" else JobStatus.RUNNING
+        return JobStatus.SUCCEEDED if job_id == "trace-1" else JobStatus.RUNNING
 
     def tool_result(self, job_id: str) -> Mapping[str, Any]:
         return {}

@@ -24,7 +24,10 @@ from pathlib import Path
 
 import yaml
 
+from hyperloom_multibranch.blackboard.knowledge.workload import session_workload
 from hyperloom_multibranch.contracts.blackboard.records import SessionProfile
+from hyperloom_multibranch.contracts.toolbox import WorkloadKind
+from hyperloom_multibranch.frameworks import framework_traits
 
 log = logging.getLogger(__name__)
 
@@ -137,7 +140,7 @@ def _lead(
 def _scenario(scenarios: Mapping[str, object], profile: SessionProfile) -> str:
     """The entry's scenario for this session's workload when it has it, and else the first it has."""
 
-    preferred = FIXED if profile.isl is not None else AGENTIC
+    preferred = AGENTIC if session_workload(profile) is WorkloadKind.AGENTX else FIXED
     return preferred if preferred in scenarios else next(iter(scenarios), preferred)
 
 
@@ -172,6 +175,15 @@ def _kind(scenario: str, runs: list[Mapping[str, object]]) -> str:
     return ", ".join(sorted({_lengths(run["isl"], run["osl"]) for run in runs if run.get("isl") and run.get("osl")}))
 
 
+def _session_kind(profile: SessionProfile) -> str:
+    """This session's workload as :func:`_kind` names a scenario's; a scriptable one by its kind, which none is."""
+
+    kind = session_workload(profile)
+    if kind is WorkloadKind.INFERENCEX:
+        return _lengths(profile.isl, profile.osl)
+    return AGENTIC_WORKLOAD if kind is WorkloadKind.AGENTX else kind.value
+
+
 def _tps(runs: list[Mapping[str, object]]) -> list[int]:
     return sorted({run["tp"] for run in runs if isinstance(run.get("tp"), int)})
 
@@ -187,7 +199,7 @@ def _workload_differing(
 ) -> dict[str, tuple[str, str]]:
     """Where the workload a scenario sweeps leaves out this session's: its kind or lengths, its TP, its concurrency."""
 
-    here = AGENTIC_WORKLOAD if profile.isl is None else _lengths(profile.isl, profile.osl)
+    here = _session_kind(profile)
     differing = {} if here in kind.split(", ") else {"workload": (kind, here)}
     tps, concs = _tps(runs), [conc for run in runs for conc in _concs(run)]
     if tps and profile.tp not in tps:
@@ -208,13 +220,14 @@ def _script(
     checkout: Path, scenario: str, prefix: str, theirs: Mapping[str, str], runs: list[Mapping[str, object]]
 ) -> str:
     """The script InferenceX's single-node runners launch the entry with: ``<base>_<framework>``, else ``<base>`` with
-    ``_atom`` for atom alone, ``_mtp`` added for speculative decoding; ``""`` when neither is in the copy."""
+    the framework's :attr:`~hyperloom_multibranch.frameworks.FrameworkTraits.inferencex_script_infix`, ``_mtp`` added
+    for speculative decoding; ``""`` when neither is in the copy."""
 
     base = f"{prefix}_{theirs['precision']}_{theirs['gpu']}"
     spec = "_mtp" if any(run.get("spec-decoding") == "mtp" for run in runs) else ""
-    atom = "_atom" if theirs["framework"] == "atom" else ""
+    infix = framework_traits(theirs["framework"]).inferencex_script_infix
     directory = f"{SCRIPTS}/{SCENARIO_DIRS.get(scenario, SCENARIO_DIRS[FIXED])}"
-    for name in (f"{base}_{theirs['framework']}{spec}.sh", f"{base}{atom}{spec}.sh"):
+    for name in (f"{base}_{theirs['framework']}{spec}.sh", f"{base}{infix}{spec}.sh"):
         if (checkout / directory / name).is_file():
             return f"{directory}/{name}"
     return ""

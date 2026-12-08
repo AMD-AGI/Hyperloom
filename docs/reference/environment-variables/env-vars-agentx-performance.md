@@ -25,9 +25,15 @@ Hyperloom's local KEEP rule (fixed concurrency, no ladder) approximates the
 per-concurrency arm selection maintainers apply before submitting:
 
 - **KEEP** — E2E normalised interactivity P50 (median) gain ≥ 2%, and the P90
-  slow tail and total token throughput each no worse than the noise band, and the
-  pair is comparable: benchmark windows within 5% of each other and no more failed
-  requests than the anchor.
+  slow tail, total token throughput and the P50 decode speed per user
+  (`1000 / tpot_p50_ms`) each no worse than the noise band below the anchor
+  (`p90_regressed`, `total_regressed`, `decode_speed_regressed`), and the P50
+  decode speed no more than a fixed 5% below the session's baseline
+  measurement (`decode_speed_below_root`, `DECODE_SPEED_FLOOR_PCT` in
+  `hyperloom.common.agentx_objective`; the noise band does not widen it, and
+  one side reporting a positive `tpot_p50_ms` while the other does not fails
+  it), and the pair is comparable: benchmark windows within 5% of each other
+  and no more failed requests than the anchor.
 - **REVERT** — anything short of all of that.
 
 The median bar is the P50 objective's fixed `bar_pct` in
@@ -57,8 +63,8 @@ scriptable frameworks (xDiT, custom) keep output-throughput grading.
 
 | Variable                       | Default                       | Description                                                                                                                                                                                       |
 |--------------------------------|-------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `HYPERLOOM_PERF_METRIC`        | `intvty_v1` for AgentX, else output tput | `intvty_v1` grades E2E normalised interactivity P50 (median) as the primary objective, with the P90 slow tail and total token throughput each held as a guard. Reported in the final summary as `grading mode`. |
-| `HYPERLOOM_PERF_NOISE_PCT`     | `5.0`                         | Noise band in percent applied to the guards. A candidate whose slow tail or total token throughput sits within this band of the anchor is not considered worse on that axis; the median has its own fixed bar and is not subject to the band. The default is the top of the 1–5% run-to-run noise upstream records for this workload. An unparseable value raises `EnvValueError` naming the variable, rather than grading against a band nobody chose. |
+| `HYPERLOOM_PERF_METRIC`        | `intvty_v1` for AgentX, else output tput | `intvty_v1` grades E2E normalised interactivity P50 (median) as the primary objective, with the P90 slow tail, total token throughput and the P50 decode speed (`1000 / tpot_p50_ms`) each held as a guard. Reported in the final summary as `grading mode`. |
+| `HYPERLOOM_PERF_NOISE_PCT`     | `5.0`                         | Noise band in percent applied to the guards. A candidate whose slow tail, total token throughput or decode speed sits within this band of the anchor is not considered worse on that axis; the median has its own fixed bar and is not subject to the band. The default is the top of the 1–5% run-to-run noise upstream records for this workload. An unparseable value raises `EnvValueError` naming the variable, rather than grading against a band nobody chose. |
 | `HYPERLOOM_AGENTX_EARLY_STOP`  | `enforce`                     | AgentX checkpoint after 1800 s of profiling: the round's median interactivity over the requests finished by then, against the reference's own first 1800 s. The ruling is written to `agentx_checkpoint.json` in the round's slot. `enforce` stops an explore decision round that trails by more than 2% and records it as REVERT; `shadow` only writes the ruling; `off` skips the checkpoint. Any other value raises `EnvValueError`. A reference measured without a checkpoint median is never compared. `hyperloom-multibranch run` reads it once at session start with `shadow` as its default, keeps the mode in `MB-manifest.json`, and judges only explore tests under `p50_interactivity`; see [Run a multi-branch session](../../how-to/run-multibranch.md#environment). |
 
 ## MLPerf agentic backend
@@ -132,14 +138,12 @@ workload pins as its launch would, so a rung whose config spells one the reader
 refuses (`HYPERLOOM_AGENTX=maybe`) is recorded as failed with error class
 `benchmark_cap_error` and the sweep carries on with the next rung.
 
-Native AgentX profiling shares TraceLens patch and kernel-shape-tool preparation with
-fixed-sequence profiling. Configure capture steps and delay through
+Native AgentX profiling shares its profiler setup with fixed-sequence profiling. Configure capture steps and delay through
 `benchmark.profiler.torch_profiler` (`num_steps`, `start_seconds`); a missing setting
 becomes one capture of 256 steps, starting 300 seconds after measurement. A profile round
 captures one window, so a YAML whose `num_profiles` is not 1 is refused when the session
-starts. A profile round adds the profiler layer and the shape-tool
-environment to the round's launch, preserving the server's runtime paths, and opens its
+starts. A profile round adds the profiler layer to the round's launch, preserving the server's runtime paths, and opens its
 capture window once the replay reaches measurement. InferenceSuite owns the profiler
-flags and the capture and flush; each window remains a separate TraceLens input.
+flags and the capture and flush; the trace digest reads each window's trace.
 Profile reports are diagnostic only and cannot supply KEEP evidence.
 See [Optimize an AgentX workload](../../how-to/optimize.md#optimize-an-agentx-workload).

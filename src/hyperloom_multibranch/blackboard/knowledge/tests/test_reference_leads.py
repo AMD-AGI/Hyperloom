@@ -191,3 +191,47 @@ def test_an_agentx_session_reads_the_agentic_scenario_and_a_lead_says_when_its_s
 
     assert (lead.script, lead.gpu, lead.workload, lead.differing) == ("", "mi355x", "agentic at TP 2, 4, conc 1-48", {})
     assert "no launch script in the copy, written for sglang fp8 on mi355x" in lead.describe()
+
+
+def test_a_scriptable_session_is_not_read_as_an_agentx_one(checkout: Path) -> None:
+    scriptable = profile(isl=None, osl=None, framework="xdit")
+
+    exact = next(lead for lead in reference_leads(checkout, scriptable) if lead.config == "dsr1-fp8-mi355x-vllm")
+
+    assert exact.differing["workload"] == ("ISL 1024/OSL 1024, ISL 8192/OSL 1024", "scriptable")
+
+
+ATOM = """\
+dsr1-fp8-mi355x-atom:
+  model: deepseek-ai/DeepSeek-R1
+  model-prefix: dsr1
+  runner: mi355x
+  precision: fp8
+  framework: atom
+  scenarios:
+    fixed-seq-len:
+    - { isl: 1024, osl: 1024, search-space: [{ tp: 8, conc-start: 4, conc-end: 64 }] }
+dsr1-fp8-mi355x-vllm:
+  model: deepseek-ai/DeepSeek-R1
+  model-prefix: dsr1
+  runner: mi355x
+  precision: fp8
+  framework: vllm
+  scenarios:
+    fixed-seq-len:
+    - { isl: 1024, osl: 1024, search-space: [{ tp: 8, conc-start: 4, conc-end: 64 }] }
+"""
+
+
+def test_an_atom_entry_is_launched_only_by_a_script_named_for_atom(tmp_path: Path) -> None:
+    plain = _checkout(tmp_path / "plain", ATOM, "dsr1_fp8_mi355x.sh")
+    named = _checkout(tmp_path / "named", ATOM, "dsr1_fp8_mi355x_atom.sh")
+
+    assert {lead.config: lead.script for lead in reference_leads(plain, profile())} == {
+        "dsr1-fp8-mi355x-vllm": f"{SCRIPTS}/dsr1_fp8_mi355x.sh",
+        "dsr1-fp8-mi355x-atom": "",
+    }
+    assert {lead.config: lead.script for lead in reference_leads(named, profile())} == {
+        "dsr1-fp8-mi355x-vllm": "",
+        "dsr1-fp8-mi355x-atom": f"{SCRIPTS}/dsr1_fp8_mi355x_atom.sh",
+    }

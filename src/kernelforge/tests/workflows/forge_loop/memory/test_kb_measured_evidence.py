@@ -11,14 +11,19 @@ from kernelforge.config import Config
 from kernelforge.workflows.forge_loop.memory import knowledge_integration as integration
 from kernelforge.workflows.forge_loop.memory import kb_warmstart as warmstart
 from kernelforge.knowledge.kb_store import writer as sink
+from kernelforge.evaluation.scoring import passes_keep_threshold
 from kernelforge.config import KnowledgeConfig
 from kernelforge.knowledge.kb_store.config import knowledge_config_from_runtime
+from kernelforge.knowledge.kb_store import record_store
+from kernelforge.knowledge.kb_store.recipe import KernelRecipeKB
 from kernelforge.knowledge.kb_store.record_store import (
     LocalRewriteRecords,
     RewriteCandidate,
     RewriteRecordError,
 )
 
+from kernelforge.tests.knowledge.kb_store._in_memory_store import InMemoryKBStore, _remote_config
+from kernelforge.tests.conftest import kb_store_run_config as _remote_config_with_token
 from kernelforge.knowledge.kb_store.identity.run import LoopKernel
 from kernelforge.workflows.forge_loop.memory.kb_warmstart import WarmStartHarness
 
@@ -50,6 +55,8 @@ BEST_SOURCE = PRISTINE_SOURCE.replace("BLOCK_SIZE = 32", "BLOCK_SIZE = 16")
 #: The revision that wins the per-case mean and loses the suite (see
 #: ``_DRIVER_CASE_MS``).
 LOPSIDED_SOURCE = PRISTINE_SOURCE.replace("BLOCK_SIZE = 32", "BLOCK_SIZE = 8")
+#: The revision that halves every case, so both measures agree it is faster.
+BALANCED_SOURCE = PRISTINE_SOURCE.replace("BLOCK_SIZE = 32", "BLOCK_SIZE = 4")
 
 #: The revision that is slower than pristine (10.0 / 12.5 == 0.8x), so it misses
 #: the keep threshold outright instead of losing on the suite total.
@@ -259,6 +266,22 @@ def _index_status(workspace: Path, rank: int) -> str:
     return line.split("status `", 1)[1].rstrip("`")
 
 
+class MergingKBStore(InMemoryKBStore):
+    """In-memory KB Store that records every knowledge write and the mode it used."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.knowledge_writes: list[tuple[str, str, dict, str]] = []
+
+    def replace_knowledge(self, canonical_id, session_id, knowledge, **kwargs):
+        self.knowledge_writes.append((canonical_id, session_id, dict(knowledge), "replace"))
+        return super().replace_knowledge(canonical_id, session_id, knowledge, **kwargs)
+
+    def merge_knowledge(self, canonical_id, session_id, knowledge):
+        self.knowledge_writes.append((canonical_id, session_id, dict(knowledge), "merge"))
+        return super().merge_knowledge(canonical_id, session_id, knowledge)
+
+
 @pytest.fixture(autouse=True)
 def knowledge_root(tmp_path_factory):
     """One empty on-disk store per test, so runs never inherit each other."""
@@ -268,9 +291,250 @@ def knowledge_root(tmp_path_factory):
     _KNOWLEDGE_ROOT = None
 
 
+def test_candidate_ranking_prefers_a_measured_speedup_over_a_higher_claim():
+    claimed = RewriteCandidate(
+        session_id="claims-more",
+        knowledge={"speedup": 6.7608},
+        speedup=6.7608,
+        is_champion=True,
+    )
+    measured = RewriteCandidate(
+        session_id="measured-less",
+        knowledge={"speedup": 5.8452, "measured_speedup": 5.8452},
+        speedup=5.8452,
+        is_champion=False,
+        measured_speedup=5.8452,
+    )
+
+    ranked = record_store._rank([claimed, measured], 2)
+
+    assert [candidate.session_id for candidate in ranked] == [
+        "measured-less",
+        "claims-more",
+    ]
+
+
+def test_candidate_ranking_orders_equal_evidence_by_session_id():
+    first = RewriteCandidate(
+        session_id="aaa-session",
+        knowledge={"speedup": 2.0},
+        speedup=2.0,
+        is_champion=False,
+    )
+    second = RewriteCandidate(
+        session_id="bbb-session",
+        knowledge={"speedup": 2.0},
+        speedup=2.0,
+        is_champion=False,
+    )
+
+    assert [item.session_id for item in record_store._rank([second, first], 2)] == [
+        "aaa-session",
+        "bbb-session",
+    ]
+
+
+def test_local_measured_write_back_amends_the_record_without_losing_the_claim(tmp_path):
+    store = _records()
+    artifact = tmp_path / "kernel.py"
+    artifact.write_text("kernel\n")
+    store.write(
+        CANONICAL_ID,
+        "kda-attn-session",
+        {"speedup": 6.7608, "value": {"tag": "inflated"}},
+        {"kernel.py": artifact},
+    )
+
+    store.record_measured_speedup(CANONICAL_ID, "kda-attn-session", 5.106)
+
+    candidate = _stored()["kda-attn-session"]
+    assert candidate.speedup == 6.7608
+    assert candidate.measured_speedup == 5.106
+    assert candidate.knowledge["value"] == {"tag": "inflated"}
+    assert store.read_bytes(CANONICAL_ID, "kda-attn-session", "kernel.py") == b"kernel\n"
+
+
 def test_local_measured_write_back_fails_loudly_for_an_unknown_session():
     with pytest.raises(RewriteRecordError, match="candidate knowledge"):
         _records().record_measured_speedup(CANONICAL_ID, "never-recorded", 2.0)
+
+
+def test_remote_measured_write_back_merges_into_the_candidate_session(
+    tmp_path,
+    monkeypatch,
+):
+    store = MergingKBStore()
+    monkeypatch.setattr(record_store, "KBStoreClient", lambda *a, **k: store)
+    kb = KernelRecipeKB.open_canonical_id(CANONICAL_ID, _remote_config(tmp_path))
+    store.replace_knowledge(
+        CANONICAL_ID,
+        "kda-attn-session",
+        {"producer": "forge-loop", "speedup": 6.7608, "value": {"tag": "inflated"}},
+    )
+
+    outcome = kb.record_measured_speedup("kda-attn-session", 5.106)
+
+    assert outcome["recorded"] is True
+    assert store.knowledge[(CANONICAL_ID, "kda-attn-session")] == {
+        "producer": "forge-loop",
+        "speedup": 6.7608,
+        "measured_speedup": 5.106,
+        "value": {"tag": "inflated"},
+    }
+    assert store.knowledge_writes[-1] == (
+        CANONICAL_ID,
+        "kda-attn-session",
+        {"measured_speedup": 5.106},
+        "merge",
+    )
+
+
+def test_a_refused_measured_write_back_redacts_and_bounds_the_store_error(
+    tmp_path,
+    monkeypatch,
+):
+    """The refusal reason is persisted, so it may not carry a credential."""
+    token = "kb-store-secret-9f3c"
+    store = MergingKBStore()
+    monkeypatch.setattr(record_store, "KBStoreClient", lambda *a, **k: store)
+
+    def refuse(*_args, **_kwargs):
+        raise record_store.KBStoreError(
+            f"PUT https://forge:{token}@kb.example/knowledge failed "
+            f"(sent Bearer {token}); the store said {token} expired" + " and returned an unbounded body" * 20
+        )
+
+    monkeypatch.setattr(store, "merge_knowledge", refuse)
+    writeback = warmstart._record_measured_speedup(
+        _remote_config_with_token(tmp_path, token),
+        {
+            "solution_slug": f"{CANONICAL_ID}/kda-attn-session",
+            "kernel_slug": CANONICAL_ID,
+            "session_id": "kda-attn-session",
+        },
+        5.106,
+        rank=1,
+    )
+
+    assert writeback["recorded"] is False
+    assert token not in writeback["reason"]
+    assert writeback["reason"].startswith("KBStoreError: PUT https://[REDACTED]@")
+    assert "Bearer [REDACTED]" in writeback["reason"]
+    assert "the store said [REDACTED] expired" in writeback["reason"]
+    assert len(writeback["reason"]) == 240
+
+
+def _refusing_write_back_store(monkeypatch, failure: Exception) -> None:
+    store = MergingKBStore()
+    monkeypatch.setattr(record_store, "KBStoreClient", lambda *a, **k: store)
+
+    def refuse(*_args, **_kwargs):
+        raise failure
+
+    monkeypatch.setattr(store, "merge_knowledge", refuse)
+
+
+def test_a_refused_measured_write_back_raises_the_store_error_from_the_facade(tmp_path, monkeypatch):
+    _refusing_write_back_store(monkeypatch, record_store.KBStoreError("PUT knowledge failed: HTTP 503"))
+    kb = KernelRecipeKB.open_canonical_id(CANONICAL_ID, _remote_config(tmp_path))
+
+    with pytest.raises(record_store.KBStoreError, match="^PUT knowledge failed: HTTP 503$"):
+        kb.record_measured_speedup("kda-attn-session", 5.106)
+
+
+def test_an_unexpected_write_back_error_propagates(tmp_path, monkeypatch):
+    _refusing_write_back_store(monkeypatch, TypeError("merge_knowledge signature drifted"))
+    sol = {"solution_slug": f"{CANONICAL_ID}/s", "kernel_slug": CANONICAL_ID, "session_id": "s"}
+
+    with pytest.raises(TypeError, match="^merge_knowledge signature drifted$"):
+        warmstart._record_measured_speedup(_remote_config(tmp_path), sol, 5.106, rank=1)
+
+
+def test_warm_start_adopts_the_best_measured_candidate_not_the_first_applied(
+    monkeypatch,
+    tmp_path,
+):
+    inflated = _publish_candidate(
+        tmp_path,
+        "producer-inflated",
+        optimized_source=INFLATED_SOURCE,
+        claimed_speedup=3.0,
+    )
+    honest = _publish_candidate(
+        tmp_path,
+        "producer-honest",
+        optimized_source=HONEST_SOURCE,
+        claimed_speedup=2.0,
+    )
+    consumer, kernel, base = _initialize_workspace(tmp_path, "consumer", CONSUMER_KERNEL_PATH)
+    measured = _install_driver_doubles(monkeypatch, kernel)
+
+    warm = _warm_start(consumer, kernel)
+
+    assert warm["applied"] is True
+    assert warm["num_references"] == 2
+    # Rank 1 claims 3.0x but measures 1.25x; rank 2 claims 2.0x and holds it.
+    assert warm["solution_slug"] == honest["solution"]
+    assert warm["applied_rank"] == 2
+    assert warm["mean_case_speedup"] == 2.0
+    assert warm["keep_baseline_ms"] == 5.0
+    assert kernel.read_text() == HONEST_SOURCE
+    assert _index_status(consumer, 1) == "rejected:outperformed_by_rank_2"
+    assert _index_status(consumer, 2) == "applied"
+    # Both candidates measured once each, after the three pristine measurements.
+    assert measured == [10.0] * 3 + [8.0] * 3 + [5.0] * 3
+    assert warm["applied_commit"] == _git(consumer, "rev-parse", "HEAD")
+    assert warm["applied_commit"] != base
+    assert _git(consumer, "log", "-1", "--pretty=%s") == (f"kb warm-start: apply {honest['solution']}")
+    assert _git(consumer, "status", "--porcelain=v1", "--untracked-files=no") == ""
+    assert _git(consumer, "diff", "--name-only", base, "HEAD").splitlines() == [CONSUMER_KERNEL_PATH.as_posix()]
+    assert _session_id(inflated) in _stored()
+
+
+def test_warm_start_writes_every_measured_speedup_back_to_the_kb(
+    monkeypatch,
+    tmp_path,
+):
+    inflated = _publish_candidate(
+        tmp_path,
+        "producer-inflated",
+        optimized_source=INFLATED_SOURCE,
+        claimed_speedup=3.0,
+    )
+    honest = _publish_candidate(
+        tmp_path,
+        "producer-honest",
+        optimized_source=HONEST_SOURCE,
+        claimed_speedup=2.0,
+    )
+    consumer, kernel, _base = _initialize_workspace(tmp_path, "consumer", CONSUMER_KERNEL_PATH)
+    _install_driver_doubles(monkeypatch, kernel)
+
+    warm = _warm_start(consumer, kernel)
+
+    stored = _stored()
+    inflated_record = stored[_session_id(inflated)]
+    honest_record = stored[_session_id(honest)]
+    assert inflated_record.speedup == 3.0
+    assert inflated_record.measured_speedup == 1.25
+    assert honest_record.speedup == 2.0
+    assert honest_record.measured_speedup == 2.0
+    assert warm["measured_writebacks"] == [
+        {
+            "rank": 1,
+            "solution_slug": inflated["solution"],
+            "measured_mean_case_speedup": 1.25,
+            "recorded": True,
+            "reason": "",
+        },
+        {
+            "rank": 2,
+            "solution_slug": honest["solution"],
+            "measured_mean_case_speedup": 2.0,
+            "recorded": True,
+            "reason": "",
+        },
+    ]
 
 
 def test_warm_start_ranks_a_corrected_record_on_its_measured_value(
@@ -343,6 +607,35 @@ def test_warm_start_evaluates_a_later_record_that_outclaims_the_leader(
     assert measured == [10.0] * 3 + [5.0] * 3 + [4.0] * 3
 
 
+def test_warm_start_stops_evaluating_once_the_top_claim_is_confirmed(
+    monkeypatch,
+    tmp_path,
+):
+    honest = _publish_candidate(
+        tmp_path,
+        "producer-honest",
+        optimized_source=HONEST_SOURCE,
+        claimed_speedup=2.0,
+    )
+    _publish_candidate(
+        tmp_path,
+        "producer-inflated",
+        optimized_source=INFLATED_SOURCE,
+        claimed_speedup=1.5,
+    )
+    consumer, kernel, _base = _initialize_workspace(tmp_path, "consumer", CONSUMER_KERNEL_PATH)
+    measured = _install_driver_doubles(monkeypatch, kernel)
+
+    warm = _warm_start(consumer, kernel)
+
+    assert warm["applied"] is True
+    assert warm["applied_rank"] == 1
+    assert warm["solution_slug"] == honest["solution"]
+    assert measured == [10.0] * 3 + [5.0] * 3
+    assert _index_status(consumer, 2) == "not_attempted_after_apply"
+    assert len(warm["measured_writebacks"]) == 1
+
+
 def test_warm_start_does_not_pay_to_measure_a_port_that_lost_badly(
     monkeypatch,
     tmp_path,
@@ -405,6 +698,32 @@ def _publish_four_ranked_candidates(tmp_path: Path) -> None:
         )
 
 
+def test_warm_start_reads_the_candidate_count_the_environment_asks_for(
+    monkeypatch,
+    tmp_path,
+):
+    """The width of the field is resolved per call, not once per interpreter.
+
+    Binding it at import time silently ignored every override set afterwards -- including one a deployment exports
+    before invoking the CLI -- and left the three warm-start bounds resolving at different moments from each other.
+    """
+    _publish_four_ranked_candidates(tmp_path)
+    monkeypatch.setenv("FORGE_KB_WARMSTART_TOP_K", "2")
+    consumer, kernel, _base = _initialize_workspace(tmp_path, "consumer", CONSUMER_KERNEL_PATH)
+    measured = _install_driver_doubles(monkeypatch, kernel)
+
+    warm = _warm_start(consumer, kernel)
+
+    # Two read, so two measured and two offered to the author: the bound governs the whole boundary, not just how many
+    # trials are paid for.
+    assert warm["num_references"] == 2
+    assert len(warm["measured_writebacks"]) == 2
+    assert measured == [10.0] * 3 + [6.0] * 3 + [7.0] * 3
+    assert warm["applied"] is True
+    assert warm["applied_rank"] == 1
+    assert kernel.read_text() == WIDEST_SOURCE
+
+
 def test_warm_start_closes_the_field_when_the_search_budget_is_spent(
     monkeypatch,
     tmp_path,
@@ -439,6 +758,176 @@ def test_warm_start_closes_the_field_when_the_search_budget_is_spent(
     assert _index_status(consumer, 3) == "not_attempted_search_budget"
     assert _index_status(consumer, 4) == "not_attempted_search_budget"
     assert kernel.read_text() == WIDEST_SOURCE
+    assert _git(consumer, "status", "--porcelain=v1", "--untracked-files=no") == ""
+
+
+def test_warm_start_reports_a_failed_measured_write_back_and_still_applies(
+    monkeypatch,
+    tmp_path,
+):
+    honest = _publish_candidate(
+        tmp_path,
+        "producer-honest",
+        optimized_source=HONEST_SOURCE,
+        claimed_speedup=2.0,
+    )
+    consumer, kernel, base = _initialize_workspace(tmp_path, "consumer", CONSUMER_KERNEL_PATH)
+    _install_driver_doubles(monkeypatch, kernel)
+
+    def refuse(*_args, **_kwargs):
+        raise RewriteRecordError("store rejected the amendment")
+
+    monkeypatch.setattr(
+        LocalRewriteRecords,
+        "record_measured_speedup",
+        refuse,
+    )
+    warm = _warm_start(consumer, kernel)
+
+    assert warm["applied"] is True
+    assert warm["solution_slug"] == honest["solution"]
+    assert warm["measured_writebacks"] == [
+        {
+            "rank": 1,
+            "solution_slug": honest["solution"],
+            "measured_mean_case_speedup": 2.0,
+            "recorded": False,
+            "reason": "RewriteRecordError: store rejected the amendment",
+        },
+    ]
+    assert _stored()[_session_id(honest)].measured_speedup is None
+    assert _git(consumer, "rev-parse", "HEAD") != base
+    assert _git(consumer, "status", "--porcelain=v1", "--untracked-files=no") == ""
+
+
+def test_warm_start_restores_the_worktree_when_no_candidate_is_adoptable(
+    monkeypatch,
+    tmp_path,
+):
+    _publish_candidate(
+        tmp_path,
+        "producer-inflated",
+        optimized_source=INFLATED_SOURCE,
+        claimed_speedup=3.0,
+    )
+    _publish_candidate(
+        tmp_path,
+        "producer-honest",
+        optimized_source=HONEST_SOURCE,
+        claimed_speedup=2.0,
+    )
+    consumer, kernel, base = _initialize_workspace(tmp_path, "consumer", CONSUMER_KERNEL_PATH)
+    _install_driver_doubles(monkeypatch, kernel)
+    monkeypatch.setattr(warmstart, "_correctness_once", lambda *_a, **_k: False)
+
+    warm = _warm_start(consumer, kernel)
+
+    assert warm["applied"] is False
+    assert warm["reference_reason"] == "correctness_failed"
+    assert warm["measured_writebacks"] == []
+    assert kernel.read_text() == PRISTINE_SOURCE
+    assert _git(consumer, "rev-parse", "HEAD") == base
+    assert _git(consumer, "status", "--porcelain=v1", "--untracked-files=no") == ""
+
+
+def test_the_lopsided_suite_clears_the_keep_threshold_it_regresses_against():
+    """Pin the arithmetic the aggregate rejection below depends on."""
+    pristine = _DRIVER_CASE_MS["BLOCK_SIZE = 32"]
+    lopsided = _DRIVER_CASE_MS["BLOCK_SIZE = 8"]
+    case_speedups = [pristine[case_id] / lopsided[case_id] for case_id in pristine]
+    mean_case_speedup = sum(case_speedups) / len(case_speedups)
+
+    assert min(case_speedups) < 1.0
+    # Three identical measurements carry no spread, so the gate falls back to its floor -- the weakest bar this
+    # revision could be asked to clear.
+    assert passes_keep_threshold([mean_case_speedup] * 3, best_mean_case_speedup=1.0)
+    assert sum(lopsided.values()) > sum(pristine.values())
+
+
+def test_warm_start_refuses_a_candidate_that_is_slower_over_the_whole_suite(
+    monkeypatch,
+    tmp_path,
+):
+    """An adopted warm start becomes the run's incumbent and iteration-0 best."""
+    lopsided = _publish_candidate(
+        tmp_path,
+        "producer-lopsided",
+        optimized_source=LOPSIDED_SOURCE,
+        claimed_speedup=3.0,
+    )
+    consumer, kernel, base = _initialize_workspace(tmp_path, "consumer", CONSUMER_KERNEL_PATH)
+    measured = _install_suite_driver_doubles(monkeypatch, kernel)
+
+    warm = _warm_start(consumer, kernel)
+
+    assert warm["applied"] is False
+    # Named apart from performance_failed: this candidate cleared the threshold.
+    assert warm["reference_reason"] == "aggregate_regression"
+    assert _index_status(consumer, 1) == ("rejected:aggregate_regression (measured 2.400000x recorded)")
+    # The suite was benchmarked, so the record is amended even though the candidate lost: it claimed 3.0x and this
+    # consumer measured 2.4x.
+    assert warm["measured_writebacks"] == [
+        {
+            "rank": 1,
+            "solution_slug": lopsided["solution"],
+            "measured_mean_case_speedup": 2.4,
+            "recorded": True,
+            "reason": "",
+        },
+    ]
+    assert _stored()[_session_id(lopsided)].measured_speedup == 2.4
+    assert warm["pristine_ms"] == 101.0
+    assert warm["keep_baseline_ms"] == 101.0
+    assert warm["mean_case_speedup"] == 1.0
+    assert warm["applied_commit"] == ""
+    assert measured == [101.0] * 3 + [125.25] * 3
+    # Measured once, then restored: no adoption and nothing left in the tree.
+    assert kernel.read_text() == PRISTINE_SOURCE
+    assert _git(consumer, "rev-parse", "HEAD") == base
+    assert _git(consumer, "status", "--porcelain=v1", "--untracked-files=no") == ""
+
+
+def test_warm_start_tries_the_next_rank_after_an_aggregate_regression(
+    monkeypatch,
+    tmp_path,
+):
+    """Rejecting the leader falls through to the field, it does not end warm start."""
+    lopsided = _publish_candidate(
+        tmp_path,
+        "producer-lopsided",
+        optimized_source=LOPSIDED_SOURCE,
+        claimed_speedup=3.0,
+    )
+    balanced = _publish_candidate(
+        tmp_path,
+        "producer-balanced",
+        optimized_source=BALANCED_SOURCE,
+        claimed_speedup=2.0,
+    )
+    consumer, kernel, base = _initialize_workspace(tmp_path, "consumer", CONSUMER_KERNEL_PATH)
+    measured = _install_suite_driver_doubles(monkeypatch, kernel)
+
+    warm = _warm_start(consumer, kernel)
+
+    assert warm["applied"] is True
+    assert warm["num_references"] == 2
+    assert warm["applied_rank"] == 2
+    assert warm["solution_slug"] == balanced["solution"]
+    assert warm["mean_case_speedup"] == 2.0
+    assert warm["pristine_ms"] == 101.0
+    assert warm["keep_baseline_ms"] == 50.5
+    assert _index_status(consumer, 1) == ("rejected:aggregate_regression (measured 2.400000x recorded)")
+    assert _index_status(consumer, 2) == "applied"
+    assert measured == [101.0] * 3 + [125.25] * 3 + [50.5] * 3
+    # Both candidates were benchmarked, so both records are amended in rank order.
+    assert [item["rank"] for item in warm["measured_writebacks"]] == [1, 2]
+    assert _stored()[_session_id(lopsided)].measured_speedup == 2.4
+    assert _stored()[_session_id(balanced)].measured_speedup == 2.0
+    # Writing that measurement back must not make the leader adoptable: 2.4x is the higher measurement of the two, so
+    # a rejected candidate leaking into the adoption field would win it and rank 1 would be the incumbent above.
+    assert kernel.read_text() == BALANCED_SOURCE
+    assert warm["applied_commit"] == _git(consumer, "rev-parse", "HEAD")
+    assert warm["applied_commit"] != base
     assert _git(consumer, "status", "--porcelain=v1", "--untracked-files=no") == ""
 
 
@@ -516,4 +1005,35 @@ def test_warm_start_reports_a_rejected_candidate_write_back_the_store_refused(
     assert _index_status(consumer, 1) == ("rejected:aggregate_regression (measured 2.400000x write-back refused)")
     assert _stored()[_session_id(lopsided)].measured_speedup is None
     assert kernel.read_text() == PRISTINE_SOURCE
+    assert _git(consumer, "status", "--porcelain=v1", "--untracked-files=no") == ""
+
+
+def test_warm_start_adopts_a_candidate_that_wins_the_suite_and_the_case_mean(
+    monkeypatch,
+    tmp_path,
+):
+    """The aggregate gate must not cost the warm start its reason to exist."""
+    balanced = _publish_candidate(
+        tmp_path,
+        "producer-balanced",
+        optimized_source=BALANCED_SOURCE,
+        claimed_speedup=2.0,
+    )
+    consumer, kernel, base = _initialize_workspace(tmp_path, "consumer", CONSUMER_KERNEL_PATH)
+    measured = _install_suite_driver_doubles(monkeypatch, kernel)
+
+    warm = _warm_start(consumer, kernel)
+
+    assert warm["applied"] is True
+    assert warm["applied_rank"] == 1
+    assert warm["solution_slug"] == balanced["solution"]
+    assert warm["reference_reason"] == ""
+    assert warm["mean_case_speedup"] == 2.0
+    assert warm["pristine_ms"] == 101.0
+    assert warm["keep_baseline_ms"] == 50.5
+    assert _index_status(consumer, 1) == "applied"
+    assert measured == [101.0] * 3 + [50.5] * 3
+    assert kernel.read_text() == BALANCED_SOURCE
+    assert warm["applied_commit"] == _git(consumer, "rev-parse", "HEAD")
+    assert warm["applied_commit"] != base
     assert _git(consumer, "status", "--porcelain=v1", "--untracked-files=no") == ""

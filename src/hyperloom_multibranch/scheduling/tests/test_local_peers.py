@@ -29,7 +29,7 @@ import yaml
 from inference_suite import INFERENCEX_CLIENT_COMMIT
 from inference_suite.staging import INFERENCEX_REQUIRED
 from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV, benchmark_config_path, is_agentx
-from hyperloom.common import agent_isolation
+from hyperloom.common import agent_isolation, codex_session
 from hyperloom.common.agent_isolation import BWRAP, NONE
 from hyperloom.common.env_safety import SPECIALIST_USER_ENV
 from hyperloom.contracts.measurement import AttachmentRef, Purpose, TestKind, TestRequest
@@ -90,7 +90,7 @@ from hyperloom_multibranch.rulegate.fix_case import FIX_CASE_ID, FixCase, read_c
 from hyperloom_multibranch.rulegate.gate import RuleGate
 from hyperloom_multibranch.rulegate.regression import RegressionSet
 from hyperloom_multibranch.rulegate.agentx import AgentXObjective
-from hyperloom_multibranch.rulegate.rules import AgentXRule, InferenceXRule
+from hyperloom_multibranch.rulegate.rules import AgentXRule, InferenceXRule, ScriptableRule
 from hyperloom_multibranch.rulegate.inferencex import BASELINE_TESTS
 from hyperloom_multibranch.rulegate.service import GateService
 from hyperloom_multibranch.scheduling.clock import Clock
@@ -141,6 +141,7 @@ from hyperloom_multibranch.scheduling.settings import (
     SHARE_MINUTES,
     InferenceXShape,
     KernelOptimizer,
+    ScriptableShape,
     Workload,
 )
 from hyperloom_multibranch.specialist import agent_sessions as agent_sessions_module
@@ -197,6 +198,9 @@ AGENTX = replace(WORKLOAD, inferencex=None)
 DATASET = "/data/prompts.jsonl"
 ON_A_DATASET = replace(WORKLOAD, inferencex=InferenceXShape(1024, 512, DATASET))
 TOTAL_AGENTX = replace(AGENTX, agentx_objective=AgentXObjective.TOTAL_TOKEN_THROUGHPUT)
+XDIT = replace(
+    WORKLOAD, framework="xdit", conc=1, inferencex=None, scriptable=ScriptableShape("black-forest-labs/FLUX.2-dev")
+)
 BASE = ServerBase(args="--tp-size 2 --enable-hierarchical-cache --hicache-size 180", env={"SGLANG_X": "true"})
 IMAGE = ActiveImage("registry.example/sglang:v1", "sha256:" + "2" * 64)
 LOCAL = LocalCards((0, 1, 2, 3))
@@ -328,6 +332,17 @@ def test_the_rule_follows_the_workload(tmp_path: Path) -> None:
     assert workload_rule(WORKLOAD, blackboard) == InferenceXRule(blackboard, WORKLOAD.conc)
     assert workload_rule(AGENTX, blackboard) == AgentXRule(AgentXObjective.P50_INTERACTIVITY)
     assert workload_rule(TOTAL_AGENTX, blackboard) == AgentXRule(AgentXObjective.TOTAL_TOKEN_THROUGHPUT)
+    assert workload_rule(XDIT, blackboard) == ScriptableRule(blackboard, 1)
+
+
+def test_a_scriptable_workload_reaches_its_script_with_the_model_name_and_without_sequence_lengths(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("HL_MODEL_BASE", raising=False)
+    environment = workload_environment(XDIT)
+
+    assert environment["XDIT_MODEL_NAME"] == "black-forest-labs/FLUX.2-dev"
+    assert not {"ISL", "OSL", AGENTX_ENV} & set(environment)
 
 
 def test_the_agents_are_asked_for_the_metric_the_session_is_graded_on() -> None:
@@ -479,7 +494,6 @@ def test_the_specialists_run_the_deepseek_harness_when_the_operator_names_it(tmp
     command = specialist_command(env)
 
     assert (command.backend, command.executable, command.model) == ("deepseek", sys.executable, "deepseek-v4-pro")
-    assert command.interactive
     assert specialist_command({**HARNESS_ENV, "PATH": str(tmp_path)}).model == DEFAULT_DEEPSEEK_HARNESS_MODEL
 
 
@@ -511,21 +525,49 @@ def test_a_backend_nobody_knows_is_a_usage_error(tmp_path: Path) -> None:
         specialist_command({"PATH": str(tmp_path), "INFERENCE_OPTIMIZER_AGENT_BACKEND": "gemini"})
 
 
+CODEX_ENV = {"OPENAI_BASE_URL": "https://gateway.invalid/v1", "OPENAI_API_KEY": "dummy"}
+
+
+@pytest.fixture
+def codex_sdk(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The Codex SDK counts as installed, whatever this environment holds."""
+    monkeypatch.setattr(codex_session, "load_codex_sdk", SimpleNamespace)
+
+
+@pytest.mark.usefixtures("codex_sdk")
 def test_a_backend_the_operator_names_wins_over_the_one_the_credentials_pick(tmp_path: Path) -> None:
-    cli = tmp_path / "codex"
-    cli.write_text("#!/bin/sh\nexit 0\n")
-    cli.chmod(0o755)
+    # Codex runs as its bridge on this Python, with no codex program on PATH.
     env = {
+        **CODEX_ENV,
         "PATH": str(tmp_path),
         "ANTHROPIC_API_KEY": "dummy",
-        "OPENAI_API_KEY": "dummy",
         "INFERENCE_OPTIMIZER_AGENT_BACKEND": "codex",
         "CODEX_MODEL": "gpt-6-astra",
     }
 
     command = specialist_command(env)
 
-    assert (command.backend, command.executable, command.model) == ("codex", str(cli), "gpt-6-astra")
+    assert (command.backend, command.executable, command.model) == ("codex", sys.executable, "gpt-6-astra")
+
+
+def test_codex_without_its_sdk_refuses_the_peers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def missing() -> None:
+        raise codex_session.CodexSessionUnavailableError("openai_codex is not installed")
+
+    monkeypatch.setattr(codex_session, "load_codex_sdk", missing)
+
+    with pytest.raises(PeersUnavailable, match="Codex the specialists run cannot start: openai_codex is not installed"):
+        specialist_command({**CODEX_ENV, "PATH": str(tmp_path)})
+
+
+@pytest.mark.usefixtures("codex_sdk")
+def test_codex_without_a_gateway_url_refuses_the_peers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("OPENAI_BASE_URL", "ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "LLM_GATEWAY_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    env = {"PATH": str(tmp_path), "INFERENCE_OPTIMIZER_AGENT_BACKEND": "codex", "OPENAI_API_KEY": "dummy"}
+
+    with pytest.raises(PeersUnavailable, match="Codex the specialists run cannot reach a model: .*OPENAI_BASE_URL"):
+        specialist_command(env)
 
 
 @pytest.mark.usefixtures("harness_sdk")
@@ -1723,7 +1765,9 @@ async def test_an_agentx_session_s_specialists_are_told_its_objective(
 
     objective = AgentXObjective.TOTAL_TOKEN_THROUGHPUT
     assert setup.role == role_prompt(
-        RoleWorkload(_specialist_role(TOTAL_AGENTX), objective), references={}, server=RoleServer(BASE)
+        RoleWorkload(_specialist_role(TOTAL_AGENTX), WorkloadKind.AGENTX, objective),
+        references={},
+        server=RoleServer(BASE),
     )
     assert objective.description in " ".join(setup.role.split())
 

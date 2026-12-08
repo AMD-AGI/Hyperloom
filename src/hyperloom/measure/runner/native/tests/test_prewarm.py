@@ -495,9 +495,9 @@ def test_the_launch_preflights_build_is_the_commands_in_this_process_with_its_re
 
 
 def test_the_build_runs_under_what_a_tests_server_has_with_the_cards_cu_count() -> None:
-    """A local runner's template carries the image's variables only (``local_templates.image_env``): a variable only the
-    orchestrator has (``FLATMM_HIP_CLANG_PATH``, ``ENABLE_CK``) never reaches a test's server, so the build does not
-    see it either; ``CU_NUM`` is the card's, ``GPU_ARCHS`` the build's own target."""
+    """The build takes the image's variables of the runner's environment (``local_templates.image_env``): a variable
+    only the orchestrator has (``FLATMM_HIP_CLANG_PATH``, ``ENABLE_CK``) is none of them, so the build does not see it;
+    ``CU_NUM`` is the card's, ``GPU_ARCHS`` the build's own target."""
     orchestrator = {
         "FLATMM_HIP_CLANG_PATH": "/custom/llvm/bin",
         "ENABLE_CK": "0",
