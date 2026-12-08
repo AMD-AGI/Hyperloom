@@ -119,8 +119,8 @@ def grading_block(state: Any) -> dict[str, Any]:
     return block
 
 
-def workload_signature(config: Mapping[str, Any]) -> str:
-    """The workload contract digest for ``config``, empty when it is unknown."""
+def workload_signature(config: Mapping[str, Any], benchmark_mode: str) -> str:
+    """The workload contract digest for ``config`` of a ``benchmark_mode`` session, empty when it is unknown."""
     fields = {name: config.get(name) for name in ("conc", "isl", "osl", "precision", "tp")}
     if not any(str(value or "").strip() for value in fields.values()):
         return ""
@@ -128,4 +128,5 @@ def workload_signature(config: Mapping[str, Any]) -> str:
         workload_signature as digest,
     )
 
-    return digest(SimpleNamespace(**{name: "" if value is None else value for name, value in fields.items()}))
+    known = {name: "" if value is None else value for name, value in fields.items()}
+    return digest(SimpleNamespace(**known, benchmark_mode=benchmark_mode))

@@ -230,7 +230,7 @@ def test_an_agentx_round_reads_no_dataset(monkeypatch, tmp_path):
         src,
         tmp_path / "out",
         target=we.BenchmarkTarget(gpu_type="mi300x", model_path="/m"),
-        options=we.MaterializeOptions(agentx_mode=True),
+        shape=dict(benchmark_mode="agentx"),
     )
 
     assert bench["benchmark_script"] == "mlperf_agentic_client.sh"

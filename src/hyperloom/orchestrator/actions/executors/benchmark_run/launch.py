@@ -15,7 +15,6 @@ from typing import TYPE_CHECKING, Any
 
 from hyperloom_common.env import is_truthy
 from hyperloom.common.model_paths import resolve_session_model_path
-from hyperloom.common.perf_metric import agentx_active
 from hyperloom.common.env_safety import redact_secret_values
 from hyperloom.inference_optimizer.breakdown.recorder.baseline_event import BaselineInvocation
 from hyperloom.inference_optimizer.trace.task_progress import heartbeat_while_output_flows
@@ -40,7 +39,6 @@ from .._suite.rounds import SuiteRound, SuiteRoundRefused, SuiteRoute, deadline_
 from ..agentx_point import ServerArgvInvalidError
 from .bringup import open_bringup_attempt, read_bringup_log
 from .records import (
-    _BENCHMARK_MODE_ATTR,
     BenchmarkAttempt,
     _BenchmarkRound,
     _BenchProcess,
@@ -160,7 +158,7 @@ def _attempt_target(params: dict[str, Any], resolved_model: str, override_script
 
 
 def _attempt_options(ctx: RunnerContext, shared_state: Any) -> MaterializeOptions:
-    """How the attempt's config is materialized: quality-reference role, FlyDSL, AgentX, grading."""
+    """How the attempt's config is materialized: quality-reference role, FlyDSL, grading."""
     params = ctx.task.params
     return MaterializeOptions(
         # Only a genuine ``baseline`` task may establish/overwrite the quality reference;
@@ -168,7 +166,6 @@ def _attempt_options(ctx: RunnerContext, shared_state: Any) -> MaterializeOption
         # rather than redefine it.
         establish_quality_ref=_should_establish_quality_ref(getattr(ctx.task, "kind", ""), params),
         flydsl_source_dirs=is_truthy(params.get("flydsl_source_dirs")),
-        agentx_mode=agentx_active(benchmark_mode=getattr(shared_state, _BENCHMARK_MODE_ATTR, "")),
         grading=getattr(shared_state, "grading", None),
     )
 

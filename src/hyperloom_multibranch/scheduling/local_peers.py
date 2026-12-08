@@ -308,7 +308,13 @@ def workload_shape(workload: Workload) -> WorkloadShape:
     lengths = {} if request is None else {"isl": request.isl, "osl": request.osl}
     context = {} if request is None or request.max_model_len is None else {"max_model_len": request.max_model_len}
     return WorkloadShape(
-        tp=workload.tp, ep=workload.ep, conc=workload.conc, precision=workload.precision, **lengths, **context
+        tp=workload.tp,
+        ep=workload.ep,
+        conc=workload.conc,
+        precision=workload.precision,
+        benchmark_mode="synthetic" if request is not None else "agentx",
+        **lengths,
+        **context,
     )
 
 

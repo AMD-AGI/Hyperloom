@@ -25,7 +25,7 @@ def apply_runtime_benchmark_overrides(
     conc: Any = None,
 ) -> dict[str, Any]:
     """Apply the run's model, script and runner overrides to a rendered point YAML, whose shape it keeps."""
-    agentx_mode = True if is_agentx_client_script(str(bench.get("benchmark_script") or "")) else None
+    agentx_mode = is_agentx_client_script(str(bench.get("benchmark_script") or ""))
 
     if model_path:
         bench["model"] = str(model_path)

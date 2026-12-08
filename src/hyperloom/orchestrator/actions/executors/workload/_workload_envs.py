@@ -36,7 +36,7 @@ from hyperloom.common.session_files import shared_options
 from hyperloom_common.coerce import to_str_list
 from hyperloom_common.io import atomic_write_text
 from hyperloom_common import gpu_card
-from hyperloom.common.perf_metric import DATASET_PATH_ENV, agentx_enabled
+from hyperloom.common.perf_metric import DATASET_PATH_ENV, is_agentx_mode
 from hyperloom.common.env_safety import (
     BLOCKED_EXTERNAL_ENV_NAMES,
     filter_untrusted_env_mapping,
@@ -846,6 +846,7 @@ class WorkloadShape:
     precision: str = ""
     #: The output length a profile point runs at instead of its OSL; 0 lets the profile size it.
     profile_osl: int = 0
+    benchmark_mode: str = ""
 
     @classmethod
     def of_session(cls, session: Path) -> WorkloadShape:
@@ -860,6 +861,7 @@ class WorkloadShape:
             state.max_model_len,
             state.precision,
             state.profile_osl,
+            state.benchmark_mode,
         )
 
 
@@ -876,7 +878,6 @@ class MaterializeOptions:
     out_name: str = "baseline_config.with_envs.yaml"
     establish_quality_ref: bool = False
     flydsl_source_dirs: bool = False
-    agentx_mode: bool | None = None
     grading: Mapping[str, Any] | None = None
     server_base: ServerBase | None = None
     shape: WorkloadShape | None = None
@@ -997,7 +998,7 @@ def materialize_config_with_envs(
     bench = cfg.setdefault("benchmark", {})
     shape = WorkloadShape.of_session(session_dir()) if options.shape is None else options.shape
     _pin_benchmark_target(bench, target, shape)
-    agentx_run = agentx_enabled() if options.agentx_mode is None else options.agentx_mode
+    agentx_run = is_agentx_mode(shape.benchmark_mode)
     envs = bench["envs"] = {k: v for k, v in (bench.get("envs") or {}).items() if agentx_run or k != "RUN_EVAL"}
     runtime_path = os.environ.get("PATH", "").strip()
     if "PATH" in envs and runtime_path:

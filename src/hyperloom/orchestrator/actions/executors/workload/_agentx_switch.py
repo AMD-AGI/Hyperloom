@@ -14,7 +14,6 @@ from hyperloom.common.perf_metric import (
     GRADED_INTVTY,
     GRADED_INTVTY_P50,
     INTVTY_OBJECTIVES,
-    agentx_enabled,
     intvty_grading_enabled,
     parse_intvty_noise_pct,
 )
@@ -213,10 +212,10 @@ def apply_agentx_switch(
     model_path: str | None = None,
     *,
     conc: Any = None,
-    active: bool | None = None,
+    active: bool,
     grading: Mapping[str, Any] | None = None,
 ) -> None:
-    """Switch serving-framework benchmarks to the independent MLPerf client.
+    """Switch serving-framework benchmarks to the independent MLPerf client when ``active`` (an AgentX session).
 
     ``conc`` is the concurrency this round will run at; the inner benchmark cap,
     the client's warmup grace and the published ``workload_spec.concurrency`` are
@@ -229,8 +228,6 @@ def apply_agentx_switch(
     """
     from hyperloom.common.agentx_workload import is_mlperf_backend
 
-    if active is None:
-        active = agentx_enabled()
     if not active or not is_mlperf_backend():
         return
     from hyperloom.inference_optimizer import framework_registry

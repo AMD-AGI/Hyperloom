@@ -254,7 +254,9 @@ def test_the_workload_reaches_the_renderer_as_hyperloom_optimize_exports_it(monk
 
 
 def test_the_points_are_rendered_at_the_workloads_shape() -> None:
-    assert workload_shape(WORKLOAD) == WorkloadShape(tp=2, ep=1, conc=16, isl=1024, osl=512, precision="bf16")
+    assert workload_shape(WORKLOAD) == WorkloadShape(
+        tp=2, ep=1, conc=16, isl=1024, osl=512, precision="bf16", benchmark_mode="synthetic"
+    )
     assert workload_shape(replace(WORKLOAD, ep=8)).ep == 8
 
 
@@ -310,7 +312,11 @@ def test_an_agentx_workload_reaches_the_renderer_as_agentx_without_sequence_leng
     monkeypatch.delenv("HL_MODEL_BASE", raising=False)
     environment = workload_environment(AGENTX)
 
-    assert (workload_shape(AGENTX).isl, workload_shape(AGENTX).osl) == (0, 0)
+    assert (workload_shape(AGENTX).isl, workload_shape(AGENTX).osl, workload_shape(AGENTX).benchmark_mode) == (
+        0,
+        0,
+        "agentx",
+    )
     assert environment[AGENTX_ENV] == "1" and agentx_enabled(environment)
     assert AGENTX_ENV not in workload_environment(WORKLOAD)
 
