@@ -582,12 +582,6 @@ optimizer's environment with `.env` loaded, such as
 workspace's schema, and they use the service as it runs, never restarting it
 under a running session.
 
-A global Experience KB is optional, set by `HYPERLOOM_GLOBAL_KB_URL` and
-`HYPERLOOM_GLOBAL_KB_TOKEN` in `.env`; unset, runs use only the local KB. With
-them set, `python -m hyperloom.inference_optimizer.experience_kb_service push`
-and `python -m hyperloom.inference_optimizer.experience_kb_service pull` sync
-with it.
-
 During FRAMEWORK_AGENT the service is read at two points and the returned block
 is injected into the prompt:
 

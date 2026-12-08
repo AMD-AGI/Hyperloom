@@ -23,8 +23,7 @@ from hyperloom_kb.schema import JsonValue
 
 LABEL_MANUAL = "manual"
 LABEL_BEFORE_RESTORE = "before_restore"
-LABEL_BEFORE_PULL = "before_pull"
-_AUTOMATIC_NAMES = {LABEL_BEFORE_RESTORE: "before restore", LABEL_BEFORE_PULL: "before pull"}
+_AUTOMATIC_NAMES = {LABEL_BEFORE_RESTORE: "before restore"}
 
 
 class UnknownStateItem(LookupError):
@@ -113,8 +112,8 @@ class LocalState:
         self._log(connection, schema_ref, _HistoryEntry(experience_id, "exclude", reason, at))
 
     def include(self, connection: Connection, schema_ref: str, experience_id: str) -> bool:
-        """Let reads see an Experience again: lift its exclusion, release what that withheld, and put it back into
-        the state when a restore set it outside; ``False`` when it was none of these."""
+        """Let reads see an Experience again: lift its exclusion, and put it back into the state when a restore set it
+        outside; ``False`` when it was neither."""
 
         lifted = connection.execute(
             "DELETE FROM exclusions WHERE kb_id = %s AND schema_ref = %s AND experience_id = %s",
@@ -124,31 +123,9 @@ class LocalState:
             "DELETE FROM outside WHERE kb_id = %s AND schema_ref = %s AND experience_id = %s",
             (self.kb_id, schema_ref, experience_id),
         ).rowcount
-        released = bool(lifted) or experience_id in self.withheld(connection, schema_ref)
-        if released:
+        if lifted:
             self._log(connection, schema_ref, _HistoryEntry(experience_id, "include", "", utc_now()))
-        return released or bool(brought_in)
-
-    def withheld(self, connection: Connection, schema_ref: str) -> frozenset[str]:
-        """The Experiences last excluded and not included since; a restore that lifts an exclusion releases none."""
-
-        return self._ids(
-            connection,
-            """
-            SELECT experience_id FROM exclusion_history AS entry
-            WHERE kb_id = %s AND schema_ref = %s AND action = 'exclude' AND entry_id = (
-                SELECT MAX(latest.entry_id) FROM exclusion_history AS latest
-                WHERE latest.kb_id = entry.kb_id AND latest.schema_ref = entry.schema_ref
-                    AND latest.experience_id = entry.experience_id
-            )
-            """,
-            schema_ref,
-        )
-
-    def hidden_digest(self, connection: Connection, schema_ref: str) -> str:
-        """Changes whenever an exclusion or a restore changes which stored Experiences reads do not see."""
-
-        return _digest(self._outside(connection, schema_ref), self.excluded(connection, schema_ref))
+        return bool(lifted or brought_in)
 
     def _log(self, connection: Connection, schema_ref: str, entry: _HistoryEntry) -> None:
         connection.execute(
@@ -310,17 +287,8 @@ class LocalState:
         self._make_current(connection, label.schema_ref, label.label_id)
         return saved
 
-    def bring_in(self, connection: Connection, schema_ref: str, experience_ids: Collection[str]) -> None:
-        """Put stored Experiences a restore set outside back into the state; their exclusions stand."""
-
-        connection.executemany(
-            "DELETE FROM outside WHERE kb_id = %s AND schema_ref = %s AND experience_id = %s",
-            [(self.kb_id, schema_ref, experience_id) for experience_id in experience_ids],
-        )
-
 
 __all__ = [
-    "LABEL_BEFORE_PULL",
     "LABEL_BEFORE_RESTORE",
     "LABEL_MANUAL",
     "Label",

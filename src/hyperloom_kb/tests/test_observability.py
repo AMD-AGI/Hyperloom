@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""A service reports its health and metrics without a token, logs every request it answers with the request's id and
-client, records which KB every write came from, and drains the requests in flight when it is stopped."""
+"""A service reports its health and metrics without a token, logs every request it answers with the request's id, and
+drains the requests in flight when it is stopped."""
 
 from __future__ import annotations
 
@@ -57,11 +57,8 @@ def _lose(database: Database) -> None:
         admin.execute(f'DROP DATABASE "{conninfo_to_dict(database.conninfo)["dbname"]}" WITH (FORCE)')
 
 
-def _service(home: Path, *, global_url: str | None = None, name: str = "") -> ExperienceHTTPService:
-    global_kb = None if global_url is None else RemoteClient(RemoteConfig(global_url, TOKEN))
-    return ExperienceHTTPService(
-        HTTPServiceConfig(home, TOKEN, name=name), SCHEMA, None, database=fresh_database(), global_kb=global_kb
-    )
+def _service(home: Path, *, name: str = "") -> ExperienceHTTPService:
+    return ExperienceHTTPService(HTTPServiceConfig(home, TOKEN, name=name), SCHEMA, None, database=fresh_database())
 
 
 def _get(url: str, path: str, headers: dict[str, str] | None = None) -> tuple[int, dict[str, str], bytes]:
@@ -216,14 +213,13 @@ def _logged(caplog: pytest.LogCaptureFixture, name: str, **match: Any) -> dict[s
         time.sleep(0.01)
 
 
-def test_a_request_and_the_state_it_changes_are_logged_with_its_id_and_client(
+def test_a_request_and_the_state_it_changes_are_logged_with_its_id(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     app = _service(tmp_path / "home")
     experience = _experience(SCHEMA)
     with RunningServer(app) as url:
         client = RemoteClient(RemoteConfig(url, TOKEN))
-        client.identify("kb-0123456789abcdef0123456789abcdef", "laptop")
         client.write(experience, declaration=SCHEMA)
         with caplog.at_level(logging.INFO, logger="hyperloom_kb"):
             client.exclude(experience.id, reason="measured on a noisy node")
@@ -234,7 +230,6 @@ def test_a_request_and_the_state_it_changes_are_logged_with_its_id_and_client(
     assert audit["reason"] == "measured on a noisy node"
     assert (request["method"], request["route"], request["status"]) == ("POST", "/v1/exclusions", 200)
     assert audit["request_id"] == request["request_id"] and re.fullmatch(r"[0-9a-f]{32}", request["request_id"])
-    assert (request["client_kb_id"], request["client_name"]) == ("kb-0123456789abcdef0123456789abcdef", "laptop")
 
 
 def test_a_log_line_is_one_json_object_with_its_event_fields() -> None:
@@ -259,32 +254,6 @@ def test_a_log_line_is_one_json_object_with_its_event_fields() -> None:
         "name": "before tuning",
     }
     assert line["ts"].endswith("Z")
-
-
-def _writes(service: ExperienceHTTPService) -> list[dict[str, Any]]:
-    with service._database.transaction() as connection:
-        return connection.execute(
-            "SELECT experience_id, result, source_kb_id, source_name, request_id FROM writes ORDER BY write_id"
-        ).fetchall()
-
-
-def test_every_write_is_recorded_with_the_kb_that_sent_it(tmp_path: Path) -> None:
-    hub = _service(tmp_path / "global", name="hub")
-    with RunningServer(hub) as global_url:
-        teammate = RemoteClient(RemoteConfig(global_url, TOKEN))
-        teammate.write(_experience(SCHEMA, run_id="teammate"), declaration=SCHEMA)
-        local = _service(tmp_path / "local", global_url=global_url, name="laptop")
-        local.write(_experience(SCHEMA, run_id="mine"))
-        local.push()
-        local.pull(SCHEMA.schema_ref)
-    on_global = {row["experience_id"]: row for row in _writes(hub)}
-    on_local = {row["experience_id"]: row for row in _writes(local)}
-    mine, theirs = _experience(SCHEMA, run_id="mine").id, _experience(SCHEMA, run_id="teammate").id
-
-    assert (on_global[mine]["source_kb_id"], on_global[mine]["source_name"]) == (local.kb_id, "laptop")
-    assert re.fullmatch(r"[0-9a-f]{32}", on_global[mine]["request_id"])
-    assert on_global[theirs]["source_kb_id"] == ""
-    assert (on_local[theirs]["source_kb_id"], on_local[theirs]["result"]) == (hub.kb_id, "created")
 
 
 def test_a_stopped_service_finishes_the_request_in_flight(tmp_path: Path) -> None:

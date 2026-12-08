@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""One Experience KB served over HTTP: writes, reads, lists, labels, exclusions, sync and health."""
+"""One Experience KB served over HTTP: writes, reads, lists, labels, exclusions and health."""
 
 from __future__ import annotations
 
@@ -18,19 +18,13 @@ from functools import cache, partial
 from pathlib import Path
 from typing import Any, BinaryIO, cast
 
-from hyperloom_kb.database import (
-    Connection,
-    Database,
-    WriteSource,
-    record_write,
-    utc_now,
-)
+from hyperloom_kb.database import Connection, Database, utc_now
 from hyperloom_kb.files import FileStore, file_sha256
 from hyperloom_kb.observability import (
     Metrics,
     event,
 )
-from hyperloom_kb.local_state import LABEL_BEFORE_PULL, LABEL_MANUAL, LocalState, UnknownStateItem
+from hyperloom_kb.local_state import LABEL_MANUAL, LocalState, UnknownStateItem
 from hyperloom_kb.knowledge_read import (
     KnowledgeReadService,
     LLMQueryPlanner,
@@ -45,7 +39,7 @@ from hyperloom_kb.query_view import (
     QueryViewBuilder,
     RetrievalCapability,
 )
-from hyperloom_kb.remote import ReadQuery, RemoteClient
+from hyperloom_kb.remote import ReadQuery
 from hyperloom_kb.retrieval import LocalRetrievalService, render_complete_experience
 from hyperloom_kb.retrieval_policy import (
     LEXICAL_FUZZY_PROVIDER_REF,
@@ -71,7 +65,6 @@ from hyperloom_kb.storage import (
     StorageContractError,
     canonical_experience_bytes,
 )
-from hyperloom_kb.sync import GlobalSync, SyncLedger
 
 log = logging.getLogger(__name__)
 
@@ -148,7 +141,7 @@ def _bounded_int(value: Any, name: str, *, minimum: int, maximum: int | None = N
 class HTTPServiceConfig:
     home: Path
     token: str
-    #: How this service names itself in health, metrics and to the KBs it syncs with.
+    #: How this service names itself in health and metrics.
     name: str = ""
     #: Digest of the settings the service was started with, reported by health.
     config_digest: str = ""
@@ -198,7 +191,7 @@ class ExperienceHTTPService:
 
     The service keeps no state of its own beyond caches the database invalidates, so any number of processes may
     serve one KB from one database and one home. ``declaration`` is the schema a read searches when it names none;
-    every other registered schema is stored, listed, exported, and synced the same way.
+    every other registered schema is stored, listed, and exported the same way.
     """
 
     def __init__(
@@ -208,7 +201,6 @@ class ExperienceHTTPService:
         planner: LLMQueryPlanner | None,
         *,
         database: Database,
-        global_kb: RemoteClient | None = None,
     ) -> None:
         self.config = config
         self.declaration = declaration
@@ -221,7 +213,6 @@ class ExperienceHTTPService:
         self._records = RecordFiles(config.home, self.kb_id)
         self._files = FileStore(config.home, self.kb_id)
         self._state = LocalState(self.kb_id)
-        self._ledger = SyncLedger(database, self.kb_id)
         self._planner = planner
         self._declarations: dict[str, ExperienceDeclaration] = {}
         self._views: dict[str, _ReadView] = {}
@@ -229,7 +220,6 @@ class ExperienceHTTPService:
         self.register(declaration)
         self._missing_records = self._verify_records()
         self._missing_files = self._verify_files()
-        self._sync = GlobalSync(self, self._ledger, global_kb)
 
     def _verify_records(self) -> int:
         """How many records the database holds whose file is missing or of another size; reported as unready."""
@@ -298,12 +288,6 @@ class ExperienceHTTPService:
                 {"kb": self.kb_id, "schema": experience.schema_ref, "id": experience.id},
             ).fetchone()
         return bool(row and row["visible"])
-
-    def is_pushable(self, experience: Experience) -> bool:
-        if not self.is_visible(experience):
-            return False
-        with self._database.transaction() as connection:
-            return experience.id not in self._state.withheld(connection, experience.schema_ref)
 
     def held(self, experience_id: str) -> Experience:
         with self._database.transaction() as connection:
@@ -397,18 +381,6 @@ class ExperienceHTTPService:
         self.metrics.count("hyperloom_kb_file_writes_total", result=status)
         return {"status": status, "sha256": sha256, "bytes": size}
 
-    def held_file(self, sha256: str) -> tuple[Path, int]:
-        """Where the held file ``sha256`` is read from, and its size."""
-
-        sha256 = file_sha256(sha256)
-        with self._database.transaction() as connection:
-            row = connection.execute(
-                "SELECT bytes FROM files WHERE kb_id = %s AND sha256 = %s", (self.kb_id, sha256)
-            ).fetchone()
-        if row is None:
-            raise UnknownStateItem(f"file {sha256} is not held here")
-        return self._files.path(sha256), int(row["bytes"])
-
     def file_path(self, ref: FileRef) -> Path:
         """Where an agent on this host reads the file ``ref`` names."""
 
@@ -424,17 +396,10 @@ class ExperienceHTTPService:
             return ""
         return InsertStatus.UNCHANGED.value if row["content_hash"] == content_hash else _CONFLICT
 
-    def write(
-        self,
-        experience: Experience,
-        declaration: ExperienceDeclaration | None = None,
-        *,
-        source: WriteSource = WriteSource(),
-    ) -> dict[str, JsonValue]:
-        """Store one complete Experience ``source`` sent; ``declaration`` registers its schema when this KB lacks it.
+    def write(self, experience: Experience, declaration: ExperienceDeclaration | None = None) -> dict[str, JsonValue]:
+        """Store one complete Experience; ``declaration`` registers its schema when this KB lacks it.
 
-        Every file the record names must be held here first. Every write is recorded with its source and result, a
-        refused one included.
+        Every file the record names must be held here first.
         """
 
         if declaration is not None:
@@ -481,7 +446,6 @@ class ExperienceHTTPService:
                 )
                 self._schema_row(connection, experience.schema_ref, changes_reads=True)
                 status = InsertStatus.CREATED.value
-            record_write(connection, self.kb_id, experience, status, source)
         self.metrics.count("hyperloom_kb_writes_total", schema_ref=experience.schema_ref, result=status)
         if status == _CONFLICT:
             raise ImmutableExperienceConflict("Experience id already exists with different content")
@@ -652,7 +616,7 @@ class ExperienceHTTPService:
     def _listed(self, experience: Experience, include_excluded: bool) -> bool:
         """List and export name what was written here, and of that only what reads see unless ``include_excluded``."""
 
-        return not self._ledger.pulled(experience.id) and (include_excluded or self.is_visible(experience))
+        return include_excluded or self.is_visible(experience)
 
     def list_experiences(
         self,
@@ -705,14 +669,6 @@ class ExperienceHTTPService:
         ).fetchone()
         return int(row["head"]) if row else 0
 
-    def _written_at(self, connection: Connection, sequence: int) -> str:
-        """The Experience written at ``sequence``; empty when none was, as for 0."""
-
-        row = connection.execute(
-            "SELECT experience_id FROM experiences WHERE kb_id = %s AND sequence = %s", (self.kb_id, sequence)
-        ).fetchone()
-        return str(row["experience_id"]) if row else ""
-
     def export(
         self,
         *,
@@ -729,21 +685,11 @@ class ExperienceHTTPService:
             for sequence, experience in records
             if self._listed(experience, include_excluded)
         ]
-        # Resolved before the transaction: a declaration not cached yet is read in a transaction of its own, which on
-        # SQLite would wait on this one's write lock.
-        declaration = None if schema_ref is None else self.declaration_for(schema_ref)
         with self._database.transaction() as connection:
-            page: dict[str, JsonValue] = {
-                "items": items,
-                "next_cursor": next_cursor,
-                "has_more": has_more,
-                "head": self._head(connection, schema_ref),
-                "after_id": self._written_at(connection, after),
-                "next_cursor_id": self._written_at(connection, next_cursor),
-            }
-            if declaration is not None:
-                page["declaration"] = declaration.to_dict()
-                page["state"] = self._state.hidden_digest(connection, declaration.schema_ref)
+            head = self._head(connection, schema_ref)
+        page: dict[str, JsonValue] = {"items": items, "next_cursor": next_cursor, "has_more": has_more, "head": head}
+        if schema_ref is not None:
+            page["declaration"] = self.declaration_for(schema_ref).to_dict()
         return page
 
     def _schema_ref(self, schema_ref: str | None) -> str:
@@ -820,46 +766,6 @@ class ExperienceHTTPService:
                 "history": list(self._state.exclusion_history(connection, schema)),
             }
 
-    def _synced(self, direction: str, report: dict[str, JsonValue]) -> dict[str, JsonValue]:
-        self.metrics.count("hyperloom_kb_sync_batches_total", direction=direction, status=str(report["status"]))
-        counts = {key: report.get(key) for key in ("created", "unchanged", "skipped", "held_back", "has_more")}
-        rejected = report.get("rejected")
-        event(
-            log,
-            "sync",
-            level=logging.INFO if report["status"] == "completed" else logging.WARNING,
-            direction=direction,
-            status=report["status"],
-            global_url=report.get("global_url"),
-            schema_ref=report.get("schema_ref"),
-            rejected=len(rejected) if isinstance(rejected, list) else 0,
-            error=report.get("error", ""),
-            **counts,
-        )
-        return report
-
-    def push(self) -> dict[str, JsonValue]:
-        return self._synced("push", self._sync.push())
-
-    def pull(self, schema_ref: str) -> dict[str, JsonValue]:
-        return self._synced("pull", self._sync.pull(schema_ref))
-
-    def rebind(self) -> dict[str, JsonValue]:
-        result = self._sync.rebind()
-        event(log, _AUDIT, action="rebind", **result)
-        return result
-
-    def begin_pull(self, schema_ref: str) -> dict[str, JsonValue] | None:
-        with self._database.transaction() as connection:
-            self._schema_row(connection, schema_ref, changes_reads=False)
-            saved = self._state.save_if_modified(connection, schema_ref, LABEL_BEFORE_PULL)
-        return None if saved is None else saved.to_dict()
-
-    def bring_in(self, schema_ref: str, experience_ids: Collection[str]) -> None:
-        with self._database.transaction() as connection:
-            self._schema_row(connection, schema_ref, changes_reads=True)
-            self._state.bring_in(connection, schema_ref, experience_ids)
-
     def health(self) -> dict[str, JsonValue]:
         with self._database.transaction() as connection:
             rows = connection.execute(
@@ -922,11 +828,6 @@ class ExperienceHTTPService:
             ("hyperloom_kb_disk_free_bytes", {}, shutil.disk_usage(self.config.home).free),
         ]
         gauges += [("hyperloom_kb_ready", {"check": check}, float(ok)) for check, ok in readiness.items()]
-        gauges += [
-            ("hyperloom_kb_database_pool", {"stat": stat}, float(value))
-            for stat, value in sorted(self._database.connection_stats().items())
-            if stat in ("pool_size", "pool_available", "requests_waiting")
-        ]
         if readiness["database"]:
             gauges += self._database_gauges()
         return gauges

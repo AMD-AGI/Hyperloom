@@ -78,6 +78,25 @@ def test_a_home_from_main_starts_a_new_kb_and_keeps_main_s_database_unread(tmp_p
     assert kept == [("exp-main",)]
 
 
+def test_a_version_1_database_keeps_its_kb_and_drops_the_sync_tables(tmp_path: Path) -> None:
+    path = tmp_path / SQLITE_FILE
+    kb_id = SqliteDatabase(path).resolve_kb()
+    with closing(sqlite3.connect(path)) as connection, connection:
+        connection.execute("CREATE TABLE sync_cursors (kb_id TEXT NOT NULL)")
+        connection.execute("CREATE TABLE writes (kb_id TEXT NOT NULL)")
+        connection.execute("DELETE FROM kb_migrations")
+        connection.execute("INSERT INTO kb_migrations(version, applied_at) VALUES (1, 'earlier')")
+
+    reopened = SqliteDatabase(path)
+
+    with closing(sqlite3.connect(path)) as connection:
+        tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        versions = [row[0] for row in connection.execute("SELECT version FROM kb_migrations ORDER BY version")]
+    assert reopened.resolve_kb() == kb_id
+    assert not {"sync_cursors", "writes"} & tables
+    assert versions == [1, SCHEMA_VERSION]
+
+
 def test_a_database_newer_than_this_code_is_refused(tmp_path: Path) -> None:
     path = tmp_path / SQLITE_FILE
     SqliteDatabase(path)

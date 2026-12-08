@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The database behind Experience KBs: their identities, schemas, record index, state, sync, and writes.
+"""The database behind Experience KBs: their identities, schemas, record index, and state.
 
 A workspace's service keeps it in a SQLite file in its home. A global KB may keep it on a PostgreSQL server instead,
 which any number of service processes then share. Every table is keyed by the KB it belongs to, so one database can
@@ -16,29 +16,37 @@ from __future__ import annotations
 
 import re
 import sqlite3
-import threading
 import uuid
 from abc import ABC, abstractmethod
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Protocol
 
-from hyperloom_kb.schema import Experience
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 #: The SQLite file a service without a PostgreSQL server keeps under its home.
 # Not main's kb.sqlite3, whose tables of the same names hold another shape: a home from main keeps that file unread.
 SQLITE_FILE = "database.sqlite3"
 _MIGRATION_LOCK = "hyperloom-kb:migrate"
+# Tables version 1 kept for push and pull, and for the KB each write came from; version 2 has none of them.
+_DROPPED_IN_V2 = (
+    "writes",
+    "sync_cursors",
+    "sync_pulled",
+    "sync_held_back",
+    "sync_identities",
+    "sync_on_global",
+    "sync_pulls_in_progress",
+    "sync_pulled_states",
+)
 _POOL_MAX_SIZE = 16
 # Bounds one attempt to reach a server or a busy file, so one that does not answer fails instead of hanging.
 _CONNECT_TIMEOUT_SECONDS = 10
 _SQLITE_BUSY_SECONDS = 30
 
-_DDL_V1 = """
+_DDL = """
 CREATE TABLE kbs (
     kb_id TEXT PRIMARY KEY,
     created_at TEXT NOT NULL,
@@ -72,18 +80,6 @@ CREATE TABLE files (
     stored_at TEXT NOT NULL,
     PRIMARY KEY (kb_id, sha256)
 );
-CREATE TABLE writes (
-    write_id {serial_key},
-    kb_id TEXT NOT NULL,
-    experience_id TEXT NOT NULL,
-    schema_ref TEXT NOT NULL,
-    result TEXT NOT NULL,
-    source_kb_id TEXT NOT NULL,
-    source_name TEXT NOT NULL,
-    request_id TEXT NOT NULL,
-    received_at TEXT NOT NULL
-);
-CREATE INDEX writes_by_source ON writes (kb_id, source_kb_id, received_at);
 CREATE TABLE outside (
     kb_id TEXT NOT NULL,
     schema_ref TEXT NOT NULL,
@@ -137,66 +133,12 @@ CREATE TABLE current_labels (
     schema_ref TEXT NOT NULL,
     label_id TEXT NOT NULL,
     PRIMARY KEY (kb_id, schema_ref)
-);
-CREATE TABLE sync_cursors (
-    kb_id TEXT NOT NULL,
-    global_url TEXT NOT NULL,
-    direction TEXT NOT NULL,
-    position BIGINT NOT NULL,
-    anchor TEXT NOT NULL DEFAULT '',
-    PRIMARY KEY (kb_id, global_url, direction)
-);
-CREATE TABLE sync_pulled (
-    kb_id TEXT NOT NULL,
-    experience_id TEXT NOT NULL,
-    PRIMARY KEY (kb_id, experience_id)
-);
-CREATE TABLE sync_held_back (
-    kb_id TEXT NOT NULL,
-    global_url TEXT NOT NULL,
-    experience_id TEXT NOT NULL,
-    PRIMARY KEY (kb_id, global_url, experience_id)
-);
-CREATE TABLE sync_identities (
-    kb_id TEXT NOT NULL,
-    global_url TEXT NOT NULL,
-    remote_kb_id TEXT NOT NULL,
-    PRIMARY KEY (kb_id, global_url)
-);
-CREATE TABLE sync_on_global (
-    kb_id TEXT NOT NULL,
-    global_url TEXT NOT NULL,
-    schema_ref TEXT NOT NULL,
-    experience_id TEXT NOT NULL,
-    PRIMARY KEY (kb_id, global_url, schema_ref, experience_id)
-);
-CREATE TABLE sync_pulls_in_progress (
-    kb_id TEXT NOT NULL,
-    global_url TEXT NOT NULL,
-    schema_ref TEXT NOT NULL,
-    PRIMARY KEY (kb_id, global_url, schema_ref)
-);
-CREATE TABLE sync_pulled_states (
-    kb_id TEXT NOT NULL,
-    global_url TEXT NOT NULL,
-    schema_ref TEXT NOT NULL,
-    state TEXT NOT NULL,
-    PRIMARY KEY (kb_id, global_url, schema_ref)
 )
 """
 
 
 class DatabaseError(RuntimeError):
     """Raised when the database cannot serve this service, such as one holding several KBs it cannot choose from."""
-
-
-@dataclass(frozen=True)
-class WriteSource:
-    """Who a write came from: the KB that sent it, if it named itself, and the request that carried it."""
-
-    kb_id: str = ""
-    name: str = ""
-    request_id: str = ""
 
 
 class Cursor(Protocol):
@@ -233,10 +175,6 @@ class Database(ABC):
         """
 
     @abstractmethod
-    def exclusive(self, key: str) -> Any:
-        """A context manager that holds ``key`` against every other holder of it sharing this database."""
-
-    @abstractmethod
     def answers(self, timeout: float) -> bool:
         """Whether the database answers a query within ``timeout`` seconds."""
 
@@ -268,11 +206,17 @@ class Database(ABC):
                 raise DatabaseError(
                     f"the database is at schema version {applied}, newer than this code's {SCHEMA_VERSION}"
                 )
+            if applied == SCHEMA_VERSION:
+                return
             if applied < 1:
-                for statement in _DDL_V1.format(serial_key=self.serial_key).split(";"):
+                for statement in _DDL.format(serial_key=self.serial_key).split(";"):
                     if statement.strip():
                         connection.execute(statement)
-                connection.execute("INSERT INTO kb_migrations(version, applied_at) VALUES (1, %s)", (utc_now(),))
+            for table in _DROPPED_IN_V2 if applied == 1 else ():
+                connection.execute(f"DROP TABLE IF EXISTS {table}")
+            connection.execute(
+                "INSERT INTO kb_migrations(version, applied_at) VALUES (%s, %s)", (SCHEMA_VERSION, utc_now())
+            )
 
     def resolve_kb(self) -> str:
         """The KB this database serves: its one KB, or a new one."""
@@ -307,12 +251,6 @@ class _SqliteConnection:
 
     def executemany(self, query: str, rows: Iterable[Sequence[Any]]) -> None:
         self._connection.executemany(_sqlite_query(query), rows)
-
-
-# The locks of every SQLite database this process opened, by file and key: one service process serves a SQLite
-# home, so holding a key within it holds it against every holder.
-_SQLITE_LOCKS: dict[tuple[Path, str], threading.Lock] = {}
-_SQLITE_LOCKS_GUARD = threading.Lock()
 
 
 class SqliteDatabase(Database):
@@ -354,13 +292,6 @@ class SqliteDatabase(Database):
                 connection.execute("ROLLBACK")
                 raise
             connection.execute("COMMIT")
-
-    @contextmanager
-    def exclusive(self, key: str) -> Iterator[None]:
-        with _SQLITE_LOCKS_GUARD:
-            lock = _SQLITE_LOCKS.setdefault((self.path, key), threading.Lock())
-        with lock:
-            yield
 
     def answers(self, timeout: float) -> bool:
         try:
@@ -439,17 +370,6 @@ class PostgresDatabase(Database):
             return False
         return True
 
-    @contextmanager
-    def exclusive(self, key: str) -> Iterator[None]:
-        with self.pool.connection() as connection:
-            connection.autocommit = True
-            connection.execute("SELECT pg_advisory_lock(hashtextextended(%s, 0))", (key,))
-            try:
-                yield
-            finally:
-                connection.execute("SELECT pg_advisory_unlock(hashtextextended(%s, 0))", (key,))
-                connection.autocommit = False
-
     def size_bytes(self) -> int:
         with self.transaction() as connection:
             row = connection.execute("SELECT pg_database_size(current_database()) AS size").fetchone()
@@ -476,28 +396,6 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
-def record_write(connection: Connection, kb_id: str, experience: Experience, status: str, source: WriteSource) -> None:
-    """Record one write of ``experience`` to the KB ``kb_id`` with its source and result."""
-
-    connection.execute(
-        """
-        INSERT INTO writes(kb_id, experience_id, schema_ref, result, source_kb_id, source_name, request_id,
-            received_at)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-        """,
-        (
-            kb_id,
-            experience.id,
-            experience.schema_ref,
-            status,
-            source.kb_id,
-            source.name,
-            source.request_id,
-            utc_now(),
-        ),
-    )
-
-
 __all__ = [
     "SCHEMA_VERSION",
     "SQLITE_FILE",
@@ -507,8 +405,6 @@ __all__ = [
     "DatabaseError",
     "PostgresDatabase",
     "SqliteDatabase",
-    "WriteSource",
     "open_database",
-    "record_write",
     "utc_now",
 ]

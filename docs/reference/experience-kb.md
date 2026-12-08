@@ -25,17 +25,13 @@ Experiences from other logs in [Experience collection](experience-kb-collect.md)
 |---|---|---|
 | `HYPERLOOM_KB_URL` | `hyperloom-setup` | The workspace's local service: `http://127.0.0.1:<port>`, with a port between 20000 and 29999 derived from the workspace path, so workspaces on one host do not share one. A loopback URL is a service the workspace starts itself; any other URL is used as is. Unset disables Experience reads and writes. |
 | `HYPERLOOM_KB_TOKEN` | `hyperloom-setup` | The local service's generated access token. |
-| `HYPERLOOM_GLOBAL_KB_URL` | the user | A global Experience KB to share Experiences with. Optional: unset, the workspace uses only its local KB. |
-| `HYPERLOOM_GLOBAL_KB_TOKEN` | the user | The global KB's access token. Required with `HYPERLOOM_GLOBAL_KB_URL`. |
 | `USER_DATA_PATH` | `hyperloom-setup` | The local service keeps its data under `$USER_DATA_PATH/experience-kb` unless `HYPERLOOM_KB_HOME` is set. |
 | `HYPERLOOM_KB_HOME` | the user | The local service's data home instead of `$USER_DATA_PATH/experience-kb`. One home serves one service at a time, so runs on different hosts that share a `USER_DATA_PATH` each set their own. Optional. |
 | `ANTHROPIC_BASE_URL`, `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_CUSTOM_HEADERS`, `CLAUDE_MODEL`; else `OPENAI_BASE_URL`, `OPENAI_API_KEY`, `OPENAI_CUSTOM_HEADERS`, `CODEX_MODEL` | `hyperloom-setup` | The gateway and model the service plans reads with, through the clients the rest of Hyperloom calls its gateway with: the Anthropic side when it has a key, else the OpenAI side, each with its custom headers (an AMD gateway's `Ocp-Apim-Subscription-Key`). `LOCAL_KB_PLANNER_MODEL` overrides the model. Without a key the service still accepts writes and reads report `unavailable`; a Claude subscription token alone does not plan reads. |
 
 All of these live in the workspace `.env`. The service reads them when it
 starts; see [the local service](#the-local-service) for how a change reaches a
-running service. With `HYPERLOOM_GLOBAL_KB_URL` and `HYPERLOOM_GLOBAL_KB_TOKEN`
-set, `python -m hyperloom.inference_optimizer.experience_kb_service push` and
-`pull` sync the workspace's KB with that global KB.
+running service.
 
 ## Workspace commands
 
@@ -138,7 +134,7 @@ collection spools without waiting on the service. Requests to a loopback service
 
 | Path | Content |
 |---|---|
-| `database.sqlite3` | The database: the KB's `kb_id`, its schemas, the index of its records in write order and of the files it holds, labels, exclusions and their history, and every write with the KB that sent it. |
+| `database.sqlite3` | The database: the KB's `kb_id`, its schemas, the index of its records in write order and of the files it holds, labels, and exclusions and their history. |
 | `<kb_id>/records/` | One immutable file per Experience, read only against the content hash the database holds for it. |
 | `<kb_id>/files/` | One file per content a record's file field names, under its SHA-256; see [Files](#files). |
 | `spool/` | Writes the service has not accepted yet, with its own copy of each file they name under `spool/files/`. |
@@ -216,7 +212,6 @@ reads see unless `include_excluded` asks for the rest.
 | `PUT /v1/experiences/{id}` | write one complete Experience | `write()`, `publish()` |
 | `POST /v1/files/missing` | which of the files a record names the service lacks | `missing_files()` |
 | `PUT /v1/files/{sha256}` | store one file | `put_file()` |
-| `GET /v1/files/{sha256}` | fetch one file | `fetch_file()` |
 | `POST /v1/read` | rank one schema's Experiences for a decision and render them | `read()` |
 | `GET /v1/list` | page through Experience summaries in write order | `list_experiences()` |
 | `GET /v1/export` | page through complete Experiences in write order | `export_page()` |
@@ -268,7 +263,6 @@ content under an existing id is 409.
 |---|---|---|
 | `POST /v1/files/missing` | `{"files": [{"name", "sha256", "bytes"}, ...]}` | `{"missing": ["<sha256>", ...]}` |
 | `PUT /v1/files/{sha256}` | the file's bytes, with `Content-Length` | `{"status": "created" or "unchanged", "sha256", "bytes"}` |
-| `GET /v1/files/{sha256}` | | the file's bytes, `application/octet-stream` |
 
 Bytes that are not the size sent or do not hash to `{sha256}` are refused with
 400 and stored nowhere. A file reference of another size than the one held is
@@ -350,11 +344,8 @@ reads do not see, so a page may hold fewer items than `limit`.
 
 `/v1/list` items are summaries plus `sequence`; `/v1/export` items are
 `{"sequence": 1, "experience": <complete Experience>}`. An export page also
-carries `head`, the last write position of what it pages; `after_id` and
-`next_cursor_id`, the Experiences written at `after` and at `next_cursor`, or
-empty where none was; and, with a `schema_ref`, that schema's `declaration` and
-its `state`, an opaque value that changes whenever exclusions or restores change
-which stored Experiences of the schema the service shows.
+carries `head`, the last write position of what it pages, and, with a
+`schema_ref`, that schema's `declaration`.
 
 ### Labels and exclusions
 
@@ -455,14 +446,9 @@ workspace's service writes them to `service.log`. Every line has `ts`,
 | `records_verified`, `files_verified` | at start | `records` or `files`, `missing` |
 | `listening`, `stopped` | start and stop | `port`, `home`, `kb_id`, `code_digest` |
 
-A line logged while answering a request also has its `request_id`, and the
-`client_kb_id` and `client_name` of the KB that sent it, when it named itself.
-Tokens and request bodies are never logged.
-
-**Which KB sent what.** Every request carries `X-Request-ID`, which the answer
-echoes. The service records every write, refused ones included, with its
-result, the KB that sent it, and its request id, in the database's `writes`
-table.
+A line logged while answering a request also has its `request_id`: the
+`X-Request-ID` the request carried, which the answer echoes. Tokens and request
+bodies are never logged.
 
 **Log rotation and stopping.** A workspace's `service.log` past 8 MiB is kept
 as `service.log.1`, replacing the one kept before, when the next service

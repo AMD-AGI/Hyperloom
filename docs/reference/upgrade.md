@@ -626,6 +626,20 @@ is. There is no way left to keep such a result while enforcing.
 With `HYPERLOOM_CARD_GUARD=observe` the result is kept, says `unobservable`
 and why, and carries a warning, as before.
 
+### Required: the global Experience KB is removed
+
+Each workspace keeps only its local Experience KB. Drop `HYPERLOOM_GLOBAL_KB_URL` and `HYPERLOOM_GLOBAL_KB_TOKEN`
+from `.env`; nothing reads them.
+
+* `experience_kb_service push` and `pull`, and `hyperloom-kb push`, `pull` and `rebind`, exit 2 (`invalid choice`);
+  the service answers 404 to `POST /v1/push`, `/v1/pull`, `/v1/rebind` and `GET /v1/files/{sha256}`.
+* An export page no longer carries `after_id`, `next_cursor_id` or `state`; log lines no longer carry `client_kb_id`
+  or `client_name`; `hyperloom_kb_sync_batches_total` is gone.
+* The first start migrates the service's database to version 2: it drops the tables push and pull kept and the
+  `writes` table, and keeps every Experience, label and exclusion. Experiences pulled earlier now show in `list` and
+  `export`. An earlier release refuses the migrated database (`newer than this code's 1`).
+* `include` of an Experience a restore already let back answers `not_excluded` and adds no history entry.
+
 ### Recommended: a `p50_interactivity` session also guards decode speed
 
 A multi-branch or single-lineage AgentX session graded on P50 interactivity now
@@ -745,7 +759,7 @@ and `kernel-agent.env`:
 * Multi-node: `HYPERLOOM_MN_{WORKER_PORT,SERVER_LOG_PATH,RESUME_PROBE_TIMEOUT_S,POD_PYTHON,KILL_WAIT_S,GPU_SAMPLE_INTERVAL_S}`,
   `INFERENCE_OPTIMIZER_MN_BENCH_WARMUP`, `RAY_NODES_DISCOVERY_TIMEOUT_SEC`, `SGLANG_HEALTH_PROBE_TIMEOUT_SEC`,
   `RAYJOB_DIST_INIT_PORT` (`--dist-init-port` still overrides).
-* Knowledge base, hosted and provenance: `HYPERLOOM_KB_AUTO_PUSH` (manual `push`/`pull` stay),
+* Knowledge base, hosted and provenance: `HYPERLOOM_KB_AUTO_PUSH`,
   `HYPERLOOM_PR_MONITOR_ENABLED` (always on), `HYPERLOOM_{GRAPH_MODE,SERVER_ARGS,GIT_SHA,IMAGE}`, `GRAPH_MODE`,
   `SERVER_ARGS`, `MODEL_REVISION`, `CONTAINER_IMAGE` (the breakdown `image` now comes from `HYPERLOOM_ACTIVE_IMAGE_REF`).
 * Install and Slurm: `HYPERLOOM_DEPS_ROOT` (set `HYPERLOOM_CACHE_DIR` or pass `--deps-root`; `local-setup.env.sh` no

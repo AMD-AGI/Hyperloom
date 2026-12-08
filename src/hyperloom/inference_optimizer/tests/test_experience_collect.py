@@ -7,16 +7,12 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
-import signal
 import socket
-import threading
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from hyperloom_kb.tests.database_fixtures import new_database, postgres_conninfo  # noqa: F401
 
 import hyperloom_kb.collect as kb_collect
 from hyperloom.inference_optimizer import experience_collect, experience_kb_service
@@ -30,13 +26,8 @@ from hyperloom.orchestrator.phases.framework_records import _patch_material
 from hyperloom.orchestrator.phases.machine import Transition
 from hyperloom.orchestrator.tests.mock_backend import MockBackend, MockTurn, ScriptedPlan
 from hyperloom_kb import (
-    PACKAGED_DECLARATION,
-    ExperienceHTTPService,
-    HTTPServiceConfig,
     RemoteClient,
     RemoteConfig,
-    create_http_server,
-    load_declaration,
 )
 
 _AUTHORING_REF = {"id": "exp-00000000000000000000000000000002", "purpose": "representative"}
@@ -113,8 +104,6 @@ def _configured_kb(monkeypatch, *, collect: Any, schema_ref: str | None = None) 
     monkeypatch.setattr(experience_collect, "collect", collect)
     monkeypatch.setattr(experience_collect, "experience_kb_from_env", lambda **_kwargs: target)
     monkeypatch.setenv("HYPERLOOM_KB_URL", "http://kb.invalid")
-    for key in ("HYPERLOOM_GLOBAL_KB_URL", "HYPERLOOM_GLOBAL_KB_TOKEN"):
-        monkeypatch.delenv(key, raising=False)
     return target
 
 
@@ -337,66 +326,6 @@ def test_a_later_run_reads_what_an_earlier_run_wrote_after_the_service_restarts(
     # ``experience_count`` counts the corpus every read searches.
     assert second_run.health["experience_count"] == len(written) > 0
     assert listed == written
-
-
-def _workspace(monkeypatch, root: Path) -> None:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
-    monkeypatch.setenv("HYPERLOOM_KB_URL", f"http://127.0.0.1:{port}")
-    monkeypatch.setenv("HYPERLOOM_KB_TOKEN", f"{root.name}-token")
-    monkeypatch.setenv("USER_DATA_PATH", str(root))
-
-
-def _stop_workspace_service() -> None:
-    service = experience_kb_service.ensure_service()
-    assert service is not None
-    os.kill(int(service.health["pid"]), signal.SIGTERM)
-
-
-def test_a_pushed_run_reaches_another_workspace_that_pulls(
-    monkeypatch, session_dir: Path, tmp_path: Path, new_database
-) -> None:
-    for key in ("ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"):
-        monkeypatch.delenv(key, raising=False)
-    declaration = load_declaration(PACKAGED_DECLARATION)
-    global_kb = ExperienceHTTPService(
-        HTTPServiceConfig(tmp_path / "global", "global-token"), declaration, None, database=new_database()
-    )
-    server = create_http_server(global_kb, "127.0.0.1", 0)
-    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05})
-    thread.start()
-    try:
-        monkeypatch.setenv("HYPERLOOM_GLOBAL_KB_URL", f"http://127.0.0.1:{server.server_address[1]}")
-        monkeypatch.setenv("HYPERLOOM_GLOBAL_KB_TOKEN", "global-token")
-
-        _workspace(monkeypatch, tmp_path / "first")
-        try:
-            experience_collect.collect_session(session_dir, _breakdown(session_dir))
-            experience_kb_service.sync_with_global("push")
-        finally:
-            _stop_workspace_service()
-        receipt = json.loads((session_dir / experience_collect.RECEIPT).read_text(encoding="utf-8"))
-        written = {row["experience_id"] for row in receipt["collected"]}
-        shared = {str(item["experience_id"]) for item in global_kb.list_experiences()["items"]}
-
-        _workspace(monkeypatch, tmp_path / "second")
-        try:
-            config = RemoteConfig.from_env()
-            assert config is not None
-            pulled = experience_kb_service.sync_with_global("pull")
-            readable = RemoteClient(config).health()["experience_count"]
-        finally:
-            _stop_workspace_service()
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join(timeout=5)
-
-    assert written and shared == written
-    # The second workspace reads what the first pushed; it lists only what it wrote itself.
-    assert pulled["created"] == len(written)
-    assert readable == len(written)
 
 
 def test_recorded_framework_attempts_satisfy_the_packaged_mapping(session_dir: Path) -> None:
