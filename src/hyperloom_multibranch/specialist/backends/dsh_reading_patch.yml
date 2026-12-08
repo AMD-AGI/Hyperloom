@@ -1,0 +1,21 @@
+- id: persistent-bash
+  disabled: true
+- id: tool-working-directory
+  disabled: true
+- id: tool-fs
+  config:
+    read: true
+    readImage: false
+    write: false
+    edit: false
+- id: sandbox-policy
+  config:
+    mode: read-only
+    workspaceRoot: !!js process.cwd()
+- insert:
+    - id: tool-fs-search
+      name: '@deepseek-ai/dsh-tool-fs-search'
+      config:
+        sampleOverCapGlobResults: false
+    - id: llm-pi-ai
+      name: '@deepseek-ai/dsh-llm-pi-ai'

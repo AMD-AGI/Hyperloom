@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import subprocess
 from pathlib import Path
 
@@ -35,17 +34,6 @@ def foreign_repo(tmp_path, monkeypatch):
     repo = _init_repo(tmp_path / "repo")
     monkeypatch.setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
     return repo
-
-
-def _multinode_patcher():
-    """Load the pod-side script by path; ``multi_node/scripts`` is not a package."""
-    import hyperloom.inference_optimizer as io_pkg
-
-    script = Path(io_pkg.__file__).parent / "multi_node" / "scripts" / "apply_tracelens_patch_multinode.py"
-    spec = importlib.util.spec_from_file_location("_tracelens_patcher_under_test", script)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 # isolation: its own _run_git, located by cwd rather than -C

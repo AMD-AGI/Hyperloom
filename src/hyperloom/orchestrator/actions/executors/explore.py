@@ -25,6 +25,7 @@ from hyperloom.common.perf_metric import (
     GRADED_INTVTY_P50,
     GRADED_INTVTY_P50_CHECKPOINT,
     GRADED_OUTPUT,
+    TPOT_P50_MS,
     VERDICT_REVERT,
     GradingAnchor,
     agentx_active,
@@ -83,7 +84,6 @@ from .explore_prefilter.launch_filters import (
 )
 from .grid._explore_variants import (
     LOSER_FIELDS,
-    REJECTED_FIELDS,
     decision_fields,
     outcome_row,
     staged_variant,
@@ -111,7 +111,7 @@ from .grid._grid_variant_filter import (
     resolve_skip_spec,
 )
 from hyperloom.inference_optimizer.framework_registry import is_scriptable, server_args_env_name
-from hyperloom.inference_optimizer.grid_server_args import compose_server_args
+from hyperloom.inference_optimizer.grid_server_args import compose_server_args, removals_absent_from_args
 from .framework_change._spec_decode_context_copy import CONTEXT_COPY_REFUSAL
 
 from .workload._launch_restatement import observed_launch_after
@@ -278,7 +278,6 @@ class _ExploreRound:
         self.skipped: list[dict[str, Any]] = []
         self.winners: list[dict[str, Any]] = []
         self.losers: list[dict[str, Any]] = []
-        self.rejected: list[dict[str, Any]] = []
         self.winners_history: list[dict[str, Any]] = []
         self.tested: dict[str, dict[str, Any]] = {}
         # Servers this round launched, and the variants that reached the measured check and were answered by the
@@ -430,7 +429,6 @@ class _ExploreRound:
         # Honour an operator-pinned SGLANG_USE_AITER=0: drop variants that would re-enable the (hang-prone) aiter
         # MoE runner.
         runnable, aiter_pinned = apply_aiter_moe_pin_filter(runnable)
-        # xDiT do-not-set list, plus flags the model class does not support.
         runnable, incompatible = apply_compatibility_filter(
             runnable,
             serving=ServingStack.of_recipe(
@@ -779,6 +777,7 @@ class _ExploreRound:
             "total_throughput": r.total_token_throughput,
             GRADED_INTVTY: r.intvty_p90,
             "tpot_p90_ms": r.tpot_p90_ms,
+            TPOT_P50_MS: r.tpot_p50_ms,
             GRADED_INTVTY_P50: r.intvty_p50,
             GRADED_INTVTY_P50_CHECKPOINT: r.intvty_p50_checkpoint,
             GRADED_DURATION: r.duration_seconds,
@@ -920,19 +919,12 @@ class _ExploreRound:
     def _record(self, gv: GridVariant, row: dict[str, Any]) -> None:
         self.tested[row["fingerprint"]] = row
         if row["outcome"] != "KEEP":
-            rejected = {**ledger_view(row, REJECTED_FIELDS), **decision_fields(gv)}
-            self.rejected.append(rejected)
             self.losers.append(ledger_view(row, LOSER_FIELDS))
             if self.ss is not None and self.session_dir is not None:
                 # A preempted round keeps the verdicts it judged; a KEEP lands at settlement.
-                outcome = outcome_row(row, row["fingerprint"], str(row.get("reason") or ""), str(self.ctx.task.task_id))
+                outcome = outcome_row(row, row["fingerprint"], str(self.ctx.task.task_id))
                 attributions = framework_lever_attributions([outcome], self.lever_payload)
-                land_verdict(
-                    self.ss,
-                    self.session_dir,
-                    {"tested": {row["fingerprint"]: row}, "rejected": [rejected]},
-                    attributions,
-                )
+                land_verdict(self.ss, self.session_dir, {"tested": {row["fingerprint"]: row}}, attributions)
             return
         self.winners_history.append(
             {
@@ -991,7 +983,9 @@ class _ExploreRound:
         # The variant KEEPs on the round that graded it.
         self.args = next_effective_args if persist else next_stack_args
         self.envs = dict(run_gv.extra_envs)
-        self.remove_args = list(run_remove_args)
+        # A replace snapshot already carries the removals it ran with; an AgentX launch applies the stack's removals
+        # to that snapshot, so one naming a flag the snapshot sets would drop it from the rest of the round.
+        self.remove_args = removals_absent_from_args(self.args, run_remove_args) if persist else list(run_remove_args)
         self.unset_envs = list(run_gv.unset_envs)
         self.args_mode = "replace" if persist else "append"
         if row["tput"] and row["tput"] > 0:
@@ -1036,10 +1030,10 @@ class _ExploreRound:
             "ts": _now_iso(),
         }
 
-    def _per_variant_outcomes(self, reasons: dict[str, str]) -> list[dict[str, Any]]:
+    def _per_variant_outcomes(self) -> list[dict[str, Any]]:
         task_id = str(self.ctx.task.task_id)
         outcomes = [
-            outcome_row(te, fingerprint, reasons.get(fingerprint, ""), task_id)
+            outcome_row(te, fingerprint, task_id)
             for fingerprint, te in self.tested.items()
             if te.get("outcome") in ("KEEP", "REVERT", TS_FAILED)
         ]
@@ -1057,8 +1051,7 @@ class _ExploreRound:
         return outcomes
 
     def _result(self) -> dict[str, Any]:
-        rejected = {row["fingerprint"]: row for row in self.rejected if row["fingerprint"]}
-        outcomes = self._per_variant_outcomes({fp: str(row.get("reason") or "") for fp, row in rejected.items()})
+        outcomes = self._per_variant_outcomes()
         levers = framework_lever_attributions(outcomes, self.lever_payload)
         if levers:
             log.info(
@@ -1092,7 +1085,6 @@ class _ExploreRound:
             "framework_lever_attributions": levers,
             "explore_search_update": {
                 "tested": self.tested,
-                "rejected": list(rejected.values()),
                 "winners_history": self.winners_history,
                 "last_round": self._last_round_summary(),
             },

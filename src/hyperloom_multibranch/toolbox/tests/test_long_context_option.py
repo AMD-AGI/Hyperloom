@@ -4,12 +4,12 @@
 """The long-context check is on by default: a staged set named by an option of the local builder or by the host environment,
 else the session model's own set; ``off`` in the environment turns it off, and a toolbox of no model and no set runs none.
 
-The local toolbox is built for real (the sandbox provider and the backend are made), as the short-prompt option tests build
-it; what is asserted is what a built toolbox does with a request that forces the check, and what the runners are told.
+The local toolbox is built for real (the sandbox provider and the backend are made); what is asserted is what a built toolbox does with a request that forces the check, and what the runners are told.
 """
 
 from __future__ import annotations
 
+import os
 from dataclasses import replace
 from pathlib import Path
 
@@ -19,16 +19,16 @@ from hyperloom.contracts.measurement import Purpose
 from hyperloom.measure.long_context.build import build_entry
 from hyperloom.measure.long_context.plan import LENGTH_BOUND, LongContextPlan
 from hyperloom.measure.long_context.tests.support import LENGTH, encode, staged_plan
-from hyperloom.measure.short_prompts.staging import CACHE_ENV
+from hyperloom.measure.long_context.staging import CACHE_ENV
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind
 from hyperloom_multibranch.toolbox import long_context as long_context_module
-from hyperloom_multibranch.toolbox.local_hosted import LocalHostedToolbox
+from hyperloom_multibranch.toolbox.local_hosted import LocalHostedToolbox, runner_cache_dir
 from hyperloom_multibranch.toolbox.long_context import LONG_CONTEXT_ENV, LongContextNotStaged, LongContextSetup
-from hyperloom_multibranch.toolbox.short_prompts import MODEL_PATH_ENV, SHORT_PROMPTS_ENV
+from hyperloom_multibranch.toolbox.check_triggers import MODEL_PATH_ENV
 from hyperloom_multibranch.toolbox.tests.helpers import req
 from hyperloom_multibranch.toolbox.tests.test_long_context_triggers import _model
-from hyperloom_multibranch.toolbox.tests.test_short_prompts_option import _built as _built_agentx
-from hyperloom_multibranch.toolbox.tests.test_short_prompts_option import (
+from hyperloom_multibranch.toolbox.tests.option_builders import _built as _built_agentx
+from hyperloom_multibranch.toolbox.tests.option_builders import (
     _acceptance,
     _hosted,
     _local,
@@ -40,7 +40,7 @@ from hyperloom_multibranch.toolbox.tests.test_short_prompts_option import (
 @pytest.fixture(autouse=True)
 def _no_ambient_sets(monkeypatch: pytest.MonkeyPatch) -> None:
     """Whatever the machine running the suite exports must not decide whether a check is on."""
-    for name in (LONG_CONTEXT_ENV, SHORT_PROMPTS_ENV, CACHE_ENV, MODEL_PATH_ENV):
+    for name in (LONG_CONTEXT_ENV, CACHE_ENV, MODEL_PATH_ENV):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -67,8 +67,35 @@ async def test_a_toolbox_built_without_a_set_runs_no_check_even_for_a_request_th
     toolbox, branch_env = await _built(tmp_path)
 
     assert toolbox._acceptance._long_context is None
+    assert _runner_env(toolbox)[CACHE_ENV] == str(runner_cache_dir(os.environ)), (
+        "every runner reads the inference_suite staging from the cache the session publishes it to"
+    )
     assert CACHE_ENV not in branch_env
     assert await _planned(toolbox, long_context_check=True) is None
+
+
+async def test_a_relative_runner_cache_is_made_absolute_because_the_runner_starts_elsewhere(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup = _setup(tmp_path / "cache")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv(CACHE_ENV, "cache")
+
+    toolbox, _ = await _built(tmp_path, long_context=setup)
+
+    assert _runner_env(toolbox)[CACHE_ENV] == str((tmp_path / "cache").resolve())
+
+
+async def test_the_runner_reads_the_cache_the_set_was_checked_in_even_when_the_runner_environment_names_another(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(CACHE_ENV, str(tmp_path / "cache"))
+
+    toolbox, _ = await _built(
+        tmp_path, long_context=_setup(tmp_path / "cache"), runner_envs={CACHE_ENV: str(tmp_path / "elsewhere")}
+    )
+
+    assert _runner_env(toolbox)[CACHE_ENV] == str((tmp_path / "cache").resolve())
 
 
 async def test_a_set_in_the_options_is_carried_by_acceptance_and_the_runner_is_told_where_it_is_staged(
@@ -88,7 +115,6 @@ async def test_a_set_in_the_options_is_carried_by_acceptance_and_the_runner_is_t
     )
     assert plan.trigger == ("request long_context_check",)
     assert await _planned(toolbox) is None and await _planned(toolbox, long_context_check=False) is None
-    assert toolbox._acceptance._short_prompts is None, "the other check stays off"
 
 
 async def test_a_key_in_the_host_environment_turns_the_check_on_for_a_caller_that_passes_no_options(
@@ -200,26 +226,13 @@ async def test_a_hosted_toolbox_takes_the_environments_set_and_off_turns_it_off(
     assert _hosted(tmp_path / "off")._acceptance._long_context is None
 
 
-def _staged_with_test_tokenizer(monkeypatch: pytest.MonkeyPatch) -> list[int]:
-    """Stage with the test tokenizer in place of the model's; the lengths staged at."""
-    lengths: list[int] = []
-
-    def built(model_dir: Path, root: Path, *, length: int) -> object:
-        lengths.append(length)
-        return build_entry(model_dir, root, length=length, encode=encode)
-
-    monkeypatch.setattr(long_context_module, "build_entry", built)
-    return lengths
-
-
 async def test_a_hosted_toolbox_that_sees_the_runner_cache_stages_the_models_set_when_a_test_first_needs_it(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, builds: list[int]
 ) -> None:
     cache, model = tmp_path / "cache", _model(tmp_path)
     cache.mkdir()
     monkeypatch.setenv(CACHE_ENV, str(cache))
     monkeypatch.setenv(MODEL_PATH_ENV, str(model))
-    lengths = _staged_with_test_tokenizer(monkeypatch)
     (tmp_path / "hosted").mkdir()
 
     source = _hosted(tmp_path / "hosted")._acceptance._long_context
@@ -227,7 +240,7 @@ async def test_a_hosted_toolbox_that_sees_the_runner_cache_stages_the_models_set
     assert not (cache / "evalsets").exists(), "nothing is staged before a test says what context its launch serves"
     setup = source.at(None)  # type: ignore[union-attr]
     assert setup is not None and setup.length == LENGTH and (cache / "evalsets" / setup.prompt_set).is_dir()
-    assert source.at(None) == setup and lengths == [LENGTH], "staged once, then found"  # type: ignore[union-attr]
+    assert source.at(None) == setup and builds == [LENGTH], "staged once, then found"  # type: ignore[union-attr]
 
 
 async def test_the_local_toolbox_stages_the_models_set_when_a_test_first_needs_it(

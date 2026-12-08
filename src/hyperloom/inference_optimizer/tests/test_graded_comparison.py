@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from hyperloom.common.perf_metric import (
+    DECODE_SPEED_P50,
     GRADED_DURATION,
     GRADED_ERROR_RATE,
     GRADED_INTVTY_P50,
@@ -19,6 +20,7 @@ from hyperloom.common.perf_metric import (
     GRADED_OUTPUT,
     GRADED_REQUESTS_TOTAL,
     GRADED_UNSERVED_REQUESTS,
+    TPOT_P50_MS,
     VERDICT_KEEP,
     VERDICT_REVERT,
     graded_axes_of,
@@ -199,6 +201,82 @@ def test_agentx_revert_when_the_total_guard_fails(native_benchmark, monkeypatch)
     )
     assert graded.verdict == VERDICT_REVERT
     assert graded.refused_by == "total_regressed"
+
+
+@pytest.mark.parametrize(
+    ("slower_pct", "verdict", "refused_by"), [(6.0, VERDICT_REVERT, "decode_speed_regressed"), (4.0, VERDICT_KEEP, "")]
+)
+def test_agentx_holds_each_user_s_decode_speed_within_the_band(
+    native_benchmark, monkeypatch, slower_pct, verdict, refused_by
+):
+    """A median win bought with slower decode, a faster first token paying for it, is not a win past the band."""
+    _agentx(monkeypatch, native_benchmark)
+    state = _State(current_best={**_ANCHOR, TPOT_P50_MS: 20.0}, baseline_tput=180.0)
+    candidate = {
+        **_full_measurement(total=25984.0, output=183.0, intvty=24.0),
+        TPOT_P50_MS: 20.0 / (1.0 - slower_pct / 100.0),
+    }
+    graded = resolve_graded_comparison(state, candidate, keep_threshold_pct=2.0)
+    assert (graded.verdict, graded.refused_by) == (verdict, refused_by)
+
+
+@pytest.mark.parametrize(("anchor_tpot", "candidate_tpot"), [(20.0, None), (None, 20.0)], ids=["candidate", "anchor"])
+def test_agentx_a_side_without_a_tpot_breaks_the_decode_speed_guard(
+    native_benchmark, monkeypatch, anchor_tpot, candidate_tpot
+):
+    """Neither side's missing decode speed reads as 0.0, which the band would let pass."""
+    _agentx(monkeypatch, native_benchmark)
+    anchor = _ANCHOR if anchor_tpot is None else {**_ANCHOR, TPOT_P50_MS: anchor_tpot}
+    state = _State(current_best=anchor, baseline_tput=180.0)
+    candidate = _full_measurement(total=25984.0, output=183.0, intvty=24.0)
+    if candidate_tpot is not None:
+        candidate = {**candidate, TPOT_P50_MS: candidate_tpot}
+    graded = resolve_graded_comparison(state, candidate, keep_threshold_pct=2.0)
+    assert (graded.verdict, graded.refused_by) == (VERDICT_REVERT, "decode_speed_regressed")
+
+
+def _with_decode_speed(source: dict, decode_speed: float | None) -> dict:
+    return dict(source) if decode_speed is None else {**source, TPOT_P50_MS: 1000.0 / decode_speed}
+
+
+@pytest.mark.parametrize(
+    ("baseline_speed", "candidate_speed", "verdict", "refused_by"),
+    [
+        (50.0, 47.0, VERDICT_REVERT, "decode_speed_below_root"),
+        (50.0, 48.0, VERDICT_KEEP, ""),
+        (None, 47.0, VERDICT_REVERT, "decode_speed_below_root"),
+    ],
+    ids=["6pct-below", "4pct-below", "baseline-without-tpot"],
+)
+def test_agentx_holds_decode_speed_within_a_fixed_floor_of_the_baseline(
+    native_benchmark, monkeypatch, baseline_speed, candidate_speed, verdict, refused_by
+):
+    """The parent already slipped 5% from the baseline; a step inside the band of it still owes the baseline's floor,
+    which the band does not widen."""
+    _agentx(monkeypatch, native_benchmark)
+    monkeypatch.setenv("HYPERLOOM_PERF_NOISE_PCT", "8")
+    state = _State(
+        current_best=_with_decode_speed(_ANCHOR, 47.5),
+        baseline_perf=_with_decode_speed(_ANCHOR, baseline_speed),
+        baseline_tput=180.0,
+    )
+    candidate = _with_decode_speed(_full_measurement(total=25984.0, output=183.0, intvty=24.0), candidate_speed)
+    graded = resolve_graded_comparison(state, candidate, keep_threshold_pct=2.0)
+    assert (graded.verdict, graded.refused_by) == (verdict, refused_by)
+
+
+def test_agentx_without_a_decode_speed_on_either_side_holds_nothing_to_the_baseline(native_benchmark, monkeypatch):
+    _agentx(monkeypatch, native_benchmark)
+    state = _State(current_best=_ANCHOR, baseline_perf=_ANCHOR, baseline_tput=180.0)
+    graded = resolve_graded_comparison(
+        state, _full_measurement(total=25984.0, output=183.0, intvty=24.0), keep_threshold_pct=2.0
+    )
+    assert (graded.verdict, graded.refused_by) == (VERDICT_KEEP, "")
+
+
+def test_snapshot_derives_the_decode_speed_from_the_tpot():
+    assert perf_snapshot_from_mapping({**_ANCHOR, TPOT_P50_MS: 20.0})[DECODE_SPEED_P50] == pytest.approx(50.0)
+    assert DECODE_SPEED_P50 not in perf_snapshot_from_mapping({**_ANCHOR, TPOT_P50_MS: 0.0})
 
 
 def test_a_degraded_pair_never_reports_a_keep_verdict(native_benchmark, monkeypatch):
@@ -536,9 +614,8 @@ def baseline_writer(native_benchmark, monkeypatch, tmp_path):
     _agentx(monkeypatch, native_benchmark)
     coord = make_coordinator(tmp_path, shared_state_overrides={"framework": "vllm", "benchmark_mode": "agentx"})
     writer = coord.writeback
-    monkeypatch.setattr(coord.gap_refresh, "refresh_gaps", AsyncMock())
     monkeypatch.setattr(writer, "drain_queued_baselines", AsyncMock())
-    monkeypatch.setattr(writer, "_should_run_prelude_bootstrap", lambda _tput: False)
+    monkeypatch.setattr(writer, "_should_run_prelude_bootstrap", lambda: False)
     return writer, _PromoteOutcome(verdict=Verdict.RECORDED)
 
 
@@ -576,7 +653,7 @@ async def test_baseline_perf_updates_without_resetting_the_stack(baseline_writer
 
     await writer._promote_baseline(result, task=None, outcome=outcome)
 
-    assert outcome.audit_decision == "promoted"
+    assert state.last_baseline["decision"] == "promoted"
     assert state.baseline_tput == 190.0
     assert state.baseline_config_path == result["materialized_config"]
     assert state.baseline_perf == {
@@ -624,7 +701,7 @@ async def test_rejected_baseline_preserves_the_entire_anchor(baseline_writer, tm
 
     await writer._promote_baseline(result, task=None, outcome=outcome)
 
-    assert outcome.audit_decision == "no_promote"
+    assert state.last_baseline["decision"] == "no_promote"
     assert {key: getattr(state, key) for key in prior_baseline} == prior_baseline
     assert state.current_best == _ANCHOR
     assert state.current_best_measurement == {"declared_launch_identity": "old-identity"}
@@ -668,7 +745,7 @@ async def test_accepted_baseline_without_axes_clears_stale_perf(baseline_writer,
 
     await writer._promote_baseline(result, task=None, outcome=outcome)
 
-    assert outcome.audit_decision == "promoted"
+    assert state.last_baseline["decision"] == "promoted"
     assert state.baseline_tput == 190.0
     assert state.baseline_config_path == result["materialized_config"]
     assert state.baseline_perf == {}
@@ -709,7 +786,7 @@ async def test_promoted_baseline_arms_the_agentx_checkpoint(baseline_writer, tmp
     await writer._promote_baseline(result, task=None, outcome=outcome)
 
     anchor, _ = resolve_grading_anchor_perf(writer.shared_state)
-    assert outcome.audit_decision == "promoted"
+    assert writer.shared_state.last_baseline["decision"] == "promoted"
     assert round_checkpoint(anchor) == AgentxCheckpoint(55.0, enforce=True)
 
 

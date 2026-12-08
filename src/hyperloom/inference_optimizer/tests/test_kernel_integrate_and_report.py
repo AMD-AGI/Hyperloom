@@ -20,6 +20,7 @@ from hyperloom.orchestrator.actions.executors.report import ReportExecutor
 from hyperloom.orchestrator.tests.mock_backend import MockBackend, ScriptedPlan
 from hyperloom.orchestrator.loop.coordinator import Coordinator
 from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
+from hyperloom.orchestrator.state.round_store import RoundStore
 from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom.orchestrator.state.tests._session_base import freeze_session_base
 from hyperloom.orchestrator.loop.sub_agent_runner import (
@@ -69,7 +70,6 @@ def _write_baseline_yaml(path: Path) -> None:
             "profiler": {
                 "torch_profiler": {"enabled": False},
                 "system_profiler": {"enabled": False},
-                "tracelens": {"enabled": False},
             },
             "gpu_selection": {"auto": False},
         }
@@ -929,41 +929,6 @@ async def test_integrate_handler_rejects_text_patch_artifact(session_dir, tmp_pa
 
 
 @pytest.mark.asyncio
-async def test_integrate_handler_rejects_incompatible_standalone_cpp(
-    session_dir,
-    tmp_path,
-):
-    base_yaml = tmp_path / "base.yaml"
-    _write_baseline_yaml(base_yaml)
-    target = tmp_path / "kernel.cu"
-    patch_file = tmp_path / "optimized.cu"
-    target.write_text(
-        "namespace aiter {\nvoid add_rmsnorm() {}\nvoid rmsnorm() {}\n}\n",
-        encoding="utf-8",
-    )
-    patch_file.write_text(
-        "#include <torch/extension.h>\n"
-        "__global__ void optimized_kernel() {}\n"
-        "PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {}\n",
-        encoding="utf-8",
-    )
-
-    payload = {
-        "base_tput": 800.0,
-        "config_path": str(base_yaml),
-        "kernel_id": "k_standalone",
-        "patch_path": str(patch_file),
-        "target_file": str(target),
-        "skip_rebuild": True,
-    }
-    res = await krh.integrate_handler(payload, session_dir=session_dir)
-
-    assert res["status"] == "failed"
-    assert "PYBIND11" in res["apply_result"]["error"]
-    assert "add_rmsnorm" in target.read_text(encoding="utf-8")
-
-
-@pytest.mark.asyncio
 async def test_integrate_handler_rejects_zero_base_tput(session_dir):
     res = await krh.integrate_handler({"base_tput": 0}, session_dir=session_dir)
     assert res["status"] == "failed"
@@ -1003,10 +968,7 @@ async def test_report_executor_writes_md_and_json(session_dir, record_alert):
     try:
         await c.router.handle_intent(
             "orchestration",
-            Intent(
-                type=IntentType.PROPOSE_ACTION,
-                payload={"action_name": "baseline", "predicted_gain_pct": 0.0},
-            ),
+            Intent(type=IntentType.DELEGATE, payload={"action_name": "baseline"}),
         )
         # The real baseline action would have set this on completion, and PRELUDE would have handed over to
         # FRAMEWORK_AGENT, where explore is proposable.
@@ -1015,11 +977,10 @@ async def test_report_executor_writes_md_and_json(session_dir, record_alert):
         await c.router.handle_intent(
             "orchestration",
             Intent(
-                type=IntentType.PROPOSE_ACTION,
+                type=IntentType.DELEGATE,
                 # Admission refuses an explore with nothing to measure.
                 payload={
                     "action_name": "explore",
-                    "predicted_gain_pct": 5.0,
                     "params": {
                         "grid": [{"name": "chunked_prefill", "extra_server_args": "--chunked-prefill-size 4096"}]
                     },
@@ -1042,7 +1003,7 @@ async def test_report_executor_writes_md_and_json(session_dir, record_alert):
     db = SqliteConnection(tmp_path_helper(session_dir))
     locks = SqliteLeaseBackend(db)
     tr = TaskRegistry(db)
-    sub = SubAgentRunner(locks, tr, session_dir=session_dir)
+    sub = SubAgentRunner(locks, tr, RoundStore(db), session_dir=session_dir)
     sub.register_executor("report", ReportExecutor())
 
     task, _ = await tr.create_or_return_existing(

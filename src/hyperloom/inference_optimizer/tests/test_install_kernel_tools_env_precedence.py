@@ -26,7 +26,6 @@ export USER_DATA_PATH={tmp_path}
 export HYPERLOOM_RUNTIME_DIR={tmp_path / "runtime"}
 export KERNEL_AGENT_ENV={tmp_path / "runtime" / "kernel-agent.env.sh"}
 export GEAK_ROOT={tmp_path / "geak"}
-export TRACELENS_ROOT={tmp_path / "tracelens"}
 export GEAK_RUN_MODE=quick
 source {sourceable}
 printf '%s' "$GEAK_RUN_MODE_VAL"

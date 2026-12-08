@@ -25,7 +25,6 @@ from hyperloom.inference_optimizer.breakdown.recorder.sections import PHASE_EVEN
 from hyperloom.inference_optimizer.protocol.action_surfaces import ACTION_CATALOGUE
 from hyperloom.inference_optimizer.session.sbd_v6 import read_timeline_events
 from hyperloom.orchestrator.knowledge.config import KnowledgeConfig, KnowledgeStoreMode
-from hyperloom.orchestrator.roles.agent_role import default_role_registry
 from hyperloom.orchestrator.tests.mock_backend import MockBackend, MockTurn, ScriptedPlan
 from hyperloom.orchestrator.loop.coordinator import AdvisoryServices, Coordinator, RunOptions
 from hyperloom.orchestrator.phases import machine_state
@@ -168,7 +167,6 @@ def coord(tmp_path: Path):
     c.sub = _StubSubAgentRunner()
     c.knowledge_plane = KnowledgePlane(recipe_kb=None)
     c.knowledge_plane = None
-    c.role_registry = {}
     return c
 
 
@@ -382,12 +380,13 @@ async def test_a_fresh_report_that_never_lands_is_not_awaited_forever(coord):
     from hyperloom.orchestrator.bus.resource_lock import SqliteLeaseBackend
     from hyperloom.orchestrator.bus.storage.connection import SqliteConnection
     from hyperloom.orchestrator.loop.sub_agent_runner import SubAgentRunner
+    from hyperloom.orchestrator.state.round_store import RoundStore
     from hyperloom.orchestrator.state.task_registry import TaskRegistry
 
     db = SqliteConnection(coord.session_dir / "close-task.db")
     coord.tasks = TaskRegistry(db)
     coord.locks = SqliteLeaseBackend(db)
-    coord.sub = SubAgentRunner(coord.locks, coord.tasks)
+    coord.sub = SubAgentRunner(coord.locks, coord.tasks, RoundStore(db))
     coord.shared_state.max_minutes = 60
     coord.phase_close._close_step_wait_sec = lambda _task: 0.05  # type: ignore[method-assign]
     finish = asyncio.Event()
@@ -549,7 +548,6 @@ async def test_close_sequencer_runs_all_steps_in_order_happy_path(
     assert steps == [
         "sequencer_started",
         "stack_revalidation",
-        "post_opt_roofline",
         "fact_finalize",
         "report",
         "session_breakdown",
@@ -559,8 +557,6 @@ async def test_close_sequencer_runs_all_steps_in_order_happy_path(
     ]
     by_step = {r["step"]: r for r in rows}
     assert by_step["stack_revalidation"]["status"] == "done"
-    # No kernel patch in optimization_stack → post-opt roofline is skipped in a param-search session.
-    assert by_step["post_opt_roofline"]["status"] == "skipped"
     assert by_step["report"]["status"] == "done"
     assert by_step["session_breakdown"]["status"] == "done"
     # fact_finalize now runs first and writes optimization_journal.json, so the artifact package has a curated file to
@@ -609,7 +605,6 @@ async def test_close_sequencer_records_its_own_verdict_and_artifacts(
     assert [row["step"] for row in recorded["steps"]] == [
         "sequencer_started",
         "stack_revalidation",
-        "post_opt_roofline",
         "fact_finalize",
         "report",
         "session_breakdown",
@@ -978,7 +973,6 @@ async def test_phase_transition_into_close_runs_sequencer_e2e(tmp_path: Path):
     coord = Coordinator(
         session_dir=session_dir,
         backends=backends,
-        role_registry=default_role_registry(),
         advisory=AdvisoryServices(knowledge_plane=None),
     )
     # Seed state at CYCLE_END boundary.
@@ -1030,7 +1024,6 @@ class TestEveryTerminalReachesAWrittenReport:
         return Coordinator(
             session_dir=session_dir,
             backends={"orchestration": MockBackend(idle)},
-            role_registry=default_role_registry(),
             advisory=AdvisoryServices(knowledge_plane=None),
         )
 
@@ -1136,19 +1129,10 @@ class TestEveryTerminalReachesAWrittenReport:
             await coord.stop()
 
     @pytest.mark.asyncio
-    async def test_deadline_report_is_created_in_close_and_reused(self, tmp_path, monkeypatch):
+    async def test_deadline_report_is_created_in_close_and_reused(self, tmp_path):
         coord = self._coordinator(tmp_path / "session")
         state = coord.shared_state
         state.max_minutes = 60
-        roofline_contexts = []
-        original_roofline = coord.phase_close._maybe_run_close_post_opt_roofline
-
-        async def _roofline():
-            roofline_contexts.append(state.closing_phase)
-            return await original_roofline()
-
-        monkeypatch.setattr(coord.phase_close, "_session_integrated_kernel_patch", lambda: True)
-        monkeypatch.setattr(coord.phase_close, "_maybe_run_close_post_opt_roofline", _roofline)
         try:
             deadline = await coord.phase_close.enter_closing_phase(grace_sec=30)
             assert deadline.remaining() > 0
@@ -1168,7 +1152,6 @@ class TestEveryTerminalReachesAWrittenReport:
             coord._closing_deadline = deadline
             await coord.await_within_session_bound(coord.phase_machine.advance_phase_if_needed, stage="advance_phase")
             assert state.close_sequence_done is True
-            assert roofline_contexts == [True]
             receipts = state.phase_history[-1]["evidence"]["close_steps"]
             assert next(row for row in receipts if row["step"] == "report")["task_id"] == report.task_id
             assert len(state.phase_history) == history_count
@@ -1263,7 +1246,6 @@ async def test_the_sequencer_delivers_the_finished_close_section_in_the_package(
     coord = Coordinator(
         session_dir=session_dir,
         backends={"orchestration": MockBackend(idle_plan)},
-        role_registry=default_role_registry(),
         advisory=AdvisoryServices(knowledge_plane=None),
     )
     coord.shared_state.phase = "CYCLE_END"
@@ -1301,7 +1283,6 @@ async def test_recipe_kb_t4_hook_short_circuits_when_sequencer_done(tmp_path: Pa
     coord = Coordinator(
         session_dir=session_dir,
         backends=backends,
-        role_registry=default_role_registry(),
         advisory=AdvisoryServices(knowledge_plane=KnowledgePlane(recipe_kb=_StubRecipeKB())),
     )
     coord.shared_state.recipe_kb_session_id = "sid-stop-skip"
@@ -1322,7 +1303,6 @@ async def test_recipe_kb_t4_hook_still_runs_when_sequencer_not_done(tmp_path: Pa
     coord = Coordinator(
         session_dir=session_dir,
         backends=backends,
-        role_registry=default_role_registry(),
         advisory=AdvisoryServices(knowledge_plane=KnowledgePlane(recipe_kb=_StubRecipeKB())),
     )
     coord.shared_state.recipe_kb_session_id = "sid-fallback"
@@ -1376,7 +1356,6 @@ def _remote_t4_coordinator(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, save
     coord = Coordinator(
         session_dir=session_dir,
         backends=backends,
-        role_registry=default_role_registry(),
         advisory=AdvisoryServices(knowledge_plane=None),
     )
     coord.shared_state.recipe_kb_session_id = ""
@@ -1444,7 +1423,6 @@ def _remote_knowledge_plane_coordinator(tmp_path: Path) -> Coordinator:
     return Coordinator(
         session_dir=session_dir,
         backends=backends,
-        role_registry=default_role_registry(),
         advisory=AdvisoryServices(knowledge_plane=KnowledgePlane(config=config)),
     )
 
@@ -1515,7 +1493,6 @@ async def test_recipe_kb_t4_hook_local_skips_without_recipe_kb(
     coord = Coordinator(
         session_dir=session_dir,
         backends=backends,
-        role_registry=default_role_registry(),
         advisory=AdvisoryServices(knowledge_plane=KnowledgePlane(config=config, recipe_kb=recipe_kb)),
     )
     coord.shared_state.recipe_kb_session_id = recipe_kb_session_id

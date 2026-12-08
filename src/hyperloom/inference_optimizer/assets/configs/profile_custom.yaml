@@ -1,6 +1,6 @@
 # Profile benchmark config for an operator-supplied workload ($FRAMEWORK=custom).
-# Same contract as baseline_custom.yaml, with the torch profiler on so TraceLens
-# can attribute GPU time.
+# Same contract as baseline_custom.yaml, with the torch profiler on so the trace
+# digest can attribute GPU time.
 #
 # The envs here must stay a superset of whatever the baseline leg pinned, or the
 # trace describes a different run than the headline number was measured on. The
@@ -32,5 +32,3 @@ benchmark:
       enabled: true
     system_profiler:
       enabled: false
-    tracelens:
-      enabled: true

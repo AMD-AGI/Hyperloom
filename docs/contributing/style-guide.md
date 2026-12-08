@@ -12,7 +12,7 @@ This document describes the conventions contributors should follow when changing
 [AGENTS.md](../../AGENTS.md) (authoring rules), [CONTRIBUTING.md](../../CONTRIBUTING.md)
 (workflow and checks), and the machine-readable settings in `pyproject.toml`.
 
-When this guide and tooling disagree, **tooling wins** — update the guide if you change
+When this guide and tooling disagree, tooling wins — update the guide if you change
 `pyproject.toml`, `.pre-commit-config.yaml`, or CI workflows.
 
 ## Principles
@@ -50,9 +50,9 @@ ruff check .
 ruff format --check .   # or `ruff format .` to apply
 ```
 
-**Do not** add `# noqa` or per-file ignores unless there is a documented reason (import cycles, test patterns). Existing per-file ignores live in `[tool.ruff.lint.per-file-ignores]` — extend that table instead of inline suppressions.
+Do not add `# noqa` or per-file ignores unless there is a documented reason (import cycles, test patterns). Existing per-file ignores live in `[tool.ruff.lint.per-file-ignores]` — extend that table instead of inline suppressions.
 
-**Principle rules** are hard gates (`extend-select` in `pyproject.toml`): the tree is at zero and any new finding fails CI.
+Principle rules are hard gates (`extend-select` in `pyproject.toml`): the tree is at zero and any new finding fails CI.
 
 | Rules | What they hold |
 |-------|----------------|
@@ -72,7 +72,7 @@ Where existing code needs the old shape for a behavioural reason — persisted n
 
 ### Size and complexity
 
-Two layers. The **gate** is the `code-metrics` CI job (`scripts/code_metrics.py`): it measures the white-box metrics below on every PR and fails the PR when a file the PR touches gets worse. The **review triggers** under it are the softer numbers a reviewer asks about.
+Two layers. The gate is the `code-metrics` CI job (`scripts/code_metrics.py`): it measures the white-box metrics below on every PR and fails the PR when a file the PR touches gets worse. The review triggers under it are the softer numbers a reviewer asks about.
 
 | Gated dimension | Fails when | Why this number | Tool |
 |-----------------|-----------|-----------------|------|
@@ -90,10 +90,10 @@ The thresholds, the reason for each and the exact tool versions live in `pyproje
 
 Nothing is recorded in the repository: the reference is the base itself. In the same run the gate measures the tree at the merge base (for a push to `main`, the commit it replaced) with the same tools and this tree's config, and compares each unit with it, so the units already over a threshold on `main` are its backlog and a unit a merged PR improved is the next PR's limit.
 
-**Only the files a PR touches are judged** (the diff against the merge base). A file the PR does not touch never fails it, whatever is found there; the report lists such findings as information. In a touched file:
+Only the files a PR touches are judged (the diff against the merge base). A file the PR does not touch never fails it, whatever is found there; the report lists such findings as information. In a touched file:
 
 - a unit over a threshold that the base did not have over it fails — new code meets the limits;
-- a unit worse than at the base fails — **do not grow the backlog**: adding branches or lines to a unit, or lines to a module, that is already over is a failure, not a judgement call;
+- a unit worse than at the base fails — do not grow the backlog: adding branches or lines to a unit, or lines to a module, that is already over is a failure, not a judgement call;
 - a unit the base already had at that value or worse passes — backlog, not this PR's debt, the comparison the [Complexity ceiling](#complexity-ceiling) defines; one the PR improved is listed, and there is nothing to update.
 
 The config may not loosen relative to the base branch (no raised limit, no new exclusion, no file the base's scope measured left unmeasured).
@@ -112,7 +112,7 @@ Editing a unit that was already over is not a demand to repay its debt — the g
 |-------|-----------|-------|
 | Comments | an added run of more than 8 consecutive full-line `#` comments; an added comment that points at a PR or issue (`#1234`, `PR 1234`, `GH-1234`, `issue #12`, a `/pull/` link) or narrates an incident (`after the outage`, a dated `incident`, `postmortem`). A comment starting with `TODO` and the line after it may link an issue, as Ruff's `TD003` asks. A comment the PR only moves, re-indents or carries through a rename is not added | added lines of `.py` files, tests included; docstrings are not comments |
 | Broad catch reason | an added `# noqa: BLE001` with no reason after the code on the same line (`except Exception:  # noqa: BLE001 - outermost CLI boundary, logged`, or `- isolation boundary: one sweep point`). A line the PR only moves or re-indents is not added | added lines of `.py` files, tests included |
-| Broad catch records the error | an added broad `except` (bare, `Exception`, `BaseException`) that neither re-raises -- directly, through a `raise*` helper, or by keeping the error for a later `raise` -- nor records it: a logger call, `print`, `traceback`, `warnings` or a `*log*` helper. Whether the handler sits at the boundary that owns the failure is review-pr rule S8; a handler that logs with `exc_info` needs no `# noqa: BLE001`, and names its boundary in a plain comment on the `except` line. An `except` whose body the PR does not touch and whose code its own file lost (only its comment changed) is not added; the same line removed in another file exempts nothing | added lines of production `.py` files |
+| Broad catch records the traceback | an added broad `except` (bare, `Exception`, `BaseException`) that neither re-raises -- directly, through a `raise*` helper, or by keeping the error for a later `raise` -- nor records it with its traceback: a `*.exception(...)` call, a call passing `exc_info=` (not `False`), or a `traceback` function. A message without the traceback (`log.warning("...: %s", exc)`, `print`, `warnings`) does not count. Whether the handler sits at the boundary that owns the failure is review-pr rule S8; a handler that logs with `exc_info` needs no `# noqa: BLE001`, and names its boundary in a plain comment on the `except` line. An `except` whose body the PR does not touch and whose code its own file lost (only its comment changed) is not added; the same line removed in another file exempts nothing | added lines of production `.py` files |
 | English only | a CJK character (CJK ideographs, CJK symbols and punctuation, halfwidth and fullwidth forms) | every tracked text file, and on a PR its title, body and every commit message. Test data that needs a multi-byte character uses a non-CJK one (the euro sign is three bytes in UTF-8) |
 | Production code does not import test code | a module under `src/` or `scripts/` that is not itself a test imports a `tests` package or a `test_*` module (a module merely named `test` is not test code) | the whole tree. Move what both sides need into a non-test module |
 | Repeated literals | the PR takes a string or bytes value (3+ characters) or a number (other than 0, 1, -1 and 2) from fewer than 3 occurrences in a module to 3 or more | the production modules the PR touches, counted before and after (a renamed module against the file it came from; a literal that only moved between touched modules is not added); dict keys, `x["key"]` subscripts, the key of `.get`/`.pop`/`.setdefault` and of an `in` test, keyword names, docstrings, f-string text, annotations and `__all__` do not count. Name the value once as a module-level constant |
@@ -228,7 +228,7 @@ PYTHONPATH=src lint-imports --no-cache
 
 ### Type checking (mypy)
 
-mypy is **recommended locally**, not yet a CI gate:
+mypy is recommended locally, not yet a CI gate:
 
 ```bash
 pip install mypy
@@ -269,9 +269,9 @@ CI runs `pylint --errors-only` on core packages (fatal/error severity only). Fix
 
 **What to test:** Pin the **exported surface** — CLI flags, public functions, persisted schemas, artifact layouts — with tests that state the contract *and* its failure modes; those are what callers outside this repo depend on. Pick the boundary by what is being protected: a focused unit test for deterministic logic, or a CLI/filesystem/serialization integration test where that pins the contract more directly. Internal functions that only thread a business flow together do not each need one: per-function tests there assert the current implementation and break on the next refactor. Prefer covering those flows through their entry point, and unit-test an internal helper when it carries real logic of its own.
 
-**When you replace a test,** carry its contract and failure-mode assertions across, and keep them in the default CI selection — the `*_e2e` markers above are excluded from it, so they supplement that baseline rather than stand in for it. The 90% line-coverage floor cannot show that a specific assertion survived.
+When you replace a test, carry its contract and failure-mode assertions across, and keep them in the default CI selection — the `*_e2e` markers above are excluded from it, so they supplement that baseline rather than stand in for it. The 90% line-coverage floor cannot show that a specific assertion survived.
 
-**Coverage:** CI enforces **90% line coverage** on measured trees (`[tool.coverage.report] fail_under`). CLI drivers, subprocess wrappers, and hardware-only paths are omitted from the denominator — see `[tool.coverage.run] omit`. Cover the logic you introduce as described under *What to test*; do not chase coverage on omitted paths, and do not pad internal plumbing with per-function tests to move the number.
+**Coverage:** CI enforces 90% line coverage on measured trees (`[tool.coverage.report] fail_under`). CLI drivers, subprocess wrappers, and hardware-only paths are omitted from the denominator — see `[tool.coverage.run] omit`. Cover the logic you introduce as described under *What to test*; do not chase coverage on omitted paths, and do not pad internal plumbing with per-function tests to move the number.
 
 **Naming:** `test_<behavior>.py`, functions `test_<scenario>`, classes `Test<Component>`.
 
@@ -279,10 +279,10 @@ CI runs `pylint --errors-only` on core packages (fatal/error severity only). Fix
 
 Shell scripts live under `scripts/`, `src/hyperloom/**/assets/`, and agent tool directories.
 
-- Target **bash** unless the shebang says otherwise.
+- Target bash unless the shebang says otherwise.
 - **Quote variable expansions** — most ShellCheck findings are `SC2086` (unquoted `$var`).
 - Use `set -euo pipefail` in new scripts when safe (existing scripts may omit it for compatibility — match neighbors).
-- Run **ShellCheck** locally: pre-commit includes `shellcheck-py`.
+- Run ShellCheck locally: pre-commit includes `shellcheck-py`.
 
 ## YAML and GitHub Actions
 

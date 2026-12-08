@@ -44,6 +44,7 @@ from hyperloom_multibranch.blackboard.rsi.family_stats import direction_family
 from hyperloom_multibranch.blackboard.rsi.tests.trees import HOUR, LATE_BLOOMER, branch, tree
 from hyperloom_multibranch.blackboard.tests.factories import profile
 from hyperloom_multibranch.blackboard.tests.sessions import METRIC
+from hyperloom_common.tests.fs_modes import setgid_dir, umasked
 
 
 def test_the_tree_holds_each_branch_with_its_commits_tests_cost_and_times(snapshot: BlackboardSnapshot) -> None:
@@ -414,11 +415,8 @@ def test_an_archived_tree_is_readable_by_every_account_of_the_deployment_s_group
 
 @pytest.fixture(params=[0o022, 0o077], ids=["umask-022", "umask-077"])
 def any_umask(request: pytest.FixtureRequest) -> Iterator[None]:
-    previous = os.umask(request.param)
-    try:
+    with umasked(request.param):
         yield
-    finally:
-        os.umask(previous)
 
 
 @pytest.mark.usefixtures("any_umask")
@@ -427,10 +425,7 @@ def test_an_archived_tree_in_a_setgid_folder_others_can_write_is_still_the_group
 ) -> None:
     # a deployment's trees folder made 2777: not storage set up to be shared, yet every session of the group reads it
     archive = TreeArchive(tmp_path / "archive")
-    archive.root.mkdir(parents=True)
-    archive.root.chmod(0o2777)
-    if not archive.root.stat().st_mode & stat.S_ISGID:
-        pytest.skip("this filesystem does not keep the setgid bit for the test user")
+    setgid_dir(archive.root, 0o2777)
 
     archive.put(tree_from_snapshot(snapshot, METRIC))
     session_file = archive.root / "session.txt"

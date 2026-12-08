@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import secrets
 import urllib.request
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, replace
@@ -28,6 +27,7 @@ from hyperloom_multibranch.contracts.blackboard import Role, Writer
 from hyperloom_multibranch.contracts.toolbox import REJECTION_CODES, CancelOutcome, RequestRejected
 from hyperloom_multibranch.blackboard import LocalBlackboard
 from hyperloom_multibranch.toolbox.mcp_tools import SpecialistToolOptions, register_specialist_tools
+from hyperloom_multibranch.toolbox.queue import QueuePolicy
 from hyperloom_multibranch.toolbox.tests.helpers import (
     IMAGE,
     OTHER_IMAGE,
@@ -93,50 +93,78 @@ async def test_a_second_profile_of_the_same_commit_is_refused_with_the_first_one
     await rig.toolbox.close()
 
 
-async def test_a_queued_profile_covers_the_commit_too(tmp_path: Path) -> None:
-    from hyperloom_multibranch.toolbox.queue import QueuePolicy
+async def _profiled(tmp_path: Path, state: str) -> tuple[Rig, str]:
+    """A toolbox holding one profile of ``PARENT``, from ``b1``, that is ``state``."""
+    if state == "queued":
+        rig = build(tmp_path, executor=gated(), policy=QueuePolicy(per_branch_k=1, global_concurrency=1))
+        await rig.toolbox.submit_test(req("b3"))  # holds the only slot
+        first = await rig.toolbox.submit_test(profile("b1"))
+        await settle()
+        assert (await rig.toolbox.queue_state()).queued == 1
+    elif state == "measured":
+        rig = build(tmp_path)
+        first = await rig.submit_drain(profile("b1"))
+        assert (await rig.toolbox.outcome(first)).request_id == first
+    elif state.startswith("failed-"):
+        failure = FailureClass(state.removeprefix("failed-"))
+        rig = build(tmp_path, executor=ScriptedExecutor(script=[lambda job: failed(job, failure)]))
+        first = await rig.submit_drain(profile("b1"))
+        assert (await rig.toolbox.outcome(first)).validity.value != "succeeded"
+    else:  # running, or withdrawn while it ran
+        rig = build(tmp_path, executor=gated())
+        first = await rig.toolbox.submit_test(profile("b1"))
+        await settle()
+        if state == "withdrawn":
+            assert (await rig.toolbox.cancel(first)) is CancelOutcome.WITHDRAWN
+    return rig, first
 
-    rig = build(tmp_path, executor=gated(), policy=QueuePolicy(per_branch_k=1, global_concurrency=1))
-    await rig.toolbox.submit_test(req("b3"))  # holds the only slot
-    first = await rig.toolbox.submit_test(profile("b1"))
-    await settle()
-    assert (await rig.toolbox.queue_state()).queued == 1
 
-    assert (await refused(rig, profile("b1"))).existing_request_id == first
+async def _restarted(tmp_path: Path, rig: Rig, state: str) -> Rig:
+    """The toolbox of ``rig`` after its process died and a new one started on the same state."""
+    await rig.toolbox.close()
+    again = build(tmp_path, executor=gated()) if state == "running" else build(tmp_path)
+    await again.toolbox.start()
+    return again
+
+
+@pytest.mark.parametrize(
+    ("state", "restart", "repeat_from"),
+    [("queued", False, "b1"), ("measured", False, "b2"), ("running", True, "b2"), ("measured", True, "b2")],
+    ids=["queued", "measured", "running-after-restart", "measured-after-restart"],
+)
+async def test_a_live_or_measured_profile_covers_its_commit(
+    tmp_path: Path, state: str, restart: bool, repeat_from: str
+) -> None:
+    rig, first = await _profiled(tmp_path, state)
+    if restart:
+        rig = await _restarted(tmp_path, rig, state)
+
+    assert (await refused(rig, profile(repeat_from))).existing_request_id == first
     await rig.toolbox.close()
 
 
-async def test_a_profile_that_measured_successfully_still_covers_its_commit(tmp_path: Path) -> None:
-    rig = build(tmp_path)
-    first = await rig.toolbox.submit_test(profile("b1"))
-    await rig.toolbox.drain()
-    assert (await rig.toolbox.outcome(first)).request_id == first
-
-    assert (await refused(rig, profile("b2"))).existing_request_id == first
-    await rig.toolbox.close()
-
-
-@pytest.mark.parametrize("failure", [FailureClass.CANDIDATE, FailureClass.INFRA], ids=["candidate", "infra"])
-async def test_a_profile_that_failed_does_not_block_a_new_one(tmp_path: Path, failure: FailureClass) -> None:
-    rig = build(tmp_path, executor=ScriptedExecutor(script=[lambda job: failed(job, failure)]))
-    first = await rig.toolbox.submit_test(profile("b1"))
-    await rig.toolbox.drain()
-    assert (await rig.toolbox.outcome(first)).validity.value != "succeeded"
+@pytest.mark.parametrize(
+    ("state", "restart"),
+    [
+        ("failed-candidate", False),
+        ("failed-infra", False),
+        ("withdrawn", False),
+        ("failed-candidate", True),
+        ("withdrawn", True),
+    ],
+    ids=["failed-candidate", "failed-infra", "withdrawn", "failed-after-restart", "withdrawn-after-restart"],
+)
+async def test_a_failed_or_withdrawn_profile_does_not_cover_its_commit(
+    tmp_path: Path, state: str, restart: bool
+) -> None:
+    rig, first = await _profiled(tmp_path, state)
+    if restart:
+        rig = await _restarted(tmp_path, rig, state)
 
     second = await rig.toolbox.submit_test(profile("b2"))
     assert second != first
-    await rig.toolbox.close()
-
-
-async def test_a_withdrawn_profile_does_not_block_a_new_one(tmp_path: Path) -> None:
-    rig = build(tmp_path, executor=gated())
-    first = await rig.toolbox.submit_test(profile("b1"))
-    await settle()
-    assert (await rig.toolbox.cancel(first)) is CancelOutcome.WITHDRAWN
-
-    second = await rig.toolbox.submit_test(profile("b2"))
-    assert second != first
-    await refused(rig, profile("b3"))  # and the new one covers the commit again
+    if state == "withdrawn" and not restart:
+        await refused(rig, profile("b3"))  # and the new one covers the commit again
     await rig.toolbox.close()
 
 
@@ -251,55 +279,6 @@ async def test_profiles_submitted_in_the_same_instant_are_accepted_exactly_once(
     await rig.toolbox.close()
 
 
-async def test_a_queued_profile_still_covers_its_commit_after_a_restart(tmp_path: Path) -> None:
-    rig = build(tmp_path, executor=gated())
-    first = await rig.toolbox.submit_test(profile("b1"))
-    await settle()
-    await rig.toolbox.close()  # the process dies with the profile running
-
-    again = build(tmp_path, executor=gated())
-    await again.toolbox.start()
-
-    assert (await refused(again, profile("b2"))).existing_request_id == first
-    await again.toolbox.close()
-
-
-async def test_a_measured_profile_still_covers_its_commit_after_a_restart(tmp_path: Path) -> None:
-    rig = build(tmp_path)
-    first = await rig.toolbox.submit_test(profile("b1"))
-    await rig.toolbox.drain()
-    await rig.toolbox.close()
-
-    again = build(tmp_path)
-    await again.toolbox.start()
-
-    assert (await refused(again, profile("b2"))).existing_request_id == first
-    await again.toolbox.close()
-
-
-@pytest.mark.parametrize("how", ["failed", "withdrawn"])
-async def test_a_failed_or_withdrawn_profile_does_not_cover_its_commit_after_a_restart(
-    tmp_path: Path, how: str
-) -> None:
-    if how == "failed":
-        rig = build(tmp_path, executor=ScriptedExecutor(script=[lambda job: failed(job, FailureClass.CANDIDATE)]))
-    else:
-        rig = build(tmp_path, executor=gated())
-    first = await rig.toolbox.submit_test(profile("b1"))
-    await settle()
-    if how == "withdrawn":
-        await rig.toolbox.cancel(first)
-    else:
-        await rig.toolbox.drain()
-    await rig.toolbox.close()
-
-    again = build(tmp_path)
-    await again.toolbox.start()
-
-    assert await again.toolbox.submit_test(profile("b2")) != first
-    await again.toolbox.close()
-
-
 # --- the MCP tool a specialist calls ----------------------------------------------------------------------------------
 
 
@@ -331,7 +310,7 @@ async def stack(tmp_path: Path) -> AsyncIterator[Stack]:
     executor = gated()
     rig = build(tmp_path, executor=executor)
     await rig.toolbox.start()
-    server = McpServer(McpServerConfig(host_token=secrets.token_hex(16)), campaign="profile")
+    server = McpServer(McpServerConfig(), campaign="profile")
 
     def blackboards(branch: str) -> LocalBlackboard:
         return LocalBlackboard(tmp_path / "blackboard", Writer(Role.SPECIALIST_RUNTIME, branch, branch))

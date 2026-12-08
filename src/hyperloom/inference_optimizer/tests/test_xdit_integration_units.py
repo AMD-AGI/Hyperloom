@@ -90,20 +90,17 @@ class TestServerArgsEnvName:
 
 
 class TestXditBlacklist:
-    def test_precision_lock_and_quantized_attn(self):
+    def test_precision_lock(self):
         assert vf.xdit_blacklist_reason({"XDIT_USE_FP4_GEMMS": "1"}) is not None
         assert vf.xdit_blacklist_reason({"XDIT_USE_FP8_GEMMS": "1"}) is not None
-        assert vf.xdit_blacklist_reason({"XDIT_ATTENTION_BACKEND": "aiter_fp8"}) is not None
-        assert vf.xdit_blacklist_reason({"RCCL_MSCCL_ENABLE": "1"}) is not None
 
     def test_combo_crash(self):
         reason = vf.xdit_blacklist_reason({"AMD_DIRECT_DISPATCH": "1", "AMDGCN_USE_BUFFER_OPS": "1"})
         assert reason is not None
 
     def test_safe_envs_pass(self):
-        assert vf.xdit_blacklist_reason({"XDIT_ATTENTION_BACKEND": "aiter"}) is None
-        assert vf.xdit_blacklist_reason({"AMDGCN_USE_BUFFER_OPS": "1"}) is None
         assert vf.xdit_blacklist_reason({"XDIT_USE_FP4_GEMMS": "0"}) is None
+        assert vf.xdit_blacklist_reason({"AMDGCN_USE_BUFFER_OPS": "1"}) is None
         assert vf.xdit_blacklist_reason({}) is None
 
     def test_compatibility_filter_drops_blacklisted(self):
@@ -421,7 +418,6 @@ class TestRooflineSnapshotUnits:
         snap = rs.build_roofline_snapshot(
             snapshot_id=1,
             ts="t",
-            analysis_md_path="",
             reading=rs.RooflineReading(achieved_tok_per_sec=0.155),
             framework="xdit",
         )
@@ -433,7 +429,6 @@ class TestRooflineSnapshotUnits:
         snap = rs.build_roofline_snapshot(
             snapshot_id=1,
             ts="t",
-            analysis_md_path="",
             reading=rs.RooflineReading(achieved_tok_per_sec=0.15528),
             framework="xdit",
         )
@@ -447,7 +442,6 @@ class TestRooflineSnapshotUnits:
         snap = rs.build_roofline_snapshot(
             snapshot_id=1,
             ts="t",
-            analysis_md_path="",
             reading=rs.RooflineReading(
                 ceiling=RooflineBreakdown(
                     mem_tok_per_sec=0.0, cmp_tok_per_sec=2.0, peak_tok_per_sec=2.0, bound_kind="compute"

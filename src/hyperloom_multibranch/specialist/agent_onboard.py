@@ -1,20 +1,18 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The onboarding model of an autonomous branch's preflight: one headless run of the specialist's Claude CLI.
+"""The onboarding model of an autonomous branch's preflight: one headless run of the specialist's CLI.
 
-The CLI reads the agent's checkout and answers; it gets no MCP server and only the tools that read: the file tools and a
-few shell commands that print. A third-party checkout is untrusted, so nothing the CLI runs may write or execute what
-the checkout holds, nor read its settings, whose hooks would run its code. Each run streams to a log of its own beside
-the checkout, which is what its spend is read from (:mod:`llm_usage`, as a specialist launch's is) and what a reader
-goes to when onboarding failed. A run that exits non-zero, outlives its timeout or answers with an error raises
+The CLI reads the agent's checkout and answers. A third-party checkout is untrusted, so the run is the one its backend
+gives that only reads (:mod:`~hyperloom_multibranch.specialist.backends`): nothing it runs may write or execute what
+the checkout holds. Each run streams to a log of its own beside the checkout, which is what its spend is read from
+(:mod:`llm_usage`, as a specialist launch's is) and what a reader goes to when onboarding failed. A run that exits non-zero, outlives its timeout or answers with an error raises
 :class:`~hyperloom_multibranch.specialist.agent_onboarding.AttemptFailed`, so it fails that attempt and the next one
 asks again; one whose model call the gateway refused says so with the gateway's words, and raises
 :class:`~hyperloom_multibranch.specialist.agent_onboarding.ModelRefused` when asking again cannot help. One whose call
 could not connect, met a server error or an overload, or that ended while the CLI was still retrying its call, raises
 :class:`~hyperloom_multibranch.specialist.agent_onboarding.GatewayDown`, which the preflight waits out. Its spend is the
-branch's either way, a run cut short included. Codex has no read-only headless mode this module drives, so it is
-refused.
+branch's either way, a run cut short included. A backend with no read-only headless run is refused.
 """
 
 from __future__ import annotations
@@ -27,7 +25,6 @@ import signal
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 
-from hyperloom_common.llm.llm_config import AGENT_BACKEND_CLAUDE
 from hyperloom_multibranch.contracts.blackboard.interfaces import UsageSink
 from hyperloom_multibranch.contracts.blackboard.records import LlmUsage
 from hyperloom_multibranch.contracts.blackboard.vocab import UsageSource
@@ -49,57 +46,15 @@ PASSING_CLIENT_ERRORS = frozenset({408, 409, 429})
 #: What the CLI answers when it is too old for the model, whatever status the gateway gave.
 TOO_OLD = "does not support this model"
 _API_ERROR = re.compile(r"^API Error: (\d{3})")
-#: How the CLI words a model call that never reached the gateway.
+#: How the CLI words a model call that never reached the gateway; the DeepSeek Harness and Codex name one by its kind.
 _UNREACHABLE = re.compile(
     r"ERR_PROXY_TUNNEL|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|socket hang up|Connection error|Unable to connect|"
-    r"fetch failed|Request timed out"
+    r"fetch failed|Request timed out|^TRANSPORT: |^TIMEOUT: |"
+    r"^(httpConnectionFailed|responseStreamConnectionFailed|responseStreamDisconnected|serverOverloaded): "
 )
 #: The model of the assistant turn the CLI makes up for a failed call; a turn of any other came from the model.
 SYNTHETIC_MODEL = "<synthetic>"
 LOG_PREFIX = "onboard-"
-#: The built-in tools the CLI has at all; what Bash may run is :data:`ALLOWED_TOOLS`.
-TOOLS = ("Read", "Glob", "Grep", "Bash")
-#: Shell commands that only print. ``find`` (``-delete``, ``-exec``) and ``git log``/``git show`` (``--output``) are not
-#: among them: an option of theirs writes or runs.
-ALLOWED_TOOLS = (
-    "Read",
-    "Glob",
-    "Grep",
-    "Bash(ls:*)",
-    "Bash(cat:*)",
-    "Bash(head:*)",
-    "Bash(tail:*)",
-    "Bash(wc:*)",
-    "Bash(git ls-files:*)",
-)
-
-
-def onboard_argv(command: AgentCommand) -> tuple[str, ...]:
-    """The command line of one headless, read-only run; the prompt goes on stdin."""
-
-    if command.backend != AGENT_BACKEND_CLAUDE:
-        raise ValueError(f"onboarding runs the claude CLI headless and read-only, not {command.backend!r}")
-    model = ("--model", command.model) if command.model else ()
-    return (
-        command.executable,
-        "--print",
-        "--output-format",
-        "stream-json",
-        "--verbose",
-        *model,
-        "--tools",
-        ",".join(TOOLS),
-        "--allowedTools",
-        ",".join(ALLOWED_TOOLS),
-        # Anything not allowed above is denied, never asked: nobody answers a prompt of a headless run.
-        "--permission-mode",
-        "dontAsk",
-        # With no --mcp-config this loads no MCP server at all, not even the user's.
-        "--strict-mcp-config",
-        # No settings file is read, so no hook the checkout ships runs, and no wrapper can bypass the permissions.
-        "--restricted",
-        "--no-session-persistence",
-    )
 
 
 def cli_onboard(
@@ -108,12 +63,14 @@ def cli_onboard(
     """An :data:`~hyperloom_multibranch.specialist.agent_onboarding.Onboard` that runs ``command`` once per question,
     in the checkout, with ``env``, for at most ``seconds``, and records its spend as ``branch``'s in ``usage``."""
 
-    argv = onboard_argv(command)
+    argv = command.onboard_argv()
 
     async def onboard(checkout: Path, prompt: str) -> str:
         log = _next_log(checkout.parent)
         try:
-            returncode = await asyncio.wait_for(_run(argv, checkout, env, prompt, log), seconds)
+            with command.cli.onboard_home(log) as home:
+                launched = {**command.cli.launch_env(env), **home}
+                returncode = await asyncio.wait_for(_run(argv, checkout, launched, prompt, log), seconds)
         except asyncio.TimeoutError as error:
             raise _failed(log, f"the onboarding CLI did not answer within {seconds:.0f} s") from error
         finally:
@@ -230,4 +187,4 @@ def _kill(pids: list[int]) -> None:
             continue
 
 
-__all__ = ["ALLOWED_TOOLS", "LOG_PREFIX", "ONBOARD_SECONDS", "TOOLS", "cli_onboard", "final_result", "onboard_argv"]
+__all__ = ["LOG_PREFIX", "ONBOARD_SECONDS", "cli_onboard", "final_result"]

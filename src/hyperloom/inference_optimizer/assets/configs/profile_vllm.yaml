@@ -1,16 +1,12 @@
 # Profile benchmark point for $FRAMEWORK=vllm: baseline_vllm.yaml with the torch profiler on, so the round
-# writes a torch_trace dir TraceLens and the kernel agent read. `benchmark.model` is a placeholder: the
+# writes a torch_trace dir the trace analysis and the kernel agent read. `benchmark.model` is a placeholder: the
 # executor replaces it with --model / $MODEL_PATH.
 #
-# TraceLens needs a steady-state window (--profiler-config.delay_iterations / max_iterations, which
-# _profile_setup computes from OSL, CONC and HYPERLOOM_PROFILE_MAX_STEPS_CAP) and frontend filtering
-# (--profiler-config.ignore_frontend), so the trace holds only the engine forward path.
-#
-# capture_torch_profiler and detailed_trace_annotation are upstream config fields from vLLM 0.26, but the
-# graph-capture implementation stays in the TraceLens patch set on every version, so _server_patcher applies the
-# matching config_vllm_v<version>.patch at the start of every profile (HYPERLOOM_ENABLE_PATCH=1, the default).
-# On success both fields are appended to EXTRA_VLLM_ARGS and capture sidecars land under
-# <torch_profiler_dir>/capture_traces; on failure both are left out.
+# The trace analysis needs a steady-state window (--profiler-config.delay_iterations / max_iterations, which
+# _profile_setup computes from OSL, CONC and HYPERLOOM_PROFILE_MAX_STEPS_CAP), frontend filtering
+# (--profiler-config.ignore_frontend), so the trace holds only the engine forward path, and step annotations and
+# shapes (--profiler-config.detailed_trace_annotation True and torch_profiler_record_shapes True, which
+# _profile_setup appends; stacks are on by default). vLLM writes no torch trace of its graph capture.
 
 benchmark:
   framework: vllm

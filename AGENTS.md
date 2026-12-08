@@ -18,8 +18,8 @@ handlers and integrating external components.
 | Topic | Source of truth |
 |---|---|
 | Optimization loop, phase chain, orchestration model | [`docs/conceptual/optimization-loop.md`](docs/conceptual/optimization-loop.md) |
-| Profiling → TraceLens → kernel value chain | [`docs/reference/kernel-execution-path.md`](docs/reference/kernel-execution-path.md) |
-| External components (TraceLens, GEAK, IntelliKit, AgentKernelArena) | [`docs/components/`](docs/components/) |
+| Profiling → trace digest → kernel value chain | [`docs/reference/kernel-execution-path.md`](docs/reference/kernel-execution-path.md) |
+| Components (TraceLens, GEAK, KernelForge) | [`docs/components/`](docs/components/) |
 | Benchmark rounds: base launch resolution, server lifecycle, run directory, `report.json` | [`docs/reference/inference-suite.md`](docs/reference/inference-suite.md) |
 | Agent instructions / runtime behavior | [`src/hyperloom/inference_optimizer/SKILL.md`](src/hyperloom/inference_optimizer/SKILL.md) |
 | Workflow & PR process | [`CONTRIBUTING.md`](CONTRIBUTING.md) |
@@ -104,17 +104,19 @@ doc is the authority on where that boundary lives.
   docs-only changes, are exempt — say which in the PR description rather than leaving
   the omission to be guessed at.
 - **Fix upstream, not around it.** When the root cause is inside a component (GEAK,
-  TraceLens, IntelliKit) or a framework, fix it there and pin the fix — don't paper over it
+  TraceLens) or a framework, fix it there and pin the fix — don't paper over it
   with a local workaround.
 - **New framework or platform?** Work bring-up through the owning components before
   integration code lands — see [`CONTRIBUTING.md`](CONTRIBUTING.md) § *Proposing a new
   framework or platform*.
 - **Don't grow the debt.** A new broad `except Exception` / bare `except` either re-raises,
-  or is the outermost handler on its path and logs the error with its traceback, or
-  isolates one item a loop must survive -- logging with the traceback, recording the
-  failure in a status the caller reads that a real result never carries, and naming what
-  it isolates in a comment on the `except` line. Otherwise catch the specific error or let
-  it raise (review-pr rule S8). No new feature flag or env toggle to route around a design
+  or logs the error with its traceback and makes the failure visible where it is owned: the
+  outermost entry ends as a failure, a one-item isolation records the failure in a status
+  the caller reads (and names what it isolates on the `except` line), or a WARNING-level
+  explicit failure result the caller branches on. A handler that logs and carries on --
+  best-effort cleanup, telemetry, a tick -- or records the failure only where no caller
+  branches on it, or returns a value the caller cannot tell from success, does not qualify. Otherwise catch the specific
+  error or let it raise (review-pr rule S8). No new feature flag or env toggle to route around a design
   problem; a flag is a decision deferred.
 - **Trust the caller.** Validate at the system boundary, then trust internal callers. The
   agents driving this system are capable, so redundant re-checks, layered fallbacks, and
@@ -127,7 +129,13 @@ doc is the authority on where that boundary lives.
   version control is the archive, and commented-out blocks and `# removed …` tombstones
   rot and mislead. A wrapper, an alias, dual-format parsing or a fallback route kept only
   to preserve an old *internal* shape is the replacement left unfinished. Compatibility is
-  owed to identified consumers — supported public APIs, CLI behaviour, persisted data,
+  owed to identified consumers — supported public APIs, CLI behaviour, persisted data
+  other than what a session keeps for its own resume (a session is resumed only by the
+  release that wrote it, and one another release wrote -- an optimize session by the
+  layout of its database, a multi-branch session by the version and commit its manifest
+  records -- is
+  refused where the resume is admitted, with the reason; what another tool reads from a
+  session directory is still owed),
   plugins, anything deployed separately — so establish that boundary before deleting: a
   file's location in this repo and a text search that found nothing are not evidence that
   an entry point is unused. If the migration has to be staged, name the consumer still on

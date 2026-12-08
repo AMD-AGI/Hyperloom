@@ -1,8 +1,10 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The fixed-shape load: InferenceX's ``infx.bench_serving`` client against the round's server, or for a workload that
-names a prompt dataset, :mod:`inference_suite.load.dataset_client`, which writes the result keys this module reads.
+"""The fixed-shape load: InferenceX's ``infx.bench_serving`` client against the round's server, or for the measured
+pass of a workload that names a prompt dataset, :mod:`inference_suite.load.dataset_client`, which writes the result
+keys this module reads. A warmup pass sends InferenceX's random prompts even then: a server that keeps what it saw
+across requests (a prefix cache, a draft's n-gram table) would otherwise meet the measured prompts already answered.
 
 Every knob the client has a default for is passed, so two arms send the same requests whatever the client's defaults
 become or whichever host runs it; a switch the load leaves off (``--use-chat-template``) is absent. The warmup is its own invocation on its own seed, with its result discarded; the measured invocation runs no
@@ -123,8 +125,9 @@ def dataset_refusal(workload: FixedWorkload) -> Stop | None:
 def client_argv(
     tool: ClientTool, target: ClientTarget, workload: FixedWorkload, client_pass: ClientPass
 ) -> tuple[str, ...]:
-    """The client argv for one pass: every load knob explicit."""
-    if workload.dataset is not None:
+    """The client argv for one pass: every load knob explicit. Only a pass that saves its result sends the workload's
+    prompt dataset; a warmup pass, which saves none, sends InferenceX's random prompts."""
+    if workload.dataset is not None and client_pass.result is not None:
         return _dataset_argv(tool, target, workload, workload.dataset, client_pass)
     return _inferencex_argv(tool, target, workload, client_pass)
 
@@ -151,9 +154,9 @@ def _dataset_argv(
         str(client_pass.seed),
         "--metric-percentiles",
         ",".join(str(percentile) for percentile in METRIC_PERCENTILES),
+        "--result",
+        str(client_pass.result),
     ]
-    if client_pass.result is not None:
-        argv += ["--result", str(client_pass.result)]
     return tuple(argv)
 
 

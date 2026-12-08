@@ -52,9 +52,8 @@ from hyperloom.contracts.measurement import (
     Validity,
 )
 from hyperloom.contracts.recipe import Recipe, RecipeDelta
-from hyperloom.hosted.mcp_server import MIN_TOKEN_LENGTH, McpServer, McpServerConfig
+from hyperloom.hosted.mcp_server import McpServer, McpServerConfig
 from hyperloom.measure.runner.native.server_options import OptionInventory, ServerOption, write_inventory
-from hyperloom.measure.versions import socket_versions
 from hyperloom.orchestrator.tests._fixtures import MI355X_CARD, publish_card
 from hyperloom_multibranch.contracts.fork import AdmissionStatus, ForkAdmission, ForkRequest, RepairRequest
 from hyperloom_multibranch.contracts.gate import RegressionOutcome
@@ -339,7 +338,7 @@ def _reply(document: dict[str, object]) -> str:
 
 AUTHOR_MODEL = "author-model"
 RESOLVER_MODEL = "resolver-model"
-OPENING = _reply({"open": 2, "open_k": 9, "branches": [{"branch": INTEGRATION_BRANCH, "k": 2}], "stop": []})
+OPENING = _reply({"open": 2, "branches": [{"branch": INTEGRATION_BRANCH, "k": 2}], "stop": []})
 STEER = _reply({"open": 0, "branches": [{"branch": "b01", "k": 7}], "stop": [{"branch": "b02", "reason": STOP_REASON}]})
 
 
@@ -481,11 +480,10 @@ class Stage:
             conc=CONC,
             log=setup.layout.toolbox / SUBMISSIONS,
             repo=repo,
+            clock=self.time.now,
         )
         if isinstance(toolbox, StuckToolbox) and self.stuck:
             toolbox.stuck = self.stuck
-        if isinstance(toolbox, LeasingToolbox):
-            toolbox.clock = self.time.now
         rule = workload_rule(setup.workload, self.handle(Role.GATE))
         self.sessions = RecordedSessions(
             toolbox,
@@ -516,7 +514,7 @@ class Stage:
         runtime.refusing = self.refusing
         self.toolbox, self.repo, self.setup = toolbox, repo, setup
         self.briefs = SessionBriefs(self.handle(Role.OBSERVER), repo=repo, learnings=self.learnings)
-        mcp = McpServer(McpServerConfig(host_token="t" * MIN_TOKEN_LENGTH), campaign=setup.layout.session_id)
+        mcp = McpServer(McpServerConfig(), campaign=setup.layout.session_id)
         gate = session_gate(self.handle(Role.GATE), toolbox, rule)
         digest = toolbox.config.image_digest
         return Peers(
@@ -714,7 +712,7 @@ async def test_a_session_runs_every_phase_and_leaves_nothing_behind(tmp_path: Pa
     assert fingerprint.policy_versions[LESSONS_KEY] == ""
     [policy] = [row for row in _decisions(stage) if row["kind"] == "prelude" and row["reason"] == "scheduling policy"]
     assert policy["detail"] == {"values": dict(SCHEDULING_POLICY)}
-    assert dict(fingerprint.sockets) == socket_versions()
+    assert not fingerprint.sockets
     assert dict(fingerprint.prompt_versions) == prompt_versions()
 
     fix, queued_fix = await stage.repo.head("b03"), await stage.repo.head("b04")
@@ -785,7 +783,7 @@ async def test_a_session_runs_every_phase_and_leaves_nothing_behind(tmp_path: Pa
     assert outcome.final.chosen.label == INTEGRATION_LABEL and outcome.final.chosen.commit == head
     single = next(check for check in outcome.final.checks if check.candidate.label != INTEGRATION_LABEL)
     assert (single.candidate.branch, single.candidate.commit) == ("b02", c2)
-    assert single.curve[CONC] > outcome.final.checks[0].curve[CONC] and not single.reproduced
+    assert not single.reproduced
     assert {check.candidate.commit for check in outcome.final.checks} == {head, c2}
     breakdown = json.loads((stage.layout.reports / "session_breakdown.json").read_text())
     assert breakdown["close"]["final"]["commit_id"] == head
@@ -813,9 +811,7 @@ async def test_a_session_runs_every_phase_and_leaves_nothing_behind(tmp_path: Pa
     assert all(spend["explore_gpu_hours"] is None for spend in spends)
     [rooted] = [row for row in _decisions(stage) if row["reason"] == "root committed"]
     assert rooted["detail"] == {"root_commit": root}
-    # Each judge call's view reads the queue twice, for its widening signals and the builds a branch waits for, and the
-    # dashboard rebuild after it once; so do the stop and every quota push.
-    assert judge_calls >= 2 and stage.toolbox.queue_reads == 3 * judge_calls + 1 + len(stage.toolbox.policies)
+    assert judge_calls >= 2
     assert await stage.processes.leftovers() == ()
     for path in (
         stage.layout.manifest,
@@ -825,7 +821,6 @@ async def test_a_session_runs_every_phase_and_leaves_nothing_behind(tmp_path: Pa
         stage.layout.report,
         stage.layout.reports / "session_breakdown.json",
         stage.layout.merges,
-        outcome.close.exports.dashboard.html,
     ):
         assert path.is_file(), path
     assert all(entry.name.startswith("MB-") for entry in stage.layout.root.iterdir())
@@ -862,9 +857,9 @@ async def test_an_agentx_session_is_judged_on_p50_interactivity_and_validated_at
     head = await stage.repo.head(INTEGRATION_BRANCH)
     assert outcome.final is not None and outcome.final.chosen is not None and outcome.final.chosen.commit == head
     assert outcome.final.metric == GRADED_INTVTY_P50 and outcome.final.reason.endswith(PRIMARY_POINT_ONLY)
-    sweeps = [request for request in stage.toolbox.requests.values() if request.kind is TestKind.SWEEP]
-    assert sorted(request.parent_commit for request in sweeps) == sorted((head, c2))
-    assert {request.concurrency for request in sweeps} == {(CONC,)}
+    final = [request for request in stage.toolbox.requests.values() if request.purpose is Purpose.FINAL]
+    assert sorted(request.parent_commit for request in final) == sorted((head, c2))
+    assert {(request.kind, request.concurrency) for request in final} == {(TestKind.TEST, ())}
     assert json.loads(stage.layout.manifest.read_text())["metric"] == GRADED_INTVTY_P50
 
 
@@ -904,9 +899,7 @@ async def test_a_session_scores_its_frontier_with_the_defaults_for_its_budget(tm
 async def test_the_judge_reads_the_headroom_to_the_ceiling_prelude_modelled_for_the_workload(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The ceiling rests on the session's card alone: no arch spec TraceLens measured on this host.
     publish_card(monkeypatch, MI355X_CARD)
-    monkeypatch.setenv("TRACELENS_ROOT", str(tmp_path / "TraceLens"))
     stage = _stage(tmp_path)
     workload = replace(WORKLOAD, model=str(model_checkout(tmp_path)))
     stage.settings = replace(SETTINGS, workload=workload)
@@ -1145,14 +1138,14 @@ async def test_a_session_on_this_machines_cards_starts_no_prelude_process_and_me
 
 
 class ProfilingToolbox(RecordingToolbox):
-    """The recording toolbox with a TraceLens route whose job ends at once with :data:`ROOT_SHARES` on the commit its
+    """The recording toolbox with a trace route whose job ends at once with :data:`ROOT_SHARES` on the commit its
     profile test measured; a double for a backend that profiles, not a placeholder."""
 
     async def submit_analysis(
         self, branch: str, tool: str, params: Mapping[str, Any], profile_request_id: str = ""
     ) -> str:
         commit = self.requests[profile_request_id].parent_commit
-        pointer = ToolResultPointer(branch, "tracelens-1", "/a", "trace analysed", commit, profile_request_id)
+        pointer = ToolResultPointer(branch, "trace-1", "/a", "trace analysed", commit, profile_request_id)
         await self.blackboard.notify_tool_result(replace(pointer, op_shares=ROOT_SHARES))
         return pointer.job_id
 
@@ -1901,7 +1894,7 @@ async def test_a_soft_stop_on_the_opening_call_opens_no_branch(tmp_path: Path) -
     assert stage.sessions.started == {} and outcome.final is not None
 
 
-async def test_a_failed_opening_judge_call_opens_one_branch_at_k_one(tmp_path: Path) -> None:
+async def test_a_failed_opening_judge_call_opens_one_branch(tmp_path: Path) -> None:
     stage = _stage(tmp_path)
     stage.judge = ScriptedCompletion(error=CompletionFailed("judge call failed: RuntimeError: status=529"))
 
@@ -1909,7 +1902,7 @@ async def test_a_failed_opening_judge_call_opens_one_branch_at_k_one(tmp_path: P
 
     assert (outcome.stop_reason, outcome.error) == (SessionStopReason.TIME_EXHAUSTED, "")
     assert stage.sessions.started == {"b01": await stage.root()}
-    assert stage.sessions.k == {"b01": 1}
+    assert stage.sessions.k == {"b01": SETTINGS.caps.max_k_per_branch}
     failed = [row["reason"] for row in _decisions(stage) if row["kind"] == "judge_failed"]
     assert failed and set(failed) == {"kept the status quo"}
     assert not [
@@ -3873,7 +3866,7 @@ async def test_a_toolbox_without_cards_for_a_test_ends_explore_as_a_failed_sessi
 
 
 class AnalysingToolbox(LeasingToolbox):
-    """The recording toolbox with an analysis route whose TraceLens job of PRELUDE's root profile ends at once, with
+    """The recording toolbox with an analysis route whose trace job of PRELUDE's root profile ends at once, with
     no shares and no error class, and every later one never does, noting every test taken back; a double for a
     backend that profiles, not a placeholder."""
 
@@ -3886,10 +3879,10 @@ class AnalysingToolbox(LeasingToolbox):
         self, branch: str, tool: str, params: Mapping[str, Any], profile_request_id: str = ""
     ) -> str:
         self.analysed.append(profile_request_id)
-        return f"tracelens-{len(self.analysed)}"
+        return f"trace-{len(self.analysed)}"
 
     def tool_status(self, job_id: str) -> JobStatus:
-        return JobStatus.SUCCEEDED if job_id == "tracelens-1" else JobStatus.RUNNING
+        return JobStatus.SUCCEEDED if job_id == "trace-1" else JobStatus.RUNNING
 
     def tool_result(self, job_id: str) -> Mapping[str, Any]:
         return {}

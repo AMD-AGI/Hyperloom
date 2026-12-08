@@ -7,7 +7,7 @@ myst:
 # `session_breakdown.json` integration in Hyperloom
 
 ```{note}
-This page is for **integrators and downstream consumers** — teams building
+This page is for integrators and downstream consumers — teams building
 dashboards, reporting pipelines, or services
 that read Hyperloom session output programmatically. If you just ran an
 optimization and want to check your results, read the three headline fields
@@ -73,14 +73,14 @@ types: they were already stripped before export and never appeared on the wire.
 Four keys that only ever carried a constant are removed with the disposition
 `removed in 6.1, constant`: `roofline` event
 `ext.actions[].kernel_roofline.kernels[].roofline_measured` (always `false`;
-`roofline_source` states whether a row's bound is analytical or a placeholder),
+every row of the table carries a computed bound),
 `baseline` event `ext.actions[].convergence` (always `insufficient_rounds`), and
 `conc_sweep` `budget.raised` (always `false`) and `budget.granted_total_sec`
 (always equal to `budget.declared_total_sec`).
 
-Keys that existed only for the diffusion latency roofline or the `bypass`
-analysis route, both removed in this release, are removed with the disposition
-`removed in 6.1, producer removed`:
+Keys that existed only for the diffusion latency roofline, the `bypass`
+analysis route or the trace certificate's step annotations, all removed in this
+release, are removed with the disposition `removed in 6.1, producer removed`:
 
 - `close.roofline_progress.ceiling_kind`: read `ceiling_available`. `true` was
   `"throughput"` and `false` was `"none"`; `"latency"` came only from the
@@ -102,14 +102,53 @@ analysis route, both removed in this release, are removed with the disposition
   and `production_would_analyze_split_chunk`: they compared the certified file
   with the `bypass` route's resolver. The certificate now reads the file the
   analysis reads, so `selected_role` answers both.
+- `roofline` event
+  `ext.actions[].profile.runs[].validate.thresholds_effective.min_repeats`: the
+  trace certificate no longer finds iteration roots, and their count was the
+  only thing compared with it.
 - `steady_state.source` and `steady_state.aggregation_scope` in
   `roofline` event `ext.actions[].analysis.effective_run` and `kernel_agent`
   `trace_analyze_runs[]`: only the `bypass` route varied them.
 
-The value `bypass` is no longer written either: `route` is `agent` or
-`non-llm` and `tool` is `tracelens`, `metadata.versions.tools` has no `bypass`
-entry, a trace certificate's `usable_by` names only `tracelens`, and the
-warning code `bypass_graph_under_recorded` is now `graph_under_recorded`.
+The value `bypass` is no longer written either, and the warning code
+`bypass_graph_under_recorded` is now `graph_under_recorded`.
+
+Hyperloom's own trace digest replaces the TraceLens analysis. In the
+`roofline` event's `ext.actions[].analysis` blocks, `tool` is `trace_digest`
+and `duration_sec` is new; `route`, `tool_run_id`, `steady_state`,
+`preflight`, `split`, `selection`, `steps` and `route_ext`, and the artifact
+keys `analysis_report_path`, `tracelens_summary_path` and `cli_log_path`, are
+removed with the disposition `removed in 6.1, producer removed`. `artifacts`
+gains `ops_csv_path` and `trace_digest_path`, and `trace_report_path` names
+the digest's `digest.md`. `metadata.versions.tools` has no `tracelens` entry. A
+trace certificate's `usable_by` names `trace_digest`, its
+`file_count_by_role` has no `split_chunk`, and it writes no
+`split_chunk_annotations`, `steady_state_split_naming`, `sglang_shape_profiler`
+or `instrumentation_preflight` check. In `ext.actions[].kernel_roofline`,
+`schema_version` and `trace_input_type`, and on its `kernels[]` rows
+`bottleneck`, `compute_utilization_pct`, `bandwidth_utilization_pct`,
+`roofline_name`, `roofline_source`, `suggestion` and `recommended_actions`, are
+removed with the same disposition. Sessions recorded before keep the old
+values.
+On `kernel_agent` `ext.forge.discovered_kernels[]` rows the keys stay, but
+the digest's rows carry no bottleneck, utilization, suggestion or
+recommendation: `bottleneck` and `optimization_notes` are empty,
+`bandwidth_util_pct` and `compute_util_pct` are null,
+`recommended_backends` and `recommended_actions` are empty lists, and
+`selected` now means `reusable_native_kernel`.
+
+The PerfModel now rests on the card's vendor peak rather than TraceLens'
+measured achievable peak, so its key is renamed. Disposition: `roofline` event
+`ext.actions[].outcome.snapshot.perfmodel_breakdown.peak_achievable_tflops` →
+`perfmodel_breakdown.peak_tflops`. Snapshots recorded before keep the old key,
+so readers must accept both.
+
+Orchestration can no longer request a trace analysis of the kernel agent, so
+`kernel_agent` `ext.forge.trace_analyze_runs` is removed with the disposition
+`removed in 6.1, producer removed`, and no `ext.forge.discovered_kernels[]` row
+carries the provenance `trace_analyze_run`. An analysis is recorded by the
+roofline action that ran it: on a `roofline` event, or under
+`ext.forge.reprofile.run` when the KERNEL entry re-profile ran it.
 
 A proposal is queued as a task without a review step, so the keys that recorded
 one are removed with the disposition `removed in 6.1, producer removed`:
@@ -127,6 +166,42 @@ one are removed with the disposition `removed in 6.1, producer removed`:
 `timeline[type=phase].ext.denials.rows[].proposal_msg_id` is still written,
 because the packaged schema requires it; no intent type names a proposal any
 more, so it is `null`.
+
+The enablement lane no longer derives a replay recipe or writes replay scripts
+when it closes, so the keys that recorded them are removed from the
+`timeline[type=enablement]` event with the disposition
+`removed in 6.1, producer removed`:
+
+- `ext.recipe`, with every key under it: `recipe_steps`, `replay_sufficiency`,
+  `dependency_closure_status`, `setup_script`, `accepted_config_source`,
+  `launch_evidence`, `roots`, `source_snapshots`, `accepted_stack_targets`,
+  `base_sha`, `runtime_provenance`, `environment_closure`,
+  `installed_versions_at_keep`, `build_extensions_not_carried`,
+  `levers_without_readers` and `kept_rounds`. Read the accepted stack from
+  `enablement` in `state.json`.
+- `ext.result.setting_script`. Nothing replaces it.
+- `ext.human_review`, with its `count` and `rows[]`. Nothing replaces it.
+
+The same event no longer repeats what `state.json` and its own rows already
+hold. These keys are removed with the same disposition:
+
+- `ext.result.kept_patches`, `kept_artifacts`, `setup_commands`,
+  `accepted_config`, `accepted_config_path`, `framework_root`,
+  `active_runtime` and `attempt_runtimes`: read the fields of the same names
+  under `enablement` in `state.json`. `ext.result` keeps `outcome`, `reason`
+  and `stall_streak`.
+- `ext.engaged`: the event exists only for a lane that was engaged.
+- `ext.attempts.count`, `settled`, `landed`, `validation_pending` and
+  `advanced`, and `ext.revalidations.count` and `promoted`: count
+  `ext.attempts.rows[]` by `status` and `advanced`, and
+  `ext.revalidations.rows[]` by `verdict`.
+- `landed` and `validation_pending` on each `ext.attempts.rows[]` row, and
+  `keep_ref` on each `ext.revalidations.rows[]` row: a kept round landed when
+  a later window's `verdict` is `promoted`.
+- `files` on each `ext.attempts.rows[]` row: list
+  `reports/enablement/<task_id>/`.
+- `ext.builds`, with its `count`, `failed` and `rows[]`: read
+  `enablement.build_manifest` in `state.json`.
 
 Two figures are null instead of a fabricated default when they were not
 measured or not provided. `outcome.validation.attributed_gain_pct` and
@@ -162,7 +237,7 @@ Because the sweep runs after CLOSE, the breakdown CLOSE sends to Langfuse never
 carries it, and a consumer that read the breakdown at CLOSE has to read it again
 for the sweep.
 
-The section is the schema `2.0` report, under the key breakdowns carried the
+The section is the schema `2.1` report, under the key breakdowns carried the
 sweep under before #1455. Its point rows, `comparison` and `summary` keep the
 fields of that earlier block; its header does not: `concs` and `concs_source`
 replace `concs_requested`, the budget keys, `was_skipped` and the report paths
@@ -390,7 +465,7 @@ entrypoint, model, topology, args, env, golden acceptance and client), not
 The starting point Hyperloom measured before any modifications.
 Includes throughput, accuracy, optional time to first token (TTFT) and end-to-end latency (E2EL), the materialised
 benchmark config path, attempt history (in case the baseline required
-retries), and the `BenchmarkInvocation` record needed to **replay**
+retries), and the `BenchmarkInvocation` record needed to replay
 the exact baseline benchmark.
 
 Disposition: `baseline.throughput_tok_s_per_gpu` (6.0) → `baseline.output_throughput` (6.1).
@@ -420,8 +495,9 @@ tensor-parallel degree is known. The set is
 `common/perf_metric.py:GRADED_AXIS_KEYS`, which both publishing projections
 read, and it is grouped as:
 
-* the objective and its two guards — `e2e_norm_intvty_p50`,
-  `e2e_norm_intvty_p90`, `output_tput_per_gpu`;
+* the objective and its guards — `e2e_norm_intvty_p50`,
+  `e2e_norm_intvty_p90`, `output_tput_per_gpu`; the decode-speed guard,
+  `1000 / tpot_p50_ms`, is published as the `tpot_p50_ms` below;
 * the comparability inputs a candidate/anchor pair is refused on —
   `duration_seconds`, `request_error_rate`. A pair is graded only when both
   replayed a window of the same length and the candidate's error rate exceeds
@@ -460,7 +536,7 @@ downstream consumers:
 | `invocation`                       | Same shape as `baseline.invocation`; lets a consumer replay the final benchmark.          |
 | `closing_phase_entered`            | True iff Coordinator entered the closing phase cleanly (vs SIGTERM exit).                  |
 
-> **Scope of `output_throughput`: whole-server total in `throughput_unit`, not per-GPU.**
+> Scope of `output_throughput`: whole-server total in `throughput_unit`, not per-GPU.
 > Do not divide it by a GPU count.
 > `cumulative_gain_pct_validated` is a ratio of two such numbers and is unaffected.
 > Disposition: `throughput_tok_s_per_gpu` (6.0) → `output_throughput` (6.1).

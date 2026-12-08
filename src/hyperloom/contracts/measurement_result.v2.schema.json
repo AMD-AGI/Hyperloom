@@ -53,7 +53,8 @@
         "hyperloom_version",
         "inference_suite_staging",
         "inferencex_commit",
-        "gpu_ids"
+        "gpu_ids",
+        "rule_pack"
       ],
       "properties": {
         "sandbox_id": {
@@ -120,6 +121,8 @@
           }
         },
         "ecc_delta": {
+          "deprecated": true,
+          "description": "Written by older runners and read by nothing; a manifest may still carry it, and readers ignore it.",
           "oneOf": [
             {
               "type": "null"
@@ -145,29 +148,22 @@
           ]
         },
         "rule_pack": {
-          "oneOf": [
-            {
-              "type": "null"
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "version",
+            "digest"
+          ],
+          "properties": {
+            "version": {
+              "type": "string",
+              "minLength": 1
             },
-            {
-              "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "version",
-                "digest"
-              ],
-              "properties": {
-                "version": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "digest": {
-                  "type": "string",
-                  "pattern": "^sha256:[0-9a-f]{64}$"
-                }
-              }
+            "digest": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
             }
-          ]
+          }
         },
         "card_occupancy": {
           "oneOf": [
@@ -282,20 +278,24 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "runner_started_unix",
-        "spec_received_unix",
-        "finished_unix"
+        "phases"
       ],
       "properties": {
         "runner_started_unix": {
+          "deprecated": true,
+          "description": "Written by older runners and read by nothing; a manifest may still carry it, and readers ignore it.",
           "type": "number",
           "minimum": 0
         },
         "spec_received_unix": {
+          "deprecated": true,
+          "description": "Written by older runners and read by nothing; a manifest may still carry it, and readers ignore it.",
           "type": "number",
           "minimum": 0
         },
         "server_ready_unix": {
+          "deprecated": true,
+          "description": "Written by older runners and read by nothing; a manifest may still carry it, and readers ignore it.",
           "type": [
             "number",
             "null"
@@ -303,10 +303,14 @@
           "minimum": 0
         },
         "finished_unix": {
+          "deprecated": true,
+          "description": "Written by older runners and read by nothing; a manifest may still carry it, and readers ignore it.",
           "type": "number",
           "minimum": 0
         },
         "jit_compile_sec": {
+          "deprecated": true,
+          "description": "Written by older runners and read by nothing; a manifest may still carry it, and readers ignore it.",
           "type": [
             "number",
             "null"
@@ -314,6 +318,8 @@
           "minimum": 0
         },
         "model_load_sec": {
+          "deprecated": true,
+          "description": "Written by older runners and read by nothing; a manifest may still carry it, and readers ignore it.",
           "type": [
             "number",
             "null"
@@ -321,10 +327,7 @@
           "minimum": 0
         },
         "phases": {
-          "type": [
-            "array",
-            "null"
-          ],
+          "type": "array",
           "maxItems": 4096,
           "items": {
             "type": "object",

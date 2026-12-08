@@ -155,7 +155,7 @@ resolved values in the launch plan before starting the optimizer.
     initial orchestration.
   - `PHASE_BUDGET_FRAMEWORK_PCT=0.40`: the optimisation phase — serving-parameter
     search and source/upstream landing, with benchmark validation.
-  - `PHASE_BUDGET_KERNEL_PCT=0.50`: kernel-agent TraceLens/GEAK/native-kernel
+  - `PHASE_BUDGET_KERNEL_PCT=0.50`: kernel-agent GEAK/native-kernel
     optimization work.
   - `PHASE_BUDGET_CLOSE_PCT=0.02`: final report, state closeout, and summary
     generation.
@@ -316,7 +316,6 @@ OPT_FLAGS=(
   --osl "$OSL"
   --precision "$PRECISION"
   --max-hours "$MAX_HOURS"
-  --tick-interval-sec 30
   --launch-info-file "$LAUNCH_INFO_FILE"
 )
 

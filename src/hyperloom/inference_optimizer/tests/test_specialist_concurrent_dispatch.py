@@ -22,7 +22,6 @@ async def _build_coord_with_capacity(
     monkeypatch=None,
 ):
     """Build a minimal Coordinator with the requested research_lane capacity."""
-    from hyperloom.orchestrator.roles.agent_role import default_role_registry
     from hyperloom.orchestrator.tests.mock_backend import MockBackend, MockTurn, ScriptedPlan
     from hyperloom.orchestrator.loop.coordinator import AdvisoryServices, Coordinator
     from hyperloom.orchestrator.state.shared_state import SharedState
@@ -51,7 +50,6 @@ async def _build_coord_with_capacity(
     return Coordinator(
         session_dir=tmp_path,
         backends=backends,
-        role_registry=default_role_registry(),
         advisory=AdvisoryServices(knowledge_plane=None),
     )
 
@@ -200,7 +198,6 @@ async def test_dispatcher_runs_four_specialists_concurrently(tmp_path: Path, lat
                 params={
                     "domain": "serving_specialist",
                     "gap_canonical_id": f"gap.test.{i}",
-                    "max_turns": 2,
                 },
                 idempotency_key=f"concurrent-t-{i}",
                 requires_lanes=["research_lane"],
@@ -234,7 +231,6 @@ async def test_dispatcher_caps_concurrency_at_capacity_when_more_queued(
                 params={
                     "domain": "serving_specialist",
                     "gap_canonical_id": f"gap.test.{i}",
-                    "max_turns": 2,
                 },
                 idempotency_key=f"capped-t-{i}",
                 requires_lanes=["research_lane"],
@@ -266,7 +262,6 @@ async def test_dispatcher_capacity_one_serialises(tmp_path: Path):
                 params={
                     "domain": "serving_specialist",
                     "gap_canonical_id": f"gap.test.{i}",
-                    "max_turns": 2,
                 },
                 idempotency_key=f"serial-t-{i}",
                 requires_lanes=["research_lane"],
@@ -302,7 +297,6 @@ async def test_gpu_specialist_pool_limits_concurrency_even_when_research_lane_fr
                 params={
                     "domain": "serving_specialist",
                     "gap_canonical_id": f"gap.gpu.{i}",
-                    "max_turns": 2,
                     "needs_gpu": True,
                     "gpu_count": 1,
                 },

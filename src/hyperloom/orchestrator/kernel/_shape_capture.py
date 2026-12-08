@@ -59,7 +59,7 @@ async def _capture_block_fp8_profile_shapes(run: _ShapeCaptureRun, state: Any) -
     from ..actions.executors.roofline import RooflineExecutor
 
     task_params = _capture_task_params(run, state)
-    task_params["workspace_path"] = str(run.capture_dir / "tracelens")
+    task_params["workspace_path"] = str(run.capture_dir / "trace_digest")
     benchmark_script = state.accepted_baseline_script()
     if benchmark_script:
         task_params["benchmark_script"] = benchmark_script
@@ -124,7 +124,6 @@ async def _capture_tunableop_recording(run: _ShapeCaptureRun, state: Any) -> Han
         }
     )
     capture_state = copy.deepcopy(state)
-    capture_state.baseline_eager_fallback = False
     benchmark_result, fault = await _served_capture_workload(
         BaselineExecutor(session_dir=run.session_dir, shared_state=capture_state),
         run,

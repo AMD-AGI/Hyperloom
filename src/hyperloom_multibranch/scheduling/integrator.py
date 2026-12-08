@@ -44,8 +44,7 @@ A round also adopts a stranded lead (:mod:`hyperloom_multibranch.blackboard.rsi.
 the integration head by more than the bar while a commit of its own failed to merge, the largest lead first: it
 offers that branch's head as a candidate in the round's first slot, and the merge carries everything the branch holds
 that the integration head lacks, the branch's values winning where both set one. The adoption is tested, judged and
-checked like any other merge, its merge test with the short-prompt consistency check forced, and it is never a
-foundation fix. A branch's head is adopted at most once per integration head, and its report and merge-log entry say
+checked like any other merge, and it is never a foundation fix. A branch's head is adopted at most once per integration head, and its report and merge-log entry say
 it is an adoption.
 
 On a workload that bundles its merges (:attr:`~hyperloom_multibranch.scheduling.settings.Workload.bundles_merges`,
@@ -817,8 +816,7 @@ class Integrator:
         return self._logged(report)
 
     async def _test(self, start: _Start) -> _Tested:
-        """Test the merge ``start`` carries onto its integration head, or skip it; a lead adoption's merge test
-        forces the short-prompt consistency check."""
+        """Test the merge ``start`` carries onto its integration head, or skip it."""
 
         pending = start.pending
         try:
@@ -827,8 +825,6 @@ class Integrator:
             if apply(onto, self._spelled_as(onto, merge.delta)).digest() == onto.digest():
                 return await self._skip(pending, ALREADY_ON_HEAD, MergeOutcome.ALREADY_ON_HEAD, merge)
             request = integration_test_request(TestKind.TEST, Purpose.INTEGRATION, pending.onto, merge.delta)
-            if pending.adopts:
-                request = replace(request, consistency_check=True)
             return await self._tests.judged(request, partial(self._judge, merge, pending))
         except RecipeError as exc:
             return await self._skip(pending, f"the merge does not combine: {exc}", MergeOutcome.CONFLICT_SKIPPED)

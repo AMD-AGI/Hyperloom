@@ -30,7 +30,6 @@ def _source_manifest_block(shape_manifest_path: str | Path | None) -> tuple[dict
         "present": True,
         "path": str(shape_manifest_path),
         "manifest_hash": m.get("manifest_hash", ""),
-        "tracelens_revision": gen.get("tracelens_revision"),
         "main_trace_hash": gen.get("main_trace_hash", ""),
         "capture_trace_hashes": gen.get("capture_trace_hashes", {}),
         "graph_variants": sorted((workload.get("variant_steady_replay") or {}).keys()),

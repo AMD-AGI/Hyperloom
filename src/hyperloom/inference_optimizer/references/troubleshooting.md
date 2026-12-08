@@ -68,8 +68,6 @@ only when you intentionally want the strict AMD Claude allowlist
 
 - `No accelerator`: pin GPUs with `ROCR_VISIBLE_DEVICES`, not
   `HIP_VISIBLE_DEVICES`.
-- Repeated `trace_analyze` with unchanged trace/config: bug — reuse
-  `last_trace_analyze`.
 - `correctness_passed=false`: do not integrate; the kernel-agent report must
   contain explicit correctness evidence.
 - `stop_reason=global_converged`: the cyclic phase machine exhausted leverage
@@ -98,4 +96,4 @@ only when you intentionally want the strict AMD Claude allowlist
   (holds only the *current* one); a multi-rebuild session reads as single-pod
   from those two alone. Correlate the takeover timestamps with the task that
   failed — a roofline reclaimed here typically leaves a partial `torch_trace/`
-  and no `analysis.md`.
+  and no `digest.md`.

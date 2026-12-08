@@ -1,32 +1,27 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The accuracy checks a test runs on its own server, after its measured rounds and before the server's teardown.
+"""The accuracy check a test runs on its own server, after its measured rounds and before the server's teardown.
 
-Both checks judge the recipe's answers, not one server process, so the server the test measured on is as good as a fresh
+The check judges the recipe's answers, not one server process, so the server the test measured on is as good as a fresh
 one and costs no boot (InferenceX already evaluates on the measured server: ``local._held_rounds``). The local backend
-holds the server up past its last measured round and runs
-:func:`run_held_checks` before the teardown: the short-prompt check (``short_prompts.rounds.answer_held``) and the
-long-context check. Neither boots a server of its own.
+holds the server up past its last measured round and runs :func:`run_held_checks` before the teardown: the long-context
+check, which boots no server of its own.
 
-Before the checks the server's prefix cache, and with it HiCache's host tier, is flushed where the framework exposes a
-flush (sglang's ``/flush_cache``). A server that exposes none, or refuses the flush, keeps its cache: the checks' prompts
-are then disjoint from what the benchmark sent, being the staged synthetic sets, which share at most a chat template's
+Before the check the server's prefix cache, and with it HiCache's host tier, is flushed where the framework exposes a
+flush (sglang's ``/flush_cache``). A server that exposes none, or refuses the flush, keeps its cache: the check's prompts
+are then disjoint from what the benchmark sent, being the staged synthetic set, which shares at most a chat template's
 first tokens with a trace. Which of the two held is a note on the test.
 
-A test whose server is not held up for them (a framework the lifecycle cannot hold, a fallback that restarted the server
-per level, an AgentX test: ``BenchmarkPoint.holds_accuracy_checks``) runs the checks on no server: :class:`NoServer`
-makes each one record the reason, never a pass and never a second boot.
-
-An AgentX test that plans the long-context check is the exception: the local backend runs that check alone (its
-short-prompt check stays unheld) on its held server when the session base has no golden layer, and otherwise on a server
-it boots after the measured rounds from the measured launch less the golden layer's acceptance simulation
-(``HeldChecks.server`` says which, and the outputs file records it).
+A test whose server is not held up for it (a framework the lifecycle cannot hold, a fallback that restarted the server
+per level, an AgentX test: ``BenchmarkPoint.holds_accuracy_checks``) runs the check on no server: :class:`NoServer`
+makes it record the reason, never a pass and never a second boot.
 """
 
 from __future__ import annotations
 
 import asyncio
+import http.client
 import os
 import urllib.error
 import urllib.request
@@ -35,26 +30,20 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from hyperloom.contracts.long_context import LONG_CONTEXT_HELD
 from hyperloom.measure.eval_context import eval_context, served_context
 from hyperloom.measure.long_context import staging as long_context_staging
-from hyperloom.measure.long_context.rounds import CheckServer, run_long_context
-from hyperloom.measure.phases import LONG_CONTEXT, OTHER, SHORT_PROMPTS, PhaseRecorder
-from hyperloom.measure.short_prompts.outputs import FAILED, ProcessEntry, clean_reason
+from hyperloom.measure.long_context.outputs import clean_reason
 from hyperloom.measure.long_context.plan import LongContextPlan
-from hyperloom.measure.short_prompts.plan import ShortPromptPlan
-from hyperloom.measure.short_prompts.rounds import Answered, PassFailed, PassHost, Serving, answer_held
-from hyperloom.measure.short_prompts.staging import load_prompt_set
+from hyperloom.measure.long_context.rounds import PassFailed, PassHost, Serving, run_long_context
+from hyperloom.measure.phases import LONG_CONTEXT, OTHER, PhaseRecorder
 
 __all__ = [
     "FLUSH_PATHS",
-    "HeldAnswers",
     "HeldChecks",
     "HeldServer",
     "NoServer",
     "flush_prefix_cache",
     "long_context_unheld",
-    "not_held",
     "run_held_checks",
     "served_by",
 ]
@@ -76,7 +65,7 @@ def flush_prefix_cache(base_url: str, framework: str) -> str:
     try:
         with _OPENER.open(request, timeout=_FLUSH_TIMEOUT_SEC) as reply:
             reply.read()
-    except (urllib.error.URLError, OSError, ValueError) as exc:
+    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as exc:
         return _NOT_FLUSHED.format(why=clean_reason(f"{path} answered {type(exc).__name__}: {exc}"))
     return FLUSHED
 
@@ -84,7 +73,7 @@ def flush_prefix_cache(base_url: str, framework: str) -> str:
 @dataclass(frozen=True)
 class HeldServer:
     """The test's own server, still up: where it listens, the framework serving it, and whether the run is being stopped.
-    A check's host (``short_prompts.rounds.PassHost``) whose start starts nothing and whose stop stops nothing."""
+    A check's host (``rounds.PassHost``) whose start starts nothing and whose stop stops nothing."""
 
     serving: Serving
     framework: str
@@ -126,49 +115,23 @@ def served_by(envs: dict[str, Any], carried: str | None) -> int | None:
 
 @dataclass(frozen=True)
 class HeldChecks:
-    """The checks a test plans (``None`` for one it does not), the test's output directory, where their outputs go, the
-    context its launch serves (``None`` when it states none) and which server the long-context check asks
-    (``LONG_CONTEXT_SERVERS``)."""
+    """The check a test plans (``None`` when it plans none), the test's output directory, where its outputs go, and the
+    context its launch serves (``None`` when it states none)."""
 
-    short_prompts: ShortPromptPlan | None
     long_context: LongContextPlan | None
     output_dir: Path
     served_context: int | None
-    server: str = LONG_CONTEXT_HELD
 
 
-def not_held(checks: HeldChecks, reason: str) -> Answered | None:
-    """The short-prompt check's process 0 of a test whose server was not held up for it; ``None`` when it plans none."""
-    plan = checks.short_prompts
-    if plan is None:
-        return None
-    return Answered(plan, load_prompt_set(plan, os.environ), ProcessEntry(0, FAILED, reason, 0.0, 0.0, {}))
-
-
-@dataclass(frozen=True)
-class HeldAnswers:
-    """What the checks on the held server left besides their files: the short-prompt check's process 0 (``None`` when the
-    test plans no short-prompt check) and the flush's note."""
-
-    short: Answered | None
-    flush: str
-
-
-async def run_held_checks(checks: HeldChecks, server: HeldServer, phases: PhaseRecorder) -> HeldAnswers:
-    """Flush the server's prefix cache, then ask it the ``checks``. The long-context check writes its outputs below the
-    test's output directory here; the short-prompt check's answers are returned, to be written after the rounds.
-    The phases are the checks'."""
-    phases.begin(SHORT_PROMPTS if checks.short_prompts is not None else LONG_CONTEXT)
+async def run_held_checks(checks: HeldChecks, server: HeldServer, phases: PhaseRecorder) -> str:
+    """Flush the server's prefix cache, then ask it the ``checks``, which write their outputs below the test's output
+    directory; the flush's note. The phase is the check's."""
+    phases.begin(LONG_CONTEXT)
     flush = await asyncio.to_thread(flush_prefix_cache, server.serving.base_url, server.framework)
-    short = None
-    if checks.short_prompts is not None:
-        short = await answer_held(checks.short_prompts, load_prompt_set(checks.short_prompts, os.environ), server)
     if checks.long_context is not None:
-        if short is not None:
-            phases.begin(LONG_CONTEXT)
         await _long_context(checks.long_context, checks, server)
     phases.begin(OTHER)
-    return HeldAnswers(short, flush)
+    return flush
 
 
 async def long_context_unheld(checks: HeldChecks, reason: str) -> None:
@@ -179,6 +142,4 @@ async def long_context_unheld(checks: HeldChecks, reason: str) -> None:
 
 async def _long_context(plan: LongContextPlan, checks: HeldChecks, host: PassHost) -> None:
     prompts = long_context_staging.load_prompt_set(plan, os.environ)
-    await run_long_context(
-        plan, prompts, host, checks.output_dir, server=CheckServer(checks.served_context, checks.server)
-    )
+    await run_long_context(plan, prompts, host, checks.output_dir, served_context=checks.served_context)

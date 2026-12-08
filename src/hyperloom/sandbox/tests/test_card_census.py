@@ -26,6 +26,8 @@ from hyperloom.sandbox.card_occupancy import (
     Intrusion,
     OwnProcesses,
     read_holders,
+    read_settled_holders,
+    read_listed,
 )
 from hyperloom.sandbox.tests.kernel_tree import KernelTree
 
@@ -67,11 +69,18 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> _Clock:
     return fake
 
 
-def _serve(tree: KernelTree, *, host_pid: int = 3001, pod_pid: int = 101, kib: int | None = None) -> None:
+def _serve(
+    tree: KernelTree, *, host_pid: int = 3001, pod_pid: int = 101, kib: int | None = None, card: int = _CARD
+) -> None:
     """The test's server: one holder with memory and queues on the card, seen in the pod through its render node."""
-    tree.holds(host_pid, _CARD, vram=_SERVER_VRAM, queues=6)
+    tree.holds(host_pid, card, vram=_SERVER_VRAM, queues=6)
     tree.process(pod_pid)
-    tree.renders(pod_pid, _CARD, kib=kib if kib is not None else _SERVER_VRAM // 1024)
+    tree.renders(pod_pid, card, kib=kib if kib is not None else _SERVER_VRAM // 1024)
+
+
+def _settled(tree: KernelTree) -> CardReading:
+    """What the pool reads: one look, read again while a card holds an excess (:func:`read_settled_holders`)."""
+    return read_settled_holders([_CARD], kfd=tree.kfd, procfs=tree.procfs)
 
 
 def _read(tree: KernelTree, cards: list[int] | None = None) -> CardReading:
@@ -230,7 +239,7 @@ def test_an_excess_that_is_gone_at_the_next_read_was_a_process_that_ended_betwee
 
     monkeypatch.setattr(card_occupancy.drm_fdinfo, "clients_by_render_minor", reads)
 
-    reading = _read(pod)
+    reading = _settled(pod)
 
     assert reading.unaccounted == {_CARD: 0}
     assert _whats(reading, before_test=False) == []
@@ -256,7 +265,7 @@ def test_a_server_that_exited_keeps_its_memory_listed_for_seconds_and_is_not_for
 
     monkeypatch.setattr(card_occupancy, "_census_once", census_once)
 
-    reading = _read(pod)
+    reading = _settled(pod)
 
     assert _whats(reading, before_test=False) == []
     assert reading.unaccounted == {_CARD: 0}
@@ -268,10 +277,20 @@ def test_an_excess_that_outlasts_the_settle_time_is_foreign_and_is_read_no_longe
 ) -> None:
     pod.holds(3002, _CARD, vram=_FOREIGN_VRAM, queues=2)
 
-    reading = _read(pod)
+    reading = _settled(pod)
 
     assert _whats(reading, before_test=False) == ["3.0 GiB on card 5 that no process this container sees accounts for"]
     assert sum(clock.sleeps) == pytest.approx(card_occupancy.EXCESS_SETTLE_SEC)
+
+
+def test_one_read_of_the_holders_is_one_look_and_is_not_read_again(pod: KernelTree, clock: _Clock) -> None:
+    """The card watch settles its own looks, so :func:`read_holders` reads once and one look has one budget."""
+    pod.holds(3002, _CARD, vram=_FOREIGN_VRAM, queues=2)
+
+    reading = _read(pod)
+
+    assert _whats(reading, before_test=False) == ["3.0 GiB on card 5 that no process this container sees accounts for"]
+    assert clock.sleeps == []
 
 
 def test_the_holders_of_a_card_whose_memory_the_pod_accounts_for_are_remembered_and_not_those_of_one_with_an_excess(
@@ -328,14 +347,15 @@ def _test_server(tree: KernelTree, pids: list[int]) -> OwnProcesses:
     return OwnProcesses(frozenset({100}), procfs=tree.procfs)
 
 
-def test_a_second_holder_with_memory_is_crowded_even_when_the_tests_own_and_the_record_names_each_one(
+def test_a_second_holder_with_memory_no_file_of_the_test_matches_is_crowded_and_the_record_names_each_one(
     pod: KernelTree,
 ) -> None:
-    """The server and a helper of it with memory of its own on the card: one holder with memory per card is allowed, so
-    the card is crowded, and the record names both of the test's processes on the render node."""
+    """The server and a helper of it with memory of its own on the card, and two holders the kernel lists with as much
+    memory in all, but neither with what one of the test's files says: they pair with no file of the test, so the card is
+    crowded, and the record names both of the test's processes on the render node."""
     own = _test_server(pod, [101, 102])
-    pod.holds(3001, _CARD, vram=_SERVER_VRAM, queues=6)
-    pod.holds(3002, _CARD, vram=_HELPER_VRAM, queues=0)
+    pod.holds(3001, _CARD, vram=_SERVER_VRAM + _HELPER_VRAM - _FOREIGN_VRAM, queues=6)
+    pod.holds(3002, _CARD, vram=_FOREIGN_VRAM, queues=0)
     pod.renders(101, _CARD, kib=_SERVER_VRAM // 1024)
     pod.renders(102, _CARD, kib=_HELPER_VRAM // 1024)
 
@@ -343,7 +363,7 @@ def test_a_second_holder_with_memory_is_crowded_even_when_the_tests_own_and_the_
 
     assert [i.key for i in found] == [("crowded", _CARD)]
     assert found[0].what == (
-        "2 processes with memory on card 5 at once (host pid 3001 with 200.0 GiB, host pid 3002 with 0.5 GiB); "
+        "2 processes with memory on card 5 at once (host pid 3001 with 197.5 GiB, host pid 3002 with 3.0 GiB); "
         "this container's processes with memory on its render node: "
         "pid 101 (the test) with 200.0 GiB: python3 -m server --rank=101; "
         "pid 102 (the test) with 0.5 GiB: python3 -m server --rank=102"
@@ -485,3 +505,104 @@ def test_a_foreign_holder_with_queues_and_a_small_working_set_beside_the_server_
 
     assert read(foreign_mib << 20, 4) == [("crowded", _CARD)]
     assert read(2 << 20, 0) == []
+
+
+# ---- a container shown only some GPUs ------------------------------------------------------------------------------
+#
+# The kernel refuses it the ``gpu_id`` and ``properties`` of every other GPU node (permission denied), as it does in a
+# pod given one GPU. The probe numbers the cards among the nodes it can read, as the runtime does, and still lists every
+# holder of those; a view that can read no GPU node, not the asked card's or no process list is ``denied``, never a
+# reading in which nobody holds the cards.
+
+#: The machine's GPU the pod is given, and so the one it numbers 0.
+_GIVEN = 3
+_OTHER = 5
+
+
+@pytest.fixture
+def one_gpu_pod(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> KernelTree:
+    """A one-GPU pod: a pid namespace of its own, the machine's GPU ``_GIVEN`` the only GPU node it may read."""
+    tree = KernelTree(tmp_path, pid_namespace="pid:[4026532001]")
+    tree.opened_only(2001)
+    tree.show_only(_GIVEN)
+    tree.refuse_denied(monkeypatch)
+    return tree
+
+
+def test_a_pod_numbers_its_card_among_the_nodes_it_can_read_and_counts_its_server_there(
+    one_gpu_pod: KernelTree,
+) -> None:
+    _serve(one_gpu_pod, card=_GIVEN)
+    one_gpu_pod.holds(3003, _OTHER, vram=_FOREIGN_VRAM, queues=2)  # another pod's GPU: not this card
+
+    reading = _read(one_gpu_pod, [0])
+
+    assert (reading.unavailable, reading.denied, reading.method) == (None, False, METHOD_CENSUS_FDINFO)
+    assert [(h.card, h.pid, h.vram) for h in reading.holders] == [(0, 3001, _SERVER_VRAM)]
+    assert reading.unaccounted == {0: 0}
+    assert reading.intrusions(_NOBODY, before_test=False) == ()
+
+
+def test_a_pod_catches_a_foreign_holder_of_its_card_before_and_while_the_test_runs(one_gpu_pod: KernelTree) -> None:
+    one_gpu_pod.holds(3002, _GIVEN, vram=_FOREIGN_VRAM, queues=2)
+    assert [i.key for i in _read(one_gpu_pod, [0]).intrusions(_NOBODY, before_test=True)] == [("host-pid", 3002, 0)]
+
+    _serve(one_gpu_pod, card=_GIVEN)
+    during = _read(one_gpu_pod, [0]).intrusions(_NOBODY, before_test=False)
+
+    assert [i.key for i in during] == [("crowded", 0), ("unaccounted", 0)]
+
+
+def test_the_lease_census_numbers_a_pods_card_among_the_nodes_it_can_read(one_gpu_pod: KernelTree) -> None:
+    one_gpu_pod.holds(3002, _GIVEN, vram=_FOREIGN_VRAM, queues=2)
+
+    listed = read_listed((0,), kfd=one_gpu_pod.kfd)
+
+    assert (listed.unavailable, [(h.card, h.pid) for h in listed.holders]) == (None, [(0, 3002)])
+
+
+def test_a_view_refused_every_gpu_node_is_denied_never_read_as_nobody_holding_the_card(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tree = KernelTree(tmp_path, pid_namespace="pid:[4026532001]")
+    tree.show_only()
+    tree.refuse_denied(monkeypatch)
+
+    reading = _read(tree, [0])
+
+    assert reading.denied and reading.holders == ()
+    assert reading.unavailable is not None and "every one of the 8 GPU nodes" in reading.unavailable
+    assert "permission denied" in reading.unavailable
+
+
+def test_a_card_beyond_the_nodes_a_pod_can_read_is_denied_while_one_beyond_the_machine_is_only_unavailable(
+    one_gpu_pod: KernelTree, tmp_path: Path
+) -> None:
+    beyond_view = _read(one_gpu_pod, [1])
+    whole = KernelTree(tmp_path / "host")
+
+    beyond_machine = _read(whole, [8])
+
+    assert beyond_view.denied and beyond_view.unavailable is not None
+    assert "not among the 1 GPUs this view can read (7 more are refused to it" in beyond_view.unavailable
+    assert (
+        not beyond_machine.denied
+        and beyond_machine.unavailable == "card(s) [8] are not among the 8 GPUs the kernel lists"
+    )
+
+
+def test_a_view_refused_the_process_list_or_a_process_entry_is_denied(
+    one_gpu_pod: KernelTree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    one_gpu_pod.holds(3002, _GIVEN, vram=_FOREIGN_VRAM, queues=2)
+    one_gpu_pod.denied.add(one_gpu_pod.kfd / "proc" / "3002")
+    entry = _read(one_gpu_pod, [0])
+    one_gpu_pod.denied.add(one_gpu_pod.kfd / "proc")
+    listing = _read(one_gpu_pod, [0])
+
+    assert (
+        entry.denied
+        and entry.unavailable is not None
+        and entry.unavailable.endswith("cannot be listed: permission denied")
+    )
+    assert listing.denied and listing.unavailable is not None and "process list" in listing.unavailable

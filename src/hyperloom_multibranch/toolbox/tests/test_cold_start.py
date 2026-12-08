@@ -14,8 +14,7 @@ async def test_the_cold_start_a_test_measured_reaches_the_queue(tmp_path: Path) 
     rig = build(tmp_path, executor=ScriptedExecutor([lambda job: ok(job, cold_start_seconds=82.2)]))
     assert (await rig.toolbox.queue_state()).cold_start_seconds is None
 
-    await rig.toolbox.submit_test(req())
-    await rig.toolbox.drain()
+    await rig.submit_drain(req())
 
     assert (await rig.toolbox.queue_state()).cold_start_seconds == 82.2
 
@@ -25,8 +24,7 @@ async def test_the_latest_cold_start_wins_and_a_test_that_measured_none_leaves_i
     rig = build(tmp_path, executor=ScriptedExecutor([lambda job: ok(job, cold_start_seconds=next(measured))]))
     seen = []
     for size in (100, 200, 300):
-        await rig.toolbox.submit_test(req(server_args=f"--max-num-seqs {size}"))
-        await rig.toolbox.drain()
+        await rig.submit_drain(req(server_args=f"--max-num-seqs {size}"))
         seen.append((await rig.toolbox.queue_state()).cold_start_seconds)
 
     assert seen == [82.2, 90.0, 90.0]

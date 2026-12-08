@@ -74,7 +74,6 @@ def report_document(
             "kb_write_back": encode(exports.kb_write_back),
             "knowledge": exports.knowledge_document(),
             "breakdown": str(exports.breakdown),
-            "dashboard": {"json": str(exports.dashboard.json), "html": str(exports.dashboard.html)},
             "agentx_checkpoint": None if exports.checkpoint is None else exports.checkpoint.to_document(),
         },
         "stop": {
@@ -126,15 +125,16 @@ def _final_lines(final: FinalChoice | None) -> list[str]:
     chosen = final.chosen
     head = f"Chosen: {chosen.label} `{chosen.commit}` on {chosen.branch}" if chosen else "Chosen: none"
     header = (
-        "| candidate | commit | eligible | gain over baseline % | reproduced | vs its record % | refused by "
-        "| waived for the root | regression cases | degraded concs | error |"
+        f"| candidate | commit | eligible | {final.metric} at conc {final.primary_conc} | gain over baseline % "
+        "| reproduced | vs its record % | refused by | waived for the root | regression cases | degraded concs | error |"
     )
-    lines = [head, f"Reason: {final.reason}", "", header, "|---|---|---|---|---|---|---|---|---|---|---|"]
+    lines = [head, f"Reason: {final.reason}", "", header, "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for check in final.checks:
         candidate = check.candidate
         degraded = ", ".join(str(conc) for conc in check.degraded_concs)
+        value = check.curve.get(final.primary_conc)
         lines.append(
-            f"| {candidate.label} | `{candidate.commit}` | {check.eligible} | {_pct(check.gain_pct)} "
+            f"| {candidate.label} | `{candidate.commit}` | {check.eligible} | {_value(value)} | {_pct(check.gain_pct)} "
             f"| {check.reproduced} | {_pct(check.reproduction_pct)} | {', '.join(check.refused_by)} "
             f"| {', '.join(check.waived)} | {check.regression_cases} | {degraded} | {check.error} |"
         )
@@ -143,6 +143,10 @@ def _final_lines(final: FinalChoice | None) -> list[str]:
 
 def _pct(value: float | None) -> str:
     return "" if value is None else f"{value:+.1f}"
+
+
+def _value(value: float | None) -> str:
+    return "" if value is None else f"{value:.2f}"
 
 
 def report_markdown(report: CloseReport, session_id: str, agent_isolation: LaunchIsolation | None) -> str:
@@ -183,7 +187,6 @@ def _export_lines(exports: CloseExports | None) -> list[str]:
         f"Recipe KB write-back: {kb.status} {kb.reason}".rstrip(),
         *step_lines(exports.knowledge_steps()),
         f"Breakdown: {exports.breakdown}",
-        f"Dashboard: {exports.dashboard.html}",
     ]
 
 
@@ -229,9 +232,7 @@ class Closer:
         stop = await self._stopper.stop_everything(stop_reason, hard_stop_at)
         exports = None
         try:
-            exports = await self._clock.wait_for(
-                self._exports.export(final, stop.queue), hard_stop_at - self._clock.now()
-            )
+            exports = await self._clock.wait_for(self._exports.export(final), hard_stop_at - self._clock.now())
         except EXPORT_FAILURES:
             logger.exception("the CLOSE exports did not finish")
         finally:

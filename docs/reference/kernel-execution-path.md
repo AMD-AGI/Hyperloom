@@ -2,10 +2,10 @@
 myst:
     html_meta:
         "description": "Understand how Hyperloom dispatches kernel optimization requests. Covers the request dispatch flow, registered request kinds, KERNEL phase entry, backend selection, and artifact layout."
-        "keywords": "Hyperloom, kernel optimization, GEAK, Forge, request dispatch, kernel execution, AMD GPU, ROCm, KERNEL phase, TraceLens, rewrite controller, multi-node"
+        "keywords": "Hyperloom, kernel optimization, GEAK, Forge, request dispatch, kernel execution, AMD GPU, ROCm, KERNEL phase, trace digest, rewrite controller, multi-node"
 ---
 
-# Kernel optimization execution path
+# Hyperloom kernel optimization execution path
 
 Kernel work in Hyperloom is not handled by an LLM agent. Every kernel
 `REQUEST` emitted by orchestration is intercepted inline by the Coordinator
@@ -14,12 +14,17 @@ and routed to a registered Python handler. No LLM turn is consumed.
 ## Request dispatch
 
 Orchestration emits a `request{target_agent: "kernel_agent", kind: "<kind>"}` intent.
-`IntentRouter._handle_request` (`orchestrator/loop/intent_router.py`) intercepts it
-before any agent backend runs:
+PolicyGate admits it only when `kind` is a registered request kind (see
+[Registered request kinds](#registered-request-kinds)); any other kind is
+policy-denied with `rule="request_kind"` and a hint naming the registered
+kinds: one `policy_denied` observation, no request or response on the bus
+and no `last_action_failures` row.
+`IntentRouter._handle_request` (`orchestrator/loop/intent_router.py`) intercepts
+an admitted request before any agent backend runs:
 
 1. `admission_denial_for_request` checks the baseline prerequisite and the
    time budget, and a request that fails either is policy-denied immediately
-   (no bus record): any registered kind but `trace_analyze` while
+   (no bus record): any registered kind while
    `baseline_tput == 0`, or an `integrate` / `apply_patch` whose expected
    cost — the `integrate` action's estimate, or one measured baseline round
    when longer — does not fit the time left in the session
@@ -28,8 +33,7 @@ before any agent backend runs:
 2. Records the request on the message bus (`source: "orchestration"`).
 3. Checks `shared_state.kernel_enabled`; auto-rejects with `agent_disabled` when
    `False` (that is, `--no-kernel`).
-4. Looks up the handler in `KERNEL_REQUEST_HANDLERS`; auto-rejects with
-   `unknown_kernel_kind` (and a `valid_kinds` list) when none is found.
+4. Takes the handler from `KERNEL_REQUEST_HANDLERS`.
 5. Runs the handler inline: `result = await handler(payload, session_dir=...)`.
 6. Posts a `response{source: "programmatic_handler"}` directly to the bus.
 7. Appends any failure to `last_action_failures`.
@@ -43,12 +47,13 @@ No PolicyGate path runs for the RESPONSE because it's written directly through
 
 | Request kind | Handler | Entry point |
 |---|---|---|
-| `trace_analyze` | `trace_analyze_handler` | TraceLens `tracelens_analysis.py` |
 | `integrate` | `integrate_handler` | patch → re-baseline → KEEP/REVERT |
 | `apply_patch` | `integrate_handler` (alias) | same as `integrate` |
 
-Any kind outside this table, including the action-name `kernel_opt`, yields an
-immediate `unknown_kernel_kind` rejection.
+PolicyGate denies any kind outside this table, including the action-name
+`kernel_opt`, as `rule="request_kind"`. The table's kinds are
+`AGENT_REQUESTABLE_KERNEL_REQUEST_KINDS` in
+`inference_optimizer/protocol/action_surfaces.py`, which the gate reads.
 
 `run_gemm_tuning_handler` and `run_fusion_handler` are absent from the table on
 purpose: `KernelPhase` awaits them directly. Both are Coordinator-owned lanes,
@@ -203,18 +208,70 @@ FlyDSL kernels (`source_type=flydsl`) are handled by Forge when it is enabled.
 
 ### Communication operators
 
-Collectives are ordinary rewrite targets. TraceLens resolves a mangled NCCL/RCCL
-kernel name back to the framework device source that issued it and publishes the
-row in `kernel_candidates.json` with `candidate_source: nccl_summary`; vendor
-RCCL/NCCL symbols never qualify, because they are opaque binaries with no
-rewritable source. The controller's opportunity analysis reads those rows like
-any other candidate and decides whether to publish a task for them.
+Collectives are ordinary rewrite targets. The trace digest lists a collective
+kernel in `kernel_candidates.json` like any other op row, in the
+`Communication` category. A vendor RCCL/NCCL kernel carries
+`reusable_native_kernel: false`, because the library is an opaque binary with no
+rewritable source. The controller's opportunity analysis reads the other rows
+like any candidate, locates their source itself, and decides whether to publish
+a task for them.
 
 What separates such a task is only its measurement harness: it declares
 `world_size`, the controller forwards `--nproc-per-node` to forge-loop, and the
 task preparer authors a driver that launches its own ranks, checks correctness
 against the matching `torch.distributed` collective, and reduces latency and SNR
 across ranks before reporting.
+
+## Trace analysis
+
+The `roofline` action profiles the server and hands the trace to
+`trace_analyze_handler` (`orchestrator/actions/executors/trace_analyze.py`),
+which digests it in process with no LLM
+(`orchestrator/trace_analysis/hl_trace/digest.py`). The multi-branch `trace` tool runs
+the same digest. `orchestrator/trace_analysis/` holds the trace-file reading
+both analyses share, with `hl_trace/` (the digest) and `tracelens/` (the
+optional TraceLens report) beneath it.
+
+- **What it reads.** One rank trace: the first trace of the profile that holds
+  GPU kernels, never a graph-capture sidecar. Beside it, the framework's
+  graph-capture traces (SGLang `graph_capture_profile/`, ATOM
+  `capture_traces/`). Kernels are split by the phase of the step annotation
+  they fall in (SGLang `step[...]`, vLLM `execute_*`, ATOM `prefill[...]` /
+  `decode[...]`); a trace with no step annotations, such as xDiT's, is one
+  `whole` window, and the analysis is marked degraded. Each
+  kernel is labelled with the module and host op that launched it: an eager
+  kernel from its own launch, a graph replay from the capture. vLLM records no
+  capture, so a replayed kernel there gets a label only when every eager launch
+  of that kernel name ran under one module and host op.
+- **What it writes.** `trace_digest.json` (phases with their steps, tokens and
+  batch sizes; the GPU timeline of busy, idle, exposed communication and
+  exposed copies; coverage; warnings; GEMM shapes), `ops.csv` (each phase's op
+  table: kernel, label, module, host op, shapes, count, time, share, category,
+  and a GEMM's roofline against the card's vendor peaks) and `digest.md` (an
+  Executive Summary and the top of each table, for a model to read). The
+  handler adds `kernel_candidates.json`, one row per op row ranked by its share
+  of all stepped kernel time, and `reports/kernel_roofline*.json`. No row names
+  a source file; the agent that rewrites a kernel locates its source.
+- **Coverage warnings.** The digest measures the share of kernel time it could
+  place in a step (`stepped`), of the graph-replayed time it could label from
+  a capture or an unambiguous kernel name (`graph_labelled`), give shapes
+  (`with_shapes`) and give a module (`with_module`), and warns as
+  `low_<name>` when one falls below its floor (0.9, 0.9, 0.5 and 0.5). It also
+  warns `no_step_annotations` when the trace marks no serving step and
+  `no_graph_captures` when graph replays have no capture trace beside them.
+  Each warning reaches `trace_health_warnings` under its code;
+  `no_step_annotations` and `low_stepped` mark the roofline degraded.
+- **Raw-trace fallback.** Every output names the raw trace it read. When the
+  digest warns, or lacks what a reader needs, the model reading it
+  (orchestration, a specialist or Forge) reads the raw trace itself.
+- **Optional TraceLens report.** With `HYPERLOOM_TRACELENS_REPORT` on, each
+  digest also starts TraceLens's analysis of the same trace in the background,
+  into `tracelens/` beside the digest's files: on its `agent` route for a
+  single-branch session, unless `HYPERLOOM_TRACE_ANALYSIS_ROUTE` says
+  `non-llm`, so GEAK's profiler finds the `analysis.md` it reads. No Hyperloom
+  decision reads the report, and its `status.json` records a timeout or
+  failure without affecting the digest. See
+  [Optional TraceLens report](environment-variables/env-vars-tracelens-report.md).
 
 ## Toolkit installation
 
@@ -233,7 +290,7 @@ export USER_DATA_PATH="${USER_DATA_PATH:-$REPO_ROOT/session}"
 bash "$REPO_ROOT/hyperloom/inference_optimizer/assets/install.sh"
 ```
 
-`install.sh` is idempotent. It sets up TraceLens and GEAK and writes the
+`install.sh` is idempotent. It sets up GEAK and writes the
 env file. Optimizer preflight loads that file in process; do not source it over
 the launching shell's selections. Re-run installation after a venv rebuild or
 when the prepared runtime is no longer valid.
@@ -242,24 +299,17 @@ Required env vars:
 
 | Variable | Set by | Purpose |
 |---|---|---|
-| `ANTHROPIC_API_KEY` | operator | Anthropic-side key; GEAK runs Claude Code, and TraceLens runs Claude unless only the OpenAI side is configured |
+| `ANTHROPIC_API_KEY` | operator | Anthropic-side key; GEAK runs Claude Code |
 | `ANTHROPIC_BASE_URL` | operator | Anthropic-side endpoint (point it at your gateway) |
-| `OPENAI_API_KEY`, `OPENAI_BASE_URL` | operator | OpenAI-side key and endpoint; with only this side configured, TraceLens and Forge run on Codex and GEAK cannot start. The DeepSeek Harness (`INFERENCE_OPTIMIZER_AGENT_BACKEND=deepseek`) authenticates on this side too |
-| `INFERENCE_OPTIMIZER_AGENT_BACKEND` | operator | `claude`, `codex` or `deepseek`: the agent CLI orchestration, specialists, TraceLens and Forge run on, instead of the credential-ranked choice. Quantization honours only `deepseek`. With `deepseek`, specialists run on the `dsh` CLI with `DSH_PERMISSION_MODE=danger-full-access` |
-| `TRACELENS_ROOT` | `install.sh` (operator can override) | TraceLens checkout; installer clones to `.cache/TraceLens` by default |
+| `OPENAI_API_KEY`, `OPENAI_BASE_URL` | operator | OpenAI-side key and endpoint; with only this side configured, Forge runs on Codex and GEAK cannot start. The DeepSeek Harness (`INFERENCE_OPTIMIZER_AGENT_BACKEND=deepseek`) authenticates on this side too |
+| `INFERENCE_OPTIMIZER_AGENT_BACKEND` | operator | `claude`, `codex` or `deepseek`: the agent CLI orchestration, specialists and Forge run on, instead of the credential-ranked choice. Quantization honours only `deepseek`. With `deepseek`, specialists run on the `dsh` CLI with `DSH_PERMISSION_MODE=danger-full-access` |
 | `KERNEL_OPT_BACKEND_ORDER` | Unset/blank resolves to `geak` for every framework, ATOM included; the CLI fills in nothing. Bare-metal setup only persists nonempty choices; Slurm launchers still export `${KERNEL_OPT_BACKEND_ORDER:-geak}` | Exact, case-insensitive `forge` enables per-kernel Forge; existing `.env` choices are retained |
 
-Forge needs **no path variable**. It ships inside the Hyperloom wheel, so the
+Forge needs no path variable. It ships inside the Hyperloom wheel, so the
 `FORGE_PATH` that used to be required here is removed and nothing reads it. The
 optional dev override is `KERNELFORGE_PROJECT_ROOT` (a writable root whose
 resource subtrees take precedence over the packaged copies); see
 [environment variables](environment-variables.md).
-
-Optional:
-
-| Variable | Purpose |
-|---|---|
-| `TRACELENS_INTERNAL_ROOT` | TraceLens internal extension; unset = open-source-only |
 
 Fusion lane:
 
@@ -269,12 +319,6 @@ Fusion lane:
 | `FORGE_FUSION_TIMEOUT` | Wrapper timeout in seconds; unset, the fusion lane's share of the phase, else 7200 (2h) |
 | `FORGE_FUSION_MAX_TURNS` | Agent turn cap for one fusion run (default 100) |
 
-Collective candidate extraction:
-
-| Variable | Purpose |
-|---|---|
-| `HYPERLOOM_COLLECTIVE_ALLOW_INFERRED_SHAPES` | Truthy lets a source-resolved collective borrow shapes from the trace's sole all-reduce workload family |
-
 ## Artifact layout
 
 All kernel tool output lands under
@@ -282,12 +326,6 @@ All kernel tool output lands under
 
 ```
 runs/<session_id>/
-  kernel_candidates.json
-  tracelens/
-    analysis.md                 # TraceLens canonical report (not copied by Hyperloom)
-    tracelens_report.json
-    system_findings/
-    category_findings/
   optimization_attempts.jsonl
   prompts/<attempt_id>.md
   optimized/<attempt_id>_stdout.log
@@ -295,6 +333,19 @@ runs/<session_id>/
   results/<kernel_id>.json
   logs/<tool>/<run_id>.log
   status/<tool>/<run_id>.json
+```
+
+A trace analysis writes under the workspace of the roofline that ran it
+(`$SESSION_DIR` unless the run names another):
+
+```
+kernel-agent/runs/trace_digest/<timestamp>_<id>/
+  digest.md
+  ops.csv
+  trace_digest.json
+  kernel_candidates.json
+  kernel_shares.csv             # only when the graded wave's shares are not degraded
+reports/kernel_roofline*.json
 ```
 
 Cross-task GEAK artifacts keyed by `kernel_id` live at
@@ -307,9 +358,7 @@ GEAK and Forge attempt logs land under `runs/<session_id>/optimized/` as
 instead write `<attempt_id>_optimized<source_suffix>` as a placeholder.
 
 **Backward compatibility**: Prior to 2026-05 the real-backend file shared the
-`<attempt_id>_optimized<suffix>` name and contained subprocess stdout. That caused
-`_source_text_looks_complete` to false-positive match generic English in transcript
-lines and promote the log to `artifact_source = source_file`. The breakdown
+`<attempt_id>_optimized<suffix>` name and contained subprocess stdout. The breakdown
 collector uses `glob("<attempt_id>*")` so it discovers both naming schemes
 transparently.
 

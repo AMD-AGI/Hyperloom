@@ -87,9 +87,10 @@ def format_diagnosis(entry: dict[str, Any]) -> str:
 
 
 def role_trace_text(role_trace: dict[str, Any]) -> str:
-    """Render a ``{role: summary}`` PD TraceLens map: top kernels with GPU share, and trace warnings."""
+    """Render a ``{role or <role>_<n> node: summary}`` PD trace digest map: top kernels with GPU share, and warnings."""
     parts: list[str] = []
-    for role in ("prefill", "decode"):
+    keys = [key for prefix in ("prefill", "decode") for key in role_trace if str(key).split("_")[0] == prefix]
+    for role in keys:
         summary = role_trace.get(role)
         if not isinstance(summary, dict):
             continue

@@ -5,7 +5,7 @@
 
 ``submit_analysis`` of a profile test that is being analysed joins that job, of one already analysed shares its result as
 it is, and of one whose analysis failed starts a new job. Every branch that asked gets the pointer in its own inbox. The
-job runner is the real one; only TraceLens and the roofline are stand-ins, which can be held running or made to fail.
+job runner is the real one; only the trace digest is a stand-in, which can be held running or made to fail.
 """
 
 from __future__ import annotations
@@ -108,20 +108,20 @@ def _jobs(toolbox: LocalHostedToolbox) -> ToolJobs:
     return toolbox._tools
 
 
-async def _submit_all(toolbox: LocalHostedToolbox, tool: str = "tracelens") -> list[str]:
+async def _submit_all(toolbox: LocalHostedToolbox, tool: str = "trace") -> list[str]:
     calls = (toolbox.submit_analysis(branch, tool, {}, PROFILE) for branch in BRANCHES)
     return list(await asyncio.gather(*calls))
 
 
 async def test_three_branches_asking_while_it_runs_start_one_job_and_each_gets_its_result(campaign: Campaign) -> None:
-    tracelens = _Analysis("tracelens", held=True)
-    toolbox = await campaign.toolbox(tracelens)
+    trace = _Analysis("trace", held=True)
+    toolbox = await campaign.toolbox(trace)
 
     jobs = await _submit_all(toolbox)
 
-    assert len(set(jobs)) == 1 and len(tracelens.requests) == 1
+    assert len(set(jobs)) == 1 and len(trace.requests) == 1
     assert toolbox.tool_status(jobs[0]) is JobStatus.RUNNING
-    tracelens.release()
+    trace.release()
     assert await _jobs(toolbox).wait(jobs[0]) is JobStatus.SUCCEEDED
     for branch in BRANCHES:
         (pointer,) = await campaign.inbox(branch)
@@ -129,89 +129,75 @@ async def test_three_branches_asking_while_it_runs_start_one_job_and_each_gets_i
 
 
 async def test_a_finished_analysis_is_shared_as_it_is_without_running_again(campaign: Campaign) -> None:
-    tracelens = _Analysis("tracelens")
-    toolbox = await campaign.toolbox(tracelens)
-    first = await toolbox.submit_analysis("b1", "tracelens", {}, PROFILE)
+    trace = _Analysis("trace")
+    toolbox = await campaign.toolbox(trace)
+    first = await toolbox.submit_analysis("b1", "trace", {}, PROFILE)
     await _jobs(toolbox).wait(first)
 
-    later = await toolbox.submit_analysis("b2", "tracelens", {"ignored": True}, PROFILE)
+    later = await toolbox.submit_analysis("b2", "trace", {"ignored": True}, PROFILE)
 
-    assert later == first and len(tracelens.requests) == 1
+    assert later == first and len(trace.requests) == 1
     assert await campaign.inbox("b2") == await campaign.inbox("b1")
     assert await campaign.inbox("b3") == [], "a branch that did not ask is sent nothing"
 
 
 async def test_a_failed_analysis_is_not_reused_and_the_next_submission_starts_a_new_job(campaign: Campaign) -> None:
-    tracelens = _Analysis("tracelens", failures=1)
-    toolbox = await campaign.toolbox(tracelens)
-    failed = await toolbox.submit_analysis("b1", "tracelens", {}, PROFILE)
+    trace = _Analysis("trace", failures=1)
+    toolbox = await campaign.toolbox(trace)
+    failed = await toolbox.submit_analysis("b1", "trace", {}, PROFILE)
     assert await _jobs(toolbox).wait(failed) is JobStatus.FAILED
 
-    retried = await toolbox.submit_analysis("b2", "tracelens", {}, PROFILE)
+    retried = await toolbox.submit_analysis("b2", "trace", {}, PROFILE)
     assert retried != failed and await _jobs(toolbox).wait(retried) is JobStatus.SUCCEEDED
-    shared = await toolbox.submit_analysis("b3", "tracelens", {}, PROFILE)
+    shared = await toolbox.submit_analysis("b3", "trace", {}, PROFILE)
 
-    assert shared == retried and len(tracelens.requests) == 2
+    assert shared == retried and len(trace.requests) == 2
     assert [job for job, _ in await campaign.inbox("b3")] == [retried]
 
 
-async def test_two_tools_on_one_profile_are_two_jobs(campaign: Campaign) -> None:
-    tracelens, roofline = _Analysis("tracelens", held=True), _Analysis("roofline", held=True)
-    toolbox = await campaign.toolbox(tracelens, roofline)
-
-    analysed, bounded = await _submit_all(toolbox), await _submit_all(toolbox, "roofline")
-
-    assert len(set(analysed)) == len(set(bounded)) == 1 and analysed[0] != bounded[0]
-    assert (len(tracelens.requests), len(roofline.requests)) == (1, 1)
-    tracelens.release()
-    roofline.release()
-    for job in (analysed[0], bounded[0]):
-        assert await _jobs(toolbox).wait(job) is JobStatus.SUCCEEDED
-
-
 async def test_a_restarted_toolbox_shares_what_the_one_before_it_finished(campaign: Campaign) -> None:
-    before = await campaign.toolbox(_Analysis("tracelens"))
-    first = await before.submit_analysis("b1", "tracelens", {}, PROFILE)
+    before = await campaign.toolbox(_Analysis("trace"))
+    first = await before.submit_analysis("b1", "trace", {}, PROFILE)
     await _jobs(before).wait(first)
     await before.close()
-    tracelens = _Analysis("tracelens")
+    trace = _Analysis("trace")
 
-    after = await campaign.toolbox(tracelens)
-    shared = await after.submit_analysis("b2", "tracelens", {}, PROFILE)
+    after = await campaign.toolbox(trace)
+    shared = await after.submit_analysis("b2", "trace", {}, PROFILE)
 
-    assert shared == first and tracelens.requests == []
+    assert shared == first and trace.requests == []
     assert after.tool_status(shared) is JobStatus.SUCCEEDED
     assert await campaign.inbox("b2") == await campaign.inbox("b1")
 
 
 async def test_a_job_running_when_the_toolbox_stopped_is_not_shared_after_the_restart(campaign: Campaign) -> None:
-    before = await campaign.toolbox(_Analysis("tracelens", held=True))
-    lost = await before.submit_analysis("b1", "tracelens", {}, PROFILE)
+    before = await campaign.toolbox(_Analysis("trace", held=True))
+    lost = await before.submit_analysis("b1", "trace", {}, PROFILE)
     await before.close()
-    tracelens = _Analysis("tracelens")
+    trace = _Analysis("trace")
 
-    after = await campaign.toolbox(tracelens)
-    fresh = await after.submit_analysis("b2", "tracelens", {}, PROFILE)
+    after = await campaign.toolbox(trace)
+    fresh = await after.submit_analysis("b2", "trace", {}, PROFILE)
 
-    assert fresh != lost and await _jobs(after).wait(fresh) is JobStatus.SUCCEEDED and len(tracelens.requests) == 1
+    assert fresh != lost and await _jobs(after).wait(fresh) is JobStatus.SUCCEEDED and len(trace.requests) == 1
 
 
 async def test_a_branch_that_stops_leaves_a_shared_job_running_for_the_others(campaign: Campaign) -> None:
-    tracelens = _Analysis("tracelens", held=True)
-    toolbox = await campaign.toolbox(tracelens)
-    job = await toolbox.submit_analysis("b1", "tracelens", {}, PROFILE)
-    assert await toolbox.submit_analysis("b2", "tracelens", {}, PROFILE) == job
+    trace = _Analysis("trace", held=True)
+    toolbox = await campaign.toolbox(trace)
+    job = await toolbox.submit_analysis("b1", "trace", {}, PROFILE)
+    assert await toolbox.submit_analysis("b2", "trace", {}, PROFILE) == job
 
     assert toolbox.cancel_tool_jobs("b1") == 0 and toolbox.tool_status(job) is JobStatus.RUNNING
-    tracelens.release()
+    trace.release()
     assert await _jobs(toolbox).wait(job) is JobStatus.SUCCEEDED
     assert [found for found, _ in await campaign.inbox("b2")] == [job] and await campaign.inbox("b1") == []
 
 
 async def test_the_last_branch_that_stops_cancels_the_job(campaign: Campaign) -> None:
-    toolbox = await campaign.toolbox(_Analysis("tracelens", held=True))
-    job = await toolbox.submit_analysis("b1", "tracelens", {}, PROFILE)
-    await toolbox.submit_analysis("b2", "tracelens", {}, PROFILE)
+    toolbox = await campaign.toolbox(_Analysis("trace", held=True))
+    job = await toolbox.submit_analysis("b1", "trace", {}, PROFILE)
+    await toolbox.submit_analysis("b2", "trace", {}, PROFILE)
 
     assert toolbox.cancel_tool_jobs("b1") + toolbox.cancel_tool_jobs("b2") == 1
     assert await _jobs(toolbox).wait(job) is JobStatus.CANCELLED
@@ -220,17 +206,17 @@ async def test_the_last_branch_that_stops_cancels_the_job(campaign: Campaign) ->
 async def test_an_unreadable_ledger_shares_nothing_and_says_so(
     campaign: Campaign, caplog: pytest.LogCaptureFixture
 ) -> None:
-    before = await campaign.toolbox(_Analysis("tracelens"))
-    first = await before.submit_analysis("b1", "tracelens", {}, PROFILE)
+    before = await campaign.toolbox(_Analysis("trace"))
+    first = await before.submit_analysis("b1", "trace", {}, PROFILE)
     await _jobs(before).wait(first)
     await before.close()
     ledger = next((campaign.tmp_path / "session").rglob(SHARED_JOBS_FILE))
     assert first in json.dumps(json.loads(ledger.read_text()))
     ledger.write_text("{not json")
-    tracelens = _Analysis("tracelens")
+    trace = _Analysis("trace")
 
-    after = await campaign.toolbox(tracelens)
+    after = await campaign.toolbox(trace)
 
-    fresh = await after.submit_analysis("b2", "tracelens", {}, PROFILE)
-    assert fresh != first and await _jobs(after).wait(fresh) is JobStatus.SUCCEEDED and len(tracelens.requests) == 1
+    fresh = await after.submit_analysis("b2", "trace", {}, PROFILE)
+    assert fresh != first and await _jobs(after).wait(fresh) is JobStatus.SUCCEEDED and len(trace.requests) == 1
     assert "the shared tool-job ledger" in caplog.text and "cannot be read" in caplog.text

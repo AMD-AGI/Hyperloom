@@ -18,6 +18,7 @@ from typing import Any
 from hyperloom.measure import local
 from hyperloom.measure.runner import run as runner_flow
 from hyperloom.measure.tests.bundle_factory import lm_eval_at_its_pin
+from hyperloom.measure.tests.phase_rounds import result
 from hyperloom.orchestrator.actions.executors import VariantResult
 from inference_suite.contracts import RunLayout
 
@@ -30,11 +31,7 @@ async def fake_run_grid(*, grid: list[Any], output_root: Path, **_: Any) -> list
     trace = RunLayout(workspace).profile_torch_trace / TRACE_NAME
     trace.parent.mkdir(parents=True)
     trace.write_bytes(b"stub trace bytes")
-    return [
-        VariantResult(
-            name=name, extra_server_args="", extra_envs={}, status="succeeded", returncode=0, workspace=str(workspace)
-        )
-    ]
+    return [result(name, workspace)]
 
 
 def main() -> int:

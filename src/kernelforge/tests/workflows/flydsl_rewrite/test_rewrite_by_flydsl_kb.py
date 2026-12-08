@@ -636,7 +636,7 @@ def test_the_field_is_ordered_by_the_metric_the_run_is_graded_on(tmp_path, monke
     """A shape sweep makes the two aggregations disagree, and only one of them is the score.
 
     Rank 1 wins every small shape and loses the large one; rank 2 is the reverse. Summed wall time is dominated by the
-    large shape, so ordering on it adopts rank 2 -- while the equal-weight mean the arena grades on prefers rank 1.
+    large shape, so ordering on it adopts rank 2 -- while the equal-weight mean the run is graded on prefers rank 1.
     """
     _use_in_memory_kb_store(monkeypatch)
     spec, driver = _spec(tmp_path)
@@ -1063,6 +1063,16 @@ def test_a_failing_store_read_cold_starts_through_the_rewrite_reader(tmp_path, m
 
     assert (read.applied, read.read_reason, read.read_error) == (False, "read_error", "KBStoreError: link down")
     assert Path(spec.flydsl_kernel).read_bytes() == seed
+
+
+def test_an_unexpected_store_error_propagates_through_the_rewrite_reader(tmp_path, monkeypatch):
+    from kernelforge.workflows.flydsl_rewrite import runner
+
+    spec, target = _failing_read_target(tmp_path, monkeypatch)
+    monkeypatch.setattr(kb, "_read_top_candidates", _raiser(TypeError("store contract drifted")))
+
+    with pytest.raises(TypeError, match="^store contract drifted$"):
+        runner._RewriteKb(target, True).read(source_case_ms={_CASE: 10.0}, search_stop_unix=0.0)
 
 
 def _artifact_read(_tmp_path, _monkeypatch, failure: Exception) -> bytes:

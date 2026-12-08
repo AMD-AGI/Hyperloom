@@ -218,13 +218,11 @@
     "steps": [
       {"step": "sequencer_started", "optional": false},
       {"step": "stack_revalidation", "optional": true},
-      {"step": "post_opt_roofline", "optional": true},
       {"step": "fact_finalize", "optional": true},
       {"step": "report", "optional": false},
       {"step": "session_breakdown", "optional": false},
       {"step": "langfuse_flush", "optional": true},
       {"step": "artifact_package", "optional": false},
-      {"step": "ndjson_drain", "optional": true},
       {"step": "done", "optional": false}
     ]
   },

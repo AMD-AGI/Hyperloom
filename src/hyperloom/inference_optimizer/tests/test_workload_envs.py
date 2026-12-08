@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import json
-from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -15,7 +14,6 @@ from hyperloom.common.env_safety import OPERATOR_EXTRA_ENV_VAR
 from hyperloom.common.perf_metric import DATASET_PATH_ENV
 from hyperloom.inference_optimizer.framework_registry import server_args_env_name
 from hyperloom.inference_optimizer.recipe_snapshot_constants import KbTopology
-from hyperloom.orchestrator.actions.executors import _profile_setup as profile_setup
 from hyperloom.orchestrator.actions.executors.workload import _workload_envs as we
 from hyperloom.orchestrator.state.base_launch import ServerBase
 from inference_suite.recipe.defaults import default_table
@@ -437,31 +435,9 @@ def test_a_synthetic_run_still_honors_the_delay_override(monkeypatch, tmp_path):
     assert "--profiler-config.delay_iterations 64" in args
 
 
-def test_profile_atom_num_prompts_equals_conc(monkeypatch, tmp_path):
-    clear_env(monkeypatch)
-    monkeypatch.setenv("CONC", "16")
-    monkeypatch.setattr(profile_setup, "_atom_tracelens_caps", lambda: profile_setup._ATOM_CAPS_NONE)
-    src = tmp_path / "cfg.yaml"
-    src.write_text(
-        yaml.safe_dump({"benchmark": {"framework": "atom", "model": "/m", "envs": {"PROFILE": "1"}}}), encoding="utf-8"
-    )
-    bench = materialize(src, tmp_path / "out")
-    assert bench["envs"]["NUM_PROMPTS"] == 16
-    extra = str(bench["envs"].get("EXTRA_ATOM_ARGS", ""))
-    assert "--mark-trace" not in extra
-    assert "--profiler-config" not in extra
-    assert "ATOM_ENABLE_DETAILED_ANNOTATION" not in bench["envs"]
-    assert "ATOM_PROFILER_MORE" not in bench["envs"]
-
-
-def test_profile_atom_injects_tracelens_knobs_when_probe_hits(monkeypatch, tmp_path):
+def test_profile_atom_writes_capture_traces_annotations_and_shapes(monkeypatch, tmp_path):
     clear_env(monkeypatch)
     monkeypatch.setenv("CONC", "8")
-    monkeypatch.setattr(
-        profile_setup,
-        "_atom_tracelens_caps",
-        lambda: profile_setup._AtomTracelensCaps(True, True, True),
-    )
     src = tmp_path / "cfg.yaml"
     src.write_text(
         yaml.safe_dump(
@@ -478,26 +454,10 @@ def test_profile_atom_injects_tracelens_knobs_when_probe_hits(monkeypatch, tmp_p
     bench = materialize(src, tmp_path / "out")
     extra = str(bench["envs"].get("EXTRA_ATOM_ARGS", ""))
     assert bench["envs"]["NUM_PROMPTS"] == 8
-    assert "--trust-remote-code" in extra
-    assert "--mark-trace" in extra
-    assert "--profiler-config" not in extra
+    assert extra.split() == ["--trust-remote-code"]
     assert bench["envs"]["ATOM_ENABLE_DETAILED_ANNOTATION"] == "1"
     assert bench["envs"]["ATOM_PROFILER_MORE"] == "1"
-
-
-def test_atom_tracelens_caps_parses_and_fail_soft(monkeypatch):
-    profile_setup._atom_tracelens_caps.cache_clear()
-    monkeypatch.setattr(profile_setup, "_resolve_probe_python", lambda fw: "python3")
-    monkeypatch.setattr(
-        profile_setup.subprocess,
-        "run",
-        lambda *a, **k: SimpleNamespace(returncode=0, stdout="1\n1\n0\n"),
-    )
-    assert profile_setup._atom_tracelens_caps() == profile_setup._AtomTracelensCaps(True, True, False)
-    profile_setup._atom_tracelens_caps.cache_clear()
-    monkeypatch.setattr(profile_setup.subprocess, "run", lambda *a, **k: (_ for _ in ()).throw(OSError("gone")))
-    assert profile_setup._atom_tracelens_caps() == profile_setup._ATOM_CAPS_NONE
-    profile_setup._atom_tracelens_caps.cache_clear()
+    assert "ATOM_PROFILER_RECORD_SHAPES" not in bench["envs"]
 
 
 def test_profile_sglang_bad_extra_body(monkeypatch, tmp_path):

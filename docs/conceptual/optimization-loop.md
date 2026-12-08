@@ -92,7 +92,7 @@ is not allowed to propose them.
 Every phase transition is a GPU barrier: the Coordinator stops admitting new
 work, drops queued work the next phase does not support, and commits the
 transition only once the actions already running have finished and been
-booked. A phase budget never cancels running work -- the last action in
+booked. A phase budget never cancels running work: the last action in
 flight, such as a GEAK rebench, completes and settles its result. Running
 work is cancelled only when the run is already over: a terminal transition to
 CLOSE (a recorded stop reason such as an unhealthy backend, a failed baseline,
@@ -117,13 +117,12 @@ PRELUDE establishes the session baseline:
    invocation needed to reproduce it.
 3. `roofline` or `profile` captures the first performance analysis.
    `roofline` is the preferred composite path when enabled; it wraps
-   profiling, trace analysis, and `analysis.md` snapshot publication.
+   profiling, trace analysis, and snapshot publication.
 
-The `roofline` executor makes no LLM call of its own. It runs the profile and
-the TraceLens analysis, and stores TraceLens's report (`analysis.md`, or
-`analysis.json` when the session analyses traces without an LLM) verbatim with
-the snapshot; Orchestration reads that report through the `show_analysis_md`
-context tool.
+The `roofline` executor makes no LLM call. It runs the profile and the trace
+digest, and records the digest's `digest.md` with the snapshot. Orchestration's
+prompt carries a summary of the snapshot (`profiler_digest`) and names
+`digest.md` on its `analysis_md=` line.
 
 `model_class` is supplied by the launcher or derived once from model
 metadata at boot. There is no separate live `classify` action.
@@ -167,11 +166,11 @@ rather than opening an authoring loop.
 
 When the admitted lane fires — a `(model, backend)` combination cannot launch, or
 it launches but fails its accuracy eval (`accuracy_below_floor` /
-`eval_runtime_failure`) — enablement repairs it along two axes. **Diagnosis (once):** work out which capability layer is
+`eval_runtime_failure`) — enablement repairs it along two axes. Diagnosis (once): work out which capability layer is
 missing — read the failure signature, the model's `config.json` architecture,
 the framework's supported-architecture registry and installed version, and
 upstream (whether the capability already exists and in which version/PR). That
-picks the entry rung. **Climb (as needed):** start at the lowest plausible rung
+picks the entry rung. Climb (as needed): start at the lowest plausible rung
 and go up only when the current rung cannot make it boot; after each cleared
 boot failure, re-diagnose the new (deeper) failure and pick a rung again
 (serial enablement — each round's fix is cumulative). A model whose architecture is
@@ -220,12 +219,12 @@ authoring specialist's prompt. The rungs, in increasing complexity:
    the same ROCm pins as Rung 3, minus the component it builds. Auto-escalation into
    Rung 5 can be disabled with the `HYPERLOOM_ENABLEMENT_DISABLE_TARGETED_BUILD`
    environment variable (see
-   [Targeted builds (Rung 5)](../reference/environment-variables.md#targeted-builds-rung-5)).
+   [Targeted builds (Rung 5)](../reference/environment-variables/env-vars-targeted-builds.md)).
 
 ### Latency budget (constraint on KEEP)
 
-`--max-latency-ms` sets a ceiling on mean end-to-end latency, for **scriptable
-workloads only** (`xdit`, `custom`); the CLI refuses it for a serving framework.
+`--max-latency-ms` sets a ceiling on mean end-to-end latency, for scriptable
+workloads only (`xdit`, `custom`); the CLI refuses it for a serving framework.
 A scriptable workload grades on output throughput alone, and it is the only
 kind compute partitioning places work for, so it is where a throughput-only
 gate can buy throughput with per-request latency. An AgentX serving session
@@ -497,9 +496,8 @@ advances to the next round to repair that gap.
 A specialist's build request names its ref: a PR reference becomes a checkout
 of that PR's head, not just a released-tag autoselect. This makes support that
 exists only in an unreleased PR or branch reachable. When a PR ref drives the
-build, the source PR URL is recorded as build provenance in the session
-breakdown's `installed_versions` map (`source_pr_url`); see the
-[`enablement` section](../reference/session-breakdown.md#enablement--admission-round-lifecycle-builds--attempt-runtimes).
+build, the source PR URL is recorded as build provenance in `state.json`,
+under `enablement.build_manifest` (`source_pr_url`).
 An auto-escalated build names no PR: it builds the ref of the runtime the
 session already kept, and otherwise names no ref. With no ref, the AITER build
 takes the newest tag that builds and imports; sgl-kernel and vLLM build the
@@ -516,7 +514,7 @@ default branch.
   so a crash or resume reclaims the running build or cleans up the orphaned
   one rather than leaking it.
 
-## FRAMEWORK_AGENT — the optimisation phase
+## FRAMEWORK_AGENT: the optimization phase
 
 One phase, two levers worked in parallel:
 
@@ -572,7 +570,7 @@ passed as `--add-dir` entries. It loads no user, project or local settings
 these flags is filesystem containment. What the process can read and write is
 decided by the isolation its launch runs under: another account, a bubblewrap
 sandbox, or unconfined where neither works (see
-[Agent isolation](../reference/environment-variables.md#agent-isolation)).
+[Agent isolation](../reference/environment-variables/env-vars-security.md#agent-isolation)).
 Whichever applies, the prompt rules send every patch through `integrate_patch`,
 never straight into a source tree. When a specialist finishes with a patch, the
 Coordinator queues the `integrate_patch` for that deliverable itself; the
@@ -604,7 +602,7 @@ wait, a new specialist delegate is refused (`specialist_untested_backlog_full`),
 so dispatch cannot outrun the benchmark lane; a specialist already queued or
 running still records every proposal it returns.
 
-The phase advances to KERNEL_AGENT only when **both** levers are dry
+The phase advances to KERNEL_AGENT only when both levers are dry
 (`optimize_no_more_leverage`). Either arm going quiet raises
 `switch_bottleneck` so the next macro-cycle steers off this bottleneck,
 without abandoning the lever that is still paying. It also exits when its
@@ -629,7 +627,8 @@ look very different from Orchestration's side:
   whole-pipeline GEAK e2e run, which then sets the
   `kernel_no_more_leverage` exit. When the run produces no win, the phase machine
   exits immediately and the phase closes without Orchestration ever
-  taking a turn in it.
+  taking a turn in it. A run that ends in `error` or `timeout` exits as
+  `kernel_geak_failed`, with its status in the evidence.
 - **On a GEAK win**, the same `kernel_agent` task re-measures the candidate on
   the orchestrator's own harness under the lanes it already holds, and writes
   the headline from that measurement before it returns. A candidate whose
@@ -655,8 +654,8 @@ are:
 `kernel_agent` is Coordinator-internal; admission rejects it with
 `rule="phase_incompatible"` if an LLM proposes it.
 
-Within the kernel-agent request channel, the handler dispatches request kinds
-such as `trace_analyze` and `integrate`
+Within the kernel-agent request channel, the handler dispatches the request
+kinds `integrate` and `apply_patch`
 (`request_handlers.py`); these are handler kinds, not phase actions.
 
 Kernel-owned results are recorded separately from non-kernel action
@@ -713,17 +712,17 @@ what an earlier turn happened to remember.
 - **Context tools**: A read-only MCP surface lets the agent pull what the
   projection leaves out — finished outcomes (`get_recent_outcomes`),
   a mid-turn re-read of in-flight work (`get_running_tasks`), failure packets (`get_failure` /
-  `get_variant_failures`), reference docs (`read_reference`) and the raw
-  `analysis.md` (`show_analysis_md`).
+  `get_variant_failures`) and reference docs (`read_reference`).
   Transports without MCP tools get the projection only.
 - **Resume**: On resume the projection is rebuilt from
   `orchestration_memory` plus the authoritative `SharedState` facts —
   not by replaying a non-deterministic transcript.
 - **Write path**: All write actions flow through `emit_intent` → the
-  Coordinator's intent handler, so the accuracy gate and PolicyGate's
-  invariants (path sandbox, resource leases, data dependencies,
-  single-writer rules) apply to every turn. An admitted `propose_action`
-  or `delegate` is queued in the same step.
+  Coordinator's intent handler, so the accuracy gate, PolicyGate's
+  invariants (path sandbox, data dependencies, single-writer rules) and the
+  admission rules that read the session's resources (the bring-up round, the
+  GPU pools, the time budget) apply to every turn. `delegate` is the one intent
+  that queues an action, and an admitted one is queued in the same step.
   Repetition is checked against state — the tested-variant ledger and
   the action-failure log — not against agent recall.
 
@@ -746,8 +745,8 @@ The loop adapts through facts, not through retired score tables:
   for every patch and framework candidate.
 - PolicyGate blocks unsafe paths, invalid envelopes, and actions whose
   structural requirements are not met before they mutate runtime state.
-  Phase fit is enforced at admission: a proposal or delegate whose action
-  the current phase does not offer is refused (`phase_incompatible`)
+  Phase fit is enforced at admission: a delegate whose action the current
+  phase does not offer is refused (`phase_incompatible`)
   before a task exists, and the phase transition drops incompatible tasks
   still queued from the previous phase.
 - The baseline anchor every gain is measured against moves only to a

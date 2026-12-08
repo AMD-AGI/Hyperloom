@@ -30,7 +30,9 @@ import yaml
 from hyperloom.measure import farm as farm_module
 from hyperloom.measure import local, signing
 from hyperloom.measure.jit.publish import STAGING_PATH, publish_contributions
-from hyperloom.measure.jit.store import DirJitStore
+from hyperloom.measure.jit.store import DirJitStore, Snapshot
+from hyperloom.measure.jit import serve as jit_serve
+from hyperloom.measure.jit_kinds import KINDS
 from hyperloom.sandbox.socket import DirEntry
 from hyperloom.measure.jit.tests.triton_cache import find_kernel, get_group
 from hyperloom.measure.farm import NativeModule
@@ -48,7 +50,6 @@ from hyperloom.measure.runner.tests.test_run import (  # noqa: F401 - fixtures
     _blob,
     _go,
     _sheet,
-    _snapshot,
     env,
     key,
     runner,
@@ -198,7 +199,6 @@ class Rig:
         envs: dict | None = None,
         roots: list | None = None,
         benchmark: dict | None = None,
-        runtime: dict | None = None,
         **changes,
     ) -> dict:
         point = {
@@ -209,7 +209,7 @@ class Rig:
             }
         }
         text = yaml.safe_dump(point)
-        environment = {"roots": roots or [], "runtime": runtime, "blob_root": "/b"}
+        environment = {"roots": roots or [], "runtime": None, "blob_root": "/b"}
         return _sheet(
             config=[{"yaml": text, "sha256": hashlib.sha256(text.encode()).hexdigest()}],
             environment=environment,
@@ -299,12 +299,39 @@ def test_the_second_test_hits_the_cache_the_first_filled_and_builds_nothing(rig)
 
     assert _states(first) == dict.fromkeys(STATES, "miss") and _states(second) == dict.fromkeys(STATES, "hit")
     assert (first.jit_cache.builds_seen, second.jit_cache.builds_seen) == (1, 0), "the hit counter"
-    assert (first.timing.jit_compile_sec, second.timing.jit_compile_sec) == (12.5, 0.0), "the cold-start breakdown"
+    assert (first.jit_cache.jit_compile_sec, second.jit_cache.jit_compile_sec) == (12.5, 0.0), "the compile seconds"
     assert first.jit_cache.kinds[0].contribution is not None and second.jit_cache.kinds[0].contribution is None
     assert second.jit_cache.kinds[0].seed_files == 5, "Triton's kernel: four products and the group that lists them"
     assert status["message"] == ""
     names = [phase.name for phase in second.timing.phases]
     assert "jit_cache" in names and names.index("jit_cache") < names.index("kernel_tables")
+
+
+def test_a_runner_the_host_serves_asks_for_its_keys_and_hits_what_it_was_served_without_reading_the_store(rig) -> None:
+    """No ``HYPERLOOM_JIT_CACHE``: the host offered the cache, the runner asks for the keys it computed before any server
+    starts, and its session reads only what was served into the sandbox (the host answered ahead here)."""
+    first, _, first_run = rig.run("first", _arm(rig))
+    rig.publish(first_run, first)
+    arm = _arm(rig)
+
+    def served_sheet(run: Path) -> dict:
+        inbox = run / "in" / "jit-cache"
+        inbox.mkdir(parents=True)
+        (inbox / "SERVING").write_bytes(b"")
+        for kind in KINDS:
+            packed = jit_serve.pack(rig.store, kind, _keys(first)[kind.name])
+            for name, data in jit_serve.served_files(kind, packed):
+                (inbox / name).write_bytes(data)
+        (inbox / "DONE").write_bytes(b"")
+        return arm(run)
+
+    second, status, second_run = rig.run("second", served_sheet, cache=False)
+
+    wanted = jit_serve.parse_want((second_run / "out" / "jit-want.json").read_bytes())
+    assert {kind.name: key for kind, key in wanted} == _keys(first), "it asked for the keys it computed"
+    assert len(wanted) == len(KINDS), "one key of each kind: a test with no patch has no key of its own"
+    assert _states(second) == dict.fromkeys(STATES, "hit") and second.jit_cache.builds_seen == 0
+    assert not list((second_run / "in" / "jit-cache").glob("*.tar*")), "the served parts are removed once unpacked"
 
 
 def test_a_sandbox_with_a_home_and_a_scratch_directory_of_its_own_finds_the_cache_another_one_filled(rig) -> None:
@@ -366,13 +393,6 @@ def test_a_succeeded_tests_status_message_is_made_of_its_notes_whole_from_the_fi
     assert status["message"] == "from join_notes" and len(joined) == 1
 
 
-def test_the_result_states_the_cold_start_parts_with_or_without_a_cache(rig) -> None:
-    manifest, _, _ = rig.run("plain", _arm(rig), cache=False)
-
-    assert manifest.jit_cache is None, "no cache configured: the result has no cache block"
-    assert (manifest.timing.jit_compile_sec, manifest.timing.model_load_sec) == (12.5, 41.25)
-
-
 def test_a_candidate_that_differs_only_in_server_arguments_or_a_framework_patch_finds_the_same_cache(rig) -> None:
     base, _, base_run = rig.run("base", _arm(rig))
     rig.publish(base_run, base)
@@ -387,30 +407,6 @@ def test_a_candidate_that_differs_only_in_server_arguments_or_a_framework_patch_
 
     assert _keys(other) == _keys(base), "nothing the candidate changed is an input of the build"
     assert _states(other) == dict.fromkeys(STATES, "hit") and other.jit_cache.builds_seen == 0
-
-
-def test_a_profiles_patched_copy_of_its_framework_on_the_import_path_finds_the_same_cache(rig) -> None:
-    base, _, _ = rig.run("base", _arm(rig))
-    copy = "/tmp/hyperloom-tracelens/sglang-gc-0123/site"
-    profiled, _, _ = rig.run("profiled", _arm(rig, envs={"PYTHONPATH": copy}))
-    elsewhere, _, _ = rig.run("elsewhere", _arm(rig, envs={"PYTHONPATH": "/somewhere/else"}))
-
-    assert _keys(profiled) == _keys(base), "TraceLens's patch changes nothing aiter builds"
-    assert _keys(elsewhere)["aiter_jit"] != _keys(base)["aiter_jit"], "any other import path is an input"
-
-
-def test_a_profiles_shape_tool_on_the_import_path_finds_the_same_cache(rig) -> None:
-    base, _, _ = rig.run("base", _arm(rig))
-    tool = "/opt/tracelens/TraceLens/TraceUtils/kernel_shape_tool"
-    copy = "/tmp/hyperloom-tracelens/sglang-gc-0123/site"
-    discovery = {"TRACELENS_SHAPE_DISCOVERY": "1"}
-    profiled, _, _ = rig.run("profiled", _arm(rig, envs={"PYTHONPATH": tool, **discovery}))
-    patched, _, _ = rig.run("patched", _arm(rig, envs={"PYTHONPATH": f"{copy}:{tool}", **discovery}))
-    elsewhere, _, _ = rig.run("elsewhere", _arm(rig, envs={"PYTHONPATH": f"/somewhere/else:{tool}", **discovery}))
-
-    assert _keys(profiled) == _keys(base), "the shape tool changes nothing aiter builds"
-    assert _keys(patched) == _keys(base), "nor does it with TraceLens's patched copy beside it"
-    assert _keys(elsewhere)["aiter_jit"] != _keys(base)["aiter_jit"], "any other import path is still an input"
 
 
 def test_an_aiter_patch_misses_the_aiter_caches_and_still_hits_the_one_triton_keeps_content_addressed(rig) -> None:
@@ -478,18 +474,6 @@ def test_a_meta_directory_the_server_inherits_is_kept_and_one_the_test_unsets_is
     assert _pinned_meta_directory(rig) is None, "the test's own process variables name one"
     rig.run("unset", _arm(rig, roots=_aiter_patch(rig), unset_envs=["AITER_META_DIR"]), extra_env=inherited)
     assert str(_pinned_meta_directory(rig)).endswith(_FARM_META), "the test removes it, so the server would find none"
-
-
-def test_a_runtime_snapshot_is_part_of_the_aiter_key_because_the_sources_outside_the_package_are_in_it(rig) -> None:
-    base, _, _ = rig.run("base", _arm(rig))
-
-    def with_snapshot(run: Path) -> dict:
-        snapshot, manifest = _snapshot(run)
-        return rig.sheet(run, runtime={"snapshot": snapshot, "manifest_sha256": manifest})
-
-    snapped, _, _ = rig.run("snapped", with_snapshot)
-
-    assert _keys(snapped)["aiter_jit"] != _keys(base)["aiter_jit"] and _keys(snapped)["triton"] == _keys(base)["triton"]
 
 
 def test_a_tuned_table_is_keyed_by_its_content_not_by_where_it_is(rig) -> None:
@@ -606,34 +590,162 @@ def _contributions(manifest: ResultManifest) -> dict[str, bool]:
     return {kind.kind: kind.contribution is not None for kind in manifest.jit_cache.kinds}
 
 
-def test_a_test_with_patched_code_the_key_does_not_cover_reads_the_cache_and_adds_nothing_to_it(rig) -> None:
-    """Code in the server can write any file into the directory its compiler uses, and the key of a test that carries a
-    framework patch outside the build is the key of every test that does not: what it wrote must not reach them."""
-    patch = _arm(
-        rig, roots=lambda run: [rig.root(run, "sglang", "srt/a.py", b"def schedule(batch):\n    return batch\n")]
-    )
+def _added_under(run: Path) -> dict[str, str]:
+    """The key each kind's staged contribution is to be stored under, as its staged list names it."""
+    staged = run / "out" / "jit-cache"
+    return {
+        path.name: Snapshot.parse((path / "manifest.json").read_bytes()).key
+        for path in sorted(staged.iterdir())
+        if (path / "manifest.json").is_file()
+    }
 
-    patched, status, patched_run = rig.run("patched", patch)
+
+def _stored_keys(rig: Rig) -> dict[str, set[str]]:
+    snapshots = rig.store.root / "snapshots"
+    return {
+        kind.name: {path.name for path in (snapshots / kind.name).iterdir()} for kind in sorted(snapshots.iterdir())
+    }
+
+
+def _schedule_patch(rig: Rig, body: bytes = b"def schedule(batch):\n    return batch\n"):
+    """A framework patch outside what any key covers: the server runs it, nothing it compiles depends on it."""
+    return _arm(rig, roots=lambda run: [rig.root(run, "sglang", "srt/a.py", body)])
+
+
+def test_a_test_with_patched_code_no_key_covers_adds_under_its_patch_trees_own_key_and_the_next_such_test_hits_it(
+    rig,
+) -> None:
+    """Code in the server can write any file into the directory its compiler uses, and the key of a test that carries a
+    framework patch outside the build is the key of every test that does not: what it wrote goes under a key of its own
+    patch tree, which only a test carrying the same files reads."""
+    patched, status, patched_run = rig.run("patched", _schedule_patch(rig))
 
     assert _states(patched) == dict.fromkeys(STATES, "miss") and patched.jit_cache.builds_seen == 1
-    assert _contributions(patched) == dict.fromkeys(STATES, False), "it built them, and none of it is published"
-    assert "jit cache: aiter_jit is read only in this test" in status["message"]
-    assert rig.publish(patched_run, patched) == 0 and not (rig.store.root / "snapshots").exists()
-    base, _, base_run = rig.run("base", _arm(rig))
-    assert _contributions(base) == dict.fromkeys(STATES, True), "a test with no patch is the one that fills the cache"
-    rig.publish(base_run, base)
-    again, _, _ = rig.run("again", patch)
-    assert _states(again) == dict.fromkeys(STATES, "hit"), "and the patched test is given it"
+    assert _contributions(patched) == dict.fromkeys(STATES, True)
+    assert "is read only" not in status["message"] and "add to keys of this patch tree's own" in status["message"]
+    extended = _added_under(patched_run)
+    assert all(extended[name] != _keys(patched)[name] for name in STATES), "not under the key the result names"
+    assert rig.publish(patched_run, patched) == 4
+    assert _stored_keys(rig) == {name: {extended[name]} for name in STATES}, "nothing under any shared key"
+
+    again, _, again_run = rig.run("again", _schedule_patch(rig))
+
+    assert _states(again) == dict.fromkeys(STATES, "hit") and again.jit_cache.builds_seen == 0
+    assert _keys(again) == extended, "the result names the key it read"
+    assert not _added_under(again_run), "it compiled nothing new"
 
 
-def test_an_aiter_patch_is_covered_by_the_aiter_key_so_those_caches_take_its_contribution_and_triton_does_not(
+def test_a_test_with_other_patched_code_does_not_read_another_patch_trees_key_and_falls_back_to_the_shared_one(
+    rig,
+) -> None:
+    first, _, first_run = rig.run("first", _schedule_patch(rig))
+    rig.publish(first_run, first)
+
+    other, _, other_run = rig.run("other", _schedule_patch(rig, b"def schedule(batch):\n    return batch[::-1]\n"))
+
+    assert _keys(other) == _keys(first), "both read the shared keys, which neither patch reaches"
+    assert _states(other) == dict.fromkeys(STATES, "miss") and other.jit_cache.builds_seen == 1, (
+        "the first tree's own snapshots are not given to it, and the shared keys hold none"
+    )
+    assert set(_added_under(other_run).values()).isdisjoint(_added_under(first_run).values())
+    baseline, _, baseline_run = rig.run("baseline", _arm(rig))
+    rig.publish(baseline_run, baseline)
+    third, _, _ = rig.run("third", _schedule_patch(rig, b"def schedule(batch):\n    return list(batch)\n"))
+    assert _states(third) == dict.fromkeys(STATES, "hit") and _keys(third) == _keys(baseline), "the shared key's"
+
+
+def test_a_test_with_patched_code_no_key_covers_still_hits_the_shared_key_and_one_without_is_unchanged(rig) -> None:
+    baseline, status, baseline_run = rig.run("baseline", _arm(rig))
+
+    assert _added_under(baseline_run) == _keys(baseline), "a test with no patch adds under the keys it read"
+    assert status["message"] == "", "and says nothing of a key of its own"
+    rig.publish(baseline_run, baseline)
+    patched, _, patched_run = rig.run("patched", _schedule_patch(rig))
+
+    assert _states(patched) == dict.fromkeys(STATES, "hit") and _keys(patched) == _keys(baseline)
+    assert patched.jit_cache.builds_seen == 0
+    assert not _added_under(patched_run), "it was given everything it needed and compiled nothing"
+
+
+def test_a_file_the_sheet_deletes_is_part_of_a_patch_trees_key_and_a_test_that_only_deletes_adds_under_it_too(
+    rig,
+) -> None:
+    def tree(*, added: bool, deleted: bool):
+        def roots(run: Path) -> list[dict]:
+            root = rig.root(run, "sglang", "srt/new.py", b"def schedule(batch):\n    return batch\n")
+            deletes = [{"path": "srt/a.py", "op": "delete"}] if deleted else []
+            root["entries"] = (root["entries"] if added else []) + deletes
+            return [root]
+
+        return _arm(rig, roots=roots)
+
+    _, _, kept_run = rig.run("kept", tree(added=True, deleted=False))
+    _, _, deleting_run = rig.run("deleting", tree(added=True, deleted=True))
+    only, _, only_run = rig.run("only", tree(added=False, deleted=True))
+
+    kept, deleting, deleted = _added_under(kept_run), _added_under(deleting_run), _added_under(only_run)
+    assert all(kept[name] != deleting[name] for name in STATES), "two trees that differ in a deleted file"
+    assert set(deleted) == set(STATES) and all(deleted[name] != _keys(only)[name] for name in STATES), (
+        "a test that only deletes a file adds under its tree's key, never under the shared one"
+    )
+
+
+def test_a_test_that_only_deletes_an_aiter_file_writes_no_key_the_baseline_reads(rig) -> None:
+    """A deletion in aiter's package is part of the aiter key; Triton and FlyDSL, whose keys do not cover it, add under
+    the tree's own key."""
+    baseline, _, _ = rig.run("baseline", _arm(rig))
+
+    def roots(run: Path) -> list[dict]:
+        root = rig.root(run, "aiter", "ops/mha.py", b"")
+        root["entries"] = [{"path": "ops/mha.py", "op": "delete"}]
+        return [root]
+
+    deleting, _, run = rig.run("deleting", _arm(rig, roots=roots))
+
+    added = _added_under(run)
+    assert set(added) == set(STATES), "every kind staged what it compiled"
+    assert not set(added.values()) & set(_keys(baseline).values()), "nothing under a key the baseline reads"
+    own = {name for name in STATES if added[name] != _keys(deleting)[name]}
+    assert own == {"triton", "flydsl"}, "the aiter kinds add under the aiter key the deletion is part of"
+
+
+def test_a_runner_the_host_serves_asks_for_its_patch_trees_key_before_the_shared_one(rig) -> None:
+    baseline, _, baseline_run = rig.run("baseline", _arm(rig))
+    rig.publish(baseline_run, baseline)
+    arm = _schedule_patch(rig)
+
+    def served_sheet(run: Path) -> dict:
+        inbox = run / "in" / "jit-cache"
+        inbox.mkdir(parents=True)
+        (inbox / "SERVING").write_bytes(b"")
+        for kind in KINDS:
+            packed = jit_serve.pack(rig.store, kind, _keys(baseline)[kind.name])
+            for name, data in jit_serve.served_files(kind, packed):
+                (inbox / name).write_bytes(data)
+        (inbox / "DONE").write_bytes(b"")
+        return arm(run)
+
+    patched, _, patched_run = rig.run("patched", served_sheet, cache=False)
+
+    wanted = jit_serve.parse_want((patched_run / "out" / "jit-want.json").read_bytes())
+    assert len(wanted) == 2 * len(STATES)
+    for kind in KINDS:
+        keys = [key for named, key in wanted if named is kind]
+        assert keys[1] == _keys(baseline)[kind.name] and keys[0] != keys[1], "its own key first, then the shared one"
+    assert _states(patched) == dict.fromkeys(STATES, "hit"), "the shared key's snapshots it was served"
+
+
+def test_an_aiter_patch_is_covered_by_the_aiter_key_so_those_caches_take_it_and_triton_adds_under_the_trees_own_key(
     rig,
 ) -> None:
     patched = _arm(rig, roots=lambda run: [rig.root(run, "aiter", "jit/optCompilerConfig.json", b'{"flags": ["-O0"]}')])
 
-    manifest, _, _ = rig.run("patched", patched)
+    manifest, _, run = rig.run("patched", patched)
 
-    assert _contributions(manifest) == {"aiter_jit": True, "aiter_cpp": True, "triton": False, "flydsl": False}
+    assert _contributions(manifest) == dict.fromkeys(STATES, True)
+    added = _added_under(run)
+    assert added["aiter_jit"] == _keys(manifest)["aiter_jit"] and added["aiter_cpp"] == _keys(manifest)["aiter_cpp"]
+    assert added["triton"] != _keys(manifest)["triton"] and added["flydsl"] != _keys(manifest)["flydsl"]
 
 
 def test_a_directory_attachment_is_code_no_key_covers_so_every_kind_is_read_only(rig) -> None:

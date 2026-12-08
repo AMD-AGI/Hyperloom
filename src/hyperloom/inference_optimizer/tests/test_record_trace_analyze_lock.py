@@ -22,26 +22,21 @@ def _record(state: SharedState, trace: str) -> None:
     )
 
 
-def test_written_dict_has_seventeen_keys() -> None:
-    """The canonical trace-analysis record includes the selected steady-state trace and TraceLens' findings."""
+def test_written_dict_has_thirteen_keys() -> None:
+    """The canonical trace-analysis record includes the analysed raw trace and the digest's paths."""
     state = SharedState()
     _record(state, "x")
-    assert len(state.last_trace_analyze) == 17
+    assert len(state.last_trace_analyze) == 12
     assert set(state.last_trace_analyze) == {
         "trace_input",
         "steady_state_trace",
         "candidates_path",
         "kernel_roofline_path",
         "hot_kernels_top15",
-        "kernel_roofline_top15",
-        "skipped_kernels_top",
-        "task_groups",
         "reusable_native_kernel_ids",
         "trace_health_warnings",
         "analysis_md_path",
-        "analysis_md_text",
-        "fusion_findings",
-        "system_findings",
+        "has_analysis_md",
         "roofline_snapshot_id",
         "roofline_baseline_gain_at_snapshot",
         "ts",

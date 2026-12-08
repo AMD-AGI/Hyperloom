@@ -20,9 +20,8 @@ from hyperloom.inference_optimizer.session.optimization_journal import Verdict
 from hyperloom.inference_optimizer.session.sbd_v6 import read_timeline_events
 from hyperloom.inference_optimizer.session.session_binding import session_scope
 from hyperloom.orchestrator.actions.executors.integrate._integrate_vocabulary import RESULT_BENCHED
-from hyperloom.orchestrator.loop.coordinator import AdvisoryServices, Coordinator
+from hyperloom.orchestrator.loop.coordinator import AdvisoryServices, Coordinator, RunOptions
 from hyperloom.orchestrator.phases.machine import Transition
-from hyperloom.orchestrator.roles.agent_role import default_role_registry
 from hyperloom.orchestrator.tests.mock_backend import MockBackend, MockTurn, ScriptedPlan
 from hyperloom.orchestrator.phases.framework_records import ProgressStamp
 
@@ -40,12 +39,13 @@ def _tr(reason: str) -> Transition:
 def _coordinator(session_dir: Path) -> Coordinator:
     """Build a real Coordinator with idle agents."""
     idle = ScriptedPlan(turns=[MockTurn(intents=[])])
-    return Coordinator(
+    coordinator = Coordinator(
         session_dir=session_dir,
         backends={"orchestration": MockBackend(idle)},
-        role_registry=default_role_registry(),
         advisory=AdvisoryServices(knowledge_plane=None),
     )
+    coordinator.orch_prompt.set("orchestration", "SYSTEM PROMPT")
+    return coordinator
 
 
 def _events(session_dir: Path) -> list[dict[str, Any]]:
@@ -477,7 +477,7 @@ def test_config_attempts_record_the_pair_and_the_verbatim_outcome(session_dir: P
 
 @pytest.mark.asyncio
 async def test_a_raising_pump_is_named_on_the_event(session_dir: Path, monkeypatch):
-    """The pump must not take the tick down, but it cannot vanish either: an entry
+    """A raising pump fails the tick, and the tick's record names it on the open entry: an entry
     whose pump raised every tick otherwise closes on whatever it managed to dispatch."""
     from hyperloom.orchestrator.phases.framework import FrameworkPhase
 
@@ -490,16 +490,13 @@ async def test_a_raising_pump_is_named_on_the_event(session_dir: Path, monkeypat
     coord.shared_state.phase = "FRAMEWORK_AGENT"
     coord.phase_framework._open_framework_timeline()
 
-    await coord.phase_framework.pump()
-    coord.phase_framework.close_framework_timeline(_tr("optimize_budget_cap"))
+    await coord.run(options=RunOptions(max_ticks=1))
 
     event = _events(session_dir)[0]
     assert event["status"] == "failed"
-    assert event["ext"]["failure"]["stage"] == "framework_pump"
+    assert event["ext"]["failure"]["stage"] == "tick_body"
     assert event["ext"]["failure"]["error_class"] == "RuntimeError"
     assert "task store went away" in event["ext"]["failure"]["message"]
-    # The exit evidence still stands: the fault did not close the entry.
-    assert event["ext"]["exit"]["reason"] == "optimize_budget_cap"
     # Filed against the session as well, the way every coordinator-side stage is.
     assert coord.shared_state.crash_count == 1
 
@@ -918,7 +915,7 @@ def test_local_explore_records_proposal_reasoning_before_dispatch(
 
 
 def _propose_grid(coord: Coordinator, grid: list[dict[str, Any]]) -> str:
-    """Propose one explore grid through the real intent seam, returning the id its row is keyed by."""
+    """Delegate one explore grid through the real intent seam, returning the id its proposal row is keyed by."""
     import asyncio
 
     from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
@@ -934,14 +931,14 @@ def _propose_grid(coord: Coordinator, grid: list[dict[str, Any]]) -> str:
 
     async def _propose() -> list[Any]:
         before = {task.task_id for task in await coord.tasks.queued()}
-        await coord.router._handle_propose_action(
+        await coord.router.handle_delegate(
             "orchestration",
-            Intent(type=IntentType.PROPOSE_ACTION, payload={"action_name": "explore", "params": {"grid": grid}}),
+            Intent(type=IntentType.DELEGATE, payload={"action_name": "explore", "params": {"grid": grid}}),
         )
         return [task for task in await coord.tasks.queued() if task.task_id not in before]
 
     queued = asyncio.run(_propose())
-    assert len(queued) == 1, "the propose seam did not queue exactly one task"
+    assert len(queued) == 1, "the delegate did not queue exactly one task"
     return queued[0].params["proposal_msg_id"]
 
 

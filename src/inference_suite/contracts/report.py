@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""``report.json`` (``inference-suite-report/2``): what one round measured, or the one step it failed at.
+"""``report.json`` (``inference-suite-report/3``): what one round measured, or the one step it failed at.
 
 Every key table here is fixed: a metric nobody measured is written ``null``, never 0, and a reader never meets a
 key it was not told about. ``gpu_monitor`` blocks use the names Hyperloom's ``gpu_metrics_from_report`` reads, so
@@ -20,13 +20,7 @@ from hyperloom_common.contract_fields import ContractFields, field_names
 from inference_suite.contracts.base_launch import DIGEST_PREFIX
 from inference_suite.contracts.config import ConfigError, EvalProbe, WorkloadKind
 
-REPORT_SCHEMA = "inference-suite-report/2"
-#: The schema before the AgentX counts carried ``context_overflow``; such a report reads with that count ``null``. Only
-#: a session started on main before ``/2`` holds one, and no release wrote it: retired once the next release, which
-#: resumes no session an earlier one started, ships.
-_REPORT_SCHEMA_V1 = "inference-suite-report/1"
-#: Every schema :meth:`Report.from_document` reads.
-READABLE_REPORT_SCHEMAS = (_REPORT_SCHEMA_V1, REPORT_SCHEMA)
+REPORT_SCHEMA = "inference-suite-report/3"
 AGENTX_ERROR_RATE_DEFINITION = "inferencex-agentx/1"
 
 _DIGEST = re.compile(re.escape(DIGEST_PREFIX) + r"[0-9a-f]{64}")
@@ -448,12 +442,11 @@ AGENTX_COUNT_KEYS = (
 )
 #: The profiling requests the replay skipped because the server refused them as longer than the context it serves:
 #: aiperf ends such a trajectory, keeps the request out of the export and of every metric, and counts it only in its
-#: summary. ``None`` only in a report written before the count was (:data:`_REPORT_SCHEMA_V1`).
+#: summary.
 AGENTX_CONTEXT_OVERFLOW = "context_overflow"
 #: Summed over the successful profiling requests; ``None`` when one of them carries no length, so no partial sum is
 #: ever mistaken for the whole.
 _AGENTX_TOKEN_COUNTS = frozenset({"input_tokens", "output_tokens"})
-_AGENTX_UNCOUNTED = _AGENTX_TOKEN_COUNTS | {AGENTX_CONTEXT_OVERFLOW}
 AGENTX_THROUGHPUT_KEYS = (
     "request_throughput",
     "output_tokens_per_second",
@@ -469,7 +462,10 @@ AGENTX_INTVTY_KEYS = ("p50", "p90")
 
 @dataclass(frozen=True)
 class AgentxResult:
-    """The AgentX client's raw counts and timings; validity and the error rate are the mapper's (D2)."""
+    """The AgentX client's raw counts and timings; validity and the error rate are the mapper's (D2).
+
+    ``dataset_cache_hit`` is whether the replay read its dataset from aiperf's cache rather than building it.
+    """
 
     counts: Mapping[str, int | None]
     throughput: Mapping[str, float | None]
@@ -477,12 +473,13 @@ class AgentxResult:
     e2e_norm_intvty: Mapping[str, float | None]
     stopped_by_threshold: bool
     fast_mode: bool
+    dataset_cache_hit: bool | None
     request_export: str | None = None
     pairing_key: str | None = None
 
     def __post_init__(self) -> None:
         _measured(self.counts, AGENTX_COUNT_KEYS, frozenset(AGENTX_COUNT_KEYS), "the AgentX counts")
-        if any(value is None for key, value in self.counts.items() if key not in _AGENTX_UNCOUNTED):
+        if any(value is None for key, value in self.counts.items() if key not in _AGENTX_TOKEN_COUNTS):
             raise ReportError(f"the AgentX request counts are always counted, got {dict(self.counts)!r}")
         _measured(self.throughput, AGENTX_THROUGHPUT_KEYS, frozenset(), "the AgentX throughput")
         _measured(self.latency_seconds, AGENTX_LATENCY_KEYS, frozenset(), "the AgentX latency")
@@ -491,6 +488,7 @@ class AgentxResult:
         _FIELDS.boolean(self.fast_mode, "the AgentX fast_mode")
         _FIELDS.optional_text(self.request_export, "the AgentX request export")
         _FIELDS.optional_text(self.pairing_key, "the AgentX pairing key")
+        _FIELDS.optional_boolean(self.dataset_cache_hit, "the AgentX dataset_cache_hit")
 
     def to_document(self) -> dict[str, object]:
         return {
@@ -503,6 +501,7 @@ class AgentxResult:
             "e2e_norm_intvty": _ordered(self.e2e_norm_intvty, AGENTX_INTVTY_KEYS),
             "request_export": self.request_export,
             "pairing_key": self.pairing_key,
+            "dataset_cache_hit": self.dataset_cache_hit,
         }
 
     @classmethod
@@ -517,6 +516,7 @@ class AgentxResult:
             "e2e_norm_intvty",
             "request_export",
             "pairing_key",
+            "dataset_cache_hit",
         )
         fields = _complete(document, keys, "the AgentX result")
         if fields["error_rate_definition"] != AGENTX_ERROR_RATE_DEFINITION:
@@ -533,6 +533,7 @@ class AgentxResult:
             fast_mode=fields["fast_mode"],
             request_export=fields["request_export"],
             pairing_key=fields["pairing_key"],
+            dataset_cache_hit=fields["dataset_cache_hit"],
         )
 
 
@@ -831,13 +832,6 @@ class ServerFacts:
         return cls(**{**{key: fields[key] for key in _SERVER_KEYS}, "log_range": log_range})
 
 
-def _agentx_v1(section: object) -> object:
-    """A ``/1`` report's AgentX section with the ``context_overflow`` count it did not keep, ``null``."""
-    if not isinstance(section, Mapping) or not isinstance(section.get("counts"), Mapping):
-        return section
-    return {**section, "counts": {**section["counts"], AGENTX_CONTEXT_OVERFLOW: None}}
-
-
 REPORT_KEYS = (
     "schema",
     "run_status",
@@ -975,10 +969,8 @@ class Report:
     @classmethod
     def from_document(cls, document: object) -> Report:
         fields = _complete(document, REPORT_KEYS, "a round report")
-        if fields["schema"] not in READABLE_REPORT_SCHEMAS:
+        if fields["schema"] != REPORT_SCHEMA:
             raise ReportError(f"round report schema {fields['schema']!r} is not {REPORT_SCHEMA}")
-        if fields["schema"] == _REPORT_SCHEMA_V1:
-            fields = {**fields, "agentx": _agentx_v1(fields["agentx"])}
         monitor = _FIELDS.items(fields["gpu_monitor"], "gpu_monitor")
         sections = {
             name: None if fields[name] is None else kind_type.from_document(fields[name])
@@ -1013,7 +1005,6 @@ __all__ = [
     "FIXED_METRIC_KEYS",
     "GPU_METRIC_KEYS",
     "REPORT_KEYS",
-    "READABLE_REPORT_SCHEMAS",
     "REPORT_SCHEMA",
     "STEPS_BEFORE_SPAWN",
     "AgentxResult",

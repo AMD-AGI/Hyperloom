@@ -18,13 +18,11 @@ from hyperloom.inference_optimizer.breakdown.recorder import record_metadata_lan
 from hyperloom.inference_optimizer.session.session_paths import (
     BREAKDOWN_FILENAME,
     decision_trace_path,
-    forge_steps_path,
     gemm_tuning_steps_path,
     manifest_path,
     recipe_snapshot_audit_jsonl,
     specialist_intel_path,
     trace_dir,
-    trajectory_dir,
 )
 from . import langfuse_mapping as lfmap
 from . import trajectory_projection as trajmap
@@ -78,17 +76,6 @@ def _cursor_entries(persisted: Any) -> dict[str, int]:
             cursors[str(name)] = max(0, int(count))
         except (TypeError, ValueError):
             continue
-    return cursors
-
-
-def _persisted_rows_sent(session_dir: Path, receipt: dict[str, Any]) -> dict[str, int]:
-    """Return how many rows of each source log a previous process sent, keyed by its path under ``session_dir``.
-
-    v1.1.3 receipts carry the trajectory cursors as ``trajectory_rows_sent``, keyed by shard name.
-    """
-    prefix = trajectory_dir(session_dir).relative_to(session_dir).as_posix()
-    cursors = {f"{prefix}/{name}": rows for name, rows in _cursor_entries(receipt.get("trajectory_rows_sent")).items()}
-    cursors.update(_cursor_entries(receipt.get("rows_sent")))
     return cursors
 
 
@@ -241,29 +228,6 @@ def _specialist_intel_span(row: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     }
 
 
-def _forge_step_span(row: dict[str, Any]) -> tuple[str, dict[str, Any]]:
-    """``forge:*`` span for one Kernel-Forge loop step."""
-    if str(row.get("kind") or "iteration") == "summary":
-        return "forge:summary", {
-            "kind": "forge_summary",
-            "kernel_id": row.get("kernel_id"),
-            "iterations": row.get("iterations"),
-            "kept": row.get("kept"),
-            "speedup": row.get("speedup"),
-            "improved": row.get("improved"),
-            "termination_reason": row.get("termination_reason"),
-        }
-    return f"forge:iter:{row.get('iteration')}", {
-        "kind": "forge_iteration",
-        "kernel_id": row.get("kernel_id"),
-        "iteration": row.get("iteration"),
-        "decision": row.get("decision"),
-        "wall_ms": row.get("wall_ms"),
-        "snr_db": row.get("snr_db"),
-        "validation_passed": row.get("validation_passed"),
-    }
-
-
 def _gemm_tuning_span(row: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     """``gemm_tuning:<engine>`` span for one deterministic GEMM-tuning run."""
     engine = str(row.get("engine") or row.get("backend") or "unknown")
@@ -315,11 +279,10 @@ class LangfuseEmitter:
             "scores_sent": 0,  # decision Scores created (span + trace)
             "spans_opened": 0,  # phase + agent spans created
             "breakdown_recorded": 0,  # 1 once the full SBD JSON was attached
-            "kb_spans_sent": 0,  # non-LLM spans (recipe-KB / specialist intel / forge / gemm)
+            "kb_spans_sent": 0,  # non-LLM spans (recipe-KB / specialist intel / gemm)
             "recipe_audit_read": 0,  # recipe_snapshot/.audit.jsonl read rows swept
             "recipe_write_audit_read": 0,  # of which were recipe-KB writes
             "specialist_intel_read": 0,  # specialist_intel.jsonl rows swept
-            "forge_steps_read": 0,  # forge_steps.jsonl rows swept
             "gemm_tuning_read": 0,  # gemm_tuning.jsonl rows swept
             "trajectory_spans_sent": 0,  # closed trajectory spans + point events projected
             "errors": 0,  # swallowed send failures
@@ -329,7 +292,7 @@ class LangfuseEmitter:
         # What earlier legs already handed to the SDK. A resumed leg reports into the same trace, so it starts after
         # these. The SDK's flush does not report a failed export, so "handed to the SDK" is all they can record.
         persisted = read_receipt(self.session_dir) or {}
-        self._rows_sent: dict[str, int] = _persisted_rows_sent(self.session_dir, persisted)
+        self._rows_sent: dict[str, int] = _cursor_entries(persisted.get("rows_sent"))
         decisions_sent = persisted.get("decisions_sent")
         self._decisions_sent: set[str] = set(map(str, decisions_sent)) if isinstance(decisions_sent, list) else set()
         # Live-status mirror throttle: last pushed signature + monotonic ts, so a snapshot is sent only on-change or
@@ -376,7 +339,7 @@ class LangfuseEmitter:
                 self._trace_id,
             )
             return True
-        except Exception:
+        except _SDK_FAILURES:
             self._disabled_reason = "init_failed"
             log.warning("langfuse: client init failed; live push disabled.", exc_info=True)
             return False
@@ -555,7 +518,7 @@ class LangfuseEmitter:
             else:
                 self._counts["generations_token_only"] += 1
             return True
-        except Exception:  # isolation boundary: one Langfuse generation
+        except _SDK_FAILURES:  # an SDK call the installed Langfuse rejects
             self._counts["errors"] += 1
             log.debug("langfuse: emit generation failed", exc_info=True)
             return False
@@ -573,7 +536,6 @@ class LangfuseEmitter:
         kb_backfills: dict[str, tuple[Callable[[Path], Path], str, str, _SpanBuilder]] = {
             "recipe_kb_audit": (recipe_snapshot_audit_jsonl, "recipe_audit_read", "recipe_kb", self._recipe_audit_span),
             "specialist_intel": (specialist_intel_path, "specialist_intel_read", "specialist", _specialist_intel_span),
-            "forge_steps": (forge_steps_path, "forge_steps_read", "forge", _forge_step_span),
             "gemm_tuning": (gemm_tuning_steps_path, "gemm_tuning_read", "gemm_tuning", _gemm_tuning_span),
         }
         steps: dict[str, Callable[[], None]] = {

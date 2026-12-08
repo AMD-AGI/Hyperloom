@@ -24,7 +24,7 @@ from hyperloom_multibranch.rulegate.accuracy import BaselineAccuracyError
 from hyperloom_multibranch.rulegate.cache_states import with_cache_states
 from hyperloom_multibranch.rulegate.readings import UnreadableResult
 from hyperloom_multibranch.rulegate.regression import ended
-from hyperloom_multibranch.rulegate.rules import Rule, repeats, retest_request
+from hyperloom_multibranch.rulegate.rules import Rule, repeats, retest_request, root_values
 
 
 class GateBlackboard(RecordSearch, SnapshotQuery, CommitQuery, GateRecords, Protocol):
@@ -62,12 +62,13 @@ class GateService:
         first = await self._measured(request_id)
         recorded = await self._blackboard.recorded_value(first.request.parent_commit)
         parent = recorded.values
+        root = await root_values(self._blackboard, first)
         with _judgeable():
-            judgement = await self._rule.first(first, parent)
+            judgement = await self._rule.first(first, parent, root)
         if judgement.verdict is Verdict.NEEDS_CONFIRM:
             retest = await self._measured(await self._retest_of(first))
             with _judgeable():
-                judgement = await self._rule.retest(judgement, retest, parent)
+                judgement = await self._rule.retest(judgement, retest, parent, root)
         return await self._flagged(judgement, recorded)
 
     async def _flagged(self, judgement: Judgement, recorded: RecordedValue) -> Judgement:

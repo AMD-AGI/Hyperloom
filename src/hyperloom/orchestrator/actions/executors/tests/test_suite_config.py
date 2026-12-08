@@ -78,8 +78,8 @@ _POINT_ENV = {
     "ROCR_VISIBLE_DEVICES": "4,5",
     "HIP_VISIBLE_DEVICES": "0,1",
 }
-#: The guard's hold on each framework's own ready timeout; ATOM has none.
-_SGLANG_READY = {"SGLANG_WARMUP_TIMEOUT": str(READY_TIMEOUT_SEC)}
+#: The guard's hold on each framework's own ready timeout, and on SGLang's wait for core dumps; ATOM has neither.
+_SGLANG_READY = {"SGLANG_WARMUP_TIMEOUT": str(READY_TIMEOUT_SEC), "SGLANG_CUDA_COREDUMP_BEFORE_CRASH": "0"}
 _VLLM_READY = {"VLLM_ENGINE_READY_TIMEOUT_S": str(READY_TIMEOUT_SEC)}
 #: (server command under the framework python, argv after it, server environment) per framework and board.
 _LAUNCH = {
@@ -348,12 +348,12 @@ def _profile_point(framework: str, **envs: str) -> dict:
 
 
 def test_a_sglang_profile_point_opens_the_window_its_start_body_bounds() -> None:
-    body = {"shape_discovery": True, "detailed_annotations": True, "start_step": 40, "num_steps": 16}
+    body = {"detailed_annotations": True, "start_step": 40, "num_steps": 16}
     config = suite_config(_profile_point("sglang", PROFILE_EXTRA_BODY=json.dumps(body)), _base("sglang"), _settings())
 
     profile = config.profile
     assert (profile.enabled, profile.num_prompts, profile.delay_iters, profile.max_iters) == (True, 96, 40, 16)
-    assert profile.start_body == {"shape_discovery": True, "detailed_annotations": True}
+    assert profile.start_body == {"detailed_annotations": True}
     assert {"PROFILE", "PROFILE_EXTRA_BODY"}.isdisjoint(config.server.user.env_set)
     assert SuiteConfig.from_document(json.loads(json.dumps(config.to_document()))) == config
 

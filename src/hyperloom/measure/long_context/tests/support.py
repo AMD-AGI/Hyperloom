@@ -14,29 +14,30 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import socket
 import tempfile
 import threading
 import time
 import zlib
 from collections import Counter
 from collections.abc import Callable, Collection
-from http.server import BaseHTTPRequestHandler
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from hyperloom.contracts.long_context import PROMPT_OK
 from hyperloom.measure.long_context.outputs import PromptEntry, RunFacts, write_outputs
 from hyperloom.measure.long_context.plan import LONG_CONTEXT_DIR, OUTPUTS_FILE, LongContextPlan
 from hyperloom.measure.long_context.prompts import PER_TASK, TASKS
-from hyperloom.measure.long_context.rounds import CheckServer, run_long_context
+from hyperloom.measure.long_context.rounds import run_long_context
 from hyperloom.measure.long_context.staging import stage_entry
 from hyperloom.measure.long_context.tasks import build_prompts
-from hyperloom.measure.short_prompts.tests.support import LocalServer, free_port
 
 __all__ = [
     "LENGTH",
     "MODEL",
     "PROMPTS",
     "FakeServer",
+    "LocalServer",
     "encode",
     "free_port",
     "outputs_files",
@@ -50,6 +51,62 @@ LENGTH = 2048
 PROMPTS = PER_TASK * len(TASKS)
 NIAH, TRACKING, WORDS = "niah", "tracking", "words"
 _COMMON = 5
+
+
+class _Http(ThreadingHTTPServer):
+    """A burst of requests at once needs more than the default backlog of 5."""
+
+    request_queue_size = 128
+    daemon_threads = True
+
+    def handle_error(self, request, client_address) -> None:  # a client that gave up is not an error here
+        return
+
+
+#: The endpoint sglang drops its prefix cache at (its HTTP server's ``/flush_cache``), as the server defines it.
+SGLANG_FLUSH = "/flush_cache"
+
+
+class LocalServer:
+    """A threaded HTTP server on a free local port with ``handler`` as its request handler, started by ``with``. It also
+    answers sglang's ``POST /flush_cache`` with 200 and counts the calls in ``flushes``."""
+
+    def __init__(self, handler: type[BaseHTTPRequestHandler], port: int = 0) -> None:
+        self.flushes = 0
+        outer = self
+
+        class Flushing(handler):  # type: ignore[valid-type, misc]
+            def do_POST(self) -> None:
+                if self.path != SGLANG_FLUSH:
+                    super().do_POST()  # type: ignore[misc]
+                    return
+                outer.flushes += 1
+                self.send_response(200)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+        self._http = _Http(("127.0.0.1", port), Flushing)
+        self._thread = threading.Thread(target=self._http.serve_forever, daemon=True)
+
+    @property
+    def base_url(self) -> str:
+        return f"http://127.0.0.1:{self._http.server_address[1]}"
+
+    def __enter__(self) -> LocalServer:
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self._http.shutdown()
+        self._http.server_close()
+        self._thread.join(timeout=5)
+
+
+def free_port() -> int:
+    """A port nothing listens on now."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return int(probe.getsockname()[1])
 
 
 def encode(text: str) -> list[int]:
@@ -177,7 +234,7 @@ def outputs_files(
     with tempfile.TemporaryDirectory() as scratch:
         if served is not None and served < plan.needed_context:
             asyncio.run(
-                run_long_context(plan, prompt_set(plan.length), _NoServer(), Path(scratch), server=CheckServer(served))
+                run_long_context(plan, prompt_set(plan.length), _NoServer(), Path(scratch), served_context=served)
             )
             path = Path(scratch) / LONG_CONTEXT_DIR / OUTPUTS_FILE
         else:

@@ -1,8 +1,8 @@
 ---
 myst:
     html_meta:
-        "description": "Learn about TraceLens, Hyperloom's trace analysis library. Covers hierarchical GPU performance breakdowns, roofline modeling, multi-GPU analysis, and trace comparison."
-        "keywords": "TraceLens, Hyperloom, GPU performance, trace analysis, roofline modeling, PyTorch profiler, JAX, rocprofv3, AMD GPU, ROCm, benchmarking, LLM inference, vLLM, SGLang"
+        "description": "Learn how Hyperloom uses TraceLens: an optional reference perf report written beside Hyperloom's own trace digest."
+        "keywords": "TraceLens, Hyperloom, GPU performance, trace analysis, roofline modeling, PyTorch profiler, AMD GPU, ROCm, LLM inference, vLLM, SGLang"
 ---
 # TraceLens
 
@@ -10,45 +10,24 @@ TraceLens is a Python library focused on automating analysis from trace
 files. It turns raw PyTorch, JAX, or rocprofv3 traces into hierarchical
 performance breakdowns, roofline metrics, and multi-GPU communication analysis.
 
-Within Hyperloom, TraceLens is the profiling brain of the workload
-understanding stage: it consumes traces collected by
-[InferenceSuite](../reference/inference-suite.md) profile rounds, captures bottlenecks, and derives the roofline targets that seed the
-optimization search tree.
-
 - **Source**: <https://github.com/AMD-AGI/TraceLens>
 - **License**: MIT
 
 ## Role in Hyperloom
 
-The orchestration runtime enters TraceLens through two paths:
-
-- The kernel request path:
-  `src/hyperloom/orchestrator/kernel/request_handlers.py` dispatches
-  `trace_analyze` requests to
-  `src/hyperloom/orchestrator/actions/executors/trace_analyze.py`, which runs
-  `python -m hyperloom.orchestrator.trace_analysis.tracelens_analysis` as a subprocess.
-  That module itself imports and calls `run_tracelens_skill` (the skill runner)
-  internally under the agent route — the runner is not a separate subprocess
-  dispatched by the orchestrator.
-- The composite roofline action: `RooflineExecutor`
-  (`src/hyperloom/orchestrator/actions/executors/roofline.py`) is an atomic
-  `profile` + `trace_analyze` pipeline that first profiles the workload in an
-  InferenceSuite profile round, then calls `trace_analyze_handler()` directly on the trace.
-
-Before profiling, Hyperloom lays TraceLens's runtime patch for vLLM/SGLang in a
-copy of the installed package on the host's local disk and puts that copy first
-on the profiled server's `PYTHONPATH`, through
-`src/hyperloom/orchestrator/actions/executors/_server_patcher.py` and the
-workload environment helpers; the installed tree, which every other test and
-session imports, is never written. Each account lays its copies in a directory
-of its own that only it can write, and reuses a copy only when it laid it and no
-one else can write it; with vLLM's image source checkout
-(`HYPERLOOM_VLLM_IMAGE_SOURCE=1`) the copy mirrors that checkout. A profile test
-whose rebuilt framework the patch cannot be laid in runs without it, and its
-notes and points say so (`profile_patch_not_laid`,
-`HYPERLOOM_TRACELENS_PATCH_STATUS=unavailable`). The generated report feeds the roofline ceilings
-and bottleneck list used to score candidate optimizations. See
-[Hyperloom optimization loop](../conceptual/optimization-loop.md).
+Hyperloom analyses its profile traces with its own trace digest (see
+[Kernel execution path](../reference/kernel-execution-path.md)); nothing in a
+session needs TraceLens. With `HYPERLOOM_TRACELENS_REPORT=1`, install.sh clones
+TraceLens (`TRACELENS_ROOT`), and every digest, in a single-branch or a
+multi-branch session, also starts TraceLens's analysis of the same rank trace
+in the background (`src/hyperloom/orchestrator/trace_analysis/tracelens/`). A
+single-branch report takes TraceLens's `agent` route by default, as the
+analysis did before the digest, and writes the `analysis.md` GEAK's profiler
+reads; a multi-branch report takes the no-model route. The report lands in
+`tracelens/` beside the digest's files, with its outcome in
+`tracelens/status.json`. No Hyperloom decision reads it, and a report still
+running after an hour is stopped. See
+[Optional TraceLens report](../reference/environment-variables/env-vars-tracelens-report.md).
 
 ## TraceLens documentation
 

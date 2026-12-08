@@ -17,7 +17,6 @@ from hyperloom.common.failure_signature import FailureSignature
 from hyperloom.inference_optimizer.breakdown.stop_reasons import HOST_GPUS_UNAVAILABLE
 from hyperloom.orchestrator.bringup import observation_summary
 from hyperloom.orchestrator.state._shared_state.enablement_round import EnablementRound
-from hyperloom.orchestrator.state.round_store import RoundRequest
 from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom.orchestrator.state.task_registry import Task, TaskSpec, create_in_cursor
 
@@ -112,7 +111,6 @@ def test_build_params_threads_eval_origin_carriers(tmp_path):
     fake.shared_state.enablement.origin = "eval"
     fake.shared_state.enablement.accuracy_floor = 0.3
     fake.shared_state.enablement.probe_config_path = "/runs/baseline/materialized.yaml"
-    fake.shared_state.enablement.eval_definition_digest = "sha256:abc123"
     params = fake.enablement_params.build_enablement_specialist_params(_MISSING_ARCH_LOG)
     assert params is not None
     assert params["enablement_origin"] == "eval"
@@ -182,7 +180,7 @@ async def _hold_round(fake, holder: str, *, holder_state: str = ""):
         await _seed_task(fake, holder, kind="specialist", state=holder_state)
     acquired = await fake.rounds.open(
         f"enablement-{holder}",
-        RoundRequest(now_unix=time.time(), request_id=f"seed:{holder}"),
+        now_unix=time.time(),
         holder_task_id=holder,
         lease_sec=3600.0,
     )
@@ -206,7 +204,6 @@ def _enqueue_self(tmp_path, **state_kw):
         enablement_mode=state_kw.get("enablement_mode", "all"),
         enablement=EnablementRound(
             succeeded=state_kw.get("enablement_succeeded", False),
-            human_review_logged=state_kw.get("enablement_human_review_logged", []),
             kept_patches=state_kw.get("enablement_kept_patches", []),
             launch_log=state_kw.get("enablement_launch_log", _MISSING_ARCH_LOG),
             origin=state_kw.get("enablement_origin", ""),
@@ -215,7 +212,6 @@ def _enqueue_self(tmp_path, **state_kw):
             accepted_config_path=state_kw.get("enablement_accepted_config_path", ""),
             accepted_config=state_kw.get("enablement_accepted_config", {}),
             accuracy_floor=state_kw.get("enablement_accuracy_floor", 0.0),
-            eval_definition_digest=state_kw.get("enablement_eval_definition_digest", ""),
             active_runtime=state_kw.get("enablement_active_runtime", {}),
             revalidation_task_id=state_kw.get("enablement_revalidation_task_id", ""),
             revalidation_generation=state_kw.get("enablement_revalidation_generation", 0),
@@ -632,11 +628,7 @@ async def test_rearm_kept_stores_accepted_config(tmp_path):
 
 @pytest.mark.asyncio
 async def test_rearm_kept_dedupes_the_accepted_server_args(tmp_path):
-    """A KEEP bench composing two rounds that each named a flag is stored with one occurrence.
-
-    The bench's own effective config carries the repeat, and this config is
-    published verbatim into the setting script an operator copies.
-    """
+    """A KEEP bench composing two rounds that each named a flag is stored with one occurrence."""
     fake = _enqueue_self(tmp_path, enablement_origin="eval")
     await _hold_round(fake, "spec-1")
     await fake.enablement_lane.maybe_rearm_enablement(
@@ -700,7 +692,6 @@ async def test_rearm_kept_replaces_the_observations_a_probe_could_not_make(tmp_p
     fake = _enqueue_self(tmp_path)
     fake.shared_state.enablement.environment_closure = {"distributions": {"torch": "2.6"}}
     fake.shared_state.enablement.installed_versions_at_keep = {"torch": "2.6"}
-    fake.shared_state.enablement.launch_evidence = {"recipe_digest": "sha256:old"}
 
     await fake.enablement_lane.maybe_rearm_enablement(
         {"status": "kept", "enablement": True, "specialist_task_id": "spec-1"}
@@ -708,22 +699,6 @@ async def test_rearm_kept_replaces_the_observations_a_probe_could_not_make(tmp_p
 
     assert fake.shared_state.enablement.environment_closure == {}
     assert fake.shared_state.enablement.installed_versions_at_keep == {}
-    assert fake.shared_state.enablement.launch_evidence == {}
-
-
-@pytest.mark.asyncio
-async def test_rearm_kept_leaves_the_accepted_stack_records_a_round_did_not_touch(tmp_path):
-    """Stack identity accumulates: a round contributing none clears none."""
-    fake = _enqueue_self(tmp_path)
-    fake.shared_state.enablement.roots = [{"id": "r1", "path": "/fr"}]
-    fake.shared_state.enablement.base_sha = "a" * 40
-
-    await fake.enablement_lane.maybe_rearm_enablement(
-        {"status": "kept", "enablement": True, "specialist_task_id": "spec-1"}
-    )
-
-    assert fake.shared_state.enablement.roots == [{"id": "r1", "path": "/fr"}]
-    assert fake.shared_state.enablement.base_sha == "a" * 40
 
 
 @pytest.mark.asyncio
@@ -1051,7 +1026,7 @@ def test_build_params_notes_prior_patches_for_mandate(tmp_path):
 
 @pytest.mark.asyncio
 async def test_enqueue_dispatches_for_unknown_nonblank_log(monkeypatch, tmp_path):
-    """Q1: a non-blank UNKNOWN failure DISPATCHES (never wedges in human_review)."""
+    """Q1: a non-blank UNKNOWN failure DISPATCHES."""
     from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
 
     monkeypatch.setattr(mne, "is_multi_node", lambda: False)
@@ -1061,11 +1036,6 @@ async def test_enqueue_dispatches_for_unknown_nonblank_log(monkeypatch, tmp_path
     rows = await _queued_of_kind(fake, "specialist")
     assert [r.task_id for r in rows] == [tid]
     assert rows[0].params["enablement"] is True
-    # No human-review dead-end for a non-blank log.
-    reviews = [
-        m for m in await fake.bus.tail(topic="observation") if m.payload.get("kind") == "enablement_needs_human_review"
-    ]
-    assert reviews == []
 
 
 @pytest.mark.asyncio
@@ -1409,7 +1379,7 @@ async def test_rearm_advanced_merges_args_by_flag_not_substring(tmp_path):
 @pytest.mark.asyncio
 async def test_rearm_advanced_stacks_artifacts(monkeypatch, tmp_path):
     """Artifacts applied in an advanced round must be recorded in kept_artifacts,
-    which feeds the next round's mandate note and the replay script."""
+    which feeds the next round's mandate note."""
     fake = _enqueue_self(tmp_path)
     art = {
         "target": "/sgl-workspace/sglang/srt/server_args.py",

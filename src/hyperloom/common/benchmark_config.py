@@ -15,6 +15,8 @@ from typing import Any, Mapping
 import yaml
 
 BENCHMARK_CONFIG_ENV = "HYPERLOOM_BENCHMARK_CONFIG"
+#: The JSONL file of real prompts a fixed round sends in place of InferenceX's random ones.
+DATASET_PATH_ENV = "DATASET_PATH"
 
 _BLOCK = "benchmark"
 _AGENTX = "agentx"
@@ -122,17 +124,25 @@ class BenchmarkPoint:
     def sweeps_on_cold_servers(self) -> bool:
         """Whether each level of a concurrency sweep of this point runs on a server booted for that level alone.
 
-        An AgentX replay sends every level the same trace corpus with the same seed, so a level benched on a server
-        another level warmed reads its prefix and KV cache, and is not comparable with a test that booted its own.
+        An AgentX replay sends every level the same trace corpus with the same seed, and a point that names a
+        ``DATASET_PATH`` sends every level the whole prompt file with one seed. A level benched on a server another
+        level fed reads what that level left (its prefix cache, a draft's n-gram table), and is not comparable with a
+        test that booted its own.
         """
-        return self.agentx
+        return self.agentx or self.sends_prompt_dataset
+
+    @property
+    def sends_prompt_dataset(self) -> bool:
+        """Whether a fixed round of this point sends the prompts of its ``DATASET_PATH`` file; an AgentX replay sends
+        its traces whatever that names."""
+        return not self.agentx and bool(str(self.envs.get(DATASET_PATH_ENV) or "").strip())
 
     @property
     def holds_accuracy_checks(self) -> bool:
-        """Whether a test of this point keeps its server up after its rounds for the short-prompt and long-context checks.
+        """Whether a test of this point keeps its server up after its rounds for the long-context check.
 
-        An AgentX test holds none for them: its short-prompt check is recorded as not held, and a long-context check it
-        plans runs apart, bounded, after its measured round (``measure.local``), on that server or on a check server.
+        An AgentX test holds none for it: the toolbox plans no check for one, and a check it carries is recorded as not
+        held.
         """
         return not self.agentx
 

@@ -58,6 +58,12 @@ COORDINATOR_OWNED_KERNEL_REQUEST_KINDS: frozenset[str] = frozenset(
 )
 
 
+# Request kinds an agent may send the kernel agent: every kind the tables above name, less the Coordinator's own lanes.
+AGENT_REQUESTABLE_KERNEL_REQUEST_KINDS: frozenset[str] = (
+    frozenset(REQUEST_KIND_TO_OWNED_ACTION) - COORDINATOR_OWNED_KERNEL_REQUEST_KINDS
+)
+
+
 # Coordinator-managed actions that agents should not directly propose.
 COORDINATOR_INTERNAL_ACTIONS: frozenset[str] = frozenset(
     {
@@ -217,7 +223,7 @@ ACTION_CATALOGUE: Mapping[str, ActionMetadata] = MappingProxyType(
             lease_ttl_sec=2700,
             requires_lanes=("profile_lane",),
             description=(
-                "Coordinator-internal: lightweight roofline alternative — torch_profiler trace only, no analysis.md. "
+                "Coordinator-internal: lightweight roofline alternative — torch_profiler trace only, no trace digest. "
                 "Enqueued when ``--no-enable-roofline``; LLM-proposed delegate is denied."
             ),
         ),
@@ -262,7 +268,7 @@ ACTION_CATALOGUE: Mapping[str, ActionMetadata] = MappingProxyType(
             lease_ttl_sec=2700,
             requires_lanes=("profile_lane",),
             description=(
-                "Composite action: runs profile + trace_analyze atomically to produce a fresh TraceLens analysis.md "
+                "Composite action: runs profile + trace_analyze atomically to produce a fresh trace digest "
                 "snapshot. Required prerequisite for explore."
             ),
         ),
@@ -317,6 +323,7 @@ ACTION_CATALOGUE: Mapping[str, ActionMetadata] = MappingProxyType(
 __all__ = [
     "ACTION_CATALOGUE",
     "ActionMetadata",
+    "AGENT_REQUESTABLE_KERNEL_REQUEST_KINDS",
     "COORDINATOR_INTERNAL_ACTIONS",
     "FULL_ENABLED_ACTIONS",
     "KERNEL_ACTION_REQUEST_KINDS",

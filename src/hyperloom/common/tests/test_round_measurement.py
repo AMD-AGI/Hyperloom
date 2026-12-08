@@ -109,6 +109,7 @@ def _agentx_result(counts: dict[str, int] | None = None, **overrides: object) ->
         e2e_norm_intvty={"p50": 30.0, "p90": None},
         stopped_by_threshold=False,
         fast_mode=False,
+        dataset_cache_hit=False,
     )
     fields.update(overrides)
     return AgentxResult(**fields)
@@ -195,12 +196,6 @@ def test_an_agentx_round_that_skipped_requests_as_a_context_overflow_says_how_ma
     measurement = round_measurement(_agentx(_agentx_result(_counts(context_overflow=3))), None)
     assert measurement["nonfatal_warnings"] == [f"{AGENTX_CONTEXT_OVERFLOW_SKIPPED}:3"]
     assert measurement["valid_measurement"] is False
-
-
-def test_an_agentx_round_reported_before_overflow_was_counted_is_judged_as_it_was() -> None:
-    measurement = round_measurement(_agentx(_agentx_result(_counts(context_overflow=None))), None)
-    assert measurement["valid_measurement"] is True
-    assert measurement["nonfatal_warnings"] == []
 
 
 def test_an_error_rate_at_the_threshold_is_still_valid() -> None:

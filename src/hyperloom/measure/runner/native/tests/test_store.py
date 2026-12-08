@@ -25,6 +25,7 @@ from hyperloom.measure.runner.native.service import Staged, ensure_build
 from hyperloom.measure.runner.native.tests._native import BUILDER_IMAGE, OTHER_IMAGE
 from hyperloom.measure.jit.store import BLOBS_DIR
 from hyperloom.measure.tests._recipes import IMAGE
+from hyperloom_common.tests.fs_modes import umasked
 
 INPUTS = BuildInputs(IMAGE, BUILDER_IMAGE, "fakepkg", "gfx942", "e" * 64, "fake/1")
 PAYLOAD = b"\x7fELF payload"
@@ -102,11 +103,8 @@ def test_the_key_lock_is_the_runner_caches_lock_writable_by_the_group_and_never_
     # A store set up to be shared: setgid, group-writable, not writable by others.
     (tmp_path / "store").mkdir()
     (tmp_path / "store").chmod(0o2775)
-    umask = os.umask(0o022)
-    try:
+    with umasked(0o022):
         _publish(store, key, tmp_path)
-    finally:
-        os.umask(umask)
     assert stat.S_IMODE(store.lock_path(INPUTS).stat().st_mode) == 0o664
 
     other = replace(INPUTS, native_digest="f" * 64)
@@ -125,11 +123,8 @@ def test_the_key_lock_stays_private_in_a_store_not_set_up_to_be_shared(
 ) -> None:
     (tmp_path / "store").mkdir()
     (tmp_path / "store").chmod(mode)
-    umask = os.umask(0o022)
-    try:
+    with umasked(0o022):
         _publish(store, key, tmp_path)
-    finally:
-        os.umask(umask)
     assert stat.S_IMODE(store.lock_path(INPUTS).stat().st_mode) == 0o644
 
 

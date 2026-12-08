@@ -17,12 +17,13 @@ from typing import Any
 
 from .._internal import infera_support
 from .._internal.env_safety import filter_forward_env
+from .._internal.graph_captures import drop_graph_captures
 from .._internal.log import info, warn, err
 from .._internal.server_args_safety import ServerArgsRejected, validate_server_args
 from .._internal.ssh_client import RemoteScript
 from .. import cluster_access as _mn_cli
 from .._internal.pd_handoff import is_ssh_backed
-from ..pod_entrypoints import KERNEL_NODE_OPS_DEPS, LAUNCHER_DEPS, SHAPE_GATE_DEPS, extract_pod_json
+from ..pod_entrypoints import KERNEL_NODE_OPS_DEPS, LAUNCHER_DEPS, extract_pod_json
 from ..pod_entrypoints import read_bundled_pod_python_script, read_pod_script
 
 
@@ -59,7 +60,7 @@ def _infera_require_state() -> dict[str, Any]:
 
 # Env-var prefixes forwarded from the controller's os.environ to the SSH-launched framework child (sandbox-side tuning
 # vars not present in the pod container env and not recovered from pid1).
-_FORWARD_ENV_PREFIXES = ("MORI_", "SGLANG_MORI_", "SGLANG_DISAGGREGATION_")
+_FORWARD_ENV_PREFIXES = ("MORI_", "SGLANG_MORI_", "SGLANG_DISAGGREGATION_", "MC_")
 
 
 def _collect_forward_env() -> dict[str, str]:
@@ -71,16 +72,6 @@ def _collect_forward_env() -> dict[str, str]:
     trace_dir = os.environ.get("HYPERLOOM_MN_PROFILE_TRACE_DIR", "").strip()
     if trace_dir and "SGLANG_TORCH_PROFILER_DIR" not in fwd:
         fwd["SGLANG_TORCH_PROFILER_DIR"] = trace_dir
-    # Forward no-patch shape-discovery config; the pod-side launcher sets
-    # PYTHONPATH itself (it is blocked from SSH forwarding).
-    for _shape_key in (
-        "TRACELENS_ROOT",
-        "TRACELENS_SHAPE_DISCOVERY",
-        "HYPERLOOM_SGLANG_VERSION_PIN",
-    ):
-        _shape_val = os.environ.get(_shape_key, "").strip()
-        if _shape_val and _shape_key not in fwd:
-            fwd[_shape_key] = _shape_val
     # Explicit per-variant overrides are forwarded verbatim regardless of prefix and take precedence over
     # prefix-matched values for the same key; the unsets are applied first so an override can reinstate a key.
     overrides = _mn_cli.per_round_forward_overrides()
@@ -114,6 +105,11 @@ class _FanoutOptions:
     print_logs: bool
 
 
+def _ssh_timeout_record(ip: str, port: int) -> dict[str, Any]:
+    """The fan-out result of a pod whose SSH command timed out."""
+    return {"podIP": ip, "sshPort": port, "rc": 124, "error": "timeout"}
+
+
 def _infera_fanout_launch(
     state: dict[str, Any],
     launch_args: str,
@@ -144,7 +140,7 @@ def _infera_fanout_launch(
             )
         except subprocess.TimeoutExpired:
             warn(f"{label}: {ip}:{port} timed out after {poll_timeout}s")
-            results.append({"podIP": ip, "sshPort": port, "rc": 124, "error": "timeout"})
+            results.append(_ssh_timeout_record(ip, port))
             rc_total = 1
             continue
         parsed = extract_pod_json(cp.stdout or "")
@@ -370,6 +366,36 @@ def _record_last_restart(state: dict[str, Any], args: argparse.Namespace, framew
     state["last_restart_forward_env"] = _mn_cli.per_round_forward_overrides()
 
 
+def _infera_ensure_frontend(state: dict[str, Any], model: str) -> tuple[int, list[dict]]:
+    """Start the frontend on each router pod that has none running and wait for its port; a running frontend is left
+    as is.
+
+    Each frontend listens on its pod's :func:`infera_support.frontend_port` for ``service_url``; a pod whose frontend
+    does not listen in time fails with its log tail.
+    """
+    timeout = infera_support.INFERA_FRONTEND_READY_S + 30
+    service_url = str(state.get("service_url") or "")
+    rc_total = 0
+    results: list[dict] = []
+    for target in infera_support.role_ssh_targets(state, "router"):
+        ip = str(target["podIP"])
+        ssh_port = int(target.get("sshPort") or _mn_cli._infera_default_ssh_port(state))
+        payload = infera_support.frontend_ensure_payload(infera_support.frontend_port(ip, service_url), model)
+        info(f"ensure-frontend: ssh -> {ip}:{ssh_port}")
+        try:
+            cp = _mn_cli._infera_ssh_bash_with_env(state, ip, payload, timeout=timeout, port=ssh_port)
+        except subprocess.TimeoutExpired:
+            results.append(_ssh_timeout_record(ip, ssh_port))
+            rc_total = 1
+            continue
+        rec: dict[str, Any] = {"podIP": ip, "sshPort": ssh_port, "rc": cp.returncode}
+        if cp.returncode != 0:
+            rec["stderr"] = (cp.stderr or "")[-1500:]
+            rc_total = 1
+        results.append(rec)
+    return rc_total, results
+
+
 def _infera_restart_server(args: argparse.Namespace) -> int:
     """Infera restart: SSH fan-out launch_infera_node.py to every worker pod."""
     state = _infera_require_state()
@@ -412,18 +438,22 @@ def _infera_restart_server(args: argparse.Namespace) -> int:
                 f"infera resume: same config (framework={framework} model={args.model} "
                 f"tp={args.tp} pd_mode={pd_mode}) and all pods alive; skipping kill+launch"
             )
+            rc, frontend = _infera_ensure_frontend(state, args.model)
             print(
                 json.dumps(
-                    {"backend": "infera", "pd_mode": pd_mode, "rc": 0, "resumed": True},
+                    {"backend": "infera", "pd_mode": pd_mode, "rc": rc, "resumed": True, "router": frontend},
                     indent=2,
                 )
             )
-            return 0
+            return 0 if rc == 0 else 1
 
+    drop_graph_captures()
     if pd_mode == "disaggregated":
         rc_total, all_results = _infera_launch_pd_groups(state, args, framework, kv, fanout)
     else:
         rc_total, all_results = _infera_launch_workers(state, args, framework, fanout)
+    rc, all_results["router"] = _infera_ensure_frontend(state, args.model)
+    rc_total = rc_total or rc
 
     _record_last_restart(state, args, framework, pd_mode)
     _mn_cli._save_state(state)
@@ -490,84 +520,6 @@ def _infera_ssh_node_op(
         "podIP": ip,
         "sshPort": port,
     }
-
-
-def _report_tracelens_patch(per_pod: list[dict], failures: list[dict]) -> int:
-    """Print the apply-tracelens-patch fan-out result as JSON and return its exit code."""
-    overall = "applied" if not failures else "failed"
-    if overall == "applied" and all(r.get("status") == "skipped" for r in per_pod):
-        overall = "skipped"
-    print(
-        json.dumps(
-            {
-                "command": "apply-tracelens-patch",
-                "backend": "infera",
-                "status": overall,
-                "per_pod": per_pod,
-                "failures": failures,
-            },
-            indent=2,
-            sort_keys=True,
-        )
-    )
-    return 0 if not failures else 1
-
-
-def _infera_apply_tracelens_patch(args: argparse.Namespace) -> int:
-    """Infera apply-tracelens-patch: SSH fan-out the TraceLens SGLang patch set to every GPU pod via ``apply_tracelens_patch_multinode.py --local``."""
-    state = _infera_require_state()
-    tracelens_root = args.tracelens_root or os.environ.get("TRACELENS_ROOT", "").strip()
-    if not tracelens_root:
-        err(
-            "apply-tracelens-patch (infera) requires --tracelens-root or "
-            "$TRACELENS_ROOT (an NFS path visible from every GPU pod)"
-        )
-        return _mn_cli.EXIT_CONFIG_ERROR
-    gpu_targets = infera_support.gpu_ssh_targets_from_state(state)
-    script = read_bundled_pod_python_script("apply_tracelens_patch_multinode.py", SHAPE_GATE_DEPS)
-    op_args = f"--local --tracelens-root {shlex.quote(str(tracelens_root))}"
-    if args.sglang_version_pin:
-        op_args += f" --sglang-version-pin {shlex.quote(str(args.sglang_version_pin))}"
-    patch_set = getattr(args, "patch_set", None)
-    if patch_set:
-        op_args += f" --patch-set {shlex.quote(str(patch_set))}"
-    timeout = _mn_cli._poll_timeout_from_args(args)
-    per_pod: list[dict] = []
-    failures: list[dict] = []
-    # Pod-side interpreter: sglang lives in /opt/venv on the canonical ROCm sglang-infera images; /usr/bin/python3
-    # lacks sglang so _apply_on_pod's `import sglang` fails with "No module named 'sglang'".
-    pod_python = os.environ.get("HYPERLOOM_MN_POD_PYTHON", "/opt/venv/bin/python")
-    for target in gpu_targets:
-        ip = target["podIP"]
-        port = int(target.get("sshPort") or _mn_cli._infera_default_ssh_port(state))
-        info(f"apply-tracelens-patch (infera): ssh -> {ip}:{port}")
-        try:
-            cp = _mn_cli._infera_ssh_run_script(
-                state,
-                ip,
-                RemoteScript(script, pod_python, op_args),
-                timeout=timeout,
-                port=port,
-            )
-        except subprocess.TimeoutExpired:
-            failures.append({"host": ip, "sshPort": port, "error": f"timeout after {timeout}s"})
-            continue
-        parsed = extract_pod_json(cp.stdout) or {}
-        pods = parsed.get("per_pod")
-        if str(parsed.get("status")) in ("applied", "skipped") and pods:
-            for r in pods:
-                r["host"] = ip
-                per_pod.append(r)
-        else:
-            failures.append(
-                {
-                    "host": ip,
-                    "sshPort": port,
-                    "error": parsed.get("error") or cp.stderr[-800:] or "unknown",
-                    "rc": cp.returncode,
-                }
-            )
-    return _report_tracelens_patch(per_pod, failures)
 
 
 def _infera_apply_patch(args: argparse.Namespace) -> int:

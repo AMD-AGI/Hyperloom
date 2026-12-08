@@ -75,7 +75,7 @@ body:
     attributes:
       label: Short Summary
       description: One-sentence description of the issue
-      placeholder: "Example: Agent hangs after TraceLens analysis on MI355X with Qwen3-30B-A3B"
+      placeholder: "Example: Agent hangs after trace analysis on MI355X with Qwen3-30B-A3B"
     validations:
       required: true
 
@@ -142,7 +142,7 @@ body:
       placeholder: |
         - results.tsv:
         - Profiler trace (.pt.trace.json):
-        - TraceLens trace:
+        - Trace digest (digest.md / trace_digest.json):
     validations:
       required: false
 

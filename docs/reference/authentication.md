@@ -60,7 +60,7 @@ checkout another account can write:
 Shell environment variables always win over `.env`.
 Both the inference optimizer CLI dotenv loader and
 `src/hyperloom/inference_optimizer/assets/install.sh` honor this rule. Do *not*
-manually `source .env` from chat — it inverts the precedence and can
+manually `source .env` from chat: it inverts the precedence and can
 overwrite an exported key with a stale value from disk.
 
 A key is considered "set" in `.env` if the line is uncommented and the
@@ -155,7 +155,7 @@ it.
 
 ## LLM gateway credentials
 
-A provider side is configured by **both** its base URL and its own key. Exactly
+A provider side is configured by both its base URL and its own key. Exactly
 three shapes are accepted; anything else fails preflight.
 
 | Shape | Set | Effect |
@@ -184,7 +184,7 @@ Downstream tooling reads the side it belongs to:
   generated `~/.claude/config.json` primary key.
 
 There are no internal key slots in `.env` to fill: each side's credential
-travels under its own name. Preflight does **not** cross-fill the per-provider
+travels under its own name. Preflight does not cross-fill the per-provider
 primary keys (`OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN`),
 and an explicitly set provider key is never overwritten.
 
@@ -315,7 +315,7 @@ side is a second provider rather than part of the same gateway credential.
 ## Path environment
 
 These are *not* secrets. You normally do not hand-export
-`TRACELENS_ROOT` or `INFERENCE_SUITE_TOOL_CACHE` — `install.sh` and its chained
+`INFERENCE_SUITE_TOOL_CACHE` — `install.sh` and its chained
 kernel-agent installer clone, stage and pin the open-source tools when missing.
 Runtime paths are persisted into `.env` by the installer; the CLI preflight
 loads them and derives `PATH` / `LD_LIBRARY_PATH` from `ROCM_PATH` /
@@ -341,10 +341,8 @@ explicit path pointing at a missing directory fails preflight.
 
 | Variable                     | Set by operator? | Default / auto-clone target                                | Description                                                                                                         |
 |------------------------------|------------------|------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------|
-| `HYPERLOOM_CACHE_DIR`        | rarely           | `$REPO_ROOT/.cache`                                        | Writable, repo-local root for open-source deps: TraceLens and GEAK, cloned per revision as `<name>@<sha>`, and the InferenceSuite tool cache. |
+| `HYPERLOOM_CACHE_DIR`        | rarely           | `$REPO_ROOT/.cache`                                        | Writable, repo-local root for open-source deps: GEAK, cloned per revision as `<name>@<sha>`, and the InferenceSuite tool cache. |
 | `INFERENCEX_PATH`            | optional         | unset                                                      | An [SemiAnalysisAI/InferenceX](https://github.com/SemiAnalysisAI/InferenceX) checkout of your own, read for reference launch scripts. Benchmark rounds run the client staged in `INFERENCE_SUITE_TOOL_CACHE` instead; nothing clones it. |
-| `TRACELENS_ROOT`             | optional override | `${HYPERLOOM_CACHE_DIR:-$REPO_ROOT/.cache}/TraceLens@<sha>` | [AMD-AGI/TraceLens](https://github.com/AMD-AGI/TraceLens) for profiling and kernel detection; the kernel-agent installer clones and pins it when unset. |
-| `TRACELENS_INTERNAL_ROOT`    | optional         | unset (MAF measured on-device)                             | Optional internal TraceLens extension that backfills MAF without an on-device benchmark. When unset, Hyperloom measures MAF on an idle GPU (microbenchmark) — roofline gap / MI355+ MAF analysis is still produced, just measured locally. In a multi-branch session the microbenchmark runs on a card leased from the toolbox, waiting for one and holding back new tests while the tests need every card; a toolbox with no card pool of its own measures nothing and the roofline reads vendor peaks. Hyperloom never clones it. |
 | `INFERENCE_SUITE_TOOL_CACHE` | rarely            | `${HYPERLOOM_CACHE_DIR:-$REPO_ROOT/.cache}/inference-suite-tools`| Tool cache holding the pinned InferenceX client, GSM8K task and AgentX harness that every benchmark round reads; `install.sh` stages it.                |
 
 ---

@@ -45,7 +45,6 @@ from hyperloom_multibranch.blackboard.knowledge.tests.test_recipe_writeback impo
 from hyperloom_multibranch.blackboard.rsi.archive import ARCHIVE_ENV, ARCHIVED, SKIPPED
 from hyperloom_multibranch.blackboard.rsi.authoring import PLAYBOOK_SYSTEM_PROMPT
 from hyperloom_multibranch.blackboard.rsi.lesson_curation import NO_LESSONS
-from hyperloom_multibranch.blackboard.rsi.frontier import FrontierPolicy, FrontierScoring
 from hyperloom_multibranch.blackboard.knowledge.warm_start import PreparedReplay, WarmLead
 from hyperloom_multibranch.blackboard.rsi.session import (
     DISABLED,
@@ -67,7 +66,6 @@ from hyperloom_multibranch.scheduling.close import (
     report_markdown,
 )
 from hyperloom_multibranch.scheduling.clock import Clock
-from hyperloom_multibranch.scheduling.dashboard import SessionDashboard
 from hyperloom_multibranch.scheduling.decisions import Decision, DecisionKind, DecisionLog
 from hyperloom_multibranch.scheduling.exports import (
     CloseAuthoring,
@@ -190,13 +188,6 @@ class ChosenRepo:
         return self.final.recipe
 
 
-class AfterStopToolbox:
-    """A toolbox already closed by the stop; CLOSE must not ask it for its queue. A failure double."""
-
-    async def queue_state(self) -> QueueState:
-        raise AssertionError("CLOSE rebuilds the dashboard with the queue the stop reported")
-
-
 class UnreachableStore(FakeRecipeStore):
     """A Recipe KB store that cannot be reached; a failure double, not a placeholder."""
 
@@ -253,15 +244,13 @@ def _closer(
 
     author = author or ScriptedCompletion()
     curator = curator or ScriptedCompletion()
-    progress = FrontierScoring(blackboard, FrontierPolicy(metric=METRIC))  # type: ignore[arg-type]
     blobs = LocalBlobStore(layout.blobs)
     for path in (
         *(patch.path for component in recipe.recipe.components for patch in component.patches),
         *(kernel.ref for kernel in recipe.recipe.kernels),
     ):
         blobs.put((recipe.files_root / path).read_bytes())
-    dashboard = SessionDashboard(blackboard, progress, AfterStopToolbox(), METRIC, layout.dashboard)  # type: ignore[arg-type]
-    sources = ExportSources(blackboard, ChosenRepo(recipe), blobs, dashboard, warm_leads)
+    sources = ExportSources(blackboard, ChosenRepo(recipe), blobs, warm_leads)
     services = ExportServices(kb_client, CloseAuthoring(author, AUTHOR_MODEL), CloseAuthoring(curator, AUTHOR_MODEL))
     exports = SessionExports(layout, sources, METRIC, BUDGET_SECONDS, services)  # type: ignore[arg-type]
     return Closer(layout, stopper, exports, CLOCK, ISOLATION)  # type: ignore[arg-type]
@@ -313,11 +302,6 @@ async def test_close_publishes_the_final_recipe_exports_and_stops_everything(
     assert breakdown["close"]["final"]["commit_id"] == CHOSEN
     assert breakdown["close"]["selection"]["chosen"]["commit"] == CHOSEN
     assert (breakdown["close"]["selection"]["metric"], breakdown["close"]["selection"]["primary_conc"]) == (METRIC, 64)
-    files = report.exports.dashboard
-    assert (files.json.parent, files.html.parent) == (layout.dashboard, layout.dashboard)
-    dashboard = json.loads(files.json.read_text())
-    assert dashboard["queue"]["running_by_branch"] == {} and dashboard["queue"]["queued_by_branch"] == {}
-    assert any(row.get("frontier") for row in dashboard["branches"])
     written = json.loads(layout.report.read_text())
     assert (written["stop_reason"], written["stop"]["clean"]) == ("time_exhausted", True)
     assert written["final"]["chosen"]["commit"] == CHOSEN and written["exports"]["knowledge"] == knowledge
@@ -335,8 +319,8 @@ async def test_close_publishes_the_final_recipe_exports_and_stops_everything(
     )
     assert "Chosen: integration `i1`" in markdown
     header = (
-        "| candidate | commit | eligible | gain over baseline % | reproduced | vs its record % | refused by "
-        "| waived for the root | regression cases | degraded concs | error |"
+        f"| candidate | commit | eligible | {METRIC} at conc 64 | gain over baseline % | reproduced | vs its record % "
+        "| refused by | waived for the root | regression cases | degraded concs | error |"
     )
     assert header in markdown
     assert f"Experiences: {DISABLED} {NO_KB}" in markdown
@@ -698,7 +682,7 @@ def test_a_report_that_records_a_final_choice_refuses_a_second_final(layout: Ses
         ended_before_final(_written(layout, SessionStopReason.TIME_EXHAUSTED, CHOICE))
 
 
-def test_the_report_says_each_candidate_s_gain_over_the_baseline_how_it_reproduced_and_its_regression_cases() -> None:
+def test_the_report_says_each_candidate_s_ranked_value_gain_how_it_reproduced_and_its_regression_cases() -> None:
     chosen = FinalCandidate("integration", INTEGRATION_BRANCH, CHOSEN, 1041.0, root=True)
     checks = (
         CandidateCheck(
@@ -729,12 +713,12 @@ def test_the_report_says_each_candidate_s_gain_over_the_baseline_how_it_reproduc
 
     lines = report_markdown(report, "s", ISOLATION).splitlines()
 
-    assert "| integration | `i1` | True | +4.9 | True | -0.5 |  | p90_regressed | 2 |  |  |" in lines
+    assert "| integration | `i1` | True | 1041.00 | +4.9 | True | -0.5 |  | p90_regressed | 2 |  |  |" in lines
     assert (
-        "| best branch | `c7` | False | -1.2 | False | -6.4 | below_reproduction_tolerance, extra_failed_requests |  | 0 "
-        "|  |  |" in lines
+        "| best branch | `c7` | False | 1030.00 | -1.2 | False | -6.4 | below_reproduction_tolerance, "
+        "extra_failed_requests |  | 0 |  |  |" in lines
     )
-    assert "| other | `c8` | False |  | False |  |  |  | 0 |  | a validation test was withdrawn |" in lines
+    assert "| other | `c8` | False |  |  | False |  |  |  | 0 |  | a validation test was withdrawn |" in lines
 
 
 def test_the_report_of_a_session_whose_manifest_recorded_no_isolation_says_so() -> None:

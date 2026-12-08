@@ -24,7 +24,7 @@ from typing import Any
 
 from hyperloom_common.amd_smi import AmdSmiError, gpu_rows, gpus_in_rocm_order, run_amd_smi
 from hyperloom_common.gpu_card import GpuCard, cards_of
-from hyperloom.common.gpu_power_settings import reading_matches, socket_power_cap_w
+from hyperloom.common.gpu_power_settings import socket_power_cap_w
 from hyperloom.common.kfd_topology import KfdUnreadable, card_pci_addresses, card_vram, vram_busy
 
 log = logging.getLogger(__name__)
@@ -43,7 +43,7 @@ __all__ = [
 _JSON = "--json"
 #: How long a visible card that holds memory before the test is read again. A server that crashed in the test before on
 #: the card frees its memory only once its processes are torn down, and a retry that starts at once finds the card still
-#: held and fails; a holder that lasts longer is not the last test's. The census's settle (``EXCESS_SETTLE_SEC``) is for
+#: held and fails; a holder that lasts longer is not the last test's. The card watch's settle (``EXCESS_SETTLE_SEC``) is for
 #: a server that exited, which frees its memory in seconds.
 CARD_RELEASE_WAIT_SEC = 60.0
 _RELEASE_STEP_SEC = 1.0
@@ -238,19 +238,13 @@ def check_hardware(
     *,
     card: GpuCard | None,
     gpu_count: int,
-    power_cap_w: float | None,
-    partition_mode: str | None,
 ) -> list[str]:
-    """What differs between the machine and the sheet's ``hardware``; a value either side did not give is not compared."""
+    """What differs between the machine and the sheet's ``hardware``: too few GPUs, or a card of another kind than the
+    sheet names. A card the sheet does not name is not compared."""
     problems = []
     if len(facts) < gpu_count:
         problems.append(f"{len(facts)} GPUs visible, {gpu_count} needed")
     for gpu in facts:
         if card is not None and not gpu.card.same_kind(card):
             problems.append(f"GPU {gpu.index} is {gpu.card.describe()}, not {card.describe()}")
-        cap = gpu.power_cap_w
-        if power_cap_w is not None and cap is not None and not reading_matches(cap, power_cap_w):
-            problems.append(f"GPU {gpu.index} power cap {cap} W, not {power_cap_w} W")
-        if partition_mode is not None and gpu.partition_mode is not None and gpu.partition_mode != partition_mode:
-            problems.append(f"GPU {gpu.index} partition {gpu.partition_mode}, not {partition_mode}")
     return problems
