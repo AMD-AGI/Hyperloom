@@ -146,6 +146,10 @@ it.
   now receive `HF_TOKEN`, so a gated model downloads there too. The measure
   runner's `knob_tune` and prewarm builds also lose `LD_PRELOAD`-style start-up
   hooks and the `--extra-env` blob. See [Upgrade](reference/upgrade.md).
+- **Generated code no longer sees Hyperloom's own credentials.** KernelForge's
+  generated GEMM tuner, its benchmark driver and sweep runs, and an
+  enablement's replayed setup commands start without the gateway, sandbox and
+  signing keys and without start-up hooks. See [Upgrade](reference/upgrade.md).
 - **Hyperloom's own trace digest analyses every profile; TraceLens is
   optional.** No session needs TraceLens, and no profile round patches the
   framework. The digest reads the profile's trace in process, with no model,

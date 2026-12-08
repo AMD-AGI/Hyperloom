@@ -135,6 +135,20 @@ open({str(out)!r}, "w").write(os.environ.get("HIP_VISIBLE_DEVICES", "?"))
         )
         assert out.read_text(encoding="utf-8") == "3"
 
+    def test_the_script_never_sees_hyperlooms_own_credentials(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-secret")
+        monkeypatch.setenv("HF_TOKEN", "hf-download")
+        out = tmp_path / "env.txt"
+        script = self._script(
+            tmp_path,
+            f"""
+import os
+open({str(out)!r}, "w").write(os.environ.get("ANTHROPIC_API_KEY", "-") + " " + os.environ.get("HF_TOKEN", "-"))
+""",
+        )
+        sandbox.run_generated_tuner(script, tmp_path, expect=[out], limits=sandbox.SandboxLimits(timeout_s=60))
+        assert out.read_text(encoding="utf-8") == "- hf-download"
+
     def test_the_build_is_sized_to_the_container(self, tmp_path, monkeypatch):
         # The generated tuner shells out to aiter like every other tuner, but
         # unlike them it gets one run: a build killed for memory comes back as

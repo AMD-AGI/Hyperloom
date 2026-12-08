@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from functools import partial
 from typing import Any, Callable
 
+from hyperloom_common.child_env import without_control_plane_credentials
 from hyperloom_common.gpu_mask_names import GPU_MASK_ENV_NAMES
 from kernelforge.evaluation.scoring import CaseAggregate
 from kernelforge.utils.process_group import kill_process_group
@@ -112,7 +113,8 @@ class BenchRun:
     warmup_iters: int = 10
     bench_iters: int = 30
     repeat: int = 1
-    # Laid over this process's environment for the driver, for a workspace that keeps its own build caches.
+    # Laid over this process's environment (less Hyperloom's own credentials) for the driver, for a workspace that
+    # keeps its own build caches.
     env: Mapping[str, str] | None = None
 
 
@@ -409,7 +411,7 @@ async def bench_wallclock(
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
         start_new_session=True,
-        env=None if run.env is None else {**os.environ, **run.env},
+        env={**without_control_plane_credentials(os.environ), **(run.env or {})},
     )
     try:
         stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout_sec)
@@ -484,7 +486,7 @@ def _sweep_environment(
     prefix_constants: bool = True,
 ) -> tuple[dict[str, str], dict[str, str]]:
     """Return the child environment for one sweep point, and what it exports."""
-    env = dict(os.environ)
+    env = without_control_plane_credentials(os.environ)
     exported: dict[str, str] = {}
     for name, value in (constants or {}).items():
         key = str(name)

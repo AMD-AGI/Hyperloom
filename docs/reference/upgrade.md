@@ -482,6 +482,9 @@ Pass `submit.sh --shared-mount <path>` or export `HL_SHARED_MOUNT`. Keep
   inherit no credential but `HF_TOKEN`, no start-up hook (`LD_PRELOAD`, `BASH_ENV`, ...) and no
   `INFERENCE_OPTIMIZER_EXTRA_ENV`. A launch that read another credential from the host environment (`GITHUB_TOKEN`,
   `LANGFUSE_*`, a reference script's `VLLM_API_KEY` export) no longer gets it.
+* KernelForge's generated GEMM tuner, benchmark driver and sweep runs, and an enablement's replayed setup commands,
+  inherit the operator's environment without Hyperloom's own credentials (gateway, provider, KB, sandbox and signing
+  keys), start-up hooks or `INFERENCE_OPTIMIZER_EXTRA_ENV`.
 
 ### Recommended: a `p50_interactivity` session also guards decode speed
 
