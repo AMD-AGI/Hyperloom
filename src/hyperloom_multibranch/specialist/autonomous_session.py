@@ -79,6 +79,7 @@ from hyperloom_multibranch.contracts.blackboard.vocab import Conclusion, LeaseKi
 from hyperloom_multibranch.contracts.repo import ExperimentRepo
 from hyperloom_multibranch.contracts.toolbox import Backpressure, BranchLease, LeaseCharge, RequestRejected
 from hyperloom_multibranch.specialist.agent_import import (
+    AITER,
     ComponentStart,
     KeptChange,
     KeptChangeError,
@@ -89,6 +90,7 @@ from hyperloom_multibranch.specialist.agent_import import (
     latest_snapshot,
     read_json,
     read_snapshot,
+    with_image_tables,
     with_tables,
     read_kept_change,
 )
@@ -183,8 +185,6 @@ LEASE_POLL_SECONDS = MINUTE
 _LANDED = frozenset({Conclusion.COMMITTED, Conclusion.COMMITTED_WITH_REPRO})
 #: The toolbox's refusal of a kernel table put with no target for a variable no table was put for yet.
 TARGET_REQUIRED = "target_required"
-#: The component beside the framework whose changes in the workspace are imported too (:meth:`_components`).
-AITER = "aiter"
 
 
 @dataclass(frozen=True)
@@ -194,8 +194,8 @@ class AutonomousSetup:
     its workspace are filled in at the preflight), the toolbox the sandbox is leased from and imports are submitted to,
     the repository they are read against, ``component``, the framework the agent edits, ``spend``, the agent's own LLM
     spend for the directories it works under, read with the file of what was read, ``aiter_configs``, the image's
-    aiter tables the start commit's rows-only tables are laid over, and ``least_run_seconds``, the least the agent must
-    still run for its branch to wait for cards its lease was refused."""
+    aiter tables the start commit's rows-only tables are laid over and the agent may tune in place, and
+    ``least_run_seconds``, the least the agent must still run for its branch to wait for cards its lease was refused."""
 
     onboarding: Callable[[AgentSandbox], OnboardingSetup]
     sandbox: Callable[[BranchLease], AgentSandbox]
@@ -1049,11 +1049,13 @@ class AutonomousSession:
         diffs = (self._place.worktree.diff_from(root, component) for component in self._components())
         patch = without_file("".join(diffs), manifest)
         source = manifest.config_source
-        started = KeptChange(seq, patch, self._root.server_args, dict(self._root.envs), self._summary(manifest))
+        kept = KeptChange(seq, patch, self._root.server_args, dict(self._root.envs), self._summary(manifest))
+        if source is not None:
+            where = workspace if source.root == WORKSPACE else self._agent_dir / SOURCE_DIR
+            kept = read_kept_change(kept, read_json(where / source.path), source)
+        kept = with_image_tables(kept, self._setup.aiter_configs, self._place.worktree, self._start_tables)
         if source is None:
-            return started
-        where = workspace if source.root == WORKSPACE else self._agent_dir / SOURCE_DIR
-        kept = read_kept_change(started, read_json(where / source.path), source)
+            return kept
         return with_tables(from_start_tables(kept, self._start_tables), (workspace, self._agent_dir))
 
     def _applied(self, root: str, outside: list[str], patches: Sequence[str]) -> str:

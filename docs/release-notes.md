@@ -37,7 +37,11 @@ it.
   finish with nothing imported. A keep's changes to the worktree's aiter
   are imported as an aiter patch beside the framework's (on a vLLM image
   GEAK's servers import that aiter, so tables it tunes in place there are
-  measured). See
+  measured). On an SGLang image, whose servers import the image's installed
+  aiter, the rows an agent adds to that aiter's tables for an
+  `AITER_CONFIG_*` variable its launch leaves unset are imported as a kernel
+  table of their own, read over the image's default tables, where they used
+  to be left out. See
   [GEAK on an autonomous
   branch](how-to/run-multibranch.md#geak-on-an-autonomous-branch).
 

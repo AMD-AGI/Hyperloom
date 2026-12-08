@@ -267,11 +267,13 @@ branch of its own accord, and there is no other GEAK switch for a session.
 - **What is imported:** GEAK writes its result once, when its run ends, so its run is one keep. The import carries
   the server arguments and environment GEAK accepted, the kernel tables that environment loads from GEAK's own files
   (`AITER_CONFIG_*`, `PYTORCH_TUNABLEOP_FILENAME`), and any change GEAK left in the branch's worktree to the
-  framework or to aiter. On a vLLM image GEAK's servers import the worktree's aiter, so tables it tunes into aiter's
-  own `configs` go in as an aiter patch.
+  framework or to aiter. GEAK tunes aiter's tables in place, in the aiter its processes import. On a vLLM image that
+  is the worktree's, so the tables go in as an aiter patch. On an SGLang image it is the image's installed aiter
+  (`/sgl-workspace/aiter`), outside the worktree: for each `AITER_CONFIG_*` variable GEAK's launch leaves unset, and
+  no table of the branch's start commit sets, the rows GEAK added to the tables aiter then reads for it go in as a
+  kernel table of their own, read over the image's default tables as at the session's start.
 - **What is not imported:** kernel code GEAK keeps only in its `PYTHONPATH` overlay (`final/overlay`), which is in no
-  source tree, and, on an SGLang image, tables it writes into the image's installed aiter, which lies outside the
-  worktree.
+  source tree.
 - **A wrong manifest fails visibly:** a GEAK run that exits 0 while the file its manifest counts keeps in still
   cannot be read ends its branch saying so in the branch log, instead of finishing with nothing imported.
 

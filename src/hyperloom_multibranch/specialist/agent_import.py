@@ -11,7 +11,8 @@ for each component it changes, the increment from the state the head's imports m
 only its own change to a merge; a keep the gate rejected is not on the head and comes back inside the next increment. A
 kernel table the agent loads from files of its own goes in as a kernel artifact, the text the files held at the keep: an
 aiter variable's value may list the image's default tables before them, which the artifact's rows are read over at a
-test as they were in the agent's run, so it carries only the agent's rows.
+test as they were in the agent's run, so it carries only the agent's rows. Rows the agent added in place to the image's
+aiter tables of a variable its launch leaves unset go in the same way (:func:`with_image_tables`).
 
 An agent run as a component writes each keep whole instead, as a snapshot directory (:func:`read_snapshot`, the layout
 of component mode): ``keep.json`` names the keep before it and the commits it was made on and made, its
@@ -55,12 +56,13 @@ from hyperloom.contracts.recipe import (
     RecipeDelta,
 )
 from hyperloom.measure.framework.rows import DEFAULT_TABLE_PLACEHOLDER
-from hyperloom.measure.framework.tables import AITER_VARIABLE_PREFIX
+from hyperloom.measure.framework.table_modules import default_tables
+from hyperloom.measure.framework.tables import AITER_VARIABLE_PREFIX, read_variables
 from hyperloom.measure.surface import measurement_envs
 from hyperloom_multibranch.frameworks import flag_conflicts, image_aiter_configs
 from hyperloom_multibranch.specialist.agent_manifest import ConfigSource, read_field
 from hyperloom_multibranch.specialist.component_agent import eval_envs
-from hyperloom_multibranch.specialist.worktree import Upstream
+from hyperloom_multibranch.specialist.worktree import BranchWorktree, Upstream
 from hyperloom.measure.framework.base import image_configs
 
 #: Stores a component's patch text and returns its reference, as ``ExperimentRepo.store_patch`` does.
@@ -81,6 +83,8 @@ _ENCODING = "utf-8"
 #: The patch to the given component from the state the head's imported patches of it make, in order, to the state a
 #: keep's cumulative patch makes, both over the root; empty when they are the same.
 SourceIncrement = Callable[[str, tuple[PatchRef, ...], str], Awaitable[str]]
+#: The component beside the framework whose changes an agent's keep carries too.
+AITER = "aiter"
 #: The values that leave a variable off.
 OFF_VALUES = frozenset({"", "0", "false", "False", "FALSE", "off", "no"})
 
@@ -571,9 +575,10 @@ def _refused(snapshot: _Snapshot) -> str:
 
 
 def with_tables(kept: KeptChange, owned: Sequence[Path]) -> KeptChange:
-    """``kept`` with the text of the kernel tables each of its variables loads from files under ``owned``, read now:
-    the agent may rewrite a file after the keep, and a path into the branch's directories loads nowhere else. An aiter
-    variable may list the image's default tables too, and several files of its own, which make one table.
+    """``kept`` with the text of the kernel tables each of its variables loads from files under ``owned``, read now,
+    beside the tables it holds already: the agent may rewrite a file after the keep, and a path into the branch's
+    directories loads nowhere else. An aiter variable may list the image's default tables too, and several files of its
+    own, which make one table.
 
     Raises :class:`KeptChangeError` for such a file that cannot be read, or files of one variable under other headers.
     """
@@ -590,7 +595,51 @@ def with_tables(kept: KeptChange, owned: Sequence[Path]) -> KeptChange:
                 raise KeptChangeError(f"the table {path} that {name} loads cannot be read: {exc}") from exc
         return texts
 
-    return replace(kept, tables=_kernel_tables(kept.envs, read))
+    return replace(kept, tables={**kept.tables, **_kernel_tables(kept.envs, read)})
+
+
+def with_image_tables(kept: KeptChange, configs: Path, worktree: BranchWorktree, given: Collection[str]) -> KeptChange:
+    """``kept`` with each aiter variable its launch leaves unset loading, as a table of its own, the rows the agent
+    added to the image's aiter tables at ``configs``: of the tables aiter reads for the variable then (its default and
+    per-model tables), each that differs from the one ``worktree``'s source base laid out from the image gives the
+    rows the laid-out one lacks. A variable the agent was ``given`` a start table for is left out: its servers read
+    that table, never the image's. ``kept`` itself when the base laid out no aiter, as then nothing says what the image
+    held. An agent whose servers import the image's aiter, as an SGLang image's do, tunes those tables in place (GEAK
+    through ``aiter.__file__``), and its rows are nowhere else.
+
+    Raises :class:`KeptChangeError` for such a table that cannot be read, or tables of one variable under other headers.
+    """
+
+    if not worktree.holds(AITER):
+        return kept
+    package = configs.parent
+    unset = {
+        name: {Path(path).relative_to(package).as_posix(): Path(path) for path in default_tables(package, variable)}
+        for name, variable in read_variables(package / "jit" / "core.py").items()
+        if name not in kept.envs and name not in given
+    }
+    before = worktree.laid_otherwise(AITER, package, [relative for files in unset.values() for relative in files])
+    envs, tables = dict(kept.envs), dict(kept.tables)
+    for name, files in unset.items():
+        texts = [
+            text for relative, path in files.items() if relative in before and (text := _added(path, before[relative]))
+        ]
+        if texts:
+            value = str(next(iter(files.values())))
+            envs[name], tables[value] = value, _joined(texts, name)
+    return replace(kept, envs=envs, tables=tables)
+
+
+def _added(path: Path, before: str) -> str:
+    """The header and the rows of the table at ``path`` that its text ``before`` lacks; ``""`` when it has none."""
+
+    try:
+        lines = path.read_text(encoding=_ENCODING).splitlines()
+    except (OSError, UnicodeDecodeError) as error:
+        raise KeptChangeError(f"the image's aiter table {path} cannot be read: {error}") from error
+    old = set(before.splitlines())
+    rows = [line for line in lines[1:] if line.strip() and line not in old]
+    return "".join(f"{line}\n" for line in (lines[0], *rows)) if rows else ""
 
 
 def _kernel_tables(envs: Mapping[str, str], own_tables: Callable[[str, str], Sequence[str] | None]) -> dict[str, str]:
@@ -742,6 +791,7 @@ def _flags(args: str) -> set[str]:
 
 
 __all__ = [
+    "AITER",
     "Applied",
     "CHANGE_FILE",
     "ComponentStart",
@@ -763,6 +813,7 @@ __all__ = [
     "read_json",
     "read_kept_change",
     "read_snapshot",
+    "with_image_tables",
     "with_tables",
     "without_conflicts",
 ]

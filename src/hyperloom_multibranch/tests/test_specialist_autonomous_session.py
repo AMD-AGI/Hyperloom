@@ -21,6 +21,7 @@ import pytest
 from hyperloom.common.agent_isolation import BwrapIsolation
 from hyperloom.contracts.measurement import Attempt, Purpose, TestKind, TestRequest, Validity
 from hyperloom.contracts.recipe import (
+    KernelArtifact,
     ConfigDelta,
     KernelKind,
     LaunchConfig,
@@ -424,6 +425,69 @@ async def test_a_keep_that_tunes_the_worktree_s_aiter_goes_in_with_aiter_s_patch
     assert (aiter.upstream_repo, aiter.upstream_ref) == (AITER_UPSTREAM.repo, AITER_UPSTREAM.commit)
     assert "+256,8,8" in rig.blobs.get(aiter.add_patches[0].sha256).decode()
     assert "+max_num_seqs = 256" in rig.blobs.get(framework.add_patches[0].sha256).decode()
+
+
+#: The image aiter's one table variable, whose default is the table :func:`branch_rig` lays out.
+GEMM_CORE = """
+import os
+
+AITER_ROOT_DIR = "/unused"
+AITER_CONFIG_GEMM = os.getenv("AITER_CONFIG_GEMM", f"{AITER_ROOT_DIR}/aiter/configs/tuned_gemm.csv")
+
+
+class AITER_CONFIG:
+    @property
+    def AITER_CONFIG_GEMM_FILE(self):
+        return self.get_config_file("AITER_CONFIG_GEMM", AITER_CONFIG_GEMM, "tuned_gemm")
+"""
+
+
+#: Where GEAK's result reports the launch it accepted, beside the one it was started with.
+ACCEPTED = {"path": "run/result.json", "root": "checkout", "server_args": "accepted_config.flags",
+            "envs": "accepted_config.env", "adds": True}  # fmt: skip
+
+
+@pytest.mark.parametrize("config_source", [None, ACCEPTED], ids=["started", "accepted"])
+async def test_rows_the_agent_tunes_into_the_image_s_aiter_go_in_as_a_table_of_their_own(
+    tmp_path: Path, config_source: dict[str, object] | None
+) -> None:
+    """On an SGLang image the agent's servers import the image's aiter, not the worktree's, and the agent tunes its
+    tables there in place."""
+
+    image = tmp_path / "site-packages" / "aiter"
+    table = str(image / "configs" / "tuned_gemm.csv")
+    agent = Agent(keeps=(256,), table="M,N,K\n1,8,8\n{seqs},8,8\n", table_at=table, config_source=config_source)
+    rig = await _rig(tmp_path, agent, laid_aiter=True, aiter=image / "configs")
+    (image / "jit").mkdir()
+    (image / "jit" / "core.py").write_text(GEMM_CORE, encoding="utf-8")
+
+    request = await _imported(rig)
+
+    [artifact] = request.delta.add_kernels
+    assert kernel_rows_only(artifact) and rig.toolbox.tables[artifact.sha256] == b"M,N,K\n256,8,8\n"
+    assert [change.component for change in request.delta.components] == ["vllm"]
+    assert "AITER_CONFIG_GEMM" not in request.delta.config.envs
+
+
+async def test_rows_tuned_into_the_image_s_aiter_for_a_table_the_agent_was_started_with_are_not_imported(
+    tmp_path: Path,
+) -> None:
+    """The start commit's table sets the variable, so the agent's servers never read the image's tables for it."""
+
+    blobs, image = LocalBlobStore(tmp_path / "blobs"), tmp_path / "site-packages" / "aiter"
+    sha256 = blobs.put(b"M,N,K\n2,8,8\n")
+    load = {"load": {"via": "env_file", "env": "AITER_CONFIG_GEMM", "rows_only": True}}
+    start = replace(
+        ROOT, kernels=(KernelArtifact(KernelKind.GEMM, "gemm", f"kernel/gemm/gemm/{sha256}.csv", sha256, load),)
+    )
+    agent = Agent(keeps=(256,), table="M,N,K\n1,8,8\n{seqs},8,8\n", table_at=str(image / "configs" / "tuned_gemm.csv"))
+    rig = await _rig(tmp_path, agent, start=start, laid_aiter=True, aiter=image / "configs")
+    (image / "jit").mkdir()
+    (image / "jit" / "core.py").write_text(GEMM_CORE, encoding="utf-8")
+
+    request = await _imported(rig)
+
+    assert (request.delta.add_kernels, request.delta.remove_kernels) == ((), ())
 
 
 #: vLLM as the image installs it from a wheel: its version names an abbreviated commit, and no checkout holds it.
