@@ -55,10 +55,16 @@ def test_rocr_mask_capped_to_capacity(monkeypatch) -> None:
     assert resolve_gpu_specialist_devices(2) == [4, 5]
 
 
-def test_rocr_wins_over_hip(monkeypatch) -> None:
+def test_hip_picks_positions_inside_the_rocr_slice(monkeypatch) -> None:
+    monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "4,5,6,7")
+    monkeypatch.setenv("HIP_VISIBLE_DEVICES", "1,3")
+    assert resolve_gpu_specialist_devices(4) == [5, 7]
+
+
+def test_a_hip_position_past_the_rocr_slice_leaves_no_card(monkeypatch) -> None:
     monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "4,5")
     monkeypatch.setenv("HIP_VISIBLE_DEVICES", "0,1,2,3")
-    assert resolve_gpu_specialist_devices(4) == [4, 5]
+    assert resolve_gpu_specialist_devices(4) == []
 
 
 def test_hip_used_when_rocr_unset(monkeypatch) -> None:
