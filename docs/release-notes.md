@@ -304,6 +304,16 @@ it.
   Observe mode keeps such a result with a warning, as before. See
   [Upgrade](reference/upgrade.md).
 
+- **A local sandbox's unused account options are removed.**
+  `ProcessUsers` drops `sealed_user` and `unsealed_user`, `SandboxRuntime`
+  drops `user`, and `generate_signing_identity` drops `owner`. Nothing inside
+  Hyperloom set them, so a local sandbox's processes ran as the provider's own
+  account and still do, in bubblewrap where the session's plan and the host
+  allow it; how an agent is isolated is unchanged. `LocalSandboxProvider` no
+  longer refuses a repeated template name, and `HostedMeasurementBackend.start()`
+  no longer checks for a `None` archive; no Hyperloom caller passed either.
+  See [Upgrade](reference/upgrade.md).
+
 - **The `hosted` extra allows `e2b` up to `<3` again.** e2b 2.67 and later
   read `pausedRetentionSeconds` and `expiresAt` from every sandbox detail with
   no default; the sandbox service now sends both, so the `<2.67` bound added

@@ -24,7 +24,7 @@ from hyperloom_common import proctree
 from hyperloom.sandbox import local_sandbox, reaper
 from hyperloom.sandbox.card_occupancy import SANDBOX_TAG_ENV
 from hyperloom.sandbox.gpu_pool import GpuPool
-from hyperloom.sandbox.local import LocalSandboxProvider, LocalTemplate, ProcessUsers
+from hyperloom.sandbox.local import LocalSandboxProvider, LocalTemplate
 from hyperloom.sandbox.socket import (
     IDEMPOTENCY_KEY,
     SIGNING_PUBLIC_KEY,
@@ -1184,62 +1184,6 @@ def test_killing_right_after_create_leaves_no_runner_behind(make) -> None:
         # A runner forked after the scan would sit out the whole SIGTERM grace (2s) unseen.
         assert time.monotonic() - started < 1.8
         assert _marked_pids(marker) == []
-
-
-_ROOT_ONLY = pytest.mark.skipif(os.geteuid() != 0, reason="separate accounts need root")
-_SYSTEM_PYTHON = "/usr/bin/python3"
-
-
-@_ROOT_ONLY
-@pytest.mark.skipif(not os.access(_SYSTEM_PYTHON, os.X_OK), reason="needs a python3 every account can run")
-def test_separate_accounts_keep_the_signing_key_from_other_sandboxes(make) -> None:
-    pytest.importorskip("cryptography")
-    runner_code = "head -c 10 $HYPERLOOM_SIGNING_KEY_FILE > $HYPERLOOM_SANDBOX_ROOT/out/keyhead; id -u > $HYPERLOOM_SANDBOX_ROOT/out/uid; sleep 600"
-    templates = [
-        LocalTemplate("runner", "measurement", command=("/bin/sh", "-c", runner_code), sealed=True, signing=True),
-        LocalTemplate("dev", "dev"),
-    ]
-    users = ProcessUsers(_SYSTEM_PYTHON, sealed_user=(60001, 60001), unsealed_user=(60002, 60002))
-    provider = make(templates, users=users)
-    runner = _create(provider, "runner", "measurement")
-    assert _read_when_present(runner, "/out/keyhead") == b"-----BEGIN"  # the runner reads its own key
-    assert _read_when_present(runner, "/out/uid").strip() == b"60001"
-    key_file = next((provider._base / runner.sandbox_id / "private").glob("*.pem"))
-    assert stat.S_IMODE(key_file.stat().st_mode) == 0o600 and key_file.stat().st_uid == 60001
-
-    dev = _create(provider, "dev", "dev")
-    assert dev.run("id -u").stdout.strip() == "60002"
-    stolen = dev.run(f"cat {key_file}")
-    assert stolen.exit_code != 0 and "Permission denied" in stolen.stderr
-    assert dev.run(f"ls {key_file.parent}").exit_code != 0
-    runner.kill()
-    dev.kill()
-
-
-@_ROOT_ONLY
-@pytest.mark.skipif(not os.access(_SYSTEM_PYTHON, os.X_OK), reason="needs a python3 every account can run")
-def test_a_sandbox_that_runs_as_another_account_reads_the_files_the_app_writes_for_it(make) -> None:
-    provider = make([LocalTemplate("dev", "dev")], users=ProcessUsers(_SYSTEM_PYTHON, unsealed_user=(60002, 60002)))
-    dev = _create(provider, "dev", "dev")
-    dev.write_file("/in/made/input.txt", b"for the account")
-    read = dev.run("id -u; cat $HYPERLOOM_SANDBOX_ROOT/in/made/input.txt")
-    assert read.stdout.split("\n", 1) == ["60002", "for the account"], read.stderr
-    made = (dev.fs / "in" / "made" / "input.txt").stat()
-    assert (made.st_uid, stat.S_IMODE(made.st_mode)) == (60002, 0o600), "the account's alone"
-    there = dev.fs / "in" / "app.txt"
-    there.write_bytes(b"the app's")
-    there.chmod(0o600)
-    dev.write_file("/in/app.txt", b"rewritten")
-    assert (there.stat().st_uid, there.read_bytes()) == (os.geteuid(), b"rewritten"), (
-        "a file that was there keeps its owner"
-    )
-    dev.kill()
-
-
-def test_separate_accounts_need_root(make, monkeypatch) -> None:
-    monkeypatch.setattr(os, "geteuid", lambda: 1000)
-    with pytest.raises(ValueError, match="needs root"):
-        LocalSandboxProvider([LocalTemplate("dev", "dev")], users=ProcessUsers(unsealed_user=(1, 1)))
 
 
 def test_idempotency_key_is_released_when_create_fails_unexpectedly(provider) -> None:

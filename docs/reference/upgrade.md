@@ -342,6 +342,30 @@ is. There is no way left to keep such a result while enforcing.
 With `HYPERLOOM_CARD_GUARD=observe` the result is kept, says `unobservable`
 and why, and carries a warning, as before.
 
+### Required: a local sandbox's account options are removed
+
+A local sandbox's processes always run as the provider's own account: nothing
+inside Hyperloom ever named another, so nothing a session does changes.
+Passing a removed keyword fails with `TypeError`; reading a removed attribute
+fails with `AttributeError`.
+
+- `hyperloom.sandbox.local.ProcessUsers` options `sealed_user` and
+  `unsealed_user`: no replacement. To keep one sandbox's processes from
+  another's files and signing key, give the provider a plan
+  (`ProcessUsers(plan=...)`), which runs them in bubblewrap where the host
+  allows it. `ProcessUsers` keeps `launcher_python` and `plan`; pass them by
+  keyword, since `plan` is now its second field.
+- `hyperloom.sandbox.local_sandbox.SandboxRuntime.user`: no replacement.
+  `SandboxRuntime` takes `on_end`, `launcher_python` and `confiner`.
+- `hyperloom.sandbox.identity.generate_signing_identity(owner=)`: no
+  replacement; the key file and its directory stay with the calling account.
+
+Two checks that no Hyperloom caller could fail are gone too:
+`LocalSandboxProvider` no longer refuses two templates of the same name (the
+later one is kept), and `hyperloom.measure.hosted.HostedMeasurementBackend.start()`
+no longer checks that `HostedConfig.archive`, a required field, is not `None`.
+Give each template its own name, and an archive.
+
 ### Recommended: a `p50_interactivity` session also guards decode speed
 
 A multi-branch or single-lineage AgentX session graded on P50 interactivity now
