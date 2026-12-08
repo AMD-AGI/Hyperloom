@@ -28,7 +28,7 @@ def _attn_tp(monkeypatch: pytest.MonkeyPatch, server_args: str, tp: int = 8) -> 
         ("--attn-dp-size 2", 4),
         ("--attn-dp-size=4", 2),
         ("--attention-data-parallel-size 4", 2),
-        ("--enable-dp-lm-head", 1),
+        ("--enable-dp-lm-head", 8),
         ("--enable-dp-lm-head --attn-dp-size 2", 4),
         ("--attn-dp-size 1", 8),
         ("--enable-dp-attention --data-parallel-size 4", 2),
