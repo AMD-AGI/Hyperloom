@@ -32,6 +32,7 @@ from hyperloom.orchestrator.knowledge.remote_recipe.values import (
     CURRENT_KNOWLEDGE_SCHEMA_VERSION,
     RECORD_KIND_HYPERLOOM_RECIPE,
 )
+from hyperloom_common.kb_store import IDENTITY_LABELS, labels_of
 from hyperloom_multibranch.contracts.blackboard.peers import IntentLayer
 from hyperloom_multibranch.contracts.blackboard.records import BlackboardSnapshot
 from hyperloom_multibranch.blackboard.knowledge.recipe_kb import overlay_ref
@@ -40,7 +41,6 @@ from hyperloom_multibranch.blackboard.knowledge.tests.fakes import FakeRecipeSto
 from hyperloom_multibranch.contracts.blackboard.records import REPLAY_TOOL
 from hyperloom_multibranch.blackboard.knowledge import warm_start
 from hyperloom_multibranch.blackboard.knowledge.warm_start import (
-    IDENTITY_LABELS,
     LAUNCH_ONLY_REASON,
     PreparedReplay,
     ReplayReference,
@@ -48,7 +48,6 @@ from hyperloom_multibranch.blackboard.knowledge.warm_start import (
     ReplayTarget,
     WarmLead,
     identity_labels,
-    labels_of,
     replay,
     replay_leads,
     warm_leads,

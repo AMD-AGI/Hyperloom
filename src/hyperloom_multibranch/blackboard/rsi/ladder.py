@@ -47,9 +47,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from hyperloom.common.agentx_objective import AgentXObjective
+from hyperloom_common.kb_store import MODEL_LABEL as MODEL
 from hyperloom_multibranch.contracts.blackboard.vocab import CommitOrigin, LineageKind
 from hyperloom_multibranch.blackboard.codec import encode
-from hyperloom_multibranch.blackboard.knowledge.warm_start import MODEL_LABEL as MODEL
 from hyperloom_multibranch.blackboard.local.files import encode_json, publish_once
 from hyperloom_multibranch.blackboard.rsi.archive import SearchTree, written_by
 from hyperloom_multibranch.blackboard.rsi.history import judged_tests, stall_odds
