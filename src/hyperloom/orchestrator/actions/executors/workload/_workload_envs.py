@@ -34,7 +34,6 @@ from hyperloom.common.agentx_workload import is_agentx_client_key, is_agentx_cli
 from hyperloom_common.visible_devices import mask_tokens
 from hyperloom.common.session_files import shared_options
 from hyperloom_common.coerce import to_str_list
-from hyperloom_common.env import env_float
 from hyperloom_common.io import atomic_write_text
 from hyperloom_common import gpu_card
 from hyperloom.common.perf_metric import DATASET_PATH_ENV, agentx_enabled
@@ -334,14 +333,14 @@ def _refuse_framework_script_mismatch(bench: dict[str, Any]) -> None:
 
 
 def _pin_workload_shape_envs(envs: dict[str, Any], *, in_session: bool) -> None:
-    for env_key in ("CONC", "ISL", "OSL", "MAX_MODEL_LEN", "TP", "EP", "PORT"):
+    for env_key in ("CONC", "ISL", "OSL", "MAX_MODEL_LEN", "TP", "EP"):
         val = os.environ.get(env_key, "").strip()
         if val:
             envs[env_key] = _coerce_workload_int_env(env_key, val)
-    # RANDOM_RANGE_RATIO is a float feeding the steady-state formulas below; do
-    # NOT coerce to int.
-    if os.environ.get("RANDOM_RANGE_RATIO", "").strip():
-        envs["RANDOM_RANGE_RATIO"] = env_float("RANDOM_RANGE_RATIO")
+    # A float feeding the steady-state formulas below, which run before the pins are merged into ``envs``.
+    ratio = str(_operator_extra_env().get("RANDOM_RANGE_RATIO", "")).strip()
+    if ratio:
+        envs["RANDOM_RANGE_RATIO"] = float(ratio)
     dataset = os.environ.get(DATASET_PATH_ENV, "").strip()
     if dataset:
         envs[DATASET_PATH_ENV] = dataset

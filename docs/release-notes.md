@@ -90,6 +90,9 @@ it.
   variables are no longer read; `optimize` records the flags in the session's multi-node state, and the restarts,
   the node-list rounds and the KB hardware key all read them there (the KB key used to prefer the environment, the
   restarts the state). See [Upgrade](reference/upgrade.md).
+- **`RANDOM_RANGE_RATIO` and `PORT` reach a round only as `--extra-env` pins.** **Breaking:** a plain `export`
+  of either is no longer laid over the rendered point, and a grid variant no longer lays the exported
+  `TP`/`CONC`/`ISL`/`OSL`/`MAX_MODEL_LEN`/`PRECISION` over the point it was rendered from.
 - **Legacy `DEEPSEEK_*` input, `HYPERLOOM_LLM_MODE` and
   `CLAUDE_CODE_USE_VERTEX` are no longer read.** **Breaking:** a DeepSeek
   gateway is configured with `ANTHROPIC_*` / `OPENAI_*` like any other; the

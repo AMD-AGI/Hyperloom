@@ -187,9 +187,8 @@ def test_the_build_probe_runs_under_the_vllm_venv_interpreter(monkeypatch, tmp_p
 
 
 # -- apply_runtime_benchmark_overrides ------------------------------------
-def test_runtime_overrides_model_precision_and_gpu_no_framework_agent(monkeypatch) -> None:
-    monkeypatch.setenv("PRECISION", "fp8")
-    for k in ("ISL", "OSL", "MAX_MODEL_LEN", "TP", "CONC", "ROCR_VISIBLE_DEVICES"):
+def test_runtime_overrides_model_and_gpu_no_framework_agent(monkeypatch) -> None:
+    for k in ("TP", "ROCR_VISIBLE_DEVICES"):
         monkeypatch.delenv(k, raising=False)
     bench: dict = {}
     apply_runtime_benchmark_overrides(
@@ -198,20 +197,15 @@ def test_runtime_overrides_model_precision_and_gpu_no_framework_agent(monkeypatc
         gpu_type="mi355x",
     )
     assert bench["model"] == "/models/x"
-    assert bench["precision"] == "fp8"
     assert "runner_type" not in bench
     assert "benchmark_script" not in bench
 
 
-def test_runtime_overrides_env_ints_and_rocr_autofill(monkeypatch) -> None:
-    for k in ("PRECISION",):
-        monkeypatch.delenv(k, raising=False)
-    monkeypatch.setenv("ISL", "128")
-    monkeypatch.setenv("TP", "2")
+def test_runtime_overrides_fill_the_rocr_mask_from_the_points_tp(monkeypatch) -> None:
+    monkeypatch.setenv("TP", "8")
     monkeypatch.delenv("ROCR_VISIBLE_DEVICES", raising=False)
-    bench: dict = {}
+    bench: dict = {"envs": {"TP": 2}}
     envs = apply_runtime_benchmark_overrides(bench)
-    assert envs["ISL"] == 128
     assert envs["TP"] == 2
     # TP>1 with no explicit ROCR -> auto-filled device list
     assert envs["ROCR_VISIBLE_DEVICES"] == "0,1"

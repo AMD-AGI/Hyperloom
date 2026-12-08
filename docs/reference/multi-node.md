@@ -186,7 +186,7 @@ The following variables are exported on the sandbox side before calling `optimiz
 
 | Variable | Meaning |
 |----------|---------|
-| `RANDOM_RANGE_RATIO` | Sequence-length jitter for the benchmark |
+| `RANDOM_RANGE_RATIO` | Sequence-length jitter for the benchmark; pass it as `optimize --extra-env RANDOM_RANGE_RATIO=<r>`, an `export` alone does not reach the rounds |
 | `INFERENCE_SUITE_TOOL_CACHE` | InferenceSuite tool cache under `${NFS_SHARED_ROOT}`, staged by `install.sh` |
 | `SGLANG_DISAGGREGATION_*_TIMEOUT` | PD bootstrap and wait timeouts (Workload A only) |
 | `HYPERLOOM_MN_PROFILE_WITH_STACK` | A true value (`1`, `true`, `yes`, `on`) records Python stacks in node-list engine traces (default off) |

@@ -406,11 +406,13 @@ def test_materialize_profile_window_vllm_skill_formula_explicit_R(
     tmp_path,
     monkeypatch,
 ):
-    """vLLM: explicit R=0.5 must shrink delay (warmup: 3*OSL*(R+1) term)."""
+    """vLLM: a pinned R=0.5 must shrink delay (warmup: 3*OSL*(R+1) term)."""
+    import json
+
     import yaml
 
     _clear_workload_env(monkeypatch)
-    monkeypatch.setenv("RANDOM_RANGE_RATIO", "0.5")
+    monkeypatch.setenv("INFERENCE_OPTIMIZER_EXTRA_ENV", json.dumps({"RANDOM_RANGE_RATIO": "0.5"}))
     src = _profile_yaml(tmp_path, "vllm", {"CONC": 32, "ISL": 256, "OSL": 1024})
     out = materialize_benchmark_config(src, tmp_path)
     rendered = yaml.safe_load(out.read_text())
@@ -419,8 +421,7 @@ def test_materialize_profile_window_vllm_skill_formula_explicit_R(
     extra = envs["EXTRA_VLLM_ARGS"]
     assert "--profiler-config.delay_iterations 4544" in extra, extra
     assert "--profiler-config.max_iterations 128" in extra, extra
-    # And R must round-trip into the YAML as a float, not stringified-int.
-    assert envs["RANDOM_RANGE_RATIO"] == 0.5
+    assert float(envs["RANDOM_RANGE_RATIO"]) == 0.5
 
 
 def test_materialize_profile_bounds_survive_a_replacing_candidate(
