@@ -64,7 +64,7 @@ from hyperloom_common.proctree import (
     process_uids,
     signal_processes,
 )
-from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
+from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES, pin_cards
 from hyperloom.inference_optimizer.framework_paths import resolve_kernel_search_roots
 from hyperloom_common.llm.llm_attribution import inject_env as inject_attribution_env
 
@@ -205,9 +205,7 @@ def apply_gpu_env(env: dict[str, str], workspace: Path, gpu_ids: Sequence[int]) 
         gpu_ids: Cards pinned for the task.
     """
     if gpu_ids:
-        # HIP indexes into what ROCr exposes, so the cards are named once, at the ROCr level.
-        env["ROCR_VISIBLE_DEVICES"] = ",".join(str(g) for g in gpu_ids)
-        env["HIP_VISIBLE_DEVICES"] = env["CUDA_VISIBLE_DEVICES"] = ",".join(str(i) for i in range(len(gpu_ids)))
+        pin_cards(env, gpu_ids)
     else:
         # CPU specialists: hide all GPUs and use workspace-local compiler caches.
         for var in GPU_MASK_ENV_NAMES:

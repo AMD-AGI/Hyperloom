@@ -17,6 +17,7 @@ from hyperloom_common.visible_devices import (
     is_rocr_level,
     mask_tokens,
     parse_device_list,
+    pin_cards,
 )
 
 
@@ -130,3 +131,10 @@ def test_detect_gpu_count_counts_hip_inside_rocr(monkeypatch: pytest.MonkeyPatch
     monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "0,1")
     monkeypatch.setenv("HIP_VISIBLE_DEVICES", "1")
     assert detect_gpu_count() == 1
+
+
+def test_pinning_cards_names_them_at_rocr_and_counts_them_at_hip() -> None:
+    env = {"CUDA_VISIBLE_DEVICES": "5", "HSA_VISIBLE_DEVICES": "5", "PATH": "/bin"}
+    pin_cards(env, [6, 2])
+    assert env == {"ROCR_VISIBLE_DEVICES": "6,2", "HIP_VISIBLE_DEVICES": "0,1", "PATH": "/bin"}
+    assert effective_devices(env) == ["6", "2"]

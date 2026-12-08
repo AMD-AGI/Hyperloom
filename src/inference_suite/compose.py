@@ -26,7 +26,7 @@ import shlex
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
-from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
+from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES, ROCR_LEVEL_VARS, pin_cards
 from inference_suite.argv import (
     argv_flag_occurrences,
     canonical_flag_name,
@@ -63,10 +63,7 @@ from inference_suite.golden import GOLDEN_OWNED_ENV_PREFIXES, golden_owned_setti
 #: The mask that names the server's cards, by their machine numbers. ROCr enumerates only these, so no process of the
 #: server opens another card: under a HIP mask alone ROCr opens every GPU and keeps memory on each, which a test running
 #: beside the round on the other cards takes for a foreign holder of its own.
-GPU_MASK_ENV = "ROCR_VISIBLE_DEVICES"
-#: HIP's mask beneath it: ROCr numbers the cards it enumerates from 0, so HIP takes all of them, in that order. It must
-#: be set, since Ray (which vLLM imports at start) refuses a ROCr mask without it.
-HIP_MASK_ENV = "HIP_VISIBLE_DEVICES"
+GPU_MASK_ENV = ROCR_LEVEL_VARS[0]
 #: What the guard sets a framework's ready timeout (``FrameworkFacts.ready_timeout_env``) to: the largest value an
 #: InferenceX recipe sets, and above Hyperloom's default boot limit (7200 s), so the round's ``boot_sec`` ends a slow
 #: start and names the step before the server gives up on its own. ``boot_sec`` leaves aiter builds out and the
@@ -276,10 +273,8 @@ def _guard(
     args = [server_flags.model, model, server_flags.host, server.host, server_flags.port, str(server.port)]
     if server_flags.served_model_name is not None:
         args += [server_flags.served_model_name, server.served_model_name]
-    env: dict[str, EnvValue] = {
-        GPU_MASK_ENV: ",".join(map(str, server.gpus)),
-        HIP_MASK_ENV: ",".join(map(str, range(len(server.gpus)))),
-    }
+    env: dict[str, EnvValue] = {}
+    pin_cards(env, server.gpus)
     if spec.ready_timeout_env is not None:
         env[spec.ready_timeout_env] = str(ready_timeout_sec(boot_budget_sec))
     if spec.crash_dump_env is not None:

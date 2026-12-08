@@ -529,6 +529,10 @@ inside that slice.
   `HIP=3`) leaves no GPU, and the launch refuses with too few GPUs: set HIP to
   positions inside the ROCr mask, or unset it.
 * A mask that names a card twice (`1,1`) counts as no card.
+* A child pinned to cards (a GPU specialist, a multi-branch sandbox, a round's
+  server or script, a partition-sweep process) gets `ROCR_VISIBLE_DEVICES` (its
+  cards) and `HIP_VISIBLE_DEVICES` (`0..N-1`) only; every other mask it would
+  inherit is dropped.
 * Preflight no longer warns about `$TP` against `rocm-smi`'s count, and its
   `check_gpu_visibility` step is gone from the install record; the base launch
   refuses a base the visible cards cannot hold, now also when a mask leaves none.

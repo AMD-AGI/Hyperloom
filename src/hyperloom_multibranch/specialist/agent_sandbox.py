@@ -82,9 +82,8 @@ from hyperloom.common.agent_isolation import (
 )
 from hyperloom.common.confinement import Confinement, credential_paths, toolchain_paths
 from hyperloom.common.env_safety import is_launch_provided_env_name
-from hyperloom.common.outside_facts import ROCR_VISIBLE_DEVICES_ENV
 from hyperloom_common.proctree import descendants, running
-from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
+from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES, pin_cards
 from hyperloom.measure.compile import COMPONENT_LAYOUTS, UnsupportedComponentError, locate_installed_package
 from hyperloom.measure.local_templates import launch_env
 from hyperloom.sandbox.launcher import LAUNCHER_SOURCE, StatusPipe, launcher_argv, runs_launcher
@@ -635,9 +634,7 @@ class LocalAgentSandbox:
         merged["TMPDIR"] = str(self.tmp)
         merged.update(sandbox_env(self.cache_root))
         merged.update(env)
-        merged = {name: value for name, value in merged.items() if name not in GPU_MASK_ENV_NAMES}
-        merged[ROCR_VISIBLE_DEVICES_ENV] = ",".join(map(str, self.cards))
-        merged["HIP_VISIBLE_DEVICES"] = ",".join(map(str, range(len(self.cards))))
+        pin_cards(merged, self.cards)
         merged[MARKER] = str(self.root)
         merged["PATH"] = os.pathsep.join(filter(None, [str(self.root / BIN_DIR), merged.get("PATH")]))
         return merged

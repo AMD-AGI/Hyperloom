@@ -14,7 +14,7 @@ they stay in :data:`GPU_MASK_ENV_NAMES` only so a child that must see no GPU bla
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, MutableMapping
 from typing import Any
 
 
@@ -29,6 +29,7 @@ __all__ = [
     "is_rocr_level",
     "mask_tokens",
     "parse_device_list",
+    "pin_cards",
     "rocm_smi_gpu_count",
 ]
 
@@ -131,6 +132,17 @@ def effective_devices(environ: Mapping[str, str]) -> list[str] | None:
             return []
         picked.append(rocr[int(tok)] if tok.isdigit() else tok)
     return picked
+
+
+def pin_cards(env: MutableMapping[str, Any], cards: Iterable[int | str]) -> None:
+    """Give a child with ``env`` exactly ``cards``, in place: every inherited mask is dropped, ROCr names the cards and
+    HIP counts ``0..N-1`` inside them. HIP's is set although it narrows nothing, since Ray (which vLLM imports at
+    start) refuses a ROCr mask without it."""
+    named = [str(card) for card in cards]
+    for name in GPU_MASK_ENV_NAMES:
+        env.pop(name, None)
+    env[ROCR_LEVEL_VARS[0]] = ",".join(named)
+    env[HIP_LEVEL_VARS[0]] = ",".join(str(index) for index in range(len(named)))
 
 
 def rocm_smi_gpu_count() -> int:
