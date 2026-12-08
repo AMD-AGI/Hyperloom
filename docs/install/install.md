@@ -182,21 +182,14 @@ Requirements:
 In this scenario, `/hyperloom-setup` writes `.env` only and does *not* start a
 container. The selected demo skill owns the container lifecycle.
 
-If Slurm is available, setup also checks the current user's allocation so Docker
-runs on the intended single GPU host instead of a login host. The user chooses
-whether Docker should run on:
-
-- the current host;
-- one allocated Slurm host;
-- a custom host.
-
-The chosen host is written to `.env`:
+Setup writes the current host to `.env` as the Docker target:
 
 ```bash
 HYPERLOOM_DOCKER_TARGET_HOST=<hostname>
 ```
 
-The demo skill reads this value to target the chosen host.
+The demo skill reads this value to target that host; when it names another
+host, the demo skill runs the Docker commands there over SSH.
 
 The demo skill runs the setup backend inside the container, so Phase 3 applies
 the ROCm profiler hotfix there too, but only for SGLang images: vLLM ROCm images

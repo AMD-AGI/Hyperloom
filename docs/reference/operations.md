@@ -94,11 +94,6 @@ it to `$USER_DATA_PATH/runtime`, which follows the shared mount). See
 
 ## Kubernetes layout
 
-```{seealso}
-To run the same workload under a batch scheduler instead of Kubernetes, see
-[Install for Slurm](../install/slurm.md).
-```
-
 Hyperloom does not ship its own Helm chart. Recommended layout for
 self-hosters:
 

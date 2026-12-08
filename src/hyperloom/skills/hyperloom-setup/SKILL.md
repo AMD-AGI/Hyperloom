@@ -196,30 +196,8 @@ value.
    (`HYPERLOOM_DOCKER_TARGET_HOST`). This is where the example skill will run
    `docker run` / `docker exec` later.
 
-   First inspect the current machine and any Slurm allocation:
-
-   ```bash
-   echo "current host: $(hostname)"
-   if command -v squeue >/dev/null 2>&1; then
-     echo "SLURM detected — current allocations:"
-     squeue -u "$USER" 2>/dev/null || squeue 2>/dev/null
-     echo "allocated nodes: $(squeue -u "$USER" -h -t RUNNING -o '%N' 2>/dev/null | paste -sd, -)"
-   else
-     echo "no SLURM (squeue not found) — use the current host"
-   fi
-   ```
-
-   - If `squeue` is not available, set `HYPERLOOM_DOCKER_TARGET_HOST` to the
-     current host (`$(hostname)`) without asking another question.
-   - If Slurm is detected but there are no allocated nodes, set
-     `HYPERLOOM_DOCKER_TARGET_HOST` to the current host and explain that no
-     Slurm allocation was available to choose.
-   - If Slurm is detected and the user has allocated nodes, ask which host should
-     run the Docker container. Offer the current host, each allocated node, and a
-     custom host option.
-   - If the chosen host is not the current host, tell the user that the demo
-     skill will first SSH to that host and run all Docker commands there. Do not
-     start or restart any Slurm job from setup.
+   Set `HYPERLOOM_DOCKER_TARGET_HOST` to the current host (`$(hostname)`)
+   without asking another question.
 
 7. Only when the user chose `baremetal`, ask whether to install a serving
    framework (used as the `--install-framework` value in Step 4). Present exactly

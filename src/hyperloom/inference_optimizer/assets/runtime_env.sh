@@ -54,7 +54,7 @@ _runtime_env_read_quoted_value() {
 
 # Which workspace a run uses, and so which kernel-agent.env.sh it gets, follows one rule, kept here: install.sh sets
 # its paths through runtime_env_forget_stale_workspace and runtime_env_derive_runtime_paths, and the documented source
-# line and the slurm job ask runtime_env_kernel_agent_env_path for the file install.sh wrote. Preflight does not call
+# line asks runtime_env_kernel_agent_env_path for the file install.sh wrote. Preflight does not call
 # this file: cli/preflight_env.py mirrors the rule in Python (_workspace_selection, _kernel_agent_env_candidate), and
 # test_install_session_paths.py holds both to the same answer.
 #
@@ -209,7 +209,7 @@ runtime_env_remove_legacy_kernel_agent_env() {
 # a link, that its group and others cannot write, and read only as a regular file of this account's, not a link, that
 # its group and others cannot write. This is that rule's one owner: install.sh's writers call it with `write` (which
 # makes the directory 0700 when missing; the file itself is renamed into place), and runtime_env_kernel_agent_env_path,
-# behind the documented source line and the slurm job, calls it to read. A reader also refuses a directory or file that
+# behind the documented source line, calls it to read. A reader also refuses a directory or file that
 # does not exist: a path printed for it could be created by another account before the caller sources it. Preflight
 # reads the file in Python (_kernel_agent_env_problem in cli/preflight_env.py, with the same words);
 # test_install_session_paths.py holds every reader to the same refusals. Status 1 and why on stderr, naming the entry,

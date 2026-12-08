@@ -1197,9 +1197,9 @@ _ensure_pandas_lt3_for_rocpc() {
 
 ensure_rocprof_compute() {
   # UNCONDITIONAL, not gated on KERNEL_OPT_BACKEND_ORDER: install.sh runs at
-  # setup time under the default geak backend — the carrier sets
+  # setup time under the default geak backend — a launch sets
   # KERNEL_OPT_BACKEND_ORDER=forge only later on the optimize command, AFTER
-  # install.sh has finished (_incontainer.sh) — so a backend gate here would skip
+  # install.sh has finished — so a backend gate here would skip
   # the install and a later forge session would still profile on the PMC path.
   # rocprof-compute (~11 MB) + pandas<3 are only useful for forge but harmless
   # otherwise (pandas<3 is conflict-free), so running always is the safe,
