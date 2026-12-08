@@ -15,7 +15,6 @@ its spec says `placement.measurement: local`, on the app container's own cards; 
 [Run hosted multi-branch on a new cluster](hosted-multibranch-new-cluster.md)).
 
 ```bash
-export HYPERLOOM_RSI_ARCHIVE=/mnt/shared/hyperloom/rsi-archive
 hyperloom-multibranch run --model /models/Llama-3-8B --framework vllm --tp 2 --conc 16 --isl 1024 --osl 512
 ```
 
@@ -76,12 +75,15 @@ session directory left behind. Two steps run later, in the new session before PR
 the session's card (from the machine, or the recording `HYPERLOOM_RUNNER_GPU_CARD` names with `--measurement
 hosted`), which fails the command (exit 1) with the session directory left behind when the cards cannot be described
 or are not one kind; and on a local session the publish of the inference_suite staging into the runner cache, which
-fails it the same way when that directory cannot be written.
+fails it the same way when the staging cannot be fetched or built.
+
+A session on this machine's cards logs, when it starts, the RSI archive and the runner cache it uses and whether a
+variable named them.
 
 | Variable | Required | Meaning |
 | --- | --- | --- |
-| `HYPERLOOM_RSI_ARCHIVE` | yes | Writable shared directory the session reads its predecessors from and archives its search tree in. No default. |
-| `HYPERLOOM_RUNNER_CACHE` | with `--measurement hosted` | This host's runner cache directory, which holds the inference_suite staging every test runs. Hosted: an absolute path on storage the measurement sandboxes mount, no default. Local: `/runner-cache` when unset, and it must be writable. |
+| `HYPERLOOM_RSI_ARCHIVE` | with `--measurement hosted` | Writable directory the session reads its predecessors from and archives its search tree in. A directory named here that does not exist is refused. Hosted: no default. Local: `rsi-archive` in the workspace (`USER_DATA_PATH`) when unset, made when missing; then only the sessions of that workspace learn from each other, so name one directory for every workspace that should share what its sessions learn. |
+| `HYPERLOOM_RUNNER_CACHE` | with `--measurement hosted` | This host's runner cache directory, which holds the inference_suite staging every test runs, and which must be writable. Hosted: an absolute path on storage the measurement sandboxes mount, no default. Local: `runner-cache` in the workspace when unset; made when missing, named or not. |
 | `HYPERLOOM_RUNNER_GPU_CARD` | with `--measurement hosted` | A recording of `amd-smi static --json` on a node the measurement sandboxes run on, which the session takes its card from (see `--gpu-type` below and [Run hosted multi-branch on a new cluster](hosted-multibranch-new-cluster.md#app-host)). Read in the new session, as said above. A local session reads its own cards and ignores it. |
 | `INFERENCE_SUITE_TOOL_CACHE` | no | The tool cache `install.sh` staged the pinned InferenceX client in, which every test runs. Default `inference-suite-tools` under the dependency cache. Without a staging there that verifies, the command fails, naming `python -m inference_suite stage --tool-cache <dir>`. |
 | `KB_STORE_URL`, `KB_STORE_TOKEN` | no | The Recipe KB PRELUDE reads warm-start leads from and CLOSE writes the final recipe back to. Both set: the KB Store's. Neither set: the local Recipe KB in `multibranch` under `KNOWLEDGE_LOCAL_ROOT` (see below); with `--measurement hosted` or `hosted run`, no Recipe KB. Only one set is refused. Each leg of a session (`run`, `run --resume`, `final-only`) takes the Recipe KB its own environment names; `conc-sweep`, which runs no PRELUDE or CLOSE, reads no Recipe KB and neither variable. A leg given `--degraded-kb` has no Recipe KB and reads neither these nor `KNOWLEDGE_LOCAL_ROOT`. |

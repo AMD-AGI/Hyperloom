@@ -259,6 +259,21 @@ its roles run on Claude, when the gateway's model catalog does not list
 `CLAUDE_MODEL` or cannot be read. Set the credentials in the shell or `.env`,
 and `CLAUDE_MODEL` to a model the gateway lists.
 
+### Recommended: name the RSI archive and runner cache a local multi-branch session should use
+
+A `hyperloom-multibranch` session measured on the host's own cards no longer
+refuses to start without `HYPERLOOM_RSI_ARCHIVE`: unset, it uses `rsi-archive`
+in the workspace (`USER_DATA_PATH`), made when missing, so its sessions learn
+only from the sessions of that workspace. Keep exporting it to share one
+archive across workspaces; a named directory that does not exist is still
+refused, and a hosted session still requires it.
+
+Its runner cache, unset, is now `runner-cache` in the workspace rather than
+`/runner-cache`, made when missing and checked for a write before the session
+directory is created. A host that kept the staging in `/runner-cache` either
+sets `HYPERLOOM_RUNNER_CACHE=/runner-cache` or lets the next session publish
+it again in the workspace, which fetches it once.
+
 ### Required: the preflight modules moved out of `hyperloom.inference_optimizer.cli`
 
 `hyperloom.inference_optimizer.cli.preflight_env`, `.credentials` and

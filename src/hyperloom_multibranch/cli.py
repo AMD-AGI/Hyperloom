@@ -85,10 +85,12 @@ Recipe KB that PRELUDE reads warm-start leads from and CLOSE writes the final re
 ``multibranch`` under the local knowledge root (``KNOWLEDGE_LOCAL_ROOT``, else ``$USER_DATA_PATH/knowledge``), which
 must be writable, or none for a hosted session; ``--degraded-kb``, which ``run`` and ``final-only`` take, gives the
 session none and reads none of these, and ``conc-sweep`` reads none at all; the RSI archive ``HYPERLOOM_RSI_ARCHIVE``
-names must be set and a writable directory (no path is assumed: each deployment names its own shared folder); a
-session's runners read the inference_suite staging from ``HYPERLOOM_RUNNER_CACHE``, this host's directory of the runner
-cache, which a session measured in hosted sandboxes must set and one on this machine's cards takes as ``/runner-cache``
-when unset and publishes the staging into once the session directory exists; the image the session runs on is named
+names must be a writable directory, which a session measured on this machine's cards takes, when it is unset, as
+``rsi-archive`` in its workspace, made when missing, and one measured in hosted sandboxes must set (a deployment names
+its shared folder); a session's runners read the inference_suite staging from ``HYPERLOOM_RUNNER_CACHE``, this host's
+directory of the runner cache, which must be writable, which a session measured in hosted sandboxes must set and one on
+this machine's cards takes as ``runner-cache`` in its workspace when unset, made when missing, and publishes the
+staging into once the session directory exists; the image the session runs on is named
 by both ``HYPERLOOM_ACTIVE_IMAGE_REF`` and ``HYPERLOOM_ACTIVE_IMAGE_DIGEST``, one of them alone is refused, and a
 session on this machine's cards given neither runs on the identity of its software stack, which must be probed in full
 (:mod:`~hyperloom_multibranch.scheduling.session_image`), while a hosted one is refused; the application's
@@ -234,6 +236,7 @@ from hyperloom_multibranch.scheduling.session_environment import (
     EnvironmentIncomplete,
     hosted_runner_cache,
     load_operator_env,
+    name_local_storage,
     recipe_kb_from_env,
     recipe_kb_or_local,
     require_llm_access,
@@ -801,6 +804,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         taken_up = swept if persisted is None else persisted.layout
         pinned = None if grant is not None else pin_local_image(settings.workload.framework, taken_up)
+        if grant is None:
+            name_local_storage(os.environ, workspace_root())
         if swept is not None:
             ready = ready_session(settings.workload, load_peers, recipe_kb=_swept_recipe_kb)
             return conc_sweep(swept, settings, ready, announce=announce)

@@ -13,7 +13,7 @@ import contextlib
 import logging
 import os
 import sys
-from collections.abc import Mapping
+from collections.abc import Mapping, MutableMapping
 from pathlib import Path
 
 from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV, benchmark_config_path
@@ -38,12 +38,15 @@ from hyperloom.measure.long_context.staging import CACHE_ENV as RUNNER_CACHE_ENV
 from hyperloom.orchestrator.knowledge.remote_recipe.client import RemoteRecipeClient, RemoteRecipeConfigurationError
 from hyperloom_multibranch.contracts.llm_prices import price_of
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind
-from hyperloom_multibranch.blackboard.rsi.archive import ARCHIVE_ENV
+from hyperloom_multibranch.blackboard.rsi.archive import ARCHIVE_ENV, LOCAL_ARCHIVE_DIR
 from hyperloom_multibranch.scheduling.local_peers import AGENTX_ENV, specialist_model
 from hyperloom_multibranch.scheduling.settings import RunSettings, Workload
 from hyperloom_multibranch.specialist.backends import BACKENDS, BackendUnavailable, SingleCall
 
 log = logging.getLogger(__name__)
+
+#: The runner cache of a session measured on this machine's cards, in its workspace, where no variable names one.
+LOCAL_RUNNER_CACHE_DIR = "runner-cache"
 
 
 class EnvironmentIncomplete(RuntimeError):
@@ -171,12 +174,50 @@ def require_llm_access(env: Mapping[str, str]) -> None:
             raise EnvironmentIncomplete(str(exc).strip()) from exc
 
 
+def name_local_storage(env: MutableMapping[str, str], workspace: Path) -> None:
+    """Name in ``env`` the RSI archive and the runner cache of a session measured on this machine's cards, so that every
+    reader in the session and every process it starts finds the same ones, and log which they are: the ones ``env``
+    names, else :data:`~hyperloom_multibranch.blackboard.rsi.archive.LOCAL_ARCHIVE_DIR` and the runner cache's own
+    default in ``workspace``. The workspace's archive is the sessions of that workspace alone, where a deployment's
+    shared one is all of its sessions. Each is made when missing, but an archive ``env`` names: that one must exist.
+    One that cannot be made is left for :func:`require_writable_storage` to name."""
+
+    if env.get(ARCHIVE_ENV, "").strip():
+        log.info("the RSI archive is %s, which %s names", env[ARCHIVE_ENV].strip(), ARCHIVE_ENV)
+    else:
+        env[ARCHIVE_ENV] = str(_made(workspace.absolute() / LOCAL_ARCHIVE_DIR))
+        log.info(
+            "the RSI archive is %s, this workspace's own: %s names no archive shared with other workspaces",
+            env[ARCHIVE_ENV],
+            ARCHIVE_ENV,
+        )
+    named = bool(env.get(RUNNER_CACHE_ENV, "").strip())
+    env[RUNNER_CACHE_ENV] = str(_made(local_runner_cache(env, workspace.absolute())))
+    log.info("the runner cache is %s%s", env[RUNNER_CACHE_ENV], f", which {RUNNER_CACHE_ENV} names" if named else "")
+
+
+def local_runner_cache(env: Mapping[str, str], workspace: Path) -> Path:
+    """The runner cache of a session measured on this machine's cards: the directory ``HYPERLOOM_RUNNER_CACHE`` names
+    in ``env``, else :data:`LOCAL_RUNNER_CACHE_DIR` in ``workspace``, which this account can write. A sandbox's runner
+    and a hosted session take no such default (``cache_root``, ``/runner-cache``)."""
+
+    named = env.get(RUNNER_CACHE_ENV, "").strip()
+    return Path(named) if named else workspace / LOCAL_RUNNER_CACHE_DIR
+
+
+def _made(directory: Path) -> Path:
+    with contextlib.suppress(OSError):  # one that cannot be made is named by the write check
+        make_shared_dirs(directory)
+    return directory
+
+
 def require_writable_storage(env: Mapping[str, str], dirs: Mapping[str, Path]) -> None:
-    """Raise :class:`EnvironmentIncomplete` naming ``HYPERLOOM_RSI_ARCHIVE`` when ``env`` does not set it (there is no
-    default: the archive is the deployment's shared folder), and otherwise naming, in one message, the archive and each
-    of ``dirs`` (a directory by the variable that names it) this account cannot create and remove a file in, with its
+    """Raise :class:`EnvironmentIncomplete` naming ``HYPERLOOM_RSI_ARCHIVE`` when ``env`` does not set it (a hosted
+    session takes no default: the archive is the deployment's shared folder; :func:`name_local_storage` names a local
+    session's), and otherwise naming, in one message, the archive, the runner cache ``env`` names, if any, and each of
+    ``dirs`` (a directory by the variable that names it) this account cannot create and remove a file in, with its
     errno, owner and mode. With ``dirs`` (a hosted session, whose legs may be different accounts of one group), a
-    warning is logged for each that is not setgid; a local session's archive is one account's to set up.
+    warning is logged for each that is not setgid; a local session's directories are one account's to set up.
 
     A real write (:func:`~hyperloom_common.shared_storage.writable_problems`), not ``os.access``: each leg of a hosted
     run may be another account of one group, and on NFS and in a user namespace neither ``access()`` nor a comparison
@@ -186,7 +227,8 @@ def require_writable_storage(env: Mapping[str, str], dirs: Mapping[str, Path]) -
         raise EnvironmentIncomplete(
             f"{ARCHIVE_ENV} is not set: name the writable shared directory the session archives its search tree in"
         )
-    named = {**dirs, ARCHIVE_ENV: Path(env[ARCHIVE_ENV].strip())}
+    cache = env.get(RUNNER_CACHE_ENV, "").strip()
+    named = {**({RUNNER_CACHE_ENV: Path(cache)} if cache else {}), **dirs, ARCHIVE_ENV: Path(env[ARCHIVE_ENV].strip())}
     for warning in setgid_warnings(named) if dirs else ():
         log.warning("%s", warning)
     problems = writable_problems(named)
@@ -225,6 +267,7 @@ __all__ = [
     "EnvironmentIncomplete",
     "hosted_runner_cache",
     "load_operator_env",
+    "name_local_storage",
     "recipe_kb_from_env",
     "recipe_kb_or_local",
     "require_llm_access",

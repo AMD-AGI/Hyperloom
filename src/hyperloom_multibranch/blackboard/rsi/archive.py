@@ -62,6 +62,8 @@ log = logging.getLogger(__name__)
 TREE_FORMAT = "multibranch.search-tree.v1"
 SOURCE_BLACKBOARD = "multibranch-notebook"
 ARCHIVE_ENV = "HYPERLOOM_RSI_ARCHIVE"
+#: The archive of a session measured on this machine's cards, in its workspace, where :data:`ARCHIVE_ENV` names none.
+LOCAL_ARCHIVE_DIR = "rsi-archive"
 #: The time the archive is read as of, for sessions run as repeats or as pairs. Lessons and playbooks are read by
 #: when they were written, a tree by its nominal end, its session's start plus its budget, not by when CLOSE wrote
 #: it: a tree that ended by this time and that CLOSE writes after it is read by a session that loads the archive
@@ -686,6 +688,7 @@ __all__ = [
     "AS_OF_ENV",
     "NO_ARCHIVE",
     "ARCHIVE_ENV",
+    "LOCAL_ARCHIVE_DIR",
     "SINGLE_HOST",
     "SKIPPED",
     "SOURCE_BLACKBOARD",
