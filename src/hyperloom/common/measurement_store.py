@@ -9,7 +9,9 @@ looks the key up first and does not measure it. A hit only ever removes a measur
 number, so a verdict that keeps a change always rests on a measurement taken now.
 
 Off unless ``HYPERLOOM_MEASUREMENT_STORE`` names a directory. Records older than ``HYPERLOOM_MEASUREMENT_MAX_AGE_DAYS``
-(14) are not used.
+(14) are not used. Sessions on other hosts and other accounts of one group may file into one store at once: each
+record is written to a temporary file of its own and renamed into place, and below shared storage the directories
+are made group-writable.
 """
 
 from __future__ import annotations
@@ -21,6 +23,8 @@ import os
 import time
 from pathlib import Path
 from typing import Any
+
+from hyperloom_common.io import SHARED, atomic_write_text
 
 log = logging.getLogger(__name__)
 
@@ -89,10 +93,7 @@ def record_revert(key: str, identity: dict[str, Any], fields: dict[str, Any]) ->
     }
     path = _record_path(root, key)
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(f".json.{os.getpid()}.tmp")
-        tmp.write_text(json.dumps(doc, indent=1, default=str), encoding="utf-8")
-        tmp.replace(path)
+        atomic_write_text(path, json.dumps(doc, indent=1, default=str), options=SHARED)
     except OSError as exc:
         log.warning("measurement store: could not record %s (%s)", path, exc)
 
