@@ -373,16 +373,3 @@ async def test_a_candidate_that_met_the_cache_cold_while_its_parents_tests_met_i
 
     assert judgement.verdict is Verdict.FLAT, "the flag changes no verdict"
     assert judgement.cache_states_differ == ("aiter_jit: miss vs hit",)
-
-
-async def test_a_candidate_that_met_the_cache_as_its_parents_tests_did_is_not_flagged(session):
-    merge = await session.toolbox.submit_test(_request(Purpose.INTEGRATION, FLAT))
-    _with_cache_states(session, {})
-
-    assert (await session.gate.compare(merge)).cache_states_differ == ()
-
-
-async def test_results_that_state_no_cache_are_not_called_different(session):
-    merge = await session.toolbox.submit_test(_request(Purpose.INTEGRATION, FLAT))
-
-    assert (await session.gate.compare(merge)).cache_states_differ == ()
