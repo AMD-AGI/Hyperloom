@@ -10,6 +10,7 @@ import re
 import sys
 from pathlib import Path
 
+from hyperloom.common.preflight import PreflightRefused, exit_on_refusal
 from hyperloom_common.llm.llm_config import (
     ANTHROPIC_SYNTHESIZABLE_KEY_ENVS,
     CLAUDE_OAUTH_TOKEN_ENV,
@@ -167,7 +168,7 @@ def reset_claude_config_to_upstream(primary_api_key: str, anthropic_base_url: st
 
 
 def _reject_cross_provider_pairing() -> None:
-    """Fail fast unless the credentials form one of the three legal shapes."""
+    """Raise :class:`PreflightRefused` unless the credentials form one of the three legal shapes."""
     openai_url = os.environ.get("OPENAI_BASE_URL", "").strip()
     anthropic_url = os.environ.get("ANTHROPIC_BASE_URL", "").strip()
     openai_key = os.environ.get("OPENAI_API_KEY", "").strip()
@@ -199,7 +200,7 @@ def _reject_cross_provider_pairing() -> None:
         )
     if not offender:
         return
-    print(
+    raise PreflightRefused(
         f"\nERROR: Conflicting LLM credentials: {offender}.\n\n"
         "Hyperloom never borrows one provider's key or endpoint for the other. "
         "Configure exactly ONE of:\n"
@@ -212,10 +213,8 @@ def _reject_cross_provider_pairing() -> None:
         "protocol.\n\n"
         "Values are read from the shell AND from the repo .env, so a variable "
         "you did not export yourself may come from there; remove the stale "
-        "entry or complete that side.",
-        file=sys.stderr,
+        "entry or complete that side."
     )
-    sys.exit(2)
 
 
 def _warn_on_shadowed_oauth_token() -> None:
@@ -271,7 +270,14 @@ def _warn_on_oauth_widened_provider_shape() -> None:
 
 
 def validate_credentials() -> None:
-    """Fail fast when no usable LLM endpoint/key is configured."""
+    """:func:`check_credentials`, exiting 2 with why when it refuses, as ``hyperloom optimize``'s preflight does."""
+    with exit_on_refusal():
+        check_credentials()
+
+
+def check_credentials() -> None:
+    """Raise :class:`PreflightRefused` when the credentials pair one provider's key with the other's endpoint, or no
+    usable endpoint/key pair is configured; warn on stderr about a subscription token another credential overrides."""
     _reject_cross_provider_pairing()
     _warn_on_shadowed_oauth_token()
     _warn_on_oauth_against_a_foreign_endpoint()
@@ -283,7 +289,7 @@ def validate_credentials() -> None:
     repo_root = os.environ.get("REPO_ROOT") or os.getcwd()
     env_file = Path(repo_root) / ".env"
     env_status = "present" if env_file.exists() else "not found"
-    print(
+    raise PreflightRefused(
         "\nERROR: Missing required credential(s): a usable endpoint/key pair "
         "(OPENAI_API_KEY / ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN / CLAUDE_CODE_OAUTH_TOKEN)\n\n"
         "Tried loading from:\n"
@@ -309,7 +315,5 @@ def validate_credentials() -> None:
         "  4. Claude Max/Pro subscription (no API credits; run `claude setup-token`):\n"
         "       export CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-xxx\n"
         "       # leave ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN unset: either one\n"
-        "       # switches the Claude CLI off subscription mode.",
-        file=sys.stderr,
+        "       # switches the Claude CLI off subscription mode."
     )
-    sys.exit(2)
