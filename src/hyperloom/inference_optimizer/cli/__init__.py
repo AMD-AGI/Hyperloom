@@ -513,9 +513,7 @@ def _restore_platform_state(args: argparse.Namespace, state: SharedState, sessio
     state.compute_partition = _export_partition_shape(
         PartitionRequest(getattr(args, "compute_partition_mode", None), getattr(args, "streams_per_partition", None)),
         framework=state.framework or getattr(args, "framework", None),
-        # A resume must re-pass --nodes, so the persisted count is the one that says whether this session was ever
-        # multi-node.
-        nodes=max(int(getattr(args, "nodes", 1) or 1), int(getattr(state, "nodes", 1) or 1)),
+        nodes=int(args.nodes),
         # Passed for the persisted model identity.
         model=PartitionModel(
             state.model_path or str(getattr(args, "model", "") or ""),
@@ -529,11 +527,6 @@ def _restore_platform_state(args: argparse.Namespace, state: SharedState, sessio
         print(f"  re-exported FRAMEWORK_REPO_PATH: {state.framework_repo_path}")
     if state.bypass_scripts_dir:
         print(f"  re-exported HYPERLOOM_BYPASS_SCRIPTS_DIR: {state.bypass_scripts_dir}")
-    # Feeds the IR-8 check.
-    if state.nodes > 1 and int(getattr(args, "nodes", 1) or 1) <= 1:
-        args.nodes = state.nodes
-        os.environ["INFERENCE_OPTIMIZER_NODES"] = str(state.nodes)
-        print(f"  re-exported nodes         : {state.nodes}")
 
 
 async def _resume_session(args: argparse.Namespace) -> _SessionStart:

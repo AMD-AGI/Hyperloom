@@ -255,6 +255,32 @@ def test_a_resume_that_changes_the_workload_is_refused(tmp_path, monkeypatch, re
     assert (session_dir / "state.json").read_bytes() == recorded
 
 
+def test_a_resume_without_cluster_flags_runs_on_the_recorded_nodes_and_pd_split(tmp_path, monkeypatch, request):
+    """A disaggregated two-node session resumed with neither ``--nodes`` nor ``--pd-mode`` stays one.
+
+    The parser defaults are one node and ``aggregated``; taking them would skip the cluster adoption and file the
+    session's KB rows under an aggregated key while its restarts still launch disaggregated.
+    """
+    from hyperloom.inference_optimizer.cli import _build_parser
+    from hyperloom.inference_optimizer.cli.launch_shape import _resolve_run_topology
+    from hyperloom.inference_optimizer.multi_node.state_paths import session_state_file
+
+    session_dir = _recorded_session(tmp_path, request, **_RECORDED_WORKLOAD, nodes=2)
+    mn_state = session_state_file(session_dir)
+    mn_state.parent.mkdir(exist_ok=True)
+    mn_state.write_text(
+        json.dumps({"pd_mode": "disaggregated", "pd_prefill_nodes": 1, "last_restart_pd_decode_nodes": 1}),
+        encoding="utf-8",
+    )
+    mn_state.chmod(0o600)
+    monkeypatch.setenv("INFERENCE_OPTIMIZER_EXTRA_ENV", "")
+    args = _build_parser().parse_args(["optimize", "--resume-from", str(session_dir)])
+
+    assert _resolve_run_topology(args) == 2
+    assert (args.nodes, args.pd_mode, args.pd_prefill_nodes, args.pd_decode_nodes) == (2, "disaggregated", 1, 1)
+    assert os.environ["INFERENCE_OPTIMIZER_NODES"] == "2"
+
+
 def test_resume_restores_pins_before_the_agentx_staleness_guard(tmp_path, monkeypatch, request):
     """A session whose AgentX backend came from a pin resumes; the guard must not read an unpinned environment.
 

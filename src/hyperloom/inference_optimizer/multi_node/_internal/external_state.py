@@ -16,7 +16,7 @@ from typing import Any
 from hyperloom_common.env import env_int
 from inference_suite.multinode import NODE_LIST_ENV
 
-from ..state_paths import resolve_state_file, state_file_safe_to_read
+from ..state_paths import resolve_state_file, session_state_file, state_file_safe_to_read
 from .infera_support import ssh_role_port_offset
 from .pd_handoff import (
     NODE_LIST_KEY,
@@ -300,6 +300,33 @@ def _carry_disk_bookkeeping(disk: dict[str, Any], ext_state: dict[str, Any]) -> 
         for key in (PODS_KEY, "backend"):
             if disk.get(key):
                 ext_state[key] = disk[key]
+
+
+#: The prefill-decode topology of a session, under the names ``optimize``'s ``--pd-*`` flags and the state give it.
+PD_TOPOLOGY_KEYS = (
+    "pd_mode",
+    "pd_prefill_nodes",
+    "pd_decode_nodes",
+    "pd_prefill_tp",
+    "pd_decode_tp",
+    "pd_prefill_ep",
+    "pd_decode_ep",
+    "pd_transfer_backend",
+    "pd_ib_device",
+    "pd_prefill_extra_args",
+    "pd_decode_extra_args",
+)
+
+
+def launched_value(state: dict[str, Any], key: str) -> Any:
+    """``key`` as the cluster's last restart ran it, else as the session recorded it; ``None`` when neither did."""
+    return state.get(f"{_SESSION_KEY_PREFIX}restart_{key}") or state.get(key) or None
+
+
+def recorded_pd_topology(session_dir: Path) -> dict[str, Any]:
+    """The prefill-decode topology the multi-node state in ``session_dir`` records, keyed as the ``--pd-*`` flags."""
+    state = _read_state_file(session_state_file(session_dir))
+    return {key: value for key in PD_TOPOLOGY_KEYS if (value := launched_value(state, key)) is not None}
 
 
 def load_multi_node_state() -> dict[str, Any]:

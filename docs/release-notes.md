@@ -83,6 +83,9 @@ it.
   other than the session's exits 2 naming both values; it used to run the new value while the session's state,
   GEAK hand-off and concurrency sweep kept the old one (and a new `--tp` failed every round). See
   [Upgrade](reference/upgrade.md).
+- **A multi-node resume keeps its cluster without `--nodes` / `--pd-mode`.** `optimize --resume-from` runs on
+  the node count and prefill-decode split the session recorded; a disaggregated session resumed without the flags
+  used to skip the cluster adoption and file its KB rows under an aggregated key.
 - **Legacy `DEEPSEEK_*` input, `HYPERLOOM_LLM_MODE` and
   `CLAUDE_CODE_USE_VERTEX` are no longer read.** **Breaking:** a DeepSeek
   gateway is configured with `ANTHROPIC_*` / `OPENAI_*` like any other; the

@@ -1435,11 +1435,9 @@ Four exceptions:
   `--precision`, or an `--extra-env` pin of one of them) cannot change: a resume
   passing another value than the session's exits 2. Start a fresh session instead.
 
-- **`--nodes` must be re-passed for a multi-node resume**, together with
-  `--mn-backend` / `--gpus-per-node` if they were set and the
-  `HYPERLOOM_MN_EXT_*` hand-off. The cluster hand-off is resolved from argv before
-  `state.json` is read, so omitting these flags on a `--nodes >= 2` resume
-  benchmarks against the wrong endpoint.
+- A multi-node resume takes its node count and PD split from the session, but
+  `--mn-backend` / `--gpus-per-node` must be re-passed if they were set, and the
+  `HYPERLOOM_MN_EXT_*` hand-off must still be in the environment.
 - `--reference-script` is fixed at launch — the base launch is frozen as
   `base_launch.json` once, so re-passing it on a resume does nothing. Start a fresh
   session to change the reference.

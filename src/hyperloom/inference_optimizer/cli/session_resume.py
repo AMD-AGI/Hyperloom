@@ -163,9 +163,8 @@ def _reexport_session_identity(args: argparse.Namespace, state, session_dir: Pat
         os.environ["TARGET_GPU_TYPE"] = os.environ["GPU_TYPE"] = state.gpu_type
         print(f"  re-exported GPU_TYPE  : {state.gpu_type}")
     # Read again rather than restored: the facts are the machine's this leg runs on.
-    nodes = max(int(getattr(args, "nodes", 1) or 1), int(getattr(state, "nodes", 1) or 1))
-    gpu_card.publish_session_card(read_session_card(nodes))
-    check_geak_target(args, nodes=nodes)
+    gpu_card.publish_session_card(read_session_card(int(args.nodes)))
+    check_geak_target(args, nodes=int(args.nodes))
 
 
 def _reexport_recorded_workload(state) -> None:

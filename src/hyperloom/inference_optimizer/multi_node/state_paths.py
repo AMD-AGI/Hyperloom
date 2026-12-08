@@ -73,9 +73,14 @@ def _ensure_runtime_dir(runtime_dir: Path) -> None:
         warn(f"could not chmod runtime dir {runtime_dir} to 0700: {exc}")
 
 
+def session_state_file(session_dir: Path) -> Path:
+    """The multi-node state file of the session in ``session_dir``."""
+    return session_dir / _RUNTIME_REL
+
+
 def bind_state_file_to_session(session_dir: Path) -> Path:
     """Pin ``$MULTI_NODE_STATE_FILE`` under ``session_dir``."""
-    target = session_dir / _RUNTIME_REL
+    target = session_state_file(session_dir)
     _ensure_runtime_dir(target.parent)
     os.environ["MULTI_NODE_STATE_FILE"] = str(target)
     return target

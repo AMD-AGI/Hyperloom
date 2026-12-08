@@ -9,6 +9,7 @@ import argparse
 import json
 import os
 import sys
+from pathlib import Path
 from typing import Any
 
 from hyperloom_common.env import EnvValueError, env_int
@@ -21,6 +22,7 @@ from hyperloom.common.workload_defaults import (
     DEFAULT_EP,
     DEFAULT_PRECISION,
 )
+from ..multi_node import recorded_pd_topology
 from .bootstrap import parse_operator_extra_env
 from .model_gate import (
     _load_model_max_position_embeddings,
@@ -244,6 +246,12 @@ def _settle_resumed_workload(args: argparse.Namespace, recorded: dict[str, Any])
         setattr(args, name, persisted)
 
 
+def _settle_resumed_cluster(args: argparse.Namespace, recorded: dict[str, Any]) -> None:
+    """Put the node count and prefill-decode split the session recorded on ``args``, over the parser's defaults."""
+    args.nodes = max(int(args.nodes), int(recorded.get("nodes") or 1))
+    vars(args).update(recorded_pd_topology(Path(args.resume_from).expanduser()))
+
+
 def _launch_pins(
     args: argparse.Namespace, recorded_server_args: str, recorded_extra_env: dict[str, str]
 ) -> tuple[str, dict[str, str]]:
@@ -311,8 +319,6 @@ def _resolve_run_topology(args: argparse.Namespace) -> int:
     a caller in this process, so only it is returned. A resume takes the
     session's recorded workload and skips the projection.
     """
-    # Surface --nodes (CLI flag wins) before _preflight runs.
-    nodes_resolved = max(1, int(args.nodes))
     _is_resume = bool(getattr(args, "resume_from", None))
     recorded = (_resumed_session_state(args) or {}) if _is_resume else {}
     # The operator's pins have to be in the environment before the ladder below reads them. A resume without pins of
@@ -325,6 +331,8 @@ def _resolve_run_topology(args: argparse.Namespace) -> int:
         _resolve_workload_knobs(args)
     elif recorded:
         _settle_resumed_workload(args, recorded)
+        _settle_resumed_cluster(args, recorded)
+    nodes_resolved = max(1, int(args.nodes))
     tp_resolved = max(1, int(getattr(args, "tp", 1) or 1))
     ep_resolved = max(1, int(getattr(args, "ep", 1) or 1))
     gpus_per_node_resolved = _resolve_gpus_per_node(args)
