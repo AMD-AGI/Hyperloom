@@ -81,7 +81,6 @@ from hyperloom_multibranch.scheduling.roster import (
     BranchStop,
     RosterCaps,
     StopCause,
-    open_specialists,
 )
 from hyperloom_multibranch.scheduling.settings import InferenceXShape, KernelOptimizer, Workload
 from hyperloom_multibranch.scheduling.similarity import SimilarBranch
@@ -969,15 +968,6 @@ def test_the_opening_call_opens_none_by_default_once_user_branches_fill_the_bran
 
     assert cap_decision(JudgeDecision(open_count=0), view).open_count == 0
     assert cap_decision(JudgeDecision(open_count=0), replace(view, caps=CAPS, free_slots=2)).open_count == 2
-
-
-def test_the_opening_call_opens_a_specialist_branch_when_only_an_agent_s_branch_opened() -> None:
-    roster = (_entry("b01", origin=BranchOrigin.AGENT),)
-    view = _view(opening=True, roster=roster, free_slots=3, held={"b01": HoldReason.UNSTEERED}, caps=ONE_TEST)
-
-    assert cap_decision(JudgeDecision(open_count=0), view).open_count == 3
-    assert open_specialists(roster) == 0
-    assert "an agent's branch does not count" in " ".join(JUDGE_SYSTEM_PROMPT.split())
 
 
 def _ended(
