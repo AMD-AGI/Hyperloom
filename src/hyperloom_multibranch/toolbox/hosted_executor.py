@@ -822,7 +822,7 @@ def _card_warnings(state: str, reason: str | None) -> tuple[str, ...]:
     although a process outside the test was seen on its cards (its reason says who and when; a runner whose guard
     observes keeps every such result, one that enforces only one with a holder first seen after a test that completed),
     ``unknown`` is one nobody could look at the cards of, in either mode, and ``unobservable`` one
-    whose runner's view of the machine refused the look and was kept (observing, or with the refusal of it switched off).
+    whose runner's view of the machine refused the look and was kept (observing).
     The same text is derived again from the signed manifest when the result is verified again."""
     if state == CARD_FOREIGN:
         return (

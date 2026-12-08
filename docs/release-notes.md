@@ -568,6 +568,14 @@ it.
   blackboard's manifest summary no longer counts it. See
   [Upgrade](reference/upgrade.md).
 
+- **`card_watch.REFUSE_UNOBSERVABLE` is removed.** An enforcing card guard
+  always refuses a result whose cards the runner could not look at
+  (`unobservable`) as `cards_unobservable`, before the test starts when
+  the first look is refused; the constant, which only tests turned off, is
+  gone with no replacement.
+  Observe mode keeps such a result with a warning, as before. See
+  [Upgrade](reference/upgrade.md).
+
 - **The `hosted` extra allows `e2b` up to `<3` again.** e2b 2.67 and later
   read `pausedRetentionSeconds` and `expiresAt` from every sandbox detail with
   no default; the sandbox service now sends both, so the `<2.67` bound added
