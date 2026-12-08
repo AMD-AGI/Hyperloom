@@ -468,7 +468,7 @@ class _WarmKernelPrepMixin:
             return "warm_replay_disabled"
         if bool(getattr(self.knowledge_plane, "kb_disabled", False)):
             return "kb_degraded"
-        from ..knowledge.config import KnowledgeConfig, KnowledgeStoreMode
+        from kernelforge.config import KnowledgeConfig, KnowledgeStoreMode
 
         config = getattr(self.knowledge_plane, "config", None) or KnowledgeConfig.from_env()
         if config.mode is not KnowledgeStoreMode.REMOTE:

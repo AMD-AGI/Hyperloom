@@ -98,7 +98,7 @@ _KNOWLEDGE_ROOT: Path | None = None
 
 
 def _run_config() -> Config:
-    knowledge = KnowledgeConfig.from_env({}, mode="local", local_root=_KNOWLEDGE_ROOT)
+    knowledge = KnowledgeConfig.from_env({"KNOWLEDGE_LOCAL_ROOT": str(_KNOWLEDGE_ROOT)}, mode="local")
     return Config.from_env(
         workspace=str(_KNOWLEDGE_ROOT),
         gpu_target="gfx950",

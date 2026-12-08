@@ -33,7 +33,7 @@ from hyperloom.orchestrator.lever import LEVER_CONFIG, lever_kind_for_task
 
 from ..collaborator import CoordinatorCollaborator
 from ..state.attempt_ledger import AttemptRow, record_attempt_row
-from .config import KnowledgeStoreMode
+from kernelforge.config import KnowledgeStoreMode
 from ._config_timeline import _NON_ATTEMPT_OUTCOMES, _record_config_attempts
 from ._recipe_attrs import attempt_provenance, recipe_attrs_from_state, session_best_config, workload_kb_tags
 from .recipe_amend import (
@@ -772,7 +772,7 @@ class RecipeJournalCollaborator(CoordinatorCollaborator):
                 backend="none",
                 result_type=_close_out.RESULT_DATASET_BLOCKED,
             )
-        from ..knowledge.config import KnowledgeConfig
+        from kernelforge.config import KnowledgeConfig
 
         try:
             config = getattr(knowledge_plane, "config", None) or KnowledgeConfig.from_env()

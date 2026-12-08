@@ -143,6 +143,11 @@ or reading a removed attribute fails with `TypeError` or `AttributeError`.
 - `hyperloom.measure.runner.jit.ColdStart` and `cold_start` are gone: use
   `server_builds(files)`, which returns the `BuildLog` that was
   `ColdStart.builds`.
+- `hyperloom.orchestrator.knowledge.config` is gone: import `KnowledgeConfig`
+  and `KnowledgeStoreMode` from `kernelforge.config`, whose `local_root` is a
+  `Path`. Its `from_env` no longer takes `local_root`, `kb_store_url` or
+  `kb_store_token`; put `KNOWLEDGE_LOCAL_ROOT`, `KB_STORE_URL` and
+  `KB_STORE_TOKEN` in the mapping it reads.
 
 ### Required: an enablement no longer writes replay scripts, a replay recipe or a byte snapshot
 

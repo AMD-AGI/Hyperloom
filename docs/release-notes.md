@@ -221,6 +221,11 @@ it.
   `graph_mode`, provenance the always-null `model_revision`, and the launch
   line its always-empty `run_log`. See [Upgrade](reference/upgrade.md) for
   the full list.
+- **One knowledge-store configuration.** Hyperloom reads the knowledge store
+  through KernelForge's `KnowledgeConfig`; `hyperloom.orchestrator.knowledge.config`
+  is gone, and a remote store without `KB_STORE_URL` / `KB_STORE_TOKEN` is
+  refused with the same message, naming `GBRAIN_*`, everywhere. See
+  [Upgrade](reference/upgrade.md).
 - **The multi-node readiness waits are fixed.** The twelve
   `HYPERLOOM_MN_*` readiness settings (worker grace periods, completion-probe
   counts, the published-service gate) are no longer read and keep their

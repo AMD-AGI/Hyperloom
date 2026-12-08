@@ -106,11 +106,7 @@ def test_sink_reader_end_to_end_local_warm_start(tmp_path):
     kernel.parent.mkdir(parents=True)
     source = "@triton.jit\ndef local_kernel(x):\n    return x\n"
     kernel.write_text(source)
-    knowledge = KnowledgeConfig.from_env(
-        {},
-        mode="local",
-        local_root=tmp_path / "knowledge",
-    )
+    knowledge = KnowledgeConfig.from_env({"KNOWLEDGE_LOCAL_ROOT": str(tmp_path / "knowledge")}, mode="local")
     producer_config = Config(workspace=str(workspace), knowledge_config=knowledge, gpu_type="mi355x")
 
     written = write_run_experience(

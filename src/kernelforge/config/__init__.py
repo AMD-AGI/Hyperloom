@@ -62,7 +62,7 @@ class KnowledgeStoreMode(str, Enum):
 
 @dataclass(frozen=True)
 class KnowledgeConfig:
-    """Strict configuration for the KernelForge experience store."""
+    """Strict configuration of the knowledge store Hyperloom and KernelForge share."""
 
     mode: KnowledgeStoreMode
     local_root: Path
@@ -80,17 +80,15 @@ class KnowledgeConfig:
         environ: Mapping[str, str] | None = None,
         *,
         mode: str | KnowledgeStoreMode | None = None,
-        local_root: str | os.PathLike[str] | None = None,
-        kb_store_url: str | None = None,
-        kb_store_token: str | None = None,
     ) -> "KnowledgeConfig":
-        """Parse the cross-repository environment contract with strict validation."""
+        """Parse the cross-repository environment contract with strict validation; ``mode`` overrides
+        ``KNOWLEDGE_STORE_MODE``."""
         env = os.environ if environ is None else environ
         parsed_mode = KnowledgeStoreMode(mode or knowledge_store_mode(env))
-        root = Path(local_root).expanduser() if local_root else knowledge_local_root(env)
+        root = knowledge_local_root(env)
 
-        store_url = (env.get("KB_STORE_URL", "") if kb_store_url is None else str(kb_store_url)).strip()
-        store_token = (env.get("KB_STORE_TOKEN", "") if kb_store_token is None else str(kb_store_token)).strip()
+        store_url = env.get("KB_STORE_URL", "").strip()
+        store_token = env.get("KB_STORE_TOKEN", "").strip()
         if parsed_mode is KnowledgeStoreMode.REMOTE:
             required = (("KB_STORE_URL", store_url), ("KB_STORE_TOKEN", store_token))
             missing = [name for name, value in required if not value]
