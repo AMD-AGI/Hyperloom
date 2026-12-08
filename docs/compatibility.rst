@@ -61,9 +61,10 @@ The following table lists the minimum requirements for running Hyperloom.
 
 .. note::
 
-  The R9700 and R9600D SGLang entries and the R9600D vLLM entry are based on
-  downstream single-GPU runs of Qwen3.5-9B in BF16 at concurrency 15. These runs
-  do not validate this revision on both boards or cover other workloads.
+  The R9700 and R9600D SGLang entries, the R9600D vLLM entry and the W7900
+  entries are based on downstream single-GPU runs of Qwen3.5-9B in BF16 at
+  concurrency 15. These runs do not validate this revision on these boards or
+  cover other workloads.
 
   Hyperloom keeps no list of supported GPUs. It reads each card's architecture,
   compute units, memory and clocks from ``amd-smi static`` at session start, so
