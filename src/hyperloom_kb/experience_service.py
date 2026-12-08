@@ -10,6 +10,7 @@ import json
 import logging
 import os
 import shutil
+import sqlite3
 import uuid
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass
@@ -18,7 +19,7 @@ from functools import cache, partial
 from pathlib import Path
 from typing import Any, BinaryIO, cast
 
-from hyperloom_kb.database import Connection, Database, utc_now
+from hyperloom_kb.database import Database, utc_now
 from hyperloom_kb.files import FileStore, file_sha256
 from hyperloom_kb.observability import (
     Metrics,
@@ -189,9 +190,8 @@ class _ReadView:
 class ExperienceHTTPService:
     """Write, read, and list one Experience KB holding any number of schemas, kept in ``database`` and its home.
 
-    The service keeps no state of its own beyond caches the database invalidates, so any number of processes may
-    serve one KB from one database and one home. ``declaration`` is the schema a read searches when it names none;
-    every other registered schema is stored, listed, and exported the same way.
+    ``declaration`` is the schema a read searches when it names none; every other registered schema is stored, listed,
+    and exported the same way.
     """
 
     def __init__(
@@ -226,7 +226,7 @@ class ExperienceHTTPService:
 
         with self._database.transaction() as connection:
             rows = connection.execute(
-                "SELECT experience_id, bytes FROM experiences WHERE kb_id = %s", (self.kb_id,)
+                "SELECT experience_id, bytes FROM experiences WHERE kb_id = ?", (self.kb_id,)
             ).fetchall()
         missing = sum(1 for row in rows if not self._records.holds(str(row["experience_id"]), int(row["bytes"])))
         event(
@@ -244,7 +244,7 @@ class ExperienceHTTPService:
         unready."""
 
         with self._database.transaction() as connection:
-            rows = connection.execute("SELECT sha256, bytes FROM files WHERE kb_id = %s", (self.kb_id,)).fetchall()
+            rows = connection.execute("SELECT sha256, bytes FROM files WHERE kb_id = ?", (self.kb_id,)).fetchall()
         missing = sum(1 for row in rows if not self._files.holds(str(row["sha256"]), int(row["bytes"])))
         event(
             log,
@@ -256,20 +256,19 @@ class ExperienceHTTPService:
         )
         return missing
 
-    def _schema_row(self, connection: Connection, schema_ref: str, *, changes_reads: bool) -> None:
-        """Lock ``schema_ref`` for this transaction; ``changes_reads`` also moves on what cached reads were built at."""
+    def _schema_row(self, connection: sqlite3.Connection, schema_ref: str, *, changes_reads: bool) -> None:
+        """Refuse an unregistered ``schema_ref``; ``changes_reads`` also moves on what cached reads were built at."""
 
-        # An update locks the row in either database, and an unchanged version leaves cached reads standing.
         version = "version + 1" if changes_reads else "version"
         locked = connection.execute(
-            f"UPDATE schemas SET version = {version} WHERE kb_id = %s AND schema_ref = %s", (self.kb_id, schema_ref)
+            f"UPDATE schemas SET version = {version} WHERE kb_id = ? AND schema_ref = ?", (self.kb_id, schema_ref)
         ).rowcount
         if not locked:
             raise HTTPServiceError(f"schema_ref {schema_ref} is not registered; write it with its declaration")
 
-    def _schema_of(self, connection: Connection, experience_id: str) -> str:
+    def _schema_of(self, connection: sqlite3.Connection, experience_id: str) -> str:
         row = connection.execute(
-            "SELECT schema_ref FROM experiences WHERE kb_id = %s AND experience_id = %s", (self.kb_id, experience_id)
+            "SELECT schema_ref FROM experiences WHERE kb_id = ? AND experience_id = ?", (self.kb_id, experience_id)
         ).fetchone()
         if row is None:
             raise UnknownStateItem(f"Experience {experience_id} is not held here")
@@ -280,9 +279,9 @@ class ExperienceHTTPService:
             row = connection.execute(
                 """
                 SELECT NOT EXISTS (
-                    SELECT 1 FROM outside WHERE kb_id = %(kb)s AND schema_ref = %(schema)s AND experience_id = %(id)s
+                    SELECT 1 FROM outside WHERE kb_id = :kb AND schema_ref = :schema AND experience_id = :id
                 ) AND NOT EXISTS (
-                    SELECT 1 FROM exclusions WHERE kb_id = %(kb)s AND schema_ref = %(schema)s AND experience_id = %(id)s
+                    SELECT 1 FROM exclusions WHERE kb_id = :kb AND schema_ref = :schema AND experience_id = :id
                 ) AS visible
                 """,
                 {"kb": self.kb_id, "schema": experience.schema_ref, "id": experience.id},
@@ -292,7 +291,7 @@ class ExperienceHTTPService:
     def held(self, experience_id: str) -> Experience:
         with self._database.transaction() as connection:
             row = connection.execute(
-                "SELECT content_hash FROM experiences WHERE kb_id = %s AND experience_id = %s",
+                "SELECT content_hash FROM experiences WHERE kb_id = ? AND experience_id = ?",
                 (self.kb_id, experience_id),
             ).fetchone()
         if row is None:
@@ -305,7 +304,7 @@ class ExperienceHTTPService:
             return declaration
         with self._database.transaction() as connection:
             row = connection.execute(
-                "SELECT declaration FROM schemas WHERE kb_id = %s AND schema_ref = %s", (self.kb_id, schema_ref)
+                "SELECT declaration FROM schemas WHERE kb_id = ? AND schema_ref = ?", (self.kb_id, schema_ref)
             ).fetchone()
         if row is None:
             raise HTTPServiceError(f"schema_ref {schema_ref} is not registered; write it with its declaration")
@@ -319,7 +318,7 @@ class ExperienceHTTPService:
         with self._database.transaction() as connection:
             registered = connection.execute(
                 """
-                INSERT INTO schemas(kb_id, schema_ref, declaration, registered_at) VALUES (%s, %s, %s, %s)
+                INSERT INTO schemas(kb_id, schema_ref, declaration, registered_at) VALUES (?, ?, ?, ?)
                 ON CONFLICT DO NOTHING
                 """,
                 (self.kb_id, declaration.schema_ref, _canonical(declaration.to_dict()), utc_now()),
@@ -344,7 +343,7 @@ class ExperienceHTTPService:
             raise HTTPServiceError(f"outcome must be one of: {', '.join(allowed)}")
         return outcome
 
-    def _missing_files_of(self, connection: Connection, refs: Iterable[FileRef]) -> tuple[str, ...]:
+    def _missing_files_of(self, connection: sqlite3.Connection, refs: Iterable[FileRef]) -> tuple[str, ...]:
         """The sha256 of each of ``refs`` this KB does not hold; a ref of another size than the one held is invalid."""
 
         wanted = {ref.sha256: ref.bytes for ref in refs}
@@ -353,7 +352,7 @@ class ExperienceHTTPService:
         held = {
             str(row["sha256"]): int(row["bytes"])
             for row in connection.execute(
-                f"SELECT sha256, bytes FROM files WHERE kb_id = %s AND sha256 IN ({', '.join(['%s'] * len(wanted))})",
+                f"SELECT sha256, bytes FROM files WHERE kb_id = ? AND sha256 IN ({', '.join(['?'] * len(wanted))})",
                 (self.kb_id, *wanted),
             )
         }
@@ -374,7 +373,7 @@ class ExperienceHTTPService:
         self._files.receive(sha256, size, stream)
         with self._database.transaction() as connection:
             created = connection.execute(
-                "INSERT INTO files(kb_id, sha256, bytes, stored_at) VALUES (%s, %s, %s, %s) ON CONFLICT DO NOTHING",
+                "INSERT INTO files(kb_id, sha256, bytes, stored_at) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING",
                 (self.kb_id, sha256, size, utc_now()),
             ).rowcount
         status = InsertStatus.CREATED.value if created else InsertStatus.UNCHANGED.value
@@ -386,11 +385,11 @@ class ExperienceHTTPService:
 
         return self._files.path(ref.sha256)
 
-    def _existing(self, connection: Connection, experience_id: str, content_hash: str) -> str:
+    def _existing(self, connection: sqlite3.Connection, experience_id: str, content_hash: str) -> str:
         """``unchanged`` or ``conflict`` for an id already stored with that or other content, ``""`` for a new one."""
 
         row = connection.execute(
-            "SELECT content_hash FROM experiences WHERE kb_id = %s AND experience_id = %s", (self.kb_id, experience_id)
+            "SELECT content_hash FROM experiences WHERE kb_id = ? AND experience_id = ?", (self.kb_id, experience_id)
         ).fetchone()
         if row is None:
             return ""
@@ -419,20 +418,14 @@ class ExperienceHTTPService:
                 missing = self._missing_files_of(connection, experience.files())
                 status = _MISSING_FILES if missing else ""
             if not status:
-                # Taking the KB's row before looking again serializes writers of the same id across processes.
-                connection.execute("UPDATE kbs SET last_sequence = last_sequence WHERE kb_id = %s", (self.kb_id,))
-                status = self._existing(connection, experience.id, content_hash)
-            if not status:
-                connection.execute("UPDATE kbs SET last_sequence = last_sequence + 1 WHERE kb_id = %s", (self.kb_id,))
-                position = connection.execute(
-                    "SELECT last_sequence FROM kbs WHERE kb_id = %s", (self.kb_id,)
-                ).fetchone()
+                connection.execute("UPDATE kbs SET last_sequence = last_sequence + 1 WHERE kb_id = ?", (self.kb_id,))
+                position = connection.execute("SELECT last_sequence FROM kbs WHERE kb_id = ?", (self.kb_id,)).fetchone()
                 assert position is not None, "the KB row resolve_kb made is never deleted"
                 self._records.write(experience.id, data)
                 connection.execute(
                     """
                     INSERT INTO experiences(kb_id, experience_id, schema_ref, sequence, content_hash, bytes, stored_at)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         self.kb_id,
@@ -472,7 +465,7 @@ class ExperienceHTTPService:
         schema_ref = declaration.schema_ref
         with self._database.transaction() as connection:
             row = connection.execute(
-                "SELECT version FROM schemas WHERE kb_id = %s AND schema_ref = %s", (self.kb_id, schema_ref)
+                "SELECT version FROM schemas WHERE kb_id = ? AND schema_ref = ?", (self.kb_id, schema_ref)
             ).fetchone()
             version = int(row["version"]) if row else 0
             cached = self._views.get(schema_ref)
@@ -482,7 +475,7 @@ class ExperienceHTTPService:
             hashes = {
                 str(entry["experience_id"]): str(entry["content_hash"])
                 for entry in connection.execute(
-                    "SELECT experience_id, content_hash FROM experiences WHERE kb_id = %s AND schema_ref = %s",
+                    "SELECT experience_id, content_hash FROM experiences WHERE kb_id = ? AND schema_ref = ?",
                     (self.kb_id, schema_ref),
                 )
             }
@@ -645,8 +638,8 @@ class ExperienceHTTPService:
             rows = connection.execute(
                 """
                 SELECT sequence, experience_id, content_hash FROM experiences
-                WHERE kb_id = %s AND (CAST(%s AS TEXT) IS NULL OR schema_ref = %s) AND sequence > %s
-                ORDER BY sequence LIMIT %s
+                WHERE kb_id = ? AND (CAST(? AS TEXT) IS NULL OR schema_ref = ?) AND sequence > ?
+                ORDER BY sequence LIMIT ?
                 """,
                 (self.kb_id, schema_ref, schema_ref, after, limit + 1),
             ).fetchall()
@@ -657,13 +650,13 @@ class ExperienceHTTPService:
         )
         return records, int(page[-1]["sequence"]) if page else after, len(rows) > limit
 
-    def _head(self, connection: Connection, schema_ref: str | None) -> int:
+    def _head(self, connection: sqlite3.Connection, schema_ref: str | None) -> int:
         """The last write position of one schema or, with ``schema_ref=None``, of every schema; 0 before any write."""
 
         row = connection.execute(
             """
             SELECT COALESCE(MAX(sequence), 0) AS head FROM experiences
-            WHERE kb_id = %s AND (CAST(%s AS TEXT) IS NULL OR schema_ref = %s)
+            WHERE kb_id = ? AND (CAST(? AS TEXT) IS NULL OR schema_ref = ?)
             """,
             (self.kb_id, schema_ref, schema_ref),
         ).fetchone()
@@ -783,7 +776,7 @@ class ExperienceHTTPService:
                             AND exclusions.schema_ref = experiences.schema_ref
                             AND exclusions.experience_id = experiences.experience_id
                     )
-                WHERE schemas.kb_id = %s GROUP BY schemas.schema_ref ORDER BY schemas.schema_ref
+                WHERE schemas.kb_id = ? GROUP BY schemas.schema_ref ORDER BY schemas.schema_ref
                 """,
                 (self.kb_id,),
             ).fetchall()
@@ -845,7 +838,7 @@ class ExperienceHTTPService:
                 FROM experiences
                 LEFT JOIN outside USING (kb_id, schema_ref, experience_id)
                 LEFT JOIN exclusions USING (kb_id, schema_ref, experience_id)
-                WHERE experiences.kb_id = %s GROUP BY experiences.schema_ref
+                WHERE experiences.kb_id = ? GROUP BY experiences.schema_ref
                 """,
                 (self.kb_id,),
             ):
@@ -854,11 +847,11 @@ class ExperienceHTTPService:
                         ("hyperloom_kb_experiences", {"schema_ref": row["schema_ref"], "state": state}, row[state])
                     )
             sizes = connection.execute(
-                "SELECT COALESCE(SUM(bytes), 0) AS records, MAX(stored_at) AS last_write FROM experiences WHERE kb_id = %s",
+                "SELECT COALESCE(SUM(bytes), 0) AS records, MAX(stored_at) AS last_write FROM experiences WHERE kb_id = ?",
                 (self.kb_id,),
             ).fetchone()
             files = connection.execute(
-                "SELECT COUNT(*) AS count, COALESCE(SUM(bytes), 0) AS bytes FROM files WHERE kb_id = %s",
+                "SELECT COUNT(*) AS count, COALESCE(SUM(bytes), 0) AS bytes FROM files WHERE kb_id = ?",
                 (self.kb_id,),
             ).fetchone()
         if files is not None:

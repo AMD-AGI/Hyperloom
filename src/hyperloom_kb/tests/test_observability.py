@@ -32,29 +32,20 @@ from hyperloom_kb import (
     RemoteConfig,
     file_ref,
 )
-from hyperloom_kb.database import SQLITE_FILE, Database, PostgresDatabase, SqliteDatabase
+from hyperloom_kb.database import SQLITE_FILE, Database
 from hyperloom_kb.http_service import create_http_server, serve_until_stopped
 from hyperloom_kb.observability import JsonLogFormatter, event
 from hyperloom_kb.tests.conftest import fresh_database
-from hyperloom_kb.tests.database_fixtures import TEST_DATABASE_URL_ENV
 from hyperloom_kb.tests.test_http_service import TOKEN, RunningServer, _declaration, _experience, _http
 
 SCHEMA = _declaration()
 
 
 def _lose(database: Database) -> None:
-    """Take the database away from a service still serving it: its file is removed, or its server drops it."""
+    """Take the database away from a service still serving it."""
 
-    if isinstance(database, SqliteDatabase):
-        for suffix in ("", "-wal", "-shm"):
-            database.path.with_name(database.path.name + suffix).unlink(missing_ok=True)
-        return
-    import psycopg
-    from psycopg.conninfo import conninfo_to_dict
-
-    assert isinstance(database, PostgresDatabase)
-    with psycopg.connect(os.environ[TEST_DATABASE_URL_ENV], autocommit=True) as admin:
-        admin.execute(f'DROP DATABASE "{conninfo_to_dict(database.conninfo)["dbname"]}" WITH (FORCE)')
+    for suffix in ("", "-wal", "-shm"):
+        database.path.with_name(database.path.name + suffix).unlink(missing_ok=True)
 
 
 def _service(home: Path, *, name: str = "") -> ExperienceHTTPService:

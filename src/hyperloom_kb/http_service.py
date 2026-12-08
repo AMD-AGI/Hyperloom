@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Authenticated HTTP service for one Experience KB, kept in a PostgreSQL database and its home's record files."""
+"""Authenticated HTTP service for one Experience KB, kept in its home's database and record files."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ import signal
 import threading
 import time
 from collections.abc import Iterator, Mapping
-from contextlib import ExitStack, contextmanager, suppress
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -72,9 +72,8 @@ from hyperloom_kb.storage import (
 log = logging.getLogger(__name__)
 
 DEFAULT_HOME = Path("~/.local/share/hyperloom-kb").expanduser()
-# Held by the one service process that serves a home's SQLite database, for as long as it serves it.
+# Held by the one service process that serves a home, for as long as it serves it.
 SERVICE_LOCK = "service.lock"
-DATABASE_URL_ENV = "HYPERLOOM_KB_DATABASE_URL"
 # A SIGTERM lets requests in flight finish this long; below an orchestrator's usual 30 s grace period.
 DRAIN_SECONDS = 25.0
 # A transport guard, not a data policy: a record's text fields and the size of each file it names are bounded by its
@@ -93,8 +92,6 @@ class ServiceSettings:
 
     planner: PlannerGatewayConfig | None
     planner_problem: str
-    # Empty keeps the database in a SQLite file in the home.
-    database_url: str = ""
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> ServiceSettings:
@@ -104,8 +101,7 @@ class ServiceSettings:
             planner = PlannerGatewayConfig.from_env(env)
         except ValueError as exc:
             planner_problem = str(exc)
-        database_url = str(env.get(DATABASE_URL_ENV) or "").strip()
-        return cls(planner, planner_problem, database_url)
+        return cls(planner, planner_problem)
 
     def digest(self) -> str:
         """Equal digests mean two environments start behaviorally identical services, whatever their spelling."""
@@ -124,7 +120,6 @@ class ServiceSettings:
                 planner.max_output_tokens,
             ],
             "problem": self.planner_problem,
-            "database": self.database_url,
         }
         return hashlib.sha256(_canonical(values).encode()).hexdigest()
 
@@ -511,13 +506,11 @@ def main(argv: list[str] | None = None) -> int:
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda _signum, _frame: stop.set())
     home = args.home.expanduser()
-    with ExitStack() as stack:
-        lock = None if settings.database_url else stack.enter_context(_sole_service(home))
+    with _sole_service(home) as lock:
         try:
-            database = open_database(home, settings.database_url)
+            database = open_database(home)
         except DatabaseError as exc:
             raise SystemExit(str(exc)) from None
-        stack.callback(database.close)
         app = ExperienceHTTPService(
             HTTPServiceConfig(
                 home, os.environ.get("HYPERLOOM_KB_TOKEN", ""), name=args.name, config_digest=settings.digest()
@@ -529,8 +522,7 @@ def main(argv: list[str] | None = None) -> int:
         for seed in args.seed_jsonl:
             log.info("seeded %s: %s", seed, _canonical(app.seed(seed)))
         server = create_http_server(app, args.host, args.port)
-        if lock is not None:
-            _record_holder(lock, server.server_address[1])
+        _record_holder(lock, server.server_address[1])
         event(
             log,
             "listening",
@@ -549,7 +541,6 @@ def main(argv: list[str] | None = None) -> int:
 
 __all__ = [
     "ExperienceHTTPServer",
-    "DATABASE_URL_ENV",
     "RequestHandler",
     "ServiceSettings",
     "create_http_server",
