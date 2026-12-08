@@ -8,7 +8,8 @@ from __future__ import annotations
 import json
 import re
 import shlex
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from hyperloom_common.coerce import to_str_list
@@ -357,6 +358,47 @@ def argv_flag_occurrences(tokens: Sequence[str]) -> list[tuple[str, str]]:
     return occurrences
 
 
+@dataclass(frozen=True)
+class OptionOccurrence:
+    """One place an argv names ``option``: the ``spelling`` it wrote and the ``values`` that follow it, in order."""
+
+    option: str
+    spelling: str
+    values: tuple[str, ...]
+
+    @property
+    def abbreviated(self) -> bool:
+        """Whether the spelling names the option by a prefix of its name rather than by the whole name."""
+        return canonical_flag_name(self.spelling) != canonical_flag_name(self.option)
+
+
+def option_occurrences(words: Sequence[str], options: Collection[str]) -> list[OptionOccurrence]:
+    """Each place ``words`` names one of the long ``options``, as an argparse parser that allows abbreviations reads it.
+
+    ``_`` and ``-`` are alike and ``--option=value`` is ``--option value``; a word that is no option's whole name names,
+    by prefix, every option it begins (argparse refuses one that begins several). An option's values are the words up
+    to the next ``--`` word.
+    """
+    canonical = {canonical_flag_name(option): option for option in options}
+    found: list[OptionOccurrence] = []
+    named: list[tuple[str, str, list[str]]] = []
+    for word in words:
+        if not word.startswith("--"):
+            for _, _, values in named:
+                values.append(word)
+            continue
+        found.extend(OptionOccurrence(option, spelling, tuple(values)) for option, spelling, values in named)
+        spelling, assigned, value = word.partition("=")
+        name = canonical_flag_name(spelling)
+        if name in canonical:
+            matched = [canonical[name]]
+        else:
+            matched = [option for spelled, option in canonical.items() if name and spelled.startswith(name)]
+        named = [(option, spelling, [value] if assigned else []) for option in matched]
+    found.extend(OptionOccurrence(option, spelling, tuple(values)) for option, spelling, values in named)
+    return found
+
+
 def last_alias_value(occurrences: list[tuple[str, str]], aliases: frozenset[str]) -> str | None:
     """The value of the last flag spelling one argparse destination -- the one the engine keeps."""
     return next((value for name, value in reversed(occurrences) if name in aliases), None)
@@ -417,6 +459,7 @@ def normalize_argv(argv: Sequence[str]) -> tuple[str, ...]:
 
 __all__ = [
     "DP_ATTENTION_SWITCH",
+    "OptionOccurrence",
     "SGLANG_ATTENTION_DP_FLAGS",
     "SPECULATIVE_CONFIG_FLAG",
     "SPECULATIVE_CONFIG_KEY_PREFIX",
@@ -430,6 +473,7 @@ __all__ = [
     "json_object",
     "last_alias_value",
     "normalize_argv",
+    "option_occurrences",
     "parse_removal_specs",
     "removal_option_names",
     "remove_server_args",

@@ -55,13 +55,28 @@ def test_a_call_whose_facts_carry_no_frozen_base_is_refused_naming_the_sheet_ver
         _tools(tmp_path, session_facts=SessionFacts(staging=STAGING))
 
 
-def test_a_scriptable_session_has_no_hosted_sheet(tmp_path):
+def _scriptable_base(script: str | None):
     from inference_suite import scriptable_base
     from inference_suite.contracts import LaunchModel, LaunchQuery, Topology, Workload
 
     query = LaunchQuery("FLUX.1-dev", "xdit", "mi355x", Workload.SCRIPTABLE, (1,))
-    base = scriptable_base(query, None, LaunchModel("FLUX.1-dev"), Topology(tp=1))
-    with pytest.raises(SpecRefused, match="base_launch_scriptable: .* xdit runs a script"):
+    return scriptable_base(query, script, LaunchModel("FLUX.1-dev"), Topology(tp=1))
+
+
+def test_a_scriptable_session_sheet_runs_its_shipped_script_on_the_staging_inferencex_pin(tmp_path):
+    base = _scriptable_base(None)
+    _, tools = _tools(tmp_path, session_facts=SessionFacts(staging=STAGING, base_launch=base))
+
+    assert tools.inferencex == STAGING.inferencex
+    assert _procedure(tmp_path, session_facts=SessionFacts(staging=STAGING, base_launch=base)).base_launch == base
+
+
+def test_a_sheet_of_the_operators_own_script_is_refused_naming_it(tmp_path):
+    own = tmp_path / "custom_mi355x.sh"
+    own.write_text("exit 0\n")
+    base = _scriptable_base(str(own))
+
+    with pytest.raises(SpecRefused, match=f"base_launch_operator_script: .* {own} is the operator's own"):
         _tools(tmp_path, session_facts=SessionFacts(staging=STAGING, base_launch=base))
 
 

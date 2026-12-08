@@ -81,6 +81,7 @@ from hyperloom.sandbox.socket import (
     SandboxInfo,
     SandboxQuotaExceeded,
     SandboxUnavailable,
+    checked_extra_metadata,
 )
 
 __all__ = ["E2BSandboxProvider", "RetryPolicy"]
@@ -331,6 +332,10 @@ class E2BSandboxProvider:
         api_url: The control plane (``E2B_API_URL``).
         sandbox_url: The data plane that routes by the ``E2b-Sandbox-Id`` header (``E2B_SANDBOX_URL``).
         retry: How control-plane calls are retried, see :class:`RetryPolicy`.
+        metadata: Metadata added to every create, whatever its role, next to the caller's own keys (which win, though
+            the two never share a key: a key Hyperloom writes is refused here). Checked by
+            :func:`~hyperloom.sandbox.socket.checked_extra_metadata`; ``ValueError`` names the key that breaks a rule,
+            never a value. :meth:`find` does not send it.
 
     Both URLs are required. The SDK would otherwise fill them in from its own environment variables or default to the
     public E2B service, which would then receive the role's key; a blank one raises ``ValueError`` naming its variable,
@@ -349,9 +354,11 @@ class E2BSandboxProvider:
         api_url: str,
         sandbox_url: str,
         retry: RetryPolicy = RetryPolicy(),
+        metadata: Mapping[str, str] | None = None,
     ) -> None:
         _require_url(api_url, _API_URL_ENV, "control plane")
         _require_url(sandbox_url, _SANDBOX_URL_ENV, "data plane")
+        self._metadata = checked_extra_metadata(metadata or {})
         self._controls = {
             role: _Control({"api_key": key, "retries": 0, "api_url": api_url, "sandbox_url": sandbox_url}, retry)
             for role, key in keys.items()
@@ -379,8 +386,9 @@ class E2BSandboxProvider:
     ) -> Sandbox:
         """Create a sandbox and wait until the service reports it running.
 
-        The wait is bounded by ``options.wait_sec``, and the service is told so: ``agent-sandbox.io/pending-timeout`` is
-        the whole seconds of the wait left, 1 to 86400, unless ``metadata`` has that key. A metadata
+        ``metadata`` is sent with the provider's own ``metadata`` added. The wait is bounded by ``options.wait_sec``,
+        and the service is told so: ``agent-sandbox.io/pending-timeout`` is the whole seconds of the wait left, 1 to
+        86400, unless ``metadata`` has that key. A metadata
         ``agent-sandbox.io/idempotency-key`` makes a repeated create (also this method's own retry after a server error)
         return the sandbox the service already made.
 
@@ -411,7 +419,7 @@ class E2BSandboxProvider:
         control = self._control(role)
         deadline = time.monotonic() + options.wait_sec
         request = _CreateRequest(template, timeout_sec, dict(options.envs) if options.envs else None, deadline)
-        sent = dict(metadata)
+        sent = {**self._metadata, **metadata}
         bounded = PENDING_TIMEOUT_KEY not in sent
         key = sent.get(IDEMPOTENCY_KEY)
         pending = options.wait_sec

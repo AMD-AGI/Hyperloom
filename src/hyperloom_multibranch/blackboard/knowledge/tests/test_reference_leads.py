@@ -193,6 +193,14 @@ def test_an_agentx_session_reads_the_agentic_scenario_and_a_lead_says_when_its_s
     assert "no launch script in the copy, written for sglang fp8 on mi355x" in lead.describe()
 
 
+def test_a_scriptable_session_is_not_read_as_an_agentx_one(checkout: Path) -> None:
+    scriptable = profile(isl=None, osl=None, framework="xdit")
+
+    exact = next(lead for lead in reference_leads(checkout, scriptable) if lead.config == "dsr1-fp8-mi355x-vllm")
+
+    assert exact.differing["workload"] == ("ISL 1024/OSL 1024, ISL 8192/OSL 1024", "scriptable")
+
+
 ATOM = """\
 dsr1-fp8-mi355x-atom:
   model: deepseek-ai/DeepSeek-R1

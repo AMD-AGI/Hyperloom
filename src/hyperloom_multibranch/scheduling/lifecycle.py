@@ -128,6 +128,7 @@ from hyperloom_multibranch.scheduling.prelude import (
     WarmStartSource,
 )
 from hyperloom_multibranch.scheduling.reference import copy_references
+from hyperloom_multibranch.toolbox.quality_reference import session_quality_reference
 from hyperloom_multibranch.scheduling.review import (
     MADE_BY_USER,
     POLL_SECONDS,
@@ -190,7 +191,7 @@ POLICY_VERSIONS = {
 }
 #: The ``policy_versions`` key of the judge prompt's version: :data:`PLAYBOOK_JUDGE_PROMPT_VERSION` in a session that
 #: plays a scheduling playbook, :data:`JUDGE_PROMPT_VERSION` in one that plays none, and their AgentX versions in an
-#: AgentX session.
+#: AgentX session; a scriptable session is judged with the InferenceX prompts.
 JUDGE_PROMPT_KEY = "judge_prompt"
 #: The judge prompt's version by whether the session plays a playbook and by its workload's kind.
 _JUDGE_PROMPT_VERSIONS = {
@@ -198,6 +199,8 @@ _JUDGE_PROMPT_VERSIONS = {
     (True, WorkloadKind.INFERENCEX): PLAYBOOK_JUDGE_PROMPT_VERSION,
     (False, WorkloadKind.AGENTX): AGENTX_JUDGE_PROMPT_VERSION,
     (True, WorkloadKind.AGENTX): AGENTX_PLAYBOOK_JUDGE_PROMPT_VERSION,
+    (False, WorkloadKind.SCRIPTABLE): JUDGE_PROMPT_VERSION,
+    (True, WorkloadKind.SCRIPTABLE): PLAYBOOK_JUDGE_PROMPT_VERSION,
 }
 #: The ``policy_versions`` key of the RSI lesson pool's digest as the specialists' recall read it, empty for no pool:
 #: two sessions of one build that were shown different past lessons differ here.
@@ -343,6 +346,7 @@ class Session:
             self._open_integration,
             self._integrator.replay_champion,
             profiler.profile_root,
+            session_quality_reference(self._layout.toolbox, self._settings.workload.kind),
         )
         return Prelude(self._context, prelude_services, warm_start=warm_start)
 

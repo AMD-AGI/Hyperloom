@@ -29,6 +29,7 @@ import errno
 import json
 import logging
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -62,7 +63,7 @@ from hyperloom_common.llm.llm_config import (
     DEFAULT_DEEPSEEK_HARNESS_MODEL,
 )
 from hyperloom.common.owner_scope import local_owner_scope
-from hyperloom.common.perf_metric import GRADED_INTVTY_P50, TOTAL_TOKEN_THROUGHPUT
+from hyperloom.common.perf_metric import GRADED_INTVTY_P50, GRADED_OUTPUT, TOTAL_TOKEN_THROUGHPUT
 from hyperloom.hosted.campaign import CampaignSpec, parse_campaign
 from hyperloom.hosted.tests.test_campaign import MINIMAL
 from hyperloom.common.outside_facts.rule_pack import rule_pack_identity
@@ -152,6 +153,13 @@ ANOTHER_POD = "0" * 32 + ":1:1"
 AGENTX_ARGS = [
     "--model", "/models/Llama-3-8B", "--framework", "vllm", "--tp", "2", "--conc", "16", "--precision", "fp8",
     "--workload", "agentx", "--gpu-type", "mi300x",
+]  # fmt: skip
+
+
+#: The workload as a scriptable xDiT run: its script fixes what it makes, one image at a time.
+SCRIPTABLE_ARGS = [
+    "--model", "/models/FLUX.2-dev", "--framework", "xdit", "--tp", "2", "--conc", "1", "--precision", "bf16",
+    "--workload", "scriptable", "--gpu-type", "mi300x", "--xdit-model-name", "black-forest-labs/FLUX.2-dev",
 ]  # fmt: skip
 
 
@@ -307,6 +315,59 @@ def test_an_inferencex_run_refuses_an_agentx_objective_naming_the_option(capsys:
 
     assert exc.value.code == cli.EXIT_USAGE
     assert "--agentx-objective is not taken by an inferencex workload" in capsys.readouterr().err
+
+
+def test_a_scriptable_run_asks_its_script_for_the_model_by_its_registry_name() -> None:
+    workload = _settings(workload=SCRIPTABLE_ARGS).workload
+
+    assert workload.kind is WorkloadKind.SCRIPTABLE and workload.scriptable is not None
+    assert workload.scriptable.model_name == "black-forest-labs/FLUX.2-dev" and workload.inferencex is None
+    assert (workload.metric, workload.final_sweep_concs, workload.integration_k) == (GRADED_OUTPUT, (), 2)
+    assert workload.profiles_moved_head_on_merge and not workload.bundles_merges
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (_without(SCRIPTABLE_ARGS, "--xdit-model-name"), "--xdit-model-name is required for a scriptable workload"),
+        ([*SCRIPTABLE_ARGS, "--isl", "1024"], "--isl is not taken by a scriptable workload"),
+        ([*_without(SCRIPTABLE_ARGS, "--conc"), "--conc", "4"], "--conc must be 1 for a scriptable workload"),
+        ([*_without(SCRIPTABLE_ARGS, "--framework"), "--framework", "vllm"], "--framework vllm ships no script"),
+        ([*_without(SCRIPTABLE_ARGS, "--framework"), "--framework", "custom"], "--framework custom ships no script"),
+        (
+            [*SCRIPTABLE_ARGS, "--agentx-objective", "p50_interactivity"],
+            "--agentx-objective is not taken by a scriptable workload",
+        ),
+        ([*SCRIPTABLE_ARGS, "--conc-sweep-concs", "1,2"], "--conc-sweep-concs are a server's"),
+    ],
+)
+def test_a_scriptable_run_refuses_what_its_script_does_not_take(args: list[str], message: str) -> None:
+    with pytest.raises(ValueError, match=re.escape(message)):
+        _settings(workload=args)
+
+
+def test_a_framework_that_runs_a_script_runs_only_a_scriptable_workload() -> None:
+    with pytest.raises(ValueError, match="--framework xdit runs a script: give --workload scriptable"):
+        _settings(workload=[*_without(WORKLOAD_ARGS, "--framework"), "--framework", "xdit"])
+    with pytest.raises(ValueError, match="--xdit-model-name is taken by a scriptable workload only"):
+        _settings("--xdit-model-name", "black-forest-labs/FLUX.2-dev")
+
+
+def test_a_resumed_scriptable_session_keeps_its_workload(tmp_path: Path) -> None:
+    settings = _settings(workload=SCRIPTABLE_ARGS)
+    manifest = SessionManifest(
+        code_version=code_version(),
+        rule_pack=dict(rule_pack_identity()),
+        session_id="MB-x",
+        started_at=0.0,
+        deadline=3600.0,
+        settings=settings,
+        metric=settings.workload.metric,
+        policy_versions={},
+    )
+    manifest.write(tmp_path / "MB-manifest.json")
+
+    assert read_manifest(tmp_path / "MB-manifest.json").settings.workload == settings.workload
 
 
 def test_a_resumed_session_keeps_the_objective_its_manifest_recorded(tmp_path: Path) -> None:
