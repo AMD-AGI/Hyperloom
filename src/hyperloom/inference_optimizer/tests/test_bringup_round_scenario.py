@@ -165,10 +165,7 @@ async def test_the_enablement_attempt_cap_stops_a_round_that_keeps_asking(
     monkeypatch,
 ):
     """Consecutive rounds that repair nothing exhaust the cap and stop the run."""
-    from hyperloom.orchestrator.actions.executors import _multi_node_env as multi_node
     from hyperloom.orchestrator.phases.machine_state import ENABLEMENT_MAX_ATTEMPTS as _ENABLEMENT_MAX_ATTEMPTS
-
-    monkeypatch.setattr(multi_node, "is_multi_node", lambda: False)
 
     session, _slot = round_slot
     tasks, rounds, _locks = registry
@@ -197,10 +194,7 @@ async def test_an_advancing_round_does_not_exhaust_the_cap(
     monkeypatch,
 ):
     """An advancing round resets the streak so a bring-up outlives the cap."""
-    from hyperloom.orchestrator.actions.executors import _multi_node_env as multi_node
     from hyperloom.orchestrator.phases.machine_state import ENABLEMENT_MAX_ATTEMPTS as _ENABLEMENT_MAX_ATTEMPTS
-
-    monkeypatch.setattr(multi_node, "is_multi_node", lambda: False)
 
     session, _slot = round_slot
     tasks, rounds, _locks = registry
@@ -233,10 +227,6 @@ async def test_a_round_settles_when_the_caller_has_no_reason_to_give(
     monkeypatch,
 ):
     """Most settles carry a reason and some carry none; both end the round."""
-    from hyperloom.orchestrator.actions.executors import _multi_node_env as multi_node
-
-    monkeypatch.setattr(multi_node, "is_multi_node", lambda: False)
-
     session, _slot = round_slot
     tasks, rounds, _locks = registry
     lane = _lane(session, tasks, rounds, boot_log_for(LadderStage.ENGINE_INIT))

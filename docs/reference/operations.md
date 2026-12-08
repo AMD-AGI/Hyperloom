@@ -116,10 +116,8 @@ Notes:
 
 * GEAK runs as a subprocess of the Coordinator
   (`orchestrator/phases/kernel_geak_dispatch.py`), not in a separate
-  kernel-agent process. A single-node session does not use Ray and does not
-  require Ray's Kubernetes operator. (Hosted Primus-Claw deployments do use
-  RayJob for multi-node scale-out; that is internal to the Primus-Claw control
-  plane.)
+  kernel-agent process. A session does not use Ray and does not
+  require Ray's Kubernetes operator.
 * Pin the pod to a single node with `nodeSelector` matching your AMD
   GPU labels; the session assigns GPUs from those visible in the pod.
 * Mount `USER_DATA_PATH` on a fast local SSD or NVMe (RWO). Network

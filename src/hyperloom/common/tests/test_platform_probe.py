@@ -176,7 +176,7 @@ def test_a_host_without_the_amdgpu_driver_reports_nothing(tmp_path):
 
 def test_platform_fingerprint_unavailable_when_probe_returns_none(monkeypatch):
     monkeypatch.setattr(platform_probe_mod, "probe_cpu_platform", lambda: None)
-    got = platform_fingerprint(multi_node=False)
+    got = platform_fingerprint()
     assert got == {"status": "unavailable", "reason": "no host CPU sysfs on this machine"}
 
 
@@ -203,8 +203,8 @@ def _make_plat():
     )
 
 
-def test_platform_fingerprint_ok_record_shape_and_multi_node_none(monkeypatch):
-    """All-healthy ok record: gpu sub-dict keys, host, and None-vs-False multi_node."""
+def test_platform_fingerprint_ok_record_shape(monkeypatch):
+    """All-healthy ok record: gpu sub-dict keys and host."""
     # platform_fingerprint takes no injectable root, so its probes are monkeypatched.
     fake_stack = {"rocm": "6.0.0", "driver": "amdgpu"}
     monkeypatch.setattr(platform_probe_mod, "probe_cpu_platform", _make_plat)
@@ -220,15 +220,10 @@ def test_platform_fingerprint_ok_record_shape_and_multi_node_none(monkeypatch):
     assert got["status"] == "ok"
     assert got["host"] == socket.gethostname()
     assert got["cpu"] == "AMD EPYC"
-    # Default multi_node is None (unset), not an unearned False.
-    assert got["multi_node_session"] is None
     assert got["gpu"]["host_count"] == 8
     assert got["gpu"]["gfx_arch"] == "gfx942"
     assert got["gpu"]["amdgpu_driver"] == "unknown"
     assert got["stack"] == fake_stack
-
-    got_false = platform_fingerprint(multi_node=False)
-    assert got_false["multi_node_session"] is False
 
     # No session card: the label alone names no arch.
     monkeypatch.delenv(SESSION_CARD_ENV)

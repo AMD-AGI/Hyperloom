@@ -155,11 +155,6 @@ def test_the_fresh_launch_anchors_stay_in_order():
             "_preflight",
             "check_gpu_visibility compares $TP against the visible GPU count",
         ),
-        (
-            "_resolve_workload_knobs",
-            "_enforce_topology_gates",
-            "a pinned TP must be refused by the same gate an explicit --tp is",
-        ),
     ]
     for earlier, later, why in anchors:
         assert earlier in first, f"{earlier} is no longer reached from _run_optimize"
@@ -411,11 +406,8 @@ def test_a_pin_passed_on_the_resume_outranks_the_persisted_one(tmp_path, monkeyp
     assert exc.value.code == 2
 
 
-def _prepare_resume_session(tmp_path, monkeypatch, request, *, name, operator_extra_env=None, pd_record=False):
-    """Write a resumable session named ``name`` and patch the CLI up to the first step the resume tests inspect.
-
-    ``pd_record`` also writes a node-list PD record, so the resume takes the PD branch.
-    """
+def _prepare_resume_session(tmp_path, monkeypatch, request, *, name, operator_extra_env=None):
+    """Write a resumable session named ``name`` and patch the CLI up to the first step the resume tests inspect."""
 
     cli_mod = "hyperloom.inference_optimizer.cli"
     saved_environ = dict(os.environ)
@@ -435,11 +427,6 @@ def _prepare_resume_session(tmp_path, monkeypatch, request, *, name, operator_ex
     (resume_dir / "manifest.json").write_text(
         json.dumps({"schema_version": 4, "session_id": f"resume-{name}"}), encoding="utf-8"
     )
-    if pd_record:
-        from inference_suite.multinode import RECORD_NAME
-
-        (resume_dir / RECORD_NAME).write_text("{}", encoding="utf-8")
-
     monkeypatch.setenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", str(resume_dir))
     monkeypatch.setenv("USER_DATA_PATH", str(workspace))
     monkeypatch.setenv("INFERENCE_OPTIMIZER_EXTRA_ENV", "")
@@ -476,30 +463,6 @@ def test_the_resume_exports_its_pins_again_after_the_topology_step_rewrote_them(
         asyncio.run(_run_optimize(args))
 
     assert os.environ["SKIP_VARIANTS"] == "pinned"
-
-
-def test_a_resumed_pd_session_refuses_server_args_before_it_persists(tmp_path, monkeypatch, request):
-    """A node-list PD session freezes no ``--server-args``, so a resume that passes one exits 2 before any state write."""
-    import asyncio
-
-    from hyperloom.inference_optimizer.cli import _build_parser, _run_optimize
-
-    cli_mod = "hyperloom.inference_optimizer.cli"
-    resume_dir = _prepare_resume_session(tmp_path, monkeypatch, request, name="pd", pd_record=True)
-
-    def past_the_refusal(*a, **kw):
-        raise RuntimeError("resume passed the server-args refusal")
-
-    # The first call after the refusal point in ``_resume_session``.
-    monkeypatch.setattr(f"{cli_mod}.latency_budget_scope_error", past_the_refusal)
-    args = _build_parser().parse_args(
-        ["optimize", "--resume-from", str(resume_dir), "--server-args=--mem-fraction-static 0.8"]
-    )
-
-    with pytest.raises(SystemExit) as exc:
-        asyncio.run(_run_optimize(args))
-
-    assert exc.value.code == 2
 
 
 def test_parse_operator_extra_env_keeps_pairs_and_drops_junk():

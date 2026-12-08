@@ -16,7 +16,6 @@ from typing import Any
 import pytest
 
 
-from hyperloom.orchestrator.actions.executors.serving import _multi_node_restart_settings
 from hyperloom.orchestrator.actions.executors import report_executor
 from hyperloom.orchestrator.roles import Backend, ClaudeBackend
 from hyperloom.orchestrator.tests.mock_backend import MockBackend, MockTurn, ScriptedPlan
@@ -1571,20 +1570,6 @@ async def test_handle_unpromotable_baseline_eval_pending_suppresses_stop_single_
 
 
 @pytest.mark.asyncio
-async def test_handle_unpromotable_baseline_eval_pending_multi_node_still_stops(session_dir, monkeypatch):
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_NODES", "2")
-    c = Coordinator(session_dir, backends=_silent_backends())
-    _mute_action_scoring(c)
-    try:
-        c.shared_state.enablement_mode = "eval"
-        for i in range(3):
-            await c.writeback.handle_unpromotable_result(_mk_task("baseline", f"t-mn-{i}"), _eval_failed_result())
-        assert c.shared_state.stop_reason == "baseline_failed"
-    finally:
-        await c.stop()
-
-
-@pytest.mark.asyncio
 async def test_handle_unpromotable_baseline_eval_fails_fast_without_eval_lane(session_dir, monkeypatch):
     monkeypatch.delenv("INFERENCE_OPTIMIZER_NODES", raising=False)
     c = Coordinator(session_dir, backends=_silent_backends())
@@ -2201,10 +2186,6 @@ async def test_handle_unpromotable_baseline_records_fingerprint(session_dir):
         assert fp["benchmark_script"] == "dsr1_fp8_mi300x.sh"
     finally:
         await c.stop()
-
-
-def test_default_health_timeout_is_900s_not_1800s():
-    assert _multi_node_restart_settings.DEFAULT_HEALTH_TIMEOUT_S == 900
 
 
 # Coordinator silent-tick early-closing.

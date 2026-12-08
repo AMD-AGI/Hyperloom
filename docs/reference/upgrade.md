@@ -91,6 +91,22 @@ Nothing else is compared, so these are not refused:
 * A `state.json` another tree wrote beside such a database loads with the keys
   this release does not know dropped.
 
+### Required: multi-node optimization is removed
+
+A session runs on one node. `--nodes` accepts only `1`, its default; any other
+value is refused. These are rejected with `unrecognized arguments` or an
+unknown command, so drop them:
+
+* `--mn-backend`, `--mn-image`, `--cpus-per-node` and `--mem-per-node`.
+* `--pd-mode`, `--pd-prefill-nodes`, `--pd-decode-nodes`, `--pd-prefill-tp`,
+  `--pd-decode-tp`, `--pd-prefill-ep`, `--pd-decode-ep`,
+  `--pd-prefill-extra-args`, `--pd-decode-extra-args`,
+  `--pd-transfer-backend` and `--pd-ib-device`.
+* `hyperloom multi-node` and `python -m inference_suite multinode`.
+
+`HYPERLOOM_MN_*` variables are no longer read. A multi-node session cannot be
+resumed by this release.
+
 ### Required: a kernel phase on a gfx1100 card needs a GEAK that names it
 
 With the kernel phase on, a start or resume on a gfx1100 card now exits with
@@ -2499,7 +2515,7 @@ launchers, skills and scripts:
 | `... recover-session --session-dir S` | `hyperloom recover --session-dir S` |
 | `python -m hyperloom.inference_optimizer.setup ...` / `hyperloom --check-only` | `hyperloom setup ...` / `hyperloom setup --check-only` |
 | `quantization-agent ...` | `hyperloom quantize ...` |
-| `python -m hyperloom.inference_optimizer.multi_node SUB ...` | `hyperloom multi-node SUB ...` |
+| `python -m hyperloom.inference_optimizer.multi_node SUB ...` | removed; see *Upgrading from 1.2.1* above |
 | `python -m hyperloom.inference_optimizer.tools.dump_session_breakdown` | `hyperloom session breakdown` |
 | `python -m hyperloom.inference_optimizer.tools.dump_session_report` | removed; see *Upgrading from 1.2.0* above |
 | `python -m hyperloom.inference_optimizer.tools.backfill_langfuse` | `hyperloom session backfill` |

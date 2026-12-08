@@ -10,7 +10,6 @@ import json
 import os
 import sys
 import types
-from dataclasses import asdict
 from pathlib import Path
 
 import pytest
@@ -694,11 +693,9 @@ def test_finalize_never_deletes_manifest_directory(tmp_path):
     assert result["issues"][0]["error"] == "backup path equals manifest directory"
 
 
-@pytest.mark.parametrize("multinode", (False, True))
 def test_installed_snapshot_can_span_aiter_and_vllm(
     tmp_path,
     monkeypatch,
-    multinode,
 ):
     _venv_root, aiter_pkg = _make_isolated_aiter(tmp_path)
     monkeypatch.delenv("VLLM_VENV_ROOT", raising=False)
@@ -741,38 +738,6 @@ def test_installed_snapshot_can_span_aiter_and_vllm(
         "stale",
         encoding="utf-8",
     )
-    if multinode:
-        monkeypatch.setattr(akp, "_is_multi_node", lambda: True)
-
-        def _fake_dispatch(apply):
-            return {
-                "status": "ok",
-                "per_node": [
-                    {
-                        "host": "pod-a",
-                        "target_path": str(apply.target_file),
-                        "backup_path": (f"/var/kernel_patch_backups/{Path(apply.target_file).name}.bak"),
-                        "jit_backup": (
-                            {
-                                "status": "clean",
-                                "src": apply.jit_build_dir,
-                            }
-                            if apply.jit_build_dir
-                            else {
-                                "status": "skipped",
-                                "reason": "not requested",
-                            }
-                        ),
-                    }
-                ],
-            }
-
-        monkeypatch.setattr(
-            akp,
-            "_dispatch_multinode_apply",
-            _fake_dispatch,
-        )
-
     result = akp.apply_kernel_patch(
         akp.KernelPatchRequest(
             patch_path=patch,
@@ -792,12 +757,6 @@ def test_installed_snapshot_can_span_aiter_and_vllm(
         str(site / "aiter_meta"),
         str(site / "vllm"),
     ]
-    if multinode:
-        records = result["multinode"]["records_by_host"]["pod-a"]
-        assert len(records) == 2
-        assert len({record["backup_path"] for record in records}) == 2
-        assert sum((record.get("jit_backup") or {}).get("status") == "clean" for record in records) == 1
-        assert manifest["jit_build_backup"] == {"status": "remote"}
 
 
 @pytest.mark.parametrize("explicit_repo_root", (False, True))
@@ -957,7 +916,6 @@ def test_installed_custom_cache_requires_restore_trust_before_mutation(
     monkeypatch.delenv("VLLM_VENV_ROOT", raising=False)
     if discoverable:
         monkeypatch.setenv("VLLM_VENV_ROOT", str(venv))
-    monkeypatch.setattr(akp, "_is_multi_node", lambda: False)
     jit = tmp_path / "private-jit"
     jit.mkdir()
     served = jit / "module.so"
@@ -1059,74 +1017,6 @@ def test_runtime_jit_rejects_unverified_cache_invalidation(
     assert target.read_text(encoding="utf-8") == original
 
 
-@pytest.mark.parametrize("pod_b_jit", ("clean", "skipped"))
-def test_multinode_runtime_jit_must_be_invalidated_on_every_pod(
-    tmp_path,
-    monkeypatch,
-    pod_b_jit,
-):
-    _venv_root, aiter_pkg = _make_isolated_aiter(tmp_path)
-    site = aiter_pkg.parent
-    monkeypatch.setattr(akp, "_is_multi_node", lambda: True)
-    target = site / "aiter_meta" / "csrc" / "kernels" / "foo.cu"
-    original = '#include <hip/hip_runtime.h>\nextern "C" void kernel() {}\n'
-    target.write_text(original, encoding="utf-8")
-    patch = tmp_path / "v1_forge.cu"
-    patch.write_text(
-        '#include <hip/hip_runtime.h>\nextern "C" void kernel() { int x = 2; }\n',
-        encoding="utf-8",
-    )
-    local_stale = aiter_pkg / "jit" / "build" / "local.so"
-    local_stale.write_text("local", encoding="utf-8")
-    captured = {}
-    reverted = []
-
-    def _fake_dispatch(apply):
-        captured.update(asdict(apply))
-        return {
-            "status": "ok",
-            "per_node": [
-                {
-                    "host": host,
-                    "target_path": str(target),
-                    "backup_path": f"/var/kernel_patch_backups/{host}.bak",
-                    "jit_backup": {
-                        "status": status,
-                        "src": apply.jit_build_dir,
-                    },
-                }
-                for host, status in (("pod-a", "clean"), ("pod-b", pod_b_jit))
-            ],
-        }
-
-    def _fake_revert(**kwargs):
-        reverted.append(kwargs)
-        return {"status": "ok"}
-
-    monkeypatch.setattr(akp, "_dispatch_multinode_apply", _fake_dispatch)
-    monkeypatch.setattr(patch_restore, "_dispatch_multinode_revert", _fake_revert)
-
-    result = akp.apply_kernel_patch(
-        akp.KernelPatchRequest(
-            patch_path=patch, target_file=target, backup_root=tmp_path / "backups", kernel_id="k-multinode"
-        )
-    )
-
-    assert captured["jit_build_dir"] == str(aiter_pkg / "jit" / "build")
-    assert result["jit_build_backup"] == {"status": "remote"}
-    assert local_stale.is_file()
-    if pod_b_jit == "clean":
-        assert result["status"] == "ok", result
-        assert set(result["multinode"]["records_by_host"]) == {"pod-a", "pod-b"}
-        assert not reverted
-    else:
-        assert result["status"] == "failed", result
-        assert result["error_class"] == "aiter_jit_invalidation_failed"
-        assert "['pod-b']" in result["error"]
-        assert set(reverted[0]["records_by_host"]) == {"pod-a", "pod-b"}
-        assert target.read_text(encoding="utf-8") == original
-
-
 def _make_importable_checkout(tmp_path, monkeypatch):
     checkout = tmp_path / "custom-checkout"
     package = checkout / "aiter"
@@ -1141,7 +1031,6 @@ def _make_importable_checkout(tmp_path, monkeypatch):
     )
     monkeypatch.delenv("AITER_JIT_DIR", raising=False)
     monkeypatch.delenv("AITER_META_DIR", raising=False)
-    monkeypatch.setattr(akp, "_is_multi_node", lambda: False)
     for module in (akp, patch_restore):
         monkeypatch.setattr(module, "clear_python_kernel_caches", lambda target: {"status": "ok"})
     return checkout, package

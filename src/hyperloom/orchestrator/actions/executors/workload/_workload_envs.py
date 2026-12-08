@@ -717,17 +717,8 @@ def _pin_accuracy_eval_envs(envs: dict[str, Any]) -> None:
         _eval_value = os.environ.get(_eval_key, "").strip()
         if _eval_value and _eval_key not in envs:
             envs[_eval_key] = _eval_value
-    # PD (router-fronted): lm_eval's default token-id prompts are rejected by the
-    # sglang_router's /v1/completions (HTTP 422, StringOrArray), collapsing the
-    # accuracy eval. Force string prompts so the gate works. Explicit env /
-    # extra_envs win; only disaggregated runs are touched (aggregated hits the
-    # sglang server directly, which accepts token-id prompts).
+    # An operator-set tokenized-requests choice is forwarded; explicit extra_envs win.
     _eval_tok_env = os.environ.get(ENV_EVAL_TOKENIZED_REQUESTS, "").strip()
-    if not _eval_tok_env:
-        from .._multi_node_env import resolve_kb_topology
-
-        if str(resolve_kb_topology().pd_mode or "").lower() == "disaggregated":
-            _eval_tok_env = "false"
     if _eval_tok_env and ENV_EVAL_TOKENIZED_REQUESTS not in envs:
         envs[ENV_EVAL_TOKENIZED_REQUESTS] = _eval_tok_env
 

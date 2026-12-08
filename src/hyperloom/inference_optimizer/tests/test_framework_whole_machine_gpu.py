@@ -120,15 +120,6 @@ def test_enablement_specialist_is_cpu_without_visible_cards(tmp_path, monkeypatc
     assert requires_gpu(_enablement_params(coord)) is False
 
 
-def test_enablement_specialist_is_cpu_on_multi_node(tmp_path, monkeypatch):
-    """Multi-node → no whole-machine lease (the cards live on remote pods)."""
-    from hyperloom.orchestrator.specialists.profile import requires_gpu
-
-    coord = _build_coord(tmp_path, monkeypatch, gpu_specialist_capacity=0)
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_NODES", "2")
-    assert requires_gpu(_enablement_params(coord)) is False
-
-
 # ── 2. dispatch leases the whole machine when capacity=0 (enablement) ────────────────
 
 

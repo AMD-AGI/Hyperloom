@@ -4,7 +4,7 @@
 """Run a point as an inference_suite round in this process.
 
 Every point of a session that froze a base launch runs on inference_suite (:func:`suite_route`). A client-only round --
-multi-node, or one whose session or point names a ``BENCHMARK_BASE_URL`` -- holds its server as ``external``: it
+one whose session or point names a ``BENCHMARK_BASE_URL`` -- holds its server as ``external``: it
 measures the server at that URL, which something else starts and stops, and samples no local GPU.
 :func:`run_suite_round` writes each round into a fresh run_dir below its round directory, so an attempt retried in the
 same directory never meets the run_dir before it.
@@ -50,7 +50,6 @@ from .._benchmark_interpreter import _resolve_probe_python
 from .._failed_step import failed_step_error_class
 from ..gpu._gpu_pin import session_cards_mask
 from ..gpu._gpu_power import round_gpu_telemetry
-from .._multi_node_env import client_only_server_url
 from .._subprocess_kill import (
     AgentxCheckpointMissed,
     resolve_benchmark_timeouts,
@@ -86,6 +85,8 @@ SERVER_CPUS_ENV = "HYPERLOOM_SERVER_CPUS"
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 # The round masks the server's GPUs itself; a host mask inherited beneath it would renumber them.
 _GPU_MASK_ENVS = frozenset({"HIP_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES"})
+#: The URL of an operator-run server the session's rounds measure instead of starting their own.
+_REMOTE_SERVER_ENV = "BENCHMARK_BASE_URL"
 
 
 class SuiteRoundRefused(ValueError):
@@ -100,6 +101,11 @@ class SuiteRoundRefused(ValueError):
 
 def _refused_at(step: FailedStep, detail: str) -> SuiteRoundRefused:
     return SuiteRoundRefused(failed_step_error_class(step), detail)
+
+
+def client_only_server_url() -> str | None:
+    """The operator's ``BENCHMARK_BASE_URL`` a round measures without starting it, or ``None`` to serve locally."""
+    return os.environ.get(_REMOTE_SERVER_ENV, "").strip() or None
 
 
 @dataclass(frozen=True)

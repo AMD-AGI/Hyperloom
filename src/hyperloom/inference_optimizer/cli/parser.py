@@ -20,8 +20,6 @@ from .optimize_args import (
     add_framework_arguments,
     add_gpu_partition_arguments,
     add_kb_arguments,
-    add_pd_role_arguments,
-    add_pd_topology_arguments,
     add_phase_budget_arguments,
     add_plateau_arguments,
     add_prompt_arguments,
@@ -300,9 +298,8 @@ def _add_parallelism_arguments(opt: argparse.ArgumentParser) -> None:
         "experts sharded by TP (legacy behaviour). >=2 enables true "
         "expert parallelism: sglang adds `--ep-size N`, vllm and atom "
         "add `--enable-expert-parallel` (EP then spans all TP ranks). "
-        "Typical: EP=TP. Default: 1. On a single node an EP that does "
-        "not divide TP is dropped with a warning; on multi-node EP > TP "
-        "is rejected at server-restart time.",
+        "Typical: EP=TP. Default: 1. An EP that does "
+        "not divide TP is dropped with a warning.",
     )
 
 
@@ -316,8 +313,8 @@ def _add_budget_arguments(opt: argparse.ArgumentParser) -> None:
         "globs to drop from the backends/params grids before launch. "
         "Examples: `attn_aiter` (exact), `attn_aiter,sched_dfs` (two "
         "exacts), `attn_*,vllm_aiter_*` (globs). Exported into "
-        "the internal SKIP_VARIANTS handoff so all executors and the multi-node orchestrator "
-        "subprocess see the same value. Dropped variants surface in "
+        "the internal SKIP_VARIANTS handoff so all executors "
+        "see the same value. Dropped variants surface in "
         "state.json under `explore_search.last_round.skipped_dup`, and in the "
         "action's per-variant outcomes, tagged `user_skip`.",
     )
@@ -479,8 +476,6 @@ def _build_parser() -> argparse.ArgumentParser:
     add_framework_arguments(opt)
     add_cluster_arguments(opt)
     _add_parallelism_arguments(opt)
-    add_pd_topology_arguments(opt)
-    add_pd_role_arguments(opt)
     _add_budget_arguments(opt)
     add_workload_arguments(opt)
     add_base_launch_arguments(opt)

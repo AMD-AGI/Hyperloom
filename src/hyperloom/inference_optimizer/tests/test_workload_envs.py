@@ -13,7 +13,6 @@ import yaml
 from hyperloom.common.env_safety import OPERATOR_EXTRA_ENV_VAR
 from hyperloom.common.perf_metric import DATASET_PATH_ENV
 from hyperloom.inference_optimizer.framework_registry import server_args_env_name
-from hyperloom.inference_optimizer.recipe_snapshot_constants import KbTopology
 from hyperloom.orchestrator.actions.executors.workload import _workload_envs as we
 from hyperloom.orchestrator.state.base_launch import ServerBase
 from inference_suite.recipe.defaults import default_table
@@ -92,49 +91,14 @@ def test_materialize_refuses_to_unset_pinned_workload_envs(tmp_path, monkeypatch
     assert "SGLANG_TUNING_KNOB" not in envs
 
 
-def test_materialize_pd_forces_string_prompts_for_lm_eval(tmp_path, monkeypatch):
-    # PD-disaggregated: force lm_eval string prompts so the sglang_router's /v1/completions (StringOrArray) does not
-    # 422 on token-id prompts.
+def test_materialize_leaves_lm_eval_default(tmp_path, monkeypatch):
+    # The server accepts token-id prompts, so the env is left unset and the default tokenized path is preserved.
     clear_env(monkeypatch)
     monkeypatch.delenv("HYPERLOOM_EVAL_TOKENIZED_REQUESTS", raising=False)
-    from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
-
-    monkeypatch.setattr(mne, "resolve_kb_topology", lambda: KbTopology(pd_mode="disaggregated"))
-    src = tmp_path / "base.yaml"
-    write_config(src)
-    bench = materialize(src, tmp_path / "out")
-    assert bench["envs"].get("HYPERLOOM_EVAL_TOKENIZED_REQUESTS") == "false"
-
-
-def test_materialize_aggregated_leaves_lm_eval_default(tmp_path, monkeypatch):
-    # Aggregated hits the sglang server directly (accepts token-id prompts), so the env is left unset and the default
-    # tokenized path is preserved.
-    clear_env(monkeypatch)
-    monkeypatch.delenv("HYPERLOOM_EVAL_TOKENIZED_REQUESTS", raising=False)
-    from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
-
-    monkeypatch.setattr(mne, "resolve_kb_topology", lambda: KbTopology(pd_mode="aggregated"))
     src = tmp_path / "base.yaml"
     write_config(src)
     bench = materialize(src, tmp_path / "out")
     assert "HYPERLOOM_EVAL_TOKENIZED_REQUESTS" not in bench["envs"]
-
-
-def test_materialize_fails_when_the_pd_topology_cannot_be_resolved(tmp_path, monkeypatch):
-    # An unresolved topology must not leave a PD run's lm_eval on token-id prompts, which reads accuracy 0.
-    clear_env(monkeypatch)
-    monkeypatch.delenv("HYPERLOOM_EVAL_TOKENIZED_REQUESTS", raising=False)
-    from hyperloom.inference_optimizer.multi_node._internal.topology_file import TopologyHandoffError
-    from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
-
-    def _unreadable_handoff():
-        raise TopologyHandoffError("topology hand-off file is not valid JSON")
-
-    monkeypatch.setattr(mne, "resolve_kb_topology", _unreadable_handoff)
-    src = tmp_path / "base.yaml"
-    write_config(src)
-    with pytest.raises(TopologyHandoffError, match="topology hand-off file is not valid JSON"):
-        materialize(src, tmp_path / "out")
 
 
 def test_precision_pins_and_the_board_keeps_the_point_script(monkeypatch, tmp_path):
@@ -337,22 +301,6 @@ def test_an_operator_pin_wins_over_the_default_launch_tables_env(monkeypatch, tm
     assert row.env["VLLM_ROCM_USE_AITER"] == "1"
     assert envs["VLLM_ROCM_USE_AITER"] == "0"
     assert "--gpu-memory-utilization" in envs["EXTRA_VLLM_ARGS"].split()
-
-
-@pytest.mark.parametrize("operator_pin", [False, True])
-def test_materialize_leaves_multi_node_ep_to_the_launcher(monkeypatch, tmp_path, operator_pin):
-    """The multi-node launcher passes EP itself; this pod's GPU count is not the cluster's TP."""
-    clear_env(monkeypatch)
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_NODES", "2")
-    monkeypatch.setenv("TP", "16")
-    monkeypatch.setenv("EP", "16")
-    if operator_pin:
-        monkeypatch.setenv(OPERATOR_EXTRA_ENV_VAR, json.dumps({"EP": "16"}))
-    src = write_config(tmp_path / "cfg.yaml", envs={"EXTRA_SGLANG_ARGS": "--mem-fraction-static 0.9"})
-
-    envs = materialize(src, tmp_path / "out")["envs"]
-
-    assert "--ep-size" not in envs["EXTRA_SGLANG_ARGS"].split()
 
 
 def test_mimo_v2_injects_triton_attention(monkeypatch, tmp_path):

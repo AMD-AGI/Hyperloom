@@ -540,20 +540,6 @@ def test_an_operator_file_sets_the_topology_the_command_line_left_open(tmp_path,
     assert args.tp == 8 and os.environ["TP"] == "8"
 
 
-def test_a_multi_node_session_fits_the_base_to_eight_gpus_on_every_node(
-    tmp_path, fetched, spans, monkeypatch, visible_gpus
-):
-    monkeypatch.delenv("TOPOLOGY_HANDOFF_FILE", raising=False)
-    visible_gpus[0] = 1
-    args = _args(nodes=2, tp=16, operator_tp=16, operator_ep=None)
-
-    base = _resolve(tmp_path, args)
-
-    assert spans == [16]
-    assert base is not None and base.topology.tp == 16
-    assert args.tp == 16 and os.environ["TP"] == "16"
-
-
 def test_a_hub_id_is_queried_with_its_org_and_case(tmp_path, fetched):
     _resolve(tmp_path, _args(model="deepseek-ai/DeepSeek-R1-0528/"))
 

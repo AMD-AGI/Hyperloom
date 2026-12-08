@@ -2,7 +2,7 @@
 myst:
     html_meta:
         "description": "Understand how Hyperloom dispatches kernel optimization requests. Covers the request dispatch flow, registered request kinds, KERNEL phase entry, backend selection, and artifact layout."
-        "keywords": "Hyperloom, kernel optimization, GEAK, Forge, request dispatch, kernel execution, AMD GPU, ROCm, KERNEL phase, trace digest, rewrite controller, multi-node"
+        "keywords": "Hyperloom, kernel optimization, GEAK, Forge, request dispatch, kernel execution, AMD GPU, ROCm, KERNEL phase, trace digest, rewrite controller"
 ---
 
 # Hyperloom kernel optimization execution path
@@ -167,7 +167,7 @@ The seven rules from the retired `kernel_agent.md` live in executable Python:
 | IR-1 submit all candidates in parallel | None in Hyperloom: #1408 moved kernel selection into KernelForge |
 | IR-2 never modify source before GEAK submission | `_is_runtime_generated_kernel` gate in `request_handlers.py` |
 | IR-3 integration is mandatory after every KEEP | `phases/kernel_stack.py::KernelStackPhase.drain_pending_keep_integrates` (called by `intent_router.py`) |
-| IR-4 kill stale servers before restart | `_multi_node_server_lifecycle.py::restart_server_for_round` |
+| IR-4 kill stale servers before restart | `serving/_server_lifecycle.py::reap_orphaned_servers` |
 | IR-5 safe process management | `orchestrator/actions/executors/_subprocess_kill.py` |
 | IR-6 apply patches through `apply_kernel_patch()` | `actions/executors/_kernel_agent_tool.py::_maybe_apply_kernel_patch` → `orchestrator/kernel/apply_kernel_patch.py::apply_kernel_patch` |
 | IR-7 never modify GEAK config | GEAK invocation wrappers in `request_handlers.py` / `geak_runner.py` |
@@ -361,20 +361,3 @@ instead write `<attempt_id>_optimized<source_suffix>` as a placeholder.
 `<attempt_id>_optimized<suffix>` name and contained subprocess stdout. The breakdown
 collector uses `glob("<attempt_id>*")` so it discovers both naming schemes
 transparently.
-
-## Multi-node mode
-
-When `--nodes >= 2`, the optimization sandbox has no GPU. Handlers adapt:
-
-- **Applying patches**: `apply_kernel_patch.py` detects multi-node and fans the
-  patch to every pod using `python3 -m hyperloom multi-node apply-patch`.
-  Revert uses `manifest.multinode.host_backup_map` to hit the same pods.
-- **Integration**: `integrate_handler` forces a full server restart after a
-  successful apply so the re-baseline measures the patched modules.
-- **Resuming a run**: once the resume pass has put the kept source layers back
-  on the sandbox's tree, `restore_kept_patches_on_pods` sends every file a kept
-  (finalized) kernel patch changed, as the sandbox holds it, to every pod,
-  before the first measurement; the resume halts with
-  `patch_recovery_incomplete` if a file cannot be restored. A cluster without
-  server control (benchmark-only) is left as it is, since no restart would
-  load the files. Pods recreated mid-run are not re-patched.

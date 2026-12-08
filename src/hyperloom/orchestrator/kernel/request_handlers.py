@@ -46,7 +46,6 @@ from ._integrate_rebaseline import (
     _cpp_itfs_rebuild_check,
     _forced_cpp_itfs_rebuild,
     _integrate_rebaseline,
-    _multi_node_restart_failure,
     _run_integrate_rebaseline_with_lock_retry,
 )
 from ._tuning_audit_trace import _trace_gemm_tuning_run
@@ -172,9 +171,6 @@ async def _measure_applied_integration(
     }
     rebaseline = _integrate_rebaseline(payload, state, session_dir=session_dir, performance_policy=performance_policy)
     with _forced_cpp_itfs_rebuild(apply_result):
-        restart_failure = await _multi_node_restart_failure(rebaseline, payload, apply_result)
-        if restart_failure is not None:
-            return restart_failure
         try:
             bench_result = await _run_integrate_rebaseline_with_lock_retry(
                 rebaseline.executor,

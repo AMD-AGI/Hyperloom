@@ -278,46 +278,6 @@ class _BenchmarkLaunchMixin:
             base_extra_envs["RUN_EVAL"] = "false"
         return base_extra_envs
 
-    async def _restart_multi_node_server(
-        self,
-        round_: _BenchmarkRound,
-        *,
-        server_args: str,
-        resolved_model: str,
-    ) -> dict[str, Any] | None:
-        from .._multi_node_env import round_server_env
-        from ..serving._multi_node_server_lifecycle import RoundServer, ServerRestartFailed, restart_server_for_round
-
-        if round_.ctx_extra.get("mn_round_restarted"):
-            return None
-        try:
-            # Merge the session base UNDER the per-task args (last-wins) so a multi-node per-round restart
-            # carries the same base flags the single-node materialized YAML does.
-            from hyperloom.inference_optimizer.grid_server_args import merge_server_args
-            from hyperloom.orchestrator.state.base_launch import session_server_base
-
-            server_base = session_server_base()
-            # Fold in the operator ``--server-args`` (``INFERENCE_OPTIMIZER_SERVER_ARGS``).
-            operator_args = os.environ.get("INFERENCE_OPTIMIZER_SERVER_ARGS", "").strip()
-            base = server_base.args
-            if operator_args:
-                base = merge_server_args(base, operator_args) if base else operator_args
-            # PD knobs auto-resolved by the helper from $PD_* env, falling back to state.json.
-            await restart_server_for_round(
-                RoundServer.from_env(
-                    merge_server_args(base, server_args) if base else server_args, resolved_model or None
-                ),
-                extra_env=round_server_env() or None,
-            )
-        except ServerRestartFailed as exc:
-            return {
-                "status": "failed",
-                "error_class": "mn_server_restart_failed",
-                "error": str(exc),
-                "output_dir": str(round_.output_dir),
-            }
-        return None
-
     async def _suite_round_result(
         self, round_: _BenchmarkRound, route: SuiteRoute, *, warmup: bool, warnings: Sequence[str] = ()
     ) -> dict[str, Any]:
@@ -351,16 +311,6 @@ class _BenchmarkLaunchMixin:
             await asyncio.to_thread(
                 self._observe_bringup, round_, attempt_index, layout.server_log, ran.report.failure_detail or ""
             )
-        lost = await self._multi_node_engines_lost()
-        if lost:
-            log.warning("baseline_executor: %s; error_class=mn_engine_lost.", lost)
-            return {
-                "status": "failed",
-                "error_class": "mn_engine_lost",
-                "error": lost,
-                "output_dir": str(round_.output_dir),
-                **round_.capture_meta,
-            }
         RoundFolder.read(layout.root).write_gpu_metrics(round_.output_dir)
         measurement = extract_benchmark_measurement(layout.root)
         finished = _BenchProcess(
@@ -378,16 +328,6 @@ class _BenchmarkLaunchMixin:
         result = await self._succeeded_round_result(ran_round, finished, measurement, warnings)
         self._stamp_round_quality(ran_round, result, measurement, warnings)
         return result
-
-    @staticmethod
-    async def _multi_node_engines_lost() -> str:
-        """Why a PD session's engines are gone (replaced or exited) or cannot be checked, or ``""`` when they run or
-        the session is not PD."""
-        from hyperloom.inference_optimizer.multi_node.pd_session import engines_lost
-
-        from .._multi_node_env import _read_state, is_pd_session
-
-        return await asyncio.to_thread(engines_lost, _read_state()) if is_pd_session() else ""
 
     def _record_argv_refusal(self, round_: _BenchmarkRound, attempt_index: int, detail: str) -> None:
         """Record the parser's refusal at the parse rung."""

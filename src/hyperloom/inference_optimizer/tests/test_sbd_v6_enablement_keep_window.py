@@ -19,13 +19,6 @@ from hyperloom.orchestrator.loop.sub_agent_runner import SubAgentResult
 from .conftest import make_coordinator
 
 
-@pytest.fixture(autouse=True)
-def _single_node(monkeypatch):
-    from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
-
-    monkeypatch.setattr(mne, "is_multi_node", lambda: False)
-
-
 @pytest.fixture
 def coord(tmp_path: Path):
     c = make_coordinator(tmp_path)

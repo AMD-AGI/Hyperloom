@@ -206,9 +206,7 @@ def _vllm_block_fp8_profile_capture_required(
         or not env_bool("HYPERLOOM_GEMM_SHAPE_CAPTURE", True)
     ):
         return False
-    from ..actions.executors._multi_node_env import is_multi_node
-
-    return not is_multi_node()
+    return True
 
 
 def _trace_event_block_fp8_shape(event: Any) -> tuple[int, int, int] | None:
@@ -396,10 +394,6 @@ def _vllm_dense_shape_capture_required(
         or supplied.tunableop_input
         or not env_bool("HYPERLOOM_GEMM_SHAPE_CAPTURE", True)
     ):
-        return False
-    from ..actions.executors._multi_node_env import is_multi_node
-
-    if is_multi_node():
         return False
 
     from hyperloom.inference_optimizer.model_config_utils import summarize_model_config

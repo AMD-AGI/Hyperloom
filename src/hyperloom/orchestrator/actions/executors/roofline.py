@@ -20,12 +20,6 @@ from ...phases.machine_state import LifecycleMark, record_lifecycle_event
 from ...loop.sub_agent_runner import RunnerContext
 from ...state.analysis_failures import remember_roofline_failure
 from hyperloom.inference_optimizer.trace.task_progress import report_progress
-from hyperloom.inference_optimizer.multi_node.pd_session import (
-    PdSessionError,
-    drop_geak_profile,
-    stage_geak_profile,
-)
-from ._pd_role_trace import analyze_role_traces, hot_kernels
 from hyperloom.orchestrator.trace_analysis.hl_trace.digest import DEGRADING_WARNINGS
 from .profile import profile_trace_path
 from .serving._profile_evidence import (
@@ -53,8 +47,6 @@ from hyperloom.inference_optimizer.breakdown.recorder.roofline_event import (
 
 log = logging.getLogger(__name__)
 
-#: The session subdirectory holding, per roofline task, the PD node traces handed to GEAK.
-GEAK_PROFILE_TRACE_DIR = "geak_profile_trace"
 #: Task params copied into a capture-failure diagnosis. A capture failure is judged against the shape that was
 #: being captured, so the diagnosis has to carry the shape rather than expect a reader to rejoin it by task id.
 _CAPTURE_DIAGNOSIS_WORKLOAD_KEYS = (
@@ -494,36 +486,9 @@ def _analysis_payload(task_params: dict[str, Any], *, trace_path: str) -> dict[s
     return payload
 
 
-def _pd_main_role(profiled: _ProfileOutcome) -> str:
-    """The PD role whose trace the profile adopted as its main trace, or '' outside a PD cluster."""
-    role_traces = profiled.result.get("role_traces")
-    if not isinstance(role_traces, dict):
-        return ""
-    return next((role for role, path in role_traces.items() if path and path == profiled.trace_path), "")
-
-
-def _pd_node_traces(profile_result: dict[str, Any]) -> dict[str, list[str]]:
-    """The per-role node traces of a PD profile with decode nodes and two or more nodes in all; empty for any other."""
-    node_traces = profile_result.get("role_node_traces")
-    if not isinstance(node_traces, dict) or not node_traces.get("decode"):
-        return {}
-    return node_traces if sum(len(paths or []) for paths in node_traces.values()) >= 2 else {}
-
-
-def _hand_pd_profile_to_geak(root: Path, profile_result: dict[str, Any], steady_state_trace: str) -> None:
-    """Name a PD profile's node traces in the multi-node state under ``root``, with the trace the digest read; a profile
-    of any other shape drops the profile an earlier roofline named, so GEAK finds a profile on its own."""
-    role_node_traces = _pd_node_traces(profile_result)
-    try:
-        if role_node_traces:
-            stage_geak_profile(role_node_traces, steady_state_trace, root)
-            return
-    except PdSessionError as exc:
-        log.warning("roofline: the PD profile is not handed to GEAK: %s", exc)
-    try:
-        drop_geak_profile()
-    except PdSessionError as exc:
-        log.warning("roofline: an earlier PD profile stays handed to GEAK: %s", exc)
+def hot_kernels(ta_result: dict[str, Any]) -> list[Any]:
+    """The hot kernels an analysis surfaced."""
+    return ta_result.get("hot_kernels_top15") or ta_result.get("hot_kernels") or []
 
 
 def _flag_attribution_degraded(ta_result: dict[str, Any], profile_result: dict[str, Any]) -> bool:
@@ -630,30 +595,13 @@ class RooflineExecutor:
             return profiled
         self._record_profile_findings(profiled)
         payload = _analysis_payload(ctx.task.params or {}, trace_path=profiled.trace_path)
-        main_role = _pd_main_role(profiled)
 
         analysis = await self._analyze(ctx, recorder, payload)
         if not isinstance(analysis, _AnalysisOutcome):
             return analysis
-        if main_role:
-            await self._record_role_analyses(ctx, profiled, main_role, analysis)
         attribution_degraded = _flag_attribution_degraded(analysis.result, profiled.result)
         analysed = _AnalysedProfile(profiled, analysis)
         return self._conclude(ctx, recorder, analysed, attribution_degraded=attribution_degraded, started=started)
-
-    async def _record_role_analyses(
-        self,
-        ctx: RunnerContext,
-        profiled: _ProfileOutcome,
-        main_role: str,
-        analysis: _AnalysisOutcome,
-    ) -> None:
-        """Analyse the PD roles other than ``main_role`` and record every role's summary on ``last_trace_analyze_by_role``."""
-        self.shared_state.last_trace_analyze_by_role = await analyze_role_traces(
-            profiled.result["role_traces"],
-            session_dir=Path(ctx.extra["session_dir"]),
-            known={main_role: analysis.result},
-        )
 
     async def _profile_until_usable(
         self, ctx: RunnerContext, recorder: Any, arm: _ProfileArm
@@ -662,7 +610,7 @@ class RooflineExecutor:
 
         A failed profile is not re-run: the same configuration fails the same way, and the session degrades instead.
         """
-        from .profile import PROFILE_TRACE_NOT_SHARED, profile_executor
+        from .profile import profile_executor
 
         session_dir = Path(ctx.extra["session_dir"])
         run = recorder.begin_profile_run(attempt_reason=PROFILE_ATTEMPT_INITIAL) if recorder is not None else 0
@@ -680,8 +628,6 @@ class RooflineExecutor:
                 recorder, run, session_dir, arm, _ProfileOutcome.of(returned, dict(profile_ctx.task.params or {}))
             )
         log.warning("roofline profile failed (%s): %s", unusable.error_class, unusable.message)
-        if unusable.error_class == PROFILE_TRACE_NOT_SHARED and not self.shared_state.gpu_trace_unsupported_reason:
-            self.shared_state.gpu_trace_unsupported_reason = unusable.message
         await _end_profile_run(recorder, run, session_dir, arm, _RunEnd("failed", unusable.result, unusable.failure))
         captured = await _fail_on_capture(recorder, ctx.task, session_dir, arm, unusable)
         if captured is not None:
@@ -787,11 +733,6 @@ class RooflineExecutor:
         self.shared_state.record_profile_workload(profile.params, arm=analysis.payload["roofline_arm"])
         self.shared_state.record_trace_analyze(analysis.payload, analysis.result)
         cached = self.shared_state.last_trace_analyze or {}
-        _hand_pd_profile_to_geak(
-            Path(ctx.extra["session_dir"]) / GEAK_PROFILE_TRACE_DIR / ctx.task.task_id,
-            profile.result,
-            str(cached.get("steady_state_trace") or ""),
-        )
         if recorder is not None:
             recorder.adopt_analysis_run(run_index=analysis.run_index, ta_result=analysis.result, trace_input=trace_path)
         self._record_lifecycle(

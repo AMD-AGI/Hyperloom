@@ -42,7 +42,7 @@ _HELPER_FAILED = (
 _OTHER_CARD = "GEAK takes no other {gfx} card, so pass --no-kernel to run this one without the kernel phase."
 
 
-def check_geak_target(args: argparse.Namespace, *, nodes: int) -> None:
+def check_geak_target(args: argparse.Namespace) -> None:
     """Exit 2 when GEAK would not take the card the session published; an open install event records the step."""
     card = gpu_card.session_card()
     product = GEAK_PRODUCT_OF_ARCH.get(card.gfx) if card else None
@@ -50,23 +50,21 @@ def check_geak_target(args: argparse.Namespace, *, nodes: int) -> None:
         return
     event = pending_install_event(args)
     if event is None:
-        _check(args, card, product, nodes=nodes)
+        _check(args, card, product)
         return
     _run_install_step(
         event,
         step_id="check_geak_target",
         category="check",
-        action=lambda: _check(args, card, product, nodes=nodes),
+        action=lambda: _check(args, card, product),
     )
 
 
-def _check(args: argparse.Namespace, card: gpu_card.GpuCard, product: str, *, nodes: int) -> dict[str, Any]:
+def _check(args: argparse.Namespace, card: gpu_card.GpuCard, product: str) -> dict[str, Any]:
     if getattr(args, "no_kernel", False):
         return _skipped("no_kernel")
     if forge_explicitly_enabled():
         return _skipped("forge_enabled")
-    if nodes >= 2:
-        return _skipped("remote_gpus")
     try:
         root: Path | None = Path(resolve_e2e_runner()).resolve().parents[1]
     except FileNotFoundError:

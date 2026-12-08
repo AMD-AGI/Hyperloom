@@ -52,12 +52,8 @@ _ROUTING_FIELDS: tuple[str, ...] = ("routed", "probe_task_id")
 
 
 def _targeted_build_unavailable() -> bool:
-    """The operator switched targeted builds off, or the run is multi-node, where none is attempted."""
-    if os.environ.get("HYPERLOOM_ENABLEMENT_DISABLE_TARGETED_BUILD", "").strip() == "1":
-        return True
-    from ..actions.executors._multi_node_env import is_multi_node
-
-    return is_multi_node()
+    """The operator switched targeted builds off."""
+    return os.environ.get("HYPERLOOM_ENABLEMENT_DISABLE_TARGETED_BUILD", "").strip() == "1"
 
 
 def _compiled_gap_component(framework: str, symbol: str, launch_log: str) -> str:

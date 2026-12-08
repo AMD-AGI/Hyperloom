@@ -33,8 +33,6 @@ def _clear_env(monkeypatch):
         "PYTHON",
         "VIRTUAL_ENV",
         "HYPERLOOM_RUN_MODE",
-        "HYPERLOOM_MN_EXT_SERVICE_URL",
-        "INFERENCE_OPTIMIZER_NODES",
         "KUBERNETES_SERVICE_HOST",
         "HYPERLOOM_IMAGE",
         # The check publishes these; without the reset they leak into every later test in the session and into
@@ -154,15 +152,6 @@ def test_scriptable_framework_is_exempt(monkeypatch):
 def test_remote_client_is_exempt(monkeypatch):
     """With BENCHMARK_BASE_URL the server is remote, so nothing local is needed."""
     monkeypatch.setenv("BENCHMARK_BASE_URL", "http://serving-host:8888")
-    _refuse_probe(monkeypatch)
-
-    preflight._check_serving_framework(_args("vllm"), "/usr/bin/python3")
-
-
-def test_external_multi_node_is_exempt(monkeypatch):
-    """Mirrors the GPU-visibility skip: serving happens on remote pods."""
-    monkeypatch.setenv("HYPERLOOM_MN_EXT_SERVICE_URL", "http://claw-rayjob:8000")
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_NODES", "2")
     _refuse_probe(monkeypatch)
 
     preflight._check_serving_framework(_args("vllm"), "/usr/bin/python3")
@@ -869,13 +858,6 @@ def test_a_rocm_probe_timeout_publishes_nothing(monkeypatch):
     [
         pytest.param(lambda mp: mp.setenv(_SKIP_ENV, "1"), id="skip_env"),
         pytest.param(lambda mp: mp.setenv("BENCHMARK_BASE_URL", "http://serving-host:8888"), id="remote_url"),
-        pytest.param(
-            lambda mp: (
-                mp.setenv("HYPERLOOM_MN_EXT_SERVICE_URL", "http://claw-rayjob:8000"),
-                mp.setenv("INFERENCE_OPTIMIZER_NODES", "2"),
-            ),
-            id="external_multi_node",
-        ),
     ],
 )
 def test_an_exempt_path_publishes_nothing(monkeypatch, setup):

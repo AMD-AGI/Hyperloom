@@ -927,8 +927,7 @@ class RecipeJournalCollaborator(CoordinatorCollaborator):
 
     def _kb_hardware_slug(self) -> str:
         """Topology-aware hardware dimension for the recipe ``canonical_id``."""
-        from hyperloom.orchestrator.actions.executors._multi_node_env import resolve_kb_topology
-        from hyperloom.inference_optimizer.recipe_snapshot_constants import kb_hardware_slug
+        from hyperloom.inference_optimizer.recipe_snapshot_constants import kb_hardware_slug, resolve_kb_topology
 
         ss = self.shared_state
         return kb_hardware_slug(ss.gpu_type or "unknown_gpu", resolve_kb_topology())

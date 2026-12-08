@@ -685,12 +685,11 @@ def _resolve_t0_identity(
     fingerprint: Mapping[str, Any],
 ) -> dict[str, Any]:
     """Resolve the seven-tuple a T0 anchor is written and searched under."""
-    from hyperloom.inference_optimizer.recipe_snapshot_constants import _architectures_slug
-    from hyperloom.orchestrator.actions.executors._multi_node_env import resolve_kb_topology
+    from hyperloom.inference_optimizer.recipe_snapshot_constants import _architectures_slug, resolve_kb_topology
 
     model = _text(workload) or "unknown_model"
-    # Topology-aware hardware slug (multi-node appends ``_ws{world_size}``), resolved once so the cid, the stored
-    # ``hardware`` field, and every warm-start tier share an identical, isolated key.
+    # Topology-aware hardware slug, resolved once so the cid, the stored ``hardware`` field, and every warm-start tier
+    # share an identical, isolated key.
     hardware = kb_hardware_slug(_text(hw) or "unknown_gpu", resolve_kb_topology())
     framework = _text(
         extra.get("framework_name")

@@ -134,10 +134,9 @@ foreign serving PIDs and VRAM usage below 1% of each card's total capacity**. A 
 run silently degrades the next `baseline` by 5–30 % (shares VRAM +
 schedules on the same XCD); `current_best` cannot detect this
 pollution after the fact.
-> Inside a running session, the equivalent guard is enforced in
-> `orchestrator/kernel/request_handlers.py` via
-> `_multi_node_server_lifecycle.py::restart_server_for_round`, which kills
-> stale servers before every restart. IR-1 above is the *outer* gate that
+> Inside a running session, the equivalent guard is enforced by
+> `serving/_server_lifecycle.py::reap_orphaned_servers`, which stops the
+> session's leftover servers on boot, resume and shutdown. IR-1 above is the *outer* gate that
 > fires before the optimizer process exists.
 
 #### Prior workload cleanup gate (error recovery)
@@ -449,10 +448,8 @@ still waiting then is left unbenched.
 
 ### IR-8 — `--framework atom` is single-node only
 
-`--framework atom` (`atom.entrypoints.openai_server`) reaches full parity with sglang/vllm
-EXCEPT multi-node: `_apply_atom_auto_tighten` in `cli/session_setup.py` rejects
-`--nodes >= 2` with `SystemExit(2)` (atom upstream has no multi-node TP
-wiring). No other flag is auto-flipped — kernel-agent, framework-agent,
+`--framework atom` (`atom.entrypoints.openai_server`) reaches full parity with sglang/vllm.
+No flag is auto-flipped — kernel-agent, framework-agent,
 profile / roofline / trace digest all run on atom. The atom-specific
 behaviors (configs, cold-start seed grid, source roots) are summarized
 under **Framework Selection** below.
@@ -639,20 +636,12 @@ together with the matching section of `prompt_block` to the user.
 
 Prompt fields naming read-only source trees consumed by sandbox-side
 `install.sh` / launcher. `export <K>="<v>"` in the launcher shell before
-`install.sh`. These are **sandbox-only** — never ask the platform to bake them
-into multi-node pod env; those pods have their own paths and do not consume
-these.
+`install.sh`. These are **sandbox-only**.
 
 | Prompt field | Env name | Consumer |
 |---|---|---|
 | `INFERENCE_SUITE_TOOL_CACHE: <path>` | `$INFERENCE_SUITE_TOOL_CACHE` | `src/hyperloom/inference_optimizer/assets/install.sh:ensure_inference_suite_staging` |
 | `INFERENCEX_PATH: <path>` (optional) | `$INFERENCEX_PATH` | `src/hyperloom/inference_optimizer/assets/install_kernel_tools.sh:write_env_file`; the research scout reads reference launch scripts under it, benchmark rounds do not |
-
-**Multi-node escape hatch**: if `$GEAK_ROOT` /
-`$INFERENCE_SUITE_TOOL_CACHE` may move or differ across nodes,
-`rsync -a` them into `$SESSION_DIR/vendor/<name>/` and override the matching
-env vars BEFORE running `install.sh`. Single-node WekaFS-mount setups (the
-production default) need none of this.
 
 ### Step 1.5 — Write the advisory `model_arch` profile (best-effort)
 
@@ -714,8 +703,6 @@ placeholder file. Hyperloom degrades silently (WARNING in its own logs)
 when the file is absent, invalid, or stale.
 
 ### Step 2 — Launch
-
-**Multi-node (`nodes >= 2`):** [`multi_node/SKILL.md`](multi_node/SKILL.md).
 
 ```bash
 python3 -m hyperloom optimize \
@@ -1057,7 +1044,7 @@ A session is single-framework. Pick `sglang` (default), `vllm`, or
 ```bash
 python3 -m hyperloom optimize --framework vllm --model "$MODEL_PATH" --max-hours 2
 FRAMEWORK=vllm python3 -m hyperloom optimize --model "$MODEL_PATH" --max-hours 2
-python3 -m hyperloom optimize --framework atom --model "$MODEL_PATH" --max-hours 2  # IR-8 single-node only
+python3 -m hyperloom optimize --framework atom --model "$MODEL_PATH" --max-hours 2
 ```
 
 Resolution order: `--framework` > `$FRAMEWORK` > `sglang` (default).
@@ -1094,8 +1081,7 @@ Mixing frameworks in a single session is not supported; the CLI
 locks `$FRAMEWORK` for the run. Resume re-reads `$FRAMEWORK` from the
 shell — set it when you resume a non-default session.
 
-**`--framework atom` specifics (IR-8):** single-node only
-(`--nodes>=2` fails fast). Shipped configs `baseline_atom.yaml` /
+**`--framework atom` specifics (IR-8):** shipped configs `baseline_atom.yaml` /
 `profile_atom.yaml`; a profile round passes atom
 `--torch-profiler-dir`, and the trace digest reads the resulting
 `*.pt.trace.json.gz` unchanged. atom source roots (`/app/ATOM/atom/`)
@@ -1139,8 +1125,7 @@ full env-var set, and `docs/reference/session-breakdown.md` for the emitted
 ## GPU Type
 
 Every start and resume reads the GPUs with `amd-smi static`, else `rocm-smi`,
-else torch's `gcnArchName`; a multi-node session reads a remote node's the same
-way. When the cards the visible-device masks leave are not one kind (same arch,
+else torch's `gcnArchName`. When the cards the visible-device masks leave are not one kind (same arch,
 compute units and memory), the launch warns, listing each kind, and takes the
 first. That card's arch and facts decide everything that depends
 on the hardware: the default launch row, FP4 quantization, roofline peaks
@@ -1167,7 +1152,7 @@ session has no label and its base launch is refused: pass `--gpu-type`.
 The base launch is resolved for the label: a recipe serves only the board it
 was tuned on (an `mi350x` launch does not serve an `mi355x`); to borrow one,
 write it as a launch script and pass `--reference-script`. Its point is chosen
-for `--nodes` × `--gpus-per-node` (default 8) GPUs. Every framework launches on
+for `--gpus-per-node` (default 8) GPUs. Every framework launches on
 every board; where no recipe serves, the default table's row for the card's
 arch runs, or the framework's fallback row (`--trust-remote-code` only, with a
 warning) for an arch the table has no row for.
@@ -1434,13 +1419,8 @@ restored. Re-pass a flag only to *change* it: an explicit flag on the resume
 wins and is persisted as the new value for later resumes. Resuming is an
 explicit operator decision; no background process relaunches the optimizer.
 
-Three exceptions:
+Two exceptions:
 
-- **`--nodes` must be re-passed for a multi-node resume**, together with
-  `--mn-backend` / `--gpus-per-node` if they were set and the
-  `HYPERLOOM_MN_EXT_*` hand-off. The cluster hand-off is resolved from argv before
-  `state.json` is read, so omitting these flags on a `--nodes >= 2` resume
-  benchmarks against the wrong endpoint.
 - `--reference-script` is fixed at launch — the base launch is frozen as
   `base_launch.json` once, so re-passing it on a resume does nothing. Start a fresh
   session to change the reference.

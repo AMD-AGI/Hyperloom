@@ -39,7 +39,6 @@ from ..grid._grid_runner import (
 from ..grid._grid_base import variant_config_of
 from ..grid._grid_variant_filter import (
     apply_aiter_moe_pin_filter,
-    apply_multi_node_invalid_variants,
     apply_user_skip_list,
     resolve_skip_spec,
 )
@@ -357,11 +356,10 @@ def _filter_bench_grid(
     # The compatibility filter is deliberately absent: it shells out to build
     # the framework's arg parser, and a single authored variant must not pay
     # for that probe.
-    grid, mn_dropped = apply_multi_node_invalid_variants([variant])
-    grid, pin_dropped = apply_aiter_moe_pin_filter(grid)
+    grid, pin_dropped = apply_aiter_moe_pin_filter([variant])
     grid, skip_dropped = apply_user_skip_list(grid, skip_spec=resolve_skip_spec(params))
     grid, copy_dropped = _refuse_context_copy(grid, recipe=recipe, benchmark_mode=benchmark_mode)
-    return grid, mn_dropped + pin_dropped + skip_dropped + copy_dropped
+    return grid, pin_dropped + skip_dropped + copy_dropped
 
 
 def _refuse_context_copy(

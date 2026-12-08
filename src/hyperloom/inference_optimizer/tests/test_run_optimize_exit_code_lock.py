@@ -1,11 +1,10 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Behavior-lock tests for optimize exit-code semantics: multi-node topology gates exit 2, and a session already held exits 3 (SESSION_BUSY_EXIT_CODE)."""
+"""Behavior-lock tests for optimize exit-code semantics: a session already held exits 3 (SESSION_BUSY_EXIT_CODE)."""
 
 from __future__ import annotations
 
-import argparse
 import asyncio
 from pathlib import Path
 
@@ -80,26 +79,6 @@ def test_completed_close_still_gets_its_close_out_package(tmp_path: Path, monkey
     ocli._write_cli_terminal_artifacts(tmp_path, state, "signal")
 
     assert order == ["final_json", "package"]
-
-
-@pytest.mark.usefixtures("process_environ")
-def test_multinode_tp_exceeds_total_gpus_exits_2() -> None:
-    """Gate 1: TP larger than nodes*gpus_per_node fails fast with exit code 2."""
-    # nodes=2, gpus_per_node=1 -> total_gpus=2 < tp=4.
-    args = argparse.Namespace(nodes=2, tp=4, ep=1, gpus_per_node=1)
-    with pytest.raises(SystemExit) as exc:
-        asyncio.run(ocli._run_optimize(args))
-    assert exc.value.code == 2
-
-
-@pytest.mark.usefixtures("process_environ")
-def test_multinode_ep_exceeds_tp_exits_2() -> None:
-    """Gate 2: EP greater than TP fails fast with exit code 2."""
-    # total_gpus=16 >= tp=2 so gate 1 passes; ep=4 > tp=2 trips gate 2.
-    args = argparse.Namespace(nodes=2, tp=2, ep=4, gpus_per_node=8)
-    with pytest.raises(SystemExit) as exc:
-        asyncio.run(ocli._run_optimize(args))
-    assert exc.value.code == 2
 
 
 def test_session_busy_exits_with_session_busy_code(tmp_path: Path) -> None:

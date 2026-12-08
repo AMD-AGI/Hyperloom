@@ -23,7 +23,6 @@ from hyperloom.common.visible_devices import HIP_LEVEL_VARS, ROCR_LEVEL_VARS, ef
 
 from .. import framework_registry
 from ..session.lock import SessionAlreadyRunning, SessionLock
-from .launch_shape import _refuse_multinode_partition_shape
 from .parser import DEFAULT_MAX_HOURS
 
 if TYPE_CHECKING:
@@ -104,16 +103,10 @@ def _restore_operator_supplied_paths_from_state(args: Any, state: SharedState) -
             os.environ[_XDIT_MODEL_NAME_ENV] = archived
 
 
-def read_session_card(nodes: int) -> GpuCard | None:
-    """The card this session runs on, a remote node's for a multi-node run: the first one, with a WARN when its cards
-    are not one kind."""
+def read_session_card() -> GpuCard | None:
+    """The card this session runs on: the first one, with a WARN when its cards are not one kind."""
     try:
-        if nodes >= 2:
-            from ..multi_node._internal.gpu_probe import remote_cards
-
-            cards = remote_cards()
-        else:
-            cards = _visible_cards(gpu_card.read_cards())
+        cards = _visible_cards(gpu_card.read_cards())
     except AmdSmiError as exc:
         print(f"GPU card        : none read ({exc})")
         return None
@@ -231,23 +224,6 @@ def _enforce_expected_framework(framework: str) -> None:
         raise SystemExit(2)
 
 
-def _apply_atom_auto_tighten(args: argparse.Namespace) -> None:
-    """Validate atom-specific CLI knobs: the ``--nodes>=2`` fail-fast guard (IR-8)."""
-    if int(getattr(args, "nodes", 1) or 1) >= 2:
-        print(
-            "ERROR: --framework atom does not support multi-node "
-            "(--nodes >= 2). atom multi-node TP wiring is deferred; "
-            "drop to --nodes 1 or pick --framework sglang/vllm.",
-            file=sys.stderr,
-        )
-        sys.exit(2)
-    print(
-        "  framework=atom: no auto-disable applied (framework-agent + "
-        "profile / roofline / trace digest all wired for atom); "
-        "--nodes>=2 guard active — see SKILL.md IR-8"
-    )
-
-
 # Exit code for "another optimizer already owns this session".
 SESSION_BUSY_EXIT_CODE = 3
 
@@ -312,7 +288,6 @@ def _export_partition_shape(
     request: PartitionRequest,
     *,
     framework: str | None = None,
-    nodes: int = 1,
     model: PartitionModel = PartitionModel(),
 ) -> dict[str, Any]:
     """Validate the session's compute-partition shape and publish it."""
@@ -358,10 +333,6 @@ def _export_partition_shape(
             file=sys.stderr,
         )
         sys.exit(2)
-
-    if nodes >= 2:
-        _refuse_multinode_partition_shape(nodes, mode)
-        return {}
 
     fanout, fanout_detail = _partition_fanout_supported(framework)
     if (mode or streams_named) and not fanout:

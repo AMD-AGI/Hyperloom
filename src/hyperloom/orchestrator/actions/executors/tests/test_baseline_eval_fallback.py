@@ -409,9 +409,7 @@ def _write_minimal_route_yaml(tmp_path: Path, framework: str = "sglang") -> Path
     return p
 
 
-def _route(monkeypatch, framework, result, *, nodes=None, tmp_path=None):
-    if nodes is not None:
-        monkeypatch.setenv("INFERENCE_OPTIMIZER_NODES", str(nodes))
+def _route(monkeypatch, framework, result, *, tmp_path=None):
     if tmp_path is not None and "materialized_config" not in result:
         result["materialized_config"] = str(_write_minimal_route_yaml(tmp_path, framework))
     executor = BaselineExecutor()
@@ -472,13 +470,6 @@ def test_eval_enablement_accuracy_at_floor_passes(monkeypatch):
     }
     reason = _route(monkeypatch, "sglang", result)
     assert reason == ""
-    assert BASELINE_EVAL_FAILED_KEY not in result
-
-
-def test_eval_enablement_multi_node_falls_back_to_stop(monkeypatch):
-    result = {"status": "succeeded", "run_eval_disabled": False}
-    reason = _route(monkeypatch, "sglang", result, nodes=2)
-    assert reason == "baseline_accuracy_failed"
     assert BASELINE_EVAL_FAILED_KEY not in result
 
 

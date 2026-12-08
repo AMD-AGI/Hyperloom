@@ -143,7 +143,7 @@ def probe_cpu_platform(*, root: Path = DEFAULT_ROOT) -> CpuPlatform | None:
     )
 
 
-def platform_fingerprint(*, multi_node: bool | None = None) -> dict[str, Any]:
+def platform_fingerprint() -> dict[str, Any]:
     """Full host record -- CPU tuning, GPUs and software stack -- for provenance."""
     try:
         plat = probe_cpu_platform()
@@ -153,7 +153,6 @@ def platform_fingerprint(*, multi_node: bool | None = None) -> dict[str, Any]:
         record: dict[str, Any] = {
             "status": "ok",
             "host": socket.gethostname(),
-            "multi_node_session": multi_node,
             **plat.as_dict(),
         }
         record["gpu"] = {
