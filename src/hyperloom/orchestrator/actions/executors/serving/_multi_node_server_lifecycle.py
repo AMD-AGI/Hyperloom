@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 from hyperloom_common.timeutil import format_exc_brief
-from hyperloom_common.env import EnvValueError, env_flag, is_truthy
+from hyperloom_common.env import EnvValueError, env_flag, env_int, is_truthy
 from hyperloom.inference_optimizer import multi_node
 from hyperloom.common.env_safety import filter_untrusted_env_mapping, is_allowed_variant_env_key
 from hyperloom.inference_optimizer.multi_node.state_paths import server_log_dir
@@ -60,13 +60,11 @@ def _state_or_env(state: dict, state_key: str, env_key: str, default: str = "") 
 
 
 def _state_or_env_int(state: dict, state_key: str, env_key: str) -> int:
-    for raw in (state.get(state_key), os.environ.get(env_key, "")):
-        if raw:
-            try:
-                return int(raw)
-            except (TypeError, ValueError):
-                continue
-    return 0
+    try:
+        recorded = int(state.get(state_key) or 0)
+    except (TypeError, ValueError):
+        recorded = 0
+    return recorded or env_int(env_key)
 
 
 def _validate_pd_split(state_nodes: int, pn: int, dn: int, ptp: int, dtp: int) -> None:
@@ -157,8 +155,8 @@ class RoundServer:
             extra_server_args,
             framework=os.environ.get("FRAMEWORK") or None,
             model_path=model_path,
-            tp=int(os.environ.get("TP") or 0) or None,
-            ep=int(os.environ.get("EP") or 0) or None,
+            tp=env_int("TP") or None,
+            ep=env_int("EP") or None,
             aiter_rebuild=aiter_rebuild,
         )
 
@@ -168,14 +166,8 @@ def _resolve_round_args(server: RoundServer) -> tuple[str, str, int, int]:
     state = _read_state()
     fw = (server.framework or _state_or_env(state, "last_restart_framework", "FRAMEWORK", "sglang")).strip().lower()
     mdl = (server.model_path or _state_or_env(state, "last_restart_model", "MODEL_PATH")).strip()
-    try:
-        tp_int = int(server.tp if server.tp is not None else _state_or_env(state, "last_restart_tp", "TP", "0"))
-    except (TypeError, ValueError):
-        tp_int = 0
-    try:
-        ep_int = int(server.ep if server.ep is not None else _state_or_env(state, "last_restart_ep", "EP", "1"))
-    except (TypeError, ValueError):
-        ep_int = 1
+    tp_int = server.tp if server.tp is not None else _state_or_env_int(state, "last_restart_tp", "TP")
+    ep_int = server.ep if server.ep is not None else _state_or_env_int(state, "last_restart_ep", "EP")
     if ep_int < 1:
         ep_int = 1
     if not mdl or tp_int <= 0:

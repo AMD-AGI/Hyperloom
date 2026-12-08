@@ -57,6 +57,7 @@ from typing import Any, Callable
 
 import yaml
 
+from hyperloom_common.env import EnvValueError, env_float, env_int
 from hyperloom.common.benchmark_config import read_benchmark_point
 from ..grid._grid_base import GridVariant
 
@@ -167,18 +168,17 @@ class VariantProjection:
 
 
 def _float_env(name: str, default: float) -> float:
-    try:
-        value = float(os.environ.get(name, default))
-    except (TypeError, ValueError):
-        return default
-    return value if value > 0 else default
+    value = env_float(name, default)
+    if value <= 0:
+        raise EnvValueError(f"{name}={value} is not a positive number")
+    return value
 
 
 def _top_k() -> int:
-    try:
-        return max(0, int(os.environ.get(ENV_TOP_K, DEFAULT_TOP_K)))
-    except (TypeError, ValueError):
-        return DEFAULT_TOP_K
+    top_k = env_int(ENV_TOP_K, DEFAULT_TOP_K)
+    if top_k < 0:
+        raise EnvValueError(f"{ENV_TOP_K}={top_k} is negative")
+    return top_k
 
 
 def _flags(server_args: str) -> list[str]:

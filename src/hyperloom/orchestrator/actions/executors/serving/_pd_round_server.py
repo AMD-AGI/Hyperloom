@@ -12,7 +12,7 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from hyperloom_common.env import env_flag
+from hyperloom_common.env import env_flag, env_int
 from hyperloom_common.io import safe_mtime, safe_size
 from inference_suite.multinode import PD_ROLES
 
@@ -125,7 +125,7 @@ def pd_profile_mode() -> str:
 def _pd_step_window(role: str) -> dict[str, Any]:
     """The step-window fields of ``role``'s start body: its step count, stage split and shape recording."""
     env_key, default_steps, by_stage = _PD_ROLE_PROFILE_STEPS[role]
-    steps = int(os.environ.get(env_key, "") or default_steps)
+    steps = env_int(env_key, default_steps)
     return {"num_steps": max(1, steps), "profile_by_stage": by_stage, "record_shapes": True}
 
 

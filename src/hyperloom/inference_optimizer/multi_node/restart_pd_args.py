@@ -8,6 +8,8 @@ from __future__ import annotations
 import argparse
 import os
 
+from hyperloom_common.env import env_int
+
 
 def add_restart_pd_shape_arguments(sp: argparse.ArgumentParser) -> None:
     """Add the prefill-decode mode and group-shape flags of ``restart-server``."""
@@ -51,13 +53,13 @@ def add_restart_pd_role_arguments(sp: argparse.ArgumentParser) -> None:
     sp.add_argument(
         "--pd-prefill-ep",
         type=int,
-        default=int(os.environ.get("PD_PREFILL_EP", "0") or 0),
+        default=env_int("PD_PREFILL_EP"),
         help="EP for prefill group (disaggregated only); 0 = use --ep",
     )
     sp.add_argument(
         "--pd-decode-ep",
         type=int,
-        default=int(os.environ.get("PD_DECODE_EP", "0") or 0),
+        default=env_int("PD_DECODE_EP"),
         help="EP for decode group (disaggregated only); 0 = use --ep",
     )
     sp.add_argument(

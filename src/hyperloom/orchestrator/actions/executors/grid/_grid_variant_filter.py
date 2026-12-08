@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
 
-from hyperloom_common.env import is_truthy
+from hyperloom_common.env import env_int, is_truthy
 from hyperloom.common.env_safety import operator_extra_env
 
 from hyperloom.common.failure_signature import SERVE_FLAG
@@ -111,10 +111,7 @@ def apply_multi_node_invalid_variants(
 
     if not is_multi_node():
         return grid, []
-    try:
-        conc = int(os.environ.get("CONC", "64") or 64)
-    except ValueError:
-        conc = 64
+    conc = env_int("CONC", 64)
     kept: list["GridVariant"] = []
     dropped: list[dict] = []
     for v in grid:

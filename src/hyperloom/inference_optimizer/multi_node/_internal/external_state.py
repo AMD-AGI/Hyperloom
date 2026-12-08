@@ -13,6 +13,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from hyperloom_common.env import env_int
 from inference_suite.multinode import NODE_LIST_ENV
 
 from ..state_paths import resolve_state_file, state_file_safe_to_read
@@ -86,28 +87,25 @@ def _handoff_pod_count(pd_mode: str, *, prefill: list[str], decode: list[str], w
     return len(set(used))
 
 
+def _lookup_int(get: Lookup, name: str, default: int) -> int:
+    """The integer ``get`` holds for ``name``, ``default`` when blank; a value that is not one raises
+    :class:`~hyperloom_common.env.EnvValueError`."""
+    return env_int(name, default, env={name: get(name)})
+
+
 def _handoff_nodes(get: Lookup, pod_ip_count: int) -> int:
     """Resolve the run's node count from the only source allowed to state it."""
-    raw = get("INFERENCE_OPTIMIZER_NODES").strip()
-    if raw:
-        try:
-            stated = int(raw)
-        except ValueError:
+    if get("INFERENCE_OPTIMIZER_NODES").strip():
+        stated = _lookup_int(get, "INFERENCE_OPTIMIZER_NODES", 1)
+        if pod_ip_count and stated != pod_ip_count:
             log.warning(
-                "external mode: INFERENCE_OPTIMIZER_NODES=%r is not an integer; treating the run "
-                "as single-pod. Pass --nodes to state the cluster's size.",
-                raw,
+                "external mode: INFERENCE_OPTIMIZER_NODES=%d disagrees with the %d GPU pod IPs "
+                "handed over; honouring the stated value",
+                stated,
+                pod_ip_count,
             )
-        else:
-            if pod_ip_count and stated != pod_ip_count:
-                log.warning(
-                    "external mode: INFERENCE_OPTIMIZER_NODES=%d disagrees with the %d GPU pod IPs "
-                    "handed over; honouring the stated value",
-                    stated,
-                    pod_ip_count,
-                )
-            return max(1, stated)
-    elif pod_ip_count > 1:
+        return max(1, stated)
+    if pod_ip_count > 1:
         log.warning(
             "external mode: the hand-off carries %d GPU pod IPs but INFERENCE_OPTIMIZER_NODES is "
             "unset, so this run takes the single-pod path and will start one detached server "
@@ -170,16 +168,10 @@ def build_external_state_from_env() -> dict[str, Any]:
     def _ips(name: str) -> list[str]:
         return [x.strip() for x in get(name).split(",") if x.strip()]
 
-    def _int_env(name: str, default: int) -> int:
-        try:
-            return int(get(name) or default)
-        except ValueError:
-            return default
-
     ssh_key = get("HYPERLOOM_MN_EXT_SSH_KEY").strip()
-    ssh_port = _int_env("HYPERLOOM_MN_EXT_SSH_PORT", DEFAULT_SSH_PORT)
+    ssh_port = _lookup_int(get, "HYPERLOOM_MN_EXT_SSH_PORT", DEFAULT_SSH_PORT)
     known_hosts = get("HYPERLOOM_MN_EXT_SSH_KNOWN_HOSTS").strip()
-    gpn = _int_env("INFERENCE_OPTIMIZER_GPUS_PER_NODE", 8)
+    gpn = _lookup_int(get, "INFERENCE_OPTIMIZER_GPUS_PER_NODE", 8)
     # From the --pd-mode flag, mirrored into the env by `optimize`.
     pd_mode = (os.environ.get("PD_MODE", "") or "aggregated").strip().lower()
 
@@ -199,8 +191,8 @@ def build_external_state_from_env() -> dict[str, Any]:
     ray_address = f"{head_ip}:6379" if head_ip else ""
     ray_dash_token = get("HYPERLOOM_MN_EXT_RAY_DASHBOARD_TOKEN").strip()
 
-    pn = _int_env("PD_PREFILL_NODES", 0) or len(prefill)
-    dn = _int_env("PD_DECODE_NODES", 0) or len(decode)
+    pn = _lookup_int(get, "PD_PREFILL_NODES", 0) or len(prefill)
+    dn = _lookup_int(get, "PD_DECODE_NODES", 0) or len(decode)
 
     state: dict[str, Any] = {
         "backend": backend,

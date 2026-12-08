@@ -11,6 +11,7 @@ import os
 from typing import Any, Iterable, Mapping
 
 from hyperloom_common.coerce import to_int
+from hyperloom_common.env import env_int
 from hyperloom.common.env_safety import filter_untrusted_env_mapping, is_allowed_variant_env_key, operator_extra_env
 from hyperloom.common.gpu_partition import published_shape
 from hyperloom.inference_optimizer.multi_node._internal.external_state import (
@@ -22,6 +23,8 @@ from hyperloom.inference_optimizer.multi_node.state_paths import resolve_state_f
 from hyperloom.inference_optimizer.recipe_snapshot_constants import KbTopology
 
 log = logging.getLogger(__name__)
+
+_NODES_ENV = "INFERENCE_OPTIMIZER_NODES"
 
 _REMOTE_SERVER_ENV = "BENCHMARK_BASE_URL"
 
@@ -40,11 +43,7 @@ def is_multi_node() -> bool:
         state_n = 0
     if state_n >= 2:
         return True
-    try:
-        env_n = int(os.environ.get("INFERENCE_OPTIMIZER_NODES", "1") or 1)
-    except ValueError:
-        return False
-    return env_n >= 2
+    return env_int(_NODES_ENV, 1) >= 2
 
 
 def is_pd_session() -> bool:
@@ -88,10 +87,10 @@ def resolve_kb_topology() -> KbTopology:
     state = _read_state()
     nodes = to_int(state.get("nodes"), 0)
     if nodes < 2:
-        nodes = to_int(os.environ.get("INFERENCE_OPTIMIZER_NODES"), 1)
+        nodes = env_int(_NODES_ENV, 1)
     gpn = to_int(state.get("gpus_per_node"), 0)
     if gpn <= 0:
-        gpn = to_int(os.environ.get("INFERENCE_OPTIMIZER_GPUS_PER_NODE"), 8)
+        gpn = env_int("INFERENCE_OPTIMIZER_GPUS_PER_NODE", 8)
 
     # PD topology: env (PD_MODE / PD_PREFILL_NODES / PD_DECODE_NODES) is exported before T0 and stable across the run,
     # so it wins; state fields (persisted at create / restart) are the resume fallback.
@@ -102,12 +101,8 @@ def resolve_kb_topology() -> KbTopology:
     # 0 when neither env nor state names a value; kb_hardware_slug reads tp/ep <= 0 as "unspecified" and omits the
     # suffix.
     def _int_pref_env(env_key: str, *state_keys: str) -> int:
-        raw = (os.environ.get(env_key, "") or "").strip()
-        if raw:
-            try:
-                return int(raw)
-            except ValueError:
-                pass
+        if value := env_int(env_key):
+            return value
         for sk in state_keys:
             try:
                 v = int(state.get(sk) or 0)
@@ -226,7 +221,7 @@ def _warn_no_service_url() -> None:
         "INFERENCE_OPTIMIZER_NODES=%s but %s has no service_url; the round will try to launch a local server and "
         "likely fail. Multi-node needs the platform's cluster hand-off: check HYPERLOOM_MN_EXT_SERVICE_URL (or "
         "_HEAD_IP for rayjob) is set in the environment `python -m hyperloom optimize` runs in.",
-        os.environ.get("INFERENCE_OPTIMIZER_NODES"),
+        os.environ.get(_NODES_ENV),
         resolve_state_file(),
     )
 
@@ -245,10 +240,7 @@ def log_mn_banner(
     except (TypeError, ValueError):
         nodes = 0
     if nodes < 2:
-        try:
-            nodes = int(os.environ.get("INFERENCE_OPTIMIZER_NODES", "2") or 2)
-        except ValueError:
-            nodes = 2
+        nodes = env_int(_NODES_ENV, 2)
     head = str(state.get("head_pod_ip") or "").strip()
     service_url = str(state.get("service_url") or "").strip()
     pairs = [

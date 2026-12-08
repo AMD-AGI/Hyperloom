@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import pytest
 
+from hyperloom_common.env import EnvValueError
 from hyperloom.orchestrator.actions.executors import _multi_node_env as mn
 from hyperloom.orchestrator.actions.executors.grid._grid_base import GridVariant
 from hyperloom.orchestrator.actions.executors.grid._grid_variant_filter import (
@@ -53,6 +54,13 @@ def test_multi_node_drops_cuda_graph_max_bs_below_conc(_multi_node, monkeypatch)
     assert "cuda_graph_max_bs=32" in dropped[0]["reason"]
 
 
+def test_an_unparseable_conc_stops_the_filter_naming_it(_multi_node, monkeypatch):
+    monkeypatch.setenv("CONC", "not-an-int")
+
+    with pytest.raises(EnvValueError, match="CONC='not-an-int'"):
+        apply_multi_node_invalid_variants([_v("below-default", args="--cuda-graph-max-bs 32")])
+
+
 def test_conc_zero_does_not_drop(_multi_node, monkeypatch):
     # Documents observable behaviour: CONC=0 never drops anything.
     monkeypatch.setenv("CONC", "0")
@@ -76,9 +84,9 @@ def test_multi_node_flag_in_non_leading_position_is_detected(_multi_node, monkey
     assert "CONC=64" in dropped[0]["reason"]
 
 
-@pytest.mark.parametrize("conc", [None, "", "not-an-int"], ids=["unset", "empty", "unparseable"])
+@pytest.mark.parametrize("conc", [None, ""], ids=["unset", "empty"])
 def test_a_conc_that_yields_no_number_falls_back_to_64(_multi_node, monkeypatch, conc):
-    """Absent, empty and unparseable all reach the same default, and the reason says which."""
+    """Absent and empty reach the same default, and the reason says which."""
     if conc is None:
         monkeypatch.delenv("CONC", raising=False)
     else:

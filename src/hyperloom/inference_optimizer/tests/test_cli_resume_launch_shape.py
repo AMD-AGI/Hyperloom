@@ -11,6 +11,7 @@ import os
 
 import pytest
 
+from hyperloom_common.env import EnvValueError
 from hyperloom.inference_optimizer.cli.launch_shape import _export_operator_launch_shape
 from hyperloom.inference_optimizer.cli.bootstrap import parse_operator_extra_env
 from hyperloom.orchestrator.state.shared_state import SharedState
@@ -170,9 +171,9 @@ def test_the_fresh_launch_anchors_stay_in_order():
         )
 
 
-@pytest.mark.parametrize("pin", ["not-a-number", "0", "-4", ""], ids=["not-a-number", "zero", "negative", "blank"])
-def test_a_malformed_pinned_knob_does_not_take_the_run_down(monkeypatch, pin):
-    """A pin that is not a positive integer falls through to the rest of the ladder rather than raising."""
+@pytest.mark.parametrize("pin", ["0", ""], ids=["zero", "blank"])
+def test_an_empty_pinned_knob_falls_through_the_ladder(monkeypatch, pin):
+    """A pin of 0 or nothing falls through to the rest of the ladder."""
     from hyperloom.inference_optimizer.cli.launch_shape import _resolve_workload_knobs
     from hyperloom.common.workload_defaults import DEFAULT_ISL
 
@@ -184,6 +185,18 @@ def test_a_malformed_pinned_knob_does_not_take_the_run_down(monkeypatch, pin):
     _resolve_workload_knobs(args)
 
     assert args.isl == DEFAULT_ISL
+
+
+@pytest.mark.parametrize("pin", ["not-a-number", "-4"])
+def test_a_malformed_pinned_knob_stops_the_run_naming_it(monkeypatch, pin):
+    from hyperloom.inference_optimizer.cli.launch_shape import _resolve_workload_knobs
+
+    monkeypatch.setenv("INFERENCE_OPTIMIZER_EXTRA_ENV", "")
+    monkeypatch.setenv("ISL", "")
+    _export_operator_launch_shape(server_args="", extra_env={"ISL": pin})
+
+    with pytest.raises(EnvValueError, match="ISL"):
+        _resolve_workload_knobs(_knob_args())
 
 
 def test_a_stale_shell_export_does_not_re_measure_a_resumed_session(monkeypatch):

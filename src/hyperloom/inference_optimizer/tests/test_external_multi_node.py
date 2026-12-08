@@ -18,6 +18,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+from hyperloom_common.env import EnvValueError
 from hyperloom.inference_optimizer.cli.multi_node import _prepare_multi_node_state
 from hyperloom.inference_optimizer.multi_node._internal import external_state as ext
 from hyperloom.inference_optimizer.multi_node.state_paths import resolve_state_file
@@ -515,6 +516,16 @@ def test_a_rayjob_handoff_takes_its_node_count_only_from_the_flag(
 
     monkeypatch.delenv("INFERENCE_OPTIMIZER_NODES")
     assert ext.build_external_state_from_env()["nodes"] == 1
+
+
+@pytest.mark.parametrize("name", ["INFERENCE_OPTIMIZER_NODES", "HYPERLOOM_MN_EXT_SSH_PORT", "PD_PREFILL_NODES"])
+def test_a_malformed_number_in_the_handoff_stops_the_run_naming_the_variable(
+    _external_env: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    monkeypatch.setenv(name, "two")
+
+    with pytest.raises(EnvValueError, match=f"{name}='two'"):
+        ext.build_external_state_from_env()
 
 
 @pytest.mark.parametrize(

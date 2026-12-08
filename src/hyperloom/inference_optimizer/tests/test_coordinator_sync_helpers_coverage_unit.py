@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import pytest
 
+from hyperloom_common.env import EnvValueError
 from hyperloom.orchestrator.loop.coordinator import Coordinator
 from hyperloom.orchestrator.knowledge.recipe_journal import (
     workload_kb_tags,
@@ -421,11 +422,19 @@ def test_workload_tags_read_ep_from_the_env_only_without_a_shared_state_value(co
     assert workload_kb_tags(coord.shared_state)["ep"] == 2
 
 
-def test_an_unparseable_or_non_positive_parallelism_env_is_not_tagged(coord: Coordinator, monkeypatch) -> None:
-    monkeypatch.setenv("EP", "two")
+@pytest.mark.parametrize("ep", ["0", "-2"])
+def test_a_non_positive_parallelism_env_is_not_tagged(coord: Coordinator, monkeypatch, ep) -> None:
+    monkeypatch.setenv("EP", ep)
 
     tags = workload_kb_tags(coord.shared_state)
     assert "ep" not in tags
+
+
+def test_an_unparseable_parallelism_env_stops_the_run_naming_it(coord: Coordinator, monkeypatch) -> None:
+    monkeypatch.setenv("EP", "two")
+
+    with pytest.raises(EnvValueError, match="EP='two'"):
+        workload_kb_tags(coord.shared_state)
 
 
 def test_workload_tags_survive_a_resumed_null_fingerprint_meta(coord: Coordinator, monkeypatch) -> None:

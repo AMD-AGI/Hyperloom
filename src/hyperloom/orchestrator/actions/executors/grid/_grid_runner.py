@@ -49,6 +49,7 @@ from ..framework_change._spec_decode_pin import SpeculativeDecodingPinnedError, 
 from hyperloom.common.agentx_workload import pin_mlperf_round_concurrency
 from hyperloom.common.benchmark_config import BenchmarkPoint, read_benchmark_point
 from hyperloom_common.coerce import to_str_list
+from hyperloom_common.env import env_int
 from hyperloom.inference_optimizer import speculative_capability
 from hyperloom.inference_optimizer.runtime_environment import apply_runtime_override, prepend_launch_path
 from ..serving._server_argv import seal_server_argv
@@ -573,7 +574,7 @@ async def _restart_multi_node_server(run: _GridRun, at: _VariantSlot, rounds: _V
             RoundServer(
                 rounds.mn_effective_args,
                 model_path=run.recipe.target.model_path,
-                ep=int(os.environ.get("EP") or 0) or None,
+                ep=env_int("EP") or None,
             ),
             extra_env=round_server_env(at.variant.extra_envs, unset_envs),
             unset_env=unset_envs,

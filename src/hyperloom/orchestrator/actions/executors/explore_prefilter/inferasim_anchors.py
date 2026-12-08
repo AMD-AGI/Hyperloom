@@ -31,6 +31,8 @@ import sys
 from pathlib import Path
 from typing import Any, Iterator
 
+from hyperloom_common.env import env_int
+
 from . import inferasim_bridge as bridge
 from ._reuse import LAUNCH_UNPINNED
 from .inferasim_bridge import (
@@ -50,7 +52,6 @@ from .inferasim_bridge import (
     InferasimBridgeError,
     ProjMetrics,
     ServingSpec,
-    _as_int,
     _parse_server_arg_str,
     estimator,
     gpu_arch,
@@ -318,7 +319,7 @@ def harvest_command(spec: ServingSpec, save_path: str) -> list[str] | None:
     engine = _harvest_engine(spec.framework)
     if not root or not script.is_file() or not engine or not spec.model_path:
         return None
-    gpus = _as_int(os.environ.get(ENV_HARVEST_GPUS), 0) or _DEFAULT_HARVEST_GPUS
+    gpus = env_int(ENV_HARVEST_GPUS) or _DEFAULT_HARVEST_GPUS
     gpus = max(1, min(gpus, spec.tp * spec.pp))
     python = os.environ.get(ENV_HARVEST_PYTHON) or sys.executable or "python3"
     cmd = [
@@ -389,7 +390,7 @@ def harvest_anchor(spec: ServingSpec) -> AnchorChoice | None:
                 ENV_ROOT,
             )
             return None
-        timeout = _as_int(os.environ.get(ENV_HARVEST_TIMEOUT), 0) or _DEFAULT_HARVEST_TIMEOUT_SEC
+        timeout = env_int(ENV_HARVEST_TIMEOUT) or _DEFAULT_HARVEST_TIMEOUT_SEC
         log.info("inferasim: no in-regime anchor for %s; harvesting one: %s", spec.model_path, " ".join(cmd))
         try:
             proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)

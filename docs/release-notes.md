@@ -177,6 +177,12 @@ it.
   authoritative, a `.env` another account can write never is, and
   `HYPERLOOM_SETUP_ENV_AUTHORITATIVE=1` makes it so. See
   [Upgrade](reference/upgrade.md).
+- **Malformed workload, topology and prefilter numbers stop the run.**
+  **Breaking:** `TP`, `EP`, `CONC`, `ISL`, `OSL`, `INFERENCE_OPTIMIZER_NODES`,
+  the `PD_*` node/TP/EP splits, `HYPERLOOM_MN_EXT_SSH_PORT`, the explore
+  prefilter knobs and the other readers listed in the upgrade guide now raise
+  an `EnvValueError` naming the variable instead of using a default or failing
+  with a bare traceback. See [Upgrade](reference/upgrade.md).
 - **Hyperloom's own trace digest analyses every profile; TraceLens is
   optional.** No session needs TraceLens, and no profile round patches the
   framework. The digest reads the profile's trace in process, with no model,

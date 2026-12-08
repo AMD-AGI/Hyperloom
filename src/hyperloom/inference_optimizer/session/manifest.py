@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from hyperloom_common import gpu_card
+from hyperloom_common.env import env_int
 from hyperloom_common.io import atomic_write_json
 from hyperloom_common.paths import user_data_path
 from hyperloom.common.provenance import build_provenance
@@ -143,16 +144,15 @@ def build_session_id(model_name: str = "") -> str:
     return f"{stem}_{utc_now_compact()}_{uuid.uuid4().hex[:8]}"
 
 
-def _env_digits(name: str) -> int | None:
-    """The env var as an ``int`` when it is all digits, else ``None``."""
-    raw = os.environ.get(name, "")
-    return int(raw) if raw.strip().isdigit() else None
-
-
 def _archived_card() -> dict[str, Any] | None:
     """The card the session started on; a resume reads its own."""
     card = gpu_card.session_card()
     return dataclasses.asdict(card) if card else None
+
+
+def _env_count(name: str) -> int | None:
+    """The env var as a count, ``None`` when it is unset, blank or 0."""
+    return env_int(name) or None
 
 
 def build_manifest(
@@ -173,9 +173,9 @@ def build_manifest(
     framework = str(getattr(args, "framework", None) or os.environ.get("FRAMEWORK", ""))
     gpu_type = str(getattr(args, "gpu_type", None) or os.environ.get("GPU_TYPE", ""))
     workload: dict[str, Any] = {
-        "max_model_len": _env_digits("MAX_MODEL_LEN"),
+        "max_model_len": _env_count("MAX_MODEL_LEN"),
         "precision": str(getattr(args, "precision", None) or os.environ.get("PRECISION", "")) or None,
-        "conc": _env_digits("CONC"),
+        "conc": _env_count("CONC"),
     }
     # An agentic replay takes its request shape from the corpus, so $ISL/$OSL
     # are inert, and this block carries the distribution instead.
@@ -186,8 +186,8 @@ def build_manifest(
         workload.update(benchmark_mode="agentx", benchmark_config=str(benchmark_config_path() or ""))
     else:
         isl, osl = getattr(args, "isl", None), getattr(args, "osl", None)
-        workload["isl"] = _env_digits("ISL") if isl is None else int(isl)
-        workload["osl"] = _env_digits("OSL") if osl is None else int(osl)
+        workload["isl"] = _env_count("ISL") if isl is None else int(isl)
+        workload["osl"] = _env_count("OSL") if osl is None else int(osl)
     # Shared provenance builder (WP-0) so a trace consumer can pin gfx arch / EP / server args.
     _prov = build_provenance(args, env=os.environ)
     return {
@@ -204,7 +204,7 @@ def build_manifest(
         "framework": framework or "sglang",
         "gpu_type": gpu_type,
         "gpu_card": _archived_card(),
-        "tp": _env_digits("TP"),
+        "tp": _env_count("TP"),
         **{key: _prov.get(key) for key in ("gfx_arch", "ep", "server_args", "server_args_hash")},
         "workload": workload,
         "objective": _objective_summary(args),

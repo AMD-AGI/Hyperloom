@@ -5,10 +5,9 @@
 
 from __future__ import annotations
 
-import os
 from typing import Any
 
-from hyperloom_common.coerce import optional_positive_int
+from hyperloom_common.env import env_int
 
 #: SharedState fields that describe the served workload's parallelism and traffic shape.
 WORKLOAD_SHAPE_FIELDS: tuple[str, ...] = ("tp", "ep", "conc", "isl", "osl", "max_model_len")
@@ -26,7 +25,7 @@ def workload_shape_tags(state: Any) -> dict[str, Any]:
         if value not in (None, "", 0):
             tags[field] = value
     if "ep" not in tags:
-        ep = optional_positive_int(os.environ.get("EP"))
-        if ep is not None:
+        ep = env_int("EP")
+        if ep > 0:
             tags["ep"] = ep
     return tags

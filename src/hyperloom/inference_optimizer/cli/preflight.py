@@ -27,7 +27,7 @@ from hyperloom_common.llm.llm_config import (
     expand_custom_header_env_refs,
     preferred_agent_backend,
 )
-from hyperloom_common.env import env_bool, forge_explicitly_enabled
+from hyperloom_common.env import env_bool, env_int, forge_explicitly_enabled
 from hyperloom.common.platform_probe import probe_cpu_platform
 from hyperloom_common.pr_monitor_urls import kb_store_url
 from hyperloom.common.provenance import (
@@ -358,10 +358,7 @@ def _check_gpu_visibility() -> dict[str, Any]:
             "skip_reason": skip_reason,
             "detail": {"visible": None, "tp_requested": None, "warn": None},
         }
-    try:
-        wanted = int(os.environ.get("TP", "1") or "1")
-    except ValueError:
-        wanted = 1
+    wanted = env_int("TP", 1)
     if visible == 0:
         warning = "rocm-smi sees 0 GPUs; benchmark will fail"
         print(f"Preflight: WARNING — {warning}")

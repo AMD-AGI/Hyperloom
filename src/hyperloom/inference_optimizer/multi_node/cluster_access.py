@@ -85,11 +85,7 @@ def _load_state() -> dict[str, Any]:
     """Load the CLI state file as a dict."""
     state = load_multi_node_state()
     if not external_service_url():
-        try:
-            nodes = int(os.environ.get("INFERENCE_OPTIMIZER_NODES", "") or 1)
-        except ValueError:
-            nodes = 1
-        if nodes >= 2 or state.get("external"):
+        if env_int("INFERENCE_OPTIMIZER_NODES", 1) >= 2 or state.get("external"):
             raise ConfigurationError(
                 "multi-node state requested without a cluster hand-off: "
                 "HYPERLOOM_MN_EXT_SERVICE_URL is unset"

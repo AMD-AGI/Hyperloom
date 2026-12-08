@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import pytest
 
+from hyperloom_common.env import EnvValueError
 from hyperloom.inference_optimizer.cli import preflight
 
 
@@ -97,3 +98,11 @@ def test_unprobeable_rocm_smi_is_a_skipped_step(monkeypatch, run, skip_reason):
 
     assert outcome["status"] == "skipped"
     assert outcome["skip_reason"] == skip_reason
+
+
+def test_a_malformed_tp_stops_the_check_naming_the_variable(monkeypatch):
+    monkeypatch.setenv("TP", "eight")
+    monkeypatch.setattr(preflight, "_rocm_smi_visible_gpus", lambda: (8, None))
+
+    with pytest.raises(EnvValueError, match="TP='eight'"):
+        preflight._check_gpu_visibility()

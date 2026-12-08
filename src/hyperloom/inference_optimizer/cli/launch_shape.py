@@ -11,6 +11,7 @@ import os
 import sys
 from typing import Any
 
+from hyperloom_common.env import EnvValueError, env_int
 from hyperloom.common.perf_metric import DATASET_PATH_ENV, agentx_enabled as _agentx_enabled, request_lengths_from_data
 from hyperloom.common.workload_defaults import (
     DEFAULT_ISL,
@@ -112,12 +113,12 @@ def _detect_checkpoint_precision(model_path: str | None) -> str:
 
 
 def _positive_env_int(name: str) -> int:
-    """``$name`` as a positive int, or 0 so the caller falls through to the next rung of its ladder."""
-    try:
-        value = int(os.environ.get(name.upper(), "").strip())
-    except ValueError:
-        return 0
-    return value if value > 0 else 0
+    """``$name`` as a positive int, or 0 when it is unset, blank or 0, so the caller falls through to the next rung of
+    its ladder."""
+    value = env_int(name.upper())
+    if value < 0:
+        raise EnvValueError(f"{name.upper()}={value} is not a positive integer")
+    return value
 
 
 def _seed_env_from_resumed_state(state: Any, pins: dict[str, str]) -> None:
