@@ -12,7 +12,7 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from hyperloom_common.env import env_flag, env_int
+from hyperloom_common.env import env_bool, env_int
 from hyperloom_common.io import safe_mtime, safe_size
 from inference_suite.multinode import PD_ROLES
 
@@ -162,7 +162,7 @@ async def trigger_pd_engine_profile(
     starting = action == "start"
     route = "start_profile" if starting else "stop_profile"
     output_dir = str((body or {}).get("output_dir") or "").strip() if starting else ""
-    with_stack = env_flag("HYPERLOOM_MN_PROFILE_WITH_STACK", default=False)
+    with_stack = env_bool("HYPERLOOM_MN_PROFILE_WITH_STACK", default=False)
     by_steps = pd_profile_mode() == PD_PROFILE_MODE_STEPS
 
     async def _post(client: Any, role: str, worker: int, base_url: str) -> bool:

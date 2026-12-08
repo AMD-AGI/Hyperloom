@@ -33,7 +33,7 @@ from hyperloom_common.amd_smi import (
     read_amd_smi_json,
     single_clock_limit,
 )
-from hyperloom_common.env import env_flag
+from hyperloom_common.env import env_bool
 
 from hyperloom.common.outside_facts import ROCR_VISIBLE_DEVICES_ENV
 
@@ -94,7 +94,7 @@ GPU_POWER_SAMPLING_ENV = "HYPERLOOM_GPU_POWER_SAMPLING"
 
 def gpu_power_sampling_unavailable() -> str:
     """Why no round on this host can be sampled, or ``""``."""
-    if not env_flag(GPU_POWER_SAMPLING_ENV, default=True):
+    if not env_bool(GPU_POWER_SAMPLING_ENV, default=True):
         return f"{GPU_POWER_SAMPLING_ENV}=0 turns the GPU power sampler off"
     if shutil.which("amd-smi") is None:
         return "amd-smi is not on PATH, so the GPU power sampler has nothing to read"

@@ -190,6 +190,14 @@ it.
   `HYPERLOOM_QUANT_STRICT_VALIDATION=off` reads off, and an unrecognised value
   of these or `HYPERLOOM_EXPLORE_PROJECTION` stops with an `EnvValueError`.
   See [Upgrade](reference/upgrade.md).
+- **A typo in a lenient switch stops the run.** **Breaking:**
+  `HYPERLOOM_LANGFUSE_ENABLE`, `INFERENCE_OPTIMIZER_REQUIRE_KERNEL_ACCURACY`,
+  `HYPERLOOM_TRACELENS_REPORT`, `HYPERLOOM_GPU_POWER_SAMPLING`,
+  `HYPERLOOM_SESSION_PACKAGE_LOOSE`, `HYPERLOOM_COLLECTIVE_ALLOW_INFERRED_SHAPES`,
+  `HYPERLOOM_MN_PROFILE_WITH_STACK`, `HYPERLOOM_MN_RESTART_RECLAIM_RETRY` and
+  `HYPERLOOM_MN_WORKER_WEDGE_FASTFAIL` refuse an unrecognised value with an
+  `EnvValueError` instead of silently using their default. See
+  [Upgrade](reference/upgrade.md).
 - **Hyperloom's own trace digest analyses every profile; TraceLens is
   optional.** No session needs TraceLens, and no profile round patches the
   framework. The digest reads the profile's trace in process, with no model,

@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 from hyperloom_common.timeutil import format_exc_brief
-from hyperloom_common.env import EnvValueError, env_flag, env_int, is_truthy
+from hyperloom_common.env import EnvValueError, env_bool, env_int, is_truthy
 from hyperloom.inference_optimizer import multi_node
 from hyperloom.common.env_safety import filter_untrusted_env_mapping, is_allowed_variant_env_key
 from hyperloom.inference_optimizer.multi_node.state_paths import server_log_dir
@@ -456,7 +456,7 @@ async def _restart_with_reclaim_retry(restart_and_wait: Callable[..., Awaitable[
         await restart_and_wait(force_full)
     except ServerRestartFailed as first_exc:
         # C — multi-node VRAM reclaim before exactly one retry.
-        if not env_flag(_MN_RESTART_RECLAIM_RETRY_ENV, default=True):
+        if not env_bool(_MN_RESTART_RECLAIM_RETRY_ENV, default=True):
             raise
         log.warning(
             "restart_server_for_round: restart failed (%s); attempting best-effort remote kill-inference + one retry",
@@ -687,7 +687,7 @@ async def _wait_for_workers_ready_async(settings: RestartSettings, timeout_s: in
     ready: set[str] = set()
     # Detokenizer-wedge fast-fail: bail early on a wedged worker instead of burning the full timeout.
     wedge_grace = settings.worker_wedge_grace_s
-    fastfail = env_flag("HYPERLOOM_MN_WORKER_WEDGE_FASTFAIL", default=True)
+    fastfail = env_bool("HYPERLOOM_MN_WORKER_WEDGE_FASTFAIL", default=True)
     # Startup-crash fast-fail: an argparse rejection / fatal exit is terminal, so bail within seconds instead of the
     # full gate.
     crash_grace = settings.worker_crash_grace_s

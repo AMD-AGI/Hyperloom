@@ -379,6 +379,8 @@ keeps the default.
 | `HYPERLOOM_EXPLORE_PROJECTION` | off | an unrecognised value meant off | an unrecognised value is refused |
 | `HYPERLOOM_INFERASIM_HARVEST` | on | blank and any unrecognised value meant on | blank turns it off; an unrecognised value is refused |
 | `HYPERLOOM_SETUP_ENV_AUTHORITATIVE` | off | only `1` turned it on | any on value turns it on; an unrecognised value is refused |
+| `HYPERLOOM_LANGFUSE_ENABLE`, `HYPERLOOM_TRACELENS_REPORT`, `HYPERLOOM_COLLECTIVE_ALLOW_INFERRED_SHAPES`, `HYPERLOOM_MN_PROFILE_WITH_STACK` | off | an unrecognised value meant off | an unrecognised value is refused |
+| `INFERENCE_OPTIMIZER_REQUIRE_KERNEL_ACCURACY`, `HYPERLOOM_GPU_POWER_SAMPLING`, `HYPERLOOM_SESSION_PACKAGE_LOOSE`, `HYPERLOOM_MN_RESTART_RECLAIM_RETRY`, `HYPERLOOM_MN_WORKER_WEDGE_FASTFAIL` | on | an unrecognised value meant on | an unrecognised value is refused |
 
 For the first five, any other value stops with an `EnvValueError` that names
 the variable, for example:

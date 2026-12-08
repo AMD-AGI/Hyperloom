@@ -12,11 +12,11 @@ still answers the one question it can answer honestly -- "the operator said
 nothing" -- and an unreadable value is a configuration error at the boundary
 that read it.
 
-Two readers are deliberately outside that contract. :func:`is_truthy`
+One reader is deliberately outside that contract. :func:`is_truthy`
 interprets a value somebody else already read -- an LLM-authored Intent
 parameter, an operator's grid ``extra_envs`` entry -- where an unrecognised
 token is data to fall back on, not a configuration error that should abort the
-run. :func:`env_flag` is the opt-in lenient variant its callers already chose.
+run.
 """
 
 from __future__ import annotations
@@ -87,16 +87,6 @@ def env_bool(name: str, default: bool = False, *, env: Mapping[str, str] | None 
     if parsed is None:
         raise EnvValueError(f"{name}={raw!r} is not a boolean; expected {_BOOL_VOCABULARY}")
     return parsed
-
-
-def env_flag(name: str, default: bool = False) -> bool:
-    """Read a boolean env var, falling back to *default* for unrecognised values.
-
-    Unlike ``env_bool``, a value that is neither a true-token nor a false-token
-    returns *default* rather than raising.
-    """
-    raw = os.environ.get(name)
-    return is_truthy(raw, default=default)
 
 
 def env_int(name: str, default: int = 0, *, env: Mapping[str, str] | None = None) -> int:
@@ -182,7 +172,6 @@ __all__ = [
     "EnvValueError",
     "is_truthy",
     "env_bool",
-    "env_flag",
     "env_int",
     "env_float",
     "env_str",

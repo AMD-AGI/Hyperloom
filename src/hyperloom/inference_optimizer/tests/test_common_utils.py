@@ -1219,19 +1219,3 @@ def test_parse_quality_gate_paths(tmp_path: Path) -> None:
     write_scriptable_run_dir(run_dir, {"passed": True})
     res3 = ag.parse_quality_gate(tmp_path)
     assert res3["quality_gate"] == {"passed": True}
-
-
-# inference_optimizer.trace.trace_env
-
-
-def test_env_flag_tokens(monkeypatch: pytest.MonkeyPatch) -> None:
-    from hyperloom_common import env as common_env
-
-    monkeypatch.setenv("HL_TEST_FLAG", "on")
-    assert common_env.env_flag("HL_TEST_FLAG") is True
-    monkeypatch.setenv("HL_TEST_FLAG", "off")
-    assert common_env.env_flag("HL_TEST_FLAG") is False
-    monkeypatch.setenv("HL_TEST_FLAG", "maybe")
-    assert common_env.env_flag("HL_TEST_FLAG", default=True) is True
-    monkeypatch.delenv("HL_TEST_FLAG", raising=False)
-    assert common_env.env_flag("HL_TEST_FLAG", default=False) is False

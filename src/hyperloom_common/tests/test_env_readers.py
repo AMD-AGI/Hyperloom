@@ -12,7 +12,6 @@ import pytest
 from hyperloom_common.env import (
     EnvValueError,
     env_bool,
-    env_flag,
     env_float,
     env_int,
     env_str,
@@ -56,13 +55,6 @@ def test_is_truthy_stays_lenient_for_values_it_did_not_read(token: str) -> None:
     to fall back on, not a configuration error that should abort the run."""
     assert is_truthy(token) is False
     assert is_truthy(token, default=True) is True
-
-
-def test_env_flag_is_the_opt_in_lenient_reader(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Callers that picked ``env_flag`` asked for the fallback ``env_bool`` refuses."""
-    monkeypatch.setenv("HL_FLAG", "ture")
-    assert env_flag("HL_FLAG", default=True) is True
-    assert env_flag("HL_FLAG") is False
 
 
 def test_env_bool_reads_and_names_the_variable(monkeypatch: pytest.MonkeyPatch) -> None:
