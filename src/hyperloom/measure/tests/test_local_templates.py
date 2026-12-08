@@ -110,7 +110,8 @@ def test_a_test_runner_starts_from_every_launch_variable_the_sandbox_platform_an
     """Every variable the container, the Pod or the operator's shell set reaches a test's runner, as it does a hosted
     one, whatever its name. The sandbox's own search paths and home, the platform's names (a template naming one is
     refused) and the card masks (an inherited one names more cards than the sandbox leased) are the sandbox's; a
-    start-up hook, a host-only input a hosted run removes once read, and a credential are no test's."""
+    start-up hook, a host-only input a hosted run removes once read, and a credential but ``HF_TOKEN`` are no
+    test's."""
     kept = {
         **IMAGE,
         "ROCPROFILER_QUEUE_INTERPOSITION": "0",
@@ -118,6 +119,7 @@ def test_a_test_runner_starts_from_every_launch_variable_the_sandbox_platform_an
         "NCCL_SOCKET_IFNAME": "eth0",
         "SAFETENSORS_FAST_GPU": "1",
         "MASTER_ADDR": "10.0.0.2",
+        "HF_TOKEN": "t",
     }
     owned = {"PATH": "/usr/bin", "PYTHONPATH": "/app", "HOME": "/root", "SGLANG_JIT_CACHE_DIR": "/cache"}
     platform = {
@@ -130,7 +132,6 @@ def test_a_test_runner_starts_from_every_launch_variable_the_sandbox_platform_an
     host_inputs = {"HYPERLOOM_STATE_DIR": "/state", "HYPERLOOM_RUN_ID": "run-1", "E2B_API_URL": "https://e2b.example"}
     credentials = {
         "ANTHROPIC_API_KEY": "k",
-        "HF_TOKEN": "t",
         "AWS_ACCESS_KEY_ID": "a",
         "GITHUB_TOKEN": "g",
         "GH_TOKEN": "g",

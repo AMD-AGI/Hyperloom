@@ -31,8 +31,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
 
-from hyperloom.common.env_safety import GPU_MASK_ENV_NAMES, scrub_benchmark_process_env
-from hyperloom_common.credential_names import is_credential_env_name
+from hyperloom.common.env_safety import GPU_MASK_ENV_NAMES
+from hyperloom_common.child_env import without_credentials
 from hyperloom.inference_optimizer.session.session_paths import fs_safe_id
 from hyperloom.measure.sandboxes import DEFAULT_RUNNER_START_TIMEOUT_SEC
 from hyperloom.sandbox.card_occupancy import CardReading, read_listed
@@ -392,11 +392,7 @@ def _nothing() -> None:
 
 
 def _agent_env(env: Mapping[str, str]) -> dict[str, str]:
-    """``env`` without credentials, hooks that run code at start-up, or a mask of the visible cards."""
+    """``env`` as a measured child gets it (:func:`~hyperloom_common.child_env.without_credentials`), without a mask
+    of the visible cards."""
 
-    kept = {
-        name: value
-        for name, value in env.items()
-        if name not in GPU_MASK_ENV_NAMES and not is_credential_env_name(name)
-    }
-    return scrub_benchmark_process_env(kept)
+    return without_credentials({name: value for name, value in env.items() if name not in GPU_MASK_ENV_NAMES})

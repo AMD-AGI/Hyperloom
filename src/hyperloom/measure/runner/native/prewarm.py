@@ -59,7 +59,7 @@ from typing import Any
 from hyperloom_common.coerce import optional_positive_int
 
 from hyperloom.common.aiter_layout import image_aiter_meta
-from hyperloom_common.credential_names import is_credential_env_name
+from hyperloom_common.child_env import without_credentials
 from hyperloom.common.visible_devices import GPU_MASK_ENV_NAMES
 from hyperloom.measure.compile import EnvRoot, LocalBlobStore
 from hyperloom.measure.farm import FarmError, locate_package
@@ -152,13 +152,10 @@ def _missing(jit: Path, config: Mapping[str, Any], tables: Collection[str] | Non
 
 
 def build_environment(environ: Mapping[str, str], cu_num: int | None) -> dict[str, str]:
-    """The environment the modules are built under: ``environ`` less the GPU masks and credential-shaped names, with
-    the card's CU count as ``CU_NUM`` when it is given. The build sets ``GPU_ARCHS`` to the target itself."""
-    built = {
-        name: value
-        for name, value in environ.items()
-        if name not in GPU_MASK_ENV_NAMES and not is_credential_env_name(name)
-    }
+    """The environment the modules are built under: ``environ`` as a measured child gets it
+    (:func:`~hyperloom_common.child_env.without_credentials`) less the GPU masks, with the card's CU count as ``CU_NUM``
+    when it is given. The build sets ``GPU_ARCHS`` to the target itself."""
+    built = without_credentials({name: value for name, value in environ.items() if name not in GPU_MASK_ENV_NAMES})
     built.pop(CU_NUM, None)
     if cu_num is not None:
         built[CU_NUM] = str(cu_num)

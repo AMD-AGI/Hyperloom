@@ -159,7 +159,7 @@ not outlive a command; POSIX shared memory in `/dev/shm` does), and the network 
 lease's root and, for an agent, its directory and worktree (a dev lease's worktree and what its links point at are
 read-only); the image's installed frameworks are read-only but aiter, which writes its JIT modules and tuning files
 beside itself. Its environment is not the app's but its lease's, the one a test's runner starts from (every variable
-the image, the Pod or the operator's shell set at launch, credentials and GPU masks out), without the Pod's job
+the image, the Pod or the operator's shell set at launch, credentials but `HF_TOKEN` and GPU masks out), without the Pod's job
 topology (`MASTER_ADDR`, `MASTER_PORT`, `WORLD_SIZE`, `RANK`, `LOCAL_RANK`, `LOCAL_WORLD_SIZE`, `NODE_RANK`, `GROUP_RANK`,
 `ROLE_RANK`, `PET_*`), `XDG_*` or `GIT_*`; with the
 app's `PATH`, `PYTHONPATH`, `LANG` and `LC_ALL` and the LLM gateway with its credentials (`ANTHROPIC_*`, `OPENAI_*`,

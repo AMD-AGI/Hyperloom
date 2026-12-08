@@ -12,7 +12,7 @@ import sys
 import pytest
 import yaml
 
-from hyperloom.common.env_safety import OPERATOR_EXTRA_ENV_VAR
+from hyperloom_common.child_env import OPERATOR_EXTRA_ENV_VAR
 from hyperloom.common.perf_metric import DATASET_PATH_ENV
 from hyperloom.inference_optimizer.framework_registry import server_args_env_name
 from hyperloom.inference_optimizer.recipe_snapshot_constants import KbTopology

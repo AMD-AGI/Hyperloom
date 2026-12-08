@@ -26,7 +26,7 @@ from pathlib import Path
 import yaml
 
 from hyperloom_common.cpu_list import cpu_list
-from hyperloom.common.env_safety import scrub_benchmark_process_env
+from hyperloom_common.child_env import without_credentials
 from hyperloom.common.visible_devices import GPU_MASK_ENV_NAMES
 from hyperloom.common.ports import pick_server_port
 from hyperloom.common.dep_checkouts import resolve_dep_dir
@@ -230,11 +230,17 @@ def deadline_unix(session_deadline_sec: float | None) -> int | None:
 
 
 def inherited_env_names(environ: Mapping[str, str]) -> tuple[str, ...]:
-    """The host environment a round's server and client see: the scrubbed process environment, less the GPU masks
+    """The host environment a round's server and client see: the process environment without credentials
+    (:func:`~hyperloom_common.child_env.without_credentials`), less the GPU masks
     (:data:`~hyperloom.common.visible_devices.GPU_MASK_ENV_NAMES`): the round masks the server's GPUs itself, and a host
     mask inherited beneath it would renumber them."""
-    scrubbed = scrub_benchmark_process_env(dict(environ))
-    return tuple(sorted(name for name in scrubbed if _ENV_NAME.fullmatch(name) and name not in GPU_MASK_ENV_NAMES))
+    return tuple(
+        sorted(
+            name
+            for name in without_credentials(environ)
+            if _ENV_NAME.fullmatch(name) and name not in GPU_MASK_ENV_NAMES
+        )
+    )
 
 
 def _next_run_dir(round_dir: Path) -> Path:

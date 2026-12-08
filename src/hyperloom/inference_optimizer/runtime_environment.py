@@ -10,7 +10,7 @@ import os
 import re
 from typing import Any
 
-from hyperloom.common.env_safety import BLOCKED_CHILD_ENV_NAMES
+from hyperloom_common.child_env import BLOCKED_CHILD_ENV_NAMES
 from hyperloom.common.overlay import is_safe_path_entry
 
 log = logging.getLogger(__name__)

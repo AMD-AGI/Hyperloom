@@ -13,6 +13,7 @@ import stat
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, MutableMapping, Sequence
+from hyperloom_common.child_env import OPERATOR_EXTRA_ENV_VAR
 from hyperloom_common.credential_names import CONTROL_PLANE_CREDENTIAL_ENV_NAMES, is_credential_env_name
 from hyperloom_common.proxy_names import PROXY_ENV_NAMES
 from hyperloom_common.git_safety import trusted_admin_dir
@@ -70,19 +71,6 @@ BLOCKED_UNTRUSTED_ENV_NAMES: frozenset[str] = frozenset(
         "PYTHONSTARTUP",
         # site.py adds its site-packages to sys.path, so it loads arbitrary code.
         "PYTHONUSERBASE",
-        "SHELLOPTS",
-    }
-)
-
-BLOCKED_CHILD_ENV_NAMES: frozenset[str] = frozenset(
-    {
-        "BASH_ENV",
-        "ENV",
-        "GCONV_PATH",
-        "LD_AUDIT",
-        "LD_PRELOAD",
-        "PYTHONINSPECT",
-        "PYTHONSTARTUP",
         "SHELLOPTS",
     }
 )
@@ -537,9 +525,6 @@ def ungrounded_env_file_reason(envs: Mapping[str, object] | None) -> str | None:
     return None
 
 
-OPERATOR_EXTRA_ENV_VAR = "INFERENCE_OPTIMIZER_EXTRA_ENV"
-
-
 def operator_extra_env(raw: str | None = None) -> dict[str, str]:
     """Return the operator's ``--extra-env`` pins from the CLI handoff blob.
 
@@ -564,31 +549,6 @@ def operator_extra_env(raw: str | None = None) -> dict[str, str]:
         log.warning("ignoring non-object %s; the operator's pins are not in effect", OPERATOR_EXTRA_ENV_VAR)
         return {}
     return {str(key).strip(): str(value) for key, value in parsed.items() if str(key).strip()}
-
-
-def scrub_child_process_env(env: dict[str, str]) -> dict[str, str]:
-    """Remove startup/preload hooks from a child-process environment in place."""
-    for name in BLOCKED_CHILD_ENV_NAMES:
-        env.pop(name, None)
-    return env
-
-
-def scrub_benchmark_process_env(env: dict[str, str]) -> dict[str, str]:
-    """Remove control-plane credentials from a benchmark environment in place."""
-    scrub_child_process_env(env)
-    for name in CONTROL_PLANE_CREDENTIAL_ENV_NAMES:
-        env.pop(name, None)
-    # The --extra-env blob repeats every pin's value, credentials included; each pin is also exported by name.
-    env.pop(OPERATOR_EXTRA_ENV_VAR, None)
-    return env
-
-
-def build_benchmark_env(*layers: Mapping[str, object] | None) -> dict[str, str]:
-    """Build a benchmark subprocess env: parent env under each layer, later winning."""
-    env = os.environ.copy()
-    for layer in layers:
-        env.update({str(key).upper(): str(value) for key, value in (layer or {}).items()})
-    return scrub_benchmark_process_env(env)
 
 
 def redact_secret_values(text: str) -> str:
@@ -839,7 +799,6 @@ def missing_launch_capabilities() -> list[str]:
 
 
 __all__ = [
-    "BLOCKED_CHILD_ENV_NAMES",
     "BLOCKED_EXTERNAL_ENV_NAMES",
     "BLOCKED_UNTRUSTED_ENV_NAMES",
     "BLOCKED_VARIANT_ENV_NAMES",
@@ -848,8 +807,6 @@ __all__ = [
     "FILE_REFERENCING_ENV_PREFIXES",
     "LAUNCH_PROVIDED_ENV_NAMES",
     "LAUNCH_PROVIDED_ENV_PREFIXES",
-    "OPERATOR_EXTRA_ENV_VAR",
-    "build_benchmark_env",
     "credential_arg_indices",
     "env_file_list_elements",
     "filter_untrusted_env_mapping",
@@ -865,8 +822,6 @@ __all__ = [
     "redact_file_in_place",
     "redact_secret_env_values",
     "redact_secret_values",
-    "scrub_benchmark_process_env",
-    "scrub_child_process_env",
     "ungrounded_env_file_reason",
     "valid_env_key",
 ]

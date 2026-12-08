@@ -263,7 +263,8 @@ def _export_operator_launch_shape(
     bare ``os.environ.get``, so a pin the JSON blob alone carries is invisible to all of them. The blob is kept
     because it reaches ``state.json`` and names the previous launch's pins, which a resume dropping one must unset.
     """
-    from hyperloom.common.env_safety import OPERATOR_EXTRA_ENV_VAR, operator_extra_env
+    from hyperloom.common.env_safety import operator_extra_env
+    from hyperloom_common.child_env import OPERATOR_EXTRA_ENV_VAR
 
     if server_args:
         os.environ["INFERENCE_OPTIMIZER_SERVER_ARGS"] = server_args

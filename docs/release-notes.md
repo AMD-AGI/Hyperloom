@@ -139,6 +139,13 @@ it.
   reach those children and stay readable in records, while `*_PRIVATE_KEY`,
   `*PASSWD`, `*AUTH*`, `*HEADERS`, `*_KEY` and `HYPERLOOM_SANDBOX_KEY_*` names
   are withheld and masked everywhere. See [Upgrade](reference/upgrade.md).
+- **Every measured child gets the same environment: no credential but
+  `HF_TOKEN`.** An optimize round's server and client no longer inherit
+  `GITHUB_TOKEN`, Langfuse keys or any other credential-named variable; hosted
+  local runners, multi-branch lease commands, `knob_tune` and prewarm builds
+  now receive `HF_TOKEN`, so a gated model downloads there too. The measure
+  runner's `knob_tune` and prewarm builds also lose `LD_PRELOAD`-style start-up
+  hooks and the `--extra-env` blob. See [Upgrade](reference/upgrade.md).
 - **Hyperloom's own trace digest analyses every profile; TraceLens is
   optional.** No session needs TraceLens, and no profile round patches the
   framework. The digest reads the profile's trace in process, with no model,

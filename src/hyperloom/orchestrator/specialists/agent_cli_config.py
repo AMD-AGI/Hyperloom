@@ -23,7 +23,8 @@ from urllib.parse import urlsplit
 from hyperloom_common.env import env_bool
 from hyperloom_common.fs_utils import write_text_nofollow
 from hyperloom_common.proxy_names import PROXY_ENV_NAMES
-from hyperloom.common.env_safety import BLOCKED_CHILD_ENV_NAMES, scrub_child_process_env, valid_env_key
+from hyperloom.common.env_safety import valid_env_key
+from hyperloom_common.child_env import BLOCKED_CHILD_ENV_NAMES
 from hyperloom.common.visible_devices import GPU_MASK_ENV_NAMES
 
 
@@ -103,7 +104,6 @@ def _build_specialist_env() -> dict[str, str]:
     if inherit_secrets:
         allowed.update(_SPECIALIST_SECRET_ENV_ALLOWLIST)
     env = {key: value for key, value in os.environ.items() if key in allowed}
-    env = scrub_child_process_env(env)
     # claude's bypassPermissions/--dangerously-skip-permissions refuses to start
     # under root unless IS_SANDBOX=1 (SWSPLAT-42390). Mirror the kernel-agent
     # forge tools (forge_fusion) so specialist authoring

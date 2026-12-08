@@ -478,6 +478,10 @@ Pass `submit.sh --shared-mount <path>` or export `HL_SHARED_MOUNT`. Keep
   now reach multi-branch lease commands, `knob_tune` and prewarm builds and are no longer masked in the Langfuse
   snapshot. A variable that only another rule matched before is now withheld from those children and masked in
   records: rename a knob that collides.
+* A benchmark server and client, a hosted runner, a multi-branch lease command, `knob_tune` and a prewarm build
+  inherit no credential but `HF_TOKEN`, no start-up hook (`LD_PRELOAD`, `BASH_ENV`, ...) and no
+  `INFERENCE_OPTIMIZER_EXTRA_ENV`. A launch that read another credential from the host environment (`GITHUB_TOKEN`,
+  `LANGFUSE_*`, a reference script's `VLLM_API_KEY` export) no longer gets it.
 
 ### Recommended: a `p50_interactivity` session also guards decode speed
 

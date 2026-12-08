@@ -510,7 +510,7 @@ def test_the_build_runs_under_what_a_tests_server_has_with_the_cards_cu_count() 
         "LD_LIBRARY_PATH": "/opt/rocm/lib",
         "PATH": "/usr/bin",
     }
-    masks_and_secrets = {"HIP_VISIBLE_DEVICES": "0,1", "ROCR_VISIBLE_DEVICES": "0", "HF_TOKEN": "hf_secret"}
+    masks_and_secrets = {"HIP_VISIBLE_DEVICES": "0,1", "ROCR_VISIBLE_DEVICES": "0", "OPENAI_API_KEY": "sk-secret"}
 
     built = prewarm.build_environment({**runner, **masks_and_secrets}, 256)
 

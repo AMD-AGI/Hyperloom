@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from hyperloom.common import env_safety
+from hyperloom_common.child_env import without_credentials
 from hyperloom.hosted import host_info
 from hyperloom.hosted.host_info import HostGroup, HostInfoError, Var, read_host_info, take_host_info
 
@@ -273,11 +273,8 @@ def test_a_secret_cannot_be_pickled(env):
 
 
 @pytest.mark.parametrize("name", host_info.SECRET_VARS)
-def test_a_child_environment_built_through_env_safety_lacks_each_credential(name, monkeypatch):
-    monkeypatch.setenv(name, "credential")
-
-    assert name not in env_safety.build_benchmark_env()
-    assert name not in env_safety.scrub_benchmark_process_env({name: "credential", "PATH": "/bin"})
+def test_a_child_environment_built_without_credentials_lacks_each_credential(name):
+    assert without_credentials({name: "credential", "PATH": "/bin"}) == {"PATH": "/bin"}
 
 
 def test_a_child_started_without_env_sees_none_of_the_removed_inputs_and_still_sees_the_kept_ones(env, monkeypatch):

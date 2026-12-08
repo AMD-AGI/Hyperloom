@@ -21,8 +21,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Final
 
-from hyperloom.common.env_safety import scrub_benchmark_process_env
-from hyperloom_common.credential_names import is_credential_env_name
+from hyperloom_common.child_env import without_credentials
 from hyperloom.common.visible_devices import GPU_MASK_ENV_NAMES
 from hyperloom.hosted.host_info import HOST_ONLY_VARS
 from hyperloom.sandbox.local import LocalTemplate
@@ -42,7 +41,7 @@ __all__ = [
 ]
 
 #: The host's Hugging Face caches, offline switches and mirror. A model named by repo id (a speculative draft, say)
-#: resolves through them; the token stays out. ``HF_DATASETS_CACHE`` is where ``datasets`` prepares an evaluation's
+#: resolves through them. ``HF_DATASETS_CACHE`` is where ``datasets`` prepares an evaluation's
 #: dataset and takes its locks: without it that is below ``HF_HOME``, which a host may hold read-only.
 HOST_HF_ENV_NAMES: Final = (
     "HF_HOME",
@@ -68,16 +67,16 @@ _LAUNCH_ENVIRON = Path("/proc/self/environ")
 def launch_env() -> dict[str, str]:
     """The environment this process was launched with, as a local test's runner starts from it.
 
-    It is scrubbed as a benchmark's environment is (:func:`~hyperloom.common.env_safety.scrub_benchmark_process_env`),
-    and credential-named variables stay out. So do the names the sandbox sets itself: its search paths, home and JIT
+    Credentials but ``HF_TOKEN`` stay out, as from every measured child
+    (:func:`~hyperloom_common.child_env.without_credentials`). So do the names the sandbox sets itself: its search paths, home and JIT
     cache (:data:`BASE_ENV_NAMES`), the platform's (:data:`RESERVED_ENV_NAMES`) and the GPU masks, which would name
     more cards than the sandbox leased; and the host-only inputs a hosted run removes once read (:data:`HOST_ONLY_VARS`).
     The job topology a Pod may carry is the runner's to remove, as a hosted runner does.
     """
     pairs = (entry.partition("=") for entry in os.fsdecode(_LAUNCH_ENVIRON.read_bytes()).split("\0") if "=" in entry)
-    launched = scrub_benchmark_process_env({name: value for name, _, value in pairs})
+    launched = without_credentials({name: value for name, _, value in pairs})
     dropped = BASE_ENV_NAMES | RESERVED_ENV_NAMES | GPU_MASK_ENV_NAMES | set(HOST_ONLY_VARS)
-    return {name: value for name, value in launched.items() if name not in dropped and not is_credential_env_name(name)}
+    return {name: value for name, value in launched.items() if name not in dropped}
 
 
 def host_hf_env(environ: Mapping[str, str] | None = None) -> dict[str, str]:

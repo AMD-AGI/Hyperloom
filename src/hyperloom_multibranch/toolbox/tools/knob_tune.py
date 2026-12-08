@@ -31,8 +31,8 @@ from functools import partial
 from pathlib import Path
 from typing import Any, TypeVar
 
-from hyperloom.common.env_safety import GPU_MASK_ENV_NAMES, scrub_benchmark_process_env
-from hyperloom_common.credential_names import is_credential_env_name
+from hyperloom.common.env_safety import GPU_MASK_ENV_NAMES
+from hyperloom_common.child_env import without_credentials
 from hyperloom.common.outside_facts import ROCR_VISIBLE_DEVICES_ENV, kernel_knobs
 from hyperloom.common.outside_facts.kernel_knob import KnobSpecError
 from hyperloom.measure.runner.native.backend_ops import check_cases, time_cases
@@ -127,14 +127,11 @@ def _unless_cancelled(scope: CancelScope | None, step: Callable[..., _T], *args:
 
 
 def _card_env(cards: Sequence[int]) -> dict[str, str]:
-    """This process's environment without credentials, hooks or a mask of the visible cards, masked to ``cards``."""
-    env = {
-        name: value
-        for name, value in os.environ.items()
-        if name not in GPU_MASK_ENV_NAMES and not is_credential_env_name(name)
-    }
+    """This process's environment as a measured child gets it (:func:`~hyperloom_common.child_env.without_credentials`),
+    masked to ``cards`` alone."""
+    env = without_credentials({name: value for name, value in os.environ.items() if name not in GPU_MASK_ENV_NAMES})
     env[ROCR_VISIBLE_DEVICES_ENV] = ",".join(map(str, cards))
-    return scrub_benchmark_process_env(env)
+    return env
 
 
 class KnobTuneTool:
