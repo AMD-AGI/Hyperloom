@@ -12,16 +12,15 @@ from pathlib import Path
 from hyperloom_common.llm.llm_config import (
     ANTHROPIC_SYNTHESIZABLE_KEY_ENVS,
     CLAUDE_OAUTH_TOKEN_ENV,
+    DEFAULT_ANTHROPIC_BASE_URL,
     DEFAULT_CLAUDE_MODEL,
     DEFAULT_CODEX_MODEL,
+    DEFAULT_OPENAI_BASE_URL,
     anthropic_synthesizable_key,
     has_anthropic_credential,
 )
 
 from .preflight_env import _resolve_dotenv_file
-
-_OFFICIAL_ANTHROPIC_BASE_URL = "https://api.anthropic.com"
-_OFFICIAL_OPENAI_BASE_URL = "https://api.openai.com/v1"
 
 # AMD Claude allowlist, ordered best-first: on a catalog miss preflight walks this tuple and takes the first id the
 # gateway actually serves, so the order is the fallback ladder.
@@ -57,9 +56,9 @@ def _resolve_llm_endpoints() -> tuple[str, str]:
     anthropic_url = os.environ.get("ANTHROPIC_BASE_URL", "").strip()
 
     if not anthropic_url and has_anthropic_credential():
-        anthropic_url = _OFFICIAL_ANTHROPIC_BASE_URL
+        anthropic_url = DEFAULT_ANTHROPIC_BASE_URL
     if not openai_url and os.environ.get("OPENAI_API_KEY"):
-        openai_url = _OFFICIAL_OPENAI_BASE_URL
+        openai_url = DEFAULT_OPENAI_BASE_URL
     return anthropic_url, openai_url
 
 
@@ -122,7 +121,7 @@ def _reject_cross_provider_pairing() -> None:
     if anthropic_url:
         anthropic_endpoint = anthropic_url
     elif _has_claude_oauth_token():
-        anthropic_endpoint = _OFFICIAL_ANTHROPIC_BASE_URL
+        anthropic_endpoint = DEFAULT_ANTHROPIC_BASE_URL
     else:
         anthropic_endpoint = ""
     offender = ""
@@ -184,12 +183,12 @@ def _warn_on_oauth_against_a_foreign_endpoint() -> None:
     if not _has_claude_oauth_token() or anthropic_synthesizable_key():
         return
     base_url = os.environ.get("ANTHROPIC_BASE_URL", "").strip()
-    if not base_url or base_url.rstrip("/") == _OFFICIAL_ANTHROPIC_BASE_URL:
+    if not base_url or base_url.rstrip("/") == DEFAULT_ANTHROPIC_BASE_URL:
         return
     print(
         "Preflight: WARNING — CLAUDE_CODE_OAUTH_TOKEN is set with "
         f"ANTHROPIC_BASE_URL={base_url}. A subscription token is only valid against "
-        f"{_OFFICIAL_ANTHROPIC_BASE_URL}, so this run cannot authenticate, and the "
+        f"{DEFAULT_ANTHROPIC_BASE_URL}, so this run cannot authenticate, and the "
         "token would be sent to that endpoint. Unset ANTHROPIC_BASE_URL to use the "
         "subscription, or supply an API key that endpoint accepts.",
         file=sys.stderr,

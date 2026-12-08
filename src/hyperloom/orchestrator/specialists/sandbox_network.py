@@ -38,6 +38,7 @@ from urllib.parse import unquote, urlsplit
 
 from hyperloom_common.env import is_truthy
 from hyperloom_common.fs_utils import read_bytes_nofollow
+from hyperloom_common.llm.llm_config import DEFAULT_ANTHROPIC_BASE_URL, DEFAULT_OPENAI_BASE_URL
 from hyperloom_common.proxy_names import PROXY_ENV_NAMES
 
 log = logging.getLogger(__name__)
@@ -64,7 +65,7 @@ _AWS_REGION = re.compile(r"[a-z]{2}(?:-[a-z]+)+-\d+")
 _AWS_REGIONAL_HOSTS = ("bedrock-runtime", "sts", "portal.sso", "oidc")
 _AWS_GLOBAL_STS = "https://sts.amazonaws.com"
 #: Each provider's API host, reached when the launch names no base URL of its own for it.
-_DEFAULT_APIS = {"ANTHROPIC_BASE_URL": "https://api.anthropic.com", "OPENAI_BASE_URL": "https://api.openai.com"}
+_DEFAULT_APIS = {"ANTHROPIC_BASE_URL": DEFAULT_ANTHROPIC_BASE_URL, "OPENAI_BASE_URL": DEFAULT_OPENAI_BASE_URL}
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 _HEAD_LIMIT = 64 * 1024
 _HEAD_TIMEOUT_SEC = 30.0

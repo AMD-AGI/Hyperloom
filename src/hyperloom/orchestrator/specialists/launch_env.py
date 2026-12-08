@@ -67,6 +67,7 @@ from hyperloom_common.proctree import (
 from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES, pin_cards
 from hyperloom.inference_optimizer.framework_paths import resolve_kernel_search_roots
 from hyperloom_common.llm.llm_attribution import inject_env as inject_attribution_env
+from hyperloom_common.llm.llm_config import has_anthropic_credential
 
 from .agent_cli_config import SpecialistAgentUnavailableError, _build_specialist_env, load_mcp_servers
 from .sandbox_network import SANDBOX_DROPPED, SOCKET_DIR, NetworkBridge, Reach, specialist_reach
@@ -108,8 +109,6 @@ HF_VARIABLES = ("HF_HOME", "HF_HUB_CACHE")
 TEMP_VARIABLES = ("TMPDIR", "TMP", "TEMP")
 #: The app's own trees, masked wherever a sandbox's binds would show them.
 APP_ONLY_VARIABLES = ("HYPERLOOM_BUILD_STORE", "HYPERLOOM_BUILD_TRUST")
-#: Any one of these in its environment logs the claude CLI in.
-CLAUDE_TOKEN_VARIABLES = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN")
 _BEDROCK = "CLAUDE_CODE_USE_BEDROCK"
 _BEDROCK_KEYS = ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY")
 #: The files a Bedrock-backed claude CLI may take its AWS credentials from; bound read-only, never masked.
@@ -769,7 +768,7 @@ def claude_login_isolation(isolation: AgentIsolation, env: Mapping[str, str]) ->
     Raises:
         SpecialistAgentUnavailableError: :data:`CLAUDE_LOGIN_REFUSAL`.
     """
-    if not isinstance(isolation, BwrapIsolation) or any(env.get(name) for name in CLAUDE_TOKEN_VARIABLES):
+    if not isinstance(isolation, BwrapIsolation) or has_anthropic_credential(env):
         return isolation
     if is_truthy(env.get(_BEDROCK)) and (all(env.get(name) for name in _BEDROCK_KEYS) or bedrock_files(env)):
         return isolation

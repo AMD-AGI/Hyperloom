@@ -168,7 +168,6 @@ CLAUDE_GATEWAY_SIGNAL_KEYS: tuple[str, ...] = (
 # Gateways that serve only their own models.
 _HOST_DEFAULT_MODELS: dict[str, str] = {"api.deepseek.com": "deepseek-v4-pro"}
 
-_ANTHROPIC_SIDE_KEYS: tuple[str, ...] = ("ANTHROPIC_BASE_URL", *ANTHROPIC_CREDENTIAL_ENV_ORDER)
 _OPENAI_SIDE_KEYS: tuple[str, ...] = ("OPENAI_BASE_URL", "OPENAI_API_KEY")
 
 # A managed gateway carries the credential itself, so it can drive the Claude CLI without naming a key.
@@ -201,7 +200,7 @@ DEFAULT_DEEPSEEK_HARNESS_MODEL = "deepseek-v4-flash"
 def has_anthropic_side(env: Mapping[str, str] | None = None) -> bool:
     """True when an Anthropic-side endpoint or key is configured."""
     source = env if env is not None else os.environ
-    return any((source.get(name) or "").strip() for name in _ANTHROPIC_SIDE_KEYS)
+    return bool((source.get("ANTHROPIC_BASE_URL") or "").strip()) or has_anthropic_credential(source)
 
 
 def has_openai_side(env: Mapping[str, str] | None = None) -> bool:
@@ -340,6 +339,7 @@ def preferred_agent_backend(env: Mapping[str, str] | None = None) -> str:
 
 
 DEFAULT_ANTHROPIC_BASE_URL = "https://api.anthropic.com"
+DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"
 # The Anthropic Messages API version, defined once for the whole repository.
 DEFAULT_ANTHROPIC_VERSION = "2023-06-01"
 _ANTHROPIC_MESSAGES_PATH = "/v1/messages"
@@ -1046,6 +1046,7 @@ __all__ = [
     "DEFAULT_CLAUDE_MODEL",
     "DEFAULT_CODEX_MODEL",
     "DEFAULT_DEEPSEEK_HARNESS_MODEL",
+    "DEFAULT_OPENAI_BASE_URL",
     "LLMConfigError",
     "OpenAIClientConfig",
     "UNRUNNABLE_AGENT_RANK",

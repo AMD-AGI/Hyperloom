@@ -26,7 +26,7 @@ from hyperloom.common.env_safety import (
     is_python_package_root,
 )
 from hyperloom_common.env import env_bool
-from hyperloom_common.llm.llm_config import has_anthropic_credential, provider_model_defaults
+from hyperloom_common.llm.llm_config import is_anthropic_only, is_openai_only, provider_model_defaults
 
 
 _PROVIDER_FALLBACK_KEYS: tuple[str, ...] = (
@@ -62,11 +62,9 @@ def _resolve_dotenv_file() -> Path | None:
 
 def _provider_only_mode() -> str:
     """Detect explicit single-provider intent from the current environment."""
-    has_anthropic = bool(os.environ.get("ANTHROPIC_BASE_URL") or has_anthropic_credential())
-    has_openai = bool(os.environ.get("OPENAI_BASE_URL") or os.environ.get("OPENAI_API_KEY"))
-    if has_anthropic and not has_openai:
+    if is_anthropic_only():
         return "anthropic"
-    if has_openai and not has_anthropic:
+    if is_openai_only():
         return "openai"
     return ""
 
