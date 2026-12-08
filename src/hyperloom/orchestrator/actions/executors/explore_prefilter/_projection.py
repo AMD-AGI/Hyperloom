@@ -314,7 +314,9 @@ def _open_round(request: ProjectionRequest, project: Callable[..., Any] | None) 
         stack=stack,
         stack_key=_projection_key(stack_spec, mode),
         stack_confident=(
-            mode == bridge.MODE_BENCHMARK and bool(stack.calibrated) and _anchor_distance(stack) in (0, None)
+            (mode == bridge.MODE_BENCHMARK or bool(stack.extras.get("kernel_calibration")))
+            and bool(stack.calibrated)
+            and _anchor_distance(stack) in (0, None)
         ),
         simulate_margin=_float_env(ENV_SIMULATE_MARGIN, SIMULATE_MARGIN_PCT),
         calibrated_margin=_float_env(ENV_CALIBRATED_MARGIN, CALIBRATED_MARGIN_PCT),

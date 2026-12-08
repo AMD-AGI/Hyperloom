@@ -571,7 +571,33 @@ class RooflineExecutor:
             return analysis
         attribution_degraded = _flag_attribution_degraded(analysis.result, profiled.result)
         analysed = _AnalysedProfile(profiled, analysis)
-        return self._conclude(ctx, recorder, analysed, attribution_degraded=attribution_degraded, started=started)
+        result = self._conclude(ctx, recorder, analysed, attribution_degraded=attribution_degraded, started=started)
+        calibration = await self._calibrate_inferasim(session_dir, analysed)
+        if calibration is not None:
+            result["inferasim_calibration"] = calibration
+        return result
+
+    async def _calibrate_inferasim(self, session_dir: Path, analysed: _AnalysedProfile) -> dict[str, Any] | None:
+        """Fit InferaSim to the baseline's profile (``HYPERLOOM_INFERASIM_CALIBRATE``); ``None`` when not run.
+
+        Only the baseline stack's profile is calibrated: it is checked against the baseline round's measurement, and
+        a later profile's stack has none of its own until it is benched.
+        """
+        from .explore_prefilter import inferasim_calibration
+
+        if not inferasim_calibration.enabled() or self.shared_state.optimization_stack:
+            return None
+        workspace = analysed.profile.result.get("workspace")
+        try:
+            return await asyncio.to_thread(
+                inferasim_calibration.run_after_roofline,
+                session_dir,
+                Path(workspace) if workspace else None,
+                str(self.shared_state.precision or ""),
+            )
+        except Exception:  # isolation boundary: calibration never fails the roofline
+            log.warning("roofline: InferaSim calibration raised", exc_info=True)
+            return {"status": "failed", "why": "raised; see the log"}
 
     async def _profile_until_usable(
         self, ctx: RunnerContext, recorder: Any, framework: str

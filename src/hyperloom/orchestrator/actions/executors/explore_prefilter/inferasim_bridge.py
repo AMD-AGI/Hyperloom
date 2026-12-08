@@ -670,6 +670,13 @@ def _build_argv(
     if hbm_gb:
         argv += ["--hbm-capacity-gb", str(hbm_gb)]
 
+    if mode == MODE_SIMULATE:
+        from .inferasim_calibration import trusted_calibration
+
+        calibration = trusted_calibration()
+        if calibration:
+            argv += ["--kernel-calibration", calibration]
+
     if mode == MODE_BENCHMARK:
         if anchor is not None and Path(anchor.path).is_file():
             argv += ["--load-benchmark", anchor.path]
@@ -699,6 +706,12 @@ def _provenance(mode: str, point: Any, anchor: AnchorChoice | None) -> dict[str,
         "projection_mode": mode,
         "estimator": ESTIMATOR_DES if point is not None else ESTIMATOR_ANALYTICAL,
     }
+    if mode == MODE_SIMULATE:
+        from .inferasim_calibration import trusted_calibration
+
+        calibration = trusted_calibration()
+        if calibration:
+            out["kernel_calibration"] = calibration
     if anchor is not None:
         # Provenance so a session can audit which warmup anchor served this
         # candidate and whether it stayed inside the anchor's regime.
@@ -757,7 +770,7 @@ def _metrics_from_results(
         decode_tps_per_gpu=float(getattr(perf, "decode_throughput_tps_per_gpu", 0.0) or 0.0),
         memory_per_gpu_gb=mem_gb,
         max_concurrency=max_conc,
-        calibrated=bool(extras.get("benchmark_calibrated", 0.0)),
+        calibrated=bool(extras.get("benchmark_calibrated", 0.0) or extras.get("kernel_calibration")),
         replica_gpus=replica_gpus,
         extras=extras,
     )
