@@ -393,6 +393,10 @@ It differs from `final-only`, which is still the way to finish such a session:
   checks, else `null`; `final` stays `null` because the concurrency sweep reads a choice with its checks, and
   `final-only` chooses again). Running the command again rebuilds the same report: one rebuilt for a session that
   left none is read from the decision log again. The report of a session whose CLOSE ended (`finished` or `failed`) is left as it is.
+- **The launch script.** A rebuild writes no `MB-final/launch.sh` and removes none: the script is one of CLOSE's
+  exports, and the rebuilt report's `exports` is `null`, so it names no `launch_script`. A session killed while
+  CLOSE exported may hold the script CLOSE wrote first; it stays as CLOSE left it, beside a report that does not name
+  it, and `final-only` writes it again when it finishes the session.
 - **Refusals (exit 2, nothing written):** `SESSION_DIR` is not a directory or holds no `MB-manifest.json` that
   reads; its report or decision log does not say how it ended; and, when writing into the session directory, a
   process the session recorded still runs on this machine, its CLOSE ended and wrote a breakdown (which records a

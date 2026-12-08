@@ -232,15 +232,23 @@ def test_rebuilding_a_session_that_left_no_report_twice_keeps_what_its_decision_
     assert set(_files(measured.root)) == set(first[0])
 
 
-async def test_the_report_close_wrote_before_its_exports_keeps_its_ending_and_gains_the_breakdown(
-    measured: SessionLayout, final: FinalRecipe
-) -> None:
-    root = await GitExperimentRepo(measured.repo, LocalBlobStore(measured.blobs)).init_root(final.recipe)
+async def _killed_while_exporting(layout: SessionLayout, recipe: FinalRecipe) -> tuple[str, dict[str, object]]:
+    """Leave ``layout`` as a session a signal stopped and its host killed while CLOSE exported: the commit FINAL
+    chose, holding ``recipe``, and the report CLOSE wrote before its exports."""
+
+    root = await GitExperimentRepo(layout.repo, LocalBlobStore(layout.blobs)).init_root(recipe.recipe)
     choice = FinalChoice(FinalCandidate("integration", INTEGRATION_BRANCH, root, 1041.0), (), "it held", METRIC, 64)
     stop = StopReport((), QueueState(), ("the toolbox did not close in time",))
     pending = CloseReport(SessionStopReason.SIGNAL, choice, None, stop, SIGNALLED, exports_pending=True)
-    left = report_document(pending, measured.session_id, NOW - 5.0, None)
-    atomic_write_json(measured.report, left)
+    left = report_document(pending, layout.session_id, NOW - 5.0, None)
+    atomic_write_json(layout.report, left)
+    return root, left
+
+
+async def test_the_report_close_wrote_before_its_exports_keeps_its_ending_and_gains_the_breakdown(
+    measured: SessionLayout, final: FinalRecipe
+) -> None:
+    root, left = await _killed_while_exporting(measured, final)
 
     assert await asyncio.to_thread(_rebuild_into, measured.root) == 0
 
@@ -257,6 +265,23 @@ async def test_the_report_close_wrote_before_its_exports_keeps_its_ending_and_ga
     assert ended_before_final(measured) is SessionStopReason.SIGNAL
     assert await asyncio.to_thread(_rebuild_into, measured.root) == 0
     assert {**_read(measured.report), REBUILT: None} == {**report, REBUILT: None}
+
+
+async def test_a_rebuild_writes_no_launch_script_and_keeps_the_one_close_left(
+    measured: SessionLayout, final: FinalRecipe
+) -> None:
+    await _killed_while_exporting(measured, final)
+
+    assert await asyncio.to_thread(_rebuild_into, measured.root) == 0
+    assert not measured.launch_script.exists()
+
+    measured.launch_script.parent.mkdir(parents=True, exist_ok=True)
+    measured.launch_script.write_text("# the launch CLOSE wrote before it was killed\n", encoding="utf-8")
+    assert await asyncio.to_thread(_rebuild_into, measured.root) == 0
+
+    assert measured.launch_script.read_text(encoding="utf-8") == "# the launch CLOSE wrote before it was killed\n"
+    assert _read(measured.report)["exports"] is None
+    assert "Launch script" not in measured.report_markdown.read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("baseline", [True, False], ids=["with a baseline", "before its baseline"])

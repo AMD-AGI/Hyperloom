@@ -12,7 +12,8 @@ says so:
 * the breakdown records the Recipe KB write-back and every knowledge step as skipped for :data:`NOT_MADE`, and names
   no framework image or node, which only the process that ran the session knew;
 * the report keeps ``exports_status: pending``, so the session still counts as one whose CLOSE did not end and
-  ``final-only`` or a resume takes it as before, and carries a ``rebuilt`` object (:data:`REBUILT`).
+  ``final-only`` or a resume takes it as before, and carries a ``rebuilt`` object (:data:`REBUILT`); its ``exports``
+  is ``None``, so it names no launch script, and the rebuild neither writes one nor removes the one CLOSE left.
 
 A session that left no report is reported as killed, as ``final-only`` takes it; the stop its decision log records
 and a choice FINAL made, whose checks no report holds, are kept under ``rebuilt``, and a later rebuild reads them from
