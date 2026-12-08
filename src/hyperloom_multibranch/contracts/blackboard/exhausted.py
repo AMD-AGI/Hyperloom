@@ -47,7 +47,6 @@ class ExhaustedWhy(str, Enum):
 
 @dataclass(frozen=True)
 class Exhausted:
-    direction: str
     head: str
     tried: tuple[str, ...]
     why: ExhaustedWhy
@@ -75,7 +74,7 @@ def exhausted_refusal(content: str) -> str:
     if not lacks:
         return ""
     return (
-        f"your EXHAUSTED record of {record.direction!r} was refused: a {record.why.value} record's detail must name "
+        f"your EXHAUSTED record was refused: a {record.why.value} record's detail must name "
         f"the path you tried, and {record.detail!r} {lacks}; append it again naming the file or the call you tried "
         "and the error it gave"
     )
@@ -101,7 +100,6 @@ def _parsed(content: str) -> Exhausted | None:
         if not document["tried"]:
             return None
         return Exhausted(
-            str(document["direction"]),
             str(document["head"]),
             tuple(str(request) for request in document["tried"]),
             ExhaustedWhy(document["why"]),
@@ -112,16 +110,10 @@ def _parsed(content: str) -> Exhausted | None:
         return None
 
 
-def exhausted_records(entries: Iterable[BranchLogEntry]) -> list[Exhausted]:
-    """The well-formed records among a branch's log ``entries`` that are not refused, oldest first."""
-
-    return [found for entry in entries if (found := read_exhausted(entry.content)) is not None]
-
-
 def latest_exhausted(entries: Iterable[BranchLogEntry]) -> Exhausted | None:
     """The latest well-formed record among a branch's log ``entries`` that is not refused."""
 
-    found = exhausted_records(entries)
+    found = [record for entry in entries if (record := read_exhausted(entry.content)) is not None]
     return found[-1] if found else None
 
 
@@ -129,7 +121,6 @@ __all__ = [
     "EXHAUSTED_PREFIX",
     "Exhausted",
     "ExhaustedWhy",
-    "exhausted_records",
     "exhausted_refusal",
     "latest_exhausted",
     "read_exhausted",

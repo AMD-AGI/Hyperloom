@@ -254,9 +254,7 @@ def test_the_role_says_a_branch_opened_on_a_focus_starts_from_that_operator():
     prompt = role_prompt(WORKLOAD)
 
     label = FOCUS_LINE.split(",")[0]
-    assert (
-        f'When the brief names a "{label}", start from that operator, within your direction if you have one' in prompt
-    )
+    assert f'When the brief names a "{label}", start from that operator' in prompt
 
 
 def test_the_role_says_how_to_record_a_direction_done_on_a_head_with_every_reason():
@@ -470,7 +468,6 @@ def test_what_a_specialist_of_a_checkout_built_server_is_told_names_no_answer(tm
 
     assert _handed_over(role) == set()
     assert not any(knob in role for knob in kernel_knobs())
-    assert "the settings branch sweeps" not in role
     assert _handed_over(prompts.nudge_message(profiled=False)) == set()
 
 

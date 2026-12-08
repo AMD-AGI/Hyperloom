@@ -14,7 +14,6 @@ from hyperloom_multibranch.contracts.blackboard.exhausted import (
 )
 
 RECORD = {
-    "direction": "Fusion",
     "head": "a" * 40,
     "tried": ["r1", "r2"],
     "why": "no_ceiling_above_bar",
@@ -25,7 +24,6 @@ RECORD = {
 
 def test_a_record_is_read_back_from_its_branch_log_entry():
     assert read_exhausted(EXHAUSTED_PREFIX + json.dumps(RECORD)) == Exhausted(
-        "Fusion",
         "a" * 40,
         ("r1", "r2"),
         ExhaustedWhy.NO_CEILING_ABOVE_BAR,
@@ -104,7 +102,7 @@ def test_a_blocked_record_whose_detail_names_no_tried_path_is_refused_saying_wha
     assert read_exhausted(_blocked(detail, why)) is None
 
     refusal = exhausted_refusal(_blocked(detail, why))
-    assert "Fusion" in refusal and why in refusal and lacks in refusal and detail in refusal
+    assert why in refusal and lacks in refusal and detail in refusal
 
 
 def test_other_reasons_need_no_tried_path_and_an_entry_with_no_record_is_not_refused():

@@ -107,7 +107,7 @@ _NUDGE = """\
 Your turn ended with no test of yours running and nothing new for your branch. Nothing arrives on its own: a brief \
 comes only when the integration head moves, and no one hands your branch a new direction, so read blackboard_brief for \
 your head and act now. {act} If your \
-direction is done on this head, take another of the session's directions. If no candidate clears the bar, buy the \
+direction is done on this head, choose another. If no candidate clears the bar, buy the \
 number first: {measure} Turns that end with nothing to test stop your branch."""
 
 
@@ -151,7 +151,7 @@ Your last session ended idle ({reason}); your branch goes on in this same conver
 {integration}
 {arrived}
 Act on what changed. If nothing did, read blackboard_brief for your head and test the next source change in your \
-direction, or take another of the session's directions: sessions that end with nothing to test stop your branch."""
+direction, or choose another: sessions that end with nothing to test stop your branch."""
 _INTEGRATION_MOVED = "The integration head moved from {seen} to {now}; read blackboard_brief for what it took in."
 _INTEGRATION_STILL = "The integration head is still {now}."
 _IDLE_ARRIVED = "Since your last turn ended, this arrived for your branch:\n{items}"
@@ -317,7 +317,7 @@ measured not stackable on the new head is done. Keep your head instead while you
 commit of yours not merged yet, or while your head's recorded value is above the integration head's.
 
 Your launch prompt names your branch's direction, if it has one: work on it first. When the brief names a "Focus", \
-start from that operator, within your direction if you have one: the scheduler opened your branch on it. When the brief \
+start from that operator: the scheduler opened your branch on it. When the brief \
 lists earlier branches on it, start from where they ended rather than verify what they found again. \
 {{first_idea}} That every setting near your direction was tried never means your direction is done. Never \
 end a turn to wait for a brief: one comes only when the session moves, and a branch that keeps finding nothing to \
@@ -326,8 +326,7 @@ profile analysis already failed on its execution path, add a \
 one-time log line on the top operator's dispatch path, or break a flat result down, and write the hypothesis it \
 tests to your branch log with the cheapest test that would prove it wrong. Once it is done, with nothing promising left in it (a tuning pass \
 can be done within the hour), record that before you move on: one branch-log entry that starts with "EXHAUSTED " \
-and goes on with one JSON object with the keys direction (the line of work you chose, in a few \
-words), head (your head commit), tried (the request ids of its \
+and goes on with one JSON object with the keys head (your head commit), tried (the request ids of its \
 tests, at least one: a direction you have not tested is not done), why (no_ceiling_above_bar, \
 all_tested_or_claimed, blocked_by_tool or needs_capability), detail (one sentence; for blocked_by_tool or \
 needs_capability, the path you tried: the file, the call and the error it gave, or the record is refused) and \
@@ -478,13 +477,13 @@ name every change in its mechanism and give as target_share_pct the summed share
 #: its checkout, where an unset option and a model file are code paths every branch may test.
 _FIRST_IDEA_INSTALLED = (
     "When the first idea fails, profile and dig deeper in it rather than switching to settings. Settings are a small "
-    "space the settings branch sweeps; the larger ceilings are in source: a patch, a fused or tuned kernel, or a port "
+    "space; the larger ceilings are in source: a patch, a fused or tuned kernel, or a port "
     "of an aiter or framework PR, on the operators the profile ranks highest."
 )
 _FIRST_IDEA_CHECKOUT = (
     "When the first idea fails, break its result down from the timing lines and the source rather than leave the "
     "direction. On this server an option the launch does not set and a choice among the model files already there "
-    "are code paths, not a settings sweep left to another branch: any branch tests one its evidence points at."
+    "are code paths, not a settings sweep: any branch tests one its evidence points at."
 )
 _UNPROFILED = """
 This server runs under no profiler here: a profile test is refused, so submit none; wherever the steps above say \

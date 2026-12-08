@@ -444,7 +444,7 @@ async def test_a_specialist_s_last_exhausted_record_is_in_its_give_up_notice_and
     runs = _Runs(errors=(_idle(), _idle()))
     runtime = session.runtime(runs)
     head = await session.repo.head(BRANCH)
-    record = {"direction": "GEMM tuning", "head": head, "tried": ["r1"], "why": "blocked_by_tool"}
+    record = {"head": head, "tried": ["r1"], "why": "blocked_by_tool"}
     record |= {"detail": "start_analysis refused the head's profile", "reopen_if": "the analysis is allowed"}
     entry = BranchLogEntry(BRANCH, BranchLogType.RESULT, EXHAUSTED_PREFIX + json.dumps(record))
     await LocalBlackboard(session.root, Writer(Role.SPECIALIST_RUNTIME, BRANCH, BRANCH)).append_branch_log(entry)
