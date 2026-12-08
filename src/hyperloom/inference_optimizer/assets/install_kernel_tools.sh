@@ -155,7 +155,6 @@ if [ -z "${GEAK_ROOT:-}" ]; then
   GEAK_ROOT="${_open_source_root}/GEAK@${_GEAK_SHA}"
 fi
 GEAK_E2E_RUNNER="${GEAK_E2E_RUNNER:-${GEAK_ROOT}/interface/run_e2e.py}"
-GEAK_CLAUDE_MODEL_VAL="${GEAK_CLAUDE_MODEL:-${CLAUDE_MODEL:-claude-opus-5-5}}"
 # GEAK's workflow runtime (interface/runtime/engine) needs Node 20 or newer.
 _GEAK_NODE_MIN_MAJOR=20
 _GEAK_NODE_VERSION=22.23.3
@@ -637,7 +636,7 @@ write_env_file() {
     # consumed by src/hyperloom/orchestrator/kernel/geak_runner.py.
     [ -n "${GEAK_E2E_RUNNER}" ] && echo "export GEAK_E2E_RUNNER='${GEAK_E2E_RUNNER}'"
     [ -n "${GEAK_ROOT}" ] && echo "export GEAK_ROOT='${GEAK_ROOT}'"
-    [ -n "${GEAK_CLAUDE_MODEL_VAL}" ] && echo "export GEAK_CLAUDE_MODEL='${GEAK_CLAUDE_MODEL_VAL}'"
+    [ -n "${GEAK_CLAUDE_MODEL:-}" ] && echo "export GEAK_CLAUDE_MODEL='${GEAK_CLAUDE_MODEL}'"
     [ -n "${_claude_path_dir:-}" ] && echo "export PATH='${_claude_path_dir}':\"\$PATH\""
     # Pin the claude binary the GEAK SDK path uses (else claude_agent_sdk may
     # fall back to its older bundled CLI). run_e2e.py maps this to cli_path.
@@ -735,7 +734,7 @@ write_env_file() {
     remove_dotenv_var GEAK_ROOT
     remove_dotenv_var GEAK_E2E_RUNNER
   fi
-  [ -n "${GEAK_CLAUDE_MODEL_VAL}" ] && upsert_dotenv_var GEAK_CLAUDE_MODEL "$GEAK_CLAUDE_MODEL_VAL"
+  [ -n "${GEAK_CLAUDE_MODEL:-}" ] && upsert_dotenv_var GEAK_CLAUDE_MODEL "$GEAK_CLAUDE_MODEL"
   [ -n "${_geak_claude_bin}" ] && upsert_dotenv_var GEAK_CLAUDE_BIN "$_geak_claude_bin"
   [ -n "${_geak_node_bin:-}" ] && upsert_dotenv_var GEAK_NODE_BIN "$_geak_node_bin"
   [ -n "${_geak_codex_bin:-}" ] && upsert_dotenv_var GEAK_CODEX_BIN "$_geak_codex_bin"

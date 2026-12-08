@@ -28,7 +28,7 @@ export KERNEL_AGENT_ENV={tmp_path / "runtime" / "kernel-agent.env.sh"}
 export GEAK_ROOT={tmp_path / "geak"}
 export GEAK_CLAUDE_MODEL=shell-model
 source {sourceable}
-printf '%s' "$GEAK_CLAUDE_MODEL_VAL"
+printf "%s" "$GEAK_CLAUDE_MODEL"
 """
     env = {k: v for k, v in os.environ.items() if not k.startswith(("ANTHROPIC_", "CLAUDE_", "GEAK_"))}
     proc = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, timeout=60)

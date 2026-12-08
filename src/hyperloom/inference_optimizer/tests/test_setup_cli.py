@@ -2793,7 +2793,8 @@ def test_kernel_env_keeps_anthropic_creds_in_dotenv(tmp_path: Path):
 
 
 def test_kernel_env_persists_geak_claude_model_to_dotenv(tmp_path: Path):
-    """Fresh-shell CLI starts from .env, so GEAK_CLAUDE_MODEL must be persisted there in addition to kernel-agent.env.sh."""
+    """Fresh-shell CLI starts from .env, so an operator-set GEAK_CLAUDE_MODEL is persisted there in addition to
+    kernel-agent.env.sh."""
 
     def bash_path(path: Path) -> str:
         text = str(path)
@@ -2831,7 +2832,7 @@ def test_kernel_env_persists_geak_claude_model_to_dotenv(tmp_path: Path):
                 "INFERENCEX_PATH=",
                 "GEAK_E2E_RUNNER=",
                 "GEAK_ROOT=",
-                "GEAK_CLAUDE_MODEL_VAL=claude-opus-4-8",
+                "GEAK_CLAUDE_MODEL=claude-opus-4-8",
                 "log() { :; }",
                 "warn() { :; }",
                 dotenv_helpers,
