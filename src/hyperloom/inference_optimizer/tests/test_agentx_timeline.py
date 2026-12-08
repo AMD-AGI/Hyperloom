@@ -318,10 +318,3 @@ def test_timeline_is_written_as_one_json_object_per_line(tmp_path):
     lines = out.read_text(encoding="utf-8").splitlines()
     assert len(lines) == len(events)
     assert all(isinstance(json.loads(line), dict) for line in lines)
-
-
-def test_artifact_is_in_the_package_globs():
-    """It lives in the round workspace, which the bundle does not otherwise reach."""
-    from hyperloom.inference_optimizer.breakdown.session_package import PACKAGE_GLOBS
-
-    assert "runs/**/agentx_timeline.jsonl" in PACKAGE_GLOBS

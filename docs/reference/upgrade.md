@@ -695,7 +695,7 @@ them:
   `reports/trace/forge_steps.jsonl` it counted.
 * The `ndjson_drain` close step, which the workflow-evaluation contract still
   listed though no session recorded it. New sessions stamp the contract digest
-  `a4f50af3290db98a1c093281f3dca1a873cbd109505b211ce2c15b9326d81b20`.
+  `e3acca258775c22403aea16972022e895cbdce32a01369c970ae19c04c4d5c3e`.
 * `integration/summary.json` and `integration/results/*.json` under
   `kernel-agent/forge/`, and `results_dir` in the integration summary the
   KERNEL phase records; the summary itself still carries every patch's result.
@@ -894,6 +894,28 @@ them from your launchers. `INFERENCEX_BASE_URL`, `INFERENCEX_TIMEOUT_SEC` and
   removed. The research scout's hints, still written to `research_hints.md` and
   `research_hints.json`, moved to
   `hyperloom.inference_optimizer.session.research_hints`.
+
+### Recommended: drop `HYPERLOOM_SESSION_PACKAGE_DEST`; the session package is removed
+
+`hyperloom optimize`, `hyperloom recover` and `hyperloom conc-sweep` no longer
+write the session package: no `hyperloom-session-packages/<session id>.zip`,
+no loose copies and no `PACKAGE_MANIFEST.json` / `PACKAGE_MANIFEST.txt` under
+`<session dir>/archive/` or the destination you named. Read the files from the
+session directory itself.
+
+* `HYPERLOOM_SESSION_PACKAGE_DEST` and `HYPERLOOM_SESSION_PACKAGE_LOOSE` are no
+  longer read and are silently ignored; drop them from scripts and `.env`.
+* CLOSE no longer runs the `artifact_package` step: `close.steps` in
+  `session_breakdown.json` no longer lists it, `close.artifacts` drops
+  `artifact_package_path`, and the workflow-evaluation contract digest changes
+  with it. The CLOSE refresh of the breakdown's `close` section still runs.
+* The `Artifact package` line of `optimize` and the `artifact package` line of
+  `recover` are no longer printed.
+* `hyperloom.inference_optimizer.breakdown.package_session_artifacts` and the
+  `session_package` module are removed, with `ARCHIVE_DIRNAME`,
+  `PRIVATE_SESSION_SUBDIRS` and `archive_root` in
+  `hyperloom.inference_optimizer.session.paths`; importing them fails with
+  `ImportError`.
 
 ## Upgrading from 1.2.0
 

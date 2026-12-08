@@ -14,11 +14,9 @@ from .exporter import (
     write_minimal_final_json,
     write_minimal_final_report,
 )
-from .session_package import package_session_artifacts
 
 __all__ = [
     "build",
-    "package_session_artifacts",
     "patch_breakdown_close",
     "patch_breakdown_conc_sweep",
     "patch_breakdown_langfuse",
