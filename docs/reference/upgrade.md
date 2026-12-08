@@ -829,6 +829,26 @@ and all but `hosted run` take `--launch-info-file PATH`. `conc-sweep` did not pr
 script that reads the whole of stdout as the session directory must read its first line, or `session_dir` of the
 launch line.
 
+### Required: the PrimaTune predictor is removed
+
+FRAMEWORK_AGENT no longer asks a PrimaTune service for launch proposals, and
+the untested-proposal queue holds specialist proposals only.
+
+* `optimize --primatune-endpoint` and `--primatune-mode` are rejected with
+  `unrecognized arguments`: drop them.
+* `HYPERLOOM_PREDICTOR_ENDPOINT`, `HYPERLOOM_PREDICTOR_MODE` and
+  `HYPERLOOM_PREDICTOR_TIMEOUT_SEC` are no longer read and are silently
+  ignored, so drop them from scripts and `.env`.
+* A specialist delegate's `primatune_mandate_id` is no longer resolved: the
+  dispatch runs on the `task_description` it carries, and the
+  `unknown_primatune_mandate` denial no longer occurs.
+* `state.json` drops `predictor_asked_keys`; a file an earlier build wrote
+  still loads, the key ignored. A FRAMEWORK event in `session_breakdown.json`
+  no longer records the producer `primatune` or a config-arm run for a
+  predictor answer.
+* `hyperloom.orchestrator.predictor` and `hyperloom.common.predictor_config`
+  are removed; importing them fails with `No module named`.
+
 ## Upgrading from 1.2.0
 
 ### Required: finish sessions started by 1.2.0 before upgrading

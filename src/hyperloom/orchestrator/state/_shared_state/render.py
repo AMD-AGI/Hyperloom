@@ -72,7 +72,6 @@ class _ProposalRound(NamedTuple):
     """The attribution a specialist round stamps onto every proposal it produced."""
 
     domain: str
-    priority: int
     task_id: str
     provenance: str
     kb_read_id: str
@@ -80,15 +79,12 @@ class _ProposalRound(NamedTuple):
 
 
 def _round_attribution(entry: dict[str, Any]) -> _ProposalRound:
-    """Read one specialist round's attribution. ``provenance`` defaults to its domain: a proposal cannot choose it."""
-    from hyperloom_common.coerce import to_int
-
+    """Read one specialist round's attribution. ``provenance`` is its domain's: a proposal cannot choose it."""
     domain = str(entry.get("domain") or "?").removesuffix("_specialist")
     return _ProposalRound(
         domain=domain,
-        priority=to_int(entry.get("priority"), default=0),
         task_id=str(entry.get("task_id") or "")[:8],
-        provenance=str(entry.get("provenance") or f"specialist:{domain}"),
+        provenance=f"specialist:{domain}",
         kb_read_id=str(entry.get("kb_read_id") or ""),
         kb_rendered_refs=list(entry.get("kb_rendered_refs") or []),
     )
@@ -125,11 +121,8 @@ def _trace_health_warnings_suffix(blob: dict[str, Any]) -> str:
     return f" warnings=[{'; '.join(rendered)}]"
 
 
-def untested_proposal_line(row: dict[str, Any], *, why_chars: int | None = 80) -> str:
-    """Render one ``untested_proposal_rows`` row, marking each field it carries.
-
-    ``why_chars`` bounds the reason; ``None`` shows a reason its producer has already bounded in full.
-    """
+def untested_proposal_line(row: dict[str, Any]) -> str:
+    """Render one ``untested_proposal_rows`` row, marking each field it carries."""
     parts = [f"• {row['name']} [{row['domain']}]"]
     if row["atomic"]:
         parts.append("ATOMIC")
@@ -143,7 +136,7 @@ def untested_proposal_line(row: dict[str, Any], *, why_chars: int | None = 80) -
         parts.append("-envs=" + ",".join(row["unset_envs"]))
     if row["args_mode"] == "replace":
         parts.append("mode=replace")
-    reason = row["reason"].replace("\n", " ").strip()[:why_chars].rstrip()
+    reason = row["reason"].replace("\n", " ").strip()[:80].rstrip()
     if reason:
         parts.append(f"why={reason}")
     return _flatten_for_prompt(" ".join(parts))
@@ -363,10 +356,9 @@ class _RenderMixin:
     def untested_proposal_rows(self) -> list[dict[str, Any]]:
         """Executable proposals from this cycle that no explore round has benched.
 
-        Ordered by round ``priority`` (predictor rounds set one, specialist rounds
-        do not), then most recent. A row's ``provenance`` is its
-        round's, ``specialist:<domain>`` unless the round's recorder set one; a
-        proposal cannot choose it, since a specialist writes its own proposals.
+        Most recent round first. A row's ``provenance`` is its round's,
+        ``specialist:<domain>``; a proposal cannot choose it, since a specialist
+        writes its own proposals.
         """
         from hyperloom_common.coerce import to_int
 
@@ -374,7 +366,7 @@ class _RenderMixin:
 
         cycle = to_int(self.macro_cycle, default=0)
         benched = self.benched_fingerprints()
-        ranked: list[tuple[int, int, dict[str, Any]]] = []
+        ranked: list[tuple[int, dict[str, Any]]] = []
         seen: set[str] = set()
         for order, entry in enumerate(self.specialist_rounds or []):
             if not isinstance(entry, dict) or to_int(entry.get("cycle"), default=0) != cycle:
@@ -392,25 +384,20 @@ class _RenderMixin:
                 seen.add(fingerprint)
                 row["fingerprint"] = fingerprint
                 _stamp_round_attribution(row, proposal, index, attribution)
-                ranked.append((attribution.priority, order, row))
-        ranked.sort(key=lambda r: (-r[0], -r[1]))
-        return [row for _, _, row in ranked]
+                ranked.append((order, row))
+        ranked.sort(key=lambda r: -r[0])
+        return [row for _, row in ranked]
 
-    def to_untested_proposals_summary(
-        self, *, skip_provenance: str = "", in_grids: Collection[str] = (), carried: Collection[str] = ()
-    ) -> str:
+    def to_untested_proposals_summary(self, *, in_grids: Collection[str] = (), carried: Collection[str] = ()) -> str:
         """Render the specialist proposals still waiting for a benchmark slot.
 
         Args:
-            skip_provenance: Leave out the rows a producer with its own section renders.
             in_grids: Content fingerprints of the variants in queued or running explore grids. Such a row is
                 already on its way to a bench, so it is named rather than listed as waiting.
             carried: Content fingerprints of the variants finished automatic explore grids carried. Such a row
                 ended without a verdict and is not benched again, so it is named rather than listed as waiting.
         """
-        rows = [
-            row for row in self.untested_proposal_rows() if not skip_provenance or row["provenance"] != skip_provenance
-        ]
+        rows = self.untested_proposal_rows()
         waiting = [row for row in rows if row["fingerprint"] not in in_grids and row["fingerprint"] not in carried]
         held = [row["name"] for row in rows if row["fingerprint"] in in_grids]
         ended = [row["name"] for row in rows if row["fingerprint"] in carried and row["fingerprint"] not in in_grids]
