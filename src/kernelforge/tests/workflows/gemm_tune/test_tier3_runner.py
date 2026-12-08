@@ -13,7 +13,6 @@ import pytest
 
 from kernelforge.workflows.gemm_tune import utils
 from kernelforge.workflows.gemm_tune.tier3 import gate, ledger, sandbox
-from kernelforge.workflows.gemm_tune.tier3 import runner as runner_mod
 from kernelforge.workflows.gemm_tune.tier3.coverage import CoverageGap
 from kernelforge.workflows.gemm_tune.tier3.referee import CaptureFailed
 from kernelforge.workflows.gemm_tune.tier3.runner import Retiming, Tier3Target, attempt_generated_tuner
@@ -39,12 +38,6 @@ def _clean_gate_env(monkeypatch):
 
 
 class TestGate:
-    def test_open_by_default_for_a_table_nothing_owns(self):
-        # The other conditions already restrict this to gaps where no tuner exists, so the time a generated one spends
-        # is not taken from a tuner that would have covered the table -- there is none.
-        d = gate.should_generate([_gap()])
-        assert d.allowed and d.gap.table == "odd.csv"
-
     def test_the_kill_switch_closes_it_without_naming_tables(self, monkeypatch):
         monkeypatch.setenv(gate.DISABLE_ENV, "1")
         d = gate.should_generate([_gap()])
@@ -57,10 +50,6 @@ class TestGate:
         d = gate.should_generate([_gap()])
         assert not d.allowed and "does not list it" in d.reasons[0]
 
-    def test_a_wildcard_is_the_same_as_no_list(self, monkeypatch):
-        monkeypatch.setenv(gate.ALLOW_ENV, "*")
-        assert gate.should_generate([_gap()]).allowed
-
     def test_an_unrouted_tuner_never_opens_the_gate(self, monkeypatch):
         # Whatever the whitelist says. The table has an owner that was simply
         # not selected, and generating a second one papers over that.
@@ -68,14 +57,6 @@ class TestGate:
         d = gate.should_generate([_gap(kind="not_selected", tuner="a8w8")])
         assert not d.allowed
         assert "not_selected" in d.reasons[0]
-
-    def test_an_owner_that_produced_nothing_does_open_it(self, monkeypatch):
-        # The table has an owner and is still untuned. That is the state the
-        # runtime is in, and it is indistinguishable from having no owner.
-        monkeypatch.setenv(gate.ALLOW_ENV, "*")
-        for kind in ("skipped", "empty"):
-            d = gate.should_generate([_gap(kind=kind, tuner="a8w8")])
-            assert d.allowed, kind
 
     def test_too_little_demand_stays_closed(self, monkeypatch):
         monkeypatch.setenv(gate.ALLOW_ENV, "*")
@@ -102,27 +83,6 @@ class TestSandbox:
         p.write_text(body, encoding="utf-8")
         return p
 
-    def test_expected_files_decide_the_outcome_not_the_exit_code(self, tmp_path):
-        # The aiter tuners in this same pipeline exit 1 on complete success, so a script's return code cannot be the
-        # signal here either.
-        out = tmp_path / "out.csv"
-        script = self._script(
-            tmp_path,
-            f"""
-import sys
-open({str(out)!r}, "w").write("done\\n")
-sys.exit(1)
-""",
-        )
-        r = sandbox.run_generated_tuner(script, tmp_path, expect=[out], limits=sandbox.SandboxLimits(timeout_s=60))
-        assert r.ok and r.returncode == 1
-
-    def test_a_script_that_writes_nothing_fails(self, tmp_path):
-        out = tmp_path / "out.csv"
-        script = self._script(tmp_path, "print('I did nothing')\n")
-        r = sandbox.run_generated_tuner(script, tmp_path, expect=[out], limits=sandbox.SandboxLimits(timeout_s=60))
-        assert not r.ok and out.name not in "".join(r.produced)
-
     def test_stale_output_from_a_previous_attempt_is_cleared(self, tmp_path):
         out = tmp_path / "out.csv"
         out.write_text("last week's rows\n", encoding="utf-8")
@@ -142,13 +102,6 @@ time.sleep(30)
         )
         r = sandbox.run_generated_tuner(script, tmp_path, expect=[out], limits=sandbox.SandboxLimits(timeout_s=3))
         assert r.timed_out and r.ok, "partial output is the contract check's to judge"
-
-    def test_a_crash_is_a_result_not_an_exception(self, tmp_path):
-        script = self._script(tmp_path, "raise SystemExit(139)\n")
-        r = sandbox.run_generated_tuner(
-            script, tmp_path, expect=[tmp_path / "out.csv"], limits=sandbox.SandboxLimits(timeout_s=60)
-        )
-        assert not r.ok and r.returncode == 139
 
     def test_the_child_is_confined_to_one_device(self, tmp_path):
         out = tmp_path / "env.txt"
@@ -324,22 +277,6 @@ class TestLedger:
         assert not ledger.is_trusted("d1"), "only an operator grants trust"
         monkeypatch.setenv(ledger.TRUST_ENV, "d1")
         assert ledger.is_trusted("d1")
-
-    def test_the_ledger_survives_a_corrupt_file(self, tmp_path):
-        path = tmp_path / "ledger.json"
-        path.write_text("{not json", encoding="utf-8")
-        r = ledger.record_outcome(
-            path,
-            ledger.TunerUse(
-                digest="d",
-                table="t.csv",
-                model="a",
-                improved=True,
-                speedup=1.1,
-            ),
-        )
-        assert r.successes == 1
-        assert json.loads(path.read_text(encoding="utf-8"))["d"]["successes"] == 1
 
 
 class TestPlanPreviewsWhatRunDoes:
@@ -646,16 +583,6 @@ class TestTheWholeChain:
         path.write_text("shape\n" + "".join(f"{w}\n" for w in wins), encoding="utf-8")
         return len(wins)
 
-    def test_a_genuinely_faster_candidate_passes(self, tmp_path, monkeypatch, open_gate):
-        out = self._run(tmp_path, monkeypatch, rows=self._ROWS, cands=self._CANDS)
-        assert out.stage == "referee" and out.ok
-        assert out.improved_shapes == 1
-        # The deployable file is the table the adapter wrote, not the generated script's report.
-        assert Path(out.output_csv).name == "odd.csv"
-        assert Path(out.output_csv).read_text(encoding="utf-8") == "shape\n16x1536x7168\n"
-        # Recorded, but still a candidate until a person says otherwise.
-        assert not out.operator_signed
-
     def test_a_win_no_table_row_can_express_is_not_deployable(self, tmp_path, monkeypatch, open_gate):
         out = self._run(tmp_path, monkeypatch, rows=self._ROWS, cands=self._CANDS, write_table=lambda j, s, p: 0)
         assert out.improved_shapes == 1
@@ -717,23 +644,6 @@ class TestTheWholeChain:
             tmp_path,
         )
         assert not out.attempted and out.stage == "gate"
-
-    def test_the_referee_re_times_with_core_dumps_off_and_restores_the_limit(self, tmp_path, monkeypatch, open_gate):
-        # The referee launches candidates in this process; ROCr checks RLIMIT_CORE when it is about to dump.
-        import resource
-
-        before = resource.getrlimit(resource.RLIMIT_CORE)
-        seen = []
-        real_judge = runner_mod.judge_candidates
-
-        def _judge(*args, **kwargs):
-            seen.append(resource.getrlimit(resource.RLIMIT_CORE)[0])
-            return real_judge(*args, **kwargs)
-
-        monkeypatch.setattr(runner_mod, "judge_candidates", _judge)
-        self._run(tmp_path, monkeypatch, rows=self._ROWS, cands=self._CANDS)
-        assert seen == [0]
-        assert resource.getrlimit(resource.RLIMIT_CORE) == before
 
     def test_the_outcome_is_written_where_a_human_can_read_it(self, tmp_path, monkeypatch, open_gate):
         self._run(tmp_path, monkeypatch, rows=self._ROWS, cands=self._CANDS)

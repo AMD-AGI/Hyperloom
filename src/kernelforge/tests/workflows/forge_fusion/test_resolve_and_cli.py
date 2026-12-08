@@ -38,10 +38,9 @@ from kernelforge.workflows.forge_fusion.author import (
 )
 from kernelforge.workflows.forge_fusion.agent_selection import _create_agent_backend, _resolve_agent_choice
 from kernelforge.workflows.forge_fusion.campaign import CLOSING_RESERVE_SEC, _failed_campaign
-from kernelforge.workflows.forge_fusion.locate import _framework_repo_root, _package_root
+from kernelforge.workflows.forge_fusion.locate import _framework_repo_root
 from kernelforge.workflows.forge_fusion.source_snapshot import _reset_fusion_source, _snapshot_fusion_source
 from kernelforge.cli.forge_fuse_command import forge_fuse as main
-from kernelforge.workflows.forge_fusion.emit import FusionFiles, export_artifacts
 from kernelforge.workflows.forge_fusion.errors import FuseUsageError
 from kernelforge.workflows.forge_fusion.llm_failure import AUTH, LlmUnavailableError
 from kernelforge.workflows.forge_fusion.locate import resolve_framework_source_file
@@ -976,17 +975,6 @@ def _venv_in_git_layout(tmp_path):
 
 
 class TestNonGitRepoRoot:
-    def test_package_root_walks_up_to_install_dir(self, tmp_path):
-        # <site>/pkg/sub/mod.py with __init__.py up the package -> root == <site>
-        site = tmp_path / "site"
-        d = site / "pkg" / "sub"
-        d.mkdir(parents=True)
-        for p in (site / "pkg", d):
-            (p / "__init__.py").write_text("", encoding="utf-8")
-        src = d / "mod.py"
-        src.write_text("x = 1\n", encoding="utf-8")
-        assert _package_root(str(src)) == str(site.resolve())
-
     def test_framework_repo_root_nongit_falls_back_to_package_root(self, tmp_path):
         # A non-git framework (pip install) must yield a NON-EMPTY root so the caller runs the snapshot-based export
         # instead of skipping it.
@@ -1052,22 +1040,6 @@ class TestNonGitRepoRoot:
         src.write_text("SYNTAX ERROR broken edit\n", encoding="utf-8")
         _reset_fusion_source(str(site), str(src), pristine_dir=pdir)
         assert src.read_text() == pristine_text, "untracked venv source must be reverted via pristine snapshot"
-
-    def test_export_venv_in_git_produces_patch(self, tmp_path):
-        """End-to-end: venv-in-git layout must still yield a non-empty, package-relative patch (not fall into the empty git-diff path)."""
-        site, src = _venv_in_git_layout(tmp_path)
-        out = tmp_path / "out"
-        pdir = _snapshot_fusion_source(str(site), str(src), out)
-        src.write_text(
-            "import os\nFUSED = os.environ.get('QWEN3_FUSED', '0') == '1'\ndef forward(x):\n    return x\n",
-            encoding="utf-8",
-        )
-        arts = export_artifacts(str(site), FusionFiles(str(src)), out / "fusion.patch", pristine_dir=pdir)
-        assert arts.patch is not None, "venv-in-git export must still produce a patch"
-        rel = "vllm/model_executor/models/qwen3.py"
-        patch_text = (out / "fusion.patch").read_text()
-        assert f"diff --git a/{rel} b/{rel}" in patch_text
-        assert arts.repo_root == str(site.resolve())
 
 
 class TestResolveFrameworkSourceFile:

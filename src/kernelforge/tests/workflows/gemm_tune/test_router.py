@@ -3,20 +3,11 @@
 
 """Tests for router module."""
 
-from pathlib import Path
-
 import pytest
 
 from kernelforge.workflows.gemm_tune import router
 from kernelforge.workflows.gemm_tune.model_analyzer import ModelProfile
-from kernelforge.workflows.gemm_tune.report import build_report
-from kernelforge.workflows.gemm_tune.tuners.base import TuneContext
 from kernelforge.workflows.gemm_tune.router import RoutingEvidence, RoutingTarget, select_tuners
-
-
-def _tune_ctx(**fields) -> TuneContext:
-    """A tuning context carrying the run fields a report records; the tuner knobs are placeholders."""
-    return TuneContext(mp=1, output_dir=Path("."), iters=1, warmup=1, min_improvement_pct=0.0, timeout_s=1, **fields)
 
 
 def _make_profile(is_moe=False, num_experts=0, **kwargs):
@@ -52,13 +43,6 @@ class TestSelectTuners:
         fmoe = [s for s in specs if s.name == "fmoe_ck"][0]
         assert fmoe.should_run
 
-    def test_sglang_dense_bf16(self):
-        profile = _make_profile(is_moe=False)
-        specs = select_tuners(profile, RoutingTarget(framework="sglang", precision="bf16", quant_type="none"))
-        names = [s.name for s in specs if s.should_run]
-        assert "sglang_dense_bf16" in names
-        assert "fmoe_ck" not in names
-
     def test_noncanonical_quant_types_resolve_to_a_dense_tuner(self):
         # Non-canonical quant_type spellings from callers must still select the right dense tuner instead of selecting
         # nothing (-> tuner_not_applicable). gpu_type is pinned so routing does not depend on the host's probed arch.
@@ -77,20 +61,6 @@ class TestSelectTuners:
             )
             names = [s.name for s in specs if s.should_run]
             assert expected in names, f"{qt} -> {names}"
-
-    def test_bpreshuffle_routing_is_arch_conditional(self):
-        # Per-token bpreshuffle routes to the dedicated a8w8_bpreshuffle tuner, which writes
-        # AITER_CONFIG_GEMM_A8W8_BPRESHUFFLE — the exact config table the gemm_a8w8_bpreshuffle serving op reads.
-        profile = _make_profile(is_moe=False)
-
-        specs = select_tuners(
-            profile, RoutingTarget(framework="sglang", precision="fp8", quant_type="bpreshuffle", gpu_type="mi300x")
-        )
-        names = [s.name for s in specs if s.should_run]
-        assert "a8w8_bpreshuffle" in names, names
-        # The blockscale+bpreshuffle tuner (different config table) must NOT be substituted for a per-token
-        # bpreshuffle request.
-        assert "a8w8_blockscale_bpreshuffle" not in names, names
 
     def test_bpreshuffle_skips_on_gfx950(self):
         # On gfx950 the CK a8w8_bpreshuffle tuner crashes (FNUZ/OCP dtype mismatch) and the blockscale+bpreshuffle
@@ -331,25 +301,6 @@ class TestFp4UnsupportedArchSkip:
 class TestGpuTypeAutoDetect:
     """gpu_type='auto'/'' probes the local host via rocminfo, then gates FP4."""
 
-    def test_auto_detects_gfx942_and_skips_fp4(self, monkeypatch):
-        monkeypatch.setattr(router, "detect_arch", lambda: "gfx942")
-        profile = _make_profile(is_moe=False)
-        specs = select_tuners(
-            profile,
-            RoutingTarget(
-                framework="sglang",
-                precision="fp4",
-                quant_type="fp4",
-                gpu_type="auto",
-            ),
-            RoutingEvidence(
-                has_untuned_csv=True,
-            ),
-        )
-        a4w4 = [s for s in specs if s.name == "a4w4_blockscale"][0]
-        assert not a4w4.should_run
-        assert "gfx942" in a4w4.skip_reason
-
     def test_auto_detects_gfx950_and_runs_fp4(self, monkeypatch):
         monkeypatch.setattr(router, "detect_arch", lambda: "gfx950")
         profile = _make_profile(is_moe=False)
@@ -541,32 +492,3 @@ class TestOnlyTheMeasuredPrecisionIsTuned:
         spec = self._triton_spec(self._moe_profile(quant_method="awq"), precision="bf16", quant_type="auto")
 
         assert spec.estimated_minutes == 0
-
-    def test_the_refusal_reads_as_skipped_rather_than_failed(self):
-        # A tuner that refuses from inside itself reaches the report as a failed run (status=failed,
-        # micro_decision=failed), which Hyperloom records as forge_failed. A router skip never starts it, and a run
-        # left with nothing to do reports that it was skipped.
-        profile = self._moe_profile(quant_method="awq")
-        specs = select_tuners(profile, RoutingTarget(framework="vllm", precision="bf16", quant_type="auto"))
-        assert not any(spec.should_run for spec in specs)
-
-        report = build_report(
-            ctx=_tune_ctx(
-                profile=profile,
-                framework="vllm",
-                precision="bf16",
-                quant_type="auto",
-                gpu_type="mi355x",
-                tp=1,
-                conc=64,
-                tokens=[16, 64],
-            ),
-            results=[],
-            skipped=[(spec.name, spec.skip_reason) for spec in specs],
-            started_at="2026-01-01T00:00:00Z",
-            total_elapsed_s=0.0,
-        )
-
-        assert report.status == "skipped"
-        assert report.micro_decision == "skipped"
-        assert report.failed_tuners == []

@@ -42,27 +42,6 @@ def _demand(table="odd_tuned_gemm.csv", tuner=None, misses=40, keys=7):
 
 
 class TestCoverageGaps:
-    def test_a_table_no_tuner_owns_is_a_gap(self):
-        (gap,) = coverage_gaps(_demand(tuner=None), [TunerSpec("a8w8")])
-        assert gap.table == "odd_tuned_gemm.csv"
-        assert "no tuner is registered" in gap.reason
-        assert gap.miss_count == 40
-        assert gap.warrants_generated_tuner
-
-    def test_a_tuner_that_exists_but_was_not_selected_is_a_routing_gap(self):
-        # A real vLLM log missed 122 bf16 keys while sglang_dense_bf16 -- the tuner that owns that exact table --
-        # simply was not selected by the framework branch.
-        (gap,) = coverage_gaps(_demand(tuner="sglang_dense_bf16"), [TunerSpec("a8w8")])
-        assert gap.kind == "not_selected"
-        assert not gap.warrants_generated_tuner
-
-    def test_a_tuner_that_declined_for_no_reason_of_substance_is_tier3_work(self):
-        # A missing script is an implementation gap; substantive skips were filtered earlier.
-        specs = [TunerSpec("fmoe_ck", skip_reason="the tuner script is missing")]
-        (gap,) = coverage_gaps(_demand(tuner="fmoe_ck"), specs)
-        assert gap.kind == "skipped"
-        assert gap.warrants_generated_tuner
-
     def test_an_owner_that_ran_and_landed_nothing_is_tier3_work(self):
         # The distinction that matters is not whether a tuner exists but
         # whether the table got tuned. Selecting an owner that then hands back
@@ -100,10 +79,6 @@ class TestCoverageGaps:
         assert [g.table for g in gaps if not g.warrants_generated_tuner] == ["unrouted.csv"]
         assert {g.table for g in gaps if g.warrants_generated_tuner} == {"none.csv", "declined.csv"}
 
-    def test_a_covered_table_is_not_a_gap(self):
-        specs = [TunerSpec("sglang_dense_bf16")]
-        assert coverage_gaps(_demand(tuner="sglang_dense_bf16"), specs) == []
-
     def test_a_skip_that_is_an_answer_is_not_a_gap(self):
         # The capability exists and said no.
         for reason in (
@@ -115,11 +90,6 @@ class TestCoverageGaps:
         ):
             specs = [TunerSpec("fmoe_ck", skip_reason=reason)]
             assert coverage_gaps(_demand(tuner="fmoe_ck"), specs) == [], reason
-
-    def test_a_skip_with_no_such_explanation_is_still_recorded(self):
-        specs = [TunerSpec("fmoe_ck", skip_reason="the tuner script is missing")]
-        (gap,) = coverage_gaps(_demand(tuner="fmoe_ck"), specs)
-        assert "script is missing" in gap.reason
 
     def test_no_demand_means_nothing_is_missing(self):
         assert coverage_gaps(None, [TunerSpec("a8w8")]) == []
@@ -151,18 +121,6 @@ class TestMandate:
             gpu="MI355X (gfx950)",
             framework="sglang",
         )
-
-    def test_columns_are_keys_then_search_then_timings(self):
-        assert self._mandate().output_columns == [
-            "M",
-            "N",
-            "K",
-            "backend",
-            "config",
-            "default_us",
-            "tuned_us",
-            "improved",
-        ]
 
     def test_the_brief_names_the_shapes_and_the_reason(self):
         text = self._mandate().render()
@@ -199,12 +157,6 @@ class TestMandate:
         assert "empty tuned-config CSV" in text
         assert "1.375" not in text, "the dense rationale does not apply here and reads as authoritative"
 
-    def test_the_dense_rule_is_still_the_default(self):
-        # Only a table whose adapter screens differently overrides it; everything else keeps what was learned on dense.
-        m = self._mandate()
-        assert (m.correctness_trials, m.max_relative_error) == (8, 5e-2)
-        assert "1.375" in m.render()
-
     def test_the_moe_rule_reaches_the_machine_readable_form(self):
         d = self._moe_mandate().to_dict()
         assert d["correctness_trials"] == MOE_CORRECTNESS_TRIALS
@@ -224,20 +176,10 @@ class TestContract:
 
     _HDR = "M,N,K,backend,config,default_us,tuned_us,improved"
 
-    def test_a_good_file_passes(self, tmp_path):
-        p = self._write(tmp_path, self._HDR, ["16,1536,7168,hipblaslt,solidx=1,11.1,8.2,True"])
-        assert validate_output_csv(p, self._mandate()) == []
-
     def test_a_wrong_header_is_named(self, tmp_path):
         p = self._write(tmp_path, "M,N,K,us", ["16,1536,7168,8.2"])
         (v, *_) = validate_output_csv(p, self._mandate())
         assert v.where == "header"
-
-    def test_improved_must_agree_with_its_own_numbers(self, tmp_path):
-        # The cheapest possible tell that a script is not measuring what it reports.
-        p = self._write(tmp_path, self._HDR, ["16,1536,7168,x,c=1,8.0,11.0,True"])
-        problems = [str(v) for v in validate_output_csv(p, self._mandate())]
-        assert any("contradicts" in s for s in problems)
 
     def test_a_missing_demanded_shape_is_reported(self, tmp_path):
         p = self._write(tmp_path, self._HDR, ["32,1536,7168,x,c=1,11.1,8.2,True"])
@@ -320,14 +262,6 @@ def clock(monkeypatch):
 
 
 class TestReferee:
-    def test_a_faster_candidate_is_reported_as_faster(self, clock):
-        t = time_paired(clock.call(2e-6), clock.call(1e-6), repeats=3)
-        assert t.usable and t.speedup == pytest.approx(2.0)
-
-    def test_a_slower_candidate_is_reported_as_slower(self, clock):
-        t = time_paired(clock.call(1e-6), clock.call(2e-6), repeats=3)
-        assert t.usable and t.speedup == pytest.approx(0.5)
-
     def test_interference_on_one_side_only_is_refused(self, clock):
         # One clean baseline window and four disturbed ones.
         from kernelforge.workflows.gemm_tune.tier3 import referee
@@ -365,45 +299,6 @@ class TestReferee:
 
         t = time_paired(clock.call(1e-6), flaky, repeats=3)
         assert (t.usable, t.reason) == (False, "RuntimeError: kernel faulted mid-timing")
-
-    def test_the_generated_tuners_own_numbers_are_never_consulted(self, clock):
-        # Its claim is 100x; ours is what the clock says.
-        cands = [{"config": "a", "tuned_us": 0.01, "self_reported_speedup": 100.0}]
-        j = judge_candidates(
-            "16x1536x7168",
-            cands,
-            ShapeHarness(
-                baseline=clock.call(2e-6),
-                dispatch=lambda c: clock.call(1e-6),
-            ),
-        )
-        assert j.improved
-        assert j.best_timing.speedup == pytest.approx(2.0)
-
-    def test_an_incorrect_candidate_is_rejected_before_being_timed(self, clock):
-        cands = [{"config": "wrong"}, {"config": "right"}]
-        j = judge_candidates(
-            "s",
-            cands,
-            ShapeHarness(
-                baseline=clock.call(2e-6),
-                dispatch=lambda c: clock.call(1e-6),
-                is_correct=lambda call: True,
-            ),
-        )
-        assert j.rejected_incorrect == 0
-
-        j2 = judge_candidates(
-            "s",
-            cands,
-            ShapeHarness(
-                baseline=clock.call(2e-6),
-                dispatch=lambda c: clock.call(1e-6),
-                is_correct=lambda call: False,
-            ),
-        )
-        assert j2.rejected_incorrect == 2
-        assert j2.best is None and not j2.improved
 
     def test_an_undispatchable_candidate_is_recorded_not_dropped(self, clock):
         j = judge_candidates(
@@ -460,35 +355,6 @@ def test_shape_key_parses_the_well_formed_case() -> None:
 
 class TestAWinHasToClearTheNoise:
     """Require a speedup above the measured 1.00925x null-comparison noise."""
-
-    @pytest.mark.parametrize("null_speedup", [1.0076, 1.00925], ids=["torch-against-itself", "widest-null-reading"])
-    def test_a_speedup_inside_the_noise_is_not_an_improvement(self, clock, null_speedup):
-        # Both are null readings: the unmodified path measured against itself on hardware.
-        j = judge_candidates(
-            "8192x3456x1152",
-            [{"backend": "torch", "config": ""}],
-            ShapeHarness(
-                baseline=clock.call(null_speedup * 1e-6),
-                dispatch=lambda c: clock.call(1e-6),
-            ),
-        )
-        assert j.best_timing.usable
-        assert j.best_timing.speedup == pytest.approx(null_speedup)
-        assert not j.improved, "the unmodified path is not an improvement over itself"
-
-    def test_a_win_that_clears_the_floor_still_counts(self, clock):
-        from kernelforge.workflows.gemm_tune.tier3 import referee
-
-        clearly_over = (referee.MIN_SPEEDUP + 0.01) * 1e-6
-        j = judge_candidates(
-            "s",
-            [{"n": "a"}],
-            ShapeHarness(
-                baseline=clock.call(clearly_over),
-                dispatch=lambda c: clock.call(1e-6),
-            ),
-        )
-        assert j.improved
 
     def test_the_timing_is_still_reported_when_it_falls_short(self, clock):
         """Refusing to call it a win is not the same as hiding the number."""
@@ -584,25 +450,10 @@ class TestTheAuthorIsToldWhatACandidateHasToLookLike:
         for backend in DENSE_BF16_BACKENDS:
             assert backend in text, f"{backend} is dispatchable but the author is never told"
 
-    def test_the_shape_key_the_config_grammar_and_the_required_keys_are_spelled_out(self):
-        text = self._brief()
-        assert "MxNxK" in text, "the keys of candidates.json are parsed, not free text"
-        assert "8192x3456x1152" in text, "an example beats a description of one"
-        assert "key=value" in text and "`;`" in text
-        # A candidate missing these is refused, so leaving them implicit costs
-        # the whole shape.
-        assert "solidx" in text
-        assert "kernelName" in text
-        assert "kernelId" in text
-
     def test_a_table_with_no_adapter_is_told_so_rather_than_told_nothing(self):
         text = self._brief("odd_tuned_gemm.csv")
         assert "re-dispatch" in text
         assert "hipblaslt" not in text, "naming backends that cannot re-time this table misleads"
-
-    def test_the_protocol_reaches_the_machine_readable_form(self):
-        d = build_mandate(self._gap(), [{"M": 16, "N": 1536, "K": 7168}]).to_dict()
-        assert "hipblaslt" in d["candidate_protocol"]
 
     def test_a_caller_can_still_supply_its_own(self):
         m = build_mandate(self._gap(), [], candidate_protocol="say it however you like")

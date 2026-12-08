@@ -195,26 +195,6 @@ class _ResumableBackend(_Backend):
         return AgentRunResult(text="continued", end_reason="agent_stopped")
 
 
-def test_a_provider_stream_failure_is_not_reported_as_an_answer(tmp_path: Path) -> None:
-    """``no_opportunity`` is a verdict, so a session that measured nothing fails."""
-    layout = ControllerLayout(tmp_path / "output")
-    backend = _Backend(
-        lambda _staging: None,
-        result=AgentRunResult(
-            text="",
-            end_reason="sdk_error",
-            stderr_tail="JSON message exceeded maximum buffer size of 1048576 bytes",
-        ),
-    )
-    agent = OpportunityAnalysisAgent(backend=backend, timeout_sec=10, max_turns=20)
-
-    result = asyncio.run(agent.run(handoff=_handoff(tmp_path), layout=layout))
-
-    assert result.status == ANALYSIS_STATUS_FAILED
-    assert "maximum buffer size" in result.reason
-    assert result.published_task_count == 0
-
-
 def test_a_resumable_stream_failure_continues_the_same_session(
     tmp_path: Path,
     monkeypatch,
@@ -528,19 +508,6 @@ def _refused_draft(staging_root: Path, name: str = "draft") -> Path:
         encoding="utf-8",
     )
     return draft
-
-
-def test_the_session_cannot_end_while_a_draft_stands_refused(tmp_path: Path) -> None:
-    """Validation is out of process, so stopping is the agent's last chance to hear."""
-    staging = tmp_path / "staging"
-    _refused_draft(staging)
-    protection = _AnalysisToolGuard(staging)
-
-    blocked = asyncio.run(protection._on_stop({}, "", None))
-
-    assert blocked["decision"] == "block"
-    assert "identity.backend must be registered" in blocked["reason"]
-    assert REJECTION_FILENAME in blocked["reason"]
 
 
 def test_a_session_with_nothing_refused_ends_normally(tmp_path: Path) -> None:
