@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import re
 import shlex
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -307,6 +307,34 @@ def canonical_flag_name(flag: str) -> str:
     return flag.lstrip("-").lower().replace("_", "-")
 
 
+# SGLang 1.0 rejects ``--disable-cuda-graph`` at argument parsing; the two flags below switch the graphs off.
+SGLANG_DISABLE_GRAPH_FLAGS = ("--disable-decode-cuda-graph", "--disable-prefill-cuda-graph")
+_SGLANG_LEGACY_DISABLE_GRAPH_FLAG = "--disable-cuda-graph"
+
+
+def sglang_graph_disabled(flags: Iterable[str]) -> bool:
+    """True when ``flags`` leave SGLang no cuda graph: the legacy flag, or both split flags."""
+    names = {canonical_flag_name(flag) for flag in flags}
+    if canonical_flag_name(_SGLANG_LEGACY_DISABLE_GRAPH_FLAG) in names:
+        return True
+    return {canonical_flag_name(flag) for flag in SGLANG_DISABLE_GRAPH_FLAGS} <= names
+
+
+# SGLang 1.0 rejects ``--enable-dp-attention`` at argument parsing; DP attention is ``--attn-dp-size <n>``.
+SGLANG_ATTENTION_DP_FLAGS = ("--attn-dp-size", "--attention-data-parallel-size")
+DP_ATTENTION_SWITCH = "--enable-dp-attention"
+_ATTENTION_DP_NAMES = frozenset(canonical_flag_name(flag) for flag in SGLANG_ATTENTION_DP_FLAGS)
+
+
+def attention_dp_size(occurrences: list[tuple[str, str]]) -> int | None:
+    """The attention data-parallel size ``occurrences`` set, as the last spelling gives it; ``None`` when they set none
+    or a value that is no count."""
+    value = last_alias_value(occurrences, _ATTENTION_DP_NAMES)
+    if value is None or not value.isdigit():
+        return None
+    return int(value)
+
+
 def flag_occurrences(server_args: str | None) -> list[tuple[str, str]]:
     """Every flag a composed launch spells, in order, as ``(name, value)``; ``""`` for a bare flag.
 
@@ -430,10 +458,13 @@ def normalize_argv(argv: Sequence[str]) -> tuple[str, ...]:
 
 
 __all__ = [
+    "DP_ATTENTION_SWITCH",
     "OptionOccurrence",
+    "SGLANG_ATTENTION_DP_FLAGS",
     "SPECULATIVE_CONFIG_FLAG",
     "SPECULATIVE_CONFIG_KEY_PREFIX",
     "argv_flag_occurrences",
+    "attention_dp_size",
     "canonical_flag_name",
     "compact_json_server_args",
     "flag_occurrences",

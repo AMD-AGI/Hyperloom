@@ -317,7 +317,7 @@ async def test_profile_exception_with_capture_signature_fails_without_escalating
     assert result["status"] == "failed"
     assert result["error_class"] == "profile_cuda_graph_capture_config_failed"
     assert len(seen) == 1
-    assert "--disable-cuda-graph" not in str(seen[0].get("base_extra_args", ""))
+    assert "--disable-decode-cuda-graph" not in str(seen[0].get("base_extra_args", ""))
 
 
 # PRELUDE output-name branch
