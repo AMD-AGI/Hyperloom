@@ -12,6 +12,11 @@ dedicated workspace, open that directory in Claude Code or Codex and
 install the wheel into the current directory with `pip install --target .`. The
 source-clone path is kept at the end for developers and manual debugging.
 
+```{note}
+If you are upgrading an existing Hyperloom installation rather than starting
+fresh, see the [upgrade guide](../reference/upgrade.md) instead.
+```
+
 ## Pip install (recommended)
 
 This is the recommended path to install and get started with Hyperloom. The
@@ -474,3 +479,21 @@ Then run all Hyperloom commands inside that container with
 `docker exec -w "$REPO_ROOT" "${HYPERLOOM_CONTAINER_NAME:-hyperloom-local}" ...`,
 using `PYTHONPATH="$REPO_ROOT/src"` so the source checkout is importable. Use the
 same launch prompt as bare metal above.
+
+## Uninstall
+
+Hyperloom does not ship a dedicated uninstall command. The table below lists
+what setup creates and how to remove each piece.
+
+| What | How to remove |
+|---|---|
+| **Workspace** (pip install mode) | Delete the workspace directory. It holds all installed wheel files, `.env`, the setup skill under `.claude/skills/` (Claude Code) or `.agents/skills/` (Codex), and the dependency and tool cache under `.cache/`. |
+| **Session artifacts** | If `USER_DATA_PATH` points outside the workspace, delete that directory separately. It holds logs, run data, and session files. |
+| **vLLM virtual environment** (bare metal) | Delete the path recorded in `VLLM_VENV_ROOT`. |
+| **rocprof-compute virtual environment** (bare metal) | `sudo rm -rf "${ROCPC_VENV:-/opt/rocprof-compute-venv}"` |
+| **Kernel-agent env file** | Holds LLM credentials. Delete the `hyperloom-<uid>-*` directory under `$TMPDIR` (default `/tmp`). `install.sh` created it at `${TMPDIR:-/tmp}/hyperloom-<uid>-<key>/`. |
+| **Docker container** (Docker mode) | `docker stop "${HYPERLOOM_CONTAINER_NAME:-hyperloom-local}" && docker rm "${HYPERLOOM_CONTAINER_NAME:-hyperloom-local}"` |
+
+The ROCm profiler hotfix that bare-metal setup applies to `/opt/rocm/lib` and
+the active PyTorch wheel is in-place and has no corresponding rollback command.
+Reinstalling the ROCm package or the torch wheel restores the original files.

@@ -26,7 +26,7 @@ candidate kernels then happens inside GEAK's Workflows on the on-box GPUs.
 ## Role in Hyperloom
 
 Hyperloom uses GEAK as the whole-pipeline e2e delegate when
-`KERNEL_OPT_BACKEND_ORDER=geak` (the bare-metal default). In this mode the
+`KERNEL_OPT_BACKEND_ORDER=geak` (the default for every framework). In this mode the
 orchestrator hands the optimization workload to
 `src/hyperloom/orchestrator/kernel/geak_runner.py`, which resolves the
 GEAK checkout and launches GEAK's e2e runner (`interface/run_e2e.py`) with the

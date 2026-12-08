@@ -488,8 +488,10 @@ Earlier launchers might have waited for the Coordinator to emit a
 
 ### Recommended: review the `KERNEL_OPT_BACKEND_ORDER` default
 
-Bare-metal installs now default `KERNEL_OPT_BACKEND_ORDER` to `geak`. If you
-had a custom order hard-coded, confirm it is still intentional.
+An unset or blank `KERNEL_OPT_BACKEND_ORDER` now resolves to `geak` for every
+framework. Bare-metal setup preserves an existing nonempty value in `.env`
+without overwriting it. If you have a custom value hard-coded, confirm it is
+still intentional.
 
 ### Recommended: set `INFERENCE_OPTIMIZER_RESCUE_PATHS` if you use model-specific benchmark scripts
 

@@ -1,6 +1,6 @@
 .. meta::
    :description: Compatibility matrix for Hyperloom: supported AMD Instinct GPUs, inference frameworks (SGLang, vLLM, Atom, xDiT), container images, and component dependencies.
-   :keywords: Hyperloom, compatibility, AMD Instinct, MI300X, MI325X, MI355X, SGLang, vLLM, Atom, xDiT, ROCm, container images, GPU support
+   :keywords: Hyperloom, compatibility, AMD Instinct, MI300X, MI325X, MI355X, SGLang, vLLM, Atom, ROCm, container images, GPU support
 
 ******************************
 Hyperloom compatibility matrix
@@ -56,6 +56,18 @@ The following table lists the minimum requirements for running Hyperloom.
 +---------------------+--------------------------------------------------------+
 | Kernel Languages    | HIP, Triton, FlyDSL                                    |
 +---------------------+--------------------------------------------------------+
+
+.. note::
+
+  The R9700 and R9600D SGLang entries and the R9600D vLLM entry are based on
+  downstream single-GPU runs of Qwen3.5-9B in BF16 at concurrency 15. These runs
+  do not validate this revision on both boards or cover other workloads.
+
+  Hyperloom keeps no list of supported GPUs. It reads each card's architecture,
+  compute units, memory and clocks from ``amd-smi static`` at session start, so
+  a GPU outside this table runs too, untested: with no recipe tuned for it and
+  no default launch row for its architecture, the framework starts from its
+  untuned fallback launch.
 
 Component support matrix
 ========================
@@ -157,7 +169,7 @@ mirror, set the registry prefix accordingly.
      - MI355X (verified); MI300X / MI325X untested
 
 The images default to ``/bin/bash``, which exits at once in a detached
-container, so override the entrypoint (for example ``--entrypoint tail``) when
+container, and the vLLM image's entrypoint is ``vllm serve``, so override the entrypoint (for example ``--entrypoint tail``) when
 starting a long-running Hyperloom container.
 
 The ``rocm/vllm`` image serves an installed wheel, so ``install.sh`` turns its

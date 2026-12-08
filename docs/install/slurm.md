@@ -34,10 +34,17 @@ The ready-to-use scripts ship under
 | `submit.sh` | Generic submitter: validates the model key, wires the config dir, applies cluster overrides, and submits one job per model. |
 | `submit-vultr.sh` | Preset wrapper (MI355X / docker / `/mnt/vast`) around `submit.sh`. Copy and adapt for your own cluster. |
 | `run_hyperloom.sbatch` | The job body: starts the container, sets the gateway host alias, mounts the CA bundle, installs the optimizer, and launches the backend. |
-| `models.tsv` | Model table (key / repo / framework / image / TP / precision / ISL / OSL / concurrency / model-class / max-hours / target-gain / EP size). `ep_size` is optional: it trails `target-gain`, and an absent value keeps expert parallelism at 1. |
+| `models.tsv` | Model table (key / repo / gpu_type / framework / image / TP / precision / ISL / OSL / concurrency / model-class / max-hours / target-gain / EP size). `ep_size` is optional: it trails `target-gain`, and an absent value keeps expert parallelism at 1. |
 | `proxy.env.template` | Gateway connectivity profile. Copy to `proxy.env` and fill in before use. |
 
 ---
+
+```{note}
+If you are updating an existing Slurm setup to a new Hyperloom release, see
+the [upgrade guide](../reference/upgrade.md) for per-version migration steps.
+In-flight jobs run to completion under the version that submitted them; replace
+the scripts and re-run `submit.sh` for new jobs.
+```
 
 ## Prerequisites
 
@@ -82,7 +89,7 @@ Copy the template and fill it in:
 cp proxy.env.template proxy.env
 ```
 
-In `proxy.env`, replace the three `ak-REPLACE_ME` placeholders with your SaFE API
+In `proxy.env`, replace the two `ak-REPLACE_ME` placeholders with your SaFE API
 key (issued from the Primus-SaFE LLM Gateway page), and set `HL_HOST_ALIAS_IP` to
 your gateway jump-host IP if the domain does not resolve on compute nodes.
 `run_hyperloom.sbatch` reads `proxy.env` (not the template) from the same
@@ -321,6 +328,24 @@ flowchart LR
     D --> E[GPU-type casing]
     E --> F[Orchestration-model allowlist]
 ```
+
+---
+
+## Uninstall
+
+Hyperloom does not ship a dedicated uninstall command. Remove the pieces the
+Slurm setup created:
+
+- **Scripts**: Delete the `slurm/` directory from the shared mount, or the
+  full Hyperloom source checkout if you staged one with `--source-dir`.
+- **Credentials**: Delete `proxy.env`. It holds LLM API keys.
+- **Job artifacts**: Delete per-job directories under `$HL_DATA_ROOT`
+  (default `<shared-mount>/hyperloom-slurm`). Each job writes a
+  `<model_key>/<CLAW_SESSION_ID>/` directory there.
+- **Job output files**: Delete `hyperloom-hl-*.out` files from the directory
+  you ran `submit.sh` from.
+- **Cached container images**: On each compute node, run
+  `docker rmi <image>` for each image listed in `models.tsv`.
 
 ---
 
