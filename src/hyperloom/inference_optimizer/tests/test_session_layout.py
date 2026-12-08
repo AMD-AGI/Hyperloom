@@ -168,12 +168,6 @@ def test_make_session_dir_overwrites_stale_pin(tmp_path, monkeypatch):
     assert paths.session_dir() == sd2
 
 
-def test_runtime_dir_is_workspace_shared(tmp_path, monkeypatch):
-    """runtime/ lives under workspace_root, not the per-session subdir."""
-    monkeypatch.setenv(paths.ENV_USER_DATA_PATH, str(tmp_path))
-    assert paths.runtime_dir() == tmp_path / "runtime"
-
-
 def test_write_manifest_writes_v1_schema(tmp_path, monkeypatch):
     monkeypatch.setenv(paths.ENV_USER_DATA_PATH, str(tmp_path))
     sd = paths.make_session_dir()

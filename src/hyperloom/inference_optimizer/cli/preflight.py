@@ -70,8 +70,8 @@ from .credentials import (
     _validate_credentials,
 )
 from ..session.paths import (
-    DEFAULT_SESSION_DIR,
     ENV_USER_DATA_PATH,
+    default_workspace_root as _default_workspace_root,
     session_dir as _session_dir_resolve,
     workspace_root as _workspace_root_resolve,
 )
@@ -503,7 +503,7 @@ def _emit_preflight_diagnostics(
         f"  session_dir         = {_session_dir_resolve()}  "
         f"({ENV_USER_DATA_PATH}="
         f"{os.environ.get(ENV_USER_DATA_PATH, '<unset>')}, "
-        f"default={DEFAULT_SESSION_DIR})"
+        f"default={_default_workspace_root()})"
     )
     print(f"  benchmark_python    = {benchmark_python}")
     print(f"  aiter jit cache     = {cache_line}")

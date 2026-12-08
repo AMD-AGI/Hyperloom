@@ -19,9 +19,6 @@ _script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=runtime_env.sh
 . "${_script_dir}/runtime_env.sh"
 REPO_ROOT="$(runtime_env_repo_root)"
-runtime_env_default_user_data_path || exit 1
-HYPERLOOM_RUNTIME_DIR="${HYPERLOOM_RUNTIME_DIR:-${USER_DATA_PATH}/runtime}"
-LOCAL_SETUP_ENV="${LOCAL_SETUP_ENV:-${HYPERLOOM_RUNTIME_DIR}/local-setup.env.sh}"
 
 usage() {
   cat <<'EOF'
@@ -58,9 +55,7 @@ while [ "$#" -gt 0 ]; do
       [ "$#" -ge 2 ] || { echo "[local-setup] ERROR: $1 requires PATH" >&2; exit 2; }
       shift
       USER_DATA_PATH="${1:-}"
-      HYPERLOOM_RUNTIME_DIR="${USER_DATA_PATH}/runtime"
       # Deps root stays pod-local and does NOT follow --session-dir.
-      LOCAL_SETUP_ENV="${HYPERLOOM_RUNTIME_DIR}/local-setup.env.sh"
       ;;
     --no-next-steps) PRINT_NEXT_STEPS=0 ;;
     -h|--help) usage; exit 0 ;;
@@ -69,6 +64,9 @@ while [ "$#" -gt 0 ]; do
   shift
 done
 
+runtime_env_default_user_data_path || exit 1
+HYPERLOOM_RUNTIME_DIR="${HYPERLOOM_RUNTIME_DIR:-${USER_DATA_PATH}/runtime}"
+LOCAL_SETUP_ENV="${LOCAL_SETUP_ENV:-${HYPERLOOM_RUNTIME_DIR}/local-setup.env.sh}"
 # Pod-local base for dependency checkouts. Keep it decoupled from
 # USER_DATA_PATH so shared (WekaFS) workspaces never collocate pod checkouts.
 # Exported so same-shell install.sh / optimize invocations resolve the same checkouts.

@@ -31,6 +31,9 @@ it.
   replaces `~/.cache` wherever Hyperloom and Forge keep per-user caches, and a
   blank `USER_DATA_PATH` counts as unset everywhere (the knowledge base read
   `" "` as a relative directory). See [Upgrade](reference/upgrade.md).
+- **`local_setup.sh --user-data-path` keeps an exported
+  `HYPERLOOM_RUNTIME_DIR`.** It reset the runtime dir (and `LOCAL_SETUP_ENV`)
+  to `<path>/runtime`, while without the flag an exported one was kept.
 - **A packaged workspace finds its `.env` without `REPO_ROOT`.** In a
   `pip install --target` workspace, a shell that did not export `REPO_ROOT`
   ran preflight with nothing from `.env`, and `install_baremetal.sh` read and

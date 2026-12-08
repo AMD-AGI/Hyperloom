@@ -70,16 +70,16 @@ PRIVATE_DB_DIR_PREFIX = "hyperloom-ledger-"
 #: own disk, so a run resumed in a new container (after a preemption, say) finds no database there.
 ENV_LEDGER_DIR = "HYPERLOOM_LEDGER_DIR"
 
-#: The workspace root and its ``runtime/``, where the installer puts what later steps source or run (GEAK litellm config,
-#: source mirrors): the group may enter and read them, only their owner may change them, so no other account can swap
-#: what a run uses. The session directory below the root, with its own ``runtime/`` (lock, ledger, breakdown), is
+#: The workspace root and its ``runtime/`` (the default ``HYPERLOOM_RUNTIME_DIR``, where the installer puts what later
+#: steps source or run): the group may enter and read them, only their owner may change them, so no other account can
+#: swap what a run uses. The session directory below the root, with its own ``runtime/`` (lock, ledger, breakdown), is
 #: ``2775`` instead.
 _INSTALL_OWNED_MODE = 0o2755
 
 # Workspace-shared layout (one copy per $USER_DATA_PATH), with each entry's mode. mkdir-ed by install.sh + reused for
 # every session_dir launched from this workspace.
 _WORKSPACE_SKELETON: dict[str, int] = {
-    "runtime": _INSTALL_OWNED_MODE,  # install-generated runtime state (GEAK litellm config, source mirrors)
+    "runtime": _INSTALL_OWNED_MODE,  # the default HYPERLOOM_RUNTIME_DIR: what the installer writes for later steps
     # Workspace-level KB root. What the accounts of a run write there is a marker nothing sources.
     "runtime/recipe_kb": SHARED_DIR_MODE,
     "logs": SHARED_DIR_MODE,  # launcher stdout (workspace-shared)
@@ -106,7 +106,7 @@ def default_workspace_root() -> Path:
 
 
 def workspace_root() -> Path:
-    """Operator-facing workspace root: ``$USER_DATA_PATH`` (else ``DEFAULT_SESSION_DIR``), regardless of layout mode."""
+    """Operator-facing workspace root: ``$USER_DATA_PATH``, else :func:`default_workspace_root`."""
     global _WARNED_NO_USER_DATA
     user_data = user_data_path()
     if user_data:
@@ -300,12 +300,6 @@ def asset_prompt_references_dir() -> Path:
     return asset_system_prompts_dir() / "references"
 
 
-# Workspace-/session-scoped artefact helpers.
-def runtime_dir() -> Path:
-    """``<workspace_root>/runtime/`` — workspace-shared writable runtime (GEAK litellm config, source mirrors)."""
-    return workspace_root() / "runtime"
-
-
 def tracelens_root() -> Path:
     """TraceLens checkout root, via :func:`resolve_dep_dir` (``$TRACELENS_ROOT`` else newest ``TraceLens@<sha>`` else bare)."""
     return resolve_dep_dir("TraceLens", "TRACELENS_ROOT")
@@ -364,7 +358,6 @@ __all__ = [
     "named_ledger_dir",
     "private_db_exists",
     "private_db_path_for",
-    "runtime_dir",
     "session_dir",
     "session_ledger_key",
     "shared_db_path_for",
