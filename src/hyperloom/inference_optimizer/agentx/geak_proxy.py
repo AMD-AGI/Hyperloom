@@ -35,6 +35,8 @@ _PROXY_OWNED_OPTIONS = frozenset(
         "--node-rank",
         "--dist-init-addr",
         "--enable-dp-attention",
+        "--attn-dp-size",
+        "--attention-data-parallel-size",
         "--enable-expert-parallel",
         "--decode-context-parallel-size",
         "--prefill-context-parallel-size",

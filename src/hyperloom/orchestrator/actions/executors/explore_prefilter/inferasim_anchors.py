@@ -31,6 +31,8 @@ import sys
 from pathlib import Path
 from typing import Any, Iterator
 
+from inference_suite.argv import SGLANG_ATTENTION_DP_FLAGS
+
 from . import inferasim_bridge as bridge
 from ._reuse import LAUNCH_UNPINNED
 from .inferasim_bridge import (
@@ -253,6 +255,7 @@ _PARALLEL_FLAGS = frozenset(
         "--data-parallel-size",
         "-dp",
         "--dp-size",
+        *SGLANG_ATTENTION_DP_FLAGS,
     }
 )
 

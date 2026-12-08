@@ -640,7 +640,7 @@ _ROWS = [
     ("sglang", {"gfx950"}, "--trust-remote-code --mem-fraction-static 0.8",
      {"SGLANG_USE_AITER": "1"}),
     ("sglang", {"gfx1151"},
-     "--trust-remote-code --mem-fraction-static 0.5 --attention-backend triton --disable-cuda-graph",
+     "--trust-remote-code --mem-fraction-static 0.5 --attention-backend triton --disable-decode-cuda-graph --disable-prefill-cuda-graph",
      {"SGLANG_USE_AITER": "0"}),
     ("sglang", {"gfx1201"},
      "--trust-remote-code --mem-fraction-static 0.9 --attention-backend triton",
