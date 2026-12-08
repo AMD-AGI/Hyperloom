@@ -10,7 +10,7 @@ requests; either takes ``--ep``, the expert-parallel size its server runs at, 1 
 ``--agentx-duration-sec``, the trace window its tests replay (the measuring harness's default when not given), and
 ``--agentx-objective``, the axis it is graded on (``p50_interactivity`` when not given, or
 ``total_token_throughput``), and ``inferencex`` refuses both. An agentx session serves its
-model in the image ``HYPERLOOM_ACTIVE_IMAGE_REF`` names, and a ``--model`` that is a directory is recorded by its
+model in the image the session runs on, and a ``--model`` that is a directory is recorded by its
 resolved path, which its benchmark pins. An operator environment whose ``HYPERLOOM_AGENTX`` says otherwise than
 ``--workload``, or that names a benchmark YAML in ``HYPERLOOM_BENCHMARK_CONFIG``, is refused.
 ``--boot-budget-sec`` (at most 6 h; the round raises the server's own start timeout above it) is how long, at least,
@@ -78,9 +78,11 @@ PRELUDE reads warm-start leads from and CLOSE writes the final recipe back to is
 names must be set and a writable directory (no path is assumed: each deployment names its own shared folder); a
 session's runners read the inference_suite staging from ``HYPERLOOM_RUNNER_CACHE``, this host's directory of the runner
 cache, which a session measured in hosted sandboxes must set and one on this machine's cards takes as ``/runner-cache``
-when unset and publishes the staging into once the session directory exists; the image the session runs on must be named by both
-``HYPERLOOM_ACTIVE_IMAGE_REF`` and ``HYPERLOOM_ACTIVE_IMAGE_DIGEST``; the application's inference_suite tool cache
-must hold a staging of the InferenceX client that verifies; the framework's package must be installed in the image;
+when unset and publishes the staging into once the session directory exists; the image the session runs on is named
+by both ``HYPERLOOM_ACTIVE_IMAGE_REF`` and ``HYPERLOOM_ACTIVE_IMAGE_DIGEST``, one of them alone is refused, and a
+session on this machine's cards given neither runs on the identity of its software stack, which must be probed in full
+(:mod:`~hyperloom_multibranch.scheduling.session_image`), while a hosted one is refused; the application's
+inference_suite tool cache must hold a staging of the InferenceX client that verifies; the framework's package must be installed in the image;
 and the agent CLI the specialists run must be installed. A canonical measurement that cannot be taken fails the command
 the same way once the session directory exists. The Experience KB ``HYPERLOOM_KB_URL`` names (none when unset) gives
 the briefs past sessions' tests and learnings and takes this session's at CLOSE;
@@ -144,6 +146,7 @@ from hyperloom.hosted.campaign import FLOW_CONC_SWEEP, MEASUREMENT_LOCAL, Campai
 from hyperloom.hosted.host_info import HostGroup, HostInfo, take_host_info
 from hyperloom.hosted.toolbox_inputs import ToolboxInputsError
 from hyperloom.inference_optimizer.session.paths import workspace_root
+from hyperloom.measure.pins import PinnedImage
 from hyperloom.measure.runner.cache_build import CacheBuildError
 from hyperloom.orchestrator.knowledge.remote_recipe.client import RemoteRecipeClient
 from hyperloom_multibranch.cli_options import (
@@ -213,6 +216,7 @@ from hyperloom_multibranch.scheduling.resumption import (
     persisted_run,
     resumable_run,
 )
+from hyperloom_multibranch.scheduling.session_image import pin_local_image, record_stack
 from hyperloom_multibranch.scheduling.session_environment import (
     EnvironmentIncomplete,
     hosted_runner_cache,
@@ -680,14 +684,27 @@ def _run_settings(args: argparse.Namespace, grant: HandedGrant | None) -> RunSet
     return settings
 
 
-def _start(settings: RunSettings, grant: HandedGrant | None, announce: SessionAnnouncer) -> int:
+def _start(
+    settings: RunSettings, grant: HandedGrant | None, announce: SessionAnnouncer, pinned: PinnedImage | None
+) -> int:
     if grant is None:
         ready = ready_session(settings.workload, load_peers)
     else:
         ready = hosted_ready_session(grant.host, settings.workload)
         _stop_before_grant_ends(grant.host)
     end = None if grant is None else grant_end(grant.host)
-    return run_session(settings, ready.peer_factory, ready.services, announce, end)
+    return run_session(settings, ready.peer_factory, ready.services, partial(_announce_new, announce, pinned), end)
+
+
+def _announce_new(
+    announce: SessionAnnouncer, pinned: PinnedImage | None, layout: SessionLayout, workload: Workload
+) -> None:
+    """``announce`` a new session, once the stack a session measured on this machine's cards runs on is recorded in
+    it."""
+
+    if pinned is not None:
+        record_stack(layout, pinned)
+    announce(layout, workload)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -728,6 +745,7 @@ def main(argv: list[str] | None = None) -> int:
     announce = partial(announce_session, launch_info_file=args.launch_info_file)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format=LOG_FORMAT)
     try:
+        pinned = None if grant is not None else pin_local_image(settings.workload.framework)
         if swept is not None:
             return conc_sweep(swept, settings, ready_session(settings.workload, load_peers), announce=announce)
         if persisted is not None:
@@ -737,7 +755,7 @@ def main(argv: list[str] | None = None) -> int:
             deadline = deadline_after_downtime(persisted.layout, Clock().now())
             require_specialist_reach(persisted.layout.branches)
             return resume(persisted, ready, deadline, None, announce)
-        return _start(settings, grant, announce)
+        return _start(settings, grant, announce, pinned)
     except (EnvironmentIncomplete, PeersUnavailable, CacheBuildError, ToolboxInputsError) as exc:
         print(f"{PROG}: cannot run a session, {exc}", file=sys.stderr)
         return EXIT_FAILED

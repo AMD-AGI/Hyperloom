@@ -69,10 +69,12 @@ from hyperloom.hosted.campaign import CampaignSpec, parse_campaign
 from hyperloom.hosted.tests.test_campaign import MINIMAL
 from hyperloom.common.outside_facts.rule_pack import rule_pack_identity
 from hyperloom.measure import compile as compile_module
-from hyperloom.measure import points
+from hyperloom.measure import points, stack_identity
 from hyperloom.measure.compile import PackageBase
+from hyperloom.measure.pins import ActiveImage
 from hyperloom.measure.points import PointError
 from hyperloom.measure.runner.cache_build import CacheBuildError
+from hyperloom.measure.stack_identity import StackIdentity
 from hyperloom.orchestrator.state.base_launch import frozen_base
 from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom_multibranch import cli
@@ -1245,20 +1247,56 @@ def test_a_tool_cache_without_the_staged_client_fails_loudly_before_creating_any
     assert not (tmp_path / "workspace").exists()
 
 
-@pytest.mark.usefixtures("ready_environment", "agent_cli")
-def test_an_unnamed_image_fails_loudly_before_creating_anything(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+#: The software stack of this machine, which a session whose launcher names no image runs on.
+STACK = StackIdentity("vllm", "0.9.0", {"python": "3.12.3", "vllm.version": "0.9.0", "vllm.record": "a" * 64})
+
+
+@pytest.fixture
+def unnamed_image(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The launcher names no image, and this machine's software stack is :data:`STACK`."""
+
     for name in IMAGE_VARS:
         monkeypatch.delenv(name)
+    monkeypatch.setattr(stack_identity, "stack_identity", lambda framework: STACK)
 
-    assert cli.main(["run", *WORKLOAD_ARGS]) == cli.EXIT_FAILED
+
+@pytest.mark.usefixtures("ready_environment", "agent_binaries", "unnamed_image")
+def test_a_local_run_whose_launcher_names_no_image_runs_on_the_stack_and_records_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO)
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path / "workspace"))
+    hosts: list[object] = []
+
+    def run_session(
+        settings: RunSettings, peer_factory: PeerFactory, services: object, announce: Callable, *_: object
+    ) -> int:
+        announce(SessionLayout(tmp_path / "MB-session"), settings.workload)
+        hosts.append(peer_factory.args[0])  # type: ignore[attr-defined]
+        return 0
+
+    monkeypatch.setattr(cli, "run_session", run_session)
+
+    assert cli.main(["run", *WORKLOAD_ARGS]) == 0
+
+    on_stack = ActiveImage(STACK.ref, STACK.digest)
+    assert [host.image for host in hosts] == [on_stack]  # type: ignore[attr-defined]
+    assert {name: os.environ[name] for name in IMAGE_VARS} == on_stack.env(), "every later reader reads the stack"
+    assert f"the session runs on the stack image {STACK.ref}@{STACK.digest}" in caplog.text
+    recorded = json.loads(SessionLayout(tmp_path / "MB-session").stack_identity.read_text())
+    assert recorded == {"ref": STACK.ref, "digest": STACK.digest, "facts": dict(STACK.facts)}
+
+
+@pytest.mark.usefixtures("ready_environment", "unnamed_image")
+def test_a_hosted_run_whose_launcher_names_no_image_fails_loudly_before_creating_anything(
+    handed: Started, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli.main(["run", *WORKLOAD_ARGS, "--measurement", "hosted"]) == cli.EXIT_FAILED
 
     captured = capsys.readouterr()
     assert "measurement image cannot be pinned" in captured.err and all(name in captured.err for name in IMAGE_VARS)
-    assert captured.out == ""
-    assert not any(tmp_path.iterdir())
+    assert captured.out == "" and not handed.sessions
+    assert not (tmp_path / "workspace").exists()
 
 
 def _codex_specialists(monkeypatch: pytest.MonkeyPatch, model: str) -> None:
