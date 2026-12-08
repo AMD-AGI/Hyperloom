@@ -216,7 +216,7 @@ def _run_session(settings: object) -> list[Path]:
     roots: list[Path] = []
     handlers = list(logging.getLogger().handlers)
     try:
-        cli.run_session(settings, None, None, roots.append)  # type: ignore[arg-type]
+        cli.run_session(settings, None, None, lambda layout, workload: roots.append(layout.root))  # type: ignore[arg-type]
     finally:
         for handler in set(logging.getLogger().handlers) - set(handlers):
             logging.getLogger().removeHandler(handler)
