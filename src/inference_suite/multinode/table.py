@@ -22,7 +22,12 @@ from typing import Any
 
 import yaml
 
-from inference_suite.argv import argv_flag_occurrences, canonical_flag_name, last_alias_value
+from inference_suite.argv import (
+    SGLANG_DISABLE_GRAPH_FLAGS,
+    argv_flag_occurrences,
+    canonical_flag_name,
+    last_alias_value,
+)
 
 #: The InferenceX commit whose ``amd_utils`` tables ``pd_table`` holds byte copies of.
 TABLE_REPO = "https://github.com/SemiAnalysisAI/InferenceX"
@@ -283,7 +288,7 @@ def _prefill_mode(row: Mapping[str, Any], query: TableQuery, chunk_names: Mappin
     flags = ["--mem-fraction-static", str(prefill.get("mem_fraction_static", 0.8)), "--max-running-requests", running]
     flags += ["--chunked-prefill-size", _formula(branch.get("chunked_prefill_size", 262144), chunk_names)]
     if _truthy(prefill.get("disable_cuda_graph", False)):
-        flags.append("--disable-cuda-graph")
+        flags += SGLANG_DISABLE_GRAPH_FLAGS
     else:
         flags += ["--cuda-graph-bs", *graph]
     if _truthy(prefill.get("disable_radix_cache", True)) and not query.agentic:

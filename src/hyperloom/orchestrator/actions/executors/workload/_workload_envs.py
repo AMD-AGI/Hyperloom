@@ -35,6 +35,7 @@ from hyperloom.common.visible_devices import mask_tokens
 from hyperloom.common.session_files import shared_options
 from hyperloom_common.coerce import to_str_list
 from hyperloom_common.io import atomic_write_text
+from inference_suite.argv import sglang_graph_disabled
 from hyperloom_common import gpu_card
 from hyperloom.common.perf_metric import DATASET_PATH_ENV, agentx_enabled
 from hyperloom.common.env_safety import (
@@ -98,13 +99,12 @@ _XDIT_EXTRA_ARGS_ENV = framework_registry.extra_args_env("xdit")
 # ``baseline``: that module imports this one, so the dependency only goes one
 # way.
 _SGLANG_PROFILE_CUDA_GRAPH_FLAG = "--enable-profile-cuda-graph"
-_SGLANG_DISABLE_CUDA_GRAPH_FLAG = "--disable-cuda-graph"
 
 
 def without_dead_cuda_graph_profile(tokens: list[str]) -> list[str]:
-    """SGLang server-arg ``tokens`` less ``--enable-profile-cuda-graph`` when ``--disable-cuda-graph`` leaves no
-    graph capture to profile."""
-    if _SGLANG_DISABLE_CUDA_GRAPH_FLAG not in tokens:
+    """SGLang server-arg ``tokens`` less ``--enable-profile-cuda-graph`` when the disable flags leave no graph
+    capture to profile."""
+    if not sglang_graph_disabled(tokens):
         return tokens
     return [token for token in tokens if token != _SGLANG_PROFILE_CUDA_GRAPH_FLAG]
 
@@ -560,9 +560,8 @@ def _settle_merged_server_args(bench: dict[str, Any], framework_env: str) -> Non
         if _kept != _sg_tokens:
             envs[framework_env] = " ".join(_kept)
             log.info(
-                "Dropping %s: %s is set, so there is no graph capture to profile.",
+                "Dropping %s: the cuda graph is disabled, so there is no graph capture to profile.",
                 _SGLANG_PROFILE_CUDA_GRAPH_FLAG,
-                _SGLANG_DISABLE_CUDA_GRAPH_FLAG,
             )
 
 

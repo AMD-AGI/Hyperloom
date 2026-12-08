@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import re
 import shlex
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from typing import Any
 
 from hyperloom_common.coerce import to_str_list
@@ -304,6 +304,19 @@ def is_flag_value(flag: str, token: str) -> bool:
 def canonical_flag_name(flag: str) -> str:
     """``flag`` with no leading dashes, lowercase and underscores as dashes: one key per argparse destination."""
     return flag.lstrip("-").lower().replace("_", "-")
+
+
+# SGLang 1.0 rejects ``--disable-cuda-graph`` at argument parsing; the two flags below switch the graphs off.
+SGLANG_DISABLE_GRAPH_FLAGS = ("--disable-decode-cuda-graph", "--disable-prefill-cuda-graph")
+_SGLANG_LEGACY_DISABLE_GRAPH_FLAG = "--disable-cuda-graph"
+
+
+def sglang_graph_disabled(flags: Iterable[str]) -> bool:
+    """True when ``flags`` leave SGLang no cuda graph: the legacy flag, or both split flags."""
+    names = {canonical_flag_name(flag) for flag in flags}
+    if canonical_flag_name(_SGLANG_LEGACY_DISABLE_GRAPH_FLAG) in names:
+        return True
+    return {canonical_flag_name(flag) for flag in SGLANG_DISABLE_GRAPH_FLAGS} <= names
 
 
 def flag_occurrences(server_args: str | None) -> list[tuple[str, str]]:
