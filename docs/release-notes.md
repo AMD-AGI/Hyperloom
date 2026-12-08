@@ -31,6 +31,12 @@ it.
   replaces `~/.cache` wherever Hyperloom and Forge keep per-user caches, and a
   blank `USER_DATA_PATH` counts as unset everywhere (the knowledge base read
   `" "` as a relative directory). See [Upgrade](reference/upgrade.md).
+- **Forge and the targeted vLLM build pick the ROCm root the native recipes
+  pick.** The first non-blank of `ROCM_HOME`, `CUDA_HOME`, `ROCM_PATH` and
+  `HIP_PATH`, else `/opt/rocm`. Forge's assembly and HIP compiles read only
+  `ROCM_PATH`, so an image with `ROCM_HOME=/opt/rocm-7.0` and an older
+  `ROCM_PATH` built vLLM with one toolchain and Forge kernels with the other.
+  See [Upgrade](reference/upgrade.md).
 - **`local_setup.sh --user-data-path` keeps an exported
   `HYPERLOOM_RUNTIME_DIR`.** It reset the runtime dir (and `LOCAL_SETUP_ENV`)
   to `<path>/runtime`, while without the flag an exported one was kept.

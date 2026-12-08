@@ -12,6 +12,7 @@ import subprocess
 import sys
 
 from hyperloom_common.git_safety import safe_directory_args
+from hyperloom_common.rocm import rocm_root
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
@@ -591,21 +592,15 @@ class _VllmBuild(_TargetedRecipe):
     def install(self) -> BuildResult:
         gpu_arch = self.gpu_arch
         # vLLM's ROCm setup.py asserts ``CUDA_HOME is not set`` and reuses it as the toolchain root even on ROCm.
-        rocm_root = (
-            os.environ.get("ROCM_HOME")
-            or os.environ.get("CUDA_HOME")
-            or os.environ.get("ROCM_PATH")
-            or os.environ.get("HIP_PATH")
-            or "/opt/rocm"
-        ).strip() or "/opt/rocm"
+        root = rocm_root()
         env = {
             **os.environ,
             "PYTORCH_ROCM_ARCH": gpu_arch,
             "MAX_JOBS": str(self.default_max_jobs),
-            "CUDA_HOME": rocm_root,
-            "ROCM_HOME": rocm_root,
-            "ROCM_PATH": rocm_root,
-            "HIP_HOME": rocm_root,
+            "CUDA_HOME": root,
+            "ROCM_HOME": root,
+            "ROCM_PATH": root,
+            "HIP_HOME": root,
         }
         # ``--no-build-isolation`` (below) means pip will NOT install the checkout's [build-system].requires — they must
         # already be in the attempt venv.
