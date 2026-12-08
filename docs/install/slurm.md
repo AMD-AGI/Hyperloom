@@ -292,6 +292,8 @@ optimization. Model names must exist in your key's catalog:
 | `HL_SHARED_MOUNT` | — (required) | Shared FS bind-mounted into the container; the job stops when it is unset. |
 | `HL_DATA_ROOT` | `<shared-mount>/hyperloom-slurm` | Artifact root. |
 | `HL_CA_BUNDLE_HOST` | — | Combined CA bundle path (see [Build a combined CA bundle](#build-a-combined-ca-bundle)). |
+| `HL_PROXY_ENABLED` | `0` (`1` in `proxy.env.template`) | `1` requires `OPENAI_BASE_URL` / `OPENAI_API_KEY` and mounts `HL_CA_BUNDLE_HOST` into the container. |
+| `HL_CI_E2E` | `0` | `1` (set by CI) removes an existing checkout at `HYPERLOOM_SOURCE_DIR` so the job clones afresh. |
 | `INFERENCE_OPTIMIZER_ALLOW_CUSTOM_ORCH_MODEL` | unset (custom models allowed) | Set `0` to enforce the stricter AMD Claude orchestration allowlist. |
 
 ---

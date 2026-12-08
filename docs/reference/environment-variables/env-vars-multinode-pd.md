@@ -52,3 +52,24 @@ that tells the optimizer a cluster is ready; the rest describe how to reach it.
 Infera external mode requires `HYPERLOOM_MN_EXT_SSH_KEY` plus at least one
 `*_IPS` list, or the run fails fast at startup. RayJob external mode ignores
 the SSH / IP vars and uses `HYPERLOOM_MN_EXT_HEAD_IP` for restarts.
+
+## Restart and health settings
+
+Each multi-node restart reads these; a set value that is not an integer fails
+the restart naming it. The defaults suit a cold cluster; raise a wait when a
+slow boot is the only problem.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `HYPERLOOM_MN_HEALTH_WAIT_AITER_S` | `1800` | Worker `/health` wait, in seconds, used instead of `HYPERLOOM_MN_HEALTH_WAIT_S` when the launch uses aiter kernels (cold JIT), unless that variable is set. |
+| `HYPERLOOM_MN_WORKER_WEDGE_GRACE_S` | `420` | Seconds after which a worker whose log shows a wedged detokenizer (weights loaded, `/health` never up) fails the restart early. |
+| `HYPERLOOM_MN_WORKER_WEDGE_FASTFAIL` | `1` (on) | `0` turns off both early failures (wedge and startup crash), so a pending worker waits out the full health timeout. |
+| `HYPERLOOM_MN_WORKER_CRASH_GRACE_S` | `45` | Seconds after which a worker whose log shows a startup crash fails the restart early. |
+| `HYPERLOOM_MN_COMPLETION_PROBE_COUNT` | `2` | Consecutive `/v1/completions` probes that must succeed before the cluster counts as serving. |
+| `HYPERLOOM_MN_COMPLETION_PROBE_TOKENS` | `8` | `max_tokens` each readiness probe requests. |
+| `HYPERLOOM_MN_COMPLETION_PROBE_MIN_TOKENS` | `2` | Fewest generated tokens that count a probe as served. |
+| `HYPERLOOM_MN_COMPLETIONS_GRACE_S` | `480` | Seconds after `/v1/models` answers within which completions must start serving, or the restart fails. |
+| `HYPERLOOM_MN_PUBLISHED_READY_S` | `300` | RayJob: seconds to wait for the published `service_url` to answer `/health` after the reachable address does; `0` or less skips that gate. |
+| `HYPERLOOM_MN_PUBLISHED_READY_OK_STREAK` | `2` | Consecutive `200` answers that gate needs (at least `1`). |
+| `HYPERLOOM_MN_PUBLISHED_DNS_SKIP_AFTER` | `6` | Consecutive name-resolution failures of the published host after which that gate is skipped (at least `1`). |
+| `HYPERLOOM_MN_RESTART_RECLAIM_RETRY` | `1` (on) | When a restart fails, kill the remote inference processes to reclaim VRAM and retry once as a full restart; `0` fails at once. |

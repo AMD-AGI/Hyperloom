@@ -19,3 +19,22 @@ The following variables control the kernel optimization backend ladder.
 | `GEAK_E2E_TIMEOUT_S` | `43200` | GEAK end-to-end timeout in seconds. Used as the fallback when no run deadline is set. A malformed value raises `EnvValueError`. |
 | `GEAK_BUDGET_MARGIN_S` | `300` | Seconds subtracted from the remaining kill budget before passing the runner timeout to GEAK, so the runner self-stops before the hard subprocess kill. A malformed value raises `EnvValueError`. |
 | `GEAK_MIN_RUN_S` | `600` | Minimum GEAK runner seconds required to attempt a run. If the remaining budget is below this, GEAK is skipped and the phase winds down to CYCLE_END. A malformed value raises `EnvValueError`. |
+| `GEAK_AGENT_AUTO` | `1` | GEAK's own switch, mirrored by the installer and the preflight: `0` / `false` / `no` stops an OpenAI-only configuration from selecting GEAK's Codex backend, so Node and the Codex CLI are not required. |
+
+## KernelForge
+
+| Variable | Default | Description |
+|---|---|---|
+| `FORGE_BASELINE_DRIFT_TOLERANCE` | `0.25` | Fraction by which the pristine baseline may deviate from the shipped baseline reference before the run is refused. The refusal names it; raise it on hardware the reference was not measured on. |
+| `FORGE_AITER_WARM_JIT_DIR` | Unset (the installed aiter package's JIT directory) | Directory of prebuilt aiter JIT modules Forge seeds its isolated JIT cache from, so the baseline does not cold-compile. A warning names it when nothing was seeded. |
+| `FORGE_EVIDENCE_MAX_LINES` | `2000000` | Serving-log lines the GEMM demand parse reads; a warning names it when the log is longer. Zero, negative or non-integer raises `EnvValueError`. |
+| `FORGE_EVIDENCE_MAX_KEYS` | `50000` | Distinct demand keys listed per tuning table; a warning names it when a table reaches it. Zero, negative or non-integer raises `EnvValueError`. |
+| `FORGE_ISOLATE_SHAPES` | Unset (off) | Opt-in: truthy runs the aiter dense and fused-MoE tuners one shape per process and blocklists shapes that fault (`~/.forge_gemm_tune/faulted_shapes.json`). |
+
+The example scripts under `src/kernelforge/examples/` read three more:
+
+| Variable | Default | Description |
+|---|---|---|
+| `FORGE_MODEL` | Unset (forge's default model) | Model each example's `run_example.sh` passes as `--model`. |
+| `FORGE_ALLOW_EXISTING_WORKSPACE` | `0` | `1` lets `mori_ep_dispatch_combine/run_example.sh` reuse a non-empty workspace; it refuses one otherwise and says so. |
+| `FORGE_COLLECTIVE_SUITE` | Set by `aiter-allreduce-forge-loop/run_example.sh` from `SUITE` (`default`) | The shape suite that example's driver measures when forge passes it no shape. |

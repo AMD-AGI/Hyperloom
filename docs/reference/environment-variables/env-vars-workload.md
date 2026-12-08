@@ -88,6 +88,13 @@ label of the card the session reads when the card names its model; otherwise
   alone to clear it. `--reset-state` discards the whole state: patches it had
   kept stay on the framework tree unrecorded, so put the tree back first.
 
+Two variables bound the shape a launch takes:
+
+| Variable | Default | Description |
+|---|---|---|
+| `HYPERLOOM_CONTEXT_HEADROOM_TOKENS` | `512` | Tokens added to `ISL + OSL` for the model's context window: the launch is refused when the sum exceeds `max_position_embeddings`, and `MAX_MODEL_LEN` is derived from it. The refusal names it. |
+| `HYPERLOOM_PROFILE_MAX_STEPS_CAP` | `128` | Most steps a profile round captures; the profile OSL is lowered until its steady state fits. The warning for an explicit `--profile-osl` that does not fit names it. |
+
 Run `hyperloom optimize --help` for the exhaustive flag list.
 
 The prompts of a fixed workload have no flag; they are read from the environment of `hyperloom optimize` or
