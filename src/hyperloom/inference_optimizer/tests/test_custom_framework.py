@@ -143,8 +143,8 @@ class TestEntrypointAndCheckout:
         assert envs["CUSTOM_REPO_PATH"] == str(repo)
         assert envs["CUSTOM_DIR"] == str(repo)
         assert os.environ.get("CUSTOM_REPO_PATH") == str(repo)
-        # The generic name has to travel in the config, not just os.environ: a Ray worker inherits the raylet's
-        # environment from whenever it booted, and a stale checkout there wins over anything published afterwards.
+        # The generic name has to travel in the config, not just os.environ: a child process that inherits a stale
+        # checkout from its parent would otherwise keep that path over anything published afterwards.
         assert envs["FRAMEWORK_REPO_PATH"] == str(repo)
 
     def test_extra_env_pins_reach_the_benchmark_config(self, monkeypatch):

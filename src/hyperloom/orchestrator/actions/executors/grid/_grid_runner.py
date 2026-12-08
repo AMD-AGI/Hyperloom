@@ -489,7 +489,7 @@ def _warmup_throughput(run: _GridRun, at: _VariantSlot, pass_: _BenchmarkPass) -
     """The throughput the warmup pass measured, or end the variant when it measured none."""
     warmup_slot = at.path / WARMUP_ROUND_DIR
     workspace = pass_.proc.run_dir
-    measurement = record_round(workspace, started_unix=pass_.started_unix)
+    measurement = record_round(workspace)
     returncode = pass_.proc.returncode
     if returncode == 0 and measurement.get("valid_measurement"):
         warmup_tput = measurement.get("output_throughput")
@@ -625,7 +625,7 @@ def _abort_on_invalid_measurement(run: _GridRun, at: _VariantSlot, outcome: _Var
 
 
 def _variant_row(run: _GridRun, at: _VariantSlot, measured: _MeasuredVariant) -> VariantResult:
-    measurement = record_round(measured.round.proc.run_dir, started_unix=measured.round.started_unix)
+    measurement = record_round(measured.round.proc.run_dir)
     outcome = _VariantOutcome(measured, measurement, _round_warnings(measurement, measured))
     # A boot round that measured a load is a measured row; one that only booted (an inference_suite round with no
     # workload completes without a measurement), or only evaluated, is an unmeasured row.

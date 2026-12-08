@@ -312,11 +312,11 @@ def _arm_points(arm: _Arm, runners: Mapping[str, Any]) -> Iterator[InferencexPoi
         )
 
 
-def srtctl_cli_args(rules: SrtctlRules | None, config: Mapping[str, Any]) -> tuple[str, ...]:
+def srtctl_cli_args(rules: SrtctlRules, config: Mapping[str, Any]) -> tuple[str, ...]:
     """srtctl's ``_config_to_cli_args`` for an engine of ``rules``: keys sorted, ``True`` a bare flag, ``False`` and
     ``None`` left out, a list one flag with several values, each key with ``_`` as ``-`` unless the engine keeps its
-    spelling. ``rules`` is ``None`` for the args of no engine srtctl starts, a frontend's."""
-    verbatim = rules is not None and rules.verbatim_keys
+    spelling."""
+    verbatim = rules.verbatim_keys
     args: list[str] = []
     for key, value in sorted(config.items()):
         flag = f"--{key if verbatim else key.replace('_', '-')}"

@@ -49,7 +49,7 @@ def _ctx(task_id: str) -> RunnerContext:
 
 
 @pytest.fixture
-def round_slot(tmp_path, monkeypatch):
+def round_slot(tmp_path):
     """A session root and a round workspace."""
     session = tmp_path / "session"
     session.mkdir()
@@ -162,7 +162,6 @@ async def _seed_failed_rounds(rounds: RoundStore, n: int) -> None:
 async def test_the_enablement_attempt_cap_stops_a_round_that_keeps_asking(
     round_slot,
     registry,
-    monkeypatch,
 ):
     """Consecutive rounds that repair nothing exhaust the cap and stop the run."""
     from hyperloom.orchestrator.phases.machine_state import ENABLEMENT_MAX_ATTEMPTS as _ENABLEMENT_MAX_ATTEMPTS
@@ -191,7 +190,6 @@ async def test_the_enablement_attempt_cap_stops_a_round_that_keeps_asking(
 async def test_an_advancing_round_does_not_exhaust_the_cap(
     round_slot,
     registry,
-    monkeypatch,
 ):
     """An advancing round resets the streak so a bring-up outlives the cap."""
     from hyperloom.orchestrator.phases.machine_state import ENABLEMENT_MAX_ATTEMPTS as _ENABLEMENT_MAX_ATTEMPTS
@@ -224,7 +222,6 @@ async def test_an_advancing_round_does_not_exhaust_the_cap(
 async def test_a_round_settles_when_the_caller_has_no_reason_to_give(
     round_slot,
     registry,
-    monkeypatch,
 ):
     """Most settles carry a reason and some carry none; both end the round."""
     session, _slot = round_slot

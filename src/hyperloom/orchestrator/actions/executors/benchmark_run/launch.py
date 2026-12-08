@@ -277,9 +277,7 @@ class _BenchmarkLaunchMixin:
             base_extra_envs["RUN_EVAL"] = "false"
         return base_extra_envs
 
-    async def _suite_round_result(
-        self, round_: _BenchmarkRound, route: SuiteRoute, *, warmup: bool
-    ) -> dict[str, Any]:
+    async def _suite_round_result(self, round_: _BenchmarkRound, route: SuiteRoute, *, warmup: bool) -> dict[str, Any]:
         """Run ``round_`` on inference_suite and read the run_dir it wrote into the round's result."""
         # A lone round owns its server; a cold-start warmup boots the one the rounds after it reuse.
         mode = (

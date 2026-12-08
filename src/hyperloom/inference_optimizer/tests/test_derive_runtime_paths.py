@@ -323,7 +323,7 @@ def test_rocm_path_points_at_the_wheel_carrying_the_unversioned_library(tmp_path
     core = _wheel_root(tmp_path, "_rocm_sdk_core", "librocm_smi64.so.1")
     devel = _wheel_root(tmp_path, "_rocm_sdk_devel", "librocm_smi64.so", "librocm_smi64.so.1")
     monkeypatch.setattr(cli_preflight_env, "_rocm_sdk_wheel_roots", lambda: [core, devel])
-    monkeypatch.setenv("ROCM_PATH", "/opt/rocm")  # Ray's default; a wheel install never creates it.
+    monkeypatch.setenv("ROCM_PATH", "/opt/rocm")  # Common default; a wheel install never creates it.
 
     cli_preflight_env._derive_rocm_path()
 

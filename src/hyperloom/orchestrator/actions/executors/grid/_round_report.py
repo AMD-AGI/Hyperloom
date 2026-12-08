@@ -13,7 +13,7 @@ from ..benchmark_result import extract_benchmark_measurement
 from ._grid_base import WARMUP_ROUND_DIR
 
 
-def record_round(run_dir: Path, *, started_unix: float) -> dict[str, Any]:
+def record_round(run_dir: Path) -> dict[str, Any]:
     """Write what the host derives from the round in ``run_dir`` and return the round's measurement.
 
     ``gpu_metrics.json`` goes into the round directory holding the run_dir.

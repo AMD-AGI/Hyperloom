@@ -113,7 +113,7 @@ async def test_build_pumps_propagate_their_failures(coord, monkeypatch, entry):
 
 
 @pytest.mark.asyncio
-async def test_escalate_skipped_for_pure_python_gap(coord, monkeypatch):
+async def test_escalate_skipped_for_pure_python_gap(coord):
     coord.shared_state.framework = "vllm"
 
     python_log = "Model architecture 'DeepseekV4ForCausalLM' is not supported"
@@ -124,7 +124,7 @@ async def test_escalate_skipped_for_pure_python_gap(coord, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_escalate_idempotent_same_gap(coord, monkeypatch):
+async def test_escalate_idempotent_same_gap(coord):
     coord.shared_state.framework = "vllm"
 
     log = "hipErrorNoBinaryForGpu"
@@ -168,7 +168,7 @@ async def test_arch_stall_escalates_to_vllm_source_after_attempts(coord, monkeyp
 
 
 @pytest.mark.asyncio
-async def test_arch_stall_not_escalated_on_non_vllm(coord, monkeypatch):
+async def test_arch_stall_not_escalated_on_non_vllm(coord):
     coord.shared_state.framework = "sglang"
 
     log = "Model architecture 'FooForCausalLM' is not supported"
@@ -217,7 +217,7 @@ async def test_specialist_requested_build_enqueued(coord, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_specialist_requested_build_enqueued_from_payload(coord, monkeypatch):
+async def test_specialist_requested_build_enqueued_from_payload(coord):
     coord.shared_state.framework = "vllm"
 
     payload = {
@@ -239,7 +239,7 @@ async def test_specialist_requested_build_enqueued_from_payload(coord, monkeypat
 
 
 @pytest.mark.asyncio
-async def test_specialist_requested_build_rejects_repo_component_mismatch(coord, monkeypatch):
+async def test_specialist_requested_build_rejects_repo_component_mismatch(coord):
     coord.shared_state.framework = "vllm"
 
     tid = "spec-wrong-repo"
@@ -263,7 +263,7 @@ async def test_specialist_requested_build_rejects_repo_component_mismatch(coord,
 
 
 @pytest.mark.asyncio
-async def test_specialist_requested_build_defaults_component_to_vllm_source(coord, monkeypatch):
+async def test_specialist_requested_build_defaults_component_to_vllm_source(coord):
     coord.shared_state.framework = "vllm"
 
     tid = "spec-nocomp"
@@ -284,7 +284,7 @@ async def test_specialist_requested_build_defaults_component_to_vllm_source(coor
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("marker", ["spec-plain", ""], ids=["done-file-without-request", "no-task-id"])
-async def test_specialist_requested_build_noop_without_request(coord, monkeypatch, marker):
+async def test_specialist_requested_build_noop_without_request(coord, marker):
     coord.shared_state.framework = "vllm"
 
     wd = coord.session_dir / "runs" / "specialist" / "spec-plain"
@@ -564,7 +564,7 @@ def test_build_params_no_injection_when_no_build_failure():
 
 
 @pytest.mark.asyncio
-async def test_escalate_builds_the_kept_ref(coord, monkeypatch):
+async def test_escalate_builds_the_kept_ref(coord):
     """The kept stack action's repo and ref are the build's."""
     coord.shared_state.framework = "vllm"
     coord.shared_state.enablement.kept_stack_action = {
@@ -583,7 +583,7 @@ async def test_escalate_builds_the_kept_ref(coord, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_escalate_without_a_kept_ref_names_no_ref(coord, monkeypatch):
+async def test_escalate_without_a_kept_ref_names_no_ref(coord):
     coord.shared_state.framework = "vllm"
 
     await coord.enablement_build.maybe_escalate_to_targeted_build("hipErrorNoBinaryForGpu")

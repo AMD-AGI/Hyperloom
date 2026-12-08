@@ -126,5 +126,5 @@ def test_gpu_metrics_are_written_from_the_report_into_the_round_dir_not_the_run_
 
 def test_recording_a_grid_round_writes_its_gpu_artifact_into_the_round_dir(tmp_path: Path) -> None:
     run_dir = _run_dir(tmp_path)
-    _round_report.record_round(run_dir, started_unix=0.0)
+    _round_report.record_round(run_dir)
     assert (run_dir.parent / GPU_ARTIFACT_NAME).is_file()
