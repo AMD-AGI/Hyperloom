@@ -22,18 +22,6 @@ def load_benchmark(path: Path) -> dict:
     return yaml.safe_load(path.read_text(encoding="utf-8"))["benchmark"]
 
 
-@pytest.fixture(autouse=True)
-def profile_environment(monkeypatch):
-    for name in (
-        "PROFILE_OSL",
-        "ISL",
-        "OSL",
-        "CONC",
-        "TP",
-    ):
-        monkeypatch.delenv(name, raising=False)
-
-
 def _fixed_profile(framework: str) -> dict:
     source = asset_root() / "assets" / "configs" / f"profile_{framework}.yaml"
     bench = yaml.safe_load(source.read_text(encoding="utf-8"))["benchmark"]

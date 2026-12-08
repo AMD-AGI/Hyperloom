@@ -33,7 +33,6 @@ def _session_at(conc: int, tmp_path, monkeypatch) -> None:
 
 def test_single_node_is_a_strict_noop(monkeypatch):
     monkeypatch.setattr(mn, "is_multi_node", lambda: False)
-    monkeypatch.setenv("CONC", "64")
     grid = [
         _v("low-graph", args="--cuda-graph-max-bs 8"),
         _v("keep", args="--cuda-graph-max-bs 64"),
@@ -84,9 +83,8 @@ def test_multi_node_flag_in_non_leading_position_is_detected(_multi_node, monkey
     assert "CONC=64" in dropped[0]["reason"]
 
 
-def test_none_extra_server_args_is_treated_as_empty(_multi_node, monkeypatch):
+def test_none_extra_server_args_is_treated_as_empty(_multi_node):
     """`v.extra_server_args or ""` must not raise or match when args is None."""
-    monkeypatch.setenv("CONC", "64")
     v = GridVariant(name="none-args", extra_server_args=None)
     kept, dropped = apply_multi_node_invalid_variants([v])
     assert kept == [v]

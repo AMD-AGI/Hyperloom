@@ -119,7 +119,6 @@ def _kb_env(monkeypatch, tmp_path, **env):
         "INFERENCE_OPTIMIZER_GPUS_PER_NODE",
         "TP",
         "EP",
-        "PD_MODE",
         "HYPERLOOM_PARTITION_MODE",
     ):
         monkeypatch.delenv(key, raising=False)

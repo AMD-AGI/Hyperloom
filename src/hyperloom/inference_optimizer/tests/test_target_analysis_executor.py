@@ -344,7 +344,6 @@ async def test_agentx_executor_uses_persisted_model_and_precision(session_dir, m
 @pytest.mark.asyncio
 async def test_agentx_explicit_precision_override_wins_over_stale_state(session_dir, monkeypatch):
     monkeypatch.delenv("HYPERLOOM_BENCHMARK_CONFIG", raising=False)
-    monkeypatch.setenv("PRECISION", "int4")
     ctx = _ctx(session_dir, {"model_path": "GLM-5.2", "precision": "bf16"})
     ctx.extra["shared_state"] = SimpleNamespace(benchmark_mode="agentx", precision="fp8")
     captured = []
@@ -410,10 +409,6 @@ async def test_agentx_state_to_external_reference_and_final_report(session_dir, 
     monkeypatch.delenv("HYPERLOOM_BENCHMARK_CONFIG", raising=False)
     monkeypatch.delenv("HYPERLOOM_PERF_METRIC", raising=False)
     monkeypatch.delenv("AGENTX_NONCANONICAL_REASONS", raising=False)
-    # An ambient PRECISION deliberately outranks the session's own, so this test has to clear it to read the state
-    # it sets below. The CLI exports PRECISION straight into os.environ, where monkeypatch cannot undo it, so it
-    # arrives here from whichever earlier test in this process ran the CLI.
-    monkeypatch.delenv("PRECISION", raising=False)
     state = SharedState(
         session_id=session_dir.name,
         benchmark_mode="agentx",

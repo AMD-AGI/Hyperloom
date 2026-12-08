@@ -249,8 +249,7 @@ def test_source_evidence_is_taken_after_application_and_survives_materialization
     assert load_benchmark(next_round)["agentx"]["launch_overrides"]["source_files"] == evidence
 
 
-def test_profile_uses_same_workload(source, tmp_path, monkeypatch):
-    monkeypatch.delenv("PROFILE_OSL", raising=False)
+def test_profile_uses_same_workload(source, tmp_path):
     rendered = materialize_benchmark_config(source, tmp_path / "profile")
     enable_profile(rendered)
     bench = load_benchmark(rendered)

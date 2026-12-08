@@ -214,40 +214,15 @@ def test_the_board_leaves_the_point_script_as_written(tmp_path, script):
     assert rendered.get("benchmark_script") == script
 
 
-# TP / CONC env must override yaml hardcode.
-def test_materialize_config_tp_env_overrides_yaml_hardcode(tmp_path, monkeypatch):
-    """TP env var must override yaml hardcode (was 1, becomes 8)."""
-    import yaml
-
-    monkeypatch.setenv("TP", "8")
-    monkeypatch.delenv("ROCR_VISIBLE_DEVICES", raising=False)
-    out = materialize_benchmark_config(_PROFILE_SGLANG_CONFIG, tmp_path)
-    rendered = yaml.safe_load(out.read_text())
-    envs = rendered["benchmark"]["envs"]
-    assert envs["TP"] == 8, f"TP not overridden: {envs.get('TP')}"
-
-
-def test_materialize_config_conc_env_overrides_yaml_hardcode(tmp_path, monkeypatch):
-    """CONC env var must override yaml hardcode."""
-    import yaml
-
-    monkeypatch.setenv("CONC", "64")
-    out = materialize_benchmark_config(_PROFILE_SGLANG_CONFIG, tmp_path)
-    rendered = yaml.safe_load(out.read_text())
-    envs = rendered["benchmark"]["envs"]
-    assert envs["CONC"] == 64, f"CONC not overridden: {envs.get('CONC')}"
-
-
-def test_materialize_config_rocr_visible_devices_auto_expands_when_tp_overridden(
+def test_materialize_config_rocr_visible_devices_auto_expands_to_the_points_tp(
     tmp_path,
     monkeypatch,
 ):
-    """When TP=8 is set via env but ROCR_VISIBLE_DEVICES isn't explicit, expand the GPU list to 0..TP-1 so vllm/sglang
-    sees enough devices.
+    """When the point runs at TP=8 and ROCR_VISIBLE_DEVICES isn't explicit, expand the GPU list to 0..TP-1 so
+    vllm/sglang sees enough devices.
     """
     import yaml
 
-    monkeypatch.setenv("TP", "8")
     monkeypatch.delenv("ROCR_VISIBLE_DEVICES", raising=False)
     out = materialize_benchmark_config(_PROFILE_SGLANG_CONFIG, tmp_path)
     rendered = yaml.safe_load(out.read_text())
@@ -257,21 +232,6 @@ def test_materialize_config_rocr_visible_devices_auto_expands_when_tp_overridden
     )
 
 
-def test_materialize_config_rocr_visible_devices_explicit_env_wins_when_enough(
-    tmp_path,
-    monkeypatch,
-):
-    """Explicit ROCR_VISIBLE_DEVICES wins when it has at least TP devices."""
-    import yaml
-
-    monkeypatch.setenv("TP", "4")
-    monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "4,5,6,7")
-    out = materialize_benchmark_config(_PROFILE_SGLANG_CONFIG, tmp_path)
-    rendered = yaml.safe_load(out.read_text())
-    envs = rendered["benchmark"]["envs"]
-    assert envs["ROCR_VISIBLE_DEVICES"] == "4,5,6,7"
-
-
 def test_materialize_config_rocr_visible_devices_stays_on_session_cards_when_under_tp(
     tmp_path,
     monkeypatch,
@@ -279,7 +239,6 @@ def test_materialize_config_rocr_visible_devices_stays_on_session_cards_when_und
     """A process mask narrower than TP is not widened onto cards outside it."""
     import yaml
 
-    monkeypatch.setenv("TP", "8")
     monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "4,5,6,7")
     out = materialize_benchmark_config(_PROFILE_SGLANG_CONFIG, tmp_path)
     rendered = yaml.safe_load(out.read_text())
