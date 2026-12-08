@@ -9,7 +9,7 @@ from the environment and every recipe of the session carries as its base image. 
 commands that measure on this machine's cards and never for a hosted one, whose image its launcher must name.
 
 A new session on a stack records the stack's facts in its toolbox directory once, as its directory is made
-(:func:`record_stack`). A session taken up again -- ``run --resume``, ``final-only`` or ``conc-sweep`` -- is refused
+(:func:`record_stack`), which is how the session tells, to its end, where its image was named (:func:`image_source`). A session taken up again -- ``run --resume``, ``final-only`` or ``conc-sweep`` -- is refused
 before it tests anything when the image pinned now is not the one its root recipe was committed on: every test would be
 refused as built on another image. The refusal names both, and, when both are stacks, the facts that changed.
 """
@@ -24,7 +24,7 @@ from collections.abc import Mapping
 from hyperloom_common.io import SHARED, atomic_write_json
 from hyperloom_common.jsonio import read_json_strict
 from hyperloom.contracts.recipe import Recipe
-from hyperloom.measure.pins import ImagePinError, PinnedImage, pin_session_image
+from hyperloom.measure.pins import ImagePinError, ImageSource, PinnedImage, pin_session_image
 from hyperloom_multibranch.scheduling.layout import SessionLayout
 from hyperloom_multibranch.scheduling.peers import PeersUnavailable
 
@@ -62,6 +62,13 @@ def record_stack(layout: SessionLayout, pinned: PinnedImage) -> None:
         atomic_write_json(layout.stack_identity, document, options=SHARED)
 
 
+def image_source(layout: SessionLayout) -> ImageSource:
+    """Where the image the session in ``layout`` runs on was named: its stack when it recorded one as it started
+    (:func:`record_stack`), else its launcher."""
+
+    return ImageSource.STACK if layout.stack_identity.is_file() else ImageSource.DECLARED
+
+
 def _require_root_on(layout: SessionLayout, pinned: PinnedImage) -> None:
     """Refuse the session in ``layout`` when its root recipe was committed on another image than ``pinned``; a session
     that committed no root tested nothing on any image."""
@@ -86,4 +93,4 @@ def _changed(recorded: Mapping[str, str], now: Mapping[str, str]) -> list[str]:
     return sorted(name for name in recorded.keys() | now.keys() if recorded.get(name) != now.get(name))
 
 
-__all__ = ["pin_local_image", "record_stack"]
+__all__ = ["image_source", "pin_local_image", "record_stack"]

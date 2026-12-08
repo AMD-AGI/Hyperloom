@@ -26,6 +26,7 @@ from hyperloom.contracts.recipe import (
     apply,
 )
 from hyperloom.measure.compile import BlobError, LocalBlobStore
+from hyperloom.measure.pins import ImageSource
 from hyperloom.orchestrator.knowledge.remote_recipe.client import KBStoreError, RemoteRecipeClient
 from hyperloom.orchestrator.knowledge.remote_recipe.models import RecipeScope
 from hyperloom.orchestrator.knowledge.remote_recipe.values import (
@@ -133,7 +134,13 @@ def store(snapshot: BlackboardSnapshot, tmp_path: Path) -> FakeRecipeStore:
     ours = knowledge_document(
         snapshot,
         PROFILE,
-        FinalRecipe("i1", Recipe("sha256:" + "a" * 64, LaunchConfig("--max-num-seqs 256")), tmp_path, METRIC),
+        FinalRecipe(
+            "i1",
+            Recipe("sha256:" + "a" * 64, LaunchConfig("--max-num-seqs 256")),
+            tmp_path,
+            METRIC,
+            ImageSource.DECLARED,
+        ),
         SCOPE,
         {"version": "1", "digest": "sha256:" + "d" * 64},
     )
@@ -315,7 +322,7 @@ def _downloads(snapshot: BlackboardSnapshot, tmp_path: Path, champion: Recipe = 
     knowledge = knowledge_document(
         snapshot,
         PROFILE,
-        FinalRecipe("i1", champion, tmp_path, METRIC),
+        FinalRecipe("i1", champion, tmp_path, METRIC, ImageSource.DECLARED),
         SCOPE,
         {"version": "1", "digest": "sha256:" + "d" * 64},
     )
