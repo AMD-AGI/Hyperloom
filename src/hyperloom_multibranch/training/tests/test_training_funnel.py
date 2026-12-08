@@ -1,0 +1,155 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""The funnel past its search: what it promotes, the window it books for it, what it records and reports, and what it
+leaves alone when resumed. The search's outputs are laid down as the Arbor launcher writes them."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from hyperloom_multibranch.training.funnel import (
+    CALIBRATION_MIN_PAIRS,
+    calibration,
+    main,
+    promotion,
+    rank_correlation,
+    record_pair,
+)
+from hyperloom_multibranch.training.runner import RunnerConfig
+
+ROOT = {"bar_pct": 1.0, "perf_seconds": 300.0, "loss_seconds": 200.0, "target_peak_gb": 273.5}
+
+
+def _final(gain=13.7, passed=True):
+    return {"gain_pct": gain, "check": {"passed": passed, "reason": ""}, "hours": 5.0, "llm_usd": 40.0, "kept": "abc"}
+
+
+def test_a_kept_tree_is_promoted_when_its_check_passed_and_its_gain_clears_the_bar_at_the_proxy_and_the_target():
+    assert promotion(_final(), ROOT, None, False)["promote"]
+    assert promotion(_final(passed=False), ROOT, None, False)["reasons"][0].startswith("its final check did not pass")
+    assert promotion(_final(gain=0.5), ROOT, None, False)["reasons"] == ["its gain 0.50% is under the bar 1.00%"]
+    # 1.5% on a step whose compute is half the target's step is 0.74% there.
+    held = promotion(_final(gain=1.5), ROOT, 0.5, False)
+    assert held["predicted_target_pct"] == pytest.approx(0.744, abs=1e-3) and not held["promote"]
+    assert promotion(_final(), ROOT, None, True)["reasons"] == ["the cluster's calibration paused promotion"]
+
+
+def test_calibration_pauses_promotion_once_enough_pairs_rank_the_tiers_differently(tmp_path):
+    path = tmp_path / "calibration.jsonl"
+    assert rank_correlation([(1, 2), (2, 4), (3, 9)]) == pytest.approx(1.0)
+    assert rank_correlation([(1, 3), (2, 2), (3, 1)]) == pytest.approx(-1.0)
+    assert rank_correlation([(1, 1), (2, 1), (3, 1)]) is None
+    for n in range(CALIBRATION_MIN_PAIRS - 1):
+        record_pair(path, "T1->T2", "r", float(n), float(-n))
+    assert not calibration(path, "T1->T2")["paused"]
+    record_pair(path, "T1->T2", "r", 9.0, -9.0)
+    assert calibration(path, "T1->T2") == {
+        "tiers": "T1->T2",
+        "pairs": CALIBRATION_MIN_PAIRS,
+        "rank_correlation": pytest.approx(-1.0),
+        "paused": True,
+    }
+    assert calibration(path, "T2->T3")["pairs"] == 0
+
+
+def _searched(c: dict, session: Path) -> None:
+    t1 = session / "t1"
+    t1.mkdir(parents=True)
+    (t1 / "root-tree").symlink_to(c["root"])
+    (t1 / "workspace").symlink_to(c["kept"])
+    config = c["config"]
+    envs = {"HL_SCALE_ARGS": "--num_layers 12 --global_batch_size 128", "HL_TARGET_NODES": "8", "HL_CONFIG": "r.yaml"}
+    RunnerConfig(**{**config.__dict__, "envs": envs, "memory_gb": 256.0}).dump(t1 / "runner.json")
+    (t1 / "final.json").write_text(json.dumps(_final()))
+    (t1 / "root.json").write_text(json.dumps(ROOT))
+
+
+def _argv(session: Path, state: Path, *extra: str) -> list[str]:
+    return [
+        "--foreground",
+        "--session", str(session),
+        "--state", str(state),
+        "--recipe", "qwen3-235b",
+        "--checkout", "unused", "--bench", "unused", "--arbor", "unused",
+        "--cluster", "cluster-b",
+        "--net-env", "NCCL_IB_HCA=mlx5",
+        "--target-nodes", "8", "--ep", "8", "--micro-batch", "1", "--global-batch", "1024",
+        "--num-layers", "94", "--proxy-layers", "12", "--memory-gb", "256",
+        *extra,
+    ]  # fmt: skip
+
+
+def _runs(home: Path) -> list[list[str]]:
+    calls = [json.loads(line)["args"] for line in (home / "calls.jsonl").read_text().splitlines()]
+    return [call for call in calls if call[0] == "run"]
+
+
+def test_a_promoted_tree_is_confirmed_in_a_window_at_the_window_proxy_s_scale(cluster, tmp_path):
+    session, state = tmp_path / "funnel", tmp_path / "state"
+    _searched(cluster, session)
+    assert main(_argv(session, state)) == 0
+    report = json.loads((session / "funnel.json").read_text())
+    assert report["promotion"]["promote"] and report["t2"]["status"] == "measured"
+    assert report["t2"]["verdicts"] == {"kept": "faster"} and report["t3"] is None
+    assert report["proxy"]["window"]["global_batch"] == 256 and report["memory"]["fits"] is False
+    launcher = sorted((cluster["root"] / ".hyperloom-launch").glob("*.sh"))[-1].read_text()
+    assert "export HL_SCALE_ARGS='--num_layers 12 --global_batch_size 256'" in launcher
+    assert "export NCCL_IB_HCA=mlx5" in launcher and "HL_TARGET_NODES" not in launcher
+    assert calibration(state / "calibration.jsonl", "T1->T2")["pairs"] == 1
+    assert report["gpu_hours"]["t1"] == 40.0 and report["hold_target_gpu_hours"] == 320.0
+    assert "| T2 window (2 nodes) |" in (session / "funnel.md").read_text()
+    # Resumed, the funnel books nothing more and records the pair once.
+    runs = len(_runs(cluster["home"]))
+    assert main(_argv(session, state)) == 0
+    assert len(_runs(cluster["home"])) == runs
+    assert calibration(state / "calibration.jsonl", "T1->T2")["pairs"] == 1
+
+
+def test_a_window_the_budget_cannot_pay_for_is_not_booked(cluster, tmp_path):
+    session = tmp_path / "funnel"
+    _searched(cluster, session)
+    assert main(_argv(session, tmp_path / "state", "--budget-gpu-hours", "1")) == 0
+    report = json.loads((session / "funnel.json").read_text())
+    assert report["t2"] is None and report["t2_skipped"].endswith("exceed the budget's 1")
+    assert not (cluster["home"] / "calls.jsonl").exists()
+
+
+def test_a_tree_the_window_confirmed_goes_to_the_target_window_at_full_scale(cluster, tmp_path):
+    session = tmp_path / "funnel"
+    _searched(cluster, session)
+    extra = ("--t3-cluster", "cluster-b-large", "--t3-charge", "2", "--budget-gpu-hours", "10000")
+    assert main(_argv(session, tmp_path / "state", *extra)) == 0
+    report = json.loads((session / "funnel.json").read_text())
+    assert report["t3"]["status"] == "measured" and report["t3"]["nodes"] == 8
+    t3_alloc = [json.loads(line)["args"] for line in (cluster["home"] / "calls.jsonl").read_text().splitlines()]
+    assert ["alloc", "cluster-b-large", "--nodes", "8"] == [a for a in t3_alloc if a[0] == "alloc"][-1][:4]
+    launcher = sorted((cluster["root"] / ".hyperloom-launch").glob("*.sh"))[-1].read_text()
+    assert "export HL_SCALE_ARGS='--global_batch_size 1024'" in launcher
+
+
+def test_the_search_runs_the_arbor_launcher_at_the_search_proxy_s_scale_with_the_target_s_memory_gate(
+    tmp_path, monkeypatch
+):
+    from hyperloom_multibranch.training import arbor, funnel
+
+    seen = {}
+    monkeypatch.setattr(arbor, "run_campaign", lambda options: seen.setdefault("options", options) and 0)
+    monkeypatch.setattr(
+        funnel.subprocess, "run", lambda command, **_: arbor.main(command[command.index("--foreground") :])
+    )
+    with pytest.raises(FileNotFoundError):
+        main(_argv(tmp_path / "funnel", tmp_path / "state", "--env", "HL_CONFIG=r.yaml"))
+    options = seen["options"]
+    assert options.memory_gb == 256.0 and options.session == tmp_path / "funnel" / "t1"
+    assert options.env == [
+        "HL_CONFIG=r.yaml",
+        "HL_SCALE_ARGS=--num_layers 12 --global_batch_size 128",
+        "HL_TARGET_NODES=8",
+        "HL_TARGET_ARGS=--global_batch_size 1024",
+    ]
+    assert options.directive[0].startswith("Host rule: every run measures a shape-faithful proxy of a 8-node")
+    assert "16 micro-batches" in options.directive[0]

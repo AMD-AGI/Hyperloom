@@ -260,6 +260,9 @@ writes `$RGPU_OUT/result.json` and its logs there:
 | `kernel_check` | Primus-Turbo tests (pytest selectors in the Turbo checkout) | those tests, against the copy's Primus-Turbo; with `HL_TIMING=1`, after an untimed run, under the torch (or JAX) profiler | `kernel_check` (`tests`, `passed`, `failed`, `errors`, `skipped`, `failures`), `completed`; with timing, each kernel's calls and GPU time in `$RGPU_OUT/kernel_times.json` |
 | `run` | a script in the copy | that script, with the copy's Primus-Turbo first on `PYTHONPATH` (the `gpu_run` tool's command) | whatever the script writes to `$RGPU_OUT` |
 | `gemm_tune` (Megatron) | the candidate's overrides | the `perf` run for 3 iterations with hipBLASLt's runtime tuning on rank 0, into the table `$HL_ROOT/gemm-tables/$HL_GEMM_TABLE.txt` (the toolbox names it after the session) | `completed`; the table in `$RGPU_OUT/tuned_gemm.txt` |
+| `memory` (Megatron) | the candidate's overrides | Primus's simulated memory projection, no GPU: at the run's nodes with `HL_SCALE_ARGS`, and at `HL_TARGET_NODES` with `HL_TARGET_ARGS` | `completed`; the two projections in `$RGPU_OUT/memory-run.log` and `memory-target.log` |
+| `smoke` | none | Primus's `node_smoke --tier2-perf` on every node of the run | `completed`; each host's report in `$RGPU_OUT/preflight/smoke/<host>.json` |
+| `netcheck` | none | Primus's `preflight --tests inter-allreduce,inter-alltoall --quick` across the run's nodes | `completed`; the bandwidth report as `$RGPU_OUT/preflight.md` on node 0 |
 
 The script runs the code of the copy it is started in, patches included: Primus and Megatron-LM run from it as they
 are, and the example's script puts a copy of the image's installed `primus_turbo` with the copy's
@@ -280,6 +283,11 @@ test and node:
   routing change admits it. Both sessions found that lever: +4.1% on GPT-OSS-20B, about +2% on Mixtral 8x7B.
 
 A compiled file itself (`.so`, `.o`, `.co`, `.hsaco`) is refused in a patch.
+
+`HL_SCALE_ARGS` is added before the candidate's overrides in every training mode: the scale a proxy of a larger target
+trains at (see [Optimize a multi-node training recipe](optimize-training-multinode.md)). Triton's and inductor's
+compile caches live in `$HL_ROOT/caches/<image key>` (or `HL_CACHE_ROOT`), shared by every container and node, so a new
+node's first run finds the kernels an earlier one compiled.
 
 `grad_norms` is the loss run's gradient fingerprint: the norm of iteration 1's reduced gradient of each parameter group,
 keyed by layer and role (`L12/mlp.experts.linear_fc1.weights`), with all experts of a layer and all tensor-parallel

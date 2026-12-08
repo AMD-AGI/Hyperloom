@@ -29,6 +29,7 @@ attached): a campaign outlives the shell that started it.
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import logging
 import os
@@ -170,6 +171,7 @@ def arbor_config(
     goal: str,
     root_measure: dict[str, Any],
     notes: Path | None = None,
+    directives: Sequence[str] = (),
 ) -> dict[str, Any]:
     """Arbor's campaign config: a host's run of the training pack on this host, the campaign owning its KEEPs, its
     baseline and bar the root's measurement (``root_measure``), so Arbor measures the root no more."""
@@ -203,7 +205,7 @@ def arbor_config(
         "keep_checks": False,
         "round_ab": False,
         "review_gate": False,
-        "directives": directives_of(backend),
+        "directives": [*directives_of(backend), *directives],
     }
 
 
@@ -220,12 +222,12 @@ class Campaign:
         self.runs = session / "runs"
 
 
-def _screens(runner: Runner, tree: Path, out: Path) -> tuple[list[float], list[float], float | None]:
-    """:data:`SCREENS` throughput runs of ``tree``: their tokens/s/GPU, their lengths and the global batch."""
+def _screens(runner: Runner, tree: Path, out: Path) -> tuple[list[float], list[float], list[dict[str, Any]]]:
+    """:data:`SCREENS` throughput runs of ``tree``: their tokens/s/GPU, their lengths and their summaries."""
 
     runs: list[float] = []
     seconds: list[float] = []
-    batch = None
+    summaries = []
     for n in range(1, SCREENS + 1):
         started = time.time()
         summary = perf(runner, tree, out / f"perf{n}", None)
@@ -233,8 +235,8 @@ def _screens(runner: Runner, tree: Path, out: Path) -> tuple[list[float], list[f
             raise RuntimeError(f"throughput run {n} of {tree} failed: {summary.get('error')}")
         seconds.append(time.time() - started)
         runs.append(float(summary["tokens_per_sec_per_gpu"]))
-        batch = summary.get("global_batch")
-    return runs, seconds, batch
+        summaries.append(summary)
+    return runs, seconds, summaries
 
 
 def _baseline(runs: list[float]) -> dict[str, Any]:
@@ -248,9 +250,11 @@ def _baseline(runs: list[float]) -> dict[str, Any]:
 def measure_root(runner: Runner, tree: Path, out: Path) -> tuple[TrainingBaseline, dict[str, Any]]:
     """The root, measured once for the campaign: :data:`SCREENS` throughput runs and :data:`REFERENCE_RUNS` loss runs.
     Returns the reference a check is held to and what the throughput says: the runs, their mean and the bar
-    (:func:`_baseline`), and how long a run of each mode took."""
+    (:func:`_baseline`), how long a run of each mode took, and for a proxy, the root's estimated peak at the target."""
 
-    runs, perf_seconds, batch = _screens(runner, tree, out)
+    runs, perf_seconds, summaries = _screens(runner, tree, out)
+    batch = summaries[-1].get("global_batch")
+    peaks = [summary["target_peak_gb"] for summary in summaries if "target_peak_gb" in summary]
     curves = []
     loss_seconds: list[float] = []
     for n in range(1, REFERENCE_RUNS + 1):
@@ -261,6 +265,7 @@ def measure_root(runner: Runner, tree: Path, out: Path) -> tuple[TrainingBaselin
         **_baseline(runs),
         "perf_seconds": statistics.median(perf_seconds),
         "loss_seconds": statistics.median(loss_seconds),
+        **({"target_peak_gb": max(peaks)} if peaks else {}),
     }
     return TrainingBaseline.of_runs(curves, batch), measured
 
@@ -411,10 +416,11 @@ def run_campaign(options: argparse.Namespace) -> int:
         account=options.rgpu_account,
         hours=options.rgpu_hours,
         envs=dict(env.split("=", 1) for env in options.env),
+        memory_gb=options.memory_gb,
     )
     config.dump(campaign.runner_config)
     transport = transport_of(config, campaign.session)
-    runner = Runner(config, transport)
+    runner = Runner(config, transport, campaign.session)
     started = time.time()
     try:
         transport.start()
@@ -430,6 +436,11 @@ def run_campaign(options: argparse.Namespace) -> int:
             campaign.root.write_text(json.dumps(measured, indent=1) + "\n")
         reference = TrainingBaseline.from_document(json.loads(campaign.reference.read_text()))
         root_measure = json.loads(campaign.root.read_text())
+        if "target_peak_gb" in root_measure:
+            # From here on a candidate's estimated peak at the target is held to the root's (runner.perf).
+            config = dataclasses.replace(config, root_target_gb=root_measure["target_peak_gb"])
+            config.dump(campaign.runner_config)
+            runner = Runner(config, transport, campaign.session)
         profile = campaign.runs / PROFILE / PROFILE / "profile.md"
         if not profile.is_file():
             profile = _profile(runner, campaign.workspace, campaign.runs / PROFILE, options.gpu_type)
@@ -457,6 +468,7 @@ def run_campaign(options: argparse.Namespace) -> int:
                 goal=options.goal,
                 root_measure=baseline,
                 notes=notes,
+                directives=options.directive,
             )
             cfg_path = campaign.session / ("arbor.json" if number == 1 else f"arbor-r{number}.json")
             cfg_path.write_text(json.dumps(cfg, indent=1) + "\n")
@@ -544,6 +556,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("--goal", default="training throughput")
     parser.add_argument("--env", action="append", default=[], help="NAME=VALUE every run is given (HL_CONFIG, ...)")
+    parser.add_argument(
+        "--memory-gb",
+        type=float,
+        default=0.0,
+        help="for a proxy of a larger target (HL_SCALE_ARGS, HL_TARGET_NODES): the target GPU's memory, which a "
+        "candidate's estimated peak there is held to",
+    )
+    parser.add_argument("--directive", action="append", default=[], help="a host rule every agent reads")
     parser.add_argument("--foreground", action="store_true", help="stay attached to this shell")
     options = parser.parse_args(argv)
     if not options.foreground and not detach(options.session.resolve() / "launcher.log"):

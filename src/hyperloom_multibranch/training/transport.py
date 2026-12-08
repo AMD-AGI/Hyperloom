@@ -63,13 +63,15 @@ class ScriptRun:
 class RunOutcome:
     """How a run ended: the script's exit code, the local directory its outputs were copied to (``None`` when there is
     none), the node it ran on and the transport's run id. ``lost`` says why the transport could not run it or lost it
-    (``""`` when the exit code is the script's own)."""
+    (``""`` when the exit code is the script's own). ``node_dirs`` are every node's outputs of a multi-node run, in node
+    order (empty for a run on one node: ``out_dir`` holds them)."""
 
     exit_code: int
     out_dir: Path | None
     node: str | None = None
     run_id: str = ""
     lost: str = ""
+    node_dirs: tuple[Path, ...] = ()
 
 
 class Transport(Protocol):
@@ -77,6 +79,14 @@ class Transport(Protocol):
 
     name: str
     node: str | None
+
+    @property
+    def hosts(self) -> tuple[str, ...]:
+        """The hosts the transport runs on, in node order."""
+
+    @property
+    def queue_seconds(self) -> float | None:
+        """How long :meth:`start` waited for the hosts; None before they were ready."""
 
     def start(self) -> bool:
         """Make the transport ready; returns whether its runs start cold (a container no run has warmed). Blocks."""
@@ -124,6 +134,14 @@ class LocalTransport:
         self._lock = threading.Lock()
         self.node = os.uname().nodename
 
+    @property
+    def hosts(self) -> tuple[str, ...]:
+        return (self.node,)
+
+    @property
+    def queue_seconds(self) -> float | None:
+        return 0.0
+
     def start(self) -> bool:
         return False
 
@@ -170,15 +188,17 @@ class LocalTransport:
 
 @dataclass(frozen=True)
 class RgpuSessionPlan:
-    """The node a session holds through rgpu: the cluster, how long the allocation runs (``None``: the cluster's
+    """The nodes a session holds through rgpu: the cluster, how long the allocation runs (``None``: the cluster's
     limit), after how long idle rgpu gives it back, the file the session id is kept in, so a resumed session finds
-    its node again, and the Slurm account it is charged to (``""``: rgpu's default for the cluster)."""
+    its nodes again, the Slurm account it is charged to (``""``: rgpu's default for the cluster) and how many nodes it
+    holds."""
 
     cluster: str
     hours: float | None
     idle: str
     record: Path
     account: str = ""
+    nodes: int = 1
 
 
 #: How often the release at close is tried, and the seconds between tries.
@@ -239,7 +259,8 @@ class RgpuTransport:
         hours = () if self._plan.hours is None else ("--hours", f"{self._plan.hours:g}")
         note = ("--note", "hyperloom training session")
         account = ("--account", self._plan.account) if self._plan.account else ()
-        allocated = self._call("alloc", self._plan.cluster, *hours, *account, "--idle", self._plan.idle, *note)
+        nodes = ("--nodes", str(self._plan.nodes)) if self._plan.nodes > 1 else ()
+        allocated = self._call("alloc", self._plan.cluster, *nodes, *hours, *account, "--idle", self._plan.idle, *note)
         match = _SESSION_LINE.match(allocated.stdout.strip().splitlines()[-1]) if allocated.stdout.strip() else None
         if allocated.returncode != 0 or match is None:
             raise RuntimeError(
@@ -250,6 +271,22 @@ class RgpuTransport:
         self._plan.record.write_text(self.session + "\n")
         logger.info("rgpu allocated %s on %s for the training tests", self.session, self._plan.cluster)
         return self._wait_ready(cold=True)
+
+    @property
+    def hosts(self) -> tuple[str, ...]:
+        """The hosts the session holds, in node order."""
+
+        record = self._record()
+        return tuple(record.get("nodes") or ([record["node"]] if record.get("node") else []))
+
+    @property
+    def queue_seconds(self) -> float | None:
+        """How long the allocation waited for its nodes; None before they were ready."""
+
+        record = self._record()
+        if record.get("ready_at") is None or record.get("created") is None:
+            return None
+        return float(record["ready_at"]) - float(record["created"])
 
     def _wait_ready(self, *, cold: bool) -> bool:
         waited = self._call("wait", self.session)
@@ -295,13 +332,25 @@ class RgpuTransport:
         finally:
             with self._lock:
                 self._runs.pop(run.tag, None)
-        # rgpu copies node k's outputs of a multi-node run to nodes/<k>/out; the last node logs the iterations.
-        out_dir = self._home / "runs" / run_id / ("out" if run.nodes == 1 else f"nodes/{run.nodes - 1}/out")
+        # rgpu keeps node 0's outputs in out/ and copies node k's of a multi-node run to nodes/<k>/out; the last node
+        # logs the iterations.
+        runs = self._home / "runs" / run_id
+        node_dirs = (
+            (runs / "out", *(runs / "nodes" / str(k) / "out" for k in range(1, run.nodes))) if run.nodes > 1 else ()
+        )
+        out_dir = node_dirs[-1] if node_dirs else runs / "out"
         code = waited.returncode
         lost = ""
         if code == RGPU_FAILED_EXIT or self._record().get("state") not in ("ready", None):
             lost = f"rgpu: the run {run_id} ended on rgpu's side ({waited.stderr.strip()[-300:]})"
-        return RunOutcome(code, out_dir if out_dir.is_dir() else None, self.node, run_id, lost)
+        return RunOutcome(
+            code,
+            out_dir if out_dir.is_dir() else None,
+            self.node,
+            run_id,
+            lost,
+            tuple(path for path in node_dirs if path.is_dir()),
+        )
 
     def kill(self, tag: str) -> None:
         with self._lock:

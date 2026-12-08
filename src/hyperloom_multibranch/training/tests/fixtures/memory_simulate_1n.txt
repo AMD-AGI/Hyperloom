@@ -1,0 +1,25 @@
+
+    [mlp]
+      Params: 0.301990 Billion (301,989,888)
+      Activation Memory: 0.3125 GB
+
+  [final_layernorm]
+    Params: 0.000008 Billion (8,192)
+    Activation Memory: 0.0312 GB
+
+  [output_layer]
+    Params: 0.411042 Billion (411,041,792)
+    Activation Memory: 0.7656 GB
+
+  [calc_loss]
+    Params: 0.000000 Billion (0)
+    Activation Memory: 1.5312 GB
+
+====================================================================================================
+[Primus:Projection] Memory Projection Summary on Rank 0:
+  Params: 5.308195 Billion (5,308,194,816.0)
+  Param+Optimizer Memory: 69.2110 GB
+  Activation Memory (per batch size 1, seq len 4096): 10.4219 GB
+  Projected Total Memory: 79.6329 GB
+====================================================================================================
+[2026-12-08 20:02:23] [NODE-0(ml-ai-ubuntu-gpu-mi325x8-2048gb-fabric-4)] [INFO] [direct] torchrun finished successfully (code 0)

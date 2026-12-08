@@ -66,6 +66,11 @@ LOSS = "loss"
 PROFILE = "profile"
 KERNEL_CHECK = "kernel_check"
 MODES = (PERF, LOSS, PROFILE, KERNEL_CHECK)
+#: The bench script's modes a campaign's host runs beside a candidate's: the memory projection at the target, and a
+#: window's preflight (node smoke, inter-node bandwidth).
+MEMORY = "memory"
+SMOKE = "smoke"
+NETCHECK = "netcheck"
 RESULT_FILE = "result.json"
 #: Where a profile run's bench script leaves rank 0's trace, below the run's outputs: the torch profiler's chrome trace
 #: or the JAX profiler's XPlane, whichever the framework writes.

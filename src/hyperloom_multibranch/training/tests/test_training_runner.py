@@ -144,3 +144,46 @@ def test_a_reference_round_trips_and_needs_two_runs():
     assert TrainingBaseline.from_document(json.loads(json.dumps(reference.to_document()))) == reference
     with pytest.raises(ValueError, match="at least two loss runs"):
         TrainingBaseline.of_runs([curve], None)
+
+
+def _gated(home: Path, root_target_gb: float | None) -> None:
+    config = RunnerConfig.load(home / "runner.json")
+    envs = {"HL_SCALE_ARGS": "--num_layers 12", "HL_TARGET_NODES": "8"}
+    RunnerConfig(**{**config.__dict__, "envs": envs, "memory_gb": 256.0, "root_target_gb": root_target_gb}).dump(
+        home / "runner.json"
+    )
+
+
+def test_a_proxy_s_throughput_carries_the_estimated_peak_at_its_target(campaign, capsys, tmp_path, monkeypatch):
+    tree, home = campaign
+    _gated(home, None)
+    monkeypatch.setenv("FAKE_PEAK", "112")
+    summary = _summary(capsys, "perf", tree, home, tmp_path / "o1")
+    # The target's simulated 240 GB plus what the proxy's measured 112 GB exceeds its simulated 80 GB by.
+    assert summary["status"] == "ok" and summary["target_peak_gb"] == 272.0
+
+
+def test_a_candidate_may_not_raise_a_target_s_peak_past_its_memory_and_the_root_s(
+    campaign, capsys, tmp_path, monkeypatch
+):
+    tree, home = campaign
+    _gated(home, 272.0)
+    monkeypatch.setenv("FAKE_PEAK", "112")
+    assert _summary(capsys, "perf", tree, home, tmp_path / "o1")["status"] == "ok"
+    _commit(tree, LAUNCH_FILE, json.dumps({"overrides": "--micro_batch_size 2", "envs": {}}))
+    monkeypatch.setenv("FAKE_MEM_TARGET", "250")
+    summary = _summary(capsys, "perf", tree, home, tmp_path / "o2")
+    assert summary["status"] == "failed" and summary["blame"] == "change"
+    assert summary["error"].startswith("out_of_memory_at_target: an estimated 282.0 GB per GPU")
+    # The projection is kept by the candidate's overrides: a second run of them projects no more.
+    monkeypatch.setenv("FAKE_MEM_TARGET", "200")
+    assert _summary(capsys, "perf", tree, home, tmp_path / "o3")["target_peak_gb"] == 282.0
+    assert not (tmp_path / "o3" / "memory").exists()
+
+
+def test_a_proxy_s_memory_projection_is_given_its_scale_and_the_candidate_s_overrides(campaign, capsys, tmp_path):
+    tree, home = campaign
+    _gated(home, None)
+    _commit(tree, LAUNCH_FILE, json.dumps({"overrides": "--recompute_granularity full", "envs": {}}))
+    _summary(capsys, "perf", tree, home, tmp_path / "o1")
+    assert (tmp_path / "o1" / "memory" / "memory-args.txt").read_text().strip() == "--recompute_granularity full"

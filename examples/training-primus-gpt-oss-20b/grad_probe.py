@@ -12,7 +12,8 @@ gathers. Each parameter's squared norm is summed into a key that does not depend
 - tensor-parallel shards and the experts of every expert-parallel rank sum into their key, and a data-parallel replica
   counts once.
 
-Rank 0 writes ``{key: norm}`` to ``$HL_GRAD_NORMS``. A model whose gradients are not in Megatron DDP buckets fails the
+The last rank writes ``{key: norm}`` to ``$HL_GRAD_NORMS``: it runs on the last node, the one ``bench.sh`` reads a
+multi-node run's result on. A model whose gradients are not in Megatron DDP buckets fails the
 run, rather than leave the loss check without its fingerprint.
 """
 
@@ -105,7 +106,7 @@ def write_norms(model, path: Path) -> None:
     total = torch.tensor([sums.get(key, 0.0) for key in keys], dtype=torch.float64, device="cuda")
     if dist.is_initialized():
         dist.all_reduce(total)
-    if not dist.is_initialized() or dist.get_rank() == 0:
+    if not dist.is_initialized() or dist.get_rank() == dist.get_world_size() - 1:
         path.write_text(json.dumps({key: math.sqrt(value) for key, value in zip(keys, total.tolist())}, indent=1))
 
 

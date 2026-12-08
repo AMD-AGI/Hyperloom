@@ -19,11 +19,18 @@ Two commands, each printing one JSON summary and writing it to ``<out>/summary.j
 
 A run that failed says whose failure it was: ``"blame": "change"`` (a refused launch, an out-of-memory, a crash, a
 patch that breaks the import) or ``"blame": "run"`` (the node, rgpu, a timeout).
+
+A campaign that measures a proxy of a larger target (:mod:`.proxy`) gives every run the proxy's scale in the bench
+script's ``HL_SCALE_ARGS``, and names the target's GPU memory in :attr:`RunnerConfig.memory_gb`. Its ``perf`` then also
+estimates the candidate's peak at the target (:func:`~.projection.target_peak_gb`, from the bench script's ``memory``
+mode, cached by the candidate's overrides) and refuses a candidate whose estimate exceeds the target's memory and the
+root's estimate: a change may use memory the target has, and may not make a target that is short of it shorter.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import shutil
 import subprocess
@@ -42,6 +49,7 @@ from hyperloom_multibranch.training.backends import training_backend
 from hyperloom_multibranch.training.executor import (
     KERNEL_CHECK,
     LOSS,
+    MEMORY,
     PERF,
     RunFailed,
     TrainingTimeouts,
@@ -51,6 +59,7 @@ from hyperloom_multibranch.training.executor import (
     result_of,
 )
 from hyperloom_multibranch.training.planner import TrainingJob, checked_patches, launch_job
+from hyperloom_multibranch.training.projection import read_memory, target_peak_gb
 from hyperloom_multibranch.training.transport import (
     LocalTransport,
     RgpuSessionPlan,
@@ -67,6 +76,8 @@ BENCH_DIR = ".hyperloom"
 REFERENCE_FILE = "reference.json"
 #: The remote copy of the tree rgpu keeps for these runs, apart from a multibranch session's.
 RGPU_TREE = "arbor"
+#: Where the memory projections of a campaign's candidates are kept, by their overrides, beside the runner's config.
+MEMORY_CACHE = "memory"
 #: Paths of the tree a candidate's patch leaves out: the harness's own files.
 _NOT_THE_CANDIDATE = ("arbor", BENCH_DIR, ".hyperloom-launch")
 
@@ -76,8 +87,10 @@ CHANGE, RUN = "change", "run"
 @dataclass(frozen=True)
 class RunnerConfig:
     """What every run of a campaign shares: the framework, the rgpu session (its cluster, the file its id is kept in,
-    the owner its runs go by, the account, the hours an allocation asks for), the bench script directory, the environment every run is given (the
-    recipe, the loss mode's data), the run timeouts, and the tree's root commit."""
+    the owner its runs go by, the account, the hours an allocation asks for), the bench script directory, the
+    environment every run is given (the recipe, the loss mode's data, a proxy's scale), the run timeouts, the tree's
+    root commit, the nodes every run spans, and for a proxy of a larger target, the target's GPU memory and the
+    root's estimated peak there (0 and None: no memory gate)."""
 
     framework: str
     cluster: str
@@ -89,6 +102,9 @@ class RunnerConfig:
     hours: float | None = None
     envs: Mapping[str, str] = field(default_factory=dict)
     timeouts: TrainingTimeouts = field(default_factory=TrainingTimeouts)
+    nodes: int = 1
+    memory_gb: float = 0.0
+    root_target_gb: float | None = None
 
     @classmethod
     def load(cls, path: Path) -> RunnerConfig:
@@ -101,23 +117,24 @@ class RunnerConfig:
 
 class Runner:
     """Runs a campaign's candidates on ``transport``: the launcher's rgpu session, which a runner adopts and never
-    gives back (:func:`transport_of`)."""
+    gives back (:func:`transport_of`); ``home`` is the directory of the campaign's runner config."""
 
-    def __init__(self, config: RunnerConfig, transport: Transport) -> None:
-        self._config = config
+    def __init__(self, config: RunnerConfig, transport: Transport, home: Path) -> None:
+        self.config = config
+        self.home = home
         self._transport = transport
 
     def job(self, tree: Path) -> tuple[TrainingJob, tuple[str, ...]]:
         """The candidate's launch and the Turbo tests its changes write. Raises :class:`RecipeError` as the planner
         does."""
 
-        backend = training_backend(self._config.framework)
+        backend = training_backend(self.config.framework)
         launch_path = tree / LAUNCH_FILE
         launch = json.loads(launch_path.read_text()) if launch_path.is_file() else {}
         job = launch_job(str(launch.get("overrides", "")), dict(launch.get("envs", {})), backend)
         excluded = [f":(exclude){path}" for path in _NOT_THE_CANDIDATE]
         diff = subprocess.run(
-            ["git", "-C", str(tree), "diff", self._config.root, "HEAD", "--", ".", *excluded],
+            ["git", "-C", str(tree), "diff", self.config.root, "HEAD", "--", ".", *excluded],
             capture_output=True,
             text=True,
             check=True,
@@ -128,21 +145,38 @@ class Runner:
         """One run of the bench script in ``mode`` on ``tree``, its outputs copied to ``out``; returns its result.
         Raises :class:`RunFailed` as the executor reads a run."""
 
-        shutil.copytree(self._config.bench, tree / BENCH_DIR, dirs_exist_ok=True)
+        shutil.copytree(self.config.bench, tree / BENCH_DIR, dirs_exist_ok=True)
         self._transport.start()
-        envs = {**self._config.envs, **job.envs}
+        envs = {**self.config.envs, **job.envs}
         run = ScriptRun(
             mode,
             tuple(args) or job.args,
             envs,
-            self._config.timeouts.of(mode),
+            self.config.timeouts.of(mode),
             f"arbor-{mode}-{time.strftime('%H%M%S')}",
             tree=RGPU_TREE,
+            nodes=self.config.nodes,
         )
         outcome = self._transport.run(tree, f"{BENCH_DIR}/bench.sh", run)
+        skip = shutil.ignore_patterns("primus")
         if outcome.out_dir is not None and outcome.out_dir.is_dir():
-            shutil.copytree(outcome.out_dir, out / mode, dirs_exist_ok=True, ignore=shutil.ignore_patterns("primus"))
+            shutil.copytree(outcome.out_dir, out / mode, dirs_exist_ok=True, ignore=skip)
+        for k, node_dir in enumerate(outcome.node_dirs):
+            shutil.copytree(node_dir, out / mode / "nodes" / str(k), dirs_exist_ok=True, ignore=skip)
         return result_of(outcome, mode)
+
+    def target_peak(self, tree: Path, job: TrainingJob, out: Path, measured_gb: float) -> float:
+        """The candidate's estimated peak per GPU at the target: its memory projection (run once per set of
+        overrides) with the gap its measured peak shows. Raises :class:`RunFailed` as :meth:`run` does."""
+
+        key = hashlib.sha256(json.dumps(job.args).encode()).hexdigest()[:16]
+        cached = self.home / MEMORY_CACHE / key
+        if not (cached / "memory-target.log").is_file():
+            self.run(tree, MEMORY, job, out)
+            shutil.copytree(out / MEMORY, cached, dirs_exist_ok=True)
+        proxy = read_memory((cached / "memory-run.log").read_text(errors="replace"))
+        target = read_memory((cached / "memory-target.log").read_text(errors="replace"))
+        return target_peak_gb(measured_gb, proxy, target)
 
 
 def transport_of(config: RunnerConfig, home: Path) -> Transport:
@@ -150,7 +184,7 @@ def transport_of(config: RunnerConfig, home: Path) -> Transport:
 
     if not config.cluster:
         return LocalTransport(home / "local-runs")
-    plan = RgpuSessionPlan(config.cluster, config.hours, "90m", Path(config.record), config.account)
+    plan = RgpuSessionPlan(config.cluster, config.hours, "90m", Path(config.record), config.account, config.nodes)
     return RgpuTransport(plan, owner=config.owner)
 
 
@@ -175,6 +209,21 @@ def perf(runner: Runner, tree: Path, out: Path, reference: TrainingBaseline | No
     batch = metrics.get(GLOBAL_BATCH)
     if reference is not None and reference.global_batch is not None and batch != reference.global_batch:
         return _failed(CHANGE, f"global_batch_changed: the run trained {batch}, the root {reference.global_batch}")
+    config = runner.config
+    if config.memory_gb and "peak_mem_gb" in metrics:
+        try:
+            peak = runner.target_peak(tree, job, out, metrics["peak_mem_gb"])
+        except (RunFailed, ValueError) as failed:
+            return _failed(RUN, f"memory projection: {failed}")
+        metrics["target_peak_gb"] = round(peak, 1)
+        allowed = max(config.memory_gb, config.root_target_gb or 0.0)
+        if config.root_target_gb is not None and peak > allowed:
+            refused = _failed(
+                CHANGE,
+                f"out_of_memory_at_target: an estimated {peak:.1f} GB per GPU at the target, which has "
+                f"{config.memory_gb:g} GB (the root needs {config.root_target_gb:.1f} GB)",
+            )
+            return {**refused, "target_peak_gb": metrics["target_peak_gb"]}
     return {"status": "ok", "tokens_per_sec_per_gpu": metrics.pop(GRADED_OUTPUT), **metrics}
 
 
@@ -213,7 +262,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         TrainingBaseline.from_document(json.loads(reference_path.read_text())) if reference_path.is_file() else None
     )
     options.out.mkdir(parents=True, exist_ok=True)
-    runner = Runner(config, transport_of(config, options.config.parent))
+    runner = Runner(config, transport_of(config, options.config.parent), options.config.parent)
     if options.command == "perf":
         summary = perf(runner, options.tree, options.out, reference)
     elif reference is None:

@@ -10,6 +10,12 @@
 #                    against the checkout's Turbo; $RGPU_OUT/junit.xml and a result.json of their outcomes, and with
 #                    HL_TIMING=1 the time of every GPU kernel they ran ($RGPU_OUT/kernel_times.json)
 #   HL_MODE=run      the script "$1" (in the checkout) with the checkout's Turbo first on PYTHONPATH
+#   HL_MODE=memory   Primus's memory projection (simulated, no GPU) of the recipe with the run's overrides, at the run's
+#                    nodes with HL_SCALE_ARGS and at HL_TARGET_NODES with HL_TARGET_ARGS: $RGPU_OUT/memory-run.log and
+#                    $RGPU_OUT/memory-target.log
+#   HL_MODE=smoke    Primus's node_smoke (--tier2-perf) on every node of the run: $RGPU_OUT/preflight/smoke/<host>.json
+#   HL_MODE=netcheck Primus's preflight of the inter-node all-reduce and all-to-all (--quick) across the run's nodes:
+#                    its Markdown report as $RGPU_OUT/preflight.md, on node 0
 #   HL_MODE=gemm_tune  the perf run for HL_ITERS (default 3) iterations with hipBLASLt's runtime tuning on rank 0
 #                    (gemm_tuning.py): each GEMM shape it meets is benchmarked once and its winner appended to the table
 #                    $HL_ROOT/gemm-tables/$HL_GEMM_TABLE.txt (kept there, so a stopped tuning resumes where it was),
@@ -17,7 +23,7 @@
 # Writes $RGPU_OUT/train.log and $RGPU_OUT/result.json.
 #
 # Inputs (env):
-#   HL_MODE         perf | loss | profile | kernel_check | run | gemm_tune (default perf)
+#   HL_MODE         perf | loss | profile | kernel_check | run | gemm_tune | memory | smoke | netcheck (default perf)
 #   HL_ROOT         shared directory holding data/ and tokenizer/ (prepare_data.sh), and turbo-builds/ (the builds of a
 #                   changed Primus-Turbo csrc); required by the loss mode and by a csrc change
 #   HL_GPU_ARCH     the GPU architecture a Primus-Turbo build targets (default gfx942); aiter-builds/ under HL_ROOT keeps
@@ -30,6 +36,13 @@
 #   HL_LOSS_ARGS    overrides every loss run of the session adds before the candidate's, for a recipe whose real routing
 #                   needs more memory than the shipped recipe's forced balancing (e.g. full recompute, which changes no
 #                   number the run computes)
+#   HL_SCALE_ARGS   overrides every training run of the session adds before the candidate's: the scale it trains at,
+#                   e.g. a proxy's --num_layers 12 --global_batch_size 128 (proxy.py)
+#   HL_TARGET_NODES, HL_TARGET_ARGS  the memory mode's target: its nodes, and the overrides that make the recipe its
+#                   layout (e.g. --global_batch_size 1024)
+#   HL_CACHE_ROOT   where the compile caches every container and node of the session shares live (default
+#                   $HL_ROOT/caches when HL_ROOT is set): Triton's and inductor's, keyed by the image's torch and
+#                   Triton, so a new window's first run finds the kernels an earlier one compiled
 #   HIPBLASLT_TUNING_CACHE_PATH  with HIPBLASLT_TUNING_MODE=cache, a tuned GEMM table (gemm_tune's) the run's hipBLASLt
 #                   calls replay; a relative path is in the checkout
 #   "$@"            candidate Primus overrides, e.g. --micro_batch_size 2 --recompute_granularity full; in the
@@ -107,6 +120,16 @@ if [ -n "$TURBO_BUILD" ]; then
 fi
 echo "export PYTHONPATH=\"$OVERLAY\${PYTHONPATH:+:\$PYTHONPATH}\"" > "$OVERLAY/turbo.env"
 
+# Compile caches on shared storage: both key their entries by the kernel's source and options, so one directory per
+# image (its torch and Triton) serves every tree.
+CACHE_ROOT=${HL_CACHE_ROOT:-${HL_ROOT:+$HL_ROOT/caches}}
+if [ -n "$CACHE_ROOT" ]; then
+  CACHE_KEY=$(python3 -c 'import torch, triton; print(torch.__version__, triton.__version__)' 2>/dev/null | sha1sum | cut -c1-12)
+  CACHES=$CACHE_ROOT/$CACHE_KEY
+  mkdir -p "$CACHES/triton" "$CACHES/inductor"
+  echo "export TRITON_CACHE_DIR=$CACHES/triton TORCHINDUCTOR_CACHE_DIR=$CACHES/inductor" >> "$OVERLAY/turbo.env"
+fi
+
 # aiter (its Python, and the C++ and CK sources it compiles its kernels from at run time): the installed package,
 # unless the checkout's third_party/aiter differs from it; then a copy with the checkout's files laid over it, beside
 # primus_turbo in the overlay, whose kernels aiter compiles into $HL_ROOT/aiter-builds/<content> once for every
@@ -146,6 +169,38 @@ if [ "$MODE" = kernel_check ]; then
     python3 "$HERE/parse_log.py" kernels "$HL_KERNEL_TRACE" --out "$OUT/kernel_times.json" && rm -f "$HL_KERNEL_TRACE"
   fi
   exec python3 "$HERE/parse_log.py" junit "$OUT/junit.xml" --out "$OUT/result.json"
+fi
+if [ "$MODE" = memory ]; then
+  # In one process, as rank 0 of the layout NNODES names: the projection simulates the other ranks.
+  python3 -c 'import origami' 2>/dev/null || pip install -q --no-deps "${HL_ROOT:?}"/wheels/origami-*/*.whl > /dev/null
+  project() {  # nodes log overrides...
+    local nodes=$1 log=$2; shift 2
+    PYTHONPATH=$PWD:$PWD/third_party/Megatron-LM RANK=0 LOCAL_RANK=0 WORLD_SIZE=1 GPUS_PER_NODE=8 NNODES=$nodes \
+      MASTER_ADDR=127.0.0.1 MASTER_PORT=$((29500 + RANDOM % 1000)) \
+      python3 primus/cli/main.py projection memory --config "$CONFIG" --memory-mode simulate "$@" > "$log" 2>&1
+  }
+  # shellcheck disable=SC2086
+  project "${NNODES:-1}" "$OUT/memory-run.log" ${HL_SCALE_ARGS:-} "$@"
+  # shellcheck disable=SC2086
+  project "${HL_TARGET_NODES:?the memory mode projects to HL_TARGET_NODES}" "$OUT/memory-target.log" ${HL_TARGET_ARGS:-} "$@"
+  grep -q "Projected Total Memory" "$OUT/memory-run.log" && grep -q "Projected Total Memory" "$OUT/memory-target.log" \
+    || { tail -20 "$OUT/memory-run.log" "$OUT/memory-target.log" >&2; exit 1; }
+  echo '{"completed": true}' > "$OUT/result.json"
+  exit 0
+fi
+if [ "$MODE" = smoke ]; then
+  ./primus-cli direct -- node_smoke --tier2-perf --dump-path "$OUT/preflight" > "$OUT/train.log" 2>&1 || true
+  ls "$OUT"/preflight/smoke/*.json > /dev/null 2>&1 || { tail -20 "$OUT/train.log" >&2; exit 1; }
+  echo '{"completed": true}' > "$OUT/result.json"
+  exit 0
+fi
+if [ "$MODE" = netcheck ]; then
+  ./primus-cli direct -- preflight --tests inter-allreduce,inter-alltoall --quick --dump-path "$OUT/preflight" \
+    > "$OUT/train.log" 2>&1 || { tail -20 "$OUT/train.log" >&2; exit 1; }
+  REPORT=$(find "$OUT/preflight" -name '*_perf.md' 2>/dev/null | head -1 || true)
+  if [ -n "$REPORT" ]; then cp "$REPORT" "$OUT/preflight.md"; fi
+  echo '{"completed": true}' > "$OUT/result.json"
+  exit 0
 fi
 if [ "$MODE" = run ]; then
   [ $# -eq 1 ] || { echo "the run mode takes the script to run" >&2; exit 2; }
@@ -195,8 +250,10 @@ case "$MODE" in
     LAUNCH_ARGS+=(--script "$HERE/gemm_tuning.py")
     MODE_ARGS=(--distributed_timeout_minutes 120 --use_turbo_deepep false --turbo_sync_free_moe_stage 0)
     ;;
-  *) echo "HL_MODE must be perf, loss, profile, kernel_check, run or gemm_tune, got $MODE" >&2; exit 2 ;;
+  *) echo "HL_MODE must be perf, loss, profile, kernel_check, run, gemm_tune, memory, smoke or netcheck, got $MODE" >&2; exit 2 ;;
 esac
+# shellcheck disable=SC2206
+MODE_ARGS=(${HL_SCALE_ARGS:-} "${MODE_ARGS[@]}")
 
 TRAINED=0
 ./primus-cli direct "${LAUNCH_ARGS[@]}" -- train pretrain --config "$CONFIG" \

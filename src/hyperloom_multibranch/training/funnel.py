@@ -1,0 +1,484 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""The multi-node funnel: a recipe trained on N nodes, optimized on one and confirmed on several.
+
+``python -m hyperloom_multibranch.training.funnel`` runs one campaign in a session directory, tier by tier; a tier
+whose record exists is not run again, so a stopped funnel resumes where it was:
+
+- **Proxy** (``proxy.json``). The target layout and its shape-faithful proxies (:func:`~.proxy.build_proxy`): one
+  node for the search, ``--window-nodes`` for the window.
+- **T1, the search** (``t1/``). An Arbor campaign on one node (:mod:`.arbor`), every run at the 1-node proxy's scale
+  (``HL_SCALE_ARGS``), every candidate's peak estimated at the target and held to the target's memory, the agents told
+  what the proxy is.
+- **Promotion.** The kept tree goes on when its final check passed and its gain clears the campaign's bar at the
+  proxy and, through Amdahl's law with a projection's compute share (:meth:`~.projection.Projection.target_gain`), at
+  the target; and when the cluster's calibration has not paused promotions (:func:`calibration`).
+- **T2, the window** (``t2/``). The root and the kept tree on ``--window-nodes`` nodes at that proxy's
+  scale, its real cross-node traffic included (:func:`~.windows.run_window`), within the GPU-hour budget.
+- **T3, the target** (``t3/``). With ``--t3-cluster``, the same at the target's full scale, for a tree
+  T2 found faster with its loss unchanged.
+
+Each window's gain beside the gain the tier below predicted is a calibration pair, kept per cluster in
+``<state>/calibration.jsonl``; once :data:`CALIBRATION_MIN_PAIRS` exist, a rank correlation under
+:data:`CALIBRATION_FLOOR` pauses promotion, since the proxy no longer predicts what the nodes do.
+
+The funnel runs in a session of its own, its output in ``<session>/funnel.log`` (``--foreground`` keeps it attached).
+``funnel.json`` and ``funnel.md`` report every tier: its gain, its verdict, the GPU-hours it held and what they were
+charged as, the agents' spend, and the GPU-hours holding the target's nodes for the search would have cost.
+"""
+
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import json
+import logging
+import math
+import os
+import statistics
+import subprocess
+import sys
+import time
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from hyperloom_multibranch.training.projection import read_projection
+from hyperloom_multibranch.training.arbor import detach
+from hyperloom_multibranch.training.proxy import Layout, Proxy, build_proxy, gain_at_target
+from hyperloom_multibranch.training.runner import RunnerConfig
+from hyperloom_multibranch.training.windows import FASTER, MEASURED, Arm, WindowPlan, WindowState, run_window
+
+logger = logging.getLogger(__name__)
+
+#: The pairs a cluster's calibration needs before it can pause promotion, and the rank correlation under which it does.
+CALIBRATION_MIN_PAIRS = 5
+CALIBRATION_FLOOR = 0.6
+#: A window's preflight, warm-up and release, beside its measured runs, in hours.
+WINDOW_OVERHEAD_HOURS = 0.25
+#: How much longer a run of the window's scale takes than one of the search's (more nodes start and rendezvous).
+WINDOW_RUN_FACTOR = 1.3
+
+
+def scale_args(proxy: Layout) -> str:
+    """The overrides that make the recipe run at ``proxy``'s scale."""
+
+    return f"--num_layers {proxy.num_layers} --global_batch_size {proxy.global_batch}"
+
+
+def proxy_directives(target: Layout, proxy: Proxy, memory_gb: float) -> list[str]:
+    """What the agents are told about the proxy they measure."""
+
+    p = proxy.proxy
+    return [
+        f"Host rule: every run measures a shape-faithful proxy of a {target.nodes}-node training run on one node: "
+        f"{p.num_layers} of the target's {target.num_layers} layers and global batch {p.global_batch} for "
+        f"{target.global_batch}, so each GPU computes the same {p.microbatches} micro-batches of the same shapes per "
+        "step as at the target. A gain in per-GPU work transfers; cross-node communication is not measured here. "
+        "What the proxy does not show: " + "; ".join(proxy.deviations) + ".",
+        "Host rule: a candidate's peak memory is estimated at the target (its memory projection there, plus what its "
+        f"measured peak on the proxy exceeds the proxy's projection by). The target's GPUs have {memory_gb:g} GB: a "
+        "change whose estimate exceeds both that and the root's is refused as out_of_memory_at_target. The proxy "
+        "holds more optimizer state per GPU than the target and fewer layers' activations, so its own free memory "
+        "says nothing of the target's: read target_peak_gb in the bench's result.",
+    ]
+
+
+def rank_correlation(pairs: Sequence[tuple[float, float]]) -> float | None:
+    """Spearman's rank correlation of ``pairs``; None for fewer than three, or when either side has no spread."""
+
+    if len(pairs) < 3:
+        return None
+
+    def ranks(values: Sequence[float]) -> list[float]:
+        order = sorted(range(len(values)), key=values.__getitem__)
+        out = [0.0] * len(values)
+        i = 0
+        while i < len(order):
+            j = i
+            while j + 1 < len(order) and values[order[j + 1]] == values[order[i]]:
+                j += 1
+            for k in range(i, j + 1):
+                out[order[k]] = (i + j) / 2
+            i = j + 1
+        return out
+
+    xs, ys = ranks([x for x, _ in pairs]), ranks([y for _, y in pairs])
+    if len(set(xs)) < 2 or len(set(ys)) < 2:
+        return None
+    return statistics.correlation(xs, ys)
+
+
+def calibration(path: Path, tiers: str) -> dict[str, Any]:
+    """The cluster's calibration of ``tiers`` (``"T1->T2"``): its pairs' count, their rank correlation, and whether it
+    pauses promotion."""
+
+    rows = [json.loads(line) for line in path.read_text().splitlines()] if path.is_file() else []
+    pairs = [(row["predicted"], row["measured"]) for row in rows if row["tiers"] == tiers]
+    rho = rank_correlation(pairs)
+    paused = len(pairs) >= CALIBRATION_MIN_PAIRS and rho is not None and rho < CALIBRATION_FLOOR
+    return {"tiers": tiers, "pairs": len(pairs), "rank_correlation": rho, "paused": paused}
+
+
+def record_pair(path: Path, tiers: str, recipe: str, predicted: float, measured: float) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    row = {"tiers": tiers, "recipe": recipe, "predicted": predicted, "measured": measured, "at": time.time()}
+    with path.open("a") as handle:
+        handle.write(json.dumps(row) + "\n")
+
+
+def promotion(final: dict[str, Any], root: dict[str, Any], compute_share: float | None, paused: bool) -> dict[str, Any]:
+    """Whether the search's kept tree goes to a window, and why."""
+
+    gain = final.get("gain_pct")
+    bar = root["bar_pct"]
+    predicted = None
+    if gain is not None:
+        predicted = gain if compute_share is None else gain_at_target(gain, compute_share)
+    reasons = []
+    if not (final.get("check") or {}).get("passed"):
+        reasons.append(f"its final check did not pass ({(final.get('check') or {}).get('reason') or 'no check'})")
+    if gain is None or gain < bar:
+        reasons.append(f"its gain {_pct(gain)} is under the bar {bar:.2f}%")
+    elif predicted is not None and predicted < bar:
+        reasons.append(f"its gain at the target, {predicted:.2f}%, is under the bar {bar:.2f}%")
+    if paused:
+        reasons.append("the cluster's calibration paused promotion")
+    return {
+        "promote": not reasons,
+        "gain_pct": gain,
+        "predicted_target_pct": predicted,
+        "bar_pct": bar,
+        "reasons": reasons,
+    }
+
+
+def _pct(value: float | None) -> str:
+    return "none" if value is None else f"{value:.2f}%"
+
+
+def window_hours(root: dict[str, Any], arms: int, repeats: int, loss_check: bool) -> float:
+    """A window's expected length: its overhead, a warm-up and ``repeats`` rounds of ``arms`` throughput runs, and its
+    loss runs, each a run of the search's root's length scaled by :data:`WINDOW_RUN_FACTOR`."""
+
+    perf_runs = 1 + repeats * arms
+    loss_runs = (arms + 1) if loss_check else 0
+    seconds = perf_runs * root["perf_seconds"] + loss_runs * root["loss_seconds"]
+    return WINDOW_OVERHEAD_HOURS + WINDOW_RUN_FACTOR * seconds / 3600
+
+
+def _t1_command(options: argparse.Namespace, session: Path, proxy: Proxy, target: Layout) -> list[str]:
+    envs = [
+        *options.env,
+        f"HL_SCALE_ARGS={scale_args(proxy.proxy)}",
+        f"HL_TARGET_NODES={target.nodes}",
+        f"HL_TARGET_ARGS=--global_batch_size {target.global_batch}",
+    ]
+    command = [
+        sys.executable,
+        "-m",
+        "hyperloom_multibranch.training.arbor",
+        "--foreground",
+        "--session",
+        str(session),
+        "--checkout",
+        str(options.checkout),
+        "--bench",
+        str(options.bench),
+        "--arbor",
+        str(options.arbor),
+        "--framework",
+        options.framework,
+        "--rgpu-cluster",
+        options.cluster,
+        "--gpu-type",
+        options.gpu_type,
+        "--hours",
+        f"{options.t1_hours:g}",
+        "--goal",
+        options.goal,
+        "--memory-gb",
+        f"{options.memory_gb:g}",
+    ]
+    if options.account:
+        command += ["--rgpu-account", options.account]
+    for env in envs:
+        command += ["--env", env]
+    for directive in proxy_directives(target, proxy, options.memory_gb):
+        command += ["--directive", directive]
+    return command
+
+
+def _summary_of(record: dict[str, Any] | None) -> dict[str, Any] | None:
+    if record is None:
+        return None
+    keys = ("status", "nodes", "cluster", "gains_pct", "verdicts", "bar_pct", "loss", "gpu_hours", "queue_seconds")
+    out = {key: record.get(key) for key in keys}
+    out["preflight_ok"] = (record.get("preflight") or {}).get("ok")
+    out["preflight_reasons"] = (record.get("preflight") or {}).get("reasons")
+    return out
+
+
+def _confirmed(record: dict[str, Any] | None) -> bool:
+    if record is None or record.get("status") != MEASURED:
+        return False
+    # A window that checked loss confirms only a passed check; one whose root's loss runs failed confirms nothing.
+    checks = record.get("loss")
+    loss_ok = checks is None or bool((checks.get("kept") or {}).get("passed"))
+    return (record.get("verdicts") or {}).get("kept") == FASTER and loss_ok
+
+
+@dataclass
+class _Windows:
+    """The funnel's windows: where they are kept, the search's runner config they start from, the environment a
+    multi-node run adds, the cluster's state, the GPU-hours they may spend together and have spent."""
+
+    session: Path
+    search: Path
+    net_envs: dict[str, str]
+    state: WindowState
+    budget: float
+    spent: float = 0.0
+
+    def book(self, plan: WindowPlan, scale: str, expected_hours: float) -> dict[str, Any] | str:
+        """The window's record (a recorded window is not run again), or why the budget cannot pay for it."""
+
+        out = self.session / plan.name
+        if (out / "window.json").is_file():
+            record = json.loads((out / "window.json").read_text())
+        else:
+            cost = expected_hours * plan.nodes * plan.gpus_per_node * plan.charge
+            if self.spent + cost > self.budget:
+                return f"its expected {cost:.1f} GPU-hours exceed the budget's {self.budget:g}"
+            config = RunnerConfig.load(self.search / "runner.json")
+            envs = {key: value for key, value in config.envs.items() if key not in _SEARCH_ONLY_ENVS}
+            envs = {**envs, "HL_SCALE_ARGS": scale, **self.net_envs}
+            record = run_window(plan, dataclasses.replace(config, envs=envs, root_target_gb=None), self.state, out)
+        self.spent += record.get("gpu_hours") or 0.0
+        return record
+
+
+#: What only the search's runs are given: its scale and its memory gate's target.
+_SEARCH_ONLY_ENVS = ("HL_SCALE_ARGS", "HL_TARGET_NODES", "HL_TARGET_ARGS")
+
+
+def _calibrate(windows: _Windows, record: dict[str, Any], predicted: float | None, path: Path, recipe: str) -> None:
+    """Record a measured T2 window's gain beside the gain the search predicted for it, once."""
+
+    marker = windows.session / "t2" / "calibrated"
+    measured = (record.get("gains_pct") or {}).get("kept")
+    if record.get("status") != MEASURED or marker.exists():
+        return
+    if measured is not None and predicted is not None:
+        record_pair(path, "T1->T2", recipe, predicted, measured)
+    marker.touch()
+
+
+def _search(options: argparse.Namespace, t1: Path, search: Proxy, target: Layout) -> None:
+    if (t1 / "final.json").is_file():
+        return
+    with open(t1.parent / "t1.log", "ab") as log:
+        command = _t1_command(options, t1, search, target)
+        subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, check=True, env=os.environ)
+
+
+def _target(options: argparse.Namespace) -> Layout:
+    return Layout(
+        options.target_nodes,
+        options.gpus_per_node,
+        options.tp,
+        options.pp,
+        options.ep,
+        options.cp,
+        options.micro_batch,
+        options.global_batch,
+        options.num_layers,
+    )
+
+
+def _base_report(options, target, search, window, final, root, share, promoted) -> dict[str, Any]:
+    peak = root.get("target_peak_gb")
+    return {
+        "recipe": options.recipe,
+        "target": dataclasses.asdict(target),
+        "proxy": {"search": dataclasses.asdict(search.proxy), "window": dataclasses.asdict(window.proxy)},
+        "deviations": list(search.deviations),
+        "memory": {
+            "target_gb": options.memory_gb,
+            "root_target_peak_gb": peak,
+            "fits": None if peak is None else peak <= options.memory_gb,
+        },
+        "compute_share": share,
+        "t1": {
+            "gain_pct": final.get("gain_pct"),
+            "bar_pct": root["bar_pct"],
+            "check": final.get("check"),
+            "hours": final.get("hours"),
+            "gpu_hours": (final.get("hours") or 0.0) * options.gpus_per_node,
+            "llm_usd": final.get("llm_usd"),
+            "kept": final.get("kept"),
+        },
+        "promotion": promoted,
+    }
+
+
+def run_funnel(options: argparse.Namespace) -> dict[str, Any]:
+    session = options.session.resolve()
+    session.mkdir(parents=True, exist_ok=True)
+    calibration_file = options.state.resolve() / "calibration.jsonl"
+    target = _target(options)
+    search = build_proxy(target, 1, num_layers=options.proxy_layers)
+    window = build_proxy(target, options.window_nodes, num_layers=options.proxy_layers)
+    (session / "proxy.json").write_text(
+        json.dumps({"search": search.to_document(), "window": window.to_document()}, indent=1) + "\n"
+    )
+    t1 = session / "t1"
+    _search(options, t1, search, target)
+    final = json.loads((t1 / "final.json").read_text())
+    root = json.loads((t1 / "root.json").read_text())
+    share = read_projection(options.projection.read_text()).compute_share if options.projection else None
+    promoted = promotion(final, root, share, calibration(calibration_file, "T1->T2")["paused"])
+    report = _base_report(options, target, search, window, final, root, share, promoted)
+    windows = _Windows(
+        session,
+        t1,
+        dict(env.split("=", 1) for env in options.net_env),
+        WindowState.at(options.state.resolve()),
+        options.budget_gpu_hours,
+    )
+    arms = (Arm("root", t1 / "root-tree"), Arm("kept", t1 / "workspace"))
+    records: dict[str, dict[str, Any] | None] = {"t2": None, "t3": None}
+    if promoted["promote"]:
+        hours = window_hours(root, len(arms), options.repeats, loss_check=True)
+        plan = WindowPlan(
+            "t2", options.window_nodes, options.cluster, arms, options.account, max(1.0, math.ceil(2 * hours)),
+            repeats=options.repeats,
+        )  # fmt: skip
+        booked = windows.book(plan, scale_args(window.proxy), hours)
+        if isinstance(booked, str):
+            report["t2_skipped"] = booked
+        else:
+            records["t2"] = booked
+            _calibrate(windows, booked, promoted["predicted_target_pct"], calibration_file, options.recipe)
+    if options.t3_cluster and _confirmed(records["t2"]):
+        depth = target.num_layers / search.proxy.num_layers
+        hours = window_hours(root, len(arms), 2, loss_check=False) * depth
+        plan = WindowPlan(
+            "t3", target.nodes, options.t3_cluster, arms, options.t3_account, max(1.0, math.ceil(2 * hours)),
+            charge=options.t3_charge, repeats=2, loss_check=False,
+        )  # fmt: skip
+        booked = windows.book(plan, f"--global_batch_size {target.global_batch}", hours)
+        if isinstance(booked, str):
+            report["t3_skipped"] = booked
+        else:
+            records["t3"] = booked
+    report["t2"], report["t3"] = _summary_of(records["t2"]), _summary_of(records["t3"])
+    report["calibration"] = calibration(calibration_file, "T1->T2")
+    tiers = {"t1": report["t1"]["gpu_hours"]}
+    tiers.update({name: (record or {}).get("gpu_hours", 0.0) for name, record in records.items()})
+    report["gpu_hours"] = {**tiers, "total": sum(tiers.values())}
+    report["hold_target_gpu_hours"] = (final.get("hours") or 0.0) * target.nodes * options.gpus_per_node
+    (session / "funnel.json").write_text(json.dumps(report, indent=1) + "\n")
+    (session / "funnel.md").write_text(render(report))
+    return report
+
+
+def render(report: dict[str, Any]) -> str:
+    """``funnel.json`` as a page a person reads."""
+
+    target, t1, promoted = report["target"], report["t1"], report["promotion"]
+    lines = [
+        f"# Multi-node funnel: {report['recipe']}",
+        "",
+        f"Target: {target['nodes']} nodes, TP{target['tp']} PP{target['pp']} EP{target['ep']} CP{target['cp']}, "
+        f"global batch {target['global_batch']}, {target['num_layers']} layers. Search proxy: "
+        f"{report['proxy']['search']['num_layers']} layers, global batch {report['proxy']['search']['global_batch']} "
+        f"on 1 node; window proxy: global batch {report['proxy']['window']['global_batch']} on "
+        f"{report['proxy']['window']['nodes']} nodes.",
+        "",
+        "| Tier | Gain | Bar | Verdict | GPU-hours |",
+        "|---|---|---|---|---|",
+        f"| T1 search (1 node) | {_pct(t1['gain_pct'])} | {t1['bar_pct']:.2f}% | "
+        f"{'check passed' if (t1['check'] or {}).get('passed') else 'check failed'} | {t1['gpu_hours']:.1f} |",
+    ]
+    for tier in ("t2", "t3"):
+        record = report.get(tier)
+        if record is None:
+            continue
+        gain = (record.get("gains_pct") or {}).get("kept")
+        bar = record.get("bar_pct")
+        verdict = (record.get("verdicts") or {}).get("kept") or record["status"]
+        lines.append(
+            f"| {tier.upper()} window ({record['nodes']} nodes) | {_pct(gain)} | {_pct(bar)} | {verdict} | "
+            f"{record.get('gpu_hours') or 0.0:.1f} |"
+        )
+    memory = report["memory"]
+    lines += [
+        "",
+        f"Promotion: {'promoted' if promoted['promote'] else 'not promoted: ' + '; '.join(promoted['reasons'])}.",
+        f"Predicted gain at the target: {_pct(promoted['predicted_target_pct'])}"
+        + (f" (compute share {report['compute_share']:.3f})." if report["compute_share"] else " (no projection)."),
+        f"Memory at the target: the root's estimated peak {memory['root_target_peak_gb']} GB per GPU of "
+        f"{memory['target_gb']:g} GB.",
+        f"GPU-hours: {report['gpu_hours']['total']:.1f} in all; holding the target's nodes for the search would have "
+        f"cost {report['hold_target_gpu_hours']:.1f}. Agents' spend: ${t1['llm_usd'] or 0:.2f}.",
+        f"Calibration (T1->T2): {report['calibration']['pairs']} pairs, rank correlation "
+        f"{report['calibration']['rank_correlation']}.",
+        "",
+        "What the proxy does not show:",
+        *(f"- {deviation}" for deviation in report["deviations"]),
+    ]
+    for key in ("t2_skipped", "t3_skipped"):
+        if key in report:
+            lines.append(f"\n{key.split('_')[0].upper()} skipped: {report[key]}.")
+    return "\n".join(lines) + "\n"
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m hyperloom_multibranch.training.funnel", description=__doc__)
+    parser.add_argument("--session", type=Path, required=True)
+    parser.add_argument("--state", type=Path, required=True, help="the cluster's baseline, quarantine, calibration")
+    parser.add_argument("--recipe", required=True, help="the recipe's name in the reports")
+    parser.add_argument("--checkout", type=Path, required=True)
+    parser.add_argument("--bench", type=Path, required=True)
+    parser.add_argument("--arbor", type=Path, required=True)
+    parser.add_argument("--framework", default="primus")
+    parser.add_argument("--cluster", required=True, help="the cluster of the search and the windows")
+    parser.add_argument("--account", default="")
+    parser.add_argument("--gpu-type", default="MI325X")
+    parser.add_argument("--goal", default="training throughput at the target scale")
+    parser.add_argument("--env", action="append", default=[], help="NAME=VALUE every run is given (HL_CONFIG, ...)")
+    parser.add_argument("--net-env", action="append", default=[], help="NAME=VALUE every multi-node run is given")
+    parser.add_argument("--target-nodes", type=int, required=True)
+    parser.add_argument("--gpus-per-node", type=int, default=8)
+    parser.add_argument("--tp", type=int, default=1)
+    parser.add_argument("--pp", type=int, default=1)
+    parser.add_argument("--ep", type=int, default=1)
+    parser.add_argument("--cp", type=int, default=1)
+    parser.add_argument("--micro-batch", type=int, required=True)
+    parser.add_argument("--global-batch", type=int, required=True)
+    parser.add_argument("--num-layers", type=int, required=True, help="the target model's layers")
+    parser.add_argument("--proxy-layers", type=int, required=True, help="the proxies' layers")
+    parser.add_argument("--memory-gb", type=float, required=True, help="one target GPU's memory")
+    parser.add_argument("--projection", type=Path, help="a projection performance log of the target")
+    parser.add_argument("--t1-hours", type=float, default=6.0)
+    parser.add_argument("--window-nodes", type=int, default=2)
+    parser.add_argument("--repeats", type=int, default=3)
+    parser.add_argument("--budget-gpu-hours", type=float, default=64.0, help="what the windows may spend together")
+    parser.add_argument("--t3-cluster", default="", help="the target window's cluster; empty: no target window")
+    parser.add_argument("--t3-account", default="")
+    parser.add_argument("--t3-charge", type=float, default=1.0, help="what one GPU-hour there is charged as")
+    parser.add_argument("--foreground", action="store_true", help="stay attached to this shell")
+    options = parser.parse_args(argv)
+    if not options.foreground and not detach(options.session.resolve() / "funnel.log"):
+        return 0
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    report = run_funnel(options)
+    print(json.dumps({key: report.get(key) for key in ("promotion", "t2", "t3", "gpu_hours")}))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -3,13 +3,42 @@
 # its arguments, environment and the tree it ran in. FAKE_FAIL=oom fails as an out-of-memory, FAKE_FAIL=hang sleeps,
 # FAKE_TPS sets the throughput, FAKE_NAN counts NaN iterations, FAKE_GRAD_SCALE scales one parameter group's gradient
 # norm and FAKE_NO_GRADS writes none. The kernel_check mode records the tests it was given and passes them; FAKE_KERNEL
-# fails one and FAKE_KERNEL=none collects none.
+# fails one and FAKE_KERNEL=none collects none. A tps.txt in the tree sets the throughput as FAKE_TPS does. The smoke
+# mode passes on every host (FAKE_HOST) but FAKE_RGPU_FAIL_HOST; the netcheck mode reports the fixture's bandwidths on
+# node 0, scaled by FAKE_NET_SCALE; the memory mode reports FAKE_MEM_RUN and FAKE_MEM_TARGET GB in total.
 set -euo pipefail
 echo "args: $*" > "$RGPU_OUT/train.log"
 case "${FAKE_FAIL:-}" in
   oom) echo "torch.OutOfMemoryError: HIP error: out of memory" >> "$RGPU_OUT/train.log"; exit 1 ;;
   hang) sleep 30 ;;
 esac
+case "$HL_MODE" in
+  smoke)
+    mkdir -p "$RGPU_OUT/preflight/smoke"
+    STATUS=PASS; [ "${FAKE_HOST:-}" = "${FAKE_RGPU_FAIL_HOST:-none}" ] && STATUS=FAIL
+    echo "{\"host\": \"${FAKE_HOST:-local}\", \"status\": \"$STATUS\", \"fail_reasons\": [\"xgmi link down\"]}" \
+      > "$RGPU_OUT/preflight/smoke/${FAKE_HOST:-local}.json"
+    echo '{"completed": true}' > "$RGPU_OUT/result.json"; exit 0 ;;
+  netcheck)
+    if [ "${NODE_RANK:-0}" = 0 ]; then
+      python3 -c "
+import re, sys
+scale = float(sys.argv[2])
+text = open(sys.argv[1]).read()
+print(re.sub(r'(?<=\| )(\d+\.\d+)', lambda m: f'{float(m.group(1)) * scale:.2f}', text))" \
+        "$FAKE_FIXTURES/preflight_2n_perf.md" "${FAKE_NET_SCALE:-1}" > "$RGPU_OUT/preflight.md"
+    fi
+    echo '{"completed": true}' > "$RGPU_OUT/result.json"; exit 0 ;;
+  memory)
+    for which in run target; do
+      total=$([ $which = run ] && echo "${FAKE_MEM_RUN:-80}" || echo "${FAKE_MEM_TARGET:-240}")
+      printf '  Param+Optimizer Memory: 60.0 GB\n  Activation Memory (per batch size 1, seq len 4096): 10.0 GB\n  Projected Total Memory: %s GB\n' \
+        "$total" > "$RGPU_OUT/memory-$which.log"
+    done
+    echo "$*" > "$RGPU_OUT/memory-args.txt"
+    echo '{"completed": true}' > "$RGPU_OUT/result.json"; exit 0 ;;
+esac
+[ -f tps.txt ] && FAKE_TPS=$(cat tps.txt) && export FAKE_TPS
 if [ "$HL_MODE" = kernel_check ]; then
   python3 - "$*" <<'PY' > "$RGPU_OUT/result.json"
 import json, os, sys
@@ -63,7 +92,7 @@ grads = {"L1/mlp.experts.linear_fc1.weights": 0.03963 * float(os.environ.get("FA
 extra = {} if mode != "loss" or os.environ.get("FAKE_NO_GRADS") else {"grad_norms": grads}
 print(json.dumps({
     **extra,
-    "output_throughput": tps, "step_ms_median": 18600.0, "peak_mem_gb": 135.6, "tflops_median": 300.0,
+    "output_throughput": tps, "step_ms_median": 18600.0, "peak_mem_gb": float(os.environ.get("FAKE_PEAK", "135.6")), "tflops_median": 300.0,
     "completed": True, "skipped_total": 0, "nan_total": int(os.environ.get("FAKE_NAN", "0")),
     "per_iter": {"iteration": list(range(1, 11)), "loss": loss, "grad_norm": [3.0] * 10},
     "hl_mode": mode, "args": args, "marker": marker, "knob": os.environ.get("KNOB", ""),

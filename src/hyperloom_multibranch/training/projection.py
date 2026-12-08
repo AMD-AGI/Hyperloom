@@ -11,6 +11,11 @@ MoE layer, which :func:`simulation_error` compares between a simulated and a ben
 
 A proxy measures the per-GPU compute of the target's step (:mod:`.proxy`): a gain there speeds up only that share of
 the target's step, which :meth:`Projection.target_gain` applies.
+
+``projection memory --memory-mode simulate`` prints what one GPU holds: parameters and optimizer state, and
+activations. :func:`read_memory` reads it. A proxy's measured peak is above its simulated one by what the simulation
+leaves out (allocator caches, communication buffers, FP8 scaling state): :func:`target_peak_gb` carries that gap,
+measured on the proxy, onto the simulated target, the only estimate of the target's memory a proxy gives.
 """
 
 from __future__ import annotations
@@ -27,6 +32,10 @@ _ITERATION = re.compile(
 _TOKENS = re.compile(r"Tokens/s/GPU: (?P<tps>[\d,]+)")
 _LAYERS = re.compile(r"(?P<kind>Dense|MoE) Layers: .*\n\s*Avg per layer: (?P<ms>[\d.]+) ms")
 _TARGET_NODES = re.compile(r"Target Nodes: (?P<nodes>\d+)")
+_MEMORY = re.compile(
+    r"Param\+Optimizer Memory: (?P<state>[\d.]+) GB\s*\n\s*Activation Memory \([^)]*\): (?P<act>[\d.]+) GB\s*\n"
+    r"\s*Projected Total Memory: (?P<total>[\d.]+) GB"
+)
 
 
 @dataclass(frozen=True)
@@ -83,4 +92,37 @@ def simulation_error(simulated: Projection, measured: Projection) -> float:
     return measured.moe_layer_ms / simulated.moe_layer_ms
 
 
-__all__ = ["Projection", "read_projection", "simulation_error"]
+@dataclass(frozen=True)
+class MemoryProjection:
+    """What one GPU holds in a simulated step: parameters and optimizer state, activations, and their total, in GB."""
+
+    state_gb: float
+    activation_gb: float
+    total_gb: float
+
+
+def read_memory(text: str) -> MemoryProjection:
+    """The memory a ``projection memory`` run printed (its last summary). Raises ``ValueError`` when it printed none."""
+
+    found = list(_MEMORY.finditer(text))
+    if not found:
+        raise ValueError("the memory projection printed no summary (its run failed or its format changed)")
+    last = found[-1]
+    return MemoryProjection(float(last["state"]), float(last["act"]), float(last["total"]))
+
+
+def target_peak_gb(measured_gb: float, proxy: MemoryProjection, target: MemoryProjection) -> float:
+    """The peak one GPU of the target reaches: its simulated total plus what the proxy's measured peak
+    (``measured_gb``) exceeds the proxy's simulated total by."""
+
+    return target.total_gb + measured_gb - proxy.total_gb
+
+
+__all__ = [
+    "MemoryProjection",
+    "Projection",
+    "read_memory",
+    "read_projection",
+    "simulation_error",
+    "target_peak_gb",
+]

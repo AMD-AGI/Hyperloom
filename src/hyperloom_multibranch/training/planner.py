@@ -43,6 +43,10 @@ RESERVED_ENVS = frozenset(
         "HL_DATA",
         "HL_TOKENIZER",
         "HL_LOSS_ARGS",
+        "HL_SCALE_ARGS",
+        "HL_TARGET_NODES",
+        "HL_TARGET_ARGS",
+        "HL_CACHE_ROOT",
         "MAXTEXT_PATH",
     }
 )

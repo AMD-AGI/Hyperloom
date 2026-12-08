@@ -10,8 +10,19 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom_multibranch.training.preflight import Quarantine, read_inter_node, read_smoke, window_verdict
-from hyperloom_multibranch.training.projection import read_projection, simulation_error
+from hyperloom_multibranch.training.preflight import (
+    NetBaseline,
+    Quarantine,
+    read_inter_node,
+    read_smoke,
+    window_verdict,
+)
+from hyperloom_multibranch.training.projection import (
+    read_memory,
+    read_projection,
+    simulation_error,
+    target_peak_gb,
+)
 
 FIXTURES = Path(__file__).with_name("fixtures")
 
@@ -60,3 +71,31 @@ def test_the_projection_reads_the_target_step_and_the_simulator_s_error():
     assert measured.target_gain(10.0) == pytest.approx(9.06, abs=0.01)
     with pytest.raises(ValueError, match="no target configuration"):
         read_projection("Traceback: origami is not installed")
+
+
+def test_the_memory_projection_reads_as_state_activations_and_total():
+    memory = read_memory((FIXTURES / "memory_simulate_1n.txt").read_text())
+    assert (memory.state_gb, memory.activation_gb, memory.total_gb) == (69.211, 10.4219, 79.6329)
+    with pytest.raises(ValueError):
+        read_memory("torchrun exited with code 1")
+
+
+def test_the_target_s_peak_carries_the_gap_the_proxy_measures_over_its_projection():
+    proxy = read_memory((FIXTURES / "memory_simulate_1n.txt").read_text())
+    target = read_memory(
+        "  Param+Optimizer Memory: 175.8402 GB\n"
+        "  Activation Memory (per batch size 1, seq len 4096): 65.5156 GB\n"
+        "  Projected Total Memory: 241.3558 GB\n"
+    )
+    # Qwen3-235B FP8 at sequence 4096: the 12-layer proxy peaked at 111.78 GB on one node.
+    assert target_peak_gb(111.78, proxy, target) == pytest.approx(273.5, abs=0.05)
+
+
+def test_the_network_baseline_is_the_median_of_the_latest_readings(tmp_path):
+    baseline = NetBaseline(tmp_path / "net.json")
+    assert baseline.values() == {}
+    for value in [100.0, 300.0, 200.0] + [250.0] * 10:
+        baseline.record({("allreduce", 2, 1024): value})
+    assert baseline.values() == {("allreduce", 2, 1024): 250.0}
+    baseline.record({("allreduce", 2, 1024): 50.0})
+    assert baseline.values()[("allreduce", 2, 1024)] == 250.0

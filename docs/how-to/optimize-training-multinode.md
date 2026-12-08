@@ -1,0 +1,148 @@
+---
+myst:
+    html_meta:
+        "description": "Optimize a training recipe that runs on many nodes: search on a shape-faithful one-node proxy with Arbor, gate memory at the target, and confirm the kept tree in short preflighted multi-node windows."
+        "keywords": "Hyperloom, Arbor, training, multi-node, proxy, Primus, Megatron-LM, projection, preflight, rgpu, AMD GPU, ROCm"
+---
+# Optimize a multi-node training recipe
+
+A recipe that trains on N nodes is optimized on one, and confirmed on several. Holding N nodes for a search costs N
+times the GPU-hours, most of them idle while the agents think, and waits for N nodes in the queue. The multi-node
+funnel (`python -m hyperloom_multibranch.training.funnel`) does the following instead:
+
+1. **Search on a proxy.** An Arbor campaign (`python -m hyperloom_multibranch.training.arbor`) runs on one node, on a
+   *shape-faithful proxy* of the target: the same per-GPU shapes, the same intra-node parallel groups and the same
+   micro-batches per data-parallel rank as at the target, with the data-parallel width and the depth cut to what one
+   node holds. Kernel, fusion, backend, recompute and host gains transfer, because every GPU runs the same kernels on the
+   same shapes.
+2. **Gate memory at the target.** The proxy holds more optimizer state per GPU and fewer layers' activations than the
+   target, so its own free memory says nothing about the target's. Every throughput run of the search also estimates the
+   candidate's peak at the target, and a candidate that would not fit there is refused.
+3. **Confirm in a window.** The kept tree and the root are measured on a few nodes, booked for about an hour, checked
+   by Primus's preflight, measured interleaved with no agent in the loop, and given back. Real cross-node traffic is in
+   these runs.
+4. **Optionally confirm at the target's scale** in a second window, on the target's nodes.
+
+Every window's gain, beside the gain the search predicted for it, is a calibration pair. Once enough pairs exist, a
+proxy whose gains no longer rank like the windows' pauses promotion.
+
+## The proxy
+
+`training/proxy.py` builds the proxy from the target layout:
+
+| Kept | Cut |
+|---|---|
+| Hidden, FFN and expert sizes, heads, sequence length, micro-batch, precision; TP, EP and CP when their groups fit in a node; the micro-batches each rank runs per step | The data-parallel width (and so the global batch); the depth, to the layers that fit |
+
+What the proxy cannot show is recorded in `proxy.json` and told to the agents: the cross-node data-parallel gradient
+sync, any group that spans nodes at the target, the optimizer state per GPU, and the pipeline bubble.
+
+The proxy's scale reaches the bench script as `HL_SCALE_ARGS` (for example `--num_layers 12 --global_batch_size 128`),
+which every training mode adds before the candidate's overrides. `num_layers` and `global_batch_size` stay pinned for
+candidates.
+
+## The memory gate
+
+With `--memory-gb` given to the Arbor launcher (the funnel gives it), the runner's `perf` command also runs the bench
+script's `memory` mode once per set of candidate overrides. That mode runs Primus's simulated memory projection at the
+proxy's scale and at the target's (`HL_TARGET_NODES`, `HL_TARGET_ARGS`). The estimate is the target's simulated total
+plus the amount by which the candidate's measured peak on the proxy exceeds the proxy's simulated total:
+
+```text
+target_peak_gb = simulated(target) + measured(proxy) - simulated(proxy)
+```
+
+`target_peak_gb` is in every throughput result. A candidate is refused as `out_of_memory_at_target` (blamed on the
+change) when its estimate exceeds both the target's memory and the root's own estimate. A change may use memory the
+target has, and may not make a target that is already short of memory shorter.
+
+## Windows
+
+`training/windows.py` runs one window:
+
+1. **Book** one rgpu session of the window's nodes.
+2. **Preflight.** The bench script's `smoke` mode (Primus `node_smoke --tier2-perf`) runs on every node, and its
+   `netcheck` mode (Primus `preflight --tests inter-allreduce,inter-alltoall --quick`) across them. A window with a
+   failing node, a quarantined node, or an inter-node bandwidth under 85% of the cluster's baseline (the median of the
+   measured windows' readings) is **not measured**: its failing nodes are quarantined and the nodes are released at
+   once.
+3. **Warm up** with one short run of the root.
+4. **Measure** in rounds: one throughput run of every arm per round, the order rotated each round. An arm's gain is
+   the mean of its ratios to the root's run in the same round. The bar is the training rule's, from the spread of the
+   root's runs.
+5. **Check loss** (optional): two loss runs of the root and one of each arm, held to the root's curves and gradient
+   fingerprint.
+6. **Release** the nodes and write `window.json`, with the readings, the verdicts, the preflight, the queue wait and
+   the GPU-hours, at the cluster's charge.
+
+An arm is a tree (the campaign's kept tree) or the root with environment added, for sweeping host settings such as the
+communication library's. A window can be run on its own:
+
+```bash
+python -m hyperloom_multibranch.training.windows --out <dir> --runner-config <campaign>/runner.json \
+  --state <state dir> --root <root tree> --arm kept=<kept tree> --arm "qps4:NCCL_IB_QPS_PER_CONNECTION=4" \
+  --nodes 2 --cluster cluster-b --env "HL_SCALE_ARGS=--num_layers 12 --global_batch_size 256" \
+  --env NCCL_IB_HCA=mlx5 ...
+```
+
+The state directory holds what the windows on a cluster share: `net-baseline.json`, `quarantine.json` and
+`calibration.jsonl`.
+
+## Run the funnel: Qwen3-235B-A22B FP8 on 8 MI325X nodes
+
+The target is the MI325X recipe at sequence 4096, EP 8 inside each node, global batch 1024 (16 micro-batches per
+rank). The search proxy is 12 of the 94 layers at global batch 128 on one node, and the window proxy is the same at
+global batch 256 on two nodes.
+
+```bash
+python -m hyperloom_multibranch.training.funnel \
+  --session ~/sessions/qwen3-235b-8n --state ~/sessions/state-cluster-b --recipe qwen3-235b-a22b-fp8 \
+  --checkout ~/workspace/Primus --bench examples/training-primus-gpt-oss-20b --arbor ~/workspace/Arbor \
+  --cluster cluster-b \
+  --env HL_CONFIG=examples/megatron/configs/MI325X/qwen3_235B_A22B-FP8-pretrain.yaml \
+  --env PRIMUS_SEQ_LENGTH=4096 --env PRIMUS_MAX_POSITION_EMBEDDINGS=4096 \
+  --env HL_DATA=/shared/<you>/hyperloom/data/c4_qwen3 --env HL_TOKENIZER=/shared/<you>/hyperloom/tokenizer/qwen3 \
+  --net-env NCCL_SOCKET_IFNAME=eth1 --net-env GLOO_SOCKET_IFNAME=eth1 --net-env NCCL_IB_HCA=mlx5 \
+  --net-env NCCL_IB_GID_INDEX=3 --net-env NCCL_IB_TC=104 --net-env NCCL_CROSS_NIC=0 --net-env NCCL_PXN_DISABLE=0 \
+  --target-nodes 8 --ep 8 --micro-batch 1 --global-batch 1024 --num-layers 94 --proxy-layers 12 --memory-gb 256 \
+  --t1-hours 5 --window-nodes 2 --budget-gpu-hours 48
+```
+
+Prepare the loss data once with the example's `prepare_data.sh`
+(`HL_TOKENIZER_REPO=Qwen/Qwen3-235B-A22B HL_DATA=.../c4_qwen3 HL_TOKENIZER=.../tokenizer/qwen3`). The memory mode
+needs Primus's projection dependency `origami`, which `rocm/primus:v26.10` lacks: build its wheel once into
+`$HL_ROOT/wheels/origami-<commit>/`, and the mode installs it.
+
+The funnel detaches and writes `funnel.log`. Each tier's record is kept (`t1/final.json`, `t2/window.json`,
+`t3/window.json`), so a stopped funnel resumes where it was. `funnel.md` reports:
+- every tier's gain, bar, verdict and GPU-hours;
+- the promotion decision;
+- the root's estimated peak at the target;
+- the GPU-hours holding the target's nodes for the search would have cost;
+- the calibration.
+
+Add `--t3-cluster cluster-b-large --t3-charge 2` for a window on the target's 8 nodes. That cluster's QoS allows up to
+9 nodes, starts at least two hours after submission, and charges its GPU-hours twice. The budget
+(`--budget-gpu-hours`) covers the windows together, charged.
+
+What the measurements on cluster-b showed for this target:
+
+| | |
+|---|---|
+| 1-node proxy (12 layers, global batch 128) | 17,682 tokens/s/GPU, 3.7 s a step, peak 111.8 GB |
+| 2-node proxy (global batch 256) | 16,856 tokens/s/GPU, 3.9 s a step: the cross-node gradient sync costs about 5% |
+| 8-node projection | the micro-batches' compute is 99% of the step: a proxy gain transfers almost whole |
+| Memory at 8 nodes | simulated 241.4 GB per GPU; with the proxy's measured gap, an estimated 273.5 GB of 256 |
+
+The recipe as shipped is likely to run out of memory at 8 nodes at sequence 4096. The search therefore holds every
+candidate to the root's estimate. A memory lever (recompute, bf16 optimizer state) that brings the estimate under
+256 GB is worth more than its throughput cost, and the first target window confirms the memory alongside the gain.
+
+## Limits
+
+- **No checkpoint start or convergence continuation yet.** Throughput runs use forced load balancing. Loss checks
+  use 10 iterations of real data from a random initialization.
+- **A hang does not bisect.** A window whose runs hang is lost to its timeout. `tools/preflight_bisect` is not wired in.
+- **Quarantine is a record, not an exclusion.** rgpu cannot exclude nodes from a Slurm allocation, so a quarantined
+  node that the next allocation gets leaves that window unmeasured.
+- **Pipeline-parallel targets** get a proxy of one stage's layers. Their bubble comes from projection only.

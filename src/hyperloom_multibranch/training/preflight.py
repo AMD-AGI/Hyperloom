@@ -12,7 +12,8 @@ Two of Primus's checks run when a window opens (:mod:`.windows`):
 
 A window is measured on only when every node passed its smoke check and no node is quarantined, and every inter-node
 bandwidth is at least :data:`BANDWIDTH_FLOOR` of the cluster's baseline for the same collective, size and node count
-(:func:`window_verdict`). A window that is not is NOT MEASURED: what ran on it says nothing about a candidate. A node
+(:func:`window_verdict`); the baseline is the median of the bandwidths the cluster's measured windows saw
+(:class:`NetBaseline`). A window that is not is NOT MEASURED: what ran on it says nothing about a candidate. A node
 that fails its smoke check is quarantined (:class:`Quarantine`), and the next allocation is asked to leave it out.
 """
 
@@ -20,6 +21,7 @@ from __future__ import annotations
 
 import json
 import re
+import statistics
 import time
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
@@ -96,6 +98,40 @@ def window_verdict(
     return not reasons, tuple(reasons)
 
 
+#: How many of a collective's latest readings the baseline keeps.
+BASELINE_READINGS = 10
+
+
+class NetBaseline:
+    """The inter-node bandwidths a cluster's measured windows saw, kept in a JSON file
+    (``{"<op>|<nodes>|<MB>": [GB/s, ...]}``, the latest :data:`BASELINE_READINGS` of each)."""
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+
+    def _held(self) -> dict[str, list[float]]:
+        return json.loads(self._path.read_text()) if self._path.is_file() else {}
+
+    def values(self) -> dict[tuple[str, int, int], float]:
+        """The baseline of every collective, size and node count: the median of its readings."""
+
+        out = {}
+        for key, readings in self._held().items():
+            op, nodes, size = key.split("|")
+            out[(op, int(nodes), int(size))] = statistics.median(readings)
+        return out
+
+    def record(self, bandwidths: Mapping[tuple[str, int, int], float]) -> None:
+        """Add a measured window's bandwidths."""
+
+        held = self._held()
+        for (op, nodes, size), value in bandwidths.items():
+            key = f"{op}|{nodes}|{size}"
+            held[key] = [*held.get(key, []), value][-BASELINE_READINGS:]
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        self._path.write_text(json.dumps(held, indent=1, sort_keys=True) + "\n")
+
+
 class Quarantine:
     """The nodes not to measure on, kept in a JSON file: ``{host: {"reason": ..., "at": ...}}``."""
 
@@ -116,6 +152,7 @@ class Quarantine:
 
 __all__ = [
     "BANDWIDTH_FLOOR",
+    "NetBaseline",
     "Quarantine",
     "SmokeVerdict",
     "read_inter_node",

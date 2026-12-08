@@ -46,6 +46,8 @@ subtrees:
     title: Optimize your own workload
   - file: how-to/optimize-training.md
     title: Optimize a training recipe
+  - file: how-to/optimize-training-multinode.md
+    title: Optimize a multi-node training recipe
   - file: how-to/quantization-quark.md
     title: Enable quantization with AMD Quark
   - file: how-to/hosted-multibranch-new-cluster.md

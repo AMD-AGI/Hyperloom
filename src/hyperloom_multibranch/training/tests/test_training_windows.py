@@ -1,0 +1,105 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""A multi-node window through the rgpu command line (a fake that runs the fake bench script on each node in turn):
+what its preflight lets it measure, what it measures, and what it records."""
+
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+
+import pytest
+
+from hyperloom_multibranch.training.preflight import NetBaseline, Quarantine
+from hyperloom_multibranch.training.windows import (
+    FASTER,
+    MEASURED,
+    NOT_MEASURED,
+    SAME,
+    Arm,
+    WindowPlan,
+    paired_gains,
+    rounds,
+    run_window,
+)
+
+HERE = Path(__file__).parent
+
+
+def _plan(c: dict, **kwargs) -> WindowPlan:
+    arms = (Arm("root", c["root"]), Arm("kept", c["kept"]), Arm("knob", c["root"], {"KNOB": "1"}))
+    return WindowPlan(name="w", nodes=2, cluster="cluster-b", arms=arms, **kwargs)
+
+
+def _released(home: Path) -> bool:
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        if json.loads((home / "sessions" / "do-test.json").read_text())["state"] == "ended":
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def _modes(home: Path) -> list[str]:
+    modes = []
+    for call in (json.loads(line) for line in (home / "calls.jsonl").read_text().splitlines()):
+        if call["args"][0] == "run":
+            modes.append(call["args"][call["args"].index("--tag") + 1].split("-")[1])
+    return modes
+
+
+def test_a_window_measures_its_arms_interleaved_on_the_nodes_it_books_and_gives_them_back(cluster, tmp_path):
+    record = run_window(_plan(cluster, charge=2.0), cluster["config"], cluster["state"], tmp_path / "w1")
+    assert record["status"] == MEASURED and record["preflight"]["ok"]
+    assert record["hosts"] == ["fabric-7", "fabric-8"] and record["queue_seconds"] == 60.0
+    assert record["preflight"]["passing"] == ["fabric-7", "fabric-8"]
+    assert record["gains_pct"]["kept"] == pytest.approx(100 * (20000 / 17584 - 1))
+    assert record["verdicts"] == {"kept": FASTER, "knob": SAME}
+    assert record["loss"] == {"kept": {"passed": True, "reason": ""}, "knob": {"passed": True, "reason": ""}}
+    assert _modes(cluster["home"]) == ["smoke", "netcheck", "perf"] + ["perf"] * 9 + ["loss"] * 4
+    alloc = json.loads((cluster["home"] / "calls.jsonl").read_text().splitlines()[0])["args"]
+    assert alloc[alloc.index("--nodes") + 1] == "2"
+    assert record["gpu_hours"] == pytest.approx(record["held_hours"] * 2 * 8 * 2.0)
+    assert json.loads((tmp_path / "w1" / "window.json").read_text()) == record
+    assert NetBaseline(tmp_path / "state" / "net-baseline.json").values()[("allreduce", 2, 1024)] == 354.73
+    assert _released(cluster["home"])
+
+
+def test_a_node_that_fails_its_smoke_check_leaves_the_window_unmeasured_and_is_quarantined(
+    cluster, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("FAKE_RGPU_FAIL_HOST", "fabric-8")
+    record = run_window(_plan(cluster), cluster["config"], cluster["state"], tmp_path / "w2")
+    assert record["status"] == NOT_MEASURED and "readings" not in record
+    assert record["preflight"]["reasons"] == ["fabric-8: node smoke failed (xgmi link down)"]
+    assert Quarantine(tmp_path / "state" / "quarantine.json").hosts() == {"fabric-8"}
+    assert _modes(cluster["home"]) == ["smoke"]
+    assert _released(cluster["home"])
+
+
+def test_a_window_whose_network_is_below_the_cluster_s_baseline_is_not_measured(cluster, tmp_path, monkeypatch):
+    run_window(_plan(cluster, loss_check=False), cluster["config"], cluster["state"], tmp_path / "w3")
+    monkeypatch.setenv("FAKE_NET_SCALE", "0.5")
+    record = run_window(_plan(cluster), cluster["config"], cluster["state"], tmp_path / "w4")
+    assert record["status"] == NOT_MEASURED
+    assert any(reason.startswith("allreduce over 2 nodes at 1024 MB") for reason in record["preflight"]["reasons"])
+
+
+def test_each_round_runs_every_arm_once_rotated_and_gains_pair_runs_of_the_same_round():
+    assert rounds(["root", "a", "b"], 4) == [
+        ["root", "a", "b"],
+        ["a", "b", "root"],
+        ["b", "root", "a"],
+        ["root", "a", "b"],
+    ]
+    gains = paired_gains({"root": [100.0, 110.0, None], "a": [105.0, 110.0, 200.0], "b": [None, None, None]}, "root")
+    assert gains == {"a": pytest.approx(2.5), "b": None}
+
+
+def test_a_window_needs_the_root_and_another_arm_and_two_rounds(tmp_path):
+    with pytest.raises(ValueError):
+        WindowPlan("w", 2, "c", (Arm("root", tmp_path),))
+    with pytest.raises(ValueError):
+        WindowPlan("w", 2, "c", (Arm("root", tmp_path), Arm("a", tmp_path)), repeats=1)

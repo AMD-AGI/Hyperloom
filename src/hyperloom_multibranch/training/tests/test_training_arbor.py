@@ -74,7 +74,9 @@ def test_the_root_is_measured_once_for_the_reference_and_the_bar(tmp_path, monke
     bench.mkdir()
     shutil.copy(FAKE_BENCH, bench / "bench.sh")
     config = RunnerConfig("primus", "", "", "s", str(bench), _git(tree, "rev-parse", "HEAD"))
-    reference, measured = measure_root(Runner(config, transport_of(config, tmp_path)), tree, tmp_path / "root")
+    reference, measured = measure_root(
+        Runner(config, transport_of(config, tmp_path), tmp_path), tree, tmp_path / "root"
+    )
     assert measured["runs"] == [17584.0] * 3 and measured["mean"] == 17584.0
     assert measured["bar_pct"] == 2.0, "no spread: the training rule's floor"
     assert measured["perf_seconds"] > 0 and measured["loss_seconds"] > 0
