@@ -111,10 +111,7 @@ def _refuse_missing_steady_state_mode(
         "severity": "blocking",
         "requested_mode": steady_state_mode,
         "available_modes": available,
-        "remediation": (
-            "Re-issue roofline with steady_state_mode set to one of "
-            f"{available} (or pass --steady-state-mode directly)."
-        ),
+        "remediation": f"Re-run tracelens_analysis with --steady-state-mode set to one of {available}.",
         "trace_input": str(analysis_trace_path),
         "split_dir": str(split_dir),
     }

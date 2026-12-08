@@ -275,7 +275,7 @@ def _check_chunk_quality(
         "non_empty_modes": non_empty_modes,
         "alternate_busy_ratios": dict(alternates),
         "remediation": (
-            "Re-issue roofline with steady_state_mode set to one of "
+            "Re-run tracelens_analysis with --steady-state-mode set to one of "
             f"{non_empty_modes}. The TraceLens splitter chunk for the "
             f"requested mode '{mode}' has busy_ratio={sel_ratio * 100:.2f}% "
             f"(threshold {threshold * 100:.0f}%) -- "
