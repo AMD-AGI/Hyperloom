@@ -125,9 +125,10 @@ branches expected to gain least while queued_tests stays high and tests of branc
 the K of a branch whose tests_queued is above 0 while idle_test_slots is above 0: cards idle while its candidates wait
 behind its K. A lower K withdraws no test: those running go on, and the branch's next starts once fewer than K run.
 You may open branches at any call. opening is true only for the call that sizes the opening batch, which opens from the
-commit EXPLORE started on — the root commit, or the Recipe KB champion PRELUDE replayed onto it — at least as many
-branches as tests can run at once (max_parallel_tests, within max_branches), less the user branches opened already (an
-agent's branch does not count), so that no card waits for one branch's next test. A branch opened at a later call
+commit EXPLORE started on — the root commit, or the Recipe KB champion PRELUDE replayed onto it — at least max_branches
+less the user branches opened already (an agent's branch does not count), whatever you answer, so that the session
+starts on every slot it was given; while explore_remaining_seconds is below min_useful_seconds, at least as many as
+tests can run at once (max_parallel_tests, within max_branches), less those branches. A branch opened at a later call
 starts from the
 integration head, briefed on its focus: the op it should speed up. Name the focus of each, or leave it out and the
 branch is briefed on {{default_focus}}. The opening batch is given no focus. A specialist branch's focus is the op it

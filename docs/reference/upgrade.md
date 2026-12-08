@@ -111,9 +111,10 @@ or reading a removed attribute fails with `TypeError` or `AttributeError`.
 - An EXHAUSTED branch-log record no longer has a `direction` key:
   `Exhausted.direction` is gone, and a record written with the key still
   reads, the key ignored. `exhausted_records` is gone: use `latest_exhausted`.
-- After the opening batch a free slot is filled only when the judge asks for
-  a branch; `--max-branches` above `--max-parallel-tests` no longer opens
-  `--max-branches` branches at the start unless the judge asks for them.
+- The opening batch still fills `--max-branches` less the user branches
+  already open. After it a free slot is filled only when the judge asks for a
+  branch: a judge that answers `open: 0` leaves it empty, where before the
+  scheduler also refilled it while a built-in direction had not been held.
 
 ### Required: a kernel phase on a gfx1100 card needs a GEAK that names it
 

@@ -768,13 +768,6 @@ def test_cap_drops_unknown_stopped_and_integration_orders_and_clamps_k() -> None
     )
 
 
-@pytest.mark.parametrize(("asked", "granted"), [(0, 1), (2, 2), (7, 4)])
-def test_opening_count_is_clamped_to_one_and_the_branch_cap(asked: int, granted: int) -> None:
-    view = _view(opening=True, roster=OPENING_ROSTER, free_slots=1, caps=ONE_TEST)
-
-    assert cap_decision(JudgeDecision(open_count=asked), view).open_count == granted
-
-
 ONE_USER_ROSTER = (
     _entry(INTEGRATION_BRANCH, kind=BranchKind.INTEGRATION),
     _entry("b01", origin=BranchOrigin.USER),
@@ -784,24 +777,30 @@ ONE_USER_ROSTER = (
 
 
 @pytest.mark.parametrize(
-    ("roster", "caps", "asked", "granted"),
+    ("roster", "caps", "in_time", "asked", "granted"),
     [
-        (OPENING_ROSTER, TWO_TESTS, 1, 2),
-        (ONE_USER_ROSTER, TWO_TESTS, 0, 1),
+        (OPENING_ROSTER, ONE_TEST, True, 0, 4),
+        (ONE_USER_ROSTER, TWO_TESTS, True, 0, 3),
+        (OPENING_ROSTER, ONE_TEST, True, 7, 4),
+        (OPENING_ROSTER, TWO_TESTS, False, 1, 2),
+        (ONE_USER_ROSTER, TWO_TESTS, False, 0, 1),
     ],
 )
-def test_the_opening_batch_is_at_least_as_wide_as_the_tests_that_run_at_once_less_the_specialists_open(
-    roster: tuple[BranchEntry, ...], caps: RosterCaps, asked: int, granted: int
+def test_the_opening_batch_fills_the_branch_slots_less_the_specialists_open_and_the_test_slots_with_too_little_time(
+    roster: tuple[BranchEntry, ...], caps: RosterCaps, in_time: bool, asked: int, granted: int
 ) -> None:
-    """One branch opened on a session whose cards held two tests at once left a card to that branch's second test."""
+    """A session of four branches whose cards held one test at a time opened one branch unless its judge asked for
+    more; one opened with less of EXPLORE left than a branch needs still leaves no card to one branch's next test."""
 
+    needed = WIDENING.min_useful_seconds if in_time else _view().explore_remaining_seconds + 1.0
     view = _view(opening=True, roster=roster, free_slots=4, caps=caps)
+    view = replace(view, widening=replace(WIDENING, min_useful_seconds=needed))
 
     capped = cap_decision(JudgeDecision(open_count=asked), view)
 
     assert capped.open_count == granted
     assert cap_decision(capped, view) == capped
-    assert cap_decision(JudgeDecision(open_count=asked), replace(view, opening=False)).open_count == asked
+    assert cap_decision(JudgeDecision(open_count=asked), replace(view, opening=False)).open_count == min(asked, 4)
 
 
 @pytest.mark.parametrize(("asked", "granted"), [(0, 0), (1, 1), (7, 4)])
@@ -963,20 +962,19 @@ def test_a_branch_in_its_grace_takes_a_higher_k_and_the_last_order_for_it_counts
     assert hold_decision(lowered, held, USER_ROSTER).k == ()
 
 
-def test_the_opening_call_opens_none_by_default_once_user_branches_fill_the_tests_that_run_at_once() -> None:
+def test_the_opening_call_opens_none_by_default_once_user_branches_fill_the_branch_slots() -> None:
     held = dict.fromkeys(("b01", "b02"), HoldReason.GRACE)
-    view = _view(opening=True, roster=USER_ROSTER, free_slots=2, held=held, caps=TWO_TESTS)
+    view = _view(opening=True, roster=USER_ROSTER, free_slots=0, held=held, caps=replace(CAPS, max_branches=2))
 
     assert cap_decision(JudgeDecision(open_count=0), view).open_count == 0
-    assert cap_decision(JudgeDecision(open_count=2), view).open_count == 2
     assert cap_decision(JudgeDecision(open_count=0), replace(view, caps=CAPS)).open_count == 2
 
 
 def test_the_opening_call_opens_a_specialist_branch_when_only_an_agent_s_branch_opened() -> None:
     roster = (_entry("b01", origin=BranchOrigin.AGENT),)
-    view = _view(opening=True, roster=roster, free_slots=1, held={"b01": HoldReason.UNSTEERED}, caps=ONE_TEST)
+    view = _view(opening=True, roster=roster, free_slots=3, held={"b01": HoldReason.UNSTEERED}, caps=ONE_TEST)
 
-    assert cap_decision(JudgeDecision(open_count=0), view).open_count == 1
+    assert cap_decision(JudgeDecision(open_count=0), view).open_count == ONE_TEST.max_branches
     assert open_specialists(roster) == 0
     assert "an agent's branch does not count" in " ".join(JUDGE_SYSTEM_PROMPT.split())
 

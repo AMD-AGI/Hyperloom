@@ -2463,7 +2463,8 @@ async def test_a_resume_after_a_stop_signal_continues_explore_on_new_branches_an
     assert [row["reason"] for row in _decisions(stage) if row["kind"] == "phase"].count("prelude") == 1
     roster = {entry["branch"]: entry for entry in json.loads(stage.layout.roster.read_text())["entries"]}
     assert {"b01", "b02"} < roster.keys() and roster["b03"]["origin"] == BranchOrigin.FIRST_BATCH.value
-    assert resumed.sessions.started == dict.fromkeys(("b03", "b04"), await stage.root())
+    # The resumed leg's judge sizes two branches; the opening batch fills the third slot.
+    assert resumed.sessions.started == dict.fromkeys(("b03", "b04", "b05"), await stage.root())
     lineage = {branch.branch: branch for branch in (await resumed.handle(Role.OBSERVER).lineage()).branches}
     assert lineage[INTEGRATION_BRANCH].stop_reason == f"session_end: {SessionStopReason.TIME_EXHAUSTED.value}"
     report = json.loads(stage.layout.report.read_text())
@@ -2630,7 +2631,8 @@ async def test_an_unreadable_steering_reply_keeps_every_branch_and_k_as_they_wer
     ] * (len(stage.judge.calls) - 1)
     assert {row["reason"] for row in decisions if row["kind"] == "judge_failed"} == {"kept the status quo"}
     assert not [row for row in decisions if row["kind"] == "stop" and str(row["reason"]).startswith("judge:")]
-    assert stage.sessions.k == {"b01": 2, "b02": 2}
+    # The opening judge sizes two branches; the opening batch fills the third slot.
+    assert stage.sessions.k == {"b01": 2, "b02": 2, "b03": 2}
 
 
 async def test_a_judge_stop_the_runtime_refuses_does_not_end_the_session(tmp_path: Path) -> None:

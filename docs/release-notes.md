@@ -25,16 +25,21 @@ it.
 - **Multi-branch specialists are dealt no session directions.** A branch
   opened with no task starts from its brief and chooses its work from its
   head's evidence; a `--specialist-prompt` branch still opens on the text you
-  wrote. The scheduler no longer opens a branch for every direction no branch
-  has held: the opening batch is the judge's count, at least the smaller of
-  `--max-parallel-tests` and `--max-branches` less the user branches already
-  open, and later rounds open what the judge asks, so a slot stays empty when
-  it asks for none. On a server built from its checkout (llama.cpp) and in a
-  scriptable session (xDiT), what the five dealt directions said is now in the
-  role every specialist reads; the directions of an installed framework reach
-  no specialist. The judge's state loses `undealt_directions`, a judge row of
-  `MB-decisions.jsonl` loses `detail.unfocused`, and an EXHAUSTED record loses
-  its `direction` key (one that carries it still reads). The warning `an exhausted record of <branch>
+  wrote. The opening batch still fills `--max-branches` less the user branches
+  already open, whatever the judge answers (with less of EXPLORE left than a
+  new branch needs, the smaller of `--max-parallel-tests` and
+  `--max-branches`). After it a free slot is filled only when the judge asks:
+  a judge that answers `open: 0` leaves it empty, where before a slot was also
+  refilled without the judge asking while a built-in direction had not been
+  held. What the directions of a server built from its checkout (llama.cpp)
+  said is now told where such a server's levers are, a section the
+  single-branch specialist of that server reads too, and in the role's
+  sentences on the knob sweep and the upstream search, not in a separate list;
+  what those of a scriptable session (xDiT) said is in its role; the
+  directions of an installed framework reach no specialist. The judge's state
+  loses `undealt_directions`, a judge row of `MB-decisions.jsonl` loses
+  `detail.unfocused`, and an EXHAUSTED record loses its `direction` key (one
+  that carries it still reads). The warning `an exhausted record of <branch>
   names none of the session's directions` is gone, and the manifest's
   `prompt_versions.specialist_role`, `prompt_versions.specialist_launch` and
   `policy_versions.judge_prompt` change.
