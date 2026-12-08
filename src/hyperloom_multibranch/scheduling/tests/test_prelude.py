@@ -51,6 +51,7 @@ from hyperloom_multibranch.rulegate.agentx import AgentXObjective
 from hyperloom_multibranch.rulegate.rules import AgentXRule, Rule
 from hyperloom_multibranch.rulegate.service import GateService
 from hyperloom_multibranch.scheduling import prelude as prelude_module
+from hyperloom_multibranch.toolbox.quality_reference import QualityReferenceMissing
 from hyperloom_multibranch.scheduling.prelude import (
     BASELINE_ESTABLISHED,
     PREFLIGHT_OUT_OF_TIME,
@@ -199,6 +200,7 @@ def _prelude(
     recipe_kb: RecipeDownloader | None = None,
     replay: ReplayChampion | None = None,
     processes: ProcessRegistry | None = None,
+    quality: Any = None,
 ) -> Prelude:
     """``replay`` replays the champion in place of the integrator; by default it only notes the replay in
     ``peers.replays`` and waits for the baseline's anchoring."""
@@ -232,6 +234,7 @@ def _prelude(
         open_integration,
         replay or replay_champion,
         profiler.profile_root,
+        quality,
     )
     return Prelude(context, services, warm_start=warm_start)
 
@@ -299,6 +302,63 @@ async def test_prelude_starts_no_process_and_roots_on_the_checkout_with_root_tes
         root,
         profile,
     )
+
+
+@dataclass
+class _Quality:
+    """Stands in for a scriptable session's quality reference: notes what PRELUDE keeps it from, or refuses."""
+
+    refusal: Exception | None = None
+    kept: list[tuple[tuple[Path, ...], object]] = field(default_factory=list)
+
+    def establish(self, landed: Sequence[Path], blobs: object) -> None:
+        if self.refusal is not None:
+            raise self.refusal
+        self.kept.append((tuple(landed), blobs))
+
+
+async def test_a_scriptable_prelude_keeps_the_quality_reference_its_anchored_baseline_tests_made(
+    tmp_path: Path, framework: Path
+) -> None:
+    layout, quality = _layout(tmp_path), _Quality()
+    peers = _peers(layout)
+    peers.toolbox.trace_root = tmp_path / "landed"
+
+    await _run(_prelude(layout, peers, quality=quality))
+
+    baseline = await _blackboard(layout).baseline()
+    landed = tuple(tmp_path / "landed" / "tests" / request_id for request_id in baseline.request_ids)
+    assert quality.kept == [(landed, peers.toolbox.blobs)] and _established(layout)
+
+
+@pytest.mark.parametrize(
+    ("refusal", "why"),
+    [
+        (QualityReferenceMissing("the script saved no image"), "the baseline made no quality reference"),
+        (RequestRejected("attachment is 70000000 bytes"), "the baseline's quality reference cannot be kept"),
+    ],
+)
+async def test_a_scriptable_baseline_whose_quality_reference_cannot_be_kept_fails_prelude(
+    tmp_path: Path, framework: Path, refusal: Exception, why: str
+) -> None:
+    layout = _layout(tmp_path)
+    peers = _peers(layout)
+
+    with pytest.raises(PreludeFailed, match=f"{why}: {refusal}"):
+        await _run(_prelude(layout, peers, quality=_Quality(refusal=refusal)))
+    assert not _established(layout)
+
+
+async def test_a_scriptable_sessions_champion_is_checked_and_replayed_once_the_baseline_kept_its_reference(
+    tmp_path: Path, framework: Path
+) -> None:
+    layout, quality = _layout(tmp_path), _Quality()
+    peers = _peers(layout)
+
+    result = await _run(_prelude(layout, peers, recipe_kb=OneChampionKB(), quality=quality))
+
+    [lead] = result.warm_leads
+    assert lead.refusal is None and peers.replays == [(lead.canonical_id, True)] and quality.kept
 
 
 class _BaselineAfterProfile:

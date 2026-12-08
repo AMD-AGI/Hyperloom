@@ -16,6 +16,7 @@ from hyperloom.common.benchmark_config import BenchmarkPoint, BenchmarkPointErro
 from hyperloom.common.outside_facts import ROCR_VISIBLE_DEVICES_ENV
 from hyperloom.measure.attachments import substitute
 from hyperloom.measure.farm import Farm, place_farm
+from hyperloom.orchestrator.actions.executors import QUALITY_REF_WRITE_ENVS
 
 __all__ = ["Placement", "rewrite_config"]
 
@@ -41,6 +42,7 @@ def _without_device_masks(cfg: dict[str, Any]) -> dict[str, Any]:
 class Placement:
     """What this sandbox puts into a sheet's YAML: the placed attachments, the pid directory, the InferenceX checkout,
     the device mask, the rebuilt framework, if any, this sandbox's ``PATH`` and what the server's process inherits.
+    ``quality_reference`` is where a scriptable point that establishes its quality reference writes it.
 
     ``path`` replaces the ``PATH`` a sheet's server variables name. The sheet was rendered on the host, which put its
     own ``PATH`` there (the render's rule: the machine's ``PATH`` wins over the shipped one); a hosted runner is another
@@ -56,6 +58,7 @@ class Placement:
     farm: Farm | None
     inherited: Mapping[str, str]
     path: str | None = None
+    quality_reference: Path | None = None
 
 
 def rewrite_config(yaml_text: str, out_path: Path, placement: Placement) -> Path:
@@ -74,6 +77,10 @@ def rewrite_config(yaml_text: str, out_path: Path, placement: Placement) -> Path
         envs[ROCR_VISIBLE_DEVICES_ENV] = placement.visible_devices
     if placement.path and _PATH in envs:
         envs[_PATH] = placement.path
+    if placement.quality_reference is not None:
+        for name in QUALITY_REF_WRITE_ENVS:
+            if envs.get(name):
+                envs[name] = str(placement.quality_reference)
     if isinstance(bench.get("server_lifecycle"), dict):
         bench["server_lifecycle"]["pid_dir"] = str(placement.pid_dir)
     bench["inferencex_path"] = str(placement.inferencex_path)

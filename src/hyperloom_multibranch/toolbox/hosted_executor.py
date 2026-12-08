@@ -122,7 +122,8 @@ _SWEEP = "conc_sweep"
 _ACCURACY = "accuracy"
 _MEASURE = "measure"
 _UTF8 = "utf-8"
-#: A profiled round, and a repro case's server, run once with no warmup: neither is a statistic.
+#: A profiled round, and a repro case's server, run once with no warmup: neither is a statistic. A scriptable test runs
+#: none either: its script warms itself up before the runs it times, and a warmup round would load the model again.
 _NO_WARMUP = RoundPlan(warmup_rounds=0)
 _REASON_DETAIL_CHARS = 300
 _ELIDED = " ... "
@@ -345,7 +346,7 @@ class HostedExecutor:
             kind=backend_kind(request.kind),  # type: ignore[arg-type]
             prep=_SWEEP if request.kind is TestKind.SWEEP or len(accepted.points) > 1 else "grid",
             accuracy=request.accuracy,
-            rounds=_NO_WARMUP if request.kind in UNMEASURED_KINDS else RoundPlan.from_env(),
+            rounds=_NO_WARMUP if self._unwarmed(request) else RoundPlan.from_env(),
             meta=TestMeta(
                 purpose=request.purpose.value,
                 priority=job.priority,
@@ -359,6 +360,9 @@ class HostedExecutor:
             checkpoint=accepted.checkpoint,
             session_facts=self._session_facts,
         )
+
+    def _unwarmed(self, request: TestRequest) -> bool:
+        return request.kind in UNMEASURED_KINDS or self._workload is WorkloadKind.SCRIPTABLE
 
     # -- the outcome -----------------------------------------------------------------------------------------------
 

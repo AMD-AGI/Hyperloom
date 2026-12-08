@@ -1194,3 +1194,17 @@ async def test_a_loader_extra_config_change_under_speed_only_loaders_is_accepted
 def test_a_root_extra_config_kept_under_a_loader_that_is_not_speed_only_is_no_change() -> None:
     root_args = f"--load-format bitsandbytes --model-loader-extra-config {QLORA}"
     assert _changes(root_args, root_args + " --max-num-seqs 64") == []
+
+
+@pytest.mark.parametrize(
+    "server_args", ["--use_fp8_gemms", "--use-fp4-gemms", "--gemm_quantization mxfp4", "--vae_dtype fp16"]
+)
+async def test_an_xdit_candidate_that_quantizes_the_weights_as_it_loads_them_is_refused(
+    tmp_path: Path, server_args: str
+) -> None:
+    refused = await _refusal(tmp_path, _repo(), _delta(server_args))
+    assert refused is not None and refused.code == DELTA_NOT_APPLICABLE_CODE and SAME_PRECISION in refused.reason
+
+
+async def test_an_xdit_candidate_that_quantizes_only_its_attention_is_accepted(tmp_path: Path) -> None:
+    assert await _refusal(tmp_path, _repo(), _delta("--attention_backend aiter_fp8 --use_fp8_comms")) is None
