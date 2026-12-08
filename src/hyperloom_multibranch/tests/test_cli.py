@@ -1980,7 +1980,7 @@ def test_a_resume_takes_no_branch_count_but_the_default_of_the_command_it_is_giv
         command(["run", "--resume", str(layout.root), "--max-branches", other_than_its_default])
 
     assert exc.value.code == cli.EXIT_USAGE
-    assert "no other option; given: max_branches" in capsys.readouterr().err
+    assert "no option but -v and --launch-info-file; given: max_branches" in capsys.readouterr().err
     assert agent_cli == []
 
 
