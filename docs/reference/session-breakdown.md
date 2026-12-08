@@ -246,8 +246,12 @@ are gone, `estimated_sec` and `cancel_reason` are new, and `status` is one of
 A multi-branch sweep whose FINAL chose no commit beside the root that gained
 sweeps the root alone: `status` is judged on the baseline points, the
 `optimized` arm is `{"commit": null, "points": [], "skip_reason":
-"no_optimization"}`, `comparison` is empty and the `summary` pairs are 0. Only a
-session that closed with no FINAL reports the whole sweep `skipped`.
+"no_optimization"}`, `comparison` is empty and the `summary` pairs are 0. The
+whole sweep reports `skipped` only with one of these `skip_reason`s:
+`no_optimization` (the session closed with no FINAL), `no_source_launches` (an
+InferenceX base frozen before it recorded a launch per concurrency) and
+`no_sweep_points` (any other base, swept without `--conc-sweep-concs`). A frozen
+base that cannot be read writes no summary: the sweep ends with a usage error.
 
 A multi-branch breakdown carries it the same way, from
 `MB-reports/conc_sweep_summary.json`, and its arms differ in shape: a
