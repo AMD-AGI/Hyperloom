@@ -120,7 +120,9 @@ another run over it holds its lock file.
 ``run --resume SESSION_DIR`` continues such a session on its manifest's settings and no option but ``-v`` and
 ``--launch-info-file``: no PRELUDE,
 new branches on the integration head, the deadline moved by the time it was down. It is refused, holds the lock and
-archives as ``final-only`` does, and is refused too as :func:`resumable_run` says.
+archives as ``final-only`` does, and is refused too as :func:`resumable_run` says. Either, and ``conc-sweep
+SESSION_DIR``, is refused, exit 1, before it tests anything, when the image pinned now is not the one the session's
+root was committed on.
 """
 
 from __future__ import annotations
@@ -745,7 +747,8 @@ def main(argv: list[str] | None = None) -> int:
     announce = partial(announce_session, launch_info_file=args.launch_info_file)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format=LOG_FORMAT)
     try:
-        pinned = None if grant is not None else pin_local_image(settings.workload.framework)
+        taken_up = swept if persisted is None else persisted.layout
+        pinned = None if grant is not None else pin_local_image(settings.workload.framework, taken_up)
         if swept is not None:
             return conc_sweep(swept, settings, ready_session(settings.workload, load_peers), announce=announce)
         if persisted is not None:

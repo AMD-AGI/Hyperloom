@@ -68,10 +68,11 @@ from hyperloom.common.perf_metric import GRADED_INTVTY_P50, GRADED_OUTPUT, TOTAL
 from hyperloom.hosted.campaign import CampaignSpec, parse_campaign
 from hyperloom.hosted.tests.test_campaign import MINIMAL
 from hyperloom.common.outside_facts.rule_pack import rule_pack_identity
+from hyperloom.contracts.recipe import Recipe
 from hyperloom.measure import compile as compile_module
 from hyperloom.measure import points, stack_identity
 from hyperloom.measure.compile import PackageBase
-from hyperloom.measure.pins import ActiveImage
+from hyperloom.measure.pins import ActiveImage, PinnedImage
 from hyperloom.measure.points import PointError
 from hyperloom.measure.runner.cache_build import CacheBuildError
 from hyperloom.measure.stack_identity import StackIdentity
@@ -109,6 +110,7 @@ from hyperloom_multibranch.scheduling import review
 from hyperloom_multibranch.scheduling.layout import REVIEW_DIR, SessionLayout, create_session
 from hyperloom_multibranch.scheduling import lifecycle
 from hyperloom_multibranch.scheduling.resumption import PersistedRun, ResumeRefused, persisted_run
+from hyperloom_multibranch.scheduling.session_image import record_stack
 from hyperloom_multibranch.scheduling.session_types import COMPLETED_REASONS, SessionOutcome
 from hyperloom_multibranch.rulegate.agentx import AgentXObjective
 from hyperloom_multibranch.rulegate.critic import CRITIC_MAX_TOKENS, CRITIC_TIMEOUT_SECONDS
@@ -1299,6 +1301,31 @@ def test_a_hosted_run_whose_launcher_names_no_image_fails_loudly_before_creating
     assert not (tmp_path / "workspace").exists()
 
 
+@pytest.mark.parametrize("command", [["run", "--resume"], ["final-only"], ["conc-sweep"]], ids=lambda c: c[-1])
+@pytest.mark.usefixtures("ready_environment", "unnamed_image")
+def test_a_session_taken_up_on_another_stack_than_its_root_is_refused_before_it_tests_anything(
+    command: list[str],
+    agent_cli: list[RunSettings],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    swept: list[SessionLayout] = []
+    monkeypatch.setattr(cli, "conc_sweep", lambda layout, *_: swept.append(layout) or 0)
+    earlier = StackIdentity("vllm", "0.9.0", {**STACK.facts, "vllm.record": "b" * 64})
+    layout = _ended_before_final(tmp_path / "session")
+    _killed(layout, ANOTHER_POD)
+    _write(layout.root_recipe, Recipe(earlier.digest).to_document())
+    record_stack(layout, PinnedImage(ActiveImage(earlier.ref, earlier.digest), earlier))
+
+    assert cli.main([*command, str(layout.root)]) == cli.EXIT_FAILED
+
+    err = " ".join(capsys.readouterr().err.split())
+    assert f"rooted on the image {earlier.digest} and this machine runs {STACK.ref}@{STACK.digest}" in err
+    assert "the stack facts that changed: vllm.record" in err
+    assert agent_cli == [] and swept == []
+
+
 def _codex_specialists(monkeypatch: pytest.MonkeyPatch, model: str) -> None:
     """Credential only the OpenAI side, so every agent of the session runs Codex on ``model``; its SDK counts as
     installed."""
@@ -1630,7 +1657,7 @@ def _ended_before_final(root: Path, *, baseline: bool = True) -> SessionLayout:
     layout.reports.mkdir(parents=True)
     layout.prelude.mkdir(parents=True)
     _manifest(layout)
-    _write(layout.root_recipe, {"components": []})
+    _write(layout.root_recipe, Recipe(IMAGE[1]).to_document())
     if baseline:
         gate = LocalBlackboard(layout.blackboard, Writer(Role.GATE, "gate"))
         asyncio.run(gate.write_baseline(BaselineRecord("r0", {TOTAL_TOKEN_THROUGHPUT: 1.0}, {}, {}, ("t1",))))
