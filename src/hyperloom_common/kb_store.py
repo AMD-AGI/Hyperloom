@@ -235,6 +235,17 @@ def _fetch(files_root: Path, entry: _Download) -> Path:
     return target
 
 
+def _download_listed(listing: Any, dest_dir: Path) -> list[Path]:
+    """Fetch every file the session manifest ``listing`` names into ``dest_dir/files/``, each verified against the
+    sha256 and size the manifest declares, concurrently."""
+    entries = _download_manifest(listing)
+    files_root = _prepared_files_root(dest_dir, entries)
+    if not entries:
+        return []
+    with ThreadPoolExecutor(max_workers=_PARALLELISM) as pool:
+        return list(pool.map(partial(_fetch, files_root), entries))
+
+
 def _upload_one(url: str, path: Path, sha256: str) -> None:
     req = urllib.request.Request(
         url,
@@ -485,12 +496,7 @@ class KBStoreClient:
         """
         if listing is None:
             listing = self.list_session_files(canonical_id, session_id)
-        entries = _download_manifest(listing)
-        files_root = _prepared_files_root(Path(dest_dir), entries)
-        if not entries:
-            return []
-        with ThreadPoolExecutor(max_workers=_PARALLELISM) as pool:
-            return list(pool.map(partial(_fetch, files_root), entries))
+        return _download_listed(listing, Path(dest_dir))
 
 
 __all__ = [
