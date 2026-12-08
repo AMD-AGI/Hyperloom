@@ -9,8 +9,8 @@ server built from its checkout or run under no profiler, how it
 declares a correctness fix with its repro case, and which gains the toolbox refuses as fake (main's ``FAKE_GAINS``
 catalog, so a new row reaches the role). The
 launch prompt opens, on a branch log longer than it shows, with a summary of what was tried, its results and the
-latest plan; then the repair a repair branch was opened for, the branch's direction (one the user wrote, or the
-session's) and the startup brief; then the branch, its head, K and the branch's latest memory, so a new session goes
+latest plan; then the repair a repair branch was opened for, the direction the user wrote for the
+branch and the startup brief; then the branch, its head, K and the branch's latest memory, so a new session goes
 on where the last one stopped, and what the integration head holds against the branch head. A
 session whose turn ended is woken by :func:`wake_message`, with what its inbox and the runtime's notices brought, or
 by :func:`nudge_message` when nothing came and it has nothing running, in the words of the evidence its server
@@ -47,12 +47,6 @@ from hyperloom_multibranch.contracts.blackboard.records import BranchLogRecord, 
 from hyperloom_multibranch.contracts.sources import NativeTree
 from hyperloom_multibranch.rulegate.agentx import DECODE_SPEED_BELOW_ROOT, DECODE_SPEED_FLOOR_PCT, AgentXObjective
 from hyperloom_multibranch.rulegate.fix_case import CASE_SCRIPT
-from hyperloom_multibranch.specialist.directions import (
-    CHECKOUT_DIRECTIONS,
-    DIRECTIONS,
-    direction_name,
-    session_directions,
-)
 from hyperloom_multibranch.specialist.following import REROOT
 from hyperloom_multibranch.specialist.judging import NOTICE
 from hyperloom_multibranch.specialist.runtime import SessionStart, restart_notice
@@ -196,8 +190,6 @@ _LAUNCH = (
     str(ENTRY_CHARS),
     str(SUMMARY_ENTRIES),
     str(SUMMARY_ENTRY_CHARS),
-    *DIRECTIONS,
-    *CHECKOUT_DIRECTIONS,
 )
 
 _ROLE = f"""\
@@ -334,15 +326,13 @@ profile analysis already failed on its execution path, add a \
 one-time log line on the top operator's dispatch path, or break a flat result down, and write the hypothesis it \
 tests to your branch log with the cheapest test that would prove it wrong. Once it is done, with nothing promising left in it (a tuning pass \
 can be done within the hour), record that before you move on: one branch-log entry that starts with "EXHAUSTED " \
-and goes on with one JSON object with the keys direction (the name of the session's direction exactly as listed \
-below), head (your head commit), tried (the request ids of its \
+and goes on with one JSON object with the keys direction (the line of work you chose, in a few \
+words), head (your head commit), tried (the request ids of its \
 tests, at least one: a direction you have not tested is not done), why (no_ceiling_above_bar, \
 all_tested_or_claimed, blocked_by_tool or needs_capability), detail (one sentence; for blocked_by_tool or \
 needs_capability, the path you tried: the file, the call and the error it gave, or the record is refused) and \
 reopen_if (what would make it worth trying again). It is kept for the record and for later sessions and does not stop your branch. A kernel \
-inside aiter or the framework is not blocked_by_tool: fork it into your worktree. Then take another of the \
-session's directions, preferring one no running branch covers: \
-{{directions}}.
+inside aiter or the framework is not blocked_by_tool: fork it into your worktree.
 
 What has found gains on ROCm before, in any direction:
 - server.log first: a backend that fell back (hipBLASLt, an eager or plain torch path, CUDA graphs off) or JIT \
@@ -602,7 +592,7 @@ class RoleWorkload:
 class RoleServer:
     """What a role is told of the server a session's tests run: ``base`` the server half of the session's frozen base
     launch, which every recipe changes (none: not shown), ``checkouts`` the components its worktrees hold as the
-    checkout each is built from, whose session deals the directions of such a server, ``test_outputs`` the directory a
+    checkout each is built from, ``test_outputs`` the directory a
     test result's ``output_dir`` is relative to, which a role with ``checkouts`` names, ``profiled`` whether the
     server runs under a profiler: one that does not is told that its profile steps read the step budget instead."""
 
@@ -637,7 +627,6 @@ def role_prompt(
     role = _ROLE.format(
         workload=named,
         fake_gains=_fake_gains(),
-        directions=_direction_names(session_directions(server.checkouts)),
         first_idea=_FIRST_IDEA_CHECKOUT if server.checkouts else _FIRST_IDEA_INSTALLED,
         gpu_rule=gpu_rule,
         **asdict(workload.grading),
@@ -915,7 +904,6 @@ def prompt_versions() -> dict[str, str]:
     role = _ROLE.format(
         workload="{workload}",
         fake_gains=_fake_gains(),
-        directions=_direction_names(DIRECTIONS),
         first_idea=_FIRST_IDEA_INSTALLED,
         gpu_rule=_NO_GPU,
         **asdict(_INFERENCEX_GRADING),
@@ -925,17 +913,13 @@ def prompt_versions() -> dict[str, str]:
     agentx = (*agentx, _AGENTX_WAIT_SLOTS)
     checkout = (_CHECKOUT, _CHECKOUT_KERNELS, _CHECKOUT_KNOBS, _CHECKOUT_UPSTREAM, _CHECKOUT_REVIEW)
     checkout = (*checkout, _FIRST_IDEA_CHECKOUT, _UNPROFILED)
-    discovery = (_CHECKOUT_CARRIED, _CHECKOUT_LOGS, *DISCOVERY_TEXTS, _direction_names(CHECKOUT_DIRECTIONS))
+    discovery = (_CHECKOUT_CARRIED, _CHECKOUT_LOGS, *DISCOVERY_TEXTS)
     settings = (_DEV_SANDBOX, _NATIVE, *checkout, *discovery, _REFERENCES, _BASE, *_HOLDS.values(), *agentx)
     texts = {
         "specialist_role": "\n".join((role, *settings)),
         "specialist_launch": "\n".join((*_LAUNCH, _LEASE_WAKE, _WAIT_WAKE)),
     }
     return {name: hashlib.sha256(text.encode()).hexdigest()[:VERSION_HEX] for name, text in texts.items()}
-
-
-def _direction_names(directions: Sequence[str]) -> str:
-    return "; ".join(direction_name(direction) for direction in directions)
 
 
 def _fake_gains() -> str:

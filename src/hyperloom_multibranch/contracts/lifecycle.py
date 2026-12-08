@@ -66,8 +66,7 @@ class SpecialistLifecycle(Protocol):
     opened for, started at its intent's parent commit; every prompt of the branch's specialist shows it as the
     branch's task, whatever brief a launch is rebuilt with. Its ``direction`` is the text a user wrote for the branch;
     every launch and restart prompt shows it as the branch's task, the way ``repair`` is shown. Its ``focus`` is the
-    bottleneck the scheduler opened the branch on, which the brief names, and the branch's task in place of a direction
-    the runtime would deal it. Its ``agent`` names the third-party agent an autonomous branch runs, a git URL
+    bottleneck the scheduler opened the branch on, which the brief names. Its ``agent`` names the third-party agent an autonomous branch runs, a git URL
     (``URL@ref`` for a ref) or a local path, and is empty for a specialist branch. Its ``deadline`` is the clock time (``time.time``) EXPLORE ends at, 0 when the branch has none:
     an agent that signals no keep has its workspace collected ahead of it. A started branch may
     have its task's ``k`` tests running until ``set_k`` says otherwise, and shrinking a branch to nothing is ``stop``, not

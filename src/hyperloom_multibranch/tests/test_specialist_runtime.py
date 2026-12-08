@@ -26,7 +26,6 @@ from hyperloom_multibranch.blackboard.tests.factories import delta, intent
 from hyperloom_multibranch.rulegate.baseline import write_inferencex_baseline
 from hyperloom_multibranch.rulegate.gate import RuleGate
 from hyperloom_multibranch.rulegate.rules import InferenceXRule
-from hyperloom_multibranch.specialist.directions import CHECKOUT_DIRECTIONS, DIRECTIONS
 from hyperloom_multibranch.contracts.blackboard.exhausted import EXHAUSTED_PREFIX
 from hyperloom_multibranch.specialist.judging import NOTICE, Judging
 import hyperloom_multibranch.specialist.runtime as runtime_module
@@ -135,9 +134,7 @@ class _Session:
         await scheduler.record_lineage(LineageEvent(LineageKind.OPEN, BRANCH, from_commit=start))
         return start
 
-    def runtime(
-        self, runs, *, blackboard=LocalBlackboard, clock=lambda: 0.0, claim_ttl=600.0, directions=DIRECTIONS
-    ) -> SpecialistRuntime:
+    def runtime(self, runs, *, blackboard=LocalBlackboard, clock=lambda: 0.0, claim_ttl=600.0) -> SpecialistRuntime:
         def blackboard_for(branch: str) -> LocalBlackboard:
             return blackboard(self.root, Writer(Role.SPECIALIST_RUNTIME, branch, branch))
 
@@ -145,7 +142,7 @@ class _Session:
             self.gate, self.toolbox, InferenceXRule(self.reader, 64), LocalBlobStore(self.root.parent / "blobs")
         )
         pacing = RuntimePacing(poll_seconds=0.01, claim_ttl_seconds=claim_ttl, clock=clock)
-        return SpecialistRuntime(blackboard_for, judging, runs, pacing=pacing, directions=directions)
+        return SpecialistRuntime(blackboard_for, judging, runs, pacing=pacing)
 
     async def claim(self, key) -> ClaimStatus:
         (found,) = [claim for claim in (await self.reader.snapshot()).claims if claim.key == key]
@@ -228,134 +225,6 @@ async def test_a_crashed_specialist_is_restarted_with_its_task_and_a_notice_each
     assert [run.start.task for run in runs.started] == [task] * 3
     assert len([notice for notice in await session.notices() if "is restarted" in notice]) == 2
     await runtime.stop(BRANCH)
-
-
-async def test_branches_started_with_no_direction_take_the_session_s_directions_in_order(session):
-    runs = _Runs()
-    runtime = session.runtime(runs)
-    head = await session.repo.head(BRANCH)
-    blocked = Judgement(
-        Verdict.BLOCKED, 3.0, 2.0, ("s0-4", "s0-5"), {"output_throughput": 1030.0}, AccuracyVerdict.FAILED
-    )
-    repair = RepairRequest(intent("s0", "c0"), delta(), blocked, "per-tensor KV scales; scale per head")
-    handed = [f"b{index}" for index in range(len(DIRECTIONS) + 1)]
-
-    await runtime.start(handed[0], head)
-    await runtime.start("user", head, BranchTask(direction="the user's own"))
-    await runtime.start("repair", head, BranchTask(repair=repair))
-    await runtime.start("agent", head, BranchTask(agent="https://example.com/agent.git"))
-    for name in handed[1:]:
-        await runtime.start(name, head)
-    await _until(lambda: _true(len(runs.started) == len(handed) + 3), "every specialist to start")
-    for name in [*handed, "user", "repair", "agent"]:
-        await runtime.stop(name)
-
-    directions = {run.start.branch: run.start.task.direction for run in runs.started}
-    assert [directions[name] for name in handed] == [*DIRECTIONS, DIRECTIONS[0]]
-    assert (directions["user"], directions["repair"], directions["agent"]) == ("the user's own", "", "")
-
-
-async def test_an_exhausted_record_naming_one_of_a_session_s_own_directions_closes_it_on_that_head(session, caplog):
-    runs = _Runs()
-    runtime = session.runtime(runs, directions=CHECKOUT_DIRECTIONS)
-    head = await session.repo.head(BRANCH)
-    named = f"{CHECKOUT_DIRECTIONS[1].split(':')[0].lower()} (every open one read)"
-    record = {"direction": named, "head": head, "tried": ["r1"], "why": "all_tested_or_claimed"}
-    record |= {"detail": "no open pull request touches a path this launch runs", "reopen_if": "the head moves"}
-    other = {**record, "direction": DIRECTIONS[1].split(":")[0]}
-
-    await runtime.start(BRANCH, head)
-    blackboard = LocalBlackboard(session.root, Writer(Role.SPECIALIST_RUNTIME, BRANCH, BRANCH))
-    for written in (record, other):
-        entry = BranchLogEntry(BRANCH, BranchLogType.RESULT, EXHAUSTED_PREFIX + json.dumps(written))
-        await blackboard.append_branch_log(entry)
-    await runtime.start("next", head)
-    await _until(lambda: _true(len(runs.started) == 2), "the specialists to start")
-    for name in (BRANCH, "next"):
-        await runtime.stop(name)
-
-    assert [run.start.task.direction for run in runs.started] == [CHECKOUT_DIRECTIONS[0], CHECKOUT_DIRECTIONS[2]]
-    assert f"names none of the session's directions: {other['direction']!r}" in caplog.text
-
-
-async def test_a_direction_no_branch_held_goes_first_even_after_earlier_branches_stopped(session):
-    runs = _Runs()
-    runtime = session.runtime(runs)
-    head = await session.repo.head(BRANCH)
-
-    await runtime.start("b0", head)
-    await runtime.start("b1", head)
-    await _until(lambda: _true(len(runs.started) == 2), "the first specialists to start")
-    await runtime.stop("b0")
-    await runtime.start("b2", head)
-    await _until(lambda: _true(len(runs.started) == 3), "the last specialist to start")
-    for name in ("b1", "b2"):
-        await runtime.stop(name)
-
-    directions = {run.start.branch: run.start.task.direction for run in runs.started}
-    assert [directions[name] for name in ("b0", "b1", "b2")] == list(DIRECTIONS[:3])
-
-
-async def test_once_every_direction_was_held_the_least_held_over_the_session_wins_then_the_least_running(session):
-    runs = _Runs()
-    runtime = session.runtime(runs)
-    head = await session.repo.head(BRANCH)
-    first = [f"b{index}" for index in range(len(DIRECTIONS) + 1)]
-
-    for name in first:
-        await runtime.start(name, head)
-    await _until(lambda: _true(len(runs.started) == len(first)), "the first specialists to start")
-    stopped = ("b0", first[-1], "b5")
-    for name in stopped:
-        await runtime.stop(name)
-    await runtime.start("late", head)
-    await _until(lambda: _true(len(runs.started) == len(first) + 1), "the last specialist to start")
-    for name in [*first, "late"]:
-        if name not in stopped:
-            await runtime.stop(name)
-
-    directions = {run.start.branch: run.start.task.direction for run in runs.started}
-    assert directions[first[-1]] == DIRECTIONS[0]
-    assert directions["late"] == DIRECTIONS[5]
-
-
-async def test_a_direction_given_to_a_branch_counts_as_held(session):
-    runs = _Runs()
-    runtime = session.runtime(runs)
-    head = await session.repo.head(BRANCH)
-
-    await runtime.start("user", head, BranchTask(direction=DIRECTIONS[0]))
-    await _until(lambda: _true(len(runs.started) == 1), "the user's specialist to start")
-    await runtime.stop("user")
-    await runtime.start("b0", head)
-    await _until(lambda: _true(len(runs.started) == 2), "the next specialist to start")
-    await runtime.stop("b0")
-
-    assert runs.started[1].start.task.direction == DIRECTIONS[1]
-
-
-async def test_a_direction_a_specialist_gave_up_on_is_not_dealt_again_on_the_same_start_commit(session):
-    runs = _Runs(errors=(_idle(), _idle()))
-    runtime = session.runtime(runs)
-    head = await session.repo.head(BRANCH)
-    others = [f"b{index}" for index in range(1, len(DIRECTIONS))]
-
-    await runtime.start(BRANCH, head)
-    await _until(lambda: _any_notice(session, "not restarted"), "the first specialist to give up")
-    for name in others:
-        await runtime.start(name, head)
-    for name in (BRANCH, *others):
-        await runtime.stop(name)
-    await runtime.start("same", head)
-    await runtime.start("moved", "f" * 40)
-    await _until(lambda: _true(len(runs.started) == len(others) + 4), "the late specialists to start")
-    for name in ("same", "moved"):
-        await runtime.stop(name)
-
-    directions = {run.start.branch: run.start.task.direction for run in runs.started}
-    assert directions[BRANCH] == DIRECTIONS[0]
-    assert directions["same"] == DIRECTIONS[1]
-    assert directions["moved"] == DIRECTIONS[0]
 
 
 async def test_past_the_restarts_a_window_allows_the_specialist_stays_down(session):
@@ -571,48 +440,11 @@ async def test_idle_sessions_after_a_crash_give_up_as_idle_not_as_crashed_out(se
     await runtime.stop(BRANCH)
 
 
-async def test_a_branch_opened_on_a_focus_is_dealt_no_direction_and_holds_none(session):
-    runs = _Runs()
-    runtime = session.runtime(runs)
-    head = await session.repo.head(BRANCH)
-
-    await runtime.start("focused", head, BranchTask(focus="act_mul + fp8 quant"))
-    await runtime.start("b0", head)
-    await _until(lambda: _true(len(runs.started) == 2), "the specialists to start")
-    for name in ("focused", "b0"):
-        await runtime.stop(name)
-
-    directions = {run.start.branch: run.start.task.direction for run in runs.started}
-    assert directions == {"focused": "", "b0": DIRECTIONS[0]}
-
-
-async def test_a_branch_whose_start_commit_has_every_direction_closed_is_dealt_none(session):
-    runs = _Runs()
-    runtime = session.runtime(runs)
-    head = await session.repo.head(BRANCH)
-    writer = LocalBlackboard(session.root, Writer(Role.SPECIALIST_RUNTIME, BRANCH, BRANCH))
-
-    await runtime.start(BRANCH, head, BranchTask(direction="the user's own"))
-    for direction in DIRECTIONS:
-        record = {"direction": direction, "head": head, "tried": ["r1"], "why": "no_ceiling_above_bar"}
-        record |= {"detail": "nothing above the bar is left", "reopen_if": "the head moves"}
-        entry = BranchLogEntry(BRANCH, BranchLogType.RESULT, EXHAUSTED_PREFIX + json.dumps(record))
-        await writer.append_branch_log(entry)
-    await runtime.start("late", head)
-    await runtime.start("moved", "f" * 40)
-    await _until(lambda: _true(len(runs.started) == 3), "the specialists to start")
-    for name in (BRANCH, "late", "moved"):
-        await runtime.stop(name)
-
-    directions = {run.start.branch: run.start.task.direction for run in runs.started}
-    assert (directions["late"], directions["moved"]) == ("", DIRECTIONS[0])
-
-
-async def test_a_specialist_s_exhausted_record_is_in_its_give_up_notice_and_closes_its_direction_on_that_head(session):
+async def test_a_specialist_s_last_exhausted_record_is_in_its_give_up_notice_and_its_status(session):
     runs = _Runs(errors=(_idle(), _idle()))
     runtime = session.runtime(runs)
-    head, moved = await session.repo.head(BRANCH), "e" * 40
-    record = {"direction": DIRECTIONS[0], "head": moved, "tried": ["r1"], "why": "blocked_by_tool"}
+    head = await session.repo.head(BRANCH)
+    record = {"direction": "GEMM tuning", "head": head, "tried": ["r1"], "why": "blocked_by_tool"}
     record |= {"detail": "start_analysis refused the head's profile", "reopen_if": "the analysis is allowed"}
     entry = BranchLogEntry(BRANCH, BranchLogType.RESULT, EXHAUSTED_PREFIX + json.dumps(record))
     await LocalBlackboard(session.root, Writer(Role.SPECIALIST_RUNTIME, BRANCH, BRANCH)).append_branch_log(entry)
@@ -621,61 +453,11 @@ async def test_a_specialist_s_exhausted_record_is_in_its_give_up_notice_and_clos
     await _until(lambda: _any_notice(session, "not restarted"), "the specialist to give up")
     status = await runtime.status(BRANCH)
     await runtime.stop(BRANCH)
-    await runtime.start("next", moved)
-    await _until(lambda: _true(len(runs.started) == 3), "the next specialist to start")
-    await runtime.stop("next")
 
     (given_up,) = [notice for notice in await session.notices() if "not restarted" in notice]
     assert "blocked_by_tool: start_analysis refused the head's profile" in given_up
-    assert runs.started[-1].start.task.direction == DIRECTIONS[1]
     summary = "blocked_by_tool: start_analysis refused the head's profile; worth again if the analysis is allowed"
     assert status.exhausted == summary
-
-
-async def test_a_direction_a_running_or_stopped_branch_recorded_exhausted_on_a_head_is_not_dealt_there(session):
-    runs = _Runs()
-    runtime = session.runtime(runs)
-    head = await session.repo.head(BRANCH)
-    fusion = DIRECTIONS[2].split(":")[0].upper()
-    record = {"direction": f" {fusion} ", "head": head, "tried": ["r1"], "why": "no_ceiling_above_bar"}
-    record |= {"detail": "no elementwise op above the bar is left", "reopen_if": "the head moves"}
-
-    await runtime.start(BRANCH, head)
-    entry = BranchLogEntry(BRANCH, BranchLogType.RESULT, EXHAUSTED_PREFIX + json.dumps(record))
-    await LocalBlackboard(session.root, Writer(Role.SPECIALIST_RUNTIME, BRANCH, BRANCH)).append_branch_log(entry)
-    await runtime.start("b1", head)
-    await runtime.start("next", head)
-    await _until(lambda: _true(len(runs.started) == 3), "the first specialists to start")
-    for name in (BRANCH, "b1"):
-        await runtime.stop(name)
-    await runtime.start("later", head)
-    await _until(lambda: _true(len(runs.started) == 4), "the specialists to start")
-    for name in ("next", "later"):
-        await runtime.stop(name)
-
-    directions = {run.start.branch: run.start.task.direction for run in runs.started}
-    assert DIRECTIONS[2] not in (directions["next"], directions["later"])
-    assert (directions["next"], directions["later"]) == (DIRECTIONS[3], DIRECTIONS[4])
-
-
-async def test_an_exhausted_record_naming_no_session_direction_closes_nothing_and_is_logged(session, caplog):
-    runs = _Runs()
-    runtime = session.runtime(runs)
-    head = await session.repo.head(BRANCH)
-    record = {"direction": "rope and norm fusions", "head": head, "tried": ["r1"], "why": "no_ceiling_above_bar"}
-    record |= {"detail": "no elementwise op above the bar is left", "reopen_if": "the head moves"}
-
-    await runtime.start(BRANCH, head)
-    entry = BranchLogEntry(BRANCH, BranchLogType.RESULT, EXHAUSTED_PREFIX + json.dumps(record))
-    await LocalBlackboard(session.root, Writer(Role.SPECIALIST_RUNTIME, BRANCH, BRANCH)).append_branch_log(entry)
-    await runtime.start("b1", head)
-    await runtime.start("next", head)
-    await _until(lambda: _true(len(runs.started) == 3), "the specialists to start")
-    for name in (BRANCH, "b1", "next"):
-        await runtime.stop(name)
-
-    assert runs.started[-1].start.task.direction == DIRECTIONS[2]
-    assert "names none of the session's directions" in caplog.text
 
 
 async def test_an_idle_session_whose_conversation_is_resumed_says_so_and_still_counts_as_idle(session):

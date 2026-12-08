@@ -231,7 +231,6 @@ from hyperloom_multibranch.scheduling.settings import DOSSIER_MINUTES
 from hyperloom_multibranch.specialist import autonomous_session
 from hyperloom_multibranch.specialist.component_agent import MAPPED, SplitFailed
 from hyperloom_multibranch.specialist.dev_sandbox import DevLeases
-from hyperloom_multibranch.specialist.directions import DIRECTIONS
 from hyperloom_multibranch.specialist.dossier_pass import DossierOutcome, DossierPass, DossierStart
 from hyperloom_multibranch.specialist.prompts import prompt_versions
 from hyperloom_multibranch.specialist.runtime import MAX_LOSS_RESTARTS, SessionCrashed
@@ -3331,11 +3330,7 @@ async def test_a_user_branch_opens_first_at_the_root_and_the_judge_neither_stops
     assert _origins(stage) == {"b01": "user", "b02": "first_batch", "b03": "first_batch"}
     root = await stage.root()
     assert stage.sessions.started["b01"] == stage.sessions.started["b02"] == root
-    directions = {branch: set(runs) for branch, runs in stage.sessions.directions.items()}
-    user = directions.pop("b01")
-    assert user == {USER_DIRECTION}
-    assert sorted(directions) == ["b02", "b03"]
-    assert all(len(runs) == 1 and runs <= set(DIRECTIONS) for runs in directions.values())
+    assert set(stage.sessions.directions["b01"]) == {USER_DIRECTION}
     opening, steering, *_ = [_judge_state(prompt) for prompt in _judge_prompts(stage)]
     assert opening["free_branch_slots"] == 2
     assert [(row["origin"], row["held"]) for row in opening["branches"] if row["branch"] == "b01"] == [

@@ -26,7 +26,6 @@ from hyperloom_multibranch.contracts.blackboard.records import BranchLogRecord, 
 from hyperloom_multibranch.contracts.blackboard.vocab import InboxKind
 from hyperloom_multibranch.rulegate.agentx import DECODE_SPEED_BELOW_ROOT, DECODE_SPEED_FLOOR_PCT, AgentXObjective
 from hyperloom_multibranch.specialist import prompts
-from hyperloom_multibranch.specialist.directions import CHECKOUT_DIRECTIONS, DIRECTIONS
 from hyperloom_multibranch.contracts.blackboard.exhausted import EXHAUSTED_PREFIX, ExhaustedWhy
 from hyperloom_multibranch.contracts.sources import NativeTree, SourceRoot
 from hyperloom_multibranch.specialist.prompts import (
@@ -267,7 +266,6 @@ def test_the_role_says_how_to_record_a_direction_done_on_a_head_with_every_reaso
     assert all(why.value in prompt for why in ExhaustedWhy)
     assert "does not stop your branch" in prompt
     assert "at least one: a direction you have not tested is not done" in prompt
-    assert "direction (the name of the session's direction exactly as listed below" in prompt
 
 
 def test_the_role_tests_a_replayable_champion_on_the_head_before_other_directions():
@@ -324,16 +322,6 @@ def test_every_launch_shows_the_branch_s_direction_before_the_brief():
     assert "Your branch's direction" not in _launch(brief="leads: none", direction=" \n")
 
 
-def test_the_session_s_directions_are_distinct_and_lead_with_the_four_a_small_session_takes():
-    assert len(set(DIRECTIONS)) == len(DIRECTIONS) == 11
-    assert [text.split(":")[0] for text in DIRECTIONS[:4]] == [
-        "Fast path checks",
-        "GEMM tuning",
-        "Fusion",
-        "Server arguments and environment variables",
-    ]
-
-
 #: The options of the server the rule pack states, which a prompt repeats.
 _STATED_OPTIONS = server_options_named(
     " ".join((*NATIVE_SERVING["llamacpp"].values(), *NATIVE_AUX_MODEL_FLAGS["llamacpp"]))
@@ -344,10 +332,6 @@ def _handed_over(text: str) -> set[str]:
     """What ``text`` names that a specialist is to find: a prompt teaches the method and asks for evidence, and an
     option of the server, a word of a kernel knob or a pull request it named would be the answer handed over."""
     return (server_options_named(text) - _STATED_OPTIONS) | knob_words_named(text) | pull_requests_named(text)
-
-
-def test_the_directions_of_a_checkout_built_server_name_no_answer():
-    assert [_handed_over(text) for text in CHECKOUT_DIRECTIONS] == [set()] * len(CHECKOUT_DIRECTIONS)
 
 
 def test_each_prompt_is_versioned_by_its_own_text(monkeypatch):

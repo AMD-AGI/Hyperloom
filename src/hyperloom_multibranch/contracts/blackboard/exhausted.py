@@ -4,9 +4,9 @@
 """A specialist's record that its direction is done on a head: one branch-log entry, ``EXHAUSTED`` and a JSON object.
 
 A specialist writes it and the specialist runtime and the startup brief read it. It is kept for the record and stops
-nothing; one that cites no test is no record, as an untested direction is not done. The runtime deals the session's
-direction a record names to no new branch on that record's head, and when the branch gives up, it quotes the latest
-one in its notice. ``why`` is a closed vocabulary so that give-ups can be counted by cause.
+nothing; one that cites no test is no record, as an untested direction is not done. When the branch gives up, the
+runtime quotes the latest one in its notice, and the open areas read that quote to spend the branch's focus. ``why``
+is a closed vocabulary so that give-ups can be counted by cause.
 A ``blocked_by_tool`` or ``needs_capability`` record whose detail names no file or call tried, or no error it gave, is
 refused (:func:`exhausted_refusal`): one that names neither can be neither checked nor reopened.
 """

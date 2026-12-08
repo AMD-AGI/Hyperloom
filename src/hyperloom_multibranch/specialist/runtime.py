@@ -3,17 +3,6 @@
 
 """The specialist lifecycle: on each branch, the specialist's session and the branch's judge.
 
-A branch started with no direction, no repair, no focus and no third-party agent takes one of the session's
-directions (:func:`~hyperloom_multibranch.specialist.directions.session_directions`, given at construction) that no
-branch has held yet, so the branches split the
-work instead of all sweeping the same settings, and a stopped branch's direction is not handed out again while another
-was never tried. Once each was held, it takes the one the fewest branches held over the session, then the one the
-fewest running branches hold. A direction given to a branch counts when it is one of these. A direction whose
-specialist gave up finding nothing to test is not dealt again on that start commit, nor on the head its last
-:mod:`~hyperloom_multibranch.contracts.blackboard.exhausted` record names, and neither is one any branch's record names
-done on the commit a branch starts at: a later head may open it again, the same one would not. A branch whose start
-commit has every direction closed takes none.
-
 A branch's first session is made ready once (``preflight``); one that cannot be gives the specialist up with every
 reason in a notice, and a restart does not repeat it. A session that crashes is restarted on its branch, at most
 ``MAX_RESTARTS`` times within ``RESTART_WINDOW_S``, and a lost one at most ``MAX_LOSS_RESTARTS`` times in a row with no
@@ -24,7 +13,7 @@ restart resumes the crashed conversation is the session's to decide; the notice 
 ends idle, its model finding nothing to test, is no crash: the branch gets one more session, which goes on with the
 idle conversation or starts fresh as the session decides, and ``MAX_IDLE_SESSIONS`` idle sessions in a row end it, a
 session that submitted a test starting the count again. Then
-the specialist gives up and the scheduler stops the branch, freeing its slot for a fresh branch with its own direction.
+the specialist gives up and the scheduler stops the branch, freeing its slot for a fresh branch.
 A session that finished, a third-party agent that ended its run and whose last keep settled, ends its specialist the
 same way. Past any of these the branch keeps its judge, which settles what was already measured, and the scheduler stops
 it once nothing of it waits for a confirm; ``status`` tells it. A judge that fails is a defect of this code, not of the
@@ -41,17 +30,16 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections import Counter, deque
+from collections import deque
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import Protocol
 
 from hyperloom_multibranch.contracts.branch_log import BranchLogEntry, BranchLogType
 from hyperloom_multibranch.contracts.lifecycle import BranchTask, SpecialistStatus
-from hyperloom_multibranch.contracts.blackboard.exhausted import exhausted_records, latest_exhausted
+from hyperloom_multibranch.contracts.blackboard.exhausted import latest_exhausted
 from hyperloom_multibranch.contracts.blackboard.interfaces import ClaimService, BlackboardError
 from hyperloom_multibranch.contracts.blackboard.vocab import ClaimStatus
-from hyperloom_multibranch.specialist.directions import DIRECTIONS, session_direction
 from hyperloom_multibranch.specialist.judging import NOTICE, BranchJudge, JudgeBlackboard, Judging
 
 logger = logging.getLogger(__name__)
@@ -241,25 +229,17 @@ class SpecialistRuntime:
         sessions: SessionFactory,
         *,
         pacing: RuntimePacing = RuntimePacing(),
-        directions: tuple[str, ...] = DIRECTIONS,
     ) -> None:
         self._blackboard_for = blackboard_for
         self._judging = judging
         self._sessions = sessions
         self._pacing = pacing
-        self._directions = directions
         self._branches: dict[str, _Branch] = {}
-        self._held: Counter[str] = Counter()
-        self._closed: set[tuple[str, str]] = set()
         self._finishing: dict[str, asyncio.Task[None]] = {}
 
     async def start(self, branch: str, start_commit: str, task: BranchTask = BranchTask()) -> None:
         if branch in self._branches or branch in self._finishing:
             raise ValueError(f"branch {branch!r} already has a specialist")
-        if not task.direction.strip() and task.repair is None and not task.agent and not task.focus:
-            task = replace(task, direction=self._least_held(await self._open_on(start_commit)))
-        if task.direction in self._directions:
-            self._held[task.direction] += 1
         state = _Branch(branch, start_commit, task, self._blackboard_for(branch), k=task.k)
         self._branches[branch] = state
         state.judge = BranchJudge(branch, state.blackboard, self._judging)
@@ -346,7 +326,6 @@ class SpecialistRuntime:
         await timed("judge and claims", asyncio.gather(*ending, return_exceptions=True))
         if state.last is not None:
             await timed("release", state.last.release())
-        await timed("learn", self._learn_exhausted(state))
         timed.report_if_slow(state.name)
 
     async def _supervise(self, state: _Branch) -> None:
@@ -375,7 +354,7 @@ class SpecialistRuntime:
                     await _notice(state, _idle_restarted(error))
                     continue
                 state.session, state.gave_up = None, True
-                record = await self._close_direction(state)
+                record = await self._record_exhausted(state)
                 await _notice(state, f"the specialist found nothing to test ({error}); it is not restarted{record}")
                 return
             except Exception as error:
@@ -422,41 +401,14 @@ class SpecialistRuntime:
         await _notice(state, f"the specialist's preflight failed ({why}); it is not started")
         return False
 
-    async def _close_direction(self, state: _Branch) -> str:
-        """Deal the given-up branch's direction to no new branch on its start commit or on the head its specialist's
-        last exhausted record names; that record as the give-up notice quotes it, ``""`` without one, kept for its
-        status."""
-        self._closed.add((state.start_commit, state.task.direction))
+    async def _record_exhausted(self, state: _Branch) -> str:
+        """Keep the summary of the given-up branch's last exhausted record for its status; that record as the give-up
+        notice quotes it, ``""`` without one."""
         exhausted = latest_exhausted(record.entry for record in await state.blackboard.branch_log(state.name))
         if exhausted is None:
             return ""
-        self._closed.add((exhausted.head, state.task.direction))
         state.exhausted = exhausted.summary()
         return f"; its last exhausted record: {state.exhausted}"
-
-    async def _learn_exhausted(self, state: _Branch) -> None:
-        """Close, on its head, each of the session's directions that ``state``'s specialist recorded exhausted."""
-        for exhausted in exhausted_records(record.entry for record in await state.blackboard.branch_log(state.name)):
-            direction = session_direction(exhausted.direction, self._directions)
-            if direction is None:
-                logger.warning(
-                    "an exhausted record of %s names none of the session's directions: %r",
-                    state.name,
-                    exhausted.direction,
-                )
-                continue
-            self._closed.add((exhausted.head, direction))
-
-    async def _open_on(self, start_commit: str) -> list[str]:
-        """The session's directions not closed on ``start_commit``, by the exhausted records written so far."""
-        # A stop that ends while a log is read takes its branch out of the dict.
-        for state in tuple(self._branches.values()):
-            await self._learn_exhausted(state)
-        return [d for d in self._directions if (start_commit, d) not in self._closed]
-
-    def _least_held(self, open_here: list[str]) -> str:
-        running = [state.task.direction for state in self._branches.values()]
-        return min(open_here, key=lambda d: (self._held[d], running.count(d)), default="")
 
     async def _judge(self, state: _Branch, judge: BranchJudge) -> None:
         try:
