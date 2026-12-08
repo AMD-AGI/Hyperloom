@@ -60,6 +60,7 @@ from hyperloom_common.env import env_int
 
 from hyperloom.common.aiter_layout import image_aiter_meta
 from hyperloom_common.child_env import without_credentials
+from hyperloom_common.gpu_card import canon_arch
 from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 from hyperloom.measure.compile import EnvRoot, LocalBlobStore
 from hyperloom.measure.farm import FarmError, locate_package
@@ -376,8 +377,8 @@ def _prewarm_image(
 
 
 def _gfx(given: str | None) -> str:
-    gfx = given or next((os.environ[name] for name in _GFX_ENVS if os.environ.get(name, "").strip()), "")
-    if not gfx or gfx == "native":
+    gfx = canon_arch(given or next((os.environ[name] for name in _GFX_ENVS if os.environ.get(name, "").strip()), ""))
+    if not gfx:
         raise SystemExit(f"prewarm needs --gfx (or one of {', '.join(_GFX_ENVS)}): the CPU build asks no GPU")
     return gfx
 

@@ -67,13 +67,8 @@ RESOLVED_FRAMEWORK_PYTHON_ENV: str = "HYPERLOOM_RESOLVED_FRAMEWORK_PYTHON"
 #: vLLM answer reports "unknown" for a vLLM this process can see.
 RESOLVED_FRAMEWORK_ENV: str = "HYPERLOOM_RESOLVED_FRAMEWORK"
 
-#: Runtime-arch overrides only. ``PYTORCH_ROCM_ARCH`` is deliberately absent:
-#: it names the archs a wheel is *compiled* for, not the installed device, and
-#: ``enablement/runtime/targeted_build.py`` sets it for exactly that purpose.
-_GFX_ENVS = ("HYPERLOOM_GFX_ARCH", "GFX_ARCH")
 _IMAGE_ENVS = ("IMAGE",)
 
-_GFX_RE = re.compile(r"gfx\d+[a-z0-9]*", re.IGNORECASE)
 _CONTAINER_ID_RE = re.compile(r"[0-9a-f]{12,64}")
 _PID1_CGROUP = Path("/proc/1/cgroup")
 
@@ -96,15 +91,6 @@ def _arg_first(args: Any, *names: str) -> Any:
         if v is not None and v != "":
             return v
     return None
-
-
-def detect_gfx_arch(env: Mapping[str, str]) -> str | None:
-    """The gfx arch (e.g. ``gfx950``) to record: an operator override, else the session card's; ``None`` for neither."""
-    raw = _env_first(env, *_GFX_ENVS)
-    if raw:
-        m = _GFX_RE.search(raw)
-        return m.group(0).lower() if m else raw
-    return session_gfx(env) or None
 
 
 def _read_first_line(path: Path) -> str:
@@ -341,7 +327,7 @@ def build_provenance(
         "image": detect_image(env, probe=probe),
         # hardware / parallelism
         "gpu_type": gpu_type,
-        "gfx_arch": detect_gfx_arch(env),
+        "gfx_arch": session_gfx(env) or None,
         "tp": to_int(_arg_first(args, "tp") or _env_first(env, ENV_TP)),
         "ep": to_int(_arg_first(args, "ep") or _env_first(env, ENV_EP)),
         # dtype / workload
@@ -362,7 +348,6 @@ __all__ = [
     "RESOLVED_FRAMEWORK_PYTHON_ENV",
     "build_provenance",
     "server_args_hash",
-    "detect_gfx_arch",
     "detect_stack_fingerprint",
     "framework_distribution_version",
     "detect_code_revision",

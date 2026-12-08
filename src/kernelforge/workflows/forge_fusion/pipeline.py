@@ -17,7 +17,8 @@ from typing import Any, Optional
 
 from kernelforge.agent_backends.usage import UsageAccumulator
 from kernelforge.agent_backends.usage_ledger import UsageLedgerFile
-from kernelforge.utils.gpu_arch import canon_arch, detect_arch
+from hyperloom_common.gpu_card import canon_arch
+from kernelforge.utils.gpu_arch import detect_arch
 
 from . import __version__
 from .author import (

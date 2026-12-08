@@ -131,6 +131,11 @@ it.
   tuner and rewrite dispatcher count the same way, and a blank HIP mask no
   longer un-hides the cards a CUDA mask names. See
   [Upgrade](reference/upgrade.md).
+- **`HYPERLOOM_GFX_ARCH` sets the session's gfx target everywhere;
+  `GFX_ARCH` is no longer read.** **Breaking:** the override used to reach
+  provenance and native builds only, while the KB identity, enablement builds
+  and quantization saw the card's arch (or none). See
+  [Upgrade](reference/upgrade.md).
 - **A GPU specialist leased a card other than 0 sees its card.** Its
   `HIP_VISIBLE_DEVICES` / `CUDA_VISIBLE_DEVICES` named the physical card,
   which indexes past the one device `ROCR_VISIBLE_DEVICES` leaves it, so it

@@ -11,7 +11,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from kernelforge.utils.gpu_arch import canon_arch, canonical_gpu_type, detect_arch
+from hyperloom_common.gpu_card import canon_arch
+from kernelforge.utils.gpu_arch import canonical_gpu_type, detect_arch
 
 from .model_analyzer import ModelProfile
 

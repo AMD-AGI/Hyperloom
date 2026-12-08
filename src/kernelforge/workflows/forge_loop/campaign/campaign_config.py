@@ -15,7 +15,8 @@ from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
 from kernelforge.utils.git import git
-from kernelforge.utils.gpu_arch import arch_profile, canon_arch, canonical_gpu_type, detect_arch
+from hyperloom_common.gpu_card import canon_arch
+from kernelforge.utils.gpu_arch import arch_profile, canonical_gpu_type, detect_arch
 from kernelforge.kernel_backends.constants import KERNEL_BACKENDS
 from kernelforge.knowledge.kb_store.identity.source_resolution import (
     KernelSources,

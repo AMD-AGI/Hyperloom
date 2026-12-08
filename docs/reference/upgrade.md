@@ -548,6 +548,16 @@ inside that slice.
   a generated tuner script pins its own card only when it inherits no HIP or
   CUDA mask.
 
+### Required: `HYPERLOOM_GFX_ARCH` is the session's gfx target; `GFX_ARCH` is gone
+
+`HYPERLOOM_GFX_ARCH` used to reach only provenance, the platform fingerprint
+and native builds. It now stands in for the card's arch everywhere the session
+asks for it (recipe KB identity, enablement builds, quantization's scheme
+check, Forge tuning keys). `GFX_ARCH` is no longer read: rename it to
+`HYPERLOOM_GFX_ARCH`. A value naming no gfx target is ignored. The native
+prewarm's `--gfx` / `HYPERLOOM_BUILD_GFX` / `GPU_ARCHS` are reduced to one
+target (`gfx942:sramecc+` is `gfx942`; `gfx942;gfx950` is `gfx942`).
+
 ### Recommended: a `p50_interactivity` session also guards decode speed
 
 A multi-branch or single-lineage AgentX session graded on P50 interactivity now

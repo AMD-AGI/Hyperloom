@@ -15,7 +15,6 @@ import pytest
 from hyperloom_common.gpu_card import SESSION_CARD_ENV, GpuCard
 from hyperloom.common.provenance import (
     build_provenance,
-    detect_gfx_arch,
     server_args_hash,
 )
 from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, MI355X_CARD
@@ -121,35 +120,39 @@ def _with_card(card: GpuCard) -> dict[str, str]:
     return {SESSION_CARD_ENV: json.dumps(dataclasses.asdict(card))}
 
 
+def _gfx(env: dict[str, str]) -> str | None:
+    return build_provenance(args=None, env=env, probe=False)["gfx_arch"]
+
+
 def test_gfx_env_normalized_and_fallback():
     # A decorated arch string is normalized to the bare gfx token.
-    assert detect_gfx_arch({"HYPERLOOM_GFX_ARCH": "gfx950:sramecc+:xnack-"}) == "gfx950"
-    # Priority falls back to GFX_ARCH.
-    assert detect_gfx_arch({"GFX_ARCH": "gfx942"}) == "gfx942"
+    assert _gfx({"HYPERLOOM_GFX_ARCH": "gfx950:sramecc+:xnack-"}) == "gfx950"
+    # GFX_ARCH is not read.
+    assert _gfx({"GFX_ARCH": "gfx942"}) is None
     # No override and no session card: nothing to record.
-    assert detect_gfx_arch({}) is None
+    assert _gfx({}) is None
 
 
 def test_gfx_ignores_build_target_env():
     """PYTORCH_ROCM_ARCH names compile targets, not the installed device."""
     build_list = {"PYTORCH_ROCM_ARCH": "gfx90a;gfx942;gfx950;gfx1100"}
-    assert detect_gfx_arch(build_list) is None
-    assert detect_gfx_arch({"PYTORCH_ROCM_ARCH": "gfx942"}) is None
+    assert _gfx(build_list) is None
+    assert _gfx({"PYTORCH_ROCM_ARCH": "gfx942"}) is None
     # A real override still wins over the build target.
-    assert detect_gfx_arch({**build_list, "HYPERLOOM_GFX_ARCH": "gfx950"}) == "gfx950"
+    assert _gfx({**build_list, "HYPERLOOM_GFX_ARCH": "gfx950"}) == "gfx950"
 
 
 def test_gfx_is_the_session_cards_and_never_the_labels():
     """A label is a name: ``mi355x`` in GPU_TYPE says nothing about the arch, the card does."""
-    assert detect_gfx_arch(_with_card(MI355X_CARD)) == "gfx950"
-    assert detect_gfx_arch({"GPU_TYPE": "mi355x", "TARGET_GPU_TYPE": "mi355x"}) is None
+    assert _gfx(_with_card(MI355X_CARD)) == "gfx950"
+    assert _gfx({"GPU_TYPE": "mi355x", "TARGET_GPU_TYPE": "mi355x"}) is None
     p = build_provenance(args=None, env={"GPU_TYPE": "mi355x", **_with_card(MI325X_CARD)}, probe=False)
     assert (p["gpu_type"], p["gfx_arch"]) == ("mi355x", "gfx942")
 
 
 def test_gfx_override_beats_the_session_card():
     """An explicit operator override outranks what the card reports."""
-    assert detect_gfx_arch({"HYPERLOOM_GFX_ARCH": "gfx950", **_with_card(MI325X_CARD)}) == "gfx950"
+    assert _gfx({"HYPERLOOM_GFX_ARCH": "gfx950", **_with_card(MI325X_CARD)}) == "gfx950"
 
 
 def test_server_args_hash_stable_and_sensitive():
