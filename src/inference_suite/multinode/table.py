@@ -23,6 +23,8 @@ from typing import Any
 import yaml
 
 from inference_suite.argv import (
+    ATTENTION_DP_SIZE_FLAG,
+    DP_ATTENTION_SWITCH,
     SGLANG_DISABLE_GRAPH_FLAGS,
     argv_flag_occurrences,
     canonical_flag_name,
@@ -352,12 +354,12 @@ def _sglang_role(row: Mapping[str, Any], shape: RoleShape, mode: list[str]) -> l
     if shape.ep:
         args += ["--ep-size", str(shape.tp)]
     if shape.dp:
-        args += ["--dp-size", str(shape.tp)]
+        args += [ATTENTION_DP_SIZE_FLAG, str(shape.tp)]
     args += _row_words(row, "base_flags")
     if shape.ep:
         args += _row_words(row, "ep_flags")
     if shape.dp:
-        args += _row_words(row, "dp_flags")
+        args += [word for word in _row_words(row, "dp_flags") if word != DP_ATTENTION_SWITCH]
     return args + mode
 
 

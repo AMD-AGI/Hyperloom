@@ -15,7 +15,8 @@ INFERA_ENGINE = "infera.engine.sglang"
 #: The vLLM-only switch SGLang does not take; expert parallelism comes from ``--ep-size``.
 VLLM_ONLY_EP_SWITCH = "--enable-expert-parallel"
 _BIND_ADDRESS = "0.0.0.0"  # nosec B104 - the engine must bind for pod-to-pod traffic.
-_DP_ENABLE_FLAGS = frozenset({"enable-dp-attention", "enable-dp-lm-head"})
+_ATTENTION_DP_FLAGS = frozenset({"attn-dp-size", "attention-data-parallel-size"})
+_DP_LM_HEAD_FLAG = "enable-dp-lm-head"
 
 
 @dataclass(frozen=True)
@@ -64,8 +65,8 @@ def sglang_argv(host: EngineHost, extra: Sequence[str]) -> list[str]:
     if host.ep > 1 and "ep-size" not in names:
         argv += ["--ep-size", str(host.ep)]
     argv += [token for token in extra if token != VLLM_ONLY_EP_SWITCH]
-    if names & _DP_ENABLE_FLAGS and "dp-size" not in names and host.tp > 1:
-        argv += ["--dp-size", str(host.tp)]
+    if _DP_LM_HEAD_FLAG in names and not names & _ATTENTION_DP_FLAGS and host.tp > 1:
+        argv += ["--attn-dp-size", str(host.tp)]
     if "disaggregation-mode" in names and "skip-server-warmup" not in names:
         argv.append("--skip-server-warmup")
     return argv

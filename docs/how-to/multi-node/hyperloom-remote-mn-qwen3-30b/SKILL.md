@@ -80,8 +80,8 @@ ${NFS_SHARED_ROOT}/inference-suite-tools/  # INFERENCE_SUITE_TOOL_CACHE
 --pd-prefill-ep 8 --pd-decode-ep 8 \
 --pd-transfer-backend mooncake \
 --pd-ib-device rdma0,rdma1,rdma2,rdma3,rdma4,rdma5,rdma6,rdma7 \
---pd-prefill-extra-args "--attention-backend aiter --mem-fraction-static 0.78 --disable-radix-cache --load-balance-method round_robin --watchdog-timeout 3600 --enable-dp-attention --moe-dense-tp-size 1 --enable-dp-lm-head --chunked-prefill-size 8192" \
---pd-decode-extra-args "--attention-backend aiter --mem-fraction-static 0.82 --enable-dp-attention --load-balance-method round_robin --watchdog-timeout 3600 --moe-dense-tp-size 1 --enable-dp-lm-head --chunked-prefill-size 8192 --max-running-requests 1024" \
+--pd-prefill-extra-args "--attention-backend aiter --mem-fraction-static 0.78 --disable-radix-cache --load-balance-method round_robin --watchdog-timeout 3600 --attn-dp-size 8 --moe-dense-tp-size 1 --enable-dp-lm-head --chunked-prefill-size 8192" \
+--pd-decode-extra-args "--attention-backend aiter --mem-fraction-static 0.82 --attn-dp-size 8 --load-balance-method round_robin --watchdog-timeout 3600 --moe-dense-tp-size 1 --enable-dp-lm-head --chunked-prefill-size 8192 --max-running-requests 1024" \
 --mn-image <INFERA_SSHD_IMAGE> \
 --cpus-per-node 90 \
 --mem-per-node 1024 \
@@ -137,7 +137,7 @@ differences are:
 --isl 1024 --osl 1024 --conc 128 \
 --gpu-type mi325x \
 --precision bf16 \
---server-args "--attention-backend aiter --mem-fraction-static 0.8 --enable-dp-attention --deepep-mode normal --ep-dispatch-algorithm fake --load-balance-method round_robin --watchdog-timeout 3600 --moe-dense-tp-size 1 --enable-dp-lm-head --chunked-prefill-size 8192 --max-running-requests 1024" \
+--server-args "--attention-backend aiter --mem-fraction-static 0.8 --attn-dp-size 16 --deepep-mode normal --ep-dispatch-algorithm fake --load-balance-method round_robin --watchdog-timeout 3600 --moe-dense-tp-size 1 --enable-dp-lm-head --chunked-prefill-size 8192 --max-running-requests 1024" \
 --mn-image <RAYJOB_IMAGE> \
 --cpus-per-node 90 \
 --mem-per-node 1024 \

@@ -16,7 +16,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from inference_suite.argv import canonical_flag_name, is_flag
+from inference_suite.argv import argv_flag_occurrences, attention_dp_size, canonical_flag_name, is_flag
 from inference_suite.frameworks import Framework, framework_facts
 from inference_suite.multinode.engines import MULTINODE_FRAMEWORKS, TRANSFER_BACKEND_FLAG, multinode_facts
 from inference_suite.recipe.model import TopologySpelling, runner_owned
@@ -26,8 +26,22 @@ _FABRIC_PLACEHOLDER = "@fabric."
 _HOST_PATH_ENV = frozenset({"HF_HOME", "HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE"})
 #: How each framework a PD session runs spells its topology.
 TOPOLOGY_SPELLING = {framework: TopologySpelling.of(framework) for framework in MULTINODE_FRAMEWORKS}
-#: The flag that turns on DP attention, in the spelling every framework here shares.
+#: The switch that turns on DP attention in ATOM, and in SGLang recipes written for images before 1.0.
 DP_ATTENTION = "enable-dp-attention"
+
+
+def names_dp_attention(args: Sequence[str]) -> bool:
+    """Whether ``args`` turn DP attention on: the switch, or an attention DP size above one."""
+    occurrences = argv_flag_occurrences(args)
+    return DP_ATTENTION in dict(occurrences) or (attention_dp_size(occurrences) or 1) > 1
+
+
+def mapping_names_dp_attention(args: Mapping[str, Any]) -> bool:
+    """:func:`names_dp_attention` of a recipe's args, keyed by flag name."""
+    named = {canonical_flag_name(str(key)): value for key, value in args.items()}
+    if named.get(DP_ATTENTION):
+        return True
+    return (attention_dp_size([(name, str(value)) for name, value in named.items()]) or 1) > 1
 
 
 def _tp_flags(topology: TopologySpelling) -> frozenset[str]:
@@ -122,5 +136,7 @@ __all__ = [
     "RenderedRole",
     "flag_groups",
     "group_flag",
+    "mapping_names_dp_attention",
+    "names_dp_attention",
     "render_role",
 ]

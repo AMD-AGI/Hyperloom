@@ -197,7 +197,7 @@ def test_aggregated_atom_workers_take_no_kv_transfer_and_atomesh_routes_them():
 
 
 def test_infera_aggregated_engine_joins_the_platform_frontend():
-    launch = _aggregated(frontend=FrontendType.INFERA, args=("--enable-dp-attention", "--ep-size", "16"))
+    launch = _aggregated(frontend=FrontendType.INFERA, args=("--enable-dp-lm-head", "--ep-size", "16"))
     commands = cluster_commands(launch, _aggregated_nodes(frontend="infera", router=None))
     assert [c.role for c in commands] == ["worker", "worker"]
     rank1 = _argv(commands[1])
@@ -205,7 +205,8 @@ def test_infera_aggregated_engine_joins_the_platform_frontend():
     assert rank1[rank1.index("--port") + 1] == "30000" and rank1[rank1.index("--advertise-host") + 1] == "w1"
     assert rank1[rank1.index("--dist-init-addr") + 1] == "w0:5000" and rank1[rank1.index("--node-rank") + 1] == "1"
     assert rank1[rank1.index("--discovery-backend") + 1] == "kubernetes" and "--trust-remote-code" in rank1
-    assert rank1[rank1.index("--dp-size") + 1] == "16" and rank1.count("--ep-size") == 1
+    assert rank1[rank1.index("--attn-dp-size") + 1] == "16" and rank1.count("--ep-size") == 1
+    assert "--dp-size" not in rank1
     assert "--skip-server-warmup" not in rank1 and "--disaggregation-mode" not in rank1
     with pytest.raises(CommandError, match="runs no router"):
         router_command(launch, _aggregated_nodes(frontend="infera"))
