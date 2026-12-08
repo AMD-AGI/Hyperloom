@@ -22,6 +22,11 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **A packaged workspace finds its `.env` without `REPO_ROOT`.** In a
+  `pip install --target` workspace, a shell that did not export `REPO_ROOT`
+  ran preflight with nothing from `.env`, and `install_baremetal.sh` read and
+  wrote `.env` one directory above the workspace. Both, and `local_setup.sh`,
+  now take the root `install.sh` takes. See [Upgrade](reference/upgrade.md).
 - **`HYPERLOOM_DEPS_ROOT` is no longer read.** **Breaking:** it was an alias of
   `HYPERLOOM_CACHE_DIR` that `local_setup.sh` and `install_baremetal.sh`
   ranked in opposite orders, so a stale value in one could clone and build

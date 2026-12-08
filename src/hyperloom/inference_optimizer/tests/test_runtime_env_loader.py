@@ -297,7 +297,7 @@ def test_runtime_env_readonly_workspace_obeys_authority(tmp_path: Path, authorit
 
 def _installer_environment_block() -> str:
     text = (_ASSETS / "install.sh").read_text(encoding="utf-8")
-    return text[text.index('REPO_ROOT="$(resolve_repo_root)"') : text.index("\nVLLM_IMAGE_SOURCE_ROOT=")]
+    return text[text.index('. "${_script_dir}/runtime_env.sh"') : text.index("\nVLLM_IMAGE_SOURCE_ROOT=")]
 
 
 @pytest.mark.parametrize("file_root", [None, "/selected/session", "/different/session"])
@@ -311,7 +311,7 @@ def test_runtime_installer_workspace_initialization_handles_readonly(
     )
     proc = _run_shell(
         tmp_path,
-        f'_script_dir={shlex.quote(_ASSETS.as_posix())}\nresolve_repo_root() {{ printf "%s" "$PWD"; }}\n'
+        f'_script_dir={shlex.quote(_ASSETS.as_posix())}\nREPO_ROOT="$PWD"\n'
         f"{'readonly ' if readonly_root else ''}USER_DATA_PATH=/selected/session\n"
         "HYPERLOOM_RUNTIME_DIR=/old/runtime\nKERNEL_AGENT_ENV=/old/env\n"
         + _installer_environment_block()
@@ -339,7 +339,7 @@ def test_runtime_installer_workspace_initialization_handles_readonly(
 def test_runtime_installer_rejects_empty_readonly_workspace(tmp_path: Path):
     proc = _run_shell(
         tmp_path,
-        f'_script_dir={shlex.quote(_ASSETS.as_posix())}\nresolve_repo_root() {{ printf "%s" "$PWD"; }}\n'
+        f'_script_dir={shlex.quote(_ASSETS.as_posix())}\nREPO_ROOT="$PWD"\n'
         "readonly USER_DATA_PATH=\n" + _installer_environment_block(),
     )
     assert proc.returncode != 0

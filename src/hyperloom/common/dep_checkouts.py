@@ -13,7 +13,7 @@ ENV_REPO_ROOT = "REPO_ROOT"
 
 
 def repo_root() -> Path:
-    """``$REPO_ROOT``, else the root install.sh's ``resolve_repo_root`` picks.
+    """``$REPO_ROOT``, else the root ``runtime_env_repo_root`` in the installers' ``runtime_env.sh`` picks.
 
     A source checkout is the directory holding ``pyproject.toml`` above ``src/``; a packaged install (the wheel in
     site-packages) is the directory holding the ``hyperloom`` package. Deriving it from this file, not the working

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 
 from pathlib import Path
@@ -2495,11 +2496,7 @@ def test_baremetal_sglang_installs_aiter_when_find_spec_succeeds_but_import_fail
 
 
 def test_packaged_install_sh_resolves_target_workspace_root(tmp_path: Path):
-    install_script = Path(setup.__file__).resolve().parent / "assets" / "install.sh"
-    script_text = install_script.read_text(encoding="utf-8")
-    start = script_text.index("resolve_repo_root() {")
-    end = script_text.index('\nREPO_ROOT="$(resolve_repo_root)"', start)
-    resolve_repo_root = script_text[start:end]
+    runtime_env = Path(setup.__file__).resolve().parent / "assets" / "runtime_env.sh"
 
     source_root = tmp_path / "source"
     source_assets = source_root / "src" / "hyperloom" / "inference_optimizer" / "assets"
@@ -2510,34 +2507,19 @@ def test_packaged_install_sh_resolves_target_workspace_root(tmp_path: Path):
     packaged_assets = target_root / "hyperloom" / "inference_optimizer" / "assets"
     packaged_assets.mkdir(parents=True)
 
-    runner = tmp_path / "resolve-root.sh"
-    runner.write_text(
-        "\n".join(
-            [
-                "#!/usr/bin/env bash",
-                "set -euo pipefail",
-                resolve_repo_root,
-                f"_script_dir={source_assets}",
-                "unset REPO_ROOT",
-                "printf 'source=%s\n' \"$(resolve_repo_root)\"",
-                f"_script_dir={packaged_assets}",
-                "unset REPO_ROOT",
-                "printf 'packaged=%s\n' \"$(resolve_repo_root)\"",
-            ]
-        )
-        + "\n",
-        encoding="utf-8",
-    )
+    def resolved(assets: Path) -> str:
+        shutil.copy(runtime_env, assets / "runtime_env.sh")
+        env = {key: value for key, value in os.environ.items() if key != "REPO_ROOT"}
+        return subprocess.run(
+            ["bash", "-c", '. "$1" && runtime_env_repo_root', "bash", str(assets / "runtime_env.sh")],
+            check=True,
+            text=True,
+            stdout=subprocess.PIPE,
+            env=env,
+        ).stdout
 
-    out = subprocess.run(
-        ["bash", str(runner)],
-        check=True,
-        text=True,
-        stdout=subprocess.PIPE,
-    ).stdout
-
-    assert f"source={source_root}\n" in out
-    assert f"packaged={target_root}\n" in out
+    assert resolved(source_assets) == f"{source_root}\n"
+    assert resolved(packaged_assets) == f"{target_root}\n"
 
 
 def test_install_sh_scrubs_stale_runtime_env_for_setup_dotenv(tmp_path: Path):

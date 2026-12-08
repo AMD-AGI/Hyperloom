@@ -1091,3 +1091,21 @@ def test_root_still_refuses_a_users_checkout_others_can_write(tmp_path, containe
     ).stdout
     assert shell == said
     assert preflight_env._dotenv_not_private(dotenv) == said
+
+
+def test_a_packaged_workspace_reads_its_own_dotenv_without_repo_root(tmp_path, monkeypatch):
+    """A pip --target workspace keeps .env beside the hyperloom package; a new shell need not export REPO_ROOT."""
+    from hyperloom.common import dep_checkouts
+
+    workspace = tmp_path / "workspace"
+    module = workspace / "hyperloom" / "common" / "dep_checkouts.py"
+    module.parent.mkdir(parents=True)
+    module.write_text("", encoding="utf-8")
+    (workspace / ".env").write_text("HYPERLOOM_RUN_MODE=baremetal\n", encoding="utf-8")
+    (workspace / ".env").chmod(0o600)
+    monkeypatch.setattr(dep_checkouts, "__file__", str(module))
+    monkeypatch.chdir(tmp_path)
+    with mock.patch.dict(os.environ, {"PATH": os.environ["PATH"]}, clear=True):
+        result = preflight_env._load_dotenv_fallback()
+
+    assert result["detail"]["source"] == str(workspace / ".env")

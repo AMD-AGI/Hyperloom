@@ -17,6 +17,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from hyperloom.common.dep_checkouts import repo_root
 from hyperloom.common.env_safety import (
     filter_untrusted_env_mapping,
     is_allowed_dotenv_key,
@@ -46,14 +47,8 @@ _ANTHROPIC_FALLBACK_KEYS: tuple[str, ...] = (
 
 def _resolve_dotenv_file() -> Path | None:
     """Resolve the trusted repo ``.env`` file without trusting arbitrary cwd."""
-    explicit_root = os.environ.get("REPO_ROOT", "").strip()
-    candidates: list[Path] = []
-    if explicit_root:
-        candidates.append(Path(explicit_root))
-    else:
-        # Development checkout: preflight_env.py -> cli -> inference_optimizer -> hyperloom -> src -> repo root.
-        package_root = Path(__file__).resolve().parents[4]
-        candidates.append(package_root)
+    candidates = [repo_root()]
+    if not os.environ.get("REPO_ROOT", "").strip():
         cwd = Path.cwd()
         if (cwd / "pyproject.toml").is_file() and (cwd / "src" / "hyperloom").is_dir():
             candidates.append(cwd)

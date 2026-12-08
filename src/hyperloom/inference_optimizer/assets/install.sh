@@ -48,24 +48,9 @@ done
 # Removed envs: WORKSPACE_ROOT / WORKSPACE_PATH (collapsed into USER_DATA_PATH).
 _script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-resolve_repo_root() {
-  if [ -n "${REPO_ROOT:-}" ]; then
-    printf '%s\n' "$REPO_ROOT"
-    return 0
-  fi
-  local source_root packaged_root
-  source_root="$(cd "${_script_dir}/../../../.." && pwd)"
-  packaged_root="$(cd "${_script_dir}/../../.." && pwd)"
-  if [ -f "${source_root}/pyproject.toml" ]; then
-    printf '%s\n' "$source_root"
-  else
-    printf '%s\n' "$packaged_root"
-  fi
-}
-
-REPO_ROOT="$(resolve_repo_root)"
 # shellcheck source=runtime_env.sh
 . "${_script_dir}/runtime_env.sh"
+REPO_ROOT="$(runtime_env_repo_root)"
 
 scrub_stale_workspace_env_for_setup_dotenv() {
   setup_dotenv_is_authoritative || return 0

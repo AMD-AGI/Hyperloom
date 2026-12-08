@@ -67,6 +67,24 @@ _runtime_env_read_quoted_value() {
 #     one checkout, each exporting only its own USER_DATA_PATH.
 RUNTIME_ENV_WORKSPACE_DERIVED_KEYS="HYPERLOOM_RUNTIME_DIR KERNEL_AGENT_ENV"
 
+# $REPO_ROOT, else the root these assets belong to: the source checkout holding pyproject.toml, else the directory
+# holding the installed hyperloom package (a pip --target workspace). repo_root in hyperloom/common/dep_checkouts.py is
+# the Python copy.
+runtime_env_repo_root() {
+  if [ -n "${REPO_ROOT:-}" ]; then
+    printf '%s\n' "$REPO_ROOT"
+    return 0
+  fi
+  local assets source_root
+  assets="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  source_root="$(cd "${assets}/../../../.." && pwd)"
+  if [ -f "${source_root}/pyproject.toml" ]; then
+    printf '%s\n' "$source_root"
+  else
+    (cd "${assets}/../../.." && pwd)
+  fi
+}
+
 # The workspace root when USER_DATA_PATH is unset: /workspace/hyperloom where /workspace can be made (container images
 # ship a writable one), else <physical cwd>/session. default_workspace_root in session/paths.py is the Python copy.
 runtime_env_default_workspace_root() {

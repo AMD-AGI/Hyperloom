@@ -21,12 +21,12 @@
 set -euo pipefail
 
 _script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="${REPO_ROOT:-$(cd "${_script_dir}/../../../.." && pwd)}"
+# shellcheck source=runtime_env.sh
+. "${_script_dir}/runtime_env.sh"
+REPO_ROOT="$(runtime_env_repo_root)"
 
 ENV_TEMPLATE="${REPO_ROOT}/.env.template"
 DOTENV="${REPO_ROOT}/.env"
-# shellcheck source=runtime_env.sh
-. "${_script_dir}/runtime_env.sh"
 # Set in main, before .env is first read or written: why another account can write .env
 # (runtime_env_dotenv_not_private), why it keeps no credentials (that, or the marker install_kernel_tools.sh
 # write_env_file leaves), and the kernel-agent env file that keeps them instead.
