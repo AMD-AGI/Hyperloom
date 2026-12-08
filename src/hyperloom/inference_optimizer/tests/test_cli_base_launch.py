@@ -76,6 +76,8 @@ def _no_io(monkeypatch):
 @pytest.fixture(autouse=True)
 def visible_gpus(monkeypatch) -> list[int]:
     """The GPU count this host reports, ``0`` (cannot tell) unless a test sets it."""
+    for name in visible_devices.GPU_MASK_ENV_NAMES:
+        monkeypatch.delenv(name, raising=False)
     count = [0]
     monkeypatch.setattr(bl, "detect_gpu_count", lambda: count[0])
     return count
@@ -510,6 +512,14 @@ def test_a_single_node_session_whose_base_needs_more_gpus_than_the_host_sees_exi
     err = _refused(tmp_path, _args(**overrides), capsys)
 
     assert f"needs {needed} GPUs" in err and "this host sees 1" in err
+
+
+def test_a_mask_that_leaves_no_gpu_refuses_the_base(tmp_path, fetched, monkeypatch, capsys):
+    monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "")
+
+    err = _refused(tmp_path, _args(model="Kimi-K2.6", gpu_type="mi300x", operator_tp=2), capsys)
+
+    assert "needs 2 GPUs" in err and "this host sees 0" in err
 
 
 def test_a_host_that_sees_the_cards_the_base_needs_runs_it(tmp_path, fetched, visible_gpus):

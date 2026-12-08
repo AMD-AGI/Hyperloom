@@ -27,7 +27,7 @@ from hyperloom_common.llm.llm_config import (
     expand_custom_header_env_refs,
     preferred_agent_backend,
 )
-from hyperloom_common.env import env_bool, env_int, forge_explicitly_enabled
+from hyperloom_common.env import env_bool, forge_explicitly_enabled
 from hyperloom.common.platform_probe import probe_cpu_platform
 from hyperloom_common.pr_monitor_urls import kb_store_url
 from hyperloom.common.provenance import (
@@ -39,7 +39,6 @@ from hyperloom.common.model_paths import resolve_serving_model_path
 
 from .. import framework_registry
 from .bootstrap import parse_operator_extra_env
-from .device_init import _rocm_smi_visible_gpus
 from .framework_probe import (
     SKIP_FRAMEWORK_CHECK_ENV,
     _framework_probe_interpreters,
@@ -320,50 +319,6 @@ def _pin_resumed_session_args(args: argparse.Namespace) -> None:
         args.framework = persisted
     if state.get("kernel_enabled") is False:
         args.no_kernel = True
-
-
-def _check_gpu_visibility() -> dict[str, Any]:
-    """Best-effort informational check of visible GPU count vs ``$TP`` (silent when rocm-smi is absent)."""
-    # External multi-node: GPUs are on remote pods, not this sandbox.
-    from hyperloom.inference_optimizer.multi_node._internal.external_state import external_service_url
-    from hyperloom.orchestrator.actions.executors._multi_node_env import is_multi_node
-
-    if is_multi_node() and external_service_url():
-        print("Preflight: external multi-node mode; skipping local GPU visibility check (GPUs are on remote pods)")
-        return {
-            "status": "skipped",
-            "skip_reason": "external_multi_node",
-            "detail": {"visible": None, "tp_requested": None, "warn": None},
-        }
-    visible, skip_reason = _rocm_smi_visible_gpus()
-    if visible is None:
-        return {
-            "status": "skipped",
-            "skip_reason": skip_reason,
-            "detail": {"visible": None, "tp_requested": None, "warn": None},
-        }
-    wanted = env_int("TP", 1)
-    if visible == 0:
-        warning = "rocm-smi sees 0 GPUs; benchmark will fail"
-        print(f"Preflight: WARNING — {warning}")
-        return {
-            "status": "warned",
-            "skip_reason": None,
-            "detail": {"visible": visible, "tp_requested": wanted, "warn": warning},
-        }
-    if wanted > visible:
-        warning = f"TP={wanted} but rocm-smi sees {visible} GPU(s); sglang/vllm may fail to load weights"
-        print(f"Preflight: WARNING — {warning}. Lower TP or adjust ROCR_VISIBLE_DEVICES.")
-        return {
-            "status": "warned",
-            "skip_reason": None,
-            "detail": {"visible": visible, "tp_requested": wanted, "warn": warning},
-        }
-    return {
-        "status": "applied",
-        "skip_reason": None,
-        "detail": {"visible": visible, "tp_requested": wanted, "warn": None},
-    }
 
 
 def _check_shm_disk() -> dict[str, Any]:
@@ -669,13 +624,7 @@ def _normalize_preflight_env(args: argparse.Namespace, install_event: dict[str, 
 
 
 def _check_host_runtime(install_event: dict[str, Any]) -> None:
-    """Run the GPU, shm and platform-tuning checks."""
-    _run_install_step(
-        install_event,
-        step_id="check_gpu_visibility",
-        category="check",
-        action=_check_gpu_visibility,
-    )
+    """Run the shm and platform-tuning checks."""
     _run_install_step(
         install_event,
         step_id="check_shm_disk",

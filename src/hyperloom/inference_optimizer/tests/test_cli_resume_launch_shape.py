@@ -119,8 +119,7 @@ def test_the_fresh_launch_anchors_stay_in_order():
     """The ordering is the fix, and the behavioural test above cannot see it: it calls them in the order it wants.
 
     Every anchor is here rather than one pair, because each time this order was corrected for one of them it broke
-    for another: resolving the ladder late left the projection publishing a default over a pin, and moving the
-    projection after the ladder carried it past ``_preflight``, whose ``check_gpu_visibility`` reads ``$TP``.
+    for another: resolving the ladder late left the projection publishing a default over a pin.
     """
     from .conftest import cli_call_sequence
 
@@ -150,11 +149,6 @@ def test_the_fresh_launch_anchors_stay_in_order():
             "_seed_env_from_resumed_state",
             "_resolve_workload_knobs_resume",
             "seeding after the resume ladder leaves a stale shell export as the session's workload",
-        ),
-        (
-            "_export_workload_envs_for_optimize",
-            "_preflight",
-            "check_gpu_visibility compares $TP against the visible GPU count",
         ),
         (
             "_resolve_workload_knobs",

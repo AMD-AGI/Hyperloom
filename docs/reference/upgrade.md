@@ -429,8 +429,8 @@ that names the variable, and a blank value means the default:
 * `LOCAL_KB_PLANNER_TIMEOUT_SECONDS` and `LOCAL_KB_PLANNER_MAX_OUTPUT_TOKENS`.
 * `FORGE_FUSION_MAX_TURNS`, and the `RANDOM_RANGE_RATIO`, `ISL`, `OSL`,
   `MAX_MODEL_LEN`, `TP` and `CONC` fallbacks.
-* `TP`, `EP`, `CONC`, `ISL`, `OSL` and `MAX_MODEL_LEN` wherever the launch shape, the preflight, the manifest, the
-  KB tags or a multi-node round read them (a negative pin is refused too; `0` still means unset),
+* `TP`, `EP`, `CONC`, `ISL`, `OSL` and `MAX_MODEL_LEN` wherever the launch shape, the manifest, the KB
+  tags or a multi-node round read them (a negative pin is refused too; `0` still means unset),
   `INFERENCE_OPTIMIZER_NODES`, `INFERENCE_OPTIMIZER_GPUS_PER_NODE`, `PD_PREFILL_NODES`, `PD_DECODE_NODES`,
   `PD_PREFILL_TP`, `PD_DECODE_TP`, `PD_PREFILL_EP`, `PD_DECODE_EP`, `HYPERLOOM_MN_EXT_SSH_PORT`, the PD profile step
   counts, `HYPERLOOM_KERNEL_OPT_GATE_TOP_N`, `HYPERLOOM_INFERASIM_HARVEST_GPUS`,
@@ -529,6 +529,9 @@ inside that slice.
   `HIP=3`) leaves no GPU, and the launch refuses with too few GPUs: set HIP to
   positions inside the ROCr mask, or unset it.
 * A mask that names a card twice (`1,1`) counts as no card.
+* Preflight no longer warns about `$TP` against `rocm-smi`'s count, and its
+  `check_gpu_visibility` step is gone from the install record; the base launch
+  refuses a base the visible cards cannot hold, now also when a mask leaves none.
 * A blank mask (`ROCR_VISIBLE_DEVICES=`) leaves the session no GPU card: it
   prints `GPU card        : none (...)` and identifies by `--gpu-type`, where
   1.2.1 read the whole machine's cards. The TraceLens arch microbenchmark

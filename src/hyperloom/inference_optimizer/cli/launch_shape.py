@@ -327,8 +327,6 @@ def _resolve_run_topology(args: argparse.Namespace) -> int:
     ep_resolved = max(1, int(getattr(args, "ep", 1) or 1))
     gpus_per_node_resolved = _resolve_gpus_per_node(args)
 
-    # Project before ``_preflight``: ``check_gpu_visibility`` reads ``$TP`` to warn when the run asks for more
-    # shards than rocm-smi can see.
     if not _is_resume:
         _export_workload_envs_for_optimize(args, tp_resolved=tp_resolved, ep_resolved=ep_resolved)
 

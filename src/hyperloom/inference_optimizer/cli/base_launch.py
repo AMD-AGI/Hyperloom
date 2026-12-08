@@ -31,7 +31,7 @@ from hyperloom_common.credential_names import is_credential_env_name
 from hyperloom.common.launch_credentials import credentials_in_the_clear, redact_credential_env
 from hyperloom.common.model_paths import hf_repo_id
 from hyperloom.common.perf_metric import is_agentx_mode
-from hyperloom_common.visible_devices import detect_gpu_count
+from hyperloom_common.visible_devices import detect_gpu_count, effective_devices
 from inference_suite import (
     InferencexCommitRefused,
     LaunchQuery,
@@ -317,13 +317,14 @@ def _refuse_a_base_this_host_cannot_hold(args: argparse.Namespace, base: BaseLau
     """Exit 2 when a single-node session's base needs more GPUs than this host sees.
 
     Every round of the session runs at the base's topology, so a host short of its cards can run none of them. A host
-    whose GPUs cannot be counted may be planning a session that runs elsewhere, and a multi-node base spans other
-    hosts' cards, so neither is checked.
+    whose GPUs cannot be counted (no mask, and rocm-smi shows none) may be planning a session that runs elsewhere, and
+    a multi-node base spans other hosts' cards, so neither is checked; a mask that leaves no card is a count.
     """
     if int(args.nodes) >= 2:
         return
     visible = detect_gpu_count()
-    if 0 < visible < base.cards:
+    counted = visible > 0 or effective_devices(os.environ) is not None
+    if counted and visible < base.cards:
         _refuse(
             f"the base launch runs TP {base.topology.tp} and needs {base.cards} GPUs, but this host sees {visible} "
             "(its visible-device mask, else rocm-smi); expose more GPUs, or pass --tp or --gpus-per-node to resolve a "
