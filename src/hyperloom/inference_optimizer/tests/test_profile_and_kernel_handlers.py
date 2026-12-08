@@ -1465,6 +1465,36 @@ def test_upstream_sglang_capture_directory_passes_health_check(tmp_path):
     assert not any("subdirectory missing" in issue for issue in health["issues"])
 
 
+def test_empty_capture_traces_dir_beside_a_populated_one_passes_health_check(tmp_path):
+    from hyperloom.orchestrator.actions.executors import profile as pf
+
+    (tmp_path / "capture_traces").mkdir()
+    capture = _capture_trace_dir(
+        tmp_path,
+        cpu_ops=10,
+        with_input_dims=10,
+        dirname="graph_capture_profile",
+    )
+    health = pf._validate_trace_structure(tmp_path, "sglang")
+
+    row = _check_row(health, pf.CHECK_CAPTURE_TRACES_PRESENT)
+    assert row["status"] == "passed"
+    assert row["detail"]["capture_dir"] == str(capture)
+    assert _check_row(health, pf.CHECK_CAPTURE_INPUT_DIMS)["status"] == "passed"
+    assert not any("exists but is empty" in issue for issue in health["issues"])
+
+
+def test_capture_dirs_that_are_all_empty_still_fail_the_health_check(tmp_path):
+    from hyperloom.orchestrator.actions.executors import profile as pf
+
+    (tmp_path / "capture_traces").mkdir()
+    (tmp_path / "graph_capture_profile").mkdir()
+    health = pf._validate_trace_structure(tmp_path, "sglang")
+
+    assert _check_row(health, pf.CHECK_CAPTURE_TRACES_PRESENT)["status"] == "failed"
+    assert any("capture_traces/ exists but is empty" in issue for issue in health["issues"])
+
+
 @pytest.mark.asyncio
 async def test_trace_analyze_handler_missing_trace_input(session_dir):
     res = await ta.trace_analyze_handler({}, session_dir=session_dir)
