@@ -545,7 +545,8 @@ that slice, in every reader:
 ### Required: framework, version and gfx-target settings
 
 * A session module run by hand (an executor, a recipe write, a profile helper) stops with `RuntimeError: FRAMEWORK is
-  not set: ...` instead of assuming SGLang (or none): export `FRAMEWORK` first. The CLI exports it inside a session.
+  not set: ...` instead of assuming SGLang (or none): export `FRAMEWORK` first. `hyperloom optimize` and
+  `hyperloom conc-sweep` export the session's.
 * `FRAMEWORK_VERSION` (`--framework-version`) now also names the framework version in the provenance stack
   fingerprint, and `SGLANG_VERSION` / `SGL_VERSION` / `VLLM_VERSION` the recorded `framework_version` when neither is
   given; drop a stale `<FW>_VERSION` export naming another version.
