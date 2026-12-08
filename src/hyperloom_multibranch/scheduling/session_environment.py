@@ -198,11 +198,12 @@ def name_local_storage(env: MutableMapping[str, str], workspace: Path) -> None:
 
 def local_runner_cache(env: Mapping[str, str], workspace: Path) -> Path:
     """The runner cache of a session measured on this machine's cards: the directory ``HYPERLOOM_RUNNER_CACHE`` names
-    in ``env``, else :data:`LOCAL_RUNNER_CACHE_DIR` in ``workspace``, which this account can write. A sandbox's runner
-    and a hosted session take no such default (``cache_root``, ``/runner-cache``)."""
+    in ``env``, its ``~`` expanded, which not every reader of the variable does, else :data:`LOCAL_RUNNER_CACHE_DIR`
+    in ``workspace``, which this account can write. A sandbox's runner and a hosted session take no such default
+    (``cache_root``, ``/runner-cache``)."""
 
     named = env.get(RUNNER_CACHE_ENV, "").strip()
-    return Path(named) if named else workspace / LOCAL_RUNNER_CACHE_DIR
+    return Path(named).expanduser() if named else workspace / LOCAL_RUNNER_CACHE_DIR
 
 
 def _made(directory: Path) -> Path:

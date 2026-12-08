@@ -2022,6 +2022,22 @@ def test_a_named_runner_cache_that_cannot_be_written_is_refused_before_the_sessi
     assert captured.out == "" and not workspace.exists()
 
 
+@pytest.mark.usefixtures("ready_environment")
+def test_a_runner_cache_named_below_the_home_directory_is_made_and_checked_where_the_session_reads_it(
+    agent_cli: list[RunSettings], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path / "workspace"))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("HYPERLOOM_RUNNER_CACHE", "~/cache")  # as a .env line gives it: no shell expanded it
+    monkeypatch.chdir(tmp_path)
+
+    assert cli.main(["run", *WORKLOAD_ARGS]) == 0
+
+    cache = tmp_path / "home" / "cache"
+    assert len(agent_cli) == 1 and cache.is_dir() and not (tmp_path / "~").exists()
+    assert runner_cache_dir(os.environ) == cache_root(os.environ) == cache
+
+
 @pytest.mark.usefixtures("ready_environment", "agent_cli")
 def test_a_named_rsi_archive_is_kept(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     archive = tmp_path / "archive"
