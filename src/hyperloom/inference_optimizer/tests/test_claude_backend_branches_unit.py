@@ -210,10 +210,11 @@ def test_gateway_endpoint_drops_url_userinfo(claude_sdk, monkeypatch):
     assert _backend(claude_sdk)._gateway_endpoint_identifier() == "gw.example.com"
 
 
-def test_gateway_endpoint_is_none_without_a_base_url(claude_sdk, monkeypatch):
-    for var in ("ANTHROPIC_BASE_URL", "OPENAI_BASE_URL"):
-        monkeypatch.delenv(var, raising=False)
-    assert _backend(claude_sdk)._gateway_endpoint_identifier() is None
+def test_gateway_endpoint_without_an_anthropic_base_url_is_anthropics_own(claude_sdk, monkeypatch):
+    """The OpenAI side's gateway is not the Claude CLI's endpoint."""
+    monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://openai-gw.example.com/v1")
+    assert _backend(claude_sdk)._gateway_endpoint_identifier() == "api.anthropic.com"
 
 
 # ---- _invoke_and_collect: error-result-success tolerance ------------------

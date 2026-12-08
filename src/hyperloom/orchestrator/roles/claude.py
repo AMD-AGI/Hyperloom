@@ -20,7 +20,7 @@ from typing import Any, Awaitable
 from urllib.parse import urlsplit
 
 from hyperloom.common.agent_cli import resolve_claude_executable
-from hyperloom_common.llm.llm_config import claude_sdk_env_options
+from hyperloom_common.llm.llm_config import claude_sdk_env_options, resolve_anthropic_base_url
 from hyperloom_common.llm.reasoning_effort import resolve_reasoning_effort
 from hyperloom.inference_optimizer.protocol.intent import Intent
 from ..prompts.transport import TRANSPORT_TOOLS
@@ -448,13 +448,9 @@ class ClaudeBackend:
             "allowed_tools": list(self._palette_kwargs.get("allowed_tools", [])),
         }
 
-    def _gateway_endpoint_identifier(self) -> str | None:
-        raw = (os.environ.get("ANTHROPIC_BASE_URL") or os.environ.get("OPENAI_BASE_URL") or "").strip()
-        if not raw:
-            return None
-        parts = urlsplit(raw)
+    def _gateway_endpoint_identifier(self) -> str:
         # hostname, not netloc: netloc carries any ``user:secret@`` userinfo.
-        return parts.hostname or "configured"
+        return urlsplit(resolve_anthropic_base_url()).hostname or "configured"
 
     def _option_kwargs(
         self,
