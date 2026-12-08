@@ -11,7 +11,7 @@ from unittest.mock import patch
 import pytest
 
 from hyperloom_common.gpu_card import SESSION_CARD_ENV
-from hyperloom_common.visible_devices import VISIBLE_DEVICE_VARS as _VISIBLE_DEVICE_VARS
+from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES as _VISIBLE_DEVICE_VARS
 from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, MI355X_CARD, publish_card
 from hyperloom.orchestrator.trace_analysis.tracelens import tracelens_arch_benchmark as tab
 
@@ -50,11 +50,12 @@ def test_list_candidate_physical_gpus_from_env(monkeypatch: pytest.MonkeyPatch) 
     assert tab.list_candidate_physical_gpus() == [2, 5]
 
 
-def test_list_candidate_physical_gpus_reads_legacy_rocr_mask(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_list_candidate_physical_gpus_finds_none_under_a_blank_mask(monkeypatch: pytest.MonkeyPatch) -> None:
     for var in _VISIBLE_DEVICE_VARS:
         monkeypatch.delenv(var, raising=False)
-    monkeypatch.setenv("HSA_VISIBLE_DEVICES", "4,5")
-    assert tab.list_candidate_physical_gpus() == [4, 5]
+    monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "")
+    monkeypatch.setenv("HIP_VISIBLE_DEVICES", "0")
+    assert tab.list_candidate_physical_gpus() == []
 
 
 def test_list_candidate_physical_gpus_applies_hip_mask_within_rocr(monkeypatch: pytest.MonkeyPatch) -> None:

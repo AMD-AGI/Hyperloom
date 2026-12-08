@@ -19,7 +19,7 @@ from hyperloom_common.amd_smi import AmdSmiError
 from hyperloom_common.gpu_card import GpuCard
 from hyperloom.common.gpu_partition import PartitionModel
 from hyperloom.common.perf_metric import agentx_enabled as _agentx_enabled
-from hyperloom_common.visible_devices import HIP_LEVEL_VARS, ROCR_LEVEL_VARS, effective_mask_tokens
+from hyperloom_common.visible_devices import effective_devices
 
 from .. import framework_registry
 from ..session.lock import SessionAlreadyRunning, SessionLock
@@ -121,6 +121,9 @@ def read_session_card(nodes: int) -> GpuCard | None:
     except AmdSmiError as exc:
         print(f"GPU card        : none read ({exc})")
         return None
+    if not cards:
+        print("GPU card        : none (the device masks leave this process no GPU)")
+        return None
     try:
         card = gpu_card.one_kind(cards)
     except ValueError as exc:
@@ -131,19 +134,18 @@ def read_session_card(nodes: int) -> GpuCard | None:
 
 
 def _visible_cards(cards: list[GpuCard]) -> list[GpuCard]:
-    """The cards the device masks leave this process: a ROCr-level mask picks among the machine's, by ROCm number or
-    UUID, and a HIP-level mask among those. Exits 2 on a mask naming a card the machine does not have."""
-    seen = list(range(len(cards)))
-    for level in (ROCR_LEVEL_VARS, HIP_LEVEL_VARS):
-        tokens = next((found for var in level if (found := effective_mask_tokens(os.environ.get(var)))), [])
-        uuids = gpu_card.rocr_uuids() if any(not token.isdigit() for token in tokens) else []
-        try:
-            seen = [seen[int(t)] if t.isdigit() else uuids.index(t.lower()) for t in tokens] or seen
-        except (IndexError, ValueError):
-            mask = ",".join(tokens)
-            print(f"ERROR: the visible-device mask {mask!r} names a GPU this machine does not have", file=sys.stderr)
-            sys.exit(2)
-    return [cards[index] for index in seen]
+    """The cards the device masks leave this process (:func:`effective_devices`), named by ROCm number or UUID. Exits 2
+    on a mask naming a card the machine does not have."""
+    devices = effective_devices(os.environ)
+    if devices is None:
+        return cards
+    uuids = gpu_card.rocr_uuids() if any(not token.isdigit() for token in devices) else []
+    try:
+        return [cards[int(t)] if t.isdigit() else cards[uuids.index(t.lower())] for t in devices]
+    except (IndexError, ValueError):
+        mask = ",".join(devices)
+        print(f"ERROR: the visible-device mask {mask!r} names a GPU this machine does not have", file=sys.stderr)
+        sys.exit(2)
 
 
 def _session_label(given: str, card: GpuCard | None) -> str:

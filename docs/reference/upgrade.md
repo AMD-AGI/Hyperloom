@@ -529,6 +529,10 @@ inside that slice.
   `HIP=3`) leaves no GPU, and the launch refuses with too few GPUs: set HIP to
   positions inside the ROCr mask, or unset it.
 * A mask that names a card twice (`1,1`) counts as no card.
+* A blank mask (`ROCR_VISIBLE_DEVICES=`) leaves the session no GPU card: it
+  prints `GPU card        : none (...)` and identifies by `--gpu-type`, where
+  1.2.1 read the whole machine's cards. The TraceLens arch microbenchmark
+  finds no candidate GPU under it either.
 * `HSA_VISIBLE_DEVICES` and `GPU_DEVICE_ORDINAL` select no card on current ROCm
   and no longer count as a GEAK handoff pin.
 * Forge's `gemm-tune --mp 0`, its rewrite dispatcher's rank check and its split-K

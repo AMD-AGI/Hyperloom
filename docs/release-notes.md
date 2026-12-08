@@ -125,7 +125,8 @@ it.
   count, the specialist pool and the multi-branch scheduler take
   `HIP_VISIBLE_DEVICES` as positions inside `ROCR_VISIBLE_DEVICES`
   (`ROCR=0,1` + `HIP=1` is card 1, not both), preflight no longer rewrites
-  `HIP_VISIBLE_DEVICES`, a mask naming a card twice is no card, and
+  `HIP_VISIBLE_DEVICES`, a mask naming a card twice is no card, a blank mask
+  leaves the session no GPU card (1.2.1 read every card), and
   `HSA_VISIBLE_DEVICES` / `GPU_DEVICE_ORDINAL` pin nothing. Forge's GEMM
   tuner and rewrite dispatcher count the same way, and a blank HIP mask no
   longer un-hides the cards a CUDA mask names. See

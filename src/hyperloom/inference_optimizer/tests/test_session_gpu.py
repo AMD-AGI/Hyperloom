@@ -173,6 +173,16 @@ def test_a_mask_naming_a_card_the_machine_does_not_have_exits_two(monkeypatch, c
     assert f"the visible-device mask {mask!r} names a GPU this machine does not have" in capsys.readouterr().err
 
 
+def test_a_blank_mask_leaves_the_session_no_card(monkeypatch, capsys):
+    _host(monkeypatch, MI325X_CARD, MI355X_CARD)
+    monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "")
+
+    cli._resolve_target_gpu(_args("--gpu-type", "mi355x"), nodes=1)
+
+    assert gpu_card.session_card() is None
+    assert "the device masks leave this process no GPU" in capsys.readouterr().out
+
+
 def test_a_card_without_a_model_designation_takes_the_given_name_else_its_arch(monkeypatch, capsys):
     _host(monkeypatch, replace(MI355X_CARD, name="AMD Radeon Graphics", gfx="gfx1201"))
 
