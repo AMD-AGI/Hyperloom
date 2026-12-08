@@ -1125,6 +1125,48 @@ def test_a_test_reads_the_prompt_dataset_of_its_point_whatever_the_process_holds
     assert os.environ.get("DATASET_PATH") == left, "the process environment is put back after the test"
 
 
+@pytest.mark.parametrize(
+    "hand_off",
+    [
+        pytest.param({"INFERENCE_OPTIMIZER_NODES": "2"}, id="node-count"),
+        pytest.param({"MULTI_NODE_STATE_FILE": "state"}, id="state-file"),
+        pytest.param(
+            {
+                "HYPERLOOM_MN_EXT_SERVICE_URL": "http://10.0.0.9:8000",
+                "HYPERLOOM_MN_EXT_PREFILL_IPS": "10.0.0.1",
+                "HYPERLOOM_MN_EXT_DECODE_IPS": "10.0.0.2",
+                "INFERENCE_OPTIMIZER_NODES": "2",
+            },
+            id="external-hand-off",
+        ),
+        pytest.param({"TOPOLOGY_HANDOFF_FILE": "topology", "HYPERLOOM_MN_NODE_LIST": "{}"}, id="hand-off-files"),
+    ],
+)
+def test_a_multi_node_hand_off_left_in_the_process_does_not_reach_a_tests_rounds(
+    grid, server, tmp_path, monkeypatch, hand_off
+):
+    """A round serves a cluster when its environment names one; a runner started where an operator's multi-node hand-off
+    is exported measures on its own server, and the hand-off is back once the test ends."""
+    from hyperloom.orchestrator.actions.executors._multi_node_env import is_multi_node
+
+    (tmp_path / "state").write_text(json.dumps({"nodes": 2}), encoding="utf-8")
+    exported = {name: str(tmp_path / value) if name.endswith("_FILE") else value for name, value in hand_off.items()}
+    for name, value in exported.items():
+        monkeypatch.setenv(name, value)
+    seen: list[tuple[bool, list[str]]] = []
+
+    async def look(**kwargs):
+        seen.append((is_multi_node(), sorted(name for name in exported if name in os.environ)))
+        return [VariantResult(name="test", extra_server_args="", extra_envs={}, status="succeeded", returncode=0)]
+
+    monkeypatch.setattr(local, "run_grid", look)
+
+    _run(_call(tmp_path))
+
+    assert seen and all(entry == (False, []) for entry in seen)
+    assert {name: os.environ.get(name) for name in exported} == exported
+
+
 def _graded_sweep_answers(grid: _Grid, *levels: int, score: float = 0.64) -> VariantResult:
     """The scripted answers of a graded sweep: each level's directory holds a score no round of the test wrote, and the
     evaluation's score sits in the evaluation round's directory."""

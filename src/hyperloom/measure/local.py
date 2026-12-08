@@ -330,6 +330,11 @@ def _check_sweep_levels(points: Sequence[Path]) -> None:
 
 # --- the process environment --------------------------------------------------------------------------------------
 
+#: The multi-node hand-off ``run_grid`` reads from the process environment to measure a cluster instead of the test's
+#: own server: a runner clears it, or a hand-off left in its process sends every round to that cluster.
+_CLUSTER_HAND_OFF_ENVS = frozenset({"INFERENCE_OPTIMIZER_NODES", "MULTI_NODE_STATE_FILE", "TOPOLOGY_HANDOFF_FILE"})
+_CLUSTER_HAND_OFF_PREFIX = "HYPERLOOM_MN_"
+
 
 @contextlib.contextmanager
 def _test_environment(call: TestCall) -> Iterator[list[str]]:
@@ -359,7 +364,10 @@ def _test_environment(call: TestCall) -> Iterator[list[str]]:
     settings.pop(DATASET_PATH_ENV, None)
     if dataset := _point(call.points[0]).envs.get(DATASET_PATH_ENV):
         settings[DATASET_PATH_ENV] = str(dataset)
-    cleared = (*AMBIENT_SHAPE_ENVS, BOOT_BUDGET_ENV, DATASET_PATH_ENV)
+    hand_off = [
+        name for name in os.environ if name in _CLUSTER_HAND_OFF_ENVS or name.startswith(_CLUSTER_HAND_OFF_PREFIX)
+    ]
+    cleared = (*AMBIENT_SHAPE_ENVS, BOOT_BUDGET_ENV, DATASET_PATH_ENV, *hand_off)
     saved = {key: os.environ.get(key) for key in (*cleared, *settings)}
     for key in cleared:
         os.environ.pop(key, None)
