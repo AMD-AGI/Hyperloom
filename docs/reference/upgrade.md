@@ -333,14 +333,16 @@ These names are removed:
 | InferenceSuite `GoldenUse.REAL_ACCEPTANCE` (`golden: real_acceptance` in a config) | `apply` or `exclude`; a config naming `real_acceptance` is refused. To launch without the acceptance simulation, pass the args and env through `inference_suite.golden.real_acceptance`, which stays. |
 | `hyperloom.orchestrator.actions.executors.CHECK_SERVER_ENVS`, and `HYPERLOOM_RUN_PHASE=check_server` as a check-server boot | None: an AgentX test boots no check server. |
 
-### Required: retired LLM configuration inputs
+### Required: LLM configuration: retired inputs, and each provider side reads only its own variables
 
-These are no longer read. A setup that configures its gateway only through them
-has no LLM credential, and preflight stops, until you replace them:
+`DEEPSEEK_API_KEY`, `DEEPSEEK_BASE_URL`, `DEEPSEEK_MODEL`, `HYPERLOOM_LLM_MODE` and `CLAUDE_CODE_USE_VERTEX` are no
+longer read: a setup configured only through them has no LLM credential and preflight stops. The OpenAI side (Codex in
+Hyperloom and Forge, one-shot OpenAI calls, the KB planner, the DeepSeek Harness) no longer borrows the Anthropic key,
+a `/Unified/v1` URL derived from `ANTHROPIC_BASE_URL` or `ANTHROPIC_CUSTOM_HEADERS`, and a Forge relay profile uses only
+its own provider's line.
 
-* `DEEPSEEK_API_KEY`, `DEEPSEEK_BASE_URL`, `DEEPSEEK_MODEL`: configure a DeepSeek gateway like any other and delete
-  these lines (the DeepSeek Harness child interface is unchanged; `deepseek-v4-pro` is still implied on
-  `api.deepseek.com`):
+* DeepSeek: replace the `DEEPSEEK_*` lines with the standard ones (the Harness child interface is unchanged;
+  `deepseek-v4-pro` is still implied on `api.deepseek.com`):
 
   ```bash
   ANTHROPIC_BASE_URL=https://api.deepseek.com/anthropic
@@ -349,40 +351,27 @@ has no LLM credential, and preflight stops, until you replace them:
   OPENAI_API_KEY=<key>
   ```
 
-* `HYPERLOOM_LLM_MODE`: `install_baremetal.sh` always infers an Anthropic-only setup, as it did when the variable was
-  unset; delete the line (to drop an OpenAI route, delete its `OPENAI_*` lines).
-* `CLAUDE_CODE_USE_VERTEX`: Vertex is not supported (a Vertex-only host picked Claude and every specialist failed);
-  configure `ANTHROPIC_BASE_URL` with a key. `CLAUDE_CODE_USE_BEDROCK` is unchanged.
-
-### Required: each provider side reads only its own variables
-
-Nothing on the OpenAI side borrows from the Anthropic side any more: Codex (Hyperloom's and Forge's), the one-shot
-OpenAI calls and the KB planner take `OPENAI_API_KEY`, `OPENAI_BASE_URL` and `OPENAI_CUSTOM_HEADERS` alone, and a Forge
-relay profile uses only its own provider's line.
-
-* An Anthropic-only setup that used the OpenAI side through the derived `/Unified/v1` URL: set `OPENAI_BASE_URL` and
-  `OPENAI_API_KEY`, and `OPENAI_CUSTOM_HEADERS` when the gateway needs a subscription header (the same header as
+* Anthropic-only setups that used the OpenAI side (derived URL, or the DeepSeek Harness): set `OPENAI_BASE_URL`,
+  `OPENAI_API_KEY` and, for a gateway that needs a subscription header, `OPENAI_CUSTOM_HEADERS` (the same header as
   `ANTHROPIC_CUSTOM_HEADERS`).
-* The DeepSeek Harness still reads `OPENAI_BASE_URL` / `OPENAI_API_KEY`, now without the Anthropic fallback: an
-  Anthropic-only setup running it sets both.
+* `HYPERLOOM_LLM_MODE`: delete it; `install_baremetal.sh` always infers Anthropic-only, as when it was unset (to drop an
+  OpenAI route, delete its `OPENAI_*` lines).
+* `CLAUDE_CODE_USE_VERTEX`: Vertex is unsupported (a Vertex-only host picked Claude and every specialist failed); set
+  `ANTHROPIC_BASE_URL` and a key. `CLAUDE_CODE_USE_BEDROCK` is unchanged.
 * Forge's `--agent-options-json` no longer takes `gateway`; Codex takes its gateway from `OPENAI_*`.
-* `~/.claude/config.json` `customApiUrl` and the Anthropic one-shot client drop a trailing `/v1` or `/v1/messages`
+* `customApiUrl` in `~/.claude/config.json` and the Anthropic one-shot client drop a trailing `/v1` or `/v1/messages`
   from `ANTHROPIC_BASE_URL`.
 
 ### Required: rename `XDIT_QUALITY_REF` to `HYPERLOOM_QUALITY_REF`
 
-The scriptable quality gate reads and writes its reference path only through
-`HYPERLOOM_QUALITY_REF` / `HYPERLOOM_QUALITY_REF_WRITE`, and a round's
-environment carries only those; the shipped `xdit.sh` reads
-`HYPERLOOM_QUALITY_REF_WRITE`. `XDIT_QUALITY_REF` and `XDIT_QUALITY_REF_WRITE`
-are neither read nor set. Rename them in your launchers and in any script of
-yours that reads them.
+`XDIT_QUALITY_REF` / `XDIT_QUALITY_REF_WRITE` are neither read nor set; the quality gate, a round's environment and the
+shipped `xdit.sh` use only `HYPERLOOM_QUALITY_REF` / `HYPERLOOM_QUALITY_REF_WRITE`. Rename them in your launchers and
+scripts.
 
 ### Required: boolean variables read `0`, `false` and `off` as off
 
-These now use the shared boolean vocabulary: `1`, `true`, `yes`, `on` mean on;
-`0`, `false`, `no`, `off` and blank (`NAME=`) mean off, case-insensitive. Unset
-keeps the default.
+`1`, `true`, `yes`, `on` mean on; `0`, `false`, `no`, `off` and blank (`NAME=`) mean off, case-insensitive; unset keeps
+the default.
 
 | Variable | Default | 1.2.1 | Now |
 | --- | --- | --- | --- |
@@ -402,225 +391,170 @@ keeps the default.
 | `HYPERLOOM_LANGFUSE_ENABLE`, `HYPERLOOM_TRACELENS_REPORT`, `HYPERLOOM_COLLECTIVE_ALLOW_INFERRED_SHAPES`, `HYPERLOOM_MN_PROFILE_WITH_STACK` | off | an unrecognised value meant off | an unrecognised value is refused |
 | `INFERENCE_OPTIMIZER_REQUIRE_KERNEL_ACCURACY`, `HYPERLOOM_GPU_POWER_SAMPLING`, `HYPERLOOM_SESSION_PACKAGE_LOOSE`, `HYPERLOOM_MN_RESTART_RECLAIM_RETRY`, `HYPERLOOM_MN_WORKER_WEDGE_FASTFAIL` | on | an unrecognised value meant on | an unrecognised value is refused |
 
-For the first five, any other value stops with an `EnvValueError` that names
-the variable, for example:
-
-```text
-FORGE_FUSION_SERVING_CHECK='y' is not a boolean; expected 1/true/yes/on or 0/false/no/off (or blank for off)
-```
-
-`HYPERLOOM_SKIP_FRAMEWORK_CHECK` is read at launch, so such a value refuses the
-launch; the others fail the step that reads them (enablement build, the
-fusion lane, the multi-branch RSI archive, the server boot). Check your launchers and `.env` for `HYPERLOOM_SKIP_FRAMEWORK_CHECK=0`
-(it used to skip the check and now keeps it) and for a blanked default-on
-switch.
+A refused value raises an `EnvValueError` naming the variable (`FORGE_FUSION_SERVING_CHECK='y' is not a boolean;
+expected 1/true/yes/on or 0/false/no/off (or blank for off)`): at launch for `HYPERLOOM_SKIP_FRAMEWORK_CHECK`, else in
+the step that reads it (enablement build, fusion lane, RSI archive, server boot, ...). Check launchers and `.env` for
+`HYPERLOOM_SKIP_FRAMEWORK_CHECK=0` (now keeps the check) and for a blanked default-on switch.
 
 ### Required: malformed numeric and choice values stop the run
 
-A value these readers used to ignore, or replace with the default, is now
-refused with an `EnvValueError` that names the variable:
+These now refuse, with an `EnvValueError` naming the variable, a value they used to ignore or replace with the default;
+a blank number means the default. Check the launchers and environment files that set them:
 
-* `HYPERLOOM_AGENTIC_BACKEND`: `mlperf`, `inferencex`, or unset/blank
-  (`inferencex`). 1.2.1 ran the InferenceX replay for any other value. The
-  `aiperf` value that releases before #2614 recorded in session state is
-  refused too.
-* `GEAK_FLUSH_GRACE_S`: an integer number of seconds. 1.2.1 used 180 for a
-  non-integer or non-positive value; now a non-integer is refused and `0`
-  means no flush grace.
-* `HYPERLOOM_GEMM_SHAPE_CAPTURE_TIMEOUT_SEC`: an integer; 1.2.1 fell back to the
-  default.
-* `KNOWLEDGE_STORE_MODE`: `local` or `remote`, now case-insensitive. Every
-  reader (Hyperloom, Forge, the PR-monitor URL, the keep column) refuses any
-  other value; some used to treat it as `local`. A blank
-  `KNOWLEDGE_LOCAL_ROOT=` now means unset; in 1.2.1 it made every Forge
-  controller exit 1.
-* `LOCAL_KB_PLANNER_TIMEOUT_SECONDS`: `nan` and `inf` are refused.
-
-These must be a number; a malformed value now fails with an `EnvValueError`
-that names the variable, and a blank value means the default:
-
-* `FORGE_PREPARE_MAX_ATTEMPTS`, `FORGE_PREPARE_MAX_WALL`,
-  `FORGE_PREPARE_ATTEMPT_CAP`, `FORGE_PREPARE_MIN_RETRY`,
-  `FORGE_PREFLIGHT_CORRECTNESS_TIMEOUT`, `FORGE_PREFLIGHT_BENCH_TIMEOUT`,
-  `FORGE_PREFLIGHT_GRAPH_TIMEOUT` and `FORGE_PREFLIGHT_DIAG_CHARS`. They are
-  read when the Forge module loads, so a bad value stops the command at start.
-* `HYPERLOOM_MN_PROFILE_WARMUP_S`, `HYPERLOOM_MN_PROFILE_WINDOW_S`,
-  `HYPERLOOM_MN_PROFILE_WARMUP_MAX_S` and `HYPERLOOM_MN_STOP_PROFILE_TIMEOUT_S`.
-* `LOCAL_KB_PLANNER_TIMEOUT_SECONDS` and `LOCAL_KB_PLANNER_MAX_OUTPUT_TOKENS`.
-* `FORGE_FUSION_MAX_TURNS`, and the `RANDOM_RANGE_RATIO`, `ISL`, `OSL`,
-  `MAX_MODEL_LEN`, `TP` and `CONC` fallbacks.
-* `TP`, `EP`, `CONC`, `ISL`, `OSL` and `MAX_MODEL_LEN` wherever the launch shape or a multi-node
-  round read them (a negative pin is refused too; `0` still means unset),
-  `INFERENCE_OPTIMIZER_NODES`, `INFERENCE_OPTIMIZER_GPUS_PER_NODE`, `PD_PREFILL_NODES`, `PD_DECODE_NODES`,
-  `PD_PREFILL_TP`, `PD_DECODE_TP`, `PD_PREFILL_EP`, `PD_DECODE_EP`, `HYPERLOOM_MN_EXT_SSH_PORT`, the PD profile step
-  counts, `HYPERLOOM_KERNEL_OPT_GATE_TOP_N`, `HYPERLOOM_INFERASIM_HARVEST_GPUS`,
-  `HYPERLOOM_INFERASIM_HARVEST_TIMEOUT_SEC`, `HYPERLOOM_MEASUREMENT_MAX_AGE_DAYS` and `CU_NUM` (prewarm), and
-  `HYPERLOOM_EXPLORE_PROJECTION_TOP_K` (negative refused) and the two `HYPERLOOM_EXPLORE_PROJECTION_*MARGIN_PCT`
-  (non-positive refused, no longer the default).
-
-Check the launchers and environment files that set any of these.
+* `HYPERLOOM_AGENTIC_BACKEND`: `mlperf`, `inferencex`, or unset/blank (`inferencex`); 1.2.1 ran InferenceX for any
+  other value. The `aiperf` value that releases before #2614 recorded in session state is refused too.
+* `GEAK_FLUSH_GRACE_S`: an integer; `0` now means no flush grace (1.2.1 used 180 for a non-integer or non-positive
+  value).
+* `KNOWLEDGE_STORE_MODE`: `local` or `remote`, case-insensitive, in every reader (Hyperloom, Forge, the PR-monitor URL,
+  the keep column; some treated another value as `local`). A blank `KNOWLEDGE_LOCAL_ROOT=` now means unset (in 1.2.1
+  every Forge controller exited 1).
+* `LOCAL_KB_PLANNER_TIMEOUT_SECONDS` (`nan` and `inf` refused too) and `LOCAL_KB_PLANNER_MAX_OUTPUT_TOKENS`.
+* `HYPERLOOM_GEMM_SHAPE_CAPTURE_TIMEOUT_SEC`, `FORGE_FUSION_MAX_TURNS`,
+  `FORGE_PREPARE_{MAX_ATTEMPTS,MAX_WALL,ATTEMPT_CAP,MIN_RETRY}` and
+  `FORGE_PREFLIGHT_{CORRECTNESS_TIMEOUT,BENCH_TIMEOUT,GRAPH_TIMEOUT,DIAG_CHARS}` (read when the Forge module loads, so
+  a bad value stops the command at start).
+* `TP`, `EP`, `CONC`, `ISL`, `OSL`, `MAX_MODEL_LEN` and `RANDOM_RANGE_RATIO` wherever the launch shape, a fallback or a
+  multi-node round reads them (a negative pin is refused; `0` still means unset).
+* Multi-node: `INFERENCE_OPTIMIZER_NODES`, `INFERENCE_OPTIMIZER_GPUS_PER_NODE`, `HYPERLOOM_MN_EXT_SSH_PORT`,
+  `HYPERLOOM_MN_PD_{PREFILL,DECODE}_PROFILE_STEPS`, `HYPERLOOM_MN_PROFILE_{WARMUP_S,WINDOW_S,WARMUP_MAX_S}` and
+  `HYPERLOOM_MN_STOP_PROFILE_TIMEOUT_S`.
+* `HYPERLOOM_KERNEL_OPT_GATE_TOP_N`, `HYPERLOOM_INFERASIM_HARVEST_{GPUS,TIMEOUT_SEC}`,
+  `HYPERLOOM_MEASUREMENT_MAX_AGE_DAYS`, `CU_NUM` (prewarm), `HYPERLOOM_EXPLORE_PROJECTION_TOP_K` (negative refused) and
+  the two `HYPERLOOM_EXPLORE_PROJECTION_*MARGIN_PCT` (non-positive refused, no longer defaulted).
 
 ### Required: a Slurm job needs `HL_SHARED_MOUNT`
 
-`run_hyperloom.sbatch` no longer defaults `HL_SHARED_MOUNT` to a `/path`
-placeholder; the job stops when it is unset:
+`run_hyperloom.sbatch` no longer defaults it to a `/path` placeholder and stops when it is unset (`HL_SHARED_MOUNT not
+set (pass submit.sh --shared-mount <path>)`): pass `submit.sh --shared-mount <path>` or export it. Keep `--model-base`
+under the shared mount (`HL_EXTRA_MOUNTS` was never read). See [Slurm](../install/slurm.md).
 
-```text
-HL_SHARED_MOUNT not set (pass submit.sh --shared-mount <path>)
-```
+### Required: a session's workload, topology and model come from its flags and state
 
-Pass `submit.sh --shared-mount <path>` or export `HL_SHARED_MOUNT`. Keep
-`--model-base` under the shared mount: `HL_EXTRA_MOUNTS` was never read. See
-[Slurm](../install/slurm.md).
-
-### Required: settings that now take effect, or take effect differently
-
+* `optimize --resume-from` runs the recorded `TP`/`EP`/`CONC`/`ISL`/`OSL`/`MAX_MODEL_LEN`/`PRECISION`: a `--tp`,
+  `--conc`, ... or `--extra-env` pin naming another value exits 2 (it used to win; `--tp` then failed every round).
+  Start a new session to change the workload.
+* `PD_MODE`, `PD_PREFILL_*`, `PD_DECODE_*`, `PD_TRANSFER_BACKEND` and `PD_IB_DEVICE` are not read (nor as
+  `restart-server` defaults): pass the `--pd-*` flags, which `optimize` records in the session's multi-node state. A
+  standalone `hyperloom-mn` subcommand on a PD hand-off takes the recorded mode, and the KB hardware key takes PD split
+  and TP/EP from that state first, so a session whose environment disagreed files new rows under another key.
+* An exported `RANDOM_RANGE_RATIO` or `PORT` no longer reaches the rendered rounds: pin it with `--extra-env`.
+* `PROFILE_OSL` is not read: pass `--profile-osl`. `TARGET_GPU_TYPE` is neither read nor exported: use `--gpu-type` or
+  `GPU_TYPE`.
+* `hyperloom optimize` no longer exports `EP`, `MAX_MODEL_LEN` or, on a multi-node run, `BENCHMARK_BASE_URL`: a script
+  it starts takes them from its point or its arguments.
 * `--framework-path` (and `--benchmark-scripts-dir`, `--xdit-model-name`) wins over a stale `FRAMEWORK_REPO_PATH`,
-  `<FW>_REPO_PATH` or `<FW>_DIR`; a resume keeps the tree the session recorded, which is the tree it patched.
-* `HYPERLOOM_REASONING_EFFORT` sets the Claude orchestrator's effort (`medium` when unset), and Codex sessions' and
-  Codex specialists'; an unrecognized value is refused everywhere (it was ignored, or ran the orchestrator at
-  `medium`);
-  `INFERENCE_OPTIMIZER_CLAUDE_{EFFORT,ORCHESTRATION_EFFORT,THINKING}` and `OPENAI_REASONING_EFFORT` are gone.
-* `INFERENCE_OPTIMIZER_STRICT_STOP_REASON` is gone: an unknown stop reason is recorded as `unknown` with a warning.
-* `HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=0` in `kernel-agent.env` is honoured (`install.sh` no longer resets it).
-* `AITER_ROOT_DIR` is only aiter's build/cache root; Forge finds the aiter source where `aiter` imports from.
-* `${VAR}` in `ANTHROPIC_CUSTOM_HEADERS` / `OPENAI_CUSTOM_HEADERS` expands only `ANTHROPIC_API_KEY`,
-  `ANTHROPIC_AUTH_TOKEN` and `OPENAI_API_KEY`, on every path including Forge.
-* A `CLAUDE_CODE_USE_BEDROCK`-only host passes the credential preflight (it stopped with exit 2).
-* `install.sh` and `install_baremetal.sh` apply the CLI preflight's credential rules, so a key for the provider's own
-  endpoint, or Bedrock, needs no `*_BASE_URL` there either (they stopped). `install.sh` checks once it has found Python.
-* Forge and TraceLens run the model a known gateway host serves (`deepseek-v4-pro` on `api.deepseek.com`) when
-  `CLAUDE_MODEL` / `CODEX_MODEL` is unset, as the other roles do. `ANTHROPIC_MODEL` no longer names TraceLens's
-  model: set `CLAUDE_MODEL`.
-* `install.sh` writes `GEAK_CLAUDE_MODEL` to `.env` and `kernel-agent.env.sh` only when you set it; preflight derives
-  it per run. Delete a `GEAK_CLAUDE_MODEL=claude-opus-5-5` line an earlier install wrote, which pins it (on a DeepSeek
-  host, to a model the gateway does not serve).
-* A `CLAUDE_MODEL` / `CODEX_MODEL` or provider side set only in `.env` reaches orchestration and the specialists (they
-  read only the shell's before).
-* Multi-node server logs are in `<session>/runtime/server_logs` on every backend; `HYPERLOOM_MN_SERVER_LOG_DIR` no
-  longer moves them.
-* RayJob applies `HYPERLOOM_MN_UNSET_FWD_ENV` and a round's forwarded `SGLANG_ROCM_FUSED_DECODE_MLA`.
+  `<FW>_REPO_PATH` or `<FW>_DIR`; a resume keeps the tree the session recorded (the tree it patched).
 * A hosted app no longer copies `INFERENCE_OPTIMIZER_EXTRA_ENV` / `INFERENCE_OPTIMIZER_SERVER_ARGS` into the
   measurement spec.
-* `optimize --resume-from` runs the recorded `TP`/`EP`/`CONC`/`ISL`/`OSL`/`MAX_MODEL_LEN`/`PRECISION`: a
-  `--tp`, `--conc`, ... or `--extra-env` pin naming another value exits 2 (it used to win; `--tp` then failed every
-  round). To change the workload, start a new session.
-* `PD_MODE`, `PD_PREFILL_*`, `PD_DECODE_*`, `PD_TRANSFER_BACKEND` and `PD_IB_DEVICE` are not read (nor as
-  `restart-server` defaults): pass the `--pd-*` flags, which `optimize` records in the session's multi-node state.
-  A standalone `hyperloom-mn` subcommand on a PD hand-off takes the mode that record holds. The KB hardware key
-  now takes PD split and TP/EP from that state first, so a session whose environment disagreed with it files new
-  rows under another key.
-* An exported `RANDOM_RANGE_RATIO` or `PORT` no longer reaches the rendered rounds; pin it with `--extra-env`.
-* An exported `PROFILE_OSL` is not read; pass `--profile-osl`.
-* `TARGET_GPU_TYPE` is neither read nor exported: name the GPU with `--gpu-type` or `GPU_TYPE`.
-* Without `REPO_ROOT`, preflight, `install_baremetal.sh` and `local_setup.sh` of a `pip install --target` workspace
-  use the workspace's own `.env`, as `install.sh` does; they looked one directory above it.
-* `hyperloom optimize` without `USER_DATA_PATH` exports the workspace it defaulted to, so its local knowledge base is
+
+### Required: workspace, cache and install paths
+
+* `hyperloom optimize` without `USER_DATA_PATH` exports the workspace it defaulted to, so the local KB is
   `<workspace>/knowledge` and Forge's state `<workspace>/kernelforge`, not `~/.cache/hyperloom/...`: move the old
-  directories there, or set `KNOWLEDGE_LOCAL_ROOT` / `KERNELFORGE_PROJECT_ROOT` to them.
-* An absolute `XDG_CACHE_HOME` replaces `~/.cache` for the knowledge base and Forge state defaults, the KB spool, the
-  DeepSeek and Codex homes and the GEMM script-probe cache; a blank `USER_DATA_PATH` counts as unset everywhere.
-* Reverting a kernel patch also clears the directories `TRITON_CACHE_DIR` and `TORCHINDUCTOR_CACHE_DIR` name, and
-  the Triton and Inductor caches under an absolute `XDG_CACHE_HOME`: point them at caches only Hyperloom uses.
-* A failed multi-node restart's worker-log post-mortems are written to the server log directory
-  (`<session>/runtime/server_logs`), not `<session>/server_logs`.
-* Forge's assembly and HIP compiles, and a targeted vLLM build, take the ROCm root from the first non-blank of
-  `ROCM_HOME`, `CUDA_HOME`, `ROCM_PATH` and `HIP_PATH` (else `/opt/rocm`), as native recipes do; Forge read only
+  directories there, or set `KNOWLEDGE_LOCAL_ROOT` / `KERNELFORGE_PROJECT_ROOT` to them. A blank `USER_DATA_PATH` counts
+  as unset everywhere.
+* An absolute `XDG_CACHE_HOME` replaces `~/.cache` for the KB and Forge state defaults, the KB spool, the DeepSeek and
+  Codex homes and the GEMM script-probe cache.
+* Reverting a kernel patch also clears the directories `TRITON_CACHE_DIR` and `TORCHINDUCTOR_CACHE_DIR` name, and the
+  Triton and Inductor caches under an absolute `XDG_CACHE_HOME`: point them at caches only Hyperloom uses.
+* Forge fusion source backups and serving-smoke logs move from `$USER_DATA_PATH/forge_fusion` (or `/tmp/forge_fusion`)
+  to `<forge project root>/forge_fusion` (`KERNELFORGE_PROJECT_ROOT`).
+* Multi-node server logs, and a failed restart's worker-log post-mortems (were `<session>/server_logs`), are in
+  `<session>/runtime/server_logs` on every backend; `HYPERLOOM_MN_SERVER_LOG_DIR` no longer moves them.
+* Forge's assembly and HIP compiles and a targeted vLLM build take the ROCm root from the first non-blank of
+  `ROCM_HOME`, `CUDA_HOME`, `ROCM_PATH`, `HIP_PATH` (else `/opt/rocm`), as native recipes do; Forge read only
   `ROCM_PATH`, and the targeted build let a blank `ROCM_HOME` hide `ROCM_PATH`.
+* Without `REPO_ROOT`, preflight, `install_baremetal.sh` and `local_setup.sh` in a `pip install --target` workspace use
+  its own `.env`, as `install.sh` does (they looked one directory up).
+* `install.sh` and the shell recipes keep a variable exported empty (`NAME=`), as preflight does, instead of filling it
+  from `.env` or the kernel-agent env file (only an empty `HYPERLOOM_RUN_MODE` is still filled): unset it to take the
+  file's value.
 * `local_setup.sh --user-data-path` keeps an exported `HYPERLOOM_RUNTIME_DIR` and `LOCAL_SETUP_ENV`.
-* `install.sh` and the shell recipes keep a variable exported empty (`NAME=`), as preflight does, instead of filling
-  it from `.env` or the kernel-agent env file; only an empty `HYPERLOOM_RUN_MODE` is still filled. Unset it to take
-  the file's value.
-* Forge fusion source backups and serving-smoke logs move from `$USER_DATA_PATH/forge_fusion` (or
-  `/tmp/forge_fusion`) to `<forge project root>/forge_fusion`, the root `KERNELFORGE_PROJECT_ROOT` names.
+* `hyperloom setup` treats `.env` as authoritative (dropping the shell's LLM and workspace variables) only when it is
+  this account's alone and a line starts `HYPERLOOM_RUN_MODE=` or `HYPERLOOM_SETUP_ENV_AUTHORITATIVE=1` is set, as
+  preflight and `install.sh` do; a commented-out run mode no longer counts.
+
+### Required: LLM settings that now take effect, or take effect differently
+
+* `HYPERLOOM_REASONING_EFFORT` sets the Claude orchestrator's effort (`medium` when unset) and Codex sessions' and
+  specialists'; an unrecognized value is refused everywhere (it was ignored, or ran the orchestrator at `medium`).
+  `INFERENCE_OPTIMIZER_CLAUDE_{EFFORT,ORCHESTRATION_EFFORT,THINKING}` and `OPENAI_REASONING_EFFORT` are gone.
+* `INFERENCE_OPTIMIZER_STRICT_STOP_REASON` is gone: an unknown stop reason is recorded as `unknown` with a warning.
+* `${VAR}` in `ANTHROPIC_CUSTOM_HEADERS` / `OPENAI_CUSTOM_HEADERS` expands only `ANTHROPIC_API_KEY`,
+  `ANTHROPIC_AUTH_TOKEN` and `OPENAI_API_KEY`, on every path including Forge.
+* A `CLAUDE_CODE_USE_BEDROCK`-only host passes the credential preflight (it exited 2). `install.sh` and
+  `install_baremetal.sh` apply the CLI's credential rules, so a key for the provider's own endpoint, or Bedrock, needs no
+  `*_BASE_URL` there either; `install.sh` checks once it has found Python.
+* Forge and TraceLens run the model a known gateway host serves (`deepseek-v4-pro` on `api.deepseek.com`) when
+  `CLAUDE_MODEL` / `CODEX_MODEL` is unset. `ANTHROPIC_MODEL` no longer names TraceLens's model: set `CLAUDE_MODEL`.
+* `install.sh` writes `GEAK_CLAUDE_MODEL` to `.env` and `kernel-agent.env.sh` only when you set it; preflight derives it
+  per run. Delete a `GEAK_CLAUDE_MODEL=claude-opus-5-5` line an earlier install wrote (on a DeepSeek host it pins a model
+  the gateway does not serve).
+* `HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=0` in `kernel-agent.env` is honoured (`install.sh` no longer resets it).
+* A `CLAUDE_MODEL` / `CODEX_MODEL` or provider side set only in `.env` reaches orchestration and the specialists (they
+  read only the shell's).
+* `AITER_ROOT_DIR` is only aiter's build/cache root; Forge finds the aiter source where `aiter` imports from.
+* RayJob applies `HYPERLOOM_MN_UNSET_FWD_ENV` and a round's forwarded `SGLANG_ROCM_FUSED_DECODE_MLA`.
 
 ### Required: one rule decides which variables are credentials, and what a child inherits
 
 * A name is a credential when Hyperloom names it (its gateway, sandbox and signing keys) or it contains `SECRET`,
-  `PASSWORD`, `PASSWD`, `CREDENTIAL`, `API_KEY`, `ACCESS_KEY`, `PRIVATE_KEY`, `AUTH`, `HEADERS` or `SIGNATURE`, ends
-  in a `KEY` segment, or has a word ending in `TOKEN`. Token-count knobs (`*_TOKENS`, `*_PER_TOKEN`) are not; they
-  now reach multi-branch lease commands, `knob_tune` and prewarm builds and are no longer masked in the Langfuse
-  snapshot. A variable that only another rule matched before is now withheld from those children and masked in
-  records: rename a knob that collides.
+  `PASSWORD`, `PASSWD`, `CREDENTIAL`, `API_KEY`, `ACCESS_KEY`, `PRIVATE_KEY`, `AUTH`, `HEADERS` or `SIGNATURE`, ends in
+  a `KEY` segment, or has a word ending in `TOKEN`. Token-count knobs (`*_TOKENS`, `*_PER_TOKEN`) are not: they now
+  reach multi-branch lease commands, `knob_tune` and prewarm builds and are unmasked in the Langfuse snapshot. A name
+  only another rule matched before is now withheld and masked: rename a knob that collides.
 * A benchmark server and client, a hosted runner, a multi-branch lease command, `knob_tune`, a prewarm build and an
-  enablement's KEEP environment probe inherit no credential but `HF_TOKEN`, no start-up hook (`LD_PRELOAD`,
-  `BASH_ENV`, ...) and no `INFERENCE_OPTIMIZER_EXTRA_ENV`. A launch that read another credential from the host environment (`GITHUB_TOKEN`,
-  `LANGFUSE_*`, a reference script's `VLLM_API_KEY` export) no longer gets it.
+  enablement's KEEP probe inherit no credential but `HF_TOKEN`, no start-up hook (`LD_PRELOAD`, `BASH_ENV`, ...) and no
+  `INFERENCE_OPTIMIZER_EXTRA_ENV`: a launch that read `GITHUB_TOKEN`, `LANGFUSE_*` or a reference script's
+  `VLLM_API_KEY` export from the host no longer gets it.
 * KernelForge's generated GEMM tuner, benchmark and correctness drivers and sweep runs, and an enablement's replayed
-  setup commands, inherit the operator's environment without Hyperloom's own credentials (gateway, provider, KB,
-  sandbox and signing keys), start-up hooks or `INFERENCE_OPTIMIZER_EXTRA_ENV`.
-* A confined or remote multi-branch agent sandbox takes the single-branch specialist's names: it now also receives
-  the AWS credentials and profile, `CLAW_SESSION_ID` and `CLAUDE_CODE_*PROMPT_CACHE_TTL`, and
-  `HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=0` withholds every credential from it. A specialist also receives
-  `GEAK_CLAUDE_MODEL`, `CURL_CA_BUNDLE` and `GIT_SSL_CAINFO`.
+  setup commands, run without Hyperloom's own credentials (gateway, provider, KB, sandbox and signing keys), start-up
+  hooks or `INFERENCE_OPTIMIZER_EXTRA_ENV`.
+* A confined or remote multi-branch sandbox gets the specialist's names: now also the AWS credentials and profile,
+  `CLAW_SESSION_ID` and `CLAUDE_CODE_*PROMPT_CACHE_TTL`, and `HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=0` withholds every
+  credential from it. A specialist also gets `GEAK_CLAUDE_MODEL`, `CURL_CA_BUNDLE` and `GIT_SSL_CAINFO`.
 * A hosted runner no longer passes `LOCAL_RANK`, `LOCAL_WORLD_SIZE`, `NODE_RANK`, `GROUP_RANK`, `ROLE_RANK`, `SLURM_*`,
-  `OMPI_*`, `PMIX_*`, `PMI_*` or `TORCHELASTIC_*` to its benchmark children, and a confined multi-branch sandbox
-  drops the scheduler prefixes too.
-* A multi-node round's env overrides reach its pods only where a single-node variant may set them: Hyperloom's own
-  credentials are dropped with a warning (refused on the SSH script path), names are compared case-insensitively.
-* An enablement runtime override's `runtime_env` drops what a variant may not set (`NODE_OPTIONS`, `PYTHONHOME`,
-  `PYTHONUSERBASE`, `PERL5OPT`, `GIT_SSH_COMMAND`, `CDPATH`, `IFS`, Hyperloom's credentials), with a warning.
-* `hyperloom setup` treats `.env` as authoritative (and drops the shell's LLM and workspace variables) only when it is
-  this account's alone and either a line starts `HYPERLOOM_RUN_MODE=` or `HYPERLOOM_SETUP_ENV_AUTHORITATIVE=1`, as
-  preflight and install.sh do: a commented-out run mode no longer counts.
+  `OMPI_*`, `PMIX_*`, `PMI_*` or `TORCHELASTIC_*` to its benchmark children; a confined sandbox drops the scheduler
+  prefixes too.
+* A multi-node round's env overrides reach its pods only where a single-node variant may set them: Hyperloom's
+  credentials are dropped with a warning (refused on the SSH script path); names compare case-insensitively.
+* An enablement runtime override's `runtime_env` drops, with a warning, what a variant may not set (`NODE_OPTIONS`,
+  `PYTHONHOME`, `PYTHONUSERBASE`, `PERL5OPT`, `GIT_SSH_COMMAND`, `CDPATH`, `IFS`, Hyperloom's credentials).
 
 ### Required: GPU masks are read the way ROCm reads them
 
-Every reader now composes the masks as ROCm does: `ROCR_VISIBLE_DEVICES` slices
-the cards and `HIP_VISIBLE_DEVICES` (else `CUDA_VISIBLE_DEVICES`) picks positions
-inside that slice.
+`ROCR_VISIBLE_DEVICES` slices the cards and `HIP_VISIBLE_DEVICES` (else `CUDA_VISIBLE_DEVICES`) picks positions inside
+that slice, in every reader:
 
-* `ROCR_VISIBLE_DEVICES=0,1` + `HIP_VISIBLE_DEVICES=1` is card 1 for the GPU
-  count, the specialist pool and the multi-branch scheduler (1.2.1: cards 0 and 1).
-* Preflight no longer rewrites `HIP_VISIBLE_DEVICES` to `0..N-1` inside the ROCr
-  mask. A HIP mask naming physical cards beside a ROCr mask (`ROCR=3` +
-  `HIP=3`) leaves no GPU, and the launch refuses with too few GPUs: set HIP to
-  positions inside the ROCr mask, or unset it.
-* A mask that names a card twice (`1,1`) counts as no card.
-* A child pinned to cards (a GPU specialist, a multi-branch sandbox, a round's
-  server or script, a partition-sweep process) gets `ROCR_VISIBLE_DEVICES` (its
-  cards) and `HIP_VISIBLE_DEVICES` (`0..N-1`) only; every other mask it would
-  inherit is dropped.
-* Preflight no longer warns about `$TP` against `rocm-smi`'s count, and its
-  `check_gpu_visibility` step is gone from the install record; the base launch
-  refuses a base the visible cards cannot hold, now also when a mask leaves none.
-* A blank mask (`ROCR_VISIBLE_DEVICES=`) leaves the session no GPU card: it
-  prints `GPU card        : none (...)` and identifies by `--gpu-type`, where
-  1.2.1 read the whole machine's cards. The TraceLens arch microbenchmark
-  finds no candidate GPU under it either.
-* `HSA_VISIBLE_DEVICES` and `GPU_DEVICE_ORDINAL` select no card on current ROCm
-  and no longer count as a GEAK handoff pin.
-* Forge's `gemm-tune --mp 0`, its rewrite dispatcher's rank check and its split-K
-  trial read the same composition: a blank HIP mask is no card (it used to fall
-  through to `CUDA_VISIBLE_DEVICES`, which the tuner then copied into HIP), and
-  a generated tuner script pins its own card only when it inherits no HIP or
-  CUDA mask.
+* `ROCR_VISIBLE_DEVICES=0,1` + `HIP_VISIBLE_DEVICES=1` is card 1 for the GPU count, the specialist pool and the
+  multi-branch scheduler (1.2.1: cards 0 and 1).
+* Preflight no longer rewrites `HIP_VISIBLE_DEVICES` to `0..N-1`. A HIP mask naming physical cards beside a ROCr mask
+  (`ROCR=3` + `HIP=3`) leaves no GPU and the launch refuses: set HIP to positions inside the ROCr mask, or unset it.
+* A mask naming a card twice (`1,1`) is no card. A blank mask (`ROCR_VISIBLE_DEVICES=`) leaves the session no card
+  (`GPU card        : none (...)`, identified by `--gpu-type`; 1.2.1 read every card), and the TraceLens arch
+  microbenchmark finds no candidate GPU.
+* A child pinned to cards (GPU specialist, multi-branch sandbox, a round's server or script, a partition-sweep
+  process) gets only `ROCR_VISIBLE_DEVICES` (its cards) and `HIP_VISIBLE_DEVICES` (`0..N-1`); other masks are dropped.
+* Preflight no longer warns about `$TP` against `rocm-smi`'s count, and `check_gpu_visibility` is gone from the install
+  record; the base launch refuses a base the visible cards cannot hold, now also when a mask leaves none.
+* `HSA_VISIBLE_DEVICES` and `GPU_DEVICE_ORDINAL` select no card on current ROCm and no longer count as a GEAK handoff
+  pin.
+* Forge's `gemm-tune --mp 0`, rewrite-dispatcher rank check and split-K trial compose the same way: a blank HIP mask is
+  no card (it fell through to `CUDA_VISIBLE_DEVICES`, which the tuner copied into HIP), and a generated tuner script
+  pins its own card only when it inherits no HIP or CUDA mask.
 
-### Required: session tools need `FRAMEWORK`
+### Required: framework, version and gfx-target settings
 
-Inside a session the CLI exports `FRAMEWORK`. A session module run on its own
-(an executor, a recipe write, a profile helper) used to assume SGLang (or no
-framework) when `FRAMEWORK` was unset; it now stops with
-`RuntimeError: FRAMEWORK is not set: ...`. Export `FRAMEWORK` to the
-session's framework before running such a module by hand.
+* A session module run by hand (an executor, a recipe write, a profile helper) stops with `RuntimeError: FRAMEWORK is
+  not set: ...` instead of assuming SGLang (or none): export `FRAMEWORK` first. The CLI exports it inside a session.
+* `FRAMEWORK_VERSION` (`--framework-version`) now also names the framework version in the provenance stack
+  fingerprint, and `SGLANG_VERSION` / `SGL_VERSION` / `VLLM_VERSION` the recorded `framework_version` when neither is
+  given; drop a stale `<FW>_VERSION` export naming another version.
+* `GFX_ARCH` is not read: rename it to `HYPERLOOM_GFX_ARCH`, which now stands in for the card's arch everywhere (recipe
+  KB identity, enablement builds, quantization's scheme check, Forge tuning keys), not only provenance, the platform
+  fingerprint and native builds. A value naming no gfx target is ignored. The native prewarm's `--gfx` /
+  `HYPERLOOM_BUILD_GFX` / `GPU_ARCHS` are reduced to one target (`gfx942:sramecc+` and `gfx942;gfx950` are `gfx942`).
 
-### Recommended: one framework-version pin
-
-`FRAMEWORK_VERSION` (which `--framework-version` sets) now also names the
-session framework's version in the provenance stack fingerprint, and
-`SGLANG_VERSION` / `SGL_VERSION` / `VLLM_VERSION` now also name the recorded
-`framework_version` when neither is given, so the two no longer disagree. Drop
-a stale `<FW>_VERSION` export that names another version.
-
-### Required: `HYPERLOOM_GFX_ARCH` is the session's gfx target; `GFX_ARCH` is gone
-
-`HYPERLOOM_GFX_ARCH` used to reach only provenance, the platform fingerprint
-and native builds. It now stands in for the card's arch everywhere the session
-asks for it (recipe KB identity, enablement builds, quantization's scheme
-check, Forge tuning keys). `GFX_ARCH` is no longer read: rename it to
-`HYPERLOOM_GFX_ARCH`. A value naming no gfx target is ignored. The native
-prewarm's `--gfx` / `HYPERLOOM_BUILD_GFX` / `GPU_ARCHS` are reduced to one
-target (`gfx942:sramecc+` is `gfx942`; `gfx942;gfx950` is `gfx942`).
 ### Required: `card_watch.REFUSE_UNOBSERVABLE` is removed
 
 `hyperloom.measure.runner.card_watch.REFUSE_UNOBSERVABLE` is gone, with no
@@ -635,22 +569,20 @@ and why, and carries a warning, as before.
 
 ### Required: the global Experience KB is removed
 
-Each workspace keeps only its local Experience KB. Drop `HYPERLOOM_GLOBAL_KB_URL` and `HYPERLOOM_GLOBAL_KB_TOKEN`
-from `.env`; nothing reads them.
+Each workspace keeps only its local Experience KB. Drop `HYPERLOOM_GLOBAL_KB_URL`, `HYPERLOOM_GLOBAL_KB_TOKEN` and
+`HYPERLOOM_KB_DATABASE_URL` (the service is SQLite only; the `kb-service` extra that installed `psycopg` is gone).
 
-* `experience_kb_service push` and `pull`, and `hyperloom-kb push`, `pull` and `rebind`, exit 2 (`invalid choice`);
-  the service answers 404 to `POST /v1/push`, `/v1/pull`, `/v1/rebind` and `GET /v1/files/{sha256}`.
-* An export page no longer carries `after_id`, `next_cursor_id` or `state`; log lines no longer carry `client_kb_id`
-  or `client_name`; `hyperloom_kb_sync_batches_total` is gone.
-* The first start migrates the service's database to version 2: it drops the tables push and pull kept and the
-  `writes` table, and keeps every Experience, label and exclusion. Experiences pulled earlier now show in `list` and
-  `export`. An earlier release refuses the migrated database (`newer than this code's 1`).
+* `experience_kb_service push`/`pull` and `hyperloom-kb push`/`pull`/`rebind` exit 2 (`invalid choice`); the service
+  answers 404 to `POST /v1/push`, `/v1/pull`, `/v1/rebind` and `GET /v1/files/{sha256}`.
+* Export pages drop `after_id`, `next_cursor_id` and `state`; log lines drop `client_kb_id` and `client_name`;
+  `hyperloom_kb_sync_batches_total` is gone.
+* The first start migrates the database to version 2, dropping the push/pull tables and `writes` and keeping every
+  Experience, label and exclusion; Experiences pulled earlier now show in `list` and `export`. An earlier release
+  refuses the migrated database (`newer than this code's 1`).
 * `include` of an Experience a restore already let back answers `not_excluded` and adds no history entry.
-* `kernelforge export-runs` no longer writes the empty `raw-logs-not-collected.log` or a top-level `raw_logs`, and
-  the `kernelforge-v1` mapping links no raw log. A KernelForge Experience collected under 1.2.1 still holds that
-  empty raw log, so collecting the same run again conflicts (HTTP 409) and leaves the stored one as it is.
-* The service keeps its database in SQLite only: `HYPERLOOM_KB_DATABASE_URL` (a PostgreSQL server) is no longer read,
-  and the `kb-service` extra that installed `psycopg` is gone.
+* `kernelforge export-runs` no longer writes the empty `raw-logs-not-collected.log` or a top-level `raw_logs`, and the
+  `kernelforge-v1` mapping links no raw log. Re-collecting a KernelForge Experience collected under 1.2.1 (which holds
+  that empty log) conflicts with HTTP 409 and leaves the stored one as it is.
 
 ### Recommended: a `p50_interactivity` session also guards decode speed
 
@@ -748,8 +680,7 @@ sets `AITER_JIT_DIR` itself, say). To deploy:
 
 ### Recommended: drop variables Hyperloom no longer reads
 
-Nothing reads these any more; each setting keeps the default it had when unset. Drop them from launchers, `.env`
-and `kernel-agent.env`:
+Nothing reads these; each setting keeps its unset default. Drop them from launchers, `.env` and `kernel-agent.env`:
 
 * Optimizer and preflight: `INFERENCE_OPTIMIZER_{CATALOG_PROBE_URL,CATALOG_PROBE_TIMEOUT_SEC,EXPECTED_FRAMEWORK,RUN_LOG,SATURATION_WITHIN_PCT}`,
   `EXPECTED_FRAMEWORK`, `MN_BACKEND`, `HYPERLOOM_DUAL_CHUNK_BACKEND`, `SGLANG_WATCHDOG_TIMEOUT`, `SGLANG_CONTEXT_*`,
@@ -786,20 +717,14 @@ and `kernel-agent.env`:
 
 Hyperloom also stops writing `LLM_API_BASE`, `VLLM_IMAGE_{UPSTREAM,BASELINE}_SHA`, `HYPERLOOM_SETUP_LLM_MODE`,
 `HYPERLOOM_WHEEL_{REPO,TAG}` (to `.env`) and `HYPERLOOM_QUANTIZATION_SKIPPED` (read the `QUANTIZATION_SKIPPED:` stdout
-line instead). `hyperloom optimize` no longer exports `EP`, `MAX_MODEL_LEN` or, on a multi-node run,
-`BENCHMARK_BASE_URL`: a script it starts takes them from its point or its arguments.
+line instead).
 
 ### Recommended: always-empty record fields are removed
 
-Nothing set the variables these fields came from, so they never carried
-information. Stop reading them:
-
-* `graph_mode` in the session's `manifest.json`, and `model_revision` in the
-  provenance record it is built from.
-* `run_log` in the `HYPERLOOM_LAUNCH` line and the `--launch-info-file` JSON.
-* `config.disable_cuda_graph` and `config.env_disable_cuda_graph` in
-  `diagnostics/roofline_cuda_graph_capture_*.json`, and the roofline breakdown
-  event's `disable_cuda_graph` and `profile.graph_capture_disabled`.
+Nothing set them; stop reading `graph_mode` in `manifest.json` and `model_revision` in its provenance record; `run_log`
+in the `HYPERLOOM_LAUNCH` line and the `--launch-info-file` JSON; `config.disable_cuda_graph` and
+`config.env_disable_cuda_graph` in `diagnostics/roofline_cuda_graph_capture_*.json`; and the roofline breakdown event's
+`disable_cuda_graph` and `profile.graph_capture_disabled`.
 
 ## Upgrading from 1.2.0
 
