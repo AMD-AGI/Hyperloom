@@ -369,7 +369,7 @@ Search and execution:
 | `--min-improvement-pct <p>` | `3.0` | Minimum improvement threshold, in percent. |
 | `--timeout <s>` | `10800` | Per-tuner timeout. The first run includes JIT compilation. The aiter dense and sglang bf16 tuners tune in chunks, each sized by the wall time the chunks before it took, until this deadline; a chunk killed at it loses only its own shapes. `FORGE_DEMAND_MAX_SHAPES` caps the shapes instead. |
 | `--global-timeout <s>` | `0` (unlimited) | Timeout for the entire session. |
-| `--mp <n>` | `0` | GPUs to tune on in parallel. `0` is every GPU the process can see: `--gpu-ids`, else the innermost device mask (`HIP_VISIBLE_DEVICES`, `CUDA_VISIBLE_DEVICES`, then `ROCR_VISIBLE_DEVICES`), else what torch counts. |
+| `--mp <n>` | `0` | GPUs to tune on in parallel. `0` is every GPU the process can see: `--gpu-ids`, else the cards its device masks leave it (`HIP_VISIBLE_DEVICES`, else `CUDA_VISIBLE_DEVICES`, counted inside `ROCR_VISIBLE_DEVICES`; a blank mask leaves none), else what torch counts. |
 | `--gpu-ids <a,b>` | all | Comma-separated GPU IDs to use. |
 | `--skip-gpu-check` | off | Skip the `rocm-smi` preflight check. |
 | `--kb-current-lib <v>` | `''` | Current backend `lib_version`, recorded as artifact provenance. |

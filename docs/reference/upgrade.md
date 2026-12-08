@@ -531,6 +531,11 @@ inside that slice.
 * A mask that names a card twice (`1,1`) counts as no card.
 * `HSA_VISIBLE_DEVICES` and `GPU_DEVICE_ORDINAL` select no card on current ROCm
   and no longer count as a GEAK handoff pin.
+* Forge's `gemm-tune --mp 0`, its rewrite dispatcher's rank check and its split-K
+  trial read the same composition: a blank HIP mask is no card (it used to fall
+  through to `CUDA_VISIBLE_DEVICES`, which the tuner then copied into HIP), and
+  a generated tuner script pins its own card only when it inherits no HIP or
+  CUDA mask.
 
 ### Recommended: a `p50_interactivity` session also guards decode speed
 

@@ -126,7 +126,9 @@ it.
   `HIP_VISIBLE_DEVICES` as positions inside `ROCR_VISIBLE_DEVICES`
   (`ROCR=0,1` + `HIP=1` is card 1, not both), preflight no longer rewrites
   `HIP_VISIBLE_DEVICES`, a mask naming a card twice is no card, and
-  `HSA_VISIBLE_DEVICES` / `GPU_DEVICE_ORDINAL` pin nothing. See
+  `HSA_VISIBLE_DEVICES` / `GPU_DEVICE_ORDINAL` pin nothing. Forge's GEMM
+  tuner and rewrite dispatcher count the same way, and a blank HIP mask no
+  longer un-hides the cards a CUDA mask names. See
   [Upgrade](reference/upgrade.md).
 - **A GPU specialist leased a card other than 0 sees its card.** Its
   `HIP_VISIBLE_DEVICES` / `CUDA_VISIBLE_DEVICES` named the physical card,

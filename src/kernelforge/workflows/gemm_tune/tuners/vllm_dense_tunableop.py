@@ -92,8 +92,8 @@ import sys
 import time
 import traceback
 
-os.environ.setdefault("CUDA_VISIBLE_DEVICES", "{gpu_id}")
-os.environ.setdefault("HIP_VISIBLE_DEVICES", "{gpu_id}")
+if "HIP_VISIBLE_DEVICES" not in os.environ and "CUDA_VISIBLE_DEVICES" not in os.environ:
+    os.environ["HIP_VISIBLE_DEVICES"] = "{gpu_id}"
 os.environ["PYTORCH_TUNABLEOP_ENABLED"] = "1"
 os.environ["PYTORCH_TUNABLEOP_TUNING"] = "1"
 os.environ["PYTORCH_TUNABLEOP_FILENAME"] = "{output_file}"

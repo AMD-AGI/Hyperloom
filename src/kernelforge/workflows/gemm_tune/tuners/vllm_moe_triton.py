@@ -202,8 +202,8 @@ from pathlib import Path
 # Load config from file (avoids path injection issues)
 _config = json.loads(Path("{config_path}").read_text())
 
-os.environ.setdefault("CUDA_VISIBLE_DEVICES", _config["gpu_id"])
-os.environ.setdefault("HIP_VISIBLE_DEVICES", _config["gpu_id"])
+if "HIP_VISIBLE_DEVICES" not in os.environ and "CUDA_VISIBLE_DEVICES" not in os.environ:
+    os.environ["HIP_VISIBLE_DEVICES"] = _config["gpu_id"]
 
 import torch
 from triton.errors import TritonError
