@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from hyperloom_common.env import (
@@ -15,8 +17,10 @@ from hyperloom_common.env import (
     env_int,
     env_str,
     is_truthy,
+    knowledge_local_root,
     knowledge_store_env,
 )
+from hyperloom_common.paths import user_data_path
 
 
 @pytest.mark.parametrize("token", ["1", "true", "TRUE", " yes ", "on"])
@@ -140,3 +144,22 @@ def test_knowledge_store_env_strips_and_reads_blank_as_unset(env: dict[str, str]
 def test_knowledge_store_env_rejects_an_unknown_mode() -> None:
     with pytest.raises(EnvValueError, match="KNOWLEDGE_STORE_MODE"):
         knowledge_store_env({"KNOWLEDGE_STORE_MODE": "hybrid"})
+
+
+@pytest.mark.parametrize(
+    ("env", "expected"),
+    [
+        ({"KNOWLEDGE_LOCAL_ROOT": " /kb ", "USER_DATA_PATH": "/ws"}, Path("/kb")),
+        ({"USER_DATA_PATH": " /ws "}, Path("/ws/knowledge")),
+        ({"USER_DATA_PATH": " ", "XDG_CACHE_HOME": "/xdg"}, Path("/xdg/hyperloom/knowledge")),
+        ({"XDG_CACHE_HOME": "relative"}, Path("~/.cache/hyperloom/knowledge").expanduser()),
+    ],
+)
+def test_knowledge_local_root_reads_blank_as_unset_and_honours_xdg(env: dict[str, str], expected: Path) -> None:
+    assert knowledge_local_root(env) == expected
+
+
+def test_user_data_path_expands_home_and_reads_blank_as_unset() -> None:
+    assert user_data_path({"USER_DATA_PATH": " ~/ws "}) == Path("~/ws").expanduser()
+    assert user_data_path({"USER_DATA_PATH": "  "}) is None
+    assert user_data_path({}) is None

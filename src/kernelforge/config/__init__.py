@@ -12,7 +12,7 @@ from enum import Enum
 from pathlib import Path
 
 from hyperloom_common.llm import llm_config
-from hyperloom_common.env import env_bool, knowledge_store_env
+from hyperloom_common.env import env_bool, knowledge_local_root, knowledge_store_env
 from hyperloom_common.llm.reasoning_effort import (
     DEFAULT_REASONING_EFFORT,
     REASONING_EFFORT_LEVELS,
@@ -112,14 +112,8 @@ class KnowledgeConfig:
     ) -> "KnowledgeConfig":
         """Parse the cross-repository environment contract with strict validation."""
         env = os.environ if environ is None else environ
-        env_mode, env_root = knowledge_store_env(env)
-        parsed_mode = KnowledgeStoreMode(mode or env_mode)
-
-        raw_root = local_root or env_root
-        if raw_root is None:
-            user_data_path = env.get("USER_DATA_PATH", "").strip()
-            raw_root = Path(user_data_path) / "knowledge" if user_data_path else Path("~/.cache/hyperloom/knowledge")
-        root = Path(raw_root).expanduser()
+        parsed_mode = KnowledgeStoreMode(mode or knowledge_store_env(env)[0])
+        root = Path(local_root).expanduser() if local_root else knowledge_local_root(env)
 
         store_url = (env.get("KB_STORE_URL", "") if kb_store_url is None else str(kb_store_url)).strip()
         store_token = (env.get("KB_STORE_TOKEN", "") if kb_store_token is None else str(kb_store_token)).strip()

@@ -19,6 +19,7 @@ from typing import Any
 
 from hyperloom_common import gpu_card
 from hyperloom_common.io import atomic_write_json
+from hyperloom_common.paths import user_data_path
 from hyperloom.common.provenance import build_provenance
 from hyperloom.common.session_files import shared_options
 from hyperloom.common.url_userinfo import strip_url_userinfo
@@ -64,11 +65,11 @@ _POD_LOCAL_PREFIXES = ("/workspace", "/tmp", "/root")  # nosec B108 - path-prefi
 
 def _warn_if_dependency_escapes_user_data(env_var: str, raw: str) -> None:
     """Warn when a dependency checkout points at a pod-local, non-persistent path (erased on pod recycle); a shared checkout outside USER_DATA_PATH is legitimate and does not warn."""
-    user_data = (os.environ.get(_paths.ENV_USER_DATA_PATH) or "").strip()
+    user_data = user_data_path()
     if not user_data:
         return
     dep_path = Path(raw)
-    if _paths.is_path_within(dep_path, Path(user_data)):
+    if _paths.is_path_within(dep_path, user_data):
         return
     try:
         resolved = str(dep_path.resolve(strict=False))

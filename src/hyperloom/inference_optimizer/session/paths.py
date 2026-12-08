@@ -15,6 +15,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from hyperloom.common.dep_checkouts import resolve_dep_dir
+from hyperloom_common.paths import user_data_path
 from hyperloom_common.shared_storage import SHARED_DIR_MODE, make_shared_dirs, ownership
 from hyperloom_common.timeutil import utc_now_compact
 
@@ -107,9 +108,9 @@ def default_workspace_root() -> Path:
 def workspace_root() -> Path:
     """Operator-facing workspace root: ``$USER_DATA_PATH`` (else ``DEFAULT_SESSION_DIR``), regardless of layout mode."""
     global _WARNED_NO_USER_DATA
-    user_data = (os.environ.get(ENV_USER_DATA_PATH) or "").strip()
+    user_data = user_data_path()
     if user_data:
-        return Path(user_data).expanduser()
+        return user_data
     if not _WARNED_NO_USER_DATA:
         _WARNED_NO_USER_DATA = True
         log.warning(

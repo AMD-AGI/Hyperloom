@@ -22,6 +22,15 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **A run without `USER_DATA_PATH` keeps its knowledge base and Forge state in
+  its workspace.** **Breaking:** `hyperloom optimize` chose `/workspace/hyperloom`
+  (or `<cwd>/session`) for its sessions but never exported it, so the local
+  knowledge base and Forge state of its child processes went to pod-local
+  `~/.cache/hyperloom/...`, lost when the pod is recycled. It now exports the
+  workspace it chose after loading `.env`. An absolute `XDG_CACHE_HOME` now
+  replaces `~/.cache` wherever Hyperloom and Forge keep per-user caches, and a
+  blank `USER_DATA_PATH` counts as unset everywhere (the knowledge base read
+  `" "` as a relative directory). See [Upgrade](reference/upgrade.md).
 - **A packaged workspace finds its `.env` without `REPO_ROOT`.** In a
   `pip install --target` workspace, a shell that did not export `REPO_ROOT`
   ran preflight with nothing from `.env`, and `install_baremetal.sh` read and

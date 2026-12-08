@@ -23,6 +23,9 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
+from pathlib import Path
+
+from hyperloom_common.paths import user_cache_root, user_data_path
 
 _TRUE_TOKENS = frozenset({"1", "true", "yes", "on"})
 # Canonical "off" vocabulary. The empty string is an explicit off token: a
@@ -160,6 +163,16 @@ def knowledge_store_env(env: Mapping[str, str] | None = None) -> tuple[str, str 
     return mode, (source.get("KNOWLEDGE_LOCAL_ROOT") or "").strip() or None
 
 
+def knowledge_local_root(env: Mapping[str, str] | None = None) -> Path:
+    """``$KNOWLEDGE_LOCAL_ROOT``, else ``$USER_DATA_PATH/knowledge``, else ``<user cache>/hyperloom/knowledge``."""
+    source = os.environ if env is None else env
+    configured = (source.get("KNOWLEDGE_LOCAL_ROOT") or "").strip()
+    if configured:
+        return Path(configured).expanduser()
+    workspace = user_data_path(source)
+    return workspace / "knowledge" if workspace else user_cache_root(source) / "hyperloom" / "knowledge"
+
+
 def forge_explicitly_enabled() -> bool:
     """Whether per-kernel forge is opted in."""
     return env_str("KERNEL_OPT_BACKEND_ORDER").lower() == "forge"
@@ -174,5 +187,6 @@ __all__ = [
     "env_float",
     "env_str",
     "forge_explicitly_enabled",
+    "knowledge_local_root",
     "knowledge_store_env",
 ]

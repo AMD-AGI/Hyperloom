@@ -24,6 +24,7 @@ from http import HTTPStatus
 from pathlib import Path
 from typing import Any, BinaryIO, TypeAlias, TypeVar, cast
 
+from hyperloom_common.paths import user_cache_root
 from hyperloom_kb.files import file_ref
 from hyperloom_kb.identity import derive_experience_id
 from hyperloom_kb.observability import REQUEST_ID_HEADER, client_headers
@@ -89,7 +90,7 @@ class RemoteConfig:
     base_url: str
     token: str
     timeout_seconds: float = 120.0
-    spool_root: Path = field(default_factory=lambda: Path("~/.cache/hyperloom/kb-spool").expanduser())
+    spool_root: Path = field(default_factory=lambda: user_cache_root() / "hyperloom" / "kb-spool")
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "base_url", self.base_url.rstrip("/"))

@@ -647,6 +647,8 @@ def _normalize_preflight_env(args: argparse.Namespace, install_event: dict[str, 
         category="normalize",
         action=_load_dotenv_fallback,
     )
+    # Children (the knowledge base, Forge) follow the workspace this run chose, its default included.
+    os.environ["USER_DATA_PATH"] = str(_workspace_root_resolve().absolute())
     # ``.env`` is operator configuration, so both the single-provider intent and the restore baseline are taken after
     # it loads.
     provider_mode = _provider_only_mode()

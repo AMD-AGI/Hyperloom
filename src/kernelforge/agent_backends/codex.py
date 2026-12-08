@@ -20,6 +20,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from hyperloom_common.paths import user_cache_root
 from hyperloom_common.llm.llm_config import DEFAULT_CODEX_MODEL
 from hyperloom_common.llm.reasoning_effort import (
     DEFAULT_REASONING_EFFORT,
@@ -416,7 +417,7 @@ class CodexBackend:
             codex_home = Path(configured).expanduser().resolve()
         else:
             if not self._codex_home:
-                root = Path.home() / ".cache" / "kernelforge" / "codex_home"
+                root = user_cache_root() / "kernelforge" / "codex_home"
                 root.mkdir(parents=True, exist_ok=True)
                 self._codex_home_owner = tempfile.TemporaryDirectory(
                     prefix="run-",

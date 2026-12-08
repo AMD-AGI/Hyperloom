@@ -454,6 +454,11 @@ Pass `submit.sh --shared-mount <path>` or export `HL_SHARED_MOUNT`. Keep
   measurement spec.
 * Without `REPO_ROOT`, preflight, `install_baremetal.sh` and `local_setup.sh` of a `pip install --target` workspace
   use the workspace's own `.env`, as `install.sh` does; they looked one directory above it.
+* `hyperloom optimize` without `USER_DATA_PATH` exports the workspace it defaulted to, so its local knowledge base is
+  `<workspace>/knowledge` and Forge's state `<workspace>/kernelforge`, not `~/.cache/hyperloom/...`: move the old
+  directories there, or set `KNOWLEDGE_LOCAL_ROOT` / `KERNELFORGE_PROJECT_ROOT` to them.
+* An absolute `XDG_CACHE_HOME` replaces `~/.cache` for the knowledge base and Forge state defaults, the KB spool, the
+  DeepSeek and Codex homes and the GEMM script-probe cache; a blank `USER_DATA_PATH` counts as unset everywhere.
 * Forge fusion source backups and serving-smoke logs move from `$USER_DATA_PATH/forge_fusion` (or
   `/tmp/forge_fusion`) to `<forge project root>/forge_fusion`, the root `KERNELFORGE_PROJECT_ROOT` names.
 

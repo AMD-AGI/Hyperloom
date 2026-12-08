@@ -7,11 +7,12 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
+
+from hyperloom_common.paths import user_cache_root
 
 from .utils import sha256_file
 
@@ -69,9 +70,7 @@ class ScriptSurface:
 
 
 def _cache_root() -> Path:
-    base = os.environ.get("XDG_CACHE_HOME", "").strip()
-    root = Path(base) if base else Path.home() / ".cache"
-    return root / "kernelforge.gemm_tune" / "script_probe"
+    return user_cache_root() / "kernelforge.gemm_tune" / "script_probe"
 
 
 def _cache_path(digest: str) -> Path:

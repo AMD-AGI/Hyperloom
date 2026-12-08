@@ -8,10 +8,9 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from enum import Enum
-from pathlib import Path
 from typing import Mapping
 
-from hyperloom_common.env import knowledge_store_env
+from hyperloom_common.env import knowledge_local_root, knowledge_store_env
 
 
 class KnowledgeStoreMode(str, Enum):
@@ -19,19 +18,6 @@ class KnowledgeStoreMode(str, Enum):
 
     LOCAL = "local"
     REMOTE = "remote"
-
-
-def _expanded(value: str) -> str:
-    """Expand a user-home prefix without changing relative-path semantics."""
-
-    return str(Path(value).expanduser())
-
-
-def _default_local_root(env: Mapping[str, str]) -> str:
-    user_data_path = str(env.get("USER_DATA_PATH") or "")
-    if user_data_path:
-        return str(Path(user_data_path).expanduser() / "knowledge")
-    return str(Path("~/.cache/hyperloom/knowledge").expanduser())
 
 
 @dataclass(frozen=True)
@@ -46,9 +32,8 @@ class KnowledgeConfig:
         """Resolve and strictly validate the shared environment contract."""
 
         source = os.environ if env is None else env
-        raw_mode, raw_root = knowledge_store_env(source)
-        mode = KnowledgeStoreMode(raw_mode)
-        local_root = _expanded(raw_root) if raw_root else _default_local_root(source)
+        mode = KnowledgeStoreMode(knowledge_store_env(source)[0])
+        local_root = str(knowledge_local_root(source))
         if mode is KnowledgeStoreMode.REMOTE:
             missing = [name for name in ("KB_STORE_URL", "KB_STORE_TOKEN") if not str(source.get(name) or "").strip()]
             if missing:
