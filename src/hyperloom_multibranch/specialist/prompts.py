@@ -570,13 +570,16 @@ with a source patch to xfuser rather than settle for a mode that hides it. Graph
 offers it, removes the launches the compiled graph still makes.
 Attention: at this image size the attention of each block holds a large share of a step. Read the attention kernels' \
 share of the run in the profile's trace digest (start_analysis trace), then measure the attention backends xDiT takes \
-for this model at full precision.
+for this model at full precision; a backend that computes attention at lower precision changes the image, and is \
+kept only when the image-quality gate passes it on its retest as well.
 Parallel split: the session's cards share each step by splitting its sequence (Ulysses and ring attention) or its \
 guidance branches, and every split adds all-to-all or all-gather traffic. Read the profile for the collectives' share \
 and whether they overlap with compute, then measure the splits the same cards allow, and the overlap of the \
 communication with the GEMMs, not one split alone: the best split moves with the image size and the model.
 GEMMs and fusion: the linear layers of the blocks (QKV, output projection, MLP, modulation) take most of the rest of \
-a step. Fuse the elementwise work around the GEMMs and the attention (norms, modulation, activation, RoPE).
+a step. Check in the profile which kernel each GEMM shape runs and whether a tuned table covers it, then fuse the \
+elementwise work around the GEMMs and the attention (norms, modulation, activation, RoPE) with a source patch or a \
+kernel, starting from the operators the profile ranks highest.
 Work around the steps: the text encoder, the scheduler's update and the VAE decode run once per image but count in \
 its time, and host work between kernel launches leaves the GPU idle. Read the profile for idle gaps and for the share \
 of the encoder and the VAE, put one-time timing log lines around the script's stages in a test, and remove or overlap \
