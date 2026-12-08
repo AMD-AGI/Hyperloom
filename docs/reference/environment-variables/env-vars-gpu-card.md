@@ -32,7 +32,7 @@ It is the card's market name reduced to its model designation (`AMD Instinct
 MI355X` becomes `mi355x`); the card's own name wins over a given one, with a
 warning naming both, so that recipes and KB rows match the hardware. When the
 driver gives the card no model name, or no card was read, `--gpu-type`, then
-`TARGET_GPU_TYPE`, then `GPU_TYPE`, name it (any name is accepted); with none
+`GPU_TYPE`, name it (any name is accepted); with neither
 of them an unnamed card is filed under its arch (`gfx1201`). A multi-branch
 session is filed under the `--gpu-type` it is given, and warns when the card
 names itself otherwise.

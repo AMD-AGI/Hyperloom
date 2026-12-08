@@ -29,7 +29,6 @@ def isolated_env(monkeypatch):
         "FRAMEWORK",
         "FRAMEWORK_VERSION",
         "GPU_TYPE",
-        "TARGET_GPU_TYPE",
         "MODEL_PATH",
         "TP",
         "EP",
@@ -88,7 +87,7 @@ def test_a_fresh_session_publishes_its_card_before_the_quantization_prelude(tmp_
 
     assert _seed(tmp_path, monkeypatch, "--framework", "vllm") == [MI355X_CARD]
     assert gpu_card.session_card() == MI355X_CARD
-    assert os.environ["GPU_TYPE"] == os.environ["TARGET_GPU_TYPE"] == "mi355x"
+    assert os.environ["GPU_TYPE"] == "mi355x"
 
 
 def test_any_name_is_accepted_as_the_gpu_type():
@@ -103,14 +102,14 @@ def test_the_cards_own_name_wins_over_a_given_gpu_type_and_says_so(monkeypatch, 
 
     cli._resolve_target_gpu(args, nodes=1)
 
-    assert args.gpu_type == os.environ["GPU_TYPE"] == os.environ["TARGET_GPU_TYPE"] == "mi355x"
+    assert args.gpu_type == os.environ["GPU_TYPE"] == "mi355x"
     warning = capsys.readouterr().err
     assert warning.startswith("WARN:") and "'mi350x'" in warning and "using 'mi355x'" in warning
 
 
 def test_without_a_readable_card_the_flag_then_the_environment_names_the_gpu_type(monkeypatch):
-    monkeypatch.setenv("TARGET_GPU_TYPE", "MI350X")
-    monkeypatch.setenv("GPU_TYPE", "mi300x")
+    monkeypatch.setenv("TARGET_GPU_TYPE", "mi300x")
+    monkeypatch.setenv("GPU_TYPE", "MI350X")
 
     cli._resolve_target_gpu(args := _args(), nodes=1)
     assert args.gpu_type == "mi350x"

@@ -425,14 +425,13 @@ def _resolve_target_gpu(args: argparse.Namespace, *, nodes: int) -> None:
     """Read the session's card and publish it, then settle ``args.gpu_type`` and export it as ``GPU_TYPE``."""
     card = read_session_card(nodes)
     gpu_card.publish_session_card(card)
-    given = args.gpu_type or os.environ.get("TARGET_GPU_TYPE") or os.environ.get("GPU_TYPE") or ""
+    given = args.gpu_type or os.environ.get("GPU_TYPE") or ""
     gpu_type = _session_label(given.strip().lower(), card)
     args.gpu_type = gpu_type or None
     if gpu_type:
-        os.environ["TARGET_GPU_TYPE"] = os.environ["GPU_TYPE"] = gpu_type
+        os.environ["GPU_TYPE"] = gpu_type
         print(f"GPU type        : {gpu_type}")
     else:
-        os.environ.pop("TARGET_GPU_TYPE", None)
         os.environ.pop("GPU_TYPE", None)
         print("GPU type        : <unset>")
 

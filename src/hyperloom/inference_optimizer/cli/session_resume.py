@@ -163,7 +163,7 @@ def _reexport_session_identity(args: argparse.Namespace, state, session_dir: Pat
     if state.framework == "atom":
         _apply_atom_auto_tighten(args)
     if state.gpu_type:
-        os.environ["TARGET_GPU_TYPE"] = os.environ["GPU_TYPE"] = state.gpu_type
+        os.environ["GPU_TYPE"] = state.gpu_type
         print(f"  re-exported GPU_TYPE  : {state.gpu_type}")
     # Read again rather than restored: the facts are the machine's this leg runs on.
     gpu_card.publish_session_card(read_session_card(int(args.nodes)))

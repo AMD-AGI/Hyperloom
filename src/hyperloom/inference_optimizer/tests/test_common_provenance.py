@@ -47,15 +47,6 @@ def test_env_only_mapping():
     assert p["isl"] == 1024 and p["osl"] == 1024 and p["max_model_len"] == 2048
 
 
-def test_target_product_wins_over_runner_in_provenance():
-    p = build_provenance(
-        args=None,
-        env={"TARGET_GPU_TYPE": "r9700", "GPU_TYPE": "gfx12"},
-        probe=False,
-    )
-    assert p["gpu_type"] == "r9700"
-
-
 def test_args_override_env():
     env = {"FRAMEWORK": "sglang", "GPU_TYPE": "MI300X", "TP": "8", "ISL": "512"}
     args = _ns(
@@ -145,7 +136,7 @@ def test_gfx_ignores_build_target_env():
 def test_gfx_is_the_session_cards_and_never_the_labels():
     """A label is a name: ``mi355x`` in GPU_TYPE says nothing about the arch, the card does."""
     assert _gfx(_with_card(MI355X_CARD)) == "gfx950"
-    assert _gfx({"GPU_TYPE": "mi355x", "TARGET_GPU_TYPE": "mi355x"}) is None
+    assert _gfx({"GPU_TYPE": "mi355x"}) is None
     p = build_provenance(args=None, env={"GPU_TYPE": "mi355x", **_with_card(MI325X_CARD)}, probe=False)
     assert (p["gpu_type"], p["gfx_arch"]) == ("mi355x", "gfx942")
 

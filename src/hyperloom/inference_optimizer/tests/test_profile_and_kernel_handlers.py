@@ -8,7 +8,6 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
-import os
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -85,7 +84,6 @@ def _backends_silent() -> dict[str, object]:
 
 def test_mi325x_session_records_the_real_gpu_type(tmp_path, monkeypatch):
     monkeypatch.setenv("FRAMEWORK", "sglang")
-    monkeypatch.setenv("TARGET_GPU_TYPE", "mi325x")
     args = cli_parser._build_parser().parse_args(
         ["optimize", "--model", "/models/Qwen3", "--max-hours", "1", "--gpu-type", "mi325x"]
     )
@@ -105,12 +103,10 @@ def test_mi325x_session_records_the_real_gpu_type(tmp_path, monkeypatch):
     assert manifest["gpu_card"] == dataclasses.asdict(MI325X_CARD)
     assert manifest["gfx_arch"] == "gfx942"
     assert state.gpu_type == "mi325x"
-    assert os.environ["TARGET_GPU_TYPE"] == "mi325x"
 
 
 def test_mi308x_session_records_the_real_gpu_type(tmp_path, monkeypatch):
     monkeypatch.setenv("FRAMEWORK", "sglang")
-    monkeypatch.setenv("TARGET_GPU_TYPE", "mi308x")
     args = cli_parser._build_parser().parse_args(
         ["optimize", "--model", "/models/Qwen3", "--max-hours", "1", "--gpu-type", "mi308x"]
     )
@@ -128,7 +124,6 @@ def test_mi308x_session_records_the_real_gpu_type(tmp_path, monkeypatch):
     # A label given without a readable card: the name is kept, and no facts are invented for it.
     assert (manifest["gpu_card"], manifest["gfx_arch"]) == (None, None)
     assert state.gpu_type == "mi308x"
-    assert os.environ["TARGET_GPU_TYPE"] == "mi308x"
 
 
 # ProfileExecutor

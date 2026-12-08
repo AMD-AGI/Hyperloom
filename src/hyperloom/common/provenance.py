@@ -323,7 +323,7 @@ def build_provenance(
     model_name = str(model_name) if model_name else None
 
     server_args = _server_args_list(args)
-    gpu_type = _arg_first(args, "gpu_type") or _env_first(env, "TARGET_GPU_TYPE", "GPU_TYPE")
+    gpu_type = _arg_first(args, "gpu_type") or _env_first(env, "GPU_TYPE")
 
     return {
         "provenance_version": PROVENANCE_VERSION,

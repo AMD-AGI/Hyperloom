@@ -221,6 +221,9 @@ it.
   `graph_mode`, provenance the always-null `model_revision`, and the launch
   line its always-empty `run_log`. See [Upgrade](reference/upgrade.md) for
   the full list.
+- **`TARGET_GPU_TYPE` is no longer read or exported.** **Breaking:** it was
+  always written with `GPU_TYPE`'s value; name the GPU with `--gpu-type` or
+  `GPU_TYPE`. See [Upgrade](reference/upgrade.md).
 - **One knowledge-store configuration.** Hyperloom reads the knowledge store
   through KernelForge's `KnowledgeConfig`; `hyperloom.orchestrator.knowledge.config`
   is gone, and a remote store without `KB_STORE_URL` / `KB_STORE_TOKEN` is

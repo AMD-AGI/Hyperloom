@@ -15,7 +15,7 @@ the workload the session recorded (`TP`, `EP`, `CONC`, `ISL`, `OSL`,
 `--extra-env` pin on the resume that names another value is refused with
 exit 2, naming the recorded and the passed value. The GPU type is the
 label of the card the session reads when the card names its model; otherwise
-`--gpu-type`, then `TARGET_GPU_TYPE`, then `GPU_TYPE`, name it (see
+`--gpu-type`, then `GPU_TYPE`, name it (see
 [GPU card](env-vars-gpu-card.md)).
 
 - **Model / workload shape:** `--model`, `--model-class`, `--framework`,
