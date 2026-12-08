@@ -35,18 +35,12 @@ def _unreadable(error: OSError) -> str:
     "-o",
     required=True,
     type=click.Path(dir_okay=False, path_type=Path),
-    help=(
-        "Where to write the JSON document. An empty raw-logs-not-collected.log is written beside it, "
-        "replacing a file of that name already there."
-    ),
+    help="Where to write the JSON document.",
 )
 def export_runs(log_roots: tuple[Path, ...], output: Path) -> None:
     """Write every run found under the LOG_ROOT directories as one JSON document.
 
-    A run is a plain forge-loop run's forge_experiments directory. Beside the document it also writes
-    raw-logs-not-collected.log, empty, and truncates a file of that name already there. Every Experience links that
-    file as its raw logs: the global KB refuses a complete Experience without raw logs, and the export collects none.
-    Collect the document with `hyperloom-kb-collect --mapping kernelforge-v1 --document <output>`.
+    A run is a plain forge-loop run's forge_experiments directory. Collect the document with `hyperloom-kb-collect --mapping kernelforge-v1 --document <output>`.
     """
 
     from kernelforge.workflows.forge_loop.export.document import normalize, write_document

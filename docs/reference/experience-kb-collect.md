@@ -305,17 +305,9 @@ A round has no plan, so an Experience carries none, and the Analysis Agent's
 report is not collected. A document an earlier `export-runs` wrote may still
 name `plan`, `plan_file` or `analysis_report`; the mapping reads none of them.
 
-Every Experience has a `raw_logs` field, from the document's top-level
-`raw_logs`, and it is intentionally empty for now: it links exactly one 0-byte
-file, `raw-logs-not-collected.log`, and no run logs. The global KB refuses a
-complete Experience without raw logs (HTTP 400
-`a complete Experience requires raw_logs`), and KernelForge's run logs are not
-collected yet. `kernelforge export-runs` writes that file beside its document,
-which names it relative to itself, and collection reads a relative path from
-the document's directory, so the file has to stay beside the document or every
-candidate is skipped. A document without a top-level `raw_logs`, such as one an
-earlier `export-runs` wrote, gives Experiences without raw logs, which the
-global KB refuses: export its runs again before collecting them.
+An Experience carries no raw logs: KernelForge's run logs are not collected
+yet. A top-level `raw_logs` that an earlier `export-runs` wrote into its
+document is not read.
 
 Of the run's own files, an Experience links only the measured kernel and the
 archived diff above, so they are the only ones that go with it to a KB. No `forge-loop.log`, `events.jsonl`, or other archive file does;

@@ -28,9 +28,10 @@ it.
   push`/`pull`/`rebind` are gone, and so are the service routes, export fields
   and log fields that served them. No global KB was deployed. The service
   keeps its database in SQLite only: `HYPERLOOM_KB_DATABASE_URL` and the
-  `kb-service` extra (`psycopg`) are removed. The local service's database
-  moves to version 2 on its first start, keeping its Experiences, labels and
-  exclusions. See [Upgrade](reference/upgrade.md).
+  `kb-service` extra (`psycopg`) are removed, and `kernelforge export-runs`
+  stops writing the empty raw log only the global KB asked for. The local
+  service's database moves to version 2 on its first start, keeping its
+  Experiences, labels and exclusions. See [Upgrade](reference/upgrade.md).
 - **A run without `USER_DATA_PATH` keeps its knowledge base and Forge state in
   its workspace.** **Breaking:** `hyperloom optimize` chose `/workspace/hyperloom`
   (or `<cwd>/session`) for its sessions but never exported it, so the local

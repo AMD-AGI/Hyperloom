@@ -3,8 +3,7 @@ description: >-
   KernelForge forge-loop runs, one Experience per candidate kernel a run archived, which is one per round whatever
   the round's width, each holding the time it was measured against, the reasoning its sessions recorded, the kernel
   it measured, and what KernelForge measured and decided; from the document kernelforge export-runs writes from a
-  run's forge_experiments directory and its forge-loop.log. Each Experience links one empty raw log,
-  raw-logs-not-collected.log, which export-runs writes beside the document.
+  run's forge_experiments directory and its forge-loop.log.
 declaration: kernelforge-run-v1
 producer:
   name: kernelforge
@@ -53,7 +52,6 @@ experience:
   outcome:
     decision: {text: $run.decision}
     candidate_wall_ms: {number: $run.candidate_wall_ms}
-  raw_logs: $doc.raw_logs
   provenance:
     source_ref: {text: $run.unit_id}
     extra:

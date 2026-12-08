@@ -639,6 +639,9 @@ from `.env`; nothing reads them.
   `writes` table, and keeps every Experience, label and exclusion. Experiences pulled earlier now show in `list` and
   `export`. An earlier release refuses the migrated database (`newer than this code's 1`).
 * `include` of an Experience a restore already let back answers `not_excluded` and adds no history entry.
+* `kernelforge export-runs` no longer writes the empty `raw-logs-not-collected.log` or a top-level `raw_logs`, and
+  the `kernelforge-v1` mapping links no raw log. A KernelForge Experience collected under 1.2.1 still holds that
+  empty raw log, so collecting the same run again conflicts (HTTP 409) and leaves the stored one as it is.
 * The service keeps its database in SQLite only: `HYPERLOOM_KB_DATABASE_URL` (a PostgreSQL server) is no longer read,
   and the `kb-service` extra that installed `psycopg` is gone.
 
