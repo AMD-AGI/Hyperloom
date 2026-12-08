@@ -128,6 +128,7 @@ from hyperloom_multibranch.scheduling.prelude import (
     WarmStartSource,
 )
 from hyperloom_multibranch.scheduling.reference import copy_references
+from hyperloom_multibranch.toolbox.quality_reference import session_quality_reference
 from hyperloom_multibranch.scheduling.review import (
     MADE_BY_USER,
     POLL_SECONDS,
@@ -190,7 +191,7 @@ POLICY_VERSIONS = {
 }
 #: The ``policy_versions`` key of the judge prompt's version: :data:`PLAYBOOK_JUDGE_PROMPT_VERSION` in a session that
 #: plays a scheduling playbook, :data:`JUDGE_PROMPT_VERSION` in one that plays none, and their AgentX versions in an
-#: AgentX session.
+#: AgentX session; a scriptable session is judged with the InferenceX prompts.
 JUDGE_PROMPT_KEY = "judge_prompt"
 #: The judge prompt's version by whether the session plays a playbook and by its workload's kind.
 _JUDGE_PROMPT_VERSIONS = {
@@ -198,6 +199,8 @@ _JUDGE_PROMPT_VERSIONS = {
     (True, WorkloadKind.INFERENCEX): PLAYBOOK_JUDGE_PROMPT_VERSION,
     (False, WorkloadKind.AGENTX): AGENTX_JUDGE_PROMPT_VERSION,
     (True, WorkloadKind.AGENTX): AGENTX_PLAYBOOK_JUDGE_PROMPT_VERSION,
+    (False, WorkloadKind.SCRIPTABLE): JUDGE_PROMPT_VERSION,
+    (True, WorkloadKind.SCRIPTABLE): PLAYBOOK_JUDGE_PROMPT_VERSION,
 }
 #: The ``policy_versions`` key of the RSI lesson pool's digest as the specialists' recall read it, empty for no pool:
 #: two sessions of one build that were shown different past lessons differ here.
@@ -343,6 +346,7 @@ class Session:
             self._open_integration,
             self._integrator.replay_champion,
             profiler.profile_root,
+            session_quality_reference(self._layout.toolbox, self._settings.workload.kind),
         )
         return Prelude(self._context, prelude_services, warm_start=warm_start)
 
@@ -427,9 +431,9 @@ class Session:
         return await self._run_and_close(work, ending, budget, hard_stop)
 
     async def conc_sweep(self, plan: SweepPlan, deadline_unix: float | None = None) -> dict[str, Any]:
-        """Sweep the closed session's root and the commit FINAL chose over ``plan``'s points on this session's toolbox,
-        which takes up and withdraws what an earlier run left in its log first; a stop signal ends the sweep, and the
-        toolbox is released however it ends."""
+        """Sweep the closed session's root, and the commit FINAL chose where ``plan`` names one, over ``plan``'s points
+        on this session's toolbox, which takes up and withdraws what an earlier run left in its log first; a stop signal
+        ends the sweep, and the toolbox is released however it ends."""
 
         baseline = await self._blackboard.baseline()
         longest = longest_root_test_seconds(await self._blackboard.snapshot()) or 0.0

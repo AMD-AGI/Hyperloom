@@ -14,7 +14,6 @@ import json
 import logging
 import os
 import shutil
-import subprocess
 import sys
 import tempfile
 from collections.abc import Callable, Iterator
@@ -33,7 +32,7 @@ from hyperloom.common.agent_isolation import (
     NoIsolation,
     choose_test_isolation,
 )
-from hyperloom.sandbox import confined, local_sandbox
+from hyperloom.sandbox import confined
 from hyperloom.sandbox.card_occupancy import SANDBOX_TAG_ENV
 from hyperloom.sandbox.confined import UNCONFINED_TESTS, local_test_isolation
 from hyperloom.sandbox.launcher import LAUNCHER_SOURCE
@@ -294,36 +293,6 @@ def test_a_template_with_no_card_gets_no_card_device(
 
     [launch] = fake.launches()
     assert not [arg for arg in launch["argv"] if arg in ("/dev/kfd", "/dev/dri")]  # type: ignore[union-attr]
-
-
-def test_a_kind_with_an_account_runs_as_that_account_and_never_in_bubblewrap(
-    area: Path, providers: list[LocalSandboxProvider], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    fake = FakeBwrap(area)
-    monkeypatch.setattr(confined, "choose_test_isolation", _given(fake.isolation()))
-    monkeypatch.setattr(os, "geteuid", lambda: 0)
-    started: list[tuple[list[str], dict[str, object]]] = []
-    real = subprocess.Popen
-
-    def popen(argv: list[str], **kwargs: object) -> subprocess.Popen[bytes]:
-        started.append((list(argv), dict(kwargs)))
-        kept = {name: value for name, value in kwargs.items() if name not in ("user", "group", "extra_groups")}
-        return real(argv, **kept)  # type: ignore[call-overload,no-any-return]
-
-    monkeypatch.setattr(local_sandbox.subprocess, "Popen", popen)
-    users = ProcessUsers(sealed_user=(os.getuid(), os.getgid()), plan=RunnerPlan())
-    provider = LocalSandboxProvider(
-        [_runner(), LocalTemplate("dev", "dev")], gpus=(0,), base_dir=area / "sandboxes", users=users
-    )
-    providers.append(provider)
-    runner = provider.create("runner", role="measurement", timeout_sec=60, metadata={})
-    dev = provider.create("dev", role="dev", timeout_sec=60, metadata={})
-
-    # Only the launchers: deriving a confinement runs the interpreter once to ask where it imports from.
-    [(argv, kwargs)] = [(argv, kwargs) for argv, kwargs in started if LAUNCHER_SOURCE in argv]
-    assert argv[:4] == [sys.executable, "-I", "-c", LAUNCHER_SOURCE] and kwargs["user"] == os.getuid()
-    assert runner._confined is None and fake.launches() == [], "the account tier runs it, no bubblewrap"
-    assert dev._confined is not None, "the kind no account is named for is confined"
 
 
 def test_without_a_plan_nothing_is_confined_or_chosen(

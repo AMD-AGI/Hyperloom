@@ -974,6 +974,48 @@ def test_materialize_profile_sglang_drops_graph_capture_flag_when_eager(
     assert "--enable-profile-cuda-graph" not in extra.split(), extra
 
 
+def test_materialize_profile_sglang_drops_graph_capture_flag_when_both_graphs_are_disabled(
+    tmp_path,
+    monkeypatch,
+):
+    import yaml
+
+    _clear_workload_env(monkeypatch)
+    src = _profile_yaml(
+        tmp_path,
+        "sglang",
+        {"CONC": 32, "ISL": 256, "OSL": 1024, "EXTRA_SGLANG_ARGS": "--enable-profile-cuda-graph"},
+    )
+    out = materialize_benchmark_config(
+        src,
+        tmp_path,
+        launch=LaunchLayer(extra_server_args="--disable-decode-cuda-graph --disable-prefill-cuda-graph"),
+    )
+    extra = yaml.safe_load(out.read_text())["benchmark"]["envs"]["EXTRA_SGLANG_ARGS"]
+    assert "--enable-profile-cuda-graph" not in extra.split(), extra
+
+
+def test_materialize_profile_sglang_keeps_graph_capture_flag_with_one_graph_disabled(
+    tmp_path,
+    monkeypatch,
+):
+    import yaml
+
+    _clear_workload_env(monkeypatch)
+    src = _profile_yaml(
+        tmp_path,
+        "sglang",
+        {"CONC": 32, "ISL": 256, "OSL": 1024, "EXTRA_SGLANG_ARGS": "--enable-profile-cuda-graph"},
+    )
+    out = materialize_benchmark_config(
+        src,
+        tmp_path,
+        launch=LaunchLayer(extra_server_args="--disable-prefill-cuda-graph"),
+    )
+    extra = yaml.safe_load(out.read_text())["benchmark"]["envs"]["EXTRA_SGLANG_ARGS"]
+    assert "--enable-profile-cuda-graph" in extra.split(), extra
+
+
 def test_materialize_profile_sglang_keeps_graph_capture_flag_without_eager(
     tmp_path,
     monkeypatch,
@@ -1463,6 +1505,36 @@ def test_upstream_sglang_capture_directory_passes_health_check(tmp_path):
     assert row["detail"]["capture_dir"] == str(capture)
     assert health["capture_traces_present"] is True
     assert not any("subdirectory missing" in issue for issue in health["issues"])
+
+
+def test_empty_capture_traces_dir_beside_a_populated_one_passes_health_check(tmp_path):
+    from hyperloom.orchestrator.actions.executors import profile as pf
+
+    (tmp_path / "capture_traces").mkdir()
+    capture = _capture_trace_dir(
+        tmp_path,
+        cpu_ops=10,
+        with_input_dims=10,
+        dirname="graph_capture_profile",
+    )
+    health = pf._validate_trace_structure(tmp_path, "sglang")
+
+    row = _check_row(health, pf.CHECK_CAPTURE_TRACES_PRESENT)
+    assert row["status"] == "passed"
+    assert row["detail"]["capture_dir"] == str(capture)
+    assert _check_row(health, pf.CHECK_CAPTURE_INPUT_DIMS)["status"] == "passed"
+    assert not any("exists but is empty" in issue for issue in health["issues"])
+
+
+def test_capture_dirs_that_are_all_empty_still_fail_the_health_check(tmp_path):
+    from hyperloom.orchestrator.actions.executors import profile as pf
+
+    (tmp_path / "capture_traces").mkdir()
+    (tmp_path / "graph_capture_profile").mkdir()
+    health = pf._validate_trace_structure(tmp_path, "sglang")
+
+    assert _check_row(health, pf.CHECK_CAPTURE_TRACES_PRESENT)["status"] == "failed"
+    assert any("capture_traces/ exists but is empty" in issue for issue in health["issues"])
 
 
 @pytest.mark.asyncio
