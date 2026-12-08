@@ -561,8 +561,6 @@ class SharedState(
     # Research scout bookkeeping; master switch ``--no-research-scout``.
     research_scout_enabled: bool = True
     research_scout_interval: int = 3
-    # Master switch for advisory "External target gap" prompt block (``--no-target-advisory``); never gates Objective.
-    target_advisory_enabled: bool = True
     # Master switch for sedimenting KEEP/REVERT provenance into the persistent recipe; off => recipe stays ephemeral.
     recipe_sediment_enabled: bool = True
     # Round id of last scout dispatch so K-round re-dispatch fires once per qualifying round.

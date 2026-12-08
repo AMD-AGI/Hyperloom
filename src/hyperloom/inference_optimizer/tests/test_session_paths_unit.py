@@ -93,22 +93,15 @@ def test_enablement_round_dir_refuses_an_unusable_id(task_id):
         sp.enablement_round_dir(SD, task_id)
 
 
-def test_research_and_competitor_paths():
+def test_research_hint_paths():
     assert sp.research_hints_md(SD).name == "research_hints.md"
     assert sp.research_hints_json(SD).name == "research_hints.json"
-    assert sp.competitor_target_json(SD).name == "competitor_target.json"
 
 
 def test_agent_paths():
     assert sp.agent_dir(SD, "orchestration") == SD / "agents" / "orchestration"
     assert sp.agent_prompt_snapshot(SD, "kernel_agent", macro_cycle=0).name == "system_prompt.snapshot.md"
     assert sp.agent_mcp_setup_path(SD, "orchestration").name == "mcp_setup.json"
-
-
-def test_target_analysis_paths():
-    assert sp.target_analysis_dir(SD) == SD / "target_analysis"
-    assert sp.target_baseline_json(SD).name == "target_baseline.json"
-    assert sp.target_analysis_report_md(SD).name == "target_analysis_report.md"
 
 
 def test_recipe_snapshot_paths():

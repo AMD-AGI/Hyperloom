@@ -101,9 +101,6 @@ PACKAGE_GLOBS: tuple[str, ...] = (
     "reports/sbd_v6/timeline/*.json",
     "reports/sbd_v6/write_warnings.jsonl",
     "reports/trace/*.jsonl",
-    # ── target analysis ───────────────────────────────────────────────
-    "target_analysis/target_baseline.json",
-    "target_analysis/target_analysis_report.md",
     # ── coordinator DB ────────────────────────────────────────────────
     "storage/coordinator.db",
     # ── trace digests (one <ts>_<id> subdir per analysis run) ─

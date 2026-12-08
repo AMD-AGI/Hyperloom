@@ -217,7 +217,6 @@ _ADVISORY_BLOCKS: tuple[_AdvisoryRow, ...] = (
     ("=== Warm start (Recipe KB T0) ===", lambda c: c.shared_state.to_warm_start_summary()),
     ("=== Current gaps ===", lambda c: c.shared_state.to_gaps_summary()),
     (None, lambda c: c._specialist_findings_block()),
-    ("=== External target gap (advisory) ===", lambda c: c.target_gap_advisory_block()),
     ("=== Priors-match (advisory ordering) ===", lambda c: c._priors_match_advisory_block()),
     ("=== Intervention mix (telemetry) ===", lambda c: c.shared_state.to_intervention_mix_summary()),
     ("=== Bottleneck redirect (advisory) ===", lambda c: c._bottleneck_redirect_advisory_block()),
@@ -798,26 +797,6 @@ class ConversationCollaborator(CoordinatorCollaborator):
             lines.extend(f"  {name}: prior gain {g:+.2f}% < {keep:.2f}%" for name, g in below_bar[:5])
         return "\n".join(lines)
 
-    def _current_target_gap(self) -> dict[str, Any] | None:
-        """Current-best vs the competitor target; None when the advisory is off or no target is set."""
-        if not self.shared_state.target_advisory_enabled:
-            return None
-        from hyperloom.inference_optimizer.baseline_comparison import research_hints as _research_hints
-
-        target = _research_hints.load_competitor_target(self.session_dir)
-        return _research_hints.gap_for_state(target, self.shared_state) if target else None
-
-    def target_gap_advisory_block(self) -> str:
-        """Build the advisory \"External target gap\" prompt block (current-best vs competitor target; never gates)."""
-        from hyperloom.inference_optimizer.baseline_comparison import research_hints as _research_hints
-
-        return _research_hints.full_gap_summary(self._current_target_gap())
-
-    def _current_primary_gap(self) -> str | None:
-        """Resolve latency/throughput; None when advisory is off or no competitor target is set."""
-        gap = self._current_target_gap()
-        return str((gap or {}).get("primary_gap") or "").strip() or None
-
     def _recent_proposed_variants(
         self,
         *,
@@ -889,16 +868,10 @@ class ConversationCollaborator(CoordinatorCollaborator):
         return "\n".join(lines)
 
     def _priors_match_advisory_block(self) -> str:
-        """Flag recently proposed variants aligning with proven priors / dominant external gap (advisory ordering)."""
-        from hyperloom.inference_optimizer.baseline_comparison import research_hints as _research_hints
+        """Flag recently proposed variants aligning with proven priors (advisory ordering)."""
+        from hyperloom.inference_optimizer.session import research_hints as _research_hints
 
         variants = self._recent_proposed_variants()
         if not variants:
             return ""
-        hints = _research_hints.load_hints(self.session_dir)
-        primary_gap = self._current_primary_gap()
-        return _research_hints.priors_match_summary(
-            variants,
-            hints,
-            primary_gap=primary_gap,
-        )
+        return _research_hints.priors_match_summary(variants, _research_hints.load_hints(self.session_dir))

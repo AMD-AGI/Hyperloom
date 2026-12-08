@@ -53,8 +53,6 @@ def _build_session(sd: Path) -> None:
     _write(sd / "reports" / "sbd_v6" / "write_warnings.jsonl", "{}\n")
     _write(sd / "reports" / "trace" / "decision_trace.jsonl", "{}\n")
     _write(sd / "reports" / "trace" / "llm_calls.jsonl", "{}\n")
-    _write(sd / "target_analysis" / "target_baseline.json", "{}")
-    _write(sd / "target_analysis" / "target_analysis_report.md", "# t")
     _write(sd / "storage" / "coordinator.db", "sqlite")
     # a trace digest run under a dynamic <ts>_<id> path
     digest = sd / "kernel-agent" / "runs" / "trace_digest" / "20260609T012416_abc"
@@ -109,8 +107,6 @@ def test_package_includes_curated_excludes_noise(tmp_path: Path, dest: Path) -> 
         "reports/sbd_v6/write_warnings.jsonl",
         "reports/trace/decision_trace.jsonl",
         "reports/trace/llm_calls.jsonl",
-        "target_analysis/target_baseline.json",
-        "target_analysis/target_analysis_report.md",
         "storage/coordinator.db",
         "kernel-agent/runs/trace_digest/20260609T012416_abc/digest.md",
         "kernel-agent/runs/trace_digest/20260609T012416_abc/trace_digest.json",

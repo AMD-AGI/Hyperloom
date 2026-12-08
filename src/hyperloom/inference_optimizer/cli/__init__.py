@@ -58,7 +58,6 @@ from .bootstrap import (
     resolve_session_base,
     resume_gpu_power_settings,
     SettledLaunch,
-    warn_without_target_gpu,
 )
 from hyperloom.orchestrator.actions.executors._aiter_jit import clean_stale_aiter_locks
 from hyperloom.common.launch_info import LaunchInfo, emit_launch_info
@@ -912,8 +911,6 @@ async def _run_optimize(args: argparse.Namespace) -> int:
         macro_cycle=_initial_macro_cycle,
     )
     _print_backend_banner(args, backends, lineup)
-
-    warn_without_target_gpu(args)
 
     stop_reason: str | None = None
     try:

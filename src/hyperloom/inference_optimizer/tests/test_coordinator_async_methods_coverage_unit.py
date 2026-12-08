@@ -324,7 +324,6 @@ _ORCHESTRATION_ADVISORIES = (
     ("=== Warm start (Recipe KB T0) ===", "shared_state", "to_warm_start_summary"),
     ("=== Current gaps ===", "shared_state", "to_gaps_summary"),
     (None, "conversation", "_specialist_findings_block"),
-    ("=== External target gap (advisory) ===", "conversation", "target_gap_advisory_block"),
     ("=== Priors-match (advisory ordering) ===", "conversation", "_priors_match_advisory_block"),
     ("=== Intervention mix (telemetry) ===", "shared_state", "to_intervention_mix_summary"),
     ("=== Bottleneck redirect (advisory) ===", "conversation", "_bottleneck_redirect_advisory_block"),
@@ -432,66 +431,14 @@ async def test_trajectory_reviewer_task_is_seeded_without_a_digest_when_the_dige
     assert _error_messages(caplog) == ["Coordinator: trajectory review digest failed"]
 
 
-def test_primary_gap_lookup_failure_propagates(coord: Coordinator, monkeypatch) -> None:
-    from hyperloom.inference_optimizer.baseline_comparison import research_hints as rh
-
-    monkeypatch.setattr(rh, "load_competitor_target", _unreadable("target unreadable"))
-    coord.shared_state.target_advisory_enabled = True
-
-    with pytest.raises(RuntimeError, match="target unreadable"):
-        coord.conversation._current_primary_gap()
-
-
-@pytest.mark.parametrize("failing", ["load_hints", "load_competitor_target"])
-def test_priors_match_advisory_failure_propagates(coord: Coordinator, monkeypatch, failing: str) -> None:
-    from hyperloom.inference_optimizer.baseline_comparison import research_hints as rh
+def test_priors_match_advisory_failure_propagates(coord: Coordinator, monkeypatch) -> None:
+    from hyperloom.inference_optimizer.session import research_hints as rh
 
     monkeypatch.setattr(coord.conversation, "_recent_proposed_variants", lambda: [{"name": "v"}])
-    monkeypatch.setattr(rh, "load_hints", lambda _session_dir: {})
-    monkeypatch.setattr(rh, "load_competitor_target", lambda _session_dir: None)
-    monkeypatch.setattr(rh, failing, _unreadable("hints unreadable"))
-    coord.shared_state.target_advisory_enabled = True
+    monkeypatch.setattr(rh, "load_hints", _unreadable("hints unreadable"))
 
     with pytest.raises(RuntimeError, match="hints unreadable"):
         coord.conversation._priors_match_advisory_block()
-
-
-# -- advisory blocks -------------------------------------------------------
-def test_no_target_advisory_withholds_the_target_gap(coord: Coordinator, monkeypatch) -> None:
-    from hyperloom.inference_optimizer.baseline_comparison import research_hints as rh
-
-    monkeypatch.setattr(rh, "load_competitor_target", lambda _sd: {"name": "comp"})
-    monkeypatch.setattr(rh, "gap_analysis", lambda *a, **k: {"primary_gap": "throughput"})
-    coord.shared_state.current_best = {"tput": 1000.0, "tpot_mean_ms": 5.0}
-    coord.shared_state.target_advisory_enabled = False
-    assert coord.conversation.target_gap_advisory_block() == ""
-    assert coord.conversation._current_primary_gap() is None
-
-
-# -- _harvest_specialist_findings -----------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_harvest_specialist_findings_does_not_persist_llm_competitor_target(coord: Coordinator) -> None:
-    """LLM-authored competitor numbers must never be persisted as a consumable competitor target."""
-    from hyperloom.inference_optimizer.session import session_paths
-    from hyperloom.inference_optimizer.baseline_comparison import research_hints
-
-    await coord.specialist_dispatch._harvest_specialist_findings(
-        {
-            "new_findings": [{"what": "try mtp", "source": "https://pr/1"}],
-            "competitor_target": {
-                "gpu": "b200",
-                "model": "m",
-                "per_conc": [
-                    {"conc": 64, "tput_per_gpu": 999999.0, "source": "some blog"},
-                ],
-            },
-        }
-    )
-
-    assert not session_paths.competitor_target_json(coord.session_dir).exists()
-    assert research_hints.load_competitor_target(coord.session_dir) is None
 
 
 # -- _handle_escalate_strategy_change --------------------------------------
@@ -812,52 +759,6 @@ async def test_compose_prompt_time_only_objective_leaves_no_gap(coord: Coordinat
     coord.shared_state.cumulative_gain_validated = 5.0
     text = (await coord.conversation.compose_prompt()).text
     assert "target_gap_pct=0.00" in text
-
-
-# -- advisory blocks enabled paths -----------------------------------------
-def test_target_gap_advisory_enabled(coord: Coordinator, monkeypatch) -> None:
-    from hyperloom.inference_optimizer.baseline_comparison import research_hints as rh
-
-    monkeypatch.setattr(rh, "load_competitor_target", lambda _sd: {"name": "comp"})
-    monkeypatch.setattr(rh, "gap_analysis", lambda *a, **k: {"primary_gap": "throughput"})
-    monkeypatch.setattr(rh, "full_gap_summary", lambda g: "GAP-SUMMARY")
-    coord.shared_state.target_advisory_enabled = True
-    coord.shared_state.current_best = {"tput": 1000.0, "tpot_mean_ms": 5.0}
-    coord.shared_state.tp = 1
-    coord.shared_state.conc = 64
-    assert coord.conversation.target_gap_advisory_block() == "GAP-SUMMARY"
-    assert coord.conversation._current_primary_gap() == "throughput"
-
-
-def test_agentx_advisory_and_primary_gap_share_accepted_state(coord: Coordinator, monkeypatch) -> None:
-    from hyperloom.inference_optimizer.baseline_comparison import research_hints as rh
-
-    target = {
-        "benchmark_mode": "agentx",
-        "throughput_basis": "total_token_throughput_per_gpu",
-        "per_conc": [
-            {"conc": 4, "tput_per_gpu": 800.0, "e2e_norm_intvty_p90": 20.0, "benchmark_id": "2", "source": "api"}
-        ],
-    }
-    monkeypatch.setattr(rh, "load_competitor_target", lambda _sd: target)
-    state = coord.shared_state
-    state.benchmark_mode = "agentx"
-    state.current_best = {"total_throughput": 800.0, "e2e_norm_intvty_p90": 5.0}
-    state.tp = 2
-    state.conc = 4
-    text = coord.conversation.target_gap_advisory_block()
-    assert "total throughput/GPU gap vs target: +50.0%" in text
-    assert "E2E normalized interactivity P90 gap vs target: +75.0%" in text
-    assert coord.conversation._current_primary_gap() == "latency"
-
-
-def test_target_gap_advisory_no_target(coord: Coordinator, monkeypatch) -> None:
-    from hyperloom.inference_optimizer.baseline_comparison import research_hints as rh
-
-    monkeypatch.setattr(rh, "load_competitor_target", lambda _sd: None)
-    coord.shared_state.target_advisory_enabled = True
-    assert coord.conversation.target_gap_advisory_block() == ""
-    assert coord.conversation._current_primary_gap() is None
 
 
 # -- promote_warm_replay --------------------------------------------------

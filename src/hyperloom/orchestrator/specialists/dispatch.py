@@ -333,13 +333,8 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
             if _dirs:
                 params["source_hint_directories"] = list(_dirs)
 
-        if "target_gap_notes" not in params:
-            _gap_notes = self._coord.conversation.target_gap_advisory_block()
-            if _gap_notes:
-                params["target_gap_notes"] = _gap_notes
-
         if "research_hints" not in params:
-            from hyperloom.inference_optimizer.baseline_comparison import research_hints as _research_hints
+            from hyperloom.inference_optimizer.session import research_hints as _research_hints
 
             _hints_block = _research_hints.summarise_for_prompt(self.session_dir)
             if _hints_block:
@@ -831,15 +826,10 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
     async def _harvest_specialist_findings(self, done_payload: dict[str, Any]) -> None:
         """Persist a specialist round's sourced findings as research hints.
 
-        Any ``competitor_target`` numbers emitted are intentionally ignored here:
-        measured competitor baselines are sourced from InferenceX, not authored
-        by specialists, so LLM-written numbers must never be persisted as a
-        consumable target.
-
         Args:
             done_payload: The completed specialist task payload.
         """
-        from hyperloom.inference_optimizer.baseline_comparison import research_hints as _research_hints
+        from hyperloom.inference_optimizer.session import research_hints as _research_hints
 
         hints = done_payload.get("new_findings") or []
         if not isinstance(hints, list):

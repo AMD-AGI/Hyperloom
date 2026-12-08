@@ -105,17 +105,9 @@ transition itself.
 
 PRELUDE establishes the session baseline:
 
-1. `target_analysis` writes the reference summary and source-backed
-   `competitor_target.json`. With no external GPU configured, it writes a
-   no-target marker and clears the competitor target. Advisory and final-report
-   comparisons read the same target file; missing targets remain unavailable.
-   AgentX uses accepted `current_best` metrics, normalized by `state.tp` and
-   matched at `state.conc`, without rereading benchmark artifacts.
-   `--no-target-advisory` disables prompt hints, not the final comparison.
-   External references never change Objective, scoring, or KEEP/REVERT.
-2. `baseline` measures the starting throughput and records the benchmark
+1. `baseline` measures the starting throughput and records the benchmark
    invocation needed to reproduce it.
-3. `roofline` or `profile` captures the first performance analysis.
+2. `roofline` or `profile` captures the first performance analysis.
    `roofline` is the preferred composite path when enabled; it wraps
    profiling, trace analysis, and snapshot publication.
 
@@ -148,7 +140,7 @@ revalidation window is closed, and all in-flight enablement work is drained.
 It exits terminally on `server_argv_invalid`, `environment_fault`, or
 `enablement_attempts_exhausted` (eight consecutive failed rounds).
 
-Only the enablement lane authors rounds here; the LLM proposes `target_analysis`.
+Only the enablement lane authors rounds here; the LLM proposes no action.
 A round that reaches its executor after the lane stopped taking rounds is skipped.
 
 A KEEP or an advance ends the held round whoever authored it, since the wall

@@ -864,6 +864,34 @@ skills run Docker on the current host. To run Docker on another host, add
 does not write. To run on a Slurm node,
 allocate it yourself and follow [Install](../install/install.md) on that node.
 
+### Required: `--compare-against-gpu` and the external GPU comparison are removed
+
+`hyperloom optimize` no longer compares a session with an InferenceX reference
+GPU. `--compare-against-gpu`, `--target-advisory` and `--no-target-advisory`
+are gone, and passing any of them fails with `unrecognized arguments`: drop
+them from your launchers. `INFERENCEX_BASE_URL`, `INFERENCEX_TIMEOUT_SEC` and
+`INFERENCEX_MAX_ATTEMPTS` are no longer read; drop them from `.env`.
+
+* The `target_analysis` action is gone. PRELUDE offers only `baseline`,
+  ENABLEMENT offers the orchestrator no action, and a delegated
+  `target_analysis` is refused as `phase_incompatible`. The workflow-evaluation
+  contract drops it from its action lists, and new sessions stamp the contract
+  digest `a4f50af3290db98a1c093281f3dca1a873cbd109505b211ce2c15b9326d81b20`.
+* A session no longer writes `target_analysis/target_baseline.json`,
+  `target_analysis/target_analysis_report.md` or `competitor_target.json`, and
+  the session package no longer collects them. `final.json` no longer has
+  `external_baseline`, and `final.md` no longer has an External baseline
+  section. `state.json` drops `target_advisory_enabled`.
+* The orchestration prompt no longer carries `=== External target gap
+  (advisory) ===`, specialist prompts no longer carry the target gap, and a
+  `=== Priors-match (advisory ordering) ===` row no longer says
+  `aligns-with-latency-gap`; it lists only the research hints a variant matches.
+* `hyperloom.inference_optimizer.baseline_comparison` and
+  `hyperloom.orchestrator.actions.executors.TargetAnalysisExecutor` are
+  removed. The research scout's hints, still written to `research_hints.md` and
+  `research_hints.json`, moved to
+  `hyperloom.inference_optimizer.session.research_hints`.
+
 ## Upgrading from 1.2.0
 
 ### Required: finish sessions started by 1.2.0 before upgrading

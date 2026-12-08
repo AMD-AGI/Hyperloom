@@ -225,7 +225,7 @@ def research_hints_md(session_dir: Path) -> Path:
 
 
 def research_hints_json(session_dir: Path) -> Path:
-    """``<sd>/research_hints.json`` — structured mirror of the research hints (machine-readable; advisory gap-scoring reads this)."""
+    """``<sd>/research_hints.json`` — structured mirror of the research hints (machine-readable)."""
     return Path(session_dir) / "research_hints.json"
 
 
@@ -253,11 +253,6 @@ def next_forge_attempt_dir(session_dir: Path, macro_cycle: int) -> Path:
             except ValueError:
                 continue
     return forge_attempt_dir(session_dir, macro_cycle, highest + 1)
-
-
-def competitor_target_json(session_dir: Path) -> Path:
-    """``<sd>/competitor_target.json`` — LLM-authored competitor target numbers (each per-concurrency entry carries its own source)."""
-    return Path(session_dir) / "competitor_target.json"
 
 
 # Per-agent artefacts
@@ -294,22 +289,6 @@ def agent_mcp_setup_path(session_dir: Path, role: str) -> Path:
     return agent_dir(session_dir, role) / "mcp_setup.json"
 
 
-# External baseline comparison artefacts.
-def target_analysis_dir(session_dir: Path) -> Path:
-    """``<sd>/target_analysis/`` — external baseline artefacts."""
-    return Path(session_dir) / "target_analysis"
-
-
-def target_baseline_json(session_dir: Path) -> Path:
-    """Compute the path to the machine-readable target ``BaselineSummary``."""
-    return target_analysis_dir(session_dir) / "target_baseline.json"
-
-
-def target_analysis_report_md(session_dir: Path) -> Path:
-    """Compute the path to the short human-readable target-analysis note."""
-    return target_analysis_dir(session_dir) / "target_analysis_report.md"
-
-
 # recipe-snapshot per-session bookkeeping.
 def recipe_snapshot_dir(session_dir: Path) -> Path:
     """Compute ``<sd>/runtime/recipe_snapshot/``, the dispatcher bookkeeping root."""
@@ -341,7 +320,6 @@ __all__ = [
     "agent_mcp_setup_path",
     "agent_prompt_snapshot",
     "breakdown_parts_dir",
-    "competitor_target_json",
     "conversations_path",
     "decision_trace_path",
     "gemm_tuning_steps_path",
@@ -367,9 +345,6 @@ __all__ = [
     "sbd_v6_timeline_event_path",
     "sbd_v6_write_warnings_path",
     "state_path",
-    "target_analysis_dir",
-    "target_analysis_report_md",
-    "target_baseline_json",
     "trace_dir",
     "trajectory_dir",
 ]

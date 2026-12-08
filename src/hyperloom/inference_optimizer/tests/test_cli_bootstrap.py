@@ -45,7 +45,6 @@ def _args(**overrides):
         no_framework_agent=True,
         research_scout=False,
         research_scout_interval=0,
-        target_advisory=False,
         recipe_sediment=False,
         enable_conc_sweep=True,
         conc_sweep_concs=(1, 4, 8),
