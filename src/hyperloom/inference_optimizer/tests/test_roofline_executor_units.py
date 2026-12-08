@@ -489,12 +489,15 @@ def test_resolve_framework_prefers_params(monkeypatch):
     assert exe._resolve_framework(ctx) == "sglang"
 
 
-def test_the_framework_env_outranks_shared_state(monkeypatch):
-    """Without a framework param, FRAMEWORK in the environment names the stack ahead of shared_state.framework."""
+def test_without_a_framework_param_the_session_state_names_the_stack(monkeypatch):
+    """Without a framework param, the session's own record names the stack; ``FRAMEWORK`` only stands in when the
+    state records none."""
     monkeypatch.setenv("FRAMEWORK", "vllm")
     state = _state()
-    state.framework = "atom"
     ctx = _ctx(params={"base_extra_args": ""})
+    state.framework = "atom"
+    assert RooflineExecutor(shared_state=state)._resolve_framework(ctx) == "atom"
+    state.framework = ""
     assert RooflineExecutor(shared_state=state)._resolve_framework(ctx) == "vllm"
 
 
