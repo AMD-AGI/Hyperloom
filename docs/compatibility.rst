@@ -50,7 +50,7 @@ The following table lists the minimum requirements for running Hyperloom.
 +---------------------+--------------------------------------------------------+
 | Python              | >= 3.10                                                |
 +---------------------+--------------------------------------------------------+
-| Inference Framework | SGLang (>= 0.5.12), vLLM (>= 0.21.0),                  |
+| Inference Framework | SGLang (>= 0.5.14), vLLM (>= 0.21.0),                  |
 |                     | ATOM (preinstalled or setup-installed; see below),     |
 |                     | llama.cpp (built from your checkout; see below),       |
 |                     | plus ``custom``                                        |
@@ -163,9 +163,9 @@ mirror, set the registry prefix accordingly.
 
    * - Image
      - GPU
-   * - ``lmsysorg/sglang-rocm:v0.5.23-rocm10-mi30x-20261111``
+   * - ``lmsysorg/sglang-rocm:v1.0.0-rocm10-mi30x-20261206``
      - MI300X / MI325X
-   * - ``lmsysorg/sglang-rocm:v0.5.23-rocm10-mi35x-20261111``
+   * - ``lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261206``
      - MI355X
    * - ``vllm/vllm-openai-rocm:v0.34.0-rocm100``
      - MI300X / MI325X / MI355X; Radeon (gfx1201, gfx1100, gfx1151)
@@ -251,8 +251,8 @@ end-to-end validation of every stack.
      - ROCm build matching the host ROCm
      - Preinstalled by the operator; not managed by Hyperloom.
    * - SGLang
-     - 0.5.23 (rocm10), pinned to commit ``297e54fd105e``
-     - Recommended ``docker`` stack uses the ``lmsysorg/sglang-rocm:v0.5.23-rocm10-*`` images above (ROCm 10.0 user space). ``SGLANG_REF`` is the ``v0.5.23`` release commit (peeled from the tag object). Through 0.5.18 the HIP extra pinned ``compressed-tensors==0.15.0``, which caps torch below 2.11 and therefore cannot resolve at all against a ROCm 10 stack; 0.5.19 moved that dependency into ``runtime_common`` unpinned, leaving the installer's ROCm torch constraint as the version pip solves for. Bare-metal installs on ROCm 10 take the source-install path; on ROCm 7.2.x hosts, ``SGLANG_ROCM_EXTRA=rocm724`` still selects the AMD wheel index.
+     - 1.0.0 (rocm10), pinned to commit ``168f85b3a1d8``
+     - Recommended ``docker`` stack uses the ``lmsysorg/sglang-rocm:v1.0.0-rocm10-*`` images above (ROCm 10.0 user space). ``SGLANG_REF`` is the ``v1.0.0`` release commit (peeled from the tag object). Through 0.5.18 the HIP extra pinned ``compressed-tensors==0.15.0``, which caps torch below 2.11 and therefore cannot resolve at all against a ROCm 10 stack; 0.5.19 moved that dependency into ``runtime_common`` unpinned, leaving the installer's ROCm torch constraint as the version pip solves for. Bare-metal installs on ROCm 10 take the source-install path; on ROCm 7.2.x hosts, ``SGLANG_ROCM_EXTRA=rocm724`` still selects the AMD wheel index.
    * - vLLM
      - v0.34.0 source build, pinned to commit ``62d4bc3c7e33``, on ROCm 10; isolated venv
      - On ROCm 7.2.x, installs ``vllm==VLLM_VERSION+VLLM_ROCM_VARIANT`` from the wheels.vllm.ai pip index on Ubuntu 24.04+. vLLM's ROCm wheel pins its own torch, so it installs into a dedicated venv (``--framework-env isolated``, the default for vLLM) and never touches the host torch. vLLM 0.34.0 publishes only a ROCm 10 wheel (``rocm100``), so with the defaults this route stops before any change; ``VLLM_VERSION=0.33.0 VLLM_ROCM_VARIANT=rocm72`` installs ``vllm==0.33.0+rocm72`` instead. On ROCm 10 (``torch.version.hip`` 7.15) the installer checks out ``VLLM_SOURCE_REF`` (the ``v0.34.0`` release commit) into ``VLLM_ROOT`` (default ``/opt/hyperloom/vllm``) and builds it into ``VLLM_VENV_ROOT`` as a system-site-packages venv over the host ROCm torch. The source route requires ``--framework-env isolated``, ``git``, ``gcc``/``g++`` >= 11.3, ``cmake`` >= 3.26.1, ``ninja``, ``hipcc`` and the ROCm devel headers, installs AITER into the same venv when it is not already importable, and writes ``VLLM_ROCM_USE_AITER=1`` to ``.env`` when ``aiter`` imports. ``VLLM_INSTALL_METHOD`` (``auto``, ``wheel``, ``source``) can only confirm the detected route; a ROCm stack other than 7.2.x or 10 is rejected.
@@ -263,7 +263,7 @@ from source against the host ROCm, matching the ROCm 10 user space of the
 only install a release that has a ``rocm72`` wheel, which 0.34.0 does not; the SGLang stack
 installs from the ROCm 7.2.4 AMD wheel index when a host stays on ROCm 7.2.x;
 the recommended SGLang ``docker`` stack uses the two
-``lmsysorg/sglang-rocm:v0.5.23-rocm10-*`` images (ROCm 10.0). ``docker`` mode is still
+``lmsysorg/sglang-rocm:v1.0.0-rocm10-*`` images (ROCm 10.0). ``docker`` mode is still
 the preferred route for a pre-validated stack, since the images also pin the
 surrounding torch, Triton, and AITER builds.
 

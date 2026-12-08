@@ -23,6 +23,7 @@ from hyperloom.measure.jit.native.needs import EnvEntry, EnvRoot
 from hyperloom.measure.points import AcceptedMeasurement
 from hyperloom.measure.tests._recipes import IMAGE, PREFIX, git_patch, put_patch, recipe_with
 from hyperloom.measure.tests.hosted_fixtures import make_rig, point_yaml
+from hyperloom_common.gpu_card import GpuCard
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind
 from hyperloom_multibranch.toolbox.hosted_executor import HostedExecutor
 from hyperloom_multibranch.toolbox.merge_smoke import (
@@ -179,6 +180,34 @@ def test_the_import_gets_the_point_s_server_environment_with_no_gpu(tmp_path: Pa
     assert error is not None and "ImportError: cannot import name 'knob_not_passed'" in error, error
 
 
+#: aiter's arch probe at import: without ``GPU_ARCHS`` it asks ``rocminfo``, which finds no GPU in the smoke.
+ARCH_PROBE = (
+    "import os\n"
+    "if not os.environ.get('GPU_ARCHS'):\n"
+    "    raise RuntimeError('No gfx arch found in rocminfo output')\n"
+    "from sglang.srt.b import y\n"
+)
+
+
+def test_a_framework_that_probes_the_arch_at_import_is_judged_on_the_session_card_s_arch(tmp_path: Path) -> None:
+    """The image's ``a`` probes the arch as aiter does (xDiT imports it): with the session card's arch both the patched
+    and the image's import get past the probe, so a name the stack removes is judged; without it neither does."""
+    framework = _framework(tmp_path / "framework", {**IMAGE_FILES, "srt/a.py": ARCH_PROBE})
+    environment, point = _environment(tmp_path, framework, REMOVES_Y), point_yaml(tmp_path, "smoke-point.yaml")
+    error = MergeSmoke(default_python=framework.python, gpu_archs="gfx942").check(environment, (point,))
+    assert error is not None and error.startswith("import sglang: ImportError: cannot import name 'y'"), error
+    assert MergeSmoke(default_python=framework.python).check(environment, (point,)) is None
+
+
+def test_the_point_s_own_gpu_archs_wins_over_the_session_card_s(tmp_path: Path, framework: Framework) -> None:
+    probe = "import os\nif os.environ.get('GPU_ARCHS') != 'gfx950':\n    from sglang.srt.b import arch_not_passed\n"
+    environment = _environment(tmp_path, framework, {"srt/a.py": (OLD_A, probe)}, MERGE_OWN)
+    smoke = MergeSmoke(default_python=framework.python, gpu_archs="gfx942")
+    assert smoke.check(environment, (_point_with(tmp_path, {"GPU_ARCHS": "gfx950"}),)) is None
+    error = smoke.check(environment, (_point_with(tmp_path, {}),))
+    assert error is not None and "cannot import name 'arch_not_passed'" in error, error
+
+
 def test_an_attribute_a_patch_removes_from_a_patched_module_is_judged(tmp_path: Path, framework: Framework) -> None:
     uses_y = {"srt/a.py": (OLD_A, "import sglang.srt.b as b_module\nVALUE = b_module.y\n")}
     error = _check(tmp_path, framework, REMOVES_Y, uses_y)
@@ -261,6 +290,9 @@ def test_an_environment_without_patches_is_not_checked(tmp_path: Path) -> None:
 def test_the_operator_switch() -> None:
     assert merge_smoke_from({}) == MergeSmoke() and merge_smoke_from({MERGE_SMOKE_ENV: " On "}) == MergeSmoke()
     assert merge_smoke_from({MERGE_SMOKE_ENV: "off"}) is None
+    card = GpuCard("", "74a1", "gfx942", 304, 262144, None, None)
+    assert merge_smoke_from({}, card) == MergeSmoke(gpu_archs="gfx942")
+    assert merge_smoke_from({MERGE_SMOKE_ENV: "off"}, card) is None
     with pytest.raises(ValueError, match="expected 'on' or 'off'"):
         merge_smoke_from({MERGE_SMOKE_ENV: "no"})
 

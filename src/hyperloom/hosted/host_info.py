@@ -18,7 +18,7 @@ variable that is not required may still be set; it is then checked like a
 required one and read into its field.
 
 Sandbox keys are held in :class:`Secret`, whose ``repr``, ``str`` and format output never contain the
-value, and no error message here carries a value, only variable names and a
+value, and no error message here carries a value, only variable names, metadata keys and a
 reason.  :func:`take_host_info` also removes every host-only input from the
 environment it read, so a child process started without an explicit ``env=``
 cannot inherit them; the credential names are also
@@ -30,11 +30,13 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Collection, Iterable, Mapping, MutableMapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
 from urllib.parse import urlsplit
+
+from hyperloom.sandbox.socket import parse_extra_metadata
 
 
 class Var:
@@ -58,6 +60,7 @@ class Var:
     SANDBOX_KEY_SUBRUN = "HYPERLOOM_SANDBOX_KEY_SUBRUN"  # not read; still removed
     SANDBOX_KEY_DEV = "HYPERLOOM_SANDBOX_KEY_DEV"
     SANDBOX_WORKSPACE = "HYPERLOOM_SANDBOX_WORKSPACE"  # not read (a Claw grant's key names its own); still removed
+    SANDBOX_METADATA = "HYPERLOOM_SANDBOX_METADATA"
     # Not read (no result archive outside the shared storage was built); still removed.
     RESULT_ARCHIVE = "HYPERLOOM_RESULT_ARCHIVE"
     ARCHIVE_ENDPOINT_URL = "AWS_ENDPOINT_URL_S3"
@@ -200,6 +203,7 @@ class HostInfo:
     grant_limits: GrantLimits | None = None
     source_repo: str | None = None  # what the runner sandbox's start-up script fetches
     source_sha: str | None = None  # full 40-hex commit id of the version this run executes
+    sandbox_metadata: dict[str, str] = field(default_factory=dict)  # added to every sandbox create; {} when unset
 
 
 class _Reader:
@@ -246,6 +250,9 @@ class _Reader:
 
     def templates(self, name: str) -> dict[str, object] | None:
         return self._parsed(name, _templates)
+
+    def sandbox_metadata(self, name: str) -> dict[str, str]:
+        return self._parsed(name, parse_extra_metadata) or {}
 
     def grant_limits(self, name: str) -> GrantLimits | None:
         return self._parsed(name, _grant_limits)
@@ -391,6 +398,7 @@ def _build(reader: _Reader) -> HostInfo:
         grant_limits=reader.grant_limits(Var.GRANT_LIMITS),
         source_repo=reader.text(Var.SOURCE_REPO),
         source_sha=reader.commit_sha(Var.SOURCE_SHA),
+        sandbox_metadata=reader.sandbox_metadata(Var.SANDBOX_METADATA),
     )
 
 

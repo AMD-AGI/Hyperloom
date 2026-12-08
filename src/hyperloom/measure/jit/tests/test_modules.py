@@ -107,17 +107,21 @@ def touched(tree: SourceTree, patched, *, overlay=None, after=None, before=None,
     return set(result.names)
 
 
-def test_a_patched_source_touches_the_module_that_builds_it_and_nothing_else(tree):
-    assert touched(tree, ["csrc/kernels/activation_kernels.cu"]) == {"module_activation"}
-
-
-def test_a_patched_header_touches_the_modules_whose_includes_reach_it_through_other_headers(tree):
-    assert touched(tree, ["csrc/include/aiter_stream.h"]) == {"module_activation"}
-
-
-def test_an_angle_bracket_include_and_one_beside_the_including_file_are_followed(tree):
-    assert touched(tree, ["csrc/include/opus/opus.hpp"]) == {"module_activation"}
-    assert touched(tree, ["csrc/ck_gemm_a8w8/local_helper.h"]) == {"module_gemm_a8w8"}
+@pytest.mark.parametrize(
+    ("path", "modules"),
+    [
+        pytest.param("csrc/kernels/activation_kernels.cu", {"module_activation"}, id="a-patched-source"),
+        pytest.param("csrc/include/aiter_stream.h", {"module_activation"}, id="a-header-reached-through-other-headers"),
+        pytest.param("csrc/include/opus/opus.hpp", {"module_activation"}, id="an-angle-bracket-include"),
+        pytest.param("csrc/ck_gemm_a8w8/local_helper.h", {"module_gemm_a8w8"}, id="an-include-beside-its-includer"),
+        pytest.param("csrc/kernels/topk_gating/new.cu", {"module_moe_topk"}, id="a-file-below-a-source-directory"),
+        pytest.param("csrc/kernels/topk_gating/topk_common.h", {"module_moe_topk"}, id="a-header-included-there"),
+        pytest.param("csrc/ck_gemm_a8w8/gen_instances.py", {"module_gemm_a8w8"}, id="the-generator-script"),
+        pytest.param("csrc/ck_gemm_a8w8/template.jinja", {"module_gemm_a8w8"}, id="a-file-beside-the-generator-script"),
+    ],
+)
+def test_a_patched_file_touches_the_modules_that_build_it_or_include_it_and_nothing_else(tree, path, modules):
+    assert touched(tree, [path]) == modules
 
 
 def test_a_header_is_found_in_the_modules_own_extra_include_not_in_a_directory_that_merely_has_that_name(tree):
@@ -133,16 +137,6 @@ def test_a_header_the_patch_adds_is_followed_and_one_it_deletes_still_touches(tr
     assert touched(tree, ["csrc/include/aiter_stream.h"], overlay={"csrc/include/aiter_stream.h": None}) == {
         "module_activation"
     }
-
-
-def test_a_file_below_a_source_directory_and_a_file_a_source_there_includes_touch_the_module(tree):
-    assert touched(tree, ["csrc/kernels/topk_gating/new.cu"]) == {"module_moe_topk"}
-    assert touched(tree, ["csrc/kernels/topk_gating/topk_common.h"]) == {"module_moe_topk"}
-
-
-def test_the_generator_script_and_the_files_beside_it_touch_the_module(tree):
-    assert touched(tree, ["csrc/ck_gemm_a8w8/gen_instances.py"]) == {"module_gemm_a8w8"}
-    assert touched(tree, ["csrc/ck_gemm_a8w8/template.jinja"]) == {"module_gemm_a8w8"}
 
 
 @pytest.mark.parametrize(
