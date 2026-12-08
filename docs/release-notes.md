@@ -162,6 +162,11 @@ it.
   (`MASTER_ADDR`, `LOCAL_RANK`, `NODE_RANK`, ..., `PET_*`) and what a scheduler
   exports (`SLURM_*`, `OMPI_*`, `PMIX_*`, `PMI_*`, `TORCHELASTIC_*`) before
   anything they start sees them. See [Upgrade](reference/upgrade.md).
+- **A multi-node round forwards no credential to its pods.** The Infera SSH
+  and RayJob paths now gate a round's env overrides as a single-node variant
+  is gated: a Hyperloom credential (`OPENAI_API_KEY`, `KB_STORE_TOKEN`, ...)
+  is dropped with a warning, as a loader or shell hook already was. See
+  [Upgrade](reference/upgrade.md).
 - **Hyperloom's own trace digest analyses every profile; TraceLens is
   optional.** No session needs TraceLens, and no profile round patches the
   framework. The digest reads the profile's trace in process, with no model,

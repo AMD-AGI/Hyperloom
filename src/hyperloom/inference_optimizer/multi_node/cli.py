@@ -16,6 +16,7 @@ from typing import Any
 import httpx
 
 from hyperloom_common.env import EnvValueError
+from hyperloom.common.env_safety import filter_untrusted_env_mapping, is_allowed_variant_env_key
 
 from ._internal.log import info, warn, err
 from ._internal.pd_handoff import is_ssh_backed
@@ -56,7 +57,6 @@ from .pod_entrypoints import (
 )
 from .restart_pd_args import add_restart_pd_role_arguments, add_restart_pd_shape_arguments
 from .state_paths import server_log_dir
-from ._internal.env_safety import filter_forward_env, is_forward_env_key_allowed
 from ._internal.graph_captures import drop_graph_captures
 from ._internal.serving_probe import cluster_is_serving
 
@@ -204,8 +204,10 @@ def _forward_runtime_env(overrides: dict[str, Any]) -> dict[str, Any] | None:
     HYPERLOOM_MN_UNSET_FWD_ENV and launch_multinode drops them from the server env. The set itself also travels
     as HYPERLOOM_MN_EXTRA_FWD_ENV, so launch_multinode can tell a round's value from the pod's.
     """
-    env_vars = filter_forward_env(dict(overrides.get("set") or {}))
-    unset = [key for key in overrides.get("unset") or [] if key not in env_vars and is_forward_env_key_allowed(key)]
+    env_vars, dropped = filter_untrusted_env_mapping(overrides.get("set"), allow_predicate=is_allowed_variant_env_key)
+    if dropped:
+        warn(f"not forwarding disallowed env keys to the ranks: {sorted(dropped)}")
+    unset = [key for key in overrides.get("unset") or [] if key not in env_vars and is_allowed_variant_env_key(key)]
     if env_vars:
         env_vars["HYPERLOOM_MN_EXTRA_FWD_ENV"] = json.dumps(env_vars)
     if unset:

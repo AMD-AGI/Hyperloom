@@ -15,8 +15,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from hyperloom.common.env_safety import filter_untrusted_env_mapping, is_allowed_variant_env_key
+
 from .._internal import infera_support
-from .._internal.env_safety import filter_forward_env
 from .._internal.graph_captures import drop_graph_captures
 from .._internal.log import info, warn, err
 from .._internal.server_args_safety import ServerArgsRejected, validate_server_args
@@ -89,7 +90,10 @@ def _collect_forward_env(forward: _mn_cli.RoundForward) -> dict[str, str]:
     # AITER_REBUILD=1 so aiter wipes its build dir and recompiles the patched kernel on import.
     if forward.aiter_rebuild:
         fwd["AITER_REBUILD"] = forward.aiter_rebuild
-    return filter_forward_env(fwd)
+    allowed, dropped = filter_untrusted_env_mapping(fwd, allow_predicate=is_allowed_variant_env_key)
+    if dropped:
+        warn(f"not forwarding disallowed env keys to the pods: {sorted(dropped)}")
+    return allowed
 
 
 @dataclass(frozen=True)

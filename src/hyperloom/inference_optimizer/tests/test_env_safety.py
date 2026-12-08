@@ -9,51 +9,33 @@ import json
 
 import pytest
 
-from hyperloom.inference_optimizer.multi_node._internal import env_safety
 from hyperloom.common import env_safety as common_env_safety
 from hyperloom_common.child_env import without_credentials
 
 
-def test_valid_mori_and_sglang_keys_allowed():
-    assert env_safety.is_forward_env_key_allowed("MORI_DISPATCH_FOO")
-    assert env_safety.is_forward_env_key_allowed("SGLANG_MORI_NUM_MAX_DISPATCH_TOKENS_PER_RANK")
-    assert env_safety.is_forward_env_key_allowed("SGLANG_USE_AITER")
-    assert env_safety.is_forward_env_key_allowed("SGLANG_TORCH_PROFILER_DIR")
+def test_a_multi_node_forward_keeps_tuning_keys_and_drops_hooks_credentials_and_bad_names():
+    from hyperloom.inference_optimizer.multi_node.cli import _forward_runtime_env
 
+    tuning = {
+        "MORI_DISPATCH_FOO": "1",
+        "SGLANG_USE_AITER": "1",
+        "NCCL_IB_HCA": "mlx5",
+        "SGLANG_TORCH_PROFILER_DIR": "/t",
+    }
+    refused = {
+        "LD_PRELOAD": "/evil.so",
+        "PYTHONPATH": "/x",
+        "PATH": "/bin",
+        "IFS": " ",
+        "OPENAI_API_KEY": "sk",
+        "X Y": "1",
+    }
 
-def test_invalid_key_shape_rejected():
-    assert not env_safety.is_forward_env_key_allowed("X Y")
-    assert not env_safety.is_forward_env_key_allowed("bad-key")
+    env_vars = _forward_runtime_env({"set": {**tuning, **refused}, "unset": ["LD_PRELOAD", "SGLANG_FOO"]})["env_vars"]
 
-
-def test_denylist_keys_rejected():
-    """Names in BLOCKED_UNTRUSTED_ENV_NAMES are blocked (loader/python/PATH/shell vectors)."""
-    assert not env_safety.is_forward_env_key_allowed("LD_PRELOAD")
-    assert not env_safety.is_forward_env_key_allowed("PYTHONPATH")
-    assert not env_safety.is_forward_env_key_allowed("PATH")
-    assert not env_safety.is_forward_env_key_allowed("IFS")
-
-
-def test_non_denylist_tuning_keys_pass_shape_gate():
-    """Keys outside BLOCKED_UNTRUSTED_ENV_NAMES pass the forward gate when shape is valid."""
-    assert env_safety.is_forward_env_key_allowed("NCCL_IB_HCA")
-    assert env_safety.is_forward_env_key_allowed("SGLANG_USE_AITER")
-
-
-def test_filter_forward_env_drops_bad_keys():
-    out = env_safety.filter_forward_env(
-        {
-            "MORI_FOO": "1",
-            "LD_PRELOAD": "/evil.so",
-            "X Y": "nope",
-        },
-    )
-    assert out == {"MORI_FOO": "1"}
-
-
-def test_assert_forward_env_keys_raises():
-    with pytest.raises(ValueError, match="disallowed SSH forward env keys"):
-        env_safety.assert_forward_env_keys({"LD_PRELOAD": "/tmp/x.so"})
+    assert json.loads(env_vars.pop("HYPERLOOM_MN_EXTRA_FWD_ENV")) == tuning
+    assert json.loads(env_vars.pop("HYPERLOOM_MN_UNSET_FWD_ENV")) == ["SGLANG_FOO"]
+    assert env_vars == tuning
 
 
 def test_common_env_safety_filters_dotenv_and_kernel_agent_keys_only():

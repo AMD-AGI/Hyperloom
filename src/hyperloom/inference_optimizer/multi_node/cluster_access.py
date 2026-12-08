@@ -241,7 +241,7 @@ def per_round_forward_overrides() -> dict[str, Any]:
 
     Both multi-node backends launch from these, so they are parsed once here rather than
     once per backend. What each backend then does with them differs: the RayJob path
-    filters the set through :func:`filter_forward_env`, while the Infera SSH path forwards
+    filters the set through :func:`~hyperloom.common.env_safety.is_allowed_variant_env_key`, while the Infera SSH path forwards
     it verbatim.
     """
     raw = os.environ.get("HYPERLOOM_MN_EXTRA_FWD_ENV", "").strip()

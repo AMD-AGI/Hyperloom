@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any, Awaitable, Callable
 from hyperloom_common.timeutil import format_exc_brief
 from hyperloom_common.env import EnvValueError, env_flag, is_truthy
 from hyperloom.inference_optimizer import multi_node
-from hyperloom.inference_optimizer.multi_node._internal.env_safety import filter_forward_env
+from hyperloom.common.env_safety import filter_untrusted_env_mapping, is_allowed_variant_env_key
 from hyperloom.inference_optimizer.multi_node.state_paths import server_log_dir
 from hyperloom.inference_optimizer.multi_node._internal.server_args_safety import (
     ServerArgsRejected,
@@ -230,7 +230,9 @@ def _round_forward(
     # Local import to keep httpx out of the single-node import path.
     from hyperloom.inference_optimizer.multi_node.cluster_access import RoundForward, resume_running_from_env
 
-    overrides = filter_forward_env({str(k): str(v) for k, v in extra_env.items()}) if extra_env else {}
+    overrides, dropped = filter_untrusted_env_mapping(extra_env, allow_predicate=is_allowed_variant_env_key)
+    if dropped:
+        log.warning("not forwarding disallowed env keys to the ranks: %s", sorted(dropped))
     unset = sorted({str(k).strip() for k in (unset_env or []) if str(k).strip()})
     return RoundForward(
         overrides={"set": overrides, "unset": unset},
