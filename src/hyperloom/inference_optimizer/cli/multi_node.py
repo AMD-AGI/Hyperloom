@@ -14,7 +14,7 @@ from typing import Any, NoReturn, TypeVar
 
 from inference_suite.contracts.base_launch import BaseLaunch, LaunchQuery
 
-from ..multi_node import TopologyHandoffError, topology_file_overlay
+from ..multi_node import PD_TOPOLOGY_KEYS, TopologyHandoffError, topology_file_overlay
 
 _T = TypeVar("_T")
 
@@ -107,7 +107,7 @@ def freeze_pd_session_launch(
     nodes = _hand_off_node_list()
     if nodes is None:
         _exit_refused(f"--mn-backend {_resolve_mn_backend(args)} needs the HYPERLOOM_MN_NODE_LIST hand-off")
-    pd_mode = (os.environ.get("PD_MODE", "") or "aggregated").strip().lower()
+    pd_mode = str(getattr(args, "pd_mode", None) or "aggregated").lower()
     if pd_mode != nodes.mode.value:
         _exit_refused(
             f"the handed-over cluster is {nodes.mode.value}, the session {pd_mode}; pass --pd-mode {nodes.mode.value}"
@@ -194,7 +194,9 @@ def _prepare_multi_node_state(args: argparse.Namespace, session_dir: Path) -> No
         )
         sys.exit(2)
 
-    ext_state = build_external_state_from_env()
+    ext_state = build_external_state_from_env(
+        {key: value for key in PD_TOPOLOGY_KEYS if (value := getattr(args, key, None))}
+    )
     ext_state["backend"] = _resolve_mn_backend(args)
     _reject_unusable_backend(ext_state)
     if is_pd_state(ext_state):

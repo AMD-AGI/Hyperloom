@@ -14,10 +14,12 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
+from hyperloom_common.coerce import to_int
 from hyperloom_common.timeutil import format_exc_brief
 from hyperloom_common.env import EnvValueError, env_bool, env_int, is_truthy
 from hyperloom.inference_optimizer import multi_node
 from hyperloom.common.env_safety import filter_untrusted_env_mapping, is_allowed_variant_env_key
+from hyperloom.inference_optimizer.multi_node import launched_value
 from hyperloom.inference_optimizer.multi_node.state_paths import server_log_dir
 from hyperloom.inference_optimizer.multi_node._internal.server_args_safety import (
     ServerArgsRejected,
@@ -56,16 +58,16 @@ def _merge_sglang_defaults(extra_args: str) -> str:
     return " ".join(p for p in parts if p)
 
 
-def _state_or_env(state: dict, state_key: str, env_key: str, default: str = "") -> str:
-    return str(state.get(state_key) or os.environ.get(env_key, "") or default).strip()
-
-
 def _state_or_env_int(state: dict, state_key: str, env_key: str) -> int:
     try:
         recorded = int(state.get(state_key) or 0)
     except (TypeError, ValueError):
         recorded = 0
     return recorded or env_int(env_key)
+
+
+def _state_or_env(state: dict, state_key: str, env_key: str, default: str = "") -> str:
+    return str(state.get(state_key) or os.environ.get(env_key, "") or default).strip()
 
 
 def _validate_pd_split(state_nodes: int, pn: int, dn: int, ptp: int, dtp: int) -> None:
@@ -82,9 +84,16 @@ def _validate_pd_split(state_nodes: int, pn: int, dn: int, ptp: int, dtp: int) -
 
 
 def _resolve_pd_args(*, tp_int: int) -> dict:
-    """Resolve PD knobs with state.json + env fallback."""
+    """Resolve the PD knobs from the multi-node state: the last restart's, else the session's adoption record."""
     state = _read_state()
-    mode = _state_or_env(state, "last_restart_pd_mode", "PD_MODE", "aggregated").lower()
+
+    def _launched_int(key: str) -> int:
+        return to_int(launched_value(state, key), 0)
+
+    def _launched_text(key: str) -> str:
+        return str(launched_value(state, key) or "").strip()
+
+    mode = (_launched_text("pd_mode") or "aggregated").lower()
     if mode not in ("aggregated", "disaggregated"):
         raise ServerRestartFailed(f"unsupported pd_mode {mode!r}; expected 'aggregated' or 'disaggregated'")
 
@@ -101,17 +110,12 @@ def _resolve_pd_args(*, tp_int: int) -> dict:
             "with `--nodes >=2` or drop --pd-mode."
         )
 
-    pn = _state_or_env_int(state, "last_restart_pd_prefill_nodes", "PD_PREFILL_NODES")
-    dn = _state_or_env_int(state, "last_restart_pd_decode_nodes", "PD_DECODE_NODES")
-    # Resume fallback: the restart path launches with ``pn or len(pods)`` but persists the raw arg (often 0), so a
-    # resume that also lost the ``$PD_*_NODES`` env would leave pn/dn at 0 and wrongly fail the disaggregated gate
-    # below (e.g. auto-roofline after resume).
-    if pn <= 0:
-        pn = len(state.get("prefill_pod_ips") or state.get("prefill_pods") or [])
-    if dn <= 0:
-        dn = len(state.get("decode_pod_ips") or state.get("decode_pods") or [])
-    ptp = _state_or_env_int(state, "last_restart_pd_prefill_tp", "PD_PREFILL_TP") or tp_int
-    dtp = _state_or_env_int(state, "last_restart_pd_decode_tp", "PD_DECODE_TP") or tp_int
+    # The restart path launches with ``pn or len(pods)`` but persists the raw arg (often 0), so a split neither the
+    # restart nor the adoption recorded is the pod count of each role.
+    pn = _launched_int("pd_prefill_nodes") or len(state.get("prefill_pod_ips") or state.get("prefill_pods") or [])
+    dn = _launched_int("pd_decode_nodes") or len(state.get("decode_pod_ips") or state.get("decode_pods") or [])
+    ptp = _launched_int("pd_prefill_tp") or tp_int
+    dtp = _launched_int("pd_decode_tp") or tp_int
     _validate_pd_split(state_nodes, pn, dn, ptp, dtp)
 
     out.update(
@@ -120,15 +124,13 @@ def _resolve_pd_args(*, tp_int: int) -> dict:
             "pd_decode_nodes": dn,
             "pd_prefill_tp": ptp,
             "pd_decode_tp": dtp,
-            "pd_transfer_backend": _state_or_env(state, "last_restart_pd_transfer_backend", "PD_TRANSFER_BACKEND"),
-            "pd_ib_device": _state_or_env(state, "last_restart_pd_ib_device", "PD_IB_DEVICE"),
+            "pd_transfer_backend": _launched_text("pd_transfer_backend"),
+            "pd_ib_device": _launched_text("pd_ib_device"),
             # Per-role EP / extra server args; 0 / "" falls back to the shared --ep / --extra-args.
-            "pd_prefill_ep": _state_or_env_int(state, "last_restart_pd_prefill_ep", "PD_PREFILL_EP"),
-            "pd_decode_ep": _state_or_env_int(state, "last_restart_pd_decode_ep", "PD_DECODE_EP"),
-            "pd_prefill_extra_args": _state_or_env(
-                state, "last_restart_pd_prefill_extra_args", "PD_PREFILL_EXTRA_ARGS"
-            ),
-            "pd_decode_extra_args": _state_or_env(state, "last_restart_pd_decode_extra_args", "PD_DECODE_EXTRA_ARGS"),
+            "pd_prefill_ep": _launched_int("pd_prefill_ep"),
+            "pd_decode_ep": _launched_int("pd_decode_ep"),
+            "pd_prefill_extra_args": _launched_text("pd_prefill_extra_args"),
+            "pd_decode_extra_args": _launched_text("pd_decode_extra_args"),
         }
     )
     return out

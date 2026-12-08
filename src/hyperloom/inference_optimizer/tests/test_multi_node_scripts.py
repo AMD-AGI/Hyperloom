@@ -162,15 +162,28 @@ def test_resolve_kb_topology_leaves_the_partition_mode_unset_when_nobody_publish
     assert kb_hardware_slug("MI300X", topo) == "MI300X"
 
 
-def test_resolve_kb_topology_prefers_env_over_state(monkeypatch, tmp_path):
-    """Env is exported before T0 and stable across a resume, so it outranks state."""
-    _kb_env(monkeypatch, tmp_path, TP="8", EP="4", INFERENCE_OPTIMIZER_NODES="2")
-    monkeypatch.setattr(mne, "_read_state", lambda: {"nodes": 2, "tp": 2, "ep": 2})
+def test_resolve_kb_topology_prefers_state_over_env(monkeypatch, tmp_path):
+    """The KB key is the topology the cluster was launched at, the one its restarts read: a ``PD_*`` export is not
+    read and the shell's TP/EP give way to the recorded ones."""
+    _kb_env(monkeypatch, tmp_path, TP="8", EP="4", INFERENCE_OPTIMIZER_NODES="2", PD_MODE="aggregated")
+    monkeypatch.setenv("PD_PREFILL_NODES", "3")
+    monkeypatch.setattr(
+        mne,
+        "_read_state",
+        lambda: {
+            "nodes": 2,
+            "tp": 2,
+            "last_restart_ep": 2,
+            "pd_mode": "disaggregated",
+            "pd_prefill_nodes": 1,
+            "last_restart_pd_decode_nodes": 1,
+        },
+    )
 
     topo = mne.resolve_kb_topology()
 
-    assert topo.tp == 8
-    assert topo.ep == 4
+    assert (topo.tp, topo.ep) == (2, 2)
+    assert (topo.pd_mode, topo.pd_prefill_nodes, topo.pd_decode_nodes) == ("disaggregated", 1, 1)
 
 
 def test_resolve_kb_topology_falls_back_to_state_on_unparsable_env(monkeypatch, tmp_path):

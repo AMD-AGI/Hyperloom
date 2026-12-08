@@ -14,6 +14,7 @@ from hyperloom_common.coerce import to_int
 from hyperloom_common.env import env_int
 from hyperloom.common.env_safety import filter_untrusted_env_mapping, is_allowed_variant_env_key, operator_extra_env
 from hyperloom.common.gpu_partition import published_shape
+from hyperloom.inference_optimizer.multi_node import launched_value
 from hyperloom.inference_optimizer.multi_node._internal.external_state import (
     external_service_url,
     load_multi_node_state,
@@ -92,43 +93,23 @@ def resolve_kb_topology() -> KbTopology:
     if gpn <= 0:
         gpn = env_int("INFERENCE_OPTIMIZER_GPUS_PER_NODE", 8)
 
-    # PD topology: env (PD_MODE / PD_PREFILL_NODES / PD_DECODE_NODES) is exported before T0 and stable across the run,
-    # so it wins; state fields (persisted at create / restart) are the resume fallback.
-    pd_mode = (os.environ.get("PD_MODE", "") or "").strip().lower()
-    if not pd_mode:
-        pd_mode = str(state.get("pd_mode") or state.get("last_restart_pd_mode") or "aggregated").strip().lower()
-
-    # 0 when neither env nor state names a value; kb_hardware_slug reads tp/ep <= 0 as "unspecified" and omits the
-    # suffix.
-    def _int_pref_env(env_key: str, *state_keys: str) -> int:
-        if value := env_int(env_key):
-            return value
-        for sk in state_keys:
-            try:
-                v = int(state.get(sk) or 0)
-            except (TypeError, ValueError):
-                v = 0
-            if v:
-                return v
-        return 0
-
-    pn = _int_pref_env("PD_PREFILL_NODES", "pd_prefill_nodes", "last_restart_pd_prefill_nodes")
-    dn = _int_pref_env("PD_DECODE_NODES", "pd_decode_nodes", "last_restart_pd_decode_nodes")
+    # The cluster's last restart wins over the session's adoption record, as it does for the restarts themselves.
+    # 0 when neither names a value; kb_hardware_slug reads tp/ep <= 0 as "unspecified" and omits the suffix.
+    pd_mode = str(launched_value(state, "pd_mode") or "aggregated").strip().lower()
+    pn = to_int(launched_value(state, "pd_prefill_nodes"), 0)
+    dn = to_int(launched_value(state, "pd_decode_nodes"), 0)
     # Parallel formation (tp / ep) is fixed at launch, not explored, so it belongs in the KB key: a best_config tuned
-    # at one split is invalid at another.
-    tp = _int_pref_env("TP", "tp", "last_restart_tp")
-    ep = _int_pref_env("EP", "ep", "last_restart_ep")
+    # at one split is invalid at another. Before the first restart the session's own TP / EP name it.
+    tp = to_int(launched_value(state, "tp"), 0) or to_int(os.environ.get("TP"), 0)
+    ep = to_int(launched_value(state, "ep"), 0) or to_int(os.environ.get("EP"), 0)
 
-    # Multi-node backend (rayjob / infera): the CLI exports the resolved value; state is the resume fallback; default
-    # to the CLI's own multi-node default.
-    backend = (os.environ.get("INFERENCE_OPTIMIZER_MN_BACKEND", "") or "").strip().lower()
-    if not backend:
-        backend = str(state.get("backend") or "").strip().lower() or "rayjob"
+    # Multi-node backend: the one the adoption recorded, else the CLI's export, else the CLI's own default.
+    backend = str(state.get("backend") or os.environ.get("INFERENCE_OPTIMIZER_MN_BACKEND") or "rayjob").strip().lower()
 
     return KbTopology(
         nodes=max(1, nodes),
         gpus_per_node=max(1, gpn),
-        pd_mode=pd_mode or "aggregated",
+        pd_mode=pd_mode,
         pd_prefill_nodes=pn,
         pd_decode_nodes=dn,
         tp=tp,
@@ -143,8 +124,7 @@ def pd_topology_from_state() -> dict[str, Any]:
     if not is_multi_node():
         return {}
     st = _read_state()
-    mode = str(st.get("pd_mode") or st.get("last_restart_pd_mode") or "").strip().lower()
-    if mode != "disaggregated":
+    if str(launched_value(st, "pd_mode") or "").strip().lower() != "disaggregated":
         return {}
 
     def _iv(*keys: str) -> int:

@@ -75,7 +75,6 @@ def session(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv(pd_session.NODE_LIST_ENV, json.dumps(_NODES))
     monkeypatch.setenv("INFERENCE_OPTIMIZER_NODES", "2")
-    monkeypatch.setenv("PD_MODE", "disaggregated")
     monkeypatch.setenv("HYPERLOOM_MN_PROFILE_TRACE_DIR", str(tmp_path / "traces"))
     _ssh_through(monkeypatch, _run_here)
     directory = tmp_path / "session"
@@ -85,7 +84,7 @@ def session(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
 
 
 def _args() -> argparse.Namespace:
-    return argparse.Namespace(nodes=2, mn_backend=None, no_kernel=True)
+    return argparse.Namespace(nodes=2, mn_backend=None, no_kernel=True, pd_mode="disaggregated")
 
 
 def _adopt(session: Path) -> dict:
@@ -247,7 +246,7 @@ def test_a_malformed_round_or_command_is_a_session_error(session: Path, monkeypa
         pd_session.restart_round(state, "", pd_session.LaunchOptions())
     with pytest.raises(pd_session.PdSessionError, match="r0"):
         pd_session.stop_cluster(state)
-    monkeypatch.setenv(pd_session.PREFILL_EXTRA_ENV, "--x 'unbalanced")
+    state["pd_prefill_extra_args"] = "--x 'unbalanced"
     with pytest.raises(pd_session.PdSessionError):
         pd_session.restart_round(state, "", pd_session.LaunchOptions())
 
@@ -347,7 +346,6 @@ _INFERA_NODES = {
 def infera_session(session: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """An aggregated Infera node-list hand-off."""
     monkeypatch.setenv(pd_session.NODE_LIST_ENV, json.dumps(_INFERA_NODES))
-    monkeypatch.setenv("PD_MODE", "aggregated")
     return session
 
 
@@ -369,8 +367,7 @@ def test_an_infera_hand_off_without_a_node_list_is_no_suite_session(session: Pat
     assert not cli_mn.is_pd_session(argparse.Namespace(nodes=2, mn_backend="infera"))
 
 
-def test_the_session_mode_must_be_the_node_lists(infera_session: Path, monkeypatch) -> None:
-    monkeypatch.setenv("PD_MODE", "disaggregated")
+def test_the_session_mode_must_be_the_node_lists(infera_session: Path) -> None:
     with pytest.raises(SystemExit) as raised:
         cli_mn.freeze_pd_session_launch(infera_session, _args(), _SESSION)
     assert raised.value.code == 2

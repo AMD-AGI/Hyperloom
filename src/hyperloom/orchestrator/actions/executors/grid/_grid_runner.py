@@ -49,7 +49,6 @@ from ..framework_change._spec_decode_pin import SpeculativeDecodingPinnedError, 
 from hyperloom.common.agentx_workload import pin_mlperf_round_concurrency
 from hyperloom.common.benchmark_config import BenchmarkPoint, read_benchmark_point
 from hyperloom_common.coerce import to_str_list
-from hyperloom_common.env import env_int
 from hyperloom.inference_optimizer import speculative_capability
 from hyperloom.inference_optimizer.runtime_environment import apply_runtime_override, prepend_launch_path
 from ..serving._server_argv import seal_server_argv
@@ -569,13 +568,9 @@ async def _restart_multi_node_server(run: _GridRun, at: _VariantSlot, rounds: _V
 
     unset_envs = [str(k) for k in getattr(at.variant, "unset_envs", []) or [] if str(k).strip()]
     try:
-        # PD knobs auto-resolved from $PD_* env; PD config stays constant across variants within one run.
+        # PD knobs and TP / EP resolve from the multi-node state; they stay constant across the variants of a run.
         await restart_server_for_round(
-            RoundServer(
-                rounds.mn_effective_args,
-                model_path=run.recipe.target.model_path,
-                ep=env_int("EP") or None,
-            ),
+            RoundServer(rounds.mn_effective_args, model_path=run.recipe.target.model_path),
             extra_env=round_server_env(at.variant.extra_envs, unset_envs),
             unset_env=unset_envs,
         )

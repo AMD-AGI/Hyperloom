@@ -86,6 +86,10 @@ it.
 - **A multi-node resume keeps its cluster without `--nodes` / `--pd-mode`.** `optimize --resume-from` runs on
   the node count and prefill-decode split the session recorded; a disaggregated session resumed without the flags
   used to skip the cluster adoption and file its KB rows under an aggregated key.
+- **The PD topology comes from the `--pd-*` flags only.** **Breaking:** `PD_MODE` and the other `PD_*`
+  variables are no longer read; `optimize` records the flags in the session's multi-node state, and the restarts,
+  the node-list rounds and the KB hardware key all read them there (the KB key used to prefer the environment, the
+  restarts the state). See [Upgrade](reference/upgrade.md).
 - **Legacy `DEEPSEEK_*` input, `HYPERLOOM_LLM_MODE` and
   `CLAUDE_CODE_USE_VERTEX` are no longer read.** **Breaking:** a DeepSeek
   gateway is configured with `ANTHROPIC_*` / `OPENAI_*` like any other; the

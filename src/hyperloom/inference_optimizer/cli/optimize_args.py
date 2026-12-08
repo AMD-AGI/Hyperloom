@@ -168,13 +168,9 @@ def add_pd_topology_arguments(opt: argparse.ArgumentParser) -> None:
         "--pd-mode",
         choices=("aggregated", "disaggregated"),
         default="aggregated",
-        help="Prefill-Decode disaggregation mode. ALWAYS defaults to "
-        "`aggregated` regardless of any inherited $PD_MODE env, so "
-        "PD only turns on when the agent explicitly passes "
-        "`--pd-mode disaggregated` (driven by the prompt's "
-        "Environment block having a PD_MODE=disaggregated line). "
-        "Stale env from a previous restart cannot accidentally "
-        "re-enable PD.",
+        help="Prefill-Decode disaggregation mode (default `aggregated`). "
+        "The --pd-* flags are recorded in the session's multi-node state "
+        "when the cluster is adopted; a resume takes the recorded ones.",
     )
     opt.add_argument(
         "--pd-prefill-nodes",

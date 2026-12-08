@@ -52,7 +52,7 @@ def _infera_require_state() -> dict[str, Any]:
             f"no GPU pod IPs in state for pd_mode={state.get('pd_mode')!r}. That mode reads "
             f"{'HYPERLOOM_MN_EXT_PREFILL_IPS + _DECODE_IPS' if state.get('pd_mode') == 'disaggregated' else 'HYPERLOOM_MN_EXT_WORKER_IPS'} "
             f"and nothing else, so a hand-off whose IPs live under the other names looks empty here: "
-            f"a PD cluster needs PD_MODE=disaggregated set too. (LWS pods may also not have had IPs "
+            f"a PD cluster needs a session started with --pd-mode disaggregated. (LWS pods may also not have had IPs "
             f"yet when the workload reached Running.)"
         )
     if not state.get("ssh_key_path"):
@@ -291,8 +291,8 @@ def _infera_launch_pd_groups(
         raise _mn_cli.ConfigurationError(
             f"PD disaggregation was requested but the state records no {' or '.join(missing)} pods. "
             f"state pd_mode={state.get('pd_mode')!r}: the pod lists are chosen by the state's own mode, "
-            f"so a PD hand-off needs PD_MODE=disaggregated (or --pd-mode disaggregated on `optimize`, "
-            f"which exports it) alongside HYPERLOOM_MN_EXT_PREFILL_IPS / _DECODE_IPS."
+            f"so a PD hand-off needs a session started with --pd-mode disaggregated alongside "
+            f"HYPERLOOM_MN_EXT_PREFILL_IPS / _DECODE_IPS."
         )
     pn, dn = _resolve_pd_node_counts(args, state, prefill_targets=prefill_targets, decode_targets=decode_targets)
     shared_ep = int(getattr(args, "ep", 1) or 1)
@@ -329,8 +329,7 @@ def _infera_launch_pd_groups(
     state["pd_decode_nodes"] = dn
     state["last_restart_pd_prefill_nodes"] = pn
     state["last_restart_pd_decode_nodes"] = dn
-    # The orchestrator's PD arg resolution reads this key as its fallback tier between an explicit argument and
-    # $PD_TRANSFER_BACKEND.
+    # The orchestrator's PD arg resolution reads this key ahead of the session's adoption record.
     state["last_restart_pd_transfer_backend"] = kv
     for name in _PD_ROLE_OVERRIDES:
         state[f"last_restart_{name}"] = getattr(args, name)

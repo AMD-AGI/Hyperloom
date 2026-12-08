@@ -313,11 +313,12 @@ def _export_predictor_settings(args: argparse.Namespace) -> None:
 def _resolve_run_topology(args: argparse.Namespace) -> int:
     """Settle this run's launch shape, and return the node count the caller gates on.
 
-    Everything else it settles -- the operator's pins, TP/EP, ISL/OSL/CONC, the
-    PD split, ``SKIP_VARIANTS`` -- leaves through ``os.environ``, which is how
-    the subprocess executors that inherit it read these. Only the node count has
-    a caller in this process, so only it is returned. A resume takes the
-    session's recorded workload and skips the projection.
+    Everything else it settles -- the operator's pins, TP/EP, ISL/OSL/CONC,
+    ``SKIP_VARIANTS`` -- leaves through ``os.environ``, which is how the
+    subprocess executors that inherit it read these; the PD split stays on
+    ``args`` until the cluster's adoption records it. Only the node count has a
+    caller in this process, so only it is returned. A resume takes the
+    session's recorded workload and cluster and skips the projection.
     """
     _is_resume = bool(getattr(args, "resume_from", None))
     recorded = (_resumed_session_state(args) or {}) if _is_resume else {}
@@ -361,8 +362,7 @@ def _resolve_run_topology(args: argparse.Namespace) -> int:
     # it from the flag it was passed rather than from what the original launch pinned.
     skip_variants_resolved = (getattr(args, "skip_variants", "") or "").strip()
     os.environ["SKIP_VARIANTS"] = skip_variants_resolved
-    # Surface PD_* knobs for executors; empty means "resolve from state.json", pd_mode always exported.
-    pd_mode = (getattr(args, "pd_mode", "") or "aggregated").lower()
+    pd_mode = str(getattr(args, "pd_mode", None) or "aggregated").lower()
     if pd_mode == "disaggregated" and nodes_resolved < 2:
         # PD disaggregation needs >=2 nodes (separate prefill + decode pods); fail at parse time.
         print(
@@ -374,28 +374,6 @@ def _resolve_run_topology(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         sys.exit(2)
-    os.environ["PD_MODE"] = pd_mode
-    if pd_mode == "disaggregated":
-        for cli_attr, env_key in (
-            ("pd_prefill_nodes", "PD_PREFILL_NODES"),
-            ("pd_decode_nodes", "PD_DECODE_NODES"),
-            ("pd_prefill_tp", "PD_PREFILL_TP"),
-            ("pd_decode_tp", "PD_DECODE_TP"),
-            ("pd_prefill_ep", "PD_PREFILL_EP"),
-            ("pd_decode_ep", "PD_DECODE_EP"),
-        ):
-            v = int(getattr(args, cli_attr, 0) or 0)
-            if v > 0:
-                os.environ[env_key] = str(v)
-        for cli_attr, env_key in (
-            ("pd_transfer_backend", "PD_TRANSFER_BACKEND"),
-            ("pd_ib_device", "PD_IB_DEVICE"),
-            ("pd_prefill_extra_args", "PD_PREFILL_EXTRA_ARGS"),
-            ("pd_decode_extra_args", "PD_DECODE_EXTRA_ARGS"),
-        ):
-            v = (getattr(args, cli_attr, "") or "").strip()
-            if v:
-                os.environ[env_key] = v
     return nodes_resolved
 
 

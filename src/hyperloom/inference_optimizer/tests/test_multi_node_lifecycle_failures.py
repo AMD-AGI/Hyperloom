@@ -401,3 +401,27 @@ def test_pd_role_traces_take_each_single_host_workers_first_gpu_in_worker_order(
             str(root / "decode" / "1" / "6-TP-0.trace.json.gz"),
         ]
     }
+
+
+def test_a_pd_restart_runs_the_split_the_session_recorded(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The adoption record fills what no restart recorded yet, a restart's record wins over it, and no ``PD_*``
+    variable is read."""
+    for name, value in (("PD_MODE", "aggregated"), ("PD_PREFILL_TP", "16"), ("PD_TRANSFER_BACKEND", "nixl")):
+        monkeypatch.setenv(name, value)
+    state = {
+        "nodes": 2,
+        "pd_mode": "disaggregated",
+        "pd_prefill_nodes": 1,
+        "pd_decode_nodes": 1,
+        "pd_prefill_tp": 4,
+        "last_restart_pd_prefill_tp": 8,
+        "pd_transfer_backend": "mooncake",
+        "pd_decode_extra_args": "--x 1",
+    }
+    monkeypatch.setattr(life, "_read_state", lambda: state)
+
+    pd = life._resolve_pd_args(tp_int=2)
+
+    assert pd["pd_mode"] == "disaggregated"
+    assert (pd["pd_prefill_nodes"], pd["pd_decode_nodes"], pd["pd_prefill_tp"], pd["pd_decode_tp"]) == (1, 1, 8, 2)
+    assert (pd["pd_transfer_backend"], pd["pd_decode_extra_args"]) == ("mooncake", "--x 1")

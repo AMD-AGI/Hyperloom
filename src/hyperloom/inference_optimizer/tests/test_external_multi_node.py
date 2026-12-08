@@ -34,7 +34,6 @@ def _external_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     monkeypatch.setenv("HYPERLOOM_MN_EXT_SSH_KEY", str(tmp_path / "id_ed25519"))
     (tmp_path / "id_ed25519").write_text("fake-key", encoding="utf-8")
     monkeypatch.setenv("INFERENCE_OPTIMIZER_NODES", "2")
-    monkeypatch.setenv("PD_MODE", "disaggregated")
     monkeypatch.setenv("INFERENCE_OPTIMIZER_MN_BACKEND", "infera")
     session = tmp_path / "session"
     session.mkdir()
@@ -42,8 +41,11 @@ def _external_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     return session
 
 
+_DISAGGREGATED = {"pd_mode": "disaggregated"}
+
+
 def test_build_external_state_from_env_pd_topology(_external_env: Path) -> None:
-    state = ext.build_external_state_from_env()
+    state = ext.build_external_state_from_env(_DISAGGREGATED)
     assert state["external"] is True
     assert state["service_url"] == "http://frontend:8000"
     assert state["backend"] == "infera"
@@ -142,7 +144,6 @@ def test_external_aggregated_worker_ports_follow_the_lws_ordinal(
 ) -> None:
     """The aggregated worker role is the common multi-node shape: one LWS group."""
     monkeypatch.setenv("HYPERLOOM_MN_EXT_SSH_PORT", "2222")
-    monkeypatch.setenv("PD_MODE", "aggregated")
     monkeypatch.delenv("HYPERLOOM_MN_EXT_PREFILL_IPS", raising=False)
     monkeypatch.delenv("HYPERLOOM_MN_EXT_DECODE_IPS", raising=False)
     monkeypatch.setenv("HYPERLOOM_MN_EXT_WORKER_IPS", "10.0.3.1,10.0.3.2,10.0.3.3")
@@ -377,6 +378,21 @@ def test_pd_leg_urls_carry_over_within_the_same_handoff(_external_env: Path) -> 
     assert state["pd_decode_url"] == "http://10.32.17.185:30001"
 
 
+def test_a_reload_keeps_the_pd_topology_the_session_recorded(_external_env: Path, monkeypatch) -> None:
+    """The hand-off says nothing of the PD split, so every read of it takes the one adoption recorded; a ``PD_MODE``
+    left in the environment is not read."""
+    monkeypatch.setenv("PD_MODE", "aggregated")
+    _write_disk_state(pd_mode="disaggregated", pd_prefill_nodes=1, pd_decode_nodes=1, pd_transfer_backend="mooncake")
+
+    state = ext.load_multi_node_state()
+
+    assert (state["pd_mode"], state["pd_prefill_nodes"], state["pd_transfer_backend"]) == (
+        "disaggregated",
+        1,
+        "mooncake",
+    )
+
+
 def test_pd_leg_urls_are_dropped_when_the_cluster_was_replaced(_external_env: Path) -> None:
     """Same identity guard as the bookkeeping: a replacement cluster's legs differ."""
     _write_disk_state(
@@ -426,7 +442,7 @@ def test_unset_nodes_stays_single_pod_and_says_so(
     monkeypatch.delenv("INFERENCE_OPTIMIZER_NODES", raising=False)
 
     with caplog.at_level(logging.WARNING):
-        assert ext.build_external_state_from_env()["nodes"] == 1
+        assert ext.build_external_state_from_env(_DISAGGREGATED)["nodes"] == 1
 
     assert "carries 2 GPU pod IPs" in caplog.text
     assert "--nodes 2" in caplog.text
@@ -440,7 +456,6 @@ def test_a_single_pod_handoff_without_nodes_warns_about_nothing(
     """One pod and one node agree, so there is nothing to report."""
     monkeypatch.delenv("INFERENCE_OPTIMIZER_NODES", raising=False)
     monkeypatch.delenv("HYPERLOOM_MN_EXT_DECODE_IPS", raising=False)
-    monkeypatch.setenv("PD_MODE", "aggregated")
     monkeypatch.setenv("HYPERLOOM_MN_EXT_WORKER_IPS", "10.0.1.1")
 
     with caplog.at_level(logging.WARNING):
@@ -480,14 +495,13 @@ def test_pod_count_follows_the_mode_that_will_use_the_pods(
     """The three IP lists are alternatives, and the mode picks between them."""
     for role in ("PREFILL", "DECODE", "WORKER"):
         monkeypatch.delenv(f"HYPERLOOM_MN_EXT_{role}_IPS", raising=False)
-    monkeypatch.setenv("PD_MODE", pd_mode)
     for key, value in env.items():
         monkeypatch.setenv(key, value)
     # A deliberately wrong stated count, so the reported one lands in the log.
     monkeypatch.setenv("INFERENCE_OPTIMIZER_NODES", "99")
 
     with caplog.at_level(logging.WARNING):
-        ext.build_external_state_from_env()
+        ext.build_external_state_from_env({"pd_mode": pd_mode})
 
     assert f"disagrees with the {expected} GPU pod IPs" in caplog.text
 
@@ -518,7 +532,7 @@ def test_a_rayjob_handoff_takes_its_node_count_only_from_the_flag(
     assert ext.build_external_state_from_env()["nodes"] == 1
 
 
-@pytest.mark.parametrize("name", ["INFERENCE_OPTIMIZER_NODES", "HYPERLOOM_MN_EXT_SSH_PORT", "PD_PREFILL_NODES"])
+@pytest.mark.parametrize("name", ["INFERENCE_OPTIMIZER_NODES", "HYPERLOOM_MN_EXT_SSH_PORT"])
 def test_a_malformed_number_in_the_handoff_stops_the_run_naming_the_variable(
     _external_env: Path, monkeypatch: pytest.MonkeyPatch, name: str
 ) -> None:
@@ -901,7 +915,6 @@ def test_resume_needs_a_cluster_that_still_serves(
 
     monkeypatch.setenv("HYPERLOOM_MN_EXT_HEAD_IP", "10.0.2.1")
     monkeypatch.setenv("INFERENCE_OPTIMIZER_MN_BACKEND", "rayjob")
-    monkeypatch.setenv("PD_MODE", "aggregated")
     monkeypatch.delenv("HYPERLOOM_MN_EXTRA_FWD_ENV", raising=False)
     _write_disk_state(
         backend="rayjob",

@@ -102,11 +102,12 @@ unchanged.
 infera **requires** SSH (`_SSH_KEY` + ≥1 `*_IPS`); missing → fails fast
 (**exit 3**, config error), no degrade.
 
-Which list is read is decided by `$PD_MODE` alone, never guessed from which
-lists you set: unset means aggregated, so a PD cluster that exports
-`_PREFILL_IPS` / `_DECODE_IPS` without `PD_MODE=disaggregated` reads as having
-no GPU pods at all. `optimize` exports it from `--pd-mode`; a standalone
-`hyperloom-mn` subcommand needs it in the environment.
+Which list is read is decided by the session's `--pd-mode` alone, never guessed
+from which lists you set: `optimize` records it in the session's multi-node state
+when it adopts the cluster, and every later read of the hand-off takes it from
+there. Aggregated reads `_WORKER_IPS`, so a PD cluster adopted without
+`--pd-mode disaggregated` reads as having no GPU pods at all. `$PD_MODE` and the
+other `PD_*` variables are not read.
 
 **rayjob (`--mn-backend rayjob`)** — ignores the infera `_SSH_*` / `*_IPS` vars.
 
@@ -116,8 +117,8 @@ no GPU pods at all. `optimize` exports it from `--pd-mode`; a standalone
 | `HYPERLOOM_MN_EXT_RAY_DASHBOARD_TOKEN` | no | Dashboard auth token (only if authenticated) |
 
 **Companion vars** (set by `optimize` from CLI flags; usually leave alone):
-`INFERENCE_OPTIMIZER_NODES`, `INFERENCE_OPTIMIZER_GPUS_PER_NODE`, `PD_MODE`,
-`PD_PREFILL_NODES` / `PD_DECODE_NODES`, `INFERENCE_OPTIMIZER_MN_BACKEND`.
+`INFERENCE_OPTIMIZER_NODES`, `INFERENCE_OPTIMIZER_GPUS_PER_NODE`,
+`INFERENCE_OPTIMIZER_MN_BACKEND`.
 
 Example (infera PD-disaggregated):
 
@@ -167,11 +168,11 @@ TP / flag change — the CLI fans out across all pods; never per-pod invocations
 | `Nodes=N` | `optimize --nodes N` (must match the handed-over cluster) |
 | `TP=N`, `EP=…` | `optimize --tp N` / `--ep`; `restart-server --tp N`. **Always set `--tp`** (default 1); for PD use the per-role TP |
 | `MN_BACKEND=infera` | `optimize --mn-backend infera` |
-| `PD_MODE=disaggregated` | `optimize --pd-mode disaggregated` — **must be a flag**; `$PD_MODE` env is ignored (stale-env guard). Omit ⇒ aggregated |
-| `PD_PREFILL_NODES` / `PD_DECODE_NODES` | `--pd-prefill-nodes` / `--pd-decode-nodes` (or export) |
+| `PD_MODE=disaggregated` | `optimize --pd-mode disaggregated`. Omit ⇒ aggregated. The `--pd-*` flags are the only input; no `PD_*` variable is read |
+| `PD_PREFILL_NODES` / `PD_DECODE_NODES` | `--pd-prefill-nodes` / `--pd-decode-nodes` |
 | `PD_PREFILL_TP` / `PD_DECODE_TP` | `--pd-prefill-tp` / `--pd-decode-tp` (default = `--tp`) |
-| `PD_PREFILL_EP` / `PD_DECODE_EP` | **infera PD only**, export as `restart-server` defaults; `0` ⇒ shared `--ep` |
-| `PD_PREFILL_EXTRA_ARGS` / `PD_DECODE_EXTRA_ARGS` | **infera PD only**, export; appended per-role AFTER shared `--extra-args` (role wins on dup keys) |
+| `PD_PREFILL_EP` / `PD_DECODE_EP` | `--pd-prefill-ep` / `--pd-decode-ep` (**infera PD only**); `0` ⇒ shared `--ep` |
+| `PD_PREFILL_EXTRA_ARGS` / `PD_DECODE_EXTRA_ARGS` | `--pd-prefill-extra-args` / `--pd-decode-extra-args`; appended per-role AFTER shared `--extra-args` (role wins on dup keys) |
 | `PD_TRANSFER_BACKEND` | `--pd-transfer-backend {nixl\|mori\|mooncake}`. **Use `mooncake` for sglang** (see below) |
 | `ISL`/`OSL`/`CONC`/`PRECISION` | `optimize --isl/--osl/--conc/--precision` |
 | `--mn-image …` / `RayJob image:` / `Infera image:` | **Not an `optimize` flag** — the image is the platform's input; pods already exist by the time the optimizer runs |
@@ -181,15 +182,14 @@ TP / flag change — the CLI fans out across all pods; never per-pod invocations
 `_workload_envs.py` in the **sandbox**; never ask the platform to bake them into
 pod env — nothing in the pods reads them, and they shadow real pod values):
 `KERNEL_OPT_*`, `RANDOM_RANGE_RATIO`, the `optimize`-flag mirrors
-(`MODEL_PATH`, `TP`, `EP`, …), all `PD_*` knobs, and
+(`MODEL_PATH`, `TP`, `EP`, …), and
 `HYPERLOOM_MN_POLL_TIMEOUT_S` / `HYPERLOOM_MN_HEALTH_WAIT_S`.
 
 ### KV transfer backend (PD)
 
 `--pd-transfer-backend` selects the PD KV plane, on `optimize` or directly on
-`restart-server`; `optimize` mirrors it to `$PD_TRANSFER_BACKEND`, which later
-rounds fall back on. There is no state-file source: the cluster is handed over
-rather than created here, so nothing records a backend on your behalf.
+`restart-server`; `optimize` records it in the session's multi-node state, which
+later rounds read.
 
 Leaving it unset is fine, and usually right. The flag is then simply not passed
 and sglang applies its own default, which on the RoCE/bnxt fabric is `mooncake`

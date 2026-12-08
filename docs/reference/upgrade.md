@@ -498,6 +498,11 @@ Pass `submit.sh --shared-mount <path>` or export `HL_SHARED_MOUNT`. Keep
 * `optimize --resume-from` runs the recorded `TP`/`EP`/`CONC`/`ISL`/`OSL`/`MAX_MODEL_LEN`/`PRECISION`: a
   `--tp`, `--conc`, ... or `--extra-env` pin naming another value exits 2 (it used to win; `--tp` then failed every
   round). To change the workload, start a new session.
+* `PD_MODE`, `PD_PREFILL_*`, `PD_DECODE_*`, `PD_TRANSFER_BACKEND` and `PD_IB_DEVICE` are not read (nor as
+  `restart-server` defaults): pass the `--pd-*` flags, which `optimize` records in the session's multi-node state.
+  A standalone `hyperloom-mn` subcommand on a PD hand-off takes the mode that record holds. The KB hardware key
+  now takes PD split and TP/EP from that state first, so a session whose environment disagreed with it files new
+  rows under another key.
 * Without `REPO_ROOT`, preflight, `install_baremetal.sh` and `local_setup.sh` of a `pip install --target` workspace
   use the workspace's own `.env`, as `install.sh` does; they looked one directory above it.
 * `hyperloom optimize` without `USER_DATA_PATH` exports the workspace it defaulted to, so its local knowledge base is
