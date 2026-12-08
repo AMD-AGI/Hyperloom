@@ -310,6 +310,21 @@ it.
   schema is onboarded as before, with a WARNING. See
   [GEAK on an autonomous branch](how-to/run-multibranch.md#geak-on-an-autonomous-branch).
 
+- **`current_setting.sh` starts the server the way the current best was
+  measured.** The script now holds the launch the promoted round recorded in
+  its `launch.json`, without what the runner set for that round: the model
+  path, host, port and served name, the GPU mask, the framework's ready
+  timeout, and the runner's own environment. Before, it held the server args
+  the round was handed and only the optimizer's env delta. On vLLM and ATOM it
+  therefore left out the `--max-model-len` the launcher adds, so it served the
+  model's default context length, and it left out every variable of the base
+  and of the round, such as `VLLM_ROCM_USE_AITER=0`. A current best adopted by
+  the PRELUDE warm replay, whose measurement records no launch evidence, also
+  lost `--tensor-parallel-size` and every base flag. Every value stays
+  literal, so the script still re-feeds as `--reference-script`; the base it
+  freezes now carries the measured `--max-model-len`. Where the round left no
+  `launch.json`, the script is written as before.
+
 - **`HYPERLOOM_SANDBOX_METADATA` adds the host's metadata to every sandbox
   create.** An optional host input, a JSON object of strings, added as it is
   to the metadata of every create of a hosted run, test and dev sandboxes

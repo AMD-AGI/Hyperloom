@@ -353,6 +353,124 @@ def test_current_setting_carries_the_args_the_best_was_launched_with(tmp_path, m
     )
 
 
+_MTP = '{"method":"mtp","num_speculative_tokens":3}'
+
+
+def _measured_in(run_dir: Path, evidence: dict) -> SharedState:
+    """A vLLM session whose current best was measured in ``run_dir``: its ``launch.json`` holds the session's base,
+    the launcher's context flag and the point's env in the user layer, and the round's guard and runner layers."""
+    from inference_suite.contracts import LaunchDelta, Redacted, RunLayout, RunnerLayer
+    from inference_suite.tests.test_base_launch_contract import _base
+    from inference_suite.tests.test_compose import _launch
+
+    base = _base(
+        framework="vllm",
+        entrypoint=("vllm", "serve"),
+        args=("--trust-remote-code", "--tensor-parallel-size", "8"),
+        env={"VLLM_ROCM_USE_AITER": "0", "HF_TOKEN": Redacted("a" * 64)},
+        golden_al=None,
+    )
+    launch = _launch(
+        base,
+        user=LaunchDelta(
+            args_add=("--max-model-len", "8192", "--speculative-config", _MTP, "--no-enable-prefix-caching"),
+            env_set={"VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS": "1200"},
+        ),
+        candidate=LaunchDelta(),
+        runner=RunnerLayer(env_prepend={"PYTHONPATH": "/patches"}, env_set={"HYPERLOOM_REAP_MARK": "x"}),
+    )
+    RunLayout(run_dir).root.mkdir(parents=True)
+    RunLayout(run_dir).launch.write_text(json.dumps(launch.to_document()), encoding="utf-8")
+    state = SharedState(session_id="t", framework="vllm", tp=8, max_model_len=8192)
+    state.current_best = {
+        "extra_server_args": f"--speculative-config {_MTP}",
+        "extra_envs": {},
+        "measurement": {"benchmark_workspace": str(run_dir), **evidence},
+    }
+    return state
+
+
+_EXPLORE_EVIDENCE = {
+    "launch_evidence": {
+        "requested_server_args": f"--trust-remote-code --tensor-parallel-size 8 --speculative-config {_MTP}",
+        "requested_server_env": {
+            "VLLM_ROCM_USE_AITER": "0",
+            "VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS": "1200",
+            "MAX_MODEL_LEN": "8192",
+            "CONC": "15",
+            "PORT": "30000",
+            "ROCR_VISIBLE_DEVICES": "0",
+        },
+    }
+}
+
+
+@pytest.mark.parametrize(
+    "evidence",
+    [
+        pytest.param(_EXPLORE_EVIDENCE, id="launch-evidence-without-the-launchers-context-flag"),
+        pytest.param({"launch_evidence": {}, "launch_evidence_path": ""}, id="no-launch-evidence"),
+    ],
+)
+def test_current_setting_serves_the_launch_the_best_was_measured_in(tmp_path, monkeypatch, evidence):
+    """The launcher serves the context length and environment the round ran with, not only the args it declared."""
+    monkeypatch.setenv("MODEL_PATH", "/models/M")
+    monkeypatch.delenv("GPU_TYPE", raising=False)
+    state = _measured_in(tmp_path / "suite_run_0", evidence)
+
+    state.save(tmp_path)
+
+    lines = (tmp_path / "current_setting.sh").read_text().splitlines()
+    assert lines[-1] == (
+        "vllm serve $MODEL --trust-remote-code --tensor-parallel-size 8 --max-model-len 8192 "
+        f"--speculative-config '{_MTP}'"
+    )
+    exports = [line for line in lines if line.startswith("export ")]
+    assert exports == [
+        "export MODEL=/models/M",
+        "export TP=8",
+        "export MAX_MODEL_LEN=8192",
+        "export VLLM_ROCM_USE_AITER=0",
+        "export VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS=1200",
+    ]
+    assert "HF_TOKEN" not in "\n".join(lines)
+
+
+def test_current_setting_from_the_measured_launch_re_feeds_as_that_launch(tmp_path, monkeypatch):
+    """--reference-script takes the launcher back with the measured args and env, every value literal."""
+    monkeypatch.setenv("MODEL_PATH", "/models/M")
+    _measured_in(tmp_path / "suite_run_0", _EXPLORE_EVIDENCE).save(tmp_path)
+
+    from inference_suite import parse_user_file
+
+    script = tmp_path / "current_setting.sh"
+    launch = parse_user_file(str(script), script.read_bytes(), framework="vllm").launch
+    assert launch.args == (
+        "--trust-remote-code",
+        "--tensor-parallel-size",
+        "8",
+        "--max-model-len",
+        "8192",
+        "--speculative-config",
+        _MTP,
+    )
+    assert launch.env.items() >= {"VLLM_ROCM_USE_AITER": "0", "VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS": "1200"}.items()
+    assert (launch.stripped, launch.unresolved_flags, launch.unresolved_env) == ((), (), ())
+
+
+def test_a_measured_launch_off_contract_leaves_no_launcher(tmp_path, caplog):
+    """A launch.json that breaks its contract is not replaced by a partial launch: the launcher is removed."""
+    state = _measured_in(tmp_path / "suite_run_0", _EXPLORE_EVIDENCE)
+    state.save(tmp_path)
+    assert (tmp_path / "current_setting.sh").is_file()
+    (tmp_path / "suite_run_0" / "launch.json").write_text('{"schema": "not-a-launch"}', encoding="utf-8")
+
+    state.save(tmp_path)
+
+    assert not (tmp_path / "current_setting.sh").exists()
+    assert "current_setting.sh render failed" in caplog.text
+
+
 def test_save_current_setting_prefers_persisted_framework(tmp_path, monkeypatch):
     """A resumed session must not inherit an unrelated process framework."""
     monkeypatch.setenv("FRAMEWORK", "sglang")

@@ -10,13 +10,38 @@ import os
 from collections.abc import Mapping
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from hyperloom_common.coerce import to_str_list
+from hyperloom.launch.server_args import strip_benchmark_harness_flags
+from inference_suite.contracts.launch import Launch
+from ..measured_launch import ROUND_ENV_LAYERS, ROUND_LAYERS, measured_launch
 from ..retest_view import write_retest_view
 from ..state_file import write_state
 from .._shared_state.phase_state import _control_fields
 
+if TYPE_CHECKING:  # pragma: no cover
+    from hyperloom.inference_optimizer.reference_script import LaunchSettings
+
 log = logging.getLogger(__name__)
+
+
+def _served_args(launch: Launch) -> str:
+    """The server args ``launch`` ran with, as a serving recipe: without the round's own layers and harness flags."""
+    return strip_benchmark_harness_flags(
+        " ".join(token for arg in launch.args if arg.source not in ROUND_LAYERS for token in arg.tokens())
+    )
+
+
+def _served_env(launch: Launch) -> dict[str, str]:
+    """The server environment ``launch`` ran with, without the round's own layers.
+
+    A redacted value is a credential the runner took from its host, so the script leaves it to the shell that runs it.
+    """
+    return {
+        entry.name: entry.value
+        for entry in launch.env_sources
+        if entry.source not in ROUND_ENV_LAYERS and isinstance(entry.value, str)
+    }
 
 
 class _PersistenceMixin:
@@ -121,17 +146,9 @@ class _PersistenceMixin:
             if cb:
                 from hyperloom.inference_optimizer import reference_script
 
-                launched = self.current_best_launch_args
                 text = reference_script.render_reference_script(
                     framework=self.framework,
-                    launch=reference_script.LaunchSettings(
-                        server_args=str(cb.get("extra_server_args") or "") if launched is None else launched,
-                        envs=dict(cb.get("extra_envs") or {}),
-                        overlay_pythonpath=str(cb.get("final_overlay") or ""),
-                        unset_envs=to_str_list(cb.get("unset_envs")),
-                        remove_args=to_str_list(cb.get("remove_args")),
-                        args_mode=str(cb.get("args_mode") or "append"),
-                    ),
+                    launch=self._current_setting_launch(cb),
                     target=reference_script.ServingTarget(
                         model=os.environ.get("MODEL_PATH"),
                         tp=int(self.tp or 0) or None,
@@ -148,6 +165,27 @@ class _PersistenceMixin:
             except OSError:
                 log.warning("Could not remove stale current_setting.sh", exc_info=True)
             log.warning("current_setting.sh render failed", exc_info=True)
+
+    def _current_setting_launch(self, best: Mapping[str, Any]) -> LaunchSettings:
+        """The launch ``current_setting.sh`` replays for ``best``, the current best.
+
+        The launch its round recorded, without the round's own layers. Where that round left no ``launch.json``: the
+        args its launch evidence records, else the optimizer's delta, with the delta's envs.
+
+        Raises ``OSError``, ``ValueError`` for a ``launch.json`` that cannot be read or is off contract.
+        """
+        from hyperloom.inference_optimizer.reference_script import LaunchSettings
+
+        measured = measured_launch(best.get("measurement") or {})
+        launched = self.current_best_launch_args if measured is None else _served_args(measured)
+        return LaunchSettings(
+            server_args=str(best.get("extra_server_args") or "") if launched is None else launched,
+            envs=dict(best.get("extra_envs") or {}) if measured is None else _served_env(measured),
+            overlay_pythonpath=str(best.get("final_overlay") or ""),
+            unset_envs=to_str_list(best.get("unset_envs")),
+            remove_args=to_str_list(best.get("remove_args")),
+            args_mode=str(best.get("args_mode") or "append"),
+        )
 
     def _backfill_scriptable_latency(self) -> None:
         """Derive ``current_best.e2el_mean_ms`` from ``tput`` for scriptable runs."""
