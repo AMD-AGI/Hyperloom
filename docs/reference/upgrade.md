@@ -492,7 +492,8 @@ Pass `submit.sh --shared-mount <path>` or export `HL_SHARED_MOUNT`. Keep
   host, to a model the gateway does not serve).
 * A `CLAUDE_MODEL` / `CODEX_MODEL` or provider side set only in `.env` reaches orchestration and the specialists (they
   read only the shell's before).
-* Unset `HYPERLOOM_MN_SERVER_LOG_DIR` means `<session>/runtime/server_logs` on every multi-node backend.
+* Multi-node server logs are in `<session>/runtime/server_logs` on every backend; `HYPERLOOM_MN_SERVER_LOG_DIR` no
+  longer moves them.
 * RayJob applies `HYPERLOOM_MN_UNSET_FWD_ENV` and a round's forwarded `SGLANG_ROCM_FUSED_DECODE_MLA`.
 * A hosted app no longer copies `INFERENCE_OPTIMIZER_EXTRA_ENV` / `INFERENCE_OPTIMIZER_SERVER_ARGS` into the
   measurement spec.
@@ -516,7 +517,7 @@ Pass `submit.sh --shared-mount <path>` or export `HL_SHARED_MOUNT`. Keep
 * Reverting a kernel patch also clears the directories `TRITON_CACHE_DIR` and `TORCHINDUCTOR_CACHE_DIR` name, and
   the Triton and Inductor caches under an absolute `XDG_CACHE_HOME`: point them at caches only Hyperloom uses.
 * A failed multi-node restart's worker-log post-mortems are written to the server log directory
-  (`HYPERLOOM_MN_SERVER_LOG_DIR`, else `<session>/runtime/server_logs`), not `<session>/server_logs`.
+  (`<session>/runtime/server_logs`), not `<session>/server_logs`.
 * Forge's assembly and HIP compiles, and a targeted vLLM build, take the ROCm root from the first non-blank of
   `ROCM_HOME`, `CUDA_HOME`, `ROCM_PATH` and `HIP_PATH` (else `/opt/rocm`), as native recipes do; Forge read only
   `ROCM_PATH`, and the targeted build let a blank `ROCM_HOME` hide `ROCM_PATH`.
@@ -750,6 +751,7 @@ and `kernel-agent.env`:
   `GEAK_{RUN_MODE,SCORE_TARGET,SKIP_PROFILE,MAX_BENCHMARK_SHAPES}` (GEAK no longer reads them; the installer stops
   writing them).
 * Profiling and TraceLens: `HYPERLOOM_PROFILE_{MAX_ITERS,DELAY_ITERS,DISABLE_CUDA_GRAPH}`, `HYPERLOOM_RECIPE_SITES`,
+  `HYPERLOOM_HOST_PROBE_{MAX_SITES,ARG_SAMPLES}`,
   `TRACELENS_SPLIT_*`, `TRACELENS_{CAPTURE_FOLDER,ARCH_BENCHMARK_TIMEOUT_SEC,REPO,REF}`, `HYPERLOOM_TRACELENS_*_THRESHOLD`,
   `INFERENCE_OPTIMIZER_{KV_METRICS,KV_SCRAPE_INTERVAL_SEC,RUN_GRID_WARMUP,STEADY_STATE_MODE,CHUNK_QUALITY_MIN_BUSY_RATIO,AITER_CONFIG_CACHE_DIR,TRAJECTORY_LLM_REVIEW,SPECIALIST_AUTO_RETRY*}`,
   `DSL2_ROOT`, and `GPU_MEMORY_UTILIZATION` / `ENABLE_TORCH_COMPILE` as fallbacks.
@@ -763,7 +765,10 @@ and `kernel-agent.env`:
   `HL_TUNABLEOP_*`.
 * Multi-node: `HYPERLOOM_MN_{WORKER_PORT,SERVER_LOG_PATH,RESUME_PROBE_TIMEOUT_S,POD_PYTHON,KILL_WAIT_S,GPU_SAMPLE_INTERVAL_S}`,
   `INFERENCE_OPTIMIZER_MN_BENCH_WARMUP`, `RAY_NODES_DISCOVERY_TIMEOUT_SEC`, `SGLANG_HEALTH_PROBE_TIMEOUT_SEC`,
-  `RAYJOB_DIST_INIT_PORT` (`--dist-init-port` still overrides).
+  `RAYJOB_DIST_INIT_PORT` (`--dist-init-port` still overrides), and the readiness settings
+  `HYPERLOOM_MN_{HEALTH_WAIT_AITER_S,HEALTH_POLL_S,WORKER_WEDGE_GRACE_S,WORKER_CRASH_GRACE_S,MODELS_EMPTY_GRACE_S,COMPLETIONS_GRACE_S}`,
+  `HYPERLOOM_MN_COMPLETION_PROBE_{COUNT,TOKENS,MIN_TOKENS}` and
+  `HYPERLOOM_MN_PUBLISHED_{READY_S,READY_OK_STREAK,DNS_SKIP_AFTER}` (`HYPERLOOM_MN_HEALTH_WAIT_S` stays).
 * Knowledge base, hosted and provenance: `HYPERLOOM_KB_AUTO_PUSH`,
   `HYPERLOOM_PR_MONITOR_ENABLED` (always on), `HYPERLOOM_{GRAPH_MODE,SERVER_ARGS,GIT_SHA,IMAGE}`, `GRAPH_MODE`,
   `SERVER_ARGS`, `MODEL_REVISION`, `CONTAINER_IMAGE` (the breakdown `image` now comes from `HYPERLOOM_ACTIVE_IMAGE_REF`).

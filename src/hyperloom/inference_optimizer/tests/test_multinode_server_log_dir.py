@@ -15,42 +15,12 @@ from hyperloom.inference_optimizer.multi_node.state_paths import server_log_dir
 
 def _clear_env(monkeypatch: pytest.MonkeyPatch) -> None:
     """Drop every env var the resolver consults, for an isolated start."""
-    for key in ("HYPERLOOM_MN_SERVER_LOG_DIR", "MULTI_NODE_STATE_FILE", "INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR"):
+    for key in ("MULTI_NODE_STATE_FILE", "INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR"):
         monkeypatch.delenv(key, raising=False)
 
 
-def test_explicit_shared_dir_wins(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """An absolute HYPERLOOM_MN_SERVER_LOG_DIR is honored (matches infera)."""
-    _clear_env(monkeypatch)
-    monkeypatch.setenv("MULTI_NODE_STATE_FILE", str(tmp_path / "runtime" / "multi_node_state.json"))
-    monkeypatch.setenv("HYPERLOOM_MN_SERVER_LOG_DIR", "/wekafs/shared/server_logs")
-
-    assert server_log_dir() == "/wekafs/shared/server_logs"
-
-
-def test_explicit_dir_expands_vars(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """``$VAR`` in the override expands, so the pod writes an absolute path."""
-    _clear_env(monkeypatch)
-    monkeypatch.setenv("MULTI_NODE_STATE_FILE", str(tmp_path / "runtime" / "multi_node_state.json"))
-    monkeypatch.setenv("USER_DATA_PATH", "/wekafs/users/abc")
-    monkeypatch.setenv("HYPERLOOM_MN_SERVER_LOG_DIR", "$USER_DATA_PATH/server_logs")
-
-    assert server_log_dir() == "/wekafs/users/abc/server_logs"
-
-
-def test_unresolved_or_relative_override_is_ignored(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """A non-absolute or still-``$``-carrying override falls back to the session dir."""
-    _clear_env(monkeypatch)
-    session = tmp_path / "sess"
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", str(session))
-    # $UNSET_VAR does not expand -> stays literal with a '$' -> rejected.
-    monkeypatch.setenv("HYPERLOOM_MN_SERVER_LOG_DIR", "$UNSET_VAR/server_logs")
-
-    assert server_log_dir() == str(session / "runtime" / "server_logs")
-
-
 def test_defaults_to_session_runtime_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """Without an override, logs go to the session's shared runtime dir."""
+    """Logs go to the session's shared runtime dir."""
     _clear_env(monkeypatch)
     session = tmp_path / "sess"
     monkeypatch.setenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", str(session))

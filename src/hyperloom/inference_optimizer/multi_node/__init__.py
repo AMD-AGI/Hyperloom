@@ -10,17 +10,17 @@ from ._internal.external_state import (
     recorded_pd_topology,
 )
 from ._internal.infera_support import INFERA_POD_LOG_FILE
-from ._internal.serving_probe import completion_probe_min_tokens, completion_probe_tokens, generated_tokens
+from ._internal.serving_probe import COMPLETION_PROBE_MIN_TOKENS, COMPLETION_PROBE_TOKENS, generated_tokens
 from ._internal.ssh_client import SshTarget, ssh_run
 from ._internal.topology_file import TopologyHandoffError, topology_file_overlay
 
 __all__ = [
+    "COMPLETION_PROBE_MIN_TOKENS",
+    "COMPLETION_PROBE_TOKENS",
     "INFERA_POD_LOG_FILE",
     "PD_TOPOLOGY_KEYS",
     "SshTarget",
     "TopologyHandoffError",
-    "completion_probe_min_tokens",
-    "completion_probe_tokens",
     "external_has_server_control",
     "generated_tokens",
     "launched_value",

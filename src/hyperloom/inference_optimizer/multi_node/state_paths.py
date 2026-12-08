@@ -29,11 +29,8 @@ def resolve_state_file() -> Path:
 
 
 def server_log_dir() -> str:
-    """Where the pods write their server logs and GPU metrics: ``$HYPERLOOM_MN_SERVER_LOG_DIR`` when it expands to an
-    absolute path, else ``server_logs`` beside this session's state file, which the pods see on the shared mount."""
-    explicit = os.path.expandvars(os.environ.get("HYPERLOOM_MN_SERVER_LOG_DIR", "").strip())
-    if explicit.startswith("/") and "$" not in explicit:
-        return explicit
+    """Where the pods write their server logs and GPU metrics: ``server_logs`` beside this session's state file, which
+    the pods see on the shared mount."""
     try:
         return str(resolve_state_file().parent / "server_logs")
     except RuntimeError:  # state file unresolvable (dev/single box)

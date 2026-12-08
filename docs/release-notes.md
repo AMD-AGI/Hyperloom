@@ -51,7 +51,7 @@ it.
   directory). A CPU specialist's FlyDSL cache is in its workspace like its
   other compiler caches, and a failed multi-node restart writes its worker-log
   post-mortems beside the pods' server logs
-  (`HYPERLOOM_MN_SERVER_LOG_DIR`, else `<session>/runtime/server_logs`),
+  (`<session>/runtime/server_logs`),
   where the benchmark result and the multi-node CLI read them. See
   [Upgrade](reference/upgrade.md).
 - **A multi-branch agent sandbox finds the host's Hugging Face hub under an
@@ -171,8 +171,8 @@ it.
   `ANTHROPIC_MODEL` no longer names TraceLens's model. `install.sh` no longer
   persists a derived `GEAK_CLAUDE_MODEL`. A `CLAUDE_MODEL` / `CODEX_MODEL`
   or provider side set only in `.env` now reaches orchestration and the
-  specialists. Unset `HYPERLOOM_MN_SERVER_LOG_DIR` means
-  `<session>/runtime/server_logs` on every multi-node backend, and RayJob
+  specialists. Multi-node server logs are in `<session>/runtime/server_logs`
+  on every backend (`HYPERLOOM_MN_SERVER_LOG_DIR` no longer moves them), and RayJob
   applies `HYPERLOOM_MN_UNSET_FWD_ENV`. See [Upgrade](reference/upgrade.md).
 - **GPU masks are read the way ROCm reads them.** **Breaking:** the GPU
   count, the specialist pool and the multi-branch scheduler take
@@ -221,6 +221,11 @@ it.
   `graph_mode`, provenance the always-null `model_revision`, and the launch
   line its always-empty `run_log`. See [Upgrade](reference/upgrade.md) for
   the full list.
+- **The multi-node readiness waits are fixed.** The twelve
+  `HYPERLOOM_MN_*` readiness settings (worker grace periods, completion-probe
+  counts, the published-service gate) are no longer read and keep their
+  defaults; `HYPERLOOM_MN_HEALTH_WAIT_S` still sets the overall wait. See
+  [Upgrade](reference/upgrade.md).
 - **`hyperloom optimize` exports fewer workload variables.** It no longer
   exports `EP`, `ISL`, `OSL`, `MAX_MODEL_LEN` or, on a multi-node run,
   `BENCHMARK_BASE_URL`; nothing read them back, and a script it starts takes

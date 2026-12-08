@@ -312,7 +312,5 @@ in-flight launch (`MULTI_NODE_RESTART_RESUME_RUNNING=1`, default).
 `_wait_for_server_health_async` requires, in order: `/health` 200 →
 `/v1/models` non-empty → `/v1/completions` (`max_tokens>=2`, `ignore_eos`)
 returning `completion_tokens>=2`, twice. It fast-fails when `/v1/models` stays
-empty for `HYPERLOOM_MN_MODELS_EMPTY_GRACE_S` (default 600s) after `/health` is
-up (workers crashed on launch). Tunables:
-`HYPERLOOM_MN_COMPLETION_PROBE_{COUNT,TOKENS,MIN_TOKENS}`,
-`HYPERLOOM_MN_MODELS_EMPTY_GRACE_S`, `HYPERLOOM_MN_HEALTH_WAIT_S`.
+empty for 600s after `/health` is up (workers crashed on launch). Only the
+overall wait is tunable: `HYPERLOOM_MN_HEALTH_WAIT_S`.

@@ -10,10 +10,30 @@ import os
 from dataclasses import dataclass
 
 from hyperloom_common.env import env_float, env_int
-from hyperloom.inference_optimizer import multi_node
 
 # Default /health poll timeout; override per-run via HYPERLOOM_MN_HEALTH_WAIT_S.
 DEFAULT_HEALTH_TIMEOUT_S = 900  # 15 min.
+#: Worker ``/health`` wait of a launch that uses aiter kernels (cold JIT and autotune) when
+#: ``HYPERLOOM_MN_HEALTH_WAIT_S`` is unset.
+HEALTH_WAIT_AITER_S = 1800
+#: Seconds between two readiness polls.
+HEALTH_POLL_S = 10
+#: Seconds after which a worker whose log shows a wedged detokenizer fails the restart early.
+WORKER_WEDGE_GRACE_S = 420
+#: Seconds after which a worker whose log shows a startup crash fails the restart early.
+WORKER_CRASH_GRACE_S = 45
+#: Consecutive served ``/v1/completions`` probes before the cluster counts as serving.
+COMPLETION_PROBE_COUNT = 2
+#: Seconds ``/v1/models`` may stay empty after ``/health`` answers before the restart fails.
+MODELS_EMPTY_GRACE_S = 600
+#: Seconds after ``/v1/models`` answers within which ``/v1/completions`` must serve.
+COMPLETIONS_GRACE_S = 480
+#: RayJob: seconds the published ``service_url`` has to answer ``/health`` once the reachable address does.
+PUBLISHED_READY_S = 300
+#: Consecutive ``200`` answers the published-service gate needs.
+PUBLISHED_READY_OK_STREAK = 2
+#: Consecutive name-resolution failures of the published host after which that gate is skipped.
+PUBLISHED_DNS_SKIP_AFTER = 6
 
 
 class ServerRestartFailed(RuntimeError):
@@ -31,23 +51,11 @@ def profile_stop_timeout() -> float:
 
 @dataclass(frozen=True)
 class RestartSettings:
-    """Every numeric ``HYPERLOOM_MN_*`` setting one restart and its readiness waits read."""
+    """The numeric ``HYPERLOOM_MN_*`` settings one restart and its readiness waits read."""
 
     poll_timeout_s: int
     health_wait_s: int
     health_wait_explicit: bool
-    health_wait_aiter_s: int
-    health_poll_s: int
-    worker_wedge_grace_s: int
-    worker_crash_grace_s: int
-    completion_probe_count: int
-    completion_probe_tokens: int
-    completion_probe_min_tokens: int
-    models_empty_grace_s: int
-    completions_grace_s: int
-    published_ready_s: int
-    published_ready_ok_streak: int
-    published_dns_skip_after: int
 
     @classmethod
     def from_env(cls) -> RestartSettings:
@@ -59,17 +67,4 @@ class RestartSettings:
             poll_timeout_s=resolve_poll_timeout_s(DEFAULT_HEALTH_TIMEOUT_S),
             health_wait_s=env_int("HYPERLOOM_MN_HEALTH_WAIT_S", DEFAULT_HEALTH_TIMEOUT_S),
             health_wait_explicit=bool((os.environ.get("HYPERLOOM_MN_HEALTH_WAIT_S") or "").strip()),
-            health_wait_aiter_s=env_int("HYPERLOOM_MN_HEALTH_WAIT_AITER_S", 1800),
-            health_poll_s=env_int("HYPERLOOM_MN_HEALTH_POLL_S", 10),
-            worker_wedge_grace_s=env_int("HYPERLOOM_MN_WORKER_WEDGE_GRACE_S", 420),
-            worker_crash_grace_s=env_int("HYPERLOOM_MN_WORKER_CRASH_GRACE_S", 45),
-            completion_probe_count=env_int("HYPERLOOM_MN_COMPLETION_PROBE_COUNT", 2),
-            completion_probe_tokens=multi_node.completion_probe_tokens(),
-            completion_probe_min_tokens=multi_node.completion_probe_min_tokens(),
-            models_empty_grace_s=env_int("HYPERLOOM_MN_MODELS_EMPTY_GRACE_S", 600),
-            completions_grace_s=env_int("HYPERLOOM_MN_COMPLETIONS_GRACE_S", 480),
-            published_ready_s=env_int("HYPERLOOM_MN_PUBLISHED_READY_S", 300),
-            # One poll is the smallest streak that is still a gate, so the two poll counts floor at 1, not 0.
-            published_ready_ok_streak=max(1, env_int("HYPERLOOM_MN_PUBLISHED_READY_OK_STREAK", 2)),
-            published_dns_skip_after=max(1, env_int("HYPERLOOM_MN_PUBLISHED_DNS_SKIP_AFTER", 6)),
         )

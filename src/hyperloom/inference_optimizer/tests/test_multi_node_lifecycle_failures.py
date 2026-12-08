@@ -14,7 +14,6 @@ import pytest
 from hyperloom.inference_optimizer import multi_node
 from hyperloom.orchestrator.actions.executors.serving import _multi_node_server_lifecycle as life
 from hyperloom.orchestrator.actions.executors.serving import _pd_round_server as pd_round
-from hyperloom.orchestrator.actions.executors.serving._multi_node_restart_settings import RestartSettings
 
 
 @pytest.fixture
@@ -62,11 +61,11 @@ def _profile() -> None:
 
 
 def _workers() -> None:
-    asyncio.run(life._wait_for_workers_ready_async(RestartSettings.from_env(), timeout_s=600))
+    asyncio.run(life._wait_for_workers_ready_async(timeout_s=600))
 
 
 def _health() -> None:
-    asyncio.run(life._wait_for_server_health_async(RestartSettings.from_env(), timeout_s=600))
+    asyncio.run(life._wait_for_server_health_async(timeout_s=600))
 
 
 # site -> (state, routes, call, endpoints requested when its first request fails once)
@@ -81,7 +80,7 @@ _SITES = {
 
 def _run_site(serve, monkeypatch, site: str, failure: BaseException) -> list[str]:
     state, base, call, expected = _SITES[site]
-    monkeypatch.setenv("HYPERLOOM_MN_COMPLETION_PROBE_COUNT", "1")
+    monkeypatch.setattr(life, "COMPLETION_PROBE_COUNT", 1)
     stage = "stop" if site == "profile" else "health" if site in ("workers", "health") else site
     calls = serve({**base, stage: [failure, *base[stage]]}, state)
     call()
@@ -115,7 +114,6 @@ def collect(monkeypatch: pytest.MonkeyPatch, tmp_path):
     """Run the log sweep with ssh_run replaced and return the tags of the logs it wrote."""
     monkeypatch.setenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", str(tmp_path))
     monkeypatch.delenv("MULTI_NODE_STATE_FILE", raising=False)
-    monkeypatch.delenv("HYPERLOOM_MN_SERVER_LOG_DIR", raising=False)
     monkeypatch.setattr(life, "_shared_worker_log_tail", lambda _ip: None)
 
     def _run(state: dict, fake_ssh) -> list[str]:
@@ -158,7 +156,7 @@ def test_log_sweep_lets_an_unexpected_ssh_failure_propagate(collect) -> None:
         collect(_SSH_STATE, _ssh_answering("10.0.0.1", RuntimeError("ssh bug")))
 
 
-@pytest.mark.parametrize("name", ["HYPERLOOM_MN_POLL_TIMEOUT_S", "HYPERLOOM_MN_HEALTH_POLL_S"])
+@pytest.mark.parametrize("name", ["HYPERLOOM_MN_POLL_TIMEOUT_S", "HYPERLOOM_MN_HEALTH_WAIT_S"])
 def test_an_invalid_restart_setting_fails_before_the_cluster_is_touched(monkeypatch, tmp_path, name) -> None:
     from hyperloom.inference_optimizer.multi_node import cli
     from hyperloom.inference_optimizer.multi_node._internal import external_state
@@ -181,11 +179,13 @@ def test_an_invalid_restart_setting_fails_before_the_cluster_is_touched(monkeypa
 
 def test_a_crashed_worker_of_any_lws_rank_fails_fast(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The launcher names each pod's log after its LWS rank, so a rank-1 crash must be read like a rank-0 one."""
-    monkeypatch.setenv("HYPERLOOM_MN_SERVER_LOG_DIR", str(tmp_path))
-    (tmp_path / "mn_infera_server_10.0.0.2_r1.log").write_text(
+    monkeypatch.setenv("MULTI_NODE_STATE_FILE", str(tmp_path / "multi_node_state.json"))
+    logs = tmp_path / "server_logs"
+    logs.mkdir()
+    (logs / "mn_infera_server_10.0.0.2_r1.log").write_text(
         "loading weights\nlaunch_server.py: error: unrecognized arguments: --bogus-flag\n", encoding="utf-8"
     )
-    (tmp_path / "mn_infera_server_10.0.0.3_r2.log").write_text(
+    (logs / "mn_infera_server_10.0.0.3_r2.log").write_text(
         "Health check failed: detokenizer did not respond\n" * 15, encoding="utf-8"
     )
 

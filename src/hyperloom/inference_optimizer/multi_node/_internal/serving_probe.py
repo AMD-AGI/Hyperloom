@@ -6,25 +6,15 @@ import logging
 import time
 from typing import Any
 
-from hyperloom_common.env import env_int
-
 from .external_state import reachable_service_url
 
 log = logging.getLogger(__name__)
 
-
-def completion_probe_tokens() -> int:
-    """``max_tokens`` a ``/v1/completions`` readiness probe requests.
-
-    Shared with the orchestrator's post-restart wait so a resume and the wait that follows it agree on what
-    "serving" means.
-    """
-    return env_int("HYPERLOOM_MN_COMPLETION_PROBE_TOKENS", 8)
-
-
-def completion_probe_min_tokens() -> int:
-    """Fewest generated tokens that count a ``/v1/completions`` readiness probe as served."""
-    return env_int("HYPERLOOM_MN_COMPLETION_PROBE_MIN_TOKENS", 2)
+#: ``max_tokens`` a ``/v1/completions`` readiness probe requests. Shared with the orchestrator's post-restart wait so
+#: a resume and the wait that follows it agree on what "serving" means.
+COMPLETION_PROBE_TOKENS = 8
+#: Fewest generated tokens that count a ``/v1/completions`` readiness probe as served.
+COMPLETION_PROBE_MIN_TOKENS = 2
 
 
 def generated_tokens(data: object) -> int:
@@ -58,13 +48,7 @@ def _serving_legs(state: dict[str, Any], pd_mode: str) -> list[str]:
 
 
 def cluster_is_serving(state: dict[str, Any], *, pd_mode: str, timeout_s: int) -> bool:
-    """Whether every leg is up AND the model answers with real tokens, right now.
-
-    Raises:
-        EnvValueError: A completion-probe token setting is set but is not an integer.
-    """
-    wanted = completion_probe_tokens()
-    floor = completion_probe_min_tokens()
+    """Whether every leg is up AND the model answers with real tokens, right now."""
     legs = _serving_legs(state, pd_mode)
     front = reachable_service_url(state)
     if not legs or not front:
@@ -115,7 +99,7 @@ def cluster_is_serving(state: dict[str, Any], *, pd_mode: str, timeout_s: int) -
                 json={
                     "model": model_id,
                     "prompt": "hi",
-                    "max_tokens": wanted,
+                    "max_tokens": COMPLETION_PROBE_TOKENS,
                     "temperature": 0,
                     "ignore_eos": True,
                     "stream": False,
@@ -126,8 +110,10 @@ def cluster_is_serving(state: dict[str, Any], *, pd_mode: str, timeout_s: int) -
                 log.info("serving probe: /v1/completions returned %s", completion.status_code)
                 return False
             produced = generated_tokens(completion.json())
-            if produced < floor:
-                log.info("serving probe: /v1/completions generated %d tokens (need %d)", produced, floor)
+            if produced < COMPLETION_PROBE_MIN_TOKENS:
+                log.info(
+                    "serving probe: /v1/completions made %d tokens (need %d)", produced, COMPLETION_PROBE_MIN_TOKENS
+                )
                 return False
     except (httpx.HTTPError, ValueError) as exc:
         log.info("serving probe: %r", exc)
