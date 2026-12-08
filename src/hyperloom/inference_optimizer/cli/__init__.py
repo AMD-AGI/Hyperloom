@@ -76,6 +76,7 @@ from .launch_shape import (
     _resolve_precision,
     _resolve_run_max_model_len,
     _resolve_run_topology,
+    recorded_session_shape,
 )
 from .quantization import (
     _run_quantization_prelude as _run_quantization_prelude,
@@ -222,8 +223,9 @@ def _build_orchestration_prompt(
 def _reset_state_file(session_dir: Path, state: SharedState) -> None:
     """Back up ``state.json`` to ``state.json.preReset.<unix_ts>`` and start fresh (Recipe KB untouched).
 
-    The fresh state keeps ``framework`` and the measurement identity of *state*: the session is single-framework and
-    keeps its measurement path, nothing after this point re-derives either, and a later resume checks the latter.
+    The fresh state keeps ``framework``, the measurement identity and the workload shape of *state*: the session is
+    single-framework and keeps its measurement path and shape, nothing after this point re-derives them, the rounds
+    render the recorded shape, and a later resume checks the identity and the shape.
     """
     state_path = session_dir / "state.json"
     if not state_path.exists():
@@ -234,7 +236,9 @@ def _reset_state_file(session_dir: Path, state: SharedState) -> None:
     except OSError as exc:
         log.warning("--reset-state: could not move %s → %s: %s", state_path, backup_path, exc)
         return
-    SharedState(framework=state.framework, **fresh_measurement_fields(state)).save(session_dir)
+    SharedState(framework=state.framework, **fresh_measurement_fields(state), **recorded_session_shape(state)).save(
+        session_dir
+    )
     log.info(
         "--reset-state: backed up state.json to %s; session starts blank except for framework=%s.",
         backup_path.name,

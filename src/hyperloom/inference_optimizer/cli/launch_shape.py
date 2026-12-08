@@ -218,6 +218,11 @@ def _recorded_launch_pins(recorded: dict[str, Any]) -> tuple[str, dict[str, str]
 _SESSION_WORKLOAD_KNOBS = ("tp", "ep", "conc", "isl", "osl", "max_model_len", "precision")
 
 
+def recorded_session_shape(state: Any) -> dict[str, Any]:
+    """The workload and node count *state* records, for a blank state that keeps measuring the same shape."""
+    return {name: getattr(state, name) for name in (*_SESSION_WORKLOAD_KNOBS, "profile_osl", "nodes")}
+
+
 def _settle_resumed_workload(args: argparse.Namespace, recorded: dict[str, Any]) -> None:
     """Put the session's recorded workload on ``args``; exit 2 when this resume's flag or pin names another value.
 

@@ -79,3 +79,21 @@ def test_a_reset_session_keeps_the_prompt_dataset_it_recorded(tmp_path, monkeypa
     monkeypatch.setenv("DATASET_PATH", "/data/prompts.jsonl")
     _reset_state_file(tmp_path, _seed_and_reload(tmp_path))
     assert SharedState.load_or_init(tmp_path).prompt_dataset == "/data/prompts.jsonl"
+
+
+def test_a_reset_session_keeps_the_workload_its_rounds_render(tmp_path):
+    from hyperloom.orchestrator.actions.executors.workload._workload_envs import WorkloadShape
+
+    cb._seed_shared_state(
+        tmp_path,
+        _build_parser().parse_args(
+            ["optimize", "--model", "/models/m", "--tp", "8", "--conc", "32", "--isl", "8192", "--osl", "512"]
+        ),
+        session_id="s",
+        framework="sglang",
+        settled=cb.SettledLaunch(compute_partition={}, gpu_power_settings={}, base=None),
+    )
+    recorded = WorkloadShape.of_session(tmp_path)
+    _reset_state_file(tmp_path, SharedState.load_or_init(tmp_path))
+    assert WorkloadShape.of_session(tmp_path) == recorded
+    assert (recorded.tp, recorded.conc, recorded.isl, recorded.osl) == (8, 32, 8192, 512)
