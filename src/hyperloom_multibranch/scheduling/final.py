@@ -558,7 +558,7 @@ def _header(layout: SessionLayout, workload: Workload) -> dict[str, Any]:
     return {
         "schema_version": SCHEMA_VERSION,
         "session_id": layout.session_id,
-        "benchmark_mode": "agentx" if shape is None else "synthetic",
+        "benchmark_mode": "agentx" if workload.agentx else "synthetic",
         "framework": workload.framework,
         "precision": workload.precision,
         "gpu_type": workload.gpu_type,

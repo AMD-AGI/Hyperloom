@@ -35,6 +35,7 @@ import asyncio
 import os
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
+from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
@@ -76,6 +77,7 @@ from hyperloom_multibranch.scheduling.prelude_reader import (
 )
 from hyperloom_multibranch.scheduling.requests import SessionTests, integration_test_request, together
 from hyperloom_multibranch.scheduling.settings import Workload
+from hyperloom_multibranch.toolbox.quality_reference import QualityReference, QualityReferenceMissing
 
 if TYPE_CHECKING:
     from hyperloom_multibranch.toolbox.toolbox import RealToolbox
@@ -154,6 +156,7 @@ class PreludeServices:
     open_integration: OpenIntegration
     replay_champion: ReplayChampion
     profile_root: ProfileRoot
+    quality: QualityReference | None = None
 
 
 class Prelude:
@@ -172,6 +175,7 @@ class Prelude:
         self._open_integration = services.open_integration
         self._replay_champion = services.replay_champion
         self._profile_root = services.profile_root
+        self._quality = services.quality
         self._decisions = context.decisions
         self._clock = context.clock
 
@@ -188,7 +192,7 @@ class Prelude:
         )
         baseline = asyncio.ensure_future(self._measure_baseline(opened.commit))
         # An AgentX point names no prompt and output length: its analysis waits for the lengths the baseline measures.
-        lengths = baseline if workload.inferencex is None else None
+        lengths = baseline if workload.agentx else None
         profiled = asyncio.ensure_future(self._profile_root_commit(opened.commit, lengths))
         replayed = asyncio.ensure_future(self._replay(opened, baseline))
         await together(baseline, profiled, replayed)
@@ -241,6 +245,8 @@ class Prelude:
         has ended; with none, EXPLORE opens on the root. A champion not kept says why in its lead instead of its
         replay."""
 
+        if self._quality is not None:  # acceptance holds every later test to the reference the baseline makes
+            await anchored
         leads = await self._warm_start(opened.profile, opened.recipe, opened.commit)
         champion = next((lead.replay for lead in leads if lead.replay is not None), None)
         if champion is None:
@@ -318,7 +324,10 @@ class Prelude:
             await asyncio.shield(self._withdraw(request_ids))
             raise
         records = [await self._blackboard.record(request_id) for request_id in baseline.request_ids]
-        longest = _longest_wall_seconds(record.result for record in records if record.result is not None)
+        results = [record.result for record in records if record.result is not None]
+        if self._quality is not None:
+            await asyncio.to_thread(self._keep_quality_reference, self._quality, results)
+        longest = _longest_wall_seconds(results)
         self._decisions.record(
             Decision(
                 DecisionKind.PRELUDE,
@@ -328,6 +337,17 @@ class Prelude:
             )
         )
         return longest
+
+    def _keep_quality_reference(self, quality: QualityReference, results: Iterable[TestResult]) -> None:
+        """Keep the quality reference the first of the baseline's ``results`` made, in the session's blob store."""
+        root = self._toolbox.trace_root
+        landed = [Path(root or "", result.output_dir) for result in results if result.output_dir]
+        try:
+            quality.establish(landed, self._toolbox.blobs)
+        except QualityReferenceMissing as exc:
+            raise PreludeFailed(f"the baseline made no quality reference: {exc}") from exc
+        except RequestRejected as exc:
+            raise PreludeFailed(f"the baseline's quality reference cannot be kept: {exc}") from exc
 
     async def _withdraw(self, request_ids: list[str]) -> None:
         await asyncio.gather(*(self._tests.withdraw(request_id) for request_id in request_ids))
@@ -349,8 +369,9 @@ def _longest_wall_seconds(results: Iterable[TestResult]) -> float:
 def roofline_ceiling(workload: Workload) -> dict[str, float]:
     """The decode ceiling the main flow's roofline snapshot records for ``workload``
     (:func:`~hyperloom.inference_optimizer.roofline_ceiling.compute_roofline_breakdown_from_state`), keyed by the output
-    throughput it bounds. Empty for an AgentX workload, which is graded on interactivity, and when the model's
-    checkpoint cannot be read on this host or the session published no card."""
+    throughput it bounds. Empty for an AgentX workload, which is graded on interactivity, for a scriptable one, which
+    is graded on its script's images per second, and when the model's checkpoint cannot be read on this host or the
+    session published no card."""
 
     shape = workload.inferencex
     if shape is None:

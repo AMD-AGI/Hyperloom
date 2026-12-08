@@ -4,8 +4,10 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+import yaml
 
 from hyperloom.contracts.measurement import AttachmentRef, Purpose, TestKind, TestRequest
 from hyperloom.measure.points import ProfileUnsupported
@@ -20,6 +22,7 @@ from hyperloom.contracts.recipe import (
 )
 from hyperloom_multibranch.contracts.toolbox import REJECTION_CODES, RequestRejected, WorkloadKind
 from hyperloom_multibranch.toolbox.acceptance import Acceptance, AcceptanceSetup
+from hyperloom_multibranch.toolbox.quality_reference import QualityReferenceMissing
 from hyperloom_multibranch.toolbox.tests.helpers import BAD_DELTA, IMAGE, OTHER_IMAGE, FakePlanner, FakeRepo, build, req
 
 
@@ -366,3 +369,40 @@ def test_with_explore_accuracy_off_every_other_purpose_the_gate_reads_still_runs
     gate_read: TestRequest,
 ) -> None:
     assert _skipping_explore().with_required_accuracy(gate_read).accuracy is True
+
+
+@pytest.mark.parametrize("asked", [False, True])
+def test_a_scriptable_explore_always_runs_its_quality_gate(asked: bool) -> None:
+    setup = AcceptanceSetup(
+        FakeRepo(), FakePlanner(), IMAGE, workload_kind=WorkloadKind.SCRIPTABLE, explore_accuracy=False
+    )
+    acceptance = Acceptance(setup, is_accepted=lambda request_id: True)
+
+    assert acceptance.with_required_accuracy(req(purpose=Purpose.EXPLORE, accuracy=asked)).accuracy is True
+
+
+async def test_a_scriptable_test_before_its_quality_reference_is_refused_naming_why(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = build(tmp_path)
+
+    def plan(request: object, parent: object) -> object:
+        raise QualityReferenceMissing("the session's quality reference is not established yet")
+
+    monkeypatch.setattr(rig.planner, "plan", plan)
+
+    await _rejected(rig, req(), "quality_reference_missing")
+    assert "quality_reference_missing" in REJECTION_CODES
+
+
+async def test_an_xdit_candidate_on_more_ranks_than_its_cards_is_refused_before_a_card_is_taken(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = build(tmp_path)
+    point = tmp_path / "point.yaml"
+    envs = {"TP": 2, "EXTRA_XDIT_ARGS": "--use_cfg_parallel"}
+    point.write_text(yaml.safe_dump({"benchmark": {"framework": "xdit", "model": "/models/m", "envs": envs}}))
+    monkeypatch.setattr(rig.planner, "plan", lambda request, parent: SimpleNamespace(points=(point,)))
+
+    await _rejected(rig, req(), "ranks_not_cards")
+    assert "ranks_not_cards" in REJECTION_CODES

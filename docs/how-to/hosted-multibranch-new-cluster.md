@@ -106,6 +106,8 @@ The `multibranch` block of the campaign spec carries the options of `run` that s
   the session is graded on.
 - `boot_budget_sec` (`--boot-budget-sec`), a positive whole number of seconds, at most 21600: how long, at least, the
   server of a test may take to be ready; see [Boot budget](run-multibranch.md#options-of-run).
+- `xdit_model_name` (`--xdit-model-name`), the model's Hugging Face id: required with `multibranch.workload:
+  scriptable` (an xDiT session) and refused with any other.
 
 The two AgentX fields are taken with `multibranch.workload: agentx` only; with another workload, or a value of the
 wrong type, the run ends for good (exit code 2), naming the field. A `boot_budget_sec` only raises the limits the
