@@ -387,6 +387,19 @@ async def test_an_agent_s_keeps_are_imported_one_at_a_time_against_the_branch_he
     assert notices[-1] == f"{NOTICE} the agent finished its run"
 
 
+async def test_an_agent_that_finishes_with_its_keep_file_never_written_ends_its_branch_saying_so(
+    tmp_path: Path,
+) -> None:
+    rig = await _rig(tmp_path, Agent(keep={"path": "run/geak.json", "field": ""}), start_seconds=1.0)
+
+    await rig.session.preflight()
+    with pytest.raises(SessionRefused, match="run/geak.json"):
+        await asyncio.wait_for(rig.session.run(), 10)
+
+    assert rig.toolbox.requests == []
+    assert "nothing it kept was imported" in (await rig.notices())[-1]
+
+
 #: vLLM as the image installs it from a wheel: its version names an abbreviated commit, and no checkout holds it.
 WHEEL = PackageBase("vllm", Path("/usr/lib/python3/site-packages/vllm"), "vllm", "0.33.0rc1.dev711+gdd4e40142.rocm100")
 
@@ -1047,7 +1060,7 @@ async def test_a_keep_file_whose_counter_never_resolves_is_noted_once(tmp_path: 
     with pytest.raises(SessionFinished):
         await asyncio.wait_for(rig.session.run(), 10)
 
-    unread = [note for note in await rig.notices() if "run/state.json" in note and "lessons" in note]
+    unread = [note for note in await rig.notices() if "lessons" in note and "no keep is counted" in note]
     assert len(unread) == 1 and not rig.toolbox.requests
 
 

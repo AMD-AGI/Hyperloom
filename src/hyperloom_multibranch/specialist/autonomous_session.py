@@ -34,8 +34,10 @@ every keep and noted once; why it ended, from its exit file, goes into the branc
 (exit 2) ends the branch with why, from its refusal file, and is never started again. So does an agent told at the
 preflight that no change to its component's source can land (:func:`~.worktree.source_unkept`) once a keep of it is
 refused for adding the component without its upstream repository and commit: keeps are cumulative, so every later one
-would be refused too. An agent that exits 0 finishes the run once what it kept last settled; one that exits otherwise
-is a crash the runtime restarts it from. A session never ends idle: what the agent keeps, or does not, is its own business, bounded by the session's
+would be refused too. An agent that exits 0 finishes the run once what it kept last settled; one that exits otherwise is
+a crash the runtime restarts it from; one that exits 0 while its keep file, or the counter the manifest names in it,
+cannot be read ends the branch with that, since no keep of it was read. A session never ends idle: what the agent keeps,
+or does not, is its own business, bounded by the session's
 stops. A watch beside the run's poll makes the run a lost session when the running agent writes nothing (no output,
 transcript or file), or the poll does not come round, for :data:`STALL_SECONDS`: the runtime then kills the agent and resumes it, and gives the branch
 up after a few such losses in a row, so a hung agent does not hold its cards and its branch's slot.
@@ -650,6 +652,14 @@ class AutonomousSession:
             raise SessionRefused(refused)
         if process.returncode != 0:
             raise SessionCrashed(f"the agent exited {process.returncode}: {tail(await process.output())}")
+        if manifest.keep is not None and self._unread:
+            unread = (
+                f"the agent finished its run, and {self._unread}: if it kept a change, the manifest names a keep file"
+                " or field the agent does not write, and nothing it kept was imported"
+            )
+            log.warning("%s: %s", self._start.branch, unread)
+            await self._note(unread)
+            raise SessionRefused(unread)
         said = self._exit_reason(manifest) if manifest.snapshots is not None else ""
         if not manifest.signals_keeps:
             await self._take(manifest, watch, watch.seq + 1)
