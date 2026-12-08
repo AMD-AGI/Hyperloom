@@ -358,6 +358,7 @@ def test_each_prompt_is_versioned_by_its_own_text(monkeypatch):
         ("_LEASE_WAKE", lambda text: text + " One more rule.", "specialist_launch"),
         ("_UNPROFILED", lambda text: text + " One more rule.", "specialist_role"),
         ("_CHECKOUT_REVIEW", lambda text: text + " One more rule.", "specialist_role"),
+        ("_CHECKOUT_LEVERS", lambda text: text + " One more rule.", "specialist_role"),
         ("_FIRST_IDEA_CHECKOUT", lambda text: text + " One more rule.", "specialist_role"),
         ("_WAIT_WAKE", lambda text: text + " One more rule.", "specialist_launch"),
     ],

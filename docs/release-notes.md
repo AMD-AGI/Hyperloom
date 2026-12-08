@@ -22,6 +22,28 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **Multi-branch specialists are dealt no session directions.** A branch
+  opened with no task starts from its brief and chooses its work from its
+  head's evidence; a `--specialist-prompt` branch still opens on the text you
+  wrote. The scheduler no longer opens a branch for every direction no branch
+  has held: the opening batch is the judge's count, at least the smaller of
+  `--max-parallel-tests` and `--max-branches` less the user branches already
+  open, and later rounds open what the judge asks, so a slot stays empty when
+  it asks for none. On a server built from its checkout (llama.cpp), what the
+  five dealt directions said is now in the role every specialist reads; the
+  directions of an installed framework reach no specialist. The judge's state
+  loses `undealt_directions`, a judge row of `MB-decisions.jsonl` loses
+  `detail.unfocused`, and an EXHAUSTED record loses its `direction` key (one
+  that carries it still reads). The warning `an exhausted record of <branch>
+  names none of the session's directions` is gone, and the manifest's
+  `prompt_versions.specialist_role`, `prompt_versions.specialist_launch` and
+  `policy_versions.judge_prompt` change.
+  In three 8-hour sessions on one workload (vLLM serving Qwen3-14B-FP8 on 8x
+  MI300X) dealing directions showed no clear difference in the final gain
+  once the arms' different acceptance thresholds are taken into account, and
+  branches converged on the same two operators either way; no session on a
+  checkout-built server was compared. See [Upgrade](reference/upgrade.md).
+
 - **Hyperloom's own trace digest analyses every profile; TraceLens is
   optional.** No session needs TraceLens, and no profile round patches the
   framework. The digest reads the profile's trace in process, with no model,

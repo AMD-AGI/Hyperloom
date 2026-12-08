@@ -91,6 +91,29 @@ Nothing else is compared, so these are not refused:
 * A `state.json` another tree wrote beside such a database loads with the keys
   this release does not know dropped.
 
+### Required: multi-branch specialists are dealt no session directions
+
+A multi-branch session no longer hands its branches a direction from a built-in
+list, and its scheduler no longer opens a branch for each direction no branch
+has held. `--specialist-prompt` is unchanged. Nothing inside Hyperloom reads
+what is removed; importing a removed name fails with `ImportError`, and passing
+or reading a removed attribute fails with `TypeError` or `AttributeError`.
+
+- `hyperloom_multibranch.specialist.directions` is gone, with `DIRECTIONS`,
+  `CHECKOUT_DIRECTIONS`, `session_directions`, `session_direction` and
+  `direction_name`, and `SpecialistRuntime` no longer takes `directions=`.
+- `hyperloom_multibranch.scheduling.judge.coverage_floor`, `JudgeView.undealt`,
+  `JudgeDecision.unfocused` and `SpecialistLifecycle.undealt_directions` are
+  gone. The judge's state no longer carries `undealt_directions`, and a judge
+  row of `MB-scheduling/MB-decisions.jsonl` no longer carries
+  `detail.unfocused`.
+- An EXHAUSTED branch-log record no longer has a `direction` key:
+  `Exhausted.direction` is gone, and a record written with the key still
+  reads, the key ignored. `exhausted_records` is gone: use `latest_exhausted`.
+- After the opening batch a free slot is filled only when the judge asks for
+  a branch; `--max-branches` above `--max-parallel-tests` no longer opens
+  `--max-branches` branches at the start unless the judge asks for them.
+
 ### Required: a kernel phase on a gfx1100 card needs a GEAK that names it
 
 With the kernel phase on, a start or resume on a gfx1100 card now exits with

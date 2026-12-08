@@ -683,6 +683,34 @@ _CHECKOUT_REVIEW = """ Record your verdict on each unset option with option_revi
 arguments is refused as options_unreviewed until your branch's review covers them all."""
 
 
+#: How the levers of a server built from its checkout are worked: a method and the evidence it asks for, never an
+#: option, a file or a constant, since which one pays is what the branch finds.
+_CHECKOUT_LEVERS = """
+Server options: for a numeric option the launch already sets, measure the nearest value on each side of the launch's \
+value before you call the launch's value best: one distant value says nothing about its neighbours.
+Upstream pull requests: where start_analysis lists upstream_pr_search, search once for each large line of your step \
+budget, in the words of the mechanism (the operation, the model feature, the backend), and for a kernel change also \
+in the words this session's evidence uses for the GPU backend the server runs and for this card's architecture (the \
+server's log, the per-architecture branches of the kernels). When a result says its list is cut, search again with \
+fewer, more specific words. Judge a pull request by its diff, not its title, which can name another architecture than \
+the code gates. For each hit whose change is on a path this launch runs, check that your worktree lacks the change, \
+write it as a source change with any setting that enables it, and test it. Record each pull request's verdict with \
+blackboard_learn (already in the checkout, ported, or not on this launch's path) so no branch reads it twice.
+GPU backend kernels: the kernels in the directories named above run on every decode step. Aim at the kernels that \
+hold the most time of a step: where start_analysis lists knob_tune, the time its default build gives a weight type \
+and column count at one weight shape of your model, divided by the copies a case multiplies and multiplied by the \
+weights of that type and shape the step's passes of that column count read, is that kernel's time per step. Read \
+how each kernel that this model's weight format takes is launched for this card's architecture: the constants and \
+the branches chosen per architecture. Where one was chosen for another card or shape than this workload's, measure \
+the alternatives, with knob_tune where start_analysis lists it, else as a source change with a one-time log line on \
+the path.
+Auxiliary model files: test each other build of an auxiliary file as the launch's auxiliary model, then measure \
+again, on the file that won, the settings that depend on it: the best settings move with the file.
+Host work between GPU launches: read the host side of the decode loop, put one-time timing log lines around its \
+stages in a test, and remove or move the largest: first with an option the server already has for that stage, else \
+with a source change."""
+
+
 def _checkouts(components: Sequence[str], test_outputs: Path | None) -> str:
     if not components:
         return ""
@@ -692,7 +720,7 @@ def _checkouts(components: Sequence[str], test_outputs: Path | None) -> str:
     if (inventory := inventory_path(test_outputs)) is not None:
         written = read_inventory(inventory)
         options = OptionList(inventory, len(written.options), len(written.unset))
-    return "".join(_checkout(component, test_outputs, options) for component in sorted(components))
+    return "".join(_checkout(component, test_outputs, options) for component in sorted(components)) + _CHECKOUT_LEVERS
 
 
 def _checkout(component: str, test_outputs: Path, options: OptionList | None) -> str:
@@ -911,7 +939,7 @@ def prompt_versions() -> dict[str, str]:
     agentx = (text for objective in AgentXObjective for text in astuple(_agentx_grading(objective)))
     agentx = (*agentx, _AGENTX_WAIT_SLOTS)
     checkout = (_CHECKOUT, _CHECKOUT_KERNELS, _CHECKOUT_KNOBS, _CHECKOUT_UPSTREAM, _CHECKOUT_REVIEW)
-    checkout = (*checkout, _FIRST_IDEA_CHECKOUT, _UNPROFILED)
+    checkout = (*checkout, _CHECKOUT_LEVERS, _FIRST_IDEA_CHECKOUT, _UNPROFILED)
     discovery = (_CHECKOUT_CARRIED, _CHECKOUT_LOGS, *DISCOVERY_TEXTS)
     settings = (_DEV_SANDBOX, _NATIVE, *checkout, *discovery, _REFERENCES, _BASE, *_HOLDS.values(), *agentx)
     texts = {
