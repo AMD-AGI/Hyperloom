@@ -109,7 +109,7 @@ value but `on`, `off` or empty is refused when the toolbox is built.
 A specialist of a session measured on this machine's cards (`--measurement local`) can search the pull requests of
 its component's upstream repository (`upstream_pr_search`), to learn of a change upstream already has before it
 writes one. The repositories are the ones the rule pack names: sgl-project/sglang,
-vllm-project/vllm, ROCm/aiter, pytorch/pytorch and ggml-org/llama.cpp. The session's own process asks GitHub, with
+vllm-project/vllm, ROCm/aiter, pytorch/pytorch, ggml-org/llama.cpp and ROCm/ATOM. The session's own process asks GitHub, with
 the token in its environment.
 
 The token is not in the environment of a specialist's CLI or of a measurement, and no result or error of the search

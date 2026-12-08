@@ -436,6 +436,21 @@ sets `AITER_JIT_DIR` itself, say). To deploy:
    cold and refuses `csrc` patches. See
    [the hosted guide](../how-to/hosted-multibranch-new-cluster.md).
 
+### Required: a rule pack of your own names ATOM's repository
+
+`upstream_pr_search` now also searches the pull requests of ROCm/ATOM. The
+shipped rule pack moves from version 29 to 30 and names `atom` under
+`upstream_pr_repos`, mapped to `ROCm/ATOM`. A rule pack named by
+`HYPERLOOM_RULE_PACK` that does not name it fails every import of
+`hyperloom.common.outside_facts`:
+
+```text
+hyperloom.common.outside_facts.rule_pack.RulePackError: rule pack PATH: entry 'upstream_pr_repos': has no name for the role(s) ['atom'], which the code reads
+```
+
+Add `atom: ROCm/ATOM` under `upstream_pr_repos` in your pack, or start again
+from the shipped one.
+
 ## Upgrading from 1.2.0
 
 ### Required: finish sessions started by 1.2.0 before upgrading

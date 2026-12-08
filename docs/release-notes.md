@@ -347,6 +347,22 @@ it.
   table has no sglang launch tuned for gfx1100, so its fallback launch runs
   it`).
 
+- **A multi-branch sandbox keeps ATOM's installed package read-only, and
+  `upstream_pr_search` searches ROCm/ATOM.** Where an agent or dev sandbox runs
+  without bubblewrap, a command can no longer change ATOM's installed package
+  (`/app/ATOM/atom` in ATOM's images), as it already could not change SGLang's
+  or vLLM's: the package is mounted read-only for the command or, on a host
+  that gives a command no mount namespace of its own, what the command writes
+  there is restored and logged with the command. On such a host the package is
+  copied to the temporary directory before the first command it protects, which
+  waits for the copy, and that directory needs room for it: over a gigabyte in
+  an image that keeps ATOM's Rust build directory (`atom/mesh/target`, which
+  holds the `libmesh.so` ATOM loads). Under bubblewrap the package was
+  read-only already. A specialist's `upstream_pr_search` now accepts
+  ROCm/ATOM, which it refused before. The shipped rule pack moves from version
+  29 to 30, so a rule pack of your own must name `atom` under
+  `upstream_pr_repos`. See [Upgrade](reference/upgrade.md).
+
 ## Hyperloom 1.2.1 release
 
 ### Release notes
