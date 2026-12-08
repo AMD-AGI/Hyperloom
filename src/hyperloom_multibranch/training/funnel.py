@@ -201,6 +201,9 @@ def _t1_command(options: argparse.Namespace, session: Path, proxy: Proxy, target
         options.goal,
         "--memory-gb",
         f"{options.memory_gb:g}",
+        # The allocation outlasts the search by its release; a cluster's own limit can exceed what its QoS grants.
+        "--rgpu-hours",
+        f"{math.ceil(options.t1_hours) + 1}",
     ]
     if options.account:
         command += ["--rgpu-account", options.account]

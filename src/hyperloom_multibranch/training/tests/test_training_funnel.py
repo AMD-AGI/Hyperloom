@@ -145,6 +145,7 @@ def test_the_search_runs_the_arbor_launcher_at_the_search_proxy_s_scale_with_the
         main(_argv(tmp_path / "funnel", tmp_path / "state", "--env", "HL_CONFIG=r.yaml"))
     options = seen["options"]
     assert options.memory_gb == 256.0 and options.session == tmp_path / "funnel" / "t1"
+    assert options.rgpu_hours == 7.0
     assert options.env == [
         "HL_CONFIG=r.yaml",
         "HL_SCALE_ARGS=--num_layers 12 --global_batch_size 128",
