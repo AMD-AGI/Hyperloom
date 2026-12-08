@@ -410,12 +410,12 @@ more than 3 s apart invalidate the window's energy.
 
 | Source | Read | Recorded |
 |---|---|---|
-| sysfs, each second | every card's `hwmon` power, junction and memory temperature, sclk, mclk, board voltage; `gpu_busy_percent`, `mem_busy_percent`, VRAM and GTT use | `samples.fast` |
+| sysfs, each second | every card's `hwmon` power (`power1_input`, or `power1_average` on a card that publishes only that), junction and memory temperature, sclk, mclk, board voltage; `gpu_busy_percent`, `mem_busy_percent`, VRAM and GTT use | `samples.fast` |
 | `amd-smi metric -E`, at each phase mark and both ends | each card's energy accumulator (J) | `samples.energy` |
 | `amd-smi metric`, every 10 s and at each phase mark | every field, flattened to dotted key paths, with units | `samples.full` |
 | NPM `board/node_power`, `cur_node_power_limit`, each second | the node's power and its enforced limit | `samples.node` |
 | RAPL powercap zones, else `amd_energy` hwmon, each second | CPU energy counters (µJ) | `samples.cpu` |
-| `amd-smi static` and sysfs, at both ends | caps (`power1_cap*`), performance level, `pp_dpm_*` tables, the NPM board files | `static.start`, `static.end` |
+| `amd-smi static` and sysfs, at both ends | the power file read (`power_channel`), caps (`power1_cap*`), performance level, `pp_dpm_*` tables, the NPM board files | `static.start`, `static.end` |
 
 Power is read from sysfs because a card can read `N/A` in `amd-smi` while its
 `hwmon` reads. A source the node does not have is `null`, with its reason under

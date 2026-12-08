@@ -64,6 +64,8 @@ _HWMON_CHANNELS = {
     ("freq", "mclk"): ("mclk_mhz", _MICRO),
     ("in", "vddboard"): ("vddboard_mv", 1.0),
 }
+#: Columns amdgpu may publish as ``<channel>_average`` alone: a Radeon PRO W7900 or R9700 has no ``power1_input``.
+_AVERAGE_COLUMNS = frozenset({"power_w"})
 #: Device files read with the card's hwmon, by column.
 _DEVICE_FILES = {
     "gfx_busy_pct": "gpu_busy_percent",
@@ -93,6 +95,13 @@ def _read_number(path: Path, divisor: float = 1.0) -> float | None:
         return None if text is None else float(text) / divisor
     except ValueError:
         return None
+
+
+def _channel_file(label_file: Path, stem: str, column: str) -> Path:
+    """The file a labelled hwmon channel reads from: ``<stem>_input``, else ``<stem>_average`` where only that exists."""
+    reading = label_file.with_name(f"{stem}_input")
+    average = label_file.with_name(f"{stem}_average")
+    return average if column in _AVERAGE_COLUMNS and not reading.exists() and average.exists() else reading
 
 
 def amd_smi_query(*args: str, run: Callable[..., subprocess.CompletedProcess] = subprocess.run) -> Any:
@@ -182,7 +191,7 @@ class GpuFiles:
             stem = label_file.name[: -len("_label")]
             channel = _HWMON_CHANNELS.get((stem.rstrip("0123456789"), _read_text(label_file) or ""))
             if channel is not None:
-                columns[channel[0]] = (label_file.with_name(f"{stem}_input"), channel[1])
+                columns[channel[0]] = (_channel_file(label_file, stem, channel[0]), channel[1])
         for column, name in _DEVICE_FILES.items():
             if (device / name).exists():
                 columns[column] = (device / name, 1.0)
@@ -198,7 +207,10 @@ class GpuFiles:
         return tuple(values.get(column) for column in FAST_COLUMNS)
 
     def static(self) -> dict[str, Any]:
-        """The card's power caps, performance level, DPM tables and VRAM size."""
+        """The card's power channel and caps, performance level, DPM tables and VRAM size.
+
+        ``power_channel`` names the hwmon file power is read from: an ``_average`` one is smoothed by the firmware.
+        """
         caps = {
             name: _read_number(self.hwmon / file, _MICRO) if self.hwmon is not None else None
             for name, file in _CAP_FILES.items()
@@ -206,6 +218,7 @@ class GpuFiles:
         return {
             "bdf": self.bdf,
             "hwmon": None if self.hwmon is None else self.hwmon.name,
+            "power_channel": self.columns["power_w"][0].name if "power_w" in self.columns else None,
             "caps_w": caps,
             "perf_level": _read_text(self.device / _PERF_LEVEL),
             "pp_dpm": {name: _read_text(self.device / name) for name in _DPM_TABLES},
