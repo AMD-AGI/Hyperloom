@@ -89,6 +89,7 @@ from hyperloom.measure.compile import COMPONENT_LAYOUTS, UnsupportedComponentErr
 from hyperloom.measure.local_templates import launch_env
 from hyperloom.sandbox.launcher import LAUNCHER_SOURCE, StatusPipe, launcher_argv, runs_launcher
 from hyperloom_common.bwrap import BwrapPolicy, BwrapPolicyError, Holder, Scratch
+from hyperloom_common.hf_cache import hub_cache
 from hyperloom_common.shared_storage import make_shared_dirs
 from hyperloom_multibranch.frameworks import read_only_components, sandbox_env
 from hyperloom_multibranch.repo.isolated_git import AGENT_IDENTITY
@@ -992,11 +993,10 @@ def confined_env(
 def _hub_cache(environ: Mapping[str, str]) -> Path | None:
     """The app's Hugging Face hub cache where ``environ`` names no Hugging Face location and it exists, else
     ``None``."""
-    if environ.get("HF_HOME") or environ.get("HF_HUB_CACHE") or not os.path.isabs(environ.get("HOME", "")):
+    if environ.get("HF_HOME") or environ.get("HF_HUB_CACHE"):
         return None
-    cache = environ.get("XDG_CACHE_HOME") or os.path.join(environ["HOME"], ".cache")
-    hub = Path(cache, "huggingface", "hub")
-    return hub if os.path.isabs(cache) and hub.is_dir() else None
+    hub = hub_cache(environ)
+    return hub if hub is not None and hub.is_dir() else None
 
 
 @dataclass(frozen=True)

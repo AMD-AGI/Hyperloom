@@ -656,6 +656,17 @@ def test_confined_env_starts_from_the_lease_and_takes_only_search_paths_and_loca
     assert "HF_HUB_CACHE" not in confined_env(with_hf, {**app, **with_hf}, home, {}), "an HF location is kept"
 
 
+def test_the_app_s_hub_cache_under_an_xdg_cache_home_is_kept_without_a_home(tmp_path: Path) -> None:
+    """The host hub is found where huggingface_hub looks for it, not only below ``$HOME``."""
+    hub = tmp_path / "cache" / "huggingface" / "hub"
+    hub.mkdir(parents=True)
+    app = {"PATH": "/usr/bin", "XDG_CACHE_HOME": str(tmp_path / "cache")}
+
+    env = confined_env({}, app, tmp_path / "home", {})
+
+    assert env["HF_HUB_CACHE"] == str(hub)
+
+
 def test_a_confined_command_commits_with_the_agent_identity_from_a_home_with_no_git_config(tmp_path: Path) -> None:
     checkout = tmp_path / "checkout"
     checkout.mkdir()

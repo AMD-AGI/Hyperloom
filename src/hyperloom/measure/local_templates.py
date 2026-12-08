@@ -27,6 +27,7 @@ from hyperloom.hosted.host_info import HOST_ONLY_VARS
 from hyperloom.sandbox.local import LocalTemplate
 from hyperloom.sandbox.local_sandbox import BASE_ENV_NAMES
 from hyperloom.sandbox.templates import RESERVED_ENV_NAMES
+from hyperloom_common.hf_cache import default_hf_home
 from hyperloom_common.weight_prefetch import WEIGHT_PREFETCH_ENV
 
 __all__ = [
@@ -88,9 +89,9 @@ def host_hf_env(environ: Mapping[str, str] | None = None) -> dict[str, str]:
     source = os.environ if environ is None else environ
     env = {name: source[name] for name in HOST_HF_ENV_NAMES if source.get(name, "").strip()}
     if "HF_HOME" not in env:
-        default = _default_hf_home(source)
-        if default is not None:
-            env["HF_HOME"] = default
+        default = default_hf_home(source)
+        if default is not None and default.is_dir():
+            env["HF_HOME"] = str(default)
     return env
 
 
@@ -101,17 +102,6 @@ def host_prefetch_env(environ: Mapping[str, str] | None = None) -> dict[str, str
     source = os.environ if environ is None else environ
     value = source.get(WEIGHT_PREFETCH_ENV, "").strip()
     return {WEIGHT_PREFETCH_ENV: value} if value else {}
-
-
-def _default_hf_home(environ: Mapping[str, str]) -> str | None:
-    cache, home = environ.get("XDG_CACHE_HOME", ""), environ.get("HOME", "")
-    if os.path.isabs(cache):
-        found = os.path.join(cache, "huggingface")
-    elif os.path.isabs(home):
-        found = os.path.join(home, ".cache", "huggingface")
-    else:
-        return None
-    return found if os.path.isdir(found) else None
 
 
 def local_runner_command(

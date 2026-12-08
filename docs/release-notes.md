@@ -31,6 +31,12 @@ it.
   replaces `~/.cache` wherever Hyperloom and Forge keep per-user caches, and a
   blank `USER_DATA_PATH` counts as unset everywhere (the knowledge base read
   `" "` as a relative directory). See [Upgrade](reference/upgrade.md).
+- **A multi-branch agent sandbox finds the host's Hugging Face hub under an
+  absolute `XDG_CACHE_HOME`.** It looked only below `$HOME`, so an app with
+  `XDG_CACHE_HOME` set and no absolute `HOME` gave the agent no read-only hub
+  and the model was fetched again inside the sandbox. The local hosted runner
+  likewise skips a relative `XDG_CACHE_HOME` for `$HOME/.cache` instead of
+  finding no hub.
 - **Forge and the targeted vLLM build pick the ROCm root the native recipes
   pick.** The first non-blank of `ROCM_HOME`, `CUDA_HOME`, `ROCM_PATH` and
   `HIP_PATH`, else `/opt/rocm`. Forge's assembly and HIP compiles read only

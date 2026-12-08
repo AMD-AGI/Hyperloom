@@ -48,6 +48,7 @@ from pathlib import Path
 from typing import Final
 
 from hyperloom.agents.framework.sources.github import token_configured
+from hyperloom_common import hf_cache
 from hyperloom.common.confinement import credential_paths
 from hyperloom.common.outside_facts import ROCR_VISIBLE_DEVICES_ENV
 from hyperloom.common.outside_facts.rule_pack import PACK_ENV, rule_pack_identity
@@ -164,8 +165,6 @@ RUNNER_READS: Final = (
     *HOST_TOOL_REPO_ENVS,
 )
 _FILE_URL = "file://"
-_HUB = "hub"
-_HUGGINGFACE = "huggingface"
 #: A Hugging Face hub repository's directory starts so; its snapshots' files, nested ones too, link into its ``blobs``.
 _HUB_REPOS = ("models--", "datasets--", "spaces--")
 _BLOBS = "blobs"
@@ -458,18 +457,8 @@ def hub_cache(environ: Mapping[str, str] | None = None) -> Path | None:
     """This host's Hugging Face hub cache, where a model's snapshot links point: ``HF_HUB_CACHE``, else ``hub`` below
     ``HF_HOME``, ``$XDG_CACHE_HOME/huggingface`` or ``~/.cache/huggingface``; ``None`` when that is not a directory.
     Never the login files beside it."""
-    source = os.environ if environ is None else environ
-    if source.get("HF_HUB_CACHE"):
-        hub = Path(source["HF_HUB_CACHE"])
-    elif source.get("HF_HOME"):
-        hub = Path(source["HF_HOME"], _HUB)
-    elif source.get("XDG_CACHE_HOME"):
-        hub = Path(source["XDG_CACHE_HOME"], _HUGGINGFACE, _HUB)
-    elif source.get("HOME"):
-        hub = Path(source["HOME"], ".cache", _HUGGINGFACE, _HUB)
-    else:
-        return None
-    return hub if hub.is_absolute() and hub.is_dir() else None
+    hub = hf_cache.hub_cache(os.environ if environ is None else environ)
+    return hub if hub is not None and hub.is_dir() else None
 
 
 def _named_path(value: str) -> Path | None:
