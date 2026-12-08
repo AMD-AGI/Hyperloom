@@ -140,6 +140,12 @@ it.
   built.** Native builds read only `FRAMEWORK_REPO_PATH`, so such a session
   recorded the tree and then refused its builds asking for `--framework-path`;
   the CLI now publishes the resolved tree under all three names.
+- **An isolated vLLM session's kernel patches invalidate the aiter the server
+  loads.** When preflight resolves vLLM to an interpreter other than the
+  orchestrator's, the aiter JIT cache and the framework source roots are taken
+  from that interpreter's venv first; an orchestrator venv that also had
+  `amd-aiter` used to win, so a patch invalidated the wrong JIT modules.
+  `VLLM_VENV_ROOT` is no longer read for either.
 - **A GPU specialist leased a card other than 0 sees its card.** Its
   `HIP_VISIBLE_DEVICES` / `CUDA_VISIBLE_DEVICES` named the physical card,
   which indexes past the one device `ROCR_VISIBLE_DEVICES` leaves it, so it

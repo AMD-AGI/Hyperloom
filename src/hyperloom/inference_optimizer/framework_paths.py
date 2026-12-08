@@ -36,6 +36,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from hyperloom_common.aiter_jit_cache import resolved_vllm_venv
 from hyperloom_common.git_safety import safe_directory_args
 from hyperloom.inference_optimizer import framework_registry as _reg
 
@@ -258,9 +259,8 @@ def _venv_package_dirs(venv_root: str, packages: Sequence[str]) -> list[Path]:
 def _discover_installed_framework_roots() -> tuple[str, ...]:
     """Runtime discovery via importlib and filesystem globs.
 
-    Combines ``importlib`` spec origins for each framework package, a
-    ``$VIRTUAL_ENV`` site-packages glob, and the common install-parent
-    globs.
+    Combines the isolated vLLM venv preflight resolved, ``importlib`` spec origins for each framework package, a
+    ``$VIRTUAL_ENV`` site-packages glob, and the common install-parent globs.
 
     Returns:
         tuple[str, ...]: Normalised, de-duplicated discovered root paths.
@@ -279,6 +279,12 @@ def _discover_installed_framework_roots() -> tuple[str, ...]:
             seen.add(root)
             found.append(root)
 
+    # The isolated vLLM venv preflight resolved serves the session; it lives outside $VIRTUAL_ENV.
+    vllm_venv = resolved_vllm_venv()
+    if vllm_venv is not None:
+        for match in _venv_package_dirs(str(vllm_venv), _VLLM_VENV_PACKAGES):
+            add(match)
+
     for mod in FRAMEWORK_SOURCE_PACKAGES:
         origin = _find_spec_origin(mod)
         if origin is not None:
@@ -288,14 +294,6 @@ def _discover_installed_framework_roots() -> tuple[str, ...]:
     if venv:
         for match in _venv_package_dirs(venv, FRAMEWORK_SOURCE_PACKAGES):
             add(match)
-
-    # Isolated vLLM lives outside $VIRTUAL_ENV; only fall back to the installer's
-    # VLLM_VENV_ROOT when no vllm root was found in the main venv above.
-    if not any(r.rstrip("/").endswith("/vllm") for r in found):
-        vllm_venv = os.environ.get("VLLM_VENV_ROOT", "").strip()
-        if vllm_venv:
-            for match in _venv_package_dirs(vllm_venv, _VLLM_VENV_PACKAGES):
-                add(match)
 
     for root in _glob_install_package_roots():
         add(root)
