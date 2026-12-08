@@ -534,13 +534,13 @@ Pass `submit.sh --shared-mount <path>` or export `HL_SHARED_MOUNT`. Keep
   now reach multi-branch lease commands, `knob_tune` and prewarm builds and are no longer masked in the Langfuse
   snapshot. A variable that only another rule matched before is now withheld from those children and masked in
   records: rename a knob that collides.
-* A benchmark server and client, a hosted runner, a multi-branch lease command, `knob_tune` and a prewarm build
-  inherit no credential but `HF_TOKEN`, no start-up hook (`LD_PRELOAD`, `BASH_ENV`, ...) and no
-  `INFERENCE_OPTIMIZER_EXTRA_ENV`. A launch that read another credential from the host environment (`GITHUB_TOKEN`,
+* A benchmark server and client, a hosted runner, a multi-branch lease command, `knob_tune`, a prewarm build and an
+  enablement's KEEP environment probe inherit no credential but `HF_TOKEN`, no start-up hook (`LD_PRELOAD`,
+  `BASH_ENV`, ...) and no `INFERENCE_OPTIMIZER_EXTRA_ENV`. A launch that read another credential from the host environment (`GITHUB_TOKEN`,
   `LANGFUSE_*`, a reference script's `VLLM_API_KEY` export) no longer gets it.
-* KernelForge's generated GEMM tuner, benchmark driver and sweep runs, and an enablement's replayed setup commands,
-  inherit the operator's environment without Hyperloom's own credentials (gateway, provider, KB, sandbox and signing
-  keys), start-up hooks or `INFERENCE_OPTIMIZER_EXTRA_ENV`.
+* KernelForge's generated GEMM tuner, benchmark and correctness drivers and sweep runs, and an enablement's replayed
+  setup commands, inherit the operator's environment without Hyperloom's own credentials (gateway, provider, KB,
+  sandbox and signing keys), start-up hooks or `INFERENCE_OPTIMIZER_EXTRA_ENV`.
 * A confined or remote multi-branch agent sandbox takes the single-branch specialist's names: it now also receives
   the AWS credentials and profile, `CLAW_SESSION_ID` and `CLAUDE_CODE_*PROMPT_CACHE_TTL`, and
   `HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=0` withholds every credential from it. A specialist also receives

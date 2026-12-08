@@ -76,6 +76,15 @@ def test_the_graded_override_decides_what_the_probe_observes(tmp_path: Path):
     assert "overlaid" not in bare_closure["distributions"] and bare_assertions == {}
 
 
+def test_the_probe_environment_carries_no_credential_but_hf_token(monkeypatch):
+    """The probe runs the graded server's interpreter, which a measured launch starts without credentials."""
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-secret")
+    monkeypatch.setenv("HF_TOKEN", "hf-download")
+    env = graded_launch_env({"runtime_env": {"AITER_REBUILD": "1"}}, "")
+    assert "ANTHROPIC_API_KEY" not in env
+    assert env["HF_TOKEN"] == "hf-download" and env["AITER_REBUILD"] == "1"
+
+
 def test_a_build_reached_keep_asserts_the_linked_attempts_versions():
     packages = keep_assertion_packages(
         provision_versions=None,

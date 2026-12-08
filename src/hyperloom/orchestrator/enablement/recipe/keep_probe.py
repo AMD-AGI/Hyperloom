@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 from hyperloom.inference_optimizer.framework_registry import session_framework
+from hyperloom_common.child_env import without_credentials
 
 log = logging.getLogger(__name__)
 
@@ -185,10 +186,11 @@ def probe_environment_closure(
 
 
 def _keep_probe_env(override: Mapping[str, Any] | None) -> dict[str, str]:
-    """Return the inherited environment with the graded override applied."""
+    """Return the inherited environment as a measured server gets it
+    (:func:`~hyperloom_common.child_env.without_credentials`), with the graded override applied."""
     from hyperloom.inference_optimizer.runtime_environment import apply_runtime_override
 
-    env = dict(os.environ)
+    env = without_credentials(os.environ)
     if override:
         apply_runtime_override(env, dict(override))
     return env
