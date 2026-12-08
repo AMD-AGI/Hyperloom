@@ -327,6 +327,8 @@ def _resolve_models_for_run(
     codex_follows_claude: bool,
 ) -> None:
     """Resolve both model ids against the gateway before any session work."""
+    args.claude_model = args.claude_model or llm_config.resolve_forge_llm_model(llm_config.AGENT_BACKEND_CLAUDE)
+    args.codex_model = args.codex_model or llm_config.resolve_forge_llm_model(llm_config.AGENT_BACKEND_CODEX)
     if claude_follows_codex:
         # codex_model is about to become the orchestration model, so it needs the ladder.
         _smoke_test_codex_model(args, resolved_urls)

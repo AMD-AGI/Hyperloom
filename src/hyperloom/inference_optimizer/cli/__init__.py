@@ -752,7 +752,7 @@ def _settle_custom_specialist_only(args: argparse.Namespace) -> None:
 
 @dataclass(frozen=True)
 class _ProviderIntent:
-    """Which provider side follows the other, as configured before preflight fills missing endpoints."""
+    """Which provider side follows the other, as the shell and .env configure them."""
 
     claude_follows_codex: bool
     codex_follows_claude: bool
@@ -771,10 +771,6 @@ async def _prepare_run(args: argparse.Namespace) -> _ProviderIntent:
             f"errors={aiter_sweep['errors']}"
         )
 
-    # Capture provider intent before _preflight() fills missing endpoints (preflight may populate OPENAI_BASE_URL from
-    # ANTHROPIC_BASE_URL).
-    claude_follows_codex = llm_config.is_openai_only()
-    codex_follows_claude = llm_config.is_anthropic_only()
     try:
         resolved_urls = _preflight(args)
     except Exception as exc:
@@ -783,6 +779,9 @@ async def _prepare_run(args: argparse.Namespace) -> _ProviderIntent:
         except (OSError, ValueError, TypeError):
             log.warning("failed to preserve SBD V6 preflight failure", exc_info=True)
         raise
+    # After preflight: the provider sides .env configures are the operator's as much as the shell's.
+    claude_follows_codex = llm_config.is_openai_only()
+    codex_follows_claude = llm_config.is_anthropic_only()
 
     # The orchestration role's session refuses without a sandbox; reject before model resolution makes LLM calls.
     _check_codex_sandbox(

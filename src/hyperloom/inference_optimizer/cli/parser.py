@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import argparse
-import os
 from pathlib import Path
 from typing import NoReturn
 
@@ -35,7 +34,6 @@ from .optimize_args import (
 from .recover import add_recover_subparser
 from .session_target import add_session_dir_argument
 from hyperloom_common.credential_names import is_credential_env_name
-from hyperloom_common.llm.llm_config import is_anthropic_only, is_openai_only, provider_model_defaults
 
 # Workload knob fallbacks live in ``hyperloom.common`` so that the orchestrator
 # can read the same numbers without importing this module, which would close a
@@ -45,10 +43,6 @@ from hyperloom.common.workload_defaults import (
     DEFAULT_ISL,
     DEFAULT_OSL,
     DEFAULT_TP,
-)
-from hyperloom_common.llm.llm_config import (
-    DEFAULT_CLAUDE_MODEL,
-    DEFAULT_CODEX_MODEL,
 )
 
 #: Fallback wall-clock budget. Named because ``--resume-from`` reads it back as
@@ -108,32 +102,6 @@ def _positive_int_arg(value: str) -> int:
     if parsed <= 0:
         raise argparse.ArgumentTypeError(f"expected a positive integer, got {value!r}")
     return parsed
-
-
-def _default_claude_model_env() -> str:
-    """Resolve the default Claude model from env."""
-    explicit = (os.environ.get("CLAUDE_MODEL") or "").strip()
-    if explicit:
-        return explicit
-    gateway_model = provider_model_defaults().get("CLAUDE_MODEL", "")
-    if gateway_model:
-        return gateway_model
-    if is_openai_only():
-        return (os.environ.get("CODEX_MODEL") or "").strip() or DEFAULT_CODEX_MODEL
-    return DEFAULT_CLAUDE_MODEL
-
-
-def _default_codex_model_env() -> str:
-    """Resolve the default Codex-style model from env."""
-    if is_anthropic_only():
-        return (os.environ.get("CLAUDE_MODEL") or "").strip() or DEFAULT_CLAUDE_MODEL
-    explicit = (os.environ.get("CODEX_MODEL") or "").strip()
-    if explicit:
-        return explicit
-    gateway_model = provider_model_defaults().get("CODEX_MODEL", "")
-    if gateway_model:
-        return gateway_model
-    return DEFAULT_CODEX_MODEL
 
 
 def _default_research_lane_capacity() -> int:
@@ -390,8 +358,9 @@ def _add_model_context_arguments(opt: argparse.ArgumentParser) -> None:
         default=0.0,
         help="Wait after each tick, ended early when a running action finishes or a stop arrives (0 = none)",
     )
-    opt.add_argument("--claude-model", type=str, default=_default_claude_model_env())
-    opt.add_argument("--codex-model", type=str, default=_default_codex_model_env())
+    # Unset defaults resolve once preflight has loaded .env (_resolve_models_for_run).
+    opt.add_argument("--claude-model", type=str, default=None)
+    opt.add_argument("--codex-model", type=str, default=None)
 
 
 def _add_capacity_arguments(opt: argparse.ArgumentParser) -> None:

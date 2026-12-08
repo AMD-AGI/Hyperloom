@@ -1754,6 +1754,21 @@ def test_openai_only_deploy_walks_the_codex_ladder_before_deriving_claude(monkey
     assert args.claude_model == "gpt-5.5"
 
 
+def test_models_left_unset_on_the_command_line_come_from_the_environment_preflight_loaded(monkeypatch):
+    """``CLAUDE_MODEL`` / ``CODEX_MODEL`` that only ``.env`` sets are in the environment by model resolution, not yet
+    when the command line is parsed."""
+    for var in ("ANTHROPIC_BASE_URL", "OPENAI_BASE_URL", "INFERENCE_OPTIMIZER_ALLOW_CUSTOM_ORCH_MODEL"):
+        monkeypatch.delenv(var, raising=False)
+    args = cli._build_parser().parse_args(["optimize"])
+    monkeypatch.setenv("CLAUDE_MODEL", "claude-from-dotenv")
+    monkeypatch.setenv("CODEX_MODEL", "codex-from-dotenv")
+    monkeypatch.setattr(model_catalog, "_probe_llm_catalog", lambda **kw: None)
+
+    model_catalog._resolve_models_for_run(args, ("", ""), claude_follows_codex=False, codex_follows_claude=False)
+
+    assert (args.claude_model, args.codex_model) == ("claude-from-dotenv", "codex-from-dotenv")
+
+
 def test_smoke_test_codex_model_warns_on_probe_failure(monkeypatch, capsys):
     """OpenAI-side catalog unreachable → WARN-only (does not block startup)."""
     monkeypatch.setattr(model_catalog, "_probe_llm_catalog", lambda **kw: None)
@@ -1766,6 +1781,19 @@ def test_smoke_test_codex_model_warns_on_probe_failure(monkeypatch, capsys):
     assert "unreachable" in out
 
 
+def _resolved_models(monkeypatch) -> argparse.Namespace:
+    """Parse a launch that names no model, then resolve its models as ``_prepare_run`` does after preflight."""
+    monkeypatch.setattr(model_catalog, "_probe_llm_catalog", lambda **kw: None)
+    args = _build_parser().parse_args(["optimize", "--model", "/m", "--framework", "vllm"])
+    model_catalog._resolve_models_for_run(
+        args,
+        ("", ""),
+        claude_follows_codex=cli.llm_config.is_openai_only(),
+        codex_follows_claude=cli.llm_config.is_anthropic_only(),
+    )
+    return args
+
+
 def test_parser_anthropic_only_empty_codex_model_uses_claude_model(monkeypatch):
     """With only Anthropic configured, an empty CODEX_MODEL follows CLAUDE_MODEL."""
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://llm.example.invalid/anthropic")
@@ -1774,7 +1802,7 @@ def test_parser_anthropic_only_empty_codex_model_uses_claude_model(monkeypatch):
     monkeypatch.setenv("CLAUDE_MODEL", "claude-opus-4-6")
     monkeypatch.setenv("CODEX_MODEL", "")
 
-    args = _build_parser().parse_args(["optimize", "--model", "/m", "--framework", "vllm"])
+    args = _resolved_models(monkeypatch)
 
     assert args.claude_model == "claude-opus-4-6"
     assert args.codex_model == "claude-opus-4-6"
@@ -1790,7 +1818,7 @@ def test_parser_standard_dual_protocol_config_defaults_to_gateway_model(monkeypa
     for name in ("CLAUDE_MODEL", "CODEX_MODEL"):
         monkeypatch.delenv(name, raising=False)
 
-    args = cli._build_parser().parse_args(["optimize", "--model", "/m", "--framework", "vllm"])
+    args = _resolved_models(monkeypatch)
 
     assert args.claude_model == "deepseek-v4-pro"
     assert args.codex_model == "deepseek-v4-pro"
@@ -1819,7 +1847,7 @@ def test_parser_anthropic_only_generated_codex_default_uses_claude_model(monkeyp
     monkeypatch.setenv("CLAUDE_MODEL", "claude-opus-4-6")
     monkeypatch.setenv("CODEX_MODEL", "gpt-5.4")
 
-    args = _build_parser().parse_args(["optimize", "--model", "/m", "--framework", "vllm"])
+    args = _resolved_models(monkeypatch)
 
     assert args.claude_model == "claude-opus-4-6"
     assert args.codex_model == "claude-opus-4-6"
@@ -1847,10 +1875,14 @@ def test_preflight_does_not_clear_cached_anthropic_only_codex_follow(
         ]
     )
 
-    codex_follows_before = cli.llm_config.is_anthropic_only()
     resolved = cli._preflight(argparse.Namespace())
-    if codex_follows_before:
-        args.codex_model = args.claude_model
+    monkeypatch.setattr(model_catalog, "_probe_llm_catalog", lambda **kw: None)
+    model_catalog._resolve_models_for_run(
+        args,
+        resolved,
+        claude_follows_codex=cli.llm_config.is_openai_only(),
+        codex_follows_claude=cli.llm_config.is_anthropic_only(),
+    )
 
     # The OpenAI/Codex side stays unset, so Codex follows the Claude model.
     assert resolved == ("https://llm.example.invalid/anthropic", "")
@@ -1868,7 +1900,7 @@ def test_parser_openai_only_empty_claude_model_uses_codex_model(monkeypatch):
     monkeypatch.setenv("CODEX_MODEL", "GPT-5.4")
     monkeypatch.delenv("CLAUDE_MODEL", raising=False)
 
-    args = _build_parser().parse_args(["optimize", "--model", "/m", "--framework", "vllm"])
+    args = _resolved_models(monkeypatch)
 
     assert args.claude_model == "GPT-5.4"
     assert args.codex_model == "GPT-5.4"
@@ -1894,10 +1926,11 @@ def test_validate_claude_model_openai_only_accepts_codex_model(monkeypatch):
 
     monkeypatch.setattr(model_catalog, "_probe_llm_catalog", _capture)
     args = _build_parser().parse_args(["optimize", "--model", "/m", "--framework", "vllm"])
-    model_catalog._validate_and_resolve_claude_model(
+    model_catalog._resolve_models_for_run(
         args,
         ("https://llm.example.invalid/Unified", "https://llm.example.invalid/Unified/v1"),
         claude_follows_codex=True,
+        codex_follows_claude=False,
     )
 
     assert seen == {"base_url": "https://llm.example.invalid/Unified/v1", "api_key": "openai-token"}

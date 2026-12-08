@@ -473,6 +473,8 @@ Pass `submit.sh --shared-mount <path>` or export `HL_SHARED_MOUNT`. Keep
 * `install.sh` writes `GEAK_CLAUDE_MODEL` to `.env` and `kernel-agent.env.sh` only when you set it; preflight derives
   it per run. Delete a `GEAK_CLAUDE_MODEL=claude-opus-5-5` line an earlier install wrote, which pins it (on a DeepSeek
   host, to a model the gateway does not serve).
+* A `CLAUDE_MODEL` / `CODEX_MODEL` or provider side set only in `.env` reaches orchestration and the specialists (they
+  read only the shell's before).
 * Unset `HYPERLOOM_MN_SERVER_LOG_DIR` means `<session>/runtime/server_logs` on every multi-node backend.
 * RayJob applies `HYPERLOOM_MN_UNSET_FWD_ENV` and a round's forwarded `SGLANG_ROCM_FUSED_DECODE_MLA`.
 * A hosted app no longer copies `INFERENCE_OPTIMIZER_EXTRA_ENV` / `INFERENCE_OPTIMIZER_SERVER_ARGS` into the
