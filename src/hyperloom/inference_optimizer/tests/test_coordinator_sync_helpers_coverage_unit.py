@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import pytest
 
-from hyperloom_common.env import EnvValueError
 from hyperloom.orchestrator.loop.coordinator import Coordinator
 from hyperloom.orchestrator.knowledge.recipe_journal import (
     workload_kb_tags,
@@ -355,9 +354,8 @@ def test_warm_recipe_proven_items(coord: Coordinator) -> None:
     assert out == [{"name": "fp8", "source": "kb"}]
 
 
-def test_collect_workload_tags(coord: Coordinator, monkeypatch) -> None:
+def test_collect_workload_tags(coord: Coordinator) -> None:
     """The whole tag dict, because these keys are the warm-start reader's filter."""
-    monkeypatch.delenv("EP", raising=False)
     ss = coord.shared_state
     ss.framework = "sglang"
     ss.model_class = "moe"
@@ -409,37 +407,8 @@ def test_collect_workload_tags(coord: Coordinator, monkeypatch) -> None:
     }
 
 
-def test_workload_tags_read_ep_from_the_env_only_without_a_shared_state_value(coord: Coordinator, monkeypatch) -> None:
-    """``$EP`` is the legacy-SDK fallback."""
-    monkeypatch.setenv("EP", "2")
-    ss = coord.shared_state
-    ss.ep = 8
-
-    tags = workload_kb_tags(coord.shared_state)
-    assert tags["ep"] == 8
-
-    ss.ep = 0
-    assert workload_kb_tags(coord.shared_state)["ep"] == 2
-
-
-@pytest.mark.parametrize("ep", ["0", "-2"])
-def test_a_non_positive_parallelism_env_is_not_tagged(coord: Coordinator, monkeypatch, ep) -> None:
-    monkeypatch.setenv("EP", ep)
-
-    tags = workload_kb_tags(coord.shared_state)
-    assert "ep" not in tags
-
-
-def test_an_unparseable_parallelism_env_stops_the_run_naming_it(coord: Coordinator, monkeypatch) -> None:
-    monkeypatch.setenv("EP", "two")
-
-    with pytest.raises(EnvValueError, match="EP='two'"):
-        workload_kb_tags(coord.shared_state)
-
-
-def test_workload_tags_survive_a_resumed_null_fingerprint_meta(coord: Coordinator, monkeypatch) -> None:
+def test_workload_tags_survive_a_resumed_null_fingerprint_meta(coord: Coordinator) -> None:
     """``state.json`` is a system boundary: a null where a dict is declared must not raise here."""
-    monkeypatch.delenv("EP", raising=False)
     ss = coord.shared_state
     ss.framework = "vllm"
     ss.model_class = ""
@@ -449,8 +418,7 @@ def test_workload_tags_survive_a_resumed_null_fingerprint_meta(coord: Coordinato
     assert workload_kb_tags(coord.shared_state) == {"framework": "vllm"}
 
 
-def test_unknown_and_empty_fingerprint_entries_are_not_tagged(coord: Coordinator, monkeypatch) -> None:
-    monkeypatch.delenv("EP", raising=False)
+def test_unknown_and_empty_fingerprint_entries_are_not_tagged(coord: Coordinator) -> None:
     ss = coord.shared_state
     ss.framework = "vllm"
     ss.model_class = ""

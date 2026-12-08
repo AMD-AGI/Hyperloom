@@ -172,7 +172,7 @@ def _session_gpus(args: argparse.Namespace) -> int:
 def _run_at_base_topology(args: argparse.Namespace, base: BaseLaunch) -> None:
     """Settle the session's TP and EP on ``base``, which chose them wherever the operator left them open.
 
-    The executors size their GPU masks and launches from ``$TP`` and ``$EP``, and the manifest and state record them.
+    The manifest and state record them; ``$TP`` is exported for component scripts that fall back on it.
     """
     args.tp, args.ep = base.topology.tp, base.topology.ep
     os.environ["TP"], os.environ["EP"] = str(base.topology.tp), str(base.topology.ep)

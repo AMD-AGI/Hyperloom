@@ -444,8 +444,8 @@ that names the variable, and a blank value means the default:
 * `LOCAL_KB_PLANNER_TIMEOUT_SECONDS` and `LOCAL_KB_PLANNER_MAX_OUTPUT_TOKENS`.
 * `FORGE_FUSION_MAX_TURNS`, and the `RANDOM_RANGE_RATIO`, `ISL`, `OSL`,
   `MAX_MODEL_LEN`, `TP` and `CONC` fallbacks.
-* `TP`, `EP`, `CONC`, `ISL`, `OSL` and `MAX_MODEL_LEN` wherever the launch shape, the manifest, the KB
-  tags or a multi-node round read them (a negative pin is refused too; `0` still means unset),
+* `TP`, `EP`, `CONC`, `ISL`, `OSL` and `MAX_MODEL_LEN` wherever the launch shape or a multi-node
+  round read them (a negative pin is refused too; `0` still means unset),
   `INFERENCE_OPTIMIZER_NODES`, `INFERENCE_OPTIMIZER_GPUS_PER_NODE`, `PD_PREFILL_NODES`, `PD_DECODE_NODES`,
   `PD_PREFILL_TP`, `PD_DECODE_TP`, `PD_PREFILL_EP`, `PD_DECODE_EP`, `HYPERLOOM_MN_EXT_SSH_PORT`, the PD profile step
   counts, `HYPERLOOM_KERNEL_OPT_GATE_TOP_N`, `HYPERLOOM_INFERASIM_HARVEST_GPUS`,
