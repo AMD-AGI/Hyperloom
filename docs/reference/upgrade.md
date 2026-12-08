@@ -525,8 +525,8 @@ under the shared mount (`HL_EXTRA_MOUNTS` was never read). See [Slurm](../instal
 `ROCR_VISIBLE_DEVICES` slices the cards and `HIP_VISIBLE_DEVICES` (else `CUDA_VISIBLE_DEVICES`) picks positions inside
 that slice, in every reader:
 
-* `ROCR_VISIBLE_DEVICES=0,1` + `HIP_VISIBLE_DEVICES=1` is card 1 for the GPU count, the specialist pool and the
-  multi-branch scheduler (1.2.1: cards 0 and 1).
+* `ROCR_VISIBLE_DEVICES=0,1` + `HIP_VISIBLE_DEVICES=1` is card 1 for the GPU count, the specialist pool, the card a
+  round's server runs on and the multi-branch scheduler (1.2.1: cards 0 and 1).
 * Preflight no longer rewrites `HIP_VISIBLE_DEVICES` to `0..N-1`. A HIP mask naming physical cards beside a ROCr mask
   (`ROCR=3` + `HIP=3`) leaves no GPU and the launch refuses: set HIP to positions inside the ROCr mask, or unset it.
 * A mask naming a card twice (`1,1`) is no card. A blank mask (`ROCR_VISIBLE_DEVICES=`) leaves the session no card

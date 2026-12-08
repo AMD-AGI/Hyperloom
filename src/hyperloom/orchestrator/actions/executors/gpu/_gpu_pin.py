@@ -15,6 +15,7 @@ from hyperloom.common.outside_facts import ROCR_VISIBLE_DEVICES_ENV
 from hyperloom_common.visible_devices import (
     HIP_LEVEL_VARS,
     VISIBLE_DEVICE_VARS,
+    effective_devices,
     effective_mask_tokens,
     is_rocr_level,
     mask_tokens,
@@ -33,13 +34,17 @@ _BASELINE_RECIPE = "baseline_recipe"
 ROCR_AUTOFILL_ENV = "HYPERLOOM_ROCR_AUTOFILL"
 
 
-def session_cards_mask(cards: int) -> list[str]:
-    """The ``cards`` a launch whose point names no mask runs on: the front of the process's ROCR mask.
+def _session_cards() -> list[str]:
+    """The session's cards: the ones the process's ROCR and HIP masks leave it, ``[]`` when no mask narrows them."""
+    return effective_devices(os.environ) or []
 
-    The process mask is the session's cards; with none, ``0..cards-1``. The result is narrower than ``cards`` only
-    when the process mask is.
+
+def session_cards_mask(cards: int) -> list[str]:
+    """The ``cards`` a launch whose point names no mask runs on: the front of the session's cards.
+
+    With no mask, ``0..cards-1``. The result is narrower than ``cards`` only when the session's cards are.
     """
-    return (mask_tokens(os.environ.get(ROCR_VISIBLE_DEVICES_ENV, "")) or [str(i) for i in range(cards)])[:cards]
+    return (_session_cards() or [str(i) for i in range(cards)])[:cards]
 
 
 def pin_rocr_visible_devices(envs: dict[str, Any], *, cards: int) -> None:
@@ -59,12 +64,12 @@ def pin_rocr_visible_devices(envs: dict[str, Any], *, cards: int) -> None:
     """
     value = _mask_value(envs.get(ROCR_VISIBLE_DEVICES_ENV))
     point = [] if _is_autofilled_rocr(value=value, recipe_envs=envs) else mask_tokens(value)
-    session = mask_tokens(os.environ.get(ROCR_VISIBLE_DEVICES_ENV, ""))
+    session = _session_cards()
     outside = _cards_outside(point, session)
     if outside:
         raise ValueError(
             f"benchmark.envs.{ROCR_VISIBLE_DEVICES_ENV}={value!r} names card(s) {','.join(outside)} "
-            f"outside this process's {ROCR_VISIBLE_DEVICES_ENV}={','.join(session)!r}; pin the point to cards "
+            f"outside this process's cards {','.join(session)!r}; pin the point to cards "
             f"inside the session's mask or drop its mask. A config materialized before {ROCR_AUTOFILL_ENV} "
             "existed carries the mask of the process that wrote it and is read here as a pin: re-materialize "
             "it from its source config instead of re-running the materialized copy."
