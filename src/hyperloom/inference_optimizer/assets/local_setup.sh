@@ -18,23 +18,9 @@ PRINT_NEXT_STEPS=1
 
 _script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="${REPO_ROOT:-$(cd "${_script_dir}/../../../.." && pwd)}"
-# Capture whether USER_DATA_PATH was provided BEFORE applying the default so we
-# can warn loudly on the silent fallback. ${VAR:+1} is empty when VAR is unset
-# or empty, which is exactly the case the :- default below would absorb.
-_user_data_was_set="${USER_DATA_PATH:+1}"
-# Container images ship a writable /workspace; a bare-metal host off root has
-# neither it nor permission to create it, so the mkdir below would abort.
-_default_workspace_root() {
-  # The nearest existing ancestor decides: -w is false for a path that does not
-  # exist yet, which would divert root off a /workspace it can still create.
-  _ws_probe=/workspace
-  while [ ! -e "$_ws_probe" ] && [ "$_ws_probe" != / ]; do _ws_probe=$(dirname "$_ws_probe"); done
-  if [ -w "$_ws_probe" ]; then printf '%s' /workspace/hyperloom; else printf '%s' "$(pwd -P)/session"; fi
-}
-USER_DATA_PATH="${USER_DATA_PATH:-$(_default_workspace_root)}"
-if [ -z "${_user_data_was_set}" ]; then
-  echo "[install WARN] USER_DATA_PATH not set; defaulting to ${USER_DATA_PATH}. Set USER_DATA_PATH to persist artifacts under your data root." >&2
-fi
+# shellcheck source=runtime_env.sh
+. "${_script_dir}/runtime_env.sh"
+runtime_env_default_user_data_path || exit 1
 HYPERLOOM_RUNTIME_DIR="${HYPERLOOM_RUNTIME_DIR:-${USER_DATA_PATH}/runtime}"
 # Pod-local base for dependency checkouts. Keep it decoupled from
 # USER_DATA_PATH so shared (WekaFS) workspaces never collocate pod checkouts.

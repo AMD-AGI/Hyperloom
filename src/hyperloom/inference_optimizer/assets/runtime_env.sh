@@ -67,6 +67,26 @@ _runtime_env_read_quoted_value() {
 #     one checkout, each exporting only its own USER_DATA_PATH.
 RUNTIME_ENV_WORKSPACE_DERIVED_KEYS="HYPERLOOM_RUNTIME_DIR KERNEL_AGENT_ENV"
 
+# The workspace root when USER_DATA_PATH is unset: /workspace/hyperloom where /workspace can be made (container images
+# ship a writable one), else <physical cwd>/session. default_workspace_root in session/paths.py is the Python copy.
+runtime_env_default_workspace_root() {
+  # The nearest existing ancestor decides: -w is false for a path that does not exist yet.
+  local probe=/workspace
+  while [ ! -e "$probe" ] && [ "$probe" != / ]; do probe="$(dirname "$probe")"; done
+  if [ -w "$probe" ]; then printf '%s' /workspace/hyperloom; else printf '%s' "$(pwd -P)/session"; fi
+}
+
+# Default an empty USER_DATA_PATH to runtime_env_default_workspace_root and say so; status 1 when it is readonly.
+runtime_env_default_user_data_path() {
+  [ -z "${USER_DATA_PATH:-}" ] || return 0
+  if runtime_env_var_is_readonly USER_DATA_PATH; then
+    printf '%s\n' '[install ERROR] readonly USER_DATA_PATH is empty; cannot select a workspace root' >&2
+    return 1
+  fi
+  USER_DATA_PATH="$(runtime_env_default_workspace_root)"
+  echo "[install WARN] USER_DATA_PATH not set; defaulting to ${USER_DATA_PATH}. Set USER_DATA_PATH to persist artifacts under your data root." >&2
+}
+
 # Drop the caller's workspace selection when .env is setup-written; a readonly USER_DATA_PATH cannot be dropped.
 runtime_env_forget_stale_workspace() {
   setup_dotenv_is_authoritative || return 0

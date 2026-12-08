@@ -812,7 +812,7 @@ def _run_ir3_preflight(args: argparse.Namespace) -> dict[str, Any]:
     user_data = _workspace_root_resolve()
     marker_path = user_data / "runtime" / "recipe_kb" / ".kb_preflight.json"
     script = _ASSETS / "preflight_kb.sh"
-    env = os.environ.copy()
+    env = {**os.environ, "USER_DATA_PATH": str(user_data)}
     resolved_kb_store_url = kb_store_url(env=env)
     if resolved_kb_store_url:
         # Local mode may derive the default without exporting KB_STORE_URL.

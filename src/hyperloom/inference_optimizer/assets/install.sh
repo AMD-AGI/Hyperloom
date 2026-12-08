@@ -82,29 +82,7 @@ scrub_stale_workspace_env_for_setup_dotenv() {
 # The loader is no-clobber: explicit shell exports always win.
 scrub_stale_workspace_env_for_setup_dotenv
 load_dotenv_no_clobber
-# Capture whether USER_DATA_PATH was provided BEFORE applying the default so we
-# can warn loudly on the silent fallback. ${VAR:+1} is empty when VAR is unset
-# or empty, which is exactly the case the :- default below would absorb.
-_user_data_was_set="${USER_DATA_PATH:+1}"
-# Container images ship a writable /workspace; a bare-metal host off root has
-# neither it nor permission to create it, so the mkdir below would abort.
-_default_workspace_root() {
-  # The nearest existing ancestor decides: -w is false for a path that does not
-  # exist yet, which would divert root off a /workspace it can still create.
-  _ws_probe=/workspace
-  while [ ! -e "$_ws_probe" ] && [ "$_ws_probe" != / ]; do _ws_probe=$(dirname "$_ws_probe"); done
-  if [ -w "$_ws_probe" ]; then printf '%s' /workspace/hyperloom; else printf '%s' "$(pwd -P)/session"; fi
-}
-if [ -z "${USER_DATA_PATH:-}" ]; then
-  if runtime_env_var_is_readonly USER_DATA_PATH; then
-    printf '%s\n' '[install ERROR] readonly USER_DATA_PATH is empty; cannot select a workspace root' >&2
-    exit 1
-  fi
-  USER_DATA_PATH="$(_default_workspace_root)"
-fi
-if [ -z "${_user_data_was_set}" ]; then
-  echo "[install WARN] USER_DATA_PATH not set; defaulting to ${USER_DATA_PATH}. Set USER_DATA_PATH to persist artifacts under your data root." >&2
-fi
+runtime_env_default_user_data_path || exit 1
 # HYPERLOOM_RUNTIME_DIR and KERNEL_AGENT_ENV.
 runtime_env_derive_runtime_paths
 VLLM_IMAGE_SOURCE_ROOT="/app/vllm"
