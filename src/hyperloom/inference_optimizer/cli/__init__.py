@@ -805,19 +805,13 @@ async def _prepare_run(args: argparse.Namespace) -> _ProviderIntent:
     return _ProviderIntent(claude_follows_codex=claude_follows_codex, codex_follows_claude=codex_follows_claude)
 
 
-async def _open_knowledge_plane(
-    args: argparse.Namespace, recipe_kb_client: Any, *, session_dir: Path, nodes_resolved: int
-) -> Any:
-    """Open the KnowledgePlane over the Recipe KB and bind the multi-node state to the session."""
-    # KnowledgePlane owns Recipe KB even when PR Monitor is degraded.
-    knowledge_plane = _bootstrap_knowledge_plane(args, recipe_kb_client=recipe_kb_client)
-
+async def _bind_multi_node_state(args: argparse.Namespace, *, session_dir: Path, nodes_resolved: int) -> None:
+    """Bind the multi-node state to the session and, for ``--nodes >= 2``, adopt the cluster, recording its PD split."""
     from ..multi_node.state_paths import bind_state_file_to_session
 
     bind_state_file_to_session(session_dir)
     if nodes_resolved >= 2:
         await asyncio.to_thread(_prepare_multi_node_state, args, session_dir)
-    return knowledge_plane
 
 
 def _build_run_objective(args: argparse.Namespace) -> Objective:
@@ -907,6 +901,8 @@ async def _run_optimize(args: argparse.Namespace) -> int:
     session_lock = session.session_lock
     manifest = session.manifest
 
+    # Before the T0 anchor, which keys the Recipe KB on the PD split the cluster's adoption records.
+    await _bind_multi_node_state(args, session_dir=session_dir, nodes_resolved=nodes_resolved)
     # Recipe KB T0 anchor (after seed/restore for recipe_canonical_id, before Coordinator); skipped when --degraded-kb.
     recipe_kb_client = _bootstrap_recipe_kb(
         args,
@@ -914,9 +910,8 @@ async def _run_optimize(args: argparse.Namespace) -> int:
         manifest=manifest,
         resume=bool(args.resume_from),
     )
-    knowledge_plane = await _open_knowledge_plane(
-        args, recipe_kb_client, session_dir=session_dir, nodes_resolved=nodes_resolved
-    )
+    # KnowledgePlane owns Recipe KB even when PR Monitor is degraded.
+    knowledge_plane = _bootstrap_knowledge_plane(args, recipe_kb_client=recipe_kb_client)
 
     objective = _build_run_objective(args)
     lineup = _resolve_agent_lineup(args)
