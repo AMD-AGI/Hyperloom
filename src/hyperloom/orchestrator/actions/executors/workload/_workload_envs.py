@@ -200,7 +200,7 @@ class PromptDatasetError(ValueError):
 
 
 def default_baseline_config() -> Path:
-    """Resolve the shipped point YAML for ``$FRAMEWORK``, or for the default framework when it is unset.
+    """Resolve the shipped point YAML for the session's framework (``$FRAMEWORK``).
 
     Resolved at call time so ``$INFERENCE_OPTIMIZER_ASSET_ROOT`` is honoured.
 

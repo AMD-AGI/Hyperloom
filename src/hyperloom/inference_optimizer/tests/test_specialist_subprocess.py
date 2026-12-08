@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from unittest import mock
 
 from hyperloom.common.deadline import Deadline
 from hyperloom_common.git_safety import recorded_admin_dir, trusted_admin_dir, worktree_head
@@ -55,6 +56,18 @@ from hyperloom.orchestrator.specialists.subprocess_types import SpecialistSpawn,
 from hyperloom.orchestrator.specialists import subprocess_harvest
 from hyperloom.orchestrator.loop.sub_agent_runner import RunnerContext
 from hyperloom.orchestrator.state.task_registry import Task
+
+
+def test_a_specialist_s_rebench_resolves_the_session_s_baseline_from_its_environment(monkeypatch):
+    """The rebench helper a GPU specialist runs renders the session's framework from the env the specialist gets."""
+    from hyperloom.orchestrator.actions.executors.workload._workload_envs import default_baseline_config
+
+    monkeypatch.setenv("FRAMEWORK", "vllm")
+    monkeypatch.delenv("INFERENCE_OPTIMIZER_BENCHMARK_CONFIG", raising=False)
+    specialist = _build_specialist_env()
+
+    with mock.patch.dict(os.environ, specialist, clear=True):
+        assert default_baseline_config().name == "baseline_vllm.yaml"
 
 
 def test_build_specialist_env_inherits_provider_secrets_by_default(monkeypatch):

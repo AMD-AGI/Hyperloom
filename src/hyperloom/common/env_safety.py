@@ -295,7 +295,8 @@ AGENT_CLI_HOST_ENV_NAMES: frozenset[str] = frozenset(
         "HF_HOME",
         "HF_HUB_CACHE",
         "HOME",
-        # A specialist's rebench reads the session's card, as the gate's rounds do.
+        # A specialist's rebench renders and records the session's rounds: its framework and card, as the gate's do.
+        "FRAMEWORK",
         "HYPERLOOM_GPU_CARD",
         "INFERENCEX_PATH",
         "LANG",
