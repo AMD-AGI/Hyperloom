@@ -17,7 +17,9 @@ from hyperloom_common.llm.llm_config import (
     DEFAULT_CODEX_MODEL,
     DEFAULT_OPENAI_BASE_URL,
     anthropic_synthesizable_key,
+    credential_shape_conflict,
     has_anthropic_credential,
+    has_usable_provider_side,
 )
 
 from .preflight_env import _resolve_dotenv_file
@@ -112,35 +114,7 @@ def _reset_claude_config_to_upstream(primary_api_key: str, anthropic_base_url: s
 
 def _reject_cross_provider_pairing() -> None:
     """Fail fast unless the credentials form one of the three legal shapes."""
-    openai_url = os.environ.get("OPENAI_BASE_URL", "").strip()
-    anthropic_url = os.environ.get("ANTHROPIC_BASE_URL", "").strip()
-    openai_key = os.environ.get("OPENAI_API_KEY", "").strip()
-    anthropic_key = has_anthropic_credential()
-    # A subscription OAuth token only validates against Anthropic itself, so it implies the official endpoint and
-    # completes the side without a base URL.
-    if anthropic_url:
-        anthropic_endpoint = anthropic_url
-    elif _has_claude_oauth_token():
-        anthropic_endpoint = DEFAULT_ANTHROPIC_BASE_URL
-    else:
-        anthropic_endpoint = ""
-    offender = ""
-    if openai_url and not openai_key and anthropic_key:
-        offender = "OPENAI_BASE_URL is set without an OPENAI_API_KEY, while an Anthropic-side key is configured"
-    elif anthropic_url and not anthropic_key and openai_key:
-        offender = "ANTHROPIC_BASE_URL is set without an Anthropic-side key, while an OPENAI_API_KEY is configured"
-    elif openai_url and anthropic_key and not anthropic_endpoint:
-        offender = (
-            "an Anthropic-side key is configured without ANTHROPIC_BASE_URL, "
-            "while the OpenAI side points at OPENAI_BASE_URL"
-        )
-    elif anthropic_url and openai_key and not openai_url:
-        # Only an explicit ANTHROPIC_BASE_URL signals a gateway-shaped deploy whose OPENAI_API_KEY is likely a gateway
-        # key missing its own URL.
-        offender = (
-            "OPENAI_API_KEY is configured without OPENAI_BASE_URL, while the "
-            "Anthropic side points at ANTHROPIC_BASE_URL"
-        )
+    offender = credential_shape_conflict()
     if not offender:
         return
     print(
@@ -220,8 +194,7 @@ def _validate_credentials() -> None:
     _warn_on_shadowed_oauth_token()
     _warn_on_oauth_against_a_foreign_endpoint()
     _warn_on_oauth_widened_provider_shape()
-    anthropic_url, openai_url = _resolve_llm_endpoints()
-    if (anthropic_url and has_anthropic_credential()) or (openai_url and os.environ.get("OPENAI_API_KEY")):
+    if has_usable_provider_side():
         return
 
     env_file = _resolve_dotenv_file()

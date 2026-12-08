@@ -36,6 +36,7 @@ def clean_creds_env(monkeypatch):
         "_".join(("ANTHROPIC", "API", "KEY")),
         "_".join(("ANTHROPIC", "AUTH", "TOKEN")),
         _OAUTH_ENV,
+        "CLAUDE_CODE_USE_BEDROCK",
     ):
         monkeypatch.delenv(var, raising=False)
     return monkeypatch
@@ -53,6 +54,7 @@ def clean_creds_env(monkeypatch):
         pytest.param({_ANTHROPIC_KEY: "anthropic-fake-token"}, id="official-anthropic-key-only"),
         pytest.param({_OPENAI_KEY: "openai-fake-token"}, id="official-openai-key-only"),
         pytest.param({_OAUTH_ENV: "sk-ant-oat01-fake"}, id="oauth-token-only"),
+        pytest.param({"CLAUDE_CODE_USE_BEDROCK": "1"}, id="bedrock-only"),
         pytest.param(
             {_OAUTH_ENV: "sk-ant-oat01-fake", _OPENAI_KEY: "ak-openai", "OPENAI_BASE_URL": "https://gw.example.com/v1"},
             id="oauth-alongside-configured-openai-side",

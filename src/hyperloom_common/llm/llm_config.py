@@ -247,6 +247,42 @@ def is_openai_only(env: Mapping[str, str] | None = None) -> bool:
     return has_openai_side(env) and not has_anthropic_side(env)
 
 
+def has_usable_provider_side(env: Mapping[str, str] | None = None) -> bool:
+    """True when at least one provider side can authenticate a run.
+
+    A side's base URL may be omitted against the provider's official endpoint, so the credential decides alone.
+    """
+    return anthropic_agent_credentialed(env) or openai_agent_credentialed(env)
+
+
+def credential_shape_conflict(env: Mapping[str, str] | None = None) -> str:
+    """Describe how *env* pairs one provider's endpoint with only the other provider's key, or ``""`` when it does not.
+
+    Read from the raw environment, before any side is resolved: resolving first would fill in the side the pairing
+    left out and so hide it.
+    """
+    source = env if env is not None else os.environ
+    openai_url = (source.get("OPENAI_BASE_URL") or "").strip()
+    anthropic_url = (source.get("ANTHROPIC_BASE_URL") or "").strip()
+    openai_key = (source.get("OPENAI_API_KEY") or "").strip()
+    anthropic_key = has_anthropic_credential(source)
+    # A subscription token only validates against Anthropic itself, so it implies the official endpoint.
+    anthropic_endpoint = anthropic_url or (
+        DEFAULT_ANTHROPIC_BASE_URL if (source.get(CLAUDE_OAUTH_TOKEN_ENV) or "").strip() else ""
+    )
+    if openai_url and not openai_key and anthropic_key:
+        return "OPENAI_BASE_URL is set without an OPENAI_API_KEY, while an Anthropic-side key is configured"
+    if anthropic_url and not anthropic_key and openai_key:
+        return "ANTHROPIC_BASE_URL is set without an Anthropic-side key, while an OPENAI_API_KEY is configured"
+    if openai_url and anthropic_key and not anthropic_endpoint:
+        return "an Anthropic-side key is configured without ANTHROPIC_BASE_URL, while the OpenAI side points at OPENAI_BASE_URL"
+    if anthropic_url and openai_key and not openai_url:
+        # Only an explicit ANTHROPIC_BASE_URL signals a gateway-shaped deploy whose OPENAI_API_KEY is likely a gateway
+        # key missing its own URL.
+        return "OPENAI_API_KEY is configured without OPENAI_BASE_URL, while the Anthropic side points at ANTHROPIC_BASE_URL"
+    return ""
+
+
 def claude_agent_sdk_installed() -> bool:
     """Return whether the optional Claude Agent SDK is installed."""
     from importlib.util import find_spec
@@ -1065,6 +1101,7 @@ __all__ = [
     "chat_completion",
     "claude_agent_sdk_installed",
     "claude_sdk_env_options",
+    "credential_shape_conflict",
     "codex_agent_sdk_installed",
     "deepseek_harness_sdk_installed",
     "derive_openai_base_url",
@@ -1077,6 +1114,7 @@ __all__ = [
     "has_anthropic_credential",
     "has_anthropic_side",
     "has_openai_side",
+    "has_usable_provider_side",
     "is_anthropic_only",
     "is_openai_only",
     "openai_agent_credentialed",
