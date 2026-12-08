@@ -95,6 +95,10 @@ it.
   `TP`/`CONC`/`ISL`/`OSL`/`MAX_MODEL_LEN`/`PRECISION` over the point it was rendered from.
 - **`PROFILE_OSL` is no longer read.** **Breaking:** the profile's output length comes from `--profile-osl`, which
   the session records; an exported `PROFILE_OSL` is ignored.
+- **A resume serves the model directory a fresh launch resolved.** With `HL_MODEL_BASE` set and `--model
+  org/Name`, `optimize --resume-from` exported the hub id as `MODEL_PATH`, so the rounds, profile and multi-node
+  restarts that read it were handed a path no server could load; it now exports `$HL_MODEL_BASE/Name`, as the
+  fresh launch does.
 - **Legacy `DEEPSEEK_*` input, `HYPERLOOM_LLM_MODE` and
   `CLAUDE_CODE_USE_VERTEX` are no longer read.** **Breaking:** a DeepSeek
   gateway is configured with `ANTHROPIC_*` / `OPENAI_*` like any other; the

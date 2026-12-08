@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from hyperloom_common import gpu_card
+from hyperloom.common.model_paths import resolve_serving_model_path
 
 from ..model_config_utils import summarize_model_config
 from ..session.manifest import load_manifest
@@ -142,7 +143,9 @@ class _OperatorLaunchShape:
 def _reexport_session_identity(args: argparse.Namespace, state, session_dir: Path) -> None:
     """Re-export the resumed session's model path, framework and GPU type, and publish the card it runs on."""
     if state.model_path:
-        resume_model_path = str(state.model_path)
+        # The directory a fresh launch exports for the same --model: the rounds serve it, so a hub id must not reach
+        # them as the path.
+        resume_model_path = resolve_serving_model_path(str(state.model_path))
         os.environ["MODEL_PATH"] = resume_model_path
         print(f"  re-exported MODEL_PATH: {resume_model_path}")
         # Backfill model_info when the config was unreadable at launch; fail-soft to {}.

@@ -736,3 +736,32 @@ def test_restore_operator_paths_leaves_env_when_cli_repasses(monkeypatch):
     )
     assert os.environ.get("FRAMEWORK_REPO_PATH", "") == ""
     assert os.environ.get("HYPERLOOM_BYPASS_SCRIPTS_DIR", "") == ""
+
+
+def test_a_resume_serves_the_directory_a_fresh_launch_resolved_the_model_to(tmp_path, monkeypatch, request):
+    """``--model org/Name`` under ``HL_MODEL_BASE`` serves ``$HL_MODEL_BASE/Name`` on a fresh launch; a resume of that
+    session must export the same directory, not the hub id that no round can load."""
+    import asyncio
+
+    from hyperloom.inference_optimizer.cli import _build_parser, _run_optimize, session_resume
+
+    resume_dir = _prepare_resume_session(tmp_path, monkeypatch, request, name="model-base")
+    SharedState(
+        session_id="resume-model-base", model_name="Name", model_path="org/Name", benchmark_mode="synthetic"
+    ).save(resume_dir)
+    monkeypatch.setattr("hyperloom.inference_optimizer.cli._resolve_models_for_run", lambda *a, **kw: None)
+    base = tmp_path / "models"
+    (base / "Name").mkdir(parents=True)
+    monkeypatch.setenv("HL_MODEL_BASE", str(base))
+
+    def past_the_model_path(*a, **kw):
+        raise RuntimeError("resume exported its model path")
+
+    # The first call after the MODEL_PATH export in ``_reexport_session_identity``.
+    monkeypatch.setattr(session_resume, "_registered_framework_or_exit", past_the_model_path)
+    args = _build_parser().parse_args(["optimize", "--resume-from", str(resume_dir)])
+
+    with pytest.raises(RuntimeError, match="resume exported its model path"):
+        asyncio.run(_run_optimize(args))
+
+    assert os.environ["MODEL_PATH"] == str(base / "Name")
