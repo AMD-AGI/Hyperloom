@@ -496,6 +496,9 @@ Pass `submit.sh --shared-mount <path>` or export `HL_SHARED_MOUNT`. Keep
   credentials are dropped with a warning (refused on the SSH script path), names are compared case-insensitively.
 * An enablement runtime override's `runtime_env` drops what a variant may not set (`NODE_OPTIONS`, `PYTHONHOME`,
   `PYTHONUSERBASE`, `PERL5OPT`, `GIT_SSH_COMMAND`, `CDPATH`, `IFS`, Hyperloom's credentials), with a warning.
+* `hyperloom setup` treats `.env` as authoritative (and drops the shell's LLM and workspace variables) only when it is
+  this account's alone and either a line starts `HYPERLOOM_RUN_MODE=` or `HYPERLOOM_SETUP_ENV_AUTHORITATIVE=1`, as
+  preflight and install.sh do: a commented-out run mode no longer counts.
 
 ### Recommended: a `p50_interactivity` session also guards decode speed
 

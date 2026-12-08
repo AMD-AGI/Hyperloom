@@ -172,6 +172,11 @@ it.
   `PYTHONUSERBASE`, `PERL5OPT`, `GIT_SSH_COMMAND`, `CDPATH`, `IFS` or a
   Hyperloom credential; such a key is dropped with a warning. See
   [Upgrade](reference/upgrade.md).
+- **`hyperloom setup` judges whether `.env` wins as preflight and install.sh
+  do.** A commented `# HYPERLOOM_RUN_MODE=` line no longer makes `.env`
+  authoritative, a `.env` another account can write never is, and
+  `HYPERLOOM_SETUP_ENV_AUTHORITATIVE=1` makes it so. See
+  [Upgrade](reference/upgrade.md).
 - **Hyperloom's own trace digest analyses every profile; TraceLens is
   optional.** No session needs TraceLens, and no profile round patches the
   framework. The digest reads the profile's trace in process, with no model,

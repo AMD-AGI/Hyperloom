@@ -107,6 +107,29 @@ def test_setup_cli_scrubs_ambient_llm_env_when_dotenv_exists(tmp_path: Path, mon
         assert key not in env
 
 
+def test_setup_cli_keeps_ambient_env_when_the_run_mode_line_is_commented_out(tmp_path: Path, monkeypatch):
+    installer = tmp_path / "install_baremetal.sh"
+    installer.write_text("#!/bin/sh\n", encoding="utf-8")
+    (tmp_path / ".env").write_text("# HYPERLOOM_RUN_MODE=baremetal\nCLAUDE_MODEL=from-file\n", encoding="utf-8")
+    seen: dict[str, dict[str, str]] = {}
+
+    def _fake_run(cmd, *, env):
+        seen["env"] = env
+        return _Completed()
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("HYPERLOOM_SETUP_ENV_AUTHORITATIVE", raising=False)
+    monkeypatch.setenv("CLAUDE_MODEL", "ambient-model")
+    monkeypatch.setattr(setup, "_INSTALL_BAREMETAL_SH", installer)
+    monkeypatch.setattr(setup, "_PACKAGE_SKILL", tmp_path / "SKILL.md")
+    monkeypatch.setattr(setup.subprocess, "run", _fake_run)
+
+    setup.main([])
+
+    assert seen["env"]["CLAUDE_MODEL"] == "ambient-model"
+    assert "HYPERLOOM_SETUP_ENV_AUTHORITATIVE" not in seen["env"]
+
+
 def test_setup_cli_scrubs_stale_workspace_runtime_env_when_dotenv_exists(tmp_path: Path, monkeypatch):
     installer = tmp_path / "install_baremetal.sh"
     installer.write_text("#!/bin/sh\n", encoding="utf-8")

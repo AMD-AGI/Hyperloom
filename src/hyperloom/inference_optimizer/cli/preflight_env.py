@@ -393,22 +393,29 @@ def _parse_env_assignments(text: str) -> dict[str, str]:
 _AUTHORITATIVE_DOTENV_LINE = re.compile(r"^HYPERLOOM_RUN_MODE=", re.MULTILINE)
 
 
+def dotenv_is_authoritative(env_file: Path) -> bool:
+    """Whether the checkout's ``env_file`` is one ``hyperloom setup`` wrote, whose values win over the shell's: this
+    account's alone (``_dotenv_not_private``), and either ``HYPERLOOM_SETUP_ENV_AUTHORITATIVE=1`` or a line that starts
+    ``HYPERLOOM_RUN_MODE=``. A copy of ``setup_dotenv_is_authoritative`` in assets/runtime_env.sh."""
+    if not env_file.is_file() or _dotenv_not_private(env_file) is not None:
+        return False
+    if os.environ.get("HYPERLOOM_SETUP_ENV_AUTHORITATIVE") == "1":
+        return True
+    return _AUTHORITATIVE_DOTENV_LINE.search(_read_dotenv_text(env_file)) is not None
+
+
 def _workspace_selection() -> Mapping[str, str]:
     """The variables that select this run's workspace and so its runtime dir.
 
     That is the environment, which ``_load_dotenv_fallback`` has already filled from ``.env``, except where a ``.env``
-    written by ``hyperloom setup`` names the workspace itself and the shell's copies are stale. This mirrors
-    ``runtime_env.sh`` (``setup_dotenv_is_authoritative`` and ``runtime_env_forget_stale_workspace``), which install.sh
-    runs; ``test_install_session_paths.py`` holds the two to the same answer. A ``.env`` another account can write
-    never names the workspace (``_dotenv_not_private``).
+    written by ``hyperloom setup`` (:func:`dotenv_is_authoritative`) names the workspace itself and the shell's copies
+    are stale. This mirrors ``runtime_env.sh`` (``runtime_env_forget_stale_workspace``), which install.sh runs;
+    ``test_install_session_paths.py`` holds the two to the same answer.
     """
     env_file = _resolve_dotenv_file()
-    if env_file is None or _dotenv_not_private(env_file) is not None:
+    if env_file is None or not dotenv_is_authoritative(env_file):
         return os.environ
-    text = _read_dotenv_text(env_file)
-    if os.environ.get("HYPERLOOM_SETUP_ENV_AUTHORITATIVE") != "1" and not _AUTHORITATIVE_DOTENV_LINE.search(text):
-        return os.environ
-    return _parse_env_assignments(text)
+    return _parse_env_assignments(_read_dotenv_text(env_file))
 
 
 def _kernel_agent_env_candidate() -> str | None:
