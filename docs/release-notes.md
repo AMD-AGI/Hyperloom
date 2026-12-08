@@ -22,6 +22,29 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **A conc sweep with no gaining commit sweeps the root alone.** When FINAL
+  chose the root, chose nothing or chose a commit that did not gain, the sweep
+  after CLOSE no longer reports `skipped`/`no_optimization`: it measures the
+  root over the same points, and the summary's `optimized` arm reads
+  `{"commit": null, "points": [], "skip_reason": "no_optimization"}` with no
+  pairs compared. A session that closed with no FINAL is still skipped. With
+  the sweep on by default, each such session now runs one baseline sweep. See
+  [Upgrade](reference/upgrade.md).
+
+- **`HYPERLOOM_SANDBOX_METADATA` adds the host's metadata to every sandbox
+  create.** An optional host input, a JSON object of strings, added as it is
+  to the metadata of every create of a hosted run, test and dev sandboxes
+  alike, for a sandbox service that routes a create by a metadata pair (for
+  example `{"agent-sandbox.io/workspace": "my-gpu-workspace"}` for a session
+  started by hand on an API key that must name its workspace). A key Hyperloom
+  writes (`agent-sandbox.io/idempotency-key`, `pending-timeout`, `priority`,
+  `avoid-nodes`, `async`, the platform-written keys, any `hyperloom.` key) is
+  refused at start-up, naming the key; a run with the variable unset sends
+  what it sent before. A Claw grant's sandbox key names its own workspace and
+  the service ignores the metadata for it, so a hosted run on a grant should
+  leave it unset. See [Environment
+  variables](reference/environment-variables.md).
+
 - **Hyperloom's own trace digest analyses every profile; TraceLens is
   optional.** No session needs TraceLens, and no profile round patches the
   framework. The digest reads the profile's trace in process, with no model,
@@ -296,6 +319,24 @@ it.
   blackboard's manifest summary no longer counts it. See
   [Upgrade](reference/upgrade.md).
 
+- **`card_watch.REFUSE_UNOBSERVABLE` is removed.** An enforcing card guard
+  always refuses a result whose cards the runner could not look at
+  (`unobservable`) as `cards_unobservable`, before the test starts when
+  the first look is refused; the constant, which only tests turned off, is
+  gone with no replacement.
+  Observe mode keeps such a result with a warning, as before. See
+  [Upgrade](reference/upgrade.md).
+
+- **A local sandbox's unused account options are removed.**
+  `ProcessUsers` drops `sealed_user` and `unsealed_user`, `SandboxRuntime`
+  drops `user`, and `generate_signing_identity` drops `owner`. Nothing inside
+  Hyperloom set them, so a local sandbox's processes ran as the provider's own
+  account and still do, in bubblewrap where the session's plan and the host
+  allow it; how an agent is isolated is unchanged. `LocalSandboxProvider` no
+  longer refuses a repeated template name, and `HostedMeasurementBackend.start()`
+  no longer checks for a `None` archive; no Hyperloom caller passed either.
+  See [Upgrade](reference/upgrade.md).
+
 - **The `hosted` extra allows `e2b` up to `<3` again.** e2b 2.67 and later
   read `pausedRetentionSeconds` and `expiresAt` from every sandbox detail with
   no default; the sandbox service now sends both, so the `<2.67` bound added
@@ -324,6 +365,18 @@ it.
   arch without a tuned row still runs the fallback with a warning (`the default
   table has no sglang launch tuned for gfx1100, so its fallback launch runs
   it`).
+
+- **The validated SGLang stack is 1.0.0.** The recommended images are
+  `lmsysorg/sglang-rocm:v1.0.0-rocm10-mi30x-20261206` and
+  `-mi35x-20261206` (docs, examples, `models.tsv` and the quick-start
+  Dockerfile), and a bare-metal install defaults to `SGLANG_REF` at the
+  `v1.0.0` release commit with `SGLANG_PRETEND_VERSION=1.0.0`. SGLang 1.0.0
+  rejects `--disable-cuda-graph` and `--enable-dp-attention` at launch, so
+  Hyperloom switches the graphs off with `--disable-decode-cuda-graph
+  --disable-prefill-cuda-graph`. Upgrade note: move from
+  `v0.5.23-rocm10-*-20261111` to `v1.0.0-rocm10-*-20261206`, and replace
+  `--enable-dp-attention` in the SGLang server args you pass with
+  `--attn-dp-size <n>`, a command-line flag from SGLang 0.5.22.
 
 ## Hyperloom 1.2.1 release
 

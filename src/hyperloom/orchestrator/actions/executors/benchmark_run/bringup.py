@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from hyperloom.inference_optimizer.grid_server_args import with_capture_disabled
+from inference_suite.argv import SGLANG_DISABLE_GRAPH_FLAGS
 
 log = logging.getLogger(__name__)
 
@@ -196,10 +197,11 @@ def _classify_cuda_graph_capture_failure(*texts: str) -> tuple[str, str]:
     return "", ""
 
 
-# Disable cuda-graph capture per framework: sglang uses --disable-cuda-graph, vllm uses the dotted
-# --compilation-config.cudagraph_mode NONE (which keeps inductor), atom still uses --enforce-eager.
+# Disable cuda-graph capture per framework: sglang uses --disable-decode-cuda-graph --disable-prefill-cuda-graph,
+# vllm uses the dotted --compilation-config.cudagraph_mode NONE (which keeps inductor), atom still uses
+# --enforce-eager.
 _DISABLE_CUDA_GRAPH_FLAGS = {
-    "sglang": "--disable-cuda-graph",
+    "sglang": " ".join(SGLANG_DISABLE_GRAPH_FLAGS),
     "vllm": "--compilation-config.cudagraph_mode NONE",
     "atom": "--enforce-eager",
     "llamacpp": "",  # llama-server takes no option for it
@@ -211,7 +213,7 @@ def _disable_cuda_graph_flag(framework: str) -> str:
     """Return the framework-correct flag that disables cuda-graph capture."""
     return _DISABLE_CUDA_GRAPH_FLAGS.get(
         (framework or "").strip().lower(),
-        "--disable-cuda-graph",
+        _DISABLE_CUDA_GRAPH_FLAGS["sglang"],
     )
 
 

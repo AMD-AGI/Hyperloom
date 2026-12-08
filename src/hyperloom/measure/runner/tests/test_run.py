@@ -224,9 +224,9 @@ def _point_config(benchmark: dict) -> list[dict]:
 def test_a_sheet_whose_point_inference_suite_does_not_run_is_refused(tmp_path, env, monkeypatch):
     backend = _Backend(_ok)
     monkeypatch.setattr(runner, "LocalMeasurementBackend", backend)
-    reason = "'xdit' serves nothing; a hyperloom.measurement-spec/v2 sheet measures a server"
+    reason = "'nonesuch' is no framework a hyperloom.measurement-spec/v2 sheet's rounds run"
 
-    assert _go(tmp_path, env, _sheet(config=_point_config({"framework": "xdit"}))) == 3
+    assert _go(tmp_path, env, _sheet(config=_point_config({"framework": "nonesuch"}))) == 3
 
     status = _status(tmp_path)
     assert status["error_class"] == "spec_rejected" and reason in status["message"], status

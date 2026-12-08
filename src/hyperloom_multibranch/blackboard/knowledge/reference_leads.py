@@ -24,7 +24,9 @@ from pathlib import Path
 
 import yaml
 
+from hyperloom_multibranch.blackboard.knowledge.workload import session_workload
 from hyperloom_multibranch.contracts.blackboard.records import SessionProfile
+from hyperloom_multibranch.contracts.toolbox import WorkloadKind
 from hyperloom_multibranch.frameworks import framework_traits
 
 log = logging.getLogger(__name__)
@@ -138,7 +140,7 @@ def _lead(
 def _scenario(scenarios: Mapping[str, object], profile: SessionProfile) -> str:
     """The entry's scenario for this session's workload when it has it, and else the first it has."""
 
-    preferred = FIXED if profile.isl is not None else AGENTIC
+    preferred = AGENTIC if session_workload(profile) is WorkloadKind.AGENTX else FIXED
     return preferred if preferred in scenarios else next(iter(scenarios), preferred)
 
 
@@ -173,6 +175,15 @@ def _kind(scenario: str, runs: list[Mapping[str, object]]) -> str:
     return ", ".join(sorted({_lengths(run["isl"], run["osl"]) for run in runs if run.get("isl") and run.get("osl")}))
 
 
+def _session_kind(profile: SessionProfile) -> str:
+    """This session's workload as :func:`_kind` names a scenario's; a scriptable one by its kind, which none is."""
+
+    kind = session_workload(profile)
+    if kind is WorkloadKind.INFERENCEX:
+        return _lengths(profile.isl, profile.osl)
+    return AGENTIC_WORKLOAD if kind is WorkloadKind.AGENTX else kind.value
+
+
 def _tps(runs: list[Mapping[str, object]]) -> list[int]:
     return sorted({run["tp"] for run in runs if isinstance(run.get("tp"), int)})
 
@@ -188,7 +199,7 @@ def _workload_differing(
 ) -> dict[str, tuple[str, str]]:
     """Where the workload a scenario sweeps leaves out this session's: its kind or lengths, its TP, its concurrency."""
 
-    here = AGENTIC_WORKLOAD if profile.isl is None else _lengths(profile.isl, profile.osl)
+    here = _session_kind(profile)
     differing = {} if here in kind.split(", ") else {"workload": (kind, here)}
     tps, concs = _tps(runs), [conc for run in runs for conc in _concs(run)]
     if tps and profile.tp not in tps:

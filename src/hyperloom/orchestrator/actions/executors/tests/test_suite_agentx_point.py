@@ -286,6 +286,17 @@ def test_an_eager_sglang_agentx_profile_profiles_no_graph_capture() -> None:
     assert "--enable-profile-cuda-graph" not in user.args_add
 
 
+def test_an_sglang_agentx_profile_with_both_graphs_disabled_profiles_no_graph_capture() -> None:
+    point = _profiled()
+    point["benchmark"]["agentx"]["launch_overrides"]["append_args"].extend(
+        ["--disable-decode-cuda-graph", "--disable-prefill-cuda-graph"]
+    )
+
+    user = suite_config(point, _base(), _settings()).server.user
+
+    assert "--enable-profile-cuda-graph" not in user.args_add
+
+
 def test_an_unannotated_sglang_agentx_profile_profiles_no_graph_capture() -> None:
     user = suite_config(_profiled(detailed_annotations=False), _base(), _settings()).server.user
 

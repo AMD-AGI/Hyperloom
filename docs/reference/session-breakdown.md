@@ -243,6 +243,15 @@ fields of that earlier block; its header does not: `concs` and `concs_source`
 replace `concs_requested`, the budget keys, `was_skipped` and the report paths
 are gone, `estimated_sec` and `cancel_reason` are new, and `status` is one of
 `in_progress`, `succeeded`, `partial`, `failed`, `skipped` or `cancelled`.
+A multi-branch sweep whose FINAL chose no commit beside the root that gained
+sweeps the root alone: `status` is judged on the baseline points, the
+`optimized` arm is `{"commit": null, "points": [], "skip_reason":
+"no_optimization"}`, `comparison` is empty and the `summary` pairs are 0. The
+whole sweep reports `skipped` only with one of these `skip_reason`s:
+`no_optimization` (the session closed with no FINAL), `no_source_launches` (an
+InferenceX base frozen before it recorded a launch per concurrency) and
+`no_sweep_points` (any other base, swept without `--conc-sweep-concs`). A frozen
+base that cannot be read writes no summary: the sweep ends with a usage error.
 
 A multi-branch breakdown carries it the same way, from
 `MB-reports/conc_sweep_summary.json`, and its arms differ in shape: a
@@ -600,7 +609,7 @@ The following example shows a complete `session_breakdown.json` for a finished G
       "schema_version": "hyperloom.session_breakdown.v6.1",
       "hyperloom": "a1b2c3d",
       "framework": "sglang",
-      "framework_version": "0.5.23",
+      "framework_version": "1.0.0",
       "tools": {
         "geak": { "tool": "geak", "root_dir": "/opt/geak", "commit": "9f8e7d6", "version": "0.4.2" }
       }
@@ -620,8 +629,8 @@ The following example shows a complete `session_breakdown.json` for a finished G
       "session_dir": "/workspace/hyperloom/GLM-5-FP8/20260517T113000Z",
       "user_data_path": "/workspace",
       "tick_count": 89,
-      "image": "lmsysorg/sglang-rocm:v0.5.23-rocm10-mi30x-20261102",
-      "image_id": "sglang-rocm:v0.5.23-rocm10-mi30x-20261102",
+      "image": "lmsysorg/sglang-rocm:v1.0.0-rocm10-mi30x-20261206",
+      "image_id": "sglang-rocm:v1.0.0-rocm10-mi30x-20261206",
       "recovery": {
         "recovered": false,
         "crash_count": 0,
@@ -633,7 +642,7 @@ The following example shows a complete `session_breakdown.json` for a finished G
     },
     "task_config": {
       "framework_name": "sglang",
-      "framework_version": "0.5.23",
+      "framework_version": "1.0.0",
       "model_name": "GLM-5-FP8",
       "model_path": "/models/GLM-5-FP8",
       "gpu_type": "mi355x",

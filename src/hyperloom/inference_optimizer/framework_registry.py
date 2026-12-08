@@ -30,6 +30,12 @@ class FrameworkSpec:
     # Whether the framework checkout is the model the server loads (a Loom package), so the source patches a session
     # keeps there are the optimized model and the checkout at the session's base is the baseline one.
     serves_framework_source: bool = False
+    # The point variables, and the CLI options appended from ``extra_args_env``, that fix what a scriptable framework's
+    # shipped script measures, which no test may change.
+    workload_envs: tuple[str, ...] = ()
+    workload_options: tuple[str, ...] = ()
+    # The variable a scriptable framework's script reads the model's registry name from; ``None`` for none.
+    model_name_env: str | None = None
 
 
 SERVING = FrameworkKind.SERVING.value
@@ -65,6 +71,35 @@ FRAMEWORKS: dict[str, FrameworkSpec] = {
         repo_url="https://github.com/xdit-project/xDiT.git",
         source_root="/app/xDiT/",
         throughput_unit="img/s",
+        model_name_env="XDIT_MODEL_NAME",
+        workload_envs=(
+            "XDIT_MODEL_NAME",
+            "XDIT_MODEL_ARG",
+            "XDIT_PROMPT",
+            "XDIT_INPUT_IMAGE",
+            "XDIT_SEED",
+            "XDIT_HEIGHT",
+            "XDIT_WIDTH",
+            "XDIT_NUM_STEPS",
+            "XDIT_GUIDANCE_SCALE",
+            "XDIT_MAX_SEQ_LEN",
+            "XDIT_WARMUP_CALLS",
+            "XDIT_NUM_ITERATIONS",
+        ),
+        workload_options=(
+            "--model",
+            "--prompt",
+            "--input_images",
+            "--seed",
+            "--height",
+            "--width",
+            "--num_inference_steps",
+            "--guidance_scale",
+            "--max_sequence_length",
+            "--warmup_calls",
+            "--num_iterations",
+            "--output_directory",
+        ),
     ),
     Framework.LLAMACPP.value: FrameworkSpec(
         name=Framework.LLAMACPP.value,
@@ -222,6 +257,11 @@ def expert_parallel_flag(framework: str | None) -> tuple[str, tuple[str, ...], b
     spec = next(spec for spec in FRAMEWORKS.values() if spec.extra_args_env == env_name)
     flag = _facts(spec).expert_parallel
     return None if flag is None else (flag.flag, flag.aliases, flag.takes_size)
+
+
+def model_name_env(framework: str) -> str | None:
+    """Return the variable ``framework``'s shipped script reads the model's registry name from, ``None`` for none."""
+    return _registered_spec(framework).model_name_env
 
 
 def throughput_unit(framework: str | None) -> str:
