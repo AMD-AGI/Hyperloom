@@ -167,6 +167,11 @@ it.
   is gated: a Hyperloom credential (`OPENAI_API_KEY`, `KB_STORE_TOKEN`, ...)
   is dropped with a warning, as a loader or shell hook already was. See
   [Upgrade](reference/upgrade.md).
+- **An enablement's runtime override sets only what a variant may set.** Its
+  `runtime_env` no longer accepts `NODE_OPTIONS`, `PYTHONHOME`,
+  `PYTHONUSERBASE`, `PERL5OPT`, `GIT_SSH_COMMAND`, `CDPATH`, `IFS` or a
+  Hyperloom credential; such a key is dropped with a warning. See
+  [Upgrade](reference/upgrade.md).
 - **Hyperloom's own trace digest analyses every profile; TraceLens is
   optional.** No session needs TraceLens, and no profile round patches the
   framework. The digest reads the profile's trace in process, with no model,

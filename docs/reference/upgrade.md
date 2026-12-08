@@ -494,6 +494,8 @@ Pass `submit.sh --shared-mount <path>` or export `HL_SHARED_MOUNT`. Keep
   drops the scheduler prefixes too.
 * A multi-node round's env overrides reach its pods only where a single-node variant may set them: Hyperloom's own
   credentials are dropped with a warning (refused on the SSH script path), names are compared case-insensitively.
+* An enablement runtime override's `runtime_env` drops what a variant may not set (`NODE_OPTIONS`, `PYTHONHOME`,
+  `PYTHONUSERBASE`, `PERL5OPT`, `GIT_SSH_COMMAND`, `CDPATH`, `IFS`, Hyperloom's credentials), with a warning.
 
 ### Recommended: a `p50_interactivity` session also guards decode speed
 
