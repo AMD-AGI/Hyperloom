@@ -342,6 +342,8 @@ def test_a_scriptable_run_asks_its_script_for_the_model_by_its_registry_name() -
             "--agentx-objective is not taken by a scriptable workload",
         ),
         ([*SCRIPTABLE_ARGS, "--conc-sweep-concs", "1,2"], "--conc-sweep-concs are a server's"),
+        ([*SCRIPTABLE_ARGS, "--server-args=--seed 1"], "--server-args are a server's flags"),
+        ([*SCRIPTABLE_ARGS, "--extra-env", "A=1"], "--extra-env is a server's environment"),
     ],
 )
 def test_a_scriptable_run_refuses_what_its_script_does_not_take(args: list[str], message: str) -> None:

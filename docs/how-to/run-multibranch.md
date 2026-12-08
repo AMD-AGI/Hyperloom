@@ -184,7 +184,8 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
   `--xdit-model-name` (the model's Hugging Face id, e.g. `black-forest-labs/FLUX.2-dev`) for `scriptable` only, which
   it requires. A `scriptable` workload runs `--framework xdit`'s shipped `xdit.sh`, graded on images per second with
   its image-quality gate against the BF16 reference image the baseline makes as the accuracy check; it takes
-  `--conc 1` and refuses `--isl`/`--osl`, `--reference-script`, `--conc-sweep-concs` and `--autonomous-agent`;
+  `--conc 1` and refuses `--isl`/`--osl`, `--reference-script`, `--server-args`, `--extra-env`, `--conc-sweep-concs` and
+  `--autonomous-agent`;
   `--boot-budget-sec` (see **Boot budget** below);
   `--inferencex-commit SHA` to resolve the session's base launch from InferenceX at that commit instead of `main`
   (see [Base launch](../reference/inference-suite.md#base-launch)).

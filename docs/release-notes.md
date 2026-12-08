@@ -52,7 +52,8 @@ it.
   their base, land in the same partition, as they already do for two sessions
   on different `--reference-script` bases. A hosted campaign spec's
   `launch.server_args` and `launch.extra_env`, which ended a multi-branch run
-  with exit code 2, map onto the two options. Refused with exit code 2 before
+  with exit code 2, map onto the two options. A `scriptable` workload, which
+  launches no server, takes neither. Refused with exit code 2 before
   anything is created: shell syntax, a credential's value on the launch line,
   a topology flag, a vLLM `--max-model-len` above the model's context or
   `--gpu-memory-utilization` outside (0, 1], a malformed or blocked

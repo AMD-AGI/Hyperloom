@@ -549,7 +549,7 @@ def _agentx_only_errors(args: argparse.Namespace) -> list[str]:
 
 def _scriptable_errors(args: argparse.Namespace) -> list[str]:
     """What a scriptable workload's options say wrong, or any other's that only a scriptable one takes: its script
-    makes one image at a time and launches no server, so it takes no launch file, agent or concurrency sweep."""
+    makes one image at a time and launches no server, so it takes no launch file, server flag or environment, agent or concurrency sweep."""
 
     if WorkloadKind(args.workload) is not WorkloadKind.SCRIPTABLE:
         runs_script = f"--framework {args.framework} runs a script: give --workload scriptable"
@@ -564,6 +564,8 @@ def _scriptable_errors(args: argparse.Namespace) -> list[str]:
             (bool(args.xdit_model_name), "--xdit-model-name is required for a scriptable workload"),
             (args.conc == SCRIPTABLE_CONC, f"--conc must be {SCRIPTABLE_CONC} for a scriptable workload"),
             (not args.reference_script, "--reference-script is a server launch; a scriptable workload launches none"),
+            (not args.server_args, "--server-args are a server's flags; a scriptable workload launches none"),
+            (not args.extra_env, "--extra-env is a server's environment; a scriptable workload launches none"),
             (not args.conc_sweep_concs, "--conc-sweep-concs are a server's; a scriptable workload serves none"),
             (not args.agents, "--autonomous-agent is served the session's server; a scriptable workload launches none"),
         )
