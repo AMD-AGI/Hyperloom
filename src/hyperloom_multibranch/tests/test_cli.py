@@ -50,6 +50,8 @@ from hyperloom_common import bwrap as bwrap_module
 from hyperloom_common import gpu_card
 from hyperloom_common.gpu_card import SESSION_CARD_ENV
 from hyperloom_common.bwrap import BwrapProbe
+from hyperloom_common.kb_store import KBStoreClient
+from hyperloom_common.kb_store_local import LocalKBStore
 from hyperloom_common.shared_storage import current_umask
 from hyperloom.common import agent_isolation, codex_session, visible_devices
 from hyperloom.common.env_safety import RunAs
@@ -66,6 +68,7 @@ from hyperloom_common.llm.llm_config import (
 from hyperloom.common.owner_scope import local_owner_scope
 from hyperloom.common.perf_metric import GRADED_INTVTY_P50, GRADED_OUTPUT, TOTAL_TOKEN_THROUGHPUT
 from hyperloom.hosted.campaign import CampaignSpec, parse_campaign
+from hyperloom.hosted.host_info import take_host_info
 from hyperloom.hosted.tests.test_campaign import MINIMAL
 from hyperloom.common.outside_facts.rule_pack import rule_pack_identity
 from hyperloom.measure import compile as compile_module
@@ -132,7 +135,10 @@ from hyperloom_multibranch.scheduling.settings import (
     Workload,
 )
 from hyperloom_multibranch.scheduling.session_base import freeze_session_base
-from hyperloom_multibranch.scheduling.session_environment import hosted_runner_cache, require_writable_storage
+from hyperloom_multibranch.scheduling.session_environment import (
+    hosted_runner_cache,
+    require_writable_storage,
+)
 from hyperloom_multibranch.scheduling.stops import SessionStopReason
 from hyperloom_multibranch.scheduling import specialist_reach
 from hyperloom_multibranch.scheduling.specialist_reach import ProbeResult
@@ -1012,10 +1018,11 @@ def test_a_benchmark_yaml_the_operator_names_exits_two(
 
 @pytest.fixture
 def ready_environment(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
-    """No Experience KB, no Recipe KB, the launcher's image named, the InferenceX client staged in the application's
-    tool cache, a model the price sheet lists, a writable RSI archive outside the test's workspace, the framework's
-    package installed in the image, the workloads' checkpoints under ``HL_MODEL_BASE``, and eight MI355Xs on this
-    machine, whose card the session publishes and leaves unpublished afterwards."""
+    """No Experience KB, no KB Store, so a local Recipe KB outside the test's workspace, the launcher's image named, the
+    InferenceX client staged in the application's tool cache, a model the price sheet lists, a writable RSI archive
+    outside the test's workspace, the framework's package installed in the image, the workloads' checkpoints under
+    ``HL_MODEL_BASE``, and eight MI355Xs on this machine, whose card the session publishes and leaves unpublished
+    afterwards."""
 
     monkeypatch.setattr(gpu_card, "read_cards", lambda: [MI355X_CARD] * 8)
     monkeypatch.setenv(SESSION_CARD_ENV, "")
@@ -1026,6 +1033,7 @@ def ready_environment(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.
     verified_tool_cache(tmp_path_factory.mktemp("inference-suite-tools"), monkeypatch)
     monkeypatch.delenv("KB_STORE_URL", raising=False)
     monkeypatch.delenv("KB_STORE_TOKEN", raising=False)
+    monkeypatch.setenv("KNOWLEDGE_LOCAL_ROOT", str(tmp_path_factory.mktemp("knowledge")))
     monkeypatch.setenv("CLAUDE_MODEL", DEFAULT_CLAUDE_MODEL)
     monkeypatch.setenv(ARCHIVE_ENV, str(tmp_path_factory.mktemp("rsi-archive")))
     installed = PackageBase("vllm", tmp_path_factory.mktemp("site-packages") / "vllm", "vllm", "0.0.0")
@@ -1536,6 +1544,45 @@ def test_a_half_configured_recipe_kb_fails_loudly_before_creating_anything(
     assert "Recipe KB" in captured.err and unset in captured.err
     assert captured.out == ""
     assert not any(tmp_path.iterdir())
+
+
+@pytest.mark.usefixtures("ready_environment", "agent_cli")
+def test_without_the_kb_store_the_recipe_kb_is_the_local_one_under_the_local_knowledge_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace, named = tmp_path / "workspace", tmp_path / "named"
+    workspace.mkdir()
+    monkeypatch.setenv("USER_DATA_PATH", str(workspace))
+    monkeypatch.delenv("KNOWLEDGE_LOCAL_ROOT")
+    default = cli.ready_session(None, lambda workload: None).services.recipe_kb
+    monkeypatch.setenv("KNOWLEDGE_LOCAL_ROOT", str(named))
+    chosen = cli.ready_session(None, lambda workload: None).services.recipe_kb
+    monkeypatch.setenv("KB_STORE_URL", "http://127.0.0.1:9/kb-store")
+    monkeypatch.setenv("KB_STORE_TOKEN", "dummy-token")
+    configured = cli.ready_session(None, lambda workload: None).services.recipe_kb
+
+    assert default is not None and isinstance(default.store, LocalKBStore)
+    assert chosen is not None and isinstance(chosen.store, LocalKBStore)
+    assert (default.store.root, chosen.store.root) == (workspace / "knowledge" / "multibranch", named / "multibranch")
+    assert configured is not None and isinstance(configured.store, KBStoreClient)
+    assert not any(workspace.iterdir()) and not named.exists(), "the first record makes the directory, not the check"
+
+
+@pytest.mark.usefixtures("ready_environment", "agent_cli")
+def test_a_local_recipe_kb_that_cannot_be_written_fails_naming_the_variable_before_anything_is_created(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    workspace, blocker = tmp_path / "workspace", tmp_path / "a-file"
+    workspace.mkdir()
+    blocker.write_text("")
+    monkeypatch.setenv("USER_DATA_PATH", str(workspace))
+    monkeypatch.setenv("KNOWLEDGE_LOCAL_ROOT", str(blocker / "knowledge"))
+
+    assert cli.main(["run", *WORKLOAD_ARGS]) == cli.EXIT_FAILED
+
+    captured = capsys.readouterr()
+    assert f"KNOWLEDGE_LOCAL_ROOT {blocker}: ENOTDIR" in captured.err and "Recipe KB" in captured.err
+    assert not any(workspace.iterdir())
 
 
 @pytest.mark.usefixtures("ready_environment", "agent_cli")
@@ -3433,6 +3480,14 @@ def test_a_hosted_run_measures_in_the_sandboxes_of_the_grant_handed_to_it(handed
     )
     assert settings == replace(on_three_tests, max_hours=settings.max_hours), "the flags give the workload"
     assert "HYPERLOOM_SANDBOX_KEY_MEASUREMENT" not in os.environ, "no child process inherits a grant key"
+
+
+@pytest.mark.usefixtures("ready_environment", "handed")
+def test_a_hosted_session_without_the_kb_store_has_no_recipe_kb(monkeypatch: pytest.MonkeyPatch) -> None:
+    host = take_host_info(os.environ, require=cli.HANDED_GRANT, require_run=False)
+    monkeypatch.setattr(cli, "load_hosted_peers", lambda workload, inputs: None)
+
+    assert cli.hosted_ready_session(host, None).services.recipe_kb is None
 
 
 @pytest.mark.usefixtures("ready_environment")
