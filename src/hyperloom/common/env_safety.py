@@ -13,7 +13,7 @@ import stat
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, MutableMapping, Sequence
-from hyperloom_common.credential_names import env_name_spelled_by, is_credential_env_name
+from hyperloom_common.credential_names import CONTROL_PLANE_CREDENTIAL_ENV_NAMES, is_credential_env_name
 from hyperloom_common.proxy_names import PROXY_ENV_NAMES
 from hyperloom_common.git_safety import trusted_admin_dir
 from hyperloom_common.fs_utils import rewrite_lines_nofollow
@@ -84,38 +84,6 @@ BLOCKED_CHILD_ENV_NAMES: frozenset[str] = frozenset(
         "PYTHONINSPECT",
         "PYTHONSTARTUP",
         "SHELLOPTS",
-    }
-)
-
-BENCHMARK_SECRET_ENV_NAMES: frozenset[str] = frozenset(
-    {
-        "AMD_API_KEY",
-        "AMD_LLM_API_KEY",
-        "ANTHROPIC_API_KEY",
-        "ANTHROPIC_AUTH_TOKEN",
-        "ANTHROPIC_CUSTOM_HEADERS",
-        "CLAUDE_CODE_OAUTH_TOKEN",
-        "CLAW_API_KEY",
-        "DEEPSEEK_API_KEY",
-        "GEAK_API_KEY",
-        "KB_STORE_TOKEN",
-        "LLM_API_KEY",
-        "LLM_GATEWAY_KEY",
-        "LLM_PROXY_API_KEY",
-        "OPENAI_API_KEY",
-        "OPENAI_CUSTOM_HEADERS",
-        # Hosted measurement: a sandbox API key per role, the application's MCP token and the path of a sealed
-        # runner's signing key. Only a name listed here is removed from a child process's environment.
-        "HYPERLOOM_MCP_TOKEN",
-        "HYPERLOOM_SANDBOX_KEY_DEV",
-        "HYPERLOOM_SANDBOX_KEY_MEASUREMENT",
-        "HYPERLOOM_SANDBOX_KEY_SUBRUN",
-        "HYPERLOOM_SIGNING_KEY_FILE",
-        "AWS_ACCESS_KEY_ID",
-        "AWS_SECRET_ACCESS_KEY",
-        "AWS_SESSION_TOKEN",
-        # Legacy: nothing reads it, but it is scrubbed if present.
-        "SAFE_API_KEY",
     }
 )
 
@@ -289,7 +257,7 @@ KERNEL_AGENT_ENV_EXACT_ALLOWLIST: frozenset[str] = frozenset(
 # toggling a knob.
 BLOCKED_EXTERNAL_ENV_NAMES: frozenset[str] = (
     BLOCKED_UNTRUSTED_ENV_NAMES
-    | BENCHMARK_SECRET_ENV_NAMES
+    | CONTROL_PLANE_CREDENTIAL_ENV_NAMES
     | GPU_MASK_ENV_NAMES
     | frozenset(
         {
@@ -354,7 +322,7 @@ LAUNCH_PROVIDED_ENV_PREFIXES: tuple[str, ...] = (
 )
 
 # Env names a per-variant override may never set.
-BLOCKED_VARIANT_ENV_NAMES: frozenset[str] = BLOCKED_UNTRUSTED_ENV_NAMES | BENCHMARK_SECRET_ENV_NAMES
+BLOCKED_VARIANT_ENV_NAMES: frozenset[str] = BLOCKED_UNTRUSTED_ENV_NAMES | CONTROL_PLANE_CREDENTIAL_ENV_NAMES
 
 
 def is_launch_provided_env_name(key: object) -> bool:
@@ -365,33 +333,8 @@ def is_launch_provided_env_name(key: object) -> bool:
     return upper.startswith(LAUNCH_PROVIDED_ENV_PREFIXES)
 
 
-# Credential-shaped name fragments, so an unlisted secret cannot be persisted into a session YAML by name alone.
-_SECRET_NAME_FRAGMENTS: tuple[str, ...] = ("APIKEY", "API_KEY", "TOKEN", "SECRET", "PASSWORD", "CREDENTIAL")
-
-# Masked out before matching, not exempted whole, so TOKENIZER_API_KEY still reads as a credential while
-# TOKENIZERS_PARALLELISM does not.
-_SECRET_FRAGMENT_EXEMPTIONS: tuple[str, ...] = ("TOKENIZER",)
-
-
-def is_secret_shaped_env_name(key: object) -> bool:
-    """True when a name looks like a credential rather than a tuning knob."""
-    upper = str(key or "").strip().upper()
-    for exempt in _SECRET_FRAGMENT_EXEMPTIONS:
-        upper = upper.replace(exempt, "")
-    # Header strings carry Authorization values, matching the ``*CUSTOM_HEADERS`` text-redaction pattern above.
-    if upper.endswith("CUSTOM_HEADERS"):
-        return True
-    return any(fragment in upper for fragment in _SECRET_NAME_FRAGMENTS)
-
-
-def is_credential_name(name: object) -> bool:
-    """True when an env name or a flag says its value is a credential: one of Hyperloom's own secrets, or any name
-    :func:`~hyperloom_common.credential_names.is_credential_env_name` classifies as one."""
-    return env_name_spelled_by(name) in BENCHMARK_SECRET_ENV_NAMES or is_credential_env_name(name)
-
-
 def _is_credential_flag(word: str) -> bool:
-    return word.startswith("-") and is_credential_name(word)
+    return word.startswith("-") and is_credential_env_name(word)
 
 
 def credential_arg_indices(argv: Sequence[str]) -> list[int]:
@@ -417,7 +360,7 @@ def redact_secret_env_values(env: Mapping[str, object] | None) -> dict[str, obje
     """
     return {
         key: "[REDACTED]"
-        if is_credential_name(key)
+        if is_credential_env_name(key)
         else (redact_secret_values(value) if isinstance(value, str) and value else value)
         for key, value in (env or {}).items()
     }
@@ -440,11 +383,12 @@ def holds_credentials(value: object, *, in_env: bool = False) -> bool:
         return (
             redact_secret_values(value) != value
             or CREDENTIALED_URL_RE.search(value) is not None
-            or any(is_credential_name(flag) for flag in flags)
+            or any(is_credential_env_name(flag) for flag in flags)
         )
     if isinstance(value, Mapping):
         return any(
-            (in_env and is_credential_name(key) and bool(item)) or holds_credentials(item, in_env=_is_env_field(key))
+            (in_env and is_credential_env_name(key) and bool(item))
+            or holds_credentials(item, in_env=_is_env_field(key))
             for key, item in value.items()
         )
     if isinstance(value, (list, tuple)):
@@ -457,7 +401,7 @@ def is_allowed_external_env_key(key: object) -> bool:
     upper = str(key or "").strip().upper()
     if not valid_env_key(upper) or upper in BLOCKED_EXTERNAL_ENV_NAMES:
         return False
-    return not is_credential_name(upper)
+    return not is_credential_env_name(upper)
 
 
 def is_allowed_variant_env_key(key: object) -> bool:
@@ -632,7 +576,7 @@ def scrub_child_process_env(env: dict[str, str]) -> dict[str, str]:
 def scrub_benchmark_process_env(env: dict[str, str]) -> dict[str, str]:
     """Remove control-plane credentials from a benchmark environment in place."""
     scrub_child_process_env(env)
-    for name in BENCHMARK_SECRET_ENV_NAMES:
+    for name in CONTROL_PLANE_CREDENTIAL_ENV_NAMES:
         env.pop(name, None)
     # The --extra-env blob repeats every pin's value, credentials included; each pin is also exported by name.
     env.pop(OPERATOR_EXTRA_ENV_VAR, None)
@@ -895,7 +839,6 @@ def missing_launch_capabilities() -> list[str]:
 
 
 __all__ = [
-    "BENCHMARK_SECRET_ENV_NAMES",
     "BLOCKED_CHILD_ENV_NAMES",
     "BLOCKED_EXTERNAL_ENV_NAMES",
     "BLOCKED_UNTRUSTED_ENV_NAMES",
@@ -915,11 +858,9 @@ __all__ = [
     "is_allowed_external_env_key",
     "is_allowed_kernel_agent_env_key",
     "is_allowed_variant_env_key",
-    "is_credential_name",
     "is_file_referencing_env_name",
     "is_launch_provided_env_name",
     "is_python_package_root",
-    "is_secret_shaped_env_name",
     "operator_extra_env",
     "redact_file_in_place",
     "redact_secret_env_values",

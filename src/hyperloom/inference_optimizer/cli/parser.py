@@ -34,6 +34,7 @@ from .optimize_args import (
 )
 from .recover import add_recover_subparser
 from .session_target import add_session_dir_argument
+from hyperloom_common.credential_names import is_credential_env_name
 from hyperloom_common.llm.llm_config import is_anthropic_only, is_openai_only, provider_model_defaults
 
 # Workload knob fallbacks live in ``hyperloom.common`` so that the orchestrator
@@ -55,23 +56,7 @@ from hyperloom_common.llm.llm_config import (
 #: a real default, so the value alone cannot say whether it was asked for.
 DEFAULT_MAX_HOURS = 2.0
 
-# Substrings that mark a flag or a NAME=VALUE name as carrying a credential.
-_SECRET_NAME_HINTS = (
-    "token",
-    "secret",
-    "password",
-    "passwd",
-    "credential",
-    "key",
-    "auth",
-)
 _REDACTED = "***"
-
-
-def _is_secret_name(name: str) -> bool:
-    """Report whether a flag or variable name suggests a credential."""
-    lowered = name.lstrip("-").lower()
-    return any(hint in lowered for hint in _SECRET_NAME_HINTS)
 
 
 def _redact_unknown_args(tokens: list[str]) -> str:
@@ -79,7 +64,7 @@ def _redact_unknown_args(tokens: list[str]) -> str:
 
     def _mask(value: str, flag_is_secret: bool) -> str:
         name, sep, _ = value.partition("=")
-        if sep and _is_secret_name(name):
+        if sep and is_credential_env_name(name):
             return f"{name}={_REDACTED}"
         return _REDACTED if flag_is_secret else value
 
@@ -89,7 +74,7 @@ def _redact_unknown_args(tokens: list[str]) -> str:
     for token in tokens:
         if token.startswith("-"):
             flag, sep, inline = token.partition("=")
-            flag_is_secret = _is_secret_name(flag)
+            flag_is_secret = is_credential_env_name(flag)
             if sep:
                 rendered.append(f"{flag}={_mask(inline, flag_is_secret)}")
                 flag_is_secret = False

@@ -21,7 +21,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Final
 
-from hyperloom.common.env_safety import is_credential_name, scrub_benchmark_process_env
+from hyperloom.common.env_safety import scrub_benchmark_process_env
+from hyperloom_common.credential_names import is_credential_env_name
 from hyperloom.common.visible_devices import GPU_MASK_ENV_NAMES
 from hyperloom.hosted.host_info import HOST_ONLY_VARS
 from hyperloom.sandbox.local import LocalTemplate
@@ -76,7 +77,7 @@ def launch_env() -> dict[str, str]:
     pairs = (entry.partition("=") for entry in os.fsdecode(_LAUNCH_ENVIRON.read_bytes()).split("\0") if "=" in entry)
     launched = scrub_benchmark_process_env({name: value for name, _, value in pairs})
     dropped = BASE_ENV_NAMES | RESERVED_ENV_NAMES | GPU_MASK_ENV_NAMES | set(HOST_ONLY_VARS)
-    return {name: value for name, value in launched.items() if name not in dropped and not is_credential_name(name)}
+    return {name: value for name, value in launched.items() if name not in dropped and not is_credential_env_name(name)}
 
 
 def host_hf_env(environ: Mapping[str, str] | None = None) -> dict[str, str]:

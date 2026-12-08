@@ -226,12 +226,14 @@ def test_redact_secret_env_values_masks_every_langfuse_marker_and_scrubs_kept_va
     assert redacted["WORKERS"] == 4
 
 
-def test_langfuse_redact_env_markers_are_the_shared_list():
+def test_langfuse_env_snapshot_masks_credentials_and_keeps_token_count_knobs():
     from hyperloom.inference_optimizer.trace import langfuse_mapping
 
-    # The Langfuse snapshot keeps its wider substring match.
-    assert langfuse_mapping.redact_env({"MAX_NUM_BATCHED_TOKENS": "8192"}) == {
-        "MAX_NUM_BATCHED_TOKENS": "***redacted***"
+    snapshot = {"MAX_NUM_BATCHED_TOKENS": "8192", "HYPERLOOM_SANDBOX_KEY_DEV": "k", "SERVICE_PASSWD": "p"}
+    assert langfuse_mapping.redact_env(snapshot) == {
+        "MAX_NUM_BATCHED_TOKENS": "8192",
+        "HYPERLOOM_SANDBOX_KEY_DEV": "***redacted***",
+        "SERVICE_PASSWD": "***redacted***",
     }
 
 
@@ -428,13 +430,6 @@ def test_redact_secret_values_preserves_json_around_ocp_header():
     out = common_env_safety.redact_secret_values(text)
 
     assert json.loads(out) == {"h": "Ocp-Apim-Subscription-Key: [REDACTED]", "ok": True}
-
-
-def test_any_custom_headers_name_is_secret_shaped():
-    """A generic ``*_CUSTOM_HEADERS`` name carries header credentials, like the text-redaction pattern assumes."""
-    assert common_env_safety.is_secret_shaped_env_name("SERVICE_CUSTOM_HEADERS")
-    assert common_env_safety.is_secret_shaped_env_name("service_custom_headers")
-    assert not common_env_safety.is_secret_shaped_env_name("TOKENIZERS_PARALLELISM")
 
 
 def test_launch_provided_names_cover_the_rank_topology_and_the_schedulers():

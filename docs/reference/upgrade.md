@@ -470,6 +470,15 @@ Pass `submit.sh --shared-mount <path>` or export `HL_SHARED_MOUNT`. Keep
 * Forge fusion source backups and serving-smoke logs move from `$USER_DATA_PATH/forge_fusion` (or
   `/tmp/forge_fusion`) to `<forge project root>/forge_fusion`, the root `KERNELFORGE_PROJECT_ROOT` names.
 
+### Required: one rule decides which variables are credentials, and what a child inherits
+
+* A name is a credential when Hyperloom names it (its gateway, sandbox and signing keys) or it contains `SECRET`,
+  `PASSWORD`, `PASSWD`, `CREDENTIAL`, `API_KEY`, `ACCESS_KEY`, `PRIVATE_KEY`, `AUTH`, `HEADERS` or `SIGNATURE`, ends
+  in a `KEY` segment, or has a word ending in `TOKEN`. Token-count knobs (`*_TOKENS`, `*_PER_TOKEN`) are not; they
+  now reach multi-branch lease commands, `knob_tune` and prewarm builds and are no longer masked in the Langfuse
+  snapshot. A variable that only another rule matched before is now withheld from those children and masked in
+  records: rename a knob that collides.
+
 ### Recommended: a `p50_interactivity` session also guards decode speed
 
 A multi-branch or single-lineage AgentX session graded on P50 interactivity now

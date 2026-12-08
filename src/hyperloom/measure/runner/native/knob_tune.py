@@ -28,7 +28,7 @@ from collections.abc import Iterator, Mapping
 from functools import partial
 from pathlib import Path
 
-from hyperloom.common.env_safety import is_secret_shaped_env_name
+from hyperloom_common.credential_names import is_credential_env_name
 from hyperloom.common.outside_facts.kernel_knob import KnobSpecError
 from hyperloom.common.visible_devices import HIP_LEVEL_VARS
 from hyperloom.inference_optimizer.session.paths import session_dir
@@ -98,7 +98,7 @@ def _bench_env() -> dict[str, str]:
     return {
         name: value
         for name, value in os.environ.items()
-        if name not in HIP_LEVEL_VARS and not is_secret_shaped_env_name(name)
+        if name not in HIP_LEVEL_VARS and not is_credential_env_name(name)
     }
 
 

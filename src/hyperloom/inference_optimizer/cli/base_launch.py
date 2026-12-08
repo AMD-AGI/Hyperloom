@@ -26,7 +26,8 @@ from typing import NoReturn
 
 from hyperloom_common import gpu_card
 from hyperloom.common.agentx_workload import is_mlperf_backend
-from hyperloom.common.env_safety import BLOCKED_EXTERNAL_ENV_NAMES, is_credential_name
+from hyperloom.common.env_safety import BLOCKED_EXTERNAL_ENV_NAMES
+from hyperloom_common.credential_names import is_credential_env_name
 from hyperloom.common.launch_credentials import credentials_in_the_clear, redact_credential_env
 from hyperloom.common.model_paths import hf_repo_id
 from hyperloom.common.perf_metric import is_agentx_mode
@@ -181,7 +182,7 @@ def _refused_env(base: BaseLaunch) -> list[str]:
     """The env names of ``base`` no launch may take from a source: a loader, a path, a traffic route or a workload key.
     A credential among them is frozen as its sha256 and filled by the runner, so it is not one."""
     layers = {**base.env, **(base.golden_al.env if base.golden_al is not None else {})}
-    return [f"env {name}" for name in layers if name in BLOCKED_EXTERNAL_ENV_NAMES and not is_credential_name(name)]
+    return [f"env {name}" for name in layers if name in BLOCKED_EXTERNAL_ENV_NAMES and not is_credential_env_name(name)]
 
 
 def _frozen_form(base: BaseLaunch) -> BaseLaunch:

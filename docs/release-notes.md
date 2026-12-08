@@ -131,6 +131,14 @@ it.
   `graph_mode`, provenance the always-null `model_revision`, and the launch
   line its always-empty `run_log`. See [Upgrade](reference/upgrade.md) for
   the full list.
+- **One rule decides which variables are credentials.** Records (Langfuse
+  snapshot, specialist transcripts, launch records, published recipes, KB
+  collection) and the sandboxed children (multi-branch lease commands and
+  `knob_tune`, the measure runner's `knob_tune` and prewarm builds) now agree:
+  token-count knobs such as `VLLM_MAX_NUM_BATCHED_TOKENS` and `*_PER_TOKEN`
+  reach those children and stay readable in records, while `*_PRIVATE_KEY`,
+  `*PASSWD`, `*AUTH*`, `*HEADERS`, `*_KEY` and `HYPERLOOM_SANDBOX_KEY_*` names
+  are withheld and masked everywhere. See [Upgrade](reference/upgrade.md).
 - **Hyperloom's own trace digest analyses every profile; TraceLens is
   optional.** No session needs TraceLens, and no profile round patches the
   framework. The digest reads the profile's trace in process, with no model,

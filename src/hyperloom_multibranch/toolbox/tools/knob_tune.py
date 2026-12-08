@@ -31,7 +31,8 @@ from functools import partial
 from pathlib import Path
 from typing import Any, TypeVar
 
-from hyperloom.common.env_safety import GPU_MASK_ENV_NAMES, is_secret_shaped_env_name, scrub_benchmark_process_env
+from hyperloom.common.env_safety import GPU_MASK_ENV_NAMES, scrub_benchmark_process_env
+from hyperloom_common.credential_names import is_credential_env_name
 from hyperloom.common.outside_facts import ROCR_VISIBLE_DEVICES_ENV, kernel_knobs
 from hyperloom.common.outside_facts.kernel_knob import KnobSpecError
 from hyperloom.measure.runner.native.backend_ops import check_cases, time_cases
@@ -130,7 +131,7 @@ def _card_env(cards: Sequence[int]) -> dict[str, str]:
     env = {
         name: value
         for name, value in os.environ.items()
-        if name not in GPU_MASK_ENV_NAMES and not is_secret_shaped_env_name(name)
+        if name not in GPU_MASK_ENV_NAMES and not is_credential_env_name(name)
     }
     env[ROCR_VISIBLE_DEVICES_ENV] = ",".join(map(str, cards))
     return scrub_benchmark_process_env(env)

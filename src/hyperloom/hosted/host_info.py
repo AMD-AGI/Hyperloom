@@ -22,7 +22,7 @@ value, and no error message here carries a value, only variable names and a
 reason.  :func:`take_host_info` also removes every host-only input from the
 environment it read, so a child process started without an explicit ``env=``
 cannot inherit them; the credential names are also
-in :data:`hyperloom.common.env_safety.BENCHMARK_SECRET_ENV_NAMES`.
+in :data:`hyperloom_common.credential_names.CONTROL_PLANE_CREDENTIAL_ENV_NAMES`.
 """
 
 from __future__ import annotations
@@ -35,6 +35,8 @@ from datetime import datetime
 from enum import Enum
 from pathlib import Path
 from urllib.parse import urlsplit
+
+from hyperloom_common.credential_names import is_credential_env_name
 
 
 class Var:
@@ -71,18 +73,6 @@ class Var:
     CLAW_SESSION_ID = "CLAW_SESSION_ID"
 
 
-#: Every variable whose value is a credential.  Removed from the environment by :func:`take_host_info`.
-SECRET_VARS: tuple[str, ...] = (
-    Var.MCP_TOKEN,
-    Var.SANDBOX_KEY_MEASUREMENT,
-    Var.SANDBOX_KEY_SUBRUN,
-    Var.SANDBOX_KEY_DEV,
-    Var.AWS_ACCESS_KEY_ID,
-    Var.AWS_SECRET_ACCESS_KEY,
-    Var.AWS_SESSION_TOKEN,
-)
-
-
 #: Variables other code reads from the environment, so :func:`take_host_info` leaves them in place.
 _KEPT_IN_ENVIRONMENT: frozenset[str] = frozenset({Var.NODE_NAME, Var.CLAW_SESSION_ID})
 
@@ -92,6 +82,9 @@ _KEPT_IN_ENVIRONMENT: frozenset[str] = frozenset({Var.NODE_NAME, Var.CLAW_SESSIO
 HOST_ONLY_VARS: tuple[str, ...] = tuple(
     value for name, value in vars(Var).items() if not name.startswith("_") and value not in _KEPT_IN_ENVIRONMENT
 )
+
+#: Every host-only variable whose value is a credential.
+SECRET_VARS: tuple[str, ...] = tuple(name for name in HOST_ONLY_VARS if is_credential_env_name(name))
 
 
 class HostGroup(str, Enum):

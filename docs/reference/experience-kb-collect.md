@@ -168,9 +168,11 @@ A mapping cannot turn these off:
   `ConfigurationError` before anything is written.
 - Credential-shaped content skips the unit: private keys, bearer/API/GitHub/AWS
   tokens, JWTs, presigned URLs, and -- outside prose fields -- credential
-  assignments, credential CLI flags, and credential-shaped keys (a name containing
-  `TOKEN`, `SECRET`, `PASSWORD`, `API_KEY`, or `CREDENTIAL`, with `TOKENIZER`
-  exempt). The prose fields, `rationale.reasoning`, `rationale.alternatives`,
+  assignments, credential CLI flags, and credential-shaped keys (the rule every
+  Hyperloom record uses: a name containing `SECRET`, `PASSWORD`, `PASSWD`,
+  `CREDENTIAL`, `API_KEY`, `ACCESS_KEY`, `PRIVATE_KEY`, `AUTH`, `HEADERS` or
+  `SIGNATURE`, ending in a `KEY` segment, or with a word ending in `TOKEN`, so
+  `max_tokens` and `PER_TOKEN` knobs are not credentials). The prose fields, `rationale.reasoning`, `rationale.alternatives`,
   every `reflection` field, `notes`, `raw_logs`, and the change field with the
   `summary` role, get only the token formats, so prose and raw logs are not
   mistaken for an assignment. A file field the mapping lists in `code_fields` is screened the

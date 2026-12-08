@@ -39,11 +39,11 @@ from hyperloom_common.io import atomic_write_text
 from hyperloom_common import gpu_card
 from hyperloom.common.perf_metric import DATASET_PATH_ENV, agentx_enabled
 from hyperloom.common.env_safety import (
-    BENCHMARK_SECRET_ENV_NAMES,
     BLOCKED_EXTERNAL_ENV_NAMES,
     filter_untrusted_env_mapping,
     is_allowed_variant_env_key,
 )
+from hyperloom_common.credential_names import CONTROL_PLANE_CREDENTIAL_ENV_NAMES
 from hyperloom.common.workload_defaults import (
     DEFAULT_CONC,
     DEFAULT_ISL,
@@ -808,7 +808,7 @@ def _drop_benchmark_credentials(envs: dict[str, Any]) -> None:
     # The rendered YAML is persisted, so credentials must not reach it.
     filtered_envs, dropped_credentials = filter_untrusted_env_mapping(
         envs,
-        allow_predicate=lambda key: key not in BENCHMARK_SECRET_ENV_NAMES,
+        allow_predicate=lambda key: key not in CONTROL_PLANE_CREDENTIAL_ENV_NAMES,
     )
     if dropped_credentials:
         log.warning(

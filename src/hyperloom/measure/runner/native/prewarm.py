@@ -59,7 +59,7 @@ from typing import Any
 from hyperloom_common.coerce import optional_positive_int
 
 from hyperloom.common.aiter_layout import image_aiter_meta
-from hyperloom.common.env_safety import is_secret_shaped_env_name
+from hyperloom_common.credential_names import is_credential_env_name
 from hyperloom.common.visible_devices import GPU_MASK_ENV_NAMES
 from hyperloom.measure.compile import EnvRoot, LocalBlobStore
 from hyperloom.measure.farm import FarmError, locate_package
@@ -157,7 +157,7 @@ def build_environment(environ: Mapping[str, str], cu_num: int | None) -> dict[st
     built = {
         name: value
         for name, value in environ.items()
-        if name not in GPU_MASK_ENV_NAMES and not is_secret_shaped_env_name(name)
+        if name not in GPU_MASK_ENV_NAMES and not is_credential_env_name(name)
     }
     built.pop(CU_NUM, None)
     if cu_num is not None:
