@@ -342,6 +342,25 @@ is. There is no way left to keep such a result while enforcing.
 With `HYPERLOOM_CARD_GUARD=observe` the result is kept, says `unobservable`
 and why, and carries a warning, as before.
 
+### Required: a custom rule pack moves to version 30
+
+The runner now reads a card's memory from the amdgpu driver's sysfs counters
+and finds a card's rocm-smi row by its PCI address, both through the card's
+node of the KFD topology. The shipped pack is version 30 and names the files
+and keys this reads.
+
+A rule pack named by `HYPERLOOM_RULE_PACK` must set `version: "30"` and add:
+
+* a new `amdgpu_vram_counters` entry (`kind: names`) with the names `root`
+  (`/sys/class/drm`), `device` (`device`), `vram_used`
+  (`mem_info_vram_used`) and `vram_total` (`mem_info_vram_total`);
+* the names `domain_key` (`domain`) and `location_id_key` (`location_id`) in
+  the `kfd_process_listing` entry.
+
+Copy both from the shipped `hyperloom/common/outside_facts/packs/default.yaml`,
+with their `project`, `reason` and `examples`. A pack that lacks either fails
+every import of `hyperloom.common.outside_facts` with `RulePackError`.
+
 ### Recommended: a `p50_interactivity` session also guards decode speed
 
 A multi-branch or single-lineage AgentX session graded on P50 interactivity now
@@ -1070,25 +1089,6 @@ round, and that search is removed:
   of its work directory into the files it signs. On a host that reports itself
   multi-node it also no longer writes a merged `gpu_metrics.csv` at the top of
   those files; each round's run directory still gets its own.
-
-### Required: a custom rule pack moves to version 29
-
-The runner now reads a card's memory from the amdgpu driver's sysfs counters
-and finds a card's rocm-smi row by its PCI address, both through the card's
-node of the KFD topology. The shipped pack is version 29 and names the files
-and keys this reads.
-
-A rule pack named by `HYPERLOOM_RULE_PACK` must set `version: "29"` and add:
-
-* a new `amdgpu_vram_counters` entry (`kind: names`) with the names `root`
-  (`/sys/class/drm`), `device` (`device`), `vram_used`
-  (`mem_info_vram_used`) and `vram_total` (`mem_info_vram_total`);
-* the names `domain_key` (`domain`) and `location_id_key` (`location_id`) in
-  the `kfd_process_listing` entry.
-
-Copy both from the shipped `hyperloom/common/outside_facts/packs/default.yaml`,
-with their `project`, `reason` and `examples`. A pack that lacks either fails
-every import of `hyperloom.common.outside_facts` with `RulePackError`.
 
 ### Recommended: drop `INFERENCE_OPTIMIZER_RESCUE_PATHS` and `INFERENCE_OPTIMIZER_BASELINE_SERVER_READY_SEC`
 
