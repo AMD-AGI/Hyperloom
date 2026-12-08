@@ -86,7 +86,6 @@ def visible_gpus(monkeypatch) -> list[int]:
 @pytest.fixture(autouse=True)
 def _session_topology_env(monkeypatch) -> None:
     monkeypatch.setenv("TP", "1")
-    monkeypatch.setenv("EP", "1")
 
 
 @pytest.fixture
@@ -473,7 +472,7 @@ def test_an_open_topology_is_chosen_by_the_recipe_for_eight_gpus_and_the_session
     assert base is not None and base.source.kind is SourceKind.INFERENCEX
     assert base.topology.tp == 8
     assert (args.tp, args.ep) == (base.topology.tp, base.topology.ep)
-    assert (os.environ["TP"], os.environ["EP"]) == (str(base.topology.tp), str(base.topology.ep))
+    assert os.environ["TP"] == str(base.topology.tp)
 
 
 def test_an_open_topology_takes_the_largest_recipe_that_fits_the_gpus_per_node(tmp_path, fetched):

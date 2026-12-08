@@ -171,16 +171,10 @@ def _resolve_precision(args: argparse.Namespace) -> None:
     args.precision = precision
 
 
-def _export_workload_envs_for_optimize(
-    args: argparse.Namespace,
-    *,
-    tp_resolved: int,
-    ep_resolved: int,
-) -> None:
-    """Project resolved workload knobs (TP/CONC/EP) into env for downstream point YAMLs."""
+def _export_workload_envs_for_optimize(args: argparse.Namespace, *, tp_resolved: int) -> None:
+    """Export the resolved TP and CONC for the component scripts and timeout caps that read them."""
     os.environ["TP"] = str(max(1, int(tp_resolved or 1)))
     os.environ["CONC"] = str(max(1, int(args.conc)))
-    os.environ["EP"] = str(max(1, int(ep_resolved or 1)))
 
 
 def _enforce_topology_gates(*, nodes: int, gpus_per_node: int, tp: int, ep: int) -> None:
@@ -339,7 +333,7 @@ def _resolve_run_topology(args: argparse.Namespace) -> int:
     gpus_per_node_resolved = _resolve_gpus_per_node(args)
 
     if not _is_resume:
-        _export_workload_envs_for_optimize(args, tp_resolved=tp_resolved, ep_resolved=ep_resolved)
+        _export_workload_envs_for_optimize(args, tp_resolved=tp_resolved)
 
     _enforce_topology_gates(
         nodes=nodes_resolved,

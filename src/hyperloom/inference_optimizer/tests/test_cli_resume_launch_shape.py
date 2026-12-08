@@ -97,10 +97,10 @@ def test_a_pinned_tp_reaches_the_environment_on_the_fresh_branch(monkeypatch):
 
     _export_operator_launch_shape(server_args="", extra_env={"TP": "4", "EP": "2", "CONC": "63"})
     _resolve_workload_knobs(args)
-    _export_workload_envs_for_optimize(args, tp_resolved=int(args.tp), ep_resolved=int(args.ep))
+    _export_workload_envs_for_optimize(args, tp_resolved=int(args.tp))
 
     assert (args.tp, args.ep, args.conc) == (4, 2, 63)
-    assert (os.environ["TP"], os.environ["EP"], os.environ["CONC"]) == ("4", "2", "63")
+    assert (os.environ["TP"], os.environ["CONC"]) == ("4", "63")
 
 
 def test_the_fresh_launch_anchors_stay_in_order():
@@ -126,7 +126,7 @@ def test_the_fresh_launch_anchors_stay_in_order():
         (
             "_resolve_workload_knobs",
             "_export_workload_envs_for_optimize",
-            "projecting first publishes the flag-derived default over a pinned TP/CONC/EP",
+            "projecting first publishes the flag-derived default over a pinned TP/CONC",
         ),
         (
             "_resolve_workload_knobs",
@@ -212,13 +212,9 @@ def test_a_resume_runs_the_recorded_workload_whatever_the_shell_exported(tmp_pat
     _reexport_recorded_workload(SharedState.load_or_init(session_dir))
 
     assert {name: getattr(args, name) for name in _RECORDED_WORKLOAD} == _RECORDED_WORKLOAD
-    assert {name: os.environ[name] for name in ("TP", "EP", "CONC", "ISL", "OSL", "MAX_MODEL_LEN", "PRECISION")} == {
+    assert {name: os.environ[name] for name in ("TP", "CONC", "PRECISION")} == {
         "TP": "8",
-        "EP": "2",
         "CONC": "99",
-        "ISL": "3333",
-        "OSL": "777",
-        "MAX_MODEL_LEN": "32768",
         "PRECISION": "fp8",
     }
     assert capsys.readouterr().err == ""

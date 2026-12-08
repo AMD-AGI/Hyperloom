@@ -88,7 +88,7 @@ unchanged.
 
 | Env var | Req? | Purpose |
 | --- | --- | --- |
-| `HYPERLOOM_MN_EXT_SERVICE_URL` | **yes** | HTTP(S) frontend for benchmarks (→ `BENCHMARK_BASE_URL`); its presence marks the cluster available |
+| `HYPERLOOM_MN_EXT_SERVICE_URL` | **yes** | HTTP(S) frontend the benchmark rounds measure; its presence marks the cluster available |
 
 **infera (`--mn-backend infera`)**
 

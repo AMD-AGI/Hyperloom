@@ -221,6 +221,10 @@ it.
   `graph_mode`, provenance the always-null `model_revision`, and the launch
   line its always-empty `run_log`. See [Upgrade](reference/upgrade.md) for
   the full list.
+- **`hyperloom optimize` exports fewer workload variables.** It no longer
+  exports `EP`, `ISL`, `OSL`, `MAX_MODEL_LEN` or, on a multi-node run,
+  `BENCHMARK_BASE_URL`; nothing read them back, and a script it starts takes
+  them from its point or its arguments. See [Upgrade](reference/upgrade.md).
 - **One rule decides which variables are credentials.** Records (Langfuse
   snapshot, specialist transcripts, launch records, published recipes, KB
   collection) and the sandboxed children (multi-branch lease commands and

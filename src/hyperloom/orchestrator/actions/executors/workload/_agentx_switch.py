@@ -162,30 +162,19 @@ def build_agentx_workload_spec(
 
     proc_env: Mapping[str, str] = os.environ if env is None else env
 
-    def client_knob(key: str, default: Any) -> str:
-        """A knob the client reads from ``envs``, so ``envs`` wins.
+    def knob(key: str, default: Any) -> str:
+        """The value the benchmark subprocess is handed, so ``envs`` wins.
 
         :func:`apply_agentx_switch` forwards the process env into ``envs`` and
-        then overwrites the entries it derives, so ``envs`` holds the value the
-        benchmark subprocess is actually handed.
+        overwrites the entries it derives, and ``materialize_config_with_envs``
+        pins the round's shape into ``envs`` before the switch runs.
         """
         return str(envs.get(key) or proc_env.get(key) or default)
 
-    def served_knob(key: str, default: Any) -> str:
-        """A serving knob the process env owns, so the process env wins.
-
-        ``CONC``/``ISL``/``OSL`` carry no ``AGENTX_`` prefix, so the forwarding
-        loop skips them and ``materialize_config_with_envs`` projects them into
-        ``envs`` only after this runs. Reading ``envs`` first publishes the base
-        YAML's stale value -- which is how a spec pinned at the parser default 64
-        shipped to GEAK while the recipe served the operator's 8.
-        """
-        return str(proc_env.get(key) or envs.get(key) or default)
-
-    conc = int(served_knob("CONC", DEFAULT_CONC))
+    conc = int(knob("CONC", DEFAULT_CONC))
     isl_osl_placeholder = {
-        "isl": int(served_knob("ISL", DEFAULT_ISL)),
-        "osl": int(served_knob("OSL", DEFAULT_OSL)),
+        "isl": int(knob("ISL", DEFAULT_ISL)),
+        "osl": int(knob("OSL", DEFAULT_OSL)),
         "note": "CLI defaults only; agentic replay ignores fixed ISL/OSL",
     }
     return {
@@ -202,7 +191,7 @@ def build_agentx_workload_spec(
         "metric_window_s": 0.0,
         "flow": mlperf_flow(envs),
         "port": int(envs.get("PORT") or MLPERF_PORT),
-        "failed_request_threshold": float(client_knob("AGENTX_FAILED_REQUEST_THRESHOLD", 0.10)),
+        "failed_request_threshold": float(knob("AGENTX_FAILED_REQUEST_THRESHOLD", 0.10)),
         "isl_osl_placeholder": isl_osl_placeholder,
     }
 

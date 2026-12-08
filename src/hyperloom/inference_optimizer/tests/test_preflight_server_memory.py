@@ -198,7 +198,7 @@ def test_resume_limit_inputs_match_restoration(tmp_path, monkeypatch, recorded_a
         pins = parse_operator_extra_env(args) or recorded_pins
         launch_shape._export_operator_launch_shape(server_args=args.server_args or recorded_args, extra_env=pins)
         session_resume._reexport_recorded_workload(SharedState.from_dict(state))
-        assert str(effective.max_model_len) == os.environ["MAX_MODEL_LEN"]
+        assert str(effective.max_model_len) == str(state["max_model_len"])
         assert effective.server_args == os.environ.get("INFERENCE_OPTIMIZER_SERVER_ARGS", "")
         assert captured.call_args.args[1] == resolve_serving_model_path(state["model_path"])
 

@@ -774,7 +774,8 @@ and `kernel-agent.env`:
 
 Hyperloom also stops writing `LLM_API_BASE`, `VLLM_IMAGE_{UPSTREAM,BASELINE}_SHA`, `HYPERLOOM_SETUP_LLM_MODE`,
 `HYPERLOOM_WHEEL_{REPO,TAG}` (to `.env`) and `HYPERLOOM_QUANTIZATION_SKIPPED` (read the `QUANTIZATION_SKIPPED:` stdout
-line instead).
+line instead). `hyperloom optimize` no longer exports `EP`, `ISL`, `OSL`, `MAX_MODEL_LEN` or, on a multi-node run,
+`BENCHMARK_BASE_URL`: a script it starts takes them from its point or its arguments.
 
 ### Recommended: always-empty record fields are removed
 

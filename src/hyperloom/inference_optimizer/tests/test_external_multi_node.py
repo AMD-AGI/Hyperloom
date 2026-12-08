@@ -9,7 +9,6 @@ import argparse
 import contextlib
 import json
 import logging
-import os
 import sys
 import time
 import types
@@ -233,7 +232,6 @@ def test_provision_external_writes_state_and_skips_safe(
     saved = json.loads(state_path.read_text(encoding="utf-8"))
     assert saved["external"] is True
     assert saved["prefill_pod_ips"] == ["10.0.1.1"]
-    assert os.environ["BENCHMARK_BASE_URL"] == "http://frontend:8000"
 
 
 def test_provision_external_infera_requires_ssh(

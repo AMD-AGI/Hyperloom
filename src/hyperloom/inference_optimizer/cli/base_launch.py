@@ -175,7 +175,7 @@ def _run_at_base_topology(args: argparse.Namespace, base: BaseLaunch) -> None:
     The manifest and state record them; ``$TP`` is exported for component scripts that fall back on it.
     """
     args.tp, args.ep = base.topology.tp, base.topology.ep
-    os.environ["TP"], os.environ["EP"] = str(base.topology.tp), str(base.topology.ep)
+    os.environ["TP"] = str(base.topology.tp)
 
 
 def _refused_env(base: BaseLaunch) -> list[str]:

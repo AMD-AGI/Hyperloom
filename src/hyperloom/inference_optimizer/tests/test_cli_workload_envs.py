@@ -28,7 +28,7 @@ from hyperloom.orchestrator.actions.executors.workload._workload_envs import (
 )
 
 
-# ``_export_workload_envs_for_optimize`` writes TP/CONC/EP straight into ``os.environ``, which ``monkeypatch`` cannot
+# ``_export_workload_envs_for_optimize`` writes TP/CONC straight into ``os.environ``, which ``monkeypatch`` cannot
 # undo, so restore them here. The set covers every knob whose ladder has an environment rung: these tests assert
 # what the flags, the state and the defaults produce, so the environment has to be empty rather than whatever the
 # worker ran before them.
@@ -170,7 +170,7 @@ def test_single_node_explicit_tp_overrides_stale_env(monkeypatch):
     """`optimize --tp N` must reach YAML materialization on single-node."""
     monkeypatch.setenv("TP", "8")
 
-    _export_workload_envs_for_optimize(_ns(conc=64), tp_resolved=4, ep_resolved=1)
+    _export_workload_envs_for_optimize(_ns(conc=64), tp_resolved=4)
 
     assert os.environ["TP"] == "4"
 
@@ -179,14 +179,13 @@ def test_single_node_exports_resolved_workload_envs(monkeypatch):
     """Resolved workload knobs project into env unconditionally so SharedState, manifest, and the materialized YAML
     agree (issue #903).
     """
-    for key in ("TP", "CONC", "EP"):
+    for key in ("TP", "CONC"):
         monkeypatch.delenv(key, raising=False)
 
-    _export_workload_envs_for_optimize(_ns(conc=64), tp_resolved=1, ep_resolved=1)
+    _export_workload_envs_for_optimize(_ns(conc=64), tp_resolved=1)
 
     assert os.environ["TP"] == "1"
     assert os.environ["CONC"] == "64"
-    assert os.environ["EP"] == "1"
 
 
 def test_operator_server_args_env_routes_to_vllm_args(tmp_path, monkeypatch):

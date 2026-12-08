@@ -174,11 +174,7 @@ def _reexport_recorded_workload(state) -> None:
     """Export the session's recorded workload over whatever the shell or a pin of the same name left there."""
     for env_name, val in (
         ("TP", state.tp),
-        ("EP", state.ep),
         ("CONC", state.conc),
-        ("ISL", state.isl),
-        ("OSL", state.osl),
-        ("MAX_MODEL_LEN", state.max_model_len),
     ):
         if val:
             os.environ[env_name] = str(int(val))

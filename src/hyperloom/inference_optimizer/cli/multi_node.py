@@ -122,7 +122,7 @@ def freeze_pd_session_launch(
     base = client_base(launch, session)
     write_base_launch(session_dir, base)
     args.tp, args.ep = base.topology.tp, base.topology.ep
-    os.environ["TP"], os.environ["EP"] = str(base.topology.tp), str(base.topology.ep)
+    os.environ["TP"] = str(base.topology.tp)
     return base
 
 
@@ -206,7 +206,6 @@ def _prepare_multi_node_state(args: argparse.Namespace, session_dir: Path) -> No
     except OSError as exc:
         print(f"ERROR: cannot write multi-node state: {exc}", file=sys.stderr)
         sys.exit(2)
-    os.environ["BENCHMARK_BASE_URL"] = ext_state["service_url"]
     # Report server *control*, not SSH specifically: rayjob restarts through the Ray dashboard with no SSH at all, so
     # keying this on SSH labelled a fully controllable rayjob cluster "benchmark-only" and gave the genuinely
     # uncontrollable one the same words -- exactly backwards on the one line an operator reads to find out whether the

@@ -510,7 +510,7 @@ def _add_run_args(parser: argparse.ArgumentParser) -> None:
 
 
 def _add_split_args(parser: argparse.ArgumentParser) -> None:
-    """Add the steady-state splitter window flags; their env defaults are read now."""
+    """Add the steady-state splitter window flags; ``--split-r`` reads its env default now."""
     parser.add_argument(
         "--split-num-steps",
         type=int,
@@ -520,15 +520,9 @@ def _add_split_args(parser: argparse.ArgumentParser) -> None:
             "Maps to --num-steps on TraceLens.TraceUtils.split_trace.main."
         ),
     )
+    parser.add_argument("--split-conc", default="", help="Expected peak concurrency for the splitter. Maps to --CONC.")
     parser.add_argument(
-        "--split-conc",
-        default=os.environ.get("CONC", ""),
-        help="Expected peak concurrency for the splitter. Maps to --CONC. Defaults to $CONC when set.",
-    )
-    parser.add_argument(
-        "--split-osl",
-        default=os.environ.get("OSL", ""),
-        help="Maximum output sequence length hint for the splitter. Maps to --OSL. Defaults to $OSL when set.",
+        "--split-osl", default="", help="Maximum output sequence length hint for the splitter. Maps to --OSL."
     )
     parser.add_argument(
         "--split-r",

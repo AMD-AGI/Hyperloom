@@ -76,7 +76,7 @@ from hyperloom.measure.phases import (
     TEARDOWN,
     PhaseRecorder,
 )
-from hyperloom.measure.points import AMBIENT_SHAPE_ENVS, launch_carriers
+from hyperloom.measure.points import launch_carriers
 from hyperloom.measure.profile_traces import PROFILE_DIR, collect_traces, round_has_traces
 from hyperloom.measure.repro import ReproError, find_case, run_case
 from hyperloom.measure import second_tracer
@@ -359,7 +359,7 @@ def _test_environment(call: TestCall) -> Iterator[list[str]]:
     # The rounds read the session's framework from the process; a runner starts from its launch environment, which
     # names none, so it is the framework the points are rendered for.
     settings[SESSION_FRAMEWORK_ENV] = first.framework
-    cleared = (*AMBIENT_SHAPE_ENVS, BOOT_BUDGET_ENV, DATASET_PATH_ENV)
+    cleared = (BOOT_BUDGET_ENV, DATASET_PATH_ENV)
     saved = {key: os.environ.get(key) for key in (*cleared, *settings)}
     for key in cleared:
         os.environ.pop(key, None)
