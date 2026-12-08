@@ -236,8 +236,8 @@ leaves it behind with its lock file and `base_launch.json`, and no manifest or
 Every round whose server would run a pinned flag at another value, or without
 it, or would set a flag pinned unset, is refused before the server starts, with
 `failed_step` `pinned_arg_changed` naming the flag and the layer that changed
-it (`--max-num-seqs is pinned unset; the candidate layer sets --max-num-seqs
-64`); the candidate counts as failed and is never kept. A flag pinned unset is
+it (`--max-num-seqs is pinned unset; the user layer sets --max-num-seqs 64`);
+the candidate counts as failed and is never kept. A flag pinned unset is
 set by any group that may set it, whatever it carries: any of its spellings, a
 negation of a switch, a `--flag.<key>` flag and an abbreviation; a change that
 removes it keeps it unset. Values are compared as written,
