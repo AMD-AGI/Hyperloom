@@ -156,19 +156,19 @@ def test_env_loaders_respect_explicit_mode_and_python_pins(monkeypatch, tmp_path
 def test_runtime_loader_fills_missing_values_and_drops_raw_paths(monkeypatch, tmp_path):
     runtime = tmp_path / "runtime.env.sh"
     runtime.write_text(
-        "GEAK_ROOT=/installed/GEAK\nGEAK_RUN_MODE=full\nPYTHONPATH=/untrusted/raw/path\nPATH=/untrusted/raw/bin\n",
+        "GEAK_ROOT=/installed/GEAK\nGEAK_CLAUDE_MODEL=file-model\nPYTHONPATH=/untrusted/raw/path\nPATH=/untrusted/raw/bin\n",
         encoding="utf-8",
     )
     monkeypatch.setenv("KERNEL_AGENT_ENV", str(runtime))
     monkeypatch.delenv("GEAK_ROOT", raising=False)
-    monkeypatch.setenv("GEAK_RUN_MODE", "quick")
+    monkeypatch.setenv("GEAK_CLAUDE_MODEL", "shell-model")
     monkeypatch.delenv("PYTHONPATH", raising=False)
     path_before = os.environ.get("PATH")
 
     cli_preflight_env._load_kernel_agent_env_fallback()
 
     assert os.environ["GEAK_ROOT"] == "/installed/GEAK"
-    assert os.environ["GEAK_RUN_MODE"] == "quick"
+    assert os.environ["GEAK_CLAUDE_MODEL"] == "shell-model"
     assert "PYTHONPATH" not in os.environ
     assert os.environ.get("PATH") == path_before
     child = subprocess.run(

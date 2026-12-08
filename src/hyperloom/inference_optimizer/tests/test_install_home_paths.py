@@ -187,30 +187,6 @@ def test_reuses_claude_already_on_path(tmp_path: Path) -> None:
     assert config["customApiUrl"] == "https://gateway.example.com"
 
 
-def test_version_pin_installs_that_version_ahead_of_the_claude_on_path(tmp_path: Path) -> None:
-    """A pin must reach every consumer, so the pinned copy is the one PATH resolves, not the image's."""
-    proc = _run_claude_cli(tmp_path, claude_on_path=True, extra_env={"HYPERLOOM_CLAUDE_CODE_VERSION": "2.1.200"})
-    combined = proc.stdout + proc.stderr
-    assert proc.returncode == 0, combined
-    assert _installed_target(tmp_path) == "2.1.200", combined
-    assert f"CLAUDE_ON_PATH={tmp_path / 'home' / '.local' / 'bin' / 'claude'}" in combined, combined
-
-
-def test_version_pin_wins_when_the_home_bin_dir_is_already_on_path_behind_the_image_claude(tmp_path: Path) -> None:
-    """A pin must reach PATH and the env file even when ~/.local/bin was already on PATH, behind another claude."""
-    sandbox = tmp_path / "sandbox"
-    home_bin = tmp_path / "home" / ".local" / "bin"
-    path = f"{sandbox / 'stubs'}:{sandbox / 'tools'}:{home_bin}"
-    proc = _run_claude_cli(
-        tmp_path, claude_on_path=True, extra_env={"PATH": path, "HYPERLOOM_CLAUDE_CODE_VERSION": "2.1.200"}
-    )
-    combined = proc.stdout + proc.stderr
-    assert proc.returncode == 0, combined
-    assert _installed_target(tmp_path) == "2.1.200", combined
-    assert f"CLAUDE_ON_PATH={home_bin / 'claude'}" in combined, combined
-    assert f"CLAUDE_PATH_DIR={home_bin}" in combined, combined
-
-
 @pytest.mark.parametrize(
     ("curl", "extra_env"),
     [(False, {}), (True, {"TEST_CURL_FAIL": "1"})],

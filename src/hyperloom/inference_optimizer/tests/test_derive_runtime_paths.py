@@ -52,7 +52,7 @@ def test_preflight_derives_paths_from_the_actual_framework_argument(
 ):
     monkeypatch.setenv("REPO_ROOT", str(tmp_path))
     kernel_env = tmp_path / "kernel-agent.env.sh"
-    kernel_env.write_text("GEAK_RUN_MODE=full\n", encoding="utf-8")
+    kernel_env.write_text("GEAK_CLAUDE_MODEL=file-model\n", encoding="utf-8")
     monkeypatch.setenv("KERNEL_AGENT_ENV", str(kernel_env))
     monkeypatch.delenv("USER_DATA_PATH", raising=False)
     monkeypatch.delenv("FRAMEWORK", raising=False)

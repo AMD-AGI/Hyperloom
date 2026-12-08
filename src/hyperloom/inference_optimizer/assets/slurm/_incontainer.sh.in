@@ -152,7 +152,7 @@ case "$BACKEND" in
     # Point codex at the AMD gateway via a custom OpenAI-compatible provider.
     # codex-cli >=0.144 dropped wire_api="chat"; it only speaks the Responses
     # API. The gateway serves /responses for CODEX_MODEL (verified end-to-end),
-    # so default wire_api=responses; HL_CODEX_WIRE_API can override.
+    # so wire_api=responses.
     export CODEX_HOME="${CODEX_HOME:-$USER_DATA_PATH/.codex}"
     mkdir -p "$CODEX_HOME"
     [ -n "${SSL_CERT_FILE:-}" ] && export CODEX_CA_CERTIFICATE="${CODEX_CA_CERTIFICATE:-$SSL_CERT_FILE}"
@@ -164,7 +164,7 @@ model_provider = "amdgw"
 name = "AMD Primus gateway"
 base_url = "${OPENAI_BASE_URL}"
 env_key = "OPENAI_API_KEY"
-wire_api = "${HL_CODEX_WIRE_API:-responses}"
+wire_api = "responses"
 
 # Forward the full container env to the carrier's shell tool. Without this,
 # codex-cli defaults to inherit="core" and drops USER_DATA_PATH, so the

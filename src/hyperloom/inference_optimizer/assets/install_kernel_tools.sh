@@ -156,17 +156,9 @@ if [ -z "${GEAK_ROOT:-}" ]; then
 fi
 GEAK_E2E_RUNNER="${GEAK_E2E_RUNNER:-${GEAK_ROOT}/interface/run_e2e.py}"
 GEAK_CLAUDE_MODEL_VAL="${GEAK_CLAUDE_MODEL:-${CLAUDE_MODEL:-claude-opus-5-5}}"
-# Run mode for the GEAKv4 Claude Code workflow. ``full`` (default) selects the
-# 2 h / 5-round preset; ``quick`` selects the 1 h / 2-round smoke-test preset.
-# GEAK still honours later CLI ``--mode`` or LLM-parsed task-hint overrides.
-GEAK_RUN_MODE_VAL="${GEAK_RUN_MODE:-full}"
-case "$GEAK_RUN_MODE_VAL" in
-  quick|full) ;;
-  *) die "GEAK_RUN_MODE must be 'quick' or 'full'; got '$GEAK_RUN_MODE_VAL'" ;;
-esac
 # GEAK's workflow runtime (interface/runtime/engine) needs Node 20 or newer.
 _GEAK_NODE_MIN_MAJOR=20
-HYPERLOOM_GEAK_NODE_VERSION="${HYPERLOOM_GEAK_NODE_VERSION:-22.23.3}"
+_GEAK_NODE_VERSION=22.23.3
 # Split-provider aware per-side credentials: each protocol side keeps its own
 # base URL/key. A dual-protocol gateway simply has both pointed at one host.
 _ANTHROPIC_BASE_URL_VAL="${ANTHROPIC_BASE_URL:-}"
@@ -654,23 +646,9 @@ write_env_file() {
     # GEAK runs bare `node` / `codex` when these are unset, and neither is on a stock image's PATH.
     [ -n "${_geak_node_bin:-}" ] && echo "export GEAK_NODE_BIN='${_geak_node_bin}'"
     [ -n "${_geak_codex_bin:-}" ] && echo "export GEAK_CODEX_BIN='${_geak_codex_bin}'"
-    # e2e optimizer budget mode (read by the inference_optimizer kernel request
-    # handler to pick the backend budget default) + LLM connection for the runner.
-    [ -n "${GEAK_RUN_MODE_VAL}" ] && echo "export GEAK_RUN_MODE='${GEAK_RUN_MODE_VAL}'"
     # GEAK_API_KEY / GEAK_BASE_URL are intentionally NOT emitted: they derive
     # from Anthropic/DeepSeek values and would reintroduce
     # cross-provider leakage into the sourced runtime env.
-    # GEAK scoring / profiler / shape knobs. These are read by GEAK itself, but
-    # the optimize CLI sources THIS file and its env replaces the launcher's
-    # exports -- so any knob not persisted here is silently dropped before
-    # reaching GEAK (e.g. GEAK_SCORE_TARGET=kernel fell back to wall).
-    # Passthrough-if-set (no hardcoded defaults):
-    #   GEAK_SCORE_TARGET         -> score best-patch on kernel_ms vs wall (E2E-transferable)
-    #   GEAK_SKIP_PROFILE         -> skip the advisory profiler-mcp roofline pass
-    #   GEAK_MAX_BENCHMARK_SHAPES -> harness benchmark-shape cap
-    [ -n "${GEAK_SCORE_TARGET:-}" ] && echo "export GEAK_SCORE_TARGET='${GEAK_SCORE_TARGET}'"
-    [ -n "${GEAK_SKIP_PROFILE:-}" ] && echo "export GEAK_SKIP_PROFILE='${GEAK_SKIP_PROFILE}'"
-    [ -n "${GEAK_MAX_BENCHMARK_SHAPES:-}" ] && echo "export GEAK_MAX_BENCHMARK_SHAPES='${GEAK_MAX_BENCHMARK_SHAPES}'"
   } > "$written"
   mv -f -- "$written" "$env_file"
   log "wrote ${env_file} (source it before running kernel-agent tools)"
@@ -761,12 +739,8 @@ write_env_file() {
   [ -n "${_geak_claude_bin}" ] && upsert_dotenv_var GEAK_CLAUDE_BIN "$_geak_claude_bin"
   [ -n "${_geak_node_bin:-}" ] && upsert_dotenv_var GEAK_NODE_BIN "$_geak_node_bin"
   [ -n "${_geak_codex_bin:-}" ] && upsert_dotenv_var GEAK_CODEX_BIN "$_geak_codex_bin"
-  [ -n "${GEAK_RUN_MODE_VAL}" ] && upsert_dotenv_var GEAK_RUN_MODE "$GEAK_RUN_MODE_VAL"
   remove_dotenv_var GEAK_API_KEY
   remove_dotenv_var GEAK_BASE_URL
-  [ -n "${GEAK_SCORE_TARGET:-}" ] && upsert_dotenv_var GEAK_SCORE_TARGET "$GEAK_SCORE_TARGET"
-  [ -n "${GEAK_SKIP_PROFILE:-}" ] && upsert_dotenv_var GEAK_SKIP_PROFILE "$GEAK_SKIP_PROFILE"
-  [ -n "${GEAK_MAX_BENCHMARK_SHAPES:-}" ] && upsert_dotenv_var GEAK_MAX_BENCHMARK_SHAPES "$GEAK_MAX_BENCHMARK_SHAPES"
   log "updated ${DOTENV} with kernel-agent runtime env"
 }
 
@@ -857,12 +831,11 @@ ensure_claude_cli() {
     log "would ensure the claude CLI on PATH and write ~/.claude/config.json"
     return 0
   fi
-  if [ -n "${HYPERLOOM_CLAUDE_CODE_VERSION:-}" ] || ! command -v claude >/dev/null 2>&1; then
+  if ! command -v claude >/dev/null 2>&1; then
     [ -n "$_claude_home" ] || die "no home directory for uid $(id -u); the claude CLI installs under ~/.local/bin"
     command -v curl >/dev/null 2>&1 || die "curl missing; the claude CLI cannot be installed"
-    local _claude_target="${HYPERLOOM_CLAUDE_CODE_VERSION:-latest}"
-    log "installing the claude CLI (${_claude_target}) into ${_claude_bin_dir}"
-    curl -fsSL --connect-timeout 20 https://claude.ai/install.sh | HOME="$_claude_home" bash -s -- "$_claude_target" \
+    log "installing the claude CLI (latest) into ${_claude_bin_dir}"
+    curl -fsSL --connect-timeout 20 https://claude.ai/install.sh | HOME="$_claude_home" bash -s -- latest \
       || die "the claude CLI installer failed"
   fi
   command -v claude >/dev/null 2>&1 || die "claude CLI is not on PATH after the install"
@@ -946,7 +919,7 @@ ensure_geak_node() {
     aarch64|arm64) _arch=arm64 ;;
     *) die "no Node build for $(uname -m); set GEAK_NODE_BIN to a Node ${_GEAK_NODE_MIN_MAJOR}+ binary" ;;
   esac
-  local _name="node-v${HYPERLOOM_GEAK_NODE_VERSION}-linux-${_arch}"
+  local _name="node-v${_GEAK_NODE_VERSION}-linux-${_arch}"
   local _dir="${_open_source_root}/${_name}"
   if [ -x "${_dir}/bin/node" ]; then
     _geak_node_bin="${_dir}/bin/node"
@@ -961,7 +934,7 @@ ensure_geak_node() {
     return 0
   fi
   command -v curl >/dev/null 2>&1 || { _geak_node_unavailable "curl missing; Node for GEAK cannot be fetched"; return 0; }
-  local _base="https://nodejs.org/dist/v${HYPERLOOM_GEAK_NODE_VERSION}" _tmp
+  local _base="https://nodejs.org/dist/v${_GEAK_NODE_VERSION}" _tmp
   mkdir -p "${_open_source_root}"
   _tmp="$(mktemp -d "${_open_source_root}/.${_name}.XXXXXX")"
   log "fetching ${_name} for GEAK into ${_dir}"

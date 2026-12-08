@@ -50,8 +50,8 @@ it.
   credentials off the command line.** **Breaking:** `run_hyperloom.sbatch` stops
   when `HL_SHARED_MOUNT` is unset instead of using a `/path` placeholder. The
   docker branch passes forwarded variables as `-e NAME`, so keys no longer show
-  in `ps`, and now forwards `KB_STORE_URL`, `KB_STORE_TOKEN`,
-  `HL_ALLOW_DANGEROUS_AGENT_PERMISSIONS` and `HL_CODEX_WIRE_API` as pyxis does.
+  in `ps`, and now forwards `KB_STORE_URL`, `KB_STORE_TOKEN` and
+  `HL_ALLOW_DANGEROUS_AGENT_PERMISSIONS` as pyxis does.
   See [Upgrade](reference/upgrade.md).
 - **Settings that now take effect as documented.** `--framework-path` (and
   `--benchmark-scripts-dir`, `--xdit-model-name`) wins over a stale

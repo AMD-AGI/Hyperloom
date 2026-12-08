@@ -140,14 +140,12 @@ _resolve_ref_sha() {
   printf '%s' "$sha"
 }
 
-# Bound cache growth: keep the newest $HYPERLOOM_CACHE_KEEP (default 3, 0 disables)
-# <name>@<sha> checkouts per dep, prune older ones. A moving branch ref (GEAK
-# `main`) resolves to a new SHA each HEAD bump, so the cache would grow unbounded.
+# Bound cache growth: keep the newest 3 <name>@<sha> checkouts per dep, prune
+# older ones. A moving branch ref (GEAK `main`) resolves to a new SHA each HEAD
+# bump, so the cache would grow unbounded.
 # Lock-held; the just-installed revision is newest, so always retained.
 _prune_dep_cache() {
-  local keep="${HYPERLOOM_CACHE_KEEP:-3}"
-  case "$keep" in ''|*[!0-9]*) keep=3 ;; esac
-  [ "$keep" -eq 0 ] && return 0
+  local keep=3
   local name stale listing
   for name in "$@"; do
     # `|| true`: no-match glob fails `ls` under `set -euo pipefail`. Collect, then act.
