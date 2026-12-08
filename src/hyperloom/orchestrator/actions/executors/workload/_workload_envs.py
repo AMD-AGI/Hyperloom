@@ -699,9 +699,9 @@ def _pin_accuracy_eval_envs(envs: dict[str, Any]) -> None:
     # sglang server directly, which accepts token-id prompts).
     _eval_tok_env = os.environ.get(ENV_EVAL_TOKENIZED_REQUESTS, "").strip()
     if not _eval_tok_env:
-        from .._multi_node_env import resolve_kb_topology
+        from .._multi_node_env import launched_pd_mode
 
-        if str(resolve_kb_topology().pd_mode or "").lower() == "disaggregated":
+        if launched_pd_mode() == "disaggregated":
             _eval_tok_env = "false"
     if _eval_tok_env and ENV_EVAL_TOKENIZED_REQUESTS not in envs:
         envs[ENV_EVAL_TOKENIZED_REQUESTS] = _eval_tok_env

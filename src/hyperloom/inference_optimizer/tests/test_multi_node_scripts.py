@@ -94,20 +94,14 @@ def _load_script_module(unique_name: str, script_name: str):
 
 def test_resolve_kb_topology_carries_formation_and_backend(monkeypatch, tmp_path):
     """tp/ep/backend are part of the KB key: before any restart TP/EP are the session's own."""
-    from hyperloom.orchestrator.state.shared_state import SharedState
-
     monkeypatch.delenv("HYPERLOOM_MN_EXT_SERVICE_URL", raising=False)
     monkeypatch.setenv("MULTI_NODE_STATE_FILE", str(tmp_path / "state.json"))
     monkeypatch.setenv("INFERENCE_OPTIMIZER_NODES", "2")
     monkeypatch.setenv("INFERENCE_OPTIMIZER_GPUS_PER_NODE", "8")
-    session = tmp_path / "session"
-    session.mkdir()
-    SharedState(tp=8, ep=4).save(session)
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", str(session))
     monkeypatch.setenv("TP", "2")
     monkeypatch.setenv("INFERENCE_OPTIMIZER_MN_BACKEND", "infera")
 
-    topo = mne.resolve_kb_topology()
+    topo = mne.resolve_kb_topology(session_tp=8, session_ep=4)
 
     assert topo.nodes == 2
     assert topo.gpus_per_node == 8
@@ -140,7 +134,7 @@ def test_resolve_kb_topology_carries_the_partition_mode_into_the_key(monkeypatch
     _kb_env(monkeypatch, tmp_path, HYPERLOOM_PARTITION_MODE="CPX")
     monkeypatch.setattr(mne, "_read_state", dict)
 
-    topo = mne.resolve_kb_topology()
+    topo = mne.resolve_kb_topology(session_tp=0, session_ep=0)
 
     assert topo.partition_mode == "CPX"
     assert kb_hardware_slug("MI300X", topo) == "MI300X_cpx"
@@ -151,7 +145,7 @@ def test_resolve_kb_topology_prefers_persisted_partition_mode_on_resume(monkeypa
     _kb_env(monkeypatch, tmp_path, HYPERLOOM_PARTITION_MODE="SPX")
     monkeypatch.setattr(mne, "_read_state", lambda: {"compute_partition": {"mode": "cpx"}})
 
-    assert mne.resolve_kb_topology().partition_mode == "CPX"
+    assert mne.resolve_kb_topology(session_tp=0, session_ep=0).partition_mode == "CPX"
 
 
 def test_resolve_kb_topology_leaves_the_partition_mode_unset_when_nobody_published_one(monkeypatch, tmp_path):
@@ -161,7 +155,7 @@ def test_resolve_kb_topology_leaves_the_partition_mode_unset_when_nobody_publish
     _kb_env(monkeypatch, tmp_path)
     monkeypatch.setattr(mne, "_read_state", dict)
 
-    topo = mne.resolve_kb_topology()
+    topo = mne.resolve_kb_topology(session_tp=0, session_ep=0)
 
     assert topo.partition_mode == ""
     assert kb_hardware_slug("MI300X", topo) == "MI300X"
@@ -185,7 +179,7 @@ def test_resolve_kb_topology_prefers_state_over_env(monkeypatch, tmp_path):
         },
     )
 
-    topo = mne.resolve_kb_topology()
+    topo = mne.resolve_kb_topology(session_tp=0, session_ep=0)
 
     assert (topo.tp, topo.ep) == (2, 2)
     assert (topo.pd_mode, topo.pd_prefill_nodes, topo.pd_decode_nodes) == ("disaggregated", 1, 1)
@@ -196,7 +190,7 @@ def test_resolve_kb_topology_falls_back_to_state_on_unparsable_env(monkeypatch, 
     _kb_env(monkeypatch, tmp_path, TP="not-a-number", EP="", INFERENCE_OPTIMIZER_NODES="2")
     monkeypatch.setattr(mne, "_read_state", lambda: {"nodes": 2, "tp": 4, "last_restart_ep": 8})
 
-    topo = mne.resolve_kb_topology()
+    topo = mne.resolve_kb_topology(session_tp=0, session_ep=0)
 
     assert topo.tp == 4
     assert topo.ep == 8
@@ -209,7 +203,7 @@ def test_resolve_kb_topology_leaves_tp_unspecified_rather_than_inventing_one(mon
     _kb_env(monkeypatch, tmp_path, INFERENCE_OPTIMIZER_NODES="2", INFERENCE_OPTIMIZER_GPUS_PER_NODE="8")
     monkeypatch.setattr(mne, "_read_state", lambda: {"nodes": 2})
 
-    topo = mne.resolve_kb_topology()
+    topo = mne.resolve_kb_topology(session_tp=0, session_ep=0)
 
     assert topo.tp == 0
     assert topo.ep == 0
@@ -229,7 +223,7 @@ def test_resolve_kb_topology_backend_matches_the_handoff_routing(monkeypatch, tm
         monkeypatch.delenv(f"HYPERLOOM_MN_EXT_{var}", raising=False)
 
     assert ext.build_external_state_from_env()["backend"] == "rayjob"
-    assert mne.resolve_kb_topology().backend == "rayjob"
+    assert mne.resolve_kb_topology(session_tp=0, session_ep=0).backend == "rayjob"
 
 
 def _pd_legs_probe(lm, monkeypatch, *, healthy: set[str], log_dir: str | None = None):

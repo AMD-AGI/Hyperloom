@@ -21,9 +21,7 @@ from hyperloom.inference_optimizer.multi_node._internal.external_state import (
     reachable_service_url,
 )
 from hyperloom.inference_optimizer.multi_node.state_paths import resolve_state_file
-from hyperloom.inference_optimizer.session.paths import session_dir
 from hyperloom.inference_optimizer.recipe_snapshot_constants import KbTopology
-from hyperloom.orchestrator.state.shared_state import SharedState
 
 log = logging.getLogger(__name__)
 
@@ -85,8 +83,16 @@ def _compute_partition_mode(state: dict[str, Any]) -> str:
     return mode or str((published_shape() or {}).get("mode") or "").strip().upper()
 
 
-def resolve_kb_topology() -> KbTopology:
-    """Resolve the node/GPU and PD-disaggregation topology for the KB hardware suffix."""
+def launched_pd_mode() -> str:
+    """The PD mode the cluster was last launched with, ``aggregated`` when the multi-node state names none."""
+    return str(launched_value(_read_state(), "pd_mode") or "aggregated").strip().lower()
+
+
+def resolve_kb_topology(*, session_tp: int, session_ep: int) -> KbTopology:
+    """Resolve the node/GPU and PD-disaggregation topology for the KB hardware suffix.
+
+    ``session_tp`` / ``session_ep`` are the session's own TP / EP, which name the formation before the first restart.
+    """
     state = _read_state()
     nodes = to_int(state.get("nodes"), 0)
     if nodes < 2:
@@ -97,14 +103,13 @@ def resolve_kb_topology() -> KbTopology:
 
     # The cluster's last restart wins over the session's adoption record, as it does for the restarts themselves.
     # 0 when neither names a value; kb_hardware_slug reads tp/ep <= 0 as "unspecified" and omits the suffix.
-    pd_mode = str(launched_value(state, "pd_mode") or "aggregated").strip().lower()
+    pd_mode = launched_pd_mode()
     pn = to_int(launched_value(state, "pd_prefill_nodes"), 0)
     dn = to_int(launched_value(state, "pd_decode_nodes"), 0)
     # Parallel formation (tp / ep) is fixed at launch, not explored, so it belongs in the KB key: a best_config tuned
     # at one split is invalid at another. Before the first restart the session's own TP / EP name it.
-    session = SharedState.load_or_init(session_dir())
-    tp = to_int(launched_value(state, "tp"), 0) or session.tp
-    ep = to_int(launched_value(state, "ep"), 0) or session.ep
+    tp = to_int(launched_value(state, "tp"), 0) or session_tp
+    ep = to_int(launched_value(state, "ep"), 0) or session_ep
 
     # Multi-node backend: the one the adoption recorded, else the CLI's export, else the CLI's own default.
     backend = str(state.get("backend") or os.environ.get("INFERENCE_OPTIMIZER_MN_BACKEND") or "rayjob").strip().lower()

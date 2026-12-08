@@ -15,7 +15,6 @@ import yaml
 from hyperloom_common.child_env import OPERATOR_EXTRA_ENV_VAR
 from hyperloom.common.perf_metric import DATASET_PATH_ENV
 from hyperloom.inference_optimizer.framework_registry import server_args_env_name
-from hyperloom.inference_optimizer.recipe_snapshot_constants import KbTopology
 from hyperloom.orchestrator.actions.executors._suite.config import scriptable_workload
 from hyperloom.orchestrator.actions.executors.workload import _workload_envs as we
 from hyperloom.orchestrator.state.base_launch import ServerBase
@@ -103,7 +102,7 @@ def test_materialize_pd_forces_string_prompts_for_lm_eval(tmp_path, monkeypatch)
     monkeypatch.delenv("HYPERLOOM_EVAL_TOKENIZED_REQUESTS", raising=False)
     from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
 
-    monkeypatch.setattr(mne, "resolve_kb_topology", lambda: KbTopology(pd_mode="disaggregated"))
+    monkeypatch.setattr(mne, "_read_state", lambda: {"pd_mode": "disaggregated"})
     src = tmp_path / "base.yaml"
     write_config(src)
     bench = materialize(src, tmp_path / "out")
@@ -117,7 +116,7 @@ def test_materialize_aggregated_leaves_lm_eval_default(tmp_path, monkeypatch):
     monkeypatch.delenv("HYPERLOOM_EVAL_TOKENIZED_REQUESTS", raising=False)
     from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
 
-    monkeypatch.setattr(mne, "resolve_kb_topology", lambda: KbTopology(pd_mode="aggregated"))
+    monkeypatch.setattr(mne, "_read_state", lambda: {"pd_mode": "aggregated"})
     src = tmp_path / "base.yaml"
     write_config(src)
     bench = materialize(src, tmp_path / "out")
@@ -134,7 +133,7 @@ def test_materialize_fails_when_the_pd_topology_cannot_be_resolved(tmp_path, mon
     def _unreadable_handoff():
         raise TopologyHandoffError("topology hand-off file is not valid JSON")
 
-    monkeypatch.setattr(mne, "resolve_kb_topology", _unreadable_handoff)
+    monkeypatch.setattr(mne, "_read_state", _unreadable_handoff)
     src = tmp_path / "base.yaml"
     write_config(src)
     with pytest.raises(TopologyHandoffError, match="topology hand-off file is not valid JSON"):
