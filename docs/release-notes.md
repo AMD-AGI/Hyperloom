@@ -150,6 +150,10 @@ it.
   pin.** `FRAMEWORK_VERSION` / `--framework-version` reaches the fingerprint,
   and `SGLANG_VERSION` / `VLLM_VERSION` reach `framework_version`, so a KB
   recipe and its provenance no longer name different versions of one run.
+- **The session's framework has one reader.** **Breaking:** the modules that
+  read `FRAMEWORK` inside a session ask `framework_registry.session_framework()`,
+  which refuses an unset `FRAMEWORK` instead of assuming SGLang (or none) as
+  some did. See [Upgrade](reference/upgrade.md).
 - **A GPU specialist leased a card other than 0 sees its card.** Its
   `HIP_VISIBLE_DEVICES` / `CUDA_VISIBLE_DEVICES` named the physical card,
   which indexes past the one device `ROCR_VISIBLE_DEVICES` leaves it, so it

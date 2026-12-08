@@ -22,6 +22,7 @@ from hyperloom.common.profile_args import sanitize_profile_server_args as _sanit
 from hyperloom_common.timeutil import now_iso
 from hyperloom.inference_optimizer.session.paths import asset_root, mn_profile_trace_root, mn_provisioned_trace_dir
 from hyperloom.inference_optimizer import framework_registry
+from hyperloom.inference_optimizer.framework_registry import session_framework
 from .benchmark_result import round_succeeded
 from inference_suite.contracts import RunLayout
 from inference_suite.contracts.layout import CAPTURE_TRACE_DIRS
@@ -422,9 +423,8 @@ def _validate_trace_structure(
 ) -> dict[str, Any]:
     """Post-profile sanity check on the produced trace structure."""
     # A roofline-composite ctx carries no framework, and an empty name resolves to the serving default — which fires
-    # every serving-only check below against a scriptable trace. $FRAMEWORK is the session-wide lock, so fall back to
-    # it.
-    framework = str(framework or os.environ.get("FRAMEWORK", "") or "")
+    # every serving-only check below against a scriptable trace.
+    framework = str(framework or session_framework())
     # Scriptable image frameworks (xDiT diffusion) produce a plain torch-profiler trace, so checks 1-3
     # (LLM/serving-specific) would emit spurious warnings; only check 4 (zero_ops) is meaningful and always runs.
     from hyperloom.inference_optimizer import framework_registry as _fw_reg
@@ -802,9 +802,8 @@ def _candidate_trace_dirs(workspace: Path) -> list[Path]:
 
 
 def _default_profile_config() -> Path:
-    """Resolve the shipped profile YAML for ``$FRAMEWORK``, or for the default framework when it is unset."""
-    fw = os.environ.get("FRAMEWORK") or framework_registry.DEFAULT_FRAMEWORK
-    return asset_root() / "assets" / "configs" / framework_registry.shipped_config_name("profile", fw)
+    """Resolve the shipped profile YAML for the session's framework."""
+    return asset_root() / "assets" / "configs" / framework_registry.shipped_config_name("profile", session_framework())
 
 
 class ProfileExecutor(BenchmarkRunExecutor):

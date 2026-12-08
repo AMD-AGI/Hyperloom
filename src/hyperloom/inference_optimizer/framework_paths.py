@@ -478,19 +478,8 @@ def resolve_session_framework_root() -> str:
     Returns:
         str: The normalised checkout root, or ``""`` when the session named none.
     """
-    framework = os.environ.get("FRAMEWORK", "").strip()
-    if framework:
-        found = (root for key in framework_root_env_names(framework) for root in _env_named_root(key))
-        return next(found, "")
-
-    # Compatibility for callers that set one prefixed root but not FRAMEWORK.
-    # More than one is ambiguous and must not be resolved by probe order.
-    prefixed = _discover_scriptable_repo_roots()
-    if len(prefixed) == 1:
-        return prefixed[0]
-
-    generic = _discover_explicit_framework_root()
-    return generic[0] if generic else ""
+    found = (root for key in framework_root_env_names(_reg.session_framework()) for root in _env_named_root(key))
+    return next(found, "")
 
 
 def enclosing_checkout(path: str) -> Path | None:

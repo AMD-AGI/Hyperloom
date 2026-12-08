@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
+from hyperloom.inference_optimizer.framework_registry import session_framework
 from . import geak_rebench as _geak_rebench, machine_state as _phase_state
 from .kernel_round_budget import rebench_round_sec
 from hyperloom_common.env import env_float, env_int
@@ -434,7 +435,7 @@ class _GeakDispatchMixin:
             # v2 adds baseline_env_spec; v3 adds actual GPU-pinning metadata.
             "schema_version": 3,
             "model_path": str(state.model_path or os.environ.get("MODEL_PATH", "")),
-            "framework": str(state.framework or os.environ.get("FRAMEWORK", "") or "sglang"),
+            "framework": str(state.framework or session_framework()),
             "gpu_type": str(state.gpu_type or os.environ.get("GPU_TYPE", "")),
             **({"gpu_perf_level": perf_level} if perf_level else {}),
             "workload": {"isl": int(state.isl), "osl": int(state.osl), "conc": int(state.conc or 64)},

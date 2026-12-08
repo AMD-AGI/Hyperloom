@@ -548,6 +548,14 @@ inside that slice.
   a generated tuner script pins its own card only when it inherits no HIP or
   CUDA mask.
 
+### Required: session tools need `FRAMEWORK`
+
+Inside a session the CLI exports `FRAMEWORK`. A session module run on its own
+(an executor, a recipe write, a profile helper) used to assume SGLang (or no
+framework) when `FRAMEWORK` was unset; it now stops with
+`RuntimeError: FRAMEWORK is not set: ...`. Export `FRAMEWORK` to the
+session's framework before running such a module by hand.
+
 ### Recommended: one framework-version pin
 
 `FRAMEWORK_VERSION` (which `--framework-version` sets) now also names the

@@ -36,7 +36,6 @@ def _isolate_workload_env(monkeypatch: pytest.MonkeyPatch) -> None:
             "HYPERLOOM_AGENTX",
             "HYPERLOOM_PERF_METRIC",
             "E2E_METRIC",
-            "FRAMEWORK",
             "MODEL_PATH",
             "GPU_TYPE",
             "INFERENCEX_PATH",

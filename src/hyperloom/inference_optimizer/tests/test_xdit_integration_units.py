@@ -324,9 +324,10 @@ class TestRegistryOwnsPerFrameworkAssets:
         assert config.is_file() is (kind == "baseline" or fr.torch_profiled(framework))
 
     @pytest.mark.parametrize("kind", ["baseline", "profile"])
-    def test_unset_framework_resolves_the_default_config(self, monkeypatch, kind):
+    def test_unset_framework_has_no_config(self, monkeypatch, kind):
         monkeypatch.delenv("FRAMEWORK", raising=False)
-        assert _default_config(kind).name == f"{kind}_{fr.DEFAULT_FRAMEWORK}.yaml"
+        with pytest.raises(RuntimeError, match="FRAMEWORK is not set"):
+            _default_config(kind)
 
     @pytest.mark.parametrize("kind", ["baseline", "profile"])
     def test_unregistered_framework_has_no_config(self, monkeypatch, kind):

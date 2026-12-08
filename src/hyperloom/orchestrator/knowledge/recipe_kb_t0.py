@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import logging
-import os
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -33,6 +32,7 @@ from hyperloom.inference_optimizer.recipe_snapshot_constants import (
     detect_framework_version,
     kb_hardware_slug,
 )
+from hyperloom.inference_optimizer.framework_registry import session_framework
 
 
 log = logging.getLogger(__name__)
@@ -696,7 +696,7 @@ def _resolve_t0_identity(
         extra.get("framework_name")
         or extra.get("framework")
         or getattr(shared_state, "framework", "")
-        or os.environ.get("FRAMEWORK", "")
+        or session_framework()
     )
     # framework_version: SharedState > stack_fingerprint > importlib auto-detect.
     version = _text(getattr(shared_state, "framework_version", ""))

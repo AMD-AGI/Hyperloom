@@ -163,10 +163,12 @@ def _openai_side_only() -> dict[str, str]:
 
 
 def _launch_env(checkout: Path, workspace: Path, **exported: str) -> dict[str, str]:
-    """This process's environment without any credential, workspace or provider variable, plus a launch shell's."""
+    """This process's environment without any credential, workspace, provider or framework variable, plus a launch
+    shell's."""
     dropped = ("ANTHROPIC_", "OPENAI_", "CLAUDE_", "GEAK_", "HYPERLOOM_", "KERNEL_AGENT_", "LLM_")
     env = {key: value for key, value in os.environ.items() if not key.startswith(dropped)}
     env.pop("USER_DATA_PATH", None)
+    env.pop("FRAMEWORK", None)
     return {**env, "REPO_ROOT": str(checkout), "USER_DATA_PATH": str(workspace), **exported}
 
 

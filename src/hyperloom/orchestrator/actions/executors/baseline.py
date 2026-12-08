@@ -28,6 +28,7 @@ from hyperloom.inference_optimizer.breakdown.recorder.baseline_event import (
 )
 from hyperloom.inference_optimizer.breakdown.recorder.event_ids import INLINE_EVENT_PARAM
 from hyperloom.inference_optimizer.session.session_paths import runs_dir
+from hyperloom.inference_optimizer.framework_registry import session_framework
 from ...loop.sub_agent_runner import RunnerContext
 from hyperloom.inference_optimizer.trace.task_progress import heartbeat_while_output_flows
 from ...phases import machine_state as _phase_state
@@ -557,10 +558,8 @@ class BaselineExecutor(BenchmarkRunExecutor):
         params = ctx.task.params or {}
         with suppress(AttributeError, TypeError, ValueError):
             state = self._resolve_shared_state((getattr(ctx, "extra", None) or {}).get("shared_state"))
-            return str(
-                params.get("framework") or getattr(state, "framework", "") or os.environ.get("FRAMEWORK", "")
-            ).strip()
-        return str(params.get("framework") or os.environ.get("FRAMEWORK", "")).strip()
+            return str(params.get("framework") or getattr(state, "framework", "") or session_framework()).strip()
+        return str(params.get("framework") or session_framework()).strip()
 
 
 baseline_executor = BaselineExecutor()

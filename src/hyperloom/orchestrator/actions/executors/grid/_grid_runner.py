@@ -75,7 +75,7 @@ from ._grid_base import (
     runnable_moe_backend_args,
     variant_slot,
 )
-from hyperloom.inference_optimizer.framework_registry import server_args_env_name
+from hyperloom.inference_optimizer.framework_registry import server_args_env_name, session_framework
 from hyperloom.inference_optimizer.grid_server_args import (
     compose_server_args,
     dedupe_extra_server_args,
@@ -862,7 +862,7 @@ def _attach_grid_launch_evidence(
             actual_log = _existing_log_path(Path(ready_server_log))
         result.server_log_path = actual_log
         evidence = build_launch_evidence(
-            RequestedLaunch(config_path, os.environ.get("FRAMEWORK", "")),
+            RequestedLaunch(config_path, session_framework()),
             actual_server_log=actual_log,
             slot=slot,
             caller_reused_ready_server=caller_reused_ready_server,

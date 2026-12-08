@@ -8,7 +8,6 @@ from __future__ import annotations
 import asyncio
 import functools
 import logging
-import os
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -16,6 +15,7 @@ from typing import Any, Awaitable, Callable
 
 from hyperloom.common.provenance import detect_kineto_backend
 from hyperloom_common.timeutil import now_iso
+from hyperloom.inference_optimizer.framework_registry import session_framework
 from ...phases.machine_state import LifecycleMark, record_lifecycle_event
 from ...loop.sub_agent_runner import RunnerContext
 from ...state.analysis_failures import remember_roofline_failure
@@ -822,15 +822,10 @@ class RooflineExecutor:
 
     # Helpers (instance methods so tests can subclass / monkeypatch)
     def _resolve_framework(self, ctx: RunnerContext) -> str:
-        """Resolve the active framework: task params > FRAMEWORK env > shared_state.framework."""
+        """Resolve the active framework: task params > shared_state.framework > the session's."""
         params = ctx.task.params or {}
-        fw = str(params.get("framework") or "").strip()
-        if fw:
-            return fw
-        fw = os.environ.get("FRAMEWORK", "").strip()
-        if fw:
-            return fw
-        return str(getattr(self.shared_state, "framework", "") or "").strip()
+        named = params.get("framework") or getattr(self.shared_state, "framework", "")
+        return str(named or "").strip() or session_framework()
 
     @staticmethod
     def _wrap_profile_ctx(parent_ctx: RunnerContext) -> RunnerContext:

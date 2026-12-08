@@ -186,7 +186,6 @@ def test_resolve_framework_root_without_a_named_tree_takes_no_discovered_root(tm
     monkeypatch.setattr(patch_sources, "resolve_kernel_search_roots", lambda: [str(checkout)])
     monkeypatch.setattr(patch_sources, "resolve_session_framework_root", lambda: "")
     monkeypatch.setattr(patch_sources, "resolve_framework_tree", lambda framework: "")
-    monkeypatch.delenv("FRAMEWORK", raising=False)
     assert patch_sources._resolve_framework_root(None, patch_paths=[]) is None
 
 

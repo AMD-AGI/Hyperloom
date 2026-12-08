@@ -12,6 +12,7 @@ from typing import Any
 
 from inference_suite.contracts import DEFAULT_MAX_TOKENS_CAP
 
+from hyperloom.inference_optimizer.framework_registry import session_framework
 from ..actions.executors._accuracy_gate import (
     ACCURACY_DEFINITION_DIGEST_KEY,
     EVAL_DEFINITION_DIGEST_KEY,
@@ -50,7 +51,7 @@ def _integrate_eval_score(bench_result: dict[str, Any], workspace: Path) -> dict
     }
     if attached["accuracy"] is not None:
         return attached
-    eval_out = parse_eval_results(workspace, framework=os.environ.get("FRAMEWORK") or None)
+    eval_out = parse_eval_results(workspace, framework=session_framework())
     parsed = eval_out.get("accuracy")
     if not isinstance(parsed, (int, float)):
         return attached

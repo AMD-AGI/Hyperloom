@@ -26,6 +26,7 @@ import subprocess  # nosec B404 - local interpreter probe, argv-only, no shell.
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping, Sequence
+from hyperloom.inference_optimizer.framework_registry import session_framework
 
 log = logging.getLogger(__name__)
 
@@ -207,9 +208,7 @@ def graded_framework(params: Mapping[str, Any], materialized_config: str) -> str
         declared = config_point(materialized_config).framework.strip().lower()
         if declared:
             return declared
-    from hyperloom.inference_optimizer.framework_registry import DEFAULT_FRAMEWORK
-
-    return str(params.get("framework") or os.environ.get("FRAMEWORK") or DEFAULT_FRAMEWORK).strip().lower()
+    return str(params.get("framework") or session_framework()).strip().lower()
 
 
 def graded_launch_env(override: Mapping[str, Any] | None, materialized_config: str) -> dict[str, str]:

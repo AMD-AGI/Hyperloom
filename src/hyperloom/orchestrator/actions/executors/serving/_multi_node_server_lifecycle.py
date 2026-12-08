@@ -23,6 +23,7 @@ from hyperloom.inference_optimizer.multi_node._internal.server_args_safety impor
     ServerArgsRejected,
     validate_server_args,
 )
+from hyperloom.inference_optimizer.framework_registry import session_framework
 from .._multi_node_env import _read_state, is_multi_node, is_pd_session
 from ._multi_node_restart_settings import RestartSettings, ServerRestartFailed
 
@@ -153,7 +154,7 @@ class RoundServer:
         """This round's args and model on the framework, TP and EP the launch environment names."""
         return cls(
             extra_server_args,
-            framework=os.environ.get("FRAMEWORK") or None,
+            framework=session_framework(),
             model_path=model_path,
             tp=env_int("TP") or None,
             ep=env_int("EP") or None,

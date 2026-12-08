@@ -226,8 +226,12 @@ def default_baseline_config() -> Path:
     source = benchmark_config_path()
     if source is not None:
         return source
-    fw = os.environ.get("FRAMEWORK") or framework_registry.DEFAULT_FRAMEWORK
-    return asset_root() / "assets" / "configs" / framework_registry.shipped_config_name("baseline", fw)
+    return (
+        asset_root()
+        / "assets"
+        / "configs"
+        / framework_registry.shipped_config_name("baseline", framework_registry.session_framework())
+    )
 
 
 def _finalize_framework_server_args(bench: dict[str, Any], window: _RequestWindow) -> None:
