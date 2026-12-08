@@ -147,19 +147,27 @@ def _fusion_attn_tp_size(state: object, *, tp: int) -> int:
     """
     from hyperloom.inference_optimizer.grid_server_args import server_arg_value
     from hyperloom.inference_optimizer.roofline_ceiling import resolve_runtime_workload
+    from inference_suite.argv import (
+        DP_ATTENTION_SWITCH,
+        attention_dp_size,
+        canonical_flag_name,
+        flag_occurrences,
+    )
 
     server_args = resolve_runtime_workload(state, arm="current_best").server_args
 
-    if "--enable-dp-attention" not in str(server_args).replace("=", " ").split():
-        return tp
-    # launch_infera_node injects --dp-size = tp when a dp-attention flag arrives
-    # without one, and these args are read before that injection.
-    dp = (
-        optional_positive_int(server_arg_value(server_args, "--dp-size"), 0)
-        or optional_positive_int(server_arg_value(server_args, "--data-parallel-size"), 0)
-        or tp
-    )
-    return max(1, tp // dp)
+    occurrences = flag_occurrences(str(server_args))
+    names = {name for name, _ in occurrences}
+    dp = attention_dp_size(occurrences)
+    if dp is None and canonical_flag_name(DP_ATTENTION_SWITCH) in names:
+        # launch_infera_node injects --dp-size = tp when a dp-attention flag arrives without one, and these args are
+        # read before that injection.
+        dp = (
+            optional_positive_int(server_arg_value(server_args, "--dp-size"), 0)
+            or optional_positive_int(server_arg_value(server_args, "--data-parallel-size"), 0)
+            or tp
+        )
+    return max(1, tp // dp) if dp else tp
 
 
 def _fusion_session_serve_args(state: object, *, framework: str, model_path: str) -> dict[str, int]:

@@ -42,6 +42,16 @@ def test_native_geak_keeps_the_rounds_tunables_and_env_and_drops_what_geak_owns(
     assert original["config"]["server_launch_flags"].startswith("--tp 8"), "the caller's env spec is not mutated"
 
 
+@pytest.mark.parametrize("flag", ["--attn-dp-size 8", "--attn-dp-size=8", "--attention-data-parallel-size 8"])
+def test_native_geak_drops_the_attention_dp_size_it_owns(flag: str) -> None:
+    handoff = _handoff("/runs/r/run/launch.json")
+    handoff["baseline_env_spec"]["config"]["server_launch_flags"] = f"--tp 8 {flag} --block-size 128"
+
+    seed_native_geak_proxy(handoff)
+
+    assert handoff["baseline_env_spec"]["config"]["server_launch_flags"] == "--block-size 128"
+
+
 def test_native_geak_refuses_a_round_that_left_no_launch_json() -> None:
     with pytest.raises(ValueError, match="launch.json"):
         seed_native_geak_proxy(_handoff(""))

@@ -349,7 +349,7 @@ async def test_the_graph_capture_override_reaches_the_profiled_args_and_its_row(
     assert [row["disable_cuda_graph"] for row in action["profile"]["runs"]] == [True]
     assert action["profile"]["graph_capture_disabled"] is True
     assert len(seen) == 1
-    assert "--disable-cuda-graph" in seen[0]["base_extra_args"]
+    assert {"--disable-decode-cuda-graph", "--disable-prefill-cuda-graph"} <= set(seen[0]["base_extra_args"].split())
 
 
 @pytest.mark.asyncio

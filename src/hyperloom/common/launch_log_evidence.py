@@ -72,6 +72,7 @@ _SGLANG_FLAG_ALIASES: dict[str, str] = {
     "--tensor-parallel-size": "--tp-size",
     "--dp": "--dp-size",
     "--data-parallel-size": "--dp-size",
+    "--attention-data-parallel-size": "--attn-dp-size",
     "--pipeline-parallel-size": "--pp-size",
 }
 
@@ -304,6 +305,7 @@ _SGLANG_OBSERVED_IDENTITY_FIELDS = frozenset(
         "served_model_name",
         "tp_size",
         "dp_size",
+        "attn_dp_size",
         "mem_fraction_static",
         "context_length",
         "chunked_prefill_size",
@@ -626,7 +628,8 @@ def settings_the_engine_rewrote(config: Mapping[str, Any], adjusted: Mapping[str
     rule backs it for logs that predate the report or never carried it.
     """
     names = {str(name) for name in (adjusted or {})}
-    if config.get("enable_dp_attention") is True:
+    attn_dp_size = config.get("attn_dp_size")
+    if config.get("enable_dp_attention") is True or (isinstance(attn_dp_size, int) and attn_dp_size > 1):
         names.update(key for key in config if str(key).startswith(_SGLANG_DERIVED_UNDER_DP_ATTENTION))
     return frozenset(names)
 
