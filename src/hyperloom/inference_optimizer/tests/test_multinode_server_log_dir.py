@@ -107,5 +107,5 @@ def test_pods_write_where_the_client_reads(monkeypatch: pytest.MonkeyPatch, tmp_
         "10.0.0.1,1000,300"
     ]
     life._collect_worker_server_logs({"prefill_pods": [{"podIP": "10.0.0.1", "podId": "p0"}]}, "boom")
-    (post_mortem,) = (session / "server_logs").iterdir()
+    (post_mortem,) = shared.glob("*_prefill_p0.log")
     assert "this session's crash" in post_mortem.read_text(encoding="utf-8")
