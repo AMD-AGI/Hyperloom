@@ -160,8 +160,7 @@ def _fusion_attn_tp_size(state: object, *, tp: int) -> int:
     names = {name for name, _ in occurrences}
     dp = attention_dp_size(occurrences)
     if dp is None and canonical_flag_name(DP_ATTENTION_SWITCH) in names:
-        # launch_infera_node injects --dp-size = tp when a dp-attention flag arrives without one, and these args are
-        # read before that injection.
+        # When dp-attention is on but --dp-size is missing, treat attention DP as TP for this budget.
         dp = (
             optional_positive_int(server_arg_value(server_args, "--dp-size"), 0)
             or optional_positive_int(server_arg_value(server_args, "--data-parallel-size"), 0)

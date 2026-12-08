@@ -43,9 +43,9 @@ _compose_pythonpath() {
 PYTHONPATH="$(_compose_pythonpath "${REPO_ROOT:-}" "${PYTHONPATH:-}")"
 INFERENCEX_PATH="${INFERENCEX_PATH:-}"
 
-# Ray's AMD-GPU detector needs ROCM_PATH to find librocm_smi64.so, and defaults to
-# /opt/rocm -- which a rocm-sdk wheel venv never populates, silently leaving Ray
-# reporting 0 GPUs. No-op on a system ROCm install or an operator-set ROCM_PATH.
+# Some GPU tooling ctypes-loads $ROCM_PATH/lib/librocm_smi64.so and defaults to
+# /opt/rocm, which a rocm-sdk wheel venv never populates. No-op on a system ROCm
+# install or an operator-set ROCM_PATH.
 _resolve_rocm_path() {
   if [ -n "${ROCM_PATH:-}" ]; then
     printf '%s' "$ROCM_PATH"

@@ -271,7 +271,7 @@ async def test_stack_validation_incomplete_revert_becomes_failed(
     monkeypatch,
     revert_status,
 ):
-    """An incomplete inner revert means the patch may still be on a remote pod."""
+    """An incomplete inner revert means the patch may still be on disk."""
     c = _stack_validation_coordinator(tmp_path)
     stack = _ledger_rows(c, ["k001", "k004"])
     _patch_stack_validation_internals(monkeypatch, new_tput=109.0, revert_status=revert_status)

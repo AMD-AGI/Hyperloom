@@ -194,8 +194,8 @@ def _settle_apply_manifest(validation: dict[str, Any], *, kept: bool) -> str:
     """Release the apply's backups now that the KEEP's fate is settled.
 
     Integrate defers this for a pre-applied publication because only the commit
-    here makes it durable: finalizing earlier would delete the pod-side backups
-    a failed commit still needs.
+    here makes it durable: finalizing earlier would delete the apply backups a
+    failed commit still needs.
     """
     from ..actions.executors._kernel_agent_tool import _maybe_finalize_kernel_patch, _maybe_revert_kernel_patch
 
@@ -435,7 +435,7 @@ class _ControllerIntegration:
         # A KEEP is only durable once HEAD carries it, so ask Git rather than the note.
         keep_commit = _head_commit(repo)
         if not committed or not keep_commit or keep_commit == head_before:
-            # Pods, compiled artifacts and the JIT tree come back from the apply
+            # Compiled artifacts and the JIT tree come back from the apply
             # manifest first; the local worktree is reversed after, because its
             # own backup holds the patched bytes.
             settled = _settle_apply_manifest(validation, kept=False) + _revert_note(repo, publication.patch_path)

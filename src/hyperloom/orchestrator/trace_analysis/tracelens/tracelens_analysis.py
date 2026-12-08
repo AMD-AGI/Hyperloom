@@ -74,11 +74,9 @@ from .._trace_inputs import (
 )
 from ._trace_split import (
     STEADY_STATE_MODES,
-    UNSPLIT_MODE,
     TraceSplitJob,
     default_split_num_steps,
     run_trace_split,
-    use_unsplit_trace,
 )
 
 from ._tracelens_checkout import (
@@ -579,9 +577,6 @@ def _add_chunk_selection_args(parser: argparse.ArgumentParser) -> None:
             "chunk carries the real GEMM / attention kernels. "
             "Switch to 'decode_only' when you specifically want the "
             "longest pure-decode region (decode-perf comparison runs). "
-            "'decode_only_or_generic' takes the decode-only chunk, else the "
-            "generic one (PD decode servers); 'unsplit' analyses the whole "
-            "trace without splitting it (PD prefill servers). "
             "May also be set via env "
             "INFERENCE_OPTIMIZER_STEADY_STATE_MODE so the coordinator "
             "can re-issue roofline with a different mode after a "
@@ -750,10 +745,8 @@ def _preflight_trace_input(run: AnalysisRun, trace_input: Path, trace_files: lis
 
 
 def _split_steady_state(run: AnalysisRun, job: TraceSplitJob) -> Path:
-    """Split the analysed trace and return the steady-state chunk the perf report reads; an unsplit run reads it whole."""
+    """Split the analysed trace and return the steady-state chunk the perf report reads."""
     args = run.args
-    if args.steady_state_mode == UNSPLIT_MODE:
-        return use_unsplit_trace(run, job.analysis_trace_path, job.split_dir)
     cli_trace_path, split_meta = run_trace_split(args, job, run.log_path, run.trace_health_warnings)
     run.run_meta["split"].update(split_meta)
     run.run_meta["selection"].update(
