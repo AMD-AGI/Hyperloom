@@ -32,6 +32,24 @@ its default.
 | `HYPERLOOM_MEASUREMENT_STORE` | unset (off) | Directory that records every decision round that REVERTed on performance, across sessions. A later variant whose exact launch REVERTed before is dropped (`measured_revert_before`) instead of measured again. A KEEP, an accuracy REVERT (`accuracy_drop` / `accuracy_unavailable`) and a failed round are never recorded, so they are always measured. The key covers the model, engine, GPU, workload signature, benchmark block, inherited args, warm or cold decision protocol, grading axis, KEEP threshold, image digest, engine / ROCm / aiter versions, the stack, the variant, the launch envs, and the content of every kernel overlay on `PYTHONPATH`. A launch is never keyed, and so always measured, when the image digest or engine version is unknown, a runtime override is in effect, or an overlay cannot be hashed. Safe to share between sessions; writes are atomic. |
 | `HYPERLOOM_MEASUREMENT_MAX_AGE_DAYS` | `14` | Records older than this many days are ignored. Negative values are treated as `0`, which ignores every record. |
 
+### Multi-branch sessions
+
+`hyperloom-multibranch run` reads and files the same store (see
+[Running a Hyperloom multi-branch session](../../how-to/run-multibranch.md#environment)). Its rule gate files an
+explore it records only for speed and that measured no faster than its parent (a gain at or below 0%), when every
+refusal it carries is a speed gate and its accuracy did not fail; a defect, a checkpoint stop, an accuracy failure or a
+correctness fix is not filed. The key is the run's workload (model, framework, TP, EP, concurrency, precision, GPU type,
+ISL / OSL / dataset / max model length or the AgentX window and objective), the digest of the session's frozen base
+launch, the digests of the parent's and the candidate's recipes, and the request's concurrency and attachments. The
+session's bar is not in the key: every session draws its own from its baselines' spread, and a gain at or below 0% is
+below all of them. Acceptance then refuses an explore the store holds a fresh record of with the code
+`reverted_before`, before anything is queued, naming the gain, the verdict and the request and session that measured
+it. Records of the two flows have different keys, so one flow never refuses on the other's.
+
+The projection below is not used by multi-branch sessions: the levers it prices (TP / EP / PP, `CONC`, ISL / OSL) are
+fixed for a whole multi-branch session, the changes its specialists make (patches, kernels, other flags) are ones it
+cannot price, and an explore is submitted on its own, so there is no round to rank.
+
 ## Projection (InferaSim)
 
 Projects the stack and each variant with InferaSim and compares the two

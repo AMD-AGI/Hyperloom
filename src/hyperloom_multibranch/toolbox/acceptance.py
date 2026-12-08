@@ -6,7 +6,8 @@
 Steps: the request validates (done by its constructor, plus the toolbox's own: no preset ``request_id``, a
 ``retest_of`` that names an accepted request, a PROFILE that no live profile already covers); the parent recipe is read
 from the experiment repository, and an explore of a specialist branch names that branch's head; the delta applies,
-changes an explore's parent recipe, keeps the weight precision of the session's root recipe, spells every flag as a
+changes an explore's parent recipe, was not found no faster than its parent by an earlier session under the same
+conditions (``HYPERLOOM_MEASUREMENT_STORE``), keeps the weight precision of the session's root recipe, spells every flag as a
 launch can carry it, and the environment compiles; the measurement surface matches the canonical one, and a test that
 carries the accuracy evaluation serves a context that evaluation can run in. Compile, points, surface and the
 evaluation's context come from hosted measurement (``hyperloom.measure``) through the one :class:`MeasurementPlanner`
@@ -40,6 +41,7 @@ from hyperloom_multibranch.contracts.blackboard.vocab import INTEGRATION_BRANCH
 from hyperloom_multibranch.contracts.repo import ExperimentRepo
 from hyperloom_multibranch.contracts.toolbox import RequestRejected, WorkloadKind
 from hyperloom_multibranch.frameworks import framework_traits
+from hyperloom_multibranch.rulegate.past_reverts import PastReverts
 from hyperloom_multibranch.toolbox.agentx_checkpoint import CheckpointReferences
 from hyperloom_multibranch.toolbox.check_triggers import blob_patch_files, no_patch_files
 from hyperloom_multibranch.toolbox.long_context import LongContextSetup, ServedLongContext, launch_served_context
@@ -62,6 +64,7 @@ from inference_suite.contracts.launch import unlaunchable_flags
 ONLINE_TUNING_CODE = "online_tuning_unsupported"
 CONTEXT_BELOW_EVAL_CODE = "context_below_eval"
 NO_EFFECTIVE_CHANGE_CODE = "no_effective_change"
+REVERTED_BEFORE_CODE = "reverted_before"
 DELTA_NOT_APPLICABLE_CODE = "delta_not_applicable"
 PARENT_NOT_HEAD_CODE = "parent_not_head"
 QUALITY_REFERENCE_MISSING_CODE = "quality_reference_missing"
@@ -307,6 +310,10 @@ class AcceptanceSetup:
 
     ``checkpoint`` is an AgentX session's checkpoint (:mod:`.agentx_checkpoint`): the tests it judges carry it, with
     their parent's reference. ``None`` (an InferenceX session's) judges none.
+
+    ``past_reverts`` is the measurement store as this session reads it
+    (:mod:`~hyperloom_multibranch.rulegate.past_reverts`): an explore it holds is refused as ``reverted_before``.
+    ``None`` (no ``HYPERLOOM_MEASUREMENT_STORE``) refuses none.
     """
 
     repo: ExperimentRepo
@@ -318,6 +325,7 @@ class AcceptanceSetup:
     explore_accuracy: bool = True
     aiter_builds_missing: str | None = None
     checkpoint: CheckpointReferences | None = None
+    past_reverts: PastReverts | None = None
 
 
 @dataclass(frozen=True)
@@ -351,6 +359,7 @@ class Acceptance:
         self._explore_accuracy = setup.explore_accuracy
         self._aiter_builds_missing = setup.aiter_builds_missing
         self._checkpoint = setup.checkpoint
+        self._past_reverts = setup.past_reverts
         self._root: tuple[str, LaunchConfig] | None = None
 
     def with_required_accuracy(self, request: TestRequest) -> TestRequest:
@@ -390,6 +399,7 @@ class Acceptance:
         self._check_fake_gain(recipe, candidate)
         if not replay:
             _check_explore_changes_the_parent(recipe, candidate, request)
+            await self._check_not_reverted_before(request, recipe)
             _check_online_tuning(candidate)
             _check_weight_precision(*await self._root_launch(), candidate)
             _check_launch_flags(candidate)
@@ -431,6 +441,23 @@ class Acceptance:
             replace(accepted, long_context=plan)
             if plan is not None and isinstance(accepted, AcceptedMeasurement)
             else accepted
+        )
+
+    async def _check_not_reverted_before(self, request: TestRequest, parent: Recipe) -> None:
+        """Refuse an explore an earlier session, under this one's conditions, found no faster than its parent and
+        reverted: measuring it again would reach the same verdict. The refusal holds for every submit of the change."""
+
+        if self._past_reverts is None or request.purpose is not Purpose.EXPLORE:
+            return
+        found = await asyncio.to_thread(self._past_reverts.find, request, parent)
+        if found is None:
+            return
+        raise RequestRejected(
+            f"this change on commit {request.parent_commit} was measured at {found['gain_pct']:+.2f}% against the "
+            f"same parent recipe, {found['verdict']}, by request {found['request_id']} of session "
+            f"{found['session_id']} at {found['ts']}, under this session's workload and base launch, and reverted; "
+            "measuring it again would reach the same verdict, so every submit of it is refused: try another change",
+            REVERTED_BEFORE_CODE,
         )
 
     def _check_profile_exists(self, request: TestRequest, recipe_digest: str) -> None:

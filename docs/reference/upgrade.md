@@ -436,6 +436,18 @@ sets `AITER_JIT_DIR` itself, say). To deploy:
    cold and refuses `csrc` patches. See
    [the hosted guide](../how-to/hosted-multibranch-new-cluster.md).
 
+### Optional: a multi-branch session reads and files the measurement store
+
+`HYPERLOOM_MEASUREMENT_STORE` was read only by `hyperloom optimize`. A
+`hyperloom-multibranch run` session with it set now files every explore its rule
+gate reverted for speed at or below 0% gain, and refuses one an earlier session
+filed under the same conditions (`submit_test` answers `RequestRejected` with the
+new code `reverted_before`) instead of measuring it again. Unset, nothing
+changes. A caller that lists the acceptance codes (`REJECTION_CODES`) sees the
+new one. Records are now written with a temporary file of their own and, below
+shared storage, group-writable directories, so sessions of several accounts of
+one group can share a store.
+
 ## Upgrading from 1.2.0
 
 ### Required: finish sessions started by 1.2.0 before upgrading

@@ -44,10 +44,11 @@ import os
 import shutil
 import subprocess
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from functools import cache, partial
 from typing import TYPE_CHECKING, ClassVar, Protocol
 
+from hyperloom.common import measurement_store
 from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV
 from inference_suite.contracts import AGENTX_DEFAULT_DURATION_SEC
 from hyperloom_common.llm.llm_config import provider_model_defaults, resolve_agent_backend, resolve_forge_llm_model
@@ -74,6 +75,7 @@ from hyperloom_multibranch.blackboard.rsi.session import session_menus
 from hyperloom_multibranch.blackboard.knowledge.recall import ExperienceReader
 from hyperloom_multibranch.repo.git_repo import GitExperimentRepo
 from hyperloom_multibranch.rulegate.gate import RuleGate
+from hyperloom_multibranch.rulegate.past_reverts import PastReverts
 from hyperloom_multibranch.rulegate.regression import RegressionSet, ReproRunner
 from hyperloom_multibranch.rulegate.rules import AgentXRule, InferenceXRule, Rule, ScriptableRule
 from hyperloom_multibranch.rulegate.service import GateService
@@ -423,8 +425,7 @@ def local_peers(host: MeasurementHost, sessions: SpecialistSessions, setup: Peer
     base, setup = server_base(frozen.launch), replace(setup, agent_launch=served_launch(frozen, setup.agent_launch))
     native = native_trees(os.environ)
     repo = GitExperimentRepo(layout.repo, setup.blobs, native=native)
-    canonical_dir = layout.toolbox / CANONICAL_DIR
-    toolbox = _toolbox(host, setup, repo, _canonical(canonical_dir, workload, host, frozen.launch), card)
+    toolbox = _toolbox(host, setup, repo, frozen.launch, card)
     reviews = _option_reviews(frozen.launch, toolbox, layout.toolbox)
     served = SpecialistToolOptions(
         option_reviews=reviews, native_server=native_component(workload.framework) is not None, workload=workload.kind
@@ -448,13 +449,13 @@ def local_peers(host: MeasurementHost, sessions: SpecialistSessions, setup: Peer
     announce_launch_isolation(isolation)
     leases = _lend_dev_sandboxes(mcp, setup, toolbox, runtime_blackboard, sandboxes)
     tokens = McpSpecialistTokens(mcp)
-    rendered = canonical_dir / RENDERED_CANONICAL
+    rendered = layout.toolbox / CANONICAL_DIR / RENDERED_CANONICAL
     wiring = SessionWiring(
         setup, repo, tokens, runtime_blackboard, briefs, toolbox, leases, rendered, native, sandboxes.agents, base
     )
     built = sessions(wiring)
     register_worktree_tools(mcp, repo=repo, worktrees=built.worktrees)
-    gate = RuleGate(gate_blackboard, repo, setup.desk, toolbox)
+    gate = RuleGate(gate_blackboard, repo, setup.desk, toolbox, _past_reverts(setup, frozen.launch))
     register_blocked_tools(mcp, blocked=BlockedCandidates(gate_blackboard, gate), home=asyncio.get_running_loop())
     register_fix_tools(mcp, attachments=toolbox)
     runner = ReproRunner(toolbox, gate_blackboard, toolbox)
@@ -547,12 +548,13 @@ def _publish_session_card(backend: ToolboxBackend, workload: Workload) -> GpuCar
 
 
 def _toolbox(
-    host: MeasurementHost, setup: PeerSetup, repo: ExperimentRepo, canonical: CanonicalMeasurement, card: GpuCard
+    host: MeasurementHost, setup: PeerSetup, repo: ExperimentRepo, base: BaseLaunch, card: GpuCard
 ) -> RealToolbox:
-    """The session's toolbox on ``host``'s backend, every test's points rendered from ``canonical``, the session's
-    canonical measurement, and compiled from the session's blob store; every instruction sheet names ``card``. A plain
-    explore runs no accuracy evaluation: the rule gate judges it on throughput, and the confirm that follows a
-    candidate runs the evaluation."""
+    """The session's toolbox on ``host``'s backend, every test's points rendered from the session's canonical
+    measurement on its frozen ``base`` launch, and compiled from the session's blob store; every instruction sheet names
+    ``card``. A plain explore runs no accuracy evaluation: the rule gate judges it on throughput, and the confirm that
+    follows a candidate runs the evaluation. An explore the measurement store holds is refused
+    (:func:`_past_reverts`)."""
 
     from hyperloom.measure.compile import EnvironmentCompiler
     from hyperloom.measure.hosted_spec import SpecContext
@@ -571,6 +573,7 @@ def _toolbox(
         blob_root=str(setup.blobs.root),
         card=card,
     )
+    canonical = _canonical(layout.toolbox / CANONICAL_DIR, workload, host, base)
     quality = session_quality_reference(layout.toolbox, workload.kind)
     planner = HostedPlanner(compiler, canonical, layout.toolbox / POINTS_DIR, quality)
     blackboard = LocalBlackboard(layout.blackboard, Writer(Role.TOOLBOX, TOOLBOX_WRITER))
@@ -578,9 +581,25 @@ def _toolbox(
     if workload.kind is WorkloadKind.AGENTX:
         checkpoint = CheckpointReferences(setup.agentx_early_stop, workload.agentx_objective, blackboard)
     acceptance = AcceptanceSetup(
-        repo, planner, image.digest, workload_kind=workload.kind, explore_accuracy=False, checkpoint=checkpoint
+        repo,
+        planner,
+        image.digest,
+        workload_kind=workload.kind,
+        explore_accuracy=False,
+        checkpoint=checkpoint,
+        past_reverts=_past_reverts(setup, base),
     )
     return host.backend.toolbox(setup, blackboard, acceptance, spec)
+
+
+def _past_reverts(setup: PeerSetup, base: BaseLaunch) -> PastReverts | None:
+    """The measurement store as the session files and reads it, under the workload the run names and the digest of
+    its frozen ``base`` launch; ``None`` unless ``HYPERLOOM_MEASUREMENT_STORE`` names a directory."""
+
+    if not measurement_store.store_enabled():
+        return None
+    conditions = {"workload": asdict(setup.workload), "base_launch": base.digest()}
+    return PastReverts(setup.layout.session_id, conditions)
 
 
 def _specialist_briefs(setup: PeerSetup, repo: GitExperimentRepo) -> SessionBriefs:

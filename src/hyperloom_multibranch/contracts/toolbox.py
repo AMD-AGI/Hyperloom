@@ -92,6 +92,7 @@ REJECTION_CODES = (
     "profile_exists",  # a PROFILE of this commit and recipe is already queued, running or measured: ``existing_request_id``
     "empty_delta",  # an explore test whose delta changes nothing
     "no_effective_change",  # an explore test whose candidate recipe equals its parent's: the delta restates the parent
+    "reverted_before",  # an explore test an earlier measurement under the same conditions found no faster than its parent
     "upstream_label_unsupported",  # a delta moves the upstream_ref or upstream_repo of a component the parent has
     "online_tuning_unsupported",  # the candidate runs TunableOp with tuning on: its test never ends in a bounded time
     "context_below_eval",  # an accuracy test whose launch serves less context than its evaluation runs in (every request answers 400)

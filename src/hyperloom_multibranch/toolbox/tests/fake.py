@@ -40,6 +40,7 @@ from hyperloom_multibranch.contracts.toolbox import (
     WorkloadKind,
 )
 from hyperloom_multibranch.contracts.gate import ResultUnverified
+from hyperloom_multibranch.rulegate.past_reverts import PastReverts
 from hyperloom_multibranch.toolbox.attempts import MeasurementRefused, TestJob, carries_request_classes
 from hyperloom_multibranch.toolbox.tests.fake_model import (
     AttemptOutcome,
@@ -263,7 +264,8 @@ class FakeWiring:
     record ports and ``workload_kind`` is the campaign's workload. ``builds`` drives the native builds a test waits
     for (a :class:`~hyperloom_multibranch.toolbox.tests.fake_builds.FakeBuildDriver`); without one
     no test needs any. ``clock`` is the clock the toolbox reads, the session's when a session drives it, so the branch
-    deadlines it is given are on its base; without one it reads the executor's virtual clock.
+    deadlines it is given are on its base; without one it reads the executor's virtual clock. ``past_reverts`` is the
+    measurement store acceptance refuses an explore it holds from; without one it refuses none.
     """
 
     parent_exists: Callable[[str], bool] | None = None
@@ -274,6 +276,7 @@ class FakeWiring:
     repo: ExperimentRepo | None = None
     builds: BuildDriver | None = None
     clock: Callable[[], float] | None = None
+    past_reverts: PastReverts | None = None
 
 
 class FakeToolbox(RealToolbox):
@@ -320,6 +323,7 @@ class FakeToolbox(RealToolbox):
             _NoPlanner(),
             self.config.image_digest,
             wiring.workload_kind,
+            past_reverts=wiring.past_reverts,
         )
         tuning = ToolboxTuning(
             policy=self._policy(self.config.default_k),

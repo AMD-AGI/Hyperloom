@@ -29,6 +29,7 @@ from hyperloom_multibranch.contracts.blackboard.records import JudgementWrite, L
 from hyperloom_multibranch.contracts.blackboard.vocab import Conclusion, LineageKind
 from hyperloom_multibranch.contracts.repo import BranchMoved, ExperimentRepo
 from hyperloom_multibranch.rulegate.decision import Action, decide
+from hyperloom_multibranch.rulegate.past_reverts import PastReverts, reverted_for_speed
 from hyperloom_multibranch.rulegate.regression import CaseRegistry, FixProof, register_case
 
 logger = logging.getLogger(__name__)
@@ -75,6 +76,7 @@ class RuleGate:
 
     A commit, a fork and a repair first re-verify every result behind the judgement with ``verifier``; one that does
     not re-verify is recorded ``UNVERIFIED`` and its :class:`ResultUnverified` raised, with nothing landed or asked.
+    With ``reverts``, a candidate recorded only and reverted for speed is filed there too, for later sessions.
 
     As :class:`~hyperloom_multibranch.contracts.fork.ReservedBranches` it keeps, in memory, each fork and repair the
     scheduler reserved a branch for, until it lands the fork or records the void. Asking, landing and voiding take
@@ -82,12 +84,18 @@ class RuleGate:
     """
 
     def __init__(
-        self, blackboard: GateWriter, repo: ExperimentRepo, scheduler: ForkAdmissionService, verifier: ResultVerifier
+        self,
+        blackboard: GateWriter,
+        repo: ExperimentRepo,
+        scheduler: ForkAdmissionService,
+        verifier: ResultVerifier,
+        reverts: PastReverts | None = None,
     ) -> None:
         self._blackboard = blackboard
         self._repo = repo
         self._scheduler = scheduler
         self._verifier = verifier
+        self._reverts = reverts
         self._lock = asyncio.Lock()
         self._reserved: dict[str, _Reserved] = {}
 
@@ -113,6 +121,7 @@ class RuleGate:
                 return Action.RECORD_ONLY
         elif action is Action.RECORD_ONLY:
             await self._record(request, judgement)
+            await self._file_revert(request, judgement)
         elif action is Action.DIAGNOSE:
             await self._blackboard.write_judgement(
                 JudgementWrite(request.request_id, judgement, Conclusion.DIAGNOSIS_PENDING)
@@ -254,6 +263,12 @@ class RuleGate:
         except ResultUnverified:
             await self._blackboard.write_judgement(JudgementWrite(request.request_id, judgement, Conclusion.UNVERIFIED))
             raise
+
+    async def _file_revert(self, request: TestRequest, judgement: Judgement) -> None:
+        if self._reverts is None or not reverted_for_speed(judgement):
+            return
+        parent = await self._repo.read_recipe(request.parent_commit)
+        await asyncio.to_thread(self._reverts.record, request, judgement, parent)
 
     async def _record(self, request: TestRequest, judgement: Judgement) -> TestRecord:
         return await self._blackboard.write_judgement(
