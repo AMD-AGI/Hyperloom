@@ -729,10 +729,22 @@ this session expects of you, not only server settings{kernels}.{knobs}{upstream}
 _CHECKOUT_KERNELS = ": {component}'s GPU kernels are in {dirs}"
 _CHECKOUT_KNOBS = """ When start_analysis lists knob_tune, it sweeps a compile-time launch parameter of those kernels \
 over builds of the commit, and analysis_result with its job id returns the patch forcing the values that won (a \
-request that names no knob is refused with the knobs it takes): commit it on your branch and test it."""
+request that names no knob is refused with the knobs it takes): commit it on your branch and test it. Aim it at the \
+kernels that hold the most time of a step: the time its default build gives a weight type and column count at one \
+weight shape of your model, divided by the copies a case multiplies and multiplied by the weights of that type and \
+shape the step's passes of that column count read, is that kernel's time per step. Measure the alternatives of a \
+launch parameter with it before you write them as a source change."""
 _CHECKOUT_UPSTREAM = """ When start_analysis lists upstream_pr_search, search {component}'s pull requests with it \
 (repo_url https://github.com/{repo}) before you write a change: a PR that already does it is the change to start \
-from, and the search shows you its number and title, not its diff."""
+from, and the search shows you its number and title, not its diff. \
+Search once for each large line of your step budget, in the words of the mechanism (the operation, the model \
+feature, the backend), and for a kernel change also in the words this session's evidence uses for the GPU backend the \
+server runs and for this card's architecture (the server's log, the per-architecture branches of the kernels). When a \
+result says its list is cut, search again with fewer, more specific words. Judge a pull request by its diff, not its \
+title, which can name another architecture than the code gates. For each hit whose change is on a path this launch \
+runs, check that your worktree lacks the change, write it as a source change with any setting that enables it, and \
+test it. Record each pull request's verdict with blackboard_learn (already in the checkout, ported, or not on this \
+launch's path) so no branch reads it twice."""
 _CHECKOUT_CARRIED = """the result of every finished test of your branch carries them as timing_lines (test_result, \
 wait_test), each led by its log's path, and so does the result of every baseline test of the session, which measured \
 the session's root and which any branch reads (blackboard_search for baseline lists each as "test <request id> on \
@@ -741,34 +753,6 @@ _CHECKOUT_LOGS = """in directories below the one a test of your branch lands in 
 result names as output_dir, relative to {test_outputs}"""
 _CHECKOUT_REVIEW = """ Record your verdict on each unset option with option_review; a test that changes server \
 arguments is refused as options_unreviewed until your branch's review covers them all."""
-
-
-#: How the levers of a server built from its checkout are worked: a method and the evidence it asks for, never an
-#: option, a file or a constant, since which one pays is what the branch finds.
-_CHECKOUT_LEVERS = """
-Server options: for a numeric option the launch already sets, measure the nearest value on each side of the launch's \
-value before you call the launch's value best: one distant value says nothing about its neighbours.
-Upstream pull requests: where start_analysis lists upstream_pr_search, search once for each large line of your step \
-budget, in the words of the mechanism (the operation, the model feature, the backend), and for a kernel change also \
-in the words this session's evidence uses for the GPU backend the server runs and for this card's architecture (the \
-server's log, the per-architecture branches of the kernels). When a result says its list is cut, search again with \
-fewer, more specific words. Judge a pull request by its diff, not its title, which can name another architecture than \
-the code gates. For each hit whose change is on a path this launch runs, check that your worktree lacks the change, \
-write it as a source change with any setting that enables it, and test it. Record each pull request's verdict with \
-blackboard_learn (already in the checkout, ported, or not on this launch's path) so no branch reads it twice.
-GPU backend kernels: the kernels in the directories named above run on every decode step. Aim at the kernels that \
-hold the most time of a step: where start_analysis lists knob_tune, the time its default build gives a weight type \
-and column count at one weight shape of your model, divided by the copies a case multiplies and multiplied by the \
-weights of that type and shape the step's passes of that column count read, is that kernel's time per step. Read \
-how each kernel that this model's weight format takes is launched for this card's architecture: the constants and \
-the branches chosen per architecture. Where one was chosen for another card or shape than this workload's, measure \
-the alternatives, with knob_tune where start_analysis lists it, else as a source change with a one-time log line on \
-the path.
-Auxiliary model files: test each other build of an auxiliary file as the launch's auxiliary model, then measure \
-again, on the file that won, the settings that depend on it: the best settings move with the file.
-Host work between GPU launches: read the host side of the decode loop, put one-time timing log lines around its \
-stages in a test, and remove or move the largest: first with an option the server already has for that stage, else \
-with a source change."""
 
 
 def _checkouts(components: Sequence[str], test_outputs: Path | None) -> str:
@@ -780,7 +764,7 @@ def _checkouts(components: Sequence[str], test_outputs: Path | None) -> str:
     if (inventory := inventory_path(test_outputs)) is not None:
         written = read_inventory(inventory)
         options = OptionList(inventory, len(written.options), len(written.unset))
-    return "".join(_checkout(component, test_outputs, options) for component in sorted(components)) + _CHECKOUT_LEVERS
+    return "".join(_checkout(component, test_outputs, options) for component in sorted(components))
 
 
 def _checkout(component: str, test_outputs: Path, options: OptionList | None) -> str:
@@ -999,7 +983,7 @@ def prompt_versions() -> dict[str, str]:
     agentx = (text for objective in AgentXObjective for text in astuple(_agentx_grading(objective)))
     agentx = (*agentx, _AGENTX_WAIT_SLOTS)
     checkout = (_CHECKOUT, _CHECKOUT_KERNELS, _CHECKOUT_KNOBS, _CHECKOUT_UPSTREAM, _CHECKOUT_REVIEW)
-    checkout = (*checkout, _CHECKOUT_LEVERS, _FIRST_IDEA_CHECKOUT, _UNPROFILED)
+    checkout = (*checkout, _FIRST_IDEA_CHECKOUT, _UNPROFILED)
     discovery = (_CHECKOUT_CARRIED, _CHECKOUT_LOGS, *DISCOVERY_TEXTS)
     settings = (_DEV_SANDBOX, _NATIVE, *checkout, *discovery, _REFERENCES, _BASE, *_HOLDS.values(), *agentx)
     settings += (*astuple(_scriptable_grading()), _SCRIPTABLE_LEVERS)

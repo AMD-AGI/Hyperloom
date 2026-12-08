@@ -374,7 +374,6 @@ def test_each_prompt_is_versioned_by_its_own_text(monkeypatch):
         ("_LEASE_WAKE", lambda text: text + " One more rule.", "specialist_launch"),
         ("_UNPROFILED", lambda text: text + " One more rule.", "specialist_role"),
         ("_CHECKOUT_REVIEW", lambda text: text + " One more rule.", "specialist_role"),
-        ("_CHECKOUT_LEVERS", lambda text: text + " One more rule.", "specialist_role"),
         ("_FIRST_IDEA_CHECKOUT", lambda text: text + " One more rule.", "specialist_role"),
         ("_WAIT_WAKE", lambda text: text + " One more rule.", "specialist_launch"),
     ],
@@ -476,7 +475,6 @@ def test_the_role_tells_a_specialist_of_a_checkout_built_framework_which_trees_i
     assert "llamacpp's source: your worktree holds the llamacpp repository" in prompt
     assert "ggml/, src/, include/, common/, tools/server/. Only these trees are yours to change" in prompt
     assert "CMakeLists.txt" in prompt and "pending_build" in prompt and "worktree_check does not apply" in prompt
-    assert prompts._CHECKOUT_LEVERS in role_prompt(WORKLOAD, server=server)
     assert "llamacpp's source" not in role_prompt(WORKLOAD)
 
 
