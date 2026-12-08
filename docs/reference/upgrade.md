@@ -104,10 +104,10 @@ or reading a removed attribute fails with `TypeError` or `AttributeError`.
   `session_direction` and `direction_name`, and `SpecialistRuntime` no longer
   takes `directions=`.
 - `hyperloom_multibranch.scheduling.judge.coverage_floor`, `JudgeView.undealt`,
-  `JudgeDecision.unfocused` and `SpecialistLifecycle.undealt_directions` are
-  gone. The judge's state no longer carries `undealt_directions`, and a judge
-  row of `MB-scheduling/MB-decisions.jsonl` no longer carries
-  `detail.unfocused`.
+  `JudgeDecision.unfocused`, `SpecialistLifecycle.undealt_directions` and
+  `BranchTask.focus` are gone. The judge's state no longer carries
+  `undealt_directions`, and a judge row of `MB-scheduling/MB-decisions.jsonl`
+  no longer carries `detail.unfocused`.
 - An EXHAUSTED branch-log record no longer has a `direction` key:
   `Exhausted.direction` is gone, and a record written with the key still
   reads, the key ignored. `exhausted_records` is gone: use `latest_exhausted`.
