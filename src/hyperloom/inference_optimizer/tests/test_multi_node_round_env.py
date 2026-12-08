@@ -24,6 +24,7 @@ from hyperloom.orchestrator.actions.executors.baseline import BaselineExecutor
 from hyperloom.orchestrator.kernel import _integrate_rebaseline
 from hyperloom.orchestrator.state import base_launch
 from hyperloom.orchestrator.state.base_launch import ServerBase
+from hyperloom.orchestrator.state.shared_state import SharedState
 from inference_suite.recipe.defaults import default_table
 
 _TABLE_ROW = default_table().row("vllm", "gfx950")
@@ -235,7 +236,8 @@ async def test_a_cpp_itfs_rebaseline_rebuilds_aiter_on_the_ranks_and_not_in_the_
     launches = _infera_cluster(monkeypatch)
     monkeypatch.delenv("AITER_REBUILD", raising=False)
     monkeypatch.setenv("FRAMEWORK", "sglang")
-    monkeypatch.setenv("TP", "8")
+    SharedState(tp=8).save(tmp_path)
+    monkeypatch.setenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", str(tmp_path))
 
     async def _rebaseline(*_args, **_kwargs):
         return {"status": "failed"}

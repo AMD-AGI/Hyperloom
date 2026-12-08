@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import shlex
 from typing import Any
 
@@ -127,24 +126,13 @@ def change_items(
     return frozenset(items)
 
 
-def workload_signature(
-    *,
-    conc: int | str | None = None,
-    isl: int | str | None = None,
-    osl: int | str | None = None,
-    precision: str | None = None,
-    tp: int | str | None = None,
-) -> str:
-    """Return a stable 12-char digest of the workload contract."""
+def workload_signature(state: Any) -> str:
+    """Return a stable 12-char digest of the workload contract ``state`` (the session's state) records."""
     # ``benchmark_mode`` is in the digest so an AgentX and a synthetic session with the same CONC/TP never collide.
     benchmark_mode = "agentx" if agentx_enabled() else "synthetic"
     fields = {
         "benchmark_mode": benchmark_mode,
-        "conc": str(conc if conc is not None else os.environ.get("CONC", "")).strip(),
-        "isl": str(isl if isl is not None else os.environ.get("ISL", "")).strip(),
-        "osl": str(osl if osl is not None else os.environ.get("OSL", "")).strip(),
-        "precision": str(precision if precision is not None else os.environ.get("PRECISION", "")).strip(),
-        "tp": str(tp if tp is not None else os.environ.get("TP", "")).strip(),
+        **{name: str(getattr(state, name)).strip() for name in ("conc", "isl", "osl", "precision", "tp")},
     }
     payload = json.dumps(fields, sort_keys=True, separators=(",", ":"))
     return hashlib.sha1(payload.encode("utf-8"), usedforsecurity=False).hexdigest()[:12]

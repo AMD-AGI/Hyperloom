@@ -39,7 +39,7 @@ def _fixed_profile(framework: str) -> dict:
     bench = yaml.safe_load(source.read_text(encoding="utf-8"))["benchmark"]
     bench["model"] = "Qwen/Qwen3-0.6B"
     bench["envs"].update({"TP": 1, "CONC": 4, "ISL": 256, "OSL": 8192})
-    prepare_profile(bench, bench["envs"])
+    prepare_profile(bench, bench["envs"], profile_osl=0)
     return bench
 
 
@@ -99,8 +99,7 @@ def test_native_and_fixed_profiles_do_not_share_launch_controls(tmp_path, framew
 
 @pytest.mark.parametrize("framework", ["sglang", "vllm"])
 @pytest.mark.parametrize("detailed", [False, True])
-def test_native_profile_preserves_explicit_capture_settings(tmp_path, monkeypatch, framework, detailed):
-    monkeypatch.setenv("PROFILE_OSL", "3")
+def test_native_profile_preserves_explicit_capture_settings(tmp_path, framework, detailed):
     requested = {
         "enabled": False,
         "num_steps": 80,
@@ -198,7 +197,7 @@ def test_fixed_setup_preserves_request_options_and_capture_window(monkeypatch):
         "OSL": 512,
         "PROFILE_EXTRA_BODY": json.dumps({"detailed_annotations": False, "client_option": "retained"}),
     }
-    prepare_profile({"framework": "sglang", "model": "Qwen/Qwen3-0.6B"}, envs)
+    prepare_profile({"framework": "sglang", "model": "Qwen/Qwen3-0.6B"}, envs, profile_osl=0)
     assert json.loads(envs["PROFILE_EXTRA_BODY"]) == {
         "detailed_annotations": False,
         "client_option": "retained",

@@ -7,25 +7,15 @@ from __future__ import annotations
 
 from typing import Any
 
-from hyperloom_common.env import env_int
-
 #: SharedState fields that describe the served workload's parallelism and traffic shape.
 WORKLOAD_SHAPE_FIELDS: tuple[str, ...] = ("tp", "ep", "conc", "isl", "osl", "max_model_len")
 
 
 def workload_shape_tags(state: Any) -> dict[str, Any]:
-    """Return the session's workload-shape tags, omitting unset values.
-
-    ``ep`` falls back to the ``EP`` environment variable for callers that never
-    set it on the state.
-    """
+    """Return the session's workload-shape tags, omitting unset values."""
     tags: dict[str, Any] = {}
     for field in WORKLOAD_SHAPE_FIELDS:
         value = getattr(state, field, None)
         if value not in (None, "", 0):
             tags[field] = value
-    if "ep" not in tags:
-        ep = env_int("EP")
-        if ep > 0:
-            tags["ep"] = ep
     return tags

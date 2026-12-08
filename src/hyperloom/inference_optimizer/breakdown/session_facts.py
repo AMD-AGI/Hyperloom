@@ -11,6 +11,7 @@ paths read.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from typing import Any, Mapping
 
 ARCHITECTURE_FIELDS = (
@@ -127,4 +128,4 @@ def workload_signature(config: Mapping[str, Any]) -> str:
         workload_signature as digest,
     )
 
-    return digest(**{name: value for name, value in fields.items() if value is not None})
+    return digest(SimpleNamespace(**{name: "" if value is None else value for name, value in fields.items()}))

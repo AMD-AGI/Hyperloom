@@ -93,6 +93,8 @@ it.
 - **`RANDOM_RANGE_RATIO` and `PORT` reach a round only as `--extra-env` pins.** **Breaking:** a plain `export`
   of either is no longer laid over the rendered point, and a grid variant no longer lays the exported
   `TP`/`CONC`/`ISL`/`OSL`/`MAX_MODEL_LEN`/`PRECISION` over the point it was rendered from.
+- **`PROFILE_OSL` is no longer read.** **Breaking:** the profile's output length comes from `--profile-osl`, which
+  the session records; an exported `PROFILE_OSL` is ignored.
 - **Legacy `DEEPSEEK_*` input, `HYPERLOOM_LLM_MODE` and
   `CLAUDE_CODE_USE_VERTEX` are no longer read.** **Breaking:** a DeepSeek
   gateway is configured with `ANTHROPIC_*` / `OPENAI_*` like any other; the

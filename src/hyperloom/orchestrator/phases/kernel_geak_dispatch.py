@@ -351,7 +351,7 @@ class _GeakDispatchMixin:
     @staticmethod
     def _geak_device_fields(recipe_envs: Mapping[str, Any]) -> dict[str, Any]:
         gpu_pin = resolve_gpu_pin(recipe_envs=recipe_envs)
-        tp = coerce_tp(recipe_envs.get("TP"), os.environ.get("TP"))
+        tp = coerce_tp(recipe_envs.get("TP"))
         gpu_ids = _resolve_handoff_gpu_ids(gpu_pin=gpu_pin, tp=tp)
         space = _resolve_handoff_gpu_ids_space(gpu_pin=gpu_pin)
         if space == "none":

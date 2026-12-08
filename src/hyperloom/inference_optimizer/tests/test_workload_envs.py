@@ -460,7 +460,7 @@ def _profile_num_steps(bench) -> int:
 
 
 def test_profile_default_caps_steps_and_osl(monkeypatch, tmp_path):
-    # No PROFILE_OSL: capture capped at 128, profile OSL defaults to min(OSL, 1024).
+    # No --profile-osl: capture capped at 128, profile OSL defaults to min(OSL, 1024).
     clear_env(monkeypatch)
     src = write_config(tmp_path / "cfg.yaml", envs={"PROFILE": "1"})
     bench = materialize(src, tmp_path / "out", shape=dict(osl=8192, conc=64))
@@ -469,11 +469,10 @@ def test_profile_default_caps_steps_and_osl(monkeypatch, tmp_path):
 
 
 def test_profile_explicit_profile_osl_honored(monkeypatch, tmp_path):
-    # PROFILE_OSL overrides the profile OSL verbatim.
+    # The session's --profile-osl overrides the profile OSL verbatim.
     clear_env(monkeypatch)
-    monkeypatch.setenv("PROFILE_OSL", "512")
     src = write_config(tmp_path / "cfg.yaml", envs={"PROFILE": "1"})
-    bench = materialize(src, tmp_path / "out", shape=dict(osl=8192, conc=64))
+    bench = materialize(src, tmp_path / "out", shape=dict(osl=8192, conc=64, profile_osl=512))
     assert bench["envs"]["OSL"] == 512
     assert _profile_num_steps(bench) == 128
 
@@ -500,12 +499,11 @@ def test_profile_high_osl_low_conc_auto_lowers_osl(monkeypatch, tmp_path, caplog
 
 
 def test_profile_explicit_osl_over_cap_warns_not_lowered(monkeypatch, tmp_path, caplog):
-    # Explicit PROFILE_OSL whose steady floor exceeds the cap is honored as-is, but a warning is emitted.
+    # An explicit --profile-osl whose steady floor exceeds the cap is honored as-is, but a warning is emitted.
     clear_env(monkeypatch)
-    monkeypatch.setenv("PROFILE_OSL", "8192")
     src = write_config(tmp_path / "cfg.yaml", envs={"PROFILE": "1"})
     with caplog.at_level("WARNING"):
-        bench = materialize(src, tmp_path / "out", shape=dict(osl=1024, conc=4))
+        bench = materialize(src, tmp_path / "out", shape=dict(osl=1024, conc=4, profile_osl=8192))
     assert bench["envs"]["OSL"] == 8192  # not auto-lowered
     assert _profile_num_steps(bench) == 128
     assert any("above the profile cap" in r.message for r in caplog.records)

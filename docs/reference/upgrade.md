@@ -504,6 +504,7 @@ Pass `submit.sh --shared-mount <path>` or export `HL_SHARED_MOUNT`. Keep
   now takes PD split and TP/EP from that state first, so a session whose environment disagreed with it files new
   rows under another key.
 * An exported `RANDOM_RANGE_RATIO` or `PORT` no longer reaches the rendered rounds; pin it with `--extra-env`.
+* An exported `PROFILE_OSL` is not read; pass `--profile-osl`.
 * Without `REPO_ROOT`, preflight, `install_baremetal.sh` and `local_setup.sh` of a `pip install --target` workspace
   use the workspace's own `.env`, as `install.sh` does; they looked one directory above it.
 * `hyperloom optimize` without `USER_DATA_PATH` exports the workspace it defaulted to, so its local knowledge base is

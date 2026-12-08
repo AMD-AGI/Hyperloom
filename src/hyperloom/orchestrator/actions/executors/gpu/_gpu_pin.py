@@ -11,7 +11,6 @@ import os
 from collections.abc import Mapping
 from typing import Any
 
-from hyperloom_common.env import env_int
 from hyperloom.common.outside_facts import ROCR_VISIBLE_DEVICES_ENV
 from hyperloom_common.visible_devices import (
     HIP_LEVEL_VARS,
@@ -534,8 +533,6 @@ def _resolve_serving_fidelity(
             mml = int(v) if v else 0
         except (TypeError, ValueError):
             mml = 0
-    if mml <= 0:
-        mml = env_int("MAX_MODEL_LEN", default=0)
     if mml > 0:
         out["max_model_len"] = mml
 

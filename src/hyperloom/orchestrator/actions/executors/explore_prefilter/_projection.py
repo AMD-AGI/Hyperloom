@@ -287,7 +287,7 @@ def _spec_for(request: ProjectionRequest, variant: GridVariant, label: str) -> A
     from . import inferasim_bridge as bridge
 
     cfg_path = request.materialize(variant, Path(request.output_root) / label)
-    spec = bridge.spec_from_point(read_benchmark_point(Path(cfg_path)), ambient=False)
+    spec = bridge.spec_from_point(read_benchmark_point(Path(cfg_path)))
     spec.runtime = dict(request.runtime)
     spec.gpu = request.gpu
     return spec

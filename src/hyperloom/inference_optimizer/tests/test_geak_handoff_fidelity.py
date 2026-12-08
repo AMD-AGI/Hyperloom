@@ -28,10 +28,9 @@ def test_resolve_state_field_wins_for_max_model_len() -> None:
     assert out["mem_fraction"] == pytest.approx(0.85)
 
 
-def test_resolve_env_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_exported_max_model_len_is_not_a_fidelity_source(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("MAX_MODEL_LEN", "1234")
-    out = _resolve_serving_fidelity(baseline_server_args="", state_max_model_len=0)
-    assert out == {"max_model_len": 1234}
+    assert _resolve_serving_fidelity(baseline_server_args="", state_max_model_len=0) == {}
 
 
 def test_resolve_omits_unresolved_knobs() -> None:

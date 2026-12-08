@@ -93,13 +93,18 @@ def _load_script_module(unique_name: str, script_name: str):
 
 
 def test_resolve_kb_topology_carries_formation_and_backend(monkeypatch, tmp_path):
-    """tp/ep/backend are part of the KB key, so they must survive the env hop."""
+    """tp/ep/backend are part of the KB key: before any restart TP/EP are the session's own."""
+    from hyperloom.orchestrator.state.shared_state import SharedState
+
     monkeypatch.delenv("HYPERLOOM_MN_EXT_SERVICE_URL", raising=False)
     monkeypatch.setenv("MULTI_NODE_STATE_FILE", str(tmp_path / "state.json"))
     monkeypatch.setenv("INFERENCE_OPTIMIZER_NODES", "2")
     monkeypatch.setenv("INFERENCE_OPTIMIZER_GPUS_PER_NODE", "8")
-    monkeypatch.setenv("TP", "8")
-    monkeypatch.setenv("EP", "4")
+    session = tmp_path / "session"
+    session.mkdir()
+    SharedState(tp=8, ep=4).save(session)
+    monkeypatch.setenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", str(session))
+    monkeypatch.setenv("TP", "2")
     monkeypatch.setenv("INFERENCE_OPTIMIZER_MN_BACKEND", "infera")
 
     topo = mne.resolve_kb_topology()

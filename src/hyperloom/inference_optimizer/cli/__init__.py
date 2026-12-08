@@ -623,10 +623,6 @@ async def _seed_fresh_session(args: argparse.Namespace, *, nodes_resolved: int) 
     os.environ["MAX_MODEL_LEN"] = str(max_model_len)
     os.environ["ISL"] = str(args.isl)
     os.environ["OSL"] = str(args.osl)
-    # Profile-scoped OSL (issue #571): exported only when explicitly set, so the profile/roofline materializer can
-    # decouple its OSL from the served workload.
-    if getattr(args, "profile_osl", None) is not None:
-        os.environ["PROFILE_OSL"] = str(args.profile_osl)
     os.environ["PRECISION"] = args.precision
     _fw_version_for_env = resolve_framework_version(args)
     if _fw_version_for_env:

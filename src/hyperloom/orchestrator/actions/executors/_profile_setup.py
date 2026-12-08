@@ -38,7 +38,7 @@ _TRUE = "True"
 # serialization-safe on a large TP=8 MoE. Tunable via
 # HYPERLOOM_PROFILE_MAX_STEPS_CAP.
 _DEFAULT_PROFILE_MAX_STEPS = 128
-# Default profile OSL ceiling when --profile-osl / PROFILE_OSL is unset: the
+# Default profile OSL ceiling when --profile-osl is unset: the
 # profile reuses min(served OSL, this) so its trace stays light.
 _PROFILE_DEFAULT_OSL = 1024
 # Speculative-decoding flags: SGLang ``--speculative-*``, vLLM ``--speculative-config`` (JSON or dotted keys),
@@ -132,9 +132,10 @@ class ProfileInstrumentation(NamedTuple):
     vllm_cap: int
 
 
-def prepare_profile(bench: dict[str, Any], envs: dict[str, Any]) -> ProfileInstrumentation:
-    """Prepare the fixed-sequence capture workload and the profiled server's flags."""
-    plan = _capture_plan(envs)
+def prepare_profile(bench: dict[str, Any], envs: dict[str, Any], *, profile_osl: int) -> ProfileInstrumentation:
+    """Prepare the fixed-sequence capture workload and the profiled server's flags; a positive ``profile_osl`` is the
+    session's ``--profile-osl``."""
+    plan = _capture_plan(envs, profile_osl)
     envs["OSL"] = plan.osl
     return _apply_framework_profile(bench, envs, plan)
 
@@ -153,7 +154,7 @@ class CapturePlan(NamedTuple):
     num_prompts: int
 
 
-def _capture_plan(envs: dict[str, Any]) -> CapturePlan:
+def _capture_plan(envs: dict[str, Any], profile_osl: int) -> CapturePlan:
     """Return delay steps, captured steps, profile output length, and prompt count."""
     try:
         ratio = float(envs.get("RANDOM_RANGE_RATIO", 1.0))
@@ -163,10 +164,9 @@ def _capture_plan(envs: dict[str, Any]) -> CapturePlan:
     conc_val = int(envs.get("CONC") or DEFAULT_CONC)
     safe_conc = max(conc_val, 1)
     cap = _profile_steps_cap(os.environ)
-    profile_osl_raw = os.environ.get("PROFILE_OSL", "").strip()
-    profile_osl_explicit = profile_osl_raw.isdigit() and int(profile_osl_raw) > 0
+    profile_osl_explicit = profile_osl > 0
     if profile_osl_explicit:
-        osl_val = int(profile_osl_raw)
+        osl_val = profile_osl
     else:
         osl_val = min(osl_val, _PROFILE_DEFAULT_OSL)
     osl_val = _fit_profile_osl(osl_val, cap=cap, ratio=ratio, safe_conc=safe_conc, explicit=profile_osl_explicit)
@@ -242,7 +242,7 @@ def _fit_profile_osl(osl: int, *, cap: int, ratio: float, safe_conc: int, explic
         return osl
     if explicit:
         log.warning(
-            "PROFILE_OSL=%d needs %d captured steps to reach steady "
+            "--profile-osl %d needs %d captured steps to reach steady "
             "state, above the profile cap of %d; the trace may lack a "
             "steady-state window. Lower "
             "--profile-osl or raise HYPERLOOM_PROFILE_MAX_STEPS_CAP.",

@@ -144,6 +144,12 @@ def build_session_id(model_name: str = "") -> str:
     return f"{stem}_{utc_now_compact()}_{uuid.uuid4().hex[:8]}"
 
 
+def _arg_int(args: argparse.Namespace | None, name: str) -> int | None:
+    """The settled ``args`` knob ``name`` as an ``int``, ``None`` when it is unset."""
+    value = getattr(args, name, None)
+    return int(value) if value else None
+
+
 def _archived_card() -> dict[str, Any] | None:
     """The card the session started on; a resume reads its own."""
     card = gpu_card.session_card()
@@ -173,9 +179,9 @@ def build_manifest(
     framework = str(getattr(args, "framework", None) or os.environ.get("FRAMEWORK", ""))
     gpu_type = str(getattr(args, "gpu_type", None) or os.environ.get("GPU_TYPE", ""))
     workload: dict[str, Any] = {
-        "max_model_len": _env_count("MAX_MODEL_LEN"),
-        "precision": str(getattr(args, "precision", None) or os.environ.get("PRECISION", "")) or None,
-        "conc": _env_count("CONC"),
+        "max_model_len": _arg_int(args, "max_model_len"),
+        "precision": str(getattr(args, "precision", None) or "") or None,
+        "conc": _arg_int(args, "conc"),
     }
     # An agentic replay takes its request shape from the corpus, so $ISL/$OSL
     # are inert, and this block carries the distribution instead.
@@ -185,9 +191,8 @@ def build_manifest(
     if agentx_enabled():
         workload.update(benchmark_mode="agentx", benchmark_config=str(benchmark_config_path() or ""))
     else:
-        isl, osl = getattr(args, "isl", None), getattr(args, "osl", None)
-        workload["isl"] = _env_count("ISL") if isl is None else int(isl)
-        workload["osl"] = _env_count("OSL") if osl is None else int(osl)
+        workload["isl"] = _arg_int(args, "isl")
+        workload["osl"] = _arg_int(args, "osl")
     # Shared provenance builder (WP-0) so a trace consumer can pin gfx arch / EP / server args.
     _prov = build_provenance(args, env=os.environ)
     return {
@@ -204,7 +209,7 @@ def build_manifest(
         "framework": framework or "sglang",
         "gpu_type": gpu_type,
         "gpu_card": _archived_card(),
-        "tp": _env_count("TP"),
+        "tp": _arg_int(args, "tp"),
         **{key: _prov.get(key) for key in ("gfx_arch", "ep", "server_args", "server_args_hash")},
         "workload": workload,
         "objective": _objective_summary(args),

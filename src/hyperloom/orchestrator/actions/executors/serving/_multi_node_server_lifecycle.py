@@ -16,11 +16,13 @@ from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 from hyperloom_common.coerce import to_int
 from hyperloom_common.timeutil import format_exc_brief
-from hyperloom_common.env import EnvValueError, env_bool, env_int, is_truthy
+from hyperloom_common.env import EnvValueError, env_bool, is_truthy
 from hyperloom.inference_optimizer import multi_node
 from hyperloom.common.env_safety import filter_untrusted_env_mapping, is_allowed_variant_env_key
 from hyperloom.inference_optimizer.multi_node import launched_value
 from hyperloom.inference_optimizer.multi_node.state_paths import server_log_dir
+from hyperloom.inference_optimizer.session.paths import session_dir
+from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom.inference_optimizer.multi_node._internal.server_args_safety import (
     ServerArgsRejected,
     validate_server_args,
@@ -56,14 +58,6 @@ def _merge_sglang_defaults(extra_args: str) -> str:
             continue
         parts.append(default_token)
     return " ".join(p for p in parts if p)
-
-
-def _state_or_env_int(state: dict, state_key: str, env_key: str) -> int:
-    try:
-        recorded = int(state.get(state_key) or 0)
-    except (TypeError, ValueError):
-        recorded = 0
-    return recorded or env_int(env_key)
 
 
 def _state_or_env(state: dict, state_key: str, env_key: str, default: str = "") -> str:
@@ -153,26 +147,24 @@ class RoundServer:
 
     @classmethod
     def from_env(cls, extra_server_args: str, model_path: str | None, *, aiter_rebuild: bool = False) -> RoundServer:
-        """This round's args and model on the framework, TP and EP the launch environment names."""
+        """This round's args and model on the framework the launch environment names, at the cluster's TP and EP."""
         return cls(
             extra_server_args,
             framework=session_framework(),
             model_path=model_path,
-            tp=env_int("TP") or None,
-            ep=env_int("EP") or None,
             aiter_rebuild=aiter_rebuild,
         )
 
 
 def _resolve_round_args(server: RoundServer) -> tuple[str, str, int, int]:
-    """Resolve (framework, model, tp, ep) for the restart, with state fallback."""
+    """Resolve (framework, model, tp, ep) for the restart: TP and EP as named, else as the cluster's last restart ran
+    them, else as the session recorded them."""
     state = _read_state()
+    session = SharedState.load_or_init(session_dir())
     fw = (server.framework or _state_or_env(state, "last_restart_framework", "FRAMEWORK", "sglang")).strip().lower()
     mdl = (server.model_path or _state_or_env(state, "last_restart_model", "MODEL_PATH")).strip()
-    tp_int = server.tp if server.tp is not None else _state_or_env_int(state, "last_restart_tp", "TP")
-    ep_int = server.ep if server.ep is not None else _state_or_env_int(state, "last_restart_ep", "EP")
-    if ep_int < 1:
-        ep_int = 1
+    tp_int = server.tp if server.tp is not None else to_int(state.get("last_restart_tp"), 0) or session.tp
+    ep_int = max(1, server.ep if server.ep is not None else to_int(state.get("last_restart_ep"), 0) or session.ep)
     if not mdl or tp_int <= 0:
         raise ServerRestartFailed(
             "cannot restart multi-node server: missing model/tp "

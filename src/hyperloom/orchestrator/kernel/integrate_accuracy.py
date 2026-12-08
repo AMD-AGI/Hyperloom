@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import logging
-import os
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +37,11 @@ def _eval_generation_budget(materialized_config: str) -> int:
     raw = config_point(materialized_config).envs.get("HYPERLOOM_EVAL_MAX_TOKENS") if materialized_config else None
     text = str(raw or "").strip()
     return int(text) if text.isdigit() else DEFAULT_MAX_TOKENS_CAP
+
+
+def _launched_max_model_len(materialized_config: str) -> Any:
+    """The ``MAX_MODEL_LEN`` the launched point names, 0 when it names none."""
+    return config_point(materialized_config).envs.get("MAX_MODEL_LEN", 0) if materialized_config else 0
 
 
 def _integrate_eval_score(bench_result: dict[str, Any], workspace: Path) -> dict[str, Any]:
@@ -104,7 +108,7 @@ def grade_integrate_accuracy(
         fits, why = served_context_hosts_eval(
             served_max_model_len=resolve_served_context(
                 server_args=server_args,
-                env_max_model_len=os.environ.get("MAX_MODEL_LEN", 0),
+                env_max_model_len=_launched_max_model_len(str(bench_result.get("materialized_config") or "")),
             ),
             eval_max_tokens=_eval_generation_budget(str(bench_result.get("materialized_config") or "")),
         )

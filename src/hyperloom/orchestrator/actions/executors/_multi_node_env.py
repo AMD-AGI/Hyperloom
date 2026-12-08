@@ -21,7 +21,9 @@ from hyperloom.inference_optimizer.multi_node._internal.external_state import (
     reachable_service_url,
 )
 from hyperloom.inference_optimizer.multi_node.state_paths import resolve_state_file
+from hyperloom.inference_optimizer.session.paths import session_dir
 from hyperloom.inference_optimizer.recipe_snapshot_constants import KbTopology
+from hyperloom.orchestrator.state.shared_state import SharedState
 
 log = logging.getLogger(__name__)
 
@@ -100,8 +102,9 @@ def resolve_kb_topology() -> KbTopology:
     dn = to_int(launched_value(state, "pd_decode_nodes"), 0)
     # Parallel formation (tp / ep) is fixed at launch, not explored, so it belongs in the KB key: a best_config tuned
     # at one split is invalid at another. Before the first restart the session's own TP / EP name it.
-    tp = to_int(launched_value(state, "tp"), 0) or to_int(os.environ.get("TP"), 0)
-    ep = to_int(launched_value(state, "ep"), 0) or to_int(os.environ.get("EP"), 0)
+    session = SharedState.load_or_init(session_dir())
+    tp = to_int(launched_value(state, "tp"), 0) or session.tp
+    ep = to_int(launched_value(state, "ep"), 0) or session.ep
 
     # Multi-node backend: the one the adoption recorded, else the CLI's export, else the CLI's own default.
     backend = str(state.get("backend") or os.environ.get("INFERENCE_OPTIMIZER_MN_BACKEND") or "rayjob").strip().lower()

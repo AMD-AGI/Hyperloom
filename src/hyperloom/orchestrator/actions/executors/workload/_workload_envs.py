@@ -395,7 +395,7 @@ def _sent_dataset(bench: Mapping[str, Any]) -> str:
     return str(bench["envs"].get(DATASET_PATH_ENV) or "").strip()
 
 
-def _shape_request_window(bench: dict[str, Any]) -> _RequestWindow:
+def _shape_request_window(bench: dict[str, Any], profile_osl: int) -> _RequestWindow:
     from hyperloom.inference_optimizer import framework_registry
 
     envs = bench["envs"]
@@ -428,7 +428,7 @@ def _shape_request_window(bench: dict[str, Any]) -> _RequestWindow:
     if is_profile and serves_requests:
         from .._profile_setup import prepare_profile
 
-        outcome = prepare_profile(bench, envs)
+        outcome = prepare_profile(bench, envs, profile_osl=profile_osl)
         osl_val = int(envs["OSL"])
         profile_num_prompts = outcome.num_prompts
         vllm_flags = outcome.vllm_flags
@@ -844,12 +844,23 @@ class WorkloadShape:
     osl: int = 0
     max_model_len: int = 0
     precision: str = ""
+    #: The output length a profile point runs at instead of its OSL; 0 lets the profile size it.
+    profile_osl: int = 0
 
     @classmethod
     def of_session(cls, session: Path) -> WorkloadShape:
         """The shape the session at ``session`` recorded."""
         state = SharedState.load_or_init(session)
-        return cls(state.tp, state.ep, state.conc, state.isl, state.osl, state.max_model_len, state.precision)
+        return cls(
+            state.tp,
+            state.ep,
+            state.conc,
+            state.isl,
+            state.osl,
+            state.max_model_len,
+            state.precision,
+            state.profile_osl,
+        )
 
 
 @dataclass(frozen=True)
@@ -998,7 +1009,7 @@ def materialize_config_with_envs(
     _refuse_framework_script_mismatch(bench)
     _pin_workload_shape_envs(envs, shape, in_session=options.server_base is None)
     framework_env = server_args_env_name(bench.get("framework"))
-    window = _shape_request_window(bench)
+    window = _shape_request_window(bench, shape.profile_osl)
     _seed_base_launch(
         bench, framework_env, session_server_base() if options.server_base is None else options.server_base
     )

@@ -209,13 +209,9 @@ def _reexport_session_environment(
     )
     _emit_launch_info(info, launch_info_file=getattr(args, "launch_info_file", None))
     _reexport_recorded_workload(state)
-    # Profile-scoped OSL: an explicit --profile-osl on this resume wins; otherwise re-export the value persisted
-    # from the original run.
-    _resume_profile_osl = getattr(args, "profile_osl", None) or getattr(state, "profile_osl", 0)
-    if _resume_profile_osl:
-        os.environ["PROFILE_OSL"] = str(int(_resume_profile_osl))
-        state.profile_osl = int(_resume_profile_osl)
-        print(f"  re-exported PROFILE_OSL   : {int(_resume_profile_osl)}")
+    # Profile-scoped OSL: an explicit --profile-osl on this resume replaces the one the session recorded.
+    if getattr(args, "profile_osl", None):
+        state.profile_osl = int(args.profile_osl)
     if getattr(state, "framework_version", ""):
         os.environ["FRAMEWORK_VERSION"] = state.framework_version
         print(f"  re-exported FRAMEWORK_VERSION: {state.framework_version}")

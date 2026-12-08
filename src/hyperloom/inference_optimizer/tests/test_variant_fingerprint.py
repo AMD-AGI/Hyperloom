@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from hyperloom.inference_optimizer.canonical_fingerprint import canonical_fingerprint, workload_signature
+from hyperloom.orchestrator.state.shared_state import SharedState
 
 
 def test_fingerprint_args_order_independent() -> None:
@@ -137,7 +138,7 @@ def _signature_under(monkeypatch, *, agentx_env: str | None, benchmark_config: s
             monkeypatch.delenv(name, raising=False)
         else:
             monkeypatch.setenv(name, value)
-    return workload_signature(conc=8, isl=1024, osl=1024, precision="bf16", tp=8)
+    return workload_signature(SharedState(conc=8, isl=1024, osl=1024, precision="bf16", tp=8))
 
 
 def test_workload_signature_agentx_env_zero_is_synthetic(monkeypatch) -> None:

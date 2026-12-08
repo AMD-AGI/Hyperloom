@@ -18,7 +18,6 @@ from typing import Any, NamedTuple
 from hyperloom.common.outside_facts import TUNABLEOP_TABLE_ENV
 from hyperloom_common import gpu_card
 from hyperloom_common.tunableop import place_device_tables
-from hyperloom_common.env import env_int
 from kernelforge.workflows.gemm_tune import RoutingEvidence, RoutingTarget
 
 from . import forge_gemm_tuning
@@ -191,7 +190,7 @@ def _forge_gemm_run(state: Any, task_id: str, session_dir: Path) -> _ForgeGemmRu
     model_id = _state_setting(state, "model_path", os.environ.get("MODEL_PATH") or "")
     model_dir = resolve_local_model_dir(resolve_serving_model_path(model_id) or model_id) if model_id else None
 
-    tp = int(state.tp or env_int("TP", 1))
+    tp = int(state.tp)
     # Tune on every visible GPU.
     mp = detect_gpu_count() or tp
     return _ForgeGemmRun(
@@ -203,7 +202,7 @@ def _forge_gemm_run(state: Any, task_id: str, session_dir: Path) -> _ForgeGemmRu
         quant_type=quant_type,
         gfx=gpu_card.session_gfx(),
         tp=tp,
-        conc=int(state.conc or env_int("CONC", 64)),
+        conc=int(state.conc),
         mp=mp,
         model_dir=str(model_dir) if model_dir is not None else "",
         model_id=model_id,
