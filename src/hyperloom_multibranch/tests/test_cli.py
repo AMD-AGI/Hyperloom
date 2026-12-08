@@ -754,9 +754,10 @@ def test_a_credential_named_extra_env_is_recorded_by_name_alone(monkeypatch: pyt
         (["--server-args", "--tensor-parallel-size 4"], "--server-args sets --tensor-parallel-size, the topology"),
         (["--server-args", "--max-model-len 8193"], "--server-args: vllm --max-model-len must satisfy 0 < value <= 8192"),
         (["--extra-env", "LD_PRELOAD=/lib/hook.so"], "--extra-env sets LD_PRELOAD, which the session or the runner owns"),
+        (["--extra-env", "HIP_VISIBLE_DEVICES=0"], "--extra-env sets HIP_VISIBLE_DEVICES, which the session or the runner"),
         (["--extra-env", "HF_TOKEN=hf_not_exported"], "--extra-env HF_TOKEN names a credential"),
     ],
-    ids=["topology", "model-limit", "blocked-env", "unheld-credential"],
+    ids=["topology", "model-limit", "blocked-env", "gpu-mask", "unheld-credential"],
 )  # fmt: skip
 def test_a_server_arg_or_extra_env_no_base_may_take_exits_two_before_anything_is_created(
     options: list[str],

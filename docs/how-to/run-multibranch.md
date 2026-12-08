@@ -248,11 +248,11 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
     value passed to a credential-named flag (`--api-key ...`); a topology flag (`--tp`, `--tensor-parallel-size`,
     the expert- and data-parallel sizes), which `--tp` and `--ep` set; for vLLM, a `--max-model-len` above the
     context the model's `config.json` records or a `--gpu-memory-utilization` outside (0, 1]; an `--extra-env` that
-    is not `NAME=VALUE`, that names a variable no launch may set (a loader, a path, a proxy, a workload key such as
-    `TP` or `MAX_MODEL_LEN`), whose value reads as a credential under a name that is not one, or that names a
+    is not `NAME=VALUE`, that names a variable no launch may set (a loader, a path, a proxy, a GPU mask such as
+    `HIP_VISIBLE_DEVICES`, a workload key such as `TP` or `MAX_MODEL_LEN`), whose value reads as a credential under a name that is not one, or that names a
     credential the session's process does not hold with that value.
   - Refused when the base is frozen, before PRELUDE (exit 1), since only the resolved base says so: a flag or
-    variable its runner sets on every round (the model, host and port flags, the served model name, the GPU masks,
+    variable its runner sets on every round (the model, host and port flags, the served model name,
     and `--enable-metrics` on SGLang, whose runner sets it), and, on a base with a golden layer (an AgentX base with a golden acceptance
     length), a setting that layer owns (the speculative-decoding flags, the keys of `--speculative-config` it sets,
     the acceptance-simulation variables).
