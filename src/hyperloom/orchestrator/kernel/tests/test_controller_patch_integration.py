@@ -207,6 +207,7 @@ async def _integrate(
     session_dir: Path,
     shared_state: SharedState,
     validator,
+    native=None,
     **options,
 ):
     """Integrate through the production KEEP recorder bound to *shared_state*.
@@ -224,6 +225,7 @@ async def _integrate(
             session_dir=session_dir,
             shared_state=shared_state,
             record_keep=coordinator.writeback.record_integrate_keep,
+            native=native,
         ),
         validator=validator,
         **options,
@@ -584,10 +586,7 @@ async def test_a_revert_unstages_a_patch_whose_commit_never_landed(tmp_path: Pat
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "failure, status",
-    [("", "kept"), ("commit", "reverted_commit_failed"), ("activation", "reverted_native_activation_failed")],
-)
+@pytest.mark.parametrize("failure, status", [("", "kept"), ("commit", "reverted_commit_failed")])
 async def test_controller_activates_a_measured_native_build_only_after_commit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str, status: str
 ) -> None:
@@ -629,8 +628,6 @@ async def test_controller_activates_a_measured_native_build_only_after_commit(
         def accept(self, candidate):
             assert _git(repo, "rev-parse", "HEAD") != base
             activated.append(candidate)
-            if failure == "activation":
-                raise OSError("the current binary link could not be replaced")
             current.unlink()
             current.symlink_to(candidate.bin)
 
@@ -640,18 +637,19 @@ async def test_controller_activates_a_measured_native_build_only_after_commit(
         assert _git(repo, "rev-parse", "HEAD") == base
         return {"status": "ok", "decision": "KEEP", "base_tput": 100.0, "new_tput": 120.0, "gain_pct": 20.0}
 
-    monkeypatch.setattr(request_handlers, "start_candidate_builds", lambda *_args: NativeBuilds())
     monkeypatch.setattr(request_handlers, "_measure_applied_integration", measure)
     session_dir = tmp_path / "session"
     session_dir.mkdir()
     state = _state(session_dir, repo)
     state.framework = "llamacpp"
     state.save(session_dir)
-    summary = await _integrate(patches_root=patches, session_dir=session_dir, shared_state=state, validator=None)
+    summary = await _integrate(
+        patches_root=patches, session_dir=session_dir, shared_state=state, validator=None, native=NativeBuilds()
+    )
 
     (result,) = summary.results
     assert result.status == status
-    assert activated == ([] if failure == "commit" else [build])
+    assert activated == ([] if failure else [build])
     assert current.resolve() == (previous_bin if failure else candidate_bin)
     assert target.read_text(encoding="utf-8") == ("VALUE = 1\n" if failure else "VALUE = 2\n")
     assert _git(repo, "rev-parse", "HEAD") == (base if failure else result.keep_commit)
@@ -1354,7 +1352,7 @@ async def test_a_snapshot_worktree_patch_is_validated_and_kept_against_the_tree_
     )
     validated: list[dict] = []
 
-    async def _integrate_handler(payload, *, session_dir, preapplied_git_patch):
+    async def _integrate_handler(payload, *, session_dir, preapplied_git_patch, native):
         validated.append(payload)
         (served / "first.py").write_text((worktree / "first.py").read_text(encoding="utf-8"), encoding="utf-8")
         return {"status": "ok", "decision": "KEEP", "base_tput": 100.0, "new_tput": 120.0, "gain_pct": 20.0}

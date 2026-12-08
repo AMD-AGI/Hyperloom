@@ -18,8 +18,6 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from hyperloom.inference_optimizer.native_builds import NativeBuildsRefused
-
 from ..actions.executors._kernel_agent_tool import HandlerResult
 from ..actions.executors.candidate_builds import (
     NATIVE_BUILD_INFRA_CLASS,
@@ -29,27 +27,10 @@ from ..actions.executors.candidate_builds import (
     TreeBuildStatus,
 )
 from ..state.failure_evidence import FAILURE_ATTRIBUTION_ENVIRONMENT
-from ._integrate_outcomes import _FailureVerdict, _integrate_failure
+from ._integrate_outcomes import _FailureVerdict, _integrate_failure, _patch_written_paths
 from .served_imports import PATCH_OUTSIDE_SERVED_ROOTS
 
 log = logging.getLogger(__name__)
-
-#: In-process handoff from the pre-applied validator to the owner of the Git commit, not a persisted result field.
-DEFERRED_NATIVE_KEEP = "deferred_native_keep"
-
-
-def native_builds_refused(payload: dict[str, Any], exc: NativeBuildsRefused) -> HandlerResult:
-    """The result of an integration whose server cannot be built here: nothing applied, no verdict on the patch."""
-    return {
-        "status": "failed",
-        "error_class": NATIVE_BUILD_INFRA_CLASS,
-        "error": str(exc),
-        "decision": "NEEDS_REVIEW",
-        "failure_attribution": FAILURE_ATTRIBUTION_ENVIRONMENT,
-        "kernel_id": payload.get("kernel_id"),
-        "patch_path": payload.get("patch_path"),
-        "target_file": payload.get("target_file") or payload.get("source_file"),
-    }
 
 
 async def build_native_candidate(
@@ -59,9 +40,8 @@ async def build_native_candidate(
 ) -> tuple[TreeBuild | None, HandlerResult | None]:
     """Build the checkout as the applied patch left it: the build to measure, or the failure that reverted the patch."""
     checkout = Path(native.checkout).resolve()
-    written = apply_result.get("touched") or [str(apply_result.get("target_file") or payload.get("target_file") or "")]
     paths: list[str] = []
-    for raw in written:
+    for raw in _patch_written_paths(apply_result):
         path = Path(raw).resolve()
         if not path.is_relative_to(checkout):
             error = f"the patch wrote {path}, and the session builds its server from {checkout}"
@@ -76,14 +56,12 @@ async def build_native_candidate(
         build.key,
         build.reused,
     )
-    if build.status is TreeBuildStatus.BUILT and build.bin is not None:
+    if build.status is TreeBuildStatus.BUILT:
         return build, None
     if build.status is TreeBuildStatus.COMPILE_ERROR:
         verdict = _FailureVerdict(NATIVE_COMPILE_ERROR_CLASS, build.detail[-2000:], "REVERT")
         return None, _integrate_failure(payload, apply_result, verdict, native_build=build.to_record())
-    verdict = _FailureVerdict(
-        NATIVE_BUILD_INFRA_CLASS, build.detail[-2000:] or "the build laid no executables", "NEEDS_REVIEW"
-    )
+    verdict = _FailureVerdict(NATIVE_BUILD_INFRA_CLASS, build.detail[-2000:], "NEEDS_REVIEW")
     return None, _integrate_failure(
         payload,
         apply_result,
@@ -93,15 +71,4 @@ async def build_native_candidate(
     )
 
 
-def measured_on_build(payload: dict[str, Any], build: TreeBuild) -> dict[str, Any]:
-    """``payload`` with its re-baseline's server taken from ``build``, first on the launch's ``PATH``."""
-    override = {**(payload.get("runtime_override") or {}), "path_prefix": str(build.bin)}
-    return {**payload, "runtime_override": override}
-
-
-__all__ = [
-    "DEFERRED_NATIVE_KEEP",
-    "build_native_candidate",
-    "measured_on_build",
-    "native_builds_refused",
-]
+__all__ = ["build_native_candidate"]

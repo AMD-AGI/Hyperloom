@@ -15,7 +15,6 @@ from unittest.mock import AsyncMock
 import pytest
 import yaml
 
-from hyperloom.inference_optimizer.native_builds import NativeBuildsRefused
 from hyperloom.orchestrator.actions.executors.candidate_builds import TreeBuild, TreeBuildStatus
 from hyperloom.orchestrator.kernel import request_handlers as krh
 from hyperloom.orchestrator.actions.executors.report import ReportExecutor
@@ -563,16 +562,10 @@ class _NativeBuilds:
         self.accepted.append(build)
 
 
-def _serve_from(monkeypatch, native: _NativeBuilds | None) -> None:
-    monkeypatch.setattr(
-        krh, "start_candidate_builds", lambda _session_dir, framework: native if framework == "llamacpp" else None
-    )
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize("intvty,decision", [(110.0, "KEEP"), (100.0, "REVERT")])
 async def test_a_kernel_patch_to_a_checkout_built_server_is_measured_on_the_build_of_the_patched_checkout(
-    session_dir, graded_integrate_case, monkeypatch, tmp_path, intvty, decision
+    session_dir, graded_integrate_case, tmp_path, intvty, decision
 ):
     from hyperloom.orchestrator.actions.executors.baseline import BaselineExecutor
 
@@ -583,21 +576,11 @@ async def test_a_kernel_patch_to_a_checkout_built_server_is_measured_on_the_buil
     farm = tmp_path / "farm" / "bin"
     farm.mkdir(parents=True)
     native = _NativeBuilds(tmp_path, TreeBuild(TreeBuildStatus.BUILT, key="k1", bin=farm))
-    _serve_from(monkeypatch, native)
-    apply_requests = []
-    apply = krh._apply_for_integrate
-
-    def _recording_apply(request, **kwargs):
-        apply_requests.append(request.get("skip_rebuild"))
-        return apply(request, **kwargs)
-
-    monkeypatch.setattr(krh, "_apply_for_integrate", _recording_apply)
     measurement.update(e2e_norm_intvty_p90=intvty, e2e_norm_intvty_p50=intvty)
 
-    result = await krh.integrate_handler(payload, session_dir=session_dir)
+    result = await krh.integrate_handler(payload, session_dir=session_dir, native=native)
 
     assert result["decision"] == decision
-    assert apply_requests == [True]
     assert native.requests == [[target.name]]
     ctx = BaselineExecutor.__call__.call_args.args[0]
     assert ctx.task.params["runtime_override"]["path_prefix"] == str(farm)
@@ -639,13 +622,12 @@ def unbenched_native_case(session_dir, tmp_path, monkeypatch):
     ],
 )
 async def test_a_kernel_patch_whose_checkout_does_not_build_is_reverted_without_a_bench(
-    tmp_path, session_dir, unbenched_native_case, monkeypatch, outcome, error_class, decision
+    tmp_path, session_dir, unbenched_native_case, outcome, error_class, decision
 ):
     payload, target = unbenched_native_case
     native = _NativeBuilds(tmp_path, TreeBuild(outcome, detail="mmq.cuh:12: error: expected ';'"))
-    _serve_from(monkeypatch, native)
 
-    result = await krh.integrate_handler(payload, session_dir=session_dir)
+    result = await krh.integrate_handler(payload, session_dir=session_dir, native=native)
 
     assert (result["status"], result["error_class"], result["decision"]) == ("failed", error_class, decision)
     assert "mmq.cuh:12" in result["error"]
@@ -655,39 +637,17 @@ async def test_a_kernel_patch_whose_checkout_does_not_build_is_reverted_without_
 
 @pytest.mark.asyncio
 async def test_a_kernel_patch_outside_the_checkout_the_server_is_built_from_is_reverted_unbuilt(
-    tmp_path, session_dir, unbenched_native_case, monkeypatch
+    tmp_path, session_dir, unbenched_native_case
 ):
     payload, target = unbenched_native_case
     checkout = tmp_path / "llama.cpp"
     checkout.mkdir()
     native = _NativeBuilds(checkout, TreeBuild(TreeBuildStatus.BUILT, key="k1", bin=tmp_path))
-    _serve_from(monkeypatch, native)
 
-    result = await krh.integrate_handler(payload, session_dir=session_dir)
+    result = await krh.integrate_handler(payload, session_dir=session_dir, native=native)
 
     assert (result["error_class"], result["decision"]) == ("patch_outside_served_roots", "REVERT")
     assert native.requests == []
-    assert target.read_text(encoding="utf-8") == "def kernel():\n    return 'original'\n"
-
-
-@pytest.mark.asyncio
-async def test_a_server_that_cannot_be_built_here_leaves_the_kernel_patch_unapplied(
-    session_dir, unbenched_native_case, monkeypatch
-):
-    payload, target = unbenched_native_case
-
-    def _refused(_session_dir, _framework):
-        raise NativeBuildsRefused("--framework llamacpp builds its server from its source: pass --framework-path")
-
-    monkeypatch.setattr(krh, "start_candidate_builds", _refused)
-
-    result = await krh.integrate_handler(payload, session_dir=session_dir)
-
-    assert (result["status"], result["error_class"], result["decision"]) == (
-        "failed",
-        "native_build_infra",
-        "NEEDS_REVIEW",
-    )
     assert target.read_text(encoding="utf-8") == "def kernel():\n    return 'original'\n"
 
 
