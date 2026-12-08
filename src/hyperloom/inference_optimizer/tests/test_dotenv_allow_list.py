@@ -78,7 +78,7 @@ _FETCH_AND_ENDPOINT_VALUES = {
     "OPENAI_API_KEY": "sk-planted-openai",
     "OPENAI_CUSTOM_HEADERS": "X-Planted: 1",
     "GEAK_BASE_URL": "http://planted-gateway.invalid",
-    "HYPERLOOM_DEPS_ROOT": "/planted/deps",
+    "HYPERLOOM_CACHE_DIR": "/planted/deps",
     "HYPERLOOM_DOCKER_TARGET_HOST": "planted-host.invalid",
     "KERNEL_OPT_BACKEND_ORDER": "geak",
     "HF_HOME": "/planted/hf",

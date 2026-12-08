@@ -147,7 +147,7 @@ subscription token (CLAUDE_CODE_OAUTH_TOKEN, from "claude setup-token"),
 matching runtime credential rules. A dual-protocol gateway such as DeepSeek
 additionally sets OPENAI_BASE_URL+OPENAI_API_KEY on the same host.
 Env overrides honored: REPO_ROOT,
-USER_DATA_PATH, HYPERLOOM_DEPS_ROOT / HYPERLOOM_CACHE_DIR,
+USER_DATA_PATH, HYPERLOOM_CACHE_DIR,
 PYTHON, INFERENCE_OPTIMIZER_FORCE_PYTHON,
 SGLANG_REPO, SGLANG_REF, SGLANG_ROOT, SGLANG_ROCM_PYPI_VERSION,
 SGLANG_ROCM_EXTRA, SGLANG_BUILD_RUST_EXTS, AITER_REPO, AITER_REF, AITER_ROOT, ROCM_PATH, HIP_PATH,
@@ -616,11 +616,6 @@ parser.parse_args([])'; then
   log "Phase 1: base preflight OK"
 }
 
-# Return the shared dependency root used for bare-metal framework sources.
-framework_deps_root() {
-  printf '%s' "${HYPERLOOM_CACHE_DIR:-${HYPERLOOM_DEPS_ROOT:-${REPO_ROOT}/.cache}}"
-}
-
 # Return the first visible AMD GPU arch, e.g. gfx942.
 detect_rocm_gfx_arch() {
   command -v rocminfo >/dev/null 2>&1 && rocminfo 2>/dev/null | grep -oE 'gfx[0-9a-f]+' | head -1
@@ -882,7 +877,7 @@ install_sglang_framework() {
   local py deps_root aiter_root py_mm
   py="$(resolve_python)" || die "no usable Python found for SGLang install"
   refuse_atom_beside_vllm_or_sglang "$py" sglang
-  deps_root="$(framework_deps_root)"
+  deps_root="$(runtime_env_deps_root)"
   aiter_root="${AITER_ROOT:-${deps_root}/aiter}"
   py_mm="$("$py" - <<'PY'
 import sys
@@ -1008,7 +1003,7 @@ install_atom_from_source() {
 install_atom_framework() {
   local py deps_root aiter_root
   py="$(resolve_python)" || die "no usable Python found for ATOM install"
-  deps_root="$(framework_deps_root)"
+  deps_root="$(runtime_env_deps_root)"
   aiter_root="${AITER_ROOT:-${deps_root}/aiter}"
   refuse_atom_beside_vllm_or_sglang "$py" atom
   if vllm_overlay_is_valid "$VLLM_VENV_ROOT"; then
@@ -1387,7 +1382,7 @@ install_vllm_from_source() {
   if [ -e "$VLLM_VENV_ROOT" ] && ! vllm_overlay_is_valid "$VLLM_VENV_ROOT"; then
     die "existing VLLM_VENV_ROOT is not a system-site-packages venv: ${VLLM_VENV_ROOT}"
   fi
-  aiter_root="${AITER_ROOT:-$(framework_deps_root)/aiter}"
+  aiter_root="${AITER_ROOT:-$(runtime_env_deps_root)/aiter}"
   state="$(ensure_vllm_checkout "$VLLM_ROOT")" || return $?
   if vllm_overlay_is_valid "$VLLM_VENV_ROOT"; then
     inherit_vllm_base_site_packages "$base_py" "$py"
@@ -2767,7 +2762,6 @@ main() {
   export KERNEL_OPT_BACKEND_ORDER="${KERNEL_OPT_BACKEND_ORDER:-$(read_dotenv_var KERNEL_OPT_BACKEND_ORDER)}"
 
   if [ -n "$DEPS_ROOT_ARG" ]; then
-    export HYPERLOOM_DEPS_ROOT="$DEPS_ROOT_ARG"
     export HYPERLOOM_CACHE_DIR="$DEPS_ROOT_ARG"
   fi
 

@@ -14,6 +14,7 @@ import stat
 from pathlib import Path
 from uuid import uuid4
 
+from hyperloom.common.dep_checkouts import resolve_dep_dir
 from hyperloom_common.shared_storage import SHARED_DIR_MODE, make_shared_dirs, ownership
 from hyperloom_common.timeutil import utc_now_compact
 
@@ -24,8 +25,6 @@ ENV_USER_DATA_PATH = "USER_DATA_PATH"
 POD_LOCAL_WORKSPACE = Path("/workspace")
 ENV_OVERRIDE_ASSET_ROOT = "INFERENCE_OPTIMIZER_ASSET_ROOT"
 ENV_CURRENT_SESSION_DIR = "INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR"
-ENV_CACHE_DIR = "HYPERLOOM_CACHE_DIR"
-ENV_REPO_ROOT = "REPO_ROOT"
 
 # Shipped read-only asset dirs live directly under ``inference_optimizer/``, one level up from this ``session/``
 # module — hence ``.parent.parent``.
@@ -306,48 +305,6 @@ def runtime_dir() -> Path:
     return workspace_root() / "runtime"
 
 
-def _installed_repo_root() -> Path:
-    """The root install.sh's ``resolve_repo_root`` picks when ``$REPO_ROOT`` is unset.
-
-    A source checkout is the directory holding ``pyproject.toml`` above ``src/``; a packaged install (the wheel in
-    site-packages) is the directory holding the ``hyperloom`` package. Deriving it from this file, not the working
-    directory, makes a process started elsewhere (a hosted run's MB entry) find the checkouts install.sh made.
-    """
-    package_parent = Path(__file__).resolve().parents[3]
-    source_root = package_parent.parent
-    return source_root if (source_root / "pyproject.toml").is_file() else package_parent
-
-
-def deps_cache_root() -> Path:
-    """Writable cache root for open-source dependency checkouts: install.sh's ``$REPO_ROOT/.cache``."""
-    override = os.environ.get(ENV_CACHE_DIR)
-    if override:
-        return Path(override)
-    repo_root = os.environ.get(ENV_REPO_ROOT)
-    return (Path(repo_root) if repo_root else _installed_repo_root()) / ".cache"
-
-
-def _dir_mtime(p: Path) -> float:
-    """``p``'s mtime, or ``0.0`` if it vanished mid-resolution (race-safe)."""
-    try:
-        return p.stat().st_mtime
-    except OSError:
-        return 0.0
-
-
-def resolve_dep_dir(name: str, env_var: str | None = None) -> Path:
-    """Resolve a dependency checkout, bridging install.sh's per-revision ``<name>@<sha>`` layout to runtime callers."""
-    if env_var:
-        override = os.environ.get(env_var)
-        if override:
-            return Path(override)
-    root = deps_cache_root()
-    pinned = [p for p in root.glob(f"{name}@*") if p.is_dir()]
-    if pinned:
-        return max(pinned, key=_dir_mtime)
-    return root / name
-
-
 def tracelens_root() -> Path:
     """TraceLens checkout root, via :func:`resolve_dep_dir` (``$TRACELENS_ROOT`` else newest ``TraceLens@<sha>`` else bare)."""
     return resolve_dep_dir("TraceLens", "TRACELENS_ROOT")
@@ -402,12 +359,10 @@ __all__ = [
     "make_session_dir",
     "mn_profile_trace_root",
     "mn_provisioned_trace_dir",
-    "deps_cache_root",
     "ledger_mark_path",
     "named_ledger_dir",
     "private_db_exists",
     "private_db_path_for",
-    "resolve_dep_dir",
     "runtime_dir",
     "session_dir",
     "session_ledger_key",

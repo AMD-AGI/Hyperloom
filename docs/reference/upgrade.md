@@ -577,7 +577,8 @@ and `kernel-agent.env`:
 * Knowledge base, hosted and provenance: `HYPERLOOM_KB_AUTO_PUSH` (manual `push`/`pull` stay),
   `HYPERLOOM_PR_MONITOR_ENABLED` (always on), `HYPERLOOM_{GRAPH_MODE,SERVER_ARGS,GIT_SHA,IMAGE}`, `GRAPH_MODE`,
   `SERVER_ARGS`, `MODEL_REVISION`, `CONTAINER_IMAGE` (the breakdown `image` now comes from `HYPERLOOM_ACTIVE_IMAGE_REF`).
-* Install and Slurm: `HYPERLOOM_ROOT`, `HYPERLOOM_GEAK_SRC` (`install-geak` uses `--geak-src`, else `$GEAK_ROOT`),
+* Install and Slurm: `HYPERLOOM_DEPS_ROOT` (set `HYPERLOOM_CACHE_DIR` or pass `--deps-root`; `local-setup.env.sh` no
+  longer exports it), `HYPERLOOM_ROOT`, `HYPERLOOM_GEAK_SRC` (`install-geak` uses `--geak-src`, else `$GEAK_ROOT`),
   `HYPERLOOM_{CACHE_KEEP,CLAUDE_CODE_VERSION,GEAK_NODE_VERSION}`, `HL_EXTRA_MOUNTS`, `HL_CODEX_WIRE_API` (codex
   speaks only `responses`), and `LLM_MODEL`, `CURSOR_DEFAULT_MODEL`, `GBRAIN_*` in the Slurm `proxy.env`.
 

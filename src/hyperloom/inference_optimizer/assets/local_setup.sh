@@ -5,8 +5,7 @@
 # Local Mode bootstrap for a fresh Hyperloom checkout.
 #
 # Scope: write local-setup.env.sh, the env file every later step sources
-# (REPO_ROOT / USER_DATA_PATH / HYPERLOOM_RUNTIME_DIR / HYPERLOOM_DEPS_ROOT /
-# HYPERLOOM_CACHE_DIR). Open-source deps (the InferenceSuite tools /
+# (REPO_ROOT / USER_DATA_PATH / HYPERLOOM_RUNTIME_DIR / HYPERLOOM_CACHE_DIR). Open-source deps (the InferenceSuite tools /
 # GEAK) are owned by install.sh. forge ships inside this distribution as the
 # `kernelforge` package, so there is nothing to clone for it.
 
@@ -22,10 +21,6 @@ REPO_ROOT="${REPO_ROOT:-$(cd "${_script_dir}/../../../.." && pwd)}"
 . "${_script_dir}/runtime_env.sh"
 runtime_env_default_user_data_path || exit 1
 HYPERLOOM_RUNTIME_DIR="${HYPERLOOM_RUNTIME_DIR:-${USER_DATA_PATH}/runtime}"
-# Pod-local base for dependency checkouts. Keep it decoupled from
-# USER_DATA_PATH so shared (WekaFS) workspaces never collocate pod checkouts.
-HYPERLOOM_DEPS_ROOT="${HYPERLOOM_DEPS_ROOT:-${HYPERLOOM_CACHE_DIR:-${REPO_ROOT}/.cache}}"
-_open_source_root="${HYPERLOOM_DEPS_ROOT}"
 LOCAL_SETUP_ENV="${LOCAL_SETUP_ENV:-${HYPERLOOM_RUNTIME_DIR}/local-setup.env.sh}"
 
 usage() {
@@ -46,7 +41,7 @@ Options:
   -h, --help            Show this help
 
 Advanced env overrides:
-  REPO_ROOT, USER_DATA_PATH, HYPERLOOM_DEPS_ROOT, LOCAL_SETUP_ENV
+  REPO_ROOT, USER_DATA_PATH, HYPERLOOM_CACHE_DIR, LOCAL_SETUP_ENV
 EOF
 }
 
@@ -57,7 +52,7 @@ while [ "$#" -gt 0 ]; do
     --deps-root)
       [ "$#" -ge 2 ] || { echo "[local-setup] ERROR: --deps-root requires PATH" >&2; exit 2; }
       shift
-      HYPERLOOM_DEPS_ROOT="${1:-}"
+      HYPERLOOM_CACHE_DIR="${1:-}"
       ;;
     --user-data-path|--session-dir)
       [ "$#" -ge 2 ] || { echo "[local-setup] ERROR: $1 requires PATH" >&2; exit 2; }
@@ -74,11 +69,11 @@ while [ "$#" -gt 0 ]; do
   shift
 done
 
-# Re-sync after arg parsing: --deps-root may have changed HYPERLOOM_DEPS_ROOT.
-_open_source_root="${HYPERLOOM_DEPS_ROOT}"
-# Export the canonical open-source-root key so same-shell install.sh / optimize
-# invocations resolve the same default open-source dependency paths.
-export HYPERLOOM_CACHE_DIR="${_open_source_root}"
+# Pod-local base for dependency checkouts. Keep it decoupled from
+# USER_DATA_PATH so shared (WekaFS) workspaces never collocate pod checkouts.
+# Exported so same-shell install.sh / optimize invocations resolve the same checkouts.
+HYPERLOOM_CACHE_DIR="$(runtime_env_deps_root)"
+export HYPERLOOM_CACHE_DIR
 
 log() { echo "[local-setup] $*"; }
 warn() { echo "[local-setup WARN] $*" >&2; }
@@ -105,13 +100,7 @@ write_local_env() {
     write_export REPO_ROOT "$REPO_ROOT"
     write_export USER_DATA_PATH "$USER_DATA_PATH"
     write_export HYPERLOOM_RUNTIME_DIR "$HYPERLOOM_RUNTIME_DIR"
-    write_export HYPERLOOM_DEPS_ROOT "$HYPERLOOM_DEPS_ROOT"
-    # Also export the canonical open-source-root key so install.sh /
-    # hyperloom.inference_optimizer.session.paths / the handler / the tool resolve the SAME
-    # default open-source dep paths when this env file is sourced. Without it, a
-    # --deps-root / HYPERLOOM_DEPS_ROOT override would leave those consumers on
-    # the $REPO_ROOT/.cache default and mis-classify managed vs override (#722).
-    write_export HYPERLOOM_CACHE_DIR "$_open_source_root"
+    write_export HYPERLOOM_CACHE_DIR "$HYPERLOOM_CACHE_DIR"
   } > "$LOCAL_SETUP_ENV"
   chmod 600 "$LOCAL_SETUP_ENV"
   log "wrote ${LOCAL_SETUP_ENV}"
@@ -157,10 +146,10 @@ EOF
 main() {
   log "REPO_ROOT=${REPO_ROOT}"
   log "USER_DATA_PATH=${USER_DATA_PATH}"
-  log "HYPERLOOM_DEPS_ROOT=${HYPERLOOM_DEPS_ROOT}"
+  log "HYPERLOOM_CACHE_DIR=${HYPERLOOM_CACHE_DIR}"
 
   if [ "$DRY_RUN" -eq 0 ] && [ "$CHECK_ONLY" -eq 0 ]; then
-    mkdir -p "$HYPERLOOM_DEPS_ROOT" "$HYPERLOOM_RUNTIME_DIR"
+    mkdir -p "$HYPERLOOM_CACHE_DIR" "$HYPERLOOM_RUNTIME_DIR"
   fi
 
   write_local_env

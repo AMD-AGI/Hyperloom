@@ -87,6 +87,12 @@ runtime_env_default_user_data_path() {
   echo "[install WARN] USER_DATA_PATH not set; defaulting to ${USER_DATA_PATH}. Set USER_DATA_PATH to persist artifacts under your data root." >&2
 }
 
+# The root install.sh clones dependency checkouts under; deps_cache_root in hyperloom/common/dep_checkouts.py is the
+# Python copy.
+runtime_env_deps_root() {
+  printf '%s' "${HYPERLOOM_CACHE_DIR:-${REPO_ROOT}/.cache}"
+}
+
 # Drop the caller's workspace selection when .env is setup-written; a readonly USER_DATA_PATH cannot be dropped.
 runtime_env_forget_stale_workspace() {
   setup_dotenv_is_authoritative || return 0

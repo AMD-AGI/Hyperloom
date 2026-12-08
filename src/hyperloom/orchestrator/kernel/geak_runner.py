@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import IO
 
 from hyperloom.common.env_safety import redact_secret_values
-from hyperloom.common.geak_checkout import resolve_e2e_runner
+from hyperloom.common.dep_checkouts import resolve_e2e_runner
 from hyperloom_common.env import env_int
 from hyperloom_common.proctree import signal_group
 

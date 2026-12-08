@@ -2468,7 +2468,7 @@ def test_baremetal_sglang_installs_aiter_when_find_spec_succeeds_but_import_fail
                 "AITER_REPO=https://example.invalid/aiter.git",
                 f"AITER_ROOT={tmp_path / 'aiter'}",
                 f"resolve_python() {{ printf '%s\\n' {fake_py}; }}",
-                f"framework_deps_root() {{ printf '%s\\n' {tmp_path}; }}",
+                f"runtime_env_deps_root() {{ printf '%s\\n' {tmp_path}; }}",
                 "log() { :; }",
                 "warn() { :; }",
                 'die() { echo "$*" >&2; exit 99; }',

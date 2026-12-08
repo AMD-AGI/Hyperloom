@@ -151,7 +151,7 @@ detect_rocm_gfx_arch() {{ echo gfx950; }}
 write_rocm_torch_constraints() {{ echo torch==2.12.0 > "$2"; echo triton==3.6.0 >> "$2"; }}
 inherit_vllm_base_site_packages() {{ echo BASE_SITE >> "$CALLS"; }}
 link_vllm_into_shared_bin() {{ echo LINK >> "$CALLS"; }}
-framework_deps_root() {{ echo "{tmp_path}/deps"; }}
+runtime_env_deps_root() {{ echo "{tmp_path}/deps"; }}
 ensure_aiter_for_python() {{ echo "AITER:$2" >> "$CALLS"; }}
 export CALLS="{tmp_path}/calls"; DRY_RUN=0; CHECK_ONLY=0; VLLM_SOURCE_REF={_REF}
 VLLM_ROOT="{tmp_path}/src"; VLLM_VENV_ROOT="{venv}"; VLLM_REPO=https://example.invalid/vllm.git

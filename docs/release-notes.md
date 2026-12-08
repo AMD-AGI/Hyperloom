@@ -22,6 +22,13 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **`HYPERLOOM_DEPS_ROOT` is no longer read.** **Breaking:** it was an alias of
+  `HYPERLOOM_CACHE_DIR` that `local_setup.sh` and `install_baremetal.sh`
+  ranked in opposite orders, so a stale value in one could clone and build
+  from two roots. `HYPERLOOM_CACHE_DIR` (default `$REPO_ROOT/.cache`) is the
+  one name; `--deps-root` sets it. The GEAK runner lookup now also falls back
+  to `$REPO_ROOT/.cache/GEAK@<sha>` when `HYPERLOOM_CACHE_DIR` is unset, as
+  the TraceLens lookup already did. See [Upgrade](reference/upgrade.md).
 - **Forge fusion keeps its source backups and serving-smoke logs under the
   Forge project root, not `/tmp`.** With `USER_DATA_PATH` unset, the copy of a
   modified framework source taken before a failed attempt is reset, and the

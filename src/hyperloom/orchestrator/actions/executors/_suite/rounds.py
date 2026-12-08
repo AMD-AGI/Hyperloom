@@ -29,7 +29,7 @@ from hyperloom_common.cpu_list import cpu_list
 from hyperloom.common.env_safety import scrub_benchmark_process_env
 from hyperloom.common.visible_devices import GPU_MASK_ENV_NAMES
 from hyperloom.common.ports import pick_server_port
-from hyperloom.inference_optimizer.session.paths import resolve_dep_dir
+from hyperloom.common.dep_checkouts import resolve_dep_dir
 from hyperloom.orchestrator.state.base_launch import frozen_base
 from inference_suite import RoundResult, manifest_sha256, run_round
 from inference_suite.contracts import (
