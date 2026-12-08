@@ -121,6 +121,10 @@ it.
   three allowlisted key references. Unset `HYPERLOOM_MN_SERVER_LOG_DIR` means
   `<session>/runtime/server_logs` on every multi-node backend, and RayJob
   applies `HYPERLOOM_MN_UNSET_FWD_ENV`. See [Upgrade](reference/upgrade.md).
+- **A GPU specialist leased a card other than 0 sees its card.** Its
+  `HIP_VISIBLE_DEVICES` / `CUDA_VISIBLE_DEVICES` named the physical card,
+  which indexes past the one device `ROCR_VISIBLE_DEVICES` leaves it, so it
+  saw no GPU; they now count `0..N-1` inside its cards.
 - **About 125 variables nothing set are no longer read.** Each keeps its
   previous default; among them `INFERENCE_OPTIMIZER_CATALOG_PROBE_URL`, which
   sent a provider key to any URL, the Forge retry and budget knobs,

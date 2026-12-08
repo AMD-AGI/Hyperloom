@@ -517,8 +517,8 @@ async def test_subprocess_path_injects_allocated_gpu_env(
     result = await runner.run(ctx)
 
     assert result.status == "succeeded"
-    assert result.specialist_done["hip_visible"] == "2,3"
-    assert result.specialist_done["cuda_visible"] == "2,3"
+    assert result.specialist_done["hip_visible"] == "0,1"
+    assert result.specialist_done["cuda_visible"] == "0,1"
     assert result.specialist_done["rocr_visible"] == "2,3"
     assert result.specialist_done["allocated_gpu_ids"] == [2, 3]
 
@@ -1419,6 +1419,13 @@ async def test_gpu_specialist_env_keeps_its_cards_and_shared_caches(tmp_path, mo
     env = await _spawn_env(tmp_path, monkeypatch, gpu_ids=(0, 1))
     assert env["HIP_VISIBLE_DEVICES"] == env["ROCR_VISIBLE_DEVICES"] == "0,1"
     assert "TRITON_CACHE_DIR" not in env and "AITER_JIT_DIR" not in env
+
+
+async def test_a_gpu_specialist_on_a_card_other_than_0_sees_that_card(tmp_path, monkeypatch):
+    """ROCr exposes card 3 alone as device 0; a HIP mask naming 3 would index past it and leave no device."""
+    env = await _spawn_env(tmp_path, monkeypatch, gpu_ids=(3,))
+    assert env["ROCR_VISIBLE_DEVICES"] == "3"
+    assert env["HIP_VISIBLE_DEVICES"] == env["CUDA_VISIBLE_DEVICES"] == "0"
 
 
 async def _run_spawn(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **spawn_kwargs: Any) -> tuple[Any, list[dict]]:

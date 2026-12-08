@@ -205,10 +205,9 @@ def apply_gpu_env(env: dict[str, str], workspace: Path, gpu_ids: Sequence[int]) 
         gpu_ids: Cards pinned for the task.
     """
     if gpu_ids:
-        visible = ",".join(str(g) for g in gpu_ids)
-        env["HIP_VISIBLE_DEVICES"] = visible
-        env["CUDA_VISIBLE_DEVICES"] = visible
-        env["ROCR_VISIBLE_DEVICES"] = visible
+        # HIP indexes into what ROCr exposes, so the cards are named once, at the ROCr level.
+        env["ROCR_VISIBLE_DEVICES"] = ",".join(str(g) for g in gpu_ids)
+        env["HIP_VISIBLE_DEVICES"] = env["CUDA_VISIBLE_DEVICES"] = ",".join(str(i) for i in range(len(gpu_ids)))
     else:
         # CPU specialists: hide all GPUs and use workspace-local compiler caches.
         for var in GPU_MASK_ENV_NAMES:
