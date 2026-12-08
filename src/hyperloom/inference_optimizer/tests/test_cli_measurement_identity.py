@@ -97,3 +97,16 @@ def test_a_reset_session_keeps_the_workload_its_rounds_render(tmp_path):
     _reset_state_file(tmp_path, SharedState.load_or_init(tmp_path))
     assert WorkloadShape.of_session(tmp_path) == recorded
     assert (recorded.tp, recorded.conc, recorded.isl, recorded.osl) == (8, 32, 8192, 512)
+
+
+def test_a_session_records_the_framework_version_its_environment_pins_for_any_framework(tmp_path, monkeypatch):
+    monkeypatch.setenv("FRAMEWORK", "llamacpp")
+    monkeypatch.setenv("FRAMEWORK_VERSION", "b6200")
+    cb._seed_shared_state(
+        tmp_path,
+        _build_parser().parse_args(["optimize", "--model", "/models/m", "--framework", "llamacpp"]),
+        session_id="s",
+        framework="llamacpp",
+        settled=cb.SettledLaunch(compute_partition={}, gpu_power_settings={}, base=None),
+    )
+    assert SharedState.load_or_init(tmp_path).framework_version == "b6200"

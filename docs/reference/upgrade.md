@@ -511,7 +511,8 @@ under the shared mount (`HL_EXTRA_MOUNTS` was never read). See [Slurm](../instal
   hooks or `INFERENCE_OPTIMIZER_EXTRA_ENV`.
 * A confined or remote multi-branch sandbox gets the specialist's names: now also the AWS credentials and profile,
   `CLAW_SESSION_ID` and `CLAUDE_CODE_*PROMPT_CACHE_TTL`, and `HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=0` withholds every
-  credential from it. A specialist also gets `GEAK_CLAUDE_MODEL`, `CURL_CA_BUNDLE` and `GIT_SSL_CAINFO`.
+  provider and gateway credential from it; a confined one still gets `HF_TOKEN` from its lease, as a measured child
+  does. A specialist also gets `GEAK_CLAUDE_MODEL`, `CURL_CA_BUNDLE` and `GIT_SSL_CAINFO`.
 * A hosted runner no longer passes `LOCAL_RANK`, `LOCAL_WORLD_SIZE`, `NODE_RANK`, `GROUP_RANK`, `ROLE_RANK`, `SLURM_*`,
   `OMPI_*`, `PMIX_*`, `PMI_*` or `TORCHELASTIC_*` to its benchmark children; a confined sandbox drops the scheduler
   prefixes too.

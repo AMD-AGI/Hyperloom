@@ -179,12 +179,12 @@ def detect_framework_version(framework_name: str) -> str:
     fw_slug = _slug(framework_name, "")
     if not fw_slug:
         return DEFAULT_FRAMEWORK_VERSION_SLUG
-    module_name = _FRAMEWORK_VERSION_MODULES.get(fw_slug)
-    if not module_name:
-        return DEFAULT_FRAMEWORK_VERSION_SLUG
     pinned = pinned_framework_version(os.environ, fw_slug)
     if pinned:
         return _slug(pinned, DEFAULT_FRAMEWORK_VERSION_SLUG)
+    module_name = _FRAMEWORK_VERSION_MODULES.get(fw_slug)
+    if not module_name:
+        return DEFAULT_FRAMEWORK_VERSION_SLUG
     # An isolated framework venv is not importable from this interpreter.
     served = framework_distribution_version(os.environ, fw_slug)
     if served:
