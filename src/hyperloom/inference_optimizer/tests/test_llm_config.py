@@ -644,6 +644,24 @@ def test_get_anthropic_client_merges_custom_gateway_headers(monkeypatch):
     assert client.kwargs["headers"]["X-Team"] == "hyperloom"
 
 
+def test_hyperloom_own_clients_expand_only_the_allowlisted_header_references(monkeypatch):
+    """A header reference to any other variable is sent as written, as children receive it: expanding it would send the
+    gateway a secret such as a GitHub token."""
+    _install_fake_httpx(monkeypatch)
+    env = {
+        _ANTHROPIC_KEY: "ak-anthropic",
+        "GITHUB_TOKEN": "ghp-secret",
+        "ANTHROPIC_CUSTOM_HEADERS": "X-Key: ${ANTHROPIC_API_KEY}\nX-Other: ${GITHUB_TOKEN}",
+        "_".join(("OPENAI", "API", "KEY")): "openai-token",
+        "OPENAI_BASE_URL": "https://llm.example.invalid/v1",
+        "OPENAI_CUSTOM_HEADERS": "X-Key: ${OPENAI_API_KEY}\nX-Other: ${GITHUB_TOKEN}",
+    }
+    anthropic_headers = get_anthropic_client(env=env).kwargs["headers"]
+    openai_headers = resolve_openai_client_config(env=env).default_headers
+    for headers, key in ((anthropic_headers, "ak-anthropic"), (openai_headers, "openai-token")):
+        assert (headers["X-Key"], headers["X-Other"]) == (key, "${GITHUB_TOKEN}")
+
+
 def test_custom_headers_can_override_the_api_version(monkeypatch):
     """Merged last on purpose: a gateway pinned to another version stays reachable."""
     _install_fake_httpx(monkeypatch)

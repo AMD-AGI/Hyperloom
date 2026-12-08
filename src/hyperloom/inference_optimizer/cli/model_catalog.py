@@ -14,7 +14,6 @@ import time
 from hyperloom_common.llm import llm_config
 from hyperloom_common.env import env_bool
 from hyperloom_common.llm.llm_config import CLAUDE_OAUTH_TOKEN_ENV
-from hyperloom_common.llm.llm_headers import parse_custom_headers
 from .credentials import (
     _CLAUDE_ALLOWED_MODELS,
     _CODEX_FALLBACK_MODELS,
@@ -106,7 +105,7 @@ def _catalog_probe_headers(*, base_url: str, api_key: str) -> dict[str, str]:
     probe = (base_url or "").strip().rstrip("/")
     probing_openai = bool(openai_base) and (probe == openai_base or probe.startswith(openai_base + "/"))
     env_name = "OPENAI_CUSTOM_HEADERS" if probing_openai else "ANTHROPIC_CUSTOM_HEADERS"
-    headers = parse_custom_headers(os.environ.get(env_name))
+    headers = llm_config.gateway_headers(env_name)
     if api_key and not any(name.lower() == "authorization" for name in headers):
         headers["Authorization"] = f"Bearer {api_key}"
     return headers

@@ -10,8 +10,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
-from hyperloom_common.llm.llm_config import HEADER_REF_ALLOWLIST
-from hyperloom_common.llm.llm_headers import parse_custom_headers
+from hyperloom_common.llm.llm_config import gateway_headers
 
 __all__ = [
     "LlmGateway",
@@ -89,7 +88,7 @@ def resolve_anthropic_gateway() -> LlmGateway:
     return LlmGateway(
         base_url=os.environ.get("ANTHROPIC_BASE_URL", "").strip(),
         key_env=key_env,
-        headers=parse_custom_headers(os.environ.get("ANTHROPIC_CUSTOM_HEADERS"), only=HEADER_REF_ALLOWLIST),
+        headers=gateway_headers("ANTHROPIC_CUSTOM_HEADERS"),
     )
 
 
@@ -128,12 +127,12 @@ def _same_host(first: str, second: str) -> bool:
 
 def _resolve_openai_gateway_headers(base_url: str) -> dict[str, str]:
     """Headers for the OpenAI-compatible line."""
-    headers = parse_custom_headers(os.environ.get("OPENAI_CUSTOM_HEADERS"), only=HEADER_REF_ALLOWLIST)
+    headers = gateway_headers("OPENAI_CUSTOM_HEADERS")
     if headers:
         return headers
     if not _same_host(base_url, os.environ.get("ANTHROPIC_BASE_URL", "").strip()):
         return {}
-    borrowed = parse_custom_headers(os.environ.get("ANTHROPIC_CUSTOM_HEADERS"), only=HEADER_REF_ALLOWLIST)
+    borrowed = gateway_headers("ANTHROPIC_CUSTOM_HEADERS")
     return _without_line_auth(borrowed)
 
 

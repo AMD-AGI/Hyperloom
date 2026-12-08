@@ -131,6 +131,18 @@ def with_synthesized_anthropic_keys(env: Mapping[str, str]) -> dict[str, str]:
 HEADER_REF_ALLOWLIST = frozenset({"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY"})
 
 
+def gateway_headers(name: str, env: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Parse the ``*_CUSTOM_HEADERS`` variable ``name`` for a request Hyperloom sends itself.
+
+    References expand as :func:`expand_custom_header_env_refs` expands them for children: only
+    :data:`HEADER_REF_ALLOWLIST`, against the keys :func:`with_synthesized_anthropic_keys` fills in.
+    """
+    source = env if env is not None else os.environ
+    return parse_custom_headers(
+        source.get(name), env=with_synthesized_anthropic_keys(source), only=HEADER_REF_ALLOWLIST
+    )
+
+
 def expand_custom_header_env_refs() -> None:
     """Resolve the credential ``${VAR}`` references in the ``*_CUSTOM_HEADERS`` settings in place.
 
@@ -475,10 +487,10 @@ def resolve_openai_client_config(*, env: dict[str, str] | None = None) -> OpenAI
     # rejects a call without its subscription header, and that header is only ever written to
     # ANTHROPIC_CUSTOM_HEADERS.
     headers_env = "OPENAI_CUSTOM_HEADERS"
-    headers = parse_custom_headers(source.get(headers_env), env=source)
+    headers = gateway_headers(headers_env, source)
     if not headers and not explicit_base_url and derived_base_url:
         headers_env = "ANTHROPIC_CUSTOM_HEADERS"
-        headers = parse_custom_headers(source.get(headers_env), env=source)
+        headers = gateway_headers(headers_env, source)
     return OpenAIClientConfig(api_key=api_key, base_url=base_url, default_headers=headers, headers_env=headers_env)
 
 
@@ -581,7 +593,7 @@ def _anthropic_client_kwargs(*, env: dict[str, str] | None, timeout: object | No
         "Content-Type": "application/json",
     }
     # Merged last so an operator can override any default, the API version included.
-    headers.update(parse_custom_headers(source.get("ANTHROPIC_CUSTOM_HEADERS"), env=source))
+    headers.update(gateway_headers("ANTHROPIC_CUSTOM_HEADERS", source))
     kwargs: dict[str, object] = {"base_url": base_url, "headers": headers}
     if timeout is not None:
         kwargs["timeout"] = timeout
@@ -1113,6 +1125,7 @@ __all__ = [
     "derive_openai_base_url",
     "endpoint_default_model",
     "expand_custom_header_env_refs",
+    "gateway_headers",
     "get_anthropic_client",
     "get_async_anthropic_client",
     "get_async_openai_client",

@@ -17,7 +17,6 @@ from typing import Any, Protocol, runtime_checkable
 
 from hyperloom_common.env import env_float, env_int
 from hyperloom_common.llm import llm_config
-from hyperloom_common.llm.llm_headers import parse_custom_headers
 from hyperloom_kb.query_view import QueryViewRef, RepeatAnnotations, RetrievalCapability
 from hyperloom_kb.retrieval import (
     CandidateHit,
@@ -173,7 +172,7 @@ class PlannerGatewayConfig:
         model = str(source.get("LOCAL_KB_PLANNER_MODEL") or "")
         if key := llm_config.anthropic_synthesizable_key(source):
             base_url = (source.get("ANTHROPIC_BASE_URL") or "").strip() or llm_config.DEFAULT_ANTHROPIC_BASE_URL
-            headers = parse_custom_headers(source.get("ANTHROPIC_CUSTOM_HEADERS"), env=source)
+            headers = llm_config.gateway_headers("ANTHROPIC_CUSTOM_HEADERS", source)
             model = model or llm_config.resolve_forge_llm_model(llm_config.AGENT_BACKEND_CLAUDE, env=source)
             return cls(PLANNER_ANTHROPIC, base_url, key, model, tuple(sorted(headers.items())), *limits)
         if not llm_config.openai_agent_credentialed(source):

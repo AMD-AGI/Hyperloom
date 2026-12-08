@@ -117,8 +117,8 @@ it.
   so an unknown stop reason is always recorded as `unknown` with a warning.
   `install.sh` no longer overwrites `HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=0`.
   `AITER_ROOT_DIR` keeps aiter's meaning (its build root) in the Forge GEMM
-  tuner. `ANTHROPIC_CUSTOM_HEADERS` on the Claude SDK path expands only the
-  three allowlisted key references. A `CLAUDE_CODE_USE_BEDROCK`-only host
+  tuner. `ANTHROPIC_CUSTOM_HEADERS` and `OPENAI_CUSTOM_HEADERS` expand only the
+  three allowlisted key references, Hyperloom's own requests included. A `CLAUDE_CODE_USE_BEDROCK`-only host
   passes the credential preflight, and the installers accept every shape the
   CLI preflight does (an official-endpoint key alone used to stop them). Forge
   and TraceLens default to the model a known gateway host serves, and
