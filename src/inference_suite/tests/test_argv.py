@@ -17,6 +17,7 @@ from inference_suite.argv import (
     normalize_argv,
     option_occurrences,
     remove_server_args,
+    sglang_graph_disabled,
     speculative_config,
     split_args_preserving_json,
     without_speculative_config,
@@ -305,6 +306,22 @@ def test_without_speculative_config_drops_both_spellings_and_their_values():
         "-1",
     ]
     assert without_speculative_config(argv_in) == ["--tp", "8", "--max-num-seqs", "-1"]
+
+
+@pytest.mark.parametrize(
+    ("flags", "disabled"),
+    [
+        (["--disable-cuda-graph"], True),
+        (["--disable-decode-cuda-graph", "--disable-prefill-cuda-graph"], True),
+        (["--disable_decode_cuda_graph", "--disable_prefill_cuda_graph"], True),
+        (["--disable-decode-cuda-graph"], False),
+        (["--disable-prefill-cuda-graph"], False),
+        (["--enable-profile-cuda-graph"], False),
+        ([], False),
+    ],
+)
+def test_sglang_graph_is_disabled_by_the_legacy_flag_or_both_split_flags(flags, disabled):
+    assert sglang_graph_disabled(flags) is disabled
 
 
 _XDIT_OPTIONS = ("--height", "--num_inference_steps", "--ring_degree", "--max_sequence_length", "--model")
