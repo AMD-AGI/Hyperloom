@@ -50,14 +50,13 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
 import yaml
 
-from hyperloom_common.env import EnvValueError, env_float, env_int
+from hyperloom_common.env import EnvValueError, env_bool, env_float, env_int
 from hyperloom.common.benchmark_config import read_benchmark_point
 from ..grid._grid_base import GridVariant
 
@@ -119,7 +118,7 @@ _VISIBLE_ENVS = frozenset({"TP", "EP", "PP", "CONC", "ISL", "OSL"})
 
 def projection_enabled() -> bool:
     """Off unless explicitly turned on."""
-    return str(os.environ.get(ENV_ENABLED, "0")).strip().lower() in ("1", "true", "yes", "on")
+    return env_bool(ENV_ENABLED)
 
 
 @dataclass

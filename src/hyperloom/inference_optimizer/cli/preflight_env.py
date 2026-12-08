@@ -25,6 +25,7 @@ from hyperloom.common.env_safety import (
     is_lent_not_private_dotenv_assignment,
     is_python_package_root,
 )
+from hyperloom_common.env import env_bool
 from hyperloom_common.llm.llm_config import has_anthropic_credential, provider_model_defaults
 
 
@@ -399,7 +400,7 @@ def dotenv_is_authoritative(env_file: Path) -> bool:
     ``HYPERLOOM_RUN_MODE=``. A copy of ``setup_dotenv_is_authoritative`` in assets/runtime_env.sh."""
     if not env_file.is_file() or _dotenv_not_private(env_file) is not None:
         return False
-    if os.environ.get("HYPERLOOM_SETUP_ENV_AUTHORITATIVE") == "1":
+    if env_bool("HYPERLOOM_SETUP_ENV_AUTHORITATIVE"):
         return True
     return _AUTHORITATIVE_DOTENV_LINE.search(_read_dotenv_text(env_file)) is not None
 

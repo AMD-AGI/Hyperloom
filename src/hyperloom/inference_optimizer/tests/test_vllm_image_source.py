@@ -11,6 +11,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from hyperloom.orchestrator.actions.executors.workload._framework_runtime import _apply_vllm_source_runtime
 
 _INSTALL = Path(__file__).resolve().parents[1] / "assets" / "install.sh"
@@ -190,8 +192,9 @@ activate_vllm_image_source
     assert "import verification failed" in result.stderr
 
 
-def test_vllm_launch_uses_one_source_root(monkeypatch) -> None:
-    monkeypatch.setenv("HYPERLOOM_VLLM_IMAGE_SOURCE", "1")
+@pytest.mark.parametrize("switch", ["1", "true"])
+def test_vllm_launch_uses_one_source_root(monkeypatch, switch) -> None:
+    monkeypatch.setenv("HYPERLOOM_VLLM_IMAGE_SOURCE", switch)
     monkeypatch.setenv("FRAMEWORK_REPO_PATH", "/app/vllm")
     monkeypatch.setenv("PYTHONPATH", "/workspace:/opt/python")
     bench = {"framework": "vllm"}

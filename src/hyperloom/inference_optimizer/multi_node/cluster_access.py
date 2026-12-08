@@ -17,7 +17,7 @@ from typing import Any
 
 import httpx
 
-from hyperloom_common.env import env_int
+from hyperloom_common.env import env_bool, env_int
 from inference_suite.multinode import is_host_key_error
 
 from ._internal import ray_dashboard
@@ -298,4 +298,4 @@ class RoundForward:
 
 def resume_running_from_env() -> bool:
     """``$MULTI_NODE_RESTART_RESUME_RUNNING``: whether a restart may keep a matching launch (default yes)."""
-    return os.environ.get("MULTI_NODE_RESTART_RESUME_RUNNING", "1").strip().lower() not in ("0", "false", "no", "off")
+    return env_bool("MULTI_NODE_RESTART_RESUME_RUNNING", True)

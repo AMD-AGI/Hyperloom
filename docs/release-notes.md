@@ -183,6 +183,13 @@ it.
   prefilter knobs and the other readers listed in the upgrade guide now raise
   an `EnvValueError` naming the variable instead of using a default or failing
   with a bare traceback. See [Upgrade](reference/upgrade.md).
+- **Six more switches use the shared boolean vocabulary.** **Breaking:**
+  `MULTI_NODE_RESTART_RESUME_RUNNING=` and `HYPERLOOM_INFERASIM_HARVEST=`
+  (blank) now read off, `HYPERLOOM_VLLM_IMAGE_SOURCE=true` and
+  `HYPERLOOM_SETUP_ENV_AUTHORITATIVE=true` read on,
+  `HYPERLOOM_QUANT_STRICT_VALIDATION=off` reads off, and an unrecognised value
+  of these or `HYPERLOOM_EXPLORE_PROJECTION` stops with an `EnvValueError`.
+  See [Upgrade](reference/upgrade.md).
 - **Hyperloom's own trace digest analyses every profile; TraceLens is
   optional.** No session needs TraceLens, and no profile round patches the
   framework. The digest reads the profile's trace in process, with no model,

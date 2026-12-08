@@ -14,6 +14,7 @@ from types import MappingProxyType, SimpleNamespace
 
 import pytest
 
+from hyperloom_common.env import EnvValueError
 from hyperloom_common.child_env import OPERATOR_EXTRA_ENV_VAR
 from hyperloom.orchestrator.actions.executors.grid import _grid_runner
 from hyperloom.orchestrator.actions.executors import _multi_node_env, profile
@@ -253,3 +254,23 @@ async def test_a_cpp_itfs_rebaseline_rebuilds_aiter_on_the_ranks_and_not_in_the_
     [(launch_env, process_env)] = launches
     assert launch_env["AITER_REBUILD"] == "1"
     assert "AITER_REBUILD" not in process_env
+
+
+@pytest.mark.parametrize(("value", "keeps"), [(None, True), ("1", True), ("", False), ("off", False)])
+def test_a_restart_keeps_a_matching_launch_unless_resume_running_reads_off(monkeypatch, value, keeps):
+    from hyperloom.inference_optimizer.multi_node.cluster_access import resume_running_from_env
+
+    monkeypatch.delenv("MULTI_NODE_RESTART_RESUME_RUNNING", raising=False)
+    if value is not None:
+        monkeypatch.setenv("MULTI_NODE_RESTART_RESUME_RUNNING", value)
+
+    assert resume_running_from_env() is keeps
+
+
+def test_a_malformed_resume_running_stops_the_restart_naming_it(monkeypatch):
+    from hyperloom.inference_optimizer.multi_node.cluster_access import resume_running_from_env
+
+    monkeypatch.setenv("MULTI_NODE_RESTART_RESUME_RUNNING", "maybe")
+
+    with pytest.raises(EnvValueError, match="MULTI_NODE_RESTART_RESUME_RUNNING"):
+        resume_running_from_env()

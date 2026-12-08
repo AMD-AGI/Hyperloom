@@ -21,11 +21,11 @@ so a later round may propose it again.
 No filter ever drops a variant in a stack-revalidation round or a config replay
 (`geak_revalidate`).
 
-Boolean switches below are on for `1`, `true`, `yes` or `on`
-(case-insensitive) and off for anything else, except
-`HYPERLOOM_INFERASIM_HARVEST`, which is on unless set to `0`, `false`, `no` or
-`off`. A malformed number falls back to its default, except
-`HYPERLOOM_INFERASIM_HBM_GB`.
+Boolean switches below are on for `1`, `true`, `yes` or `on` and off for `0`,
+`false`, `no`, `off` or blank (case-insensitive); unset keeps the default, and
+any other value stops the run with an `EnvValueError` naming the variable. So
+does a malformed number, except `HYPERLOOM_INFERASIM_HBM_GB`, which goes to
+Infera as written.
 
 ## Measurement store
 
@@ -83,7 +83,7 @@ recorded do not contradict the candidate's.
 | `HYPERLOOM_INFERASIM_ANCHOR_STORE` | unset | Anchor store directory searched for the nearest in-regime anchor. When set, every successful EXPLORE decision round's TPOT is also recorded in it as a measured, real-weights anchor point under `measured/`. Concurrencies of one launch merge into a ladder. A ladder that is not monotonic is not written, and a launch whose overlays cannot be hashed is not recorded. |
 | `HYPERLOOM_INFERASIM_ANCHOR` | unset | One anchor JSON to calibrate every projection against; it outranks the store. A file that fails the sanity check is not used, and the store is not searched in its place, so the projection has no anchor. |
 | `HYPERLOOM_INFERASIM_ANCHOR_SCALING` | unset | Comma-separated anchor JSONs for TP scaling, passed to InferaSim in benchmark mode. |
-| `HYPERLOOM_INFERASIM_HARVEST` | on | Benchmark mode only: on a miss, boot a reduced-width server with Infera's served-anchor benchmark, measure an anchor for the regime, and index it in the store. `0`, `false`, `no` or `off` turns this off, so a miss fails closed instead. `auto` mode never harvests. |
+| `HYPERLOOM_INFERASIM_HARVEST` | on | Benchmark mode only: on a miss, boot a reduced-width server with Infera's served-anchor benchmark, measure an anchor for the regime, and index it in the store. `0`, `false`, `no`, `off` or blank turns this off, so a miss fails closed instead. `auto` mode never harvests. |
 | `HYPERLOOM_INFERASIM_HARVEST_PYTHON` | the running interpreter | Interpreter that can launch the engine for a harvest. |
 | `HYPERLOOM_INFERASIM_HARVEST_GPUS` | `4` | GPUs a harvest may use, capped at TP × PP. |
 | `HYPERLOOM_INFERASIM_HARVEST_TIMEOUT_SEC` | `1800` | Wall-clock limit for one harvest. |

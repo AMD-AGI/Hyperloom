@@ -9,6 +9,7 @@ import logging
 import os
 from typing import Any
 
+from hyperloom_common.env import env_bool
 from hyperloom.inference_optimizer.framework_paths import GENERIC_FRAMEWORK_ROOT_ENV, operator_benchmark_script
 
 log = logging.getLogger(__name__)
@@ -131,7 +132,7 @@ def _vllm_image_source(bench: dict[str, Any], envs: dict[str, Any]) -> str:
     vLLM ``bench`` imports ahead of the installed wheel; ``""`` when there is none."""
     if str(bench.get("framework") or "").strip().lower() != "vllm":
         return ""
-    if os.environ.get("HYPERLOOM_VLLM_IMAGE_SOURCE", "").strip() != "1":
+    if not env_bool("HYPERLOOM_VLLM_IMAGE_SOURCE"):
         return ""
     return _resolve_framework_repo_path(envs, framework="vllm")
 

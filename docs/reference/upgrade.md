@@ -373,6 +373,12 @@ keeps the default.
 | `HYPERLOOM_WEIGHT_PREFETCH` | off | an unrecognised value meant off | an unrecognised value is refused |
 | `AITER_LOG_TUNED_CONFIG` (Forge GEMM-tune demand parse) | off | any value but blank and `0` meant on | any off value means off; an unrecognised one too |
 | `SGLANG_USE_AITER` (multi-node health budget) | off | only `1`, `true`, `True` meant on | any on value means on; anything else off |
+| `MULTI_NODE_RESTART_RESUME_RUNNING` | on | blank and any unrecognised value meant on | blank turns it off; an unrecognised value is refused |
+| `HYPERLOOM_VLLM_IMAGE_SOURCE` | off | only `1` turned it on | any on value turns it on; an unrecognised value is refused |
+| `HYPERLOOM_QUANT_STRICT_VALIDATION` | on | `off` and any unrecognised value meant on | `off` turns it off; an unrecognised value is refused |
+| `HYPERLOOM_EXPLORE_PROJECTION` | off | an unrecognised value meant off | an unrecognised value is refused |
+| `HYPERLOOM_INFERASIM_HARVEST` | on | blank and any unrecognised value meant on | blank turns it off; an unrecognised value is refused |
+| `HYPERLOOM_SETUP_ENV_AUTHORITATIVE` | off | only `1` turned it on | any on value turns it on; an unrecognised value is refused |
 
 For the first five, any other value stops with an `EnvValueError` that names
 the variable, for example:

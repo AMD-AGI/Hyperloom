@@ -31,7 +31,7 @@ import sys
 from pathlib import Path
 from typing import Any, Iterator
 
-from hyperloom_common.env import env_int
+from hyperloom_common.env import env_bool, env_int
 
 from . import inferasim_bridge as bridge
 from ._reuse import LAUNCH_UNPINNED
@@ -260,8 +260,7 @@ _PARALLEL_FLAGS = frozenset(
 
 def harvest_enabled() -> bool:
     """Harvest on a miss unless ``HYPERLOOM_INFERASIM_HARVEST`` turns it off."""
-    raw = str(os.environ.get(ENV_HARVEST) or "1").strip().lower()
-    return raw not in ("0", "false", "no", "off")
+    return env_bool(ENV_HARVEST, True)
 
 
 def _harvest_engine(framework: str) -> str | None:
