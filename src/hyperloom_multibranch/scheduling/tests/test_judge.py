@@ -811,51 +811,6 @@ def test_a_later_call_opens_what_it_asks_up_to_the_branch_cap_and_never_one_by_d
     assert cap_decision(JudgeDecision(open_count=asked), _view()).open_count == granted
 
 
-UNHELD = ("direction A", "direction B", "direction C", "direction D", "direction E")
-FIVE_SLOTS = replace(TWO_TESTS, max_branches=5)
-
-
-@pytest.mark.parametrize(
-    ("opening", "free_slots", "unheld", "asked", "granted", "unfocused"),
-    [
-        (True, 3, 5, 0, 3, 3),
-        (True, 5, 1, 0, 2, 1),
-        (False, 2, 5, 3, 3, 2),
-        (False, 0, 3, 0, 0, 0),
-    ],
-)
-def test_every_call_opens_a_branch_for_each_direction_no_branch_has_held_within_the_free_slots(
-    opening: bool, free_slots: int, unheld: int, asked: int, granted: int, unfocused: int
-) -> None:
-    """A judge that answered ``open: 0`` at every steering call left three of a session's five directions without a
-    branch while three slots stayed free."""
-
-    roster = OPENING_ROSTER if opening else ROSTER
-    view = _view(opening=opening, roster=roster, free_slots=free_slots, caps=FIVE_SLOTS)
-    view = replace(view, undealt=UNHELD[:unheld])
-
-    capped = cap_decision(JudgeDecision(open_count=asked), view)
-
-    assert (capped.open_count, capped.unfocused) == (granted, unfocused)
-    assert cap_decision(capped, view) == capped
-
-
-def test_no_branch_opens_for_an_unheld_direction_with_less_explore_time_left_than_a_new_branch_needs() -> None:
-    view = replace(_view(caps=FIVE_SLOTS), undealt=UNHELD)
-    short = replace(view, widening=replace(WIDENING, min_useful_seconds=view.explore_remaining_seconds + 1.0))
-
-    assert cap_decision(JudgeDecision(), short) == JudgeDecision()
-    assert cap_decision(JudgeDecision(), view) == JudgeDecision(open_count=2, unfocused=2)
-
-
-def test_the_focus_the_judge_names_is_for_the_branches_opened_after_those_of_the_unheld_directions() -> None:
-    view = replace(_view(caps=FIVE_SLOTS), undealt=UNHELD[:1])
-
-    capped = cap_decision(JudgeDecision(open_count=3, focus=("op a", "op b", "op c")), view)
-
-    assert (capped.open_count, capped.unfocused, capped.focus) == (3, 1, ("op a", "op b"))
-
-
 def test_a_full_roster_still_opens_the_branch_a_stop_in_the_same_answer_frees() -> None:
     full = _view(free_slots=0)
     parsed = parse_decision(_reply({"open": 1, "stop": [{"branch": "b02", "reason": STOP_REASON}]}))

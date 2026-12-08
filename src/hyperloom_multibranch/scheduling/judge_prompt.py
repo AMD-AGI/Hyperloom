@@ -135,13 +135,6 @@ was opened on, empty for none; a stopped branch keeps it, so its stopped line sa
 free_branch_slots counts the branches you may open at this call having stopped nothing; a stop frees one more for the
 same answer, and branches beyond the slots left are not opened. max_branches and free_branch_slots count specialist
 branches only: the integration branch never takes one. {{free_slot}}
-A branch that opens with no focus, as the opening batch does and a later branch while no op is known, is dealt one of
-the session's directions, the lines of work a session splits among its branches. undealt_directions names the session's
-directions no branch has held yet, the next one dealt first; it is empty once each was held, and while the scheduler
-would open no such branch. While it names any and explore_remaining_seconds is at least min_useful_seconds, the
-scheduler opens one branch with no focus for each of them, within free_branch_slots, whatever you answer, so that every
-direction gets a branch: these are the first branches opened at the call, open counts them, and focus is for the
-branches opened after them. You may open more.
 pending lists the shares a mapping branch asked for and the forks and repairs the rule gate asked for, that wait for a
 slot: shares first, then forks and repairs oldest first, with how long each has
 waited: a slot your stops free goes to them first and only the slots left open your branches. You do not admit them; stop a branch that is worth less than a pending one to let it

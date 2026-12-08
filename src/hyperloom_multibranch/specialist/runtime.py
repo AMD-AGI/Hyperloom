@@ -51,7 +51,7 @@ from hyperloom_multibranch.contracts.lifecycle import BranchTask, SpecialistStat
 from hyperloom_multibranch.contracts.blackboard.exhausted import exhausted_records, latest_exhausted
 from hyperloom_multibranch.contracts.blackboard.interfaces import ClaimService, BlackboardError
 from hyperloom_multibranch.contracts.blackboard.vocab import ClaimStatus
-from hyperloom_multibranch.specialist.directions import DIRECTIONS, direction_name, session_direction
+from hyperloom_multibranch.specialist.directions import DIRECTIONS, session_direction
 from hyperloom_multibranch.specialist.judging import NOTICE, BranchJudge, JudgeBlackboard, Judging
 
 logger = logging.getLogger(__name__)
@@ -298,9 +298,6 @@ class SpecialistRuntime:
             state.exhausted,
             state.crashed_out,
         )
-
-    async def undealt_directions(self, start_commit: str) -> tuple[str, ...]:
-        return tuple(direction_name(d) for d in await self._open_on(start_commit) if not self._held[d])
 
     async def stop(self, branch: str, *, finish_tests: bool = False) -> None:
         """Stop the branch's specialist, at most once whoever asks; a branch already stopped is left alone.

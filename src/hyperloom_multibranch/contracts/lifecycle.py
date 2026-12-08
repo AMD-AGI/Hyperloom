@@ -88,9 +88,5 @@ class SpecialistLifecycle(Protocol):
         """The state of the branch's specialist; ``None`` for a branch the runtime does not run (never started or
         stopped)."""
 
-    async def undealt_directions(self, start_commit: str) -> tuple[str, ...]:
-        """The names of the session's directions no branch has held yet, in the order branches started at
-        ``start_commit`` on no task of their own would be dealt them; none once each was held or is closed there."""
-
 
 __all__ = ["BranchTask", "SpecialistLifecycle", "SpecialistStatus"]
