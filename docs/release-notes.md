@@ -133,11 +133,21 @@ it.
   `HYPERLOOM_ROOT` / `HYPERLOOM_GEAK_SRC` (multi-node `install-geak` now installs from `GEAK_ROOT` and no longer fails
   on every pod) and `HYPERLOOM_IMAGE` (the breakdown's `image` comes from `HYPERLOOM_ACTIVE_IMAGE_REF`).
   `INFERENCE_OPTIMIZER_STRICT_STOP_REASON` is removed: an unknown stop reason is recorded as `unknown` with a warning.
-  `manifest.json` drops `graph_mode`, provenance `model_revision`, and the launch line `run_log`, all always empty. See
+  `manifest.json` drops `graph_mode` and provenance `model_revision`, both always empty. See
   [Upgrade](reference/upgrade.md) for the full list.
 - **One knowledge-store configuration.** Hyperloom reads the store through KernelForge's `KnowledgeConfig`
   (`hyperloom.orchestrator.knowledge.config` is gone); a remote store without `KB_STORE_URL` / `KB_STORE_TOKEN` gets the
   same refusal, naming `GBRAIN_*`, everywhere. See [Upgrade](reference/upgrade.md).
+
+- **A conc sweep with no gaining commit sweeps the root alone.** When FINAL
+  chose the root, chose nothing or chose a commit that did not gain, the sweep
+  after CLOSE no longer reports `skipped`/`no_optimization`: it measures the
+  root over the same points, and the summary's `optimized` arm reads
+  `{"commit": null, "points": [], "skip_reason": "no_optimization"}` with no
+  pairs compared. A session that closed with no FINAL is still skipped. With
+  the sweep on by default, each such session now runs one baseline sweep. See
+  [Upgrade](reference/upgrade.md).
+
 - **`HYPERLOOM_SANDBOX_METADATA` adds the host's metadata to every sandbox
   create.** An optional host input, a JSON object of strings, added as it is
   to the metadata of every create of a hosted run, test and dev sandboxes

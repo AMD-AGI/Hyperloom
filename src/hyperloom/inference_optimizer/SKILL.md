@@ -197,7 +197,7 @@ echo "prior_session=${PRIOR_SESSION:-none}"
 # VLLM::Worker_TP<n>, which no `vllm\.entrypoints` scan can see. An orphan that
 # is still loading weights also holds no VRAM yet, so the VRAM check below does
 # not cover for a missed process match.
-pgrep -af 'hyperloom optimize' || true
+pgrep -af 'hyperloom optimize|hyperloom-multibranch|hyperloom_multibranch' || true
 pgrep -af 'atom\.entrypoints|sglang\.launch_server|sglang::|vllm\.entrypoints|vllm serve|VLLM::' || true
 
 # VRAM — stdlib-only rocm-smi parse (must run on docker host; no hyperloom import)

@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import time
 from dataclasses import replace
@@ -398,61 +397,6 @@ def test_session_label_is_the_given_name_on_a_card_without_one_with_a_warn(capsy
     assert "reports no model name" in capsys.readouterr().err
 
 
-# _emit_launch_info
-def test_emit_launch_info_prints_kv_sentinel(tmp_path, capsys):
-    session_dir = tmp_path / "model" / "20260101T000000Z"
-    session_dir.mkdir(parents=True)
-    cli._emit_launch_info(
-        cli.LaunchInfo(
-            pid=12345,
-            session_dir=session_dir,
-            session_id="sess-xyz",
-            gpu_type="mi355x",
-            framework="sglang",
-            model="/models/qwen3",
-        ),
-        launch_info_file=None,
-    )
-    out = capsys.readouterr().out
-    assert "HYPERLOOM_LAUNCH " in out
-    line = [ln for ln in out.splitlines() if ln.startswith("HYPERLOOM_LAUNCH")][0]
-    body = line[len("HYPERLOOM_LAUNCH ") :]
-    parsed = dict(token.split("=", 1) for token in body.split(" "))
-    assert parsed["pid"] == "12345"
-    assert parsed["session_dir"] == str(session_dir)
-    assert parsed["session_id"] == "sess-xyz"
-    assert parsed["gpu_type"] == "mi355x"
-    assert parsed["framework"] == "sglang"
-    assert parsed["model"] == "/models/qwen3"
-
-
-def test_emit_launch_info_writes_json_file(tmp_path, capsys):
-    session_dir = tmp_path / "sess"
-    session_dir.mkdir()
-    out_file = tmp_path / "subdir" / "launch.json"
-    cli._emit_launch_info(
-        cli.LaunchInfo(
-            pid=7777,
-            session_dir=session_dir,
-            session_id="sid",
-            gpu_type="mi300x",
-            framework="vllm",
-            model="m",
-        ),
-        launch_info_file=str(out_file),
-    )
-    assert out_file.exists()
-    data = json.loads(out_file.read_text())
-    assert data["pid"] == 7777
-    assert data["session_dir"] == str(session_dir)
-    assert data["session_id"] == "sid"
-    assert data["framework"] == "vllm"
-    assert data["manifest"] == str(session_dir / "manifest.json")
-    out = capsys.readouterr().out
-    assert "Launch info file" in out
-    assert str(out_file) in out
-
-
 def test_launch_info_is_emitted_on_resume_too():
     """``--resume-from`` reuses the launch template, so its ``--launch-info-file`` must be honoured.
 
@@ -462,7 +406,7 @@ def test_launch_info_is_emitted_on_resume_too():
     from .conftest import cli_call_sequence
 
     for path in ("_resume_session", "_seed_fresh_session"):
-        assert "_emit_launch_info" in cli_call_sequence(path), f"{path} does not emit launch info"
+        assert "emit_launch_info" in cli_call_sequence(path), f"{path} does not emit launch info"
 
 
 # clean_stale_aiter_locks

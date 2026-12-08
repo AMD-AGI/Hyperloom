@@ -198,7 +198,8 @@ or the split Anthropic/OpenAI credentials.
 
 ## Launcher contract
 
-Launchers can rely on these outputs of `hyperloom optimize`.
+Launchers can rely on these outputs of `hyperloom optimize`. `hyperloom-multibranch` gives the same launch line,
+`--launch-info-file` and exit codes 0 to 3; [what differs](#multi-branch-sessions) is listed below.
 
 ### Exit codes
 
@@ -218,11 +219,23 @@ rebuild fails, and 2 on invalid arguments or when a `--confirm-stopped` / `--con
 Once the session directory exists, stdout carries one line
 
 ```text
-HYPERLOOM_LAUNCH event=launch pid=... session_dir=... session_id=... manifest=... gpu_type=... framework=... model=...
+HYPERLOOM_LAUNCH event=launch pid=... session_dir=... session_id=... run_log= manifest=... gpu_type=... framework=... model=...
 ```
 
-with shell-quoted values, and `--launch-info-file PATH` writes the same keys as JSON. A skipped quantization prelude prints a line starting
+with shell-quoted values (`run_log` is empty), and `--launch-info-file PATH` writes the same keys as JSON. A skipped quantization prelude prints a line starting
 with `QUANTIZATION_SKIPPED:`.
+
+### Multi-branch sessions
+
+`hyperloom-multibranch run`, `run --resume`, `final-only` and `conc-sweep` print the same line with the same keys and
+take `--launch-info-file`. What differs from `hyperloom optimize`:
+
+- `manifest` names `MB-manifest.json`, which a new session writes a moment after the line is printed, and `run_log`
+  names the scheduler's log `MB-logs/MB-scheduler.log`; `session_id` is the name of the session directory.
+- Exit code 3 also covers a session that is still running, not only a held lock file.
+- There is no exit code 4: a multi-branch session has no quantization prelude.
+
+See [Launcher contract](../how-to/run-multibranch.md#launcher-contract) in the multi-branch guide.
 
 ---
 

@@ -14,14 +14,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from hyperloom_common import gpu_card
+from hyperloom.common.launch_info import LaunchInfo, emit_launch_info
 from hyperloom.common.model_paths import resolve_serving_model_path
 
 from ..model_config_utils import summarize_model_config
 from ..session.manifest import load_manifest
 from .bootstrap import (
-    LaunchInfo,
     _begin_resume_leg,
-    _emit_launch_info,
     _resume_budget_lines,
 )
 from .custom_specialist import _apply_custom_specialist_resume
@@ -204,11 +203,13 @@ def _reexport_session_environment(
         pid=os.getpid(),
         session_dir=session_dir,
         session_id=session_id,
+        run_log="",
+        manifest=session_dir / "manifest.json",
         gpu_type=state.gpu_type or "",
         framework=state.framework,
         model=str(state.model_path or ""),
     )
-    _emit_launch_info(info, launch_info_file=getattr(args, "launch_info_file", None))
+    emit_launch_info(info, launch_info_file=getattr(args, "launch_info_file", None))
     _reexport_recorded_workload(state)
     # Profile-scoped OSL: an explicit --profile-osl on this resume replaces the one the session recorded.
     if getattr(args, "profile_osl", None):
