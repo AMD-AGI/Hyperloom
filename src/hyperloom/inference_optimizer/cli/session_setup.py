@@ -36,8 +36,11 @@ _XDIT_MODEL_NAME_ENV = "XDIT_MODEL_NAME"
 
 def _apply_operator_supplied_paths(args: Any, framework: str) -> None:
     """Publish ``--framework-path`` / ``--benchmark-scripts-dir`` / ``--xdit-model-name`` as env; a flag beats an
-    exported value."""
-    from hyperloom.inference_optimizer.framework_paths import point_session_framework_root
+    exported value. The framework tree, however it was named, is published under every name a resolver reads."""
+    from hyperloom.inference_optimizer.framework_paths import (
+        point_session_framework_root,
+        resolve_session_framework_root,
+    )
 
     fatal: list[str] = []
     for flag, value, env_name in (
@@ -64,6 +67,8 @@ def _apply_operator_supplied_paths(args: Any, framework: str) -> None:
                 os.environ[env_name] = str(path.resolve())
         elif framework == "custom" and not already:
             fatal.append(f"{flag} is required for --framework custom (or export {env_name})")
+    if root := resolve_session_framework_root():
+        point_session_framework_root(root.rstrip("/"), framework)
 
     if framework == "xdit":
         xdit_name = str(getattr(args, _XDIT_MODEL_NAME_ATTR, None) or "").strip()

@@ -445,15 +445,20 @@ def operator_benchmark_script(framework: str, runner_type: str) -> str | None:
     return str(candidates[0]) if len(candidates) == 1 else None
 
 
+def framework_root_env_names(framework: str) -> tuple[str, ...]:
+    """The env names that point at ``framework``'s checkout, most specific first: ``<FW>_REPO_PATH``,
+    ``<FW>_DIR``, then :data:`GENERIC_FRAMEWORK_ROOT_ENV`."""
+    prefix = framework.strip().upper()
+    return (f"{prefix}_REPO_PATH", f"{prefix}_DIR", GENERIC_FRAMEWORK_ROOT_ENV)
+
+
 def point_session_framework_root(root: str, framework: str) -> None:
     """Make ``root`` this session's explicit ``framework`` checkout.
 
-    Writes the prefixed ``_REPO_PATH`` / ``_DIR`` aliases, which outrank any
-    earlier pin, and :data:`GENERIC_FRAMEWORK_ROOT_ENV`, so every resolver
-    names ``root``.
+    Writes every :func:`framework_root_env_names` name, so the prefixed ones outrank any earlier pin and every
+    resolver, the generic-only readers included, names ``root``.
     """
-    name = framework.strip().upper()
-    for key in (f"{name}_REPO_PATH", f"{name}_DIR", GENERIC_FRAMEWORK_ROOT_ENV):
+    for key in framework_root_env_names(framework):
         os.environ[key] = root
 
 
@@ -475,14 +480,10 @@ def resolve_session_framework_root() -> str:
     Returns:
         str: The normalised checkout root, or ``""`` when the session named none.
     """
-    framework = os.environ.get("FRAMEWORK", "").strip().upper()
+    framework = os.environ.get("FRAMEWORK", "").strip()
     if framework:
-        for key in (f"{framework}_REPO_PATH", f"{framework}_DIR"):
-            candidate = os.environ.get(key, "").strip()
-            if candidate and Path(candidate).is_dir():
-                return _normalize_root(candidate)
-        generic = _discover_explicit_framework_root()
-        return generic[0] if generic else ""
+        found = (root for key in framework_root_env_names(framework) for root in _env_named_root(key))
+        return next(found, "")
 
     # Compatibility for callers that set one prefixed root but not FRAMEWORK.
     # More than one is ambiguous and must not be resolved by probe order.
@@ -627,7 +628,7 @@ def resolve_framework_tree(framework: str) -> str:
     """
     name = framework.strip().lower()
     package = _reg.python_package(name)
-    for key in (f"{name.upper()}_REPO_PATH", f"{name.upper()}_DIR", GENERIC_FRAMEWORK_ROOT_ENV):
+    for key in framework_root_env_names(name):
         candidate = os.environ.get(key, "").strip()
         if candidate and Path(candidate).is_dir():
             return _normalize_root(candidate)
@@ -771,6 +772,7 @@ __all__ = [
     "framework_apply_tree",
     "head_import_roots",
     "operator_benchmark_script",
+    "framework_root_env_names",
     "point_session_framework_root",
     "probe_framework_source_roots_for_env",
     "resolve_framework_tree",

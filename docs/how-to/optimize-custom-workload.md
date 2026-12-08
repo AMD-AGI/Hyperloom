@@ -56,7 +56,8 @@ collision and only forces you to rename variables when you switch frameworks.
 
 A flag wins over an exported value: `--framework-path` sets
 `<FRAMEWORK>_REPO_PATH`, `<FRAMEWORK>_DIR` and `FRAMEWORK_REPO_PATH` to its
-path, and `--benchmark-scripts-dir` sets `HYPERLOOM_BYPASS_SCRIPTS_DIR`. The same variable serves a shipped framework
+path, and without the flag the CLI sets all three to the tree the order above
+resolves, and `--benchmark-scripts-dir` sets `HYPERLOOM_BYPASS_SCRIPTS_DIR`. The same variable serves a shipped framework
 you build from source: an editable `vllm` or `sglang` checkout is as invisible
 to the source probe as a custom one, so point `FRAMEWORK_REPO_PATH` (or `--framework-path`) at it.
 

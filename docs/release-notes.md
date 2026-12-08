@@ -136,6 +136,10 @@ it.
   provenance and native builds only, while the KB identity, enablement builds
   and quantization saw the card's arch (or none). See
   [Upgrade](reference/upgrade.md).
+- **A llama.cpp checkout named by `LLAMACPP_REPO_PATH` / `LLAMACPP_DIR` is
+  built.** Native builds read only `FRAMEWORK_REPO_PATH`, so such a session
+  recorded the tree and then refused its builds asking for `--framework-path`;
+  the CLI now publishes the resolved tree under all three names.
 - **A GPU specialist leased a card other than 0 sees its card.** Its
   `HIP_VISIBLE_DEVICES` / `CUDA_VISIBLE_DEVICES` named the physical card,
   which indexes past the one device `ROCR_VISIBLE_DEVICES` leaves it, so it

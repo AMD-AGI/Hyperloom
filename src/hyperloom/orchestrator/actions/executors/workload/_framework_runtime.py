@@ -10,7 +10,7 @@ import os
 from typing import Any
 
 from hyperloom_common.env import env_bool
-from hyperloom.inference_optimizer.framework_paths import GENERIC_FRAMEWORK_ROOT_ENV, operator_benchmark_script
+from hyperloom.inference_optimizer.framework_paths import framework_root_env_names, operator_benchmark_script
 
 log = logging.getLogger(__name__)
 
@@ -99,13 +99,8 @@ def _resolve_framework_repo_path(
 ) -> str:
     """Resolve the framework checkout a session may patch, prefixed forms first.
 
-    Resolution order is ``<FRAMEWORK>_REPO_PATH`` > ``<FRAMEWORK>_DIR`` >
-    :data:`GENERIC_FRAMEWORK_ROOT_ENV`, with ``os.environ``
-    ahead of the materialized ``envs`` at each rung. The prefixed names keep
-    precedence because they are the more specific statement, so adding the generic
-    form changes no existing behaviour; it exists because a session is
-    single-framework by construction and an operator should not have to know the
-    framework's name to point at its source.
+    Resolution order is :func:`framework_root_env_names`, with ``os.environ`` ahead of the materialized ``envs`` at
+    each rung. No rung needs the directory to exist: the scriptable wrapper clones on first use.
 
     Args:
         envs: The materialized ``benchmark.envs`` mapping.
@@ -114,9 +109,7 @@ def _resolve_framework_repo_path(
     Returns:
         The resolved path, or ``""`` when nothing was supplied.
     """
-    prefix = str(framework or "").strip().upper()
-    names = (f"{prefix}_REPO_PATH", f"{prefix}_DIR", GENERIC_FRAMEWORK_ROOT_ENV)
-    for name in names:
+    for name in framework_root_env_names(str(framework or "")):
         value = os.environ.get(name, "").strip() or str(envs.get(name) or "").strip()
         if value:
             return value

@@ -396,6 +396,18 @@ class TestLaunchValidation:
         assert os.environ["FRAMEWORK_REPO_PATH"] == str(repo.resolve())
         assert os.environ["HYPERLOOM_BYPASS_SCRIPTS_DIR"] == str(scripts.resolve())
 
+    def test_a_prefixed_export_is_published_under_the_generic_name_too(self, monkeypatch, tmp_path):
+        """Native builds and the compile layout read only ``FRAMEWORK_REPO_PATH``."""
+        from hyperloom.inference_optimizer.cli.session_setup import _apply_operator_supplied_paths
+
+        for name in ("FRAMEWORK_REPO_PATH", "LLAMACPP_REPO_PATH", "LLAMACPP_DIR"):
+            monkeypatch.delenv(name, raising=False)
+        monkeypatch.setenv("LLAMACPP_REPO_PATH", str(tmp_path))
+        monkeypatch.setenv("FRAMEWORK", "llamacpp")
+
+        _apply_operator_supplied_paths(self._args(), "llamacpp")
+        assert os.environ["FRAMEWORK_REPO_PATH"] == os.environ["LLAMACPP_DIR"] == str(tmp_path)
+
     def test_the_xdit_model_name_flag_outranks_an_export(self, monkeypatch):
         from hyperloom.inference_optimizer.cli.session_setup import _apply_operator_supplied_paths
 
