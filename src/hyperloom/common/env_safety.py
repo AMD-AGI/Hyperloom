@@ -378,6 +378,7 @@ LAUNCH_PROVIDED_ENV_NAMES: frozenset[str] = frozenset(
 # Prefixes of the same kind: everything a job scheduler or an elastic launch exports around the process it starts.
 LAUNCH_PROVIDED_ENV_PREFIXES: tuple[str, ...] = (
     "OMPI_",
+    "PET_",
     "PMIX_",
     "PMI_",
     "SLURM_",

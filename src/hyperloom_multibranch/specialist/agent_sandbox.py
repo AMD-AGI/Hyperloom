@@ -81,7 +81,7 @@ from hyperloom.common.agent_isolation import (
     choose_sandbox_isolation,
 )
 from hyperloom.common.confinement import Confinement, credential_paths, toolchain_paths
-from hyperloom.common.env_safety import LAUNCH_PROVIDED_ENV_NAMES
+from hyperloom.common.env_safety import is_launch_provided_env_name
 from hyperloom.common.outside_facts import ROCR_VISIBLE_DEVICES_ENV
 from hyperloom_common.proctree import descendants, running
 from hyperloom.common.visible_devices import GPU_MASK_ENV_NAMES
@@ -166,9 +166,9 @@ GPU_DEVICES = (Path("/dev/kfd"), Path("/dev/dri"))
 #: what its factory forwards: the search paths and locale, which a lease's environment leaves to the sandbox
 #: (:func:`~hyperloom.measure.local_templates.launch_env`).
 BASIC_NAMES = frozenset({"PATH", "PYTHONPATH", "LANG", "LC_ALL"})
-#: What a confined command never takes from its lease besides the job topology (LAUNCH_PROVIDED_ENV_NAMES): the
-#: elastic launcher's PET_* rendezvous, and the XDG directories and git's settings, which the sandbox sets its own of.
-CONFINED_DROPPED_PREFIXES = ("PET_", "XDG_", "GIT_")
+#: What a confined command never takes from its lease besides the job topology (is_launch_provided_env_name): the XDG
+#: directories and git's settings, which the sandbox sets its own of.
+CONFINED_DROPPED_PREFIXES = ("XDG_", "GIT_")
 #: The registry that adopted each launcher still uncollected, told when it is collected (:func:`_collected`).
 _adopted: dict[subprocess.Popen[bytes], Processes] = {}
 GUARDED_NOTE = (
@@ -952,7 +952,7 @@ def confined_env(
 ) -> dict[str, str]:
     """What a confined sandbox's commands start from: ``lease``, the environment of the sandbox's lease (the one a
     test's runner starts from, its credentials out), but for the job topology, XDG directories and git settings
-    (the job topology, :data:`~hyperloom.common.env_safety.LAUNCH_PROVIDED_ENV_NAMES`, and :data:`CONFINED_DROPPED_PREFIXES`); the search paths and locale of ``environ``
+    (the job topology, :func:`~hyperloom.common.env_safety.is_launch_provided_env_name`, and :data:`CONFINED_DROPPED_PREFIXES`); the search paths and locale of ``environ``
     (the app's, a lease's on top) it leaves out (:data:`BASIC_NAMES`); and ``forwarded`` (the LLM gateway, its
     credentials and models, proxies and CA bundle). Then ``home`` as the home, Claude config, cache, Python's user
     base, pip's install target (:data:`SITE_DIR`) and Triton's cache, which the lease may name in the app's home; and
@@ -967,7 +967,7 @@ def confined_env(
         {
             name: value
             for name, value in lease.items()
-            if name not in LAUNCH_PROVIDED_ENV_NAMES and not name.startswith(CONFINED_DROPPED_PREFIXES)
+            if not is_launch_provided_env_name(name) and not name.startswith(CONFINED_DROPPED_PREFIXES)
         }
     )
     kept.update(forwarded)

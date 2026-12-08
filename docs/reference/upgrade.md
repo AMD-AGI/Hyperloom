@@ -489,6 +489,9 @@ Pass `submit.sh --shared-mount <path>` or export `HL_SHARED_MOUNT`. Keep
   the AWS credentials and profile, `CLAW_SESSION_ID` and `CLAUDE_CODE_*PROMPT_CACHE_TTL`, and
   `HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=0` withholds every credential from it. A specialist also receives
   `GEAK_CLAUDE_MODEL`, `CURL_CA_BUNDLE` and `GIT_SSL_CAINFO`.
+* A hosted runner no longer passes `LOCAL_RANK`, `LOCAL_WORLD_SIZE`, `NODE_RANK`, `GROUP_RANK`, `ROLE_RANK`, `SLURM_*`,
+  `OMPI_*`, `PMIX_*`, `PMI_*` or `TORCHELASTIC_*` to its benchmark children, and a confined multi-branch sandbox
+  drops the scheduler prefixes too.
 
 ### Recommended: a `p50_interactivity` session also guards decode speed
 

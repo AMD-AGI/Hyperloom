@@ -389,6 +389,7 @@ def test_launch_provided_names_cover_the_rank_topology_and_the_schedulers():
     assert common_env_safety.is_launch_provided_env_name("world_size")
     assert common_env_safety.is_launch_provided_env_name("SLURM_PROCID")
     assert common_env_safety.is_launch_provided_env_name("TORCHELASTIC_RUN_ID")
+    assert common_env_safety.is_launch_provided_env_name("PET_NNODES")
     assert not common_env_safety.is_launch_provided_env_name("HL_FUSE_RMSNORM")
     assert not common_env_safety.is_launch_provided_env_name("")
 

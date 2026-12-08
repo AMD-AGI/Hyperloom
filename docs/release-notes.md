@@ -157,6 +157,11 @@ it.
   `HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=0`. A single-branch specialist also
   receives `GEAK_CLAUDE_MODEL`, `CURL_CA_BUNDLE` and `GIT_SSL_CAINFO`. See
   [Upgrade](reference/upgrade.md).
+- **A hosted runner and a confined multi-branch sandbox drop the same job
+  topology.** Both remove the rank and rendezvous variables
+  (`MASTER_ADDR`, `LOCAL_RANK`, `NODE_RANK`, ..., `PET_*`) and what a scheduler
+  exports (`SLURM_*`, `OMPI_*`, `PMIX_*`, `PMI_*`, `TORCHELASTIC_*`) before
+  anything they start sees them. See [Upgrade](reference/upgrade.md).
 - **Hyperloom's own trace digest analyses every profile; TraceLens is
   optional.** No session needs TraceLens, and no profile round patches the
   framework. The digest reads the profile's trace in process, with no model,

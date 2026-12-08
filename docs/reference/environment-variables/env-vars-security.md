@@ -161,7 +161,7 @@ read-only); the image's installed frameworks are read-only but aiter, which writ
 beside itself. Its environment is not the app's but its lease's, the one a test's runner starts from (every variable
 the image, the Pod or the operator's shell set at launch, credentials but `HF_TOKEN` and GPU masks out), without the Pod's job
 topology (`MASTER_ADDR`, `MASTER_PORT`, `WORLD_SIZE`, `RANK`, `LOCAL_RANK`, `LOCAL_WORLD_SIZE`, `NODE_RANK`, `GROUP_RANK`,
-`ROLE_RANK`, `PET_*`), `XDG_*` or `GIT_*`; with the
+`ROLE_RANK`, `PET_*`, `OMPI_*`, `PMIX_*`, `PMI_*`, `SLURM_*`, `TORCHELASTIC_*`), `XDG_*` or `GIT_*`; with the
 app's `PATH`, `PYTHONPATH`, `LANG` and `LC_ALL` and the LLM gateway with its credentials (`ANTHROPIC_*`, `OPENAI_*`,
 `CLAUDE_CODE_OAUTH_TOKEN`, Bedrock's AWS variables, the session id, the prompt-cache TTL, the proxies and CA bundle;
 the same names a single-branch specialist gets, credentials withheld under
