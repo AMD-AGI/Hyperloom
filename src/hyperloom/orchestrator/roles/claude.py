@@ -21,7 +21,7 @@ from urllib.parse import urlsplit
 
 from hyperloom.common.agent_cli import resolve_claude_executable
 from hyperloom_common.llm.llm_config import claude_sdk_env_options
-from hyperloom_common.llm.reasoning_effort import normalize_reasoning_effort
+from hyperloom_common.llm.reasoning_effort import resolve_reasoning_effort
 from hyperloom.inference_optimizer.protocol.intent import Intent
 from ..prompts.transport import TRANSPORT_TOOLS
 from hyperloom.inference_optimizer.trace.llm_trace import new_call_id
@@ -546,8 +546,8 @@ class ClaudeBackend:
         )
 
     def _apply_effort_options(self, kwargs: dict[str, Any]) -> None:
-        """Add the ``HYPERLOOM_REASONING_EFFORT`` effort (``medium`` when unset or unrecognized) + adaptive thinking."""
-        kwargs["effort"] = normalize_reasoning_effort(os.environ.get("HYPERLOOM_REASONING_EFFORT")) or "medium"
+        """Add the ``HYPERLOOM_REASONING_EFFORT`` effort (``medium`` when unset) + adaptive thinking."""
+        kwargs["effort"] = resolve_reasoning_effort(default="medium")
         kwargs["thinking"] = {"type": "adaptive"}
 
     def _instantiate_options(self, kwargs: dict[str, Any]) -> Any:

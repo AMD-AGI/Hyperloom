@@ -25,6 +25,7 @@ from hyperloom_common.coerce import to_int
 from hyperloom_common.llm.llm_attribution import inject_env as inject_attribution_env
 from hyperloom_common.llm.codex_provider import CodexProviderConfig, codex_provider_config
 from hyperloom_common.llm.llm_config import LLMConfigError
+from hyperloom_common.llm.reasoning_effort import gateway_reasoning_effort, resolve_reasoning_effort
 from hyperloom_common.llm.token_usage import uncached_input_tokens
 
 # Name Codex records the gateway under in its own TOML config.
@@ -137,6 +138,12 @@ def _resolve_codex_provider_config(source: Mapping[str, str]) -> CodexProviderCo
         return codex_provider_config(source, provider=CODEX_PROVIDER_NAME)
     except LLMConfigError as exc:
         raise CodexSessionUnavailableError(f"Codex gateway is not configured: {exc}") from exc
+
+
+def _reasoning_effort_overrides(source: Mapping[str, str]) -> tuple[str, ...]:
+    """Run at the operator's effort, as the gateway can name it (``xhigh`` for ``max``); unset leaves Codex's own."""
+    effort = gateway_reasoning_effort(resolve_reasoning_effort(source, default=""))
+    return (f"model_reasoning_effort={json.dumps(effort)}",) if effort else ()
 
 
 def _writable_root_overrides(writable_roots: Sequence[Path]) -> tuple[str, ...]:
@@ -555,6 +562,7 @@ class CodexSession:
             *provider_config.overrides,
             *_writable_root_overrides(self.config.writable_roots),
             *(() if self.config.shell_tool else (_SHELL_TOOL_OFF_OVERRIDE,)),
+            *_reasoning_effort_overrides(effective_env),
         )
         # The client is entered inside the CODEX_HOME context so unwinding closes the client first and only then
         # removes the state it writes.

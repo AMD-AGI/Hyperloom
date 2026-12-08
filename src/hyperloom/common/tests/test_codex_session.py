@@ -787,6 +787,25 @@ def test_codex_session_withholds_the_shell_tool_when_configured(tmp_path, monkey
     assert _override_value(overrides, "features.shell_tool") == "false"
 
 
+@pytest.mark.parametrize(("configured", "sent"), [("max", "xhigh"), ("low", "low"), ("", None)])
+def test_codex_session_runs_at_the_configured_reasoning_effort(tmp_path, monkeypatch, configured, sent):
+    """``HYPERLOOM_REASONING_EFFORT`` reaches Codex as the gateway can name it; unset leaves Codex's own default."""
+    record = _install_fake_sdk(monkeypatch)
+    _use_gateway_env(monkeypatch)
+    monkeypatch.setenv("HYPERLOOM_REASONING_EFFORT", configured)
+    asyncio.run(
+        cs.run_codex_turn(
+            request=cs.CodexTurnRequest(prompt="p", timeout_sec=30.0),
+            config=cs.CodexSessionConfig(cwd=tmp_path, model="m"),
+            developer_instructions="i",
+        )
+    )
+
+    overrides = record["config"].kwargs["config_overrides"]
+    efforts = [o for o in overrides if o.startswith("model_reasoning_effort=")]
+    assert efforts == ([] if sent is None else [f'model_reasoning_effort="{sent}"'])
+
+
 def test_codex_session_opens_a_new_thread_after_a_timed_out_turn(tmp_path, monkeypatch):
     """An interrupted turn must not be resumed by the next turn on the same thread."""
     record = _install_fake_sdk(monkeypatch, hang=True)

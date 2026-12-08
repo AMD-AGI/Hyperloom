@@ -22,7 +22,11 @@ from hyperloom_common.llm.llm_config import (
     resolve_anthropic_base_url,
     resolve_forge_llm_model,
 )
-from hyperloom_common.llm.reasoning_effort import DEFAULT_REASONING_EFFORT, harness_reasoning_effort
+from hyperloom_common.llm.reasoning_effort import (
+    DEFAULT_REASONING_EFFORT,
+    harness_reasoning_effort,
+    resolve_reasoning_effort,
+)
 
 #: The route every Hyperloom harness runtime sends its model requests through:
 #: the gateway, spoken to over the Anthropic Messages protocol by the harness's
@@ -450,7 +454,7 @@ class DeepSeekSession:
                 # Initialization refuses an empty or unsupported effort, so an
                 # unset one takes the shared default and an unsupported one is
                 # rounded up to a level the harness has.
-                reasoning_effort=harness_reasoning_effort(self.reasoning_effort or DEFAULT_REASONING_EFFORT),
+                reasoning_effort=harness_reasoning_effort(self.reasoning_effort or resolve_reasoning_effort()),
                 env=child_env,
                 request_timeout_sec=self.request_timeout_sec,
             ),

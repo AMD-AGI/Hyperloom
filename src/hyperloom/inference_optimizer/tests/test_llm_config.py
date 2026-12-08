@@ -71,15 +71,15 @@ def test_apply_reasoning_effort_sends_max_as_the_gateway_level():
 
 
 @pytest.mark.parametrize("value", ["turbo", "minimal", "none"])
-def test_apply_reasoning_effort_ignores_off_ladder_value(value):
-    """Only the shared four levels are injected; the rest are no-ops.
+def test_apply_reasoning_effort_refuses_an_off_ladder_value(value):
+    """Only the shared levels are levels; anything else is refused by name rather than sent or dropped.
 
     This gateway accepts ``minimal`` and ``none``, but the Claude CLI does not
     know either and there is no Claude level below ``low`` to project them
     onto, so neither is a level of the shared vocabulary.
     """
-    out = apply_reasoning_effort({"model": "m"}, env={"HYPERLOOM_REASONING_EFFORT": value})
-    assert "reasoning_effort" not in out
+    with pytest.raises(ValueError, match="HYPERLOOM_REASONING_EFFORT"):
+        apply_reasoning_effort({"model": "m"}, env={"HYPERLOOM_REASONING_EFFORT": value})
 
 
 def test_parse_custom_headers_accepts_anthropic_env_format():

@@ -27,7 +27,7 @@ from hyperloom_common.llm.llm_request_hooks import (
     RequestObservation,
     observed_request,
 )
-from hyperloom_common.llm.reasoning_effort import gateway_reasoning_effort
+from hyperloom_common.llm.reasoning_effort import gateway_reasoning_effort, resolve_reasoning_effort
 from hyperloom_common.llm.token_usage import anthropic_usage_counts, openai_usage_counts, sdk_field
 
 log = logging.getLogger(__name__)
@@ -644,9 +644,7 @@ def apply_reasoning_effort(
 
     ``max`` is a Claude-only level and comes back a 400 here, so it is sent as ``xhigh``.
     """
-    source = env if env is not None else os.environ
-    raw = source.get("HYPERLOOM_REASONING_EFFORT") or ""
-    val = gateway_reasoning_effort(raw)
+    val = gateway_reasoning_effort(resolve_reasoning_effort(env, default=""))
     if val:
         params["reasoning_effort"] = val
     return params

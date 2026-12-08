@@ -17,6 +17,7 @@ from hyperloom_common.llm.reasoning_effort import (
     DEFAULT_REASONING_EFFORT,
     REASONING_EFFORT_LEVELS,
     normalize_reasoning_effort,
+    resolve_reasoning_effort,
 )
 from kernelforge.config.resources import default_project_root, resource_path
 from kernelforge.utils.gpu_arch import canonical_gpu_type
@@ -45,22 +46,11 @@ def resolve_agent_reasoning_effort() -> str:
     campaign that ignored it would be the one component quietly running at a
     different depth than the operator asked for.
     ``FORGE_AGENT_REASONING_EFFORT`` stays above it for the run that wants Forge
-    specifically turned up or down. Both name a level in
-    :data:`REASONING_EFFORT_LEVELS`; a value outside it is refused here, by
-    name, rather than carried into the campaign to fail at the provider once
+    specifically turned up or down. A value outside the levels is refused here,
+    by name, rather than carried into the campaign to fail at the provider once
     the run is already hours deep.
     """
-    for name in ("FORGE_AGENT_REASONING_EFFORT", "HYPERLOOM_REASONING_EFFORT"):
-        raw = os.getenv(name, "").strip()
-        if not raw:
-            continue
-        effort = normalize_reasoning_effort(raw)
-        if not effort:
-            raise ValueError(
-                f"{name}={raw!r} is not a reasoning effort; expected one of {', '.join(REASONING_EFFORT_LEVELS)}"
-            )
-        return effort
-    return DEFAULT_REASONING_EFFORT
+    return resolve_reasoning_effort(override_env="FORGE_AGENT_REASONING_EFFORT")
 
 
 class KnowledgeStoreMode(str, Enum):

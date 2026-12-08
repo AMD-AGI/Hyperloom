@@ -122,7 +122,8 @@ it.
   `--benchmark-scripts-dir`, `--xdit-model-name`) wins over a stale
   `<FW>_REPO_PATH` / `<FW>_DIR` export on a fresh launch, and a resume keeps the
   recorded framework root. `HYPERLOOM_REASONING_EFFORT` sets the Claude
-  orchestrator's effort; `INFERENCE_OPTIMIZER_STRICT_STOP_REASON` is removed,
+  orchestrator's, Codex sessions' and the DeepSeek Harness's effort, and an
+  unrecognized value is refused everywhere; `INFERENCE_OPTIMIZER_STRICT_STOP_REASON` is removed,
   so an unknown stop reason is always recorded as `unknown` with a warning.
   `install.sh` no longer overwrites `HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=0`.
   `AITER_ROOT_DIR` keeps aiter's meaning (its build root) in the Forge GEMM

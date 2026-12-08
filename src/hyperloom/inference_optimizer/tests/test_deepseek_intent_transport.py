@@ -365,6 +365,18 @@ async def test_an_effort_the_harness_lacks_is_rounded_up_to_one_it_has(
     assert captured["reasoning_effort"] == "high"
 
 
+async def test_the_operator_s_reasoning_effort_reaches_a_runtime_started_without_one(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _pin_gateway(monkeypatch)
+    monkeypatch.setenv("HYPERLOOM_REASONING_EFFORT", "low")
+    captured = _capture_harness_kwargs(monkeypatch)
+    await DeepSeekSession(cwd=tmp_path, model="deepseek-v4-flash").start()
+
+    assert captured["reasoning_effort"] == "low"
+
+
 async def test_the_runtime_compacts_at_a_quarter_of_the_model_window(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
