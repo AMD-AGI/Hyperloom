@@ -101,6 +101,8 @@ def grid(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         out.write_text(Path(src).read_text())
         return out
 
+    # The sweep serves ``$MODEL_PATH`` over the session's model path.
+    monkeypatch.delenv("MODEL_PATH", raising=False)
     monkeypatch.setattr(runner, "run_grid", run_grid)
     monkeypatch.setattr(runner, "prepare_grid_benchmark_config", materialize)
     monkeypatch.setattr(runner, "resolve_lifecycle_params", lambda _: {"eligible": True, "port": 9000})

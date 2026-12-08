@@ -24,6 +24,12 @@ def _enable_quant_by_default(monkeypatch):
     monkeypatch.setenv("HYPERLOOM_QUANTIZE_ENABLED", "1")
 
 
+@pytest.fixture(autouse=True)
+def _restore_model_path(monkeypatch):
+    """The prelude exports the quantized model as ``$MODEL_PATH``; no later test may see it."""
+    monkeypatch.delenv("MODEL_PATH", raising=False)
+
+
 # fakes
 
 
