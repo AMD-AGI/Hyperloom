@@ -109,7 +109,7 @@ docker run --rm -it \
   -e ROCR_VISIBLE_DEVICES=0 -e HIP_VISIBLE_DEVICES=0 \
   -e ANTHROPIC_BASE_URL -e ANTHROPIC_AUTH_TOKEN \
   -v "$REPO_ROOT:/workspace" -w /workspace \
-  docker.io/primussafe/sglang:v0.5.12-rocm720-mi35x-profilerfix \
+  docker.io/lmsysorg/sglang-rocm:v0.5.14-rocm720-mi35x-20260710 \
   bash -lc "
     python -m pip install . &&
     examples/$CASE/run_example.sh /tmp/forge_run &&

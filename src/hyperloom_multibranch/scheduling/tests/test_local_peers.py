@@ -90,7 +90,7 @@ from hyperloom_multibranch.rulegate.fix_case import FIX_CASE_ID, FixCase, read_c
 from hyperloom_multibranch.rulegate.gate import RuleGate
 from hyperloom_multibranch.rulegate.regression import RegressionSet
 from hyperloom_multibranch.rulegate.agentx import AgentXObjective
-from hyperloom_multibranch.rulegate.rules import AgentXRule, InferenceXRule
+from hyperloom_multibranch.rulegate.rules import AgentXRule, InferenceXRule, ScriptableRule
 from hyperloom_multibranch.rulegate.inferencex import BASELINE_TESTS
 from hyperloom_multibranch.rulegate.service import GateService
 from hyperloom_multibranch.scheduling.clock import Clock
@@ -142,6 +142,7 @@ from hyperloom_multibranch.scheduling.settings import (
     SHARE_MINUTES,
     InferenceXShape,
     KernelOptimizer,
+    ScriptableShape,
     Workload,
 )
 from hyperloom_multibranch.specialist import agent_sessions as agent_sessions_module
@@ -198,6 +199,9 @@ AGENTX = replace(WORKLOAD, inferencex=None)
 DATASET = "/data/prompts.jsonl"
 ON_A_DATASET = replace(WORKLOAD, inferencex=InferenceXShape(1024, 512, DATASET))
 TOTAL_AGENTX = replace(AGENTX, agentx_objective=AgentXObjective.TOTAL_TOKEN_THROUGHPUT)
+XDIT = replace(
+    WORKLOAD, framework="xdit", conc=1, inferencex=None, scriptable=ScriptableShape("black-forest-labs/FLUX.2-dev")
+)
 BASE = ServerBase(args="--tp-size 2 --enable-hierarchical-cache --hicache-size 180", env={"SGLANG_X": "true"})
 IMAGE = ActiveImage("registry.example/sglang:v1", "sha256:" + "2" * 64)
 LOCAL = LocalCards((0, 1, 2, 3))
@@ -326,6 +330,17 @@ def test_the_rule_follows_the_workload(tmp_path: Path) -> None:
     assert workload_rule(WORKLOAD, blackboard) == InferenceXRule(blackboard, WORKLOAD.conc)
     assert workload_rule(AGENTX, blackboard) == AgentXRule(AgentXObjective.P50_INTERACTIVITY)
     assert workload_rule(TOTAL_AGENTX, blackboard) == AgentXRule(AgentXObjective.TOTAL_TOKEN_THROUGHPUT)
+    assert workload_rule(XDIT, blackboard) == ScriptableRule(blackboard, 1)
+
+
+def test_a_scriptable_workload_reaches_its_script_with_the_model_name_and_without_sequence_lengths(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("HL_MODEL_BASE", raising=False)
+    environment = workload_environment(XDIT)
+
+    assert environment["XDIT_MODEL_NAME"] == "black-forest-labs/FLUX.2-dev"
+    assert not {"ISL", "OSL", AGENTX_ENV} & set(environment)
 
 
 def test_the_agents_are_asked_for_the_metric_the_session_is_graded_on() -> None:
@@ -1760,7 +1775,9 @@ async def test_an_agentx_session_s_specialists_are_told_its_objective(
 
     objective = AgentXObjective.TOTAL_TOKEN_THROUGHPUT
     assert setup.role == role_prompt(
-        RoleWorkload(_specialist_role(TOTAL_AGENTX), objective), references={}, server=RoleServer(BASE)
+        RoleWorkload(_specialist_role(TOTAL_AGENTX), WorkloadKind.AGENTX, objective),
+        references={},
+        server=RoleServer(BASE),
     )
     assert objective.description in " ".join(setup.role.split())
 

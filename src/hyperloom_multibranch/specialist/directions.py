@@ -9,16 +9,19 @@ held, then the one the fewest running branches hold, the earlier one in this ord
 operator chain the model may lack (experts, a recurrent layer) sends a branch on a model without it to another.
 
 A session deals one tuple (:func:`session_directions`): :data:`DIRECTIONS`, written for a framework that runs as its
-image installs it, under a torch profile, with tuned kernel tables; or :data:`CHECKOUT_DIRECTIONS` when its server is
+image installs it, under a torch profile, with tuned kernel tables; :data:`CHECKOUT_DIRECTIONS` when its server is
 built from the checkout its worktrees hold, which has no profile and no tables to read, and whose levers are the
 options its launch leaves unset, the upstream's open pull requests, the kernels' launch choices, the auxiliary model
-files beside the served one and the host work between GPU launches. Those name a method and the evidence it asks for,
-never an option, a file or a constant: which one pays is what the branch finds.
+files beside the served one and the host work between GPU launches; or :data:`SCRIPTABLE_DIRECTIONS` when it runs a
+diffusion script (xDiT's). Those name a method and the evidence it asks for, never an option, a file or a constant:
+which one pays is what the branch finds.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
+
+from hyperloom_multibranch.contracts.toolbox import WorkloadKind
 
 DIRECTIONS = (
     "Fast path checks: make sure every setting the recipe asks for and every patch really takes its fast path. Read "
@@ -178,9 +181,38 @@ CHECKOUT_DIRECTIONS = (
 )
 
 
-def session_directions(checkouts: Sequence[str]) -> tuple[str, ...]:
-    """The directions a session deals whose worktrees hold ``checkouts``, the components built from their checkout:
-    those of a server built from its checkout when there is one, else those of a framework run as installed."""
+SCRIPTABLE_DIRECTIONS = (
+    "Compilation: the denoising transformer runs every step of every image, so a step it runs eagerly pays for each "
+    "operator's launch. Measure torch.compile on it and the modes and options of xDiT's compile path, then read the "
+    "run's log for graph breaks and recompiles: a break inside a block leaves its eager region on every step, so fix "
+    "its cause with a source patch to xfuser rather than settle for a mode that hides it. Graph capture of the step, "
+    "where xDiT offers it, removes the launches the compiled graph still makes.",
+    "Attention: at this image size the attention of each block holds a large share of a step. Read the attention "
+    "kernels' share of the run in the profile's trace digest (start_analysis trace), then measure the "
+    "attention backends xDiT takes for this model at full precision; a backend that computes attention at lower "
+    "precision changes the image, and is kept only when the image-quality gate passes it on its retest as well.",
+    "Parallel split: the session's cards share each step by splitting its sequence (Ulysses and ring attention) or its "
+    "guidance branches, and every split adds all-to-all or all-gather traffic. Read the profile for the collectives' "
+    "share and whether they overlap with compute, then measure the splits the same cards allow, and the overlap of the "
+    "communication with the GEMMs, not one split alone: the best split moves with the image size and the model.",
+    "GEMMs and fusion: the linear layers of the blocks (QKV, output projection, MLP, modulation) take most of the rest "
+    "of a step. Check in the profile which kernel each GEMM shape runs and whether a tuned table covers it, then fuse "
+    "the elementwise work around the GEMMs and the attention (norms, modulation, activation, RoPE) with a source patch "
+    "or a kernel, starting from the operators the profile ranks highest. The weights stay in BF16: a quantized GEMM is "
+    "refused.",
+    "Work around the steps: the text encoder, the scheduler's update and the VAE decode run once per image but count "
+    "in its time, and host work between kernel launches leaves the GPU idle. Read the profile for idle gaps and for the "
+    "share of the encoder and the VAE, put one-time timing log lines around the script's stages in a test, and remove "
+    "or overlap the largest with an option xDiT already has for it, else a source change.",
+)
+
+
+def session_directions(checkouts: Sequence[str], workload: WorkloadKind) -> tuple[str, ...]:
+    """The directions a session of ``workload`` deals whose worktrees hold ``checkouts``, the components built from
+    their checkout: those of a scriptable script for a scriptable workload, else those of a server built from its
+    checkout when there is one, else those of a framework run as installed."""
+    if workload is WorkloadKind.SCRIPTABLE:
+        return SCRIPTABLE_DIRECTIONS
     return CHECKOUT_DIRECTIONS if checkouts else DIRECTIONS
 
 
@@ -201,4 +233,11 @@ def session_direction(named: str, directions: Sequence[str]) -> str | None:
     return None
 
 
-__all__ = ["CHECKOUT_DIRECTIONS", "DIRECTIONS", "direction_name", "session_direction", "session_directions"]
+__all__ = [
+    "CHECKOUT_DIRECTIONS",
+    "DIRECTIONS",
+    "SCRIPTABLE_DIRECTIONS",
+    "direction_name",
+    "session_direction",
+    "session_directions",
+]

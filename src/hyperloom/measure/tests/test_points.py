@@ -15,7 +15,7 @@ from hyperloom.common.outside_facts import (
     TORCH_SYMBOLIZE_BY_LOADER,
     TORCH_SYMBOLIZE_MODE_ENV,
 )
-from hyperloom.contracts.measurement import Purpose, TestKind, TestRequest
+from hyperloom.contracts.measurement import AttachmentRef, Purpose, TestKind, TestRequest
 from hyperloom.contracts.recipe import ConfigDelta, KernelArtifact, KernelKind, RecipeDelta
 from hyperloom.inference_optimizer.cli.benchmark_config import AgentXWorkload, write_agentx_benchmark
 from hyperloom.measure.compile import (
@@ -32,6 +32,7 @@ from hyperloom.measure.points import (
     MEASUREMENT_SEED,
     PointError,
     ProfileUnsupported,
+    QualityGate,
     accept_measurement,
     default_canonical,
     generate_points,
@@ -790,3 +791,63 @@ def test_a_canonical_names_no_benchmark_script_so_none_is_hashed(tmp_path, model
     canonical = cold_canonical(tmp_path, model, tmp_path / checkout)
 
     assert canonical.surface.fields["benchmark_script_sha256"] is None
+
+
+@pytest.fixture()
+def xdit_canonical(tmp_path, model, monkeypatch):
+    monkeypatch.setenv("FRAMEWORK", "xdit")
+    monkeypatch.setenv("XDIT_MODEL_NAME", "black-forest-labs/FLUX.2-dev")
+    return default_canonical(
+        tmp_path / "xdit-canonical", primary_concurrency=1, config_path=default_baseline_config(), model_path=str(model)
+    )
+
+
+QUALITY_REF = AttachmentRef("quality_ref", "file", "a" * 64)
+
+
+def test_a_scriptable_point_establishes_its_quality_reference_into_its_output(xdit_canonical, blobs, tmp_path):
+    env = environment(blobs, tmp_path)
+    (point,) = generate_points(env, replace(xdit_canonical, quality=QualityGate()), tmp_path / "points", accuracy=True)
+
+    envs = load(point)["benchmark"]["envs"]
+    assert envs["HYPERLOOM_QUALITY_REF_WRITE"] == "quality_ref/reference.png"
+    assert envs["HYPERLOOM_QUALITY_REF"] == ""
+    assert envs["XDIT_MODEL_NAME"] == "black-forest-labs/FLUX.2-dev"
+
+
+def test_a_scriptable_test_compares_with_the_reference_it_ships(xdit_canonical, blobs, tmp_path):
+    request = TestRequest(
+        kind=TestKind.TEST,
+        purpose=Purpose.EXPLORE,
+        parent_commit="c" * 40,
+        branch_id="b1",
+        delta=RecipeDelta(config=ConfigDelta(envs={"XDIT_ATTENTION_BACKEND": "aiter"})),
+        accuracy=True,
+    )
+    base = PackageBase("sglang", tmp_path, None, None)
+    compiler = EnvironmentCompiler(blobs=blobs, active_image_digest=IMAGE, locator=lambda _l: base)
+
+    canonical = replace(xdit_canonical, quality=QualityGate(QUALITY_REF))
+    accepted = accept_measurement(request, recipe_with(), compiler, canonical, tmp_path / "points")
+
+    envs = load(accepted.points[0])["benchmark"]["envs"]
+    assert envs["HYPERLOOM_QUALITY_REF"] == "${HL_ATTACH:quality_ref}"
+    assert envs["HYPERLOOM_QUALITY_REF_WRITE"] == ""
+    assert accepted.environment.attachments[-1] == QUALITY_REF
+
+
+def test_a_scriptable_test_may_not_change_what_its_script_makes(xdit_canonical, blobs, tmp_path):
+    delta = RecipeDelta(config=ConfigDelta(server_args="--num_inference_steps 20"))
+    with pytest.raises(SurfaceViolation, match=r"options\.--num_inference_steps"):
+        generate_points(environment(blobs, tmp_path, delta=delta), xdit_canonical, tmp_path / "points")
+
+
+def test_a_scriptable_profile_runs_the_program_its_tests_measure(xdit_canonical, blobs, tmp_path):
+    (point,) = generate_profile_point(environment(blobs, tmp_path), xdit_canonical, tmp_path / "profile")
+
+    envs = load(point)["benchmark"]["envs"]
+    canonical = load(tmp_path / "xdit-canonical" / CANONICAL_FILE)["benchmark"]["envs"]
+    for name in ("XDIT_NUM_ITERATIONS", "XDIT_WARMUP_CALLS", "XDIT_USE_TORCH_COMPILE"):
+        assert str(envs[name]) == str(canonical[name])
+    assert str(envs["PROFILE"]) == "1"
+    assert envs["HYPERLOOM_QUALITY_REF"] == envs["HYPERLOOM_QUALITY_REF_WRITE"] == ""

@@ -927,6 +927,48 @@ def test_materialize_profile_sglang_drops_graph_capture_flag_when_eager(
     assert "--enable-profile-cuda-graph" not in extra.split(), extra
 
 
+def test_materialize_profile_sglang_drops_graph_capture_flag_when_both_graphs_are_disabled(
+    tmp_path,
+    monkeypatch,
+):
+    import yaml
+
+    _clear_workload_env(monkeypatch)
+    src = _profile_yaml(
+        tmp_path,
+        "sglang",
+        {"CONC": 32, "ISL": 256, "OSL": 1024, "EXTRA_SGLANG_ARGS": "--enable-profile-cuda-graph"},
+    )
+    out = materialize_benchmark_config(
+        src,
+        tmp_path,
+        launch=LaunchLayer(extra_server_args="--disable-decode-cuda-graph --disable-prefill-cuda-graph"),
+    )
+    extra = yaml.safe_load(out.read_text())["benchmark"]["envs"]["EXTRA_SGLANG_ARGS"]
+    assert "--enable-profile-cuda-graph" not in extra.split(), extra
+
+
+def test_materialize_profile_sglang_keeps_graph_capture_flag_with_one_graph_disabled(
+    tmp_path,
+    monkeypatch,
+):
+    import yaml
+
+    _clear_workload_env(monkeypatch)
+    src = _profile_yaml(
+        tmp_path,
+        "sglang",
+        {"CONC": 32, "ISL": 256, "OSL": 1024, "EXTRA_SGLANG_ARGS": "--enable-profile-cuda-graph"},
+    )
+    out = materialize_benchmark_config(
+        src,
+        tmp_path,
+        launch=LaunchLayer(extra_server_args="--disable-prefill-cuda-graph"),
+    )
+    extra = yaml.safe_load(out.read_text())["benchmark"]["envs"]["EXTRA_SGLANG_ARGS"]
+    assert "--enable-profile-cuda-graph" in extra.split(), extra
+
+
 def test_materialize_profile_sglang_keeps_graph_capture_flag_without_eager(
     tmp_path,
     monkeypatch,

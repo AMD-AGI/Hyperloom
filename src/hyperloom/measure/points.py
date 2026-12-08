@@ -37,11 +37,12 @@ from hyperloom.common.outside_facts import (
     ENV_RUN_EVAL,
     ENV_TP,
 )
-from hyperloom.contracts.measurement import TestKind, TestRequest
+from hyperloom.contracts.measurement import AttachmentRef, TestKind, TestRequest
 from hyperloom.contracts.recipe import LaunchConfig, Recipe, RecipeError
 from hyperloom.inference_optimizer import framework_registry
 from hyperloom.inference_optimizer.grid_server_args import merge_server_args
-from hyperloom.measure.compile import CompiledEnvironment, EnvironmentCompiler
+from hyperloom.measure.accuracy import QUALITY_REFERENCE_FILE
+from hyperloom.measure.compile import CompiledEnvironment, EnvironmentCompiler, attachment_placeholder
 from hyperloom.measure.eval_context import check_eval_context
 from hyperloom.measure.checkpoint import CheckpointPlan
 from hyperloom.measure.long_context.plan import LongContextPlan
@@ -78,12 +79,33 @@ class ProfileUnsupported(PointError):
 
 
 @dataclass(frozen=True)
+class QualityGate:
+    """How a scriptable test's image-quality gate runs: against ``reference``, which the test ships as an attachment,
+    or, with none, establishing it at :data:`~hyperloom.measure.accuracy.QUALITY_REFERENCE_FILE` below its output."""
+
+    reference: AttachmentRef | None = None
+
+    def render_options(self) -> dict[str, Any]:
+        """The rendering options that make a point's script compare with the reference, or write it."""
+        if self.reference is None:
+            return {"establish_quality_ref": True, "quality_ref": str(QUALITY_REFERENCE_FILE)}
+        return {"quality_ref": attachment_placeholder(self.reference)}
+
+    def environment(self, environment: CompiledEnvironment) -> CompiledEnvironment:
+        """``environment`` with the reference among its attachments, when the gate compares with one."""
+        if self.reference is None:
+            return environment
+        return replace(environment, attachments=(*environment.attachments, self.reference))
+
+
+@dataclass(frozen=True)
 class CanonicalMeasurement:
     """The active canonical measurement configuration: a base YAML, how it is rendered, and its surface.
 
     ``materialize`` holds the keyword arguments the base is rendered with (model path, GPU type, InferenceX path,
     benchmark script), the same for every test of the session. ``frozen_base`` is the session's frozen base launch,
-    whose source launch at a level a point at that level is seeded with; ``None`` seeds every level alike.
+    whose source launch at a level a point at that level is seeded with; ``None`` seeds every level alike. ``quality``
+    is how a scriptable test's quality gate runs; ``None`` for none.
     """
 
     config_path: Path
@@ -91,6 +113,7 @@ class CanonicalMeasurement:
     primary_concurrency: int
     materialize: Mapping[str, Any] = field(default_factory=dict)
     frozen_base: BaseLaunch | None = None
+    quality: QualityGate | None = None
 
     def seed_at(self, level: int) -> dict[str, Any]:
         """The rendering options that seed a point at ``level`` with the source's own launch there."""
@@ -317,6 +340,7 @@ def generate_points(
             extra_envs={**launch.envs, **environment.envs, **pins},
             remove_args=launch.remove_args,
             **seed,
+            **({} if canonical.quality is None else canonical.quality.render_options()),
         )
         check_surface(config, canonical.surface)
         check_point(config, concurrency=level, accuracy=accuracy, reference=point_values(reference))
@@ -335,10 +359,14 @@ _PROFILE_SURFACE_EXEMPT = (f"envs.{ENV_OSL}",)
 _PROFILE_PINNED = (ENV_TP, ENV_EP, ENV_ISL, ENV_RANDOM_RANGE_RATIO, ENV_MAX_MODEL_LEN)
 
 
+def _framework(canonical: CanonicalMeasurement) -> str:
+    return str(canonical.surface.fields.get("benchmark.framework") or framework_registry.DEFAULT_FRAMEWORK)
+
+
 def _profile_canonical(canonical: CanonicalMeasurement) -> CanonicalMeasurement:
     """The canonical measurement rendered from the shipped profile configuration of its framework."""
 
-    framework = str(canonical.surface.fields.get("benchmark.framework") or framework_registry.DEFAULT_FRAMEWORK)
+    framework = _framework(canonical)
     if not framework_registry.torch_profiled(framework):
         raise ProfileUnsupported(f"framework {framework!r} runs under no torch profiler, so it has no profile")
     path = default_baseline_config().parent / framework_registry.shipped_config_name("profile", framework)
@@ -393,13 +421,24 @@ def generate_profile_point(
         out_dir,
         "point-profile.yaml",
         extra_server_args=_seeded(launch.server_args, rendered),
-        extra_envs={**launch.envs, **environment.envs, **workload, **pins},
+        extra_envs={**_scriptable_program(canonical, reference), **launch.envs, **environment.envs, **workload, **pins},
         remove_args=launch.remove_args,
     )
     check_surface(config, canonical.surface, ignore=_PROFILE_SURFACE_EXEMPT)
     check_point(config, concurrency=level, accuracy=False, reference={})
     _check_launch_present(config, launch, environment.envs)
     return (out_dir / "point-profile.yaml",)
+
+
+def _scriptable_program(canonical: CanonicalMeasurement, reference: Mapping[str, Any]) -> dict[str, str]:
+    """The variables of the canonical point ``reference`` a scriptable framework's profile takes, the recipe's set over
+    them: its shipped profile configuration runs another program (torch.compile on, fewer runs), and the profile must
+    trace the one the tests time. None for a serving framework, whose profile configuration is its own."""
+
+    if not framework_registry.is_scriptable(_framework(canonical)):
+        return {}
+    given = {name: str(value) for name, value in reference.items() if value is not None}
+    return filter_untrusted_env_mapping(given, allow_predicate=is_allowed_variant_env_key)[0]
 
 
 @dataclass(frozen=True)
@@ -432,7 +471,7 @@ def accept_measurement(
     points = generate_points(
         environment, canonical, out_dir, concurrency=request.concurrency, accuracy=request.accuracy
     )
-    return AcceptedMeasurement(environment, points)
+    return AcceptedMeasurement(canonical.quality.environment(environment) if canonical.quality else environment, points)
 
 
 __all__ = [
@@ -442,6 +481,7 @@ __all__ = [
     "CanonicalMeasurement",
     "PointError",
     "ProfileUnsupported",
+    "QualityGate",
     "accept_measurement",
     "default_canonical",
     "generate_points",

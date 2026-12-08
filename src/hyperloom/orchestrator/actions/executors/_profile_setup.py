@@ -24,7 +24,7 @@ from packaging.version import InvalidVersion, Version
 from hyperloom_common.env import is_truthy
 from hyperloom.common.provenance import framework_distribution_version
 from hyperloom.common.workload_defaults import DEFAULT_CONC, DEFAULT_OSL
-from inference_suite.argv import argv_flag_occurrences, canonical_flag_name
+from inference_suite.argv import argv_flag_occurrences, canonical_flag_name, sglang_graph_disabled
 from inference_suite.contracts import BaseLaunch, ConfigError, LaunchDelta, ProfileConfig, ServerConfig
 from inference_suite.frameworks import Framework
 
@@ -363,7 +363,6 @@ _AGENTX_CAPTURE_SEC = 300.0
 #: ``capture_timeout_seconds`` gets the window it names.
 _ATOM_AGENTX_CAPTURE_SEC = 30.0
 _SGLANG_GRAPH_PROFILE_FLAG = "--enable-profile-cuda-graph"
-_SGLANG_EAGER_FLAG = "--disable-cuda-graph"
 
 
 def torch_profiler(bench: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -400,7 +399,7 @@ def _graph_disabled(user: LaunchDelta, base: BaseLaunch) -> bool:
     golden_args = base.golden_al.args if base.golden_al is not None else ()
     ran = {name for name, _ in argv_flag_occurrences((*base.args, *golden_args, *user.args_add))}
     removed = {canonical_flag_name(flag) for flag in user.args_remove}
-    return canonical_flag_name(_SGLANG_EAGER_FLAG) in ran - removed
+    return sglang_graph_disabled(ran - removed)
 
 
 def _sglang_annotation(user: LaunchDelta, base: BaseLaunch) -> LaunchDelta:

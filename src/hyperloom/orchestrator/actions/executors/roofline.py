@@ -513,7 +513,7 @@ def _flag_attribution_degraded(ta_result: dict[str, Any], profile_result: dict[s
             "has no execute_*/user_annotation events, so per-kernel "
             "device time is folded into hipGraphLaunch wrappers under "
             "cuda-graph capture (#431). Re-profile without capture (append "
-            "--disable-cuda-graph to EXTRA_SGLANG_ARGS, or "
+            "--disable-decode-cuda-graph --disable-prefill-cuda-graph to EXTRA_SGLANG_ARGS, or "
             "--compilation-config.cudagraph_mode NONE to EXTRA_VLLM_ARGS) so "
             "per-step annotations fire, or enable a capture-fold fallback over capture_traces/."
         ),

@@ -159,6 +159,7 @@ class LaunchIdentityMixin:
             "port",
             "tp_size",
             "dp_size",
+            "attn_dp_size",
             "pp_size",
             "mem_fraction_static",
             "context_length",

@@ -214,7 +214,7 @@ installs or runs it unless asked to.
   and a test record no longer gets the `profile_patch_not_laid` note.
 * **Only the latest framework versions are supported for profiling**: those the
   [compatibility matrix](https://rocm.docs.amd.com/projects/hyperloom/en/latest/compatibility.html)
-  recommends (SGLang 0.5.23, vLLM 0.34.0, ATOM at its pinned commit). On an
+  recommends (SGLang 1.0.0, vLLM 0.34.0, ATOM at its pinned commit). On an
   older version that lacks the step annotations or capture traces the digest
   reads, the digest covers less of the trace and warns.
 * **xDiT profiles are digested in one window.** xDiT annotates no serving

@@ -442,7 +442,10 @@ def test_harvest_command_measures_the_candidates_regime(tmp_path, monkeypatch):
     spec = _spec(
         framework="mori-sglang",
         ep=8,
-        extra_server_args="--attention-backend aiter --tp-size 8 --max-running-requests 128",
+        extra_server_args=(
+            "--attention-backend aiter --tp-size 8 --attn-dp-size 8 "
+            "--attention-data-parallel-size=8 --max-running-requests 128"
+        ),
     )
     cmd = ia.harvest_command(spec, "/store/a.json")
     assert cmd is not None
@@ -456,6 +459,9 @@ def test_harvest_command_measures_the_candidates_regime(tmp_path, monkeypatch):
     server_args = next(c for c in cmd if c.startswith("--server-args="))
     assert "--attention-backend aiter" in server_args
     assert "--tp-size" not in server_args  # the harvest picks its own width
+    assert "dp-size" not in server_args
+    assert "attention-data-parallel-size" not in server_args
+    assert "--max-running-requests 128" in server_args
 
 
 @pytest.mark.parametrize(

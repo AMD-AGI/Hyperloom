@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from hyperloom_common.env import env_bool, env_int
+from inference_suite.argv import SGLANG_ATTENTION_DP_FLAGS
 
 from . import inferasim_bridge as bridge
 from ._reuse import LAUNCH_UNPINNED
@@ -254,6 +255,7 @@ _PARALLEL_FLAGS = frozenset(
         "--data-parallel-size",
         "-dp",
         "--dp-size",
+        *SGLANG_ATTENTION_DP_FLAGS,
     }
 )
 

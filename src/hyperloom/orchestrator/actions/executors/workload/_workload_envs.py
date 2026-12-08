@@ -35,6 +35,7 @@ from hyperloom_common.visible_devices import mask_tokens
 from hyperloom.common.session_files import shared_options
 from hyperloom_common.coerce import to_str_list
 from hyperloom_common.io import atomic_write_text
+from inference_suite.argv import sglang_graph_disabled
 from hyperloom_common import gpu_card
 from hyperloom.common.perf_metric import DATASET_PATH_ENV, is_agentx_mode
 from hyperloom.common.env_safety import (
@@ -99,13 +100,12 @@ _XDIT_EXTRA_ARGS_ENV = framework_registry.extra_args_env("xdit")
 # ``baseline``: that module imports this one, so the dependency only goes one
 # way.
 _SGLANG_PROFILE_CUDA_GRAPH_FLAG = "--enable-profile-cuda-graph"
-_SGLANG_DISABLE_CUDA_GRAPH_FLAG = "--disable-cuda-graph"
 
 
 def without_dead_cuda_graph_profile(tokens: list[str]) -> list[str]:
-    """SGLang server-arg ``tokens`` less ``--enable-profile-cuda-graph`` when ``--disable-cuda-graph`` leaves no
-    graph capture to profile."""
-    if _SGLANG_DISABLE_CUDA_GRAPH_FLAG not in tokens:
+    """SGLang server-arg ``tokens`` less ``--enable-profile-cuda-graph`` when the disable flags leave no graph
+    capture to profile."""
+    if not sglang_graph_disabled(tokens):
         return tokens
     return [token for token in tokens if token != _SGLANG_PROFILE_CUDA_GRAPH_FLAG]
 
@@ -113,7 +113,7 @@ def without_dead_cuda_graph_profile(tokens: list[str]) -> list[str]:
 # The scriptable quality gate's reference artifact: the baseline writes it via
 # the ``_WRITE`` name, every later candidate compares against the other.
 QUALITY_REF_ENV = "HYPERLOOM_QUALITY_REF"
-_QUALITY_REF_WRITE_ENV = "HYPERLOOM_QUALITY_REF_WRITE"
+QUALITY_REF_WRITE_ENV = "HYPERLOOM_QUALITY_REF_WRITE"
 
 
 def _model_requires_remote_code(model_path: str | None) -> bool:
@@ -536,13 +536,12 @@ def _settle_merged_server_args(bench: dict[str, Any], framework_env: str) -> Non
         if _kept != _sg_tokens:
             envs[framework_env] = " ".join(_kept)
             log.info(
-                "Dropping %s: %s is set, so there is no graph capture to profile.",
+                "Dropping %s: the cuda graph is disabled, so there is no graph capture to profile.",
                 _SGLANG_PROFILE_CUDA_GRAPH_FLAG,
-                _SGLANG_DISABLE_CUDA_GRAPH_FLAG,
             )
 
 
-def _publish_scriptable_wiring(bench: dict[str, Any], window: _RequestWindow, establish_quality_ref: bool) -> None:
+def _publish_scriptable_wiring(bench: dict[str, Any], window: _RequestWindow, options: MaterializeOptions) -> None:
     envs = bench["envs"]
     # Only ``benchmark.envs`` reaches the round's processes, so
     # re-inject the quality reference here (the single scriptable choke point)
@@ -554,17 +553,18 @@ def _publish_scriptable_wiring(bench: dict[str, Any], window: _RequestWindow, es
     # ``$INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR``) so baseline + variants
     # resolve the same file.
     if not window.serves_requests:
-        _qref = os.environ.get(QUALITY_REF_ENV, "").strip()
+        _qref = options.quality_ref or os.environ.get(QUALITY_REF_ENV, "").strip()
         if not _qref:
             _qref = str(session_dir() / "storage" / "quality_ref" / "baseline.png")
         if window.profiling:
             _ref_compare, _ref_write = "", ""
-        elif establish_quality_ref:
-            _ref_compare, _ref_write = "", (os.environ.get(_QUALITY_REF_WRITE_ENV, "").strip() or _qref)
+        elif options.establish_quality_ref:
+            _write = options.quality_ref or os.environ.get(QUALITY_REF_WRITE_ENV, "").strip()
+            _ref_compare, _ref_write = "", _write or _qref
         else:
             _ref_compare, _ref_write = _qref, ""
         envs[QUALITY_REF_ENV] = _ref_compare
-        envs[_QUALITY_REF_WRITE_ENV] = _ref_write
+        envs[QUALITY_REF_WRITE_ENV] = _ref_write
     # These three are read by the xDiT runner and by nothing else, so they are
     # keyed on the framework rather than on scriptability: an operator-supplied
     # ``custom`` workload must not have its baseline altered by settings it
@@ -584,7 +584,7 @@ def _publish_scriptable_wiring(bench: dict[str, Any], window: _RequestWindow, es
         # 'aiter', the MI300X-verified path) so an invalid agent override cannot
         # poison the reference measurement. Explore/sweep variants keep their
         # freedom to try alternative backends.
-        if establish_quality_ref:
+        if options.establish_quality_ref:
             envs["XDIT_ATTENTION_BACKEND"] = os.environ.get("XDIT_ATTENTION_BACKEND", "").strip() or "aiter"
 
 
@@ -872,11 +872,14 @@ class MaterializeOptions:
     ``server_base`` is the frozen base a launch is seeded with and ``shape`` the shape it runs at; ``None`` reads the
     current session's, and a renderer outside a session (the multibranch toolbox) names its own and reads no session
     state, whose directory is then the workspace root and its ``state.json`` another run's: its point runs on that
-    base, on its TP's cards.
+    base, on its TP's cards. ``quality_ref`` is the image a scriptable point's quality gate compares with, or writes
+    when it establishes it; ``None`` reads it from the process environment, else derives it below the current
+    session's directory.
     """
 
     out_name: str = "baseline_config.with_envs.yaml"
     establish_quality_ref: bool = False
+    quality_ref: str | None = None
     flydsl_source_dirs: bool = False
     grading: Mapping[str, Any] | None = None
     server_base: ServerBase | None = None
@@ -1016,7 +1019,7 @@ def materialize_config_with_envs(
     )
     _merge_caller_overrides(bench, framework_env, server_args, replace_args, launch.extra_envs)
     _settle_merged_server_args(bench, framework_env)
-    _publish_scriptable_wiring(bench, window, options.establish_quality_ref)
+    _publish_scriptable_wiring(bench, window, options)
     model_basename = _pin_model_launch_workarounds(bench, target.model_path)
     _finalize_framework_server_args(bench, window)
     _pin_client_model_access(bench, target.model_path, model_basename)
