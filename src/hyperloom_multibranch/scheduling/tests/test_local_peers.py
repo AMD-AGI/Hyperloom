@@ -691,7 +691,9 @@ def test_a_framework_whose_source_cannot_be_laid_out_refuses_the_peers(
 
     monkeypatch.setattr(compile_module, "locate_installed_package", not_installed)
 
-    with pytest.raises(PeersUnavailable, match=f"{framework} .*(no package layout|not installed in this image)"):
+    with pytest.raises(
+        PeersUnavailable, match=f"{framework} .*(no package layout|not installed in this image).*; --framework names"
+    ):
         require_framework_package(framework)
 
 

@@ -190,12 +190,14 @@ def run_argv(spec: CampaignSpec, max_hours: float, parallel_tests: int) -> list[
         "precision": spec.precision,
     }
     required = {"workload": "multibranch.workload", "conc": "workload.conc", "precision": "workload.precision"}
+    values |= {"isl": spec.isl, "osl": spec.osl}
+    if values["workload"] == WorkloadKind.INFERENCEX.value:
+        # run defaults them; a spec states the shape its results are filed under.
+        required |= {"isl": "workload.isl", "osl": "workload.osl"}
     missing = [field for option, field in required.items() if values[option] is None]
     if missing:
         raise HostedRefused(f"a multibranch run needs {', '.join(missing)}")
     values |= {
-        "isl": spec.isl,
-        "osl": spec.osl,
         "ep": spec.ep,
         "inferencex-commit": _inferencex_commit(section.get("inferencex_commit")),
         "reference-script": _reference_script(section.get("reference_script")),

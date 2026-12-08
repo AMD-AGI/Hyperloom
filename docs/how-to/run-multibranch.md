@@ -16,10 +16,12 @@ its spec says `placement.measurement: local`, on the app container's own cards; 
 
 ```bash
 export HYPERLOOM_RSI_ARCHIVE=/mnt/shared/hyperloom/rsi-archive
-hyperloom-multibranch run --model /models/Llama-3-8B --framework vllm --gpu-type mi355x \
-  --workload inferencex --tp 2 --conc 16 --isl 1024 --osl 512 --precision fp8 --max-hours 6
+hyperloom-multibranch run --model /models/Llama-3-8B --framework vllm --tp 2 --conc 16 --isl 1024 --osl 512
 ```
 
+Only `--model` is required: each workload option not given takes its default or is read from the checkpoint or the
+machine's cards (see [Options of `run`](#options-of-run)), and the session logs one line naming every value and
+whether it was passed, a default or detected. Environment variables such as `TP` or `FRAMEWORK` are not read.
 The session directory is created under `USER_DATA_PATH` and its path is printed when it starts, followed by the
 launch line a launcher reads (see [Launcher contract](#launcher-contract)).
 
@@ -185,19 +187,27 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
 
 `hyperloom-multibranch run --help` has the full text of each option.
 
-- **Workload:** `--model`, `--framework`, `--gpu-type`, `--workload` (`inferencex`, `agentx` or `scriptable`), `--tp`,
-  `--ep` (expert-parallel size, default 1), `--conc`, `--precision`; `--isl`/`--osl` for `inferencex` only,
+- **Workload:** `--model`, the one option `run` requires; `--framework` (default `sglang`), `--gpu-type`,
+  `--workload` (`inferencex`, `agentx` or `scriptable`; default `inferencex`, or `agentx` when `HYPERLOOM_AGENTX` is
+  on), `--tp` and `--ep` (default 1 each, or the topology of the base launch record `--reference-script` names),
+  `--conc` (default 64 for `inferencex` and 1 for `scriptable`; an `agentx` workload must give it), `--precision`
+  (default the precision the checkpoint's `config.json` names: its quantization method, else `torch_dtype` or `dtype`;
+  `bf16` when it names none; one given that the checkpoint contradicts is kept, with a warning); `--isl`/`--osl` for
+  `inferencex` only (default 1024 each),
   `--agentx-duration-sec` (the trace window each test replays, the harness's default when not given) and
   `--agentx-objective` for `agentx` only; `--kernel-optimizer`;
   `--xdit-model-name` (the model's Hugging Face id, e.g. `black-forest-labs/FLUX.2-dev`) for `scriptable` only, which
   it requires. A `scriptable` workload runs `--framework xdit`'s shipped `xdit.sh`, graded on images per second with
-  its image-quality gate against the BF16 reference image the baseline makes as the accuracy check; it takes
-  `--conc 1` and refuses `--isl`/`--osl`, `--reference-script`, `--conc-sweep-concs` and `--autonomous-agent`;
+  its image-quality gate against the BF16 reference image the baseline makes as the accuracy check; it needs
+  `--framework xdit` given, takes `--conc 1` and refuses `--isl`/`--osl`, `--reference-script`, `--conc-sweep-concs`
+  and `--autonomous-agent`;
   `--boot-budget-sec` (see **Boot budget** below);
   `--inferencex-commit SHA` to resolve the session's base launch from InferenceX at that commit instead of `main`
   (see [Base launch](../reference/inference-suite.md#base-launch)).
 - **GPU type and card:** `--gpu-type` is the label the session files its results under (recipes and the Recipe KB),
-  in any case; any name is accepted. The facts come from the card itself: when
+  in any case; any name is accepted. Not given, it is the label of this machine's cards (`mi355x` for an AMD Instinct
+  MI355X), and a machine whose cards cannot be described is a usage error asking for it; `--measurement hosted` must
+  give it. The facts come from the card itself: when
   the session starts it reads the cards it measures on (`amd-smi`, else `rocm-smi`, else torch; in a hosted session,
   the recording `HYPERLOOM_RUNNER_GPU_CARD` names) and every test's base launch, roofline and measurement sheet follow
   that card's arch, compute units, memory and clocks. Cards of more than one kind, or cards no probe describes, refuse the

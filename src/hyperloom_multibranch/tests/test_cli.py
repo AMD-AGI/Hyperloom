@@ -45,6 +45,15 @@ from typing import NoReturn
 import pytest
 
 from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV
+from hyperloom.common.workload_defaults import (
+    DEFAULT_CONC,
+    DEFAULT_EP,
+    DEFAULT_ISL,
+    DEFAULT_OSL,
+    DEFAULT_PRECISION,
+    DEFAULT_TP,
+)
+from hyperloom.inference_optimizer.framework_registry import DEFAULT_FRAMEWORK
 from hyperloom.common.preflight import model_catalog
 from hyperloom.orchestrator.tests._fixtures import MI355X_CARD
 from hyperloom_common import bwrap as bwrap_module
@@ -511,12 +520,8 @@ def test_parallel_tests_default_fills_the_machine() -> None:
         ["run", *WORKLOAD_ARGS, "--agent-share-minutes", "nan"],
         ["run", *WORKLOAD_ARGS, "--agent-share-minutes", "inf"],
         ["run", *WORKLOAD_ARGS, "--conc", "many"],
-        ["run", *WORKLOAD_ARGS[:-2]],
         ["run", *WORKLOAD_ARGS, "--kernel-optimizer", "triton"],
-        ["run", *_without(WORKLOAD_ARGS, "--workload")],
         ["run", *WORKLOAD_ARGS, "--workload", "sharegpt"],
-        ["run", *_without(WORKLOAD_ARGS, "--isl")],
-        ["run", *_without(WORKLOAD_ARGS, "--osl")],
         ["run", *WORKLOAD_ARGS, "--isl", "0"],
         ["run", *AGENTX_ARGS, "--isl", "1024"],
         ["run", *AGENTX_ARGS, "--osl", "512"],
@@ -2124,12 +2129,141 @@ def test_a_resume_takes_no_other_run_option(
     assert agent_cli == []
 
 
-def test_run_without_resume_still_requires_the_workload(capsys: pytest.CaptureFixture[str]) -> None:
+def test_run_without_resume_still_requires_the_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+
     with pytest.raises(SystemExit) as exc:
-        cli.main(["run", "--model", "m"])
+        cli.main(["run"])
 
     assert exc.value.code == cli.EXIT_USAGE
-    assert "required: --framework, --gpu-type, --workload, --tp, --conc, --precision" in capsys.readouterr().err
+    assert "the following arguments are required: --model" in capsys.readouterr().err
+    assert not any(tmp_path.iterdir())
+
+
+@pytest.mark.usefixtures("ready_environment")
+def test_a_run_given_only_the_model_takes_the_defaults_and_this_machines_gpu_type_and_logs_where_each_came_from(
+    agent_cli: list[RunSettings], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+    monkeypatch.delenv("MAX_MODEL_LEN", raising=False)
+
+    with caplog.at_level(logging.INFO):
+        assert cli.main(["run", "--model", "/models/Llama-3-8B"]) == 0
+
+    [settings] = agent_cli
+    workload = settings.workload
+    assert (workload.kind, workload.framework, workload.tp, workload.ep, workload.conc) == (
+        WorkloadKind.INFERENCEX,
+        DEFAULT_FRAMEWORK,
+        DEFAULT_TP,
+        DEFAULT_EP,
+        DEFAULT_CONC,
+    )
+    assert (workload.inferencex.isl, workload.inferencex.osl) == (DEFAULT_ISL, DEFAULT_OSL)
+    assert (workload.precision, workload.gpu_type) == (DEFAULT_PRECISION, "mi355x")
+    assert (
+        f"workload: workload=inferencex (default), framework={DEFAULT_FRAMEWORK} (default), tp={DEFAULT_TP} (default),"
+        f" ep={DEFAULT_EP} (default), conc={DEFAULT_CONC} (default), isl={DEFAULT_ISL} (default),"
+        f" osl={DEFAULT_OSL} (default), precision={DEFAULT_PRECISION} (default), gpu-type=mi355x (detected)"
+    ) in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("config", "given", "precision", "warned"),
+    [
+        ({"quantization_config": {"quant_method": "fp8"}}, [], "fp8", False),
+        ({"dtype": "float16"}, [], "fp16", False),
+        ({"quantization_config": {"quant_method": "fp8"}}, ["--precision", "fp4"], "fp4", True),
+    ],
+    ids=["quantized", "dtype", "given"],
+)
+def test_a_run_takes_its_precision_from_the_checkpoint_unless_it_is_given(
+    config: dict[str, object],
+    given: list[str],
+    precision: str,
+    warned: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The checkpoint is read where the session serves it from: an id found under ``HL_MODEL_BASE`` here."""
+    (tmp_path / "Llama-3-8B").mkdir()
+    (tmp_path / "Llama-3-8B" / "config.json").write_text(json.dumps(config), encoding="utf-8")
+    monkeypatch.setenv("HL_MODEL_BASE", str(tmp_path))
+    argv = ["run", "--model", "/models/Llama-3-8B", "--gpu-type", "mi355x", *given]
+
+    settings = cli_options.settings_from(cli_options.build_parser().parse_args(argv))
+
+    assert settings.workload.precision == precision
+    assert ("--precision fp4 is kept, though the checkpoint's config names fp8" in caplog.text) is warned
+
+
+def test_an_agentx_workload_is_the_default_when_the_operator_switches_agentx_on_and_needs_its_conc(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(AGENTX_ENV, "1")
+    parse = cli_options.build_parser().parse_args
+    model = ["run", "--model", "/models/Llama-3-8B", "--gpu-type", "mi355x"]
+
+    with pytest.raises(ValueError, match="--conc is required for an agentx workload"):
+        cli_options.settings_from(parse(model))
+    workload = cli_options.settings_from(parse([*model, "--conc", "8"])).workload
+
+    assert (workload.kind, workload.conc, workload.inferencex) == (WorkloadKind.AGENTX, 8, None)
+
+
+def test_a_scriptable_workload_takes_the_one_concurrency_its_script_runs_at() -> None:
+    workload = _settings(workload=_without(SCRIPTABLE_ARGS, "--conc")).workload
+
+    assert (workload.kind, workload.conc) == (WorkloadKind.SCRIPTABLE, 1)
+
+
+def test_a_base_launch_record_gives_the_topology_the_run_does_not_name(tmp_path: Path) -> None:
+    record = str(write_record(tmp_path / "base_launch.json"))
+    parse = cli_options.build_parser().parse_args
+    agentx = ["run", "--model", "/models/Llama-3-8B", "--workload", "agentx", "--conc", "8", "--gpu-type", "mi355x"]
+    agentx += ["--framework", "vllm", "--reference-script", record]
+
+    workload = cli_options.settings_from(parse(agentx)).workload
+
+    assert (workload.tp, workload.ep) == (2, 1)
+    assert cli_options.settings_from(parse([*agentx, "--tp", "4"])).workload.tp == 4
+
+
+@pytest.mark.usefixtures("ready_environment")
+def test_a_gpu_type_this_machine_cannot_tell_must_be_given_before_anything_is_created(
+    agent_cli: list[RunSettings], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+
+    def no_cards() -> NoReturn:
+        raise ValueError("amd-smi describes no card")
+
+    monkeypatch.setattr(gpu_card, "read_cards", no_cards)
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["run", "--model", "/models/Llama-3-8B"])
+
+    assert exc.value.code == cli.EXIT_USAGE
+    err = capsys.readouterr().err
+    assert "this machine's GPU type cannot be read" in err and "pass --gpu-type" in err
+    assert agent_cli == [] and not any(tmp_path.iterdir())
+
+
+@pytest.mark.usefixtures("ready_environment")
+def test_a_hosted_measurement_reads_no_gpu_type_off_this_machine(
+    handed: Started, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["run", *_without(WORKLOAD_ARGS, "--gpu-type"), "--measurement", "hosted"])
+
+    assert exc.value.code == cli.EXIT_USAGE
+    assert (
+        "--gpu-type is required where the session does not measure on this machine's cards" in capsys.readouterr().err
+    )
+    assert not handed.sessions
 
 
 @pytest.mark.usefixtures("ready_environment")
@@ -2141,11 +2275,17 @@ def test_a_resume_continues_the_session_on_the_settings_its_manifest_holds(
     monkeypatch.setenv("USER_DATA_PATH", str(workspace))
     layout = _ended_before_final(tmp_path / "session")
     _killed(layout, ANOTHER_POD)
+    recorded = _settings()
+
+    def no_defaults(*_: object) -> NoReturn:
+        raise AssertionError("a resume takes every workload value from its manifest")
+
+    monkeypatch.setattr(cli_options, "fill_run_defaults", no_defaults)
 
     before = time.time()
     assert cli.main(["run", "--resume", str(layout.root), "-v"]) == 0
 
-    assert agent_cli == [_settings()]
+    assert agent_cli == [recorded]
     assert not any(workspace.iterdir())
     [deadline] = RESUMED_TO
     assert 3600.0 + before <= deadline <= 3600.0 + time.time(), "the first deadline, moved by the time it was down"
@@ -2736,6 +2876,7 @@ def test_a_session_run_with_no_grant_has_no_explore_cap(
         ({"multibranch": {"max_branches": 3}}, "multibranch.workload"),
         ({"workload": {"isl": 1024, "osl": 512, "precision": "fp8"}}, "workload.conc"),
         ({"workload": {"conc": 16, "isl": 1024, "osl": 512}}, "workload.precision"),
+        ({"workload": {"conc": 16, "precision": "fp8"}}, "workload.isl, workload.osl"),
         ({"multibranch": {"workload": "agentx"}}, "--isl is not taken by an agentx workload"),
         ({"multibranch": {"workload": "inferencex", "inferencex_commit": "main"}}, "'main' is not a commit"),
         ({"multibranch": {"workload": "inferencex", "inferencex_commit": 1234567}}, "must be a string"),

@@ -4,7 +4,9 @@
 """``hyperloom-multibranch``: command-line entry for a multi-branch session.
 
 ``run`` takes the fixed workload, spelled as ``hyperloom optimize`` spells it, the wall-clock budget and the kernel
-optimizer its recipes are scoped to, and the hard limits the judge works within. ``--workload`` names the workload
+optimizer its recipes are scoped to, and the hard limits the judge works within. Of the workload only ``--model`` is
+required: the other options take the values :mod:`~hyperloom_multibranch.run_defaults` gives, logged with where each
+came from. ``--workload`` names the workload
 kind: ``inferencex`` takes ``--isl`` and ``--osl``, and ``agentx`` refuses them, as the trace it replays fixes its
 requests; either takes ``--ep``, the expert-parallel size its server runs at, 1 when not given; ``agentx`` takes
 ``--agentx-duration-sec``, the trace window its tests replay (the measuring harness's default when not given), and
@@ -682,7 +684,7 @@ def _run_settings(args: argparse.Namespace, grant: HandedGrant | None) -> RunSet
     if grant is None:
         return settings_from(args)
     fits = grant_tests_that_fit(grant.host)
-    settings = replace(settings_from(args, fits), max_hours=grant.max_hours)
+    settings = replace(settings_from(args, fits, card_label=None), max_hours=grant.max_hours)
     refuse_unhosted_branches(settings, grant.host, os.environ)
     return settings
 
@@ -704,6 +706,7 @@ def main(argv: list[str] | None = None) -> int:
         return hosted_run()
     if args.command == "review":
         return review.main(args)
+    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format=LOG_FORMAT)
     persisted = grant = swept = None
     try:
         load_operator_env()
@@ -735,7 +738,6 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{PROG}: cannot run a session, {exc}", file=sys.stderr)
         return EXIT_FAILED
     announce = partial(announce_session, launch_info_file=args.launch_info_file)
-    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format=LOG_FORMAT)
     try:
         if swept is not None:
             return conc_sweep(swept, settings, ready_session(settings.workload, load_peers), announce=announce)

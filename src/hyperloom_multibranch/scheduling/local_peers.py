@@ -770,11 +770,17 @@ def require_framework_package(framework: str) -> None:
 
     layout = COMPONENT_LAYOUTS.get(framework)
     if layout is None:
-        raise PeersUnavailable(f"the framework {framework} has no package layout the specialists' worktrees can use")
+        raise PeersUnavailable(
+            f"the framework {framework} has no package layout the specialists' worktrees can use; --framework names the"
+            " one this host serves"
+        )
     try:
         locate_source(layout)
     except UnsupportedComponentError as exc:
-        raise PeersUnavailable(f"the {framework} source the specialists change cannot be laid out: {exc}") from exc
+        raise PeersUnavailable(
+            f"the {framework} source the specialists change cannot be laid out: {exc}; --framework names the one this"
+            " host serves"
+        ) from exc
     if layout.spec.source_base == CHECKOUT_BASE and not os.environ.get(BUILD_STORE_ENV, "").strip():
         raise PeersUnavailable(
             f"{framework} is built from its checkout and this host has no build store ({BUILD_STORE_ENV}): source the"
