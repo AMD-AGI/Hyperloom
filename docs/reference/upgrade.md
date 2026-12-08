@@ -100,8 +100,9 @@ what is removed; importing a removed name fails with `ImportError`, and passing
 or reading a removed attribute fails with `TypeError` or `AttributeError`.
 
 - `hyperloom_multibranch.specialist.directions` is gone, with `DIRECTIONS`,
-  `CHECKOUT_DIRECTIONS`, `session_directions`, `session_direction` and
-  `direction_name`, and `SpecialistRuntime` no longer takes `directions=`.
+  `CHECKOUT_DIRECTIONS`, `SCRIPTABLE_DIRECTIONS`, `session_directions`,
+  `session_direction` and `direction_name`, and `SpecialistRuntime` no longer
+  takes `directions=`.
 - `hyperloom_multibranch.scheduling.judge.coverage_floor`, `JudgeView.undealt`,
   `JudgeDecision.unfocused` and `SpecialistLifecycle.undealt_directions` are
   gone. The judge's state no longer carries `undealt_directions`, and a judge

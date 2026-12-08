@@ -560,6 +560,29 @@ def _scriptable_grading() -> _Grading:
     )
 
 
+#: How the levers of a diffusion script are worked: a method and the evidence it asks for, never an option, a file or
+#: a constant, since which one pays is what the branch finds.
+_SCRIPTABLE_LEVERS = """
+Compilation: the denoising transformer runs every step of every image, so a step it runs eagerly pays for each \
+operator's launch. Measure torch.compile on it and the modes and options of xDiT's compile path, then read the run's \
+log for graph breaks and recompiles: a break inside a block leaves its eager region on every step, so fix its cause \
+with a source patch to xfuser rather than settle for a mode that hides it. Graph capture of the step, where xDiT \
+offers it, removes the launches the compiled graph still makes.
+Attention: at this image size the attention of each block holds a large share of a step. Read the attention kernels' \
+share of the run in the profile's trace digest (start_analysis trace), then measure the attention backends xDiT takes \
+for this model at full precision.
+Parallel split: the session's cards share each step by splitting its sequence (Ulysses and ring attention) or its \
+guidance branches, and every split adds all-to-all or all-gather traffic. Read the profile for the collectives' share \
+and whether they overlap with compute, then measure the splits the same cards allow, and the overlap of the \
+communication with the GEMMs, not one split alone: the best split moves with the image size and the model.
+GEMMs and fusion: the linear layers of the blocks (QKV, output projection, MLP, modulation) take most of the rest of \
+a step. Fuse the elementwise work around the GEMMs and the attention (norms, modulation, activation, RoPE).
+Work around the steps: the text encoder, the scheduler's update and the VAE decode run once per image but count in \
+its time, and host work between kernel launches leaves the GPU idle. Read the profile for idle gaps and for the share \
+of the encoder and the VAE, put one-time timing log lines around the script's stages in a test, and remove or overlap \
+the largest with an option xDiT already has for it, else a source change."""
+
+
 def _agentx_grading(objective: AgentXObjective) -> _Grading:
     guards = objective.guards
     held = " and ".join(f"{guard.name} ({guard.metric})" for guard in guards)
@@ -615,6 +638,10 @@ class RoleWorkload:
     def wait_slots(self) -> str:
         return _AGENTX_WAIT_SLOTS if self.kind is WorkloadKind.AGENTX else ""
 
+    @property
+    def levers(self) -> str:
+        return _SCRIPTABLE_LEVERS if self.kind is WorkloadKind.SCRIPTABLE else ""
+
 
 @dataclass(frozen=True)
 class RoleServer:
@@ -663,6 +690,7 @@ def role_prompt(
     sections = (
         _native(native or {}),
         _checkouts(server.checkouts, server.test_outputs),
+        workload.levers,
         "" if server.profiled else _UNPROFILED,
         _references(references or {}),
         _base(server.base),
@@ -971,7 +999,7 @@ def prompt_versions() -> dict[str, str]:
     checkout = (*checkout, _CHECKOUT_LEVERS, _FIRST_IDEA_CHECKOUT, _UNPROFILED)
     discovery = (_CHECKOUT_CARRIED, _CHECKOUT_LOGS, *DISCOVERY_TEXTS)
     settings = (_DEV_SANDBOX, _NATIVE, *checkout, *discovery, _REFERENCES, _BASE, *_HOLDS.values(), *agentx)
-    settings += astuple(_scriptable_grading())
+    settings += (*astuple(_scriptable_grading()), _SCRIPTABLE_LEVERS)
     texts = {
         "specialist_role": "\n".join((role, *settings)),
         "specialist_launch": "\n".join((*_LAUNCH, _LEASE_WAKE, _WAIT_WAKE)),

@@ -488,7 +488,6 @@ __all__ = [
     "REPAIR_TIME_LIMIT_REASON",
     "SPECIALIST_CALL_SECONDS",
     "SPECIALIST_START_SECONDS",
-    "UNFOCUSED",
     "BatchStart",
     "BranchControl",
     "BranchFocus",

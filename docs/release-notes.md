@@ -29,12 +29,12 @@ it.
   has held: the opening batch is the judge's count, at least the smaller of
   `--max-parallel-tests` and `--max-branches` less the user branches already
   open, and later rounds open what the judge asks, so a slot stays empty when
-  it asks for none. On a server built from its checkout (llama.cpp), what the
-  five dealt directions said is now in the role every specialist reads; the
-  directions of an installed framework reach no specialist. The judge's state
-  loses `undealt_directions`, a judge row of `MB-decisions.jsonl` loses
-  `detail.unfocused`, and an EXHAUSTED record loses its `direction` key (one
-  that carries it still reads). The warning `an exhausted record of <branch>
+  it asks for none. On a server built from its checkout (llama.cpp) and in a
+  scriptable session (xDiT), what the five dealt directions said is now in the
+  role every specialist reads; the directions of an installed framework reach
+  no specialist. The judge's state loses `undealt_directions`, a judge row of
+  `MB-decisions.jsonl` loses `detail.unfocused`, and an EXHAUSTED record loses
+  its `direction` key (one that carries it still reads). The warning `an exhausted record of <branch>
   names none of the session's directions` is gone, and the manifest's
   `prompt_versions.specialist_role`, `prompt_versions.specialist_launch` and
   `policy_versions.judge_prompt` change.
@@ -42,7 +42,8 @@ it.
   MI300X) dealing directions showed no clear difference in the final gain
   once the arms' different acceptance thresholds are taken into account, and
   branches converged on the same two operators either way; no session on a
-  checkout-built server was compared. See [Upgrade](reference/upgrade.md).
+  checkout-built server and no scriptable session was compared. See
+  [Upgrade](reference/upgrade.md).
 
 - **`HYPERLOOM_SANDBOX_METADATA` adds the host's metadata to every sandbox
   create.** An optional host input, a JSON object of strings, added as it is

@@ -205,12 +205,14 @@ def test_an_inferencex_role_names_its_bar_and_defects_and_no_agentx_objective():
 
 
 def test_a_scriptable_role_names_what_its_script_makes_fixed_and_its_image_quality_gate():
-    role = " ".join(role_prompt(RoleWorkload(NAMED, WorkloadKind.SCRIPTABLE)).split())
+    told = role_prompt(RoleWorkload(NAMED, WorkloadKind.SCRIPTABLE))
+    role = " ".join(told.split())
 
     assert "graded on the images it makes per second" in role and "a change of any of them is refused" in role
     assert "options of the xDiT CLI, given after the script's own" in role
     assert "the image-quality gate" in role and "LPIPS at most 0.15, SSIM at least 0.85, MSE at most 0.006" in role
     assert "dropped_requests" not in role and "long_context_dropped" not in role
+    assert prompts._SCRIPTABLE_LEVERS in told
 
 
 @pytest.mark.parametrize("objective", list(AgentXObjective))
@@ -368,6 +370,7 @@ def test_each_prompt_is_versioned_by_its_own_text(monkeypatch):
         ("_HOLDS", lambda holds: {**holds, "geak": holds["geak"] + " more"}, "specialist_role"),
         ("_INFERENCEX_GRADING", lambda grading: replace(grading, trade_off=", more"), "specialist_role"),
         ("_scriptable_grading", lambda grading: lambda: replace(grading(), trade_off=", more"), "specialist_role"),
+        ("_SCRIPTABLE_LEVERS", lambda text: text + " One more rule.", "specialist_role"),
         ("_LEASE_WAKE", lambda text: text + " One more rule.", "specialist_launch"),
         ("_UNPROFILED", lambda text: text + " One more rule.", "specialist_role"),
         ("_CHECKOUT_REVIEW", lambda text: text + " One more rule.", "specialist_role"),
@@ -476,13 +479,14 @@ def test_the_role_tells_a_specialist_of_a_checkout_built_framework_which_trees_i
     assert "llamacpp's source" not in role_prompt(WORKLOAD)
 
 
-def test_what_a_specialist_of_a_checkout_built_server_is_told_names_no_answer(tmp_path):
+def test_what_a_specialist_of_a_checkout_built_server_or_a_scriptable_script_is_told_names_no_answer(tmp_path):
     server = RoleServer(checkouts=("llamacpp",), test_outputs=_inventory(tmp_path).parent, profiled=False)
     role = role_prompt(WORKLOAD, server=server)
 
     assert _handed_over(role) == set()
     assert not any(knob in role for knob in kernel_knobs())
     assert _handed_over(prompts.nudge_message(profiled=False)) == set()
+    assert _handed_over(role_prompt(RoleWorkload(NAMED, WorkloadKind.SCRIPTABLE))) == set()
 
 
 #: The directory a test result's output_dir is relative to.
