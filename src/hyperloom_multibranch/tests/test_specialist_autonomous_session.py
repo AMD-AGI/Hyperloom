@@ -390,17 +390,31 @@ async def test_an_agent_s_keeps_are_imported_one_at_a_time_against_the_branch_he
     assert notices[-1] == f"{NOTICE} the agent finished its run"
 
 
-async def test_an_agent_that_finishes_with_its_keep_file_never_written_ends_its_branch_saying_so(
-    tmp_path: Path,
+@pytest.mark.parametrize("keep_file", ["run/workflow_return.json", "run/result.json"])
+async def test_an_agent_that_ends_on_its_time_budget_without_its_result_has_the_tables_it_left_imported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, keep_file: str
 ) -> None:
-    rig = await _rig(tmp_path, Agent(keep={"path": "run/geak.json", "field": ""}), start_seconds=1.0)
+    """GEAK cut by its own time budget writes result.json with status timeout and no workflow_return.json, which its
+    manifest reads the accepted launch from, and may count keeps in; the tables it accepted stay where it put them."""
 
-    await rig.session.preflight()
-    with pytest.raises(SessionRefused, match="run/geak.json"):
-        await asyncio.wait_for(rig.session.run(), 10)
+    monkeypatch.setattr(autonomous_session, "component_upstream", lambda _component: AITER_UPSTREAM)
+    table = tmp_path / BRANCH / "agent-workspace" / "aiter" / "configs" / "tuned_gemm.csv"
+    returned = {"path": "run/workflow_return.json", "root": "checkout", "server_args": "accepted_config.flags",
+                "envs": "accepted_config.env", "adds": True}  # fmt: skip
+    keep = {"path": keep_file, "field": ""}
+    agent = Agent(
+        keeps=(256,), keep=keep, config_source=returned, table="M,N,K\n1,8,8\n{seqs},8,8\n", table_at=str(table)
+    )
+    rig = await _rig(tmp_path, agent, start_seconds=1.0, laid_aiter=True)
 
-    assert rig.toolbox.requests == []
-    assert "nothing it kept was imported" in (await rig.notices())[-1]
+    request = await _imported(rig)
+
+    [_, aiter] = request.delta.components
+    assert "+256,8,8" in rig.blobs.get(aiter.add_patches[0].sha256).decode()
+    assert request.delta.config == ConfigDelta()
+    notices = await rig.notices()
+    assert any("run/workflow_return.json" in note and "trees are its last keep" in note for note in notices)
+    assert notices[-1] == f"{NOTICE} the agent finished its run"
 
 
 async def test_a_keep_that_tunes_the_worktree_s_aiter_goes_in_with_aiter_s_patch_beside_the_framework_s(
@@ -913,23 +927,29 @@ async def test_a_keep_file_with_no_counter_is_one_keep_at_each_change(tmp_path: 
 
 
 @pytest.mark.parametrize(
-    ("args", "source", "why"),
+    ("args", "source", "why", "taken"),
     [
-        ("--max-num-seqs {seqs}", {**CONFIG_SOURCE, "server_args": "envs"}, "cannot be read"),
-        ("--max-num-seqs {seqs} /models/m", CONFIG_SOURCE, "is no recipe change"),
+        ("--max-num-seqs {seqs}", {**CONFIG_SOURCE, "server_args": "envs"}, "cannot be read and is skipped", 1),
+        ("--max-num-seqs {seqs} /models/m", CONFIG_SOURCE, "is no recipe change", 0),
     ],
     ids=["unreadable", "positional"],
 )
 async def test_a_keep_that_cannot_be_imported_is_noted_once_and_the_run_goes_on(
-    tmp_path: Path, args: str, source: dict[str, str], why: str
+    tmp_path: Path, args: str, source: dict[str, str], why: str, taken: int
 ) -> None:
+    """A keep that cannot be read leaves the agent's trees to be taken, on its starting launch, when it exits."""
+
     rig = await _rig(tmp_path, Agent(keeps=(256,), args=args, config_source=source, tail=0.6))
 
     await rig.session.preflight()
+    running = asyncio.create_task(rig.session.run())
+    if taken:
+        await _until(lambda: rig.toolbox.requests, "the trees taken at the exit")
+        await rig.toolbox_blackboard.write_result(result("r1"))
     with pytest.raises(SessionFinished):
-        await asyncio.wait_for(rig.session.run(), 10)
+        await asyncio.wait_for(running, 10)
 
-    assert not rig.toolbox.requests
+    assert len(rig.toolbox.requests) == taken
     assert len([note for note in await rig.notices() if f"keep 1 {why}" in note]) == 1
 
 
@@ -1147,11 +1167,14 @@ async def test_a_keep_file_whose_counter_never_resolves_is_noted_once(tmp_path: 
     rig = await _rig(tmp_path, Agent(keep={"path": "run/state.json", "field": "lessons"}, tail=0.6))
 
     await rig.session.preflight()
+    running = asyncio.create_task(rig.session.run())
+    await _until(lambda: rig.toolbox.requests, "the workspace taken at the exit")
+    await rig.toolbox_blackboard.write_result(result("r1"))
     with pytest.raises(SessionFinished):
-        await asyncio.wait_for(rig.session.run(), 10)
+        await asyncio.wait_for(running, 10)
 
     unread = [note for note in await rig.notices() if "lessons" in note and "no keep is counted" in note]
-    assert len(unread) == 1 and not rig.toolbox.requests
+    assert len(unread) == 1 and len(rig.toolbox.requests) == 1
 
 
 async def test_a_refused_variable_is_left_out_of_later_keeps_while_their_other_launch_changes_go_in(

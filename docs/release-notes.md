@@ -32,16 +32,20 @@ it.
   [Upgrade](reference/upgrade.md).
 
 - **A GEAK branch of a multi-branch session imports what it keeps, or says
-  why not.** An `--autonomous-agent` that exits 0 with its keep file still
-  unreadable ends its branch as refused, naming the file, where it used to
-  finish with nothing imported. A keep's changes to the worktree's aiter
-  are imported as an aiter patch beside the framework's (on a vLLM image
-  GEAK's servers import that aiter, so tables it tunes in place there are
+  why not.** An `--autonomous-agent` that exits 0 with no keep imported and
+  its keep file, or the launch file of its last keep, still unreadable, as
+  GEAK does when its own time budget ends its run before it writes
+  `workflow_return.json`, has what it left in its worktree and in the
+  image's aiter tables imported as its last keep, with the launch it was
+  started with, and the branch log names the file, where it used to finish
+  with nothing imported. A keep's changes to the worktree's aiter are
+  imported as an aiter patch beside the framework's (on a vLLM image GEAK's
+  servers import that aiter, so tables it tunes in place there are
   measured). On an SGLang image, whose servers import the image's installed
   aiter, the rows an agent adds to that aiter's tables for an
-  `AITER_CONFIG_*` variable its launch leaves unset are imported as a kernel
-  table of their own, read over the image's default tables, where they used
-  to be left out. See
+  `AITER_CONFIG_*` variable its launch leaves unset, and no table of the
+  branch's start commit sets, are imported as a kernel table of their own,
+  read over the image's default tables, where they used to be left out. See
   [GEAK on an autonomous
   branch](how-to/run-multibranch.md#geak-on-an-autonomous-branch).
 

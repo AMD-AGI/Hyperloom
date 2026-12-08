@@ -35,11 +35,12 @@ every keep and noted once; why it ended, from its exit file, goes into the branc
 preflight that no change to its component's source can land (:func:`~.worktree.source_unkept`) once a keep of it is
 refused for adding the component without its upstream repository and commit: keeps are cumulative, so every later one
 would be refused too. An agent that exits 0 finishes the run once what it kept last settled; one that exits otherwise is
-a crash the runtime restarts it from; one that exits 0 while its keep file, or the counter the manifest names in it,
-cannot be read ends the branch with that, since no keep of it was read. A session never ends idle: what the agent keeps,
-or does not, is its own business, bounded by the session's
-stops. A watch beside the run's poll makes the run a lost session when the running agent writes nothing (no output,
-transcript or file), or the poll does not come round, for :data:`STALL_SECONDS`: the runtime then kills the agent and resumes it, and gives the branch
+a crash the runtime restarts it from; one that exits 0 with no keep imported or waiting while its keep file, the
+counter the manifest names in it, or its last keep cannot be read has its trees taken as its last keep, on the launch it
+was started with, and the branch log says so. A session never ends idle: what the agent keeps, or does not, is its own business, bounded by the
+session's stops. A watch beside the run's poll makes the run a lost session when the running agent writes nothing
+(no output, transcript or file), or the poll does not come round, for :data:`STALL_SECONDS`: the runtime then kills
+the agent and resumes it, and gives the branch
 up after a few such losses in a row, so a hung agent does not hold its cards and its branch's slot.
 """
 
@@ -298,7 +299,7 @@ class AutonomousSession:
         self._root = LaunchConfig()
         self._root_commit = ""
         self._start_tables: dict[str, StartTable] = {}
-        self._unread = ""
+        self._unread = self._skipped = ""
         self._spend_unread = False
         self._spent_at = -math.inf
         self._polled_at = self._heard_at = 0.0
@@ -654,15 +655,13 @@ class AutonomousSession:
             raise SessionRefused(refused)
         if process.returncode != 0:
             raise SessionCrashed(f"the agent exited {process.returncode}: {tail(await process.output())}")
-        if manifest.keep is not None and self._unread:
-            unread = (
-                f"the agent finished its run, and {self._unread}: if it kept a change, the manifest names a keep file"
-                " or field the agent does not write, and nothing it kept was imported"
-            )
-            log.warning("%s: %s", self._start.branch, unread)
-            await self._note(unread)
-            raise SessionRefused(unread)
         said = self._exit_reason(manifest) if manifest.snapshots is not None else ""
+        unkept = manifest.keep is not None and not (watch.imported or watch.pending)
+        if unkept and (why := self._unread or self._skipped):
+            left = f"the agent finished its run, and {why}: its trees are its last keep, on the launch it started with"
+            log.warning("%s: %s", self._start.branch, left)
+            await self._note(left)
+            manifest = replace(manifest, keep=None, config_source=None)
         if not manifest.signals_keeps:
             await self._take(manifest, watch, watch.seq + 1)
         await self._learn(manifest.ledger, watch)
@@ -701,8 +700,10 @@ class AutonomousSession:
         try:
             kept = await asyncio.to_thread(self._read, manifest, watch.root, seq)
         except (KeptChangeError, WorktreeError) as error:
+            self._skipped = f"keep {seq} cannot be read ({error})"
             await self._note(f"keep {seq} cannot be read and is skipped: {error}")
         else:
+            self._skipped = ""
             _enqueue(watch, kept)
             if kept.uncopied:
                 names = ", ".join(kept.uncopied)

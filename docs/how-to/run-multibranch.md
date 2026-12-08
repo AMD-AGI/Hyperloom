@@ -274,8 +274,12 @@ branch of its own accord, and there is no other GEAK switch for a session.
   kernel table of their own, read over the image's default tables as at the session's start.
 - **What is not imported:** kernel code GEAK keeps only in its `PYTHONPATH` overlay (`final/overlay`), which is in no
   source tree.
-- **A wrong manifest fails visibly:** a GEAK run that exits 0 while the file its manifest counts keeps in still
-  cannot be read ends its branch saying so in the branch log, instead of finishing with nothing imported.
+- **A run cut by its time budget:** GEAK then writes `result.json` with status `timeout`, and its
+  `workflow_return.json` only when its own recovery salvages an accepted result from its run directory. A GEAK run
+  that exits 0 while the file its manifest counts keeps in, or the one its last keep reads the accepted launch from,
+  cannot be read has what it left in its worktree and in the image's aiter tables taken as its last keep, with the
+  launch it was started with, and the branch log names the unread file. The server arguments and environment GEAK
+  accepted are imported only from a result file it wrote.
 
 ## Resuming a stopped session
 
