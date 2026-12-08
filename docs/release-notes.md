@@ -123,8 +123,9 @@ it.
   first non-blank of `ROCM_HOME`, `CUDA_HOME`, `ROCM_PATH`, `HIP_PATH`, else `/opt/rocm`. `AITER_ROOT_DIR` keeps
   aiter's meaning (its build root) in the Forge GEMM tuner. See [Upgrade](reference/upgrade.md).
 - **Multi-node readiness, logs and traces have fixed places.** The twelve `HYPERLOOM_MN_*` readiness settings are not
-  read (`HYPERLOOM_MN_HEALTH_WAIT_S` still sets the overall wait); torch traces go to `<workspace>/profile-traces/`
-  (`HYPERLOOM_MN_PROFILE_TRACE_DIR` is not read); server logs are in `<session>/runtime/server_logs` on every backend
+  read (`HYPERLOOM_MN_HEALTH_WAIT_S` still sets the overall wait); a profile round's torch traces go to
+  `<workspace>/profile-traces/` (`HYPERLOOM_MN_PROFILE_TRACE_DIR` is not read, and a standalone `restart-server` gives
+  its servers no trace directory); server logs are in `<session>/runtime/server_logs` on every backend
   (`HYPERLOOM_MN_SERVER_LOG_DIR` no longer moves them); RayJob applies `HYPERLOOM_MN_UNSET_FWD_ENV`. See
   [Upgrade](reference/upgrade.md).
 - **About 125 variables nothing set are no longer read**, each keeping its previous default: among them
