@@ -1924,28 +1924,69 @@ def test_an_unset_rsi_archive_is_the_workspaces_own_which_the_session_reads_and_
     agent_cli: list[RunSettings], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
-    monkeypatch.delenv(ARCHIVE_ENV)
-
-    with caplog.at_level(logging.INFO):
-        assert cli.main(["run", *WORKLOAD_ARGS]) == 0
-
     archive = tmp_path / "rsi-archive"
-    assert len(agent_cli) == 1 and archive.is_dir()
-    assert TreeArchive.from_env().root == archive / "trees", "the one place every reader and CLOSE take it from"
-    assert f"the RSI archive is {archive}, this workspace's own" in caplog.text
+
+    for _ in range(2):  # the second command starts in the workspace where the first made the archive
+        monkeypatch.delenv(ARCHIVE_ENV)
+        with caplog.at_level(logging.INFO):
+            assert cli.main(["run", *WORKLOAD_ARGS]) == 0
+        named = TreeArchive.from_env()
+        assert named is not None and named.root == archive / "trees", "where every reader and CLOSE take it from"
+
+    assert len(agent_cli) == 2 and archive.is_dir()
+    assert caplog.text.count(f"the RSI archive is {archive}, this workspace's own") == 2
+
+
+@pytest.mark.parametrize(
+    "command", [["final-only"], ["run", "--resume"], ["conc-sweep"]], ids=["final-only", "run --resume", "conc-sweep"]
+)
+@pytest.mark.usefixtures("ready_environment", "agent_cli")
+def test_a_leg_over_a_session_takes_the_archive_of_its_own_workspace_where_none_is_named(
+    command: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace = tmp_path / "workspace"
+    monkeypatch.setenv("USER_DATA_PATH", str(workspace))
+    monkeypatch.delenv(ARCHIVE_ENV)
+    layout = _ended_before_final(tmp_path / "elsewhere" / "session")
+    monkeypatch.setattr(cli, "conc_sweep", lambda *_, **__: 0)
+
+    assert cli.main([*command, str(layout.root)]) == 0
+
+    assert os.environ[ARCHIVE_ENV] == str(workspace / "rsi-archive"), "the leg's workspace, not where the session is"
+    assert (workspace / "rsi-archive").is_dir() and not (layout.root.parent / "rsi-archive").exists()
+
+
+@pytest.mark.usefixtures("ready_environment", "agent_cli")
+def test_an_archive_and_a_runner_cache_the_dotenv_names_are_taken_and_not_the_workspaces_own(
+    operator_env: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    archive, cache, workspace = tmp_path / "shared-archive", tmp_path / "shared-cache", tmp_path / "workspace"
+    archive.mkdir()
+    monkeypatch.setenv("USER_DATA_PATH", str(workspace))
+    monkeypatch.delenv(ARCHIVE_ENV)
+    monkeypatch.delenv("HYPERLOOM_RUNNER_CACHE")
+    _private_file(operator_env / ".env", f"{ARCHIVE_ENV}={archive}\nHYPERLOOM_RUNNER_CACHE={cache}\n")
+
+    assert cli.main(["run", *WORKLOAD_ARGS]) == 0
+
+    assert (os.environ[ARCHIVE_ENV], os.environ["HYPERLOOM_RUNNER_CACHE"]) == (str(archive), str(cache))
+    assert cache.is_dir(), "a named runner cache is made when missing"
+    assert not (workspace / "rsi-archive").exists() and not (workspace / "runner-cache").exists()
 
 
 @pytest.mark.usefixtures("ready_environment")
 def test_an_unset_runner_cache_is_the_workspaces_own_which_the_runners_are_told(
     agent_cli: list[RunSettings], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+    workspace = tmp_path / "workspace"  # not there yet, and neither directory named: a new workspace's first command
+    monkeypatch.setenv("USER_DATA_PATH", str(workspace))
     monkeypatch.delenv("HYPERLOOM_RUNNER_CACHE")
+    monkeypatch.delenv(ARCHIVE_ENV)
 
     assert cli.main(["run", *WORKLOAD_ARGS]) == 0
 
-    cache = tmp_path / "runner-cache"
-    assert len(agent_cli) == 1 and cache.is_dir()
+    cache = workspace / "runner-cache"
+    assert len(agent_cli) == 1 and cache.is_dir() and (workspace / "rsi-archive").is_dir()
     assert runner_cache_dir(os.environ) == cache_root(os.environ).resolve() == cache.resolve()
 
 
@@ -1963,6 +2004,22 @@ def test_a_runner_cache_that_cannot_be_written_fails_before_the_session_director
     assert f"HYPERLOOM_RUNNER_CACHE {tmp_path / 'runner-cache'}: ENOTDIR" in captured.err
     assert captured.out == ""
     assert [entry.name for entry in tmp_path.iterdir()] == ["runner-cache"]
+
+
+@pytest.mark.usefixtures("ready_environment", "agent_cli")
+def test_a_named_runner_cache_that_cannot_be_written_is_refused_before_the_session_directory_is_created(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    named, workspace = tmp_path / "named-cache", tmp_path / "workspace"
+    named.write_text("")
+    monkeypatch.setenv("USER_DATA_PATH", str(workspace))
+    monkeypatch.setenv("HYPERLOOM_RUNNER_CACHE", str(named))
+
+    assert cli.main(["run", *WORKLOAD_ARGS]) == cli.EXIT_FAILED
+
+    captured = capsys.readouterr()
+    assert f"HYPERLOOM_RUNNER_CACHE {named}: ENOTDIR" in captured.err
+    assert captured.out == "" and not workspace.exists()
 
 
 @pytest.mark.usefixtures("ready_environment", "agent_cli")
@@ -4188,6 +4245,19 @@ def test_a_hosted_run_names_every_shared_directory_it_cannot_write_in_one_messag
     assert f"HYPERLOOM_RUNNER_CACHE {blocker / 'runner-cache'}: ENOTDIR" in line
     assert f"{ARCHIVE_ENV} {tmp_path / 'no-such-archive'}: ENOENT" in line
     assert not handed.sessions
+
+
+@pytest.mark.usefixtures("ready_environment")
+def test_a_hosted_run_handed_a_grant_takes_no_workspace_archive_and_is_refused_where_none_is_named(
+    handed: Started, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv(ARCHIVE_ENV)
+
+    assert cli.main(["run", *WORKLOAD_ARGS, "--measurement", "hosted"]) == cli.EXIT_FAILED
+
+    assert f"{ARCHIVE_ENV} is not set" in capsys.readouterr().err
+    assert ARCHIVE_ENV not in os.environ and not (tmp_path / "workspace" / "rsi-archive").exists()
+    assert not handed.sessions and not handed.stops
 
 
 @pytest.mark.usefixtures("ready_environment")
