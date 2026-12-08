@@ -308,12 +308,11 @@ def test_a_turn_end_error_is_quoted_in_the_result() -> None:
 
 
 def _pin_gateway(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Configure exactly one Anthropic-side gateway, the one the harness speaks to; a session cannot start without
-    one."""
+    """Configure exactly one OpenAI-compatible gateway; a session cannot start without one."""
     for key in _GATEWAY_ENV_KEYS:
         monkeypatch.delenv(key, raising=False)
-    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://gateway.invalid/v1")
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "gateway-key")
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://gateway.invalid/v1")
+    monkeypatch.setenv("OPENAI_API_KEY", "gateway-key")
 
 
 class _FakeHarnessError(Exception):
@@ -365,18 +364,6 @@ async def test_an_effort_the_harness_lacks_is_rounded_up_to_one_it_has(
     assert captured["reasoning_effort"] == "high"
 
 
-async def test_the_operator_s_reasoning_effort_reaches_a_runtime_started_without_one(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _pin_gateway(monkeypatch)
-    monkeypatch.setenv("HYPERLOOM_REASONING_EFFORT", "low")
-    captured = _capture_harness_kwargs(monkeypatch)
-    await DeepSeekSession(cwd=tmp_path, model="deepseek-v4-flash").start()
-
-    assert captured["reasoning_effort"] == "low"
-
-
 async def test_the_runtime_compacts_at_a_quarter_of_the_model_window(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -413,12 +400,12 @@ async def test_the_gateway_reaches_the_harness_as_the_credential_its_adapter_rea
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The runtime reads DEEPSEEK_*; the gateway is configured on the Anthropic side, normalized as Claude's is."""
+    """The runtime reads DEEPSEEK_*; the gateway is configured on the OpenAI-compatible line."""
     _pin_gateway(monkeypatch)
     captured = _capture_harness_kwargs(monkeypatch)
     await DeepSeekSession(cwd=tmp_path, model="deepseek-v4-flash").start()
 
-    assert captured["env"]["DEEPSEEK_BASE_URL"] == "https://gateway.invalid"
+    assert captured["env"]["DEEPSEEK_BASE_URL"] == "https://gateway.invalid/v1"
     assert captured["env"]["DEEPSEEK_API_KEY"] == "gateway-key"
 
 
@@ -430,9 +417,7 @@ async def test_an_unconfigured_gateway_fails_at_start_not_at_the_first_turn(
     for key in _GATEWAY_ENV_KEYS:
         monkeypatch.delenv(key, raising=False)
     _capture_harness_kwargs(monkeypatch)
-    monkeypatch.setenv("OPENAI_BASE_URL", "https://gateway.invalid/v1")
-    monkeypatch.setenv("OPENAI_API_KEY", "openai-side-key")
-    with pytest.raises(DeepSeekSessionUnavailableError, match="ANTHROPIC_API_KEY"):
+    with pytest.raises(DeepSeekSessionUnavailableError, match="OPENAI_BASE_URL"):
         await DeepSeekSession(cwd=tmp_path, model="deepseek-v4-flash").start()
 
 

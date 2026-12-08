@@ -13,7 +13,7 @@ from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from hyperloom_common.llm.deepseek_session import MAX_TOKENS_ENV, DeepSeekSessionUnavailableError, gateway_env
+from hyperloom_common.llm.deepseek_session import MAX_TOKENS_ENV, DeepSeekSessionUnavailableError, messages_env
 from hyperloom_common.llm.llm_config import AGENT_BACKEND_DEEPSEEK, resolve_forge_llm_model
 from hyperloom_multibranch.specialist.backends.base import AgentBackend, BackendUnavailable, SingleCall
 
@@ -53,13 +53,13 @@ class DeepSeekHarness(AgentBackend):
         return sys.executable
 
     def single_call(self, env: Mapping[str, str]) -> SingleCall:
-        """The harness's model on the Anthropic-side gateway its runtime calls, over the Messages protocol the runtime
-        speaks to it. Raises :class:`BackendUnavailable` when ``env`` configures no gateway."""
+        """The harness's model on the gateway its runtime calls, over the protocol the runtime speaks to it, so a
+        session on the harness needs the harness's configuration alone. Raises :class:`BackendUnavailable` when
+        ``env`` configures no gateway."""
         try:
-            gateway_env(env)
+            return SingleCall(resolve_forge_llm_model(self.name, env=env), messages_env(env))
         except DeepSeekSessionUnavailableError as exc:
             raise BackendUnavailable(f"the DeepSeek Harness the specialists run cannot reach a model: {exc}") from exc
-        return SingleCall(resolve_forge_llm_model(self.name, env=env))
 
     def wire(self, wiring: Wiring) -> None:
         """Name the task's private harness home, where the runtime keeps the conversation a later launch resumes, and

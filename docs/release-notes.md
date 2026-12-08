@@ -93,7 +93,7 @@ it.
   derived from `ANTHROPIC_BASE_URL` or `ANTHROPIC_CUSTOM_HEADERS`, and a Forge
   relay profile no longer borrows the other line; set `OPENAI_*`, including
   `OPENAI_CUSTOM_HEADERS` for a gateway that needs a subscription header. The
-  DeepSeek Harness reads `ANTHROPIC_*` instead of `OPENAI_*`. Forge Codex
+  DeepSeek Harness keeps reading `OPENAI_*`, without that fallback. Forge Codex
   passes gateway headers by variable name instead of in its config. See
   [Upgrade](reference/upgrade.md).
 - **Boolean variables read `0`, `false` and `off` as off, and malformed values
@@ -122,7 +122,7 @@ it.
   `--benchmark-scripts-dir`, `--xdit-model-name`) wins over a stale
   `<FW>_REPO_PATH` / `<FW>_DIR` export on a fresh launch, and a resume keeps the
   recorded framework root. `HYPERLOOM_REASONING_EFFORT` sets the Claude
-  orchestrator's, Codex sessions' and the DeepSeek Harness's effort, and an
+  orchestrator's and Codex sessions' effort, and an
   unrecognized value is refused everywhere; `INFERENCE_OPTIMIZER_STRICT_STOP_REASON` is removed,
   so an unknown stop reason is always recorded as `unknown` with a warning.
   `install.sh` no longer overwrites `HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=0`.

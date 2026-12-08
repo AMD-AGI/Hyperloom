@@ -43,7 +43,7 @@ from hyperloom_common.llm.deepseek_session import (
     step_usage,
 )
 from hyperloom_common.llm.llm_config import AGENT_BACKEND_DEEPSEEK, resolve_forge_llm_model
-from hyperloom_common.llm.reasoning_effort import harness_reasoning_effort, resolve_reasoning_effort
+from hyperloom_common.llm.reasoning_effort import DEFAULT_REASONING_EFFORT, harness_reasoning_effort
 from hyperloom_multibranch.specialist.backends.dsh import (
     CACHE_TTL_ENV,
     HOME_ENV,
@@ -422,7 +422,7 @@ def _hour_cache(options: Options, env: Mapping[str, str]) -> bool:
 
 
 def _launch(options: Options, home: Path, cwd: Path) -> HarnessLaunch:
-    effort = harness_reasoning_effort(resolve_reasoning_effort())
+    effort = harness_reasoning_effort(DEFAULT_REASONING_EFFORT)
     compaction = COMPACTION_PATCH
     try:
         if options.reading:

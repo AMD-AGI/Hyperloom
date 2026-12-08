@@ -36,8 +36,8 @@ A side is configured by `ANTHROPIC_BASE_URL` + `ANTHROPIC_API_KEY`, or by
 preflight rather than being silently completed from the other provider.
 
 No key, endpoint or header is ever taken from the other side, and none is derived for
-you under any other name. The DeepSeek Harness speaks the Anthropic Messages
-protocol, so it uses the Anthropic side's endpoint and key. GEAK runs on the
+you under any other name. The DeepSeek Harness takes the OpenAI side's endpoint
+and key, and speaks the Anthropic Messages protocol to that gateway. GEAK runs on the
 Anthropic side: it takes that side's endpoint and key, and reads no
 `GEAK_BASE_URL` or `GEAK_API_KEY` (a retired spelling, see below).
 

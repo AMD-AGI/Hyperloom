@@ -70,7 +70,7 @@ puts it (only a shell that sourced the kernel-agent env file has that on `PATH`)
 The specialists run on `claude` or `codex`, whichever the credentials pick, unless `INFERENCE_OPTIMIZER_AGENT_BACKEND`
 names one, as it does for `hyperloom optimize`. `INFERENCE_OPTIMIZER_AGENT_BACKEND=deepseek` runs them, and the
 onboarding of an autonomous branch's agent, on the DeepSeek Harness: it needs the `deepseek` extra and the
-`ANTHROPIC_BASE_URL` / `ANTHROPIC_API_KEY` gateway, runs the model `DSH_MODEL` names, and needs no `dsh` on `PATH`, since a
+`OPENAI_BASE_URL` / `OPENAI_API_KEY` gateway, runs the model `DSH_MODEL` names, and needs no `dsh` on `PATH`, since a
 specialist's harness runtime is the one the extra installs. A harness specialist works as a `claude` one does: one
 conversation across turns, woken with what arrives for its branch, resumed after a crash or an idle end from the
 session log its runtime keeps in the branch's `session/.dsh`, with the session's tools as its MCP server and its token

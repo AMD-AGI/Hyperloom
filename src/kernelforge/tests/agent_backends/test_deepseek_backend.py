@@ -28,7 +28,7 @@ from kernelforge.agent_backends.workspace_guard import WorkspaceSafetyError
 from kernelforge.agent_backends.usage import UsageAccumulator
 from kernelforge.config.edit_policy import FORGE_PROTECTED_PATHS
 
-_GATEWAY_URL = "https://gateway.example.invalid"
+_GATEWAY_URL = "https://gateway.example.invalid/v1"
 
 
 class _FakeHarnessError(Exception):
@@ -104,9 +104,8 @@ def _install_fake_harness_sdk(monkeypatch: pytest.MonkeyPatch) -> None:
     _FakeHarness.instances.clear()
     monkeypatch.setattr("hyperloom_common.llm.deepseek_session.load_harness_sdk", lambda: _FakeHarnessSdk)
     monkeypatch.setattr("kernelforge.agent_backends.deepseek.load_harness_sdk", lambda: _FakeHarnessSdk)
-    monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)
-    monkeypatch.setenv("ANTHROPIC_BASE_URL", _GATEWAY_URL)
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "fake-key")
+    monkeypatch.setenv("OPENAI_BASE_URL", _GATEWAY_URL)
+    monkeypatch.setenv("OPENAI_API_KEY", "fake-key")
 
 
 def _backend(**runtime_fields: object) -> DeepSeekHarnessBackend:
@@ -169,20 +168,19 @@ def test_an_off_ladder_effort_is_refused_rather_than_rewritten() -> None:
 
 
 def test_an_ambient_deepseek_gateway_is_not_consulted(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The gateway comes from the Anthropic side alone.
+    """The gateway comes from ``OPENAI_BASE_URL``/``OPENAI_API_KEY`` alone.
 
     ``DEEPSEEK_BASE_URL``/``DEEPSEEK_API_KEY`` are the names this backend sets
     for the harness child, not operator input, so a shell that exports them
-    configures nothing; nor does an OpenAI side.
+    configures nothing.
     """
     monkeypatch.setenv("DEEPSEEK_BASE_URL", "https://retired.example.invalid/v1")
     monkeypatch.setenv("DEEPSEEK_API_KEY", "retired-key")
-    monkeypatch.setenv("OPENAI_BASE_URL", "https://openai-side.example.invalid/v1")
-    monkeypatch.setenv("OPENAI_API_KEY", "openai-key")
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     backend = DeepSeekHarnessBackend(runtime=AgentRuntimeConfig(provider="deepseek", model="deepseek-v4-flash"))
 
-    with pytest.raises(DeepSeekHarnessUnavailableError, match="ANTHROPIC_API_KEY"):
+    with pytest.raises(DeepSeekHarnessUnavailableError, match="OPENAI_BASE_URL"):
         backend.preflight()
 
 
@@ -483,15 +481,13 @@ def test_a_session_scoped_gateway_reaches_the_runtime_environment(tmp_path: Path
     asyncio.run(
         _backend().run(
             _spec(
-                repo,
-                kernel,
-                env={"ANTHROPIC_BASE_URL": "https://scoped.example.invalid", "ANTHROPIC_API_KEY": "scoped"},
+                repo, kernel, env={"OPENAI_BASE_URL": "https://scoped.example.invalid/v1", "OPENAI_API_KEY": "scoped"}
             )
         )
     )
 
     env = _FakeHarness.instances[-1].kwargs["env"]
-    assert env["DEEPSEEK_BASE_URL"] == "https://scoped.example.invalid"
+    assert env["DEEPSEEK_BASE_URL"] == "https://scoped.example.invalid/v1"
     assert env["DEEPSEEK_API_KEY"] == "scoped"
 
 

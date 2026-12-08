@@ -23,7 +23,7 @@ from hyperloom_multibranch.specialist.backends.dsh_cli import Rows, Turn, prompt
 from hyperloom_multibranch.specialist.llm_usage import launch_usage
 
 SID, CHILD, MODEL = "0b9c3f6e-conversation", "session-of-a-sub-agent", "deepseek-v4-flash"
-GATEWAY = {"ANTHROPIC_BASE_URL": "https://gateway.invalid", "ANTHROPIC_API_KEY": "gateway-key"}
+GATEWAY = {"OPENAI_BASE_URL": "https://gateway.invalid/v1", "OPENAI_API_KEY": "gateway-key"}
 
 
 def _event(kind: str, data: dict | None = None, session: str = SID) -> SimpleNamespace:
@@ -467,14 +467,7 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(dsh_cli, "load_harness_sdk", lambda: sdk)
     monkeypatch.setattr(_Harness, "made", [])
     monkeypatch.setattr(_Harness, "known", set())
-    for name in (
-        "ANTHROPIC_BASE_URL",
-        "ANTHROPIC_API_KEY",
-        "ANTHROPIC_AUTH_TOKEN",
-        "DEEPSEEK_BASE_URL",
-        "DEEPSEEK_API_KEY",
-        "DSH_MODEL",
-    ):
+    for name in ("OPENAI_BASE_URL", "OPENAI_API_KEY", "DEEPSEEK_BASE_URL", "DEEPSEEK_API_KEY", "DSH_MODEL"):
         monkeypatch.delenv(name, raising=False)
     for name, value in GATEWAY.items():
         monkeypatch.setenv(name, value)
@@ -517,8 +510,8 @@ def test_a_fresh_conversation_runs_each_message_as_a_turn_until_its_stdin_ends(
     kwargs = harness.kwargs
     assert (kwargs["profile"], kwargs["model"], kwargs["dsh_home"]) == ("sdk", MODEL, str(home))
     assert kwargs["cwd"] == kwargs["runtime_cwd"] == str(tmp_path / "s1" / "worktree")
-    assert kwargs["env"]["DEEPSEEK_BASE_URL"] == GATEWAY["ANTHROPIC_BASE_URL"]
-    assert kwargs["env"]["DEEPSEEK_API_KEY"] == GATEWAY["ANTHROPIC_API_KEY"]
+    assert kwargs["env"]["DEEPSEEK_BASE_URL"] == GATEWAY["OPENAI_BASE_URL"]
+    assert kwargs["env"]["DEEPSEEK_API_KEY"] == GATEWAY["OPENAI_API_KEY"]
     assert (kwargs["env"]["DSH_PERMISSION_MODE"], kwargs["env"]["DSH_TELEMETRY_MODE"]) == (
         "danger-full-access",
         "DISABLED",
@@ -829,7 +822,7 @@ def test_a_model_call_or_a_tool_call_in_flight_is_said_in_the_log_while_it_waits
     assert [row["type"] for row in rows if row.get("subtype") != subtype] == ["system", "assistant", "result"]
 
 
-@pytest.mark.parametrize("unset", ["DSH_HOME", "ANTHROPIC_API_KEY"])
+@pytest.mark.parametrize("unset", ["DSH_HOME", "OPENAI_API_KEY"])
 def test_a_launch_without_its_home_or_its_gateway_is_refused_before_a_runtime_starts(
     home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, unset: str
 ) -> None:
@@ -838,7 +831,7 @@ def test_a_launch_without_its_home_or_its_gateway_is_refused_before_a_runtime_st
     code, rows, said = _run(monkeypatch, capsys, ["--model", MODEL], _message("a"))
 
     assert (code, rows, _Harness.made) == (1, [], [])
-    assert unset in said
+    assert ("DSH_HOME" if unset == "DSH_HOME" else "OPENAI_API_KEY") in said
 
 
 def test_a_launch_that_names_no_model_runs_the_one_the_environment_names(

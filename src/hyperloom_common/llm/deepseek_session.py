@@ -18,15 +18,11 @@ from typing import Any
 from hyperloom_common.paths import user_cache_root
 from hyperloom_common.llm.llm_config import (
     AGENT_BACKEND_DEEPSEEK,
-    anthropic_synthesizable_key,
-    resolve_anthropic_base_url,
+    LLMConfigError,
     resolve_forge_llm_model,
+    resolve_openai_client_config,
 )
-from hyperloom_common.llm.reasoning_effort import (
-    DEFAULT_REASONING_EFFORT,
-    harness_reasoning_effort,
-    resolve_reasoning_effort,
-)
+from hyperloom_common.llm.reasoning_effort import DEFAULT_REASONING_EFFORT, harness_reasoning_effort
 
 #: The route every Hyperloom harness runtime sends its model requests through:
 #: the gateway, spoken to over the Anthropic Messages protocol by the harness's
@@ -148,30 +144,62 @@ def max_tokens_from_env(env: Mapping[str, str]) -> int | None:
 
 
 def gateway_env(env: Mapping[str, str]) -> dict[str, str]:
-    """The ``DEEPSEEK_*`` names the harness runtime reads, set from the Anthropic side ``env`` configures: the harness
-    speaks the Anthropic Messages protocol, at the endpoint and with the key the Claude side resolves.
+    """The ``DEEPSEEK_*`` names the harness runtime reads, set from the gateway ``env`` configures.
+
+    This repository configures the gateway on the OpenAI-compatible line; the
+    harness reaches the same gateway over the Anthropic Messages protocol.
     """
-    key = anthropic_synthesizable_key(env)
-    if not key:
+    try:
+        gateway = resolve_openai_client_config(env=dict(env))
+    except LLMConfigError as exc:
         raise DeepSeekSessionUnavailableError(
-            "the DeepSeek Harness takes its gateway from ANTHROPIC_BASE_URL and ANTHROPIC_API_KEY or "
-            "ANTHROPIC_AUTH_TOKEN, and needs the key"
+            f"the DeepSeek Harness takes its gateway from OPENAI_BASE_URL and OPENAI_API_KEY: {exc}"
+        ) from exc
+    if not gateway.base_url or not gateway.api_key:
+        raise DeepSeekSessionUnavailableError(
+            "the DeepSeek Harness takes its gateway from OPENAI_BASE_URL and OPENAI_API_KEY, and needs both"
         )
-    return {GATEWAY_BASE_URL_ENV: resolve_anthropic_base_url(env), GATEWAY_API_KEY_ENV: key}
+    return {GATEWAY_BASE_URL_ENV: gateway.base_url, GATEWAY_API_KEY_ENV: gateway.api_key}
+
+
+def _messages_root(base_url: str) -> str:
+    """The root the Anthropic Messages client appends ``/v1/messages`` to: the OpenAI-compatible ``base_url``, which
+    ends in ``/v1``, without that segment."""
+    return base_url.strip().rstrip("/").removesuffix("/v1")
+
+
+def messages_env(env: Mapping[str, str]) -> dict[str, str]:
+    """The Anthropic-side variables one Messages request reaches the harness's gateway with.
+
+    They name the root and the key the runtime itself calls, so a single request is served wherever a harness session
+    is, and needs no Anthropic configuration of its own.
+
+    Raises:
+        DeepSeekSessionUnavailableError: As :func:`gateway_env` does.
+    """
+    gateway = gateway_env(env)
+    return {
+        "ANTHROPIC_BASE_URL": _messages_root(gateway[GATEWAY_BASE_URL_ENV]),
+        "ANTHROPIC_API_KEY": gateway[GATEWAY_API_KEY_ENV],
+    }
 
 
 def gateway_route_patch(base_url: str, model: str, *, max_tokens: int | None = None, cache_retention: str = "") -> str:
     """The ``llm-pi-ai`` patch row that declares the gateway route serving ``model``.
 
-    The key is read from ``GATEWAY_API_KEY_ENV`` at request time, so the patch carries no secret.
+    ``base_url`` is the OpenAI-compatible gateway root, which ends in ``/v1``; the
+    Anthropic Messages client appends ``/v1/messages`` itself, so the segment is
+    dropped. The key is read from ``GATEWAY_API_KEY_ENV`` at request time, so the
+    patch carries no secret.
 
     Args:
-        base_url: The Messages root :func:`gateway_env` resolves, to which the client appends ``/v1/messages``.
+        base_url: The gateway root as configured for the OpenAI-compatible line.
         model: The model id the gateway serves.
         max_tokens: Per-request output-token cap, or ``None`` for the ``llm-pi-ai`` default.
         cache_retention: How long the route keeps a prompt cached: ``long`` is an hour;
             empty leaves the ``llm-pi-ai`` default of 5 minutes.
     """
+    root = _messages_root(base_url)
     model_lines = [
         f"          - id: {json.dumps(model, ensure_ascii=False)}",
         f"            contextWindow: {_GATEWAY_CONTEXT_WINDOW}",
@@ -187,7 +215,7 @@ def gateway_route_patch(base_url: str, model: str, *, max_tokens: int | None = N
         "    providers:",
         f"      {GATEWAY_PROVIDER_ROUTE}:",
         "        api: anthropic-messages",
-        f"        baseURL: {json.dumps(base_url)}",
+        f"        baseURL: {json.dumps(root)}",
         f"        apiKeyEnv: {GATEWAY_API_KEY_ENV}",
         f"        reasoning: {DEFAULT_REASONING_EFFORT}",
         *([f"        cacheRetention: {cache_retention}"] if cache_retention else []),
@@ -454,7 +482,7 @@ class DeepSeekSession:
                 # Initialization refuses an empty or unsupported effort, so an
                 # unset one takes the shared default and an unsupported one is
                 # rounded up to a level the harness has.
-                reasoning_effort=harness_reasoning_effort(self.reasoning_effort or resolve_reasoning_effort()),
+                reasoning_effort=harness_reasoning_effort(self.reasoning_effort or DEFAULT_REASONING_EFFORT),
                 env=child_env,
                 request_timeout_sec=self.request_timeout_sec,
             ),
@@ -526,6 +554,7 @@ __all__ = [
     "gateway_route_patch",
     "load_harness_sdk",
     "max_tokens_from_env",
+    "messages_env",
     "normalize_run_result",
     "sdk_failures",
     "start_harness",

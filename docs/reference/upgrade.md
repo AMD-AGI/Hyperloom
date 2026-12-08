@@ -358,9 +358,8 @@ relay profile uses only its own provider's line.
 * An Anthropic-only setup that used the OpenAI side through the derived `/Unified/v1` URL: set `OPENAI_BASE_URL` and
   `OPENAI_API_KEY`, and `OPENAI_CUSTOM_HEADERS` when the gateway needs a subscription header (the same header as
   `ANTHROPIC_CUSTOM_HEADERS`).
-* The DeepSeek Harness now reads `ANTHROPIC_BASE_URL` and `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` (as the Claude
-  side does, `https://api.anthropic.com` when the URL is unset), not `OPENAI_*`: set the Anthropic side to the
-  gateway's Messages root.
+* The DeepSeek Harness still reads `OPENAI_BASE_URL` / `OPENAI_API_KEY`, now without the Anthropic fallback: an
+  Anthropic-only setup running it sets both.
 * Forge's `--agent-options-json` no longer takes `gateway`; Codex takes its gateway from `OPENAI_*`.
 * `~/.claude/config.json` `customApiUrl` and the Anthropic one-shot client drop a trailing `/v1` or `/v1/messages`
   from `ANTHROPIC_BASE_URL`.
@@ -473,8 +472,7 @@ Pass `submit.sh --shared-mount <path>` or export `HL_SHARED_MOUNT`. Keep
 
 * `--framework-path` (and `--benchmark-scripts-dir`, `--xdit-model-name`) wins over a stale `FRAMEWORK_REPO_PATH`,
   `<FW>_REPO_PATH` or `<FW>_DIR`; a resume keeps the tree the session recorded, which is the tree it patched.
-* `HYPERLOOM_REASONING_EFFORT` sets the Claude orchestrator's effort (`medium` when unset), and Codex sessions' and
-  the DeepSeek Harness's; an unrecognized value is refused everywhere (it was ignored, or ran the orchestrator at
+* `HYPERLOOM_REASONING_EFFORT` sets the Claude orchestrator's effort (`medium` when unset), and Codex sessions'; an unrecognized value is refused everywhere (it was ignored, or ran the orchestrator at
   `medium`);
   `INFERENCE_OPTIMIZER_CLAUDE_{EFFORT,ORCHESTRATION_EFFORT,THINKING}` and `OPENAI_REASONING_EFFORT` are gone.
 * `INFERENCE_OPTIMIZER_STRICT_STOP_REASON` is gone: an unknown stop reason is recorded as `unknown` with a warning.
