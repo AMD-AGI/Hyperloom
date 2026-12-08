@@ -6,7 +6,8 @@
 Labels match or not; sizes (parallelism, concurrency, sequence lengths) fade with their log ratio, so 1024 against 2048
 still counts two thirds. A condition either side lacks is left out rather than counted as a mismatch, except the
 workload's kind (the ``workload`` label): an AgentX trace replay is graded on interactivity, a fixed-length InferenceX
-workload on throughput, so the two share nothing whatever else matches. Conditions without the label are InferenceX, as
+workload on throughput, a scriptable framework's script (xDiT) on the images it makes per second, so no two share
+anything whatever else matches. Conditions without the label are InferenceX, as
 every session was before AgentX sessions ran. An AgentX session's conditions name its objective (the ``objective``
 label); without it, it was graded on P50 interactivity, as every AgentX session was before objectives. A session whose
 rounds send a prompt dataset names it (the ``dataset`` label); conditions without it sent random prompts, so the two
@@ -26,6 +27,7 @@ from hyperloom_multibranch.contracts.blackboard.records import SessionProfile
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind
 from hyperloom_multibranch.blackboard.knowledge.experience import DATASET_KEY, experience_identity
 from hyperloom_multibranch.blackboard.knowledge.warm_start import MODEL_LABEL, labels_of
+from hyperloom_multibranch.blackboard.knowledge.workload import session_workload
 
 #: The weight of a condition that changes little on its own: a framework release, expert parallelism.
 MINOR_WEIGHT = 0.5
@@ -45,6 +47,7 @@ WORKLOAD = "workload"
 OBJECTIVE = "objective"
 AGENTX = WorkloadKind.AGENTX.value
 INFERENCEX = WorkloadKind.INFERENCEX.value
+SCRIPTABLE = WorkloadKind.SCRIPTABLE.value
 #: Below this, a past session shares too little with this one to teach it anything: one matching GPU is not enough.
 MIN_SIMILARITY = 0.5
 # A size eight times larger or smaller no longer counts as similar.
@@ -63,7 +66,7 @@ def task_conditions(profile: SessionProfile) -> TaskConditions:
     """The conditions of a session with ``profile``."""
 
     identity = experience_identity(profile)
-    kind = AGENTX if profile.isl is None else INFERENCEX
+    kind = session_workload(profile).value
     objective = {OBJECTIVE: profile.agentx_objective.value} if kind == AGENTX else {}
     return TaskConditions(
         labels={
@@ -97,7 +100,8 @@ def _label(key: str, value: str) -> str:
 
 
 def workload_kind(task: TaskConditions) -> str:
-    """``agentx`` for an AgentX trace replay, ``inferencex`` for a fixed-length InferenceX workload."""
+    """``agentx`` for an AgentX trace replay, ``inferencex`` for a fixed-length InferenceX workload, ``scriptable`` for
+    a scriptable framework's script."""
 
     return task.labels.get(WORKLOAD, INFERENCEX)
 
@@ -157,6 +161,7 @@ __all__ = [
     "AGENTX",
     "DATASET_WEIGHT",
     "INFERENCEX",
+    "SCRIPTABLE",
     "LABEL_WEIGHTS",
     "MIN_SIMILARITY",
     "OBJECTIVE",

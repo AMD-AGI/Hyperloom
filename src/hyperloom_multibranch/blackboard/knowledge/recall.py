@@ -39,6 +39,8 @@ from hyperloom.common.perf_metric import TOTAL_TOKEN_THROUGHPUT
 from hyperloom_kb import ReadStatus, RemoteClientError, RemoteReadResult
 from hyperloom_multibranch.contracts.blackboard.peers import IntentLayer
 from hyperloom_multibranch.contracts.blackboard.records import SessionProfile
+from hyperloom_multibranch.contracts.toolbox import WorkloadKind
+from hyperloom_multibranch.blackboard.knowledge.workload import session_workload
 from hyperloom_multibranch.blackboard.knowledge.experience import (
     DATASET_KEY,
     experience_identity,
@@ -293,7 +295,7 @@ def recall_context(
 
     identity = experience_identity(profile)
     observations = {name: text for name, text in (("bottleneck", bottleneck), ("branch", branch)) if text}
-    if profile.isl is not None:
+    if session_workload(profile) is not WorkloadKind.AGENTX:
         objective, baseline_key = THROUGHPUT_OBJECTIVE, "throughput"
     elif metric == TOTAL_TOKEN_THROUGHPUT:
         objective, baseline_key = TOTAL_THROUGHPUT_OBJECTIVE, "total_throughput"

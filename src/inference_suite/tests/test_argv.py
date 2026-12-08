@@ -15,6 +15,7 @@ from inference_suite.argv import (
     flag_occurrences,
     last_alias_value,
     normalize_argv,
+    option_occurrences,
     remove_server_args,
     speculative_config,
     split_args_preserving_json,
@@ -304,3 +305,27 @@ def test_without_speculative_config_drops_both_spellings_and_their_values():
         "-1",
     ]
     assert without_speculative_config(argv_in) == ["--tp", "8", "--max-num-seqs", "-1"]
+
+
+_XDIT_OPTIONS = ("--height", "--num_inference_steps", "--ring_degree", "--max_sequence_length", "--model")
+
+
+@pytest.mark.parametrize(
+    ("words", "read"),
+    [
+        (["--height", "512"], [("--height", "--height", ("512",))]),
+        (["--num-inference-steps=20"], [("--num_inference_steps", "--num-inference-steps", ("20",))]),
+        (["--ring_deg", "2", "--use_torch_compile"], [("--ring_degree", "--ring_deg", ("2",))]),
+        (["--m", "x"], [("--max_sequence_length", "--m", ("x",)), ("--model", "--m", ("x",))]),
+        (["--model", "a", "b", "--", "c"], [("--model", "--model", ("a", "b"))]),
+        (["--height"], [("--height", "--height", ())]),
+    ],
+)
+def test_option_occurrences_read_options_as_an_argparse_parser_with_abbreviations(words, read) -> None:
+    found = option_occurrences(words, _XDIT_OPTIONS)
+    assert [(o.option, o.spelling, o.values) for o in found] == read
+
+
+def test_an_option_occurrence_says_whether_it_was_abbreviated() -> None:
+    whole, short = option_occurrences(["--ring-degree", "2", "--ring_d", "2"], ("--ring_degree",))
+    assert (whole.abbreviated, short.abbreviated) == (False, True)

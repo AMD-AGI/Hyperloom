@@ -31,6 +31,20 @@ it.
   the sweep on by default, each such session now runs one baseline sweep. See
   [Upgrade](reference/upgrade.md).
 
+- **`HYPERLOOM_SANDBOX_METADATA` adds the host's metadata to every sandbox
+  create.** An optional host input, a JSON object of strings, added as it is
+  to the metadata of every create of a hosted run, test and dev sandboxes
+  alike, for a sandbox service that routes a create by a metadata pair (for
+  example `{"agent-sandbox.io/workspace": "my-gpu-workspace"}` for a session
+  started by hand on an API key that must name its workspace). A key Hyperloom
+  writes (`agent-sandbox.io/idempotency-key`, `pending-timeout`, `priority`,
+  `avoid-nodes`, `async`, the platform-written keys, any `hyperloom.` key) is
+  refused at start-up, naming the key; a run with the variable unset sends
+  what it sent before. A Claw grant's sandbox key names its own workspace and
+  the service ignores the metadata for it, so a hosted run on a grant should
+  leave it unset. See [Environment
+  variables](reference/environment-variables.md).
+
 - **Hyperloom's own trace digest analyses every profile; TraceLens is
   optional.** No session needs TraceLens, and no profile round patches the
   framework. The digest reads the profile's trace in process, with no model,
@@ -303,6 +317,14 @@ it.
   `hyperloom.measure.versions.socket_versions` is gone too, so a new
   multi-branch session's manifest fingerprint keeps `sockets` empty and the
   blackboard's manifest summary no longer counts it. See
+  [Upgrade](reference/upgrade.md).
+
+- **`card_watch.REFUSE_UNOBSERVABLE` is removed.** An enforcing card guard
+  always refuses a result whose cards the runner could not look at
+  (`unobservable`) as `cards_unobservable`, before the test starts when
+  the first look is refused; the constant, which only tests turned off, is
+  gone with no replacement.
+  Observe mode keeps such a result with a warning, as before. See
   [Upgrade](reference/upgrade.md).
 
 - **The `hosted` extra allows `e2b` up to `<3` again.** e2b 2.67 and later
