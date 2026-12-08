@@ -70,6 +70,8 @@ from . import _reuse as reuse
 # Env knobs (all optional unless noted). Documented in the module docstring and
 # the runner --help.
 ENV_ROOT = "HYPERLOOM_INFERASIM_ROOT"  # path to the Infera checkout (added to sys.path)
+#: Under the checkout, the packages install.sh builds against the image's ROCm (Origami's bindings).
+DEPS_SUBDIR = ".deps/python"
 ENV_WORKLOAD = "HYPERLOOM_INFERASIM_WORKLOAD"  # explicit InferaSim workload YAML
 ENV_MODEL = "HYPERLOOM_INFERASIM_MODEL"  # InferaSim model preset name (e.g. gpt_oss_120B)
 ENV_GPU_ARCH = "HYPERLOOM_INFERASIM_GPU_ARCH"  # part to price when the session GPU is unknown
@@ -118,6 +120,7 @@ _MODEL_HEURISTICS: tuple[tuple[str, str], ...] = (
     ("qwen3-32b", "qwen3_32B"),
     ("qwen3-30b", "qwen3_30B_A3B"),
     ("qwen3-14b", "qwen3_14B"),
+    ("qwen3-8b", "qwen3_8B"),
     ("qwen3-4b", "qwen3_4B"),
     ("qwen2.5-72b", "qwen2.5_72B"),
     ("qwen2.5-32b", "qwen2.5_32B"),
@@ -126,6 +129,10 @@ _MODEL_HEURISTICS: tuple[tuple[str, str], ...] = (
     ("llama3.1-70b", "llama3.1_70B"),
     ("llama3.1-8b", "llama3.1_8B"),
     ("llama3.3-70b", "llama3.3_70B"),
+    # Meta's own checkpoint names put a dash after "llama" (Llama-3.1-8B-Instruct).
+    ("llama-3.1-70b", "llama3.1_70B"),
+    ("llama-3.1-8b", "llama3.1_8B"),
+    ("llama-3.3-70b", "llama3.3_70B"),
     # Longest/most specific needles first: "deepseek-v2-lite" must not be
     # swallowed by "deepseek-v2", and R1 is the V3 architecture at 671B so it
     # resolves to the V3 config rather than a config of its own.
@@ -551,6 +558,12 @@ def _purge_foreign_infera(root: str) -> None:
             sys.modules.pop(name, None)
 
 
+def inferasim_deps(root: str) -> str | None:
+    """The packages the installer built for the Infera checkout at ``root`` (its Origami bindings), when there are."""
+    deps = Path(root) / DEPS_SUBDIR
+    return str(deps) if deps.is_dir() else None
+
+
 def _ensure_infera_importable() -> None:
     """Make ``infera.projection`` importable, honoring HYPERLOOM_INFERASIM_ROOT.
 
@@ -564,6 +577,9 @@ def _ensure_infera_importable() -> None:
             while root in sys.path:
                 sys.path.remove(root)
             sys.path.insert(0, root)
+        deps = inferasim_deps(root)
+        if deps and deps not in sys.path:
+            sys.path.insert(1, deps)
         _purge_foreign_infera(root)
 
     try:

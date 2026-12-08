@@ -27,12 +27,13 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from .inferasim_bridge import ENV_ROOT
+from .inferasim_bridge import ENV_ROOT, inferasim_deps, resolve_preset
 
 log = logging.getLogger(__name__)
 
 ENV_CALIBRATE = "HYPERLOOM_INFERASIM_CALIBRATE"
-#: The model's key in Infera's calibration registry (``infera/projection/calibration/registry.yaml``).
+#: The model's key in Infera's calibration registry (``infera/projection/calibration/registry.yaml``). Unset, the
+#: calibration generates the model's entry from its InferaSim preset and the launch's framework.
 ENV_CALIBRATION_MODEL = "HYPERLOOM_INFERASIM_CALIBRATION_MODEL"
 #: The interpreter with Infera's projection dependencies; Hyperloom's own when unset.
 ENV_CALIBRATION_PYTHON = "HYPERLOOM_INFERASIM_CALIBRATION_PYTHON"
@@ -94,6 +95,24 @@ def _inputs(session_dir: Path, workspace: Path) -> dict[str, Path] | str:
     return f"missing {', '.join(missing)}" if missing else found  # type: ignore[return-value]
 
 
+def _model_args(launch: Path) -> list[str] | str:
+    """How the calibration names the model: the registry key when one is set, else the preset and the engine."""
+    model = os.environ.get(ENV_CALIBRATION_MODEL)
+    if model:
+        return ["--model", model]
+    try:
+        base = json.loads(launch.read_text()).get("base") or {}
+    except (OSError, ValueError) as exc:
+        return f"launch.json unreadable: {exc}"
+    named = base.get("model") or {}
+    preset = resolve_preset(str(named.get("path") or named.get("id") or ""))
+    engine = str(base.get("framework") or "")
+    if not preset or not engine:
+        where = engine or "an unknown framework"
+        return f"no InferaSim preset for {named.get('id')!r} on {where}; set {ENV_CALIBRATION_MODEL}"
+    return ["--preset", preset, "--engine", engine]
+
+
 def _hints(report: dict[str, Any]) -> list[dict[str, Any]]:
     """The calibration's findings as research hints: the room by area, then the best techniques."""
     hints: list[dict[str, Any]] = []
@@ -135,25 +154,29 @@ def run_after_roofline(session_dir: Path, workspace: Path | None, precision: str
     if not enabled():
         return None
     root = os.environ.get(ENV_ROOT)
-    model = os.environ.get(ENV_CALIBRATION_MODEL)
-    if not root or not model or workspace is None:
-        why = f"needs {ENV_ROOT}, {ENV_CALIBRATION_MODEL} and a profile workspace"
+    if not root or workspace is None:
+        why = f"needs {ENV_ROOT} and a profile workspace"
         log.warning("inferasim calibration: skipped, %s", why)
         return {"status": "skipped", "why": why}
     inputs = _inputs(session_dir, Path(workspace))
     if isinstance(inputs, str):
         log.warning("inferasim calibration: skipped, %s", inputs)
         return {"status": "skipped", "why": inputs}
+    model = _model_args(inputs["launch"])
+    if isinstance(model, str):
+        log.warning("inferasim calibration: skipped, %s", model)
+        return {"status": "skipped", "why": model}
     out = calibration_dir(session_dir)
     out.mkdir(parents=True, exist_ok=True)
     python = os.environ.get(ENV_CALIBRATION_PYTHON) or sys.executable
     cmd = [python, "-m", "infera.projection.calibration", "hyperloom",
            "--baseline-report", str(inputs["baseline_report"]), "--launch", str(inputs["launch"]),
            "--trace", str(inputs["trace"]), "--server-log", str(inputs["server_log"]),
-           "--model", model, "--out", str(out)]
+           *model, "--out", str(out)]
     if precision:
         cmd += ["--precision", precision]
-    env = {**os.environ, "PYTHONPATH": os.pathsep.join(p for p in (root, os.environ.get("PYTHONPATH")) if p)}
+    path = (root, inferasim_deps(root), os.environ.get("PYTHONPATH"))
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(p for p in path if p)}
     timeout = int(os.environ.get(ENV_CALIBRATION_TIMEOUT) or DEFAULT_TIMEOUT_SEC)
     try:
         with open(out / "calibrate.log", "wb") as fh:

@@ -36,6 +36,36 @@ def test_off_unless_asked(monkeypatch, tmp_path: Path) -> None:
     assert cal.run_after_roofline(tmp_path, tmp_path, "bf16") is None
 
 
+def _launch(tmp_path: Path, model: dict, framework: str = "sglang") -> Path:
+    path = tmp_path / "launch.json"
+    path.write_text(json.dumps({"base": {"model": model, "framework": framework}}))
+    return path
+
+
+def test_the_model_is_named_by_its_preset_and_engine_unless_a_registry_key_is_set(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.delenv(cal.ENV_CALIBRATION_MODEL, raising=False)
+    monkeypatch.delenv("HYPERLOOM_INFERASIM_MODEL", raising=False)
+    launch = _launch(tmp_path, {"id": "Qwen3-8B", "path": "/data/models/Qwen3-8B"})
+    assert cal._model_args(launch) == ["--preset", "qwen3_8B", "--engine", "sglang"]
+    monkeypatch.setenv(cal.ENV_CALIBRATION_MODEL, "qwen3_8b")
+    assert cal._model_args(launch) == ["--model", "qwen3_8b"]
+
+
+def test_a_model_inferasim_has_no_preset_for_is_skipped_with_the_reason(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.delenv(cal.ENV_CALIBRATION_MODEL, raising=False)
+    monkeypatch.delenv("HYPERLOOM_INFERASIM_MODEL", raising=False)
+    why = cal._model_args(_launch(tmp_path, {"id": "Unknown-Model-7B", "path": "/m/Unknown-Model-7B"}))
+    assert isinstance(why, str) and "no InferaSim preset" in why and cal.ENV_CALIBRATION_MODEL in why
+
+
+def test_the_installer_s_packages_are_found_beside_the_checkout(tmp_path: Path) -> None:
+    from hyperloom.orchestrator.actions.executors.explore_prefilter import inferasim_bridge as bridge
+
+    assert bridge.inferasim_deps(str(tmp_path)) is None
+    (tmp_path / bridge.DEPS_SUBDIR).mkdir(parents=True)
+    assert bridge.inferasim_deps(str(tmp_path)) == str(tmp_path / bridge.DEPS_SUBDIR)
+
+
 def test_hints_carry_the_room_and_the_worthwhile_techniques() -> None:
     report = {
         "room": {"areas": [

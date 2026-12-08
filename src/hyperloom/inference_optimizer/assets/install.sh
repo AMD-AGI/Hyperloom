@@ -1662,6 +1662,22 @@ install_kernel_agent_tools() {
 }
 
 
+# --- InferaSim (opt-in) ---
+#
+# INFERASIM_REPO (a git URL or a local Infera checkout, at INFERASIM_REF) stages InferaSim for the explore projection
+# and PRELUDE's calibration: install_inferasim.sh stages it, builds Origami's bindings against this image's ROCm, and
+# turns both on in .env. Unset, nothing is staged and both stay off.
+ensure_inferasim() {
+  [ -n "${INFERASIM_REPO:-}" ] || return 0
+  if [ "$DRY_RUN" -eq 1 ] || [ "$CHECK_ONLY" -eq 1 ]; then
+    log "would stage InferaSim from ${INFERASIM_REPO} (${INFERASIM_REF:-default ref}) and turn it on in ${REPO_ROOT}/.env"
+    return 0
+  fi
+  REPO_ROOT="$REPO_ROOT" PYTHON="$PYTHON" HYPERLOOM_CACHE_DIR="$_open_source_root" \
+    bash "${_script_dir}/install_inferasim.sh" \
+    || warn "InferaSim was not staged; the explore projection and the calibration stay off"
+}
+
 ensure_inference_optimizer
 ensure_hosted_extra
 ensure_forge_gemm_tune
@@ -1674,6 +1690,7 @@ ensure_bench_serving_deps
 ensure_scriptable_quality_deps
 activate_vllm_image_source
 install_kernel_agent_tools
+ensure_inferasim
 persist_vllm_image_source_env
 ensure_bubblewrap
 # rocprof-compute + pandas<3 pin runs LAST — strictly AFTER every pip-installing
