@@ -1015,6 +1015,27 @@ async def test_the_boot_budget_and_the_timeout_it_sets_reach_the_local_toolbox(
     assert executors == [(OUTSIDE_BOOT_SEC + 5400, 5400), (DEFAULT_TEST_TIMEOUT_SEC, None)]
 
 
+async def test_an_agent_s_lease_names_the_workload_s_model_the_launching_shell_did_not(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A confined agent sandbox reads ``MODEL_PATH`` and binds its tree from its lease's environment, which starts
+    from the launch environment: the workload's model reaches it there however the session was launched."""
+    from hyperloom.measure import local_templates
+
+    model = tmp_path / "models" / "Llama-3-8B"
+    model.mkdir(parents=True)
+    launched = tmp_path / "launched-environ"
+    launched.write_bytes(b"")
+    monkeypatch.setattr(local_templates, "_LAUNCH_ENVIRON", launched)
+
+    async with _peers(tmp_path / "workspace", monkeypatch, replace(WORKLOAD, model=str(model))) as built:
+        scheduler = LocalBlackboard(built.layout.blackboard, Writer(Role.SCHEDULER, "test-scheduler"))
+        await scheduler.record_lineage(LineageEvent(LineageKind.ROOT, INTEGRATION_BRANCH, commit_id="c0"))
+        await scheduler.record_lineage(LineageEvent(LineageKind.OPEN, "b02", from_commit="c0"))
+        lease = await built.peers.toolbox.lease_branch_sandbox("b02", 1)
+        assert lease.env["MODEL_PATH"] == str(model)
+
+
 def _executors_built(monkeypatch: pytest.MonkeyPatch, module: object) -> list[tuple[int, int | None]]:
     """The attempt timeout and boot budget of every executor ``module`` builds from here on; it still builds them."""
 
