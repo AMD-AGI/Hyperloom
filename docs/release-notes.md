@@ -121,6 +121,13 @@ it.
   three allowlisted key references. Unset `HYPERLOOM_MN_SERVER_LOG_DIR` means
   `<session>/runtime/server_logs` on every multi-node backend, and RayJob
   applies `HYPERLOOM_MN_UNSET_FWD_ENV`. See [Upgrade](reference/upgrade.md).
+- **GPU masks are read the way ROCm reads them.** **Breaking:** the GPU
+  count, the specialist pool and the multi-branch scheduler take
+  `HIP_VISIBLE_DEVICES` as positions inside `ROCR_VISIBLE_DEVICES`
+  (`ROCR=0,1` + `HIP=1` is card 1, not both), preflight no longer rewrites
+  `HIP_VISIBLE_DEVICES`, a mask naming a card twice is no card, and
+  `HSA_VISIBLE_DEVICES` / `GPU_DEVICE_ORDINAL` pin nothing. See
+  [Upgrade](reference/upgrade.md).
 - **A GPU specialist leased a card other than 0 sees its card.** Its
   `HIP_VISIBLE_DEVICES` / `CUDA_VISIBLE_DEVICES` named the physical card,
   which indexes past the one device `ROCR_VISIBLE_DEVICES` leaves it, so it

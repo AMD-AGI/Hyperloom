@@ -117,8 +117,7 @@ def _register(registry: Path, root: str, cards: tuple[int, ...]) -> None:
 
 def beyond(environ: Mapping[str, str], cards: Collection[int]) -> str:
     """The ROCr-level mask of ``environ`` that reaches a card outside ``cards``, as ``NAME=value``, or that it sets none
-    and so reaches every card; empty when it reaches none. ROCr reads ``HSA_VISIBLE_DEVICES`` only when
-    ``ROCR_VISIBLE_DEVICES`` is unset; an empty mask and a UUID name no card of ``cards``."""
+    and so reaches every card; empty when it reaches none. An empty mask and a UUID name no card of ``cards``."""
 
     for name in ROCR_LEVEL_VARS:
         if name in environ:

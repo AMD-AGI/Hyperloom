@@ -650,8 +650,8 @@ def render_nodes() -> int:
 
 
 def machine_cards() -> tuple[int, ...]:
-    """The cards of this machine the session may use: the absolute ids the first visible-device mask set names, or,
-    when none is set, as many as ``rocm-smi`` shows from card 0; none when neither shows any. Raises
+    """The cards of this machine the session may use: the absolute ids its visible-device masks leave it
+    (:func:`~hyperloom_common.visible_devices.effective_devices`), or, when none is set, as many as ``rocm-smi`` shows from card 0; none when neither shows any. Raises
     :class:`PeersUnavailable` when ``rocm-smi`` shows more cards than this machine holds render nodes
     (:func:`render_nodes`): in a container given some of a node's cards it shows them all, and a test leased one it
     was not given could not open it.
@@ -661,12 +661,11 @@ def machine_cards() -> tuple[int, ...]:
     whole-machine pool by the same rule (``hyperloom.orchestrator.bus.gpu_pool``), which the scheduler does not load.
     """
 
-    from hyperloom_common.visible_devices import COUNTING_VISIBLE_DEVICE_VARS, detect_gpu_count, parse_device_list
+    from hyperloom_common.visible_devices import detect_gpu_count, effective_devices, parse_device_list
 
-    for name in COUNTING_VISIBLE_DEVICE_VARS:
-        mask = os.environ.get(name)
-        if mask is not None:
-            return tuple(parse_device_list(mask))
+    devices = effective_devices(os.environ)
+    if devices is not None:
+        return tuple(parse_device_list(devices))
     shown, nodes = detect_gpu_count(), render_nodes()
     if shown > nodes:
         raise PeersUnavailable(

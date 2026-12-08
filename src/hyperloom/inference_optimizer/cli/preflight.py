@@ -35,7 +35,6 @@ from hyperloom.common.provenance import (
     RESOLVED_FRAMEWORK_PYTHON_ENV,
 )
 from hyperloom_common.timeutil import now_iso
-from hyperloom_common.visible_devices import hip_mask_within_rocr
 from hyperloom.common.model_paths import resolve_serving_model_path
 
 from .. import framework_registry
@@ -321,21 +320,6 @@ def _pin_resumed_session_args(args: argparse.Namespace) -> None:
         args.framework = persisted
     if state.get("kernel_enabled") is False:
         args.no_kernel = True
-
-
-def _normalize_hip_visible_devices() -> None:
-    """Re-index HIP within the device view selected by ROCR."""
-    value = hip_mask_within_rocr(os.environ)
-    if value is None:
-        return
-    previous = os.environ.get("HIP_VISIBLE_DEVICES")
-    if previous == value:
-        return
-    os.environ["HIP_VISIBLE_DEVICES"] = value
-    print(
-        f"Preflight: WARNING — normalized HIP_VISIBLE_DEVICES={previous!r} to {value!r} "
-        f"within ROCR_VISIBLE_DEVICES={os.environ['ROCR_VISIBLE_DEVICES']!r}"
-    )
 
 
 def _check_gpu_visibility() -> dict[str, Any]:
@@ -685,9 +669,7 @@ def _normalize_preflight_env(args: argparse.Namespace, install_event: dict[str, 
 
 
 def _check_host_runtime(install_event: dict[str, Any]) -> None:
-    """Normalize the ROCm device env and run the GPU, shm and platform-tuning checks."""
-    # --- ROCm env hygiene + GPU/shm sanity (defensive WARN-only) ---
-    _normalize_hip_visible_devices()
+    """Run the GPU, shm and platform-tuning checks."""
     _run_install_step(
         install_event,
         step_id="check_gpu_visibility",

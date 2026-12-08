@@ -44,7 +44,7 @@ from hyperloom_common.llm import llm_config
 from hyperloom_common.llm.llm_config import DEFAULT_DEEPSEEK_HARNESS_MODEL
 from hyperloom.common.perf_metric import agentx_enabled
 from hyperloom_common import visible_devices
-from hyperloom_common.visible_devices import COUNTING_VISIBLE_DEVICE_VARS
+from hyperloom_common.visible_devices import VISIBLE_DEVICE_VARS
 from hyperloom.measure import compile as compile_module
 from hyperloom.measure.compile import (
     COMPONENT_LAYOUTS,
@@ -567,7 +567,7 @@ def test_the_dollar_cap_is_counted_at_the_harness_model_s_rates_when_the_harness
 def four_cards(monkeypatch: pytest.MonkeyPatch) -> None:
     """This machine shows four cards, the upper half of an eight-card node."""
 
-    for name in COUNTING_VISIBLE_DEVICE_VARS:
+    for name in VISIBLE_DEVICE_VARS:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "4,5,6,7")
 
@@ -605,18 +605,30 @@ def test_a_tool_cache_whose_staging_does_not_verify_refuses_the_peers(
 
 @pytest.mark.parametrize("mask", ["ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES"])
 def test_the_cards_are_the_ids_the_visible_device_mask_names(mask: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in COUNTING_VISIBLE_DEVICE_VARS:
+    for name in VISIBLE_DEVICE_VARS:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv(mask, "6,2")
 
     assert machine_cards() == (6, 2)
 
 
+@pytest.mark.parametrize(("hip", "cards"), [("1", (5,)), ("", ()), ("4", ())])
+def test_a_hip_mask_picks_the_cards_inside_the_rocr_mask(
+    hip: str, cards: tuple[int, ...], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in VISIBLE_DEVICE_VARS:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "4,5")
+    monkeypatch.setenv("HIP_VISIBLE_DEVICES", hip)
+
+    assert machine_cards() == cards
+
+
 def _shown_and_held(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, shown: int, held: int) -> None:
     """No visible-device mask; ``rocm-smi`` shows ``shown`` cards and the machine holds ``held`` render nodes, beside a
     node that is not one."""
 
-    for name in COUNTING_VISIBLE_DEVICE_VARS:
+    for name in VISIBLE_DEVICE_VARS:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(visible_devices, "rocm_smi_gpu_count", lambda: shown)
     nodes = tmp_path / "dri"

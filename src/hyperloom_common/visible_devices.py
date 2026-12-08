@@ -4,86 +4,45 @@
 
 Standard library only: every package reads it, and it is copied onto multi-node pods beside the launcher.
 
-Two var tuples, deliberately distinct:
-
-* :data:`COUNTING_VISIBLE_DEVICE_VARS` — what ``gpu_pool`` / ``gate`` consult to
-  answer "how many GPUs does this process have". It is DERIVED
-  from the chain below by subtracting an explicit exclusion set, so the two can
-  never drift: a new var is counted unless someone names it as uncounted, and a
-  test asserts every chain member is classified.
-* :data:`VISIBLE_DEVICE_VARS` — the full ROCm pin-resolution chain, used when
-  answering "where is this run pinned". ``HSA_VISIBLE_DEVICES`` is ROCr's legacy
-  name and ``GPU_DEVICE_ORDINAL`` is the legacy HIP-level filter; a run pinned
-  with either is really pinned, and omitting them left it reported as unpinned.
-
-The ROCr-level and HIP-level groups are exposed separately because the
-distinction is load-bearing: a ROCr-level mask renumbers the devices the child
-sees (so ids inside it are LOGICAL), while a HIP-level mask indexes into
-whatever ROCr already exposed (so its ids are absolute unless a ROCr mask is
-also in force).
+Two levels select cards. ``ROCR_VISIBLE_DEVICES`` slices the host's cards and renumbers them ``0..N-1``;
+``HIP_VISIBLE_DEVICES`` (``CUDA_VISIBLE_DEVICES`` when HIP's is unset) indexes into whatever ROCr exposed, so its ids
+are positions inside the ROCr slice and absolute only when no ROCr mask is set. ``HSA_VISIBLE_DEVICES`` and
+``GPU_DEVICE_ORDINAL`` select nothing on current ROCm (``HSA_VISIBLE_DEVICES=1`` alone still shows two cards of two);
+they stay in :data:`GPU_MASK_ENV_NAMES` only so a child that must see no GPU blanks every name.
 """
 
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 from typing import Any
 
 
 __all__ = [
-    "COUNTING_VISIBLE_DEVICE_VARS",
     "GPU_MASK_ENV_NAMES",
     "HIP_LEVEL_VARS",
     "ROCR_LEVEL_VARS",
     "VISIBLE_DEVICE_VARS",
     "detect_gpu_count",
+    "effective_devices",
     "effective_mask_tokens",
-    "hip_mask_within_rocr",
     "is_rocr_level",
     "mask_tokens",
     "parse_device_list",
     "rocm_smi_gpu_count",
 ]
 
-#: ROCr-level masks: these slice the device set and renumber it ``0..N-1``.
-#: ``HSA_VISIBLE_DEVICES`` is the legacy spelling; ``ROCR_VISIBLE_DEVICES``
-#: wins when both are set.
-ROCR_LEVEL_VARS: tuple[str, ...] = ("ROCR_VISIBLE_DEVICES", "HSA_VISIBLE_DEVICES")
+#: The ROCr-level mask: slices the host's cards and renumbers them ``0..N-1``.
+ROCR_LEVEL_VARS: tuple[str, ...] = ("ROCR_VISIBLE_DEVICES",)
 
-#: HIP-level masks: these index INTO whatever ROCr exposed. ``GPU_DEVICE_ORDINAL`` is the legacy HIP filter.
-HIP_LEVEL_VARS: tuple[str, ...] = ("HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES", "GPU_DEVICE_ORDINAL")
+#: HIP-level masks, in precedence order: they index INTO whatever ROCr exposed.
+HIP_LEVEL_VARS: tuple[str, ...] = ("HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES")
 
-#: Full pin-resolution precedence: ROCr level before HIP level, canonical
-#: spelling before legacy within each level.
+#: Pin-resolution precedence: ROCr level before HIP level.
 VISIBLE_DEVICE_VARS: tuple[str, ...] = ROCR_LEVEL_VARS + HIP_LEVEL_VARS
 
-#: Vars the capacity-counting layers deliberately do NOT read.
-#:
-#: Both are legacy aliases of a var already in the counting set, and both are
-#: honoured only when their modern spelling is absent — so counting them would
-#: not find a GPU the modern spelling missed, it would only change the answer on
-#: hosts that happen to export the legacy name. That is a repo-wide GPU
-#: accounting change, not a bugfix, so it stays out until someone makes it
-#: deliberately.
-_UNCOUNTED_VISIBLE_DEVICE_VARS: frozenset[str] = frozenset(
-    {
-        "HSA_VISIBLE_DEVICES",
-        "GPU_DEVICE_ORDINAL",
-    }
-)
-
-#: The subset the capacity-counting layers read — ``gpu_pool``, ``policy.gate``.
-#: DERIVED from
-#: :data:`VISIBLE_DEVICE_VARS` rather than re-listed, so a var added to the
-#: precedence chain is counted by default and can only be left out by naming it
-#: in :data:`_UNCOUNTED_VISIBLE_DEVICE_VARS`. The two tuples cannot silently
-#: drift apart: ``test_visible_devices.py`` asserts every chain member is
-#: classified exactly once.
-COUNTING_VISIBLE_DEVICE_VARS: tuple[str, ...] = tuple(
-    var for var in VISIBLE_DEVICE_VARS if var not in _UNCOUNTED_VISIBLE_DEVICE_VARS
-)
-
-#: Every name that selects hardware rather than tuning it, for env scrubbing.
-GPU_MASK_ENV_NAMES: tuple[str, ...] = VISIBLE_DEVICE_VARS
+#: Every name that has selected hardware, the legacy ones included, for env scrubbing and hiding.
+GPU_MASK_ENV_NAMES: tuple[str, ...] = VISIBLE_DEVICE_VARS + ("HSA_VISIBLE_DEVICES", "GPU_DEVICE_ORDINAL")
 
 
 def is_rocr_level(var: str) -> bool:
@@ -93,7 +52,7 @@ def is_rocr_level(var: str) -> bool:
         var: A visible-devices env var name.
 
     Returns:
-        ``True`` for the ROCr-level masks, whose member ids are logical
+        ``True`` for the ROCr-level mask, whose member ids are logical
         positions from the child's point of view.
     """
     return str(var or "") in ROCR_LEVEL_VARS
@@ -121,65 +80,57 @@ def mask_tokens(raw: Any) -> list[str]:
 
 
 def _is_negative_ordinal(tok: str) -> bool:
-    """Is ``tok`` a negative device ordinal, i.e. a token that names no device?
-
-    Written as a positive test rather than ``int(tok) < 0`` in a ``try`` so the
-    non-numeric case (a GPU UUID) is an ordinary ``False`` rather than a
-    swallowed ``ValueError``.
-
-    Args:
-        tok: One already-stripped mask token.
-
-    Returns:
-        ``True`` only for a leading ``-`` followed by digits.
-    """
+    """Is ``tok`` a negative device ordinal, i.e. a token that names no device?"""
     return tok.startswith("-") and tok[1:].isdigit()
 
 
 def effective_mask_tokens(raw: Any) -> list[str]:
     """The devices a mask actually exposes, in the order the runtime sees them.
 
-    :func:`mask_tokens` is the LITERAL split; this is the *effective* set. ROCm
-    exposes ``ROCR_VISIBLE_DEVICES="3,3,2"`` as two devices, not three, and
-    drops a negative ordinal. Deriving both the device COUNT and the forwarded
-    id list from this one function is what keeps them from disagreeing: counting
-    literal tokens inflates the count (logical index 2 of a 2-device set is
-    invalid), while re-serializing from the parsed ints deflates it.
-
-    Non-numeric tokens are kept — a UUID mask names real devices — so this
-    cannot filter out a genuinely invalid non-numeric entry; it removes only the
-    two forms that are unambiguously not extra devices.
+    :func:`mask_tokens` is the LITERAL split; this is the *effective* set. A
+    negative ordinal names no device and is dropped. A mask naming one device
+    twice (``1,1``, or ``0,00``) exposes none: ROCm refuses it whole.
+    Non-numeric tokens are kept — a UUID mask names real devices.
 
     Args:
         raw: A ``,``/``;``-separated mask, or an already-parsed YAML sequence.
 
     Returns:
-        Tokens with duplicate ordinals and negative ordinals removed, in
-        first-seen order and their original spelling.
+        Tokens without negative ordinals, in order and their original spelling;
+        ``[]`` when a device repeats.
     """
-    out: list[str] = []
-    seen: set[str] = set()
-    for tok in mask_tokens(raw):
-        if _is_negative_ordinal(tok):
-            continue
-        # Dedup on the ORDINAL, not the spelling: ``0`` and ``00`` are one
-        # device, and letting both through inflates the device count the
-        # logical-index arithmetic depends on. A non-numeric token (a UUID)
-        # has no ordinal, so it dedups on itself.
-        key = str(int(tok)) if tok.isdigit() else tok
-        if key in seen:
-            continue
-        seen.add(key)
-        out.append(tok)
-    return out
+    tokens = [tok for tok in mask_tokens(raw) if not _is_negative_ordinal(tok)]
+    keys = {str(int(tok)) if tok.isdigit() else tok for tok in tokens}
+    return tokens if len(keys) == len(tokens) else []
 
 
-def hip_mask_within_rocr(env: Any) -> str | None:
-    """The HIP mask indexing every device ``ROCR_VISIBLE_DEVICES`` exposes, or ``None`` when ROCR sets no view."""
-    visible = effective_mask_tokens(env.get(ROCR_LEVEL_VARS[0]))
-    if not visible:
-        return None
-    return ",".join(str(index) for index in range(len(visible)))
+def effective_devices(environ: Mapping[str, str]) -> list[str] | None:
+    """The cards a process with ``environ`` sees, named as the host names them; ``None`` when no mask narrows them.
+
+    The ROCr mask slices the host's cards and the HIP-level mask picks positions inside that slice. A set mask is
+    terminal, a blank one included: a blank mask, a mask that repeats a device, or a HIP position past the ROCr slice
+    leaves no card (``ROCR=1`` + ``HIP=1`` shows none). A non-numeric HIP token (a UUID) names its card directly.
+
+    Args:
+        environ: The environment the process runs with.
+
+    Returns:
+        The cards' tokens (absolute ids, or UUIDs as written), in the order the process numbers them.
+    """
+    rocr_raw = environ.get(ROCR_LEVEL_VARS[0])
+    rocr = None if rocr_raw is None else effective_mask_tokens(rocr_raw)
+    hip_raw = next((environ[name] for name in HIP_LEVEL_VARS if name in environ), None)
+    if hip_raw is None:
+        return rocr
+    hip = effective_mask_tokens(hip_raw)
+    if rocr is None:
+        return hip
+    picked: list[str] = []
+    for tok in hip:
+        if tok.isdigit() and int(tok) >= len(rocr):
+            return []
+        picked.append(rocr[int(tok)] if tok.isdigit() else tok)
+    return picked
 
 
 def rocm_smi_gpu_count() -> int:
@@ -205,24 +156,11 @@ def rocm_smi_gpu_count() -> int:
 
 
 def detect_gpu_count() -> int:
-    """Best-effort visible-GPU count: env masks first, then ``rocm-smi``; 0 when nothing can be probed.
-
-    ``ROCR_VISIBLE_DEVICES`` is consulted first because it is the canonical ROCm
-    pinning mask per the repo's GPU runner convention (and the CLI preflight
-    drops ``HIP_VISIBLE_DEVICES`` when ROCR is set). Honouring it here keeps the
-    GPU-specialist capacity scoped to the operator's mask instead of the whole
-    machine.
-
-    Returns:
-        int: the number of visible GPUs derived from the
-            ``ROCR_VISIBLE_DEVICES`` / ``HIP_VISIBLE_DEVICES`` /
-            ``CUDA_VISIBLE_DEVICES`` env masks (first one set wins), else the
-            count parsed from ``rocm-smi``; 0 when nothing can be probed.
-    """
-    for env_name in COUNTING_VISIBLE_DEVICE_VARS:
-        raw = os.environ.get(env_name)
-        if raw is not None:
-            return len(effective_mask_tokens(raw))
+    """How many GPUs this process sees: its masks' :func:`effective_devices`, else ``rocm-smi``; 0 when nothing can
+    be probed."""
+    devices = effective_devices(os.environ)
+    if devices is not None:
+        return len(devices)
     import subprocess
 
     try:
@@ -239,15 +177,9 @@ def parse_device_list(raw: Any) -> list[int]:
             ``None`` and malformed entries are tolerated.
 
     Returns:
-        Unique non-negative ids in first-seen order; ``[]`` for an empty mask
-        and for a well-formed but non-numeric one (e.g. a UUID mask), which is
+        The numeric members of :func:`effective_mask_tokens`, in order; ``[]``
+        for an empty mask and for a non-numeric one (e.g. a UUID mask), which is
         why callers that need a device COUNT must use
         :func:`effective_mask_tokens`.
     """
-    out: list[int] = []
-    for tok in effective_mask_tokens(raw):
-        try:
-            out.append(int(tok))
-        except ValueError:
-            continue
-    return out
+    return [int(tok) for tok in effective_mask_tokens(raw) if tok.isdigit()]

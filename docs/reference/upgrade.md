@@ -516,6 +516,22 @@ Pass `submit.sh --shared-mount <path>` or export `HL_SHARED_MOUNT`. Keep
   this account's alone and either a line starts `HYPERLOOM_RUN_MODE=` or `HYPERLOOM_SETUP_ENV_AUTHORITATIVE=1`, as
   preflight and install.sh do: a commented-out run mode no longer counts.
 
+### Required: GPU masks are read the way ROCm reads them
+
+Every reader now composes the masks as ROCm does: `ROCR_VISIBLE_DEVICES` slices
+the cards and `HIP_VISIBLE_DEVICES` (else `CUDA_VISIBLE_DEVICES`) picks positions
+inside that slice.
+
+* `ROCR_VISIBLE_DEVICES=0,1` + `HIP_VISIBLE_DEVICES=1` is card 1 for the GPU
+  count, the specialist pool and the multi-branch scheduler (1.2.1: cards 0 and 1).
+* Preflight no longer rewrites `HIP_VISIBLE_DEVICES` to `0..N-1` inside the ROCr
+  mask. A HIP mask naming physical cards beside a ROCr mask (`ROCR=3` +
+  `HIP=3`) leaves no GPU, and the launch refuses with too few GPUs: set HIP to
+  positions inside the ROCr mask, or unset it.
+* A mask that names a card twice (`1,1`) counts as no card.
+* `HSA_VISIBLE_DEVICES` and `GPU_DEVICE_ORDINAL` select no card on current ROCm
+  and no longer count as a GEAK handoff pin.
+
 ### Recommended: a `p50_interactivity` session also guards decode speed
 
 A multi-branch or single-lineage AgentX session graded on P50 interactivity now

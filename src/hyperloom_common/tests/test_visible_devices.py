@@ -7,54 +7,17 @@ from __future__ import annotations
 import pytest
 
 from hyperloom_common.visible_devices import (
-    COUNTING_VISIBLE_DEVICE_VARS,
     GPU_MASK_ENV_NAMES,
     HIP_LEVEL_VARS,
     ROCR_LEVEL_VARS,
     VISIBLE_DEVICE_VARS,
-    _UNCOUNTED_VISIBLE_DEVICE_VARS,
     detect_gpu_count,
+    effective_devices,
     effective_mask_tokens,
     is_rocr_level,
     mask_tokens,
     parse_device_list,
 )
-
-
-# --------------------------------------------------------------------------- #
-# The two tuples cannot drift apart
-# --------------------------------------------------------------------------- #
-
-
-def test_every_chain_member_is_classified_as_counted_or_not() -> None:
-    """A var added to the chain must be a deliberate decision, not an omission.
-
-    ``COUNTING_VISIBLE_DEVICE_VARS`` is derived, so a new var is counted by
-    default; leaving it out requires naming it in the exclusion set. This
-    asserts the two halves partition the chain exactly.
-    """
-    assert set(COUNTING_VISIBLE_DEVICE_VARS) | _UNCOUNTED_VISIBLE_DEVICE_VARS == set(VISIBLE_DEVICE_VARS)
-    assert set(COUNTING_VISIBLE_DEVICE_VARS) & _UNCOUNTED_VISIBLE_DEVICE_VARS == set()
-
-
-def test_the_exclusion_set_names_nothing_outside_the_chain() -> None:
-    """A typo'd or removed exclusion would silently widen the counting set."""
-    assert _UNCOUNTED_VISIBLE_DEVICE_VARS <= set(VISIBLE_DEVICE_VARS)
-
-
-def test_the_counting_subset_is_exactly_what_the_counting_layers_always_read() -> None:
-    """Deriving the tuple must not have changed GPU accounting."""
-    assert COUNTING_VISIBLE_DEVICE_VARS == (
-        "ROCR_VISIBLE_DEVICES",
-        "HIP_VISIBLE_DEVICES",
-        "CUDA_VISIBLE_DEVICES",
-    )
-
-
-def test_the_counting_subset_keeps_the_chain_order() -> None:
-    """Precedence is the whole point of an ordered tuple."""
-    kept = [var for var in VISIBLE_DEVICE_VARS if var in COUNTING_VISIBLE_DEVICE_VARS]
-    assert list(COUNTING_VISIBLE_DEVICE_VARS) == kept
 
 
 def test_the_chain_is_rocr_level_before_hip_level() -> None:
@@ -71,9 +34,9 @@ def test_the_rule_pack_leases_through_the_canonical_rocr_mask() -> None:
     assert ROCR_VISIBLE_DEVICES_ENV == ROCR_LEVEL_VARS[0]
 
 
-def test_the_scrub_set_covers_the_whole_chain() -> None:
+def test_the_scrub_set_covers_the_whole_chain_and_the_legacy_names() -> None:
     """Env scrubbing must not leave a mask behind that pin resolution honours."""
-    assert GPU_MASK_ENV_NAMES == VISIBLE_DEVICE_VARS
+    assert set(GPU_MASK_ENV_NAMES) == {*VISIBLE_DEVICE_VARS, "HSA_VISIBLE_DEVICES", "GPU_DEVICE_ORDINAL"}
 
 
 # --------------------------------------------------------------------------- #
@@ -97,10 +60,10 @@ def test_mask_tokens_is_the_literal_split(raw: object, tokens: list[str]) -> Non
     assert mask_tokens(raw) == tokens
 
 
-def test_mask_tokens_keeps_duplicates_but_effective_tokens_drops_them() -> None:
-    """The literal split and the effective device set are different questions."""
+def test_a_mask_naming_a_device_twice_exposes_none() -> None:
+    """``HIP_VISIBLE_DEVICES=1,1`` shows no device: ROCm refuses the mask whole."""
     assert mask_tokens("3,3,2") == ["3", "3", "2"]
-    assert effective_mask_tokens("3,3,2") == ["3", "2"]
+    assert effective_mask_tokens("3,3,2") == []
 
 
 def test_effective_tokens_drops_negative_ordinals_and_keeps_uuids() -> None:
@@ -109,10 +72,10 @@ def test_effective_tokens_drops_negative_ordinals_and_keeps_uuids() -> None:
     assert effective_mask_tokens("GPU-a1b2c3,GPU-d4e5f6") == ["GPU-a1b2c3", "GPU-d4e5f6"]
 
 
-def test_effective_tokens_dedup_on_the_ordinal_not_the_spelling() -> None:
-    """``0`` and ``00`` name one device; counting both inflates the width."""
-    assert effective_mask_tokens("0,00") == ["0"]
-    assert parse_device_list("0,00") == [0]
+def test_a_repeat_is_judged_on_the_ordinal_not_the_spelling() -> None:
+    """``0`` and ``00`` name one device."""
+    assert effective_mask_tokens("0,00") == []
+    assert parse_device_list("0,00") == []
 
 
 def test_parse_device_list_agrees_with_effective_tokens() -> None:
@@ -129,9 +92,41 @@ def test_parse_device_list_agrees_with_effective_tokens() -> None:
         assert ids == [int(t) for t in tokens if t.lstrip("-").isdigit()]
 
 
-@pytest.mark.parametrize(("raw", "count"), [("3,3,2", 2), ("0;1", 2), ("-1", 0), (",,", 0)])
+@pytest.mark.parametrize(
+    ("environ", "devices"),
+    [
+        ({}, None),
+        ({"ROCR_VISIBLE_DEVICES": "4,5"}, ["4", "5"]),
+        ({"ROCR_VISIBLE_DEVICES": "0,1", "HIP_VISIBLE_DEVICES": "1"}, ["1"]),
+        ({"ROCR_VISIBLE_DEVICES": "4,5,6,7", "HIP_VISIBLE_DEVICES": "2,3"}, ["6", "7"]),
+        ({"ROCR_VISIBLE_DEVICES": "1", "HIP_VISIBLE_DEVICES": "1"}, []),
+        ({"ROCR_VISIBLE_DEVICES": ""}, []),
+        ({"ROCR_VISIBLE_DEVICES": "", "HIP_VISIBLE_DEVICES": "0"}, []),
+        ({"HIP_VISIBLE_DEVICES": "", "CUDA_VISIBLE_DEVICES": "0,1"}, []),
+        ({"CUDA_VISIBLE_DEVICES": "2,3"}, ["2", "3"]),
+        ({"HIP_VISIBLE_DEVICES": "1,1"}, []),
+        ({"HSA_VISIBLE_DEVICES": "1"}, None),
+        ({"GPU_DEVICE_ORDINAL": "1"}, None),
+        ({"HSA_VISIBLE_DEVICES": "1", "ROCR_VISIBLE_DEVICES": "0"}, ["0"]),
+        ({"ROCR_VISIBLE_DEVICES": "GPU-a,GPU-b", "HIP_VISIBLE_DEVICES": "1"}, ["GPU-b"]),
+    ],
+)
+def test_the_cards_a_process_sees_compose_rocr_then_hip(environ: dict[str, str], devices: list[str] | None) -> None:
+    """Measured on ROCm with two cards: ROCR=0,1 + HIP=1 shows card 1, ROCR=1 + HIP=1 none, a blank mask none,
+    HIP=1,1 none; HSA_VISIBLE_DEVICES and GPU_DEVICE_ORDINAL narrow nothing."""
+    assert effective_devices(environ) == devices
+
+
+@pytest.mark.parametrize(("raw", "count"), [("3,3,2", 0), ("0;1", 2), ("-1", 0), (",,", 0)])
 def test_detect_gpu_count_counts_the_effective_mask(monkeypatch: pytest.MonkeyPatch, raw: str, count: int) -> None:
-    """A set mask is counted from its effective devices and never falls through to a later mask or rocm-smi."""
+    """A set mask is counted from its effective devices and never falls through to rocm-smi."""
     monkeypatch.setenv("ROCR_VISIBLE_DEVICES", raw)
-    monkeypatch.setenv("HIP_VISIBLE_DEVICES", "0,1,2,3")
+    monkeypatch.delenv("HIP_VISIBLE_DEVICES", raising=False)
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
     assert detect_gpu_count() == count
+
+
+def test_detect_gpu_count_counts_hip_inside_rocr(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "0,1")
+    monkeypatch.setenv("HIP_VISIBLE_DEVICES", "1")
+    assert detect_gpu_count() == 1
