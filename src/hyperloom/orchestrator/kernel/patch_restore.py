@@ -15,9 +15,10 @@ import tempfile
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from hyperloom_common.aiter_jit_cache import cpp_itfs_build_dir
 from hyperloom_common.timeutil import now_iso
 
-from .patch_jit_cache import _aiter_cpp_itfs_build_dir, _restore_aiter_jit_build, _within_root
+from .patch_jit_cache import _restore_aiter_jit_build, _within_root
 from .patch_rebuild import PYTHON_SOURCE_SUFFIXES
 
 log = logging.getLogger(__name__)
@@ -150,7 +151,7 @@ def _restore_aiter_cpp_itfs_cache(cache_backup: dict[str, Any]) -> dict[str, Any
         return {"status": "skipped", "reason": "nothing was moved"}
     # ``src`` is an ``rmtree`` target read from an untrusted manifest; only the
     # aiter cpp_itfs runtime build dir is a legitimate restore location.
-    build_dir = _aiter_cpp_itfs_build_dir()
+    build_dir = cpp_itfs_build_dir()
     restored: list[str] = []
     for entry in moved:
         src = Path(entry.get("src", ""))  # original cache location

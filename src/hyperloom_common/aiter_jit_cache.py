@@ -57,6 +57,12 @@ def resolve_jit_build_dir(package_root: str | Path | None) -> Path | None:
     return jit / "build"
 
 
+def cpp_itfs_build_dir() -> Path:
+    """aiter's cpp_itfs ``BUILD_DIR`` (``csrc/cpp_itfs/utils.py``): ``$AITER_ROOT_DIR/build``, else ``~/.aiter/build``."""
+    root = os.environ.get("AITER_ROOT_DIR", "").strip()
+    return Path(root) / "build" if root else Path.home() / ".aiter" / "build"
+
+
 def resolve_serving_context(
     wrapper_override: str | Path | None = None, *, jit_probe_paths: tuple[str, ...] = ()
 ) -> tuple[Path, Path] | None:
