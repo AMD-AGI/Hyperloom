@@ -695,7 +695,7 @@ them:
   `reports/trace/forge_steps.jsonl` it counted.
 * The `ndjson_drain` close step, which the workflow-evaluation contract still
   listed though no session recorded it. New sessions stamp the contract digest
-  `f095ea5704e31135e2a07a2697f43c2781eaa9080d782cc9ec5f965bd1198238`.
+  `a4f50af3290db98a1c093281f3dca1a873cbd109505b211ce2c15b9326d81b20`.
 * `integration/summary.json` and `integration/results/*.json` under
   `kernel-agent/forge/`, and `results_dir` in the integration summary the
   KERNEL phase records; the summary itself still carries every patch's result.
@@ -875,8 +875,7 @@ them from your launchers. `INFERENCEX_BASE_URL`, `INFERENCEX_TIMEOUT_SEC` and
 * The `target_analysis` action is gone. PRELUDE offers only `baseline`,
   ENABLEMENT offers the orchestrator no action, and a delegated
   `target_analysis` is refused as `phase_incompatible`. The workflow-evaluation
-  contract drops it from its action lists, and new sessions stamp the contract
-  digest `a4f50af3290db98a1c093281f3dca1a873cbd109505b211ce2c15b9326d81b20`.
+  contract drops it from its action lists, and its digest changes with it.
 * A session no longer writes `target_analysis/target_baseline.json`,
   `target_analysis/target_analysis_report.md` or `competitor_target.json`, and
   the session package no longer collects them. `final.json` no longer has
