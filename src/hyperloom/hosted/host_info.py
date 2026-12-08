@@ -36,8 +36,6 @@ from enum import Enum
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from hyperloom_common.credential_names import is_credential_env_name
-
 
 class Var:
     """Names of the host-injected variables (one place, so a name is spelled once)."""
@@ -82,9 +80,6 @@ _KEPT_IN_ENVIRONMENT: frozenset[str] = frozenset({Var.NODE_NAME, Var.CLAW_SESSIO
 HOST_ONLY_VARS: tuple[str, ...] = tuple(
     value for name, value in vars(Var).items() if not name.startswith("_") and value not in _KEPT_IN_ENVIRONMENT
 )
-
-#: Every host-only variable whose value is a credential.
-SECRET_VARS: tuple[str, ...] = tuple(name for name in HOST_ONLY_VARS if is_credential_env_name(name))
 
 
 class HostGroup(str, Enum):

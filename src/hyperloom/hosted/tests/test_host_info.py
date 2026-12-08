@@ -14,11 +14,14 @@ from datetime import datetime, timezone
 import pytest
 
 from hyperloom_common.child_env import without_credentials
+from hyperloom_common.credential_names import is_credential_env_name
 from hyperloom.hosted import host_info
 from hyperloom.hosted.host_info import HostGroup, HostInfoError, Var, read_host_info, take_host_info
 
+#: Every host-only input whose value is a credential.
+SECRET_VARS = tuple(name for name in host_info.HOST_ONLY_VARS if is_credential_env_name(name))
 # Distinct, recognisable values, so a leak anywhere is found by a plain substring search.
-_SECRETS = {name: f"sentinel-secret-{index}-{index}{index}{index}" for index, name in enumerate(host_info.SECRET_VARS)}
+_SECRETS = {name: f"sentinel-secret-{index}-{index}{index}{index}" for index, name in enumerate(SECRET_VARS)}
 _ALL_GROUPS = tuple(HostGroup)
 
 
@@ -184,7 +187,6 @@ def test_take_removes_every_host_only_input_and_keeps_the_ones_others_read(env):
     }
     assert info.sandbox_keys.dev.reveal() == _SECRETS[Var.SANDBOX_KEY_DEV]
     assert info.run_id == "run-1"
-    assert set(host_info.SECRET_VARS) <= set(host_info.HOST_ONLY_VARS)
 
 
 def test_take_leaves_the_environment_alone_when_the_read_fails(env):
@@ -212,7 +214,7 @@ def test_a_run_no_host_started_reads_its_grant_without_the_run_state_or_input(en
     assert info.run_created_at == datetime(2026, 10, 1, 12, 30, tzinfo=timezone.utc)
     assert info.grant_limits.max_gpus == 8
     assert info.sandbox_keys.measurement.reveal() == _SECRETS[Var.SANDBOX_KEY_MEASUREMENT]
-    assert not [name for name in host_info.SECRET_VARS if name in env], "no child inherits a key"
+    assert not [name for name in SECRET_VARS if name in env], "no child inherits a key"
 
 
 def test_a_grant_missing_its_limits_start_or_source_names_each_and_no_value(env):
@@ -272,7 +274,7 @@ def test_a_secret_cannot_be_pickled(env):
 # ---- child processes never inherit them -----------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("name", host_info.SECRET_VARS)
+@pytest.mark.parametrize("name", SECRET_VARS)
 def test_a_child_environment_built_without_credentials_lacks_each_credential(name):
     assert without_credentials({name: "credential", "PATH": "/bin"}) == {"PATH": "/bin"}
 
