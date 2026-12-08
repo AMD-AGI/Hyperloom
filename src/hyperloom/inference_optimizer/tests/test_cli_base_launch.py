@@ -212,11 +212,15 @@ def test_a_model_no_recipe_serves_runs_the_default_table_and_the_banner_says_so(
 
 
 @pytest.mark.parametrize(
-    ("board", "architecture"),
-    [("r9700", "Qwen3_5ForConditionalGeneration"), ("r9600d", "Qwen3_5MoeForConditionalGeneration")],
+    ("board", "gfx", "architecture"),
+    [
+        ("r9700", "gfx1201", "Qwen3_5ForConditionalGeneration"),
+        ("r9600d", "gfx1201", "Qwen3_5MoeForConditionalGeneration"),
+        ("w7900", "gfx1100", "Qwen3_5ForConditionalGeneration"),
+    ],
 )
-def test_gfx1201_sglang_freezes_the_qwen35_hybrid_override(tmp_path, fetched, monkeypatch, board, architecture):
-    publish_card(monkeypatch, dataclasses.replace(MI355X_CARD, gfx="gfx1201"))
+def test_rdna_sglang_freezes_the_qwen35_hybrid_override(tmp_path, fetched, monkeypatch, board, gfx, architecture):
+    publish_card(monkeypatch, dataclasses.replace(MI355X_CARD, gfx=gfx))
     model = tmp_path / "renamed-checkpoint"
     model.mkdir()
     (model / "config.json").write_text(json.dumps({"architectures": [architecture]}))
