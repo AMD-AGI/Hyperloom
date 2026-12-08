@@ -22,6 +22,13 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **Forge fusion keeps its source backups and serving-smoke logs under the
+  Forge project root, not `/tmp`.** With `USER_DATA_PATH` unset, the copy of a
+  modified framework source taken before a failed attempt is reset, and the
+  serving-smoke server logs, went to `/tmp/forge_fusion`, where a tmp reaper
+  can delete them. They now live in `<forge project root>/forge_fusion`
+  (`$KERNELFORGE_PROJECT_ROOT`, else `$USER_DATA_PATH/kernelforge`, else
+  `~/.cache/hyperloom/kernelforge`). See [Upgrade](reference/upgrade.md).
 - **Legacy `DEEPSEEK_*` input, `HYPERLOOM_LLM_MODE` and
   `CLAUDE_CODE_USE_VERTEX` are no longer read.** **Breaking:** a DeepSeek
   gateway is configured with `ANTHROPIC_*` / `OPENAI_*` like any other; the

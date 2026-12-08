@@ -452,6 +452,8 @@ Pass `submit.sh --shared-mount <path>` or export `HL_SHARED_MOUNT`. Keep
 * RayJob applies `HYPERLOOM_MN_UNSET_FWD_ENV` and a round's forwarded `SGLANG_ROCM_FUSED_DECODE_MLA`.
 * A hosted app no longer copies `INFERENCE_OPTIMIZER_EXTRA_ENV` / `INFERENCE_OPTIMIZER_SERVER_ARGS` into the
   measurement spec.
+* Forge fusion source backups and serving-smoke logs move from `$USER_DATA_PATH/forge_fusion` (or
+  `/tmp/forge_fusion`) to `<forge project root>/forge_fusion`, the root `KERNELFORGE_PROJECT_ROOT` names.
 
 ### Recommended: a `p50_interactivity` session also guards decode speed
 
