@@ -237,7 +237,7 @@ it.
   traces go to `<workspace>/profile-traces/`. See
   [Upgrade](reference/upgrade.md).
 - **`hyperloom optimize` exports fewer workload variables.** It no longer
-  exports `EP`, `ISL`, `OSL`, `MAX_MODEL_LEN` or, on a multi-node run,
+  exports `EP`, `MAX_MODEL_LEN` or, on a multi-node run,
   `BENCHMARK_BASE_URL`; nothing read them back, and a script it starts takes
   them from its point or its arguments. See [Upgrade](reference/upgrade.md).
 - **One rule decides which variables are credentials.** Records (Langfuse

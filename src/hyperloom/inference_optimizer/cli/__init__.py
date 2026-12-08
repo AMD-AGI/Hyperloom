@@ -619,6 +619,8 @@ async def _seed_fresh_session(args: argparse.Namespace, *, nodes_resolved: int) 
     # MAX_MODEL_LEN is operator-overridable.
     max_model_len, max_model_len_source = _resolve_run_max_model_len(args)
     args.max_model_len = max_model_len
+    os.environ["ISL"] = str(args.isl)
+    os.environ["OSL"] = str(args.osl)
     os.environ["PRECISION"] = args.precision
     _fw_version_for_env = resolve_framework_version(args)
     if _fw_version_for_env:

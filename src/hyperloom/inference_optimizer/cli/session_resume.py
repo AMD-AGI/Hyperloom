@@ -175,6 +175,8 @@ def _reexport_recorded_workload(state) -> None:
     for env_name, val in (
         ("TP", state.tp),
         ("CONC", state.conc),
+        ("ISL", state.isl),
+        ("OSL", state.osl),
     ):
         if val:
             os.environ[env_name] = str(int(val))
