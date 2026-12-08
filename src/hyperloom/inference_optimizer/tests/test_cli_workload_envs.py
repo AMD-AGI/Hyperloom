@@ -306,21 +306,6 @@ def test_json_serve_arg_survives_shape_capture_port_removal(tmp_path):
     assert json.loads(blob) == {"cudagraph_mode": "FULL"}
 
 
-def test_conc_env_ladder_materializes_as_single_baseline_conc(
-    tmp_path,
-    monkeypatch,
-):
-    """CONC=4,16,128 is recognized as a ladder, not crashed by int()."""
-    monkeypatch.setenv("CONC", "4,16,128")
-    src = tmp_path / "cfg.yaml"
-    _write_yaml(src, "vllm")
-
-    out = materialize_config_with_envs(src, tmp_path / "out")
-    envs = yaml.safe_load(out.read_text())["benchmark"]["envs"]
-
-    assert envs["CONC"] == 4
-
-
 def test_explicit_max_model_len_wins_over_auto(tmp_path, monkeypatch):
     """Explicit --max-model-len / $MAX_MODEL_LEN must not be recomputed."""
     model = tmp_path / "model"

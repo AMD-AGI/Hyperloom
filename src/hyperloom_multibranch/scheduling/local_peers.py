@@ -52,7 +52,6 @@ from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV
 from inference_suite.contracts import AGENTX_DEFAULT_DURATION_SEC
 from hyperloom_common.llm.llm_config import resolve_agent_backend, resolve_forge_llm_model
 from hyperloom.common.model_paths import resolve_serving_model_path
-from hyperloom.common.outside_facts import ENV_MAX_MODEL_LEN
 from hyperloom.common.perf_metric import DATASET_PATH_ENV
 from hyperloom_common import gpu_card
 from hyperloom_common.amd_smi import AmdSmiError
@@ -94,6 +93,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from hyperloom.hosted.mcp_server import McpServer
+    from hyperloom.orchestrator.actions.executors import WorkloadShape
     from inference_suite.contracts import BaseLaunch
     from hyperloom.measure.hosted_spec import SpecContext
     from hyperloom.measure.pins import ActiveImage
@@ -280,27 +280,36 @@ def workload_environment(workload: Workload) -> Mapping[str, str]:
     renders the canonical measurement and every test's points with, and to the kernel tuning the toolbox runs, which
     takes its backend from ``KERNEL_OPT_BACKEND_ORDER``; ``hyperloom optimize`` exports the same, the model resolved to
     the directory a server loads it from. ``GPU_TYPE`` and ``TARGET_GPU_TYPE`` are both the board, as ``hyperloom optimize``
-    sets them. An InferenceX workload carries its sequence lengths, the prompt dataset it names and the context it was
-    settled at; an AgentX one carries :data:`AGENTX_ENV` instead."""
+    sets them. An InferenceX workload carries the prompt dataset it names; an AgentX one carries :data:`AGENTX_ENV`
+    instead. The shape the points run at reaches the renderer as :func:`workload_shape`."""
 
     shape = workload.inferencex
     if shape is None:
         workload_specific = {AGENTX_ENV: "1"}
     else:
-        dataset = {DATASET_PATH_ENV: shape.dataset} if shape.dataset else {}
-        context = {ENV_MAX_MODEL_LEN: str(shape.max_model_len)} if shape.max_model_len is not None else {}
-        workload_specific = {"ISL": str(shape.isl), "OSL": str(shape.osl), **dataset, **context}
+        workload_specific = {DATASET_PATH_ENV: shape.dataset} if shape.dataset else {}
     return {
         "FRAMEWORK": workload.framework,
         "MODEL_PATH": resolve_serving_model_path(workload.model),
-        "TP": str(workload.tp),
-        "EP": str(workload.ep),
         **workload_specific,
-        "PRECISION": workload.precision,
         "GPU_TYPE": workload.gpu_type,
         "TARGET_GPU_TYPE": workload.gpu_type,
         "KERNEL_OPT_BACKEND_ORDER": workload.kernel_optimizer.value,
     }
+
+
+def workload_shape(workload: Workload) -> WorkloadShape:
+    """The topology, concurrency and precision every point of ``workload`` is rendered at, and for an InferenceX
+    workload its sequence lengths and the context it was settled at."""
+
+    from hyperloom.orchestrator.actions.executors import WorkloadShape
+
+    request = workload.inferencex
+    lengths = {} if request is None else {"isl": request.isl, "osl": request.osl}
+    context = {} if request is None or request.max_model_len is None else {"max_model_len": request.max_model_len}
+    return WorkloadShape(
+        tp=workload.tp, ep=workload.ep, conc=workload.conc, precision=workload.precision, **lengths, **context
+    )
 
 
 def attempt_timeout_sec(workload: Workload) -> int:
@@ -376,6 +385,7 @@ def _canonical(out_dir: Path, workload: Workload, host: MeasurementHost, frozen:
             gpu_type=workload.gpu_type,
             inferencex_path=host.inferencex.path,
             frozen_base=frozen,
+            shape=workload_shape(workload),
         )
     except PointError as exc:
         raise PeersUnavailable(f"the canonical measurement cannot be taken: {exc}") from exc
@@ -1108,5 +1118,6 @@ __all__ = [
     "specialist_model",
     "specialist_recall",
     "workload_environment",
+    "workload_shape",
     "workload_rule",
 ]

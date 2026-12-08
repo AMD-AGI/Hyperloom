@@ -43,6 +43,7 @@ from hyperloom.measure.tests._recipes import IMAGE, clear_workload_env, recipe_w
 from hyperloom.orchestrator.actions.executors.workload._workload_envs import (
     BenchmarkTarget,
     LaunchLayer,
+    WorkloadShape,
     default_baseline_config,
     materialize_benchmark_config,
     materialize_config_with_envs,
@@ -159,7 +160,7 @@ def test_recipe_that_sets_a_workload_or_eval_variable_is_refused_before_renderin
 
 @pytest.mark.parametrize(
     ("name", "value"),
-    [("ISL", "16"), ("HYPERLOOM_EVAL_LIMIT", "5"), ("OSL", "8"), ("DATASET_PATH", "prompts.jsonl")],
+    [("HYPERLOOM_EVAL_LIMIT", "5"), ("DATASET_PATH", "prompts.jsonl")],
 )
 def test_a_point_whose_surface_drifted_from_the_canonical_one_is_refused(
     canonical, blobs, tmp_path, monkeypatch, name, value
@@ -353,16 +354,15 @@ def test_a_normal_point_does_not_turn_the_profiler_on(canonical, blobs, tmp_path
     assert config["benchmark"].get("profiler", {}).get("torch_profiler", {}).get("enabled") is not True
 
 
-def test_a_profile_point_may_lower_the_output_length_but_not_change_the_rest_of_the_surface(
-    canonical, blobs, tmp_path, monkeypatch
-):
+def test_a_profile_point_may_lower_the_output_length_but_not_change_the_rest_of_the_surface(canonical, blobs, tmp_path):
+    def at(**shape):
+        return replace(canonical, materialize={**canonical.materialize, "shape": WorkloadShape(**shape)})
+
     env = environment(blobs, tmp_path)
-    monkeypatch.setenv("OSL", "8")
-    generate_profile_point(env, canonical, tmp_path / "ok")  # the output length is the profile's own to size
-    monkeypatch.setenv("ISL", "16")
+    generate_profile_point(env, at(osl=8), tmp_path / "ok")  # the output length is the profile's own to size
 
     with pytest.raises(SurfaceViolation, match="envs.ISL"):
-        generate_profile_point(env, canonical, tmp_path / "bad")
+        generate_profile_point(env, at(isl=16), tmp_path / "bad")
 
 
 def test_acceptance_generates_the_profile_point_for_a_profile_request(canonical, blobs, tmp_path):

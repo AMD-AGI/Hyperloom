@@ -14,6 +14,7 @@ from .workload._workload_envs import (
     LaunchLayer,
     MaterializeOptions,
     PromptDatasetError,
+    WorkloadShape,
     default_baseline_config,
     materialize_benchmark_config,
 )
@@ -74,6 +75,7 @@ __all__ = [
     "TOOL_CACHE_ENV",
     "TargetAnalysisExecutor",
     "VariantResult",
+    "WorkloadShape",
     "baseline_executor",
     "content_fingerprint",
     "controls_of",

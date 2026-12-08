@@ -3,12 +3,12 @@
 
 """Shared workload-env materialization (single source of truth).
 
-This module is the single source of truth for rendering a point YAML with the
-user's actual process-env workload contract, so the baseline and grid-runner
-paths render identical YAML:
+This module is the single source of truth for rendering a point YAML at the
+session's workload shape, so the baseline and grid-runner paths render
+identical YAML:
 
-* :func:`materialize_config_with_envs` — write a per-run YAML honoring process
-  env (+ optional caller overrides).
+* :func:`materialize_config_with_envs` — write a per-run YAML at that shape
+  (+ optional caller overrides).
 * :func:`default_baseline_config` — pick the shipped YAML by ``$FRAMEWORK``.
 
 Used by ``baseline.py`` (materializes once, surfaces the path) and the
@@ -66,6 +66,7 @@ from hyperloom.inference_optimizer import framework_registry
 from hyperloom.inference_optimizer.framework_registry import server_args_env_name
 from hyperloom.orchestrator.state.base_launch import ServerBase, session_cards, session_server_base
 from hyperloom.orchestrator.state.failure_evidence import YAML_BUILD_ERROR
+from hyperloom.orchestrator.state.shared_state import SharedState
 from ..gpu._gpu_pin import pin_rocr_visible_devices
 from ..serving._server_argv import (
     NO_TRUST_REMOTE_CODE_FLAGS,
@@ -198,20 +199,6 @@ class PromptDatasetError(ValueError):
     error_class = YAML_BUILD_ERROR
 
 
-def _coerce_workload_int_env(env_key: str, raw: str) -> int:
-    """Coerce workload env values, accepting ``CONC`` comma ladders."""
-    text = str(raw or "").strip()
-    if env_key == "CONC" and "," in text:
-        values = [int(tok.strip()) for tok in text.split(",") if tok.strip()]
-        if not values or any(v <= 0 for v in values):
-            raise ValueError(f"{env_key}={raw!r} must contain positive integers")
-        return values[0]
-    value = int(text)
-    if value <= 0:
-        raise ValueError(f"{env_key}={raw!r} must be positive")
-    return value
-
-
 def default_baseline_config() -> Path:
     """Resolve the shipped point YAML for ``$FRAMEWORK``, or for the default framework when it is unset.
 
@@ -254,7 +241,7 @@ def _finalize_framework_server_args(bench: dict[str, Any], window: _RequestWindo
         resolved_server_args,
         bench.get("framework"),
         bench.get("model"),
-        WorkloadTokenWindow(window.isl, window.osl, envs.get("MAX_MODEL_LEN") or os.environ.get("MAX_MODEL_LEN")),
+        WorkloadTokenWindow(window.isl, window.osl, envs.get("MAX_MODEL_LEN")),
     )
     resolved_server_args = inject_sglang_watchdog_timeout(
         resolved_server_args,
@@ -299,12 +286,11 @@ class _RequestWindow(NamedTuple):
     xdit_profiler_args: tuple[str, ...] = ()
 
 
-def _pin_benchmark_target(bench: dict[str, Any], target: BenchmarkTarget) -> None:
+def _pin_benchmark_target(bench: dict[str, Any], target: BenchmarkTarget, shape: WorkloadShape) -> None:
     if target.model_path:
         bench["model"] = str(target.model_path)
-    precision = os.environ.get("PRECISION", "").strip()
-    if precision:
-        bench["precision"] = precision
+    if shape.precision:
+        bench["precision"] = shape.precision
     if target.benchmark_script:
         bench["benchmark_script"] = str(target.benchmark_script)
     effective_inferencex_path = os.environ.get("INFERENCEX_PATH", "").strip()
@@ -332,11 +318,17 @@ def _refuse_framework_script_mismatch(bench: dict[str, Any]) -> None:
             )
 
 
-def _pin_workload_shape_envs(envs: dict[str, Any], *, in_session: bool) -> None:
-    for env_key in ("CONC", "ISL", "OSL", "MAX_MODEL_LEN", "TP", "EP"):
-        val = os.environ.get(env_key, "").strip()
-        if val:
-            envs[env_key] = _coerce_workload_int_env(env_key, val)
+def _pin_workload_shape_envs(envs: dict[str, Any], shape: WorkloadShape, *, in_session: bool) -> None:
+    for env_key, value in (
+        ("CONC", shape.conc),
+        ("ISL", shape.isl),
+        ("OSL", shape.osl),
+        ("MAX_MODEL_LEN", shape.max_model_len),
+        ("TP", shape.tp),
+        ("EP", shape.ep),
+    ):
+        if value > 0:
+            envs[env_key] = value
     # A float feeding the steady-state formulas below, which run before the pins are merged into ``envs``.
     ratio = str(_operator_extra_env().get("RANDOM_RANGE_RATIO", "")).strip()
     if ratio:
@@ -842,12 +834,32 @@ class BenchmarkTarget:
 
 
 @dataclass(frozen=True)
+class WorkloadShape:
+    """The topology and request shape a rendered point runs at; a zero or empty field keeps the point's own value."""
+
+    tp: int = 0
+    ep: int = 0
+    conc: int = 0
+    isl: int = 0
+    osl: int = 0
+    max_model_len: int = 0
+    precision: str = ""
+
+    @classmethod
+    def of_session(cls, session: Path) -> WorkloadShape:
+        """The shape the session at ``session`` recorded."""
+        state = SharedState.load_or_init(session)
+        return cls(state.tp, state.ep, state.conc, state.isl, state.osl, state.max_model_len, state.precision)
+
+
+@dataclass(frozen=True)
 class MaterializeOptions:
     """Per-run choices for a materialized config beyond its launch layer and target.
 
-    ``server_base`` is the frozen base a launch is seeded with; ``None`` reads the current session's, and a
-    renderer outside a session (the multibranch toolbox) names its own and reads no session state, whose directory is
-    then the workspace root and its ``state.json`` another run's: its point runs on that base, on its TP's cards.
+    ``server_base`` is the frozen base a launch is seeded with and ``shape`` the shape it runs at; ``None`` reads the
+    current session's, and a renderer outside a session (the multibranch toolbox) names its own and reads no session
+    state, whose directory is then the workspace root and its ``state.json`` another run's: its point runs on that
+    base, on its TP's cards.
     """
 
     out_name: str = "baseline_config.with_envs.yaml"
@@ -856,6 +868,7 @@ class MaterializeOptions:
     agentx_mode: bool | None = None
     grading: Mapping[str, Any] | None = None
     server_base: ServerBase | None = None
+    shape: WorkloadShape | None = None
 
 
 def prepare_grid_benchmark_config(
@@ -952,8 +965,9 @@ def materialize_config_with_envs(
 ) -> Path:
     """Render a per-run point YAML with caller-provided overrides.
 
-    The process env wins over the YAML defaults, except a point's own ``ROCR_VISIBLE_DEVICES``
-    (see :func:`pin_rocr_visible_devices`), and the body is the order the phases run
+    The shape (``options.shape``, else the session's) wins over the YAML defaults, a point's own
+    ``ROCR_VISIBLE_DEVICES`` over the process's (see :func:`pin_rocr_visible_devices`), and the body is the order the
+    phases run
     in: what the run launches, the request shape it serves, the server arguments composed
     from every source, the per-framework and per-model envs, and the caller's own removals.
 
@@ -970,7 +984,8 @@ def materialize_config_with_envs(
     with config_path.open(encoding="utf-8") as f:
         cfg = yaml.safe_load(f) or {}
     bench = cfg.setdefault("benchmark", {})
-    _pin_benchmark_target(bench, target)
+    shape = WorkloadShape.of_session(session_dir()) if options.shape is None else options.shape
+    _pin_benchmark_target(bench, target, shape)
     agentx_run = agentx_enabled() if options.agentx_mode is None else options.agentx_mode
     envs = bench["envs"] = {k: v for k, v in (bench.get("envs") or {}).items() if agentx_run or k != "RUN_EVAL"}
     runtime_path = os.environ.get("PATH", "").strip()
@@ -981,7 +996,7 @@ def materialize_config_with_envs(
     )
     apply_agentx_switch(bench, target.model_path, active=agentx_run, grading=options.grading)
     _refuse_framework_script_mismatch(bench)
-    _pin_workload_shape_envs(envs, in_session=options.server_base is None)
+    _pin_workload_shape_envs(envs, shape, in_session=options.server_base is None)
     framework_env = server_args_env_name(bench.get("framework"))
     window = _shape_request_window(bench)
     _seed_base_launch(

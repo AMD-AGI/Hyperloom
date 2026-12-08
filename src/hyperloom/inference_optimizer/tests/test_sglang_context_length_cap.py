@@ -18,8 +18,10 @@ from hyperloom.inference_optimizer.grid_server_args import (
     validate_warm_replay_context_length,
 )
 from hyperloom.orchestrator.actions.executors.workload._workload_envs import (
-    materialize_config_with_envs,
     LaunchLayer,
+    MaterializeOptions,
+    WorkloadShape,
+    materialize_config_with_envs,
 )
 
 # Mistral-Nemo-12B's native window — the value that triggered the production aiter OOM.
@@ -94,6 +96,7 @@ def _materialize_envs(
     extra_server_args: str = "",
     extra_envs: dict | None = None,
     runner_type: str | None = None,
+    shape: WorkloadShape | None = None,
 ) -> dict:
     """Render a YAML via the production choke point and return its envs map."""
     base = tmp_path / "base.yaml"
@@ -104,6 +107,7 @@ def _materialize_envs(
         base,
         out,
         launch=LaunchLayer(extra_server_args=extra_server_args, extra_envs=extra_envs),
+        options=MaterializeOptions(shape=shape),
     )
     cfg = yaml.safe_load(materialized.read_text())
     return cfg["benchmark"]["envs"]
@@ -200,12 +204,11 @@ def test_inject_ignores_absent_or_nonpositive_max_model_len(tmp_path, bad):
 
 
 def test_materialize_sglang_clamps_context_length_to_max_model_len(tmp_path, monkeypatch):
-    """An explicit MAX_MODEL_LEN env caps the injected --context-length at the production choke point."""
+    """The session's MAX_MODEL_LEN caps the injected --context-length at the production choke point."""
     model = _write_model(tmp_path, _HUGE_MAX_POS)
-    monkeypatch.setenv("ISL", "80000")
-    monkeypatch.setenv("OSL", "2000")
-    monkeypatch.setenv("MAX_MODEL_LEN", "82000")
-    envs = _materialize_envs(tmp_path, framework="sglang", model=model)
+    envs = _materialize_envs(
+        tmp_path, framework="sglang", model=model, shape=WorkloadShape(isl=80000, osl=2000, max_model_len=82000)
+    )
     sglang_args = envs["EXTRA_SGLANG_ARGS"]
     assert _context_length_value(sglang_args) == 82000
 

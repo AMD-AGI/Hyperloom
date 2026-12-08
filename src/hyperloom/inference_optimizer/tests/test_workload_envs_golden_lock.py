@@ -136,13 +136,11 @@ def test_golden_vllm(monkeypatch, tmp_path):
 
 def test_golden_profile_mode(monkeypatch, tmp_path):
     _isolate(monkeypatch)
-    monkeypatch.setenv("ISL", "1024")
-    monkeypatch.setenv("OSL", "1024")
-    monkeypatch.setenv("CONC", "64")
-    # PROFILE is read from benchmark.envs (YAML), not the process env: the loop that copies process env into envs does
-    # not include PROFILE.
+    # PROFILE is read from benchmark.envs (YAML), not the process env.
     src = _write(tmp_path / "profile.yaml", {"framework": "sglang", "model": "/models/foo", "envs": {"PROFILE": "1"}})
-    res = we.materialize_config_with_envs(src, tmp_path / "out")
+    res = we.materialize_config_with_envs(
+        src, tmp_path / "out", options=we.MaterializeOptions(shape=we.WorkloadShape(conc=64, isl=1024, osl=1024))
+    )
     assert res.read_text(encoding="utf-8") == _GOLDEN_PROFILE
 
 

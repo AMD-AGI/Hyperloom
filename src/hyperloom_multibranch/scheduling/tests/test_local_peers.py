@@ -55,7 +55,7 @@ from hyperloom.measure.compile import (
 )
 from hyperloom.measure.hosted_spec import SpecContext
 from hyperloom.measure.pins import ActiveImage
-from hyperloom.orchestrator.actions.executors import TOOL_CACHE_ENV
+from hyperloom.orchestrator.actions.executors import TOOL_CACHE_ENV, WorkloadShape
 from hyperloom_multibranch.contracts.gate import RegressionOutcome
 from hyperloom_multibranch.contracts.llm_prices import price_of
 from hyperloom_multibranch.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer
@@ -127,6 +127,7 @@ from hyperloom_multibranch.scheduling.local_peers import (
     specialist_recall,
     workload_environment,
     workload_rule,
+    workload_shape,
     _agent_spec,
     _export_workload,
     _lease_area,
@@ -246,15 +247,15 @@ def test_the_workload_reaches_the_renderer_as_hyperloom_optimize_exports_it(monk
     assert workload_environment(WORKLOAD) == {
         "FRAMEWORK": "sglang",
         "MODEL_PATH": "/models/Llama-3-8B",
-        "TP": "2",
-        "EP": "1",
-        "ISL": "1024",
-        "OSL": "512",
-        "PRECISION": "bf16",
         "GPU_TYPE": "mi355x",
         "TARGET_GPU_TYPE": "mi355x",
         "KERNEL_OPT_BACKEND_ORDER": "forge",
     }
+
+
+def test_the_points_are_rendered_at_the_workloads_shape() -> None:
+    assert workload_shape(WORKLOAD) == WorkloadShape(tp=2, ep=1, conc=16, isl=1024, osl=512, precision="bf16")
+    assert workload_shape(replace(WORKLOAD, ep=8)).ep == 8
 
 
 def test_a_workload_on_a_prompt_dataset_reaches_the_renderer_with_it(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -264,14 +265,11 @@ def test_a_workload_on_a_prompt_dataset_reaches_the_renderer_with_it(monkeypatch
     assert "DATASET_PATH" not in workload_environment(WORKLOAD)
 
 
-def test_a_workload_reaches_the_renderer_at_the_context_it_was_settled_at_and_an_earlier_one_at_none(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.delenv("HL_MODEL_BASE", raising=False)
+def test_a_workload_is_rendered_at_the_context_it_was_settled_at_and_an_earlier_one_at_none() -> None:
     settled = replace(WORKLOAD, inferencex=InferenceXShape(8192, 1024, max_model_len=13312))
 
-    assert workload_environment(settled)["MAX_MODEL_LEN"] == "13312"
-    assert "MAX_MODEL_LEN" not in workload_environment(WORKLOAD)
+    assert workload_shape(settled).max_model_len == 13312
+    assert workload_shape(WORKLOAD).max_model_len == 0
 
 
 @pytest.mark.parametrize(
@@ -299,11 +297,6 @@ def test_a_leg_sends_the_prompts_its_workload_records_whatever_its_shell_exports
     assert os.environ.get("DATASET_PATH") == sent
 
 
-def test_an_inferencex_workload_at_an_ep_reaches_the_renderer_at_that_ep(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("HL_MODEL_BASE", raising=False)
-    assert workload_environment(replace(WORKLOAD, ep=8))["EP"] == "8"
-
-
 def test_an_mi350x_is_exported_as_itself(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("HL_MODEL_BASE", raising=False)
     environment = workload_environment(replace(WORKLOAD, gpu_type="mi350x"))
@@ -317,7 +310,7 @@ def test_an_agentx_workload_reaches_the_renderer_as_agentx_without_sequence_leng
     monkeypatch.delenv("HL_MODEL_BASE", raising=False)
     environment = workload_environment(AGENTX)
 
-    assert not {"ISL", "OSL"} & set(environment)
+    assert (workload_shape(AGENTX).isl, workload_shape(AGENTX).osl) == (0, 0)
     assert environment[AGENTX_ENV] == "1" and agentx_enabled(environment)
     assert AGENTX_ENV not in workload_environment(WORKLOAD)
 

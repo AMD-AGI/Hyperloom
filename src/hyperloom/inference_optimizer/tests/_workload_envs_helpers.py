@@ -55,6 +55,9 @@ def write_config(path, **bench_extra):
     return path
 
 
-def materialize(src, out, **kw):
+def materialize(src, out, *, shape=None, **kw):
+    """Render ``src`` at the ``shape`` fields given (the session's when none), returning its ``benchmark``."""
+    if shape is not None:
+        kw["options"] = we.MaterializeOptions(shape=we.WorkloadShape(**shape))
     res = we.materialize_config_with_envs(src, out, **kw)
     return yaml.safe_load(res.read_text())["benchmark"]
