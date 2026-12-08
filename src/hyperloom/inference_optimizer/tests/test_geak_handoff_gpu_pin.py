@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import pytest
 
-from hyperloom.common.visible_devices import parse_device_list
+from hyperloom_common.visible_devices import VISIBLE_DEVICE_VARS, parse_device_list
 from hyperloom.orchestrator.actions.executors.gpu._gpu_pin import (
     coerce_tp,
     _is_autofilled_rocr,
@@ -30,7 +30,6 @@ from hyperloom.orchestrator.actions.executors.gpu._gpu_pin import (
     _resolve_handoff_gpu_ids_space,
     _resolve_handoff_tp,
 )
-from hyperloom.common.visible_devices import VISIBLE_DEVICE_VARS
 
 
 def _autofilled(tp: int) -> dict[str, object]:

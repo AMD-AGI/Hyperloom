@@ -30,7 +30,7 @@ from pathlib import Path
 
 from hyperloom_common.child_env import without_credentials
 from hyperloom.common.outside_facts.kernel_knob import KnobSpecError
-from hyperloom.common.visible_devices import HIP_LEVEL_VARS
+from hyperloom_common.visible_devices import HIP_LEVEL_VARS
 from hyperloom.inference_optimizer.session.paths import session_dir
 from hyperloom.measure.runner.native.backend_ops import check_cases, time_cases
 from hyperloom.measure.runner.native.knob_sweep import (

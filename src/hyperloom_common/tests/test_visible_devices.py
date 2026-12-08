@@ -1,20 +1,12 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
-"""The shared visible-devices module (PR #1321 review).
-
-Five layers used to carry their own copy of the mask tuple and the mask parser,
-and their empty-mask semantics had already drifted apart.
-``hyperloom.common.visible_devices`` is now the single definition, and it holds
-two deliberately different tuples. These tests exist so the difference stays
-deliberate: the counting subset is derived from the precedence chain, so a var
-added to one cannot silently miss the other.
-"""
+"""The visible-devices module: the mask variables, their parsing and the device count."""
 
 from __future__ import annotations
 
 import pytest
 
-from hyperloom.common.visible_devices import (
+from hyperloom_common.visible_devices import (
     COUNTING_VISIBLE_DEVICE_VARS,
     GPU_MASK_ENV_NAMES,
     HIP_LEVEL_VARS,
@@ -73,7 +65,7 @@ def test_the_chain_is_rocr_level_before_hip_level() -> None:
 
 
 def test_the_rule_pack_leases_through_the_canonical_rocr_mask() -> None:
-    """The pack states the leasing mask; ``hyperloom_common`` the mask names inference_suite reads too."""
+    """The pack states the leasing mask; this module the mask names every package reads."""
     from hyperloom.common.outside_facts import ROCR_VISIBLE_DEVICES_ENV
 
     assert ROCR_VISIBLE_DEVICES_ENV == ROCR_LEVEL_VARS[0]
@@ -81,7 +73,7 @@ def test_the_rule_pack_leases_through_the_canonical_rocr_mask() -> None:
 
 def test_the_scrub_set_covers_the_whole_chain() -> None:
     """Env scrubbing must not leave a mask behind that pin resolution honours."""
-    assert GPU_MASK_ENV_NAMES == frozenset(VISIBLE_DEVICE_VARS)
+    assert GPU_MASK_ENV_NAMES == VISIBLE_DEVICE_VARS
 
 
 # --------------------------------------------------------------------------- #

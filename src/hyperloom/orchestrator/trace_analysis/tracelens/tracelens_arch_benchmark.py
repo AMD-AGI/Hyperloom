@@ -16,7 +16,7 @@ from typing import Any, Callable, NamedTuple
 from TraceLens.Agent.Analysis.utils.arch_utils import _collect_arch_jsons
 
 from hyperloom_common.gpu_card import PEAK_PRECISIONS, GpuCard, session_card
-from hyperloom.common.visible_devices import (
+from hyperloom_common.visible_devices import (
     HIP_LEVEL_VARS,
     ROCR_LEVEL_VARS,
     effective_mask_tokens,

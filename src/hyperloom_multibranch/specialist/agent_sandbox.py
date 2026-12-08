@@ -84,7 +84,7 @@ from hyperloom.common.confinement import Confinement, credential_paths, toolchai
 from hyperloom.common.env_safety import is_launch_provided_env_name
 from hyperloom.common.outside_facts import ROCR_VISIBLE_DEVICES_ENV
 from hyperloom_common.proctree import descendants, running
-from hyperloom.common.visible_devices import GPU_MASK_ENV_NAMES
+from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 from hyperloom.measure.compile import COMPONENT_LAYOUTS, UnsupportedComponentError, locate_installed_package
 from hyperloom.measure.local_templates import launch_env
 from hyperloom.sandbox.launcher import LAUNCHER_SOURCE, StatusPipe, launcher_argv, runs_launcher

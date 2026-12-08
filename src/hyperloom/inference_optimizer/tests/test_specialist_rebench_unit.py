@@ -12,7 +12,7 @@ import pytest
 from hyperloom.common.ports import DEV_SANDBOX_PORTS
 from hyperloom.orchestrator.actions.executors.grid._grid_base import VariantResult
 from hyperloom.orchestrator.specialists import rebench as sr
-from hyperloom_common.gpu_mask_names import GPU_MASK_ENV_NAMES
+from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 
 
 def _variant_result(**overrides) -> VariantResult:

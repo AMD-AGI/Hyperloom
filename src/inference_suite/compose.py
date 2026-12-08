@@ -26,7 +26,7 @@ import shlex
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
-from hyperloom_common.gpu_mask_names import GPU_MASK_ENV_NAMES
+from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 from inference_suite.argv import (
     argv_flag_occurrences,
     canonical_flag_name,

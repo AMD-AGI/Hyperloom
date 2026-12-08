@@ -38,7 +38,7 @@ from hyperloom.common.outside_facts import (
     TUNABLEOP_TABLE_ENV,
 )
 from hyperloom.common.url_userinfo import CREDENTIALED_URL_RE
-from hyperloom.common.visible_devices import GPU_MASK_ENV_NAMES
+from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 
 import json
 import logging
@@ -321,7 +321,7 @@ def agent_cli_inherits_secrets() -> bool:
 BLOCKED_EXTERNAL_ENV_NAMES: frozenset[str] = (
     BLOCKED_UNTRUSTED_ENV_NAMES
     | CONTROL_PLANE_CREDENTIAL_ENV_NAMES
-    | GPU_MASK_ENV_NAMES
+    | frozenset(GPU_MASK_ENV_NAMES)
     | frozenset(
         {
             "HOME",

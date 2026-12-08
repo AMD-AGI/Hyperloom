@@ -97,7 +97,7 @@ def test_seed_shared_state_populates_geak_and_cli_overrides(
         lambda frozen: {"base_launch_digest": "d" * 64} if frozen is base else {},
     )
 
-    from hyperloom.common import visible_devices
+    from hyperloom_common import visible_devices
     from hyperloom.orchestrator.policy import gate as policy
 
     monkeypatch.setattr(visible_devices, "detect_gpu_count", lambda: 8)
@@ -158,7 +158,7 @@ def test_seed_shared_state_records_custom_workload_paths(
     monkeypatch.setenv("FRAMEWORK_REPO_PATH", str(fw))
     monkeypatch.setattr(cb, "_load_model_config_tags", lambda _p: {})
     monkeypatch.setattr(cb, "_load_model_arch", lambda *_a, **_k: {})
-    from hyperloom.common import visible_devices
+    from hyperloom_common import visible_devices
     from hyperloom.orchestrator.policy import gate as policy
 
     monkeypatch.setattr(visible_devices, "detect_gpu_count", lambda: 1)
@@ -188,7 +188,7 @@ def test_seed_shared_state_records_the_tree_the_session_patches(tmp_path: Path, 
     monkeypatch.setenv("SGLANG_REPO_PATH", str(patched))
     monkeypatch.setattr(cb, "_load_model_config_tags", lambda _p: {})
     monkeypatch.setattr(cb, "_load_model_arch", lambda *_a, **_k: {})
-    from hyperloom.common import visible_devices
+    from hyperloom_common import visible_devices
     from hyperloom.orchestrator.policy import gate as policy
 
     monkeypatch.setattr(visible_devices, "detect_gpu_count", lambda: 1)
@@ -208,7 +208,7 @@ def _neutralize_seed_io(monkeypatch, *, gpu_count: int = 1, lane_ceiling: int = 
     """Stub the model/recipe reads so a seed can be asserted on one field."""
     monkeypatch.setattr(cb, "_load_model_config_tags", lambda _p: {})
     monkeypatch.setattr(cb, "_load_model_arch", lambda *_a, **_k: {})
-    from hyperloom.common import visible_devices
+    from hyperloom_common import visible_devices
     from hyperloom.orchestrator.policy import gate as policy
 
     monkeypatch.setattr(visible_devices, "detect_gpu_count", lambda: gpu_count)
@@ -292,7 +292,7 @@ def test_seed_shared_state_loads_model_arch_from_session_dir(
 
     monkeypatch.setattr(cb, "_load_model_arch", _load_arch)
 
-    from hyperloom.common import visible_devices
+    from hyperloom_common import visible_devices
     from hyperloom.orchestrator.policy import gate as policy
 
     monkeypatch.setattr(visible_devices, "detect_gpu_count", lambda: 1)
@@ -320,7 +320,7 @@ def test_seed_shared_state_preserves_quantized_model_identity(
     monkeypatch.setattr(cb, "_load_model_config_tags", lambda _p: {})
     monkeypatch.setattr(cb, "_load_model_arch", lambda *_a, **_k: {})
 
-    from hyperloom.common import visible_devices
+    from hyperloom_common import visible_devices
     from hyperloom.orchestrator.policy import gate as policy
 
     monkeypatch.setattr(visible_devices, "detect_gpu_count", lambda: 8)

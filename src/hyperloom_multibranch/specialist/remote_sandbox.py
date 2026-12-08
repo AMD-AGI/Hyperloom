@@ -49,7 +49,7 @@ from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
-from hyperloom.common.visible_devices import GPU_MASK_ENV_NAMES
+from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 from hyperloom.common.env_safety import AGENT_CLI_ENV_NAMES, AGENT_CLI_SECRET_ENV_NAMES, agent_cli_inherits_secrets
 from hyperloom_common.credential_names import is_credential_env_name
 from hyperloom_common.shared_storage import child_umask, create_shared_file, make_shared_dirs, write_shared_text

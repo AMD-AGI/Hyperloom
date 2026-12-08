@@ -31,7 +31,7 @@ import yaml
 from hyperloom.common.benchmark_config import BenchmarkPoint, read_benchmark_point
 from hyperloom.common.outside_facts import ENV_EVAL_LIMIT, ENV_EVAL_TASKS, ENV_EVAL_TOKENIZED_REQUESTS
 from hyperloom.common.agentx_workload import is_agentx_client_key, is_agentx_client_script
-from hyperloom.common.visible_devices import mask_tokens
+from hyperloom_common.visible_devices import mask_tokens
 from hyperloom.common.session_files import shared_options
 from hyperloom_common.coerce import to_str_list
 from hyperloom_common.env import env_float

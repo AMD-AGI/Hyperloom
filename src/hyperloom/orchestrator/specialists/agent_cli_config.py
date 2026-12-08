@@ -29,7 +29,7 @@ from hyperloom.common.env_safety import (
     valid_env_key,
 )
 from hyperloom_common.child_env import BLOCKED_CHILD_ENV_NAMES
-from hyperloom.common.visible_devices import GPU_MASK_ENV_NAMES
+from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 
 
 class SpecialistAgentUnavailableError(RuntimeError):

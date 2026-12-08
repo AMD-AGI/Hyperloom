@@ -31,7 +31,7 @@ from hyperloom_common.credential_names import is_credential_env_name
 from hyperloom.common.launch_credentials import credentials_in_the_clear, redact_credential_env
 from hyperloom.common.model_paths import hf_repo_id
 from hyperloom.common.perf_metric import is_agentx_mode
-from hyperloom.common.visible_devices import detect_gpu_count
+from hyperloom_common.visible_devices import detect_gpu_count
 from inference_suite import (
     InferencexCommitRefused,
     LaunchQuery,

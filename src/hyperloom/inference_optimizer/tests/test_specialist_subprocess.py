@@ -29,7 +29,7 @@ from .conftest import init_git_repo, make_fake_claude
 from hyperloom.orchestrator.specialists.tests._agent_fixtures import FORGES_ITS_GIT
 from hyperloom.orchestrator.specialists.tests.test_model_dirs import Models
 
-from hyperloom.common.visible_devices import GPU_MASK_ENV_NAMES
+from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 
 from hyperloom.measure.tests.bundle_factory import base_launch
 from hyperloom.orchestrator.specialists.runner import SpecialistRunner

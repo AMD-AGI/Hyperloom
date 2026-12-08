@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Final
 
 from hyperloom_common.child_env import without_credentials
-from hyperloom.common.visible_devices import GPU_MASK_ENV_NAMES
+from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 from hyperloom.hosted.host_info import HOST_ONLY_VARS
 from hyperloom.sandbox.local import LocalTemplate
 from hyperloom.sandbox.local_sandbox import BASE_ENV_NAMES
@@ -75,7 +75,7 @@ def launch_env() -> dict[str, str]:
     """
     pairs = (entry.partition("=") for entry in os.fsdecode(_LAUNCH_ENVIRON.read_bytes()).split("\0") if "=" in entry)
     launched = without_credentials({name: value for name, _, value in pairs})
-    dropped = BASE_ENV_NAMES | RESERVED_ENV_NAMES | GPU_MASK_ENV_NAMES | set(HOST_ONLY_VARS)
+    dropped = BASE_ENV_NAMES | RESERVED_ENV_NAMES | set(GPU_MASK_ENV_NAMES) | set(HOST_ONLY_VARS)
     return {name: value for name, value in launched.items() if name not in dropped}
 
 

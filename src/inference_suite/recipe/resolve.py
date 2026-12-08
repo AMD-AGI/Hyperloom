@@ -26,7 +26,7 @@ from typing import TypeVar
 
 from hyperloom_common.contract_fields import ContractFields
 from hyperloom_common.credential_names import is_credential_env_name
-from hyperloom_common.gpu_mask_names import GPU_MASK_ENV_NAMES
+from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 from inference_suite.argv import (
     SPECULATIVE_CONFIG_FLAG,
     SPECULATIVE_CONFIG_KEY_PREFIX,

@@ -19,7 +19,7 @@ from typing import Any
 
 from hyperloom.common.perf_metric import constraint_fields
 from hyperloom.common.ports import pick_server_port
-from hyperloom_common.gpu_mask_names import GPU_MASK_ENV_NAMES
+from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 from ..actions.executors.grid._grid_runner import GridLaunch, GridRecipe, GridStop, GridVariant, VariantResult, run_grid
 from ..actions.executors.workload._workload_envs import (
     BenchmarkTarget,

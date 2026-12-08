@@ -11,7 +11,7 @@ from unittest.mock import patch
 import pytest
 
 from hyperloom_common.gpu_card import SESSION_CARD_ENV
-from hyperloom.common.visible_devices import VISIBLE_DEVICE_VARS as _VISIBLE_DEVICE_VARS
+from hyperloom_common.visible_devices import VISIBLE_DEVICE_VARS as _VISIBLE_DEVICE_VARS
 from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, MI355X_CARD, publish_card
 from hyperloom.orchestrator.trace_analysis.tracelens import tracelens_arch_benchmark as tab
 

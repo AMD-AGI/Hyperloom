@@ -60,7 +60,7 @@ from hyperloom_common.env import env_int
 
 from hyperloom.common.aiter_layout import image_aiter_meta
 from hyperloom_common.child_env import without_credentials
-from hyperloom.common.visible_devices import GPU_MASK_ENV_NAMES
+from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 from hyperloom.measure.compile import EnvRoot, LocalBlobStore
 from hyperloom.measure.farm import FarmError, locate_package
 from hyperloom.measure.framework.table_modules import table_modules

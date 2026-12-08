@@ -1,22 +1,13 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
-"""Visible-device mask names and parsing, shared by every layer that reads one.
+"""Which GPUs a ROCm process sees: the visible-devices mask variables, their parsing and the device count.
 
-The same tuple of mask variables and the same "split on ``,``/``;``, keep the
-first occurrence of each non-negative int" parser had accumulated separate
-copies (``bus/gpu_pool``, ``policy/gate``, ``common/env_safety``,
-``actions/executors/gpu/_gpu_pin``), and their empty-mask
-semantics had already drifted apart. This module is the single definition of
-the parsing; the names come from ``hyperloom_common.gpu_mask_names``, which
-inference_suite reads too. It imports nothing outside the standard library,
-``hyperloom_common`` and ``outside_facts`` (constants only) so the pure-helper
-layers can use it without dragging in the SQLite connection ``gpu_pool`` owns.
+Standard library only: every package reads it, and it is copied onto multi-node pods beside the launcher.
 
 Two var tuples, deliberately distinct:
 
 * :data:`COUNTING_VISIBLE_DEVICE_VARS` — what ``gpu_pool`` / ``gate`` consult to
-  answer "how many GPUs does this process have". Identical to what those layers
-  always used; widening it would change GPU accounting repo-wide. It is DERIVED
+  answer "how many GPUs does this process have". It is DERIVED
   from the chain below by subtracting an explicit exclusion set, so the two can
   never drift: a new var is counted unless someone names it as uncounted, and a
   test asserts every chain member is classified.
@@ -37,8 +28,6 @@ from __future__ import annotations
 import os
 from typing import Any
 
-from hyperloom.common.outside_facts import ROCR_VISIBLE_DEVICES_ENV
-from hyperloom_common.gpu_mask_names import HIP_LEVEL_MASK_NAMES, ROCR_LEVEL_MASK_NAMES
 
 __all__ = [
     "COUNTING_VISIBLE_DEVICE_VARS",
@@ -58,10 +47,10 @@ __all__ = [
 #: ROCr-level masks: these slice the device set and renumber it ``0..N-1``.
 #: ``HSA_VISIBLE_DEVICES`` is the legacy spelling; ``ROCR_VISIBLE_DEVICES``
 #: wins when both are set.
-ROCR_LEVEL_VARS: tuple[str, ...] = ROCR_LEVEL_MASK_NAMES
+ROCR_LEVEL_VARS: tuple[str, ...] = ("ROCR_VISIBLE_DEVICES", "HSA_VISIBLE_DEVICES")
 
-#: HIP-level masks: these index INTO whatever ROCr exposed.
-HIP_LEVEL_VARS: tuple[str, ...] = HIP_LEVEL_MASK_NAMES
+#: HIP-level masks: these index INTO whatever ROCr exposed. ``GPU_DEVICE_ORDINAL`` is the legacy HIP filter.
+HIP_LEVEL_VARS: tuple[str, ...] = ("HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES", "GPU_DEVICE_ORDINAL")
 
 #: Full pin-resolution precedence: ROCr level before HIP level, canonical
 #: spelling before legacy within each level.
@@ -93,9 +82,8 @@ COUNTING_VISIBLE_DEVICE_VARS: tuple[str, ...] = tuple(
     var for var in VISIBLE_DEVICE_VARS if var not in _UNCOUNTED_VISIBLE_DEVICE_VARS
 )
 
-#: Every name that selects hardware rather than tuning it (superset of the
-#: precedence chain), for env scrubbing.
-GPU_MASK_ENV_NAMES: frozenset[str] = frozenset(VISIBLE_DEVICE_VARS)
+#: Every name that selects hardware rather than tuning it, for env scrubbing.
+GPU_MASK_ENV_NAMES: tuple[str, ...] = VISIBLE_DEVICE_VARS
 
 
 def is_rocr_level(var: str) -> bool:
@@ -188,7 +176,7 @@ def effective_mask_tokens(raw: Any) -> list[str]:
 
 def hip_mask_within_rocr(env: Any) -> str | None:
     """The HIP mask indexing every device ``ROCR_VISIBLE_DEVICES`` exposes, or ``None`` when ROCR sets no view."""
-    visible = effective_mask_tokens(env.get(ROCR_VISIBLE_DEVICES_ENV))
+    visible = effective_mask_tokens(env.get(ROCR_LEVEL_VARS[0]))
     if not visible:
         return None
     return ",".join(str(index) for index in range(len(visible)))

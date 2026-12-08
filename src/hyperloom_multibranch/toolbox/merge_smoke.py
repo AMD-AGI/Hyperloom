@@ -67,7 +67,7 @@ from hyperloom.measure.compile import BlobError, CompiledEnvironment, LocalBlobS
 from hyperloom.measure.farm import FarmError, build_farm, named_python, prepend_pythonpath, server_environment
 from hyperloom.measure.jit.native.needs import BUILT_ROOT_KINDS
 from hyperloom.measure.spec import EnvRoot as SheetRoot
-from hyperloom_common.gpu_mask_names import GPU_MASK_ENV_NAMES
+from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 
 __all__ = [
     "MERGE_SMOKE",

@@ -10,8 +10,7 @@ import subprocess
 import sys
 from typing import NamedTuple, NoReturn
 
-from hyperloom.common.visible_devices import rocm_smi_gpu_count
-from hyperloom_common.gpu_mask_names import GPU_MASK_ENV_NAMES
+from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES, rocm_smi_gpu_count
 
 
 class _Probe(NamedTuple):

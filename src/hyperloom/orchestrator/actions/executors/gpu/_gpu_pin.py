@@ -13,7 +13,7 @@ from typing import Any
 
 from hyperloom_common.env import env_int
 from hyperloom.common.outside_facts import ROCR_VISIBLE_DEVICES_ENV
-from hyperloom.common.visible_devices import (
+from hyperloom_common.visible_devices import (
     HIP_LEVEL_VARS,
     VISIBLE_DEVICE_VARS,
     effective_mask_tokens,

@@ -20,7 +20,7 @@ from functools import partial
 from typing import Any, Callable
 
 from hyperloom_common.child_env import without_control_plane_credentials
-from hyperloom_common.gpu_mask_names import GPU_MASK_ENV_NAMES
+from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 from kernelforge.evaluation.scoring import CaseAggregate
 from kernelforge.utils.process_group import kill_process_group
 

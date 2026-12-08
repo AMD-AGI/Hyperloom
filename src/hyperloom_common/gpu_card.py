@@ -16,7 +16,7 @@ from typing import Any
 
 from hyperloom_common import amd_smi
 from hyperloom_common.amd_smi import AmdSmiError
-from hyperloom_common.gpu_mask_names import GPU_MASK_ENV_NAMES
+from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 
 __all__ = [
     "PEAK_PRECISIONS",

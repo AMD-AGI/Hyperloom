@@ -22,7 +22,7 @@ from pathlib import Path
 import pytest
 
 import inference_suite
-from hyperloom.common import visible_devices
+from hyperloom_common import visible_devices
 from hyperloom.inference_optimizer.cli import base_launch as bl
 from hyperloom.inference_optimizer.cli.lineup_banners import print_lineup_banners
 from hyperloom.inference_optimizer.cli.parser import _build_parser

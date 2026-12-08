@@ -661,7 +661,7 @@ def machine_cards() -> tuple[int, ...]:
     whole-machine pool by the same rule (``hyperloom.orchestrator.bus.gpu_pool``), which the scheduler does not load.
     """
 
-    from hyperloom.common.visible_devices import COUNTING_VISIBLE_DEVICE_VARS, detect_gpu_count, parse_device_list
+    from hyperloom_common.visible_devices import COUNTING_VISIBLE_DEVICE_VARS, detect_gpu_count, parse_device_list
 
     for name in COUNTING_VISIBLE_DEVICE_VARS:
         mask = os.environ.get(name)

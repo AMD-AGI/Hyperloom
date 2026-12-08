@@ -13,7 +13,7 @@ import pytest
 
 from hyperloom_common import gpu_card
 from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV
-from hyperloom.common.visible_devices import VISIBLE_DEVICE_VARS
+from hyperloom_common.visible_devices import VISIBLE_DEVICE_VARS
 from hyperloom.inference_optimizer import cli
 from hyperloom.inference_optimizer.cli import launch_shape, session_resume
 from hyperloom.inference_optimizer.cli.benchmark_config import configure_benchmark

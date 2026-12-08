@@ -35,7 +35,7 @@ from hyperloom.common.provenance import (
     RESOLVED_FRAMEWORK_PYTHON_ENV,
 )
 from hyperloom_common.timeutil import now_iso
-from hyperloom.common.visible_devices import hip_mask_within_rocr
+from hyperloom_common.visible_devices import hip_mask_within_rocr
 from hyperloom.common.model_paths import resolve_serving_model_path
 
 from .. import framework_registry

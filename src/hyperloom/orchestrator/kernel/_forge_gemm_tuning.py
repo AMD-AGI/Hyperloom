@@ -178,7 +178,7 @@ class _ForgeShapeSources(NamedTuple):
 
 def _forge_gemm_run(state: Any, task_id: str, session_dir: Path) -> _ForgeGemmRun:
     from hyperloom.common.model_paths import resolve_local_model_dir, resolve_serving_model_path
-    from hyperloom.common.visible_devices import detect_gpu_count
+    from hyperloom_common.visible_devices import detect_gpu_count
 
     workspace = _gemm_tuning_workspace(task_id, session_dir=session_dir)
     workspace.mkdir(parents=True, exist_ok=True)

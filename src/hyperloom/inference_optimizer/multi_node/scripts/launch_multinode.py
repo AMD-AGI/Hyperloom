@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import ray
-from gpu_mask_names import GPU_MASK_ENV_NAMES
+from visible_devices import GPU_MASK_ENV_NAMES
 from ray.util.scheduling_strategies import NodeAffinitySchedulingStrategy
 from server_args_safety import find_denied_flags, find_unsafe_flag_values
 
