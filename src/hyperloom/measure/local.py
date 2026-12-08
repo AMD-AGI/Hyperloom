@@ -48,6 +48,7 @@ from hyperloom.common.outside_facts import (
 )
 from hyperloom.common.perf_metric import DATASET_PATH_ENV
 from hyperloom.contracts.measurement import SandboxFacts
+from hyperloom.inference_optimizer.framework_registry import SESSION_FRAMEWORK_ENV
 from hyperloom.measure.boot_watch import BootGuard, boot_limit_sec
 from hyperloom.measure.failures import (
     Disposition,
@@ -351,9 +352,13 @@ def _test_environment(call: TestCall) -> Iterator[list[str]]:
         settings[BOOT_BUDGET_ENV] = str(call.boot_budget_sec)
     # Rendering and the server's context window read the prompt dataset from the process, so it holds the point's: a
     # runner started where another one, or none, is exported measures what the session's points name.
+    first = _point(call.points[0])
     settings.pop(DATASET_PATH_ENV, None)
-    if dataset := _point(call.points[0]).envs.get(DATASET_PATH_ENV):
+    if dataset := first.envs.get(DATASET_PATH_ENV):
         settings[DATASET_PATH_ENV] = str(dataset)
+    # The rounds read the session's framework from the process; a runner starts from its launch environment, which
+    # names none, so it is the framework the points are rendered for.
+    settings[SESSION_FRAMEWORK_ENV] = first.framework
     cleared = (*AMBIENT_SHAPE_ENVS, BOOT_BUDGET_ENV, DATASET_PATH_ENV)
     saved = {key: os.environ.get(key) for key in (*cleared, *settings)}
     for key in cleared:
