@@ -173,36 +173,36 @@ def test_llm_config_parse_and_derive_edges() -> None:
     assert claude_sdk_env_options(env={}) == {}
 
 
-# inference_optimizer.cli.credentials
+# hyperloom.common.preflight.credentials
 
 
 def test_credentials_validate_and_reset_claude_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from hyperloom.inference_optimizer.cli import credentials
+    from hyperloom.common.preflight import credentials
 
     for key in ("OPENAI_BASE_URL", "ANTHROPIC_BASE_URL", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("REPO_ROOT", str(tmp_path))
     with pytest.raises(SystemExit) as exc:
-        credentials._validate_credentials()
+        credentials.validate_credentials()
     assert exc.value.code == 2
 
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://anthropic.example")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "anthropic-test-key")
-    credentials._validate_credentials()
+    credentials.validate_credentials()
 
     monkeypatch.setenv("HOME", str(tmp_path))
-    credentials._reset_claude_config_to_upstream("anthropic-test-key", "https://anthropic.example")
+    credentials.reset_claude_config_to_upstream("anthropic-test-key", "https://anthropic.example")
     cfg_path = tmp_path / ".claude" / "config.json"
     payload = json.loads(cfg_path.read_text(encoding="utf-8"))
     assert payload["primaryApiKey"] == "anthropic-test-key"
     assert payload["customApiUrl"] == "https://anthropic.example"
     assert oct(cfg_path.stat().st_mode & 0o777) == "0o600"
-    credentials._reset_claude_config_to_upstream("ignored", "https://anthropic.example")
+    credentials.reset_claude_config_to_upstream("ignored", "https://anthropic.example")
 
 
 def test_reset_claude_config_leaves_file_alone_for_oauth_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """primaryApiKey is API-credits billing; with only a subscription token there is no key to write, so the installers' no-op behaviour applies here too."""
-    from hyperloom.inference_optimizer.cli import credentials
+    from hyperloom.common.preflight import credentials
 
     oauth_env = "_".join(("CLAUDE", "CODE", "OAUTH", "TOKEN"))
     monkeypatch.setenv(oauth_env, "sk-ant-oat01-fake")
@@ -214,7 +214,7 @@ def test_reset_claude_config_leaves_file_alone_for_oauth_only(tmp_path: Path, mo
     cfg_path.parent.mkdir(parents=True)
     cfg_path.write_text('{"customApiUrl": "https://operator.example"}\n', encoding="utf-8")
 
-    credentials._reset_claude_config_to_upstream("sk-ant-oat01-fake", "https://api.anthropic.com")
+    credentials.reset_claude_config_to_upstream("sk-ant-oat01-fake", "https://api.anthropic.com")
 
     assert json.loads(cfg_path.read_text(encoding="utf-8")) == {"customApiUrl": "https://operator.example"}
 
@@ -223,7 +223,7 @@ def test_reset_claude_config_refuses_a_token_that_also_sits_in_the_key_var(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The one shape where this guard is the only thing standing in the way."""
-    from hyperloom.inference_optimizer.cli import credentials
+    from hyperloom.common.preflight import credentials
 
     token = "sk-ant-oat01-same"
     monkeypatch.setenv("_".join(("CLAUDE", "CODE", "OAUTH", "TOKEN")), token)
@@ -231,7 +231,7 @@ def test_reset_claude_config_refuses_a_token_that_also_sits_in_the_key_var(
     monkeypatch.delenv("_".join(("ANTHROPIC", "AUTH", "TOKEN")), raising=False)
     monkeypatch.setattr(Path, "home", classmethod(lambda _cls: tmp_path))
 
-    credentials._reset_claude_config_to_upstream(token, "https://api.anthropic.com")
+    credentials.reset_claude_config_to_upstream(token, "https://api.anthropic.com")
 
     payload = json.loads((tmp_path / ".claude" / "config.json").read_text(encoding="utf-8"))
     assert payload["primaryApiKey"] == "", "the subscription token must never be persisted"
@@ -242,7 +242,7 @@ def test_reset_claude_config_preserves_existing_file_for_oauth_only(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An operator's logged-in Claude config survives an oauth-only preflight."""
-    from hyperloom.inference_optimizer.cli import credentials
+    from hyperloom.common.preflight import credentials
 
     oauth_env = "_".join(("CLAUDE", "CODE", "OAUTH", "TOKEN"))
     monkeypatch.setenv(oauth_env, "sk-ant-oat01-fake")
@@ -253,7 +253,7 @@ def test_reset_claude_config_preserves_existing_file_for_oauth_only(
     cfg_path.parent.mkdir(parents=True)
     cfg_path.write_text('{"theme": "light", "oauthAccount": {"emailAddress": "a@b.c"}}\n', encoding="utf-8")
 
-    credentials._reset_claude_config_to_upstream("", "https://api.anthropic.com")
+    credentials.reset_claude_config_to_upstream("", "https://api.anthropic.com")
 
     payload = json.loads(cfg_path.read_text(encoding="utf-8"))
     assert payload == {"theme": "light", "oauthAccount": {"emailAddress": "a@b.c"}}

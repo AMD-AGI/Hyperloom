@@ -637,7 +637,8 @@ def cli_call_sequence(entry: str) -> list[str]:
     import pathlib
 
     from hyperloom.inference_optimizer import cli
-    from hyperloom.inference_optimizer.cli import launch_shape, model_catalog, session_resume, session_setup
+    from hyperloom.common.preflight import model_catalog
+    from hyperloom.inference_optimizer.cli import launch_shape, session_resume, session_setup
 
     functions = {}
     for module in (cli, model_catalog, launch_shape, session_resume, session_setup):

@@ -32,11 +32,11 @@ def isolated_preflight(tmp_path, monkeypatch):
     monkeypatch.setenv("USER_DATA_PATH", str(tmp_path / "sessions"))
     monkeypatch.delenv(ENV_CURRENT_SESSION_DIR, raising=False)
     monkeypatch.delenv("MAX_MODEL_LEN", raising=False)
-    for name in ("_load_dotenv_fallback", "_load_kernel_agent_env_fallback", "_derive_runtime_paths"):
+    for name in ("load_dotenv_fallback", "load_kernel_agent_env_fallback", "derive_runtime_paths"):
         monkeypatch.setattr(preflight, name, lambda: None)
-    monkeypatch.setattr(preflight, "_normalize_legacy_deepseek_env", dict)
+    monkeypatch.setattr(preflight, "normalize_legacy_deepseek_env", dict)
     monkeypatch.setattr(preflight, "expand_custom_header_env_refs", lambda: None)
-    monkeypatch.setattr(preflight, "_validate_credentials", Mock(side_effect=PreflightReachedCredentials))
+    monkeypatch.setattr(preflight, "validate_credentials", Mock(side_effect=PreflightReachedCredentials))
     monkeypatch.setattr(
         cli,
         "clean_stale_aiter_locks",
@@ -44,7 +44,7 @@ def isolated_preflight(tmp_path, monkeypatch):
     )
     model_resolution = Mock()
     coordinator = Mock()
-    monkeypatch.setattr(cli, "_resolve_models_for_run", model_resolution)
+    monkeypatch.setattr(cli, "resolve_models_for_run", model_resolution)
     monkeypatch.setattr(cli, "Coordinator", coordinator)
     with patch.dict(os.environ):
         yield model_resolution, coordinator
@@ -68,7 +68,7 @@ def test_invalid_memory_stops_before_models_and_records_failure(tmp_path, isolat
         asyncio.run(cli._run_optimize(args))
     for downstream in isolated_preflight:
         downstream.assert_not_called()
-    preflight._validate_credentials.assert_not_called()
+    preflight.validate_credentials.assert_not_called()
     session_dir = Path(os.environ[ENV_CURRENT_SESSION_DIR])
     event = next(row for row in read_timeline_events(session_dir) if row["type"] == "install")
     assert event["status"] == "failed"
@@ -97,7 +97,7 @@ def test_accepted_arguments_reach_existing_preflight(isolated_preflight, framewo
     )
     with pytest.raises(PreflightReachedCredentials):
         preflight._preflight(args)
-    preflight._validate_credentials.assert_called_once()
+    preflight.validate_credentials.assert_called_once()
 
 
 def test_resume_uses_pinned_framework_for_explicit_memory(tmp_path, monkeypatch, isolated_preflight):
@@ -111,7 +111,7 @@ def test_resume_uses_pinned_framework_for_explicit_memory(tmp_path, monkeypatch,
     with pytest.raises(ValueError, match="1.5"):
         preflight._preflight(args)
     assert args.framework == "vllm"
-    preflight._validate_credentials.assert_not_called()
+    preflight.validate_credentials.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -140,11 +140,11 @@ def test_explicit_context_limits(tmp_path, monkeypatch, isolated_preflight, argv
         with pytest.raises(ValueError, match="max-model-len|MAX_MODEL_LEN") as exc:
             preflight._preflight(args)
         assert "8192" in str(exc.value)
-        preflight._validate_credentials.assert_not_called()
+        preflight.validate_credentials.assert_not_called()
     else:
         with pytest.raises(PreflightReachedCredentials):
             preflight._preflight(args)
-        preflight._validate_credentials.assert_called_once()
+        preflight.validate_credentials.assert_called_once()
 
 
 def test_resume_context_limit_uses_recorded_model(tmp_path, isolated_preflight):
@@ -157,7 +157,7 @@ def test_resume_context_limit_uses_recorded_model(tmp_path, isolated_preflight):
     args = cli._build_parser().parse_args(["optimize", "--resume-from", str(session_dir), "--max-model-len", "8193"])
     with pytest.raises(ValueError, match="max-model-len.*8192"):
         preflight._preflight(args)
-    preflight._validate_credentials.assert_not_called()
+    preflight.validate_credentials.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -213,4 +213,4 @@ def test_context_limit_uses_serving_model_base(tmp_path, monkeypatch, isolated_p
     )
     with pytest.raises(ValueError, match="max-model-len.*8192"):
         preflight._preflight(args)
-    preflight._validate_credentials.assert_not_called()
+    preflight.validate_credentials.assert_not_called()

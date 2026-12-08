@@ -32,7 +32,7 @@ from hyperloom_common.llm.llm_config import (
 )
 
 
-_PROVIDER_FALLBACK_KEYS: tuple[str, ...] = (
+PROVIDER_FALLBACK_KEYS: tuple[str, ...] = (
     "OPENAI_BASE_URL",
     "OPENAI_API_KEY",
     "OPENAI_CUSTOM_HEADERS",
@@ -46,7 +46,7 @@ _PROVIDER_FALLBACK_KEYS: tuple[str, ...] = (
     *LEGACY_DEEPSEEK_ENV_KEYS,
 )
 
-_ANTHROPIC_FALLBACK_KEYS: tuple[str, ...] = (
+ANTHROPIC_FALLBACK_KEYS: tuple[str, ...] = (
     "ANTHROPIC_BASE_URL",
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
@@ -62,7 +62,7 @@ def _resolve_dotenv_file() -> Path | None:
     if explicit_root:
         candidates.append(Path(explicit_root))
     else:
-        # Development checkout: preflight_env.py -> cli -> inference_optimizer -> hyperloom -> src -> repo root.
+        # Development checkout: preflight_env.py -> preflight -> common -> hyperloom -> src -> repo root.
         package_root = Path(__file__).resolve().parents[4]
         candidates.append(package_root)
         cwd = Path.cwd()
@@ -75,7 +75,7 @@ def _resolve_dotenv_file() -> Path | None:
     return None
 
 
-def _provider_only_mode() -> str:
+def provider_only_mode() -> str:
     """Detect explicit single-provider intent from the current environment."""
     has_anthropic = bool(
         os.environ.get("ANTHROPIC_BASE_URL")
@@ -91,7 +91,7 @@ def _provider_only_mode() -> str:
     return ""
 
 
-def _normalize_legacy_deepseek_env() -> dict[str, Any]:
+def normalize_legacy_deepseek_env() -> dict[str, Any]:
     """Rewrite a retired ``DEEPSEEK_*`` configuration into the standard variables."""
     before = dict(os.environ)
     had_legacy_config = any(os.environ.get(key) for key in LEGACY_DEEPSEEK_ENV_KEYS)
@@ -125,12 +125,12 @@ def _normalize_legacy_deepseek_env() -> dict[str, Any]:
     }
 
 
-def _restore_provider_only_mode(provider_mode: str, snapshot: dict[str, str | None]) -> None:
+def restore_provider_only_mode(provider_mode: str, snapshot: dict[str, str | None]) -> None:
     """Undo cross-provider credentials injected by the installer env file."""
     if provider_mode == "anthropic":
-        keys: tuple[str, ...] = _PROVIDER_FALLBACK_KEYS
+        keys: tuple[str, ...] = PROVIDER_FALLBACK_KEYS
     elif provider_mode == "openai":
-        keys = _ANTHROPIC_FALLBACK_KEYS
+        keys = ANTHROPIC_FALLBACK_KEYS
     else:
         return
     for key in keys:
@@ -158,7 +158,7 @@ _DOTENV_CREDENTIAL_KEYS: tuple[str, ...] = (
     "CLAUDE_CODE_OAUTH_TOKEN",
 )
 # Their retired spellings, with the DeepSeek configuration that normalizes into them: a .env that keeps no credentials
-# lends none of these either (_load_dotenv_fallback). RUNTIME_ENV_DOTENV_RETIRED_CREDENTIAL_KEYS in
+# lends none of these either (load_dotenv_fallback). RUNTIME_ENV_DOTENV_RETIRED_CREDENTIAL_KEYS in
 # assets/runtime_env.sh, which load_dotenv_no_clobber skips and write_env_file removes.
 _DOTENV_RETIRED_CREDENTIAL_KEYS: tuple[str, ...] = (
     "ANTHROPIC_AUTH_TOKEN",
@@ -199,7 +199,7 @@ def _shell_lines(text: str) -> str:
     return "\n".join(line.removesuffix("\r") for line in text.split("\n"))
 
 
-def _load_dotenv_fallback() -> dict[str, Any]:
+def load_dotenv_fallback() -> dict[str, Any]:
     """Source missing vars from ``$REPO_ROOT/.env``; env always wins (no-clobber)."""
     env_file = _resolve_dotenv_file()
     if env_file is None:
@@ -275,7 +275,7 @@ def _load_moved_dotenv_credentials(env_file: Path, elsewhere: str) -> dict[str, 
     install_kernel_tools.sh ``write_env_file`` keeps them out of a ``.env`` another account can write
     (``_dotenv_credentials_elsewhere``) and writes them into this container's kernel-agent env file alone. They are
     read from there here, with ``.env``, so the provider intent preflight takes from what ``.env`` supplied
-    (``_provider_only_mode``) still counts them, as it did when ``.env`` held them. install.sh's
+    (``provider_only_mode``) still counts them, as it did when ``.env`` held them. install.sh's
     ``preflight_load_dotenv`` does the same in shell (``runtime_env_load_kernel_agent_credentials``).
     """
     env_path, credentials = _kernel_agent_env_credentials()
@@ -365,7 +365,7 @@ def _derive_rocm_path() -> None:
             return
 
 
-def _derive_runtime_paths() -> None:
+def derive_runtime_paths() -> None:
     """Rebuild PATH / LD_LIBRARY_PATH from .env-loaded roots (replaces hyperloom.env.sh)."""
     venv = os.environ.get("VIRTUAL_ENV", "")
     if venv:
@@ -439,7 +439,7 @@ _AUTHORITATIVE_DOTENV_LINE = re.compile(r"^HYPERLOOM_RUN_MODE=", re.MULTILINE)
 def _workspace_selection() -> Mapping[str, str]:
     """The variables that select this run's workspace and so its runtime dir.
 
-    That is the environment, which ``_load_dotenv_fallback`` has already filled from ``.env``, except where a ``.env``
+    That is the environment, which ``load_dotenv_fallback`` has already filled from ``.env``, except where a ``.env``
     written by ``hyperloom setup`` names the workspace itself and the shell's copies are stale. This mirrors
     ``runtime_env.sh`` (``setup_dotenv_is_authoritative`` and ``runtime_env_forget_stale_workspace``), which install.sh
     runs; ``test_install_session_paths.py`` holds the two to the same answer. A ``.env`` another account can write
@@ -663,7 +663,7 @@ def _dotenv_credentials_elsewhere(env_file: Path, parsed: Mapping[str, str] | No
 def _kernel_agent_env_credentials() -> tuple[Path | None, dict[str, str]]:
     """The kernel-agent env file install.sh wrote in this container, and its ``_DOTENV_CREDENTIAL_KEYS`` read as data.
 
-    No file and no credentials when install.sh has not written one: ``_load_kernel_agent_env_fallback``, which runs
+    No file and no credentials when install.sh has not written one: ``load_kernel_agent_env_fallback``, which runs
     next, stops the run and says why. A file another account could have written is refused, unread, as that step
     refuses it (exit 2). A copy of ``runtime_env_load_kernel_agent_credentials`` in assets/runtime_env.sh.
     """
@@ -675,7 +675,7 @@ def _kernel_agent_env_credentials() -> tuple[Path | None, dict[str, str]]:
     return env_path, {key: parsed[key] for key in _DOTENV_CREDENTIAL_KEYS if parsed.get(key)}
 
 
-def _load_kernel_agent_env_fallback() -> dict[str, Any]:
+def load_kernel_agent_env_fallback() -> dict[str, Any]:
     """Auto-source the installer-written kernel-agent env file (see ``_kernel_agent_env_candidate``)."""
     env_path = _kernel_agent_env_path()
     parsed_file_vars = _parse_env_assignments(_kernel_agent_env_text(env_path))

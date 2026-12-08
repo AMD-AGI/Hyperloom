@@ -360,7 +360,7 @@ def _resume_through_the_sandbox_gate(tmp_path, monkeypatch, request, *, env, per
     def past_the_gate(*a, **kw):
         raise _PastTheSandboxGate
 
-    monkeypatch.setattr(f"{cli_mod}._resolve_models_for_run", past_the_gate)
+    monkeypatch.setattr(f"{cli_mod}.resolve_models_for_run", past_the_gate)
     args = _build_parser().parse_args(["optimize", "--resume-from", str(resume_dir), *flags])
     asyncio.run(_run_optimize(args))
 

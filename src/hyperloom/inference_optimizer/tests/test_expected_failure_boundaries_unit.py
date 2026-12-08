@@ -13,7 +13,7 @@ import types
 import httpx
 import pytest
 
-from hyperloom.inference_optimizer.cli import model_catalog
+from hyperloom.common.preflight import model_catalog
 from hyperloom.inference_optimizer.recipe_snapshot_constants import (
     DEFAULT_FRAMEWORK_VERSION_SLUG,
     detect_framework_version,

@@ -17,10 +17,10 @@ from hyperloom_common.llm.llm_config import (
     CLAUDE_GATEWAY_SIGNAL_KEYS,
     CLAUDE_OAUTH_TOKEN_ENV,
 )
-from hyperloom.inference_optimizer.cli import credentials as cr
-from hyperloom.inference_optimizer.cli import model_catalog
+from hyperloom.common.preflight import credentials as cr
+from hyperloom.common.preflight import model_catalog
 from hyperloom.inference_optimizer.cli import preflight as pf
-from hyperloom.inference_optimizer.cli import preflight_env as pf_env
+from hyperloom.common.preflight import preflight_env as pf_env
 from hyperloom.orchestrator.specialists.agent_cli_config import _SPECIALIST_SECRET_ENV_ALLOWLIST
 
 _FAKE_CREDENTIAL_ENV = "ANTHROPIC_FAKE_CREDENTIAL_FOR_TEST"
@@ -55,15 +55,15 @@ def test_detection_sites_recognize_a_newly_registered_form(registered_fake_crede
     """Adding a form to the tuple must be all it takes for detection to follow."""
     assert lc.has_anthropic_credential() is True
     # The endpoint resolver keys off the same predicate.
-    anthropic_url, _ = cr._resolve_llm_endpoints()
+    anthropic_url, _ = cr.resolve_llm_endpoints()
     assert anthropic_url == "https://api.anthropic.com"
     # Cross-provider pairing sees an Anthropic side, so it stays silent.
     cr._reject_cross_provider_pairing()
     # has_key / has_usable_endpoint both accept it: no SystemExit.
-    cr._validate_credentials()
+    cr.validate_credentials()
     # Single-provider intent, which decides whether a stale OpenAI side from the kernel-agent env file gets
     # suppressed.
-    assert pf_env._provider_only_mode() == "anthropic"
+    assert pf_env.provider_only_mode() == "anthropic"
 
 
 def test_oauth_only_probe_skips_only_for_the_token_itself(registered_fake_credential, monkeypatch):

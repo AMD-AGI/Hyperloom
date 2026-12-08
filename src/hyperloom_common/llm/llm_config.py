@@ -232,7 +232,7 @@ def anthropic_agent_credentialed(env: Mapping[str, str] | None = None) -> bool:
     Wider than :func:`has_anthropic_credential` by the managed gateways, which
     carry the credential themselves and so name no key. It is a predicate of its
     own rather than a widening of that one because the credential checks in
-    ``cli/credentials.py`` hand a key to the Anthropic Messages API or persist it
+    ``hyperloom/common/preflight/credentials.py`` hand a key to the Anthropic Messages API or persist it
     to ``~/.claude/config.json``, and a Bedrock or Vertex box satisfies neither.
     """
     source = env if env is not None else os.environ
@@ -246,7 +246,7 @@ def openai_agent_credentialed(env: Mapping[str, str] | None = None) -> bool:
 
     ``OPENAI_API_KEY`` is the only name that authenticates one, which is the
     same name :mod:`hyperloom.common.codex_session` resolves and the same one
-    ``_validate_credentials`` admits a run on. A bare ``OPENAI_BASE_URL`` with
+    ``validate_credentials`` admits a run on. A bare ``OPENAI_BASE_URL`` with
     it unset is an endpoint hint, not a credential, and treating the URL alone
     as configured is what sends an unauthenticated Codex run.
     """

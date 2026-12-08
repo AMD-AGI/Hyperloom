@@ -55,7 +55,7 @@ _runtime_env_read_quoted_value() {
 # Which workspace a run uses, and so which kernel-agent.env.sh it gets, follows one rule, kept here: install.sh sets
 # its paths through runtime_env_forget_stale_workspace and runtime_env_derive_runtime_paths, and the documented source
 # line and the slurm job ask runtime_env_kernel_agent_env_path for the file install.sh wrote. Preflight does not call
-# this file: cli/preflight_env.py mirrors the rule in Python (_workspace_selection, _kernel_agent_env_candidate), and
+# this file: common/preflight/preflight_env.py mirrors the rule in Python (_workspace_selection, _kernel_agent_env_candidate), and
 # test_install_session_paths.py holds both to the same answer.
 #
 #   - A .env that `hyperloom setup` wrote (setup_dotenv_is_authoritative) names the workspace: the caller's
@@ -97,7 +97,7 @@ runtime_env_derive_runtime_paths() {
 # Print $1 as an absolute path, without a newline: a leading ~ or ~name expanded as Python's os.path.expanduser
 # expands it, a relative path put under the physical working directory (os.getcwd(), which is what `hyperloom` makes
 # USER_DATA_PATH absolute against), and empty and . components dropped. Nothing else is resolved, neither .. nor a
-# link. Preflight's copy is _absolute_path in cli/preflight_env.py; test_install_session_paths.py holds the two equal.
+# link. Preflight's copy is _absolute_path in common/preflight/preflight_env.py; test_install_session_paths.py holds the two equal.
 runtime_env_absolute_path() {
   local path="$1" name home="" found=0 rest out="" part
   if [ "${path:0:1}" = '~' ]; then
@@ -169,7 +169,7 @@ runtime_env_remove_legacy_kernel_agent_env() {
 # makes the directory 0700 when missing; the file itself is renamed into place), and runtime_env_kernel_agent_env_path,
 # behind the documented source line and the slurm job, calls it to read. A reader also refuses a directory or file that
 # does not exist: a path printed for it could be created by another account before the caller sources it. Preflight
-# reads the file in Python (_kernel_agent_env_problem in cli/preflight_env.py, with the same words);
+# reads the file in Python (_kernel_agent_env_problem in common/preflight/preflight_env.py, with the same words);
 # test_install_session_paths.py holds every reader to the same refusals. Status 1 and why on stderr, naming the entry,
 # never what the file holds.
 runtime_env_private_kernel_agent_env() {
@@ -223,14 +223,14 @@ _runtime_env_not_private() {
 # this container's kernel-agent env file alone, write_env_file removes any left in .env
 # (runtime_env_remove_dotenv_credentials), and a reader that took them from .env takes them from that file
 # (runtime_env_dotenv_credentials_elsewhere, runtime_env_load_kernel_agent_credentials, behind install.sh's
-# preflight_load_dotenv). Preflight's copy of this list is _DOTENV_CREDENTIAL_KEYS in cli/preflight_env.py;
+# preflight_load_dotenv). Preflight's copy of this list is _DOTENV_CREDENTIAL_KEYS in common/preflight/preflight_env.py;
 # test_dotenv_credentials_private.py holds the two equal.
 RUNTIME_ENV_DOTENV_CREDENTIAL_KEYS="ANTHROPIC_BASE_URL ANTHROPIC_API_KEY ANTHROPIC_CUSTOM_HEADERS CLAUDE_CODE_OAUTH_TOKEN"
 # The retired spellings of those credentials (with the DeepSeek configuration that normalizes into them). A .env that
 # keeps no credentials (runtime_env_dotenv_credentials_elsewhere) lends none of these either: load_dotenv_no_clobber
 # skips them there, so a gateway URL, headers or key another account writes into a shared .env never pairs with this
 # account's key, and write_env_file removes them with the keys above. Preflight's copy is
-# _DOTENV_RETIRED_CREDENTIAL_KEYS in cli/preflight_env.py.
+# _DOTENV_RETIRED_CREDENTIAL_KEYS in common/preflight/preflight_env.py.
 RUNTIME_ENV_DOTENV_RETIRED_CREDENTIAL_KEYS="ANTHROPIC_AUTH_TOKEN DEEPSEEK_API_KEY DEEPSEEK_BASE_URL DEEPSEEK_MODEL SAFE_API_KEY AMD_LLM_API_KEY LLM_GATEWAY_KEY GEAK_API_KEY"
 
 # Why another account can write the checkout's .env $1, or nothing when this account alone can: the checkout directory
@@ -240,7 +240,7 @@ RUNTIME_ENV_DOTENV_RETIRED_CREDENTIAL_KEYS="ANTHROPIC_AUTH_TOKEN DEEPSEEK_API_KE
 # preflight resolves its own -- gets the same answer from both; .env itself is never followed. Root acting on a
 # checkout one other uid owns (the documented Docker flow: a container's root on the user's bind-mounted checkout)
 # accepts that uid as its own: root can already write it, and that uid already writes the code root runs from it.
-# Preflight's copy is _dotenv_not_private in cli/preflight_env.py, with the same words.
+# Preflight's copy is _dotenv_not_private in common/preflight/preflight_env.py, with the same words.
 runtime_env_dotenv_not_private() {
   local dotenv="$1" dir problem resolved owner=""
   dir="$(dirname -- "$dotenv")"
@@ -264,7 +264,7 @@ runtime_env_dotenv_not_private() {
 # keeps them: another account can write .env (runtime_env_dotenv_not_private), or it carries
 # HYPERLOOM_DOTENV_CREDENTIALS=kernel-agent-env. write_env_file leaves that line in a .env it kept them out of, because
 # its own writes turn a .env another account could write in a private directory into one of this account's. Ask once
-# load_dotenv_no_clobber has loaded .env. Preflight's copy is _dotenv_credentials_elsewhere in cli/preflight_env.py.
+# load_dotenv_no_clobber has loaded .env. Preflight's copy is _dotenv_credentials_elsewhere in common/preflight/preflight_env.py.
 runtime_env_dotenv_credentials_elsewhere() {
   local not_private
   not_private="$(runtime_env_dotenv_not_private "$1")"
@@ -292,7 +292,7 @@ runtime_env_remove_dotenv_credentials() {
 # file is rebuilt from the assignments load_dotenv_no_clobber would lend from it (runtime_env_dotenv_lent), each written
 # afresh as NAME=VALUE in the order it has there, and nothing else of it is kept -- no comment, blank line or other
 # byte, since a reader that splits lines another way could find an assignment in one (preflight reads .env as this
-# file does, _shell_lines in cli/preflight_env.py, but the bytes are another account's). The install's own writes
+# file does, _shell_lines in common/preflight/preflight_env.py, but the bytes are another account's). The install's own writes
 # replace such a .env with a file of this account's, which a later reader may find private: what another account
 # planted there (NODE_OPTIONS, OPENAI_BASE_URL, LD_PRELOAD) must be gone before, or the rewrite lends it from then on.
 # The file is always replaced, even when nothing is removed, by one of mode 0600 that belongs to the account that runs
@@ -431,7 +431,7 @@ _runtime_env_quote_ends() {
 # kernel-agent env file $1 that install.sh wrote in this container: what a checkout's .env no longer carries once
 # another account can write it. Nothing when there is no such file; status 1, with runtime_env_private_kernel_agent_env's
 # refusal on stderr, for one another account could have written, which is not read. RUNTIME_ENV_CREDENTIALS_LOADED
-# counts what was exported. Preflight's copy is _kernel_agent_env_credentials in cli/preflight_env.py.
+# counts what was exported. Preflight's copy is _kernel_agent_env_credentials in common/preflight/preflight_env.py.
 runtime_env_load_kernel_agent_credentials() {
   local file="$1" line key value REPLY
   RUNTIME_ENV_CREDENTIALS_LOADED=0
@@ -551,7 +551,7 @@ runtime_env_dotenv_lent() {
 # PYTHONPATH, HTTPS_PROXY, GEAK_REPO or OPENAI_BASE_URL never reaches this account's shell. A private .env is read as before: install_kernel_tools.sh and
 # install_baremetal.sh themselves keep names there (PYTHONPATH, VLLM_PYTHON)
 # that preflight's list does not carry and the documented shell flows read back. Preflight's copy of both skips is in
-# _load_dotenv_fallback in cli/preflight_env.py.
+# load_dotenv_fallback in common/preflight/preflight_env.py.
 load_dotenv_no_clobber() {
   DOTENV_LOADED_COUNT=0
   # shellcheck disable=SC2034 # read by install.sh preflight_load_dotenv

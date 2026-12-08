@@ -54,7 +54,7 @@ def _prepare_run(
     )
     monkeypatch.setattr(cli, "_preflight", preflight)
     monkeypatch.setattr(cli, "_check_codex_sandbox", checked)
-    monkeypatch.setattr(cli, "_resolve_models_for_run", lambda *_a, **_kw: steps.append("models"))
+    monkeypatch.setattr(cli, "resolve_models_for_run", lambda *_a, **_kw: steps.append("models"))
     monkeypatch.setattr(cli, "_start_experience_kb", lambda: None)
     monkeypatch.setattr(cli, "_preflight_agentx_backend", lambda _args: None)
     # Registered so teardown removes what the stub preflight writes to os.environ.

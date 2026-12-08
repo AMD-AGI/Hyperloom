@@ -35,7 +35,7 @@ from unittest import mock
 import pytest
 
 from hyperloom.inference_optimizer import cli
-from hyperloom.inference_optimizer.cli import preflight_env
+from hyperloom.common.preflight import preflight_env
 
 from ._kernel_tools_harness import ASSETS, INSTALL_SH, RUNTIME_ENV_SH, sourceable_kernel_tools
 
@@ -208,12 +208,12 @@ def test_preflight_takes_runtime_paths_from_the_callers_workspace(tmp_path):
     base["REPO_ROOT"] = str(checkout)
 
     with mock.patch.dict(os.environ, {**base, "USER_DATA_PATH": "/c4/workspace"}, clear=True):
-        preflight_env._load_dotenv_fallback()
+        preflight_env.load_dotenv_fallback()
         assert os.environ["USER_DATA_PATH"] == "/c4/workspace"
         assert not any(key in os.environ for key in _DERIVED_KEYS)
 
     with mock.patch.dict(os.environ, base, clear=True):
-        preflight_env._load_dotenv_fallback()
+        preflight_env.load_dotenv_fallback()
         assert os.environ["KERNEL_AGENT_ENV"] == "/c16/workspace/runtime/kernel-agent.env.sh"
 
 
@@ -227,8 +227,8 @@ def _caller_env(checkout: Path, shell: dict[str, str]) -> dict[str, str]:
 def _preflight_env_file(checkout: Path, shell: dict[str, str]) -> str:
     """Run preflight's two env fallbacks as `hyperloom optimize` does and return the env file it loaded."""
     with mock.patch.dict(os.environ, _caller_env(checkout, shell), clear=True):
-        preflight_env._load_dotenv_fallback()
-        outcome = preflight_env._load_kernel_agent_env_fallback()
+        preflight_env.load_dotenv_fallback()
+        outcome = preflight_env.load_kernel_agent_env_fallback()
     return outcome["detail"]["env_file"]
 
 
@@ -369,7 +369,7 @@ def test_install_preflight_and_the_documented_source_line_select_the_same_env_fi
         check=True,
     ).stdout.strip()
     with mock.patch.dict(os.environ, _caller_env(checkout, shell), clear=True):
-        preflight_env._load_dotenv_fallback()
+        preflight_env.load_dotenv_fallback()
         looked_for = preflight_env._kernel_agent_env_candidate()
 
     assert installed == expected
@@ -381,8 +381,8 @@ def _preflight_loads(checkout: Path, shell: dict[str, str]) -> tuple[str, str | 
     """The env file preflight loaded for this shell, and the ``ANTHROPIC_BASE_URL`` it left in the environment."""
     env = {key: value for key, value in _caller_env(checkout, shell).items() if not key.startswith("ANTHROPIC_")}
     with mock.patch.dict(os.environ, env, clear=True):
-        preflight_env._load_dotenv_fallback()
-        outcome = preflight_env._load_kernel_agent_env_fallback()
+        preflight_env.load_dotenv_fallback()
+        outcome = preflight_env.load_kernel_agent_env_fallback()
         return outcome["detail"]["env_file"], os.environ.get("ANTHROPIC_BASE_URL")
 
 
@@ -648,9 +648,9 @@ def test_a_planted_env_file_is_refused_by_every_reader(tmp_path, sessions, capsy
     )
     caller = {key: value for key, value in _caller_env(checkout, shell).items() if not key.startswith("ANTHROPIC_")}
     with mock.patch.dict(os.environ, caller, clear=True):
-        preflight_env._load_dotenv_fallback()
+        preflight_env.load_dotenv_fallback()
         with pytest.raises(SystemExit) as preflight:
-            preflight_env._load_kernel_agent_env_fallback()
+            preflight_env.load_kernel_agent_env_fallback()
         preflight_loaded = os.environ.get("ANTHROPIC_BASE_URL"), os.environ.get("GEAK_E2E_RUNNER")
     preflight_err = capsys.readouterr().err
 
@@ -738,7 +738,7 @@ def _hyperloom_candidate(cwd: Path, env: dict[str, str]) -> tuple[str | None, st
     """Preflight's env file for this shell as is, and after ``hyperloom``'s own entry point made it absolute."""
     with mock.patch.dict(os.environ, env, clear=True):
         os.chdir(cwd)
-        preflight_env._load_dotenv_fallback()
+        preflight_env.load_dotenv_fallback()
         as_exported = preflight_env._kernel_agent_env_candidate()
         with mock.patch.object(cli, "_build_parser", side_effect=_Parsed), pytest.raises(_Parsed):
             cli.main([])
@@ -816,7 +816,7 @@ def test_preflight_loads_the_file_install_wrote_for_a_relative_workspace(tmp_pat
         os.chdir(base)
         with mock.patch.object(cli, "_build_parser", side_effect=_Parsed), pytest.raises(_Parsed):
             cli.main([])
-        outcome = preflight_env._load_kernel_agent_env_fallback()
+        outcome = preflight_env.load_kernel_agent_env_fallback()
         loaded = os.environ.get("ANTHROPIC_BASE_URL")
 
     assert outcome["detail"]["env_file"] == str(_private_env_file(f"{base}/ud/runtime"))

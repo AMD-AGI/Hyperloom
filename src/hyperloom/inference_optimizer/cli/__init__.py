@@ -68,7 +68,7 @@ from .multi_node import (
     _prepare_multi_node_state as _prepare_multi_node_state,
     refuse_pd_resume_server_args,
 )
-from .model_catalog import _resolve_models_for_run
+from hyperloom.common.preflight.model_catalog import resolve_models_for_run
 from .launch_shape import (
     _export_operator_launch_shape,
     _launch_pins,
@@ -795,7 +795,7 @@ async def _prepare_run(args: argparse.Namespace) -> _ProviderIntent:
     )
     # Model resolution makes blocking LLM calls; the subscription-token client refuses to run inside this loop.
     await asyncio.to_thread(
-        _resolve_models_for_run,
+        resolve_models_for_run,
         args,
         resolved_urls,
         claude_follows_codex=claude_follows_codex,

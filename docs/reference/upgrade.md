@@ -160,6 +160,21 @@ Importing a removed name fails with `ImportError`.
   and its manifest fingerprint's `sockets` (in `session_breakdown.json`) is
   always empty.
 
+### Required: the preflight modules moved out of `hyperloom.inference_optimizer.cli`
+
+`hyperloom.inference_optimizer.cli.preflight_env`, `.credentials` and
+`.model_catalog` are now `hyperloom.common.preflight.preflight_env`,
+`.credentials` and `.model_catalog`, so `hyperloom-multibranch` runs the same
+checks without importing the optimize entry point. The old paths fail with
+`ImportError`. The functions and constants another module used lost their
+leading underscore: `load_dotenv_fallback`, `load_kernel_agent_env_fallback`,
+`derive_runtime_paths`, `normalize_legacy_deepseek_env`, `provider_only_mode`,
+`restore_provider_only_mode`, `PROVIDER_FALLBACK_KEYS`,
+`ANTHROPIC_FALLBACK_KEYS`, `validate_credentials`, `resolve_llm_endpoints`,
+`reset_claude_config_to_upstream`, `sync_geak_config_endpoint`,
+`is_stale_proxy_url` and `resolve_models_for_run`. What `hyperloom optimize`
+prints and its exit codes are unchanged.
+
 ### Required: an enablement no longer writes replay scripts, a replay recipe or a byte snapshot
 
 A session that enabled a combo no longer writes

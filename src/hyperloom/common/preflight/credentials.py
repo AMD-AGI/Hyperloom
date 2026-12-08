@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Pre-launch LLM credential, endpoint, and agent-runtime validation for the ``optimize`` CLI."""
+"""Pre-launch LLM credential and endpoint validation."""
 
 from __future__ import annotations
 
@@ -78,7 +78,7 @@ def _sync_geak_config_base_url(geak_config_path: str, base_url: str) -> bool:
     return True
 
 
-def _sync_geak_config_endpoint() -> None:
+def sync_geak_config_endpoint() -> None:
     """A supplied GEAK_CONFIG yaml may carry its own endpoint; sync it so an override reaches GEAK."""
     geak_cfg = os.environ.get("GEAK_CONFIG", "").strip()
     geak_url = os.environ.get("GEAK_BASE_URL", "").strip()
@@ -91,7 +91,7 @@ def _has_claude_oauth_token() -> bool:
     return bool(os.environ.get(CLAUDE_OAUTH_TOKEN_ENV, "").strip())
 
 
-def _is_stale_proxy_url(value: str | None) -> bool:
+def is_stale_proxy_url(value: str | None) -> bool:
     """Return true for the retired local llm-proxy endpoint."""
     if not value:
         return False
@@ -106,7 +106,7 @@ def _is_stale_proxy_url(value: str | None) -> bool:
         return False
 
 
-def _resolve_llm_endpoints() -> tuple[str, str]:
+def resolve_llm_endpoints() -> tuple[str, str]:
     """Resolve ``(anthropic_base_url, openai_base_url)`` for split entrypoints."""
     openai_url = os.environ.get("OPENAI_BASE_URL", "").strip()
     anthropic_url = os.environ.get("ANTHROPIC_BASE_URL", "").strip()
@@ -118,7 +118,7 @@ def _resolve_llm_endpoints() -> tuple[str, str]:
     return anthropic_url, openai_url
 
 
-def _reset_claude_config_to_upstream(primary_api_key: str, anthropic_base_url: str) -> None:
+def reset_claude_config_to_upstream(primary_api_key: str, anthropic_base_url: str) -> None:
     """Point ``~/.claude/config.json`` ``customApiUrl`` at the upstream gateway."""
     import json as _json
 
@@ -270,13 +270,13 @@ def _warn_on_oauth_widened_provider_shape() -> None:
     )
 
 
-def _validate_credentials() -> None:
+def validate_credentials() -> None:
     """Fail fast when no usable LLM endpoint/key is configured."""
     _reject_cross_provider_pairing()
     _warn_on_shadowed_oauth_token()
     _warn_on_oauth_against_a_foreign_endpoint()
     _warn_on_oauth_widened_provider_shape()
-    anthropic_url, openai_url = _resolve_llm_endpoints()
+    anthropic_url, openai_url = resolve_llm_endpoints()
     if (anthropic_url and has_anthropic_credential()) or (openai_url and os.environ.get("OPENAI_API_KEY")):
         return
 

@@ -52,24 +52,24 @@ from .framework_probe import (
 from .geak_binaries import check_geak_binaries
 from .install_event import InstallStep, _begin_install_event, _record_install_step, _run_install_step
 from .ir3_probe import run_ir3_probe_script
-from .preflight_env import (
-    _ANTHROPIC_FALLBACK_KEYS,
-    _PROVIDER_FALLBACK_KEYS,
-    _derive_runtime_paths,
-    _load_dotenv_fallback,
-    _load_kernel_agent_env_fallback,
-    _normalize_legacy_deepseek_env,
-    _provider_only_mode,
-    _restore_provider_only_mode,
+from hyperloom.common.preflight.preflight_env import (
+    ANTHROPIC_FALLBACK_KEYS,
+    PROVIDER_FALLBACK_KEYS,
+    derive_runtime_paths,
+    load_dotenv_fallback,
+    load_kernel_agent_env_fallback,
+    normalize_legacy_deepseek_env,
+    provider_only_mode,
+    restore_provider_only_mode,
 )
 from .server_args import validate_server_args
 
-from .credentials import (
-    _is_stale_proxy_url,
-    _resolve_llm_endpoints,
-    _reset_claude_config_to_upstream,
-    _sync_geak_config_endpoint,
-    _validate_credentials,
+from hyperloom.common.preflight.credentials import (
+    is_stale_proxy_url,
+    resolve_llm_endpoints,
+    reset_claude_config_to_upstream,
+    sync_geak_config_endpoint,
+    validate_credentials,
 )
 from ..session.paths import (
     DEFAULT_SESSION_DIR,
@@ -574,7 +574,7 @@ def _finish_install_event(event: dict[str, Any], *, args: argparse.Namespace, ru
 
 def _export_llm_endpoints() -> tuple[str, str]:
     """Resolve and export the Anthropic and OpenAI base URLs; at least one is non-empty after credential validation."""
-    anthropic_url, openai_url = _resolve_llm_endpoints()
+    anthropic_url, openai_url = resolve_llm_endpoints()
     # A subscription token needs no endpoint: the Claude CLI knows where to go.
     skip_anthropic_export = (
         not os.environ.get("ANTHROPIC_BASE_URL", "").strip()
@@ -592,13 +592,13 @@ def _export_llm_endpoints() -> tuple[str, str]:
             print(f"Preflight: {var} {prev or '<unset>'} -> {want} (resolved endpoint)")
     # Claude CLI primary key: Anthropic-side credentials only, and only the synthesizable subset so a subscription
     # token never lands in config.json.
-    _reset_claude_config_to_upstream(anthropic_synthesizable_key(), anthropic_url)
+    reset_claude_config_to_upstream(anthropic_synthesizable_key(), anthropic_url)
     if anthropic_url and not openai_url and not os.environ.get("GEAK_CLAUDE_MODEL"):
         geak_claude_model = os.environ.get("CLAUDE_MODEL", "").strip() or DEFAULT_CLAUDE_MODEL
         os.environ["GEAK_CLAUDE_MODEL"] = geak_claude_model
         print(f"Preflight: GEAK_CLAUDE_MODEL <unset> -> {geak_claude_model} (GEAKv4 Claude workflow)")
     _export_gateway_alias(openai_url)
-    _sync_geak_config_endpoint()
+    sync_geak_config_endpoint()
     return anthropic_url, openai_url
 
 
@@ -615,7 +615,7 @@ def _export_gateway_alias(gateway_url: str) -> None:
         if current and current != gateway_url:
             # A genuine operator override is preserved, but a leftover install-time proxy is unreachable and
             # force-rewritten.
-            if _is_stale_proxy_url(current):
+            if is_stale_proxy_url(current):
                 os.environ[alias] = gateway_url
                 print(
                     f"Preflight: {alias} {current} -> {gateway_url} "
@@ -677,17 +677,17 @@ def _normalize_preflight_env(args: argparse.Namespace, install_event: dict[str, 
         install_event,
         step_id="load_dotenv",
         category="normalize",
-        action=_load_dotenv_fallback,
+        action=load_dotenv_fallback,
     )
     # ``.env`` is operator configuration, so both the single-provider intent and the restore baseline are taken after
     # it loads.
-    provider_mode = _provider_only_mode()
-    provider_snapshot = {key: os.environ.get(key) for key in (*_PROVIDER_FALLBACK_KEYS, *_ANTHROPIC_FALLBACK_KEYS)}
+    provider_mode = provider_only_mode()
+    provider_snapshot = {key: os.environ.get(key) for key in (*PROVIDER_FALLBACK_KEYS, *ANTHROPIC_FALLBACK_KEYS)}
     _run_install_step(
         install_event,
         step_id="load_kernel_agent_env",
         category="normalize",
-        action=_load_kernel_agent_env_fallback,
+        action=load_kernel_agent_env_fallback,
     )
     if framework_arg := getattr(args, "framework", None):
         os.environ["FRAMEWORK"] = framework_arg.strip().lower()
@@ -697,13 +697,13 @@ def _normalize_preflight_env(args: argparse.Namespace, install_event: dict[str, 
         category="check",
         action=lambda: _validate_explicit_server_limits(args),
     )
-    _derive_runtime_paths()
-    _restore_provider_only_mode(provider_mode, provider_snapshot)
+    derive_runtime_paths()
+    restore_provider_only_mode(provider_mode, provider_snapshot)
     _run_install_step(
         install_event,
         step_id="normalize_legacy_deepseek_env",
         category="normalize",
-        action=_normalize_legacy_deepseek_env,
+        action=normalize_legacy_deepseek_env,
     )
     # After the legacy normalization, which can create the credentials a header references.
     expand_custom_header_env_refs()
@@ -713,7 +713,7 @@ def _normalize_preflight_env(args: argparse.Namespace, install_event: dict[str, 
         install_event,
         step_id="validate_credentials",
         category="check",
-        action=_validate_credentials,
+        action=validate_credentials,
         detail={"exit_code": 0},
     )
 

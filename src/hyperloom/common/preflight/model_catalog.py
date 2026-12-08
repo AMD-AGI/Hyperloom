@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import argparse
-import logging
 import os
 import sys
 import time
@@ -21,8 +20,6 @@ from .credentials import (
     _CATALOG_RETRY_DELAYS_SEC,
 )
 
-
-log = logging.getLogger("hyperloom.inference_optimizer.cli")
 
 # Per-attempt read timeout for the gateway /models catalog probe.
 try:
@@ -336,7 +333,7 @@ def _validate_and_resolve_claude_model(
     raise SystemExit(2)
 
 
-def _resolve_models_for_run(
+def resolve_models_for_run(
     args: argparse.Namespace,
     resolved_urls: tuple[str, str],
     *,
