@@ -146,6 +146,10 @@ it.
   from that interpreter's venv first; an orchestrator venv that also had
   `amd-aiter` used to win, so a patch invalidated the wrong JIT modules.
   `VLLM_VENV_ROOT` is no longer read for either.
+- **The recorded framework version and the provenance fingerprint read one
+  pin.** `FRAMEWORK_VERSION` / `--framework-version` reaches the fingerprint,
+  and `SGLANG_VERSION` / `VLLM_VERSION` reach `framework_version`, so a KB
+  recipe and its provenance no longer name different versions of one run.
 - **A GPU specialist leased a card other than 0 sees its card.** Its
   `HIP_VISIBLE_DEVICES` / `CUDA_VISIBLE_DEVICES` named the physical card,
   which indexes past the one device `ROCR_VISIBLE_DEVICES` leaves it, so it

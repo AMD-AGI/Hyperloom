@@ -578,3 +578,17 @@ def test_an_explicit_stamp_still_outranks_the_derivation():
     )
 
     assert patch_lever_kind({"lever_kind": "upstream_pr", "extra_server_args": "--x"}) == LEVER_UPSTREAM_PR
+
+
+def test_the_fingerprint_and_the_recorded_framework_version_read_one_pin(monkeypatch):
+    """FRAMEWORK_VERSION, which --framework-version sets, beats a framework's own <FW>_VERSION in both."""
+    from hyperloom.inference_optimizer.recipe_snapshot_constants import detect_framework_version
+
+    env = {"FRAMEWORK": "sglang", "FRAMEWORK_VERSION": "0.5.9", "SGLANG_VERSION": "0.5.1", "VLLM_VERSION": "0.21.0"}
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+
+    fingerprint = _prov.detect_stack_fingerprint(env, probe=False)
+    assert (fingerprint["sglang"], fingerprint["vllm"]) == ("0.5.9", "0.21.0")
+    assert detect_framework_version("sglang") == "0.5.9"
+    assert detect_framework_version("vllm") == "0.21.0"

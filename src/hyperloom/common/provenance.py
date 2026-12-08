@@ -107,11 +107,21 @@ def _read_first_line(path: Path) -> str:
     return ""
 
 
+def pinned_framework_version(env: Mapping[str, str], framework: str) -> str:
+    """The version pinned for ``framework``: ``FRAMEWORK_VERSION`` when it is the session's (``FRAMEWORK``), then its
+    own ``<FW>_VERSION``; ``""`` for no pin."""
+    name = framework.strip().lower()
+    session = (_env_first(env, "FRAMEWORK") or "").strip().lower()
+    names = ("FRAMEWORK_VERSION",) if name and session == name else ()
+    return _env_first(env, *names, *_STACK_FINGERPRINT_ENVS.get(name, ())) or ""
+
+
 def detect_stack_fingerprint(env: Mapping[str, str], *, probe: bool = True) -> dict[str, str]:
-    """Best-effort stack fingerprint: env -> rocm marker -> installed pkg."""
+    """Best-effort stack fingerprint: env -> rocm marker -> installed pkg. A framework's pin is
+    :func:`pinned_framework_version`, the one ``framework_version`` reads too."""
     out: dict[str, str] = {}
-    for component, env_vars in _STACK_FINGERPRINT_ENVS.items():
-        val = _env_first(env, *env_vars) or ""
+    for component in _STACK_FINGERPRINT_ENVS:
+        val = pinned_framework_version(env, component)
         if not val and probe and component == "rocm":
             for marker in ("/opt/rocm/.info/version", "/opt/rocm/.info/version-utils"):
                 v = _read_first_line(Path(marker))
@@ -350,6 +360,7 @@ __all__ = [
     "server_args_hash",
     "detect_stack_fingerprint",
     "framework_distribution_version",
+    "pinned_framework_version",
     "detect_code_revision",
     "detect_image",
 ]

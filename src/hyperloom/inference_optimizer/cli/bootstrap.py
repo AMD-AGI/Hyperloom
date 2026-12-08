@@ -95,10 +95,9 @@ def _requested_framework(args: Any) -> str:
 
 
 def resolve_framework_version(args: argparse.Namespace) -> str:
-    """Resolve ``framework_version``: --framework-version > $FRAMEWORK_VERSION > auto-detect > ""."""
-    explicit = (getattr(args, "framework_version", None) or "").strip() or (
-        os.environ.get("FRAMEWORK_VERSION", "") or ""
-    ).strip()
+    """Resolve ``framework_version``: --framework-version > the pinned or detected one (``detect_framework_version``)
+    > ""."""
+    explicit = (getattr(args, "framework_version", None) or "").strip()
     if explicit:
         return explicit
     framework = _requested_framework(args)

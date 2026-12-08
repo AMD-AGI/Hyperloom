@@ -548,6 +548,14 @@ inside that slice.
   a generated tuner script pins its own card only when it inherits no HIP or
   CUDA mask.
 
+### Recommended: one framework-version pin
+
+`FRAMEWORK_VERSION` (which `--framework-version` sets) now also names the
+session framework's version in the provenance stack fingerprint, and
+`SGLANG_VERSION` / `SGL_VERSION` / `VLLM_VERSION` now also name the recorded
+`framework_version` when neither is given, so the two no longer disagree. Drop
+a stale `<FW>_VERSION` export that names another version.
+
 ### Required: `HYPERLOOM_GFX_ARCH` is the session's gfx target; `GFX_ARCH` is gone
 
 `HYPERLOOM_GFX_ARCH` used to reach only provenance, the platform fingerprint
