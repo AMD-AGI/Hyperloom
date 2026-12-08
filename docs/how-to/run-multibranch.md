@@ -336,7 +336,7 @@ It differs from `final-only`, which is still the way to finish such a session:
   `rebuilt offline from the session directory: the outcome of CLOSE's exports was not recorded`, which is how a reader tells a rebuilt
   breakdown from CLOSE's; `metadata.session.image` and `node_name` are `null`, as only the process that ran the
   session was given them (`claw_session_id` and `code_revision` come from the manifest). `conc_sweep_summary` is
-  carried when the session's sweep left its summary. The dashboard is not rebuilt.
+  carried when the session's sweep left its summary.
 - **The report** of a session that left none says `stop_reason: killed`, `final: null`, `exports_status: pending` and
   `exports: null`, which is what `final-only`, `run --resume` and a hosted restart already take such a session for,
   so they treat the directory as they did before the rebuild. A report CLOSE wrote before its exports (`pending`) keeps
