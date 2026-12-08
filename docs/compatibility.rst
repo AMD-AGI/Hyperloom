@@ -49,7 +49,7 @@ The following table lists the minimum requirements for running Hyperloom.
 +---------------------+--------------------------------------------------------+
 | Python              | >= 3.10                                                |
 +---------------------+--------------------------------------------------------+
-| Inference Framework | SGLang (>= 0.5.12), vLLM (>= 0.21.0),                  |
+| Inference Framework | SGLang (>= 0.5.14), vLLM (>= 0.21.0),                  |
 |                     | ATOM (preinstalled or setup-installed; see below),     |
 |                     | llama.cpp (built from your checkout; see below),       |
 |                     | plus ``custom``                                        |
