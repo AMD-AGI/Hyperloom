@@ -279,17 +279,16 @@ def ready_timeout_sec(boot_budget_sec: float | None) -> int:
     return max(READY_TIMEOUT_SEC, math.ceil(boot_budget_sec) + READY_MARGIN_SEC)
 
 
-def _guard(
-    server: ServerConfig,
-    server_flags: ServerFlags,
-    model: str,
-    spec: FrameworkFacts,
-    boot_budget_sec: float | None,
-    gpu_assignment: str | None,
-) -> tuple[tuple[str, ...], dict[str, EnvValue]]:
+def _guard_args(server: ServerConfig, server_flags: ServerFlags, model: str) -> tuple[str, ...]:
     args = [server_flags.model, model, *server_flags.address(server.host, server.port)]
     if server_flags.served_model_name is not None:
         args += [server_flags.served_model_name, server.served_model_name]
+    return tuple(args)
+
+
+def _guard_env(
+    server: ServerConfig, spec: FrameworkFacts, boot_budget_sec: float | None, gpu_assignment: str | None
+) -> dict[str, EnvValue]:
     env: dict[str, EnvValue] = {
         GPU_MASK_ENV: ",".join(map(str, server.gpus)),
         HIP_MASK_ENV: ",".join(map(str, range(len(server.gpus)))),
@@ -301,7 +300,7 @@ def _guard(
     if spec.crash_dump_env is not None:
         # A round's processes write no core dump (``runtime.process``): the wait would only hold the round's cards.
         env[spec.crash_dump_env] = "0"
-    return tuple(args), env
+    return env
 
 
 def _entrypoint_refusal(base: BaseLaunch, framework: Framework, command: ServerCommand) -> Refusal | None:
@@ -348,18 +347,13 @@ def compose(config: SuiteConfig, base: BaseLaunch, facts: RoundFacts) -> Launch 
         composer.add_args(base.golden_al.args, LayerSource.GOLDEN)
         composer.set_env(base.golden_al.env, LayerSource.GOLDEN)
     try:
-        guard_args, guard_env = _guard(
-            server,
-            server_flags,
-            spec.served_model(server.model_path),
-            spec,
-            config.deadlines.boot_budget_sec,
-            facts.gpu_assignment,
-        )
+        model = spec.served_model(server.model_path)
     except ModelFileError as error:
         return Refusal(FailedStep.CONFIG_INVALID, LayerSource.GUARD, str(error))
-    composer.add_args(guard_args, LayerSource.GUARD)
-    composer.set_env(guard_env, LayerSource.GUARD)
+    composer.add_args(_guard_args(server, server_flags, model), LayerSource.GUARD)
+    composer.set_env(
+        _guard_env(server, spec, config.deadlines.boot_budget_sec, facts.gpu_assignment), LayerSource.GUARD
+    )
     composer.apply_runner(server.runner, spec.metrics_flag if config.telemetry.kv else None)
     if facts.profiler is not None:
         composer.apply_delta(facts.profiler, LayerSource.PROFILE)

@@ -507,6 +507,8 @@ _VLLM_STYLE_EP_SWITCH = "--enable-expert-parallel"
 _TENSOR_PARALLEL_SIZE = "--tensor-parallel-size"
 SGLANG_PROFILER_DIR_ENV = "SGLANG_TORCH_PROFILER_DIR"
 _SGLANG_SERVER_MODULE = "sglang.launch_server"
+#: The section of each model loom-serve's ``/v1/status`` lists that reports its preparation.
+_LOOM_STATUS_SECTION = "loom"
 
 _FACTS: dict[Framework, FrameworkFacts] = {
     Framework.SGLANG: FrameworkFacts(
@@ -632,7 +634,12 @@ _FACTS: dict[Framework, FrameworkFacts] = {
         model_document="deployment.json",
         # A package it cannot prepare leaves it up with /health at 503 and nothing in its log.
         prepare_status=PrepareStatus(
-            "/v1/status", "data", ("id",), ("loom", "registration"), "failed", ("loom", "error", "message")
+            "/v1/status",
+            "data",
+            ("id",),
+            (_LOOM_STATUS_SECTION, "registration"),
+            "failed",
+            (_LOOM_STATUS_SECTION, "error", "message"),
         ),
     ),
     Framework.XDIT: FrameworkFacts(kind=FrameworkKind.SCRIPTABLE, python_package="xfuser"),
