@@ -7,6 +7,7 @@ adapter with a branch's spec. It imports nothing of the autonomous session, so a
 does not need it."""
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import os
@@ -267,14 +268,12 @@ class LocalProcess:
         """SIGTERM the process group, SIGKILL it after 5 s; return once none of it is left, as the sandbox does."""
         if self._process.returncode is not None:
             return
-        os.killpg(self._process.pid, signal.SIGTERM)
-        for _ in range(100):
-            await asyncio.sleep(0.05)
-            try:
+        # The group can be reaped before asyncio sets ``returncode``, and can end between the probe and SIGKILL.
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(self._process.pid, signal.SIGTERM)
+            for _ in range(100):
+                await asyncio.sleep(0.05)
                 os.killpg(self._process.pid, 0)
-            except ProcessLookupError:
-                break
-        else:
             os.killpg(self._process.pid, signal.SIGKILL)
         await self._process.wait()
 
