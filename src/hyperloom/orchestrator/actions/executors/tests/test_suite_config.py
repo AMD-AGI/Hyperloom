@@ -348,12 +348,12 @@ def _profile_point(framework: str, **envs: str) -> dict:
 
 
 def test_a_sglang_profile_point_opens_the_window_its_start_body_bounds() -> None:
-    body = {"shape_discovery": True, "detailed_annotations": True, "start_step": 40, "num_steps": 16}
+    body = {"detailed_annotations": True, "start_step": 40, "num_steps": 16}
     config = suite_config(_profile_point("sglang", PROFILE_EXTRA_BODY=json.dumps(body)), _base("sglang"), _settings())
 
     profile = config.profile
     assert (profile.enabled, profile.num_prompts, profile.delay_iters, profile.max_iters) == (True, 96, 40, 16)
-    assert profile.start_body == {"shape_discovery": True, "detailed_annotations": True}
+    assert profile.start_body == {"detailed_annotations": True}
     assert {"PROFILE", "PROFILE_EXTRA_BODY"}.isdisjoint(config.server.user.env_set)
     assert SuiteConfig.from_document(json.loads(json.dumps(config.to_document()))) == config
 

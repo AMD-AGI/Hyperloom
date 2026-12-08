@@ -98,7 +98,11 @@ def test_the_server_compiles_into_the_tests_own_directory_and_the_next_test_load
 
 #: One source of FlyDSL's own and one of aiter's, whose key covers the patch: ``test_key`` enumerates every covered path.
 @pytest.mark.parametrize(("package", "path"), [COVERED[0], COVERED[1]], ids=["flydsl", "aiter"])
-def test_a_patch_to_a_source_of_a_launch_gets_a_key_of_its_own_and_never_publishes(rig, package, path) -> None:
+def test_a_patch_to_a_source_of_a_launch_gets_a_key_of_its_own_and_adds_only_under_its_patch_trees_key(
+    rig, package, path
+) -> None:
+    """A launch is stored as a pickle, which runs code when it is loaded: a patched test adds its launches under a key
+    of its own patch tree, which only a test carrying the same patch reads."""
     base_run_manifest, _, base_run = rig.run("base", _arm(rig))
     rig.publish(base_run, base_run_manifest)
 
@@ -107,12 +111,14 @@ def test_a_patch_to_a_source_of_a_launch_gets_a_key_of_its_own_and_never_publish
 
     assert len({_keys(base_run_manifest)["flydsl"], _keys(one)["flydsl"], _keys(two)["flydsl"]}) == 3
     assert _states(one)["flydsl"] == "miss", "the baseline's launches are not given to it"
-    assert _kind(one, "flydsl").contribution is None and not (one_run / "out" / "jit-cache" / "flydsl").exists()
-    assert "jit cache: flydsl is read only in this test" in status["message"]
-    assert rig.publish(one_run, one) == (2 if package == "aiter" else 0), (
-        "the aiter key covers an aiter patch, no other"
-    )
-    assert not (rig.store.root / "snapshots" / "flydsl" / _keys(one)["flydsl"]).exists()
+    assert _kind(one, "flydsl").contribution is not None
+    assert "flydsl is read only" not in status["message"]
+    rig.publish(one_run, one)
+    stored = {entry.name for entry in (rig.store.root / "snapshots" / "flydsl").iterdir()}
+    assert _keys(one)["flydsl"] not in stored and len(stored) == 2, "the baseline's key and the patch tree's own"
+    again, _, _ = rig.run("again", _arm(rig, roots=_patch(rig, package, path)))
+    assert _states(again)["flydsl"] == "hit" and _keys(again)["flydsl"] in stored - {_keys(base_run_manifest)["flydsl"]}
+    assert _SeeingGrid.seen[-1]["found"] == {FLYDSL_LAUNCH: "file"}
 
 
 def test_a_patch_elsewhere_is_given_the_baselines_launches_and_adds_none(rig) -> None:

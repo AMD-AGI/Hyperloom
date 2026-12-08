@@ -32,7 +32,7 @@ CLOSE_BUDGET_SECONDS = 8.0
 class _LongAnalysis:
     """A tool whose child (with a grandchild of its own) runs for a long time, in a worker thread."""
 
-    name = "tracelens"
+    name = "trace"
 
     async def run(self, request: ToolRequest, workdir: Path) -> ToolOutput:
         script = f"sleep {LIFETIME_SECONDS} & echo $! > {workdir / GRANDCHILD}; echo $$ > {workdir / CHILD}; wait"
@@ -61,7 +61,7 @@ async def _pids(workdir: Path) -> tuple[int, int]:
 async def test_close_cancels_a_running_analysis_and_ends_its_child_processes(tmp_path: Path) -> None:
     rig = build(tmp_path, tools=lambda blackboard: ToolJobs([_LongAnalysis()], blackboard, tmp_path / "tool-results"))
     await rig.toolbox.start()
-    job_id = rig.toolbox.submit_tool(ToolRequest("tracelens", "b1", {"trace_input": "t"}))
+    job_id = rig.toolbox.submit_tool(ToolRequest("trace", "b1", {"trace_input": "t"}))
     child, grandchild = await _pids(tmp_path / "tool-results" / job_id)
     assert _running(child) and _running(grandchild)
 
@@ -83,7 +83,7 @@ async def test_close_waits_for_the_children_of_a_job_cancelled_earlier(tmp_path:
 
     rig = build(tmp_path, tools=make)
     await rig.toolbox.start()
-    job_id = rig.toolbox.submit_tool(ToolRequest("tracelens", "b1", {"trace_input": "t"}))
+    job_id = rig.toolbox.submit_tool(ToolRequest("trace", "b1", {"trace_input": "t"}))
     child, grandchild = await _pids(tmp_path / "tool-results" / job_id)
 
     await rig.toolbox.cancel_branch("b1")
@@ -99,4 +99,4 @@ async def test_a_closed_toolbox_starts_no_further_tool_job(tmp_path: Path) -> No
     await rig.toolbox.start()
     await rig.toolbox.close()
     with pytest.raises(InvalidRequest, match="closed"):
-        rig.toolbox.submit_tool(ToolRequest("tracelens", "b1", {"trace_input": "t"}))
+        rig.toolbox.submit_tool(ToolRequest("trace", "b1", {"trace_input": "t"}))

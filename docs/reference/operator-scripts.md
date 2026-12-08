@@ -104,9 +104,7 @@ The script emits a JSON object of event categories and counts.
 ```json
 {
   "delegated:kernel_optimization:succeeded": 7,
-  "delegated:tracelens_analysis:succeeded": 1,
   "kernel_request:kernel_optimization": 7,
-  "kernel_request:tracelens_analysis": 1,
   "kernel_response:kernel_optimization:KEEP": 3,
   "kernel_response:kernel_optimization:NEEDS_REVIEW": 4,
   "proposal:explore": 12,

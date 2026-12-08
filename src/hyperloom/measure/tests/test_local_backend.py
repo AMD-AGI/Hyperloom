@@ -18,7 +18,6 @@ import yaml
 
 from hyperloom_common.env import is_truthy
 from hyperloom.contracts.measurement import AccuracyValue, AttachmentRef
-from hyperloom.measure import farm as farm_module
 from hyperloom.measure import log_causes
 from hyperloom.measure import local
 from hyperloom.measure.local import LocalMeasurementBackend, TestCallRefused
@@ -33,7 +32,6 @@ from hyperloom.measure.tests.run_dirs import write_run_dir
 from hyperloom.orchestrator.actions.executors import (
     ORCHESTRATOR_CANCELLED_RETURNCODE,
     SESSION_TIME_EXHAUSTED_RETURNCODE,
-    PatchedServer,
     VariantResult,
 )
 from hyperloom.orchestrator.actions.executors._subprocess_kill import resolve_boot_budget_sec
@@ -1429,50 +1427,6 @@ def test_a_profile_test_puts_the_points_start_profile_body_in_the_process_enviro
 
     assert [seen["PROFILE_EXTRA_BODY"] for seen in grid.env_seen] == [body]
     assert "PROFILE_EXTRA_BODY" not in os.environ, "the test's environment is put back afterwards"
-
-
-def _vllm_profile_point(directory: Path) -> Path:
-    """A vLLM profile point rendered on another host whose vLLM took TraceLens's patch (a hosted app container)."""
-    point = _profile_point(directory)
-    config = yaml.safe_load(point.read_text())
-    config["benchmark"]["framework"] = "vllm"
-    config["benchmark"]["envs"]["EXTRA_VLLM_ARGS"] = (
-        "--profiler-config.capture_torch_profiler True --profiler-config.detailed_trace_annotation True"
-    )
-    point.write_text(yaml.safe_dump(config), encoding="utf-8")
-    return point
-
-
-def _host_copy(monkeypatch, tmp_path: Path) -> tuple[Path, list[str]]:
-    """This host's patched copy of the profiled framework, and the packages a copy was laid for."""
-    site = tmp_path / "tmp" / "hyperloom-tracelens" / "fw-0123" / "site"
-    laid: list[str] = []
-    monkeypatch.setattr(
-        farm_module, "ensure_patched_copy", lambda package, checkout: laid.append(package) or PatchedServer(site)
-    )
-    return site, laid
-
-
-def test_a_profile_asking_for_patched_profiler_fields_runs_this_hosts_patched_copy(grid, tmp_path, monkeypatch):
-    site, laid = _host_copy(monkeypatch, tmp_path)
-    _with_trace(grid)
-    point = _vllm_profile_point(tmp_path)
-    accepted = point.read_text()
-
-    _run(_call(tmp_path, point, kind="profile"))
-
-    assert laid == ["vllm"], "the copy is laid for the server's framework, never the installed one patched"
-    path = grid.configs[0]["benchmark"]["envs"]["PYTHONPATH"].split(os.pathsep)
-    assert path[-1] == str(site), "a point that names no copy gets this host's after what it inherits"
-    assert point.read_text() == accepted, "the accepted point is not rewritten"
-
-
-def test_a_profile_asking_for_patched_profiler_fields_on_an_unpatchable_vllm_is_refused(grid, tmp_path, monkeypatch):
-    monkeypatch.setattr(farm_module, "ensure_patched_copy", lambda package, checkout: None)
-
-    with pytest.raises(TestCallRefused, match="only TraceLens's patch adds, and the patch cannot be applied"):
-        _run(_call(tmp_path, _vllm_profile_point(tmp_path), kind="profile"))
-    assert grid.calls == []
 
 
 def test_a_test_that_does_not_profile_leaves_the_checkout_as_upstream_ships_it(grid, tmp_path):

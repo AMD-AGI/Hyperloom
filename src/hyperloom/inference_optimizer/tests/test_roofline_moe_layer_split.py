@@ -102,7 +102,7 @@ def _flash_meta(**over) -> rmm.ModelMeta:
 def _breakdown(meta):
     return rc.compute_roofline_from_perfmodel(
         meta=meta,
-        target=rc.ComputeTarget(card=MI355X_CARD, platform="mi355x", num_gpus=1, precision_tag="bf16"),
+        target=rc.ComputeTarget(card=MI355X_CARD, num_gpus=1, precision_tag="bf16"),
         shape=rc.DecodeShape(isl=1024, osl=128, concurrency=8),
     )
 

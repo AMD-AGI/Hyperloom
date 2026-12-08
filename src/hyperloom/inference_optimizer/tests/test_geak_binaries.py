@@ -267,7 +267,7 @@ def _checked_steps(monkeypatch, *, no_kernel: bool) -> list[str]:
     steps: list[str] = []
     monkeypatch.setattr(preflight, "_run_install_step", lambda _event, *, step_id, **_k: steps.append(step_id))
     monkeypatch.setattr(preflight, "_record_install_step", lambda *_a, **_k: None)
-    preflight._check_kernel_and_tracelens_clis(None, argparse.Namespace(no_kernel=no_kernel, enable_roofline=True))
+    preflight._check_kernel_clis(None, argparse.Namespace(no_kernel=no_kernel))
     return steps
 
 

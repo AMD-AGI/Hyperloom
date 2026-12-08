@@ -420,7 +420,6 @@ def _write_baseline_yaml_overrides(path: Path) -> None:
             "profiler": {
                 "torch_profiler": {"enabled": False},
                 "system_profiler": {"enabled": False},
-                "tracelens": {"enabled": False},
             },
             "gpu_selection": {"auto": False},
         },

@@ -12,8 +12,6 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from ._capture_shapes import is_capture_fragment
-from ._idle_gate import resolve_idle_pct_threshold
-from ._trace_gates import CHUNK_QUALITY_ALTERNATE_MARGIN, resolve_min_busy_ratio
 from ._trace_inputs import discover_trace_inputs
 from ._trace_reader import (
     _GRAPH_RECORDED_LAUNCH_COVERAGE_MAX,
@@ -61,12 +59,9 @@ def _ratio(num: float | None, den: float | None) -> float | None:
 
 
 def effective_thresholds() -> dict[str, Any]:
-    """Resolve the thresholds the shipping gates apply, through the gates' own resolvers."""
+    """The thresholds the trace reader applies."""
     return {
         "graph_launch_coverage_max": _GRAPH_RECORDED_LAUNCH_COVERAGE_MAX,
-        "idle_pct_threshold": resolve_idle_pct_threshold(),
-        "chunk_quality_min_busy_ratio": resolve_min_busy_ratio(),
-        "chunk_quality_alternate_margin": CHUNK_QUALITY_ALTERNATE_MARGIN,
         "trace_prefix_max_chars": _MAX_TRACE_PREFIX_CHARS,
         "event_max_chars": _MAX_EVENT_CHARS,
     }
@@ -76,8 +71,6 @@ def effective_thresholds() -> dict[str, Any]:
 
 
 def _role_of(path: Path, root: Path) -> str:
-    if "trace_split" in path.parts:
-        return "split_chunk"
     if is_capture_fragment(path, root):
         return "capture_sidecar"
     return "source"
@@ -104,8 +97,7 @@ def inventory(trace_dir: Path, trace_input: Path) -> dict[str, Any]:
         "selected_capture_fragment": is_capture_fragment(selected, trace_dir),
         "rank_count": len(ranks) if ranks else (1 if source_paths else 0),
         "file_count_by_role": {
-            role: sum(1 for c in candidates if c["role"] == role)
-            for role in ("source", "capture_sidecar", "split_chunk")
+            role: sum(1 for c in candidates if c["role"] == role) for role in ("source", "capture_sidecar")
         },
     }
 
@@ -159,9 +151,9 @@ def certify_capture_sidecars(
     """Measure whether the capture sidecars carry the operator metadata that graph attribution depends on.
 
     Nothing read these files before: the inventory classified them by name and counted them, and the only other
-    look was a substring count over the first couple of megabytes of the single heaviest one. When the
-    shape-discovery pass does not land, the kernels captured inside a CUDA graph cannot be attributed afterwards,
-    and that degradation left no measurement anywhere. This reports the coverage; it does not gate on it.
+    look was a substring count over the first couple of megabytes of the single heaviest one. When the capture
+    carries no operator shapes, the kernels captured inside a CUDA graph cannot be attributed afterwards, and that
+    degradation left no measurement anywhere. This reports the coverage; it does not gate on it.
     """
     ordered = sorted(paths)
     scanned = [_scan_capture_sidecar(p) for p in ordered[: max(0, limit)]]
@@ -259,17 +251,17 @@ def build_verdict(
         blocking.append("selected file is a CUDA-graph capture sidecar")
     if not blocking and not health.attributed_pct:
         blocking.append("correlation chain resolves no kernel to an op")
-    tracelens_ok = not blocking
+    analysable = not blocking
 
     # Taken from the reader rather than recomputed from the raw ratio, because the ratio alone cannot tell an
     # under-recorded graph capture from a trace that never used graphs.
     valid = health.graph_under_recorded is False
-    if tracelens_ok and health.graph_under_recorded:
+    if analysable and health.graph_under_recorded:
         warnings.append(
             "graph launches are under-recorded, so a decode conclusion drawn from this "
             "trace would be wrong even though the analysis runs clean"
         )
-    silently_wrong = tracelens_ok and not valid
+    silently_wrong = analysable and not valid
     # A restatement of the answers above on one ordered scale, so a fleet-wide query can rank outcomes without
     # re-deriving the precedence. ``silently_wrong`` outranks a plain warning: an analysis that runs clean and
     # concludes wrongly is worse than one that announces its own doubt.
@@ -282,7 +274,7 @@ def build_verdict(
     else:
         severity = "ok"
     return {
-        "usable_by": ["tracelens"] if tracelens_ok else [],
+        "usable_by": ["trace_digest"] if analysable else [],
         "decode_conclusions_valid": valid,
         "silently_wrong": silently_wrong,
         "severity": severity,

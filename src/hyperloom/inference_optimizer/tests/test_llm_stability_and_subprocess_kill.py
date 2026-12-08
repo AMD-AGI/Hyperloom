@@ -175,9 +175,9 @@ async def test_a_kernel_tool_keeps_reporting_while_its_child_works(monkeypatch, 
 
 
 def test_a_tool_is_named_after_the_module_it_runs():
-    """``kernel_tool:tracelens_analysis`` is what an operator has to recognize."""
-    cmd = [sys.executable, "-m", "hyperloom.orchestrator.trace_analysis.tracelens_analysis", "--x"]
-    assert _tool_label(cmd) == "tracelens_analysis"
+    """``kernel_tool:geak_runner`` is what an operator has to recognize."""
+    cmd = [sys.executable, "-m", "hyperloom.orchestrator.kernel.geak_runner", "--x"]
+    assert _tool_label(cmd) == "geak_runner"
     assert _tool_label(["ls", "-l"]) == "ls"
     assert _tool_label([]) == "subprocess"
 

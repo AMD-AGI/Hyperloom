@@ -141,19 +141,6 @@ def _restore_provider_only_mode(provider_mode: str, snapshot: dict[str, str | No
             os.environ[key] = original
 
 
-def _is_placeholder_tracelens_path(value: str) -> bool:
-    """Treat unedited .env.template placeholders as unset."""
-    stripped = value.strip()
-    if stripped in ("", "\\"):
-        return True
-    low = stripped.lower()
-    if "/path/to/" in low or "path/to/your" in low:
-        return True
-    if "<" in stripped and ">" in stripped:
-        return True
-    return False
-
-
 _HOST_PYTHON_ENV_KEYS = frozenset({"PYTHON", "VIRTUAL_ENV", "INFERENCE_OPTIMIZER_FORCE_PYTHON"})
 
 # Paths install.sh derives from USER_DATA_PATH. The checkout's .env is shared by every session run from it, so when the
@@ -236,9 +223,6 @@ def _load_dotenv_fallback() -> dict[str, Any]:
                 f"as {elsewhere}",
                 file=sys.stderr,
             )
-    for key in ("TRACELENS_ROOT", "TRACELENS_INTERNAL_ROOT"):
-        if key in parsed and _is_placeholder_tracelens_path(parsed[key]):
-            del parsed[key]
     safe_vars = _allowed_dotenv_vars(env_file, parsed)
     if os.environ.get("USER_DATA_PATH", "").strip():
         safe_vars = {key: value for key, value in safe_vars.items() if key not in _WORKSPACE_DERIVED_ENV_KEYS}
@@ -405,8 +389,6 @@ def _derive_runtime_paths() -> None:
             _prepend_path("PYTHONPATH", str(candidate))
 
 
-_KERNEL_AGENT_PATH_VARS: tuple[str, ...] = ("TRACELENS_ROOT",)
-
 _SHELL_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
@@ -449,27 +431,6 @@ def _parse_env_assignments(text: str) -> dict[str, str]:
                 raise ValueError(f"Invalid quoted environment assignment for {key}: {exc}") from exc
         out.setdefault(key, value)
     return out
-
-
-def _correct_kernel_agent_path_vars(file_vars: dict[str, str], env_path: Path) -> list[str]:
-    """Overwrite invalid inherited path-class vars with the env file's value."""
-    corrected: list[str] = []
-    for key in _KERNEL_AGENT_PATH_VARS:
-        file_val = file_vars.get(key)
-        if not file_val or not Path(file_val).is_dir():
-            continue
-        current = os.environ.get(key, "")
-        if current == file_val or (current and Path(current).is_dir()):
-            continue
-        print(
-            f"Preflight: WARNING — {key}={current or '(unset)'} does not point "
-            f"at an existing checkout; correcting to {file_val} from {env_path} "
-            f"(installer-written value wins for path vars).",
-            file=sys.stderr,
-        )
-        os.environ[key] = file_val
-        corrected.append(key)
-    return corrected
 
 
 _AUTHORITATIVE_DOTENV_LINE = re.compile(r"^HYPERLOOM_RUN_MODE=", re.MULTILINE)
@@ -738,14 +699,9 @@ def _load_kernel_agent_env_fallback() -> dict[str, Any]:
         )
         sys.exit(2)
     loaded = _load_missing_env_vars(file_vars)
-    corrected = _correct_kernel_agent_path_vars(file_vars, env_path)
     print(f"Preflight: loaded {loaded} kernel-agent var(s) from {env_path} (env wins)")
     return {
-        "status": "applied" if loaded or corrected else "already_present",
+        "status": "applied" if loaded else "already_present",
         "skip_reason": None,
-        "detail": {
-            "vars_loaded": loaded,
-            "env_file": str(env_path),
-            "corrected_keys": corrected,
-        },
+        "detail": {"vars_loaded": loaded, "env_file": str(env_path)},
     }

@@ -147,7 +147,7 @@ Example: 30min budget, 2 tuners at 15+20 min = 35 min → second tuner may be sk
 | Parameter | Description |
 |---|---|
 | `--untuned-csv` | Dense aiter tuner input CSV (M,N,K shapes) |
-| `--shapes-json` | GEMM shapes JSON from TraceLens/Hyperloom |
+| `--shapes-json` | GEMM shapes JSON from Hyperloom |
 | `--tunableop-input` | PyTorch TunableOp recorded shapes file |
 
 #### Environment

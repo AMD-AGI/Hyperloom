@@ -70,7 +70,7 @@ _COPIES_PARAM = "copies"
 _PARAMS = frozenset({_KNOB_PARAM, _AXES_PARAM, _VALUES_PARAM, _SHAPES_PARAM, _ROUNDS_PARAM, _COPIES_PARAM})
 _DEFAULT_ROUNDS = 5
 _CARDS = 1
-#: The holder prefix of a tool job's lease, as ``roofline``'s.
+#: The holder prefix of a tool job's lease.
 _HOLDER_PREFIX = "tool:"
 _PARALLEL_BUILDS = 2
 _RUN_TIMEOUT_SEC = 300

@@ -190,9 +190,9 @@ def _interpreter_sys_path(python_exe: str) -> tuple[str, ...]:
 
 
 def framework_distribution_version(env: Mapping[str, str], framework: str) -> str:
-    """Installed version of ``framework`` in the interpreter preflight resolved to serve it, or ``""``."""
-    site_packages = _framework_site_packages(env, framework)
-    return _probe_pkg_version(framework, site_packages) if site_packages is not None else ""
+    """Installed version of ``framework`` in the interpreter that serves it: the venv preflight resolved, else this
+    process's own (preflight resolved this interpreter, or none); ``""`` when that interpreter has none."""
+    return _probe_pkg_version(framework, _framework_site_packages(env, framework))
 
 
 #: Kineto names its GPU backend in the trace's top-level metadata, which PyTorch writes ahead of ``traceEvents``, so

@@ -22,6 +22,61 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **Hyperloom's own trace digest analyses every profile; TraceLens is
+  optional.** No session needs TraceLens, and no profile round patches the
+  framework. The digest reads the profile's trace in process, with no model,
+  and writes `digest.md`, `ops.csv` and `trace_digest.json`; a roofline adds
+  `kernel_candidates.json`. The session no longer reads `analysis.md`,
+  `analysis.json` or `perf_report.xlsx`, and fusion and system findings are
+  gone. The multi-branch `tracelens` and `roofline` tools are one tool,
+  `trace`, whose result carries the digest. Efficiencies and ceilings are
+  against the card's vendor peaks, so they read lower than TraceLens'
+  achievable-peak figures. With `HYPERLOOM_TRACELENS_REPORT=1`, `install.sh`
+  still clones TraceLens and each digest also starts TraceLens's analysis of
+  the same trace in the background, into `tracelens/` beside it: on the
+  single-branch side its `agent` route by default, whose `analysis.md` GEAK's
+  profiler reads as before (on vLLM, which writes no graph-capture traces,
+  TraceLens's deterministic fallback). TraceLens's modules moved to
+  `hyperloom.orchestrator.trace_analysis.tracelens`. The TraceLens variables
+  are read only by that report; `HYPERLOOM_ENABLE_PATCH`,
+  `HYPERLOOM_PROFILE_AUTO_COMPUTE_BOUND` and the other patch and
+  shape-discovery variables are no longer read. A vLLM profile round now
+  records shapes and detailed step annotations, an ATOM profile round records
+  step annotations and shapes, and only the latest framework versions are
+  supported for profiling. See [Upgrade](reference/upgrade.md).
+
+- **A test whose patch the compiled-code cache key does not cover adds to a
+  key of its own patch tree.** A test that carries a patched framework file a
+  kind's key does not cover (an SGLang file that does not touch aiter's build,
+  say, or any patched file for Triton and FlyDSL) was read only for that kind:
+  it read the shared key and published nothing, so every such test built its
+  aiter modules again, for minutes each on a large model. It now reads the key
+  of its own patch tree first, the shared key plus the package, path and blob
+  of each patched or deleted file it does not cover, and then the shared key,
+  and publishes what it compiled under its tree's key, which only a test
+  carrying the same files reads. A test hitting the shared
+  key today still hits it; a test without such files is unchanged. The
+  runner's `/out/jit-want.json` names up to two keys of a kind, its tree's
+  first, and the app serves the first it holds a snapshot of, so a session's
+  app and runners must run this release together (as they do). The result's
+  `jit_cache` keeps its fields: `key` is the key whose snapshot the test was
+  given, else the shared one. The store grows by at most one key per distinct
+  patch tree per kind, which the 14-day idle and 200 GiB size bounds retire
+  and remove like any other. A test carrying a directory attachment stays
+  read only for every kind. One narrowing: a test that only deletes files a
+  kind's key does not cover (any deletion, for Triton and FlyDSL) published
+  under the shared key and now publishes under its tree's own key.
+
+- **A restarted hosted session no longer warns that its runners never found
+  the compiled-code cache warm when earlier results did.** The closing warning
+  `jit cache: ... none of the session's N archived test result(s) found the
+  cache warm` now judges every result the session's journal accepted, read
+  from the archived manifests' `jit_cache` block, instead of only the results
+  the closing process accepted, so a session whose app restarted no longer
+  warns because its last process saw only cold tests. The warning states how
+  many archived results it judged; the contribution count it names is still
+  the closing process's.
+
 - **A card holder seen for a moment no longer throws away a finished test.**
   Enforcing, when a look during or after the test finds a holder outside the
   test, the card watch reads the cards again every 0.5 s for up to 6 s from

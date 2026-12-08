@@ -94,12 +94,12 @@ def _mock_state(
 
 @pytest.fixture
 def analysis_md(tmp_path):
-    """Materialise a minimal TraceLens-shaped analysis.md on disk."""
+    """Materialise a minimal digest.md on disk."""
 
     def _make(name: str, marker_text: str = "from snapshot") -> str:
         path = tmp_path / name
         path.write_text(
-            "# TraceLens Report\n\n"
+            "# Trace digest\n\n"
             "## Executive Summary\n\n"
             f"This is the executive summary {marker_text}.\n\n"
             "| Metric | Value |\n|--------|-------|\n"
@@ -205,7 +205,7 @@ def test_format_section_single_snapshot_no_n31_wording(tmp_path):
     """A single-snapshot section drops the 'none captured' wording and explains the watermark mechanism."""
     p = tmp_path / "analysis.md"
     p.write_text(
-        "# TraceLens\n\n## Executive Summary\n\nbody\n",
+        "# Trace digest\n\n## Executive Summary\n\nbody\n",
         encoding="utf-8",
     )
     snap = _snapshot(
@@ -280,13 +280,12 @@ def test_build_roofline_snapshot_default_carries_empty_kernel_roofline_path(
 
     p = tmp_path / "analysis.md"
     p.write_text(
-        "# TraceLens\n\n## Executive Summary\n\nbody\n",
+        "# Trace digest\n\n## Executive Summary\n\nbody\n",
         encoding="utf-8",
     )
     snap = build_roofline_snapshot(
         snapshot_id=1,
         ts="2026-05-24T13:00:00+00:00",
-        analysis_md_path=str(p),
     )
     assert "kernel_roofline_path" in snap
     assert snap["kernel_roofline_path"] == ""
@@ -331,7 +330,6 @@ class TestBuildSnapshotCeilingFields:
         snap = build_roofline_snapshot(
             snapshot_id=1,
             ts="2026-05-24T13:00:00+00:00",
-            analysis_md_path=str(p),
         )
         assert snap["theoretical_peak_tok_per_sec"] is None
         assert snap["achieved_tok_per_sec"] is None
@@ -350,7 +348,6 @@ class TestBuildSnapshotCeilingFields:
         snap = build_roofline_snapshot(
             snapshot_id=1,
             ts="ts",
-            analysis_md_path=str(p),
             reading=RooflineReading(
                 ceiling=RooflineBreakdown(
                     mem_tok_per_sec=0.0, cmp_tok_per_sec=0.0, peak_tok_per_sec=1000.0, bound_kind="unknown"
@@ -375,7 +372,6 @@ class TestBuildSnapshotCeilingFields:
         snap = build_roofline_snapshot(
             snapshot_id=1,
             ts="ts",
-            analysis_md_path=str(p),
             reading=RooflineReading(
                 ceiling=RooflineBreakdown(
                     mem_tok_per_sec=0.0, cmp_tok_per_sec=0.0, peak_tok_per_sec=0.0, bound_kind="unknown"
@@ -840,7 +836,6 @@ class TestBuildSnapshotTwoSidedRoofline:
         snap = build_roofline_snapshot(
             snapshot_id=1,
             ts="2026-05-30T07:00:00Z",
-            analysis_md_path="",
             reading=RooflineReading(
                 ceiling=RooflineBreakdown(
                     mem_tok_per_sec=0.0, cmp_tok_per_sec=0.0, peak_tok_per_sec=1000.0, bound_kind="unknown"
@@ -863,7 +858,6 @@ class TestBuildSnapshotTwoSidedRoofline:
         snap = build_roofline_snapshot(
             snapshot_id=1,
             ts="2026-05-30T07:00:00Z",
-            analysis_md_path="",
             reading=RooflineReading(
                 ceiling=RooflineBreakdown(
                     mem_tok_per_sec=8000.0, cmp_tok_per_sec=40_000.0, peak_tok_per_sec=8000.0, bound_kind="memory"
@@ -887,7 +881,6 @@ class TestBuildSnapshotTwoSidedRoofline:
         snap = build_roofline_snapshot(
             snapshot_id=1,
             ts="t",
-            analysis_md_path="",
             reading=RooflineReading(
                 ceiling=RooflineBreakdown(
                     mem_tok_per_sec=0.0, cmp_tok_per_sec=0.0, peak_tok_per_sec=0.0, bound_kind="unknown"
@@ -1033,7 +1026,7 @@ class TestRecordTraceAnalyzeStampsTwoSidedRoofline:
                 decode_cmp_tok_per_s=40_000.0,
                 bound_kind="memory",
                 hbm_bw_gbps=5300.0,
-                peak_achievable_tflops=708.0,
+                peak_tflops=708.0,
                 ops=[],
             ),
         )
