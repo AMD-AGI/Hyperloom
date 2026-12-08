@@ -308,7 +308,9 @@ async def test_a_lease_still_waiting_when_the_toolbox_closes_is_refused_its_card
         await asyncio.wait_for(waiting, 30)
 
 
-async def test_the_lease_env_is_the_runner_env_without_secrets_or_a_mask_of_other_cards(local: Make) -> None:
+async def test_the_lease_env_is_the_runner_env_without_secrets_but_hf_token_or_a_mask_of_other_cards(
+    local: Make,
+) -> None:
     image = {
         "SGLANG_USE_AITER": "1",
         "PYTORCH_TUNABLEOP_ENABLED": "0",
@@ -325,6 +327,7 @@ async def test_the_lease_env_is_the_runner_env_without_secrets_or_a_mask_of_othe
     assert dict(lease.env) == {
         "SGLANG_USE_AITER": "1",
         "PYTORCH_TUNABLEOP_ENABLED": "0",
+        "HF_TOKEN": "hf_secret",
         "HIP_VISIBLE_DEVICES": ",".join(map(str, lease.gpu_ids)),
     }
 
