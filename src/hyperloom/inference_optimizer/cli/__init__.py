@@ -529,6 +529,14 @@ async def _resume_session(args: argparse.Namespace) -> _SessionStart:
     session = _open_resumed_session(args)
     session_dir = session.session_dir
     state = SharedState.load_or_init(session_dir)
+    if int(state.nodes or 1) > 1:
+        session.session_lock.release()
+        print(
+            "ERROR: cannot resume this session -- it was recorded with multiple nodes "
+            f"(nodes={state.nodes}); this Hyperloom build only supports single-node sessions.",
+            file=sys.stderr,
+        )
+        sys.exit(2)
     # Restored before the staleness guard below, which resolves the AgentX backend from the environment: a
     # session whose backend came from a pin would otherwise be refused as a workload mismatch. An explicit flag
     # on this resume wins, else the persisted value.

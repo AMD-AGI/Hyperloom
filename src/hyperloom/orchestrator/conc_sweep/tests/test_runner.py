@@ -133,6 +133,7 @@ def test_a_base_no_inferencex_arm_gave_sweeps_the_operators_points_or_none():
 @pytest.mark.parametrize(
     ("fields", "reason"),
     [
+        ({"nodes": 2}, "multi_node"),
         ({"framework": "xdit"}, "non_serving_workload"),
         ({"framework": "llamacpp"}, "checkout_built_server"),
         ({"benchmark_mode": "agentx", "agentx_backend": "mlperf"}, "mlperf_backend"),

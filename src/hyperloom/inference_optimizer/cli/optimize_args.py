@@ -124,6 +124,16 @@ def _single_node_count(raw: str) -> int:
     return value
 
 
+def _aggregated_pd_mode(raw: str) -> str:
+    """Parse ``--pd-mode``: only ``aggregated`` remains valid after multi-node removal."""
+    value = str(raw or "").strip().lower()
+    if value != "aggregated":
+        raise argparse.ArgumentTypeError(
+            f"only --pd-mode aggregated is supported after multi-node removal, got {raw!r}"
+        )
+    return value
+
+
 def add_cluster_arguments(opt: argparse.ArgumentParser) -> None:
     """Add the node-count, GPUs-per-node and pinned-env flags of ``optimize``."""
     opt.add_argument(
@@ -131,6 +141,11 @@ def add_cluster_arguments(opt: argparse.ArgumentParser) -> None:
         type=_single_node_count,
         default=1,
         help="Number of GPU nodes. Only 1 (the default) is accepted; any other value is refused.",
+    )
+    opt.add_argument(
+        "--mn-backend",
+        default=None,
+        help=argparse.SUPPRESS,  # Accepted as a no-op so platform wrappers that still pass it keep working.
     )
     opt.add_argument(
         "--gpus-per-node",
@@ -144,6 +159,16 @@ def add_cluster_arguments(opt: argparse.ArgumentParser) -> None:
         default=[],
         metavar="NAME=VALUE",
         help="Pinned into every round's benchmark environment; repeatable.",
+    )
+    # Platform-owned; kept as no-ops so wrappers that still forward them do not exit 2.
+    opt.add_argument("--mn-image", default=None, help=argparse.SUPPRESS)
+    opt.add_argument("--cpus-per-node", type=int, default=None, help=argparse.SUPPRESS)
+    opt.add_argument("--mem-per-node", type=int, default=None, help=argparse.SUPPRESS)
+    opt.add_argument(
+        "--pd-mode",
+        type=_aggregated_pd_mode,
+        default="aggregated",
+        help=argparse.SUPPRESS,  # Accepted when aggregated; disaggregated is refused.
     )
 
 

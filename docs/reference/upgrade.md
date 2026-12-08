@@ -94,18 +94,21 @@ Nothing else is compared, so these are not refused:
 ### Required: multi-node optimization is removed
 
 A session runs on one node. `--nodes` accepts only `1`, its default; any other
-value is refused. These are rejected with `unrecognized arguments` or an
-unknown command, so drop them:
+value is refused. Resuming a session whose `state.json` records `nodes` greater
+than 1 exits 2; `hyperloom conc-sweep` declines the same sessions with reason
+`multi_node`.
 
-* `--mn-backend`, `--mn-image`, `--cpus-per-node` and `--mem-per-node`.
-* `--pd-mode`, `--pd-prefill-nodes`, `--pd-decode-nodes`, `--pd-prefill-tp`,
-  `--pd-decode-tp`, `--pd-prefill-ep`, `--pd-decode-ep`,
-  `--pd-prefill-extra-args`, `--pd-decode-extra-args`,
-  `--pd-transfer-backend` and `--pd-ib-device`.
-* `hyperloom multi-node` and `python -m inference_suite multinode`.
+These platform-owned flags are still accepted as no-ops so wrappers that still
+forward them do not exit 2: `--mn-backend`, `--mn-image`, `--cpus-per-node`,
+`--mem-per-node`, and `--pd-mode aggregated`. `--pd-mode disaggregated` is
+refused. Drop the remaining PD shape flags (`--pd-prefill-*`, `--pd-decode-*`,
+`--pd-transfer-backend`, `--pd-ib-device`); they are unrecognized arguments.
+`hyperloom multi-node` and `python -m inference_suite multinode` are unknown
+commands.
 
-`HYPERLOOM_MN_*` variables are no longer read. A multi-node session cannot be
-resumed by this release.
+`HYPERLOOM_MN_*` variables are no longer read. Archived multi-node grid output
+may still contain `variant_*/mn_warmup/` directories; report tools still enumerate
+them for recovery, but new runs never create them.
 
 ### Required: a kernel phase on a gfx1100 card needs a GEAK that names it
 
