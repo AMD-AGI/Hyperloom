@@ -144,6 +144,22 @@ or reading a removed attribute fails with `TypeError` or `AttributeError`.
   `server_builds(files)`, which returns the `BuildLog` that was
   `ColdStart.builds`.
 
+### Required: `phase_report`, `PHASE_ORDER` and `socket_versions` are removed
+
+Importing a removed name fails with `ImportError`.
+
+- `python -m hyperloom_multibranch.toolbox.phase_report <session_dir>
+  [--json]`: the command now fails with `No module named
+  hyperloom_multibranch.toolbox.phase_report`. Each measured test's `phases`
+  and `unaccounted_seconds` stay in the session's
+  `toolbox/submissions.jsonl`; sum them from there.
+- `hyperloom.measure.phases.PHASE_ORDER`: no replacement; the phase names are
+  the ones each test's `phases` carries.
+- `hyperloom.measure.versions.socket_versions`: no replacement. A new
+  multi-branch session no longer hashes the measurement and sandbox sources,
+  and its manifest fingerprint's `sockets` (in `session_breakdown.json`) is
+  always empty.
+
 ### Required: an enablement no longer writes replay scripts, a replay recipe or a byte snapshot
 
 A session that enabled a combo no longer writes
@@ -211,7 +227,7 @@ installs or runs it unless asked to.
   and a test record no longer gets the `profile_patch_not_laid` note.
 * **Only the latest framework versions are supported for profiling**: those the
   [compatibility matrix](https://rocm.docs.amd.com/projects/hyperloom/en/latest/compatibility.html)
-  recommends (SGLang 0.5.23, vLLM 0.34.0, ATOM at its pinned commit). On an
+  recommends (SGLang 1.0.0, vLLM 0.34.0, ATOM at its pinned commit). On an
   older version that lacks the step annotations or capture traces the digest
   reads, the digest covers less of the trace and warns.
 * **xDiT profiles are digested in one window.** xDiT annotates no serving
@@ -330,6 +346,42 @@ These names are removed:
 | InferenceSuite `GoldenUse.REAL_ACCEPTANCE` (`golden: real_acceptance` in a config) | `apply` or `exclude`; a config naming `real_acceptance` is refused. To launch without the acceptance simulation, pass the args and env through `inference_suite.golden.real_acceptance`, which stays. |
 | `hyperloom.orchestrator.actions.executors.CHECK_SERVER_ENVS`, and `HYPERLOOM_RUN_PHASE=check_server` as a check-server boot | None: an AgentX test boots no check server. |
 
+### Required: `card_watch.REFUSE_UNOBSERVABLE` is removed
+
+`hyperloom.measure.runner.card_watch.REFUSE_UNOBSERVABLE` is gone, with no
+replacement; importing it fails with `ImportError`. It was a module constant,
+always `True` outside tests. An enforcing card guard now always refuses a
+result whose cards the runner's view of the machine refused it a look at
+(`unobservable`), as the infrastructure failure `cards_unobservable`: before
+the test starts when the first look is refused, once it ends when a later one
+is. There is no way left to keep such a result while enforcing.
+With `HYPERLOOM_CARD_GUARD=observe` the result is kept, says `unobservable`
+and why, and carries a warning, as before.
+
+### Required: a local sandbox's account options are removed
+
+A local sandbox's processes always run as the provider's own account: nothing
+inside Hyperloom ever named another, so nothing a session does changes.
+Passing a removed keyword fails with `TypeError`; reading a removed attribute
+fails with `AttributeError`.
+
+- `hyperloom.sandbox.local.ProcessUsers` options `sealed_user` and
+  `unsealed_user`: no replacement. To keep one sandbox's processes from
+  another's files and signing key, give the provider a plan
+  (`ProcessUsers(plan=...)`), which runs them in bubblewrap where the host
+  allows it. `ProcessUsers` keeps `launcher_python` and `plan`; pass them by
+  keyword, since `plan` is now its second field.
+- `hyperloom.sandbox.local_sandbox.SandboxRuntime.user`: no replacement.
+  `SandboxRuntime` takes `on_end`, `launcher_python` and `confiner`.
+- `hyperloom.sandbox.identity.generate_signing_identity(owner=)`: no
+  replacement; the key file and its directory stay with the calling account.
+
+Two checks that no Hyperloom caller could fail are gone too:
+`LocalSandboxProvider` no longer refuses two templates of the same name (the
+later one is kept), and `hyperloom.measure.hosted.HostedMeasurementBackend.start()`
+no longer checks that `HostedConfig.archive`, a required field, is not `None`.
+Give each template its own name, and an archive.
+
 ### Recommended: a `p50_interactivity` session also guards decode speed
 
 A multi-branch or single-lineage AgentX session graded on P50 interactivity now
@@ -423,6 +475,44 @@ sets `AITER_JIT_DIR` itself, say). To deploy:
    step 1: a runner on the previous release that loses the variable builds
    cold and refuses `csrc` patches. See
    [the hosted guide](../how-to/hosted-multibranch-new-cluster.md).
+
+### Required: a conc sweep with no gaining commit sweeps the root alone
+
+The concurrency sweep after CLOSE (`--enable-conc-sweep`, `conc-sweep
+SESSION_DIR`, a hosted `flow: "conc_sweep"`) no longer skips a session whose
+FINAL chose the root, chose nothing, or chose a commit whose reproduction did
+not gain over the baseline: it sweeps the root alone. Such a
+`conc_sweep_summary.json` (and the breakdown's `conc_sweep_summary`) has a
+`status` judged on the baseline points (`succeeded`, `partial`, `failed` or
+`cancelled`), its measured `baseline` arm, an `optimized` arm of
+`{"commit": null, "points": [], "skip_reason": "no_optimization"}`, an empty
+`comparison` and `summary` pairs of 0; `schema_version` stays `2.1`. Only a
+session that closed with no FINAL still reports `status` `skipped` with
+`skip_reason` `no_optimization`. A reader that took top-level
+`skip_reason == "no_optimization"` to mean "no gain to report" reads
+`optimized.skip_reason` instead. A hosted standalone sweep's `stop_reason` in
+`exit.json` becomes `conc_sweep_<status>` where it was
+`conc_sweep_skipped:no_optimization`, and a sweep whose baseline points all
+fail now exits failed where the skip exited 0, as does a hosted restart that
+sweeps such a session again. Each such session now spends one baseline sweep
+after CLOSE; turn the sweep off (`--no-enable-conc-sweep`, hosted
+`multibranch.conc_sweep: false`) where that time is not wanted.
+
+### Required: `hyperloom-multibranch` exits 3, not 2, for a session another process holds
+
+`hyperloom-multibranch run --resume`, `final-only` and `conc-sweep` now exit 3 when another run holds the session's
+lock file `MB-final-only.lock`, and the first two also when the session is still running. They exited 2, the usage-error code, until now,
+and printed the usage line for a session still running. A launcher that retried on 2 to wait for a session to be
+free must retry on 3 instead, and can now treat 2 as an error to fix. See
+[Launcher contract](../how-to/run-multibranch.md#launcher-contract).
+
+### Optional: `hyperloom-multibranch` prints a launch line and takes `--launch-info-file`
+
+`hyperloom-multibranch run`, `run --resume`, `final-only`, `conc-sweep` and `hosted run` now print a
+`HYPERLOOM_LAUNCH` line with the keys `hyperloom optimize` prints, after the line that carries the session directory,
+and all but `hosted run` take `--launch-info-file PATH`. `conc-sweep` did not print the session directory before. A
+script that reads the whole of stdout as the session directory must read its first line, or `session_dir` of the
+launch line.
 
 ## Upgrading from 1.2.0
 
@@ -984,17 +1074,6 @@ uses any of them any more.
 - `hyperloom.hosted.mcp_server.McpServerConfig(host_token=)`: there is no host
   token any more; issue a token per specialist with
   `McpServer.issue_token(specialist, branch)`.
-- `python -m hyperloom_multibranch.toolbox.phase_report <session_dir>
-  [--json]`: the command now fails with `No module named
-  hyperloom_multibranch.toolbox.phase_report`. Each measured test's `phases`
-  and `unaccounted_seconds` stay in the session's
-  `toolbox/submissions.jsonl`; sum them from there.
-- `hyperloom.measure.phases.PHASE_ORDER`: no replacement; the phase names are
-  the ones each test's `phases` carries.
-- `hyperloom.measure.versions.socket_versions`: no replacement. A new
-  multi-branch session no longer hashes the measurement and sandbox sources,
-  and its manifest fingerprint's `sockets` (in `session_breakdown.json`) is
-  always empty.
 
 ### Required: the sandbox socket's `Role` drops `subrun`
 

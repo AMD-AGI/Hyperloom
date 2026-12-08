@@ -1,0 +1,85 @@
+{
+  "schema_version": "2.1",
+  "session_id": "MB-session",
+  "benchmark_mode": "synthetic",
+  "framework": "sglang",
+  "precision": "fp8",
+  "gpu_type": "mi355x",
+  "gpu_count": 2,
+  "isl": 1024,
+  "osl": 512,
+  "tp": 2,
+  "ep": 1,
+  "base_image": "sglang:v0.5",
+  "point_launches": "source",
+  "recipe": {
+    "kind": "inferencex",
+    "repo": "InferenceX",
+    "commit": "c22b4b2",
+    "entry": "e",
+    "locator": "l"
+  },
+  "host": "example-host",
+  "pid": 4242,
+  "updated_at": "2026-12-08T00:00:00+00:00",
+  "run_image": "rocm/sglang:v0.5@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "status": "succeeded",
+  "concs": [
+    4,
+    16,
+    32
+  ],
+  "concs_source": "inferencex",
+  "baseline": {
+    "commit": "root",
+    "points": [
+      {
+        "arm": "baseline",
+        "conc": 4,
+        "status": "succeeded",
+        "request_id": "t1",
+        "error": null,
+        "output_throughput": 400.0,
+        "total_token_throughput": 800.0
+      },
+      {
+        "arm": "baseline",
+        "conc": 16,
+        "status": "succeeded",
+        "request_id": "t1",
+        "error": null,
+        "output_throughput": 1600.0,
+        "total_token_throughput": 3200.0
+      },
+      {
+        "arm": "baseline",
+        "conc": 32,
+        "status": "succeeded",
+        "request_id": "t1",
+        "error": null,
+        "output_throughput": 3200.0,
+        "total_token_throughput": 6400.0
+      }
+    ]
+  },
+  "optimized": {
+    "commit": null,
+    "points": [],
+    "skip_reason": "no_optimization"
+  },
+  "comparison": [],
+  "summary": {
+    "metric": "output_throughput",
+    "guard_axis": "",
+    "successful_pairs": 0,
+    "failed_pairs": 0,
+    "best_conc": null,
+    "best_speedup": null,
+    "best_conc_guard_holds": null,
+    "median_speedup": null,
+    "mean_speedup": null
+  },
+  "estimated_sec": 1800,
+  "elapsed_sec": 1800.0,
+  "cancel_reason": ""
+}

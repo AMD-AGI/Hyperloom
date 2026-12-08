@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
+import tempfile
 from dataclasses import replace
 from pathlib import Path
 
@@ -63,9 +64,11 @@ class _Commits:
 
 
 class _Points(FakePlanner):
+    """Plans one point, written where acceptance reads it."""
+
     def plan(self, request, parent):  # type: ignore[no-untyped-def]
         super().plan(request, parent)
-        return AcceptedMeasurement(None, (Path("point.yaml"),))  # type: ignore[arg-type]
+        return AcceptedMeasurement(None, (point_yaml(Path(tempfile.mkdtemp(prefix="hl-point-"))),))  # type: ignore[arg-type]
 
 
 async def _accepted(request, mode=EarlyStopMode.SHADOW, objective=P50, commits=None) -> CheckpointPlan | None:  # type: ignore[no-untyped-def]

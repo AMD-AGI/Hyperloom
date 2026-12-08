@@ -45,7 +45,8 @@ def credentials_in_the_clear(base: BaseLaunch) -> list[str]:
     """Where ``base`` holds a credential that is not redacted, by place and env name or word index, never by value."""
     found = _clear_words("entrypoint word", base.entrypoint) + _clear_words("arg", base.args)
     found += _clear_env("env", base.env)
-    found += _clear_words("client arg", base.client.args) + _clear_env("client env", base.client.env)
+    if base.client is not None:
+        found += _clear_words("client arg", base.client.args) + _clear_env("client env", base.client.env)
     if base.golden_al is not None:
         found += _clear_words("golden arg", base.golden_al.args) + _clear_env("golden env", base.golden_al.env)
     return found

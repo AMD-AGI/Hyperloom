@@ -282,3 +282,28 @@ def test_only_a_concurrency_sweep_seeds_each_level_with_the_recipes_launch_there
     HostedPlanner(SimpleNamespace(), canonical, tmp_path / "points").plan(request, None)  # type: ignore[arg-type]
 
     assert (taken[0].frozen_base is frozen) is seeded
+
+
+def test_a_scriptable_sessions_points_run_the_quality_gate_its_reference_gives_the_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    from hyperloom.measure.points import CanonicalMeasurement
+    from hyperloom.measure.surface import MeasurementSurface
+    from hyperloom_multibranch.toolbox import planner
+
+    canonical = CanonicalMeasurement(tmp_path / "c.yaml", MeasurementSurface({}), 1)
+    taken: list[CanonicalMeasurement] = []
+    monkeypatch.setattr(
+        planner, "accept_measurement", lambda request, parent, compiler, canon, out: taken.append(canon)
+    )
+    gate, asked = object(), []
+    quality = SimpleNamespace(gate=lambda request: asked.append(request) or gate)
+    request = req()
+
+    HostedPlanner(SimpleNamespace(), canonical, tmp_path / "points", quality).plan(request, None)  # type: ignore[arg-type]
+
+    assert asked == [request] and taken[0].quality is gate
+    HostedPlanner(SimpleNamespace(), canonical, tmp_path / "points").plan(request, None)  # type: ignore[arg-type]
+    assert taken[1].quality is None

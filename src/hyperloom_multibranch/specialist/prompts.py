@@ -45,11 +45,13 @@ from hyperloom_multibranch.contracts.branch_log import BranchLogType
 from hyperloom_multibranch.contracts.fork import RepairRequest
 from hyperloom_multibranch.contracts.blackboard.records import BranchLogRecord, InboxItem
 from hyperloom_multibranch.contracts.sources import NativeTree
+from hyperloom_multibranch.contracts.toolbox import WorkloadKind
 from hyperloom_multibranch.rulegate.agentx import DECODE_SPEED_BELOW_ROOT, DECODE_SPEED_FLOOR_PCT, AgentXObjective
 from hyperloom_multibranch.rulegate.fix_case import CASE_SCRIPT
 from hyperloom_multibranch.specialist.directions import (
     CHECKOUT_DIRECTIONS,
     DIRECTIONS,
+    SCRIPTABLE_DIRECTIONS,
     direction_name,
     session_directions,
 )
@@ -548,6 +550,28 @@ _INFERENCEX_GRADING = _Grading(
 )
 
 
+def _scriptable_grading() -> _Grading:
+    """How a scriptable session is graded; the main flow's executors are imported here, not by the session's command."""
+
+    from hyperloom.orchestrator.actions.executors import SCRIPTABLE_QUALITY_LIMITS
+
+    limits = ", ".join(
+        f"{key.rsplit('_', 1)[0].upper()} {'at least' if key.endswith('_min') else 'at most'} {limit:g}"
+        for key, limit in SCRIPTABLE_QUALITY_LIMITS.items()
+    )
+    return _Grading(
+        bar="The session's script makes one image at a time and is graded on the images it makes per second. What it "
+        "makes is fixed: the model, the prompt and input image, the seed, the image size, the denoising steps, the "
+        "guidance, and the warmup calls and timed runs it measures over, as its variables and as its CLI's options "
+        "alike, and so is the BF16 precision of the weights; a change of any of them is refused. Your server arguments "
+        "are options of the xDiT CLI, given after the script's own. A gain must clear the session's bar, set from the "
+        "spread of the baseline measurements, and hold when it is measured again on another node;",
+        blocked_by="the image-quality gate: the last image the run makes must stay within xDiT's tolerance of the "
+        f"session's reference image, the one the baseline made ({limits})",
+        trade_off="",
+    )
+
+
 def _agentx_grading(objective: AgentXObjective) -> _Grading:
     guards = objective.guards
     held = " and ".join(f"{guard.name} ({guard.metric})" for guard in guards)
@@ -583,19 +607,25 @@ _AGENTX_WAIT_SLOTS = (
 
 @dataclass(frozen=True)
 class RoleWorkload:
-    """What a session optimizes, as its specialists' role tells it: the workload in words, and the objective of an
-    AgentX session (none: an InferenceX one)."""
+    """What a session optimizes, as its specialists' role tells it: the workload in words, its kind, and the objective
+    an AgentX session is graded on (given for an AgentX session alone)."""
 
     named: str
-    agentx: AgentXObjective | None = None
+    kind: WorkloadKind = WorkloadKind.INFERENCEX
+    objective: AgentXObjective | None = None
 
     @property
     def grading(self) -> _Grading:
-        return _INFERENCEX_GRADING if self.agentx is None else _agentx_grading(self.agentx)
+        if self.kind is WorkloadKind.SCRIPTABLE:
+            return _scriptable_grading()
+        if self.kind is WorkloadKind.AGENTX:
+            assert self.objective is not None, "an AgentX session is graded on its objective"
+            return _agentx_grading(self.objective)
+        return _INFERENCEX_GRADING
 
     @property
     def wait_slots(self) -> str:
-        return "" if self.agentx is None else _AGENTX_WAIT_SLOTS
+        return _AGENTX_WAIT_SLOTS if self.kind is WorkloadKind.AGENTX else ""
 
 
 @dataclass(frozen=True)
@@ -637,7 +667,7 @@ def role_prompt(
     role = _ROLE.format(
         workload=named,
         fake_gains=_fake_gains(),
-        directions=_direction_names(session_directions(server.checkouts)),
+        directions=_direction_names(session_directions(server.checkouts, workload.kind)),
         first_idea=_FIRST_IDEA_CHECKOUT if server.checkouts else _FIRST_IDEA_INSTALLED,
         gpu_rule=gpu_rule,
         **asdict(workload.grading),
@@ -927,6 +957,7 @@ def prompt_versions() -> dict[str, str]:
     checkout = (*checkout, _FIRST_IDEA_CHECKOUT, _UNPROFILED)
     discovery = (_CHECKOUT_CARRIED, _CHECKOUT_LOGS, *DISCOVERY_TEXTS, _direction_names(CHECKOUT_DIRECTIONS))
     settings = (_DEV_SANDBOX, _NATIVE, *checkout, *discovery, _REFERENCES, _BASE, *_HOLDS.values(), *agentx)
+    settings += (*astuple(_scriptable_grading()), _direction_names(SCRIPTABLE_DIRECTIONS))
     texts = {
         "specialist_role": "\n".join((role, *settings)),
         "specialist_launch": "\n".join((*_LAUNCH, _LEASE_WAKE, _WAIT_WAKE)),

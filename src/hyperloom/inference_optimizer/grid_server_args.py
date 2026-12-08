@@ -816,11 +816,13 @@ def with_capture_disabled(args: str, flag: str) -> str:
 
     A dotted option (``--config.field value``) is merged into any existing ``--config`` rather
     than appended, because the server resolves the pair by discarding that one; see
-    :func:`_with_dotted_config_merged`. A plain flag is appended unless already present, by
-    whole token so ``--disable-cuda-graph-extra`` is not mistaken for ``--disable-cuda-graph``.
+    :func:`_with_dotted_config_merged`. Each plain flag is appended unless already present, by
+    whole token so ``--disable-decode-cuda-graph-extra`` is not mistaken for ``--disable-decode-cuda-graph``.
     """
     if "." in flag.split()[0]:
         return _with_dotted_config_merged(args or "", flag)
-    if flag in (args or "").split():
+    present = (args or "").split()
+    missing = [token for token in flag.split() if token not in present]
+    if not missing:
         return args or ""
-    return f"{args} {flag}".strip()
+    return f"{args} {' '.join(missing)}".strip()
