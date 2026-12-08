@@ -1,0 +1,13 @@
+{
+ "host": "ml-ai-ubuntu-gpu-mi325x8-2048gb-fabric-4",
+ "node_rank": 0,
+ "status": "PASS",
+ "duration_sec": 23.358,
+ "fail_reasons": [],
+ "tier2": {
+  "rccl": {
+   "status": "PASS",
+   "gbs": 279.3
+  }
+ }
+}

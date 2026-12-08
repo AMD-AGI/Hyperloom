@@ -198,8 +198,15 @@ case "$MODE" in
   *) echo "HL_MODE must be perf, loss, profile, kernel_check, run or gemm_tune, got $MODE" >&2; exit 2 ;;
 esac
 
+TRAINED=0
 ./primus-cli direct "${LAUNCH_ARGS[@]}" -- train pretrain --config "$CONFIG" \
-  --train_iters "$ITERS" "${MODE_ARGS[@]}" "$@" || echo "primus-cli exit $?" >&2
+  --train_iters "$ITERS" "${MODE_ARGS[@]}" "$@" || { TRAINED=$?; echo "primus-cli exit $TRAINED" >&2; }
+# A multi-node run (NNODES, NODE_RANK) logs its iterations on the last rank, on the last node: the other nodes report
+# only whether their part of the training ended well.
+if [ "${NNODES:-1}" -gt 1 ] && [ "${NODE_RANK:-0}" -ne $((NNODES - 1)) ]; then
+  echo "node ${NODE_RANK} of ${NNODES}: training exit ${TRAINED}; node $((NNODES - 1)) reads the iterations"
+  exit "$TRAINED"
+fi
 if [ "$MODE" = profile ]; then
   mkdir -p "$OUT/trace"
   # Megatron writes torch_profile/rank-0.json.gz; Primus patches the profiler to write <exp>-rank[0].<id>.pt.trace.json.gz

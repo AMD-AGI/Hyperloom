@@ -1,0 +1,13 @@
+  Dense Layers: 1 profiled → 0 total
+    Avg per layer: 5.22 ms (fwd=1.76 ms)
+  MoE Layers: 1 profiled → 94 total
+    Avg per layer: 9.79 ms (fwd=3.61 ms)
+[Primus:Performance Projection] Extrapolated Baseline Time: 929.79 ms/iteration
+  Target Nodes: 8
+    Measured: 0.495 ms/layer
+[Primus:Performance Projection] Optimizer step: using MEASURED 19.46 ms (analytic estimate was 14.96 ms)
+   gradient_allreduce: 3311.511 ms
+   moe_a2a_fwd: 46.564 ms
+   moe_a2a_bwd: 46.564 ms
+   Iteration Time: 4069.783 ms (4 microbatches × 929.793 ms + 331.2 ms grad AR + 19.5 ms optimizer)
+   Tokens/s/GPU: 2,013

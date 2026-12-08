@@ -37,10 +37,16 @@ elif (
     sys.exit(1)
 elif command == "run":
     run_id = "r1128-000001-abcd"
-    out = home / "runs" / run_id / "out"
-    out.mkdir(parents=True, exist_ok=True)
+    nodes = int(args[args.index("--nodes") + 1]) if "--nodes" in args else 1
     command_line = args[args.index("--") + 1 :]
-    (out / "result.json").write_text(json.dumps({"command": command_line, "src": args[args.index("--src") + 1]}))
+    for node in range(nodes):
+        # rgpu's layout: node 0's outputs in out/, and after a multi-node run every node's in nodes/<k>/out/
+        outs = [home / "runs" / run_id / "out"] if node == 0 else []
+        outs += [home / "runs" / run_id / "nodes" / str(node) / "out"] if nodes > 1 else []
+        for out in outs:
+            out.mkdir(parents=True, exist_ok=True)
+            result = {"command": command_line, "src": args[args.index("--src") + 1], "node": node}
+            (out / "result.json").write_text(json.dumps(result))
     print(run_id)
 elif command == "wait":
     sys.exit(int(os.environ.get("FAKE_RGPU_EXIT", "0")))

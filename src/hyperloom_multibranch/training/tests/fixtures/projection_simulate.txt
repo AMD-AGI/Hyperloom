@@ -1,0 +1,7 @@
+  Dense Layers: 1 profiled → 0 total
+    Avg per layer: 3.98 ms (fwd=1.31 ms)
+  MoE Layers: 1 profiled → 94 total
+    Avg per layer: 5.19 ms (fwd=1.76 ms)
+  Target Nodes: 8
+   Iteration Time: 2319.069 ms (4 microbatches × 493.676 ms + 331.2 ms grad AR + 13.2 ms optimizer)
+   Tokens/s/GPU: 3,532

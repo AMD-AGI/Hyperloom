@@ -46,8 +46,8 @@ RGPU_HANG = "20m"
 class ScriptRun:
     """One run of the bench script: ``mode`` (``perf``, ``loss``, ``profile`` or ``kernel_check``), the arguments it is
     given, its environment additions, how long it may run, the tag it is known by (the request id and mode), the cards
-    it may use (``"3"``; ``""`` for all of them) and the remote copy of the tree it runs from (``""`` for the
-    session's one, :data:`RGPU_TREE`)."""
+    it may use (``"3"``; ``""`` for all of them), the remote copy of the tree it runs from (``""`` for the
+    session's one, :data:`RGPU_TREE`) and the nodes it runs on (the bench script's last node writes the result)."""
 
     mode: str
     args: tuple[str, ...]
@@ -56,6 +56,7 @@ class ScriptRun:
     tag: str = ""
     gpus: str = ""
     tree: str = ""
+    nodes: int = 1
 
 
 @dataclass(frozen=True)
@@ -268,6 +269,7 @@ class RgpuTransport:
             "--tree",
             run.tree or RGPU_TREE,
             *(("--gpus", run.gpus) if run.gpus else ()),
+            *(("--nodes", str(run.nodes)) if run.nodes > 1 else ()),
             "--timeout",
             f"{run.timeout_sec}s",
             "--hang",
@@ -293,7 +295,8 @@ class RgpuTransport:
         finally:
             with self._lock:
                 self._runs.pop(run.tag, None)
-        out_dir = self._home / "runs" / run_id / "out"
+        # rgpu copies node k's outputs of a multi-node run to nodes/<k>/out; the last node logs the iterations.
+        out_dir = self._home / "runs" / run_id / ("out" if run.nodes == 1 else f"nodes/{run.nodes - 1}/out")
         code = waited.returncode
         lost = ""
         if code == RGPU_FAILED_EXIT or self._record().get("state") not in ("ready", None):

@@ -199,3 +199,15 @@ def test_a_local_run_gives_the_script_its_environment_and_arguments_as_they_are(
     outcome = LocalTransport(tmp_path / "runs").run(tree, "bench.sh", run)
     assert outcome.exit_code == 0
     assert (outcome.out_dir / "seen.txt").read_text() == f"perf|{flags}|--remat_policy\n"
+
+
+def test_a_multi_node_run_starts_on_every_node_and_reads_the_last_node_s_result(home, tmp_path):
+    transport = _transport(tmp_path)
+    transport.start()
+    outcome = transport.run(tmp_path / "staging", "bench.sh", ScriptRun("perf", (), {}, 60, "t-2n", nodes=2))
+    run = [call["args"] for call in _calls(home) if call["args"][0] == "run"][-1]
+    assert run[run.index("--nodes") + 1] == "2"
+    assert json.loads((outcome.out_dir / "result.json").read_text())["node"] == 1
+    single = transport.run(tmp_path / "staging", "bench.sh", ScriptRun("perf", (), {}, 60, "t-1n"))
+    assert json.loads((single.out_dir / "result.json").read_text())["node"] == 0
+    assert "--nodes" not in [call["args"] for call in _calls(home) if call["args"][0] == "run"][-1]
