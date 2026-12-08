@@ -22,6 +22,20 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **`HYPERLOOM_SANDBOX_METADATA` adds the host's metadata to every sandbox
+  create.** An optional host input, a JSON object of strings, added as it is
+  to the metadata of every create of a hosted run, test and dev sandboxes
+  alike, for a sandbox service that routes a create by a metadata pair (for
+  example `{"agent-sandbox.io/workspace": "my-gpu-workspace"}` for a session
+  started by hand on an API key that must name its workspace). A key Hyperloom
+  writes (`agent-sandbox.io/idempotency-key`, `pending-timeout`, `priority`,
+  `avoid-nodes`, `async`, the platform-written keys, any `hyperloom.` key) is
+  refused at start-up, naming the key; a run with the variable unset sends
+  what it sent before. A Claw grant's sandbox key names its own workspace and
+  the service ignores the metadata for it, so a hosted run on a grant should
+  leave it unset. See [Environment
+  variables](reference/environment-variables.md).
+
 - **Hyperloom's own trace digest analyses every profile; TraceLens is
   optional.** No session needs TraceLens, and no profile round patches the
   framework. The digest reads the profile's trace in process, with no model,
