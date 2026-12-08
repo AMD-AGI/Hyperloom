@@ -353,6 +353,18 @@ These names are removed:
 | InferenceSuite `GoldenUse.REAL_ACCEPTANCE` (`golden: real_acceptance` in a config) | `apply` or `exclude`; a config naming `real_acceptance` is refused. To launch without the acceptance simulation, pass the args and env through `inference_suite.golden.real_acceptance`, which stays. |
 | `hyperloom.orchestrator.actions.executors.CHECK_SERVER_ENVS`, and `HYPERLOOM_RUN_PHASE=check_server` as a check-server boot | None: an AgentX test boots no check server. |
 
+### Required: `card_watch.REFUSE_UNOBSERVABLE` is removed
+
+`hyperloom.measure.runner.card_watch.REFUSE_UNOBSERVABLE` is gone, with no
+replacement; importing it fails with `ImportError`. It was a module constant,
+always `True` outside tests. An enforcing card guard now always refuses a
+result whose cards the runner's view of the machine refused it a look at
+(`unobservable`), as the infrastructure failure `cards_unobservable`: before
+the test starts when the first look is refused, once it ends when a later one
+is. There is no way left to keep such a result while enforcing.
+With `HYPERLOOM_CARD_GUARD=observe` the result is kept, says `unobservable`
+and why, and carries a warning, as before.
+
 ### Recommended: a `p50_interactivity` session also guards decode speed
 
 A multi-branch or single-lineage AgentX session graded on P50 interactivity now

@@ -10,6 +10,7 @@ from .report import report_executor
 from .session_breakdown import session_breakdown_executor
 from .target_analysis import TargetAnalysisExecutor
 from .workload._workload_envs import (
+    QUALITY_REF_WRITE_ENVS,
     BenchmarkTarget,
     LaunchLayer,
     MaterializeOptions,
@@ -17,6 +18,7 @@ from .workload._workload_envs import (
     default_baseline_config,
     materialize_benchmark_config,
 )
+from ._accuracy_gate import SCRIPTABLE_QUALITY_LIMITS, quality_gate_passed
 from .grid._grid_base import GridVariant, VariantResult, grid_run_dirs, variant_slot
 from .grid._grid_runner import _run_grid_warmup_enabled as run_grid_warmup_enabled
 from .grid._grid_runner import GridLaunch, GridRecipe, GridStop, run_grid, teardown_variant_server
@@ -65,8 +67,10 @@ __all__ = [
     "MaterializeOptions",
     "ORCHESTRATOR_CANCELLED_RETURNCODE",
     "PromptDatasetError",
+    "QUALITY_REF_WRITE_ENVS",
     "RoundFolder",
     "RoundWatch",
+    "SCRIPTABLE_QUALITY_LIMITS",
     "SESSION_TIME_EXHAUSTED_RETURNCODE",
     "SpeculativeDecodingPinnedError",
     "SERVER_CPUS_ENV",
@@ -88,6 +92,7 @@ __all__ = [
     "is_round_folder",
     "materialize_benchmark_config",
     "normalize_proposal",
+    "quality_gate_passed",
     "read_round_launch",
     "declared_acceptance_reason",
     "refuse_cacheless_agentx_baseline",

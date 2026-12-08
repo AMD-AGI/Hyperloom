@@ -28,6 +28,7 @@ from hyperloom_multibranch.rulegate.agentx import DECODE_SPEED_BELOW_ROOT, DECOD
 from hyperloom_multibranch.specialist import prompts
 from hyperloom_multibranch.contracts.blackboard.exhausted import EXHAUSTED_PREFIX, ExhaustedWhy
 from hyperloom_multibranch.contracts.sources import NativeTree, SourceRoot
+from hyperloom_multibranch.contracts.toolbox import WorkloadKind
 from hyperloom_multibranch.specialist.prompts import (
     ENTRY_CHARS,
     RECENT_ENTRIES,
@@ -100,7 +101,7 @@ def test_the_role_names_the_workload_every_step_s_tool_and_the_rules():
 
 
 def test_an_agentx_role_tests_as_a_batch_too_and_alone_reads_the_slots_wait_test_replies_with():
-    agentx = " ".join(role_prompt(RoleWorkload(NAMED, AgentXObjective.P50_INTERACTIVITY)).split())
+    agentx = " ".join(role_prompt(RoleWorkload(NAMED, WorkloadKind.AGENTX, AgentXObjective.P50_INTERACTIVITY)).split())
     inferencex = " ".join(role_prompt(WORKLOAD).split())
 
     assert "submit every independent candidate you have for your head as soon as it is ready" in agentx
@@ -203,10 +204,19 @@ def test_an_inferencex_role_names_its_bar_and_defects_and_no_agentx_objective():
     assert not any(word in role for word in ("P50", "P90", "interactivity", "output throughput"))
 
 
+def test_a_scriptable_role_names_what_its_script_makes_fixed_and_its_image_quality_gate():
+    role = " ".join(role_prompt(RoleWorkload(NAMED, WorkloadKind.SCRIPTABLE)).split())
+
+    assert "graded on the images it makes per second" in role and "a change of any of them is refused" in role
+    assert "options of the xDiT CLI, given after the script's own" in role
+    assert "the image-quality gate" in role and "LPIPS at most 0.15, SSIM at least 0.85, MSE at most 0.006" in role
+    assert "dropped_requests" not in role and "long_context_dropped" not in role
+
+
 @pytest.mark.parametrize("objective", list(AgentXObjective))
 def test_an_agentx_role_tells_its_objective_bar_and_guards(monkeypatch, objective):
     monkeypatch.setenv("HYPERLOOM_PERF_NOISE_PCT", "4")
-    role = " ".join(role_prompt(RoleWorkload(NAMED, objective)).split())
+    role = " ".join(role_prompt(RoleWorkload(NAMED, WorkloadKind.AGENTX, objective)).split())
     guards = objective.guards
 
     assert f"graded on {objective.title} ({objective.metric}): {objective.description}" in role
@@ -219,7 +229,7 @@ def test_an_agentx_role_tells_its_objective_bar_and_guards(monkeypatch, objectiv
 
 
 def test_a_p50_interactivity_role_names_the_decode_speed_guard():
-    role = " ".join(role_prompt(RoleWorkload(NAMED, AgentXObjective.P50_INTERACTIVITY)).split())
+    role = " ".join(role_prompt(RoleWorkload(NAMED, WorkloadKind.AGENTX, AgentXObjective.P50_INTERACTIVITY)).split())
 
     assert "P50 decode speed (decode_speed_p50)" in role
     assert "P50 decode speed as decode_speed_regressed" in role
@@ -230,7 +240,9 @@ def test_a_p50_interactivity_role_names_the_decode_speed_guard():
 
 
 def test_a_total_token_throughput_role_holds_nothing_to_the_root():
-    role = " ".join(role_prompt(RoleWorkload(NAMED, AgentXObjective.TOTAL_TOKEN_THROUGHPUT)).split())
+    role = " ".join(
+        role_prompt(RoleWorkload(NAMED, WorkloadKind.AGENTX, AgentXObjective.TOTAL_TOKEN_THROUGHPUT)).split()
+    )
 
     assert DECODE_SPEED_BELOW_ROOT not in role
 
@@ -355,6 +367,7 @@ def test_each_prompt_is_versioned_by_its_own_text(monkeypatch):
         ("_BASE", lambda text: text + " One more rule.", "specialist_role"),
         ("_HOLDS", lambda holds: {**holds, "geak": holds["geak"] + " more"}, "specialist_role"),
         ("_INFERENCEX_GRADING", lambda grading: replace(grading, trade_off=", more"), "specialist_role"),
+        ("_scriptable_grading", lambda grading: lambda: replace(grading(), trade_off=", more"), "specialist_role"),
         ("_LEASE_WAKE", lambda text: text + " One more rule.", "specialist_launch"),
         ("_UNPROFILED", lambda text: text + " One more rule.", "specialist_role"),
         ("_CHECKOUT_REVIEW", lambda text: text + " One more rule.", "specialist_role"),
