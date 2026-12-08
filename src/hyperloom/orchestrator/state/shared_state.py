@@ -405,8 +405,6 @@ class SharedState(
     # The card's compute-partition shape this session was measured in, as observed at launch: mode, partition count,
     # CU and memory per partition, streams per partition.
     compute_partition: dict[str, Any] = field(default_factory=dict)
-    # ``--nodes`` recorded at launch; values greater than 1 refuse resume and CONC sweep.
-    nodes: int = 1
     # Warm-recipe replay gates (``--no-warm-replay`` / ``--warm-replay-min-confidence``).
     warm_replay_enabled: bool = True
     warm_replay_min_confidence: float = 0.7
@@ -484,7 +482,6 @@ class SharedState(
     # Roofline-v2 trace-analyze cache written by record_trace_analyze. roofline_snapshot_id is a property derived from
     # this dict.
     last_trace_analyze: dict[str, Any] = field(default_factory=dict)
-    # PD cluster only: compact trace digest summary per role ("prefill" / "decode") from the latest roofline.
     # Append-only compact roofline snapshots for report.py; capped at ``_ROOFLINE_SNAPSHOTS_CAP`` (snapshot #1 always retained as the report's baseline anchor).
     roofline_snapshots: list[dict[str, Any]] = field(default_factory=list)
     # Outer roofline failure counter; bumped on fail, reset on success.

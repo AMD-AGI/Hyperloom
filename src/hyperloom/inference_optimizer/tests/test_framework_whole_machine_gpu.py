@@ -31,7 +31,6 @@ def _build_coord(
         "HIP_VISIBLE_DEVICES",
         "CUDA_VISIBLE_DEVICES",
         "INFERENCE_OPTIMIZER_GPU_SPECIALIST_DEVICES",
-        "INFERENCE_OPTIMIZER_NODES",
     ):
         monkeypatch.delenv(_var, raising=False)
     if visible_devices is None:

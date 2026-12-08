@@ -246,9 +246,9 @@ def test_resume_restores_pins_before_the_agentx_staleness_guard(tmp_path, monkey
 
     cli_mod = "hyperloom.inference_optimizer.cli"
 
-    # ``_run_optimize`` writes the environment directly -- SKIP_VARIANTS, PD_MODE, INFERENCE_OPTIMIZER_NODES and
-    # more -- so monkeypatch has nothing recorded to undo for them. Driving the real entry point means restoring the
-    # whole environment here, or a later test in the same worker grades on what this one left behind.
+    # ``_run_optimize`` writes the environment directly -- SKIP_VARIANTS and more -- so monkeypatch has nothing
+    # recorded to undo for them. Driving the real entry point means restoring the whole environment here, or a later
+    # test in the same worker grades on what this one left behind.
     saved_environ = dict(os.environ)
     request.addfinalizer(lambda: (os.environ.clear(), os.environ.update(saved_environ)))
 
@@ -554,7 +554,6 @@ def test_launch_shape_survives_a_state_roundtrip():
         session_id="s",
         operator_server_args="--max-num-seqs 512",
         operator_extra_env={"SGLANG_USE_AITER": "0"},
-        nodes=4,
         warm_replay_enabled=False,
         warm_replay_min_confidence=0.55,
         bypass_scripts_dir="/scripts",
@@ -565,7 +564,6 @@ def test_launch_shape_survives_a_state_roundtrip():
 
     assert restored.operator_server_args == "--max-num-seqs 512"
     assert restored.operator_extra_env == {"SGLANG_USE_AITER": "0"}
-    assert restored.nodes == 4
     assert restored.warm_replay_enabled is False
     assert restored.warm_replay_min_confidence == 0.55
     assert restored.bypass_scripts_dir == "/scripts"
@@ -578,7 +576,6 @@ def test_pre_existing_state_without_the_fields_loads_defaults():
 
     assert restored.operator_server_args == ""
     assert restored.operator_extra_env == {}
-    assert restored.nodes == 1
     assert restored.warm_replay_enabled is True
     assert restored.warm_replay_min_confidence == 0.7
     assert restored.bypass_scripts_dir == ""

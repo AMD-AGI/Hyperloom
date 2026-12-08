@@ -22,8 +22,8 @@
 set -euo pipefail
 
 # Ray/K8s subprocesses may inherit a minimal PATH; git/apt live under /usr/bin.
-# Prepend the standard system bins so multi-node RayJob subprocesses (and any
-# K8s-spawned child shell) still resolve git/apt/python3 when callers only
+# Prepend the standard system bins so K8s-spawned child shells still resolve
+# git/apt/python3 when callers only
 # prepend /opt/venv/bin.
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin${PATH:+:$PATH}"
 # Re-assert the active virtualenv ahead of the system bins prepended above.

@@ -465,7 +465,6 @@ async def test_stack_validation_preserves_actual_measurement(
         monkeypatch.setenv("HYPERLOOM_PERF_METRIC", "output_throughput")
     monkeypatch.delenv("HYPERLOOM_ALLOW_UNVERIFIED_SUBMISSION", raising=False)
     monkeypatch.setenv("HYPERLOOM_PERF_NOISE_PCT", "5")
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_NODES", "1")
     for module in (akp, patch_restore):
         monkeypatch.setattr(module, "clear_python_kernel_caches", lambda target: {"status": "skipped"})
     c = _stack_validation_coordinator(tmp_path)
@@ -926,7 +925,7 @@ async def test_stack_validation_keep_partial_finalize_requires_recovery(
     monkeypatch.setattr(
         kernel_agent_tool,
         "_maybe_finalize_kernel_patch",
-        lambda apply_result: {"status": "partial", "issues": [{"kind": "multinode_finalize"}]},
+        lambda apply_result: {"status": "partial", "issues": [{"kind": "finalize_incomplete"}]},
     )
     monkeypatch.setattr(
         kernel_agent_tool,
@@ -1001,7 +1000,7 @@ async def test_integrate_handler_revert_partial_becomes_failed(
     monkeypatch.setattr(
         integrate_outcomes,
         "_maybe_revert_kernel_patch",
-        lambda apply_result: {"status": "partial", "reason": "mn_revert_failed"},
+        lambda apply_result: {"status": "partial", "reason": "revert_incomplete"},
     )
     monkeypatch.setattr(
         integrate_outcomes,

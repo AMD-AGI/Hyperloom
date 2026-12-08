@@ -52,7 +52,7 @@ def test_write_variant_abort_marker_creates_file_with_expected_fields(tmp_path):
     _variant_rows._write_variant_abort_marker(
         slot,
         variant_name="max_num_seqs_128",
-        error_class="mn_server_restart_failed",
+        error_class="disk_full",
         error_summary=(
             "server /health did not return 200 within 1800s (url=http://192.0.2.67:8888/health, last_err=...)"
         ),
@@ -60,7 +60,7 @@ def test_write_variant_abort_marker_creates_file_with_expected_fields(tmp_path):
     )
     marker = _read_marker(slot)
     assert marker["variant"] == "max_num_seqs_128"
-    assert marker["error_class"] == "mn_server_restart_failed"
+    assert marker["error_class"] == "disk_full"
     assert "server /health did not return 200" in marker["error"]
     assert marker["extra_args"] == "--max-num-seqs 128"
     assert marker["aborted_at_utc"].endswith("Z")
@@ -103,7 +103,7 @@ def test_write_variant_abort_marker_swallows_oserror(monkeypatch, tmp_path, capl
         _variant_rows._write_variant_abort_marker(
             slot,
             variant_name="x",
-            error_class="mn_server_restart_failed",
+            error_class="disk_full",
             error_summary="oops",
         )
     assert any("failed to write abort_reason.json" in r.message for r in caplog.records)
@@ -169,10 +169,10 @@ def test_variant_result_carries_error_class_field():
         extra_envs={},
         status="failed",
         error="boom",
-        error_class="mn_server_restart_failed",
+        error_class="disk_full",
     )
     d = vr.to_dict()
-    assert d["error_class"] == "mn_server_restart_failed"
+    assert d["error_class"] == "disk_full"
     assert d["status"] == "failed"
 
     vr_ok = _grid_runner.VariantResult(

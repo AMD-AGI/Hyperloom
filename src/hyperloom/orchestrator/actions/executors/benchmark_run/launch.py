@@ -9,7 +9,6 @@ import asyncio
 import logging
 import os
 import time
-from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -279,12 +278,9 @@ class _BenchmarkLaunchMixin:
         return base_extra_envs
 
     async def _suite_round_result(
-        self, round_: _BenchmarkRound, route: SuiteRoute, *, warmup: bool, warnings: Sequence[str] = ()
+        self, round_: _BenchmarkRound, route: SuiteRoute, *, warmup: bool
     ) -> dict[str, Any]:
-        """Run ``round_`` on inference_suite and read the run_dir it wrote into the round's result.
-
-        ``warnings`` are what the passes before this round left for its result to carry.
-        """
+        """Run ``round_`` on inference_suite and read the run_dir it wrote into the round's result."""
         # A lone round owns its server; a cold-start warmup boots the one the rounds after it reuse.
         mode = (
             LifecycleMode.REUSE if round_.server_already_ready else LifecycleMode.BOOT if warmup else LifecycleMode.OWN
@@ -322,7 +318,7 @@ class _BenchmarkLaunchMixin:
         )
         # The run_dir is where this round's server log and ready stamp are.
         ran_round = round_._replace(watchdog_server_log=str(layout.server_log))
-        warnings = [*warnings, *(measurement.pop("nonfatal_warnings", []) or [])]
+        warnings = list(measurement.pop("nonfatal_warnings", []) or [])
         if ran.report.failed_step is not None or not self._measurement_succeeded(measurement):
             return _suite_round_failure(ran_round, finished, measurement, warnings)
         result = await self._succeeded_round_result(ran_round, finished, measurement, warnings)

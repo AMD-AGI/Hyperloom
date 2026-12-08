@@ -123,7 +123,6 @@ def _args(**overrides) -> argparse.Namespace:
         isl=8192,
         osl=1024,
         reference_script="",
-        nodes=1,
         gpus_per_node=None,
     )
     values.update(overrides)

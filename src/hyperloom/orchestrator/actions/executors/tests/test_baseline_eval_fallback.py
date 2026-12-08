@@ -486,7 +486,6 @@ def test_eval_enablement_quality_ref_exempt_not_routed(monkeypatch):
     result = {"status": "succeeded", "run_eval_disabled": True}
     executor = BaselineExecutor()
     rec = SharedState(enablement_mode="eval")
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_NODES", raising=False)
     executor._maybe_stop_on_missing_baseline_accuracy(_stop_ctx("sglang", rec, {"quality_ref_exempt": True}), result)
     assert rec.stop_reason == ""
     assert BASELINE_EVAL_FAILED_KEY not in result

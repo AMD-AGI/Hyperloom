@@ -70,7 +70,7 @@ class LifecycleMode(str, Enum):
     OWN = "own"
     BOOT = "boot"
     REUSE = "reuse"
-    #: A client-only round against a server something else runs and tears down (multi-node).
+    #: A client-only round against a server something else runs and tears down.
     EXTERNAL = "external"
 
     @property

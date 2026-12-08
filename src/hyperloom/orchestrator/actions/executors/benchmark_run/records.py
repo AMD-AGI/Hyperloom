@@ -105,33 +105,6 @@ def _round_stop_result(
     }
 
 
-def _stopped_round_result(
-    returncode: int | None,
-    *,
-    round_label: str,
-    runtime_sec: float,
-    output_dir: Path,
-    capture_meta: dict[str, Any],
-) -> dict[str, Any] | None:
-    """Build the result for a round the run itself stopped, or ``None`` when it did not."""
-    stopped = stopped_by_the_run(returncode)
-    if stopped is None:
-        return None
-    log.warning(
-        "baseline_executor: %s reaped after %.1fs: %s; error_class=%s.",
-        round_label,
-        runtime_sec,
-        stopped.interrupted,
-        stopped.error_class,
-    )
-    return _round_stop_result(
-        stopped,
-        _RoundEnd(returncode=returncode, error=stopped.interrupted, runtime_sec=runtime_sec),
-        output_dir=output_dir,
-        capture_meta=capture_meta,
-    )
-
-
 def _unlaunched_round_result(
     stopped: StoppedByTheRun,
     *,

@@ -7,8 +7,7 @@
 then calls the validator, which passes ``preapplied_git_patch``. The patch is a
 unified diff, so it cannot serve as replacement source; the already-applied
 worktree is handed to apply as its final-content snapshot instead, which keeps
-the cache invalidation, multi-node fan-out and rebuild that the re-baseline
-depends on.
+the cache invalidation and rebuild that the re-baseline depends on.
 """
 
 from __future__ import annotations

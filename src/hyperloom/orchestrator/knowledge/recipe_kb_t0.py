@@ -412,7 +412,7 @@ def _build_t0_trace_extras(
     return _extras
 
 
-#: ``ep`` and the partition mode suffix at any node count, so they appear both inside a cluster suffix and on their
+#: ``ep`` and the partition mode suffix, so they appear both inside a cluster suffix and on their
 #: own. Kept as a named fragment rather than repeated, so the two forms cannot drift.
 _SHAPE_SUFFIX = r"(?:_ep[1-9]\d*)?(?:_(?:dpx|qpx|cpx))?"
 #: The topology ``kb_hardware_slug`` appends to a GPU label; everything before it is the label. The alternation keeps

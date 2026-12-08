@@ -109,9 +109,6 @@ def optimized_arm(state: SharedState) -> Arm | None:
 
 def decline_reason(state: SharedState) -> str | None:
     """Why the session's workload gets no sweep, or ``None`` when it does."""
-    if int(state.nodes or 1) > 1:
-        # Multi-node sessions predate single-node-only Hyperloom; do not benchmark them locally.
-        return "multi_node"
     if is_scriptable(state.framework):
         return "non_serving_workload"
     if native_component(state.framework) is not None:

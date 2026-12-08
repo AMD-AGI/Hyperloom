@@ -356,7 +356,7 @@ class BenchmarkRunExecutor(_BaselineAccuracyMixin, _BenchmarkLaunchMixin, _Bench
             server_already_ready=server_already_ready,
             run_eval_disabled=attempt.run_eval_disabled,
         )
-        return await self._suite_round_result(round_, attempt.suite, warmup=warmup_round, warnings=[])
+        return await self._suite_round_result(round_, attempt.suite, warmup=warmup_round)
 
 
 class BaselineExecutor(BenchmarkRunExecutor):

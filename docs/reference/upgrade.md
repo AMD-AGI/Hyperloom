@@ -93,22 +93,16 @@ Nothing else is compared, so these are not refused:
 
 ### Required: multi-node optimization is removed
 
-A session runs on one node. `--nodes` accepts only `1`, its default; any other
-value is refused. Resuming a session whose `state.json` records `nodes` greater
-than 1 exits 2; `hyperloom conc-sweep` declines the same sessions with reason
-`multi_node`.
+A session runs on one node. These are unrecognized arguments or unknown
+commands, so drop them:
 
-These platform-owned flags are still accepted as no-ops so wrappers that still
-forward them do not exit 2: `--mn-backend`, `--mn-image`, `--cpus-per-node`,
-`--mem-per-node`, and `--pd-mode aggregated`. `--pd-mode disaggregated` is
-refused. Drop the remaining PD shape flags (`--pd-prefill-*`, `--pd-decode-*`,
-`--pd-transfer-backend`, `--pd-ib-device`); they are unrecognized arguments.
-`hyperloom multi-node` and `python -m inference_suite multinode` are unknown
-commands.
+* `--nodes`, `--mn-backend`, `--mn-image`, `--cpus-per-node` and `--mem-per-node`.
+* `--pd-mode` and the PD shape flags (`--pd-prefill-*`, `--pd-decode-*`,
+  `--pd-transfer-backend`, `--pd-ib-device`).
+* `hyperloom multi-node` and `python -m inference_suite multinode`.
 
-`HYPERLOOM_MN_*` variables are no longer read. Archived multi-node grid output
-may still contain `variant_*/mn_warmup/` directories; report tools still enumerate
-them for recovery, but new runs never create them.
+`HYPERLOOM_MN_*` variables are no longer read. Multi-node archives, including
+`variant_*/mn_warmup/` directories, are no longer read by report tools.
 
 ### Required: a kernel phase on a gfx1100 card needs a GEAK that names it
 
@@ -838,7 +832,6 @@ removed from `.env` and launchers: `INFERENCE_OPTIMIZER_RAY_EXEC`,
 `ray_cluster_infeasible` and `ray_actor_error` and the return codes -913 and
 -916 no longer occur, and `session_breakdown.json` no longer reports the
 conc-sweep arm strategy `serving_lease_held` or the `ensure_ray` install step.
-Multi-node runs (RayJob through the Ray Dashboard) are unchanged.
 
 ### Required: name the session package destination if you collect it from `/workspace`
 
@@ -984,7 +977,7 @@ concurrency, and a session whose base is a cookbook, the default table or a
 `--reference-script` is skipped as `no_sweep_points` unless
 `--conc-sweep-concs` names them. `--conc-sweep-concs` replaces the recipe's
 points. The sweep is now on by default for native AgentX sessions, and is
-skipped for multi-node sessions (`multi_node`) and the MLPerf AgentX backend
+skipped for the MLPerf AgentX backend
 (`mlperf_backend`). A session whose frozen InferenceX base predates
 per-concurrency launches is skipped as `no_source_launches`. A
 `conc_sweep_summary.json` of an earlier schema is set aside as

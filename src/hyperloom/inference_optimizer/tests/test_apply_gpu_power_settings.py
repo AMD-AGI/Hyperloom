@@ -816,7 +816,6 @@ class TestSessionWiring:
         )
         state = SimpleNamespace(
             gpu_power_settings={"declared": {"power_cap_w": 1000.0}, "applied": {"by": "hyperloom"}},
-            nodes=1,
             session_id="s",
         )
         _, error = bootstrap.resume_gpu_power_settings(SimpleNamespace(apply_gpu_power_settings=False), state)

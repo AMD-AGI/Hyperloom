@@ -1,7 +1,7 @@
 ---
 myst:
     html_meta:
-        "description": "Workload parameter environment variables for Hyperloom: model shape, budget goals, GPU power settings, cluster topology, PD disaggregation, and phase toggles."
+        "description": "Workload parameter environment variables for Hyperloom: model shape, budget goals, GPU power settings, and phase toggles."
         "keywords": "Hyperloom, environment variables, workload, ISL, OSL, CONC, TP, EP, GPU power, phase toggles, quantization"
 ---
 # Hyperloom Workload configuration

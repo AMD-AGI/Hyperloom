@@ -54,9 +54,7 @@ def isolated_env(monkeypatch):
         "INFERENCE_OPTIMIZER_EXTRA_ENV",
         "INFERENCE_OPTIMIZER_SERVER_ARGS",
         "TEST_SERVER_KNOB",
-        "INFERENCE_OPTIMIZER_NODES",
         "SKIP_VARIANTS",
-        "PD_MODE",
     ):
         monkeypatch.setenv(key, "")
     monkeypatch.setenv("HYPERLOOM_AGENTX", "1")

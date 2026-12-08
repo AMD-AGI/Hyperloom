@@ -249,7 +249,7 @@ class TestSclkLimit:
         monkeypatch.setattr(
             bootstrap, "_established_gpu_power_settings", lambda declared, **kw: seen.append(declared) or ({}, "")
         )
-        state = SimpleNamespace(gpu_power_settings={"declared": {"sclk_max_mhz": 1500}}, nodes=1, session_id="s")
+        state = SimpleNamespace(gpu_power_settings={"declared": {"sclk_max_mhz": 1500}}, session_id="s")
         bootstrap.resume_gpu_power_settings(SimpleNamespace(apply_gpu_power_settings=False), state)
         assert seen[0].sclk_max_mhz == 1500
 
@@ -547,8 +547,8 @@ class TestSharedNpmNode:
         monkeypatch.setattr(gpu_power_settings, "read_gpu_power_settings", lambda: cards)
         reader = _no_node_command if npm is None else _node_reader(npm, 8000)
         monkeypatch.setattr(gpu_power_settings, "read_node_power_settings", reader)
-        state = SimpleNamespace(gpu_power_settings=archived or {}, nodes=1, session_id="s")
-        return resume_gpu_power_settings(SimpleNamespace(allow_shared_npm_node=allow, nodes=1), state)
+        state = SimpleNamespace(gpu_power_settings=archived or {}, session_id="s")
+        return resume_gpu_power_settings(SimpleNamespace(allow_shared_npm_node=allow), state)
 
     @pytest.mark.parametrize("mask", ["0,1,2,3,4,5,6,7", None], ids=["whole-mask", "no-mask"])
     def test_a_session_with_the_whole_npm_node_runs(self, monkeypatch, mask):
@@ -622,8 +622,8 @@ def test_a_resume_re_asserts_the_archived_npm_declaration(monkeypatch, amd_smi):
     monkeypatch.delenv("HIP_VISIBLE_DEVICES", raising=False)
     monkeypatch.setattr(gpu_power_apply, "warn_about_orphaned_cards", lambda: None)
     monkeypatch.setattr(gpu_power_settings, "read_node_power_settings", _node_reader("DISABLED", 0))
-    state = SimpleNamespace(gpu_power_settings={"declared": {"npm": "enabled"}}, nodes=1, session_id="s")
-    args = SimpleNamespace(gpu_power_cap_w=None, gpu_perf_level=None, node_power_management=None, nodes=1)
+    state = SimpleNamespace(gpu_power_settings={"declared": {"npm": "enabled"}}, session_id="s")
+    args = SimpleNamespace(gpu_power_cap_w=None, gpu_perf_level=None, node_power_management=None)
     record, error = resume_gpu_power_settings(args, state)
     assert record["declared"] == {"npm": "enabled"}
     assert "node power management is 'disabled', declared 'enabled'" in error

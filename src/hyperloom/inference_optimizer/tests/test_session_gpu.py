@@ -39,7 +39,6 @@ def isolated_env(monkeypatch):
         "MAX_MODEL_LEN",
         "INFERENCE_OPTIMIZER_EXTRA_ENV",
         "INFERENCE_OPTIMIZER_SERVER_ARGS",
-        "INFERENCE_OPTIMIZER_NODES",
     ):
         monkeypatch.setenv(key, "")
     for mask in VISIBLE_DEVICE_VARS:
@@ -199,7 +198,7 @@ def test_a_resume_restores_the_label_and_reads_the_card_again(tmp_path, monkeypa
     gpu_card.publish_session_card(MI325X_CARD)
     state = SimpleNamespace(model_path="", framework="vllm", gpu_type="mi350x")
 
-    session_resume._reexport_session_identity(argparse.Namespace(nodes=1), state, tmp_path)
+    session_resume._reexport_session_identity(argparse.Namespace(), state, tmp_path)
 
     assert os.environ["GPU_TYPE"] == "mi350x"
     assert gpu_card.session_card() == MI355X_CARD

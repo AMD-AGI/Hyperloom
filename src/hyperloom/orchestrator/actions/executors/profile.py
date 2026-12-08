@@ -236,12 +236,12 @@ def _certify_trace_dir(trace_dir: Path, trace_input: Path, framework: str) -> di
 
 # A run_dir keeps the capture sidecars beside its ``torch_trace``.
 def _capture_trace_files(trace_dir: Path) -> tuple[Path | None, list[Path]]:
-    """The graph-capture folder under ``trace_dir`` (or a PD role's subdir, decode first, or its parent) and its files.
+    """The graph-capture folder under ``trace_dir`` (or its parent) and its files.
 
     The first folder that holds a file wins, so an empty ``capture_traces/`` beside a populated ``graph_capture_profile/``
     does not hide the files; when every folder is empty the first one is returned with no files.
     """
-    bases = (trace_dir, trace_dir / "decode", trace_dir / "prefill", trace_dir.parent)
+    bases = (trace_dir, trace_dir.parent)
     capture_dirs = [base / name for base in bases for name in CAPTURE_TRACE_DIRS]
     existing = [path for path in capture_dirs if path.is_dir()]
     if not existing:

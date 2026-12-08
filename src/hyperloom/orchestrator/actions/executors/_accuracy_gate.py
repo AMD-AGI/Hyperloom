@@ -425,7 +425,7 @@ def _lm_eval_accuracy_result(workspace: Path) -> dict[str, Any]:
     for pattern in search_paths:
         result_files.extend(Path(f) for f in glob.glob(str(pattern), recursive=True))
     # Prefer a non-warmup round, but fall back to the warmup's eval rather than reporting no accuracy at all.
-    discarded_warmup_dirs = {"warmup_round", "mn_warmup"}
+    discarded_warmup_dirs = {"warmup_round"}
     measured = [p for p in result_files if discarded_warmup_dirs.isdisjoint(p.relative_to(workspace).parts)]
     result_files = measured or result_files
     if not result_files:
