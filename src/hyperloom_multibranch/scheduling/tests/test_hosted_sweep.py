@@ -128,9 +128,17 @@ def test_a_lock_another_run_holds_is_left_to_refuse_the_sweep(tmp_path: Path):
             {"status": "skipped", "skip_reason": "no_optimization", "pid": os.getpid()},
             "conc_sweep_skipped:no_optimization",
         ),
+        (
+            {
+                "status": "succeeded",
+                "optimized": {"commit": None, "points": [], "skip_reason": "no_optimization"},
+                "pid": os.getpid(),
+            },
+            "conc_sweep_succeeded",
+        ),
         ({"status": "succeeded", "pid": os.getpid() + 1}, None),
     ],
-    ids=["none", "succeeded", "skipped", "another run's"],
+    ids=["none", "succeeded", "skipped", "baseline only", "another run's"],
 )
 def test_the_stop_reason_is_the_sweeps_status(tmp_path: Path, summary: dict | None, reason: str | None):
     layout = _closed(tmp_path / "MB-1")

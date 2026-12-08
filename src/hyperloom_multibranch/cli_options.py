@@ -91,8 +91,9 @@ def build_parser() -> argparse.ArgumentParser:
     conc_sweep = commands.add_parser(
         CONC_SWEEP_COMMAND,
         help=(
-            "Sweep a closed session's root and the commit FINAL chose over the concurrencies of the base's InferenceX"
-            " recipe, measured on this machine; the points already measured are kept."
+            "Sweep a closed session's root, and the commit FINAL chose when it gained over the root, over the"
+            " concurrencies of the base's InferenceX recipe, measured on this machine; the points already measured are"
+            " kept."
         ),
     )
     conc_sweep.add_argument("session_dir", type=Path, help="The session directory of a closed run.")
@@ -288,7 +289,10 @@ def _add_concurrency_options(run: argparse.ArgumentParser) -> None:
         "--enable-conc-sweep",
         action=argparse.BooleanOptionalAction,
         default=True,
-        help="After CLOSE, sweep the root and the commit FINAL chose over the base's InferenceX recipe concurrencies.",
+        help=(
+            "After CLOSE, sweep the root, and the commit FINAL chose when it gained over the root, over the base's"
+            " InferenceX recipe concurrencies."
+        ),
     )
     _add_conc_sweep_options(run, concs=(), parallel=DEFAULT_CONC_SWEEP_PARALLEL)
     run.add_argument(

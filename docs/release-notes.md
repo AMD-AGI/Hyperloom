@@ -22,6 +22,15 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **A conc sweep with no gaining commit sweeps the root alone.** When FINAL
+  chose the root, chose nothing or chose a commit that did not gain, the sweep
+  after CLOSE no longer reports `skipped`/`no_optimization`: it measures the
+  root over the same points, and the summary's `optimized` arm reads
+  `{"commit": null, "points": [], "skip_reason": "no_optimization"}` with no
+  pairs compared. A session that closed with no FINAL is still skipped. With
+  the sweep on by default, each such session now runs one baseline sweep. See
+  [Upgrade](reference/upgrade.md).
+
 - **`HYPERLOOM_SANDBOX_METADATA` adds the host's metadata to every sandbox
   create.** An optional host input, a JSON object of strings, added as it is
   to the metadata of every create of a hosted run, test and dev sandboxes

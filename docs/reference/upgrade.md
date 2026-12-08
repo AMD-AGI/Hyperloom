@@ -144,6 +144,22 @@ or reading a removed attribute fails with `TypeError` or `AttributeError`.
   `server_builds(files)`, which returns the `BuildLog` that was
   `ColdStart.builds`.
 
+### Required: `phase_report`, `PHASE_ORDER` and `socket_versions` are removed
+
+Importing a removed name fails with `ImportError`.
+
+- `python -m hyperloom_multibranch.toolbox.phase_report <session_dir>
+  [--json]`: the command now fails with `No module named
+  hyperloom_multibranch.toolbox.phase_report`. Each measured test's `phases`
+  and `unaccounted_seconds` stay in the session's
+  `toolbox/submissions.jsonl`; sum them from there.
+- `hyperloom.measure.phases.PHASE_ORDER`: no replacement; the phase names are
+  the ones each test's `phases` carries.
+- `hyperloom.measure.versions.socket_versions`: no replacement. A new
+  multi-branch session no longer hashes the measurement and sandbox sources,
+  and its manifest fingerprint's `sockets` (in `session_breakdown.json`) is
+  always empty.
+
 ### Required: an enablement no longer writes replay scripts, a replay recipe or a byte snapshot
 
 A session that enabled a combo no longer writes
@@ -459,6 +475,28 @@ sets `AITER_JIT_DIR` itself, say). To deploy:
    step 1: a runner on the previous release that loses the variable builds
    cold and refuses `csrc` patches. See
    [the hosted guide](../how-to/hosted-multibranch-new-cluster.md).
+
+### Required: a conc sweep with no gaining commit sweeps the root alone
+
+The concurrency sweep after CLOSE (`--enable-conc-sweep`, `conc-sweep
+SESSION_DIR`, a hosted `flow: "conc_sweep"`) no longer skips a session whose
+FINAL chose the root, chose nothing, or chose a commit whose reproduction did
+not gain over the baseline: it sweeps the root alone. Such a
+`conc_sweep_summary.json` (and the breakdown's `conc_sweep_summary`) has a
+`status` judged on the baseline points (`succeeded`, `partial`, `failed` or
+`cancelled`), its measured `baseline` arm, an `optimized` arm of
+`{"commit": null, "points": [], "skip_reason": "no_optimization"}`, an empty
+`comparison` and `summary` pairs of 0; `schema_version` stays `2.1`. Only a
+session that closed with no FINAL still reports `status` `skipped` with
+`skip_reason` `no_optimization`. A reader that took top-level
+`skip_reason == "no_optimization"` to mean "no gain to report" reads
+`optimized.skip_reason` instead. A hosted standalone sweep's `stop_reason` in
+`exit.json` becomes `conc_sweep_<status>` where it was
+`conc_sweep_skipped:no_optimization`, and a sweep whose baseline points all
+fail now exits failed where the skip exited 0, as does a hosted restart that
+sweeps such a session again. Each such session now spends one baseline sweep
+after CLOSE; turn the sweep off (`--no-enable-conc-sweep`, hosted
+`multibranch.conc_sweep: false`) where that time is not wanted.
 
 ### Required: `hyperloom-multibranch` exits 3, not 2, for a session another process holds
 
@@ -1036,17 +1074,6 @@ uses any of them any more.
 - `hyperloom.hosted.mcp_server.McpServerConfig(host_token=)`: there is no host
   token any more; issue a token per specialist with
   `McpServer.issue_token(specialist, branch)`.
-- `python -m hyperloom_multibranch.toolbox.phase_report <session_dir>
-  [--json]`: the command now fails with `No module named
-  hyperloom_multibranch.toolbox.phase_report`. Each measured test's `phases`
-  and `unaccounted_seconds` stay in the session's
-  `toolbox/submissions.jsonl`; sum them from there.
-- `hyperloom.measure.phases.PHASE_ORDER`: no replacement; the phase names are
-  the ones each test's `phases` carries.
-- `hyperloom.measure.versions.socket_versions`: no replacement. A new
-  multi-branch session no longer hashes the measurement and sandbox sources,
-  and its manifest fingerprint's `sockets` (in `session_breakdown.json`) is
-  always empty.
 
 ### Required: the sandbox socket's `Role` drops `subrun`
 

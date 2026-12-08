@@ -1,9 +1,10 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The conc sweep of a closed session runs only past a FINAL that chose a commit that gained, sweeps the root and that
+"""The conc sweep of a closed session runs past FINAL, sweeps the root and, when FINAL chose a commit that gained, that
 commit over the recipe's points, one test per AgentX point and one per InferenceX arm, keeps what an earlier run of it
-measured, and ends cancelled on a stop signal with the points measured before it."""
+measured, and ends cancelled on a stop signal with the points measured before it. A FINAL that chose no gaining commit
+sweeps the root alone; a session that closed with no FINAL is not swept."""
 
 from __future__ import annotations
 
@@ -55,12 +56,26 @@ def _settings(
     )
 
 
+FIXTURES = Path(__file__).parent / "fixtures"
+ROOT = replace(CHOSEN, commit="root", root=True)
+
+
 def _layout(tmp_path: Path, chosen: FinalCandidate | None = CHOSEN, gain_pct: float | None = 4.0) -> SessionLayout:
     layout = SessionLayout(tmp_path / "MB-session")
     layout.reports.mkdir(parents=True)
+    _write_final(layout, chosen, gain_pct)
+    return layout
+
+
+def _write_final(layout: SessionLayout, chosen: FinalCandidate | None, gain_pct: float | None = 4.0) -> None:
     checks = () if chosen is None else (CandidateCheck(chosen, gain_pct=gain_pct),)
     final = FinalChoice(chosen, checks, "the higher output_throughput at conc 16", "output_throughput", 16)
     layout.report.write_text(json.dumps({"stop_reason": "time_exhausted", "final": encode(final)}))
+
+
+def _no_final(tmp_path: Path) -> SessionLayout:
+    layout = _layout(tmp_path)
+    layout.report.write_text(json.dumps({"stop_reason": "no_baseline", "final": None}))
     return layout
 
 
@@ -125,12 +140,22 @@ def _summary(layout: SessionLayout) -> dict[str, Any]:
 
 @pytest.mark.parametrize(
     ("chosen", "gain_pct"),
-    [(None, None), (replace(CHOSEN, root=True), 4.0), (CHOSEN, 0.0), (CHOSEN, None)],
+    [(None, None), (ROOT, 4.0), (CHOSEN, 0.0), (CHOSEN, -2.0), (CHOSEN, None)],
+    ids=["chose_none", "chose_root", "no_gain", "lost", "not_judged"],
 )
-def test_a_final_that_chose_no_gaining_commit_beside_the_root_gets_no_sweep(
+def test_a_final_that_chose_no_gaining_commit_beside_the_root_sweeps_the_root_alone(
     tmp_path: Path, inferencex_base: None, chosen: FinalCandidate | None, gain_pct: float | None
 ):
-    assert final.sweep_plan(_layout(tmp_path, chosen, gain_pct), _settings()) == final.NO_OPTIMIZATION
+    plan = final.sweep_plan(_layout(tmp_path, chosen, gain_pct), _settings())
+
+    assert plan == final.SweepPlan(None, SweepPoints((4, 16, 32), "inferencex"))
+
+
+def test_a_session_that_closed_with_no_final_has_no_baseline_to_sweep(tmp_path: Path, inferencex_base: None):
+    layout = _no_final(tmp_path)
+
+    assert final.sweep_plan(layout, _settings()) == final.NO_OPTIMIZATION
+    assert not final.sweep_unfinished(layout, _settings())
 
 
 def test_the_plan_sweeps_the_chosen_commit_over_the_recipes_points_with_the_workloads_conc(
@@ -268,8 +293,9 @@ def test_a_stop_signal_takes_the_tests_back_and_keeps_what_landed(tmp_path: Path
     assert measured == [WORKLOAD.conc]
 
 
-def test_a_closed_session_whose_sweep_did_not_settle_is_swept_again(tmp_path: Path):
-    layout = _layout(tmp_path)
+@pytest.mark.parametrize("chosen", [CHOSEN, None], ids=["chose", "chose_none"])
+def test_a_closed_session_whose_sweep_did_not_settle_is_swept_again(tmp_path: Path, chosen: FinalCandidate | None):
+    layout = _layout(tmp_path, chosen)
 
     assert final.sweep_unfinished(layout, _settings())
     final.write_skipped(layout, WORKLOAD, final.NO_SWEEP_POINTS)
@@ -460,3 +486,106 @@ def test_a_frozen_base_that_no_longer_loads_refuses_the_sweep(tmp_path: Path, mo
 
     with pytest.raises(final.FrozenBaseUnusable, match="digest differs"):
         final.sweep_plan(_layout(tmp_path), _settings())
+
+
+BASELINE_ONLY_ARM = {"commit": None, "points": [], "skip_reason": final.NO_OPTIMIZATION}
+
+
+def test_a_baseline_only_sweep_runs_one_root_test_per_inferencex_launch_group(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    _per_conc_base(monkeypatch, {4: "--a 4", 16: "--a 4", 32: "--a 32"})
+    layout, tests = _layout(tmp_path, ROOT), _Tests()
+
+    payload = asyncio.run(_sweep(layout, _settings(), tests).run(_never()))
+
+    assert sorted((r.parent_commit, r.concurrency) for r in tests.requests) == [("root", (16, 4)), ("root", (32,))]
+    assert payload["status"] == "succeeded"
+    assert [p["conc"] for p in payload["baseline"]["points"]] == [4, 16, 32]
+
+
+def test_a_baseline_only_agentx_sweep_runs_one_root_test_per_point(tmp_path: Path, inferencex_base: None):
+    tests = _Tests()
+
+    asyncio.run(_sweep(_layout(tmp_path, None), _settings(AGENTX, parallel=1), tests).run(_never()))
+
+    assert [(r.parent_commit, r.concurrency) for r in tests.requests] == [
+        ("root", (16,)),
+        ("root", (4,)),
+        ("root", (32,)),
+    ]
+
+
+def test_a_baseline_only_report_carries_an_empty_optimized_arm_and_pairs_nothing(tmp_path: Path, inferencex_base: None):
+    layout = _layout(tmp_path, CHOSEN, 0.0)
+    sweep = _sweep(layout, _settings(), _Tests())
+
+    payload = asyncio.run(sweep.run(_never()))
+
+    assert (sweep.arms, sweep.pending(final.OPTIMIZED)) == (((final.BASELINE, "root"),), [])
+
+    assert payload["optimized"] == BASELINE_ONLY_ARM and payload["comparison"] == []
+    assert (payload["summary"]["successful_pairs"], payload["summary"]["failed_pairs"]) == (0, 0)
+    assert payload["baseline"]["commit"] == "root" and "skip_reason" not in payload
+    assert (payload["schema_version"], _summary(layout)) == ("2.1", payload)
+
+
+def _stable(payload: dict[str, Any]) -> dict[str, Any]:
+    """``payload`` with what changes from run to run (the host, process and times) set to fixed values."""
+    volatile = {"host": "example-host", "pid": 4242, "updated_at": "2026-12-08T00:00:00+00:00", "elapsed_sec": 1800.0}
+    return {**payload, **{key: value for key, value in volatile.items() if key in payload}}
+
+
+def test_the_baseline_only_summary_keeps_the_shape_its_readers_are_given(
+    tmp_path: Path, inferencex_base: None, monkeypatch: pytest.MonkeyPatch
+):
+    """The fixture is the example handed to the summary's readers: a root-only sweep of three points."""
+    monkeypatch.setattr(final, "_run_image", lambda: "rocm/sglang:v0.5@sha256:" + "0" * 64)
+
+    payload = asyncio.run(_sweep(_layout(tmp_path, ROOT), _settings(), _Tests()).run(_never()))
+
+    expected = json.loads((FIXTURES / "conc_sweep_summary_baseline_only.json").read_text())
+    assert _stable(payload) == expected
+
+
+class _FailingAt(_Tests):
+    """Fails every point of ``concs``; measures the rest."""
+
+    def __init__(self, concs: frozenset[int]) -> None:
+        super().__init__()
+        self.concs = concs
+
+    async def result(self, request: TestRequest) -> TestResult:
+        measured = await super().result(request)
+        if set(request.concurrency) & self.concs:
+            return replace(measured, validity=Validity.CANDIDATE_FAILED, rounds=())
+        return measured
+
+
+@pytest.mark.parametrize(
+    ("failing", "status"),
+    [(frozenset(), "succeeded"), (frozenset({32}), "partial"), (frozenset({4, 16, 32}), "failed")],
+)
+def test_a_baseline_only_sweep_is_judged_on_its_baseline_points(
+    tmp_path: Path, inferencex_base: None, failing: frozenset[int], status: str
+):
+    payload = asyncio.run(_sweep(_layout(tmp_path, ROOT), _settings(AGENTX), _FailingAt(failing)).run(_never()))
+
+    assert payload["status"] == status
+    assert payload["summary"]["failed_pairs"] == 0
+
+
+def test_a_later_final_that_chose_a_gaining_commit_measures_only_the_optimized_arm(
+    tmp_path: Path, inferencex_base: None
+):
+    layout = _layout(tmp_path, ROOT)
+    first = asyncio.run(_sweep(layout, _settings(), _Tests()).run(_never()))
+    assert first["optimized"] == BASELINE_ONLY_ARM
+
+    _write_final(layout, CHOSEN, 4.0)
+    tests = _Tests()
+    payload = asyncio.run(_sweep(layout, _settings(), tests).run(_never()))
+
+    assert [(r.parent_commit, r.concurrency) for r in tests.requests] == [("c0ffee", (16, 4, 32))]
+    assert payload["baseline"] == first["baseline"]
+    assert (payload["status"], payload["summary"]["successful_pairs"]) == ("succeeded", 3)
