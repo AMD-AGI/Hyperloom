@@ -539,7 +539,7 @@ def test_the_thread_runs_at_the_operators_reasoning_effort(
     """The effort reaches the bridge in the specialist's environment, and Codex as a Codex session gets it; unset
     leaves Codex's own."""
     monkeypatch.setenv("HYPERLOOM_REASONING_EFFORT", configured)
-    launched = specialist_env(SimpleNamespace(inferencex=None), Codex())
+    launched = specialist_env(SimpleNamespace(agentx=None), Codex())
     assert launched.get("HYPERLOOM_REASONING_EFFORT", "") == configured
 
     _run(monkeypatch, capsys, ["--session-id", SID, CODEX_BYPASS_FLAG], _message("a"))
