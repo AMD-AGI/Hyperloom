@@ -272,21 +272,6 @@ def test_recipe_fit_reads_each_frameworks_topology_spelling():
     assert recipe_fit(atom, Framework.ATOM) == RoleFit(1, 4, 4, False, 8)
 
 
-@pytest.mark.parametrize(
-    ("args", "dp_attention"),
-    [
-        ({"tp-size": 8, "attn-dp-size": 8}, True),
-        ({"tp-size": 8, "attn_dp_size": 4}, True),
-        ({"tp-size": 8, "attention-data-parallel-size": 8}, True),
-        ({"tp-size": 8, "attn-dp-size": 1}, False),
-        ({"tp-size": 8, "enable-dp-attention": True}, True),
-        ({"tp-size": 8}, False),
-    ],
-)
-def test_recipe_fit_reads_dp_attention_from_the_attention_dp_size(args, dp_attention):
-    assert recipe_fit({"workers": 1, "gpus": 8, "args": args}, Framework.SGLANG).dp_attention is dp_attention
-
-
 def test_pinned_unreadable_inferencex_is_refused():
     with pytest.raises(PdResolveError, match="pinned"):
         resolve(_query(), ResolveInputs(inferencex=_unreadable, pinned=True))
@@ -371,30 +356,6 @@ def test_operator_topology_is_the_launch_topology():
     operator = OperatorArgs(decode=("--tp-size", "16", "--ep-size", "16", "--enable-dp-attention", "--dp-size", "16"))
     decode = resolve(_query(decode=2), ResolveInputs(inferencex=None, operator=operator)).role(Role.DECODE)
     assert (decode.tp, decode.ep, decode.dp_attention, decode.workers) == (16, 16, True, 1)
-
-
-@pytest.mark.parametrize(
-    ("flags", "dp_attention"),
-    [
-        (("--attn-dp-size", "16"), True),
-        (("--attention-data-parallel-size=16",), True),
-        (("--attn-dp-size", "1"), False),
-        (("--dp-size", "16"), False),
-    ],
-)
-def test_operator_attention_dp_size_is_dp_attention(flags, dp_attention):
-    operator = OperatorArgs(decode=("--tp-size", "16", *flags))
-    decode = resolve(_query(decode=2), ResolveInputs(inferencex=None, operator=operator)).role(Role.DECODE)
-    assert decode.dp_attention is dp_attention
-
-
-def test_a_base_launch_with_the_attention_dp_size_runs_dp_attention():
-    def base():
-        launch = _base_launch()
-        return types.SimpleNamespace(**{**vars(launch), "args": ("--tp-size", "8", "--attn-dp-size", "8")})
-
-    launch = resolve(_aggregated(), ResolveInputs(inferencex=None, base=base))
-    assert launch.role(Role.WORKER).dp_attention is True
 
 
 def test_operator_topology_conflicting_with_the_node_list_is_refused():

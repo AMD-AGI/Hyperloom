@@ -17,6 +17,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from inference_suite.argv import argv_flag_occurrences
 from inference_suite.contracts.base_launch import BaseLaunch, Workload
 from inference_suite.frameworks import framework_facts
 from inference_suite.multinode.inferencex import (
@@ -38,12 +39,12 @@ from inference_suite.multinode.record import (
     RoleLaunch,
 )
 from inference_suite.multinode.render import (
+    DP_ATTENTION,
     TOPOLOGY_SPELLING,
     TRUST_REMOTE_CODE,
     RenderedRole,
     flag_groups,
     group_flag,
-    names_dp_attention,
     render_role,
 )
 from inference_suite.multinode.table import TABLE_COMMIT, TABLE_REPO, RoleShape, TableError, TableQuery
@@ -181,7 +182,7 @@ def _operator_fit(role: Role, ask: RoleAsk, args: Sequence[str], query: PdQuery)
     else:
         named_ep = tp if spelling.value(args, spelling.ep_switch) is not None else None
     ep = _agree(role, "ep", ask.ep, named_ep) or 1
-    named_dp = True if names_dp_attention(args) else None
+    named_dp = True if spelling.value(args, (DP_ATTENTION,)) is not None else None
     dp = bool(_agree(role, "dp_attention", ask.dp_attention, named_dp))
     return RoleFit(_workers(len(ask.hosts), query.gpus_per_node, tp), tp, ep, dp, tp)
 
@@ -327,7 +328,7 @@ def _base(query: PdQuery, inputs: ResolveInputs) -> PdLaunch:
     ask = query.roles[Role.WORKER]
     tp, ep = found.topology.tp, found.topology.ep
     workers = _workers(len(ask.hosts), query.gpus_per_node, tp)
-    fit = RoleFit(workers, tp, ep, names_dp_attention(found.args), tp)
+    fit = RoleFit(workers, tp, ep, DP_ATTENTION in dict(argv_flag_occurrences(found.args)), tp)
     env = {key: value for key, value in found.env.items() if isinstance(value, str)}
     rendered = render_role(query.framework, found.args, env)
     held = tuple(f"env {key}" for key in found.env if key not in env)

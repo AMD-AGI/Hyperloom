@@ -24,7 +24,7 @@ from inference_suite.contracts.base_launch import Workload
 from inference_suite.argv import canonical_flag_name
 from inference_suite.frameworks import Framework
 from inference_suite.multinode.query import PdQuery, RoleAsk
-from inference_suite.multinode.render import TOPOLOGY_SPELLING, mapping_names_dp_attention
+from inference_suite.multinode.render import DP_ATTENTION, TOPOLOGY_SPELLING
 from inference_suite.multinode.record import PD_ROLES, Role
 from inference_suite.recipe.inferencex import (
     MASTER,
@@ -253,7 +253,7 @@ def recipe_fit(role: Mapping[str, Any], framework: Framework) -> RoleFit:
         ep = tp if _arg(args, _spellings(spelling.ep_switch)) else 1
     else:
         ep = int(_arg(args, _spellings(spelling.ep)) or 1)
-    return RoleFit(int(role.get("workers") or 1), tp, ep, mapping_names_dp_attention(args), gpus or tp)
+    return RoleFit(int(role.get("workers") or 1), tp, ep, bool(_arg(args, (DP_ATTENTION,))), gpus or tp)
 
 
 def _row_fits(row: Mapping[str, Any]) -> dict[Role, RoleFit]:

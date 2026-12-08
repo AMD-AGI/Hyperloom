@@ -60,7 +60,7 @@ def test_build_sglang_cmd_uses_infera_engine():
 
 
 def test_pod_launcher_and_pd_launch_build_the_same_infera_engine_command():
-    worker = RoleLaunch(("w0", "w1"), 1, 8, args=("--mem-fraction-static", "0.8", "--attn-dp-size", "8"))
+    worker = RoleLaunch(("w0", "w1"), 1, 8, args=("--mem-fraction-static", "0.8", "--enable-dp-attention"))
     launch = pd_launch({Role.WORKER: worker}, PdSourceKind.OPERATOR, frontend=Frontend(FrontendType.INFERA))
     nodes = parse_node_list(
         node_document(mode="aggregated", prefill=None, decode=None, worker=[{"host": "w0"}, {"host": "w1"}])
@@ -88,50 +88,45 @@ def test_build_vllm_cmd_uses_infera_engine():
     assert "--advertise-host" in cmd and "10.0.0.3" in cmd
 
 
-def _sglang_cmd(extra_args: str) -> list[str]:
+def test_build_sglang_cmd_autofills_dp_size_for_dp_attention():
+    # --enable-dp-attention without --dp-size => sglang would disable it at dp_size==1; the launcher must inject
+    # --dp-size=tp so it takes effect.
+    mod = _load_module()
     ns = type(
         "NS",
         (),
-        {"model": "/models/x", "tp": 8, "nnodes": 1, "dist_init_port": 5000, "ep": 8, "extra_args": extra_args},
+        {
+            "model": "/models/x",
+            "tp": 8,
+            "nnodes": 1,
+            "dist_init_port": 5000,
+            "ep": 8,
+            "extra_args": "--enable-dp-attention --enable-dp-lm-head",
+        },
     )()
-    return _load_module()._build_sglang_cmd(ns, node_rank=0, leader="10.0.0.1", advertise_host="10.0.0.2")
+    cmd = mod._build_sglang_cmd(ns, node_rank=0, leader="10.0.0.1", advertise_host="10.0.0.2")
+    assert "--enable-dp-attention" in cmd
+    assert cmd[cmd.index("--dp-size") + 1] == "8"
 
 
-def test_build_sglang_cmd_autofills_the_attention_dp_size_for_dp_lm_head():
-    cmd = _sglang_cmd("--enable-dp-lm-head")
-    assert cmd[cmd.index("--attn-dp-size") + 1] == "8"
-    assert "--dp-size" not in cmd and "--enable-dp-attention" not in cmd
-
-
-@pytest.mark.parametrize(
-    ("extra_args", "size"),
-    [
-        ("--enable-dp-attention", "8"),
-        ("--enable-dp-attention --enable-dp-lm-head", "8"),
-        ("--dp-size 8 --enable-dp-attention --enable-dp-lm-head", "8"),
-        ("--enable-dp-attention --dp-size=4", "4"),
-        ("--data-parallel-size 2 --enable-dp-attention", "2"),
-        ("--enable-dp-attention --attn-dp-size 4", "4"),
-    ],
-)
-def test_build_sglang_cmd_rewrites_the_pre_1_0_dp_attention_spelling(extra_args, size):
-    cmd = _sglang_cmd(extra_args)
-    assert cmd.count("--attn-dp-size") == 1 and cmd[cmd.index("--attn-dp-size") + 1] == size
-    assert "--enable-dp-attention" not in cmd and "--dp-size" not in cmd and "--data-parallel-size" not in cmd
-    assert "--enable-dp-lm-head" in cmd or "lm-head" not in extra_args
-
-
-def test_build_sglang_cmd_keeps_a_dp_size_that_is_not_dp_attention():
-    cmd = _sglang_cmd("--dp-size 2")
-    assert cmd[cmd.index("--dp-size") + 1] == "2" and "--attn-dp-size" not in cmd
-
-
-@pytest.mark.parametrize("spelling", ["--attn-dp-size", "--attention-data-parallel-size"])
-def test_build_sglang_cmd_respects_an_explicit_attention_dp_size(spelling):
-    cmd = _sglang_cmd(f"--enable-dp-lm-head {spelling} 4")
-    assert cmd.count(spelling) == 1 and "--attn-dp-size" not in cmd[cmd.index(spelling) + 1 :]
-    assert cmd[cmd.index(spelling) + 1] == "4"
-    assert "--dp-size" not in cmd
+def test_build_sglang_cmd_respects_explicit_dp_size():
+    # An explicit --dp-size must not be overridden by the auto-fill.
+    mod = _load_module()
+    ns = type(
+        "NS",
+        (),
+        {
+            "model": "/models/x",
+            "tp": 8,
+            "nnodes": 1,
+            "dist_init_port": 5000,
+            "ep": 8,
+            "extra_args": "--enable-dp-attention --dp-size 4",
+        },
+    )()
+    cmd = mod._build_sglang_cmd(ns, node_rank=0, leader="10.0.0.1", advertise_host="10.0.0.2")
+    assert cmd.count("--dp-size") == 1
+    assert cmd[cmd.index("--dp-size") + 1] == "4"
 
 
 def test_build_sglang_cmd_injects_skip_server_warmup_for_pd_leg():

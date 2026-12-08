@@ -298,11 +298,10 @@ in-flight launch (`MULTI_NODE_RESTART_RESUME_RUNNING=1`, default).
 
 ## Disaggregated + DP-attention prerequisites
 
-* DP attention is `--attn-dp-size N` (N>1); SGLang 1.0 rejects `--enable-dp-attention`.
-  `--enable-dp-lm-head` is a no-op without it; `launch_infera_node` auto-injects
-  `--attn-dp-size = tp` when `--enable-dp-lm-head` is present and no attention DP
-  size is given (explicit value wins).
-* With `attn_dp_size>1` sglang binds one kv-events ZMQ socket per DP rank; the image
+* `--enable-dp-attention` / `--enable-dp-lm-head` are no-ops without
+  `--dp-size N` (N>1); `launch_infera_node` auto-injects `--dp-size = tp` when a
+  dp-attention flag is present and `--dp-size` is absent (explicit value wins).
+* With `dp_size>1` sglang binds one kv-events ZMQ socket per DP rank; the image
   must ship `infera.common.net.free_tcp_port_block`, else decode crash-loops
   with `zmq.error.ZMQError: Address already in use` — rebuild from current
   Optimus.

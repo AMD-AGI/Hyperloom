@@ -321,7 +321,6 @@ def sglang_graph_disabled(flags: Iterable[str]) -> bool:
 
 # SGLang 1.0 rejects ``--enable-dp-attention`` at argument parsing; DP attention is ``--attn-dp-size <n>``.
 SGLANG_ATTENTION_DP_FLAGS = ("--attn-dp-size", "--attention-data-parallel-size")
-ATTENTION_DP_SIZE_FLAG = SGLANG_ATTENTION_DP_FLAGS[0]
 DP_ATTENTION_SWITCH = "--enable-dp-attention"
 _ATTENTION_DP_NAMES = frozenset(canonical_flag_name(flag) for flag in SGLANG_ATTENTION_DP_FLAGS)
 
@@ -417,7 +416,6 @@ def normalize_argv(argv: Sequence[str]) -> tuple[str, ...]:
 
 
 __all__ = [
-    "ATTENTION_DP_SIZE_FLAG",
     "DP_ATTENTION_SWITCH",
     "SGLANG_ATTENTION_DP_FLAGS",
     "SPECULATIVE_CONFIG_FLAG",

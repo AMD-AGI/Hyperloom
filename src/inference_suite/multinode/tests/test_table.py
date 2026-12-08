@@ -9,7 +9,7 @@ import pytest
 
 from inference_suite.frameworks import Framework
 from inference_suite.multinode.engines import compose_pd_table
-from inference_suite.multinode.table import SGLANG_TABLE, RoleShape, TableError, TableQuery, _rows, compose_sglang
+from inference_suite.multinode.table import RoleShape, TableError, TableQuery, compose_sglang
 
 
 def test_qwen35_matches_the_hyperloom_baseline() -> None:
@@ -29,26 +29,6 @@ def test_qwen35_matches_the_hyperloom_baseline() -> None:
         *("--tp-size", "8", *base, "--mem-fraction-static", "0.85", "--max-running-requests", "128"),
         *("--cuda-graph-bs", *graph, "--prefill-round-robin-balance"),
     ]
-
-
-def test_dp_attention_is_the_attention_dp_size() -> None:
-    hit = compose_sglang(TableQuery("DeepSeek-R1", RoleShape(8, dp=True), RoleShape(16, dp=True)))
-
-    for role, size in ((hit.prefill, "8"), (hit.decode, "16")):
-        args = list(role.args)
-        assert args[args.index("--attn-dp-size") + 1] == size
-        assert args.count("--attn-dp-size") == 1
-        assert "--enable-dp-lm-head" in args
-        assert "--dp-size" not in args and "--enable-dp-attention" not in args
-
-
-def test_no_row_composes_a_flag_sglang_removed() -> None:
-    names = [key for key in _rows(SGLANG_TABLE) if not key.startswith("_")]
-    for name in names:
-        for shape in (RoleShape(8), RoleShape(8, ep=True), RoleShape(8, dp=True), RoleShape(8, ep=True, dp=True)):
-            hit = compose_sglang(TableQuery(name, shape, shape))
-            for role in (hit.prefill, hit.decode):
-                assert not {"--enable-dp-attention", "--disable-cuda-graph"} & set(role.args), (name, shape)
 
 
 def test_unknown_model_is_refused() -> None:
