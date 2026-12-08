@@ -243,7 +243,7 @@ def _apply_atom_auto_tighten(args: argparse.Namespace) -> None:
         sys.exit(2)
     print(
         "  framework=atom: no auto-disable applied (framework-agent + "
-        "profile / roofline / TraceLens all wired for atom); "
+        "profile / roofline / trace digest all wired for atom); "
         "--nodes>=2 guard active — see SKILL.md IR-8"
     )
 

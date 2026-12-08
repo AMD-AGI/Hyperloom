@@ -84,7 +84,6 @@ def _write_yaml(
             "profiler": {
                 "torch_profiler": {"enabled": False},
                 "system_profiler": {"enabled": False},
-                "tracelens": {"enabled": False},
             },
             "gpu_selection": {"auto": False},
         }
@@ -246,7 +245,6 @@ def _write_yaml_with_server_args(
             "profiler": {
                 "torch_profiler": {"enabled": False},
                 "system_profiler": {"enabled": False},
-                "tracelens": {"enabled": False},
             },
             "gpu_selection": {"auto": False},
         }
@@ -600,12 +598,22 @@ class TestWithCudaGraphDisabled:
         once = _with_cuda_graph_disabled(args, "vllm")
         assert _with_cuda_graph_disabled(once, "vllm") == once
 
-    def test_sglang_flag_is_appended_once(self):
-        assert _with_cuda_graph_disabled("", "sglang") == "--disable-cuda-graph"
-        assert _with_cuda_graph_disabled("--disable-cuda-graph", "sglang") == "--disable-cuda-graph"
+    def test_sglang_flags_are_appended_once(self):
+        both = "--disable-decode-cuda-graph --disable-prefill-cuda-graph"
+        assert _with_cuda_graph_disabled("", "sglang") == both
+        assert _with_cuda_graph_disabled(both, "sglang") == both
+
+    def test_sglang_adds_only_the_missing_flag(self):
+        assert (
+            _with_cuda_graph_disabled("--disable-prefill-cuda-graph", "sglang")
+            == "--disable-prefill-cuda-graph --disable-decode-cuda-graph"
+        )
+
+    def test_sglang_never_emits_the_flag_that_1_0_removed(self):
+        assert "--disable-cuda-graph" not in _with_cuda_graph_disabled("--port 8888", "sglang").split()
 
     def test_sglang_longer_flag_is_not_mistaken_for_the_flag(self):
         assert (
-            _with_cuda_graph_disabled("--disable-cuda-graph-extra", "sglang")
-            == "--disable-cuda-graph-extra --disable-cuda-graph"
+            _with_cuda_graph_disabled("--disable-decode-cuda-graph-extra", "sglang")
+            == "--disable-decode-cuda-graph-extra --disable-decode-cuda-graph --disable-prefill-cuda-graph"
         )

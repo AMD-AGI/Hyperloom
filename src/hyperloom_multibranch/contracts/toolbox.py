@@ -95,6 +95,8 @@ REJECTION_CODES = (
     "upstream_label_unsupported",  # a delta moves the upstream_ref or upstream_repo of a component the parent has
     "online_tuning_unsupported",  # the candidate runs TunableOp with tuning on: its test never ends in a bounded time
     "context_below_eval",  # an accuracy test whose launch serves less context than its evaluation runs in (every request answers 400)
+    "quality_reference_missing",  # a scriptable test that compares with the quality reference before PRELUDE established it
+    "ranks_not_cards",  # the launch would start its framework on more or fewer ranks than the cards its test holds
     "attachment_too_large",  # ``put_attachment``: the data, or what a directory archive expands to, passes the cap
     "attachment_unreadable",  # ``put_attachment``: a ``dir`` attachment is not a tar archive
     "attachment_unsafe",  # ``put_attachment``: a ``dir`` archive has a path that escapes, a link, or too many entries
@@ -116,6 +118,7 @@ class WorkloadKind(str, Enum):
 
     INFERENCEX = "inferencex"  # fixed workload: the rule gate refuses a result without an accuracy score
     AGENTX = "agentx"  # accuracy is a separate ``accuracy`` test after a positive result
+    SCRIPTABLE = "scriptable"  # a server-less script (xDiT): its accuracy is its image-quality gate, read as a pass
 
 
 class CancelOutcome(str, Enum):
@@ -164,7 +167,7 @@ class BranchSlots:
 
 @dataclass(frozen=True)
 class QueueState:
-    """What the scheduler and the dashboard read: queue lengths by priority, running tests by branch, cold start time.
+    """What the scheduler reads: queue lengths by priority, running tests by branch, cold start time.
 
     ``queued_by_priority`` has a key for every priority of 0 to 4, ``running_by_branch`` only for branches with a test
     running. ``queued_by_branch`` counts what each branch has waiting, the number the backpressure limit applies to.

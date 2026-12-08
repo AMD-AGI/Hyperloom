@@ -18,7 +18,6 @@ from typing import Any
 from hyperloom_common.shared_storage import copy_shared_file, make_shared_dirs
 from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom_multibranch.toolbox.tools.base import InvalidRequest, ToolOutput, ToolRequest
-from hyperloom_multibranch.toolbox.tools.op_shares import ANALYSIS_JSON, OPS_SUMMARY
 
 _FAILED = frozenset({"failed", "error", "timeout", "cancelled"})
 
@@ -78,10 +77,10 @@ class ScratchHandlerTool:
 
 
 def _copy_back(result: Mapping[str, Any], scratch: Path, workdir: Path) -> dict[str, Any]:
-    """Copy the files ``result`` names (and the ``analysis.json`` and ops summary beside a report) from ``scratch`` into ``workdir``.
+    """Copy the files ``result`` names from ``scratch`` into ``workdir``, with the modes shared storage takes.
 
-    The handler ran on local disk because shared storage rejects the ``:`` in the names TraceLens' splitter writes;
-    such files are never copied. Paths in the result are rewritten to the copies.
+    A file whose name holds a ``:``, which shared storage rejects, is never copied. Paths in the result are rewritten to
+    the copies.
     """
     moved: dict[str, str] = {}
 
@@ -107,10 +106,4 @@ def _copy_back(result: Mapping[str, Any], scratch: Path, workdir: Path) -> dict[
             return [walk(v) for v in value]
         return land(value)
 
-    out = walk(result)
-    for key in ("trace_report_path", "analysis_md_path"):
-        for name in (ANALYSIS_JSON, OPS_SUMMARY):
-            sibling = Path(str(result.get(key) or "")).parent / name
-            if str(sibling).startswith(str(scratch) + "/"):
-                land(str(sibling))
-    return out
+    return walk(result)

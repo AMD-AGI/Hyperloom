@@ -24,11 +24,13 @@ from hyperloom.measure.jit_kinds import AITER_JIT, FLYDSL, TRITON
 from hyperloom.measure.jit.tests.dir_sandbox import PLATFORM_WRITE_LIMIT, DirSandbox
 
 KEY = "b" * 64
+#: The key of a test's own patch tree (``KindPlan.extended``), which it reads before ``KEY``.
+EXTENDED = "e" * 64
 MODULE = b"\x7fELF a module"
 
 
 def _store(tmp_path: Path, files: dict[str, bytes], kind=AITER_JIT, key: str = KEY) -> tuple[DirJitStore, Snapshot]:
-    staging = tmp_path / f"staging-{kind.name}"
+    staging = tmp_path / f"staging-{kind.name}-{key[:8]}"
     (staging / "blobs").mkdir(parents=True)
     listed = {}
     for relative, data in files.items():
@@ -82,6 +84,8 @@ def test_the_want_the_runner_writes_is_the_one_the_host_reads() -> None:
         {"schema": "hyperloom.jit-cache-want/v1", "want": [{"kind": "aiter_jit", "key": KEY, "path": "/"}]},
         {"schema": "hyperloom.jit-cache-want/v1", "want": [{"kind": "aiter_jit", "key": KEY}] * 2},
         {"schema": "hyperloom.jit-cache-want/v1", "want": [{"kind": "triton", "key": KEY}] * 5},
+        {"schema": "hyperloom.jit-cache-want/v1", "want": [{"kind": "triton", "key": k * 64} for k in "cde"]},
+        {"schema": "hyperloom.jit-cache-want/v1", "want": [{"kind": "triton", "key": KEY}] * 9},
         {"schema": "hyperloom.jit-cache-want/v1", "want": {"kind": "aiter_jit"}},
         {"schema": "hyperloom.jit-cache-want/v1", "want": [], "more": 1},
     ],
@@ -89,6 +93,12 @@ def test_the_want_the_runner_writes_is_the_one_the_host_reads() -> None:
 def test_a_want_that_is_not_known_kinds_and_sha256_keys_is_refused(document) -> None:
     with pytest.raises(WantRefused):
         serve.parse_want(json.dumps(document).encode())
+
+
+def test_a_want_may_name_a_kind_under_its_patch_trees_key_and_then_the_shared_one_in_that_order() -> None:
+    wanted = [(AITER_JIT, EXTENDED), (TRITON, "c" * 64), (AITER_JIT, KEY)]
+
+    assert serve.parse_want(serve.want_document(wanted)) == wanted
 
 
 def test_a_want_over_its_bound_is_refused_before_it_is_parsed() -> None:
@@ -332,6 +342,25 @@ def test_the_host_serves_what_the_runner_asked_for_and_the_runner_reads_it(tmp_p
     served = DirJitStore(tmp_path / "served")
     assert served.fetch(AITER_JIT, KEY, tmp_path / "private").snapshot == snapshot
     assert served.fetch(TRITON, "c" * 64, tmp_path / "private-triton").snapshot is None, "missing: it builds cold"
+
+
+@pytest.mark.parametrize("stored", [(KEY,), (EXTENDED, KEY)], ids=["shared only", "both"])
+def test_the_host_serves_a_kind_under_the_first_key_the_runner_names_that_it_holds(tmp_path, stored) -> None:
+    snapshots = {key: _store(tmp_path / "host", {f"module_{key[:1]}.so": key.encode()}, key=key)[1] for key in stored}
+    store = DirJitStore(tmp_path / "host" / "store")
+    sandbox = _sandbox(tmp_path)
+    wanted = [(AITER_JIT, EXTENDED), (AITER_JIT, KEY)]
+    (tmp_path / "out" / "jit-want.json").write_bytes(serve.want_document(wanted))
+
+    assert serve.serve(store, sandbox, "req") == 1
+    assert sandbox.writes.count("/in/jit-cache/aiter_jit.tar.json") == 1, "one tar for the kind"
+
+    _, notes = _asked(tmp_path, wanted)
+    served = DirJitStore(tmp_path / "served")
+    assert "aiter_jit 2 files" in notes[-1]
+    found = {key: served.fetch(AITER_JIT, key, tmp_path / f"private-{key[:1]}").snapshot for key in (EXTENDED, KEY)}
+    first = stored[0]
+    assert found == {key: snapshots[first] if key == first else None for key in (EXTENDED, KEY)}
 
 
 def test_a_served_tar_the_runner_cannot_remove_from_its_input_directory_does_not_fail_the_test(

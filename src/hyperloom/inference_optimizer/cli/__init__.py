@@ -42,7 +42,6 @@ from .model_gate import (
 )
 from .benchmark_config import bind_benchmark, configure_benchmark
 from .bootstrap import (
-    _emit_launch_info,
     _install_executors,
     _print_final_summary,
     _print_session_skeleton,
@@ -52,7 +51,6 @@ from .bootstrap import (
     constraint_budget_resume_conflict,
     fresh_measurement_fields,
     latency_budget_scope_error,
-    LaunchInfo,
     measurement_state_is_stale,
     resolve_framework_version,
     resolve_launch_gpu_power,
@@ -63,6 +61,7 @@ from .bootstrap import (
     warn_without_target_gpu,
 )
 from hyperloom.orchestrator.actions.executors._aiter_jit import clean_stale_aiter_locks
+from hyperloom.common.launch_info import LaunchInfo, emit_launch_info
 from hyperloom.common.perf_metric import agentx_enabled as _agentx_enabled
 
 from .multi_node import (
@@ -472,11 +471,12 @@ def _create_fresh_session(args: argparse.Namespace, *, framework: str, nodes_res
         session_dir=session_dir,
         session_id=str(manifest["session_id"]),
         run_log=os.environ.get("INFERENCE_OPTIMIZER_RUN_LOG", ""),
+        manifest=session_dir / "manifest.json",
         gpu_type=args.gpu_type or "",
         framework=args.framework or "",
         model=str(args.model),
     )
-    _emit_launch_info(info, launch_info_file=getattr(args, "launch_info_file", None))
+    emit_launch_info(info, launch_info_file=getattr(args, "launch_info_file", None))
     # Placed here, not at the top of _run_optimize, because everything it weighs is resolved by now and none of it
     # was then: the framework (whether anything fans out), the session card (the partition size), and args.model,
     # which --quantize rewrites to the exported checkpoint -- sizing partitions against the source model would weigh

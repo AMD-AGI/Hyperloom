@@ -47,12 +47,6 @@ _PEER_POD_KIB = int(169.5 * (1 << 20))  # what each rank's descriptor of each re
 _LIVE_FOREIGN_VRAM = int(2.5 * (1 << 30))  # the separate process put beside a TP4 server
 
 
-@pytest.fixture(autouse=True)
-def _no_settling(monkeypatch: pytest.MonkeyPatch) -> None:
-    """An excess is read again for seconds before it counts; these readings have none worth waiting for."""
-    monkeypatch.setattr(card_occupancy, "EXCESS_SETTLE_SEC", 0.0)
-
-
 def _pod(root: Path) -> KernelTree:
     return KernelTree(root, pid_namespace="pid:[4026532001]")
 

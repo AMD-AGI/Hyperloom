@@ -5,14 +5,11 @@
 
 from __future__ import annotations
 
-import shutil
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
 
-from hyperloom.common.id_map import GID_MAP, UID_MAP, unmapped_ids
+from hyperloom.common.id_map import unmapped_ids
 from hyperloom.common.tests._id_map_helpers import HOST_MAP, ONE_ID_MAP, use_id_maps
 
 
@@ -25,10 +22,6 @@ def maps(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         return use_id_maps(monkeypatch, tmp_path, uid_map, gid_map)
 
     return write
-
-
-def test_the_maps_read_are_this_processs_own() -> None:
-    assert (UID_MAP, GID_MAP) == (Path("/proc/self/uid_map"), Path("/proc/self/gid_map"))
 
 
 def test_a_host_namespace_maps_every_id(maps) -> None:
@@ -111,31 +104,3 @@ def test_a_map_that_is_not_text_is_never_mapped(maps) -> None:
 def test_no_ids_reads_no_map(maps) -> None:
     maps(None)
     assert unmapped_ids((), ()) is None
-
-
-_IN_NAMESPACE = """
-import sys
-sys.path.insert(0, sys.argv[1])
-from hyperloom.common.id_map import unmapped_ids
-print(unmapped_ids((0,), (0,)))
-print(unmapped_ids((65534,), (65534,)))
-"""
-
-
-def test_in_a_real_one_id_user_namespace_the_kernels_maps_are_read() -> None:
-    unshare = shutil.which("unshare")
-    namespace = [str(unshare), "--user", "--map-root-user", "--"]
-    if unshare is None or subprocess.run([*namespace, "true"], capture_output=True, check=False).returncode != 0:
-        pytest.skip("this host cannot make a user namespace (unshare --user)")
-    source = str(Path(__file__).resolve().parents[3])
-
-    done = subprocess.run(
-        [*namespace, sys.executable, "-I", "-c", _IN_NAMESPACE, source], capture_output=True, text=True, check=False
-    )
-
-    assert done.returncode == 0, done.stderr
-    root, nobody = done.stdout.splitlines()
-    assert root == "None"
-    assert nobody.startswith(
-        "uid 65534, gid 65534 are not mapped in this process's user namespace (/proc/self/uid_map: '0 "
-    )

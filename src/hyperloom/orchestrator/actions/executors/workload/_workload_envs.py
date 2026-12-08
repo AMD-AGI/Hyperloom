@@ -35,7 +35,7 @@ from hyperloom.common.visible_devices import mask_tokens
 from hyperloom.common.session_files import shared_options
 from hyperloom_common.coerce import to_str_list
 from hyperloom_common.io import atomic_write_text
-from hyperloom.inference_optimizer.runtime_environment import prepend_launch_path
+from inference_suite.argv import sglang_graph_disabled
 from hyperloom_common import gpu_card
 from hyperloom.common.perf_metric import DATASET_PATH_ENV, agentx_enabled
 from hyperloom.common.env_safety import (
@@ -75,14 +75,13 @@ from ..serving._server_argv import (
     seal_server_argv,
     server_trusts_remote_code,
 )
-from .._profile_setup import _AtomTracelensCaps, _profiler_bound_holds, _profiler_flag_value, apply_atom_profile_caps
+from .._profile_setup import _profiler_bound_holds, _profiler_flag_value, apply_atom_profile
 from .._profile_setup import fit_capture_to_speculative
 from ._agentx_switch import agentx_env_for_conc, apply_agentx_switch
 from ._framework_runtime import (
     _apply_vllm_source_runtime,
     _operator_extra_env,
     _sync_repo_aliases,
-    _vllm_image_source,
     apply_scriptable_runtime_defaults,
 )
 from hyperloom.inference_optimizer.model_config_utils import (
@@ -100,13 +99,12 @@ _XDIT_EXTRA_ARGS_ENV = framework_registry.extra_args_env("xdit")
 # ``baseline``: that module imports this one, so the dependency only goes one
 # way.
 _SGLANG_PROFILE_CUDA_GRAPH_FLAG = "--enable-profile-cuda-graph"
-_SGLANG_DISABLE_CUDA_GRAPH_FLAG = "--disable-cuda-graph"
 
 
 def without_dead_cuda_graph_profile(tokens: list[str]) -> list[str]:
-    """SGLang server-arg ``tokens`` less ``--enable-profile-cuda-graph`` when ``--disable-cuda-graph`` leaves no
-    graph capture to profile."""
-    if _SGLANG_DISABLE_CUDA_GRAPH_FLAG not in tokens:
+    """SGLang server-arg ``tokens`` less ``--enable-profile-cuda-graph`` when the disable flags leave no graph
+    capture to profile."""
+    if not sglang_graph_disabled(tokens):
         return tokens
     return [token for token in tokens if token != _SGLANG_PROFILE_CUDA_GRAPH_FLAG]
 
@@ -117,7 +115,7 @@ def without_dead_cuda_graph_profile(tokens: list[str]) -> list[str]:
 # written because operator bench scripts live outside this repo and cannot be
 # renamed in lockstep; drop it once those scripts have moved over.
 QUALITY_REF_ENVS = ("HYPERLOOM_QUALITY_REF", "XDIT_QUALITY_REF")
-_QUALITY_REF_WRITE_ENVS = ("HYPERLOOM_QUALITY_REF_WRITE", "XDIT_QUALITY_REF_WRITE")
+QUALITY_REF_WRITE_ENVS = ("HYPERLOOM_QUALITY_REF_WRITE", "XDIT_QUALITY_REF_WRITE")
 
 
 def _first_env(names: tuple[str, ...]) -> str:
@@ -312,10 +310,8 @@ class _RequestWindow(NamedTuple):
     #: The serialization-safe cap, above which (or at zero, which vLLM reads as no
     #: limit) a surviving ``max_iterations`` is rejected rather than trusted.
     vllm_profiler_cap: int
-    atom_caps: _AtomTracelensCaps | None
+    atom_profile: bool
     xdit_profiler_args: tuple[str, ...] = ()
-    #: The copy of the framework TraceLens's patch was laid in (``_server_patcher``), which the server must import.
-    patched_copy: Path | None = None
 
 
 def _pin_benchmark_target(bench: dict[str, Any], target: BenchmarkTarget) -> None:
@@ -378,21 +374,13 @@ def _pin_workload_shape_envs(envs: dict[str, Any], *, in_session: bool) -> None:
 
 
 def _apply_xdit_profile(envs: dict[str, Any]) -> tuple[str, ...]:
-    """Set xDiT profiler flags and write patch status; return the flags for restore."""
-    from .._server_patcher import ensure_xdit_patched_for_tracelens
-    from .._profile_setup import _tracelens_patch_enabled, write_tracelens_patch_status
-
-    xdit_patch_attempted = _tracelens_patch_enabled()
-    xdit_patched = xdit_patch_attempted and ensure_xdit_patched_for_tracelens()
-    needed = ["--profile_wait 1"]
-    if xdit_patched:
-        needed += ["--profile_capture_phase", "--profile_with_stack"]
+    """Set xDiT profiler flags; return the flags for restore."""
+    needed = ("--profile_wait 1",)
     existing = str(envs.get(_XDIT_EXTRA_ARGS_ENV, "")).strip()
     missing = [f for f in needed if f not in existing]
     if missing:
         envs[_XDIT_EXTRA_ARGS_ENV] = f"{existing} {' '.join(missing)}".strip()
-    write_tracelens_patch_status(envs, attempted=xdit_patch_attempted, patched=xdit_patched, fw="xdit")
-    return tuple(needed)
+    return needed
 
 
 def num_prompts_per_conc(isl: int, osl: int) -> int:
@@ -459,22 +447,16 @@ def _shape_request_window(bench: dict[str, Any]) -> _RequestWindow:
     _is_xdit_profile = is_profile and framework_registry.extra_args_env(bench.get("framework")) == _XDIT_EXTRA_ARGS_ENV
     xdit_saved_args = _apply_xdit_profile(envs) if _is_xdit_profile else ()
     profile_num_prompts: int | None = None
-    atom_caps: _AtomTracelensCaps | None = None
     vllm_flags: list[tuple[str, str]] = []
     vllm_cap = 0
-    patched_copy: Path | None = None
     if is_profile and serves_requests:
         from .._profile_setup import prepare_profile
 
-        checkout = _vllm_image_source(bench, envs)
-        # The copy TraceLens's patch is laid in goes ahead of that checkout (``materialize_config_with_envs``).
-        outcome = prepare_profile(bench, envs, vllm_checkout=Path(checkout) if checkout else None)
+        outcome = prepare_profile(bench, envs)
         osl_val = int(envs["OSL"])
         profile_num_prompts = outcome.num_prompts
-        atom_caps = outcome.atom_caps
         vllm_flags = outcome.vllm_flags
         vllm_cap = outcome.vllm_cap
-        patched_copy = outcome.patched_copy
     if serves_requests:
         # NUM_PROMPTS / NUM_WARMUPS are serving-request concepts; xDiT drives its
         # own iteration count, so leave them untouched.
@@ -486,8 +468,9 @@ def _shape_request_window(bench: dict[str, Any]) -> _RequestWindow:
             envs["NUM_PROMPTS"] = round_num_prompts(conc_val, isl_val, osl_val, _sent_dataset(bench))
         if "NUM_WARMUPS" not in envs:
             envs["NUM_WARMUPS"] = min(conc_val, 8)
+    atom_profile = is_profile and serves_requests and "atom" in str(bench.get("framework") or "").lower()
     return _RequestWindow(
-        isl_val, osl_val, is_profile, serves_requests, vllm_flags, vllm_cap, atom_caps, xdit_saved_args, patched_copy
+        isl_val, osl_val, is_profile, serves_requests, vllm_flags, vllm_cap, atom_profile, xdit_saved_args
     )
 
 
@@ -577,13 +560,12 @@ def _settle_merged_server_args(bench: dict[str, Any], framework_env: str) -> Non
         if _kept != _sg_tokens:
             envs[framework_env] = " ".join(_kept)
             log.info(
-                "Dropping %s: %s is set, so there is no graph capture to profile.",
+                "Dropping %s: the cuda graph is disabled, so there is no graph capture to profile.",
                 _SGLANG_PROFILE_CUDA_GRAPH_FLAG,
-                _SGLANG_DISABLE_CUDA_GRAPH_FLAG,
             )
 
 
-def _publish_scriptable_wiring(bench: dict[str, Any], window: _RequestWindow, establish_quality_ref: bool) -> None:
+def _publish_scriptable_wiring(bench: dict[str, Any], window: _RequestWindow, options: MaterializeOptions) -> None:
     envs = bench["envs"]
     # Only ``benchmark.envs`` reaches the round's processes, so
     # re-inject the quality reference here (the single scriptable choke point)
@@ -595,18 +577,18 @@ def _publish_scriptable_wiring(bench: dict[str, Any], window: _RequestWindow, es
     # ``$INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR``) so baseline + variants
     # resolve the same file.
     if not window.serves_requests:
-        _qref = _first_env(QUALITY_REF_ENVS)
+        _qref = options.quality_ref or _first_env(QUALITY_REF_ENVS)
         if not _qref:
             _qref = str(session_dir() / "storage" / "quality_ref" / "baseline.png")
         if window.profiling:
             _ref_compare, _ref_write = "", ""
-        elif establish_quality_ref:
-            _ref_compare, _ref_write = "", (_first_env(_QUALITY_REF_WRITE_ENVS) or _qref)
+        elif options.establish_quality_ref:
+            _ref_compare, _ref_write = "", (options.quality_ref or _first_env(QUALITY_REF_WRITE_ENVS) or _qref)
         else:
             _ref_compare, _ref_write = _qref, ""
         for _name in QUALITY_REF_ENVS:
             envs[_name] = _ref_compare
-        for _name in _QUALITY_REF_WRITE_ENVS:
+        for _name in QUALITY_REF_WRITE_ENVS:
             envs[_name] = _ref_write
     # These three are read by the xDiT runner and by nothing else, so they are
     # keyed on the framework rather than on scriptability: an operator-supplied
@@ -627,7 +609,7 @@ def _publish_scriptable_wiring(bench: dict[str, Any], window: _RequestWindow, es
         # 'aiter', the MI300X-verified path) so an invalid agent override cannot
         # poison the reference measurement. Explore/sweep variants keep their
         # freedom to try alternative backends.
-        if establish_quality_ref:
+        if options.establish_quality_ref:
             envs["XDIT_ATTENTION_BACKEND"] = os.environ.get("XDIT_ATTENTION_BACKEND", "").strip() or "aiter"
 
 
@@ -836,9 +818,10 @@ def _restate_profile_capture(
     # After the restore, so a vLLM delay it re-added is divided like any other.
     if window.profiling and window.serves_requests:
         fit_capture_to_speculative(envs, framework_env)
-    # After extra_envs / replace_args / remove_args so TraceLens knobs survive the
+    # After extra_envs / replace_args / remove_args so the ATOM profile knobs survive the
     # same last-wins path as vLLM profiler bounds, and before the seal.
-    apply_atom_profile_caps(envs, window.atom_caps)
+    if window.atom_profile:
+        apply_atom_profile(envs)
 
 
 def _drop_benchmark_credentials(envs: dict[str, Any]) -> None:
@@ -882,10 +865,13 @@ class MaterializeOptions:
     ``server_base`` is the frozen base a launch is seeded with; ``None`` reads the current session's, and a
     renderer outside a session (the multibranch toolbox) names its own and reads no session state, whose directory is
     then the workspace root and its ``state.json`` another run's: its point runs on that base, on its TP's cards.
+    ``quality_ref`` is the image a scriptable point's quality gate compares with, or writes when it establishes it;
+    ``None`` reads it from the process environment, else derives it below the current session's directory.
     """
 
     out_name: str = "baseline_config.with_envs.yaml"
     establish_quality_ref: bool = False
+    quality_ref: str | None = None
     flydsl_source_dirs: bool = False
     agentx_mode: bool | None = None
     grading: Mapping[str, Any] | None = None
@@ -1023,7 +1009,7 @@ def materialize_config_with_envs(
     )
     _merge_caller_overrides(bench, framework_env, server_args, replace_args, launch.extra_envs)
     _settle_merged_server_args(bench, framework_env)
-    _publish_scriptable_wiring(bench, window, options.establish_quality_ref)
+    _publish_scriptable_wiring(bench, window, options)
     model_basename = _pin_model_launch_workarounds(bench, target.model_path)
     _finalize_framework_server_args(bench, window)
     _pin_client_model_access(bench, target.model_path, model_basename)
@@ -1032,9 +1018,6 @@ def materialize_config_with_envs(
     _apply_caller_removals(envs, framework_env, launch.remove_args, launch.unset_envs)
     _restate_profile_capture(envs, framework_env, window, replace_args)
     _apply_vllm_source_runtime(bench, envs)
-    if window.patched_copy is not None:
-        # Last, as a vLLM source checkout put first on the path above would shadow the copy.
-        prepend_launch_path(envs, "PYTHONPATH", str(window.patched_copy))
     _drop_benchmark_credentials(envs)
     seal_server_argv(envs, bench.get("framework"))
     materialized = output_dir / options.out_name

@@ -144,6 +144,22 @@ or reading a removed attribute fails with `TypeError` or `AttributeError`.
   `server_builds(files)`, which returns the `BuildLog` that was
   `ColdStart.builds`.
 
+### Required: `phase_report`, `PHASE_ORDER` and `socket_versions` are removed
+
+Importing a removed name fails with `ImportError`.
+
+- `python -m hyperloom_multibranch.toolbox.phase_report <session_dir>
+  [--json]`: the command now fails with `No module named
+  hyperloom_multibranch.toolbox.phase_report`. Each measured test's `phases`
+  and `unaccounted_seconds` stay in the session's
+  `toolbox/submissions.jsonl`; sum them from there.
+- `hyperloom.measure.phases.PHASE_ORDER`: no replacement; the phase names are
+  the ones each test's `phases` carries.
+- `hyperloom.measure.versions.socket_versions`: no replacement. A new
+  multi-branch session no longer hashes the measurement and sandbox sources,
+  and its manifest fingerprint's `sockets` (in `session_breakdown.json`) is
+  always empty.
+
 ### Required: an enablement no longer writes replay scripts, a replay recipe or a byte snapshot
 
 A session that enabled a combo no longer writes
@@ -158,6 +174,129 @@ round's patches are under `reports/enablement/<task_id>/patches`,
 `setup_commands` are the installs that ran, and `accepted_config` is the launch
 configuration. The other keys the event drops are listed under Versioning in
 [`session_breakdown.json` integration in Hyperloom](session-breakdown.md).
+
+### Required: TraceLens is no longer the trace analysis
+
+Hyperloom's own trace digest now reads the profile's trace in process, with no
+model; see [Trace analysis](kernel-execution-path.md#trace-analysis). No
+session needs [TraceLens](https://github.com/AMD-AGI/TraceLens), and none
+installs or runs it unless asked to.
+
+* **Install.** `install.sh` clones and installs TraceLens only with
+  `HYPERLOOM_TRACELENS_REPORT=1`, and preflight no longer checks for its CLI or
+  its checkout.
+* **Optional TraceLens report.** To keep TraceLens's analysis, set
+  `HYPERLOOM_TRACELENS_REPORT=1` before `install.sh` and the session: each
+  digest then also starts TraceLens's analysis of the same trace in the
+  background, into `tracelens/` beside the digest. A single-branch session's
+  takes the `agent` route by default, as its analysis did before, so GEAK's
+  profiler again finds an `analysis.md` once the report has written it; see
+  [Optional TraceLens report](environment-variables/env-vars-tracelens-report.md).
+* **Moved modules.** TraceLens's analysis moved from
+  `hyperloom.orchestrator.trace_analysis.<module>` to
+  `hyperloom.orchestrator.trace_analysis.tracelens.<module>`
+  (`python -m hyperloom.orchestrator.trace_analysis.tracelens.tracelens_analysis`),
+  and `hyperloom.common.kernel_source_contract` and
+  `hyperloom.common.tracelens_report` moved into that package too.
+* **Environment variables read only by that report.** `TRACELENS_ROOT`,
+  `TRACELENS_INTERNAL_ROOT`, `TL_EXTENSION`, `TRACELENS_REPO`, `TRACELENS_REF`,
+  `TRACELENS_MIRROR_DIR`, `TRACELENS_SPLIT_NUM_STEPS`, `TRACELENS_SPLIT_CONC`,
+  `TRACELENS_SPLIT_OSL`, `TRACELENS_SPLIT_R`, `TRACELENS_CAPTURE_FOLDER`,
+  `TRACELENS_ARCH_BENCHMARK_TIMEOUT_SEC`, `HYPERLOOM_TRACE_ANALYSIS_ROUTE`,
+  `HYPERLOOM_TRACELENS_STREAM_IDLE_TIMEOUT_SEC`,
+  `HYPERLOOM_TRACELENS_TOOL_IDLE_TIMEOUT_SEC`,
+  `HYPERLOOM_STRICT_GATEWAY_MARKERS`,
+  `HYPERLOOM_TRACELENS_IDLE_PCT_THRESHOLD`,
+  `HYPERLOOM_TRACELENS_MIN_COMPUTE_PCT_THRESHOLD`,
+  `HYPERLOOM_COLLECTIVE_ALLOW_INFERRED_SHAPES` and
+  `INFERENCE_OPTIMIZER_CHUNK_QUALITY_MIN_BUSY_RATIO` no longer change the
+  session's analysis; with the report off, nothing reads them.
+* **Environment variables no longer read.** Drop these from `.env` and your
+  launchers: `HYPERLOOM_MN_PD_GATE_POLICY`, `HYPERLOOM_ENABLE_PATCH`,
+  `HYPERLOOM_SGLANG_PATCH_EXACT_VERSIONS`,
+  `HYPERLOOM_SGLANG_PATCH_ALLOWED_MINORS`,
+  `HYPERLOOM_VLLM_PATCH_EXACT_VERSIONS`, `HYPERLOOM_SGLANG_VERSION_PIN`,
+  `HYPERLOOM_PROFILE_SHAPE_DISCOVERY`,
+  `HYPERLOOM_PROFILE_SHAPE_DISCOVERY_FORCE`,
+  `HYPERLOOM_PROFILE_AUTO_COMPUTE_BOUND` and
+  `HYPERLOOM_MN_PROFILE_COMPUTE_BOUND`.
+* **No runtime patches.** No profile round patches vLLM, SGLang or xDiT, and
+  the multi-node `apply-tracelens-patch` command is gone. A rendered point YAML
+  no longer carries `HYPERLOOM_TRACELENS_PATCH_STATUS`,
+  `TRACELENS_SHAPE_DISCOVERY` or `--enable-shape-discovery-for-cuda-graph-profile`,
+  and a test record no longer gets the `profile_patch_not_laid` note.
+* **Only the latest framework versions are supported for profiling**: those the
+  [compatibility matrix](https://rocm.docs.amd.com/projects/hyperloom/en/latest/compatibility.html)
+  recommends (SGLang 1.0.0, vLLM 0.34.0, ATOM at its pinned commit). On an
+  older version that lacks the step annotations or capture traces the digest
+  reads, the digest covers less of the trace and warns.
+* **xDiT profiles are digested in one window.** xDiT annotates no serving
+  step, so its trace is one `whole` window with no prefill/decode split, and
+  the digest warns `no_step_annotations`, which marks the roofline degraded
+  (kernel work still dispatches on it, labelled). An xDiT profile round no
+  longer adds `--profile_capture_phase --profile_with_stack`, which only the
+  TraceLens patch of a known xDiT commit made available, so the trace carries
+  no Python stack and few kernels get a module.
+* **Profile rounds.** A vLLM profile round now passes
+  `--profiler-config.torch_profiler_record_shapes True` and, on vLLM 0.26 or
+  later (whose profiler config has the field; an older one refuses it),
+  `detailed_trace_annotation True`, so its trace carries shapes and detailed
+  step annotations; on an older vLLM the digest reads the plain annotation.
+  An ATOM profile round sets `ATOM_ENABLE_DETAILED_ANNOTATION=1`
+  and `ATOM_PROFILER_MORE=1` for step annotations and shapes, but not
+  `--mark-trace`: on gfx942 it faults the first warmup forward of a dense FP8
+  model, so ATOM graph replays are labelled by kernel name only. A multi-node roofline whose
+  trace is GPU-idle is no longer profiled again with DP attention stripped.
+* **Single-branch analysis files.** A roofline writes `digest.md`, `ops.csv`,
+  `trace_digest.json` and `kernel_candidates.json` under
+  `kernel-agent/runs/trace_digest/<timestamp>_<id>/`. `analysis.md`,
+  `analysis.json`, `perf_report.xlsx`, the `tracelens/` directory (with
+  `summary.json`, `tracelens_report.json`, `perf_report_csvs/`,
+  `category_findings/` and `system_findings/`) and
+  `kernel_source_resolution.json` are no longer written; the session package
+  collects the digest's files instead. `last_trace_analyze.analysis_md_path` names
+  `digest.md`. A candidate row's `source_file` is empty: the agent that
+  rewrites a kernel locates its source. A trace with high GPU idle or low
+  compute still lists its hot kernels.
+* **Candidate rows.** A `kernel_candidates.json` row and its
+  `last_trace_analyze.hot_kernels_top15` projection no longer carry
+  `tracelens_pitem_rank`, `impact_score`, `bottleneck`, `suggestion`,
+  `recommended_backends`, `recommended_actions`, `is_multigpu` or
+  `candidate_source`. They gain `kernel_name`, `module`, `op` and `phase`, and
+  a candidate row also `phase_pct`, its share of its phase. `gpu_pct` is a
+  share of the stepped kernel time of all phases together. Dtypes are the
+  trace's raw tokens (`c10::BFloat16`, not `bf16`), and
+  `reusable_native_kernel` follows the kernel-name rule. A candidate row's
+  `input_shapes` holds one entry per distinct call shape,
+  `{"inputs": [...], "call_num": n}`, its tensors in argument order.
+  `last_trace_analyze` no longer has `kernel_roofline_top15`; the roofline
+  fields are on the `hot_kernels_top15` rows.
+* **Fusion and system findings are gone.** `last_trace_analyze` no longer has
+  `fusion_findings` or `system_findings`, the specialist evidence section no
+  longer shows them, and forge-fuse is no longer given fusion hints.
+* **Lower efficiencies.** A GEMM's efficiency, and every roofline ceiling, is
+  computed against the card's vendor peak, not TraceLens' measured achievable
+  peak, so the same kernel reads a lower efficiency than before. A roofline
+  snapshot's `perfmodel_breakdown.peak_achievable_tflops` is now
+  `peak_tflops`, and a multi-branch session's `roofline_ceiling` rests on
+  vendor peaks. The `gpu_arch_json_vendor_peak` warning no longer occurs.
+* **Warnings.** The digest's warnings reach `trace_health_warnings` under
+  their own codes: `no_step_annotations`, `no_graph_captures`, `speculative_decoding` and
+  `low_<coverage>` (`low_stepped`, `low_graph_labelled`, `low_with_shapes`,
+  `low_with_module`).
+* **Warnings no longer written.** `steady_state_chunk_missing`, `steady_state_chunk_low_quality`,
+  `trace_split_phase_unconfirmed`, `trace_split_manifest_missing`,
+  `high_gpu_idle_pct`, `kernel_source_unresolved` and
+  `tracelens_analysis_failed` no longer occur, and a roofline is no longer
+  retried for a missing steady-state chunk.
+* **Multi-branch tools.** The `tracelens` and `roofline` tools are one tool,
+  `trace`; a `start_analysis` that names either old tool is refused. Its result
+  names `digest_md_path`, `ops_csv_path`, `trace_digest_path` and, when the
+  graded wave is not degraded, `kernel_shares_path`, and its pointer still
+  carries the op shares.
+* **`session_breakdown.json`.** The schema stays `v6.1`; see
+  [the dispositions](session-breakdown.md) for the analysis keys it no longer
+  writes.
 
 ### Recommended: drop `HYPERLOOM_SHORT_PROMPTS`; the short-prompt consistency check is removed
 
@@ -207,6 +346,42 @@ These names are removed:
 | InferenceSuite `GoldenUse.REAL_ACCEPTANCE` (`golden: real_acceptance` in a config) | `apply` or `exclude`; a config naming `real_acceptance` is refused. To launch without the acceptance simulation, pass the args and env through `inference_suite.golden.real_acceptance`, which stays. |
 | `hyperloom.orchestrator.actions.executors.CHECK_SERVER_ENVS`, and `HYPERLOOM_RUN_PHASE=check_server` as a check-server boot | None: an AgentX test boots no check server. |
 
+### Required: `card_watch.REFUSE_UNOBSERVABLE` is removed
+
+`hyperloom.measure.runner.card_watch.REFUSE_UNOBSERVABLE` is gone, with no
+replacement; importing it fails with `ImportError`. It was a module constant,
+always `True` outside tests. An enforcing card guard now always refuses a
+result whose cards the runner's view of the machine refused it a look at
+(`unobservable`), as the infrastructure failure `cards_unobservable`: before
+the test starts when the first look is refused, once it ends when a later one
+is. There is no way left to keep such a result while enforcing.
+With `HYPERLOOM_CARD_GUARD=observe` the result is kept, says `unobservable`
+and why, and carries a warning, as before.
+
+### Required: a local sandbox's account options are removed
+
+A local sandbox's processes always run as the provider's own account: nothing
+inside Hyperloom ever named another, so nothing a session does changes.
+Passing a removed keyword fails with `TypeError`; reading a removed attribute
+fails with `AttributeError`.
+
+- `hyperloom.sandbox.local.ProcessUsers` options `sealed_user` and
+  `unsealed_user`: no replacement. To keep one sandbox's processes from
+  another's files and signing key, give the provider a plan
+  (`ProcessUsers(plan=...)`), which runs them in bubblewrap where the host
+  allows it. `ProcessUsers` keeps `launcher_python` and `plan`; pass them by
+  keyword, since `plan` is now its second field.
+- `hyperloom.sandbox.local_sandbox.SandboxRuntime.user`: no replacement.
+  `SandboxRuntime` takes `on_end`, `launcher_python` and `confiner`.
+- `hyperloom.sandbox.identity.generate_signing_identity(owner=)`: no
+  replacement; the key file and its directory stay with the calling account.
+
+Two checks that no Hyperloom caller could fail are gone too:
+`LocalSandboxProvider` no longer refuses two templates of the same name (the
+later one is kept), and `hyperloom.measure.hosted.HostedMeasurementBackend.start()`
+no longer checks that `HostedConfig.archive`, a required field, is not `None`.
+Give each template its own name, and an archive.
+
 ### Recommended: a `p50_interactivity` session also guards decode speed
 
 A multi-branch or single-lineage AgentX session graded on P50 interactivity now
@@ -237,11 +412,47 @@ longer carries the note `patch_safety_forbidden_fields`. Stop matching on them.
 CLOSE no longer profiles the final stack once more after a kernel-level
 optimization landed. `close.steps` in `session_breakdown.json` no longer has a
 `post_opt_roofline` step, `reports/kernel_roofline_opt.json` is no longer
-written, `state.json` drops `roofline_runtime_sec`, and new sessions stamp the
-workflow-evaluation contract digest
-`85d2c5564e1dc82e62ab2cec6979ae0c9503f61bd2b3cab45e2f14b32f08da05`. The
-report's Roofline Comparison still sets the PRELUDE snapshot against the latest
-roofline the session ran. Stop reading the step and the file.
+written, `state.json` drops `roofline_runtime_sec`, and the workflow-evaluation
+contract digest changes with it. The report's Roofline Comparison still sets
+the PRELUDE snapshot against the latest roofline the session ran. Stop reading
+the step and the file.
+
+### Recommended: records nothing wrote or read are removed
+
+These were always empty, always zero, or written and never read. Stop reading
+them:
+
+* `close.baseline_progress.arg_error_streak` in `session_breakdown.json`, and
+  `baseline_arg_error_streak` and `leg_ended_ts` in `state.json`.
+* `forge_steps_read` in the Langfuse receipt's counts; nothing writes the
+  `reports/trace/forge_steps.jsonl` it counted.
+* The `ndjson_drain` close step, which the workflow-evaluation contract still
+  listed though no session recorded it. New sessions stamp the contract digest
+  `f095ea5704e31135e2a07a2697f43c2781eaa9080d782cc9ec5f965bd1198238`.
+* `integration/summary.json` and `integration/results/*.json` under
+  `kernel-agent/forge/`, and `results_dir` in the integration summary the
+  KERNEL phase records; the summary itself still carries every patch's result.
+* `runtime/recipe_kb/.kb_pitfalls.json` and `.kb_lessons.json` in the session
+  directory; the matched rows are still in `state.json` as
+  `warm_start_pitfalls` and `warm_start_lessons`.
+
+### Recommended: a multi-branch session no longer writes a dashboard
+
+A multi-branch session no longer writes `MB-dashboard/`: EXPLORE no longer
+rebuilds `dashboard.json` and `dashboard.html` after each judge call, and CLOSE
+and `final-only` no longer write them. `MB-report.json` drops
+`exports.dashboard`, and `MB-report.md` drops its `Dashboard:` line. Stop
+reading the directory and the field; `MB-reports/session_breakdown.json` and
+`MB-scheduling/MB-decisions.jsonl` are written as before.
+`MB-reports/frontier.jsonl` no longer gets a second line after each judge call,
+which the EXPLORE rebuild appended when it scored the branches again, so a
+reader that counts its lines sees about half as many. The
+`hyperloom_multibranch.blackboard.dashboard` package and
+`hyperloom_multibranch.scheduling.dashboard` are removed, with
+`SessionLayout.dashboard`, `ExportSources.dashboard`, `CloseExports.dashboard`
+and the helpers only the dashboard called: `direction_occupancy` and
+`hypothesis_ledger` in `hyperloom_multibranch.blackboard.rsi.analysis`, and
+`PENDING_CONFIRM_HOLD` in `hyperloom_multibranch.blackboard.rsi.frontier`.
 
 ### Recommended: hosted runners are served the compiled-code cache
 
@@ -264,6 +475,44 @@ sets `AITER_JIT_DIR` itself, say). To deploy:
    step 1: a runner on the previous release that loses the variable builds
    cold and refuses `csrc` patches. See
    [the hosted guide](../how-to/hosted-multibranch-new-cluster.md).
+
+### Required: a conc sweep with no gaining commit sweeps the root alone
+
+The concurrency sweep after CLOSE (`--enable-conc-sweep`, `conc-sweep
+SESSION_DIR`, a hosted `flow: "conc_sweep"`) no longer skips a session whose
+FINAL chose the root, chose nothing, or chose a commit whose reproduction did
+not gain over the baseline: it sweeps the root alone. Such a
+`conc_sweep_summary.json` (and the breakdown's `conc_sweep_summary`) has a
+`status` judged on the baseline points (`succeeded`, `partial`, `failed` or
+`cancelled`), its measured `baseline` arm, an `optimized` arm of
+`{"commit": null, "points": [], "skip_reason": "no_optimization"}`, an empty
+`comparison` and `summary` pairs of 0; `schema_version` stays `2.1`. Only a
+session that closed with no FINAL still reports `status` `skipped` with
+`skip_reason` `no_optimization`. A reader that took top-level
+`skip_reason == "no_optimization"` to mean "no gain to report" reads
+`optimized.skip_reason` instead. A hosted standalone sweep's `stop_reason` in
+`exit.json` becomes `conc_sweep_<status>` where it was
+`conc_sweep_skipped:no_optimization`, and a sweep whose baseline points all
+fail now exits failed where the skip exited 0, as does a hosted restart that
+sweeps such a session again. Each such session now spends one baseline sweep
+after CLOSE; turn the sweep off (`--no-enable-conc-sweep`, hosted
+`multibranch.conc_sweep: false`) where that time is not wanted.
+
+### Required: `hyperloom-multibranch` exits 3, not 2, for a session another process holds
+
+`hyperloom-multibranch run --resume`, `final-only` and `conc-sweep` now exit 3 when another run holds the session's
+lock file `MB-final-only.lock`, and the first two also when the session is still running. They exited 2, the usage-error code, until now,
+and printed the usage line for a session still running. A launcher that retried on 2 to wait for a session to be
+free must retry on 3 instead, and can now treat 2 as an error to fix. See
+[Launcher contract](../how-to/run-multibranch.md#launcher-contract).
+
+### Optional: `hyperloom-multibranch` prints a launch line and takes `--launch-info-file`
+
+`hyperloom-multibranch run`, `run --resume`, `final-only`, `conc-sweep` and `hosted run` now print a
+`HYPERLOOM_LAUNCH` line with the keys `hyperloom optimize` prints, after the line that carries the session directory,
+and all but `hosted run` take `--launch-info-file PATH`. `conc-sweep` did not print the session directory before. A
+script that reads the whole of stdout as the session directory must read its first line, or `session_dir` of the
+launch line.
 
 ## Upgrading from 1.2.0
 
@@ -825,17 +1074,6 @@ uses any of them any more.
 - `hyperloom.hosted.mcp_server.McpServerConfig(host_token=)`: there is no host
   token any more; issue a token per specialist with
   `McpServer.issue_token(specialist, branch)`.
-- `python -m hyperloom_multibranch.toolbox.phase_report <session_dir>
-  [--json]`: the command now fails with `No module named
-  hyperloom_multibranch.toolbox.phase_report`. Each measured test's `phases`
-  and `unaccounted_seconds` stay in the session's
-  `toolbox/submissions.jsonl`; sum them from there.
-- `hyperloom.measure.phases.PHASE_ORDER`: no replacement; the phase names are
-  the ones each test's `phases` carries.
-- `hyperloom.measure.versions.socket_versions`: no replacement. A new
-  multi-branch session no longer hashes the measurement and sandbox sources,
-  and its manifest fingerprint's `sockets` (in `session_breakdown.json`) is
-  always empty.
 
 ### Required: the sandbox socket's `Role` drops `subrun`
 

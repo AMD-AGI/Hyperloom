@@ -12,6 +12,10 @@ contributed (a stored name never changes), and a symlink is not followed or take
 the image's prebuilt modules). A compiler's index of the files it made names the directory it was written in, so it is
 staged without that directory and given the test's own at seed time (:mod:`hyperloom.measure.jit.locations`).
 
+A test that carries patched files a kind's key does not cover reads the key of its own patch tree first and the shared key
+after it, and adds what it compiled under its own (``KindPlan.extended``): code in its server could have written any file
+there, and only a test carrying the same files reads that key.
+
 The session never fails a test: whatever goes wrong with the cache is a note (:mod:`hyperloom.measure.jit.notes`) and a
 state in the report, and the test builds what it lacks itself. The staged contribution is published by the host after it
 has verified the signed result (:meth:`hyperloom.measure.jit.store.DirJitStore.publish`), never by the code that runs next
@@ -84,7 +88,11 @@ class KindPlan:
 
     ``touched`` are the modules a patch to aiter's sources, a tuned table they are generated from, or a build variable
     their config entry reads makes stale: the test's directory does not link the image's copy of them, so the server
-    builds each when it first calls it, unless ``given`` (a CPU build of them) puts it there first."""
+    builds each when it first calls it, unless ``given`` (a CPU build of them) puts it there first.
+
+    ``extended`` is the key of this test's own patch tree, for a test whose patched files ``key`` does not cover: it is
+    read before ``key``, and what the test adds goes under it, where only a test carrying the same files finds it
+    (:func:`~hyperloom.measure.jit.key.extended_key`)."""
 
     kind: CacheKind
     key: str
@@ -92,6 +100,12 @@ class KindPlan:
     read_only: str | None = None
     touched: frozenset[str] = frozenset()
     given: GivenModules | None = None
+    extended: str | None = None
+
+    @property
+    def keys(self) -> tuple[str, ...]:
+        """The keys this test reads, in the order it tries them."""
+        return (self.key,) if self.extended is None else (self.extended, self.key)
 
 
 @dataclass(frozen=True)
@@ -118,6 +132,8 @@ class _Seeded:
 
     plan: KindPlan
     state: str = MISS
+    #: The key of the snapshot the test was given, ``None`` when it was given none.
+    found: str | None = None
     snapshot: Snapshot | None = None
     seed_bytes: int = 0
     contribution: JitContribution | None = None
@@ -126,6 +142,11 @@ class _Seeded:
     @property
     def files(self) -> Mapping[str, StoredFile]:
         return {} if self.snapshot is None else self.snapshot.files
+
+    @property
+    def key(self) -> str:
+        """The key the test read: the one its snapshot came from, else the shared one."""
+        return self.found or self.plan.key
 
 
 class JitCacheSession:
@@ -153,6 +174,12 @@ class JitCacheSession:
                 self._notes.problem(f"jit cache: {plan.kind.name} is read only in this test: {plan.read_only}")
             if plan.touched:
                 self._notes.fact(_touched_note(plan))
+        extended = [plan.kind.name for plan in plans if plan.extended is not None]
+        if extended:
+            self._notes.fact(
+                f"jit cache: {', '.join(extended)} add to keys of this patch tree's own: the test carries patched code "
+                "that their shared keys do not cover"
+            )
 
     @property
     def touched(self) -> frozenset[str]:
@@ -167,8 +194,9 @@ class JitCacheSession:
 
     @property
     def wanted(self) -> tuple[tuple[CacheKind, str], ...]:
-        """The kind and key of every kind this test reads, as a runner asks its host to serve them."""
-        return tuple((seeded.plan.kind, seeded.plan.key) for seeded in self._kinds.values())
+        """The kind and key of every key this test reads, in the order it reads them, as a runner asks its host to serve
+        them."""
+        return tuple((seeded.plan.kind, key) for seeded in self._kinds.values() for key in seeded.plan.keys)
 
     def environment(self) -> dict[str, str]:
         """The variables that point each compiler at this test's own directory for its kind."""
@@ -197,22 +225,28 @@ class JitCacheSession:
                 link_prebuilt(seeded.plan.prebuilt, content, seeded.plan.touched)
 
     def _seed_kind(self, seeded: _Seeded, content: Path) -> None:
-        kind = seeded.plan.kind
-        try:
-            fetched = self._store.fetch(kind, seeded.plan.key, content)
-        except (JitStoreError, OSError) as exc:
-            _clear(content)
-            seeded.state = VERIFY_FAILED
-            self._notes.problem(f"jit cache: {kind.name} could not be read ({type(exc).__name__}); it builds cold")
-            return
-        for problem in fetched.problems[:LISTED]:
-            self._notes.problem(f"jit cache: {problem}; ignored")
-        if len(fetched.problems) > LISTED:
-            self._notes.problem(f"jit cache: {kind.name}: {len(fetched.problems) - LISTED} more snapshots were ignored")
-        if fetched.snapshot is None:
-            seeded.state = VERIFY_FAILED if fetched.problems else MISS
-            return
-        seeded.state, seeded.snapshot, seeded.seed_bytes = HIT, fetched.snapshot, fetched.bytes
+        """Copy the snapshot of the first of the kind's keys that has one that verifies."""
+        kind, problems = seeded.plan.kind, 0
+        for key in seeded.plan.keys:
+            try:
+                fetched = self._store.fetch(kind, key, content)
+            except (JitStoreError, OSError) as exc:
+                _clear(content)
+                seeded.state = VERIFY_FAILED
+                self._notes.problem(f"jit cache: {kind.name} could not be read ({type(exc).__name__}); it builds cold")
+                return
+            for problem in fetched.problems[:LISTED]:
+                self._notes.problem(f"jit cache: {problem}; ignored")
+            if len(fetched.problems) > LISTED:
+                self._notes.problem(
+                    f"jit cache: {kind.name}: {len(fetched.problems) - LISTED} more snapshots were ignored"
+                )
+            problems += len(fetched.problems)
+            if fetched.snapshot is not None:
+                seeded.state, seeded.found = HIT, key
+                seeded.snapshot, seeded.seed_bytes = fetched.snapshot, fetched.bytes
+                return
+        seeded.state = VERIFY_FAILED if problems else MISS
 
     def _seed_given(self, seeded: _Seeded, given: GivenModules, content: Path) -> None:
         """Put each module the CPU build made, that the snapshot did not give already, into the kind's directory."""
@@ -257,7 +291,7 @@ class JitCacheSession:
             shutil.rmtree(directory, ignore_errors=True)
             return None
         parent = None if seeded.snapshot is None else seeded.snapshot.sha256()
-        snapshot = Snapshot(kind.name, seeded.plan.key, parent, {**seeded.files, **new})
+        snapshot = Snapshot(kind.name, seeded.plan.extended or seeded.plan.key, parent, {**seeded.files, **new})
         if snapshot.total_bytes > MAX_SNAPSHOT_BYTES:
             shutil.rmtree(directory, ignore_errors=True)
             self._notes.fact(f"jit cache: {kind.name} is over the size a snapshot may have; not contributed")
@@ -328,7 +362,7 @@ class JitCacheSession:
         kinds = [
             JitKindFacts(
                 seeded.plan.kind.name,
-                seeded.plan.key,
+                seeded.key,
                 seeded.state,
                 len(seeded.files),
                 seeded.seed_bytes,

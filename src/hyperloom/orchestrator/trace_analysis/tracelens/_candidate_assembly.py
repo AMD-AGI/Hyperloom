@@ -1,0 +1,437 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""Turning the kernels a trace shows into the candidate set the orchestrator acts on."""
+
+from __future__ import annotations
+
+import csv
+import logging
+import os
+from pathlib import Path
+from typing import Any
+
+from . import kernel_source_contract as _KSC
+from hyperloom_common.io import JsonFormat, atomic_write_json
+from hyperloom_common.kernel_names import without_model_names
+
+from ._io_utils import append_log
+from ._kernel_category import canonical_category
+from ._kernel_classification import (
+    classify_patchability,
+    is_runtime_generated_kernel,
+    is_vendor_dispatch_wrapper,
+    source_type_for,
+)
+from ._kernel_roofline import _resolve_flydsl_source_fallback
+from ._trace_shapes import (
+    _FUSED_MOE_KERNEL_MARKER,
+    resolve_fused_moe_shapes_from_csv,
+    resolve_shapes_from_csv_for_op,
+)
+
+log = logging.getLogger(__name__)
+
+# Kernel-name markers per GEAK category, in priority order: the first category with a marker in the name wins.
+# Norms precede the bare ``gemm`` marker, as in TraceLens: CamelCase ``GemmaRMSNorm`` still spells it.
+_NAME_CATEGORY_MARKERS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("Normalization", ("rmsnorm", "layernorm", "norm_kernel")),
+    (
+        "GEMM",
+        (
+            "gemm",
+            "matmul",
+            "rocblas",
+            "hipblas",
+            "cijk",
+            "sgemm",
+            "hgemm",
+            # PyTorch op-name variants.
+            "::mm",
+            "::addmm",
+            "::bmm",
+        ),
+    ),
+    ("SDPA", ("attention", "attn", "fmha", "paged_attention", "flash")),
+    ("Activation", ("act_and_mul", "silu", "gelu", "activation")),
+    ("MoE", ("moe", "topk", "expert")),
+    ("Softmax", ("softmax",)),
+    ("Embedding", ("embed",)),
+    ("Communication", ("reduce", "all_reduce", "all_gather")),
+    ("Triton", ("triton",)),
+    ("Elementwise", ("elementwise", "binary")),
+)
+
+
+def derive_kernel_category(candidate: dict[str, Any]) -> str:
+    """Map a candidate to its GEAK-facing kernel category.
+
+    Priority: explicit TraceLens category (canonical label), then a kernel-name
+    heuristic, then ``unknown``.
+
+    Args:
+        candidate: The hot-kernel candidate dict.
+
+    Returns:
+        The GEAK-facing kernel category string.
+    """
+    cat = (candidate.get("tracelens_category") or "").strip()
+    if cat:
+        return canonical_category(cat)
+    if candidate.get("source_type") == "flydsl":
+        return "FlyDSL"
+    name = without_model_names(str(candidate.get("name") or "").lower())
+    for category, markers in _NAME_CATEGORY_MARKERS:
+        if any(marker in name for marker in markers):
+            return category
+    return "unknown"
+
+
+def is_multigpu_kernel(name: str, source_file: str) -> bool:
+    """Heuristic: kernel is a multi-GPU collective if name/source hints it.
+
+    Args:
+        name (str): Kernel symbol/name.
+        source_file (str): Resolved source-file path (may be empty).
+
+    Returns:
+        bool: ``True`` when the name/source contains a collective /
+            distributed marker.
+    """
+    blob = f"{name} {source_file}".lower()
+    return any(
+        tag in blob
+        for tag in (
+            "all_reduce",
+            "allreduce",
+            "all_gather",
+            "allgather",
+            "reduce_scatter",
+            "reducescatter",
+            "all_to_all",
+            "alltoall",
+            "broadcast",
+            "p2p",
+            "send_recv",
+            "cross_device",
+            "rank_signal",
+            "ranksignals",
+            "/dist/",
+            "dist/",
+            "communicator",
+        )
+    )
+
+
+def load_op_category_map(
+    perf_report_csv_dir: Path | str,
+) -> dict[str, str]:
+    """Read a ``{name: raw op category}`` map from the unified perf summary.
+
+    Args:
+        perf_report_csv_dir: Directory containing
+            ``unified_perf_summary.csv``.
+
+    Returns:
+        A mapping of kernel name to its first non-empty TraceLens op category,
+        or ``{}`` when the CSV is absent or unreadable.
+    """
+    csv_path = Path(perf_report_csv_dir) / "unified_perf_summary.csv"
+    if not csv_path.is_file():
+        return {}
+    out: dict[str, str] = {}
+    try:
+        with csv_path.open(newline="", encoding="utf-8") as f:
+            for row in csv.DictReader(f):
+                name = str(row.get("name") or "").strip()
+                cat = str(row.get("op category") or "").strip()
+                if name and cat and name not in out:
+                    out[name] = cat
+    except (OSError, csv.Error):
+        return {}
+    return out
+
+
+def _is_fused_moe_candidate(item: dict[str, Any]) -> bool:
+    """Detect the Triton fused-MoE expert-kernel candidate.
+
+    Matches by op name or the ``moe_fused`` category.
+
+    Args:
+        item: The candidate dict to test.
+
+    Returns:
+        ``True`` when the candidate is the fused-MoE expert kernel.
+    """
+    name = str(item.get("name") or "").lower()
+    if _FUSED_MOE_KERNEL_MARKER in name:
+        return True
+    cat = str(item.get("tracelens_category") or "").strip().lower()
+    return cat == "moe_fused" and "moe" in name
+
+
+def _stamp_candidate_metadata(item: dict[str, Any], op_cat_map: dict[str, str] | None) -> None:
+    """Stamp routing, backend, and category metadata onto a finalized candidate."""
+    # source_file was resolved to a real path (or left empty) by the reader's
+    # resolve_kernel_source call, so the only thing left to note is whether the
+    # resolved path is present on this host.
+    source_file = str(item.get("source_file") or "").strip()
+    if source_file and not os.path.isfile(source_file):
+        # Path-shaped but absent: keep it (the resolution may target the serving
+        # container) and leave a breadcrumb for triage.
+        item["source_file_missing_on_disk"] = True
+    reusable, skip_reason = classify_patchability(item)
+    item["reusable_native_kernel"] = reusable
+    item["skip_reason"] = skip_reason
+    # The nccl-summary lane identifies collectives from TraceLens' own nccl_summary table plus a resolved device
+    # symbol, which outranks a name guess. Re-deriving over it unresolves rows the lane already resolved:
+    # small_collective, EpDispatchIntraNodeKernel_bf16 and ncclDevKernel_Generic_1 all carry is_multigpu=True from
+    # _nccl_summary_candidates and all read False by name.
+    authoritative = bool(item.get("is_multigpu")) and str(item.get("candidate_source") or "") == "nccl_summary"
+    if not authoritative:
+        item["is_multigpu"] = is_multigpu_kernel(item["name"], item.get("source_file", ""))
+    item["recommended_backends"] = recommend_backends(item)
+    item["optimization_notes"] = build_notes(item)
+    if op_cat_map and not str(item.get("tracelens_category") or "").strip():
+        csv_cat = op_cat_map.get(str(item.get("name") or ""))
+        if csv_cat:
+            item["tracelens_category"] = csv_cat
+    item["kernel_category"] = derive_kernel_category(item)
+    item.setdefault("source_path", item.get("source_file", ""))
+
+
+def _recover_csv_shapes(item: dict[str, Any], perf_report_csv_dir: Path | str | None) -> None:
+    """Fill a candidate's missing shapes from ``ops_unique_args.csv``.
+
+    The fused-MoE expert kernel's trace event carries no Input Dims, so it takes the sidecar's fused-MoE rows
+    instead of an exact-name match.
+    """
+    if not item.get("shapes"):
+        fused_moe_shapes = (
+            resolve_fused_moe_shapes_from_csv(perf_report_csv_dir) if _is_fused_moe_candidate(item) else []
+        )
+        csv_shapes = fused_moe_shapes or resolve_shapes_from_csv_for_op(
+            perf_report_csv_dir, str(item.get("name") or "")
+        )
+        if csv_shapes:
+            item["shapes"] = csv_shapes
+            item["shape_provenance"] = "torch_trace"
+    # Shapes read from the trace say so; the collective lane copies the provenance with any shapes it borrows.
+    if item.get("shapes"):
+        item.setdefault("shape_provenance", "torch_trace")
+
+
+def _finalize_candidates(
+    top: list[dict[str, Any]],
+    *,
+    perf_report_csv_dir: Path | str | None = None,
+) -> list[dict[str, Any]]:
+    """Apply host-only post-processing to reader-resolved candidate rows.
+
+    Recovers CSV shapes, classifies source type, recommends backends, gates
+    patchability, and attaches notes; mutates ``top`` in place. Source paths were
+    already resolved by the ``analysis.json`` reader through TraceLens.
+
+    Args:
+        top: The candidate rows to finalize (mutated in place).
+        perf_report_csv_dir: Optional CSV directory used to populate each
+            item's ``tracelens_category`` and recover missing shapes.
+
+    Returns:
+        The finalized candidate list (the same ``top`` object).
+    """
+    op_cat_map = load_op_category_map(perf_report_csv_dir) if perf_report_csv_dir is not None else {}
+    # Denominator for the duration-derived gpu_pct fallback below.
+    sum_dur = sum(float(it.get("duration_us") or 0.0) for it in top) or 1.0
+    for idx, item in enumerate(top, 1):
+        item.setdefault("source_file", "")
+        item.setdefault("source_type", "unknown")
+        item.setdefault("shapes", [])
+        _recover_csv_shapes(item, perf_report_csv_dir)
+        item["kernel_id"] = f"k{idx:03d}"
+        item["duration_us"] = round(item["duration_us"], 3)
+        # Keep TraceLens' authoritative pct_e2e when present, including a real
+        # 0.0; derive from the duration share only when it is absent/None (e.g.
+        # collectives and null-pct_e2e members).
+        if item.get("gpu_pct") is None:
+            item["gpu_pct"] = round(float(item.get("duration_us") or 0.0) / sum_dur * 100.0, 3)
+        # source_file was already resolved by the analysis.json reader through
+        # TraceLens' resolve_kernel_source; classify its type host-side.
+        item["source_type"] = source_type_for(item["name"], item.get("source_file", ""))
+        # FlyDSL pseudo-ops carry no real source_file; inject the real FlyDSL
+        # MoE kernel source before the patchability gate.
+        if item["source_type"] == "flydsl":
+            _sf = str(item.get("source_file") or "").strip()
+            if not os.path.isfile(_sf):
+                _fb = _resolve_flydsl_source_fallback()
+                if _fb:
+                    item["source_file"] = _fb
+                    item["flydsl_source_from_fallback"] = True
+        # Downgrade thin dispatch wrappers to vendor_binary so recommend_backends drops them.
+        if item["source_type"] != "vendor_binary" and is_vendor_dispatch_wrapper(
+            item["name"], item.get("source_file", "")
+        ):
+            item["source_type"] = "vendor_binary"
+            item["vendor_dispatch_wrapper"] = True
+        item["runtime_generated_kernel"] = is_runtime_generated_kernel(item["name"], item.get("source_file", ""))
+        _stamp_candidate_metadata(item, op_cat_map)
+    return top
+
+
+def _candidate_resolution_method(item: dict[str, Any]) -> str:
+    """Map a finalized candidate onto the artifact's method vocabulary.
+
+    The reader always stamps one of TraceLens' ``resolve_kernel_source`` methods;
+    an unrecognized value degrades to ``unresolved`` rather than failing the write.
+    """
+    stamped = str(item.get("source_resolution_method") or "").strip()
+    if stamped in _KSC.KNOWN_METHODS:
+        return stamped
+    return _KSC.METHOD_UNRESOLVED
+
+
+def build_source_resolution_entries(candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Project finalized candidates onto source-resolution entries."""
+    entries: list[dict[str, Any]] = []
+    for item in candidates:
+        if not isinstance(item, dict):
+            continue
+        method = _candidate_resolution_method(item)
+        line = item.get("source_line")
+        entry = _KSC.SourceResolutionEntry(
+            kernel_id=str(item.get("kernel_id") or ""),
+            name=str(item.get("name") or ""),
+            gpu_pct=float(item.get("gpu_pct") or 0.0),
+            source_file=str(item.get("source_file") or ""),
+            source_line=int(line) if isinstance(line, (int, float)) else None,
+            source_function=str(item.get("source_function") or ""),
+            method=method,
+            reason=str(item.get("op_to_source_reason") or ""),
+            # Classify from the routing gate's own verdict, so the artifact
+            # reports why a kernel is undispatchable rather than only how many.
+            reason_class=_KSC.classify_skip_reason(
+                reusable=item.get("reusable_native_kernel"),
+                skip_reason=item.get("skip_reason"),
+                source_file=item.get("source_file"),
+            ),
+        ).to_dict()
+        entries.append(entry)
+    return entries
+
+
+def source_resolution_warning(candidates: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The ``trace_health_warnings[]`` entry for hot kernels none of which resolved to a source, else None."""
+    summary = _KSC.summarize_resolution(build_source_resolution_entries(candidates))
+    total = summary["total"]
+    if not total or summary["located"]:
+        return None
+    return {
+        "code": "kernel_source_unresolved",
+        "severity": "warning",
+        "located": 0,
+        "total": total,
+        "by_class": summary["by_class"],
+        "message": f"none of the {total} hot kernel(s) resolved to a source file",
+    }
+
+
+def write_source_resolution_artifact(
+    candidates: list[dict[str, Any]],
+    out_path: Path | str,
+    *,
+    framework: str = "",
+    model_name: str = "",
+    log_path: Path | str | None = None,
+) -> Path | None:
+    """Write the source-resolution artifact next to the candidate report.
+
+    One file answering "where does each hot kernel live, and how do we know",
+    so a reviewer does not have to reconstruct it from candidate internals.
+    Failure is non-fatal: the artifact is for humans and the review tier, and
+    the candidates themselves already carry the same fields.
+    """
+    try:
+        entries = build_source_resolution_entries(candidates)
+        doc = _KSC.make_document(
+            entries,
+            generated_by="tracelens_analysis",
+            model_name=model_name,
+            framework=framework,
+        )
+        problems = _KSC.validate_document(doc)
+        if problems:
+            log.warning(
+                "source-resolution artifact failed its own contract (%d issue(s)): %s",
+                len(problems),
+                "; ".join(problems[:3]),
+            )
+            return None
+        path = Path(out_path)
+        atomic_write_json(path, doc, fmt=JsonFormat(trailing_newline=True))
+        summary = _KSC.summarize_resolution(doc.get("entries") or [])
+        line = f"source resolution: {summary['located']}/{summary['total']} kernel(s) located -> {path.name}"
+        # A count alone cannot say whether the unlocated kernels were worth
+        # chasing, so report the GPU share behind each class next to it.
+        if summary["undispatchable_gpu_pct"] > 0.0:
+            line += (
+                f"; {summary['undispatchable_gpu_pct']:.1f}% GPU undispatchable"
+                f" ({summary['recoverable']} recoverable, {summary['unsalvageable']} unsalvageable)"
+            )
+        for reason_class, count in sorted(summary["by_class"].items()):
+            line += f"; {reason_class}={count}"
+        log.info("%s", line)
+        if log_path:
+            append_log(log_path, line)
+        return path
+    except (OSError, TypeError, ValueError, AttributeError, KeyError) as exc:
+        # Reporting aid: a write or projection failure must not fail the run,
+        # but it is logged with its type so a silent gap is not mistaken for
+        # "every kernel resolved".
+        log.warning("could not write source-resolution artifact: %r", exc)
+        return None
+
+
+def recommend_backends(candidate: dict[str, Any]) -> list[str]:
+    """Recommend a backend ladder for a reusable native kernel.
+
+    Recommends the forge backend.
+
+    Args:
+        candidate: The hot-kernel candidate dict.
+
+    Returns:
+        The recommended backend names, or ``[]`` for unresolved source,
+        non-reusable, vendor-binary, or runtime-generated kernels.
+    """
+    source_type = candidate.get("source_type")
+    if not candidate.get("source_file"):
+        return []
+    if not candidate.get("reusable_native_kernel", classify_patchability(candidate)[0]):
+        return []
+    if source_type == "vendor_binary":
+        return []
+    if source_type == "runtime_generated":
+        return []
+    return ["forge"]
+
+
+def build_notes(candidate: dict[str, Any]) -> str:
+    """Build a short human-readable optimization note for a candidate.
+
+    Args:
+        candidate (dict[str, Any]): A finalized hot-kernel candidate row.
+
+    Returns:
+        str: A note describing whether/why the candidate is routable
+            (resolved source vs. an explanation of why it was skipped).
+    """
+    if not candidate.get("source_file"):
+        return "source file not resolved; backend dispatch will be skipped"
+    if candidate.get(
+        "runtime_generated_kernel",
+        is_runtime_generated_kernel(str(candidate.get("name") or ""), str(candidate.get("source_file") or "")),
+    ):
+        return "runtime-generated torch.compile/Inductor kernel; not reusable, kernel-opt disabled"
+    if not candidate.get("reusable_native_kernel", classify_patchability(candidate)[0]):
+        return "not a reusable native source; kernel-opt disabled"
+    return f"resolved source: {candidate['source_file']}"

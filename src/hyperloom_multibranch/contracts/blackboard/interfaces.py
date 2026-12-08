@@ -296,7 +296,7 @@ class Inbox(Protocol):
 
 
 class ProgressQuery(Protocol):
-    """What the scheduler and the dashboard read."""
+    """What the scheduler reads."""
 
     async def progress(self) -> tuple[BranchProgress, ...]: ...
 
@@ -348,7 +348,7 @@ class SessionRecords(Protocol):
 
 
 class SnapshotQuery(Protocol):
-    """Everything at once, for the blackboard owner's own consumers: the RSI, the dashboard and the exports."""
+    """Everything at once, for the blackboard owner's own consumers: the RSI and the exports."""
 
     async def snapshot(self) -> BlackboardSnapshot: ...
 
@@ -366,7 +366,7 @@ class RecordSearch(Protocol):
         of the same recipe digest that changed nothing."""
 
     async def op_shares(self, commit_id: str) -> OpShares | None:
-        """The latest TraceLens op shares a tool reported on ``commit_id``, else on a commit of the same recipe digest,
+        """The latest op shares a tool reported on ``commit_id``, else on a commit of the same recipe digest,
         which runs the same ops; ``None`` when no commit of its recipe was analysed."""
 
     async def baseline(self) -> BaselineRecord:

@@ -22,6 +22,112 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **A conc sweep with no gaining commit sweeps the root alone.** When FINAL
+  chose the root, chose nothing or chose a commit that did not gain, the sweep
+  after CLOSE no longer reports `skipped`/`no_optimization`: it measures the
+  root over the same points, and the summary's `optimized` arm reads
+  `{"commit": null, "points": [], "skip_reason": "no_optimization"}` with no
+  pairs compared. A session that closed with no FINAL is still skipped. With
+  the sweep on by default, each such session now runs one baseline sweep. See
+  [Upgrade](reference/upgrade.md).
+
+- **`HYPERLOOM_SANDBOX_METADATA` adds the host's metadata to every sandbox
+  create.** An optional host input, a JSON object of strings, added as it is
+  to the metadata of every create of a hosted run, test and dev sandboxes
+  alike, for a sandbox service that routes a create by a metadata pair (for
+  example `{"agent-sandbox.io/workspace": "my-gpu-workspace"}` for a session
+  started by hand on an API key that must name its workspace). A key Hyperloom
+  writes (`agent-sandbox.io/idempotency-key`, `pending-timeout`, `priority`,
+  `avoid-nodes`, `async`, the platform-written keys, any `hyperloom.` key) is
+  refused at start-up, naming the key; a run with the variable unset sends
+  what it sent before. A Claw grant's sandbox key names its own workspace and
+  the service ignores the metadata for it, so a hosted run on a grant should
+  leave it unset. See [Environment
+  variables](reference/environment-variables.md).
+
+- **Hyperloom's own trace digest analyses every profile; TraceLens is
+  optional.** No session needs TraceLens, and no profile round patches the
+  framework. The digest reads the profile's trace in process, with no model,
+  and writes `digest.md`, `ops.csv` and `trace_digest.json`; a roofline adds
+  `kernel_candidates.json`. The session no longer reads `analysis.md`,
+  `analysis.json` or `perf_report.xlsx`, and fusion and system findings are
+  gone. The multi-branch `tracelens` and `roofline` tools are one tool,
+  `trace`, whose result carries the digest. Efficiencies and ceilings are
+  against the card's vendor peaks, so they read lower than TraceLens'
+  achievable-peak figures. With `HYPERLOOM_TRACELENS_REPORT=1`, `install.sh`
+  still clones TraceLens and each digest also starts TraceLens's analysis of
+  the same trace in the background, into `tracelens/` beside it: on the
+  single-branch side its `agent` route by default, whose `analysis.md` GEAK's
+  profiler reads as before (on vLLM, which writes no graph-capture traces,
+  TraceLens's deterministic fallback). TraceLens's modules moved to
+  `hyperloom.orchestrator.trace_analysis.tracelens`. The TraceLens variables
+  are read only by that report; `HYPERLOOM_ENABLE_PATCH`,
+  `HYPERLOOM_PROFILE_AUTO_COMPUTE_BOUND` and the other patch and
+  shape-discovery variables are no longer read. A vLLM profile round now
+  records shapes and detailed step annotations, an ATOM profile round records
+  step annotations and shapes, and only the latest framework versions are
+  supported for profiling. See [Upgrade](reference/upgrade.md).
+
+- **A test whose patch the compiled-code cache key does not cover adds to a
+  key of its own patch tree.** A test that carries a patched framework file a
+  kind's key does not cover (an SGLang file that does not touch aiter's build,
+  say, or any patched file for Triton and FlyDSL) was read only for that kind:
+  it read the shared key and published nothing, so every such test built its
+  aiter modules again, for minutes each on a large model. It now reads the key
+  of its own patch tree first, the shared key plus the package, path and blob
+  of each patched or deleted file it does not cover, and then the shared key,
+  and publishes what it compiled under its tree's key, which only a test
+  carrying the same files reads. A test hitting the shared
+  key today still hits it; a test without such files is unchanged. The
+  runner's `/out/jit-want.json` names up to two keys of a kind, its tree's
+  first, and the app serves the first it holds a snapshot of, so a session's
+  app and runners must run this release together (as they do). The result's
+  `jit_cache` keeps its fields: `key` is the key whose snapshot the test was
+  given, else the shared one. The store grows by at most one key per distinct
+  patch tree per kind, which the 14-day idle and 200 GiB size bounds retire
+  and remove like any other. A test carrying a directory attachment stays
+  read only for every kind. One narrowing: a test that only deletes files a
+  kind's key does not cover (any deletion, for Triton and FlyDSL) published
+  under the shared key and now publishes under its tree's own key.
+
+- **A restarted hosted session no longer warns that its runners never found
+  the compiled-code cache warm when earlier results did.** The closing warning
+  `jit cache: ... none of the session's N archived test result(s) found the
+  cache warm` now judges every result the session's journal accepted, read
+  from the archived manifests' `jit_cache` block, instead of only the results
+  the closing process accepted, so a session whose app restarted no longer
+  warns because its last process saw only cold tests. The warning states how
+  many archived results it judged; the contribution count it names is still
+  the closing process's.
+
+- **A card holder seen for a moment no longer throws away a finished test.**
+  Enforcing, when a look during or after the test finds a holder outside the
+  test, the card watch reads the cards again every 0.5 s for up to 6 s from
+  that first read, and ends the test and refuses the result only if the
+  holder is still there. The watch's settle is the only one on that path
+  (the census reads once per look; the card pool still settles its own
+  reads), so 6 s is the whole spare: a holder listed longer is refused. A
+  holder gone by then (such as a process that opened the cards in the second
+  the server shut down) is not dropped: the card statement says `clean`, and
+  `status.json` carries the note `CARD GUARD DID NOT REFUSE` with what the
+  first read saw, the card, when, and "gone when read again". A holder first
+  seen by the look after a test that completed (its measured work done, its
+  server stopped) is kept with the same note and a `foreign` card statement;
+  after a test that failed it is refused as `foreign_process_on_card` as
+  before, since it may be the failure's cause. Observe mode is unchanged: it does not read again and records
+  every holder the first read finds. The toolbox warning of a `foreign` result
+  now reads `foreign_process_on_card, a process outside the test was seen on
+  its cards and the result kept: <reason>`.
+
+- **A multi-branch session no longer writes a dashboard.** EXPLORE no longer
+  rebuilds `MB-dashboard/dashboard.html` and `dashboard.json` after each judge
+  call, CLOSE and `final-only` no longer write them, `MB-report.json` drops
+  `exports.dashboard` and `MB-report.md` its `Dashboard:` line. Nothing in a
+  session read the page: the judge, the open areas and the playbook read the
+  blackboard. `MB-reports/frontier.jsonl` no longer gets a second line after
+  each judge call from the rebuild. `MB-reports/session_breakdown.json` and
+  `MB-scheduling/MB-decisions.jsonl` are written as before. See
+  [Upgrade](reference/upgrade.md).
 - **A hosted result carries aiperf's diagnostic exports gzipped.** The
   runner replaces `server_metrics_export.json` and
   `profile_export_aiperf_timeslices.csv` / `.json` in each round's
@@ -33,6 +139,12 @@ it.
   `profile_export_aiperf.json` and `logs/aiperf.log` are unchanged, and
   results signed before this change verify as before. Read a gzipped export
   with `gzip -dc` or `zcat`.
+- **Radeon vLLM launches from the default table turn AITER on.** The gfx1201,
+  gfx1100 and gfx1151 vLLM rows now set `VLLM_ROCM_USE_AITER=1` with
+  `VLLM_ROCM_USE_AITER_RMSNORM=0`, `FLASH_ATTENTION_TRITON_AMD_ENABLE=TRUE` and
+  `--attention-backend ROCM_AITER_UNIFIED_ATTN`, in place of AITER off. The rows
+  target vLLM 0.34 (`vllm/vllm-openai-rocm:v0.34.0-rocm100`); with an older vLLM
+  image, pass the launch you want with `--reference-script`.
 - **A multi-branch session can run on the DeepSeek Harness.**
   `hyperloom-multibranch` now reads `INFERENCE_OPTIMIZER_AGENT_BACKEND`, which
   it ignored: `claude` or `codex` pins the specialists' CLI instead of the
@@ -207,6 +319,24 @@ it.
   blackboard's manifest summary no longer counts it. See
   [Upgrade](reference/upgrade.md).
 
+- **`card_watch.REFUSE_UNOBSERVABLE` is removed.** An enforcing card guard
+  always refuses a result whose cards the runner could not look at
+  (`unobservable`) as `cards_unobservable`, before the test starts when
+  the first look is refused; the constant, which only tests turned off, is
+  gone with no replacement.
+  Observe mode keeps such a result with a warning, as before. See
+  [Upgrade](reference/upgrade.md).
+
+- **A local sandbox's unused account options are removed.**
+  `ProcessUsers` drops `sealed_user` and `unsealed_user`, `SandboxRuntime`
+  drops `user`, and `generate_signing_identity` drops `owner`. Nothing inside
+  Hyperloom set them, so a local sandbox's processes ran as the provider's own
+  account and still do, in bubblewrap where the session's plan and the host
+  allow it; how an agent is isolated is unchanged. `LocalSandboxProvider` no
+  longer refuses a repeated template name, and `HostedMeasurementBackend.start()`
+  no longer checks for a `None` archive; no Hyperloom caller passed either.
+  See [Upgrade](reference/upgrade.md).
+
 - **The `hosted` extra allows `e2b` up to `<3` again.** e2b 2.67 and later
   read `pausedRetentionSeconds` and `expiresAt` from every sandbox detail with
   no default; the sandbox service now sends both, so the `<2.67` bound added
@@ -235,6 +365,18 @@ it.
   arch without a tuned row still runs the fallback with a warning (`the default
   table has no sglang launch tuned for gfx1100, so its fallback launch runs
   it`).
+
+- **The validated SGLang stack is 1.0.0.** The recommended images are
+  `lmsysorg/sglang-rocm:v1.0.0-rocm10-mi30x-20261206` and
+  `-mi35x-20261206` (docs, examples, `models.tsv` and the quick-start
+  Dockerfile), and a bare-metal install defaults to `SGLANG_REF` at the
+  `v1.0.0` release commit with `SGLANG_PRETEND_VERSION=1.0.0`. SGLang 1.0.0
+  rejects `--disable-cuda-graph` and `--enable-dp-attention` at launch, so
+  Hyperloom switches the graphs off with `--disable-decode-cuda-graph
+  --disable-prefill-cuda-graph`. Upgrade note: move from
+  `v0.5.23-rocm10-*-20261111` to `v1.0.0-rocm10-*-20261206`, and replace
+  `--enable-dp-attention` in the SGLang server args you pass with
+  `--attn-dp-size <n>`, a command-line flag from SGLang 0.5.22.
 
 ## Hyperloom 1.2.1 release
 

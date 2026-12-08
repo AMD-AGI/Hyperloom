@@ -18,7 +18,7 @@ import logging
 import time
 from collections.abc import Callable, Iterable, Sequence
 
-from hyperloom.sandbox.card_occupancy import CardGuard, CardReading, Holder, read_holders
+from hyperloom.sandbox.card_occupancy import CardGuard, CardReading, Holder, read_settled_holders
 from hyperloom.sandbox.gpu_pool import GpuPool
 from hyperloom.sandbox.socket import SandboxUnavailable
 
@@ -52,7 +52,7 @@ class GatedPool(GpuPool):
     Args:
         gpus: The card numbers, as for :class:`GpuPool`; they are numbered the way ``ROCR_VISIBLE_DEVICES`` numbers cards.
         guard: What is done about a held card: refused under ``ENFORCE``, handed out and logged under ``OBSERVE``.
-        read: Who holds some cards: :func:`hyperloom.sandbox.card_occupancy.read_holders` unless a test says otherwise.
+        read: Who holds some cards: :func:`hyperloom.sandbox.card_occupancy.read_settled_holders` unless a test says otherwise.
         poll_sec: How often a wait looks again, since a card is let go without any call to this pool.
     """
 
@@ -61,7 +61,7 @@ class GatedPool(GpuPool):
         gpus: Iterable[int],
         guard: CardGuard,
         *,
-        read: Callable[[Sequence[int]], CardReading] = read_holders,
+        read: Callable[[Sequence[int]], CardReading] = read_settled_holders,
         poll_sec: float = _POLL_SEC,
     ) -> None:
         super().__init__(gpus)

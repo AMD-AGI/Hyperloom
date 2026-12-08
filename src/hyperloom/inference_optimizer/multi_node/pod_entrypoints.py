@@ -31,12 +31,10 @@ def read_pod_script(name: str) -> str:
 
 
 KERNEL_NODE_OPS_DEPS = (Path(aiter_jit_cache.__file__).resolve(), _SCRIPTS_DIR / "patch_path_safety.py")
-SHAPE_GATE_DEPS = (_SCRIPTS_DIR / "sglang_shape_gate.py",)
 #: The Infera engine command the launcher and the PD launch both build; stdlib only, shipped beside the launcher.
 INFERA_ENGINE_DEPS = (Path(inference_suite.multinode.__file__).with_name("infera_engine.py"),)
 LAUNCHER_DEPS = (
     Path(__file__).parent / "_internal" / "server_args_safety.py",
-    *SHAPE_GATE_DEPS,
     *INFERA_ENGINE_DEPS,
 )
 
@@ -325,29 +323,6 @@ def _build_multinode_finalize_patch_entrypoint(
         f'python3 "$WORK_DIR/kernel_patch_multinode.py" finalize '
         f"--records-json {shlex.quote(str(records_json))} "
         f"--timeout-sec {int(timeout_sec)}"
-    )
-
-
-def _build_multinode_apply_tracelens_patch_entrypoint(
-    tracelens_root: str,
-    sglang_version_pin: str,
-    patch_set: str = "",
-) -> str:
-    """Compose the head-pod entrypoint fanning out the TraceLens patch set via heredoc-embedded apply_tracelens_patch_multinode.py."""
-    py = read_bundled_pod_python_script("apply_tracelens_patch_multinode.py", SHAPE_GATE_DEPS)
-    extra_args = ""
-    if sglang_version_pin:
-        extra_args += f" --sglang-version-pin {shlex.quote(str(sglang_version_pin))}"
-    if patch_set:
-        extra_args += f" --patch-set {shlex.quote(str(patch_set))}"
-    return (
-        f"{_MN_ENTRYPOINT_PREAMBLE}"
-        f'cat > "$WORK_DIR/apply_tracelens_patch_multinode.py" '
-        f"<<'__MN_TLPATCH_PY_EOF__'\n"
-        f"{py}__MN_TLPATCH_PY_EOF__\n"
-        f'python3 "$WORK_DIR/apply_tracelens_patch_multinode.py" '
-        f"--tracelens-root {shlex.quote(str(tracelens_root))}"
-        f"{extra_args}"
     )
 
 

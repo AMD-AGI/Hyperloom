@@ -9,7 +9,6 @@ import argparse
 import json
 import logging
 import os
-import shlex
 import sys
 import time
 from dataclasses import dataclass, replace
@@ -885,41 +884,6 @@ def _print_session_skeleton(session_dir: Path) -> None:
     print("  [ok] manifest.json (written first)")
 
 
-@dataclass(frozen=True)
-class LaunchInfo:
-    """The optimizer process a launcher started and the session it serves, as harvested from HYPERLOOM_LAUNCH."""
-
-    pid: int
-    session_dir: Path
-    session_id: str
-    run_log: str
-    gpu_type: str
-    framework: str
-    model: str
-
-
-def _emit_launch_info(info: LaunchInfo, *, launch_info_file: str | None) -> None:
-    """Print the machine-readable HYPERLOOM_LAUNCH stdout line; optionally JSON-dump to ``launch_info_file``."""
-    launch_info: dict[str, Any] = {
-        "event": "launch",
-        "pid": info.pid,
-        "session_dir": str(info.session_dir),
-        "session_id": info.session_id,
-        "run_log": info.run_log,
-        "manifest": str(info.session_dir / "manifest.json"),
-        "gpu_type": info.gpu_type,
-        "framework": info.framework,
-        "model": info.model,
-    }
-    kv_body = " ".join(f"{k}={shlex.quote(str(v))}" for k, v in launch_info.items())
-    print(f"HYPERLOOM_LAUNCH {kv_body}")
-    if launch_info_file:
-        path = Path(launch_info_file)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(launch_info, indent=2))
-        print(f"Launch info file: {path}")
-
-
 def _print_final_summary(
     state: SharedState,
     stop_reason: str,
@@ -963,8 +927,7 @@ def _print_final_summary(
 
 def _bank_previous_leg_phase_segment(state: SharedState) -> None:
     """Bank the phase time the stopped leg spent but never recorded."""
-    boundary = state.leg_ended_ts or state.stop_ts
-    stop_unix = min(to_unix(boundary, 0.0) or 0.0, time.time())
+    stop_unix = min(to_unix(state.stop_ts, 0.0) or 0.0, time.time())
     if stop_unix <= 0.0:
         return
     bank_phase_segment(state, until_unix=stop_unix)
@@ -994,7 +957,6 @@ def _begin_resume_leg(state: SharedState) -> None:
     state.resumed_ts = now_iso()
     state.stop_reason = ""
     state.stop_ts = ""
-    state.leg_ended_ts = ""
     state.closing_phase = False
     state.closing_started_unix = 0.0
     state.closing_report_task_id = ""

@@ -104,9 +104,7 @@ The script emits a JSON object of event categories and counts.
 ```json
 {
   "delegated:kernel_optimization:succeeded": 7,
-  "delegated:tracelens_analysis:succeeded": 1,
   "kernel_request:kernel_optimization": 7,
-  "kernel_request:tracelens_analysis": 1,
   "kernel_response:kernel_optimization:KEEP": 3,
   "kernel_response:kernel_optimization:NEEDS_REVIEW": 4,
   "proposal:explore": 12,
@@ -129,7 +127,8 @@ incident response or launch validation:
 * `backfill_langfuse.py`: replay one finished session's `reports/trace/` into
   Langfuse after the fact:
   `python -m hyperloom session backfill --session-dir <SD> [--dry-run]`.
-* `preflight_optimizer.py`: launcher-side local preflight for stale serving
+* `preflight_optimizer.py`: launcher-side local preflight for running or
+  leftover optimizer sessions (`hyperloom optimize` and multi-branch) and serving
   processes, torch/ROCm device visibility, GPU VRAM occupancy (exits non-zero
   when any card exceeds 1% of its total capacity), and model path existence:
   `python -m hyperloom check MODEL_PATH`.

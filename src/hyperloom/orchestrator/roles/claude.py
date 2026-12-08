@@ -99,7 +99,7 @@ Tool input shape — these two keys only, nothing beside them:
   top-level tool input keys and never as a tool of their own.
 
 Keep payload bodies focused on NEW information. Do not restate context already
-in SharedState, your inbox, or analysis.md — reference it and summarize only
+in SharedState, your inbox, or the trace digest (digest.md) — reference it and summarize only
 what changed. Match length to substance.
 ==== END OUTPUT FORMAT ====
 """.strip()

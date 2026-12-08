@@ -122,7 +122,8 @@ _SWEEP = "conc_sweep"
 _ACCURACY = "accuracy"
 _MEASURE = "measure"
 _UTF8 = "utf-8"
-#: A profiled round, and a repro case's server, run once with no warmup: neither is a statistic.
+#: A profiled round, and a repro case's server, run once with no warmup: neither is a statistic. A scriptable test runs
+#: none either: its script warms itself up before the runs it times, and a warmup round would load the model again.
 _NO_WARMUP = RoundPlan(warmup_rounds=0)
 _REASON_DETAIL_CHARS = 300
 _ELIDED = " ... "
@@ -345,7 +346,7 @@ class HostedExecutor:
             kind=backend_kind(request.kind),  # type: ignore[arg-type]
             prep=_SWEEP if request.kind is TestKind.SWEEP or len(accepted.points) > 1 else "grid",
             accuracy=request.accuracy,
-            rounds=_NO_WARMUP if request.kind in UNMEASURED_KINDS else RoundPlan.from_env(),
+            rounds=_NO_WARMUP if self._unwarmed(request) else RoundPlan.from_env(),
             meta=TestMeta(
                 purpose=request.purpose.value,
                 priority=job.priority,
@@ -359,6 +360,9 @@ class HostedExecutor:
             checkpoint=accepted.checkpoint,
             session_facts=self._session_facts,
         )
+
+    def _unwarmed(self, request: TestRequest) -> bool:
+        return request.kind in UNMEASURED_KINDS or self._workload is WorkloadKind.SCRIPTABLE
 
     # -- the outcome -----------------------------------------------------------------------------------------------
 
@@ -819,12 +823,15 @@ def _warnings_of(rounds: tuple[RoundOutcome, ...]) -> tuple[str, ...]:
 
 def _card_warnings(state: str, reason: str | None) -> tuple[str, ...]:
     """The warning of a result whose cards were not shown to be the test's alone: ``foreign`` is a result that was kept
-    although a process outside the test held its cards, which only a runner whose card guard observes signs (one that
-    enforces refuses it), ``unknown`` is one nobody could look at the cards of, in either mode, and ``unobservable`` one
-    whose runner's view of the machine refused the look and was kept (observing, or with the refusal of it switched off).
+    although a process outside the test was seen on its cards (its reason says who and when; a runner whose guard
+    observes keeps every such result, one that enforces only one with a holder first seen after a test that completed),
+    ``unknown`` is one nobody could look at the cards of, in either mode, and ``unobservable`` one
+    whose runner's view of the machine refused the look and was kept (observing).
     The same text is derived again from the signed manifest when the result is verified again."""
     if state == CARD_FOREIGN:
-        return (f"foreign_process_on_card, kept because the card guard only observes: {reason}",)
+        return (
+            f"foreign_process_on_card, a process outside the test was seen on its cards and the result kept: {reason}",
+        )
     if state == CARD_UNKNOWN:
         return (f"card_occupancy_unknown, the test's cards were not shown to be free of other processes: {reason}",)
     if state == CARD_UNOBSERVABLE:

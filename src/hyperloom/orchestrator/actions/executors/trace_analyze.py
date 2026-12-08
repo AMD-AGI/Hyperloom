@@ -1,557 +1,218 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""TraceLens trace analysis: argv assembly and the trace_analyze handler."""
+"""The trace_analyze handler: the digest of a profile's trace (:mod:`hyperloom.orchestrator.trace_analysis.hl_trace.digest`) and
+the kernel candidates and roofline the kernel lane reads from it.
+
+Beside the digest's files it writes ``kernel_candidates.json``, one row per op row of every phase ranked by its share of
+all the stepped kernel time, and ``kernel_roofline.json``, the rows that carry a roofline. A row's ``input_shapes`` hold
+one ``{"inputs": ["(M,K) dtype", ...], "call_num": calls}`` entry per distinct call shape, which is what
+:func:`~hyperloom.orchestrator.kernel.gemm_shape_coverage.traced_gemm_shapes` reads. No row names a source file: the
+agent that rewrites a kernel locates its source itself.
+"""
 
 from __future__ import annotations
 
-import json
+import asyncio
 import logging
-import os
-import subprocess
-import sys
+import math
 import time
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ._kernel_agent_tool import (
-    HandlerResult,
-    _run_subprocess,
-    _shape_tool_result,
-)
-from hyperloom_common.coerce import first_text
-from hyperloom.common.benchmark_config import read_benchmark_point
-from hyperloom.inference_optimizer.session import paths
-from hyperloom.inference_optimizer.trace.trajectory_trace import inherited_scope_fields
-from hyperloom.orchestrator.trace_analysis.analysis_route import AnalysisRoute
+import yaml
 
+from hyperloom.common.benchmark_config import read_benchmark_point
+from hyperloom.orchestrator.trace_analysis.hl_trace.digest import (
+    DigestFiles,
+    TraceDigest,
+    TraceInputError,
+    analyse,
+    write_digest,
+)
+from hyperloom.orchestrator.trace_analysis.hl_trace.ops import OpRow
+from hyperloom.orchestrator.trace_analysis.hl_trace.phase_mix import CONC_KEY, ISL_KEY, OSL_KEY, Workload
+from hyperloom.orchestrator.trace_analysis.tracelens.report import (
+    ReportRequest,
+    report_enabled,
+    session_route,
+    start_report,
+)
+from hyperloom_common.gpu_card import session_card
+from hyperloom_common.io import JsonFormat, atomic_write_json
+from hyperloom_common.timeutil import now_iso
+
+from ._kernel_agent_tool import HandlerResult
 
 log = logging.getLogger(__name__)
 
-#: The payload key that marks one PD engine role's trace: no LLM phase hints, same-stream overlaps clamped.
-PD_ROLE_TRACE_KEY = "pd_role_trace"
-
-#: Payload key: the physical cards the caller holds for the arch microbenchmark (``--arch-gpus``); an empty list lets it
-#: run on none. Absent, the analysis picks among the visible GPUs.
-ARCH_GPUS_PARAM = "arch_gpus"
-
-
-def _tracelens_root_error(root: Path) -> str | None:
-    """Validate that the resolved TraceLens root is a usable git checkout.
-
-    A directory that exists but lacks ``.git`` is not usable and must be reported
-    so a non-default override fails fast and a default path is self-healed.
-
-    Returns:
-        str | None: A human-readable error when the checkout is missing or
-            incomplete, or ``None`` when it is a usable git checkout.
-    """
-    if not root.is_dir():
-        return (
-            f"TraceLens root not found: {root}; run "
-            "src/hyperloom/inference_optimizer/assets/install.sh "
-            "or set TRACELENS_ROOT to an existing checkout"
-        )
-    if not (root / ".git").exists():
-        return (
-            f"TraceLens root incomplete (not a git checkout): {root}; "
-            "run src/hyperloom/inference_optimizer/assets/install.sh "
-            "or set TRACELENS_ROOT to a valid checkout"
-        )
-    return None
+TOOL = "trace_digest"
+KERNEL_CANDIDATES_FILE = "kernel_candidates.json"
+DEFAULT_ROOFLINE_FILE = "kernel_roofline.json"
+#: Where each run's files go under the workspace.
+RUNS_DIR = Path("kernel-agent") / "runs" / TOOL
+_COPY_REASON = "runtime copy or fill, not a kernel"
+_JSON = JsonFormat(trailing_newline=True)
+_WORKLOAD_ENVS = ((CONC_KEY, "CONC"), (ISL_KEY, "ISL"), (OSL_KEY, "OSL"))
 
 
-def _maybe_selfheal_tracelens_root(root: Path, *, log: Any = None) -> None:
-    """Rebuild the pod-local TraceLens checkout if it vanished mid-run.
-
-    Only the installer-managed default path is healed; an explicit
-    ``TRACELENS_ROOT`` override must fail fast when missing. A heal that cannot
-    load or fails is logged and the caller's validation reports the error.
-    """
-    # The installer-managed checkout is <deps_cache_root>/TraceLens or the
-    # per-revision <deps_cache_root>/TraceLens@<sha>; both are healable. An
-    # explicit override elsewhere must fail fast (never auto-clone).
+def baseline_workload(config_path: str) -> Workload | None:
+    """The ``CONC``, ``ISL`` and ``OSL`` of the session's baseline point YAML; ``None`` when it names not all three."""
+    if not config_path or not Path(config_path).is_file():
+        return None
     try:
-        cache_root = paths.deps_cache_root().resolve()
-        root_resolved = Path(root).resolve()
-    except OSError:
-        return
-    is_default = root_resolved.parent == cache_root and (
-        root_resolved.name == "TraceLens" or root_resolved.name.startswith("TraceLens@")
-    )
-    if not is_default:
-        return  # explicit non-default override: never auto-clone
-    try:
-        from hyperloom.orchestrator.trace_analysis import tracelens_analysis as _tla
-
-        heal_log = getattr(log, "warning", None) or (lambda *_a, **_k: None)
-        heal_log("trace_analyze: TraceLens root %s missing; attempting self-heal", root)
-        _tla._ensure_tracelens_checkout(root, log_path=Path(os.devnull))
-    except (ImportError, OSError, subprocess.TimeoutExpired) as exc:
-        # tracelens_analysis imports TraceLens at top level, so a vanished checkout fails the import.
-        _log = getattr(log, "warning", None)
-        if _log:
-            _log("trace_analyze: TraceLens self-heal failed: %s", exc)
-
-
-def _coerce_runtime_value(value: Any) -> Any:
-    """Best-effort coercion of a string runtime value to ``int`` or ``float``.
-
-    Integer-looking strings become ``int``; strings containing ``.`` that
-    parse as a float become ``float``. Anything else (including unparseable
-    strings and non-string inputs) is returned unchanged.
-
-    Args:
-        value (Any): The raw value to coerce.
-
-    Returns:
-        Any: The coerced numeric value, or the original value when no safe
-            numeric coercion applies.
-    """
-    if isinstance(value, str):
-        stripped = value.strip()
-        if stripped.isdigit():
-            return int(stripped)
-        try:
-            return float(stripped) if "." in stripped else value
-        except ValueError:
-            return value
-    return value
-
-
-def _materialized_workload(config_path: str) -> dict[str, Any]:
-    """The split hints (``conc``, ``osl``, ``random_range_ratio``) of a materialized point YAML, coerced to numbers.
-
-    Args:
-        config_path (str): Path to the materialized workload YAML config.
-
-    Returns:
-        dict[str, Any]: The hints the config sets, or an empty dict when the path is missing or unreadable.
-    """
-    if not config_path:
-        return {}
-    path = Path(config_path)
-    if not path.exists():
-        return {}
-    import yaml
-
-    try:
-        envs = read_benchmark_point(path).envs
+        envs = read_benchmark_point(Path(config_path)).envs
     except (OSError, ValueError, yaml.YAMLError) as exc:
-        log.warning("failed to read materialized workload config %s: %s", path, exc)
-        return {}
+        log.warning("trace_analyze: cannot read the baseline point %s: %s", config_path, exc)
+        return None
+    return Workload.from_hints({key: str(envs[name]) for key, name in _WORKLOAD_ENVS if name in envs})
+
+
+def _roofline_fields(row: OpRow) -> dict[str, Any]:
+    roof = row.roofline
+    if roof is None:
+        return {"bound_type": "", "efficiency_percent": None}
     return {
-        out_key: _coerce_runtime_value(envs[src_key])
-        for out_key, src_key in (("conc", "CONC"), ("osl", "OSL"), ("random_range_ratio", "RANDOM_RANGE_RATIO"))
-        if src_key in envs
+        "bound_type": roof.bound,
+        "efficiency_percent": roof.efficiency_percent,
+        "efficiency_peak_unit": "TFLOPS" if roof.bound == "compute" else "TB/s",
+        "tflops": roof.tflops,
+        "tbps": roof.tbps,
+        "flops_per_byte": round(roof.tflops / roof.tbps, 2) if roof.tbps else None,
     }
 
 
-_TRACELENS_ANALYSIS_MODULE = "hyperloom.orchestrator.trace_analysis.tracelens_analysis"
-_PD_TRACE_ANALYSIS_MODULE = "hyperloom.orchestrator.trace_analysis._pd_trace_analysis"
-_ANALYSIS_TOOL = "tracelens"
+def candidate_row(kernel_id: str, phase: str, row: OpRow, total_ms: float) -> dict[str, Any]:
+    """One ``kernel_candidates.json`` row: ``row`` of ``phase`` with its share of ``total_ms`` of kernel time."""
+    tensors = row.shapes[0][0] if row.shapes else ()
+    skip_reason = row.not_rewritable or (_COPY_REASON if row.category == "MemCpy" else "")
+    return {
+        "kernel_id": kernel_id,
+        "name": row.label,
+        "kernel_name": row.kernel,
+        "module": row.module,
+        "op": row.op,
+        "phase": phase,
+        "kernel_category": row.category,
+        "gpu_pct": round(100.0 * row.time_ms / total_ms, 4) if total_ms > 0 else 0.0,
+        "phase_pct": round(row.percent, 4),
+        "call_count": row.count,
+        "duration_us": round(row.time_ms * 1000.0, 3),
+        "input_shapes": [{"inputs": list(inputs), "call_num": calls} for inputs, calls in row.shapes],
+        "input_dtypes": [tensor.partition(" ")[2] for tensor in tensors],
+        **_roofline_fields(row),
+        "reusable_native_kernel": not skip_reason,
+        "skip_reason": skip_reason,
+        "source_file": "",
+    }
 
 
-def _optional_flags(*pairs: tuple[str, Any]) -> list[str]:
-    """The ``flag value`` argv tokens of every pair whose value is set, in order."""
-    tokens: list[str] = []
-    for flag, value in pairs:
-        if value:
-            tokens += [flag, str(value)]
-    return tokens
+def candidate_rows(digest: TraceDigest) -> list[dict[str, Any]]:
+    """Every op row of the digest's phases, the largest share of all their kernel time first."""
+    rows = [(name, row) for name, phase in digest.phases.items() for row in phase.rows]
+    total_ms = math.fsum(row.time_ms for _, row in rows)
+    rows.sort(key=lambda pair: -pair[1].time_ms)
+    return [candidate_row(f"k{index:03d}", name, row, total_ms) for index, (name, row) in enumerate(rows, 1)]
 
 
 @dataclass(frozen=True)
-class _AnalysisRun:
-    """What the handler resolved for one analysis run: the trace, workspace, tool and the workload it describes."""
+class _RunFiles:
+    """The files one analysis run wrote."""
 
-    trace_input: Any
-    workspace_path: str
-    tracelens_root: Path
-    route: AnalysisRoute
-    scriptable: bool
-    model_name: str
+    digest: DigestFiles
+    candidates: Path
+    roofline: Path
+
+
+def _write_run(digest: TraceDigest, run_dir: Path, roofline_path: Path, rows: list[dict[str, Any]]) -> _RunFiles:
+    files = write_digest(digest, run_dir)
+    candidates = run_dir / KERNEL_CANDIDATES_FILE
+    paths = {
+        "trace_input": str(digest.trace),
+        "analysis_md_path": str(files.markdown),
+        "kernel_candidates_path": str(candidates),
+    }
+    atomic_write_json(candidates, {**paths, "hot_kernels": rows}, fmt=_JSON)
+    roofline_rows = [row for row in rows if row["bound_type"]]
+    atomic_write_json(roofline_path, {"source": TOOL, **paths, "kernels": roofline_rows}, fmt=_JSON)
+    return _RunFiles(files, candidates, roofline_path)
+
+
+@dataclass(frozen=True)
+class _Session:
+    """What the session recorded that an analysis reads: the baseline's workload, and the framework and model the optional
+    TraceLens report tells its skill."""
+
+    workload: Workload | None
     framework: str
-    target_platform: str
+    model_name: str
 
 
-def _split_llm_flags(payload: dict, workload: dict) -> list[str]:
-    flags = ["--split-llm-inference"]
-    for flag, payload_key, workload_key in (
-        ("--split-conc", "split_conc", "conc"),
-        ("--split-osl", "split_osl", "osl"),
-        ("--split-r", "split_r", "random_range_ratio"),
-    ):
-        hint = payload.get(payload_key) or workload.get(workload_key)
-        if hint not in (None, ""):
-            flags += [flag, str(hint).strip()]
-    return flags
+def _start_tracelens(digest: TraceDigest, session: _Session, digest_dir: Path) -> Path:
+    request = ReportRequest(digest.trace, digest.capture, session.workload, session.framework, session.model_name)
+    return start_report(request, digest_dir, session_route())
 
 
-def _build_trace_analyze_cmd(
-    payload: dict,
-    run: _AnalysisRun,
-    *,
-    session_dir: Path,
-    workload: dict,
-) -> "tuple[list[str], str]":
-    """Assemble the trace-analysis tool argv; returns
-    ``(cmd, steady_state_mode)`` so the caller can record discovery provenance."""
-    scriptable = run.scriptable
-    # A PD profile is analysed as one multi-trace run on the agent route; the non-llm route reads the main trace.
-    pd_node_traces = payload.get("pd_node_traces") if run.route is AnalysisRoute.AGENT and not scriptable else None
-    cmd = [
-        sys.executable,
-        "-m",
-        _PD_TRACE_ANALYSIS_MODULE if pd_node_traces else _TRACELENS_ANALYSIS_MODULE,
-        "--trace-input",
-        str(run.trace_input),
-        "--session-id",
-        str(payload.get("session_id") or session_dir.name),
-        "--workspace-path",
-        run.workspace_path,
-        "--route",
-        run.route.value,
-        # Pass the resolved root explicitly so the tool never relies on inherited env.
-        "--tracelens-root",
-        str(run.tracelens_root),
-        "--target-platform",
-        run.target_platform,
-    ]
-    # The tool's SDK run books its model requests onto this session's trajectory ledger.
-    for key, value in inherited_scope_fields().items():
-        cmd += [f"--trajectory-{key.replace('_', '-')}", str(value)]
-
-    cmd += _optional_flags(
-        ("--model-name", run.model_name),
-        ("--framework", run.framework),
-    )
-    arch_gpus = payload.get(ARCH_GPUS_PARAM)
-    if arch_gpus is not None:
-        cmd += ["--arch-gpus", ",".join(str(int(gpu)) for gpu in arch_gpus)]
-
-    capture_folder = (
-        payload.get("capture_folder") or payload.get("graph_capture_path") or payload.get("capture_folder_path")
-    )
-    pd_role_trace = bool(payload.get(PD_ROLE_TRACE_KEY))
-    if scriptable:
-        steady_state_mode = "generic"
-    else:
-        steady_state_mode = str(
-            payload.get("steady_state_mode") or os.environ.get("INFERENCE_OPTIMIZER_STEADY_STATE_MODE", "")
-        ).strip()
-        if not pd_role_trace:
-            cmd += _split_llm_flags(payload, workload)
-    roofline_output_name = str(payload.get("roofline_output_name") or "").strip()
-    cmd += _optional_flags(
-        ("--capture-folder", capture_folder),
-        ("--steady-state-mode", steady_state_mode),
-        ("--roofline-output-name", roofline_output_name),
-        ("--pd-node-traces", json.dumps(pd_node_traces, sort_keys=True) if pd_node_traces else ""),
-    )
-    if pd_role_trace and not pd_node_traces:
-        cmd += ["--clamp-stream-overlaps"]
-    if payload.get("dry_run"):
-        cmd += ["--dry-run"]
-    return cmd, steady_state_mode
-
-
-def _analysis_steady_state(result: dict[str, Any], *, requested_mode: str) -> dict[str, Any]:
-    """Describe the steady-state window the run analysed, from the tool's split selection.
-
-    Args:
-        result: The analysis tool's result dict.
-        requested_mode: The steady-state mode asked of the tool.
-
-    Returns:
-        A dict naming the requested mode, the raw selection and whether the tool
-        fell back to the full trace.
-    """
-    run_meta = result.get("run_meta") if isinstance(result.get("run_meta"), dict) else {}
-    selection = run_meta.get("selection") if isinstance(run_meta.get("selection"), dict) else {}
+def _analyse(payload: dict, session_dir: Path, session: _Session) -> HandlerResult:
+    started = time.monotonic()
+    trace_input = Path(str(payload["trace_input"])).expanduser().resolve()
+    digest = analyse(trace_input, workload=session.workload, card=session_card())
+    workspace = Path(str(payload.get("workspace_path") or session_dir))
+    stamp = now_iso(timespec="seconds").replace("-", "").replace(":", "").split("+")[0]
+    run_dir = workspace / RUNS_DIR / f"{stamp}_{uuid.uuid4().hex[:8]}"
+    roofline_name = str(payload.get("roofline_output_name") or "").strip() or DEFAULT_ROOFLINE_FILE
+    rows = candidate_rows(digest)
+    files = _write_run(digest, run_dir, workspace / "reports" / roofline_name, rows)
+    tracelens = _start_tracelens(digest, session, files.digest.markdown.parent) if report_enabled() else None
     return {
-        "requested_mode": str(requested_mode or ""),
-        "selected": selection,
-        "fell_back_to_full_trace": bool(selection.get("fell_back_to_full_trace")),
+        "status": "ok",
+        "tool": TOOL,
+        "trace_input": str(trace_input),
+        "steady_state_trace": str(digest.trace),
+        "capture_folder": str(digest.capture or ""),
+        "hot_kernels": rows,
+        "candidates_path": str(files.candidates),
+        "kernel_roofline_path": str(files.roofline),
+        "trace_report_path": str(files.digest.markdown),
+        "ops_csv_path": str(files.digest.ops),
+        "trace_digest_path": str(files.digest.summary),
+        "tracelens_report_dir": str(tracelens or ""),
+        "trace_health_warnings": [{"code": w.code, "message": w.message} for w in digest.warnings],
+        "analysis_meta": {
+            "tool": TOOL,
+            "trace_input": str(trace_input),
+            "duration_sec": round(time.monotonic() - started, 3),
+        },
     }
 
 
-def _build_analysis_meta(
-    result: dict[str, Any],
-    *,
-    route: AnalysisRoute,
-    requested_mode: str,
-    trace_input: str,
-    duration_sec: float,
-) -> dict[str, Any]:
-    """Assemble the per-run analysis metadata the roofline timeline event carries.
+async def trace_analyze_handler(payload: dict, *, session_dir: Path) -> HandlerResult:
+    """Digest ``payload['trace_input']`` (a trace or a directory of them) on a thread and write its kernel candidates.
 
-    ``route`` records the routing policy (``agent`` / ``non-llm``) and ``tool`` the
-    implementation that ran, which is TraceLens on both. Tool-specific analysis
-    output lands under ``route_ext`` rather than widening the shared envelope.
-
-    Args:
-        result: The analysis tool's result dict.
-        route: The analysis route the run took.
-        requested_mode: The steady-state mode asked of the tool.
-        trace_input: The trace the run analyzed.
-        duration_sec: Wall-clock seconds the subprocess took.
-
-    Returns:
-        The analysis metadata dict.
+    The digest's graded wave is weighted by the session baseline's ``CONC``, ``ISL`` and ``OSL``. Optional payload keys:
+    ``workspace_path`` (default ``session_dir``), the root the run's files go under, and ``roofline_output_name``, the
+    name of the roofline file under its ``reports/``. A trace the digest cannot read is a failed result naming why.
     """
-    run_meta = result.get("run_meta") if isinstance(result.get("run_meta"), dict) else {}
-    steps = run_meta.get("steps")
-    return {
-        "route": route.value,
-        "tool": _ANALYSIS_TOOL,
-        "steady_state_mode": str(requested_mode or ""),
-        "trace_input": str(trace_input or ""),
-        "duration_sec": duration_sec,
-        "steady_state": _analysis_steady_state(result, requested_mode=requested_mode),
-        "preflight": run_meta.get("preflight") if isinstance(run_meta.get("preflight"), dict) else {},
-        "split": run_meta.get("split") if isinstance(run_meta.get("split"), dict) else {},
-        "selection": run_meta.get("selection") if isinstance(run_meta.get("selection"), dict) else {},
-        "steps": [row for row in steps if isinstance(row, dict)] if isinstance(steps, list) else [],
-        "route_ext": run_meta.get("route_ext") if isinstance(run_meta.get("route_ext"), dict) else {},
-    }
-
-
-def _record_tool_version(session_dir: Path) -> None:
-    # This run is the only place the TraceLens build that produced the session's hot
-    # kernels is in scope. Nothing downstream can recover it, so it is recorded here even
-    # though the rest of the discovery run is already on the roofline event.
-    from hyperloom.inference_optimizer.breakdown.recorder import recorder_warnings, tool_versions
-    from hyperloom.inference_optimizer.breakdown.recorder.trace import trace_skip
-
-    try:
-        tool_versions.record_tool_version(session_dir, tool=_ANALYSIS_TOOL)
-    except recorder_warnings.RECORDING_ERRORS as exc:
-        trace_skip(reason="caller raised before the recorder", section="versions", entity=_ANALYSIS_TOOL, error=exc)
-
-
-def _framework_for_analysis(payload: dict, state: Any) -> tuple[str, list[dict[str, Any]]]:
-    from hyperloom.inference_optimizer.framework_registry import is_scriptable
-
-    state_framework = first_text(state.framework)
-    payload_framework = first_text(payload.get("framework"))
-    # Payload metadata remains authoritative for ordinary serving frameworks.
-    # The exception is a scriptable session receiving a stale non-scriptable
-    # default (commonly ``sglang``): that would make xDiT follow the LLM trace
-    # splitter, which discards its raw diffusion GPU kernels.
-    if not (payload_framework and is_scriptable(state_framework) and not is_scriptable(payload_framework)):
-        return payload_framework or state_framework, []
-    log.warning(
-        "trace_analyze: overriding payload framework %r with session scriptable framework %r to preserve the raw trace",
-        payload_framework,
-        state_framework,
-    )
-    return state_framework, [
-        {
-            "code": "stale_framework_overridden",
-            "severity": "warning",
-            "message": (
-                f"overrode non-scriptable payload framework {payload_framework!r} "
-                f"with scriptable session framework {state_framework!r} "
-                "to preserve the raw trace"
-            ),
-            "payload_framework": payload_framework,
-            "session_framework": state_framework,
-        }
-    ]
-
-
-def _requested_route(payload: dict) -> str:
-    # Only an absent or blank payload value defers to the env var. A non-blank
-    # value is kept even when unrecognized, so it reaches the caller's check rather
-    # than silently overriding the env with the ``agent`` default.
-    raw_route = payload.get("analysis_route")
-    route_text = "" if raw_route is None else str(raw_route).strip()
-    return (route_text or os.environ.get("HYPERLOOM_TRACE_ANALYSIS_ROUTE", "").strip()).lower()
-
-
-def _surface_artifact_paths(result: dict[str, Any]) -> None:
-    artifacts = result.get("artifact_paths")
-    if not isinstance(artifacts, dict):
-        artifacts = {}
-    if artifacts.get("kernel_candidates"):
-        result["candidates_path"] = artifacts["kernel_candidates"]
-    report_path = str(result.get("trace_report_path") or artifacts.get("trace_report_path") or "")
-    if report_path:
-        result["trace_report_path"] = report_path
-    # Surface the reusable-vs-skipped audit sidecar.
-    if artifacts.get("tracelens_summary"):
-        result["tracelens_summary_path"] = str(artifacts["tracelens_summary"])
-    if artifacts.get("kernel_roofline"):
-        result["kernel_roofline_path"] = str(artifacts["kernel_roofline"])
-
-
-def _record_analysis_failure(result: dict[str, Any]) -> None:
-    failure_warning: dict[str, Any] = {
-        "code": "tracelens_analysis_failed",
-        "severity": "warning",
-        "message": (
-            "TraceLens analysis failed; refusing to treat this as a "
-            "successful empty-kernel result. See ``stderr_tail`` / "
-            "``error`` for the upstream failure."
-        ),
-    }
-    for key in ("returncode", "rc", "error", "stderr_tail", "raw_stdout_tail"):
-        if key in result and result[key] not in (None, ""):
-            failure_warning[key] = result[key]
-    health = list(result.get("trace_health_warnings") or [])
-    health.append(failure_warning)
-    result["trace_health_warnings"] = health
-    result["hot_kernels"] = []
-    result.setdefault("orchestrator_error", failure_warning.get("error", ""))
-
-
-def _invalid_route_result(requested_route: str) -> dict[str, Any]:
-    """Log and return the failure for an explicit analysis route that names no known route."""
-    valid_routes = [route.value for route in AnalysisRoute]
-    message = (
-        f"unknown analysis_route {requested_route!r} (expected one of {valid_routes}); "
-        "refusing to fall back to 'agent' because that may start an LLM session. "
-        "Use 'non-llm' for no-LLM trace analysis."
-    )
-    log.error("trace_analyze: %s", message)
-    return {
-        "status": "failed",
-        "error_class": "invalid_analysis_route",
-        "error": message,
-        "requested_route": requested_route,
-        "valid_routes": valid_routes,
-    }
-
-
-async def _run_analysis_tool(cmd: list[str], timeout_sec: int) -> dict[str, Any]:
-    """Run the analysis tool and shape its result; a timeout becomes a failed result."""
-    try:
-        rc, stdout, stderr = await _run_subprocess(cmd, timeout_sec=timeout_sec)
-        result = _shape_tool_result(rc, stdout, stderr)
-    except subprocess.TimeoutExpired:
-        cmd_repr = " ".join(str(c) for c in cmd)
-        result = {
-            "status": "failed",
-            "error_class": "subprocess_timeout",
-            "error": f"TimeoutExpired after {timeout_sec}s: {cmd_repr[:1500]}",
-        }
-    return result
-
-
-def _settle_tool_result(result: dict[str, Any], framework_warnings: list[dict[str, Any]]) -> None:
-    """Surface the result's artifacts, record a failed run, and prepend the handler's own warnings."""
-    _surface_artifact_paths(result)
-
-    # A failed TraceLens run is a hard failure, not "empty candidates".
-    if result.get("status") == "failed" and "trace_split_no_steady_state" not in str(result.get("error")):
-        _record_analysis_failure(result)
-
-    # Prepend handler validation warnings so they reach the LLM.
-    result["trace_health_warnings"] = framework_warnings + list(result.get("trace_health_warnings") or [])
-
-
-async def trace_analyze_handler(
-    payload: dict,
-    *,
-    session_dir: Path,
-) -> HandlerResult:
-    """Run Hyperloom/kernel-agent's tracelens_analysis.py on a trace dir.
-
-    The explicit payload framework normally takes precedence over the persisted
-    session value.  A scriptable session overrides a conflicting non-scriptable
-    payload framework so a diffusion trace is not sent through the LLM
-    prefill/decode splitter.
-
-    Args:
-        payload (dict): Request payload (see ``Required payload`` /
-            ``Optional payload`` below for the recognized keys).
-        session_dir (Path): Session root used for resolving inputs and writing
-            the analysis outputs.
-
-    Required payload:
-        trace_input: path to a torch_trace dir or single .trace.json.gz file.
-
-    Returns the tool's result dict with ``status``, surfaced artifact paths, and
-    ``trace_health_warnings``; on failure, ``returncode`` / ``error`` and empty ``hot_kernels``.
-    """
-    trace_input = payload.get("trace_input") or payload.get("trace_dir")
-    if not trace_input:
-        return {"status": "failed", "error": "missing 'trace_input' in payload"}
-    # Whatever the caller's payload leaves out of the workload context comes from SharedState.
+    if not payload.get("trace_input"):
+        return {"status": "failed", "error_class": "trace_input_missing", "error": "missing 'trace_input' in payload"}
     from ...state.shared_state import SharedState
 
     state = SharedState.load_or_init(session_dir)
-    from hyperloom.inference_optimizer.framework_registry import is_scriptable
-
-    framework, framework_warnings = _framework_for_analysis(payload, state)
-    target_platform = first_text(payload.get("target_platform"), state.gpu_type)
-    if not target_platform:
-        return {
-            "status": "failed",
-            "error_class": "gpu_label_missing",
-            "error": "no GPU label: the payload names no target_platform and the session recorded no gpu_type",
-        }
-    model_name = first_text(payload.get("model_name"), state.model_name, state.model_path)
-
-    # Analysis route: default ``agent`` (TraceLens SDK/LLM); ``non-llm`` runs TraceLens alone,
-    # selected via payload ``analysis_route`` / ``HYPERLOOM_TRACE_ANALYSIS_ROUTE``.
-    requested_route = _requested_route(payload)
-    # An explicit unknown route is a configuration error. Falling back to
-    # ``agent`` could turn a no-LLM request into a paid model session.
+    session = _Session(
+        baseline_workload(state.baseline_config_path), state.framework, state.model_name or state.model_path
+    )
     try:
-        analysis_route = AnalysisRoute(requested_route) if requested_route else AnalysisRoute.AGENT
-    except ValueError:
-        return _invalid_route_result(requested_route)
-    tracelens_root = paths.tracelens_root()
-    # Self-heal when the checkout is missing or incomplete (no .git).
-    if not (tracelens_root / ".git").exists():
-        _maybe_selfheal_tracelens_root(tracelens_root, log=log)
-    tl_err = _tracelens_root_error(tracelens_root)
-    if tl_err:
-        return {"status": "failed", "error_class": "tracelens_root_missing", "error": tl_err}
+        return await asyncio.to_thread(_analyse, payload, session_dir, session)
+    except TraceInputError as exc:
+        return {"status": "failed", "tool": TOOL, "error_class": exc.error_class, "error": str(exc), "hot_kernels": []}
 
-    # Pass the session root so artefacts settle under ``<session_dir>/kernel-agent/runs/...``.
-    workspace_path = payload.get("workspace_path") or str(session_dir)
-    Path(workspace_path).mkdir(parents=True, exist_ok=True)
 
-    # Scriptable frameworks (xDiT) have no decode steady-state window, so feed the
-    # raw trace and drop the --split-* hints.
-    scriptable = is_scriptable(framework)
-
-    workload = _materialized_workload(state.baseline_config_path)
-
-    cmd, steady_state_mode = _build_trace_analyze_cmd(
-        payload,
-        _AnalysisRun(
-            trace_input=trace_input,
-            workspace_path=workspace_path,
-            tracelens_root=tracelens_root,
-            route=analysis_route,
-            scriptable=scriptable,
-            model_name=model_name,
-            framework=framework,
-            target_platform=target_platform,
-        ),
-        session_dir=session_dir,
-        workload=workload,
-    )
-    timeout_sec = int(payload.get("budget_minutes", 60)) * 60
-
-    _disc_started = time.monotonic()
-    result = await _run_analysis_tool(cmd, timeout_sec)
-    _disc_duration_sec = round(time.monotonic() - _disc_started, 3)
-    _settle_tool_result(result, framework_warnings)
-
-    # Surfaced for the caller's SBD V6 roofline event, which records the run
-    # as it happens rather than re-deriving it at export time.
-    result["analysis_meta"] = _build_analysis_meta(
-        result,
-        route=analysis_route,
-        requested_mode=steady_state_mode,
-        trace_input=str(trace_input),
-        duration_sec=_disc_duration_sec,
-    )
-    _record_tool_version(session_dir)
-    return result
+__all__ = [
+    "KERNEL_CANDIDATES_FILE",
+    "TOOL",
+    "baseline_workload",
+    "candidate_rows",
+    "trace_analyze_handler",
+]

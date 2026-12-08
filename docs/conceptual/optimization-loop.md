@@ -117,13 +117,12 @@ PRELUDE establishes the session baseline:
    invocation needed to reproduce it.
 3. `roofline` or `profile` captures the first performance analysis.
    `roofline` is the preferred composite path when enabled; it wraps
-   profiling, trace analysis, and `analysis.md` snapshot publication.
+   profiling, trace analysis, and snapshot publication.
 
-The `roofline` executor makes no LLM call of its own. It runs the profile and
-the TraceLens analysis, and stores TraceLens's report (`analysis.md`, or
-`analysis.json` when the session analyses traces without an LLM) verbatim with
-the snapshot. Orchestration's prompt carries a digest of the snapshot
-(`profiler_digest`) and names the report's file on its `analysis_md=` line.
+The `roofline` executor makes no LLM call. It runs the profile and the trace
+digest, and records the digest's `digest.md` with the snapshot. Orchestration's
+prompt carries a summary of the snapshot (`profiler_digest`) and names
+`digest.md` on its `analysis_md=` line.
 
 `model_class` is supplied by the launcher or derived once from model
 metadata at boot. There is no separate live `classify` action.
