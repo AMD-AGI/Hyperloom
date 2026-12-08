@@ -20,10 +20,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from hyperloom_common.env import env_bool
 from hyperloom_common.fs_utils import write_text_nofollow
-from hyperloom_common.proxy_names import PROXY_ENV_NAMES
-from hyperloom.common.env_safety import valid_env_key
+from hyperloom.common.env_safety import (
+    AGENT_CLI_ENV_NAMES,
+    AGENT_CLI_HOST_ENV_NAMES,
+    AGENT_CLI_SECRET_ENV_NAMES,
+    agent_cli_inherits_secrets,
+    valid_env_key,
+)
 from hyperloom_common.child_env import BLOCKED_CHILD_ENV_NAMES
 from hyperloom.common.visible_devices import GPU_MASK_ENV_NAMES
 
@@ -37,72 +41,11 @@ class SpecialistAgentUnavailableError(RuntimeError):
     """
 
 
-_SPECIALIST_ENV_ALLOWLIST: frozenset[str] = frozenset(
-    {
-        "ANTHROPIC_BASE_URL",
-        "AWS_DEFAULT_REGION",
-        "AWS_REGION",
-        # Session identity, so a child that reports its own spend files it under
-        # the same session the parent does. Not a credential.
-        "CLAW_SESSION_ID",
-        # The prompt-cache TTL (5m or 1h) an operator sets, so a specialist caches at the TTL the session runs at.
-        "CLAUDE_CODE_PROMPT_CACHE_TTL",
-        "CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL",
-        "CLAUDE_CODE_USE_BEDROCK",
-        "CLAUDE_CONFIG_DIR",
-        "CLAUDE_MODEL",
-        "CODEX_MODEL",
-        # Hugging Face Hub cache, offline switch and mirror. HF_TOKEN stays out; a login under HF_HOME is still read.
-        "HF_ENDPOINT",
-        "HF_HOME",
-        "HF_HUB_CACHE",
-        "HF_HUB_OFFLINE",
-        "HOME",
-        # A specialist's rebench reads the session's card, as the gate's rounds do.
-        "HYPERLOOM_GPU_CARD",
-        "INFERENCEX_PATH",
-        "LANG",
-        "LC_ALL",
-        # The agent CLIs are Node processes, which read neither SSL_CERT_FILE nor REQUESTS_CA_BUNDLE; behind a
-        # TLS-intercepting gateway these are the only trust knobs that reach them.
-        "NODE_EXTRA_CA_CERTS",
-        "NODE_TLS_REJECT_UNAUTHORIZED",
-        "OPENAI_BASE_URL",
-        "PATH",
-        *PROXY_ENV_NAMES,
-        "REQUESTS_CA_BUNDLE",
-        "SSL_CERT_FILE",
-        "TEMP",
-        "TMP",
-        "TMPDIR",
-        "USER",
-        "USERNAME",
-    }
-)
-_SPECIALIST_SECRET_ENV_ALLOWLIST: frozenset[str] = frozenset(
-    {
-        "ANTHROPIC_CUSTOM_HEADERS",
-        "ANTHROPIC_API_KEY",
-        "ANTHROPIC_AUTH_TOKEN",
-        "CLAUDE_CODE_OAUTH_TOKEN",
-        "AWS_ACCESS_KEY_ID",
-        "AWS_CONFIG_FILE",
-        "AWS_PROFILE",
-        "AWS_SECRET_ACCESS_KEY",
-        "AWS_SESSION_TOKEN",
-        "AWS_SHARED_CREDENTIALS_FILE",
-        "OPENAI_API_KEY",
-        "OPENAI_CUSTOM_HEADERS",
-    }
-)
-
-
 def _build_specialist_env() -> dict[str, str]:
     """Build a minimal env for Bash-enabled specialist subprocesses."""
-    inherit_secrets = env_bool("HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV", True)
-    allowed = set(_SPECIALIST_ENV_ALLOWLIST)
-    if inherit_secrets:
-        allowed.update(_SPECIALIST_SECRET_ENV_ALLOWLIST)
+    allowed = AGENT_CLI_ENV_NAMES | AGENT_CLI_HOST_ENV_NAMES
+    if agent_cli_inherits_secrets():
+        allowed |= AGENT_CLI_SECRET_ENV_NAMES
     env = {key: value for key, value in os.environ.items() if key in allowed}
     # claude's bypassPermissions/--dangerously-skip-permissions refuses to start
     # under root unless IS_SANDBOX=1 (SWSPLAT-42390). Mirror the kernel-agent
@@ -123,8 +66,9 @@ _CODEX_MCP_ENV_PREFIX = "HYPERLOOM_CODEX_MCP_ENV_"
 _CODEX_PROVIDER_ENV_PREFIX = "HYPERLOOM_CODEX_HTTP_HEADER_"
 _CODEX_MCP_RESERVED_ENV_NAMES: frozenset[str] = frozenset(
     {
-        *_SPECIALIST_ENV_ALLOWLIST,
-        *_SPECIALIST_SECRET_ENV_ALLOWLIST,
+        *AGENT_CLI_ENV_NAMES,
+        *AGENT_CLI_HOST_ENV_NAMES,
+        *AGENT_CLI_SECRET_ENV_NAMES,
         # Every mask spelling, not the three canonical ones: the reason a mask
         # is reserved is that setting it re-pins the specialist's cards, and a
         # guard that names only the modern spellings is bypassed by the legacy
@@ -297,7 +241,7 @@ def _codex_provider_resolver_overlay(base_env: Mapping[str, str]) -> dict[str, s
     omitted child secret from falling back to the parent process.
     """
     overlay = dict(base_env)
-    for name in _SPECIALIST_SECRET_ENV_ALLOWLIST:
+    for name in AGENT_CLI_SECRET_ENV_NAMES:
         overlay.setdefault(name, "")
     return overlay
 

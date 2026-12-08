@@ -29,7 +29,7 @@ and a line in its log naming the cause; :meth:`RemoteProcess.output` probes for 
 :attr:`RemoteAgentSandbox.probe_seconds`.
 
 A command runs on the sandbox's own environment with only what :func:`forwarded_env` takes from this host's (the LLM
-gateway, its credentials and models, the CA variables naming the hosting layer's bundle, which the dev template must build
+gateway, its credentials and models, the session id, the CA variables naming the hosting layer's bundle, which the dev template must build
 at the same path the app container's ``start.sh`` does) and the
 sandbox's own home, Claude config, caches and a temporary directory on the sandbox's local disk, where HIP unbundles
 its code objects. Commands run as root there, as the Claude CLI accepts only in a sandbox it is told of. The platform
@@ -50,7 +50,8 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 from hyperloom.common.visible_devices import GPU_MASK_ENV_NAMES
-from hyperloom_common.proxy_names import PROXY_ENV_NAMES
+from hyperloom.common.env_safety import AGENT_CLI_ENV_NAMES, AGENT_CLI_SECRET_ENV_NAMES, agent_cli_inherits_secrets
+from hyperloom_common.credential_names import is_credential_env_name
 from hyperloom_common.shared_storage import child_umask, create_shared_file, make_shared_dirs, write_shared_text
 from hyperloom.sandbox import RunSettings, Sandbox, SandboxGone, SandboxUnavailable
 from hyperloom_multibranch.frameworks import sandbox_env
@@ -76,27 +77,8 @@ _SCRIPT_MODE = 0o755
 #: How long a start waits, in tenths of a second, for the launcher to write its pid.
 _START_TENTHS = 100
 
-#: What a command takes from this host's environment: the LLM gateway, its credentials (a ``claude setup-token`` login
-#: too) and models, the proxy in whichever case the host spells it, and the CA bundle, by prefix and by name.
+#: Prefixes of the LLM gateway's settings a command takes from this host's environment besides the agent CLI's names.
 FORWARDED_PREFIXES = ("ANTHROPIC_", "OPENAI_")
-FORWARDED_NAMES = frozenset(
-    {
-        "CLAUDE_MODEL",
-        "CLAUDE_CODE_OAUTH_TOKEN",
-        "CLAUDE_CODE_USE_BEDROCK",
-        "CODEX_MODEL",
-        "GEAK_CLAUDE_MODEL",
-        "HF_ENDPOINT",
-        "HF_HUB_OFFLINE",
-        "NODE_TLS_REJECT_UNAUTHORIZED",
-        "CURL_CA_BUNDLE",
-        "GIT_SSL_CAINFO",
-        "NODE_EXTRA_CA_CERTS",
-        "REQUESTS_CA_BUNDLE",
-        "SSL_CERT_FILE",
-        *PROXY_ENV_NAMES,
-    }
-)
 
 LAUNCH_SCRIPT = f"""#!/bin/bash
 # hl-launch.sh RUN N LOG CWD: run $HL_COMMAND in CWD, in a session of its own, its output appended to LOG; write
@@ -154,11 +136,18 @@ exit 0
 
 def forwarded_env(environ: Mapping[str, str]) -> dict[str, str]:
     """What a remote sandbox's commands take from ``environ``, this host's environment: never all of it, whose paths
-    and settings are this host's."""
+    and settings are this host's. The agent CLI's names (:data:`~hyperloom.common.env_safety.AGENT_CLI_ENV_NAMES`) and
+    the gateway's settings by prefix; its credentials unless ``HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=0``."""
 
-    return {
-        name: value for name, value in environ.items() if name in FORWARDED_NAMES or name.startswith(FORWARDED_PREFIXES)
-    }
+    secrets = agent_cli_inherits_secrets()
+    return {name: value for name, value in environ.items() if _forwarded(name, secrets)}
+
+
+def _forwarded(name: str, secrets: bool) -> bool:
+    gateway = name.startswith(FORWARDED_PREFIXES)
+    if name in AGENT_CLI_SECRET_ENV_NAMES or (gateway and is_credential_env_name(name)):
+        return secrets
+    return gateway or name in AGENT_CLI_ENV_NAMES
 
 
 def claude_config_dir(root: Path) -> Path:

@@ -150,6 +150,13 @@ it.
   generated GEMM tuner, its benchmark driver and sweep runs, and an
   enablement's replayed setup commands start without the gateway, sandbox and
   signing keys and without start-up hooks. See [Upgrade](reference/upgrade.md).
+- **Multi-branch agent sandboxes get the same LLM variables as a specialist.**
+  A confined or remote multi-branch sandbox now receives Bedrock's AWS
+  credentials (a Bedrock deployment's agents can log in), `CLAW_SESSION_ID`
+  and the prompt-cache TTL, and honours
+  `HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=0`. A single-branch specialist also
+  receives `GEAK_CLAUDE_MODEL`, `CURL_CA_BUNDLE` and `GIT_SSL_CAINFO`. See
+  [Upgrade](reference/upgrade.md).
 - **Hyperloom's own trace digest analyses every profile; TraceLens is
   optional.** No session needs TraceLens, and no profile round patches the
   framework. The digest reads the profile's trace in process, with no model,

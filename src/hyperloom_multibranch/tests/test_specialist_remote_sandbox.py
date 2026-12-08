@@ -200,30 +200,39 @@ async def test_a_command_in_a_directory_the_sandbox_lacks_fails(tmp_path):
     assert done.returncode == 1 and "missing" in done.output
 
 
-def test_only_the_gateway_its_credentials_and_the_ca_bundle_are_forwarded():
-    environ = {
-        "ANTHROPIC_API_KEY": "k",
-        "OPENAI_API_KEY": "o",
-        "ANTHROPIC_BASE_URL": "u",
-        "CLAUDE_MODEL": "m",
-        "GEAK_CLAUDE_MODEL": "g",
-        "CLAUDE_CODE_OAUTH_TOKEN": "t",
-        "SSL_CERT_FILE": "/tmp/hyperloom-host/ca-bundle.pem",
-        "HOME": "/root",
-        "PATH": "/usr/bin",
-        "USER_DATA_PATH": "/data",
-        "AWS_SECRET_ACCESS_KEY": "s",
+_AGENT_CREDENTIALS = {
+    "ANTHROPIC_API_KEY": "k",
+    "ANTHROPIC_CUSTOM_HEADERS": "h",
+    "OPENAI_API_KEY": "o",
+    "CLAUDE_CODE_OAUTH_TOKEN": "t",
+    "AWS_SECRET_ACCESS_KEY": "s",
+}
+_AGENT_SETTINGS = {
+    "ANTHROPIC_BASE_URL": "u",
+    "ANTHROPIC_MODEL": "a",
+    "CLAUDE_MODEL": "m",
+    "GEAK_CLAUDE_MODEL": "g",
+    "CLAUDE_CODE_USE_BEDROCK": "1",
+    "CLAW_SESSION_ID": "session",
+    "CLAUDE_CODE_PROMPT_CACHE_TTL": "1h",
+    "SSL_CERT_FILE": "/tmp/hyperloom-host/ca-bundle.pem",
+}
+_HOST_ONLY = {"HOME": "/root", "PATH": "/usr/bin", "USER_DATA_PATH": "/data", "KB_STORE_TOKEN": "kb"}
+
+
+def test_only_the_gateway_its_credentials_and_the_ca_bundle_are_forwarded(monkeypatch):
+    monkeypatch.delenv("HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV", raising=False)
+
+    assert forwarded_env({**_AGENT_CREDENTIALS, **_AGENT_SETTINGS, **_HOST_ONLY}) == {
+        **_AGENT_CREDENTIALS,
+        **_AGENT_SETTINGS,
     }
 
-    assert forwarded_env(environ) == {
-        "ANTHROPIC_API_KEY": "k",
-        "OPENAI_API_KEY": "o",
-        "ANTHROPIC_BASE_URL": "u",
-        "CLAUDE_MODEL": "m",
-        "GEAK_CLAUDE_MODEL": "g",
-        "CLAUDE_CODE_OAUTH_TOKEN": "t",
-        "SSL_CERT_FILE": "/tmp/hyperloom-host/ca-bundle.pem",
-    }
+
+def test_no_credential_is_forwarded_when_the_operator_withholds_them(monkeypatch):
+    monkeypatch.setenv("HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV", "0")
+
+    assert forwarded_env({**_AGENT_CREDENTIALS, **_AGENT_SETTINGS, **_HOST_ONLY}) == _AGENT_SETTINGS
 
 
 def test_a_proxy_is_forwarded_in_whichever_case_the_host_spells_it():

@@ -21,7 +21,7 @@ from hyperloom.inference_optimizer.cli import credentials as cr
 from hyperloom.inference_optimizer.cli import model_catalog
 from hyperloom.inference_optimizer.cli import preflight as pf
 from hyperloom.inference_optimizer.cli import preflight_env as pf_env
-from hyperloom.orchestrator.specialists.agent_cli_config import _SPECIALIST_SECRET_ENV_ALLOWLIST
+from hyperloom.common.env_safety import AGENT_CLI_SECRET_ENV_NAMES
 
 _FAKE_CREDENTIAL_ENV = "ANTHROPIC_FAKE_CREDENTIAL_FOR_TEST"
 
@@ -94,7 +94,7 @@ def test_materializing_subsets_ignore_a_newly_registered_form(registered_fake_cr
 
 def test_specialist_allowlist_registers_every_credential_form():
     """Explicit registration, per the minimum-privilege boundary: this fails when a form joins the tuple without a decision on subprocess exposure."""
-    missing = [name for name in ANTHROPIC_CREDENTIAL_ENV_ORDER if name not in _SPECIALIST_SECRET_ENV_ALLOWLIST]
+    missing = [name for name in ANTHROPIC_CREDENTIAL_ENV_ORDER if name not in AGENT_CLI_SECRET_ENV_NAMES]
     assert missing == []
 
 
@@ -116,7 +116,7 @@ def test_supersets_keep_their_non_anthropic_entries():
         "AWS_SHARED_CREDENTIALS_FILE",
         "OPENAI_API_KEY",
     ):
-        assert name in _SPECIALIST_SECRET_ENV_ALLOWLIST
+        assert name in AGENT_CLI_SECRET_ENV_NAMES
 
 
 def test_synthesizable_subset_is_a_reviewed_subset():

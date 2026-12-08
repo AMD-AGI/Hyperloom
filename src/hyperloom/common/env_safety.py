@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Iterable, MutableMapping, Sequence
 from hyperloom_common.child_env import OPERATOR_EXTRA_ENV_VAR
 from hyperloom_common.credential_names import CONTROL_PLANE_CREDENTIAL_ENV_NAMES, is_credential_env_name
+from hyperloom_common.env import env_bool
 from hyperloom_common.proxy_names import PROXY_ENV_NAMES
 from hyperloom_common.git_safety import trusted_admin_dir
 from hyperloom_common.fs_utils import rewrite_lines_nofollow
@@ -239,6 +240,80 @@ KERNEL_AGENT_ENV_EXACT_ALLOWLIST: frozenset[str] = frozenset(
         *_RUNTIME_PATH_ENV_NAMES,
     }
 )
+
+#: What an agent CLI takes from this host's environment wherever it runs: its LLM gateway and models, the session it
+#: reports spend under, the prompt-cache TTL the session runs at, the proxy in whichever case the host spells it, the
+#: TLS trust a gateway behind an intercepting proxy needs (the CLIs are Node processes, which read neither
+#: ``SSL_CERT_FILE`` nor ``REQUESTS_CA_BUNDLE``) and the Hugging Face mirror.
+AGENT_CLI_ENV_NAMES: frozenset[str] = frozenset(
+    {
+        "ANTHROPIC_BASE_URL",
+        "AWS_DEFAULT_REGION",
+        "AWS_REGION",
+        "CLAUDE_CODE_PROMPT_CACHE_TTL",
+        "CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL",
+        "CLAUDE_CODE_USE_BEDROCK",
+        "CLAUDE_MODEL",
+        "CLAW_SESSION_ID",
+        "CODEX_MODEL",
+        "CURL_CA_BUNDLE",
+        "GEAK_CLAUDE_MODEL",
+        "GIT_SSL_CAINFO",
+        "HF_ENDPOINT",
+        "HF_HUB_OFFLINE",
+        "NODE_EXTRA_CA_CERTS",
+        "NODE_TLS_REJECT_UNAUTHORIZED",
+        "OPENAI_BASE_URL",
+        *PROXY_ENV_NAMES,
+        "REQUESTS_CA_BUNDLE",
+        "SSL_CERT_FILE",
+    }
+)
+#: The credentials an agent CLI logs in with, Bedrock's included; withheld when
+#: ``HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=0`` (:func:`agent_cli_inherits_secrets`).
+AGENT_CLI_SECRET_ENV_NAMES: frozenset[str] = frozenset(
+    {
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "ANTHROPIC_CUSTOM_HEADERS",
+        "AWS_ACCESS_KEY_ID",
+        "AWS_CONFIG_FILE",
+        "AWS_PROFILE",
+        "AWS_SECRET_ACCESS_KEY",
+        "AWS_SESSION_TOKEN",
+        "AWS_SHARED_CREDENTIALS_FILE",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "OPENAI_API_KEY",
+        "OPENAI_CUSTOM_HEADERS",
+    }
+)
+#: What an agent CLI on this host takes besides: its paths, locale, account, card and caches. A remote sandbox has its
+#: own. ``HF_TOKEN`` is not among them; a login under ``HF_HOME`` is still read.
+AGENT_CLI_HOST_ENV_NAMES: frozenset[str] = frozenset(
+    {
+        "CLAUDE_CONFIG_DIR",
+        "HF_HOME",
+        "HF_HUB_CACHE",
+        "HOME",
+        # A specialist's rebench reads the session's card, as the gate's rounds do.
+        "HYPERLOOM_GPU_CARD",
+        "INFERENCEX_PATH",
+        "LANG",
+        "LC_ALL",
+        "PATH",
+        "TEMP",
+        "TMP",
+        "TMPDIR",
+        "USER",
+        "USERNAME",
+    }
+)
+
+
+def agent_cli_inherits_secrets() -> bool:
+    """Whether an agent CLI is given :data:`AGENT_CLI_SECRET_ENV_NAMES` (``HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV``)."""
+    return env_bool("HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV", True)
+
 
 # Env names an untrusted external source (reference recipe, framework-switch manifest) may never set: shell-unsafe
 # vars plus the workload/benchmark keys the optimizer's CLI flags own — setting one retargets the benchmark instead of
@@ -799,6 +874,9 @@ def missing_launch_capabilities() -> list[str]:
 
 
 __all__ = [
+    "AGENT_CLI_ENV_NAMES",
+    "AGENT_CLI_HOST_ENV_NAMES",
+    "AGENT_CLI_SECRET_ENV_NAMES",
     "BLOCKED_EXTERNAL_ENV_NAMES",
     "BLOCKED_UNTRUSTED_ENV_NAMES",
     "BLOCKED_VARIANT_ENV_NAMES",
@@ -807,6 +885,7 @@ __all__ = [
     "FILE_REFERENCING_ENV_PREFIXES",
     "LAUNCH_PROVIDED_ENV_NAMES",
     "LAUNCH_PROVIDED_ENV_PREFIXES",
+    "agent_cli_inherits_secrets",
     "credential_arg_indices",
     "env_file_list_elements",
     "filter_untrusted_env_mapping",

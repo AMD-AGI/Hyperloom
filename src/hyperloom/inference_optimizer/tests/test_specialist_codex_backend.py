@@ -18,6 +18,7 @@ import pytest
 from hyperloom_common.llm import llm_config
 from hyperloom.common import agent_cli
 from hyperloom.common.deadline import Deadline
+from hyperloom.common.env_safety import AGENT_CLI_ENV_NAMES, AGENT_CLI_HOST_ENV_NAMES, AGENT_CLI_SECRET_ENV_NAMES
 
 import hyperloom.orchestrator.specialists.agent_cli_config as agent_cli_config
 import hyperloom.orchestrator.specialists.subprocess_ as sp
@@ -273,7 +274,7 @@ def _build_cmd(tmp_path: Path, **cfg_overrides: object) -> list[str]:
         base_env = {
             k: v
             for k, v in _os.environ.items()
-            if k in agent_cli_config._SPECIALIST_ENV_ALLOWLIST | agent_cli_config._SPECIALIST_SECRET_ENV_ALLOWLIST
+            if k in AGENT_CLI_ENV_NAMES | AGENT_CLI_HOST_ENV_NAMES | AGENT_CLI_SECRET_ENV_NAMES
         }
         with mock.patch.object(sp, "probe_codex_sandbox_capability", return_value=True):
             cmd, _ = dispatcher._build_codex_launch(

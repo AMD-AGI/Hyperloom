@@ -485,6 +485,10 @@ Pass `submit.sh --shared-mount <path>` or export `HL_SHARED_MOUNT`. Keep
 * KernelForge's generated GEMM tuner, benchmark driver and sweep runs, and an enablement's replayed setup commands,
   inherit the operator's environment without Hyperloom's own credentials (gateway, provider, KB, sandbox and signing
   keys), start-up hooks or `INFERENCE_OPTIMIZER_EXTRA_ENV`.
+* A confined or remote multi-branch agent sandbox takes the single-branch specialist's names: it now also receives
+  the AWS credentials and profile, `CLAW_SESSION_ID` and `CLAUDE_CODE_*PROMPT_CACHE_TTL`, and
+  `HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=0` withholds every credential from it. A specialist also receives
+  `GEAK_CLAUDE_MODEL`, `CURL_CA_BUNDLE` and `GIT_SSL_CAINFO`.
 
 ### Recommended: a `p50_interactivity` session also guards decode speed
 
