@@ -87,7 +87,7 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     final_only.add_argument("session_dir", type=Path, help="The session directory of the run to finish.")
-    _add_verbose_option(final_only)
+    _add_launcher_options(final_only)
     conc_sweep = commands.add_parser(
         CONC_SWEEP_COMMAND,
         help=(
@@ -97,7 +97,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     conc_sweep.add_argument("session_dir", type=Path, help="The session directory of a closed run.")
     _add_conc_sweep_options(conc_sweep, concs=None, parallel=None)
-    _add_verbose_option(conc_sweep)
+    _add_launcher_options(conc_sweep)
     hosted = commands.add_parser(HOSTED_COMMAND, help="Run under a host that injects the campaign spec and its inputs.")
     hosted_commands = hosted.add_subparsers(dest="hosted_command", required=True)
     hosted_commands.add_parser(
@@ -108,18 +108,28 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _add_run_options(run: argparse.ArgumentParser) -> None:
-    resume = "Continue the session in SESSION_DIR, which ended before FINAL, on its own settings; no other option."
+    resume = "Continue the session in SESSION_DIR, which ended before FINAL, on its own settings; no option but -v and --launch-info-file."
     run.add_argument("--resume", type=Path, metavar="SESSION_DIR", help=resume)
     _add_workload_options(run)
     _add_budget_options(run)
     _add_specialist_input_options(run)
     _add_concurrency_options(run)
     _add_playbook_option(run)
-    _add_verbose_option(run)
+    _add_launcher_options(run)
 
 
-def _add_verbose_option(parser: argparse.ArgumentParser) -> None:
+#: The options that say how this process reports, not what its session is: a resume takes them beside ``--resume``.
+LAUNCHER_OPTIONS = ("verbose", "launch_info_file")
+
+
+def _add_launcher_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("-v", "--verbose", action=SWITCH, help="Log at debug level.")
+    parser.add_argument(
+        "--launch-info-file",
+        type=Path,
+        metavar="PATH",
+        help="Write the keys of the HYPERLOOM_LAUNCH stdout line to PATH as JSON, creating its parent directory.",
+    )
 
 
 def _add_scriptable_options(run: argparse.ArgumentParser) -> None:
@@ -836,10 +846,9 @@ def refuse_options_beside_resume(args: argparse.Namespace) -> None:
     defaults = argparse.ArgumentParser()
     _add_run_options(defaults)
     unset = vars(defaults.parse_args([]))
-    if given := [
-        name for name, value in unset.items() if name not in ("resume", "verbose") and getattr(args, name) != value
-    ]:
-        raise ValueError(f"--resume takes the session's own settings and no other option; given: {', '.join(given)}")
+    beside = ("resume", *LAUNCHER_OPTIONS)
+    if given := [name for name, value in unset.items() if name not in beside and getattr(args, name) != value]:
+        raise ValueError(f"--resume takes no option but -v and --launch-info-file; given: {', '.join(given)}")
 
 
 __all__ = [
