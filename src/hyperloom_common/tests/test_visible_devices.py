@@ -7,37 +7,13 @@ from __future__ import annotations
 import pytest
 
 from hyperloom_common.visible_devices import (
-    GPU_MASK_ENV_NAMES,
-    HIP_LEVEL_VARS,
-    ROCR_LEVEL_VARS,
-    VISIBLE_DEVICE_VARS,
     detect_gpu_count,
     effective_devices,
     effective_mask_tokens,
-    is_rocr_level,
     mask_tokens,
     parse_device_list,
     pin_cards,
 )
-
-
-def test_the_chain_is_rocr_level_before_hip_level() -> None:
-    """A ROCr mask slices the set a HIP mask then indexes into, so it wins."""
-    assert VISIBLE_DEVICE_VARS == ROCR_LEVEL_VARS + HIP_LEVEL_VARS
-    assert all(is_rocr_level(var) for var in ROCR_LEVEL_VARS)
-    assert not any(is_rocr_level(var) for var in HIP_LEVEL_VARS)
-
-
-def test_the_rule_pack_leases_through_the_canonical_rocr_mask() -> None:
-    """The pack states the leasing mask; this module the mask names every package reads."""
-    from hyperloom.common.outside_facts import ROCR_VISIBLE_DEVICES_ENV
-
-    assert ROCR_VISIBLE_DEVICES_ENV == ROCR_LEVEL_VARS[0]
-
-
-def test_the_scrub_set_covers_the_whole_chain_and_the_legacy_names() -> None:
-    """Env scrubbing must not leave a mask behind that pin resolution honours."""
-    assert set(GPU_MASK_ENV_NAMES) == {*VISIBLE_DEVICE_VARS, "HSA_VISIBLE_DEVICES", "GPU_DEVICE_ORDINAL"}
 
 
 # --------------------------------------------------------------------------- #

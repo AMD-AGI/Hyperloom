@@ -143,14 +143,14 @@ def env_str(name: str, default: str = "") -> str:
     return raw.strip()
 
 
-def knowledge_store_env(env: Mapping[str, str] | None = None) -> tuple[str, str | None]:
-    """Return ``(KNOWLEDGE_STORE_MODE, KNOWLEDGE_LOCAL_ROOT)``: stripped, blank as unset, mode ``local`` by default."""
+def knowledge_store_mode(env: Mapping[str, str] | None = None) -> str:
+    """``$KNOWLEDGE_STORE_MODE`` stripped and lower-cased: ``local`` (the default when blank) or ``remote``."""
     source = os.environ if env is None else env
     raw_mode = (source.get("KNOWLEDGE_STORE_MODE") or "").strip()
     mode = raw_mode.lower() or "local"
     if mode not in ("local", "remote"):
         raise EnvValueError(f"invalid KNOWLEDGE_STORE_MODE={raw_mode!r}; expected 'local' or 'remote'")
-    return mode, (source.get("KNOWLEDGE_LOCAL_ROOT") or "").strip() or None
+    return mode
 
 
 def knowledge_local_root(env: Mapping[str, str] | None = None) -> Path:
@@ -177,5 +177,5 @@ __all__ = [
     "env_str",
     "forge_explicitly_enabled",
     "knowledge_local_root",
-    "knowledge_store_env",
+    "knowledge_store_mode",
 ]

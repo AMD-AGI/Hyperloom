@@ -55,9 +55,6 @@ REPO_ROOT="$(runtime_env_repo_root)"
 scrub_stale_workspace_env_for_setup_dotenv() {
   setup_dotenv_is_authoritative || return 0
   runtime_env_forget_stale_workspace
-  unset HYPERLOOM_KERNEL_AGENT_ROOT
-  unset KERNEL_AGENT_ROOT
-  unset FRAMEWORK_AGENT_ROOT
   unset HYPERLOOM_SKILL_PATH
   unset PYTHONPATH
 }

@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Mapping
 
-from hyperloom_common.env import knowledge_local_root, knowledge_store_env
+from hyperloom_common.env import knowledge_local_root, knowledge_store_mode
 
 
 class KnowledgeStoreMode(str, Enum):
@@ -32,7 +32,7 @@ class KnowledgeConfig:
         """Resolve and strictly validate the shared environment contract."""
 
         source = os.environ if env is None else env
-        mode = KnowledgeStoreMode(knowledge_store_env(source)[0])
+        mode = KnowledgeStoreMode(knowledge_store_mode(source))
         local_root = str(knowledge_local_root(source))
         if mode is KnowledgeStoreMode.REMOTE:
             missing = [name for name in ("KB_STORE_URL", "KB_STORE_TOKEN") if not str(source.get(name) or "").strip()]

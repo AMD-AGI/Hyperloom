@@ -2600,9 +2600,6 @@ def test_install_sh_scrubs_stale_runtime_env_for_setup_dotenv(tmp_path: Path):
                 "USER_DATA_PATH=/old/workspace/session",
                 "HYPERLOOM_RUNTIME_DIR=/old/workspace/session/runtime",
                 "KERNEL_AGENT_ENV=/old/workspace/session/runtime/kernel-agent.env.sh",
-                "KERNEL_AGENT_ROOT=/old/workspace/kernel-agent",
-                "HYPERLOOM_KERNEL_AGENT_ROOT=/old/workspace/kernel-agent",
-                "FRAMEWORK_AGENT_ROOT=/old/workspace/hyperloom/agents/framework",
                 "HYPERLOOM_SKILL_PATH=/old/workspace/hyperloom/inference_optimizer/SKILL.md",
                 "PYTHONPATH=/old/workspace",
                 "scrub_stale_workspace_env_for_setup_dotenv",
@@ -2611,7 +2608,6 @@ def test_install_sh_scrubs_stale_runtime_env_for_setup_dotenv(tmp_path: Path):
                 "printf 'USER_DATA_PATH=%s\n' \"${USER_DATA_PATH-}\"",
                 "printf 'HYPERLOOM_RUNTIME_DIR=%s\n' \"${HYPERLOOM_RUNTIME_DIR-}\"",
                 "printf 'KERNEL_AGENT_ENV=%s\n' \"${KERNEL_AGENT_ENV-}\"",
-                "printf 'KERNEL_AGENT_ROOT=%s\n' \"${KERNEL_AGENT_ROOT-}\"",
             ]
         )
         + "\n",
@@ -2631,7 +2627,6 @@ def test_install_sh_scrubs_stale_runtime_env_for_setup_dotenv(tmp_path: Path):
     kernel_agent_env = next(line for line in out.splitlines() if line.startswith("KERNEL_AGENT_ENV="))
     assert kernel_agent_env.endswith("/kernel-agent.env.sh")
     assert str(workspace) not in kernel_agent_env
-    assert "KERNEL_AGENT_ROOT=\n" in out
     assert "/old/workspace" not in out
 
 

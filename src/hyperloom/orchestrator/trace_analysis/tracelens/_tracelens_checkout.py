@@ -9,7 +9,6 @@ import logging
 import os
 import re
 import subprocess
-import uuid
 from pathlib import Path
 
 import httpx
@@ -126,12 +125,6 @@ def run_command(
     return proc.returncode
 
 
-# Kept in sync with install_kernel_tools.sh (TRACELENS_REPO / TRACELENS_REF).
-_TRACELENS_REPO_DEFAULT = "https://github.com/AMD-AGI/TraceLens.git"
-
-_TRACELENS_REF_DEFAULT = "a601b9d0530fb5b5e53b99bcb29ab26a6acf8d65"
-
-
 def _tracelens_checkout_complete(tl_root: Path) -> bool:
     """A checkout is usable when it has TraceLens metadata or the skill tree.
 
@@ -143,89 +136,3 @@ def _tracelens_checkout_complete(tl_root: Path) -> bool:
     if (tl_root / ".git").exists():
         return True
     return (tl_root / "TraceLens/Agent/Analysis/skills/analysis-orchestrator/SKILL.md").exists()
-
-
-def _rmtree_quiet(path: Path) -> None:
-    """Best-effort recursive delete; never raises (used on cleanup paths)."""
-    import shutil
-
-    try:
-        shutil.rmtree(path)
-    except FileNotFoundError:
-        return
-    except OSError:
-        return
-
-
-def _ensure_tracelens_checkout(tl_root: Path, *, log_path: Path) -> None:
-    """Idempotently rebuild the TraceLens checkout if it vanished mid-run.
-
-    The pod-local checkout can disappear when a concurrent install re-clones it.
-    Take the shared pod-local ``.install.lock``, double-check under the lock, then
-    clone into a temp sibling and atomically rename into place so a partial clone
-    is never observed. Keep in lockstep with install.sh (ensure_tracelens).
-    """
-    tl_root = Path(tl_root)
-    if _tracelens_checkout_complete(tl_root):
-        return
-    repo, ref = _TRACELENS_REPO_DEFAULT, _TRACELENS_REF_DEFAULT
-    # .install.lock lives at the open-source root, the same path both installers lock.
-    lock_dir = tl_root.parent
-    lock_dir.mkdir(parents=True, exist_ok=True)
-    lock_path = lock_dir / ".install.lock"
-    append_log(log_path, f"TraceLens root missing/incomplete; self-healing checkout at {tl_root}")
-    import fcntl
-
-    with lock_path.open("w") as lock_fh:
-        try:
-            fcntl.flock(lock_fh, fcntl.LOCK_EX)
-        except OSError as exc:
-            # Lock unavailable: proceed unlocked (the atomic rename still avoids a torn checkout).
-            append_log(log_path, f"TraceLens self-heal: flock failed ({exc}); proceeding without lock")
-        # Re-check completeness under the lock (a concurrent healer may have finished).
-        if _tracelens_checkout_complete(tl_root):
-            append_log(log_path, "TraceLens checkout completed by a concurrent healer; reusing")
-            return
-        # A stale/partial tree blocks the atomic rename below; move it aside first.
-        if tl_root.exists():
-            stale = tl_root.parent / f".{tl_root.name}.stale.{uuid.uuid4().hex[:8]}"
-            os.replace(tl_root, stale)
-            _rmtree_quiet(stale)
-        tmp_dir = tl_root.parent / f".{tl_root.name}.heal.{uuid.uuid4().hex[:8]}"
-        try:
-            rc = run_command(
-                ["git", "clone", "--depth", "1", repo, str(tmp_dir)],
-                cwd=None,
-                log_path=log_path,
-                timeout_s=600,
-            )
-            if rc != 0:
-                raise FileNotFoundError(
-                    f"TraceLens root not found and self-heal clone failed (repo={repo}); tried to rebuild at {tl_root}"
-                )
-            # Pin to the requested SHA; a failed fetch/checkout must not ship the
-            # clone's default HEAD (an unpinned tree).
-            if ref and ref != "HEAD":
-                rc = run_command(
-                    ["git", "-C", str(tmp_dir), "fetch", "--depth", "1", "origin", ref],
-                    cwd=None,
-                    log_path=log_path,
-                    timeout_s=600,
-                )
-                if rc == 0:
-                    rc = run_command(
-                        ["git", "-C", str(tmp_dir), "checkout", "-q", "FETCH_HEAD"],
-                        cwd=None,
-                        log_path=log_path,
-                        timeout_s=120,
-                    )
-                if rc != 0:
-                    raise FileNotFoundError(
-                        f"TraceLens self-heal could not pin ref={ref} (repo={repo}); "
-                        f"refusing to install an unpinned checkout at {tl_root}"
-                    )
-            os.replace(tmp_dir, tl_root)
-        except BaseException:
-            _rmtree_quiet(tmp_dir)
-            raise
-        append_log(log_path, f"TraceLens checkout self-healed at {tl_root}")

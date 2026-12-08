@@ -18,7 +18,6 @@ from pathlib import Path
 from typing import Any
 
 from hyperloom_common import gpu_card
-from hyperloom_common.env import env_int
 from hyperloom_common.io import atomic_write_json
 from hyperloom_common.paths import user_data_path
 from hyperloom.common.provenance import build_provenance
@@ -154,11 +153,6 @@ def _archived_card() -> dict[str, Any] | None:
     """The card the session started on; a resume reads its own."""
     card = gpu_card.session_card()
     return dataclasses.asdict(card) if card else None
-
-
-def _env_count(name: str) -> int | None:
-    """The env var as a count, ``None`` when it is unset, blank or 0."""
-    return env_int(name) or None
 
 
 def build_manifest(

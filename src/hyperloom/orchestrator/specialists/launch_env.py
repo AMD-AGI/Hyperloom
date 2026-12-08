@@ -40,6 +40,7 @@ from typing import Any, Mapping, Sequence
 
 from hyperloom_common.bwrap import NESTED_SAFE, BwrapPolicy, BwrapPolicyError, BwrapStatus, Scratch
 from hyperloom_common.env import is_truthy
+from hyperloom_common.hf_cache import default_hf_home
 from hyperloom_common.fs_utils import read_bytes_nofollow, read_text_nofollow, write_text_nofollow
 from hyperloom.common.agent_isolation import (
     AccountIsolation,
@@ -643,14 +644,8 @@ def _default_hf_home(env: Mapping[str, str]) -> Path | None:
     sandbox binds what a link names, never the link, so only the directory it leads to is there inside."""
     if any(env.get(name) for name in HF_VARIABLES):
         return None
-    cache, home = env.get("XDG_CACHE_HOME", ""), env.get("HOME", "")
-    if os.path.isabs(cache):
-        found = Path(cache, "huggingface")
-    elif os.path.isabs(home):
-        found = Path(home, ".cache", "huggingface")
-    else:
-        return None
-    return Path(os.path.realpath(found)) if os.path.isdir(found) else None
+    found = default_hf_home(env)
+    return Path(os.path.realpath(found)) if found is not None and os.path.isdir(found) else None
 
 
 def _scratch_where_free(policy: BwrapPolicy, version: tuple[int, int, int] | None) -> BwrapPolicy:

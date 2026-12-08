@@ -261,14 +261,6 @@ def _as_int(value: Any, default: int) -> int:
         return default
 
 
-def _env_or(bench_envs: dict, key: str, default: Any) -> Any:
-    """The point's ``key``, else ``default``."""
-    val = bench_envs.get(key)
-    if val is None or str(val).strip() == "":
-        return default
-    return val
-
-
 def _precision_to_weight_dtype(precision: str) -> str:
     p = (precision or "").strip().lower()
     if p in (DTYPE_FP8, "e4m3", "e5m2", "fp8_hybrid", "hybrid"):
@@ -393,9 +385,9 @@ def spec_from_point(point: BenchmarkPoint) -> ServingSpec:
     # args read -- the hand-rolled table returned nothing for it, which silently
     # dropped the attention backend, KV dtype and speculative flags that decide
     # the regime.
-    extra_args = str(_env_or(envs, server_args_env_name(framework), ""))
+    extra_args = str(envs.get(server_args_env_name(framework)) or "")
 
-    tp = _as_int(_env_or(envs, "TP", 1), 1)
+    tp = _as_int(envs.get("TP"), 1)
     # EP/PP: from the server args, else 1.
     ep = _parse_server_arg_int(extra_args, "--ep-size", "--expert-parallel-size", "--moe-ep-size") or 1
     pp = _parse_server_arg_int(extra_args, "--pp-size", "--pipeline-parallel-size") or 1
@@ -407,7 +399,7 @@ def spec_from_point(point: BenchmarkPoint) -> ServingSpec:
     # see look like one it cannot, and projected an fp8 candidate as bf16.
     kv_dtype = str(_parse_kv_cache_dtype(extra_args) or DTYPE_BF16).lower()
 
-    conc = max(1, _as_int(_env_or(envs, "CONC", _DEFAULT_CONC), _DEFAULT_CONC))
+    conc = max(1, _as_int(envs.get("CONC"), _DEFAULT_CONC))
     # A running batch cannot exceed the scheduler's cap on concurrent sequences,
     # so a variant that lowers it lowers the batch the decode step actually runs.
     max_seqs = _parse_server_arg_int(extra_args, *_MAX_SEQS_FLAGS)
@@ -421,12 +413,12 @@ def spec_from_point(point: BenchmarkPoint) -> ServingSpec:
         ep=max(1, ep),
         pp=max(1, pp),
         conc=conc,
-        isl=max(1, _as_int(_env_or(envs, "ISL", _DEFAULT_SEQ_LEN), _DEFAULT_SEQ_LEN)),
-        osl=max(1, _as_int(_env_or(envs, "OSL", _DEFAULT_SEQ_LEN), _DEFAULT_SEQ_LEN)),
+        isl=max(1, _as_int(envs.get("ISL"), _DEFAULT_SEQ_LEN)),
+        osl=max(1, _as_int(envs.get("OSL"), _DEFAULT_SEQ_LEN)),
         weight_dtype=weight_dtype,
         kv_cache_dtype=kv_dtype,
         extra_server_args=extra_args,
-        num_prompts=max(0, _as_int(_env_or(envs, "NUM_PROMPTS", 0), 0)),
+        num_prompts=max(0, _as_int(envs.get("NUM_PROMPTS"), 0)),
         launch=reuse.launch_digest(envs, reuse.HARNESS_ENVS | {server_args_env_name(framework)}),
     )
 

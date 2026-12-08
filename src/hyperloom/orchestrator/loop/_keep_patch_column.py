@@ -9,7 +9,7 @@ import logging
 from pathlib import Path
 from typing import Any, Mapping
 
-from hyperloom_common.env import knowledge_store_env
+from hyperloom_common.env import knowledge_store_mode
 
 from hyperloom.orchestrator.lever import (
     LEVER_CONFIG,
@@ -237,7 +237,7 @@ class AgentKeepStagingMixin:
         """
         from ..knowledge.remote_recipe import KnowledgeSections
 
-        if knowledge_store_env()[0] != "remote" or KnowledgeSections.from_env() is None:
+        if knowledge_store_mode() != "remote" or KnowledgeSections.from_env() is None:
             return
         sources, missing = _existing_patch_paths(_patch_member_list(result.get("patches_applied")))
         # The realized diff is what the tree ended up holding, so it replaces the

@@ -454,9 +454,7 @@ ensure_tracelens() {
     else
       # An existing dir without .git is a half-done/incomplete clone (e.g. a
       # crashed installer). On this installer-managed default path, drop it and
-      # rebuild so it never lingers as an unusable tree that trace_analyze's
-      # self-heal would treat as complete (#722/PR#789) — matches
-      # _ensure_tracelens_checkout, which moves aside and re-clones.
+      # rebuild so it never lingers as an unusable tree (#722/PR#789).
       if [ -e "$TRACELENS_ROOT" ]; then
         warn "TraceLens checkout at ${TRACELENS_ROOT} is not a git repo; rebuilding"
         rm -rf "$TRACELENS_ROOT"
@@ -464,10 +462,7 @@ ensure_tracelens() {
       # Clone AND pin the ref inside a temp sibling, then atomically rename into
       # place only after everything succeeds. Publishing before the ref pin (or
       # on a mid-clone crash) would leave an unpinned/half-cloned $TRACELENS_ROOT
-      # that a concurrent reader (trace_analyze self-heal) treats as complete (#722).
-      # Keep this temp-clone+pin+atomic-rename in lockstep with
-      # src/hyperloom/orchestrator/trace_analysis/tracelens_analysis.py
-      # (_ensure_tracelens_checkout).
+      # that a concurrent reader treats as complete (#722).
       mkdir -p "$(dirname "$TRACELENS_ROOT")"
       _tl_tmp="$(dirname "$TRACELENS_ROOT")/.$(basename "$TRACELENS_ROOT").clone.$$"
       rm -rf "$_tl_tmp"
