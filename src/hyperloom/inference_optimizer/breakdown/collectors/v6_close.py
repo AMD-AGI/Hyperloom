@@ -27,8 +27,6 @@ itself show that close-out terminated before settling.
 
 A reader wanting to know whether a step genuinely failed must look at
 ``steps[].status``; the absence of a step is not evidence against it.
-``langfuse_flush`` records ``done`` when the sequencer step returns and
-``failed`` if it raises; ``done`` alone does not attest to live delivery.
 
 The projection below is the fallback for a session with no recorded close
 fragments, and is retained only for the length of the migration.

@@ -311,16 +311,6 @@ def _write_cli_terminal_artifacts(session_dir: Path, state: SharedState, stop_re
             print(f"Final report      : {final_md}")
         except (OSError, ValueError, TypeError):
             log.exception("emergency final report write failed (non-fatal)")
-    try:
-        from hyperloom.inference_optimizer.trace.langfuse_emitter import flush_session, record_session_breakdown
-
-        flush_session(session_dir)
-        from ..breakdown import patch_breakdown_langfuse
-
-        patch_breakdown_langfuse(session_dir)
-        record_session_breakdown(session_dir)
-    except (OSError, ValueError):
-        log.debug("langfuse flush_session failed", exc_info=True)
 
 
 def _new_preflight_failure_session_dir(
@@ -435,10 +425,6 @@ def _create_fresh_session(args: argparse.Namespace, *, framework: str) -> _Sessi
     bind_benchmark(session_dir, args)
     manifest = write_manifest(session_dir, args=args)
     _persist_install_event(args, session_dir)
-    # One-shot Langfuse startup marker so a run killed before a breakdown still leaves a correlatable trace.
-    from hyperloom.inference_optimizer.trace.langfuse_emitter import record_session_start
-
-    record_session_start(session_dir)
     print(f"Session dir     : {session_dir}")
     print(f"Session id      : {manifest['session_id']}  (manifest label only)")
     _print_session_skeleton(session_dir)

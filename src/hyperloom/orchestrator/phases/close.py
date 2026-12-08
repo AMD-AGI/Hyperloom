@@ -344,23 +344,8 @@ class ClosePhase(CoordinatorCollaborator):
                 detail=f"task_state={terminal_state!r}",
             )
 
-    async def _do_langfuse_flush(self) -> None:
-        """Flush the Langfuse trace and splice the receipt back into session_breakdown.json."""
-        from hyperloom.inference_optimizer.trace.langfuse_emitter import (
-            flush_session,
-            record_session_breakdown,
-        )
-
-        flush_session(self.session_dir)
-        from hyperloom.inference_optimizer.breakdown import patch_breakdown_langfuse
-
-        patch_breakdown_langfuse(self.session_dir)
-        # Attach the final breakdown JSON to the trace (no-op when live push is disabled).
-        record_session_breakdown(self.session_dir)
-        await self._record_close_step("langfuse_flush", status="done")
-
     async def on_enter_close(self, tr: Transition) -> None:
-        """CLOSE sequencer (fixed order): stack revalidation → fact_finalize → report → session_breakdown → langfuse flush → mark close_sequence_done. Best-effort steps; final done step always runs. The ``CLOSE step N`` log labels are non-contiguous for historical reasons."""
+        """CLOSE sequencer (fixed order): stack revalidation → fact_finalize → report → session_breakdown → mark close_sequence_done. Best-effort steps; final done step always runs. The ``CLOSE step N`` log labels are non-contiguous for historical reasons."""
         from_phase = tr.from_phase
         log.info("CLOSE entered (from=%s); starting 7-step close sequence", from_phase or "<unknown>")
         # Opened before anything can record a step into it. It stands at
@@ -382,7 +367,7 @@ class ClosePhase(CoordinatorCollaborator):
         # is stated here or nowhere.
         await self._run_close_step("final_recipe", self._record_close_final_recipe())
 
-        # Fact finalize (Recipe KB commit): publish before report/breakdown/Langfuse so the terminal outcome and
+        # Fact finalize (Recipe KB commit): publish before report/breakdown so the terminal outcome and
         # audit row are captured by the session's final telemetry.
         await self._run_close_step("fact_finalize", self._do_fact_finalize())
 
@@ -392,9 +377,6 @@ class ClosePhase(CoordinatorCollaborator):
         # Session breakdown.
         await self._run_close_step("session_breakdown", self._do_session_breakdown())
 
-        # Langfuse flush + receipt splice: flush_session flips the receipt to final counts and
-        # patch_breakdown_langfuse splices it back into session_breakdown.json.
-        await self._run_close_step("langfuse_flush", self._do_langfuse_flush())
 
         # Mark done.
         self.shared_state.close_sequence_done = True

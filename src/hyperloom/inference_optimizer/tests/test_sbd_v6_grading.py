@@ -196,7 +196,6 @@ def test_the_grading_block_reaches_the_exported_metadata(tmp_path):
             session={"session_id": "s-1"},
             workload={"framework_name": "sglang"},
             model_info={},
-            langfuse={"enabled": False},
             state={},
             recorded=assemble_parts(tmp_path)[METADATA_SECTION],
         ),

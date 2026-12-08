@@ -1,12 +1,11 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Contract of the ``reports/trace/trajectory/`` event ledger and its Langfuse projection."""
+"""Contract of the ``reports/trace/trajectory/`` event ledger."""
 
 from __future__ import annotations
 
 import asyncio
-import json
 from pathlib import Path
 
 import pytest
@@ -15,18 +14,7 @@ from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
 from hyperloom.inference_optimizer.session.session_paths import trajectory_dir
 from hyperloom.orchestrator.loop.coordinator import Coordinator, RunOptions
 from hyperloom.orchestrator.tests.mock_backend import MockBackend, ScriptedPlan
-from hyperloom.inference_optimizer.trace import langfuse_emitter as lfe
-from hyperloom.inference_optimizer.trace import trajectory_projection as trajmap
 from hyperloom.inference_optimizer.trace import trajectory_trace as tt
-
-from .test_langfuse_emitter import _enable_env, _FakeClient, _install_fake_sdk, _write_manifest
-
-
-@pytest.fixture(autouse=True)
-def _clear_registry():
-    lfe._REGISTRY.clear()
-    yield
-    lfe._REGISTRY.clear()
 
 
 def _rows(session_dir: Path) -> list[dict]:
@@ -124,109 +112,6 @@ async def test_asyncio_tasks_and_threads_inherit_the_scope(tmp_path):
     rows = _rows(tmp_path)
     assert sorted(r["attributes"]["where"] for r in rows) == ["task", "thread"]
     assert {r["task_id"] for r in rows} == {"t-9"}
-
-
-def _row(**over) -> dict:
-    base = {
-        "event_type": "session",
-        "status": tt.STATUS_POINT,
-        "ts": "2026-06-09T15:00:10+00:00",
-        "span_id": "s1",
-        "parent_span_id": None,
-        "component": "coordinator",
-        "agent": None,
-        "phase": "EXPLORE",
-        "tick": 2,
-        "task_id": None,
-        "call_id": None,
-        "attributes": {},
-    }
-    base.update(over)
-    return base
-
-
-def test_projection_starts_a_span_at_its_started_row():
-    queued = _row(status=tt.STATUS_QUEUED, ts="2026-06-09T15:00:00+00:00", parent_span_id="p0")
-    started = _row(status=tt.STATUS_STARTED, ts="2026-06-09T15:00:05+00:00", attributes={"name": "go"})
-    failed = _row(status=tt.STATUS_FAILED, ts="2026-06-09T15:00:09+00:00", attributes={"error_message": "bad"})
-    openings = trajmap.span_openings([queued, started, failed])
-
-    assert trajmap.project_row(started, openings) is None
-    spec = trajmap.project_row(failed, openings)
-    assert spec is not None
-    assert spec.name == "session:go"
-    assert spec.start.isoformat() == "2026-06-09T15:00:05+00:00"
-    assert spec.end.isoformat() == "2026-06-09T15:00:09+00:00"
-    assert spec.level == "ERROR" and spec.status_message == "bad"
-    assert spec.metadata["parent_span_id"] == "p0"
-    assert spec.metadata["queued_ts"] == "2026-06-09T15:00:00+00:00"
-    assert spec.agent == "coordinator"
-
-
-def _write_shard(sd: Path, name: str, rows: list[dict]) -> Path:
-    shard = trajectory_dir(sd) / name
-    shard.parent.mkdir(parents=True, exist_ok=True)
-    with shard.open("a", encoding="utf-8") as fh:
-        for row in rows:
-            fh.write(json.dumps(row) + "\n")
-    return shard
-
-
-def test_flush_projects_spans_only_and_resumes_the_shard_cursor(tmp_path, monkeypatch):
-    _enable_env(monkeypatch)
-    sd = tmp_path / "SID"
-    _write_manifest(sd)
-    _write_shard(sd, "1-a.jsonl", [_row(status=tt.STATUS_STARTED), _row(status=tt.STATUS_COMPLETED)])
-
-    first = _FakeClient()
-    _install_fake_sdk(monkeypatch, first)
-    lfe.LangfuseEmitter(sd).flush_session()
-    assert first.generations == []
-    assert [s.kwargs["name"] for s in first.spans if s.kwargs.get("metadata", {}).get("kind") == "trajectory"] == [
-        "session"
-    ]
-    assert lfe.read_receipt(sd)["rows_sent"] == {"reports/trace/trajectory/1-a.jsonl": 2}
-
-    _write_shard(sd, "1-a.jsonl", [_row(span_id="s2", attributes={"name": "later"})])
-    second = _FakeClient()
-    _install_fake_sdk(monkeypatch, second)
-    lfe._REGISTRY.clear()
-    lfe.LangfuseEmitter(sd).flush_session()
-    projected = [s.kwargs["name"] for s in second.spans if s.kwargs.get("metadata", {}).get("kind") == "trajectory"]
-    assert projected == ["session:later"]
-    assert lfe.read_receipt(sd)["rows_sent"] == {"reports/trace/trajectory/1-a.jsonl": 3}
-
-
-def test_a_repeat_flush_ships_the_trajectory_tail_the_close_flush_preceded(tmp_path, monkeypatch):
-    _enable_env(monkeypatch)
-    sd = tmp_path / "SID"
-    _write_manifest(sd)
-    _write_shard(sd, "1-a.jsonl", [_row(status=tt.STATUS_STARTED)])
-    client = _FakeClient()
-    _install_fake_sdk(monkeypatch, client)
-    emitter = lfe.LangfuseEmitter(sd)
-    emitter.flush_session()
-    assert emitter._flushed is True
-    flushed = client.flushed
-
-    _write_shard(
-        sd,
-        "1-a.jsonl",
-        [
-            _row(span_id="close", phase="CLOSE", attributes={"name": "tail"}),
-            _row(status=tt.STATUS_COMPLETED, attributes={"stop_reason": "time_exhausted"}),
-        ],
-    )
-    emitter.flush_session()
-
-    projected = [s for s in client.spans if s.kwargs.get("metadata", {}).get("kind") == "trajectory"]
-    assert [s.kwargs["name"] for s in projected] == ["session:tail", "session"]
-    assert client.flushed == flushed + 1
-    assert all(s.ended for s in client.spans)
-    assert lfe.read_receipt(sd)["rows_sent"] == {"reports/trace/trajectory/1-a.jsonl": 3}
-
-    emitter.flush_session()
-    assert len([s for s in client.spans if s.kwargs.get("metadata", {}).get("kind") == "trajectory"]) == 2
 
 
 def _heartbeat() -> Intent:

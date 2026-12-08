@@ -541,7 +541,6 @@ async def test_close_sequencer_runs_all_steps_in_order_happy_path(coord):
         "fact_finalize",
         "report",
         "session_breakdown",
-        "langfuse_flush",
         "done",
     ]
     by_step = {r["step"]: r for r in rows}
@@ -551,7 +550,6 @@ async def test_close_sequencer_runs_all_steps_in_order_happy_path(coord):
     assert by_step["fact_finalize"]["status"] == "done"
     assert "status=written" in by_step["fact_finalize"]["detail"]
     assert "backend=local" in by_step["fact_finalize"]["detail"]
-    assert by_step["langfuse_flush"]["status"] == "done"
     assert by_step["done"]["status"] == "done"
     assert coord.shared_state.close_sequence_done is True
     # A normal CYCLE_END completion's cycle_end_done reason must be preserved.
@@ -588,7 +586,6 @@ async def test_close_sequencer_records_its_own_verdict(coord, tmp_path):
         "fact_finalize",
         "report",
         "session_breakdown",
-        "langfuse_flush",
         "done",
     ]
     warnings: list[str] = []

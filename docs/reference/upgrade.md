@@ -695,7 +695,7 @@ them:
   `reports/trace/forge_steps.jsonl` it counted.
 * The `ndjson_drain` close step, which the workflow-evaluation contract still
   listed though no session recorded it. New sessions stamp the contract digest
-  `e3acca258775c22403aea16972022e895cbdce32a01369c970ae19c04c4d5c3e`.
+  `b9418b6e89703bb38c7f39a642d4233a1fb7b76291f66d21f8ab5f6b25582427`.
 * `integration/summary.json` and `integration/results/*.json` under
   `kernel-agent/forge/`, and `results_dir` in the integration summary the
   KERNEL phase records; the summary itself still carries every patch's result.
@@ -922,6 +922,37 @@ session directory itself.
   `PRIVATE_SESSION_SUBDIRS` and `archive_root` in
   `hyperloom.inference_optimizer.session.paths`; importing them fails with
   `ImportError`.
+
+### Required: Langfuse tracing and `hyperloom session backfill` are removed
+
+Hyperloom no longer sends a session's trace to Langfuse, live or after the
+fact. The local `reports/trace/*.jsonl` ledger (`llm_calls.jsonl`,
+`conversations.jsonl`, `decision_trace.jsonl` and the `trajectory/` shards) is
+written as before.
+
+* `hyperloom session backfill` is removed: it now prints the `session` usage
+  and exits 2, and `python -m hyperloom.inference_optimizer.tools.backfill_langfuse`
+  fails with `No module named`. Drop it from your scripts.
+* `HYPERLOOM_LANGFUSE_ENABLE`, `LANGFUSE_HOST`, `LANGFUSE_PUBLIC_KEY`,
+  `LANGFUSE_SECRET_KEY` and `LANGFUSE_FLUSH_INTERVAL` are no longer read and
+  are silently ignored; drop them from `.env` and your launchers. `install.sh`
+  no longer installs the `langfuse` SDK, and the package's `trace` extra is
+  gone.
+* `hyperloom recover` reads only the session directory. It rebuilds
+  `session_breakdown.json`, and treats a session as complete when `state.json` has `close_sequence_done` and
+  `session_breakdown.json` is on disk. Its status line no longer prints
+  `breakdown_recorded` or `counts_final`.
+* `session_breakdown.json` no longer carries `metadata.langfuse`,
+  `close.steps` no longer has a `langfuse_flush` step, and the
+  workflow-evaluation contract digest changes with it. A session no longer
+  writes `reports/trace/langfuse_receipt.json` or the
+  `reports/trace/.session_start.claim` and `.session_breakdown.claim` markers.
+* In Python, `hyperloom.inference_optimizer.trace.langfuse_emitter`,
+  `langfuse_mapping`, `trace_env` and `trajectory_projection`,
+  `hyperloom.inference_optimizer.breakdown.patch_breakdown_langfuse`,
+  `breakdown.collectors.collect_langfuse` and `langfuse_block`,
+  `breakdown.recorder.record_metadata_langfuse` and
+  `breakdown.schema.V6MetadataLangfuse` are gone, with no replacement.
 
 ## Upgrading from 1.2.0
 

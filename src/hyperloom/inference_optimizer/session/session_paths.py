@@ -193,7 +193,7 @@ def llm_calls_path(session_dir: Path) -> Path:
 
 
 def trajectory_dir(session_dir: Path) -> Path:
-    """``<sd>/reports/trace/trajectory/`` — one ``<writer>.jsonl`` event shard per writing process; the append-only source of truth for the session trajectory (Langfuse spans are a projection of it)."""
+    """``<sd>/reports/trace/trajectory/`` — one ``<writer>.jsonl`` event shard per writing process; the append-only source of truth for the session trajectory."""
     return trace_dir(session_dir) / "trajectory"
 
 

@@ -4,7 +4,7 @@
 """Tool call / result rows for the trajectory ledger.
 
 A row carries a redacted, clipped summary of the tool input and the size of its result, never either payload whole:
-the ledger is uploaded to Langfuse, and ``conversations.jsonl`` already owns full-fidelity transcripts.
+``conversations.jsonl`` already owns full-fidelity transcripts.
 """
 
 from __future__ import annotations

@@ -144,10 +144,6 @@ ci = [
     # The datasets cache tests load through the real library; the runner lock's pin.
     "datasets==5.1.0",
 ]
-# Opt-in Langfuse trace sink (HYPERLOOM_LANGFUSE_ENABLE=1).
-trace = [
-    "langfuse>=2.0",
-]
 # framework-agent patch-authoring / isolation path.
 ast = [
     "libcst>=1.0",

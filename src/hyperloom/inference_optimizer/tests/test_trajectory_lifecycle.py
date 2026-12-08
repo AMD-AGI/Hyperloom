@@ -16,7 +16,6 @@ from hyperloom.orchestrator.phases import machine_state
 from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom.orchestrator.state.task_registry import TaskRegistry, TaskSpec
 from hyperloom.orchestrator.tests.mock_backend import MockBackend, MockTurn, ScriptedPlan
-from hyperloom.inference_optimizer.trace import trajectory_projection as trajmap
 from hyperloom.inference_optimizer.trace import trajectory_trace as tt
 
 
@@ -66,14 +65,6 @@ async def test_task_rows_follow_the_registry_state_machine(tmp_path):
     assert "blob" not in mine[2]["attributes"]
     cancelled = [r for r in rows if r["span_id"] == other.task_id]
     assert [r["status"] for r in cancelled] == [tt.STATUS_QUEUED, tt.STATUS_CANCELLED]
-
-    openings = trajmap.span_openings(rows)
-    spec = trajmap.project_row(mine[2], openings)
-    assert spec is not None
-    assert spec.name == "task:sweep"
-    assert spec.metadata["parent_span_id"] == "creator"
-    assert spec.metadata["queued_ts"] == mine[0]["ts"]
-    assert spec.start == trajmap.lfmap.parse_ts(mine[1]["ts"])
 
 
 @pytest.mark.asyncio
