@@ -158,14 +158,10 @@ is withheld. For a knob Hyperloom resolves itself — `ISL`, `OSL`, `CONC`, `TP`
 `EP`, `PRECISION`, `MAX_MODEL_LEN`, `FRAMEWORK` — the environment is one rung of
 that knob's ladder: an explicit flag wins, then the environment (where your
 pin lands), then the default. So `--extra-env ISL=4096` sets the ISL, and
-`--isl 2048 --extra-env ISL=4096` runs at 2048. On a resume the two stop being
-equivalent for `ISL`, `OSL`, `CONC`, `TP`, `EP` and — when the session recorded
-one — `MAX_MODEL_LEN`: the pin is still honoured, but a bare `export` is
-overwritten by the session's recorded value, so the ladder reads flag, then the
-pins in effect for this resume (its own `--extra-env`, or the launch's persisted
-pins when it passes none), then the recorded value, then the environment, then
-the default. `PRECISION` keeps the fresh-launch ladder on a resume too, with
-the recorded value and the checkpoint's dtype below the environment. `FRAMEWORK`
+`--isl 2048 --extra-env ISL=4096` runs at 2048. A resume runs the workload the
+session recorded for `ISL`, `OSL`, `CONC`, `TP`, `EP`, `PRECISION` and
+`MAX_MODEL_LEN`: a bare `export` is overwritten, and a flag or pin naming
+another value is refused with exit 2. `FRAMEWORK`
 belongs to the session: a resume re-exports the recorded framework and reads
 `$FRAMEWORK` only when the session recorded none, so neither a pin nor a flag
 changes it.

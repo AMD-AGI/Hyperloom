@@ -561,11 +561,7 @@ def _validate_explicit_server_limits(args: argparse.Namespace) -> None:
             "operator_server_args", ""
         )
         if getattr(args, "max_model_len", None) is None:
-            effective.max_model_len = (
-                pins["MAX_MODEL_LEN"]
-                if "MAX_MODEL_LEN" in pins
-                else state.get("max_model_len") or os.environ.get("MAX_MODEL_LEN", "").strip() or None
-            )
+            effective.max_model_len = state.get("max_model_len") or None
     model = str(state.get("model_path") or getattr(args, "model", None) or os.environ.get("MODEL_PATH", ""))
     validate_server_args(effective, resolve_serving_model_path(model, model_base=pins.get("HL_MODEL_BASE")))
 

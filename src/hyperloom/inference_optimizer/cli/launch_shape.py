@@ -121,32 +121,14 @@ def _positive_env_int(name: str) -> int:
     return value
 
 
-def _seed_env_from_resumed_state(state: Any, pins: dict[str, str]) -> None:
-    """Put the session's recorded workload in the environment, so a resume outranks whatever the shell exported.
+def _resolve_workload_knobs(args: argparse.Namespace) -> None:
+    """Fill a fresh launch's unset numeric workload knobs on ``args``: flag, environment, default.
 
-    Hyperloom's own repro scripts ``export TP``/``CONC``/``ISL``/``OSL``, and sourcing one before a resume must not
-    silently re-measure the session at another shape. ``pins`` -- this resume's ``--extra-env``, or, when it
-    passes none, the pins persisted from the launch -- is skipped, so changing the workload stays an explicit act.
-    """
-    for name in ("ISL", "OSL", "CONC", "TP", "EP", "MAX_MODEL_LEN"):
-        recorded = getattr(state, name.lower(), 0)
-        if recorded and name not in pins:
-            os.environ[name] = str(recorded)
-
-
-def _resolve_workload_knobs(
-    args: argparse.Namespace,
-    state: Any | None = None,
-) -> None:
-    """Fill the unset numeric workload knobs on ``args``: flag, environment, resumed state, default.
-
-    The environment rung carries the ``--extra-env`` pins :func:`_export_operator_launch_shape` has already written,
-    and on a resume also the recorded workload :func:`_seed_env_from_resumed_state` writes over any shell export -- a
-    resumed value therefore arrives through that rung rather than through ``state``. Precision has its own function
-    because it reads the checkpoint, so it cannot run this early.
+    The environment rung carries the ``--extra-env`` pins :func:`_export_operator_launch_shape` has already written.
+    Precision has its own function because it reads the checkpoint, so it cannot run this early.
 
     ``args.operator_tp`` and ``args.operator_ep`` keep the TP and EP the flag or environment rung gave, ``None`` when
-    the ladder reached the state or default rung: a recipe chooses the topology the operator left open.
+    the ladder reached the default: a recipe chooses the topology the operator left open.
     """
     int_knobs = (
         ("isl", DEFAULT_ISL),
@@ -161,14 +143,11 @@ def _resolve_workload_knobs(
             val = _positive_env_int(name) or None
         if name in ("tp", "ep"):
             setattr(args, f"operator_{name}", None if val is None else int(val))
-        if val is None:
-            persisted = int(getattr(state, name, 0) or 0) if state is not None else 0
-            val = persisted if persisted > 0 else default
-        setattr(args, name, int(val))
+        setattr(args, name, int(default if val is None else val))
 
 
-def _resolve_precision(args: argparse.Namespace, state: Any | None = None) -> None:
-    """Fill ``args.precision``: flag, environment, resumed state, checkpoint detection, default.
+def _resolve_precision(args: argparse.Namespace) -> None:
+    """Fill a fresh launch's ``args.precision``: flag, environment, checkpoint detection, default.
 
     Must run after the model is resolved: the detection rung reads the checkpoint's ``config.json``, and finding
     nothing there settles ``args.precision`` on the default with no later call able to correct it. A ``PRECISION``
@@ -178,12 +157,7 @@ def _resolve_precision(args: argparse.Namespace, state: Any | None = None) -> No
     if not precision:
         precision = os.environ.get("PRECISION", "").strip()
     if not precision:
-        persisted = (getattr(state, "precision", "") or "").strip() if state is not None else ""
-        if persisted:
-            precision = persisted
-        else:
-            detected = _detect_checkpoint_precision(getattr(args, "model", None))
-            precision = detected or DEFAULT_PRECISION
+        precision = _detect_checkpoint_precision(getattr(args, "model", None)) or DEFAULT_PRECISION
     else:
         detected = _detect_checkpoint_precision(getattr(args, "model", None))
         if detected and detected != precision:
@@ -203,7 +177,7 @@ def _export_workload_envs_for_optimize(
 ) -> None:
     """Project resolved workload knobs (TP/CONC/EP) into env for downstream point YAMLs."""
     os.environ["TP"] = str(max(1, int(tp_resolved or 1)))
-    os.environ["CONC"] = str(max(1, int(getattr(args, "conc", DEFAULT_CONC) or DEFAULT_CONC)))
+    os.environ["CONC"] = str(max(1, int(args.conc)))
     os.environ["EP"] = str(max(1, int(ep_resolved or 1)))
 
 
@@ -237,12 +211,37 @@ def _enforce_topology_gates(*, nodes: int, gpus_per_node: int, tp: int, ep: int)
         sys.exit(2)
 
 
-def _recorded_launch_pins(args: argparse.Namespace) -> tuple[str, dict[str, str]]:
-    """The ``--server-args`` and ``--extra-env`` pins in the ``state.json`` that ``--resume-from`` names, else none."""
-    recorded = _resumed_session_state(args) or {}
+def _recorded_launch_pins(recorded: dict[str, Any]) -> tuple[str, dict[str, str]]:
+    """The ``--server-args`` and ``--extra-env`` pins a resumed session's ``state.json`` records."""
     env = recorded.get("operator_extra_env")
     pins = {str(k).strip(): str(v) for k, v in env.items() if str(k).strip()} if isinstance(env, dict) else {}
     return str(recorded.get("operator_server_args") or ""), pins
+
+
+#: The knobs that define what a session measures, as ``SharedState`` names them.
+_SESSION_WORKLOAD_KNOBS = ("tp", "ep", "conc", "isl", "osl", "max_model_len", "precision")
+
+
+def _settle_resumed_workload(args: argparse.Namespace, recorded: dict[str, Any]) -> None:
+    """Put the session's recorded workload on ``args``; exit 2 when this resume's flag or pin names another value.
+
+    A resume measures the shape the session's baseline and KEEPs were measured at, so it cannot change it: an equal
+    value is accepted, a shell export is not read at all.
+    """
+    pins = parse_operator_extra_env(args)
+    for name in _SESSION_WORKLOAD_KNOBS:
+        persisted = recorded.get(name)
+        flag, pin = getattr(args, name, None), pins.get(name.upper())
+        for passed, shown in ((flag, f"--{name.replace('_', '-')} {flag}"), (pin, f"--extra-env {name.upper()}={pin}")):
+            if passed is not None and str(passed).strip() != str(persisted):
+                print(
+                    f"ERROR: cannot resume this session -- it was measured at {name.upper()}={persisted} and this "
+                    f"resume passes {shown}; a session's workload cannot change. Drop it to resume, or start a "
+                    "fresh session.",
+                    file=sys.stderr,
+                )
+                sys.exit(2)
+        setattr(args, name, persisted)
 
 
 def _launch_pins(
@@ -309,20 +308,23 @@ def _resolve_run_topology(args: argparse.Namespace) -> int:
     Everything else it settles -- the operator's pins, TP/EP, ISL/OSL/CONC, the
     PD split, ``SKIP_VARIANTS`` -- leaves through ``os.environ``, which is how
     the subprocess executors that inherit it read these. Only the node count has
-    a caller in this process, so only it is returned. A resume runs its own
-    ladder against the session's recorded values and skips the projection.
+    a caller in this process, so only it is returned. A resume takes the
+    session's recorded workload and skips the projection.
     """
     # Surface --nodes (CLI flag wins) before _preflight runs.
     nodes_resolved = max(1, int(args.nodes))
+    _is_resume = bool(getattr(args, "resume_from", None))
+    recorded = (_resumed_session_state(args) or {}) if _is_resume else {}
     # The operator's pins have to be in the environment before the ladder below reads them. A resume without pins of
     # its own takes the recorded ones here, so the gates that run before ``_resume_session`` read the same environment.
-    server_args, extra_env = _launch_pins(args, *_recorded_launch_pins(args))
+    server_args, extra_env = _launch_pins(args, *_recorded_launch_pins(recorded))
     _export_operator_launch_shape(server_args=server_args, extra_env=extra_env)
-    # Settle the knobs before the gates, the projection and ``_preflight`` derive from them. A resume runs its own
-    # ladder once the state is loaded.
-    _is_resume = bool(getattr(args, "resume_from", None))
+    # Settle the knobs before the gates, the projection and ``_preflight`` derive from them. A resume without a
+    # readable state is refused by the resume block, which reports why.
     if not _is_resume:
         _resolve_workload_knobs(args)
+    elif recorded:
+        _settle_resumed_workload(args, recorded)
     tp_resolved = max(1, int(getattr(args, "tp", 1) or 1))
     ep_resolved = max(1, int(getattr(args, "ep", 1) or 1))
     gpus_per_node_resolved = _resolve_gpus_per_node(args)

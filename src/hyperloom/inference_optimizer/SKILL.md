@@ -1429,7 +1429,11 @@ restored. Re-pass a flag only to *change* it: an explicit flag on the resume
 wins and is persisted as the new value for later resumes. Resuming is an
 explicit operator decision; no background process relaunches the optimizer.
 
-Three exceptions:
+Four exceptions:
+
+- The workload (`--tp`, `--ep`, `--conc`, `--isl`, `--osl`, `--max-model-len`,
+  `--precision`, or an `--extra-env` pin of one of them) cannot change: a resume
+  passing another value than the session's exits 2. Start a fresh session instead.
 
 - **`--nodes` must be re-passed for a multi-node resume**, together with
   `--mn-backend` / `--gpus-per-node` if they were set and the

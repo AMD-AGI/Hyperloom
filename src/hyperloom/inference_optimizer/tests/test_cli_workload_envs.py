@@ -9,7 +9,6 @@ import argparse
 import json
 import os
 import re
-from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -67,10 +66,10 @@ def _write_yaml_with_envs(path, framework, envs):
     path.write_text(yaml.safe_dump({"benchmark": bench}), encoding="utf-8")
 
 
-def _resolve_all(args, state=None) -> None:
+def _resolve_all(args) -> None:
     """Both halves of the ladder, in the order ``_run_optimize`` calls them."""
-    _resolve_workload_knobs(args, state)
-    _resolve_precision(args, state)
+    _resolve_workload_knobs(args)
+    _resolve_precision(args)
 
 
 def _knob_ns(**kwargs) -> argparse.Namespace:
@@ -93,40 +92,22 @@ def test_resolve_workload_knobs_explicit_flags_win():
     assert (a.isl, a.osl, a.conc, a.tp, a.ep, a.precision) == (512, 512, 32, 2, 2, "fp8")
 
 
-def test_resolve_workload_knobs_resume_restores_state():
-    """Resume without workload flags: persisted SharedState values win over defaults."""
-    a = _knob_ns()
-    state = SimpleNamespace(isl=4096, osl=2048, conc=128, tp=8, ep=8, precision="fp8")
-    _resolve_all(a, state)
-    assert (a.isl, a.osl, a.conc, a.tp, a.ep, a.precision) == (4096, 2048, 128, 8, 8, "fp8")
-
-
-def test_resolve_workload_knobs_resume_explicit_flag_overrides_state():
-    """Resume WITH an explicit flag: the flag wins over the persisted state."""
-    a = _knob_ns(tp=1)
-    state = SimpleNamespace(isl=4096, osl=2048, conc=128, tp=8, ep=8, precision="fp8")
-    _resolve_all(a, state)
-    assert a.tp == 1  # explicit --tp 1 wins
-    assert a.isl == 4096  # unset -> restored from state
-
-
 @pytest.mark.parametrize(
-    ("flags", "env", "state", "expected"),
+    ("flags", "env", "expected"),
     [
-        ({}, {}, None, (None, None)),
-        ({"tp": 8}, {}, None, (8, None)),
-        ({}, {"TP": "4", "EP": "2"}, None, (4, 2)),
-        ({}, {}, SimpleNamespace(tp=8, ep=8), (None, None)),
+        ({}, {}, (None, None)),
+        ({"tp": 8}, {}, (8, None)),
+        ({}, {"TP": "4", "EP": "2"}, (4, 2)),
     ],
 )
-def test_resolve_workload_knobs_keeps_only_the_operator_topology(monkeypatch, flags, env, state, expected):
-    """A flag or pin is the operator's topology; a default or a recorded value leaves it open for the recipe."""
+def test_resolve_workload_knobs_keeps_only_the_operator_topology(monkeypatch, flags, env, expected):
+    """A flag or pin is the operator's topology; a default leaves it open for the recipe."""
     for name, value in env.items():
         monkeypatch.setenv(name, value)
     a = _knob_ns(**flags)
-    _resolve_workload_knobs(a, state)
+    _resolve_workload_knobs(a)
     assert (a.operator_tp, a.operator_ep) == expected
-    assert a.tp == (expected[0] or getattr(state, "tp", 1))
+    assert a.tp == (expected[0] or 1)
 
 
 def test_framework_script_mismatch_fails_fast(tmp_path):

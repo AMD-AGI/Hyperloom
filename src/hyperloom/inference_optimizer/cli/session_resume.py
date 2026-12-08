@@ -25,12 +25,6 @@ from .bootstrap import (
 )
 from .custom_specialist import _apply_custom_specialist_resume
 from .geak_target import check_geak_target
-from .launch_shape import (
-    _positive_env_int,
-    _resolve_precision,
-    _resolve_workload_knobs,
-    _seed_env_from_resumed_state,
-)
 from .install_event import _persist_install_event
 from .model_gate import _record_resumed_model_gate
 from .session_setup import (
@@ -174,6 +168,23 @@ def _reexport_session_identity(args: argparse.Namespace, state, session_dir: Pat
     check_geak_target(args, nodes=nodes)
 
 
+def _reexport_recorded_workload(state) -> None:
+    """Export the session's recorded workload over whatever the shell or a pin of the same name left there."""
+    for env_name, val in (
+        ("TP", state.tp),
+        ("EP", state.ep),
+        ("CONC", state.conc),
+        ("ISL", state.isl),
+        ("OSL", state.osl),
+        ("MAX_MODEL_LEN", state.max_model_len),
+    ):
+        if val:
+            os.environ[env_name] = str(int(val))
+            print(f"  re-exported {env_name:<14s}: {int(val)}")
+    os.environ["PRECISION"] = state.precision
+    print(f"  re-exported PRECISION     : {state.precision}")
+
+
 def _reexport_session_environment(
     args: argparse.Namespace,
     state,
@@ -185,9 +196,7 @@ def _reexport_session_environment(
     """Put the session's recorded environment back, so a fresh shell resumes what was measured.
 
     Without this a resume falls back to the YAML defaults for anything the
-    original run pinned. Every knob resumes on the same ladder: an explicit
-    flag on this resume wins, otherwise the archived value is re-exported, so a
-    re-passed pin can still change it.
+    original run pinned.
     """
     # Re-export session-level env from persisted state so a fresh-shell resume doesn't fall back to YAML defaults.
     _reexport_session_identity(args, state, session_dir)
@@ -200,27 +209,7 @@ def _reexport_session_environment(
         model=str(state.model_path or ""),
     )
     _emit_launch_info(info, launch_info_file=getattr(args, "launch_info_file", None))
-    _seed_env_from_resumed_state(state, launch_shape.extra_env)
-    # The seeding above puts the recorded workload on the environment rung, so it outranks a shell export while an
-    # explicit --isl/--conc/... on this resume still wins. The resolved values are then projected back into env so
-    # resume sees the same workload contract (not YAML defaults).
-    _resolve_workload_knobs(args, state)
-    _resolve_precision(args, state)
-    # Same ladder as the knobs above; the environment rung is what lets a re-passed pin change it.
-    _resume_max_model_len = (
-        getattr(args, "max_model_len", None) or _positive_env_int("MAX_MODEL_LEN") or getattr(state, "max_model_len", 0)
-    )
-    for env_name, val in (
-        ("TP", args.tp),
-        ("EP", args.ep),
-        ("CONC", args.conc),
-        ("ISL", args.isl),
-        ("OSL", args.osl),
-        ("MAX_MODEL_LEN", _resume_max_model_len),
-    ):
-        if val:
-            os.environ[env_name] = str(int(val))
-            print(f"  re-exported {env_name:<14s}: {int(val)}")
+    _reexport_recorded_workload(state)
     # Profile-scoped OSL: an explicit --profile-osl on this resume wins; otherwise re-export the value persisted
     # from the original run.
     _resume_profile_osl = getattr(args, "profile_osl", None) or getattr(state, "profile_osl", 0)
@@ -228,8 +217,6 @@ def _reexport_session_environment(
         os.environ["PROFILE_OSL"] = str(int(_resume_profile_osl))
         state.profile_osl = int(_resume_profile_osl)
         print(f"  re-exported PROFILE_OSL   : {int(_resume_profile_osl)}")
-    os.environ["PRECISION"] = args.precision
-    print(f"  re-exported PRECISION     : {args.precision}")
     if getattr(state, "framework_version", ""):
         os.environ["FRAMEWORK_VERSION"] = state.framework_version
         print(f"  re-exported FRAMEWORK_VERSION: {state.framework_version}")

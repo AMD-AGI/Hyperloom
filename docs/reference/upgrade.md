@@ -495,6 +495,9 @@ Pass `submit.sh --shared-mount <path>` or export `HL_SHARED_MOUNT`. Keep
 * RayJob applies `HYPERLOOM_MN_UNSET_FWD_ENV` and a round's forwarded `SGLANG_ROCM_FUSED_DECODE_MLA`.
 * A hosted app no longer copies `INFERENCE_OPTIMIZER_EXTRA_ENV` / `INFERENCE_OPTIMIZER_SERVER_ARGS` into the
   measurement spec.
+* `optimize --resume-from` runs the recorded `TP`/`EP`/`CONC`/`ISL`/`OSL`/`MAX_MODEL_LEN`/`PRECISION`: a
+  `--tp`, `--conc`, ... or `--extra-env` pin naming another value exits 2 (it used to win; `--tp` then failed every
+  round). To change the workload, start a new session.
 * Without `REPO_ROOT`, preflight, `install_baremetal.sh` and `local_setup.sh` of a `pip install --target` workspace
   use the workspace's own `.env`, as `install.sh` does; they looked one directory above it.
 * `hyperloom optimize` without `USER_DATA_PATH` exports the workspace it defaulted to, so its local knowledge base is

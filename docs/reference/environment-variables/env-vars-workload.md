@@ -6,17 +6,14 @@ myst:
 ---
 # Hyperloom Workload configuration
 
-Set with CLI flags. `ISL` / `OSL` / `CONC` / `TP` / `EP` resolve on a ladder,
-and the ladder differs by branch. A fresh launch takes an explicit flag, then
-the environment (where an `--extra-env NAME=VALUE` pin lands), then the
-default. A resume takes an explicit flag, then the pins in effect for this
-resume — its own `--extra-env`, or the launch's persisted pins when it passes
-none — then the session's recorded value, then the shell environment, then the
-default — so a value left over in the shell cannot displace the shape the
-session was measured at. `PRECISION` is not on that ladder: on both branches it
-is `--precision`, then `$PRECISION`, then the session's recorded value, then
-the checkpoint's own dtype, then the default, so on a resume a `$PRECISION`
-left in the shell still outranks the recorded value. The GPU type is the
+Set with CLI flags. On a fresh launch `ISL` / `OSL` / `CONC` / `TP` / `EP`
+take an explicit flag, then the environment (where an `--extra-env NAME=VALUE`
+pin lands), then the default; `PRECISION` takes `--precision`, then
+`$PRECISION`, then the checkpoint's own dtype, then the default. A resume runs
+the workload the session recorded (`TP`, `EP`, `CONC`, `ISL`, `OSL`,
+`MAX_MODEL_LEN`, `PRECISION`) and does not read the shell for it: a flag or an
+`--extra-env` pin on the resume that names another value is refused with
+exit 2, naming the recorded and the passed value. The GPU type is the
 label of the card the session reads when the card names its model; otherwise
 `--gpu-type`, then `TARGET_GPU_TYPE`, then `GPU_TYPE`, name it (see
 [GPU card](env-vars-gpu-card.md)).

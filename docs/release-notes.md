@@ -78,6 +78,11 @@ it.
   can delete them. They now live in `<forge project root>/forge_fusion`
   (`$KERNELFORGE_PROJECT_ROOT`, else `$USER_DATA_PATH/kernelforge`, else
   `~/.cache/hyperloom/kernelforge`). See [Upgrade](reference/upgrade.md).
+- **A resume cannot change the workload.** **Breaking:** `optimize --resume-from` with `--tp`, `--ep`,
+  `--conc`, `--isl`, `--osl`, `--max-model-len`, `--precision` or an `--extra-env` pin of one of them at a value
+  other than the session's exits 2 naming both values; it used to run the new value while the session's state,
+  GEAK hand-off and concurrency sweep kept the old one (and a new `--tp` failed every round). See
+  [Upgrade](reference/upgrade.md).
 - **Legacy `DEEPSEEK_*` input, `HYPERLOOM_LLM_MODE` and
   `CLAUDE_CODE_USE_VERTEX` are no longer read.** **Breaking:** a DeepSeek
   gateway is configured with `ANTHROPIC_*` / `OPENAI_*` like any other; the
