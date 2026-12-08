@@ -9,14 +9,28 @@ Each check raises ValueError when the environment contradicts the command line (
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
+import sys
 from collections.abc import Mapping
 from pathlib import Path
 
 from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV, benchmark_config_path
+from hyperloom.common.preflight import PreflightRefused
+from hyperloom.common.preflight.credentials import check_credentials
+from hyperloom.common.preflight.model_catalog import require_model_in_catalog
+from hyperloom.common.preflight.preflight_env import (
+    ANTHROPIC_FALLBACK_KEYS,
+    PROVIDER_FALLBACK_KEYS,
+    load_dotenv,
+    load_kernel_agent_env_if_written,
+    normalize_legacy_deepseek_env,
+    provider_only_mode,
+    restore_provider_only_mode,
+)
 from hyperloom_common.env import EnvValueError
-from hyperloom_common.llm.llm_config import resolve_agent_backend
+from hyperloom_common.llm.llm_config import AGENT_BACKEND_CLAUDE, expand_custom_header_env_refs, resolve_agent_backend
 from hyperloom_common.shared_storage import setgid_warnings, writable_problems
 from hyperloom.common.perf_metric import agentx_enabled
 from hyperloom.measure.long_context.staging import CACHE_ENV as RUNNER_CACHE_ENV
@@ -92,6 +106,44 @@ def recipe_kb_from_env() -> RemoteRecipeClient | None:
         raise EnvironmentIncomplete(f"the Recipe KB is half configured: {exc}") from exc
 
 
+def load_operator_env() -> None:
+    """Fill what the process environment leaves unset from the checkout's ``.env`` and, where install.sh wrote one in
+    this container, the kernel-agent env file, by the rules of ``hyperloom optimize``'s preflight: the process's own
+    variables win, a single-provider environment takes no other provider's credentials from the kernel-agent env file,
+    a retired ``DEEPSEEK_*`` configuration is normalized, and the credential references of the gateway headers are
+    expanded, since the specialists' agent CLI sends the headers it inherits as written. What the loaders report goes
+    to stderr: stdout carries the session directory alone. Raises :class:`EnvironmentIncomplete` naming a file that is
+    refused, and ValueError naming a ``.env`` line that cannot be read."""
+
+    with contextlib.redirect_stdout(sys.stderr):
+        try:
+            load_dotenv()
+            provider_mode = provider_only_mode()
+            snapshot = {key: os.environ.get(key) for key in (*PROVIDER_FALLBACK_KEYS, *ANTHROPIC_FALLBACK_KEYS)}
+            load_kernel_agent_env_if_written()
+            restore_provider_only_mode(provider_mode, snapshot)
+            normalize_legacy_deepseek_env()
+        except PreflightRefused as exc:
+            raise EnvironmentIncomplete(str(exc).strip()) from exc
+    expand_custom_header_env_refs()
+
+
+def require_llm_access(env: Mapping[str, str]) -> None:
+    """Raise :class:`EnvironmentIncomplete` when the LLM credentials of the process environment pair one provider's key
+    with the other's endpoint or leave no usable endpoint and key, as ``hyperloom optimize`` refuses them, or when the
+    roles of a session of ``env`` run on Claude and the Anthropic gateway's model catalog cannot be read or does not
+    list the model they run on. A session on Codex or the DeepSeek Harness asks no catalog. The probe's lines go to
+    stderr."""
+
+    with contextlib.redirect_stdout(sys.stderr):
+        try:
+            check_credentials()
+            if resolve_agent_backend(env) == AGENT_BACKEND_CLAUDE:
+                require_model_in_catalog(single_call(env).model)
+        except PreflightRefused as exc:
+            raise EnvironmentIncomplete(str(exc).strip()) from exc
+
+
 def require_writable_storage(env: Mapping[str, str], dirs: Mapping[str, Path]) -> None:
     """Raise :class:`EnvironmentIncomplete` naming ``HYPERLOOM_RSI_ARCHIVE`` when ``env`` does not set it (there is no
     default: the archive is the deployment's shared folder), and otherwise naming, in one message, the archive and each
@@ -145,7 +197,9 @@ def hosted_runner_cache(env: Mapping[str, str]) -> Path:
 __all__ = [
     "EnvironmentIncomplete",
     "hosted_runner_cache",
+    "load_operator_env",
     "recipe_kb_from_env",
+    "require_llm_access",
     "require_priced_models",
     "require_session_environment",
     "require_workload_switch",

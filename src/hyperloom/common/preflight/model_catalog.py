@@ -14,10 +14,12 @@ from hyperloom_common.llm import llm_config
 from hyperloom_common.env import env_bool
 from hyperloom_common.llm.llm_config import CLAUDE_OAUTH_TOKEN_ENV
 from hyperloom_common.llm.llm_headers import parse_custom_headers
+from hyperloom.common.preflight import PreflightRefused
 from .credentials import (
     _CLAUDE_ALLOWED_MODELS,
     _CODEX_FALLBACK_MODELS,
     _CATALOG_RETRY_DELAYS_SEC,
+    resolve_llm_endpoints,
 )
 
 
@@ -29,6 +31,9 @@ try:
 except (TypeError, ValueError):
     _CATALOG_REQUEST_TIMEOUT_SEC = 5.0
 
+
+#: The prefix of a Claude model id.
+_CLAUDE_ID_PREFIX = "claude-"
 
 # Sentinel returned by _probe_llm_catalog when the gateway has no /models route (HTTP 404/405).
 _CATALOG_NO_MODELS_ENDPOINT: frozenset[str] = frozenset()
@@ -122,7 +127,7 @@ def _catalog_compare_model_id(model_id: str) -> str:
     """Normalize catalog IDs for preflight comparison only."""
     text = str(model_id or "").strip()
     lowered = text.lower()
-    if text.lower().startswith("claude-"):
+    if text.lower().startswith(_CLAUDE_ID_PREFIX):
         return lowered.replace(".", "-")
     return lowered
 
@@ -179,6 +184,11 @@ def _reject_unusable_claude_model(chosen: str, *, allow_custom: bool) -> None:
         sys.exit(2)
 
 
+def _anthropic_catalog_key() -> str:
+    """The Anthropic-side key a catalog request can carry; a subscription token is none."""
+    return os.environ.get("ANTHROPIC_API_KEY", "") or os.environ.get("ANTHROPIC_AUTH_TOKEN", "")
+
+
 def _catalog_probe_candidates(
     resolved_urls: tuple[str, str],
     *,
@@ -195,7 +205,7 @@ def _catalog_probe_candidates(
         anthropic_url = resolved_urls[0]
     if not openai_url:
         openai_url = resolved_urls[1]
-    anthropic_key = os.environ.get("ANTHROPIC_API_KEY", "") or os.environ.get("ANTHROPIC_AUTH_TOKEN", "")
+    anthropic_key = _anthropic_catalog_key()
     # OpenAI-side key only.
     openai_key = os.environ.get("OPENAI_API_KEY", "")
     candidates: list[tuple[str, str]] = []
@@ -326,11 +336,40 @@ def _validate_and_resolve_claude_model(
     print(
         f"ERROR: none of the allowed Claude models {list(_CLAUDE_ALLOWED_MODELS)!r} "
         f"present in gateway catalog "
-        f"(catalog has {sorted(m for m in catalog_ids if m.startswith('claude-'))}). "
+        f"(catalog has {sorted(m for m in catalog_ids if m.startswith(_CLAUDE_ID_PREFIX))}). "
         f"Refusing to start.",
         file=sys.stderr,
     )
     raise SystemExit(2)
+
+
+def require_model_in_catalog(model: str) -> None:
+    """Raise :class:`PreflightRefused` unless the gateway the Anthropic side calls lists ``model`` in its catalog.
+
+    Where no catalog can be asked -- the Anthropic side carries no key a catalog request can send (a subscription
+    token), or the gateway has no ``/models`` route -- the model is taken as given, as :func:`resolve_models_for_run`
+    takes it; the OpenAI side's catalog is never asked in its place, since the Claude CLI is not served from there.
+    Unlike that function, a catalog that cannot be read refuses, and a model the catalog does not list is not exchanged
+    for another.
+    """
+    if not os.environ.get("INFERENCE_OPTIMIZER_CATALOG_PROBE_URL", "").strip() and not _anthropic_catalog_key():
+        print(f"Preflight: catalog probe skipped: the Anthropic side has no API key; cannot verify {model!r}.")
+        return
+    catalog_ids, probed = _probe_claude_catalog(resolve_llm_endpoints(), chosen=model, claude_follows_codex=False)
+    if not probed or catalog_ids is _CATALOG_NO_MODELS_ENDPOINT:
+        return
+    if catalog_ids is None:
+        raise PreflightRefused(
+            f"the gateway's model catalog cannot be read (see the probe lines above), so the model {model!r} cannot be "
+            "confirmed: check the gateway's URL, key and certificate"
+        )
+    if model in catalog_ids or _catalog_compare_model_id(model) in catalog_ids:
+        return
+    listed = sorted(m for m in catalog_ids if m.startswith(_CLAUDE_ID_PREFIX))
+    raise PreflightRefused(
+        f"the gateway's model catalog does not list the model {model!r} (its Claude models: {listed}); set CLAUDE_MODEL "
+        "to one it lists"
+    )
 
 
 def resolve_models_for_run(

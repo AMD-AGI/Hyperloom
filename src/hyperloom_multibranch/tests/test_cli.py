@@ -35,7 +35,7 @@ import stat
 import subprocess
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -45,6 +45,7 @@ from typing import NoReturn
 import pytest
 
 from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV
+from hyperloom.common.preflight import model_catalog
 from hyperloom.orchestrator.tests._fixtures import MI355X_CARD
 from hyperloom_common import bwrap as bwrap_module
 from hyperloom_common import gpu_card
@@ -963,6 +964,42 @@ def isolated_launches(monkeypatch: pytest.MonkeyPatch) -> LaunchesAsked:
     return asked
 
 
+#: The models the stand-in Anthropic gateway's catalog lists: only Claude's, so a session that asked it about a Codex
+#: or DeepSeek Harness model would be refused.
+GATEWAY_CATALOG = frozenset({DEFAULT_CLAUDE_MODEL})
+#: Every provider variable a developer's shell may carry into a test.
+PROVIDER_VARS = (
+    *ANTHROPIC_CREDENTIAL_ENV_ORDER,
+    "ANTHROPIC_BASE_URL",
+    "ANTHROPIC_CUSTOM_HEADERS",
+    "OPENAI_BASE_URL",
+    "OPENAI_API_KEY",
+    "OPENAI_CUSTOM_HEADERS",
+    "DEEPSEEK_API_KEY",
+    "DEEPSEEK_BASE_URL",
+    "INFERENCE_OPTIMIZER_CATALOG_PROBE_URL",
+)
+
+
+@pytest.fixture(autouse=True)
+def operator_env(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
+    """The checkout ``cli.main`` reads ``.env`` from, empty, in place of the developer's, and no kernel-agent env file;
+    an Anthropic key on its official endpoint, whose catalog lists :data:`GATEWAY_CATALOG`; and whatever the command
+    loads into the environment dropped when the test ends. Yields the checkout."""
+
+    saved = dict(os.environ)
+    checkout = tmp_path_factory.mktemp("checkout")
+    monkeypatch.setenv("REPO_ROOT", str(checkout))
+    monkeypatch.setenv("KERNEL_AGENT_ENV", str(checkout / "no-kernel-agent.env.sh"))
+    for name in PROVIDER_VARS:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    monkeypatch.setattr(model_catalog, "_probe_llm_catalog", lambda **_: set(GATEWAY_CATALOG))
+    yield checkout
+    os.environ.clear()
+    os.environ.update(saved)
+
+
 @pytest.fixture(autouse=True)
 def eight_cards(monkeypatch: pytest.MonkeyPatch) -> None:
     """This machine shows eight cards, and the operator names no AgentX switch or benchmark YAML."""
@@ -1133,6 +1170,147 @@ def test_the_specialists_inherit_gateway_headers_with_their_credential_reference
     assert os.environ["ANTHROPIC_CUSTOM_HEADERS"] == "Ocp-Apim-Subscription-Key: ak-gateway-token"
 
 
+def _private_file(path: Path, text: str) -> Path:
+    path.write_text(text, encoding="utf-8")
+    path.chmod(0o600)
+    return path
+
+
+@pytest.mark.usefixtures("ready_environment")
+def test_a_run_takes_what_the_shell_leaves_unset_from_the_checkouts_dotenv_and_the_kernel_agent_env_file(
+    agent_cli: list[RunSettings],
+    operator_env: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+    for name in ("ANTHROPIC_API_KEY", "KB_STORE_URL", "KB_STORE_TOKEN", "GITHUB_TOKEN", "TRACELENS_ROOT"):
+        monkeypatch.delenv(name, raising=False)
+    dotenv = {
+        "ANTHROPIC_API_KEY": "dotenv-key",
+        "CLAUDE_MODEL": "claude-the-shell-overrides",
+        "KB_STORE_URL": "https://kb.invalid",
+        "KB_STORE_TOKEN": "kb-token",
+        "GITHUB_TOKEN": "gh-token",
+    }
+    _private_file(operator_env / ".env", "".join(f"{name}={value}\n" for name, value in dotenv.items()))
+    kernel_env = _private_file(operator_env / "kernel-agent.env.sh", "export TRACELENS_ROOT=/opt/tracelens\n")
+    monkeypatch.setenv("KERNEL_AGENT_ENV", str(kernel_env))
+
+    assert cli.main(["run", *WORKLOAD_ARGS]) == 0
+
+    assert len(agent_cli) == 1
+    assert {name: os.environ.get(name) for name in (*dotenv, "TRACELENS_ROOT")} == {
+        **dotenv,
+        "CLAUDE_MODEL": DEFAULT_CLAUDE_MODEL,
+        "TRACELENS_ROOT": "/opt/tracelens",
+    }
+    captured = capsys.readouterr()
+    assert captured.out == "", "stdout carries the session directory alone"
+    assert f"loaded 4 missing var(s) from {operator_env / '.env'}" in captured.err
+
+
+@pytest.mark.parametrize(
+    "command",
+    [["run", *WORKLOAD_ARGS], ["run", "--resume", "SESSION"], ["final-only", "SESSION"], ["conc-sweep", "SESSION"]],
+    ids=["run", "resume", "final-only", "conc-sweep"],
+)
+def test_every_local_command_reads_the_operator_environment_before_anything_else(
+    command: list[str],
+    operator_env: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A kernel-agent env file another account can write is refused before the session directory is even read."""
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+    kernel_env = _private_file(operator_env / "kernel-agent.env.sh", "export TRACELENS_ROOT=/opt/tracelens\n")
+    kernel_env.chmod(0o620)
+    monkeypatch.setenv("KERNEL_AGENT_ENV", str(kernel_env))
+    argv = [str(tmp_path / "no-such-session") if word == "SESSION" else word for word in command]
+
+    assert cli.main(argv) == cli.EXIT_FAILED
+
+    captured = capsys.readouterr()
+    assert f"cannot run a session, Preflight: ERROR — refusing the kernel-agent env file {kernel_env}" in captured.err
+    assert captured.out == ""
+    assert not any(tmp_path.iterdir())
+
+
+def test_a_hosted_run_reads_no_dotenv(operator_env: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A host injects the hosted run's environment; the checkout's .env is not the run's."""
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    _private_file(operator_env / ".env", "GITHUB_TOKEN=gh-token\n")
+    monkeypatch.setattr(cli, "hosted_run", lambda: 0)
+
+    assert cli.main(["hosted", "run"]) == 0
+
+    assert "GITHUB_TOKEN" not in os.environ
+
+
+@pytest.mark.parametrize(
+    ("environment", "catalog", "said"),
+    [
+        (
+            {"OPENAI_BASE_URL": "https://gateway.invalid/v1"},
+            GATEWAY_CATALOG,
+            "Conflicting LLM credentials: OPENAI_BASE_URL is set without an OPENAI_API_KEY",
+        ),
+        ({"ANTHROPIC_API_KEY": None}, GATEWAY_CATALOG, "Missing required credential(s)"),
+        (
+            {"CLAUDE_MODEL": "claude-unlisted"},
+            GATEWAY_CATALOG,
+            "the gateway's model catalog does not list the model 'claude-unlisted'",
+        ),
+        ({}, None, "the gateway's model catalog cannot be read"),
+    ],
+    ids=["cross-provider-pairing", "no-credential", "model-not-in-catalog", "catalog-unreadable"],
+)
+@pytest.mark.usefixtures("ready_environment")
+def test_llm_access_the_gateway_would_refuse_fails_before_anything_is_created(
+    environment: dict[str, str | None],
+    catalog: frozenset[str] | None,
+    said: str,
+    agent_cli: list[RunSettings],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+    for name, value in environment.items():
+        if value is None:
+            monkeypatch.delenv(name)
+        else:
+            monkeypatch.setenv(name, value)
+    monkeypatch.setattr(model_catalog, "_probe_llm_catalog", lambda **_: None if catalog is None else set(catalog))
+
+    assert cli.main(["run", *WORKLOAD_ARGS]) == cli.EXIT_FAILED
+
+    captured = capsys.readouterr()
+    assert "cannot run a session" in captured.err and said in captured.err
+    assert captured.out == ""
+    assert agent_cli == [] and not any(tmp_path.iterdir())
+
+
+@pytest.mark.usefixtures("ready_environment")
+def test_a_claude_session_on_a_subscription_token_asks_no_other_sides_catalog(
+    agent_cli: list[RunSettings], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A subscription token authenticates no catalog request, and the OpenAI side's catalog is not the one the Claude
+    CLI is served from: an OpenAI key beside the token must not get the session refused for a Claude model the OpenAI
+    side does not list."""
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat01-test")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-openai-test")
+    monkeypatch.setattr(model_catalog, "_probe_llm_catalog", lambda **_: {"gpt-5"})
+
+    assert cli.main(["run", *WORKLOAD_ARGS]) == 0
+
+    assert len(agent_cli) == 1
+
+
 @pytest.mark.usefixtures("ready_environment")
 def test_a_ready_environment_with_an_experience_kb_starts_its_service_before_the_session_runs(
     agent_cli: list[RunSettings], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1222,8 +1400,8 @@ def test_a_canonical_measurement_that_cannot_be_taken_fails_like_the_other_start
 
     captured = capsys.readouterr()
     assert (
-        captured.err
-        == f"{cli_options.PROG}: cannot run a session, the canonical measurement cannot be taken: {refusal}\n"
+        captured.err.splitlines()[-1]
+        == f"{cli_options.PROG}: cannot run a session, the canonical measurement cannot be taken: {refusal}"
     )
     session_dir = Path(captured.out.splitlines()[0])
     assert session_dir.is_dir() and tmp_path in session_dir.parents
@@ -1370,6 +1548,7 @@ def test_a_session_whose_operator_names_the_deepseek_harness_runs_its_specialist
     monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
     monkeypatch.setenv(AGENT_BACKEND_ENV, "deepseek")
     monkeypatch.setattr(llm_config, "deepseek_harness_sdk_installed", lambda: True)
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
     monkeypatch.setenv("OPENAI_BASE_URL", "https://gateway.invalid/v1")
     monkeypatch.setenv("OPENAI_API_KEY", "dummy")
     monkeypatch.delenv("DSH_MODEL", raising=False)
