@@ -103,6 +103,29 @@ def test_build_sglang_cmd_autofills_the_attention_dp_size_for_dp_lm_head():
     assert "--dp-size" not in cmd and "--enable-dp-attention" not in cmd
 
 
+@pytest.mark.parametrize(
+    ("extra_args", "size"),
+    [
+        ("--enable-dp-attention", "8"),
+        ("--enable-dp-attention --enable-dp-lm-head", "8"),
+        ("--dp-size 8 --enable-dp-attention --enable-dp-lm-head", "8"),
+        ("--enable-dp-attention --dp-size=4", "4"),
+        ("--data-parallel-size 2 --enable-dp-attention", "2"),
+        ("--enable-dp-attention --attn-dp-size 4", "4"),
+    ],
+)
+def test_build_sglang_cmd_rewrites_the_pre_1_0_dp_attention_spelling(extra_args, size):
+    cmd = _sglang_cmd(extra_args)
+    assert cmd.count("--attn-dp-size") == 1 and cmd[cmd.index("--attn-dp-size") + 1] == size
+    assert "--enable-dp-attention" not in cmd and "--dp-size" not in cmd and "--data-parallel-size" not in cmd
+    assert "--enable-dp-lm-head" in cmd or "lm-head" not in extra_args
+
+
+def test_build_sglang_cmd_keeps_a_dp_size_that_is_not_dp_attention():
+    cmd = _sglang_cmd("--dp-size 2")
+    assert cmd[cmd.index("--dp-size") + 1] == "2" and "--attn-dp-size" not in cmd
+
+
 @pytest.mark.parametrize("spelling", ["--attn-dp-size", "--attention-data-parallel-size"])
 def test_build_sglang_cmd_respects_an_explicit_attention_dp_size(spelling):
     cmd = _sglang_cmd(f"--enable-dp-lm-head {spelling} 4")

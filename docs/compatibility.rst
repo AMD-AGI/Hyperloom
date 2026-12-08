@@ -70,6 +70,10 @@ The following table lists the minimum requirements for running Hyperloom.
   no default launch row for its architecture, the framework starts from its
   untuned fallback launch.
 
+  Multi-node SGLang launches that run DP attention pass ``--attn-dp-size``,
+  which is a command-line flag from SGLang 0.5.22; on 0.5.14 to 0.5.21 they need
+  a newer image.
+
 Component support matrix
 ========================
 

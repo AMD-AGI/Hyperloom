@@ -417,9 +417,13 @@ def normalize_argv(argv: Sequence[str]) -> tuple[str, ...]:
 
 
 __all__ = [
+    "ATTENTION_DP_SIZE_FLAG",
+    "DP_ATTENTION_SWITCH",
+    "SGLANG_ATTENTION_DP_FLAGS",
     "SPECULATIVE_CONFIG_FLAG",
     "SPECULATIVE_CONFIG_KEY_PREFIX",
     "argv_flag_occurrences",
+    "attention_dp_size",
     "canonical_flag_name",
     "compact_json_server_args",
     "flag_occurrences",

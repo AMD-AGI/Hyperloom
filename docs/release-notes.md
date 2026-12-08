@@ -333,10 +333,12 @@ it.
   rejects `--disable-cuda-graph` and `--enable-dp-attention` at launch, so
   Hyperloom switches the graphs off with `--disable-decode-cuda-graph
   --disable-prefill-cuda-graph` and runs DP attention with `--attn-dp-size`
-  (the PD default table and the multi-node launcher compose it from the role's
-  TP). Upgrade note: move from `v0.5.23-rocm10-*-20261111` to
-  `v1.0.0-rocm10-*-20261206`, and replace `--enable-dp-attention` in your own
-  server args with `--attn-dp-size <n>`.
+  (the PD default table composes it from the role's TP, and the infera engine
+  launcher rewrites `--dp-size N --enable-dp-attention` to `--attn-dp-size N`;
+  it needs SGLang 0.5.22 or later). Upgrade note: move from
+  `v0.5.23-rocm10-*-20261111` to `v1.0.0-rocm10-*-20261206`, and replace
+  `--enable-dp-attention` in server args you pass to any other launcher with
+  `--attn-dp-size <n>`.
 
 ## Hyperloom 1.2.1 release
 
