@@ -243,6 +243,11 @@ fields of that earlier block; its header does not: `concs` and `concs_source`
 replace `concs_requested`, the budget keys, `was_skipped` and the report paths
 are gone, `estimated_sec` and `cancel_reason` are new, and `status` is one of
 `in_progress`, `succeeded`, `partial`, `failed`, `skipped` or `cancelled`.
+A multi-branch sweep whose FINAL chose no commit beside the root that gained
+sweeps the root alone: `status` is judged on the baseline points, the
+`optimized` arm is `{"commit": null, "points": [], "skip_reason":
+"no_optimization"}`, `comparison` is empty and the `summary` pairs are 0. Only a
+session that closed with no FINAL reports the whole sweep `skipped`.
 
 A multi-branch breakdown carries it the same way, from
 `MB-reports/conc_sweep_summary.json`, and its arms differ in shape: a

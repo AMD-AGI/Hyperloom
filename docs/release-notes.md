@@ -22,6 +22,15 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **A conc sweep with no gaining commit sweeps the root alone.** When FINAL
+  chose the root, chose nothing or chose a commit that did not gain, the sweep
+  after CLOSE no longer reports `skipped`/`no_optimization`: it measures the
+  root over the same points, and the summary's `optimized` arm reads
+  `{"commit": null, "points": [], "skip_reason": "no_optimization"}` with no
+  pairs compared. A session that closed with no FINAL is still skipped. With
+  the sweep on by default, each such session now runs one baseline sweep. See
+  [Upgrade](reference/upgrade.md).
+
 - **Hyperloom's own trace digest analyses every profile; TraceLens is
   optional.** No session needs TraceLens, and no profile round patches the
   framework. The digest reads the profile's trace in process, with no model,

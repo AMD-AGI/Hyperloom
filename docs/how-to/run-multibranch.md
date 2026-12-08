@@ -293,13 +293,16 @@ tree that wrote it.
 `run` (on by default; `--no-enable-conc-sweep`, hosted `multibranch.conc_sweep: false`, turns it off) sweeps the closed session's root and the commit
 FINAL chose once CLOSE has run, apart from `--max-hours` and `--max-gpu-hours`; `conc-sweep SESSION_DIR` runs the same
 sweep by hand, measured on this machine, and takes `--conc-sweep-concs` and `--conc-sweep-parallel` in place of the
-session's own. It runs only when FINAL chose a commit other than the root whose reproduction gained over the baseline.
+session's own. The commit FINAL chose is swept only when it is not the root and its reproduction gained over the
+baseline; when FINAL chose the root, chose nothing or chose a commit that did not gain, the root alone is swept, and
+the summary's `optimized` arm reads `{"commit": null, "points": [], "skip_reason": "no_optimization"}` with an
+empty `comparison`. A session that closed with no FINAL (no baseline) is not swept (`skipped`, `no_optimization`).
 The points are `--conc-sweep-concs C1,C2,...` when given (hosted: `multibranch.conc_sweep_concs`), else every
 concurrency the InferenceX recipe of the frozen base publishes for the workload, with `--conc` among them; a
 `--reference-script` base needs them given. Each point is seeded with the recipe's own launch at its concurrency
 (the nearest higher one the recipe publishes, else its highest), under what the commit changes of the session's
 launch, its request cap
-included even below its concurrency, as InferenceX measures it. The tests run a concurrency's baseline and commit point together, `--conc-sweep-parallel N` of them at
+included even below its concurrency, as InferenceX measures it. The tests run a concurrency's baseline and commit point together (where both arms run), `--conc-sweep-parallel N` of them at
 once (hosted: `multibranch.conc_sweep_parallel`; 2 by default, 1 for one at a time), within `--max-parallel-tests`.
 An AgentX point is a test of its own; an InferenceX arm is one sweep test over the points that launch alike, whose
 timeout scales with them. The tests are session measurements of the commits as they are: no accuracy and no checks.
@@ -307,7 +310,8 @@ timeout scales with them. The tests are session measurements of the commits as t
 The sweep logs its estimated length (each point priced as the session's longest root test) and, hosted, how long it
 has: a point that would end past the grant's tests' end is not started and reads `skipped_budget`. It writes
 `MB-reports/conc_sweep_summary.json`, `conc_sweep_raw.csv` and `conc_sweep_curve.png`, the summary after every test,
-with `status` `succeeded`, `partial`, `failed`, `skipped` or `cancelled` (a stop signal; the measured points stay), and
+with `status` `succeeded`, `partial`, `failed`, `skipped` or `cancelled` (a stop signal; the measured points stay;
+a root-only sweep is judged on its baseline points), and
 carries the summary each time as `conc_sweep_summary` in `MB-reports/session_breakdown.json`; its header adds the image the tests ran (`run_image`) beside the base's. A base frozen before it recorded its per-concurrency
 launches is skipped (`no_source_launches`) until they are backfilled (see the single-lineage
 [optimize guide](optimize.md#sweep-concurrency-after-the-session)). A

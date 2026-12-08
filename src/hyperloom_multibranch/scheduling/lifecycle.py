@@ -427,9 +427,9 @@ class Session:
         return await self._run_and_close(work, ending, budget, hard_stop)
 
     async def conc_sweep(self, plan: SweepPlan, deadline_unix: float | None = None) -> dict[str, Any]:
-        """Sweep the closed session's root and the commit FINAL chose over ``plan``'s points on this session's toolbox,
-        which takes up and withdraws what an earlier run left in its log first; a stop signal ends the sweep, and the
-        toolbox is released however it ends."""
+        """Sweep the closed session's root, and the commit FINAL chose where ``plan`` names one, over ``plan``'s points
+        on this session's toolbox, which takes up and withdraws what an earlier run left in its log first; a stop signal
+        ends the sweep, and the toolbox is released however it ends."""
 
         baseline = await self._blackboard.baseline()
         longest = longest_root_test_seconds(await self._blackboard.snapshot()) or 0.0
