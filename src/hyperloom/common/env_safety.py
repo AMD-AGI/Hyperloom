@@ -195,6 +195,9 @@ DOTENV_EXACT_ALLOWLIST: frozenset[str] = frozenset(
         "DSH_MODEL",
         "FRAMEWORK",
         "GEAK_CLAUDE_MODEL",
+        # The pull-request search's token, either spelling the GitHub CLI reads.
+        "GH_TOKEN",
+        "GITHUB_TOKEN",
         "HIP_PATH",
         "HF_DATASETS_OFFLINE",
         "HF_HOME",
@@ -209,7 +212,11 @@ DOTENV_EXACT_ALLOWLIST: frozenset[str] = frozenset(
         "HYPERLOOM_WHEEL_REPO",
         "HYPERLOOM_WHEEL_TAG",
         "INFERENCE_OPTIMIZER_FORCE_PYTHON",
+        # The Recipe KB: its service and token, or the root of a local one.
+        "KB_STORE_TOKEN",
+        "KB_STORE_URL",
         "KERNEL_OPT_BACKEND_ORDER",
+        "KNOWLEDGE_LOCAL_ROOT",
         "OPENAI_API_KEY",
         "OPENAI_BASE_URL",
         "OPENAI_CUSTOM_HEADERS",
