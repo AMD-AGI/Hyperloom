@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import os
 
 import pytest
 
@@ -42,7 +41,8 @@ def _prepare_run(
         monkeypatch.setenv(name, value)
 
     def preflight(_args):
-        os.environ.update(preflight_sets or {})
+        for name, value in (preflight_sets or {}).items():
+            monkeypatch.setenv(name, value)
         return ("", "")
 
     def checked(backend):
@@ -61,10 +61,6 @@ def _prepare_run(
     )
     monkeypatch.setattr(cli, "_start_experience_kb", lambda: None)
     monkeypatch.setattr(cli, "_preflight_agentx_backend", lambda _args: None)
-    # Registered so teardown removes what the stub preflight writes to os.environ.
-    for name in preflight_sets or {}:
-        monkeypatch.delenv(name, raising=False)
-
     asyncio.run(cli._prepare_run(argparse.Namespace(resume_from="session")))
 
 
