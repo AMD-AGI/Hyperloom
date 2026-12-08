@@ -11,7 +11,6 @@ import errno
 import importlib.metadata
 import json
 import os
-import re
 import shutil
 import subprocess
 import tempfile
@@ -24,8 +23,8 @@ from typing import Any, Sequence
 
 from hyperloom_common.coerce import to_int
 from hyperloom_common.llm.llm_attribution import inject_env as inject_attribution_env
-from hyperloom_common.llm.llm_config import LLMConfigError, resolve_openai_client_config
-from hyperloom_common.llm.llm_headers import parse_unexpanded_headers
+from hyperloom_common.llm.codex_provider import CodexProviderConfig, codex_provider_config
+from hyperloom_common.llm.llm_config import LLMConfigError
 from hyperloom_common.llm.token_usage import uncached_input_tokens
 
 # Name Codex records the gateway under in its own TOML config.
@@ -41,11 +40,6 @@ _SHELL_TOOL_OFF_OVERRIDE = "features.shell_tool=false"
 
 _CLIENT_NAME = "hyperloom"
 _CLIENT_TITLE = "Hyperloom"
-
-# TOML bare-key charset.
-_TOML_BARE_KEY_RE = re.compile(r"^[A-Za-z0-9_-]+$")
-_EXACT_ENV_REF_RE = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$")
-_PRIVATE_HEADER_ENV_PREFIX = "HYPERLOOM_CODEX_HTTP_HEADER_"
 
 # Sandbox preset selector.
 CODEX_SANDBOX_MODE_ENV = "HYPERLOOM_CODEX_SANDBOX_MODE"
@@ -104,14 +98,6 @@ class CodexSessionResult:
     error: str = ""
 
 
-@dataclass(frozen=True)
-class CodexProviderConfig:
-    """Secret-safe provider settings resolved for one Codex child process."""
-
-    overrides: tuple[str, ...]
-    env_additions: tuple[tuple[str, str], ...] = field(default=(), repr=False)
-
-
 def _effective_env(env: Mapping[str, str] | None = None) -> dict[str, str]:
     """Overlay caller values on the process environment exactly once."""
     effective = os.environ.copy()
@@ -140,27 +126,6 @@ def codex_sdk_version() -> str:
         return ""
 
 
-def _toml_string(value: str) -> str:
-    """Encode a TOML basic string for one Codex ``-c key=value`` override."""
-    return json.dumps(value)
-
-
-def _private_header_env_name(
-    index: int,
-    *,
-    source: Mapping[str, str],
-    additions: Mapping[str, str],
-) -> str:
-    """Return a generated child-only variable name that cannot overwrite input."""
-    base = f"{_PRIVATE_HEADER_ENV_PREFIX}{index}"
-    candidate = base
-    suffix = 1
-    while candidate in source or candidate in additions:
-        candidate = f"{base}_{suffix}"
-        suffix += 1
-    return candidate
-
-
 def resolve_codex_provider_config(*, env: dict[str, str] | None = None) -> CodexProviderConfig:
     """Resolve env-backed ``model_providers`` settings for the Codex gateway."""
     return _resolve_codex_provider_config(_effective_env(env))
@@ -169,39 +134,9 @@ def resolve_codex_provider_config(*, env: dict[str, str] | None = None) -> Codex
 def _resolve_codex_provider_config(source: Mapping[str, str]) -> CodexProviderConfig:
     """Resolve provider config from one already-effective environment."""
     try:
-        config = resolve_openai_client_config(env=dict(source))
+        return codex_provider_config(source, provider=CODEX_PROVIDER_NAME)
     except LLMConfigError as exc:
-        raise CodexSessionUnavailableError(f"Codex gateway credential is missing: {exc}") from exc
-    if not config.base_url:
-        raise CodexSessionUnavailableError(
-            "OPENAI_BASE_URL is not set; Codex needs an explicit OpenAI-compatible gateway base URL"
-        )
-
-    if not (source.get("OPENAI_API_KEY") or "").strip():
-        raise CodexSessionUnavailableError("OPENAI_API_KEY is not set in env; Codex cannot authenticate")
-    provider = CODEX_PROVIDER_NAME
-    overrides = [
-        f"model_provider={_toml_string(provider)}",
-        f"model_providers.{provider}.name={_toml_string(provider)}",
-        f"model_providers.{provider}.base_url={_toml_string(config.base_url)}",
-        f"model_providers.{provider}.wire_api={_toml_string('responses')}",
-        f"model_providers.{provider}.env_key={_toml_string('OPENAI_API_KEY')}",
-    ]
-    raw_headers = parse_unexpanded_headers(source.get(config.headers_env))
-    env_additions: dict[str, str] = {}
-    for index, (header, value) in enumerate(config.default_headers.items()):
-        if not _TOML_BARE_KEY_RE.match(header):
-            raise CodexSessionUnavailableError(f"gateway header name {header!r} is not a valid Codex config key")
-        raw_value = raw_headers.get(header, "")
-        env_reference = _EXACT_ENV_REF_RE.fullmatch(raw_value)
-        referenced_name = env_reference.group(1) if env_reference is not None else ""
-        if referenced_name and source.get(referenced_name) == value:
-            header_env_name = referenced_name
-        else:
-            header_env_name = _private_header_env_name(index, source=source, additions=env_additions)
-            env_additions[header_env_name] = value
-        overrides.append(f"model_providers.{provider}.env_http_headers.{header}={_toml_string(header_env_name)}")
-    return CodexProviderConfig(overrides=tuple(overrides), env_additions=tuple(env_additions.items()))
+        raise CodexSessionUnavailableError(f"Codex gateway is not configured: {exc}") from exc
 
 
 def _writable_root_overrides(writable_roots: Sequence[Path]) -> tuple[str, ...]:
@@ -752,7 +687,6 @@ __all__ = [
     "CODEX_SANDBOX_MODES",
     "CODEX_SANDBOX_MODE_ENV",
     "CodexHomeCleanupError",
-    "CodexProviderConfig",
     "CodexSession",
     "CodexSessionConfig",
     "CodexSessionError",

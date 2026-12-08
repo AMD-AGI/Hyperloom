@@ -41,10 +41,15 @@ _PROVIDER_ENV_KEYS: tuple[str, ...] = (
     "OPENAI_CUSTOM_HEADERS",
 )
 
-_OPENAI_ENV: dict[str, str] = {
-    "OPENAI_BASE_URL": "https://gateway.invalid/Unified/v1",
+# The harness speaks the Anthropic Messages protocol, so it is configured on the Anthropic side, normalized as the
+# Claude side is; an OpenAI side beside it is not read.
+_GATEWAY_ENV: dict[str, str] = {
+    "ANTHROPIC_BASE_URL": "https://gateway.invalid/Unified/v1",
+    "ANTHROPIC_API_KEY": "anthropic-side-key",
+    "OPENAI_BASE_URL": "https://other.invalid/v1",
     "OPENAI_API_KEY": "openai-side-key",
 }
+_MESSAGES_ROOT = "https://gateway.invalid/Unified"
 
 _DONE_PAYLOAD: dict[str, object] = {
     "gap_canonical_id": "gap.test.example",
@@ -244,7 +249,7 @@ async def test_a_deepseek_selection_runs_the_specialist_on_the_dsh_cli(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Selecting the harness spawns ``dsh`` headless and harvests its session log like the other CLIs."""
-    _pin_provider_env(monkeypatch, _OPENAI_ENV)
+    _pin_provider_env(monkeypatch, _GATEWAY_ENV)
     dsh = _fake_dsh(
         tmp_path,
         sessions=[("ws/session-0", _ROOT_SESSION), ("ws/session-1", _CHILD_SESSION)],
@@ -268,8 +273,8 @@ async def test_a_deepseek_selection_runs_the_specialist_on_the_dsh_cli(
         "DSH_HOME": str(workspace / ".dsh"),
         "DSH_PERMISSION_MODE": "danger-full-access",
         "DSH_TELEMETRY_MODE": "DISABLED",
-        "DEEPSEEK_BASE_URL": _OPENAI_ENV["OPENAI_BASE_URL"],
-        "DEEPSEEK_API_KEY": _OPENAI_ENV["OPENAI_API_KEY"],
+        "DEEPSEEK_BASE_URL": _MESSAGES_ROOT,
+        "DEEPSEEK_API_KEY": _GATEWAY_ENV["ANTHROPIC_API_KEY"],
     }
     rows = _patch_rows(record["patch"])
     assert rows["agent-default-model"]["config"] == {"provider": "gateway", "model": "deepseek-v4-flash"}
@@ -313,7 +318,7 @@ async def test_a_dsh_run_that_writes_only_its_session_log_is_not_reaped_as_stale
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """dsh prints only its final message, so its step records are the only sign it is working."""
-    _pin_provider_env(monkeypatch, _OPENAI_ENV)
+    _pin_provider_env(monkeypatch, _GATEWAY_ENV)
     dsh = tmp_path / "bin" / "dsh"
     dsh.parent.mkdir(parents=True)
     dsh.write_text(_SILENT_DSH.format(python=sys.executable, done=repr(_DONE_PAYLOAD)), encoding="utf-8")
@@ -331,7 +336,7 @@ async def test_a_failed_dsh_turn_reaches_the_task_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A provider failure the harness records on ``turn/end`` is the task's error, not a bare exit code."""
-    _pin_provider_env(monkeypatch, _OPENAI_ENV)
+    _pin_provider_env(monkeypatch, _GATEWAY_ENV)
     failed = _session_rows(
         depth=0,
         rows=[
@@ -358,7 +363,7 @@ async def test_a_user_prompt_beyond_the_argv_limit_fails_the_task(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """``dsh`` headless reads its task only from argv, which the kernel caps per argument."""
-    _pin_provider_env(monkeypatch, _OPENAI_ENV)
+    _pin_provider_env(monkeypatch, _GATEWAY_ENV)
     monkeypatch.setattr(sp.subprocess, "Popen", lambda *_a, **_k: pytest.fail("an oversized task must not spawn"))
 
     result = await _run(_dispatcher(_fake_dsh(tmp_path, sessions=[])), tmp_path, user_prompt="x" * 131072)
@@ -373,7 +378,7 @@ async def test_a_missing_dsh_cli_fails_the_task(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _pin_provider_env(monkeypatch, _OPENAI_ENV)
+    _pin_provider_env(monkeypatch, _GATEWAY_ENV)
     monkeypatch.setattr(sp, "resolve_dsh_executable", lambda explicit="": "")
     monkeypatch.setattr(sp.subprocess, "Popen", lambda *_a, **_k: pytest.fail("no dsh means no spawn"))
 
@@ -394,7 +399,7 @@ async def test_an_unconfigured_gateway_fails_the_dsh_task(
     result = await _run(_dispatcher(_fake_dsh(tmp_path, sessions=[])), tmp_path)
 
     assert result.done_payload is None
-    assert "OPENAI_BASE_URL" in (result.error or "")
+    assert "ANTHROPIC_API_KEY" in (result.error or "")
 
 
 def test_mcp_servers_become_dsh_client_rows_without_their_secrets(
@@ -402,7 +407,7 @@ def test_mcp_servers_become_dsh_client_rows_without_their_secrets(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The Claude-style MCP config the CLI generates is wired into dsh; secret values stay in the child env."""
-    _pin_provider_env(monkeypatch, _OPENAI_ENV)
+    _pin_provider_env(monkeypatch, _GATEWAY_ENV)
     mcp_config = tmp_path / "mcp.json"
     mcp_config.write_text(
         json.dumps(
@@ -430,7 +435,7 @@ def test_mcp_servers_become_dsh_client_rows_without_their_secrets(
         user_prompt="usr",
     )
 
-    launch = dsh_launch.build_dsh_launch(request, dict(_OPENAI_ENV))
+    launch = dsh_launch.build_dsh_launch(request, dict(_GATEWAY_ENV))
     cmd, env_additions = launch.cmd, launch.env_additions
 
     patch = Path(cmd[cmd.index("--patch") + 1]).read_text(encoding="utf-8")
@@ -463,13 +468,13 @@ def test_the_output_token_cap_reaches_the_dsh_specialist_patch(
     raw: str | None, cap: int | None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A routed model whose output limit is below the harness default needs the cap on every request."""
-    _pin_provider_env(monkeypatch, _OPENAI_ENV)
+    _pin_provider_env(monkeypatch, _GATEWAY_ENV)
     if raw is None:
         monkeypatch.delenv("HYPERLOOM_DSH_MAX_TOKENS", raising=False)
     else:
         monkeypatch.setenv("HYPERLOOM_DSH_MAX_TOKENS", raw)
 
-    launch = dsh_launch.build_dsh_launch(_dsh_request(tmp_path), dict(_OPENAI_ENV))
+    launch = dsh_launch.build_dsh_launch(_dsh_request(tmp_path), dict(_GATEWAY_ENV))
 
     patch = Path(launch.cmd[launch.cmd.index("--patch") + 1]).read_text(encoding="utf-8")
     assert _gateway_model(patch).get("maxTokens") == cap
@@ -479,9 +484,9 @@ def test_the_dsh_specialist_reaches_the_gateway_over_the_anthropic_messages_prot
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The gateway answers with ``redacted_thinking`` blocks; only the pi-ai adapter replays them."""
-    _pin_provider_env(monkeypatch, _OPENAI_ENV)
+    _pin_provider_env(monkeypatch, _GATEWAY_ENV)
 
-    launch = dsh_launch.build_dsh_launch(_dsh_request(tmp_path), dict(_OPENAI_ENV))
+    launch = dsh_launch.build_dsh_launch(_dsh_request(tmp_path), dict(_GATEWAY_ENV))
 
     patch = Path(launch.cmd[launch.cmd.index("--patch") + 1]).read_text(encoding="utf-8")
     rows = _patch_rows(patch)
@@ -501,11 +506,11 @@ def test_the_dsh_specialist_reaches_the_gateway_over_the_anthropic_messages_prot
 def test_an_invalid_output_token_cap_fails_the_dsh_task(
     raw: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _pin_provider_env(monkeypatch, _OPENAI_ENV)
+    _pin_provider_env(monkeypatch, _GATEWAY_ENV)
     monkeypatch.setenv("HYPERLOOM_DSH_MAX_TOKENS", raw)
 
     with pytest.raises(SpecialistAgentUnavailableError, match="HYPERLOOM_DSH_MAX_TOKENS"):
-        dsh_launch.build_dsh_launch(_dsh_request(tmp_path), dict(_OPENAI_ENV))
+        dsh_launch.build_dsh_launch(_dsh_request(tmp_path), dict(_GATEWAY_ENV))
 
 
 def _start_harness(tmp_path: Path, env: dict[str, str], **launch: Any) -> tuple[dict[str, Any], str]:
@@ -540,7 +545,7 @@ def _start_harness(tmp_path: Path, env: dict[str, str], **launch: Any) -> tuple[
 
 def test_the_harness_runtime_is_routed_to_the_gateway_over_the_anthropic_messages_protocol(tmp_path: Path) -> None:
     seen, text = _start_harness(
-        tmp_path, {"DEEPSEEK_BASE_URL": "https://gateway.invalid/Unified/v1", "DEEPSEEK_API_KEY": "gateway-key"}
+        tmp_path, {"DEEPSEEK_BASE_URL": "https://gateway.invalid/Unified", "DEEPSEEK_API_KEY": "gateway-key"}
     )
 
     assert seen["provider"] == "gateway"
@@ -576,7 +581,7 @@ def test_a_runtime_boots_the_profile_and_the_patches_its_launch_names_over_its_o
 
 
 #: The gateway a conversation's runtime is started with, as the environment of its launcher names it.
-_SESSION_GATEWAY = {"OPENAI_BASE_URL": "https://gateway.invalid/v1", "OPENAI_API_KEY": "gateway-key"}
+_SESSION_GATEWAY = {"ANTHROPIC_BASE_URL": "https://gateway.invalid", "ANTHROPIC_API_KEY": "gateway-key"}
 
 
 def test_a_conversation_s_home_keeps_the_sessions_a_later_process_resumes(tmp_path: Path) -> None:
@@ -599,7 +604,7 @@ def test_a_conversation_s_home_keeps_the_sessions_a_later_process_resumes(tmp_pa
     assert rows["tool-ask-user"]["disabled"] is True
     # The patch is laid over the runtime's own, so it declares the gateway route again, with the same cap.
     assert _gateway_model(text)["maxTokens"] == 64000
-    with pytest.raises(SpecialistAgentUnavailableError, match="OPENAI_BASE_URL"):
+    with pytest.raises(SpecialistAgentUnavailableError, match="ANTHROPIC_API_KEY"):
         dsh_launch.prepare_session_home(request, {})
 
 
@@ -684,7 +689,7 @@ def test_the_specialist_executor_pins_the_dsh_cli_for_a_deepseek_selection(
     import hyperloom.orchestrator.specialists.runner as runner_mod
     from hyperloom.inference_optimizer.cli.executors import _build_specialist_executor
 
-    _pin_provider_env(monkeypatch, _OPENAI_ENV)
+    _pin_provider_env(monkeypatch, _GATEWAY_ENV)
     _select_deepseek(monkeypatch)
     monkeypatch.setattr(sp, "resolve_dsh_executable", lambda explicit="": "/opt/venv/bin/dsh")
     captured: dict[str, Any] = {}
@@ -715,7 +720,7 @@ def test_the_specialist_executor_refuses_to_start_without_a_dsh_cli(
 ) -> None:
     from hyperloom.inference_optimizer.cli.executors import _build_specialist_executor
 
-    _pin_provider_env(monkeypatch, _OPENAI_ENV)
+    _pin_provider_env(monkeypatch, _GATEWAY_ENV)
     _select_deepseek(monkeypatch)
     monkeypatch.setattr(sp, "resolve_dsh_executable", lambda explicit="": "")
     args = argparse.Namespace(

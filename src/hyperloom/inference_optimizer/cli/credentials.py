@@ -20,6 +20,7 @@ from hyperloom_common.llm.llm_config import (
     credential_shape_conflict,
     has_anthropic_credential,
     has_usable_provider_side,
+    normalize_anthropic_base_url,
 )
 
 from .preflight_env import _resolve_dotenv_file
@@ -64,10 +65,19 @@ def _resolve_llm_endpoints() -> tuple[str, str]:
     return anthropic_url, openai_url
 
 
+def write_claude_config() -> None:
+    """Point ``~/.claude/config.json`` at the Anthropic side this environment configures.
+
+    The one writer of that file: preflight runs it, and so does ``install_kernel_tools.sh``.
+    """
+    _reset_claude_config_to_upstream(anthropic_synthesizable_key(), _resolve_llm_endpoints()[0])
+
+
 def _reset_claude_config_to_upstream(primary_api_key: str, anthropic_base_url: str) -> None:
     """Point ``~/.claude/config.json`` ``customApiUrl`` at the upstream gateway."""
     import json as _json
 
+    anthropic_base_url = normalize_anthropic_base_url(anthropic_base_url)
     if not anthropic_base_url:
         return
     oauth_token = os.environ.get(CLAUDE_OAUTH_TOKEN_ENV, "").strip()
@@ -75,14 +85,14 @@ def _reset_claude_config_to_upstream(primary_api_key: str, anthropic_base_url: s
         # primaryApiKey is an API-credits credential; persisting the subscription token here would move the run off
         # the Max/Pro plan onto API billing.
         print(
-            "Preflight: refusing to write CLAUDE_CODE_OAUTH_TOKEN into "
+            "Refusing to write CLAUDE_CODE_OAUTH_TOKEN into "
             "~/.claude/config.json primaryApiKey (subscription credential)"
         )
         primary_api_key = ""
     if oauth_token and not anthropic_synthesizable_key():
         # Subscription mode: the token is only valid against Anthropic itself, so writing customApiUrl would point the
         # CLI away from the endpoint that accepts it.
-        print("Preflight: subscription token in use; ~/.claude/config.json left alone")
+        print("Subscription token in use; ~/.claude/config.json left alone")
         return
     claude_config_path = Path.home() / ".claude" / "config.json"
     config_data: dict = {}
@@ -93,7 +103,7 @@ def _reset_claude_config_to_upstream(primary_api_key: str, anthropic_base_url: s
             config_data = {}
         current_url = config_data.get("customApiUrl", "")
         if current_url == anthropic_base_url:
-            print("Preflight: ~/.claude/config.json already points at upstream")
+            print("~/.claude/config.json already points at upstream")
             return
 
     config_data.setdefault("theme", "dark")
@@ -109,7 +119,7 @@ def _reset_claude_config_to_upstream(primary_api_key: str, anthropic_base_url: s
         encoding="utf-8",
     )
     claude_config_path.chmod(0o600)
-    print(f"Preflight: updated ~/.claude/config.json customApiUrl -> {anthropic_base_url}")
+    print(f"Updated ~/.claude/config.json customApiUrl -> {anthropic_base_url}")
 
 
 def _reject_cross_provider_pairing() -> None:

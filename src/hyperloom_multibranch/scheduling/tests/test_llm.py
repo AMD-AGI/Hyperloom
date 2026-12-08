@@ -37,13 +37,12 @@ MODEL = "claude-sonnet-5-5"
 CALL = SingleCall(MODEL)
 CHAT = SingleCall("gpt-5.6-sol", protocol=CHAT_COMPLETIONS)
 #: The harness's gateway beside a whole Anthropic configuration, which a session on the harness must not read.
-HARNESS_GATEWAY = {"OPENAI_BASE_URL": "https://gateway.invalid/v1", "OPENAI_API_KEY": "gateway-key"}
+OPENAI_SIDE = {"OPENAI_BASE_URL": "https://gateway.invalid/v1", "OPENAI_API_KEY": "gateway-key"}
 CLAUDE_SIDE = {
     "ANTHROPIC_BASE_URL": "https://claude.invalid",
     "ANTHROPIC_API_KEY": "claude-key",
     "CLAUDE_MODEL": "claude-opus-5-5",
 }
-GATEWAY_MESSAGES = {"ANTHROPIC_BASE_URL": "https://gateway.invalid", "ANTHROPIC_API_KEY": "gateway-key"}
 
 
 def _answering(monkeypatch: pytest.MonkeyPatch, usage: object) -> list[AnthropicCompletionRequest]:
@@ -208,28 +207,27 @@ async def test_a_bug_is_not_a_completion_failure(monkeypatch: pytest.MonkeyPatch
 def test_the_deepseek_harness_asks_its_single_questions_of_its_own_gateway_and_model() -> None:
     harness = BACKENDS["deepseek"]
 
-    assert harness.single_call({**HARNESS_GATEWAY, **CLAUDE_SIDE}) == SingleCall(
-        DEFAULT_DEEPSEEK_HARNESS_MODEL, GATEWAY_MESSAGES
-    )
-    assert harness.single_call({**HARNESS_GATEWAY, "DSH_MODEL": "deepseek-v4-pro"}).model == "deepseek-v4-pro"
+    assert harness.single_call({**OPENAI_SIDE, **CLAUDE_SIDE}) == SingleCall(DEFAULT_DEEPSEEK_HARNESS_MODEL)
+    assert harness.single_call({**CLAUDE_SIDE, "DSH_MODEL": "deepseek-v4-pro"}).model == "deepseek-v4-pro"
 
 
-def test_a_deepseek_harness_without_a_gateway_serves_no_single_question() -> None:
-    with pytest.raises(BackendUnavailable, match="cannot reach a model.*OPENAI_"):
-        BACKENDS["deepseek"].single_call({"CLAUDE_MODEL": "claude-opus-5-5"})
+def test_a_deepseek_harness_without_an_anthropic_side_serves_no_single_question() -> None:
+    """The harness speaks the Anthropic Messages protocol; an OpenAI side is no gateway for it."""
+    with pytest.raises(BackendUnavailable, match="cannot reach a model.*ANTHROPIC_"):
+        BACKENDS["deepseek"].single_call({**OPENAI_SIDE, "CLAUDE_MODEL": "claude-opus-5-5"})
 
 
 def test_claude_asks_its_single_questions_on_the_anthropic_line() -> None:
-    assert BACKENDS["claude"].single_call({**HARNESS_GATEWAY, **CLAUDE_SIDE}) == SingleCall("claude-opus-5-5")
+    assert BACKENDS["claude"].single_call({**OPENAI_SIDE, **CLAUDE_SIDE}) == SingleCall("claude-opus-5-5")
 
 
 def test_codex_asks_its_single_questions_of_its_own_model_over_chat_completions() -> None:
     codex = BACKENDS["codex"]
 
-    assert codex.single_call({**HARNESS_GATEWAY, **CLAUDE_SIDE}) == SingleCall(
+    assert codex.single_call({**OPENAI_SIDE, **CLAUDE_SIDE}) == SingleCall(
         DEFAULT_CODEX_MODEL, protocol=CHAT_COMPLETIONS
     )
-    assert codex.single_call({**HARNESS_GATEWAY, "CODEX_MODEL": "gpt-6-astra"}).model == "gpt-6-astra"
+    assert codex.single_call({**OPENAI_SIDE, "CODEX_MODEL": "gpt-6-astra"}).model == "gpt-6-astra"
 
 
 def test_a_codex_without_a_gateway_serves_no_single_question() -> None:
@@ -248,10 +246,10 @@ async def test_a_question_is_asked_where_its_call_says(monkeypatch: pytest.Monke
 
     monkeypatch.setattr(llm, "aanthropic_completion", transport)
 
-    for call in (BACKENDS["deepseek"].single_call(HARNESS_GATEWAY), CALL):
+    for call in (BACKENDS["deepseek"].single_call(CLAUDE_SIDE), CALL):
         await llm.anthropic_completion(call, component="c", operation="judge")("sys", "user")
 
-    assert sent == [(DEFAULT_DEEPSEEK_HARNESS_MODEL, GATEWAY_MESSAGES), (MODEL, None)]
+    assert sent == [(DEFAULT_DEEPSEEK_HARNESS_MODEL, None), (MODEL, None)]
 
 
 class _Client:

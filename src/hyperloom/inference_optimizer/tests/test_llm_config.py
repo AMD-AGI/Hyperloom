@@ -26,7 +26,6 @@ from hyperloom_common.llm.llm_config import (
     apply_reasoning_effort,
     build_http_timeout,
     claude_sdk_env_options,
-    derive_openai_base_url,
     get_anthropic_client,
     has_anthropic_side,
     has_openai_side,
@@ -99,16 +98,25 @@ def test_parse_custom_headers_expands_env_references():
     assert headers == {"Ocp-Apim-Subscription-Key": "ak-from-env"}
 
 
-def test_derive_openai_base_url_from_amd_anthropic_endpoint():
-    assert derive_openai_base_url("https://llm.example.invalid/anthropic") == "https://llm.example.invalid/Unified/v1"
+@pytest.mark.parametrize(
+    ("configured", "expected"),
+    [
+        ("https://llm-api.amd.com/Anthropic", "https://llm-api.amd.com/Anthropic"),
+        ("https://api.anthropic.com", "https://api.anthropic.com"),
+        # A LiteLLM proxy publishes its base with the version already on it.
+        ("https://gw.example/llm-proxy/v1", "https://gw.example/llm-proxy"),
+        ("https://gw.example/llm-proxy/v1/", "https://gw.example/llm-proxy"),
+        # The whole endpoint pasted out of a curl command.
+        ("https://gw.example/llm-proxy/v1/messages", "https://gw.example/llm-proxy"),
+    ],
+)
+def test_the_anthropic_base_url_loses_only_the_path_its_clients_append(configured, expected):
+    assert llm_config.normalize_anthropic_base_url(configured) == expected
+    assert llm_config.resolve_anthropic_base_url({"ANTHROPIC_BASE_URL": configured}) == expected
 
 
-def test_derive_openai_base_url_is_case_insensitive():
-    # AMD's default endpoint uses a capitalized "/Anthropic" segment (issue #929); match case-insensitively so the
-    # OpenAI base URL is still derived.
-    assert derive_openai_base_url("https://llm-api.amd.com/Anthropic") == "https://llm-api.amd.com/Unified/v1"
-    # A lowercase "/unified" segment is normalized to the canonical "/Unified/v1".
-    assert derive_openai_base_url("https://llm-api.amd.com/unified") == "https://llm-api.amd.com/Unified/v1"
+def test_an_unset_anthropic_base_url_is_anthropics_own():
+    assert llm_config.resolve_anthropic_base_url({}) == DEFAULT_ANTHROPIC_BASE_URL
 
 
 def test_openai_kwargs_reads_openai_custom_headers():
@@ -155,18 +163,10 @@ _CODEX_ONLY_ENV = {
 }
 
 
-def test_anthropic_only_deployment_resolves_through_derivation():
-    """No OpenAI-side config at all: derive the base URL, auth with the gateway token."""
-    kwargs = resolve_openai_client_config(env=dict(_ANTHROPIC_ONLY_ENV)).as_kwargs()
-    assert kwargs["base_url"] == "https://llm-api.amd.com/Unified/v1"
-    assert kwargs["api_key"] == "gateway-token"
-
-
-def test_anthropic_only_deployment_falls_back_to_anthropic_api_key():
-    """ANTHROPIC_AUTH_TOKEN is preferred, but ANTHROPIC_API_KEY alone also authenticates."""
-    env = dict(_ANTHROPIC_ONLY_ENV)
-    del env["_".join(("ANTHROPIC", "AUTH", "TOKEN"))]
-    assert resolve_openai_client_config(env=env).as_kwargs()["api_key"] == "ak-anthropic"
+def test_an_anthropic_only_deployment_has_no_openai_client():
+    """The OpenAI side reads only its own variables: no Anthropic key, endpoint or header stands in for them."""
+    with pytest.raises(LLMConfigError, match="OPENAI_API_KEY"):
+        resolve_openai_client_config(env=dict(_ANTHROPIC_ONLY_ENV))
 
 
 def test_codex_only_deployment_is_unchanged():
@@ -177,8 +177,7 @@ def test_codex_only_deployment_is_unchanged():
     }
 
 
-def test_both_configured_prefers_the_explicit_openai_side():
-    """With both shapes present the Anthropic fallback must never be consulted."""
+def test_both_configured_reads_only_the_openai_side():
     kwargs = resolve_openai_client_config(env={**_ANTHROPIC_ONLY_ENV, **_CODEX_ONLY_ENV}).as_kwargs()
     assert kwargs == {
         "api_key": "openai-token",
@@ -186,19 +185,18 @@ def test_both_configured_prefers_the_explicit_openai_side():
     }
 
 
-def test_explicit_openai_side_wins_key_and_url_independently():
-    """A half-configured OpenAI side takes what it has and derives only the rest."""
+@pytest.mark.parametrize("blank", ["", "   "])
+def test_a_blank_openai_key_is_no_key(blank):
+    with pytest.raises(LLMConfigError):
+        resolve_openai_client_config(env={**_CODEX_ONLY_ENV, "_".join(("OPENAI", "API", "KEY")): blank})
+
+
+def test_an_openai_key_without_a_base_url_takes_the_sdk_default_endpoint():
+    """The base URL is used exactly as configured, and never derived from the Anthropic side."""
     key_only = resolve_openai_client_config(
         env={**_ANTHROPIC_ONLY_ENV, "_".join(("OPENAI", "API", "KEY")): "openai-token"}
     ).as_kwargs()
-    assert key_only["api_key"] == "openai-token"
-    assert key_only["base_url"] == "https://llm-api.amd.com/Unified/v1"
-
-    url_only = resolve_openai_client_config(
-        env={**_ANTHROPIC_ONLY_ENV, "OPENAI_BASE_URL": "https://explicit.example.invalid/v1"}
-    ).as_kwargs()
-    assert url_only["api_key"] == "gateway-token"
-    assert url_only["base_url"] == "https://explicit.example.invalid/v1"
+    assert key_only == {"api_key": "openai-token"}
 
 
 _SUBSCRIPTION_HEADER = "Ocp-Apim-Subscription-Key"
@@ -283,37 +281,12 @@ def test_preferred_agent_backend_ranks_credentials_then_sdk(
     assert llm_config.preferred_agent_backend(env) == expected
 
 
-def test_derived_base_url_carries_the_anthropic_gateway_headers():
-    """An anthropic-only deployment must still send the gateway's subscription key."""
-    kwargs = resolve_openai_client_config(env=dict(_ANTHROPIC_ONLY_ENV)).as_kwargs()
-    assert kwargs["base_url"] == "https://llm-api.amd.com/Unified/v1"
-    assert kwargs["default_headers"] == {_SUBSCRIPTION_HEADER: "ak-anthropic"}
-
-
-def test_explicit_openai_base_url_does_not_borrow_anthropic_headers():
-    """An explicit OpenAI URL may be a different host, whose headers we cannot guess."""
+def test_openai_custom_headers_are_the_openai_sides_only_headers():
+    """An operator whose gateway needs a subscription header sets it on this side too."""
     kwargs = resolve_openai_client_config(
-        env={**_ANTHROPIC_ONLY_ENV, "OPENAI_BASE_URL": "https://other-host.example/v1"}
-    ).as_kwargs()
-    assert kwargs["base_url"] == "https://other-host.example/v1"
-    assert "default_headers" not in kwargs
-
-
-def test_openai_custom_headers_win_over_the_derived_gateway_headers():
-    """An operator who set the OpenAI side explicitly keeps that exact header set."""
-    kwargs = resolve_openai_client_config(
-        env={**_ANTHROPIC_ONLY_ENV, "OPENAI_CUSTOM_HEADERS": f"{_SUBSCRIPTION_HEADER}: openai-sub"}
+        env={**_ANTHROPIC_ONLY_ENV, **_CODEX_ONLY_ENV, "OPENAI_CUSTOM_HEADERS": f"{_SUBSCRIPTION_HEADER}: openai-sub"}
     ).as_kwargs()
     assert kwargs["default_headers"] == {_SUBSCRIPTION_HEADER: "openai-sub"}
-
-
-def test_openai_kwargs_error_names_every_searched_key():
-    """The message has to list what was actually searched, Anthropic side included."""
-    with pytest.raises(LLMConfigError) as excinfo:
-        resolve_openai_client_config(env={"ANTHROPIC_BASE_URL": "https://llm.example.invalid/anthropic"}).as_kwargs()
-    message = str(excinfo.value)
-    for name in ("OPENAI_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"):
-        assert name in message
 
 
 def test_openai_kwargs_preserves_explicit_openai_config():

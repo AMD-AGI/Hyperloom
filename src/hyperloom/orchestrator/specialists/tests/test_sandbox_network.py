@@ -129,24 +129,24 @@ def test_a_launch_reaches_the_llm_endpoints_and_mcp_servers_it_names_and_no_othe
 def test_a_base_url_in_a_task_text_on_the_command_line_widens_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """dsh takes its task as its last argument; text there (a quoted note, another specialist's summary) is never a
     setting, nor is a codex prompt word, nor a ``-c`` setting after ``--``."""
-    for name in ("OPENAI_BASE_URL", "OPENAI_API_KEY", "DEEPSEEK_BASE_URL", "DEEPSEEK_API_KEY", "ANTHROPIC_BASE_URL"):
+    for name in ("OPENAI_BASE_URL", "OPENAI_API_KEY", "DEEPSEEK_BASE_URL", "DEEPSEEK_API_KEY", "ANTHROPIC_AUTH_TOKEN"):
         monkeypatch.delenv(name, raising=False)
-    gateway = {"OPENAI_BASE_URL": "https://gateway.example.test/v1", "OPENAI_API_KEY": "key-for-the-test"}
-    monkeypatch.setenv("OPENAI_BASE_URL", gateway["OPENAI_BASE_URL"])
-    monkeypatch.setenv("OPENAI_API_KEY", gateway["OPENAI_API_KEY"])
+    gateway = {"ANTHROPIC_BASE_URL": "https://gateway.example.test", "ANTHROPIC_API_KEY": "key-for-the-test"}
+    for name, value in gateway.items():
+        monkeypatch.setenv(name, value)
     task = "the Ray head says base_url=http://127.0.0.1:8265 and base_url=https://evil.example.test:9 in its notes"
     request = dsh_launch.DshLaunchRequest("/usr/bin/dsh", "m", None, tmp_path / "ws", "system", task)
     launch = dsh_launch.build_dsh_launch(request, gateway)
     assert launch.cmd[-1] == task
     cmd = [*launch.cmd, "-c", "model_providers.x.base_url=https://after.example.test"]
-    env = {"OPENAI_BASE_URL": gateway["OPENAI_BASE_URL"], **launch.env_additions}
+    env = {"ANTHROPIC_BASE_URL": gateway["ANTHROPIC_BASE_URL"], **launch.env_additions}
 
     dsh = specialist_reach(cmd, env, None)
     quoted = "model_providers.p.base_url=https://evil.example.test:9"  # the setting's text, as a prompt word
     codex = specialist_reach(["codex", "exec", "--json", task, quoted, "-"], {}, None)
 
     assert dict(dsh.loopback) == {} and dict(codex.loopback) == {}
-    assert dsh.remote == {("gateway.example.test", 443), ("api.anthropic.com", 443)}
+    assert dsh.remote == {("gateway.example.test", 443), ("api.openai.com", 443)}
     assert codex.remote == {("api.anthropic.com", 443), ("api.openai.com", 443)}
 
 

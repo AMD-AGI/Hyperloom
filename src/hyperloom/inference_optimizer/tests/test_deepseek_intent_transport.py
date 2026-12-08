@@ -308,11 +308,12 @@ def test_a_turn_end_error_is_quoted_in_the_result() -> None:
 
 
 def _pin_gateway(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Configure exactly one OpenAI-compatible gateway; a session cannot start without one."""
+    """Configure exactly one Anthropic-side gateway, the one the harness speaks to; a session cannot start without
+    one."""
     for key in _GATEWAY_ENV_KEYS:
         monkeypatch.delenv(key, raising=False)
-    monkeypatch.setenv("OPENAI_BASE_URL", "https://gateway.invalid/v1")
-    monkeypatch.setenv("OPENAI_API_KEY", "gateway-key")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://gateway.invalid/v1")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "gateway-key")
 
 
 class _FakeHarnessError(Exception):
@@ -400,12 +401,12 @@ async def test_the_gateway_reaches_the_harness_as_the_credential_its_adapter_rea
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The runtime reads DEEPSEEK_*; the gateway is configured on the OpenAI-compatible line."""
+    """The runtime reads DEEPSEEK_*; the gateway is configured on the Anthropic side, normalized as Claude's is."""
     _pin_gateway(monkeypatch)
     captured = _capture_harness_kwargs(monkeypatch)
     await DeepSeekSession(cwd=tmp_path, model="deepseek-v4-flash").start()
 
-    assert captured["env"]["DEEPSEEK_BASE_URL"] == "https://gateway.invalid/v1"
+    assert captured["env"]["DEEPSEEK_BASE_URL"] == "https://gateway.invalid"
     assert captured["env"]["DEEPSEEK_API_KEY"] == "gateway-key"
 
 
@@ -417,7 +418,9 @@ async def test_an_unconfigured_gateway_fails_at_start_not_at_the_first_turn(
     for key in _GATEWAY_ENV_KEYS:
         monkeypatch.delenv(key, raising=False)
     _capture_harness_kwargs(monkeypatch)
-    with pytest.raises(DeepSeekSessionUnavailableError, match="OPENAI_BASE_URL"):
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://gateway.invalid/v1")
+    monkeypatch.setenv("OPENAI_API_KEY", "openai-side-key")
+    with pytest.raises(DeepSeekSessionUnavailableError, match="ANTHROPIC_API_KEY"):
         await DeepSeekSession(cwd=tmp_path, model="deepseek-v4-flash").start()
 
 

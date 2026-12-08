@@ -349,6 +349,22 @@ has no LLM credential, and preflight stops, until you replace them:
 * `CLAUDE_CODE_USE_VERTEX`: Vertex is not supported (a Vertex-only host picked Claude and every specialist failed);
   configure `ANTHROPIC_BASE_URL` with a key. `CLAUDE_CODE_USE_BEDROCK` is unchanged.
 
+### Required: each provider side reads only its own variables
+
+Nothing on the OpenAI side borrows from the Anthropic side any more: Codex (Hyperloom's and Forge's), the one-shot
+OpenAI calls and the KB planner take `OPENAI_API_KEY`, `OPENAI_BASE_URL` and `OPENAI_CUSTOM_HEADERS` alone, and a Forge
+relay profile uses only its own provider's line.
+
+* An Anthropic-only setup that used the OpenAI side through the derived `/Unified/v1` URL: set `OPENAI_BASE_URL` and
+  `OPENAI_API_KEY`, and `OPENAI_CUSTOM_HEADERS` when the gateway needs a subscription header (the same header as
+  `ANTHROPIC_CUSTOM_HEADERS`).
+* The DeepSeek Harness now reads `ANTHROPIC_BASE_URL` and `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` (as the Claude
+  side does, `https://api.anthropic.com` when the URL is unset), not `OPENAI_*`: set the Anthropic side to the
+  gateway's Messages root.
+* Forge's `--agent-options-json` no longer takes `gateway`; Codex takes its gateway from `OPENAI_*`.
+* `~/.claude/config.json` `customApiUrl` and the Anthropic one-shot client drop a trailing `/v1` or `/v1/messages`
+  from `ANTHROPIC_BASE_URL`.
+
 ### Required: rename `XDIT_QUALITY_REF` to `HYPERLOOM_QUALITY_REF`
 
 The scriptable quality gate reads and writes its reference path only through

@@ -162,7 +162,7 @@ _GEAK_NODE_VERSION=22.23.3
 # base URL/key. A dual-protocol gateway simply has both pointed at one host.
 _ANTHROPIC_BASE_URL_VAL="${ANTHROPIC_BASE_URL:-}"
 # API-credits credentials only. CLAUDE_CODE_OAUTH_TOKEN must never reach this
-# variable: it feeds ~/.claude/config.json primaryApiKey, which would move a
+# variable: it is persisted as ANTHROPIC_API_KEY, which would move a
 # subscription run onto API billing.
 _ANTHROPIC_KEY_VAL="${ANTHROPIC_API_KEY:-${ANTHROPIC_AUTH_TOKEN:-}}"
 # Part of the Anthropic-side credential for a header-authenticated gateway, and
@@ -838,33 +838,15 @@ ensure_claude_cli() {
       || die "the claude CLI installer failed"
   fi
   command -v claude >/dev/null 2>&1 || die "claude CLI is not on PATH after the install"
-  # ~/.claude authenticates the Claude Code CLI for Anthropic-compatible flows.
-  # Its readers resolve Path.home(), so ~ must come from _home_dir here too.
-  local _claude_key="${_ANTHROPIC_KEY_VAL:-}"
-  if [ -n "$_claude_key" ]; then
-    if [ -z "$_claude_home" ]; then
-      warn "no home directory for uid $(id -u) (HOME unset, no passwd entry); ~/.claude/config.json not written"
-      return 0
-    fi
-    mkdir -p "${_claude_home}/.claude"
-    local _anthropic_url="${_ANTHROPIC_BASE_URL_VAL:-}"
-    _anthropic_url="${_anthropic_url%/}"
-    _anthropic_url="${_anthropic_url%/v1}"
-    cat > "${_claude_home}/.claude/config.json" <<EOF
-{
-  "theme": "dark",
-  "hasCompletedOnboarding": true,
-  "primaryApiKey": "${_claude_key}",
-  "customApiUrl": "${_anthropic_url}"
-}
-EOF
-    chmod 600 "${_claude_home}/.claude/config.json"
-    log "wrote ${_claude_home}/.claude/config.json"
-  elif [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
-    log "subscription token in use; ~/.claude/config.json left alone (primaryApiKey would override it)"
-  else
-    warn "Anthropic/DeepSeek key not set; ~/.claude/config.json not written"
+  # ~/.claude authenticates the Claude Code CLI for Anthropic-compatible flows; preflight's writer owns it. Its
+  # readers resolve Path.home(), so ~ must come from _home_dir here too.
+  if [ -z "$_claude_home" ]; then
+    warn "no home directory for uid $(id -u) (HOME unset, no passwd entry); ~/.claude/config.json not written"
+    return 0
   fi
+  HOME="$_claude_home" "${PYTHON:-python3}" -c \
+    'from hyperloom.inference_optimizer.cli.credentials import write_claude_config; write_claude_config()' \
+    || warn "~/.claude/config.json not written"
 }
 
 # The Codex CLI Hyperloom's own specialists resolve: an operator's GEAK_CODEX_BIN, then PATH, then the

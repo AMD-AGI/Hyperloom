@@ -6,8 +6,6 @@
 from __future__ import annotations
 
 import logging
-import os
-import sys
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from functools import partial
@@ -17,11 +15,6 @@ from hyperloom_common.timeutil import now_iso
 from kernelforge.workflows.forge_loop.bootstrap.lanes import LaneBinding
 from kernelforge.config import Config, resolve_agent_model
 from kernelforge.agent_backends.runtime import agent_runtime, agent_runtime_for
-from kernelforge.agent_backends.gateway import (
-    anthropic_environment_from_openai,
-    openai_gateway_from_anthropic,
-    resolve_openai_gateway,
-)
 from kernelforge.workflows.forge_loop.search.agent_relay import (
     AgentAvailabilitySnapshot,
     AgentProfile,
@@ -166,29 +159,10 @@ def config_for_profile(
         agent_model=profile.model,
         # ``--agent-cli``/``FORGE_AGENT_CLI`` and the provider options belong to the primary provider.
         agent_cli=config.agent_cli if is_primary else "",
-        agent_options=dict(config.agent_options) if is_primary else _borrowed_line_options(profile.provider),
+        agent_options=dict(config.agent_options) if is_primary else {},
         agent_fallback_provider="",
         agent_precheck=precheck,
     )
-
-
-def _borrowed_line_options(provider: str) -> dict:
-    """Point a relay provider that has no gateway of its own at the other configured line.
-
-    An explicitly configured line always wins. The borrowed line is only a candidate:
-    the startup probe decides whether the gateway serves this provider's protocol.
-    """
-    from kernelforge.agent_backends.registry import get_agent_provider
-
-    if provider == "codex" and not resolve_openai_gateway().is_complete():
-        gateway = openai_gateway_from_anthropic()
-        if gateway.is_complete():
-            return {"gateway": {"base_url": gateway.base_url, "key_env": gateway.key_env, "headers": gateway.headers}}
-    if provider == "claude" and not get_agent_provider("claude").credentialed(os.environ):
-        environment = anthropic_environment_from_openai()
-        if environment:
-            return {"env": environment}
-    return {}
 
 
 def probe_agent_profiles(
@@ -234,7 +208,6 @@ def probe_agent_profile(
     provider_available, failure = _provider_is_available(get_agent_provider(profile.provider))
     model_available = False
     if provider_available:
-        borrowed = False
         try:
             strict_config = config_for_profile(
                 config,
@@ -242,13 +215,6 @@ def probe_agent_profile(
                 primary_provider=relay_config.primary_profile.provider,
                 precheck=True,
             )
-            borrowed = profile.provider != relay_config.primary_profile.provider and bool(strict_config.agent_options)
-            if borrowed:
-                print(
-                    f"  Agent profile: {profile.profile_id} has no gateway of its own; "
-                    "probing the other configured gateway on its protocol",
-                    file=sys.stderr,
-                )
             create_registered_backend(
                 agent_runtime(strict_config),
                 preflight=True,
@@ -259,8 +225,6 @@ def probe_agent_profile(
         except Exception as error:  # isolation boundary: one agent profile's strict preflight
             log.warning("Agent profile preflight failed for %s", profile.profile_id, exc_info=True)
             failure = f"{type(error).__name__}: {error}"
-            if borrowed:
-                failure = _borrowed_line_failure(profile.provider, strict_config.agent_options, failure)
     return ProfileAvailability(
         provider=profile.provider,
         model=profile.model,
@@ -436,18 +400,6 @@ def agent_relay_summary(run_state) -> dict:
             for profile_id, status in snapshot.profiles.items()
         },
     }
-
-
-def _borrowed_line_failure(provider: str, options: dict, failure: str) -> str:
-    """Name the borrowed address that failed and the variables that give the provider a line of its own."""
-    if provider == "codex":
-        address, own_line = options["gateway"]["base_url"], "OPENAI_BASE_URL and OPENAI_API_KEY"
-    else:
-        address, own_line = options["env"]["ANTHROPIC_BASE_URL"], "ANTHROPIC_BASE_URL and an Anthropic key"
-    return (
-        f"the other configured gateway did not answer on this protocol at {address}; "
-        f"set {own_line} if it routes this protocol elsewhere: {failure}"
-    )
 
 
 def _provider_is_available(registration) -> tuple[bool, str]:

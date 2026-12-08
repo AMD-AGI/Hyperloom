@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -180,24 +181,21 @@ def test_shell_credential_checks_know_every_credential_form(script: Path):
     assert missing == [], f"{script.name} never reads or assigns {missing}"
 
 
-def _config_json_writers() -> list[Path]:
-    return [s for s in _install_scripts() if "primaryApiKey" in s.read_text(encoding="utf-8")]
-
-
 def test_some_installer_still_writes_the_claude_config_key():
-    """Guards the check below from going vacuous if the write is renamed."""
-    assert _config_json_writers(), "no installer writes ~/.claude/config.json primaryApiKey"
+    """The installer writes ~/.claude/config.json through preflight's writer, which the test below pins."""
+    assert any("write_claude_config" in line for line in _executable_lines(_install_scripts()[2]))
 
 
-@pytest.mark.parametrize("script", _config_json_writers(), ids=lambda p: f"{p.parent.name}/{p.name}")
-def test_shell_config_json_key_excludes_the_subscription_token(script: Path):
-    """The variable feeding ~/.claude/config.json primaryApiKey must be built from the synthesizable subset only."""
-    code = _executable_lines(script)
-    sources = [line for line in code if line.startswith("local _claude_key=")]
-    assert sources, f"{script.name} writes primaryApiKey from an unrecognized variable"
-    roots = [line for line in code if line.startswith("_ANTHROPIC_KEY_VAL=")]
-    assert roots, f"{script.name} no longer feeds _claude_key from _ANTHROPIC_KEY_VAL"
-    for line in sources + roots:
-        assert CLAUDE_OAUTH_TOKEN_ENV not in line, line
-    for line in roots:
-        assert any(name in line for name in ANTHROPIC_SYNTHESIZABLE_KEY_ENVS), line
+def test_claude_config_json_key_excludes_the_subscription_token(registered_fake_credential, monkeypatch, tmp_path):
+    """~/.claude/config.json primaryApiKey takes the synthesizable subset only: neither the subscription token nor an
+    unreviewed form."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv(CLAUDE_OAUTH_TOKEN_ENV, "sk-ant-oat01-fake")
+    monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "gateway-token")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://gw.example.invalid/v1")
+
+    cr.write_claude_config()
+
+    written = json.loads((tmp_path / ".claude" / "config.json").read_text(encoding="utf-8"))
+    assert written["primaryApiKey"] == "gateway-token"
+    assert written["customApiUrl"] == "https://gw.example.invalid"

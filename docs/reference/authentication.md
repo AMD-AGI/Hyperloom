@@ -35,19 +35,9 @@ A side is configured by `ANTHROPIC_BASE_URL` + `ANTHROPIC_API_KEY`, or by
 `OPENAI_BASE_URL` + `OPENAI_API_KEY`, or both. A half-configured side fails
 preflight rather than being silently completed from the other provider.
 
-One fallback is deliberate: the OpenAI-side clients Hyperloom runs itself (the
-Codex backend and every role that runs on it, and the gateway the DeepSeek
-Harness is pointed at) take the Anthropic side's gateway when the OpenAI side is
-unset, because AMD's LLM gateway serves both protocols behind one key. They use
-`OPENAI_API_KEY`, else `ANTHROPIC_AUTH_TOKEN`, else `ANTHROPIC_API_KEY`; and
-`OPENAI_BASE_URL`, else `ANTHROPIC_BASE_URL` with a final `/Anthropic` or
-`/Unified` segment turned into `/Unified/v1`, sending `ANTHROPIC_CUSTOM_HEADERS`
-when `OPENAI_CUSTOM_HEADERS` is unset. Any other Anthropic endpoint (for example
-`https://api.anthropic.com`) has no OpenAI-compatible line, so set the OpenAI
-side explicitly to use those features there. Nothing is taken the other way: the
-Anthropic side never falls back to the OpenAI one.
-
-No key or endpoint is derived for you under any other name. GEAK runs on the
+No key, endpoint or header is ever taken from the other side, and none is derived for
+you under any other name. The DeepSeek Harness speaks the Anthropic Messages
+protocol, so it uses the Anthropic side's endpoint and key. GEAK runs on the
 Anthropic side: it takes that side's endpoint and key, and reads no
 `GEAK_BASE_URL` or `GEAK_API_KEY` (a retired spelling, see below).
 
@@ -305,14 +295,10 @@ export ANTHROPIC_API_KEY=ak-your-gateway-apikey
 export ANTHROPIC_CUSTOM_HEADERS='Ocp-Apim-Subscription-Key: ${ANTHROPIC_API_KEY}'
 ```
 
-The Anthropic side reads only `ANTHROPIC_CUSTOM_HEADERS`. The OpenAI side reads
-`OPENAI_CUSTOM_HEADERS` whenever you set `OPENAI_BASE_URL` explicitly — that
-endpoint might be a different host, whose headers Hyperloom will not guess at. Only
-when the OpenAI base URL was *derived* from `ANTHROPIC_BASE_URL` (one gateway, no
-explicit OpenAI endpoint) does the OpenAI client fall back to
-`ANTHROPIC_CUSTOM_HEADERS`, because then both protocols are the same host and the
-subscription header was only ever written to the Anthropic variable. Headers are
-operator-supplied either way and are never synthesized from the configured keys.
+The Anthropic side reads only `ANTHROPIC_CUSTOM_HEADERS` and the OpenAI side only
+`OPENAI_CUSTOM_HEADERS`: one gateway serving both protocols needs its subscription
+header on both. Headers are operator-supplied and are never synthesized from the
+configured keys.
 
 Both survive in `.env` across setup runs. An Anthropic-only deployment is the one
 exception: setup scrubs the whole OpenAI side there, header included, because that
@@ -363,10 +349,11 @@ The AMD primus-safe gateway accepts both header styles natively.
 At preflight, the inference optimizer CLI:
 
 - Resolves Anthropic and OpenAI base URLs.
-- Writes `~/.claude/config.json`: `customApiUrl` is set to the resolved
-  Anthropic-side base URL, and `primaryApiKey` to the Anthropic-side key
-  (explicit `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` wins, else
-  `OPENAI_API_KEY`). A `CLAUDE_CODE_OAUTH_TOKEN` is never written here.
+- Writes `~/.claude/config.json`, as `install.sh` does with the same code:
+  `customApiUrl` is set to the resolved Anthropic-side base URL without the
+  `/v1` or `/v1/messages` the CLI appends itself, and `primaryApiKey` to
+  `ANTHROPIC_API_KEY`, else `ANTHROPIC_AUTH_TOKEN`. A `CLAUDE_CODE_OAUTH_TOKEN`
+  is never written here.
 - Fills no other key or endpoint: the per-provider primary keys and the GEAK
   aliases all stay as the operator left them.
 

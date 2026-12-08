@@ -87,6 +87,15 @@ it.
   Anthropic-only setup. `CLAUDE_CODE_USE_VERTEX` no longer counts as an
   Anthropic credential (a Vertex-only host picked Claude and every specialist
   failed); Bedrock is unchanged. See [Upgrade](reference/upgrade.md).
+- **Each provider side reads only its own variables.** **Breaking:** the
+  OpenAI side (Codex in Hyperloom and Forge, one-shot OpenAI calls, the KB
+  planner) no longer falls back to the Anthropic key, a `/Unified/v1` URL
+  derived from `ANTHROPIC_BASE_URL` or `ANTHROPIC_CUSTOM_HEADERS`, and a Forge
+  relay profile no longer borrows the other line; set `OPENAI_*`, including
+  `OPENAI_CUSTOM_HEADERS` for a gateway that needs a subscription header. The
+  DeepSeek Harness reads `ANTHROPIC_*` instead of `OPENAI_*`. Forge Codex
+  passes gateway headers by variable name instead of in its config. See
+  [Upgrade](reference/upgrade.md).
 - **Boolean variables read `0`, `false` and `off` as off, and malformed values
   stop the run.** **Breaking:** `HYPERLOOM_SKIP_FRAMEWORK_CHECK` (`=0` used to
   skip the framework check), `FORGE_FUSION_SERVING_CHECK`,

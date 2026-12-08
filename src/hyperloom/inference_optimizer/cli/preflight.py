@@ -63,7 +63,7 @@ from .server_args import validate_server_args
 
 from .credentials import (
     _resolve_llm_endpoints,
-    _reset_claude_config_to_upstream,
+    write_claude_config,
     _validate_credentials,
 )
 from ..session.paths import (
@@ -525,7 +525,7 @@ def _export_llm_endpoints() -> tuple[str, str]:
             print(f"Preflight: {var} {prev or '<unset>'} -> {want} (resolved endpoint)")
     # Claude CLI primary key: Anthropic-side credentials only, and only the synthesizable subset so a subscription
     # token never lands in config.json.
-    _reset_claude_config_to_upstream(anthropic_synthesizable_key(), anthropic_url)
+    write_claude_config()
     return anthropic_url, openai_url
 
 

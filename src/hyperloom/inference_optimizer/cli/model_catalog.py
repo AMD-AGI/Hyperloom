@@ -188,7 +188,7 @@ def _catalog_probe_candidates(
         anthropic_url = resolved_urls[0]
     if not openai_url:
         openai_url = resolved_urls[1]
-    anthropic_key = os.environ.get("ANTHROPIC_API_KEY", "") or os.environ.get("ANTHROPIC_AUTH_TOKEN", "")
+    anthropic_key = llm_config.anthropic_synthesizable_key()
     # OpenAI-side key only.
     openai_key = os.environ.get("OPENAI_API_KEY", "")
     candidates: list[tuple[str, str]] = []

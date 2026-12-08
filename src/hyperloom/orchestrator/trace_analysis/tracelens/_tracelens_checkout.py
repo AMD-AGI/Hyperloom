@@ -58,8 +58,7 @@ def _fetch_gateway_model_ids() -> set[str]:
     """
     try:
         with get_anthropic_client(timeout=10.0) as client:  # type: ignore[attr-defined]
-            path = "models" if str(client.base_url).rstrip("/").endswith("/v1") else "v1/models"
-            response = client.get(path)
+            response = client.get("v1/models")
             response.raise_for_status()
             rows = response.json().get("data", [])
     except (LLMConfigError, httpx.HTTPError, ValueError, AttributeError) as exc:

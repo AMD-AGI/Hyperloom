@@ -171,7 +171,7 @@ class PlannerGatewayConfig:
         )
         model = str(source.get("LOCAL_KB_PLANNER_MODEL") or "")
         if key := llm_config.anthropic_synthesizable_key(source):
-            base_url = (source.get("ANTHROPIC_BASE_URL") or "").strip() or llm_config.DEFAULT_ANTHROPIC_BASE_URL
+            base_url = llm_config.resolve_anthropic_base_url(source)
             headers = llm_config.gateway_headers("ANTHROPIC_CUSTOM_HEADERS", source)
             model = model or llm_config.resolve_forge_llm_model(llm_config.AGENT_BACKEND_CLAUDE, env=source)
             return cls(PLANNER_ANTHROPIC, base_url, key, model, tuple(sorted(headers.items())), *limits)

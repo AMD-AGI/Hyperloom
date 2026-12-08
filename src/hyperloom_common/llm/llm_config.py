@@ -13,7 +13,7 @@ import time
 from contextlib import AbstractContextManager, AsyncExitStack, ExitStack
 from dataclasses import dataclass
 from typing import Iterable, Mapping, Sequence
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urlsplit
 
 from hyperloom_common.env import is_truthy
 from hyperloom_common.llm.llm_attribution import call_headers as _attribution_headers
@@ -47,8 +47,6 @@ class OpenAIClientConfig:
     api_key: str
     base_url: str | None
     default_headers: dict[str, str]
-    # The variable ``default_headers`` was parsed from.
-    headers_env: str
 
     def as_kwargs(self) -> dict[str, object]:
         """Return kwargs accepted by ``openai.AsyncOpenAI``."""
@@ -59,6 +57,8 @@ class OpenAIClientConfig:
             kwargs["default_headers"] = dict(self.default_headers)
         return kwargs
 
+
+_OPENAI_BASE_URL_ENV = "OPENAI_BASE_URL"
 
 # Subscription credential minted by ``claude setup-token``.
 CLAUDE_OAUTH_TOKEN_ENV = "CLAUDE_CODE_OAUTH_TOKEN"
@@ -74,14 +74,6 @@ ANTHROPIC_CREDENTIAL_ENV_ORDER: tuple[str, ...] = (
 ANTHROPIC_SYNTHESIZABLE_KEY_ENVS: tuple[str, ...] = (
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
-)
-
-# What may authenticate an OpenAI-protocol client, highest precedence first. The Anthropic-side keys come last
-# because an Anthropic-only deployment fronts both protocols behind one gateway token.
-_OPENAI_CLIENT_KEY_ENV_ORDER: tuple[str, ...] = (
-    "OPENAI_API_KEY",
-    "ANTHROPIC_AUTH_TOKEN",
-    "ANTHROPIC_API_KEY",
 )
 
 
@@ -172,7 +164,7 @@ CLAUDE_GATEWAY_SIGNAL_KEYS: tuple[str, ...] = (
     "ANTHROPIC_AUTH_TOKEN",
     "ANTHROPIC_CUSTOM_HEADERS",
     CLAUDE_OAUTH_TOKEN_ENV,
-    "OPENAI_BASE_URL",
+    _OPENAI_BASE_URL_ENV,
     "OPENAI_API_KEY",
     "OPENAI_CUSTOM_HEADERS",
 )
@@ -180,7 +172,7 @@ CLAUDE_GATEWAY_SIGNAL_KEYS: tuple[str, ...] = (
 # Gateways that serve only their own models.
 _HOST_DEFAULT_MODELS: dict[str, str] = {"api.deepseek.com": "deepseek-v4-pro"}
 
-_OPENAI_SIDE_KEYS: tuple[str, ...] = ("OPENAI_BASE_URL", "OPENAI_API_KEY")
+_OPENAI_SIDE_KEYS: tuple[str, ...] = (_OPENAI_BASE_URL_ENV, "OPENAI_API_KEY")
 
 # A managed gateway carries the credential itself, so it can drive the Claude CLI without naming a key.
 _ANTHROPIC_MANAGED_GATEWAY_ENVS: tuple[str, ...] = ("CLAUDE_CODE_USE_BEDROCK",)
@@ -274,7 +266,7 @@ def credential_shape_conflict(env: Mapping[str, str] | None = None) -> str:
     left out and so hide it.
     """
     source = env if env is not None else os.environ
-    openai_url = (source.get("OPENAI_BASE_URL") or "").strip()
+    openai_url = (source.get(_OPENAI_BASE_URL_ENV) or "").strip()
     anthropic_url = (source.get("ANTHROPIC_BASE_URL") or "").strip()
     openai_key = (source.get("OPENAI_API_KEY") or "").strip()
     anthropic_key = has_anthropic_credential(source)
@@ -402,9 +394,24 @@ _ANTHROPIC_CONNECT_BACKOFF_S = 0.5
 # default is its own, whatever its gateway serves.
 _MODEL_LADDERS: dict[str, tuple[str, str, str]] = {
     AGENT_BACKEND_CLAUDE: ("CLAUDE_MODEL", "ANTHROPIC_BASE_URL", DEFAULT_CLAUDE_MODEL),
-    AGENT_BACKEND_CODEX: ("CODEX_MODEL", "OPENAI_BASE_URL", DEFAULT_CODEX_MODEL),
+    AGENT_BACKEND_CODEX: ("CODEX_MODEL", _OPENAI_BASE_URL_ENV, DEFAULT_CODEX_MODEL),
     AGENT_BACKEND_DEEPSEEK: ("DSH_MODEL", "", DEFAULT_DEEPSEEK_HARNESS_MODEL),
 }
+
+
+def normalize_anthropic_base_url(base_url: str) -> str:
+    """``base_url`` without the ``/v1/messages`` or ``/v1`` every Anthropic client appends itself."""
+    base = base_url.strip().rstrip("/")
+    for suffix in ("/v1/messages", "/v1"):
+        if base.endswith(suffix):
+            return base[: -len(suffix)].rstrip("/")
+    return base
+
+
+def resolve_anthropic_base_url(env: Mapping[str, str] | None = None) -> str:
+    """The Anthropic endpoint ``ANTHROPIC_BASE_URL`` names, normalized, else Anthropic's own."""
+    source = env if env is not None else os.environ
+    return normalize_anthropic_base_url(source.get("ANTHROPIC_BASE_URL") or "") or DEFAULT_ANTHROPIC_BASE_URL
 
 
 def endpoint_default_model(base_url: str | None) -> str:
@@ -419,12 +426,11 @@ def provider_model_defaults(env: Mapping[str, str] | None = None) -> dict[str, s
     side GEAK runs on is configured, GEAK's Claude model."""
     source = env if env is not None else os.environ
     candidates = {
-        "CLAUDE_MODEL": endpoint_default_model(source.get("ANTHROPIC_BASE_URL")),
-        "CODEX_MODEL": endpoint_default_model(source.get("OPENAI_BASE_URL")),
-        "GEAK_CLAUDE_MODEL": resolve_forge_llm_model(AGENT_BACKEND_CLAUDE, env=source)
-        if has_anthropic_side(source)
-        else "",
+        model_env: endpoint_default_model(source.get(base_url_env))
+        for model_env, base_url_env, _ in (_MODEL_LADDERS[AGENT_BACKEND_CLAUDE], _MODEL_LADDERS[AGENT_BACKEND_CODEX])
     }
+    if has_anthropic_side(source):
+        candidates["GEAK_CLAUDE_MODEL"] = resolve_forge_llm_model(AGENT_BACKEND_CLAUDE, env=source)
     return {key: value for key, value in candidates.items() if value and not (source.get(key) or "").strip()}
 
 
@@ -450,48 +456,18 @@ def resolve_forge_llm_model(
     return (source.get(model_env) or "").strip() or endpoint_default_model(source.get(base_url_env)) or default
 
 
-def derive_openai_base_url(anthropic_base_url: str | None) -> str | None:
-    """Derive an OpenAI-compatible base URL from an Anthropic endpoint."""
-    if not anthropic_base_url:
-        return None
-    base = anthropic_base_url.strip().rstrip("/")
-    if not base:
-        return None
-    parts = urlsplit(base)
-    path = parts.path.rstrip("/")
-    # Match case-insensitively: AMD's default endpoint uses "/Anthropic" (issue #929).
-    path_lower = path.lower()
-    if path_lower.endswith("/anthropic"):
-        prefix = path[: -len("/anthropic")]
-        return urlunsplit(parts._replace(path=f"{prefix}/Unified/v1"))
-    if path_lower.endswith("/unified"):
-        prefix = path[: -len("/unified")]
-        return urlunsplit(parts._replace(path=f"{prefix}/Unified/v1"))
-    return base
-
-
-def resolve_openai_client_config(*, env: dict[str, str] | None = None) -> OpenAIClientConfig:
-    """Resolve OpenAI-compatible client config from one or more LLM env sets."""
+def resolve_openai_client_config(*, env: Mapping[str, str] | None = None) -> OpenAIClientConfig:
+    """Resolve the OpenAI-compatible client from the ``OPENAI_*`` variables alone; the Anthropic side is never a
+    substitute for them."""
     source = env if env is not None else os.environ
-    api_key = _first_set_value(_OPENAI_CLIENT_KEY_ENV_ORDER, source)
+    api_key = (source.get("OPENAI_API_KEY") or "").strip()
     if not api_key:
-        raise LLMConfigError(
-            f"{' / '.join(_OPENAI_CLIENT_KEY_ENV_ORDER)} not set in env (OpenAI-compatible client cannot auth)"
-        )
-
-    explicit_base_url = (source.get("OPENAI_BASE_URL") or "").strip()
-    derived_base_url = (derive_openai_base_url(source.get("ANTHROPIC_BASE_URL")) or "").strip()
-    base_url = explicit_base_url or derived_base_url or None
-
-    # Gateway headers are operator-supplied, and they belong to an endpoint rather than to a protocol: AMD's gateway
-    # rejects a call without its subscription header, and that header is only ever written to
-    # ANTHROPIC_CUSTOM_HEADERS.
-    headers_env = "OPENAI_CUSTOM_HEADERS"
-    headers = gateway_headers(headers_env, source)
-    if not headers and not explicit_base_url and derived_base_url:
-        headers_env = "ANTHROPIC_CUSTOM_HEADERS"
-        headers = gateway_headers(headers_env, source)
-    return OpenAIClientConfig(api_key=api_key, base_url=base_url, default_headers=headers, headers_env=headers_env)
+        raise LLMConfigError("OPENAI_API_KEY not set in env (OpenAI-compatible client cannot auth)")
+    return OpenAIClientConfig(
+        api_key=api_key,
+        base_url=(source.get(_OPENAI_BASE_URL_ENV) or "").strip() or None,
+        default_headers=gateway_headers("OPENAI_CUSTOM_HEADERS", source),
+    )
 
 
 def build_http_timeout(
@@ -586,7 +562,7 @@ def _anthropic_client_kwargs(*, env: dict[str, str] | None, timeout: object | No
             f"{' / '.join(ANTHROPIC_SYNTHESIZABLE_KEY_ENVS)} not set in env (Anthropic client cannot auth)"
         )
 
-    base_url = ((source.get("ANTHROPIC_BASE_URL") or "").strip() or DEFAULT_ANTHROPIC_BASE_URL).rstrip("/")
+    base_url = resolve_anthropic_base_url(source)
     headers = {
         "x-api-key": api_key,
         "anthropic-version": DEFAULT_ANTHROPIC_VERSION,
@@ -1122,7 +1098,6 @@ __all__ = [
     "credential_shape_conflict",
     "codex_agent_sdk_installed",
     "deepseek_harness_sdk_installed",
-    "derive_openai_base_url",
     "endpoint_default_model",
     "expand_custom_header_env_refs",
     "gateway_headers",
@@ -1136,12 +1111,14 @@ __all__ = [
     "has_usable_provider_side",
     "is_anthropic_only",
     "is_openai_only",
+    "normalize_anthropic_base_url",
     "openai_agent_credentialed",
     "preferred_agent_backend",
     "provider_model_defaults",
     "explicit_agent_backend",
     "resolve_agent_backend",
     "resolve_forge_llm_model",
+    "resolve_anthropic_base_url",
     "resolve_openai_client_config",
     "with_synthesized_anthropic_keys",
 ]

@@ -17,11 +17,14 @@ from pathlib import Path
 
 import pytest
 
+import hyperloom_common
+
 from ._kernel_tools_harness import sourceable_kernel_tools
 
 
 INSTALL_SH = Path(__file__).resolve().parents[1] / "assets" / "install_kernel_tools.sh"
 _BASE_PATH = os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin")
+_PACKAGE_ROOT = Path(hyperloom_common.__file__).resolve().parents[1]
 
 
 def _extract_func(name: str, *, required: bool = True) -> str:
@@ -133,15 +136,23 @@ def _run_claude_cli(
         _write_executable(stubs / "claude", _FAKE_CLAUDE)
     home = tmp_path / "home"
     home.mkdir(exist_ok=True)
-    env = {"PATH": f"{stubs}:{tools}", "HOME": str(home), "TEST_STATE": str(sandbox), **(extra_env or {})}
+    env = {
+        "PATH": f"{stubs}:{tools}",
+        "HOME": str(home),
+        "TEST_STATE": str(sandbox),
+        # The config.json write is preflight's, run in Hyperloom's Python.
+        "PYTHON": sys.executable,
+        "PYTHONPATH": str(_PACKAGE_ROOT),
+        "ANTHROPIC_API_KEY": "sk-hl-test-key",
+        "ANTHROPIC_BASE_URL": "https://gateway.example.com/v1/",
+        **(extra_env or {}),
+    }
     script = f"""set -euo pipefail
 log() {{ printf '[log] %s\\n' "$*"; }}
 warn() {{ printf '[warn] %s\\n' "$*" >&2; }}
 die() {{ printf '[die] %s\\n' "$*" >&2; exit 1; }}
 CHECK_ONLY={int(check_only)}
 DRY_RUN=0
-_ANTHROPIC_KEY_VAL=sk-hl-test-key
-_ANTHROPIC_BASE_URL_VAL=https://gateway.example.com/v1/
 {_extract_func("_home_dir")}
 {_extract_func(_CLAUDE_FN)}
 {_CLAUDE_FN}

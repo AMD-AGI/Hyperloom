@@ -155,22 +155,14 @@ def test_gain_math_branches() -> None:
 # hyperloom_common.llm.llm_config
 
 
-def test_llm_config_parse_and_derive_edges() -> None:
-    from hyperloom_common.llm.llm_config import (
-        claude_sdk_env_options,
-        derive_openai_base_url,
-    )
+def test_llm_config_parse_edges() -> None:
+    from hyperloom_common.llm.llm_config import claude_sdk_env_options
     from hyperloom_common.llm.llm_headers import parse_custom_headers
 
     assert parse_custom_headers(None) == {}
     assert parse_custom_headers("   ") == {}
     assert parse_custom_headers('{"X-Team": " hyperloom ", "": "drop"}') == {"X-Team": "hyperloom"}
     assert parse_custom_headers("{not json}\nX-Fallback: yes") == {"X-Fallback": "yes"}
-
-    assert derive_openai_base_url(None) is None
-    assert derive_openai_base_url("   ") is None
-    assert derive_openai_base_url("https://gw.example/Unified") == "https://gw.example/Unified/v1"
-    assert derive_openai_base_url("https://gw.example/custom") == "https://gw.example/custom"
 
     assert claude_sdk_env_options(env={}) == {}
 

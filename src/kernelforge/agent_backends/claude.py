@@ -34,10 +34,7 @@ from kernelforge.agent_backends.base import (
 )
 from kernelforge.agent_backends.workspace_guard import WorkspaceGuard
 from hyperloom_common.llm.llm_headers import format_custom_headers
-from kernelforge.agent_backends.gateway import (
-    normalize_anthropic_base_url,
-    resolve_anthropic_gateway,
-)
+from hyperloom_common.llm.llm_config import gateway_headers, normalize_anthropic_base_url
 from kernelforge.agent_backends.structured_output import output_json_schema
 from kernelforge.utils.process_reaping import (
     ReapReport,
@@ -337,10 +334,9 @@ def _prepare_claude_environment() -> None:
     """Apply Claude CLI environment compatibility only when selected."""
     if hasattr(os, "geteuid") and os.geteuid() == 0:
         os.environ.setdefault("IS_SANDBOX", "1")
-    gateway = resolve_anthropic_gateway()
-    if gateway.has_endpoint:
-        configured = os.environ.get("ANTHROPIC_BASE_URL", "").strip()
-        normalized = normalize_anthropic_base_url(gateway.base_url)
+    configured = os.environ.get("ANTHROPIC_BASE_URL", "").strip()
+    if configured:
+        normalized = normalize_anthropic_base_url(configured)
         if normalized != configured:
             # Say so: this edits a process-wide variable the operator set, and a silent rewrite is the thing that
             # makes an endpoint problem hard to trace in the first place.
@@ -350,8 +346,9 @@ def _prepare_claude_environment() -> None:
                 normalized,
             )
             os.environ["ANTHROPIC_BASE_URL"] = normalized
-    if gateway.headers:
-        os.environ["ANTHROPIC_CUSTOM_HEADERS"] = format_custom_headers(gateway.headers)
+    headers = gateway_headers("ANTHROPIC_CUSTOM_HEADERS")
+    if headers:
+        os.environ["ANTHROPIC_CUSTOM_HEADERS"] = format_custom_headers(headers)
 
 
 def _session_env_defaults() -> dict[str, str]:
