@@ -7,7 +7,8 @@ Two opt-in filters run once, before the per-variant loop, against the stack
 the round opens on, in this order:
 
 1. ``HYPERLOOM_MEASUREMENT_STORE`` -- a variant whose exact launch on this
-   stack already reverted on the performance gate (:mod:`_reuse`).
+   stack already reverted on the performance gate (:mod:`hyperloom.common.measurement_store`, keyed by
+   :mod:`_reuse`).
 2. ``HYPERLOOM_EXPLORE_PROJECTION`` -- InferaSim projects it decisively behind
    the stack, or outside the top 5 (:mod:`_projection`).
 
@@ -34,6 +35,7 @@ from typing import Any
 import yaml
 
 from hyperloom_common.coerce import to_float, to_str_list
+from hyperloom.common import measurement_store as store
 from hyperloom.common.benchmark_config import BenchmarkPoint, read_benchmark_point
 from hyperloom.inference_optimizer.canonical_fingerprint import workload_signature
 from hyperloom.inference_optimizer.grading import resolved_grading
@@ -216,12 +218,12 @@ class Prefiltered:
 def _drop_known_reverts(
     variants: list[GridVariant], ctx: RoundContext, stack: Stack
 ) -> tuple[list[GridVariant], list[dict[str, str]]]:
-    if not reuse.reuse_enabled():
+    if not store.store_enabled():
         return list(variants), []
     survivors, dropped = [], []
     for gv in variants:
         identity = ctx.identity(gv, stack)
-        record = reuse.lookup_revert(reuse.measurement_key(identity)) if identity else None
+        record = store.lookup_revert(store.measurement_key(identity)) if identity else None
         if record is None:
             survivors.append(gv)
             continue
@@ -247,7 +249,7 @@ async def prefilter_variants(
     """
     protected = {gv.name for gv in variants if revalidation or _is_config_replay_variant(gv)}
     candidates = [gv for gv in variants if gv.name not in protected]
-    if not candidates or not (reuse.reuse_enabled() or projection_enabled()):
+    if not candidates or not (store.store_enabled() or projection_enabled()):
         return Prefiltered(list(variants))
     candidates, dropped = _drop_known_reverts(candidates, ctx, stack)
     request = ProjectionRequest(
@@ -301,13 +303,13 @@ class Verdict:
 
 
 def _record_revert(ctx: RoundContext, gv: GridVariant, result: Any, verdict: Verdict) -> None:
-    if verdict.outcome != reuse.OUTCOME_REVERT or verdict.reason in _ACCURACY_REASONS or verdict.anchor_tput <= 0:
+    if verdict.outcome != store.OUTCOME_REVERT or verdict.reason in _ACCURACY_REASONS or verdict.anchor_tput <= 0:
         return
     identity = ctx.identity(gv, verdict.stack)
     if identity is None:
         return
-    reuse.record_revert(
-        reuse.measurement_key(identity),
+    store.record_revert(
+        store.measurement_key(identity),
         identity,
         {
             "reason": verdict.reason,
