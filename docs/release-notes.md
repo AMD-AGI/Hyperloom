@@ -31,6 +31,19 @@ it.
   replaces `~/.cache` wherever Hyperloom and Forge keep per-user caches, and a
   blank `USER_DATA_PATH` counts as unset everywhere (the knowledge base read
   `" "` as a relative directory). See [Upgrade](reference/upgrade.md).
+- **Reverting a kernel patch clears the compiler caches the environment
+  names.** **Breaking:** the revert removed only the default Triton, Inductor
+  and vLLM compile caches, so with `TRITON_CACHE_DIR` or
+  `TORCHINDUCTOR_CACHE_DIR` set the kernels compiled from the reverted source
+  were reused; it now removes those directories too, and reads the defaults
+  under an absolute `XDG_CACHE_HOME` (a blank `XDG_CACHE_HOME` or
+  `VLLM_CACHE_ROOT` no longer makes it clear `./vllm` in the working
+  directory). A CPU specialist's FlyDSL cache is in its workspace like its
+  other compiler caches, and a failed multi-node restart writes its worker-log
+  post-mortems beside the pods' server logs
+  (`HYPERLOOM_MN_SERVER_LOG_DIR`, else `<session>/runtime/server_logs`),
+  where the benchmark result and the multi-node CLI read them. See
+  [Upgrade](reference/upgrade.md).
 - **A multi-branch agent sandbox finds the host's Hugging Face hub under an
   absolute `XDG_CACHE_HOME`.** It looked only below `$HOME`, so an app with
   `XDG_CACHE_HOME` set and no absolute `HOME` gave the agent no read-only hub

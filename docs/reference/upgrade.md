@@ -459,6 +459,10 @@ Pass `submit.sh --shared-mount <path>` or export `HL_SHARED_MOUNT`. Keep
   directories there, or set `KNOWLEDGE_LOCAL_ROOT` / `KERNELFORGE_PROJECT_ROOT` to them.
 * An absolute `XDG_CACHE_HOME` replaces `~/.cache` for the knowledge base and Forge state defaults, the KB spool, the
   DeepSeek and Codex homes and the GEMM script-probe cache; a blank `USER_DATA_PATH` counts as unset everywhere.
+* Reverting a kernel patch also clears the directories `TRITON_CACHE_DIR` and `TORCHINDUCTOR_CACHE_DIR` name, and
+  the Triton and Inductor caches under an absolute `XDG_CACHE_HOME`: point them at caches only Hyperloom uses.
+* A failed multi-node restart's worker-log post-mortems are written to the server log directory
+  (`HYPERLOOM_MN_SERVER_LOG_DIR`, else `<session>/runtime/server_logs`), not `<session>/server_logs`.
 * Forge's assembly and HIP compiles, and a targeted vLLM build, take the ROCm root from the first non-blank of
   `ROCM_HOME`, `CUDA_HOME`, `ROCM_PATH` and `HIP_PATH` (else `/opt/rocm`), as native recipes do; Forge read only
   `ROCM_PATH`, and the targeted build let a blank `ROCM_HOME` hide `ROCM_PATH`.

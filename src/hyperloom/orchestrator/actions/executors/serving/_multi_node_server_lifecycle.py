@@ -773,15 +773,12 @@ def _ssh_worker_log_tail(ip: str, port: int, remote: str, key_path: str, known_h
 
 
 def _collect_worker_server_logs(state: dict, reason: str) -> None:
-    """Best-effort: capture each prefill/decode pod sglang server log into ``$INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR/server_logs`` when a restart fails its health/serving probe, so a 503 / KV handoff / cold-JIT failure leaves a post-mortem after the pods are torn down."""
+    """Best-effort: capture each prefill/decode pod sglang server log into :func:`server_log_dir` when a restart fails its health/serving probe, so a 503 / KV handoff / cold-JIT failure leaves a post-mortem after the pods are torn down."""
     import time as _t
 
     from hyperloom.inference_optimizer.multi_node import INFERA_POD_LOG_FILE
 
-    sess = os.environ.get("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", "")
-    if not sess:
-        return
-    out_dir = os.path.join(sess, "server_logs")
+    out_dir = server_log_dir()
     ts = _t.strftime("%Y%m%dT%H%M%SZ", _t.gmtime())
     try:
         os.makedirs(out_dir, exist_ok=True)

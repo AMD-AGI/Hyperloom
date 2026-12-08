@@ -1405,7 +1405,13 @@ async def test_cpu_specialist_env_hides_all_gpus_and_uses_private_caches(tmp_pat
     env = await _spawn_env(tmp_path, monkeypatch, gpu_ids=())
     assert all(env[var] == "" for var in GPU_MASK_ENV_NAMES)
     cache_root = tmp_path / "ws" / ".cache"
-    for var in ("TRITON_CACHE_DIR", "TORCHINDUCTOR_CACHE_DIR", "AITER_JIT_DIR", "INFERENCE_OPTIMIZER_AITER_JIT_DIR"):
+    for var in (
+        "TRITON_CACHE_DIR",
+        "TORCHINDUCTOR_CACHE_DIR",
+        "AITER_JIT_DIR",
+        "INFERENCE_OPTIMIZER_AITER_JIT_DIR",
+        "FLYDSL_RUNTIME_CACHE_DIR",
+    ):
         assert Path(env[var]).parent == cache_root
 
 

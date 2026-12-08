@@ -213,12 +213,8 @@ def apply_gpu_env(env: dict[str, str], workspace: Path, gpu_ids: Sequence[int]) 
         # CPU specialists: hide all GPUs and use workspace-local compiler caches.
         for var in GPU_MASK_ENV_NAMES:
             env[var] = ""
-        cache_root = workspace / _CACHE_DIR
-        aiter_jit = str(cache_root / _AITER_JIT_DIR)
-        env["TRITON_CACHE_DIR"] = str(cache_root / "triton")
-        env["TORCHINDUCTOR_CACHE_DIR"] = str(cache_root / "torchinductor")
-        env["AITER_JIT_DIR"] = aiter_jit
-        env[_AITER_JIT_ENV] = aiter_jit
+        for name in ("TRITON_CACHE_DIR", "TORCHINDUCTOR_CACHE_DIR", *SANDBOX_JIT_CACHES):
+            env[name] = str(workspace.joinpath(*SANDBOX_DIRECTORIES[name]))
 
 
 def resolve_launch_isolation() -> AgentIsolation:

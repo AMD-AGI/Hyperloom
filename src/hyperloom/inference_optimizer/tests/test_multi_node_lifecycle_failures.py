@@ -114,12 +114,15 @@ _SSH_STATE = {
 def collect(monkeypatch: pytest.MonkeyPatch, tmp_path):
     """Run the log sweep with ssh_run replaced and return the tags of the logs it wrote."""
     monkeypatch.setenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", str(tmp_path))
+    monkeypatch.delenv("MULTI_NODE_STATE_FILE", raising=False)
+    monkeypatch.delenv("HYPERLOOM_MN_SERVER_LOG_DIR", raising=False)
     monkeypatch.setattr(life, "_shared_worker_log_tail", lambda _ip: None)
 
     def _run(state: dict, fake_ssh) -> list[str]:
         monkeypatch.setattr(multi_node, "ssh_run", fake_ssh)
         life._collect_worker_server_logs(state, "probe failed")
-        return sorted(path.name.split("_", 1)[1] for path in (tmp_path / "server_logs").iterdir())
+        # Beside the pods' own server logs, where the benchmark result and the multi-node CLI look for them.
+        return sorted(path.name.split("_", 1)[1] for path in (tmp_path / "runtime" / "server_logs").iterdir())
 
     return _run
 
