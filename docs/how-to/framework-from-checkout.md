@@ -17,7 +17,8 @@ included, is that build, and a candidate that changes the source is compiled bef
 
 - Hyperloom installed in the image the session runs in (see [Install](../install/install.md)), with
   `HYPERLOOM_ACTIVE_IMAGE_REF` and `HYPERLOOM_ACTIVE_IMAGE_DIGEST` naming that image: a build is keyed by the image
-  it was compiled in.
+  it was compiled in. A multi-branch session cannot identify its stack in their place: a framework built from a
+  checkout is no installed distribution.
 - CMake, Ninja and the ROCm clang (`llvm/bin/clang++` under the ROCm root, `/opt/rocm` unless `ROCM_HOME`,
   `CUDA_HOME`, `ROCM_PATH` or `HIP_PATH` names another) in that image, and 10 GB of free disk for a build. The
   build is static, with HIP on (`-DGGML_HIP=ON`) for the card's architecture, and fetches nothing.
