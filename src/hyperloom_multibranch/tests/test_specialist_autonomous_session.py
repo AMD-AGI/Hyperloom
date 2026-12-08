@@ -78,7 +78,7 @@ from hyperloom_multibranch.specialist.worktree import Upstream
 from hyperloom_common.tests._bwrap_host import usable_bwrap
 from hyperloom_common.tests.shared_accounts import Accounts, other_accounts
 from hyperloom_multibranch.tests.base_records import TOKEN, frozen_credential_base
-from hyperloom_multibranch.tests.branch_rig import branch_rig
+from hyperloom_multibranch.tests.branch_rig import AITER_UPSTREAM, branch_rig
 from hyperloom_multibranch.tests.agent_rig import (
     BRANCH,
     CHAMPION_ROWS,
@@ -301,12 +301,14 @@ async def _rig(
     least_run: float = 0.0,
     spec_fields: Mapping[str, object] | None = None,
     sandboxes: AgentSandboxes | None = None,
+    laid_aiter: bool = False,
 ) -> Rig:
     """A session of the agent on :data:`BRANCH`, opened at the root, or at ``start`` committed onto it the way PRELUDE
     replays a Recipe KB champion; the agent's source is ``source``, or a repository holding :data:`AGENT` and
-    :data:`COMPONENT_AGENT`, and its spec has ``spec_fields``. Its sandbox is the rig's, or one of ``sandboxes``."""
+    :data:`COMPONENT_AGENT`, and its spec has ``spec_fields``. Its sandbox is the rig's, or one of ``sandboxes``. With
+    ``laid_aiter`` the source base lays out aiter beside vLLM."""
 
-    rig = await branch_rig(tmp_path, ROOT, BRANCH)
+    rig = await branch_rig(tmp_path, ROOT, BRANCH, aiter=laid_aiter)
     start_commit = rig.root if start is None else await rig.repo.commit(BRANCH, rig.root, start, "champion")
     toolbox_blackboard = LocalBlackboard(tmp_path / "blackboard", Writer(Role.TOOLBOX, "toolbox"))
     worktree = rig.base.worktree(BRANCH, tmp_path / BRANCH / "agent-workspace")
@@ -398,6 +400,30 @@ async def test_an_agent_that_finishes_with_its_keep_file_never_written_ends_its_
 
     assert rig.toolbox.requests == []
     assert "nothing it kept was imported" in (await rig.notices())[-1]
+
+
+async def test_a_keep_that_tunes_the_worktree_s_aiter_goes_in_with_aiter_s_patch_beside_the_framework_s(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(autonomous_session, "component_upstream", lambda _component: AITER_UPSTREAM)
+    table = tmp_path / BRANCH / "agent-workspace" / "aiter" / "configs" / "tuned_gemm.csv"
+    rig = await _rig(
+        tmp_path, Agent(keeps=(256,), table="M,N,K\n1,8,8\n{seqs},8,8\n", table_at=str(table)), laid_aiter=True
+    )
+
+    await rig.session.preflight()
+    running = asyncio.create_task(rig.session.run())
+    await _until(lambda: rig.toolbox.requests, "the import")
+    await rig.toolbox_blackboard.write_result(result("r1"))
+    with pytest.raises(SessionFinished):
+        await asyncio.wait_for(running, 10)
+
+    [request] = rig.toolbox.requests
+    framework, aiter = request.delta.components
+    assert (framework.component, aiter.component) == ("vllm", "aiter")
+    assert (aiter.upstream_repo, aiter.upstream_ref) == (AITER_UPSTREAM.repo, AITER_UPSTREAM.commit)
+    assert "+256,8,8" in rig.blobs.get(aiter.add_patches[0].sha256).decode()
+    assert "+max_num_seqs = 256" in rig.blobs.get(framework.add_patches[0].sha256).decode()
 
 
 #: vLLM as the image installs it from a wheel: its version names an abbreviated commit, and no checkout holds it.

@@ -183,6 +183,8 @@ LEASE_POLL_SECONDS = MINUTE
 _LANDED = frozenset({Conclusion.COMMITTED, Conclusion.COMMITTED_WITH_REPRO})
 #: The toolbox's refusal of a kernel table put with no target for a variable no table was put for yet.
 TARGET_REQUIRED = "target_required"
+#: The component beside the framework whose changes in the workspace are imported too (:meth:`_components`).
+AITER = "aiter"
 
 
 @dataclass(frozen=True)
@@ -889,25 +891,36 @@ class AutonomousSession:
         return True
 
     async def _delta(self, kept: KeptChange, head: str) -> RecipeDelta | None:
-        repo, component = self._setup.repo, self._setup.component
+        repo = self._setup.repo
         recipe = await repo.read_recipe(head)
         root = await repo.read_recipe(self._start.start_commit)
         targets = {kernel_load_env(kernel): kernel.target for kernel in root.kernels}
         stores = KeepStores(repo.store_patch, partial(self._kernel_artifact, targets), partial(self._increment, head))
-        delta = await import_delta(kept, root=root, head=recipe, component=component, stores=stores)
-        if delta is None or all(item.component != component for item in delta.components):
-            return delta
-        if any(item.component == component for item in recipe.components):
-            return delta
-        upstream = await asyncio.to_thread(component_upstream, component)
-        return delta if upstream is None else added_at(delta, recipe, upstream)
+        delta = await import_delta(kept, root=root, head=recipe, components=self._components(), stores=stores)
+        if delta is None:
+            return None
+        present = {item.component for item in recipe.components}
+        for change in delta.components:
+            if change.component in present:
+                continue
+            upstream = await asyncio.to_thread(component_upstream, change.component)
+            if upstream is not None:
+                delta = added_at(delta, change.component, upstream)
+        return delta
 
-    async def _increment(self, head: str, imported: tuple[PatchRef, ...], cumulative: str) -> str:
-        """The patch from the state ``head``'s ``imported`` patches make to the one the keep's ``cumulative`` patch
-        makes, both over the workspace's root."""
+    def _components(self) -> tuple[str, ...]:
+        """The components a keep's source is read from: the framework, and :data:`AITER` beside it when the worktree
+        holds it. A framework whose tree lies at the worktree's top (vLLM) puts the worktree's aiter on the agent's
+        import path, so an agent that tunes aiter's tables in place, as GEAK does, edits that one."""
+
+        return (self._setup.component, *((AITER,) if self._place.worktree.holds(AITER) else ()))
+
+    async def _increment(self, head: str, component: str, imported: tuple[PatchRef, ...], cumulative: str) -> str:
+        """The patch to ``component`` from the state ``head``'s ``imported`` patches make to the one the keep's
+        ``cumulative`` patch makes, both over the workspace's root."""
 
         texts = [await self._setup.repo.patch_text(head, ref.path) for ref in imported]
-        worktree, component = self._place.worktree, self._setup.component
+        worktree = self._place.worktree
         return await asyncio.to_thread(worktree.diff_between, self._root_commit, texts, cumulative, component)
 
     async def _kernel_artifact(self, targets: dict[str, str], env: str, table: str, rows_only: bool) -> KernelArtifact:
@@ -1033,7 +1046,8 @@ class AutonomousSession:
             )
             return replace(from_start_tables(kept, self._start_tables), outside=tuple(outside))
         workspace = self._place.worktree.path
-        patch = without_file(self._place.worktree.diff_from(root, self._setup.component), manifest)
+        diffs = (self._place.worktree.diff_from(root, component) for component in self._components())
+        patch = without_file("".join(diffs), manifest)
         source = manifest.config_source
         started = KeptChange(seq, patch, self._root.server_args, dict(self._root.envs), self._summary(manifest))
         if source is None:

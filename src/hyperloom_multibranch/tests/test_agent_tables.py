@@ -91,13 +91,13 @@ async def _no_patch(_component: str, _text: str) -> PatchRef:
     raise AssertionError("no patch was expected")
 
 
-async def _no_source(imported: tuple[PatchRef, ...], cumulative: str) -> str:
+async def _no_source(component: str, imported: tuple[PatchRef, ...], cumulative: str) -> str:
     return cumulative
 
 
 async def _imported(kept: KeptChange, tables: Tables) -> Recipe:
     stores = KeepStores(_no_patch, tables.put, _no_source)
-    delta = await import_delta(kept, root=BASE, head=BASE, component="sglang", stores=stores)
+    delta = await import_delta(kept, root=BASE, head=BASE, components=("sglang",), stores=stores)
     assert delta is not None
     return apply(BASE, delta)
 

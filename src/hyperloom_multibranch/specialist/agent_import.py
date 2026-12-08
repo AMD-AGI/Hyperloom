@@ -5,13 +5,13 @@
 
 The agent edits a workspace of its own, a checkout of the session's source base at the root, and keeps the server
 arguments and environment it runs with in a file the manifest names. A keep is read as a :class:`KeptChange`: the
-workspace's patch against the root and the agent's whole config, both cumulative. :func:`import_delta` turns it into
-the delta against the branch head, which holds only what MB committed. Its source goes in as one more patch on the
-head's, the increment from the state the head's imports make to the keep's, so a commit carries only its own change to
-a merge; a keep the gate rejected is not on the head and comes back inside the next increment. A kernel table the agent
-loads from files of its own goes in as a kernel artifact, the text the files held at the keep: an aiter variable's
-value may list the image's default tables before them, which the artifact's rows are read over at a test as they were
-in the agent's run, so it carries only the agent's rows.
+workspace's patch against the root and the agent's whole config, both cumulative. :func:`import_delta` turns it into the
+delta against the branch head, which holds only what MB committed. Its source goes in as one more patch on the head's
+for each component it changes, the increment from the state the head's imports make to the keep's, so a commit carries
+only its own change to a merge; a keep the gate rejected is not on the head and comes back inside the next increment. A
+kernel table the agent loads from files of its own goes in as a kernel artifact, the text the files held at the keep: an
+aiter variable's value may list the image's default tables before them, which the artifact's rows are read over at a
+test as they were in the agent's run, so it carries only the agent's rows.
 
 An agent run as a component writes each keep whole instead, as a snapshot directory (:func:`read_snapshot`, the layout
 of component mode): ``keep.json`` names the keep before it and the commits it was made on and made, its
@@ -78,9 +78,9 @@ SERVED_FILE = "served.patch"
 LAUNCH_FILE = "config.json"
 TABLES_DIR = "tables"
 _ENCODING = "utf-8"
-#: The patch from the state the head's imported patches make, in order, to the state a keep's cumulative patch makes,
-#: both over the root; empty when they are the same.
-SourceIncrement = Callable[[tuple[PatchRef, ...], str], Awaitable[str]]
+#: The patch to the given component from the state the head's imported patches of it make, in order, to the state a
+#: keep's cumulative patch makes, both over the root; empty when they are the same.
+SourceIncrement = Callable[[str, tuple[PatchRef, ...], str], Awaitable[str]]
 #: The values that leave a variable off.
 OFF_VALUES = frozenset({"", "0", "false", "False", "FALSE", "off", "no"})
 
@@ -654,10 +654,10 @@ def _joined(texts: Sequence[str], name: str) -> str:
 
 
 async def import_delta(
-    kept: KeptChange, *, root: Recipe, head: Recipe, component: str, stores: KeepStores
+    kept: KeptChange, *, root: Recipe, head: Recipe, components: Sequence[str], stores: KeepStores
 ) -> RecipeDelta | None:
-    """The delta that makes ``head`` the agent's state at ``kept`` on the framework ``component``; ``None`` when the
-    head already is that state. Each table of :attr:`KeptChange.tables` goes in as the artifact ``stores`` keeps it
+    """The delta that makes ``head`` the agent's state at ``kept`` on ``components``, each a change of its own;
+    ``None`` when the head already is that state. Each table of :attr:`KeptChange.tables` goes in as the artifact ``stores`` keeps it
     as, which sets its variable, so the variable is not imported as well; an aiter variable's table is rows read over
     the image's default table."""
 
@@ -666,27 +666,29 @@ async def import_delta(
         for name, value in kept.envs.items()
         if value in kept.tables
     }
-    imported = tuple(ref for ref in _patches(head, component) if ref not in _patches(root, component))
-    change = await _source_change(await stores.increment(imported, kept.source_patch), component, stores.patch)
+    changes = []
+    for component in components:
+        imported = tuple(ref for ref in _patches(head, component) if ref not in _patches(root, component))
+        increment = await stores.increment(component, imported, kept.source_patch)
+        change = await _source_change(increment, component, stores.patch)
+        if change is not None:
+            changes.append(change)
     envs = {name: value for name, value in kept.envs.items() if name not in artifacts}
     config = _config_change(head.launch, replace(kept, envs=envs))
     add, remove = _kernel_change(root.kernels, head.kernels, tuple(artifacts.values()))
-    if change is None and config == ConfigDelta() and not add and not remove:
+    if not changes and config == ConfigDelta() and not add and not remove:
         return None
-    return RecipeDelta(
-        config=config, components=() if change is None else (change,), add_kernels=add, remove_kernels=remove
-    )
+    return RecipeDelta(config=config, components=tuple(changes), add_kernels=add, remove_kernels=remove)
 
 
-def added_at(delta: RecipeDelta, head: Recipe, upstream: Upstream) -> RecipeDelta:
-    """``delta`` with each component the ``head`` does not have yet added at ``upstream``, the repository and commit
-    its installed package was built from, which the recipe needs before it takes a patch of it."""
+def added_at(delta: RecipeDelta, component: str, upstream: Upstream) -> RecipeDelta:
+    """``delta`` with its change to ``component``, which the head does not have yet, added at ``upstream``, the
+    repository and commit its installed package was built from, which the recipe needs before it takes a patch of it."""
 
-    present = {item.component for item in head.components}
     changes = tuple(
-        change
-        if change.component in present
-        else replace(change, upstream_repo=upstream.repo, upstream_ref=upstream.commit)
+        replace(change, upstream_repo=upstream.repo, upstream_ref=upstream.commit)
+        if change.component == component
+        else change
         for change in delta.components
     )
     return replace(delta, components=changes)

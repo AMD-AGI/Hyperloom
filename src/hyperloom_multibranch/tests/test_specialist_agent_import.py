@@ -64,7 +64,7 @@ async def _no_table(env: str, table: str, rows_only: bool) -> KernelArtifact:
     raise AssertionError(f"no table was expected, got one for {env}")
 
 
-async def _from_root(imported: tuple[PatchRef, ...], cumulative: str) -> str:
+async def _from_root(component: str, imported: tuple[PatchRef, ...], cumulative: str) -> str:
     """The increment over a head that imported nothing yet: the keep's whole patch."""
     assert imported == (), f"the head imported nothing, got {imported}"
     return cumulative
@@ -90,7 +90,9 @@ def _patches(recipe: Recipe) -> tuple[PatchRef, ...]:
 async def test_the_first_keep_adds_its_patch_on_top_of_the_root_s_own() -> None:
     store = Store()
 
-    delta = await import_delta(_kept(1, "diff A\n"), root=ROOT, head=ROOT, component="sglang", stores=_stores(store))
+    delta = await import_delta(
+        _kept(1, "diff A\n"), root=ROOT, head=ROOT, components=("sglang",), stores=_stores(store)
+    )
 
     assert delta is not None
     made = apply(ROOT, delta)
@@ -101,7 +103,7 @@ async def test_the_first_keep_adds_its_patch_on_top_of_the_root_s_own() -> None:
 async def test_the_agent_s_server_arguments_and_environment_replace_the_head_s() -> None:
     kept = _kept(1, "", args="--tp 1 --kv-cache-dtype fp8_e4m3", envs={"SGLANG_B": "2"})
 
-    delta = await import_delta(kept, root=ROOT, head=ROOT, component="sglang", stores=_stores(Store()))
+    delta = await import_delta(kept, root=ROOT, head=ROOT, components=("sglang",), stores=_stores(Store()))
 
     assert delta is not None
     made = apply(ROOT, delta)
@@ -110,7 +112,9 @@ async def test_the_agent_s_server_arguments_and_environment_replace_the_head_s()
 
 
 async def test_a_keep_with_no_source_change_and_the_head_s_launch_imports_nothing() -> None:
-    assert await import_delta(_kept(1, ""), root=ROOT, head=ROOT, component="sglang", stores=_stores(Store())) is None
+    assert (
+        await import_delta(_kept(1, ""), root=ROOT, head=ROOT, components=("sglang",), stores=_stores(Store())) is None
+    )
 
 
 def test_a_keep_reads_the_agent_s_config_through_its_config_source() -> None:
@@ -157,10 +161,10 @@ async def test_a_keep_of_a_component_new_on_the_head_names_the_upstream_its_pack
     upstream = Upstream(SGLANG, "2" * 40)
 
     imported = await import_delta(
-        _kept(1, "diff A\n"), root=bare, head=bare, component="sglang", stores=_stores(Store())
+        _kept(1, "diff A\n"), root=bare, head=bare, components=("sglang",), stores=_stores(Store())
     )
     assert imported is not None
-    delta = added_at(imported, bare, upstream)
+    delta = added_at(imported, "sglang", upstream)
 
     [change] = delta.components
     assert (change.upstream_repo, change.upstream_ref) == (SGLANG, "2" * 40)
@@ -211,7 +215,7 @@ async def test_a_table_the_agent_keeps_in_its_workspace_is_imported_as_a_kernel_
     head = Recipe(ROOT.base_image_digest, LaunchConfig(ROOT.launch.server_args, {**ROOT.launch.envs, TABLE_ENV: path}))
 
     delta = await import_delta(
-        _with_table(1, path, "rows\n"), root=ROOT, head=head, component="sglang", stores=_stores(Store(), _table)
+        _with_table(1, path, "rows\n"), root=ROOT, head=head, components=("sglang",), stores=_stores(Store(), _table)
     )
 
     assert delta is not None
@@ -223,16 +227,18 @@ async def test_a_table_the_agent_keeps_in_its_workspace_is_imported_as_a_kernel_
 async def test_a_later_table_replaces_the_imported_one_and_a_keep_without_it_drops_it() -> None:
     path, stores = "/w/tuned.csv", _stores(Store(), _table)
     imported = await import_delta(
-        _with_table(1, path, "rows A\n"), root=ROOT, head=ROOT, component="sglang", stores=stores
+        _with_table(1, path, "rows A\n"), root=ROOT, head=ROOT, components=("sglang",), stores=stores
     )
     assert imported is not None
     head = apply(ROOT, imported)
 
     replaced = await import_delta(
-        _with_table(2, path, "rows A+B\n"), root=ROOT, head=head, component="sglang", stores=stores
+        _with_table(2, path, "rows A+B\n"), root=ROOT, head=head, components=("sglang",), stores=stores
     )
-    dropped = await import_delta(_kept(3, ""), root=ROOT, head=head, component="sglang", stores=stores)
-    same = await import_delta(_with_table(4, path, "rows A\n"), root=ROOT, head=head, component="sglang", stores=stores)
+    dropped = await import_delta(_kept(3, ""), root=ROOT, head=head, components=("sglang",), stores=stores)
+    same = await import_delta(
+        _with_table(4, path, "rows A\n"), root=ROOT, head=head, components=("sglang",), stores=stores
+    )
 
     assert replaced is not None and apply(head, replaced).kernels == (_artifact("rows A+B\n"),)
     assert dropped is not None and apply(head, dropped).kernels == ()
@@ -412,16 +418,16 @@ class Source:
         return self.workspace.diff_from(self.root_commit, "vllm")
 
     def stores(self, head: str) -> KeepStores:
-        async def increment(imported: tuple[PatchRef, ...], cumulative: str) -> str:
+        async def increment(component: str, imported: tuple[PatchRef, ...], cumulative: str) -> str:
             texts = [await self.repo.patch_text(head, ref.path) for ref in imported]
-            return self.workspace.diff_between(self.root_commit, texts, cumulative, "vllm")
+            return self.workspace.diff_between(self.root_commit, texts, cumulative, component)
 
         return KeepStores(self.repo.store_patch, _no_table, increment)
 
     async def imported(self, kept: KeptChange, branch: str, head: str) -> str:
         """``kept`` imported against ``head`` and committed onto ``branch``, as the gate commits a gain."""
         recipe = await self.repo.read_recipe(head)
-        delta = await import_delta(kept, root=BARE, head=recipe, component="vllm", stores=self.stores(head))
+        delta = await import_delta(kept, root=BARE, head=recipe, components=("vllm",), stores=self.stores(head))
         assert delta is not None
         return await self.repo.commit(branch, head, apply(recipe, delta), f"keep {kept.seq}")
 
@@ -464,7 +470,7 @@ async def test_a_later_keep_stacks_only_its_own_change_on_the_imports_the_head_c
 
     second = _kept(2, source.keep(line_2="20", line_25="250"))
     head = await source.repo.read_recipe(first)
-    delta = await import_delta(second, root=BARE, head=head, component="vllm", stores=source.stores(first))
+    delta = await import_delta(second, root=BARE, head=head, components=("vllm",), stores=source.stores(first))
 
     assert delta is not None
     [change] = delta.components
@@ -485,7 +491,7 @@ async def test_a_rejected_keep_s_change_rides_in_the_next_import_against_the_hea
     source.keep(line_2="20")
     second = _kept(2, source.keep(line_2="20", line_25="250"))
 
-    delta = await import_delta(second, root=BARE, head=BARE, component="vllm", stores=source.stores(source.root))
+    delta = await import_delta(second, root=BARE, head=BARE, components=("vllm",), stores=source.stores(source.root))
 
     assert delta is not None
     assert source.config(apply(BARE, delta)) == _expected(line_2="20", line_25="250")
@@ -498,7 +504,7 @@ async def test_a_keep_the_head_already_is_imports_nothing(tmp_path: Path, monkey
     again = _kept(2, source.keep(line_2="20"))
     head = await source.repo.read_recipe(first)
 
-    assert await import_delta(again, root=BARE, head=head, component="vllm", stores=source.stores(first)) is None
+    assert await import_delta(again, root=BARE, head=head, components=("vllm",), stores=source.stores(first)) is None
 
 
 async def test_a_keep_carries_an_earlier_unmerged_keep_that_clashes_with_integration_as_its_one_conflict(
@@ -566,7 +572,7 @@ async def test_a_keep_imported_without_a_conflicting_flag_takes_it_off_the_head_
     root = Recipe(ROOT.base_image_digest, launch=SPEC_LAUNCH, components=ROOT.components)
     kept = without_conflicts(_kept(1, "", args=SPEC_LAUNCH.server_args, envs={MONOKERNEL: "1"}))
 
-    delta = await import_delta(kept, root=root, head=root, component="sglang", stores=_stores(Store()))
+    delta = await import_delta(kept, root=root, head=root, components=("sglang",), stores=_stores(Store()))
 
     assert delta is not None and REPLAYSSM in delta.config.remove_args
     assert apply(root, delta).launch == LaunchConfig("--tp 1 --mem-fraction-static 0.8", {MONOKERNEL: "1"})
@@ -609,12 +615,12 @@ def test_a_flag_of_the_resolved_launch_a_variable_needs_off_is_read_as_removed_a
 async def test_a_keep_s_removal_from_the_resolved_launch_stays_on_the_head_s_launch_once() -> None:
     kept = replace(_kept(1, "", envs={**ROOT.launch.envs, MONOKERNEL: "1"}), removed=(REPLAYSSM,))
 
-    delta = await import_delta(kept, root=ROOT, head=ROOT, component="sglang", stores=_stores(Store()))
+    delta = await import_delta(kept, root=ROOT, head=ROOT, components=("sglang",), stores=_stores(Store()))
     assert delta is not None
     head = apply(ROOT, delta)
 
     assert head.launch == LaunchConfig(ROOT.launch.server_args, kept.envs, remove_args=(REPLAYSSM,))
-    assert await import_delta(kept, root=ROOT, head=head, component="sglang", stores=_stores(Store())) is None
+    assert await import_delta(kept, root=ROOT, head=head, components=("sglang",), stores=_stores(Store())) is None
 
 
 def test_a_keep_s_patch_is_read_byte_for_byte_with_a_lone_carriage_return_in_an_added_file(tmp_path: Path) -> None:
@@ -635,7 +641,7 @@ async def test_a_source_only_snapshot_keeps_the_evaluation_settings_the_recipe_s
     (tmp_path / "0001" / "change.patch").write_text("diff\n", encoding="utf-8")
 
     kept = read_snapshot(tmp_path, 1, ROOT_COMMIT, "".join, ComponentStart(launch, config, ()))
-    delta = await import_delta(kept, root=recipe, head=recipe, component="sglang", stores=_stores(Store()))
+    delta = await import_delta(kept, root=recipe, head=recipe, components=("sglang",), stores=_stores(Store()))
 
     assert delta is not None and delta.config.unset_envs == () and delta.config.envs == {}
 
