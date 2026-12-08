@@ -240,7 +240,8 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
 - **Directions:** `--specialist-prompt FILE` and `--reference NAME=DIR`, each repeatable.
 - **Third-party agents:** `--autonomous-agent SOURCE` (repeatable; a URL carrying credentials is refused),
   `--agent-directions`, `--agent-dossier-minutes`, `--agent-share-minutes`, `--agent-pack`, `--agent-launch`,
-  `--agent-port`, `--stop-after-map`, `--agent-dossier`, `--no-review-gate`.
+  `--agent-port`, `--stop-after-map`, `--agent-dossier`, `--no-review-gate`; for GEAK see
+  [GEAK on an autonomous branch](#geak-on-an-autonomous-branch).
   Each agent measures with the gate's own client: on `agentx`, the gate's replay run by
   `python -m inference_suite run` against the agent's server, so an agent needs no bench variables in its launch.
   A component agent is a source whose checkout an adapter recognises. An adapter is a package of its own, installed
@@ -248,6 +249,31 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
   none. With none installed, every source is onboarded by a model, and the map, pack, launch and dossier options have
   no agent to act on.
 - **Scheduling playbook:** `--playbook auto|champion|challenger` (default `auto`).
+
+## GEAK on an autonomous branch
+
+[GEAK](../components/geak.md) runs in a multi-branch session only as a third-party agent:
+`--autonomous-agent https://github.com/AMD-AGI/GEAK` (`URL@ref` for a ref, or a local checkout) opens one branch
+whose agent is GEAK's end-to-end workflow, onboarded by a model like any other source. The scheduler never opens a GEAK
+branch of its own accord, and there is no other GEAK switch for a session.
+
+- **Concurrency:** the agent's branch is one of `--max-branches`. With two or more slots GEAK runs while the
+  specialists fill the others; with `--max-branches 1` only GEAK runs.
+- **Prerequisites:** at least twice `--tp` GPUs on the host, as GEAK's sandbox leases `--tp` cards for its own
+  servers and the gate measures each import on another `--tp`; the onboarding CLI (`claude`, see
+  [Environment](#environment)); and the gateway credentials GEAK's own Claude runs need (`ANTHROPIC_*`), with
+  `GEAK_CLAUDE_MODEL` naming a model the gateway serves, since GEAK's default may not be one. These are forwarded into
+  the agent's sandbox.
+- **What is imported:** GEAK writes its result once, when its run ends, so its run is one keep. The import carries
+  the server arguments and environment GEAK accepted, the kernel tables that environment loads from GEAK's own files
+  (`AITER_CONFIG_*`, `PYTORCH_TUNABLEOP_FILENAME`), and any change GEAK left in the branch's worktree to the
+  framework or to aiter. On a vLLM image GEAK's servers import the worktree's aiter, so tables it tunes into aiter's
+  own `configs` go in as an aiter patch.
+- **What is not imported:** kernel code GEAK keeps only in its `PYTHONPATH` overlay (`final/overlay`), which is in no
+  source tree, and, on an SGLang image, tables it writes into the image's installed aiter, which lies outside the
+  worktree.
+- **A wrong manifest fails visibly:** a GEAK run that exits 0 while the file its manifest counts keeps in still
+  cannot be read ends its branch saying so in the branch log, instead of finishing with nothing imported.
 
 ## Resuming a stopped session
 

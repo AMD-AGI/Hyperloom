@@ -31,6 +31,16 @@ it.
   the sweep on by default, each such session now runs one baseline sweep. See
   [Upgrade](reference/upgrade.md).
 
+- **A GEAK branch of a multi-branch session imports what it keeps, or says
+  why not.** An `--autonomous-agent` that exits 0 with its keep file still
+  unreadable ends its branch as refused, naming the file, where it used to
+  finish with nothing imported. A keep's changes to the worktree's aiter
+  are imported as an aiter patch beside the framework's (on a vLLM image
+  GEAK's servers import that aiter, so tables it tunes in place there are
+  measured). See
+  [GEAK on an autonomous
+  branch](how-to/run-multibranch.md#geak-on-an-autonomous-branch).
+
 - **`HYPERLOOM_SANDBOX_METADATA` adds the host's metadata to every sandbox
   create.** An optional host input, a JSON object of strings, added as it is
   to the metadata of every create of a hosted run, test and dev sandboxes
