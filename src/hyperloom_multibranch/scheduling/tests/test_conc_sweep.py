@@ -330,16 +330,16 @@ def test_a_new_session_sweeps_once_closed_unless_a_signal_stopped_it_or_another_
     async def sweep_closed(layout: SessionLayout, *_: object) -> None:
         sweeps.append(layout.root)
 
-    def report_root(root: Path) -> None:
-        roots.append(root)
+    def announce(layout: SessionLayout, workload: object) -> None:
+        roots.append(layout.root)
         if held:
-            SessionLayout(root).final_only_lock.write_text("1\n")
+            layout.final_only_lock.write_text("1\n")
 
     monkeypatch.setattr(cli, "Session", Closed)
     monkeypatch.setattr(cli, "sweep_closed", sweep_closed)
     handlers = list(logging.getLogger().handlers)
     try:
-        assert cli.run_session(_settings(), None, None, report_root) == 0  # type: ignore[arg-type]
+        assert cli.run_session(_settings(), None, None, announce) == 0  # type: ignore[arg-type]
     finally:
         for handler in set(logging.getLogger().handlers) - set(handlers):
             logging.getLogger().removeHandler(handler)

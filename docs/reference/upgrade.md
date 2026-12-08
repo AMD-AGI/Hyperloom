@@ -498,6 +498,22 @@ sweeps such a session again. Each such session now spends one baseline sweep
 after CLOSE; turn the sweep off (`--no-enable-conc-sweep`, hosted
 `multibranch.conc_sweep: false`) where that time is not wanted.
 
+### Required: `hyperloom-multibranch` exits 3, not 2, for a session another process holds
+
+`hyperloom-multibranch run --resume`, `final-only` and `conc-sweep` now exit 3 when another run holds the session's
+lock file `MB-final-only.lock`, and the first two also when the session is still running. They exited 2, the usage-error code, until now,
+and printed the usage line for a session still running. A launcher that retried on 2 to wait for a session to be
+free must retry on 3 instead, and can now treat 2 as an error to fix. See
+[Launcher contract](../how-to/run-multibranch.md#launcher-contract).
+
+### Optional: `hyperloom-multibranch` prints a launch line and takes `--launch-info-file`
+
+`hyperloom-multibranch run`, `run --resume`, `final-only`, `conc-sweep` and `hosted run` now print a
+`HYPERLOOM_LAUNCH` line with the keys `hyperloom optimize` prints, after the line that carries the session directory,
+and all but `hosted run` take `--launch-info-file PATH`. `conc-sweep` did not print the session directory before. A
+script that reads the whole of stdout as the session directory must read its first line, or `session_dir` of the
+launch line.
+
 ## Upgrading from 1.2.0
 
 ### Required: finish sessions started by 1.2.0 before upgrading

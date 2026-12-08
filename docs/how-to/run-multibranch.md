@@ -20,7 +20,8 @@ hyperloom-multibranch run --model /models/Llama-3-8B --framework vllm --gpu-type
   --workload inferencex --tp 2 --conc 16 --isl 1024 --osl 512 --precision fp8 --max-hours 6
 ```
 
-The session directory is created under `USER_DATA_PATH` and its path is printed when it starts.
+The session directory is created under `USER_DATA_PATH` and its path is printed when it starts, followed by the
+launch line a launcher reads (see [Launcher contract](#launcher-contract)).
 
 ## Environment
 
@@ -283,11 +284,13 @@ the profile and the root commit are the ones the first PRELUDE recorded.
   `an earlier CLOSE of this session archived its search tree`. This holds for every later CLOSE of that session, a
   second `--resume` or a `final-only` included, and also when the earlier CLOSE's exports failed after it archived.
 - **Refusals (exit 2, nothing changed):** `SESSION_DIR` is not a directory or holds no session that ran; the session
-  was written by another tree than this one (the package version and commit `MB-manifest.json` records), is
-  still running, already chose in FINAL, failed in PRELUDE or recorded no baseline, was
+  was written by another tree than this one (the package version and commit `MB-manifest.json` records),
+  already chose in FINAL, failed in PRELUDE or recorded no baseline, was
   measured in a grant's sandboxes (`--measurement hosted`), was to stop once its map was made, or already spent the GPU
   hours EXPLORE has under `--max-gpu-hours` (all of it less FINAL's share), which would send it straight to FINAL; or
-  any other `run` option is given beside `--resume`.
+  any `run` option other than `-v` and `--launch-info-file` is given beside `--resume`.
+- **Busy (exit 3, nothing changed):** the session is still running, or another run over it holds its lock; see
+  [Launcher contract](#launcher-contract).
 
 A session that cannot be resumed but stopped before FINAL can still be finished with `final-only SESSION_DIR`, by the
 tree that wrote it.
@@ -333,7 +336,57 @@ sweep, start another such run on the same session, which measures only the point
 same run takes over the lock its earlier start left in the session. The runner source is cloned per commit
 (`MB-runner-source/<sha>`), so a run of newer code than the session's measures with its own.
 
-## Exit codes
+## Launcher contract
 
-0 when the session ran its course, a spent budget included; 1 when it failed or was stopped, or the environment kept
-it from starting; 2 on a usage error.
+A launcher that starts a session detached (`setsid nohup ... &`) is not its parent. `run`, `run --resume`,
+`final-only` and `conc-sweep` tell it which process serves which session, with the keys `hyperloom optimize` uses
+(see [Launcher contract](../reference/operations.md#launcher-contract) in the operations reference).
+
+### Launch line
+
+stdout carries the session directory on a line of its own, then one line
+
+```text
+HYPERLOOM_LAUNCH event=launch pid=... session_dir=... session_id=... run_log=... manifest=... gpu_type=... framework=... model=...
+```
+
+with shell-quoted values. `--launch-info-file PATH` writes the same keys to `PATH` as JSON, creates its parent
+directory and adds a stdout line `Launch info file: PATH`. `hosted run` takes no options, so it prints the launch
+line only, once for each session it runs: a restart that closes an earlier session before starting a new one prints
+two.
+
+| Key | Value |
+|---|---|
+| `event` | `launch`, for a new session and for a run over an existing one alike |
+| `pid` | The scheduler process: the one that printed the line |
+| `session_dir` | The session directory, `MB-<UTC>-<id>` |
+| `session_id` | The name of that directory |
+| `run_log` | `MB-logs/MB-scheduler.log` in the session directory, the scheduler's own log |
+| `manifest` | `MB-manifest.json` in the session directory |
+| `gpu_type`, `framework`, `model` | The session's workload: `--gpu-type`, `--framework` and `--model`, from the manifest for a run over an existing session |
+
+- **When:** a new session prints the line as soon as its directory exists, before anything is measured and before
+  the scheduler writes `MB-manifest.json`, so the file `manifest` names appears a moment later. A run over an
+  existing session prints it once it holds the session's lock; a run that is refused prints none and leaves
+  `PATH` untouched.
+- **How it ended:** the line says where the session is, not how it went. Read the stop reason from
+  `MB-reports/MB-report.json` in `session_dir`; a session with no report whose `pid` is gone was killed.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | The session ran its course, a spent budget included |
+| 1 | The session failed or was stopped, or the environment kept it from starting |
+| 2 | A usage error |
+| 3 | Another process holds the session |
+
+Exit 3 is what `run --resume`, `final-only` and `conc-sweep` return, having changed nothing, when another run holds
+the session's lock file `MB-final-only.lock`: a `run --resume`, a `final-only`, a `conc-sweep`, or the sweep a
+session runs after its CLOSE. `run --resume` and `final-only` return it too when a process the session recorded is
+still running on this machine. stderr names the lock file or the processes. Stop that run or wait for it to end,
+then start the command again.
+
+A lock file outlives a holder that was killed, so exit 3 does not prove that something is still running: the file
+holds the pid of the process that took it, and when that process is gone, delete the file. A session that ran on a
+machine that is gone records processes of another environment, which do not keep it busy.
