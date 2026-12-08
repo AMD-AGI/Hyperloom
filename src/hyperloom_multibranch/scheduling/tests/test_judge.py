@@ -780,27 +780,28 @@ ONE_USER_ROSTER = (
     ("roster", "caps", "in_time", "asked", "granted"),
     [
         (OPENING_ROSTER, ONE_TEST, True, 0, 4),
-        (ONE_USER_ROSTER, TWO_TESTS, True, 0, 3),
+        (ONE_USER_ROSTER, TWO_TESTS, True, 0, 2),
         (OPENING_ROSTER, ONE_TEST, True, 7, 4),
         (OPENING_ROSTER, TWO_TESTS, False, 1, 2),
         (ONE_USER_ROSTER, TWO_TESTS, False, 0, 1),
     ],
 )
-def test_the_opening_batch_fills_the_branch_slots_less_the_specialists_open_and_the_test_slots_with_too_little_time(
+def test_the_opening_batch_fills_the_free_branch_slots_and_the_test_slots_with_too_little_time(
     roster: tuple[BranchEntry, ...], caps: RosterCaps, in_time: bool, asked: int, granted: int
 ) -> None:
     """A session of four branches whose cards held one test at a time opened one branch unless its judge asked for
-    more; one opened with less of EXPLORE left than a branch needs still leaves no card to one branch's next test."""
+    more, and the slot an agent's branch holds is not asked for; one opened with less of EXPLORE left than a branch
+    needs still leaves no card to one branch's next test."""
 
     needed = WIDENING.min_useful_seconds if in_time else _view().explore_remaining_seconds + 1.0
-    view = _view(opening=True, roster=roster, free_slots=4, caps=caps)
+    free = caps.max_branches - sum(entry.counts_toward_cap for entry in roster)
+    view = _view(opening=True, roster=roster, free_slots=free, caps=caps)
     view = replace(view, widening=replace(WIDENING, min_useful_seconds=needed))
 
     capped = cap_decision(JudgeDecision(open_count=asked), view)
 
     assert capped.open_count == granted
     assert cap_decision(capped, view) == capped
-    assert cap_decision(JudgeDecision(open_count=asked), replace(view, opening=False)).open_count == min(asked, 4)
 
 
 @pytest.mark.parametrize(("asked", "granted"), [(0, 0), (1, 1), (7, 4)])
@@ -967,14 +968,14 @@ def test_the_opening_call_opens_none_by_default_once_user_branches_fill_the_bran
     view = _view(opening=True, roster=USER_ROSTER, free_slots=0, held=held, caps=replace(CAPS, max_branches=2))
 
     assert cap_decision(JudgeDecision(open_count=0), view).open_count == 0
-    assert cap_decision(JudgeDecision(open_count=0), replace(view, caps=CAPS)).open_count == 2
+    assert cap_decision(JudgeDecision(open_count=0), replace(view, caps=CAPS, free_slots=2)).open_count == 2
 
 
 def test_the_opening_call_opens_a_specialist_branch_when_only_an_agent_s_branch_opened() -> None:
     roster = (_entry("b01", origin=BranchOrigin.AGENT),)
     view = _view(opening=True, roster=roster, free_slots=3, held={"b01": HoldReason.UNSTEERED}, caps=ONE_TEST)
 
-    assert cap_decision(JudgeDecision(open_count=0), view).open_count == ONE_TEST.max_branches
+    assert cap_decision(JudgeDecision(open_count=0), view).open_count == 3
     assert open_specialists(roster) == 0
     assert "an agent's branch does not count" in " ".join(JUDGE_SYSTEM_PROMPT.split())
 

@@ -25,10 +25,17 @@ it.
 - **Multi-branch specialists are dealt no session directions.** A branch
   opened with no task starts from its brief and chooses its work from its
   head's evidence; a `--specialist-prompt` branch still opens on the text you
-  wrote. The opening batch still fills `--max-branches` less the user branches
-  already open, whatever the judge answers (with less of EXPLORE left than a
-  new branch needs, the smaller of `--max-parallel-tests` and
-  `--max-branches`). After it a free slot is filled only when the judge asks:
+  wrote. While EXPLORE has time for a new branch, the opening batch now
+  fills every free branch slot, whatever the judge answers; before, it opened
+  one branch for each built-in direction not yet held, within the free slots
+  (5 directions for a server built from its checkout or a scriptable session,
+  11 for an installed framework), and never fewer than tests run at once.
+  `--max-branches 8` with `--max-parallel-tests 2` on llama.cpp opened 5
+  branches and now opens 8; the default 4 branches on one test at a time
+  opened 4 and still does. With less of EXPLORE left than a new branch needs
+  the batch is unchanged: the smaller of `--max-parallel-tests` and
+  `--max-branches`, less the user branches already open. After the opening
+  batch a free slot is filled only when the judge asks:
   a judge that answers `open: 0` leaves it empty, where before a slot was also
   refilled without the judge asking while a built-in direction had not been
   held. What the directions of a server built from its checkout (llama.cpp)

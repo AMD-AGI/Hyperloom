@@ -111,10 +111,17 @@ or reading a removed attribute fails with `TypeError` or `AttributeError`.
 - An EXHAUSTED branch-log record no longer has a `direction` key:
   `Exhausted.direction` is gone, and a record written with the key still
   reads, the key ignored. `exhausted_records` is gone: use `latest_exhausted`.
-- The opening batch still fills `--max-branches` less the user branches
-  already open. After it a free slot is filled only when the judge asks for a
-  branch: a judge that answers `open: 0` leaves it empty, where before the
-  scheduler also refilled it while a built-in direction had not been held.
+- While EXPLORE has time for a new branch, the opening batch fills every free
+  branch slot; before, it opened one branch for each built-in direction not
+  yet held, within the free slots (5 directions for a server built from its
+  checkout or a scriptable session, 11 for an installed framework), and never
+  fewer than tests run at once. A session with more slots than that and fewer
+  tests at once than slots starts more branches: `--max-branches 8` with
+  `--max-parallel-tests 2` on llama.cpp opened 5 and now opens 8. The default
+  4 branches on one test at a time opened 4 and still do. After the opening
+  batch a free slot is filled only when the judge asks for a branch: a judge
+  that answers `open: 0` leaves it empty, where before the scheduler also
+  refilled it while a built-in direction had not been held.
 
 ### Required: a kernel phase on a gfx1100 card needs a GEAK that names it
 

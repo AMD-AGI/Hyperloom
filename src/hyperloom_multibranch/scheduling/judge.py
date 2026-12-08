@@ -117,10 +117,11 @@ _STOP_ONLY_HOLDS = ENVELOPE_HOLDS | {HoldReason.DEV_WAIT}
 
 @dataclass(frozen=True)
 class JudgeView:
-    """What the judge sees; ``opening`` is true only for the call that sizes the opening batch, which fills the
-    branch slots the specialist branches open already leave (:func:`cap_decision`).
+    """What the judge sees; ``opening`` is true only for the call that sizes the opening batch, which fills
+    ``free_slots`` while EXPLORE has time for a new branch (:func:`cap_decision`).
 
-    ``free_slots`` is the roster's own count of branches that may still be opened; ``pending`` are the shares, forks
+    ``free_slots`` is the roster's own count of branches that may still be opened, the slots a mapping branch holds
+    for its shares left out; ``pending`` are the shares, forks
     and repairs the fork desk queued for a slot: shares first, then forks and repairs oldest first; ``history`` is
     the blackboard's
     digest of similar archived sessions, empty when the archive holds none. ``widening`` says whether a branch
@@ -579,13 +580,12 @@ def cap_decision(decision: JudgeDecision, view: JudgeView) -> JudgeDecision:
 
     Orders naming an unknown or stopped branch are dropped, the integration branch cannot be stopped, a branch being
     stopped gets no K order, and a later order for the same branch replaces an earlier one. The opening call opens
-    at least ``max_branches`` less the specialist branches open already, so the session starts on every slot it was
-    given; with less of EXPLORE left than a new branch needs, at least as many as tests can run at once
-    (``max_parallel_tests``, within ``max_branches``), less those branches, so no card waits for the one branch's
-    next test. A later call opens what the judge asks, and no call opens more than ``max_branches``. The free slots
-    are not a cut here: they are read before the stops free theirs, and the branches that find no slot are cut as
-    they open. The held branches are not a cut here either: :func:`hold_decision` cuts them as the
-    decision is applied.
+    at least the free slots (``view.free_slots``), so the session starts on every slot it can open a branch in; with
+    less of EXPLORE left than a new branch needs, at least as many as tests can run at once (``max_parallel_tests``,
+    within ``max_branches``), less the specialist branches open already, so no card waits for the one branch's next
+    test. A later call opens what the judge asks, and no call opens more than ``max_branches``. The free slots are
+    never a cut here, as a stop in the same answer frees one more: the branches that find no slot are cut as they
+    open. The held branches are not a cut here either: :func:`hold_decision` cuts them as the decision is applied.
     """
 
     live = {entry.branch: entry for entry in view.roster if entry.stop is None}
@@ -599,9 +599,13 @@ def cap_decision(decision: JudgeDecision, view: JudgeView) -> JudgeDecision:
         for order in decision.k
         if order.branch in live and order.branch not in asked
     }
-    in_time = view.explore_remaining_seconds >= view.widening.min_useful_seconds
-    wide = view.caps.max_branches if in_time else min(view.caps.max_branches, view.caps.max_parallel_tests)
-    floor = max(wide - open_specialists(view.roster), 0) if view.opening else 0
+    if not view.opening:
+        floor = 0
+    elif view.explore_remaining_seconds >= view.widening.min_useful_seconds:
+        floor = view.free_slots
+    else:
+        wide = min(view.caps.max_branches, view.caps.max_parallel_tests)
+        floor = max(wide - open_specialists(view.roster), 0)
     opened = min(max(decision.open_count, floor), view.caps.max_branches)
     return JudgeDecision(
         open_count=opened,
