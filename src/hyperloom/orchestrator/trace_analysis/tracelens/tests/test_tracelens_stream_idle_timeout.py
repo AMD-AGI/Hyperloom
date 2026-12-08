@@ -189,7 +189,7 @@ def _stream_error(messages: list[object], *, silence_after: int) -> str:
     """Drive the watchdog over ``messages`` with a silence longer than the message bound before ``silence_after``."""
     bounds = tr._StreamIdleBounds(message=0.05, tool=5.0)
     stream = _replay(messages, silence_after, silence_sec=0.3)
-    return asyncio.run(tr._drive_sdk_stream(stream, bounds, observe=lambda _message: None, log=None))
+    return asyncio.run(tr._drive_sdk_stream(stream, bounds, log=None))
 
 
 class TestStreamWatchdog:

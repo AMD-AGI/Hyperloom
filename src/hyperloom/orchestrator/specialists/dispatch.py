@@ -18,7 +18,6 @@ from ..measurement.runtime_findings import render_runtime_findings
 from ..state.shared_state import KbInjection
 from ..state.task_registry import TaskSpec
 from ..phases import machine_state as _phase_state
-from hyperloom.inference_optimizer.trace.trajectory_trace import EVENT_TASK_RETRY, record_event, trajectory_scope
 from .failure_class import SpecialistFailureType, classify_specialist_failure
 from .runner import specialist_patch_preflight_error
 
@@ -461,17 +460,16 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
 
         retry_key = _auto_retry_key(task, next_attempt)
 
-        with trajectory_scope(parent_span_id=task.task_id):
-            new_task, was_existing = await self.tasks.create_or_return_existing(
-                TaskSpec(
-                    kind="specialist",
-                    params=retry_params,
-                    idempotency_key=retry_key,
-                    requires_lanes=lanes,
-                    lease_ttl_sec=ttl,
-                    dispatch_class="coordinator",
-                )
+        new_task, was_existing = await self.tasks.create_or_return_existing(
+            TaskSpec(
+                kind="specialist",
+                params=retry_params,
+                idempotency_key=retry_key,
+                requires_lanes=lanes,
+                lease_ttl_sec=ttl,
+                dispatch_class="coordinator",
             )
+        )
         if was_existing:
             # Retry slot already taken: let normal bookkeeping record this attempt.
             await self._record_specialist_retry_exhausted(
@@ -496,21 +494,8 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
         attempt: int,
         cap: int,
     ) -> None:
-        """Record the retry on the trajectory and the bus, and log it."""
+        """Record the retry on the bus, and log it."""
         ftype, error = failure.ftype, failure.error
-        record_event(
-            EVENT_TASK_RETRY,
-            task_id=task.task_id,
-            parent_span_id=task.task_id,
-            attributes={
-                "name": "specialist",
-                "retry_task_id": retry_task.task_id,
-                "attempt": attempt,
-                "max_attempts": cap,
-                "failure_type": ftype.value,
-                "reason": error[:200],
-            },
-        )
         await self.bus.record_observation(
             "coordinator",
             "observation",

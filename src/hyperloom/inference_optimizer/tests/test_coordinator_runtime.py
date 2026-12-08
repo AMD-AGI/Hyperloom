@@ -611,11 +611,9 @@ async def _loop_failure_observations(c: Coordinator) -> list[str]:
 
 
 @pytest.mark.asyncio
-async def test_a_failed_backend_call_is_on_the_trajectory_and_not_in_the_agents_inbox(session_dir, monkeypatch):
-    """The loop's own failure is not news for the agent whose call failed: nothing is written to its inbox, the
-    turn is asked again because it never settled, and the error text is on the call's trajectory row."""
-    from hyperloom.inference_optimizer.trace import trajectory_trace as tt
-
+async def test_a_failed_backend_call_is_not_in_the_agents_inbox(session_dir, monkeypatch):
+    """The loop's own failure is not news for the agent whose call failed: nothing is written to its inbox, and the
+    turn is asked again because it never settled."""
     monkeypatch.setattr("hyperloom.orchestrator.loop.coordinator._BACKEND_RETRY_BASE_SEC", 0)
     failing = _AlwaysFailingBackend("orchestration")
     c = Coordinator(session_dir, backends={"orchestration": failing})
@@ -627,13 +625,6 @@ async def test_a_failed_backend_call_is_on_the_trajectory_and_not_in_the_agents_
         assert c._backend_error_streak == 6
         assert await _loop_failure_observations(c) == []
         assert not await c.bus.has_actionable_inbox("orchestration", after_seq=0)
-        calls = [
-            row
-            for row in tt.load_events(session_dir)
-            if row["event_type"] == tt.EVENT_LLM_CALL and row["status"] == tt.STATUS_FAILED
-        ]
-        assert [row["attributes"]["error_type"] for row in calls] == ["BackendError"] * 6
-        assert calls[0]["attributes"]["error_message"] == "simulated orchestration subprocess crash #1"
     finally:
         await c.stop()
 

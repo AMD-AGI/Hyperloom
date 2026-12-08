@@ -462,62 +462,6 @@ def _iter_message_text(message: Any) -> Iterable[str]:
     yield from (t for t in message_text(message) if t)
 
 
-class _TrajectoryCall:
-    """The run's ``llm.call`` span on the Hyperloom trajectory ledger, with one ``llm.request`` row per model request.
-
-    The ledger drops rows when no session is in scope, so outside a Hyperloom-launched run this records nothing.
-    """
-
-    def __init__(self, model: str) -> None:
-        self._model = model
-        self._usage: dict[str, Any] = {}
-        self._tracker: Any = None
-        self._span_cm: Any = None
-        self._span: Any = None
-
-    def __enter__(self) -> "_TrajectoryCall":
-        from hyperloom.orchestrator.roles.claude_requests import ClaudeRequestTracker
-        from hyperloom.inference_optimizer.trace.llm_trace import new_call_id
-        from hyperloom.inference_optimizer.trace.trajectory_trace import EVENT_LLM_CALL, trajectory_span
-
-        self._tracker = ClaudeRequestTracker()
-        self._span_cm = trajectory_span(
-            EVENT_LLM_CALL,
-            call_id=new_call_id(),
-            component="tracelens",
-            agent="tracelens",
-            attributes={"name": "tracelens", "model": self._model},
-        )
-        self._span = self._span_cm.__enter__()
-        return self
-
-    def observe(self, message: Any) -> None:
-        """Feed one SDK stream message to the per-request tracker."""
-        self._tracker.observe(message)
-        usage = getattr(message, "usage", None)
-        if type(message).__name__ == "ResultMessage" and isinstance(usage, dict):
-            self._usage = dict(usage)
-
-    def finish(self, sdk_error: str) -> None:
-        """Close the call with the run's ``ResultMessage`` usage, ``failed`` when the SDK reported an error."""
-        from hyperloom.inference_optimizer.trace.trajectory_trace import (
-            STATUS_COMPLETED,
-            STATUS_FAILED,
-            llm_call_summary,
-        )
-
-        attributes = llm_call_summary({**self._usage, "model": self._model})
-        if sdk_error:
-            self._span.finish(STATUS_FAILED, error_message=sdk_error[:500], **attributes)
-        else:
-            self._span.finish(STATUS_COMPLETED, **attributes)
-
-    def __exit__(self, *exc_info: Any) -> Any:
-        # Requests are written while the call span is still the ambient parent.
-        self._tracker.record_trajectory(attempt=1, fallback_model=self._model)
-        return self._span_cm.__exit__(*exc_info)
-
-
 async def _abort_idle_stream(
     stream_iter: Any, in_flight: _InFlight, wait_for: float, log: Callable[[str], None] | None
 ) -> str:
@@ -546,7 +490,6 @@ async def _drive_sdk_stream(
     stream: Any,
     bounds: _StreamIdleBounds,
     *,
-    observe: Callable[[Any], None],
     log: Callable[[str], None] | None,
 ) -> str:
     """Consume the SDK stream, logging its text; return the SDK error, ``""`` when there was none.
@@ -572,7 +515,6 @@ async def _drive_sdk_stream(
             except asyncio.TimeoutError:
                 sdk_error = await _abort_idle_stream(stream_iter, in_flight, wait_for, log)
                 break
-            observe(message)
             in_flight.observe(message)
             if log:
                 for text in _iter_message_text(message):
@@ -674,7 +616,7 @@ def _claude_skill_options(run: _SkillRun, model: str, bounds: _StreamIdleBounds)
         "allowed_tools": DEFAULT_ALLOWED_TOOLS,
         "stderr": lambda line: log(f"[claude-sdk] {line.rstrip()}") if log else None,
         "model": model,
-        # Stream events time each model request of the run onto the trajectory ledger.
+        # Partial-message stream events arrive throughout a long reply, so each one resets the stream's idle timer.
         "include_partial_messages": True,
         # Roots Bash relative paths at TraceLens; harmless in tests via FakeOptions.
         "cwd": str(run.request.tracelens_root),
@@ -787,14 +729,7 @@ async def run_tracelens_skill(
     # Drive the SDK stream manually so each next message is bounded by a
     # per-message idle timeout (inactivity, not a total budget); the in-process
     # SDK has no client-side read timeout and would otherwise block on a stall.
-    with _TrajectoryCall(resolved_model) as trajectory:
-        sdk_error = await _drive_sdk_stream(
-            sdk_query_factory(prompt=prompt, options=options),
-            bounds,
-            observe=trajectory.observe,
-            log=log,
-        )
-        trajectory.finish(sdk_error)
+    sdk_error = await _drive_sdk_stream(sdk_query_factory(prompt=prompt, options=options), bounds, log=log)
     return _skill_result(run, runner="claude_agent_sdk", label="SDK", error=sdk_error)
 
 

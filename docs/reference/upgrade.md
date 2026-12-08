@@ -923,12 +923,12 @@ session directory itself.
   `hyperloom.inference_optimizer.session.paths`; importing them fails with
   `ImportError`.
 
-### Required: Langfuse tracing and `hyperloom session backfill` are removed
+### Required: Langfuse tracing, `hyperloom session backfill` and the trajectory ledger are removed
 
 Hyperloom no longer sends a session's trace to Langfuse, live or after the
-fact. The local `reports/trace/*.jsonl` ledger (`llm_calls.jsonl`,
-`conversations.jsonl`, `decision_trace.jsonl` and the `trajectory/` shards) is
-written as before.
+fact, and no longer writes the trajectory ledger that only Langfuse read.
+`llm_calls.jsonl`, `conversations.jsonl` and `decision_trace.jsonl` under
+`reports/trace/` are written as before.
 
 * `hyperloom session backfill` is removed: it now prints the `session` usage
   and exits 2, and `python -m hyperloom.inference_optimizer.tools.backfill_langfuse`
@@ -953,6 +953,22 @@ written as before.
   `breakdown.collectors.collect_langfuse` and `langfuse_block`,
   `breakdown.recorder.record_metadata_langfuse` and
   `breakdown.schema.V6MetadataLangfuse` are gone, with no replacement.
+* A session no longer writes `reports/trace/trajectory/*.jsonl` (the
+  `session`, `phase`, `intent`, `task`, `task.retry`, `llm.call`,
+  `llm.request`, `tool`, `prompt.snapshot` and `context.compaction` events).
+  A failed orchestration call is still a `status=error` row in
+  `llm_calls.jsonl` and a warning in the coordinator log. The TraceLens
+  analysis CLI no longer takes `--trajectory-session-dir`,
+  `--trajectory-phase`, `--trajectory-tick`, `--trajectory-task-id` or
+  `--trajectory-parent-span-id`; passing one now fails with an argparse error.
+* In Python, `hyperloom.inference_optimizer.trace.trajectory_trace`,
+  `tool_events`, `context_events` and `request_events`,
+  `hyperloom.orchestrator.roles.claude_requests`,
+  `hyperloom.inference_optimizer.session.session_paths.trajectory_dir`,
+  `hyperloom_common.llm.llm_request_hooks` (its `AnthropicStream` now lives in
+  `hyperloom_common.llm.llm_config`, without an observation argument) and
+  `hyperloom_common.llm.token_usage.anthropic_usage_counts` are gone, with no
+  replacement.
 
 ## Upgrading from 1.2.0
 

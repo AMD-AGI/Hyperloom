@@ -25,7 +25,6 @@ from hyperloom_common.llm.reasoning_effort import resolve_reasoning_effort
 from hyperloom.inference_optimizer.protocol.intent import Intent
 from ..prompts.transport import TRANSPORT_TOOLS
 from hyperloom.inference_optimizer.trace.llm_trace import new_call_id
-from hyperloom.inference_optimizer.trace.trajectory_trace import current_context
 from hyperloom_common.coerce import to_int
 from .base import (
     BackendError,
@@ -35,7 +34,6 @@ from .base import (
     parse_call_timeout_env,
     retry_with_backoff,
 )
-from .claude_requests import ClaudeRequestTracker
 from .mcp_context_tools import (
     CONTEXT_TOOL_NAMES,
     CONTEXT_TOOL_QUALIFIED_NAMES,
@@ -349,7 +347,6 @@ class ClaudeBackend:
                 full_prompt,
                 turn_kwargs,
                 idle_timeout_s=idle_timeout_s,
-                attempt=attempt_state["n"],
                 turn_stop=turn_stop,
             )
 
@@ -402,8 +399,8 @@ class ClaudeBackend:
             metadata={
                 "model": self.model,
                 # Pairs this turn's token row with its conversation row; both halves are written from this one
-                # metadata dict. A caller that opened an ``llm.call`` trajectory span owns the id.
-                "call_id": current_context().call_id or new_call_id(),
+                # metadata dict.
+                "call_id": new_call_id(),
                 # Why the model stopped ("end_turn" / "max_tokens" / ...).
                 "stop_reason": collected.stop_reason,
                 "cache_creation_input_tokens": cache_creation,
@@ -486,7 +483,7 @@ class ClaudeBackend:
         turn_marker: str | None,
     ) -> dict[str, Any]:
         """The SDK options every turn carries, whatever it is allowed to do: model, CLI, prompt, environment, effort."""
-        # Stream events are what time each model request inside the call (see ``claude_requests``).
+        # Partial-message stream events arrive throughout a long reply, so each one resets the stream's idle timer.
         kwargs: dict[str, Any] = {"max_turns": self.max_turns_default, "include_partial_messages": True}
         if self.model:
             kwargs["model"] = self.model
@@ -634,15 +631,9 @@ class ClaudeBackend:
         turn_kwargs: dict[str, Any],
         *,
         idle_timeout_s: float,
-        attempt: int,
         turn_stop: _TurnStop,
     ) -> _StreamedTurn:
-        """Stream the SDK's messages for one attempt and collect what they carry.
-
-        Each model request of the attempt, finished or cut off, lands on the trajectory ledger as an ``llm.request``
-        row.
-        """
-        requests = ClaudeRequestTracker()
+        """Stream the SDK's messages for one attempt and collect what they carry."""
         collected = _StreamedTurn()
         stream = self._sdk.query(prompt=prompt, options=self._build_options(turn_kwargs, collected.intents))
         try:
@@ -656,7 +647,6 @@ class ClaudeBackend:
                     break
                 # A stop whose cancellation was lost in the wait above (see ``_TurnStop``) is raised here.
                 turn_stop.raise_if_requested()
-                requests.observe(message)
                 self._record_cli_status(message)
                 self._collect_text(message, collected)
                 collected.absorb(message)
@@ -665,7 +655,6 @@ class ClaudeBackend:
                 raise
             self._record_sdk_boundary_error(exc, collected)
         finally:
-            requests.record_trajectory(attempt=attempt, fallback_model=self.model)
             await self._close_stream(stream)
         return collected
 

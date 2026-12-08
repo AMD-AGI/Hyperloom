@@ -20,8 +20,6 @@ Modules:
   MCP setup sidecar.
 * :mod:`task_progress` — the ambient heartbeat a long composite action reports
   its internal units through (:func:`progress_scope`, :func:`report_progress`).
-* :mod:`trajectory_trace` — the append-only ``reports/trace/trajectory/`` event
-  ledger (:func:`record_event`, :func:`trajectory_span`, :func:`trajectory_scope`).
 
 The join of this ledger with the decision streams lives in
 :mod:`decision_trace` (:func:`write_session_decision_trace`), which produces

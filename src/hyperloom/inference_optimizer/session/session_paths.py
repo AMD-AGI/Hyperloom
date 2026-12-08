@@ -192,11 +192,6 @@ def llm_calls_path(session_dir: Path) -> Path:
     return trace_dir(session_dir) / "llm_calls.jsonl"
 
 
-def trajectory_dir(session_dir: Path) -> Path:
-    """``<sd>/reports/trace/trajectory/`` — one ``<writer>.jsonl`` event shard per writing process; the append-only source of truth for the session trajectory."""
-    return trace_dir(session_dir) / "trajectory"
-
-
 def decision_trace_path(session_dir: Path) -> Path:
     """``<sd>/reports/trace/decision_trace.jsonl`` — collector output joining every decision to its LLM token spend along the phase→tick timeline."""
     return trace_dir(session_dir) / "decision_trace.jsonl"
@@ -344,5 +339,4 @@ __all__ = [
     "sbd_v6_write_warnings_path",
     "state_path",
     "trace_dir",
-    "trajectory_dir",
 ]
