@@ -930,7 +930,7 @@ fact, and no longer writes the trajectory ledger that only Langfuse read.
 `llm_calls.jsonl`, `conversations.jsonl` and `decision_trace.jsonl` under
 `reports/trace/` are written as before.
 
-* `hyperloom session backfill` is removed: it now prints the `session` usage
+* `hyperloom session backfill` is removed: it now prints the `hyperloom` usage
   and exits 2, and `python -m hyperloom.inference_optimizer.tools.backfill_langfuse`
   fails with `No module named`. Drop it from your scripts.
 * `HYPERLOOM_LANGFUSE_ENABLE`, `LANGFUSE_HOST`, `LANGFUSE_PUBLIC_KEY`,
