@@ -351,6 +351,20 @@ def test_codex_argv_reuses_the_sdk_gateway_overrides(
     assert _OPENAI_ONLY_ENV["OPENAI_API_KEY"] not in " ".join(cmd)
 
 
+@pytest.mark.parametrize(("configured", "sent"), [("max", "xhigh"), ("low", "low"), ("", None)])
+def test_codex_specialist_runs_at_the_configured_reasoning_effort(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, configured: str, sent: str | None
+) -> None:
+    """``HYPERLOOM_REASONING_EFFORT`` reaches ``codex exec`` as a Codex session gets it; unset leaves Codex's own."""
+    _pin_provider_env(monkeypatch, _OPENAI_ONLY_ENV)
+    monkeypatch.setenv("HYPERLOOM_REASONING_EFFORT", configured)
+    cmd = _build_cmd(tmp_path, codex_executable="/usr/bin/codex")
+
+    overrides = [cmd[i + 1] for i, value in enumerate(cmd[:-1]) if value == "-c"]
+    efforts = [o for o in overrides if o.startswith("model_reasoning_effort=")]
+    assert efforts == ([] if sent is None else [f'model_reasoning_effort="{sent}"'])
+
+
 def test_codex_argv_uses_workspace_write_sandbox_by_default(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

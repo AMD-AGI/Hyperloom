@@ -140,7 +140,7 @@ def _resolve_codex_provider_config(source: Mapping[str, str]) -> CodexProviderCo
         raise CodexSessionUnavailableError(f"Codex gateway is not configured: {exc}") from exc
 
 
-def _reasoning_effort_overrides(source: Mapping[str, str]) -> tuple[str, ...]:
+def reasoning_effort_overrides(source: Mapping[str, str]) -> tuple[str, ...]:
     """Run at the operator's effort, as the gateway can name it (``xhigh`` for ``max``); unset leaves Codex's own."""
     effort = gateway_reasoning_effort(resolve_reasoning_effort(source, default=""))
     return (f"model_reasoning_effort={json.dumps(effort)}",) if effort else ()
@@ -562,7 +562,7 @@ class CodexSession:
             *provider_config.overrides,
             *_writable_root_overrides(self.config.writable_roots),
             *(() if self.config.shell_tool else (_SHELL_TOOL_OFF_OVERRIDE,)),
-            *_reasoning_effort_overrides(effective_env),
+            *reasoning_effort_overrides(effective_env),
         )
         # The client is entered inside the CODEX_HOME context so unwinding closes the client first and only then
         # removes the state it writes.
@@ -710,6 +710,7 @@ __all__ = [
     "normalize_codex_result",
     "normalize_codex_usage",
     "probe_codex_sandbox_capability",
+    "reasoning_effort_overrides",
     "resolve_codex_provider_config",
     "resolve_codex_sandbox_mode",
     "run_codex_turn",

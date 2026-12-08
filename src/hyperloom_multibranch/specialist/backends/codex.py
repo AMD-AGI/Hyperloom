@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 
 from hyperloom.orchestrator.specialists.launch_env import CODEX_BYPASS_FLAG
 from hyperloom_common.llm.llm_config import AGENT_BACKEND_CODEX, resolve_forge_llm_model
+from hyperloom_common.llm.reasoning_effort import REASONING_EFFORT_ENV
 from hyperloom_multibranch.specialist.backends.base import (
     CHAT_COMPLETIONS,
     AgentBackend,
@@ -39,6 +40,8 @@ HOME_DIRNAME = ".codex"
 
 class Codex(AgentBackend):
     name = AGENT_BACKEND_CODEX
+    #: The effort the bridge runs the thread at.
+    operator_env = (REASONING_EFFORT_ENV,)
 
     def executable(self, env: Mapping[str, str]) -> str:
         """The Python the specialists run the bridge on: this one, whose Codex SDK ships the app-server. Raises

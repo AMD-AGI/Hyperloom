@@ -472,7 +472,8 @@ Pass `submit.sh --shared-mount <path>` or export `HL_SHARED_MOUNT`. Keep
 
 * `--framework-path` (and `--benchmark-scripts-dir`, `--xdit-model-name`) wins over a stale `FRAMEWORK_REPO_PATH`,
   `<FW>_REPO_PATH` or `<FW>_DIR`; a resume keeps the tree the session recorded, which is the tree it patched.
-* `HYPERLOOM_REASONING_EFFORT` sets the Claude orchestrator's effort (`medium` when unset), and Codex sessions'; an unrecognized value is refused everywhere (it was ignored, or ran the orchestrator at
+* `HYPERLOOM_REASONING_EFFORT` sets the Claude orchestrator's effort (`medium` when unset), and Codex sessions' and
+  Codex specialists'; an unrecognized value is refused everywhere (it was ignored, or ran the orchestrator at
   `medium`);
   `INFERENCE_OPTIMIZER_CLAUDE_{EFFORT,ORCHESTRATION_EFFORT,THINKING}` and `OPENAI_REASONING_EFFORT` are gone.
 * `INFERENCE_OPTIMIZER_STRICT_STOP_REASON` is gone: an unknown stop reason is recorded as `unknown` with a warning.
