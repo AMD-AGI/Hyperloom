@@ -346,6 +346,12 @@ def _load_model_gate_event(args: argparse.Namespace, session_dir: Path) -> dict[
     return sbd_v6.read_timeline_event_for_update(session_dir, "model_gate") or _new_model_gate_event(args)
 
 
+def _write_model_gate_event(session_dir: Path, event: dict[str, Any]) -> None:
+    from ..breakdown.recorder.event_timeline import preflight_envelope
+
+    sbd_v6.write_timeline_event_at(session_dir, preflight_envelope(event))
+
+
 def _record_model_gate_warning(session_dir: Path, *, component: str, exc: BaseException) -> None:
     """Best-effort retain a model-gate observability failure for export."""
     if not sbd_v6.record_write_warning(session_dir, component=component, exc=exc):
@@ -373,6 +379,8 @@ def _record_model_gate_check(
     failure: dict[str, Any] | None = None,
     degraded_warning: dict[str, Any] | None = None,
 ) -> None:
+    from ..breakdown.recorder.event_fields import failure_row
+
     try:
         event = _load_model_gate_event(args, session_dir)
         ext = event["ext"]
@@ -397,7 +405,10 @@ def _record_model_gate_check(
                     )
             checks.sort(key=_model_gate_check_order)
             ext["failed_gate_id"] = str(check.get("gate_id") or "")
-            ext["failure"] = failure
+            ext["failure"] = {
+                **failure_row(stage=failure["gate_id"], error_class=failure["stop_reason"], message=failure["message"]),
+                **failure,
+            }
             event["end_time"] = now_iso(timespec="seconds")
         if degraded_warning is not None:
             degraded = ext.setdefault("degraded", {"active": False, "warnings": []})
@@ -405,7 +416,7 @@ def _record_model_gate_check(
             degraded.setdefault("warnings", []).append(degraded_warning)
         ext["checks"] = checks
         event["status"] = _model_gate_status(checks)
-        sbd_v6.write_timeline_event_at(session_dir, event)
+        _write_model_gate_event(session_dir, event)
     except (OSError, ValueError, TypeError) as exc:
         log.warning("failed to record SBD V6 model-gate check", exc_info=True)
         _record_model_gate_warning(session_dir, component="model_gate.check", exc=exc)
@@ -414,7 +425,7 @@ def _record_model_gate_check(
 def _start_model_gate(args: argparse.Namespace, session_dir: Path) -> None:
     """Create the model-gate event before the first check executes."""
     try:
-        sbd_v6.write_timeline_event_at(session_dir, _new_model_gate_event(args))
+        _write_model_gate_event(session_dir, _new_model_gate_event(args))
     except (OSError, ValueError, TypeError) as exc:
         log.warning("failed to initialize SBD V6 model-gate event", exc_info=True)
         _record_model_gate_warning(session_dir, component="model_gate.start", exc=exc)
@@ -426,7 +437,7 @@ def _finish_model_gate(args: argparse.Namespace, session_dir: Path) -> None:
         event = _load_model_gate_event(args, session_dir)
         event["status"] = _model_gate_status(event["ext"]["checks"])
         event["end_time"] = now_iso(timespec="seconds")
-        sbd_v6.write_timeline_event_at(session_dir, event)
+        _write_model_gate_event(session_dir, event)
     except (OSError, ValueError, TypeError) as exc:
         log.warning("failed to finalize SBD V6 model-gate event", exc_info=True)
         _record_model_gate_warning(session_dir, component="model_gate.finish", exc=exc)
@@ -459,7 +470,7 @@ def _record_resumed_model_gate(
             }
             for order, gate_id in enumerate(_MODEL_GATE_ORDER, start=1)
         ]
-        sbd_v6.write_timeline_event_at(session_dir, event)
+        _write_model_gate_event(session_dir, event)
     except (OSError, ValueError, TypeError) as exc:
         log.warning("failed to record resumed SBD V6 model-gate event", exc_info=True)
         _record_model_gate_warning(session_dir, component="model_gate.resume", exc=exc)

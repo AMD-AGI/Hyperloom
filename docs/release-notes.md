@@ -713,6 +713,19 @@ it.
   Each card's static block in `power.json` names the file read as
   `power_channel`; an `_average` reading is smoothed by the firmware.
 
+- **The `install` and `model_gate` events in `session_breakdown.json` carry
+  the event envelope.** They carry `id` (`install:0:install` and
+  `model_gate:0:model_gate`), `process_status`, `business_outcome` (`null`),
+  `failure` and `blocked_by` (`null`) like every other timeline event, so a
+  real export validates against the packaged workflow-evaluation schema; it
+  did not before, failing on these two events. A failed install's `failure`
+  names the preflight step as its `stage`, and a refused model gate's names
+  the gate as its `stage` and the stop reason as its `error_class`, beside the
+  gate's own `gate_id`, `stop_reason`, `exit_code`, `message` and `artifacts`;
+  the install event's `ext` carries the same `failure`, and the gate's
+  `ext.failure` gains `stage` and `error_class`. See
+  [`session_breakdown.json` integration in Hyperloom](reference/session-breakdown.md).
+
 ## Hyperloom 1.2.1 release
 
 ### Release notes
