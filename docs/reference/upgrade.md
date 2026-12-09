@@ -213,6 +213,14 @@ finds it missing.
   `log`, and `FRONTIER_LOG`, `FRONTIER_LOG_FORMAT` and `frontier_log_line` are
   gone.
 - A measured test's signed output no longer contains `farm_inventory.json`.
+- `report.json` is `inference-suite-report/4` and drops `base_digest` and
+  `launch_digest` (read them from `launch.json`), `agentx.error_rate_definition`,
+  `agentx.request_export`, `agentx.pairing_key`, `scriptable.result_file`,
+  `mlperf.result_file`, `power.file`, `power.window_s` and, from `profile`,
+  `has_step_traces`, `window_open_unix`, `window_close_unix` and
+  `running_requests_in_window`; `profile/capture.json` drops `window_open_unix`
+  and `running_requests_in_window`, and an AgentX profile round no longer
+  scrapes `/metrics` when its window opens. A `/3` report is refused.
 
 ### Required: `phase_report`, `PHASE_ORDER` and `socket_versions` are removed
 

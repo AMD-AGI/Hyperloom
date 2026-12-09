@@ -63,7 +63,6 @@ def test_the_result_maps_the_summary_and_scores_into_the_client_result(tmp_path)
     assert isinstance(result, MlperfResult)
     assert result.summary_file == "client/mlperf_artifacts/run/result_summary.json"
     assert result.scores_file == "client/mlperf_artifacts/run/scores.json"
-    assert result.result_file == "client/inferencex_result.json"
     written = json.loads(layout.inferencex_result.read_text())
     assert written == result.result
     assert written["corpus_loader"] == "agentic_combined_v6"
