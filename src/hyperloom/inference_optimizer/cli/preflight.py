@@ -187,13 +187,6 @@ def _check_serving_framework(args, benchmark_python: str) -> dict[str, Any]:
         print(f"Preflight: BENCHMARK_BASE_URL={remote_base_url}; skipping the local {framework} check (remote server)")
         return {"status": "skipped", "skip_reason": "remote_benchmark_url", "target": framework}
 
-    from hyperloom.inference_optimizer.multi_node._internal.external_state import external_service_url
-    from hyperloom.orchestrator.actions.executors._multi_node_env import is_multi_node
-
-    if is_multi_node() and external_service_url():
-        print(f"Preflight: external multi-node mode; skipping the local {framework} check (serving is on remote pods)")
-        return {"status": "skipped", "skip_reason": "external_multi_node", "target": framework}
-
     interpreters = _framework_probe_interpreters(framework, benchmark_python)
     found, probe = _resolve_framework_build(framework, interpreters)
     if framework == "atom" and (not found or probe.verdict is not True):

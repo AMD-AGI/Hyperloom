@@ -15,7 +15,6 @@ import yaml
 from hyperloom.inference_optimizer.framework_registry import session_framework
 from ...stop_attribution import StoppedByTheRun
 from .._accuracy_gate import ACCURACY_DEFINITION_DIGEST_KEY, EVAL_DEFINITION_DIGEST_KEY
-from ..grid._grid_runner import stopped_by_the_run
 from ..serving._server_argv import ConfigUnreadable, config_point
 from .._suite.rounds import SuiteRoute
 from inference_suite.contracts import RunLayout
@@ -103,33 +102,6 @@ def _round_stop_result(
         "output_dir": str(output_dir),
         **capture_meta,
     }
-
-
-def _stopped_round_result(
-    returncode: int | None,
-    *,
-    round_label: str,
-    runtime_sec: float,
-    output_dir: Path,
-    capture_meta: dict[str, Any],
-) -> dict[str, Any] | None:
-    """Build the result for a round the run itself stopped, or ``None`` when it did not."""
-    stopped = stopped_by_the_run(returncode)
-    if stopped is None:
-        return None
-    log.warning(
-        "baseline_executor: %s reaped after %.1fs: %s; error_class=%s.",
-        round_label,
-        runtime_sec,
-        stopped.interrupted,
-        stopped.error_class,
-    )
-    return _round_stop_result(
-        stopped,
-        _RoundEnd(returncode=returncode, error=stopped.interrupted, runtime_sec=runtime_sec),
-        output_dir=output_dir,
-        capture_meta=capture_meta,
-    )
 
 
 def _unlaunched_round_result(

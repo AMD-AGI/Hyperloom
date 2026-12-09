@@ -210,16 +210,6 @@ def test_report_gives_the_reason_the_platform_is_missing_when_it_has_one():
     assert "not recorded — no host CPU sysfs" in md
 
 
-def test_platform_fingerprint_propagates_a_node_scope_failure(monkeypatch):
-    def _boom():
-        raise RuntimeError("node scope unreadable")
-
-    monkeypatch.setattr("hyperloom.orchestrator.actions.executors._multi_node_env.is_multi_node", _boom)
-
-    with pytest.raises(RuntimeError, match="node scope unreadable"):
-        rp._platform_fingerprint()
-
-
 #: What the report mapper stamps on every AgentX round it accepts as evidence.
 _AGENTX_EVIDENCE = {"valid_measurement": True, "diagnostic_only": False, "workload_identity": "agentx-workload"}
 

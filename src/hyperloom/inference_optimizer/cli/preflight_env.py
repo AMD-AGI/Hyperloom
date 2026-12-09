@@ -309,10 +309,9 @@ def _rocm_sdk_wheel_lib_dirs() -> list[str]:
 def _derive_rocm_path() -> None:
     """Point ROCM_PATH at a wheel carrying the unversioned ``librocm_smi64.so``.
 
-    Ray's AMD-GPU detector ctypes-loads ``$ROCM_PATH/lib/librocm_smi64.so`` and
-    defaults to ``/opt/rocm``, which a wheel install never creates. The cluster then
-    comes up healthy reporting zero GPUs, and every GPU action is infeasible with no
-    error until something tries to schedule one.
+    GPU tooling that ctypes-loads ``$ROCM_PATH/lib/librocm_smi64.so`` defaults to
+    ``/opt/rocm``, which a wheel install never creates. Without this derivation the
+    loader finds no library and card discovery reports zero GPUs.
 
     The file decides, not the package: only the devel wheel ships the unversioned
     development symlink, while core has just ``librocm_smi64.so.1``, which that load

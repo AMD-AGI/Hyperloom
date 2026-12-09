@@ -319,14 +319,6 @@ def is_path_within(path: Path, root: Path) -> bool:
         return False
 
 
-def mn_profile_trace_root() -> Path:
-    """``<workspace_root>/profile-traces/`` — multi-node torch profile shared root.
-
-    A profile run writes its traces to ``default-<pid>/torch_trace/`` below it.
-    """
-    return workspace_root() / "profile-traces"
-
-
 __all__ = [
     "ARCHIVE_DIRNAME",
     "AssetRootNotFound",
@@ -347,7 +339,6 @@ __all__ = [
     "ensure_session_skeleton",
     "is_path_within",
     "make_session_dir",
-    "mn_profile_trace_root",
     "ledger_mark_path",
     "named_ledger_dir",
     "private_db_exists",

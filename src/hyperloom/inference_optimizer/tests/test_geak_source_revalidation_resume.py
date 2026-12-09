@@ -15,7 +15,6 @@ from typing import Any, NamedTuple
 import pytest
 
 from hyperloom.inference_optimizer.session.geak_rebench_verdict import REBENCH_UNMEASURED_GIVEN_UP
-from hyperloom.orchestrator.actions.executors import _multi_node_env
 from hyperloom.orchestrator.actions.executors import integrate_patch as integrate_patch_module
 from hyperloom.orchestrator.actions.executors.integrate import _integrate_bench as integrate_bench
 from hyperloom.orchestrator.actions.executors.integrate_patch import IntegratePatchExecutor
@@ -137,7 +136,6 @@ def bench(coordinator, tmp_path, tmp_path_factory, monkeypatch):
     init_git_repo(framework)
     assert framework.is_relative_to(coordinator.session_dir)  # a copy of the session directory holds the tree too
     patch_integrate_patch_roots(monkeypatch, tmp_path)
-    monkeypatch.setattr(_multi_node_env, "is_multi_node", lambda: False)
     monkeypatch.setattr(keep_probe, "probe_keep_environment", lambda *_a, **_k: ({}, {}))
     directory = tmp_path / "geak-eval"
     directory.mkdir()

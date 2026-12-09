@@ -19,8 +19,6 @@ from hyperloom_common.env import is_truthy
 from hyperloom.common.env_safety import operator_extra_env
 
 from hyperloom.common.failure_signature import SERVE_FLAG
-from hyperloom.inference_optimizer.session.paths import session_dir
-from hyperloom.orchestrator.state.shared_state import SharedState
 
 from ._grid_base import (
     GridVariant,
@@ -67,76 +65,6 @@ def _parse_skip_spec(spec: str) -> list[str]:
             if t:
                 out.append(t)
     return out
-
-
-# Matches ``--cuda-graph-max-bs 64`` and ``--cuda_graph_max_bs=64``; captures the integer value.
-_RE_CUDA_GRAPH_MAX_BS = re.compile(r"--cuda[-_]graph[-_]max[-_]bs[= ]+(\d+)")
-
-# Multi-node grid prioritisation + invalid-variant filtering: params tags first, then backend tiers.
-_MN_PRIORITY_TAGS: tuple[str, ...] = (
-    "cuda_graph_max_bs",
-    "max_running_requests",
-    "chunked_prefill",
-    "schedule",
-    "decode_steps",
-    "torch_compile",
-    "mem_fraction",
-    "tier1",
-    "tier2",
-    "tier3",
-    "tier4",
-    "tier5_comm",
-    "tier5",
-    "comm_custom_ar",
-)
-
-
-def _mn_priority_index(variant: "GridVariant") -> int:
-    """Return the rank of ``variant`` against ``_MN_PRIORITY_TAGS`` (lower = first)."""
-    haystack = variant.note or variant.name or ""
-    for idx, tag in enumerate(_MN_PRIORITY_TAGS):
-        if tag in haystack:
-            return idx
-    return len(_MN_PRIORITY_TAGS)
-
-
-def reorder_grid_for_multi_node(grid: list["GridVariant"]) -> list["GridVariant"]:
-    """Stable-sort ``grid`` so likely multi-node winners run first."""
-    from .._multi_node_env import is_multi_node
-
-    if not is_multi_node():
-        return grid
-    # ``sorted`` is stable, so ties keep input order.
-    return sorted(grid, key=_mn_priority_index)
-
-
-def apply_multi_node_invalid_variants(
-    grid: list["GridVariant"],
-) -> tuple[list["GridVariant"], list[dict]]:
-    """Drop variants that are known regressions/invalid on multi-node fabrics."""
-    from .._multi_node_env import is_multi_node
-
-    if not is_multi_node():
-        return grid, []
-    conc = SharedState.load_or_init(session_dir()).conc
-    kept: list["GridVariant"] = []
-    dropped: list[dict] = []
-    for v in grid:
-        m = _RE_CUDA_GRAPH_MAX_BS.search(v.extra_server_args or "")
-        if m and int(m.group(1)) < conc:
-            dropped.append(
-                {
-                    "name": v.name,
-                    "source": "multi_node_invalid",
-                    "reason": (
-                        f"cuda_graph_max_bs={m.group(1)} < CONC={conc} "
-                        "(multi-node graph-cache miss is a known ~50% regression)"
-                    ),
-                }
-            )
-            continue
-        kept.append(v)
-    return kept, dropped
 
 
 # Matches ``--moe-runner-backend aiter`` and ``--moe_runner_backend=aiter``.

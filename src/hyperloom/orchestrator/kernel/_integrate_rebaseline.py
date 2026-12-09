@@ -15,7 +15,7 @@ from hyperloom_common.coerce import to_str_list
 
 from . import patch_jit_cache
 from ..actions.executors._kernel_agent_tool import HandlerResult
-from ._integrate_outcomes import _FRAMEWORK_APPLYBACK_ARTIFACT_KIND, _FailureVerdict, _integrate_failure
+from ._integrate_outcomes import _FRAMEWORK_APPLYBACK_ARTIFACT_KIND
 from ._integrate_payload import _is_paired_gemm_measurement
 
 log = logging.getLogger(__name__)
@@ -321,51 +321,8 @@ def _rebaseline_runtime(payload: dict, apply_result: Mapping[str, Any]) -> Any:
     return runtime
 
 
-async def _multi_node_restart_failure(
-    rebaseline: _IntegrateRebaseline,
-    payload: dict,
-    apply_result: dict,
-) -> HandlerResult | None:
-    from ..actions.executors._multi_node_env import is_multi_node
-
-    if not is_multi_node():
-        return None
-    # The sweep runs even when the regular JIT cache is warm: cpp_itfs attention
-    # uses the separate AITER_ROOT_DIR/build tree and can carry a stale baton
-    # from a timed-out Forge driver.
-    _sweep_integrate_aiter_locks(reason="integrate server startup")
-    from ..actions.executors._multi_node_env import round_server_env
-    from ..actions.executors.serving._multi_node_server_lifecycle import (
-        RoundServer,
-        ServerRestartFailed,
-        restart_server_for_round,
-    )
-
-    params = rebaseline.ctx.task.params
-    try:
-        await restart_server_for_round(
-            RoundServer.from_env(
-                rebaseline.server_args,
-                (str(payload.get("model_path") or "").strip() or os.environ.get("MODEL_PATH") or None),
-                aiter_rebuild=_rebuilds_cpp_itfs(apply_result),
-            ),
-            extra_env=round_server_env(params["extra_envs"], params["unset_envs"]) or None,
-            unset_env=params["unset_envs"] or None,
-            force_full_restart=True,
-        )
-    except ServerRestartFailed as exc:
-        return _integrate_failure(
-            payload, apply_result, _FailureVerdict("mn_server_restart_failed_post_patch", str(exc), "REVERT")
-        )
-    ctx = rebaseline.ctx
-    ctx.extra = {**(getattr(ctx, "extra", None) or {}), "mn_round_restarted": True}
-    return None
-
-
 def _cpp_itfs_rebuild_check(apply_result: dict) -> HandlerResult:
-    from ..actions.executors._multi_node_env import is_multi_node
-
     cpp_itfs_backup = apply_result.get("cpp_itfs_cache_backup") or {}
-    if not cpp_itfs_backup.get("is_cpp_itfs") or is_multi_node():
+    if not cpp_itfs_backup.get("is_cpp_itfs"):
         return {"verified": True, "status": "skipped"}
     return patch_jit_cache.verify_cpp_itfs_rebuilt(cpp_itfs_backup)

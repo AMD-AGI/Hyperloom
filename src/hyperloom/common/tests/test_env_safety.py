@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Unit tests for multi-node SSH env key validation."""
+"""Unit tests for hyperloom.common.env_safety."""
 
 from __future__ import annotations
 
@@ -11,34 +11,6 @@ import pytest
 
 from hyperloom.common import env_safety as common_env_safety
 from hyperloom_common.child_env import without_credentials
-
-
-def test_a_multi_node_forward_keeps_tuning_keys_and_drops_hooks_credentials_and_bad_names():
-    from hyperloom.inference_optimizer.multi_node.cli import _forward_runtime_env
-
-    tuning = {
-        "MORI_DISPATCH_FOO": "1",
-        "SGLANG_USE_AITER": "1",
-        "NCCL_IB_HCA": "mlx5",
-        "SGLANG_TORCH_PROFILER_DIR": "/t",
-    }
-    refused = {
-        "LD_PRELOAD": "/evil.so",
-        "PYTHONPATH": "/x",
-        "PATH": "/bin",
-        "IFS": " ",
-        "OPENAI_API_KEY": "sk",
-        "X Y": "1",
-    }
-
-    env_vars = _forward_runtime_env({"set": {**tuning, **refused}, "unset": ["LD_PRELOAD", "SGLANG_FOO"]})["env_vars"]
-
-    forwarded = env_vars.pop("HYPERLOOM_MN_EXTRA_FWD_ENV")
-    unset = env_vars.pop("HYPERLOOM_MN_UNSET_FWD_ENV")
-
-    assert json.loads(forwarded) == tuning
-    assert json.loads(unset) == ["SGLANG_FOO"]
-    assert env_vars == tuning
 
 
 def test_common_env_safety_filters_dotenv_and_kernel_agent_keys_only():

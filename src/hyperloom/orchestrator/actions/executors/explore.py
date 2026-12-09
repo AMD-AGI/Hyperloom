@@ -109,9 +109,7 @@ from .grid._grid_variant_filter import (
     ServingStack,
     apply_aiter_moe_pin_filter,
     apply_compatibility_filter,
-    apply_multi_node_invalid_variants,
     apply_user_skip_list,
-    reorder_grid_for_multi_node,
     resolve_skip_spec,
 )
 from hyperloom.inference_optimizer.framework_registry import is_scriptable, server_args_env_name
@@ -429,7 +427,7 @@ class _ExploreRound:
         self.grid = grid
 
     def _shape_runnable(self) -> None:
-        runnable, invalid = apply_multi_node_invalid_variants(list(self.grid))
+        runnable = list(self.grid)
         # Honour an operator-pinned SGLANG_USE_AITER=0: drop variants that would re-enable the (hang-prone) aiter
         # MoE runner.
         runnable, aiter_pinned = apply_aiter_moe_pin_filter(runnable)
@@ -447,7 +445,7 @@ class _ExploreRound:
         )
         # Operator-supplied --skip-variants patterns.
         runnable, skipped = apply_user_skip_list(runnable, skip_spec=resolve_skip_spec(self.params))
-        for dropped in (*invalid, *aiter_pinned, *incompatible, *skipped):
+        for dropped in (*aiter_pinned, *incompatible, *skipped):
             self.skipped.append(
                 {
                     "name": dropped.get("name", ""),
@@ -455,7 +453,7 @@ class _ExploreRound:
                     "detail": dropped.get("reason", ""),
                 }
             )
-        self.runnable = reorder_grid_for_multi_node(runnable)
+        self.runnable = runnable
         self._drop_leading_noops()
 
     def _drop_leading_noops(self) -> None:
@@ -493,7 +491,7 @@ class _ExploreRound:
         )
 
     def _open_schedule(self) -> None:
-        # Single-node server_lifecycle eligibility (multi-node / non-builtin script / profiler-on falls back to a
+        # Server_lifecycle eligibility (non-builtin script / profiler-on falls back to a
         # cold decision round instead of one that re-attaches to the warmup's server).
         lifecycle = resolve_lifecycle_params(self.config_path)
         self.lifecycle_eligible = bool(lifecycle.get("eligible"))
