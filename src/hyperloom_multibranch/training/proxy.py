@@ -75,12 +75,53 @@ class Layout:
     def check(self) -> None:
         if self.gpus % (self.tp * self.pp * self.cp):
             raise ValueError(f"{self.gpus} GPUs do not divide into TP {self.tp} x PP {self.pp} x CP {self.cp}")
-        if self.tp * self.cp > self.gpus_per_node or self.ep > self.gpus:
-            raise ValueError("a tensor, context or expert group larger than the GPUs it runs on")
+        if self.tp * self.cp > self.gpus_per_node:
+            raise ValueError("a tensor or context group larger than a node")
+        if (self.gpus // self.pp) % self.ep:
+            raise ValueError(
+                f"an expert group of {self.ep} does not divide a pipeline stage's {self.gpus // self.pp} GPUs"
+            )
+        if self.num_layers < self.pp:
+            raise ValueError(f"{self.num_layers} layers cannot fill {self.pp} pipeline stages")
         if self.global_batch % (self.micro_batch * self.dp):
             raise ValueError(
                 f"global batch {self.global_batch} is not a multiple of micro batch {self.micro_batch} x DP {self.dp}"
             )
+
+
+def stage_layers(num_layers: int, pp: int) -> tuple[int, int] | None:
+    """The layers of the first and last pipeline stages when ``num_layers`` do not divide evenly into ``pp`` stages,
+    the stages between them taking one more each; None when they divide evenly. Raises ``ValueError`` when no such split
+    exists."""
+
+    if num_layers % pp == 0:
+        return None
+    if pp == 2:
+        raise ValueError(f"{num_layers} layers do not split into 2 pipeline stages")
+    for ends in range(num_layers // pp, 0, -1):
+        middle, rest = divmod(num_layers - 2 * ends, pp - 2)
+        if rest == 0 and middle >= ends:
+            return ends, ends
+    raise ValueError(f"{num_layers} layers do not split into {pp} pipeline stages")
+
+
+def layout_args(layout: Layout) -> str:
+    """The overrides that make a recipe train in ``layout``: its parallel sizes, its micro-batch, its global batch and
+    depth, and an uneven pipeline's first and last stages."""
+
+    args = [
+        f"--tensor_model_parallel_size {layout.tp}",
+        f"--pipeline_model_parallel_size {layout.pp}",
+        f"--expert_model_parallel_size {layout.ep}",
+        f"--context_parallel_size {layout.cp}",
+        f"--micro_batch_size {layout.micro_batch}",
+        f"--global_batch_size {layout.global_batch}",
+        f"--num_layers {layout.num_layers}",
+    ]
+    ends = stage_layers(layout.num_layers, layout.pp)
+    if ends is not None:
+        args += [f"--decoder_first_pipeline_num_layers {ends[0]}", f"--decoder_last_pipeline_num_layers {ends[1]}"]
+    return " ".join(args)
 
 
 @dataclass(frozen=True)
@@ -120,15 +161,16 @@ def build_proxy(target: Layout, proxy_nodes: int, *, num_layers: int | None = No
     if proxy_nodes > target.nodes:
         raise ValueError(f"a proxy of {proxy_nodes} nodes is no smaller than its target's {target.nodes}")
     layers = target.num_layers if num_layers is None else num_layers
-    if layers % target.pp:
-        raise ValueError(f"{layers} layers do not divide into {target.pp} pipeline stages")
     proxy_gpus = proxy_nodes * target.gpus_per_node
-    proxy_dp = proxy_gpus // (target.tp * target.pp * target.cp)
+    # A pipeline the proxy's GPUs cannot hold with the target's expert group in every stage runs as one stage: the
+    # same per-GPU work, without the pipeline.
+    pp = target.pp if (proxy_gpus // target.pp) % target.ep == 0 and layers >= target.pp else 1
+    proxy_dp = proxy_gpus // (target.tp * pp * target.cp)
     proxy = Layout(
         proxy_nodes,
         target.gpus_per_node,
         target.tp,
-        target.pp,
+        pp,
         target.ep,
         target.cp,
         target.micro_batch,
@@ -149,7 +191,11 @@ def build_proxy(target: Layout, proxy_nodes: int, *, num_layers: int | None = No
             f"{layers} of {target.num_layers} layers: the embedding and output layer weigh "
             f"{target.num_layers / layers:.1f}x more in a step"
         )
-    if target.pp > 1 and target.nodes * target.gpus_per_node // target.pp > proxy_gpus:
+    if target.pp > 1 and pp == 1:
+        deviations.append(
+            f"one stage of the target's {target.pp}-stage pipeline: no pipeline bubble and no sends between stages"
+        )
+    elif target.pp > 1 and target.nodes * target.gpus_per_node // target.pp > proxy_gpus // pp:
         deviations.append("pipeline stages span nodes at the target: their sends cross nodes")
     overrides = {"num_layers": layers, "global_batch_size": proxy.global_batch}
     return Proxy(target, proxy, overrides, tuple(deviations))
@@ -166,4 +212,13 @@ def gain_at_target(proxy_gain_pct: float, compute_share: float) -> float:
     return 100 * (1 / (1 - compute_share + compute_share / faster) - 1)
 
 
-__all__ = ["SHAPE_KEYS", "Layout", "Proxy", "build_proxy", "gain_at_target", "layers_that_fit"]
+__all__ = [
+    "SHAPE_KEYS",
+    "Layout",
+    "Proxy",
+    "build_proxy",
+    "gain_at_target",
+    "layers_that_fit",
+    "layout_args",
+    "stage_layers",
+]

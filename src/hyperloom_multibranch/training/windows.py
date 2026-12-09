@@ -184,16 +184,19 @@ def _arm_runner(base: Runner, arm: Arm, transport: Transport) -> Runner:
 
 
 def measure(runners: Mapping[str, Runner], arms: Sequence[Arm], repeats: int, out: Path) -> dict[str, Any]:
-    """The arms' throughput, :func:`rounds` of one run each; the root's runs set the bar."""
+    """The arms' throughput and peak memory, :func:`rounds` of one run each; the root's runs set the bar."""
 
     trees = {arm.name: arm.tree for arm in arms}
     readings: dict[str, list[float | None]] = {arm.name: [None] * repeats for arm in arms}
+    peaks: dict[str, float] = {}
     failures: dict[str, list[str]] = {}
     for r, order in enumerate(rounds([arm.name for arm in arms], repeats)):
         for name in order:
             summary = perf(runners[name], trees[name], out / f"r{r + 1}-{name}", None)
             if summary["status"] == "ok":
                 readings[name][r] = float(summary["tokens_per_sec_per_gpu"])
+                if "peak_mem_gb" in summary:
+                    peaks[name] = max(peaks.get(name, 0.0), float(summary["peak_mem_gb"]))
             else:
                 failures.setdefault(name, []).append(f"{summary.get('blame')}: {summary.get('error')}")
     root = arms[0].name
@@ -202,6 +205,7 @@ def measure(runners: Mapping[str, Runner], arms: Sequence[Arm], repeats: int, ou
     gains = paired_gains(readings, root)
     return {
         "readings": readings,
+        "peaks": peaks,
         "failures": failures,
         "bar_pct": bar,
         "gains_pct": gains,

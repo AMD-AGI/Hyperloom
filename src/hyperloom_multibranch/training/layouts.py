@@ -1,0 +1,336 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""Choosing a multi-node run's parallel layout: enumerated, projected, measured on a few nodes, chosen.
+
+The layout (tensor, pipeline, expert parallel sizes and the micro-batch) decides what each GPU holds and computes,
+and so whether the target fits at all and how fast it can go; the kernels a search tunes come after it. A layout is
+chosen in three steps:
+
+1. **Enumerate** (:func:`candidates`): every combination of :class:`LayoutSpace` that the target's GPUs, depth and
+   global batch admit, an uneven pipeline's first and last stages included (:func:`~.proxy.stage_layers`).
+2. **Project** (:func:`project_layouts`): Primus's simulated memory and performance projection of each, at the target,
+   in one run of the bench script's ``projection`` mode (no GPU is used). A layout whose simulated memory alone exceeds
+   the target's is dropped; the rest are ranked by projected tokens/s/GPU (:func:`rank`).
+3. **Measure** (:func:`layout_window`): the best projected layouts that the window's nodes can express, each as a
+   shape-faithful proxy (:func:`~.proxy.build_proxy`: the same per-GPU work and micro-batches per rank, the depth
+   cut), measured against the recipe's own layout in one window, rounds rotated. Each arm's measured peak beside its
+   simulated one gives that layout's memory gap, which carries its target projection to an estimate
+   (:func:`~.projection.target_peak_gb`).
+
+:func:`choose` takes the fastest measured layout whose estimated peak fits, or, with no window measured, the best
+projected one; ``layout.json`` records every projection, the window and the choice.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import itertools
+import json
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from hyperloom_multibranch.training.executor import PROJECTION
+from hyperloom_multibranch.training.planner import TrainingJob
+from hyperloom_multibranch.training.projection import read_memory, read_step
+from hyperloom_multibranch.training.proxy import Layout, build_proxy, layout_args, stage_layers
+from hyperloom_multibranch.training.runner import Runner, RunnerConfig, transport_of
+from hyperloom_multibranch.training.transport import LAUNCH_DIR
+from hyperloom_multibranch.training.windows import MEASURED, Arm, WindowPlan
+
+#: The share of the target's memory a chosen layout's estimated peak may reach: the rest absorbs the estimate's error.
+MEMORY_HEADROOM = 0.95
+#: A layout window's run of one arm, startup included, in seconds: what its expected cost is reckoned from.
+LAYOUT_RUN_SECONDS = 360
+#: A window's preflight, warm-up and release, in hours.
+LAYOUT_WINDOW_OVERHEAD_HOURS = 0.3
+#: The file in the tree the projection mode reads its layouts from.
+PROJECTIONS_FILE = f"{LAUNCH_DIR}/projections.txt"
+
+
+@dataclass(frozen=True)
+class LayoutSpace:
+    """The sizes a layout search tries."""
+
+    tp: tuple[int, ...] = (1, 2)
+    pp: tuple[int, ...] = (1, 2, 4)
+    ep: tuple[int, ...] = (8, 16, 32)
+    micro_batch: tuple[int, ...] = (1, 2)
+
+
+def name_of(layout: Layout) -> str:
+    return f"tp{layout.tp}-pp{layout.pp}-ep{layout.ep}-cp{layout.cp}-mb{layout.micro_batch}"
+
+
+def _legal(layout: Layout) -> bool:
+    try:
+        layout.check()
+        stage_layers(layout.num_layers, layout.pp)
+    except ValueError:
+        return False
+    return True
+
+
+def candidates(target: Layout, space: LayoutSpace) -> list[Layout]:
+    """Every layout of ``space`` the target's GPUs, depth and global batch admit, the target's own first."""
+
+    out = [target]
+    for tp, pp, ep, mb in itertools.product(space.tp, space.pp, space.ep, space.micro_batch):
+        layout = dataclasses.replace(target, tp=tp, pp=pp, ep=ep, micro_batch=mb)
+        if layout not in out and _legal(layout):
+            out.append(layout)
+    return out
+
+
+@dataclass(frozen=True)
+class Projected:
+    """A layout's projection: its simulated memory per GPU and tokens/s/GPU, or why it has none."""
+
+    layout: Layout
+    memory_gb: float | None = None
+    tokens_per_gpu: float | None = None
+    error: str = ""
+
+
+def _read(directory: Path, layout: Layout) -> Projected:
+    try:
+        memory = read_memory((directory / "memory.log").read_text(errors="replace")).total_gb
+        tokens = read_step((directory / "performance.log").read_text(errors="replace")).tokens_per_gpu
+    except (OSError, ValueError) as unread:
+        log = directory / "memory.log"
+        tail = log.read_text(errors="replace").strip().splitlines()[-1:] if log.is_file() else []
+        return Projected(layout, error=f"{unread}{': ' + tail[0][-200:] if tail else ''}")
+    return Projected(layout, memory, tokens)
+
+
+def project_layouts(runner: Runner, tree: Path, layouts: Iterable[Layout], out: Path) -> dict[str, Projected]:
+    """Each layout's projection at its own nodes, by :func:`name_of` (a proxy's prefixed ``<nodes>n-``), from one run
+    of the bench script's ``projection`` mode. Raises :class:`RunFailed` when that run fails."""
+
+    named = {_projection_name(layout): layout for layout in layouts}
+    listing = tree / PROJECTIONS_FILE
+    listing.parent.mkdir(parents=True, exist_ok=True)
+    listing.write_text("".join(f"{name}|{layout.nodes}|{layout_args(layout)}\n" for name, layout in named.items()))
+    runner.run(tree, PROJECTION, TrainingJob((), {"HL_PROJECTIONS": PROJECTIONS_FILE}), out)
+    return {name: _read(out / PROJECTION / "projections" / name, layout) for name, layout in named.items()}
+
+
+def _projection_name(layout: Layout) -> str:
+    return f"{layout.nodes}n-{name_of(layout)}"
+
+
+@dataclass(frozen=True)
+class Ranked:
+    """A layout as projected at the target: whether its simulated memory fits, and its projected tokens/s/GPU."""
+
+    name: str
+    layout: Layout
+    memory_gb: float | None
+    tokens_per_gpu: float | None
+    fits: bool
+    error: str = ""
+
+
+def rank(projected: Iterable[Projected], memory_gb: float) -> list[Ranked]:
+    """The target's layouts, those whose simulated memory fits first, each group by projected tokens/s/GPU."""
+
+    ranked = [
+        Ranked(
+            name_of(p.layout),
+            p.layout,
+            p.memory_gb,
+            p.tokens_per_gpu,
+            p.memory_gb is not None and p.tokens_per_gpu is not None and p.memory_gb <= memory_gb,
+            p.error,
+        )
+        for p in projected
+    ]
+    return sorted(ranked, key=lambda r: (not r.fits, -(r.tokens_per_gpu or 0.0)))
+
+
+def window_arms(
+    ranked: Sequence[Ranked], recipe: Layout, nodes: int, num_layers: int, tree: Path, best: int
+) -> list[tuple[Arm, Layout, Layout]]:
+    """The window's arms: the recipe's layout first, then the ``best`` fitting layouts the window's ``nodes`` can
+    express as a proxy of their own, each as ``(arm, target layout, proxy layout)``. A layout whose pipeline the nodes
+    cannot hold, or whose proxy is another arm's, is not measured: only its projection speaks for it."""
+
+    arms: list[tuple[Arm, Layout, Layout]] = []
+    seen: set[str] = set()
+    pool = [recipe] + [r.layout for r in ranked if r.fits and r.layout != recipe]
+    for layout in pool:
+        try:
+            proxy = build_proxy(layout, nodes, num_layers=num_layers).proxy
+        except ValueError:
+            continue
+        if proxy.pp != layout.pp:
+            continue
+        args = layout_args(proxy)
+        if args in seen:
+            continue
+        seen.add(args)
+        arms.append((Arm(name_of(layout), tree, {"HL_SCALE_ARGS": args}), layout, proxy))
+        if len(arms) == best + 1:
+            break
+    return arms
+
+
+def _mean(values: Sequence[float | None]) -> float | None:
+    measured = [value for value in values if value is not None]
+    return sum(measured) / len(measured) if measured else None
+
+
+def choose(
+    ranked: Sequence[Ranked],
+    arms: Sequence[tuple[Arm, Layout, Layout]],
+    record: Mapping[str, Any] | None,
+    proxies: Mapping[str, Projected],
+    memory_gb: float,
+) -> dict[str, Any]:
+    """The layout to train: among the window's measured arms, the fastest whose estimated peak at the target (its
+    projection there plus the gap its proxy measured) is within :data:`MEMORY_HEADROOM` of ``memory_gb``; without a
+    measured window, the best projected layout that fits."""
+
+    targets = {r.name: r for r in ranked}
+    measured = []
+    if record is not None and record.get("status") == MEASURED:
+        for arm, layout, proxy in arms:
+            tokens = _mean(record["readings"].get(arm.name, ()))
+            peak = (record.get("peaks") or {}).get(arm.name)
+            simulated = proxies.get(_projection_name(proxy))
+            target = targets.get(arm.name)
+            estimate = None
+            if peak is not None and simulated and simulated.memory_gb and target and target.memory_gb:
+                estimate = target.memory_gb + peak - simulated.memory_gb
+            fits = estimate is not None and estimate <= MEMORY_HEADROOM * memory_gb
+            measured.append(
+                {"name": arm.name, "tokens_per_gpu": tokens, "peak_gb": peak, "target_peak_gb": estimate, "fits": fits}
+            )
+    fitting = [row for row in measured if row["fits"] and row["tokens_per_gpu"] is not None]
+    if fitting:
+        best = max(fitting, key=lambda row: row["tokens_per_gpu"])
+        how = "the fastest measured layout whose estimated peak at the target fits"
+    else:
+        projected = [r for r in ranked if r.fits]
+        if not projected:
+            return {"chosen": None, "how": "no layout's projected memory fits the target", "measured": measured}
+        best = {"name": projected[0].name}
+        how = "the best projected layout that fits (no measured layout fits, or no window was measured)"
+    return {
+        "chosen": best["name"],
+        "layout": dataclasses.asdict(targets[best["name"]].layout),
+        "how": how,
+        "measured": measured,
+    }
+
+
+def layout_record(ranked: Sequence[Ranked], decision: Mapping[str, Any], window: Mapping[str, Any] | None) -> dict:
+    return {
+        "projected": [
+            {
+                "name": r.name,
+                "memory_gb": r.memory_gb,
+                "tokens_per_gpu": r.tokens_per_gpu,
+                "fits": r.fits,
+                "error": r.error,
+            }
+            for r in ranked
+        ],
+        "window": None
+        if window is None
+        else {key: window.get(key) for key in ("status", "readings", "peaks", "gains_pct", "bar_pct", "gpu_hours")},
+        **decision,
+    }
+
+
+@dataclass(frozen=True)
+class LayoutSearch:
+    """What a layout search needs: the recipe's own layout, the sizes to try, the target's memory per GPU, the tree it
+    runs, the runner config of its runs (the recipe, the bench script, the cluster), the window's nodes and the
+    proxies' depth, how many projected layouts the window measures, and its measuring rounds."""
+
+    recipe: Layout
+    space: LayoutSpace
+    memory_gb: float
+    tree: Path
+    config: RunnerConfig
+    window_nodes: int
+    proxy_layers: int
+    best: int = 3
+    repeats: int = 2
+
+
+#: Books a window: the plan, the runner config of its runs and its expected hours; its record, or why it was not run.
+Booker = Callable[[WindowPlan, RunnerConfig, float], "dict[str, Any] | str"]
+
+
+def search_layouts(search: LayoutSearch, out: Path, book: Booker) -> dict[str, Any]:
+    """Project every candidate layout and the proxies of the best, on one node (released after), measure those
+    proxies in one window, choose (:func:`choose`) and write ``layout.json``; returns its record. A recorded search
+    is not run again."""
+
+    path = out / "layout.json"
+    if path.is_file():
+        return json.loads(path.read_text())
+    config = dataclasses.replace(search.config, nodes=1, record=str(out / "rgpu_session"), memory_gb=0.0)
+    transport = transport_of(config, out)
+    runner = Runner(config, transport, out)
+    try:
+        projected = project_layouts(runner, search.tree, candidates(search.recipe, search.space), out / "target")
+        ranked = rank(projected.values(), search.memory_gb)
+        arms = window_arms(ranked, search.recipe, search.window_nodes, search.proxy_layers, search.tree, search.best)
+        proxies = project_layouts(runner, search.tree, [proxy for _, _, proxy in arms], out / "proxies")
+    finally:
+        transport.close()
+    window: dict[str, Any] | str | None = None
+    if len(arms) > 1:
+        runs = 1 + search.repeats * len(arms)
+        hours = LAYOUT_WINDOW_OVERHEAD_HOURS + runs * LAYOUT_RUN_SECONDS / 3600
+        plan = WindowPlan(
+            "t0-layouts",
+            search.window_nodes,
+            search.config.cluster,
+            tuple(arm for arm, _, _ in arms),
+            search.config.account,
+            max(1.0, round(2 * hours)),
+            repeats=search.repeats,
+            loss_check=False,
+        )
+        window = book(plan, search.config, hours)
+    measured = window if isinstance(window, dict) else None
+    decision = choose(ranked, arms, measured, proxies, search.memory_gb)
+    record = layout_record(ranked, decision, measured)
+    if isinstance(window, str):
+        record["window_skipped"] = window
+    save(path, record)
+    return record
+
+
+def layout_of(record: Mapping[str, Any]) -> Layout:
+    return Layout(**record["layout"])
+
+
+def save(path: Path, record: Mapping[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(record, indent=1) + "\n")
+
+
+__all__ = [
+    "MEMORY_HEADROOM",
+    "LayoutSearch",
+    "LayoutSpace",
+    "Projected",
+    "Ranked",
+    "candidates",
+    "choose",
+    "layout_of",
+    "layout_record",
+    "name_of",
+    "project_layouts",
+    "rank",
+    "save",
+    "search_layouts",
+    "window_arms",
+]

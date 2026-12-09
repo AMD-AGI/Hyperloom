@@ -20,8 +20,8 @@ Two commands, each printing one JSON summary and writing it to ``<out>/summary.j
 A run that failed says whose failure it was: ``"blame": "change"`` (a refused launch, an out-of-memory, a crash, a
 patch that breaks the import) or ``"blame": "run"`` (the node, rgpu, a timeout).
 
-A campaign that measures a proxy of a larger target (:mod:`.proxy`) gives every run the proxy's scale in the bench
-script's ``HL_SCALE_ARGS``, and names the target's GPU memory in :attr:`RunnerConfig.memory_gb`. Its ``perf`` then also
+A campaign that measures a proxy of a larger target (:mod:`.proxy`) gives every run the proxy's scale and layout in the
+bench script's ``HL_SCALE_ARGS``, which a candidate may not override, and names the target's GPU memory in :attr:`RunnerConfig.memory_gb`. Its ``perf`` then also
 estimates the candidate's peak at the target (:func:`~.projection.target_peak_gb`, from the bench script's ``memory``
 mode, cached by the candidate's overrides) and refuses a candidate whose estimate exceeds the target's memory and the
 root's estimate: a change may use memory the target has, and may not make a target that is short of it shorter.
@@ -32,6 +32,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import shlex
 import shutil
 import subprocess
 import sys
@@ -135,6 +136,10 @@ class Runner:
         launch_path = tree / LAUNCH_FILE
         launch = json.loads(launch_path.read_text()) if launch_path.is_file() else {}
         job = launch_job(str(launch.get("overrides", "")), dict(launch.get("envs", {})), backend)
+        scaled = _flags(shlex.split(self.config.envs.get("HL_SCALE_ARGS", "")))
+        overridden = sorted(scaled & _flags(job.args))
+        if overridden:
+            raise RecipeError(f"the host's scale sets {', '.join(overridden)}: a candidate may not override it")
         excluded = [f":(exclude){path}" for path in _NOT_THE_CANDIDATE]
         diff = subprocess.run(
             ["git", "-C", str(tree), "diff", self.config.root, "HEAD", "--", ".", *excluded],
@@ -180,6 +185,10 @@ class Runner:
         proxy = read_memory((cached / "memory-run.log").read_text(errors="replace"))
         target = read_memory((cached / "memory-target.log").read_text(errors="replace"))
         return target_peak_gb(measured_gb, proxy, target)
+
+
+def _flags(args: Sequence[str]) -> set[str]:
+    return {arg.split("=", 1)[0] for arg in args if arg.startswith("--")}
 
 
 def transport_of(config: RunnerConfig, home: Path) -> Transport:

@@ -6,8 +6,12 @@
 ``python -m hyperloom_multibranch.training.funnel`` runs one campaign in a session directory, tier by tier; a tier
 whose record exists is not run again, so a stopped funnel resumes where it was:
 
+- **T0, the layout** (``t0/``). With ``--search-layouts``, the target's parallel layout is chosen
+  (:mod:`.layouts`): every legal layout projected, the best measured as proxies in a window, the fastest that fits at
+  the target kept. Without it, the recipe's layout as given.
 - **Proxy** (``proxy.json``). The target layout and its shape-faithful proxies (:func:`~.proxy.build_proxy`): one
-  node for the search, ``--window-nodes`` for the window.
+  node for the search, ``--window-nodes`` for the window. Every run is given its proxy's layout and scale in
+  ``HL_SCALE_ARGS`` (:func:`~.proxy.layout_args`).
 - **T1, the search** (``t1/``). An Arbor campaign on one node (:mod:`.arbor`), every run at the 1-node proxy's scale
   (``HL_SCALE_ARGS``), every candidate's peak estimated at the target and held to the target's memory, the agents told
   what the proxy is.
@@ -45,9 +49,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from hyperloom_multibranch.training.projection import read_projection
 from hyperloom_multibranch.training.arbor import detach
-from hyperloom_multibranch.training.proxy import Layout, Proxy, build_proxy, gain_at_target
+from hyperloom_multibranch.training.layouts import LayoutSearch, LayoutSpace, layout_of, search_layouts
+from hyperloom_multibranch.training.projection import read_projection
+from hyperloom_multibranch.training.proxy import Layout, Proxy, build_proxy, gain_at_target, layout_args
 from hyperloom_multibranch.training.runner import RunnerConfig
 from hyperloom_multibranch.training.windows import FASTER, MEASURED, Arm, WindowPlan, WindowState, run_window
 
@@ -60,12 +65,6 @@ CALIBRATION_FLOOR = 0.6
 WINDOW_OVERHEAD_HOURS = 0.25
 #: How much longer a run of the window's scale takes than one of the search's (more nodes start and rendezvous).
 WINDOW_RUN_FACTOR = 1.3
-
-
-def scale_args(proxy: Layout) -> str:
-    """The overrides that make the recipe run at ``proxy``'s scale."""
-
-    return f"--num_layers {proxy.num_layers} --global_batch_size {proxy.global_batch}"
 
 
 def proxy_directives(target: Layout, proxy: Proxy, memory_gb: float) -> list[str]:
@@ -169,12 +168,24 @@ def window_hours(root: dict[str, Any], arms: int, repeats: int, loss_check: bool
     return WINDOW_OVERHEAD_HOURS + WINDOW_RUN_FACTOR * seconds / 3600
 
 
+#: The share of a proxy run that is its startup (launch, initialization, compiles), which a deeper model does not
+#: lengthen much; the rest, its iterations, grows with the depth.
+STARTUP_SHARE = 0.5
+
+
+def at_depth(root: dict[str, Any], depth: float) -> dict[str, Any]:
+    """The search's root run lengths for a model ``depth`` times as deep: its iterations scaled, its startup not."""
+
+    scale = STARTUP_SHARE + (1 - STARTUP_SHARE) * depth
+    return {**root, "perf_seconds": root["perf_seconds"] * scale, "loss_seconds": root["loss_seconds"] * scale}
+
+
 def _t1_command(options: argparse.Namespace, session: Path, proxy: Proxy, target: Layout) -> list[str]:
     envs = [
         *options.env,
-        f"HL_SCALE_ARGS={scale_args(proxy.proxy)}",
+        f"HL_SCALE_ARGS={layout_args(proxy.proxy)}",
         f"HL_TARGET_NODES={target.nodes}",
-        f"HL_TARGET_ARGS=--global_batch_size {target.global_batch}",
+        f"HL_TARGET_ARGS={layout_args(target)}",
     ]
     command = [
         sys.executable,
@@ -245,8 +256,9 @@ class _Windows:
     budget: float
     spent: float = 0.0
 
-    def book(self, plan: WindowPlan, scale: str, expected_hours: float) -> dict[str, Any] | str:
-        """The window's record (a recorded window is not run again), or why the budget cannot pay for it."""
+    def book(self, plan: WindowPlan, config: RunnerConfig, expected_hours: float) -> dict[str, Any] | str:
+        """The window's record (a recorded window is not run again), or why the budget cannot pay for it. Its runs
+        are ``config``'s, with the environment of a multi-node run."""
 
         out = self.session / plan.name
         if (out / "window.json").is_file():
@@ -255,12 +267,17 @@ class _Windows:
             cost = expected_hours * plan.nodes * plan.gpus_per_node * plan.charge
             if self.spent + cost > self.budget:
                 return f"its expected {cost:.1f} GPU-hours exceed the budget's {self.budget:g}"
-            config = RunnerConfig.load(self.search / "runner.json")
-            envs = {key: value for key, value in config.envs.items() if key not in _SEARCH_ONLY_ENVS}
-            envs = {**envs, "HL_SCALE_ARGS": scale, **self.net_envs}
-            record = run_window(plan, dataclasses.replace(config, envs=envs, root_target_gb=None), self.state, out)
+            config = dataclasses.replace(config, envs={**config.envs, **self.net_envs}, root_target_gb=None)
+            record = run_window(plan, config, self.state, out)
         self.spent += record.get("gpu_hours") or 0.0
         return record
+
+    def scaled(self, scale: str) -> RunnerConfig:
+        """The search's runner config, its runs at ``scale`` with no memory gate."""
+
+        config = RunnerConfig.load(self.search / "runner.json")
+        envs = {key: value for key, value in config.envs.items() if key not in _SEARCH_ONLY_ENVS}
+        return dataclasses.replace(config, envs={**envs, "HL_SCALE_ARGS": scale})
 
 
 #: What only the search's runs are given: its scale and its memory gate's target.
@@ -287,6 +304,31 @@ def _search(options: argparse.Namespace, t1: Path, search: Proxy, target: Layout
         subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, check=True, env=os.environ)
 
 
+def _layout_search(options: argparse.Namespace, recipe: Layout) -> LayoutSearch:
+    root = subprocess.run(
+        ["git", "-C", str(options.checkout), "rev-parse", "HEAD"], check=True, capture_output=True, text=True
+    ).stdout.strip()
+    config = RunnerConfig(
+        framework=options.framework,
+        cluster=options.cluster,
+        record="",
+        owner=f"hyperloom-funnel-{options.session.resolve().name}",
+        bench=str(options.bench.resolve()),
+        root=root,
+        account=options.account,
+        hours=2.0,
+        envs={**dict(env.split("=", 1) for env in options.env), "HL_PROJECTION_ARGS": options.projection_args},
+    )
+    space = LayoutSpace(
+        tp=tuple(options.layout_tp), pp=tuple(options.layout_pp), ep=tuple(options.layout_ep),
+        micro_batch=tuple(options.layout_micro_batch),
+    )  # fmt: skip
+    return LayoutSearch(
+        recipe, space, options.memory_gb, options.checkout.resolve(), config, options.window_nodes,
+        options.proxy_layers, best=options.layout_arms,
+    )  # fmt: skip
+
+
 def _target(options: argparse.Namespace) -> Layout:
     return Layout(
         options.target_nodes,
@@ -301,7 +343,16 @@ def _target(options: argparse.Namespace) -> Layout:
     )
 
 
-def _base_report(options, target, search, window, final, root, share, promoted) -> dict[str, Any]:
+def _base_report(
+    options: argparse.Namespace,
+    target: Layout,
+    search: Proxy,
+    window: Proxy,
+    final: dict[str, Any],
+    root: dict[str, Any],
+    share: float | None,
+    promoted: dict[str, Any],
+) -> dict[str, Any]:
     peak = root.get("target_peak_gb")
     return {
         "recipe": options.recipe,
@@ -331,7 +382,19 @@ def run_funnel(options: argparse.Namespace) -> dict[str, Any]:
     session = options.session.resolve()
     session.mkdir(parents=True, exist_ok=True)
     calibration_file = options.state.resolve() / "calibration.jsonl"
+    windows = _Windows(
+        session,
+        session / "t1",
+        dict(env.split("=", 1) for env in options.net_env),
+        WindowState.at(options.state.resolve()),
+        options.budget_gpu_hours,
+    )
     target = _target(options)
+    chosen = None
+    if options.search_layouts:
+        chosen = search_layouts(_layout_search(options, target), session / "t0", windows.book)
+        if chosen.get("chosen"):
+            target = layout_of(chosen)
     search = build_proxy(target, 1, num_layers=options.proxy_layers)
     window = build_proxy(target, options.window_nodes, num_layers=options.proxy_layers)
     (session / "proxy.json").write_text(
@@ -344,13 +407,7 @@ def run_funnel(options: argparse.Namespace) -> dict[str, Any]:
     share = read_projection(options.projection.read_text()).compute_share if options.projection else None
     promoted = promotion(final, root, share, calibration(calibration_file, "T1->T2")["paused"])
     report = _base_report(options, target, search, window, final, root, share, promoted)
-    windows = _Windows(
-        session,
-        t1,
-        dict(env.split("=", 1) for env in options.net_env),
-        WindowState.at(options.state.resolve()),
-        options.budget_gpu_hours,
-    )
+    report["layout"] = chosen
     arms = (Arm("root", t1 / "root-tree"), Arm("kept", t1 / "workspace"))
     records: dict[str, dict[str, Any] | None] = {"t2": None, "t3": None}
     if promoted["promote"]:
@@ -359,27 +416,26 @@ def run_funnel(options: argparse.Namespace) -> dict[str, Any]:
             "t2", options.window_nodes, options.cluster, arms, options.account, max(1.0, math.ceil(2 * hours)),
             repeats=options.repeats,
         )  # fmt: skip
-        booked = windows.book(plan, scale_args(window.proxy), hours)
+        booked = windows.book(plan, windows.scaled(layout_args(window.proxy)), hours)
         if isinstance(booked, str):
             report["t2_skipped"] = booked
         else:
             records["t2"] = booked
             _calibrate(windows, booked, promoted["predicted_target_pct"], calibration_file, options.recipe)
     if options.t3_cluster and _confirmed(records["t2"]):
-        depth = target.num_layers / search.proxy.num_layers
-        hours = window_hours(root, len(arms), 2, loss_check=False) * depth
+        hours = window_hours(at_depth(root, target.num_layers / search.proxy.num_layers), len(arms), 2, False)
         plan = WindowPlan(
             "t3", target.nodes, options.t3_cluster, arms, options.t3_account, max(1.0, math.ceil(2 * hours)),
             charge=options.t3_charge, repeats=2, loss_check=False,
         )  # fmt: skip
-        booked = windows.book(plan, f"--global_batch_size {target.global_batch}", hours)
+        booked = windows.book(plan, windows.scaled(layout_args(target)), hours)
         if isinstance(booked, str):
             report["t3_skipped"] = booked
         else:
             records["t3"] = booked
     report["t2"], report["t3"] = _summary_of(records["t2"]), _summary_of(records["t3"])
     report["calibration"] = calibration(calibration_file, "T1->T2")
-    tiers = {"t1": report["t1"]["gpu_hours"]}
+    tiers = {"t0": ((chosen or {}).get("window") or {}).get("gpu_hours") or 0.0, "t1": report["t1"]["gpu_hours"]}
     tiers.update({name: (record or {}).get("gpu_hours", 0.0) for name, record in records.items()})
     report["gpu_hours"] = {**tiers, "total": sum(tiers.values())}
     report["hold_target_gpu_hours"] = (final.get("hours") or 0.0) * target.nodes * options.gpus_per_node
@@ -473,6 +529,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--t3-cluster", default="", help="the target window's cluster; empty: no target window")
     parser.add_argument("--t3-account", default="")
     parser.add_argument("--t3-charge", type=float, default=1.0, help="what one GPU-hour there is charged as")
+    parser.add_argument("--search-layouts", action="store_true", help="choose the target's parallel layout first")
+    parser.add_argument("--layout-tp", type=int, nargs="+", default=[1, 2])
+    parser.add_argument("--layout-pp", type=int, nargs="+", default=[1, 2, 4])
+    parser.add_argument("--layout-ep", type=int, nargs="+", default=[8, 16, 32])
+    parser.add_argument("--layout-micro-batch", type=int, nargs="+", default=[1, 2])
+    parser.add_argument("--layout-arms", type=int, default=3, help="the projected layouts the layout window measures")
+    parser.add_argument(
+        "--projection-args",
+        default="",
+        help="the performance projection's own options (e.g. --gpu-arch mi325x --enable-deepep --sync-free-stage 2)",
+    )
     parser.add_argument("--foreground", action="store_true", help="stay attached to this shell")
     options = parser.parse_args(argv)
     if not options.foreground and not detach(options.session.resolve() / "funnel.log"):

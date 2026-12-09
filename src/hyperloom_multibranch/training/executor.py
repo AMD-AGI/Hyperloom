@@ -66,9 +66,10 @@ LOSS = "loss"
 PROFILE = "profile"
 KERNEL_CHECK = "kernel_check"
 MODES = (PERF, LOSS, PROFILE, KERNEL_CHECK)
-#: The bench script's modes a campaign's host runs beside a candidate's: the memory projection at the target, and a
-#: window's preflight (node smoke, inter-node bandwidth).
+#: The bench script's modes a campaign's host runs beside a candidate's: the memory projection at the target, the
+#: projections of a layout search, and a window's preflight (node smoke, inter-node bandwidth).
 MEMORY = "memory"
+PROJECTION = "projection"
 SMOKE = "smoke"
 NETCHECK = "netcheck"
 RESULT_FILE = "result.json"

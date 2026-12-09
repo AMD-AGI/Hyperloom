@@ -83,6 +83,27 @@ def read_projection(text: str) -> Projection:
     )
 
 
+_STEP = re.compile(r"Iteration Time: (?P<ms>[\d.]+) ms")
+
+
+@dataclass(frozen=True)
+class StepProjection:
+    """A projected step of any layout, a pipelined one included: its time and its tokens/s/GPU."""
+
+    iteration_ms: float
+    tokens_per_gpu: float
+
+
+def read_step(text: str) -> StepProjection:
+    """The step a ``projection performance`` run printed, whatever its layout. Raises ``ValueError`` when it printed
+    none."""
+
+    step, tokens = list(_STEP.finditer(text)), list(_TOKENS.finditer(text))
+    if not (step and tokens):
+        raise ValueError("the projection printed no step (its run failed or its format changed)")
+    return StepProjection(float(step[-1]["ms"]), float(tokens[-1]["tps"].replace(",", "")))
+
+
 def simulation_error(simulated: Projection, measured: Projection) -> float:
     """How much slower a benchmarked MoE layer ran than the simulated one (1.0: as simulated): the factor by which a
     simulate-mode projection of this recipe is optimistic. Raises ``ValueError`` when either reports no MoE layer."""
@@ -121,8 +142,10 @@ def target_peak_gb(measured_gb: float, proxy: MemoryProjection, target: MemoryPr
 __all__ = [
     "MemoryProjection",
     "Projection",
+    "StepProjection",
     "read_memory",
     "read_projection",
+    "read_step",
     "simulation_error",
     "target_peak_gb",
 ]

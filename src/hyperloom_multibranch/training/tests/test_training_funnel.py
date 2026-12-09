@@ -6,7 +6,9 @@ leaves alone when resumed. The search's outputs are laid down as the Arbor launc
 
 from __future__ import annotations
 
+import dataclasses
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -19,7 +21,15 @@ from hyperloom_multibranch.training.funnel import (
     rank_correlation,
     record_pair,
 )
+from hyperloom_multibranch.training.proxy import Layout, layout_args
 from hyperloom_multibranch.training.runner import RunnerConfig
+
+TARGET = Layout(8, 8, 1, 1, 8, 1, 1, 1024, 94)
+
+
+def _scale(nodes: int, layers: int, batch: int) -> str:
+    return layout_args(Layout(nodes, 8, 1, 1, 8, 1, 1, batch, layers))
+
 
 ROOT = {"bar_pct": 1.0, "perf_seconds": 300.0, "loss_seconds": 200.0, "target_peak_gb": 273.5}
 
@@ -97,7 +107,7 @@ def test_a_promoted_tree_is_confirmed_in_a_window_at_the_window_proxy_s_scale(cl
     assert report["t2"]["verdicts"] == {"kept": "faster"} and report["t3"] is None
     assert report["proxy"]["window"]["global_batch"] == 256 and report["memory"]["fits"] is False
     launcher = sorted((cluster["root"] / ".hyperloom-launch").glob("*.sh"))[-1].read_text()
-    assert "export HL_SCALE_ARGS='--num_layers 12 --global_batch_size 256'" in launcher
+    assert f"export HL_SCALE_ARGS='{_scale(2, 12, 256)}'" in launcher
     assert "export NCCL_IB_HCA=mlx5" in launcher and "HL_TARGET_NODES" not in launcher
     assert calibration(state / "calibration.jsonl", "T1->T2")["pairs"] == 1
     assert report["gpu_hours"]["t1"] == 40.0 and report["hold_target_gpu_hours"] == 320.0
@@ -128,7 +138,7 @@ def test_a_tree_the_window_confirmed_goes_to_the_target_window_at_full_scale(clu
     t3_alloc = [json.loads(line)["args"] for line in (cluster["home"] / "calls.jsonl").read_text().splitlines()]
     assert ["alloc", "cluster-b-large", "--nodes", "8"] == [a for a in t3_alloc if a[0] == "alloc"][-1][:4]
     launcher = sorted((cluster["root"] / ".hyperloom-launch").glob("*.sh"))[-1].read_text()
-    assert "export HL_SCALE_ARGS='--global_batch_size 1024'" in launcher
+    assert f"export HL_SCALE_ARGS='{layout_args(TARGET)}'" in launcher
 
 
 def test_the_search_runs_the_arbor_launcher_at_the_search_proxy_s_scale_with_the_target_s_memory_gate(
@@ -148,9 +158,45 @@ def test_the_search_runs_the_arbor_launcher_at_the_search_proxy_s_scale_with_the
     assert options.rgpu_hours == 7.0
     assert options.env == [
         "HL_CONFIG=r.yaml",
-        "HL_SCALE_ARGS=--num_layers 12 --global_batch_size 128",
+        f"HL_SCALE_ARGS={_scale(1, 12, 128)}",
         "HL_TARGET_NODES=8",
-        "HL_TARGET_ARGS=--global_batch_size 1024",
+        f"HL_TARGET_ARGS={layout_args(TARGET)}",
     ]
     assert options.directive[0].startswith("Host rule: every run measures a shape-faithful proxy of a 8-node")
     assert "16 micro-batches" in options.directive[0]
+
+
+def test_a_chosen_layout_is_the_target_every_tier_runs_and_its_search_proxy_holds_one_stage(tmp_path, monkeypatch):
+    from hyperloom_multibranch.training import arbor, funnel
+
+    chosen = Layout(8, 8, 1, 2, 8, 1, 1, 1024, 94)
+    record = {"chosen": "tp1-pp2-ep8-cp1-mb1", "layout": dataclasses.asdict(chosen), "projected": [], "window": None}
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    for args in (
+        ["init", "-q"],
+        ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "r"],
+    ):
+        subprocess.run(["git", "-C", str(checkout), *args], check=True)
+    (tmp_path / "funnel" / "t0").mkdir(parents=True)
+    (tmp_path / "funnel" / "t0" / "layout.json").write_text(json.dumps(record))
+    seen = {}
+    monkeypatch.setattr(arbor, "run_campaign", lambda options: seen.setdefault("options", options) and 0)
+    real_run = subprocess.run
+    monkeypatch.setattr(
+        funnel.subprocess,
+        "run",
+        lambda command, **kw: (
+            arbor.main(command[command.index("--foreground") :])
+            if "--foreground" in command
+            else real_run(command, **kw)
+        ),
+    )
+    with pytest.raises(FileNotFoundError):
+        main([*_argv(tmp_path / "funnel", tmp_path / "state", "--search-layouts"), "--checkout", str(checkout)])
+    envs = dict(env.split("=", 1) for env in seen["options"].env)
+    assert envs["HL_TARGET_ARGS"] == layout_args(chosen)
+    # Two stages of 32 micro-batches a rank: one node runs one stage's layers at 32 micro-batches a rank.
+    assert envs["HL_SCALE_ARGS"] == _scale(1, 12, 256)
+    proxy = json.loads((tmp_path / "funnel" / "proxy.json").read_text())
+    assert proxy["window"]["proxy"]["pp"] == 2 and proxy["search"]["proxy"]["pp"] == 1

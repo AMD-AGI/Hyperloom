@@ -13,6 +13,10 @@
 #   HL_MODE=memory   Primus's memory projection (simulated, no GPU) of the recipe with the run's overrides, at the run's
 #                    nodes with HL_SCALE_ARGS and at HL_TARGET_NODES with HL_TARGET_ARGS: $RGPU_OUT/memory-run.log and
 #                    $RGPU_OUT/memory-target.log
+#   HL_MODE=projection  Primus's simulated memory and performance projections (no GPU) of every layout the file
+#                    HL_PROJECTIONS (in the checkout) lists, one "name|nodes|overrides" a line:
+#                    $RGPU_OUT/projections/<name>/memory.log and performance.log; HL_PROJECTION_ARGS are the
+#                    performance projection's own options (e.g. --gpu-arch mi325x --enable-deepep)
 #   HL_MODE=smoke    Primus's node_smoke (--tier2-perf) on every node of the run: $RGPU_OUT/preflight/smoke/<host>.json
 #   HL_MODE=netcheck Primus's preflight of the inter-node all-reduce and all-to-all (--quick) across the run's nodes:
 #                    its Markdown report as $RGPU_OUT/preflight.md, on node 0
@@ -23,7 +27,8 @@
 # Writes $RGPU_OUT/train.log and $RGPU_OUT/result.json.
 #
 # Inputs (env):
-#   HL_MODE         perf | loss | profile | kernel_check | run | gemm_tune | memory | smoke | netcheck (default perf)
+#   HL_MODE         perf | loss | profile | kernel_check | run | gemm_tune | memory | projection | smoke | netcheck
+#                   (default perf)
 #   HL_ROOT         shared directory holding data/ and tokenizer/ (prepare_data.sh), and turbo-builds/ (the builds of a
 #                   changed Primus-Turbo csrc); required by the loss mode and by a csrc change
 #   HL_GPU_ARCH     the GPU architecture a Primus-Turbo build targets (default gfx942); aiter-builds/ under HL_ROOT keeps
@@ -170,19 +175,33 @@ if [ "$MODE" = kernel_check ]; then
   fi
   exec python3 "$HERE/parse_log.py" junit "$OUT/junit.xml" --out "$OUT/result.json"
 fi
-if [ "$MODE" = memory ]; then
-  # In one process, as rank 0 of the layout NNODES names: the projection simulates the other ranks.
+# Primus's projections run in one process, as rank 0 of the layout NNODES names: they simulate the other ranks.
+project() {  # kind nodes log args...: kind memory or performance
+  local kind=$1 nodes=$2 log=$3; shift 3
   python3 -c 'import origami' 2>/dev/null || pip install -q --no-deps "${HL_ROOT:?}"/wheels/origami-*/*.whl > /dev/null
-  project() {  # nodes log overrides...
-    local nodes=$1 log=$2; shift 2
-    PYTHONPATH=$PWD:$PWD/third_party/Megatron-LM RANK=0 LOCAL_RANK=0 WORLD_SIZE=1 GPUS_PER_NODE=8 NNODES=$nodes \
-      MASTER_ADDR=127.0.0.1 MASTER_PORT=$((29500 + RANDOM % 1000)) \
-      python3 primus/cli/main.py projection memory --config "$CONFIG" --memory-mode simulate "$@" > "$log" 2>&1
-  }
+  PYTHONPATH=$PWD:$PWD/third_party/Megatron-LM RANK=0 LOCAL_RANK=0 WORLD_SIZE=1 GPUS_PER_NODE=8 NNODES=$nodes \
+    MASTER_ADDR=127.0.0.1 MASTER_PORT=$((29500 + RANDOM % 1000)) \
+    python3 primus/cli/main.py projection "$kind" --config "$CONFIG" "$@" > "$log" 2>&1
+}
+if [ "$MODE" = projection ]; then
+  while IFS='|' read -r name nodes overrides; do
+    [ -n "$name" ] || continue
+    mkdir -p "$OUT/projections/$name"
+    # shellcheck disable=SC2086
+    project memory "$nodes" "$OUT/projections/$name/memory.log" --memory-mode simulate $overrides || true
+    # shellcheck disable=SC2086
+    project performance "$nodes" "$OUT/projections/$name/performance.log" --profiling-mode simulate \
+      --target-nodes "$nodes" ${HL_PROJECTION_ARGS:-} $overrides || true
+  done < "${HL_PROJECTIONS:?the projection mode projects the layouts HL_PROJECTIONS lists}"
+  echo '{"completed": true}' > "$OUT/result.json"
+  exit 0
+fi
+if [ "$MODE" = memory ]; then
   # shellcheck disable=SC2086
-  project "${NNODES:-1}" "$OUT/memory-run.log" ${HL_SCALE_ARGS:-} "$@"
+  project memory "${NNODES:-1}" "$OUT/memory-run.log" --memory-mode simulate ${HL_SCALE_ARGS:-} "$@"
   # shellcheck disable=SC2086
-  project "${HL_TARGET_NODES:?the memory mode projects to HL_TARGET_NODES}" "$OUT/memory-target.log" ${HL_TARGET_ARGS:-} "$@"
+  project memory "${HL_TARGET_NODES:?the memory mode projects to HL_TARGET_NODES}" "$OUT/memory-target.log" \
+    --memory-mode simulate ${HL_TARGET_ARGS:-} "$@"
   grep -q "Projected Total Memory" "$OUT/memory-run.log" && grep -q "Projected Total Memory" "$OUT/memory-target.log" \
     || { tail -20 "$OUT/memory-run.log" "$OUT/memory-target.log" >&2; exit 1; }
   echo '{"completed": true}' > "$OUT/result.json"
@@ -250,7 +269,7 @@ case "$MODE" in
     LAUNCH_ARGS+=(--script "$HERE/gemm_tuning.py")
     MODE_ARGS=(--distributed_timeout_minutes 120 --use_turbo_deepep false --turbo_sync_free_moe_stage 0)
     ;;
-  *) echo "HL_MODE must be perf, loss, profile, kernel_check, run, gemm_tune, memory, smoke or netcheck, got $MODE" >&2; exit 2 ;;
+  *) echo "HL_MODE must be perf, loss, profile, kernel_check, run, gemm_tune, memory, projection, smoke or netcheck, got $MODE" >&2; exit 2 ;;
 esac
 # shellcheck disable=SC2206
 MODE_ARGS=(${HL_SCALE_ARGS:-} "${MODE_ARGS[@]}")

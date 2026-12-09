@@ -29,6 +29,26 @@ print(re.sub(r'(?<=\| )(\d+\.\d+)', lambda m: f'{float(m.group(1)) * scale:.2f}'
         "$FAKE_FIXTURES/preflight_2n_perf.md" "${FAKE_NET_SCALE:-1}" > "$RGPU_OUT/preflight.md"
     fi
     echo '{"completed": true}' > "$RGPU_OUT/result.json"; exit 0 ;;
+  projection)
+    # A layout's memory falls with its pipeline stages; its speed falls with an expert group past a node and rises
+    # with the stages and a micro-batch of 2.
+    python3 - "$HL_PROJECTIONS" "$RGPU_OUT/projections" <<'PY'
+import os, re, sys
+for line in open(sys.argv[1]):
+    name, nodes, args = line.rstrip("\n").split("|")
+    size = {key: int(value) for key, value in re.findall(r"--(\w+) (\d+)", args)}
+    pp, ep, mb = size["pipeline_model_parallel_size"], size["expert_model_parallel_size"], size["micro_batch_size"]
+    memory = 60 + 180 / pp + (40 if mb == 2 else 0)
+    tokens = 4000 - 500 * (ep // 8 - 1) + 10 * (pp - 1) + (200 if mb == 2 else 0)
+    out = os.path.join(sys.argv[2], name)
+    os.makedirs(out)
+    open(os.path.join(out, "memory.log"), "w").write(
+        f"  Param+Optimizer Memory: 1.0 GB\n  Activation Memory (per batch size 1, seq len 4096): 1.0 GB\n"
+        f"  Projected Total Memory: {memory} GB\n")
+    open(os.path.join(out, "performance.log"), "w").write(
+        f"   Iteration Time: 16000.0 ms (from pipeline simulation)\n   Tokens/s/GPU: {tokens:,}\n")
+PY
+    echo '{"completed": true}' > "$RGPU_OUT/result.json"; exit 0 ;;
   memory)
     for which in run target; do
       total=$([ $which = run ] && echo "${FAKE_MEM_RUN:-80}" || echo "${FAKE_MEM_TARGET:-240}")
@@ -83,9 +103,11 @@ with gzip.open(sys.argv[1], "wt") as handle:
 PY
 fi
 python3 - "$HL_MODE" "$*" "$(cat marker.txt 2>/dev/null || echo none)" <<'PY' > "$RGPU_OUT/result.json"
-import json, os, sys
+import json, os, re, sys
 mode, args, marker = sys.argv[1], sys.argv[2], sys.argv[3]
 tps = float(os.environ.get("FAKE_TPS", "17584"))
+stages = re.search(r"--pipeline_model_parallel_size (\d+)", os.environ.get("HL_SCALE_ARGS", ""))
+tps += 1000 * (int(stages[1]) - 1) if stages else 0
 loss = [12.28918, 12.29056, 11.44917, 10.7746, 10.36795, 10.12875, 9.72034, 9.287173, 8.844587, 8.487016]
 grads = {"L1/mlp.experts.linear_fc1.weights": 0.03963 * float(os.environ.get("FAKE_GRAD_SCALE", "1")),
          "embedding.word_embeddings.weight": 2.18028, "output_layer.weight": 2.22523}
