@@ -121,7 +121,6 @@ def test_the_command_serves_the_framework_its_session_recorded(
     monkeypatch.setenv("FRAMEWORK", "")
     monkeypatch.delenv("FRAMEWORK")
     monkeypatch.setattr(cli, "run_conc_sweep", run_conc_sweep)
-    monkeypatch.setattr(cli, "package_session_artifacts", lambda *_, **__: None)
     _manifest(session_dir, gpu_card=dataclasses.asdict(MI325X_CARD))
 
     assert cli.main([str(session_dir)]) == 0
