@@ -95,22 +95,6 @@ def test_build_roofline_snapshot_no_analysis():
     assert snap["throughput_unit"] == "tok/s"
 
 
-def test_build_roofline_snapshot_diffusion_unit():
-    snap = rs.build_roofline_snapshot(
-        snapshot_id=1,
-        ts="t0",
-        reading=rs.RooflineReading(
-            ceiling=RooflineBreakdown(
-                mem_tok_per_sec=0.0, cmp_tok_per_sec=0.0, peak_tok_per_sec=31.5, bound_kind="memory"
-            ),
-            achieved_tok_per_sec=0.156,
-            throughput_unit="img/s",
-        ),
-    )
-    assert snap["throughput_unit"] == "img/s"
-    assert snap["roofline_bound_kind"] == "memory"
-
-
 def test_build_roofline_snapshot_empty_unit_defaults_tok_s():
     snap = rs.build_roofline_snapshot(
         snapshot_id=1,

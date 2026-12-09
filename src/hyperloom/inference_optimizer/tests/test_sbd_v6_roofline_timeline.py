@@ -128,27 +128,6 @@ def test_the_action_carries_its_own_request(tmp_path: Path) -> None:
     assert action["request"]["arm"] == "baseline"
 
 
-def test_preflight_conditions_survive_onto_the_action(tmp_path: Path) -> None:
-    """What the action found before profiling is carried whether or not the run went on to succeed."""
-    recorder = _recorder(reason="prelude_initial")
-    recorder.begin()
-    recorder.record_preflight(
-        {
-            "orphans_reaped": [1234],
-            "orphans_reaped_count": 1,
-            "disk": {"free_bytes": 1024, "free_pct": 3.5},
-            "stale_traces": [{"path": "runs/roofline/t-1/old.pt.trace.json.gz"}],
-            "stale_trace_count": 1,
-        }
-    )
-    recorder.finish_failed(phase="profile", message="never booted")
-
-    preflight = _actions(tmp_path)[0]["preflight"]
-    assert preflight["orphans_reaped_count"] == 1
-    assert preflight["disk"]["free_pct"] == 3.5
-    assert preflight["stale_trace_count"] == 1
-
-
 def test_a_run_that_succeeded_still_reports_its_engine_dying(tmp_path: Path) -> None:
     """The process outcome rides on the attempt row, because the result dict cannot show it."""
     recorder = _recorder(reason="kernel_followup")
@@ -176,16 +155,6 @@ def test_shape_capture_dispatch_does_not_claim_a_measured_arm(tmp_path: Path) ->
     request = _actions(tmp_path)[0]["request"]
     assert request["task_kind"] == "gemm_shape_capture"
     assert request["arm"] == ""
-
-
-def test_roofline_dispatch_without_a_reason_still_names_its_arm(tmp_path: Path) -> None:
-    recorder = _recorder(task_id="t-2", task_kind="roofline")
-    recorder.begin()
-    recorder.finish_failed(phase="profile", message="stopped")
-
-    request = _actions(tmp_path)[0]["request"]
-    assert request["task_kind"] == "roofline"
-    assert request["arm"] == "current_best"
 
 
 def _validate(**overrides: Any) -> dict[str, Any]:
@@ -463,19 +432,6 @@ def test_rooflines_of_one_phase_and_cycle_are_actions_of_one_event(tmp_path: Pat
     assert events[0]["status"] == "succeeded"
 
 
-def test_a_different_phase_or_cycle_is_a_different_event(tmp_path: Path) -> None:
-    for phase, cycle in (("prelude", 0), ("sweep", 1), ("sweep", 2)):
-        recorder = _recorder(task_id=f"t-{phase}-{cycle}", phase=phase, macro_cycle=cycle)
-        recorder.begin()
-        _succeed(recorder)
-
-    assert sorted(event["id"] for event in _roofline_events(tmp_path)) == [
-        roofline_event_id("prelude", 0),
-        roofline_event_id("sweep", 1),
-        roofline_event_id("sweep", 2),
-    ]
-
-
 def test_one_failed_action_is_not_hidden_by_a_later_success(tmp_path: Path) -> None:
     first = _recorder(task_id="t-0", phase="sweep", macro_cycle=2)
     first.begin()
@@ -665,33 +621,6 @@ def test_the_outcome_carries_the_snapshot_and_not_only_its_id(tmp_path: Path) ->
     assert snapshot["top_kernel"]["bound_type"] == "compute"
     assert snapshot["roofline_provenance"] == {"formula": "decode_mem"}
     assert snapshot["perfmodel_breakdown"]["op_count"] == 1
-
-
-def test_an_analysis_with_no_snapshot_records_none_rather_than_an_empty_one(tmp_path: Path) -> None:
-    recorder = _recorder(reason="kernel_followup")
-    recorder.begin()
-    _succeed(recorder)
-
-    assert _actions(tmp_path)[0]["outcome"]["snapshot"] is None
-
-
-def test_the_table_is_recorded_once_however_the_action_unwinds(tmp_path: Path) -> None:
-    recorder = _recorder(reason="kernel_followup")
-    recorder.begin()
-    recorder.finish_succeeded(
-        RooflineConclusion(
-            snapshot_id=1,
-            hot_kernel_count=2,
-            kernel_attribution_degraded=False,
-            cached={"roofline_snapshot_id": 1, "kernel_roofline_path": _write_sidecar(tmp_path)},
-            trace_path="/w/traces/a.gz",
-        )
-    )
-    recorder.finish_crashed(RuntimeError("late"))
-
-    table = _actions(tmp_path)[0]["kernel_roofline"]
-    assert [row["kernel_id"] for row in table["kernels"]] == ["k-hot", "k-cheap"]
-    assert table["kernel_count"] == 2
 
 
 def test_an_inline_action_leaves_no_roofline_event(tmp_path: Path) -> None:

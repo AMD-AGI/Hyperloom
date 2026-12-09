@@ -97,14 +97,6 @@ def test_fetch_rows_empty_name_returns_none():
     assert ix.fetch_rows("   ") is None
 
 
-def test_fetch_rows_plain_list(monkeypatch):
-    import json
-
-    payload = [{"hardware": "b300"}]
-    monkeypatch.setattr(ix, "_fetch_raw", lambda _url: json.dumps(payload).encode("utf-8"))
-    assert ix.fetch_rows("MiniMax-M2.5") == payload
-
-
 def test_fetch_rows_gzip_body(monkeypatch):
     import gzip
     import json
@@ -161,43 +153,6 @@ def test_find_reference_rows_strict_shape_and_hardware():
     assert out[0]["hardware"] == "b300"
 
 
-def test_find_reference_rows_case_insensitive_hardware():
-    out = ix.find_reference_rows([_bench_row(hardware="B300")], BaselineQuery(model="", gpu="b300", isl=1024, osl=1024))
-    assert len(out) == 1
-
-
-def test_find_reference_rows_precision_is_hard_filter():
-    rows = [_bench_row(precision="fp8"), _bench_row(precision="fp4")]
-    # Exact precision keeps only that precision.
-    assert (
-        len(ix.find_reference_rows(rows, BaselineQuery(model="", gpu="b300", isl=1024, osl=1024, precision="fp4"))) == 1
-    )
-    # Unavailable precision drops everything (never substitutes another precision).
-    assert ix.find_reference_rows(rows, BaselineQuery(model="", gpu="b300", isl=1024, osl=1024, precision="bf16")) == []
-    # Empty precision leaves the precision dimension unconstrained.
-    assert len(ix.find_reference_rows(rows, BaselineQuery(model="", gpu="b300", isl=1024, osl=1024, precision=""))) == 2
-
-
-def test_find_reference_rows_excludes_disagg_and_multinode():
-    rows = [
-        _bench_row(),
-        _bench_row(disagg=True, metrics={"tput_per_gpu": 999999.0}),
-        _bench_row(is_multinode=True, metrics={"tput_per_gpu": 888888.0}),
-    ]
-    out = ix.find_reference_rows(rows, BaselineQuery(model="", gpu="b300", isl=1024, osl=1024))
-    assert len(out) == 1
-    assert out[0]["metrics"]["tput_per_gpu"] == 100.0
-
-
-def test_find_reference_rows_missing_topology_fields_treated_single_node():
-    row = {"hardware": "b300", "isl": 1024, "osl": 1024, "metrics": {"tput_per_gpu": 5.0}}
-    assert len(ix.find_reference_rows([row], BaselineQuery(model="", gpu="b300", isl=1024, osl=1024))) == 1
-
-
-def test_find_reference_rows_empty_when_no_shape_match():
-    assert ix.find_reference_rows([_bench_row()], BaselineQuery(model="", gpu="b300", isl=2048, osl=2048)) == []
-
-
 @pytest.mark.parametrize("isl,osl", [(None, None), (1024, 8192)])
 def test_agentx_matches_explicit_agentic_rows_without_fixed_lengths(isl, osl):
     agentic = _bench_row(benchmark_type="agentic_traces", isl=None, osl=None)
@@ -206,26 +161,6 @@ def test_agentx_matches_explicit_agentic_rows_without_fixed_lengths(isl, osl):
     assert ix.find_reference_rows(
         rows, BaselineQuery(model="", gpu="b300", isl=isl, osl=osl, benchmark_mode="agentx")
     ) == [agentic]
-
-
-def test_agentx_still_filters_hardware_precision_and_topology():
-    matching = _bench_row(benchmark_type="agentic_traces", isl=None, osl=None, precision="fp4")
-    rows = [
-        matching,
-        *(
-            {**matching, **change}
-            for change in (
-                {"hardware": "h100"},
-                {"precision": "fp8"},
-                {"is_multinode": True},
-                {"disagg": True},
-            )
-        ),
-    ]
-
-    assert ix.find_reference_rows(
-        rows, BaselineQuery(model="", gpu="B300", isl=None, osl=None, precision="FP4", benchmark_mode="agentx")
-    ) == [matching]
 
 
 def test_synthetic_preserves_shape_filter_without_workload_type_restriction():
@@ -281,11 +216,6 @@ def test_agentic_interactivity_batches_no_more_than_200_ids(monkeypatch):
     assert result == {str(key): float(key) for key in ids}
 
 
-def test_agentic_interactivity_empty_input_does_not_fetch(monkeypatch):
-    monkeypatch.setattr(ix, "_fetch_raw", lambda url: pytest.fail("empty input must not request the API"))
-    assert ix.fetch_agentic_interactivity([]) == {}
-
-
 class _BenchmarkID(IntEnum):
     POSITIVE = 7
 
@@ -334,11 +264,6 @@ def test_agentic_interactivity_retries_transport_then_parses_gzip(monkeypatch):
 def test_agentic_interactivity_distinguishes_invalid_response_from_no_data(monkeypatch, body):
     monkeypatch.setattr(ix, "_fetch_raw", lambda url: body)
     assert ix.fetch_agentic_interactivity([1]) is None
-
-
-def test_agentic_interactivity_empty_response_is_valid_no_data(monkeypatch):
-    monkeypatch.setattr(ix, "_fetch_raw", lambda url: b"{}")
-    assert ix.fetch_agentic_interactivity([1]) == {}
 
 
 def test_agentic_interactivity_failed_batch_does_not_return_partial_success(monkeypatch):

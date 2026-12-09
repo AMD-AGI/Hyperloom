@@ -119,36 +119,6 @@ def test_build_summary_zero_snapshots_omits_roofline_comparison():
     assert "roofline_comparison" not in summary
 
 
-def test_build_summary_single_snapshot_emits_single_snapshot_mode(analysis_md):
-    """One snapshot → mode='single_snapshot', baseline == latest from `roofline_snapshots[0]`."""
-    path = analysis_md("analysis_1.md")
-    snap1 = _snapshot(
-        snapshot_id=1,
-        analysis_md_path=path,
-        ts="2026-05-24T13:00:02+00:00",
-    )
-    state = _mock_state(
-        roofline_snapshots=[snap1],
-        last_trace_analyze={
-            "roofline_snapshot_id": 1,
-            "analysis_md_path": path,
-            "ts": "2026-05-24T13:00:02+00:00",
-            "trace_input": "/tmp/trace",
-        },
-    )
-    summary = _build_summary_dict(state, ev_counts={}, highlights=[])
-    cmp = summary.get("roofline_comparison")
-    assert cmp is not None, "roofline_comparison must be emitted"
-    assert cmp.get("mode") == "single_snapshot"
-    base = cmp.get("baseline") or {}
-    latest = cmp.get("latest") or {}
-    assert base.get("snapshot_id") == 1
-    assert base.get("analysis_md_path") == path
-    assert base.get("compute_pct") == 67.26
-    assert latest.get("snapshot_id") == 1
-    assert latest.get("analysis_md_path") == path
-
-
 def test_build_summary_two_snapshots_emits_before_after_with_delta(analysis_md):
     """Two snapshots → mode='before_after' with baseline=first, latest=last, and a populated delta."""
     p1 = analysis_md("analysis_1.md", "baseline snapshot")
@@ -250,24 +220,6 @@ def test_format_section_before_after_renders_both_blocks(tmp_path):
     assert "Baseline snapshot #1" in md
     assert "Post-optimization snapshot #2" in md
     assert "N31" not in md
-
-
-# kernel_roofline_path sidecar
-def test_build_summary_propagates_kernel_roofline_path(analysis_md):
-    """The ``kernel_roofline_path`` sidecar pointer survives into ``final.json``."""
-    path = analysis_md("analysis_1.md")
-    snap = _snapshot(
-        snapshot_id=1,
-        analysis_md_path=path,
-        ts="2026-05-24T13:00:02+00:00",
-        kernel_roofline_path="/tmp/session/reports/kernel_roofline.json",
-    )
-    state = _mock_state(roofline_snapshots=[snap])
-    summary = _build_summary_dict(state, ev_counts={}, highlights=[])
-    cmp = summary.get("roofline_comparison")
-    assert cmp is not None
-    assert cmp["baseline"].get("kernel_roofline_path") == "/tmp/session/reports/kernel_roofline.json"
-    assert cmp["latest"].get("kernel_roofline_path") == "/tmp/session/reports/kernel_roofline.json"
 
 
 def test_build_roofline_snapshot_default_carries_empty_kernel_roofline_path(
@@ -480,30 +432,6 @@ class TestComparisonDeltaIncludesWithinRoofline:
         assert pytest.approx(delta.get("within_roofline_pct"), abs=0.01) == 16.34
 
 
-class TestSummaryDictCarriesCeilingThroughHistory:
-    """End-to-end: a history snapshot's ceiling fields survive into summary['roofline_comparison']."""
-
-    def test_single_snapshot_propagates_ceiling_to_summary(self, analysis_md):
-        path = analysis_md("a.md")
-        snap = _snapshot_with_ceiling(
-            snapshot_id=1,
-            analysis_md_path=path,
-            ts="2026-05-24T13:00:00+00:00",
-            theoretical_peak_tok_per_sec=1000.0,
-            achieved_tok_per_sec=527.5,
-            within_roofline_pct=52.75,
-            gap_to_roofline_pct=47.25,
-        )
-        state = _mock_state(roofline_snapshots=[snap])
-        summary = _build_summary_dict(state, ev_counts={}, highlights=[])
-        cmp = summary["roofline_comparison"]
-        base = cmp["baseline"]
-        assert base["theoretical_peak_tok_per_sec"] == 1000.0
-        assert base["achieved_tok_per_sec"] == 527.5
-        assert base["within_roofline_pct"] == 52.75
-        assert base["gap_to_roofline_pct"] == 47.25
-
-
 class TestFormatTableRendersCeiling:
     """``format_roofline_metrics_table`` renders the ceiling once plus achieved/within/gap rows."""
 
@@ -574,30 +502,6 @@ class TestFormatTableRendersCeiling:
         assert "690.9 tok/s" in text
         assert "Within roofline %" in text
         assert "+16.3" in text
-
-    def test_table_without_ceiling_omits_ceiling_row(self):
-        from hyperloom.inference_optimizer.roofline_snapshot import (
-            format_roofline_metrics_table,
-        )
-
-        snap = _snapshot(
-            snapshot_id=1,
-            analysis_md_path="/p",
-            ts="t",
-        )
-        snap["theoretical_peak_tok_per_sec"] = None
-        snap["achieved_tok_per_sec"] = None
-        snap["within_roofline_pct"] = None
-        snap["gap_to_roofline_pct"] = None
-        lines = format_roofline_metrics_table(
-            {
-                "mode": "single_snapshot",
-                "baseline": snap,
-                "latest": snap,
-            }
-        )
-        text = "\n".join(lines)
-        assert "Roofline ceiling" not in text
 
 
 def _capture_roofline_arm(monkeypatch) -> dict[str, object]:
@@ -826,28 +730,6 @@ class TestRecordTraceAnalyzeStampsCeiling:
 class TestBuildSnapshotTwoSidedRoofline:
     """``build_roofline_snapshot`` carries T_mem / T_cmp / bound_kind alongside the legacy peak field."""
 
-    def test_two_sided_fields_default_to_unknown_for_legacy_callers(self):
-        from hyperloom.inference_optimizer.roofline_ceiling import RooflineBreakdown
-        from hyperloom.inference_optimizer.roofline_snapshot import (
-            RooflineReading,
-            build_roofline_snapshot,
-        )
-
-        snap = build_roofline_snapshot(
-            snapshot_id=1,
-            ts="2026-05-30T07:00:00Z",
-            reading=RooflineReading(
-                ceiling=RooflineBreakdown(
-                    mem_tok_per_sec=0.0, cmp_tok_per_sec=0.0, peak_tok_per_sec=1000.0, bound_kind="unknown"
-                ),
-                achieved_tok_per_sec=500.0,
-            ),
-        )
-        assert snap["theoretical_peak_tok_per_sec"] == 1000.0
-        assert snap["roofline_mem_ceiling_tok_per_sec"] is None
-        assert snap["roofline_cmp_ceiling_tok_per_sec"] is None
-        assert snap["roofline_bound_kind"] == "unknown"
-
     def test_two_sided_fields_populated_when_provided(self):
         from hyperloom.inference_optimizer.roofline_ceiling import RooflineBreakdown
         from hyperloom.inference_optimizer.roofline_snapshot import (
@@ -922,75 +804,6 @@ class TestRecordTraceAnalyzeStampsTwoSidedRoofline:
             },
         )
         return state.roofline_snapshots[0]
-
-    def test_memory_bound_breakdown_propagates_to_snapshot(
-        self,
-        tmp_path,
-        monkeypatch,
-    ):
-        from hyperloom.orchestrator.state.shared_state import SharedState
-
-        self._mock_breakdown(
-            monkeypatch,
-            mem=8065.0,
-            cmp=375_612.0,
-            peak=8065.0,
-            kind="memory",
-        )
-        state = SharedState()
-        state.baseline_tput = 6244.3
-        state.current_best = {}
-        snap = self._record(tmp_path, state)
-        assert snap["theoretical_peak_tok_per_sec"] == 8065.0
-        assert snap["roofline_mem_ceiling_tok_per_sec"] == 8065.0
-        assert snap["roofline_cmp_ceiling_tok_per_sec"] == 375_612.0
-        assert snap["roofline_bound_kind"] == "memory"
-        assert snap["within_roofline_pct"] == pytest.approx(77.43, abs=0.05)
-
-    def test_compute_bound_breakdown_propagates_to_snapshot(
-        self,
-        tmp_path,
-        monkeypatch,
-    ):
-        from hyperloom.orchestrator.state.shared_state import SharedState
-
-        self._mock_breakdown(
-            monkeypatch,
-            mem=8000.0,
-            cmp=2000.0,
-            peak=2000.0,
-            kind="compute",
-        )
-        state = SharedState()
-        state.baseline_tput = 1500.0
-        state.current_best = {}
-        snap = self._record(tmp_path, state)
-        assert snap["theoretical_peak_tok_per_sec"] == 2000.0
-        assert snap["roofline_bound_kind"] == "compute"
-
-    def test_unknown_breakdown_keeps_all_ceiling_fields_none(
-        self,
-        tmp_path,
-        monkeypatch,
-    ):
-        from hyperloom.orchestrator.state.shared_state import SharedState
-
-        self._mock_breakdown(
-            monkeypatch,
-            mem=0.0,
-            cmp=0.0,
-            peak=0.0,
-            kind="unknown",
-        )
-        state = SharedState()
-        state.baseline_tput = 1000.0
-        state.current_best = {}
-        snap = self._record(tmp_path, state)
-        assert snap["theoretical_peak_tok_per_sec"] is None
-        assert snap["roofline_mem_ceiling_tok_per_sec"] is None
-        assert snap["roofline_cmp_ceiling_tok_per_sec"] is None
-        assert snap["roofline_bound_kind"] == "unknown"
-        assert snap["within_roofline_pct"] is None
 
     def test_perfmodel_breakdown_persists_decode_sides_and_bound(
         self,

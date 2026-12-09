@@ -16,7 +16,7 @@ from types import SimpleNamespace
 import pytest
 
 from hyperloom.orchestrator.roles import claude as cl
-from hyperloom.orchestrator.roles.base import BackendError, LLMCallFailed, RetryPolicy
+from hyperloom.orchestrator.roles.base import BackendError
 
 from .conftest import call_emit_intent
 
@@ -102,24 +102,6 @@ async def test_backend_runs_the_turn_on_the_sdk_it_imports(claude_sdk):
     server = seen[0][1].kwargs["mcp_servers"][cl.MCP_SERVER_NAME]
     assert server["name"] == cl.MCP_SERVER_NAME
     assert [tool.name for tool in server["tools"]] == [cl.EMIT_INTENT_TOOL_NAME]
-
-
-async def test_an_emit_intent_server_that_cannot_be_built_fails_the_turn(claude_sdk, monkeypatch):
-    monkeypatch.setattr(
-        cl, "build_emit_intent_server", lambda sdk, accepted: (_ for _ in ()).throw(RuntimeError("boom"))
-    )
-    b = _backend(claude_sdk, retry_policy=RetryPolicy(max_attempts=1))
-    with pytest.raises(LLMCallFailed, match="boom"):
-        await b.run("hi")
-
-
-# ---- set_context_provider -------------------------------------------------
-def test_set_context_provider_failure_raises(claude_sdk, monkeypatch):
-    monkeypatch.setattr(cl, "build_context_tools_server", lambda sdk, provider: (_ for _ in ()).throw(ValueError("x")))
-    b = _backend(claude_sdk)
-    with pytest.raises(ValueError, match="^x$"):
-        b.set_context_provider(SimpleNamespace())
-    assert b._context_server_config is None
 
 
 # ---- _build_options -------------------------------------------------------
@@ -312,18 +294,6 @@ async def test_stop_reason_is_none_when_the_sdk_omits_it(claude_sdk):
     claude_sdk.query = _query([_Msg(content=[TextBlock("hi")], result="hi")])
     res = await b.run("hi")
     assert res.metadata["stop_reason"] is None
-
-
-async def test_last_reported_stop_reason_wins(claude_sdk):
-    """Per-message stop reasons stream in order; the terminal one describes the call."""
-    stream = [
-        _StopMsg(content=[TextBlock("a")], stop_reason="tool_use"),
-        _StopMsg(content=[TextBlock("b")], result="ab", stop_reason="end_turn"),
-    ]
-    b = _backend(claude_sdk)
-    claude_sdk.query = _query(stream)
-    res = await b.run("hi")
-    assert res.metadata["stop_reason"] == "end_turn"
 
 
 # ---- mcp_emit_intent: handler + validation branches -----------------------

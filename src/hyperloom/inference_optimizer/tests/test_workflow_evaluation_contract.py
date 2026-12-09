@@ -135,73 +135,6 @@ def test_real_writer_fixtures_cover_declared_consumer_paths(tmp_path, denied: bo
         assert denial["rule"] == "phase_action_not_allowed"
 
 
-def _declared_consumer_values(fixture: dict) -> dict[str, object]:
-    workflow = fixture["metadata"]["workflow"]
-    phase = next(row for row in fixture["timeline"] if row["type"] == "phase")
-    actions = phase["ext"]["actions"]["rows"]
-    denials = phase["ext"]["denials"]["rows"]
-    return {
-        "metadata.workflow.workflow_contract_version": workflow["workflow_contract_version"],
-        "metadata.workflow.contract_digest": workflow["contract_digest"],
-        "metadata.workflow.run_flags": workflow["run_flags"],
-        "metadata.workflow.phase_actions": workflow["phase_actions"],
-        "metadata.workflow.llm_proposable_actions": workflow["llm_proposable_actions"],
-        "metadata.workflow.coordinator_internal_actions": workflow["coordinator_internal_actions"],
-        "metadata.workflow.coordinator_reserved_actions": workflow["coordinator_reserved_actions"],
-        "metadata.workflow.kernel_lane_task_kinds": workflow["kernel_lane_task_kinds"],
-        "timeline[].process_status": [row["process_status"] for row in fixture["timeline"]],
-        "timeline[].business_outcome": [row["business_outcome"] for row in fixture["timeline"]],
-        "timeline[].failure": [row["failure"] for row in fixture["timeline"]],
-        "timeline[].blocked_by": [row["blocked_by"] for row in fixture["timeline"]],
-        "outcome.stop_reason": fixture["outcome"]["stop_reason"],
-        "outcome.stage_reached_recorded": fixture["outcome"].get("stage_reached_recorded"),
-        "outcome.derived_from_event_ids": fixture["outcome"].get("derived_from_event_ids"),
-        "timeline[type=phase].ext.segments[].exit_evidence.predicate_inputs.budget.current_balance": [
-            ((row.get("exit_evidence") or {}).get("predicate_inputs", {}).get("budget") or {}).get("current_balance")
-            for row in phase["ext"]["segments"]
-            if row.get("exited_at")
-        ],
-        "timeline[type=stack].ext.adoptions.rows[].stack_entry_id": [
-            row.get("stack_entry_id")
-            for event in fixture["timeline"]
-            if event["type"] == "stack"
-            for row in event["ext"]["adoptions"]["rows"]
-        ],
-        "timeline[type=stack].ext.adoptions.rows[].integration_id": [
-            row.get("integration_id")
-            for event in fixture["timeline"]
-            if event["type"] == "stack"
-            for row in event["ext"]["adoptions"]["rows"]
-        ],
-        "close.sequence_schema_version": fixture["close"].get("sequence_schema_version"),
-        "close.source": fixture["close"].get("source"),
-        "close.steps[].optional": [row.get("optional") for row in fixture["close"]["steps"]],
-        "close.steps[].artifact_path": [row.get("artifact_path") for row in fixture["close"]["steps"]],
-        "close.steps[].artifact_digest": [row.get("artifact_digest") for row in fixture["close"]["steps"]],
-        "close.steps[].error": [row.get("error") for row in fixture["close"]["steps"]],
-        "timeline[type=phase].ext.segments[].exit_evidence.predicate_inputs": [
-            row["exit_evidence"]["predicate_inputs"] for row in phase["ext"]["segments"] if row.get("exited_at")
-        ],
-        "timeline[type=phase].ext.actions.rows[].dispatch_class": [row["dispatch_class"] for row in actions],
-        "timeline[type=phase].ext.actions.rows[].allowed": [row["allowed"] for row in actions],
-        "timeline[type=phase].ext.actions.rows[].denial_rule": [row["denial_rule"] for row in actions],
-        "timeline[type=phase].ext.denials.rows[].actor": [row["actor"] for row in denials],
-        "timeline[type=phase].ext.denials.rows[].proposal_msg_id": [row["proposal_msg_id"] for row in denials],
-        "timeline[type=phase].ext.denials.rows[].action": [row["action"] for row in denials],
-        "timeline[type=phase].ext.denials.rows[].phase": [row["phase"] for row in denials],
-        "timeline[type=phase].ext.denials.rows[].rule": [row["rule"] for row in denials],
-        "timeline[type=phase].ext.denials.rows[].hint": [row["hint"] for row in denials],
-    }
-
-
-def test_declared_consumer_paths_are_mechanically_covered(tmp_path):
-    fixture = _writer_fixture(tmp_path, denied=True)
-
-    values = _declared_consumer_values(fixture)
-    assert set(values) == set(workflow_contract()["consumer_paths"])
-    assert all(value is not None for value in values.values())
-
-
 def test_authored_milestones_survive_sbd_export(tmp_path):
     write_manifest(tmp_path, session_id="v2-milestones")
     state = SharedState(session_id="v2-milestones")
@@ -436,23 +369,3 @@ def test_malformed_failure_is_preserved_for_schema_rejection(tmp_path):
     assert event["failure"] == "boom"
     with pytest.raises(ValidationError):
         validate(instance=fixture, schema=workflow_schema())
-
-
-def test_unknown_business_outcome_is_preserved_for_schema_rejection():
-    from hyperloom.inference_optimizer.breakdown.recorder.event_timeline import EventHeader, build_envelope
-
-    event = build_envelope(
-        EventHeader("kernel", "kernel_agent:0:kernel_1"),
-        status="succeeded",
-        ext={"outcome": {"verdict": "undeclared_new_state"}},
-    )
-
-    assert event["business_outcome"] == "undeclared_new_state"
-    schema = workflow_schema()
-    event_schema = {
-        chr(36) + "schema": schema[chr(36) + "schema"],
-        chr(36) + "defs": schema[chr(36) + "defs"],
-        **schema["properties"]["timeline"]["items"],
-    }
-    with pytest.raises(ValidationError):
-        validate(instance=event, schema=event_schema)

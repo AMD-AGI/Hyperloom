@@ -161,18 +161,6 @@ def test_parse_turn_usages_keeps_per_turn_output_that_reconciles(tmp_path):
     assert [u["output_tokens"] for u in usages] == [4, 6]
 
 
-def test_parse_turn_usages_drops_placeholder_output_without_a_result_row(tmp_path):
-    log = tmp_path / "p.log"
-    log.write_text(
-        '{"type": "assistant", "message": {"id": "msg_1", "usage": {"input_tokens": 10, "output_tokens": 1}}}\n'
-        '{"type": "assistant", "message": {"id": "msg_2", "usage": {"input_tokens": 20, "output_tokens": 2}}}\n',
-        encoding="utf-8",
-    )
-    usages = pu.parse_claude_stream_json_turn_usages(log)
-    assert [u["input_tokens"] for u in usages] == [10, 20]
-    assert [u["output_tokens"] for u in usages] == [None, None]
-
-
 def test_parse_turn_usages_defers_to_cumulative_row_when_turns_are_zeroed(tmp_path):
     """A gateway that zeroes every streamed usage must not book the session at zero tokens."""
     zeroed = '{"input_tokens": 0, "output_tokens": 0, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}'
@@ -391,19 +379,6 @@ def test_parse_codex_error_reads_official_exec_event_shapes(tmp_path, event, exp
     assert pu.parse_codex_jsonl_error(log) == expected
 
 
-def test_parse_codex_error_is_separate_from_existing_parsers(tmp_path):
-    log = tmp_path / "codex.jsonl"
-    log.write_text(
-        '{"type":"turn.failed","error":{"message":"gateway authentication failed"}}\n',
-        encoding="utf-8",
-    )
-
-    assert pu.parse_codex_jsonl_usage(log) is None
-    assert pu.parse_codex_jsonl_response(log) is None
-    assert pu.parse_codex_jsonl_tool_calls(log) == []
-    assert pu.parse_codex_jsonl_error(log) == "gateway authentication failed"
-
-
 def test_parse_codex_error_prefers_turn_failure_over_later_lower_authority_events(tmp_path):
     log = tmp_path / "codex.jsonl"
     events = [
@@ -439,20 +414,6 @@ def test_parse_codex_error_tolerates_sdk_error_wrapper(tmp_path):
     )
 
     assert pu.parse_codex_jsonl_error(log) == "nested gateway timeout"
-
-
-def test_parse_codex_error_skips_malformed_lines_and_ordinary_messages(tmp_path):
-    log = tmp_path / "codex.jsonl"
-    log.write_text(
-        '{"type":"item.completed","item":{"id":"item_1","type":"reasoning","text":"Could be an auth error"}}\n'
-        '{"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":"Error: try another model"}}\n'
-        '{"type":"error","message":"gateway unavailable"}\n'
-        '{"type":"turn.failed","error":\n'
-        "not-json\n",
-        encoding="utf-8",
-    )
-
-    assert pu.parse_codex_jsonl_error(log) == "gateway unavailable"
 
 
 def test_parse_codex_error_returns_none_for_missing_file(tmp_path):

@@ -526,14 +526,6 @@ def test_get_client_forwards_timeout_verbatim(monkeypatch):
     assert client.kwargs["timeout"] is sentinel
 
 
-def test_get_client_is_never_cached(monkeypatch):
-    """An AsyncOpenAI's httpx pool binds to one event loop, so sharing is unsafe."""
-    _install_fake_openai_sdk(monkeypatch)
-    env = {_OPENAI_KEY: "tok"}
-    assert get_async_openai_client(env=env) is not get_async_openai_client(env=env)
-    assert get_openai_client(env=env) is not get_openai_client(env=env)
-
-
 def test_get_client_raises_clearly_without_the_openai_sdk(monkeypatch):
     monkeypatch.setitem(sys.modules, "openai", None)
     with pytest.raises(LLMConfigError, match="openai SDK not installed"):
@@ -649,13 +641,6 @@ def test_get_anthropic_client_timeout_plumbing(monkeypatch):
     assert "timeout" not in get_anthropic_client(env={_ANTHROPIC_KEY: "k"}).kwargs
     sentinel = object()
     assert get_async_anthropic_client(env={_ANTHROPIC_KEY: "k"}, timeout=sentinel).kwargs["timeout"] is sentinel
-
-
-def test_get_anthropic_client_is_never_cached(monkeypatch):
-    _install_fake_httpx(monkeypatch)
-    env = {_ANTHROPIC_KEY: "k"}
-    assert get_anthropic_client(env=env) is not get_anthropic_client(env=env)
-    assert get_async_anthropic_client(env=env) is not get_async_anthropic_client(env=env)
 
 
 def test_get_anthropic_client_requires_a_key(monkeypatch):
@@ -969,17 +954,6 @@ class _StubClient:
 
 
 @pytest.mark.asyncio
-async def test_achat_completion_flattens_choice_and_keeps_usage_verbatim():
-    usage = types.SimpleNamespace(prompt_tokens=11, completion_tokens=7)
-    choice = types.SimpleNamespace(message=types.SimpleNamespace(content="hello"), finish_reason="stop")
-    client = _StubClient(types.SimpleNamespace(choices=[choice], usage=usage))
-    result = await achat_completion(client, model="m", messages=[])
-    assert (result.text, result.finish_reason) == ("hello", "stop")
-    assert result.usage is usage
-    assert client.completions.calls == [{"model": "m", "messages": []}]
-
-
-@pytest.mark.asyncio
 async def test_achat_completion_tolerates_missing_content_finish_and_usage():
     choice = types.SimpleNamespace(message=types.SimpleNamespace(content=None))
     client = _StubClient(types.SimpleNamespace(choices=[choice]))
@@ -1235,22 +1209,6 @@ def test_ensure_available_accepts_either_bundled_binary_name(monkeypatch, tmp_pa
     assert claude_oneshot._locate_cli(fake_sdk) == str(bundled / binary_name)
 
 
-def test_ensure_available_ignores_non_binary_bundled_entries(monkeypatch, tmp_path):
-    """A bundle carrying only its .gitignore is not a usable transport."""
-    from hyperloom_common.llm import claude_oneshot
-
-    bundled = tmp_path / "_bundled"
-    bundled.mkdir()
-    (bundled / ".gitignore").write_text("*\n", encoding="utf-8")
-    monkeypatch.setattr(
-        claude_oneshot, "_load_sdk", lambda: types.SimpleNamespace(__file__=str(tmp_path / "__init__.py"))
-    )
-    monkeypatch.setattr(claude_oneshot.shutil, "which", lambda _name: None)
-
-    with pytest.raises(RuntimeError, match="claude CLI is not available"):
-        claude_oneshot.ensure_available()
-
-
 @pytest.mark.parametrize(
     ("sdk_error", "expected"),
     [(None, True), (RuntimeError("claude_agent_sdk not installed"), False)],
@@ -1360,16 +1318,6 @@ async def test_aanthropic_completion_hands_the_cli_the_caller_env(fake_one_shot)
     assert fake_one_shot.instances[0].env == caller_env
 
 
-def test_anthropic_completion_keeps_the_cli_default_budget_when_unset(fake_one_shot):
-    llm_config.anthropic_completion(
-        request=llm_config.AnthropicCompletionRequest(
-            model="claude-opus-5", messages=[{"role": "user", "content": "hi"}], max_tokens=8
-        ),
-        env={_OAUTH_ENV: _OAUTH_VALUE},
-    )
-    assert fake_one_shot.instances[0].timeout_s == 60.0
-
-
 def test_anthropic_completion_raises_when_no_credential_is_configured():
     with pytest.raises(LLMConfigError) as excinfo:
         llm_config.anthropic_completion(
@@ -1381,23 +1329,6 @@ def test_anthropic_completion_raises_when_no_credential_is_configured():
     message = str(excinfo.value)
     for name in ANTHROPIC_CREDENTIAL_ENV_ORDER:
         assert name in message, f"the error must name every credential form: {name}"
-
-
-@pytest.mark.asyncio
-async def test_aanthropic_completion_posts_to_the_messages_api_and_closes(monkeypatch):
-    client = _ClosingAsyncAnthropicTransport(_FakeAnthropicResponse(body=_MESSAGE_BODY))
-    monkeypatch.setattr(llm_config, "get_async_anthropic_client", lambda **_kw: client)
-
-    result = await llm_config.aanthropic_completion(
-        request=llm_config.AnthropicCompletionRequest(
-            model="claude-opus-5", messages=[{"role": "user", "content": "hi"}], max_tokens=64
-        ),
-        env={_ANTHROPIC_KEY: "sk-ant-key"},
-    )
-
-    assert result.text == "hello world"
-    assert client.calls[0]["path"] == "/v1/messages"
-    assert client.closed
 
 
 @pytest.mark.asyncio

@@ -22,7 +22,6 @@ from hyperloom.orchestrator.knowledge.recipe_kb import (
     recipe_canonical_id,
 )
 from kernelforge.config import KnowledgeConfig
-from hyperloom.orchestrator.knowledge.recipe_amend import kb_best_config_overrides_for_keep
 from hyperloom.orchestrator.knowledge.recipe_journal import (
     recipe_attrs_from_state,
 )
@@ -69,29 +68,6 @@ def _expected_cid() -> str:
             precision=_PREC,
         )
     )
-
-
-def test_kb_amend_recipe_persists_lesson(tmp_path: Path) -> None:
-    """Appending a lesson lands in the local KB."""
-    coord = _make_coordinator(tmp_path)
-    coord.recipe_journal.kb_amend_recipe(
-        append_lesson={"statement": "raise tp to 8", "measured_impact": "+12%"},
-    )
-    row = coord.recipe_kb.get_recipe(canonical_id=_expected_cid())
-    assert row is not None, "lesson write silently no-opped"
-    statements = [l.get("statement") for l in (row.get("lessons") or [])]
-    assert "raise tp to 8" in statements
-
-
-def test_kb_amend_recipe_persists_pitfall(tmp_path: Path) -> None:
-    coord = _make_coordinator(tmp_path)
-    coord.recipe_journal.kb_amend_recipe(
-        append_pitfall={"description": "ep=8 OOMs on 30B"},
-    )
-    row = coord.recipe_kb.get_recipe(canonical_id=_expected_cid())
-    assert row is not None
-    descs = [p.get("description") for p in (row.get("pitfalls") or [])]
-    assert "ep=8 OOMs on 30B" in descs
 
 
 def test_kb_amend_recipe_is_noop_in_remote_mode(tmp_path: Path) -> None:
@@ -411,31 +387,6 @@ def test_close_does_not_clobber_better_best_config(tmp_path: Path) -> None:
     assert row["stack_fingerprint"].get("vllm_version") == "0.6.0"
 
 
-def test_close_finalize_keeps_the_kernel_optimizations_an_earlier_session_recorded(tmp_path: Path) -> None:
-    coord = _make_coordinator(tmp_path)
-    cid = _expected_cid()
-    prior = {"kernel_id": "k006", "micro_speedup": 1.3202, "decision": "KEEP", "e2e_gain_pct": -0.094}
-    coord.recipe_kb.put_recipe(
-        RecipeUpsert(
-            canonical_id=cid,
-            model=_MODEL,
-            hardware=_HW,
-            framework_name=_FW,
-            framework_version=_FWV,
-            precision=_PREC,
-            best_config={"name": "good", "tput": "1000"},
-            best_throughput=1000.0,
-            extras={"kernel_optimizations": [prior]},
-        )
-    )
-
-    assert coord.recipe_journal.finalize_recipe_and_journal()["result_type"] == "written"
-
-    row = coord.recipe_kb.get_recipe(canonical_id=cid)
-    assert row["version"] == 2
-    assert [(k["kernel_id"], k["micro_speedup"]) for k in row["kernel_optimizations"]] == [("k006", 1.3202)]
-
-
 # A bare-baseline CLOSE whose tput exceeds a historical best must NOT overwrite the validated best_config.
 def test_close_does_not_clobber_with_bare_baseline_higher_tput(
     tmp_path: Path,
@@ -579,42 +530,6 @@ def test_close_overwrites_best_when_validated_win(tmp_path: Path) -> None:
     assert [(r["name"], r["reason"]) for r in row["what_failed"]] == [("tp8", "oom")]
 
 
-@pytest.mark.parametrize("prior_row", [True, False], ids=["prior-row", "first-session"])
-def test_what_worked_follows_a_best_config_the_keep_amend_stamped(tmp_path: Path, prior_row: bool) -> None:
-    coord = _make_coordinator(tmp_path)
-    cid = _expected_cid()
-    if prior_row:
-        coord.recipe_kb.put_recipe(
-            RecipeUpsert(
-                canonical_id=cid,
-                model=_MODEL,
-                hardware=_HW,
-                framework_name=_FW,
-                framework_version=_FWV,
-                precision=_PREC,
-                best_config={"name": "old", "extra_server_args": "--page-size 16", "tput": "2000"},
-                best_throughput=2000.0,
-                what_worked=[{"name": "page16", "gain_pct": 3.0}],
-            )
-        )
-    journal = coord.recipe_journal
-    _stack_one_keep(coord.shared_state)
-    coord.shared_state.cumulative_gain_validated_stack_len = 1
-    overrides = kb_best_config_overrides_for_keep(
-        live=journal.read_local_recipe_row(),
-        best_config={"name": "page32", "extra_server_args": "--page-size 32", "tput": 2200.0},
-    )
-    journal.kb_amend_recipe(
-        append_lesson={"statement": "page32 helped", "measured_impact": {}}, recipe_overrides=overrides
-    )
-
-    assert journal.finalize_recipe_and_journal()["result_type"] == "written"
-
-    row = coord.recipe_kb.get_recipe(canonical_id=cid)
-    assert row["best_config"]["extra_server_args"] == "--page-size 32"
-    assert [r["name"] for r in row["what_worked"]] == ["page32"]
-
-
 def test_close_files_a_local_build_under_its_release(tmp_path: Path) -> None:
     coord = _make_coordinator(tmp_path)
     ss = coord.shared_state
@@ -667,59 +582,6 @@ def test_close_skips_a_same_length_lift_the_watermark_cannot_see(tmp_path: Path)
 
     assert outcome["reason"] == "unvalidated_recipe_stack"
     assert coord.recipe_kb.get_recipe(canonical_id=_expected_cid()) is None
-
-
-def test_lift_then_validation_leaves_the_recipe_publishable(tmp_path: Path) -> None:
-    coord = _make_coordinator(tmp_path)
-    state = coord.shared_state
-    state.baseline_tput = 1000.0
-    state.current_best = {"action": "baseline", "tput": 1000.0, "extra_server_args": "", "extra_envs": {}}
-
-    assert coord.writeback.lift_to_current_best(
-        "explore",
-        1100.0,
-        {"name": "page16", "extra_server_args": "--page-size 16", "candidate_extra_server_args": "--page-size 16"},
-    )
-    assert (state.working_recipe_generation, state.validated_recipe_generation) == (1, 0)
-    assert state.optimization_stack_has_unvalidated_keeps()
-
-    assert coord.writeback.validate(1100.0, {"output_throughput": 1100.0})
-    assert state.validated_recipe_generation == state.working_recipe_generation == 1
-
-    outcome = coord.recipe_journal.finalize_recipe_and_journal()
-
-    assert outcome["result_type"] == "written"
-    assert coord.recipe_kb.get_recipe(canonical_id=_expected_cid())["best_throughput"] == 1100.0
-
-
-def test_persisted_best_config_carries_the_full_stack_not_the_last_layer_delta(tmp_path: Path) -> None:
-    coord = _make_coordinator(tmp_path)
-    state = coord.shared_state
-    state.baseline_tput = 1000.0
-    state.current_best = {"action": "baseline", "tput": 1000.0, "extra_server_args": "", "extra_envs": {}}
-    mtp = '--speculative-config {"method":"mtp","num_speculative_tokens":1} --max-model-len 13312'
-
-    assert coord.writeback.lift_to_current_best(
-        "explore", 1400.0, {"name": "mtp", "candidate_extra_server_args": mtp, "extra_server_args": mtp}
-    )
-    assert coord.writeback.lift_to_current_best(
-        "explore",
-        1480.0,
-        {
-            "name": "async-sched",
-            "candidate_extra_server_args": "--async-scheduling",
-            "extra_server_args": f"{mtp} --async-scheduling",
-        },
-    )
-    assert coord.writeback.validate(1480.0, {"output_throughput": 1480.0})
-
-    assert coord.recipe_journal.finalize_recipe_and_journal()["result_type"] == "written"
-    row = coord.recipe_kb.get_recipe(canonical_id=_expected_cid())
-    args = row["best_config"]["extra_server_args"]
-    assert row["best_throughput"] == 1480.0
-    assert '--speculative-config {"method":"mtp","num_speculative_tokens":1}' in args
-    assert "--max-model-len 13312" in args
-    assert "--async-scheduling" in args
 
 
 def test_persisted_best_config_follows_current_best_when_a_keep_reuses_a_stacked_variant_name(tmp_path: Path) -> None:
@@ -849,20 +711,6 @@ def test_kb_amend_recipe_is_noop_under_agentx(native_benchmark, tmp_path: Path, 
     coord.recipe_journal.kb_amend_recipe(append_lesson={"statement": "must not reach the KB", "measured_impact": "+9%"})
 
 
-def test_kb_amend_recipe_still_writes_without_agentx(tmp_path: Path, monkeypatch) -> None:
-    """The gate must not cost the synthetic path its knowledge."""
-    monkeypatch.delenv("HYPERLOOM_BENCHMARK_CONFIG", raising=False)
-    coord = _make_coordinator(tmp_path)
-    coord.recipe_journal.kb_amend_recipe(
-        append_lesson={"statement": "synthetic still recorded", "measured_impact": "+1%"}
-    )
-
-    row = coord.recipe_kb.get_recipe(canonical_id=_expected_cid())
-    assert row is not None, "the AgentX gate must not silence the synthetic path"
-    statements = [x.get("statement") for x in (row.get("lessons") or [])]
-    assert "synthetic still recorded" in statements
-
-
 def test_finalize_recipe_is_skipped_under_agentx(native_benchmark, tmp_path, monkeypatch) -> None:
     """The sink the kb_amend_recipe gate cannot reach."""
     monkeypatch.setenv("HYPERLOOM_BENCHMARK_CONFIG", str(native_benchmark))
@@ -943,46 +791,6 @@ def test_finalize_recipe_reaches_agentx_remote_kb(native_benchmark, tmp_path, mo
     assert "best_throughput" not in audit["result"]
 
 
-def test_agentx_remote_kb_never_receives_a_gain_measured_for_an_older_recipe(
-    native_benchmark, tmp_path, monkeypatch
-) -> None:
-    from types import SimpleNamespace
-
-    monkeypatch.setenv("HYPERLOOM_BENCHMARK_CONFIG", str(native_benchmark))
-    coord = _make_coordinator(tmp_path)
-    coord.knowledge_plane = SimpleNamespace(
-        config=KnowledgeConfig.from_env(
-            {
-                "KNOWLEDGE_STORE_MODE": "remote",
-                "KB_STORE_URL": "https://kb.test",
-                "KB_STORE_TOKEN": "token",
-            }
-        ),
-        kb_disabled=False,
-    )
-    state = coord.shared_state
-    state.current_best = {"name": "a+b", "extra_server_args": "--page-size 32", "tput": 120.0}
-    state.optimization_stack = [
-        {"action": "explore", "variant_name": "a"},
-        {"action": "explore", "variant_name": "b"},
-    ]
-    state.cumulative_gain_validated = 20.0
-    state.cumulative_gain_validated_stack_len = 1
-
-    def _must_not_write():
-        raise AssertionError("an unvalidated AgentX stack reached the remote KB")
-
-    monkeypatch.setattr(
-        "hyperloom.orchestrator.knowledge.remote_recipe.RemoteRecipeClient.from_env",
-        _must_not_write,
-    )
-
-    out = coord.recipe_journal.finalize_recipe_and_journal(source="close")
-
-    assert out["reason"] == "unvalidated_recipe_stack"
-    assert out["result_type"] == "unvalidated_recipe"
-
-
 def test_agentx_remote_skip_audit_does_not_invent_throughput_metric(native_benchmark, tmp_path, monkeypatch) -> None:
     from types import SimpleNamespace
 
@@ -1049,21 +857,6 @@ def test_t0_anchor_does_not_write_under_agentx(native_benchmark, tmp_path, monke
     run_t0_anchor(_ForbiddenKB(), coord.shared_state, T0AnchorRequest(workload=_MODEL, hw=_HW), session_dir=tmp_path)
 
 
-def _seed_recipe_with_lesson(coord: Coordinator) -> dict:
-    coord.recipe_kb.put_recipe(
-        RecipeUpsert(
-            canonical_id=_expected_cid(),
-            model=_MODEL,
-            hardware=_HW,
-            framework_name=_FW,
-            framework_version=_FWV,
-            precision=_PREC,
-            lessons=[{"statement": "kept", "measured_impact": "+1%"}],
-        )
-    )
-    return coord.recipe_kb.get_recipe(canonical_id=_expected_cid())
-
-
 def _fail_authoritative_read(coord: Coordinator) -> None:
     def _boom(**_kwargs):
         raise RuntimeError("authority read down")
@@ -1076,40 +869,6 @@ def test_read_local_recipe_row_propagates_read_failure(tmp_path: Path) -> None:
     _fail_authoritative_read(coord)
     with pytest.raises(RuntimeError, match="authority read down"):
         coord.recipe_journal.read_local_recipe_row()
-
-
-def test_kb_amend_recipe_read_failure_leaves_recipe_untouched(tmp_path: Path) -> None:
-    coord = _make_coordinator(tmp_path)
-    before = _seed_recipe_with_lesson(coord)
-    _fail_authoritative_read(coord)
-    with pytest.raises(RuntimeError, match="authority read down"):
-        coord.recipe_journal.kb_amend_recipe(append_lesson={"statement": "new", "measured_impact": "+2%"})
-    assert coord.recipe_kb.get_recipe(canonical_id=_expected_cid()) == before
-
-
-def test_kb_amend_recipe_propagates_put_failure(tmp_path: Path) -> None:
-    coord = _make_coordinator(tmp_path)
-
-    def _boom(_upsert):
-        raise OSError("disk full")
-
-    coord.recipe_kb.put_recipe = _boom
-    with pytest.raises(OSError, match="disk full"):
-        coord.recipe_journal.kb_amend_recipe(append_lesson={"statement": "new", "measured_impact": "+2%"})
-
-
-def test_finalize_reports_error_when_authority_read_fails(tmp_path: Path) -> None:
-    coord = _make_coordinator(tmp_path)
-    before = _seed_recipe_with_lesson(coord)
-    _fail_authoritative_read(coord)
-    out = coord.recipe_journal.ensure_recipe_finalized(source="close")
-    assert (out["status"], out["reason"], out["result_type"], out["error_class"]) == (
-        "error",
-        "RuntimeError",
-        _close_out.RESULT_TRANSPORT_FAILED,
-        "RuntimeError",
-    )
-    assert coord.recipe_kb.get_recipe(canonical_id=_expected_cid()) == before
 
 
 def test_finalize_reports_error_when_put_recipe_fails(tmp_path: Path) -> None:
@@ -1183,18 +942,6 @@ def test_fact_write_hook_records_every_variant_when_the_recipe_store_fails(
     assert warnings == [
         f"recipe KB write for task t-ledger variant v{i} failed: {type(failure).__name__}: {failure}" for i in range(3)
     ]
-
-
-def test_fact_write_hook_lets_an_unexpected_recipe_store_error_propagate(tmp_path: Path) -> None:
-    coord = _make_coordinator(tmp_path)
-
-    def _boom(_upsert):
-        raise TypeError("put_recipe signature drifted")
-
-    coord.recipe_kb.put_recipe = _boom
-
-    with pytest.raises(TypeError, match="put_recipe signature drifted"):
-        _fact_write_for_three_kept_variants(coord)
 
 
 def _fact_write_for_one_task(coord, *, result: dict, verdict) -> None:

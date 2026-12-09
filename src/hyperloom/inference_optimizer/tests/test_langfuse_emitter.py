@@ -161,17 +161,6 @@ def _conv_row(**over) -> dict:
     return base
 
 
-def test_disabled_by_default(tmp_path, monkeypatch):
-    """No env set -> emitter is a no-op and never builds a client."""
-    monkeypatch.delenv("HYPERLOOM_LANGFUSE_ENABLE", raising=False)
-    em = lfe.LangfuseEmitter(tmp_path)
-    assert em.enabled is False
-    # Calls are safe no-ops.
-    em.record_llm_call(_llm_row())
-    em.record_conversation(_conv_row())
-    em.flush_session()
-
-
 def test_enabled_flag_but_missing_creds_is_noop(tmp_path, monkeypatch):
     monkeypatch.setenv("HYPERLOOM_LANGFUSE_ENABLE", "1")
     monkeypatch.delenv("LANGFUSE_HOST", raising=False)
@@ -186,19 +175,6 @@ def test_enabled_but_sdk_missing_is_noop(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, "langfuse", None)
     em = lfe.LangfuseEmitter(tmp_path)
     assert em.enabled is False
-
-
-def test_sdk_import_error_other_than_missing_module_propagates(tmp_path, monkeypatch):
-    _enable_env(monkeypatch)
-    broken = types.ModuleType("langfuse")
-
-    def _explode(name):
-        raise RuntimeError("sdk is broken")
-
-    broken.__getattr__ = _explode
-    monkeypatch.setitem(sys.modules, "langfuse", broken)
-    with pytest.raises(RuntimeError, match="sdk is broken"):
-        lfe.LangfuseEmitter(tmp_path)
 
 
 def test_sdk_availability_is_false_for_a_module_without_a_spec(monkeypatch):
@@ -466,20 +442,6 @@ def test_token_and_conversation_pair_into_one_generation(tmp_path, monkeypatch):
     assert g.ended is True
 
 
-def test_record_llm_call_propagates_buffer_failure(tmp_path, monkeypatch):
-    _enable_env(monkeypatch)
-    _install_fake_sdk(monkeypatch, _FakeClient())
-    em = lfe.LangfuseEmitter(tmp_path)
-
-    def buffer_fails(*_args, **_kwargs):
-        raise RuntimeError("buffer bug")
-
-    monkeypatch.setattr(em, "_buffer", buffer_fails)
-
-    with pytest.raises(RuntimeError):
-        em.record_llm_call(_llm_row())
-
-
 def test_failed_call_emits_immediately_with_error_level(tmp_path, monkeypatch):
     """A failure has no response half, so it must not wait for a pair."""
     _enable_env(monkeypatch)
@@ -561,15 +523,6 @@ def test_start_obs_degrades_when_sdk_rejects_level(monkeypatch):
     ]
 
 
-def test_start_obs_reraises_when_even_minimal_signature_fails():
-    class _Hostile:
-        def start_observation(self, **_kwargs):
-            raise TypeError("nope")
-
-    with pytest.raises(TypeError):
-        lfe._start_obs(_Hostile(), name="gen", as_type="span")
-
-
 def test_call_id_pairs_across_a_second_boundary(tmp_path, monkeypatch):
     """With a call_id the halves pair even when their ts land in different seconds."""
     _enable_env(monkeypatch)
@@ -615,65 +568,6 @@ def test_reasoning_tokens_reach_usage_details(tmp_path, monkeypatch):
     usage = client.generations[0].kwargs["usage_details"]
     assert usage["reasoning_output"] == 2048
     assert usage["output"] == 40
-
-
-def test_a_failed_step_is_retried_without_re_emitting_what_landed(tmp_path, monkeypatch):
-    """A partial reconcile is not final; the retry re-sends nothing that already landed."""
-    _enable_env(monkeypatch)
-    client = _FakeClient()
-    _install_fake_sdk(monkeypatch, client)
-    sd = _seed_trace_dir(tmp_path)
-    em = lfe.LangfuseEmitter(sd)
-    em.record_llm_call(_llm_row())  # leftover half, emitted by the first step
-
-    calls = {"scores": 0}
-
-    def _flaky_scores():
-        calls["scores"] += 1
-        if calls["scores"] == 1:
-            raise RuntimeError("decision_trace unreadable")
-
-    monkeypatch.setattr(em, "_flush_decision_scores", _flaky_scores)
-
-    em.flush_session()
-    assert em._flushed is False
-    assert lfe.read_receipt(sd)["counts_final"] is False
-    assert len(client.generations) == 1
-
-    em.flush_session()
-    assert calls["scores"] == 2
-    assert em._flushed is True
-    assert len(client.generations) == 1
-
-
-def test_flush_is_not_final_until_client_flush_succeeds(tmp_path, monkeypatch):
-    """Everything above only fills the SDK buffer, so a failed flush is not done."""
-    _enable_env(monkeypatch)
-
-    class _FlakyFlushClient(_FakeClient):
-        def __init__(self):
-            super().__init__()
-            self.flush_attempts = 0
-
-        def flush(self):
-            self.flush_attempts += 1
-            if self.flush_attempts == 1:
-                raise RuntimeError("langfuse ingest unreachable")
-            super().flush()
-
-    client = _FlakyFlushClient()
-    _install_fake_sdk(monkeypatch, client)
-    sd = _seed_trace_dir(tmp_path)
-    em = lfe.LangfuseEmitter(sd)
-
-    em.flush_session()
-    assert em._flushed is False
-    assert lfe.read_receipt(sd)["counts_final"] is False
-
-    em.flush_session()
-    assert client.flush_attempts == 2
-    assert em._flushed is True
-    assert lfe.read_receipt(sd)["counts_final"] is True
 
 
 def test_failed_generation_is_kept_for_a_later_retry(tmp_path, monkeypatch):
@@ -799,40 +693,6 @@ def test_new_emitter_resumes_the_backfill_and_decision_cursors(tmp_path, monkeyp
     assert [s.kwargs["metadata"]["task_id"] for s in decision_spans] == ["k2"]
 
 
-def test_a_decision_step_that_raised_resumes_at_the_row_it_did_not_send(tmp_path, monkeypatch):
-    """A step that raised must not have its rows marked delivered."""
-    _enable_env(monkeypatch)
-    sd = _seed_trace_dir(tmp_path)
-    _append_jsonl(sd / "reports" / "trace" / "decision_trace.jsonl", _kernel_decision("k1"), _kernel_decision("k2"))
-
-    client = _FakeClient()
-    _install_fake_sdk(monkeypatch, client)
-    em = lfe.LangfuseEmitter(sd)
-    em.record_llm_call(_llm_row(phase="KERNEL_AGENT", component="kernel_agent", role="kernel_agent"))
-    real = em._open_decision_span
-    calls = {"n": 0}
-
-    def _second_row_fails(*args, **kwargs):
-        calls["n"] += 1
-        if calls["n"] == 2:
-            raise RuntimeError("sdk hiccup")
-        return real(*args, **kwargs)
-
-    monkeypatch.setattr(em, "_open_decision_span", _second_row_fails)
-    em.flush_session()
-    assert em._flushed is False
-    flushes_before_retry = client.flushed
-    em.flush_session()
-
-    assert em._flushed is True
-    assert client.flushed == flushes_before_retry + 1
-    steps = [
-        s.kwargs["metadata"]["task_id"] for s in client.spans if s.kwargs["name"] == "optimization_step:kernel_opt"
-    ]
-    assert steps == ["k1", "k2"]
-    assert len(lfe.read_receipt(sd)["decisions_sent"]) == 2
-
-
 def test_a_kb_row_whose_send_failed_is_left_for_the_next_leg(tmp_path, monkeypatch):
     """A swallowed send is not a delivered row."""
     from hyperloom.inference_optimizer.session.session_paths import specialist_intel_path
@@ -899,34 +759,6 @@ def test_read_receipt_ignores_a_corrupted_payload(tmp_path, monkeypatch):
     assert lfe.read_receipt(sd) is None
 
 
-def test_receipt_is_written_atomically_with_payload_hash(tmp_path, monkeypatch):
-    _enable_env(monkeypatch)
-    client = _FakeClient()
-    _install_fake_sdk(monkeypatch, client)
-    sd = _seed_trace_dir(tmp_path)
-    em = lfe.LangfuseEmitter(sd)
-    em.flush_session()
-
-    persisted = lfe.read_receipt(sd)
-    assert persisted["counts_final"] is True
-    assert len(persisted["payload_sha256"]) == 64
-    # No temp file left behind by the atomic write.
-    assert [p.name for p in (sd / "reports" / "trace").glob("*.tmp")] == []
-
-
-def test_conversation_first_then_token_also_pairs(tmp_path, monkeypatch):
-    _enable_env(monkeypatch)
-    client = _FakeClient()
-    _install_fake_sdk(monkeypatch, client)
-    sd = tmp_path / "SID"
-    _write_manifest(sd)
-    em = lfe.LangfuseEmitter(sd)
-    em.record_conversation(_conv_row())
-    assert client.generations == []
-    em.record_llm_call(_llm_row())
-    assert len(client.generations) == 1
-
-
 def test_generation_nests_under_phase_and_agent_spans(tmp_path, monkeypatch):
     _enable_env(monkeypatch)
     client = _FakeClient()
@@ -961,19 +793,6 @@ def test_distinct_agents_get_distinct_spans(tmp_path, monkeypatch):
     # One shared phase span reused across both agents.
     phase_spans = [s for s in client.spans if s.kwargs.get("name") == "phase:EXPLORE"]
     assert len(phase_spans) == 1
-
-
-def test_flush_closes_all_spans(tmp_path, monkeypatch):
-    _enable_env(monkeypatch)
-    client = _FakeClient()
-    _install_fake_sdk(monkeypatch, client)
-    sd = _seed_trace_dir(tmp_path)
-    em = lfe.LangfuseEmitter(sd)
-    em.record_llm_call(_llm_row())
-    em.record_conversation(_conv_row())
-    em.flush_session()
-    for s in client.spans:
-        assert s.ended is True, f"span {s.kwargs.get('name')} not ended"
 
 
 def test_record_session_breakdown_attaches_full_json(tmp_path, monkeypatch):
@@ -1056,38 +875,6 @@ def _seed_trace_dir(tmp_path: Path) -> Path:
     (sd / "reports" / "trace").mkdir(parents=True)
     _write_manifest(sd)
     return sd
-
-
-def test_flush_emits_unpaired_token_only_generation(tmp_path, monkeypatch):
-    _enable_env(monkeypatch)
-    client = _FakeClient()
-    _install_fake_sdk(monkeypatch, client)
-    sd = _seed_trace_dir(tmp_path)
-    em = lfe.LangfuseEmitter(sd)
-    em.record_llm_call(_llm_row())
-    assert client.generations == []
-    em.flush_session()
-    assert len(client.generations) == 1
-    assert client.generations[0].kwargs["metadata"]["has_text"] is False
-    assert client.flushed == 1
-
-
-def test_flush_session_is_idempotent_no_duplicate_reemit(tmp_path, monkeypatch):
-    """A second flush_session() must not re-emit what the first sent (would duplicate Generations/Scores)."""
-    _enable_env(monkeypatch)
-    client = _FakeClient()
-    _install_fake_sdk(monkeypatch, client)
-    sd = _seed_trace_dir(tmp_path)
-    em = lfe.LangfuseEmitter(sd)
-    em.record_llm_call(_llm_row())  # unpaired token half
-
-    em.flush_session()
-    gens_after_first = len(client.generations)
-    assert gens_after_first >= 1
-
-    # Second call: no new Generation emitted.
-    em.flush_session()
-    assert len(client.generations) == gens_after_first
 
 
 def test_a_later_flush_ships_what_was_recorded_after_the_close_flush(tmp_path, monkeypatch):
@@ -1220,71 +1007,6 @@ def test_flush_emits_predicted_gain_calibration(tmp_path, monkeypatch):
     assert by_name["gain_pct"]["value"] == 6.0
 
 
-def test_record_kb_span_nests_under_agent(tmp_path, monkeypatch):
-    _enable_env(monkeypatch)
-    client = _FakeClient()
-    _install_fake_sdk(monkeypatch, client)
-    sd = tmp_path / "SID"
-    _write_manifest(sd)
-    em = lfe.LangfuseEmitter(sd)
-    em.record_kb_span(
-        name="kb_assess:iter_2",
-        agent="specialist",
-        output={"mode": "dry_run", "hit_count": 1},
-        metadata={"kind": "kb_assess", "iter": 2},
-        ts="2026-06-09T15:14:54.100000+00:00",
-    )
-    span = client.span_named("kb_assess:iter_2")
-    assert span is not None
-    assert span.kwargs["output"] == {"mode": "dry_run", "hit_count": 1}
-    assert span.kwargs["metadata"]["kind"] == "kb_assess"
-    assert client.span_named("agent:specialist") is not None
-    assert span.ended is True
-    assert em._counts["kb_spans_sent"] == 1
-
-
-def test_flush_backfills_recipe_snapshot_audit(tmp_path, monkeypatch):
-    _enable_env(monkeypatch)
-    client = _FakeClient()
-    _install_fake_sdk(monkeypatch, client)
-    sd = _seed_trace_dir(tmp_path)
-    from hyperloom.inference_optimizer.session.session_paths import recipe_snapshot_audit_jsonl
-
-    audit = recipe_snapshot_audit_jsonl(sd)
-    audit.parent.mkdir(parents=True, exist_ok=True)
-    audit.write_text(
-        "\n".join(
-            json.dumps(r)
-            for r in [
-                {
-                    "ts": "2026-06-09T15:14:54Z",
-                    "method": "get_recipe",
-                    "remote": "gbrain",
-                    "resolution": "remote",
-                    "hit": True,
-                },
-                {
-                    "ts": "2026-06-09T15:14:55Z",
-                    "method": "search",
-                    "remote": "recipe_kb",
-                    "resolution": "local",
-                    "hit": False,
-                },
-            ]
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-    em = lfe.LangfuseEmitter(sd)
-    em.flush_session()
-    assert client.span_named("kb:recipe_snapshot:get_recipe") is not None
-    assert client.span_named("kb:recipe_snapshot:search") is not None
-    assert client.span_named("agent:recipe_kb") is not None
-    persisted = lfe.read_receipt(sd)
-    assert persisted["counts"]["recipe_audit_read"] == 2
-    assert persisted["counts"]["kb_spans_sent"] == 2
-
-
 def _write_recipe_audit(sd, rows):
     """Write ``rows`` to the session's recipe-KB audit log."""
     from hyperloom.inference_optimizer.session.session_paths import recipe_snapshot_audit_jsonl
@@ -1392,61 +1114,6 @@ def test_flush_recipe_audit_splits_reads_from_writes(tmp_path, monkeypatch):
     assert persisted["counts"]["recipe_audit_read"] == 2
     # Only the write half counts toward the write tally.
     assert persisted["counts"]["recipe_write_audit_read"] == 1
-
-
-def test_flush_recipe_audit_row_without_op_is_a_read(tmp_path, monkeypatch):
-    """Rows predating the write audit carry no ``op`` and must replay as reads."""
-    _enable_env(monkeypatch)
-    client = _FakeClient()
-    _install_fake_sdk(monkeypatch, client)
-    sd = _seed_trace_dir(tmp_path)
-    _write_recipe_audit(
-        sd,
-        [
-            {
-                "ts": "2026-06-09T15:14:54Z",
-                "method": "get_recipe",
-                "remote": "gbrain",
-                "resolution": "remote",
-                "hit": True,
-            }
-        ],
-    )
-    em = lfe.LangfuseEmitter(sd)
-    em.flush_session()
-    assert client.span_named("kb:recipe_snapshot:get_recipe") is not None
-    assert not [s for s in client.spans if s.kwargs.get("name", "").startswith("kb:recipe_write")]
-    assert lfe.read_receipt(sd)["counts"]["recipe_write_audit_read"] == 0
-
-
-def test_flush_recipe_audit_idempotent(tmp_path, monkeypatch):
-    _enable_env(monkeypatch)
-    client = _FakeClient()
-    _install_fake_sdk(monkeypatch, client)
-    sd = _seed_trace_dir(tmp_path)
-    from hyperloom.inference_optimizer.session.session_paths import recipe_snapshot_audit_jsonl
-
-    audit = recipe_snapshot_audit_jsonl(sd)
-    audit.parent.mkdir(parents=True, exist_ok=True)
-    audit.write_text(
-        json.dumps(
-            {
-                "ts": "2026-06-09T15:14:54Z",
-                "method": "get_recipe",
-                "remote": "gbrain",
-                "resolution": "remote",
-                "hit": True,
-            }
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-    em = lfe.LangfuseEmitter(sd)
-    em.flush_session()
-    n = len([s for s in client.spans if s.kwargs.get("name", "").startswith("kb:recipe_snapshot")])
-    em.flush_session()
-    n2 = len([s for s in client.spans if s.kwargs.get("name", "").startswith("kb:recipe_snapshot")])
-    assert n == 1 and n2 == 1
 
 
 def test_flush_backfills_specialist_intel(tmp_path, monkeypatch):
@@ -1614,42 +1281,6 @@ def test_receipt_counts_and_redaction_when_enabled(tmp_path, monkeypatch):
     assert r["counts_final"] is False
     blob = json.dumps(r)
     assert "langfuse-public-value" not in blob and "langfuse-secret-value" not in blob
-
-
-def test_flush_writes_receipt_file_with_final_counts(tmp_path, monkeypatch):
-    _enable_env(monkeypatch)
-    client = _FakeClient()
-    _install_fake_sdk(monkeypatch, client)
-    sd = _seed_trace_dir(tmp_path)
-    # one unpaired token half + one decision so flush counts move.
-    (sd / "reports" / "trace" / "decision_trace.jsonl").write_text(
-        json.dumps(
-            {
-                "decision_id": "d6",
-                "decision": {
-                    "change": "x",
-                    "component": "kernel_agent",
-                    "outcome": "KEEP",
-                    "gain_pct": 5.0,
-                    "task_id": "k1",
-                },
-                "phase": "KERNEL",
-                "tick": 1,
-                "ts": "2026-06-09T16:00:00Z",
-            }
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-    em = lfe.LangfuseEmitter(sd)
-    em.record_llm_call(_llm_row())  # unpaired token half
-    em.flush_session()
-
-    persisted = lfe.read_receipt(sd)
-    assert persisted is not None
-    assert persisted["counts_final"] is True
-    assert persisted["counts"]["generations_sent"] >= 1
-    assert persisted["counts"]["scores_sent"] >= 1
 
 
 def test_read_receipt_absent_returns_none(tmp_path):

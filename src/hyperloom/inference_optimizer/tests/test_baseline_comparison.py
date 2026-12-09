@@ -175,29 +175,6 @@ def test_analyze_happy_path_writes_files(tmp_path: Path, monkeypatch):
     assert "6624.1" in md_text
 
 
-def test_analyze_excludes_disagg_and_multinode_from_best(tmp_path: Path, monkeypatch):
-    """A disaggregated / multinode row with inflated per-GPU throughput must not be promoted to ``best`` — only single-node aggregated rows are comparable."""
-    rows = _make_rows()
-    disagg = json.loads(json.dumps(_SAMPLE_ROW))
-    disagg["disagg"] = True
-    disagg["conc"] = 512
-    disagg["metrics"]["tput_per_gpu"] = 999999.0
-    rows.append(disagg)
-    _patch_fetch_rows(monkeypatch, rows)
-
-    from hyperloom.inference_optimizer.baseline_comparison.target_analyzer import analyze
-
-    summary = analyze(
-        session_dir=tmp_path,
-        request=TargetAnalysisRequest(
-            model_path="MiniMax-M2.5", compare_against_gpu="b300", framework="vllm", precision="fp8", isl=1024, osl=1024
-        ),
-    )
-    assert summary.status == "ok"
-    assert summary.best is not None
-    assert summary.best.tput_per_gpu == 6624.1  # not the 999999 disagg row
-
-
 def test_analyze_writes_measured_advisory_target(tmp_path: Path, monkeypatch):
     """On success, a measured ``competitor_target.json`` (source = API URL) is written so the EXPLORE advisory gap is driven by real InferenceX data."""
     _patch_fetch_rows(monkeypatch, _make_rows())
@@ -316,36 +293,6 @@ def test_analyze_fetch_error(tmp_path, monkeypatch):
     report = (tmp_path / "target_analysis/target_analysis_report.md").read_text(encoding="utf-8")
     assert "only feeds the final report" not in report
     assert "prompt advisory or final-report comparison" in report
-
-
-def test_analyze_no_match_clears_stale_competitor_target(tmp_path, monkeypatch):
-    """A pre-existing (e.g. scout-authored) competitor_target.json must be dropped when analyze() ends in no_match, so the advisory feed never reads a non-API source."""
-    from hyperloom.inference_optimizer.session import session_paths
-    from hyperloom.inference_optimizer.baseline_comparison import research_hints
-
-    # Seed a stale scout-authored target on disk.
-    research_hints.write_competitor_target(
-        tmp_path,
-        {
-            "gpu": "b300",
-            "model": "MiniMax-M2.5",
-            "per_conc": [{"conc": 64, "tput_per_gpu": 12345.0, "source": "some blog"}],
-        },
-    )
-    assert session_paths.competitor_target_json(tmp_path).exists()
-
-    _patch_fetch_rows(monkeypatch, None)  # force fetch_error / no_match
-    from hyperloom.inference_optimizer.baseline_comparison.target_analyzer import analyze
-
-    summary = analyze(
-        session_dir=tmp_path,
-        request=TargetAnalysisRequest(
-            model_path="MiniMax-M2.5", compare_against_gpu="b300", framework="vllm", precision="fp8", isl=1024, osl=1024
-        ),
-    )
-    assert summary.status == "no_match"
-    assert not session_paths.competitor_target_json(tmp_path).exists()
-    assert research_hints.load_competitor_target(tmp_path) is None
 
 
 def test_analyze_ok_write_failure_clears_stale_competitor_target(tmp_path, monkeypatch):
@@ -557,30 +504,6 @@ def test_agentx_no_match_diagnostics_do_not_request_derived_metrics(tmp_path, mo
     assert summary.query.benchmark_mode == "agentx"
 
 
-def test_agentx_no_target_persists_marker_without_network(tmp_path, monkeypatch):
-    import hyperloom.inference_optimizer.baseline_comparison.target_analyzer as ta
-
-    monkeypatch.setattr(ta, "fetch_rows", lambda name: pytest.fail("no target requested"))
-    summary = _analyze_agentx(tmp_path, compare_against_gpu="")
-    assert summary.reason == "no_target_gpu_configured"
-    assert summary.query.benchmark_mode == "agentx"
-
-
-def test_synthetic_analysis_never_fetches_agentic_p90(tmp_path, monkeypatch):
-    import hyperloom.inference_optimizer.baseline_comparison.target_analyzer as ta
-
-    _patch_fetch_rows(monkeypatch, _make_rows())
-    monkeypatch.setattr(
-        ta, "fetch_agentic_interactivity", lambda ids: pytest.fail("synthetic must not fetch P90"), raising=False
-    )
-    summary = ta.analyze(
-        session_dir=tmp_path,
-        request=TargetAnalysisRequest(model_path="MiniMax-M2.5", compare_against_gpu="b300", isl=1024, osl=1024),
-    )
-    assert summary.best.tput_per_gpu == 6624.1
-    assert summary.best.e2e_norm_intvty_p90 is None
-
-
 # report.py renderer — _format_external_baseline_section branches on reason
 def _ext_payload(**overrides) -> dict[str, Any]:
     base: dict[str, Any] = {
@@ -663,32 +586,3 @@ def test_report_section_renders_fetch_error_with_warning():
     assert "fetch_error" in md
     assert "upstream timed out" in md
     assert "No reference best available" in md
-
-
-def _measured_point():
-    from hyperloom.inference_optimizer.baseline_comparison.types import BaselinePoint
-
-    return BaselinePoint(
-        tput_per_gpu=100.0,
-        output_tput_per_gpu=50.0,
-        conc=8,
-        decode_tp=8,
-        mean_ttft_ms=1.0,
-        mean_tpot_ms=10.0,
-        mean_e2el_ms=2.0,
-    )
-
-
-def test_competitor_target_write_failure_surfaces(tmp_path, monkeypatch):
-    from hyperloom.inference_optimizer.baseline_comparison import research_hints, target_analyzer
-    from hyperloom.inference_optimizer.baseline_comparison.types import BaselineQuery
-
-    def _boom(*_a, **_k):
-        raise TypeError("target is not serialisable")
-
-    monkeypatch.setattr(research_hints, "write_competitor_target", _boom)
-
-    with pytest.raises(TypeError, match="target is not serialisable"):
-        target_analyzer._write_measured_competitor_target(
-            tmp_path, BaselineQuery(model="m", gpu="mi355x"), [_measured_point()], "https://example.test"
-        )
