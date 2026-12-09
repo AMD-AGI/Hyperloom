@@ -268,7 +268,11 @@ class _Windows:
             if self.spent + cost > self.budget:
                 return f"its expected {cost:.1f} GPU-hours exceed the budget's {self.budget:g}"
             config = dataclasses.replace(config, envs={**config.envs, **self.net_envs}, root_target_gb=None)
-            record = run_window(plan, config, self.state, out)
+            try:
+                record = run_window(plan, config, self.state, out)
+            except RuntimeError as refused:
+                # rgpu refused or could not hold the allocation: nothing ran, nothing was spent.
+                return f"its nodes were not booked: {refused}"
         self.spent += record.get("gpu_hours") or 0.0
         return record
 

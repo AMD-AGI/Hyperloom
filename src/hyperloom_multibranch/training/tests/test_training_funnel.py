@@ -200,3 +200,18 @@ def test_a_chosen_layout_is_the_target_every_tier_runs_and_its_search_proxy_hold
     assert envs["HL_SCALE_ARGS"] == _scale(1, 12, 256)
     proxy = json.loads((tmp_path / "funnel" / "proxy.json").read_text())
     assert proxy["window"]["proxy"]["pp"] == 2 and proxy["search"]["proxy"]["pp"] == 1
+
+
+def test_a_window_whose_nodes_cannot_be_booked_is_reported_and_booked_again_when_resumed(
+    cluster, tmp_path, monkeypatch
+):
+    session = tmp_path / "funnel"
+    _searched(cluster, session)
+    monkeypatch.setenv("FAKE_RGPU_ALLOC_FAILS", "rgpu: cluster-b: at most 4 node(s) per session")
+    assert main(_argv(session, tmp_path / "state")) == 0
+    report = json.loads((session / "funnel.json").read_text())
+    assert report["t2"] is None and "at most 4 node(s) per session" in report["t2_skipped"]
+    assert not (session / "t2" / "window.json").exists()
+    monkeypatch.delenv("FAKE_RGPU_ALLOC_FAILS")
+    assert main(_argv(session, tmp_path / "state")) == 0
+    assert json.loads((session / "funnel.json").read_text())["t2"]["status"] == "measured"

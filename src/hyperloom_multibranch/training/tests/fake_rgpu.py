@@ -30,7 +30,10 @@ def session(sid, state, nodes=None):
 
 
 command = args[0]
-if command == "alloc":
+if command == "alloc" and os.environ.get("FAKE_RGPU_ALLOC_FAILS"):
+    print(os.environ["FAKE_RGPU_ALLOC_FAILS"], file=sys.stderr)
+    sys.exit(1)
+elif command == "alloc":
     session("do-test", "pending", int(args[args.index("--nodes") + 1]) if "--nodes" in args else 1)
     print(f"do-test: pending on {args[1]} (job 1)")
 elif command == "wait" and args[1].startswith("do-"):

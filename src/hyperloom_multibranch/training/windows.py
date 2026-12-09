@@ -17,7 +17,7 @@ A window measures its arms, the root first, on the same nodes (:func:`run_window
    bar is the training rule's, from the spread of the root's runs (:func:`~.rulegate.training.training_bar_pct`).
 5. **Loss check.** With :attr:`WindowPlan.loss_check`, two loss runs of the root and one of each other arm: a change
    whose numerics depend on the data- or expert-parallel width shows here first.
-6. **Release**, whatever happened, and ``window.json`` with the arms' readings and verdicts, the preflight, the queue
+6. **Release**, whatever happened, and, once the nodes were held, ``window.json`` with the arms' readings and verdicts, the preflight, the queue
    wait and the GPU-hours the window cost (at the cluster's charge: a large-QoS hour counts twice on cluster-b).
 
 An arm is a tree with the root's commit as its root (a campaign's kept tree, or the root itself) and, for a sweep of
@@ -287,7 +287,9 @@ def run_window(plan: WindowPlan, config: RunnerConfig, state: WindowState, out: 
         held = (time.time() - ready) / 3600 if ready is not None else 0.0
         record["held_hours"] = held
         record["gpu_hours"] = held * plan.nodes * plan.gpus_per_node * plan.charge
-        (out / "window.json").write_text(json.dumps(record, indent=1) + "\n")
+        # A window that never got its nodes leaves no record: booked again, it runs.
+        if ready is not None:
+            (out / "window.json").write_text(json.dumps(record, indent=1) + "\n")
     return record
 
 
