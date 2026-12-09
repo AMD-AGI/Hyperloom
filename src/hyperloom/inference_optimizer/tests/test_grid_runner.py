@@ -22,7 +22,6 @@ from hyperloom.inference_optimizer.grid_server_args import (
 from hyperloom.orchestrator.actions.executors.workload._benchmark_runtime import apply_runtime_benchmark_overrides
 from hyperloom.orchestrator.actions.executors.grid._grid_variant_filter import (
     apply_user_skip_list,
-    reorder_grid_for_multi_node,
     resolve_skip_spec,
 )
 from hyperloom.orchestrator.actions.executors.grid._grid_runner import (
@@ -53,7 +52,7 @@ def test_write_variant_abort_marker_creates_file_with_expected_fields(tmp_path):
     _variant_rows._write_variant_abort_marker(
         slot,
         variant_name="max_num_seqs_128",
-        error_class="mn_server_restart_failed",
+        error_class="disk_full",
         error_summary=(
             "server /health did not return 200 within 1800s (url=http://192.0.2.67:8888/health, last_err=...)"
         ),
@@ -61,7 +60,7 @@ def test_write_variant_abort_marker_creates_file_with_expected_fields(tmp_path):
     )
     marker = _read_marker(slot)
     assert marker["variant"] == "max_num_seqs_128"
-    assert marker["error_class"] == "mn_server_restart_failed"
+    assert marker["error_class"] == "disk_full"
     assert "server /health did not return 200" in marker["error"]
     assert marker["extra_args"] == "--max-num-seqs 128"
     assert marker["aborted_at_utc"].endswith("Z")
@@ -104,7 +103,7 @@ def test_write_variant_abort_marker_swallows_oserror(monkeypatch, tmp_path, capl
         _variant_rows._write_variant_abort_marker(
             slot,
             variant_name="x",
-            error_class="mn_server_restart_failed",
+            error_class="disk_full",
             error_summary="oops",
         )
     assert any("failed to write abort_reason.json" in r.message for r in caplog.records)
@@ -170,10 +169,10 @@ def test_variant_result_carries_error_class_field():
         extra_envs={},
         status="failed",
         error="boom",
-        error_class="mn_server_restart_failed",
+        error_class="disk_full",
     )
     d = vr.to_dict()
-    assert d["error_class"] == "mn_server_restart_failed"
+    assert d["error_class"] == "disk_full"
     assert d["status"] == "failed"
 
     vr_ok = _grid_runner.VariantResult(
@@ -187,9 +186,6 @@ def test_variant_result_carries_error_class_field():
 
 @pytest.mark.asyncio
 async def test_a_variant_whose_config_cannot_be_built_fails_as_yaml_build_error(tmp_path, monkeypatch):
-    from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
-
-    monkeypatch.setattr(mne, "is_multi_node", lambda: False)
     base = tmp_path / "base.yaml"
     write_benchmark_yaml(base)
 
@@ -225,46 +221,6 @@ class TestResolveSkipSpec:
     def test_params_win_over_the_env(self, monkeypatch, env, params, expected):
         monkeypatch.setenv("SKIP_VARIANTS", env)
         assert resolve_skip_spec(params) == expected
-
-
-class TestReorderGridForMultiNode:
-    """reorder is wired into explore/sweep; single-node MUST be a no-op."""
-
-    def _grid(self):
-        # Ordered so a real reorder would change it: low-priority backend first, high-priority param last, untagged in
-        # the middle.
-        return [
-            GridVariant(name="tier5_comm_custom_ar", note="tier5_comm"),
-            GridVariant(name="untagged_misc"),
-            GridVariant(name="cuda_graph_max_bs_64", note="cuda_graph_max_bs"),
-        ]
-
-    def test_single_node_preserves_order_bit_for_bit(self, monkeypatch):
-        # Single-node grid order is never altered.
-        from hyperloom.orchestrator.actions.executors import (
-            _multi_node_env as mne,
-        )
-
-        monkeypatch.setattr(mne, "is_multi_node", lambda: False)
-        grid = self._grid()
-        out = reorder_grid_for_multi_node(grid)
-        assert [v.name for v in out] == [v.name for v in grid]
-
-    def test_multi_node_surfaces_likely_winners_first(self, monkeypatch):
-        from hyperloom.orchestrator.actions.executors import (
-            _multi_node_env as mne,
-        )
-
-        monkeypatch.setattr(mne, "is_multi_node", lambda: True)
-        grid = self._grid()
-        out = reorder_grid_for_multi_node(grid)
-        # cuda_graph_max_bs (params tier-1) sorts ahead of tier5_comm; the untagged variant sinks to the end (stable
-        # sort).
-        assert [v.name for v in out] == [
-            "cuda_graph_max_bs_64",
-            "tier5_comm_custom_ar",
-            "untagged_misc",
-        ]
 
 
 class TestApplyUserSkipList:
@@ -731,10 +687,6 @@ class TestDedupVllmServerArgs:
         raw = "--attention-backend A --attention-backend B --override-generation-config '{\"temperature\": 0.7}'"
         out = dedup_vllm_server_args(raw, "vllm")
         assert out == '--attention-backend B --override-generation-config {"temperature":0.7}'
-
-
-# Every output slot one variant launches a benchmark process into, in launch order: the discarded warmup, the
-# multi-node client warmup, and the measured round.
 
 
 class TestSessionGridBounds:

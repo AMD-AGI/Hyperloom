@@ -37,8 +37,8 @@ def _applied_patch_result(
     # A controller publication is git-applied to the worktree before the validator
     # runs, so its final bytes are already on disk; apply reads them as a snapshot
     # instead of mistaking the diff for replacement source. Skipping the apply
-    # outright would also skip the cache invalidation, multi-node fan-out and
-    # rebuild the measurement depends on. Only an in-process caller can set this:
+    # outright would also skip the cache invalidation and rebuild the measurement
+    # depends on. Only an in-process caller can set this:
     # an agent's integrate params land in ``payload`` verbatim, so the payload
     # cannot carry the trust.
     return _maybe_apply_kernel_patch(

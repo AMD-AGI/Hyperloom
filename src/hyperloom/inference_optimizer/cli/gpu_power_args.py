@@ -78,7 +78,7 @@ def add_gpu_power_arguments(opt: argparse._ActionsContainer) -> None:
             "optimizer never changes them afterwards. Needs root, as amd-smi set does. The originals are recorded on "
             "host-local storage before anything is set and restored when the session ends, including on SIGTERM "
             "or SIGHUP; after a SIGKILL the cards stay at the applied settings until the next launch that passes "
-            "this flag with them in its mask restores them. Refuses without an integer mask, on multi-node, and on a card that holds "
+            "this flag with them in its mask restores them. Refuses without an integer mask, and on a card that holds "
             "someone else's resident model, whose VRAM cannot be read, or that is not in SPX compute-partition "
             "mode, since a cap is card-wide, and on a "
             "starting perf level a restore could not bring back (determinism or manual, when --gpu-perf-level is "

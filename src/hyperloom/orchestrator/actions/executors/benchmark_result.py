@@ -1,15 +1,11 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""A finished round's measurement and its validity, shared by the round executors, plus the multi-node fold of the
-pods' GPU sampler CSVs into a round's directory."""
+"""A finished round's measurement and its validity, shared by the round executors."""
 
 from __future__ import annotations
 
 import logging
-import csv
-import time
-import re
 from pathlib import Path
 from typing import Any
 
@@ -17,115 +13,11 @@ from hyperloom.common.benchmark_config import read_benchmark_point
 from hyperloom_common.coerce import to_float, to_int
 from hyperloom.common.perf_metric import GRADED_INTVTY_P50_CHECKPOINT
 from inference_suite.contracts import Report
-from hyperloom.inference_optimizer.multi_node.state_paths import server_log_dir
 
 from .gpu._gpu_metrics import gpu_metrics_from_report
 from ._round_folder import RoundFolder
 
 log = logging.getLogger(__name__)
-
-
-# Multi-node GPU metrics: the GPU pods run a rocm-smi sampler (see launch_infera_node.py) streaming per-card samples
-# to ``$HYPERLOOM_MN_SERVER_LOG_DIR/gpu_metrics_<host>.csv`` on shared storage.
-_MN_GPU_WINDOW_SLACK_SEC: float = 2.0
-
-
-def _num_from_cell(cell: Any) -> float | None:
-    """Parse the first numeric token from a rocm-smi CSV cell (unit-tolerant)."""
-    if cell is None:
-        return None
-    m = re.search(r"-?\d+\.?\d*", str(cell))
-    return float(m.group(0)) if m else None
-
-
-def _pod_gpu_metric_csvs() -> list[Path]:
-    """The per-pod GPU sampler CSVs sitting in the shared server-log dir the pods were told to write to."""
-    src_dir = Path(server_log_dir())
-    try:
-        if not src_dir.is_dir():
-            return []
-        return sorted(src_dir.glob("gpu_metrics_*.csv"))
-    except OSError:
-        return []
-
-
-def _pod_role_by_ip(pd: dict[str, Any]) -> dict[str, str]:
-    """Pod IP to prefill/decode role, so each merged row can be tagged with its pod's role.
-
-    Empty unless the deployment is PD-disaggregated.
-    """
-    role_of: dict[str, str] = {}
-    for ip in pd.get("prefill_pod_ips", []):
-        role_of[str(ip)] = "prefill"
-    for ip in pd.get("decode_pod_ips", []):
-        role_of[str(ip)] = "decode"
-    return role_of
-
-
-def _write_pod_gpu_csv(
-    destination: Path, pod_csvs: list[Path], role_of: dict[str, str], started_unix: float | None
-) -> dict[str, Any]:
-    """Tag every in-window pod row with its host and role and write them under one header as ``gpu_metrics.csv``."""
-    lo = None if started_unix is None else float(started_unix) - _MN_GPU_WINDOW_SLACK_SEC
-    hi = time.time() + _MN_GPU_WINDOW_SLACK_SEC
-    header: list[str] | None = None
-    merged: list[list[str]] = []
-    for pod_csv in pod_csvs:
-        host = pod_csv.stem[len("gpu_metrics_") :]
-        try:
-            with pod_csv.open(encoding="utf-8", errors="replace", newline="") as f:
-                rows = list(csv.reader(f))
-        except OSError:
-            continue
-        except csv.Error as exc:
-            log.warning("benchmark_result: MN GPU-metrics harvest failed on %s: %s", pod_csv, exc)
-            return {}
-        if len(rows) < 2:
-            continue
-        role = role_of.get(host, "")
-        if header is None:
-            header = (["host", "role"] if role_of else ["host"]) + rows[0]
-        for row in rows[1:]:
-            ts = _num_from_cell(row[0]) if row else None
-            if ts is None or (lo is not None and (ts < lo or ts > hi)):
-                continue
-            merged.append(([host, role] if role_of else [host]) + row)
-    if not header or not merged:
-        return {}
-    csv_path = destination / "gpu_metrics.csv"
-    try:
-        destination.mkdir(parents=True, exist_ok=True)
-        with csv_path.open("w", encoding="utf-8", newline="") as f:
-            w = csv.writer(f)
-            w.writerow(header)
-            w.writerows(merged)
-    except OSError as exc:
-        log.warning("benchmark_result: MN gpu_metrics.csv write failed: %s", exc)
-        return {}
-    return {"gpu_metrics_csv": str(csv_path), "rows": len(merged)}
-
-
-def harvest_mn_gpu_metrics(
-    destination: Path,
-    *,
-    subprocess_started_unix: float | None = None,
-) -> dict[str, Any]:
-    """Fold pod-side GPU sampler CSVs into ``destination`` as ``gpu_metrics.csv`` (multi-node only)."""
-    # Multi-node only: a single-node round samples its own GPUs, so never touch its result path.
-    # is_multi_node() is the authoritative gate (state nodes>=2 or $INFERENCE_OPTIMIZER_NODES>=2).
-    from ._multi_node_env import is_multi_node, pd_topology_from_state
-
-    if not is_multi_node():
-        return {}
-    pod_csvs = _pod_gpu_metric_csvs()
-    if not pod_csvs:
-        return {}
-
-    role_of = _pod_role_by_ip(pd_topology_from_state())
-    out = _write_pod_gpu_csv(destination, pod_csvs, role_of, subprocess_started_unix)
-    if out:
-        log.info("benchmark_result: harvested MN GPU metrics %s", out)
-    return out
 
 
 def _round_gpu_power(report: Report) -> dict[str, Any]:
@@ -272,7 +164,6 @@ def double_run_requested(params: dict | None, config_path: Path) -> bool:
 
 __all__ = [
     "extract_benchmark_measurement",
-    "harvest_mn_gpu_metrics",
     "double_run_requested",
     "is_valid_measurement",
     "round_succeeded",

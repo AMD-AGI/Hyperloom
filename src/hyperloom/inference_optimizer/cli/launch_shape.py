@@ -9,7 +9,6 @@ import argparse
 import json
 import os
 import sys
-from pathlib import Path
 from typing import Any
 
 from hyperloom_common.env import EnvValueError, env_int
@@ -22,13 +21,11 @@ from hyperloom.common.workload_defaults import (
     DEFAULT_EP,
     DEFAULT_PRECISION,
 )
-from ..multi_node import recorded_pd_topology
 from .bootstrap import parse_operator_extra_env
 from .model_gate import (
     _load_model_max_position_embeddings,
     _resolve_max_model_len,
 )
-from .multi_node import _resolve_gpus_per_node, _resolve_mn_backend
 from .parser import _positive_int_arg
 from .preflight import _resumed_session_state
 
@@ -177,36 +174,6 @@ def _export_workload_envs_for_optimize(args: argparse.Namespace, *, tp_resolved:
     os.environ["CONC"] = str(max(1, int(args.conc)))
 
 
-def _enforce_topology_gates(*, nodes: int, gpus_per_node: int, tp: int, ep: int) -> None:
-    """Fail fast on a TP/EP shape the cluster cannot place, rather than on a cryptic launcher crash mid-cold-start.
-
-    Multi-node only: a single node places whatever its own GPU count allows and the launcher reports that itself.
-    """
-    if nodes < 2:
-        return
-    total_gpus = nodes * gpus_per_node
-    # Gate 1: total cluster GPUs (nodes*gpus_per_node) must hold the model's TP shards.
-    if total_gpus < tp:
-        print(
-            f"ERROR: TP={tp} exceeds total GPU count "
-            f"({nodes} nodes * {gpus_per_node} "
-            f"gpus_per_node = {total_gpus}). Either lower --tp, raise "
-            "--nodes, or use a larger --gpus-per-node pod "
-            "template.",
-            file=sys.stderr,
-        )
-        sys.exit(2)
-    # Gate 2: EP cannot exceed TP (can't place more expert shards than ranks); fail before bootstrap.
-    if ep > tp:
-        print(
-            f"ERROR: EP={ep} > TP={tp}. Expert-parallel "
-            "size must be <= tensor-parallel size. Either lower --ep or "
-            "raise --tp.",
-            file=sys.stderr,
-        )
-        sys.exit(2)
-
-
 def _recorded_launch_pins(recorded: dict[str, Any]) -> tuple[str, dict[str, str]]:
     """The ``--server-args`` and ``--extra-env`` pins a resumed session's ``state.json`` records."""
     env = recorded.get("operator_extra_env")
@@ -219,8 +186,8 @@ _SESSION_WORKLOAD_KNOBS = ("tp", "ep", "conc", "isl", "osl", "max_model_len", "p
 
 
 def recorded_session_shape(state: Any) -> dict[str, Any]:
-    """The workload and node count *state* records, for a blank state that keeps measuring the same shape."""
-    return {name: getattr(state, name) for name in (*_SESSION_WORKLOAD_KNOBS, "profile_osl", "nodes")}
+    """The workload *state* records, for a blank state that keeps measuring the same shape."""
+    return {name: getattr(state, name) for name in (*_SESSION_WORKLOAD_KNOBS, "profile_osl")}
 
 
 def _settle_resumed_workload(args: argparse.Namespace, recorded: dict[str, Any]) -> None:
@@ -243,12 +210,6 @@ def _settle_resumed_workload(args: argparse.Namespace, recorded: dict[str, Any])
                 )
                 sys.exit(2)
         setattr(args, name, persisted)
-
-
-def _settle_resumed_cluster(args: argparse.Namespace, recorded: dict[str, Any]) -> None:
-    """Put the node count and prefill-decode split the session recorded on ``args``, over the parser's defaults."""
-    args.nodes = max(int(args.nodes), int(recorded.get("nodes") or 1))
-    vars(args).update(recorded_pd_topology(Path(args.resume_from).expanduser()))
 
 
 def _launch_pins(
@@ -309,15 +270,13 @@ def _export_predictor_settings(args: argparse.Namespace) -> None:
         print(f"  predictor          : {conf.mode} at {conf.endpoint}")
 
 
-def _resolve_run_topology(args: argparse.Namespace) -> int:
-    """Settle this run's launch shape, and return the node count the caller gates on.
+def _resolve_run_topology(args: argparse.Namespace) -> None:
+    """Settle this run's launch shape.
 
-    Everything else it settles -- the operator's pins, TP/EP, ISL/OSL/CONC,
+    What it settles -- the operator's pins, TP/EP, ISL/OSL/CONC,
     ``SKIP_VARIANTS`` -- leaves through ``os.environ``, which is how the
-    subprocess executors that inherit it read these; the PD split stays on
-    ``args`` until the cluster's adoption records it. Only the node count has a
-    caller in this process, so only it is returned. A resume takes the
-    session's recorded workload and cluster and skips the projection.
+    subprocess executors that inherit it read these. A resume takes the
+    session's recorded workload and skips the projection.
     """
     _is_resume = bool(getattr(args, "resume_from", None))
     recorded = (_resumed_session_state(args) or {}) if _is_resume else {}
@@ -331,28 +290,11 @@ def _resolve_run_topology(args: argparse.Namespace) -> int:
         _resolve_workload_knobs(args)
     elif recorded:
         _settle_resumed_workload(args, recorded)
-        _settle_resumed_cluster(args, recorded)
-    nodes_resolved = max(1, int(args.nodes))
     tp_resolved = max(1, int(getattr(args, "tp", 1) or 1))
-    ep_resolved = max(1, int(getattr(args, "ep", 1) or 1))
-    gpus_per_node_resolved = _resolve_gpus_per_node(args)
 
     if not _is_resume:
         _export_workload_envs_for_optimize(args, tp_resolved=tp_resolved)
 
-    _enforce_topology_gates(
-        nodes=nodes_resolved,
-        gpus_per_node=gpus_per_node_resolved,
-        tp=tp_resolved,
-        ep=ep_resolved,
-    )
-
-    os.environ["INFERENCE_OPTIMIZER_NODES"] = str(nodes_resolved)
-    # Multi-node topology handoff: export the CLI-flag-resolved backend / gpus-per-node so downstream subprocesses
-    # (kernel agent, benchmark, KB topology, state synthesis) read a single stable source.
-    if nodes_resolved >= 2:
-        os.environ["INFERENCE_OPTIMIZER_GPUS_PER_NODE"] = str(gpus_per_node_resolved)
-        os.environ["INFERENCE_OPTIMIZER_MN_BACKEND"] = _resolve_mn_backend(args)
     _export_predictor_settings(args)
     # The partition shape is deliberately NOT exported here.
 
@@ -361,36 +303,3 @@ def _resolve_run_topology(args: argparse.Namespace) -> int:
     # it from the flag it was passed rather than from what the original launch pinned.
     skip_variants_resolved = (getattr(args, "skip_variants", "") or "").strip()
     os.environ["SKIP_VARIANTS"] = skip_variants_resolved
-    pd_mode = str(getattr(args, "pd_mode", None) or "aggregated").lower()
-    if pd_mode == "disaggregated" and nodes_resolved < 2:
-        # PD disaggregation needs >=2 nodes (separate prefill + decode pods); fail at parse time.
-        print(
-            f"ERROR: --pd-mode disaggregated requires --nodes >= 2 "
-            f"(got --nodes {nodes_resolved}). PD splits the cluster "
-            "into prefill + decode groups; a single pod cannot host "
-            "both. Either drop --pd-mode (defaults to aggregated) or "
-            "raise --nodes.",
-            file=sys.stderr,
-        )
-        sys.exit(2)
-    return nodes_resolved
-
-
-def _refuse_multinode_partition_shape(nodes: int, mode: str) -> None:
-    """Warn that a multi-node session records no partition shape; exit 2 when a mode was asserted."""
-    # Unconditional: the misleading record is produced by observing at all, not by asking for a mode.
-    print(
-        f"WARN: this session has --nodes {nodes}, and a compute-partition shape "
-        f"describes one card. The benchmark node's topology cannot be read from here, "
-        f"so no shape is recorded for this session.",
-        file=sys.stderr,
-    )
-    if mode:
-        print(
-            f"ERROR: --compute-partition-mode {mode} cannot be checked on a "
-            f"--nodes {nodes} session: the assertion is about the benchmark node's "
-            f"card, which this process cannot read. An unverifiable assertion is not "
-            f"a satisfied one. Drop the flag to run multi-node.",
-            file=sys.stderr,
-        )
-        sys.exit(2)

@@ -1,7 +1,7 @@
 ---
 myst:
     html_meta:
-        "description": "Workload parameter environment variables for Hyperloom: model shape, budget goals, GPU power settings, cluster topology, PD disaggregation, and phase toggles."
+        "description": "Workload parameter environment variables for Hyperloom: model shape, budget goals, GPU power settings, and phase toggles."
         "keywords": "Hyperloom, environment variables, workload, ISL, OSL, CONC, TP, EP, GPU power, phase toggles, quantization"
 ---
 # Hyperloom Workload configuration
@@ -55,16 +55,7 @@ label of the card the session reads when the card names its model; otherwise
   enabled, a session whose visible-device mask leaves any of the node's GPUs
   out is refused; `--allow-shared-npm-node` (on every launch and resume)
   measures anyway and records the cards left out.
-- **Cluster topology & multi-node backend:** `--nodes`, `--gpus-per-node`,
-  `--gpu-type`, `--mn-backend` (`rayjob` / `infera` / `atomesh` / `sglangrouter`), `--server-args` (rayjob).
-  Per-pod sizing, the pod image and pod-side env are the provisioning
-  platform's inputs, not `optimize` flags — the cluster already exists by the
-  time the optimizer runs.
-- **PD disaggregation (infera):** `--pd-mode disaggregated`,
-  `--pd-prefill-nodes` / `--pd-prefill-tp` / `--pd-prefill-ep` /
-  `--pd-prefill-extra-args`, `--pd-decode-nodes` / `--pd-decode-tp` /
-  `--pd-decode-ep` / `--pd-decode-extra-args`, `--pd-transfer-backend`,
-  `--pd-ib-device`.
+- **GPU topology:** `--gpus-per-node`, `--gpu-type`, `--server-args`.
 - **Phase toggles:** `--enable-roofline` / `--no-enable-roofline`,
   `--enable-conc-sweep` / `--no-enable-conc-sweep`, `--conc-sweep-concs`,
   `--no-framework-agent`, `--no-framework-local-explore`, `--no-kernel`.

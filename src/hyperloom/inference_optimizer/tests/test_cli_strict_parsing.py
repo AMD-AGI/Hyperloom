@@ -6,51 +6,9 @@ import pytest
 
 from hyperloom.inference_optimizer.cli.parser import _build_parser, _redact_unknown_args
 
-# Flags Claw consumes to provision the cluster; inert for the optimizer itself.
-_PLATFORM_FLAGS = [
-    "--mn-image",
-    "--cpus-per-node",
-    "--mem-per-node",
-]
-
 
 def _parse(*extra: str):
     return _build_parser().parse_args(["optimize", "--model", "/models/m", *extra])
-
-
-def test_platform_owned_flags_are_accepted_and_inert():
-    """A real platform FLAGS block must parse without reaching anything."""
-    args = _parse(
-        "--nodes",
-        "2",
-        "--mn-backend",
-        "rayjob",
-        "--mn-image",
-        "registry/img:v1",
-        "--cpus-per-node",
-        "96",
-        "--mem-per-node",
-        "1024",
-        "--extra-env",
-        "MC_GID_INDEX=3",
-        "--extra-env",
-        "NCCL_IB_GID_INDEX=3",
-    )
-
-    assert args.nodes == 2
-    # Parsed, and parsed with the right shape -- but owned by the platform.
-    assert args.mn_image == "registry/img:v1"
-    assert args.cpus_per_node == 96
-    assert args.mem_per_node == 1024
-    assert args.extra_env == ["MC_GID_INDEX=3", "NCCL_IB_GID_INDEX=3"]
-
-
-@pytest.mark.parametrize("flag", _PLATFORM_FLAGS)
-def test_platform_flags_stay_out_of_help(flag, capsys):
-    """They are not a public API, so --help must not advertise them."""
-    with pytest.raises(SystemExit):
-        _build_parser().parse_args(["optimize", "--help"])
-    assert flag not in capsys.readouterr().out
 
 
 def test_extra_env_is_listed_in_help(capsys):

@@ -57,7 +57,6 @@ from ..agentx_point import ServerArgvInvalidError, materialize_grid_variant
 from ..workload._workload_envs import BenchmarkTarget, LaunchLayer
 
 from ._grid_base import (
-    MN_WARMUP_DIR,
     VARIANT_CONFIG_FILE,
     WARMUP_ROUND_DIR,
     GridRound,
@@ -168,12 +167,6 @@ class GridStop:
         )
 
 
-def _resolve_mn_effective_server_args(cfg_path: Path) -> str:
-    """The server args the materialized variant YAML carries, for a multi-node variant restart."""
-    point = read_benchmark_point(cfg_path)
-    return str(point.envs.get(server_args_env_name(point.framework)) or "")
-
-
 def _variant_progress_note(
     grid: list[GridVariant],
     results: list[VariantResult],
@@ -213,15 +206,6 @@ def _invalid_measurement_error(proc: SuiteRoundExit, *, death_excerpt: str) -> R
     return RoundError(death_excerpt or "benchmark_report missing", failure_evidence.BENCHMARK_REPORT_MISSING)
 
 
-def _multi_node_warmup_rounds(variant_expected_sec: Any) -> int:
-    """The extra warmup pass a multi-node variant costs, counted only where rounds are budgeted at all."""
-    if variant_expected_sec is None:
-        return 0
-    from .._multi_node_env import is_multi_node
-
-    return 1 if is_multi_node() else 0
-
-
 class _GridRun(NamedTuple):
     """One grid: its variants, the recipe they derive from, how each is launched, and when it must stop."""
 
@@ -231,7 +215,6 @@ class _GridRun(NamedTuple):
     launch: GridLaunch
     stop: GridStop
     rounds_per_variant: int
-    mn_warmup_rounds: int
     auto_warmup_requested: bool
 
 
@@ -441,10 +424,7 @@ def _variant_cap_or_abort(run: _GridRun, at: _VariantSlot, cfg_path: Path) -> fl
 
 async def _prepare_variant_rounds(run: _GridRun, at: _VariantSlot) -> _VariantRounds:
     cfg_path = await _variant_yaml_or_abort(run, at, into=at.path, lifecycle=run.launch.server_lifecycle)
-    mn_effective_args = _resolve_mn_effective_server_args(cfg_path)
-    cold = _VariantRounds(
-        cfg_path, {"eligible": False}, False, mn_effective_args, _variant_cap_or_abort(run, at, cfg_path)
-    )
+    cold = _VariantRounds(cfg_path, {"eligible": False}, False, _variant_cap_or_abort(run, at, cfg_path))
     if not run.auto_warmup_requested:
         return cold
     try:
@@ -471,9 +451,7 @@ async def _prepare_variant_rounds(run: _GridRun, at: _VariantSlot) -> _VariantRo
             exc_info=True,
         )
         _abort_variant(at, _VariantFailure(_WARMUP_YAML_BUILD_ERROR, repr(exc), f"{_WARMUP_YAML_BUILD_ERROR}: {exc!r}"))
-    return _VariantRounds(
-        warmed_cfg_path, lifecycle, True, mn_effective_args, _variant_cap_or_abort(run, at, warmed_cfg_path)
-    )
+    return _VariantRounds(warmed_cfg_path, lifecycle, True, _variant_cap_or_abort(run, at, warmed_cfg_path))
 
 
 async def _run_warmup_round(run: _GridRun, at: _VariantSlot, rounds: _VariantRounds) -> float | None:
@@ -512,7 +490,7 @@ def _warmup_throughput(run: _GridRun, at: _VariantSlot, pass_: _BenchmarkPass) -
     """The throughput the warmup pass measured, or end the variant when it measured none."""
     warmup_slot = at.path / WARMUP_ROUND_DIR
     workspace = pass_.proc.run_dir
-    measurement = record_round(workspace, started_unix=pass_.started_unix)
+    measurement = record_round(workspace)
     returncode = pass_.proc.returncode
     if returncode == 0 and measurement.get("valid_measurement"):
         warmup_tput = measurement.get("output_throughput")
@@ -552,9 +530,6 @@ def _warmup_throughput(run: _GridRun, at: _VariantSlot, pass_: _BenchmarkPass) -
 
 
 def _log_variant_banner(run: _GridRun, at: _VariantSlot) -> None:
-    from .._multi_node_env import log_mn_banner
-
-    log_mn_banner("grid_runner", log, variant=f"{at.idx + 1}/{len(run.grid)}:{at.variant.name}")
     log.info(
         "grid_runner: variant %s args=%s",
         _variant_tag(run, at),
@@ -562,56 +537,7 @@ def _log_variant_banner(run: _GridRun, at: _VariantSlot) -> None:
     )
 
 
-async def _restart_multi_node_server(run: _GridRun, at: _VariantSlot, rounds: _VariantRounds) -> None:
-    """Restart sglang/vllm with this variant's flags so each multi-node row runs against a fresh server."""
-    from .._multi_node_env import round_server_env
-    from ..serving._multi_node_server_lifecycle import RoundServer, ServerRestartFailed, restart_server_for_round
-
-    unset_envs = [str(k) for k in getattr(at.variant, "unset_envs", []) or [] if str(k).strip()]
-    try:
-        # PD knobs and TP / EP resolve from the multi-node state; they stay constant across the variants of a run.
-        await restart_server_for_round(
-            RoundServer(rounds.mn_effective_args, model_path=run.recipe.target.model_path),
-            extra_env=round_server_env(at.variant.extra_envs, unset_envs),
-            unset_env=unset_envs,
-        )
-    except ServerRestartFailed as exc:
-        log.warning("grid_runner: variant %s aborted: mn_server_restart_failed: %s", _variant_tag(run, at), exc)
-        _abort_variant(at, _VariantFailure("mn_server_restart_failed", str(exc), f"mn_server_restart_failed: {exc}"))
-
-
-async def _run_multi_node_warmup(run: _GridRun, at: _VariantSlot, rounds: _VariantRounds) -> None:
-    """Run and discard one client pass against the just-restarted, persistent remote server."""
-    from .._multi_node_env import is_multi_node
-
-    if not is_multi_node():
-        return
-    warm_slot = at.path / MN_WARMUP_DIR
-    started_unix = time.time()
-    proc = await _reported_round(
-        run,
-        at,
-        "mn_warmup",
-        GridRound(
-            config_path=rounds.cfg_path,
-            output_dir=warm_slot,
-            timeout_sec=rounds.benchmark_timeout_sec,
-            server_already_ready=True,
-            session_deadline_sec=run.stop.session_deadline_sec,
-            warmup=True,
-        ),
-    )
-    log.info("grid_runner: MN warmup pass done (discarded) %s rc=%s", _variant_tag(run, at), proc.returncode)
-    stopped = stopped_by_the_run(proc.returncode)
-    if stopped is not None:
-        survivors = teardown_variant_server(at.path)
-        attempt = _RoundAttempt(at, proc.returncode, started_unix, warm_slot / "server.log", tuple(survivors))
-        _abort_on_round_stop(run, stopped, attempt, round_label="mn_warmup")
-
-
 async def _run_measured_round(run: _GridRun, at: _VariantSlot, rounds: _VariantRounds) -> _BenchmarkPass:
-    from .._multi_node_env import is_multi_node
-
     started_unix = time.time()
     measure_cap_sec = rounds.benchmark_timeout_sec
     try:
@@ -623,7 +549,7 @@ async def _run_measured_round(run: _GridRun, at: _VariantSlot, rounds: _VariantR
                 config_path=rounds.cfg_path,
                 output_dir=at.path,
                 timeout_sec=measure_cap_sec,
-                server_already_ready=(run.launch.server_already_ready or rounds.auto_warmup or is_multi_node()),
+                server_already_ready=(run.launch.server_already_ready or rounds.auto_warmup),
                 session_deadline_sec=run.stop.session_deadline_sec,
                 warmup=run.launch.warmup_round,
                 boot_only=run.launch.lifecycle_boot_only,
@@ -700,7 +626,7 @@ def _abort_on_invalid_measurement(run: _GridRun, at: _VariantSlot, outcome: _Var
 
 
 def _variant_row(run: _GridRun, at: _VariantSlot, measured: _MeasuredVariant) -> VariantResult:
-    measurement = record_round(measured.round.proc.run_dir, started_unix=measured.round.started_unix)
+    measurement = record_round(measured.round.proc.run_dir)
     outcome = _VariantOutcome(measured, measurement, _round_warnings(measurement, measured))
     # A boot round that measured a load is a measured row; one that only booted (an inference_suite round with no
     # workload completes without a measurement), or only evaluated, is an unmeasured row.
@@ -739,15 +665,13 @@ async def _measure_variant(run: _GridRun, at: _VariantSlot) -> VariantResult:
     warm_run = run._replace(stop=run.stop.for_warmup())
     warmup_tput = await _run_warmup_round(warm_run, at, rounds) if rounds.auto_warmup else None
     _log_variant_banner(run, at)
-    await _restart_multi_node_server(run, at, rounds)
-    # The restart above is a launch of its own and is under no cap, so the budget admitted at the top of the
+    # The setup and warmup above are under no cap of the measured round, so the budget admitted at the top of the
     # loop may no longer be there.
-    spent_on = "this variant's server restart"
-    if _warn_budget_cannot_admit(run, at.idx, rounds_left=1 + run.mn_warmup_rounds, spent_on=spent_on):
+    spent_on = "this variant's setup and warmup"
+    if _warn_budget_cannot_admit(run, at.idx, rounds_left=1, spent_on=spent_on):
         if rounds.auto_warmup:
             teardown_variant_server(at.path)
         _abandon_rest_of_grid(run, at)
-    await _run_multi_node_warmup(warm_run, at, rounds)
     round_ = await _run_measured_round(run, at, rounds)
     _refuse_reaped_round(run, at, round_)
     return _variant_row(run, at, _MeasuredVariant(rounds, round_, warmup_tput))
@@ -776,15 +700,13 @@ async def run_grid(
     # happen to create it first today, and neither is a contract.
     output_root.mkdir(parents=True, exist_ok=True)
     _sweep_stale_aiter_locks()
-    mn_warmup_rounds = _multi_node_warmup_rounds(stop.variant_expected_sec)
     run = _GridRun(
         grid=grid,
         output_root=output_root,
         recipe=recipe,
         launch=launch,
         stop=stop,
-        rounds_per_variant=1 + (1 if auto_warmup_requested else 0) + mn_warmup_rounds,
-        mn_warmup_rounds=mn_warmup_rounds,
+        rounds_per_variant=1 + (1 if auto_warmup_requested else 0),
         auto_warmup_requested=auto_warmup_requested,
     )
     results: list[VariantResult] = []

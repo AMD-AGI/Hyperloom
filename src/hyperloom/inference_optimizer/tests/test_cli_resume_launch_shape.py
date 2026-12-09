@@ -128,11 +128,6 @@ def test_the_fresh_launch_anchors_stay_in_order():
             "_export_workload_envs_for_optimize",
             "projecting first publishes the flag-derived default over a pinned TP/CONC",
         ),
-        (
-            "_resolve_workload_knobs",
-            "_enforce_topology_gates",
-            "a pinned TP must be refused by the same gate an explicit --tp is",
-        ),
     ]
     for earlier, later, why in anchors:
         assert earlier in first, f"{earlier} is no longer reached from _run_optimize"
@@ -251,32 +246,6 @@ def test_a_resume_that_changes_the_workload_is_refused(tmp_path, monkeypatch, re
     assert (session_dir / "state.json").read_bytes() == recorded
 
 
-def test_a_resume_without_cluster_flags_runs_on_the_recorded_nodes_and_pd_split(tmp_path, monkeypatch, request):
-    """A disaggregated two-node session resumed with neither ``--nodes`` nor ``--pd-mode`` stays one.
-
-    The parser defaults are one node and ``aggregated``; taking them would skip the cluster adoption and file the
-    session's KB rows under an aggregated key while its restarts still launch disaggregated.
-    """
-    from hyperloom.inference_optimizer.cli import _build_parser
-    from hyperloom.inference_optimizer.cli.launch_shape import _resolve_run_topology
-    from hyperloom.inference_optimizer.multi_node.state_paths import session_state_file
-
-    session_dir = _recorded_session(tmp_path, request, **_RECORDED_WORKLOAD, nodes=2)
-    mn_state = session_state_file(session_dir)
-    mn_state.parent.mkdir(exist_ok=True)
-    mn_state.write_text(
-        json.dumps({"pd_mode": "disaggregated", "pd_prefill_nodes": 1, "last_restart_pd_decode_nodes": 1}),
-        encoding="utf-8",
-    )
-    mn_state.chmod(0o600)
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_EXTRA_ENV", "")
-    args = _build_parser().parse_args(["optimize", "--resume-from", str(session_dir)])
-
-    assert _resolve_run_topology(args) == 2
-    assert (args.nodes, args.pd_mode, args.pd_prefill_nodes, args.pd_decode_nodes) == (2, "disaggregated", 1, 1)
-    assert os.environ["INFERENCE_OPTIMIZER_NODES"] == "2"
-
-
 def test_resume_restores_pins_before_the_agentx_staleness_guard(tmp_path, monkeypatch, request):
     """A session whose AgentX backend came from a pin resumes; the guard must not read an unpinned environment.
 
@@ -291,9 +260,9 @@ def test_resume_restores_pins_before_the_agentx_staleness_guard(tmp_path, monkey
 
     cli_mod = "hyperloom.inference_optimizer.cli"
 
-    # ``_run_optimize`` writes the environment directly -- SKIP_VARIANTS, PD_MODE, INFERENCE_OPTIMIZER_NODES and
-    # more -- so monkeypatch has nothing recorded to undo for them. Driving the real entry point means restoring the
-    # whole environment here, or a later test in the same worker grades on what this one left behind.
+    # ``_run_optimize`` writes the environment directly -- SKIP_VARIANTS and more -- so monkeypatch has nothing
+    # recorded to undo for them. Driving the real entry point means restoring the whole environment here, or a later
+    # test in the same worker grades on what this one left behind.
     saved_environ = dict(os.environ)
     request.addfinalizer(lambda: (os.environ.clear(), os.environ.update(saved_environ)))
 
@@ -453,11 +422,8 @@ def test_a_pin_passed_on_the_resume_outranks_the_persisted_one(tmp_path, monkeyp
     assert exc.value.code == 2
 
 
-def _prepare_resume_session(tmp_path, monkeypatch, request, *, name, operator_extra_env=None, pd_record=False):
-    """Write a resumable session named ``name`` and patch the CLI up to the first step the resume tests inspect.
-
-    ``pd_record`` also writes a node-list PD record, so the resume takes the PD branch.
-    """
+def _prepare_resume_session(tmp_path, monkeypatch, request, *, name, operator_extra_env=None):
+    """Write a resumable session named ``name`` and patch the CLI up to the first step the resume tests inspect."""
 
     cli_mod = "hyperloom.inference_optimizer.cli"
     saved_environ = dict(os.environ)
@@ -477,11 +443,6 @@ def _prepare_resume_session(tmp_path, monkeypatch, request, *, name, operator_ex
     (resume_dir / "manifest.json").write_text(
         json.dumps({"schema_version": 4, "session_id": f"resume-{name}"}), encoding="utf-8"
     )
-    if pd_record:
-        from inference_suite.multinode import RECORD_NAME
-
-        (resume_dir / RECORD_NAME).write_text("{}", encoding="utf-8")
-
     monkeypatch.setenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", str(resume_dir))
     monkeypatch.setenv("USER_DATA_PATH", str(workspace))
     monkeypatch.setenv("INFERENCE_OPTIMIZER_EXTRA_ENV", "")
@@ -520,30 +481,6 @@ def test_the_resume_exports_its_pins_again_after_the_topology_step_rewrote_them(
         asyncio.run(_run_optimize(args))
 
     assert os.environ["SKIP_VARIANTS"] == "pinned"
-
-
-def test_a_resumed_pd_session_refuses_server_args_before_it_persists(tmp_path, monkeypatch, request):
-    """A node-list PD session freezes no ``--server-args``, so a resume that passes one exits 2 before any state write."""
-    import asyncio
-
-    from hyperloom.inference_optimizer.cli import _build_parser, _run_optimize
-
-    cli_mod = "hyperloom.inference_optimizer.cli"
-    resume_dir = _prepare_resume_session(tmp_path, monkeypatch, request, name="pd", pd_record=True)
-
-    def past_the_refusal(*a, **kw):
-        raise RuntimeError("resume passed the server-args refusal")
-
-    # The first call after the refusal point in ``_resume_session``.
-    monkeypatch.setattr(f"{cli_mod}.latency_budget_scope_error", past_the_refusal)
-    args = _build_parser().parse_args(
-        ["optimize", "--resume-from", str(resume_dir), "--server-args=--mem-fraction-static 0.8"]
-    )
-
-    with pytest.raises(SystemExit) as exc:
-        asyncio.run(_run_optimize(args))
-
-    assert exc.value.code == 2
 
 
 def test_parse_operator_extra_env_keeps_pairs_and_drops_junk():
@@ -635,7 +572,6 @@ def test_launch_shape_survives_a_state_roundtrip():
         session_id="s",
         operator_server_args="--max-num-seqs 512",
         operator_extra_env={"SGLANG_USE_AITER": "0"},
-        nodes=4,
         warm_replay_enabled=False,
         warm_replay_min_confidence=0.55,
         bypass_scripts_dir="/scripts",
@@ -646,7 +582,6 @@ def test_launch_shape_survives_a_state_roundtrip():
 
     assert restored.operator_server_args == "--max-num-seqs 512"
     assert restored.operator_extra_env == {"SGLANG_USE_AITER": "0"}
-    assert restored.nodes == 4
     assert restored.warm_replay_enabled is False
     assert restored.warm_replay_min_confidence == 0.55
     assert restored.bypass_scripts_dir == "/scripts"
@@ -659,7 +594,6 @@ def test_pre_existing_state_without_the_fields_loads_defaults():
 
     assert restored.operator_server_args == ""
     assert restored.operator_extra_env == {}
-    assert restored.nodes == 1
     assert restored.warm_replay_enabled is True
     assert restored.warm_replay_min_confidence == 0.7
     assert restored.bypass_scripts_dir == ""

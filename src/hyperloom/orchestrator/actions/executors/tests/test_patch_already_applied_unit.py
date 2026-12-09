@@ -241,12 +241,10 @@ def _make_ctx(task_id: str, params: dict, state: SharedState) -> RunnerContext:
 @pytest.fixture
 def executor_env(tmp_path, monkeypatch):
     """An executor over a fresh session dir whose benchmark fails the test if it is reached."""
-    from hyperloom.orchestrator.actions.executors import _multi_node_env
 
     def no_bench(*_args, **_kwargs):
         pytest.fail("a candidate the tree already holds must not be benchmarked")
 
-    monkeypatch.setattr(_multi_node_env, "is_multi_node", lambda: False)
     monkeypatch.setattr(ip.IntegratePatchExecutor, "_bench_patch", no_bench)
     monkeypatch.setattr(integrate_bench, "run_grid", no_bench)
     session_dir = tmp_path / "session"
