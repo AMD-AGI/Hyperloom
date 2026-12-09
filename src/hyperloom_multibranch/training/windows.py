@@ -13,7 +13,7 @@ A window measures its arms, the root first, on the same nodes (:func:`run_window
    NOT MEASURED: its failing nodes are quarantined, nothing is measured, and the nodes are given back at once.
 3. **Warm-up.** One short throughput run of the root, discarded: the container's first run compiles.
 4. **Measure.** :attr:`WindowPlan.repeats` rounds of one throughput run of every arm, each round's order rotated so no
-   arm always runs first; an arm's gain is the mean of its paired ratios to the root's run in the same round, and the
+   arm always runs first, a failed run run again once; an arm's gain is the mean of its paired ratios to the root's run in the same round, and the
    bar is the training rule's, from the spread of the root's runs (:func:`~.rulegate.training.training_bar_pct`).
 5. **Loss check.** With :attr:`WindowPlan.loss_check`, two loss runs of the root and one of each other arm: a change
    whose numerics depend on the data- or expert-parallel width shows here first.
@@ -61,6 +61,8 @@ MEASURED, NOT_MEASURED = "measured", "not measured"
 FASTER, SLOWER, SAME = "faster", "slower", "same"
 #: The iterations of the warm-up run.
 WARMUP_ITERS = "10"
+#: The seconds before a failed run is run again.
+RETRY_PAUSE = 30
 
 
 @dataclass(frozen=True)
@@ -193,6 +195,12 @@ def measure(runners: Mapping[str, Runner], arms: Sequence[Arm], repeats: int, ou
     for r, order in enumerate(rounds([arm.name for arm in arms], repeats)):
         for name in order:
             summary = perf(runners[name], trees[name], out / f"r{r + 1}-{name}", None)
+            if summary["status"] != "ok":
+                # A run's failure on a node a failed run left behind (its port still bound, its memory not yet
+                # freed) passes with the next: once.
+                failures.setdefault(name, []).append(f"{summary.get('blame')}: {summary.get('error')}")
+                time.sleep(RETRY_PAUSE)
+                summary = perf(runners[name], trees[name], out / f"r{r + 1}-{name}-again", None)
             if summary["status"] == "ok":
                 readings[name][r] = float(summary["tokens_per_sec_per_gpu"])
                 if "peak_mem_gb" in summary:

@@ -103,3 +103,11 @@ def test_a_window_needs_the_root_and_another_arm_and_two_rounds(tmp_path):
         WindowPlan("w", 2, "c", (Arm("root", tmp_path),))
     with pytest.raises(ValueError):
         WindowPlan("w", 2, "c", (Arm("root", tmp_path), Arm("a", tmp_path)), repeats=1)
+
+
+def test_a_run_that_fails_is_run_again_once_and_its_round_still_pairs(cluster, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_FAIL_ONCE", str(tmp_path / "failed-once"))
+    record = run_window(_plan(cluster, loss_check=False), cluster["config"], cluster["state"], tmp_path / "w5")
+    # The root's first measured run failed; run again, its round still has every arm.
+    assert record["status"] == MEASURED and all(None not in values for values in record["readings"].values())
+    assert list(record["failures"]) == ["root"] and len(record["failures"]["root"]) == 1
