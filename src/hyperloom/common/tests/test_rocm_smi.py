@@ -56,11 +56,9 @@ def _stub_output(monkeypatch: pytest.MonkeyPatch, payload: object) -> None:
     monkeypatch.setattr(rocm_smi.subprocess, "run", lambda *a, **k: _FakeProc(0, text))
 
 
-def _card(used_b: int) -> dict[str, str]:
-    return {
-        "VRAM Total Memory (B)": str(_TOTAL_B),
-        "VRAM Total Used Memory (B)": str(used_b),
-    }
+def _card(used_b: int, bus: str | None = None, total_b: int = _TOTAL_B) -> dict[str, str]:
+    card = {"VRAM Total Memory (B)": str(total_b), "VRAM Total Used Memory (B)": str(used_b)}
+    return card if bus is None else {**card, "PCI Bus": bus}
 
 
 def test_parses_used_and_total_per_card(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -187,3 +185,24 @@ def test_a_card_the_kernels_list_does_not_name_falls_back_to_used_vram(monkeypat
 
     assert [gpu.held for gpu in usage] == [False, None, None]
     assert [vram_busy(gpu) for gpu in usage] == [False, True, True]
+
+
+def test_on_a_card_the_kernel_lists_its_processes_decide_where_used_vram_would_not(monkeypatch, kfd_root):
+    """Where the two rules disagree, the kernel's per-process figure decides: 40 GiB used of a 192 GiB card with no
+    process over 1 GiB is free, though above 1% of it; a process with 2 GiB on a 288 GiB card makes it busy, though
+    2.25 GiB used is under 1% of it."""
+    _kfd(kfd_root, {1: (4660, 0x0500), 2: (8800, 0x0600)}, {5150: {4660: 512 * _MIB}, 5151: {8800: 2 * _GIB}})
+    _stub_output(
+        monkeypatch,
+        {
+            "card0": _card(40 * _GIB, "0000:05:00.0", total_b=192 * _GIB),
+            "card1": _card(2 * _GIB + 256 * _MIB, "0000:06:00.0"),
+        },
+    )
+
+    usage = gpu_vram_usage()
+
+    assert [gpu.held for gpu in usage] == [False, True]
+    fallback = [gpu.used_mib > max(gpu.total_mib * 0.01, 1024.0) for gpu in usage]
+    assert fallback == [True, False], "the fixture is one where used VRAM alone would decide the other way"
+    assert [vram_busy(gpu) for gpu in usage] == [False, True]

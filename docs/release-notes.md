@@ -148,7 +148,8 @@ it.
   `hyperloom check` exited BUSY and the GEAK hand-off was refused as
   `gpus_busy_at_handoff` on an idle card. Where the kernel's list cannot be
   read for a card, its used VRAM still decides, now above both 1% of the card
-  and 1 GiB.
+  and 1 GiB. Where it can be read, VRAM no listed process holds (the driver's
+  own reservation) no longer makes the runner refuse the card at start.
 - **Multi-branch specialists are dealt no session directions.** A branch
   opened with no task starts from its brief and chooses its work from its
   head's evidence; a `--specialist-prompt` branch still opens on the text you
