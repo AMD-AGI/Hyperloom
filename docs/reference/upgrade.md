@@ -447,7 +447,7 @@ the default.
 | `HYPERLOOM_EXPLORE_PROJECTION` | off | an unrecognised value meant off | an unrecognised value is refused |
 | `HYPERLOOM_INFERASIM_HARVEST` | on | blank and any unrecognised value meant on | blank turns it off; an unrecognised value is refused |
 | `HYPERLOOM_LANGFUSE_ENABLE`, `HYPERLOOM_TRACELENS_REPORT` and `HYPERLOOM_COLLECTIVE_ALLOW_INFERRED_SHAPES` | off | an unrecognised value meant off | an unrecognised value is refused |
-| `INFERENCE_OPTIMIZER_REQUIRE_KERNEL_ACCURACY`, `HYPERLOOM_GPU_POWER_SAMPLING` and `HYPERLOOM_SESSION_PACKAGE_LOOSE` | on | an unrecognised value meant on | an unrecognised value is refused |
+| `INFERENCE_OPTIMIZER_REQUIRE_KERNEL_ACCURACY` and `HYPERLOOM_GPU_POWER_SAMPLING` | on | an unrecognised value meant on | an unrecognised value is refused |
 
 A refused value raises an `EnvValueError` naming the variable (`FORGE_FUSION_SERVING_CHECK='y' is not a boolean;
 expected 1/true/yes/on or 0/false/no/off (or blank for off)`): at launch for `HYPERLOOM_SKIP_FRAMEWORK_CHECK`, else in
