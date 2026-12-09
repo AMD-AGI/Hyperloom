@@ -73,18 +73,15 @@ class _ProposalRound(NamedTuple):
 
     domain: str
     task_id: str
-    provenance: str
     kb_read_id: str
     kb_rendered_refs: list[str]
 
 
 def _round_attribution(entry: dict[str, Any]) -> _ProposalRound:
-    """Read one specialist round's attribution. ``provenance`` is its domain's: a proposal cannot choose it."""
-    domain = str(entry.get("domain") or "?").removesuffix("_specialist")
+    """Read one specialist round's attribution."""
     return _ProposalRound(
-        domain=domain,
+        domain=str(entry.get("domain") or "?").removesuffix("_specialist"),
         task_id=str(entry.get("task_id") or "")[:8],
-        provenance=f"specialist:{domain}",
         kb_read_id=str(entry.get("kb_read_id") or ""),
         kb_rendered_refs=list(entry.get("kb_rendered_refs") or []),
     )
@@ -99,7 +96,7 @@ def _stamp_round_attribution(
     """Stamp a normalized proposal with the identity its round gives it, naming it when it named itself nothing."""
     row["name"] = row["name"] or f"{attribution.domain or 'specialist'}-{attribution.task_id}-{index}"
     row["domain"] = attribution.domain
-    row["provenance"] = attribution.provenance
+    row["provenance"] = f"specialist:{attribution.domain}"
     # Already checked against the read this round's dispatch was shown, which travels with them.
     row["experience_citations"] = list(proposal.get("experience_citations") or [])
     row["kb_read_id"] = attribution.kb_read_id
