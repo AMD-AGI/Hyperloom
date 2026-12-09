@@ -640,6 +640,11 @@ it.
   `v0.5.23-rocm10-*-20261111` to `v1.0.0-rocm10-*-20261206`, and replace
   `--enable-dp-attention` in the SGLang server args you pass with
   `--attn-dp-size <n>`, a command-line flag from SGLang 0.5.22.
+- **The `ast` and `claude` extras are removed.** Nothing imported `libcst`,
+  `patch-ng` or the `claude` extra's `claude-agent-sdk` (`[llm]` carries it);
+  `[forge]` stops installing `anthropic` and `[test]` stops installing
+  `libcst`, `patch-ng`, `respx` and `requests`, which nothing imports either.
+  See [Upgrade](reference/upgrade.md).
 - **The quick-start image build context is removed.** `assets/quick-start/`
   (`Dockerfile`, `setup_env.sh`, `check_env.sh`) never shipped in the wheel and
   no doc named it. See [Upgrade](reference/upgrade.md).

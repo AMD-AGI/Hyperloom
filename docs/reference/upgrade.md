@@ -849,6 +849,12 @@ the untested-proposal queue holds specialist proposals only.
 * `hyperloom.orchestrator.predictor` and `hyperloom.common.predictor_config`
   are removed; importing them fails with `No module named`.
 
+### Recommended: the `ast` and `claude` extras are removed
+
+Nothing imported what they installed (`libcst`, `patch-ng`; `claude-agent-sdk`, which `[llm]` carries). Drop them from
+`pip install` lines; pip only warns about an extra the package does not provide. `[forge]` no longer installs
+`anthropic`, and `[test]` no longer installs `libcst`, `patch-ng`, `respx` or `requests`.
+
 ### Optional: the quick-start image build context is removed
 
 `src/hyperloom/inference_optimizer/assets/quick-start/` (`Dockerfile`, `setup_env.sh`, `check_env.sh`) is gone. Build
