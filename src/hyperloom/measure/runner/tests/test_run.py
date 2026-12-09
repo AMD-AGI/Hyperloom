@@ -1017,27 +1017,6 @@ def test_the_hash_the_runner_signs_is_the_one_acceptance_computed_for_the_same_r
     assert _surface_run(tmp_path, env, key, "later", yaml.safe_load(text)) != canonical.surface.sha256
 
 
-SHORT_PROMPTS = {
-    "prompt_set": "short-prompts-0123456789abcdef",
-    "prompts_sha256": "a" * 64,
-    "max_new_tokens": 32,
-    "phase_cap_sec": 1200.0,
-    "trigger": ["purpose final"],
-}
-
-
-def test_a_sheet_that_still_names_a_short_prompt_plan_runs_its_test_without_one(tmp_path, env, monkeypatch):
-    backend = _Backend(_ok)
-    monkeypatch.setattr(runner, "LocalMeasurementBackend", backend)
-    sheet = _sheet()
-    sheet["procedure"]["short_prompts"] = SHORT_PROMPTS
-
-    assert _go(tmp_path, env, sheet) == 0
-
-    (call,) = backend.calls
-    assert not hasattr(call, "short_prompts") and call.long_context is None
-
-
 @pytest.mark.parametrize(("given", "carried"), [({"boot_budget_sec": 5400.0}, 5400.0), ({}, None)])
 def test_the_boot_budget_of_the_sheet_is_the_one_the_call_carries(tmp_path, env, monkeypatch, given, carried):
     backend = _Backend(_ok)

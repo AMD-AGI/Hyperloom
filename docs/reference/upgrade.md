@@ -349,8 +349,8 @@ installs or runs it unless asked to.
 ### Recommended: drop `HYPERLOOM_SHORT_PROMPTS`; the short-prompt consistency check is removed
 
 No test runs the short-prompt check any more. What it wrote is gone, and
-what asked for it is ignored, so nothing fails; a consumer of yours that reads
-the removed outputs should stop.
+what asked for it is ignored or refused; a consumer of yours that reads the
+removed outputs should stop.
 
 * `HYPERLOOM_SHORT_PROMPTS` is no longer read and is silently ignored, so drop
   it. `HYPERLOOM_LONG_CONTEXT` and the long-context check are unchanged.
@@ -363,9 +363,9 @@ the removed outputs should stop.
   `short_prompts`, and the session directory no longer gains
   `short_prompt_pool.jsonl`. A result an earlier build wrote still loads, the
   key ignored.
-* An instruction sheet's `procedure.short_prompts` and a test request's
-  `consistency_check` are read and ignored. The local and hosted toolbox
-  builders no longer take a `short_prompts` option.
+* An instruction sheet that carries `procedure.short_prompts` is refused
+  (`unknown key`); a test request's `consistency_check` is not read. The local
+  and hosted toolbox builders no longer take a `short_prompts` option.
 * A retraction (an autonomous branch's import that undoes a change) now
   counts when its forced long-context check ran to the end; it no longer
   needs a short-prompt check too.

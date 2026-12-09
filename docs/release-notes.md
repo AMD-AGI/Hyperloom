@@ -476,9 +476,9 @@ it.
   `consistency_check` is no longer read: a lead adoption's merge test no
   longer forces anything, and a retraction now counts when its forced
   long-context check ran to the end. An instruction sheet that still carries
-  `procedure.short_prompts`, a result that carries `short_prompt_consistency`
-  and a request that carries `consistency_check` still load, the key
-  ignored. The rule pack's `short_prompt_check` and `short_prompt_touch`
+  `procedure.short_prompts` is refused (`unknown key`); a result that carries
+  `short_prompt_consistency` and a request that carries `consistency_check`
+  still load, the key ignored. The rule pack's `short_prompt_check` and `short_prompt_touch`
   entries keep their ids and now say when the long-context check runs; their
   `max_new_tokens` and `phase_cap_sec` names are no longer read. See
   [Upgrade](reference/upgrade.md).

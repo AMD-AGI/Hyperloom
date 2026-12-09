@@ -65,8 +65,6 @@ _RUNTIME = "runtime"
 _BUILDS = "builds"
 _MANIFEST_SHA256 = "manifest_sha256"
 _ACCURACY = "accuracy"
-#: The short-prompt check a sheet written before it was removed may carry; read and left out.
-_FORMER_SHORT_PROMPTS = "short_prompts"
 _LONG_CONTEXT = "long_context"
 _CHECKPOINT = "checkpoint"
 _BOOT_BUDGET = "boot_budget_sec"
@@ -506,7 +504,6 @@ class Procedure:
             checkpoint=_checkpoint(r.optional(_CHECKPOINT), r.at(_CHECKPOINT)),
             boot_budget_sec=r.number(_BOOT_BUDGET, minimum=1, optional=True),
         )
-        r.optional(_FORMER_SHORT_PROMPTS)
         r.done()
         return procedure
 
