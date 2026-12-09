@@ -121,7 +121,7 @@ from hyperloom_multibranch.scheduling import lifecycle
 from hyperloom_multibranch.scheduling import resumption
 from hyperloom_multibranch.scheduling.resumption import PersistedRun, ResumeDeadline, ResumeRefused, persisted_run
 from hyperloom_multibranch.scheduling.session_image import record_stack
-from hyperloom_multibranch.scheduling.session_types import COMPLETED_REASONS, SessionOutcome
+from hyperloom_multibranch.scheduling.session_types import SessionOutcome
 from hyperloom_multibranch.rulegate.agentx import AgentXObjective
 from hyperloom_multibranch.rulegate.critic import CRITIC_MAX_TOKENS, CRITIC_TIMEOUT_SECONDS
 from hyperloom_multibranch.scheduling.manifest import SessionManifest, code_version, read_manifest
@@ -150,7 +150,7 @@ from hyperloom_multibranch.scheduling.session_environment import (
     hosted_runner_cache,
     require_writable_storage,
 )
-from hyperloom_multibranch.scheduling.stops import SessionStopReason
+from hyperloom_multibranch.scheduling.stops import COMPLETED_REASONS, SessionStopReason
 from hyperloom_multibranch.scheduling import specialist_reach
 from hyperloom_multibranch.scheduling.specialist_reach import ProbeResult
 from hyperloom_multibranch.tests.agent_rig import install_stand_in

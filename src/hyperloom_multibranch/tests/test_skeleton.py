@@ -151,7 +151,6 @@ from hyperloom_multibranch.scheduling.resumption import (
     resume_deadline,
 )
 from hyperloom_multibranch.scheduling.session_types import (
-    COMPLETED_REASONS,
     SessionHost,
     SessionOutcome,
     SessionServices,
@@ -170,6 +169,7 @@ from hyperloom_multibranch.scheduling.settings import (
     Workload,
 )
 from hyperloom_multibranch.scheduling.stops import (
+    COMPLETED_REASONS,
     STOP_OVERRAN,
     TOOLBOX_CLOSE_OVERRAN,
     TOOLBOX_CLOSE_SECONDS,

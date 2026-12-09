@@ -149,6 +149,7 @@ from hyperloom_multibranch.scheduling.resumption import ResumeDeadline, recorded
 from hyperloom_multibranch.scheduling.roster import QUOTA_POLICY_VERSION, Roster, final_quota
 from hyperloom_multibranch.scheduling.settings import PlaybookMode, RunSettings
 from hyperloom_multibranch.scheduling.stops import (
+    COMPLETED_REASONS,
     TOOLBOX_CLOSE_SECONDS,
     SessionStopper,
     SessionStopReason,
@@ -156,7 +157,6 @@ from hyperloom_multibranch.scheduling.stops import (
     StopSignals,
 )
 from hyperloom_multibranch.scheduling.session_types import (
-    COMPLETED_REASONS,
     SessionHost,
     SessionOutcome,
     SessionServices,
