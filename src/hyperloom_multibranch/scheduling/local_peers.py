@@ -347,16 +347,11 @@ def attempt_timeout_sec(workload: Workload) -> int:
 
     from hyperloom_multibranch.toolbox.hosted_executor import DEFAULT_TEST_TIMEOUT_SEC
 
-    trace = _trace_window_sec(workload) if workload.agentx else 0
+    trace = workload.trace_window_sec if workload.agentx else 0
     default = trace + AGENTX_OUTSIDE_TRACE_SEC if workload.agentx else DEFAULT_TEST_TIMEOUT_SEC
     if workload.boot_budget_sec is None:
         return default
     return max(default, trace + OUTSIDE_BOOT_SEC + workload.boot_budget_sec)
-
-
-def _trace_window_sec(workload: Workload) -> int:
-    """The trace window each test of the AgentX ``workload`` replays."""
-    return workload.agentx_duration_sec or AGENTX_TRACE_SEC
 
 
 def _export_workload(workload: Workload, toolbox_dir: Path, image: ActiveImage) -> None:
@@ -1073,7 +1068,7 @@ def _agent_spec(
     if shape is not None:
         requests.update(isl=shape.isl, osl=shape.osl)
     if workload.agentx:
-        requests.update(duration_s=_trace_window_sec(workload))
+        requests.update(duration_s=workload.trace_window_sec)
     return AgentSpec(
         model=resolve_serving_model_path(workload.model),
         framework=workload.framework,
