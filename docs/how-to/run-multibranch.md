@@ -378,8 +378,6 @@ branch of its own accord, and there is no other GEAK switch for a session.
   (`/sgl-workspace/aiter`), outside the worktree: for each `AITER_CONFIG_*` variable GEAK's launch leaves unset, and
   no table of the branch's start commit sets, the rows GEAK added to the tables aiter then reads for it go in as a
   kernel table of their own, read over the image's default tables as at the session's start.
-- **What is not imported:** kernel code GEAK keeps only in its `PYTHONPATH` overlay (`final/overlay`), which is in no
-  source tree.
 - **A run cut by its time budget:** GEAK then writes `result.json` with status `timeout`, and its
   `workflow_return.json` only when its own recovery salvages an accepted result from its run directory. A GEAK run
   that exits 0 while the file its manifest counts keeps in, or the one its last keep reads the accepted launch from,
