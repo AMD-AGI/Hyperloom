@@ -654,6 +654,11 @@ it.
   `wall_seconds`.** Nothing set them, so they were always `""` and `null` in
   `MB-reports/session_breakdown.json`. See [Upgrade](reference/upgrade.md).
 
+- **A campaign spec's `multibranch.make_before_break` is no longer
+  special-cased.** A spec that still carries it starts without the warning
+  `multibranch.make_before_break is ignored`; the key is not read, as before.
+  See [Upgrade](reference/upgrade.md).
+
 ## Hyperloom 1.2.1 release
 
 ### Release notes

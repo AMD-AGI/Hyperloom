@@ -83,8 +83,7 @@ that same path.
 
 Every test runs in a measurement sandbox of its own, closed when the test ends, and the session runs as many tests at
 once as the grant fits at the session's TP: `min(max_gpus // tp, max_sandboxes)`. On a cluster that queues sandboxes,
-each test's sandbox therefore queues for a node. `multibranch.make_before_break` in a campaign spec is accepted and
-ignored, with a warning in the log.
+each test's sandbox therefore queues for a node.
 
 ### AgentX window and boot budget
 

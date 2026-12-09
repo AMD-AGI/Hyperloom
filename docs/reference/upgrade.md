@@ -865,6 +865,11 @@ Nothing imported what they installed (`libcst`, `patch-ng`; `claude-agent-sdk`, 
 `src/hyperloom/inference_optimizer/assets/quick-start/` (`Dockerfile`, `setup_env.sh`, `check_env.sh`) is gone. Build
 from a supported framework image and install Hyperloom as [Install](../install/install.md) describes.
 
+### Optional: drop `multibranch.make_before_break` from a campaign spec
+
+It is no longer read, like any other key `run` has no option for: a spec that
+keeps it starts without the warning it used to log.
+
 ## Upgrading from 1.2.0
 
 ### Required: finish sessions started by 1.2.0 before upgrading
