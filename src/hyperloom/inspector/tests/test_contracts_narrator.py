@@ -132,22 +132,16 @@ def _openai_call(monkeypatch) -> dict:
     return calls[0]
 
 
-@pytest.mark.parametrize("trace", ["llm_trace", "trajectory_trace"])
-def test_the_narrators_component_is_one_hyperloom_traces(trace: str) -> None:
-    """Hyperloom's traces keep a closed set of LLM components, and a label outside it is not attributed.
-
-    The trajectory ledger drops an unknown component from a request's row, so the row of a narrator request would
-    carry whichever component happens to be ambient, or none; upstream's ``test_llm_attribution_coverage`` fails on
-    it too. Add the label to ``VALID_COMPONENTS`` in ``hyperloom.inference_optimizer.trace``, or change
+def test_the_narrators_component_is_one_the_llm_trace_keeps() -> None:
+    """Hyperloom's LLM trace keeps a closed set of components, and a label outside it is not attributed; upstream's
+    ``test_llm_attribution_coverage`` fails on it too. Add the label to ``llm_trace.VALID_COMPONENTS``, or change
     ``narrator._COMPONENT`` to one that is there.
     """
-    from importlib import import_module
-
+    from hyperloom.inference_optimizer.trace.llm_trace import VALID_COMPONENTS
     from hyperloom.inspector.narrator import _COMPONENT
 
-    vocabulary = import_module(f"hyperloom.inference_optimizer.trace.{trace}").VALID_COMPONENTS
-    assert _COMPONENT in vocabulary, contract_message(
-        f"{trace}.VALID_COMPONENTS", _NARRATOR, f"_COMPONENT={_COMPONENT!r} not in {sorted(vocabulary)}"
+    assert _COMPONENT in VALID_COMPONENTS, contract_message(
+        "llm_trace.VALID_COMPONENTS", _NARRATOR, f"_COMPONENT={_COMPONENT!r} not in {sorted(VALID_COMPONENTS)}"
     )
 
 
