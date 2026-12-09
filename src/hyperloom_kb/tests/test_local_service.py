@@ -65,6 +65,10 @@ def _config(port: int, tmp_path: Path) -> RemoteConfig:
     return RemoteConfig(f"http://127.0.0.1:{port}", TOKEN, timeout_seconds=5, spool_root=tmp_path / "spool")
 
 
+# A gateway the service only calls when a read plans, so a service started with it serves without reaching it.
+PLANNER_GATEWAY = {"ANTHROPIC_BASE_URL": "http://127.0.0.1:9", "ANTHROPIC_API_KEY": "key", "CLAUDE_MODEL": "planner"}
+
+
 def _env_without_planner_gateway(tmp_path: Path) -> dict[str, str]:
     return {"PATH": os.environ.get("PATH", ""), "HOME": str(tmp_path)}
 
@@ -175,7 +179,7 @@ def test_a_caller_that_must_not_restart_gets_the_stale_service_as_it_runs(tmp_pa
     config = _config(_free_port(), tmp_path)
     home = tmp_path / "home"
     before = _env_without_planner_gateway(tmp_path)
-    after = {**before, "HYPERLOOM_GLOBAL_KB_URL": "https://global.example", "HYPERLOOM_GLOBAL_KB_TOKEN": "global"}
+    after = {**before, **PLANNER_GATEWAY}
     first = ensure_local_service(config, home, env=before)
     try:
         kept = ensure_local_service(config, home, env=after, restart=False)
@@ -197,7 +201,7 @@ def test_a_service_started_with_other_settings_is_restarted_with_the_launch_sett
     config = _config(_free_port(), tmp_path)
     home = tmp_path / "home"
     before = _env_without_planner_gateway(tmp_path)
-    after = {**before, "HYPERLOOM_GLOBAL_KB_URL": "https://global.example", "HYPERLOOM_GLOBAL_KB_TOKEN": "global"}
+    after = {**before, **PLANNER_GATEWAY}
     first = ensure_local_service(config, home, env=before)
     second = LocalService({})
     try:

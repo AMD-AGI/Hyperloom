@@ -87,17 +87,18 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     final_only.add_argument("session_dir", type=Path, help="The session directory of the run to finish.")
-    _add_verbose_option(final_only)
+    _add_launcher_options(final_only)
     conc_sweep = commands.add_parser(
         CONC_SWEEP_COMMAND,
         help=(
-            "Sweep a closed session's root and the commit FINAL chose over the concurrencies of the base's InferenceX"
-            " recipe, measured on this machine; the points already measured are kept."
+            "Sweep a closed session's root, and the commit FINAL chose when it gained over the root, over the"
+            " concurrencies of the base's InferenceX recipe, measured on this machine; the points already measured are"
+            " kept."
         ),
     )
     conc_sweep.add_argument("session_dir", type=Path, help="The session directory of a closed run.")
     _add_conc_sweep_options(conc_sweep, concs=None, parallel=None)
-    _add_verbose_option(conc_sweep)
+    _add_launcher_options(conc_sweep)
     hosted = commands.add_parser(HOSTED_COMMAND, help="Run under a host that injects the campaign spec and its inputs.")
     hosted_commands = hosted.add_subparsers(dest="hosted_command", required=True)
     hosted_commands.add_parser(
@@ -108,18 +109,37 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _add_run_options(run: argparse.ArgumentParser) -> None:
-    resume = "Continue the session in SESSION_DIR, which ended before FINAL, on its own settings; no other option."
+    resume = (
+        "Continue the session in SESSION_DIR, which ended before FINAL, on its own settings; no other option but"
+        " --extend-hours, -v and --launch-info-file."
+    )
     run.add_argument("--resume", type=Path, metavar="SESSION_DIR", help=resume)
+    run.add_argument(
+        "--extend-hours",
+        type=_positive_hours,
+        metavar="N",
+        help="Beside --resume: move the session's deadline N hours later, on top of the time it was down.",
+    )
     _add_workload_options(run)
     _add_budget_options(run)
     _add_specialist_input_options(run)
     _add_concurrency_options(run)
     _add_playbook_option(run)
-    _add_verbose_option(run)
+    _add_launcher_options(run)
 
 
-def _add_verbose_option(parser: argparse.ArgumentParser) -> None:
+#: The options that say how this process reports, not what its session is: a resume takes them beside ``--resume``.
+LAUNCHER_OPTIONS = ("verbose", "launch_info_file")
+
+
+def _add_launcher_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("-v", "--verbose", action=SWITCH, help="Log at debug level.")
+    parser.add_argument(
+        "--launch-info-file",
+        type=Path,
+        metavar="PATH",
+        help="Write the keys of the HYPERLOOM_LAUNCH stdout line to PATH as JSON, creating its parent directory.",
+    )
 
 
 def _add_scriptable_options(run: argparse.ArgumentParser) -> None:
@@ -278,7 +298,10 @@ def _add_concurrency_options(run: argparse.ArgumentParser) -> None:
         "--enable-conc-sweep",
         action=argparse.BooleanOptionalAction,
         default=True,
-        help="After CLOSE, sweep the root and the commit FINAL chose over the base's InferenceX recipe concurrencies.",
+        help=(
+            "After CLOSE, sweep the root, and the commit FINAL chose when it gained over the root, over the base's"
+            " InferenceX recipe concurrencies."
+        ),
     )
     _add_conc_sweep_options(run, concs=(), parallel=DEFAULT_CONC_SWEEP_PARALLEL)
     run.add_argument(
@@ -699,6 +722,8 @@ def settings_from(
     ``tests_that_fit`` says how many tests of a TP run at once where the session measures, raising ValueError when one
     does not fit: this machine's cards for ``run``, the grant for ``hosted run``."""
 
+    if args.extend_hours is not None:
+        raise ValueError("--extend-hours extends the session --resume continues; it is given beside --resume only")
     missing = [f"--{name.replace('_', '-')}" for name in RUN_REQUIRED if getattr(args, name) is None]
     if missing:
         raise ValueError(f"the following arguments are required: {', '.join(missing)}")
@@ -785,6 +810,13 @@ def _positive_int(value: str) -> int:
     return number
 
 
+def _positive_hours(value: str) -> float:
+    hours = float(value)
+    if not (hours > 0 and math.isfinite(hours)):
+        raise argparse.ArgumentTypeError(f"expected a positive number of hours, got {value}")
+    return hours
+
+
 def _limit_errors(args: argparse.Namespace) -> list[str]:
     """What is wrong with the session's limits: its hours, GPU hours, LLM dollars, judge interval, agent minutes, dev
     sandboxes and boot budget."""
@@ -831,15 +863,18 @@ def _parallel_tests(args: argparse.Namespace, tests_that_fit: Callable[[int], in
 
 
 def refuse_options_beside_resume(args: argparse.Namespace) -> None:
-    """Raise ValueError naming the options of ``run`` given beside ``--resume``, whose session's manifest sets them."""
+    """Raise ValueError naming the options of ``run`` given beside ``--resume``, whose session's manifest sets them;
+    ``--extend-hours`` and the launcher's options are the ones that may be."""
 
     defaults = argparse.ArgumentParser()
     _add_run_options(defaults)
     unset = vars(defaults.parse_args([]))
-    if given := [
-        name for name, value in unset.items() if name not in ("resume", "verbose") and getattr(args, name) != value
-    ]:
-        raise ValueError(f"--resume takes the session's own settings and no other option; given: {', '.join(given)}")
+    beside = ("resume", "extend_hours", *LAUNCHER_OPTIONS)
+    if given := [name for name, value in unset.items() if name not in beside and getattr(args, name) != value]:
+        raise ValueError(
+            "--resume takes the session's own settings and no other option but --extend-hours, -v and"
+            f" --launch-info-file; given: {', '.join(given)}"
+        )
 
 
 __all__ = [

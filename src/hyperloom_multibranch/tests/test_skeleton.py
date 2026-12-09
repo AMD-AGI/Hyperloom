@@ -145,10 +145,11 @@ from hyperloom_multibranch.scheduling.local_peers import workload_rule
 from hyperloom_multibranch.scheduling.manifest import read_manifest
 from hyperloom_multibranch.scheduling.resumption import (
     PersistedRun,
+    ResumeDeadline,
     ResumeRefused,
-    deadline_after_downtime,
     persisted_run,
     resumable_run,
+    resume_deadline,
 )
 from hyperloom_multibranch.scheduling.session_types import (
     COMPLETED_REASONS,
@@ -231,7 +232,6 @@ from hyperloom_multibranch.scheduling.settings import DOSSIER_MINUTES
 from hyperloom_multibranch.specialist import autonomous_session
 from hyperloom_multibranch.specialist.component_agent import MAPPED, SplitFailed
 from hyperloom_multibranch.specialist.dev_sandbox import DevLeases
-from hyperloom_multibranch.specialist.directions import DIRECTIONS, direction_name
 from hyperloom_multibranch.specialist.dossier_pass import DossierOutcome, DossierPass, DossierStart
 from hyperloom_multibranch.specialist.prompts import prompt_versions
 from hyperloom_multibranch.specialist.runtime import MAX_LOSS_RESTARTS, SessionCrashed
@@ -602,14 +602,19 @@ class Stage:
         with self._polls_on_virtual_time():
             return await self._session().finish(ended, restart=restart)
 
-    async def resume(self, ended: SessionStopReason, deadline: float | None = None) -> SessionOutcome:
+    async def resume(
+        self, ended: SessionStopReason, deadline: float | None = None, extend_hours: float | None = None
+    ) -> SessionOutcome:
         """EXPLORE, FINAL and CLOSE over the session directory this stage was built on up to ``deadline``, as a resume
-        runs them; by default up to the deadline ``run --resume`` gives, moved by the time the session was down."""
+        runs them; by default up to the deadline ``run --resume`` gives, moved by the time the session was down and by
+        ``extend_hours``."""
 
         if deadline is None:
-            deadline = deadline_after_downtime(self.layout, self.time.now())
+            until = resume_deadline(self.layout, self.time.now(), extend_hours)
+        else:
+            until = ResumeDeadline(deadline)
         with self._polls_on_virtual_time():
-            return await self._session().resume(ended, deadline)
+            return await self._session().resume(ended, until)
 
     @contextlib.contextmanager
     def _polls_on_virtual_time(self) -> Iterator[pytest.MonkeyPatch]:
@@ -2458,13 +2463,14 @@ async def test_a_resume_after_a_stop_signal_continues_explore_on_new_branches_an
     assert phase["detail"] == {
         "ended": "signal",
         "downtime_seconds": DOWNTIME_SECONDS,
+        "extended_seconds": 0.0,
         "deadline": deadline + DOWNTIME_SECONDS,
     }
     assert read_manifest(stage.layout.manifest).deadline == deadline + DOWNTIME_SECONDS
     assert [row["reason"] for row in _decisions(stage) if row["kind"] == "phase"].count("prelude") == 1
     roster = {entry["branch"]: entry for entry in json.loads(stage.layout.roster.read_text())["entries"]}
     assert {"b01", "b02"} < roster.keys() and roster["b03"]["origin"] == BranchOrigin.FIRST_BATCH.value
-    # The resumed leg's judge sizes two branches; the third opens for a direction no branch of that leg has held.
+    # The resumed leg's judge sizes two branches; the opening batch fills the third slot.
     assert resumed.sessions.started == dict.fromkeys(("b03", "b04", "b05"), await stage.root())
     lineage = {branch.branch: branch for branch in (await resumed.handle(Role.OBSERVER).lineage()).branches}
     assert lineage[INTEGRATION_BRANCH].stop_reason == f"session_end: {SessionStopReason.TIME_EXHAUSTED.value}"
@@ -2489,10 +2495,48 @@ async def test_a_resume_up_to_the_first_starts_deadline_gives_no_downtime_back(t
 
     assert outcome.stop_reason is SessionStopReason.TIME_EXHAUSTED and outcome.final is not None
     [phase] = [row for row in _decisions(stage) if row["kind"] == "phase" and row["reason"] == "resume"]
-    assert phase["detail"] == {"ended": "signal", "downtime_seconds": 60.0, "deadline": manifest.deadline}
+    assert phase["detail"] == {
+        "ended": "signal",
+        "downtime_seconds": 60.0,
+        "extended_seconds": 0.0,
+        "deadline": manifest.deadline,
+    }
     assert read_manifest(stage.layout.manifest) == manifest
     [explore] = [row for row in _decisions(stage) if row["kind"] == "phase" and row["reason"] == "explore"][1:]
     assert explore["detail"]["explore_end"] <= manifest.deadline
+
+
+async def test_extend_hours_gives_a_session_whose_deadline_passed_before_final_an_explore_and_a_final(
+    tmp_path: Path,
+) -> None:
+    stage = _stage(tmp_path)
+    stage.steps = _signalling(stage)
+    await stage.run()
+    deadline = read_manifest(stage.layout.manifest).deadline
+    persisted = await asyncio.to_thread(resumable_run, stage.layout.root)
+    out_of_time = await _resumed(stage, persisted.settings).resume(persisted.ended, deadline)
+    assert (out_of_time.stop_reason, out_of_time.final) == (SessionStopReason.TIME_EXHAUSTED, None)
+
+    persisted = await asyncio.to_thread(resumable_run, stage.layout.root)
+    resumed = _resumed(stage, persisted.settings)
+    unextended = resume_deadline(stage.layout, resumed.time.now()).until
+    assert unextended < resumed.time.now()
+    outcome = await resumed.resume(persisted.ended, extend_hours=1.0)
+
+    extended = deadline + DOWNTIME_SECONDS + MB_SECONDS_PER_HOUR
+    assert outcome.stop_reason is SessionStopReason.TIME_EXHAUSTED
+    assert outcome.final is not None and outcome.final.chosen is not None
+    assert read_manifest(stage.layout.manifest).deadline == extended
+    phase = [row for row in _decisions(stage) if row["kind"] == "phase" and row["reason"] == "resume"][-1]
+    assert phase["detail"] == {
+        "ended": "time_exhausted",
+        "downtime_seconds": DOWNTIME_SECONDS,
+        "extended_seconds": MB_SECONDS_PER_HOUR,
+        "deadline": extended,
+    }
+    explore = [row for row in _decisions(stage) if row["kind"] == "phase" and row["reason"] == "explore"][-1]
+    assert unextended < explore["detail"]["explore_end"] <= extended
+    assert resumed.sessions.started, "EXPLORE opened branches"
 
 
 async def test_a_resume_is_refused_once_the_session_spent_the_gpu_hours_explore_has(tmp_path: Path) -> None:
@@ -2632,39 +2676,8 @@ async def test_an_unreadable_steering_reply_keeps_every_branch_and_k_as_they_wer
     ] * (len(stage.judge.calls) - 1)
     assert {row["reason"] for row in decisions if row["kind"] == "judge_failed"} == {"kept the status quo"}
     assert not [row for row in decisions if row["kind"] == "stop" and str(row["reason"]).startswith("judge:")]
-    # The opening judge sizes two branches; the third opens for a direction no branch has held.
+    # The opening judge sizes two branches; the opening batch fills the third slot.
     assert stage.sessions.k == {"b01": 2, "b02": 2, "b03": 2}
-
-
-async def test_every_judge_round_opens_a_branch_for_each_direction_no_branch_has_held_whatever_the_judge_answers(
-    tmp_path: Path,
-) -> None:
-    """A judge that sized the opening batch at two and answered ``open: 0`` at every steering call left free slots
-    unused and directions of the session without a branch."""
-
-    stage = _stage(tmp_path)
-    stop = _reply({"open": 0, "branches": [], "stop": [{"branch": "b02", "reason": STOP_REASON}]})
-    stage.judge = ScriptedCompletion([OPENING, stop], fallback=_reply({"open": 0}))
-    stage.settings = replace(SETTINGS, max_hours=2.0)
-
-    outcome = await stage.run()
-
-    assert (outcome.stop_reason, outcome.error) == (SessionStopReason.TIME_EXHAUSTED, "")
-    first, refill = BranchOrigin.FIRST_BATCH.value, BranchOrigin.REFILL.value
-    assert _origins(stage) == {"b01": first, "b02": first, "b03": first, "b04": refill}
-    assert {branch: runs[0] for branch, runs in stage.sessions.directions.items()} == dict(
-        zip(("b01", "b02", "b03", "b04"), DIRECTIONS)
-    )
-    names = [direction_name(direction) for direction in DIRECTIONS]
-    opening, stopping, refilling, *later = [_judge_state(prompt) for prompt in _judge_prompts(stage)]
-    assert opening["undealt_directions"] == names
-    assert (stopping["free_branch_slots"], stopping["undealt_directions"]) == (0, names[3:])
-    assert (refilling["free_branch_slots"], refilling["undealt_directions"]) == (1, names[3:])
-    held = [(state["free_branch_slots"], state["undealt_directions"]) for state in later]
-    assert held and all(state == (0, names[4:]) for state in held)
-    judged = [row["detail"] for row in _decisions(stage) if row["kind"] == "judge"]
-    assert [(detail["open"], detail["unfocused"]) for detail in judged[:3]] == [(3, 3), (0, 0), (1, 1)]
-    assert all((detail["open"], detail["unfocused"]) == (0, 0) for detail in judged[3:])
 
 
 async def test_a_judge_stop_the_runtime_refuses_does_not_end_the_session(tmp_path: Path) -> None:
@@ -3364,11 +3377,7 @@ async def test_a_user_branch_opens_first_at_the_root_and_the_judge_neither_stops
     assert _origins(stage) == {"b01": "user", "b02": "first_batch", "b03": "first_batch"}
     root = await stage.root()
     assert stage.sessions.started["b01"] == stage.sessions.started["b02"] == root
-    directions = {branch: set(runs) for branch, runs in stage.sessions.directions.items()}
-    user = directions.pop("b01")
-    assert user == {USER_DIRECTION}
-    assert sorted(directions) == ["b02", "b03"]
-    assert all(len(runs) == 1 and runs <= set(DIRECTIONS) for runs in directions.values())
+    assert set(stage.sessions.directions["b01"]) == {USER_DIRECTION}
     opening, steering, *_ = [_judge_state(prompt) for prompt in _judge_prompts(stage)]
     assert opening["free_branch_slots"] == 2
     assert [(row["origin"], row["held"]) for row in opening["branches"] if row["branch"] == "b01"] == [

@@ -18,7 +18,9 @@ except ImportError:
 from hyperloom.orchestrator.specialists.launch_env import CODEX_BYPASS_FLAG
 from hyperloom_multibranch.contracts.llm_prices import TokenCounts
 from hyperloom_multibranch.specialist.agent_session import TurnLog
+from hyperloom_multibranch.scheduling.local_peers import specialist_env
 from hyperloom_multibranch.specialist.backends import codex_cli
+from hyperloom_multibranch.specialist.backends.codex import Codex
 from hyperloom_multibranch.specialist.backends.codex_cli import SESSIONS_FILE, Turn
 from hyperloom_multibranch.specialist.backends.dsh import PACKAGES
 from hyperloom_multibranch.specialist.backends.dsh_cli import Rows
@@ -528,6 +530,23 @@ def test_a_fresh_conversation_runs_each_message_as_a_turn_of_one_thread_until_it
         str(home),
         "/opt/other",
     )
+
+
+@pytest.mark.parametrize(("configured", "sent"), [("max", "xhigh"), ("", None)])
+def test_the_thread_runs_at_the_operators_reasoning_effort(
+    home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, configured: str, sent: str | None
+) -> None:
+    """The effort reaches the bridge in the specialist's environment, and Codex as a Codex session gets it; unset
+    leaves Codex's own."""
+    monkeypatch.setenv("HYPERLOOM_REASONING_EFFORT", configured)
+    launched = specialist_env(SimpleNamespace(agentx=None), Codex())
+    assert launched.get("HYPERLOOM_REASONING_EFFORT", "") == configured
+
+    _run(monkeypatch, capsys, ["--session-id", SID, CODEX_BYPASS_FLAG], _message("a"))
+
+    [client] = _Codex.made
+    efforts = [o for o in client.config["config_overrides"] if o.startswith("model_reasoning_effort=")]
+    assert efforts == ([] if sent is None else [f'model_reasoning_effort="{sent}"'])
 
 
 def test_a_later_process_goes_on_with_the_thread_its_conversation_opened(

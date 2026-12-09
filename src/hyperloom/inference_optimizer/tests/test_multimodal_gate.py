@@ -273,9 +273,8 @@ def test_preflight_allows_missing_config(tmp_path, monkeypatch):
 
 
 # 3. stop_reason vocabulary registration
-def test_preflight_persists_stop_reason_under_strict_env(tmp_path, monkeypatch):
-    """Under strict mode the preflight must still persist the stop_reason."""
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_STRICT_STOP_REASON", "1")
+def test_preflight_persists_the_canonical_stop_reason(tmp_path, monkeypatch):
+    """The preflight persists the registered stop_reason, not ``unknown``."""
     model = tmp_path / "gemma3strict"
     _write_config(
         model,

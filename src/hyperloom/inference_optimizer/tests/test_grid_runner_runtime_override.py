@@ -197,7 +197,8 @@ def test_runtime_env_merged():
 
 def test_runtime_env_rejects_reserved_and_blocked_keys():
     envs = {}
-    apply_runtime_override(envs, {"runtime_env": {"PATH": "/evil", "LD_PRELOAD": "/x", "1BAD": "y", "OK_KEY": "v"}})
+    refused = {"PATH": "/evil", "LD_PRELOAD": "/x", "1BAD": "y", "NODE_OPTIONS": "-r x", "PYTHONHOME": "/p"}
+    apply_runtime_override(envs, {"runtime_env": {**refused, "KB_STORE_TOKEN": "t", "OK_KEY": "v"}})
     assert envs == {"OK_KEY": "v"}
 
 

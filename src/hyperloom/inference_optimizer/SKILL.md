@@ -37,7 +37,6 @@ The **workspace root** is ``$USER_DATA_PATH`` (default
 ```text
 $USER_DATA_PATH/                          # workspace_root — set by operator / Claw / SaFE
 ├── runtime/                              # workspace-shared (install.sh; no credentials)
-│   └── source-mirrors/                   # open-source deps, installed by install.sh
 ├── logs/                                 # workspace-shared launcher stdout
 └── <model_basename>/                     # e.g. DeepSeek-R1-0528, deepseek-ai-DeepSeek-V3
     └── <UTC_YYYYMMDDTHHMMSSZ>-<rand8>/   # session_dir — manifest.json, state.json, runs/, …
@@ -77,9 +76,9 @@ credentials, so it is kept on the container's own disk, never under `$USER_DATA_
 | Session dir | ``$INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR`` → ``session.paths.session_dir()`` | Per-run directory containing ``manifest.json`` / ``state.json`` / ``storage/coordinator.db`` |
 
 **Launcher rule:** do not hand-build, create, delete, or repair paths
-under ``$USER_DATA_PATH/runtime/`` (especially ``source-mirrors/``).
+under ``$USER_DATA_PATH/runtime/``.
 Those are workspace-shared assets owned by `install.sh`, including
-GEAK, env files, and config; the InferenceSuite tool
+env files and config; the InferenceSuite tool
 cache (`$INFERENCE_SUITE_TOOL_CACHE`) is `install.sh`'s too.
 Manual edits there can corrupt another run's checkout. If install state looks wrong,
 rerun `install.sh` or follow the Recovery section; do not clone or clean
@@ -129,15 +128,19 @@ that runs **before** `python -m hyperloom optimize` is even spawned.
 
 Before every `python -m hyperloom optimize` invocation (fresh start OR
 `--resume-from`), verify that every visible GPU on this pod has **zero
-foreign serving PIDs and VRAM usage below 1% of each card's total capacity**. A leftover
+foreign serving PIDs and no process holding VRAM on it**: a card is busy when the
+kernel lists a process with more than 1 GiB resident on it
+(`/sys/class/kfd/kfd/proc/<pid>/vram_<gpu_id>`), or, where that per-process
+figure cannot be read, when its used VRAM is above both 1% of the card's total
+capacity and 1 GiB. Used VRAM alone is not the rule: the driver reserves about
+500 MiB on an idle card, above 1% of a 16 GB card. A leftover
 `sglang.launch_server` / `vllm serve` / `atom.entrypoints` server from a previous
 run silently degrades the next `baseline` by 5–30 % (shares VRAM +
 schedules on the same XCD); `current_best` cannot detect this
 pollution after the fact.
-> Inside a running session, the equivalent guard is enforced in
-> `orchestrator/kernel/request_handlers.py` via
-> `_multi_node_server_lifecycle.py::restart_server_for_round`, which kills
-> stale servers before every restart. IR-1 above is the *outer* gate that
+> Inside a running session, the equivalent guard is enforced by
+> `serving/_server_lifecycle.py::reap_orphaned_servers`, which stops the
+> session's leftover servers on boot, resume and shutdown. IR-1 above is the *outer* gate that
 > fires before the optimizer process exists.
 
 #### Prior workload cleanup gate (error recovery)
@@ -198,12 +201,12 @@ echo "prior_session=${PRIOR_SESSION:-none}"
 # VLLM::Worker_TP<n>, which no `vllm\.entrypoints` scan can see. An orphan that
 # is still loading weights also holds no VRAM yet, so the VRAM check below does
 # not cover for a missed process match.
-pgrep -af 'hyperloom optimize' || true
+pgrep -af 'hyperloom optimize|hyperloom-multibranch|hyperloom_multibranch' || true
 pgrep -af 'atom\.entrypoints|sglang\.launch_server|sglang::|vllm\.entrypoints|vllm serve|VLLM::' || true
 
 # VRAM — stdlib-only rocm-smi parse (must run on docker host; no hyperloom import)
 python3 - <<'PY'
-import json, shutil, subprocess
+import json, os, shutil, subprocess
 
 def unreadable():
     print("gpu_vram=unreadable")
@@ -263,9 +266,36 @@ if not rows:
     unreadable()
     raise SystemExit(0)
 
+# Busy = the kernel lists a process with > 1 GiB on the card. The driver's idle
+# reservation (~500 MiB) counts as used VRAM, so used VRAM decides only where the
+# kernel's list cannot be read: above both 1% of the card and 1 GiB.
+KFD = "/sys/class/kfd/kfd"
+held = None
+try:
+    ids = []
+    for n in sorted(int(d) for d in os.listdir(f"{KFD}/topology/nodes") if d.isdigit()):
+        with open(f"{KFD}/topology/nodes/{n}/gpu_id") as f:
+            gpu_id = int(f.read())
+        if gpu_id:
+            ids.append(gpu_id)
+    if len(ids) == len(rows):
+        held = [False] * len(ids)
+        for pid in os.listdir(f"{KFD}/proc"):
+            for i, gpu_id in enumerate(ids):
+                try:
+                    with open(f"{KFD}/proc/{pid}/vram_{gpu_id}") as f:
+                        held[i] = held[i] or int(f.read()) > 1 << 30
+                except (FileNotFoundError, ProcessLookupError):
+                    pass
+except (OSError, ValueError):
+    held = None
+
 for i, (used_mib, total_mib) in enumerate(rows):
     pct = used_mib / total_mib
-    busy = pct > 0.01
+    if held is not None:
+        busy = held[i]
+    else:
+        busy = used_mib > max(0.01 * total_mib, 1024.0)
     print(
         f"gpu{i}_vram_used={used_mib:.1f}/{total_mib:.1f} MiB "
         f"({pct:.2%}) {'BUSY' if busy else 'idle'}"
@@ -365,9 +395,7 @@ brief:
   host (`_default_gpu_specialist_capacity()`), so Orchestration may dispatch
   `delegate{action_name='specialist', params={needs_gpu: true, gpu_count: ...}}`
   without any extra flag. Pass `--gpu-specialist-capacity N` to clamp the pool,
-  and `--gpu-specialist-capacity 0` to disable GPU specialists entirely. The
-  legacy `INFERENCE_OPTIMIZER_GPU_SPECIALIST_CAPACITY` env is ignored by the CLI
-  default resolver; use the explicit flag for operator control. When enabled, GPU
+  and `--gpu-specialist-capacity 0` to disable GPU specialists entirely. When enabled, GPU
   specialists serialize against serving through `gpu_research_lane` and
   exclusively own their leased cards: they may start/stop their own servers
   (any port that is not the production serving port 8888), profile, autotune,
@@ -447,12 +475,10 @@ the phase is open, whether or not the source arm has run out of candidates.
 The phase exits when both arms are dry or when its budget is spent; a proposal
 still waiting then is left unbenched.
 
-### IR-8 — `--framework atom` is single-node only
+### IR-8 — `--framework atom`
 
-`--framework atom` (`atom.entrypoints.openai_server`) reaches full parity with sglang/vllm
-EXCEPT multi-node: `_apply_atom_auto_tighten` in `cli/session_setup.py` rejects
-`--nodes >= 2` with `SystemExit(2)` (atom upstream has no multi-node TP
-wiring). No other flag is auto-flipped — kernel-agent, framework-agent,
+`--framework atom` (`atom.entrypoints.openai_server`) reaches full parity with sglang/vllm.
+No flag is auto-flipped — kernel-agent, framework-agent,
 profile / roofline / trace digest all run on atom. The atom-specific
 behaviors (configs, cold-start seed grid, source roots) are summarized
 under **Framework Selection** below.
@@ -485,8 +511,8 @@ Both are idempotent; do not replicate them inside chat.
 
 The common single-gateway setup uses `OPENAI_API_KEY` and `OPENAI_BASE_URL`.
 Split-gateway deployments may provide provider-specific `ANTHROPIC_*` /
-`OPENAI_*` credentials instead. Shell-exported values win; `$REPO_ROOT/.env`
-is loaded only to fill missing or empty values. The recipes and `install.sh`
+`OPENAI_*` credentials instead. Shell-exported values win, an empty one too;
+`$REPO_ROOT/.env` fills only unset names. The recipes and `install.sh`
 use `assets/runtime_env.sh` without executing dotenv contents. Docker mode
 excludes dotenv-provided `PYTHON`, `VIRTUAL_ENV`, and
 `INFERENCE_OPTIMIZER_FORCE_PYTHON`; explicit shell selections remain intact.
@@ -585,12 +611,6 @@ optimizer's environment with `.env` loaded, such as
 workspace's schema, and they use the service as it runs, never restarting it
 under a running session.
 
-A global Experience KB is optional, set by `HYPERLOOM_GLOBAL_KB_URL` and
-`HYPERLOOM_GLOBAL_KB_TOKEN` in `.env`; unset, runs use only the local KB. With
-them set, `python -m hyperloom.inference_optimizer.experience_kb_service push`
-and `python -m hyperloom.inference_optimizer.experience_kb_service pull` sync
-with it, and `HYPERLOOM_KB_AUTO_PUSH=1` pushes after every run.
-
 During FRAMEWORK_AGENT the service is read at two points and the returned block
 is injected into the prompt:
 
@@ -639,20 +659,12 @@ together with the matching section of `prompt_block` to the user.
 
 Prompt fields naming read-only source trees consumed by sandbox-side
 `install.sh` / launcher. `export <K>="<v>"` in the launcher shell before
-`install.sh`. These are **sandbox-only** — never ask the platform to bake them
-into multi-node pod env; those pods have their own paths and do not consume
-these.
+`install.sh`. These are **sandbox-only**.
 
 | Prompt field | Env name | Consumer |
 |---|---|---|
 | `INFERENCE_SUITE_TOOL_CACHE: <path>` | `$INFERENCE_SUITE_TOOL_CACHE` | `src/hyperloom/inference_optimizer/assets/install.sh:ensure_inference_suite_staging` |
 | `INFERENCEX_PATH: <path>` (optional) | `$INFERENCEX_PATH` | `src/hyperloom/inference_optimizer/assets/install_kernel_tools.sh:write_env_file`; the research scout reads reference launch scripts under it, benchmark rounds do not |
-
-**Multi-node escape hatch**: if `$GEAK_ROOT` /
-`$INFERENCE_SUITE_TOOL_CACHE` may move or differ across nodes,
-`rsync -a` them into `$SESSION_DIR/vendor/<name>/` and override the matching
-env vars BEFORE running `install.sh`. Single-node WekaFS-mount setups (the
-production default) need none of this.
 
 ### Step 1.5 — Write the advisory `model_arch` profile (best-effort)
 
@@ -715,8 +727,6 @@ when the file is absent, invalid, or stale.
 
 ### Step 2 — Launch
 
-**Multi-node (`nodes >= 2`):** [`multi_node/SKILL.md`](multi_node/SKILL.md).
-
 ```bash
 python3 -m hyperloom optimize \
   --model "$MODEL_PATH" \
@@ -742,7 +752,7 @@ and the operator's stated value is lost:
 | Surface | CLI flag | Notes |
 |---|---|---|
 | Model path | `--model` | required |
-| Framework | `--framework` | `sglang` (default) / `vllm` / `atom` / `xdit` / `llamacpp` / `custom` — atom is single-node-only; xdit is scriptable diffusion (`img/s`, no serving server); llamacpp builds `llama-server` from the `--framework-path` checkout, which it **requires** (as it does `HYPERLOOM_ACTIVE_IMAGE_REF` and `HYPERLOOM_ACTIVE_IMAGE_DIGEST` in the environment, see `docs/reference/environment-variables.md`), and runs that build; it takes its base launch from `--reference-script` only, and records no profile or roofline; `custom` is an operator-supplied workload and **additionally requires `--framework-path` and `--benchmark-scripts-dir`** (see below) |
+| Framework | `--framework` | `sglang` (default) / `vllm` / `atom` / `xdit` / `llamacpp` / `custom` — xdit is scriptable diffusion (`img/s`, no serving server); llamacpp builds `llama-server` from the `--framework-path` checkout, which it **requires** (as it does `HYPERLOOM_ACTIVE_IMAGE_REF` and `HYPERLOOM_ACTIVE_IMAGE_DIGEST` in the environment, see `docs/reference/environment-variables.md`), and runs that build; it takes its base launch from `--reference-script` only, and records no profile or roofline; `custom` is an operator-supplied workload and **additionally requires `--framework-path` and `--benchmark-scripts-dir`** (see below) |
 | Framework source tree | `--framework-path` | **Required for `--framework custom` and `--framework llamacpp`.** The workload's own checkout (for llamacpp, the llama.cpp checkout the server is built from); patches are authored against it. |
 | Custom bench scripts | `--benchmark-scripts-dir` | **Required for `--framework custom`.** Holds the entrypoint, looked up as `custom_<gpu-type>.sh`. Every knob it reads must be forwarded as `--extra-env`; the throughput unit is whatever its report declares. May also hold `levers.json` — the adapter's declared explore grid (see below). |
 | Declared levers (`custom`) | `<benchmark-scripts-dir>/levers.json` | Optional. A JSON **list** of explore variants the adapter declares for itself — `{"name": ..., "extra_envs": {...}}` (an object), or any of `extra_args` / `remove_args` / `unset_envs` / `args_mode: "replace"`. `custom` has no framework source to infer knobs from, so without this its seed grid is empty and EXPLORE has nothing to sweep until the model guesses. Declarations seed **ahead of** model proposals (a model variant of the same name wins) and are not re-seeded once their name appears in the explore ledger's `tested` rows. A malformed file — or one whose variant normalizes to nothing a restart could apply — fails the launch with exit 2; it never degrades to an empty grid. |
@@ -810,8 +820,7 @@ python3 -m hyperloom optimize \
 - Master switch: quantization runs only when `$HYPERLOOM_QUANTIZE_ENABLED` is
   truthy (`1`/`true`/`yes`/`on`). Without it `--quantize` and
   `--quantize-scheme` are **skipped**: the run prints a `QUANTIZATION_SKIPPED:`
-  line, sets `$HYPERLOOM_QUANTIZATION_SKIPPED`, and continues on the
-  un-quantized model. The frontend or operator sets the switch on the sandbox;
+  line and continues on the un-quantized model. The frontend or operator sets the switch on the sandbox;
   do not export it yourself. When a run is skipped for it, report the line and
   that setting `HYPERLOOM_QUANTIZE_ENABLED=1` enables quantization.
 - Behavior: one-shot, **never runs on a resume**. On a failed/unusable
@@ -820,8 +829,7 @@ python3 -m hyperloom optimize \
   With the switch on, the one exception is a **pre-flight scheme/GPU mismatch** via
   `--quantize-scheme` (e.g. `mxfp4` on a gfx942 card): this is **skipped**
   (not a hard stop) and continues on the un-quantized model, emitting a
-  `QUANTIZATION_SKIPPED:` line on stdout and setting
-  `$HYPERLOOM_QUANTIZATION_SKIPPED` so the caller can detect it.
+  `QUANTIZATION_SKIPPED:` line on stdout, which is how the caller detects it.
 - Prerequisites (in addition to the normal Setup): `$QUARK_ROOT` must point at
   a Quark checkout containing `.claude/skills/quark-torch-*`, and the installed
   `amd-quark` package version must match that checkout (install editable from
@@ -893,15 +901,15 @@ bash "$REPO_ROOT/src/hyperloom/inference_optimizer/assets/install.sh"
 ```
 
 If install repeatedly fails while building GEAK / `mini-swe-agent` with
-missing files such as `src/minisweagent/...`, the workspace-shared GEAK
-mirror may be half-created (`.git` exists but `src/` is incomplete) or
-the filesystem may be showing stale metadata. Do not manually clone GEAK,
-delete only `build/`, or edit `source-mirrors/` in place. Stop any other
-installer using the same `$USER_DATA_PATH`, remove the entire
-`${HYPERLOOM_ROOT:-${USER_DATA_PATH:-/workspace/hyperloom}/runtime/source-mirrors}/geak`
-directory, then rerun the full install so `install.sh` owns the fresh
-clone. Multiple concurrent installs sharing one `$USER_DATA_PATH` also
-share `source-mirrors/`; avoid running them at the same time.
+missing files such as `src/minisweagent/...`, the GEAK checkout
+(`$GEAK_ROOT`, `${HYPERLOOM_CACHE_DIR:-$REPO_ROOT/.cache}/GEAK@<sha>`) may
+be half-created (`.git` exists but `src/` is incomplete) or the filesystem
+may be showing stale metadata. Do not manually clone GEAK, delete only
+`build/`, or edit the checkout in place. Stop any other installer using the
+same cache directory, remove the entire `$GEAK_ROOT` directory, then rerun
+the full install so `install.sh` owns the fresh clone. Multiple concurrent
+installs sharing one cache directory also share the checkout; avoid running
+them at the same time.
 
 In sandboxes where `/workspace/hyperloom` is unwritable, override the
 **workspace root** with `USER_DATA_PATH` (not the per-session subdir):
@@ -1007,8 +1015,8 @@ Operator server flags have one supported CLI entry point:
 `INFERENCE_OPTIMIZER_SERVER_ARGS`, and YAML materialization routes it into
 `EXTRA_VLLM_ARGS` / `EXTRA_SGLANG_ARGS` / `EXTRA_ATOM_ARGS` for baseline,
 profile, explore, and sweep. Explicit `--max-model-len` / `$MAX_MODEL_LEN`
-wins over auto `ISL+OSL+headroom`. A comma `$CONC` value such as
-`4,16,128` is accepted for compatibility; baseline uses the first value.
+wins over auto `ISL+OSL+headroom`. `$CONC` is one integer: a comma list such as
+`4,16,128` stops the launch with `EnvValueError`.
 Native AgentX uses `HYPERLOOM_AGENTX=1` with the ordinary workload flags, or `--benchmark-config` for an AgentX workload YAML. Hyperloom archives the resolved workload as `benchmark.yaml`; CONC is fixed per session, so start a separate session to measure another concurrency.
 
 For server-less PyTorch workloads (`custom` and `xdit`), optimize the declared
@@ -1040,9 +1048,10 @@ audit.
 
 ### Workload-contract reuse (baseline → explore/sweep)
 
-`baseline` materializes its YAML once with the operator's process env
-(`CONC` / `ISL` / `OSL` / `TP` / `MAX_MODEL_LEN` / `PRECISION`
-/ `ROCR_VISIBLE_DEVICES` + adaptive `NUM_PROMPTS` / `NUM_WARMUPS`), saves it
+`baseline` materializes its YAML once with the session's recorded workload
+(`CONC` / `ISL` / `OSL` / `TP` / `MAX_MODEL_LEN` / `PRECISION` from the session state;
+changing them in the environment mid-session changes nothing) plus `ROCR_VISIBLE_DEVICES` and adaptive
+`NUM_PROMPTS` / `NUM_WARMUPS`, saves it
 as `baseline_config.with_envs.yaml`, and forwards the path as
 `task.params["config_path"]` to every `explore` / `sweep` task — so variants
 benchmark the **same workload baseline ran** (without it they'd fall back to
@@ -1057,7 +1066,7 @@ A session is single-framework. Pick `sglang` (default), `vllm`, or
 ```bash
 python3 -m hyperloom optimize --framework vllm --model "$MODEL_PATH" --max-hours 2
 FRAMEWORK=vllm python3 -m hyperloom optimize --model "$MODEL_PATH" --max-hours 2
-python3 -m hyperloom optimize --framework atom --model "$MODEL_PATH" --max-hours 2  # IR-8 single-node only
+python3 -m hyperloom optimize --framework atom --model "$MODEL_PATH" --max-hours 2
 ```
 
 Resolution order: `--framework` > `$FRAMEWORK` > `sglang` (default).
@@ -1094,8 +1103,7 @@ Mixing frameworks in a single session is not supported; the CLI
 locks `$FRAMEWORK` for the run. Resume re-reads `$FRAMEWORK` from the
 shell — set it when you resume a non-default session.
 
-**`--framework atom` specifics (IR-8):** single-node only
-(`--nodes>=2` fails fast). Shipped configs `baseline_atom.yaml` /
+**`--framework atom` specifics (IR-8):** shipped configs `baseline_atom.yaml` /
 `profile_atom.yaml`; a profile round passes atom
 `--torch-profiler-dir`, and the trace digest reads the resulting
 `*.pt.trace.json.gz` unchanged. atom source roots (`/app/ATOM/atom/`)
@@ -1139,8 +1147,7 @@ full env-var set, and `docs/reference/session-breakdown.md` for the emitted
 ## GPU Type
 
 Every start and resume reads the GPUs with `amd-smi static`, else `rocm-smi`,
-else torch's `gcnArchName`; a multi-node session reads a remote node's the same
-way. When the cards the visible-device masks leave are not one kind (same arch,
+else torch's `gcnArchName`. When the cards the visible-device masks leave are not one kind (same arch,
 compute units and memory), the launch warns, listing each kind, and takes the
 first. That card's arch and facts decide everything that depends
 on the hardware: the default launch row, FP4 quantization, roofline peaks
@@ -1167,7 +1174,7 @@ session has no label and its base launch is refused: pass `--gpu-type`.
 The base launch is resolved for the label: a recipe serves only the board it
 was tuned on (an `mi350x` launch does not serve an `mi355x`); to borrow one,
 write it as a launch script and pass `--reference-script`. Its point is chosen
-for `--nodes` × `--gpus-per-node` (default 8) GPUs. Every framework launches on
+for `--gpus-per-node` (default 8) GPUs. Every framework launches on
 every board; where no recipe serves, the default table's row for the card's
 arch runs, or the framework's fallback row (`--trust-remote-code` only, with a
 warning) for an arch the table has no row for.
@@ -1436,11 +1443,9 @@ explicit operator decision; no background process relaunches the optimizer.
 
 Three exceptions:
 
-- **`--nodes` must be re-passed for a multi-node resume**, together with
-  `--mn-backend` / `--gpus-per-node` if they were set and the
-  `HYPERLOOM_MN_EXT_*` hand-off. The cluster hand-off is resolved from argv before
-  `state.json` is read, so omitting these flags on a `--nodes >= 2` resume
-  benchmarks against the wrong endpoint.
+- The workload (`--tp`, `--ep`, `--conc`, `--isl`, `--osl`, `--max-model-len`,
+  `--precision`, or an `--extra-env` pin of one of them) cannot change: a resume
+  passing another value than the session's exits 2. Start a fresh session instead.
 - `--reference-script` is fixed at launch — the base launch is frozen as
   `base_launch.json` once, so re-passing it on a resume does nothing. Start a fresh
   session to change the reference.

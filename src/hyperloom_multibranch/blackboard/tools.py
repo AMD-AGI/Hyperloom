@@ -103,7 +103,7 @@ FOCUS_BRANCHES = 5
 FOCUS_HISTORY_TITLE = (
     "Earlier branches on this focus, newest first: start where they ended. Before your first test, write in your "
     "branch log what your angle tries that theirs did not, or which reopen_if your head now meets; with neither, "
-    "take another of the session's directions:"
+    "choose another direction:"
 )
 SETTINGS_TITLE = (
     "Settings this session has not tried (a draw of each family's commit odds x the gain within reach / the cost "

@@ -223,10 +223,13 @@ def _check_runs_on_inference_suite(spec: MeasurementSpec) -> None:
 
 
 def _check_cards_free(ctx: _Context, visible: list[int]) -> None:
-    """No process holds a visible card yet, and the card's memory is free.
+    """No process holds a visible card yet.
 
-    The process list says who holds a card, so it goes first: a card that is held fails as ``foreign_process_on_card``,
-    naming the process, and only a card whose memory is taken by something it does not list fails as a start failure.
+    The card watch's process list says who holds a card, so it goes first: a card that is held fails as
+    ``foreign_process_on_card``, naming the process. :func:`_check_vram_free` then applies the shared busy rule
+    (:func:`hyperloom.common.rocm_smi.vram_busy`): a card the kernel lists a process with more than 1 GiB resident on
+    fails as a start failure. VRAM that no listed process holds does not fail a card the kernel's list names: that list
+    is host-wide, so such memory is the driver's own reservation, not another test's.
     """
     if not visible:
         ctx.notes.append(f"{ROCR_VISIBLE_DEVICES_ENV} names no card; the cards were not checked for other processes")
@@ -236,8 +239,9 @@ def _check_cards_free(ctx: _Context, visible: list[int]) -> None:
 
 
 def _check_vram_free(ctx: _Context, visible: list[int]) -> None:
-    """A visible GPU that still holds memory once the last test's server had time to release it is not free for the
-    test."""
+    """A visible GPU that is still busy by :func:`hyperloom.common.rocm_smi.vram_busy` once the last test's server had
+    time to release it is not free for the test: the kernel lists a process with more than 1 GiB resident on it, or,
+    for a card that list does not name, its used VRAM is above 1% of the card and 1 GiB."""
     busy = hardware.released_gpus(visible)
     if busy is None:
         ctx.notes.append("GPU memory use could not be read; the visible GPUs were not checked for free memory")

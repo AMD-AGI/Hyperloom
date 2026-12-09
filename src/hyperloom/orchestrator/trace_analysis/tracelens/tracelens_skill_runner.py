@@ -38,7 +38,7 @@ from hyperloom.common.codex_session import (
 )
 from hyperloom_common.llm import llm_config
 from hyperloom.common.deepseek_task import DeepSeekTaskRequest
-from hyperloom_common.llm.llm_config import DEFAULT_CLAUDE_MODEL, DEFAULT_CODEX_MODEL, claude_sdk_env_options
+from hyperloom_common.llm.llm_config import claude_sdk_env_options
 from .._capture_shapes import discover_capture_folder
 from ._literal_utils import LITERAL_EVAL_ERRORS as _LITERAL_EVAL_ERRORS
 from ._literal_utils import safe_literal_eval as _safe_literal_eval
@@ -711,9 +711,8 @@ async def run_tracelens_skill(
             session (floored at 60s, matching the other TraceLens subprocess
             timeouts); the Claude path bounds each SDK message by a
             stream-idle timeout instead.
-        model (str | None): Optional model override. Defaults to
-            :data:`DEFAULT_CLAUDE_MODEL` on the Claude SDK path, or ``$CODEX_MODEL`` /
-            :data:`DEFAULT_CODEX_MODEL` on the Codex SDK path. The DeepSeek
+        model (str | None): Optional model override. Defaults to the backend's
+            model (:func:`llm_config.resolve_forge_llm_model`). The DeepSeek
             Harness path ignores it: the harness session owns its model.
         sdk (SdkEntryPoints): Optional injected query factory, options class
             and Codex turn entry point (used by tests); the query factory and
@@ -756,7 +755,7 @@ async def run_tracelens_skill(
         return _skill_result(run, runner="deepseek", label="DeepSeek", raw_text=result.text, error=result.error)
 
     if runner == llm_config.AGENT_BACKEND_CODEX and (sdk.codex_turn_runner is not None or no_injected_sdk):
-        codex_model = resolved_model or (os.environ.get("CODEX_MODEL") or "").strip() or DEFAULT_CODEX_MODEL
+        codex_model = resolved_model or llm_config.resolve_forge_llm_model(llm_config.AGENT_BACKEND_CODEX)
         return await _run_tracelens_skill_codex(
             run,
             CodexTurnRequest(prompt, timeout_sec=timeout_sec),
@@ -772,7 +771,7 @@ async def run_tracelens_skill(
         os.environ.setdefault("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
         os.environ.setdefault("DISABLE_AUTOUPDATER", "1")
 
-    resolved_model = resolved_model or DEFAULT_CLAUDE_MODEL
+    resolved_model = resolved_model or llm_config.resolve_forge_llm_model(llm_config.AGENT_BACKEND_CLAUDE)
     idle_timeout = _resolve_stream_idle_timeout_sec()
     bounds = _StreamIdleBounds(idle_timeout, _resolve_tool_idle_timeout_sec(idle_timeout))
     kwargs = _claude_skill_options(run, resolved_model, bounds)

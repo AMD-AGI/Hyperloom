@@ -157,7 +157,7 @@ def _collect_runtime_server_args(state: Any, *, arm: str | None = None) -> str:
 
 
 def _runtime_gpu_type(state: Any) -> str:
-    return str(getattr(state, "gpu_type", "") or os.environ.get("TARGET_GPU_TYPE", ""))
+    return str(getattr(state, "gpu_type", "") or os.environ.get("GPU_TYPE", ""))
 
 
 def resolve_runtime_workload(

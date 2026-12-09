@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import stat
 import sys
 import tempfile
@@ -18,9 +19,10 @@ from hyperloom.common.agent_isolation import HOST_LAYER_ENV
 from hyperloom.hosted import entry, host_info
 from hyperloom.hosted.host_info import Var
 from hyperloom.hosted.tests.test_campaign import FULL, MINIMAL
+from hyperloom.hosted.tests.test_host_info import SECRET_VARS
 
 INSTALL_REAL = Path(entry.INSTALL_SCRIPT)
-_SECRETS = {name: f"sentinel-secret-{index}" for index, name in enumerate(host_info.SECRET_VARS)}
+_SECRETS = {name: f"sentinel-secret-{index}" for index, name in enumerate(SECRET_VARS)}
 _IMAGE = "registry.example/sglang:v0.5.4-rocm"
 
 
@@ -74,8 +76,8 @@ def run(tmp_path, monkeypatch):
     installer.write_text("#!/bin/bash\necho stub installer ran\n")
     monkeypatch.setattr(entry, "INSTALL_SCRIPT", installer)  # the real installer is never run by a unit test
     handed = Exec()
-    monkeypatch.setattr(entry.shutil, "which", lambda name: "/usr/bin/" + name)
-    monkeypatch.setattr(entry.os, "execvp", handed)
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/" + name)
+    monkeypatch.setattr(os, "execvp", handed)
     probed: list[object] = []
     monkeypatch.setattr(agent_isolation, "bwrap_probe", lambda path: probed.append(path))
     inject()
@@ -146,7 +148,7 @@ def test_the_installer_runs_before_the_exec_without_host_secrets(run):
 
 
 def test_without_its_command_the_run_is_final_with_return_code_2(run, monkeypatch):
-    monkeypatch.setattr(entry.shutil, "which", lambda name: None)
+    monkeypatch.setattr(shutil, "which", lambda name: None)
     assert entry.main(["run"]) == 2
     written = _exit(run)
     assert (written["final"], written["returncode"]) == (True, 2) and "hyperloom-multibranch" in written["error"]
@@ -156,7 +158,7 @@ def test_a_command_that_cannot_start_is_final_with_return_code_2(run, monkeypatc
     def refuse(file, argv):
         raise PermissionError(13, "Permission denied")
 
-    monkeypatch.setattr(entry.os, "execvp", refuse)
+    monkeypatch.setattr(os, "execvp", refuse)
     assert entry.main(["run"]) == 2
     assert _exit(run)["error"] == "could not start hyperloom-multibranch: Permission denied"
 

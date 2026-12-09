@@ -46,7 +46,6 @@ from hyperloom_multibranch.specialist.agent_onboard import cli_onboard
 from hyperloom_multibranch.specialist.agent_session import AgentCommand, AgentSetup
 from hyperloom_multibranch.specialist.backends import dsh_cli
 from hyperloom_multibranch.specialist.backends.dsh import MODULE as DSH_CLI
-from hyperloom_multibranch.specialist.directions import DIRECTIONS
 from hyperloom_multibranch.specialist.judging import NOTICE, Judging
 from hyperloom_multibranch.specialist.model_sessions import SESSION_DIR, model_sessions
 from hyperloom_multibranch.specialist.prompts import RoleWorkload, role_prompt
@@ -202,7 +201,6 @@ async def test_a_model_backed_specialist_lands_a_source_change_through_the_sessi
     workspace = await _lands_a_source_change(tmp_path, monkeypatch, command, {"PATH": os.environ.get("PATH", "")})
 
     seen = (workspace / "seen-0.txt").read_text()
-    assert seen.startswith(f"Your branch's direction, to work on first:\n{DIRECTIONS[0]}")
     assert "Startup brief:\nleads: a larger max_num_seqs" in seen and f"Your branch: {BRANCH}," in seen
 
 

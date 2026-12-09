@@ -20,7 +20,35 @@ hyperloom-multibranch run --model /models/Llama-3-8B --framework vllm --gpu-type
   --workload inferencex --tp 2 --conc 16 --isl 1024 --osl 512 --precision fp8 --max-hours 6
 ```
 
-The session directory is created under `USER_DATA_PATH` and its path is printed when it starts.
+The session directory is created under `USER_DATA_PATH` and its path is printed when it starts, followed by the
+launch line a launcher reads (see [Launcher contract](#launcher-contract)).
+
+## Starting a session with `hyperloom run`
+
+`hyperloom run` starts the same session with the same options, with one default changed: **it opens one branch, where
+`hyperloom-multibranch run` opens four.** The same command line therefore gives a different session under each
+name; pass `--max-branches N` to either for the same one.
+
+```bash
+hyperloom run --model /models/Llama-3-8B --framework vllm --gpu-type mi355x \
+  --workload inferencex --tp 2 --conc 16 --isl 1024 --osl 512 --precision fp8 --max-hours 6
+```
+
+- **One branch:** the only branch runs as many tests at once as fit at TP. A new branch opens only after it is
+  stopped, so there is rarely a second branch to fork from or to repair. `--specialist-prompt` and
+  `--autonomous-agent` each take a branch: more than one of them in total is a usage error unless `--max-branches`
+  makes room.
+- **Resume and finish:** `hyperloom run --resume SESSION_DIR` and `hyperloom final-only SESSION_DIR` are
+  `hyperloom-multibranch run --resume` and `final-only`. Either name continues or finishes a session the other
+  started, on the branch count its manifest holds.
+- **The command behind it:** `hyperloom run` and `hyperloom final-only` replace themselves with the
+  `hyperloom-multibranch` command installed beside the running interpreter, so the process an operator started is
+  the session's, and help and error messages are that command's. `hyperloom run` adds `--max-branches 1` to the
+  command line it hands over unless that line gives `--max-branches` or `--resume`, in any spelling
+  `hyperloom-multibranch` reads as one of them (`--max-b 2`, `--res=DIR`); `final-only` is handed over as given.
+  They exit 2, naming the command, when it is not installed.
+
+`hyperloom optimize` is unchanged and is not a multi-branch session.
 
 ## Environment
 
@@ -229,7 +257,7 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
   the base comes from the recipe sources. Every component agent is served the frozen base unless `--agent-launch`
   gives a launch file.
 - **Limits:** `--max-hours` (default 2, 0 for none), `--max-gpu-hours` and `--max-llm-usd` (0 for none),
-  `--max-branches` (default 4). A negative or non-finite limit is a usage error.
+  `--max-branches` (default 4; 1 under `hyperloom run`). A negative or non-finite limit is a usage error.
 - **Concurrency:** `--max-parallel-tests` (default: as many as fit at TP), `--max-k-per-branch` (default:
   `--max-parallel-tests`; the tests a specialist's branch runs at once when it opens, which the judge then lowers and
   raises branch by branch; the integration branch's K is bounded by `--max-parallel-tests`),
@@ -264,9 +292,21 @@ the profile and the root commit are the ones the first PRELUDE recorded.
   logs the old and the new id when it changes; a leg given none keeps the recorded id. The manifest is the one record
   of the id: the toolbox's `state.json` and `retest_view.json` do not carry it.
 - **Deadline:** the session's deadline moves by its downtime, the time between the last decision the earlier run
-  recorded and the resume. The new deadline is written to the manifest and recorded as a `resume` phase in
-  `MB-decisions.jsonl` with `ended`, `downtime_seconds` and `deadline`. GPU hours are not given back: the session
-  reads what it spent, before the stop included, from its blackboard.
+  recorded and the resume, and by `--extend-hours N` when it is given: N more hours, a positive number. The new
+  deadline is written to the manifest and recorded as a `resume` phase in `MB-decisions.jsonl` with `ended`,
+  `downtime_seconds`, `extended_seconds` (0 without `--extend-hours`) and `deadline`. A later resume starts from the
+  deadline the manifest then holds, so the hours of several resumes add up. `settings.max_hours` in the manifest
+  stays what the session was started with: the frontier policy and the budget the RSI archive records still follow
+  it, and the time the session has is `deadline` less `started_at`. GPU hours and LLM dollars are not given back: the
+  session reads what it spent, before the stop included, from its blackboard, and `--extend-hours` extends neither
+  `--max-gpu-hours` nor `--max-llm-usd`.
+- **Time left:** the resume logs one line with the deadline it had, the downtime and the extension that moved it, the
+  new deadline and the time that leaves. Without `--extend-hours` a resume has only what the session had left when it
+  stopped, and a WARNING says what that costs: with no more than FINAL keeps for its validation (the longest root
+  test and the CLOSE grace) the leg has no EXPLORE and goes straight to FINAL, and once the deadline has passed, as
+  for a session that ended `time_exhausted` before FINAL, the leg ends at once as `time_exhausted` again with no
+  FINAL. Give `--extend-hours`, or finish the session with `final-only`. The resumed leg starts on the integration
+  head with fresh branches, so the hours buy new exploration, not a continuation of the branches that were open.
 - **Hosted:** a session measured in a grant's sandboxes is resumed by a restart of its hosted run, not by
   `run --resume`. Its budget counts from the original start, for `--max-hours` as for `--max-gpu-hours`: the deadline
   stays the one the first start set and the `resume` phase records it with the downtime. Such a resume is refused when
@@ -283,11 +323,15 @@ the profile and the root commit are the ones the first PRELUDE recorded.
   `an earlier CLOSE of this session archived its search tree`. This holds for every later CLOSE of that session, a
   second `--resume` or a `final-only` included, and also when the earlier CLOSE's exports failed after it archived.
 - **Refusals (exit 2, nothing changed):** `SESSION_DIR` is not a directory or holds no session that ran; the session
-  was written by another tree than this one (the package version and commit `MB-manifest.json` records), is
-  still running, already chose in FINAL, failed in PRELUDE or recorded no baseline, was
+  was written by another tree than this one (the package version and commit `MB-manifest.json` records),
+  already chose in FINAL, failed in PRELUDE or recorded no baseline, was
   measured in a grant's sandboxes (`--measurement hosted`), was to stop once its map was made, or already spent the GPU
-  hours EXPLORE has under `--max-gpu-hours` (all of it less FINAL's share), which would send it straight to FINAL; or
-  any other `run` option is given beside `--resume`.
+  hours EXPLORE has under `--max-gpu-hours` (all of it less FINAL's share), which would send it straight to FINAL;
+  `--extend-hours` is given to a session started with `--max-hours 0`, which has no time limit to extend, is not a
+  positive number, or is given without `--resume`; or any `run` option other than `--extend-hours`, `-v` and
+  `--launch-info-file` is given beside `--resume`.
+- **Busy (exit 3, nothing changed):** the session is still running, or another run over it holds its lock; see
+  [Launcher contract](#launcher-contract).
 
 A session that cannot be resumed but stopped before FINAL can still be finished with `final-only SESSION_DIR`, by the
 tree that wrote it.
@@ -297,13 +341,16 @@ tree that wrote it.
 `run` (on by default; `--no-enable-conc-sweep`, hosted `multibranch.conc_sweep: false`, turns it off) sweeps the closed session's root and the commit
 FINAL chose once CLOSE has run, apart from `--max-hours` and `--max-gpu-hours`; `conc-sweep SESSION_DIR` runs the same
 sweep by hand, measured on this machine, and takes `--conc-sweep-concs` and `--conc-sweep-parallel` in place of the
-session's own. It runs only when FINAL chose a commit other than the root whose reproduction gained over the baseline.
+session's own. The commit FINAL chose is swept only when it is not the root and its reproduction gained over the
+baseline; when FINAL chose the root, chose nothing or chose a commit that did not gain, the root alone is swept, and
+the summary's `optimized` arm reads `{"commit": null, "points": [], "skip_reason": "no_optimization"}` with an
+empty `comparison`. A session that closed with no FINAL (no baseline) is not swept (`skipped`, `no_optimization`).
 The points are `--conc-sweep-concs C1,C2,...` when given (hosted: `multibranch.conc_sweep_concs`), else every
 concurrency the InferenceX recipe of the frozen base publishes for the workload, with `--conc` among them; a
 `--reference-script` base needs them given. Each point is seeded with the recipe's own launch at its concurrency
 (the nearest higher one the recipe publishes, else its highest), under what the commit changes of the session's
 launch, its request cap
-included even below its concurrency, as InferenceX measures it. The tests run a concurrency's baseline and commit point together, `--conc-sweep-parallel N` of them at
+included even below its concurrency, as InferenceX measures it. The tests run a concurrency's baseline and commit point together (where both arms run), `--conc-sweep-parallel N` of them at
 once (hosted: `multibranch.conc_sweep_parallel`; 2 by default, 1 for one at a time), within `--max-parallel-tests`.
 An AgentX point is a test of its own; an InferenceX arm is one sweep test over the points that launch alike, whose
 timeout scales with them. The tests are session measurements of the commits as they are: no accuracy and no checks.
@@ -311,7 +358,8 @@ timeout scales with them. The tests are session measurements of the commits as t
 The sweep logs its estimated length (each point priced as the session's longest root test) and, hosted, how long it
 has: a point that would end past the grant's tests' end is not started and reads `skipped_budget`. It writes
 `MB-reports/conc_sweep_summary.json`, `conc_sweep_raw.csv` and `conc_sweep_curve.png`, the summary after every test,
-with `status` `succeeded`, `partial`, `failed`, `skipped` or `cancelled` (a stop signal; the measured points stay), and
+with `status` `succeeded`, `partial`, `failed`, `skipped` or `cancelled` (a stop signal; the measured points stay;
+a root-only sweep is judged on its baseline points), and
 carries the summary each time as `conc_sweep_summary` in `MB-reports/session_breakdown.json`; its header adds the image the tests ran (`run_image`) beside the base's. A base frozen before it recorded its per-concurrency
 launches is skipped (`no_source_launches`) until they are backfilled (see the single-lineage
 [optimize guide](optimize.md#sweep-concurrency-after-the-session)). A
@@ -329,7 +377,57 @@ sweep, start another such run on the same session, which measures only the point
 same run takes over the lock its earlier start left in the session. The runner source is cloned per commit
 (`MB-runner-source/<sha>`), so a run of newer code than the session's measures with its own.
 
-## Exit codes
+## Launcher contract
 
-0 when the session ran its course, a spent budget included; 1 when it failed or was stopped, or the environment kept
-it from starting; 2 on a usage error.
+A launcher that starts a session detached (`setsid nohup ... &`) is not its parent. `run`, `run --resume`,
+`final-only` and `conc-sweep` tell it which process serves which session, with the keys `hyperloom optimize` uses
+(see [Launcher contract](../reference/operations.md#launcher-contract) in the operations reference).
+
+### Launch line
+
+stdout carries the session directory on a line of its own, then one line
+
+```text
+HYPERLOOM_LAUNCH event=launch pid=... session_dir=... session_id=... run_log=... manifest=... gpu_type=... framework=... model=...
+```
+
+with shell-quoted values. `--launch-info-file PATH` writes the same keys to `PATH` as JSON, creates its parent
+directory and adds a stdout line `Launch info file: PATH`. `hosted run` takes no options, so it prints the launch
+line only, once for each session it runs: a restart that closes an earlier session before starting a new one prints
+two.
+
+| Key | Value |
+|---|---|
+| `event` | `launch`, for a new session and for a run over an existing one alike |
+| `pid` | The scheduler process: the one that printed the line |
+| `session_dir` | The session directory, `MB-<UTC>-<id>` |
+| `session_id` | The name of that directory |
+| `run_log` | `MB-logs/MB-scheduler.log` in the session directory, the scheduler's own log |
+| `manifest` | `MB-manifest.json` in the session directory |
+| `gpu_type`, `framework`, `model` | The session's workload: `--gpu-type`, `--framework` and `--model`, from the manifest for a run over an existing session |
+
+- **When:** a new session prints the line as soon as its directory exists, before anything is measured and before
+  the scheduler writes `MB-manifest.json`, so the file `manifest` names appears a moment later. A run over an
+  existing session prints it once it holds the session's lock; a run that is refused prints none and leaves
+  `PATH` untouched.
+- **How it ended:** the line says where the session is, not how it went. Read the stop reason from
+  `MB-reports/MB-report.json` in `session_dir`; a session with no report whose `pid` is gone was killed.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | The session ran its course, a spent budget included |
+| 1 | The session failed or was stopped, or the environment kept it from starting |
+| 2 | A usage error |
+| 3 | Another process holds the session |
+
+Exit 3 is what `run --resume`, `final-only` and `conc-sweep` return, having changed nothing, when another run holds
+the session's lock file `MB-final-only.lock`: a `run --resume`, a `final-only`, a `conc-sweep`, or the sweep a
+session runs after its CLOSE. `run --resume` and `final-only` return it too when a process the session recorded is
+still running on this machine. stderr names the lock file or the processes. Stop that run or wait for it to end,
+then start the command again.
+
+A lock file outlives a holder that was killed, so exit 3 does not prove that something is still running: the file
+holds the pid of the process that took it, and when that process is gone, delete the file. A session that ran on a
+machine that is gone records processes of another environment, which do not keep it busy.

@@ -11,7 +11,6 @@ import subprocess
 import threading
 from pathlib import Path
 from typing import Any
-from unittest import mock
 
 import pytest
 import yaml
@@ -21,7 +20,6 @@ from hyperloom.contracts.measurement import AccuracyValue, AttachmentRef
 from hyperloom.measure import log_causes
 from hyperloom.measure import local
 from hyperloom.measure.local import LocalMeasurementBackend, TestCallRefused
-from hyperloom.measure.points import AMBIENT_SHAPE_ENVS
 from hyperloom.measure.repro import read_verdict
 from hyperloom.measure.returncodes import HOSTED_INFRA_FAILURE_RC
 from hyperloom.measure.runner.rounds import rounds_document
@@ -68,7 +66,6 @@ class _Grid:
         self.answers: dict[str, VariantResult] = {}
         self.env_seen: list[dict[str, str | None]] = []
         self.configs: list[dict[str, Any]] = []  # what each call's point held while it ran: a copy is gone after
-        self.shapes: list[dict[str, str]] = []  # the round's shape run_grid would read from the environment
         self.datasets: list[str | None] = []  # the prompt dataset it would read there
 
     def result(self, name: str, **kwargs: Any) -> VariantResult:
@@ -87,7 +84,6 @@ class _Grid:
     async def __call__(self, **kwargs: Any) -> list[VariantResult]:
         self.calls.append(kwargs)
         self.configs.append(yaml.safe_load(Path(kwargs["recipe"].base_yaml_path).read_text()))
-        self.shapes.append({key: os.environ[key] for key in AMBIENT_SHAPE_ENVS if key in os.environ})
         self.datasets.append(os.environ.get("DATASET_PATH"))
         self.env_seen.append(
             {
@@ -96,7 +92,6 @@ class _Grid:
                     "INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR",
                     "INFERENCEX_PATH",
                     "HL_TEST_FLAG",
-                    "PROFILE_EXTRA_BODY",
                 )
             }
         )
@@ -722,7 +717,7 @@ def test_a_graded_test_without_a_warmup_boots_in_its_measured_round_and_evaluate
 @pytest.mark.parametrize("plan", [None, 1])
 def test_an_agentx_test_is_measured_once_with_no_warmup_round_before_it(monkeypatch, grid, tmp_path, held, plan):
     """An AgentX replay is long and stable and warms its own client inside the round: one round, whatever the plan."""
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_RUN_GRID_WARMUP", "1")
+    monkeypatch.setattr(local, "run_grid_warmup_enabled", lambda: True)
     _Server(monkeypatch, eligible=held)
     point = _agentx_point(tmp_path, monkeypatch)
 
@@ -750,7 +745,7 @@ def test_a_graded_test_on_a_framework_that_cannot_hold_a_server_evaluates_in_its
 
 
 def test_the_default_warmup_of_run_grid_decides_for_a_graded_test_that_states_none(grid, server, tmp_path, monkeypatch):
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_RUN_GRID_WARMUP", "1")
+    monkeypatch.setattr(local, "run_grid_warmup_enabled", lambda: True)
     _graded_answers(grid)
 
     _run(_graded_call(tmp_path, rounds=RoundPlan(warmup_rounds=None)))
@@ -1007,21 +1002,16 @@ def _lifecycle(call: dict[str, Any]) -> dict[str, Any] | None:
 BOOT_ENVS = {"RUN_EVAL": "false", "NUM_PROMPTS": "1"}
 
 
-def _envs_handed_to_the_round(grid: _Grid, tmp_path: Path, call: dict[str, Any]) -> dict[str, Any]:
+def _envs_handed_to_the_round(tmp_path: Path, call: dict[str, Any]) -> dict[str, Any]:
     """The ``benchmark.envs`` ``run_grid`` makes of one recorded call: its own layering of the point and the recipe's
-    base variables over the round's shape the process environment held while the call ran."""
+    base variables."""
     from hyperloom.orchestrator.actions.executors.grid._grid_runner import _build_variant_yaml
 
-    shape = grid.shapes[next(index for index, recorded in enumerate(grid.calls) if recorded is call)]
-    with mock.patch.dict(os.environ):
-        for key in AMBIENT_SHAPE_ENVS:
-            os.environ.pop(key, None)
-        os.environ.update(shape)
-        candidate = _build_variant_yaml(
-            call["recipe"],
-            call["grid"][0],
-            output_subdir=tmp_path / "candidates" / str(len(list((tmp_path / "candidates").glob("*")))),
-        )
+    candidate = _build_variant_yaml(
+        call["recipe"],
+        call["grid"][0],
+        output_subdir=tmp_path / "candidates" / str(len(list((tmp_path / "candidates").glob("*")))),
+    )
     return yaml.safe_load(candidate.read_text())["benchmark"]["envs"]
 
 
@@ -1077,15 +1067,15 @@ def test_the_boot_of_a_sweep_arm_does_not_evaluate_and_asks_one_request_and_no_b
         {"RUN_EVAL": "true", "EVAL_ONLY": "true"},
     ]
     assert [Path(p).read_text() for p in call.points] == points, "the points are the ones the call was accepted on"
-    envs = _envs_handed_to_the_round(grid, tmp_path, boots[0])
+    envs = _envs_handed_to_the_round(tmp_path, boots[0])
     assert (envs["RUN_EVAL"], envs["NUM_PROMPTS"]) == ("false", "1")
     assert "HYPERLOOM_RUN_PHASE" not in envs and envs["CONC"] == 8
     assert envs["NUM_WARMUPS"] == 8, "a variable outside the reuse check is the point's own"
     for level, round_ in zip((8, 4, 2, 8), measured, strict=True):
-        envs = _envs_handed_to_the_round(grid, tmp_path, round_)
+        envs = _envs_handed_to_the_round(tmp_path, round_)
         assert (envs["NUM_PROMPTS"], envs["NUM_WARMUPS"], envs["CONC"]) == (level * 10, min(level, 8), level)
         assert "HYPERLOOM_RUN_PHASE" not in envs
-    assert [_envs_handed_to_the_round(grid, tmp_path, c)["RUN_EVAL"] for c in measured] == [
+    assert [_envs_handed_to_the_round(tmp_path, c)["RUN_EVAL"] for c in measured] == [
         "false",
         "false",
         "false",
@@ -1384,10 +1374,8 @@ def _agentx_point(tmp_path, monkeypatch, conc: int = 4, **launch_envs: str) -> P
 # --- profile test -------------------------------------------------------------------------------------------------
 
 
-def _profile_point(directory: Path, *, profile: object = "1", enabled: bool = True, body: str | None = None) -> Path:
+def _profile_point(directory: Path, *, profile: object = "1", enabled: bool = True) -> Path:
     envs: dict[str, object] = {"TP": 1, "CONC": 4, "RUN_EVAL": "false"}
-    if body is not None:
-        envs["PROFILE_EXTRA_BODY"] = body
     if profile is not None:
         envs["PROFILE"] = profile
     config = {"benchmark": {"framework": "sglang", "envs": envs, "profiler": {"torch_profiler": {"enabled": enabled}}}}
@@ -1415,18 +1403,6 @@ def test_a_profile_test_is_one_profiled_round_with_no_warmup_before_it(grid, tmp
     assert [v.name for v in kwargs["grid"]] == ["test"]
     assert kwargs["launch"].warmup_before_measure is False, "a profiled round is not a statistic: no warmup before it"
     assert outcome.returncode == 0 and [r.phase for r in outcome.rounds] == ["measure"]
-
-
-def test_a_profile_test_puts_the_points_start_profile_body_in_the_process_environment(grid, tmp_path, monkeypatch):
-    """The benchmark client reads PROFILE_EXTRA_BODY from its own environment; the point's envs never reach it."""
-    monkeypatch.delenv("PROFILE_EXTRA_BODY", raising=False)
-    _with_trace(grid)
-    body = '{"start_step": 320, "num_steps": 128, "profile_by_stage": false}'
-
-    _run(_call(tmp_path, _profile_point(tmp_path, body=body), kind="profile"))
-
-    assert [seen["PROFILE_EXTRA_BODY"] for seen in grid.env_seen] == [body]
-    assert "PROFILE_EXTRA_BODY" not in os.environ, "the test's environment is put back afterwards"
 
 
 def test_a_test_that_does_not_profile_leaves_the_checkout_as_upstream_ships_it(grid, tmp_path):

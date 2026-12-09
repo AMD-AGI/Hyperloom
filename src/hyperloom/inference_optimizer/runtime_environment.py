@@ -7,10 +7,9 @@ from __future__ import annotations
 
 import logging
 import os
-import re
 from typing import Any
 
-from hyperloom.common.env_safety import BLOCKED_CHILD_ENV_NAMES
+from hyperloom.common.env_safety import is_allowed_variant_env_key
 from hyperloom.common.overlay import is_safe_path_entry
 
 log = logging.getLogger(__name__)
@@ -28,10 +27,6 @@ def prepend_launch_path(envs: dict[str, Any], var: str, *entries: str) -> None:
     base = envs[var] if var in envs else os.environ.get(var)
     parts = [*entries, *str(base or "").strip().split(os.pathsep)]
     envs[var] = os.pathsep.join(dict.fromkeys(part for part in parts if part))
-
-
-# Reserved keys carried by dedicated override fields; never accepted via runtime_env.
-_RUNTIME_ENV_RESERVED: frozenset[str] = frozenset({"PATH", "PYTHONPATH", "LD_LIBRARY_PATH"})
 
 
 def apply_runtime_override(envs: dict[str, str], override: dict[str, Any]) -> None:
@@ -59,11 +54,8 @@ def apply_runtime_override(envs: dict[str, str], override: dict[str, Any]) -> No
     if isinstance(_runtime_env, dict):
         for raw_k, raw_v in _runtime_env.items():
             key = str(raw_k)
-            if (
-                not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key)
-                or key in BLOCKED_CHILD_ENV_NAMES
-                or key in _RUNTIME_ENV_RESERVED
-            ):
+            # The search paths come only through their own prefix fields above.
+            if not is_allowed_variant_env_key(key):
                 log.warning("apply_runtime_override: dropping unsafe runtime_env key %r", key)
                 continue
             envs[key] = str(raw_v)

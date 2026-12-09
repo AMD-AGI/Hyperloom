@@ -315,11 +315,9 @@ When a profile's API retries run out, its startup check runs again at the next
 iteration boundary: the search keeps the profile if the check passes and
 switches to an available one if it fails.
 
-A profile without a gateway of its own borrows the other configured one: Codex
-uses the `ANTHROPIC_*` line with `/v1` appended, and Claude uses the `OPENAI_*`
-line without its trailing `/v1`. This works only on a gateway that serves both
-protocols, and the startup check decides. Set the provider's own variables when
-your gateway routes them differently.
+Each profile reaches only its own provider's gateway: Codex the `OPENAI_*`
+line and Claude the `ANTHROPIC_*` one. A profile whose line is not configured
+fails its startup check and is unavailable.
 
 The result's `agent_relay` field and the `relay_*` events in
 `forge_experiments/events.jsonl` record the active profile, the availability of

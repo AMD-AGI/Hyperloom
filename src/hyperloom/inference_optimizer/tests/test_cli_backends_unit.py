@@ -21,8 +21,6 @@ def _clear_provider_env(monkeypatch) -> None:
         "ANTHROPIC_API_KEY",
         "ANTHROPIC_AUTH_TOKEN",
         "_".join(("CLAUDE", "CODE", "OAUTH", "TOKEN")),
-        "DEEPSEEK_BASE_URL",
-        "DEEPSEEK_API_KEY",
         "LLM_GATEWAY_KEY",
     ):
         monkeypatch.delenv(key, raising=False)

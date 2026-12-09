@@ -10,7 +10,6 @@ import importlib
 import importlib.util
 import inspect
 import logging
-import os
 import re
 import subprocess
 from dataclasses import dataclass
@@ -202,9 +201,6 @@ def _model_search_dirs(framework: str, framework_root: str) -> list[Path]:
 
 def _vendor_priority() -> tuple[str, ...]:
     """Accelerator sub-package preference for per-vendor model forks."""
-    override = os.environ.get("FORGE_FUSION_VENDOR", "").strip().lower()
-    if override:
-        return (override,)
     try:
         import torch
 

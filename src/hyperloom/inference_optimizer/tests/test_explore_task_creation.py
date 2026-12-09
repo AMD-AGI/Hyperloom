@@ -32,6 +32,13 @@ class _BareSharedState:
     explore_search: dict = field(default_factory=dict)
     macro_cycle: int = 0
     specialist_rounds: list = field(default_factory=list)
+    # The workload contract the explore prefilter's signature digests.
+    benchmark_mode: str = ""
+    conc: int = 0
+    isl: int = 0
+    osl: int = 0
+    precision: str = ""
+    tp: int = 0
 
     def save(self, _session_dir: Path | None) -> None:
         self.save_count += 1

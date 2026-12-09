@@ -7,9 +7,10 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 from pathlib import Path
 from typing import Any
+
+from hyperloom_common.tunableop import place_device_tables
 
 from .base import BaseTuner, TuneResult
 from ..utils import TUNER_ENV_VARS, run_subprocess
@@ -81,60 +82,6 @@ def count_tunableop_result_lines(text: str) -> int:
     return sum(1 for line in text.splitlines() if _is_tunableop_result_line(line))
 
 
-def _generate_candidate_sitecustomize() -> str:
-    """The ``sitecustomize`` that loads a TunableOp candidate into the processes of a server.
-
-    It runs in every Python process the server starts, and most of those never use the GPU. Any call into
-    ``torch.cuda.tunable`` opens the GPU device without setting ``torch.cuda.is_initialized()``, which is what a
-    framework asks before it forks: vLLM then forks its engine from a process that already holds the device, and
-    serves slower for it than with no candidate at all. So the hook checks what it can without the GPU and queues the
-    load for the moment its process initializes CUDA; a process that never does loads nothing.
-    """
-    return (
-        "import os\n"
-        "from pathlib import Path\n\n"
-        "_mode = os.environ.get('HL_TUNABLEOP_MODE', '').strip().lower()\n"
-        "_file = os.environ.get('HL_TUNABLEOP_FILE', '').strip() or os.environ.get('PYTORCH_TUNABLEOP_FILENAME', '').strip()\n"
-        "_verbose = os.environ.get('HL_TUNABLEOP_VERBOSE', '').strip().lower() in {'1', 'true', 'yes', 'on'}\n\n\n"
-        "def _fail(exc):\n"
-        "    if _verbose:\n"
-        "        print(f'HL_TUNABLEOP_READ_FAILED {type(exc).__name__}: {exc}', flush=True)\n"
-        "    raise SystemExit(f'HL_TUNABLEOP_READ_FAILED {type(exc).__name__}: {exc}') from exc\n\n\n"
-        "def _load_candidate():\n"
-        "    import torch\n"
-        "    _t = torch.cuda.tunable\n"
-        "    try:\n"
-        "        _t.enable(True)\n"
-        "        _t.tuning_enable(False)\n"
-        "        _t.record_untuned_enable(False)\n"
-        "        if hasattr(_t, 'set_filename'):\n"
-        "            _t.set_filename(_file)\n"
-        "        _t.read_file(_file)\n"
-        "    except Exception as exc:\n"
-        "        _fail(exc)\n\n\n"
-        "if _mode == 'candidate':\n"
-        "    try:\n"
-        "        if not _file:\n"
-        "            raise RuntimeError('HL_TUNABLEOP_FILE or PYTORCH_TUNABLEOP_FILENAME is required in candidate mode')\n"
-        "        if not Path(_file).is_file():\n"
-        "            raise FileNotFoundError(f'TunableOp candidate file not found: {_file}')\n"
-        "        import torch\n"
-        "        if not hasattr(torch.cuda.tunable, 'read_file'):\n"
-        "            raise RuntimeError('torch.cuda.tunable.read_file unavailable; cannot load TunableOp candidate')\n"
-        "        torch.cuda._lazy_call(_load_candidate)\n"
-        "    except Exception as exc:\n"
-        "        _fail(exc)\n"
-    )
-
-
-def _candidate_pythonpath(site_dir: Path) -> str:
-    # Hyperloom currently starts Forge with the same base environment that is later used for E2E validation, then
-    # applies recommended_env as an override.
-    site = str(site_dir)
-    existing = os.environ.get("PYTHONPATH", "").strip()
-    return site if not existing else os.pathsep.join([site, existing])
-
-
 _TUNABLEOP_SCRIPT_TEMPLATE = '''#!/usr/bin/env python3
 """Auto-generated PyTorch TunableOp offline tuning script."""
 
@@ -145,8 +92,8 @@ import sys
 import time
 import traceback
 
-os.environ.setdefault("CUDA_VISIBLE_DEVICES", "{gpu_id}")
-os.environ.setdefault("HIP_VISIBLE_DEVICES", "{gpu_id}")
+if "HIP_VISIBLE_DEVICES" not in os.environ and "CUDA_VISIBLE_DEVICES" not in os.environ:
+    os.environ["HIP_VISIBLE_DEVICES"] = "{gpu_id}"
 os.environ["PYTORCH_TUNABLEOP_ENABLED"] = "1"
 os.environ["PYTORCH_TUNABLEOP_TUNING"] = "1"
 os.environ["PYTORCH_TUNABLEOP_FILENAME"] = "{output_file}"
@@ -179,8 +126,7 @@ def main():
     try:
         # Use PyTorch's built-in file-based tuning. PyTorch builds differ:
         # older APIs accept (input, output), while current ROCm APIs accept
-        # input only and keep results in memory. Configure through Python APIs
-        # because some ROCm builds ignore PYTORCH_TUNABLEOP_* env vars.
+        # input only and keep results in memory. Configure through the Python API.
         tunable = torch.cuda.tunable
         tunable.enable(True)
         tunable.tuning_enable(True)
@@ -431,15 +377,10 @@ class VllmDenseTunableopTuner(BaseTuner):
 
         env_vars: dict[str, str] = {}
         if tuned_shapes > 0:
-            site_dir = self.work_dir / "runtime_sitecustomize"
-            site_dir.mkdir(parents=True, exist_ok=True)
-            (site_dir / "sitecustomize.py").write_text(_generate_candidate_sitecustomize(), encoding="utf-8")
-            env_vars = {
-                "PYTHONPATH": _candidate_pythonpath(site_dir),
-                "HL_TUNABLEOP_MODE": "candidate",
-                "HL_TUNABLEOP_FILE": str(output_file),
-                "PYTORCH_TUNABLEOP_FILENAME": str(output_file),
-            }
+            # PyTorch's own variables load the table in every process of the server, the engine's workers included,
+            # without touching the GPU before the framework forks; a process reads the copy of its device ordinal.
+            place_device_tables(output_file)
+            env_vars = {"PYTORCH_TUNABLEOP_ENABLED": "1", "PYTORCH_TUNABLEOP_TUNING": "0"}
 
         # TunableOp picks the fastest hipBLASLt/rocBLAS solution per shape but never times the untuned dispatch, so
         # there is no baseline to compare against and this tuner has no micro metrics to report at all.

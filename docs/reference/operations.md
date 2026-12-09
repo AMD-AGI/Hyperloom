@@ -116,10 +116,8 @@ Notes:
 
 * GEAK runs as a subprocess of the Coordinator
   (`orchestrator/phases/kernel_geak_dispatch.py`), not in a separate
-  kernel-agent process. A single-node session does not use Ray and does not
-  require Ray's Kubernetes operator. (Hosted Primus-Claw deployments do use
-  RayJob for multi-node scale-out; that is internal to the Primus-Claw control
-  plane.)
+  kernel-agent process. A session does not use Ray and does not
+  require Ray's Kubernetes operator.
 * Pin the pod to a single node with `nodeSelector` matching your AMD
   GPU labels; the session assigns GPUs from those visible in the pod.
 * Mount `USER_DATA_PATH` on a fast local SSD or NVMe (RWO). Network
@@ -156,7 +154,7 @@ Back up the following artifacts from each session.
 |-----------------------------------------|-------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------|
 | Session manifest + state                | `$SESSION_DIR/manifest.json`,<br>`$SESSION_DIR/state.json`        | Until the session ends; not normally needed afterwards.                                                  |
 | `session_breakdown.json` (downstream contract) | `$SESSION_DIR/`<br>`session_breakdown.json`                | Permanent. This is the canonical record consumed by downstream dashboards and notebooks.                 |
-| Local knowledge root                    | `${KNOWLEDGE_LOCAL_ROOT:-$USER_DATA_PATH/knowledge}` (otherwise `~/.cache/hyperloom/knowledge`) | Permanent. Backup before cleanup of `USER_DATA_PATH`. |
+| Local knowledge root                    | `${KNOWLEDGE_LOCAL_ROOT:-$USER_DATA_PATH/knowledge}` (otherwise `${XDG_CACHE_HOME:-~/.cache}/hyperloom/knowledge`) | Permanent. Backup before cleanup of `USER_DATA_PATH`. |
 | Kernel-opt attempts                     | `$SESSION_DIR/kernel-agent/`<br>`runs/<session_id>/`<br>`optimization_attempts.jsonl` | 14 days unless an attempt was promoted; keep promoted attempts permanently.          |
 | Per-attempt artifacts (full)            | `$SESSION_DIR/kernel-agent/`<br>`runs/<session_id>/`<br>`{logs,results,verification}/` | 7–14 days. Cold-archive only if you need full reproducibility.                    |
 
@@ -198,7 +196,8 @@ or the split Anthropic/OpenAI credentials.
 
 ## Launcher contract
 
-Launchers can rely on these outputs of `hyperloom optimize`.
+Launchers can rely on these outputs of `hyperloom optimize`. `hyperloom-multibranch` gives the same launch line,
+`--launch-info-file` and exit codes 0 to 3; [what differs](#multi-branch-sessions) is listed below.
 
 ### Exit codes
 
@@ -218,11 +217,23 @@ rebuild fails, and 2 on invalid arguments or when a `--confirm-stopped` / `--con
 Once the session directory exists, stdout carries one line
 
 ```text
-HYPERLOOM_LAUNCH event=launch pid=... session_dir=... session_id=... run_log=... manifest=... gpu_type=... framework=... model=...
+HYPERLOOM_LAUNCH event=launch pid=... session_dir=... session_id=... run_log= manifest=... gpu_type=... framework=... model=...
 ```
 
-with shell-quoted values, and `--launch-info-file PATH` writes the same keys as JSON. A skipped quantization prelude prints a line starting
+with shell-quoted values (`run_log` is empty), and `--launch-info-file PATH` writes the same keys as JSON. A skipped quantization prelude prints a line starting
 with `QUANTIZATION_SKIPPED:`.
+
+### Multi-branch sessions
+
+`hyperloom-multibranch run`, `run --resume`, `final-only` and `conc-sweep` print the same line with the same keys and
+take `--launch-info-file`. What differs from `hyperloom optimize`:
+
+- `manifest` names `MB-manifest.json`, which a new session writes a moment after the line is printed, and `run_log`
+  names the scheduler's log `MB-logs/MB-scheduler.log`; `session_id` is the name of the session directory.
+- Exit code 3 also covers a session that is still running, not only a held lock file.
+- There is no exit code 4: a multi-branch session has no quantization prelude.
+
+See [Launcher contract](../how-to/run-multibranch.md#launcher-contract) in the multi-branch guide.
 
 ---
 

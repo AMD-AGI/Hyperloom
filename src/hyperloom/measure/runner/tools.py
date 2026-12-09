@@ -34,6 +34,7 @@ from pathlib import Path
 from hyperloom_common.shared_storage import make_shared_dirs
 from inference_suite import (
     CLIENT_FILE,
+    INFERENCEX_REPO,
     NormalisedManifest,
     StagingError,
     normalised_manifest,
@@ -55,7 +56,6 @@ __all__ = [
 
 log = logging.getLogger(__name__)
 
-INFERENCEX_REPO = "https://github.com/SemiAnalysisAI/InferenceX.git"
 _COMMIT = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 _FETCH_TIMEOUT_SEC = 900
 #: How long a test waits for the store before it goes to ``INFERENCEX_REPO`` or upstream: the store is on the runner
