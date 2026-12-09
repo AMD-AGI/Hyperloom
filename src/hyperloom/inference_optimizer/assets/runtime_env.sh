@@ -54,7 +54,7 @@ _runtime_env_read_quoted_value() {
 
 # Which workspace a run uses, and so which kernel-agent.env.sh it gets, follows one rule, kept here: install.sh sets
 # its paths through runtime_env_forget_stale_workspace and runtime_env_derive_runtime_paths, and the documented source
-# line and the slurm job ask runtime_env_kernel_agent_env_path for the file install.sh wrote. Preflight does not call
+# line asks runtime_env_kernel_agent_env_path for the file install.sh wrote. Preflight does not call
 # this file: cli/preflight_env.py mirrors the rule in Python (_workspace_selection, _kernel_agent_env_candidate), and
 # test_install_session_paths.py holds both to the same answer.
 #
@@ -209,7 +209,7 @@ runtime_env_remove_legacy_kernel_agent_env() {
 # a link, that its group and others cannot write, and read only as a regular file of this account's, not a link, that
 # its group and others cannot write. This is that rule's one owner: install.sh's writers call it with `write` (which
 # makes the directory 0700 when missing; the file itself is renamed into place), and runtime_env_kernel_agent_env_path,
-# behind the documented source line and the slurm job, calls it to read. A reader also refuses a directory or file that
+# behind the documented source line, calls it to read. A reader also refuses a directory or file that
 # does not exist: a path printed for it could be created by another account before the caller sources it. Preflight
 # reads the file in Python (_kernel_agent_env_problem in cli/preflight_env.py, with the same words);
 # test_install_session_paths.py holds every reader to the same refusals. Status 1 and why on stderr, naming the entry,
@@ -595,11 +595,14 @@ runtime_env_dotenv_lent() {
 # _load_dotenv_fallback in cli/preflight_env.py.
 load_dotenv_no_clobber() {
   DOTENV_LOADED_COUNT=0
+  # shellcheck disable=SC2034 # read by install.sh after its top-level load
+  DOTENV_LOADED_KEYS=""
   # shellcheck disable=SC2034 # read by install.sh preflight_load_dotenv
   DOTENV_SKIPPED_CREDENTIAL_COUNT=0
   DOTENV_REFUSED_KEYS=""
   [ -f "$REPO_ROOT/.env" ] || return 0
   local loaded=0 skipped=0 authoritative=0 readonly_root=0 caller_root=0 skip_credentials=0 not_private refused=""
+  local loaded_keys=""
   not_private="$(runtime_env_dotenv_not_private "$REPO_ROOT/.env")"
   [ -z "$not_private" ] || skip_credentials=1
   [ "${HYPERLOOM_DOTENV_CREDENTIALS:-}" != kernel-agent-env ] || skip_credentials=1
@@ -670,10 +673,13 @@ load_dotenv_no_clobber() {
       if [ -z "${!key+x}" ] || { [ "$pass" = mode ] && [ -z "${!key}" ]; }; then
         export "$key=$value" || return 1
         loaded=$((loaded + 1))
+        [[ " $loaded_keys " == *" $key "* ]] || loaded_keys+="${loaded_keys:+ }$key"
       fi
     done < "$REPO_ROOT/.env"
   done
   DOTENV_LOADED_COUNT="$loaded"
+  # shellcheck disable=SC2034 # read by install.sh after its top-level load
+  DOTENV_LOADED_KEYS="$loaded_keys"
   # shellcheck disable=SC2034 # read by install.sh preflight_load_dotenv
   DOTENV_SKIPPED_CREDENTIAL_COUNT="$skipped"
   # shellcheck disable=SC2034 # for the caller; the warning below names them too

@@ -39,10 +39,6 @@ def print_lineup_banners(args: argparse.Namespace, *, no_kernel: bool, no_framew
         )
     else:
         print("Research scout  : DISABLED (--no-research-scout)")
-    if bool(getattr(args, "target_advisory", True)):
-        print("Target advisory : ENABLED (External target gap injected into prompts; advisory-only)")
-    else:
-        print("Target advisory : DISABLED (--no-target-advisory)")
     if bool(getattr(args, "recipe_sediment", True)):
         print("Recipe sediment : ENABLED (KEEP/REVERT provenance written to persistent recipe)")
     else:

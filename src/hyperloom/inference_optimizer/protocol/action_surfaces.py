@@ -80,7 +80,6 @@ COORDINATOR_INTERNAL_ACTIONS: frozenset[str] = frozenset(
 
 # Actions rendered in the Orchestration prompt for full kernel-enabled runs.
 FULL_ENABLED_ACTIONS: tuple[str, ...] = (
-    "target_analysis",
     "baseline",
     "roofline",
     "explore",
@@ -94,7 +93,6 @@ FULL_ENABLED_ACTIONS: tuple[str, ...] = (
 
 # Prompt-visible actions for --no-kernel runs.
 NO_KERNEL_AGENT_ENABLED_ACTIONS: tuple[str, ...] = (
-    "target_analysis",
     "baseline",
     "explore",
     "specialist",
@@ -299,21 +297,6 @@ ACTION_CATALOGUE: Mapping[str, ActionMetadata] = MappingProxyType(
             description=(
                 "Dispatch an LLM specialist on research_lane; reads KB / PR feed for knowledge-domain tags, may write "
                 "worktree patches, emits one specialist_done intent."
-            ),
-        ),
-        "target_analysis": ActionMetadata(
-            name="target_analysis",
-            family="prep",
-            pipeline_phase="prep",
-            expected_gain_pct=(0.0, 0.0),
-            accuracy_risk=0.0,
-            crash_risk=0.0,
-            typical_runtime_min=0.1,
-            lease_ttl_sec=60,
-            description=(
-                "Runs first in PRELUDE, before baseline; always writes target_analysis/target_baseline.json. With "
-                "--compare-against-gpu set, fetches InferenceX reference; otherwise writes a "
-                "'no_target_gpu_configured' marker. Advisory only."
             ),
         ),
     }

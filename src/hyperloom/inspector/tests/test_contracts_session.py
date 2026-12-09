@@ -250,19 +250,6 @@ def test_a_started_session_is_found_from_the_workspace(tmp_path: Path, monkeypat
     assert found == session, contract_message("paths.make_session_dir / SESSION_FILES", "cli.py", f"found {found}")
 
 
-def test_artifact_index_leaves_out_private_session_dirs(tmp_path: Path) -> None:
-    from hyperloom.inference_optimizer.session import paths
-    from hyperloom.inspector import artifacts
-
-    session = producers.new_session(tmp_path)
-    archive = paths.archive_root(session)
-    archive.mkdir(parents=True)
-    (archive / "package.tar").write_text("x", encoding="utf-8")
-    listed = [a["path"] for a in artifacts.index(session, {})]
-    private = [p for p in listed if p.split("/", 1)[0] in paths.PRIVATE_SESSION_SUBDIRS]
-    assert not private, contract_message("paths.PRIVATE_SESSION_SUBDIRS", "artifacts.py", f"served: {private}")
-
-
 def test_agent_resource_readings_are_not_an_agent() -> None:
     from hyperloom.inference_optimizer.session.session_paths import RESOURCES_RELATIVE_PATH
     from hyperloom.inspector import graph
@@ -297,7 +284,6 @@ _NODE_OF_KIND = {
     "roofline": "exec:roofline",
     "session_breakdown": "exec:session_breakdown",
     "specialist": "spec:specialist",
-    "target_analysis": "exec:target_analysis",
 }
 
 
@@ -434,7 +420,7 @@ def test_state_json_written_by_shared_state_drives_the_summary(tmp_path: Path) -
     state = producers.new_state(model_name="m")
     producers.record_phase(state, "BASELINE", "start", 1000.0)
     producers.record_phase(state, "EXPLORE", "baseline measured", 2000.0)
-    state.record_specialist_round({"task_id": "t1", "domain": "d", "reason": "r", "summary": "s", "proposals_total": 1})
+    producers.record_specialist_round(state, "t1", {"domain": "d", "reason": "r", "summary": "s", "proposal_set": [{}]})
     state.save(session)
     summary = producers.watch(session).summary_at(0)
     history = summary["phase_history"]
@@ -443,7 +429,9 @@ def test_state_json_written_by_shared_state_drives_the_summary(tmp_path: Path) -
     )
     rounds = summary["specialist_rounds"]
     assert rounds[0]["task_id"] == "t1" and rounds[0]["completed_at"], contract_message(
-        "_PhaseStateMixin.record_specialist_round", "derive.py (state_summary)", rounds
+        "SpecialistDispatchCollaborator.build_specialist_round_entry / SharedState.record_specialist_round",
+        "derive.py (state_summary)",
+        rounds,
     )
 
 

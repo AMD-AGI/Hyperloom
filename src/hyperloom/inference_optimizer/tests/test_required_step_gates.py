@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import pytest
@@ -17,7 +16,6 @@ from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
 
 from .conftest import seed_kernel_keep
 from hyperloom.inference_optimizer.session.paths import make_session_dir
-from hyperloom.inference_optimizer.session.session_paths import target_baseline_json
 
 
 @pytest.fixture
@@ -40,16 +38,8 @@ def _backends_full() -> dict[str, object]:
     }
 
 
-def _write_baseline_json(session_dir: Path) -> Path:
-    path = target_baseline_json(session_dir)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"status": "ok"}), encoding="utf-8")
-    return path
-
-
 def _seed_post_baseline(coord: Coordinator) -> None:
-    """Open every earlier gate (incl. the target_baseline.json marker) to isolate the gate under test."""
-    _write_baseline_json(coord.session_dir)
+    """Open every earlier gate to isolate the gate under test."""
     s = coord.shared_state
     s.baseline_tput = 100.0
     s.last_profile_trace = "/tmp/profile.tar.gz"

@@ -17,7 +17,7 @@ internal-only — do not set them by hand:
 
 Hyperloom also sets these for a process it starts (a KernelForge worker or rewrite driver,
 the multi-branch remote sandbox's launch script, a repro case, the measurement runner and its server, a session's
-agents and tools, the InferaSim workload template, a Slurm job script), which reads them back:
+agents and tools, the InferaSim workload template), which reads them back:
 `FORGE_AITER_CACHE_{OWNER_PID,ROOT}`, `FORGE_{CAMPAIGN,SESSION}_OWNER`, `FORGE_FUSION_FRAMEWORK_ROOT`,
 `FORGE_NPROC_PER_NODE`, `FORGE_NUMERICAL_REQUEST`,
 `KERNELFORGE_REWRITE_{BUILDER_SYMBOL,CANDIDATE_KERNEL,LOGICAL_OP,SOURCE_KERNEL}`,
@@ -27,7 +27,7 @@ agents and tools, the InferaSim workload template, a Slurm job script), which re
 `HYPERLOOM_BENCHMARK_CONFIG` (from `--benchmark-config`), `HYPERLOOM_RESOLVED_FRAMEWORK{,_PYTHON}`,
 `HYPERLOOM_SETUP_ENV_AUTHORITATIVE`, `HYPERLOOM_CLIENT_TOKENIZER_MODE`, `HYPERLOOM_CLAUDE_TURN_ID`,
 `HYPERLOOM_REAP_MARK`, `HYPERLOOM_SPECIALIST_MCP_TOKEN`, `INFERENCE_SUITE_CLIENT_ROOT`, `AGENTX_PHASE_WAIT_TIMEOUT_S`
-(held to the benchmark cap), `INFERASIM_{MODEL,TP,PP,EP}`, `HL_CONF_DIR`, `HYPERLOOM_SOURCE_{DIR,REF}`.
+(held to the benchmark cap), `INFERASIM_{MODEL,TP,PP,EP}`.
 
 If you find one of these in a log message, treat it as diagnostic
 detail rather than something you should tune.

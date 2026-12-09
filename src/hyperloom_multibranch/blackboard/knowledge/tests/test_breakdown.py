@@ -14,6 +14,7 @@ import pytest
 from hyperloom.contracts.measurement import BuildCharge, BuildPayment
 from hyperloom.contracts.recipe import LaunchConfig, Recipe
 from hyperloom.inference_optimizer.session.base_launch import write_base_launch
+from hyperloom.measure.pins import ImageSource
 from hyperloom.orchestrator.knowledge.remote_recipe.models import RemoteWriteResult
 from inference_suite import LaunchQuery, SourceSnapshot, resolve_base
 from inference_suite.contracts import BaseLaunch, Workload
@@ -251,7 +252,7 @@ def test_the_card_holds_count_each_lease_to_the_snapshot_and_total_them_by_branc
 
 
 def test_the_close_section_names_the_commit_final_selection_chose_and_how(snapshot: BlackboardSnapshot) -> None:
-    final = FinalRecipe("i1", FINAL_RECIPE, Path("files"), "output_tps")
+    final = FinalRecipe("i1", FINAL_RECIPE, Path("files"), "output_tps", ImageSource.DECLARED)
     selection = {"candidates": ["i1", "c1"], "chosen": "i1", "reason": "the integration head held its gain"}
 
     close = build_breakdown(snapshot, CloseOutcome(final=final, selection=selection))["close"]

@@ -273,6 +273,17 @@ def record_phase(state: Any, to_phase: str, reason: str, ts_unix: float) -> dict
     return machine.record_phase_transition(state, to_phase=to_phase, reason=reason, at=clock)
 
 
+def record_specialist_round(state: Any, task_id: str, done: dict) -> None:
+    """A finished specialist's ``specialist_rounds`` row, built from its done payload *done* by
+    ``SpecialistDispatchCollaborator.build_specialist_round_entry`` (which stamps ``completed_at`` and reads only
+    ``shared_state``) and recorded with ``SharedState.record_specialist_round``, as the dispatcher does."""
+    dispatch = Upstream("hyperloom.orchestrator.specialists.dispatch").SpecialistDispatchCollaborator
+    task = argparse.Namespace(task_id=task_id, params={})
+    host = argparse.Namespace(shared_state=state)
+    entry = dispatch.build_specialist_round_entry(host, task=task, done_payload=done, source=f"specialist:{task_id}")
+    state.record_specialist_round(entry)
+
+
 def promote_baseline(state: Any, result: dict) -> None:
     """A promoted baseline's run facts (its accuracy among them) recorded on *state* as the coordinator records them
     when the baseline lands (``BaselinePromotionMixin._promote_anchor_run_facts``, which reads only ``shared_state``)."""
