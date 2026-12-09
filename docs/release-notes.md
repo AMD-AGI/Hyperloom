@@ -22,6 +22,17 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **A resumed multi-branch session can be given more time.**
+  `hyperloom-multibranch run --resume SESSION_DIR --extend-hours N` moves the
+  session's deadline N hours later, on top of the time it was down; `resume`
+  phases in `MB-decisions.jsonl` carry `extended_seconds`, and the hours of
+  several resumes add up in the manifest's `deadline`. Before, a resume had
+  only the time the session had left when it stopped, so a session whose
+  deadline passed before FINAL could not explore again without a new session
+  and a new PRELUDE. Every resume now logs the deadline it runs up to and the
+  time that leaves, with a WARNING when that leaves EXPLORE no time. See
+  [Resuming a stopped session](how-to/run-multibranch.md#resuming-a-stopped-session).
+
 - **The global Experience KB is removed; each workspace keeps its local one.** **Breaking:** none was deployed.
   `HYPERLOOM_GLOBAL_KB_URL` / `_TOKEN` are not read; `experience_kb_service push`/`pull` and `hyperloom-kb`
   `push`/`pull`/`rebind`, with their service routes, export and log fields, are gone. The service is SQLite only
@@ -138,6 +149,18 @@ it.
 - **One knowledge-store configuration.** Hyperloom reads the store through KernelForge's `KnowledgeConfig`
   (`hyperloom.orchestrator.knowledge.config` is gone); a remote store without `KB_STORE_URL` / `KB_STORE_TOKEN` gets the
   same refusal, naming `GBRAIN_*`, everywhere. See [Upgrade](reference/upgrade.md).
+- **An idle 16 GB card is no longer reported busy.** `hyperloom check`, the
+  runner's hardware check and the GEAK hand-off now count a card busy when the
+  kernel lists a process with more than 1 GiB resident on it
+  (`/sys/class/kfd/kfd/proc/<pid>/vram_<gpu_id>`), the rule the inference
+  suite's GPU holder check applies. Before, they counted a card busy when
+  rocm-smi reported more than 1% of its VRAM used, and the driver's idle
+  reservation (519 MiB on a Radeon RX 9070 XT) is above 1% of a 16 GB card, so
+  `hyperloom check` exited BUSY and the GEAK hand-off was refused as
+  `gpus_busy_at_handoff` on an idle card. Where the kernel's list cannot be
+  read for a card, its used VRAM still decides, now above both 1% of the card
+  and 1 GiB. Where it can be read, VRAM no listed process holds (the driver's
+  own reservation) no longer makes the runner refuse the card at start.
 - **Multi-branch specialists are dealt no session directions.** A branch
   opened with no task starts from its brief and chooses its work from its
   head's evidence; a `--specialist-prompt` branch still opens on the text you
@@ -172,6 +195,22 @@ it.
   branches converged on the same two operators either way; no session on a
   checkout-built server and no scriptable session was compared. See
   [Upgrade](reference/upgrade.md).
+
+- **`hyperloom run` starts a multi-branch session, one branch by default.**
+  `hyperloom run` takes the options of `hyperloom-multibranch run`,
+  `--resume SESSION_DIR` included, and `hyperloom final-only SESSION_DIR` is
+  `hyperloom-multibranch final-only`. Until now no `hyperloom` command started
+  such a session on this machine. The one difference is the default of
+  `--max-branches`: 1 under `hyperloom run`, still 4 under
+  `hyperloom-multibranch run` and for a hosted spec that names none, so the
+  same command line gives a different session under each name. With one
+  branch a new branch opens only after the only one is stopped, and
+  `--specialist-prompt` and `--autonomous-agent` together may be given once
+  unless `--max-branches` makes room. Both commands replace themselves with
+  `hyperloom-multibranch`; `hyperloom run` adds `--max-branches 1` to the
+  command line it hands over unless that line gives `--max-branches` or
+  `--resume`. `hyperloom optimize` is unchanged. See
+  [Starting a session with `hyperloom run`](how-to/run-multibranch.md#starting-a-session-with-hyperloom-run).
 
 - **A conc sweep with no gaining commit sweeps the root alone.** When FINAL
   chose the root, chose nothing or chose a commit that did not gain, the sweep

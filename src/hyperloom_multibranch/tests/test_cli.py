@@ -110,7 +110,8 @@ from hyperloom_multibranch.scheduling.prelude import BASELINE_ESTABLISHED
 from hyperloom_multibranch.scheduling import review
 from hyperloom_multibranch.scheduling.layout import REVIEW_DIR, SessionLayout, create_session
 from hyperloom_multibranch.scheduling import lifecycle
-from hyperloom_multibranch.scheduling.resumption import PersistedRun, ResumeRefused, persisted_run
+from hyperloom_multibranch.scheduling import resumption
+from hyperloom_multibranch.scheduling.resumption import PersistedRun, ResumeDeadline, ResumeRefused, persisted_run
 from hyperloom_multibranch.scheduling.session_types import COMPLETED_REASONS, SessionOutcome
 from hyperloom_multibranch.rulegate.agentx import AgentXObjective
 from hyperloom_multibranch.rulegate.critic import CRITIC_MAX_TOKENS, CRITIC_TIMEOUT_SECONDS
@@ -1089,18 +1090,20 @@ def agent_cli(agent_binaries: None, monkeypatch: pytest.MonkeyPatch) -> list[Run
     def resume(
         persisted: PersistedRun,
         ready: cli.ReadySession,
-        until: float,
+        until: ResumeDeadline,
         grant: GrantEnd | None,
         announce: object = None,
     ) -> int:
         runs.append(persisted.settings)
-        RESUMED_TO.append(until)
+        RESUMED_TO.append(until.until)
+        EXTENDED_SECONDS.append(until.extended_seconds)
         EXPLORE_CAPS.append(None if grant is None else grant.explore_cap)
         return 0
 
     EXPLORE_CAPS.clear()
     FINISHED_AS_RESTART.clear()
     RESUMED_TO.clear()
+    EXTENDED_SECONDS.clear()
     monkeypatch.setattr(cli, "run_session", run_session)
     monkeypatch.setattr(cli, "final_only", final_only)
     monkeypatch.setattr(cli, "resume", resume)
@@ -1113,6 +1116,8 @@ EXPLORE_CAPS: list[ExploreCap | None] = []
 FINISHED_AS_RESTART: list[bool] = []
 #: The deadline of each resume :func:`agent_cli` noted.
 RESUMED_TO: list[float] = []
+#: The seconds ``--extend-hours`` gave each resume :func:`agent_cli` noted.
+EXTENDED_SECONDS: list[float] = []
 
 
 @pytest.mark.usefixtures("ready_environment")
@@ -1847,7 +1852,7 @@ def test_a_final_only_holds_the_session_against_a_second_run_and_releases_it(
         assert layout.final_only_lock.read_text(encoding="utf-8") == f"{os.getpid()}\n"
         before = _tree(layout.root)
         assert cli.final_only(run, ready) == cli.EXIT_BUSY
-        assert cli.resume(run, ready, 3600.0, None) == cli.EXIT_BUSY
+        assert cli.resume(run, ready, ResumeDeadline(3600.0), None) == cli.EXIT_BUSY
         assert cli.conc_sweep(layout, run.settings, ready) == cli.EXIT_BUSY
         assert _tree(layout.root) == before
         return 0
@@ -2046,12 +2051,92 @@ def test_a_resume_takes_no_other_run_option(
         cli.main(["run", "--resume", str(layout.root), "--tp", "2", "--max-hours", "3"])
 
     assert exc.value.code == cli.EXIT_USAGE
-    assert "no option but -v, --launch-info-file and --degraded-kb; given: tp, max_hours" in capsys.readouterr().err
-    beside = ["--tp", "2", "--launch-info-file", str(tmp_path / "launch.json"), "-v"]
+    assert "no other option but --extend-hours, -v, --launch-info-file and --degraded-kb; given: tp, max_hours" in (
+        capsys.readouterr().err
+    )
+    beside = ["--tp", "2", "--launch-info-file", str(tmp_path / "launch.json"), "-v", "--extend-hours", "1"]
     with pytest.raises(SystemExit):
         cli.main(["run", "--resume", str(layout.root), *beside])
     assert "; given: tp\n" in capsys.readouterr().err
     assert agent_cli == []
+
+
+@pytest.mark.parametrize(
+    ("argv", "error"),
+    [
+        (["--resume", "{session}", "--extend-hours", "0"], "expected a positive number of hours, got 0"),
+        (["--resume", "{session}", "--extend-hours", "-1"], "expected a positive number of hours, got -1"),
+        (["--resume", "{session}", "--extend-hours", "nan"], "expected a positive number of hours, got nan"),
+        ([*WORKLOAD_ARGS, "--extend-hours", "1"], "it is given beside --resume only"),
+    ],
+    ids=["zero", "negative", "not finite", "without --resume"],
+)
+@pytest.mark.usefixtures("ready_environment")
+def test_extend_hours_is_a_positive_number_of_hours_given_beside_resume(
+    argv: list[str], error: str, agent_cli: list[RunSettings], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    layout = _ended_before_final(tmp_path / "session")
+    before = _tree(layout.root)
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["run", *(arg.format(session=layout.root) for arg in argv)])
+
+    assert exc.value.code == cli.EXIT_USAGE
+    assert error in capsys.readouterr().err
+    assert agent_cli == [] and _tree(layout.root) == before
+
+
+@pytest.mark.usefixtures("ready_environment")
+def test_extend_hours_is_refused_for_a_session_with_no_time_limit(
+    agent_cli: list[RunSettings], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    layout = _ended_before_final(tmp_path / "session")
+    _manifest(layout, settings=encode(replace(_settings(), max_hours=0.0)))
+    before = _tree(layout.root)
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["run", "--resume", str(layout.root), "--extend-hours", "1"])
+
+    assert exc.value.code == cli.EXIT_USAGE
+    assert "has no time limit (--max-hours 0), so --extend-hours has nothing to extend" in capsys.readouterr().err
+    assert agent_cli == [] and _tree(layout.root) == before
+
+
+@pytest.mark.parametrize(
+    ("deadline", "extend", "warning"),
+    [
+        (3600.0, ["--extend-hours", "1.5"], None),
+        (30.0, [], "has no EXPLORE and goes straight to FINAL: give --extend-hours"),
+        (0.0, [], "ends at once as time_exhausted, with no EXPLORE and no FINAL: give --extend-hours"),
+    ],
+    ids=["extended", "left less than FINAL's reserve", "deadline passed"],
+)
+@pytest.mark.usefixtures("ready_environment")
+def test_a_resume_says_the_deadline_it_runs_up_to_and_warns_when_that_leaves_explore_no_time(
+    deadline: float,
+    extend: list[str],
+    warning: str | None,
+    agent_cli: list[RunSettings],
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    layout = _ended_before_final(tmp_path / "session")
+    _manifest(layout, deadline=deadline)
+
+    before = time.time()
+    with caplog.at_level(logging.INFO, logger=resumption.__name__):
+        assert cli.main(["run", "--resume", str(layout.root), *extend]) == 0
+
+    extended = 5400.0 if extend else 0.0
+    [until] = RESUMED_TO
+    assert deadline + extended + before <= until <= deadline + extended + time.time()
+    assert EXTENDED_SECONDS == [extended]
+    [summary, *warnings] = [record for record in caplog.records if record.name == resumption.__name__]
+    assert f"and {extended / 3600:.2f} h by --extend-hours, which leaves it {(deadline + extended) / 3600:.2f} h" in (
+        summary.getMessage()
+    )
+    assert [record.levelname for record in warnings] == ["WARNING"] * (warning is not None)
+    assert (warning or "") in "".join(record.getMessage() for record in warnings)
 
 
 def test_run_without_resume_still_requires_the_workload(capsys: pytest.CaptureFixture[str]) -> None:
@@ -2112,8 +2197,8 @@ def test_a_restart_leg_warns_its_conc_sweep_at_the_grants_tests_end(
     grant = GrantEnd(at=10_000.0)
 
     cli.final_only(persisted, None, restart=True, grant=grant)  # type: ignore[arg-type]
-    cli.resume(persisted, None, 3600.0, grant)  # type: ignore[arg-type]
-    cli.resume(persisted, None, 3600.0, None)  # type: ignore[arg-type]
+    cli.resume(persisted, None, ResumeDeadline(3600.0), grant)  # type: ignore[arg-type]
+    cli.resume(persisted, None, ResumeDeadline(3600.0), None)  # type: ignore[arg-type]
 
     assert ends == [grant.tests_end_by, grant.tests_end_by, None]
 
