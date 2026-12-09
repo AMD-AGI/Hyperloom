@@ -70,37 +70,31 @@ def test_artifact_path_jail(server, path):
     assert FAKE_KEY.encode() not in body
 
 
-_ARCHIVED = "archived secret"
-
-
 @pytest.fixture
 def archived(session_dir):
-    """The application-private ``archive`` with a file in it, and a link to that file from a served directory."""
+    """A session package an earlier release zipped into ``archive``, a secret stored in it uncompressed."""
+    import zipfile
+
     (session_dir / "archive").mkdir()
-    (session_dir / "archive" / "package.tar").write_text(_ARCHIVED, encoding="utf-8")
-    (session_dir / "runs" / "package.tar").symlink_to(session_dir / "archive" / "package.tar")
+    with zipfile.ZipFile(session_dir / "archive" / "package.zip", "w", compression=zipfile.ZIP_STORED) as z:
+        z.writestr(".env", f"ANTHROPIC_API_KEY={FAKE_KEY}\n")
     return session_dir
 
 
 @pytest.mark.parametrize(
     "query",
-    [
-        "/api/artifact?path=archive/package.tar",
-        "/api/artifact?path=runs/../archive/package.tar",
-        "/api/artifact?path=runs/package.tar",
-        "/api/diff?a=archive/package.tar&b=runs/specialist/t-scout/process.log",
-        "/api/diff?a=runs/specialist/t-scout/process.log&b=runs/package.tar",
-    ],
+    ["/api/artifact?path=archive/package.zip", "/api/diff?a=archive/package.zip&b=runs/specialist/t-scout/process.log"],
 )
-def test_the_private_archive_is_refused(archived, query):
+def test_an_archive_is_listed_but_its_bytes_are_never_served(archived, query):
     httpd = _start(archived)
     try:
         status, body, _ = _get(httpd, query)
         listed = json.loads(_get(httpd, "/api/artifacts")[1])["artifacts"]
     finally:
         _stop(httpd)
-    assert status == 403 and _ARCHIVED.encode() not in body
-    assert not [a["path"] for a in listed if "package.tar" in a["path"]]
+    assert FAKE_KEY.encode() not in body
+    assert status != 200 or json.loads(body)["mode"] == "meta"
+    assert [a["type"] for a in listed if a["path"] == "archive/package.zip"] == ["binary"]
 
 
 def test_foreign_host_header_is_refused(server):

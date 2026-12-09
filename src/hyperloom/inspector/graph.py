@@ -25,7 +25,6 @@ _SPECIALIST = "specialist"
 _RETRY_SUFFIX = re.compile(r"-[0-9]+$")
 
 _ROOT_PRODUCERS = {
-    "target_analysis": "exec:target_analysis",
     "kernel-agent": KERNEL_AGENT,
     "kernel-agent-workspace": KERNEL_AGENT,
     "research_hints.json": "spec:research_scout",

@@ -225,8 +225,8 @@ def coordinator_db(session_dir: Path) -> tuple[Path, str | None]:
 
 
 def resolve_inside(session_dir: Path, rel: str) -> Path | None:
-    """Resolve *rel* against the session dir; ``None`` if it escapes it, lands in a private subdirectory (``archive``)
-    or names a ``.env`` file. Links are followed first, so none leads out of it or into a private one."""
+    """Resolve *rel* against the session dir; ``None`` if it escapes it or names a ``.env`` file. Links are followed
+    first, so none leads out of it."""
     root = session_dir.resolve()
     try:
         target = (root / rel).resolve()
@@ -235,8 +235,6 @@ def resolve_inside(session_dir: Path, rel: str) -> Path | None:
     if root != target and root not in target.parents:
         return None
     if target.name.startswith(".env"):
-        return None
-    if target != root and target.relative_to(root).parts[0] in paths.PRIVATE_SESSION_SUBDIRS:
         return None
     return target
 

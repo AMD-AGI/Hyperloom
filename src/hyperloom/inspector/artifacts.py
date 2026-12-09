@@ -13,7 +13,6 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, BinaryIO
 
-from hyperloom.inference_optimizer.session import paths
 from hyperloom.inspector.collectors import resolve_inside
 from hyperloom.inspector.graph import producer_for
 from hyperloom.inspector.redact import redact, redact_lines, redact_text
@@ -70,7 +69,7 @@ _DEFAULT_MODE = {
 def classify(name: str) -> Kind:
     lower = name.lower()
     if ".trace.json" in lower or lower.endswith(
-        (".pt", ".gz", ".npz", ".bin", ".safetensors", ".db", ".db-wal", ".db-shm", ".sqlite")
+        (".pt", ".gz", ".tgz", ".tar", ".zip", ".npz", ".bin", ".safetensors", ".db", ".db-wal", ".db-shm", ".sqlite")
     ):
         return Kind.TRACE if ".trace.json" in lower else Kind.BINARY
     if lower.endswith(".jsonl"):
@@ -93,12 +92,11 @@ class ArtifactIndex(list):
 
 
 def index(session_dir: Path, task_nodes: dict[str, str]) -> ArtifactIndex:
-    """Every file below the session dir, up to ``MAX_FILES``, with type and producer; ``.env*``, the private
-    subdirectories (``archive``) and links that lead out of the session or into one of those never listed."""
+    """Every file below the session dir, up to ``MAX_FILES``, with type and producer; ``.env*`` and links that lead
+    out of the session never listed."""
     out = ArtifactIndex()
     for dirpath, dirs, files in os.walk(session_dir):
-        skip = _SKIP_DIRS.union(paths.PRIVATE_SESSION_SUBDIRS) if Path(dirpath) == Path(session_dir) else _SKIP_DIRS
-        dirs[:] = sorted(d for d in dirs if d not in skip and not d.startswith(".env"))
+        dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS and not d.startswith(".env"))
         for name in sorted(files):
             if name.startswith(".env"):
                 continue
