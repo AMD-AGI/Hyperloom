@@ -13,6 +13,7 @@ import subprocess
 import tempfile
 import time
 from collections.abc import Awaitable, Callable, Mapping
+from functools import partial
 from dataclasses import asdict, replace, dataclass, field
 from pathlib import Path
 
@@ -49,6 +50,7 @@ from hyperloom_multibranch.specialist import (
     worktree as worktree_module,
 )
 from hyperloom_multibranch.specialist.agent_onboarding import SHIM_DIR, AgentSandbox, CommandResult, OnboardingSetup
+from hyperloom_multibranch.specialist.component_agent import ResolvedLaunch
 from hyperloom_multibranch.specialist.agent_sandbox import LocalAgentSandbox
 from hyperloom_multibranch.specialist.agent_sessions import AgentSandboxes, LocalAgentSandboxes
 from hyperloom_multibranch.specialist.agent_spec import AgentSpec
@@ -192,12 +194,12 @@ def _given(agent: Agent | Component, prompt: str) -> Agent | Component:
     agent's own config is derived from that spec."""
 
     spec = json.loads(prompt[prompt.index("{\n") : prompt.index("\n}\n") + 2])
-    given = {name: value.format_map(spec["envs"]) for name, value in agent.envs.items()}
+    given = {name: value.format_map(spec["served_envs"]) for name, value in agent.envs.items()}
     if not isinstance(agent, Component) or agent.started is None:
         return replace(agent, envs=given)
     started = {
         **agent.started,
-        "server_env": {k: v.format_map(spec["envs"]) for k, v in agent.started["server_env"].items()},
+        "server_env": {k: v.format_map(spec["served_envs"]) for k, v in agent.started["server_env"].items()},
     }
     return replace(agent, envs=given, started=started)
 
@@ -287,6 +289,14 @@ class Rig:
         return self.blobs.get(change.add_patches[0].sha256).decode()
 
 
+def _on_base(base: ResolvedLaunch, launch: LaunchConfig) -> ResolvedLaunch:
+    """What a test of a session whose frozen base serves ``base`` starts its server with for a recipe of ``launch``,
+    standing in for the rendered point."""
+
+    args = " ".join(part for part in (base.server_flags, launch.server_args) if part)
+    return ResolvedLaunch(args, {**base.server_env, **launch.envs})
+
+
 async def _rig(
     tmp_path: Path,
     agent: Agent | Component = Agent(),
@@ -301,6 +311,7 @@ async def _rig(
     source: Path | None = None,
     least_run: float = 0.0,
     spec_fields: Mapping[str, object] | None = None,
+    base: ResolvedLaunch = ResolvedLaunch(),
     sandboxes: AgentSandboxes | None = None,
     laid_aiter: bool = False,
 ) -> Rig:
@@ -345,6 +356,7 @@ async def _rig(
         rig.repo,
         "vllm",
         spend_of,
+        partial(_on_base, base),
         sleep=sleep,
         clock=clock,
         least_run_seconds=least_run,
@@ -999,18 +1011,42 @@ async def test_an_agent_runs_on_a_lease_taken_once_for_its_branch_and_given_back
     assert rig.toolbox.released == ["L1", "L1"]
 
 
-async def test_an_agent_opened_on_a_recipe_kb_champion_starts_from_its_launch(tmp_path: Path) -> None:
+async def test_an_agent_opened_on_a_recipe_kb_champion_starts_from_its_launch_over_the_session_s_base(
+    tmp_path: Path,
+) -> None:
+    """The agent is served what a test serves the champion with: the session's base under the champion's launch."""
+
     champion = replace(
         ROOT, launch=LaunchConfig("--max-num-seqs 256 --kv-cache-dtype fp8_e4m3", {"SGLANG_USE_AITER": "1"})
     )
-    rig = await _rig(tmp_path, start=champion)
+    base = ResolvedLaunch("""--compilation-config '{"cudagraph_mode":"FULL"}'""", {"VLLM_ROCM_USE_AITER": "1"})
+    rig = await _rig(tmp_path, start=champion, base=base)
 
     await rig.session.preflight()
     await rig.session.stop()
 
     [prompt] = rig.sandbox.prompts
-    assert '"server_args": "--max-num-seqs 256 --kv-cache-dtype fp8_e4m3"' in prompt
-    assert '"SGLANG_USE_AITER": "1"' in prompt
+    spec = json.loads(prompt[prompt.index("{\n") : prompt.index("\n}\n") + 2])
+    assert spec["served_args"] == (
+        """--compilation-config '{"cudagraph_mode":"FULL"}' --max-num-seqs 256 --kv-cache-dtype fp8_e4m3"""
+    )
+    assert spec["served_envs"] == {"VLLM_ROCM_USE_AITER": "1", "SGLANG_USE_AITER": "1"}
+
+
+async def test_an_agent_s_whole_config_goes_in_as_what_it_changes_of_the_launch_it_was_served(tmp_path: Path) -> None:
+    """The agent runs the session's base and the root's launch as one config: the base's flags and variable it kept
+    as given stay out of the import, the flag it dropped is removed and the root's flag it changed goes in."""
+
+    base = ResolvedLaunch("--block-size 16 --enforce-eager", {"VLLM_ROCM_USE_AITER": "1"})
+    agent = Agent(
+        keeps=(256,), args="--block-size 16 --max-num-seqs {seqs}", envs={"VLLM_ROCM_USE_AITER": "1"},
+        config_source=CONFIG_SOURCE,
+    )  # fmt: skip
+    rig = await _rig(tmp_path, agent, base=base)
+
+    config = (await _imported(rig)).delta.config
+
+    assert (config.server_args, config.remove_args, config.envs) == ("--max-num-seqs 256", ("--enforce-eager",), {})
 
 
 def _spent(transcript: Path, message_id: str, output: int) -> None:
@@ -1969,7 +2005,7 @@ def test_another_account_of_the_group_resumes_a_branch_whose_files_a_first_leg_w
 
 def _spec_envs(rig: Rig) -> dict[str, str]:
     prompt = rig.sandbox.prompts[0]
-    return json.loads(prompt[prompt.index("{\n") : prompt.index("\n}\n") + 2])["envs"]
+    return json.loads(prompt[prompt.index("{\n") : prompt.index("\n}\n") + 2])["served_envs"]
 
 
 async def test_an_agent_opened_on_a_recipe_kb_champion_runs_with_its_tuned_rows_as_a_test_loads_them(

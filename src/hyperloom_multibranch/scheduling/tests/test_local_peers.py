@@ -33,7 +33,7 @@ from hyperloom.common import agent_isolation, codex_session
 from hyperloom.common.agent_isolation import BWRAP, NONE
 from hyperloom.common.env_safety import SPECIALIST_USER_ENV
 from hyperloom.contracts.measurement import AttachmentRef, Purpose, TestKind, TestRequest
-from hyperloom.contracts.recipe import Recipe, RecipeDelta
+from hyperloom.contracts.recipe import LaunchConfig, Recipe, RecipeDelta
 from hyperloom_common import bwrap as bwrap_module
 from hyperloom_common import gpu_card
 from hyperloom_common.amd_smi import AmdSmiError
@@ -149,6 +149,8 @@ from hyperloom_multibranch.specialist import model_sessions as model_sessions_mo
 from hyperloom_multibranch.specialist import worktree as worktree_module
 from hyperloom_multibranch.specialist.agent_session import AgentCommand, AgentSetup
 from hyperloom_multibranch.specialist.agent_sessions import LocalAgentSandboxes, RemoteAgentSandboxes
+from hyperloom_multibranch.specialist.agent_spec import AgentSpec
+from hyperloom_multibranch.specialist.component_agent import Served
 from hyperloom_multibranch.specialist.backends.claude import PROMPT_CACHE_TTL_ENV
 from hyperloom_multibranch.specialist.dev_sandbox import DEV_DIR, DevLeases
 from hyperloom_multibranch.specialist.directions import CHECKOUT_DIRECTIONS, DIRECTIONS, direction_name
@@ -1659,6 +1661,29 @@ async def test_the_agents_are_given_the_reviewed_dossier_the_run_names_and_none_
     assert dossiers == [dossier]
 
 
+async def test_the_agents_servers_start_with_what_a_test_of_the_session_serves(
+    built: _Built, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The agents are served what the session's canonical measurement renders for a recipe: the frozen base's
+    arguments among them."""
+
+    served: list[Served] = []
+
+    def agents(spec: AgentSpec, *args: object, **_: object) -> object:
+        served.append(args[5])  # type: ignore[arg-type]
+        return SimpleNamespace()
+
+    _agent_clients(monkeypatch)
+    monkeypatch.setattr(agent_sessions_module, "AgentSessions", agents)
+
+    model_backed_sessions(AgentCommand("claude", "claude"))(_with_agent(built.wiring))
+
+    [serve] = served
+    flags = serve(LaunchConfig("--chunked-prefill-size 4096")).server_flags.split()
+    base = [word for word in built.wiring.base.args.split() if word.startswith("--")]
+    assert base and set(base) <= set(flags) and "--chunked-prefill-size" in flags
+
+
 def _agentx_base() -> BaseLaunch:
     """An AgentX base frozen at the workload's topology, its client env naming the corpus the replay reads."""
 
@@ -1758,6 +1783,7 @@ def _specialist_setup(
         native={},
         agent_sandboxes=None,
         base=BASE,
+        measurement=None,
     )
     model_backed_sessions(AgentCommand(backend, backend))(wiring)
     [setup] = built
@@ -1887,6 +1913,7 @@ async def test_the_specialists_are_told_of_and_give_back_the_dev_sandboxes_the_s
             native={},
             agent_sandboxes=None,
             base=BASE,
+            measurement=None,
         )
         model_backed_sessions(AgentCommand("claude", "claude"))(wiring)
 
@@ -2030,6 +2057,7 @@ def _source_wiring(tmp_path: Path, source: str, native: Mapping[str, object]) ->
         native=native,
         agent_sandboxes=None,
         base=BASE,
+        measurement=None,
     )
 
 

@@ -13,6 +13,7 @@ from hyperloom.contracts.recipe import (
     LaunchConfig,
     PatchRef,
     Recipe,
+    RecipeDelta,
     apply,
 )
 from hyperloom.measure.compile import COMPONENT_LAYOUTS, LocalBlobStore, PackageBase, apply_patch_stack
@@ -35,6 +36,7 @@ from hyperloom_multibranch.repo.git_repo import GitExperimentRepo
 from hyperloom_multibranch.specialist import agent_import
 from hyperloom_multibranch.specialist.agent_import import SourceIncrement
 from hyperloom_multibranch.specialist.agent_manifest import ConfigSource
+from hyperloom_multibranch.specialist.component_agent import ResolvedLaunch
 from hyperloom_multibranch.specialist import worktree as worktree_module
 from hyperloom_multibranch.specialist.worktree import BranchWorktree, SourceBase, Upstream
 
@@ -82,6 +84,85 @@ def _started(launch: LaunchConfig, seq: int = 1, patch: str = "", summary: str =
     return KeptChange(seq, patch, launch.server_args, dict(launch.envs), summary)
 
 
+#: The launch an agent of a session with no base is served: its start commit's.
+ROOT_SERVED = ResolvedLaunch(ROOT.launch.server_args, ROOT.launch.envs)
+#: The recipe a branch starts on, and the launch its agent is served: the session's base with that recipe over it, as
+#: the shell line an agent launches, its JSON value quoted.
+START_LAUNCH = LaunchConfig("--mem-fraction-static 0.8", {"SGLANG_A": "1"})
+SPECULATIVE = """--speculative-config '{"method":"EAGLE","steps":3}'"""
+SERVED = ResolvedLaunch(
+    f"--tp 1 --chunked-prefill-size 8192 {SPECULATIVE} --mem-fraction-static 0.8",
+    {"SGLANG_USE_AITER": "1", "SGLANG_A": "1"},
+)
+
+
+async def _whole_config_imported(served: str, runs: str, envs: dict[str, str]) -> RecipeDelta | None:
+    """The import of the whole config of an agent started on :data:`START_LAUNCH` as :data:`SERVED`, that runs with
+    its served arguments, ``served`` in them replaced by ``runs``, and with its served environment, ``envs`` over it."""
+
+    assert served in SERVED.server_flags
+    source = ConfigSource("agent/config.json", "server_flags", "server_env")
+    state = {"server_flags": SERVED.server_flags.replace(served, runs), "server_env": {**SERVED.server_env, **envs}}
+    start = Recipe(ROOT.base_image_digest, launch=START_LAUNCH, components=ROOT.components)
+
+    kept = read_kept_change(_started(START_LAUNCH), state, source, SERVED)
+    return await import_delta(kept, root=start, head=start, components=("sglang",), stores=_stores(Store()))
+
+
+def _start_after(delta: RecipeDelta | None) -> LaunchConfig:
+    assert delta is not None
+    return apply(Recipe(ROOT.base_image_digest, launch=START_LAUNCH, components=ROOT.components), delta).launch
+
+
+async def test_a_whole_config_imports_only_what_it_changes_of_the_launch_the_agent_was_served() -> None:
+    """The agent's whole config is the base's launch with the start recipe's laid over it: only the flag and the
+    variable it changed go into the recipe, none of the base's it kept as given."""
+
+    delta = await _whole_config_imported(
+        "--chunked-prefill-size 8192", "--chunked-prefill-size 4096", {"SGLANG_USE_AITER": "0"}
+    )
+
+    assert _start_after(delta) == LaunchConfig(
+        "--mem-fraction-static 0.8 --chunked-prefill-size 4096", {"SGLANG_A": "1", "SGLANG_USE_AITER": "0"}
+    )
+
+
+async def test_a_whole_config_without_a_flag_of_the_base_removes_it() -> None:
+    delta = await _whole_config_imported(f" {SPECULATIVE}", "", {})
+
+    assert _start_after(delta) == LaunchConfig(
+        "--mem-fraction-static 0.8", {"SGLANG_A": "1"}, ("--speculative-config",)
+    )
+
+
+@pytest.mark.parametrize(
+    ("served", "runs"),
+    [
+        (SPECULATIVE, """--speculative-config '{"method": "EAGLE", "steps": 3}'"""),
+        ("--chunked-prefill-size 8192", "--chunked-prefill-size=8192"),
+        (SPECULATIVE, """--speculative_config={"method":"EAGLE","steps":3}"""),
+    ],
+    ids=["spaced JSON", "one word", "another spelling, unquoted"],
+)
+async def test_a_whole_config_that_writes_a_served_flag_otherwise_changes_nothing(served: str, runs: str) -> None:
+    assert await _whole_config_imported(served, runs, {}) is None
+
+
+def test_what_of_a_whole_config_no_recipe_can_carry_is_named() -> None:
+    """A base flag a variable the agent sets needs off is removed, and a base variable the agent runs without, which a
+    recipe cannot unset, is named as still served."""
+
+    served = ResolvedLaunch(f"{SERVED.server_flags} {REPLAYSSM}", SERVED.server_env)
+    source = ConfigSource("agent/config.json", "server_flags", "server_env")
+    state = {"server_flags": served.server_flags, "server_env": {"SGLANG_A": "1", MONOKERNEL: "1"}}
+
+    kept = read_kept_change(_started(START_LAUNCH), state, source, served)
+
+    assert (kept.removed, kept.disabled) == ((REPLAYSSM,), {REPLAYSSM: f"{MONOKERNEL}=1"})
+    assert kept.still_served == {"SGLANG_USE_AITER": "1"}
+    assert len(kept.launch_warnings) == 2 and "SGLANG_USE_AITER=1" in kept.launch_warnings[1]
+
+
 def _patches(recipe: Recipe) -> tuple[PatchRef, ...]:
     [component] = recipe.components
     return component.patches
@@ -121,7 +202,7 @@ def test_a_keep_reads_the_agent_s_config_through_its_config_source() -> None:
     source = ConfigSource("agent/config.json", "server_flags", "server_env")
     state = {"server_flags": "--tp 1 --enable-torch-compile", "server_env": {"SGLANG_A": "0"}}
 
-    kept = read_kept_change(_started(ROOT.launch, 3, "diff\n", "fused rmsnorm"), state, source)
+    kept = read_kept_change(_started(ROOT.launch, 3, "diff\n", "fused rmsnorm"), state, source, ROOT_SERVED)
 
     assert kept == KeptChange(3, "diff\n", "--tp 1 --enable-torch-compile", {"SGLANG_A": "0"}, "fused rmsnorm")
 
@@ -130,7 +211,7 @@ def test_a_keep_leaves_out_the_workload_variables_the_measurement_sets_and_names
     source = ConfigSource("agent/config.json", "server_flags", "server_env")
     state = {"server_flags": "--tp 1", "server_env": {"SGLANG_A": "0", "ISL": "1024", "osl": "1024"}}
 
-    kept = read_kept_change(_started(ROOT.launch), state, source)
+    kept = read_kept_change(_started(ROOT.launch), state, source, ROOT_SERVED)
 
     assert kept.envs == {"SGLANG_A": "0"}
     assert kept.dropped == {"ISL": "1024", "osl": "1024"}
@@ -143,7 +224,7 @@ def test_a_keep_leaves_out_the_evaluation_settings_an_adapter_names_which_mb_giv
     source = ConfigSource("agent/config.json", "server_flags", "server_env")
     state = {"server_flags": "--tp 1", "server_env": {"SGLANG_A": "0", "GSM8K_MIN": "0.5", "GSM8K_LIMIT": "400"}}
 
-    kept = read_kept_change(_started(ROOT.launch), state, source)
+    kept = read_kept_change(_started(ROOT.launch), state, source, ROOT_SERVED)
 
     assert kept.envs == {"SGLANG_A": "0"}
     assert kept.dropped == {"GSM8K_MIN": "0.5", "GSM8K_LIMIT": "400"}
@@ -153,7 +234,7 @@ def test_a_keep_whose_config_the_source_cannot_read_is_refused_naming_the_file()
     source = ConfigSource("agent/config.json", "server_flags", "server_env")
 
     with pytest.raises(KeptChangeError, match="agent/config.json"):
-        read_kept_change(_started(ROOT.launch, patch="diff\n"), {"server_flags": "--tp 1"}, source)
+        read_kept_change(_started(ROOT.launch, patch="diff\n"), {"server_flags": "--tp 1"}, source, ROOT_SERVED)
 
 
 async def test_a_keep_of_a_component_new_on_the_head_names_the_upstream_its_package_was_built_from() -> None:
@@ -251,17 +332,20 @@ def test_a_keep_reads_what_the_agent_accepted_on_top_of_its_start_from_a_result_
     source = ConfigSource("result.json", "accepted_config.flags", "accepted_config.env", "checkout", adds=True)
     state = {"accepted_config": {"flags": "--mem-fraction-static 0.9 --page-size 16", "env": f"{TABLE_ENV}=/t.csv"}}
 
-    kept = read_kept_change(_started(ROOT.launch), state, source)
+    served = ResolvedLaunch(f"--cuda-graph-max-bs 64 {ROOT.launch.server_args}", {"SGLANG_B": "1", **ROOT.launch.envs})
+
+    kept = read_kept_change(_started(ROOT.launch), state, source, served)
 
     assert kept.server_args == "--tp 1 --mem-fraction-static 0.9 --page-size 16"
     assert kept.envs == {"SGLANG_A": "1", TABLE_ENV: "/t.csv"}
+    assert kept.removed == ()
 
 
 def test_an_environment_string_that_is_not_name_value_words_is_refused_naming_the_file() -> None:
     source = ConfigSource("result.json", "flags", "env", "checkout", adds=True)
 
     with pytest.raises(KeptChangeError, match="result.json"):
-        read_kept_change(_started(ROOT.launch), {"flags": "", "env": "--not-an-assignment"}, source)
+        read_kept_change(_started(ROOT.launch), {"flags": "", "env": "--not-an-assignment"}, source, ROOT_SERVED)
 
 
 def _listing(*paths: object) -> str:
@@ -543,8 +627,9 @@ def test_a_keep_that_sets_a_variable_needing_a_flag_off_is_read_without_it_and_n
     source = ConfigSource("agent/config.json", "server_flags", "server_env")
     state = {"server_flags": SPEC_LAUNCH.server_args, "server_env": {MONOKERNEL: "1"}}
 
-    kept = read_kept_change(_started(SPEC_LAUNCH), state, source)
-    off = read_kept_change(_started(SPEC_LAUNCH, 2), {**state, "server_env": {MONOKERNEL: "0"}}, source)
+    served = ResolvedLaunch(SPEC_LAUNCH.server_args)
+    kept = read_kept_change(_started(SPEC_LAUNCH), state, source, served)
+    off = read_kept_change(_started(SPEC_LAUNCH, 2), {**state, "server_env": {MONOKERNEL: "0"}}, source, served)
     valued = without_conflicts(KeptChange(3, "", f"--tp 1 {REPLAYSSM}=true", {MONOKERNEL: "1"}))
 
     assert (kept.server_args, kept.disabled) == ("--tp 1 --mem-fraction-static 0.8", {REPLAYSSM: f"{MONOKERNEL}=1"})

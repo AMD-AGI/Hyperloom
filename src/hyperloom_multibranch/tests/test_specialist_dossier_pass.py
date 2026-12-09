@@ -18,7 +18,7 @@ from hyperloom_multibranch.contracts.toolbox import LeaseCharge
 from hyperloom_multibranch.specialist import dossier_pass, worktree as worktree_module
 from hyperloom_multibranch.specialist.agent_spec import AgentSpec
 from hyperloom_multibranch.specialist.agent_onboarding import PROFILE_FILE
-from hyperloom_multibranch.specialist.component_agent import DOSSIER_PASS, MAPPED
+from hyperloom_multibranch.specialist.component_agent import DOSSIER_PASS, MAPPED, ResolvedLaunch
 from hyperloom_multibranch.specialist.dossier_pass import (
     DOSSIER_CHARGE,
     DOSSIER_HOLDER,
@@ -140,6 +140,7 @@ async def _pass(
         lambda _lease: sandbox,
         worktree,
         agent_dir,
+        lambda launch: ResolvedLaunch(launch.server_args, launch.envs),
         clock=clock,
         sleep=clock.sleep,
         holder=held_by[0],

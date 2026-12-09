@@ -51,6 +51,7 @@ from hyperloom_multibranch.specialist.agent_sandbox import (
 from hyperloom_multibranch.specialist.agent_session import AgentCommand, BranchPlace, Processes, SessionBlackboard
 from hyperloom_multibranch.specialist.agent_spend import AgentSpend
 from hyperloom_multibranch.specialist.autonomous_session import AGENT_DIR, AutonomousSession, AutonomousSetup
+from hyperloom_multibranch.specialist.component_agent import Served
 from hyperloom_multibranch.specialist.dossier_pass import (
     DOSSIER_HOLDER,
     DossierOutcome,
@@ -189,7 +190,8 @@ class AgentSessions:
     give. ``dossier`` is the dossier every agent branch is given: the one the run was given with its reviewed map, or
     the one the session's dossier pass wrote, once it has. ``maps`` is the scheduler's side of a mapping branch,
     ``None`` in a session that opens none. ``least_run_seconds`` is the least an agent must have left to run for its
-    branch to wait for cards its lease was refused (``AutonomousSetup.least_run_seconds``)."""
+    branch to wait for cards its lease was refused (``AutonomousSetup.least_run_seconds``). ``served`` is what a test
+    starts its server with for a recipe's launch, which an agent's servers start with for its start commit's."""
 
     spec: AgentSpec
     command: AgentCommand
@@ -197,6 +199,7 @@ class AgentSessions:
     toolbox: RealToolbox
     repo: ExperimentRepo
     sandboxes: AgentSandboxes | None
+    served: Served
     client: GateClient | None = None
     dossier: str | None = None
     maps: MapCalls | None = None
@@ -233,6 +236,7 @@ class AgentSessions:
             self.repo,
             component,
             spend,
+            self.served,
             least_run_seconds=self.least_run_seconds,
         )
         return AutonomousSession(start, setup, place)
@@ -246,7 +250,9 @@ class AgentSessions:
         except (WorktreeError, OSError) as error:
             return DossierOutcome(None, None, f"its worktree could not be made: {error}")
         spec, sandbox = self._placed(DOSSIER_HOLDER, here), self._sandbox(DOSSIER_HOLDER, here)
-        setup = DossierSetup(spec, self.repo, self.toolbox, sandbox, here.worktree, here.workspace / AGENT_DIR)
+        setup = DossierSetup(
+            spec, self.repo, self.toolbox, sandbox, here.worktree, here.workspace / AGENT_DIR, self.served
+        )
         outcome = await run_dossier_pass(start, setup)
         if outcome.dossier is not None:
             self.dossier = str(outcome.dossier)
@@ -260,7 +266,7 @@ class AgentSessions:
         charge = LeaseCharge(LeaseKind.AUTONOMOUS, branch)
         agent_dir = place.workspace / AGENT_DIR
         setup = DossierSetup(
-            spec, self.repo, self.toolbox, sandbox, place.worktree, agent_dir, holder=branch, charge=charge
+            spec, self.repo, self.toolbox, sandbox, place.worktree, agent_dir, self.served, holder=branch, charge=charge
         )
         outcome = await run_dossier_pass(start, setup)
         if outcome.dossier is not None:

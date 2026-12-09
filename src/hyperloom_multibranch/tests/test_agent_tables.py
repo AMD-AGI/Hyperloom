@@ -31,6 +31,7 @@ from hyperloom_multibranch.specialist.agent_import import (
     with_tables,
 )
 from hyperloom_multibranch.specialist.agent_manifest import AgentManifest
+from hyperloom_multibranch.specialist.component_agent import ResolvedLaunch
 from hyperloom_multibranch.toolbox.kernel_artifacts import mint_kernel_artifact
 from hyperloom_multibranch.toolbox.tests.kernel_rows import ENV, HEADER, install
 
@@ -190,7 +191,8 @@ async def test_a_table_an_agent_reports_in_its_result_file_is_imported_as_an_art
     assert manifest.keep is not None and manifest.config_source is not None
     assert manifest.keep.count(json.loads(json.dumps(result))) == 1
 
-    kept = read_kept_change(KeptChange(1, "", START.server_args, dict(START.envs)), result, manifest.config_source)
+    started = KeptChange(1, "", START.server_args, dict(START.envs))
+    kept = read_kept_change(started, result, manifest.config_source, ResolvedLaunch(START.server_args, START.envs))
     candidate = await _imported(with_tables(kept, (tmp_path / "b02" / "worktree", checkout.parent)), tables)
     head = _with(tables.artifact(HEAD))
     merged = apply(head, carry("i1", BASE, candidate, head, tables.stored(configs)).delta)

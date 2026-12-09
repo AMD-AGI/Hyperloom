@@ -147,8 +147,8 @@ class SessionWiring:
     tokens that grant a branch's specialist the MCP service's tools (a grant names the service's URL, so it is issued
     when a specialist starts), each branch's log, the session's briefs, its dev sandboxes, ``None`` when it lends
     none, the canonical configuration the toolbox rendered, which the gate's benchmark client is read from, the
-    native trees the branches edit (:func:`native_trees`), the sandboxes autonomous agents run in and the server half
-    of the session's frozen base launch, which every test starts from."""
+    native trees the branches edit (:func:`native_trees`), the sandboxes autonomous agents run in, and
+    ``measurement``, the canonical measurement every test's point is rendered from, on the session's frozen base."""
 
     setup: PeerSetup
     repo: ExperimentRepo
@@ -160,7 +160,17 @@ class SessionWiring:
     canonical: Path
     native: Mapping[str, NativeTree]
     agent_sandboxes: AgentSandboxes
-    base: ServerBase
+    measurement: CanonicalMeasurement
+
+    @property
+    def base(self) -> ServerBase:
+        """The server half of the session's frozen base launch, which every test starts from; empty for a canonical
+        measurement on no base."""
+
+        from hyperloom.orchestrator.state.base_launch import ServerBase, server_base
+
+        frozen = self.measurement.frozen_base
+        return ServerBase() if frozen is None else server_base(frozen)
 
 
 #: Builds the specialist runtime's session factory, and the worktree of each branch the worktree tools serve, on a
@@ -416,7 +426,6 @@ def local_peers(host: MeasurementHost, sessions: SpecialistSessions, setup: Peer
 
     from hyperloom.hosted.mcp_server import McpServer, McpServerConfig
     from hyperloom.inference_optimizer.framework_registry import native_component
-    from hyperloom.orchestrator.state.base_launch import server_base
     from hyperloom_multibranch.toolbox.mcp_tools import McpSpecialistTokens, SpecialistToolOptions
     from hyperloom_multibranch.specialist.blocked import BlockedCandidates, register_blocked_tools
     from hyperloom_multibranch.specialist.tools import register_worktree_tools
@@ -425,11 +434,12 @@ def local_peers(host: MeasurementHost, sessions: SpecialistSessions, setup: Peer
     _export_workload(workload, layout.toolbox, host.image.ref)
     card = _publish_session_card(host.backend, workload)
     frozen = freeze_session_base(layout.toolbox, workload, setup.reference_script, setup.inferencex_commit)
-    base, setup = server_base(frozen.launch), replace(setup, agent_launch=served_launch(frozen, setup.agent_launch))
+    setup = replace(setup, agent_launch=served_launch(frozen, setup.agent_launch))
     native = native_trees(os.environ)
     repo = GitExperimentRepo(layout.repo, setup.blobs, native=native)
     canonical_dir = layout.toolbox / CANONICAL_DIR
-    toolbox = _toolbox(host, setup, repo, _canonical(canonical_dir, workload, host, frozen.launch), card)
+    canonical = _canonical(canonical_dir, workload, host, frozen.launch)
+    toolbox = _toolbox(host, setup, repo, canonical, card)
     reviews = _option_reviews(frozen.launch, toolbox, layout.toolbox)
     served = SpecialistToolOptions(
         option_reviews=reviews, native_server=native_component(workload.framework) is not None, workload=workload.kind
@@ -455,7 +465,7 @@ def local_peers(host: MeasurementHost, sessions: SpecialistSessions, setup: Peer
     tokens = McpSpecialistTokens(mcp)
     rendered = canonical_dir / RENDERED_CANONICAL
     wiring = SessionWiring(
-        setup, repo, tokens, runtime_blackboard, briefs, toolbox, leases, rendered, native, sandboxes.agents, base
+        setup, repo, tokens, runtime_blackboard, briefs, toolbox, leases, rendered, native, sandboxes.agents, canonical
     )
     built = sessions(wiring)
     register_worktree_tools(mcp, repo=repo, worktrees=built.worktrees)
@@ -848,6 +858,7 @@ def model_backed_sessions(command: AgentCommand) -> SpecialistSessions:
         from hyperloom.orchestrator.specialists.agent_runner import Liveness, LocalAgentRunner
         from hyperloom_multibranch.specialist.agent_session import SPECIALIST_LOST_AFTER_S, AgentSetup
         from hyperloom_multibranch.specialist.agent_sessions import AgentSessions, with_agents
+        from hyperloom_multibranch.specialist.component_agent import served_on
         from hyperloom_multibranch.specialist.model_sessions import model_sessions
         from hyperloom_multibranch.specialist.prompts import RoleServer, RoleWorkload, role_prompt
         from hyperloom_multibranch.specialist.worktree import SourceBase
@@ -895,6 +906,7 @@ def model_backed_sessions(command: AgentCommand) -> SpecialistSessions:
             wiring.toolbox,
             wiring.repo,
             wiring.agent_sandboxes,
+            partial(served_on, wiring.measurement),
             client=_gate_client(wiring) if wiring.setup.agents else None,
             dossier=wiring.setup.agent_dossier or None,
             maps=wiring.setup.agent_maps,

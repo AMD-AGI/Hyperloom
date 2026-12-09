@@ -47,10 +47,12 @@ from hyperloom_multibranch.specialist.component_agent import (
     DOSSIER_PASS,
     EXIT_REFUSED,
     MAPPED,
+    Served,
     agent_of,
     exit_reason,
     mapped,
     refused_reasons,
+    started_on,
 )
 from hyperloom_multibranch.specialist.runtime import PreflightFailed
 from hyperloom_multibranch.specialist.tools import sync_to_commit
@@ -100,8 +102,9 @@ DossierPass = Callable[[DossierStart], Awaitable[DossierOutcome]]
 @dataclass(frozen=True)
 class DossierSetup:
     """What the pass runs on: ``spec``, the session's agent spec with the pass's port and client; ``repo`` and
-    ``toolbox``; ``sandbox``, the sandbox of a lease; ``worktree``, the pass's own; and ``agent_dir``, where its agent
-    is fetched. ``holder`` holds its lease, charged as ``charge`` says."""
+    ``toolbox``; ``sandbox``, the sandbox of a lease; ``worktree``, the pass's own; ``agent_dir``, where its agent
+    is fetched; and ``served``, what a test starts its server with for a recipe's launch. ``holder`` holds its lease,
+    charged as ``charge`` says."""
 
     spec: AgentSpec
     repo: ExperimentRepo
@@ -109,6 +112,7 @@ class DossierSetup:
     sandbox: Callable[[BranchLease], AgentSandbox]
     worktree: BranchWorktree
     agent_dir: Path
+    served: Served
     clock: Callable[[], float] = time.time
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
     holder: str = DOSSIER_HOLDER
@@ -133,10 +137,7 @@ async def run_dossier_pass(start: DossierStart, setup: DossierSetup) -> DossierO
     if seconds <= 0:
         return DossierOutcome(None, None, "no time was left before its deadline")
     spec = replace(
-        setup.spec,
-        server_args=recipe.launch.server_args,
-        remove_args=recipe.launch.remove_args,
-        envs=dict(recipe.launch.envs),
+        started_on(setup.spec, recipe.launch, setup.served),
         workspace=str(worktree.path),
         seconds=seconds,
         deadline=start.deadline,

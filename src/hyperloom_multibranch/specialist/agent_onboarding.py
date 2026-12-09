@@ -583,9 +583,10 @@ directory is the agent's checkout, {checkout}, fetched from {source}, at commit 
 points before you answer. Every file the agent writes (its config, the packs or scripts the install adds, its session
 and run directories) must be in that checkout or in "workspace", never in {source}: give absolute paths under them.
 
-It will optimize this workload, and every value its config needs must come from here, not be invented. "server_args" and
-"envs" are what the recipe the branch starts on adds to a server of "model" at "tp"; the agent's own model, host, port
-and TP flags come on top of them:
+It will optimize this workload, and every value its config needs must come from here, not be invented. "served_args"
+and "served_envs" are the whole server arguments and environment the gate serves the commit the branch starts on with:
+make the agent start every server, its baseline's included, from exactly them, only its model, host and port on top, and
+change only what it optimizes:
 {spec}
 
 The sandbox:
@@ -617,8 +618,9 @@ which the agent's own measurement of that recipe should come close to. When "wor
 agent that trace window as the length of the workload it measures.
 
 "knowledge" is a markdown file MB rewrites whenever the session's integration branch takes a change from another
-branch: its server arguments, environment, patches and the changes merged into it. Make the agent read it at the start
-of every iteration, through its goal, notes or instructions, and never redo a change it lists.
+branch: what its recipe changes of the base launch "served_args" and "served_envs" hold, its patches and the changes
+merged into it. Make the agent read it at the start of every iteration, through its goal, notes or instructions, and
+never redo a change it lists.
 
 Answer with one JSON object and nothing else, with exactly these fields:
 - "source": "{source}", "commit": "{commit}";
@@ -633,11 +635,11 @@ Answer with one JSON object and nothing else, with exactly these fields:
 - "config_source": where the agent keeps the server arguments and environment of what it kept, {{"path": a JSON file,
   "root": "workspace" when the path is relative to "workspace", "checkout" when relative to the checkout, "server_args":
   the dotted field of the arguments string, "envs": the dotted field of the environment, an object or one string of
-  NAME=VALUE words, "adds": true when the two hold only what the agent accepted on top of the "server_args" and "envs"
-  it was started with, false when they are its whole config}}. A tuned kernel table the agent deploys through an
-  environment variable (an AITER_CONFIG_* path) is a change it keeps: when its result file reports the accepted
-  environment (for example accepted_config.env beside accepted_config.flags), name that file here. null only when the
-  agent keeps neither arguments nor environment of its own;
+  NAME=VALUE words, "adds": true when the two hold only what the agent accepted on top of the "served_args" and
+  "served_envs" it was started with, false when they are its whole config}}. A tuned kernel table the agent deploys
+  through an environment variable (an AITER_CONFIG_* path) is a change it keeps: when its result file reports the
+  accepted environment (for example accepted_config.env beside accepted_config.flags), name that file here. null only
+  when the agent keeps neither arguments nor environment of its own;
 - "summary_field": dotted path in the keep file to the agent's own words for its latest keep (an integer step indexes
   a list, -1 its last item), "" when none;
 - "needs": what it requires, from "anthropic", "openai", "network", "docker";

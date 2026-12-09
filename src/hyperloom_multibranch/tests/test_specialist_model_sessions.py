@@ -71,7 +71,7 @@ def _agent_sessions() -> AgentSessions:
     spec = AgentSpec("/models/m", "vllm", 1, "bf16", "mi355x", {}, "output_throughput", "", {}, "", (), 3600.0, 31100)
     command = AgentCommand("claude", "claude", model="claude-opus-5-5")
     return AgentSessions(
-        spec, command, {}, object(), object(), LocalAgentSandboxes(object(), choose=lambda: UNCONFINED)
+        spec, command, {}, object(), object(), LocalAgentSandboxes(object(), choose=lambda: UNCONFINED), object()
     )
 
 

@@ -8,10 +8,10 @@ agent would still have the time it needs to run, makes the agent ready in it
 (:mod:`agent_onboarding`) and keeps the lease and the manifest in the branch's session directory, so a run after a crash
 resumes the agent in the same sandbox without onboarding again, or, when that sandbox ended (a hosted one is gone once
 its lifetime is over), in the sandbox of a new lease with the agent's install run there again. The agent starts with the
-launch of the branch's start commit, its kernel tables laid out under the agent's directory as a test loads them
-(:mod:`start_tables`), and a keep that leaves them as given changes no table. The preflight records
-the manifest in the blackboard for CLOSE's archive, and the lease goes back when the branch stops. A lease asks for the
-time left until the branch's deadline. A run then
+launch a test serves the branch's start commit with (:func:`~.component_agent.started_on`), its kernel tables laid
+out in its directory as a test loads them (:mod:`start_tables`); a keep that leaves them so changes none. The preflight
+records the manifest in the blackboard for CLOSE's archive, and the lease goes back when the branch stops. A lease asks
+for the time left until the branch's deadline. A run then
 watches the agent's keep signal and reads each keep whole (:mod:`agent_import`) the moment it shows, since the agent
 goes on to its next candidate in the same workspace. Keeps are submitted as claimless explore tests against the branch
 head, one at a time: a keep that lands while an import is measured or judged waits, and a later keep replaces it, since
@@ -115,6 +115,7 @@ from hyperloom_multibranch.specialist.agent_onboarding import (
 from hyperloom_multibranch.specialist.agent_session import BranchPlace
 from hyperloom_multibranch.specialist.agent_spend import AgentSpend, newest_write
 from hyperloom_multibranch.specialist.component_agent import EXIT_REFUSED, exit_reason, refused_reasons, served_config
+from hyperloom_multibranch.specialist.component_agent import Served, started_on
 from hyperloom_multibranch.specialist.dev_sandbox import MINUTE, TOO_MANY
 from hyperloom_multibranch.rulegate.rules import RETRACTION_ID
 from hyperloom_multibranch.specialist.judging import NOTICE
@@ -132,6 +133,7 @@ from hyperloom_multibranch.specialist.start_tables import (
     lay_start_tables,
     load_start_tables,
     save_start_tables,
+    with_start_tables,
 )
 from hyperloom_multibranch.specialist.tools import sync_to_head
 from hyperloom_multibranch.specialist.worktree import WorktreeError, component_upstream, source_unkept
@@ -191,12 +193,12 @@ TARGET_REQUIRED = "target_required"
 @dataclass(frozen=True)
 class AutonomousSetup:
     """What an autonomous branch runs on: how its agent is made ready in a sandbox, the sandbox a lease of the toolbox's
-    cards gives, the spec it is given (its cards, the server arguments and environment of the commit it starts on and
-    its workspace are filled in at the preflight), the toolbox the sandbox is leased from and imports are submitted to,
-    the repository they are read against, ``component``, the framework the agent edits, ``spend``, the agent's own LLM
-    spend for the directories it works under, read with the file of what was read, ``aiter_configs``, the image's
-    aiter tables the start commit's rows-only tables are laid over and the agent may tune in place, and
-    ``least_run_seconds``, the least the agent must still run for its branch to wait for cards its lease was refused."""
+    cards gives, the spec it is given (its cards, launch and workspace filled in at the preflight), ``served``, what a
+    test starts its server with for a recipe's launch, the toolbox the sandbox is leased from and imports go to, the
+    repository they are read against, ``component``, the framework the agent edits, ``spend``, the agent's own LLM
+    spend for the directories it works under, read with the file of what was read, ``aiter_configs``, the image's aiter
+    tables the start commit's rows-only tables are laid over and the agent may tune in place, and ``least_run_seconds``,
+    the least the agent must still run for its branch to wait for cards its lease was refused."""
 
     onboarding: Callable[[AgentSandbox], OnboardingSetup]
     sandbox: Callable[[BranchLease], AgentSandbox]
@@ -205,6 +207,7 @@ class AutonomousSetup:
     repo: ExperimentRepo
     component: str
     spend: Callable[[tuple[Path, ...], Path], AgentSpend]
+    served: Served
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
     clock: Callable[[], float] = time.time
     aiter_configs: Path = field(default_factory=image_configs)
@@ -296,8 +299,7 @@ class AutonomousSession:
         self._manifest: AgentManifest | None = None
         self._process: AgentProcess | None = None
         self._sandbox: AgentSandbox | None = None
-        self._root = LaunchConfig()
-        self._root_commit = ""
+        self._root, self._root_commit = LaunchConfig(), ""
         self._start_tables: dict[str, StartTable] = {}
         self._unread = self._skipped = ""
         self._spend_unread = False
@@ -319,10 +321,7 @@ class AutonomousSession:
         baseline = snapshot.baseline
         seconds = self._run_seconds(snapshot.records)
         spec = replace(
-            self._setup.spec,
-            server_args=recipe.launch.server_args,
-            remove_args=recipe.launch.remove_args,
-            envs={**recipe.launch.envs, **{name: table.value for name, table in tables.items()}},
+            started_on(self._setup.spec, with_start_tables(recipe.launch, tables), self._setup.served),
             workspace=str(self._place.worktree.path),
             seconds=seconds,
             baseline=None if baseline is None else baseline.values.get(self._setup.spec.metric),
@@ -711,7 +710,7 @@ class AutonomousSession:
                     f"keep {seq}: the kernel tables of {names} were not copied, too large; imported as set"
                 )
             await self._record_dropped(watch, kept)
-            await self._warn_disabled(kept)
+            await self._warn_launch(kept)
             await self._note_outside(seq, kept)
         await self._learn(manifest.ledger, watch)
         watch.save(self._place.workspace / WATCH_FILE)
@@ -726,12 +725,12 @@ class AutonomousSession:
                 f"{self._setup.component}: {named}{f' and {more} more' if more > 0 else ''}"
             )
 
-    async def _warn_disabled(self, kept: KeptChange) -> None:
-        """Warn, in the log and on the branch, of each server flag the keep is imported without because a variable it
-        sets needs it off (``flag_conflicts``): a flag the launch set is turned off."""
+    async def _warn_launch(self, kept: KeptChange) -> None:
+        """Warn, in the log and on the branch, of each part of the launch the agent ran the keep with that it is
+        imported otherwise (:attr:`KeptChange.launch_warnings`)."""
 
-        for flag, setting in kept.disabled.items():
-            said = f"keep {kept.seq} is imported without {flag}, which was set: {setting} needs it off"
+        for warning in kept.launch_warnings:
+            said = f"keep {kept.seq} is imported {warning}"
             log.warning("%s: %s", self._start.branch, said)
             await self._note(said)
 
@@ -1053,7 +1052,8 @@ class AutonomousSession:
         kept = KeptChange(seq, patch, self._root.server_args, dict(self._root.envs), self._summary(manifest))
         if source is not None:
             where = workspace if source.root == WORKSPACE else self._agent_dir / SOURCE_DIR
-            kept = read_kept_change(kept, read_json(where / source.path), source)
+            served = self._setup.served(with_start_tables(self._root, self._start_tables))
+            kept = read_kept_change(kept, read_json(where / source.path), source, served)
         kept = with_image_tables(kept, self._setup.aiter_configs, self._place.worktree, self._start_tables)
         if source is None:
             return kept
