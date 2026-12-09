@@ -53,6 +53,17 @@ def test_repeat_above_one_passes_the_flag(tmp_path):
     assert argv[argv.index("--repeat") + 1] == "3"
 
 
+def test_a_repeat_the_driver_does_not_confirm_is_refused(tmp_path):
+    """A driver that drops --repeat timed one round; scoring it would record rounds that never ran."""
+    drv = tmp_path / "drv.py"
+    drv.write_text("print('mean_ms: 5.0')\nprint('case_ms: small 2.0')\n")
+
+    res = asyncio.run(bench_wallclock(BenchRun(str(drv), repeat=3)))
+
+    assert not res["success"]
+    assert res["message"].startswith("REPEAT NOT CONFIRMED: asked --repeat 3, but the driver printed nothing")
+
+
 def test_bench_case_times_remain_available_for_scoring(tmp_path):
     driver = tmp_path / "driver.py"
     driver.write_text("print('mean_ms: 5.0')\nprint('case_ms: small 2.0')\nprint('case_ms: dominant 8.0')\n")

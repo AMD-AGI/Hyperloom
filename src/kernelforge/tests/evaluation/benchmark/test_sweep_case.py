@@ -772,3 +772,14 @@ def test_reference_template_benchmarks_only_the_requested_case(monkeypatch):
     status, benched = _reference_template_main(monkeypatch, ["--bench-mode", SWEEP_CASE_FLAG, "sq7211"])
     assert status == 0
     assert benched == ["sq7211"]
+
+
+def test_reference_template_times_its_suite_once_per_round(monkeypatch, capsys):
+    status, benched = _reference_template_main(monkeypatch, ["--bench-mode", "--repeat", "2"])
+    assert status == 0
+    assert benched == ["sq64", "sq7211", "sq64", "sq7211"]
+    assert capsys.readouterr().out.splitlines() == [
+        "case_ms: sq64 0.500000",
+        "case_ms: sq7211 0.500000",
+        "bench_repeat: 2",
+    ]

@@ -367,6 +367,29 @@ def test_tensors_are_found_in_the_shapes_a_driver_returns():
     assert dist_harness._tensors(None) == []
 
 
+def test_repeated_rounds_time_the_whole_selection_and_confirm_the_count(monkeypatch, capsys, context):
+    """Each round times every case; a case reports the median of its rounds once, and the count follows."""
+    timed: list[str] = []
+    round_samples = iter([[1.0], [5.0], [3.0], [7.0], [2.0], [6.0]])
+
+    def bench(case, _scoped, _seed, _warmup, _iters):
+        timed.append(case.case_id)
+        return next(round_samples)
+
+    monkeypatch.setattr(dist_harness, "_bench_case", bench)
+    args = dist_harness._parse_args(["--bench-mode", "--repeat", "3"])
+
+    assert dist_harness._run_worker([_case(case_id="a"), _case(case_id="b")], context, 11, args) == 0
+
+    assert timed == ["a", "b"] * 3
+    out = capsys.readouterr().out
+    assert [line for line in out.splitlines() if not line.startswith("wall_ms:")] == [
+        "case_ms: a 2.000000",
+        "case_ms: b 6.000000",
+        "bench_repeat: 3",
+    ]
+
+
 def test_the_loops_arguments_are_accepted_and_the_rest_ignored():
     """forge-loop passes flags this harness has no use for; refusing them would
     fail the run for its shape rather than for its measurement."""
