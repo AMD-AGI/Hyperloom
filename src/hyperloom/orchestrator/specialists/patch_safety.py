@@ -725,8 +725,8 @@ def drop_session_file_proposals(payload: dict[str, Any], session_dir: Path) -> l
     """Remove the ``proposal_set`` entries with a setting that names a file under ``session_dir``; why, per entry.
 
     A ``--no-source-changes`` session keeps no file it wrote, and a setting that points the server at one keeps it by
-    name. The entry is refused here, where its value enters and the orchestrator hears why, so no bench of the
-    proposal queue ever holds it. ``integrate_patch`` asks the same of a deliverable.
+    name. The entry is refused here, where its value enters and the orchestrator hears why. ``integrate_patch`` asks
+    the same of a deliverable, and an explore round of every variant it would launch.
     """
 
     def refusal(proposal: dict[str, Any]) -> str | None:

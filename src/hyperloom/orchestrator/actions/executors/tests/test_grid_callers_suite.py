@@ -6,8 +6,9 @@
 The contract: a conc sweep arm boots one server on its first rung, measures that rung on it, reuses it for every rung
 after, and every rung serves the same launch; the arm's server and an explore variant's server are reaped with
 ``stop`` on the directory their rounds shared it through, however the rounds ended; explore launches one server once
-per round, starts no variant its session or phase budget cannot fit, and launches none that only restates the argv or
-environment of the session's base; a specialist rebench is one round that owns its server on the port it reports.
+per round, starts no variant its session or phase budget cannot fit, launches none that only restates the argv or
+environment of the session's base, and under ``--no-source-changes`` none that names a file of the session; a
+specialist rebench is one round that owns its server on the port it reports.
 """
 
 from __future__ import annotations
@@ -28,7 +29,7 @@ from hyperloom.orchestrator.actions.executors.serving import _server_lifecycle
 from hyperloom.orchestrator.actions.executors.grid._grid_base import TS_SKIPPED_DEDUP, VariantResult
 from hyperloom.orchestrator.actions.executors._suite import rounds as suite_rounds
 from hyperloom.orchestrator.actions.executors import explore as explore_module
-from hyperloom.orchestrator.actions.executors.explore import BASELINE_NOOP, ExploreExecutor
+from hyperloom.orchestrator.actions.executors.explore import BASELINE_NOOP, NAMES_SESSION_FILE, ExploreExecutor
 from hyperloom.orchestrator.actions.executors.tests.test_grid_suite_round import _HOT, suite  # noqa: F401
 from hyperloom.orchestrator.rehearsal import READY, LaunchAttempt, LaunchScenario, ScriptedRounds, VirtualClock
 from hyperloom.orchestrator.rehearsal import installed_clock
@@ -296,3 +297,45 @@ def test_explore_launches_no_variant_that_only_restates_the_recipe_base(
     ledger = {row["name"]: row for row in result["explore_search_update"]["tested"].values()}
     for name in ("restates-recipe-env", "restates-recipe-args"):
         assert (ledger[name]["outcome"], ledger[name]["reason"]) == (TS_SKIPPED_DEDUP, BASELINE_NOOP)
+
+
+@pytest.mark.parametrize("flag", [True, False], ids=["under the flag", "without it"])
+def test_explore_launches_no_variant_naming_a_session_file_under_no_source_changes(monkeypatch, suite, tmp_path, flag):
+    """Every grid reaches the round, the automatic bench's included, which admits nothing: rows recorded before a
+    resume turned the flag on and rows under the ``extra_server_args`` key among them. Under the flag a variant that
+    points the server at a file of the session is answered without a launch, and its ledger row says why, so the
+    proposal queue moves past it."""
+    session = _session(suite)
+    scratch = session / "runs" / "specialist" / "spec-1" / "scratch"
+    scratch.mkdir(parents=True)
+    template, table = scratch / "template.jinja", scratch / "tuned.csv"
+    for written in (template, table):
+        written.write_text("x", encoding="utf-8")
+    launched: list[str] = []
+
+    async def run_grid(*, grid, **_kw):
+        (variant,) = grid
+        launched.append(variant.name)
+        return [VariantResult(variant.name, variant.extra_server_args, dict(variant.extra_envs), status="failed")]
+
+    monkeypatch.setattr(explore_module, "run_grid", run_grid)
+    rows = [
+        {"name": "templated", "extra_args": f"--chat-template {template}"},
+        {"name": "aliased", "extra_server_args": f"--completion-template {template}"},
+        {"name": "tuned", "extra_envs": {"RUN_EVAL": "false", "AITER_CONFIG_GEMM_BF16": str(table)}},
+        {"name": "plain", "extra_args": "--max-running-requests 64"},
+    ]
+    state = SharedState.load_or_init(session)
+    state.baseline_tput = 800.0
+    state.no_source_changes = flag
+
+    result, _ = _explore(monkeypatch, suite, tmp_path, rows, state)
+
+    refused = ["templated", "aliased", "tuned"] if flag else []
+    assert launched == [row["name"] for row in rows if row["name"] not in refused]
+    assert [(row["name"], row["reason"]) for row in result["skipped_dup"]] == [
+        (name, NAMES_SESSION_FILE) for name in refused
+    ]
+    ledger = {row["name"]: row for row in result["explore_search_update"]["tested"].values()}
+    for name in refused:
+        assert (ledger[name]["outcome"], ledger[name]["reason"]) == (TS_SKIPPED_DEDUP, NAMES_SESSION_FILE)

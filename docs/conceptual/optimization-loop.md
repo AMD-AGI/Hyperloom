@@ -556,8 +556,10 @@ before anything is applied. A server argument or environment variable whose
 value names a file under the session directory is such a change, since the file
 is what would be kept: `integrate_patch` skips that round, a specialist's
 proposal with such a setting is dropped when its result is admitted
-(`proposal_names_session_file`), and an `explore` whose grid holds such a
-variant is denied at admission (`explore_names_session_file`). Specialists still run and their configuration
+(`proposal_names_session_file`), an `explore` whose grid or base layer holds
+one is denied at admission (`explore_names_session_file`), and an explore round
+skips any variant with one, whoever recorded it and when (`names_session_file`).
+Specialists still run and their configuration
 proposals are still benched, but work only that gate would refuse is not
 started: a specialist that would author a patch without a bench loop runs as
 read-only research, no targeted build is started, and an upstream pull request's

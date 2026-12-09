@@ -916,8 +916,8 @@ class SpecialistRunner:
     ) -> list[str]:
         """Apply the patch-safety gate to ``done_payload`` in place; its audit notes.
 
-        Under ``--no-source-changes`` no proposal may name a file of this session, in any round: the rows that
-        pass are what the round integrates and what a later bench of the queue reads.
+        Under ``--no-source-changes`` no proposal may name a file of this session, in any round: the row a round
+        integrates is one that passed.
         """
         refused = self.session_dir if (ctx.task.params or {}).get("no_source_changes") else None
         return _patch_safety.admit_payload(done_payload, vetted, patch_roots, refused).notes()

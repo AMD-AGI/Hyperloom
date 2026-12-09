@@ -178,9 +178,9 @@ async def test_no_enqueue_when_it_must_not_run():
 async def test_a_proposal_naming_a_session_file_is_not_benched_under_no_source_changes(
     tmp_path, params, benched, session_file_first
 ):
-    """The automatic bench asks no admission of its own, and a round integrates one row and records them all: the
-    proposal is dropped when the specialist's payload is admitted, in every round, so neither the row a round
-    integrates nor the queue this bench reads is ever it."""
+    """A round integrates one row and records them all: the proposal is dropped when the specialist's payload is
+    admitted, in every round, so neither the row a round integrates nor the queue this bench reads is ever it. A row
+    the queue held before the flag is the explore round's to refuse (``test_grid_callers_suite``)."""
     from hyperloom.orchestrator.phases.framework_records import _framework_config_levers_from_done
     from hyperloom.orchestrator.specialists.runner import SpecialistRunner, SpecialistSubprocessConfig
 

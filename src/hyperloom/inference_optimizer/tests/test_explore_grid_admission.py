@@ -211,3 +211,33 @@ class TestAVariantNamingASessionFile:
 
     async def test_without_the_flag_the_grid_is_admitted(self, coord: Coordinator, session_dir):
         assert _admission(coord, {"grid": self._grid(session_dir)}) is None
+
+    @pytest.mark.parametrize("field", ["base_extra_args", "base_extra_envs"])
+    async def test_the_flag_refuses_a_base_layer_the_explore_sends(self, coord: Coordinator, session_dir, field):
+        """The round runs every variant on the base layer the explore sends, and a KEEP carries it."""
+        coord.shared_state.no_source_changes = True
+        table = session_dir / "runs" / "specialist" / "spec-1" / "scratch" / "tuned.csv"
+        base = f"--chat-template {table}" if field == "base_extra_args" else {"AITER_CONFIG_GEMM_BF16": str(table)}
+
+        denied = _admission(coord, {"grid": self._grid(session_dir)[:1], field: base})
+
+        assert denied is not None and denied.rule == EXPLORE_NAMES_SESSION_FILE
+        assert "the base layer: " in str(denied)
+        assert "base_extra_args" in (denied.hint or "")
+
+    async def test_the_flag_still_queues_an_explore_on_a_stack_kept_before_it(
+        self, coord: Coordinator, session_dir, monkeypatch
+    ):
+        """Turned on at a resume, the flag removes nothing kept: the base the coordinator seeds is not judged."""
+        monkeypatch.setattr(coord.shared_state, "is_pruned", lambda a: False)
+        coord.shared_state.no_source_changes = True
+        kept = f"--chat-template {session_dir / 'runs' / 'specialist' / 'spec-0' / 'template.jinja'}"
+        coord.shared_state.current_best = {"output_throughput": 900.0, "extra_server_args": kept}
+        params = {"grid": self._grid(session_dir)[:1]}
+        intent = Intent(type=IntentType.DELEGATE, payload={"action_name": "explore", "params": params})
+
+        await coord.router.handle_delegate("orchestration", intent)
+
+        (task,) = [t for t in await coord.tasks.queued() if t.kind == "explore"]
+        assert task.params["base_extra_args"] == kept
+        assert await _denials(coord) == []

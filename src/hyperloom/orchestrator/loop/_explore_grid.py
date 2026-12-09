@@ -80,26 +80,35 @@ def explore_session_file_denial(
     shared_state: Any,
     session_dir: Path,
 ) -> PolicyDenied | None:
-    """Refuse, under ``--no-source-changes``, an explore with a variant whose setting names a file of this session.
+    """Refuse, under ``--no-source-changes``, an explore whose variant or base layer names a file of this session.
 
     Everything a specialist or a stage writes lands under the session directory, so a setting that points the server
-    there carries that file into the kept launch by name: a tuned table, a template, a script. A specialist's
-    proposal with such a setting is dropped when its payload is admitted, and ``integrate_patch`` skips a
-    deliverable that carries one; this answers for a grid the coordinator writes itself.
+    there carries that file into the kept launch by name: a tuned table, a template, a script. The round refuses such
+    a variant whoever wrote it; this tells the coordinator before a dispatch is spent, and answers for the base layer
+    it sends, which the round cannot tell from the stack the session kept before the flag.
     """
     if action_name != EXPLORE_ACTION_NAME or not getattr(shared_state, "no_source_changes", False):
         return None
+    p = params or {}
+    base_envs = p.get("base_extra_envs")
+    layers = [
+        ("the base layer", str(p.get("base_extra_args") or ""), base_envs if isinstance(base_envs, Mapping) else None),
+        *((v.name, v.extra_server_args, v.extra_envs) for v in runnable_grid_variants(params, shared_state)),
+    ]
     naming = {
-        variant.name: settings
-        for variant in runnable_grid_variants(params, shared_state)
-        if (settings := launch_settings_naming_path_under(session_dir, variant.extra_server_args, variant.extra_envs))
+        name: settings
+        for name, args, envs in layers
+        if (settings := launch_settings_naming_path_under(session_dir, args, envs))
     }
     if not naming:
         return None
     detail = "; ".join(f"{name}: {', '.join(settings)}" for name, settings in naming.items())
     return PolicyDenied(
         f"{EXPLORE_ACTION_NAME}: --no-source-changes keeps server arguments and environment variables only, and "
-        f"these variants point the server at a file under the session directory ({detail})",
+        f"these point the server at a file under the session directory ({detail})",
         rule=EXPLORE_NAMES_SESSION_FILE,
-        hint="Resend the grid without those variants, or with values that name no file this session wrote.",
+        hint=(
+            "Resend the grid without those variants, or with values that name no file this session wrote; leave "
+            "base_extra_args and base_extra_envs out to run on the stack the session kept."
+        ),
     )
