@@ -406,13 +406,6 @@ def test_a_failing_judge_fails_the_round():
         _watch(_DoneProc(), sk.RoundWatch(timeout=5, checkpoint=_Checkpoint(_Exploding())))
 
 
-def test_artifact_is_in_the_package_globs():
-    """It lives in the round workspace, which the bundle does not otherwise reach."""
-    from hyperloom.inference_optimizer.breakdown.session_package import PACKAGE_GLOBS
-
-    assert "runs/**/kv_metrics.json" in PACKAGE_GLOBS
-
-
 # ---------------------------------------------------------------------------
 # aiperf's own server-metrics export
 # ---------------------------------------------------------------------------

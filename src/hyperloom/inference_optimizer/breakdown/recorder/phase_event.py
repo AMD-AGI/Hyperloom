@@ -13,9 +13,9 @@ phase at the moment it is dispatched.
 
 :data:`SECTION_ACTION` rows stay thin -- identity, the ordering phase, the
 verdict -- because the stage events hold the per-dispatch detail and joining on
-``task_id`` reaches it. For ``report``, ``recover``, ``session_breakdown`` and
-``target_analysis``, which no stage event covers, the join finds nothing and
-these rows are the only record.
+``task_id`` reaches it. For ``report``, ``recover`` and ``session_breakdown``,
+which no stage event covers, the join finds nothing and these rows are the only
+record.
 
 Nothing here holds a recorder object, for the same reason the enablement event
 does not: the call sites live in different modules on different ticks.

@@ -5,7 +5,9 @@
 
 The record carries the columns the single-lineage CLOSE writes: the identity and scope come from the session profile
 PRELUDE wrote, ``value`` from :func:`to_recipe_kb_value`, the experience lists from :func:`session_lessons`. The base
-image digest and runtime snapshot, which ``value`` leaves out, travel in the provenance. Patch and kernel files are
+image digest and runtime snapshot, which ``value`` leaves out, travel in the provenance, with ``base_image_source``:
+``declared`` for an image the session's launcher named, ``stack`` for the identity of the software stack a local session
+ran on when its launcher named none, a digest no registry knows. Patch and kernel files are
 read from the session's blob store by the hash the recipe pins (the experiment repository holds recipes only), or
 copied out of a checkout when no store is given, and staged under the refs ``value`` names; each is checked against
 its pinned hash, so the KB stores exactly what was measured.
@@ -44,6 +46,7 @@ from hyperloom.common.perf_metric import GRADED_INTVTY_P50, GRADED_TOTAL, TOTAL_
 from hyperloom.contracts.recipe import Recipe, RecipeError
 from hyperloom.inference_optimizer.recipe_snapshot_constants import RecipeIdentity, recipe_canonical_id
 from hyperloom.measure.compile import BlobStore
+from hyperloom.measure.pins import ImageSource
 from hyperloom.orchestrator.knowledge.remote_recipe import KBStoreError
 from hyperloom.orchestrator.knowledge.remote_recipe.client import RemoteRecipeClient
 from hyperloom.orchestrator.knowledge.remote_recipe.models import (
@@ -100,13 +103,15 @@ class FinalRecipe:
     ``metric`` is the recorded-value metric the session is graded on: output throughput for InferenceX, the
     objective's metric for AgentX (only a key of :data:`AGENTX_COLUMNS` is published). With ``blobs`` (the session's
     blob store) every file is read from it by its pinned sha256 and ``files_root`` is not read; without it the files
-    are taken from the checkout at ``files_root``.
+    are taken from the checkout at ``files_root``. ``base_image_source`` says whether the recipe's base image was named
+    by the session's launcher or is the identity of the software stack it ran on.
     """
 
     commit_id: str
     recipe: Recipe
     files_root: Path
     metric: str
+    base_image_source: ImageSource
     blobs: BlobStore | None = None
 
 
@@ -208,6 +213,7 @@ def knowledge_document(
                 "commit_id": final.commit_id,
                 "recipe_digest": final.recipe.digest(),
                 "base_image_digest": final.recipe.base_image_digest,
+                "base_image_source": final.base_image_source.value,
                 "runtime_snapshot": final.recipe.runtime_snapshot,
                 "generated_at": epoch_iso(snapshot.taken_at),
                 "rule_pack": dict(rule_pack),

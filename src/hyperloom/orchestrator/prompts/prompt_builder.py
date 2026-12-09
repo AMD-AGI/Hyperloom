@@ -39,7 +39,6 @@ from .transport import TRANSPORTS, TRANSPORT_STRUCTURED_OUTPUT, TRANSPORT_TOOLS
 
 # Phase ordering for the catalogue; every action's ``pipeline_phase`` must be listed.
 _PHASE_ORDER: tuple[str, ...] = (
-    "prep",
     "measure",
     "analysis",
     "explore",
@@ -521,11 +520,9 @@ _PHASE_AWARE_SELECTION_LINES: tuple[str, ...] = (
     "      cross-session priors carry " + "*qualitative* hints (what worked / what failed last time).",
     "   d. **`=== Untested proposals (current cycle) ===`** — the",
     "      executable proposals this cycle that no explore round has",
-    "      benched: predictor rows (`provenance: primatune`) first, then",
-    "      specialist proposals, most recent round first. The Coordinator",
-    "      benches this queue itself; your own grid adds only what it",
-    "      does not already hold, except predictor rows, which you copy",
-    "      verbatim unless the block names them as already in a grid.",
+    "      benched: specialist proposals, most recent round first. The",
+    "      Coordinator benches this queue itself; your own grid adds only",
+    "      what it does not already hold.",
     "   e. **Ordering facts**: baseline runs before anything else",
     "      (invariant). The trace digest / ``last_profile_trace`` arrive",
     "      automatically from the Coordinator-owned analysis task at",
@@ -697,8 +694,7 @@ def _idea_generation_lines() -> list[str]:
         "",
         "The Coordinator benches `=== Untested proposals (current cycle) ===`",
         "itself; build your own grid from the moves above to a target of 4",
-        "(hard maximum 6), leaving out anything that queue already holds except",
-        "the predictor rows it asks you to carry verbatim.",
+        "(hard maximum 6), leaving out anything that queue already holds.",
     ]
 
 

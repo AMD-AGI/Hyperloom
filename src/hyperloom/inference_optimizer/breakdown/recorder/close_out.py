@@ -180,7 +180,6 @@ def record_close_artifacts(
     *,
     final_json_path: Path | str | None = None,
     final_md_path: Path | str | None = None,
-    artifact_package_path: Path | str | None = None,
 ) -> None:
     """Name the artifacts the close-out produced, at the step that produced them.
 
@@ -196,7 +195,6 @@ def record_close_artifacts(
     for key, value in (
         ("final_json_path", final_json_path),
         ("final_md_path", final_md_path),
-        ("artifact_package_path", artifact_package_path),
     ):
         if value is not None:
             artifacts[key] = relative_posix(Path(value), root)

@@ -872,7 +872,6 @@ def test_each_model_gate_failure_is_written_to_final_sbd(
 ):
     from hyperloom.inference_optimizer.cli import model_gate
 
-    monkeypatch.setattr(model_gate, "_emit_breakdown_to_langfuse", lambda _session_dir: None)
     model = tmp_path / scenario
     if scenario == "unsupported":
         _write_model_config(
@@ -1020,7 +1019,6 @@ def test_fail_fast_writers_that_raise_do_not_mask_the_context_gate(tmp_path, mon
     from hyperloom.inference_optimizer.session import sbd_v6
     from hyperloom.orchestrator.actions.executors import report
 
-    monkeypatch.setattr(model_gate, "_emit_breakdown_to_langfuse", lambda _session_dir: None)
     model = tmp_path / "short-context"
     _write_model_config(
         model,
