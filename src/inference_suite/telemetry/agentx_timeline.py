@@ -52,8 +52,8 @@ _EXPORT_RELPATHS = ("aiperf_artifacts/profile_export.jsonl", "*/aiperf_artifacts
 _PHASE_KEY = "benchmark_phase"
 
 #: Cap on request-level events written out. A three-hour round at high concurrency produces well over a hundred
-#: thousand requests, and three events each would outweigh every other artifact in the session bundle combined. Over
-#: the cap the request layer is stride-sampled; the trajectory and turn layers are always complete, and the
+#: thousand requests, and three events each would outweigh every other artifact of the session combined. Over the
+#: cap the request layer is stride-sampled; the trajectory and turn layers are always complete, and the
 #: in-flight counts folded into the KV rows are computed from every record before any sampling.
 _MAX_REQUEST_EVENTS = 60000
 #: Event stamps are epoch seconds kept to the microsecond.
