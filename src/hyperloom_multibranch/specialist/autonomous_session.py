@@ -320,8 +320,9 @@ class AutonomousSession:
         snapshot = await self._place.blackboard.snapshot()
         baseline = snapshot.baseline
         seconds = self._run_seconds(snapshot.records)
+        launch = with_start_tables(recipe.launch, tables)
         spec = replace(
-            started_on(self._setup.spec, with_start_tables(recipe.launch, tables), self._setup.served),
+            await asyncio.to_thread(started_on, self._setup.spec, launch, self._setup.served),
             workspace=str(self._place.worktree.path),
             seconds=seconds,
             baseline=None if baseline is None else baseline.values.get(self._setup.spec.metric),
@@ -1042,7 +1043,7 @@ class AutonomousSession:
                 seq,
                 root,
                 partial(self._applied, root, outside),
-                ComponentStart(self._root, manifest.config, copies),
+                ComponentStart(self._root, manifest.config, copies, self._setup.component),
             )
             return replace(from_start_tables(kept, self._start_tables), outside=tuple(outside))
         workspace = self._place.worktree.path
@@ -1053,7 +1054,7 @@ class AutonomousSession:
         if source is not None:
             where = workspace if source.root == WORKSPACE else self._agent_dir / SOURCE_DIR
             served = self._setup.served(with_start_tables(self._root, self._start_tables))
-            kept = read_kept_change(kept, read_json(where / source.path), source, served)
+            kept = read_kept_change(kept, read_json(where / source.path), source, served, self._setup.component)
         kept = with_image_tables(kept, self._setup.aiter_configs, self._place.worktree, self._start_tables)
         if source is None:
             return kept

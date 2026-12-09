@@ -192,7 +192,8 @@ async def test_a_table_an_agent_reports_in_its_result_file_is_imported_as_an_art
     assert manifest.keep.count(json.loads(json.dumps(result))) == 1
 
     started = KeptChange(1, "", START.server_args, dict(START.envs))
-    kept = read_kept_change(started, result, manifest.config_source, ResolvedLaunch(START.server_args, START.envs))
+    served = ResolvedLaunch(START.server_args, START.envs)
+    kept = read_kept_change(started, result, manifest.config_source, served, "sglang")
     candidate = await _imported(with_tables(kept, (tmp_path / "b02" / "worktree", checkout.parent)), tables)
     head = _with(tables.artifact(HEAD))
     merged = apply(head, carry("i1", BASE, candidate, head, tables.stored(configs)).delta)

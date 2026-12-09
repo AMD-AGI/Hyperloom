@@ -137,7 +137,7 @@ async def run_dossier_pass(start: DossierStart, setup: DossierSetup) -> DossierO
     if seconds <= 0:
         return DossierOutcome(None, None, "no time was left before its deadline")
     spec = replace(
-        started_on(setup.spec, recipe.launch, setup.served),
+        await asyncio.to_thread(started_on, setup.spec, recipe.launch, setup.served),
         workspace=str(worktree.path),
         seconds=seconds,
         deadline=start.deadline,

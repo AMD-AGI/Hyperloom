@@ -33,8 +33,9 @@ fail.
 A flag of the launch the framework resolves (an AgentX recipe's, which the start commit's own arguments add to)
 that a keep runs without, or that a variable of it needs off, is read into :attr:`KeptChange.removed`: the recipe's
 own arguments cannot drop it, so the import removes it from the resolved launch (``LaunchConfig.remove_args``). A
-variable of that launch a keep runs without is still served, since a recipe unsets none of it, and is named in
-:attr:`KeptChange.still_served`. A flag is matched by its canonical name and compared by its values however written.
+variable of that launch a keep runs without is still served, since a recipe unsets none of it, as is a short flag,
+which no recipe removes; each is named in :attr:`KeptChange.still_served`. A flag is matched by the option it names,
+the framework's aliases read as one, and compared by its values however written.
 """
 
 from __future__ import annotations
@@ -67,6 +68,7 @@ from hyperloom_multibranch.specialist.agent_manifest import ConfigSource, read_f
 from hyperloom_multibranch.specialist.component_agent import ResolvedLaunch, eval_envs
 from hyperloom_multibranch.specialist.worktree import BranchWorktree, Upstream
 from inference_suite.argv import canonical_flag_name, is_flag
+from inference_suite.frameworks import framework_facts, framework_named
 from hyperloom.measure.framework.base import image_configs
 
 #: Stores a component's patch text and returns its reference, as ``ExperimentRepo.store_patch`` does.
@@ -142,9 +144,9 @@ class KeptChange:
     ``envs``; ``disabled``, each server flag removed from ``server_args`` because a variable of ``envs`` needs it off
     (:func:`flag_conflicts`), with that variable's setting; ``removed``, each flag of the launch the framework resolves
     that the agent runs without, or that ``disabled`` names, which ``server_args`` cannot drop; ``still_served``, each
-    variable of that launch the agent runs without, with the value a test still serves it with, since a recipe unsets
-    none of it; ``outside``, the files of its own change left out as outside the component (its scratch);
-    ``retracts``, the earlier keep of the agent's this one undoes."""
+    variable of that launch the agent runs without, which a recipe does not unset, and each short flag, which a recipe
+    does not remove, with the value a test still serves it with; ``outside``, the files of its own change left out as
+    outside the component (its scratch); ``retracts``, the earlier keep of the agent's this one undoes."""
 
     seq: int
     source_patch: str
@@ -168,7 +170,8 @@ class KeptChange:
         return (
             *(f"without {flag}, which was set: {setting} needs it off" for flag, setting in self.disabled.items()),
             *(
-                f"with {name}={value}, which the agent ran without: a recipe unsets nothing of the base launch"
+                f"with {name}{' ' if name.startswith('-') else '='}{value}, which the agent ran without: a recipe "
+                "unsets no variable of the base launch, and removes no short flag"
                 for name, value in self.still_served.items()
             ),
         )
@@ -196,7 +199,9 @@ def without_conflicts(kept: KeptChange, inherited: Collection[str] = ()) -> Kept
     return replace(kept, server_args=args, removed=removed, disabled={**kept.disabled, **disabled})
 
 
-def read_kept_change(started: KeptChange, state: object, source: ConfigSource, served: ResolvedLaunch) -> KeptChange:
+def read_kept_change(
+    started: KeptChange, state: object, source: ConfigSource, served: ResolvedLaunch, framework: str
+) -> KeptChange:
     """``started``, a keep that runs the launch of its agent's start commit's recipe, running instead what the agent's
     config file, which ``source`` describes, parsed to ``state``, gives, as a recipe's launch, which the session's base
     is laid under.
@@ -221,7 +226,7 @@ def read_kept_change(started: KeptChange, state: object, source: ConfigSource, s
         _assignments(envs, source) if isinstance(envs, str) else {str(name): str(value) for name, value in envs.items()}
     )
     since = ("", {}) if source.adds else (served.server_flags, served.server_env)
-    over = _over((started.server_args, started.envs), since, args, named)
+    over = _over((started.server_args, started.envs), since, args, named, _Options.of(framework))
     named, dropped = _without_measurement(over.envs)
     kept = replace(
         started,
@@ -253,7 +258,7 @@ class _Over:
     """A recipe's launch with what an agent's config changes of the launch it was started with (:func:`_over`):
     ``args`` and ``envs``, its own; ``removed``, the flags of the started launch beyond the recipe's that the config
     runs without, and ``inherited``, those it runs with; ``still_served``, its variables beyond the recipe's the config
-    runs without, with their values."""
+    runs without, and its short flags, which no recipe removes, with their values."""
 
     args: str
     envs: dict[str, str]
@@ -262,49 +267,90 @@ class _Over:
     still_served: dict[str, str] = field(default_factory=dict)
 
 
-def _over(own: _Launch, since: _Launch, args: str, envs: Mapping[str, str]) -> _Over:
+@dataclass(frozen=True)
+class _Options:
+    """How a framework names its server options: ``long``, the canonical name of each spelling of an option its facts
+    spell several ways (the TP, DP and EP sizes, ``-tp`` and ``--tensor-parallel-size``), as that of its long one."""
+
+    long: Mapping[str, str] = field(default_factory=dict)
+
+    @classmethod
+    def of(cls, framework: str) -> _Options:
+        """How ``framework`` names its options (:class:`~inference_suite.frameworks.FrameworkFacts`); a framework
+        this install does not know spells each option one way."""
+
+        named = framework_named(framework)
+        if named is None:
+            return cls()
+        facts = framework_facts(named)
+        options = (facts.data_parallel, facts.expert_parallel)
+        long: dict[str, str] = {}
+        for spellings in (facts.tensor_parallel, *(option.aliases for option in options if option is not None)):
+            first = next((spelling for spelling in spellings if spelling.startswith("--")), None)
+            if first is not None:
+                long.update({canonical_flag_name(spelling): canonical_flag_name(first) for spelling in spellings})
+        return cls(long)
+
+    def name(self, flag: str) -> str:
+        """The option ``flag`` names, by the canonical name of its long spelling."""
+        name = canonical_flag_name(flag.partition("=")[0])
+        return self.long.get(name, name)
+
+    def groups(self, args: str) -> dict[str, list[str]]:
+        """Each option ``args`` set, by :meth:`name`, as its words (:func:`server_arg_groups`: the last occurrence,
+        quotes and JSON spacing normalized)."""
+        return {self.name(tokens[0]): tokens for tokens in server_arg_groups(args).values()}
+
+    def settings(self, args: str) -> dict[str, tuple[str, ...]]:
+        """Each option ``args`` sets, by :meth:`name`, as the values it sets it to, ``--name=value`` read as ``--name
+        value``."""
+
+        settings = {}
+        for name, tokens in self.groups(args).items():
+            _, equals, value = tokens[0].partition("=")
+            settings[name] = (value, *tokens[1:]) if equals else tuple(tokens[1:])
+        return settings
+
+
+def _over(own: _Launch, since: _Launch, args: str, envs: Mapping[str, str], options: _Options) -> _Over:
     """``own``, a recipe's launch, with what ``args`` and ``envs`` change of ``since``, the launch the agent was started
     with, which holds ``own``: each flag set otherwise set as ``args`` sets it, each flag of ``since`` they no longer
     have dropped from ``own``, each variable set otherwise set and each of ``since`` they no longer have unset from
-    ``own``. A flag is matched by its canonical name and compared by its values however they are written (one
-    ``--name=value`` word or two, a JSON value quoted or spaced), and goes in as :func:`server_arg_groups` normalizes
-    it."""
+    ``own``. A flag is matched by the option it names (:class:`_Options`) and compared by its values however they are
+    written (one ``--name=value`` word or two, a JSON value quoted or spaced), and goes in as :func:`server_arg_groups`
+    normalizes it. A flag of ``since`` beyond ``own`` they no longer have is removed, as ``since`` spells it, or, a
+    short spelling no recipe removes (``LaunchConfig.remove_args``), still served."""
 
-    now, before = _settings(args), _settings(since[0])
-    changed = {name for name, values in now.items() if before.get(name) != values}
-    gone = changed | (before.keys() - now.keys())
-    kept = [words for name, words in _flag_groups(own[0]) if canonical_flag_name(name) not in gone]
-    added = [tokens for name, tokens in server_arg_groups(args).items() if name in changed]
-    beyond = _resolved_flags(own[0], since[0])
+    flags = _flags_over(own[0], since[0], args, options)
     unset = since[1].keys() - envs.keys()
     named = {name: value for name, value in own[1].items() if name not in unset}
     named.update({name: value for name, value in envs.items() if since[1].get(name) != value})
+    still = {name: since[1][name] for name in sorted(unset - own[1].keys())}
+    return replace(flags, envs=named, still_served={**still, **flags.still_served})
+
+
+def _flags_over(own: str, since: str, args: str, options: _Options) -> _Over:
+    """The arguments of :func:`_over`, its removed and inherited flags, and the short flags it still serves."""
+
+    now, before = options.settings(args), options.settings(since)
+    changed = {name for name, values in now.items() if before.get(name) != values}
+    gone = changed | (before.keys() - now.keys())
+    kept = [words for name, words in _flag_groups(own) if options.name(name) not in gone]
+    added = [tokens for name, tokens in options.groups(args).items() if name in changed]
+    mine = {options.name(name) for name, _ in _flag_groups(own)}
+    beyond = {name: tokens for name, tokens in options.groups(since).items() if name not in mine}
+    dropped = [tokens for name, tokens in beyond.items() if name not in now]
     return _Over(
         " ".join(word for words in [*kept, *added] for word in words),
-        named,
-        removed=tuple(sorted(flag for name, flag in beyond.items() if name not in now)),
-        inherited=tuple(sorted(flag for name, flag in beyond.items() if name in now)),
-        still_served={name: since[1][name] for name in sorted(unset - own[1].keys())},
+        {},
+        removed=tuple(sorted(_spelling(tokens) for tokens in dropped if tokens[0].startswith("--"))),
+        inherited=tuple(sorted(_spelling(tokens) for name, tokens in beyond.items() if name in now)),
+        still_served={_spelling(tokens): " ".join(tokens[1:]) for tokens in dropped if not tokens[0].startswith("--")},
     )
 
 
-def _resolved_flags(own: str, since: str) -> dict[str, str]:
-    """The flags of ``since`` the recipe's own arguments ``own`` do not set, by canonical name, as ``since`` spells
-    them: those of the launch the recipe is laid over."""
-
-    mine = {canonical_flag_name(name) for name, _ in _flag_groups(own)}
-    return {name: tokens[0].partition("=")[0] for name, tokens in server_arg_groups(since).items() if name not in mine}
-
-
-def _settings(args: str) -> dict[str, tuple[str, ...]]:
-    """Each flag ``args`` sets, by canonical name, as the values it sets it to, ``--name=value`` read as ``--name
-    value`` (the last occurrence of a flag, as the engine's parser takes it)."""
-
-    settings = {}
-    for name, tokens in server_arg_groups(args).items():
-        _, equals, value = tokens[0].partition("=")
-        settings[name] = (value, *tokens[1:]) if equals else tuple(tokens[1:])
-    return settings
+def _spelling(tokens: Sequence[str]) -> str:
+    return tokens[0].partition("=")[0]
 
 
 def _by_flag(args: str) -> dict[str, list[list[str]]]:
@@ -373,11 +419,12 @@ class _Snapshot:
 class ComponentStart:
     """What MB started a component agent with: ``launch``, the start commit's; ``config``, the config MB wrote, which
     also carries what the agent's own harness reads; ``copies``, MB's private copies of the image's default tables the
-    agent's aiter variables list, which read as those tables."""
+    agent's aiter variables list, which read as those tables; ``framework``, the one the agent serves."""
 
     launch: LaunchConfig
     config: Mapping[str, object]
     copies: Collection[str]
+    framework: str
 
 
 def read_snapshot(outbox: Path, number: int, root: str, applied: Applied, start: ComponentStart) -> KeptChange:
@@ -399,7 +446,7 @@ def read_snapshot(outbox: Path, number: int, root: str, applied: Applied, start:
     base = start.launch
     since_args, since_envs = _component_launch(start.config) or (base.server_args, base.envs)
     since = since_args, _without_measurement(since_envs)[0]
-    over = _over((base.server_args, base.envs), since, launch[0], named)
+    over = _over((base.server_args, base.envs), since, launch[0], named, _Options.of(start.framework))
     tables, uncopied = _snapshot_tables(directory / TABLES_DIR, chain[-1].tables, over.envs, start.copies)
     newest = chain[-1]
     retraction = _retraction(newest, outbox, root, applied, start)

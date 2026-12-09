@@ -41,6 +41,7 @@ from hyperloom_multibranch.specialist import worktree as worktree_module
 from hyperloom_multibranch.specialist.worktree import BranchWorktree, SourceBase, Upstream
 
 SGLANG = "https://github.com/sgl-project/sglang"
+SGLANG_FRAMEWORK = "sglang"
 PIN = "1" * 40
 OWN = PatchRef("patch/sglang/" + "e" * 64 + ".patch", "e" * 64)
 ROOT = Recipe(
@@ -105,7 +106,7 @@ async def _whole_config_imported(served: str, runs: str, envs: dict[str, str]) -
     state = {"server_flags": SERVED.server_flags.replace(served, runs), "server_env": {**SERVED.server_env, **envs}}
     start = Recipe(ROOT.base_image_digest, launch=START_LAUNCH, components=ROOT.components)
 
-    kept = read_kept_change(_started(START_LAUNCH), state, source, SERVED)
+    kept = read_kept_change(_started(START_LAUNCH), state, source, SERVED, SGLANG_FRAMEWORK)
     return await import_delta(kept, root=start, head=start, components=("sglang",), stores=_stores(Store()))
 
 
@@ -148,6 +149,36 @@ async def test_a_whole_config_that_writes_a_served_flag_otherwise_changes_nothin
     assert await _whole_config_imported(served, runs, {}) is None
 
 
+#: A vLLM base that writes the TP size short, as InferenceX's ATOM and vLLM launches do, under a start recipe's flag.
+SHORT_TP_SERVED = ResolvedLaunch("-tp 4 --max-num-seqs 128", {})
+SHORT_TP_START = LaunchConfig("--max-num-seqs 128")
+
+
+async def _short_tp_kept(args: str) -> tuple[KeptChange, RecipeDelta | None]:
+    source = ConfigSource("agent/config.json", "server_flags", "server_env")
+    kept = read_kept_change(
+        _started(SHORT_TP_START), {"server_flags": args, "server_env": {}}, source, SHORT_TP_SERVED, "vllm"
+    )
+    start = Recipe(ROOT.base_image_digest, launch=SHORT_TP_START, components=ROOT.components)
+    return kept, await import_delta(kept, root=start, head=start, components=("sglang",), stores=_stores(Store()))
+
+
+async def test_a_whole_config_that_writes_a_short_flag_long_changes_nothing() -> None:
+    _, delta = await _short_tp_kept("--tensor-parallel-size 4 --max-num-seqs 128")
+
+    assert delta is None
+
+
+async def test_a_whole_config_without_a_short_flag_of_the_base_is_imported_with_it_still_served() -> None:
+    """No recipe removes ``-tp`` (``LaunchConfig.remove_args`` takes long names), so the keep goes in without the
+    removal and is said to still run with it."""
+
+    kept, delta = await _short_tp_kept("--max-num-seqs 128")
+
+    assert (kept.removed, kept.still_served, delta) == ((), {"-tp": "4"}, None)
+    assert "-tp 4" in kept.launch_warnings[0]
+
+
 def test_what_of_a_whole_config_no_recipe_can_carry_is_named() -> None:
     """A base flag a variable the agent sets needs off is removed, and a base variable the agent runs without, which a
     recipe cannot unset, is named as still served."""
@@ -156,7 +187,7 @@ def test_what_of_a_whole_config_no_recipe_can_carry_is_named() -> None:
     source = ConfigSource("agent/config.json", "server_flags", "server_env")
     state = {"server_flags": served.server_flags, "server_env": {"SGLANG_A": "1", MONOKERNEL: "1"}}
 
-    kept = read_kept_change(_started(START_LAUNCH), state, source, served)
+    kept = read_kept_change(_started(START_LAUNCH), state, source, served, SGLANG_FRAMEWORK)
 
     assert (kept.removed, kept.disabled) == ((REPLAYSSM,), {REPLAYSSM: f"{MONOKERNEL}=1"})
     assert kept.still_served == {"SGLANG_USE_AITER": "1"}
@@ -202,7 +233,9 @@ def test_a_keep_reads_the_agent_s_config_through_its_config_source() -> None:
     source = ConfigSource("agent/config.json", "server_flags", "server_env")
     state = {"server_flags": "--tp 1 --enable-torch-compile", "server_env": {"SGLANG_A": "0"}}
 
-    kept = read_kept_change(_started(ROOT.launch, 3, "diff\n", "fused rmsnorm"), state, source, ROOT_SERVED)
+    kept = read_kept_change(
+        _started(ROOT.launch, 3, "diff\n", "fused rmsnorm"), state, source, ROOT_SERVED, SGLANG_FRAMEWORK
+    )
 
     assert kept == KeptChange(3, "diff\n", "--tp 1 --enable-torch-compile", {"SGLANG_A": "0"}, "fused rmsnorm")
 
@@ -211,7 +244,7 @@ def test_a_keep_leaves_out_the_workload_variables_the_measurement_sets_and_names
     source = ConfigSource("agent/config.json", "server_flags", "server_env")
     state = {"server_flags": "--tp 1", "server_env": {"SGLANG_A": "0", "ISL": "1024", "osl": "1024"}}
 
-    kept = read_kept_change(_started(ROOT.launch), state, source, ROOT_SERVED)
+    kept = read_kept_change(_started(ROOT.launch), state, source, ROOT_SERVED, SGLANG_FRAMEWORK)
 
     assert kept.envs == {"SGLANG_A": "0"}
     assert kept.dropped == {"ISL": "1024", "osl": "1024"}
@@ -224,7 +257,7 @@ def test_a_keep_leaves_out_the_evaluation_settings_an_adapter_names_which_mb_giv
     source = ConfigSource("agent/config.json", "server_flags", "server_env")
     state = {"server_flags": "--tp 1", "server_env": {"SGLANG_A": "0", "GSM8K_MIN": "0.5", "GSM8K_LIMIT": "400"}}
 
-    kept = read_kept_change(_started(ROOT.launch), state, source, ROOT_SERVED)
+    kept = read_kept_change(_started(ROOT.launch), state, source, ROOT_SERVED, SGLANG_FRAMEWORK)
 
     assert kept.envs == {"SGLANG_A": "0"}
     assert kept.dropped == {"GSM8K_MIN": "0.5", "GSM8K_LIMIT": "400"}
@@ -234,7 +267,9 @@ def test_a_keep_whose_config_the_source_cannot_read_is_refused_naming_the_file()
     source = ConfigSource("agent/config.json", "server_flags", "server_env")
 
     with pytest.raises(KeptChangeError, match="agent/config.json"):
-        read_kept_change(_started(ROOT.launch, patch="diff\n"), {"server_flags": "--tp 1"}, source, ROOT_SERVED)
+        read_kept_change(
+            _started(ROOT.launch, patch="diff\n"), {"server_flags": "--tp 1"}, source, ROOT_SERVED, SGLANG_FRAMEWORK
+        )
 
 
 async def test_a_keep_of_a_component_new_on_the_head_names_the_upstream_its_package_was_built_from() -> None:
@@ -334,7 +369,7 @@ def test_a_keep_reads_what_the_agent_accepted_on_top_of_its_start_from_a_result_
 
     served = ResolvedLaunch(f"--cuda-graph-max-bs 64 {ROOT.launch.server_args}", {"SGLANG_B": "1", **ROOT.launch.envs})
 
-    kept = read_kept_change(_started(ROOT.launch), state, source, served)
+    kept = read_kept_change(_started(ROOT.launch), state, source, served, SGLANG_FRAMEWORK)
 
     assert kept.server_args == "--tp 1 --mem-fraction-static 0.9 --page-size 16"
     assert kept.envs == {"SGLANG_A": "1", TABLE_ENV: "/t.csv"}
@@ -345,7 +380,9 @@ def test_an_environment_string_that_is_not_name_value_words_is_refused_naming_th
     source = ConfigSource("result.json", "flags", "env", "checkout", adds=True)
 
     with pytest.raises(KeptChangeError, match="result.json"):
-        read_kept_change(_started(ROOT.launch), {"flags": "", "env": "--not-an-assignment"}, source, ROOT_SERVED)
+        read_kept_change(
+            _started(ROOT.launch), {"flags": "", "env": "--not-an-assignment"}, source, ROOT_SERVED, SGLANG_FRAMEWORK
+        )
 
 
 def _listing(*paths: object) -> str:
@@ -409,7 +446,7 @@ def _snapshot_keep(outbox: Path, value: str, copied: dict[str, bytes], digests: 
 
 
 def _read(outbox: Path, copies: tuple[str, ...]) -> KeptChange:
-    return read_snapshot(outbox, 1, ROOT_COMMIT, "".join, ComponentStart(ROOT.launch, {}, copies))
+    return read_snapshot(outbox, 1, ROOT_COMMIT, "".join, ComponentStart(ROOT.launch, {}, copies, SGLANG_FRAMEWORK))
 
 
 def _start_files(tmp_path: Path) -> tuple[list[Path], Path, Path]:
@@ -628,8 +665,10 @@ def test_a_keep_that_sets_a_variable_needing_a_flag_off_is_read_without_it_and_n
     state = {"server_flags": SPEC_LAUNCH.server_args, "server_env": {MONOKERNEL: "1"}}
 
     served = ResolvedLaunch(SPEC_LAUNCH.server_args)
-    kept = read_kept_change(_started(SPEC_LAUNCH), state, source, served)
-    off = read_kept_change(_started(SPEC_LAUNCH, 2), {**state, "server_env": {MONOKERNEL: "0"}}, source, served)
+    kept = read_kept_change(_started(SPEC_LAUNCH), state, source, served, SGLANG_FRAMEWORK)
+    off = read_kept_change(
+        _started(SPEC_LAUNCH, 2), {**state, "server_env": {MONOKERNEL: "0"}}, source, served, SGLANG_FRAMEWORK
+    )
     valued = without_conflicts(KeptChange(3, "", f"--tp 1 {REPLAYSSM}=true", {MONOKERNEL: "1"}))
 
     assert (kept.server_args, kept.disabled) == ("--tp 1 --mem-fraction-static 0.8", {REPLAYSSM: f"{MONOKERNEL}=1"})
@@ -647,7 +686,9 @@ def test_a_snapshot_that_sets_a_variable_needing_a_flag_off_is_read_without_the_
     config = {"server_flags": SPEC_LAUNCH.server_args, "server_env": {MONOKERNEL: "1"}}
     (directory / "config.json").write_text(json.dumps(config), encoding="utf-8")
 
-    kept = read_snapshot(tmp_path / "keeps", 1, ROOT_COMMIT, "".join, ComponentStart(SPEC_LAUNCH, {}, ()))
+    kept = read_snapshot(
+        tmp_path / "keeps", 1, ROOT_COMMIT, "".join, ComponentStart(SPEC_LAUNCH, {}, (), SGLANG_FRAMEWORK)
+    )
 
     assert (kept.server_args, kept.envs) == ("--tp 1 --mem-fraction-static 0.8", {MONOKERNEL: "1"})
     assert kept.disabled == {REPLAYSSM: f"{MONOKERNEL}=1"}
@@ -679,7 +720,9 @@ def _resolved_snapshot(tmp_path: Path, flags: str, envs: dict[str, str]) -> Kept
     (directory / "change.patch").write_text("", encoding="utf-8")
     (directory / "config.json").write_text(json.dumps({"server_flags": flags, "server_env": envs}), encoding="utf-8")
     start = {"server_flags": f"{RESOLVED_FLAGS} {OWN_LAUNCH.server_args}", "server_env": {}}
-    return read_snapshot(tmp_path / "keeps", 1, ROOT_COMMIT, "".join, ComponentStart(OWN_LAUNCH, start, ()))
+    return read_snapshot(
+        tmp_path / "keeps", 1, ROOT_COMMIT, "".join, ComponentStart(OWN_LAUNCH, start, (), SGLANG_FRAMEWORK)
+    )
 
 
 def test_a_flag_of_the_resolved_launch_a_keep_runs_without_is_read_as_removed(tmp_path: Path) -> None:
@@ -725,7 +768,7 @@ async def test_a_source_only_snapshot_keeps_the_evaluation_settings_the_recipe_s
     (tmp_path / "0001" / "config.json").write_text(json.dumps(config), encoding="utf-8")
     (tmp_path / "0001" / "change.patch").write_text("diff\n", encoding="utf-8")
 
-    kept = read_snapshot(tmp_path, 1, ROOT_COMMIT, "".join, ComponentStart(launch, config, ()))
+    kept = read_snapshot(tmp_path, 1, ROOT_COMMIT, "".join, ComponentStart(launch, config, (), SGLANG_FRAMEWORK))
     delta = await import_delta(kept, root=recipe, head=recipe, components=("sglang",), stores=_stores(Store()))
 
     assert delta is not None and delta.config.unset_envs == () and delta.config.envs == {}
@@ -803,7 +846,9 @@ def _applied(patches: list[str]) -> str:
 
 def _read_newest(outbox: Path) -> KeptChange:
     newest = max(int(directory.name) for directory in outbox.iterdir())
-    return read_snapshot(outbox, newest, ROOT_COMMIT, _applied, ComponentStart(LaunchConfig(""), {}, ()))
+    return read_snapshot(
+        outbox, newest, ROOT_COMMIT, _applied, ComponentStart(LaunchConfig(""), {}, (), SGLANG_FRAMEWORK)
+    )
 
 
 FINDING = {"iteration": 7, "keep": 2, "finding": "iter7-agentx-283-selection-invalid"}
