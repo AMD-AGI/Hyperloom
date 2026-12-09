@@ -76,7 +76,7 @@ def test_seed_keeps_the_model_arch_of_an_hf_cache_snapshot_launch(
     the hash, so the stale guard accepts the session's profile only by recovering the repo name from the raw ``--model``
     path."""
     monkeypatch.setattr(cb, "_load_model_config_tags", lambda _p: {})
-    from hyperloom.common import visible_devices
+    from hyperloom_common import visible_devices
     from hyperloom.orchestrator.policy import gate as policy
 
     monkeypatch.setattr(visible_devices, "detect_gpu_count", lambda: 8)
@@ -99,35 +99,35 @@ def test_seed_keeps_the_model_arch_of_an_hf_cache_snapshot_launch(
     assert state.model_arch == profile
 
 
-# _detect_checkpoint_precision tests
+# detect_checkpoint_precision tests
 
 
 def test_detect_checkpoint_precision_bf16_from_torch_dtype(tmp_path):
-    from hyperloom.inference_optimizer.cli.launch_shape import _detect_checkpoint_precision
+    from hyperloom.inference_optimizer.model_config_utils import detect_checkpoint_precision
 
     (tmp_path / "config.json").write_text('{"torch_dtype": "bfloat16"}', encoding="utf-8")
-    assert _detect_checkpoint_precision(str(tmp_path)) == "bf16"
+    assert detect_checkpoint_precision(str(tmp_path)) == "bf16"
 
 
 def test_detect_checkpoint_precision_fp8_from_quant_method(tmp_path):
-    from hyperloom.inference_optimizer.cli.launch_shape import _detect_checkpoint_precision
+    from hyperloom.inference_optimizer.model_config_utils import detect_checkpoint_precision
 
     (tmp_path / "config.json").write_text('{"quantization_config": {"quant_method": "fp8"}}', encoding="utf-8")
-    assert _detect_checkpoint_precision(str(tmp_path)) == "fp8"
+    assert detect_checkpoint_precision(str(tmp_path)) == "fp8"
 
 
 def test_detect_checkpoint_precision_fallback_on_missing():
-    from hyperloom.inference_optimizer.cli.launch_shape import _detect_checkpoint_precision
+    from hyperloom.inference_optimizer.model_config_utils import detect_checkpoint_precision
 
-    assert _detect_checkpoint_precision("/nonexistent/model/path") == ""
-    assert _detect_checkpoint_precision(None) == ""
+    assert detect_checkpoint_precision("/nonexistent/model/path") == ""
+    assert detect_checkpoint_precision(None) == ""
 
 
 def test_detect_checkpoint_precision_propagates_summary_failure(monkeypatch):
     import pytest
 
     from hyperloom.inference_optimizer import model_config_utils
-    from hyperloom.inference_optimizer.cli.launch_shape import _detect_checkpoint_precision
+    from hyperloom.inference_optimizer.model_config_utils import detect_checkpoint_precision
 
     def summary_fails(_path):
         raise RuntimeError("summary bug")
@@ -135,14 +135,21 @@ def test_detect_checkpoint_precision_propagates_summary_failure(monkeypatch):
     monkeypatch.setattr(model_config_utils, "summarize_model_config", summary_fails)
 
     with pytest.raises(RuntimeError):
-        _detect_checkpoint_precision("/models/any")
+        detect_checkpoint_precision("/models/any")
+
+
+def test_detect_checkpoint_precision_reads_the_dtype_newer_configs_write(tmp_path):
+    from hyperloom.inference_optimizer.model_config_utils import detect_checkpoint_precision
+
+    (tmp_path / "config.json").write_text('{"dtype": "bfloat16"}', encoding="utf-8")
+    assert detect_checkpoint_precision(str(tmp_path)) == "bf16"
 
 
 def test_detect_checkpoint_precision_float8_e4m3fn(tmp_path):
-    from hyperloom.inference_optimizer.cli.launch_shape import _detect_checkpoint_precision
+    from hyperloom.inference_optimizer.model_config_utils import detect_checkpoint_precision
 
     (tmp_path / "config.json").write_text('{"torch_dtype": "float8_e4m3fn"}', encoding="utf-8")
-    assert _detect_checkpoint_precision(str(tmp_path)) == "fp8"
+    assert detect_checkpoint_precision(str(tmp_path)) == "fp8"
 
 
 def test_resolve_precision_auto_detected(tmp_path, monkeypatch):

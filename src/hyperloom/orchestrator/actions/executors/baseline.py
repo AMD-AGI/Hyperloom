@@ -12,7 +12,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-import time
 from contextlib import suppress
 from dataclasses import replace
 from pathlib import Path
@@ -28,23 +27,17 @@ from hyperloom.inference_optimizer.breakdown.recorder.baseline_event import (
 )
 from hyperloom.inference_optimizer.breakdown.recorder.event_ids import INLINE_EVENT_PARAM
 from hyperloom.inference_optimizer.session.session_paths import runs_dir
+from hyperloom.inference_optimizer.framework_registry import session_framework
 from ...loop.sub_agent_runner import RunnerContext
-from hyperloom.inference_optimizer.trace.task_progress import heartbeat_while_output_flows
 from ...phases import machine_state as _phase_state
-from ..stop_attribution import (
-    SESSION_TIME_EXHAUSTED_CLASS,
-    STOPPED_BY_THE_RUN,
-)
 from inference_suite import stop
 from inference_suite.contracts import FailedStep
 
 from .serving import _server_lifecycle as _lifecycle
-from .grid._grid_base import GridRound, run_grid_suite_round
-from ._suite.rounds import SuiteRoundRefused, SuiteRoute, suite_route
+from ._suite.rounds import SuiteRoundRefused, suite_route
 
-# The grid module is the namespace the helpers both benching arms share ended up in: how a sentinel returncode reads
-# back, how a round's cap is clamped to the budget, how the two session bounds are resolved, and the hygiene every
-# launch needs.
+# The grid module is the namespace the helpers both benching arms share ended up in: how a round's cap is clamped to
+# the budget, how the two session bounds are resolved, and the hygiene every launch needs.
 from .grid._grid_inputs import SessionDirField, session_grid_bounds
 from .grid._grid_base import sync_benchmark_timeout
 from ._subprocess_kill import (
@@ -71,8 +64,6 @@ from .benchmark_run.records import (
     _requested_framework,
     _set_materialized_run_eval,
     _should_establish_quality_ref,
-    _stopped_round_result,
-    _unlaunched_round_result,
     _watchdog_server_log_path,
 )
 from .benchmark_run.rounds import _BenchmarkRoundsMixin
@@ -83,33 +74,6 @@ log = logging.getLogger(__name__)
 
 #: The producer label the baseline event's fragments are written under.
 _RECORDER_PRODUCER = "orchestrator"
-
-# The measured pass ran as the first traffic against a freshly restarted server, because the warmup that exists to
-# drive it did not.
-_MN_WARMUP_DID_NOT_WARM_WARNING = "baseline_mn_warmup_did_not_run"
-#: The multi-node warmup pass: its directory below the round's and its progress label.
-_MN_WARMUP = "mn_warmup"
-_PROGRESS_UNIT = "baseline_round"
-
-
-def _unaffordable_mn_round_result(round_: _BenchmarkRound, evidence: dict[str, Any]) -> dict[str, Any]:
-    """The stopped result of a multi-node round whose two passes the session budget cannot afford."""
-    log.warning(
-        "baseline_executor: a multi-node round is two passes needing %.0fs "
-        "and %.0fs is left (bound=%s), so neither is launched. The anchor "
-        "this session already measured stands.",
-        evidence.get("expected_cost_sec", 0.0),
-        evidence.get("affordable_sec", 0.0),
-        evidence.get("bound", ""),
-    )
-    refused = _unlaunched_round_result(
-        STOPPED_BY_THE_RUN[SESSION_TIME_EXHAUSTED_CLASS],
-        round_label="multi-node round",
-        output_dir=round_.output_dir,
-        capture_meta=round_.capture_meta,
-    )
-    refused["budget_shortfall"] = evidence
-    return refused
 
 
 class BenchmarkRunExecutor(_BaselineAccuracyMixin, _BenchmarkLaunchMixin, _BenchmarkRoundsMixin):
@@ -350,62 +314,6 @@ class BenchmarkRunExecutor(_BaselineAccuracyMixin, _BenchmarkLaunchMixin, _Bench
         }
         return headroom_sec >= cost, priced
 
-    async def _mn_warmup_pass(
-        self, round_: _BenchmarkRound, round_warnings: list[str], suite: SuiteRoute
-    ) -> dict[str, Any] | None:
-        """Run the discarded multi-node client warmup against the restarted server on ``suite``."""
-        # A multi-node round is two client passes of the same shape against a server the round did not boot, and the
-        # session's measured figure is one of them -- the round's wall-clock is taken after this pass -- so the pair
-        # costs twice it.
-        state = round_.ctx_extra.get("shared_state") or self.shared_state
-        one_pass_sec = _phase_state.measured_seconds(state, "baseline_runtime_sec")
-        affordable, evidence = self._round_affordable(
-            state,
-            round_sec=None if one_pass_sec is None else one_pass_sec * 2.0,
-        )
-        if not affordable:
-            return _unaffordable_mn_round_result(round_, evidence)
-        warm_dir = round_.output_dir / _MN_WARMUP
-        started_unix = time.time()
-        warm_rc = await self._mn_suite_warmup(round_, warm_dir, suite, round_warnings)
-        return _stopped_round_result(
-            warm_rc,
-            round_label="multi-node warmup pass",
-            runtime_sec=max(0.0, time.time() - started_unix),
-            output_dir=round_.output_dir,
-            capture_meta=round_.capture_meta,
-        )
-
-    async def _mn_suite_warmup(
-        self, round_: _BenchmarkRound, warm_dir: Path, suite: SuiteRoute, round_warnings: list[str]
-    ) -> int:
-        """Run the warmup pass as an external inference_suite round; a pass that fails warms nothing."""
-        warm_round = GridRound(
-            config_path=round_.config_path,
-            output_dir=warm_dir,
-            timeout_sec=int(round_.timeout_sec),
-            server_already_ready=True,
-            session_deadline_sec=round_.session_deadline_sec,
-            warmup=True,
-        )
-        try:
-            async with heartbeat_while_output_flows(unit=_PROGRESS_UNIT, label=_MN_WARMUP) as activity:
-                ended = await asyncio.to_thread(
-                    run_grid_suite_round,
-                    suite,
-                    warm_round,
-                    env_drop=frozenset(),
-                    on_poll=activity.note,
-                )
-        except SuiteRoundRefused as exc:
-            log.warning("baseline_executor: MN warmup pass refused (ignored): %s", exc)
-            round_warnings.append(_MN_WARMUP_DID_NOT_WARM_WARNING)
-            return 1
-        log.info("baseline_executor: MN warmup pass done (discarded) rc=%s", ended.returncode)
-        if ended.returncode:
-            round_warnings.append(_MN_WARMUP_DID_NOT_WARM_WARNING)
-        return ended.returncode
-
     async def _run_single_benchmark(
         self,
         attempt: BenchmarkAttempt,
@@ -416,7 +324,6 @@ class BenchmarkRunExecutor(_BaselineAccuracyMixin, _BenchmarkLaunchMixin, _Bench
         warmup_round: bool = False,
     ) -> dict[str, Any]:
         """Run one benchmark round and parse its result; ``warmup_round`` marks a discarded round."""
-        from ._multi_node_env import is_multi_node, log_mn_banner, mn_bench_warmup_enabled
         from .agentx_point import bind_source_evidence
 
         await asyncio.to_thread(bind_source_evidence, config_path, attempt.params.get("patches") or [])
@@ -449,19 +356,7 @@ class BenchmarkRunExecutor(_BaselineAccuracyMixin, _BenchmarkLaunchMixin, _Bench
             server_already_ready=server_already_ready,
             run_eval_disabled=attempt.run_eval_disabled,
         )
-        # Multi-node only: restart sglang/vllm per round for a fresh server.
-        restart_failure = await self._restart_multi_node_server(
-            round_, server_args=attempt.effective_extra_server_args, resolved_model=attempt.resolved_model
-        )
-        if restart_failure is not None:
-            return restart_failure
-        log_mn_banner("baseline_executor", log, output_dir=str(output_dir))
-        round_warnings: list[str] = []
-        if is_multi_node() and mn_bench_warmup_enabled() and not ctx_extra.get("mn_round_restarted"):
-            warmup = await self._mn_warmup_pass(round_, round_warnings, attempt.suite)
-            if warmup is not None:
-                return warmup
-        return await self._suite_round_result(round_, attempt.suite, warmup=warmup_round, warnings=round_warnings)
+        return await self._suite_round_result(round_, attempt.suite, warmup=warmup_round)
 
 
 class BaselineExecutor(BenchmarkRunExecutor):
@@ -557,10 +452,8 @@ class BaselineExecutor(BenchmarkRunExecutor):
         params = ctx.task.params or {}
         with suppress(AttributeError, TypeError, ValueError):
             state = self._resolve_shared_state((getattr(ctx, "extra", None) or {}).get("shared_state"))
-            return str(
-                params.get("framework") or getattr(state, "framework", "") or os.environ.get("FRAMEWORK", "")
-            ).strip()
-        return str(params.get("framework") or os.environ.get("FRAMEWORK", "")).strip()
+            return str(params.get("framework") or getattr(state, "framework", "") or session_framework()).strip()
+        return str(params.get("framework") or session_framework()).strip()
 
 
 baseline_executor = BaselineExecutor()

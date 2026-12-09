@@ -15,9 +15,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
 
+from hyperloom_common.env import is_truthy
 from hyperloom_common.timeutil import now_iso
 
-from . import __version__
 from .dense_shapes import MGrid
 from .router import RoutingEvidence, RoutingTarget
 
@@ -82,7 +82,7 @@ def _demand_from_serving_log(server_log: str, output_dir: Path) -> str:
 
     # Hyperloom sets this for serving runs, making zero hits conclusive.
     # Operator logs without it remain inconclusive.
-    hit_logging = os.environ.get("AITER_LOG_TUNED_CONFIG", "").strip() not in ("", "0")
+    hit_logging = is_truthy(os.environ.get("AITER_LOG_TUNED_CONFIG"))
     report = parse_log_file(server_log, hit_logging=hit_logging or None)
 
     demands = report.get("demands") or []
@@ -556,19 +556,6 @@ def _execute_tuners(tuner_specs: list, ctx: Any, global_deadline: float) -> tupl
     return results, skipped
 
 
-def _write_artifact_manifest(report: Any, results: list, output_dir: Path, **provenance: Any) -> None:
-    """Ship a TuningArtifactManifest beside the tuned CSV, so a consumer can decide reuse-vs-stale."""
-    try:
-        from .artifact_manifest import write_artifact_manifest
-
-        manifest_path = write_artifact_manifest(report, results, output_dir, **provenance)
-    except (OSError, TypeError, ValueError) as exc:
-        log.warning("artifact manifest write failed (non-fatal): %s", exc)
-        return
-    report.artifacts["tuning_artifact_manifest"] = str(manifest_path)
-    log.info("Tuning artifact manifest written to %s", manifest_path)
-
-
 @dataclass(frozen=True)
 class ServingWorkload:
     """The serving deployment the token coverage is computed for."""
@@ -721,7 +708,7 @@ def run_tuning(request: TuneRequest) -> TuneReport:
         raise TuneError(str(exc)) from exc
     sources = _with_serving_log_demand(_usable_sources(request.sources, output_path), output_path)
 
-    log.info("kernelforge gemm-tune starting (artifact layout v%s)", __version__)
+    log.info("kernelforge gemm-tune starting")
     log.info("Model: %s, Framework: %s, Precision: %s", request.model_path, target.framework, target.precision)
 
     _preflight(request, output_path)
@@ -752,17 +739,6 @@ def run_tuning(request: TuneRequest) -> TuneReport:
 
     report = build_report(results, skipped, ctx, started_at, time.time() - start_time)
     log.info("Report written to %s", write_report(report, output_path))
-
-    # Only when a candidate was produced: the manifest carries provenance + trace linkage + weighted coverage + the
-    # CSV hash, none of which mean anything without a tuned CSV to describe.
-    if report.recommended_env:
-        _write_artifact_manifest(
-            report,
-            results,
-            output_path,
-            shape_manifest_path=sources.shapes_manifest or None,
-            tuner_lib_version=request.kb_current_lib,
-        )
     return report
 
 

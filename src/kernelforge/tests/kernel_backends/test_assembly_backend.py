@@ -16,18 +16,10 @@ from kernelforge.workflows.forge_loop.campaign.campaign_config import (
 )
 
 
-@pytest.fixture(autouse=True)
-def no_backend_override(monkeypatch):
-    monkeypatch.delenv("FORGE_KERNEL_BACKEND", raising=False)
-
-
-def test_assembly_override_selects_target_expertise_for_flydsl_source(tmp_path, monkeypatch):
+def test_assembly_override_selects_target_expertise_for_flydsl_source(tmp_path):
     source = tmp_path / "kernel.py"
     source.write_text("import flydsl.compiler as flyc\n", encoding="utf-8")
     assert infer_kernel_backend([source]) == "flydsl"
-
-    monkeypatch.setenv("FORGE_KERNEL_BACKEND", "assembly")
-    assert infer_kernel_backend([source]) == "assembly"
     assert resolve_kernel_backend_override("assembly") == "assembly"
     assert "assembly" in KERNEL_BACKENDS
 

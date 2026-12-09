@@ -11,9 +11,9 @@
 # configs/models/megatron search path, so this template works regardless of
 # where it lives. To use a fully custom Infera workload instead, set
 # HYPERLOOM_INFERASIM_WORKLOAD=/path/to/your_workload.yaml.
-work_group: ${INFERASIM_TEAM:hyperloom}
-user_name: ${INFERASIM_USER:hyperloom}
-exp_name: ${INFERASIM_EXP_NAME:hyperloom-inferasim}
+work_group: hyperloom
+user_name: hyperloom
+exp_name: hyperloom-inferasim
 workspace: ./output
 
 modules:
@@ -26,8 +26,8 @@ modules:
     overrides:
       # Sequence sizing; the serving request length is set separately by the
       # bridge via --input-len / --output-len.
-      seq_length: ${INFERASIM_SEQ_LENGTH:4096}
-      max_position_embeddings: ${INFERASIM_MAX_POSITION_EMBEDDINGS:4096}
+      seq_length: 4096
+      max_position_embeddings: 4096
 
       # Parallelism (env defaults; the bridge also forces these via CLI
       # overrides so an explicit workload YAML is honored too).

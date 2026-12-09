@@ -20,8 +20,6 @@ from hyperloom.inference_optimizer.grid_server_args import merge_server_args
 from hyperloom.inference_optimizer.grid_server_args import validate_server_args_shell_safe
 from inference_suite.argv import tokenize_server_args_preserving_json
 
-from .._multi_node_env import is_multi_node
-
 log = logging.getLogger(__name__)
 
 #: The spellings of the switch that lets a server run the model repository's code, and of its negation.
@@ -122,14 +120,14 @@ def _expert_parallel_arg(text: str, framework: str | None, envs: Mapping[str, An
     """Return the flag ``text`` still owes the server to run at ``envs["EP"]``; empty when it owes none.
 
     The flag shards experts across the ``envs["TP"]`` ranks this config launches with, so an EP that does not divide
-    them gets none. A multi-node server is launched by the multi-node launcher, which passes EP itself.
+    them gets none.
 
     Raises:
         ValueError: When ``text`` pins an expert-parallel size other than ``envs["EP"]``.
     """
     size = int(envs.get("EP") or 1)
     row = expert_parallel_flag(framework)
-    if row is None or size <= 1 or is_multi_node():
+    if row is None or size <= 1:
         return ""
     flag, aliases, sized = row
     split = tokenize_server_args_preserving_json(text)

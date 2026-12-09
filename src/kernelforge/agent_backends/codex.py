@@ -16,11 +16,12 @@ import shutil
 import subprocess
 import tempfile
 import threading
-from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from hyperloom_common.llm.llm_config import DEFAULT_CODEX_MODEL
+from hyperloom_common.paths import user_cache_root
+from hyperloom_common.llm.codex_provider import CodexProviderConfig, codex_provider_config
+from hyperloom_common.llm.llm_config import DEFAULT_CODEX_MODEL, LLMConfigError
 from hyperloom_common.llm.reasoning_effort import (
     DEFAULT_REASONING_EFFORT,
     REASONING_EFFORT_LEVELS,
@@ -34,7 +35,6 @@ from kernelforge.agent_backends.base import (
     AgentRunSpec,
     AgentRuntimeConfig,
 )
-from kernelforge.agent_backends.gateway import LlmGateway, resolve_openai_gateway
 from kernelforge.agent_backends.structured_output import output_json_schema
 from kernelforge.agent_backends.workspace_guard import WorkspaceGuard
 
@@ -130,16 +130,6 @@ def resolve_codex_reasoning_effort(explicit: str = "") -> str:
     return effort
 
 
-def resolve_codex_gateway() -> LlmGateway:
-    """Derive the Codex OpenAI-compatible gateway from process environment."""
-    return resolve_openai_gateway()
-
-
-def _resolve_gateway() -> LlmGateway:
-    """Resolve the built-in Codex gateway configuration."""
-    return resolve_codex_gateway()
-
-
 def _toml_string(value: str) -> str:
     """Encode a safe TOML basic string for Codex SDK config overrides."""
     return json.dumps(value)
@@ -150,30 +140,13 @@ def _toml_key(name: str) -> str:
     return name if _TOML_BARE_KEY_RE.fullmatch(name) else _toml_string(name)
 
 
-def _provider_overrides(gateway: LlmGateway) -> list[str]:
-    """Build SDK config overrides without copying API secrets."""
-    if not gateway.is_complete():
-        raise CodexUnavailableError(
-            "Codex gateway is not configured; it speaks the OpenAI-compatible "
-            "protocol and needs both OPENAI_BASE_URL and OPENAI_API_KEY. The "
-            "ANTHROPIC_* line belongs to Claude and is not a substitute."
-        )
-
-    provider = "forge"
-    overrides = [
-        f"model_provider={_toml_string(provider)}",
-        f"model_providers.{provider}.name={_toml_string(provider)}",
-        f"model_providers.{provider}.base_url={_toml_string(gateway.base_url)}",
-        f"model_providers.{provider}.wire_api={_toml_string('responses')}",
-        f"model_providers.{provider}.env_key={_toml_string(gateway.key_env)}",
-    ]
-    # Every header the operator configured for THIS provider, not just the gateway's mandatory ``user``: an APIM
-    # subscription key is equally required.
-    overrides.extend(
-        f"model_providers.{provider}.http_headers.{_toml_key(name)}={_toml_string(value)}"
-        for name, value in sorted(gateway.headers.items())
-    )
-    return overrides
+def _provider_config() -> CodexProviderConfig:
+    """Point the app-server at the OpenAI-compatible gateway the environment configures, with no secret in its
+    config."""
+    try:
+        return codex_provider_config(os.environ, provider="forge")
+    except LLMConfigError as exc:
+        raise CodexUnavailableError(f"Codex gateway is not configured: {exc}") from exc
 
 
 def _codex_instructions(spec: AgentRunSpec) -> str:
@@ -388,14 +361,6 @@ class CodexBackend:
     def __init__(self, runtime: AgentRuntimeConfig) -> None:
         """Capture transport overrides while deferring checks until execution."""
         self.runtime = runtime
-        configured_gateway = runtime.options.get("gateway")
-        # An empty override is "no override": converting it would yield a gateway object that reads as configured and
-        # shadow the environment.
-        self.gateway = (
-            LlmGateway.from_mapping(configured_gateway)
-            if isinstance(configured_gateway, Mapping) and configured_gateway
-            else None
-        )
         explicit_bin = runtime.executable
         self._configured_codex_bin = explicit_bin or os.environ.get("FORGE_AGENT_CLI", "").strip()
         # Only an explicit pin must be a Codex runtime; the variable may name another provider's CLI.
@@ -416,7 +381,7 @@ class CodexBackend:
             codex_home = Path(configured).expanduser().resolve()
         else:
             if not self._codex_home:
-                root = Path.home() / ".cache" / "kernelforge" / "codex_home"
+                root = user_cache_root() / "kernelforge" / "codex_home"
                 root.mkdir(parents=True, exist_ok=True)
                 self._codex_home_owner = tempfile.TemporaryDirectory(
                     prefix="run-",
@@ -431,12 +396,6 @@ class CodexBackend:
         env.pop("GIT_DIR", None)
         env.pop("GIT_WORK_TREE", None)
         return env
-
-    def _effective_gateway(self) -> LlmGateway:
-        """Return the explicit override, else what the environment configures."""
-        if self.gateway is not None and self.gateway.is_complete():
-            return self.gateway
-        return _resolve_gateway()
 
     def _require_executable_runtime(self) -> None:
         if not Path(self.codex_bin).is_file() or not os.access(self.codex_bin, os.X_OK):
@@ -479,7 +438,7 @@ class CodexBackend:
                 self.codex_bin = ""
         if self.codex_bin:
             self._require_executable_runtime()
-        _provider_overrides(self._effective_gateway())
+        _provider_config()
         if self.codex_bin and not self._codex_bin_from_env:
             self._require_codex_version()
         client = None
@@ -593,10 +552,7 @@ class CodexBackend:
 
     def _config_overrides(self, spec: AgentRunSpec | None) -> tuple[str, ...]:
         """Collect process-wide SDK app-server configuration overrides."""
-        overrides = [
-            "features.memories=false",
-            *_provider_overrides(self._effective_gateway()),
-        ]
+        overrides = ["features.memories=false", *_provider_config().overrides]
         if spec is not None:
             overrides.extend(self._agent_role_overrides(spec))
             overrides.extend(self._mcp_server_overrides(spec))
@@ -614,7 +570,7 @@ class CodexBackend:
             codex_bin=self.codex_bin or None,
             config_overrides=self._config_overrides(spec),
             cwd=spec.cwd if spec is not None else None,
-            env={**child_env, **(spec.env if spec is not None else {})},
+            env={**child_env, **dict(_provider_config().env_additions), **(spec.env if spec is not None else {})},
             client_name="kernel_forge",
             client_title="KernelForge",
         )
@@ -839,7 +795,6 @@ __all__ = [
     "CodexBackendError",
     "CodexExecutionError",
     "CodexUnavailableError",
-    "resolve_codex_gateway",
     "resolve_codex_model",
     "resolve_codex_reasoning_effort",
 ]

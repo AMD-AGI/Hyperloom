@@ -11,6 +11,9 @@ the store as a best-effort side channel catch it and carry on.
 
 A downloaded session is laid out as ``<dest>/files/<relative path>``, every file checked
 against the sha256 and size its manifest declares before it is moved into place.
+
+A recipe identity is searched by the labels of :data:`IDENTITY_LABELS`, the slugs its
+canonical id holds (:func:`labels_of`).
 """
 
 from __future__ import annotations
@@ -32,6 +35,20 @@ from typing import Any
 
 #: Where a downloaded session keeps its artifacts, under the destination directory.
 FILES_MEMBER_ROOT = "files"
+MODEL_LABEL = "model"
+MODEL_TYPE_LABEL = "model_type"
+FRAMEWORK_VERSION_LABEL = "framework_version"
+#: The KB labels of a recipe identity, in the order its canonical id writes their slugs after the scheme
+#: (``inference:<model>:<hardware>:...``): what ``search_identities`` matches a recipe identity on.
+IDENTITY_LABELS = (
+    MODEL_LABEL,
+    "hardware",
+    "framework_name",
+    MODEL_TYPE_LABEL,
+    "architectures",
+    FRAMEWORK_VERSION_LABEL,
+    "precision",
+)
 
 _TIMEOUT_SEC = 60.0
 _PARALLELISM = 8
@@ -63,6 +80,16 @@ class _Download:
     sha256: str
     size: int
     url: str
+
+
+def labels_of(canonical_id: str) -> dict[str, str]:
+    """The KB labels of the recipe identity ``canonical_id``: the slug of each of :data:`IDENTITY_LABELS`, as the id
+    holds them after its scheme. Raises ``ValueError`` when the id does not hold one slug per label."""
+
+    _, *slugs = canonical_id.split(":")
+    if len(slugs) != len(IDENTITY_LABELS):
+        raise ValueError(f"{canonical_id!r} does not hold one slug for each of {', '.join(IDENTITY_LABELS)}")
+    return dict(zip(IDENTITY_LABELS, slugs))
 
 
 def _quote(value: str) -> str:
@@ -206,6 +233,17 @@ def _fetch(files_root: Path, entry: _Download) -> Path:
         if partial_path is not None:
             partial_path.unlink(missing_ok=True)
     return target
+
+
+def _download_listed(listing: Any, dest_dir: Path) -> list[Path]:
+    """Fetch every file the session manifest ``listing`` names into ``dest_dir/files/``, each verified against the
+    sha256 and size the manifest declares, concurrently."""
+    entries = _download_manifest(listing)
+    files_root = _prepared_files_root(dest_dir, entries)
+    if not entries:
+        return []
+    with ThreadPoolExecutor(max_workers=_PARALLELISM) as pool:
+        return list(pool.map(partial(_fetch, files_root), entries))
 
 
 def _upload_one(url: str, path: Path, sha256: str) -> None:
@@ -458,12 +496,17 @@ class KBStoreClient:
         """
         if listing is None:
             listing = self.list_session_files(canonical_id, session_id)
-        entries = _download_manifest(listing)
-        files_root = _prepared_files_root(Path(dest_dir), entries)
-        if not entries:
-            return []
-        with ThreadPoolExecutor(max_workers=_PARALLELISM) as pool:
-            return list(pool.map(partial(_fetch, files_root), entries))
+        return _download_listed(listing, Path(dest_dir))
 
 
-__all__ = ["FILES_MEMBER_ROOT", "KBStoreClient", "KBStoreError", "Upload"]
+__all__ = [
+    "FILES_MEMBER_ROOT",
+    "FRAMEWORK_VERSION_LABEL",
+    "IDENTITY_LABELS",
+    "MODEL_LABEL",
+    "MODEL_TYPE_LABEL",
+    "KBStoreClient",
+    "KBStoreError",
+    "Upload",
+    "labels_of",
+]

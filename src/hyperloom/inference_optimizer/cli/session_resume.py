@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 from hyperloom_common import gpu_card
 from hyperloom.common.launch_info import LaunchInfo, emit_launch_info
+from hyperloom.common.model_paths import resolve_serving_model_path
 
 from ..model_config_utils import summarize_model_config
 from ..session.manifest import load_manifest
@@ -24,21 +25,13 @@ from .bootstrap import (
 )
 from .custom_specialist import _apply_custom_specialist_resume
 from .geak_target import check_geak_target
-from .launch_shape import (
-    _positive_env_int,
-    _resolve_precision,
-    _resolve_workload_knobs,
-    _seed_env_from_resumed_state,
-)
 from .install_event import _persist_install_event
 from .model_gate import _record_resumed_model_gate
 from .session_setup import (
     _SessionStart,
     _acquire_session_lock_or_exit,
-    _apply_atom_auto_tighten,
     _apply_default_budget,
     _apply_operator_supplied_paths,
-    _enforce_expected_framework,
     _persist_operator_supplied_paths,
     read_session_card,
     _registered_framework_or_exit,
@@ -148,7 +141,9 @@ class _OperatorLaunchShape:
 def _reexport_session_identity(args: argparse.Namespace, state, session_dir: Path) -> None:
     """Re-export the resumed session's model path, framework and GPU type, and publish the card it runs on."""
     if state.model_path:
-        resume_model_path = str(state.model_path)
+        # The directory a fresh launch exports for the same --model: the rounds serve it, so a hub id must not reach
+        # them as the path.
+        resume_model_path = resolve_serving_model_path(str(state.model_path))
         os.environ["MODEL_PATH"] = resume_model_path
         print(f"  re-exported MODEL_PATH: {resume_model_path}")
         # Backfill model_info when the config was unreadable at launch; fail-soft to {}.
@@ -161,18 +156,29 @@ def _reexport_session_identity(args: argparse.Namespace, state, session_dir: Pat
         state.framework or os.environ.get("FRAMEWORK", ""),
         hint="it comes from the resumed session, or from $FRAMEWORK when the session recorded none",
     )
-    _enforce_expected_framework(state.framework)
     os.environ["FRAMEWORK"] = state.framework
     print(f"  re-exported FRAMEWORK : {state.framework}")
-    if state.framework == "atom":
-        _apply_atom_auto_tighten(args)
     if state.gpu_type:
-        os.environ["TARGET_GPU_TYPE"] = os.environ["GPU_TYPE"] = state.gpu_type
+        os.environ["GPU_TYPE"] = state.gpu_type
         print(f"  re-exported GPU_TYPE  : {state.gpu_type}")
     # Read again rather than restored: the facts are the machine's this leg runs on.
-    nodes = max(int(getattr(args, "nodes", 1) or 1), int(getattr(state, "nodes", 1) or 1))
-    gpu_card.publish_session_card(read_session_card(nodes))
-    check_geak_target(args, nodes=nodes)
+    gpu_card.publish_session_card(read_session_card())
+    check_geak_target(args)
+
+
+def _reexport_recorded_workload(state) -> None:
+    """Export the session's recorded workload over whatever the shell or a pin of the same name left there."""
+    for env_name, val in (
+        ("TP", state.tp),
+        ("CONC", state.conc),
+        ("ISL", state.isl),
+        ("OSL", state.osl),
+    ):
+        if val:
+            os.environ[env_name] = str(int(val))
+            print(f"  re-exported {env_name:<14s}: {int(val)}")
+    os.environ["PRECISION"] = state.precision
+    print(f"  re-exported PRECISION     : {state.precision}")
 
 
 def _reexport_session_environment(
@@ -186,9 +192,7 @@ def _reexport_session_environment(
     """Put the session's recorded environment back, so a fresh shell resumes what was measured.
 
     Without this a resume falls back to the YAML defaults for anything the
-    original run pinned. Every knob resumes on the same ladder: an explicit
-    flag on this resume wins, otherwise the archived value is re-exported, so a
-    re-passed pin can still change it.
+    original run pinned.
     """
     # Re-export session-level env from persisted state so a fresh-shell resume doesn't fall back to YAML defaults.
     _reexport_session_identity(args, state, session_dir)
@@ -196,43 +200,17 @@ def _reexport_session_environment(
         pid=os.getpid(),
         session_dir=session_dir,
         session_id=session_id,
-        run_log=os.environ.get("INFERENCE_OPTIMIZER_RUN_LOG", ""),
+        run_log="",
         manifest=session_dir / "manifest.json",
         gpu_type=state.gpu_type or "",
         framework=state.framework,
         model=str(state.model_path or ""),
     )
     emit_launch_info(info, launch_info_file=getattr(args, "launch_info_file", None))
-    _seed_env_from_resumed_state(state, launch_shape.extra_env)
-    # The seeding above puts the recorded workload on the environment rung, so it outranks a shell export while an
-    # explicit --isl/--conc/... on this resume still wins. The resolved values are then projected back into env so
-    # resume sees the same workload contract (not YAML defaults).
-    _resolve_workload_knobs(args, state)
-    _resolve_precision(args, state)
-    # Same ladder as the knobs above; the environment rung is what lets a re-passed pin change it.
-    _resume_max_model_len = (
-        getattr(args, "max_model_len", None) or _positive_env_int("MAX_MODEL_LEN") or getattr(state, "max_model_len", 0)
-    )
-    for env_name, val in (
-        ("TP", args.tp),
-        ("EP", args.ep),
-        ("CONC", args.conc),
-        ("ISL", args.isl),
-        ("OSL", args.osl),
-        ("MAX_MODEL_LEN", _resume_max_model_len),
-    ):
-        if val:
-            os.environ[env_name] = str(int(val))
-            print(f"  re-exported {env_name:<14s}: {int(val)}")
-    # Profile-scoped OSL: an explicit --profile-osl on this resume wins; otherwise re-export the value persisted
-    # from the original run.
-    _resume_profile_osl = getattr(args, "profile_osl", None) or getattr(state, "profile_osl", 0)
-    if _resume_profile_osl:
-        os.environ["PROFILE_OSL"] = str(int(_resume_profile_osl))
-        state.profile_osl = int(_resume_profile_osl)
-        print(f"  re-exported PROFILE_OSL   : {int(_resume_profile_osl)}")
-    os.environ["PRECISION"] = args.precision
-    print(f"  re-exported PRECISION     : {args.precision}")
+    _reexport_recorded_workload(state)
+    # Profile-scoped OSL: an explicit --profile-osl on this resume replaces the one the session recorded.
+    if getattr(args, "profile_osl", None):
+        state.profile_osl = int(args.profile_osl)
     if getattr(state, "framework_version", ""):
         os.environ["FRAMEWORK_VERSION"] = state.framework_version
         print(f"  re-exported FRAMEWORK_VERSION: {state.framework_version}")

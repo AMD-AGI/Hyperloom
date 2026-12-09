@@ -119,21 +119,21 @@ def _prompts(monkeypatch, isolation: str = NONE, gfx: str = "gfx1100", **dispatc
     publish_card(monkeypatch, replace(MI355X_CARD, gfx=gfx))
     report = IsolationReport(specialists=isolation, sandboxes=NONE, required=False, bwrap=None, reasons=())
     monkeypatch.setattr(native_server_blocks, "agent_isolation_report", lambda: report)
-    for name in ("HYPERLOOM_GFX_ARCH", "GFX_ARCH"):
-        monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv("HYPERLOOM_GFX_ARCH", raising=False)
     given = {"framework": "llamacpp", "gpu_type": "w7900d", **_PATCH_WITH_CARDS, **dispatch}
     inputs = SpecialistPromptInputs(domain=get_domain("serving_specialist"), **given)
     return " ".join(build_specialist_prompts(inputs))
 
 
-def test_a_patch_specialist_with_cards_is_offered_the_knob_sweep_of_its_session_on_those_cards(monkeypatch):
-    prompts = _prompts(monkeypatch)
+@pytest.mark.parametrize("gfx", ["gfx1100", "gfx1201"])
+def test_a_patch_specialist_with_cards_is_offered_the_knob_sweep_of_its_session_on_those_cards(monkeypatch, gfx):
+    prompts = _prompts(monkeypatch, gfx=gfx)
 
     assert f"ROCR_VISIBLE_DEVICES=3 {_KNOB_TUNE}" in prompts and "--session /session --knob" in prompts
 
 
 @pytest.mark.parametrize(
-    "dispatch", [{"mode": "research"}, {"allocated_gpu_ids": []}, {"framework": "sglang"}, {"gfx": "gfx1201"}]
+    "dispatch", [{"mode": "research"}, {"allocated_gpu_ids": []}, {"framework": "sglang"}, {"gfx": "gfx942"}]
 )
 def test_the_knob_sweep_is_not_offered_where_it_cannot_be_timed_or_applied_or_the_arch_has_no_knob(
     monkeypatch, dispatch

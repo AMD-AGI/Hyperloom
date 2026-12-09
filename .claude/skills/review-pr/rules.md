@@ -516,7 +516,7 @@ confirm the test still passes:
 **The rule:** a destructive primitive may only reach processes, containers and GPUs this run owns. The spawned tree runs in its own process group or session and only that tree is killed; containers and GPUs are reclaimed by an owned label or cgroup; the container's visible-device mask is derived for the container, not inherited from the host. A broad sweep is acceptable only as an explicit single-tenant opt-in, never as the default, and "this is only a manual experiment script" does not hold once an autonomous path calls the same primitive.
 **Seen in:** PR #703 -- `pkill -f` on the server pattern, reachable from autonomous `combined_e2e`, could kill another tenant's sglang/vLLM servers, and a startup reaper blind-killed `hipcc|ninja|clang++` on a shared node.
 **Not a finding when:** the pattern is matched against an identifier minted by this run (session id, campaign id, container label, cgroup path) and cannot match a process the run did not start, or the call is inside a branch reachable only from a documented single-tenant flag.
-**Evidence:** `$WORK/diff.txt` for the added call and the identifier it matches on; `$WORK/files.txt` to see whether `assets/slurm/**` or a kill/reclaim module is in scope.
+**Evidence:** `$WORK/diff.txt` for the added call and the identifier it matches on; `$WORK/files.txt` to see whether a kill/reclaim module is in scope.
 **Report as:** `R1: <file>:<line> <primitive> matches <pattern>, which can reach another tenant's <processes|containers|GPUs>; scope it to <owned identifier>`
 
 ### R2 -- Destructive self-heal outside its reachable input set, branch or directory

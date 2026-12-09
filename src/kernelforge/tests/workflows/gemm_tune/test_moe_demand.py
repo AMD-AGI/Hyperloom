@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import pytest
 
 from kernelforge.workflows.gemm_tune import evidence as ev
 
@@ -161,19 +160,3 @@ class TestWhatItUnblocks:
         report = _log(*[_MISS.format(tok=16)] * (DEMAND_MIN_MISSES - 1))
         assert _fmoe(report) is not None, "the demand is still recorded"
         assert "fmoe_ck" not in self._select(report)
-
-
-class TestTheKillSwitch:
-    def test_it_can_be_turned_off_without_a_revert(self, monkeypatch):
-        # Emitting this demand changes two behaviours outside evidence.py, so
-        # there has to be a way to put them back that is not a code change.
-        monkeypatch.setenv(ev.MOE_DEMAND_DISABLE_ENV, "1")
-        report = _log(_MISS.format(tok=16))
-        assert _fmoe(report) is None
-        # And the records it was built from are still reported.
-        assert ev.moe_dispatch_keys(report)
-
-    @pytest.mark.parametrize("value", ["", "0", "no"])
-    def test_it_is_on_unless_the_switch_says_otherwise(self, monkeypatch, value):
-        monkeypatch.setenv(ev.MOE_DEMAND_DISABLE_ENV, value)
-        assert _fmoe(_log(_MISS.format(tok=16))) is not None

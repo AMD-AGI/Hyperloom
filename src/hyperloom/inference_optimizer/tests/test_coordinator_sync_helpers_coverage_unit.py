@@ -284,7 +284,7 @@ def test_specialist_findings_are_ordered_newest_first(coord: Coordinator) -> Non
 
 def test_specialist_findings_render_a_harvested_finding_once(coord: Coordinator) -> None:
     """Harvesting copies a round's sourced findings into research hints; the block still shows each once."""
-    from hyperloom.inference_optimizer.baseline_comparison import research_hints
+    from hyperloom.inference_optimizer.session import research_hints
 
     finding = {"what": "ngram spec decode stacks with expert parallel", "source": "measured r41"}
     coord.shared_state.specialist_rounds = [_round("serving_specialist", finding, 0.8)]
@@ -321,7 +321,7 @@ def test_specialist_findings_skip_rows_carrying_neither_findings_nor_questions(c
 def test_priors_match_advisory_reads_the_proposals_of_both_recent_rounds(coord: Coordinator) -> None:
     import asyncio
 
-    from hyperloom.inference_optimizer.baseline_comparison import research_hints
+    from hyperloom.inference_optimizer.session import research_hints
 
     research_hints.append_hints(coord.session_dir, [{"what": "cudagraph decode capture", "source": "measured r7"}])
     coord.shared_state.specialist_rounds = [
@@ -354,9 +354,8 @@ def test_warm_recipe_proven_items(coord: Coordinator) -> None:
     assert out == [{"name": "fp8", "source": "kb"}]
 
 
-def test_collect_workload_tags(coord: Coordinator, monkeypatch) -> None:
+def test_collect_workload_tags(coord: Coordinator) -> None:
     """The whole tag dict, because these keys are the warm-start reader's filter."""
-    monkeypatch.delenv("EP", raising=False)
     ss = coord.shared_state
     ss.framework = "sglang"
     ss.model_class = "moe"
@@ -408,29 +407,8 @@ def test_collect_workload_tags(coord: Coordinator, monkeypatch) -> None:
     }
 
 
-def test_workload_tags_read_ep_from_the_env_only_without_a_shared_state_value(coord: Coordinator, monkeypatch) -> None:
-    """``$EP`` is the legacy-SDK fallback."""
-    monkeypatch.setenv("EP", "2")
-    ss = coord.shared_state
-    ss.ep = 8
-
-    tags = workload_kb_tags(coord.shared_state)
-    assert tags["ep"] == 8
-
-    ss.ep = 0
-    assert workload_kb_tags(coord.shared_state)["ep"] == 2
-
-
-def test_an_unparseable_or_non_positive_parallelism_env_is_not_tagged(coord: Coordinator, monkeypatch) -> None:
-    monkeypatch.setenv("EP", "two")
-
-    tags = workload_kb_tags(coord.shared_state)
-    assert "ep" not in tags
-
-
-def test_workload_tags_survive_a_resumed_null_fingerprint_meta(coord: Coordinator, monkeypatch) -> None:
+def test_workload_tags_survive_a_resumed_null_fingerprint_meta(coord: Coordinator) -> None:
     """``state.json`` is a system boundary: a null where a dict is declared must not raise here."""
-    monkeypatch.delenv("EP", raising=False)
     ss = coord.shared_state
     ss.framework = "vllm"
     ss.model_class = ""
@@ -440,8 +418,7 @@ def test_workload_tags_survive_a_resumed_null_fingerprint_meta(coord: Coordinato
     assert workload_kb_tags(coord.shared_state) == {"framework": "vllm"}
 
 
-def test_unknown_and_empty_fingerprint_entries_are_not_tagged(coord: Coordinator, monkeypatch) -> None:
-    monkeypatch.delenv("EP", raising=False)
+def test_unknown_and_empty_fingerprint_entries_are_not_tagged(coord: Coordinator) -> None:
     ss = coord.shared_state
     ss.framework = "vllm"
     ss.model_class = ""

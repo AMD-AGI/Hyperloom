@@ -50,15 +50,6 @@ def _env_on(name: str) -> bool:
     return str(os.environ.get(name, "")).strip().lower() in ("1", "true", "yes", "on")
 
 
-def _env_int(name: str, default: int) -> int:
-    """Return environment variable ``name`` as an int, or ``default``."""
-    try:
-        value = int(str(os.environ.get(name, "")).strip())
-    except (TypeError, ValueError):
-        return default
-    return value if value > 0 else default
-
-
 #: Launcher variables naming this process's rank, most specific first.
 _RANK_ENVS = ("RANK", "LOCAL_RANK", "OMPI_COMM_WORLD_RANK")
 
@@ -692,8 +683,6 @@ def install_from_env() -> "HostProbe | None":
         out_dir=out_dir,
         roots=roots,
         deep=_env_on("HYPERLOOM_HOST_PROBE_DEEP"),
-        max_sites=_env_int("HYPERLOOM_HOST_PROBE_MAX_SITES", _DEFAULT_MAX_SITES),
-        arg_samples=_env_int("HYPERLOOM_HOST_PROBE_ARG_SAMPLES", _DEFAULT_ARG_SAMPLES),
     ).install()
     _ACTIVE = probe
     return probe

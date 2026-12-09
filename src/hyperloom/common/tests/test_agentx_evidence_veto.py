@@ -32,9 +32,7 @@ def _invalid() -> dict[str, Any]:
 
 
 def _diagnostic() -> dict[str, Any]:
-    return round_measurement(
-        _agentx(profile=ProfileResult(trace_dirs=("profile/torch_trace",), has_step_traces=False)), None
-    )
+    return round_measurement(_agentx(profile=ProfileResult(trace_dirs=("profile/torch_trace",))), None)
 
 
 def test_a_valid_round_of_the_anchor_workload_is_kept_evidence() -> None:

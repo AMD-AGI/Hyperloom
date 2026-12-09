@@ -27,6 +27,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 
+from hyperloom_common.env import env_bool
 from hyperloom_multibranch.contracts.blackboard import INTEGRATION_BRANCH, NotRecorded
 from hyperloom_multibranch.contracts.blackboard.peers import (
     Intent,
@@ -311,12 +312,9 @@ def session_start(snapshot: BlackboardSnapshot) -> float:
 
 def longest_root_test_seconds(snapshot: BlackboardSnapshot) -> float | None:
     """The longest start-to-finish time of the root tests the baseline anchored on, the one PRELUDE logs; ``None``
-    before a baseline or when none of them recorded both times. A baseline read from the PRELUDE child's run anchors on
-    no root test: that run's wall time stands in."""
+    before a baseline or when none of them recorded both times."""
 
     baseline = snapshot.baseline
-    if baseline is not None and not baseline.request_ids:
-        return baseline.wall_seconds
     anchored = set(baseline.request_ids) if baseline is not None else set()
     walls = [
         record.result.finished_at - record.result.started_at
@@ -527,7 +525,7 @@ def tree_from_snapshot(
         branches=tuple(reading.branch(node) for node in snapshot.lineage.branches),
         noise=MeasurementNoise(
             dispersion_pct=baseline.dispersion_pct.get(metric),
-            samples=len(baseline.request_ids) or (1 if baseline.source else 0),
+            samples=len(baseline.request_ids),
             environment=_environment(snapshot),
         ),
         policy_versions=dict(snapshot.fingerprints[-1].policy_versions) if snapshot.fingerprints else {},
@@ -583,7 +581,7 @@ class TreeArchive:
         """The archive a running session reads: the one :meth:`from_env` gives, ``None`` when :data:`WRITE_ONLY_ENV`
         makes it write-only."""
 
-        if str((os.environ if env is None else env).get(WRITE_ONLY_ENV) or "").strip() == "1":
+        if env_bool(WRITE_ONLY_ENV, env=env):
             return None
         return cls.from_env(env)
 

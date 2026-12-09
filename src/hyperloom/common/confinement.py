@@ -44,9 +44,8 @@ from functools import lru_cache
 from pathlib import Path
 
 from hyperloom_common.bwrap import SYSTEM_ROOTS, BwrapPolicy, BwrapPolicyError, Scratch, interpreter_roots
-from hyperloom_common.credential_names import SENSITIVE_ENV_NAME_MARKERS
 
-from hyperloom.common.env_safety import is_secret_shaped_env_name
+from hyperloom_common.credential_names import is_credential_env_name
 
 __all__ = [
     "PRIVATE_PATHS",
@@ -439,10 +438,7 @@ PRIVATE_PATHS = PrivatePaths()
 def _names_a_credential(name: str) -> bool:
     upper = name.upper()
     return (
-        upper in LOGIN_LOCATION_VARIABLES
-        or upper.endswith(CREDENTIAL_FILE_SUFFIXES)
-        or is_secret_shaped_env_name(upper)
-        or any(marker in upper for marker in SENSITIVE_ENV_NAME_MARKERS)
+        upper in LOGIN_LOCATION_VARIABLES or upper.endswith(CREDENTIAL_FILE_SUFFIXES) or is_credential_env_name(upper)
     )
 
 

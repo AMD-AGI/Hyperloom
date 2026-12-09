@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import logging
-import os
 from dataclasses import dataclass
 from collections.abc import Mapping
 from typing import Any
@@ -24,21 +23,9 @@ from hyperloom.inference_optimizer.roofline_ceiling import (
 
 log = logging.getLogger(__name__)
 
-DEFAULT_SATURATION_WITHIN_PCT: float = 95.0
+_SATURATION_WITHIN_PCT = 95.0
 #: The snapshot fields of the GPU span's compute, idle and exposed-communication shares.
 _COMPUTE_PCT, _IDLE_PCT, _COMM_PCT = "compute_pct", "idle_pct", "comm_pct"
-
-
-def saturation_within_threshold_pct() -> float:
-    """Return the configured roofline saturation threshold percentage."""
-    raw = os.environ.get("INFERENCE_OPTIMIZER_SATURATION_WITHIN_PCT", "").strip()
-    if not raw:
-        return DEFAULT_SATURATION_WITHIN_PCT
-    try:
-        val = float(raw)
-    except (TypeError, ValueError):
-        return DEFAULT_SATURATION_WITHIN_PCT
-    return val if 0.0 < val <= 100.0 else DEFAULT_SATURATION_WITHIN_PCT
 
 
 def within_roofline_pct(*, peak: float, achieved: float) -> float | None:
@@ -479,8 +466,7 @@ def direction_saturation(snapshot: dict[str, Any] | None) -> dict[str, Any]:
     snap = snapshot if isinstance(snapshot, dict) else {}
     within = snap.get("within_roofline_pct")
     gap = snap.get("gap_to_roofline_pct")
-    threshold = saturation_within_threshold_pct()
-    saturated = isinstance(within, (int, float)) and float(within) >= threshold
+    saturated = isinstance(within, (int, float)) and float(within) >= _SATURATION_WITHIN_PCT
     hint = BOTTLENECK_DOMAIN_HINTS.get(direction)
     return {
         "direction": direction,
@@ -488,7 +474,7 @@ def direction_saturation(snapshot: dict[str, Any] | None) -> dict[str, Any]:
         "within_pct": float(within) if isinstance(within, (int, float)) else None,
         "gap_pct": float(gap) if isinstance(gap, (int, float)) else None,
         "saturated": bool(saturated),
-        "threshold_pct": threshold,
+        "threshold_pct": _SATURATION_WITHIN_PCT,
         "bound_kind": snap.get("roofline_bound_kind"),
         "domain_hint": {"domain": hint[0], "tag": hint[1]} if hint else {},
     }

@@ -15,6 +15,7 @@ from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from hyperloom_common.env import env_int
 from kernelforge.agent_backends.base import AgentRunSpec, AgentToolPolicy, watchdog_timeout_sec, with_writable_sandbox
 from kernelforge.agent_backends.registry import create_registered_backend
 from kernelforge.agent_backends.runtime import agent_runtime
@@ -60,17 +61,15 @@ log = logging.getLogger(__name__)
 
 
 # Bounded repair budget.
-PREPARE_MAX_ATTEMPTS = int(os.environ.get("FORGE_PREPARE_MAX_ATTEMPTS", "3") or "3")
-PREPARE_MAX_WALL_SEC = int(os.environ.get("FORGE_PREPARE_MAX_WALL", "3000") or "3000")
+PREPARE_MAX_ATTEMPTS = env_int("FORGE_PREPARE_MAX_ATTEMPTS", 3)
+PREPARE_MAX_WALL_SEC = env_int("FORGE_PREPARE_MAX_WALL", 3000)
 # Derived from the wall so it scales with it; a fixed constant falls below the wall/attempts ratio as soon as either
 # grows.
-PER_ATTEMPT_CAP_SEC = int(
-    os.environ.get("FORGE_PREPARE_ATTEMPT_CAP") or max(1, PREPARE_MAX_WALL_SEC // max(1, PREPARE_MAX_ATTEMPTS))
-)
+PER_ATTEMPT_CAP_SEC = env_int("FORGE_PREPARE_ATTEMPT_CAP", max(1, PREPARE_MAX_WALL_SEC // max(1, PREPARE_MAX_ATTEMPTS)))
 # Smallest budget worth spending on a RETRY.
-PREPARE_MIN_RETRY_SEC = int(os.environ.get("FORGE_PREPARE_MIN_RETRY", "350") or "350")
+PREPARE_MIN_RETRY_SEC = env_int("FORGE_PREPARE_MIN_RETRY", 350)
 # Wall seconds reserved per attempt for the salvage preflight after a timeout.
-_SALVAGE_RESERVE_SEC: float = float(os.environ.get("FORGE_SALVAGE_RESERVE", "120") or "120")
+_SALVAGE_RESERVE_SEC = 120.0
 
 # Preflight bench is a quick format check, not a real measurement — keep it cheap.
 PREFLIGHT_WARMUP = 3
@@ -298,10 +297,7 @@ async def _run_prepare_agent(
             write=True,
             shell=turn.allow_shell,
             max_turns=50,
-            permission_mode=os.environ.get(
-                "FORGE_PERMISSION_MODE",
-                "acceptEdits",
-            ),
+            permission_mode="acceptEdits",
             bare=False,
         ),
         progress_log=progress_log,
