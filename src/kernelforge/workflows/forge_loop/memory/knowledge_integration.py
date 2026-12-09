@@ -33,11 +33,6 @@ class WarmStartRollbackError(RuntimeError):
     """A rejected warm-start could not restore the original workspace."""
 
 
-# The final warm-start implementation uses the more specific restore name while the CLI recovery boundary keeps the
-# established rollback exception contract.
-WarmStartRestoreError = WarmStartRollbackError
-
-
 def _git_cumulative_diff(workspace_dir: str, base_sha: str) -> str:
     """Full diff from ``base_sha`` to HEAD (the run's net winning change)."""
     if not base_sha:
@@ -303,7 +298,7 @@ def _untracked_files(workspace_dir: str) -> set[str]:
     for command in commands:
         result = git_bytes(*command, cwd=workspace_dir, check=False)
         if result.returncode != 0:
-            raise WarmStartRestoreError("failed to snapshot pre-existing untracked files")
+            raise WarmStartRollbackError("failed to snapshot pre-existing untracked files")
         paths.update(item.decode(errors="surrogateescape") for item in result.stdout.split(b"\0") if item)
     return paths
 
@@ -318,7 +313,7 @@ def _remove_new_untracked(
     for relative in sorted(additions, key=lambda value: len(Path(value).parts), reverse=True):
         rel_path = Path(relative)
         if rel_path.is_absolute() or ".." in rel_path.parts:
-            raise WarmStartRestoreError(f"unsafe untracked path reported by git: {relative}")
+            raise WarmStartRollbackError(f"unsafe untracked path reported by git: {relative}")
         target = workspace / rel_path
         if target.is_symlink() or target.is_file():
             target.unlink()
@@ -358,11 +353,11 @@ def _git_discard_worktree(
         )
         if pre_untracked is not None:
             _remove_new_untracked(workspace_dir, pre_untracked)
-    except (OSError, subprocess.SubprocessError, WarmStartRestoreError) as error:
-        raise WarmStartRestoreError(f"failed to restore rejected warm-start: {error}") from error
+    except (OSError, subprocess.SubprocessError, WarmStartRollbackError) as error:
+        raise WarmStartRollbackError(f"failed to restore rejected warm-start: {error}") from error
     if restored.returncode != 0 or status.returncode != 0 or bool(status.stdout.strip()):
         detail = (restored.stderr or restored.stdout or status.stderr or status.stdout).strip()
-        raise WarmStartRestoreError(f"failed to restore rejected warm-start: {detail or 'workspace remains dirty'}")
+        raise WarmStartRollbackError(f"failed to restore rejected warm-start: {detail or 'workspace remains dirty'}")
     return True
 
 
