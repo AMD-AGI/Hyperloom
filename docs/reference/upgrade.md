@@ -691,8 +691,6 @@ them:
 
 * `close.baseline_progress.arg_error_streak` in `session_breakdown.json`, and
   `baseline_arg_error_streak` and `leg_ended_ts` in `state.json`.
-* `forge_steps_read` in the Langfuse receipt's counts; nothing writes the
-  `reports/trace/forge_steps.jsonl` it counted.
 * The `ndjson_drain` close step, which the workflow-evaluation contract still
   listed though no session recorded it. New sessions stamp the contract digest
   `b9418b6e89703bb38c7f39a642d4233a1fb7b76291f66d21f8ab5f6b25582427`.
