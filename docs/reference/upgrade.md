@@ -876,8 +876,6 @@ the untested-proposal queue holds specialist proposals only.
 * `hyperloom.orchestrator.predictor` and `hyperloom.common.predictor_config`
   are removed; importing them fails with `No module named`.
 
-### Recommended: the `ast` and `claude` extras are removed
-
 ### Recommended: the `ast`, `claude` and `runtime` extras are removed
 
 Nothing imported what they installed (`libcst`, `patch-ng`; `claude-agent-sdk`, which `[llm]` carries). Drop them from

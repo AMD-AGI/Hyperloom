@@ -442,8 +442,8 @@ def _put_workspace_first_on_import_path(import_name: str | None, workspace: Path
 def run_forge_loop(request: ForgeLoopRequest, *, publish_result: Callable[[dict], None]) -> dict:
     """Run one forge-loop campaign and return its result.
 
-    ``publish_result`` receives the result -- or, when task preparation fails, the failure -- as soon as it exists,
-    before the run's PR provenance is written. A run that is refused raises :class:`ForgeLoopError`.
+    ``publish_result`` receives the result -- or, when task preparation fails, the failure -- as soon as it exists.
+    A run that is refused raises :class:`ForgeLoopError`.
     """
     try:
         knowledge_config = KnowledgeConfig.from_env()
@@ -816,7 +816,7 @@ def _search(
 
 
 def _publish(run: _ForgeRun, loop_runner: IterationLoop, reporter: _RunReporter) -> dict:
-    """Publish the final best, account for the run, and hand its result to the caller before writing provenance."""
+    """Publish the final best, account for the run, and hand its result to the caller."""
     kb_experience = reporter.publish_final_best(llm_summary=run.deadline.remaining(reserve=30.0) >= 60.0)
     loop_runner._checkpoint_llm_usage()
     experiment_id = getattr(loop_runner.experiment, "experiment_id", None)

@@ -129,7 +129,7 @@ def _collect_pr_kb_context(run: _ForgeRun) -> tuple[str, str]:
 
 
 def _record_pr_references(iter_config: IterationConfig, pr_result: PRRefsResult) -> None:
-    """Carry the references a lookup returned into the loop's prompt context, its events and its provenance."""
+    """Carry the references a lookup returned into the loop's prompt context and its events."""
     iter_config.pr_reference_context = pr_result.prompt_context
     iter_config.pr_reference_labels = tuple(
         f"{reference.repo}#{reference.number}" for reference in pr_result.references

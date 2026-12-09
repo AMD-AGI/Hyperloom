@@ -286,7 +286,7 @@ def is_query_empty(snapshot: Snapshot, key: str) -> bool:
 
 
 def refs_dir(workspace_dir: str) -> Path:
-    """Directory holding the snapshot, index and provenance sidecar."""
+    """Directory holding the snapshot and index."""
     return Path(workspace_dir).resolve() / PR_REFS_REL
 
 
