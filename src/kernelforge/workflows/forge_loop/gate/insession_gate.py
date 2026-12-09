@@ -23,7 +23,7 @@ from kernelforge.utils.device_queue import DEVICE_VISIBILITY_VARIABLES, DeviceQu
 from kernelforge.utils.git import GitError, git, git_bytes
 from kernelforge.utils.session_kill import pattern_kill_denial
 from kernelforge.workflows.forge_loop.gate.gate_settings import GateMeasurement, GateScope
-from kernelforge.workflows.forge_loop.gate.insession_scope import (
+from kernelforge.utils.command_scope import (
     _BASH_REDIRECT_TARGET,
     _BASH_WRITE_VERBS,
     _INLINE_WRITE_INTENT,
