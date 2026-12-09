@@ -290,7 +290,7 @@ def test_a_successful_test_leaves_a_signed_manifest_and_status_last(tmp_path, en
     assert signing.verify(raw, (out / "manifest.sig").read_text(), signing.public_key_pem(key))
     manifest = ResultManifest.from_bytes(raw)
     assert manifest.request_id == REQUEST_ID and manifest.outcome.returncode == 0
-    assert sorted(f.path for f in manifest.files) == ["farm_inventory.json", "rounds.json", "server.log"]
+    assert sorted(f.path for f in manifest.files) == ["rounds.json", "server.log"]
     assert json.loads((out / "files" / "rounds.json").read_text()) == [
         {"point": 0, "phase": "measure", "dir": ".", "returncode": 0}
     ]

@@ -212,6 +212,7 @@ finds it missing.
   `MB-scheduling/MB-judge.jsonl`. In Python, `FrontierScoring` no longer takes
   `log`, and `FRONTIER_LOG`, `FRONTIER_LOG_FORMAT` and `frontier_log_line` are
   gone.
+- A measured test's signed output no longer contains `farm_inventory.json`.
 
 ### Required: `phase_report`, `PHASE_ORDER` and `socket_versions` are removed
 

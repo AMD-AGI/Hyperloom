@@ -26,7 +26,8 @@ it.
   `kernelforge gemm-tune run` writes no `tuning_artifact_manifest.json`; a forge-loop KB kernel record has no
   `dtypes`; a forge-loop experiment record keeps an `iteration_count` instead of `iterations` and drops its
   unread descriptive keys; forge-loop
-  writes no `pr_refs/provenance.json`; a multi-branch session writes no `MB-reports/frontier.jsonl`. See [Upgrade](reference/upgrade.md).
+  writes no `pr_refs/provenance.json`; a multi-branch session writes no `MB-reports/frontier.jsonl`;
+  a measured test's signed output has no `farm_inventory.json`. See [Upgrade](reference/upgrade.md).
 - **A resumed multi-branch session can be given more time.**
   `hyperloom-multibranch run --resume SESSION_DIR --extend-hours N` moves the
   session's deadline N hours later, on top of the time it was down; `resume`
