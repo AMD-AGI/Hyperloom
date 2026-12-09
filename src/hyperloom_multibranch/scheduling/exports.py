@@ -53,6 +53,7 @@ from hyperloom_multibranch.scheduling.experience_kb import close_targets
 from hyperloom_multibranch.scheduling.final import FinalChoice
 from hyperloom_multibranch.scheduling.integrator import ConflictLoss
 from hyperloom_multibranch.scheduling.layout import SessionLayout
+from hyperloom_multibranch.scheduling.session_image import image_source
 from hyperloom_multibranch.contracts.llm import Completion
 from hyperloom_multibranch.scheduling.checkpoint_tally import CheckpointScope, CheckpointTally, checkpoint_tally
 from hyperloom_multibranch.scheduling.manifest import read_manifest
@@ -287,7 +288,8 @@ class SessionExports:
         if chosen is None:
             return None
         recipe = await self._repo.read_recipe(chosen.commit)
-        return FinalRecipe(chosen.commit, recipe, self._layout.final, self._metric, self._blobs)
+        source = await asyncio.to_thread(image_source, self._layout)
+        return FinalRecipe(chosen.commit, recipe, self._layout.final, self._metric, source, self._blobs)
 
     async def _publish(self, snapshot: BlackboardSnapshot, final_recipe: FinalRecipe | None) -> RemoteWriteResult:
         if self._kb_client is None:

@@ -89,7 +89,24 @@ FINAL and baseline tests, correctness fixes and retractions are never judged, no
 `total_token_throughput`, where P50 is only a guard within a 5% band and nothing shows the first half hour predicts a
 throughput verdict.
 
-`HYPERLOOM_ACTIVE_IMAGE_REF` and `HYPERLOOM_ACTIVE_IMAGE_DIGEST` must name the image the session runs on, and the
+`HYPERLOOM_ACTIVE_IMAGE_REF` and `HYPERLOOM_ACTIVE_IMAGE_DIGEST` name the image the session runs on. A session on
+this machine's cards whose launcher sets neither runs on the identity of its software stack instead: a `sha256` over
+the Python and ROCm versions, the `hipcc` version, and the version and `RECORD` hash of the installed torch, Triton,
+aiter and framework distributions, with the git `HEAD`, diff and untracked files of any of them installed editable. Its
+reference reads `hyperloom-stack/<framework>-<version>`, which no registry serves. The session logs which it runs on
+and pins it once as it starts: every recipe carries it as its base image, the compiled-code cache, the native build
+store and the regression cases are shared with sessions on the same stack, and the Recipe KB records it with
+`base_image_source: stack`. The ROCm version is read from `.info/version` under the root `hipconfig --rocmpath`
+prints, with the `hipconfig` on `PATH`, so an image that installs ROCm as Python wheels and puts their `hipcc` and
+`hipconfig` entry-point scripts first on `PATH` (`/opt/venv/bin` in the SGLang ROCm 10 MI300X image) is identified
+too. A fact that cannot be probed, `hipcc` or `hipconfig` not on `PATH` say, a root without `.info/version`, or one of
+those distributions installed without a `RECORD` (a legacy `setup.py develop` or egg install), refuses the session, as
+one of the two variables without the other does. Git reads an editable tree with none of the account's git
+configuration or `GIT_*` variables. The same image named by its digest and identified by its stack is two images to
+the caches and the KB, which replays the other's champion without its kernels: in a container, set both variables.
+`run --resume`, `final-only` and `conc-sweep` are refused, before any test, when the image pinned now is not the one the
+session's root was committed on, naming both and, between two stacks, the facts that changed. `--measurement hosted` and
+`hosted run` still need both variables. The
 agent CLI the specialists run must be installed: `claude` on `PATH` or in `~/.local/bin`, where `install.sh`
 puts it (only a shell that sourced the kernel-agent env file has that on `PATH`), and for `codex` the Codex SDK
 (`openai-codex`). `--measurement hosted` also needs the grant variables its help lists
