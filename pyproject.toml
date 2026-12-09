@@ -296,7 +296,6 @@ hyperloom = [
     # run_hyperloom.sbatch copies this template into the container at launch,
     # so it has to ship alongside the .sbatch that references it.
     "assets/slurm/*.sh.in",
-    "references/*.md",
 ]
 "hyperloom.agents.quantization" = [
     "SKILL.md",
