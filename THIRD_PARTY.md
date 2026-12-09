@@ -26,6 +26,15 @@ file under `LICENSES/` and none is needed. If CUTLASS code is ever quoted into
 that guide, add `LICENSES/BSD-3-Clause.txt` and an override annotation at the
 same time.
 
+## Third-party tools and agents
+
+The following notice goes with the MIT licence in [`LICENSE`](LICENSE):
+
+> Hyperloom uses the Cursor, Visual Studio, and Claude Code agents. These tools
+> are governed by their own separate license terms and are not covered by the
+> MIT license above. Users are responsible for reviewing and complying with the
+> individual licenses for each of those tools.
+
 ## Adding to this list
 
 Anything copied in from another project needs three things, together: an
