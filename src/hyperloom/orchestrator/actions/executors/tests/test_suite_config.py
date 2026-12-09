@@ -557,6 +557,17 @@ def test_a_point_that_drops_a_base_flag_launches_without_it(tmp_path, monkeypatc
     assert (gone in flags, kept in flags) == (False, True)
 
 
+def test_a_point_that_drops_a_short_base_flag_keeps_the_one_spelled_in_the_other_case() -> None:
+    base = _base("sglang")
+    base = replace(base, args=(*base.args, "-c", "8192", "-C", "ff"))
+    point = _seeded(_point("sglang"), replace(base, args=base.args[:-2]))
+
+    config = suite_config(point, base, _settings())
+
+    assert config.server.user.args_remove == ("-C",)
+    assert "-c" in _launch(config, base).argv and "-C" not in _launch(config, base).argv
+
+
 def test_a_point_that_unsets_a_base_variable_launches_without_it(tmp_path, monkeypatch) -> None:
     launch = _materialized_launch(tmp_path, monkeypatch, LaunchLayer(unset_envs=["SGLANG_USE_AITER"]))
 

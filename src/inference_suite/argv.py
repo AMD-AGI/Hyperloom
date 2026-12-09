@@ -303,8 +303,13 @@ def is_flag_value(flag: str, token: str) -> bool:
 
 
 def canonical_flag_name(flag: str) -> str:
-    """``flag`` with no leading dashes, lowercase and underscores as dashes: one key per argparse destination."""
-    return flag.lstrip("-").lower().replace("_", "-")
+    """``flag`` with no leading dashes and underscores as dashes, a ``--`` flag in lower case: one key per option.
+
+    A single-dash flag keeps its case, as the engines read it: llama-server's ``-c`` sets the context size and ``-C``
+    the CPU mask. A name with no dash is canonical already and comes back as it is.
+    """
+    name = flag.lstrip("-").replace("_", "-")
+    return name.lower() if flag.startswith("--") else name
 
 
 # SGLang 1.0 rejects ``--disable-cuda-graph`` at argument parsing; the two flags below switch the graphs off.
@@ -338,8 +343,8 @@ def attention_dp_size(occurrences: list[tuple[str, str]]) -> int | None:
 def flag_occurrences(server_args: str | None) -> list[tuple[str, str]]:
     """Every flag a composed launch spells, in order, as ``(name, value)``; ``""`` for a bare flag.
 
-    Names come back canonical -- no leading dashes, lowercase, underscores as dashes -- so the spellings the engines
-    accept for one argparse destination meet in one key.
+    Names come back canonical (:func:`canonical_flag_name`), so the spellings the engines accept for one argparse
+    destination meet in one key.
     """
     split = tokenize_server_args_preserving_json(server_args)
     return argv_flag_occurrences(split[1] if split is not None else str(server_args or "").split())

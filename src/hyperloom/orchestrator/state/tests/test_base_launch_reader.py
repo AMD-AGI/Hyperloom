@@ -20,6 +20,7 @@ from hyperloom.orchestrator.state.base_launch import (
     ServerBase,
     frozen_base,
     frozen_session_base,
+    launch_change,
     server_base_at,
     session_server_base,
 )
@@ -214,3 +215,10 @@ def test_a_point_is_seeded_at_its_concurrency_else_the_nearest_higher_else_the_h
     )
 
     assert server_base_at(base, conc).args == f"--cap {launched_at}"
+
+
+def test_a_change_keeps_two_short_flags_that_differ_only_in_case():
+    """llama-server's ``-c`` is the context size and ``-C`` the CPU mask."""
+    change = launch_change(session_base(args=("-ngl", "99")), "-ngl 99 -c 4096 -C ff", {}, ())
+
+    assert change.args == "-c 4096 -C ff"
