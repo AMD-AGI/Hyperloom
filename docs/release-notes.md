@@ -587,8 +587,10 @@ it.
   commit. vLLM 0.35.0 publishes only a ROCm 10.1 wheel, so the ROCm 7.2.x wheel
   route still stops before any change. Upgrade note: move from
   `v0.34.0-rocm100` to `v0.35.0-rocm101`, and drop `--disable-cascade-attn`,
-  `--mamba-cache-mode` and `--log-config-file` from the vLLM server args you
-  pass: 0.35.0 removed them. The ROCm 10.1 image ships `amd-smi` and no
+  `--disable-eagle-block-drop`, `--disable-lookahead-block-hashes`,
+  `--indexer-tp-shard-min-rows`, `--log-config-file`, `--mamba-cache-mode` and
+  `--simple-cpu-offload-num-blocks` from the vLLM server args you pass: 0.35.0
+  removed them. The ROCm 10.1 image ships `amd-smi` and no
   `rocm-smi`, so the bare-metal installer's base preflight now accepts either
   tool as the ROCm marker instead of stopping with "base preflight failed".
 
