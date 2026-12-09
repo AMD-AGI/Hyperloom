@@ -14,7 +14,8 @@ from pathlib import Path
 from typing import Any
 
 from hyperloom.common.gpu_partition import published_shape
-from hyperloom.common.provenance import detect_gfx_arch, detect_stack_fingerprint
+from hyperloom.common.provenance import detect_stack_fingerprint
+from hyperloom_common.gpu_card import session_gfx
 
 log = logging.getLogger(__name__)
 
@@ -160,7 +161,7 @@ def platform_fingerprint() -> dict[str, Any]:
             # masking does not change this number, so it is named for the host to keep it from being read as the
             # run's device count.
             "host_count": amdgpu_device_count(),
-            "gfx_arch": detect_gfx_arch(os.environ) or "unknown",
+            "gfx_arch": session_gfx(os.environ) or "unknown",
             "amdgpu_driver": read_kernel_file("/sys/module/amdgpu/version") or "unknown",
         }
         # The card's compute-partition shape, when this session established one.

@@ -212,7 +212,6 @@ def test_platform_fingerprint_ok_record_shape(monkeypatch):
     monkeypatch.setattr(platform_probe_mod, "detect_stack_fingerprint", lambda _env: fake_stack)
     monkeypatch.setattr(platform_probe_mod, "read_kernel_file", lambda *_a, **_k: None)
     monkeypatch.delenv("HYPERLOOM_GFX_ARCH", raising=False)
-    monkeypatch.delenv("GFX_ARCH", raising=False)
     monkeypatch.setenv("GPU_TYPE", "mi300x")
     monkeypatch.setenv(SESSION_CARD_ENV, json.dumps(dataclasses.asdict(_MI325X)))
 

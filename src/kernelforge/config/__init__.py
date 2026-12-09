@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -13,45 +12,30 @@ from enum import Enum
 from pathlib import Path
 
 from hyperloom_common.llm import llm_config
-from hyperloom_common.env import env_bool, env_flag
+from hyperloom_common.env import env_bool, knowledge_local_root, knowledge_store_mode
 from hyperloom_common.llm.reasoning_effort import (
     DEFAULT_REASONING_EFFORT,
     REASONING_EFFORT_LEVELS,
     normalize_reasoning_effort,
+    resolve_reasoning_effort,
 )
 from kernelforge.config.resources import default_project_root, resource_path
 from kernelforge.utils.gpu_arch import canonical_gpu_type
 
 
 def resolve_agent_model(agent_backend: str) -> str:
-    """Resolve the model id from the environment ladder Hyperloom publishes.
+    """Resolve the model id a settled backend runs: Hyperloom's ladder,
+    :func:`hyperloom_common.llm.llm_config.resolve_forge_llm_model`, so an operator learns one vocabulary.
 
-    Forge ships inside Hyperloom, so an operator configuring a box learns one
-    vocabulary for the decision. There is exactly one rung, and it is the
-    platform's: ``CLAUDE_MODEL`` / ``CODEX_MODEL`` / ``DSH_MODEL``, the same
-    variables :func:`hyperloom_common.llm.llm_config.resolve_forge_llm_model` reads.
-    The first two are written out separately rather than sharing one helper
-    because they answer different questions -- that one picks the model for
-    Hyperloom's own calls into a Forge campaign, this one picks the model an
-    agent session runs -- and the shared piece is the variable names. The
-    DeepSeek Harness model has one rung and one resolver, so it is asked of
-    that function directly. A Forge-private spelling of the same setting would
-    only be a second place for a box to be misconfigured.
-
-    Only a settled backend has an answer here. ``auto`` gets ``""``: which
-    provider runs is not known until :func:`kernelforge.agent_backends.runtime.agent_runtime` has checked
-    which CLI is actually installed, and answering early with ``CLAUDE_MODEL``
-    would hand a Claude model id to Codex on a box where the Claude CLI is
-    missing -- a 400 from the gateway, not a fallback.
+    ``auto`` gets ``""``: which provider runs is not known until
+    :func:`kernelforge.agent_backends.runtime.agent_runtime` has checked which CLI is actually installed, and answering
+    early with the Claude model would hand a Claude model id to Codex on a box where the Claude CLI is missing -- a 400
+    from the gateway, not a fallback.
     """
     backend = (agent_backend or "").strip().lower()
-    if backend == "codex":
-        return os.getenv("CODEX_MODEL", "").strip()
-    if backend == "claude":
-        return os.getenv("CLAUDE_MODEL", "").strip()
-    if backend == llm_config.AGENT_BACKEND_DEEPSEEK:
-        return llm_config.resolve_forge_llm_model(backend)
-    return ""
+    if backend not in llm_config.AGENT_BACKEND_CHOICES:
+        return ""
+    return llm_config.resolve_forge_llm_model(backend)
 
 
 def resolve_agent_reasoning_effort() -> str:
@@ -62,33 +46,11 @@ def resolve_agent_reasoning_effort() -> str:
     campaign that ignored it would be the one component quietly running at a
     different depth than the operator asked for.
     ``FORGE_AGENT_REASONING_EFFORT`` stays above it for the run that wants Forge
-    specifically turned up or down. Both name a level in
-    :data:`REASONING_EFFORT_LEVELS`; a value outside it is refused here, by
-    name, rather than carried into the campaign to fail at the provider once
+    specifically turned up or down. A value outside the levels is refused here,
+    by name, rather than carried into the campaign to fail at the provider once
     the run is already hours deep.
     """
-    for name in ("FORGE_AGENT_REASONING_EFFORT", "HYPERLOOM_REASONING_EFFORT"):
-        raw = os.getenv(name, "").strip()
-        if not raw:
-            continue
-        effort = normalize_reasoning_effort(raw)
-        if not effort:
-            raise ValueError(
-                f"{name}={raw!r} is not a reasoning effort; expected one of {', '.join(REASONING_EFFORT_LEVELS)}"
-            )
-        return effort
-    return DEFAULT_REASONING_EFFORT
-
-
-def _env_json_object(name: str) -> dict:
-    """Parse one optional JSON object environment variable."""
-    raw = os.getenv(name, "").strip()
-    if not raw:
-        return {}
-    value = json.loads(raw)
-    if not isinstance(value, dict):
-        raise ValueError(f"{name} must contain a JSON object")
-    return value
+    return resolve_reasoning_effort(override_env="FORGE_AGENT_REASONING_EFFORT")
 
 
 class KnowledgeStoreMode(str, Enum):
@@ -100,7 +62,7 @@ class KnowledgeStoreMode(str, Enum):
 
 @dataclass(frozen=True)
 class KnowledgeConfig:
-    """Strict configuration for the KernelForge experience store."""
+    """Strict configuration of the knowledge store Hyperloom and KernelForge share."""
 
     mode: KnowledgeStoreMode
     local_root: Path
@@ -118,40 +80,15 @@ class KnowledgeConfig:
         environ: Mapping[str, str] | None = None,
         *,
         mode: str | KnowledgeStoreMode | None = None,
-        local_root: str | os.PathLike[str] | None = None,
-        kb_store_url: str | None = None,
-        kb_store_token: str | None = None,
     ) -> "KnowledgeConfig":
-        """Parse the cross-repository environment contract with strict validation."""
+        """Parse the cross-repository environment contract with strict validation; ``mode`` overrides
+        ``KNOWLEDGE_STORE_MODE``."""
         env = os.environ if environ is None else environ
-        raw_mode = mode.value if isinstance(mode, KnowledgeStoreMode) else mode
-        if raw_mode is None:
-            raw_mode = env.get("KNOWLEDGE_STORE_MODE", KnowledgeStoreMode.LOCAL.value)
-        normalized_mode = str(raw_mode).strip()
-        try:
-            parsed_mode = KnowledgeStoreMode(normalized_mode)
-        except ValueError as exc:
-            supported = ", ".join(item.value for item in KnowledgeStoreMode)
-            raise ValueError(f"KNOWLEDGE_STORE_MODE must be one of: {supported}; got {raw_mode!r}") from exc
+        parsed_mode = KnowledgeStoreMode(mode or knowledge_store_mode(env))
+        root = knowledge_local_root(env)
 
-        raw_root = local_root
-        if raw_root is None:
-            configured_root = env.get("KNOWLEDGE_LOCAL_ROOT")
-            if configured_root is not None:
-                if not configured_root.strip():
-                    raise ValueError("KNOWLEDGE_LOCAL_ROOT must not be empty")
-                raw_root = configured_root
-            else:
-                user_data_path = env.get("USER_DATA_PATH", "").strip()
-                raw_root = (
-                    Path(user_data_path) / "knowledge" if user_data_path else Path("~/.cache/hyperloom/knowledge")
-                )
-        if not str(raw_root).strip():
-            raise ValueError("KNOWLEDGE_LOCAL_ROOT must not be empty")
-        root = Path(raw_root).expanduser()
-
-        store_url = (env.get("KB_STORE_URL", "") if kb_store_url is None else str(kb_store_url)).strip()
-        store_token = (env.get("KB_STORE_TOKEN", "") if kb_store_token is None else str(kb_store_token)).strip()
+        store_url = env.get("KB_STORE_URL", "").strip()
+        store_token = env.get("KB_STORE_TOKEN", "").strip()
         if parsed_mode is KnowledgeStoreMode.REMOTE:
             required = (("KB_STORE_URL", store_url), ("KB_STORE_TOKEN", store_token))
             missing = [name for name, value in required if not value]
@@ -296,11 +233,8 @@ class Config:
     # deferred arm were each followed by a card read, where the inlined arm read
     # INDEX.md zero times in 98 sessions.
     #
-    # Set KERNELFORGE_DEFER_KNOWLEDGE_MAPS=0 to inline the maps again. Note the
-    # A/B covers one kernel at n=4 a side, so that escape hatch is deliberate.
-    # None means "unset, defer to the env var" -- see include_mori_kb above for
-    # why a plain bool would make an explicit False indistinguishable.
-    defer_knowledge_maps: bool | None = field(default=None)
+    # Pass defer_knowledge_maps=False to inline the maps again.
+    defer_knowledge_maps: bool = True
 
     def __post_init__(self):
         """Derive paths and validate the settings that need no other package.
@@ -334,10 +268,6 @@ class Config:
         # wins over the environment.
         if self.include_mori_kb is None:
             self.include_mori_kb = env_bool("KERNELFORGE_INCLUDE_MORI_KB")
-        if self.defer_knowledge_maps is None:
-            # Defaults on, so the env var reads as an opt-*out*: anything that
-            # is not an explicit "off" leaves the pointers in place.
-            self.defer_knowledge_maps = env_flag("KERNELFORGE_DEFER_KNOWLEDGE_MAPS", default=True)
 
     @classmethod
     def from_env(cls, **overrides) -> Config:
@@ -355,16 +285,11 @@ class Config:
             gpu_target=overrides.get("gpu_target", os.getenv("GPU_TARGET", "")),
             gpu_type=str(overrides.get("gpu_type") or ""),
             producer=str(overrides.get("producer", "")).strip().lower(),
-            workspace=overrides.get("workspace", os.getenv("KERNEL_WORKSPACE", "")),
+            workspace=overrides.get("workspace", ""),
             agent_backend=agent_backend,
             agent_model=overrides.get("agent_model", resolve_agent_model(agent_backend)),
             agent_cli=overrides.get("agent_cli", os.getenv("FORGE_AGENT_CLI", "")),
-            agent_timeout_sec=int(
-                overrides.get(
-                    "agent_timeout_sec",
-                    os.getenv("FORGE_AGENT_TIMEOUT_SEC", "1800"),
-                )
-            ),
+            agent_timeout_sec=int(overrides.get("agent_timeout_sec", 1800)),
             # Resolved lazily: the env ladder refuses an off-ladder value by
             # raising, and a caller who named an effort explicitly must not be
             # made to answer for a variable their value was going to override.
@@ -377,16 +302,11 @@ class Config:
                 "agent_sandbox_mode",
                 os.getenv("FORGE_AGENT_SANDBOX_MODE", "bypass"),
             ),
-            agent_precheck=overrides.get("agent_precheck", env_flag("FORGE_AGENT_PRECHECK", default=True)),
-            agent_fallback_provider=overrides.get(
-                "agent_fallback_provider",
-                os.getenv("FORGE_AGENT_FALLBACK_PROVIDER", default_fallback),
-            ),
-            agent_options=overrides.get("agent_options")
-            if "agent_options" in overrides
-            else _env_json_object("FORGE_AGENT_OPTIONS_JSON"),
+            agent_precheck=overrides.get("agent_precheck", True),
+            agent_fallback_provider=overrides.get("agent_fallback_provider", default_fallback),
+            agent_options=overrides.get("agent_options", {}),
             max_turns=int(overrides.get("max_turns", 500)),
             knowledge_config=overrides.get("knowledge_config"),
             include_mori_kb=overrides.get("include_mori_kb"),
-            defer_knowledge_maps=overrides.get("defer_knowledge_maps"),
+            defer_knowledge_maps=overrides.get("defer_knowledge_maps", True),
         )

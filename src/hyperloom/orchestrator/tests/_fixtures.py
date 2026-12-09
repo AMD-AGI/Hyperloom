@@ -100,7 +100,8 @@ def _isolate_agent_isolation(monkeypatch) -> None:
 
 
 def _isolate_framework_trees(monkeypatch) -> None:
-    """Leave a test no host framework checkout to stash, reset or seal unless it names one itself.
+    """Leave a test no host framework checkout to stash, reset or seal unless it names one itself, in an SGLang
+    session (``FRAMEWORK``) unless it names another.
 
     The CLI writes ``FRAMEWORK`` and ``FRAMEWORK_REPO_PATH`` into ``os.environ``, so one CLI test
     would otherwise point every later test at the host's live tree.
@@ -108,8 +109,9 @@ def _isolate_framework_trees(monkeypatch) -> None:
     from hyperloom.orchestrator.kernel import campaign_baseline
 
     monkeypatch.setattr(campaign_baseline, "head_import_roots", lambda _framework: ())
-    for name in ("FRAMEWORK", "FRAMEWORK_REPO_PATH", "INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS"):
+    for name in ("FRAMEWORK_REPO_PATH", "INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS"):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("FRAMEWORK", "sglang")
 
 
 class NoLaunchBackendInstalled(BaseException):

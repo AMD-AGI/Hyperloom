@@ -149,14 +149,11 @@ def test_a_lone_round_owns_its_server(monkeypatch, suite):
     assert result["workspace"] == str(suite.ws / f"{RUN_DIR_PREFIX}0")
 
 
-@pytest.mark.parametrize(("flag", "kv"), [(None, True), ("0", False)])
-def test_a_suite_round_samples_kv_metrics_unless_the_operator_turns_them_off(monkeypatch, suite, flag, kv):
-    if flag is not None:
-        monkeypatch.setenv("INFERENCE_OPTIMIZER_KV_METRICS", flag)
+def test_a_suite_round_samples_kv_metrics(monkeypatch, suite):
     _, rounds = _play(monkeypatch, suite, LaunchAttempt(outcome=READY, metrics=_HOT), baseline_double_run=False)
 
     (config,) = (call.config for call in rounds.calls)
-    assert config.telemetry.kv is kv
+    assert config.telemetry.kv is True
 
 
 @pytest.mark.parametrize(

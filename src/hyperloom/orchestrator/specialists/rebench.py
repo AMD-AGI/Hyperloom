@@ -19,6 +19,7 @@ from typing import Any
 
 from hyperloom.common.perf_metric import constraint_fields
 from hyperloom.common.ports import pick_server_port
+from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 from ..actions.executors.grid._grid_runner import GridLaunch, GridRecipe, GridStop, GridVariant, VariantResult, run_grid
 from ..actions.executors.workload._workload_envs import (
     BenchmarkTarget,
@@ -39,7 +40,7 @@ def _resolve_port(port: int | None) -> int:
 
 def _current_leased_cards() -> str:
     """Return the cards the subprocess is pinned to (for result reporting)."""
-    for var in ("ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES"):
+    for var in GPU_MASK_ENV_NAMES:
         val = os.environ.get(var, "").strip()
         if val:
             return val

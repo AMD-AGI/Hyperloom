@@ -136,8 +136,9 @@ async def test_escalate_idempotent_same_gap(coord):
 
 
 @pytest.mark.asyncio
-async def test_escalate_disabled_by_env(coord, monkeypatch):
-    monkeypatch.setenv("HYPERLOOM_ENABLEMENT_DISABLE_TARGETED_BUILD", "1")
+@pytest.mark.parametrize("value", ["1", "true"])
+async def test_escalate_disabled_by_env(coord, monkeypatch, value):
+    monkeypatch.setenv("HYPERLOOM_ENABLEMENT_DISABLE_TARGETED_BUILD", value)
     coord.shared_state.framework = "vllm"
     log = "hipErrorNoBinaryForGpu"
     await coord.enablement_build.maybe_escalate_to_targeted_build(log)

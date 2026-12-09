@@ -26,6 +26,7 @@ from hyperloom_common.env import env_bool
 from hyperloom.inference_optimizer import framework_registry
 from hyperloom.inference_optimizer.speculative_capability import DraftLimits
 from inference_suite.contracts.base_launch import AGENTX_FRAMEWORKS
+from hyperloom.inference_optimizer.framework_registry import session_framework
 
 
 _SESSION_CONFIG = "benchmark.yaml"
@@ -201,7 +202,7 @@ def bind_benchmark(session_dir: Path, args: argparse.Namespace) -> None:
             target.write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
     elif env_bool("HYPERLOOM_AGENTX") and not is_mlperf_backend():
         workload = AgentXWorkload(
-            framework=os.environ["FRAMEWORK"],
+            framework=session_framework(),
             model=str(args.model),
             precision=args.precision,
             tp=args.tp,

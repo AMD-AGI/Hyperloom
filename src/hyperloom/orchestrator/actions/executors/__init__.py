@@ -10,11 +10,12 @@ from .report import report_executor
 from .session_breakdown import session_breakdown_executor
 from .target_analysis import TargetAnalysisExecutor
 from .workload._workload_envs import (
-    QUALITY_REF_WRITE_ENVS,
+    QUALITY_REF_WRITE_ENV,
     BenchmarkTarget,
     LaunchLayer,
     MaterializeOptions,
     PromptDatasetError,
+    WorkloadShape,
     default_baseline_config,
     materialize_benchmark_config,
 )
@@ -75,7 +76,7 @@ __all__ = [
     "MaterializeOptions",
     "ORCHESTRATOR_CANCELLED_RETURNCODE",
     "PromptDatasetError",
-    "QUALITY_REF_WRITE_ENVS",
+    "QUALITY_REF_WRITE_ENV",
     "RoundFolder",
     "RoundWatch",
     "SCRIPTABLE_QUALITY_LIMITS",
@@ -86,6 +87,7 @@ __all__ = [
     "TOOL_CACHE_ENV",
     "TargetAnalysisExecutor",
     "VariantResult",
+    "WorkloadShape",
     "baseline_executor",
     "content_fingerprint",
     "controls_of",

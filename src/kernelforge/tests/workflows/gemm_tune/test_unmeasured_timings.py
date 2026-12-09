@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 import kernelforge.workflows.gemm_tune.tuners._aiter_dense_common as ac
+from kernelforge.tests.workflows.gemm_tune._fake_aiter import no_splitk_trial
 from kernelforge.tests.workflows.gemm_tune._sglang_dense_bf16_run import _csv, _prep, _run
 from kernelforge.workflows.gemm_tune.tuners.base import TuneContext
 
@@ -53,7 +54,7 @@ def test_bf16_run_with_untimed_candidates_fails(tmp_path, monkeypatch):
 
 
 def test_dense_run_with_untimed_candidates_fails_despite_its_compare_table(tmp_path, monkeypatch):
-    monkeypatch.setenv("FORGE_SPLITK_TRIAL", "0")
+    no_splitk_trial(monkeypatch)
     (tmp_path / "in.csv").write_text("M,N,K\n8192,5120,5120\n")
     row = "gfx950,256,8192,5120,5120,ck,8,0,0,knl,inf,0,0.0\n"
     (tmp_path / "profile_a8w8_blockscale.csv").write_text(_DENSE_HDR + "\n" + row)

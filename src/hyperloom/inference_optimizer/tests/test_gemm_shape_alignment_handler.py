@@ -58,32 +58,6 @@ class TestAlignForgeShapesForAiter:
         assert out == source
         assert report is None
 
-    def test_opt_out_via_env(self, tmp_path, monkeypatch):
-        monkeypatch.setenv("HYPERLOOM_GEMM_ALIGN_SHAPES", "0")
-        source = _write_shapes(tmp_path, [(1076, 5120, 17408)])
-        out, report = aiter_tuner_support._align_forge_shapes_for_aiter(
-            source,
-            forge_framework="vllm-aiter",
-            workspace=tmp_path / "ws",
-        )
-        assert out == source
-        assert report is None
-
-    def test_shape_budget_is_configurable(self, tmp_path, monkeypatch):
-        monkeypatch.setenv("HYPERLOOM_GEMM_ALIGN_MAX_SHAPES", "2")
-        source = _write_shapes(
-            tmp_path,
-            [(1076, 5120, 17408), (4142, 5120, 17408), (7211, 5120, 17408)],
-        )
-        out, report = aiter_tuner_support._align_forge_shapes_for_aiter(
-            source,
-            forge_framework="vllm-aiter",
-            workspace=tmp_path / "ws",
-        )
-        assert report["applied"] is True
-        # One (N, K) pair, so the budget floor keeps a single covering row.
-        assert len(load_shapes_json(out)) <= 2
-
     def test_tuning_budget_caps_the_ladder(self, tmp_path):
         """A short tuner window must not produce more shapes than it can finish."""
         source = _write_shapes(tmp_path, [(4142, 5120, 17408), (4142, 7168, 5120)])

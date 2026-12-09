@@ -388,7 +388,7 @@ def test_session_framework_root_is_named_not_guessed(tmp_path: Path, monkeypatch
     scriptable = _scriptable_frameworks()
     assert scriptable, "no scriptable framework registered to exercise the prefixed path"
     prefix = scriptable[0].upper()
-    monkeypatch.delenv("FRAMEWORK", raising=False)
+    monkeypatch.setenv("FRAMEWORK", scriptable[0])
 
     session = tmp_path / "session-checkout"
     session.mkdir()

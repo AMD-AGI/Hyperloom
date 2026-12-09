@@ -43,8 +43,8 @@ from hyperloom_common.env import forge_explicitly_enabled
 from hyperloom_common.llm import llm_config
 from hyperloom_common.llm.llm_config import DEFAULT_DEEPSEEK_HARNESS_MODEL
 from hyperloom.common.perf_metric import agentx_enabled
-from hyperloom.common import visible_devices
-from hyperloom.common.visible_devices import COUNTING_VISIBLE_DEVICE_VARS
+from hyperloom_common import visible_devices
+from hyperloom_common.visible_devices import VISIBLE_DEVICE_VARS
 from hyperloom.measure import compile as compile_module
 from hyperloom.measure.compile import (
     COMPONENT_LAYOUTS,
@@ -55,7 +55,7 @@ from hyperloom.measure.compile import (
 )
 from hyperloom.measure.hosted_spec import SpecContext
 from hyperloom.measure.pins import ActiveImage
-from hyperloom.orchestrator.actions.executors import TOOL_CACHE_ENV
+from hyperloom.orchestrator.actions.executors import TOOL_CACHE_ENV, WorkloadShape
 from hyperloom_multibranch.contracts.gate import RegressionOutcome
 from hyperloom_multibranch.contracts.llm_prices import price_of
 from hyperloom_multibranch.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer
@@ -127,6 +127,7 @@ from hyperloom_multibranch.scheduling.local_peers import (
     specialist_recall,
     workload_environment,
     workload_rule,
+    workload_shape,
     _agent_spec,
     _export_workload,
     _lease_area,
@@ -249,15 +250,16 @@ def test_the_workload_reaches_the_renderer_as_hyperloom_optimize_exports_it(monk
     assert workload_environment(WORKLOAD) == {
         "FRAMEWORK": "sglang",
         "MODEL_PATH": "/models/Llama-3-8B",
-        "TP": "2",
-        "EP": "1",
-        "ISL": "1024",
-        "OSL": "512",
-        "PRECISION": "bf16",
         "GPU_TYPE": "mi355x",
-        "TARGET_GPU_TYPE": "mi355x",
         "KERNEL_OPT_BACKEND_ORDER": "forge",
     }
+
+
+def test_the_points_are_rendered_at_the_workloads_shape() -> None:
+    assert workload_shape(WORKLOAD) == WorkloadShape(
+        tp=2, ep=1, conc=16, isl=1024, osl=512, precision="bf16", benchmark_mode="synthetic"
+    )
+    assert workload_shape(replace(WORKLOAD, ep=8)).ep == 8
 
 
 def test_a_workload_on_a_prompt_dataset_reaches_the_renderer_with_it(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -267,14 +269,11 @@ def test_a_workload_on_a_prompt_dataset_reaches_the_renderer_with_it(monkeypatch
     assert "DATASET_PATH" not in workload_environment(WORKLOAD)
 
 
-def test_a_workload_reaches_the_renderer_at_the_context_it_was_settled_at_and_an_earlier_one_at_none(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.delenv("HL_MODEL_BASE", raising=False)
+def test_a_workload_is_rendered_at_the_context_it_was_settled_at_and_an_earlier_one_at_none() -> None:
     settled = replace(WORKLOAD, inferencex=InferenceXShape(8192, 1024, max_model_len=13312))
 
-    assert workload_environment(settled)["MAX_MODEL_LEN"] == "13312"
-    assert "MAX_MODEL_LEN" not in workload_environment(WORKLOAD)
+    assert workload_shape(settled).max_model_len == 13312
+    assert workload_shape(WORKLOAD).max_model_len == 0
 
 
 @pytest.mark.parametrize(
@@ -302,16 +301,11 @@ def test_a_leg_sends_the_prompts_its_workload_records_whatever_its_shell_exports
     assert os.environ.get("DATASET_PATH") == sent
 
 
-def test_an_inferencex_workload_at_an_ep_reaches_the_renderer_at_that_ep(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("HL_MODEL_BASE", raising=False)
-    assert workload_environment(replace(WORKLOAD, ep=8))["EP"] == "8"
-
-
 def test_an_mi350x_is_exported_as_itself(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("HL_MODEL_BASE", raising=False)
     environment = workload_environment(replace(WORKLOAD, gpu_type="mi350x"))
 
-    assert (environment["GPU_TYPE"], environment["TARGET_GPU_TYPE"]) == ("mi350x", "mi350x")
+    assert environment["GPU_TYPE"] == "mi350x"
 
 
 def test_an_agentx_workload_reaches_the_renderer_as_agentx_without_sequence_lengths(
@@ -320,7 +314,11 @@ def test_an_agentx_workload_reaches_the_renderer_as_agentx_without_sequence_leng
     monkeypatch.delenv("HL_MODEL_BASE", raising=False)
     environment = workload_environment(AGENTX)
 
-    assert not {"ISL", "OSL"} & set(environment)
+    assert (workload_shape(AGENTX).isl, workload_shape(AGENTX).osl, workload_shape(AGENTX).benchmark_mode) == (
+        0,
+        0,
+        "agentx",
+    )
     assert environment[AGENTX_ENV] == "1" and agentx_enabled(environment)
     assert AGENTX_ENV not in workload_environment(WORKLOAD)
 
@@ -581,7 +579,7 @@ def test_the_dollar_cap_is_counted_at_the_harness_model_s_rates_when_the_harness
 def four_cards(monkeypatch: pytest.MonkeyPatch) -> None:
     """This machine shows four cards, the upper half of an eight-card node."""
 
-    for name in COUNTING_VISIBLE_DEVICE_VARS:
+    for name in VISIBLE_DEVICE_VARS:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "4,5,6,7")
 
@@ -619,18 +617,30 @@ def test_a_tool_cache_whose_staging_does_not_verify_refuses_the_peers(
 
 @pytest.mark.parametrize("mask", ["ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES"])
 def test_the_cards_are_the_ids_the_visible_device_mask_names(mask: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in COUNTING_VISIBLE_DEVICE_VARS:
+    for name in VISIBLE_DEVICE_VARS:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv(mask, "6,2")
 
     assert machine_cards() == (6, 2)
 
 
+@pytest.mark.parametrize(("hip", "cards"), [("1", (5,)), ("", ()), ("4", ())])
+def test_a_hip_mask_picks_the_cards_inside_the_rocr_mask(
+    hip: str, cards: tuple[int, ...], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in VISIBLE_DEVICE_VARS:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "4,5")
+    monkeypatch.setenv("HIP_VISIBLE_DEVICES", hip)
+
+    assert machine_cards() == cards
+
+
 def _shown_and_held(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, shown: int, held: int) -> None:
     """No visible-device mask; ``rocm-smi`` shows ``shown`` cards and the machine holds ``held`` render nodes, beside a
     node that is not one."""
 
-    for name in COUNTING_VISIBLE_DEVICE_VARS:
+    for name in VISIBLE_DEVICE_VARS:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(visible_devices, "rocm_smi_gpu_count", lambda: shown)
     nodes = tmp_path / "dri"
@@ -999,6 +1009,27 @@ async def test_the_boot_budget_and_the_timeout_it_sets_reach_the_local_toolbox(
     assert (budget.timeout_sec, budget.boot_budget_sec) == (OUTSIDE_BOOT_SEC + 5400, 5400)
     assert (default.timeout_sec, default.boot_budget_sec) == (DEFAULT_TEST_TIMEOUT_SEC, None)
     assert executors == [(OUTSIDE_BOOT_SEC + 5400, 5400), (DEFAULT_TEST_TIMEOUT_SEC, None)]
+
+
+async def test_an_agent_s_lease_names_the_workload_s_model_the_launching_shell_did_not(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A confined agent sandbox reads ``MODEL_PATH`` and binds its tree from its lease's environment, which starts
+    from the launch environment: the workload's model reaches it there however the session was launched."""
+    from hyperloom.measure import local_templates
+
+    model = tmp_path / "models" / "Llama-3-8B"
+    model.mkdir(parents=True)
+    launched = tmp_path / "launched-environ"
+    launched.write_bytes(b"")
+    monkeypatch.setattr(local_templates, "_LAUNCH_ENVIRON", launched)
+
+    async with _peers(tmp_path / "workspace", monkeypatch, replace(WORKLOAD, model=str(model))) as built:
+        scheduler = LocalBlackboard(built.layout.blackboard, Writer(Role.SCHEDULER, "test-scheduler"))
+        await scheduler.record_lineage(LineageEvent(LineageKind.ROOT, INTEGRATION_BRANCH, commit_id="c0"))
+        await scheduler.record_lineage(LineageEvent(LineageKind.OPEN, "b02", from_commit="c0"))
+        lease = await built.peers.toolbox.lease_branch_sandbox("b02", 1)
+        assert lease.env["MODEL_PATH"] == str(model)
 
 
 def _executors_built(monkeypatch: pytest.MonkeyPatch, module: object) -> list[tuple[int, int | None]]:

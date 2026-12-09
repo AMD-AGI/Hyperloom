@@ -309,15 +309,17 @@ def test_where_bubblewrap_sandboxes_an_agent_its_sandbox_writes_its_branch_s_tre
     (tmp_path / "branch" / "session").mkdir(parents=True)
     place = BranchPlace(worktree, object(), tmp_path / "branch" / "session")
     sandboxes = LocalAgentSandboxes(object(), choose=choose)
-    lease = BranchLease("lease-1", "a1", (6,), tmp_path / "lease-1", {}, 1)
+    lease = BranchLease("lease-1", "a1", (6,), tmp_path / "lease-1", {"ROCPROFILER_QUEUE_INTERPOSITION": "0"}, 1)
 
     sandbox = sandboxes.sandbox("a1", place, worktree.path / "python", lease)
     try:
         home = place.workspace / "sandbox" / "home"
+        env = sandbox.env({})
         assert sandbox.isolation is isolation and sandbox.paths.home == home
         assert sandbox.paths.writable == (place.workspace, worktree.path, git_dir), "the agent commits in its worktree"
         assert sandbox.paths.readable == (*worktree.linked, objects, tmp_path / "tools")
-        assert sandboxes.claude_config(place) == home / ".claude" == Path(sandbox.env({})["CLAUDE_CONFIG_DIR"])
+        assert sandboxes.claude_config(place) == home / ".claude" == Path(env["CLAUDE_CONFIG_DIR"])
+        assert env["ROCPROFILER_QUEUE_INTERPOSITION"] == "0", "the agent's commands start from its lease's environment"
     finally:
         asyncio.run(sandbox.stop())
     assert len(asked) == 1, "the session asks once how its sandboxes run"

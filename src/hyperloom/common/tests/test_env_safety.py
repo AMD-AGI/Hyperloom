@@ -10,6 +10,7 @@ import json
 import pytest
 
 from hyperloom.common import env_safety as common_env_safety
+from hyperloom_common.child_env import without_credentials
 
 
 def test_common_env_safety_filters_dotenv_and_kernel_agent_keys_only():
@@ -57,36 +58,6 @@ def test_common_env_safety_filters_dotenv_and_kernel_agent_keys_only():
         "<empty>": "invalid_env_key",
     }
 
-    env = {"LD_PRELOAD": "evil.so", "PATH": "/bin", "SAFE": "1"}
-    assert common_env_safety.scrub_child_process_env(env) is env
-    assert env == {"PATH": "/bin", "SAFE": "1"}
-
-
-def test_scrub_benchmark_process_env_removes_control_plane_credentials():
-    env = {
-        "AMD_API_KEY": "amd-secret",
-        "AMD_LLM_API_KEY": "amd-llm-secret",
-        "ANTHROPIC_API_KEY": "anthropic-secret",
-        "LLM_GATEWAY_KEY": "gateway-secret",
-        "LLM_PROXY_API_KEY": "proxy-secret",
-        "OPENAI_API_KEY": "openai-secret",
-        "SAFE_API_KEY": "safe-secret",
-        "KB_STORE_TOKEN": "kb-secret",
-        "INFERENCE_OPTIMIZER_EXTRA_ENV": '{"KB_STORE_TOKEN": "kb-secret", "VLLM_ROCM_USE_AITER": "1"}',
-        "VLLM_ROCM_USE_AITER": "1",
-        "HF_TOKEN": "model-download-token",
-        "PATH": "/bin",
-        "RUN_EVAL": "true",
-    }
-
-    assert common_env_safety.scrub_benchmark_process_env(env) is env
-    assert env == {
-        "VLLM_ROCM_USE_AITER": "1",
-        "HF_TOKEN": "model-download-token",
-        "PATH": "/bin",
-        "RUN_EVAL": "true",
-    }
-
 
 _HOSTED_CREDENTIALS = (
     "HYPERLOOM_MCP_TOKEN",
@@ -101,7 +72,7 @@ _HOSTED_CREDENTIALS = (
 def test_a_hosted_measurement_credential_never_reaches_a_child_a_variant_or_a_record(name):
     env = {name: "credential", "PATH": "/bin", "HYPERLOOM_RUN_MODE": "hosted"}
 
-    assert common_env_safety.scrub_benchmark_process_env(env) == {"PATH": "/bin", "HYPERLOOM_RUN_MODE": "hosted"}
+    assert without_credentials(env) == {"PATH": "/bin", "HYPERLOOM_RUN_MODE": "hosted"}
     assert not common_env_safety.is_allowed_variant_env_key(name)
     assert not common_env_safety.is_allowed_external_env_key(name)
     assert common_env_safety.redact_secret_env_values({name: "credential"}) == {name: "[REDACTED]"}
@@ -183,12 +154,14 @@ def test_redact_secret_env_values_masks_every_langfuse_marker_and_scrubs_kept_va
     assert redacted["WORKERS"] == 4
 
 
-def test_langfuse_redact_env_markers_are_the_shared_list():
+def test_langfuse_env_snapshot_masks_credentials_and_keeps_token_count_knobs():
     from hyperloom.inference_optimizer.trace import langfuse_mapping
 
-    # The Langfuse snapshot keeps its wider substring match.
-    assert langfuse_mapping.redact_env({"MAX_NUM_BATCHED_TOKENS": "8192"}) == {
-        "MAX_NUM_BATCHED_TOKENS": "***redacted***"
+    snapshot = {"MAX_NUM_BATCHED_TOKENS": "8192", "HYPERLOOM_SANDBOX_KEY_DEV": "k", "SERVICE_PASSWD": "p"}
+    assert langfuse_mapping.redact_env(snapshot) == {
+        "MAX_NUM_BATCHED_TOKENS": "8192",
+        "HYPERLOOM_SANDBOX_KEY_DEV": "***redacted***",
+        "SERVICE_PASSWD": "***redacted***",
     }
 
 
@@ -208,26 +181,6 @@ def test_variant_env_key_allows_workload_pins_and_blocks_hijacks():
         assert not common_env_safety.is_allowed_variant_env_key(secret)
     assert not common_env_safety.is_allowed_variant_env_key("bad key")
     assert not common_env_safety.is_allowed_variant_env_key("")
-
-
-def test_build_benchmark_env_layers_over_parent_and_normalizes(monkeypatch):
-    monkeypatch.setenv("INHERITED_KNOB", "from-parent")
-    monkeypatch.setenv("OPENAI_API_KEY", "must-not-reach-benchmark")
-    monkeypatch.setenv("SGLANG_USE_AITER", "0")
-
-    env = common_env_safety.build_benchmark_env(
-        {"SGLANG_USE_AITER": "1", "TP": 8, "RANDOM_RANGE_RATIO": 0.8},
-        None,
-        {"TP": 4, "lowercase_knob": "on"},
-    )
-
-    assert env["INHERITED_KNOB"] == "from-parent"
-    assert env["SGLANG_USE_AITER"] == "1"
-    assert env["TP"] == "4"
-    assert env["RANDOM_RANGE_RATIO"] == "0.8"
-    # Env names are conventionally upper case; a lower-case key would be inert.
-    assert env["LOWERCASE_KNOB"] == "on"
-    assert "OPENAI_API_KEY" not in env
 
 
 def test_redact_secret_values_masks_assignments_and_bearer_tokens():
@@ -387,19 +340,13 @@ def test_redact_secret_values_preserves_json_around_ocp_header():
     assert json.loads(out) == {"h": "Ocp-Apim-Subscription-Key: [REDACTED]", "ok": True}
 
 
-def test_any_custom_headers_name_is_secret_shaped():
-    """A generic ``*_CUSTOM_HEADERS`` name carries header credentials, like the text-redaction pattern assumes."""
-    assert common_env_safety.is_secret_shaped_env_name("SERVICE_CUSTOM_HEADERS")
-    assert common_env_safety.is_secret_shaped_env_name("service_custom_headers")
-    assert not common_env_safety.is_secret_shaped_env_name("TOKENIZERS_PARALLELISM")
-
-
 def test_launch_provided_names_cover_the_rank_topology_and_the_schedulers():
     """Names the launch assigns per process, by name and by the prefixes a scheduler exports."""
     assert common_env_safety.is_launch_provided_env_name("LOCAL_RANK")
     assert common_env_safety.is_launch_provided_env_name("world_size")
     assert common_env_safety.is_launch_provided_env_name("SLURM_PROCID")
     assert common_env_safety.is_launch_provided_env_name("TORCHELASTIC_RUN_ID")
+    assert common_env_safety.is_launch_provided_env_name("PET_NNODES")
     assert not common_env_safety.is_launch_provided_env_name("HL_FUSE_RMSNORM")
     assert not common_env_safety.is_launch_provided_env_name("")
 

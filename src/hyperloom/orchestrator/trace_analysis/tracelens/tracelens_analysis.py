@@ -73,20 +73,21 @@ from .._trace_inputs import (
     discover_trace_inputs,
 )
 from ._trace_split import (
+    DEFAULT_SPLIT_NUM_STEPS,
     STEADY_STATE_MODES,
     TraceSplitJob,
-    default_split_num_steps,
     run_trace_split,
 )
 
 from ._tracelens_checkout import (
-    _resolve_arch_benchmark_timeout_s,
+    ARCH_BENCHMARK_TIMEOUT_S,
     _resolve_tracelens_model,
     _tracelens_checkout_complete,
     run_command,
 )
 
 from . import kernel_source_contract as _KSC
+from hyperloom_common.llm import llm_config
 
 log = logging.getLogger(__name__)
 
@@ -128,7 +129,6 @@ def _gpu_arch_json(run: AnalysisRun, *, tl_root: Path, tl_internal_root: Path | 
     It measures exactly when :func:`measures_arch_spec` says so, which the toolbox reads to lease the card first.
     """
     log_path = run.log_path
-    arch_benchmark_timeout_s = _resolve_arch_benchmark_timeout_s()
     if tl_internal_root is not None:
         return internal_extension_arch_json(run.args.target_platform, log=lambda msg: append_log(log_path, msg))
     return populate_gpu_arch_json(
@@ -141,7 +141,7 @@ def _gpu_arch_json(run: AnalysisRun, *, tl_root: Path, tl_internal_root: Path | 
                 cmd,
                 cwd=cwd,
                 log_path=log_path,
-                timeout_s=arch_benchmark_timeout_s,
+                timeout_s=ARCH_BENCHMARK_TIMEOUT_S,
                 env=env,
             ),
             run.args.arch_gpus,
@@ -360,13 +360,14 @@ class RouteOutcome(NamedTuple):
 def _run_agent_skill(
     request: TraceLensSkillRequest, args: argparse.Namespace, log_path: Path
 ) -> TraceLensSkillRunResult:
-    """Run the TraceLens skill under a model."""
+    """Run the TraceLens skill under a model; only the Claude backend takes the resolved Claude model id."""
+    on_claude = llm_config.resolve_agent_backend() == llm_config.AGENT_BACKEND_CLAUDE
     with _trajectory_scope(args):
         return asyncio.run(
             run_tracelens_skill(
                 request,
                 budget_minutes=args.budget_minutes,
-                model=_resolve_tracelens_model(),
+                model=_resolve_tracelens_model() if on_claude else None,
                 log=lambda msg: append_log(log_path, msg),
             )
         )
@@ -500,39 +501,30 @@ def _add_run_args(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument(
         "--capture-folder",
-        default=os.environ.get("TRACELENS_CAPTURE_FOLDER", ""),
-        help=(
-            "Optional graph-capture folder for TraceLens inference graph "
-            "replay analysis. Also accepts env TRACELENS_CAPTURE_FOLDER."
-        ),
+        default="",
+        help="Optional graph-capture folder for TraceLens inference graph replay analysis.",
     )
     parser.add_argument("--budget-minutes", type=float, default=60.0)
 
 
 def _add_split_args(parser: argparse.ArgumentParser) -> None:
-    """Add the steady-state splitter window flags; their env defaults are read now."""
+    """Add the steady-state splitter window flags; ``--split-r`` reads its env default now."""
     parser.add_argument(
         "--split-num-steps",
         type=int,
-        default=default_split_num_steps(),
+        default=DEFAULT_SPLIT_NUM_STEPS,
         help=(
             "Number of steady-state iterations for the splitter to extract. "
             "Maps to --num-steps on TraceLens.TraceUtils.split_trace.main."
         ),
     )
+    parser.add_argument("--split-conc", default="", help="Expected peak concurrency for the splitter. Maps to --CONC.")
     parser.add_argument(
-        "--split-conc",
-        default=os.environ.get("TRACELENS_SPLIT_CONC", "") or os.environ.get("CONC", ""),
-        help="Expected peak concurrency for the splitter. Maps to --CONC. Defaults to $CONC when set.",
-    )
-    parser.add_argument(
-        "--split-osl",
-        default=os.environ.get("TRACELENS_SPLIT_OSL", "") or os.environ.get("OSL", ""),
-        help="Maximum output sequence length hint for the splitter. Maps to --OSL. Defaults to $OSL when set.",
+        "--split-osl", default="", help="Maximum output sequence length hint for the splitter. Maps to --OSL."
     )
     parser.add_argument(
         "--split-r",
-        default=(os.environ.get("TRACELENS_SPLIT_R", "") or os.environ.get("RANDOM_RANGE_RATIO", "")),
+        default=os.environ.get("RANDOM_RANGE_RATIO", ""),
         help=(
             "OSL window ratio R for the splitter. Maps to "
             "--R on TraceLens.TraceUtils.split_trace.main. "
@@ -557,7 +549,7 @@ def _add_chunk_selection_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--steady-state-mode",
         choices=STEADY_STATE_MODES,
-        default=(os.environ.get("INFERENCE_OPTIMIZER_STEADY_STATE_MODE", "").strip() or "mixed"),
+        default="mixed",
         help=(
             "Which steady-state chunk to consume for the perf report. "
             "For LLM inference (vLLM/SGLang), the splitter produces three "
@@ -576,11 +568,7 @@ def _add_chunk_selection_args(parser: argparse.ArgumentParser) -> None:
             "the mixed chunk looks 99%% idle while the prefilldecode "
             "chunk carries the real GEMM / attention kernels. "
             "Switch to 'decode_only' when you specifically want the "
-            "longest pure-decode region (decode-perf comparison runs). "
-            "May also be set via env "
-            "INFERENCE_OPTIMIZER_STEADY_STATE_MODE so the coordinator "
-            "can re-issue roofline with a different mode after a "
-            "steady_state_chunk_low_quality warning lands."
+            "longest pure-decode region (decode-perf comparison runs)."
         ),
     )
 

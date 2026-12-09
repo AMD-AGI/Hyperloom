@@ -194,13 +194,6 @@ def intvty_serving_grading_enabled(*, scriptable: bool = False, benchmark_mode: 
     return intvty_grading_enabled(benchmark_mode=benchmark_mode) and not scriptable
 
 
-def graded_metric_key(*, benchmark_mode: str = "") -> str:
-    """The curve-row field a session's speedups are measured on."""
-    if intvty_grading_enabled(benchmark_mode=benchmark_mode):
-        return GRADED_INTVTY
-    return GRADED_OUTPUT
-
-
 def parse_intvty_noise_pct() -> float:
     """Noise band in percent from ``HYPERLOOM_PERF_NOISE_PCT``."""
     return env_float("HYPERLOOM_PERF_NOISE_PCT", _DEFAULT_INTVTY_NOISE_PCT)
@@ -658,7 +651,6 @@ __all__ = [
     "baseline_on_axis",
     "decode_speed_of",
     "graded_axes_of",
-    "graded_metric_key",
     "guard_holds",
     "holds_within_band",
     "incomparability_reason",

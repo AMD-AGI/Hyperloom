@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import os
 import sqlite3
 import time
 import uuid
@@ -201,16 +202,14 @@ class EnablementLane(CoordinatorCollaborator):
             could not be made -- it stats a checkout on a network mount, and
             that failing is no evidence about the host.
         """
-        from hyperloom.common.env_safety import build_benchmark_env
-
         from ..bringup import check_environment
 
         try:
-            # The session's own resolved checkpoint. The launch env is a
-            # scrubbed environ that only the CLI exports MODEL_PATH into,
-            # so reading it alone turns this check off everywhere else.
+            # The session's own resolved checkpoint; only the CLI exports
+            # MODEL_PATH, so reading it alone turns this check off everywhere
+            # else.
             return check_environment(
-                model=self.shared_state.model_path or build_benchmark_env().get("MODEL_PATH", ""),
+                model=self.shared_state.model_path or os.environ.get("MODEL_PATH", ""),
             )
         except OSError:
             log.debug("enablement: environment preflight could not be made", exc_info=True)

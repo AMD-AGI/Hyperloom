@@ -10,7 +10,7 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
-from hyperloom.common.visible_devices import detect_gpu_count
+from hyperloom_common.visible_devices import detect_gpu_count
 from hyperloom.orchestrator.policy import gate as pol
 from hyperloom.orchestrator.policy.gate import (
     PolicyGate,

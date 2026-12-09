@@ -22,11 +22,12 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from http import HTTPStatus
 from pathlib import Path
-from typing import Any, BinaryIO, TypeAlias, TypeVar, cast
+from typing import Any, BinaryIO, TypeAlias, TypeVar
 
+from hyperloom_common.paths import user_cache_root
 from hyperloom_kb.files import file_ref
 from hyperloom_kb.identity import derive_experience_id
-from hyperloom_kb.observability import REQUEST_ID_HEADER, client_headers
+from hyperloom_kb.observability import REQUEST_ID_HEADER
 from hyperloom_kb.schema import (
     Experience,
     ExperienceDeclaration,
@@ -52,7 +53,6 @@ _PERMANENT_HTTP_STATUSES = frozenset(
         HTTPStatus.UNPROCESSABLE_ENTITY,
     }
 )
-_SYNC_COUNTS = ("created", "unchanged", "skipped", "held_back")
 _DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 _SPOOLED_FILES = "files"
 _PRIVATE_DIRECTORY, _PRIVATE_FILE = 0o700, 0o600
@@ -89,7 +89,7 @@ class RemoteConfig:
     base_url: str
     token: str
     timeout_seconds: float = 120.0
-    spool_root: Path = field(default_factory=lambda: Path("~/.cache/hyperloom/kb-spool").expanduser())
+    spool_root: Path = field(default_factory=lambda: user_cache_root() / "hyperloom" / "kb-spool")
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "base_url", self.base_url.rstrip("/"))
@@ -159,43 +159,16 @@ class ListPage:
 
 @dataclass(frozen=True)
 class ExportPage(ListPage):
-    """An export page, with the last write position of what it pages, the Experiences written at the position it
-    paged after and at ``next_cursor`` (empty for none), and, for one schema, that schema and its ``state``, which
-    changes whenever the service's exclusions or restores change what it shows of that schema."""
+    """An export page, with the last write position of what it pages and, for one schema, that schema."""
 
     head: int = 0
-    after_id: str = ""
-    next_cursor_id: str = ""
     declaration: ExperienceDeclaration | None = None
-    state: str = ""
 
 
 def _int(value: JsonValue, name: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise RemoteClientError(f"Experience service {name} is invalid")
     return value
-
-
-def _text(value: JsonValue, name: str) -> str:
-    if not isinstance(value, str):
-        raise RemoteClientError(f"Experience service {name} is invalid")
-    return value
-
-
-class _WholeBody:
-    """A response body that raises ``IncompleteRead`` when it ends before its ``Content-Length``; ``http.client``
-    returns the short read instead, which would read as a file whose bytes are wrong rather than a dropped transfer."""
-
-    def __init__(self, response: Any, size: int) -> None:
-        self._response = response
-        self._left = size
-
-    def read(self, amount: int = -1) -> bytes:
-        chunk: bytes = self._response.read(amount)
-        if self._left and not chunk and amount != 0:
-            raise http.client.IncompleteRead(b"", self._left)
-        self._left -= len(chunk)
-        return chunk
 
 
 class RemoteClient:
@@ -213,12 +186,6 @@ class RemoteClient:
         # Set by a write the service could not take, cleared by one it took: until then every publish spools without
         # a request, so an unreachable service costs one timeout rather than one per write.
         self._spooling = False
-        self._identity: dict[str, str] = {}
-
-    def identify(self, kb_id: str, name: str) -> None:
-        """Name the KB this client acts for on every later request, as a service syncing with another does."""
-
-        self._identity = client_headers(kb_id, name)
 
     def _exchange(
         self,
@@ -238,7 +205,6 @@ class RemoteClient:
             headers={
                 "Authorization": f"Bearer {self.config.token}",
                 REQUEST_ID_HEADER: request_id,
-                **self._identity,
                 **(headers or {}),
             },
             method=method,
@@ -311,15 +277,6 @@ class RemoteClient:
         if not isinstance(payload, dict):
             raise RemoteClientError("Experience file write response is not an object")
         return payload
-
-    def fetch_file(self, sha256: str, receive: Callable[[int, BinaryIO], object]) -> None:
-        """Hand the file ``sha256`` to ``receive`` as its size and a stream of its bytes."""
-
-        def answer(response: Any) -> None:
-            size = int(response.headers["Content-Length"])
-            receive(size, cast(BinaryIO, _WholeBody(response, size)))
-
-        self._exchange(_GET, f"/v1/files/{sha256}", answer)
 
     def send_files(self, experience: Experience, files: LocalFiles) -> None:
         """Send each file ``experience`` names that the service does not hold, from where ``files`` says it is."""
@@ -561,25 +518,18 @@ class RemoteClient:
         items = payload.get("items")
         if not isinstance(items, list):
             raise RemoteClientError("Experience export response is invalid")
-        declaration, state = None, ""
+        declaration = None
         if schema_ref is not None:
             try:
                 declaration = ExperienceDeclaration.from_dict(payload.get("declaration"))
             except ValueError as exc:
                 raise RemoteClientError(f"Experience export response has no valid declaration: {exc}") from exc
-            reported = payload.get("state")
-            if not isinstance(reported, str) or not reported:
-                raise RemoteClientError("Experience export response has no state")
-            state = reported
         return ExportPage(
             items=tuple(item for item in items if isinstance(item, dict)),
             next_cursor=_int(payload.get("next_cursor"), "next_cursor"),
             has_more=payload.get("has_more") is True,
             head=_int(payload.get("head"), "head"),
-            after_id=_text(payload.get("after_id"), "after_id"),
-            next_cursor_id=_text(payload.get("next_cursor_id"), "next_cursor_id"),
             declaration=declaration,
-            state=state,
         )
 
     @staticmethod
@@ -615,43 +565,6 @@ class RemoteClient:
         """A schema's current exclusions and the history of every exclude and include."""
 
         return self._request(_GET, f"/v1/exclusions{self._schema_query(schema_ref)}")
-
-    def push(self) -> dict[str, JsonValue]:
-        """Ask this service to send every Experience written here and not yet pushed to its global KB."""
-
-        return self._sync("/v1/push", {})
-
-    def pull(self, schema_ref: str) -> dict[str, JsonValue]:
-        """Ask this service to bring one schema to everything its global KB holds of it.
-
-        ``saved`` names the label the state before the pull was saved under, when no label held it.
-        """
-
-        return self._sync("/v1/pull", {"schema_ref": schema_ref})
-
-    def rebind(self) -> dict[str, JsonValue]:
-        """Ask this service to forget the global KB it synced with, so its next push and pull start over with
-        whichever KB its global URL reaches; ``forgotten_kb_id`` names the one it forgot."""
-
-        return self._request(_POST, "/v1/rebind", {})
-
-    def _sync(self, path: str, body: dict[str, JsonValue]) -> dict[str, JsonValue]:
-        # Each request handles one bounded batch, so no single request outlives the client timeout.
-        totals = dict.fromkeys(_SYNC_COUNTS, 0)
-        rejected: list[JsonValue] = []
-        saved: JsonValue = None
-        while True:
-            report = self._request(_POST, path, body)
-            for key in _SYNC_COUNTS:
-                totals[key] += _int(report.get(key, 0), key)
-            batch_rejected = report.get("rejected")
-            rejected.extend(batch_rejected if isinstance(batch_rejected, list) else ())
-            saved = saved or report.get("saved")
-            if report.get("status") != "completed" or report.get("has_more") is not True:
-                result = {**report, **totals, "rejected": rejected}
-                if "saved" in report:
-                    result["saved"] = saved
-                return result
 
 
 def _attached(values: Mapping[str, SessionValue] | None, files: dict[str, Path]) -> dict[str, FieldValue]:

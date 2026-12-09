@@ -1805,7 +1805,7 @@ async def test_pump_dispatcher_explore_promotes(coord: Coordinator, monkeypatch)
 
 @pytest.mark.asyncio
 async def test_pump_dispatcher_specialist_bookkeeping(coord: Coordinator, monkeypatch) -> None:
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_SPECIALIST_AUTO_RETRY", "0")
+    monkeypatch.setattr("hyperloom.orchestrator.specialists.dispatch.SPECIALIST_AUTO_RETRY_MAX", 0)
     await coord.tasks.create_or_return_existing(
         TaskSpec(
             kind="specialist",
@@ -2543,7 +2543,7 @@ async def _dispatch_specialist(
     coord: Coordinator, monkeypatch, done: dict, params: dict | None = None
 ) -> asyncio.Event:
     """Dispatch specialist ``spec-a``; it runs until the returned event is set, then ends with ``done``."""
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_SPECIALIST_AUTO_RETRY", "0")
+    monkeypatch.setattr("hyperloom.orchestrator.specialists.dispatch.SPECIALIST_AUTO_RETRY_MAX", 0)
     coord.shared_state.phase = "FRAMEWORK_AGENT"
     coord.shared_state.baseline_tput = 1000.0
     _make_real_patch(coord, "spec-a")

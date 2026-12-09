@@ -40,7 +40,7 @@ from hyperloom.inference_optimizer.cli import preflight_env
 from ._kernel_tools_harness import ASSETS, INSTALL_SH, RUNTIME_ENV_SH, sourceable_kernel_tools
 
 _DERIVATION_END = "\nruntime_env_derive_runtime_paths\n"
-_DERIVED_KEYS = ("HYPERLOOM_RUNTIME_DIR", "KERNEL_AGENT_ENV", "HYPERLOOM_ROOT")
+_DERIVED_KEYS = ("HYPERLOOM_RUNTIME_DIR", "KERNEL_AGENT_ENV")
 _PINNED_GEAK_REF = "0" * 40
 _GATEWAY = "https://gateway.invalid"
 
@@ -158,11 +158,7 @@ def test_runtime_paths_an_older_install_left_in_dotenv_are_ignored_and_purged(tm
     _install(tmp_path, checkout, c16)
     first = _kernel_env(c16).read_bytes()
     with (checkout / ".env").open("a", encoding="utf-8") as fh:
-        fh.write(
-            f"HYPERLOOM_RUNTIME_DIR={c16}/runtime\n"
-            f"KERNEL_AGENT_ENV={_legacy_env(c16)}\n"
-            f"HYPERLOOM_ROOT={c16}/runtime/source-mirrors\n"
-        )
+        fh.write(f"HYPERLOOM_RUNTIME_DIR={c16}/runtime\nKERNEL_AGENT_ENV={_legacy_env(c16)}\n")
 
     _install(tmp_path, checkout, c4)
 
@@ -200,8 +196,7 @@ def test_preflight_takes_runtime_paths_from_the_callers_workspace(tmp_path):
     (checkout / ".env").write_text(
         "USER_DATA_PATH=/c16/workspace\n"
         "HYPERLOOM_RUNTIME_DIR=/c16/workspace/runtime\n"
-        "KERNEL_AGENT_ENV=/c16/workspace/runtime/kernel-agent.env.sh\n"
-        "HYPERLOOM_ROOT=/c16/workspace/runtime/source-mirrors\n",
+        "KERNEL_AGENT_ENV=/c16/workspace/runtime/kernel-agent.env.sh\n",
         encoding="utf-8",
     )
     base = {key: value for key, value in os.environ.items() if key not in (*_DERIVED_KEYS, "USER_DATA_PATH")}
@@ -453,7 +448,7 @@ def test_an_earlier_file_another_account_owns_is_replaced_not_rewritten(tmp_path
     own = tmp_path / "own"
     own.mkdir(mode=0o700)
     earlier = own / "kernel-agent.env.sh"
-    earlier.write_text("export KERNEL_AGENT_LOG_LEVEL=stale\n", encoding="utf-8")
+    earlier.write_text("export GEAK_CLAUDE_MODEL=stale\n", encoding="utf-8")
     if os.geteuid() == 0:
         os.chown(earlier, 65534, 65534)
         earlier.chmod(0o600)

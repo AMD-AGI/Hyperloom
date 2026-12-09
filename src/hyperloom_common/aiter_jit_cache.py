@@ -14,26 +14,45 @@ import importlib.util
 import os
 import re
 import shutil
+import sys
 import time
 from pathlib import Path
 from typing import Any
 
 
+#: What preflight publishes (``hyperloom.common.provenance``): the interpreter that serves the session's framework and
+#: the framework it was resolved for. Spelled out here because this file is also shipped alone.
+_RESOLVED_FRAMEWORK_ENV = "HYPERLOOM_RESOLVED_FRAMEWORK"
+_RESOLVED_FRAMEWORK_PYTHON_ENV = "HYPERLOOM_RESOLVED_FRAMEWORK_PYTHON"
+
+
+def resolved_vllm_venv() -> Path | None:
+    """The venv of the interpreter preflight resolved for vLLM, when it is not this process's: the isolated vLLM venv
+    the session serves from, whose aiter is the one the server loads."""
+    if os.environ.get(_RESOLVED_FRAMEWORK_ENV, "").strip().lower() != "vllm":
+        return None
+    python = os.environ.get(_RESOLVED_FRAMEWORK_PYTHON_ENV, "").strip()
+    if not python or not Path(python).is_absolute() or python == sys.executable:
+        return None
+    return Path(python).parent.parent
+
+
 def resolve_package_root() -> Path | None:
-    """Locate AITER without importing it, including the isolated vLLM venv."""
+    """Locate AITER without importing it: in the isolated vLLM venv when the session serves from one
+    (:func:`resolved_vllm_venv`), else where this process imports it from."""
+    venv = resolved_vllm_venv()
+    if venv is not None:
+        lib = venv / "lib"
+        for package_dir in ("site-packages", "dist-packages"):
+            for package in sorted(lib.glob(f"python*/{package_dir}/aiter")):
+                if package.is_dir():
+                    return package
     try:
         spec = importlib.util.find_spec("aiter")
     except (ImportError, ValueError):
         spec = None
     if spec is not None and spec.submodule_search_locations:
         return Path(next(iter(spec.submodule_search_locations)))
-    vllm_venv = os.environ.get("VLLM_VENV_ROOT", "").strip()
-    if vllm_venv:
-        lib = Path(vllm_venv) / "lib"
-        for package_dir in ("site-packages", "dist-packages"):
-            for package in sorted(lib.glob(f"python*/{package_dir}/aiter")):
-                if package.is_dir():
-                    return package
     return None
 
 
@@ -55,6 +74,12 @@ def resolve_jit_build_dir(package_root: str | Path | None) -> Path | None:
         if not jit.is_dir():
             return None
     return jit / "build"
+
+
+def cpp_itfs_build_dir() -> Path:
+    """aiter's cpp_itfs ``BUILD_DIR`` (``csrc/cpp_itfs/utils.py``): ``$AITER_ROOT_DIR/build``, else ``~/.aiter/build``."""
+    root = os.environ.get("AITER_ROOT_DIR", "").strip()
+    return Path(root) / "build" if root else Path.home() / ".aiter" / "build"
 
 
 def resolve_serving_context(

@@ -37,7 +37,6 @@ The **workspace root** is ``$USER_DATA_PATH`` (default
 ```text
 $USER_DATA_PATH/                          # workspace_root — set by operator / Claw / SaFE
 ├── runtime/                              # workspace-shared (install.sh; no credentials)
-│   └── source-mirrors/                   # open-source deps, installed by install.sh
 ├── logs/                                 # workspace-shared launcher stdout
 └── <model_basename>/                     # e.g. DeepSeek-R1-0528, deepseek-ai-DeepSeek-V3
     └── <UTC_YYYYMMDDTHHMMSSZ>-<rand8>/   # session_dir — manifest.json, state.json, runs/, …
@@ -77,9 +76,9 @@ credentials, so it is kept on the container's own disk, never under `$USER_DATA_
 | Session dir | ``$INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR`` → ``session.paths.session_dir()`` | Per-run directory containing ``manifest.json`` / ``state.json`` / ``storage/coordinator.db`` |
 
 **Launcher rule:** do not hand-build, create, delete, or repair paths
-under ``$USER_DATA_PATH/runtime/`` (especially ``source-mirrors/``).
+under ``$USER_DATA_PATH/runtime/``.
 Those are workspace-shared assets owned by `install.sh`, including
-GEAK, env files, and config; the InferenceSuite tool
+env files and config; the InferenceSuite tool
 cache (`$INFERENCE_SUITE_TOOL_CACHE`) is `install.sh`'s too.
 Manual edits there can corrupt another run's checkout. If install state looks wrong,
 rerun `install.sh` or follow the Recovery section; do not clone or clean
@@ -364,9 +363,7 @@ brief:
   host (`_default_gpu_specialist_capacity()`), so Orchestration may dispatch
   `delegate{action_name='specialist', params={needs_gpu: true, gpu_count: ...}}`
   without any extra flag. Pass `--gpu-specialist-capacity N` to clamp the pool,
-  and `--gpu-specialist-capacity 0` to disable GPU specialists entirely. The
-  legacy `INFERENCE_OPTIMIZER_GPU_SPECIALIST_CAPACITY` env is ignored by the CLI
-  default resolver; use the explicit flag for operator control. When enabled, GPU
+  and `--gpu-specialist-capacity 0` to disable GPU specialists entirely. When enabled, GPU
   specialists serialize against serving through `gpu_research_lane` and
   exclusively own their leased cards: they may start/stop their own servers
   (any port that is not the production serving port 8888), profile, autotune,
@@ -482,8 +479,8 @@ Both are idempotent; do not replicate them inside chat.
 
 The common single-gateway setup uses `OPENAI_API_KEY` and `OPENAI_BASE_URL`.
 Split-gateway deployments may provide provider-specific `ANTHROPIC_*` /
-`OPENAI_*` credentials instead. Shell-exported values win; `$REPO_ROOT/.env`
-is loaded only to fill missing or empty values. The recipes and `install.sh`
+`OPENAI_*` credentials instead. Shell-exported values win, an empty one too;
+`$REPO_ROOT/.env` fills only unset names. The recipes and `install.sh`
 use `assets/runtime_env.sh` without executing dotenv contents. Docker mode
 excludes dotenv-provided `PYTHON`, `VIRTUAL_ENV`, and
 `INFERENCE_OPTIMIZER_FORCE_PYTHON`; explicit shell selections remain intact.
@@ -581,12 +578,6 @@ optimizer's environment with `.env` loaded, such as
 `experience_kb_service restore <label_id>`: they print JSON and default to this
 workspace's schema, and they use the service as it runs, never restarting it
 under a running session.
-
-A global Experience KB is optional, set by `HYPERLOOM_GLOBAL_KB_URL` and
-`HYPERLOOM_GLOBAL_KB_TOKEN` in `.env`; unset, runs use only the local KB. With
-them set, `python -m hyperloom.inference_optimizer.experience_kb_service push`
-and `python -m hyperloom.inference_optimizer.experience_kb_service pull` sync
-with it, and `HYPERLOOM_KB_AUTO_PUSH=1` pushes after every run.
 
 During FRAMEWORK_AGENT the service is read at two points and the returned block
 is injected into the prompt:
@@ -797,8 +788,7 @@ python3 -m hyperloom optimize \
 - Master switch: quantization runs only when `$HYPERLOOM_QUANTIZE_ENABLED` is
   truthy (`1`/`true`/`yes`/`on`). Without it `--quantize` and
   `--quantize-scheme` are **skipped**: the run prints a `QUANTIZATION_SKIPPED:`
-  line, sets `$HYPERLOOM_QUANTIZATION_SKIPPED`, and continues on the
-  un-quantized model. The frontend or operator sets the switch on the sandbox;
+  line and continues on the un-quantized model. The frontend or operator sets the switch on the sandbox;
   do not export it yourself. When a run is skipped for it, report the line and
   that setting `HYPERLOOM_QUANTIZE_ENABLED=1` enables quantization.
 - Behavior: one-shot, **never runs on a resume**. On a failed/unusable
@@ -807,8 +797,7 @@ python3 -m hyperloom optimize \
   With the switch on, the one exception is a **pre-flight scheme/GPU mismatch** via
   `--quantize-scheme` (e.g. `mxfp4` on a gfx942 card): this is **skipped**
   (not a hard stop) and continues on the un-quantized model, emitting a
-  `QUANTIZATION_SKIPPED:` line on stdout and setting
-  `$HYPERLOOM_QUANTIZATION_SKIPPED` so the caller can detect it.
+  `QUANTIZATION_SKIPPED:` line on stdout, which is how the caller detects it.
 - Prerequisites (in addition to the normal Setup): `$QUARK_ROOT` must point at
   a Quark checkout containing `.claude/skills/quark-torch-*`, and the installed
   `amd-quark` package version must match that checkout (install editable from
@@ -880,15 +869,15 @@ bash "$REPO_ROOT/src/hyperloom/inference_optimizer/assets/install.sh"
 ```
 
 If install repeatedly fails while building GEAK / `mini-swe-agent` with
-missing files such as `src/minisweagent/...`, the workspace-shared GEAK
-mirror may be half-created (`.git` exists but `src/` is incomplete) or
-the filesystem may be showing stale metadata. Do not manually clone GEAK,
-delete only `build/`, or edit `source-mirrors/` in place. Stop any other
-installer using the same `$USER_DATA_PATH`, remove the entire
-`${HYPERLOOM_ROOT:-${USER_DATA_PATH:-/workspace/hyperloom}/runtime/source-mirrors}/geak`
-directory, then rerun the full install so `install.sh` owns the fresh
-clone. Multiple concurrent installs sharing one `$USER_DATA_PATH` also
-share `source-mirrors/`; avoid running them at the same time.
+missing files such as `src/minisweagent/...`, the GEAK checkout
+(`$GEAK_ROOT`, `${HYPERLOOM_CACHE_DIR:-$REPO_ROOT/.cache}/GEAK@<sha>`) may
+be half-created (`.git` exists but `src/` is incomplete) or the filesystem
+may be showing stale metadata. Do not manually clone GEAK, delete only
+`build/`, or edit the checkout in place. Stop any other installer using the
+same cache directory, remove the entire `$GEAK_ROOT` directory, then rerun
+the full install so `install.sh` owns the fresh clone. Multiple concurrent
+installs sharing one cache directory also share the checkout; avoid running
+them at the same time.
 
 In sandboxes where `/workspace/hyperloom` is unwritable, override the
 **workspace root** with `USER_DATA_PATH` (not the per-session subdir):
@@ -994,8 +983,8 @@ Operator server flags have one supported CLI entry point:
 `INFERENCE_OPTIMIZER_SERVER_ARGS`, and YAML materialization routes it into
 `EXTRA_VLLM_ARGS` / `EXTRA_SGLANG_ARGS` / `EXTRA_ATOM_ARGS` for baseline,
 profile, explore, and sweep. Explicit `--max-model-len` / `$MAX_MODEL_LEN`
-wins over auto `ISL+OSL+headroom`. A comma `$CONC` value such as
-`4,16,128` is accepted for compatibility; baseline uses the first value.
+wins over auto `ISL+OSL+headroom`. `$CONC` is one integer: a comma list such as
+`4,16,128` stops the launch with `EnvValueError`.
 Native AgentX uses `HYPERLOOM_AGENTX=1` with the ordinary workload flags, or `--benchmark-config` for an AgentX workload YAML. Hyperloom archives the resolved workload as `benchmark.yaml`; CONC is fixed per session, so start a separate session to measure another concurrency.
 
 For server-less PyTorch workloads (`custom` and `xdit`), optimize the declared
@@ -1027,9 +1016,10 @@ audit.
 
 ### Workload-contract reuse (baseline → explore/sweep)
 
-`baseline` materializes its YAML once with the operator's process env
-(`CONC` / `ISL` / `OSL` / `TP` / `MAX_MODEL_LEN` / `PRECISION`
-/ `ROCR_VISIBLE_DEVICES` + adaptive `NUM_PROMPTS` / `NUM_WARMUPS`), saves it
+`baseline` materializes its YAML once with the session's recorded workload
+(`CONC` / `ISL` / `OSL` / `TP` / `MAX_MODEL_LEN` / `PRECISION` from the session state;
+changing them in the environment mid-session changes nothing) plus `ROCR_VISIBLE_DEVICES` and adaptive
+`NUM_PROMPTS` / `NUM_WARMUPS`, saves it
 as `baseline_config.with_envs.yaml`, and forwards the path as
 `task.params["config_path"]` to every `explore` / `sweep` task — so variants
 benchmark the **same workload baseline ran** (without it they'd fall back to
@@ -1419,8 +1409,11 @@ restored. Re-pass a flag only to *change* it: an explicit flag on the resume
 wins and is persisted as the new value for later resumes. Resuming is an
 explicit operator decision; no background process relaunches the optimizer.
 
-Two exceptions:
+Three exceptions:
 
+- The workload (`--tp`, `--ep`, `--conc`, `--isl`, `--osl`, `--max-model-len`,
+  `--precision`, or an `--extra-env` pin of one of them) cannot change: a resume
+  passing another value than the session's exits 2. Start a fresh session instead.
 - `--reference-script` is fixed at launch — the base launch is frozen as
   `base_launch.json` once, so re-passing it on a resume does nothing. Start a fresh
   session to change the reference.

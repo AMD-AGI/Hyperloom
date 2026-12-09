@@ -30,7 +30,7 @@ from pathlib import Path
 from hyperloom.inference_optimizer.session import paths
 from hyperloom.inference_optimizer.trace.trajectory_trace import inherited_scope_fields
 from hyperloom.orchestrator.trace_analysis.hl_trace.phase_mix import Workload
-from hyperloom_common.env import env_flag
+from hyperloom_common.env import env_bool
 from hyperloom_common.gpu_card import board_label, session_card
 from hyperloom_common.io import atomic_write_json
 
@@ -96,7 +96,7 @@ def session_route() -> str:
 
 def report_enabled() -> bool:
     """Whether the operator asked for the TraceLens report (:data:`TRACELENS_REPORT_ENV`)."""
-    return env_flag(TRACELENS_REPORT_ENV)
+    return env_bool(TRACELENS_REPORT_ENV)
 
 
 def start_report(request: ReportRequest, digest_dir: Path, route: str) -> Path:

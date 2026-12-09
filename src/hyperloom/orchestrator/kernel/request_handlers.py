@@ -44,7 +44,6 @@ from ._integrate_payload import (
 from ._integrate_rebaseline import (
     _IntegrateRebaseline,
     _cpp_itfs_rebuild_check,
-    _forced_cpp_itfs_rebuild,
     _integrate_rebaseline,
     _run_integrate_rebaseline_with_lock_retry,
 )
@@ -169,20 +168,19 @@ async def _measure_applied_integration(
         "keep_threshold_pct": float(payload.get("keep_threshold_pct", 1.0)),
         "stack_incremental_keep_threshold_pct": STACK_INCREMENTAL_KEEP_THRESHOLD_PCT,
     }
-    rebaseline = _integrate_rebaseline(payload, state, session_dir=session_dir, performance_policy=performance_policy)
-    with _forced_cpp_itfs_rebuild(apply_result):
-        try:
-            bench_result = await _run_integrate_rebaseline_with_lock_retry(
-                rebaseline.executor,
-                rebaseline.ctx,
-                workspace=rebaseline.workspace,
-                reason=f"integrate {payload.get('kernel_id') or 'anonymous'} rebaseline",
-            )
-        except Exception as exc:  # isolation boundary: one integrate rebaseline, recorded as a REVERT
-            log.warning("integrate_handler: rebaseline failed: %s", exc, exc_info=True)
-            return _integrate_failure(
-                payload, apply_result, _FailureVerdict("rebaseline_exception", repr(exc), "REVERT")
-            )
+    rebaseline = _integrate_rebaseline(
+        payload, state, session_dir=session_dir, performance_policy=performance_policy, apply_result=apply_result
+    )
+    try:
+        bench_result = await _run_integrate_rebaseline_with_lock_retry(
+            rebaseline.executor,
+            rebaseline.ctx,
+            workspace=rebaseline.workspace,
+            reason=f"integrate {payload.get('kernel_id') or 'anonymous'} rebaseline",
+        )
+    except Exception as exc:  # isolation boundary: one integrate rebaseline, recorded as a REVERT
+        log.warning("integrate_handler: rebaseline failed: %s", exc, exc_info=True)
+        return _integrate_failure(payload, apply_result, _FailureVerdict("rebaseline_exception", repr(exc), "REVERT"))
     if not is_valid_measurement(bench_result):
         return _unmeasured_integration_failure(payload, apply_result=apply_result, bench_result=bench_result)
 

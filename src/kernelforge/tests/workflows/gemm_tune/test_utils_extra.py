@@ -11,6 +11,8 @@ import sys
 import types
 from pathlib import Path
 
+import pytest
+
 from kernelforge.workflows.gemm_tune import aiter_script_map, utils
 from kernelforge.workflows.gemm_tune.aiter_script_map import resolve_aiter_csrc, resolve_aiter_root
 from kernelforge.workflows.gemm_tune.utils import (
@@ -22,7 +24,6 @@ from kernelforge.workflows.gemm_tune.utils import (
 
 # ── aiter resolution ─────────────────────────────────────────────────────────
 def test_resolve_aiter_root_wellknown_fallback(monkeypatch):
-    monkeypatch.delenv("AITER_ROOT_DIR", raising=False)
     import builtins
 
     real_import = builtins.__import__
@@ -40,7 +41,6 @@ def test_resolve_aiter_root_wellknown_fallback(monkeypatch):
 
 
 def test_resolve_aiter_root_none(monkeypatch):
-    monkeypatch.delenv("AITER_ROOT_DIR", raising=False)
     import builtins
 
     real_import = builtins.__import__
@@ -233,6 +233,22 @@ def test_the_device_mask_names_the_cards(monkeypatch):
         monkeypatch.delenv(variable, raising=False)
     monkeypatch.setenv("HIP_VISIBLE_DEVICES", "0,1,2,3")
     assert utils.visible_gpu_count() == 4
+
+
+def test_a_hip_mask_inside_a_wider_rocr_mask_names_the_cards(monkeypatch):
+    for variable in ("ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES"):
+        monkeypatch.delenv(variable, raising=False)
+    monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "0,1,2,3,4,5,6,7")
+    monkeypatch.setenv("HIP_VISIBLE_DEVICES", "0")
+    assert utils.visible_gpu_count() == 1
+
+
+@pytest.mark.parametrize(("hip", "cuda"), [("", "0,1"), ("1,1", "")])
+def test_a_blank_or_repeating_hip_mask_leaves_no_card(monkeypatch, hip, cuda):
+    monkeypatch.delenv("ROCR_VISIBLE_DEVICES", raising=False)
+    monkeypatch.setenv("HIP_VISIBLE_DEVICES", hip)
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", cuda)
+    assert utils.visible_gpu_count() == 0
 
 
 def test_without_a_mask_torch_counts(monkeypatch):

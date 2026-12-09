@@ -163,11 +163,12 @@ def kb_store_run_config(tmp_path: Path, token: str) -> "object":
     from kernelforge.config import Config, KnowledgeConfig
 
     knowledge = KnowledgeConfig.from_env(
-        {},
+        {
+            "KNOWLEDGE_LOCAL_ROOT": str(tmp_path / "remote-knowledge"),
+            "KB_STORE_URL": "http://in-memory",
+            "KB_STORE_TOKEN": token,
+        },
         mode="remote",
-        local_root=tmp_path / "remote-knowledge",
-        kb_store_url="http://in-memory",
-        kb_store_token=token,
     )
     return Config.from_env(
         workspace=str(tmp_path),

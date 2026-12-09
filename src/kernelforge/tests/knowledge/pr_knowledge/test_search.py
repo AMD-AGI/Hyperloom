@@ -535,46 +535,12 @@ def test_all_fallback_candidates_weak_yields_no_candidate(service, client):
     assert outcome.reason == REASON_NO_CANDIDATE
 
 
-def test_the_fallback_floor_is_configurable(monkeypatch, service, client):
-    """A repository whose distills score conservatively needs the floor moved, not the whole feature turned off."""
-    monkeypatch.setenv("PR_KB_FALLBACK_MIN_WORTH", "0.05")
-    service.recent = [1, 2]
-    service.details = {
-        1: _detail(1, worth=0.05, components=["nothing"]),
-        2: _detail(2, worth=0.01, components=["nothing"]),
-    }
-
-    outcome = discover(client, _context(keywords=("nothing",)))
-
-    assert [ref.number for ref in outcome.references] == [1]
-
-
 def test_the_global_floor_is_disabled_by_default(service, client):
     """Keep established hits when the global floor is unset."""
     service.by_query = {"moe": [1]}
     service.details = {1: _detail(1, worth=0.0)}
 
     assert discover(client, _context(keywords=("moe",))).references
-
-
-def test_the_global_floor_filters_established_hits_when_raised(monkeypatch, service, client):
-    """PR_KB_MIN_WORTH is the opt-in that trades recall for precision."""
-    monkeypatch.setenv("PR_KB_MIN_WORTH", "0.5")
-    service.by_query = {"moe": [1, 2]}
-    service.details = {1: _detail(1, worth=0.6), 2: _detail(2, worth=0.4)}
-
-    outcome = discover(client, _context(keywords=("moe",)))
-
-    assert [ref.number for ref in outcome.references] == [1]
-
-
-def test_an_unparsable_floor_is_rejected(monkeypatch, service, client):
-    monkeypatch.setenv("PR_KB_FALLBACK_MIN_WORTH", "not-a-number")
-    service.recent = [1]
-    service.details = {1: _detail(1, worth=0.05)}
-
-    with pytest.raises(ValueError):
-        discover(client, _context(keywords=("nothing",)))
 
 
 def test_an_undistilled_fallback_candidate_is_dropped(service, client):
@@ -920,13 +886,11 @@ def test_a_caller_deadline_outranks_a_budget(service, client):
     assert outcome.reason == REASON_SKIPPED_DEADLINE
 
 
-def test_environment_overrides_top_k_and_cap(service, client, monkeypatch):
-    monkeypatch.setenv("PR_KB_TOP_K", "1")
-    monkeypatch.setenv("PR_KB_CANDIDATE_CAP", "2")
+def test_limits_bound_top_k_and_cap(service, client):
     service.by_query = {"moe": [1, 2, 3]}
     service.details = {n: _detail(n) for n in (1, 2, 3)}
 
-    outcome = discover(client, _context(keywords=("moe",)))
+    outcome = discover(client, _context(keywords=("moe",)), limits=SearchLimits(top_k=1, candidate_cap=2))
 
     assert len(outcome.references) == 1
     assert service.query_count("/prs/") == 2

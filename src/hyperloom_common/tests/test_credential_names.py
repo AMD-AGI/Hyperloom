@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""A credential is named by a marker anywhere in the name, or a word ending in TOKEN; a tuning knob is not."""
+"""A credential is one of Hyperloom's own, or named by a marker or a word ending in TOKEN; a tuning knob is not."""
 
 from __future__ import annotations
 
@@ -11,14 +11,38 @@ from hyperloom_common.credential_names import is_credential_env_name, is_credent
 
 
 @pytest.mark.parametrize(
-    "name", ["HF_TOKEN", "hf_token", "HF_TOKEN_2", "OPENAI_API_KEY", "AWS_SECRET_ACCESS_KEY", "DB_PASSWORD"]
+    "name",
+    [
+        "HF_TOKEN",
+        "hf_token",
+        "HF_TOKEN_2",
+        "OPENAI_API_KEY",
+        "AWS_SECRET_ACCESS_KEY",
+        "DB_PASSWORD",
+        "DB_PASSWD",
+        "MY_PRIVATE_KEY",
+        "SERVICE_CUSTOM_HEADERS",
+        "service_custom_headers",
+        # Hyperloom's own credentials whose names carry no marker.
+        "HYPERLOOM_SANDBOX_KEY_DEV",
+        "HYPERLOOM_SIGNING_KEY_FILE",
+    ],
 )
 def test_a_credential_name_is_one(name):
     assert is_credential_env_name(name)
 
 
 @pytest.mark.parametrize(
-    "name", ["SGLANG_MAX_NUM_BATCHED_TOKENS", "TOKENIZERS_PARALLELISM", "SGLANG_USE_AITER_FP8_PER_TOKEN", "HIP_FORCE"]
+    "name",
+    [
+        "SGLANG_MAX_NUM_BATCHED_TOKENS",
+        "TOKENIZERS_PARALLELISM",
+        "SGLANG_USE_AITER_FP8_PER_TOKEN",
+        "HIP_FORCE",
+        "GIT_AUTHOR_NAME",
+        "HYPERLOOM_SETUP_ENV_AUTHORITATIVE",
+        "NODE_TLS_REJECT_UNAUTHORIZED",
+    ],
 )
 def test_a_tuning_knob_is_not_a_credential(name):
     assert not is_credential_env_name(name)

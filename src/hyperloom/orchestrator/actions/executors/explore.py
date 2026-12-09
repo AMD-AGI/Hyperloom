@@ -263,7 +263,7 @@ class _ExploreRound:
         self.accuracy_reference = AccuracyReference.of_session(self.ss, params)
         # The synthetic benchmark's repetition loops would grade a draft at an acceptance real text does not reach.
         self.synthetic = not agentx_active(benchmark_mode=getattr(self.ss, "benchmark_mode", ""))
-        self.ws_sig = workload_signature()
+        self.ws_sig = workload_signature(self.ss)
         # Seeded by the Coordinator from the durable cursor: this executor holds no history of its own, so it
         # cannot count the rounds before this one.
         self.round_id = f"explore-{(to_int(params.get('explore_search_cursor'), 0) or 0) + 1:03d}"

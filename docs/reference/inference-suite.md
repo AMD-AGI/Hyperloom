@@ -25,7 +25,8 @@ gives the base:
 1. the operator's `--reference-script`: a shell launch script, or a
    `base_launch.json` frozen by an earlier session; a script's credential exports
    (`HF_TOKEN`, `*_API_KEY`, ...) are recorded as their sha256 only, and a round
-   takes each value from its host, which must hold the value the script set; a
+   takes `HF_TOKEN` from its host, which must hold the value the script set, and
+   no other credential (a measured child inherits none but `HF_TOKEN`); a
    script that passes a value to a launch flag named like a credential
    (`--hf-token`, `--api-key`, ...) is refused, to be exported instead;
 2. InferenceX's AMD single-node master entries;
@@ -169,7 +170,9 @@ that set each flag and environment variable and what it overrode:
 3. the candidate's layer: removals, then additions;
 4. the golden layer, when the round applies it;
 5. the guard: the model path, address and GPU masks of the round
-   (`ROCR_VISIBLE_DEVICES` the round's cards, `HIP_VISIBLE_DEVICES` `0..n-1`),
+   (`ROCR_VISIBLE_DEVICES` the round's cards, `HIP_VISIBLE_DEVICES` `0..n-1`;
+   no other layer may set these, `HSA_VISIBLE_DEVICES`, `CUDA_VISIBLE_DEVICES`
+   or `GPU_DEVICE_ORDINAL`, and a recipe's own are stripped),
    and the framework's own ready timeout (`VLLM_ENGINE_READY_TIMEOUT_S`,
    `SGLANG_WARMUP_TIMEOUT`) at 10800 s, the largest value an InferenceX recipe
    sets and above Hyperloom's default boot limit, so a slow start ends at the

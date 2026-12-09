@@ -46,7 +46,8 @@ def _make_editable_aiter(tmp_path: Path) -> tuple[Path, Path]:
 
 def test_jit_build_dir_falls_back_to_isolated_venv(tmp_path, monkeypatch):
     venv_root, aiter_pkg = _make_isolated_aiter(tmp_path)
-    monkeypatch.setenv("VLLM_VENV_ROOT", str(venv_root))
+    monkeypatch.setenv("HYPERLOOM_RESOLVED_FRAMEWORK", "vllm")
+    monkeypatch.setenv("HYPERLOOM_RESOLVED_FRAMEWORK_PYTHON", str(Path(str(venv_root)) / "bin" / "python"))
     # Main process cannot import aiter.
     monkeypatch.setattr(patch_jit_cache.aiter_jit_cache.importlib.util, "find_spec", lambda name: None)
 
@@ -54,7 +55,7 @@ def test_jit_build_dir_falls_back_to_isolated_venv(tmp_path, monkeypatch):
 
 
 def test_jit_build_dir_none_without_isolated_venv(monkeypatch):
-    monkeypatch.delenv("VLLM_VENV_ROOT", raising=False)
+    monkeypatch.delenv("HYPERLOOM_RESOLVED_FRAMEWORK", raising=False)
     monkeypatch.setattr(patch_jit_cache.aiter_jit_cache.importlib.util, "find_spec", lambda name: None)
 
     assert patch_jit_cache._aiter_jit_build_dir() is None
@@ -83,7 +84,8 @@ def test_runtime_trust_discovers_the_package_once_without_importing(tmp_path, mo
 
 def test_detect_strategy_isolated_aiter_csrc_compiled_no_rebuild_command(tmp_path, monkeypatch):
     venv_root, aiter_pkg = _make_isolated_aiter(tmp_path)
-    monkeypatch.setenv("VLLM_VENV_ROOT", str(venv_root))
+    monkeypatch.setenv("HYPERLOOM_RESOLVED_FRAMEWORK", "vllm")
+    monkeypatch.setenv("HYPERLOOM_RESOLVED_FRAMEWORK_PYTHON", str(Path(str(venv_root)) / "bin" / "python"))
     site = aiter_pkg.parent
     target = site / "aiter_meta" / "csrc" / "kernels" / "foo.cu"
     strat = patch_rebuild._detect_strategy(target)
@@ -97,7 +99,8 @@ def test_detect_strategy_isolated_aiter_csrc_compiled_no_rebuild_command(tmp_pat
 
 def test_detect_strategy_isolated_aiter_python_target_never_rebuilds(tmp_path, monkeypatch):
     venv_root, aiter_pkg = _make_isolated_aiter(tmp_path)
-    monkeypatch.setenv("VLLM_VENV_ROOT", str(venv_root))
+    monkeypatch.setenv("HYPERLOOM_RESOLVED_FRAMEWORK", "vllm")
+    monkeypatch.setenv("HYPERLOOM_RESOLVED_FRAMEWORK_PYTHON", str(Path(str(venv_root)) / "bin" / "python"))
     target = aiter_pkg / "ops" / "triton" / "k.py"
     strat = patch_rebuild._detect_strategy(target)
 
@@ -128,7 +131,8 @@ def test_installed_aiter_strategy_preserves_symlinked_site_packages(
 
 
 def test_detect_strategy_sgl_workspace_aiter_unchanged(monkeypatch):
-    monkeypatch.setenv("VLLM_VENV_ROOT", "/opt/hyperloom/vllm-venv")
+    monkeypatch.setenv("HYPERLOOM_RESOLVED_FRAMEWORK", "vllm")
+    monkeypatch.setenv("HYPERLOOM_RESOLVED_FRAMEWORK_PYTHON", str(Path("/opt/hyperloom/vllm-venv") / "bin" / "python"))
     target = Path("/sgl-workspace/aiter/csrc/kernels/foo.cu")
     strat = patch_rebuild._detect_strategy(target)
 
@@ -428,7 +432,7 @@ def test_apply_isolated_aiter_meta_csrc_defers_to_runtime_jit(
     monkeypatch,
 ):
     _venv_root, aiter_pkg = _make_isolated_aiter(tmp_path)
-    monkeypatch.delenv("VLLM_VENV_ROOT", raising=False)
+    monkeypatch.delenv("HYPERLOOM_RESOLVED_FRAMEWORK", raising=False)
     monkeypatch.setattr(patch_jit_cache.aiter_jit_cache.importlib.util, "find_spec", lambda name: None)
     site = aiter_pkg.parent
     target = site / "aiter_meta" / "csrc" / "kernels" / "foo.cu"
@@ -472,7 +476,7 @@ def test_apply_isolated_aiter_snapshot_invalidates_jit_for_python_codegen(
     monkeypatch,
 ):
     _venv_root, aiter_pkg = _make_isolated_aiter(tmp_path)
-    monkeypatch.delenv("VLLM_VENV_ROOT", raising=False)
+    monkeypatch.delenv("HYPERLOOM_RESOLVED_FRAMEWORK", raising=False)
     monkeypatch.setattr(patch_jit_cache.aiter_jit_cache.importlib.util, "find_spec", lambda name: None)
     site = aiter_pkg.parent
     relative = Path("aiter_meta/csrc/kernels/gen_instances.py")
@@ -698,7 +702,7 @@ def test_installed_snapshot_can_span_aiter_and_vllm(
     monkeypatch,
 ):
     _venv_root, aiter_pkg = _make_isolated_aiter(tmp_path)
-    monkeypatch.delenv("VLLM_VENV_ROOT", raising=False)
+    monkeypatch.delenv("HYPERLOOM_RESOLVED_FRAMEWORK", raising=False)
     monkeypatch.setattr(patch_jit_cache.aiter_jit_cache.importlib.util, "find_spec", lambda name: None)
     site = aiter_pkg.parent
     vllm = site / "vllm"
@@ -865,7 +869,7 @@ def test_runtime_jit_uses_target_root_not_importable_aiter(
     imported_build = import_aiter / "jit" / "build"
     imported_build.mkdir(parents=True)
     (imported_build / "unrelated.so").write_text("unrelated", encoding="utf-8")
-    monkeypatch.delenv("VLLM_VENV_ROOT", raising=False)
+    monkeypatch.delenv("HYPERLOOM_RESOLVED_FRAMEWORK", raising=False)
     monkeypatch.setattr(
         patch_jit_cache.aiter_jit_cache.importlib.util,
         "find_spec",
@@ -913,9 +917,10 @@ def test_installed_custom_cache_requires_restore_trust_before_mutation(
 ):
     venv, package = _make_isolated_aiter(tmp_path)
     monkeypatch.setattr(patch_jit_cache.aiter_jit_cache.importlib.util, "find_spec", lambda name: None)
-    monkeypatch.delenv("VLLM_VENV_ROOT", raising=False)
+    monkeypatch.delenv("HYPERLOOM_RESOLVED_FRAMEWORK", raising=False)
     if discoverable:
-        monkeypatch.setenv("VLLM_VENV_ROOT", str(venv))
+        monkeypatch.setenv("HYPERLOOM_RESOLVED_FRAMEWORK", "vllm")
+        monkeypatch.setenv("HYPERLOOM_RESOLVED_FRAMEWORK_PYTHON", str(Path(str(venv)) / "bin" / "python"))
     jit = tmp_path / "private-jit"
     jit.mkdir()
     served = jit / "module.so"

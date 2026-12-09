@@ -100,22 +100,14 @@ def test_gain_math_branches() -> None:
 # hyperloom_common.llm.llm_config
 
 
-def test_llm_config_parse_and_derive_edges() -> None:
-    from hyperloom_common.llm.llm_config import (
-        claude_sdk_env_options,
-        derive_openai_base_url,
-    )
+def test_llm_config_parse_edges() -> None:
+    from hyperloom_common.llm.llm_config import claude_sdk_env_options
     from hyperloom_common.llm.llm_headers import parse_custom_headers
 
     assert parse_custom_headers(None) == {}
     assert parse_custom_headers("   ") == {}
     assert parse_custom_headers('{"X-Team": " hyperloom ", "": "drop"}') == {"X-Team": "hyperloom"}
     assert parse_custom_headers("{not json}\nX-Fallback: yes") == {"X-Fallback": "yes"}
-
-    assert derive_openai_base_url(None) is None
-    assert derive_openai_base_url("   ") is None
-    assert derive_openai_base_url("https://gw.example/Unified") == "https://gw.example/Unified/v1"
-    assert derive_openai_base_url("https://gw.example/custom") == "https://gw.example/custom"
 
     assert claude_sdk_env_options(env={}) == {}
 
@@ -337,7 +329,6 @@ def test_recover_looks_complete_requires_breakdown_on_disk(tmp_path: Path, monke
 def test_framework_isolation_helpers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from hyperloom.agents.framework import isolation
     from hyperloom.agents.framework.models import Candidate
-    from hyperloom_common.env import EnvValueError
 
     repo_url = "https://github.com/sgl-project/sglang.git"
     candidate = Candidate(ref="PR:42")
@@ -347,10 +338,7 @@ def test_framework_isolation_helpers(tmp_path: Path, monkeypatch: pytest.MonkeyP
 
     usage = SimpleNamespace(free=2 * 1024**3)
     monkeypatch.setattr(isolation.shutil, "disk_usage", lambda _p: usage)
-    monkeypatch.setenv("FRAMEWORK_EXPLORER_DISK_MIN_GB", "bad")
-    with pytest.raises(EnvValueError, match="FRAMEWORK_EXPLORER_DISK_MIN_GB"):
-        isolation.disk_preflight(tmp_path / "typo", n_candidates=1)
-    monkeypatch.setenv("FRAMEWORK_EXPLORER_DISK_MIN_GB", "1.0")
+    monkeypatch.setattr(isolation, "DISK_MIN_GB", 1.0)
     isolation.disk_preflight(tmp_path / "ok", n_candidates=1, per_candidate_gb=0.5)
     with pytest.raises(isolation.DiskPreflightError, match="insufficient disk"):
         isolation.disk_preflight(tmp_path / "bad", n_candidates=3, per_candidate_gb=1.0)
@@ -484,19 +472,3 @@ def test_parse_quality_gate_paths(tmp_path: Path) -> None:
     write_scriptable_run_dir(run_dir, {"passed": True})
     res3 = ag.parse_quality_gate(tmp_path)
     assert res3["quality_gate"] == {"passed": True}
-
-
-# inference_optimizer.trace.trace_env
-
-
-def test_env_flag_tokens(monkeypatch: pytest.MonkeyPatch) -> None:
-    from hyperloom_common import env as common_env
-
-    monkeypatch.setenv("HL_TEST_FLAG", "on")
-    assert common_env.env_flag("HL_TEST_FLAG") is True
-    monkeypatch.setenv("HL_TEST_FLAG", "off")
-    assert common_env.env_flag("HL_TEST_FLAG") is False
-    monkeypatch.setenv("HL_TEST_FLAG", "maybe")
-    assert common_env.env_flag("HL_TEST_FLAG", default=True) is True
-    monkeypatch.delenv("HL_TEST_FLAG", raising=False)
-    assert common_env.env_flag("HL_TEST_FLAG", default=False) is False

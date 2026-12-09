@@ -13,7 +13,6 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from hyperloom_common.env import env_float
 from hyperloom_common.git_safety import safe_directory_args
 
 from .models import Candidate
@@ -21,8 +20,7 @@ from .models import Candidate
 log = logging.getLogger(__name__)
 
 
-_DISK_MIN_GB_ENV = "FRAMEWORK_EXPLORER_DISK_MIN_GB"
-_DEFAULT_DISK_MIN_GB = 20.0
+DISK_MIN_GB = 20.0
 # Per-candidate disk budget (worktree + venv + build headroom).
 PER_CANDIDATE_GB = 1.5
 # Sorts after the .pth files pip writes, so a package installed into the venv, editable or not, shadows the
@@ -63,8 +61,7 @@ def disk_preflight(
     per_candidate_gb: float = PER_CANDIDATE_GB,
 ) -> None:
     """Refuse to start if the work_dir mount lacks enough free space."""
-    floor_gb = env_float(_DISK_MIN_GB_ENV, _DEFAULT_DISK_MIN_GB)
-    required_gb = max(floor_gb, float(n_candidates) * per_candidate_gb)
+    required_gb = max(DISK_MIN_GB, float(n_candidates) * per_candidate_gb)
     work_dir.mkdir(parents=True, exist_ok=True)
     usage = shutil.disk_usage(str(work_dir))
     free_gb = usage.free / (1024**3)
@@ -74,7 +71,7 @@ def disk_preflight(
         free_gb,
         required_gb,
         n_candidates,
-        floor_gb,
+        DISK_MIN_GB,
         per_candidate_gb,
     )
     if free_gb < required_gb:
@@ -82,8 +79,7 @@ def disk_preflight(
             f"insufficient disk on {work_dir}: free={free_gb:.1f}GB, "
             f"required={required_gb:.1f}GB "
             f"(n_candidates={n_candidates}, per_cand={per_candidate_gb}GB, "
-            f"floor={floor_gb}GB). "
-            f"Free space or set {_DISK_MIN_GB_ENV} to a smaller value."
+            f"floor={DISK_MIN_GB}GB). Free space."
         )
 
 

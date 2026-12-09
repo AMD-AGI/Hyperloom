@@ -10,7 +10,7 @@ import os
 from dataclasses import dataclass
 from typing import Final
 
-from hyperloom.common.provenance import framework_distribution_version
+from hyperloom.common.provenance import framework_distribution_version, pinned_framework_version
 
 log = logging.getLogger(__name__)
 
@@ -97,13 +97,13 @@ class KbTopology:
     partition_mode: str = ""
 
 
-def resolve_kb_topology() -> KbTopology:
-    """This run's KB topology: ``$EP`` (0 when unset or not an integer) and the published compute-partition mode."""
+def resolve_kb_topology(*, session_ep: int) -> KbTopology:
+    """This run's KB topology: the session's EP and the published compute-partition mode."""
     from hyperloom.common.gpu_partition import published_shape
 
     try:
-        ep = int((os.environ.get("EP", "") or "").strip())
-    except ValueError:
+        ep = int(session_ep)
+    except (TypeError, ValueError):
         ep = 0
     mode = str((published_shape() or {}).get("mode") or "").strip().upper()
     return KbTopology(ep=ep, partition_mode=mode)
@@ -139,14 +139,16 @@ _FRAMEWORK_VERSION_MODULES: Final[dict[str, str]] = {
 
 
 def detect_framework_version(framework_name: str) -> str:
-    """Best-effort installed version of ``framework_name``.
-
-    Read from the interpreter preflight resolved to serve it, else by importing its top-level package and reading
+    """Best-effort version of ``framework_name``: its pin (:func:`pinned_framework_version`), else the version
+    installed in the interpreter preflight resolved to serve it, else by importing its top-level package and reading
     ``__version__``.
     """
     fw_slug = _slug(framework_name, "")
     if not fw_slug:
         return DEFAULT_FRAMEWORK_VERSION_SLUG
+    pinned = pinned_framework_version(os.environ, fw_slug)
+    if pinned:
+        return _slug(pinned, DEFAULT_FRAMEWORK_VERSION_SLUG)
     module_name = _FRAMEWORK_VERSION_MODULES.get(fw_slug)
     if not module_name:
         return DEFAULT_FRAMEWORK_VERSION_SLUG

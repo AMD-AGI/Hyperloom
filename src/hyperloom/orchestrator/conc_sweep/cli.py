@@ -7,7 +7,7 @@ The sweep holds the session's lock, so it refuses a session another process is r
 it: the points already measured stay in the report, which then reads ``cancelled``. It pins the session as the
 process's current one, which every round resolves its frozen base from, and packages the session again once its report
 is written. Run on its own, it publishes the card the session archived, which the rounds and the roofline ceiling
-read.
+read, and exports the framework the session recorded, which the rounds serve.
 """
 
 from __future__ import annotations
@@ -28,6 +28,7 @@ from hyperloom_common import gpu_card
 from hyperloom_common.gpu_card import GpuCard
 from hyperloom.inference_optimizer.breakdown import package_session_artifacts
 from hyperloom.inference_optimizer.cli.session_setup import read_session_card
+from hyperloom.inference_optimizer.framework_registry import SESSION_FRAMEWORK_ENV
 from hyperloom.inference_optimizer.session.lock import SessionAlreadyRunning, SessionLock
 from hyperloom.inference_optimizer.session.manifest import load_manifest
 from hyperloom.inference_optimizer.session.paths import ENV_CURRENT_SESSION_DIR
@@ -77,6 +78,11 @@ def _publish_session_card(session_dir: Path) -> None:
         gpu_card.publish_session_card(read_session_card())
 
 
+def _export_session_framework(session_dir: Path) -> None:
+    """Export the framework the session recorded, which every round of the sweep serves."""
+    os.environ[SESSION_FRAMEWORK_ENV] = SharedState.load_or_init(session_dir).framework
+
+
 def _package(session_dir: Path) -> None:
     session_id = SharedState.load_or_init(session_dir).session_id
     try:
@@ -104,6 +110,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     _publish_session_card(args.session_dir)
+    _export_session_framework(args.session_dir)
     try:
         payload = asyncio.run(sweep_session(args.session_dir, concs=args.concs))
     except SessionAlreadyRunning as exc:

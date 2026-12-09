@@ -217,7 +217,6 @@ async def test_geak_handoff_preserves_serving_fidelity_knobs_and_output_metric(
 
     monkeypatch.setenv("FRAMEWORK", "vllm")
     monkeypatch.setenv("TP", "8")
-    monkeypatch.setenv("GPU_MEMORY_UTILIZATION", "0.9")
 
     stop_geak_before_launch(monkeypatch)
 
@@ -225,7 +224,6 @@ async def test_geak_handoff_preserves_serving_fidelity_knobs_and_output_metric(
 
     handoff = json.loads((tmp_path / "geak" / "handoff.json").read_text(encoding="utf-8"))
     assert handoff["max_model_len"] == 2248
-    assert handoff["mem_fraction"] == pytest.approx(0.9)
     assert handoff["accepted_flags"] == "--no-enable-prefix-caching"
     assert handoff["raw_baseline_tput"] == 100.0
     assert handoff["e2e_metric"] == "output"
