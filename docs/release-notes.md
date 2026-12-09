@@ -22,6 +22,8 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **Files and fields nothing read are no longer written.** **Breaking** for an outside reader of one:
+  `kernelforge gemm-tune run` writes no `tuning_artifact_manifest.json`. See [Upgrade](reference/upgrade.md).
 - **A resumed multi-branch session can be given more time.**
   `hyperloom-multibranch run --resume SESSION_DIR --extend-hours N` moves the
   session's deadline N hours later, on top of the time it was down; `resume`

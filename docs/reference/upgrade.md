@@ -194,6 +194,13 @@ or reading a removed attribute fails with `TypeError` or `AttributeError`.
   `kb_store_token`; put `KNOWLEDGE_LOCAL_ROOT`, `KB_STORE_URL` and
   `KB_STORE_TOKEN` in the mapping it reads.
 
+### Required: files and fields nothing read are no longer written
+
+Nothing inside Hyperloom, nor any tool we know of, read these. A reader of one
+finds it missing.
+
+- `kernelforge gemm-tune run` no longer writes `tuning_artifact_manifest.json`.
+
 ### Required: `phase_report`, `PHASE_ORDER` and `socket_versions` are removed
 
 Importing a removed name fails with `ImportError`.
