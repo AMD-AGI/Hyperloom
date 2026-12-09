@@ -276,14 +276,14 @@ when its artefacts were written, and the KERNEL and BASELINE projections are no
 longer emitted. Consumers that ordered events around the old collapsed windows
 see a different ordering.
 
-The round ledger arrives inside v6, as an added section of `enablement` rather
-than a new version: the round lifecycle is read from the durable round ledger
-in `storage/coordinator.db` — the only record that outlives the process that
-took a round — and is reported through `rounds[]` and its counters. The three
-state-sourced fields that ledger replaces are no longer emitted. The
-`enablement` block reports on the runtime a session built rather than on its
-results, and is emitted as `{}` on every session that ran no enablement, so it
-has never carried a field a consumer could gate on.
+Enablement is reported by its own `timeline` event rather than by a top-level
+section: one row per authoring round under `ext.attempts.rows[]` and one per
+revalidation window under `ext.revalidations.rows[]`; see
+[`enablement` timeline event](#enablement-timeline-event). Early 6.0 exports
+carried a top-level `enablement` block, with `rounds[]` and its counters, in
+its place; no later export writes it. The event reports on the runtime a
+session built rather than on its results, and a session that ran no
+enablement has none.
 
 V5 was the preceding cutover, for optimization results: consumers read only
 `optimizations`; the old `optimization_stack`, attribution, GEAK invocation,
@@ -299,15 +299,15 @@ Compatibility rules:
 * **New optional fields** might appear at any time without bumping
   the major version. Consumers must tolerate unknown keys.
 * **Renamed, removed, or semantically changed** fields of a result section
-  require a major bump; `enablement` is outside that rule, as the stability
-  guarantee below records, and so are the 6.1 changes declared above. Only one
-  version is written per session; there is no parallel write of the previous
-  version's file.
-* **Missing data** is always represented as `null`, `[]`, or `{}` —
-  never as a default / fabricated value. Consumers MUST treat
-  missing data as "not available". The one exception is the optional
-  top-level `conc_sweep_summary`, which is absent until a concurrency sweep
-  has run.
+  require a major bump; the `enablement` event is outside that rule, as the
+  stability guarantee below records, and so are the 6.1 changes declared
+  above. Only one version is written per session; there is no parallel write
+  of the previous version's file.
+* **Missing data** is represented as `null`, `[]`, or `{}`, or by
+  leaving the key out — never as a default / fabricated value. Consumers
+  MUST treat missing data as "not available". The tables below name the
+  keys a section leaves out rather than writes empty, and the optional
+  top-level `conc_sweep_summary` is absent until a concurrency sweep has run.
 * All values are JSON-serializable (no dataclasses, enums, or
   Python-specific types in the wire shape).
 
@@ -324,7 +324,7 @@ The following JSON structure shows all top-level fields in `session_breakdown.js
 ```text
 {
   "schema_version": "hyperloom.session_breakdown.v6.1",
-  "exported_at_utc": "2026-05-17T12:34:56.789Z",
+  "exported_at_utc": "2026-05-17T12:34:56+00:00",
   "exporter_version": "session-breakdown-1.0.0",
 
   "metadata":           { /* §3  Session identity, launch config, versions, warnings */ },
@@ -354,9 +354,9 @@ earlier shape also carried a top-level `warnings`, taken partway through the
 export; it was a strict subset and so disagreed with `metadata.warnings`
 about the same export.
 
-The V6 surface is identified by
-`metadata.versions.schema_version = "hyperloom.session_breakdown.v6.1"`. Startup
-source events are stored in execution order under `reports/sbd_v6/timeline/`;
+The V6 surface is identified by the top-level
+`schema_version = "hyperloom.session_breakdown.v6.1"`. The timeline's source
+events are stored in execution order under `reports/sbd_v6/timeline/`;
 writer failures are reported through `metadata.warnings` rather than being
 indistinguishable from a stage that never ran.
 
@@ -365,13 +365,28 @@ is optional. Consumers should expect partial documents when a session
 ended early (`baseline_failed`, `time_exhausted` before kernel-opt
 started, …).
 
+### Contract core
+
+These are the fields to index, join and alert on. Everything else in the file
+is the detail behind them, in the shape of the flow that wrote it.
+
+| Field | Meaning |
+|---|---|
+| `schema_version`, `exporter_version`, `exported_at_utc` | The wire contract, the exporter build, and when this export ran. |
+| `metadata.session.session_id`, `claw_session_id`, `code_revision` | The session, its hosted SaFE id (`null` outside a hosted sandbox), and the Hyperloom revision that ran it. |
+| `metadata.task_config.model_name`, `framework_name`, `gpu_type`, `precision`, `tp`, `conc`, `isl`, `osl` | The workload the session optimised. |
+| `metadata.grading.benchmark_mode` | `agentx` or `synthetic`, the mode the session was graded in. |
+| `outcome.status`, `stop_reason`, `stage_reached` | How the run ended and how far it got. |
+| `outcome.baseline.output_throughput` | The anchoring baseline. |
+| `outcome.final.output_throughput`, `gain_pct`, `graded_on` | The headline result, its gain over the baseline, and the axis that gain is on. Every `output_throughput` is on the output axis, so a session graded on another axis has its graded figures under `perf`. |
+
 ---
 
 ## `metadata` — `V6Metadata`
 
 Task identity, recorded as each fact is decided rather than re-derived at
-export. Four blocks: `session`, `task_config`, `grading` and `versions`,
-plus the export's own `exported_at_utc` and `warnings`, and
+export. Five blocks: `session`, `task_config`, `grading`, `versions` and
+`workflow`, plus the export's own `exported_at_utc` and `warnings`, and
 `base_launch` when the session froze a base.
 
 `metadata.session` — identity and lifecycle:
@@ -385,7 +400,8 @@ plus the export's own `exported_at_utc` and `warnings`, and
 | `start_ts`         | string  | The anchor `--max-hours` is counted from; a resume may re-anchor it.                         |
 | `ended_at_utc`     | string  | ISO-8601 UTC; empty while the session is still running.                                      |
 | `max_minutes`      | int     | Configured time budget.                                                                       |
-| `elapsed_minutes`  | float   | Actual wall-clock, measured from `start_ts` to the recorded end (or to now).                 |
+| `elapsed_minutes`  | float   | How long this run leg ran, from its start (the resume, or `start_ts`) to its recorded end.   |
+| `total_elapsed_minutes` | float | How long every leg ran together, the budget the session charged; neither figure counts the gap between two legs. |
 | `host`             | string  | Hostname of the Coordinator pod.                                                              |
 | `code_revision`    | string  | Hyperloom git SHA.                                                                            |
 | `pid`              | int     | Coordinator PID.                                                                              |
@@ -400,9 +416,14 @@ Why the run ended is an outcome rather than an identity, and lives on
 `outcome.stop_reason`.
 
 `metadata.task_config` — the workload the session optimised: model, framework,
-GPU type, shape, precision, launch overrides, and the optimization objective
-(gain %, target throughput, baseline-relative, or time-only). Consumers should
-treat the `objective.kind` enum as the canonical optimisation goal. Its
+GPU type, shape, precision, the TP and EP degrees (`tp`, `ep`), launch
+overrides, and the optimization objective (gain %, target throughput,
+baseline-relative, roofline %, or time-only). Consumers should treat the
+`objective.kind` enum as the canonical optimisation goal. `compute_partition`
+is the GPU compute-partition shape the session was measured in, as observed at
+launch, and `workload_signature` a 12-character digest of `conc`, `isl`,
+`osl`, `precision` and `tp` with the `benchmark_mode`, which two sessions of
+the same workload share; it is absent when none of those five is known. The
 `architecture` sub-object is the structural model summary parsed from the
 model's own `config.json`, and is empty on non-transformers models. Its
 `launch_env` keeps every operator-supplied variable name, but a credential's
@@ -440,9 +461,21 @@ reports the adoption axis.
 `tput_guard.noise_pct` is null on a session that predates the band being
 recorded.
 
-`metadata.versions` — the schema version, the Hyperloom revision, the framework
-and its version, and a `tools` map carrying `{tool, root_dir, commit, version}`
-per external tool.
+`metadata.versions` — the `framework` and its `framework_version`, and a
+`tools` map carrying `{tool, root_dir, commit, version}` per external tool.
+The breakdown's own version is the top-level `schema_version`, and the
+Hyperloom revision is `metadata.session.code_revision`.
+
+`metadata.workflow` — the workflow-evaluation contract the session was created
+under: its `workflow_contract_version` and the `contract_digest` of the
+packaged contract, the `run_flags` the session started with
+(`kernel_enabled`, `framework_agent_enabled`, `enablement_mode`), and the
+action surfaces the contract fixes — `phase_actions`,
+`llm_proposable_actions`, `coordinator_internal_actions`,
+`coordinator_reserved_actions` and `kernel_lane_task_kinds`. It is written
+when the session is created, so a re-export keeps the contract the session
+ran under; a session whose manifest records no run flags has no
+`metadata.workflow`.
 
 `metadata.base_launch` — the `source`, `image` and `topology` of the session's
 frozen `base_launch.json`; the base's args and env stay in the file. `source`
@@ -470,29 +503,25 @@ entrypoint, model, topology, args, env, golden acceptance and client), not
 
 ## `outcome.baseline` — `Baseline`
 
-The starting point Hyperloom measured before any modifications.
-Includes throughput, accuracy, optional time to first token (TTFT) and end-to-end latency (E2EL), the materialised
-benchmark config path, attempt history (in case the baseline required
-retries), and the `BenchmarkInvocation` record needed to replay
-the exact baseline benchmark.
+The starting point Hyperloom measured before any modifications, in seven keys:
+`output_throughput`, `accuracy`, the mean time to first token (`ttft_mean_ms`)
+and end-to-end latency (`e2el_mean_ms`), the graded axes in `perf`, and
+upstream's `submission_valid` verdict with its `submission_invalid_reasons`.
+They are read off the anchoring measurement — the latest quality-reference
+baseline that produced a usable figure — on the `baseline` timeline event that
+`outcome.derived_from_event_ids.baseline` names. A session that anchored no
+baseline reports every figure and `perf` axis as `null`.
 
 Disposition: `baseline.throughput_tok_s_per_gpu` (6.0) → `baseline.output_throughput` (6.1).
 
-`baseline.invocation.framework_args_source` is one of:
-
-* `log_non_default_args`: Most authoritative (parsed from the
-  vllm/sglang server's own arg echo).
-* `log_args_line`: `Args: Namespace(...)` header.
-* `log_python_cmd`: Literal `python …` launch line scraped from logs.
-* `yaml_cmd`: `cmd:` / `command:` / `launch:` field in the
-  materialised config YAML.
-* `yaml_benchmark`: Synthesised from the materialised config's
-  `benchmark.*` YAML fields.
-* `unknown`: None of the above; a warning is appended to
-  `metadata.warnings`.
-
-`extra_envs` is allowlist-filtered to keep secrets out of the
-breakdown. Do not assume it contains every env var the session ran with.
+The rest of the measurement stays on that event, in its `ext.actions[]` entry:
+`baseline.invocation` → `invocation`, `baseline.config_path` →
+`materialized_config`, and `baseline.benchmark_report_path` and
+`baseline.ttft_e2el_source` → `measurement.benchmark_report_path` and
+`measurement.ttft_e2el_source`. `baseline.attempts_history` → every
+`ext.actions[]` entry of a `baseline` event whose
+`request.establishes_quality_ref` is `true`, failed attempts included, and
+`baseline.failure_streak` → `close.baseline_progress.failure_streak`.
 
 `baseline.perf` and `final.perf` carry the AgentX axes the measurement
 reported, each an explicit `null` where nothing measured it. Absent would
@@ -536,36 +565,63 @@ downstream consumers:
 
 | Field                              | Meaning                                                                                   |
 |------------------------------------|-------------------------------------------------------------------------------------------|
-| `output_throughput`                | Validated end-of-session output throughput. The headline number. See the scope note below. |
-| `cumulative_gain_pct_validated`    | Validated cumulative gain vs `baseline.output_throughput`. The headline %.                   |
+| `output_throughput`                | End-of-session output throughput of the configuration the session closed on (`close.final_recipe.throughput`). The headline number. See the scope note below. |
+| `gain_pct`                         | Gain over the baseline that the settled stack validation measured (`outcome.validation.validated_total_gain_pct`); `null` when nothing was validated. The headline %. |
+| `graded_on`, `perf`                | The axis `gain_pct` is on, and the graded axes that validation measured.                   |
 | `action_path`                      | Ordered list of `action:variant` labels that made the final stack — the recipe.            |
-| `extra_server_args`                | The exact extra args needed to reproduce the final config.                                 |
-| `extra_envs`                       | The exact env overrides needed to reproduce the final config (allowlisted, no secrets).    |
-| `invocation`                       | Same shape as `baseline.invocation`; lets a consumer replay the final benchmark.          |
-| `closing_phase_entered`            | True iff Coordinator entered the closing phase cleanly (vs SIGTERM exit).                  |
+| `extra_server_args`, `extra_envs`  | The extra server args and environment overrides of the final configuration, as the close-out recorded them. |
+| `ttft_mean_ms`, `e2el_mean_ms`     | Mean TTFT and E2EL of the settled validation, or of the final configuration when the stack was never validated. |
+| `invocation`                       | `framework_args`, the server launch flags the settled validation ran; `framework_args_source`, which is `settled_validation`, or `unrecorded` when no flags were recorded; and `workspace`, that validation's run directory. |
 
 > Scope of `output_throughput`: whole-server total in `throughput_unit`, not per-GPU.
 > Do not divide it by a GPU count.
-> `cumulative_gain_pct_validated` is a ratio of two such numbers and is unaffected.
+> `gain_pct` is a ratio of two measurements on its `graded_on` axis and is unaffected.
+> When the stack changed after its validation (`outcome.validation.stack_changed_after_validation`), the two come from
+> different measurements: do not derive one from the other.
 > Disposition: `throughput_tok_s_per_gpu` (6.0) → `output_throughput` (6.1).
 
-> Consumer best practice: index on
-> `(session.session_id, final.output_throughput,
-> final.cumulative_gain_pct_validated, workload.model_name,
-> workload.gpu_type)`. Everything else is detail.
+Disposition: `final.cumulative_gain_pct_validated` → `final.gain_pct`;
+`final.validated_at_stack_len`, `validated_ts`,
+`stack_changed_after_validation` and `ttft_e2el_source` → the same keys on
+`outcome.validation`; `final.closing_phase_entered` → `close.status` and
+`close.close_sequence_done`; `final.closing_started_unix` →
+`close.start_time`; `final.closing_report_task_id` → the `task_id` of the
+`report` row in `close.steps`.
+
+> Consumer best practice: index on the [contract core](#contract-core).
+> Everything else is detail.
 
 ---
 
 ## `outcome`, `timeline` and `close`
 
-`outcome` is the terminal result: `status`, `stop_reason`, `stage_reached`,
-the `baseline` and `final` blocks documented above, and the `validation`
-block that reconciles the optimization stack's parts against its total. That
-reconciliation is single-axis and `validation.graded_on` names the axis: an
-attributed figure on one axis against an unattributed figure on another makes
-the gap meaningless. Every adoption in that sum is on the named axis by
-construction — a comparison that could not supply the configured axis pair
-failed instead of being graded on another one.
+`outcome` is the terminal result:
+
+| Field | Meaning |
+|---|---|
+| `status` | `completed`, `failed` or `aborted`; see below. |
+| `stop_reason` | The stop reason the session ended on; empty while it is running. |
+| `stage_reached` | The furthest stage the run reached: `install`, `model_gate`, `prelude`, `warm_start`, `baseline`, `warm_replay`, `profile`, `roofline`, `enablement`, `framework_agent`, `kernel_agent`, `kernel`, `cycle_end` or `close`. |
+| `stage_reached_recorded` | The same stage as the run itself recorded it. Absent when the run recorded none, and `stage_reached` was then derived from `state.json` and the timeline at export. |
+| `baseline`, `final` | Documented above. |
+| `anchoring_eval` | The accuracy verdict on the latest quality-reference baseline, usable or not: `status` (`succeeded`, `failed`, `unavailable` or `disabled`), `accuracy`, the eval's `task`, `metric` and `source_file`, and the `task_id`, `action_status` and `decision` of the baseline it judged. `null` when no quality-reference baseline ran. |
+| `derived_from_event_ids` | The ids of the timeline events `baseline` and `validation` were read from, under those two keys. |
+| `validation`, `variants` | Described below. |
+
+`status` is `completed` when the session stopped on a success reason
+(`target_reached`, `global_converged`, `time_exhausted`, `max_ticks` or
+`cycle_end_done`) with a measured baseline; `aborted` when it has no stop
+reason, stopped on `signal`, or stopped on a fault of the machine or the
+harness rather than of the model (`INFRASTRUCTURE_STOP_REASONS` in
+`breakdown/stop_reasons.py`); and `failed` otherwise, including a success
+reason with no measured baseline and a failed `install` or `model_gate` event.
+
+`outcome.validation` reconciles the optimization stack's parts against its
+total. That reconciliation is single-axis and `validation.graded_on` names
+the axis: an attributed figure on one axis against an unattributed figure on
+another makes the gap meaningless. Every adoption in that sum is on the named
+axis by construction — a comparison that could not supply the configured axis
+pair failed instead of being graded on another one.
 
 `outcome.variants` counts what the framework phase benched: `bench_runs`
 configuration variants and source patches, of which `kept` were adopted into
@@ -577,18 +633,89 @@ change benched again on a later stack is one distinct change and two bench
 runs. Kernel candidates are not variants: the kernel lane reports its own
 funnel.
 
-`timeline` is the run itself — one event per stage, oldest first. An event
-carries its `type`, its identity (`event_id`, `phase`, `macro_cycle`), its
-span, its `status`, and an `ext` block holding what that kind of stage
-records. This is where the facts the older flat sections projected now live,
-attached to the stage that produced them.
+`timeline` is the run itself — one event per stage, oldest first. Every event
+carries its `type` (`install`, `model_gate`, `warm_start`, `baseline`,
+`warm_replay`, `roofline`, `phase`, `enablement`, `framework_agent`, `kernel`
+or `stack`), its `kind`, its `status`, its span (`start_time` and `end_time`,
+each once known), and an `ext` block holding what that kind of stage records.
+This is where the facts the older flat sections projected now live, attached
+to the stage that produced them. Every event also carries:
 
-`close` is what the session settled at close: the `steps` the close sequencer
-ran and the `artifacts` it published.
+| Field | Meaning |
+|---|---|
+| `id` | `<phase>:<macro_cycle>:<component>`, such as `framework_agent:2:phase` or `enablement:0:enablement`; the preflight events, which run before any phase, are `install:0:install` and `model_gate:0:model_gate`. A resumed session has one `install` event per leg, all with that id. |
+| `process_status` | The same value as `status`. |
+| `business_outcome` | What the stage concluded, apart from whether it ran: `ext.match_status` on `warm_start`, `ext.verdict.outcome_status` on `warm_replay`, `ext.result.outcome` on `enablement` and `ext.outcome.verdict` on `kernel`. `null` on every other type, and until the stage reaches a verdict. |
+| `failure` | The event's failure (`stage`, `error_class`, `message`); `null` when nothing failed. |
+| `blocked_by` | The gate that ended a `warm_replay` that did not succeed; `null` otherwise. |
+
+`status` is `running` while the event is open, `interrupted` when the session
+ended with it still open, and otherwise the terminal the stage reached:
+`succeeded`, `failed`, `degraded`, `skipped` or `rejected`. A `phase` event
+carries its `phase` and `macro_cycle` in `ext`, beside the `segments` of each
+entry into the phase, the `actions` dispatched in it and the `denials`
+refused there.
+
+`close` is what the session settled at close:
+
+| Field | Meaning |
+|---|---|
+| `status` | `succeeded` when the close sequence finished with no failed step, `degraded` when it finished with one, `running` from its start until it finishes (so also when the process died partway), and `failed` when the session recorded no close-out at all. |
+| `start_time`, `end_time` | When the sequence started and when it settled; empty until each happens. |
+| `close_sequence_done` | `true` once the sequence ran to its end. |
+| `steps` | The steps the sequencer ran, in order: `step` (`sequencer_started`, `stack_revalidation`, `fact_finalize`, `report`, `session_breakdown`, `done`; any other name is passed through and named on `metadata.warnings`), `status` (`running`, `done`, `failed` or `skipped`), `ts`, `task_id` and `detail`, with `optional`, `artifact_path`, `artifact_digest` and `error` when recorded. |
+| `artifacts` | `final_json_path`, `final_md_path` and `session_breakdown_path`. |
+| `sequence_schema_version`, `source` | The close sequence's version (`hyperloom.close.v1`), and whether the sequencer (`normal_close`) or the safety-net export (`safety_net`) recorded the close-out; absent when nothing did. |
+| `final_recipe` | The configuration the session ended on, where `outcome.final` takes its throughput, `action_path` and launch overrides from: `throughput`, `ttft_mean_ms`, `e2el_mean_ms`, `action_path`, `extra_server_args`, `extra_envs`. |
+| `baseline_progress` | The session's baseline failure tally: `failure_streak`, `total_failures`. |
+| `roofline_progress`, `geak_candidate`, `kb_write_back` | Where the roofline work, the unsettled GEAK candidate and the Recipe KB write-back stood at close. |
+
+The last three rows are present only once the close-out recorded them, and
+`geak_candidate` only when a candidate was still unsettled.
 
 `V6Outcome`, `V6TimelineEvent` and `V6Close` in
 `src/hyperloom/inference_optimizer/breakdown/schema.py` are the authority on
 the fields of each; they are typed and versioned with the export.
+
+---
+
+## `enablement` timeline event
+
+A combo that cannot boot, or boots and fails its accuracy eval, opens the
+enablement lane: it dispatches an authoring specialist, applies its patch,
+benches the result, and either lands or rearms against the next gap. The lane
+records one `timeline` event for the whole session, with `type` and `kind`
+`enablement` and `id` `enablement:0:enablement`. It is not scoped to a phase
+because the lane is not: a combo that cannot boot never leaves PRELUDE, and the
+round repairing it is judged in FRAMEWORK_AGENT. A session whose lane never
+opened has no such event. Its `ext` (`V6EnablementExt` in `schema_phase.py`):
+
+| Field | Meaning |
+|---|---|
+| `mode`, `origin` | The session's enablement mode, and what opened the lane: a baseline that could not launch (`boot`) or one that launched and failed its accuracy eval (`eval`). |
+| `trigger` | The failure that opened the lane: `kind`, `recorded_at` and `evidence_excerpt`, with `observed_accuracy`, `accuracy_floor`, `observed_task`, `observed_metric`, `eval_definition_digest` and `probe_config_path` filled on an `eval` lane. A lane reopened on the same gap keeps its first trigger. |
+| `attempts.rows[]` | One row per authoring round, keyed by the specialist task that authored it. The dispatch writes `attempt`, `task_id`, `failure_kind`, `dispatched_at` and `launch_log_excerpt`. The settlement adds `settled_at`, `status` (`kept`, `advanced` or `reverted`), `advanced`, `reason`, `stall_streak_after`, the `patches_applied`, `artifacts_applied` and `setup_commands_applied`, the `patches_dropped_by_grounding` (at most eight), `patches_span_multiple_roots`, `framework_root`, `effective_config`, `stack_action`, `runtime`, and the `next_launch_log_excerpt` the round revealed. A row with no `settled_at` is a round that was dispatched and never settled. |
+| `revalidations.rows[]` | On an `eval` lane, one row per revalidation window, keyed by `generation`. Opening writes `opened_at`, with `task_id`, `config_path` and `reason`; closing adds `closed_at`, `promoted`, `verdict` (`promoted`, `rejected`, `stopped` or `cleared`), `accuracy` and `accuracy_floor`, with `error_class` when the baseline failed rather than measuring under the floor. |
+| `result` | The lane's terminal: `outcome` (`succeeded`, `stalled` or `pending`), `reason` and `stall_streak`; `null` until the lane reaches one. |
+| `failure` | The first fault that struck mid-lane (`stage`, `error_class`, `message`); `null` when none did. |
+
+On a round row, `artifacts_applied` holds `target`, `rel_target` and `kind`
+per installed artifact; `effective_config` the `extra_server_args` and
+`extra_envs` the round benched with; `stack_action` the `framework`,
+`capability`, `acquisition_method`, `repo_url`, `ref`, `index_url` and
+`reason` of the stack action it acquired its capability through; and
+`runtime` the `venv_root`, `bin_path`, `python_path`, `installed_versions` and
+`promoted` of the framework runtime it provisioned. Each log excerpt is the
+last 2000 characters of its log, the part that names the gap.
+
+The event's `status` is `succeeded` when the lane landed a fix, and `failed`
+when it stalled or a fault struck mid-lane. A lane that closed on neither is
+`degraded` if it ran rounds and `skipped` if it ran none, and one still
+working when the session ended is `interrupted`. `business_outcome` is
+`result.outcome`. The stack the lane kept is read from `enablement` in
+`state.json`, and each round's patches from `reports/enablement/<task_id>/`.
+Read validated optimization results from `outcome`: a landed round says the
+combo runs, not that it got faster.
 
 ---
 
@@ -599,14 +726,12 @@ The following example shows a complete `session_breakdown.json` for a finished G
 ```text
 {
   "schema_version": "hyperloom.session_breakdown.v6.1",
-  "exported_at_utc": "2026-05-17T14:02:15.001Z",
+  "exported_at_utc": "2026-05-17T14:02:15+00:00",
   "exporter_version": "session-breakdown-1.0.0",
 
   "metadata": {
-    "exported_at_utc": "2026-05-17T14:02:15.001Z",
+    "exported_at_utc": "2026-05-17T14:02:15+00:00",
     "versions": {
-      "schema_version": "hyperloom.session_breakdown.v6.1",
-      "hyperloom": "a1b2c3d",
       "framework": "sglang",
       "framework_version": "1.0.0",
       "tools": {
@@ -617,11 +742,12 @@ The following example shows a complete `session_breakdown.json` for a finished G
       "session_id": "sess-20260517-1130",
       "claw_session_id": "claw-abc123",
       "sandbox_user_id": "user-42",
-      "created_at_utc": "2026-05-17T11:30:00Z",
-      "start_ts": "2026-05-17T11:30:00Z",
+      "created_at_utc": "2026-05-17T11:30:00+00:00",
+      "start_ts": "2026-05-17T11:30:00.412337+00:00",
       "ended_at_utc": "2026-05-17T13:58:42Z",
       "max_minutes": 240,
       "elapsed_minutes": 148.7,
+      "total_elapsed_minutes": 148.7,
       "host": "claw-sandbox-7",
       "code_revision": "a1b2c3d",
       "pid": 12345,
@@ -646,6 +772,11 @@ The following example shows a complete `session_breakdown.json` for a finished G
       "model_path": "/models/GLM-5-FP8",
       "gpu_type": "mi355x",
       "tp": 4,
+      "ep": 0,
+      "compute_partition": {
+        "mode": "SPX", "partitions": 1, "cu_per_partition": 256, "gib_per_partition": 288.0,
+        "streams_per_partition": 1, "fanout_expected": false
+      },
       "conc": 64,
       "isl": 1024,
       "osl": 1024,
@@ -654,6 +785,7 @@ The following example shows a complete `session_breakdown.json` for a finished G
       "objective": { "kind": "tput", "value": 150.0 },
       "launch_env": {},
       "launch_server_args": "",
+      "workload_signature": "a86ddc0101e5",
       "architecture": { "model_class": "moe_mla_nsa", "model_type": "glm5", "is_moe": true }
     },
     "grading": {
@@ -661,19 +793,45 @@ The following example shows a complete `session_breakdown.json` for a finished G
       "objective": "output_throughput",
       "tput_guard": { "enabled": false, "noise_pct": 5.0 }
     },
+    "workflow": {
+      "workflow_contract_version": "hyperloom.workflow_evaluation.v4",
+      "contract_digest": "b9418b6e89703bb38c7f39a642d4233a1fb7b76291f66d21f8ab5f6b25582427",
+      "run_flags": { "kernel_enabled": true, "framework_agent_enabled": true, "enablement_mode": "all" },
+      "phase_actions": {
+        "PRELUDE": ["baseline", "profile", "replay_warm_recipe", "roofline"],
+        "ENABLEMENT": ["baseline", "integrate_patch", "profile", "roofline", "specialist", "targeted_build"],
+        "FRAMEWORK_AGENT": ["explore", "integrate_patch", "profile", "roofline", "specialist"],
+        "KERNEL_AGENT": ["integrate", "kernel_agent", "profile", "roofline"],
+        "CYCLE_END": [],
+        "CLOSE": ["report", "session_breakdown"]
+      },
+      "llm_proposable_actions": {
+        "PRELUDE": ["baseline"],
+        "ENABLEMENT": [],
+        "FRAMEWORK_AGENT": ["explore", "integrate_patch", "specialist"],
+        "KERNEL_AGENT": ["integrate"],
+        "CYCLE_END": [],
+        "CLOSE": ["report", "session_breakdown"]
+      },
+      "coordinator_internal_actions": ["kernel_agent", "profile", "replay_warm_recipe", "roofline", "targeted_build"],
+      "coordinator_reserved_actions": { "ENABLEMENT": ["baseline", "integrate_patch", "specialist"] },
+      "kernel_lane_task_kinds": ["integrate", "kernel_agent", "profile", "roofline"]
+    },
     "warnings": []
   },
 
   "outcome": {
-    "status": "succeeded",
+    "status": "completed",
     "stop_reason": "target_reached",
-    "stage_reached": "CLOSE",
+    "stage_reached": "close",
+    "stage_reached_recorded": "close",
+    "derived_from_event_ids": { "baseline": ["prelude:0:baseline"], "validation": ["stack:0:stack"] },
 
     "baseline": {
-        "output_throughput": 100.0,
+      "output_throughput": 100.0,
       "accuracy": 0.812,
-      "ttft_mean_ms": 0.0,
-      "e2el_mean_ms": 0.0,
+      "ttft_mean_ms": 412.6,
+      "e2el_mean_ms": 9870.3,
       "perf": {
         "e2e_norm_intvty_p50": null,
         "e2e_norm_intvty_p90": null,
@@ -688,31 +846,22 @@ The following example shows a complete `session_breakdown.json` for a finished G
         "input_throughput": null
       },
       "submission_valid": null,
-      "submission_invalid_reasons": [],
-      "ttft_e2el_source": "state_workspace",
-      "config_path": "runs/baseline/baseline_config.with_envs.yaml",
-      "benchmark_report_path": "runs/baseline/report.json",
-      "attempts_history": [{
-        "ts": "2026-05-17T11:32:10Z",
-        "task_id": "t-baseline-1",
-        "status": "succeeded",
-        "decision": "promoted",
-        "key_metric": 100.0,
-        "workspace": "runs/baseline",
-        "error_class": null
-      }],
-      "failure_streak": 0,
-      "invocation": {
-        "framework_args": "python -m sglang.launch_server --model /models/GLM-5-FP8 --tp 4",
-        "framework_args_source": "log_non_default_args",
-        "extra_envs": { "GPU_TYPE": "mi355x", "TP": "4", "ISL": "1024", "OSL": "1024" },
-        "config_path": "runs/baseline/baseline_config.with_envs.yaml",
-        "server_log_path": "runs/baseline/server.log"
-      }
+      "submission_invalid_reasons": []
+    },
+    "anchoring_eval": {
+      "task_id": "t-baseline-1",
+      "action_status": "succeeded",
+      "decision": "promoted",
+      "task": "gsm8k",
+      "metric": "exact_match,strict-match",
+      "source_file": "runs/baseline/eval/results.json",
+      "accuracy": 0.812,
+      "status": "succeeded"
     },
 
     "final": {
       "output_throughput": 150.0,
+      "gain_pct": 50.0,
       "graded_on": "output_throughput",
       "perf": {
         "e2e_norm_intvty_p50": null,
@@ -727,31 +876,63 @@ The following example shows a complete `session_breakdown.json` for a finished G
         "total_throughput": null,
         "input_throughput": null
       },
-      "cumulative_gain_pct_validated": 50.0,
-      "validated_at_stack_len": 4,
-      "validated_ts": "2026-05-17T13:48:01Z",
-      "stack_changed_after_validation": false,
       "extra_server_args": "--nsa-decode-backend aiter --enable-mixed-chunk --enable-aiter-allreduce-fusion",
       "extra_envs": {},
       "action_path": [
         "explore:nsa_decode_aiter",
         "explore:mixed_chunk",
         "explore:aiter_allreduce_fusion",
-        "kernel_opt:moe_router_gemm_n256_k6144"
+        "integrate:moe_router_gemm_n256_k6144"
       ],
-      "ttft_mean_ms": 0.0,
-      "e2el_mean_ms": 0.0,
-      "ttft_e2el_source": "current_best",
+      "ttft_mean_ms": 378.1,
+      "e2el_mean_ms": 8102.4,
       "invocation": {
-        "framework_args": "python -m sglang.launch_server --model ... --nsa-decode-backend aiter --enable-mixed-chunk --enable-aiter-allreduce-fusion",
-        "framework_args_source": "log_non_default_args",
-        "extra_envs": { "GPU_TYPE": "mi355x", "TP": "4" },
-        "config_path": "runs/explore/final_config.with_envs.yaml",
-        "server_log_path": "runs/explore/server.log"
+        "framework_args": "--tp 4 --nsa-decode-backend aiter --enable-mixed-chunk --enable-aiter-allreduce-fusion",
+        "framework_args_source": "settled_validation",
+        "workspace": "runs/stack_revalidation/4"
+      }
+    },
+
+    "validation": {
+      "graded_on": "output_throughput",
+      "perf": {
+        "e2e_norm_intvty_p50": null, "e2e_norm_intvty_p90": null, "output_tput_per_gpu": 37.5,
+        "duration_seconds": null, "request_error_rate": null, "ttft_p50_ms": null, "ttft_p90_ms": null,
+        "tpot_p50_ms": null, "tpot_p90_ms": null, "total_throughput": null, "input_throughput": null
       },
-      "closing_phase_entered": true,
-      "closing_started_unix": 1747487201.0,
-      "closing_report_task_id": "t-close-final"
+      "adoption_count": 4,
+      "attributed_gain_pct": 50.0,
+      "attributed_gain_pct_excluding_fixes": 50.0,
+      "by_keep_reason": {},
+      "unattributed_gain_pct": 0.0,
+      "chain_total_gain_pct": 50.0,
+      "validated_total_gain_pct": 50.0,
+      "reconciliation_gap_pct": 0.0,
+      "attribution": {
+        "available": true,
+        "by_source": {
+          "warm_replay": { "total_gain_pct": 0.0, "keep_count": 0, "unmeasured_keep_count": 0 },
+          "framework_agent": { "total_gain_pct": 41.0, "keep_count": 3, "unmeasured_keep_count": 0 },
+          "kernel": {
+            "total_gain_pct": 9.0, "keep_count": 1, "unmeasured_keep_count": 0,
+            "by_backend": {
+              "geak": { "total_gain_pct": 9.0, "keep_count": 1, "unmeasured_keep_count": 0 },
+              "forge": { "total_gain_pct": 0.0, "keep_count": 0, "unmeasured_keep_count": 0 }
+            }
+          }
+        }
+      },
+      "validated_at_stack_len": 4,
+      "validated_ts": "2026-05-17T13:48:01+00:00",
+      "measurement_basis": "e2e_rebench",
+      "ttft_mean_ms": 378.1,
+      "e2el_mean_ms": 8102.4,
+      "ttft_e2el_source": "benchmark_report",
+      "server_launch_flags": "--tp 4 --nsa-decode-backend aiter --enable-mixed-chunk --enable-aiter-allreduce-fusion",
+      "workspace": "runs/stack_revalidation/4",
+      "stack_changed_after_validation": false,
+      "guards": { "unmeasured": 0, "chain_breaks": 0 },
+      "notes": []
     },
 
     "variants": { "bench_runs": 12, "distinct": 10, "kept": 3, "reverted": 8, "failed": 1, "keep_rate_pct": 25.0 }
@@ -759,29 +940,65 @@ The following example shows a complete `session_breakdown.json` for a finished G
 
   "timeline": [
     {
-      "event_id": "framework_agent:2:phase",
       "type": "phase",
-      "phase": "FRAMEWORK_AGENT",
-      "macro_cycle": 2,
-      "start_time": "2026-05-17T12:10:00Z",
-      "end_time": "2026-05-17T12:41:33Z",
+      "id": "framework_agent:2:phase",
+      "kind": "phase",
       "status": "succeeded",
-      "ext": { "actions": { "count": 0, "rows": [] }, "denials": { "count": 0, "rows": [] } }
+      "process_status": "succeeded",
+      "business_outcome": null,
+      "failure": null,
+      "blocked_by": null,
+      "start_time": "2026-05-17T12:10:00+00:00",
+      "end_time": "2026-05-17T12:41:33+00:00",
+      "ext": {
+        "phase": "FRAMEWORK_AGENT",
+        "macro_cycle": 2,
+        "entered_at": "2026-05-17T12:10:00+00:00",
+        "exited_at": "2026-05-17T12:41:33+00:00",
+        "exit_reason": "target_reached",
+        "entries": 1,
+        "duration_sec": 1893.0,
+        "open": false,
+        "segments": [],
+        "actions": { "count": 0, "settled": 0, "kinds": [], "rows": [] },
+        "markers": { "count": 0, "rows": [] },
+        "denials": { "count": 0, "rows": [] }
+      }
     }
   ],
 
   "close": {
     "status": "succeeded",
+    "start_time": "2026-05-17T13:48:10.004512+00:00",
+    "end_time": "2026-05-17T13:58:42.118230+00:00",
     "close_sequence_done": true,
-    "start_time": "2026-05-17T13:48:10Z",
-    "end_time": "2026-05-17T13:58:42Z",
+    "sequence_schema_version": "hyperloom.close.v1",
+    "source": "normal_close",
     "steps": [],
-    "artifacts": {}
+    "artifacts": {
+      "final_json_path": "reports/final.json",
+      "final_md_path": "reports/final.md",
+      "session_breakdown_path": "session_breakdown.json"
+    },
+    "baseline_progress": { "failure_streak": 0, "total_failures": 0 },
+    "final_recipe": {
+      "throughput": 150.0,
+      "ttft_mean_ms": 378.1,
+      "e2el_mean_ms": 8102.4,
+      "action_path": [
+        "explore:nsa_decode_aiter",
+        "explore:mixed_chunk",
+        "explore:aiter_allreduce_fusion",
+        "integrate:moe_router_gemm_n256_k6144"
+      ],
+      "extra_server_args": "--nsa-decode-backend aiter --enable-mixed-chunk --enable-aiter-allreduce-fusion",
+      "extra_envs": {}
+    }
   }
 }
 ```
 
-(Rows are elided here for brevity but follow the same TypedDict shapes.)
+(Rows, and every timeline event but one, are elided here for brevity but follow the same TypedDict shapes.)
 
 ---
 
@@ -812,11 +1029,11 @@ The Hyperloom team commits to the following compatibility guarantees.
    optimization cutover did, and every removed or renamed field is given a
    disposition in the section it left. The 6.1 changes recorded under
    Versioning, each with its disposition, are a declared exception to this
-   rule. `enablement` is outside this guarantee:
-   it reports on the runtime a session built rather than on its results, is
-   emitted as `{}` whenever no enablement ran, and its fields move with the
-   runtime they describe — every field the round ledger replaced is still given
-   a disposition in that section.
+   rule. The [`enablement` timeline event](#enablement-timeline-event) is
+   outside this guarantee: it reports on the runtime a session built rather
+   than on its results, is absent whenever no enablement ran, and its fields
+   move with the runtime they describe — a key it stops writing is still given
+   a disposition under Versioning.
 2. Never fabricating values for fields the runtime did not
    actually measure. Missing → null / `[]` / `{}`.
 3. Adding new optional fields freely. Consumers must tolerate
@@ -835,3 +1052,4 @@ Use the following resources for related reference information.
 * [`src/hyperloom/inference_optimizer/breakdown/schema_framework.py`](https://github.com/AMD-AGI/Hyperloom/blob/main/src/hyperloom/inference_optimizer/breakdown/schema_framework.py): FRAMEWORK_AGENT timeline event shapes.
 * [`src/hyperloom/inference_optimizer/breakdown/schema_kernel.py`](https://github.com/AMD-AGI/Hyperloom/blob/main/src/hyperloom/inference_optimizer/breakdown/schema_kernel.py): KERNEL timeline event shapes.
 * [`src/hyperloom/inference_optimizer/breakdown/schema_phase.py`](https://github.com/AMD-AGI/Hyperloom/blob/main/src/hyperloom/inference_optimizer/breakdown/schema_phase.py): enablement, phase and stack shapes.
+* [`src/hyperloom/inference_optimizer/breakdown/contracts/session_breakdown.v6.workflow-evaluation.v4.schema.json`](https://github.com/AMD-AGI/Hyperloom/blob/main/src/hyperloom/inference_optimizer/breakdown/contracts/session_breakdown.v6.workflow-evaluation.v4.schema.json): JSON Schema of the workflow-evaluation profile. It checks `schema_version`, `metadata.workflow`, every timeline event's envelope and each `phase` event's `ext`, `outcome.stop_reason`, `derived_from_event_ids` and `stage_reached_recorded`, and the `close` sequence, and leaves the rest of the file open.
