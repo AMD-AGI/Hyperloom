@@ -57,7 +57,7 @@ def _close(session_dir: Path, *, warnings: list[str] | None = None) -> dict[str,
 def _run_sequence(session_dir: Path, *, fail: str = "") -> None:
     """Record a full close sequence, optionally failing one step."""
     record_close_opened(session_dir)
-    for step in ("sequencer_started", "fact_finalize", "report", "session_breakdown", "langfuse_flush", "done"):
+    for step in ("sequencer_started", "fact_finalize", "report", "session_breakdown", "done"):
         status = "running" if step == "sequencer_started" else "done"
         if step == fail:
             status = "failed"
@@ -167,7 +167,7 @@ def test_step_substream_does_not_leak_into_the_envelope(sd: Path) -> None:
     _run_sequence(sd)
     assembled = assemble_parts(sd, warnings=[])
     assert "close_step" not in assembled
-    assert len(assembled["close"]["steps"]) == 6
+    assert len(assembled["close"]["steps"]) == 5
 
 
 def test_unknown_step_name_is_passed_through_and_warned(sd: Path) -> None:

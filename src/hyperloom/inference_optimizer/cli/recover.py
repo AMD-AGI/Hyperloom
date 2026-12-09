@@ -178,5 +178,4 @@ def _run_recover_session(args: argparse.Namespace) -> int:
         log.exception("recover: breakdown rebuild failed")
         return 1
 
-
     return 0

@@ -439,8 +439,8 @@ def patch_breakdown_close(session_dir: Path | str) -> bool:
                 outcome["stage_reached"] = recorded_stage
                 changed = True
 
-        # This pass is the only one that ever sees the steps recorded *after* the breakdown was written —
-        # ``langfuse_flush``, ``done`` — so drift among them is reported here or nowhere.
+        # This pass is the only one that ever sees the step recorded *after* the breakdown was written —
+        # ``done`` — so drift in it is reported here or nowhere.
         metadata = breakdown.get("metadata")
         if isinstance(metadata, dict) and fresh_warnings:
             existing = [str(row) for row in metadata.get("warnings") or []]

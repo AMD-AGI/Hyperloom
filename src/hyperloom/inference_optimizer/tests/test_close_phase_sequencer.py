@@ -1209,7 +1209,7 @@ async def test_the_sequencer_refreshes_the_close_section_of_the_breakdown(tmp_pa
     # The steps recorded after step 2 are the whole point: they are what
     # the step-2 copy was missing before the refresh.
     assert close["close_sequence_done"] is True
-    assert {"langfuse_flush", "done"} <= {step["step"] for step in close["steps"]}
+    assert "done" in {step["step"] for step in close["steps"]}
     # A settled verdict. Which one it is depends on the internal tasks, which
     # do not run under mock backends, but it is never ``running``: that would
     # mean the patch never delivered the verdict the sequencer recorded.

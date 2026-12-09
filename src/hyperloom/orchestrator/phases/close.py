@@ -377,7 +377,6 @@ class ClosePhase(CoordinatorCollaborator):
         # Session breakdown.
         await self._run_close_step("session_breakdown", self._do_session_breakdown())
 
-
         # Mark done.
         self.shared_state.close_sequence_done = True
         try:
