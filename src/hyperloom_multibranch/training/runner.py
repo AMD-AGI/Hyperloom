@@ -76,6 +76,9 @@ BENCH_DIR = ".hyperloom"
 REFERENCE_FILE = "reference.json"
 #: The remote copy of the tree rgpu keeps for these runs, apart from a multibranch session's.
 RGPU_TREE = "arbor"
+#: How far a measured peak moves between runs of the same tree (the allocator's caching): within it, a candidate needs
+#: no more memory than the root.
+MEMORY_NOISE_GB = 0.5
 #: Where the memory projections of a campaign's candidates are kept, by their overrides, beside the runner's config.
 MEMORY_CACHE = "memory"
 #: Paths of the tree a candidate's patch leaves out: the harness's own files.
@@ -216,8 +219,8 @@ def perf(runner: Runner, tree: Path, out: Path, reference: TrainingBaseline | No
         except (RunFailed, ValueError) as failed:
             return _failed(RUN, f"memory projection: {failed}")
         metrics["target_peak_gb"] = round(peak, 1)
-        allowed = max(config.memory_gb, config.root_target_gb or 0.0)
-        if config.root_target_gb is not None and peak > allowed:
+        allowed = max(config.memory_gb, config.root_target_gb or 0.0) + MEMORY_NOISE_GB
+        if config.root_target_gb is not None and metrics["target_peak_gb"] > allowed:
             refused = _failed(
                 CHANGE,
                 f"out_of_memory_at_target: an estimated {peak:.1f} GB per GPU at the target, which has "

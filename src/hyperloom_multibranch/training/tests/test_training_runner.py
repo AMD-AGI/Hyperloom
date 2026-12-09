@@ -167,8 +167,9 @@ def test_a_candidate_may_not_raise_a_target_s_peak_past_its_memory_and_the_root_
     campaign, capsys, tmp_path, monkeypatch
 ):
     tree, home = campaign
+    # The root's estimate is kept rounded: the root itself, measured again, passes.
     _gated(home, 272.0)
-    monkeypatch.setenv("FAKE_PEAK", "112")
+    monkeypatch.setenv("FAKE_PEAK", "112.04")
     assert _summary(capsys, "perf", tree, home, tmp_path / "o1")["status"] == "ok"
     _commit(tree, LAUNCH_FILE, json.dumps({"overrides": "--micro_batch_size 2", "envs": {}}))
     monkeypatch.setenv("FAKE_MEM_TARGET", "250")
