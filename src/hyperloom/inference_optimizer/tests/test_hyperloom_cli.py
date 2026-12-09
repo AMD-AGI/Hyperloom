@@ -87,15 +87,36 @@ def handed(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, list[str], str]]:
     return handovers
 
 
-@pytest.mark.parametrize("argv", [["run", "--resume", "s"], ["final-only", "s"]])
-def test_run_and_final_only_replace_the_process_with_the_multibranch_command_of_this_interpreter(
+COMMAND = "hyperloom-multibranch"
+WORKLOAD = ["--model", "m", "--max-hours", "6"]
+
+
+def test_run_replaces_the_process_with_a_one_branch_run_of_the_multibranch_command_of_this_interpreter(
+    handed: list[tuple[str, list[str], str]],
+) -> None:
+    assert cli.main(["run", *WORKLOAD]) == 0
+
+    one_branch = [COMMAND, "run", *WORKLOAD, "--max-branches", "1"]
+    assert handed == [(COMMAND, one_branch, f"{Path(sys.executable).parent}{os.pathsep}/usr/bin")]
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["run", *WORKLOAD, "--max-branches", "3"],
+        ["run", *WORKLOAD, "--max-branches=3"],
+        ["run", *WORKLOAD, "--max-b", "3"],
+        ["run", "--resume", "s"],
+        ["run", "--res=s"],
+        ["final-only", "s"],
+    ],
+)
+def test_a_run_that_gives_its_branch_count_or_a_session_and_final_only_are_handed_over_as_given(
     handed: list[tuple[str, list[str], str]], argv: list[str]
 ) -> None:
-    command = "hyperloom-multibranch-solo"
-
     assert cli.main(argv) == 0
 
-    assert handed == [(command, [command, *argv], f"{Path(sys.executable).parent}{os.pathsep}/usr/bin")]
+    assert [handover[1] for handover in handed] == [[COMMAND, *argv]]
 
 
 def test_run_without_the_multibranch_command_exits_two_naming_it(
@@ -105,7 +126,7 @@ def test_run_without_the_multibranch_command_exits_two_naming_it(
 
     assert cli.main(["run", "--model", "m"]) == 2
 
-    assert "hyperloom-multibranch-solo" in capsys.readouterr().err
+    assert COMMAND in capsys.readouterr().err
     assert handed == []
 
 

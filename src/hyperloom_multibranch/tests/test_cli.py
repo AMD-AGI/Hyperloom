@@ -1118,25 +1118,6 @@ def test_a_ready_environment_without_an_experience_kb_runs_the_session_on_the_mo
     assert agent_cli == [_settings()]
 
 
-@pytest.mark.usefixtures("ready_environment")
-@pytest.mark.parametrize(("options", "branches"), [([], 1), (["--max-branches", "3"], 3)])
-def test_a_run_of_the_solo_command_opens_one_branch_unless_asked_for_more(
-    agent_cli: list[RunSettings], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, options: list[str], branches: int
-) -> None:
-    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
-
-    assert cli.solo_main(["run", *WORKLOAD_ARGS, *options]) == 0
-
-    assert [settings.caps.max_branches for settings in agent_cli] == [branches]
-
-
-def test_the_help_of_run_names_the_branch_default_of_the_command_asked(capsys: pytest.CaptureFixture[str]) -> None:
-    with pytest.raises(SystemExit):
-        cli.solo_main(["run", "--help"])
-
-    assert "(default 1)" in capsys.readouterr().out
-
-
 @pytest.mark.usefixtures("ready_environment", "agent_cli")
 def test_the_specialists_inherit_gateway_headers_with_their_credential_references_expanded(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1965,40 +1946,6 @@ def test_a_resume_takes_no_other_run_option(
     assert agent_cli == []
 
 
-@pytest.mark.usefixtures("ready_environment")
-@pytest.mark.parametrize(("command", "other_than_its_default"), [(cli.main, "1"), (cli.solo_main, "4")])
-def test_a_resume_takes_no_branch_count_but_the_default_of_the_command_it_is_given_to(
-    agent_cli: list[RunSettings],
-    tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
-    command: Callable[[list[str]], int],
-    other_than_its_default: str,
-) -> None:
-    layout = _ended_before_final(tmp_path / "session")
-
-    with pytest.raises(SystemExit) as exc:
-        command(["run", "--resume", str(layout.root), "--max-branches", other_than_its_default])
-
-    assert exc.value.code == cli.EXIT_USAGE
-    assert "no option but -v and --launch-info-file; given: max_branches" in capsys.readouterr().err
-    assert agent_cli == []
-
-
-@pytest.mark.usefixtures("ready_environment")
-def test_a_resume_alone_is_admitted_by_the_command_whose_run_defaults_to_one_branch(
-    agent_cli: list[RunSettings], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    workspace = tmp_path / "workspace"
-    workspace.mkdir()
-    monkeypatch.setenv("USER_DATA_PATH", str(workspace))
-    layout = _ended_before_final(tmp_path / "session")
-    _killed(layout, ANOTHER_POD)
-
-    assert cli.solo_main(["run", "--resume", str(layout.root)]) == 0
-
-    assert agent_cli == [_settings()], "the session's own settings, four branches among them"
-
-
 def test_run_without_resume_still_requires_the_workload(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as exc:
         cli.main(["run", "--model", "m"])
@@ -2255,18 +2202,6 @@ def test_a_hosted_spec_runs_the_session_the_same_options_of_run_would(
     assert agent_cli == [on_the_command_line]
     assert isolated_launches == [False], "its start checks the launches on this host of a run measured elsewhere"
     assert "HYPERLOOM_SANDBOX_KEY_MEASUREMENT" not in os.environ, "no child process inherits a host credential"
-
-
-@pytest.mark.usefixtures("ready_environment")
-def test_a_hosted_spec_that_names_no_branch_count_runs_four(
-    host: Host, agent_cli: list[RunSettings], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    host.spec(multibranch={"workload": "inferencex"})
-    monkeypatch.setattr(local_peers, "machine_cards", _no_local_cards)
-
-    assert cli.main(["hosted", "run"]) == 0
-
-    assert [settings.caps.max_branches for settings in agent_cli] == [4]
 
 
 @pytest.mark.usefixtures("ready_environment")

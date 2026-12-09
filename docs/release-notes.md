@@ -184,8 +184,9 @@ it.
   branch a new branch opens only after the only one is stopped, and
   `--specialist-prompt` and `--autonomous-agent` together may be given once
   unless `--max-branches` makes room. Both commands replace themselves with
-  the new `hyperloom-multibranch-solo` console script and exit 2 naming it
-  when it is not installed. `hyperloom optimize` is unchanged. See
+  `hyperloom-multibranch`; `hyperloom run` adds `--max-branches 1` to the
+  command line it hands over unless that line gives `--max-branches` or
+  `--resume`. `hyperloom optimize` is unchanged. See
   [Starting a session with `hyperloom run`](how-to/run-multibranch.md#starting-a-session-with-hyperloom-run).
 
 - **A conc sweep with no gaining commit sweeps the root alone.** When FINAL

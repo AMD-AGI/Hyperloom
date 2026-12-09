@@ -93,8 +93,6 @@ error naming it. Its ``--dev-leases`` and ``--autonomous-agent`` run in ``dev`` 
 need the ``dev`` key (``HYPERLOOM_SANDBOX_KEY_DEV``), ``USER_DATA_PATH``, the storage the ``dev`` template mounts at
 the same path, a ``dev`` template of the session's TP in ``HYPERLOOM_SANDBOX_TEMPLATES``, and a grant that fits one
 lease beside a test (at least twice the TP in GPUs and two sandboxes); a usage error names what is missing or short.
-``hyperloom-multibranch-solo`` is this command with one default changed: its ``run`` opens one branch unless
-``--max-branches`` says otherwise. ``hyperloom run`` and ``hyperloom final-only`` hand their command line to it.
 ``hosted run`` takes no arguments: it runs the session of the campaign spec a host injected, as
 :mod:`~hyperloom_multibranch.scheduling.hosted_run` maps it onto the options of ``run``, measured in the runner
 sandboxes of the host's sandbox service (:mod:`~hyperloom_multibranch.scheduling.hosted_peers`) or on this container's
@@ -150,7 +148,6 @@ from hyperloom.measure.runner.cache_build import CacheBuildError
 from hyperloom.orchestrator.knowledge.remote_recipe.client import RemoteRecipeClient
 from hyperloom_multibranch.cli_options import (
     CONC_SWEEP_COMMAND,
-    DEFAULT_MAX_BRANCHES,
     ENCODING,
     FINAL_ONLY_COMMAND,
     HOSTED_COMMAND,
@@ -693,13 +690,8 @@ def _start(settings: RunSettings, grant: HandedGrant | None, announce: SessionAn
     return run_session(settings, ready.peer_factory, ready.services, announce, end)
 
 
-def solo_main(argv: list[str] | None = None) -> int:
-    """``hyperloom-multibranch-solo``: this command, whose ``run`` defaults to one branch."""
-    return main(argv, max_branches=1)
-
-
-def main(argv: list[str] | None = None, *, max_branches: int = DEFAULT_MAX_BRANCHES) -> int:
-    parser = build_parser(max_branches)
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
     args = parser.parse_args(argv)
     if args.command == HOSTED_COMMAND:
         return hosted_run()
@@ -716,7 +708,7 @@ def main(argv: list[str] | None = None, *, max_branches: int = DEFAULT_MAX_BRANC
             persisted = persisted_run(args.session_dir)
             settings = persisted.settings
         elif args.resume is not None:
-            refuse_options_beside_resume(args, parser)
+            refuse_options_beside_resume(args)
             persisted = resumable_run(args.resume)
             settings = persisted.settings
         else:
@@ -765,5 +757,4 @@ __all__ = [
     "resume",
     "run_session",
     "session_services",
-    "solo_main",
 ]
