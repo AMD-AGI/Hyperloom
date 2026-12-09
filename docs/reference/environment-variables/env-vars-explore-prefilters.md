@@ -62,13 +62,42 @@ Without it every projection fails, and the round is benchmarked untouched.
 | `HYPERLOOM_EXPLORE_PROJECTION_CALIBRATED_MARGIN_PCT` | `5` | The margin when both the stack and the variant are calibrated against an in-regime anchor (regime distance 0); otherwise the simulate margin applies. The default is a placeholder until the gap error between two calibrated configurations has been measured. |
 | `HYPERLOOM_EXPLORE_PROJECTION_TOP_K` | `5` | Of the variants that are not decisively behind, benchmark only the top K by projected gain; the rest are dropped (`projection_outranked`). `0` turns the cap off; a negative value is refused. On held-out AgentX stack ladders, the DES top 5 contained the best configuration 94% of the time, against 47% for the single top pick. |
 | `HYPERLOOM_INFERASIM_ROOT` | unset | Path to the Infera checkout; it is put first on `sys.path`. Required by harvesting, and by the projection unless Infera is installed. |
-| `HYPERLOOM_INFERASIM_MODE` | `auto` | `auto` projects the round in benchmark (calibrated) mode when the anchor store already holds an in-regime anchor for the stack, and in simulate mode otherwise. It is resolved once, on the stack, and never boots a server. `simulate` never reads an anchor. `benchmark` requires an anchor, harvests one on a miss, and fails closed (the variant is benchmarked) when none can be had. Any other value is an error, and the round is benchmarked untouched. |
+| `HYPERLOOM_INFERASIM_MODE` | `auto` | `auto` projects the round in simulate mode with the session's trusted calibration when there is one (see InferaSim calibration below), else in benchmark (calibrated) mode when the anchor store already holds an in-regime anchor for the stack, and in simulate mode otherwise. It is resolved once, on the stack, and never boots a server. `simulate` never reads an anchor. `benchmark` requires an anchor, harvests one on a miss, and fails closed (the variant is benchmarked) when none can be had. Any other value is an error, and the round is benchmarked untouched. |
 | `HYPERLOOM_INFERASIM_ESTIMATOR` | `des` | `des` replays a closed-loop client at the round's concurrency (10 requests per client, between 64 and 4,000). `analytical` selects the closed form, which ranked held-out configurations far worse. Any other value is an error. |
 | `HYPERLOOM_INFERASIM_MODEL` | inferred | InferaSim model preset to project, for example `gpt_oss_120B`. By default it is inferred from the model path: the most specific match wins, and a distilled checkpoint uses its student. With no match and neither this nor `HYPERLOOM_INFERASIM_WORKLOAD` set, the round is benchmarked. |
 | `HYPERLOOM_INFERASIM_WORKLOAD` | bundled template | Full InferaSim workload YAML; takes precedence over `HYPERLOOM_INFERASIM_MODEL`. |
 | `HYPERLOOM_INFERASIM_GPU_ARCH` | unset | Part to price when the session has no GPU type. When it has one, the session's GPU type always wins. With neither, the projection is refused and the variant is benchmarked. |
 | `HYPERLOOM_INFERASIM_HBM_GB` | the session card's memory | Per-GPU HBM capacity in GB. By default the memory size of the session's card in GiB, rounded to 0.1 (256.0 on an MI325X, 288.0 on an MI355X); without a card, InferaSim is given no `--hbm-capacity-gb`. A set value is passed to InferaSim as given, so a malformed one makes the projection fail and the round is benchmarked. |
 | `HYPERLOOM_INFERASIM_SERVING_MODEL` | `continuous` | InferaSim serving model: `continuous` or `static` batching. |
+
+## InferaSim calibration
+
+With `HYPERLOOM_INFERASIM_CALIBRATE=1`, PRELUDE fits InferaSim to the baseline
+stack once its roofline profile lands: Infera's
+`python -m infera.projection.calibration hyperloom` reads that round's trace,
+server log and launch, fits each area of the decode step, the step gaps and a
+prefill scale to the baseline round's measurement, and checks the simulated
+throughput against the measured one (CPU only, about 30 s). Its files are under
+`<session>/inferasim_calibration/`. Only a calibration that passes that check
+is used: in `auto` mode the projection then runs in simulate mode with it
+(`--kernel-calibration`) and counts as calibrated for the margin, and its room
+by area and its ranked techniques become research hints for the specialists.
+Only the baseline stack's profile is calibrated.
+
+`install.sh` stages it when `INFERASIM_REPO` names a git URL or a local Infera
+checkout (at `INFERASIM_REF`): `install_inferasim.sh` stages Infera at its
+commit under the tool cache, builds Origami's bindings against the image's
+ROCm into the checkout's `.deps/python`, and sets `HYPERLOOM_INFERASIM_ROOT`,
+`HYPERLOOM_EXPLORE_PROJECTION=1` and `HYPERLOOM_INFERASIM_CALIBRATE=1` in
+`.env`. `ORIGAMI_SOURCE` builds a local `shared/origami` instead of fetching
+`ORIGAMI_REPO` at `ORIGAMI_REF` (default `develop`).
+
+| Variable | Default | Description |
+|---|---|---|
+| `HYPERLOOM_INFERASIM_CALIBRATE` | off | Calibrates InferaSim to the baseline's roofline profile. Needs `HYPERLOOM_INFERASIM_ROOT`; without it, or without the profile's trace, server log or launch, the calibration is skipped and says why. |
+| `HYPERLOOM_INFERASIM_CALIBRATION_MODEL` | generated | The model's key in Infera's `calibration/registry.yaml`. Unset, the calibration generates the model's entry from its InferaSim preset (as `HYPERLOOM_INFERASIM_MODEL` infers it) and the launch's framework; a model with no preset is skipped. |
+| `HYPERLOOM_INFERASIM_CALIBRATION_PYTHON` | the running interpreter | Interpreter that runs the calibration. |
+| `HYPERLOOM_INFERASIM_CALIBRATION_TIMEOUT_SEC` | `1800` | Wall-clock limit for one calibration. |
 
 ## InferaSim anchors
 

@@ -22,6 +22,13 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **PRELUDE calibrates InferaSim to the baseline's own profile, without Arbor.** Opt-in:
+  `HYPERLOOM_INFERASIM_CALIBRATE=1` runs Infera's calibration on the roofline round's trace, server log and launch
+  against the baseline measurement; a calibration that passes its check prices the explore projection
+  (`--kernel-calibration`, simulate mode) and adds its room by area and ranked techniques to the research hints.
+  `install.sh` stages Infera and builds Origami against the image when `INFERASIM_REPO` is set
+  (`install_inferasim.sh`). The preset lookup now also knows Qwen3-8B and Meta's `Llama-3.x` checkpoint names. See
+  [EXPLORE pre-filters](reference/environment-variables/env-vars-explore-prefilters.md).
 - **The global Experience KB is removed; each workspace keeps its local one.** **Breaking:** none was deployed.
   `HYPERLOOM_GLOBAL_KB_URL` / `_TOKEN` are not read; `experience_kb_service push`/`pull` and `hyperloom-kb`
   `push`/`pull`/`rebind`, with their service routes, export and log fields, are gone. The service is SQLite only
