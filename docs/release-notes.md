@@ -138,6 +138,40 @@ it.
 - **One knowledge-store configuration.** Hyperloom reads the store through KernelForge's `KnowledgeConfig`
   (`hyperloom.orchestrator.knowledge.config` is gone); a remote store without `KB_STORE_URL` / `KB_STORE_TOKEN` gets the
   same refusal, naming `GBRAIN_*`, everywhere. See [Upgrade](reference/upgrade.md).
+- **Multi-branch specialists are dealt no session directions.** A branch
+  opened with no task starts from its brief and chooses its work from its
+  head's evidence; a `--specialist-prompt` branch still opens on the text you
+  wrote. While EXPLORE has time for a new branch, the opening batch now
+  fills every free branch slot, whatever the judge answers; before, it opened
+  one branch for each built-in direction not yet held, within the free slots
+  (5 directions for a server built from its checkout or a scriptable session,
+  11 for an installed framework), and never fewer than tests run at once.
+  `--max-branches 8` with `--max-parallel-tests 2` on llama.cpp opened 5
+  branches and now opens 8; the default 4 branches on one test at a time
+  opened 4 and still does. With less of EXPLORE left than a new branch needs
+  the batch is unchanged: the smaller of `--max-parallel-tests` and
+  `--max-branches`, less the user branches already open. After the opening
+  batch a free slot is filled only when the judge asks:
+  a judge that answers `open: 0` leaves it empty, where before a slot was also
+  refilled without the judge asking while a built-in direction had not been
+  held. What the directions of a server built from its checkout (llama.cpp)
+  said is now told where such a server's levers are, a section the
+  single-branch specialist of that server reads too, and in the role's
+  sentences on the knob sweep and the upstream search, not in a separate list;
+  what those of a scriptable session (xDiT) said is in its role; the
+  directions of an installed framework reach no specialist. The judge's state
+  loses `undealt_directions`, a judge row of `MB-decisions.jsonl` loses
+  `detail.unfocused`, and an EXHAUSTED record loses its `direction` key (one
+  that carries it still reads). The warning `an exhausted record of <branch>
+  names none of the session's directions` is gone, and the manifest's
+  `prompt_versions.specialist_role`, `prompt_versions.specialist_launch` and
+  `policy_versions.judge_prompt` change.
+  In three 8-hour sessions on one workload (vLLM serving Qwen3-14B-FP8 on 8x
+  MI300X) dealing directions showed no clear difference in the final gain
+  once the arms' different acceptance thresholds are taken into account, and
+  branches converged on the same two operators either way; no session on a
+  checkout-built server and no scriptable session was compared. See
+  [Upgrade](reference/upgrade.md).
 
 - **A conc sweep with no gaining commit sweeps the root alone.** When FINAL
   chose the root, chose nothing or chose a commit that did not gain, the sweep
