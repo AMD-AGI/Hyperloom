@@ -231,6 +231,14 @@ def test_busy_gpus_are_the_visible_ones_with_memory_resident():
     assert busy_gpus([0, 1], lambda: [free, free]) == []
 
 
+def test_a_card_the_kernels_list_names_is_busy_by_its_processes_not_its_used_vram():
+    """40 GiB used of a 192 GiB card with no process listed is the driver's, not another test's: the card is free."""
+    unaccounted = GpuVram(40 * 1024.0, 192 * 1024.0, held=False)
+    held = GpuVram(1600.0, 192 * 1024.0, held=True)
+
+    assert busy_gpus([0, 1], lambda: [unaccounted, held]) == [1]
+
+
 def test_memory_use_that_cannot_be_read_is_none_not_free():
     held = GpuVram(120000.0, 300000.0)
 
