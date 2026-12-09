@@ -583,23 +583,6 @@ class TestCliExport:
         shape = export(framework="xdit")
         assert shape["gib_per_partition"] == 36.0
 
-    def test_a_multi_node_session_records_no_shape(self, export):
-        """The card this process can read is not the card the benchmark ran on."""
-        assert export(nodes=2) == {}
-
-    def test_a_multi_node_session_publishes_nothing(self, export):
-        """Not even the topology: it would be the wrong node's."""
-        from hyperloom.inference_optimizer.cli import session_setup
-
-        export(nodes=4)
-        assert ps.PARTITION_MODE_ENV not in session_setup.os.environ
-
-    def test_a_multi_node_assertion_exits_rather_than_going_unchecked(self, export):
-        """Same rule as an unreadable card: unverifiable is not satisfied."""
-        with pytest.raises(SystemExit) as exit_info:
-            export(nodes=2, declared_mode="CPX")
-        assert exit_info.value.code == 2
-
     def test_an_explicit_zero_on_resume_still_reaches_the_guard(self, export):
         """Falsiness here would read the mistake as "omitted" and paper over it."""
         from hyperloom.inference_optimizer.cli import session_setup

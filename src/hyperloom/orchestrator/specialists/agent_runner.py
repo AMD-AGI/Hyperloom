@@ -50,7 +50,7 @@ from typing import Any, Awaitable, Callable, Literal, Mapping, Protocol
 from hyperloom.common.deadline import Deadline
 from hyperloom.common.agent_isolation import AgentIsolation
 from hyperloom.common.env_safety import RunAsError, redact_secret_values
-from hyperloom.common.visible_devices import GPU_MASK_ENV_NAMES
+from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 from hyperloom.inference_optimizer.session.session_paths import (
     CONTAINER_RECORD_KIND,
     RESOURCES_RELATIVE_PATH,

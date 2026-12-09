@@ -114,23 +114,17 @@ DEFAULT_GLOBAL_CONVERGENCE_NO_GAIN_CYCLES: int = 3
 # Decaying acceptance curve: the marginal-gain bar shrinks each macro-cycle.
 KEEP_THRESHOLD_FLOOR_PCT: float = 0.1
 KEEP_THRESHOLD_SPAN_PCT: float = 0.9
-# Multi-node baseline noise floor is ~2x single-node; scale the curve to match.
-MULTI_NODE_KEEP_THRESHOLD_FACTOR: float = 2.0
 
 
 def resolve_keep_threshold(state: Any) -> float:
     """Current-cycle KEEP threshold for every path that injects ``keep_threshold_pct``."""
-    from ..actions.executors._multi_node_env import is_multi_node
-
-    cycle = state.macro_cycle
-    return decaying_keep_threshold_pct(cycle, multi_node=is_multi_node())
+    return decaying_keep_threshold_pct(state.macro_cycle)
 
 
-def decaying_keep_threshold_pct(macro_cycle: int, *, multi_node: bool = False) -> float:
+def decaying_keep_threshold_pct(macro_cycle: int) -> float:
     """KEEP / convergence gain threshold for cycle N = ``macro_cycle`` + 1."""
     n = max(1, int(macro_cycle) + 1)
-    base = KEEP_THRESHOLD_FLOOR_PCT + KEEP_THRESHOLD_SPAN_PCT / n
-    return base * MULTI_NODE_KEEP_THRESHOLD_FACTOR if multi_node else base
+    return KEEP_THRESHOLD_FLOOR_PCT + KEEP_THRESHOLD_SPAN_PCT / n
 
 
 # Long-run budget threshold.

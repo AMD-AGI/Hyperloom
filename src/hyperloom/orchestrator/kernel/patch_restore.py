@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The restore steps a kernel-patch revert runs from its manifest: artifacts, sources, JIT and cpp_itfs caches, pods."""
+"""The restore steps a kernel-patch revert runs from its manifest: artifacts, sources, JIT and cpp_itfs caches."""
 
 from __future__ import annotations
 
@@ -9,85 +9,25 @@ import json
 import logging
 import os
 import shutil
-import subprocess
-import sys
 import tempfile
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from hyperloom_common.aiter_jit_cache import cpp_itfs_build_dir
+from hyperloom_common.paths import user_cache_root
 from hyperloom_common.timeutil import now_iso
 
-from .patch_jit_cache import _aiter_cpp_itfs_build_dir, _restore_aiter_jit_build, _within_root
+from .patch_jit_cache import _restore_aiter_jit_build, _within_root
 from .patch_rebuild import PYTHON_SOURCE_SUFFIXES
 
 log = logging.getLogger(__name__)
-
-MANIFEST_MULTINODE = "multinode"
-
-
-def _dispatch_multinode_revert(
-    *,
-    target_path: str = "",
-    backup_map: dict[str, str] | None = None,
-    records_by_host: dict[str, list[dict[str, Any]]] | None = None,
-    timeout_sec: int = 120,
-) -> dict[str, Any]:
-    """Restore the original file on every pod that received the apply.
-
-    Best-effort: failures are reported in the result rather than raised.
-
-    Args:
-        target_path: The patched file path to restore on each pod.
-        backup_map: Mapping of pod identifier to its backup path.
-        timeout_sec: Subprocess timeout in seconds.
-
-    Returns:
-        The parsed JSON result, or an empty dict when output is not JSON.
-    """
-    cmd = [
-        sys.executable,
-        "-m",
-        "hyperloom",
-        "multi-node",
-        "revert-patch",
-        "--target-path",
-        str(target_path),
-        "--records-json",
-        json.dumps(records_by_host or {}, sort_keys=True),
-        "--backup-map-json",
-        json.dumps(backup_map or {}, sort_keys=True),
-    ]
-    proc = subprocess.run(
-        cmd,
-        capture_output=True,
-        text=True,
-        timeout=timeout_sec,
-    )
-    out = (proc.stdout or "").strip()
-    try:
-        parsed = json.loads(out) if out.startswith("{") else {}
-    except json.JSONDecodeError:
-        parsed = {}
-    if proc.returncode != 0 or str(parsed.get("status", "")).lower() != "ok":
-        # Warn-only: sandbox revert already won.
-        sys.stderr.write(
-            f"WARN multi-node revert-patch rc={proc.returncode} "
-            f"status={parsed.get('status')!r} "
-            f"stderr_tail={(proc.stderr or '')[-1000:]!r}\n"
-        )
-    return parsed or {
-        "status": "partial",
-        "returncode": proc.returncode,
-        "stdout_tail": out[-2000:],
-        "stderr_tail": (proc.stderr or "")[-2000:],
-    }
 
 
 def clear_python_kernel_caches(target: Path) -> dict[str, Any]:
     """Invalidate Python/compiler artifacts, including vLLM graphs referencing Triton.
 
-    Resolve vLLM's root from VLLM_CACHE_ROOT, then XDG_CACHE_HOME, then HOME.
-    Return the removed paths; filesystem removal remains best-effort.
+    Resolve vLLM's root from VLLM_CACHE_ROOT, else the user cache root; a Triton or Inductor cache the environment names
+    is cleared as well as the defaults. Return the removed paths; filesystem removal remains best-effort.
     """
     removed: list[str] = []
 
@@ -109,15 +49,15 @@ def clear_python_kernel_caches(target: Path) -> dict[str, Any]:
     for cache_dir in target.parent.rglob("__pycache__"):
         remove_path(cache_dir)
 
-    home = Path(os.environ.get("HOME", "~")).expanduser()
-    home_cache = home / ".cache"
-    cache_root = Path(os.environ.get("XDG_CACHE_HOME", str(home_cache)))
-    vllm_cache_root = Path(os.environ.get("VLLM_CACHE_ROOT", str(cache_root / "vllm"))).expanduser()
+    cache_root = user_cache_root()
+    vllm_cache_root = Path(os.environ.get("VLLM_CACHE_ROOT", "").strip() or cache_root / "vllm").expanduser()
+    named = [os.environ.get(name, "").strip() for name in ("TRITON_CACHE_DIR", "TORCHINDUCTOR_CACHE_DIR")]
     for path in (
-        home / ".triton" / "cache",
-        home_cache / "triton",
-        home_cache / "torch" / "inductor",
+        Path.home() / ".triton" / "cache",
+        cache_root / "triton",
+        cache_root / "torch" / "inductor",
         vllm_cache_root / "torch_compile_cache",
+        *(Path(value).expanduser() for value in named if value),
     ):
         if path.exists():
             remove_path(path)
@@ -150,7 +90,7 @@ def _restore_aiter_cpp_itfs_cache(cache_backup: dict[str, Any]) -> dict[str, Any
         return {"status": "skipped", "reason": "nothing was moved"}
     # ``src`` is an ``rmtree`` target read from an untrusted manifest; only the
     # aiter cpp_itfs runtime build dir is a legitimate restore location.
-    build_dir = _aiter_cpp_itfs_build_dir()
+    build_dir = cpp_itfs_build_dir()
     restored: list[str] = []
     for entry in moved:
         src = Path(entry.get("src", ""))  # original cache location
@@ -285,30 +225,6 @@ def restore_cpp_itfs_cache_state(manifest: dict[str, Any]) -> _RestoreTally:
     if cpp_itfs_cache_restore.get("status") != "ok":
         return _RestoreTally([], [], [], {})
     return _RestoreTally(list(cpp_itfs_cache_restore.get("restored", [])), [], [], {})
-
-
-def revert_on_patched_pods(manifest: dict[str, Any]) -> _RestoreTally:
-    multinode_info = manifest.get(MANIFEST_MULTINODE) or {}
-    if not (multinode_info.get("records_by_host") or multinode_info.get("host_backup_map")):
-        return _RestoreTally([], [], [], {})
-    source_backup = manifest.get("source_backup") or {}
-    target_path = multinode_info.get("target_path") or (source_backup.get("path") if source_backup else "")
-    backup_map = multinode_info.get("host_backup_map") or {}
-    records_by_host = multinode_info.get("records_by_host") or {}
-    mn_revert: dict[str, Any] = {}
-    if records_by_host or (target_path and backup_map):
-        try:
-            mn_revert = _dispatch_multinode_revert(
-                target_path=target_path,
-                backup_map=backup_map,
-                records_by_host=records_by_host,
-            )
-        except (OSError, subprocess.SubprocessError) as exc:
-            mn_revert = {"status": "failed", "error": str(exc)}
-    if not mn_revert:
-        return _RestoreTally([], [], [], {})
-    failed = [] if mn_revert.get("status") == "ok" else [{"kind": "multinode_revert", **mn_revert}]
-    return _RestoreTally([], [], failed, {"multinode_revert": mn_revert})
 
 
 def write_revert_outcome(

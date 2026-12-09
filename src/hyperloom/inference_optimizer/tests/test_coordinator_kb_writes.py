@@ -21,7 +21,7 @@ from hyperloom.orchestrator.knowledge.recipe_kb import (
     RecipeKB,
     recipe_canonical_id,
 )
-from hyperloom.orchestrator.knowledge.config import KnowledgeConfig
+from kernelforge.config import KnowledgeConfig
 from hyperloom.orchestrator.knowledge.recipe_amend import kb_best_config_overrides_for_keep
 from hyperloom.orchestrator.knowledge.recipe_journal import (
     recipe_attrs_from_state,

@@ -51,6 +51,8 @@ from hyperloom_multibranch.contracts.blackboard.records import (
 )
 from hyperloom_multibranch.contracts.blackboard.vocab import COMMITTING, Conclusion
 from hyperloom_multibranch.blackboard.knowledge.lessons import direction, later_retractions
+from hyperloom_multibranch.blackboard.knowledge.workload import session_workload
+from hyperloom_multibranch.contracts.toolbox import WorkloadKind
 from hyperloom_multibranch.rulegate.agentx import partial_window
 
 MAPPING_PATH = Path(__file__).with_name("mappings") / "multibranch-notebook-v1.yaml"
@@ -276,7 +278,7 @@ def export_document(snapshot: BlackboardSnapshot, metric: str) -> dict[str, obje
         "format": EXPORT_FORMAT,
         "metadata": {
             "session_id": profile.session_id,
-            "objective": THROUGHPUT_OBJECTIVE if profile.isl is not None else agentx,
+            "objective": agentx if session_workload(profile) is WorkloadKind.AGENTX else THROUGHPUT_OBJECTIVE,
             "metric": metric,
         },
         "candidates": [row for row in rows if row is not None],

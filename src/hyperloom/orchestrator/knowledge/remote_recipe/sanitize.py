@@ -11,12 +11,9 @@ import shlex
 from collections.abc import Mapping
 from typing import Any
 
-from hyperloom.common.env_safety import (
-    BENCHMARK_SECRET_ENV_NAMES,
-    redact_secret_values,
-    valid_env_key,
-)
-from hyperloom.common.visible_devices import GPU_MASK_ENV_NAMES
+from hyperloom.common.env_safety import redact_secret_values, valid_env_key
+from hyperloom_common.credential_names import CONTROL_PLANE_CREDENTIAL_ENV_NAMES, is_credential_env_name
+from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 from inference_suite.argv import reserialize_json_blobs
 
 _DROP = object()
@@ -68,6 +65,8 @@ PUBLISH_ENV_PREFIX_ALLOWLIST: tuple[str, ...] = (
 )
 
 
+# Field names of a shared document, matched more narrowly than env names: ``task_group_key`` and ``authority`` are
+# data there.
 _CREDENTIAL_MARKERS: tuple[str, ...] = (
     "authorization",
     "password",
@@ -89,7 +88,7 @@ def _key_parts(value: str) -> tuple[list[str], str]:
 
 def _is_secret_key(value: str) -> bool:
     upper = str(value or "").strip().upper()
-    if upper in BENCHMARK_SECRET_ENV_NAMES:
+    if upper in CONTROL_PLANE_CREDENTIAL_ENV_NAMES:
         return True
     parts, normalized = _key_parts(value)
     return "token" in parts or any(marker in normalized for marker in _CREDENTIAL_MARKERS)
@@ -124,7 +123,7 @@ def _redact_embedded_paths(value: str) -> str:
 
 def _is_publish_env_key(value: str) -> bool:
     upper = str(value or "").strip().upper()
-    if not valid_env_key(upper) or _is_secret_key(upper) or upper in GPU_MASK_ENV_NAMES:
+    if not valid_env_key(upper) or is_credential_env_name(upper) or upper in GPU_MASK_ENV_NAMES:
         return False
     return upper in PUBLISH_ENV_EXACT_ALLOWLIST or any(
         upper.startswith(prefix) for prefix in PUBLISH_ENV_PREFIX_ALLOWLIST

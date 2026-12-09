@@ -8,10 +8,9 @@ missing is a reading of them that a consumer can trust, per round, without knowi
 
 Two things make that non-trivial, and both have burned this data before:
 
-* **The producers disagree on names and on shape.** The single-node monitor writes ``power_watts`` as a pre-aggregated
-  ``{min, max, avg}`` block; an archived multi-node report carries ``power_w`` as a flat scalar per sample. Reading
-  only the short spelling is what left every single-node session's GPU numbers reading 0.0 -- not absent, *zero*,
-  which is a plausible-looking lie.
+* **The producers disagree on names.** The monitor writes ``power_watts`` as a pre-aggregated ``{min, max, avg}``
+  block; older spellings (``power_w``, ``power``) are kept so archived reports still parse. Reading only the short
+  spelling is what left every session's GPU numbers reading 0.0 -- not absent, *zero*, which is a plausible-looking lie.
 * **Absent and zero are different findings.** A card that drew no power and a card nobody sampled must not produce the
   same number. Every metric here is ``float | None`` and is never coerced.
 
@@ -83,10 +82,7 @@ def _source(block: dict[str, Any], keys: tuple[str, ...]) -> Any:
         if key not in block:
             continue
         raw = block[key]
-        if isinstance(raw, dict):
-            if any(_to_float(raw.get(stat)) is not None for stat in _REPORTED_STATS):
-                return raw
-        elif _to_float(raw) is not None:
+        if isinstance(raw, dict) and any(_to_float(raw.get(stat)) is not None for stat in _REPORTED_STATS):
             return raw
     return None
 
@@ -94,15 +90,14 @@ def _source(block: dict[str, Any], keys: tuple[str, ...]) -> Any:
 def _metric(block: dict[str, Any], keys: tuple[str, ...], field: str) -> float | None:
     """Read one metric out of a single ``gpu_monitor`` block.
 
-    Both producer shapes are read here: a flat scalar per sample, where the scalar is that sample's mean and its peak
-    alike, and a pre-aggregated ``{min, max, avg}`` block, where ``field`` picks the statistic. ``None`` rather than
+    The monitor writes a pre-aggregated ``{min, max, avg}`` block; ``field`` picks the statistic. ``None`` rather than
     ``0.0`` when the winning alias omits this particular statistic -- a metric that was never sampled has to stay
     distinguishable from one that measured zero.
     """
     raw = _source(block, keys)
     if raw is None:
         return None
-    return _to_float(raw.get(field)) if isinstance(raw, dict) else _to_float(raw)
+    return _to_float(raw.get(field))
 
 
 def _blocks(report: Any) -> list[dict[str, Any]]:
@@ -118,8 +113,8 @@ def _blocks(report: Any) -> list[dict[str, Any]]:
 def gpu_metrics_from_report(report: Any) -> dict[str, Any]:
     """Normalise one round's GPU telemetry. ``{}`` when the report carried none.
 
-    Means are weighted by each block's ``sample_count``: a single-node block summarises many samples while a flat per-sample
-    block is one, and unweighted a 10-sample block would pull the round's mean as hard as a 10,000-sample one.
+    Means are weighted by each block's ``sample_count``: unweighted a 10-sample block would pull the round's mean as hard
+    as a 10,000-sample one.
     """
     blocks = _blocks(report)
     if not blocks:

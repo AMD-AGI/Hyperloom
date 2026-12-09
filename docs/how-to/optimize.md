@@ -219,7 +219,7 @@ base frozen before it recorded `point.source_launches` is skipped
 inference_suite resolve` with the base's own `query`, `--inferencex-commit
 <source.commit>` and its cards as `--gpus`, check the new file's `digest` is the
 base's, and copy its `point.source_concs` and `point.source_launches` into the
-base. A base so backfilled is read only by a Hyperloom that knows those fields. Multi-node and MLPerf sessions are skipped, and so are a
+base. A base so backfilled is read only by a Hyperloom that knows those fields. MLPerf sessions are skipped, and so are a
 session whose server is built from its checkout (`checkout_built_server`) and one
 whose retained overlay cannot load (`optimized_overlay_unavailable`).
 The session package is rebuilt after the sweep so it carries the report.
@@ -264,7 +264,7 @@ concurrency stays fixed for the session.
 
 AgentX rejects `--isl`, `--osl`, `--profile-osl`,
 `--max-model-len`, `--quantize` and `--quantize-scheme`.
-It also rejects multi-node execution and frameworks other than SGLang, vLLM and ATOM.
+It also rejects frameworks other than SGLang, vLLM and ATOM.
 An ATOM session takes its base from InferenceX's ATOM agentic entries; ATOM's own catalog serves
 fixed workloads only.
 Through `--extra-env`, `ISL`, `OSL`, `RANDOM_RANGE_RATIO`, `MAX_MODEL_LEN`,

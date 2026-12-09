@@ -201,7 +201,7 @@ path.
 
 **Scope**: This entry covers SDK turns that go through `_codex_home_parent` only.
 It does not cover Forge-fusion / GEAK Codex (KernelForge uses its own home
-under `~/.cache/kernelforge/codex_home`) or subprocess specialist Codex
+under `${XDG_CACHE_HOME:-~/.cache}/kernelforge/codex_home`) or subprocess specialist Codex
 tasks (`CODEX_HOME=<task-workspace>/.codex`, which also ignores
 `HYPERLOOM_RUNTIME_DIR`). Treat stalls on those paths as separate placement
 issues.

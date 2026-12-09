@@ -69,10 +69,9 @@ def _infer_scope(p: dict[str, Any]) -> str:
 
 def _whole_machine_available() -> bool:
     """Whether this single node exposes any card to a whole-machine lease."""
-    from ..actions.executors._multi_node_env import is_multi_node
     from ..bus.gpu_pool import resolve_whole_machine_devices
 
-    return not is_multi_node() and bool(resolve_whole_machine_devices())
+    return bool(resolve_whole_machine_devices())
 
 
 def requires_gpu(params: dict[str, Any] | None) -> bool:

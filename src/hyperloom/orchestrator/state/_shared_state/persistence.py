@@ -123,7 +123,7 @@ class _PersistenceMixin:
 
                 launched = self.current_best_launch_args
                 text = reference_script.render_reference_script(
-                    framework=str(self.framework or os.environ.get("FRAMEWORK", "sglang")),
+                    framework=self.framework,
                     launch=reference_script.LaunchSettings(
                         server_args=str(cb.get("extra_server_args") or "") if launched is None else launched,
                         envs=dict(cb.get("extra_envs") or {}),
@@ -188,7 +188,7 @@ class _PersistenceMixin:
             "macro_cycle": int(self.macro_cycle or 0),
             "session_id": self.session_id or "",
             "model_name": self.model_name or "",
-            "framework": self.framework or os.environ.get("FRAMEWORK", ""),
+            "framework": self.framework,
             "kb_hit": str((self.warm_start_context or {}).get("status") or ""),
         }
         from ...phases.machine_state import PHASE_FRAMEWORK_AGENT, phase_cumulative_seconds

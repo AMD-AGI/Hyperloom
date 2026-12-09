@@ -2,7 +2,7 @@
 myst:
     html_meta:
         "description": "Hosted run input variables for Hyperloom: campaign request file, run ID and timestamps, state directory, sandbox templates and keys, and the hosted entry and its bootstrap."
-        "keywords": "Hyperloom, environment variables, hosted run, HYPERLOOM_INPUT_FILE, HYPERLOOM_RUN_ID, HYPERLOOM_STATE_DIR, HYPERLOOM_SANDBOX_KEY_MEASUREMENT, E2B_API_URL"
+        "keywords": "Hyperloom, environment variables, hosted run, HYPERLOOM_INPUT_FILE, HYPERLOOM_RUN_ID, HYPERLOOM_STATE_DIR, HYPERLOOM_SANDBOX_KEY_MEASUREMENT, HYPERLOOM_SANDBOX_METADATA, E2B_API_URL"
 ---
 # Hyperloom Hosted run inputs
 
@@ -27,6 +27,7 @@ bounds the session together with the spec's `budget.max_hours`; see
 | `HYPERLOOM_SANDBOX_TEMPLATES` | When a sandbox is hosted | JSON object of each role's templates by card count (a decimal key; the name is opaque), for example `{"measurement": {"1": "t1", "8": "t8"}, "dev": {"1": "d1", "8": "d8"}}`. |
 | `E2B_API_URL`<br>`E2B_SANDBOX_URL` | When a sandbox is hosted | Control-plane and data-plane `http(s)` URLs of the sandbox service, without credentials, query or fragment. |
 | `HYPERLOOM_SANDBOX_KEY_MEASUREMENT`<br>`HYPERLOOM_SANDBOX_KEY_DEV` | Per hosted role | The sandbox API key of each role. Credentials. |
+| `HYPERLOOM_SANDBOX_METADATA` | No | JSON object of string keys to string values, added as it is to the metadata of every sandbox create of the run, test (`measurement`) and `dev` sandboxes alike, next to the keys Hyperloom writes; for example `{"agent-sandbox.io/workspace": "my-gpu-workspace"}`. Hyperloom does not read the keys: what they do is the sandbox service's to decide. At most 16 entries, keys of 1 to 256 characters without whitespace or control characters, values of 1 to 1024 characters without control characters, 4096 bytes in all, no key twice (Hyperloom's own limits). A key Hyperloom writes or relies on cannot be supplied: `agent-sandbox.io/idempotency-key`, `pending-timeout`, `priority`, `avoid-nodes` and `async`, the platform-written `agent-sandbox.io/` keys (`node-name`, `signing-public-key`, `same-node`, `preferred-node`, `nodes`, `owner-user-id`, `cluster-kind`, `ssh-key-sealed`) and any key starting with `hyperloom.`. A malformed value or such a key stops the run at start-up, naming the variable and the key, never a value. Not a credential. Blank is unset; removed from the environment once read. |
 | `HYPERLOOM_GRANT_LIMITS` | No | JSON object of the totals the host granted the run: `max_sandboxes`, `max_gpus`, `max_runtime_sec` (whole numbers) and `gpu_hours` (a number), each at least 0 and each optional; other keys are ignored. A multi-branch session needs all four totals or none, and one that lends dev sandboxes or runs autonomous agents needs them. Removed from the environment once read. |
 | `HYPERLOOM_SOURCE_REPO`<br>`HYPERLOOM_SOURCE_SHA` | When the run starts measurement sandboxes (the application bootstrap always needs them) | The repository (`OWNER/NAME` or a git URL, no whitespace) and the full lowercase 40-hex commit id of the version the run executes; the sandbox runners fetch the same version. Checked when set; removed from the environment once read (the bootstrap script has already used them). |
 | `NODE_NAME`<br>`CLAW_SESSION_ID` | No | Physical node name and session id. The host-input reader leaves them in the environment for the code that reads them. |
@@ -36,11 +37,19 @@ without an explicit `env=` does not inherit it; `HostInfo` holds the values and 
 stay, because other code reads them. The sandbox keys are held in an object that prints as
 `Secret(<redacted>)`, and are also on the credential list in `hyperloom.common.env_safety`. `HYPERLOOM_EVENTS_DIR`,
 `HYPERLOOM_MCP_HOST`, `HYPERLOOM_MCP_PORT` and `HYPERLOOM_MCP_TOKEN`, inputs of the retired single-session flow, and
-`HYPERLOOM_MCP_PUBLIC_URL`, `HYPERLOOM_SANDBOX_KEY_SUBRUN`, `HYPERLOOM_RESULT_ARCHIVE`, `AWS_ACCESS_KEY_ID`,
-`AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_ENDPOINT_URL_S3`, `AWS_REGION` and `HYPERLOOM_SANDBOX_WORKSPACE`, which no
-hosted run uses (a Claw grant's sandbox key names its own workspace), are no longer
-read or checked; a host that still sets them is harmless, since they are removed from the environment with the others and no
-child process inherits them.
+`HYPERLOOM_SANDBOX_KEY_SUBRUN`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_ENDPOINT_URL_S3` and
+`AWS_REGION`, which no hosted run uses, are no longer read or checked; a host that still sets them is harmless, since they are
+removed from the environment with the others and no child process inherits them, which also means a hosted run
+cannot route Claude through AWS Bedrock (`CLAUDE_CODE_USE_BEDROCK`). `HYPERLOOM_MCP_PUBLIC_URL`,
+`HYPERLOOM_RESULT_ARCHIVE` and `HYPERLOOM_SANDBOX_WORKSPACE` are neither read nor removed: no host sets them.
+
+`HYPERLOOM_SANDBOX_METADATA` is for a sandbox service that chooses where a sandbox runs, or how, from the create's
+metadata: put the pair that service reads there, for example
+`HYPERLOOM_SANDBOX_METADATA='{"agent-sandbox.io/workspace":"my-gpu-workspace"}'` for a session started by hand on an API
+key that must name its workspace. A Claw grant's sandbox key names its own workspace, and the service ignores
+`agent-sandbox.io/workspace` for it (the sandbox runs in the grant's workspace, without an error): a hosted run on a
+grant should leave the variable unset. Set it for the whole run: a replayed create returns the sandbox the first leg
+made, whatever the metadata of the replay.
 
 ## The hosted entry and its bootstrap
 

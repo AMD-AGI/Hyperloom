@@ -23,13 +23,6 @@ from kernelforge.knowledge.pr_knowledge.client import (
 )
 
 
-@pytest.fixture(autouse=True)
-def _clear_runtime_pr_monitor_state(monkeypatch):
-    """Keep per-run preflight state from leaking between client tests."""
-
-    monkeypatch.delenv("HYPERLOOM_PR_MONITOR_ENABLED", raising=False)
-
-
 class _FakeResponse:
     def __init__(self, body: str):
         self._body = body.encode()
@@ -81,15 +74,6 @@ def test_client_requires_kb_store_url(monkeypatch):
     monkeypatch.delenv("KB_STORE_URL", raising=False)
     client = PRMonitorClient()
     with pytest.raises(PRMonitorError, match="KB_STORE_URL"):
-        client.get("/repos")
-
-
-def test_runtime_disable_marker_prevents_default_network_requests(monkeypatch):
-    monkeypatch.setenv("HYPERLOOM_PR_MONITOR_ENABLED", "0")
-    client = PRMonitorClient()
-
-    assert client.base_url == ""
-    with pytest.raises(PRMonitorError, match="disabled by runtime preflight"):
         client.get("/repos")
 
 

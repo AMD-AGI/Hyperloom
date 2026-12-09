@@ -8,7 +8,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 import shutil
 import subprocess
 import tempfile
@@ -363,7 +362,7 @@ async def _run_agent(
             write=True,
             shell=True,
             max_turns=config.max_turns,
-            permission_mode=os.environ.get("FORGE_PERMISSION_MODE", "acceptEdits"),
+            permission_mode="acceptEdits",
             bare=False,
         ),
         progress_log=turn.progress_log,

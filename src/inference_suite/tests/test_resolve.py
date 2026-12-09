@@ -153,6 +153,7 @@ def test_the_client_commit_is_the_pin_whatever_inferencex_main_is_at():
 def test_a_shell_user_file_wins_over_every_recipe():
     script = (
         b"export SGLANG_USE_AITER=1\nexport HF_TOKEN=$TOKEN\nexport HIP_VISIBLE_DEVICES=0,1,2,3\n"
+        b"export HSA_VISIBLE_DEVICES=0\nexport GPU_DEVICE_ORDINAL=0\n"
         b"python3 -m sglang.launch_server --model-path /models/r1 --tp 4 --mem-fraction-static 0.7 --port 30000\n"
     )
     user_file = parse_user_file("launch.sh", script, framework="sglang")
@@ -166,7 +167,7 @@ def test_a_shell_user_file_wins_over_every_recipe():
         Topology(4),
     )
     assert base.image.version_basis is VersionBasis.NOT_APPLICABLE
-    assert {"--port", "HIP_VISIBLE_DEVICES"} <= set(base.stripped)
+    assert {"--port", "HIP_VISIBLE_DEVICES", "HSA_VISIBLE_DEVICES", "GPU_DEVICE_ORDINAL"} <= set(base.stripped)
     assert base.warnings == ("launch.sh exports HF_TOKEN from shell variables; the base carries none of them",)
 
 
@@ -640,7 +641,7 @@ _ROWS = [
     ("sglang", {"gfx950"}, "--trust-remote-code --mem-fraction-static 0.8",
      {"SGLANG_USE_AITER": "1"}),
     ("sglang", {"gfx1151"},
-     "--trust-remote-code --mem-fraction-static 0.5 --attention-backend triton --disable-cuda-graph",
+     "--trust-remote-code --mem-fraction-static 0.5 --attention-backend triton --disable-decode-cuda-graph --disable-prefill-cuda-graph",
      {"SGLANG_USE_AITER": "0"}),
     ("sglang", {"gfx1201"},
      "--trust-remote-code --mem-fraction-static 0.9 --attention-backend triton",

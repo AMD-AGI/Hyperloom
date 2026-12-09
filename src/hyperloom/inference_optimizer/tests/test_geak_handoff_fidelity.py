@@ -12,7 +12,6 @@ from hyperloom.orchestrator.actions.executors.gpu._gpu_pin import _resolve_servi
 @pytest.fixture(autouse=True)
 def _clear_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("MAX_MODEL_LEN", raising=False)
-    monkeypatch.delenv("GPU_MEMORY_UTILIZATION", raising=False)
 
 
 def test_resolve_from_baseline_server_args() -> None:
@@ -29,11 +28,9 @@ def test_resolve_state_field_wins_for_max_model_len() -> None:
     assert out["mem_fraction"] == pytest.approx(0.85)
 
 
-def test_resolve_env_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_exported_max_model_len_is_not_a_fidelity_source(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("MAX_MODEL_LEN", "1234")
-    monkeypatch.setenv("GPU_MEMORY_UTILIZATION", "0.7")
-    out = _resolve_serving_fidelity(baseline_server_args="", state_max_model_len=0)
-    assert out == {"max_model_len": 1234, "mem_fraction": pytest.approx(0.7)}
+    assert _resolve_serving_fidelity(baseline_server_args="", state_max_model_len=0) == {}
 
 
 def test_resolve_omits_unresolved_knobs() -> None:

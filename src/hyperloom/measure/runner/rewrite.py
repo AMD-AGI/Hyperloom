@@ -14,15 +14,16 @@ import yaml
 
 from hyperloom.common.benchmark_config import BenchmarkPoint, BenchmarkPointError
 from hyperloom.common.outside_facts import ROCR_VISIBLE_DEVICES_ENV
+from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 from hyperloom.measure.attachments import substitute
 from hyperloom.measure.farm import Farm, place_farm
+from hyperloom.orchestrator.actions.executors import QUALITY_REF_WRITE_ENV
 
 __all__ = ["Placement", "rewrite_config"]
 
 
 _UTF8 = "utf-8"
 _PATH = "PATH"
-_DEVICE_MASKS = (ROCR_VISIBLE_DEVICES_ENV, "HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES")
 
 
 def _without_device_masks(cfg: dict[str, Any]) -> dict[str, Any]:
@@ -31,7 +32,7 @@ def _without_device_masks(cfg: dict[str, Any]) -> dict[str, Any]:
         envs = BenchmarkPoint.from_document(cfg).envs
     except BenchmarkPointError:
         return cfg
-    for key in _DEVICE_MASKS:
+    for key in GPU_MASK_ENV_NAMES:
         if key in envs:
             del cfg["benchmark"]["envs"][key]
     return cfg
@@ -41,6 +42,7 @@ def _without_device_masks(cfg: dict[str, Any]) -> dict[str, Any]:
 class Placement:
     """What this sandbox puts into a sheet's YAML: the placed attachments, the pid directory, the InferenceX checkout,
     the device mask, the rebuilt framework, if any, this sandbox's ``PATH`` and what the server's process inherits.
+    ``quality_reference`` is where a scriptable point that establishes its quality reference writes it.
 
     ``path`` replaces the ``PATH`` a sheet's server variables name. The sheet was rendered on the host, which put its
     own ``PATH`` there (the render's rule: the machine's ``PATH`` wins over the shipped one); a hosted runner is another
@@ -56,6 +58,7 @@ class Placement:
     farm: Farm | None
     inherited: Mapping[str, str]
     path: str | None = None
+    quality_reference: Path | None = None
 
 
 def rewrite_config(yaml_text: str, out_path: Path, placement: Placement) -> Path:
@@ -74,6 +77,8 @@ def rewrite_config(yaml_text: str, out_path: Path, placement: Placement) -> Path
         envs[ROCR_VISIBLE_DEVICES_ENV] = placement.visible_devices
     if placement.path and _PATH in envs:
         envs[_PATH] = placement.path
+    if placement.quality_reference is not None and envs.get(QUALITY_REF_WRITE_ENV):
+        envs[QUALITY_REF_WRITE_ENV] = str(placement.quality_reference)
     if isinstance(bench.get("server_lifecycle"), dict):
         bench["server_lifecycle"]["pid_dir"] = str(placement.pid_dir)
     bench["inferencex_path"] = str(placement.inferencex_path)

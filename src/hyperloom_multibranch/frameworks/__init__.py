@@ -24,12 +24,13 @@ from hyperloom_multibranch.frameworks.atom import ATOM
 from hyperloom_multibranch.frameworks.base import FrameworkTraits
 from hyperloom_multibranch.frameworks.sglang import SGLang
 from hyperloom_multibranch.frameworks.vllm import VLLM
+from hyperloom_multibranch.frameworks.xdit import XDiT
 from inference_suite.frameworks import Framework
 
 #: What a framework with no module here gets; it carries no name.
 _UNREGISTERED = FrameworkTraits()
 FRAMEWORK_TRAITS: Mapping[Framework, FrameworkTraits] = {
-    framework.name: framework for framework in (SGLang(), VLLM(), ATOM())
+    framework.name: framework for framework in (SGLang(), VLLM(), ATOM(), XDiT())
 }
 
 

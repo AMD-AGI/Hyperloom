@@ -53,6 +53,11 @@ class FrameworkTraits:
     #: never as a spelling it begins.
     own_options: ClassVar[tuple[str, ...]] = ()
 
+    def ranks_not_cards(self, envs: Mapping[str, str]) -> str | None:
+        """Why a point run with ``envs`` would start the framework on a number of ranks other than the cards its test
+        holds; ``None`` when it would not, or when the framework's ranks follow its cards whatever it is given."""
+        return None
+
     def sandbox_env(self, local_dir: PurePath) -> Mapping[str, str]:
         """The variables a sandbox's commands run with for this framework; its caches go below ``local_dir``, a
         directory on the sandbox's own disk, never on shared or network storage."""

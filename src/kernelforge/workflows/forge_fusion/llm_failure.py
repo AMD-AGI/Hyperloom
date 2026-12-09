@@ -6,12 +6,8 @@
 from __future__ import annotations
 
 import asyncio
-import logging
-import os
 import random
 from typing import Any, Callable
-
-log = logging.getLogger("forge_fusion")
 
 # Why the model could not be reached. Only ``api_error`` recovers on its own.
 API_ERROR = "api_error"
@@ -140,19 +136,6 @@ def retry_delay(
     return ceiling * (0.5 + 0.5 * rng())
 
 
-def env_setting(name: str, default: float, *, cast: Callable[[str], Any]) -> Any:
-    """Read one operator override, ignoring anything unparseable or negative."""
-    raw = os.environ.get(name, "").strip()
-    if not raw:
-        return default
-    try:
-        value = cast(raw)
-    except ValueError:
-        log.warning("ignoring unparseable %s=%r", name, raw)
-        return default
-    return value if value >= 0 else default
-
-
 __all__ = [
     "AGENT_SAFETY_REJECTION_ATTR",
     "API_ERROR",
@@ -167,7 +150,6 @@ __all__ = [
     "RETRYABLE_KINDS",
     "TIMEOUT",
     "classify_llm_error",
-    "env_setting",
     "is_agent_safety_error",
     "is_agent_timeout_error",
     "retry_delay",

@@ -57,7 +57,6 @@ async def _run(
     profiles: list[Any],
     analyses: list[Any],
     *,
-    disable_cuda_graph: str | None = None,
     profile_params: list[dict[str, Any]] | None = None,
     analysis_payloads: list[dict[str, Any]] | None = None,
     state: SharedState | None = None,
@@ -85,10 +84,6 @@ async def _run(
             raise out
         return out
 
-    if disable_cuda_graph is None:
-        monkeypatch.delenv("HYPERLOOM_PROFILE_DISABLE_CUDA_GRAPH", raising=False)
-    else:
-        monkeypatch.setenv("HYPERLOOM_PROFILE_DISABLE_CUDA_GRAPH", disable_cuda_graph)
     monkeypatch.setattr("hyperloom.orchestrator.actions.executors.profile.profile_executor", fake_profile)
     monkeypatch.setattr("hyperloom.orchestrator.actions.executors.trace_analyze.trace_analyze_handler", fake_ta)
     if state is None:
@@ -329,36 +324,3 @@ async def test_a_capture_marker_only_in_the_server_log_fails_the_attempt(tmp_pat
     assert result["error_class"] == "profile_cuda_graph_capture_config_failed"
     diagnosis = tmp_path / "diagnostics" / "roofline_cuda_graph_capture_t-rows.json"
     assert "server_log_tail" in json.loads(diagnosis.read_text(encoding="utf-8"))["sources"]
-
-
-@pytest.mark.asyncio
-async def test_the_graph_capture_override_reaches_the_profiled_args_and_its_row(tmp_path, monkeypatch):
-    md = tmp_path / "analysis.md"
-    md.write_text("# Executive Summary\n", encoding="utf-8")
-    seen: list[dict[str, Any]] = []
-    result, action = await _run(
-        tmp_path,
-        monkeypatch,
-        [_profile_ok()],
-        [_ta_ok(md, hot=1)],
-        disable_cuda_graph="1",
-        profile_params=seen,
-    )
-
-    assert result["status"] == "succeeded"
-    assert [row["disable_cuda_graph"] for row in action["profile"]["runs"]] == [True]
-    assert action["profile"]["graph_capture_disabled"] is True
-    assert len(seen) == 1
-    assert "--disable-cuda-graph" in seen[0]["base_extra_args"]
-
-
-@pytest.mark.asyncio
-async def test_under_the_graph_capture_override_a_capture_marker_is_a_plain_failure(tmp_path, monkeypatch):
-    """With capture already off, a capture marker says nothing about this run."""
-    marker = "operation not permitted when stream is capturing"
-    result, action = await _run(tmp_path, monkeypatch, [RuntimeError(marker)], [], disable_cuda_graph="1")
-
-    assert _rows(action, "profile") == [(1, PROFILE_ATTEMPT_INITIAL, "failed", False, "profile", "RuntimeError")]
-    assert result["phase"] == "profile"
-    assert result["error"] == f"profile_executor raised: RuntimeError({marker!r})"
-    assert not (tmp_path / "diagnostics").exists()

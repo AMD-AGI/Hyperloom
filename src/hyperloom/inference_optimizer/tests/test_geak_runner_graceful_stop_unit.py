@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.common.geak_checkout import resolve_e2e_runner
+from hyperloom.common.dep_checkouts import resolve_e2e_runner
 from hyperloom.orchestrator.kernel import geak_runner as psr
 
 

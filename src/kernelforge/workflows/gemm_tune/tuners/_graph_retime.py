@@ -11,7 +11,6 @@ tuner's pick, and the failure is logged and reported with the rows that changed.
 from __future__ import annotations
 
 import logging
-import os
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from itertools import islice
@@ -71,10 +70,8 @@ def _describe(kernel: Kernel, graph_us: float | None) -> dict[str, Any]:
 def retime_table(artifact: str, profile_csv: Path, limit: _SplitKLimit, target: RetimeTarget) -> list[dict[str, Any]]:
     """Ship each decode row's fastest candidate in a graph; the rows it changed or could not time.
 
-    It dispatches on the tuner's card like the split-K trial, so the same switch turns it off.
+    It dispatches on the tuner's card like the split-K trial.
     """
-    if os.environ.get("FORGE_SPLITK_TRIAL", "1") == "0":
-        return []
     time_fn = make_retime_fn(target, profile_csv.parent / "graph_retime")
     libtypes = _SPLITK_FORWARDING_LIBTYPES.get(target.op, frozenset())
     return [r.to_dict() for r in retime_decode_rows(Path(artifact), profile_csv, limit, libtypes, time_fn)]

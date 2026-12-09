@@ -6,7 +6,8 @@
 # vars exported by the launcher (REPO_ID, MODEL_PATH, FRAMEWORK, GPU_TYPE,
 # BACKEND, TP, PREC, ISL, OSL, CONC, MODEL_CLASS, TARGET_GAIN, MAX_HOURS, ...).
 #
-# KERNEL_OPT_BACKEND_ORDER (geak|forge) selects the kernel-opt rewrite ladder.
+# KERNEL_OPT_BACKEND_ORDER (geak|forge; run_hyperloom.sbatch defaults it to geak)
+# selects the kernel-opt rewrite ladder.
 set -euo pipefail
 
 echo "[hl] session=$CLAW_SESSION_ID model=$REPO_ID fw=$FRAMEWORK gpu=$GPU_TYPE tp=$TP backend=$BACKEND"
@@ -107,7 +108,6 @@ case "$BACKEND" in
     # Workload envs the framework recipes read; the optimizer itself takes the
     # shape from the flags below and never consults the environment for it.
     export TP EP="${EP_SIZE:-1}" CONC ISL OSL PRECISION="$PREC" NODES=1
-    export KERNEL_OPT_BACKEND_ORDER="${KERNEL_OPT_BACKEND_ORDER:-geak}"
     exec python3 -m hyperloom optimize --verbose \
       --model "$MODEL_PATH" \
       --framework "$FRAMEWORK" \
@@ -125,8 +125,6 @@ case "$BACKEND" in
     ;;
   claude)
     command -v claude >/dev/null 2>&1 || { echo "[hl] claude CLI not in image" >&2; exit 3; }
-    # Kernel-opt rewrite ladder fixed to GEAK for the carrier (plan T-series).
-    export KERNEL_OPT_BACKEND_ORDER="${KERNEL_OPT_BACKEND_ORDER:-geak}"
     PROMPT="$(hl_build_prompt)"
     claude_args=(-p "$PROMPT")
     if [ "${HL_ALLOW_DANGEROUS_AGENT_PERMISSIONS:-0}" = "1" ]; then
@@ -154,7 +152,7 @@ case "$BACKEND" in
     # Point codex at the AMD gateway via a custom OpenAI-compatible provider.
     # codex-cli >=0.144 dropped wire_api="chat"; it only speaks the Responses
     # API. The gateway serves /responses for CODEX_MODEL (verified end-to-end),
-    # so default wire_api=responses; HL_CODEX_WIRE_API can override.
+    # so wire_api=responses.
     export CODEX_HOME="${CODEX_HOME:-$USER_DATA_PATH/.codex}"
     mkdir -p "$CODEX_HOME"
     [ -n "${SSL_CERT_FILE:-}" ] && export CODEX_CA_CERTIFICATE="${CODEX_CA_CERTIFICATE:-$SSL_CERT_FILE}"
@@ -166,7 +164,7 @@ model_provider = "amdgw"
 name = "AMD Primus gateway"
 base_url = "${OPENAI_BASE_URL}"
 env_key = "OPENAI_API_KEY"
-wire_api = "${HL_CODEX_WIRE_API:-responses}"
+wire_api = "responses"
 
 # Forward the full container env to the carrier's shell tool. Without this,
 # codex-cli defaults to inherit="core" and drops USER_DATA_PATH, so the
@@ -176,8 +174,6 @@ wire_api = "${HL_CODEX_WIRE_API:-responses}"
 inherit = "all"
 CODEX_EOF
 
-    # Kernel-opt rewrite ladder fixed to GEAK for the carrier (plan T-series).
-    export KERNEL_OPT_BACKEND_ORDER="${KERNEL_OPT_BACKEND_ORDER:-geak}"
     PROMPT="$(hl_build_prompt)"
     # -C $REPO_ROOT: run inside the (git) checkout so the repo-trust check
     # passes. Agent approvals/sandbox stay enabled by default; dedicated

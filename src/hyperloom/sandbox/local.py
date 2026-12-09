@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import logging
 import shutil
-import os
 import sys
 import tempfile
 import threading
@@ -75,18 +74,13 @@ _GIB = 1 << 30
 
 @dataclass(frozen=True)
 class ProcessUsers:
-    """The python that runs each process's launcher, the accounts the processes run as, and what confines the
-    processes of a kind no account is named for.
+    """The python that runs each process's launcher and what confines the sandboxes' processes.
 
-    ``launcher_python`` must be executable by ``sealed_user`` / ``unsealed_user`` when those are set. ``sealed_user``
-    is the optional ``(uid, gid)`` that sealed sandboxes' processes run as, ``unsealed_user`` the one for dev
-    sandboxes. ``plan`` is what those of a kind with neither read when they are confined
-    (:class:`~hyperloom.sandbox.confined.RunnerPlan`); without one nothing is confined.
+    ``plan`` is what they read when they are confined (:class:`~hyperloom.sandbox.confined.RunnerPlan`); without one
+    nothing is confined.
     """
 
     launcher_python: str = sys.executable
-    sealed_user: tuple[int, int] | None = None
-    unsealed_user: tuple[int, int] | None = None
     plan: RunnerPlan | None = None
 
 
@@ -117,20 +111,14 @@ class LocalSandboxProvider:
         base_dir: Where sandbox directories live; a temporary directory that
             :meth:`close` removes when omitted.
         hostname: The node name to report; ``NODE_NAME`` or this machine's hostname by default (:func:`~hyperloom.sandbox.node.node_name`).
-        users: The launcher's python, the accounts the processes run as and the plan that confines the others, see
-            :class:`ProcessUsers`.
+        users: The launcher's python and the plan that confines the processes, see :class:`ProcessUsers`.
 
-    Without a ``sealed_user`` and an ``unsealed_user`` every sandbox process runs as the
-    calling account, so one sandbox's processes can read another's files,
-    including its signing key: the sandboxes are separated by directory and by
-    process tree, not by account. Giving the two kinds different accounts (this
-    needs root) puts the signing key out of reach of every other process. Given a
-    ``plan`` (:attr:`ProcessUsers.plan`), the processes of a kind no account is named for run in bubblewrap
-    where the chooser gives it (:mod:`hyperloom.sandbox.confined`): they reach their
-    own sandbox's tree and key and the plan's trees, never another sandbox's, the
-    app's state or credentials, or its processes; where it does not, they run as
-    before, which is said at WARNING, and a hosted run refuses (``IsolationRefused``,
-    raised here).
+    Every sandbox process runs as the calling account. Without a ``plan`` (:attr:`ProcessUsers.plan`) one sandbox's
+    processes can read another's files, including its signing key: the sandboxes are separated by directory and by
+    process tree, not by account. Given one, they run in bubblewrap where the chooser gives it
+    (:mod:`hyperloom.sandbox.confined`): they reach their own sandbox's tree and key and the plan's trees, never another
+    sandbox's, the app's state or credentials, or its processes; where it does not, they run as before, which is said
+    at WARNING, and a hosted run refuses (``IsolationRefused``, raised here).
     """
 
     name = "local"
@@ -144,25 +132,15 @@ class LocalSandboxProvider:
         hostname: str | None = None,
         users: ProcessUsers = ProcessUsers(),
     ) -> None:
-        sealed_user, unsealed_user = users.sealed_user, users.unsealed_user
-        self._templates: dict[str, LocalTemplate] = {}
-        for template in templates:
-            if template.name in self._templates:
-                raise ValueError(f"duplicate template {template.name!r}")
-            self._templates[template.name] = template
-        self._users = {True: sealed_user, False: unsealed_user}
-        if (sealed_user or unsealed_user) and os.geteuid() != 0:
-            raise ValueError("running sandbox processes as another account needs root")
+        self._templates = {template.name: template for template in templates}
         self._launcher_python = users.launcher_python
         self.pool = GpuPool(gpus)
         self.hostname = hostname or node_name()
         self._owns_base = base_dir is None
         self._base = Path(tempfile.mkdtemp(prefix="hl-sandbox-")) if base_dir is None else base_dir
         self._base.mkdir(parents=True, exist_ok=True)
-        if sealed_user or unsealed_user:
-            self._base.chmod(0o711)  # other accounts must traverse it to reach their own directory
         self._confiner: SandboxConfiner | None = None
-        if users.plan is not None and None in (sealed_user, unsealed_user):
+        if users.plan is not None:
             try:
                 self._confiner = sandbox_confiner(users.plan, base=self._base, python=self._launcher_python)
             except BaseException:
@@ -341,11 +319,9 @@ class LocalSandboxProvider:
             for sub in ("fs/in", "fs/out", f"fs/{WORK_DIR}"):
                 (directory / sub).mkdir(parents=True)
             (directory / "private").mkdir(mode=0o700)
-            self._hand_over(directory, tpl)
             meta, platform_envs = self._platform_view(tpl, sandbox_id, directory, cards, metadata)
             plan = SandboxPlan(sandbox_id, tpl, role, directory, meta, order.envs, platform_envs, order.timeout_sec)
-            user = self._users[tpl.sealed]
-            runtime = SandboxRuntime(self._on_end, self._launcher_python, user, None if user else self._confiner)
+            runtime = SandboxRuntime(self._on_end, self._launcher_python, self._confiner)
             sandbox = LocalSandbox(plan, runtime)
             with self._cond:
                 self._live[sandbox_id] = sandbox
@@ -356,18 +332,6 @@ class LocalSandboxProvider:
                 raise SandboxUnavailable(f"could not create sandbox from {tpl.name!r}: {exc}") from exc
             raise
         return sandbox
-
-    def _hand_over(self, directory: Path, tpl: LocalTemplate) -> None:
-        """Give the sandbox's files to the account its processes run as (when one is configured).
-
-        ``private/`` stays with the provider; only a signing key is handed to the sealed account.
-        """
-        user = self._users[tpl.sealed]
-        if user is None:
-            return
-        directory.chmod(0o711)
-        for path in (directory / "fs", *(directory / "fs").iterdir()):
-            os.chown(path, *user)
 
     def _abort_build(
         self, sandbox: LocalSandbox | None, directory: Path, cards: tuple[int, ...], sandbox_id: str
@@ -406,7 +370,7 @@ class LocalSandboxProvider:
         if tpl.gpus:
             envs[ROCR_VISIBLE_DEVICES_ENV] = ",".join(str(c) for c in cards)
         if tpl.signing:
-            identity = generate_signing_identity(directory / "private", self._users[True])
+            identity = generate_signing_identity(directory / "private")
             meta[SIGNING_PUBLIC_KEY] = identity.public_key_pem
             envs["HYPERLOOM_SIGNING_KEY_FILE"] = str(identity.private_key_file)
         return meta, envs

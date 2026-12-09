@@ -16,12 +16,7 @@ from typing import Any, Callable, NamedTuple
 from TraceLens.Agent.Analysis.utils.arch_utils import _collect_arch_jsons
 
 from hyperloom_common.gpu_card import PEAK_PRECISIONS, GpuCard, session_card
-from hyperloom.common.visible_devices import (
-    HIP_LEVEL_VARS,
-    ROCR_LEVEL_VARS,
-    effective_mask_tokens,
-    parse_device_list,
-)
+from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES, effective_devices, parse_device_list
 from hyperloom.inference_optimizer.session.paths import tracelens_arch_json
 
 try:
@@ -76,24 +71,11 @@ def normalize_platform(platform: str) -> str:
     return (platform or "").strip().upper()
 
 
-def _first_mask_ids(level_vars: tuple[str, ...]) -> list[int] | None:
-    """Ids named by the first non-empty mask in ``level_vars``; a UUID mask maps to its logical positions."""
-    for var in level_vars:
-        tokens = effective_mask_tokens(os.environ.get(var))
-        if tokens:
-            return parse_device_list(tokens) or list(range(len(tokens)))
-    return None
-
-
 def list_candidate_physical_gpus() -> list[int]:
-    """List the physical GPU ids currently visible to this process."""
-    rocr_ids = _first_mask_ids(ROCR_LEVEL_VARS)
-    hip_ids = _first_mask_ids(HIP_LEVEL_VARS)
-    if rocr_ids is not None and hip_ids is not None:
-        return [rocr_ids[i] for i in hip_ids if i < len(rocr_ids)]
-    ids = rocr_ids if rocr_ids is not None else hip_ids
-    if ids is not None:
-        return ids
+    """List the physical GPU ids currently visible to this process; a UUID mask maps to its logical positions."""
+    devices = effective_devices(os.environ)
+    if devices is not None:
+        return parse_device_list(devices) or list(range(len(devices)))
     if torch is not None:
         try:
             if torch.cuda.is_available():
@@ -118,7 +100,7 @@ def single_physical_gpu_env(physical_id: int, *, base_env: dict[str, str] | None
     child is pinned at the HIP level with every ROCr-level mask cleared.
     """
     env = dict(base_env if base_env is not None else os.environ)
-    for var in (*ROCR_LEVEL_VARS, *HIP_LEVEL_VARS):
+    for var in GPU_MASK_ENV_NAMES:
         env.pop(var, None)
     env["HIP_VISIBLE_DEVICES"] = env["CUDA_VISIBLE_DEVICES"] = str(physical_id)
     return env

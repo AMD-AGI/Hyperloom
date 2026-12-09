@@ -28,7 +28,7 @@ from hyperloom.common.gain_math import (
     finite_score,
 )
 from hyperloom_common.coerce import optional_positive_float, to_float
-from hyperloom_common.env import env_flag, is_truthy
+from hyperloom_common.env import env_bool, is_truthy
 from hyperloom_common.io import safe_mtime
 from hyperloom_common.jsonio import read_json_strict
 from hyperloom.common.perf_metric import is_agentx_mode
@@ -122,7 +122,7 @@ def request_baseline_accuracy_stop(shared_state: Any, *, context: str, cause: st
 
 def require_kernel_accuracy_default() -> bool:
     """Default for the kernel-patch accuracy-KEEP gate."""
-    return env_flag("INFERENCE_OPTIMIZER_REQUIRE_KERNEL_ACCURACY", default=True)
+    return env_bool("INFERENCE_OPTIMIZER_REQUIRE_KERNEL_ACCURACY", default=True)
 
 
 def resolve_enablement_mode(shared_state: Any) -> str:
@@ -425,7 +425,7 @@ def _lm_eval_accuracy_result(workspace: Path) -> dict[str, Any]:
     for pattern in search_paths:
         result_files.extend(Path(f) for f in glob.glob(str(pattern), recursive=True))
     # Prefer a non-warmup round, but fall back to the warmup's eval rather than reporting no accuracy at all.
-    discarded_warmup_dirs = {"warmup_round", "mn_warmup"}
+    discarded_warmup_dirs = {"warmup_round"}
     measured = [p for p in result_files if discarded_warmup_dirs.isdisjoint(p.relative_to(workspace).parts)]
     result_files = measured or result_files
     if not result_files:
