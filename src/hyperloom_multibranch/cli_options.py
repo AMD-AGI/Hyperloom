@@ -13,6 +13,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from hyperloom.common.model_paths import resolve_serving_model_path
+from hyperloom.inference_optimizer.framework_registry import is_scriptable, is_supported, model_name_env
 from hyperloom.common.perf_metric import DATASET_PATH_ENV
 from hyperloom.common.url_userinfo import CREDENTIALED_URL_RE
 from hyperloom.common.workload_defaults import DEFAULT_EP
@@ -36,6 +37,7 @@ from hyperloom_multibranch.scheduling.settings import (
     KernelOptimizer,
     PlaybookMode,
     RunSettings,
+    ScriptableShape,
     Workload,
     session_early_stop,
 )
@@ -51,8 +53,10 @@ ENCODING = "utf-8"
 FILE_METAVAR = "FILE"
 #: The options ``run`` requires unless it is given ``--resume``, by their argparse names.
 RUN_REQUIRED = ("model", "framework", "gpu_type", "workload", "tp", "conc", "precision")
-#: The options an inferencex workload requires and an agentx one refuses.
+#: The options an inferencex workload requires and an agentx or scriptable one refuses.
 SEQUENCE_LENGTHS = ("isl", "osl")
+#: The concurrency of a scriptable workload: its script makes one image at a time.
+SCRIPTABLE_CONC = 1
 #: The argparse action of an option the user may give more than once, each giving one more value.
 REPEATABLE = "append"
 #: The argparse action of a switch, an option that takes no value and is on when given.
@@ -76,24 +80,25 @@ def build_parser() -> argparse.ArgumentParser:
         FINAL_ONLY_COMMAND,
         help=(
             "Emergency recovery: run FINAL and CLOSE over a session directory that ended before FINAL, a session"
-            " killed with its machine included. It rewrites that session's report, dashboard, breakdown and"
+            " killed with its machine included. It rewrites that session's report, breakdown and"
             " manifest, and exits as that session did, so a session that did not run its course still fails."
             " Refused if the session is still running, already chose in FINAL, or was written by another tree than"
             " this one."
         ),
     )
     final_only.add_argument("session_dir", type=Path, help="The session directory of the run to finish.")
-    _add_verbose_option(final_only)
+    _add_launcher_options(final_only)
     conc_sweep = commands.add_parser(
         CONC_SWEEP_COMMAND,
         help=(
-            "Sweep a closed session's root and the commit FINAL chose over the concurrencies of the base's InferenceX"
-            " recipe, measured on this machine; the points already measured are kept."
+            "Sweep a closed session's root, and the commit FINAL chose when it gained over the root, over the"
+            " concurrencies of the base's InferenceX recipe, measured on this machine; the points already measured are"
+            " kept."
         ),
     )
     conc_sweep.add_argument("session_dir", type=Path, help="The session directory of a closed run.")
     _add_conc_sweep_options(conc_sweep, concs=None, parallel=None)
-    _add_verbose_option(conc_sweep)
+    _add_launcher_options(conc_sweep)
     hosted = commands.add_parser(HOSTED_COMMAND, help="Run under a host that injects the campaign spec and its inputs.")
     hosted_commands = hosted.add_subparsers(dest="hosted_command", required=True)
     hosted_commands.add_parser(
@@ -104,18 +109,43 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _add_run_options(run: argparse.ArgumentParser) -> None:
-    resume = "Continue the session in SESSION_DIR, which ended before FINAL, on its own settings; no other option."
+    resume = "Continue the session in SESSION_DIR, which ended before FINAL, on its own settings; no option but -v and --launch-info-file."
     run.add_argument("--resume", type=Path, metavar="SESSION_DIR", help=resume)
     _add_workload_options(run)
     _add_budget_options(run)
     _add_specialist_input_options(run)
     _add_concurrency_options(run)
     _add_playbook_option(run)
-    _add_verbose_option(run)
+    _add_launcher_options(run)
 
 
-def _add_verbose_option(parser: argparse.ArgumentParser) -> None:
+#: The options that say how this process reports, not what its session is: a resume takes them beside ``--resume``.
+LAUNCHER_OPTIONS = ("verbose", "launch_info_file")
+
+
+def _add_launcher_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("-v", "--verbose", action=SWITCH, help="Log at debug level.")
+    parser.add_argument(
+        "--launch-info-file",
+        type=Path,
+        metavar="PATH",
+        help="Write the keys of the HYPERLOOM_LAUNCH stdout line to PATH as JSON, creating its parent directory.",
+    )
+
+
+def _add_scriptable_options(run: argparse.ArgumentParser) -> None:
+    """The options only a scriptable workload takes."""
+
+    run.add_argument(
+        "--xdit-model-name",
+        dest="xdit_model_name",
+        default=None,
+        help=(
+            "The name xDiT's model registry knows --model by, its Hugging Face id (e.g. black-forest-labs/FLUX.2-dev),"
+            " as for hyperloom optimize; required for a scriptable workload of --framework xdit, refused for any"
+            " other."
+        ),
+    )
 
 
 def _add_agentx_options(run: argparse.ArgumentParser) -> None:
@@ -153,8 +183,9 @@ def _add_workload_options(run: argparse.ArgumentParser) -> None:
     )
     run.add_argument("--conc", type=int, help="Concurrency of the primary operating point.")
     for name in SEQUENCE_LENGTHS:
-        run.add_argument(f"--{name}", type=int, default=None, help="Required for inferencex; refused for agentx.")
+        run.add_argument(f"--{name}", type=int, default=None, help="Required for inferencex; refused otherwise.")
     _add_agentx_options(run)
+    _add_scriptable_options(run)
     run.add_argument("--precision", help="Model precision, as hyperloom optimize spells it.")
     run.add_argument(
         "--boot-budget-sec",
@@ -258,7 +289,10 @@ def _add_concurrency_options(run: argparse.ArgumentParser) -> None:
         "--enable-conc-sweep",
         action=argparse.BooleanOptionalAction,
         default=True,
-        help="After CLOSE, sweep the root and the commit FINAL chose over the base's InferenceX recipe concurrencies.",
+        help=(
+            "After CLOSE, sweep the root, and the commit FINAL chose when it gained over the root, over the base's"
+            " InferenceX recipe concurrencies."
+        ),
     )
     _add_conc_sweep_options(run, concs=(), parallel=DEFAULT_CONC_SWEEP_PARALLEL)
     run.add_argument(
@@ -466,6 +500,8 @@ def _shape_errors(args: argparse.Namespace) -> list[str]:
     given = [name for name in SEQUENCE_LENGTHS if getattr(args, name) is not None]
     if WorkloadKind(args.workload) is WorkloadKind.AGENTX:
         return [f"--{name} is not taken by an agentx workload, whose trace fixes its requests" for name in given]
+    if WorkloadKind(args.workload) is WorkloadKind.SCRIPTABLE:
+        return [f"--{name} is not taken by a scriptable workload, whose script fixes what it makes" for name in given]
     missing = [f"--{name} is required for an inferencex workload" for name in SEQUENCE_LENGTHS if name not in given]
     return missing or _positive(args, SEQUENCE_LENGTHS)
 
@@ -474,11 +510,36 @@ def _agentx_only_errors(args: argparse.Namespace) -> list[str]:
     given = [name for name in ("agentx_duration_sec", "agentx_objective") if getattr(args, name) is not None]
     if WorkloadKind(args.workload) is WorkloadKind.INFERENCEX:
         return [f"--{name.replace('_', '-')} is not taken by an inferencex workload" for name in given]
+    if WorkloadKind(args.workload) is WorkloadKind.SCRIPTABLE:
+        return [f"--{name.replace('_', '-')} is not taken by a scriptable workload" for name in given]
     return _positive(args, tuple(name for name in given if name != "agentx_objective"))
 
 
+def _scriptable_errors(args: argparse.Namespace) -> list[str]:
+    """What a scriptable workload's options say wrong, or any other's that only a scriptable one takes: its script
+    makes one image at a time and launches no server, so it takes no launch file, agent or concurrency sweep."""
+
+    if WorkloadKind(args.workload) is not WorkloadKind.SCRIPTABLE:
+        runs_script = f"--framework {args.framework} runs a script: give --workload scriptable"
+        checks = (
+            (not is_scriptable(args.framework), runs_script),
+            (not args.xdit_model_name, "--xdit-model-name is taken by a scriptable workload only"),
+        )
+    else:
+        ships = is_supported(args.framework) and model_name_env(args.framework) is not None
+        checks = (
+            (ships, f"--framework {args.framework} ships no script a scriptable workload runs; xdit does"),
+            (bool(args.xdit_model_name), "--xdit-model-name is required for a scriptable workload"),
+            (args.conc == SCRIPTABLE_CONC, f"--conc must be {SCRIPTABLE_CONC} for a scriptable workload"),
+            (not args.reference_script, "--reference-script is a server launch; a scriptable workload launches none"),
+            (not args.conc_sweep_concs, "--conc-sweep-concs are a server's; a scriptable workload serves none"),
+            (not args.agents, "--autonomous-agent is served the session's server; a scriptable workload launches none"),
+        )
+    return [message for holds, message in checks if not holds]
+
+
 def _workload_shape(args: argparse.Namespace) -> InferenceXShape | None:
-    if WorkloadKind(args.workload) is WorkloadKind.AGENTX:
+    if WorkloadKind(args.workload) is not WorkloadKind.INFERENCEX:
         return None
     from hyperloom.inference_optimizer.cli.launch_shape import resolve_run_max_model_len
 
@@ -656,7 +717,7 @@ def settings_from(
     if missing:
         raise ValueError(f"the following arguments are required: {', '.join(missing)}")
     sizes = tuple(name for name in ("tp", "ep", "conc") if getattr(args, name) is not None)
-    errors = _shape_errors(args) + _agentx_only_errors(args) + _positive(args, sizes)
+    errors = _shape_errors(args) + _agentx_only_errors(args) + _scriptable_errors(args) + _positive(args, sizes)
     errors += _limit_errors(args)
     if errors:
         raise ValueError("; ".join(errors))
@@ -674,6 +735,7 @@ def settings_from(
         args.agentx_duration_sec,
         AgentXObjective(args.agentx_objective or DEFAULT_AGENTX_OBJECTIVE),
         args.boot_budget_sec,
+        ScriptableShape(args.xdit_model_name) if WorkloadKind(args.workload) is WorkloadKind.SCRIPTABLE else None,
     )
     caps = RosterCaps(args.max_branches, parallel if args.max_k_per_branch is None else args.max_k_per_branch, parallel)
     prompts, agents = args.specialist_prompts or [], args.agents or []
@@ -788,10 +850,9 @@ def refuse_options_beside_resume(args: argparse.Namespace) -> None:
     defaults = argparse.ArgumentParser()
     _add_run_options(defaults)
     unset = vars(defaults.parse_args([]))
-    if given := [
-        name for name, value in unset.items() if name not in ("resume", "verbose") and getattr(args, name) != value
-    ]:
-        raise ValueError(f"--resume takes the session's own settings and no other option; given: {', '.join(given)}")
+    beside = ("resume", *LAUNCHER_OPTIONS)
+    if given := [name for name, value in unset.items() if name not in beside and getattr(args, name) != value]:
+        raise ValueError(f"--resume takes no option but -v and --launch-info-file; given: {', '.join(given)}")
 
 
 __all__ = [

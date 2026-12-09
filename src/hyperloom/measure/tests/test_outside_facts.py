@@ -133,7 +133,7 @@ _PROBE = textwrap.dedent(
         elif isinstance(value, tuple):
             setattr(o, name, tuple(f"{name}_{i}" for i in range(len(value))))
 
-    from hyperloom.common import aiter_layout, env_safety, failure_signature, visible_devices
+    from hyperloom.common import aiter_layout, env_safety, failure_signature
     from hyperloom.common.benchmark_config import BenchmarkPoint
     from hyperloom.measure import compile as compiled
     from hyperloom.measure import agentx_requests, eval_context, farm, hosted_spec, local, log_causes, points, surface
@@ -141,7 +141,7 @@ _PROBE = textwrap.dedent(
     from hyperloom.measure.runner import run
     from hyperloom.sandbox import card_occupancy, templates
     from hyperloom_multibranch.toolbox import acceptance, hosted_executor, mcp_tools
-    from hyperloom_multibranch.toolbox.tools import tracelens_report
+    from hyperloom_multibranch.toolbox.tools import trace
 
     out = {
         "signature": [pattern.pattern for rule in failure_signature._RULES for pattern in rule.patterns],
@@ -155,10 +155,9 @@ _PROBE = textwrap.dedent(
         "context": [eval_context.EVAL_CONTEXT_ENV, eval_context.CONTEXT_FLAGS],
         "reason": acceptance.ONLINE_TUNING_REASON,
         "tool": mcp_tools._PUT_KERNEL_ARTIFACT["properties"]["env"]["description"],
-        "hints": [tracelens_report.SPLIT_HINTS, tracelens_report.WORKLOAD_HINTS],
+        "hints": [trace.WORKLOAD_HINTS],
         "blocked": sorted(env_safety.BLOCKED_EXTERNAL_ENV_NAMES),
         "reserved": sorted(templates.RESERVED_ENV_NAMES),
-        "rocr": visible_devices.ROCR_LEVEL_VARS[0],
         "gpus": hosted_spec.gpu_count_of(BenchmarkPoint.from_document({"benchmark": {"envs": {"ENV_TP": "4"}}})),
         "concurrency": hosted_executor._concurrency_in("benchmark: {envs: {ENV_CONC: 7}}"),
         "visible": run._visible({"ROCR_VISIBLE_DEVICES_ENV": "0,2"}),
@@ -220,18 +219,13 @@ def test_log_markers_are_read_from_the_owner_by_both_log_readers(probe: dict[str
         assert [name for name in shared if name not in text] == [], table
     assert "TRANSFORMERS_UNKNOWN_ARCHITECTURE" in "\n".join(probe["signature"])
     assert "TRANSFORMERS_DOES_NOT_RECOGNIZE" in "\n".join(probe["signature"])
+    assert "TORCH_MEMORY_SNAPSHOT_FRAME" in probe["causes"], "the cause reader finds the profiler's snapshot dump"
 
 
 def test_image_layout_is_read_from_the_owner(probe: dict[str, Any]) -> None:
-    """The image's workspace and aiter's default tables are read from the owner."""
-    assert probe["configs"] == "SGLANG_IMAGE_AITER_CONFIGS"
+    """The image's workspace is read from the owner, and aiter's default tables (below) sit in it."""
     assert probe["compile"][0][0] == "SGLANG_IMAGE_WORKSPACE"
     assert outside_facts.SGLANG_IMAGE_AITER_CONFIGS.startswith(outside_facts.SGLANG_IMAGE_WORKSPACE + "/")
-
-
-def test_context_flags_are_read_from_the_owner(probe: dict[str, Any]) -> None:
-    """The flags that set the served context, and the point variable the evaluation's length comes from."""
-    assert probe["context"] == ["ENV_MAX_MODEL_LEN", ["CONTEXT_LENGTH_FLAGS_0", "CONTEXT_LENGTH_FLAGS_1"]]
 
 
 def test_tunableop_names_are_read_from_the_owner(probe: dict[str, Any]) -> None:
@@ -242,41 +236,43 @@ def test_tunableop_names_are_read_from_the_owner(probe: dict[str, Any]) -> None:
     assert probe["compile"][1] == ["TUNABLEOP_TABLE_ENV"]
 
 
-def test_inferencex_env_names_are_read_from_the_owner(probe: dict[str, Any]) -> None:
-    """InferenceX's variables: surface, points, local backend, splitter hints, block list, GPU and load readers."""
-    surface = probe["surface"]
-    assert surface[0] == [
-        "ENV_ISL",
-        "ENV_OSL",
-        "ENV_RANDOM_RANGE_RATIO",
-        "ENV_EVAL_TASKS",
-        "ENV_EVAL_LIMIT",
-        "ENV_EVAL_TOKENIZED_REQUESTS",
-    ]
-    assert surface[1:] == [["ENV_NUM_PROMPTS", "ENV_NUM_WARMUPS"], ["ENV_CONC", "ENV_RUN_EVAL"]]
-    assert probe["points"] == [
-        ["ENV_TP", "ENV_EP", "ENV_ISL", "ENV_RANDOM_RANGE_RATIO", "ENV_MAX_MODEL_LEN"],
-        ["envs.ENV_OSL"],
-    ]
-    assert probe["local"] == [["ENV_NUM_PROMPTS", "ENV_RUN_EVAL"], ["ENV_RUN_EVAL"], ["ENV_EVAL_ONLY", "ENV_RUN_EVAL"]]
-    assert [hint[2] for hint in probe["hints"][1]] == ["ENV_CONC", "ENV_OSL", "ENV_RANDOM_RANGE_RATIO", "ENV_ISL"]
+def test_inferencex_env_names_are_read_from_the_owner_by_the_workload_hints_and_the_block_list(
+    probe: dict[str, Any],
+) -> None:
+    assert [hint[1] for hint in probe["hints"][0]] == ["ENV_CONC", "ENV_ISL", "ENV_OSL"]
     assert {"ENV_TP", "ENV_EP", "ENV_CONC", "ENV_ISL", "ENV_OSL", "ENV_MAX_MODEL_LEN", "ENV_RUN_EVAL"} <= set(
         probe["blocked"]
     )
-    assert probe["gpus"] == 4
-    assert probe["concurrency"] == 7
+    assert "ROCR_VISIBLE_DEVICES_ENV" in probe["reserved"], "the ROCR mask's name in the sandbox's reserved names"
 
 
-def test_rocr_mask_name_is_read_from_the_owner(probe: dict[str, Any]) -> None:
-    """The ROCR mask's name in the sandbox's reserved names, the mask chain and the runner's reader."""
-    assert "ROCR_VISIBLE_DEVICES_ENV" in probe["reserved"]
-    assert probe["rocr"] == "ROCR_VISIBLE_DEVICES_ENV"
-    assert probe["visible"] == [0, 2]
-
-
-def test_the_kernels_process_list_is_read_where_the_owner_says_it_is(probe: dict[str, Any]) -> None:
-    """The card-occupancy probe finds the GPU processes by the owner's names and tells its namespace by the owner's link."""
-    assert probe["kfd"] == [
+#: What each reader reads, keyed as ``_PROBE`` reports it, every owned value replaced by its own name.
+_READ = {
+    # aiter's default tables in the image.
+    "configs": "SGLANG_IMAGE_AITER_CONFIGS",
+    # The flags that set the served context, and the point variable the evaluation's length comes from.
+    "context": ["ENV_MAX_MODEL_LEN", ["CONTEXT_LENGTH_FLAGS_0", "CONTEXT_LENGTH_FLAGS_1"]],
+    # InferenceX's variables: surface, points, local backend, GPU and load readers.
+    "surface": [
+        [
+            "ENV_ISL",
+            "ENV_OSL",
+            "ENV_RANDOM_RANGE_RATIO",
+            "ENV_EVAL_TASKS",
+            "ENV_EVAL_LIMIT",
+            "ENV_EVAL_TOKENIZED_REQUESTS",
+        ],
+        ["ENV_NUM_PROMPTS", "ENV_NUM_WARMUPS"],
+        ["ENV_CONC", "ENV_RUN_EVAL"],
+    ],
+    "points": [["ENV_TP", "ENV_EP", "ENV_ISL", "ENV_RANDOM_RANGE_RATIO", "ENV_MAX_MODEL_LEN"], ["envs.ENV_OSL"]],
+    "local": [["ENV_NUM_PROMPTS", "ENV_RUN_EVAL"], ["ENV_RUN_EVAL"], ["ENV_EVAL_ONLY", "ENV_RUN_EVAL"]],
+    "gpus": 4,
+    "concurrency": 7,
+    # The ROCR mask's name in the runner's reader.
+    "visible": [0, 2],
+    # The card-occupancy probe finds the GPU processes by the owner's names and tells its namespace by the owner's link.
+    "kfd": [
         "KFD_ROOT",
         "KFD_PROCESSES",
         "KFD_NODES",
@@ -286,26 +282,22 @@ def test_the_kernels_process_list_is_read_where_the_owner_says_it_is(probe: dict
         "KFD_VRAM_PREFIX",
         "PID_NAMESPACE_LINK",
         "INITIAL_PID_NAMESPACE",
-    ]
-
-
-def test_aiperf_export_names_are_read_from_the_owner(probe: dict[str, Any]) -> None:
-    """The per-request export of an AgentX round is looked for where the owner says the replay client writes it."""
-    assert probe["export"] == [
-        "AIPERF_EXPORT_DIR/AIPERF_EXPORT_FILE",
-        "*/AIPERF_EXPORT_DIR/AIPERF_EXPORT_FILE",
-    ]
-
-
-def test_aiter_meta_directory_names_are_read_from_the_owner(probe: dict[str, Any]) -> None:
-    """The farm names the variable and the directories, and the module reader the install mode it resolves."""
-    assert probe["meta"] == [
+    ],
+    # The per-request export of an AgentX round is looked for where the owner says the replay client writes it.
+    "export": ["AIPERF_EXPORT_DIR/AIPERF_EXPORT_FILE", "*/AIPERF_EXPORT_DIR/AIPERF_EXPORT_FILE"],
+    # The farm names the variable and the directories, and the module reader the install mode it resolves.
+    "meta": [
         "AITER_META_DIR_ENV",
         "AITER_META_MARKER_DIR",
         "AITER_META_WHEEL_DIR",
         "AITER_INSTALL_MODE_FILE",
         "AITER_DEVELOP_MODE",
-    ]
+    ],
+}
+
+
+def test_each_reader_reads_the_owners_value(probe: dict[str, Any]) -> None:
+    assert {key: probe[key] for key in _READ} == _READ
 
 
 def _entries(node: Any, key: str) -> list[Any]:
@@ -343,8 +335,3 @@ def test_the_sglang_profile_yaml_holds_the_owners_symbolizer_setting() -> None:
         if values:
             holders[path.name] = values
     assert holders == {"profile_sglang.yaml": [outside_facts.TORCH_SYMBOLIZE_BY_LOADER]}
-
-
-def test_the_snapshot_frame_is_read_from_the_owner(probe: dict[str, Any]) -> None:
-    """The cause reader finds the profiler's snapshot dump by the owner's pattern."""
-    assert "TORCH_MEMORY_SNAPSHOT_FRAME" in probe["causes"]

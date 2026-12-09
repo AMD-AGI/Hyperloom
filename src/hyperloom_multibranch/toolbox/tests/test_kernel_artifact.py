@@ -34,7 +34,12 @@ from hyperloom_multibranch.contracts.toolbox import REJECTION_CODES, RequestReje
 from hyperloom_multibranch.toolbox import kernel_artifacts, mcp_tools
 from hyperloom_multibranch.toolbox.kernel_artifacts import mint_kernel_artifact
 from hyperloom_multibranch.toolbox.planner import HostedPlanner
-from hyperloom_multibranch.toolbox.tests.integration_inputs import IMAGE, baseline_recipe, set_workload_environment
+from hyperloom_multibranch.toolbox.tests.integration_inputs import (
+    IMAGE,
+    WORKLOAD_SHAPE,
+    baseline_recipe,
+    set_workload_environment,
+)
 from hyperloom_multibranch.toolbox.tests.integration_rig import Specialist, Stack, Variant, build_stack
 from hyperloom_multibranch.toolbox.tests.test_integration_cpu import _fake_runner_command
 
@@ -70,7 +75,11 @@ class ReportingPlanner:
 def _variant(root: Path) -> Variant:
     spec = spec_context(root, image_ref="local", image_digest=IMAGE)
     canonical = default_canonical(
-        root / "canonical", primary_concurrency=4, config_path=default_baseline_config(), model_path=str(root / "model")
+        root / "canonical",
+        primary_concurrency=4,
+        config_path=default_baseline_config(),
+        model_path=str(root / "model"),
+        shape=WORKLOAD_SHAPE,
     )
     return Variant(
         (0,),

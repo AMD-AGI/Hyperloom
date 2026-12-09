@@ -88,21 +88,6 @@ def test_parse_eval_results_ignores_discarded_warmup_round(tmp_path):
     assert "warmup_round" not in (out.get("source_file") or "")
 
 
-def test_parse_eval_results_ignores_discarded_mn_warmup_round(tmp_path):
-    slot = tmp_path / "baseline"
-    _write_results_score(
-        slot / "eval_processed" / "Qwen__model" / "results_2026-07-15T10-00-00.000000.json",
-        0.90,
-    )
-    _write_results_score(
-        slot / "mn_warmup" / "eval_output" / "Qwen__model" / "results_2026-07-15T09-00-00.000000.json",
-        0.50,
-    )
-    out = parse_eval_results(slot, framework="vllm")
-    assert out.get("accuracy") == pytest.approx(0.90)
-    assert "mn_warmup" not in (out.get("source_file") or "")
-
-
 def test_parse_eval_results_keeps_results_when_root_is_warmup_slot(tmp_path):
     """The warmup filter is workspace-relative, not absolute: a parse rooted AT a ``warmup_round`` slot (the baseline warmup round parses its own ``RESULT_DIR == .../warmup_round``) must still find its own results."""
     warm_slot = tmp_path / "warmup_round"

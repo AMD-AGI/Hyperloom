@@ -22,12 +22,17 @@ own chat.completions unprojected and come back a 400.
 
 The ordering is meaningful: an index is the level's rank, so a call site that
 caps a session can compare what it allows against what the deployment asked
-for. Nothing here talks to a provider -- this module is a name list, so both
-components can import it without importing a transport.
+for. Nothing here talks to a provider -- this module is a name list and the one
+reader of the operator's setting, so both components can import it without
+importing a transport.
 """
 
 from __future__ import annotations
 
+import os
+from collections.abc import Mapping
+
+from hyperloom_common.env import EnvValueError
 
 #: Accepted levels, cheapest first. Index is rank.
 REASONING_EFFORT_LEVELS: tuple[str, ...] = ("low", "medium", "high", "xhigh", "max")
@@ -48,6 +53,33 @@ def normalize_reasoning_effort(value: str | None) -> str:
     """
     name = (value or "").strip().lower()
     return name if name in REASONING_EFFORT_RANK else ""
+
+
+#: The effort the operator sets for every component.
+REASONING_EFFORT_ENV = "HYPERLOOM_REASONING_EFFORT"
+
+
+def resolve_reasoning_effort(
+    env: Mapping[str, str] | None = None, *, override_env: str = "", default: str = DEFAULT_REASONING_EFFORT
+) -> str:
+    """Return the level ``override_env``, else :data:`REASONING_EFFORT_ENV`, names, else ``default``.
+
+    Raises:
+        EnvValueError: When the first of them that is set names no level: a typo stops the run rather than running it
+            at a depth nobody asked for.
+    """
+    source = env if env is not None else os.environ
+    for name in (override_env, REASONING_EFFORT_ENV):
+        raw = (source.get(name) or "").strip() if name else ""
+        if not raw:
+            continue
+        effort = normalize_reasoning_effort(raw)
+        if not effort:
+            raise EnvValueError(
+                f"{name}={raw!r} is not a reasoning effort; expected one of {', '.join(REASONING_EFFORT_LEVELS)}"
+            )
+        return effort
+    return default
 
 
 #: Levels an OpenAI-compatible gateway cannot be told by name, and the level it

@@ -204,7 +204,7 @@ def require_own_ledger(session_dir: Path, state: Mapping[str, Any]) -> None:
     """Refuse the resume of a credential session that has run before when there is no coordinator database for this
     account to inspect: not its own ledger (it is below the container's ``TMPDIR`` unless ``HYPERLOOM_LEDGER_DIR`` keeps
     it, so a new container has none, and another account's is its own). The earlier legs' leases and tasks cannot be
-    read, so work they left running (remote workers, servers on other nodes) would go unseen, which the guard exists to
+    read, so work they left running (remote workers or orphan servers) would go unseen, which the guard exists to
     prevent.
 
     A session is a credential session when the pins hold a credential now, or an earlier leg held one and ran on a ledger

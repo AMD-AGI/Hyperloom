@@ -21,7 +21,6 @@ and records the failure is read from are kept, cut to their end if they alone ar
 
 from __future__ import annotations
 
-import gzip
 import json
 import os
 import re
@@ -30,6 +29,7 @@ from pathlib import Path
 
 from hyperloom.measure.live_log import LIVE_LOGS
 from hyperloom.measure.profile_traces import PROFILE_DIR, is_trace_file
+from hyperloom.measure.runner.aiperf_gzip import GZIP_SUFFIX, gzip_in_place
 from hyperloom.measure.runner.rounds import ROUNDS_FILE
 from inference_suite.contracts.layout import REPORT_FILE, SERVER_LOG, RunLayout
 
@@ -43,7 +43,6 @@ _FAILURE_LOGS = frozenset({SERVER_LOG, *LIVE_LOGS, _LAYOUT.client_stderr.name, _
 _FAILURE_RECORDS = frozenset({REPORT_FILE, ROUNDS_FILE})
 #: The record of what was done to fit the traces, below the output directory (not a trace: its name ends otherwise).
 TRACE_FIT_FILE = "trace_fit.record"
-_GZIP_SUFFIX = ".gz"
 #: A rank a trace file's name states: sglang names them ``<id>-TP-<rank>[-DP-<rank>][-EP-<rank>]...``.
 _RANK = re.compile(r"-(?:TP|DP|EP|PP|RANK)-(\d+)", re.IGNORECASE)
 
@@ -126,13 +125,10 @@ def _compress(profile: Path) -> list[str]:
     """Gzip every uncompressed trace below ``profile`` in place; the relative paths of those compressed."""
     done = []
     for path in sorted(_regular_files(profile)):
-        if not is_trace_file(path.name) or path.name.endswith(_GZIP_SUFFIX):
+        if not is_trace_file(path.name) or path.name.endswith(GZIP_SUFFIX):
             continue
-        target = path.with_name(path.name + _GZIP_SUFFIX)
-        with path.open("rb") as source, gzip.open(target, "wb", compresslevel=6) as sink:
-            shutil.copyfileobj(source, sink, length=1 << 20)
-        path.unlink()
-        done.append(str(path.relative_to(profile)))
+        if gzip_in_place(path):
+            done.append(str(path.relative_to(profile)))
     return done
 
 

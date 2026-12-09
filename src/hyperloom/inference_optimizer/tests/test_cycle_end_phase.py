@@ -5,13 +5,11 @@
 
 from __future__ import annotations
 
-import asyncio
 from copy import deepcopy
 from datetime import datetime, timezone
 import json
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -273,7 +271,7 @@ async def test_stack_validation_incomplete_revert_becomes_failed(
     monkeypatch,
     revert_status,
 ):
-    """An incomplete inner revert means the patch may still be on a remote pod."""
+    """An incomplete inner revert means the patch may still be on disk."""
     c = _stack_validation_coordinator(tmp_path)
     stack = _ledger_rows(c, ["k001", "k004"])
     _patch_stack_validation_internals(monkeypatch, new_tput=109.0, revert_status=revert_status)
@@ -467,7 +465,6 @@ async def test_stack_validation_preserves_actual_measurement(
         monkeypatch.setenv("HYPERLOOM_PERF_METRIC", "output_throughput")
     monkeypatch.delenv("HYPERLOOM_ALLOW_UNVERIFIED_SUBMISSION", raising=False)
     monkeypatch.setenv("HYPERLOOM_PERF_NOISE_PCT", "5")
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_NODES", "1")
     for module in (akp, patch_restore):
         monkeypatch.setattr(module, "clear_python_kernel_caches", lambda target: {"status": "skipped"})
     c = _stack_validation_coordinator(tmp_path)
@@ -928,7 +925,7 @@ async def test_stack_validation_keep_partial_finalize_requires_recovery(
     monkeypatch.setattr(
         kernel_agent_tool,
         "_maybe_finalize_kernel_patch",
-        lambda apply_result: {"status": "partial", "issues": [{"kind": "multinode_finalize"}]},
+        lambda apply_result: {"status": "partial", "issues": [{"kind": "finalize_incomplete"}]},
     )
     monkeypatch.setattr(
         kernel_agent_tool,
@@ -1003,7 +1000,7 @@ async def test_integrate_handler_revert_partial_becomes_failed(
     monkeypatch.setattr(
         integrate_outcomes,
         "_maybe_revert_kernel_patch",
-        lambda apply_result: {"status": "partial", "reason": "mn_revert_failed"},
+        lambda apply_result: {"status": "partial", "reason": "revert_incomplete"},
     )
     monkeypatch.setattr(
         integrate_outcomes,
@@ -1775,46 +1772,12 @@ async def test_a_settled_session_does_not_pay_the_stack_recovery(tmp_path: Path,
     assert report["fixes"] == []
 
 
-def test_close_neither_rebenches_nor_profiles_a_tree_it_refused_to_trust():
-    """CLOSE re-benches an unvalidated stack and runs a post-opt roofline on the live tree.
-
-    Under this stop reason that tree is the one the halt declared untrustworthy.
-    """
+def test_close_does_not_rebench_a_tree_it_refused_to_trust():
+    """CLOSE re-benches an unvalidated stack on the live tree; under this stop reason that tree is untrustworthy."""
     from hyperloom.inference_optimizer.breakdown.stop_reasons import PATCH_RECOVERY_INCOMPLETE_STOP_REASON
     from hyperloom.orchestrator.phases import close as close_phase
 
     assert PATCH_RECOVERY_INCOMPLETE_STOP_REASON in close_phase._NO_REVALIDATION_STOP_REASONS
-
-    seen: list[str] = []
-
-    async def _enqueue(**_kw):
-        seen.append("enqueued")
-        return
-
-    phase = close_phase.ClosePhase.__new__(close_phase.ClosePhase)
-    object.__setattr__(
-        phase,
-        "_coord",
-        SimpleNamespace(
-            shared_state=SimpleNamespace(
-                closing_phase=False,
-                stop_reason=PATCH_RECOVERY_INCOMPLETE_STOP_REASON,
-                optimization_stack=[{"action": "integrate"}],
-                phase_history=[],
-                save=lambda _: None,
-            ),
-            session_dir=None,
-            phase_prelude=SimpleNamespace(
-                internal_analysis_kind=lambda: seen.append("analysis_kind") or "roofline",
-                enqueue_internal_analysis_task=_enqueue,
-            ),
-        ),
-    )
-
-    asyncio.run(phase._maybe_run_close_post_opt_roofline())
-
-    assert seen == []
-    assert not any("roofline" in str(s) for s in seen)
 
 
 def test_a_revert_that_already_completed_is_not_run_again(tmp_path: Path):

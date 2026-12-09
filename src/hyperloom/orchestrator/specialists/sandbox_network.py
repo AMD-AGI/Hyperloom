@@ -38,6 +38,8 @@ from urllib.parse import unquote, urlsplit
 
 from hyperloom_common.env import is_truthy
 from hyperloom_common.fs_utils import read_bytes_nofollow
+from hyperloom_common.llm.llm_config import DEFAULT_ANTHROPIC_BASE_URL, DEFAULT_OPENAI_BASE_URL
+from hyperloom_common.proxy_names import PROXY_ENV_NAMES
 
 log = logging.getLogger(__name__)
 
@@ -63,7 +65,7 @@ _AWS_REGION = re.compile(r"[a-z]{2}(?:-[a-z]+)+-\d+")
 _AWS_REGIONAL_HOSTS = ("bedrock-runtime", "sts", "portal.sso", "oidc")
 _AWS_GLOBAL_STS = "https://sts.amazonaws.com"
 #: Each provider's API host, reached when the launch names no base URL of its own for it.
-_DEFAULT_APIS = {"ANTHROPIC_BASE_URL": "https://api.anthropic.com", "OPENAI_BASE_URL": "https://api.openai.com"}
+_DEFAULT_APIS = {"ANTHROPIC_BASE_URL": DEFAULT_ANTHROPIC_BASE_URL, "OPENAI_BASE_URL": DEFAULT_OPENAI_BASE_URL}
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 _HEAD_LIMIT = 64 * 1024
 _HEAD_TIMEOUT_SEC = 30.0
@@ -74,11 +76,9 @@ _HEAD_CODEC = "latin-1"
 _TEXT_CODEC = "utf-8"
 _FIRST_UNPRIVILEGED_PORT = 1024
 _ESTABLISHED = b"HTTP/1.1 200 Connection established\r\n\r\n"
-#: The app's proxy settings the bridge goes through; nothing else of the launch's environment is kept.
-_PROXY_VARIABLES = ("HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY")
 #: Taken from the sandbox's environment: the relay names its own proxy, and the app's (with any login in its URL)
 #: would show in the relay's ``/proc/<pid>/environ``, which the agent reads.
-SANDBOX_DROPPED = (*_PROXY_VARIABLES, "ALL_PROXY", "https_proxy", "http_proxy", "no_proxy", "all_proxy")
+SANDBOX_DROPPED = (*PROXY_ENV_NAMES, "ALL_PROXY", "all_proxy")
 
 #: Run inside the sandbox as ``python -I -S -c RELAY SPEC CMD...``: listen on the sandbox's loopback for each
 #: forwarded port (``127.0.0.1``, and ``::1`` where it has one; one it cannot bind, below 1024 without the
@@ -404,11 +404,16 @@ class _Upstream:
     authorization: bytes = b""
 
 
+def _proxy_setting(env: Mapping[str, str], name: str) -> str:
+    """``env``'s value of proxy setting ``name``: the upper-case spelling, else the lower-case one a host may set alone."""
+    return env.get(name) or env.get(name.lower()) or ""
+
+
 def _upstream(env: Mapping[str, str], target: tuple[str, int], connect: bool) -> _Upstream | None:
     """The proxy ``env`` routes a request for ``target`` through (``HTTPS_PROXY`` for a tunnel, ``HTTP_PROXY`` for
     plain HTTP), unless ``NO_PROXY`` exempts the host; ``None``: connect directly."""
-    url = env.get("HTTPS_PROXY" if connect else "HTTP_PROXY") or ""
-    if not url or urllib.request.proxy_bypass_environment(target[0], {"no": env.get("NO_PROXY", "")}):
+    url = _proxy_setting(env, "HTTPS_PROXY" if connect else "HTTP_PROXY")
+    if not url or urllib.request.proxy_bypass_environment(target[0], {"no": _proxy_setting(env, "NO_PROXY")}):
         return None
     parts = urlsplit(url if "://" in url else f"http://{url}")
     try:
@@ -435,7 +440,8 @@ class NetworkBridge:
         self.reach = reach
         self.directory = directory
         self.inside = inside
-        self._env = {name: env[name] for name in _PROXY_VARIABLES if env.get(name)}
+        # The app's proxy settings the bridge goes through; nothing else of the launch's environment is kept.
+        self._env = {name: env[name] for name in PROXY_ENV_NAMES if env.get(name)}
         self._listeners: list[socket.socket] = []
         self._open: set[socket.socket] = set()
         self._lock = threading.Lock()

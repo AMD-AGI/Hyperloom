@@ -9,12 +9,12 @@ import subprocess
 
 import pytest
 
+from hyperloom_common.gpu_card import canon_arch
 from kernelforge.kernel_backends.constants import KERNEL_BACKENDS
 from kernelforge.utils.gpu_arch import (
     CDNA_OCCUPANCY,
     Profiler,
     arch_profile,
-    canon_arch,
     canonical_gpu_type,
     detect_arch,
 )

@@ -40,6 +40,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from hyperloom_common.env import env_float
 from hyperloom.common.benchmark_config import BenchmarkPoint
 
 log = logging.getLogger(__name__)
@@ -72,11 +73,7 @@ def reuse_enabled() -> bool:
 
 
 def _max_age_sec() -> float:
-    try:
-        days = float(os.environ.get(ENV_MAX_AGE_DAYS, DEFAULT_MAX_AGE_DAYS))
-    except (TypeError, ValueError):
-        days = DEFAULT_MAX_AGE_DAYS
-    return max(0.0, days) * 86400.0
+    return max(0.0, env_float(ENV_MAX_AGE_DAYS, DEFAULT_MAX_AGE_DAYS)) * 86400.0
 
 
 def runtime_identity(stack_meta: dict[str, Any] | None, framework: str) -> dict[str, str]:

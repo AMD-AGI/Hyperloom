@@ -20,6 +20,11 @@ if TYPE_CHECKING:
     from hyperloom_multibranch.specialist.agent_session import AgentCommand
 
 
+#: The protocols a single question is asked over: Anthropic Messages, and OpenAI chat completions on the gateway the
+#: process's environment configures.
+MESSAGES, CHAT_COMPLETIONS = "messages", "chat_completions"
+
+
 class BackendUnavailable(RuntimeError):
     """This machine cannot run a backend's CLI, or cannot reach its model; the message says what it lacks."""
 
@@ -27,11 +32,12 @@ class BackendUnavailable(RuntimeError):
 @dataclass(frozen=True)
 class SingleCall:
     """Where a backend sends the questions of a session that take one reply each (the judge's, the patch resolver's,
-    the fix critic's and the playbook author's): the model they run on, and the Anthropic-side variables the Messages
-    request is made with, ``None`` for the process's own."""
+    the fix critic's and the playbook author's): the model they run on, the Anthropic-side variables the Messages
+    request is made with, ``None`` for the process's own, and the protocol they are asked over."""
 
     model: str
     env: Mapping[str, str] | None = None
+    protocol: str = MESSAGES
 
 
 class AgentBackend(LaunchBackend):
@@ -40,8 +46,6 @@ class AgentBackend(LaunchBackend):
 
     #: The name the backend is selected by, which is also its program's.
     name: ClassVar[str]
-    #: Whether one CLI takes message after message on its stdin.
-    interactive: ClassVar[bool] = True
     #: The operator's variables that reach the CLI besides the allowlisted ones.
     operator_env: ClassVar[tuple[str, ...]] = ()
     #: The variables the CLI reads its prompt-cache TTL from.
@@ -91,4 +95,4 @@ class AgentBackend(LaunchBackend):
         configures nothing the backend can tell will serve them."""
 
 
-__all__ = ["AgentBackend", "BackendUnavailable", "SingleCall"]
+__all__ = ["CHAT_COMPLETIONS", "MESSAGES", "AgentBackend", "BackendUnavailable", "SingleCall"]

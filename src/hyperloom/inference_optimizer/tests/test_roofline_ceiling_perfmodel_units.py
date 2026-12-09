@@ -21,21 +21,6 @@ from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, MI355X_CARD, pub
 R9700_CARD = GpuCard("AMD Radeon AI PRO R9700", "7551", "gfx1201", 64, 32624, 640.0, 2920)
 
 
-@pytest.fixture(autouse=True)
-def _empty_tracelens_checkout(monkeypatch, tmp_path_factory):
-    """A TraceLens checkout with no arch JSON, so a peak is measured only where a test plants one."""
-    monkeypatch.setenv("TRACELENS_ROOT", str(tmp_path_factory.mktemp("tracelens")))
-
-
-def _plant_arch_json(monkeypatch, root: Path, name: str, max_achievable_tflops: dict) -> None:
-    """Make ``root`` the TraceLens checkout, its arch dir holding ``<name>.json`` with these measured peaks."""
-    arch_dir = root / "TraceLens" / "Agent" / "Analysis" / "utils" / "arch"
-    arch_dir.mkdir(parents=True, exist_ok=True)
-    spec = {"name": name, "mem_bw_gbps": 6000, "max_achievable_tflops": max_achievable_tflops}
-    (arch_dir / f"{name}.json").write_text(json.dumps(spec), encoding="utf-8")
-    monkeypatch.setenv("TRACELENS_ROOT", str(root))
-
-
 # ---- op formulas ----
 
 
@@ -115,13 +100,11 @@ def _dense_meta(**over) -> rmm.ModelMeta:
 
 
 def _perfmodel(meta=None, **over):
-    kw = dict(card=MI325X_CARD, platform="mi325x", num_gpus=1, precision_tag="bf16", concurrency=8, isl=128, osl=64)
+    kw = dict(card=MI325X_CARD, num_gpus=1, precision_tag="bf16", concurrency=8, isl=128, osl=64)
     kw.update(over)
     return rc.compute_roofline_from_perfmodel(
         meta=meta or _dense_meta(),
-        target=rc.ComputeTarget(
-            card=kw["card"], platform=kw["platform"], num_gpus=kw["num_gpus"], precision_tag=kw["precision_tag"]
-        ),
+        target=rc.ComputeTarget(card=kw["card"], num_gpus=kw["num_gpus"], precision_tag=kw["precision_tag"]),
         shape=rc.DecodeShape(isl=kw["isl"], osl=kw["osl"], concurrency=kw["concurrency"]),
     )
 
@@ -151,12 +134,12 @@ def test_perfmodel_decode_sits_between_its_own_memory_and_compute_ceilings():
     assert out.bound_kind == slower
 
 
-def test_perfmodel_reads_the_card_bandwidth_and_vendor_peak_when_tracelens_measured_none():
-    out = _perfmodel(card=MI355X_CARD, platform="mi355x")
+def test_perfmodel_reads_the_card_bandwidth_and_vendor_peak():
+    out = _perfmodel(card=MI355X_CARD)
 
     assert out is not None
     assert out.hbm_bw_gbps == pytest.approx(8000.0)
-    assert out.peak_achievable_tflops == pytest.approx(2516.6)
+    assert out.peak_tflops == pytest.approx(2516.6)
 
 
 def test_perfmodel_routes_a_moe_model_through_the_fused_expert_op():
@@ -170,7 +153,7 @@ def test_perfmodel_routes_a_moe_model_through_the_fused_expert_op():
 def test_perfmodel_scales_the_hardware_by_the_gpu_count():
     one, four = _perfmodel(num_gpus=1), _perfmodel(num_gpus=4)
     assert four.hbm_bw_gbps == one.hbm_bw_gbps * 4
-    assert four.peak_achievable_tflops == one.peak_achievable_tflops * 4
+    assert four.peak_tflops == one.peak_tflops * 4
     assert four.decode_tok_per_s > one.decode_tok_per_s
 
 
@@ -456,7 +439,7 @@ def test_perfmodel_sizes_the_moe_op_at_the_latent_expert_width(tmp_path):
         )
         b = rc.compute_roofline_from_perfmodel(
             meta=meta,
-            target=rc.ComputeTarget(card=MI355X_CARD, platform="mi355x", num_gpus=1, precision_tag="mxfp4"),
+            target=rc.ComputeTarget(card=MI355X_CARD, num_gpus=1, precision_tag="mxfp4"),
             shape=rc.DecodeShape(isl=1024, osl=128, concurrency=8),
         )
         return next(o for o in b.ops if o.name == "moe_fused")
@@ -506,7 +489,7 @@ def test_perfmodel_attributes_the_moe_ffn_for_a_quark_checkpoint(tmp_path):
     meta = rmm.load_model_meta(_write_model(tmp_path / "m", cfg, weight_bytes=int(expert_elems * 0.5 * 1.15)))
     breakdown = rc.compute_roofline_from_perfmodel(
         meta=meta,
-        target=rc.ComputeTarget(card=MI355X_CARD, platform="mi355x", num_gpus=8, precision_tag="mxfp4"),
+        target=rc.ComputeTarget(card=MI355X_CARD, num_gpus=8, precision_tag="mxfp4"),
         shape=rc.DecodeShape(isl=8192, osl=1024, concurrency=64),
     )
 
@@ -926,30 +909,13 @@ def test_resolve_runtime_dtype_priority_and_ignores_workload_precision(tmp_path)
     assert act_floor.activation_dtype_bytes == 2.0
 
 
-def test_compute_peak_reads_the_tracelens_arch_json_the_label_names(monkeypatch, tmp_path):
-    """A measured max-achievable peak in ``<LABEL>.json`` wins over the card's vendor peak, precision by precision."""
-    _plant_arch_json(monkeypatch, tmp_path, "MI325X", {"matrix_bf16": 843, "matrix_fp8": 0})
-    target = rc.ComputeTarget(card=MI325X_CARD, platform="mi325x", num_gpus=1, precision_tag="bfloat16")
-
+def test_compute_peak_is_the_card_vendor_peak():
+    target = rc.ComputeTarget(card=MI325X_CARD, num_gpus=1, precision_tag="bf16")
     assert rc.resolve_compute_peak_provenance(target) == {
-        "compute_peak_convention": "achievable",
-        "compute_peak_tflops": 843.0,
-        "compute_peak_source": "TraceLens arch JSON (max-achievable sustained)",
+        "compute_peak_convention": "vendor",
+        "compute_peak_tflops": 1307.4,
+        "compute_peak_source": "the card's vendor dense peak",
     }
-    # A precision the JSON does not measure, or measures as zero, takes the card's vendor peak.
-    for tag, vendor in (("fp32", 163.4), ("fp8", 2614.9)):
-        provenance = rc.resolve_compute_peak_provenance(dataclasses.replace(target, precision_tag=tag))
-        assert (provenance["compute_peak_convention"], provenance["compute_peak_tflops"]) == ("vendor", vendor)
-
-
-def test_compute_peak_takes_the_card_vendor_peak_without_a_readable_arch_json(monkeypatch, tmp_path):
-    target = rc.ComputeTarget(card=MI325X_CARD, platform="mi325x", num_gpus=1, precision_tag="bf16")
-    assert rc.resolve_compute_peak_provenance(target)["compute_peak_tflops"] == 1307.4
-    assert rc.resolve_compute_peak_provenance(target)["compute_peak_convention"] == "vendor"
-
-    _plant_arch_json(monkeypatch, tmp_path, "MI325X", {})
-    (tmp_path / "TraceLens" / "Agent" / "Analysis" / "utils" / "arch" / "MI325X.json").write_text("{", encoding="utf-8")
-    assert rc.resolve_compute_peak_provenance(target)["compute_peak_convention"] == "vendor"
 
     assert rc.resolve_compute_peak_provenance(dataclasses.replace(target, card=None)) == {
         "compute_peak_convention": "unknown",
@@ -971,23 +937,17 @@ def test_compute_peak_takes_the_card_vendor_peak_without_a_readable_arch_json(mo
         ("float4", "fp4"),
     ],
 )
-def test_each_spelling_of_a_precision_reads_the_peak_at_that_precision(monkeypatch, tmp_path, tag, precision):
-    target = rc.ComputeTarget(card=MI355X_CARD, platform="mi355x", num_gpus=1, precision_tag=tag)
+def test_each_spelling_of_a_precision_reads_the_peak_at_that_precision(tag, precision):
+    target = rc.ComputeTarget(card=MI355X_CARD, num_gpus=1, precision_tag=tag)
     assert rc.resolve_compute_peak_provenance(target)["compute_peak_tflops"] == MI355X_CARD.peak_tflops(precision)
 
-    _plant_arch_json(monkeypatch, tmp_path, "MI355X", {f"matrix_{precision}": 123.0})
-    assert rc.resolve_compute_peak_provenance(target)["compute_peak_tflops"] == 123.0
 
-
-def test_compute_compute_bound_ceiling_fallback_and_degrade_to_zero(monkeypatch, tmp_path):
-    # The measured peak (100.0) is far from the card's vendor peak (1307.4), so swapping the achievable-then-vendor
-    # order would change the result.
-    _plant_arch_json(monkeypatch, tmp_path / "measured", "MI325X", {"matrix_bf16": 100.0})
-    target = rc.ComputeTarget(card=MI325X_CARD, platform="mi325x", num_gpus=2, precision_tag="bf16")
+def test_compute_compute_bound_ceiling_fallback_and_degrade_to_zero():
+    target = rc.ComputeTarget(card=MI325X_CARD, num_gpus=2, precision_tag="bf16")
 
     active = 1_000_000_000
     weight = 9_000_000_000
-    expected = (100.0 * 1e12 * 2) / (2.0 * active / 2.0)
+    expected = (1307.4 * 1e12 * 2) / (2.0 * active / 2.0)
     got = rc.compute_compute_bound_ceiling_tok_per_sec(
         target, active_weight_bytes=active, weight_bytes=weight, weight_dtype_bytes=2.0
     )
@@ -997,17 +957,9 @@ def test_compute_compute_bound_ceiling_fallback_and_degrade_to_zero(monkeypatch,
     fallback = rc.compute_compute_bound_ceiling_tok_per_sec(
         target, active_weight_bytes=0, weight_bytes=weight, weight_dtype_bytes=2.0
     )
-    assert fallback == pytest.approx((100.0 * 1e12 * 2) / (2.0 * weight / 2.0))
-    assert fallback > 0.0
+    assert fallback == pytest.approx((1307.4 * 1e12 * 2) / (2.0 * weight / 2.0))
 
-    # Vendor-peak fallback: a checkout with no arch JSON for the label leaves the card's peak.
-    monkeypatch.setenv("TRACELENS_ROOT", str(tmp_path / "empty"))
     one_gpu = dataclasses.replace(target, num_gpus=1)
-    vendor_fallback = rc.compute_compute_bound_ceiling_tok_per_sec(
-        one_gpu, active_weight_bytes=active, weight_bytes=weight, weight_dtype_bytes=2.0
-    )
-    assert vendor_fallback == pytest.approx((1307.4 * 1e12) / (2.0 * active / 2.0))
-
     without_card = dataclasses.replace(one_gpu, card=None)
     assert (
         rc.compute_compute_bound_ceiling_tok_per_sec(

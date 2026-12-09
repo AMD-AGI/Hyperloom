@@ -20,7 +20,7 @@ from hyperloom.orchestrator.state.shared_state import (
 
 def test_lifecycle_label_resolves_human_labels():
     # Pipeline names map to the internal step/handler names.
-    assert lifecycle_label("roofline") == "TraceLens"
+    assert lifecycle_label("roofline") == "Roofline"
     assert lifecycle_label("integrate") == "Integrate"
     assert lifecycle_label("apply_patch") == "Integrate"
     assert lifecycle_label("report") == "Report"
@@ -52,7 +52,7 @@ def test_make_lifecycle_event_shape():
     assert event["ts"] == "2026-06-09T00:00:00+00:00"
     assert event["phase"] == "KERNEL_AGENT"  # upper-cased
     assert event["step"] == "roofline"
-    assert event["label"] == "TraceLens"  # defaulted from step
+    assert event["label"] == "Roofline"  # defaulted from step
     assert event["status"] == "START"  # upper-cased
     assert event["detail"] == "starting"  # stripped
     # Empty / None artifacts dropped; survivors str-coerced.
@@ -82,7 +82,7 @@ def test_record_lifecycle_event_appends_and_defaults_phase():
     assert len(s.lifecycle) == 1
     assert row is s.lifecycle[0]
     assert row["phase"] == "KERNEL_AGENT"  # defaulted from current phase
-    assert row["label"] == "TraceLens"  # defaulted from step
+    assert row["label"] == "Roofline"  # defaulted from step
     assert row["status"] == "START"
     assert row["artifacts"] == {"workspace": "/tmp/ws"}
     assert row["seq"] == 0
@@ -114,6 +114,6 @@ def test_lifecycle_persists_round_trip(tmp_path):
     assert len(s2.lifecycle) == 1
     ev = s2.lifecycle[0]
     assert ev["step"] == "roofline"
-    assert ev["label"] == "TraceLens"
+    assert ev["label"] == "Roofline"
     assert ev["artifacts"] == {"candidates": "/tmp/kc.json"}
     assert ev["duration_s"] == 42.0

@@ -9,6 +9,7 @@ them and holds only Hyperloom's own facts.
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 
 from inference_suite.frameworks import Framework, FrameworkFacts, FrameworkKind, framework_facts
@@ -27,6 +28,12 @@ class FrameworkSpec:
     # The native component the session builds the server from out of the framework checkout; ``None`` when the server
     # is the image's.
     native_component: str | None = None
+    # The point variables, and the CLI options appended from ``extra_args_env``, that fix what a scriptable framework's
+    # shipped script measures, which no test may change.
+    workload_envs: tuple[str, ...] = ()
+    workload_options: tuple[str, ...] = ()
+    # The variable a scriptable framework's script reads the model's registry name from; ``None`` for none.
+    model_name_env: str | None = None
 
 
 SERVING = FrameworkKind.SERVING.value
@@ -62,6 +69,35 @@ FRAMEWORKS: dict[str, FrameworkSpec] = {
         repo_url="https://github.com/xdit-project/xDiT.git",
         source_root="/app/xDiT/",
         throughput_unit="img/s",
+        model_name_env="XDIT_MODEL_NAME",
+        workload_envs=(
+            "XDIT_MODEL_NAME",
+            "XDIT_MODEL_ARG",
+            "XDIT_PROMPT",
+            "XDIT_INPUT_IMAGE",
+            "XDIT_SEED",
+            "XDIT_HEIGHT",
+            "XDIT_WIDTH",
+            "XDIT_NUM_STEPS",
+            "XDIT_GUIDANCE_SCALE",
+            "XDIT_MAX_SEQ_LEN",
+            "XDIT_WARMUP_CALLS",
+            "XDIT_NUM_ITERATIONS",
+        ),
+        workload_options=(
+            "--model",
+            "--prompt",
+            "--input_images",
+            "--seed",
+            "--height",
+            "--width",
+            "--num_inference_steps",
+            "--guidance_scale",
+            "--max_sequence_length",
+            "--warmup_calls",
+            "--num_iterations",
+            "--output_directory",
+        ),
     ),
     Framework.LLAMACPP.value: FrameworkSpec(
         name=Framework.LLAMACPP.value,
@@ -82,6 +118,9 @@ FRAMEWORKS: dict[str, FrameworkSpec] = {
 
 DEFAULT_FRAMEWORK = Framework.SGLANG.value
 
+#: The session's framework: the CLI settles it at start and resume and exports it to every process the session runs.
+SESSION_FRAMEWORK_ENV = "FRAMEWORK"
+
 # Server option that sets the engine's random seed. sglang draws a fresh one at
 # every start when it is not given; ATOM takes none. Frameworks absent here have none.
 SEED_FLAGS: dict[str, str] = {"sglang": "--random-seed", "vllm": "--seed"}
@@ -90,6 +129,21 @@ SEED_FLAGS: dict[str, str] = {"sglang": "--random-seed", "vllm": "--seed"}
 def names() -> tuple[str, ...]:
     """Return the canonical tuple of supported framework names."""
     return tuple(FRAMEWORKS)
+
+
+def session_framework() -> str:
+    """The framework this session serves, from :data:`SESSION_FRAMEWORK_ENV`.
+
+    Raises:
+        RuntimeError: The variable is unset or blank, so this process runs outside a session's settled environment.
+    """
+    framework = os.environ.get(SESSION_FRAMEWORK_ENV, "").strip().lower()
+    if not framework:
+        raise RuntimeError(
+            f"{SESSION_FRAMEWORK_ENV} is not set: the session's framework is settled by `hyperloom optimize` and "
+            f"exported to the processes it starts; set {SESSION_FRAMEWORK_ENV} to run this outside one"
+        )
+    return framework
 
 
 def is_supported(framework: str | None) -> bool:
@@ -203,6 +257,11 @@ def expert_parallel_flag(framework: str | None) -> tuple[str, tuple[str, ...], b
     spec = next(spec for spec in FRAMEWORKS.values() if spec.extra_args_env == env_name)
     flag = _facts(spec).expert_parallel
     return None if flag is None else (flag.flag, flag.aliases, flag.takes_size)
+
+
+def model_name_env(framework: str) -> str | None:
+    """Return the variable ``framework``'s shipped script reads the model's registry name from, ``None`` for none."""
+    return _registered_spec(framework).model_name_env
 
 
 def throughput_unit(framework: str | None) -> str:

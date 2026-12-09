@@ -178,11 +178,12 @@ class InMemoryKBStore:
 
 def _remote_config(tmp_path):
     knowledge = KnowledgeConfig.from_env(
-        {},
+        {
+            "KNOWLEDGE_LOCAL_ROOT": str(tmp_path / "knowledge"),
+            "KB_STORE_URL": "http://in-memory",
+            "KB_STORE_TOKEN": "token",
+        },
         mode="remote",
-        local_root=tmp_path / "knowledge",
-        kb_store_url="http://in-memory",
-        kb_store_token="token",
     )
     return Config.from_env(
         workspace=str(tmp_path),

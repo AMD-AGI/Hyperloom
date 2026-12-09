@@ -24,7 +24,7 @@ from hyperloom_common import proctree
 from hyperloom.sandbox import local_sandbox, reaper
 from hyperloom.sandbox.card_occupancy import SANDBOX_TAG_ENV
 from hyperloom.sandbox.gpu_pool import GpuPool
-from hyperloom.sandbox.local import LocalSandboxProvider, LocalTemplate, ProcessUsers
+from hyperloom.sandbox.local import LocalSandboxProvider, LocalTemplate
 from hyperloom.sandbox.socket import (
     IDEMPOTENCY_KEY,
     SIGNING_PUBLIC_KEY,
@@ -413,14 +413,6 @@ def _assert_all_gone(pids: list[int]) -> None:
     assert not alive, f"processes survived: {alive}"
 
 
-def test_kill_reaps_children_grandchildren_and_a_detached_daemon(sb) -> None:
-    _start_family(sb)
-    pids = _family_pids(sb)
-    assert len(pids) == 4 and all(proctree.running(p) for p in pids)  # leader, child, grandchild, daemon
-    sb.kill()
-    _assert_all_gone(pids)
-
-
 def test_kill_reaps_the_sealed_runners_whole_tree(make) -> None:
     code = _FAMILY.replace(
         "os.environ.get('FAMILY_OUT','pids.json')", "os.environ['HYPERLOOM_SANDBOX_ROOT']+'/out/pids.json'"
@@ -447,6 +439,7 @@ def test_killing_one_sandbox_leaves_its_neighbour_running(provider) -> None:
     for sb in (victim, bystander):
         _start_family(sb)
     mine, theirs = _family_pids(victim), _family_pids(bystander)
+    assert len(mine) == 4 and all(proctree.running(p) for p in mine)  # leader, child, grandchild, daemon
     victim.kill()
     _assert_all_gone(mine)
     assert all(proctree.running(p) for p in theirs)
@@ -949,6 +942,30 @@ def test_a_tree_that_keeps_forking_past_the_window_is_unseen(monkeypatch) -> Non
     assert left.unseen and not left.clean
 
 
+def test_a_look_slower_than_both_windows_still_signals_what_it_found(monkeypatch) -> None:
+    """A loaded host can take longer than the window and the one after it to list ``/proc`` once: what that look found
+    is signalled, not named unseen without a signal."""
+    sent: list[proctree.ProcessId] = []
+
+    def _send(processes, sig):
+        sent.extend(processes)
+        return list(processes)
+
+    monkeypatch.setattr(proctree, "signal_processes", _send)
+    window = 0.1
+    looks: list[None] = []
+
+    def _find() -> list[proctree.ProcessId]:
+        looks.append(None)
+        if len(looks) == 1:
+            time.sleep(2.5 * window)
+            return [(10, 1)]
+        return []
+
+    assert reaper._signal_until_gone(_find, signal.SIGKILL, window) == reaper.Leftovers()
+    assert sent == [(10, 1)]
+
+
 def test_withheld_cards_come_back_once_what_outlived_the_reap_is_gone(make, monkeypatch) -> None:
     monkeypatch.setattr(reaper, "_WINDOW_SEC", 0.5)
     provider = make([LocalTemplate("dev", "dev", gpus=1)], gpus=[0, 1])
@@ -1167,62 +1184,6 @@ def test_killing_right_after_create_leaves_no_runner_behind(make) -> None:
         # A runner forked after the scan would sit out the whole SIGTERM grace (2s) unseen.
         assert time.monotonic() - started < 1.8
         assert _marked_pids(marker) == []
-
-
-_ROOT_ONLY = pytest.mark.skipif(os.geteuid() != 0, reason="separate accounts need root")
-_SYSTEM_PYTHON = "/usr/bin/python3"
-
-
-@_ROOT_ONLY
-@pytest.mark.skipif(not os.access(_SYSTEM_PYTHON, os.X_OK), reason="needs a python3 every account can run")
-def test_separate_accounts_keep_the_signing_key_from_other_sandboxes(make) -> None:
-    pytest.importorskip("cryptography")
-    runner_code = "head -c 10 $HYPERLOOM_SIGNING_KEY_FILE > $HYPERLOOM_SANDBOX_ROOT/out/keyhead; id -u > $HYPERLOOM_SANDBOX_ROOT/out/uid; sleep 600"
-    templates = [
-        LocalTemplate("runner", "measurement", command=("/bin/sh", "-c", runner_code), sealed=True, signing=True),
-        LocalTemplate("dev", "dev"),
-    ]
-    users = ProcessUsers(_SYSTEM_PYTHON, sealed_user=(60001, 60001), unsealed_user=(60002, 60002))
-    provider = make(templates, users=users)
-    runner = _create(provider, "runner", "measurement")
-    assert _read_when_present(runner, "/out/keyhead") == b"-----BEGIN"  # the runner reads its own key
-    assert _read_when_present(runner, "/out/uid").strip() == b"60001"
-    key_file = next((provider._base / runner.sandbox_id / "private").glob("*.pem"))
-    assert stat.S_IMODE(key_file.stat().st_mode) == 0o600 and key_file.stat().st_uid == 60001
-
-    dev = _create(provider, "dev", "dev")
-    assert dev.run("id -u").stdout.strip() == "60002"
-    stolen = dev.run(f"cat {key_file}")
-    assert stolen.exit_code != 0 and "Permission denied" in stolen.stderr
-    assert dev.run(f"ls {key_file.parent}").exit_code != 0
-    runner.kill()
-    dev.kill()
-
-
-@_ROOT_ONLY
-@pytest.mark.skipif(not os.access(_SYSTEM_PYTHON, os.X_OK), reason="needs a python3 every account can run")
-def test_a_sandbox_that_runs_as_another_account_reads_the_files_the_app_writes_for_it(make) -> None:
-    provider = make([LocalTemplate("dev", "dev")], users=ProcessUsers(_SYSTEM_PYTHON, unsealed_user=(60002, 60002)))
-    dev = _create(provider, "dev", "dev")
-    dev.write_file("/in/made/input.txt", b"for the account")
-    read = dev.run("id -u; cat $HYPERLOOM_SANDBOX_ROOT/in/made/input.txt")
-    assert read.stdout.split("\n", 1) == ["60002", "for the account"], read.stderr
-    made = (dev.fs / "in" / "made" / "input.txt").stat()
-    assert (made.st_uid, stat.S_IMODE(made.st_mode)) == (60002, 0o600), "the account's alone"
-    there = dev.fs / "in" / "app.txt"
-    there.write_bytes(b"the app's")
-    there.chmod(0o600)
-    dev.write_file("/in/app.txt", b"rewritten")
-    assert (there.stat().st_uid, there.read_bytes()) == (os.geteuid(), b"rewritten"), (
-        "a file that was there keeps its owner"
-    )
-    dev.kill()
-
-
-def test_separate_accounts_need_root(make, monkeypatch) -> None:
-    monkeypatch.setattr(os, "geteuid", lambda: 1000)
-    with pytest.raises(ValueError, match="needs root"):
-        LocalSandboxProvider([LocalTemplate("dev", "dev")], users=ProcessUsers(unsealed_user=(1, 1)))
 
 
 def test_idempotency_key_is_released_when_create_fails_unexpectedly(provider) -> None:

@@ -9,7 +9,6 @@ import argparse
 import json
 import logging
 import os
-import re
 import shutil
 import socket
 import subprocess
@@ -23,12 +22,11 @@ from hyperloom.common.agent_cli import resolve_claude_executable, resolve_codex_
 from hyperloom_common.llm.llm_config import (
     AGENT_BACKEND_CODEX,
     CLAUDE_OAUTH_TOKEN_ENV,
-    DEFAULT_CLAUDE_MODEL,
     anthropic_synthesizable_key,
     expand_custom_header_env_refs,
     preferred_agent_backend,
 )
-from hyperloom_common.env import forge_explicitly_enabled
+from hyperloom_common.env import env_bool, forge_explicitly_enabled
 from hyperloom.common.platform_probe import probe_cpu_platform
 from hyperloom_common.pr_monitor_urls import kb_store_url
 from hyperloom.common.provenance import (
@@ -36,12 +34,10 @@ from hyperloom.common.provenance import (
     RESOLVED_FRAMEWORK_PYTHON_ENV,
 )
 from hyperloom_common.timeutil import now_iso
-from hyperloom.common.visible_devices import hip_mask_within_rocr
 from hyperloom.common.model_paths import resolve_serving_model_path
 
 from .. import framework_registry
 from .bootstrap import parse_operator_extra_env
-from .device_init import _rocm_smi_visible_gpus
 from .framework_probe import (
     SKIP_FRAMEWORK_CHECK_ENV,
     _framework_probe_interpreters,
@@ -56,25 +52,23 @@ from .ir3_probe import run_ir3_probe_script
 from .preflight_env import (
     _ANTHROPIC_FALLBACK_KEYS,
     _PROVIDER_FALLBACK_KEYS,
+    _apply_gateway_model_defaults,
     _derive_runtime_paths,
     _load_dotenv_fallback,
     _load_kernel_agent_env_fallback,
-    _normalize_legacy_deepseek_env,
     _provider_only_mode,
     _restore_provider_only_mode,
 )
 from .server_args import validate_server_args
 
 from .credentials import (
-    _is_stale_proxy_url,
     _resolve_llm_endpoints,
-    _reset_claude_config_to_upstream,
-    _sync_geak_config_endpoint,
+    write_claude_config,
     _validate_credentials,
 )
 from ..session.paths import (
-    DEFAULT_SESSION_DIR,
     ENV_USER_DATA_PATH,
+    default_workspace_root as _default_workspace_root,
     session_dir as _session_dir_resolve,
     workspace_root as _workspace_root_resolve,
 )
@@ -185,20 +179,13 @@ def _check_serving_framework(args, benchmark_python: str) -> dict[str, Any]:
     framework = _selected_framework(args)
     if framework_registry.is_scriptable(framework):
         return {"status": "skipped", "skip_reason": "scriptable_framework", "target": framework}
-    if os.environ.get(SKIP_FRAMEWORK_CHECK_ENV, "").strip():
+    if env_bool(SKIP_FRAMEWORK_CHECK_ENV):
         print(f"Preflight: {SKIP_FRAMEWORK_CHECK_ENV} set; skipping the {framework} importability check")
         return {"status": "skipped", "skip_reason": "skip_framework_check_env", "target": framework}
     remote_base_url = os.environ.get("BENCHMARK_BASE_URL", "").strip()
     if remote_base_url:
         print(f"Preflight: BENCHMARK_BASE_URL={remote_base_url}; skipping the local {framework} check (remote server)")
         return {"status": "skipped", "skip_reason": "remote_benchmark_url", "target": framework}
-
-    from hyperloom.inference_optimizer.multi_node._internal.external_state import external_service_url
-    from hyperloom.orchestrator.actions.executors._multi_node_env import is_multi_node
-
-    if is_multi_node() and external_service_url():
-        print(f"Preflight: external multi-node mode; skipping the local {framework} check (serving is on remote pods)")
-        return {"status": "skipped", "skip_reason": "external_multi_node", "target": framework}
 
     interpreters = _framework_probe_interpreters(framework, benchmark_python)
     found, probe = _resolve_framework_build(framework, interpreters)
@@ -293,7 +280,7 @@ def _pin_resumed_session_args(args: argparse.Namespace) -> None:
     resume that does not re-pass ``--framework`` would have preflight install and probe the default framework instead
     of the session's. An explicit ``--framework`` that differs from the persisted one is refused: the resume would
     otherwise check one framework and run another. A kernel phase disabled at creation stays disabled, as the resume
-    block also enforces, so the TraceLens requirement is judged on the same setting the run uses.
+    block also enforces, so the kernel-tool checks are judged on the same setting the run uses.
     """
     state = _resumed_session_state(args)
     if not state:
@@ -324,68 +311,6 @@ def _pin_resumed_session_args(args: argparse.Namespace) -> None:
         args.framework = persisted
     if state.get("kernel_enabled") is False:
         args.no_kernel = True
-
-
-def _normalize_hip_visible_devices() -> None:
-    """Re-index HIP within the device view selected by ROCR."""
-    value = hip_mask_within_rocr(os.environ)
-    if value is None:
-        return
-    previous = os.environ.get("HIP_VISIBLE_DEVICES")
-    if previous == value:
-        return
-    os.environ["HIP_VISIBLE_DEVICES"] = value
-    print(
-        f"Preflight: WARNING — normalized HIP_VISIBLE_DEVICES={previous!r} to {value!r} "
-        f"within ROCR_VISIBLE_DEVICES={os.environ['ROCR_VISIBLE_DEVICES']!r}"
-    )
-
-
-def _check_gpu_visibility() -> dict[str, Any]:
-    """Best-effort informational check of visible GPU count vs ``$TP`` (silent when rocm-smi is absent)."""
-    # External multi-node: GPUs are on remote pods, not this sandbox.
-    from hyperloom.inference_optimizer.multi_node._internal.external_state import external_service_url
-    from hyperloom.orchestrator.actions.executors._multi_node_env import is_multi_node
-
-    if is_multi_node() and external_service_url():
-        print("Preflight: external multi-node mode; skipping local GPU visibility check (GPUs are on remote pods)")
-        return {
-            "status": "skipped",
-            "skip_reason": "external_multi_node",
-            "detail": {"visible": None, "tp_requested": None, "warn": None},
-        }
-    visible, skip_reason = _rocm_smi_visible_gpus()
-    if visible is None:
-        return {
-            "status": "skipped",
-            "skip_reason": skip_reason,
-            "detail": {"visible": None, "tp_requested": None, "warn": None},
-        }
-    try:
-        wanted = int(os.environ.get("TP", "1") or "1")
-    except ValueError:
-        wanted = 1
-    if visible == 0:
-        warning = "rocm-smi sees 0 GPUs; benchmark will fail"
-        print(f"Preflight: WARNING — {warning}")
-        return {
-            "status": "warned",
-            "skip_reason": None,
-            "detail": {"visible": visible, "tp_requested": wanted, "warn": warning},
-        }
-    if wanted > visible:
-        warning = f"TP={wanted} but rocm-smi sees {visible} GPU(s); sglang/vllm may fail to load weights"
-        print(f"Preflight: WARNING — {warning}. Lower TP or adjust ROCR_VISIBLE_DEVICES.")
-        return {
-            "status": "warned",
-            "skip_reason": None,
-            "detail": {"visible": visible, "tp_requested": wanted, "warn": warning},
-        }
-    return {
-        "status": "applied",
-        "skip_reason": None,
-        "detail": {"visible": visible, "tp_requested": wanted, "warn": None},
-    }
 
 
 def _check_shm_disk() -> dict[str, Any]:
@@ -452,55 +377,6 @@ def _check_platform_tuning() -> dict[str, Any]:
     }
 
 
-_TRACELENS_REQUIRED_CLIS: tuple[str, ...] = ("TraceLens_generate_perf_report_from_config",)
-
-
-def _tracelens_required_at_preflight(no_kernel: bool, enable_roofline: bool) -> bool:
-    """Return whether the TraceLens CLI must be present at preflight (hard-fail)."""
-    return not (no_kernel and not enable_roofline)
-
-
-def _check_tracelens_cli() -> dict[str, Any]:
-    """Hard-gate TraceLens CLI presence — abort before Coordinator starts (SKILL IR-2)."""
-    missing = [name for name in _TRACELENS_REQUIRED_CLIS if shutil.which(name) is None]
-    if not missing:
-        return {
-            "status": "applied",
-            "skip_reason": None,
-            "target": "TraceLens",
-            "message": None,
-        }
-    print(
-        f"ERROR: TraceLens CLI(s) not on PATH: {missing}. The pod-local "
-        f"/opt/venv/bin/TraceLens_* console_scripts are installed by "
-        f"src/hyperloom/inference_optimizer/assets/install.sh and do NOT persist "
-        f"across pod restarts. SKILL IR-2 requires running install.sh "
-        f"before every launch (carve-out applies only to --resume-from in "
-        f"the same shell that earlier ran install.sh). Re-run:\n"
-        f"  bash $REPO_ROOT/src/hyperloom/inference_optimizer/assets/install.sh\n"
-        f"then retry `python -m hyperloom optimize` in the same container. Refusing to start.",
-        file=sys.stderr,
-    )
-    raise SystemExit(2)
-
-
-def _check_tracelens_root_exists() -> dict[str, Any]:
-    """Hard-gate a set ``TRACELENS_ROOT`` that is missing, or a ``TraceLens@<sha>`` other than the installer's pin."""
-    override = os.environ.get("TRACELENS_ROOT")
-    pin = re.search(r'^TRACELENS_REF="([0-9a-f]{40})"$', (_ASSETS / "install_kernel_tools.sh").read_text(), re.M)
-    name = Path(override or "").name
-    stale = pin is not None and name.startswith("TraceLens@") and name != f"TraceLens@{pin.group(1)}"
-    if not override or (Path(override).is_dir() and not stale):
-        return {"status": "applied", "skip_reason": None, "target": "TRACELENS_ROOT"}
-    problem = f"is an earlier install's checkout, not TraceLens@{pin.group(1)}" if stale else "does not exist"
-    print(
-        f"ERROR: TRACELENS_ROOT={override} {problem} (a stale shell, .env or install). Re-run src/hyperloom/"
-        f"inference_optimizer/assets/install.sh and source $KERNEL_AGENT_ENV, or unset it. Refusing to start.",
-        file=sys.stderr,
-    )
-    sys.exit(2)
-
-
 _KERNEL_TUNING_CLIS: dict[str, str] = {
     "hipblaslt-bench": "offline hipBLASLt GEMM solution tuning",
     "ckProfiler": "the Composable Kernel GEMM/attention instance sweep",
@@ -555,7 +431,7 @@ def _emit_preflight_diagnostics(
         f"  session_dir         = {_session_dir_resolve()}  "
         f"({ENV_USER_DATA_PATH}="
         f"{os.environ.get(ENV_USER_DATA_PATH, '<unset>')}, "
-        f"default={DEFAULT_SESSION_DIR})"
+        f"default={_default_workspace_root()})"
     )
     print(f"  benchmark_python    = {benchmark_python}")
     print(f"  aiter jit cache     = {cache_line}")
@@ -606,12 +482,8 @@ class PreflightRuntime:
 
 
 def _finish_install_event(event: dict[str, Any], *, args: argparse.Namespace, runtime: PreflightRuntime) -> None:
-    no_kernel = bool(getattr(args, "no_kernel", False))
-    enable_roofline = bool(getattr(args, "enable_roofline", True))
-    tracelens_required = _tracelens_required_at_preflight(no_kernel, enable_roofline)
     event["ext"]["runtime_snapshot"] = {
         "benchmark_interpreter": runtime.benchmark_python,
-        "tracelens_required": tracelens_required,
         "provider_mode": _resolved_provider_mode(runtime.resolved_urls),
     }
     statuses = {str(step.get("status") or "") for step in event["ext"]["steps"]}
@@ -646,100 +518,31 @@ def _export_llm_endpoints() -> tuple[str, str]:
             print(f"Preflight: {var} {prev or '<unset>'} -> {want} (resolved endpoint)")
     # Claude CLI primary key: Anthropic-side credentials only, and only the synthesizable subset so a subscription
     # token never lands in config.json.
-    _reset_claude_config_to_upstream(anthropic_synthesizable_key(), anthropic_url)
-    if anthropic_url and not openai_url and not os.environ.get("GEAK_CLAUDE_MODEL"):
-        geak_claude_model = os.environ.get("CLAUDE_MODEL", "").strip() or DEFAULT_CLAUDE_MODEL
-        os.environ["GEAK_CLAUDE_MODEL"] = geak_claude_model
-        print(f"Preflight: GEAK_CLAUDE_MODEL <unset> -> {geak_claude_model} (GEAKv4 Claude workflow)")
-    _export_gateway_alias(openai_url)
-    _sync_geak_config_endpoint()
+    write_claude_config()
     return anthropic_url, openai_url
 
 
-def _export_gateway_alias(gateway_url: str) -> None:
-    """Point ``LLM_API_BASE`` at the gateway.
-
-    It addresses an OpenAI-protocol endpoint, so it defaults to the resolved
-    OpenAI-side URL and stays unset when that side is not configured.
-    """
-    if not gateway_url:
-        return
-    for alias in ("LLM_API_BASE",):
-        current = os.environ.get(alias, "").strip()
-        if current and current != gateway_url:
-            # A genuine operator override is preserved, but a leftover install-time proxy is unreachable and
-            # force-rewritten.
-            if _is_stale_proxy_url(current):
-                os.environ[alias] = gateway_url
-                print(
-                    f"Preflight: {alias} {current} -> {gateway_url} "
-                    "(stale install-time proxy; force-rewritten to gateway)"
-                )
-                continue
-            print(f"Preflight: {alias} kept at {current} (operator override; not forced to gateway)")
-            continue
-        if os.environ.get(alias) != gateway_url:
-            prev = os.environ.get(alias, "")
-            os.environ[alias] = gateway_url
-            print(f"Preflight: {alias} {prev or '<unset>'} -> {gateway_url} (direct to gateway)")
-
-
-def _check_kernel_and_tracelens_clis(install_event: Any, args: argparse.Namespace) -> None:
-    """Check the kernel-tuning and TraceLens CLIs before the Coordinator starts.
+def _check_kernel_clis(install_event: Any, args: argparse.Namespace) -> None:
+    """Check the kernel-tuning CLIs before the Coordinator starts.
 
     A hard failure here catches launchers that skip install.sh, rather than
-    letting a missing CLI surface mid-run -- or, for a stale TRACELENS_ROOT,
-    ten hours later in trace_analyze. Both are skipped when the run asks for
-    neither kernel work nor roofline.
+    letting a missing CLI surface mid-run. Skipped when the run asks for no
+    kernel work.
     """
-    no_kernel = getattr(args, "no_kernel", False)
-    enable_roofline = getattr(args, "enable_roofline", True)
-    if no_kernel:
+    if getattr(args, "no_kernel", False):
         _record_install_step(
             install_event,
             InstallStep("check_kernel_tuning_clis", "check", "skipped", skip_reason="no_kernel"),
         )
-    else:
-        _run_install_step(
-            install_event,
-            step_id="check_kernel_tuning_clis",
-            category="check",
-            action=_check_kernel_tuning_clis,
-        )
-        if not forge_explicitly_enabled():
-            _run_install_step(
-                install_event, step_id="check_geak_binaries", category="check", action=check_geak_binaries
-            )
-    if _tracelens_required_at_preflight(no_kernel, enable_roofline):
-        _run_install_step(install_event, step_id="check_tracelens_cli", category="check", action=_check_tracelens_cli)
-        _run_install_step(
-            install_event,
-            step_id="check_tracelens_root",
-            category="check",
-            action=_check_tracelens_root_exists,
-        )
         return
-    missing = [name for name in _TRACELENS_REQUIRED_CLIS if shutil.which(name) is None]
-    if missing:
-        print(
-            f"Preflight: WARNING — TraceLens CLI(s) not on PATH: {missing} (skipped; --no-kernel + roofline disabled)"
-        )
-    _record_install_step(
+    _run_install_step(
         install_event,
-        InstallStep(
-            "check_tracelens_cli",
-            "check",
-            "skipped",
-            skip_reason="no_kernel_and_roofline_disabled",
-            message=f"missing CLIs: {missing}" if missing else None,
-        ),
-        target="TraceLens",
+        step_id="check_kernel_tuning_clis",
+        category="check",
+        action=_check_kernel_tuning_clis,
     )
-    _record_install_step(
-        install_event,
-        InstallStep("check_tracelens_root", "check", "skipped", skip_reason="tracelens_not_required"),
-        target="TRACELENS_ROOT",
-    )
+    if not forge_explicitly_enabled():
+        _run_install_step(install_event, step_id="check_geak_binaries", category="check", action=check_geak_binaries)
 
 
 def _validate_explicit_server_limits(args: argparse.Namespace) -> None:
@@ -751,11 +554,7 @@ def _validate_explicit_server_limits(args: argparse.Namespace) -> None:
             "operator_server_args", ""
         )
         if getattr(args, "max_model_len", None) is None:
-            effective.max_model_len = (
-                pins["MAX_MODEL_LEN"]
-                if "MAX_MODEL_LEN" in pins
-                else state.get("max_model_len") or os.environ.get("MAX_MODEL_LEN", "").strip() or None
-            )
+            effective.max_model_len = state.get("max_model_len") or None
     model = str(state.get("model_path") or getattr(args, "model", None) or os.environ.get("MODEL_PATH", ""))
     validate_server_args(effective, resolve_serving_model_path(model, model_base=pins.get("HL_MODEL_BASE")))
 
@@ -768,6 +567,8 @@ def _normalize_preflight_env(args: argparse.Namespace, install_event: dict[str, 
         category="normalize",
         action=_load_dotenv_fallback,
     )
+    # Children (the knowledge base, Forge) follow the workspace this run chose, its default included.
+    os.environ["USER_DATA_PATH"] = str(_workspace_root_resolve().absolute())
     # ``.env`` is operator configuration, so both the single-provider intent and the restore baseline are taken after
     # it loads.
     provider_mode = _provider_only_mode()
@@ -790,11 +591,10 @@ def _normalize_preflight_env(args: argparse.Namespace, install_event: dict[str, 
     _restore_provider_only_mode(provider_mode, provider_snapshot)
     _run_install_step(
         install_event,
-        step_id="normalize_legacy_deepseek_env",
+        step_id="apply_gateway_model_defaults",
         category="normalize",
-        action=_normalize_legacy_deepseek_env,
+        action=_apply_gateway_model_defaults,
     )
-    # After the legacy normalization, which can create the credentials a header references.
     expand_custom_header_env_refs()
 
     # Fail fast on missing credentials after the fallback loaders.
@@ -808,15 +608,7 @@ def _normalize_preflight_env(args: argparse.Namespace, install_event: dict[str, 
 
 
 def _check_host_runtime(install_event: dict[str, Any]) -> None:
-    """Normalize the ROCm device env and run the GPU, shm and platform-tuning checks."""
-    # --- ROCm env hygiene + GPU/shm sanity (defensive WARN-only) ---
-    _normalize_hip_visible_devices()
-    _run_install_step(
-        install_event,
-        step_id="check_gpu_visibility",
-        category="check",
-        action=_check_gpu_visibility,
-    )
+    """Run the shm and platform-tuning checks."""
     _run_install_step(
         install_event,
         step_id="check_shm_disk",
@@ -903,7 +695,7 @@ def _preflight(args: argparse.Namespace) -> tuple[str, str]:
 
     _check_agent_cli()
 
-    _check_kernel_and_tracelens_clis(install_event, args)
+    _check_kernel_clis(install_event, args)
 
     _run_closing_preflight_steps(install_event, args, benchmark_python=benchmark_python, resolved_urls=resolved_urls)
 
@@ -934,7 +726,7 @@ def _run_ir3_preflight(args: argparse.Namespace) -> dict[str, Any]:
     user_data = _workspace_root_resolve()
     marker_path = user_data / "runtime" / "recipe_kb" / ".kb_preflight.json"
     script = _ASSETS / "preflight_kb.sh"
-    env = os.environ.copy()
+    env = {**os.environ, "USER_DATA_PATH": str(user_data)}
     resolved_kb_store_url = kb_store_url(env=env)
     if resolved_kb_store_url:
         # Local mode may derive the default without exporting KB_STORE_URL.

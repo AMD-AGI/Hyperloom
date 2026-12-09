@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import logging
 import math
-import os
 import time
 from pathlib import Path
 from typing import Any
@@ -80,26 +79,12 @@ _CLOCK_STEPS_PER_SEC = 10**_CLOCK_DIGITS
 #:
 #: Not the loop's 0.5s. A scrape is a synchronous HTTP round trip plus a parse of the engine's whole exposition, which
 #: is not free at that rate, and the engine's own gauges do not refresh anywhere near it -- most of those samples would
-#: be the same numbers read again. Two seconds keeps the trend visible at a fraction of the cost. Override with
-#: ``INFERENCE_OPTIMIZER_KV_SCRAPE_INTERVAL_SEC``.
-_SCRAPE_INTERVAL_ENV = "INFERENCE_OPTIMIZER_KV_SCRAPE_INTERVAL_SEC"
+#: be the same numbers read again. Two seconds keeps the trend visible at a fraction of the cost.
 _DEFAULT_SCRAPE_INTERVAL_SEC = 2.0
 
 #: The live rows' phase comes from the round's phase clock, which marks each transition as the round makes it.
 _PHASE_MARKS_SOURCE = "phase_marks"
 _AIPERF_SOURCE = "aiperf_server_metrics"
-
-
-def resolve_scrape_interval_sec() -> float:
-    """Seconds between scrapes, from the environment or the default."""
-    raw = os.environ.get(_SCRAPE_INTERVAL_ENV, "").strip()
-    if not raw:
-        return _DEFAULT_SCRAPE_INTERVAL_SEC
-    try:
-        value = float(raw)
-    except ValueError:
-        return _DEFAULT_SCRAPE_INTERVAL_SEC
-    return value if value >= 0 else _DEFAULT_SCRAPE_INTERVAL_SEC
 
 
 def counter_delta(first: dict[str, dict[str, float]], last: dict[str, dict[str, float]]) -> float | None:
@@ -137,7 +122,7 @@ class KvMetricsRecorder:
         self._poller = poller
         self._output_path = output_path
         self._workspace = output_path.parent
-        self._min_interval = resolve_scrape_interval_sec() if min_interval_sec is None else float(min_interval_sec)
+        self._min_interval = _DEFAULT_SCRAPE_INTERVAL_SEC if min_interval_sec is None else float(min_interval_sec)
         self._phase = _BOOT
         self._rows: list[dict[str, Any]] = []
         self._last_scrape_mono: float | None = None

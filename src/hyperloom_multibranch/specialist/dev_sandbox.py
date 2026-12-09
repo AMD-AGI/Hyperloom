@@ -731,6 +731,7 @@ def local_dev_sandboxes(
                 isolation=isolation,
                 paths=paths,
                 forwarded=forwarded,
+                lease_env=lease.env,
             )
         if not protected:
             protected.append(framework_protection())

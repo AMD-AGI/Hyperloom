@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -21,7 +22,7 @@ from hyperloom.inference_optimizer.cli import credentials as cr
 from hyperloom.inference_optimizer.cli import model_catalog
 from hyperloom.inference_optimizer.cli import preflight as pf
 from hyperloom.inference_optimizer.cli import preflight_env as pf_env
-from hyperloom.orchestrator.specialists.agent_cli_config import _SPECIALIST_SECRET_ENV_ALLOWLIST
+from hyperloom.common.env_safety import AGENT_CLI_SECRET_ENV_NAMES
 
 _FAKE_CREDENTIAL_ENV = "ANTHROPIC_FAKE_CREDENTIAL_FOR_TEST"
 
@@ -30,8 +31,6 @@ _PROVIDER_ENV = (
     "ANTHROPIC_CUSTOM_HEADERS",
     "OPENAI_BASE_URL",
     "OPENAI_API_KEY",
-    "DEEPSEEK_BASE_URL",
-    "DEEPSEEK_API_KEY",
     "LLM_GATEWAY_KEY",
     *ANTHROPIC_CREDENTIAL_ENV_ORDER,
 )
@@ -96,7 +95,7 @@ def test_materializing_subsets_ignore_a_newly_registered_form(registered_fake_cr
 
 def test_specialist_allowlist_registers_every_credential_form():
     """Explicit registration, per the minimum-privilege boundary: this fails when a form joins the tuple without a decision on subprocess exposure."""
-    missing = [name for name in ANTHROPIC_CREDENTIAL_ENV_ORDER if name not in _SPECIALIST_SECRET_ENV_ALLOWLIST]
+    missing = [name for name in ANTHROPIC_CREDENTIAL_ENV_ORDER if name not in AGENT_CLI_SECRET_ENV_NAMES]
     assert missing == []
 
 
@@ -118,7 +117,7 @@ def test_supersets_keep_their_non_anthropic_entries():
         "AWS_SHARED_CREDENTIALS_FILE",
         "OPENAI_API_KEY",
     ):
-        assert name in _SPECIALIST_SECRET_ENV_ALLOWLIST
+        assert name in AGENT_CLI_SECRET_ENV_NAMES
 
 
 def test_synthesizable_subset_is_a_reviewed_subset():
@@ -169,7 +168,8 @@ def test_heredoc_bodies_are_excluded_from_the_shell_scan():
     )
 
 
-@pytest.mark.parametrize("script", _install_scripts(), ids=lambda p: f"{p.parent.name}/{p.name}")
+# install.sh reads no credential itself: its checks ask llm_config (runtime_env_llm_config).
+@pytest.mark.parametrize("script", _install_scripts()[1:], ids=lambda p: f"{p.parent.name}/{p.name}")
 def test_shell_credential_checks_know_every_credential_form(script: Path):
     """Shell entrypoints cannot import the tuple, so assert textually that each registered form is read or assigned by their credential handling."""
     code = _executable_lines(script)
@@ -181,24 +181,21 @@ def test_shell_credential_checks_know_every_credential_form(script: Path):
     assert missing == [], f"{script.name} never reads or assigns {missing}"
 
 
-def _config_json_writers() -> list[Path]:
-    return [s for s in _install_scripts() if "primaryApiKey" in s.read_text(encoding="utf-8")]
-
-
 def test_some_installer_still_writes_the_claude_config_key():
-    """Guards the check below from going vacuous if the write is renamed."""
-    assert _config_json_writers(), "no installer writes ~/.claude/config.json primaryApiKey"
+    """The installer writes ~/.claude/config.json through preflight's writer, which the test below pins."""
+    assert any("write_claude_config" in line for line in _executable_lines(_install_scripts()[2]))
 
 
-@pytest.mark.parametrize("script", _config_json_writers(), ids=lambda p: f"{p.parent.name}/{p.name}")
-def test_shell_config_json_key_excludes_the_subscription_token(script: Path):
-    """The variable feeding ~/.claude/config.json primaryApiKey must be built from the synthesizable subset only."""
-    code = _executable_lines(script)
-    sources = [line for line in code if line.startswith("local _claude_key=")]
-    assert sources, f"{script.name} writes primaryApiKey from an unrecognized variable"
-    roots = [line for line in code if line.startswith("_ANTHROPIC_KEY_VAL=")]
-    assert roots, f"{script.name} no longer feeds _claude_key from _ANTHROPIC_KEY_VAL"
-    for line in sources + roots:
-        assert CLAUDE_OAUTH_TOKEN_ENV not in line, line
-    for line in roots:
-        assert any(name in line for name in ANTHROPIC_SYNTHESIZABLE_KEY_ENVS), line
+def test_claude_config_json_key_excludes_the_subscription_token(registered_fake_credential, monkeypatch, tmp_path):
+    """~/.claude/config.json primaryApiKey takes the synthesizable subset only: neither the subscription token nor an
+    unreviewed form."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv(CLAUDE_OAUTH_TOKEN_ENV, "sk-ant-oat01-fake")
+    monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "gateway-token")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://gw.example.invalid/v1")
+
+    cr.write_claude_config()
+
+    written = json.loads((tmp_path / ".claude" / "config.json").read_text(encoding="utf-8"))
+    assert written["primaryApiKey"] == "gateway-token"
+    assert written["customApiUrl"] == "https://gw.example.invalid"

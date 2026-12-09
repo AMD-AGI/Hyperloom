@@ -281,7 +281,6 @@ def _exhausted(
     """``snapshot`` with ``branch_name``'s log ending in an EXHAUSTED record of ``why`` on ``head``."""
 
     record = {
-        "direction": "Small-M GEMM kernels",
         "head": head,
         "tried": ["r9"],
         "why": why.value,

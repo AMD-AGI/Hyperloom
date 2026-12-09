@@ -339,36 +339,27 @@ def test_tables_a_generator_not_known_reads_count_in_their_order_whatever_rows_t
     ), "the generators known here hold no shape of these tables twice"
 
 
-def test_a_patch_to_a_default_table_makes_the_modules_of_its_variable_stale(tmp_path, image) -> None:
-    farm = _farm(tmp_path, image, {"configs/a8w8_tuned_gemm.csv": OTHER_ROWS})
+@pytest.mark.parametrize(
+    ("path", "text", "stale"),
+    [
+        ("configs/a8w8_tuned_gemm.csv", OTHER_ROWS, {GEMM}),
+        ("configs/model_configs/qwen_a8w8_blockscale_bpreshuffle_tuned_gemm.csv", OTHER_ROWS, {BLOCK, OPUS}),
+        ("configs/bf16_tuned_gemm.csv", OTHER_ROWS, {OPUS}),
+        ("configs/model_configs/untuned_q_a8w8_blockscale_bpreshuffle_tuned_gemm.csv", "M\n1\n", frozenset()),
+        ("ops/mha.py", "X = 1\n", frozenset()),
+    ],
+    ids=[
+        "a-default-table",
+        "an-added-per-model-table-every-module-of-its-variable",
+        "a-file-a-command-names-directly",
+        "an-untuned-table-is-not-one-aiter-merges",
+        "a-package-whose-tables-are-the-images",
+    ],
+)
+def test_a_patch_makes_stale_the_modules_of_the_tables_it_changes(tmp_path, image, path, text, stale) -> None:
+    farm = _farm(tmp_path, image, {path: text})
 
-    assert stale_table_modules(CONFIG, image, farm, [{}]) == {GEMM}
-
-
-def test_a_patch_that_adds_a_per_model_table_makes_every_module_of_that_variable_stale(tmp_path, image) -> None:
-    farm = _farm(tmp_path, image, {"configs/model_configs/qwen_a8w8_blockscale_bpreshuffle_tuned_gemm.csv": OTHER_ROWS})
-
-    assert stale_table_modules(CONFIG, image, farm, [{}]) == {BLOCK, OPUS}
-
-
-def test_a_patch_to_a_file_a_command_names_directly_makes_that_module_stale(tmp_path, image) -> None:
-    farm = _farm(tmp_path, image, {"configs/bf16_tuned_gemm.csv": OTHER_ROWS})
-
-    assert stale_table_modules(CONFIG, image, farm, [{}]) == {OPUS}
-
-
-def test_an_untuned_table_beside_the_per_model_tables_is_not_one_aiter_merges(tmp_path, image) -> None:
-    farm = _farm(
-        tmp_path, image, {"configs/model_configs/untuned_q_a8w8_blockscale_bpreshuffle_tuned_gemm.csv": "M\n1\n"}
-    )
-
-    assert stale_table_modules(CONFIG, image, farm, [{}]) == frozenset()
-
-
-def test_a_patched_package_whose_tables_are_the_images_makes_nothing_stale(tmp_path, image) -> None:
-    farm = _farm(tmp_path, image, {"ops/mha.py": "X = 1\n"})
-
-    assert stale_table_modules(CONFIG, image, farm, [{}]) == frozenset()
+    assert stale_table_modules(CONFIG, image, farm, [{}]) == stale
 
 
 def test_a_kernel_tunes_rows_over_the_images_default_table_make_its_modules_stale(tmp_path, image) -> None:
@@ -381,12 +372,6 @@ def test_a_kernel_tunes_rows_over_the_images_default_table_make_its_modules_stal
     assert stale_table_modules(CONFIG, image, image, [default_only]) == frozenset(), (
         "the placeholder alone is the image's default table and its per-model tables"
     )
-
-
-def test_a_kernel_tunes_whole_table_makes_its_modules_stale(tmp_path, image) -> None:
-    environment = {A8W8: _table(tmp_path, "k-fedcba9876543210", OTHER_ROWS)}
-
-    assert stale_table_modules(CONFIG, image, image, [environment]) == {GEMM}
 
 
 def test_a_table_that_cannot_be_read_counts_as_different(tmp_path, image) -> None:

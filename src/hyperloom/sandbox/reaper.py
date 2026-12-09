@@ -130,10 +130,12 @@ def _signal_until_gone(find: Callable[[], list[proctree.ProcessId]], sig: int, w
     Each pass looks again, so a process forked while we signal is caught on the next pass. When the window ends, the
     passes go on until every process found has been signalled once: after SIGKILL none of them can fork, so what is
     returned is all that is left. If processes the passes have not signalled yet still turn up one more window later,
-    what is left is ``unseen``.
+    and a pass after the window already signalled what it found, what is left is ``unseen``: a single look that takes
+    longer than the windows (a loaded host) still signals what it found before anything is named.
     """
     deadline = time.monotonic() + window_sec
     signalled: set[proctree.ProcessId] = set()
+    signalled_late = False
     while True:
         alive = find()
         if not alive:
@@ -141,9 +143,10 @@ def _signal_until_gone(find: Callable[[], list[proctree.ProcessId]], sig: int, w
         now = time.monotonic()
         if now >= deadline and signalled.issuperset(alive):
             return Leftovers(tuple(alive))
-        if now >= deadline + window_sec:
+        if now >= deadline + window_sec and signalled_late:
             return Leftovers(tuple(alive), unseen=True)
         signalled.update(proctree.signal_processes(alive, sig))
+        signalled_late = now >= deadline
         time.sleep(_POLL_SEC)
 
 

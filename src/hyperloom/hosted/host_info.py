@@ -18,11 +18,11 @@ variable that is not required may still be set; it is then checked like a
 required one and read into its field.
 
 Sandbox keys are held in :class:`Secret`, whose ``repr``, ``str`` and format output never contain the
-value, and no error message here carries a value, only variable names and a
+value, and no error message here carries a value, only variable names, metadata keys and a
 reason.  :func:`take_host_info` also removes every host-only input from the
 environment it read, so a child process started without an explicit ``env=``
 cannot inherit them; the credential names are also
-in :data:`hyperloom.common.env_safety.BENCHMARK_SECRET_ENV_NAMES`.
+in :data:`hyperloom_common.credential_names.CONTROL_PLANE_CREDENTIAL_ENV_NAMES`.
 """
 
 from __future__ import annotations
@@ -30,11 +30,13 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Collection, Iterable, Mapping, MutableMapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
 from urllib.parse import urlsplit
+
+from hyperloom.sandbox.socket import parse_extra_metadata
 
 
 class Var:
@@ -44,22 +46,21 @@ class Var:
     RUN_ID = "HYPERLOOM_RUN_ID"
     RUN_CREATED_AT = "HYPERLOOM_RUN_CREATED_AT"
     STATE_DIR = "HYPERLOOM_STATE_DIR"
-    # No longer read: the progress events and the MCP server of the retired single flow, and the sub-run callback
-    # URL.  Named so that :data:`HOST_ONLY_VARS` still removes them from the environment a host may still set them in.
+    # No longer read: the progress events and the MCP server of the retired single flow.  Named so that
+    # :data:`HOST_ONLY_VARS` still removes them from the environment: the Claw manifest still maps them.
     EVENTS_DIR = "HYPERLOOM_EVENTS_DIR"
     MCP_HOST = "HYPERLOOM_MCP_HOST"
     MCP_PORT = "HYPERLOOM_MCP_PORT"
     MCP_TOKEN = "HYPERLOOM_MCP_TOKEN"
-    MCP_PUBLIC_URL = "HYPERLOOM_MCP_PUBLIC_URL"
     SANDBOX_TEMPLATES = "HYPERLOOM_SANDBOX_TEMPLATES"
     E2B_API_URL = "E2B_API_URL"
     E2B_SANDBOX_URL = "E2B_SANDBOX_URL"
     SANDBOX_KEY_MEASUREMENT = "HYPERLOOM_SANDBOX_KEY_MEASUREMENT"
-    SANDBOX_KEY_SUBRUN = "HYPERLOOM_SANDBOX_KEY_SUBRUN"  # not read; still removed
+    SANDBOX_KEY_SUBRUN = "HYPERLOOM_SANDBOX_KEY_SUBRUN"  # not read; still removed (Claw can grant a subrun key)
     SANDBOX_KEY_DEV = "HYPERLOOM_SANDBOX_KEY_DEV"
-    SANDBOX_WORKSPACE = "HYPERLOOM_SANDBOX_WORKSPACE"  # not read (a Claw grant's key names its own); still removed
-    # Not read (no result archive outside the shared storage was built); still removed.
-    RESULT_ARCHIVE = "HYPERLOOM_RESULT_ARCHIVE"
+    SANDBOX_METADATA = "HYPERLOOM_SANDBOX_METADATA"
+    # Not read (no result archive outside the shared storage was built); still removed, as generic AWS names an
+    # environment may carry for something else.
     ARCHIVE_ENDPOINT_URL = "AWS_ENDPOINT_URL_S3"
     ARCHIVE_REGION = "AWS_REGION"
     AWS_ACCESS_KEY_ID = "AWS_ACCESS_KEY_ID"
@@ -71,18 +72,6 @@ class Var:
     # Read by other code from the environment, not here; left in place.
     NODE_NAME = "NODE_NAME"
     CLAW_SESSION_ID = "CLAW_SESSION_ID"
-
-
-#: Every variable whose value is a credential.  Removed from the environment by :func:`take_host_info`.
-SECRET_VARS: tuple[str, ...] = (
-    Var.MCP_TOKEN,
-    Var.SANDBOX_KEY_MEASUREMENT,
-    Var.SANDBOX_KEY_SUBRUN,
-    Var.SANDBOX_KEY_DEV,
-    Var.AWS_ACCESS_KEY_ID,
-    Var.AWS_SECRET_ACCESS_KEY,
-    Var.AWS_SESSION_TOKEN,
-)
 
 
 #: Variables other code reads from the environment, so :func:`take_host_info` leaves them in place.
@@ -200,6 +189,7 @@ class HostInfo:
     grant_limits: GrantLimits | None = None
     source_repo: str | None = None  # what the runner sandbox's start-up script fetches
     source_sha: str | None = None  # full 40-hex commit id of the version this run executes
+    sandbox_metadata: dict[str, str] = field(default_factory=dict)  # added to every sandbox create; {} when unset
 
 
 class _Reader:
@@ -246,6 +236,9 @@ class _Reader:
 
     def templates(self, name: str) -> dict[str, object] | None:
         return self._parsed(name, _templates)
+
+    def sandbox_metadata(self, name: str) -> dict[str, str]:
+        return self._parsed(name, parse_extra_metadata) or {}
 
     def grant_limits(self, name: str) -> GrantLimits | None:
         return self._parsed(name, _grant_limits)
@@ -391,6 +384,7 @@ def _build(reader: _Reader) -> HostInfo:
         grant_limits=reader.grant_limits(Var.GRANT_LIMITS),
         source_repo=reader.text(Var.SOURCE_REPO),
         source_sha=reader.commit_sha(Var.SOURCE_SHA),
+        sandbox_metadata=reader.sandbox_metadata(Var.SANDBOX_METADATA),
     )
 
 

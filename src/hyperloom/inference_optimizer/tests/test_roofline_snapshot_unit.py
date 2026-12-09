@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import json
 
 import pytest
 
@@ -13,197 +12,21 @@ from hyperloom.inference_optimizer import roofline_snapshot as rs
 from hyperloom.inference_optimizer.roofline_ceiling import RooflineBreakdown
 
 
-_EXEC_MD = """\
-# analysis
-| Metric | Value |
-|--------|-------|
-| Compute % | 70.5% |
-| Idle % | 12.0% |
-| Exposed Communication % | 3.2% |
-| Top Bottleneck Category | MoE_fused (28.78%) |
-| Memory % | 85.0% |
-"""
+_WORKLOAD = {
+    "compute_pct": 70.5,
+    "idle_pct": 12.0,
+    "comm_pct": 3.2,
+    "memcpy_pct": 0.02,
+    "top_bottleneck": "MoE",
+    "top_kernel": {"name": "fused_moe", "gpu_pct": 28.78, "efficiency_pct": None, "bound_type": "", "category": "MoE"},
+}
 
 
-# ---- extract_workload_summary ----
-
-
-def test_extract_workload_summary_missing(tmp_path):
-    out = rs.extract_workload_summary(tmp_path / "no.md")
-    assert out["compute_pct"] is None
-
-
-def test_extract_workload_summary_reads_only_the_number_a_cell_holds(tmp_path):
-    """A cell with no number is missing, not zero; a thousands separator does not cut the number short."""
-    md = tmp_path / "analysis.md"
-    md.write_text("| Compute % | n/a |\n| Idle % | 1,234.5 |\n", encoding="utf-8")
-    out = rs.extract_workload_summary(md)
-    assert out["compute_pct"] is None
-    assert out["idle_pct"] == 1234.5
-    assert out["top_bottleneck"] is None
-
-
-def test_extract_workload_summary_full(tmp_path):
-    md = tmp_path / "analysis.md"
-    md.write_text(_EXEC_MD, encoding="utf-8")
-    out = rs.extract_workload_summary(md)
-    assert out["compute_pct"] == 70.5
-    assert out["idle_pct"] == 12.0
-    assert out["comm_pct"] == 3.2
-    assert out["top_bottleneck"] == "MoE_fused"
-    assert out["memcpy_pct"] is None
-
-
-_GPU_TIMELINE_CSV = """\
-type,time ms,percent
-computation_time,1295.08,96.05
-exposed_comm_time,0.0,0.0
-exposed_memcpy_time,0.24,0.0179
-total_memcpy_time,0.74,0.0550
-"""
-
-
-def _write_tracelens(tmp_path, timeline=_GPU_TIMELINE_CSV):
-    md = tmp_path / "analysis.md"
-    md.write_text(_EXEC_MD, encoding="utf-8")
-    csvs = tmp_path / "perf_report_csvs"
-    csvs.mkdir()
-    (csvs / "gpu_timeline.csv").write_text(timeline, encoding="utf-8")
-    return md
-
-
-def test_extract_workload_summary_reads_exposed_memcpy(tmp_path):
-    assert rs.extract_workload_summary(_write_tracelens(tmp_path))["memcpy_pct"] == 0.02
-
-
-def test_extract_workload_summary_reads_analysis_json(tmp_path):
-    _write_tracelens(tmp_path)
-    report = tmp_path / "analysis.json"
-    report.write_text(
-        json.dumps(
-            {
-                "executive_summary": {
-                    "metrics": {"compute_pct": 61.25, "idle_pct": 8.5, "exposed_communication_pct": 5e-05}
-                }
-            }
-        ),
-        encoding="utf-8",
-    )
-    out = rs.extract_workload_summary(report)
-    assert out == {
-        "compute_pct": 61.25,
-        "idle_pct": 8.5,
-        "comm_pct": 5e-05,
-        "memcpy_pct": 0.02,
-        "top_bottleneck": None,
-    }
-
-
-def test_analysis_json_names_top_bottleneck_and_top_kernel(tmp_path):
-    member = {"kernel_name": ["Cijk_gemm_a"], "pct_e2e": 40.0, "efficiency_percent": 65.0, "bound": "compute"}
-    other = {"kernel_name": ["norm_b"], "pct_e2e": 5.0, "efficiency_percent": None, "bound": None}
-    report = tmp_path / "analysis.json"
-    report.write_text(
-        json.dumps(
-            {
-                "top_operations": [{"rank": 1, "category": "gemm"}, {"rank": 2, "category": "norm"}],
-                "compute_optimizations": [
-                    {"operation": "op_b", "members": [other]},
-                    {"operation": "op_a", "members": [member]},
-                ],
-            }
-        ),
-        encoding="utf-8",
-    )
-    # The agent route writes category_data/ beside analysis.json but passes analysis.md; the suffix decides.
-    (tmp_path / "category_data").mkdir()
-
-    assert rs.extract_workload_summary(report)["top_bottleneck"] == "gemm"
-    assert rs.extract_top_kernel(report) == {
-        "name": "op_a",
-        "gpu_pct": 40.0,
-        "efficiency_pct": 65.0,
-        "bound_type": "compute",
-    }
-
-
-def test_analysis_json_top_kernel_of_a_task_with_no_operation_is_named_by_its_device_symbol(tmp_path):
-    member = {
-        "kernel_name": ["Cijk_gemm_a", "Cijk_gemm_a_tail"],
-        "pct_e2e": 40.0,
-        "efficiency_percent": 65.0,
-        "bound": "compute",
-    }
-    report = tmp_path / "analysis.json"
-    report.write_text(json.dumps({"compute_optimizations": [{"operation": "", "members": [member]}]}), encoding="utf-8")
-
-    assert rs.extract_top_kernel(report)["name"] == "Cijk_gemm_a"
-
-
-def test_extract_workload_summary_memcpy_none_without_row(tmp_path):
-    md = _write_tracelens(tmp_path, timeline="type,time ms,percent\ncomputation_time,1.0,90.0\n")
-    assert rs.extract_workload_summary(md)["memcpy_pct"] is None
-
-
-def test_profiler_digest_reports_memcpy(tmp_path):
-    snap = rs.build_roofline_snapshot(snapshot_id=1, ts="t1", analysis_md_path=str(_write_tracelens(tmp_path)))
+def test_profiler_digest_reports_memcpy():
+    snap = rs.build_roofline_snapshot(snapshot_id=1, ts="t1", workload=_WORKLOAD)
     first = rs.build_profiler_digest([snap], None).splitlines()[0]
     assert snap["memcpy_pct"] == 0.02
     assert first == "bound_kind=unknown  compute=70.5%  idle=12.0%  comm=3.2%  memcpy=0.0%"
-
-
-# ---- extract_top_kernel ----
-
-
-def test_extract_top_kernel_no_dir(tmp_path):
-    md = tmp_path / "analysis.md"
-    md.write_text("x", encoding="utf-8")
-    assert rs.extract_top_kernel(md) is None
-
-
-def test_extract_top_kernel_picks_highest(tmp_path):
-    md = tmp_path / "analysis.md"
-    md.write_text("x", encoding="utf-8")
-    cat = tmp_path / "category_data"
-    cat.mkdir()
-    (cat / "gemm_metrics.json").write_text(
-        json.dumps(
-            {
-                "category": "gemm",
-                "operations": [
-                    {"name": "small", "percent_of_total": 5.0},
-                    {
-                        "name": "big",
-                        "percent_of_total": 40.0,
-                        "efficiency": {"efficiency_percent": "65%", "bound_type": "compute"},
-                    },
-                ],
-            }
-        ),
-        encoding="utf-8",
-    )
-    (cat / "bad_metrics.json").write_text("{not json", encoding="utf-8")
-    top = rs.extract_top_kernel(md)
-    assert top["name"] == "big"
-    assert top["gpu_pct"] == 40.0
-    assert top["efficiency_pct"] == 65.0
-    assert top["bound_type"] == "compute"
-
-
-def test_extract_top_kernel_unnamed_returns_none(tmp_path):
-    md = tmp_path / "analysis.md"
-    md.write_text("x", encoding="utf-8")
-    cat = tmp_path / "category_data"
-    cat.mkdir()
-    (cat / "x_metrics.json").write_text(
-        json.dumps(
-            {
-                "operations": [{"name": "", "percent_of_total": 10.0}],
-            }
-        ),
-        encoding="utf-8",
-    )
-    assert rs.extract_top_kernel(md) is None
 
 
 # ---- within_roofline_pct / _clamp_within ----
@@ -218,7 +41,6 @@ def test_build_roofline_snapshot_reports_ceiling_overshoot():
     snap = rs.build_roofline_snapshot(
         snapshot_id=1,
         ts="t0",
-        analysis_md_path="",
         reading=rs.RooflineReading(
             ceiling=RooflineBreakdown(
                 mem_tok_per_sec=0.0, cmp_tok_per_sec=0.0, peak_tok_per_sec=100.0, bound_kind="unknown"
@@ -232,8 +54,7 @@ def test_build_roofline_snapshot_reports_ceiling_overshoot():
     assert snap["roofline_ceiling_exceeded"] is True
 
 
-def test_direction_saturation_threshold(monkeypatch):
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_SATURATION_WITHIN_PCT", raising=False)
+def test_direction_saturation_threshold():
     snap = {
         "compute_pct": 80.0,
         "idle_pct": 1.0,
@@ -248,8 +69,7 @@ def test_direction_saturation_threshold(monkeypatch):
     assert out["domain_hint"]["domain"] == "kernel_switch_specialist"
 
 
-def test_direction_saturation_missing_within_not_saturated(monkeypatch):
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_SATURATION_WITHIN_PCT", "90")
+def test_direction_saturation_missing_within_not_saturated():
     out = rs.direction_saturation({"comm_pct": 99.0})
     assert out["direction"] == "comm"
     assert out["saturated"] is False
@@ -262,7 +82,6 @@ def test_build_roofline_snapshot_no_analysis():
     snap = rs.build_roofline_snapshot(
         snapshot_id=1,
         ts="t0",
-        analysis_md_path="",
         reading=rs.RooflineReading(
             ceiling=RooflineBreakdown(
                 mem_tok_per_sec=0.0, cmp_tok_per_sec=0.0, peak_tok_per_sec=100.0, bound_kind="unknown"
@@ -280,7 +99,6 @@ def test_build_roofline_snapshot_diffusion_unit():
     snap = rs.build_roofline_snapshot(
         snapshot_id=1,
         ts="t0",
-        analysis_md_path="",
         reading=rs.RooflineReading(
             ceiling=RooflineBreakdown(
                 mem_tok_per_sec=0.0, cmp_tok_per_sec=0.0, peak_tok_per_sec=31.5, bound_kind="memory"
@@ -297,7 +115,6 @@ def test_build_roofline_snapshot_empty_unit_defaults_tok_s():
     snap = rs.build_roofline_snapshot(
         snapshot_id=1,
         ts="t0",
-        analysis_md_path="",
         reading=rs.RooflineReading(
             ceiling=RooflineBreakdown(
                 mem_tok_per_sec=0.0, cmp_tok_per_sec=0.0, peak_tok_per_sec=10.0, bound_kind="unknown"
@@ -308,22 +125,10 @@ def test_build_roofline_snapshot_empty_unit_defaults_tok_s():
     assert snap["throughput_unit"] == "tok/s"
 
 
-def test_build_roofline_snapshot_with_analysis(tmp_path):
-    md = tmp_path / "analysis.md"
-    md.write_text(_EXEC_MD, encoding="utf-8")
-    cat = tmp_path / "category_data"
-    cat.mkdir()
-    (cat / "g_metrics.json").write_text(
-        json.dumps(
-            {
-                "operations": [{"name": "k", "percent_of_total": 30.0, "efficiency": {"efficiency_percent": "50%"}}],
-            }
-        ),
-        encoding="utf-8",
-    )
-    snap = rs.build_roofline_snapshot(snapshot_id=2, ts="t1", analysis_md_path=str(md))
-    assert snap["compute_pct"] == 70.5
-    assert snap["top_kernel"]["name"] == "k"
+def test_build_roofline_snapshot_with_analysis():
+    snap = rs.build_roofline_snapshot(snapshot_id=2, ts="t1", workload=_WORKLOAD)
+    assert (snap["compute_pct"], snap["top_bottleneck"]) == (70.5, "MoE")
+    assert snap["top_kernel"] == {"name": "fused_moe", "gpu_pct": 28.78, "efficiency_pct": None, "bound_type": None}
 
 
 # ---- build_roofline_comparison_from_history ----

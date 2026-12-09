@@ -18,6 +18,7 @@ import pytest
 from hyperloom_common.llm import llm_config
 from hyperloom.common import agent_cli
 from hyperloom.common.deadline import Deadline
+from hyperloom.common.env_safety import AGENT_CLI_ENV_NAMES, AGENT_CLI_HOST_ENV_NAMES, AGENT_CLI_SECRET_ENV_NAMES
 
 import hyperloom.orchestrator.specialists.agent_cli_config as agent_cli_config
 import hyperloom.orchestrator.specialists.subprocess_ as sp
@@ -39,9 +40,6 @@ _PROVIDER_ENV_KEYS: tuple[str, ...] = (
     "ANTHROPIC_AUTH_TOKEN",
     "ANTHROPIC_BASE_URL",
     "ANTHROPIC_CUSTOM_HEADERS",
-    "DEEPSEEK_API_KEY",
-    "DEEPSEEK_BASE_URL",
-    "DEEPSEEK_MODEL",
     "LLM_GATEWAY_KEY",
     "OPENAI_API_KEY",
     "OPENAI_BASE_URL",
@@ -276,7 +274,7 @@ def _build_cmd(tmp_path: Path, **cfg_overrides: object) -> list[str]:
         base_env = {
             k: v
             for k, v in _os.environ.items()
-            if k in agent_cli_config._SPECIALIST_ENV_ALLOWLIST | agent_cli_config._SPECIALIST_SECRET_ENV_ALLOWLIST
+            if k in AGENT_CLI_ENV_NAMES | AGENT_CLI_HOST_ENV_NAMES | AGENT_CLI_SECRET_ENV_NAMES
         }
         with mock.patch.object(sp, "probe_codex_sandbox_capability", return_value=True):
             cmd, _ = dispatcher._build_codex_launch(
@@ -351,6 +349,20 @@ def test_codex_argv_reuses_the_sdk_gateway_overrides(
     # out of ``ps``.
     assert any(o.endswith('env_key="OPENAI_API_KEY"') for o in overrides)
     assert _OPENAI_ONLY_ENV["OPENAI_API_KEY"] not in " ".join(cmd)
+
+
+@pytest.mark.parametrize(("configured", "sent"), [("max", "xhigh"), ("low", "low"), ("", None)])
+def test_codex_specialist_runs_at_the_configured_reasoning_effort(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, configured: str, sent: str | None
+) -> None:
+    """``HYPERLOOM_REASONING_EFFORT`` reaches ``codex exec`` as a Codex session gets it; unset leaves Codex's own."""
+    _pin_provider_env(monkeypatch, _OPENAI_ONLY_ENV)
+    monkeypatch.setenv("HYPERLOOM_REASONING_EFFORT", configured)
+    cmd = _build_cmd(tmp_path, codex_executable="/usr/bin/codex")
+
+    overrides = [cmd[i + 1] for i, value in enumerate(cmd[:-1]) if value == "-c"]
+    efforts = [o for o in overrides if o.startswith("model_reasoning_effort=")]
+    assert efforts == ([] if sent is None else [f'model_reasoning_effort="{sent}"'])
 
 
 def test_codex_argv_uses_workspace_write_sandbox_by_default(

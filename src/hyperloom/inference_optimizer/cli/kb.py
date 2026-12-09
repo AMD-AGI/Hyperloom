@@ -64,7 +64,7 @@ def _attach_recipe_audit_hook(kb: "RecipeKB", session_dir: Path) -> None:
 
 def _build_recipe_kb_dispatcher() -> Any:
     """Build the local RecipeKB dispatcher, or validate remote mode."""
-    from hyperloom.orchestrator.knowledge.config import KnowledgeConfig, KnowledgeStoreMode
+    from hyperloom.orchestrator.knowledge.knowledge_plane import KnowledgeConfig, KnowledgeStoreMode
     from hyperloom.orchestrator.knowledge.recipe_kb import LocalRecipeStore, RecipeKB
 
     config = KnowledgeConfig.from_env()
@@ -73,7 +73,7 @@ def _build_recipe_kb_dispatcher() -> Any:
         return None
 
     # No remote client is constructed in local mode, even when ambient KB Store or GBrain credentials are present.
-    kb = RecipeKB(local=LocalRecipeStore(root=Path(config.local_root)))
+    kb = RecipeKB(local=LocalRecipeStore(root=config.local_root))
     kb.knowledge_config = config
     return kb
 
@@ -181,7 +181,7 @@ def _bootstrap_knowledge_plane(
     recipe_kb_client: Any = None,
 ) -> "KnowledgePlane":
     """Construct the :class:`KnowledgePlane` facade."""
-    from hyperloom.orchestrator.knowledge.knowledge_plane import KnowledgePlane
+    from hyperloom.orchestrator.knowledge.knowledge_plane import KnowledgeConfig, KnowledgePlane, KnowledgeStoreMode
     from hyperloom_common.pr_monitor_urls import pr_monitor_mcp_url
 
     pr_enabled = bool(getattr(args, "pr_monitor_enabled", True))
@@ -195,14 +195,10 @@ def _bootstrap_knowledge_plane(
     else:
         print(f"PR Monitor       : {pr_mcp_url}")
 
-    from hyperloom.orchestrator.knowledge.config import KnowledgeConfig
-
     kb_disabled = bool(getattr(args, "degraded_kb", False))
     if kb_disabled:
         # A complete KB opt-out must not validate or activate an ambient remote configuration.
-        degraded_env = dict(os.environ)
-        degraded_env["KNOWLEDGE_STORE_MODE"] = "local"
-        config = KnowledgeConfig.from_env(degraded_env)
+        config = KnowledgeConfig.from_env(mode=KnowledgeStoreMode.LOCAL)
     else:
         config = getattr(recipe_kb_client, "knowledge_config", None) or KnowledgeConfig.from_env()
     return KnowledgePlane.from_clients(

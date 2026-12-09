@@ -29,14 +29,6 @@ def test_decaying_keep_threshold_floor():
     assert ps.decaying_keep_threshold_pct(10_000) > 0.1
 
 
-def test_decaying_keep_threshold_multi_node_scales_by_two():
-    for n in (0, 1, 4):
-        single = ps.decaying_keep_threshold_pct(n)
-        multi = ps.decaying_keep_threshold_pct(n, multi_node=True)
-        assert multi == pytest.approx(2.0 * single)
-    assert ps.decaying_keep_threshold_pct(0, multi_node=True) == pytest.approx(2.0)
-
-
 # Decaying-gain convergence: a cycle only "gains" when it clears its own bar
 def _cycle_end_state(*, macro_cycle, cycle_delta, no_gain_streak):
     now = datetime.now(timezone.utc)

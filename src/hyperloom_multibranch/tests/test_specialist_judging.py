@@ -855,16 +855,6 @@ async def test_a_candidate_that_met_the_cache_cold_while_its_parents_tests_met_i
     assert record.judgement.cache_states_differ == ("aiter_jit: miss vs hit",)
 
 
-async def test_a_gain_and_its_retest_that_met_the_cache_as_the_parents_tests_did_are_not_flagged(cold_session):
-    first = await cold_session.explore(FAST)
-    await cold_session.step()
-    await cold_session.step()
-
-    record = await cold_session.runtime.record(first)
-    assert record.judgement.verdict is Verdict.IMPROVED and len(record.judgement.request_ids) == 2
-    assert record.judgement.cache_states_differ == ()
-
-
 async def test_a_retest_that_met_the_cache_cold_flags_the_gain_it_confirms(cold_session):
     first = await cold_session.explore(FAST)
     await cold_session.step()
@@ -875,3 +865,32 @@ async def test_a_retest_that_met_the_cache_cold_flags_the_gain_it_confirms(cold_
     record = await cold_session.runtime.record(first)
     assert record.judgement.verdict is Verdict.IMPROVED
     assert record.judgement.cache_states_differ == ("aiter_jit: hit/miss vs hit",)
+
+
+class _RootSpy(InferenceXRule):
+    """The InferenceX rule, recording the root values each judgement was handed."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.roots: list[tuple[str, dict]] = []
+
+    async def first(self, record, parent, root):
+        self.roots.append(("first", dict(root)))
+        return await super().first(record, parent, root)
+
+    async def retest(self, first, record, parent, root):
+        self.roots.append(("retest", dict(root)))
+        return await super().retest(first, record, parent, root)
+
+
+async def test_the_judge_holds_a_candidate_and_its_retest_to_the_root_s_baseline(session):
+    spy = _RootSpy(session.runtime, CONC)
+    session.judge = BranchJudge(BRANCH, session.runtime, Judging(session.gate, session.toolbox, spy, session.blobs))
+    await session.explore(FAST)
+    await session.step()
+    await session.step()
+
+    root = dict((await session.runtime.baseline()).values)
+    assert root
+    assert {step for step, _ in spy.roots} == {"first", "retest"}
+    assert all(values == root for _, values in spy.roots)

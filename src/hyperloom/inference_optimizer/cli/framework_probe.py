@@ -69,17 +69,7 @@ def _framework_probe_interpreters(framework: str, benchmark_python: str) -> list
         # ATOM is launched with python3 from PATH, not the benchmark client interpreter.
         python = shutil.which("python3")
         return [python] if python else []
-    candidates: list[str] = []
-    venv_root = os.environ.get("VLLM_VENV_ROOT", "").strip()
-    venv_python = str(Path(venv_root) / "bin" / "python") if venv_root else ""
-    if framework == "vllm" and venv_python and os.access(venv_python, os.X_OK):
-        candidates.append(venv_python)
-    candidates += [benchmark_python, sys.executable]
-    out: list[str] = []
-    for candidate in candidates:
-        if candidate and candidate not in out:
-            out.append(candidate)
-    return out
+    return list(dict.fromkeys(candidate for candidate in (benchmark_python, sys.executable) if candidate))
 
 
 # A ROCm import traceback can run to megabytes, so the tail is clipped twice: to the last few lines, and to the

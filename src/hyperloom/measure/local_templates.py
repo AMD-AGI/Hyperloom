@@ -6,6 +6,11 @@
 The local sandbox provider maps no paths: a process inside it gets ``HYPERLOOM_SANDBOX_ROOT`` and finds ``in/``,
 ``out/`` and ``work/`` under it. The runner's defaults are global (``/in``, ``/out``, ``/scratch``), so concurrent
 sandboxes would collide; this template names the sandbox's own directories explicitly.
+
+A hosted runner is its sandbox Pod's main process and starts with the Pod's environment. The local sandbox starts from an
+emptied environment, so the local template carries the environment this process was launched with
+(:func:`launch_env`): in a container the image's and the platform's variables, on a host the operator's shell's, and
+none that Hyperloom set or removed in this process since.
 """
 
 from __future__ import annotations
@@ -13,32 +18,30 @@ from __future__ import annotations
 import os
 import sys
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Final
 
-from hyperloom.common.env_safety import is_secret_shaped_env_name
-from hyperloom.common.visible_devices import GPU_MASK_ENV_NAMES
+from hyperloom_common.child_env import without_credentials
+from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
+from hyperloom.hosted.host_info import HOST_ONLY_VARS
 from hyperloom.sandbox.local import LocalTemplate
+from hyperloom.sandbox.local_sandbox import BASE_ENV_NAMES
+from hyperloom.sandbox.templates import RESERVED_ENV_NAMES
+from hyperloom_common.hf_cache import default_hf_home
 from hyperloom_common.weight_prefetch import WEIGHT_PREFETCH_ENV
 
 __all__ = [
     "HOST_HF_ENV_NAMES",
-    "IMAGE_ENV_NAMES",
-    "IMAGE_ENV_PREFIXES",
     "RUNNER_SCRIPT",
     "host_hf_env",
     "host_prefetch_env",
-    "image_env",
+    "launch_env",
     "local_runner_command",
     "local_runner_template",
 ]
 
-#: Variables a framework image sets for itself (kernel backends, allocator and compiler settings, library paths). A
-#: hosted sandbox gets them from the image and its template; the local sandbox starts from an emptied environment, so
-#: the local template carries them, and a test then runs with the settings it would have in the image.
-IMAGE_ENV_PREFIXES: Final = ("SGLANG_", "HIP_", "HSA_", "AITER_", "ROCM", "PYTORCH_", "TORCH", "TRITON_")
-IMAGE_ENV_NAMES: Final = frozenset({"LD_LIBRARY_PATH"})
 #: The host's Hugging Face caches, offline switches and mirror. A model named by repo id (a speculative draft, say)
-#: resolves through them; the token stays out. ``HF_DATASETS_CACHE`` is where ``datasets`` prepares an evaluation's
+#: resolves through them. ``HF_DATASETS_CACHE`` is where ``datasets`` prepares an evaluation's
 #: dataset and takes its locks: without it that is below ``HF_HOME``, which a host may hold read-only.
 HOST_HF_ENV_NAMES: Final = (
     "HF_HOME",
@@ -56,23 +59,24 @@ RUNNER_SCRIPT: Final = (
     ' --spec-wait-sec "$1"'
 )
 _DEFAULT_SPEC_WAIT_SEC = 600
+#: The environment block ``exec`` gave this process: what Hyperloom sets or removes in ``os.environ`` later never
+#: shows here.
+_LAUNCH_ENVIRON = Path("/proc/self/environ")
 
 
-def image_env(environ: Mapping[str, str] | None = None) -> dict[str, str]:
-    """The image's own variables in ``environ`` (the application's, which shares the image): a named list, never all of it.
+def launch_env() -> dict[str, str]:
+    """The environment this process was launched with, as a local test's runner starts from it.
 
-    Credential-shaped names stay out even when a prefix matches, and so do the GPU masks (``HIP_VISIBLE_DEVICES``,
-    ``HSA_VISIBLE_DEVICES``): the sandbox sets the mask of its leased cards, and an inherited one naming more cards
-    than that makes torch refuse to start.
+    Credentials but ``HF_TOKEN`` stay out, as from every measured child
+    (:func:`~hyperloom_common.child_env.without_credentials`). So do the names the sandbox sets itself: its search paths, home and JIT
+    cache (:data:`BASE_ENV_NAMES`), the platform's (:data:`RESERVED_ENV_NAMES`) and the GPU masks, which would name
+    more cards than the sandbox leased; and the host-only inputs a hosted run removes once read (:data:`HOST_ONLY_VARS`).
+    The job topology a Pod may carry is the runner's to remove, as a hosted runner does.
     """
-    source = os.environ if environ is None else environ
-    return {
-        name: value
-        for name, value in source.items()
-        if (name in IMAGE_ENV_NAMES or name.startswith(IMAGE_ENV_PREFIXES))
-        and name not in GPU_MASK_ENV_NAMES
-        and not is_secret_shaped_env_name(name)
-    }
+    pairs = (entry.partition("=") for entry in os.fsdecode(_LAUNCH_ENVIRON.read_bytes()).split("\0") if "=" in entry)
+    launched = without_credentials({name: value for name, _, value in pairs})
+    dropped = BASE_ENV_NAMES | RESERVED_ENV_NAMES | set(GPU_MASK_ENV_NAMES) | set(HOST_ONLY_VARS)
+    return {name: value for name, value in launched.items() if name not in dropped}
 
 
 def host_hf_env(environ: Mapping[str, str] | None = None) -> dict[str, str]:
@@ -85,9 +89,9 @@ def host_hf_env(environ: Mapping[str, str] | None = None) -> dict[str, str]:
     source = os.environ if environ is None else environ
     env = {name: source[name] for name in HOST_HF_ENV_NAMES if source.get(name, "").strip()}
     if "HF_HOME" not in env:
-        default = _default_hf_home(source)
-        if default is not None:
-            env["HF_HOME"] = default
+        default = default_hf_home(source)
+        if default is not None and default.is_dir():
+            env["HF_HOME"] = str(default)
     return env
 
 
@@ -98,17 +102,6 @@ def host_prefetch_env(environ: Mapping[str, str] | None = None) -> dict[str, str
     source = os.environ if environ is None else environ
     value = source.get(WEIGHT_PREFETCH_ENV, "").strip()
     return {WEIGHT_PREFETCH_ENV: value} if value else {}
-
-
-def _default_hf_home(environ: Mapping[str, str]) -> str | None:
-    cache, home = environ.get("XDG_CACHE_HOME", ""), environ.get("HOME", "")
-    if os.path.isabs(cache):
-        found = os.path.join(cache, "huggingface")
-    elif os.path.isabs(home):
-        found = os.path.join(home, ".cache", "huggingface")
-    else:
-        return None
-    return found if os.path.isdir(found) else None
 
 
 def local_runner_command(
@@ -130,9 +123,9 @@ def local_runner_template(
 ) -> LocalTemplate:
     """A sealed, signing ``measurement`` template for ``gpus`` cards whose startup command is the runner.
 
-    ``envs`` are the template's fixed variables; when omitted they are the image's variables of this process
-    (:func:`image_env`), its Hugging Face settings (:func:`host_hf_env`) and its checkpoint prefetch switch
-    (:func:`host_prefetch_env`), the local stand-in for what a hosted image and template set.
+    ``envs`` are the template's fixed variables; when omitted they are the environment this process was launched with
+    (:func:`launch_env`), its Hugging Face settings (:func:`host_hf_env`) and its checkpoint prefetch switch
+    (:func:`host_prefetch_env`), the local stand-in for what a hosted Pod and template set.
     """
     return LocalTemplate(
         name,
@@ -141,5 +134,5 @@ def local_runner_template(
         gpus=gpus,
         sealed=True,
         signing=True,
-        envs={**image_env(), **host_hf_env(), **host_prefetch_env()} if envs is None else dict(envs),
+        envs={**launch_env(), **host_hf_env(), **host_prefetch_env()} if envs is None else dict(envs),
     )

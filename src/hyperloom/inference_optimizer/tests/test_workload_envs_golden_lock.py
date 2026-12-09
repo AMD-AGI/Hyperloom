@@ -31,22 +31,18 @@ _LEAKY_ENV = (
     "MODEL_PATH",
     "INFERENCEX_PATH",
     "PORT",
-    "PROFILE_OSL",
-    "HYPERLOOM_PROFILE_MAX_ITERS",
-    "HYPERLOOM_PROFILE_DELAY_ITERS",
     "HYPERLOOM_PROFILE_MAX_STEPS_CAP",
     "INFERENCE_OPTIMIZER_SERVER_ARGS",
-    "XDIT_QUALITY_REF",
-    "XDIT_QUALITY_REF_WRITE",
+    "HYPERLOOM_QUALITY_REF",
+    "HYPERLOOM_QUALITY_REF_WRITE",
 )
 
 
 def _isolate(monkeypatch):
     for k in _LEAKY_ENV:
         monkeypatch.delenv(k, raising=False)
-    # Pin what would otherwise depend on the host (GPU count, runtime patching, and the reference recipe in the host's
-    # session state), keeping the golden output byte-stable.
-    monkeypatch.setenv("HYPERLOOM_ENABLE_PATCH", "0")
+    # Pin what would otherwise depend on the host (GPU count and the reference recipe in the host's session state),
+    # keeping the golden output byte-stable.
     monkeypatch.setattr(we, "session_server_base", ServerBase)
 
 
@@ -101,9 +97,8 @@ benchmark:
     TP: 1
     ROCR_VISIBLE_DEVICES: '0'
     HYPERLOOM_ROCR_AUTOFILL: '0'
-    HYPERLOOM_TRACELENS_PATCH_STATUS: not_attempted
-    PROFILE_EXTRA_BODY: '{"start_step": 6080, "num_steps": 128, "shape_discovery":
-      true, "detailed_annotations": true}'
+    PROFILE_EXTRA_BODY: '{"start_step": 6080, "num_steps": 128, "detailed_annotations":
+      true}'
     NUM_PROMPTS: 776
     NUM_WARMUPS: 8
     AITER_LOG_TUNED_CONFIG: '1'
@@ -140,13 +135,11 @@ def test_golden_vllm(monkeypatch, tmp_path):
 
 def test_golden_profile_mode(monkeypatch, tmp_path):
     _isolate(monkeypatch)
-    monkeypatch.setenv("ISL", "1024")
-    monkeypatch.setenv("OSL", "1024")
-    monkeypatch.setenv("CONC", "64")
-    # PROFILE is read from benchmark.envs (YAML), not the process env: the loop that copies process env into envs does
-    # not include PROFILE.
+    # PROFILE is read from benchmark.envs (YAML), not the process env.
     src = _write(tmp_path / "profile.yaml", {"framework": "sglang", "model": "/models/foo", "envs": {"PROFILE": "1"}})
-    res = we.materialize_config_with_envs(src, tmp_path / "out")
+    res = we.materialize_config_with_envs(
+        src, tmp_path / "out", options=we.MaterializeOptions(shape=we.WorkloadShape(conc=64, isl=1024, osl=1024))
+    )
     assert res.read_text(encoding="utf-8") == _GOLDEN_PROFILE
 
 

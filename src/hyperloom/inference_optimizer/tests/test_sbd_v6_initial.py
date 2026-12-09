@@ -244,9 +244,7 @@ def test_an_install_step_that_reports_no_status_is_recorded_applied():
     install_event._run_install_step(
         event, step_id="validate_credentials", category="check", action=lambda: None, detail={"exit_code": 0}
     )
-    install_event._run_install_step(
-        event, step_id="check_gpu_visibility", category="check", action=lambda: {"status": ""}
-    )
+    install_event._run_install_step(event, step_id="check_shm_disk", category="check", action=lambda: {"status": ""})
 
     assert event["ext"]["steps"] == [
         {
@@ -256,7 +254,7 @@ def test_an_install_step_that_reports_no_status_is_recorded_applied():
             "skip_reason": None,
             "detail": {"exit_code": 0},
         },
-        {"step_id": "check_gpu_visibility", "category": "check", "status": "applied", "skip_reason": None},
+        {"step_id": "check_shm_disk", "category": "check", "status": "applied", "skip_reason": None},
     ]
 
 
@@ -740,12 +738,10 @@ def _stub_preflight_steps(tmp_path, monkeypatch):
     monkeypatch.setattr(preflight, "_load_kernel_agent_env_fallback", lambda: None)
     monkeypatch.setattr(preflight, "_derive_runtime_paths", lambda: None)
     monkeypatch.setattr(preflight, "_restore_provider_only_mode", lambda *_args: None)
-    monkeypatch.setattr(preflight, "_normalize_legacy_deepseek_env", lambda: None)
+    monkeypatch.setattr(preflight, "_apply_gateway_model_defaults", lambda: None)
     monkeypatch.setattr(preflight, "_validate_credentials", lambda: None)
     monkeypatch.setattr(preflight, "_ensure_python_sdks", lambda *_args: None)
     monkeypatch.setattr(preflight, "_export_llm_endpoints", lambda: ("", ""))
-    monkeypatch.setattr(preflight, "_normalize_hip_visible_devices", lambda: None)
-    monkeypatch.setattr(preflight, "_check_gpu_visibility", lambda: None)
     monkeypatch.setattr(preflight, "_check_shm_disk", lambda: None)
     monkeypatch.setattr(preflight, "_check_platform_tuning", lambda: None)
     monkeypatch.setattr(preflight, "_ensure_bench_serving_deps", lambda *_args: None)
@@ -785,17 +781,14 @@ def test_preflight_records_install_steps_in_execution_order(tmp_path, monkeypatc
         "load_dotenv",
         "load_kernel_agent_env",
         "validate_server_args",
-        "normalize_legacy_deepseek_env",
+        "apply_gateway_model_defaults",
         "validate_credentials",
         "ensure_python_sdks",
-        "check_gpu_visibility",
         "check_shm_disk",
         "check_platform_tuning",
         "ensure_bench_serving_deps",
         "check_serving_framework",
         "check_kernel_tuning_clis",
-        "check_tracelens_cli",
-        "check_tracelens_root",
         "ir3_pr_monitor_probe",
         "diagnostics_snapshot",
     ]

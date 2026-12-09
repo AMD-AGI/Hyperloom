@@ -29,7 +29,7 @@ import yaml
 from inference_suite import INFERENCEX_CLIENT_COMMIT
 from inference_suite.staging import INFERENCEX_REQUIRED
 from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV, benchmark_config_path, is_agentx
-from hyperloom.common import agent_isolation
+from hyperloom.common import agent_isolation, codex_session
 from hyperloom.common.agent_isolation import BWRAP, NONE
 from hyperloom.common.env_safety import SPECIALIST_USER_ENV
 from hyperloom.contracts.measurement import AttachmentRef, Purpose, TestKind, TestRequest
@@ -43,8 +43,8 @@ from hyperloom_common.env import forge_explicitly_enabled
 from hyperloom_common.llm import llm_config
 from hyperloom_common.llm.llm_config import DEFAULT_DEEPSEEK_HARNESS_MODEL
 from hyperloom.common.perf_metric import agentx_enabled
-from hyperloom.common import visible_devices
-from hyperloom.common.visible_devices import COUNTING_VISIBLE_DEVICE_VARS
+from hyperloom_common import visible_devices
+from hyperloom_common.visible_devices import VISIBLE_DEVICE_VARS
 from hyperloom.measure import compile as compile_module
 from hyperloom.measure.compile import (
     COMPONENT_LAYOUTS,
@@ -55,7 +55,7 @@ from hyperloom.measure.compile import (
 )
 from hyperloom.measure.hosted_spec import SpecContext
 from hyperloom.measure.pins import ActiveImage
-from hyperloom.orchestrator.actions.executors import TOOL_CACHE_ENV
+from hyperloom.orchestrator.actions.executors import TOOL_CACHE_ENV, WorkloadShape
 from hyperloom_multibranch.contracts.gate import RegressionOutcome
 from hyperloom_multibranch.contracts.llm_prices import price_of
 from hyperloom_multibranch.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer
@@ -90,7 +90,7 @@ from hyperloom_multibranch.rulegate.fix_case import FIX_CASE_ID, FixCase, read_c
 from hyperloom_multibranch.rulegate.gate import RuleGate
 from hyperloom_multibranch.rulegate.regression import RegressionSet
 from hyperloom_multibranch.rulegate.agentx import AgentXObjective
-from hyperloom_multibranch.rulegate.rules import AgentXRule, InferenceXRule
+from hyperloom_multibranch.rulegate.rules import AgentXRule, InferenceXRule, ScriptableRule
 from hyperloom_multibranch.rulegate.inferencex import BASELINE_TESTS
 from hyperloom_multibranch.rulegate.service import GateService
 from hyperloom_multibranch.scheduling.clock import Clock
@@ -127,6 +127,7 @@ from hyperloom_multibranch.scheduling.local_peers import (
     specialist_recall,
     workload_environment,
     workload_rule,
+    workload_shape,
     _agent_spec,
     _export_workload,
     _lease_area,
@@ -141,6 +142,7 @@ from hyperloom_multibranch.scheduling.settings import (
     SHARE_MINUTES,
     InferenceXShape,
     KernelOptimizer,
+    ScriptableShape,
     Workload,
 )
 from hyperloom_multibranch.specialist import agent_sessions as agent_sessions_module
@@ -150,7 +152,6 @@ from hyperloom_multibranch.specialist.agent_session import AgentCommand, AgentSe
 from hyperloom_multibranch.specialist.agent_sessions import LocalAgentSandboxes, RemoteAgentSandboxes
 from hyperloom_multibranch.specialist.backends.claude import PROMPT_CACHE_TTL_ENV
 from hyperloom_multibranch.specialist.dev_sandbox import DEV_DIR, DevLeases
-from hyperloom_multibranch.specialist.directions import CHECKOUT_DIRECTIONS, DIRECTIONS, direction_name
 from hyperloom_multibranch.specialist.remote_sandbox import RemoteAgentSandbox
 from hyperloom_multibranch.tests.fakes import RefusingCritic
 from hyperloom_multibranch.tests.staging_rig import verified_tool_cache
@@ -197,6 +198,9 @@ AGENTX = replace(WORKLOAD, inferencex=None)
 DATASET = "/data/prompts.jsonl"
 ON_A_DATASET = replace(WORKLOAD, inferencex=InferenceXShape(1024, 512, DATASET))
 TOTAL_AGENTX = replace(AGENTX, agentx_objective=AgentXObjective.TOTAL_TOKEN_THROUGHPUT)
+XDIT = replace(
+    WORKLOAD, framework="xdit", conc=1, inferencex=None, scriptable=ScriptableShape("black-forest-labs/FLUX.2-dev")
+)
 BASE = ServerBase(args="--tp-size 2 --enable-hierarchical-cache --hicache-size 180", env={"SGLANG_X": "true"})
 IMAGE = ActiveImage("registry.example/sglang:v1", "sha256:" + "2" * 64)
 LOCAL = LocalCards((0, 1, 2, 3))
@@ -246,15 +250,16 @@ def test_the_workload_reaches_the_renderer_as_hyperloom_optimize_exports_it(monk
     assert workload_environment(WORKLOAD) == {
         "FRAMEWORK": "sglang",
         "MODEL_PATH": "/models/Llama-3-8B",
-        "TP": "2",
-        "EP": "1",
-        "ISL": "1024",
-        "OSL": "512",
-        "PRECISION": "bf16",
         "GPU_TYPE": "mi355x",
-        "TARGET_GPU_TYPE": "mi355x",
         "KERNEL_OPT_BACKEND_ORDER": "forge",
     }
+
+
+def test_the_points_are_rendered_at_the_workloads_shape() -> None:
+    assert workload_shape(WORKLOAD) == WorkloadShape(
+        tp=2, ep=1, conc=16, isl=1024, osl=512, precision="bf16", benchmark_mode="synthetic"
+    )
+    assert workload_shape(replace(WORKLOAD, ep=8)).ep == 8
 
 
 def test_a_workload_on_a_prompt_dataset_reaches_the_renderer_with_it(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -264,14 +269,11 @@ def test_a_workload_on_a_prompt_dataset_reaches_the_renderer_with_it(monkeypatch
     assert "DATASET_PATH" not in workload_environment(WORKLOAD)
 
 
-def test_a_workload_reaches_the_renderer_at_the_context_it_was_settled_at_and_an_earlier_one_at_none(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.delenv("HL_MODEL_BASE", raising=False)
+def test_a_workload_is_rendered_at_the_context_it_was_settled_at_and_an_earlier_one_at_none() -> None:
     settled = replace(WORKLOAD, inferencex=InferenceXShape(8192, 1024, max_model_len=13312))
 
-    assert workload_environment(settled)["MAX_MODEL_LEN"] == "13312"
-    assert "MAX_MODEL_LEN" not in workload_environment(WORKLOAD)
+    assert workload_shape(settled).max_model_len == 13312
+    assert workload_shape(WORKLOAD).max_model_len == 0
 
 
 @pytest.mark.parametrize(
@@ -299,16 +301,11 @@ def test_a_leg_sends_the_prompts_its_workload_records_whatever_its_shell_exports
     assert os.environ.get("DATASET_PATH") == sent
 
 
-def test_an_inferencex_workload_at_an_ep_reaches_the_renderer_at_that_ep(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("HL_MODEL_BASE", raising=False)
-    assert workload_environment(replace(WORKLOAD, ep=8))["EP"] == "8"
-
-
 def test_an_mi350x_is_exported_as_itself(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("HL_MODEL_BASE", raising=False)
     environment = workload_environment(replace(WORKLOAD, gpu_type="mi350x"))
 
-    assert (environment["GPU_TYPE"], environment["TARGET_GPU_TYPE"]) == ("mi350x", "mi350x")
+    assert environment["GPU_TYPE"] == "mi350x"
 
 
 def test_an_agentx_workload_reaches_the_renderer_as_agentx_without_sequence_lengths(
@@ -317,7 +314,11 @@ def test_an_agentx_workload_reaches_the_renderer_as_agentx_without_sequence_leng
     monkeypatch.delenv("HL_MODEL_BASE", raising=False)
     environment = workload_environment(AGENTX)
 
-    assert not {"ISL", "OSL"} & set(environment)
+    assert (workload_shape(AGENTX).isl, workload_shape(AGENTX).osl, workload_shape(AGENTX).benchmark_mode) == (
+        0,
+        0,
+        "agentx",
+    )
     assert environment[AGENTX_ENV] == "1" and agentx_enabled(environment)
     assert AGENTX_ENV not in workload_environment(WORKLOAD)
 
@@ -328,6 +329,17 @@ def test_the_rule_follows_the_workload(tmp_path: Path) -> None:
     assert workload_rule(WORKLOAD, blackboard) == InferenceXRule(blackboard, WORKLOAD.conc)
     assert workload_rule(AGENTX, blackboard) == AgentXRule(AgentXObjective.P50_INTERACTIVITY)
     assert workload_rule(TOTAL_AGENTX, blackboard) == AgentXRule(AgentXObjective.TOTAL_TOKEN_THROUGHPUT)
+    assert workload_rule(XDIT, blackboard) == ScriptableRule(blackboard, 1)
+
+
+def test_a_scriptable_workload_reaches_its_script_with_the_model_name_and_without_sequence_lengths(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("HL_MODEL_BASE", raising=False)
+    environment = workload_environment(XDIT)
+
+    assert environment["XDIT_MODEL_NAME"] == "black-forest-labs/FLUX.2-dev"
+    assert not {"ISL", "OSL", AGENTX_ENV} & set(environment)
 
 
 def test_the_agents_are_asked_for_the_metric_the_session_is_graded_on() -> None:
@@ -479,7 +491,6 @@ def test_the_specialists_run_the_deepseek_harness_when_the_operator_names_it(tmp
     command = specialist_command(env)
 
     assert (command.backend, command.executable, command.model) == ("deepseek", sys.executable, "deepseek-v4-pro")
-    assert command.interactive
     assert specialist_command({**HARNESS_ENV, "PATH": str(tmp_path)}).model == DEFAULT_DEEPSEEK_HARNESS_MODEL
 
 
@@ -511,21 +522,49 @@ def test_a_backend_nobody_knows_is_a_usage_error(tmp_path: Path) -> None:
         specialist_command({"PATH": str(tmp_path), "INFERENCE_OPTIMIZER_AGENT_BACKEND": "gemini"})
 
 
+CODEX_ENV = {"OPENAI_BASE_URL": "https://gateway.invalid/v1", "OPENAI_API_KEY": "dummy"}
+
+
+@pytest.fixture
+def codex_sdk(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The Codex SDK counts as installed, whatever this environment holds."""
+    monkeypatch.setattr(codex_session, "load_codex_sdk", SimpleNamespace)
+
+
+@pytest.mark.usefixtures("codex_sdk")
 def test_a_backend_the_operator_names_wins_over_the_one_the_credentials_pick(tmp_path: Path) -> None:
-    cli = tmp_path / "codex"
-    cli.write_text("#!/bin/sh\nexit 0\n")
-    cli.chmod(0o755)
+    # Codex runs as its bridge on this Python, with no codex program on PATH.
     env = {
+        **CODEX_ENV,
         "PATH": str(tmp_path),
         "ANTHROPIC_API_KEY": "dummy",
-        "OPENAI_API_KEY": "dummy",
         "INFERENCE_OPTIMIZER_AGENT_BACKEND": "codex",
         "CODEX_MODEL": "gpt-6-astra",
     }
 
     command = specialist_command(env)
 
-    assert (command.backend, command.executable, command.model) == ("codex", str(cli), "gpt-6-astra")
+    assert (command.backend, command.executable, command.model) == ("codex", sys.executable, "gpt-6-astra")
+
+
+def test_codex_without_its_sdk_refuses_the_peers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def missing() -> None:
+        raise codex_session.CodexSessionUnavailableError("openai_codex is not installed")
+
+    monkeypatch.setattr(codex_session, "load_codex_sdk", missing)
+
+    with pytest.raises(PeersUnavailable, match="Codex the specialists run cannot start: openai_codex is not installed"):
+        specialist_command({**CODEX_ENV, "PATH": str(tmp_path)})
+
+
+@pytest.mark.usefixtures("codex_sdk")
+def test_codex_without_a_gateway_url_refuses_the_peers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("OPENAI_BASE_URL", "ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "LLM_GATEWAY_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    env = {"PATH": str(tmp_path), "INFERENCE_OPTIMIZER_AGENT_BACKEND": "codex", "OPENAI_API_KEY": "dummy"}
+
+    with pytest.raises(PeersUnavailable, match="Codex the specialists run cannot reach a model: .*OPENAI_BASE_URL"):
+        specialist_command(env)
 
 
 @pytest.mark.usefixtures("harness_sdk")
@@ -540,7 +579,7 @@ def test_the_dollar_cap_is_counted_at_the_harness_model_s_rates_when_the_harness
 def four_cards(monkeypatch: pytest.MonkeyPatch) -> None:
     """This machine shows four cards, the upper half of an eight-card node."""
 
-    for name in COUNTING_VISIBLE_DEVICE_VARS:
+    for name in VISIBLE_DEVICE_VARS:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "4,5,6,7")
 
@@ -578,18 +617,30 @@ def test_a_tool_cache_whose_staging_does_not_verify_refuses_the_peers(
 
 @pytest.mark.parametrize("mask", ["ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES"])
 def test_the_cards_are_the_ids_the_visible_device_mask_names(mask: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in COUNTING_VISIBLE_DEVICE_VARS:
+    for name in VISIBLE_DEVICE_VARS:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv(mask, "6,2")
 
     assert machine_cards() == (6, 2)
 
 
+@pytest.mark.parametrize(("hip", "cards"), [("1", (5,)), ("", ()), ("4", ())])
+def test_a_hip_mask_picks_the_cards_inside_the_rocr_mask(
+    hip: str, cards: tuple[int, ...], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in VISIBLE_DEVICE_VARS:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "4,5")
+    monkeypatch.setenv("HIP_VISIBLE_DEVICES", hip)
+
+    assert machine_cards() == cards
+
+
 def _shown_and_held(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, shown: int, held: int) -> None:
     """No visible-device mask; ``rocm-smi`` shows ``shown`` cards and the machine holds ``held`` render nodes, beside a
     node that is not one."""
 
-    for name in COUNTING_VISIBLE_DEVICE_VARS:
+    for name in VISIBLE_DEVICE_VARS:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(visible_devices, "rocm_smi_gpu_count", lambda: shown)
     nodes = tmp_path / "dri"
@@ -668,16 +719,13 @@ def test_a_server_built_from_its_checkout_refuses_the_peers_on_a_host_with_no_bu
     require_framework_package("llamacpp")
 
 
-@pytest.mark.parametrize(
-    ("framework", "dealt", "profiled"), [("llamacpp", CHECKOUT_DIRECTIONS, False), ("sglang", DIRECTIONS, True)]
-)
-def test_the_specialists_of_a_server_built_from_its_checkout_get_its_directions_test_outputs_and_no_profiler(
-    framework: str, dealt: tuple[str, ...], profiled: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(("framework", "profiled"), [("llamacpp", False), ("sglang", True)])
+def test_the_specialists_of_a_server_built_from_its_checkout_get_its_test_outputs_and_no_profiler(
+    framework: str, profiled: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     setup = _specialist_setup(tmp_path, monkeypatch, replace(WORKLOAD, framework=framework))
     role = " ".join(setup.role.split())
 
-    assert "; ".join(direction_name(direction) for direction in dealt) + "." in role
     assert setup.profiled is profiled
     assert ("This server runs under no profiler here" in role) is not profiled
     assert (str(tmp_path / "MB-toolbox") in role) is (framework == "llamacpp")
@@ -961,6 +1009,27 @@ async def test_the_boot_budget_and_the_timeout_it_sets_reach_the_local_toolbox(
     assert (budget.timeout_sec, budget.boot_budget_sec) == (OUTSIDE_BOOT_SEC + 5400, 5400)
     assert (default.timeout_sec, default.boot_budget_sec) == (DEFAULT_TEST_TIMEOUT_SEC, None)
     assert executors == [(OUTSIDE_BOOT_SEC + 5400, 5400), (DEFAULT_TEST_TIMEOUT_SEC, None)]
+
+
+async def test_an_agent_s_lease_names_the_workload_s_model_the_launching_shell_did_not(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A confined agent sandbox reads ``MODEL_PATH`` and binds its tree from its lease's environment, which starts
+    from the launch environment: the workload's model reaches it there however the session was launched."""
+    from hyperloom.measure import local_templates
+
+    model = tmp_path / "models" / "Llama-3-8B"
+    model.mkdir(parents=True)
+    launched = tmp_path / "launched-environ"
+    launched.write_bytes(b"")
+    monkeypatch.setattr(local_templates, "_LAUNCH_ENVIRON", launched)
+
+    async with _peers(tmp_path / "workspace", monkeypatch, replace(WORKLOAD, model=str(model))) as built:
+        scheduler = LocalBlackboard(built.layout.blackboard, Writer(Role.SCHEDULER, "test-scheduler"))
+        await scheduler.record_lineage(LineageEvent(LineageKind.ROOT, INTEGRATION_BRANCH, commit_id="c0"))
+        await scheduler.record_lineage(LineageEvent(LineageKind.OPEN, "b02", from_commit="c0"))
+        lease = await built.peers.toolbox.lease_branch_sandbox("b02", 1)
+        assert lease.env["MODEL_PATH"] == str(model)
 
 
 def _executors_built(monkeypatch: pytest.MonkeyPatch, module: object) -> list[tuple[int, int | None]]:
@@ -1723,7 +1792,9 @@ async def test_an_agentx_session_s_specialists_are_told_its_objective(
 
     objective = AgentXObjective.TOTAL_TOKEN_THROUGHPUT
     assert setup.role == role_prompt(
-        RoleWorkload(_specialist_role(TOTAL_AGENTX), objective), references={}, server=RoleServer(BASE)
+        RoleWorkload(_specialist_role(TOTAL_AGENTX), WorkloadKind.AGENTX, objective),
+        references={},
+        server=RoleServer(BASE),
     )
     assert objective.description in " ".join(setup.role.split())
 

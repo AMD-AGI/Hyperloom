@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from hyperloom.common.visible_devices import GPU_MASK_ENV_NAMES
+from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 from hyperloom.inference_optimizer.session.optimization_journal import Verdict
 from hyperloom.orchestrator.bus.message_bus import MessageBus
 from hyperloom.orchestrator.loop.coordinator import Coordinator

@@ -334,12 +334,6 @@ def _row_holding(section: str, field: str, value: str) -> dict[str, Any] | None:
     return None
 
 
-def _event_holding(section: str, field: str, value: str) -> str | None:
-    """The phase event whose ``section`` row has ``field == value``, if any."""
-    row = _row_holding(section, field, value)
-    return str(row["event_id"]) if row else None
-
-
 def _action_row(task_id: str) -> dict[str, Any] | None:
     """The dispatch row of ``task_id``, if one was recorded."""
     return _row_holding(SECTION_ACTION, "task_id", task_id)

@@ -239,10 +239,8 @@ def test_none_valued_optional_fields_do_not_crash_rendering():
     assert "r/x#1" in entry
 
 
-def test_environment_overrides_the_total_budget(monkeypatch):
-    monkeypatch.setenv("PR_KB_MAX_BYTES", "400")
-
-    block = render_reference_set([_ref(n, summary="s" * 300) for n in range(1, 6)])
+def test_max_bytes_bounds_the_total_budget():
+    block = render_reference_set([_ref(n, summary="s" * 300) for n in range(1, 6)], max_bytes=400)
 
     assert byte_len(block) <= 400
 

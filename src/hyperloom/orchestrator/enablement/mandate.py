@@ -274,7 +274,8 @@ _LADDER_KIND_TO_RUNG: tuple[str, ...] = (
 # these are judgment calls the specialist should weigh before reaching for a
 # fix — read before you start.
 ENABLEMENT_HEURISTICS: tuple[str, ...] = (
-    "`--enforce-eager` / `--disable-cuda-graph` (or any equivalent force-eager "
+    "`--enforce-eager` / `--disable-cuda-graph` / `--disable-decode-cuda-graph` / "
+    "`--disable-prefill-cuda-graph` (or any equivalent force-eager "
     "flag) is a DANGEROUS lever. Disabling graph capture papers over many "
     "unrelated failures, but it also silently changes the runtime path and can "
     "cause the baseline itself to regress or behave abnormally (different "

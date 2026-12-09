@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from hyperloom.common.perf_metric import graded_metric_key
+from hyperloom.common.perf_metric import GRADED_INTVTY, GRADED_OUTPUT, intvty_grading_enabled
 
 
 def test_render_conc_sweep_curve_no_data_returns_none(tmp_path: Path):
@@ -127,7 +127,7 @@ class TestTheChartFollowsTheGradedAxis:
         for key, value in env.items():
             monkeypatch.setenv(key, value)
 
-        metric = graded_metric_key(benchmark_mode=mode)
+        metric = GRADED_INTVTY if intvty_grading_enabled(benchmark_mode=mode) else GRADED_OUTPUT
         payload = self._payload(mode, metric)
         chart_metric = plot._graded_metric_of(payload)
         axes = plot._axes_for_metric(chart_metric, tp_eff=8.0)
@@ -135,8 +135,6 @@ class TestTheChartFollowsTheGradedAxis:
 
         # AgentX chart: x = interactivity, y = total_token_throughput / tp.
         # Synthetic chart: x = output_throughput / conc, y = output_throughput / tp.
-        from hyperloom.common.perf_metric import GRADED_OUTPUT
-
         if chart_metric != GRADED_OUTPUT:
             # AgentX: y is total throughput per chip
             assert ys == [pytest.approx(25984.8 / 8.0)]

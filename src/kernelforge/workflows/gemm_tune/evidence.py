@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from hyperloom_common.coerce import to_int
-from hyperloom_common.env import EnvValueError, env_bool, env_int
+from hyperloom_common.env import EnvValueError, env_int
 
 log = logging.getLogger(__name__)
 
@@ -76,9 +76,6 @@ MOE_SHAPE_FIELDS = tuple(f for f in MOE_KEY_FIELDS if f != "token")
 # records its misses under ``dispatch["moe"]`` rather than as a demand, and
 # turning those records into a demand needs the table's own name.
 MOE_TABLE = "tuned_fmoe.csv"
-
-# Disable converting the only fmoe_ck runtime evidence into routing demand.
-MOE_DEMAND_DISABLE_ENV = "FORGE_MOE_DEMAND_DISABLE"
 
 # vLLM Triton MoE: found vs not-found are two different lines.
 VLLM_MOE_HIT = re.compile(r"Using configuration from (?P<path>\S+) for MoE layer")
@@ -263,8 +260,6 @@ def _moe_demand(report: dict[str, Any]) -> Demand | None:
     Reuses existing miss evidence and excludes tokens seen only on one-stage
     dispatch, which the fmoe CK tuner cannot serve.
     """
-    if env_bool(MOE_DEMAND_DISABLE_ENV):
-        return None
     moe = ((report or {}).get("dispatch") or {}).get("moe") or {}
     impl = str(moe.get("impl") or "")
     if impl and impl != "aiter_ck":
