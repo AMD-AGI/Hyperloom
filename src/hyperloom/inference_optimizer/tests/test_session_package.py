@@ -6,6 +6,8 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import stat
 import zipfile
 from pathlib import Path
@@ -395,14 +397,17 @@ def test_loose_manifest_describes_the_loose_tree(tmp_path: Path, dest: Path, mon
 
     sd = tmp_path / "session"
     _build_session(sd)
-    real_copy = sp.shutil.copy2
+    previous = dest / "reports" / "final.json"
+    previous.parent.mkdir(parents=True)
+    previous.write_bytes(b"previous result")
+    real_copystat = shutil.copystat
 
     def _flaky(src, dst, **kw):
-        if Path(dst).name == "final.json":
+        if Path(src).name == "final.json":
             raise OSError("disk gone")
-        return real_copy(src, dst, **kw)
+        return real_copystat(src, dst, **kw)
 
-    monkeypatch.setattr(sp.shutil, "copy2", _flaky)
+    monkeypatch.setattr(sp.shutil, "copystat", _flaky)
 
     out = package_session_artifacts(sd, session_id="sid")
 
@@ -413,6 +418,33 @@ def test_loose_manifest_describes_the_loose_tree(tmp_path: Path, dest: Path, mon
     assert loose["failed_files"] == ["reports/final.json"]
     assert loose["complete"] is False
     assert "reports/final.json" not in {e["path"] for e in loose["included_files"]}
+    assert previous.read_bytes() == b"previous result"
+    assert list(previous.parent.glob(".package-*")) == []
+
+
+def test_private_loose_copy_streams_and_replaces_existing_file(
+    tmp_path: Path, dest: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sd = tmp_path / "session"
+    _build_session(sd)
+    source = sd / "reports" / "final.json"
+    source.chmod(0o640)
+    os.utime(source, (1_750_000_000, 1_750_000_000))
+    destination = dest / "reports" / "final.json"
+    destination.parent.mkdir(parents=True)
+    destination.write_bytes(b"previous result")
+
+    def _no_fast_copy(*args, **kwargs):
+        pytest.fail("loose packaging must not use shutil.copyfile's platform fast-copy path")
+
+    monkeypatch.setattr(shutil, "copyfile", _no_fast_copy)
+    with destination.open("rb") as previous:
+        assert package_session_artifacts(sd, session_id="sid") is not None
+        assert previous.read() == b"previous result"
+
+    assert destination.read_bytes() == source.read_bytes()
+    assert stat.S_IMODE(destination.stat().st_mode) == 0o640
+    assert destination.stat().st_mtime_ns == source.stat().st_mtime_ns
 
 
 def test_complete_flag_set_on_a_clean_bundle(tmp_path: Path) -> None:

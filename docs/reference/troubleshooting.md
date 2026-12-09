@@ -423,6 +423,15 @@ where `py-spy` may be missing and nothing in Python runs.
 
 ---
 
+## CLOSE hangs while packaging artifacts on NFS
+
+On affected releases, Python 3.14 on Linux can get stuck in NFSv4.2 server-side
+copy while writing loose session artifacts. The final report and session
+breakdown may already be on disk even though the optimizer has not exited.
+For a new run, set `HYPERLOOM_SESSION_PACKAGE_LOOSE=0` to write only the ZIP
+and skip the loose copies. This does not unblock a process already stuck in
+filesystem I/O.
+
 ## Getting more help
 
 If the steps above did not resolve your issue, use the following options to get help.
