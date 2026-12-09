@@ -50,7 +50,6 @@ from functools import cache, partial
 from typing import TYPE_CHECKING, ClassVar, Protocol
 
 from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV
-from inference_suite.contracts import AGENTX_DEFAULT_DURATION_SEC
 from hyperloom_common.llm.llm_config import resolve_agent_backend, resolve_forge_llm_model
 from hyperloom.common.model_paths import resolve_serving_model_path
 from hyperloom.inference_optimizer.framework_registry import model_name_env
@@ -131,8 +130,6 @@ RENDER_NODE_DIR = "/dev/dri"
 #: The switch the main flow and the measurement renderer read an AgentX workload from
 #: (``hyperloom.common.perf_metric.agentx_enabled``).
 AGENTX_ENV = "HYPERLOOM_AGENTX"
-#: How long a canonical AgentX round replays its trace under measurement.
-AGENTX_TRACE_SEC = AGENTX_DEFAULT_DURATION_SEC
 #: What an AgentX test spends outside its trace window: the server's boot, which takes minutes for a large model at
 #: low tensor parallelism, the replay client's cold-cache warmup before the window opens, and the drain after it. An
 #: hour leaves room for both at their slowest; a hung server ends on the toolbox's boot and silence limits.
@@ -340,7 +337,7 @@ def workload_shape(workload: Workload) -> WorkloadShape:
 
 def attempt_timeout_sec(workload: Workload) -> int:
     """How long one attempt of a test of ``workload`` may run on either backend: the toolbox's default for an
-    InferenceX workload, and for an AgentX one its trace window (the workload's, else :data:`AGENTX_TRACE_SEC`) plus
+    InferenceX workload, and for an AgentX one its trace window (:attr:`Workload.trace_window_sec`) plus
     what the test spends outside it (:data:`AGENTX_OUTSIDE_TRACE_SEC`). A boot budget (``Workload.boot_budget_sec``)
     only lengthens it: an attempt then runs for its trace window, if any, what it spends besides its boot
     (:data:`OUTSIDE_BOOT_SEC`) and that budget when that is longer, and for the default otherwise."""

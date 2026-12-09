@@ -24,12 +24,22 @@ import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping, NamedTuple
+from typing import Any, ClassVar, Mapping, NamedTuple
 
 import yaml
 
 from hyperloom.common.benchmark_config import BenchmarkPoint, read_benchmark_point
-from hyperloom.common.outside_facts import ENV_EVAL_LIMIT, ENV_EVAL_TASKS, ENV_EVAL_TOKENIZED_REQUESTS
+from hyperloom.common.outside_facts import (
+    ENV_CONC,
+    ENV_EP,
+    ENV_EVAL_LIMIT,
+    ENV_EVAL_TASKS,
+    ENV_EVAL_TOKENIZED_REQUESTS,
+    ENV_ISL,
+    ENV_MAX_MODEL_LEN,
+    ENV_OSL,
+    ENV_TP,
+)
 from hyperloom.common.agentx_workload import is_agentx_client_key, is_agentx_client_script
 from hyperloom_common.visible_devices import mask_tokens
 from hyperloom.common.session_files import shared_options
@@ -319,16 +329,7 @@ def _refuse_framework_script_mismatch(bench: dict[str, Any]) -> None:
 
 
 def _pin_workload_shape_envs(envs: dict[str, Any], shape: WorkloadShape, *, in_session: bool) -> None:
-    for env_key, value in (
-        ("CONC", shape.conc),
-        ("ISL", shape.isl),
-        ("OSL", shape.osl),
-        ("MAX_MODEL_LEN", shape.max_model_len),
-        ("TP", shape.tp),
-        ("EP", shape.ep),
-    ):
-        if value > 0:
-            envs[env_key] = value
+    envs.update(shape.envs())
     # A float feeding the steady-state formulas below, which run before the pins are merged into ``envs``.
     ratio = str(_operator_extra_env().get("RANDOM_RANGE_RATIO", "")).strip()
     if ratio:
@@ -838,6 +839,14 @@ class WorkloadShape:
     #: The output length a profile point runs at instead of its OSL; 0 lets the profile size it.
     profile_osl: int = 0
     benchmark_mode: str = ""
+
+    #: The variables a rendered point carries the shape's topology and request lengths in (:meth:`envs`).
+    ENVS: ClassVar[tuple[str, ...]] = (ENV_CONC, ENV_ISL, ENV_OSL, ENV_MAX_MODEL_LEN, ENV_TP, ENV_EP)
+
+    def envs(self) -> dict[str, int]:
+        """The shape's set topology and request lengths, under the variables a rendered point carries them in."""
+        values = (self.conc, self.isl, self.osl, self.max_model_len, self.tp, self.ep)
+        return {name: value for name, value in zip(self.ENVS, values, strict=True) if value > 0}
 
     @classmethod
     def of_session(cls, session: Path) -> WorkloadShape:

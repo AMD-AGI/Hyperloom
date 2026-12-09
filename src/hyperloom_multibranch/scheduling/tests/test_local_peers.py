@@ -105,7 +105,6 @@ from hyperloom_multibranch.scheduling.launch_isolation import HOSTED, launch_iso
 from hyperloom_multibranch.scheduling.local_peers import (
     AGENTX_ENV,
     AGENTX_OUTSIDE_TRACE_SEC,
-    AGENTX_TRACE_SEC,
     OUTSIDE_BOOT_SEC,
     InferenceXCheckout,
     LocalCards,
@@ -172,7 +171,7 @@ from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, MI355X_CARD
 from hyperloom_common.proctree import REAP_MARK_ENV
 from inference_suite import SourceSnapshot
 from inference_suite.recipe.resolve import UnreadSource
-from inference_suite.contracts import BaseLaunch
+from inference_suite.contracts import AGENTX_DEFAULT_DURATION_SEC, BaseLaunch
 from hyperloom_multibranch.toolbox.hosted_leases import HostedBranchLease
 from hyperloom_multibranch.specialist.gate_client import AgentxGateClient, GateClient
 from hyperloom_multibranch.specialist.model_sessions import ModelSessions
@@ -353,7 +352,7 @@ def test_the_agents_are_asked_for_the_metric_the_session_is_graded_on() -> None:
 
 def test_the_agents_are_handed_the_trace_window_an_agentx_test_replays_and_an_inferencex_workload_none() -> None:
     assert _agent_spec(replace(TOTAL_AGENTX, agentx_duration_sec=1800)).workload["duration_s"] == 1800
-    assert _agent_spec(TOTAL_AGENTX).workload["duration_s"] == AGENTX_TRACE_SEC
+    assert _agent_spec(TOTAL_AGENTX).workload["duration_s"] == AGENTX_DEFAULT_DURATION_SEC
     assert "duration_s" not in _agent_spec(WORKLOAD).workload
 
 
@@ -962,8 +961,8 @@ async def test_an_agentx_session_replays_the_trace_window_it_names_and_its_tests
     [
         (WORKLOAD, DEFAULT_TEST_TIMEOUT_SEC),
         (replace(WORKLOAD, boot_budget_sec=5400), OUTSIDE_BOOT_SEC + 5400),
-        (AGENTX, AGENTX_TRACE_SEC + AGENTX_OUTSIDE_TRACE_SEC),
-        (replace(AGENTX, boot_budget_sec=5400), AGENTX_TRACE_SEC + OUTSIDE_BOOT_SEC + 5400),
+        (AGENTX, AGENTX_DEFAULT_DURATION_SEC + AGENTX_OUTSIDE_TRACE_SEC),
+        (replace(AGENTX, boot_budget_sec=5400), AGENTX_DEFAULT_DURATION_SEC + OUTSIDE_BOOT_SEC + 5400),
         (replace(AGENTX, agentx_duration_sec=600, boot_budget_sec=5400), 600 + OUTSIDE_BOOT_SEC + 5400),
     ],
     ids=["inferencex", "inferencex-budget", "agentx", "agentx-budget", "agentx-window-budget"],
@@ -990,7 +989,7 @@ def test_an_inferencex_budget_under_half_an_hour_keeps_the_hour_and_its_half_hou
 def test_an_agentx_budget_of_half_an_hour_keeps_the_window_s_timeout_and_its_hour_long_boot() -> None:
     timeout = attempt_timeout_sec(replace(AGENTX, boot_budget_sec=1800))
 
-    assert timeout == AGENTX_TRACE_SEC + AGENTX_OUTSIDE_TRACE_SEC
+    assert timeout == AGENTX_DEFAULT_DURATION_SEC + AGENTX_OUTSIDE_TRACE_SEC
     assert boot_limit_sec(_serving_point(timeout), timeout, 1800) == timeout * BOOT_SHARE, (
         "not halved to the 1800 s budget"
     )
@@ -1086,7 +1085,7 @@ async def test_an_agentx_test_may_outlast_its_trace_window_and_an_inferencex_tes
         pass
 
     [agentx, inferencex] = given
-    assert agentx.timeout_sec > max(AGENTX_TRACE_SEC, AGENTX_TEST_PAST_AN_HOUR_SEC)
+    assert agentx.timeout_sec > max(AGENTX_DEFAULT_DURATION_SEC, AGENTX_TEST_PAST_AN_HOUR_SEC)
     assert inferencex.timeout_sec == DEFAULT_TEST_TIMEOUT_SEC
 
 
@@ -1613,7 +1612,7 @@ async def test_an_agentx_test_in_the_services_sandboxes_may_outlast_its_trace_wi
         pass
 
     [agentx] = given
-    assert agentx.timeout_sec > max(AGENTX_TRACE_SEC, AGENTX_TEST_PAST_AN_HOUR_SEC)
+    assert agentx.timeout_sec > max(AGENTX_DEFAULT_DURATION_SEC, AGENTX_TEST_PAST_AN_HOUR_SEC)
 
 
 async def test_the_boot_budget_and_the_timeout_it_sets_reach_the_toolbox_in_the_services_sandboxes(
