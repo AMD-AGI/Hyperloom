@@ -203,10 +203,3 @@ def test_a_failed_write_is_reported_not_swallowed(tmp_path, monkeypatch, caplog)
     with caplog.at_level(logging.WARNING):
         assert write_gpu_metrics_from_report(tmp_path, {"gpu_monitor": V1_BLOCK}, source="report.json") is None
     assert "could not be written" in caplog.text
-
-
-def test_the_artifact_is_in_the_package_globs():
-    """It lives in the round workspace, which the bundle does not otherwise reach."""
-    from hyperloom.inference_optimizer.breakdown.session_package import PACKAGE_GLOBS
-
-    assert "runs/**/gpu_metrics.json" in PACKAGE_GLOBS

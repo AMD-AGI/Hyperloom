@@ -74,6 +74,7 @@ from hyperloom.measure.local_templates import (
 )
 from hyperloom.measure.long_context.staging import CACHE_ENV as RUNNER_CACHE_ENV
 from hyperloom.measure.long_context.staging import cache_root
+from hyperloom.measure.pins import ActiveImage
 from hyperloom.measure.rule_pack_stage import rule_pack_envs
 from hyperloom.measure.runner.jit import JIT_CACHE_ENV
 from hyperloom.orchestrator.actions.executors import SERVER_CPUS_ENV
@@ -767,7 +768,10 @@ def build_local_toolbox(
         poll_interval_sec=options.poll_interval_sec,
         jit_store=jit_store,
     )
-    template = _runner_template(session, options, launch_env())
+    # The runner compares the sheet's image with the one it is told it runs, which the session may have pinned after
+    # this process was launched: its launch environment does not show that.
+    pinned = ActiveImage(spec.image_ref, spec.image_digest).env()
+    template = _runner_template(session, options, {**launch_env(), **pinned})
     if jit_root is None:  # a refused store is not read either, whatever the runner environment names
         template = replace(template, envs={name: v for name, v in template.envs.items() if name != JIT_CACHE_ENV})
     # An agent's lease starts where a test's runner does, so what it tries on its cards runs as the test will measure it.

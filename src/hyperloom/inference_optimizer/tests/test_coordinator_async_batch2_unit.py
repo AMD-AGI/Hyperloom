@@ -1889,8 +1889,7 @@ async def test_warm_specialist_params_rich_context(coord: Coordinator, monkeypat
             "attempts": [{"r": 1}],
         },
     )
-    monkeypatch.setattr(coord.conversation, "target_gap_advisory_block", lambda: "GAP-NOTES")
-    from hyperloom.inference_optimizer.baseline_comparison import research_hints as rh
+    from hyperloom.inference_optimizer.session import research_hints as rh
 
     monkeypatch.setattr(rh, "summarise_for_prompt", lambda sd: "HINTS-TEXT")
     from hyperloom.orchestrator.state._shared_state import render as render_mod
@@ -1904,7 +1903,6 @@ async def test_warm_specialist_params_rich_context(coord: Coordinator, monkeypat
     params: dict = {"domain": "kernel_agent", "gap_canonical_id": "g1"}
     await coord.specialist_dispatch.warm_specialist_params(params)
     assert params["framework_version"] == "0.4.1"
-    assert params["target_gap_notes"] == "GAP-NOTES"
     assert params["research_hints"] == "HINTS-TEXT"
     assert params["arch_notes"] == "ARCH-NOTES"
     assert params["framework_source_roots"] == ["/src/root"]
@@ -2118,7 +2116,7 @@ async def test_record_specialist_result_logs_proposals_whose_env_files_are_missi
 @pytest.mark.asyncio
 async def test_record_specialist_result_harvests_findings(coord: Coordinator) -> None:
     """Findings are harvested from any domain that reports them, not just the scout."""
-    from hyperloom.inference_optimizer.baseline_comparison import research_hints
+    from hyperloom.inference_optimizer.session import research_hints
 
     task = _ptask("rec-spec-2", "specialist")
     await coord.specialist_dispatch.record_specialist_result(

@@ -145,10 +145,11 @@ from hyperloom_multibranch.scheduling.local_peers import workload_rule
 from hyperloom_multibranch.scheduling.manifest import read_manifest
 from hyperloom_multibranch.scheduling.resumption import (
     PersistedRun,
+    ResumeDeadline,
     ResumeRefused,
-    deadline_after_downtime,
     persisted_run,
     resumable_run,
+    resume_deadline,
 )
 from hyperloom_multibranch.scheduling.session_types import (
     COMPLETED_REASONS,
@@ -601,14 +602,19 @@ class Stage:
         with self._polls_on_virtual_time():
             return await self._session().finish(ended, restart=restart)
 
-    async def resume(self, ended: SessionStopReason, deadline: float | None = None) -> SessionOutcome:
+    async def resume(
+        self, ended: SessionStopReason, deadline: float | None = None, extend_hours: float | None = None
+    ) -> SessionOutcome:
         """EXPLORE, FINAL and CLOSE over the session directory this stage was built on up to ``deadline``, as a resume
-        runs them; by default up to the deadline ``run --resume`` gives, moved by the time the session was down."""
+        runs them; by default up to the deadline ``run --resume`` gives, moved by the time the session was down and by
+        ``extend_hours``."""
 
         if deadline is None:
-            deadline = deadline_after_downtime(self.layout, self.time.now())
+            until = resume_deadline(self.layout, self.time.now(), extend_hours)
+        else:
+            until = ResumeDeadline(deadline)
         with self._polls_on_virtual_time():
-            return await self._session().resume(ended, deadline)
+            return await self._session().resume(ended, until)
 
     @contextlib.contextmanager
     def _polls_on_virtual_time(self) -> Iterator[pytest.MonkeyPatch]:
@@ -2457,6 +2463,7 @@ async def test_a_resume_after_a_stop_signal_continues_explore_on_new_branches_an
     assert phase["detail"] == {
         "ended": "signal",
         "downtime_seconds": DOWNTIME_SECONDS,
+        "extended_seconds": 0.0,
         "deadline": deadline + DOWNTIME_SECONDS,
     }
     assert read_manifest(stage.layout.manifest).deadline == deadline + DOWNTIME_SECONDS
@@ -2488,10 +2495,48 @@ async def test_a_resume_up_to_the_first_starts_deadline_gives_no_downtime_back(t
 
     assert outcome.stop_reason is SessionStopReason.TIME_EXHAUSTED and outcome.final is not None
     [phase] = [row for row in _decisions(stage) if row["kind"] == "phase" and row["reason"] == "resume"]
-    assert phase["detail"] == {"ended": "signal", "downtime_seconds": 60.0, "deadline": manifest.deadline}
+    assert phase["detail"] == {
+        "ended": "signal",
+        "downtime_seconds": 60.0,
+        "extended_seconds": 0.0,
+        "deadline": manifest.deadline,
+    }
     assert read_manifest(stage.layout.manifest) == manifest
     [explore] = [row for row in _decisions(stage) if row["kind"] == "phase" and row["reason"] == "explore"][1:]
     assert explore["detail"]["explore_end"] <= manifest.deadline
+
+
+async def test_extend_hours_gives_a_session_whose_deadline_passed_before_final_an_explore_and_a_final(
+    tmp_path: Path,
+) -> None:
+    stage = _stage(tmp_path)
+    stage.steps = _signalling(stage)
+    await stage.run()
+    deadline = read_manifest(stage.layout.manifest).deadline
+    persisted = await asyncio.to_thread(resumable_run, stage.layout.root)
+    out_of_time = await _resumed(stage, persisted.settings).resume(persisted.ended, deadline)
+    assert (out_of_time.stop_reason, out_of_time.final) == (SessionStopReason.TIME_EXHAUSTED, None)
+
+    persisted = await asyncio.to_thread(resumable_run, stage.layout.root)
+    resumed = _resumed(stage, persisted.settings)
+    unextended = resume_deadline(stage.layout, resumed.time.now()).until
+    assert unextended < resumed.time.now()
+    outcome = await resumed.resume(persisted.ended, extend_hours=1.0)
+
+    extended = deadline + DOWNTIME_SECONDS + MB_SECONDS_PER_HOUR
+    assert outcome.stop_reason is SessionStopReason.TIME_EXHAUSTED
+    assert outcome.final is not None and outcome.final.chosen is not None
+    assert read_manifest(stage.layout.manifest).deadline == extended
+    phase = [row for row in _decisions(stage) if row["kind"] == "phase" and row["reason"] == "resume"][-1]
+    assert phase["detail"] == {
+        "ended": "time_exhausted",
+        "downtime_seconds": DOWNTIME_SECONDS,
+        "extended_seconds": MB_SECONDS_PER_HOUR,
+        "deadline": extended,
+    }
+    explore = [row for row in _decisions(stage) if row["kind"] == "phase" and row["reason"] == "explore"][-1]
+    assert unextended < explore["detail"]["explore_end"] <= extended
+    assert resumed.sessions.started, "EXPLORE opened branches"
 
 
 async def test_a_resume_is_refused_once_the_session_spent_the_gpu_hours_explore_has(tmp_path: Path) -> None:
