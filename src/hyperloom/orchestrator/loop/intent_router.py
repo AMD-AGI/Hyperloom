@@ -113,63 +113,6 @@ def _stamp_kb_exposure(
 class IntentRouter(CoordinatorCollaborator):
     """Validates and dispatches agent-emitted intents on behalf of a Coordinator."""
 
-    def _resolve_primatune_mandate(self, params: dict[str, Any]) -> PolicyDenied | None:
-        """Swap a queued predictor mandate in for the ``primatune_mandate_id`` that cites it.
-
-        Side-effecting: rewrites ``task_description`` and the scope, mode,
-        provenance and lever params in place. An id no round carries is refused
-        rather than dispatched: the task_description beside it is the
-        placeholder the prompt has orchestration write for the mandate's text.
-        """
-        from ..lever import LEVER_SOURCE_PATCH
-        from ..predictor.mandate import find_mandate
-        from ..predictor.rows import PROVENANCE
-
-        mandate_id = str(params.get("primatune_mandate_id") or "").strip()
-        if not mandate_id:
-            return None
-        mandate = find_mandate(self.shared_state, mandate_id)
-        if not mandate:
-            return PolicyDenied(
-                f"delegate{{action_name='specialist'}} cites primatune_mandate_id={mandate_id!r}, "
-                "which no predictor round carries",
-                rule="unknown_primatune_mandate",
-                hint=(
-                    "Copy the id verbatim from the predictor's source-change mandate line, or dispatch the "
-                    "specialist without primatune_mandate_id and with a task_description of its own."
-                ),
-            )
-        params.update(
-            task_description=mandate,
-            scope="freeform",
-            mode="patch",
-            provenance=PROVENANCE,
-            lever_kind=LEVER_SOURCE_PATCH,
-        )
-        # A domain would relabel the patch specialist:<domain> on its way to integrate_patch.
-        params.pop("domain", None)
-        params.pop("tags", None)
-        return None
-
-    async def _admit_specialist(self, source: str, intent: Intent, params: dict[str, Any]) -> bool:
-        """Resolve a cited predictor mandate and stamp ownership; ``False`` once the dispatch is refused."""
-        # Before the ownership stamp: a resolved mandate sets the lever the stamp would otherwise derive.
-        refused = self._resolve_primatune_mandate(params)
-        if refused is not None:
-            await self.record_policy_denied(source, intent, refused, action_name="specialist")
-            return False
-        # Capture proposal ownership at dispatch.
-        self._coord.specialist_dispatch.stamp_owner(params)
-        return True
-
-    def _consume_primatune_mandate(self, action_name: str, params: dict[str, Any], task_id: str) -> None:
-        """Mark the predictor mandate a specialist dispatch cites as consumed by ``task_id``."""
-        if action_name != "specialist":
-            return
-        from ..predictor.mandate import mark_mandate_consumed
-
-        mark_mandate_consumed(self.shared_state, params.get("primatune_mandate_id"), task_id)
-
     async def _resolve_deliverable(self, params: dict[str, Any]) -> PolicyDenied | None:
         """Put the deliverable of the specialist an agent's integrate_patch names onto ``params``.
 
@@ -338,7 +281,6 @@ class IntentRouter(CoordinatorCollaborator):
             request.params.setdefault("config_path", self.shared_state.baseline_config_path)
         inject_stack_base_params(request.params, self.shared_state, anchor=True)
         self._coord.proposals.inject_explore_runtime_params(request.params)
-        self._coord.proposals.credit_predictor_proposals(request.params)
 
     async def _prepare_specialist_dispatch(self, request: DelegateRequest) -> bool:
         """Warm a specialist delegate's params through the KnowledgePlane.
@@ -429,8 +371,9 @@ class IntentRouter(CoordinatorCollaborator):
             if not await self._admit_integrate_patch(source, intent, params):
                 return
             self._coord.proposals.seed_integrate_patch_params(params)
-        if action_name == "specialist" and not await self._admit_specialist(source, intent, params):
-            return
+        if action_name == "specialist":
+            # Capture proposal ownership at dispatch.
+            self._coord.specialist_dispatch.stamp_owner(params)
         self._seed_grid_params(request)
         # Read before a specialist is warmed with this dispatch's context and before a grid's join id goes in,
         # so an identical re-emit lands on the task that already holds the work.
@@ -450,8 +393,6 @@ class IntentRouter(CoordinatorCollaborator):
         task = await self._coord.proposals.create_task(action_name, params, free_key)
         # Every task that takes over an open enablement round comes through the hand-off.
         await self._coord.enablement_lane.handoff_enablement_round(task)
-        # Only once a task exists, so a dispatch that bailed out above leaves the mandate on offer.
-        self._consume_primatune_mandate(action_name, params, task.task_id)
         record_config_proposal(
             self._coord.phase_framework.timeline(),
             proposal_id,

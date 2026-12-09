@@ -829,6 +829,26 @@ and all but `hosted run` take `--launch-info-file PATH`. `conc-sweep` did not pr
 script that reads the whole of stdout as the session directory must read its first line, or `session_dir` of the
 launch line.
 
+### Required: the PrimaTune predictor is removed
+
+FRAMEWORK_AGENT no longer asks a PrimaTune service for launch proposals, and
+the untested-proposal queue holds specialist proposals only.
+
+* `optimize --primatune-endpoint` and `--primatune-mode` are rejected with
+  `unrecognized arguments`: drop them.
+* `HYPERLOOM_PREDICTOR_ENDPOINT`, `HYPERLOOM_PREDICTOR_MODE` and
+  `HYPERLOOM_PREDICTOR_TIMEOUT_SEC` are no longer read and are silently
+  ignored, so drop them from scripts and `.env`.
+* A specialist delegate's `primatune_mandate_id` is no longer resolved: the
+  dispatch runs on the `task_description` it carries, and the
+  `unknown_primatune_mandate` denial no longer occurs.
+* `state.json` drops `predictor_asked_keys`; a file an earlier build wrote
+  still loads, the key ignored. A FRAMEWORK event in `session_breakdown.json`
+  no longer records the producer `primatune` or a config-arm run for a
+  predictor answer.
+* `hyperloom.orchestrator.predictor` and `hyperloom.common.predictor_config`
+  are removed; importing them fails with `No module named`.
+
 ## Upgrading from 1.2.0
 
 ### Required: finish sessions started by 1.2.0 before upgrading
@@ -2233,7 +2253,7 @@ the Coordinator:
 | `integrate_patch` naming a specialist | `integrate_patch:<specialist_task_id>` | The deliverable, as before. |
 | `baseline` | `baseline:<16 hex>` | The six launch fields: `benchmark_script`, `extra_server_args`, `extra_envs`, `model_path`, `gpu_type`, `config_path`. |
 | `explore` | `explore:<16 hex>` (1.2.0: `explore:<10 hex>`) | The grid with the stack, KEEP bar and round cursor the Coordinator seeds it with, as before. |
-| `specialist` | `specialist:<16 hex>` | The params as delegated, with its owner and a cited predictor mandate resolved, before the dispatch is warmed with session context. |
+| `specialist` | `specialist:<16 hex>` | The params as delegated, with its owner resolved, before the dispatch is warmed with session context. |
 | any other action | `<action>:<16 hex>` | Its `params`. |
 
 For a `delegate` other than an `explore`, 1.2.0 took the `idempotency_key`
@@ -2362,8 +2382,8 @@ What changes for a session:
   one with no `scope` runs as a freeform specialist on its
   `task_description`. The round's outcome is recorded as a gap attempt only
   when the ledger holds the id.
-* `=== Untested proposals (current cycle) ===` lists predictor rows first,
-  then the proposals of the most recent specialist round first. 1.2.0 ranked
+* `=== Untested proposals (current cycle) ===` lists the proposals of the
+  most recent specialist round first. 1.2.0 ranked
   specialist rounds by the severity of the gap each cited before it looked
   at recency: a round that cited the `high` `#throughput_below_target` row
   first, a round whose gap id the ledger did not hold last. The Coordinator

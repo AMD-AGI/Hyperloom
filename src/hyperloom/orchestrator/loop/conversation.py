@@ -524,21 +524,12 @@ class ConversationCollaborator(CoordinatorCollaborator):
         """The work in flight, proposal queue and plateau pair: only the orchestration agent reads
         them, and each moves with the session, so they are rendered per tick.
         """
-        from ..predictor.prompt import queue_block
-        from ..predictor.rows import PROVENANCE
-
         sections: list[str] = [self._context_running_tasks_reader()]
         if (self.shared_state.phase or "").strip().upper() == _phase_state.PHASE_FRAMEWORK_AGENT:
-            # The predictor's rows lead the queue, so its block comes first, under the same section.
-            in_grids = explore_grid_fingerprints(self.tasks)
-            carried = carried_fingerprints(self.shared_state, self.tasks)
-            blocks = (
-                queue_block(self.shared_state, in_grids=in_grids, carried=carried),
-                self.shared_state.to_untested_proposals_summary(
-                    skip_provenance=PROVENANCE, in_grids=in_grids, carried=carried
-                ),
+            untested_block = self.shared_state.to_untested_proposals_summary(
+                in_grids=explore_grid_fingerprints(self.tasks),
+                carried=carried_fingerprints(self.shared_state, self.tasks),
             )
-            untested_block = "\n\n".join(block for block in blocks if block)
             if untested_block:
                 sections.append("=== Untested proposals (current cycle) ===")
                 sections.append(untested_block)

@@ -29,7 +29,6 @@ Each group of variables has its own reference page:
 | [Experience KB](environment-variables/env-vars-experience-kb.md) | Knowledge-base storage, retrieval, and publishing settings |
 | [Multi-branch RSI archive](environment-variables/env-vars-rsi-archive.md) | RSI snapshot archive location and retention |
 | [Multi-branch prompt-cache TTL](environment-variables/env-vars-prompt-cache-ttl.md) | Per-branch prompt-cache time-to-live settings |
-| [PrimaTune predictor](environment-variables/env-vars-primatune.md) | PrimaTune cost-model and predictor configuration |
 | [Kernel-opt backend selection](environment-variables/env-vars-kernel-backend.md) | GEAK, Forge, and kernel agent backend switches |
 | [Fusion lane](environment-variables/env-vars-fusion-lane.md) | Fusion kernel candidate lane controls |
 | [KERNEL lane behaviour](environment-variables/env-vars-kernel-lane.md) | Tick cadence, idle policy, and lane scheduling |

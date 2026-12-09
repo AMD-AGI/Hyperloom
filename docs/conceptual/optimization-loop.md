@@ -577,19 +577,7 @@ queued, running, or has already benchmarked the deliverable is refused as a
 duplicate, and one naming a specialist that has not ended with a result, or
 that left nothing to integrate, is denied.
 
-With a [PrimaTune](../reference/primatune-predictor.md) endpoint configured,
-the phase also asks that predictor for a launch recipe once per decision point:
-the macro cycle, the stack depth, and the number of profiles taken. At entry it
-asks after the phase's own first dispatch and, in `active` mode, waits up to
-five minutes for the answer before Orchestration's first turn, so the first
-grid can carry it. Every tick then files an answer that has arrived and asks
-again once a KEEP or a new profile has moved the decision point. The answer
-joins the untested-proposal queue ahead of the specialists' rows and counts as
-the phase's work; a source change it proposes is offered as a mandate a patch
-specialist takes by id. `shadow` asks and only logs; without an endpoint, or in
-`off`, nothing is asked and nothing waits.
-
-Executable proposals from specialists and the predictor wait in the macro
+Executable proposals from specialists wait in the macro
 cycle's untested-proposal queue. Whenever no explore task is queued or running,
 the Coordinator benches the head of that queue, four proposals per grid. A
 proposal an automatic grid carried to its end without a verdict leaves the queue
