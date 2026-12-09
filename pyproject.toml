@@ -374,7 +374,6 @@ source = [
     "src/hyperloom_kb",
     "src/hyperloom_multibranch",
     "src/inference_suite",
-    "OOB",  # optional component; not always present in a clone
 ]
 # Omitted: tests / package boilerplate, CLI drivers, subprocess wrappers, and
 # live-serving plumbing that is covered end-to-end rather than by unit tests.
@@ -408,13 +407,6 @@ omit = [
     "src/hyperloom/orchestrator/kernel/geak_runner.py",
     # quantization_agent CLI driver (argparse entrypoint).
     "src/hyperloom/agents/quantization/cli.py",
-    # OOB server-side runtime (CLI, HTTP server, scheduler, auth proxy, agent
-    # backends). The unit-testable OOB logic stays measured.
-    "OOB/cli.py",
-    "OOB/server.py",
-    "OOB/scheduler.py",
-    "OOB/auth_proxy.py",
-    "OOB/backends/*",
     # lm-eval model class, imported only inside the eval process; CI does not install lm-eval.
     "src/inference_suite/eval/model.py",
     # Breakdown collectors — exercised end-to-end by the breakdown export tests.
