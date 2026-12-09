@@ -8,7 +8,7 @@ kind it was resolved for; a flag that contradicts it is a usage error. Otherwise
 or ``agentx`` when ``HYPERLOOM_AGENTX`` is on, and the framework is the one whose package this machine holds, refused
 when it holds none or several. An inferencex workload's ISL, OSL and concurrency are its defaults, a scriptable one's
 concurrency is the one it takes, and an agentx one's must be given. The precision is the one the checkpoint's
-``config.json`` names, ``bf16`` when it names none. The GPU type is the label of this machine's cards.
+``config.json`` names, refused when it cannot be read or names none. The GPU type is the label of this machine's cards.
 The TP, when not given, is the one the session's base launch resolves to on this machine's cards, as for ``hyperloom
 optimize``: the operator's launch file's, else the recipe's, which also chooses the EP unless it is given; a
 scriptable workload's is 1. An EP not given beside a given TP is the launch file's, else 1. What only this machine can
@@ -25,14 +25,7 @@ from pathlib import Path
 
 from hyperloom.common.model_paths import resolve_serving_model_path
 from hyperloom.common.perf_metric import agentx_enabled
-from hyperloom.common.workload_defaults import (
-    DEFAULT_CONC,
-    DEFAULT_EP,
-    DEFAULT_ISL,
-    DEFAULT_OSL,
-    DEFAULT_PRECISION,
-    DEFAULT_TP,
-)
+from hyperloom.common.workload_defaults import DEFAULT_CONC, DEFAULT_EP, DEFAULT_ISL, DEFAULT_OSL, DEFAULT_TP
 from hyperloom.inference_optimizer.model_config_utils import detect_checkpoint_precision
 from hyperloom_common import gpu_card
 from hyperloom_common.env import EnvValueError
@@ -189,13 +182,17 @@ def _adopt_record(args: argparse.Namespace, sources: dict[str, str], record: Bas
 
 
 def _precision(args: argparse.Namespace, sources: dict[str, str]) -> None:
-    """The checkpoint's precision where ``--precision`` is not given, ``bf16`` when it names none; a given one that is
-    not the checkpoint's is kept, with a warning."""
+    """The checkpoint's precision where ``--precision`` is not given, refused when its config cannot be read or names
+    none; a given one that is not the checkpoint's is kept, with a warning."""
 
     detected = detect_checkpoint_precision(resolve_serving_model_path(args.model))
     if args.precision is None:
-        args.precision = detected or DEFAULT_PRECISION
-        sources["precision"] = DETECTED if detected else DEFAULT
+        if not detected:
+            raise ValueError(
+                f"the checkpoint of {args.model} names no precision this machine can read (no config.json, or none in"
+                " it); pass --precision"
+            )
+        _default(args, sources, "precision", detected, DETECTED)
     elif detected and detected != args.precision:
         log.warning("--precision %s is kept, though the checkpoint's config names %s", args.precision, detected)
 

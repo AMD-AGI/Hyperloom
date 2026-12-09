@@ -225,8 +225,9 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
   `scriptable`) and `--ep` (default the base launch's when `--tp` is not given or `--reference-script` is, else 1),
   `--conc` (default 64 for `inferencex` and 1 for `scriptable`; an `agentx` workload must give it), `--precision`
   (default the precision the checkpoint's `config.json` names: its quantization method, else `torch_dtype` or `dtype`;
-  `bf16` when it names none; one given that the checkpoint contradicts is kept, with a warning); `--isl`/`--osl` for
-  `inferencex` only (default 1024 each),
+  a checkpoint whose config this machine cannot read, or that names none, is a usage error asking for it; one given
+  that the checkpoint contradicts is kept, with a warning); `--isl`/`--osl` for `inferencex` only (default 1024
+  each),
   `--agentx-duration-sec` (the trace window each test replays, the harness's default when not given) and
   `--agentx-objective` for `agentx` only; `--kernel-optimizer`;
   `--xdit-model-name` (the model's Hugging Face id, e.g. `black-forest-labs/FLUX.2-dev`) for `scriptable` only, which

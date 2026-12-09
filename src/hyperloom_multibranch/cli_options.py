@@ -253,7 +253,8 @@ def _add_workload_shape_options(run: argparse.ArgumentParser) -> None:
         "--precision",
         help=(
             "Model precision, as hyperloom optimize spells it; default the one the checkpoint's config.json names,"
-            " else bf16. A given one the checkpoint contradicts is kept, with a warning."
+            " required when it cannot be read or names none. A given one the checkpoint contradicts is kept, with a"
+            " warning."
         ),
     )
 

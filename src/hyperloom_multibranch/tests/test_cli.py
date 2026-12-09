@@ -2340,6 +2340,30 @@ def test_a_framework_this_machine_does_not_tell_must_be_given_before_anything_is
     assert agent_cli == [] and not any(tmp_path.iterdir())
 
 
+@pytest.mark.parametrize("config", [None, {"architectures": ["LlamaForCausalLM"]}], ids=["unreadable", "names-none"])
+@pytest.mark.usefixtures("ready_environment")
+def test_a_precision_the_checkpoint_does_not_tell_must_be_given_before_anything_is_created(
+    config: dict[str, object] | None,
+    agent_cli: list[RunSettings],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+    if config is not None:
+        (Path(os.environ["HL_MODEL_BASE"]) / "Llama-3-8B" / "config.json").write_text(json.dumps(config))
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["run", *_without(WORKLOAD_ARGS, "--precision")])
+
+    assert exc.value.code == cli.EXIT_USAGE
+    assert (
+        "the checkpoint of /models/Llama-3-8B names no precision this machine can read (no config.json, or none in"
+        " it); pass --precision" in capsys.readouterr().err
+    )
+    assert agent_cli == [] and not any(tmp_path.iterdir())
+
+
 @pytest.mark.parametrize(
     ("config", "given", "precision", "warned"),
     [
