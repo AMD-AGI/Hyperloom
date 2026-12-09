@@ -15,8 +15,7 @@ the legacy entry validated, a multi-branch session needs ``multibranch.workload`
 ``multibranch.agentx_objective`` ``--agentx-objective`` (an ``agentx`` workload only), ``multibranch.xdit_model_name``
 ``--xdit-model-name`` (a ``scriptable`` workload only), ``multibranch.boot_budget_sec``
 ``--boot-budget-sec``, and ``placement.max_parallel_tests`` is ``--max-parallel-tests``, at most what runs at once
-where the session measures. ``multibranch.make_before_break`` is accepted and ignored with a warning, so a spec
-written for a build that read it still starts. The fields ``run`` has no option for --
+where the session measures. The fields ``run`` has no option for --
 ``objective``, ``options``, ``placement.profile`` and ``placement.specialist_capacity`` -- are not read. A spec that
 sets ``launch.server_args`` or ``launch.extra_env`` is refused rather than run without them: a multi-branch session's
 base launch, its flags and its environment, is the shell script ``multibranch.reference_script`` names.
@@ -102,6 +101,7 @@ from hyperloom_multibranch.scheduling.manifest import read_manifest
 from hyperloom_multibranch.scheduling.peers import PeersUnavailable
 from hyperloom_multibranch.scheduling.resumption import (
     PersistedRun,
+    ResumeDeadline,
     ResumeRefused,
     persisted_run,
     recorded_baseline,
@@ -178,8 +178,6 @@ def run_argv(spec: CampaignSpec, max_hours: float, parallel_tests: int) -> list[
 
     section = _multibranch_section(spec.multibranch)
     _refuse_launch_fields(spec)
-    if "make_before_break" in section:
-        log.warning("multibranch.make_before_break is ignored: a test's sandbox is closed when the test ends")
     values: dict[str, Any] = {
         "model": spec.model_path,
         "framework": spec.framework_name,
@@ -190,12 +188,14 @@ def run_argv(spec: CampaignSpec, max_hours: float, parallel_tests: int) -> list[
         "precision": spec.precision,
     }
     required = {"workload": "multibranch.workload", "conc": "workload.conc", "precision": "workload.precision"}
+    values |= {"isl": spec.isl, "osl": spec.osl}
+    if values["workload"] == WorkloadKind.INFERENCEX.value:
+        # run defaults them; a spec states the shape its results are filed under.
+        required |= {"isl": "workload.isl", "osl": "workload.osl"}
     missing = [field for option, field in required.items() if values[option] is None]
     if missing:
         raise HostedRefused(f"a multibranch run needs {', '.join(missing)}")
     values |= {
-        "isl": spec.isl,
-        "osl": spec.osl,
         "ep": spec.ep,
         "inferencex-commit": _inferencex_commit(section.get("inferencex_commit")),
         "reference-script": _reference_script(section.get("reference_script")),
@@ -741,7 +741,7 @@ def hosted_restart_leg(
         log.warning("hosted run: finishing %s instead of resuming it: %s", root, exc)
         return finish
     log.info("hosted run: resuming %s up to the deadline its first start set", root)
-    return partial(resume, until=deadline, grant=grant)
+    return partial(resume, until=ResumeDeadline(deadline), grant=grant)
 
 
 #: What reading back an earlier session fails with when this account cannot read what it left: a file an earlier leg of

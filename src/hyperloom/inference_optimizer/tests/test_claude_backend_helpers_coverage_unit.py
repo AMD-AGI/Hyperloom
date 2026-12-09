@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from hyperloom_common.llm.llm_config import CLAUDE_GATEWAY_SIGNAL_KEYS, LEGACY_DEEPSEEK_ENV_KEYS
+from hyperloom_common.llm.llm_config import CLAUDE_GATEWAY_SIGNAL_KEYS
 from hyperloom.orchestrator.roles import ClaudeBackend
 
 
@@ -49,7 +49,7 @@ def test_build_options_pins_gateway_env_and_ignores_global_settings(monkeypatch)
 
 def test_build_options_leaves_settings_sources_unset_without_gateway_env(monkeypatch) -> None:
     # Taken from the product's signal set so a newly recognised gateway variable cannot leak in from the shell.
-    for key in (*CLAUDE_GATEWAY_SIGNAL_KEYS, *LEGACY_DEEPSEEK_ENV_KEYS, "LLM_GATEWAY_KEY"):
+    for key in (*CLAUDE_GATEWAY_SIGNAL_KEYS, "LLM_GATEWAY_KEY"):
         monkeypatch.delenv(key, raising=False)
     b = ClaudeBackend(model="claude-opus-4-6")
 

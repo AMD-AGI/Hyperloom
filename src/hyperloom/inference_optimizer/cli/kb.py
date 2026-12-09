@@ -13,7 +13,6 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from hyperloom_common.io import JsonLineFormat, append_jsonl
 from hyperloom.orchestrator.knowledge.recipe_kb import LocalRecipeStoreError
 from hyperloom.orchestrator.knowledge.recipe_kb_t0 import T0AnchorRequest, run_t0_anchor
 from hyperloom.orchestrator.knowledge.remote_recipe import KBStoreError
@@ -36,27 +35,11 @@ def _publish_section_dirs(session_dir: Path, warm_start_dir: Path) -> None:
 
 
 def _attach_recipe_audit_hook(kb: "RecipeKB", session_dir: Path) -> None:
-    """Wire ``RecipeKB.audit_hook`` to append local Recipe trace events."""
-    from datetime import datetime, timezone
-
+    """Wire ``RecipeKB.audit_hook`` to the warm_start event, which claims only the reads served while T0's own lookup
+    is open."""
     from ..breakdown.recorder import warm_start_event
-    from ..session.session_paths import recipe_snapshot_audit_jsonl
-
-    audit_path = recipe_snapshot_audit_jsonl(Path(session_dir))
 
     def _hook(event: dict[str, Any]) -> None:
-        """Append a timestamped recipe-snapshot read event to the audit log."""
-        try:
-            row = {
-                "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                **event,
-            }
-            append_jsonl(audit_path, row, make_parents=True, fmt=JsonLineFormat(sort_keys=True))
-        except (OSError, TypeError, ValueError):
-            log.debug("recipe_snapshot audit append failed", exc_info=True)
-        # The same hook feeds the warm_start event, which claims only the reads
-        # served while T0's own lookup is open. Kept separate from the append
-        # above so a failed audit write does not cost the event its row.
         warm_start_event.record_read(session_dir, event)
 
     kb.audit_hook = _hook
@@ -64,7 +47,7 @@ def _attach_recipe_audit_hook(kb: "RecipeKB", session_dir: Path) -> None:
 
 def _build_recipe_kb_dispatcher() -> Any:
     """Build the local RecipeKB dispatcher, or validate remote mode."""
-    from hyperloom.orchestrator.knowledge.config import KnowledgeConfig, KnowledgeStoreMode
+    from hyperloom.orchestrator.knowledge.knowledge_plane import KnowledgeConfig, KnowledgeStoreMode
     from hyperloom.orchestrator.knowledge.recipe_kb import LocalRecipeStore, RecipeKB
 
     config = KnowledgeConfig.from_env()
@@ -73,7 +56,7 @@ def _build_recipe_kb_dispatcher() -> Any:
         return None
 
     # No remote client is constructed in local mode, even when ambient KB Store or GBrain credentials are present.
-    kb = RecipeKB(local=LocalRecipeStore(root=Path(config.local_root)))
+    kb = RecipeKB(local=LocalRecipeStore(root=config.local_root))
     kb.knowledge_config = config
     return kb
 
@@ -181,7 +164,7 @@ def _bootstrap_knowledge_plane(
     recipe_kb_client: Any = None,
 ) -> "KnowledgePlane":
     """Construct the :class:`KnowledgePlane` facade."""
-    from hyperloom.orchestrator.knowledge.knowledge_plane import KnowledgePlane
+    from hyperloom.orchestrator.knowledge.knowledge_plane import KnowledgeConfig, KnowledgePlane, KnowledgeStoreMode
     from hyperloom_common.pr_monitor_urls import pr_monitor_mcp_url
 
     pr_enabled = bool(getattr(args, "pr_monitor_enabled", True))
@@ -195,14 +178,10 @@ def _bootstrap_knowledge_plane(
     else:
         print(f"PR Monitor       : {pr_mcp_url}")
 
-    from hyperloom.orchestrator.knowledge.config import KnowledgeConfig
-
     kb_disabled = bool(getattr(args, "degraded_kb", False))
     if kb_disabled:
         # A complete KB opt-out must not validate or activate an ambient remote configuration.
-        degraded_env = dict(os.environ)
-        degraded_env["KNOWLEDGE_STORE_MODE"] = "local"
-        config = KnowledgeConfig.from_env(degraded_env)
+        config = KnowledgeConfig.from_env(mode=KnowledgeStoreMode.LOCAL)
     else:
         config = getattr(recipe_kb_client, "knowledge_config", None) or KnowledgeConfig.from_env()
     return KnowledgePlane.from_clients(

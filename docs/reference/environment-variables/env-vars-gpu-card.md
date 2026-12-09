@@ -8,8 +8,7 @@ myst:
 
 A session reads its GPUs once per process start, fresh launch and resume
 alike: the cards of this host the first set visible-device mask names (all of
-them without one), or, for `--nodes >= 2`, the cards of a remote node through
-the cluster hand-off. It asks, in turn, until one describes a card:
+them without one). It asks, in turn, until one describes a card:
 
 1. `amd-smi static --json`: every fact.
 2. `rocm-smi --showproductname --showmeminfo vram --json`: name, arch and
@@ -32,7 +31,7 @@ It is the card's market name reduced to its model designation (`AMD Instinct
 MI355X` becomes `mi355x`); the card's own name wins over a given one, with a
 warning naming both, so that recipes and KB rows match the hardware. When the
 driver gives the card no model name, or no card was read, `--gpu-type`, then
-`TARGET_GPU_TYPE`, then `GPU_TYPE`, name it (any name is accepted); with none
+`GPU_TYPE`, name it (any name is accepted); with neither
 of them an unnamed card is filed under its arch (`gfx1201`). A multi-branch
 session is filed under the `--gpu-type` it is given, and warns when the card
 names itself otherwise.
@@ -40,5 +39,6 @@ names itself otherwise.
 | Variable | Set by | Description |
 |----------|--------|-------------|
 | `HYPERLOOM_GPU_CARD` | The session | The card the session read, as JSON (`name`, `device_id`, `gfx`, `compute_units`, `memory_mib`, `memory_bandwidth_gbps`, `engine_clock_mhz`); unset when it read none. Every process the session starts on its own host inherits it, specialists included, and reads the card from it instead of probing the GPU again. Not an operator setting: each start and resume overwrites or clears it. The manifest archives the same card as `gpu_card`. |
-| `HYPERLOOM_GFX_ARCH` (or `GFX_ARCH`) | Operator | Overrides the arch recorded in provenance and the platform fingerprint (`gfx_arch`), which is otherwise the card's. A native build (the llama.cpp server a session compiles) and its knob sweep read it too; the launch row, the FP4 gate and every other arch decision follow the card. |
+| `HYPERLOOM_GPU_POWER_SETTINGS` | The session | The power cap and perf level the session read from its cards, as JSON, recorded as `gpu.power_settings` in the platform fingerprint. Not an operator setting: each start and resume overwrites or clears it. |
+| `HYPERLOOM_GFX_ARCH` | Operator | Stands in for the card's arch (`gfx950`; a suffix such as `:sramecc+` is dropped) wherever the session asks for its gfx target: provenance and the platform fingerprint (`gfx_arch`), the recipe KB identity, the enablement build's `PYTORCH_ROCM_ARCH`, quantization's scheme check, native builds (the llama.cpp server a session compiles) and their knob sweep. The launch row and the FP4 gate follow the card. |
 | `HYPERLOOM_RUNNER_GPU_CARD` | Operator, on the app host | Path on the app host to a recording of `amd-smi static --json` taken on a node the measurement sandboxes run on. Required for a hosted multi-branch session whose tests run in measurement sandboxes: the app container holds none of their cards, so the session takes its card from this file and every runner checks its own cards against it before a test. A missing, unreadable or mixed recording stops the session before any test; see [Run hosted multi-branch on a new cluster](../../how-to/hosted-multibranch-new-cluster.md). |

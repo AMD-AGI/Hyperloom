@@ -96,14 +96,16 @@ class TestGradeMarksTheRoundInfeasible:
     """``grade_integrate_accuracy`` must separate "eval broke" from "eval cannot run here"."""
 
     @staticmethod
-    def _grade(monkeypatch, tmp_path, server_args):
-
+    def _grade(monkeypatch, tmp_path, server_args, point_envs=""):
+        """Grade a round whose launched point serves ``MAX_MODEL_LEN`` 6144, plus ``point_envs`` (YAML lines)."""
         # No score anywhere: the state this bug is about.
         monkeypatch.setattr(integrate_outcomes, "_maybe_revert_kernel_patch", lambda *_a, **_k: {})
-        monkeypatch.setenv("MAX_MODEL_LEN", "6144")
-        monkeypatch.delenv("HYPERLOOM_EVAL_MAX_TOKENS", raising=False)
+        config = tmp_path / "point.yaml"
+        config.write_text(
+            f"benchmark:\n  framework: vllm\n  envs:\n    MAX_MODEL_LEN: '6144'\n{point_envs}", encoding="utf-8"
+        )
         return integrate_accuracy.grade_integrate_accuracy(
-            {"accuracy": None},
+            {"accuracy": None, "materialized_config": str(config)},
             reference=ag.AccuracyReference(0.0, ""),
             workspace=tmp_path,
             server_args=server_args,
@@ -119,7 +121,15 @@ class TestGradeMarksTheRoundInfeasible:
         out = self._grade(monkeypatch, tmp_path, "--max-model-len 16384")
         assert out["infeasible"] is False
 
-    def test_the_env_context_is_used_when_no_flag_is_present(self, monkeypatch, tmp_path):
-        """MAX_MODEL_LEN 6144 against a 4096 budget leaves 2048 for the prompt."""
+    def test_the_launched_points_context_is_used_when_no_flag_is_present(self, monkeypatch, tmp_path):
+        """The point's MAX_MODEL_LEN 6144 against a 4096 budget leaves 2048 for the prompt; the environment's is not
+        the launch's."""
+        monkeypatch.setenv("MAX_MODEL_LEN", "1024")
         out = self._grade(monkeypatch, tmp_path, "--kv-cache-dtype fp8")
         assert out["infeasible"] is False
+
+    def test_the_budget_is_the_launched_points_eval_max_tokens(self, monkeypatch, tmp_path):
+        """The eval reads ``HYPERLOOM_EVAL_MAX_TOKENS`` from the point, so the feasibility check reads it there too."""
+        out = self._grade(monkeypatch, tmp_path, "--kv-cache-dtype fp8", "    HYPERLOOM_EVAL_MAX_TOKENS: '8192'\n")
+        assert out["infeasible"] is True
+        assert "8192" in out["reason"]

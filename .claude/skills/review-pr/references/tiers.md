@@ -53,8 +53,7 @@ Q3 — Is it a contract with more than one owner: a schema written to disk
      and read by a different module (state.json, session_breakdown.json,
      the session manifest), a constant set duplicated across a layer
      boundary, or a subprocess command line the orchestrator builds and
-     another package parses (python -m kernelforge.cli, install.sh, the
-     slurm launchers)?
+     another package parses (python -m kernelforge.cli, install.sh)?
      → YES → Tier 2 (both sides must move in the same PR; a one-sided
         change type-checks and imports fine)
 
@@ -84,7 +83,7 @@ whose glob matches it (`*` crosses `/`); a path no row matches is `medium`.
 | high | `.claude/*` | the reviewer's own instructions and its sibling skills |
 | high | `scripts/code_metrics*.py`, `scripts/pr_hygiene.py`, `scripts/ci_code_changed.py`, `.importlinter`, `.pre-commit-config.yaml`, `.gitleaks.toml` | the gates, and what decides which of them run |
 | high | `pyproject.toml`, `docs/compatibility.rst` | dependency pins and gate limits (rule X7) |
-| high | `*install*.sh`, `*local_setup.sh`, `*.sbatch` | install and launch scripts: they run only on GPU hosts, and pr-hygiene sizes them at zero |
+| high | `*install*.sh`, `*local_setup.sh` | install and launch scripts: they run only on GPU hosts, and pr-hygiene sizes them at zero |
 | high | `*assets/configs/baseline_*` | the baseline benchmark configs every gain is measured against |
 | medium | `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `docs/contributing/*` | the authoring contract agents load |
 | medium | `docs/reference/*` | pages the runtime agent is told to read (`inference_optimizer/SKILL.md`) |

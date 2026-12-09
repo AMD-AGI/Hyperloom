@@ -1074,142 +1074,7 @@ def test_run_tracelens_skill_aligns_cli_background_wait_with_tool_idle_bound(
     assert options["env"]["CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"] == expected_ceiling_ms
 
 
-def test_run_tracelens_skill_books_its_requests_on_the_trajectory(tmp_path):
-    import asyncio
-    from dataclasses import dataclass
-    from typing import Any
-
-    from hyperloom.inference_optimizer.trace import trajectory_trace as tt
-
-    @dataclass
-    class StreamEvent:
-        event: dict[str, Any]
-        parent_tool_use_id: str | None = None
-
-    @dataclass
-    class ToolUseBlock:
-        id: str
-        name: str
-        input: dict[str, Any]
-
-    @dataclass
-    class ToolResultBlock:
-        tool_use_id: str
-        content: str
-        is_error: bool = False
-
-    @dataclass
-    class AssistantMessage:
-        content: list[Any]
-        message_id: str
-        model: str = "claude-tl"
-        parent_tool_use_id: str | None = None
-
-    @dataclass
-    class UserMessage:
-        content: list[Any]
-
-    @dataclass
-    class ResultMessage:
-        usage: dict[str, Any]
-
-    class _FakeOptions:
-        def __init__(self, **kwargs):
-            self.kwargs = kwargs
-
-    output_dir = tmp_path / "out"
-    session_dir = tmp_path / "session"
-    captured: dict[str, Any] = {}
-    usage = {"input_tokens": 12, "cache_read_input_tokens": 300, "cache_creation_input_tokens": 0, "output_tokens": 7}
-
-    async def _fake_query(*, prompt, options):
-        captured["options"] = options.kwargs
-        output_dir.mkdir(parents=True, exist_ok=True)
-        (output_dir / "analysis.md").write_text("# report\n", encoding="utf-8")
-        start = {"id": "msg_1", "model": "claude-tl", "usage": {"input_tokens": 12, "cache_read_input_tokens": 300}}
-        yield StreamEvent({"type": "message_start", "message": start})
-        yield StreamEvent({"type": "content_block_delta"})
-        yield StreamEvent(
-            {"type": "message_delta", "usage": {"output_tokens": 7}, "delta": {"stop_reason": "tool_use"}}
-        )
-        yield StreamEvent({"type": "message_stop"})
-        yield AssistantMessage(content=[ToolUseBlock("tu1", "Bash", {"command": "ls"})], message_id="msg_1")
-        yield UserMessage(content=[ToolResultBlock("tu1", "ok")])
-        yield ResultMessage(usage=usage)
-
-    with tt.trajectory_scope(session_dir=session_dir, component="tracelens", task_id="t-tl", parent_span_id="t-tl"):
-        asyncio.run(
-            tlr.run_tracelens_skill(
-                _skill_request(tmp_path, output_dir),
-                budget_minutes=1,
-                model="claude-tl",
-                sdk=tlr.SdkEntryPoints(query=_fake_query, options_cls=_FakeOptions),
-            )
-        )
-
-    assert captured["options"]["include_partial_messages"] is True
-    rows = tt.load_events(session_dir)
-    calls = [row for row in rows if row["event_type"] == tt.EVENT_LLM_CALL]
-    assert [row["status"] for row in calls] == [tt.STATUS_STARTED, tt.STATUS_COMPLETED]
-    call = calls[-1]
-    assert (call["component"], call["agent"], call["task_id"], call["parent_span_id"]) == (
-        "tracelens",
-        "tracelens",
-        "t-tl",
-        "t-tl",
-    )
-    assert call["call_id"]
-    assert {key: call["attributes"][key] for key in usage} == usage
-    assert call["attributes"]["model"] == "claude-tl"
-
-    (request,) = [row for row in rows if row["event_type"] == tt.EVENT_LLM_REQUEST]
-    assert request["parent_span_id"] == call["span_id"]
-    assert request["call_id"] == call["call_id"]
-    assert request["component"] == "tracelens"
-    assert request["attributes"]["output_tokens"] == 7
-    assert request["attributes"]["cache_read_input_tokens"] == 300
-
-    (tool,) = [row for row in rows if row["event_type"] == tt.EVENT_TOOL]
-    assert tool["attributes"]["name"] == "Bash"
-    assert tool["parent_span_id"] == request["span_id"]
-
-
-def test_trajectory_scope_restores_the_launchers_join_keys(tmp_path):
-    import argparse
-    import contextlib
-
-    from hyperloom.inference_optimizer.trace import trajectory_trace as tt
-
-    unset = argparse.Namespace(
-        trajectory_session_dir="",
-        trajectory_phase="",
-        trajectory_tick=None,
-        trajectory_task_id="",
-        trajectory_parent_span_id="",
-    )
-    assert isinstance(tla._trajectory_scope(unset), contextlib.nullcontext)
-
-    launched = argparse.Namespace(
-        trajectory_session_dir=str(tmp_path),
-        trajectory_phase="roofline",
-        trajectory_tick=4,
-        trajectory_task_id="t-roof",
-        trajectory_parent_span_id="span-roof",
-    )
-    with tla._trajectory_scope(launched):
-        ctx = tt.current_context()
-    assert (ctx.session_dir, ctx.component, ctx.agent, ctx.phase, ctx.tick, ctx.task_id, ctx.parent_span_id) == (
-        tmp_path,
-        "tracelens",
-        "tracelens",
-        "roofline",
-        4,
-        "t-roof",
-        "span-roof",
-    )
-
-
-def test_run_tracelens_skill_records_nothing_outside_a_session(tmp_path):
+def test_run_tracelens_skill_writes_its_report(tmp_path):
     import asyncio
     from dataclasses import dataclass
     from typing import Any
@@ -1239,7 +1104,6 @@ def test_run_tracelens_skill_records_nothing_outside_a_session(tmp_path):
 
     assert res.report_path.exists()
     assert "tracelens_agent_sdk_error" not in res.artifact_paths
-    assert not list(tmp_path.rglob("trajectory"))
 
 
 def test_run_tracelens_skill_uses_hermetic_claude_env(tmp_path, monkeypatch):
@@ -1252,6 +1116,7 @@ def test_run_tracelens_skill_uses_hermetic_claude_env(tmp_path, monkeypatch):
 
     opts = _claude_skill_options(tmp_path)
     assert opts["setting_sources"] == []
+    assert opts["include_partial_messages"] is True
     child_env = opts["env"]
     assert child_env["ANTHROPIC_BASE_URL"] == "https://api.anthropic.com"
     assert child_env["_".join(("ANTHROPIC", "API", "KEY"))] == "anthropic-token-active"
@@ -2184,7 +2049,6 @@ def test_the_failed_status_keeps_the_skill_artifacts_when_a_later_step_raises(tm
 )
 @pytest.mark.parametrize("idle_pct", [5.0, 95.0], ids=["kept", "idle_gated"])
 def test_the_agent_route_records_poor_trace_quality(tmp_path, monkeypatch, report_info, messages, idle_pct):
-    monkeypatch.delenv(idle_gate.HIGH_IDLE_PCT_THRESHOLD_ENV, raising=False)
     monkeypatch.setattr(trace_gates, "_graph_coverage_from_raw_trace", lambda _tp: {})
     report = tmp_path / "analysis.md"
     report.write_text(f"| Compute % | 90.00% |\n| Idle % | {idle_pct:.2f}% |\n", encoding="utf-8")
@@ -2524,7 +2388,7 @@ def test_194_3_splitter_omits_R_when_unset(tmp_path):
     captured, _ = _drive_main_capturing_subprocess(
         tmp_path,
         extra_argv=["--split-conc", "32", "--split-osl", "1024"],
-        env_overrides={"RANDOM_RANGE_RATIO": None, "TRACELENS_SPLIT_R": None},
+        env_overrides={"RANDOM_RANGE_RATIO": None},
     )
     splitter_cmd = _find_splitter_cmd(captured)
     assert splitter_cmd is not None, f"splitter never invoked; cmds={captured}"
@@ -3411,26 +3275,6 @@ def test_extract_idle_pct_against_llama70b_fixture():
     assert tlr.extract_idle_pct_from_analysis_md(fixture) == pytest.approx(0.25)
 
 
-def test_resolve_idle_pct_threshold_uses_default_when_env_unset(monkeypatch):
-    monkeypatch.delenv(idle_gate.HIGH_IDLE_PCT_THRESHOLD_ENV, raising=False)
-    assert idle_gate.resolve_idle_pct_threshold() == idle_gate.HIGH_IDLE_PCT_THRESHOLD_DEFAULT
-
-
-def test_resolve_idle_pct_threshold_honours_env_override(monkeypatch):
-    monkeypatch.setenv(idle_gate.HIGH_IDLE_PCT_THRESHOLD_ENV, "35.5")
-    assert idle_gate.resolve_idle_pct_threshold() == pytest.approx(35.5)
-
-
-def test_resolve_idle_pct_threshold_rejects_nonsense_env_value(monkeypatch):
-    """Garbage / negative / empty env values fall back to the default, not a crash."""
-    monkeypatch.setenv(idle_gate.HIGH_IDLE_PCT_THRESHOLD_ENV, "not-a-float")
-    assert idle_gate.resolve_idle_pct_threshold() == idle_gate.HIGH_IDLE_PCT_THRESHOLD_DEFAULT
-    monkeypatch.setenv(idle_gate.HIGH_IDLE_PCT_THRESHOLD_ENV, "-5")
-    assert idle_gate.resolve_idle_pct_threshold() == idle_gate.HIGH_IDLE_PCT_THRESHOLD_DEFAULT
-    monkeypatch.setenv(idle_gate.HIGH_IDLE_PCT_THRESHOLD_ENV, "")
-    assert idle_gate.resolve_idle_pct_threshold() == idle_gate.HIGH_IDLE_PCT_THRESHOLD_DEFAULT
-
-
 def test_build_high_idle_warning_shape(tmp_path):
     """Pin the high-idle warning shape: code/severity/idle_pct/threshold_pct (rounded)/source/message."""
     report = tmp_path / "analysis.md"
@@ -3509,7 +3353,6 @@ def test_analysis_mode_unknown_framework_returns_inference():
 
 def test_low_compute_gate_fires_on_spin_wait_window(monkeypatch, tmp_path):
     """GLM-5.2 regression: 3.99% compute / 0.02% idle must not pass as healthy."""
-    monkeypatch.delenv(idle_gate.LOW_COMPUTE_PCT_THRESHOLD_ENV, raising=False)
     threshold, warning = trace_gates._evaluate_low_compute_gate(3.99, 95.99, tmp_path / "analysis.md")
     assert threshold == 10.0
     assert warning is not None
@@ -3519,14 +3362,12 @@ def test_low_compute_gate_fires_on_spin_wait_window(monkeypatch, tmp_path):
 
 
 def test_low_compute_gate_passes_healthy_window(monkeypatch, tmp_path):
-    monkeypatch.delenv(idle_gate.LOW_COMPUTE_PCT_THRESHOLD_ENV, raising=False)
     _, warning = trace_gates._evaluate_low_compute_gate(99.3, 0.42, tmp_path / "analysis.md")
     assert warning is None
 
 
 def test_low_compute_gate_skipped_when_pct_unknown(monkeypatch, tmp_path):
     """No compute row in the report: fail open rather than suppress candidates."""
-    monkeypatch.delenv(idle_gate.LOW_COMPUTE_PCT_THRESHOLD_ENV, raising=False)
     _, warning = trace_gates._evaluate_low_compute_gate(None, None, tmp_path / "analysis.md")
     assert warning is None
 

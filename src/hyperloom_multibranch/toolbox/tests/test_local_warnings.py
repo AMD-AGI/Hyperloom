@@ -34,7 +34,9 @@ from hyperloom_multibranch.toolbox.tests.test_local_hosted import _require_tool_
 from hyperloom_multibranch.toolbox.toolbox import AcceptanceSetup
 
 
-#: A note the shipped runner makes here: the local sandbox gives it no image digest to compare with the sheet's.
+#: A note the shipped runner makes here: the local sandbox gives it no card to read.
+NO_CARD = "the GPUs' card could not be read; it was not compared"
+#: The note it would make if it were not told the image the session runs on.
 NO_DIGEST = "HYPERLOOM_ACTIVE_IMAGE_DIGEST is not set; the image digest was not compared with the sheet's"
 
 
@@ -77,7 +79,8 @@ async def test_the_warnings_run_grid_wrote_are_on_the_stored_result_and_an_edite
         written = ("run_grid_warmup_discarded_first", *WARNINGS, *WARNINGS)
         rounds, notes = result.nonfatal_warnings[: len(written)], result.nonfatal_warnings[len(written) :]
         assert rounds == written, "run_grid's warnings first, round by round, in order"
-        assert NO_DIGEST in notes, "then the shipped runner's own notes, from its signed manifest"
+        assert NO_CARD in notes, "then the shipped runner's own notes, from its signed manifest"
+        assert NO_DIGEST not in notes, "the runner is told the image the session runs on"
         stored = (await blackboard.record(request_id)).result
         assert stored is not None and stored.nonfatal_warnings == result.nonfatal_warnings
         executor = toolbox._executor

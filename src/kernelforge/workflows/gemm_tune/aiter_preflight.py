@@ -5,8 +5,9 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
 from typing import Mapping
+
+from .aiter_script_map import resolve_aiter_root
 
 
 def serve_aiter_path() -> str | None:
@@ -40,7 +41,7 @@ def classify(serve: str | None, root: str | None, commit: str | None) -> tuple[l
     if serve is None:
         hard.append("serving aiter is not importable (`import aiter` failed)")
     if not root:
-        soft.append("AITER_ROOT_DIR unset -> tuner aiter is not pinned to the serving aiter")
+        soft.append("aiter source root not found -> tuner aiter cannot be checked against the serving aiter")
     if serve and root and not is_aligned(serve, root):
         hard.append(
             f"MISALIGNED: serving aiter ({serve}) is not the tuner root ({root}); "
@@ -70,19 +71,16 @@ def _installed_aiter_version() -> str | None:
     return None
 
 
-def _resolve_root(env: Mapping[str, str]) -> str | None:
-    root = env.get("AITER_ROOT_DIR")
-    if not root:
-        return None
-    rp = os.path.realpath(root)
-    return rp if Path(rp).is_dir() else None
+def _tuner_root() -> str | None:
+    root = resolve_aiter_root()
+    return None if root is None else os.path.realpath(root)
 
 
 def collect(env: Mapping[str, str] | None = None) -> dict:
     """Structured alignment status for programmatic use (e.g. the tuner CLI)."""
     e = os.environ if env is None else env
     serve = serve_aiter_path()
-    root = _resolve_root(e)
+    root = _tuner_root()
     # Classify on the env var alone -- an operator who wants exact provenance still gets told to set AITER_COMMIT --
     # but record the package-version fallback, so the audit artifact carries a real pin instead of null.
     commit_env = e.get("AITER_COMMIT")

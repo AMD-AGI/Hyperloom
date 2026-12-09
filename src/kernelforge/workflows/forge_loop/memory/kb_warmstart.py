@@ -32,7 +32,7 @@ from kernelforge.evaluation.benchmark.runner import (
 )
 from kernelforge.evaluation.jit_rebuild import JitRebuildUnavailable
 from kernelforge.workflows.forge_loop.memory.knowledge_integration import (
-    WarmStartRestoreError,
+    WarmStartRollbackError,
     _clear_kb_references,
     _editable_workspace_paths,
     _git_apply,
@@ -164,7 +164,7 @@ def _adopt_measured_candidate(
             f"kb warm-start: apply {sol.get('solution_slug', '')}",
             allowed_paths=allowed_paths,
         )
-    except WarmStartRestoreError:
+    except WarmStartRollbackError:
         raise
     except (RuntimeError, subprocess.SubprocessError, OSError) as error:
         _git_discard_worktree(workspace_dir, pre_untracked=pre_untracked)
@@ -353,7 +353,7 @@ def _try_apply_candidate(sol: dict, trial: _CandidateField, *, pre_untracked) ->
         mean_case_speedup = keep_score(measurement_scores)
         applied_bench["measurement_mean_case_speedups"] = measurement_scores
         applied_bench["mean_case_speedup"] = mean_case_speedup
-    except WarmStartRestoreError:
+    except WarmStartRollbackError:
         raise
     except Exception as exc:  # isolation boundary: one KB warm-start candidate; worktree is discarded
         log.warning("warm-start candidate probe failed: %s", exc, exc_info=True)
@@ -496,7 +496,7 @@ def _measure_warmstart_field(
     measurements: list[dict] = []
     writebacks: list[dict] = []
     reject_reason = ""
-    search_deadline = time.monotonic() + warmstart_policy.budget_sec()
+    search_deadline = time.monotonic() + warmstart_policy.BUDGET_SEC
     for idx, sol in enumerate(sols):
         if time.monotonic() >= search_deadline:
             for later_index in range(idx, len(statuses)):
@@ -575,7 +575,7 @@ class _WarmStartAttempt:
             sols = read_top_solutions(
                 config=self.config,
                 kernel=replace(self.kernel, kernel_source=kernel_source),
-                top_k=warmstart_policy.top_k(),
+                top_k=warmstart_policy.TOP_K,
                 read_status=self.read_status,
             )
         except Exception:
@@ -588,7 +588,7 @@ class _WarmStartAttempt:
         if len(admissible) != len(sols):
             print(
                 f"  [kb] warm-start ignoring {len(sols) - len(admissible)} candidate(s) "
-                f"claiming under {warmstart_policy.min_claimed_speedup():.2f}x",
+                f"claiming under {warmstart_policy.MIN_CLAIMED_SPEEDUP:.2f}x",
                 flush=True,
             )
         self.sols = admissible
@@ -764,7 +764,7 @@ def kb_warmstart(
             }
         attempt.measure_and_adopt()
         return attempt.final_result()
-    except WarmStartRestoreError:
+    except WarmStartRollbackError:
         raise
     except (RuntimeError, subprocess.SubprocessError, OSError, ValueError) as e:  # KB, git or bench failure
         from kernelforge.knowledge.kb_store.errors import (

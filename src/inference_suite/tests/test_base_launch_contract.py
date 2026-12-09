@@ -307,6 +307,7 @@ def test_digest_leaves_out_provenance_and_covers_what_runs():
     ("args", "env", "named"),
     [
         (("--speculative-num-steps", "3"), {}, "--speculative-num-steps"),
+        (("--speculative-algo", "EAGLE"), {}, "--speculative-algorithm"),
         (("--speculative-config", '{"method":"eagle"}'), {}, "--speculative-config.method"),
         (("--speculative-config.num_speculative_tokens", "3"), {}, "--speculative-config.num_speculative_tokens"),
         ((), {"SGLANG_SIMULATE_ACC_LEN": "3"}, "SGLANG_SIMULATE_ACC_LEN"),

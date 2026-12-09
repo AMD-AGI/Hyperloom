@@ -50,10 +50,10 @@ kernelforge forge-loop --help
 
 ## Step 2: Configure
 
-Set your workspace and GPU target, then whichever Anthropic setup you use:
+Set your GPU target, then whichever Anthropic setup you use (the workspace is
+passed to each command with `--workspace`):
 
 ```bash
-export KERNEL_WORKSPACE=/work/aiter-amd
 export GPU_TARGET=gfx950
 ```
 
@@ -108,11 +108,12 @@ on top of it, an APIM subscription key or a caller id. Set those on the line the
 belong to; only that line's headers are sent:
 
 ```bash
-export ANTHROPIC_CUSTOM_HEADERS='Ocp-Apim-Subscription-Key: ${MY_SUBSCRIPTION_KEY}'
+export ANTHROPIC_CUSTOM_HEADERS='Ocp-Apim-Subscription-Key: <subscription-key>'
 ```
 
-One header per line as `Name: value`, or a JSON object, with `${VAR}` expanded from
-the environment so the secret lives in one place. `OPENAI_CUSTOM_HEADERS` is the
+One header per line as `Name: value`, or a JSON object. Only `${ANTHROPIC_API_KEY}`,
+`${ANTHROPIC_AUTH_TOKEN}` and `${OPENAI_API_KEY}` are expanded from the environment;
+any other `${VAR}` is sent as written. `OPENAI_CUSTOM_HEADERS` is the
 equivalent for the OpenAI line; both forms work on either. Comma-separated pairs on
 a single line are *not* split — a header value can legitimately contain commas — so
 `user: alice, x-foo: bar` becomes one header whose value is `alice, x-foo: bar`.

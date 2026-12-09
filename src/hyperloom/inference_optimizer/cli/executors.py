@@ -16,7 +16,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 from hyperloom.orchestrator.actions.executors import (
-    TargetAnalysisExecutor,
     baseline_executor,
     explore_executor,
     report_executor,
@@ -182,7 +181,6 @@ def _build_specialist_executor(
 def _register_executors(
     coordinator: "Coordinator",
     *,
-    compare_against_gpu: str | None = None,
     session_dir: Path | None = None,
     specialist_executor: "Callable[[Any], Awaitable[dict]] | None" = None,
     native: CandidateBuilds | None = None,
@@ -195,18 +193,12 @@ def _register_executors(
 
     Args:
         coordinator: The live Coordinator to register executors on.
-        compare_against_gpu: Optional GPU type for the target-analysis executor.
         session_dir: Optional session directory passed to executors.
         specialist_executor: Optional specialist executor to register.
         native: The session's builds of its framework's server, when it is built from source.
     """
     for kind, fn in _REAL_EXECUTORS_FULL.items():
         coordinator.sub.register_executor(kind, fn)
-
-    coordinator.sub.register_executor(
-        "target_analysis",
-        TargetAnalysisExecutor(compare_against_gpu=(compare_against_gpu or "").strip()),
-    )
 
     if specialist_executor is not None:
         coordinator.sub.register_executor("specialist", specialist_executor)

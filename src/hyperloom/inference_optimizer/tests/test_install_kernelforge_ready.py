@@ -140,8 +140,7 @@ def test_static_gemm_tune_probe_checks_registration_not_just_import() -> None:
 
 def test_static_gemm_tune_probe_installs_nothing() -> None:
     """The tuner ships in this distribution; there is nothing left to install."""
-    # Code only: the comments deliberately name the resolver they replaced, and a guard that cannot tell an
-    # explanation from an instruction is a guard that punishes writing the explanation down.
+    # Code only: a comment naming the retired resolver is not an instruction.
     code = "\n".join(ln for ln in _extract_fn("ensure_forge_gemm_tune").splitlines() if not ln.lstrip().startswith("#"))
     assert "pip install" not in code
     assert "FORGE_PATH" not in code and "FORGE_GEMM_TUNE_ROOT" not in code

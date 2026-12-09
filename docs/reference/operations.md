@@ -94,11 +94,6 @@ it to `$USER_DATA_PATH/runtime`, which follows the shared mount). See
 
 ## Kubernetes layout
 
-```{seealso}
-To run the same workload under a batch scheduler instead of Kubernetes, see
-[Install for Slurm](../install/slurm.md).
-```
-
 Hyperloom does not ship its own Helm chart. Recommended layout for
 self-hosters:
 
@@ -116,10 +111,8 @@ Notes:
 
 * GEAK runs as a subprocess of the Coordinator
   (`orchestrator/phases/kernel_geak_dispatch.py`), not in a separate
-  kernel-agent process. A single-node session does not use Ray and does not
-  require Ray's Kubernetes operator. (Hosted Primus-Claw deployments do use
-  RayJob for multi-node scale-out; that is internal to the Primus-Claw control
-  plane.)
+  kernel-agent process. A session does not use Ray and does not
+  require Ray's Kubernetes operator.
 * Pin the pod to a single node with `nodeSelector` matching your AMD
   GPU labels; the session assigns GPUs from those visible in the pod.
 * Mount `USER_DATA_PATH` on a fast local SSD or NVMe (RWO). Network
@@ -156,7 +149,7 @@ Back up the following artifacts from each session.
 |-----------------------------------------|-------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------|
 | Session manifest + state                | `$SESSION_DIR/manifest.json`,<br>`$SESSION_DIR/state.json`        | Until the session ends; not normally needed afterwards.                                                  |
 | `session_breakdown.json` (downstream contract) | `$SESSION_DIR/`<br>`session_breakdown.json`                | Permanent. This is the canonical record consumed by downstream dashboards and notebooks.                 |
-| Local knowledge root                    | `${KNOWLEDGE_LOCAL_ROOT:-$USER_DATA_PATH/knowledge}` (otherwise `~/.cache/hyperloom/knowledge`) | Permanent. Backup before cleanup of `USER_DATA_PATH`. |
+| Local knowledge root                    | `${KNOWLEDGE_LOCAL_ROOT:-$USER_DATA_PATH/knowledge}` (otherwise `${XDG_CACHE_HOME:-~/.cache}/hyperloom/knowledge`) | Permanent. Backup before cleanup of `USER_DATA_PATH`. |
 | Kernel-opt attempts                     | `$SESSION_DIR/kernel-agent/`<br>`runs/<session_id>/`<br>`optimization_attempts.jsonl` | 14 days unless an attempt was promoted; keep promoted attempts permanently.          |
 | Per-attempt artifacts (full)            | `$SESSION_DIR/kernel-agent/`<br>`runs/<session_id>/`<br>`{logs,results,verification}/` | 7–14 days. Cold-archive only if you need full reproducibility.                    |
 
@@ -219,10 +212,10 @@ rebuild fails, and 2 on invalid arguments or when a `--confirm-stopped` / `--con
 Once the session directory exists, stdout carries one line
 
 ```text
-HYPERLOOM_LAUNCH event=launch pid=... session_dir=... session_id=... run_log=... manifest=... gpu_type=... framework=... model=...
+HYPERLOOM_LAUNCH event=launch pid=... session_dir=... session_id=... run_log= manifest=... gpu_type=... framework=... model=...
 ```
 
-with shell-quoted values, and `--launch-info-file PATH` writes the same keys as JSON. A skipped quantization prelude prints a line starting
+with shell-quoted values (`run_log` is empty), and `--launch-info-file PATH` writes the same keys as JSON. A skipped quantization prelude prints a line starting
 with `QUANTIZATION_SKIPPED:`.
 
 ### Multi-branch sessions
@@ -328,7 +321,7 @@ task recorded under a nonempty owner scope. It confirms one task at a time,
 after you have verified that task's whole process tree and any remote workers
 have stopped.
 
-To rebuild only the `session_breakdown` (and push it to Langfuse) for a run
+To rebuild only the `session_breakdown` and the artifact package for a run
 that exited abnormally — without re-running the optimization loop — use the
 dedicated subcommand instead of `--resume-from`:
 
@@ -336,9 +329,9 @@ dedicated subcommand instead of `--resume-from`:
   python3 -m hyperloom recover --session-dir "$SESSION_DIR" [--force]
 ```
 
-`--force` re-runs even when the session already looks complete. To replay
-`reports/trace/llm_calls.jsonl` as Langfuse generations (only when the live
-emitter never ran), use `hyperloom session backfill --session-dir "$SESSION_DIR"`.
+`recover` reads only the local session directory. `--force` re-runs even when
+the session already looks complete (`close_sequence_done` in `state.json` and a
+`session_breakdown.json` on disk).
 `--resume-from` = keep optimizing; `recover` = rebuild the breakdown artifact,
 or, with `--confirm-scope-gone` / `--confirm-stopped`, record a cleanup
 confirmation that lets a refused resume proceed.

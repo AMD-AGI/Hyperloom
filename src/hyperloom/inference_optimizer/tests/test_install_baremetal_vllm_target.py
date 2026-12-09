@@ -151,7 +151,7 @@ detect_rocm_gfx_arch() {{ echo gfx950; }}
 write_rocm_torch_constraints() {{ echo torch==2.12.0 > "$2"; echo triton==3.6.0 >> "$2"; }}
 inherit_vllm_base_site_packages() {{ echo BASE_SITE >> "$CALLS"; }}
 link_vllm_into_shared_bin() {{ echo LINK >> "$CALLS"; }}
-framework_deps_root() {{ echo "{tmp_path}/deps"; }}
+runtime_env_deps_root() {{ echo "{tmp_path}/deps"; }}
 ensure_aiter_for_python() {{ echo "AITER:$2" >> "$CALLS"; }}
 export CALLS="{tmp_path}/calls"; DRY_RUN=0; CHECK_ONLY=0; VLLM_SOURCE_REF={_REF}
 VLLM_ROOT="{tmp_path}/src"; VLLM_VENV_ROOT="{venv}"; VLLM_REPO=https://example.invalid/vllm.git
@@ -241,7 +241,7 @@ VLLM_INSTALL_METHOD=source; VLLM_ROOT=/src/vllm; FRAMEWORK_REPO_PATH=/src/vllm; 
 VLLM_TARGET_DEVICE=rocm
 PYTHON=; INFERENCE_OPTIMIZER_FORCE_PYTHON=; VIRTUAL_ENV=; ROCM_PATH=; HIP_PATH=
 SGLANG_ROCM_EXTRA=; SGLANG_ROCM_PYPI_VERSION=; AITER_REF=; KERNEL_OPT_BACKEND_ORDER=
-HYPERLOOM_WHEEL_REPO=; HYPERLOOM_WHEEL_TAG=; HYPERLOOM_SKILL_PATH=; SGLANG_USE_AITER=
+HYPERLOOM_SKILL_PATH=; SGLANG_USE_AITER=
 write_runtime_dotenv
 """
     result = _bash(("write_runtime_dotenv",), body)

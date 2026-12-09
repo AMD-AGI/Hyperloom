@@ -19,6 +19,7 @@ from enum import Enum
 from pathlib import Path
 
 from hyperloom_common.fs_utils import file_sha256
+from hyperloom_common.visible_devices import pin_cards
 from inference_suite.contracts.base_launch import (
     BaseLaunch,
     BaseLaunchError,
@@ -142,7 +143,6 @@ def script_env(workload: ScriptableWorkload, server: ServerConfig, layout: RunLa
         ScriptableRunEnv.RESULT_FILENAME: result.stem,
         ScriptableRunEnv.MODEL: server.model_path,
         ScriptableRunEnv.TP: server_tp(server),
-        ScriptableRunEnv.ROCR_VISIBLE_DEVICES: ",".join(str(gpu) for gpu in server.gpus),
     }
     if workload.quality_reference is not None:
         scoped[ScriptableRunEnv.QUALITY_REFERENCE] = workload.quality_reference
@@ -150,7 +150,9 @@ def script_env(workload: ScriptableWorkload, server: ServerConfig, layout: RunLa
         trace_dir = str(layout.profile_torch_trace)
         scoped[ScriptableRunEnv.PROFILE] = "1"
         scoped.update({name: trace_dir for name in ScriptableRunEnv if name in _PROFILER_DIR_ENVS})
-    return {**params, **{name.value: value for name, value in scoped.items()}}
+    masks: dict[str, str] = {}
+    pin_cards(masks, server.gpus)
+    return {**params, **masks, **{name.value: value for name, value in scoped.items()}}
 
 
 def scriptable_invocation(config: SuiteConfig, base: BaseLaunch) -> ScriptableInvocation | Stop:
@@ -186,8 +188,7 @@ def run_scriptable(config: SuiteConfig, base: BaseLaunch, gate: RoundGate, clock
     document = read_result(layout.inferencex_result, _WHAT)
     if isinstance(document, Stop):
         return ScriptableOutcome(invocation, returncode, None, document)
-    result_file = str(layout.inferencex_result.relative_to(layout.root))
-    return ScriptableOutcome(invocation, returncode, ScriptableResult(result_file, document), None)
+    return ScriptableOutcome(invocation, returncode, ScriptableResult(document), None)
 
 
 __all__ = [

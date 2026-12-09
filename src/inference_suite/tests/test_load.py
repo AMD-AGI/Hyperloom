@@ -279,6 +279,7 @@ def test_script_env_takes_params_and_keeps_run_scoped_names_for_the_round(tmp_pa
         "MODEL": "/models/GLM-5.3",
         "TP": "8",
         "ROCR_VISIBLE_DEVICES": "0,1,2,3,4,5,6,7",
+        "HIP_VISIBLE_DEVICES": "0,1,2,3,4,5,6,7",
         "QUALITY_REFERENCE": "/refs/cat.png",
     }
 
@@ -389,10 +390,7 @@ def test_scriptable_keeps_the_result_the_script_writes(tmp_path: Path):
     outcome, clock = _run_script(tmp_path, body)
     assert outcome.stop is None and outcome.returncode == 0
     assert outcome.invocation.argv == ("bash", str(tmp_path / "bench.sh"))
-    assert outcome.result.to_document() == {
-        "result_file": "client/inferencex_result.json",
-        "result": {"img_per_s": 2.5, "steps": 3},
-    }
+    assert outcome.result.to_document() == {"result": {"img_per_s": 2.5, "steps": 3}}
     assert [mark.phase for mark in clock.marks] == [Phase.MEASURED, Phase.FINISHED]
 
 

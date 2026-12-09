@@ -26,11 +26,12 @@ from typing import NoReturn
 
 from hyperloom_common import gpu_card
 from hyperloom.common.agentx_workload import is_mlperf_backend
-from hyperloom.common.env_safety import BLOCKED_EXTERNAL_ENV_NAMES, is_credential_name
+from hyperloom.common.env_safety import BLOCKED_EXTERNAL_ENV_NAMES
+from hyperloom_common.credential_names import is_credential_env_name
 from hyperloom.common.launch_credentials import credentials_in_the_clear, redact_credential_env
 from hyperloom.common.model_paths import hf_repo_id
 from hyperloom.common.perf_metric import is_agentx_mode
-from hyperloom.common.visible_devices import detect_gpu_count
+from hyperloom_common.visible_devices import detect_gpu_count, effective_devices
 from inference_suite import (
     InferencexCommitRefused,
     LaunchQuery,
@@ -50,7 +51,6 @@ from ..framework_paths import operator_benchmark_script
 from ..framework_registry import is_scriptable
 from ..model_config_utils import load_model_config_dict
 from ..session.base_launch import write_base_launch
-from .multi_node import _resolve_gpus_per_node
 
 _HTTP_OK = 200
 _QWEN35_HYBRID_ARCHS = ("Qwen3_5ForConditionalGeneration", "Qwen3_5MoeForConditionalGeneration")
@@ -162,27 +162,28 @@ def _session_launch(
 
 
 def _session_gpus(args: argparse.Namespace) -> int:
-    """The GPUs the base launch may span: the declared shape, eight per node unless ``--gpus-per-node`` says otherwise.
+    """The GPUs the base launch may span: eight unless ``--gpus-per-node`` says otherwise.
 
     The session may be planned on a host that holds no GPU, so the count never comes from a probe of this one.
     """
-    return int(args.nodes) * _resolve_gpus_per_node(args)
+    flag = getattr(args, "gpus_per_node", None)
+    return int(flag) if flag is not None else 8
 
 
 def _run_at_base_topology(args: argparse.Namespace, base: BaseLaunch) -> None:
     """Settle the session's TP and EP on ``base``, which chose them wherever the operator left them open.
 
-    The executors size their GPU masks and launches from ``$TP`` and ``$EP``, and the manifest and state record them.
+    The manifest and state record them; ``$TP`` is exported for component scripts that fall back on it.
     """
     args.tp, args.ep = base.topology.tp, base.topology.ep
-    os.environ["TP"], os.environ["EP"] = str(base.topology.tp), str(base.topology.ep)
+    os.environ["TP"] = str(base.topology.tp)
 
 
 def _refused_env(base: BaseLaunch) -> list[str]:
     """The env names of ``base`` no launch may take from a source: a loader, a path, a traffic route or a workload key.
     A credential among them is frozen as its sha256 and filled by the runner, so it is not one."""
     layers = {**base.env, **(base.golden_al.env if base.golden_al is not None else {})}
-    return [f"env {name}" for name in layers if name in BLOCKED_EXTERNAL_ENV_NAMES and not is_credential_name(name)]
+    return [f"env {name}" for name in layers if name in BLOCKED_EXTERNAL_ENV_NAMES and not is_credential_env_name(name)]
 
 
 def _frozen_form(base: BaseLaunch) -> BaseLaunch:
@@ -274,17 +275,6 @@ def server_session(
     return _session_launch(args, framework=framework, workload=workload, concurrencies=concurrencies)
 
 
-def server_session_query(
-    args: argparse.Namespace, *, framework: str, benchmark_mode: str, concurrencies: Sequence[int]
-) -> tuple[LaunchQuery, str]:
-    """The command line's server-session query and the InferenceX commit it reads; exits 2 when it is malformed."""
-    launch = server_session(args, framework=framework, benchmark_mode=benchmark_mode, concurrencies=concurrencies)
-    try:
-        return launch.query(), launch.inferencex_commit
-    except BaseLaunchError as exc:
-        _refuse(f"the session's query is malformed: {exc}")
-
-
 def resolve_base_launch(
     args: argparse.Namespace,
     session_dir: Path,
@@ -297,7 +287,7 @@ def resolve_base_launch(
 
     The session then runs at the base's TP and EP, so this runs before anything records them. Exits 2 when the
     operator's launch file cannot serve as the base, the query is malformed, ``--inferencex-commit`` is refused, no
-    source and no default serves the session (an AgentX session has no default), a scriptable session has no script to run, or a single-node session's
+    source and no default serves the session (an AgentX session has no default), a scriptable session has no script to run, or the session's
     base needs more GPUs than this host sees.
     """
     if is_scriptable(framework):
@@ -317,17 +307,16 @@ def resolve_base_launch(
     return _freeze(args, session_dir, base)
 
 
-def _refuse_a_base_this_host_cannot_hold(args: argparse.Namespace, base: BaseLaunch) -> None:
-    """Exit 2 when a single-node session's base needs more GPUs than this host sees.
+def _refuse_a_base_this_host_cannot_hold(base: BaseLaunch) -> None:
+    """Exit 2 when the session's base needs more GPUs than this host sees.
 
     Every round of the session runs at the base's topology, so a host short of its cards can run none of them. A host
-    whose GPUs cannot be counted may be planning a session that runs elsewhere, and a multi-node base spans other
-    hosts' cards, so neither is checked.
+    whose GPUs cannot be counted (no mask, and rocm-smi shows none) may be planning a session that runs elsewhere, so
+    it is not checked; a mask that leaves no card is a count.
     """
-    if int(args.nodes) >= 2:
-        return
     visible = detect_gpu_count()
-    if 0 < visible < base.cards:
+    counted = visible > 0 or effective_devices(os.environ) is not None
+    if counted and visible < base.cards:
         _refuse(
             f"the base launch runs TP {base.topology.tp} and needs {base.cards} GPUs, but this host sees {visible} "
             "(its visible-device mask, else rocm-smi); expose more GPUs, or pass --tp or --gpus-per-node to resolve a "
@@ -336,7 +325,7 @@ def _refuse_a_base_this_host_cannot_hold(args: argparse.Namespace, base: BaseLau
 
 
 def _freeze(args: argparse.Namespace, session_dir: Path, base: BaseLaunch) -> BaseLaunch:
-    _refuse_a_base_this_host_cannot_hold(args, base)
+    _refuse_a_base_this_host_cannot_hold(base)
     write_base_launch(session_dir, base)
     _run_at_base_topology(args, base)
     _announce(base)
@@ -348,5 +337,4 @@ __all__ = [
     "SessionLaunch",
     "resolve_base_launch",
     "resolve_server_base",
-    "server_session_query",
 ]

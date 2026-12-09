@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""server_lifecycle eligibility: only scriptable workloads, multi-node and profiling runs are refused."""
+"""server_lifecycle eligibility: only scriptable workloads and profiling runs are refused."""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ from pathlib import Path
 import pytest
 import yaml
 
-from hyperloom.orchestrator.actions.executors import _multi_node_env
 from hyperloom.orchestrator.actions.executors.serving import _server_lifecycle as sl
 
 _PORT = 8888
@@ -49,13 +48,6 @@ def test_scriptable_workload_is_refused(tmp_path, bench):
     info = _resolve(tmp_path, bench)
     assert info["eligible"] is False
     assert "scriptable" in info["reason"]
-
-
-def test_multi_node_is_refused(tmp_path, monkeypatch):
-    monkeypatch.setattr(_multi_node_env, "is_multi_node", lambda: True)
-    info = _resolve(tmp_path, {"framework": "vllm"})
-    assert info["eligible"] is False
-    assert "multi-node" in info["reason"]
 
 
 def test_torch_profiler_is_refused(tmp_path):

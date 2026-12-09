@@ -14,7 +14,6 @@ from kernelforge.agent_backends.base import (
     AgentRunResult,
     AgentRunSpec,
 )
-from kernelforge.agent_backends.codex import resolve_codex_gateway
 from kernelforge.config import Config
 from kernelforge.workflows.forge_loop.roles.supervisor import (
     SupervisorBackendFailure,
@@ -26,7 +25,6 @@ _GATEWAY_ENV = (
     "ANTHROPIC_BASE_URL",
     "ANTHROPIC_CUSTOM_HEADERS",
     "SAFE_API_KEY",
-    "FORGE_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
     "OPENAI_API_KEY",
     "ANTHROPIC_API_KEY",
@@ -34,97 +32,47 @@ _GATEWAY_ENV = (
 )
 
 
-def test_resolve_codex_gateway_uses_the_openai_line(monkeypatch):
+def _provider_overrides() -> tuple[str, ...]:
+    from kernelforge.agent_backends.codex import _provider_config
+
+    return _provider_config().overrides
+
+
+def test_the_codex_gateway_is_the_openai_line_alone(monkeypatch):
     """Codex speaks the OpenAI-compatible protocol, so only OPENAI_* applies."""
+    from kernelforge.agent_backends.codex import CodexUnavailableError
+
     for k in _GATEWAY_ENV:
         monkeypatch.delenv(k, raising=False)
-
-    # Nothing configured -> falsy (best-effort skip downstream).
-    assert not resolve_codex_gateway().is_complete()
-
-    # A complete Anthropic line belongs to Claude and does not enable this one.
+    # A complete Anthropic line belongs to Claude and does not enable this one; a retired key is no key.
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://gw.example/api/v1/llm-proxy")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "anthropic")
     monkeypatch.setenv("ANTHROPIC_CUSTOM_HEADERS", "user: alice")
-    assert not resolve_codex_gateway().is_complete()
-
-    # Its own pair resolves verbatim, with only its own headers.
-    monkeypatch.setenv("OPENAI_BASE_URL", "https://direct/v1")
-    monkeypatch.setenv("OPENAI_API_KEY", "openai")
-    monkeypatch.setenv("OPENAI_CUSTOM_HEADERS", "user: bob\nx-foo: bar")
-    gw = resolve_codex_gateway()
-    assert gw.base_url == "https://direct/v1"
-    assert gw.key_env == "OPENAI_API_KEY"
-    assert gw.headers == {"user": "bob", "x-foo": "bar"}
-
-
-def test_resolve_codex_gateway_rejects_retired_keys(monkeypatch):
-    """Neither SAFE_API_KEY nor FORGE_API_KEY configures the supervisor."""
-    for k in _GATEWAY_ENV:
-        monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("OPENAI_BASE_URL", "https://direct/v1")
     monkeypatch.setenv("SAFE_API_KEY", "safe")
-    monkeypatch.setenv("FORGE_API_KEY", "forge")
-    assert not resolve_codex_gateway().is_complete()
+    with pytest.raises(CodexUnavailableError, match="OPENAI_API_KEY"):
+        _provider_overrides()
 
     monkeypatch.setenv("OPENAI_API_KEY", "openai")
-    assert resolve_codex_gateway().key_env == "OPENAI_API_KEY"
+    overrides = _provider_overrides()
+    assert 'model_providers.forge.base_url="https://direct/v1"' in overrides
+    assert not any("alice" in o or "env_http_headers" in o for o in overrides)
 
 
-@pytest.mark.parametrize("override", [None, {}, {"base_url": "https://partial/v1"}])
-def test_empty_gateway_override_defers_to_the_environment(monkeypatch, override):
-    """An override that resolves to nothing must not shadow the environment."""
-    from kernelforge.agent_backends.base import AgentRuntimeConfig
-    from kernelforge.agent_backends.codex import CodexBackend
-
-    for k in _GATEWAY_ENV:
-        monkeypatch.delenv(k, raising=False)
-    monkeypatch.setenv("OPENAI_BASE_URL", "https://from-env/v1")
-    monkeypatch.setenv("OPENAI_API_KEY", "openai")
-
-    options = {} if override is None else {"gateway": override}
-    backend = CodexBackend(runtime=AgentRuntimeConfig(provider="codex", model="gpt-5.6", options=options))
-    gateway = backend._effective_gateway()
-    assert gateway.base_url == "https://from-env/v1"
-    assert gateway.key_env == "OPENAI_API_KEY"
-
-
-def test_complete_gateway_override_wins(monkeypatch):
-    from kernelforge.agent_backends.base import AgentRuntimeConfig
-    from kernelforge.agent_backends.codex import CodexBackend
-
-    monkeypatch.setenv("OPENAI_BASE_URL", "https://from-env/v1")
-    monkeypatch.setenv("OPENAI_API_KEY", "openai")
-    backend = CodexBackend(
-        runtime=AgentRuntimeConfig(
-            provider="codex",
-            model="gpt-5.6",
-            options={"gateway": {"base_url": "https://override/v1", "key_env": "OPENAI_API_KEY"}},
-        ),
-    )
-    assert backend._effective_gateway().base_url == "https://override/v1"
-
-
-def test_provider_overrides_forwards_every_header(monkeypatch):
-    """All of the provider's headers reach codex, not just the gateway NTID."""
-    from kernelforge.agent_backends.codex import _provider_overrides
-
+def test_provider_overrides_forward_every_header_by_variable_name(monkeypatch):
+    """All of the provider's headers reach codex, and no secret is copied into its config."""
     for k in _GATEWAY_ENV:
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("OPENAI_BASE_URL", "https://direct/v1")
     monkeypatch.setenv("OPENAI_API_KEY", "openai")
-    monkeypatch.setenv(
-        "OPENAI_CUSTOM_HEADERS",
-        "user: alice\nOcp-Apim-Subscription-Key: sub123",
-    )
+    monkeypatch.setenv("OPENAI_CUSTOM_HEADERS", "user: alice\nOcp-Apim-Subscription-Key: ${OPENAI_API_KEY}")
 
-    overrides = _provider_overrides(resolve_codex_gateway())
+    overrides = _provider_overrides()
 
     assert 'model_providers.forge.env_key="OPENAI_API_KEY"' in overrides
-    assert 'model_providers.forge.http_headers.user="alice"' in overrides
-    assert 'model_providers.forge.http_headers.Ocp-Apim-Subscription-Key="sub123"' in overrides
-    # The secret itself is never copied into the config, only its variable name.
-    assert not any("openai" in o for o in overrides)
+    assert 'model_providers.forge.env_http_headers.Ocp-Apim-Subscription-Key="OPENAI_API_KEY"' in overrides
+    assert any(o.startswith("model_providers.forge.env_http_headers.user=") for o in overrides)
+    assert not any("openai" in o or "alice" in o for o in overrides)
 
 
 def test_supervisor_backend_initialization_failure_reaches_the_runner(

@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""``sweep_session`` runs the sweep with its session pinned for the rounds and packages the session after the report."""
+"""``sweep_session`` runs the sweep with its session pinned for the rounds."""
 
 from __future__ import annotations
 
@@ -43,7 +43,6 @@ def test_a_standalone_sweep_resolves_its_rounds_to_its_own_session(
         return {"status": "succeeded"}
 
     monkeypatch.setattr(cli, "run_conc_sweep", run_conc_sweep)
-    monkeypatch.setattr(cli, "package_session_artifacts", lambda *_, **__: None)
 
     asyncio.run(cli.sweep_session(session_dir))
 
@@ -57,33 +56,11 @@ def test_a_relative_session_dir_is_pinned_as_an_absolute_one(
         return {"status": "succeeded"}
 
     monkeypatch.setattr(cli, "run_conc_sweep", run_conc_sweep)
-    monkeypatch.setattr(cli, "package_session_artifacts", lambda *_, **__: None)
     monkeypatch.chdir(session_dir.parent)
 
     asyncio.run(cli.sweep_session(Path(session_dir.name)))
 
     assert os.environ[ENV_CURRENT_SESSION_DIR] == str(session_dir.resolve())
-
-
-def test_the_session_is_packaged_again_once_the_report_is_written(
-    session_dir: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    events: list[tuple[str, ...]] = []
-
-    async def run_conc_sweep(path: Path, **_: Any) -> dict[str, Any]:
-        events.append(("sweep",))
-        return {"status": "succeeded"}
-
-    def package(path: Path, *, session_id: str) -> Path:
-        events.append(("package", str(path), session_id))
-        return path / "pkg.zip"
-
-    monkeypatch.setattr(cli, "run_conc_sweep", run_conc_sweep)
-    monkeypatch.setattr(cli, "package_session_artifacts", package)
-
-    asyncio.run(cli.sweep_session(session_dir))
-
-    assert events == [("sweep",), ("package", str(session_dir), "abcd1234")]
 
 
 def test_the_command_sweeps_the_operators_points(session_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -94,7 +71,6 @@ def test_the_command_sweeps_the_operators_points(session_dir: Path, monkeypatch:
         return {"status": "succeeded"}
 
     monkeypatch.setattr(cli, "run_conc_sweep", run_conc_sweep)
-    monkeypatch.setattr(cli, "package_session_artifacts", lambda *_, **__: None)
     _manifest(session_dir, gpu_card=dataclasses.asdict(MI325X_CARD))
 
     assert cli.main([str(session_dir), "--conc-sweep-concs", "8,2"]) == 0
@@ -123,8 +99,30 @@ def test_a_sweep_of_a_session_that_archived_no_card_reads_this_machines(
 ) -> None:
     publish_card(monkeypatch, MI325X_CARD)
     _manifest(session_dir, gpu_card=None)
-    monkeypatch.setattr(cli, "read_session_card", lambda nodes: MI355X_CARD)
+    monkeypatch.setattr(cli, "read_session_card", lambda: MI355X_CARD)
 
     cli._publish_session_card(session_dir)
 
     assert gpu_card.session_card() == MI355X_CARD
+
+
+def test_the_command_serves_the_framework_its_session_recorded(
+    session_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from hyperloom.inference_optimizer.framework_registry import session_framework
+
+    served: list[str] = []
+
+    async def run_conc_sweep(path: Path, **_: Any) -> dict[str, Any]:
+        served.append(session_framework())
+        return {"status": "succeeded"}
+
+    SharedState(session_id="abcd1234", framework="vllm").save(session_dir)
+    monkeypatch.setenv("FRAMEWORK", "")
+    monkeypatch.delenv("FRAMEWORK")
+    monkeypatch.setattr(cli, "run_conc_sweep", run_conc_sweep)
+    _manifest(session_dir, gpu_card=dataclasses.asdict(MI325X_CARD))
+
+    assert cli.main([str(session_dir)]) == 0
+
+    assert served == ["vllm"]

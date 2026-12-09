@@ -562,14 +562,16 @@ PROBED = BwrapProbe("/usr/bin/bwrap", (0, 13, 1), ())
 
 
 def _confined(tmp_path: Path, probe: BwrapProbe = PROBED, **paths: object) -> LocalAgentSandbox:
+    lease = {"SGLANG_USE_AITER": "1"}
     return LocalAgentSandbox(
         cards=(4, 5),
         python_path=(tmp_path / "worktree" / "python",),
         root=tmp_path / "sandbox",
-        base_env={**BASE, "GH_TOKEN": "app-secret", "SGLANG_USE_AITER": "1", "LC_ALL": "C.UTF-8"},
+        base_env={**BASE, "GH_TOKEN": "app-secret", "LC_ALL": "C.UTF-8", **lease},
         isolation=BwrapIsolation(probe),
         paths=SandboxPaths(**paths),  # type: ignore[arg-type]
         forwarded={"ANTHROPIC_BASE_URL": "http://gateway"},
+        lease_env=lease,
     )
 
 
@@ -592,36 +594,50 @@ def test_a_confined_sandbox_s_commands_start_from_its_own_environment_and_tmp(tm
     assert sandbox.frameworks == FrameworkProtection(), "no mount namespace is asked for inside bubblewrap"
 
 
-def test_confined_env_keeps_what_a_command_needs_and_nothing_else_of_the_app_s(tmp_path: Path) -> None:
+def test_confined_env_starts_from_the_lease_and_takes_only_search_paths_and_locale_of_the_app_s(
+    tmp_path: Path,
+) -> None:
     hub = tmp_path / "app" / ".cache" / "huggingface" / "hub"
     hub.mkdir(parents=True)
-    environ = {
+    image = {
+        "LC_CTYPE": "C",
+        "MODEL_PATH": "/models/m",
+        "HIP_FORCE_DEV_KERNARG": "1",
+        "LD_LIBRARY_PATH": "/opt/rocm/lib",
+        "ROCPROFILER_QUEUE_INTERPOSITION": "0",
+    }
+    dropped = {
+        "MASTER_ADDR": "10.0.0.2",
+        "MASTER_PORT": "29500",
+        "WORLD_SIZE": "2",
+        "RANK": "1",
+        "LOCAL_RANK": "0",
+        "PET_NNODES": "2",
+        "XDG_CONFIG_HOME": "/root/.config",
+        "GIT_DIR": "/app/.git",
+        "TRITON_CACHE_DIR": "/root/.triton/cache",
+    }
+    lease = {**image, **dropped}
+    app = {
         "PATH": "/usr/bin",
         "PYTHONPATH": "/sgl-workspace/sglang/python",
         "LANG": "C.UTF-8",
-        "LC_CTYPE": "C",
-        "MODEL_PATH": "/models/m",
         "HOME": str(tmp_path / "app"),
-        "HIP_FORCE_DEV_KERNARG": "1",
-        "LD_LIBRARY_PATH": "/opt/rocm/lib",
-        "TRITON_CACHE_DIR": "/root/.triton/cache",
         "GH_TOKEN": "secret",
         "AWS_SECRET_ACCESS_KEY": "secret",
         "KUBECONFIG": "/root/.kube/config",
         "CLAUDE_CONFIG_DIR": "/root/.claude",
+        "HYPERLOOM_SET_BY_THE_APP": "1",
     }
     home = tmp_path / "home"
 
-    env = confined_env(environ, home, {"CLAUDE_CODE_OAUTH_TOKEN": "forwarded"})
+    env = confined_env(lease, {**app, **lease}, home, {"CLAUDE_CODE_OAUTH_TOKEN": "forwarded"})
 
     assert env == {
         "PATH": "/usr/bin",
         "PYTHONPATH": "/sgl-workspace/sglang/python",
         "LANG": "C.UTF-8",
-        "LC_CTYPE": "C",
-        "MODEL_PATH": "/models/m",
-        "HIP_FORCE_DEV_KERNARG": "1",
-        "LD_LIBRARY_PATH": "/opt/rocm/lib",
+        **image,
         "CLAUDE_CODE_OAUTH_TOKEN": "forwarded",
         "HF_HUB_CACHE": str(hub),
         "HOME": str(home),
@@ -636,7 +652,19 @@ def test_confined_env_keeps_what_a_command_needs_and_nothing_else_of_the_app_s(t
         "GIT_COMMITTER_NAME": "hyperloom-agent",
         "GIT_COMMITTER_EMAIL": "agent@hyperloom.invalid",
     }
-    assert "HF_HUB_CACHE" not in confined_env({**environ, "HF_HOME": "/hf"}, home, {}), "an HF location is kept"
+    with_hf = {**lease, "HF_HOME": "/hf"}
+    assert "HF_HUB_CACHE" not in confined_env(with_hf, {**app, **with_hf}, home, {}), "an HF location is kept"
+
+
+def test_the_app_s_hub_cache_under_an_xdg_cache_home_is_kept_without_a_home(tmp_path: Path) -> None:
+    """The host hub is found where huggingface_hub looks for it, not only below ``$HOME``."""
+    hub = tmp_path / "cache" / "huggingface" / "hub"
+    hub.mkdir(parents=True)
+    app = {"PATH": "/usr/bin", "XDG_CACHE_HOME": str(tmp_path / "cache")}
+
+    env = confined_env({}, app, tmp_path / "home", {})
+
+    assert env["HF_HUB_CACHE"] == str(hub)
 
 
 def test_a_confined_command_commits_with_the_agent_identity_from_a_home_with_no_git_config(tmp_path: Path) -> None:
@@ -644,7 +672,7 @@ def test_a_confined_command_commits_with_the_agent_identity_from_a_home_with_no_
     checkout.mkdir()
     home = tmp_path / "home"
     home.mkdir()
-    env = {**confined_env({"PATH": os.environ["PATH"]}, home, {}), "GIT_CONFIG_NOSYSTEM": "1"}
+    env = {**confined_env({}, {"PATH": os.environ["PATH"]}, home, {}), "GIT_CONFIG_NOSYSTEM": "1"}
 
     for argv in (["git", "init", "-q"], ["git", "commit", "-q", "--allow-empty", "-m", "seed"]):
         done = subprocess.run(argv, cwd=checkout, env=env, capture_output=True, text=True, check=False)

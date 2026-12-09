@@ -159,7 +159,7 @@ def test_a_served_fixed_round_leaves_the_run_dir_a_real_round_leaves(tmp_path):
     assert report.run_status is RunStatus.COMPLETED
     assert report.fixed is not None and report.fixed.values["output_throughput"] == 1234.5
     assert report.codes.client == 0
-    assert report.launch_digest == launch.digest()
+    assert json.loads(layout.launch.read_text(encoding="utf-8")) == launch.to_document()
     assert layout.launch.exists() and layout.config.exists() and (layout.root / "extra.json").exists()
     assert report.server is not None and report.server.reused is False and report.server.log_range is None
     stamp = layout.read_ready_stamp()
@@ -181,7 +181,7 @@ def test_a_reuse_round_finds_its_server_ready_at_once_and_keeps_the_copied_log_r
 
 
 def test_an_external_round_runs_its_client_against_a_server_it_neither_boots_nor_logs(tmp_path):
-    """Multi-node: the server is someone else's, so the round keeps no server log and no ready stamp."""
+    """The server is someone else's, so the round keeps no server log and no ready stamp."""
     config = _fixed_config(tmp_path / "run", lifecycle=Lifecycle(LifecycleMode.EXTERNAL))
     result = _rounds(LaunchAttempt(outcome=READY, metrics=_METRICS)).run_round(config)
 
@@ -205,9 +205,8 @@ def test_a_scriptable_round_keeps_its_script_result_and_records_no_server_or_lau
 
     scriptable = result.report.scriptable
     assert scriptable is not None and scriptable.result == {"latency_s": 3.5}
-    assert (result.layout.root / scriptable.result_file) == result.layout.inferencex_result
-    assert result.layout.inferencex_result.exists()
-    assert result.report.server is None and result.report.launch_digest is None
+    assert json.loads(result.layout.inferencex_result.read_text(encoding="utf-8")) == scriptable.result
+    assert result.report.server is None
     assert not result.layout.launch.exists() and not result.layout.server_log.exists()
 
 
@@ -217,7 +216,7 @@ def test_an_unknown_flag_is_refused_before_a_launch_is_composed(tmp_path):
     )
 
     assert result.report.failed_step is FailedStep.FLAG_UNKNOWN
-    assert result.report.server is None and result.report.launch_digest is None
+    assert result.report.server is None
     assert not result.layout.launch.exists() and not result.layout.server_log.exists()
 
 
