@@ -186,6 +186,37 @@ async def test_a_stalled_close_sequence_is_bounded_and_the_run_is_still_released
         await c.stop()
 
 
+@pytest.mark.asyncio
+async def test_a_timeout_error_from_inside_the_close_sequence_fails_the_run(session_dir, monkeypatch):
+    """Since Python 3.11 asyncio.TimeoutError is TimeoutError: one the sequence raises is its failure, not the run's
+    bound running out, so it is re-raised once the run is released."""
+    from hyperloom.orchestrator.loop import coordinator as coordinator_module
+
+    c = Coordinator(session_dir, backends=_build_backends({}))
+    c._stop.set()
+    released: list[str] = []
+
+    async def _close(*, reason):
+        raise TimeoutError("a step's own deadline")
+
+    async def _close_backends(_backends):
+        released.append("backends")
+
+    def _reap(_session_dir, *, phase):
+        released.append(f"reap:{phase}")
+
+    monkeypatch.setattr(coordinator_module, "close_backends", _close_backends)
+    monkeypatch.setattr(coordinator_module, "reap_orphaned_servers_best_effort", _reap)
+    c.phase_close.ensure_close_sequence = _close
+    c._recipe_kb_t4_hook = _noop_finalize
+    try:
+        with pytest.raises(TimeoutError, match="^a step's own deadline$"):
+            await asyncio.wait_for(c.run(options=RunOptions(tick_interval_sec=0.0, max_ticks=1)), timeout=30)
+        assert released == ["backends", "reap:shutdown"]
+    finally:
+        await c.stop()
+
+
 def test_the_close_sequence_bound_covers_the_stack_revalidation_wait(session_dir):
     c = Coordinator(session_dir, backends=_build_backends({}))
     try:

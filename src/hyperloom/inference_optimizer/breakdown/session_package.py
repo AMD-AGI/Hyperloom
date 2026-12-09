@@ -567,34 +567,49 @@ def _pack(
 
 # Sessions a package is being written for in this process. A package step whose caller stopped waiting (a cancelled
 # ``asyncio.to_thread``) keeps writing; a second one for the same session would write onto the same files and, on a
-# file system stalled in the first one's copy, block behind it.
+# file system stalled in the first one's copy, block behind it. The condition is notified each time one ends.
 _PACKAGING: set[Path] = set()
-_PACKAGING_LOCK = threading.Lock()
+_PACKAGING_DONE = threading.Condition()
 
 
 def package_session_artifacts(
     session_dir: Path | str,
     *,
     session_id: str = "",
+    in_flight_wait_sec: float = 0.0,
 ) -> Path | None:
     """Bundle curated artifacts of ``session_dir`` into one zip under the dest root (default ``<session_dir>/archive``).
 
-    Returns ``None`` without writing when another call in this process is still packaging the same session.
+    When another call in this process is still packaging the same session, waits up to ``in_flight_wait_sec`` for it
+    to end and then packages as usual; if it is still running then, returns ``None`` without writing (that package may
+    be left incomplete).
     """
     sd = Path(session_dir).resolve()
     if not sd.is_dir():
         log.warning("session package skipped: session_dir not a dir: %s", sd)
         return None
-    with _PACKAGING_LOCK:
+    with _PACKAGING_DONE:
+        if sd in _PACKAGING and in_flight_wait_sec > 0:
+            log.info("session package: waiting up to %.0fs for the package of %s in flight", in_flight_wait_sec, sd)
+            _PACKAGING_DONE.wait_for(lambda: sd not in _PACKAGING, timeout=in_flight_wait_sec)
         if sd in _PACKAGING:
-            log.warning("session package skipped: a package of %s is still being written", sd)
+            if in_flight_wait_sec > 0:
+                log.warning(
+                    "session package skipped: a package of %s is still being written after %.0fs; it may be left "
+                    "incomplete",
+                    sd,
+                    in_flight_wait_sec,
+                )
+            else:
+                log.warning("session package skipped: a package of %s is still being written", sd)
             return None
         _PACKAGING.add(sd)
     try:
         return _package(sd, session_id)
     finally:
-        with _PACKAGING_LOCK:
+        with _PACKAGING_DONE:
             _PACKAGING.discard(sd)
+            _PACKAGING_DONE.notify_all()
 
 
 def _package(sd: Path, session_id: str) -> Path | None:

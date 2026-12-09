@@ -33,6 +33,8 @@ _BACKEND_RETRY_BASE_SEC: int = 2
 _BACKEND_RETRY_MAX_SEC: int = 300
 # How long the backend may fail without a successful turn before the session stops, in seconds.
 _BACKEND_UNHEALTHY_STOP_SEC: float = 3600.0
+# How long the run's last close waits for a close sequence it cancelled at its bound to unwind.
+_CLOSE_CANCEL_GRACE_SEC: float = 30.0
 # How many turns in a row may be answered without an intent before the session stops.
 _NO_INTENT_STOP_TURNS: int = 50
 from ..phases import machine_state as _phase_state
@@ -856,15 +858,26 @@ class Coordinator:
         # Bounded, so a close step stalled for good (a package copy on storage that stopped answering) still lets the
         # backends close and the servers be reaped; the CLI's terminal artifacts stand in for the sequence it cut.
         close_timeout = self.phase_close.close_sequence_timeout_sec()
+        # A task and asyncio.wait, not wait_for: on Python 3.11+ asyncio.TimeoutError is TimeoutError, so a
+        # TimeoutError the sequence itself raised could not be told apart from this bound running out.
+        close_task = asyncio.ensure_future(self.phase_close.ensure_close_sequence(reason=self.shared_state.stop_reason))
         try:
-            await asyncio.wait_for(
-                self.phase_close.ensure_close_sequence(reason=self.shared_state.stop_reason), timeout=close_timeout
-            )
-        except asyncio.TimeoutError:
-            log.error(
-                "Coordinator: terminal close sequence still running after %.0fs; cancelled so the run is released",
-                close_timeout,
-            )
+            try:
+                done, _pending = await asyncio.wait({close_task}, timeout=close_timeout)
+            except asyncio.CancelledError:
+                close_task.cancel()
+                raise
+            if done:
+                close_task.result()
+            else:
+                close_task.cancel()
+                await asyncio.wait({close_task}, timeout=_CLOSE_CANCEL_GRACE_SEC)
+                if close_task.done() and not close_task.cancelled():
+                    close_task.exception()  # retrieved: what it raised while unwinding is not the run's outcome
+                log.error(
+                    "Coordinator: terminal close sequence still running after %.0fs; cancelled so the run is released",
+                    close_timeout,
+                )
         except (asyncio.CancelledError, Exception) as exc:  # re-raised once the run's resources are released
             log.exception("Coordinator: terminal close sequence did not finish")
             close_error = exc

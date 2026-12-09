@@ -448,9 +448,10 @@ it.
   that becomes a server-side copy that could stall in the kernel for good. The
   loose copies are now read and written in user space and renamed into place,
   with the source's mode and times as before. A package of a session that is
-  still being written makes any other package of it in the process (the CLOSE
-  rebuild, the CLI's terminal safety net) skip with a warning instead of
-  blocking behind it. The run's final close waits at most its stack
+  still being written makes the CLOSE rebuild skip with a warning instead of
+  blocking behind it; the CLI's terminal safety net waits up to five minutes
+  for it to finish and packages after it, or gives up with a warning that the
+  package in flight may be incomplete. The run's final close waits at most its stack
   revalidation bound plus an hour for the close sequence, then closes the agent
   backends and reaps the session's servers without it, and the package step
   runs on a daemon thread so a copy still stuck does not keep the process from

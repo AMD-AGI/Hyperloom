@@ -279,6 +279,11 @@ def _exit_code_for_stop_reason(stop_reason: str | None, baseline_tput: float) ->
     return 0 if outcome_status(str(stop_reason or ""), baseline_tput) == "completed" else 1
 
 
+# How long the CLI's terminal package waits for a package of the session still in flight (a CLOSE package step the
+# run stopped waiting for) before it gives up; the process may then exit with that package incomplete.
+CLI_IN_FLIGHT_PACKAGE_WAIT_SEC: float = 300.0
+
+
 def _write_cli_terminal_artifacts(session_dir: Path, state: SharedState, stop_reason: str | None) -> None:
     """Write the session's terminal artifacts in their established order.
 
@@ -330,7 +335,11 @@ def _write_cli_terminal_artifacts(session_dir: Path, state: SharedState, stop_re
     try:
         from ..breakdown import package_session_artifacts
 
-        pkg_path = package_session_artifacts(session_dir, session_id=str(getattr(state, "session_id", "") or ""))
+        pkg_path = package_session_artifacts(
+            session_dir,
+            session_id=str(getattr(state, "session_id", "") or ""),
+            in_flight_wait_sec=CLI_IN_FLIGHT_PACKAGE_WAIT_SEC,
+        )
         if pkg_path is not None:
             print(f"Artifact package  : {pkg_path}")
     except (OSError, ValueError):

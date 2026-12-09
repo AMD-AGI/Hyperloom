@@ -869,3 +869,75 @@ def test_a_package_still_being_written_makes_a_second_one_of_the_session_skip(
         worker.join(timeout=30)
     assert first and first[0] is not None
     assert package_session_artifacts(sd, session_id="s") is not None, "the guard is let go once the first one ends"
+
+
+@pytest.mark.parametrize("finishes_in_time", [True, False], ids=["in-flight-ends", "in-flight-stays-stuck"])
+def test_the_cli_terminal_package_waits_a_bounded_while_for_one_in_flight(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
+    finishes_in_time: bool,
+) -> None:
+    """The CLI's safety net is the session's last chance at a package: it waits a bounded while for a CLOSE package
+    still in flight, packages once that ends, and otherwise gives up saying that package may be incomplete."""
+    import hyperloom.inference_optimizer.cli as ocli
+    from hyperloom.inference_optimizer.breakdown import session_package as sp
+    from hyperloom.orchestrator.state.shared_state import SharedState
+
+    monkeypatch.setattr(
+        "hyperloom.inference_optimizer.breakdown.write_minimal_final_json", lambda *_a, **_kw: tmp_path / "final.json"
+    )
+    monkeypatch.setattr(ocli, "CLI_IN_FLIGHT_PACKAGE_WAIT_SEC", 30.0 if finishes_in_time else 0.2)
+    sd = tmp_path / "session"
+    _build_session(sd)
+    started, release = threading.Event(), threading.Event()
+    real_copy = sp._copy_loose_file
+    stalled: list[Path] = []
+
+    def _stalls_once(src, dst):
+        if not stalled:
+            stalled.append(dst)
+            started.set()
+            release.wait(timeout=30)
+        return real_copy(src, dst)
+
+    monkeypatch.setattr(sp, "_copy_loose_file", _stalls_once)
+    first: list[Path | None] = []
+    worker = threading.Thread(target=lambda: first.append(package_session_artifacts(sd, session_id="s")), daemon=True)
+    worker.start()
+    timer = threading.Timer(0.2, release.set)
+    try:
+        assert started.wait(timeout=30)
+        if finishes_in_time:
+            timer.start()
+        with caplog.at_level("INFO", logger=sp.__name__):
+            ocli._write_cli_terminal_artifacts(sd, SharedState(session_id="s", close_sequence_done=True), "signal")
+        assert worker.is_alive() is not finishes_in_time
+    finally:
+        timer.cancel()
+        release.set()
+        worker.join(timeout=30)
+    out = capsys.readouterr().out
+    assert "waiting up to" in caplog.text
+    if finishes_in_time:
+        assert "Artifact package  :" in out
+        assert "still being written" not in caplog.text
+    else:
+        assert "Artifact package  :" not in out
+        assert "may be left incomplete" in caplog.text
+    assert first and first[0] is not None
+
+
+def test_a_close_package_does_not_wait_for_one_in_flight_by_default(tmp_path: Path) -> None:
+    from hyperloom.inference_optimizer.breakdown import session_package as sp
+
+    sd = tmp_path / "session"
+    _build_session(sd)
+    with sp._PACKAGING_DONE:
+        sp._PACKAGING.add(sd.resolve())
+    try:
+        assert package_session_artifacts(sd, session_id="s") is None
+    finally:
+        with sp._PACKAGING_DONE:
+            sp._PACKAGING.discard(sd.resolve())
