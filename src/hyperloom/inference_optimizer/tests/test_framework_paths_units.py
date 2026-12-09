@@ -35,7 +35,8 @@ def _clean_framework_env(monkeypatch):
         "INFERENCE_OPTIMIZER_ATOM_ARG_UTILS",
         "VIRTUAL_ENV",
         "VLLM_VENV_ROOT",
-        "DSL2_ROOT",
+        "HYPERLOOM_RESOLVED_FRAMEWORK",
+        "HYPERLOOM_RESOLVED_FRAMEWORK_PYTHON",
         "FLYDSL_ROOT",
         "FLYDSL_EXTRA_SOURCE_DIRS",
     ):
@@ -67,9 +68,8 @@ class TestGlobInstallPackageRoots:
 
 
 class TestResolveFlydslSourceRoots:
-    @pytest.mark.parametrize("env_key", ["DSL2_ROOT", "FLYDSL_ROOT"])
-    def test_honours_flydsl_root_env(self, monkeypatch, env_key):
-        monkeypatch.setenv(env_key, "/checkouts/FlyDSL")
+    def test_honours_flydsl_root_env(self, monkeypatch):
+        monkeypatch.setenv("FLYDSL_ROOT", "/checkouts/FlyDSL")
         roots = fp.resolve_flydsl_source_roots()
         # Both variants: the apply gate matches a lower-cased path verbatim,
         # while a path-resolving consumer needs the real case.
@@ -268,9 +268,9 @@ class TestProbeFrameworkSourceRootsForEnv:
         for name in ("vllm", "sglang", "aiter", "aiter_meta"):
             assert f"{name}/" in result
 
-    def test_isolated_vllm_venv_root_fallback(self, tmp_path, monkeypatch):
-        # Isolated vLLM: main VIRTUAL_ENV has no vllm; VLLM_VENV_ROOT points at
-        # the isolated venv holding vllm + split AITER, which must be discovered.
+    def test_the_isolated_vllm_venv_preflight_resolved_is_discovered_first(self, tmp_path, monkeypatch):
+        # Isolated vLLM: main VIRTUAL_ENV has no vllm; preflight resolved the
+        # isolated venv holding vllm + split AITER, which must be discovered.
         main_venv = tmp_path / "opt-venv"
         (main_venv / "lib" / "python3.12" / "site-packages").mkdir(parents=True)
         iso_venv = tmp_path / "vllm-venv"
@@ -280,8 +280,10 @@ class TestProbeFrameworkSourceRootsForEnv:
         monkeypatch.setattr(fp, "_find_spec_origin", lambda name: None)
         monkeypatch.setattr(fp, "_glob_install_package_roots", lambda: ())
         monkeypatch.setenv("VIRTUAL_ENV", str(main_venv))
-        monkeypatch.setenv("VLLM_VENV_ROOT", str(iso_venv))
+        monkeypatch.setenv("HYPERLOOM_RESOLVED_FRAMEWORK", "vllm")
+        monkeypatch.setenv("HYPERLOOM_RESOLVED_FRAMEWORK_PYTHON", str(iso_venv / "bin" / "python"))
         result = fp._discover_installed_framework_roots()
+        assert result[0].startswith(str(iso_site))
         assert any(r.endswith("/vllm/") for r in result)
         assert any(r.endswith("/aiter/") for r in result)
         assert any(r.endswith("/aiter_meta/") for r in result)
@@ -492,21 +494,6 @@ class TestDerivedFromTheRegistry:
     def test_every_declared_checkout_is_a_default_root(self):
         declared = {spec.source_root for spec in fr.FRAMEWORKS.values() if spec.source_root}
         assert declared - set(fp._DEFAULT_SOURCE_ROOTS) == set()
-
-
-class TestBothReusableRootListsHoldTheSameAtomPaths:
-    """The orchestrator's and the trace classifier's reusable roots carry the same non-empty set of atom paths."""
-
-    def test_kernel_request_handlers_and_tracelens_analysis_atom_paths_in_sync(self):
-        """The orchestrator gate and kernel-agent classifier derive reusable roots from the same source, so their atom subsets must match."""
-        from hyperloom.orchestrator.trace_analysis import _kernel_classification as kernel_classification
-
-        orch_atom = frozenset(r.lower() for r in fp.resolve_known_source_prefixes() if "/atom/" in r.lower())
-        kernel_classification._framework_source_roots.cache_clear()
-        ka_atom = frozenset(r.lower() for r in kernel_classification._reusable_roots() if "/atom/" in r.lower())
-        assert orch_atom, "orchestrator reusable roots carry no atom entry"
-        assert ka_atom, "tracelens reusable roots carry no atom entry"
-        assert orch_atom == ka_atom, f"atom subsets diverged — orch={sorted(orch_atom)!r} ka={sorted(ka_atom)!r}"
 
 
 # Source-root resolution + prompt injection

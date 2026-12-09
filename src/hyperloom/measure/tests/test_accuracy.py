@@ -8,9 +8,11 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from hyperloom.contracts.measurement import AccuracyValue
-from hyperloom.measure.accuracy import read_accuracy
-from hyperloom.measure.tests.run_dirs import run_dir_report, write_run_dir
+from hyperloom.measure.accuracy import QUALITY_GATE_METRIC, QUALITY_GATE_TASK, RESULT_METRICS, read_accuracy
+from hyperloom.measure.tests.run_dirs import run_dir_report, write_run_dir, write_scriptable_run_dir
 from inference_suite.contracts import RunLayout
 
 STRICT, FLEX = "exact_match,strict-match", "exact_match,flexible-extract"
@@ -56,3 +58,27 @@ def test_an_unreadable_report_has_no_accuracy(tmp_path: Path) -> None:
 
 def test_a_missing_directory_has_no_accuracy(tmp_path: Path) -> None:
     assert read_accuracy(tmp_path / "nope") == ()
+
+
+@pytest.mark.parametrize(
+    ("gate", "score"),
+    [
+        ({"lpips": 0.05, "ssim": 0.95, "mse": 0.001}, 1.0),
+        ({"lpips": 0.40, "ssim": 0.95, "mse": 0.001}, 0.0),
+        ({"skipped": True, "reason": "reference_established"}, 1.0),
+        ({"skipped": True, "reason": "no_image"}, 0.0),
+        (None, 0.0),
+    ],
+)
+def test_a_scriptable_round_reports_its_quality_gate_as_a_pass_or_a_failure(
+    tmp_path: Path, gate: dict | None, score: float
+) -> None:
+    values = read_accuracy(write_scriptable_run_dir(tmp_path, gate))
+    version = "quality_gate=lpips_max=0.15;ssim_min=0.85;mse_max=0.006"
+    assert [(v.task, v.metric, v.score, v.version) for v in values] == [
+        (QUALITY_GATE_TASK, QUALITY_GATE_METRIC, score, version)
+    ]
+
+
+def test_the_quality_gate_fills_a_metric_the_rule_gate_reads() -> None:
+    assert QUALITY_GATE_METRIC in RESULT_METRICS

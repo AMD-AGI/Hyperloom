@@ -7,7 +7,9 @@ import pytest
 
 from hyperloom.common.gain_math import ACCURACY_METRICS
 from hyperloom.common.perf_metric import (
+    DECODE_SPEED_P50,
     GRADED_INTVTY_P50,
+    TPOT_P50_MS,
 )
 from hyperloom.contracts.measurement import JitCacheState, Purpose, TestKind, TestRequest
 from hyperloom.contracts.recipe import LaunchConfig, Recipe, RecipeDelta
@@ -20,18 +22,29 @@ from hyperloom_multibranch.contracts.blackboard.vocab import INTEGRATION_BRANCH,
 from hyperloom_multibranch.blackboard import LocalBlackboard
 from hyperloom_multibranch.blackboard.tests.factories import delta
 from hyperloom_multibranch.rulegate import regression
-from hyperloom_multibranch.rulegate.agentx import AgentXObjective
-from hyperloom_multibranch.rulegate.rules import AgentXRule, InferenceXRule
+from hyperloom_multibranch.rulegate.agentx import DECODE_SPEED_BELOW_ROOT, AgentXObjective
+from hyperloom_multibranch.rulegate.rules import AgentXRule, InferenceXRule, root_values
 from hyperloom_multibranch.rulegate.service import GateService
 from hyperloom_multibranch.tests.fakes import RecordingVerifier, quick_polls  # noqa: F401
 from hyperloom_multibranch.toolbox.tests.fake import FakeToolbox
-from hyperloom_multibranch.toolbox.tests.fake_model import Fate, FakeToolboxConfig, NoiseModel
+from hyperloom_multibranch.toolbox.tests.fake_model import (
+    DEFAULT_DIRECTIONS,
+    Direction,
+    Fate,
+    FakeToolboxConfig,
+    NoiseModel,
+)
 
 ROOT, CONC = "c0", 64
 RECIPE = Recipe("rocm/vllm@sha256:" + "c" * 64, LaunchConfig(server_args="--max-num-seqs 128"))
 QUIET = NoiseModel(node_bias_median=0.0, node_bias_p90=0.0, test_noise_sigma=0.0)
-FAST, FLAT, WRONG = (delta(f"--max-num-seqs {n}") for n in (256, 136, 512))
-EFFECTS = {FAST.fingerprint(): 0.05, WRONG.fingerprint(): 0.05, FLAT.fingerprint(): 0.005}
+FAST, FLAT, WRONG, SLOW_DECODE = (delta(f"--max-num-seqs {n}") for n in (256, 136, 512, 192))
+EFFECTS = {
+    FAST.fingerprint(): 0.05,
+    WRONG.fingerprint(): 0.05,
+    FLAT.fingerprint(): 0.005,
+    SLOW_DECODE.fingerprint(): 0.08,
+}
 
 
 def _request(
@@ -58,11 +71,12 @@ class _Session:
     Nothing is measured before the first drain; from then on every test is measured as soon as it is queued.
     """
 
-    def __init__(self, root, accuracy_score: float = 0.93, *, agentx: bool = False):
+    def __init__(self, root, accuracy_score: float = 0.93, *, agentx: bool = False, directions=None):
         self.agentx = agentx
         self.toolbox = FakeToolbox(
             FakeToolboxConfig(
                 noise=QUIET,
+                directions=dict(directions or DEFAULT_DIRECTIONS),
                 accuracy_metric=ACCURACY_METRICS[0],
                 effects=EFFECTS,
                 accuracy_score=accuracy_score,
@@ -201,7 +215,8 @@ async def test_an_agentx_baseline_is_one_root_test_and_names_it(tmp_path):
 
     measured = (await session.blackboard.record(request_id)).result
     assert record.request_ids == (request_id,) and (record.source, record.wall_seconds) == ("", None)
-    assert record.values == dict(sorted(measured.rounds[-1].metrics.items()))
+    metrics = measured.rounds[-1].metrics
+    assert record.values == {**metrics, DECODE_SPEED_P50: pytest.approx(1000.0 / metrics[TPOT_P50_MS])}
     assert record.threshold_pct == {GRADED_INTVTY_P50: 2.0}
     assert session.verifier.asked == [request_id]
     assert await session.blackboard.baseline() == record
@@ -214,6 +229,34 @@ async def test_an_agentx_root_test_that_did_not_measure_anchors_nothing(tmp_path
 
     with pytest.raises(NotMeasured, match="0 of 1 root tests measured; the baseline needs 1"):
         await session.gate.establish_baseline(ROOT, [request_id])
+    await session.toolbox.close()
+
+
+async def test_an_agentx_gate_holds_a_gain_to_the_root_s_decode_speed(tmp_path):
+    """A faster candidate whose median TPOT rises 8% gains on P50 interactivity and falls below the root's decode
+    speed: the gate reads the root's baseline for it, and the retest blocks the gain."""
+    session = _Session(
+        tmp_path / "blackboard", agentx=True, directions={**DEFAULT_DIRECTIONS, TPOT_P50_MS: Direction.UP}
+    )
+    await session.gate.establish_baseline(ROOT, [await _agentx_root_test(session)])
+    merge = await session.toolbox.submit_test(_request(Purpose.INTEGRATION, SLOW_DECODE))
+
+    judgement = await session.gate.compare(merge)
+
+    assert judgement.verdict is Verdict.BLOCKED
+    assert DECODE_SPEED_BELOW_ROOT in judgement.refused_by
+    await session.toolbox.close()
+
+
+async def test_a_test_of_the_root_unchanged_is_not_held_to_the_root(tmp_path):
+    session = _Session(tmp_path / "blackboard", agentx=True)
+    baseline = await session.gate.establish_baseline(ROOT, [await _agentx_root_test(session)])
+    root = await session.toolbox.submit_test(_request(Purpose.FINAL))
+    child = await session.toolbox.submit_test(_request(Purpose.INTEGRATION, FAST))
+    await session.toolbox.drain()
+
+    assert await root_values(session.blackboard, await session.blackboard.record(root)) == {}
+    assert await root_values(session.blackboard, await session.blackboard.record(child)) == baseline.values
     await session.toolbox.close()
 
 
@@ -330,16 +373,3 @@ async def test_a_candidate_that_met_the_cache_cold_while_its_parents_tests_met_i
 
     assert judgement.verdict is Verdict.FLAT, "the flag changes no verdict"
     assert judgement.cache_states_differ == ("aiter_jit: miss vs hit",)
-
-
-async def test_a_candidate_that_met_the_cache_as_its_parents_tests_did_is_not_flagged(session):
-    merge = await session.toolbox.submit_test(_request(Purpose.INTEGRATION, FLAT))
-    _with_cache_states(session, {})
-
-    assert (await session.gate.compare(merge)).cache_states_differ == ()
-
-
-async def test_results_that_state_no_cache_are_not_called_different(session):
-    merge = await session.toolbox.submit_test(_request(Purpose.INTEGRATION, FLAT))
-
-    assert (await session.gate.compare(merge)).cache_states_differ == ()

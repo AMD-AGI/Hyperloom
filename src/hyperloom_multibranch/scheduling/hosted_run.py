@@ -12,7 +12,8 @@ the legacy entry validated, a multi-branch session needs ``multibranch.workload`
 ``--autonomous-agent``, ``multibranch.conc_sweep`` (``true`` by default) ``--no-enable-conc-sweep`` when ``false``,
 ``multibranch.conc_sweep_concs`` ``--conc-sweep-concs``, ``multibranch.conc_sweep_parallel``
 ``--conc-sweep-parallel``, ``multibranch.agentx_duration_sec`` ``--agentx-duration-sec`` and
-``multibranch.agentx_objective`` ``--agentx-objective`` (an ``agentx`` workload only), ``multibranch.boot_budget_sec``
+``multibranch.agentx_objective`` ``--agentx-objective`` (an ``agentx`` workload only), ``multibranch.xdit_model_name``
+``--xdit-model-name`` (a ``scriptable`` workload only), ``multibranch.boot_budget_sec``
 ``--boot-budget-sec``, and ``placement.max_parallel_tests`` is ``--max-parallel-tests``, at most what runs at once
 where the session measures. ``multibranch.make_before_break`` is accepted and ignored with a warning, so a spec
 written for a build that read it still starts. The fields ``run`` has no option for --
@@ -205,6 +206,7 @@ def run_argv(spec: CampaignSpec, max_hours: float, parallel_tests: int) -> list[
         "dev-leases": section.get("dev_leases"),
         "max-parallel-tests": min(spec.max_parallel_tests, parallel_tests),
         **_agentx_values(section),
+        "xdit-model-name": _text(section, "xdit_model_name"),
         "boot-budget-sec": _whole_seconds(section, "boot_budget_sec"),
         "conc-sweep-concs": _conc_sweep_concs(section.get("conc_sweep_concs")),
         "conc-sweep-parallel": section.get("conc_sweep_parallel"),
@@ -237,6 +239,15 @@ def _agentx_values(section: Mapping[str, Any]) -> dict[str, Any]:
             f"multibranch.{' and multibranch.'.join(given)} are taken by multibranch.workload 'agentx' only"
         )
     return {"agentx-duration-sec": duration, "agentx-objective": objective}
+
+
+def _text(section: Mapping[str, Any], field: str) -> str | None:
+    """``multibranch.<field>``, a non-empty string when given; ``run`` checks the workload takes it."""
+
+    value = section.get(field)
+    if value is not None and (not isinstance(value, str) or not value.strip()):
+        raise HostedRefused(f"multibranch.{field} must be a non-empty string")
+    return value
 
 
 def _whole_seconds(section: Mapping[str, Any], field: str) -> int | None:
@@ -595,10 +606,9 @@ def share_with_the_group(root: Path) -> None:
 
 def started_session(state_dir: Path, root: Path) -> None:
     """Take the session just created in ``root`` as the run's, before anything is built in it: shared with the group
-    (:func:`share_with_the_group`), printed on one stdout line and named in ``session.json`` (:func:`record_session`)."""
+    (:func:`share_with_the_group`) and named in ``session.json`` (:func:`record_session`)."""
 
     share_with_the_group(root)
-    print(root, flush=True)
     record_session(state_dir, root)
 
 

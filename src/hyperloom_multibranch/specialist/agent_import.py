@@ -25,8 +25,9 @@ is gone, starts the chain again with ``served.patch``, its whole tree against th
 outside itself (``outside.json``) is not read: AITER builds a JIT module it lacks at its first call.
 
 Some framework settings cannot run together, which an agent need not know: a keep that sets a variable of
-:data:`FLAG_CONFLICTS` is read with each server flag the variable needs off removed, each named in
-:attr:`KeptChange.disabled`, so the gate's server does not inherit it from the head's launch and fail.
+:func:`~hyperloom_multibranch.frameworks.flag_conflicts` is read with each server flag the variable needs off
+removed, each named in :attr:`KeptChange.disabled`, so the gate's server does not inherit it from the head's launch and
+fail.
 
 A flag of the launch the framework resolves (an AgentX recipe's, which the start commit's own arguments add to)
 that a keep runs without, or that a variable of it needs off, is read into :attr:`KeptChange.removed`: the recipe's
@@ -43,7 +44,7 @@ from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 
-from hyperloom.common.outside_facts import SGLANG_IMAGE_AITER_CONFIGS, TUNABLEOP_TABLE_ENV
+from hyperloom.common.outside_facts import TUNABLEOP_TABLE_ENV
 from hyperloom.contracts.recipe import (
     ComponentChange,
     ConfigDelta,
@@ -56,6 +57,7 @@ from hyperloom.contracts.recipe import (
 from hyperloom.measure.framework.rows import DEFAULT_TABLE_PLACEHOLDER
 from hyperloom.measure.framework.tables import AITER_VARIABLE_PREFIX
 from hyperloom.measure.surface import measurement_envs
+from hyperloom_multibranch.frameworks import flag_conflicts, image_aiter_configs
 from hyperloom_multibranch.specialist.agent_manifest import ConfigSource, read_field
 from hyperloom_multibranch.specialist.component_agent import eval_envs
 from hyperloom_multibranch.specialist.worktree import Upstream
@@ -79,22 +81,16 @@ _ENCODING = "utf-8"
 #: The patch from the state the head's imported patches make, in order, to the state a keep's cumulative patch makes,
 #: both over the root; empty when they are the same.
 SourceIncrement = Callable[[tuple[PatchRef, ...], str], Awaitable[str]]
-#: The server flags a framework variable needs off, by the variable: a keep that sets it (to anything but off) runs
-#: without them. Framework knowledge a pack's author or a weaker model will not carry; each entry says why.
-FLAG_CONFLICTS: Mapping[str, tuple[str, ...]] = {
-    # SGLang: the Qwen3.8 monokernel replaces ReplaySSM's linear-attention spec path, whose server asserts with both on
-    "SGLANG_ENABLE_QWEN4_MONOKERNEL": ("--enable-linear-replayssm-spec",),
-}
 #: The values that leave a variable off.
 OFF_VALUES = frozenset({"", "0", "false", "False", "FALSE", "off", "no"})
 
 
 def _image_tables() -> tuple[PurePosixPath, ...]:
-    """Where the image keeps aiter's default tables: the installed aiter's (a vLLM image's site-packages) and an SGLang
-    image's, either of which a keep's aiter variable may name."""
+    """Where the image keeps aiter's default tables: the installed aiter's (a vLLM image's site-packages) and those a
+    framework's images keep elsewhere, any of which a keep's aiter variable may name."""
 
     installed = PurePosixPath(image_configs().as_posix())
-    return tuple(dict.fromkeys((installed, PurePosixPath(SGLANG_IMAGE_AITER_CONFIGS))))
+    return tuple(dict.fromkeys((installed, *image_aiter_configs())))
 
 
 @dataclass(frozen=True)
@@ -136,7 +132,7 @@ class KeptChange:
     whose table the agent did not copy into its snapshot, which then load what the variable names; ``dropped``, the
     variables the agent runs with that the measurement sets itself (workload, evaluation, request), left out of
     ``envs``; ``disabled``, each server flag removed from ``server_args`` because a variable of ``envs`` needs it off
-    (:data:`FLAG_CONFLICTS`), with that variable's setting; ``removed``, each flag of the launch the framework resolves
+    (:func:`flag_conflicts`), with that variable's setting; ``removed``, each flag of the launch the framework resolves
     that the agent runs without, or that ``disabled`` names, which ``server_args`` cannot drop; ``outside``, the files
     of its own change left out as outside the component (its scratch); ``retracts``, the earlier keep of the agent's
     this one undoes."""
@@ -156,7 +152,7 @@ class KeptChange:
 
 
 def without_conflicts(kept: KeptChange, inherited: Collection[str] = ()) -> KeptChange:
-    """``kept`` with each server flag a variable it sets needs off (:data:`FLAG_CONFLICTS`) removed from its server
+    """``kept`` with each server flag a variable it sets needs off (:func:`flag_conflicts`) removed from its server
     arguments, flag and value, or added to ``removed`` when ``inherited``, the flags the launch the framework resolves
     gives it, has it; each named in ``disabled`` with the variable's setting. ``kept`` itself when it sets none against
     a flag it runs with."""
@@ -165,7 +161,7 @@ def without_conflicts(kept: KeptChange, inherited: Collection[str] = ()) -> Kept
     named = {name for name, _ in groups} | set(inherited)
     disabled = {
         flag: f"{variable}={kept.envs[variable]}"
-        for variable, flags in FLAG_CONFLICTS.items()
+        for variable, flags in flag_conflicts().items()
         if kept.envs.get(variable, "") not in OFF_VALUES
         for flag in flags
         if flag in named
@@ -747,7 +743,6 @@ __all__ = [
     "Applied",
     "CHANGE_FILE",
     "ComponentStart",
-    "FLAG_CONFLICTS",
     "KEEP_FILE",
     "LATEST_FILE",
     "LAUNCH_FILE",

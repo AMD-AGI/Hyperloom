@@ -182,53 +182,6 @@ def test_sparse_model_respects_operator_pinned_block_size(monkeypatch, tmp_path)
     assert "--block-size 128" not in bench["envs"]["EXTRA_VLLM_ARGS"]
 
 
-def _arm_sglang_shape_tool(monkeypatch, tmp_path) -> Path:
-    """Route the SGLang profile through the kernel_shape_tool path and return the tool dir."""
-    from hyperloom.orchestrator.actions.executors import _server_patcher
-
-    tool_dir = tmp_path / "kernel_shape_tool"
-    tool_dir.mkdir()
-    clear_env(monkeypatch)
-    monkeypatch.setenv("HYPERLOOM_ENABLE_PATCH", "0")
-    monkeypatch.delenv("HYPERLOOM_PROFILE_SHAPE_DISCOVERY", raising=False)
-    monkeypatch.setattr(_server_patcher, "resolve_sglang_shape_mode", lambda: "sitecustomize")
-    monkeypatch.setattr(_server_patcher, "kernel_shape_tool_dir", lambda: tool_dir)
-    return tool_dir
-
-
-def test_profile_shape_tool_keeps_the_inherited_pythonpath(monkeypatch, tmp_path):
-    # The launch takes the config's PYTHONPATH in place of the inherited one, so a config without one must carry the
-    # inherited entries, or the profile server loses the operator's and the image's import paths.
-    import os
-
-    from hyperloom.orchestrator.actions.executors.framework_change import _framework_rewrite_evidence as evidence
-    from hyperloom.orchestrator.actions.executors.profile import ProfileExecutor
-
-    tool_dir = _arm_sglang_shape_tool(monkeypatch, tmp_path)
-    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(["/a", "/b"]))
-    src = write_config(tmp_path / "cfg.yaml", envs={"PROFILE": "1"})
-    out = we.materialize_config_with_envs(src, tmp_path / "out")
-    envs = yaml.safe_load(out.read_text())["benchmark"]["envs"]
-    assert envs["TRACELENS_SHAPE_DISCOVERY"] == "1"
-    assert envs["PYTHONPATH"] == os.pathsep.join([str(tool_dir), "/a", "/b"])
-
-    # The profile shim lands in front of the tool, keeping the inherited tail.
-    ProfileExecutor()._inject_host_probe(out, tmp_path / "ws")
-    envs = yaml.safe_load(out.read_text())["benchmark"]["envs"]
-    assert envs["PYTHONPATH"] == os.pathsep.join([str(evidence.probe_asset_dir()), str(tool_dir), "/a", "/b"])
-
-
-def test_profile_shape_tool_prepends_to_the_config_pythonpath(monkeypatch, tmp_path):
-    # A config that carries PYTHONPATH is authoritative: the inherited value is not appended to it.
-    import os
-
-    tool_dir = _arm_sglang_shape_tool(monkeypatch, tmp_path)
-    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(["/a", "/b"]))
-    src = write_config(tmp_path / "cfg.yaml", envs={"PROFILE": "1", "PYTHONPATH": "/c"})
-    bench = materialize(src, tmp_path / "out")
-    assert bench["envs"]["PYTHONPATH"] == os.pathsep.join([str(tool_dir), "/c"])
-
-
 def test_the_cli_and_the_orchestrator_read_one_set_of_workload_defaults():
     """Both sides must resolve the same fallbacks without importing each other.
 
@@ -260,15 +213,11 @@ def test_the_cli_and_the_orchestrator_read_one_set_of_workload_defaults():
     assert "inference_optimizer.cli.parser" not in orchestrator_src
 
 
-# --- xDiT profile materialization: patch gate, flags, and status envs ---
+# --- xDiT profile materialization: flags ---
 
 
-def _xdit_profile_bench(tmp_path, monkeypatch, *, patch_ok, workload_args=None):
-    from hyperloom.orchestrator.actions.executors import _server_patcher
-
+def _xdit_profile_bench(tmp_path, monkeypatch, *, workload_args=None):
     clear_env(monkeypatch)
-    monkeypatch.setenv("HYPERLOOM_ENABLE_PATCH", "1")
-    monkeypatch.setattr(_server_patcher, "ensure_xdit_patched_for_tracelens", lambda *a, **kw: patch_ok)
     envs = {"PROFILE": "1"}
     if workload_args is not None:
         envs["EXTRA_XDIT_ARGS"] = workload_args
@@ -280,60 +229,28 @@ def _xdit_profile_bench(tmp_path, monkeypatch, *, patch_ok, workload_args=None):
     return materialize(src, tmp_path / "out")
 
 
-def test_xdit_profile_patched_sets_capture_flags(monkeypatch, tmp_path):
-    bench = _xdit_profile_bench(tmp_path, monkeypatch, patch_ok=True)
-    args = bench["envs"]["EXTRA_XDIT_ARGS"]
-    assert "--profile_capture_phase" in args
-    assert "--profile_with_stack" in args
-    assert bench["envs"]["HYPERLOOM_TRACELENS_PATCH_STATUS"] == "ok"
-    assert "HYPERLOOM_PROFILE_DEGRADED_REASON" not in bench["envs"]
-
-
-def test_xdit_profile_unpatched_falls_back_to_safe_flags(monkeypatch, tmp_path):
-    bench = _xdit_profile_bench(tmp_path, monkeypatch, patch_ok=False)
-    args = bench["envs"]["EXTRA_XDIT_ARGS"]
-    assert "--profile_wait 1" in args
-    assert "--profile_capture_phase" not in args
-    assert bench["envs"]["HYPERLOOM_TRACELENS_PATCH_STATUS"] == "unavailable"
-    assert bench["envs"]["HYPERLOOM_PROFILE_DEGRADED_REASON"] == "tracelens_runtime_patch_unavailable"
+def test_xdit_profile_waits_one_step_before_capturing(monkeypatch, tmp_path):
+    bench = _xdit_profile_bench(tmp_path, monkeypatch)
+    assert bench["envs"]["EXTRA_XDIT_ARGS"] == "--profile_wait 1"
 
 
 def test_xdit_profile_preserves_config_declared_workload_args(monkeypatch, tmp_path):
     workload = "--model tencent/HunyuanVideo --num_frames 5 --num_inference_steps 4"
-    bench = _xdit_profile_bench(tmp_path, monkeypatch, patch_ok=True, workload_args=workload)
+    bench = _xdit_profile_bench(tmp_path, monkeypatch, workload_args=workload)
     args = bench["envs"]["EXTRA_XDIT_ARGS"]
     assert "--model tencent/HunyuanVideo" in args
     assert "--num_frames 5" in args
     assert "--num_inference_steps 4" in args
-    assert "--profile_capture_phase" in args
+    assert "--profile_wait 1" in args
 
 
 def test_xdit_profile_append_is_idempotent_on_rematerialization(monkeypatch, tmp_path):
     workload = "--model tencent/HunyuanVideo --num_frames 5 --num_inference_steps 4"
-    already_profiled = f"{workload} --profile_wait 1 --profile_capture_phase --profile_with_stack"
-    bench = _xdit_profile_bench(tmp_path, monkeypatch, patch_ok=True, workload_args=already_profiled)
+    already_profiled = f"{workload} --profile_wait 1"
+    bench = _xdit_profile_bench(tmp_path, monkeypatch, workload_args=already_profiled)
     args = bench["envs"]["EXTRA_XDIT_ARGS"]
     assert args.count("--profile_wait") == 1
-    assert args.count("--profile_capture_phase") == 1
     assert "--model tencent/HunyuanVideo" in args
-
-
-def test_xdit_profile_kill_switch_skips_patcher(monkeypatch, tmp_path):
-    from hyperloom.orchestrator.actions.executors import _server_patcher
-
-    clear_env(monkeypatch)
-    monkeypatch.setenv("HYPERLOOM_ENABLE_PATCH", "0")
-    called = []
-    monkeypatch.setattr(_server_patcher, "ensure_xdit_patched_for_tracelens", lambda *a, **kw: called.append(1) or True)
-    src = tmp_path / "cfg.yaml"
-    src.write_text(
-        yaml.safe_dump({"benchmark": {"framework": "xdit", "model": "/m", "envs": {"PROFILE": "1"}}}),
-        encoding="utf-8",
-    )
-    bench = materialize(src, tmp_path / "out")
-    assert not called
-    assert "--profile_capture_phase" not in bench["envs"].get("EXTRA_XDIT_ARGS", "")
-    assert bench["envs"]["HYPERLOOM_TRACELENS_PATCH_STATUS"] == "not_attempted"
 
 
 def test_xdit_profile_flags_survive_replace_mode(monkeypatch, tmp_path):
@@ -342,11 +259,7 @@ def test_xdit_profile_flags_survive_replace_mode(monkeypatch, tmp_path):
     The base YAML carries --num_inference_steps 4 so the test can verify
     that only the profiler flags are restored, not the entire pre-replace string.
     """
-    from hyperloom.orchestrator.actions.executors import _server_patcher
-
     clear_env(monkeypatch)
-    monkeypatch.setenv("HYPERLOOM_ENABLE_PATCH", "1")
-    monkeypatch.setattr(_server_patcher, "ensure_xdit_patched_for_tracelens", lambda *a, **kw: True)
     src = tmp_path / "cfg.yaml"
     src.write_text(
         yaml.safe_dump(
@@ -367,18 +280,13 @@ def test_xdit_profile_flags_survive_replace_mode(monkeypatch, tmp_path):
     )
     args = bench["envs"]["EXTRA_XDIT_ARGS"]
     assert "--profile_wait 1" in args
-    assert "--profile_capture_phase" in args
     assert "--use_cfg_parallel" in args
     assert "--num_inference_steps" not in args
 
 
 def test_xdit_profile_replace_with_existing_profile_wait(monkeypatch, tmp_path):
-    """Source already carries --profile_wait; replace must still restore all flags."""
-    from hyperloom.orchestrator.actions.executors import _server_patcher
-
+    """Source already carries --profile_wait; replace must still restore it."""
     clear_env(monkeypatch)
-    monkeypatch.setenv("HYPERLOOM_ENABLE_PATCH", "1")
-    monkeypatch.setattr(_server_patcher, "ensure_xdit_patched_for_tracelens", lambda *a, **kw: True)
     src = tmp_path / "cfg.yaml"
     src.write_text(
         yaml.safe_dump(
@@ -388,7 +296,7 @@ def test_xdit_profile_replace_with_existing_profile_wait(monkeypatch, tmp_path):
                     "model": "/m",
                     "envs": {
                         "PROFILE": "1",
-                        "EXTRA_XDIT_ARGS": "--profile_wait 1 --profile_capture_phase --profile_with_stack",
+                        "EXTRA_XDIT_ARGS": "--profile_wait 1",
                     },
                 }
             }
@@ -402,6 +310,4 @@ def test_xdit_profile_replace_with_existing_profile_wait(monkeypatch, tmp_path):
     )
     args = bench["envs"]["EXTRA_XDIT_ARGS"]
     assert "--profile_wait 1" in args
-    assert "--profile_capture_phase" in args
-    assert "--profile_with_stack" in args
     assert "--use_cfg_parallel" in args

@@ -11,6 +11,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from hyperloom.orchestrator.actions.executors.workload._framework_runtime import _apply_vllm_source_runtime
 
 _INSTALL = Path(__file__).resolve().parents[1] / "assets" / "install.sh"
@@ -153,10 +155,7 @@ def test_matching_runtime_persists_verified_source_aliases(tmp_path: Path) -> No
     body = f"""
 log() {{ :; }}; die() {{ echo "$*" >&2; return 1; }}
 probe_vllm_image_wheel() {{ printf '0.27.0+gf46a9dfe\\tf46a9dfe\\t/opt/python/site-packages/vllm\\n'; }}
-prepare_vllm_image_git_tree() {{
-  export VLLM_IMAGE_UPSTREAM_SHA="$VLLM_IMAGE_SOURCE_COMMIT"
-  export VLLM_IMAGE_BASELINE_SHA=0123456789abcdef
-}}
+prepare_vllm_image_git_tree() {{ :; }}
 copy_missing_vllm_wheel_artifacts() {{ :; }}
 verify_vllm_image_source_import() {{ :; }}
 VLLM_IMAGE_SOURCE_ROOT="{source}"; VLLM_IMAGE_SOURCE_COMMIT={_COMMIT}
@@ -172,8 +171,6 @@ persist_vllm_image_source_env
         f"export VLLM_REPO_PATH='{source}'",
         f"export VLLM_DIR='{source}'",
         "export HYPERLOOM_VLLM_IMAGE_SOURCE='1'",
-        f"export VLLM_IMAGE_UPSTREAM_SHA='{_COMMIT}'",
-        "export VLLM_IMAGE_BASELINE_SHA='0123456789abcdef'",
     ]
 
 
@@ -195,8 +192,9 @@ activate_vllm_image_source
     assert "import verification failed" in result.stderr
 
 
-def test_vllm_launch_uses_one_source_root(monkeypatch) -> None:
-    monkeypatch.setenv("HYPERLOOM_VLLM_IMAGE_SOURCE", "1")
+@pytest.mark.parametrize("switch", ["1", "true"])
+def test_vllm_launch_uses_one_source_root(monkeypatch, switch) -> None:
+    monkeypatch.setenv("HYPERLOOM_VLLM_IMAGE_SOURCE", switch)
     monkeypatch.setenv("FRAMEWORK_REPO_PATH", "/app/vllm")
     monkeypatch.setenv("PYTHONPATH", "/workspace:/opt/python")
     bench = {"framework": "vllm"}

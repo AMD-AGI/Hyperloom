@@ -7,9 +7,12 @@ from __future__ import annotations
 
 import logging
 import os
+import subprocess
 from pathlib import Path
 
 from hyperloom.inference_optimizer.session import paths as session_paths
+
+from ._kernel_tools_harness import RUNTIME_ENV_SH
 
 
 def test_falls_back_to_the_caller_directory_without_a_writable_workspace(tmp_path, monkeypatch):
@@ -54,3 +57,16 @@ def test_workspace_root_warns_once_when_unset(monkeypatch, caplog):
 
     warnings = [r for r in caplog.records if "USER_DATA_PATH" in r.message]
     assert len(warnings) == 1
+
+
+def test_the_installers_default_is_the_python_default(tmp_path, monkeypatch):
+    """install.sh, install_baremetal.sh and local_setup.sh take the default from runtime_env.sh."""
+    monkeypatch.chdir(tmp_path)
+    shell = subprocess.run(
+        ["bash", "-c", '. "$1" && runtime_env_default_workspace_root', "bash", str(RUNTIME_ENV_SH)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    assert Path(shell.stdout) == session_paths.default_workspace_root()

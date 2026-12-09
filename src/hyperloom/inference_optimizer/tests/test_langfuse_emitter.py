@@ -714,8 +714,8 @@ def _append_jsonl(path: Path, *rows: dict) -> None:
             fh.write(json.dumps(row) + "\n")
 
 
-def _forge_iteration(iteration: int) -> dict:
-    return {"ts": "2026-06-09T15:14:54Z", "kind": "iteration", "kernel_id": "k1", "iteration": iteration}
+def _intel_row(turn: int) -> dict:
+    return {"ts": "2026-06-09T15:14:54Z", "tool": f"tool{turn}", "task_id": "t1", "turn": turn}
 
 
 def _kernel_decision(task_id: str, ts: str = "2026-06-09T16:00:00Z") -> dict:
@@ -770,22 +770,22 @@ def test_a_decision_the_writer_sorts_before_sent_ones_is_pushed_once(tmp_path, m
 
 def test_new_emitter_resumes_the_backfill_and_decision_cursors(tmp_path, monkeypatch):
     """A resumed leg flushes into the same trace, so it must push only the rows the last leg did not."""
-    from hyperloom.inference_optimizer.session.session_paths import forge_steps_path
+    from hyperloom.inference_optimizer.session.session_paths import specialist_intel_path
 
     _enable_env(monkeypatch)
     sd = _seed_trace_dir(tmp_path)
-    steps = forge_steps_path(sd)
+    steps = specialist_intel_path(sd)
     decisions = sd / "reports" / "trace" / "decision_trace.jsonl"
-    _append_jsonl(steps, _forge_iteration(1))
+    _append_jsonl(steps, _intel_row(1))
     _append_jsonl(decisions, _kernel_decision("k1"))
 
     first = _FakeClient()
     _install_fake_sdk(monkeypatch, first)
     lfe.LangfuseEmitter(sd).flush_session()
-    assert first.span_named("forge:iter:1") is not None
+    assert first.span_named("intel:tool1") is not None
     assert first.span_named("optimization_step:kernel_opt") is not None
 
-    _append_jsonl(steps, _forge_iteration(2))
+    _append_jsonl(steps, _intel_row(2))
     _append_jsonl(decisions, _kernel_decision("k2"))
 
     second = _FakeClient()
@@ -793,9 +793,9 @@ def test_new_emitter_resumes_the_backfill_and_decision_cursors(tmp_path, monkeyp
     lfe._REGISTRY.clear()
     lfe.LangfuseEmitter(sd).flush_session()
 
-    forge_spans = [s.kwargs["name"] for s in second.spans if s.kwargs["name"].startswith("forge:iter:")]
+    intel_spans = [s.kwargs["name"] for s in second.spans if s.kwargs["name"].startswith("intel:")]
     decision_spans = [s for s in second.spans if s.kwargs["name"] == "optimization_step:kernel_opt"]
-    assert forge_spans == ["forge:iter:2"]
+    assert intel_spans == ["intel:tool2"]
     assert [s.kwargs["metadata"]["task_id"] for s in decision_spans] == ["k2"]
 
 
@@ -835,29 +835,29 @@ def test_a_decision_step_that_raised_resumes_at_the_row_it_did_not_send(tmp_path
 
 def test_a_kb_row_whose_send_failed_is_left_for_the_next_leg(tmp_path, monkeypatch):
     """A swallowed send is not a delivered row."""
-    from hyperloom.inference_optimizer.session.session_paths import forge_steps_path
+    from hyperloom.inference_optimizer.session.session_paths import specialist_intel_path
 
     _enable_env(monkeypatch)
     sd = _seed_trace_dir(tmp_path)
-    _append_jsonl(forge_steps_path(sd), _forge_iteration(1))
+    _append_jsonl(specialist_intel_path(sd), _intel_row(1))
     _install_fake_sdk(monkeypatch, _FakeClient())
     real_start = lfe._start_obs
 
-    def _forge_spans_fail(parent, **kwargs):
-        if str(kwargs.get("name", "")).startswith("forge:iter"):
+    def _intel_spans_fail(parent, **kwargs):
+        if str(kwargs.get("name", "")).startswith("intel:"):
             raise RuntimeError("sdk hiccup")
         return real_start(parent, **kwargs)
 
-    monkeypatch.setattr(lfe, "_start_obs", _forge_spans_fail)
+    monkeypatch.setattr(lfe, "_start_obs", _intel_spans_fail)
     lfe.LangfuseEmitter(sd).flush_session()
-    assert forge_steps_path(sd).relative_to(sd).as_posix() not in lfe.read_receipt(sd)["rows_sent"]
+    assert specialist_intel_path(sd).relative_to(sd).as_posix() not in lfe.read_receipt(sd)["rows_sent"]
 
     monkeypatch.setattr(lfe, "_start_obs", real_start)
     lfe._REGISTRY.clear()
     second = _FakeClient()
     _install_fake_sdk(monkeypatch, second)
     lfe.LangfuseEmitter(sd).flush_session()
-    assert second.span_named("forge:iter:1") is not None
+    assert second.span_named("intel:tool1") is not None
 
 
 def test_one_shot_push_is_claimed_across_processes(tmp_path, monkeypatch):
@@ -1092,7 +1092,7 @@ def test_flush_session_is_idempotent_no_duplicate_reemit(tmp_path, monkeypatch):
 
 def test_a_later_flush_ships_what_was_recorded_after_the_close_flush(tmp_path, monkeypatch):
     """CLOSE flushes from inside the run, so the shutdown flush must push every row recorded after it."""
-    from hyperloom.inference_optimizer.session.session_paths import forge_steps_path
+    from hyperloom.inference_optimizer.session.session_paths import specialist_intel_path
 
     _enable_env(monkeypatch)
     client = _FakeClient()
@@ -1104,12 +1104,12 @@ def test_a_later_flush_ships_what_was_recorded_after_the_close_flush(tmp_path, m
     assert em._flushed is True
 
     em.record_llm_call(_llm_row(phase="CLOSE", call_id="late"))
-    _append_jsonl(forge_steps_path(sd), _forge_iteration(1))
+    _append_jsonl(specialist_intel_path(sd), _intel_row(1))
     _append_jsonl(sd / "reports" / "trace" / "decision_trace.jsonl", _kernel_decision("k1"))
     em.flush_session()
 
     assert [g.kwargs["metadata"]["phase"] for g in client.generations] == ["KERNEL_AGENT", "CLOSE"]
-    assert client.span_named("forge:iter:1") is not None
+    assert client.span_named("intel:tool1") is not None
     assert _decision_task_ids(client) == ["k1"]
     # The SDK warns on ending a span twice, so a repeat flush ends only the spans opened since the last one.
     assert [s.end_calls for s in client.spans] == [1] * len(client.spans)
@@ -1488,58 +1488,6 @@ def test_flush_backfills_specialist_intel(tmp_path, monkeypatch):
     assert client.span_named("agent:specialist") is not None
     persisted = lfe.read_receipt(sd)
     assert persisted["counts"]["specialist_intel_read"] == 2
-
-
-def test_flush_backfills_forge_steps(tmp_path, monkeypatch):
-    _enable_env(monkeypatch)
-    client = _FakeClient()
-    _install_fake_sdk(monkeypatch, client)
-    sd = _seed_trace_dir(tmp_path)
-    from hyperloom.inference_optimizer.session.session_paths import forge_steps_path
-
-    steps = forge_steps_path(sd)
-    steps.parent.mkdir(parents=True, exist_ok=True)
-    steps.write_text(
-        "\n".join(
-            json.dumps(r)
-            for r in [
-                {
-                    "ts": "2026-06-09T15:14:54Z",
-                    "kind": "iteration",
-                    "kernel_id": "k1",
-                    "iteration": 1,
-                    "decision": "KEEP",
-                    "wall_ms": 88.1,
-                },
-                {
-                    "ts": "2026-06-09T15:14:55Z",
-                    "kind": "iteration",
-                    "kernel_id": "k1",
-                    "iteration": 2,
-                    "decision": "REVERT",
-                    "wall_ms": 90.0,
-                },
-                {
-                    "ts": "2026-06-09T15:14:56Z",
-                    "kind": "summary",
-                    "kernel_id": "k1",
-                    "iterations": 2,
-                    "kept": 1,
-                    "termination_reason": "plateaued",
-                },
-            ]
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-    em = lfe.LangfuseEmitter(sd)
-    em.flush_session()
-    assert client.span_named("forge:iter:1") is not None
-    assert client.span_named("forge:iter:2") is not None
-    assert client.span_named("forge:summary") is not None
-    assert client.span_named("agent:forge") is not None
-    persisted = lfe.read_receipt(sd)
-    assert persisted["counts"]["forge_steps_read"] == 3
 
 
 def test_flush_backfills_gemm_tuning(tmp_path, monkeypatch):

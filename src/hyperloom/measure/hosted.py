@@ -30,7 +30,7 @@ from typing import Any, Protocol, runtime_checkable
 
 from hyperloom.contracts.measurement import AccuracyValue, FailureClass, SandboxFacts
 from hyperloom.measure import bundle as bundle_mod
-from hyperloom.measure.archive import ArchiveError, ResultArchive
+from hyperloom.measure.archive import MANIFEST_NAME as ARCHIVED_MANIFEST, ArchiveError, ResultArchive
 from hyperloom.measure.bundle import (
     BundleExpectation,
     MaterializeError,
@@ -49,7 +49,7 @@ from hyperloom.measure.failures import (
     FailureEvidence,
     classify_test_failure,
 )
-from hyperloom.measure.hosted_copy import DownloadIncomplete, copy_listed
+from hyperloom.measure.hosted_copy import DOWNLOAD_BUDGET_SEC, DownloadIncomplete, copy_listed
 from hyperloom.measure.hosted_live import LiveOutputs, finite_number
 from hyperloom.measure.hosted_logs import SeenProgress, save_runner_files, write_progress
 from hyperloom.measure.hosted_log import (
@@ -69,7 +69,7 @@ from hyperloom.measure.jit.prune import note_used
 from hyperloom.measure.jit import serve as jit_serve
 from hyperloom.measure.jit.publish import PublishTally, publish_contributions
 from hyperloom.measure.jit.store import DirJitStore
-from hyperloom.measure.manifest import ResultManifest
+from hyperloom.measure.manifest import JitCacheFacts, ResultManifest
 from hyperloom.measure.phases import ACQUIRED, LANDED, RUNNER_DONE, HostTimeline
 from hyperloom.measure.boot_watch import HUNG_BEFORE_READY, PRE_READY_SILENCE_SEC, PreReadySilence
 from hyperloom.measure.runner.rounds import ROUNDS_FILE, WARMUP_DIR
@@ -332,11 +332,9 @@ class HostedMeasurementBackend:
     # -- lifecycle ----------------------------------------------------------------------------------------------
 
     def start(self) -> None:
-        """Check what is known before any test (runner templates, an archive); refuse on a miss."""
+        """Check that the runner templates are known before any test; refuse on a miss."""
         if not self._config.runner_templates:
             raise HostedStartError("no runner template list: set the host information or runner_templates")
-        if self._config.archive is None:
-            raise HostedStartError("no result archive: set the host information or archive_dir")
         self._journal = MeasurementJournal(self._config.hosted_dir)
 
     def end_leftovers(self) -> list[str]:
@@ -368,7 +366,33 @@ class HostedMeasurementBackend:
         self._stops.close()
         self._pool.close()
         if self._config.jit_store is not None:
-            self._jit_tally.warn_if_never_hit(self._config.jit_store)
+            self._jit_tally.warn_if_never_hit(self._config.jit_store, self._archived_jit_facts)
+
+    def _archived_jit_facts(self) -> list[JitCacheFacts]:
+        """The cache block of every result the session's journal accepted, read from its archived manifest: the results
+        of every process of the session, not only this one's, whatever store each process served (a manifest does not
+        name the store). A result whose manifest cannot be read, or that states no cache block, is left out; a journal
+        that cannot be read judges nothing, so the close goes on. Called only after this process published, which a
+        started backend did."""
+        try:
+            records = self.journal.records()
+        except (JournalCorrupt, OSError) as exc:
+            log.warning(
+                "jit cache: the journal cannot be read (%s); the session's archived results are not judged",
+                type(exc).__name__,
+            )
+            return []
+        accepted = {(record.request_id, record.extra["manifest_sha256"]) for record in records if _accepts(record)}
+        found = []
+        for request_id, sha256 in sorted(accepted):
+            try:
+                raw = (self._config.archive.bundle_path(request_id, sha256) / ARCHIVED_MANIFEST).read_bytes()
+                facts = ResultManifest.from_bytes(raw).jit_cache
+            except (ArchiveError, OSError, ValueError):
+                continue
+            if facts is not None:
+                found.append(facts)
+        return found
 
     @property
     def pool(self) -> SandboxPool:
@@ -737,7 +761,7 @@ class HostedMeasurementBackend:
             published = publish_contributions(store, _handle(attempt.runner), facts, scratch)
         except OSError as exc:
             log.warning("jit cache: nothing was published (%s)", type(exc).__name__)
-        self._jit_tally.note(facts, published)
+        self._jit_tally.note(published)
         for kind in facts.kinds:  # the keys this test read or filled are in use: pruning keeps them
             note_used(store, kind.kind, kind.key)
 
@@ -754,6 +778,7 @@ class HostedMeasurementBackend:
         (staging / "manifest.json").write_bytes(manifest_raw)
         (staging / "manifest.sig").write_bytes(signature)
         listed = self._signed_file_list(manifest_raw, signature, public_key, attempt.spec)
+        self._keep_alive_for_download(attempt)
         for entry in listed.files:
             target = staging / entry.path
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -770,6 +795,22 @@ class HostedMeasurementBackend:
             ),
             max_total_bytes=attempt.spec.outputs.max_total_bytes,
         )
+
+    def _keep_alive_for_download(self, attempt: _Attempt) -> None:
+        """Give the sandbox the time the download may take before the files are copied out of it.
+
+        A test that ended near its timeout leaves its sandbox only part of the slack, and re-copies of a cut file
+        (:func:`~hyperloom.measure.hosted_copy.copy_listed`) may take up to their budget. The lifetime is restarted to
+        that budget plus the slack, and never shortened: no less than what the sandbox could still have left (counted
+        from this attempt's start, which came after the sandbox's creation). Best effort: a refused extension is logged
+        and the download goes on in the lifetime the sandbox has.
+        """
+        left = attempt.started_unix + attempt.call.timeout_sec + self._config.timeout_slack_sec - self._clock()
+        lifetime = int(max(DOWNLOAD_BUDGET_SEC + self._config.timeout_slack_sec, left))
+        try:
+            _handle(attempt.runner).set_timeout(lifetime)
+        except SandboxError as exc:
+            log.warning("%s: the sandbox lifetime was not extended for the download (%s)", attempt.request_id, exc)
 
     @staticmethod
     def _signed_file_list(
@@ -881,8 +922,7 @@ class HostedMeasurementBackend:
             record
             for record in self.journal.records()
             if record.request_id == request_id
-            and record.state == STATE_FINISHED
-            and record.extra.get("verified") is True
+            and _accepts(record)
             and record.extra.get("manifest_sha256") == manifest_sha256
         ]
         if not found:
@@ -983,6 +1023,15 @@ def _blob_refs(spec: MeasurementSpec) -> set[str]:
     refs = [attachment.blob for attachment in spec.attachments]
     refs.extend(entry.blob for root in spec.environment.roots for entry in root.entries if entry.blob)
     return set(refs)
+
+
+def _accepts(record: Record) -> bool:
+    """Whether a journal line is the acceptance of a verified result (it names the archived bundle's manifest hash)."""
+    return (
+        record.state == STATE_FINISHED
+        and record.extra.get("verified") is True
+        and isinstance(record.extra.get("manifest_sha256"), str)
+    )
 
 
 def _handle(runner: RunnerSandbox) -> Sandbox:

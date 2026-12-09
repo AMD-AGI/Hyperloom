@@ -13,7 +13,6 @@ from typing import Any
 
 import pytest
 
-from hyperloom_common.env import EnvValueError
 from hyperloom.orchestrator.actions.executors import TargetAnalysisExecutor
 from hyperloom.orchestrator.actions.executors import target_analysis as ta
 from hyperloom.orchestrator.state.task_registry import Task
@@ -137,10 +136,9 @@ async def test_no_inferencex_data_graceful(session_dir, monkeypatch):
 @pytest.mark.asyncio
 async def test_model_mapping_miss_writes_skipped(session_dir, monkeypatch):
     """Unknown model → skipped without any HTTP traffic."""
-    # URL points at a hang-if-hit port; mapping miss must short-circuit before any fetch
-    monkeypatch.setenv("INFERENCEX_BASE_URL", "http://127.0.0.1:1")
-    monkeypatch.setenv("INFERENCEX_TIMEOUT_SEC", "5.0")
-    monkeypatch.setenv("INFERENCEX_MAX_ATTEMPTS", "1")
+    from hyperloom.inference_optimizer.baseline_comparison import inferencex_client
+
+    monkeypatch.setattr(inferencex_client, "_fetch_raw", lambda _url: pytest.fail("a mapping miss must not fetch"))
 
     executor = TargetAnalysisExecutor(compare_against_gpu="b300")
     result = await executor(
@@ -344,16 +342,9 @@ async def test_agentx_executor_uses_persisted_model_and_precision(session_dir, m
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("source", ["params", "environment"])
-async def test_agentx_explicit_precision_override_wins_over_stale_state(session_dir, monkeypatch, source):
+async def test_agentx_explicit_precision_override_wins_over_stale_state(session_dir, monkeypatch):
     monkeypatch.delenv("HYPERLOOM_BENCHMARK_CONFIG", raising=False)
-    monkeypatch.delenv("PRECISION", raising=False)
-    params = {"model_path": "GLM-5.2"}
-    if source == "params":
-        params["precision"] = "bf16"
-    else:
-        monkeypatch.setenv("PRECISION", "bf16")
-    ctx = _ctx(session_dir, params)
+    ctx = _ctx(session_dir, {"model_path": "GLM-5.2", "precision": "bf16"})
     ctx.extra["shared_state"] = SimpleNamespace(benchmark_mode="agentx", precision="fp8")
     captured = []
 
@@ -418,10 +409,6 @@ async def test_agentx_state_to_external_reference_and_final_report(session_dir, 
     monkeypatch.delenv("HYPERLOOM_BENCHMARK_CONFIG", raising=False)
     monkeypatch.delenv("HYPERLOOM_PERF_METRIC", raising=False)
     monkeypatch.delenv("AGENTX_NONCANONICAL_REASONS", raising=False)
-    # An ambient PRECISION deliberately outranks the session's own, so this test has to clear it to read the state
-    # it sets below. The CLI exports PRECISION straight into os.environ, where monkeypatch cannot undo it, so it
-    # arrives here from whichever earlier test in this process ran the CLI.
-    monkeypatch.delenv("PRECISION", raising=False)
     state = SharedState(
         session_id=session_dir.name,
         benchmark_mode="agentx",
@@ -504,17 +491,21 @@ async def test_agentx_state_to_external_reference_and_final_report(session_dir, 
 # env helpers
 
 
-class TestRequestShapeFromEnv:
-    """``ISL`` / ``OSL`` reach the analysis through the canonical reader."""
+@pytest.mark.asyncio
+async def test_the_request_shape_is_the_sessions_not_the_shells(monkeypatch, session_dir):
+    monkeypatch.setenv("ISL", "30s")
+    monkeypatch.setenv("OSL", "1")
+    ctx = _ctx(session_dir, {"model_path": "GLM-5.2"})
+    ctx.extra["shared_state"] = SimpleNamespace(benchmark_mode="", precision="fp8", isl=2048, osl=512)
+    captured = []
 
-    @pytest.mark.parametrize("name", ["ISL", "OSL"])
-    async def test_an_unreadable_request_shape_does_not_analyse_the_wrong_workload(
-        self, monkeypatch, session_dir, name
-    ):
-        """It used to become 0, which is a shape no benchmark was ever run at."""
-        monkeypatch.setenv(name, "30s")
-        with pytest.raises(EnvValueError, match=name):
-            await TargetAnalysisExecutor(compare_against_gpu="b300")(_ctx(session_dir, {"model_path": "GLM-5.2"}))
+    def analyze(**kwargs):
+        captured.append(kwargs)
+        return _DummySummary()
+
+    monkeypatch.setattr(ta, "analyze", analyze)
+    await TargetAnalysisExecutor(compare_against_gpu="b300")(ctx)
+    assert (captured[0]["request"].isl, captured[0]["request"].osl) == (2048, 512)
 
 
 class _DummySummary:

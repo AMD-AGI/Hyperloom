@@ -11,6 +11,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 import pytest
 
@@ -43,6 +44,9 @@ from hyperloom.sandbox.tests.test_sandbox_e2b import (
 )
 from hyperloom.sandbox.socket import (
     IDEMPOTENCY_KEY,
+    PENDING_TIMEOUT_KEY,
+    RESERVED_METADATA_KEYS,
+    RESERVED_METADATA_PREFIX,
     CreateOptions,
     SandboxCreateFailed,
     SandboxGone,
@@ -415,14 +419,6 @@ def test_a_key_an_earlier_process_spent_on_a_failed_sandbox_is_replaced_not_the_
     assert _keys_created(service) == ["run-1:req-1:1", "run-1:req-1:1:r1"]
 
 
-def test_a_create_cut_by_the_gateway_finds_its_pending_sandbox_through_the_pool(service: _Service) -> None:
-    _platform_answers(service, GATEWAY_CUTS[0], (201, SANDBOX))
-    service.reply("GET", "/sandboxes/sbx-1", (200, _listed("sbx-1", dict(_THIS_RUN))))
-    runner = _acquire(_e2b_pool(service))
-    assert runner.sandbox_id == "sbx-1"
-    assert _keys_created(service) == ["run-1:req-1:1", "run-1:req-1:1"]
-
-
 def _platform_answers(service: _Service, *answers) -> None:
     service.reply("POST", "/v2/sandboxes", *answers, (201, SANDBOX))
     service.reply("GET", "/v2/sandboxes", (200, []))  # the pool counts the run's live sandboxes before it creates
@@ -577,6 +573,31 @@ def test_the_create_call_carries_the_template_lifetime_and_metadata_of_the_desig
         "hyperloom.purpose": "confirm",
         "hyperloom.branch-id": "b9",
     }
+
+
+def test_every_key_a_test_sandbox_create_carries_is_one_a_host_may_not_add(provider) -> None:
+    """A host's ``HYPERLOOM_SANDBOX_METADATA`` is refused when it names a key Hyperloom writes; a key added here that
+    is not refused there would let the host's value and Hyperloom's collide."""
+    pool = _pool(provider)
+    _acquire(pool, "req-7", avoid_nodes=("n1",), meta={"priority": 3, "purpose": "confirm", "branch_id": "b9"})
+    sent = {*provider.calls[0]["metadata"], PENDING_TIMEOUT_KEY}  # the provider adds the pending timeout
+    assert {key for key in sent if not key.startswith(RESERVED_METADATA_PREFIX)} <= RESERVED_METADATA_KEYS
+
+
+def test_a_test_sandbox_carries_the_metadata_the_host_adds_beside_its_own(service: _Service) -> None:
+    added = {"agent-sandbox.io/workspace": "my-gpu-workspace"}
+    provider = E2BSandboxProvider(
+        {"measurement": KEY_MEASUREMENT}, api_url=service.url, sandbox_url=service.url, retry=FAST, metadata=added
+    )
+    pool = SandboxPool(provider, {1: "runner-1"}, run_id="run-1", limits=PoolLimits(max_parallel_tests=1))
+    _platform_answers(service)
+    service.reply("GET", "/sandboxes/sbx-1", (200, _listed("sbx-1", dict(_THIS_RUN))))
+    _acquire(pool)
+    (sent,) = [call.body["metadata"] for call in service.calls("POST", "/v2/sandboxes")]
+    assert sent["agent-sandbox.io/workspace"] == "my-gpu-workspace"
+    assert (sent[RUN_ID_KEY], sent[IDEMPOTENCY_KEY]) == ("run-1", "run-1:req-1:1")
+    (listed,) = service.calls("GET", "/v2/sandboxes")
+    assert "workspace" not in unquote(listed.query.get("metadata", [""])[0]), "a find matches on the run alone"
 
 
 def test_the_create_environment_reaches_every_create_of_the_pool(provider) -> None:

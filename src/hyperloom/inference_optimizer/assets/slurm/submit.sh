@@ -17,14 +17,16 @@
 #       --gpu-type <TYPE>           override the optimizer --gpu-type for all jobs
 #                                   (lowercase, e.g. mi355x)
 #       --shared-mount <path>       shared FS bind-mounted into the container
-#                                   (default: /path; on vultr use /mnt/vast)
+#                                   (required unless HL_SHARED_MOUNT is
+#                                   exported; on vultr use /mnt/vast)
 #       --source-dir <path>         existing Hyperloom checkout to use instead of
 #                                   cloning (e.g. /mnt/vast/hyperloom)
 #       --data-root <path>          artifact root (default: <shared-mount>/hyperloom-slurm)
 #       --model-base <path>         local model store; the model dir is resolved
 #                                   as <model-base>/<basename repo_id> when it
 #                                   exists, else the tsv repo_id (HF id) is used.
-#                                   remember to bind-mount it via HL_EXTRA_MOUNTS.
+#                                   It must live under --shared-mount: that is
+#                                   the only host path mounted into the container.
 #       --dry-run                   print the sbatch command, do not submit
 #   -h, --help                      show this help
 #

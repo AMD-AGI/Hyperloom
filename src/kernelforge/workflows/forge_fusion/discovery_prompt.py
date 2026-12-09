@@ -135,7 +135,7 @@ def render_fusion_hints(hints: Sequence[dict[str, Any]]) -> str:
         return ""
     lines = [
         "## External profiler hints (advisory)",
-        "Another profiler (e.g. TraceLens) flagged these unfused kernel runs, largest projected saving first. Long",
+        "Another profiler flagged these unfused kernel runs, largest projected saving first. Long",
         "kernel names may be truncated with `...`. They are leads, not answers: propose a chain only where the",
         "trace evidence above and the source confirm it.",
     ]

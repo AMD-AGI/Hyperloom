@@ -30,7 +30,6 @@ STATE_KEYS = (
     "gpu_type",
     "tp",
     "ep",
-    "nodes",
     "conc",
     "isl",
     "osl",

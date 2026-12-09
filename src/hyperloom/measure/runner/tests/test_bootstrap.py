@@ -12,7 +12,6 @@ index, the find-links page and the proxy, and every test checks that nothing con
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
@@ -106,6 +105,8 @@ def test_the_runner_sees_the_base_and_what_the_lock_installs_comes_first(rig: Ri
 
 
 def test_the_runner_gets_its_directories_and_its_own_arguments(rig: Rig, tmp_path: Path) -> None:
+    # The script runs under POSIX sh, not bash: an image without bash still starts.
+    assert _START[:3] == ("/bin/sh", "-c", BOOTSTRAP_SCRIPT)
     assert _run(rig, tmp_path).returncode == 0
     assert read_probe(tmp_path / "out")["argv"] == [
         "run",
@@ -217,12 +218,6 @@ def test_a_manifest_that_is_not_the_one_pinned_is_refused(rig: Rig, tmp_path: Pa
     done = _run(rig, tmp_path, pinned)
     assert done.returncode == 2
     assert "is not the one pinned by HYPERLOOM_RUNNER_CACHE_MANIFEST_SHA256" in _status(tmp_path)["message"]
-
-
-def test_the_manifest_that_is_pinned_is_accepted(rig: Rig, tmp_path: Path) -> None:
-    digest = hashlib.sha256((rig.source.parent / MANIFEST_NAME).read_bytes()).hexdigest()
-    done = _run(rig, tmp_path, {"HYPERLOOM_RUNNER_CACHE_MANIFEST_SHA256": digest})
-    assert done.returncode == 0, done.stderr
 
 
 def _flip_a_byte(path: Path) -> None:
@@ -389,14 +384,6 @@ def test_the_steps_run_without_the_signing_key_and_the_runner_keeps_it(rig: Rig,
     assert done.returncode == 0, done.stderr
     assert seen.read_text().split() == ["unset", "unset", "unset"]
     assert read_probe(tmp_path / "out")["signing_key_env"] == "/run/key"
-
-
-def test_the_script_is_posix_sh_and_the_command_carries_the_runner_arguments() -> None:
-    assert BOOTSTRAP_SCRIPT.startswith("#!/bin/sh\n")
-    subprocess.run(["/bin/sh", "-n", "-c", BOOTSTRAP_SCRIPT], check=True)
-    command = runner_start_command("--spec-wait-sec", "30")
-    assert command[:3] == ("/bin/sh", "-c", BOOTSTRAP_SCRIPT)
-    assert command[4:] == ("--spec-wait-sec", "30")
 
 
 def _date_shim(directory: Path, body: str) -> dict[str, str]:

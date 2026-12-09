@@ -69,10 +69,9 @@ def test_every_deferred_import_of_the_package_names_something_that_exists() -> N
 def test_the_scan_names_an_import_whose_name_is_gone(tmp_path: Path) -> None:
     stale = tmp_path / "stale.py"
     stale.write_text(
-        "def run():\n    from hyperloom.orchestrator.trace_analysis.tracelens_analysis import no_such_name\n",
+        "def run():\n    from hyperloom.orchestrator.trace_analysis.hl_trace.digest import no_such_name\n",
         encoding="utf-8",
     )
     assert _unresolved(stale) == [
-        "stale.py:2 imports no_such_name from hyperloom.orchestrator.trace_analysis.tracelens_analysis, "
-        "which has no such name"
+        "stale.py:2 imports no_such_name from hyperloom.orchestrator.trace_analysis.hl_trace.digest, which has no such name"
     ]

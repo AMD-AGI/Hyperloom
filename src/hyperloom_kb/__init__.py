@@ -145,12 +145,6 @@ from hyperloom_kb.storage import (
     canonical_experience_bytes,
     experience_content_hash,
 )
-from hyperloom_kb.sync import (
-    GLOBAL_TOKEN_ENV,
-    GLOBAL_URL_ENV,
-    SyncUnavailable,
-    global_config_from_env,
-)
 
 __all__ = [
     "CATEGORIES",
@@ -184,8 +178,6 @@ __all__ = [
     "FilePath",
     "FileRef",
     "FileStore",
-    "GLOBAL_TOKEN_ENV",
-    "GLOBAL_URL_ENV",
     "GatewayPlannerBackend",
     "GroupCandidate",
     "HTTPServiceConfig",
@@ -261,7 +253,6 @@ __all__ = [
     "SessionValue",
     "StorageContractError",
     "StoredExperience",
-    "SyncUnavailable",
     "UnsupportedSchemaVersion",
     "ViewUnavailable",
     "WeightedGroupResult",
@@ -276,7 +267,6 @@ __all__ = [
     "experience_content_hash",
     "experience_kb_from_env",
     "file_ref",
-    "global_config_from_env",
     "is_loopback",
     "load_declaration",
     "render_complete_experience",

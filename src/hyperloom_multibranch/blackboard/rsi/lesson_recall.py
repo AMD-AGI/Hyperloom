@@ -49,6 +49,7 @@ from hyperloom_multibranch.blackboard.learning_search import (
     kinship,
     note_lines,
     note_score,
+    notes_within,
     query_family,
     render_session_learning,
     session_scored,
@@ -141,6 +142,21 @@ def _named_again(found: Notes, seen: frozenset[str]) -> Notes:
             named = f"- {SHOWN_BEFORE} {_gist(item.content)} [{item.experience_id}]"
         lines.append(named)
     return dataclasses.replace(found, lines=tuple(lines))
+
+
+def _within(found: Notes, room: int) -> Notes:
+    """The notes of ``found`` that fit ``room`` characters (:func:`notes_within`)."""
+
+    here, past = iter(found.here), iter(found.past)
+    items = [next(here) if mine else next(past) for mine in found.mine]
+    kept = notes_within(found.lines, room)
+    chosen = [items[index] for index in kept]
+    return Notes(
+        tuple(found.lines[index] for index in kept),
+        tuple(item for item in chosen if isinstance(item, LearningRecord)),
+        tuple(item for item in chosen if isinstance(item, PastLearning)),
+        tuple(found.mine[index] for index in kept),
+    )
 
 
 class LessonRecall(LearningRecall):
@@ -257,16 +273,18 @@ class LessonRecall(LearningRecall):
         return note_lines(found.lines)
 
     async def about(
-        self, snapshot: BlackboardSnapshot, query: str, *, branch: str, family: Family | None = None
+        self, snapshot: BlackboardSnapshot, query: str, *, branch: str, room: int, family: Family | None = None
     ) -> list[str]:
         """The :data:`~hyperloom_multibranch.blackboard.learning_search.NOTES` notes about a claimed direction, in one
-        list, as one retrieval of the log; a lesson this launch of the branch was shown already by its gist alone. A
-        claim reads no Experience KB: each read is planned by an LLM."""
+        list, those that fit ``room``, as one retrieval of the log; a lesson this launch of the branch was shown
+        already by its gist alone, and one left out for room is neither logged nor shown. A claim reads no Experience
+        KB: each read is planned by an LLM."""
 
         found = await asyncio.to_thread(self._pooled, snapshot, query, NOTES, family)
         with self._lock:
             seen = frozenset(self._shown.get(branch, ()))
-        return self._logged(snapshot, Retrieval(branch, RetrievalSource.CLAIM, query), _named_again(found, seen))
+        fitted = _within(_named_again(found, seen), room)
+        return self._logged(snapshot, Retrieval(branch, RetrievalSource.CLAIM, query), fitted)
 
     async def lines(self, snapshot: BlackboardSnapshot, query: str, *, limit: int, branch: str = "") -> list[str]:
         """The ``limit`` notes that bear on ``query``, the family it names first, in one list."""

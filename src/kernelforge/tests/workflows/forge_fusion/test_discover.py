@@ -738,13 +738,6 @@ class TestDiscoverRecipes:
             )
             return captured["prompt"]
 
-        monkeypatch.delenv("FORGE_MAX_FUSIONS", raising=False)
-        assert "identify up to 4 CONTIGUOUS op chains" in run()
-
-        monkeypatch.setenv("FORGE_MAX_FUSIONS", "6")
-        assert "identify up to 6 CONTIGUOUS op chains" in run()
-
-        monkeypatch.setenv("FORGE_MAX_FUSIONS", "not-a-number")
         assert "identify up to 4 CONTIGUOUS op chains" in run()
 
     def test_non_candidate_skips_llm(self, tmp_path):

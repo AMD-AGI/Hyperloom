@@ -16,10 +16,9 @@ from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, publish_card
 
 
 @pytest.fixture(autouse=True)
-def _session_card(monkeypatch, tmp_path_factory):
-    """The session's card is an MI325X that TraceLens has measured no peak for."""
+def _session_card(monkeypatch):
+    """The session's card is an MI325X."""
     publish_card(monkeypatch, MI325X_CARD)
-    monkeypatch.setenv("TRACELENS_ROOT", str(tmp_path_factory.mktemp("tracelens")))
 
 
 def _model(tmp_path: Path, *, transformer: dict | None = None, vae: dict | None = None) -> str:
@@ -180,7 +179,7 @@ def _diffusion_compute_img_per_sec(
     *, card, num_gpus, precision_tag, dit_params, latent_tokens, num_layers, hidden_size, num_steps
 ):
     return rc.compute_diffusion_compute_img_per_sec(
-        rc.ComputeTarget(card=card, platform="mi325x", num_gpus=num_gpus, precision_tag=precision_tag),
+        rc.ComputeTarget(card=card, num_gpus=num_gpus, precision_tag=precision_tag),
         rc.DitGeometry(params=dit_params, latent_tokens=latent_tokens, num_layers=num_layers, hidden_size=hidden_size),
         num_steps=num_steps,
     )

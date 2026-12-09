@@ -23,21 +23,17 @@ from typing import Any
 
 import yaml
 
-from hyperloom_common.env import env_bool
 from hyperloom_common.gpu_card import GpuCard
 from hyperloom.common.benchmark_config import BenchmarkPoint, BenchmarkPointError
 from hyperloom.common.outside_facts import ENV_TP
 from hyperloom.contracts.measurement import AttachmentRef
-from hyperloom.common.env_safety import (
-    filter_untrusted_env_mapping,
-    is_allowed_variant_env_key,
-    is_credential_name,
-)
+from hyperloom.common.env_safety import filter_untrusted_env_mapping, is_allowed_variant_env_key
+from hyperloom_common.credential_names import is_credential_env_name
 from hyperloom.measure.compile import BlobError
 from hyperloom.measure.docs import DocumentError, canonical_json
 from hyperloom.measure.spec import DEFAULT_MAX_TOTAL_BYTES, PLATFORM_ENV_NAMES, SPEC_SCHEMA, MeasurementSpec
 from hyperloom.measure.socket import TestCall
-from inference_suite.contracts import BaseLaunch
+from inference_suite.contracts import BaseLaunch, SourceKind
 
 __all__ = [
     "MAX_ATTACHMENT_BYTES",
@@ -60,9 +56,6 @@ PROCESS_ENV_WHITELIST = (
     "HYPERLOOM_AGENTIC_BACKEND",
     "HYPERLOOM_PERF_METRIC",
     "HYPERLOOM_PERF_NOISE_PCT",
-    "INFERENCE_OPTIMIZER_RUN_GRID_WARMUP",
-    "INFERENCE_OPTIMIZER_SERVER_ARGS",
-    "INFERENCE_OPTIMIZER_EXTRA_ENV",
 )
 #: What a request's attachments may hold in all, as blobs, and what one directory attachment may expand to.
 _MIB = 1024 * 1024
@@ -138,7 +131,7 @@ def _process_env(call: TestCall, ctx: SpecContext) -> dict[str, str]:
     source = os.environ if ctx.process_environ is None else ctx.process_environ
     env = {name: source[name] for name in PROCESS_ENV_WHITELIST if name in source}
     allowed, dropped = filter_untrusted_env_mapping(call.env_overrides, allow_predicate=is_allowed_variant_env_key)
-    secret = sorted(name for name in allowed if is_credential_name(name))
+    secret = sorted(name for name in allowed if is_credential_env_name(name))
     if dropped or secret:
         raise SpecRefused("env_override_refused", f"env_overrides may not set {sorted(dropped) + secret}")
     env.update(allowed)
@@ -158,9 +151,7 @@ def _warmup_rounds(call: TestCall, first: BenchmarkPoint) -> int:
     if first.measured_once:
         return 0
     configured = call.rounds.warmup_rounds
-    if configured is not None:
-        return int(configured)
-    return 1 if env_bool("INFERENCE_OPTIMIZER_RUN_GRID_WARMUP", default=True) else 0
+    return 1 if configured is None else int(configured)
 
 
 # -- attachments -----------------------------------------------------------------------------------------------------
@@ -284,23 +275,26 @@ def _hardware_section(ctx: SpecContext, gpus: int) -> dict[str, Any]:
 
 def _tools_section(call: TestCall) -> dict[str, Any]:
     """The application's staging as its normalised manifest and that manifest's sha256, which the runner compares with
-    its own, and the InferenceX commit the carried base's client is pinned at."""
+    its own, and the InferenceX commit the carried base's client, or else the staging, is pinned at."""
     staging = call.session_facts.staging if call.session_facts else None
     if staging is None:
         raise SpecRefused("tools_unknown", "the test carries no inference_suite staging")
+    client = _frozen_base(call).client
     return {
         "inference_suite": {"staging": staging.sha256(), "normalised": staging.to_document()},
-        "inferencex": {"commit": _frozen_base(call).client.commit},
+        "inferencex": {"commit": staging.inferencex if client is None else client.commit},
     }
 
 
 def _frozen_base(call: TestCall) -> BaseLaunch:
+    """The session's frozen base; a scriptable one runs a script the staging ships, not a file of the host's."""
     base = call.session_facts.base_launch if call.session_facts else None
     if base is None:
         raise SpecRefused("base_launch_missing", f"a {SPEC_SCHEMA} sheet carries the session's frozen base launch")
-    if base.scriptable:
+    if base.scriptable and base.source.kind is not SourceKind.DEFAULT_TABLE:
         raise SpecRefused(
-            "base_launch_scriptable", f"a {SPEC_SCHEMA} sheet measures a server; {base.framework} runs a script"
+            "base_launch_operator_script",
+            f"a {SPEC_SCHEMA} sheet runs a script the staging ships; {base.script} is the operator's own",
         )
     return base
 

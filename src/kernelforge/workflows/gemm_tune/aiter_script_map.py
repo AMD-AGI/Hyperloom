@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import contextlib
-import os
 from pathlib import Path
 
 # Preference-ordered relative paths under csrc/.
@@ -36,10 +35,7 @@ TUNER_SCRIPT_PATTERNS: dict[str, tuple[str, ...]] = {
 
 
 def resolve_aiter_root() -> Path | None:
-    """Find aiter installation root (AITER_ROOT_DIR or package location)."""
-    root_env = os.environ.get("AITER_ROOT_DIR", "").strip()
-    if root_env and Path(root_env).is_dir():
-        return Path(root_env)
+    """Find the aiter source root (the dir holding ``csrc``) from the package location or a well-known path."""
     with contextlib.suppress(ImportError):
         import aiter
 

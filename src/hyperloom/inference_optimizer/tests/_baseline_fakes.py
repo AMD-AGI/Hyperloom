@@ -24,7 +24,6 @@ def write_sglang_yaml(path: Path, model: str = QWEN3_8B) -> Path:
             "profiler": {
                 "torch_profiler": {"enabled": False},
                 "system_profiler": {"enabled": False},
-                "tracelens": {"enabled": False},
             },
             "gpu_selection": {"auto": False},
         }

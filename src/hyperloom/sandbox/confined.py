@@ -3,10 +3,11 @@
 
 """A local test sandbox's processes in bubblewrap: what they write, what they read, and what they never see.
 
-A test's server runs a branch's patches. Where a provider is given a :class:`RunnerPlan` and names no account for a
-sandbox's processes (:class:`~hyperloom.sandbox.local.ProcessUsers`, the account tier), they run in bubblewrap where
-the chooser gives it (:func:`~hyperloom.common.agent_isolation.choose_test_isolation`), and as before where it does
-not, which is said once at WARNING; a hosted run refuses that instead. Each sandbox starts from an empty root: its
+A test's server runs a branch's patches. Every sandbox's processes run as the provider's own account; where a provider
+is given a :class:`RunnerPlan` (:attr:`~hyperloom.sandbox.local.ProcessUsers.plan`), bubblewrap is what keeps them
+apart from the app and from each other: they run in it where the chooser gives it
+(:func:`~hyperloom.common.agent_isolation.choose_test_isolation`), and as before where it does not, which is said once
+at WARNING; a hosted run refuses that instead. Each sandbox starts from an empty root: its
 ``fs/`` (the file API's ``/in``, ``/out`` and ``/work``) and a private ``/tmp`` and full-size ``/dev/shm`` are
 writable, and so is a sealed sandbox's own ``private/``, where its runner reads its signing key and then removes it
 (``measure.runner.run``) so that nothing it starts can sign; the toolchain of its launcher and command and the plan's
@@ -204,9 +205,8 @@ def _credential_locations(paths: Sequence[Path], env: Mapping[str, str], trees: 
 
 
 class SandboxConfiner:
-    """How a provider confines the sandboxes it names no account for: with ``isolation`` (bubblewrap, or unconfined
-    as before), by ``plan``; ``base`` is the provider's directory of sandboxes, ``python`` its launcher's
-    interpreter."""
+    """How a provider confines its sandboxes: with ``isolation`` (bubblewrap, or unconfined as before), by ``plan``;
+    ``base`` is the provider's directory of sandboxes, ``python`` its launcher's interpreter."""
 
     def __init__(self, isolation: BwrapIsolation | NoIsolation, plan: RunnerPlan, base: Path, python: str) -> None:
         self.isolation = isolation
@@ -302,7 +302,7 @@ class SandboxConfiner:
 
 
 def sandbox_confiner(plan: RunnerPlan, *, base: Path, python: str) -> SandboxConfiner:
-    """How a provider with ``plan`` confines the sandboxes it names no account for
+    """How a provider with ``plan`` confines its sandboxes
     (:func:`~hyperloom.common.agent_isolation.choose_test_isolation`); tests that will run unconfined are said once, at
     WARNING, with the reasons.
 
@@ -316,8 +316,8 @@ def sandbox_confiner(plan: RunnerPlan, *, base: Path, python: str) -> SandboxCon
 
 
 def local_test_isolation() -> tuple[str, tuple[str, ...]]:
-    """How a local test sandbox no account is named for is launched now, as a session's record names it, and why it is
-    not isolated: :data:`~hyperloom.common.agent_isolation.BWRAP`; :data:`~hyperloom.common.agent_isolation.NONE`
+    """How a local test sandbox is launched now, as a session's record names it, and why it is not isolated:
+    :data:`~hyperloom.common.agent_isolation.BWRAP`; :data:`~hyperloom.common.agent_isolation.NONE`
     (unconfined, as before) with the reasons of both tiers; or :data:`~hyperloom.common.agent_isolation.REFUSED` with
     them, in a hosted run where bubblewrap cannot sandbox a test. Never raises.
 

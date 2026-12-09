@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from unittest import mock
 
 from hyperloom.common.deadline import Deadline
 from hyperloom_common.git_safety import recorded_admin_dir, trusted_admin_dir, worktree_head
@@ -29,7 +30,7 @@ from .conftest import init_git_repo, make_fake_claude
 from hyperloom.orchestrator.specialists.tests._agent_fixtures import FORGES_ITS_GIT
 from hyperloom.orchestrator.specialists.tests.test_model_dirs import Models
 
-from hyperloom.common.visible_devices import GPU_MASK_ENV_NAMES
+from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 
 from hyperloom.measure.tests.bundle_factory import base_launch
 from hyperloom.orchestrator.specialists.runner import SpecialistRunner
@@ -55,6 +56,18 @@ from hyperloom.orchestrator.specialists.subprocess_types import SpecialistSpawn,
 from hyperloom.orchestrator.specialists import subprocess_harvest
 from hyperloom.orchestrator.loop.sub_agent_runner import RunnerContext
 from hyperloom.orchestrator.state.task_registry import Task
+
+
+def test_a_specialist_s_rebench_resolves_the_session_s_baseline_from_its_environment(monkeypatch):
+    """The rebench helper a GPU specialist runs renders the session's framework from the env the specialist gets."""
+    from hyperloom.orchestrator.actions.executors.workload._workload_envs import default_baseline_config
+
+    monkeypatch.setenv("FRAMEWORK", "vllm")
+    monkeypatch.delenv("INFERENCE_OPTIMIZER_BENCHMARK_CONFIG", raising=False)
+    specialist = _build_specialist_env()
+
+    with mock.patch.dict(os.environ, specialist, clear=True):
+        assert default_baseline_config().name == "baseline_vllm.yaml"
 
 
 def test_build_specialist_env_inherits_provider_secrets_by_default(monkeypatch):
@@ -91,6 +104,16 @@ def test_build_specialist_env_forwards_hub_settings_but_not_the_hub_token(monkey
     env = _build_specialist_env()
     assert {name: env.get(name) for name in hub} == hub
     assert "HF_TOKEN" not in env
+
+
+def test_build_specialist_env_forwards_a_proxy_the_host_sets_only_in_lower_case(monkeypatch):
+    for name in ("HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("https_proxy", "http://proxy.example:3128")
+    monkeypatch.setenv("no_proxy", "localhost")
+    env = _build_specialist_env()
+    assert (env.get("https_proxy"), env.get("no_proxy")) == ("http://proxy.example:3128", "localhost")
+    assert "HTTPS_PROXY" not in env
 
 
 def test_build_specialist_env_forwards_the_session_card(monkeypatch):
@@ -507,8 +530,7 @@ async def test_subprocess_path_injects_allocated_gpu_env(
     result = await runner.run(ctx)
 
     assert result.status == "succeeded"
-    assert result.specialist_done["hip_visible"] == "2,3"
-    assert result.specialist_done["cuda_visible"] == "2,3"
+    assert result.specialist_done["hip_visible"] == "0,1"
     assert result.specialist_done["rocr_visible"] == "2,3"
     assert result.specialist_done["allocated_gpu_ids"] == [2, 3]
 
@@ -1395,7 +1417,13 @@ async def test_cpu_specialist_env_hides_all_gpus_and_uses_private_caches(tmp_pat
     env = await _spawn_env(tmp_path, monkeypatch, gpu_ids=())
     assert all(env[var] == "" for var in GPU_MASK_ENV_NAMES)
     cache_root = tmp_path / "ws" / ".cache"
-    for var in ("TRITON_CACHE_DIR", "TORCHINDUCTOR_CACHE_DIR", "AITER_JIT_DIR", "INFERENCE_OPTIMIZER_AITER_JIT_DIR"):
+    for var in (
+        "TRITON_CACHE_DIR",
+        "TORCHINDUCTOR_CACHE_DIR",
+        "AITER_JIT_DIR",
+        "INFERENCE_OPTIMIZER_AITER_JIT_DIR",
+        "FLYDSL_RUNTIME_CACHE_DIR",
+    ):
         assert Path(env[var]).parent == cache_root
 
 
@@ -1403,6 +1431,13 @@ async def test_gpu_specialist_env_keeps_its_cards_and_shared_caches(tmp_path, mo
     env = await _spawn_env(tmp_path, monkeypatch, gpu_ids=(0, 1))
     assert env["HIP_VISIBLE_DEVICES"] == env["ROCR_VISIBLE_DEVICES"] == "0,1"
     assert "TRITON_CACHE_DIR" not in env and "AITER_JIT_DIR" not in env
+
+
+async def test_a_gpu_specialist_on_a_card_other_than_0_sees_that_card(tmp_path, monkeypatch):
+    """ROCr exposes card 3 alone as device 0; a HIP mask naming 3 would index past it and leave no device."""
+    env = await _spawn_env(tmp_path, monkeypatch, gpu_ids=(3,))
+    assert env["ROCR_VISIBLE_DEVICES"] == "3"
+    assert env["HIP_VISIBLE_DEVICES"] == "0"
 
 
 async def _run_spawn(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **spawn_kwargs: Any) -> tuple[Any, list[dict]]:

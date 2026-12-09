@@ -58,15 +58,12 @@ async def _code_of(tmp_path: Path, repo: FakeRepo, change: RecipeDelta, **fields
     return None
 
 
-def test_the_online_tuning_code_is_a_documented_rejection_code() -> None:
-    assert ONLINE_TUNING_CODE in REJECTION_CODES
-
-
 async def test_the_test_that_was_measured_is_refused_and_the_reason_names_the_way_out(tmp_path: Path) -> None:
     rig = build(tmp_path)
     with pytest.raises(RequestRejected) as refused:
         await rig.toolbox.submit_test(req(change=_delta(**TUNING_ON)))
     assert refused.value.code == ONLINE_TUNING_CODE
+    assert ONLINE_TUNING_CODE in REJECTION_CODES
     for named in ("PYTORCH_TUNABLEOP_TUNING=0", "put_kernel_artifact", AITER_TABLE_ENV):
         assert named in refused.value.reason, named
     for tunableop_route in ("a TunableOp table", f"env {TUNABLEOP_ENV}", "PYTORCH_TUNABLEOP_ENABLED=1 and"):

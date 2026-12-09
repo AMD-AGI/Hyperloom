@@ -8,7 +8,8 @@ from __future__ import annotations
 import json
 import re
 import shlex
-from collections.abc import Sequence
+from collections.abc import Collection, Iterable, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from hyperloom_common.coerce import to_str_list
@@ -306,6 +307,34 @@ def canonical_flag_name(flag: str) -> str:
     return flag.lstrip("-").lower().replace("_", "-")
 
 
+# SGLang 1.0 rejects ``--disable-cuda-graph`` at argument parsing; the two flags below switch the graphs off.
+SGLANG_DISABLE_GRAPH_FLAGS = ("--disable-decode-cuda-graph", "--disable-prefill-cuda-graph")
+_SGLANG_LEGACY_DISABLE_GRAPH_FLAG = "--disable-cuda-graph"
+
+
+def sglang_graph_disabled(flags: Iterable[str]) -> bool:
+    """True when ``flags`` leave SGLang no cuda graph: the legacy flag, or both split flags."""
+    names = {canonical_flag_name(flag) for flag in flags}
+    if canonical_flag_name(_SGLANG_LEGACY_DISABLE_GRAPH_FLAG) in names:
+        return True
+    return {canonical_flag_name(flag) for flag in SGLANG_DISABLE_GRAPH_FLAGS} <= names
+
+
+# SGLang 1.0 rejects ``--enable-dp-attention`` at argument parsing; DP attention is ``--attn-dp-size <n>``.
+SGLANG_ATTENTION_DP_FLAGS = ("--attn-dp-size", "--attention-data-parallel-size")
+DP_ATTENTION_SWITCH = "--enable-dp-attention"
+_ATTENTION_DP_NAMES = frozenset(canonical_flag_name(flag) for flag in SGLANG_ATTENTION_DP_FLAGS)
+
+
+def attention_dp_size(occurrences: list[tuple[str, str]]) -> int | None:
+    """The attention data-parallel size ``occurrences`` set, as the last spelling gives it; ``None`` when they set none
+    or a value that is no count."""
+    value = last_alias_value(occurrences, _ATTENTION_DP_NAMES)
+    if value is None or not value.isdigit():
+        return None
+    return int(value)
+
+
 def flag_occurrences(server_args: str | None) -> list[tuple[str, str]]:
     """Every flag a composed launch spells, in order, as ``(name, value)``; ``""`` for a bare flag.
 
@@ -327,6 +356,47 @@ def argv_flag_occurrences(tokens: Sequence[str]) -> list[tuple[str, str]]:
             value = tokens[index + 1]
         occurrences.append((canonical_flag_name(name), value))
     return occurrences
+
+
+@dataclass(frozen=True)
+class OptionOccurrence:
+    """One place an argv names ``option``: the ``spelling`` it wrote and the ``values`` that follow it, in order."""
+
+    option: str
+    spelling: str
+    values: tuple[str, ...]
+
+    @property
+    def abbreviated(self) -> bool:
+        """Whether the spelling names the option by a prefix of its name rather than by the whole name."""
+        return canonical_flag_name(self.spelling) != canonical_flag_name(self.option)
+
+
+def option_occurrences(words: Sequence[str], options: Collection[str]) -> list[OptionOccurrence]:
+    """Each place ``words`` names one of the long ``options``, as an argparse parser that allows abbreviations reads it.
+
+    ``_`` and ``-`` are alike and ``--option=value`` is ``--option value``; a word that is no option's whole name names,
+    by prefix, every option it begins (argparse refuses one that begins several). An option's values are the words up
+    to the next ``--`` word.
+    """
+    canonical = {canonical_flag_name(option): option for option in options}
+    found: list[OptionOccurrence] = []
+    named: list[tuple[str, str, list[str]]] = []
+    for word in words:
+        if not word.startswith("--"):
+            for _, _, values in named:
+                values.append(word)
+            continue
+        found.extend(OptionOccurrence(option, spelling, tuple(values)) for option, spelling, values in named)
+        spelling, assigned, value = word.partition("=")
+        name = canonical_flag_name(spelling)
+        if name in canonical:
+            matched = [canonical[name]]
+        else:
+            matched = [option for spelled, option in canonical.items() if name and spelled.startswith(name)]
+        named = [(option, spelling, [value] if assigned else []) for option in matched]
+    found.extend(OptionOccurrence(option, spelling, tuple(values)) for option, spelling, values in named)
+    return found
 
 
 def last_alias_value(occurrences: list[tuple[str, str]], aliases: frozenset[str]) -> str | None:
@@ -388,9 +458,13 @@ def normalize_argv(argv: Sequence[str]) -> tuple[str, ...]:
 
 
 __all__ = [
+    "DP_ATTENTION_SWITCH",
+    "OptionOccurrence",
+    "SGLANG_ATTENTION_DP_FLAGS",
     "SPECULATIVE_CONFIG_FLAG",
     "SPECULATIVE_CONFIG_KEY_PREFIX",
     "argv_flag_occurrences",
+    "attention_dp_size",
     "canonical_flag_name",
     "compact_json_server_args",
     "flag_occurrences",
@@ -399,6 +473,7 @@ __all__ = [
     "json_object",
     "last_alias_value",
     "normalize_argv",
+    "option_occurrences",
     "parse_removal_specs",
     "removal_option_names",
     "remove_server_args",

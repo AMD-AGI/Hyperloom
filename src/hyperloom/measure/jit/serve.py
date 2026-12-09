@@ -9,9 +9,10 @@ handshake through the files the two already exchange:
 
 1. The host, when it has a store, writes ``/in/jit-cache/SERVING`` before the sheet's ``READY`` marker.
 2. The runner computes its keys and, when it was offered the cache, writes ``/out/jit-want.json`` (the kinds and keys it
-   wants), sets its progress phase to :data:`WAIT_PHASE` and waits for ``/in/jit-cache/DONE`` (:data:`WAIT_SEC`).
+   wants, at most two keys of a kind: the key of its own patch tree before the shared one, in the order it reads them),
+   sets its progress phase to :data:`WAIT_PHASE` and waits for ``/in/jit-cache/DONE`` (:data:`WAIT_SEC`).
 3. The host sees that phase at a poll, reads the want strictly (:func:`parse_want`), picks for each kind the snapshot a
-   reader would pick, proves every blob it lists (a plain file of the store, the listed size and hash) while it packs the
+   reader would pick under the first of its keys that has one, proves every blob it lists (a plain file of the store, the listed size and hash) while it packs the
    snapshot list and its blobs, in the store's own layout, into one tar per kind, and writes it with the sandbox's
    ``write_file`` as numbered parts of at most :data:`PART_BYTES` (``/in/jit-cache/<kind>.tar.000``, ``.001``, ...)
    followed by ``<kind>.tar.json``, the index that gives the number of parts and the size and sha256 of the whole tar.
@@ -160,12 +161,14 @@ def ask(
             f"jit cache: the host did not serve the cache within {time.monotonic() - started:.0f}s; the test builds cold"
         )
         return notes
-    given = []
+    given, keys_of = [], dict[CacheKind, list[str]]()
     for kind, key in wanted:
+        keys_of.setdefault(kind, []).append(key)
+    for kind, keys in keys_of.items():
         if not os.path.lexists(served / f"{kind.name}{_INDEX}"):
             continue
         try:
-            files = _receive(served, dest, kind, key)
+            files = _receive(served, dest, kind, keys)
         except (WantRefused, tarfile.TarError, ValueError, OSError, fsafe.UnsafeEntry, fsafe.MissingEntry) as exc:
             notes.append(f"jit cache: {kind.name}: what the host served was not used ({exc}); it builds cold")
             files = None
@@ -184,9 +187,9 @@ def _part_name(kind: CacheKind, index: int) -> str:
     return f"{kind.name}{_TAR}.{index:03d}"
 
 
-def _receive(served: Path, dest: Path, kind: CacheKind, key: str) -> int:
-    """Join the parts the host served for ``kind`` into one tar beside ``dest``, proved against its index, and unpack it;
-    returns the files it held. The joined tar is gone afterwards on every path."""
+def _receive(served: Path, dest: Path, kind: CacheKind, keys: Sequence[str]) -> int:
+    """Join the parts the host served for ``kind`` into one tar beside ``dest``, proved against its index, and unpack it
+    (a snapshot under one of ``keys``); returns the files it held. The joined tar is gone afterwards on every path."""
     index = _read_index(served / f"{kind.name}{_INDEX}")
     dest.parent.mkdir(parents=True, exist_ok=True, mode=fsafe.DIR_MODE)
     with tempfile.NamedTemporaryFile(dir=dest.parent, prefix=f".{kind.name}-", suffix=_TAR) as joined:
@@ -201,7 +204,7 @@ def _receive(served: Path, dest: Path, kind: CacheKind, key: str) -> int:
         joined.flush()
         if total != index.size or digest.hexdigest() != index.sha256:
             raise WantRefused(f"the parts are {total} bytes, not the {index.size} bytes and hash the index names")
-        return unpack(Path(joined.name), dest, kind, key)
+        return unpack(Path(joined.name), dest, kind, *keys)
 
 
 @dataclass(frozen=True)
@@ -266,11 +269,11 @@ def _remove_served(served: Path, kind: CacheKind) -> None:
             return
 
 
-def unpack(tar: Path, dest: Path, kind: CacheKind, key: str) -> int:
-    """Unpack the tar the host served for ``kind`` under ``key`` into ``dest``; returns the files it held.
+def unpack(tar: Path, dest: Path, kind: CacheKind, *keys: str) -> int:
+    """Unpack the tar the host served for ``kind`` under one of ``keys`` into ``dest``; returns the files it held.
 
-    Every member must be a regular file named as the store lays out a blob, or the list of a snapshot of this kind and
-    key; the tar, each file and all of them together within the bounds; a file already in ``dest`` is kept (a blob
+    Every member must be a regular file named as the store lays out a blob, or the list of a snapshot of this kind under
+    one of the keys; the tar, each file and all of them together within the bounds; a file already in ``dest`` is kept (a blob
     another kind brought: its name is its hash). What was written before a refusal stays: the read that follows proves
     every file it uses.
 
@@ -284,7 +287,8 @@ def unpack(tar: Path, dest: Path, kind: CacheKind, key: str) -> int:
     if facts.st_size > MAX_TAR_BYTES:
         raise WantRefused(f"the tar is larger than {MAX_TAR_BYTES} bytes")
     dest.mkdir(parents=True, exist_ok=True, mode=fsafe.DIR_MODE)
-    snapshot_name = re.compile(rf"{SNAPSHOTS_DIR}/{re.escape(kind.name)}/{re.escape(key)}/[0-9a-f]{{64}}\.json")
+    named = "|".join(re.escape(key) for key in keys)
+    snapshot_name = re.compile(rf"{SNAPSHOTS_DIR}/{re.escape(kind.name)}/(?:{named})/[0-9a-f]{{64}}\.json")
     count = total = 0
     with tarfile.open(tar, mode="r:") as archive:
         for member in archive:
@@ -389,11 +393,12 @@ def served_files(kind: CacheKind, packed: Packed) -> Iterator[tuple[str, bytes]]
 
 
 def parse_want(raw: bytes) -> list[tuple[CacheKind, str]]:
-    """The (kind, key) pairs of a runner's want, read strictly: at most one per known kind, every key a sha256.
+    """The (kind, key) pairs of a runner's want in its order, read strictly: at most two keys of a known kind (the key of
+    the test's own patch tree, then the shared one), every key a sha256.
 
     Raises:
         WantRefused: The want is too large, not the document this version reads, or names an unknown kind, a key that is
-            not a sha256, or a kind twice.
+            not a sha256, a kind more than twice or a key of a kind twice.
     """
     if len(raw) > MAX_WANT_BYTES:
         raise WantRefused(f"the want is larger than {MAX_WANT_BYTES} bytes")
@@ -403,24 +408,28 @@ def parse_want(raw: bytes) -> list[tuple[CacheKind, str]]:
             raise DocumentError(f"want.schema: expected {_WANT_SCHEMA}")
         items = r.raw(_WANT)
         r.done()
-        if not isinstance(items, list) or len(items) > len(KINDS):
-            raise DocumentError(f"want.want: expected a list of at most {len(KINDS)} items")
-        wanted: dict[str, tuple[CacheKind, str]] = {}
+        if not isinstance(items, list) or len(items) > _KEYS_OF_A_KIND * len(KINDS):
+            raise DocumentError(f"want.want: expected a list of at most {_KEYS_OF_A_KIND * len(KINDS)} items")
+        wanted: list[tuple[CacheKind, str]] = []
         for index, item in enumerate(items):
             e = Reader(item, f"want.want[{index}]")
             kind = kind_named(e.text("kind") or "")
             key = e.text("key", pattern=SHA256_RE) or ""
             e.done()
-            if kind.name in wanted:
-                raise DocumentError(f"want.want: {kind.name} is named twice")
-            wanted[kind.name] = (kind, key)
+            if (kind, key) in wanted:
+                raise DocumentError(f"want.want: {kind.name} is named twice under one key")
+            if sum(1 for named, _ in wanted if named is kind) == _KEYS_OF_A_KIND:
+                raise DocumentError(f"want.want: {kind.name} is named more than {_KEYS_OF_A_KIND} times")
+            wanted.append((kind, key))
     except KeyError as exc:
         raise WantRefused(f"want: no kind {exc}") from None
     except DocumentError as exc:
         raise WantRefused(str(exc)) from None
-    return list(wanted.values())
+    return wanted
 
 
+#: The most keys a want names for one kind: the key of the test's own patch tree and the shared one.
+_KEYS_OF_A_KIND = 2
 #: The keys whose snapshot was found too large to serve, said once each.
 _TOO_LARGE: set[tuple[str, str]] = set()
 
@@ -524,15 +533,19 @@ def serve(store: DirJitStore | None, handle: Sandbox, shown: str) -> int:
 
 
 def _serve_wanted(store: DirJitStore, handle: Sandbox, served: list[str], shown: str) -> None:
-    """Write the parts of a tar of every kind the want names that the store holds a snapshot of, each kind on its own: one
-    that fails (the platform refuses a write, say) is logged and builds cold, the next is still served. Each kind served
-    is named in ``served``."""
+    """Write the parts of a tar of every kind the want names that the store holds a snapshot of, under the first of the
+    kind's keys that has one, each kind on its own: one that fails (the platform refuses a write, say) is logged and
+    builds cold, the next is still served. Each kind served is named in ``served``."""
+    done: set[str] = set()
     for kind, key in parse_want(_read_want(handle)):
+        if kind.name in done:
+            continue
         started = time.monotonic()
         try:
             packed = pack(store, kind, key)
             if packed is None:
                 continue
+            done.add(kind.name)
             for name, data in served_files(kind, packed):
                 handle.write_file(f"{SERVE_DIR}/{name}", data)
         except (SandboxError, OSError) as exc:

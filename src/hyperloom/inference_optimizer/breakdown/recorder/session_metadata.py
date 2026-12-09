@@ -95,7 +95,7 @@ def record_metadata_identity(session_dir: Path | str | None, manifest: Mapping[s
         "max_model_len": workload.get("max_model_len"),
         "objective": dict(manifest.get("objective") or {}),
     }
-    signature = workload_signature(task_config)
+    signature = workload_signature(task_config, str(workload.get("benchmark_mode") or ""))
     if signature:
         task_config["workload_signature"] = signature
     payload: dict[str, Any] = {"session": session, "task_config": task_config}
@@ -186,7 +186,7 @@ def _launch_config(state: Any) -> dict[str, Any]:
     framework_version = _text(getattr(state, "framework_version", ""))
     if framework_version:
         config["framework_version"] = framework_version
-    signature = workload_signature(config)
+    signature = workload_signature(config, str(getattr(state, "benchmark_mode", "") or ""))
     if signature:
         config["workload_signature"] = signature
     return config

@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from hyperloom_common.paths import user_cache_root
 from hyperloom_common.llm.llm_config import (
     AGENT_BACKEND_DEEPSEEK,
     LLMConfigError,
@@ -450,7 +451,7 @@ class DeepSeekSession:
         """Resolve the workspace, the model and the harness home before any turn runs."""
         self.model = self.model.strip() or resolve_forge_llm_model(AGENT_BACKEND_DEEPSEEK)
         self.cwd = Path(self.cwd).expanduser().resolve()
-        self.dsh_home = (Path.home() / ".cache" / "hyperloom" / "dsh_home").resolve()
+        self.dsh_home = (user_cache_root() / "hyperloom" / "dsh_home").resolve()
 
     def _child_environment(self) -> dict[str, str]:
         """Build the environment the harness runtime subprocess is spawned with."""

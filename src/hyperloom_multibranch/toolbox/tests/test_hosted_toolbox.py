@@ -81,7 +81,7 @@ from hyperloom_multibranch.toolbox.resume_guard import MeasuredOn
 from hyperloom_multibranch.toolbox.tests.helpers import IMAGE, FakeRepo, req, lineage_blackboard, settled_result
 from hyperloom_multibranch.toolbox.tests.test_hosted_executor import PointPlanner
 from hyperloom_multibranch.toolbox.toolbox import AcceptanceSetup
-from hyperloom_multibranch.toolbox.tools import TRACELENS_TOOL
+from hyperloom_multibranch.toolbox.tools import TRACE_TOOL
 
 #: Template names are opaque (no card count in them): a template's cards are its key in the template list.
 _RUNNERS = ("tpl-runner-a", "tpl-runner-b")
@@ -349,7 +349,7 @@ async def test_the_toolbox_is_built_from_the_inputs(tmp_path: Path) -> None:
     assert toolbox.backend.pool.template_for(2) == _RUNNERS[1]
     assert (await toolbox.measurement_capacity()) == MeasurementCapacity(8, 8)
     assert toolbox._parallel_limit() == 4 and toolbox._queue.policy.global_concurrency == 4, "8 GPUs, TP=2"
-    assert toolbox.analysis_tools == (TRACELENS_TOOL,), "roofline is the local toolbox's"
+    assert toolbox.analysis_tools == (TRACE_TOOL,), "knob_tune is the local toolbox's"
     assert not toolbox.single_node
 
 
@@ -541,6 +541,42 @@ def test_the_hosts_template_variable_reaches_the_toolbox_unchanged(tmp_path: Pat
     assert hosted_toolbox._runner_template(HostedToolboxInputs(**given)) == "tpl-b"  # type: ignore[arg-type]
 
 
+_ADDED = {"agent-sandbox.io/workspace": "my-gpu-workspace"}
+
+
+def test_the_hosts_sandbox_metadata_reaches_the_one_provider_both_roles_create_through(tmp_path: Path) -> None:
+    """``HYPERLOOM_SANDBOX_METADATA`` read by the host entry goes to the provider the test pool and the dev leases share,
+    which adds it to every create (the provider's own tests show the sends)."""
+    spec = tmp_path / "spec.json"
+    spec.write_text("{}", encoding="utf-8")
+    env = {
+        "HYPERLOOM_INPUT_FILE": str(spec),
+        "HYPERLOOM_RUN_ID": "run-1",
+        "HYPERLOOM_RUN_CREATED_AT": "2026-01-01T00:00:00Z",
+        "HYPERLOOM_STATE_DIR": str(tmp_path),
+        "E2B_API_URL": "http://service.invalid",
+        "E2B_SANDBOX_URL": "http://sandboxes.invalid",
+        "HYPERLOOM_SANDBOX_KEY_MEASUREMENT": "m-key-000000000000",
+        "HYPERLOOM_SANDBOX_TEMPLATES": json.dumps({"measurement": _RUNNER_MAP, "dev": _DEV_MAP}),
+        "HYPERLOOM_SOURCE_REPO": _SOURCE_REPO,
+        "HYPERLOOM_SOURCE_SHA": _SOURCE_SHA,
+        "HYPERLOOM_SANDBOX_METADATA": json.dumps(_ADDED),
+    }
+    given = hosted_toolbox_inputs(read_host_info(env, require=()), session_dir=tmp_path / "session", tp=1)
+    toolbox = _toolbox(None, tmp_path, sandbox_metadata=given["sandbox_metadata"])
+    assert toolbox.leases is not None
+    assert toolbox.backend.pool._provider is toolbox.provider and toolbox.leases._provider is toolbox.provider
+    assert toolbox.provider._metadata == _ADDED  # type: ignore[attr-defined]
+    (tmp_path / "plain").mkdir()
+    assert _toolbox(None, tmp_path / "plain").provider._metadata == {}, "unset adds nothing"  # type: ignore[attr-defined]
+
+
+def test_a_toolbox_given_a_key_hyperloom_writes_is_refused_naming_the_key(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="'hyperloom.run-id'") as refused:
+        _toolbox(None, tmp_path, sandbox_metadata={"hyperloom.run-id": "sentinel-run-9"})
+    assert "sentinel-run-9" not in str(refused.value)
+
+
 # -- through the stand-in ------------------------------------------------------------------------------------------
 
 
@@ -692,6 +728,23 @@ async def test_a_lease_is_a_dev_sandbox_and_its_cards_leave_the_measurement_capa
         await toolbox.release_branch_sandbox(lease.lease_id)
         assert (await toolbox.measurement_capacity()) == MeasurementCapacity(8, 8) and toolbox._parallel_limit() == 4
         assert service.running("dev") == []
+    finally:
+        await toolbox.close()
+
+
+async def test_a_test_sandbox_and_a_dev_sandbox_both_carry_the_hosts_metadata(service: Service, tmp_path: Path) -> None:
+    """Read from what the service stored, not from the creates the platform double records: it sees the caller's
+    mapping before the provider adds the host's pairs."""
+    toolbox = _toolbox(service, tmp_path, planned=_HANG, sandbox_metadata=_ADDED)
+    try:
+        await toolbox.start()
+        await toolbox.submit_test(req())
+        await _until(lambda: service.running("measurement", "run-1") != [], "the runner sandbox")
+        await toolbox.lease_branch_sandbox("b2", 1, lifetime_sec=600)
+        for role in ("measurement", "dev"):
+            (stored,) = service.observer().find({RUN_ID_KEY: "run-1"}, role=role)
+            assert stored.metadata["agent-sandbox.io/workspace"] == "my-gpu-workspace"
+            assert stored.metadata[RUN_ID_KEY] == "run-1" and IDEMPOTENCY_KEY in stored.metadata
     finally:
         await toolbox.close()
 

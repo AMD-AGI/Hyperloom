@@ -671,7 +671,7 @@ async def test_resume_warns_about_a_kept_patch_with_no_snapshot_to_install(coord
 def pending_candidate(coord: Coordinator, tmp_path: Path, monkeypatch):
     """Apply real local files, then discard the live state before resume."""
     from hyperloom.inference_optimizer.session.session_paths import runs_dir
-    from hyperloom.orchestrator.actions.executors import _multi_node_env, integrate_patch as ip
+    from hyperloom.orchestrator.actions.executors import integrate_patch as ip
     from hyperloom.orchestrator.loop.sub_agent_runner import RunnerContext
     from hyperloom.orchestrator.state.shared_state import SharedState
     from hyperloom.orchestrator.tests._helpers import init_git_repo
@@ -681,7 +681,6 @@ def pending_candidate(coord: Coordinator, tmp_path: Path, monkeypatch):
     for module in (patch_sources, patch_artifacts):
         monkeypatch.setattr(module, "resolve_kernel_search_roots", lambda: (str(root),))
     monkeypatch.setattr(patch_sources, "resolve_session_framework_root", lambda: str(root))
-    monkeypatch.setattr(_multi_node_env, "is_multi_node", lambda: False)
     workspace = runs_dir(coord.session_dir, "specialist", "spec-restore")
     workspace.mkdir(parents=True)
     output = tmp_path / "candidate-output"
@@ -817,7 +816,7 @@ async def test_pending_restore_never_treats_a_keep_whose_records_are_missing_as_
 @pytest.mark.asyncio
 async def test_reused_output_directory_never_reuses_prior_attempt_preimages(coord, tmp_path, monkeypatch):
     from hyperloom.inference_optimizer.session.session_paths import runs_dir
-    from hyperloom.orchestrator.actions.executors import _multi_node_env, integrate_patch as ip
+    from hyperloom.orchestrator.actions.executors import integrate_patch as ip
     from hyperloom.orchestrator.loop.sub_agent_runner import RunnerContext
 
     root = tmp_path / "plain-framework"
@@ -827,7 +826,6 @@ async def test_reused_output_directory_never_reuses_prior_attempt_preimages(coor
     for module in (patch_sources, patch_artifacts):
         monkeypatch.setattr(module, "resolve_kernel_search_roots", lambda: (str(root),))
     monkeypatch.setattr(patch_sources, "resolve_session_framework_root", lambda: str(root))
-    monkeypatch.setattr(_multi_node_env, "is_multi_node", lambda: False)
     executor = ip.IntegratePatchExecutor(session_dir=coord.session_dir)
     for index, content in enumerate(("KEPT", "CANDIDATE")):
         sid = f"reuse-{index}"
@@ -1807,7 +1805,7 @@ async def test_pump_dispatcher_explore_promotes(coord: Coordinator, monkeypatch)
 
 @pytest.mark.asyncio
 async def test_pump_dispatcher_specialist_bookkeeping(coord: Coordinator, monkeypatch) -> None:
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_SPECIALIST_AUTO_RETRY", "0")
+    monkeypatch.setattr("hyperloom.orchestrator.specialists.dispatch.SPECIALIST_AUTO_RETRY_MAX", 0)
     await coord.tasks.create_or_return_existing(
         TaskSpec(
             kind="specialist",
@@ -2545,7 +2543,7 @@ async def _dispatch_specialist(
     coord: Coordinator, monkeypatch, done: dict, params: dict | None = None
 ) -> asyncio.Event:
     """Dispatch specialist ``spec-a``; it runs until the returned event is set, then ends with ``done``."""
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_SPECIALIST_AUTO_RETRY", "0")
+    monkeypatch.setattr("hyperloom.orchestrator.specialists.dispatch.SPECIALIST_AUTO_RETRY_MAX", 0)
     coord.shared_state.phase = "FRAMEWORK_AGENT"
     coord.shared_state.baseline_tput = 1000.0
     _make_real_patch(coord, "spec-a")
@@ -2911,34 +2909,6 @@ async def test_pump_framework_agent_moves_on_from_a_candidate_whose_integrate_pa
         ("no_result_failed", "pump")
     ]
     assert discoveries == ["candidate_pool_empty", "candidate_pool_empty"]
-
-
-# -- _session_integrated_kernel_patch (post-opt roofline gate) ---------------
-@pytest.mark.parametrize(
-    "action",
-    ["integrate", "integrate_patch", "gemm_tuning", "geak_e2e"],
-)
-def test_post_opt_roofline_gate_true_for_kernel_level_actions(coord: Coordinator, action: str) -> None:
-    """Any kernel-level optimization gates the post-opt roofline on."""
-    coord.shared_state.optimization_stack = [{"action": action}]
-    assert coord.phase_close._session_integrated_kernel_patch() is True
-
-
-@pytest.mark.parametrize(
-    "stack",
-    [[{"action": "explore"}, {"action": "sweep"}], []],
-    ids=["param_search_only", "empty_stack"],
-)
-def test_post_opt_roofline_gate_false_without_a_kernel_level_action(coord: Coordinator, stack: list) -> None:
-    """Pure param-search does not trigger the extra profile."""
-    coord.shared_state.optimization_stack = stack
-    assert coord.phase_close._session_integrated_kernel_patch() is False
-
-
-def test_post_opt_roofline_gate_ignores_non_dict_entries(coord: Coordinator) -> None:
-    """Malformed (non-dict) stack entries are skipped without raising."""
-    coord.shared_state.optimization_stack = ["bad", {"action": "gemm_tuning"}]
-    assert coord.phase_close._session_integrated_kernel_patch() is True
 
 
 # -- atomic config levers ride with the patch they are inseparable from -----

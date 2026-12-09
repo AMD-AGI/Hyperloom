@@ -357,6 +357,7 @@ async def test_a_refused_measurement_is_not_retried_and_is_stored_as_measurement
     assert len(executor.jobs) == 1
     assert record.withdrawn_at is None and record.result is not None
     assert record.result.validity is Validity.MEASUREMENT_FAILED and "spec_rejected" in record.result.failure_reason
+    assert record.result.attempts == ()  # an attempt is recorded only when the executor returned a result
 
 
 async def test_a_crashing_executor_is_a_measurement_failed_result_not_a_lost_test(tmp_path: Path) -> None:
@@ -455,7 +456,7 @@ async def test_a_stopped_branch_has_every_queued_and_running_test_withdrawn(tmp_
 
 
 async def test_cancelling_a_branchs_tool_jobs_leaves_its_tests_queued_and_running(tmp_path: Path) -> None:
-    tool = ScriptedTool("roofline")
+    tool = ScriptedTool("trace")
     tool.block = asyncio.Event()
     executor, jobs = _gated(), []
 
@@ -465,8 +466,8 @@ async def test_cancelling_a_branchs_tool_jobs_leaves_its_tests_queued_and_runnin
 
     rig = build(tmp_path, executor=executor, policy=K1, tools=tools)
     running, queued = [await rig.toolbox.submit_test(req("b1", server_args=f"--{n}")) for n in "ab"]
-    job = rig.toolbox.submit_tool(ToolRequest("roofline", "b1", {}))
-    other = rig.toolbox.submit_tool(ToolRequest("roofline", "b2", {}))
+    job = rig.toolbox.submit_tool(ToolRequest("trace", "b1", {}))
+    other = rig.toolbox.submit_tool(ToolRequest("trace", "b2", {}))
     await tool.started.wait()
     assert rig.toolbox.cancel_tool_jobs("b1") == 1
     assert rig.toolbox.cancel_tool_jobs("b1") == 0, "a branch's cancelled jobs are not counted again"

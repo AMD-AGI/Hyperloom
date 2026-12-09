@@ -1,6 +1,6 @@
 """Author-time recording of external tool versions into ``metadata.versions``.
 
-Which build of tracelens, GEAK, forge or a CLI agent produced a session's
+Which build of GEAK, forge or a CLI agent produced a session's
 results is recorded when the tool is first used, so the exported provenance is
 what the run resolved rather than a re-derivation at export time. Probing is
 best-effort and cached per (tool, root).
@@ -28,12 +28,10 @@ _TOOL_META_CACHE: dict[str, dict[str, Any]] = {}
 # Per-tool "authoritative version" recipe. ``root_env`` holds the install root
 # (used for the commit probe and git-based version strategies). ``version``
 # picks how the human version is derived:
-#   * "git_describe" -> ``git describe --tags --always --dirty`` of the root
 #   * "git_short"    -> ``git rev-parse --short HEAD`` of the root (== commit)
 #   * ("cmd", argv)  -> first line of ``argv --version`` style CLI output
 #   * ("dist", names)-> importlib.metadata version of the first matching dist
 _TOOL_PROVENANCE: dict[str, dict[str, Any]] = {
-    "tracelens": {"root_env": "TRACELENS_ROOT", "version": "git_describe"},
     # forge and the kernel-agent tools ship inside this distribution:
     # no checkout to ``git rev-parse``, so their version is Hyperloom's own.
     # The keys stay even so -- downstream provenance JSON reads them by name.
@@ -73,13 +71,6 @@ def _git_short_commit(root: Path) -> str:
     )
 
 
-def _git_describe(root: Path) -> str:
-    """Best-effort ``git describe --tags --always --dirty`` (never raises)."""
-    return _run_first_line(
-        ["git", "-C", str(root), "describe", "--tags", "--always", "--dirty"],
-    )
-
-
 def _dist_version(names: tuple[str, ...]) -> str:
     """First resolvable ``importlib.metadata`` version among ``names`` ("" if none)."""
     from importlib.metadata import PackageNotFoundError, version as _dist_ver
@@ -97,8 +88,6 @@ def _dist_version(names: tuple[str, ...]) -> str:
 
 def _probe_tool_version(strategy: Any, root_dir: str) -> str:
     """Resolve a tool's human version per its ``_TOOL_PROVENANCE`` strategy."""
-    if strategy == "git_describe":
-        return _git_describe(Path(root_dir)) if root_dir else ""
     if strategy == "git_short":
         return _git_short_commit(Path(root_dir)) if root_dir else ""
     if isinstance(strategy, tuple) and len(strategy) == 2:

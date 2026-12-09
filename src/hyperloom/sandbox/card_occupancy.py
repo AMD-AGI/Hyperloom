@@ -64,13 +64,15 @@ this container report on that card plus the tolerance, beyond which its memory i
 Beyond that pairing, what the test's processes report on a card's render node does not count as holders of that card: a
 rank of a server with several reports its whole memory on every render node of the server, while the kernel lists it on
 its own card only. A holder with almost no memory (:data:`NEGLIGIBLE_VRAM`) and no queue, such as a launcher that only
-initialised the GPU, is not counted. Memory on a card that no process the container sees accounts for is foreign as well
+initialised the GPU, is not counted; nor is one with almost no memory and a queue whose process, by the kernel's id, holds
+more on another of the cards read, such as a rank of a server copying to a peer card: it is that card's holder, counted
+there. Memory on a card that no process the container sees accounts for is foreign as well
 (:mod:`hyperloom.sandbox.drm_fdinfo`) when it is more than the tolerance for each holder of more than almost no memory
 on the card (once on a card with none): the kernel lists each holder's memory a few hundred MiB off what its files say,
 so a card whose holders are all the test's own is not reported for their summed drift, a server and a probe served
 beside it each 300 MiB above their files among them. The allowance passes no holder the crowded rule refuses: every
-holder beyond the test's own still counts as crowded unless it pairs with a process of the test as above or takes a
-launcher's place. Processes that only opened the interface hold nothing and are not counted.
+holder beyond the test's own still counts as crowded unless it pairs with a process of the test as above, takes a
+launcher's place, or is such a small context of a process that holds another card read. Processes that only opened the interface hold nothing and are not counted.
 """
 
 from __future__ import annotations
@@ -78,7 +80,7 @@ from __future__ import annotations
 import os
 import re
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
@@ -123,6 +125,7 @@ __all__ = [
     "card_guard",
     "own_sandbox_processes",
     "read_holders",
+    "read_settled_holders",
     "read_listed",
 ]
 
@@ -154,9 +157,10 @@ NEGLIGIBLE_VRAM = 32 << 20
 #: on the card where its launcher holds memory: a server's launcher that initialised its first card, which the kernel lists
 #: with about 0.7 GiB there once that card's rank has its memory. A holder with more is a second resident.
 LAUNCHER_VRAM = 1 << 30
-#: How long an excess of memory is read again before it counts. A process that ended stays in the kernel's list, its
-#: queues gone and its memory still there, while the driver frees that memory: a server that has exited can keep its
-#: whole allocation listed for seconds, which an immediate second read still sees. The settle time leaves a margin.
+#: How long a holder found on a card is read again before it counts (the reader of a reading reads again, here one read is
+#: one look). A process that ended stays in the kernel's list, its queues gone and its memory still there, while the
+#: driver frees that memory: a server that has exited can keep its whole allocation listed for seconds, which an
+#: immediate second read still sees. The settle time leaves a margin.
 EXCESS_SETTLE_SEC = 6.0
 _SETTLE_STEP_SEC = 0.5
 _GIB = 1 << 30
@@ -351,6 +355,8 @@ class CardReading:
         than the tolerance, unless the card passes by a launcher's place. A card with one holder is not looked at here:
         its lone holder passes at any size up to what the processes of this container report on the card plus the
         tolerance (:meth:`_excess_on`).
+        A holder with almost no memory on a card whose process, by the kernel's id, holds more on another card read
+        (:func:`_holding_elsewhere`) is that card's holder, counted there, and is not a holder of this one.
 
         The test's open DRM files on a card's render node do not raise what is allowed there: each rank of a server with
         several reports its whole memory on every render node of the server, while the kernel lists it on its own card
@@ -358,8 +364,15 @@ class CardReading:
         launchers = self._own_launchers(own)
         spare = len(launchers)
         memory = self._own_memory(own)
+        elsewhere = _holding_elsewhere(self.holders)
         residents = {
-            card: [holder for holder in self.holders if holder.card == card and _has_memory(holder)]
+            card: [
+                holder
+                for holder in self.holders
+                if holder.card == card
+                and _has_memory(holder)
+                and (holder.vram > NEGLIGIBLE_VRAM or not elsewhere(holder))
+            ]
             for card in sorted(self.held_cards())
         }
         alone = [listed[0] for listed in residents.values() if len(listed) == 1]
@@ -506,6 +519,18 @@ def _has_memory(holder: Holder) -> bool:
     """Whether ``holder`` counts toward a crowded card: it has more than almost no memory on it (:data:`NEGLIGIBLE_VRAM`),
     or it has some memory and runs work there (queues)."""
     return holder.vram > NEGLIGIBLE_VRAM or (holder.vram > 0 and holder.queues > 0)
+
+
+def _holding_elsewhere(holders: Sequence[Holder]) -> Callable[[Holder], bool]:
+    """Whether a holder's process, by the kernel's id, holds more than almost no memory (:data:`NEGLIGIBLE_VRAM`) on
+    another of the cards read. A rank of a server keeps a context with almost no memory on each peer card of the server
+    and may run work there (a copy to a peer), so the kernel lists it there with a queue beside that card's own rank: it
+    is the same process as the holder of its own card, which is counted there, and not a second holder of this one."""
+    holding: dict[int, set[int]] = {}
+    for holder in holders:
+        if holder.vram > NEGLIGIBLE_VRAM:
+            holding.setdefault(holder.pid, set()).add(holder.card)
+    return lambda holder: bool(holding.get(holder.pid, set()) - {holder.card})
 
 
 def _own_cards(on: Mapping[int, int]) -> frozenset[int]:
@@ -881,6 +906,24 @@ def _live(procfs: Path, pid: int) -> bool:
     return stat is not None and stat[0] != _ZOMBIE
 
 
+def read_settled_holders(cards: Sequence[int], *, kfd: Path | None = None, procfs: Path | None = None) -> CardReading:
+    """:func:`read_holders`, read again every 0.5 s while a card holds more memory than nothing accounts for may drift
+    (:meth:`CardReading._excess_on`), until the excess is gone or ``EXCESS_SETTLE_SEC`` has passed; the last reading
+    decides. For a reader that does not settle a reading itself (the pool, before it hands a card out): a process that
+    ended (a test's server, as it stops) keeps its memory listed for a few seconds after it is gone from ``/proc``. The
+    card watch settles its own looks and reads with :func:`read_holders`, so one look has one budget."""
+    reading = read_holders(cards, kfd=kfd, procfs=procfs)
+    deadline = time.monotonic() + EXCESS_SETTLE_SEC
+    while _has_excess(reading) and time.monotonic() < deadline:
+        time.sleep(_SETTLE_STEP_SEC)
+        reading = read_holders(cards, kfd=kfd, procfs=procfs)
+    return reading
+
+
+def _has_excess(reading: CardReading) -> bool:
+    return any(reading._excess_on(card) for card in reading.unaccounted)
+
+
 def read_holders(cards: Sequence[int], *, kfd: Path | None = None, procfs: Path | None = None) -> CardReading:
     """The processes that hold any of ``cards``, or why that cannot be said; ``kfd`` and ``procfs`` are
     :data:`KFD_PATH` and :data:`PROC_PATH` unless given.
@@ -907,7 +950,7 @@ def read_holders(cards: Sequence[int], *, kfd: Path | None = None, procfs: Path 
     try:
         selected = _selected(kfd, cards)
         if view is _PidView.OWN_NAMESPACE:
-            return _census(kfd, procfs, selected)
+            return _census_once(kfd, procfs, selected)
         return CardReading(
             holders=_holders(kfd, procfs, {gpu.gpu_id: card for card, gpu in selected.items()}, named=True)
         )
@@ -975,27 +1018,11 @@ def _holders(kfd: Path, procfs: Path, card_of: dict[int, int], *, named: bool) -
     return tuple(found)
 
 
-def _census(kfd: Path, procfs: Path, selected: Mapping[int, _GpuNode]) -> CardReading:
-    """The holders of ``selected`` (card to GPU) counted, with the memory the kernel lists on each card set against what the
-    processes this reader sees hold. A card found to hold more that nothing accounts for than its holders' figures may
-    drift (:meth:`CardReading._excess_on`) is read again until the excess is gone or ``EXCESS_SETTLE_SEC`` has passed, and
-    the last reading decides: a process that ended (the test's own server, as it stops) keeps its memory listed for a few
-    seconds after it is gone from ``/proc``, and is not an intruder."""
-    reading = _census_once(kfd, procfs, selected)
-    deadline = time.monotonic() + EXCESS_SETTLE_SEC
-    while _has_excess(reading) and time.monotonic() < deadline:
-        time.sleep(_SETTLE_STEP_SEC)
-        reading = _census_once(kfd, procfs, selected)
-    return reading
-
-
-def _has_excess(reading: CardReading) -> bool:
-    return any(reading._excess_on(card) for card in reading.unaccounted)
-
-
 def _census_once(kfd: Path, procfs: Path, selected: Mapping[int, _GpuNode]) -> CardReading:
-    """One look. The kernel's list is read before the processes' descriptors, so memory a process takes in between shows
-    in the descriptors and not as an excess."""
+    """One look of the census. The kernel's list is read before the processes' descriptors, so memory a process takes in
+    between shows in the descriptors and not as an excess. A look is not read again here: an excess that a process which
+    ended still leaves listed is the reader's to read again (the card watch's own settle, or
+    :func:`read_settled_holders`), each for up to ``EXCESS_SETTLE_SEC``."""
     holders = _holders(kfd, procfs, {gpu.gpu_id: card for card, gpu in selected.items()}, named=False)
     minors = {card: _render_minor(kfd, gpu.node) for card, gpu in selected.items()}
     if any(minor is None for minor in minors.values()):

@@ -85,7 +85,6 @@ from inference_suite.load.scriptable import run_scriptable
 from inference_suite.profile.agentx_window import AgentxWindow
 from inference_suite.profile.fixed_window import FixedWindow
 from inference_suite.profile.inject import (
-    SGLANG_ADMIN_KEY_ENV,
     WindowCapture,
     admin_key,
     make_trace_dirs,
@@ -436,7 +435,7 @@ class _Round:
         make_trace_dirs(self.layout)
         key = admin_key(framework, launch.argv, server_env)
         if key is not None:
-            server_env = {**server_env, SGLANG_ADMIN_KEY_ENV: key}
+            server_env = {**server_env, framework_facts(framework).profiler.admin_key.env: key}
         return _Prepared(launch, server_env, client, eval_plan, key)
 
     def _client(self) -> ClientTool | AgentxTool:

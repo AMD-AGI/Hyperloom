@@ -181,7 +181,7 @@ def test_a_reuse_round_finds_its_server_ready_at_once_and_keeps_the_copied_log_r
 
 
 def test_an_external_round_runs_its_client_against_a_server_it_neither_boots_nor_logs(tmp_path):
-    """Multi-node: the server is someone else's, so the round keeps no server log and no ready stamp."""
+    """The server is someone else's, so the round keeps no server log and no ready stamp."""
     config = _fixed_config(tmp_path / "run", lifecycle=Lifecycle(LifecycleMode.EXTERNAL))
     result = _rounds(LaunchAttempt(outcome=READY, metrics=_METRICS)).run_round(config)
 

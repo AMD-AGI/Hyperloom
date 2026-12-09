@@ -5,7 +5,7 @@
 """Regression tests for the ROCM_PATH written into kernel-agent runtime env.
 
 Covers resolution + persistence in write_env_file; see _resolve_rocm_path's
-own comment in install_kernel_tools.sh for why ROCM_PATH matters to Ray.
+own comment in install_kernel_tools.sh for why ROCM_PATH is derived.
 """
 
 from __future__ import annotations

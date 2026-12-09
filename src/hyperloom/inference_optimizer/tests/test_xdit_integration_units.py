@@ -135,22 +135,22 @@ class TestQualityGate:
     def test_quality_gate_passed_skipped_reference_established(self, monkeypatch):
         # The baseline establishing the reference (skipped) must pass even when required and a reference is
         # configured.
-        monkeypatch.setenv("XDIT_QUALITY_REF", "/tmp/ref.png")
+        monkeypatch.setenv("HYPERLOOM_QUALITY_REF", "/tmp/ref.png")
         gate = {"passed": True, "skipped": True, "reason": "reference_established"}
         assert ag.quality_gate_passed(gate, require=True) is True
 
     def test_quality_gate_passed_skipped_fails_closed_when_ref_configured(self, monkeypatch):
         # A variant that SKIPPED the gate while a reference was configured did not actually compare -> fail closed
         # (scriptable require=True).
-        monkeypatch.setenv("XDIT_QUALITY_REF", "/tmp/ref.png")
+        monkeypatch.setenv("HYPERLOOM_QUALITY_REF", "/tmp/ref.png")
         for reason in ("no_reference_or_image", "reference_missing", "image_libs_unavailable"):
             gate = {"passed": True, "skipped": True, "reason": reason}
             assert ag.quality_gate_passed(gate, require=True) is False, reason
 
     def test_quality_gate_passed_skipped_fails_closed_regardless_of_env(self, monkeypatch):
         # A comparison is always expected, so a non-established skip is unverifiable and fails closed even when the
-        # process env carries no XDIT_QUALITY_REF.
-        monkeypatch.delenv("XDIT_QUALITY_REF", raising=False)
+        # process env carries no HYPERLOOM_QUALITY_REF.
+        monkeypatch.delenv("HYPERLOOM_QUALITY_REF", raising=False)
         gate = {"passed": True, "skipped": True, "reason": "no_reference_or_image"}
         assert ag.quality_gate_passed(gate, require=True) is False
         # Serving (require=False) never fails closed on a skip.
@@ -296,7 +296,6 @@ def _default_config(kind: str):
 
 
 def _per_framework_tables() -> dict[str, dict]:
-    from hyperloom.orchestrator.actions.executors.benchmark_run import bringup
     from hyperloom.orchestrator.enablement.runtime import adapters
     from inference_suite.frameworks import Framework, framework_facts
 
@@ -309,7 +308,6 @@ def _per_framework_tables() -> dict[str, dict]:
             if framework_facts(item).parser_source is not None
             or (framework_facts(item).server_command is not None and framework_facts(item).server_command.native)
         },
-        "_DISABLE_CUDA_GRAPH_FLAGS": bringup._DISABLE_CUDA_GRAPH_FLAGS,
     }
 
 
@@ -326,9 +324,10 @@ class TestRegistryOwnsPerFrameworkAssets:
         assert config.is_file() is (kind == "baseline" or fr.torch_profiled(framework))
 
     @pytest.mark.parametrize("kind", ["baseline", "profile"])
-    def test_unset_framework_resolves_the_default_config(self, monkeypatch, kind):
+    def test_unset_framework_has_no_config(self, monkeypatch, kind):
         monkeypatch.delenv("FRAMEWORK", raising=False)
-        assert _default_config(kind).name == f"{kind}_{fr.DEFAULT_FRAMEWORK}.yaml"
+        with pytest.raises(RuntimeError, match="FRAMEWORK is not set"):
+            _default_config(kind)
 
     @pytest.mark.parametrize("kind", ["baseline", "profile"])
     def test_unregistered_framework_has_no_config(self, monkeypatch, kind):
@@ -418,7 +417,6 @@ class TestRooflineSnapshotUnits:
         snap = rs.build_roofline_snapshot(
             snapshot_id=1,
             ts="t",
-            analysis_md_path="",
             reading=rs.RooflineReading(achieved_tok_per_sec=0.155),
             framework="xdit",
         )
@@ -430,7 +428,6 @@ class TestRooflineSnapshotUnits:
         snap = rs.build_roofline_snapshot(
             snapshot_id=1,
             ts="t",
-            analysis_md_path="",
             reading=rs.RooflineReading(achieved_tok_per_sec=0.15528),
             framework="xdit",
         )
@@ -444,7 +441,6 @@ class TestRooflineSnapshotUnits:
         snap = rs.build_roofline_snapshot(
             snapshot_id=1,
             ts="t",
-            analysis_md_path="",
             reading=rs.RooflineReading(
                 ceiling=RooflineBreakdown(
                     mem_tok_per_sec=0.0, cmp_tok_per_sec=2.0, peak_tok_per_sec=2.0, bound_kind="compute"

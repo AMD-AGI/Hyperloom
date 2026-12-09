@@ -28,6 +28,7 @@ from hyperloom_common.tests._bwrap_host import unavailable, usable_bwrap
 from hyperloom.common import agent_isolation, confinement
 from hyperloom.common.agent_isolation import BwrapIsolation, session_isolation_lines
 from hyperloom.common.deadline import Deadline
+from hyperloom_common.llm.llm_config import ANTHROPIC_CREDENTIAL_ENV_ORDER
 from hyperloom_common.proctree import REAP_MARK_ENV
 from hyperloom.orchestrator.specialists import agent_runner, launch_env
 from hyperloom.orchestrator.specialists import subprocess_ as ss
@@ -35,7 +36,6 @@ from hyperloom.orchestrator.specialists.agent_runner import AgentConfigError, Mc
 from hyperloom.orchestrator.specialists.launch_env import (
     CLAUDE_LOGIN_REFUSAL,
     CLAUDE_LOGIN_UNCONFINED,
-    CLAUDE_TOKEN_VARIABLES,
     LaunchPlace,
     SandboxedProcess,
     prepare_launch,
@@ -407,7 +407,12 @@ async def test_a_claude_cli_with_only_its_login_file_runs_unconfined_here_and_is
     login.parent.mkdir(parents=True)
     login.write_text('{"claudeAiOauth": {}}', encoding="utf-8")
     monkeypatch.setenv("HOME", str(login.parent.parent))
-    for name in (*CLAUDE_TOKEN_VARIABLES, "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CONFIG_DIR", "HYPERLOOM_SPECIALIST_USER"):
+    for name in (
+        *ANTHROPIC_CREDENTIAL_ENV_ORDER,
+        "CLAUDE_CODE_USE_BEDROCK",
+        "CLAUDE_CONFIG_DIR",
+        "HYPERLOOM_SPECIALIST_USER",
+    ):
         monkeypatch.delenv(name, raising=False)
     cli = _script(tmp_path / "cli" / "bin" / "claude", _LOGIN_FILE_ONLY.format(login=login))
     runner = make_runner(tmp_path / "session")

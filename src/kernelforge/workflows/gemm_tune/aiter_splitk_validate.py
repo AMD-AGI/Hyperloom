@@ -22,6 +22,8 @@ import functools
 import logging
 import os
 
+from hyperloom_common.visible_devices import effective_devices
+
 log = logging.getLogger(__name__)
 
 _BLOCK_N = _BLOCK_K = 128
@@ -32,15 +34,10 @@ def _resolve_device(gpu_ids: str = "") -> str:
     first = next((g.strip() for g in gpu_ids.split(",") if g.strip()), "")
     if not first:
         return "cuda"
-    visible = (
-        os.environ.get("HIP_VISIBLE_DEVICES")
-        or os.environ.get("CUDA_VISIBLE_DEVICES")
-        or os.environ.get("ROCR_VISIBLE_DEVICES")
-    )
-    if visible:
-        ids = [v.strip() for v in visible.split(",") if v.strip()]
-        if first in ids:
-            return f"cuda:{ids.index(first)}"
+    visible = effective_devices(os.environ)
+    if visible is not None:
+        if first in visible:
+            return f"cuda:{visible.index(first)}"
         # Assigned card is not among the visible set: cannot target it here, so fall back to the default device rather
         # than raising on an invalid index.
         return "cuda"

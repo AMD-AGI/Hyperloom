@@ -15,7 +15,8 @@ from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
 from kernelforge.utils.git import git
-from kernelforge.utils.gpu_arch import arch_profile, canon_arch, canonical_gpu_type, detect_arch
+from hyperloom_common.gpu_card import canon_arch
+from kernelforge.utils.gpu_arch import arch_profile, canonical_gpu_type, detect_arch
 from kernelforge.kernel_backends.constants import KERNEL_BACKENDS
 from kernelforge.knowledge.kb_store.identity.source_resolution import (
     KernelSources,
@@ -339,14 +340,6 @@ def normalize_kernel_backend_name(kernel_backend: str) -> str:
     return kernel_backend.strip()
 
 
-_ENV_OVERRIDE = "FORGE_KERNEL_BACKEND"
-
-
-def env_backend_override() -> str:
-    """The backend named by the environment, or ``""``."""
-    return os.environ.get(_ENV_OVERRIDE, "").strip()
-
-
 def resolve_kernel_backend_override(kernel_backend: str) -> str:
     """Resolve an override against the registered kernel-building backends."""
     name = normalize_kernel_backend_name(kernel_backend)
@@ -369,11 +362,7 @@ _BACKEND_TEXT_MARKERS = (
 
 
 def infer_kernel_backend(source_paths: list[Path]) -> str:
-    """Infer the backend expertise prompt from configuration or source files."""
-    override = env_backend_override()
-    if override:
-        return resolve_kernel_backend_override(override)
-
+    """Infer the backend expertise prompt from the source files."""
     for path in source_paths:
         try:
             text = path.read_text(errors="replace").lower()
@@ -394,7 +383,7 @@ def infer_kernel_backend(source_paths: list[Path]) -> str:
                 return backend
         if suffix in {".hip", ".cu", ".cuh", ".cpp", ".cc", ".cxx"}:
             return "hip"
-    raise ValueError(f"could not infer the kernel backend; set {_ENV_OVERRIDE} to a known backend")
+    raise ValueError("could not infer the kernel backend; pass --kernel-backend with a known backend")
 
 
 def _derive_target_functions(

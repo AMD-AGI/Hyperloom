@@ -10,11 +10,12 @@ from dataclasses import dataclass, field, fields
 from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
+from collections.abc import Mapping
 from typing import Any
 
 from hyperloom_common.coerce import to_float
 from hyperloom.common.gain_math import gain_pct, gain_pct_or_zero
-from hyperloom.common.agentx_objective import AgentXObjective
+from hyperloom.common.agentx_objective import DECODE_SPEED_BELOW_ROOT, AgentXObjective, holds_root_decode_speed
 from hyperloom.common.perf_metric import (
     GRADED_OUTPUT,
     GradedComparison,
@@ -23,7 +24,7 @@ from hyperloom.common.perf_metric import (
     VERDICT_REVERT,
     axis_of,
     constraint_veto_reason,
-    holds_within_band,
+    guard_holds,
     incomparability_reason,
     output_tput_of,
     perf_snapshot_from_mapping,
@@ -69,6 +70,15 @@ def resolve_grading_anchor_tput(state: Any) -> float:
     return float(baseline) if isinstance(baseline, (int, float)) and baseline > 0 else 0.0
 
 
+def _root_decode_gate(
+    objective: AgentXObjective, cand_perf: Mapping[str, float], baseline_perf: Any
+) -> tuple[str, bool]:
+    """The KEEP gate on the candidate's decode speed against the session baseline's: named only under an objective that
+    guards decode speed, so a gate with no name refuses nothing."""
+    name = DECODE_SPEED_BELOW_ROOT if objective.holds_decode_speed else ""
+    return name, holds_root_decode_speed(cand_perf, baseline_perf)
+
+
 def resolve_graded_comparison(
     state: Any,
     measurement: Any,
@@ -102,10 +112,11 @@ def resolve_graded_comparison(
             objective = AgentXObjective.P50_INTERACTIVITY
             gain = gain_pct_or_zero(axis_of(cand_perf, objective.metric), axis_of(ref_perf, objective.metric))
             # The chip count divides both sides of each throughput ratio, so the band holds identically per GPU.
-            holds = partial(holds_within_band, cand_perf, ref_perf, noise_pct=noise_pct)
+            holds = partial(guard_holds, cand_perf, ref_perf, noise_pct=noise_pct)
             gates = (
                 (objective.below_threshold, gain >= objective.bar_pct),
                 *((guard.refusal, holds(snapshot_axis(guard.metric))) for guard in objective.guards),
+                _root_decode_gate(objective, cand_perf, getattr(state, "baseline_perf", None)),
                 (incomparability_reason(cand_perf, ref_perf), False),
             )
             refused = [gate for gate, held in gates if gate and not held]
@@ -324,7 +335,6 @@ class SharedState(
     baseline_failure_streak: int = 0
     # The live leg's share of ``baseline_failure_streak``; ``begin_leg`` and every reset of the streak zero it.
     baseline_failures_this_leg: int = 0
-    baseline_arg_error_streak: int = 0  # Nothing advances it; old sessions' state.json and close-out records carry it.
     # Combined backstop counting ANY baseline failure regardless of error_class, catching mixed classes that never
     # trip a per-class streak (anti time-exhaustion).
     baseline_total_failures: int = 0
@@ -373,8 +383,6 @@ class SharedState(
     # The COLD round above from the server-ready marker onward (benchmark and accuracy eval), and that eval's own time.
     baseline_post_ready_runtime_sec: float = 0.0
     baseline_eval_runtime_sec: float = 0.0
-    # Wall-clock of the slowest roofline (profile + TraceLens) this session finished; CLOSE sizes its own from it.
-    roofline_runtime_sec: float = 0.0
     current_best: dict[str, Any] = field(default_factory=dict)
     # Immutable measurement evidence captured with the current-best promotion.
     current_best_measurement: dict[str, Any] = field(default_factory=dict)
@@ -397,8 +405,6 @@ class SharedState(
     # The card's compute-partition shape this session was measured in, as observed at launch: mode, partition count,
     # CU and memory per partition, streams per partition.
     compute_partition: dict[str, Any] = field(default_factory=dict)
-    # ``--nodes``, feeding the IR-8 check.
-    nodes: int = 1
     # Warm-recipe replay gates (``--no-warm-replay`` / ``--warm-replay-min-confidence``).
     warm_replay_enabled: bool = True
     warm_replay_min_confidence: float = 0.7
@@ -426,8 +432,6 @@ class SharedState(
     stop_reason: str = ""
     # When the session first stopped, and therefore its end time for consumers.
     stop_ts: str = ""
-    # When the current run leg ended without ending the session.
-    leg_ended_ts: str = ""
     # When the current run leg began, i.e. the most recent ``--resume``; empty for a session that has only ever run
     # once.
     resumed_ts: str = ""
@@ -478,8 +482,6 @@ class SharedState(
     # Roofline-v2 trace-analyze cache written by record_trace_analyze. roofline_snapshot_id is a property derived from
     # this dict.
     last_trace_analyze: dict[str, Any] = field(default_factory=dict)
-    # PD cluster only: compact TraceLens summary per role ("prefill" / "decode") from the latest roofline.
-    last_trace_analyze_by_role: dict[str, Any] = field(default_factory=dict)
     # Append-only compact roofline snapshots for report.py; capped at ``_ROOFLINE_SNAPSHOTS_CAP`` (snapshot #1 always retained as the report's baseline anchor).
     roofline_snapshots: list[dict[str, Any]] = field(default_factory=list)
     # Outer roofline failure counter; bumped on fail, reset on success.
@@ -529,7 +531,7 @@ class SharedState(
     apply_fail_retry_pending: list[dict[str, Any]] = field(
         default_factory=list,
     )
-    # Default True: Coordinator auto-analysis is ``roofline`` (profile+trace_analyze+analysis.md); False enqueues plain ``profile``.
+    # Default True: Coordinator auto-analysis is ``roofline`` (profile+trace_analyze+trace digest); False enqueues plain ``profile``.
     enable_roofline: bool = True
     # Most recent forge-fusion run result and its e2e integrate result; persisted so resume does not rerun a completed
     # fusion loop or lose the adoption audit.
