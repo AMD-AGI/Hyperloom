@@ -36,6 +36,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from hyperloom_common.aiter_jit_cache import resolved_vllm_venv
 from hyperloom_common.git_safety import safe_directory_args
 from hyperloom.inference_optimizer import framework_registry as _reg
 
@@ -100,7 +101,7 @@ def _site_packages_patterns(packages: Sequence[str], *, flavours: Sequence[str])
 
 
 # FlyDSL checkout roots. Env overrides come first, then the image defaults.
-_FLYDSL_ROOT_ENV_KEYS: tuple[str, ...] = ("DSL2_ROOT", "FLYDSL_ROOT")
+_FLYDSL_ROOT_ENV_KEYS: tuple[str, ...] = ("FLYDSL_ROOT",)
 _FLYDSL_DEFAULT_ROOTS: tuple[str, ...] = ("/opt/flydsl/", "/sgl-workspace/flydsl/")
 
 
@@ -258,9 +259,8 @@ def _venv_package_dirs(venv_root: str, packages: Sequence[str]) -> list[Path]:
 def _discover_installed_framework_roots() -> tuple[str, ...]:
     """Runtime discovery via importlib and filesystem globs.
 
-    Combines ``importlib`` spec origins for each framework package, a
-    ``$VIRTUAL_ENV`` site-packages glob, and the common install-parent
-    globs.
+    Combines the isolated vLLM venv preflight resolved, ``importlib`` spec origins for each framework package, a
+    ``$VIRTUAL_ENV`` site-packages glob, and the common install-parent globs.
 
     Returns:
         tuple[str, ...]: Normalised, de-duplicated discovered root paths.
@@ -279,6 +279,12 @@ def _discover_installed_framework_roots() -> tuple[str, ...]:
             seen.add(root)
             found.append(root)
 
+    # The isolated vLLM venv preflight resolved serves the session; it lives outside $VIRTUAL_ENV.
+    vllm_venv = resolved_vllm_venv()
+    if vllm_venv is not None:
+        for match in _venv_package_dirs(str(vllm_venv), _VLLM_VENV_PACKAGES):
+            add(match)
+
     for mod in FRAMEWORK_SOURCE_PACKAGES:
         origin = _find_spec_origin(mod)
         if origin is not None:
@@ -288,14 +294,6 @@ def _discover_installed_framework_roots() -> tuple[str, ...]:
     if venv:
         for match in _venv_package_dirs(venv, FRAMEWORK_SOURCE_PACKAGES):
             add(match)
-
-    # Isolated vLLM lives outside $VIRTUAL_ENV; only fall back to the installer's
-    # VLLM_VENV_ROOT when no vllm root was found in the main venv above.
-    if not any(r.rstrip("/").endswith("/vllm") for r in found):
-        vllm_venv = os.environ.get("VLLM_VENV_ROOT", "").strip()
-        if vllm_venv:
-            for match in _venv_package_dirs(vllm_venv, _VLLM_VENV_PACKAGES):
-                add(match)
 
     for root in _glob_install_package_roots():
         add(root)
@@ -445,15 +443,20 @@ def operator_benchmark_script(framework: str, runner_type: str) -> str | None:
     return str(candidates[0]) if len(candidates) == 1 else None
 
 
+def framework_root_env_names(framework: str) -> tuple[str, ...]:
+    """The env names that point at ``framework``'s checkout, most specific first: ``<FW>_REPO_PATH``,
+    ``<FW>_DIR``, then :data:`GENERIC_FRAMEWORK_ROOT_ENV`."""
+    prefix = framework.strip().upper()
+    return (f"{prefix}_REPO_PATH", f"{prefix}_DIR", GENERIC_FRAMEWORK_ROOT_ENV)
+
+
 def point_session_framework_root(root: str, framework: str) -> None:
     """Make ``root`` this session's explicit ``framework`` checkout.
 
-    Writes the prefixed ``_REPO_PATH`` / ``_DIR`` aliases, which outrank any
-    earlier pin, and :data:`GENERIC_FRAMEWORK_ROOT_ENV`, so every resolver
-    names ``root``.
+    Writes every :func:`framework_root_env_names` name, so the prefixed ones outrank any earlier pin and every
+    resolver, the generic-only readers included, names ``root``.
     """
-    name = framework.strip().upper()
-    for key in (f"{name}_REPO_PATH", f"{name}_DIR", GENERIC_FRAMEWORK_ROOT_ENV):
+    for key in framework_root_env_names(framework):
         os.environ[key] = root
 
 
@@ -475,23 +478,8 @@ def resolve_session_framework_root() -> str:
     Returns:
         str: The normalised checkout root, or ``""`` when the session named none.
     """
-    framework = os.environ.get("FRAMEWORK", "").strip().upper()
-    if framework:
-        for key in (f"{framework}_REPO_PATH", f"{framework}_DIR"):
-            candidate = os.environ.get(key, "").strip()
-            if candidate and Path(candidate).is_dir():
-                return _normalize_root(candidate)
-        generic = _discover_explicit_framework_root()
-        return generic[0] if generic else ""
-
-    # Compatibility for callers that set one prefixed root but not FRAMEWORK.
-    # More than one is ambiguous and must not be resolved by probe order.
-    prefixed = _discover_scriptable_repo_roots()
-    if len(prefixed) == 1:
-        return prefixed[0]
-
-    generic = _discover_explicit_framework_root()
-    return generic[0] if generic else ""
+    found = (root for key in framework_root_env_names(_reg.session_framework()) for root in _env_named_root(key))
+    return next(found, "")
 
 
 def enclosing_checkout(path: str) -> Path | None:
@@ -627,7 +615,7 @@ def resolve_framework_tree(framework: str) -> str:
     """
     name = framework.strip().lower()
     package = _reg.python_package(name)
-    for key in (f"{name.upper()}_REPO_PATH", f"{name.upper()}_DIR", GENERIC_FRAMEWORK_ROOT_ENV):
+    for key in framework_root_env_names(name):
         candidate = os.environ.get(key, "").strip()
         if candidate and Path(candidate).is_dir():
             return _normalize_root(candidate)
@@ -771,6 +759,7 @@ __all__ = [
     "framework_apply_tree",
     "head_import_roots",
     "operator_benchmark_script",
+    "framework_root_env_names",
     "point_session_framework_root",
     "probe_framework_source_roots_for_env",
     "resolve_framework_tree",

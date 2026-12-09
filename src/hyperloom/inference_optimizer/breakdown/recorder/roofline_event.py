@@ -452,7 +452,6 @@ class ProfileRunOutcome:
     """
 
     status: str
-    disable_cuda_graph: bool
     profile_result: dict[str, Any] | None = None
     failure: dict[str, Any] | None = None
     server_liveness: Mapping[str, Any] | None = None
@@ -595,17 +594,11 @@ class RooflineEventRecorder:
             run_index,
             outcome.status,
             {
-                "disable_cuda_graph": bool(outcome.disable_cuda_graph),
                 "failure": outcome.failure,
                 "server_liveness": dict(outcome.server_liveness) if outcome.server_liveness else None,
                 "validate": _summarize_validate(_as_dict(outcome.profile_result)),
             },
         )
-        # An action-level rollup of the per-run flag. Roofline does not fall back to eager on a capture failure,
-        # so this only latches when the arm or the operator override asked for graph capture to be off -- which
-        # matters downstream, because kernel shapes differ between eager and captured execution.
-        if outcome.disable_cuda_graph:
-            self._record_action({"graph_capture_disabled": True})
 
     def adopt_profile_run(
         self,
@@ -856,7 +849,6 @@ def assemble_roofline_actions(
                     "attempt_count": len(profile_runs),
                     "effective_run_index": profile_index,
                     "recovered": bool(row.get("recovered")),
-                    "graph_capture_disabled": bool(row.get("graph_capture_disabled")),
                     "runs": profile_runs,
                     "effective_run": _as_dict(row.get("profile_effective_run")),
                 },

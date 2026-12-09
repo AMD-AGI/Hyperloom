@@ -12,6 +12,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from hyperloom_common.visible_devices import effective_devices
 from kernelforge.workflows.rewrite_controller.contracts import (
     TASK_STATUS_FAILED,
     TASK_STATUS_RUNNING,
@@ -97,13 +98,9 @@ def _visible_gpu_count() -> int:
     the first answer: importing it here is seconds of work the single-rank path
     should not pay.
     """
-    for variable in ("HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES"):
-        raw = os.environ.get(variable)
-        if raw is None:
-            continue
-        # An empty mask is an answer -- no GPU at all -- so it is returned as
-        # zero rather than folded into "could not tell".
-        return len([item for item in raw.split(",") if item.strip()])
+    devices = effective_devices(os.environ)
+    if devices is not None:
+        return len(devices)
     try:
         import torch
 

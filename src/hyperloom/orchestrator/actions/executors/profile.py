@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import contextlib
 import gzip
-import json
 import logging
 import os
 from dataclasses import dataclass
@@ -17,11 +16,13 @@ from typing import Any
 import yaml
 
 from hyperloom.orchestrator.trace_analysis._capture_shapes import is_capture_fragment
+from hyperloom_common.env import env_float
 from hyperloom_common.io import atomic_write_json, safe_mtime, safe_size
 from hyperloom.common.profile_args import sanitize_profile_server_args as _sanitize_profile_server_args
 from hyperloom_common.timeutil import now_iso
-from hyperloom.inference_optimizer.session.paths import asset_root, mn_profile_trace_root, mn_provisioned_trace_dir
+from hyperloom.inference_optimizer.session.paths import asset_root, mn_profile_trace_root
 from hyperloom.inference_optimizer import framework_registry
+from hyperloom.inference_optimizer.framework_registry import session_framework
 from .benchmark_result import round_succeeded
 from inference_suite.contracts import RunLayout
 from inference_suite.contracts.layout import CAPTURE_TRACE_DIRS
@@ -422,9 +423,8 @@ def _validate_trace_structure(
 ) -> dict[str, Any]:
     """Post-profile sanity check on the produced trace structure."""
     # A roofline-composite ctx carries no framework, and an empty name resolves to the serving default — which fires
-    # every serving-only check below against a scriptable trace. $FRAMEWORK is the session-wide lock, so fall back to
-    # it.
-    framework = str(framework or os.environ.get("FRAMEWORK", "") or "")
+    # every serving-only check below against a scriptable trace.
+    framework = str(framework or session_framework())
     # Scriptable image frameworks (xDiT diffusion) produce a plain torch-profiler trace, so checks 1-3
     # (LLM/serving-specific) would emit spurious warnings; only check 4 (zero_ops) is meaningful and always runs.
     from hyperloom.inference_optimizer import framework_registry as _fw_reg
@@ -506,9 +506,6 @@ def _mn_round_trace_root() -> str:
 
     if not is_multi_node():
         return ""
-    provisioned = mn_provisioned_trace_dir()
-    if provisioned:
-        return provisioned
     scoped = mn_profile_trace_root() / f"default-{os.getpid()}" / "torch_trace"
     try:
         scoped.mkdir(parents=True, exist_ok=True)
@@ -583,17 +580,11 @@ async def _trigger_engine_profiles(action: str, body: dict[str, Any] | None = No
 
 
 def _profile_start_body(round_trace_root: str) -> dict[str, Any]:
-    """The ``/start_profile`` body of a multi-node round: ``PROFILE_EXTRA_BODY``'s ``output_dir``, else the round's, and
-    the per-step annotations the trace digest splits the trace by."""
+    """The ``/start_profile`` body of a multi-node round: the round's trace root as ``output_dir``, and the per-step
+    annotations the trace digest splits the trace by."""
     prof_body: dict[str, Any] = {"detailed_annotations": True}
-    try:
-        parsed = json.loads(os.environ.get("PROFILE_EXTRA_BODY") or "{}")
-    except (ValueError, TypeError):
-        parsed = {}
-    if isinstance(parsed, dict):
-        prof_body.update({k: v for (k, v) in parsed.items() if k == "output_dir"})
     if round_trace_root:
-        prof_body.setdefault("output_dir", round_trace_root)
+        prof_body["output_dir"] = round_trace_root
     return prof_body
 
 
@@ -616,8 +607,8 @@ async def _engine_profile_window(round_trace_root: str, since_unix: float):
         async with pd_step_profile_window(prof_body, since_unix):
             yield
         return
-    warmup_s = float(os.environ.get("HYPERLOOM_MN_PROFILE_WARMUP_S", "60") or 60)
-    window_s = float(os.environ.get("HYPERLOOM_MN_PROFILE_WINDOW_S", "8") or 8)
+    warmup_s = env_float("HYPERLOOM_MN_PROFILE_WARMUP_S", 60.0)
+    window_s = env_float("HYPERLOOM_MN_PROFILE_WINDOW_S", 8.0)
     started = {"v": False}
 
     async def _bounded_profile_window() -> None:
@@ -808,9 +799,8 @@ def _candidate_trace_dirs(workspace: Path) -> list[Path]:
 
 
 def _default_profile_config() -> Path:
-    """Resolve the shipped profile YAML for ``$FRAMEWORK``, or for the default framework when it is unset."""
-    fw = os.environ.get("FRAMEWORK") or framework_registry.DEFAULT_FRAMEWORK
-    return asset_root() / "assets" / "configs" / framework_registry.shipped_config_name("profile", fw)
+    """Resolve the shipped profile YAML for the session's framework."""
+    return asset_root() / "assets" / "configs" / framework_registry.shipped_config_name("profile", session_framework())
 
 
 class ProfileExecutor(BenchmarkRunExecutor):

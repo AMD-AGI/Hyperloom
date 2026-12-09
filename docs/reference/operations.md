@@ -156,7 +156,7 @@ Back up the following artifacts from each session.
 |-----------------------------------------|-------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------|
 | Session manifest + state                | `$SESSION_DIR/manifest.json`,<br>`$SESSION_DIR/state.json`        | Until the session ends; not normally needed afterwards.                                                  |
 | `session_breakdown.json` (downstream contract) | `$SESSION_DIR/`<br>`session_breakdown.json`                | Permanent. This is the canonical record consumed by downstream dashboards and notebooks.                 |
-| Local knowledge root                    | `${KNOWLEDGE_LOCAL_ROOT:-$USER_DATA_PATH/knowledge}` (otherwise `~/.cache/hyperloom/knowledge`) | Permanent. Backup before cleanup of `USER_DATA_PATH`. |
+| Local knowledge root                    | `${KNOWLEDGE_LOCAL_ROOT:-$USER_DATA_PATH/knowledge}` (otherwise `${XDG_CACHE_HOME:-~/.cache}/hyperloom/knowledge`) | Permanent. Backup before cleanup of `USER_DATA_PATH`. |
 | Kernel-opt attempts                     | `$SESSION_DIR/kernel-agent/`<br>`runs/<session_id>/`<br>`optimization_attempts.jsonl` | 14 days unless an attempt was promoted; keep promoted attempts permanently.          |
 | Per-attempt artifacts (full)            | `$SESSION_DIR/kernel-agent/`<br>`runs/<session_id>/`<br>`{logs,results,verification}/` | 7–14 days. Cold-archive only if you need full reproducibility.                    |
 
@@ -219,10 +219,10 @@ rebuild fails, and 2 on invalid arguments or when a `--confirm-stopped` / `--con
 Once the session directory exists, stdout carries one line
 
 ```text
-HYPERLOOM_LAUNCH event=launch pid=... session_dir=... session_id=... run_log=... manifest=... gpu_type=... framework=... model=...
+HYPERLOOM_LAUNCH event=launch pid=... session_dir=... session_id=... run_log= manifest=... gpu_type=... framework=... model=...
 ```
 
-with shell-quoted values, and `--launch-info-file PATH` writes the same keys as JSON. A skipped quantization prelude prints a line starting
+with shell-quoted values (`run_log` is empty), and `--launch-info-file PATH` writes the same keys as JSON. A skipped quantization prelude prints a line starting
 with `QUANTIZATION_SKIPPED:`.
 
 ### Multi-branch sessions

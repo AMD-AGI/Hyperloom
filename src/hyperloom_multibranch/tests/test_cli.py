@@ -51,7 +51,8 @@ from hyperloom_common import gpu_card
 from hyperloom_common.gpu_card import SESSION_CARD_ENV
 from hyperloom_common.bwrap import BwrapProbe
 from hyperloom_common.shared_storage import current_umask
-from hyperloom.common import agent_isolation, codex_session, visible_devices
+from hyperloom.common import agent_isolation, codex_session
+from hyperloom_common import visible_devices
 from hyperloom.common.env_safety import RunAs
 from hyperloom_common.llm import llm_config
 from hyperloom_common.llm.llm_config import (
@@ -1265,7 +1266,7 @@ def _codex_specialists(monkeypatch: pytest.MonkeyPatch, model: str) -> None:
     """Credential only the OpenAI side, so every agent of the session runs Codex on ``model``; its SDK counts as
     installed."""
 
-    for name in (*ANTHROPIC_CREDENTIAL_ENV_ORDER, "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"):
+    for name in (*ANTHROPIC_CREDENTIAL_ENV_ORDER, "CLAUDE_CODE_USE_BEDROCK"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("OPENAI_API_KEY", "dummy")
     monkeypatch.setenv("OPENAI_BASE_URL", "https://gateway.invalid/v1")
@@ -3231,7 +3232,7 @@ def test_a_spec_measured_locally_whose_tp_this_container_cannot_hold_ends_the_ru
 def test_a_spec_measured_locally_on_a_container_given_fewer_cards_than_rocm_smi_shows_ends_the_run_for_good(
     host: Host, agent_cli: list[RunSettings], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    for name in visible_devices.COUNTING_VISIBLE_DEVICE_VARS:
+    for name in visible_devices.VISIBLE_DEVICE_VARS:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(visible_devices, "rocm_smi_gpu_count", lambda: 8)
     (tmp_path / "dri").mkdir()

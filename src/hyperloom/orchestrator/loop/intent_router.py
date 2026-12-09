@@ -400,7 +400,7 @@ class IntentRouter(CoordinatorCollaborator):
             return False
 
         active = (*await self.tasks.queued(), *await self.tasks.running())
-        covered = explore_grid_already_covered(params, active, self.shared_state.explore_search)
+        covered = explore_grid_already_covered(params, active, self.shared_state)
         if covered is None:
             return False
         await self.record_policy_denied(source, intent, covered, action_name="explore")

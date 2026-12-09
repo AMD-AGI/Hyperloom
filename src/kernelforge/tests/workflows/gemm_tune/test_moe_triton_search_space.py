@@ -15,13 +15,13 @@ from kernelforge.workflows.gemm_tune.tuners.base import TuneContext
 
 def test_cap_below_the_seed_count_still_keeps_every_seed(monkeypatch):
     # Seeds are ordered first so a capped run keeps the configs already measured to work.
-    monkeypatch.setenv(mt._THOROUGH_CAP_ENV, "2")
+    monkeypatch.setattr(mt, "_DEFAULT_THOROUGH_CAP", 2)
     space = mt.build_search_space(True)
     assert space == [dict(c) for c in mt._SEED_CONFIGS]
 
 
 def test_cap_above_the_seed_count_is_honoured(monkeypatch):
-    monkeypatch.setenv(mt._THOROUGH_CAP_ENV, "20")
+    monkeypatch.setattr(mt, "_DEFAULT_THOROUGH_CAP", 20)
     space = mt.build_search_space(True)
     assert len(space) == 20
     assert space[: len(mt._SEED_CONFIGS)] == [dict(c) for c in mt._SEED_CONFIGS]
@@ -149,18 +149,5 @@ class TestTheConfigFileIsTheOneVllmLoads:
 
 
 class TestCap:
-    def test_default_cap_matches_the_measured_sample(self, monkeypatch):
-        monkeypatch.delenv(mt._THOROUGH_CAP_ENV, raising=False)
-        assert len(mt.build_search_space(True)) == mt._DEFAULT_THOROUGH_CAP
-
-    def test_env_override_widens_the_budget(self, monkeypatch):
-        monkeypatch.setenv(mt._THOROUGH_CAP_ENV, "12")
-        assert len(mt.build_search_space(True)) == 12
-
-    def test_garbage_env_falls_back_to_default(self, monkeypatch):
-        monkeypatch.setenv(mt._THOROUGH_CAP_ENV, "not-a-number")
-        assert len(mt.build_search_space(True)) == mt._DEFAULT_THOROUGH_CAP
-
-    def test_non_positive_env_falls_back_to_default(self, monkeypatch):
-        monkeypatch.setenv(mt._THOROUGH_CAP_ENV, "0")
+    def test_default_cap_matches_the_measured_sample(self):
         assert len(mt.build_search_space(True)) == mt._DEFAULT_THOROUGH_CAP

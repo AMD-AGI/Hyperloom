@@ -496,7 +496,7 @@ def _measure_warmstart_field(
     measurements: list[dict] = []
     writebacks: list[dict] = []
     reject_reason = ""
-    search_deadline = time.monotonic() + warmstart_policy.budget_sec()
+    search_deadline = time.monotonic() + warmstart_policy.BUDGET_SEC
     for idx, sol in enumerate(sols):
         if time.monotonic() >= search_deadline:
             for later_index in range(idx, len(statuses)):
@@ -575,7 +575,7 @@ class _WarmStartAttempt:
             sols = read_top_solutions(
                 config=self.config,
                 kernel=replace(self.kernel, kernel_source=kernel_source),
-                top_k=warmstart_policy.top_k(),
+                top_k=warmstart_policy.TOP_K,
                 read_status=self.read_status,
             )
         except Exception:
@@ -588,7 +588,7 @@ class _WarmStartAttempt:
         if len(admissible) != len(sols):
             print(
                 f"  [kb] warm-start ignoring {len(sols) - len(admissible)} candidate(s) "
-                f"claiming under {warmstart_policy.min_claimed_speedup():.2f}x",
+                f"claiming under {warmstart_policy.MIN_CLAIMED_SPEEDUP:.2f}x",
                 flush=True,
             )
         self.sols = admissible

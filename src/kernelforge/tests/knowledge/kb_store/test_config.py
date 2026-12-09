@@ -49,7 +49,7 @@ def test_explicit_local_ignores_ambient_remote_credentials(tmp_path):
     assert config.kb_store_token == ""
 
 
-@pytest.mark.parametrize("mode", ["", "hybrid", "LOCAL", "LOCAL_REMOTE"])
+@pytest.mark.parametrize("mode", ["hybrid", "LOCAL_REMOTE"])
 def test_unknown_mode_fails_strict_validation(mode):
     with pytest.raises(ValueError, match="KNOWLEDGE_STORE_MODE"):
         KnowledgeConfig.from_env({"KNOWLEDGE_STORE_MODE": mode})
@@ -78,14 +78,15 @@ def test_gbrain_credentials_do_not_satisfy_remote_mode():
 
 
 @pytest.mark.parametrize("blank", ["", "   "])
-def test_blank_local_root_is_rejected_rather_than_defaulted(blank):
-    with pytest.raises(ValueError, match="KNOWLEDGE_LOCAL_ROOT"):
-        KnowledgeConfig.from_env({"KNOWLEDGE_LOCAL_ROOT": blank})
+def test_a_blank_local_root_in_dotenv_leaves_a_forge_controller_on_the_default_root(monkeypatch, tmp_path, blank):
+    monkeypatch.setenv("KNOWLEDGE_LOCAL_ROOT", blank)
+    monkeypatch.setenv("KNOWLEDGE_STORE_MODE", " LOCAL ")
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
 
+    knowledge = Config.from_env().knowledge_config
 
-def test_blank_local_root_override_is_rejected_too():
-    with pytest.raises(ValueError, match="KNOWLEDGE_LOCAL_ROOT"):
-        KnowledgeConfig.from_env({}, local_root="   ")
+    assert knowledge.mode is KnowledgeStoreMode.LOCAL
+    assert knowledge.local_root == tmp_path / "knowledge"
 
 
 def test_a_runtime_config_without_knowledge_falls_back_to_the_environment(monkeypatch, tmp_path):
@@ -105,11 +106,7 @@ def test_sink_reader_end_to_end_local_warm_start(tmp_path):
     kernel.parent.mkdir(parents=True)
     source = "@triton.jit\ndef local_kernel(x):\n    return x\n"
     kernel.write_text(source)
-    knowledge = KnowledgeConfig.from_env(
-        {},
-        mode="local",
-        local_root=tmp_path / "knowledge",
-    )
+    knowledge = KnowledgeConfig.from_env({"KNOWLEDGE_LOCAL_ROOT": str(tmp_path / "knowledge")}, mode="local")
     producer_config = Config(workspace=str(workspace), knowledge_config=knowledge, gpu_type="mi355x")
 
     written = write_run_experience(

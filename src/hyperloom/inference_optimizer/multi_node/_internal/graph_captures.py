@@ -5,22 +5,19 @@
 
 from __future__ import annotations
 
-import os
 import shutil
 from pathlib import Path
 
 from inference_suite.contracts.layout import CAPTURE_TRACE_DIRS
 
-PROFILE_TRACE_DIR_ENV = "HYPERLOOM_MN_PROFILE_TRACE_DIR"
 
-
-def drop_graph_captures() -> None:
-    """Remove the CUDA-graph capture folders under ``$HYPERLOOM_MN_PROFILE_TRACE_DIR`` before servers are launched.
+def drop_graph_captures(trace_dir: str) -> None:
+    """Remove the CUDA-graph capture folders under the round's torch trace dir before servers are launched.
 
     A relaunched server rewrites only the batch sizes it captures; a capture of the previous server left beside them
-    is matched against replays it never ran. Unset or empty, nothing is removed.
+    is matched against replays it never ran. Empty, nothing is removed.
     """
-    root = Path(os.environ.get(PROFILE_TRACE_DIR_ENV, "").strip())
+    root = Path(trace_dir.strip())
     if not str(root) or str(root) == ".":
         return
     for name in CAPTURE_TRACE_DIRS:

@@ -42,7 +42,6 @@ def isolated_env(monkeypatch):
         "FRAMEWORK",
         "FRAMEWORK_VERSION",
         "GPU_TYPE",
-        "TARGET_GPU_TYPE",
         "MODEL_PATH",
         "TP",
         "EP",
@@ -56,7 +55,6 @@ def isolated_env(monkeypatch):
         "TEST_SERVER_KNOB",
         "INFERENCE_OPTIMIZER_NODES",
         "SKIP_VARIANTS",
-        "PD_MODE",
     ):
         monkeypatch.setenv(key, "")
     monkeypatch.setenv("HYPERLOOM_AGENTX", "1")
@@ -279,7 +277,6 @@ def test_generated_snapshot_records_the_base_topology_and_precedes_manifest(tmp_
     configure_benchmark(args)
     launch_shape._resolve_run_topology(args)
     for name in (
-        "_enforce_expected_framework",
         "_apply_operator_supplied_paths",
         "_require_custom_entrypoint",
     ):

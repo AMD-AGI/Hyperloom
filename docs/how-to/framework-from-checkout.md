@@ -27,7 +27,8 @@ included, is that build, and a candidate that changes the source is compiled bef
 
 ## Name the checkout
 
-`FRAMEWORK_REPO_PATH` names the clone; `hyperloom optimize --framework-path DIR` sets it. A session that finds no
+`FRAMEWORK_REPO_PATH` (or `LLAMACPP_REPO_PATH` / `LLAMACPP_DIR`, which win over it) names the clone;
+`hyperloom optimize --framework-path DIR` sets it. A session that finds no
 checkout, a checkout of another project, or one whose tracked files differ from its `HEAD` is refused when it
 starts.
 

@@ -15,9 +15,11 @@ import tempfile
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from hyperloom_common.aiter_jit_cache import cpp_itfs_build_dir
+from hyperloom_common.paths import user_cache_root
 from hyperloom_common.timeutil import now_iso
 
-from .patch_jit_cache import _aiter_cpp_itfs_build_dir, _restore_aiter_jit_build, _within_root
+from .patch_jit_cache import _restore_aiter_jit_build, _within_root
 from .patch_rebuild import PYTHON_SOURCE_SUFFIXES
 
 log = logging.getLogger(__name__)
@@ -86,8 +88,8 @@ def _dispatch_multinode_revert(
 def clear_python_kernel_caches(target: Path) -> dict[str, Any]:
     """Invalidate Python/compiler artifacts, including vLLM graphs referencing Triton.
 
-    Resolve vLLM's root from VLLM_CACHE_ROOT, then XDG_CACHE_HOME, then HOME.
-    Return the removed paths; filesystem removal remains best-effort.
+    Resolve vLLM's root from VLLM_CACHE_ROOT, else the user cache root; a Triton or Inductor cache the environment names
+    is cleared as well as the defaults. Return the removed paths; filesystem removal remains best-effort.
     """
     removed: list[str] = []
 
@@ -109,15 +111,15 @@ def clear_python_kernel_caches(target: Path) -> dict[str, Any]:
     for cache_dir in target.parent.rglob("__pycache__"):
         remove_path(cache_dir)
 
-    home = Path(os.environ.get("HOME", "~")).expanduser()
-    home_cache = home / ".cache"
-    cache_root = Path(os.environ.get("XDG_CACHE_HOME", str(home_cache)))
-    vllm_cache_root = Path(os.environ.get("VLLM_CACHE_ROOT", str(cache_root / "vllm"))).expanduser()
+    cache_root = user_cache_root()
+    vllm_cache_root = Path(os.environ.get("VLLM_CACHE_ROOT", "").strip() or cache_root / "vllm").expanduser()
+    named = [os.environ.get(name, "").strip() for name in ("TRITON_CACHE_DIR", "TORCHINDUCTOR_CACHE_DIR")]
     for path in (
-        home / ".triton" / "cache",
-        home_cache / "triton",
-        home_cache / "torch" / "inductor",
+        Path.home() / ".triton" / "cache",
+        cache_root / "triton",
+        cache_root / "torch" / "inductor",
         vllm_cache_root / "torch_compile_cache",
+        *(Path(value).expanduser() for value in named if value),
     ):
         if path.exists():
             remove_path(path)
@@ -150,7 +152,7 @@ def _restore_aiter_cpp_itfs_cache(cache_backup: dict[str, Any]) -> dict[str, Any
         return {"status": "skipped", "reason": "nothing was moved"}
     # ``src`` is an ``rmtree`` target read from an untrusted manifest; only the
     # aiter cpp_itfs runtime build dir is a legitimate restore location.
-    build_dir = _aiter_cpp_itfs_build_dir()
+    build_dir = cpp_itfs_build_dir()
     restored: list[str] = []
     for entry in moved:
         src = Path(entry.get("src", ""))  # original cache location

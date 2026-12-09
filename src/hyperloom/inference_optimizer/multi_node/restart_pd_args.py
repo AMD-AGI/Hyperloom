@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import argparse
-import os
 
 
 def add_restart_pd_shape_arguments(sp: argparse.ArgumentParser) -> None:
@@ -51,24 +50,24 @@ def add_restart_pd_role_arguments(sp: argparse.ArgumentParser) -> None:
     sp.add_argument(
         "--pd-prefill-ep",
         type=int,
-        default=int(os.environ.get("PD_PREFILL_EP", "0") or 0),
+        default=0,
         help="EP for prefill group (disaggregated only); 0 = use --ep",
     )
     sp.add_argument(
         "--pd-decode-ep",
         type=int,
-        default=int(os.environ.get("PD_DECODE_EP", "0") or 0),
+        default=0,
         help="EP for decode group (disaggregated only); 0 = use --ep",
     )
     sp.add_argument(
         "--pd-prefill-extra-args",
-        default=os.environ.get("PD_PREFILL_EXTRA_ARGS", ""),
+        default="",
         help="extra sglang args appended to the PREFILL group only "
         "(merged after the shared --extra-args); disaggregated only",
     )
     sp.add_argument(
         "--pd-decode-extra-args",
-        default=os.environ.get("PD_DECODE_EXTRA_ARGS", ""),
+        default="",
         help="extra sglang args appended to the DECODE group only "
         "(merged after the shared --extra-args); disaggregated only",
     )

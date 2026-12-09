@@ -319,7 +319,6 @@ def test_a_multi_node_variant_restarts_the_cluster_and_measures_it_externally_af
 
     monkeypatch.setattr(suite_rounds, "client_only_server_url", lambda: "http://10.0.0.2:30000")
     monkeypatch.setattr(_multi_node_env, "is_multi_node", lambda: True)
-    monkeypatch.setattr(_multi_node_env, "mn_bench_warmup_enabled", lambda: True)
     restarts: list[str] = []
 
     async def restart(run, at, rounds):

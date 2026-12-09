@@ -17,6 +17,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from hyperloom.common.dep_checkouts import repo_root
 from hyperloom.common.env_safety import (
     filter_untrusted_env_mapping,
     is_allowed_dotenv_key,
@@ -24,26 +25,17 @@ from hyperloom.common.env_safety import (
     is_lent_not_private_dotenv_assignment,
     is_python_package_root,
 )
-from hyperloom_common.llm.llm_config import (
-    LEGACY_DEEPSEEK_ENV_KEYS,
-    deepseek_compat_env,
-    has_anthropic_credential,
-    provider_model_defaults,
-)
+from hyperloom_common.env import env_bool
+from hyperloom_common.llm.llm_config import is_anthropic_only, is_openai_only, provider_model_defaults
 
 
 _PROVIDER_FALLBACK_KEYS: tuple[str, ...] = (
     "OPENAI_BASE_URL",
     "OPENAI_API_KEY",
     "OPENAI_CUSTOM_HEADERS",
-    "GEAK_BASE_URL",
-    "LLM_API_BASE",
     # Legacy: nothing reads these, but they are stripped if present.
     "LLM_GATEWAY_KEY",
     "SAFE_API_KEY",
-    # A retired DeepSeek config normalizes to BOTH protocol sides, so it is stripped in either single-provider mode:
-    # neither an Anthropic-only nor an OpenAI-only shell may acquire the other side from a stale .env.
-    *LEGACY_DEEPSEEK_ENV_KEYS,
 )
 
 _ANTHROPIC_FALLBACK_KEYS: tuple[str, ...] = (
@@ -51,20 +43,13 @@ _ANTHROPIC_FALLBACK_KEYS: tuple[str, ...] = (
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
     "ANTHROPIC_CUSTOM_HEADERS",
-    *LEGACY_DEEPSEEK_ENV_KEYS,
 )
 
 
 def _resolve_dotenv_file() -> Path | None:
     """Resolve the trusted repo ``.env`` file without trusting arbitrary cwd."""
-    explicit_root = os.environ.get("REPO_ROOT", "").strip()
-    candidates: list[Path] = []
-    if explicit_root:
-        candidates.append(Path(explicit_root))
-    else:
-        # Development checkout: preflight_env.py -> cli -> inference_optimizer -> hyperloom -> src -> repo root.
-        package_root = Path(__file__).resolve().parents[4]
-        candidates.append(package_root)
+    candidates = [repo_root()]
+    if not os.environ.get("REPO_ROOT", "").strip():
         cwd = Path.cwd()
         if (cwd / "pyproject.toml").is_file() and (cwd / "src" / "hyperloom").is_dir():
             candidates.append(cwd)
@@ -77,51 +62,23 @@ def _resolve_dotenv_file() -> Path | None:
 
 def _provider_only_mode() -> str:
     """Detect explicit single-provider intent from the current environment."""
-    has_anthropic = bool(
-        os.environ.get("ANTHROPIC_BASE_URL")
-        or has_anthropic_credential()
-        or os.environ.get("DEEPSEEK_API_KEY")
-        or os.environ.get("DEEPSEEK_BASE_URL")
-    )
-    has_openai = bool(os.environ.get("OPENAI_BASE_URL") or os.environ.get("OPENAI_API_KEY"))
-    if has_anthropic and not has_openai:
+    if is_anthropic_only():
         return "anthropic"
-    if has_openai and not has_anthropic:
+    if is_openai_only():
         return "openai"
     return ""
 
 
-def _normalize_legacy_deepseek_env() -> dict[str, Any]:
-    """Rewrite a retired ``DEEPSEEK_*`` configuration into the standard variables."""
-    before = dict(os.environ)
-    had_legacy_config = any(os.environ.get(key) for key in LEGACY_DEEPSEEK_ENV_KEYS)
-    updates = deepseek_compat_env()
-    if updates:
-        for key, value in updates.items():
-            os.environ[key] = value
-        print(
-            "Preflight: DEEPSEEK_* is deprecated; normalized to "
-            f"{', '.join(sorted(updates))}. Re-run setup to migrate your .env."
-        )
-    # A gateway that serves only its own models supplies the model ids too.
+def _apply_gateway_model_defaults() -> dict[str, Any]:
+    """Set the model ids a gateway that serves only its own models implies, where none is configured."""
     model_defaults = provider_model_defaults()
     for key, value in model_defaults.items():
         os.environ[key] = value
         print(f"Preflight: {key} <unset> -> {value} (implied by the configured gateway)")
-    changed = sorted(key for key in {*updates, *model_defaults} if before.get(key) != os.environ.get(key))
-    if changed:
-        status = "applied"
-        skip_reason = None
-    elif had_legacy_config or updates or model_defaults:
-        status = "already_present"
-        skip_reason = None
-    else:
-        status = "skipped"
-        skip_reason = "legacy_env_absent"
     return {
-        "status": status,
-        "skip_reason": skip_reason,
-        "detail": {"keys_set": changed},
+        "status": "applied" if model_defaults else "skipped",
+        "skip_reason": None if model_defaults else "no_gateway_model_default",
+        "detail": {"keys_set": sorted(model_defaults)},
     }
 
 
@@ -146,7 +103,7 @@ _HOST_PYTHON_ENV_KEYS = frozenset({"PYTHON", "VIRTUAL_ENV", "INFERENCE_OPTIMIZER
 # Paths install.sh derives from USER_DATA_PATH. The checkout's .env is shared by every session run from it, so when the
 # caller names its own workspace these come from that root, not from whichever workspace last wrote .env (mirrors
 # RUNTIME_ENV_WORKSPACE_DERIVED_KEYS in assets/runtime_env.sh). The kernel-agent.env.sh loaded next carries them.
-_WORKSPACE_DERIVED_ENV_KEYS = frozenset({"HYPERLOOM_RUNTIME_DIR", "KERNEL_AGENT_ENV", "HYPERLOOM_ROOT"})
+_WORKSPACE_DERIVED_ENV_KEYS = frozenset({"HYPERLOOM_RUNTIME_DIR", "KERNEL_AGENT_ENV"})
 _KERNEL_AGENT_ENV_NAME = "kernel-agent.env.sh"
 # The credentials install_kernel_tools.sh write_env_file keeps in a private checkout's .env and, on a checkout another
 # account can write (_dotenv_not_private), in the kernel-agent env file alone (RUNTIME_ENV_DOTENV_CREDENTIAL_KEYS in
@@ -157,12 +114,11 @@ _DOTENV_CREDENTIAL_KEYS: tuple[str, ...] = (
     "ANTHROPIC_CUSTOM_HEADERS",
     "CLAUDE_CODE_OAUTH_TOKEN",
 )
-# Their retired spellings, with the DeepSeek configuration that normalizes into them: a .env that keeps no credentials
-# lends none of these either (_load_dotenv_fallback). RUNTIME_ENV_DOTENV_RETIRED_CREDENTIAL_KEYS in
-# assets/runtime_env.sh, which load_dotenv_no_clobber skips and write_env_file removes.
+# Their retired spellings: a .env that keeps no credentials lends none of these either (_load_dotenv_fallback).
+# RUNTIME_ENV_DOTENV_RETIRED_CREDENTIAL_KEYS in assets/runtime_env.sh, which load_dotenv_no_clobber skips and
+# write_env_file removes.
 _DOTENV_RETIRED_CREDENTIAL_KEYS: tuple[str, ...] = (
     "ANTHROPIC_AUTH_TOKEN",
-    *LEGACY_DEEPSEEK_ENV_KEYS,
     "SAFE_API_KEY",
     "AMD_LLM_API_KEY",
     "LLM_GATEWAY_KEY",
@@ -436,22 +392,29 @@ def _parse_env_assignments(text: str) -> dict[str, str]:
 _AUTHORITATIVE_DOTENV_LINE = re.compile(r"^HYPERLOOM_RUN_MODE=", re.MULTILINE)
 
 
+def dotenv_is_authoritative(env_file: Path) -> bool:
+    """Whether the checkout's ``env_file`` is one ``hyperloom setup`` wrote, whose values win over the shell's: this
+    account's alone (``_dotenv_not_private``), and either ``HYPERLOOM_SETUP_ENV_AUTHORITATIVE=1`` or a line that starts
+    ``HYPERLOOM_RUN_MODE=``. A copy of ``setup_dotenv_is_authoritative`` in assets/runtime_env.sh."""
+    if not env_file.is_file() or _dotenv_not_private(env_file) is not None:
+        return False
+    if env_bool("HYPERLOOM_SETUP_ENV_AUTHORITATIVE"):
+        return True
+    return _AUTHORITATIVE_DOTENV_LINE.search(_read_dotenv_text(env_file)) is not None
+
+
 def _workspace_selection() -> Mapping[str, str]:
     """The variables that select this run's workspace and so its runtime dir.
 
     That is the environment, which ``_load_dotenv_fallback`` has already filled from ``.env``, except where a ``.env``
-    written by ``hyperloom setup`` names the workspace itself and the shell's copies are stale. This mirrors
-    ``runtime_env.sh`` (``setup_dotenv_is_authoritative`` and ``runtime_env_forget_stale_workspace``), which install.sh
-    runs; ``test_install_session_paths.py`` holds the two to the same answer. A ``.env`` another account can write
-    never names the workspace (``_dotenv_not_private``).
+    written by ``hyperloom setup`` (:func:`dotenv_is_authoritative`) names the workspace itself and the shell's copies
+    are stale. This mirrors ``runtime_env.sh`` (``runtime_env_forget_stale_workspace``), which install.sh runs;
+    ``test_install_session_paths.py`` holds the two to the same answer.
     """
     env_file = _resolve_dotenv_file()
-    if env_file is None or _dotenv_not_private(env_file) is not None:
+    if env_file is None or not dotenv_is_authoritative(env_file):
         return os.environ
-    text = _read_dotenv_text(env_file)
-    if os.environ.get("HYPERLOOM_SETUP_ENV_AUTHORITATIVE") != "1" and not _AUTHORITATIVE_DOTENV_LINE.search(text):
-        return os.environ
-    return _parse_env_assignments(text)
+    return _parse_env_assignments(_read_dotenv_text(env_file))
 
 
 def _kernel_agent_env_candidate() -> str | None:

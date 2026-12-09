@@ -106,7 +106,7 @@ from inference_suite.frameworks import Framework, FrameworkKind, framework_facts
 from inference_suite.golden import real_acceptance
 
 from ..gpu._gpu_pin import ROCR_AUTOFILL_ENV
-from ..workload._workload_envs import QUALITY_REF_ENVS
+from ..workload._workload_envs import QUALITY_REF_ENV
 from .._profile_setup import (
     _DELAY_ITERATIONS,
     _MAX_ITERATIONS,
@@ -713,15 +713,15 @@ def scriptable_workload(bench: Mapping[str, Any], envs: Mapping[str, str]) -> Sc
 
     The script sees every variable of the point, and ``RUNNER_TYPE`` and ``PRECISION`` from its block where the
     environment names neither, less the names the round sets itself (the result's place, the model, the GPUs, the
-    profiler's switch). The quality reference is the point's ``HYPERLOOM_QUALITY_REF`` (or ``XDIT_QUALITY_REF``),
-    which stays in the environment for scripts that read either name.
+    profiler's switch). The quality reference is the point's ``HYPERLOOM_QUALITY_REF``,
+    which stays in the environment for scripts that read it.
 
     Raises:
         ConfigError: When a variable the point sets reads as an acceptance threshold, which the caller judges (D2).
     """
     block = {name: str(bench[key]) for name, key in _SCRIPT_BLOCK_ENV.items() if bench.get(key)}
     params = {name: value for name, value in {**block, **envs}.items() if name not in _SCRIPT_ROUND_SET}
-    reference = next((envs[name] for name in QUALITY_REF_ENVS if envs.get(name, "").strip()), None)
+    reference = envs.get(QUALITY_REF_ENV, "").strip() or None
     return ScriptableWorkload(params=params, quality_reference=reference)
 
 

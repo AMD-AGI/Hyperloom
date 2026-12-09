@@ -40,6 +40,7 @@ from typing import Any, Mapping, Sequence
 
 from hyperloom_common.bwrap import NESTED_SAFE, BwrapPolicy, BwrapPolicyError, BwrapStatus, Scratch
 from hyperloom_common.env import is_truthy
+from hyperloom_common.hf_cache import default_hf_home
 from hyperloom_common.fs_utils import read_bytes_nofollow, read_text_nofollow, write_text_nofollow
 from hyperloom.common.agent_isolation import (
     AccountIsolation,
@@ -64,16 +65,16 @@ from hyperloom_common.proctree import (
     process_uids,
     signal_processes,
 )
-from hyperloom.common.visible_devices import GPU_MASK_ENV_NAMES
+from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES, pin_cards
 from hyperloom.inference_optimizer.framework_paths import resolve_kernel_search_roots
 from hyperloom_common.llm.llm_attribution import inject_env as inject_attribution_env
+from hyperloom_common.llm.llm_config import has_anthropic_credential
 
 from .agent_cli_config import SpecialistAgentUnavailableError, _build_specialist_env, load_mcp_servers
 from .sandbox_network import SANDBOX_DROPPED, SOCKET_DIR, NetworkBridge, Reach, specialist_reach
 
 log = logging.getLogger(__name__)
 
-_GPU_IDS_ENV = "INFERENCE_OPTIMIZER_SPECIALIST_GPU_IDS"
 _AITER_JIT_ENV = "INFERENCE_OPTIMIZER_AITER_JIT_DIR"
 _MCP_FLAG = "--mcp-config"
 _CACHE_DIR = ".cache"
@@ -109,8 +110,6 @@ HF_VARIABLES = ("HF_HOME", "HF_HUB_CACHE")
 TEMP_VARIABLES = ("TMPDIR", "TMP", "TEMP")
 #: The app's own trees, masked wherever a sandbox's binds would show them.
 APP_ONLY_VARIABLES = ("HYPERLOOM_BUILD_STORE", "HYPERLOOM_BUILD_TRUST")
-#: Any one of these in its environment logs the claude CLI in.
-CLAUDE_TOKEN_VARIABLES = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN")
 _BEDROCK = "CLAUDE_CODE_USE_BEDROCK"
 _BEDROCK_KEYS = ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY")
 #: The files a Bedrock-backed claude CLI may take its AWS credentials from; bound read-only, never masked.
@@ -206,21 +205,13 @@ def apply_gpu_env(env: dict[str, str], workspace: Path, gpu_ids: Sequence[int]) 
         gpu_ids: Cards pinned for the task.
     """
     if gpu_ids:
-        visible = ",".join(str(g) for g in gpu_ids)
-        env["HIP_VISIBLE_DEVICES"] = visible
-        env["CUDA_VISIBLE_DEVICES"] = visible
-        env["ROCR_VISIBLE_DEVICES"] = visible
-        env[_GPU_IDS_ENV] = visible
+        pin_cards(env, gpu_ids)
     else:
         # CPU specialists: hide all GPUs and use workspace-local compiler caches.
         for var in GPU_MASK_ENV_NAMES:
             env[var] = ""
-        cache_root = workspace / _CACHE_DIR
-        aiter_jit = str(cache_root / _AITER_JIT_DIR)
-        env["TRITON_CACHE_DIR"] = str(cache_root / "triton")
-        env["TORCHINDUCTOR_CACHE_DIR"] = str(cache_root / "torchinductor")
-        env["AITER_JIT_DIR"] = aiter_jit
-        env[_AITER_JIT_ENV] = aiter_jit
+        for name in ("TRITON_CACHE_DIR", "TORCHINDUCTOR_CACHE_DIR", *SANDBOX_JIT_CACHES):
+            env[name] = str(workspace.joinpath(*SANDBOX_DIRECTORIES[name]))
 
 
 def resolve_launch_isolation() -> AgentIsolation:
@@ -653,14 +644,8 @@ def _default_hf_home(env: Mapping[str, str]) -> Path | None:
     sandbox binds what a link names, never the link, so only the directory it leads to is there inside."""
     if any(env.get(name) for name in HF_VARIABLES):
         return None
-    cache, home = env.get("XDG_CACHE_HOME", ""), env.get("HOME", "")
-    if os.path.isabs(cache):
-        found = Path(cache, "huggingface")
-    elif os.path.isabs(home):
-        found = Path(home, ".cache", "huggingface")
-    else:
-        return None
-    return Path(os.path.realpath(found)) if os.path.isdir(found) else None
+    found = default_hf_home(env)
+    return Path(os.path.realpath(found)) if found is not None and os.path.isdir(found) else None
 
 
 def _scratch_where_free(policy: BwrapPolicy, version: tuple[int, int, int] | None) -> BwrapPolicy:
@@ -778,7 +763,7 @@ def claude_login_isolation(isolation: AgentIsolation, env: Mapping[str, str]) ->
     Raises:
         SpecialistAgentUnavailableError: :data:`CLAUDE_LOGIN_REFUSAL`.
     """
-    if not isinstance(isolation, BwrapIsolation) or any(env.get(name) for name in CLAUDE_TOKEN_VARIABLES):
+    if not isinstance(isolation, BwrapIsolation) or has_anthropic_credential(env):
         return isolation
     if is_truthy(env.get(_BEDROCK)) and (all(env.get(name) for name in _BEDROCK_KEYS) or bedrock_files(env)):
         return isolation

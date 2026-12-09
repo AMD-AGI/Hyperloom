@@ -17,6 +17,7 @@ from hyperloom.common.perf_metric import agentx_active, constraint_fields
 from hyperloom.inference_optimizer.grid_server_args import compose_server_args
 from hyperloom.orchestrator.actions.executors.workload._workload_envs import prepare_grid_benchmark_config
 
+from hyperloom.inference_optimizer.framework_registry import session_framework
 from ....bringup import write_boot_observation
 from ....delivery import file_digest
 from ....delivery.ledger import append_record, load_records, mark_prepared
@@ -458,7 +459,7 @@ def _grade_bench_accuracy(bench: dict[str, Any], bench_leg: _PatchBench, gate_ev
         gate_evidence["eval_probe"] = read_eval_probe(eval_search_root)
     if bench.get("status") != "succeeded":
         return
-    framework = params.get("framework") or os.environ.get("FRAMEWORK") or None
+    framework = params.get("framework") or session_framework()
     results_payload = parse_eval_results(eval_search_root, framework=framework, benchmark_mode=bench_leg.benchmark_mode)
     accuracy = results_payload.get("accuracy")
     # Raw accuracy for the KB record; ``accuracy_pass`` only carries a verdict.

@@ -39,6 +39,7 @@ from hyperloom.common.codex_session import (
     CODEX_BASE_OVERRIDES,
     CodexSessionError,
     probe_codex_sandbox_capability,
+    reasoning_effort_overrides,
     resolve_codex_provider_config,
     resolve_codex_sandbox_mode,
 )
@@ -619,7 +620,8 @@ class SpecialistSubprocessDispatcher:
                 f"cannot prepare private Codex config under {codex_home}: {exc}"
             ) from exc
 
-        cmd = self._codex_argv(executable, sandbox_mode, workspace, worktree, provider_config.overrides)
+        overrides = (*provider_config.overrides, *reasoning_effort_overrides(effective_source))
+        cmd = self._codex_argv(executable, sandbox_mode, workspace, worktree, overrides)
         return cmd, env_additions
 
     @staticmethod

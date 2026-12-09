@@ -12,6 +12,7 @@ from hyperloom.orchestrator.actions.executors.grid._grid_base import GridVariant
 from hyperloom.orchestrator.actions.executors.grid._grid_variant_filter import (
     apply_multi_node_invalid_variants,
 )
+from hyperloom.orchestrator.state.shared_state import SharedState
 
 
 def _v(name: str, *, args: str = "") -> GridVariant:
@@ -23,9 +24,15 @@ def _multi_node(monkeypatch):
     monkeypatch.setattr(mn, "is_multi_node", lambda: True)
 
 
+def _session_at(conc: int, tmp_path, monkeypatch) -> None:
+    """A session whose state records ``conc``; the shell exports another, which the filter must not read."""
+    SharedState(conc=conc).save(tmp_path)
+    monkeypatch.setenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", str(tmp_path))
+    monkeypatch.setenv("CONC", "4096")
+
+
 def test_single_node_is_a_strict_noop(monkeypatch):
     monkeypatch.setattr(mn, "is_multi_node", lambda: False)
-    monkeypatch.setenv("CONC", "64")
     grid = [
         _v("low-graph", args="--cuda-graph-max-bs 8"),
         _v("keep", args="--cuda-graph-max-bs 64"),
@@ -36,8 +43,8 @@ def test_single_node_is_a_strict_noop(monkeypatch):
     assert dropped == []
 
 
-def test_multi_node_drops_cuda_graph_max_bs_below_conc(_multi_node, monkeypatch):
-    monkeypatch.setenv("CONC", "64")
+def test_multi_node_drops_cuda_graph_max_bs_below_conc(_multi_node, monkeypatch, tmp_path):
+    _session_at(64, tmp_path, monkeypatch)
     grid = [
         _v("space-form", args="--cuda-graph-max-bs 32"),
         _v("equals-form", args="--cuda_graph_max_bs=8"),
@@ -53,18 +60,18 @@ def test_multi_node_drops_cuda_graph_max_bs_below_conc(_multi_node, monkeypatch)
     assert "cuda_graph_max_bs=32" in dropped[0]["reason"]
 
 
-def test_conc_zero_does_not_drop(_multi_node, monkeypatch):
+def test_conc_zero_does_not_drop(_multi_node, monkeypatch, tmp_path):
     # Documents observable behaviour: CONC=0 never drops anything.
-    monkeypatch.setenv("CONC", "0")
+    _session_at(0, tmp_path, monkeypatch)
     grid = [_v("low-graph", args="--cuda-graph-max-bs 1")]
     kept, dropped = apply_multi_node_invalid_variants(grid)
     assert [v.name for v in kept] == ["low-graph"]
     assert dropped == []
 
 
-def test_multi_node_flag_in_non_leading_position_is_detected(_multi_node, monkeypatch):
+def test_multi_node_flag_in_non_leading_position_is_detected(_multi_node, monkeypatch, tmp_path):
     """The filter uses re.search(), not re.match() — flag anywhere in the string must fire."""
-    monkeypatch.setenv("CONC", "64")
+    _session_at(64, tmp_path, monkeypatch)
     grid = [
         _v("multi-flag-drop", args="--tp 8 --cuda-graph-max-bs 32"),
         _v("multi-flag-keep", args="--tp 8 --cuda-graph-max-bs 128"),
@@ -76,27 +83,8 @@ def test_multi_node_flag_in_non_leading_position_is_detected(_multi_node, monkey
     assert "CONC=64" in dropped[0]["reason"]
 
 
-@pytest.mark.parametrize("conc", [None, "", "not-an-int"], ids=["unset", "empty", "unparseable"])
-def test_a_conc_that_yields_no_number_falls_back_to_64(_multi_node, monkeypatch, conc):
-    """Absent, empty and unparseable all reach the same default, and the reason says which."""
-    if conc is None:
-        monkeypatch.delenv("CONC", raising=False)
-    else:
-        monkeypatch.setenv("CONC", conc)
-    grid = [
-        _v("below-default", args="--cuda-graph-max-bs 32"),
-        _v("at-default", args="--cuda-graph-max-bs 64"),
-    ]
-    kept, dropped = apply_multi_node_invalid_variants(grid)
-    assert [v.name for v in kept] == ["at-default"]
-    assert [row["name"] for row in dropped] == ["below-default"]
-    assert "CONC=64" in dropped[0]["reason"]
-    assert "cuda_graph_max_bs=32" in dropped[0]["reason"]
-
-
-def test_none_extra_server_args_is_treated_as_empty(_multi_node, monkeypatch):
+def test_none_extra_server_args_is_treated_as_empty(_multi_node):
     """`v.extra_server_args or ""` must not raise or match when args is None."""
-    monkeypatch.setenv("CONC", "64")
     v = GridVariant(name="none-args", extra_server_args=None)
     kept, dropped = apply_multi_node_invalid_variants([v])
     assert kept == [v]

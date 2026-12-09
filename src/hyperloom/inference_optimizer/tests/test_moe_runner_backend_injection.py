@@ -48,7 +48,6 @@ def _hermetic_env(monkeypatch):
         "ROCR_VISIBLE_DEVICES",
         "PRECISION",
         "RUN_EVAL",
-        "FRAMEWORK",
     ):
         monkeypatch.delenv(key, raising=False)
 

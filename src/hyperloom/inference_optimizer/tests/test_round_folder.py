@@ -138,7 +138,7 @@ def test_the_grid_merges_a_multi_node_rounds_pod_gpu_samples_into_its_run_dir(
     monkeypatch.setattr(_multi_node_env, "pd_topology_from_state", dict)
     pods = tmp_path / "server_logs"
     pods.mkdir()
-    monkeypatch.setenv("HYPERLOOM_MN_SERVER_LOG_DIR", str(pods))
+    monkeypatch.setenv("MULTI_NODE_STATE_FILE", str(tmp_path / "multi_node_state.json"))
     (pods / "gpu_metrics_10.0.0.1.csv").write_text("timestamp,power\n1000,300\n", encoding="utf-8")
     run_dir = _run_dir(tmp_path)
     _round_report.record_round(run_dir, started_unix=900.0)
