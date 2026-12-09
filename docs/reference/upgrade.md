@@ -200,6 +200,8 @@ Nothing inside Hyperloom, nor any tool we know of, read these. A reader of one
 finds it missing.
 
 - `kernelforge gemm-tune run` no longer writes `tuning_artifact_manifest.json`.
+- A forge-loop KB Store kernel record's value no longer carries `dtypes`, and
+  its `experience.md` no longer lists "Input dtypes".
 
 ### Required: `phase_report`, `PHASE_ORDER` and `socket_versions` are removed
 
