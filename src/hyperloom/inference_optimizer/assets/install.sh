@@ -173,8 +173,8 @@ log() { echo "[inference-optimizer] $*"; }
 warn() { echo "[inference-optimizer WARN] $*" >&2; }
 die() { echo "[inference-optimizer ERROR] $*" >&2; exit 1; }
 
-# Name the variables the .env load above set, never their values, sorted under LC_ALL=C. Each is a valid variable name (load_dotenv_no_clobber refuses any other), so splitting on
-# spaces is safe.
+# Name the variables the .env load above set, never their values, sorted under LC_ALL=C. Each is a valid variable
+# name (load_dotenv_no_clobber refuses any other), so splitting on spaces is safe.
 if [ -n "$_dotenv_loaded_keys" ]; then
   # shellcheck disable=SC2086 # one name per word, split intended
   mapfile -t _dotenv_loaded_names < <(printf '%s\n' $_dotenv_loaded_keys | LC_ALL=C sort)
