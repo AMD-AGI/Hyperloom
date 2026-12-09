@@ -15,7 +15,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from hyperloom.inference_optimizer.framework_paths import resolved_within
 from hyperloom_common.visible_devices import detect_gpu_count
 from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
 from hyperloom.inference_optimizer.protocol.action_surfaces import (
@@ -117,31 +116,6 @@ PATH_LIKE_FIELDS: frozenset[str] = frozenset(
 # Exempt from path validation: where a patch may land is decided by the
 # integration step that applies it.
 SOURCE_LIKE_FIELDS: frozenset[str] = frozenset({"source_file", "framework_source_root"})
-
-
-# Multi-node profile trace dirs live outside session_dir but must be referenceable by trace_dir / main_trace_path / trace_input (runtime-resolved).
-def _trace_path_allowlist() -> tuple[str, ...]:
-    """Multi-node profile trace path allowlist (runtime-resolved).
-
-    Returns:
-        tuple[str, ...]: a single-element tuple holding the multi-node profile
-            trace root, normalized with a trailing ``/``. Boundary safety is
-            enforced by :func:`resolved_within`, not by the trailing slash.
-    """
-    from hyperloom.inference_optimizer.session.paths import mn_profile_trace_root
-
-    root = str(mn_profile_trace_root()).rstrip("/") + "/"
-    return (root,)
-
-
-# Subset of PATH_LIKE_FIELDS that also accept :func:`_trace_path_allowlist` (others stay strictly session-rooted).
-TRACE_PATH_LIKE_FIELDS: frozenset[str] = frozenset(
-    {
-        "trace_dir",
-        "main_trace_path",
-        "trace_input",
-    }
-)
 
 
 @dataclass
@@ -332,18 +306,6 @@ class PolicyGate:
             return False
         return v == sd or v.is_relative_to(sd)
 
-    def _path_in_trace_allowlist(self, value: str) -> bool:
-        """Match a value against runtime-resolved trace path prefixes (multi-node shared profile dir outside session_dir).
-
-        Args:
-            value (str): the path string to test.
-
-        Returns:
-            bool: True when ``value`` resolves to or under any runtime-resolved
-                trace path root, else False.
-        """
-        return any(resolved_within(value, p) for p in _trace_path_allowlist())
-
     def validate_payload_paths(self, from_agent: str, intent_type: IntentType, payload: dict[str, Any]) -> None:
         """Walk payload (recursively); reject path-like values escaping session_dir. No-op when session_dir is None.
 
@@ -356,8 +318,7 @@ class PolicyGate:
             payload (dict[str, Any]): the payload to walk for path-like fields.
 
         Raises:
-            PolicyDenied: when a path-like value escapes session_dir and the
-                trace allowlist that a trace field may also resolve under.
+            PolicyDenied: when a path-like value escapes session_dir.
         """
         if self.session_dir is None:
             return
@@ -370,14 +331,14 @@ class PolicyGate:
                     string, or scalar) being walked.
                 path_keys (tuple[str, ...]): the chain of dict keys leading
                     to ``node``; its last element is the field name used to
-                    decide which allowlist applies.
+                    decide whether the value is path-like.
 
             Returns:
                 None.
 
             Raises:
                 PolicyDenied: when a path-like string escapes the session
-                    directory and its applicable allowlists.
+                    directory.
             """
             if isinstance(node, dict):
                 for k, v in node.items():
@@ -399,22 +360,14 @@ class PolicyGate:
         visit(payload, ())
 
     def _check_payload_path(self, from_agent: str, intent_type: IntentType, key: str, node: str) -> None:
-        """Reject one path-like payload value escaping session_dir and every allowlist its field may use."""
+        """Reject one path-like payload value escaping session_dir."""
         if self._path_under_session(node):
-            return
-        # Multi-node profile traces live outside session_dir; allow trace-input fields against the trace allowlist.
-        if key in TRACE_PATH_LIKE_FIELDS and self._path_in_trace_allowlist(node):
             return
         raise PolicyDenied(
             f"role={from_agent!r} {intent_type.value} payload field "
             f"{key!r}={node!r} escapes session_dir={self.session_dir!s}",
             rule="path_outside_session_dir",
-            hint=(
-                "emit paths verbatim from SharedState (e.g. "
-                "last_profile_trace) or under SESSION_DIR; "
-                "multi-node trace fields may also resolve under "
-                f"{list(_trace_path_allowlist())!r}"
-            ),
+            hint="emit paths verbatim from SharedState (e.g. last_profile_trace) or under SESSION_DIR",
         )
 
 
@@ -422,6 +375,5 @@ __all__ = [
     "PATH_LIKE_FIELDS",
     "PolicyDenied",
     "PolicyGate",
-    "TRACE_PATH_LIKE_FIELDS",
     "SOURCE_LIKE_FIELDS",
 ]

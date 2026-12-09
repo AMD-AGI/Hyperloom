@@ -73,10 +73,8 @@ def add_framework_arguments(opt: argparse.ArgumentParser) -> None:
         "--framework > sglang (default). Selection is "
         "session-wide; mixing frameworks in a single session is not "
         "supported: --resume-from uses the framework the session was "
-        "created with, and refuses a --framework that differs. NOTE: --framework atom is single-node-only "
-        "(``--nodes>=2`` fails fast); profile / roofline, "
+        "created with, and refuses a --framework that differs. NOTE: profile / roofline, "
         "kernel-agent, and framework-agent are all enabled on atom. "
-        "The auto-tighten guard only enforces ``--nodes 1``. "
         "--framework xdit is a server-less (scriptable) diffusion "
         "workload (xDiT): no serving server, throughput is img/s, and "
         "the accuracy gate is an image-quality gate (LPIPS/SSIM/MSE). "
@@ -116,38 +114,12 @@ def add_framework_arguments(opt: argparse.ArgumentParser) -> None:
 
 
 def add_cluster_arguments(opt: argparse.ArgumentParser) -> None:
-    """Add the node-count and multi-node backend flags of ``optimize``."""
-    from ..multi_node.pd_session import SSH_BACKENDS
-
-    opt.add_argument(
-        "--nodes",
-        type=int,
-        default=1,
-        help="Total number of GPU nodes for the inference cluster. "
-        "1 (default) keeps the legacy single-pod path. "
-        ">=2: `optimize` adopts the cluster the platform provisioned and handed "
-        "over via HYPERLOOM_MN_EXT_* (see multi_node/SKILL.md), runs bootstrap "
-        "once. It never creates or "
-        "releases the cluster; without a hand-off it exits 2. "
-        "Default: 1.",
-    )
-    opt.add_argument(
-        "--mn-backend",
-        choices=("rayjob", *SSH_BACKENDS),
-        default=None,
-        help="Multi-node backend when --nodes>=2: 'rayjob' (default, Ray "
-        "head+workers), 'infera' (idle InferaDeployment + SSH control "
-        "plane), or 'atomesh' / 'sglangrouter' (a PD-disaggregated cluster "
-        "handed over as $HYPERLOOM_MN_NODE_LIST, launched over SSH). Defaults "
-        "to the node list's frontend, else rayjob, when omitted. Single-node "
-        "runs ignore this flag.",
-    )
+    """Add the GPUs-per-node and pinned-env flags of ``optimize``."""
     opt.add_argument(
         "--gpus-per-node",
         type=int,
         default=None,
-        help="GPUs per node: sizes each multi-node pod (Infera worker/prefill/decode or RayJob "
-        "head+workers) and, with --nodes, the GPUs the base launch is chosen for. Defaults to 8 when omitted.",
+        help="GPUs on the node the base launch is chosen for. Defaults to 8 when omitted.",
     )
     opt.add_argument(
         "--extra-env",
@@ -155,89 +127,6 @@ def add_cluster_arguments(opt: argparse.ArgumentParser) -> None:
         default=[],
         metavar="NAME=VALUE",
         help="Pinned into every round's benchmark environment; repeatable.",
-    )
-    # Platform-owned, inert here.
-    opt.add_argument("--mn-image", default=None, help=argparse.SUPPRESS)
-    opt.add_argument("--cpus-per-node", type=int, default=None, help=argparse.SUPPRESS)
-    opt.add_argument("--mem-per-node", type=int, default=None, help=argparse.SUPPRESS)
-
-
-def add_pd_topology_arguments(opt: argparse.ArgumentParser) -> None:
-    """Add the prefill-decode mode and group-shape flags of ``optimize``."""
-    opt.add_argument(
-        "--pd-mode",
-        choices=("aggregated", "disaggregated"),
-        default="aggregated",
-        help="Prefill-Decode disaggregation mode (default `aggregated`). "
-        "The --pd-* flags are recorded in the session's multi-node state "
-        "when the cluster is adopted; a resume takes the recorded ones.",
-    )
-    opt.add_argument(
-        "--pd-prefill-nodes",
-        type=int,
-        default=0,
-        help="Number of prefill nodes (disaggregated only); pn+dn=nodes",
-    )
-    opt.add_argument(
-        "--pd-decode-nodes",
-        type=int,
-        default=0,
-        help="Number of decode nodes (disaggregated only)",
-    )
-    opt.add_argument(
-        "--pd-prefill-tp",
-        type=int,
-        default=0,
-        help="TP for prefill group (disaggregated only); default = --tp",
-    )
-    opt.add_argument(
-        "--pd-decode-tp",
-        type=int,
-        default=0,
-        help="TP for decode group (disaggregated only); default = --tp",
-    )
-
-
-def add_pd_role_arguments(opt: argparse.ArgumentParser) -> None:
-    """Add the prefill-decode transport and per-role server flags of ``optimize``."""
-    opt.add_argument(
-        "--pd-transfer-backend",
-        type=str,
-        default="",
-        help="sglang: mooncake|nixl ; vllm: NixlConnector|...; empty = default",
-    )
-    opt.add_argument(
-        "--pd-ib-device",
-        type=str,
-        default="",
-        help="comma-separated IB/RoCE device list (e.g. mlx5_0,mlx5_1). "
-        "Empty = use $NCCL_IB_HCA from RayJob pod env at server-launch time.",
-    )
-    opt.add_argument(
-        "--pd-prefill-ep",
-        type=int,
-        default=0,
-        help="EP for the prefill group (disaggregated only); 0 = fall back to --ep. Multi-node PD only.",
-    )
-    opt.add_argument(
-        "--pd-decode-ep",
-        type=int,
-        default=0,
-        help="EP for the decode group (disaggregated only); 0 = fall back to --ep. Multi-node PD only.",
-    )
-    opt.add_argument(
-        "--pd-prefill-extra-args",
-        type=str,
-        default="",
-        help="Per-role sglang server args for the prefill group, appended after "
-        "the shared server args (disaggregated only). Multi-node PD only.",
-    )
-    opt.add_argument(
-        "--pd-decode-extra-args",
-        type=str,
-        default="",
-        help="Per-role sglang server args for the decode group, appended after "
-        "the shared server args (disaggregated only). Multi-node PD only.",
     )
 
 

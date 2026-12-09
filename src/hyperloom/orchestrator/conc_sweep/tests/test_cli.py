@@ -123,7 +123,7 @@ def test_a_sweep_of_a_session_that_archived_no_card_reads_this_machines(
 ) -> None:
     publish_card(monkeypatch, MI325X_CARD)
     _manifest(session_dir, gpu_card=None)
-    monkeypatch.setattr(cli, "read_session_card", lambda nodes: MI355X_CARD)
+    monkeypatch.setattr(cli, "read_session_card", lambda: MI355X_CARD)
 
     cli._publish_session_card(session_dir)
 
