@@ -50,6 +50,8 @@ from hyperloom_common import bwrap as bwrap_module
 from hyperloom_common import gpu_card
 from hyperloom_common.gpu_card import SESSION_CARD_ENV
 from hyperloom_common.bwrap import BwrapProbe
+from hyperloom_common.kb_store import KBStoreClient
+from hyperloom_common.kb_store_local import LocalKBStore
 from hyperloom_common.shared_storage import current_umask
 from hyperloom.common import agent_isolation, codex_session
 from hyperloom_common import visible_devices
@@ -67,6 +69,7 @@ from hyperloom_common.llm.llm_config import (
 from hyperloom.common.owner_scope import local_owner_scope
 from hyperloom.common.perf_metric import GRADED_INTVTY_P50, GRADED_OUTPUT, TOTAL_TOKEN_THROUGHPUT
 from hyperloom.hosted.campaign import CampaignSpec, parse_campaign
+from hyperloom.hosted.host_info import take_host_info
 from hyperloom.hosted.tests.test_campaign import MINIMAL
 from hyperloom.common.outside_facts.rule_pack import rule_pack_identity
 from hyperloom.contracts.recipe import Recipe
@@ -138,7 +141,10 @@ from hyperloom_multibranch.scheduling.settings import (
     Workload,
 )
 from hyperloom_multibranch.scheduling.session_base import freeze_session_base
-from hyperloom_multibranch.scheduling.session_environment import hosted_runner_cache, require_writable_storage
+from hyperloom_multibranch.scheduling.session_environment import (
+    hosted_runner_cache,
+    require_writable_storage,
+)
 from hyperloom_multibranch.scheduling.stops import SessionStopReason
 from hyperloom_multibranch.scheduling import specialist_reach
 from hyperloom_multibranch.scheduling.specialist_reach import ProbeResult
@@ -1018,10 +1024,11 @@ def test_a_benchmark_yaml_the_operator_names_exits_two(
 
 @pytest.fixture
 def ready_environment(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
-    """No Experience KB, no Recipe KB, the launcher's image named, the InferenceX client staged in the application's
-    tool cache, a model the price sheet lists, a writable RSI archive outside the test's workspace, the framework's
-    package installed in the image, the workloads' checkpoints under ``HL_MODEL_BASE``, and eight MI355Xs on this
-    machine, whose card the session publishes and leaves unpublished afterwards."""
+    """No Experience KB, no KB Store, so a local Recipe KB outside the test's workspace, the launcher's image named, the
+    InferenceX client staged in the application's tool cache, a model the price sheet lists, a writable RSI archive
+    outside the test's workspace, the framework's package installed in the image, the workloads' checkpoints under
+    ``HL_MODEL_BASE``, and eight MI355Xs on this machine, whose card the session publishes and leaves unpublished
+    afterwards."""
 
     monkeypatch.setattr(gpu_card, "read_cards", lambda: [MI355X_CARD] * 8)
     monkeypatch.setenv(SESSION_CARD_ENV, "")
@@ -1032,6 +1039,7 @@ def ready_environment(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.
     verified_tool_cache(tmp_path_factory.mktemp("inference-suite-tools"), monkeypatch)
     monkeypatch.delenv("KB_STORE_URL", raising=False)
     monkeypatch.delenv("KB_STORE_TOKEN", raising=False)
+    monkeypatch.setenv("KNOWLEDGE_LOCAL_ROOT", str(tmp_path_factory.mktemp("knowledge")))
     monkeypatch.setenv("CLAUDE_MODEL", DEFAULT_CLAUDE_MODEL)
     monkeypatch.setenv(ARCHIVE_ENV, str(tmp_path_factory.mktemp("rsi-archive")))
     installed = PackageBase("vllm", tmp_path_factory.mktemp("site-packages") / "vllm", "vllm", "0.0.0")
@@ -1610,6 +1618,106 @@ def test_a_half_configured_recipe_kb_fails_loudly_before_creating_anything(
 
 
 @pytest.mark.usefixtures("ready_environment", "agent_cli")
+def test_without_the_kb_store_the_recipe_kb_is_the_local_one_under_the_local_knowledge_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace, named = tmp_path / "workspace", tmp_path / "named"
+    workspace.mkdir()
+    monkeypatch.setenv("USER_DATA_PATH", str(workspace))
+    monkeypatch.delenv("KNOWLEDGE_LOCAL_ROOT")
+    default = cli.ready_session(None, lambda workload: None).services.recipe_kb
+    monkeypatch.setenv("KNOWLEDGE_LOCAL_ROOT", str(named))
+    chosen = cli.ready_session(None, lambda workload: None).services.recipe_kb
+    monkeypatch.setenv("KB_STORE_URL", "http://127.0.0.1:9/kb-store")
+    monkeypatch.setenv("KB_STORE_TOKEN", "dummy-token")
+    configured = cli.ready_session(None, lambda workload: None).services.recipe_kb
+
+    assert default is not None and isinstance(default.store, LocalKBStore)
+    assert chosen is not None and isinstance(chosen.store, LocalKBStore)
+    assert (default.store.root, chosen.store.root) == (workspace / "knowledge" / "multibranch", named / "multibranch")
+    assert configured is not None and isinstance(configured.store, KBStoreClient)
+    assert default.store.root.is_dir() and chosen.store.root.is_dir(), "made when missing, then probed"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["run", *WORKLOAD_ARGS, "--degraded-kb"],
+        ["run", *WORKLOAD_ARGS, "--measurement", "hosted", "--degraded-kb"],
+        ["run", "--resume", "{session}", "--degraded-kb"],
+        ["final-only", "{session}", "--degraded-kb"],
+        ["conc-sweep", "{session}"],
+    ],
+    ids=["run", "run --measurement hosted", "run --resume", "final-only", "conc-sweep without the flag"],
+)
+@pytest.mark.parametrize("environment", ["a half-configured KB Store", "a local knowledge root that cannot be made"])
+@pytest.mark.usefixtures("ready_environment", "agent_cli")
+def test_degraded_kb_and_a_conc_sweep_run_with_no_recipe_kb_whatever_the_environment_names(
+    command: list[str],
+    environment: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    request: pytest.FixtureRequest,
+) -> None:
+    session = _ended_before_final(tmp_path / "MB-20300102T030405Z-0123abcd").root if "{session}" in command else None
+    if "hosted" in command:
+        request.getfixturevalue("handed")
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+    if environment == "a half-configured KB Store":
+        monkeypatch.setenv("KB_STORE_URL", "http://127.0.0.1:9/kb-store")
+    else:
+        (tmp_path / "blocker").write_text("")
+        monkeypatch.setenv("KNOWLEDGE_LOCAL_ROOT", str(tmp_path / "blocker" / "knowledge"))
+    chosen: list[object] = []
+
+    async def sweep_closed(*_: object) -> dict[str, str]:
+        return {"status": "succeeded"}
+
+    monkeypatch.setattr(cli, "session_services", chosen.append)
+    monkeypatch.setattr(cli, "load_peers", lambda workload: None)
+    monkeypatch.setattr(cli, "require_specialist_reach", lambda branches: None)
+    monkeypatch.setattr(cli, "sweep_closed", sweep_closed)
+    caplog.set_level(logging.INFO, logger=cli.__name__)
+
+    assert cli.main([arg.format(session=session) for arg in command]) == 0
+
+    assert chosen == [None]
+    assert ("Recipe KB: disabled (--degraded-kb)" in caplog.text) == ("--degraded-kb" in command)
+
+
+@pytest.mark.usefixtures("ready_environment", "agent_cli")
+@pytest.mark.parametrize("blocked", ["a file in the path", "a read-only parent"])
+def test_a_local_recipe_kb_that_cannot_be_made_fails_naming_the_variable_and_the_cause_before_anything_is_created(
+    blocked: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    workspace, blocker = tmp_path / "workspace", tmp_path / "blocker"
+    workspace.mkdir()
+    if blocked == "a file in the path":
+        blocker.write_text("")
+        cause = "not a directory"
+    else:
+        if os.geteuid() == 0:
+            pytest.skip("root writes through a read-only mode")
+        blocker.mkdir()
+        blocker.chmod(0o555)
+        cause = "Permission denied"
+    monkeypatch.setenv("USER_DATA_PATH", str(workspace))
+    monkeypatch.setenv("KNOWLEDGE_LOCAL_ROOT", str(blocker / "knowledge"))
+
+    try:
+        assert cli.main(["run", *WORKLOAD_ARGS]) == cli.EXIT_FAILED
+    finally:
+        if blocker.is_dir():
+            blocker.chmod(0o755)
+
+    captured = capsys.readouterr()
+    assert f"KNOWLEDGE_LOCAL_ROOT {blocker / 'knowledge' / 'multibranch'} cannot be made" in captured.err
+    assert cause in captured.err and "Recipe KB" in captured.err
+    assert not any(workspace.iterdir())
+
+
+@pytest.mark.usefixtures("ready_environment", "agent_cli")
 def test_an_unset_rsi_archive_is_refused_naming_the_variable_before_anything_is_created(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -1876,7 +1984,7 @@ def test_a_new_session_tells_its_launcher_which_process_serves_which_directory_b
         announced.append(capsys.readouterr().out)
         raise PeersUnavailable("no peer was built")
 
-    monkeypatch.setattr(cli, "ready_session", lambda workload, load: cli.ReadySession(None, None))
+    monkeypatch.setattr(cli, "ready_session", lambda workload, load, **_: cli.ReadySession(None, None))
     monkeypatch.setattr(cli, "require_specialist_reach", lambda branches: None)
     monkeypatch.setattr(cli, "Session", no_peers)
     handlers = list(logging.getLogger().handlers)
@@ -1914,7 +2022,7 @@ def test_a_run_over_a_session_tells_its_launcher_once_it_holds_the_session(
         held.append(layout.final_only_lock.exists())
         return {"status": "succeeded"}
 
-    monkeypatch.setattr(cli, "ready_session", lambda workload, load: cli.ReadySession(None, None))
+    monkeypatch.setattr(cli, "ready_session", lambda workload, load, **_: cli.ReadySession(None, None))
     monkeypatch.setattr(cli, "require_specialist_reach", lambda branches: None)
     monkeypatch.setattr(cli, "_run_leg", run_leg)
     monkeypatch.setattr(cli, "sweep_closed", sweep_closed)
@@ -2008,7 +2116,7 @@ def test_a_resume_takes_no_other_run_option(
         cli.main(["run", "--resume", str(layout.root), "--tp", "2", "--max-hours", "3"])
 
     assert exc.value.code == cli.EXIT_USAGE
-    assert "no other option but --extend-hours, -v and --launch-info-file; given: tp, max_hours" in (
+    assert "no other option but --extend-hours, -v, --launch-info-file and --degraded-kb; given: tp, max_hours" in (
         capsys.readouterr().err
     )
     beside = ["--tp", "2", "--launch-info-file", str(tmp_path / "launch.json"), "-v", "--extend-hours", "1"]
@@ -3586,6 +3694,14 @@ def test_a_hosted_run_measures_in_the_sandboxes_of_the_grant_handed_to_it(handed
     assert "HYPERLOOM_SANDBOX_KEY_MEASUREMENT" not in os.environ, "no child process inherits a grant key"
 
 
+@pytest.mark.usefixtures("ready_environment", "handed")
+def test_a_hosted_session_without_the_kb_store_has_no_recipe_kb(monkeypatch: pytest.MonkeyPatch) -> None:
+    host = take_host_info(os.environ, require=cli.HANDED_GRANT, require_run=False)
+    monkeypatch.setattr(cli, "load_hosted_peers", lambda workload, inputs: None)
+
+    assert cli.hosted_ready_session(host, None).services.recipe_kb is None
+
+
 @pytest.mark.usefixtures("ready_environment")
 def test_a_hosted_run_names_every_shared_directory_it_cannot_write_in_one_message_before_a_session_starts(
     handed: Started, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -3810,7 +3926,10 @@ def test_a_sweep_spec_sweeps_the_closed_session_it_names_on_its_points_and_tests
     host = _sweep_host(tmp_path, monkeypatch)
     swept: list[tuple[Path, RunSettings, float | None]] = []
     ready = SimpleNamespace(peer_factory="peers", services="services")
-    monkeypatch.setattr(cli, "hosted_ready_session", lambda host, workload, *, local: ready)
+    sources: list[object] = []
+    monkeypatch.setattr(
+        cli, "hosted_ready_session", lambda host, workload, *, local, recipe_kb: sources.append(recipe_kb) or ready
+    )
     monkeypatch.setattr(cli, "machine_parallel_tests", lambda tp: 2)
     monkeypatch.setattr(
         cli,
@@ -3824,6 +3943,7 @@ def test_a_sweep_spec_sweeps_the_closed_session_it_names_on_its_points_and_tests
 
     assert start.run() == 0
     assert hosted_run_module.recorded_session(host.state_dir) == layout.root
+    assert sources == [cli._swept_recipe_kb], "a sweep reads no Recipe KB"
     [(root, settings, deadline)] = swept
     assert root == layout.root and deadline is None
     assert (settings.conc_sweep_concs, settings.conc_sweep_parallel) == ((2, 8), 4)

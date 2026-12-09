@@ -638,7 +638,7 @@ it.
 
 - **The validated SGLang stack is 1.0.0.** The recommended images are
   `lmsysorg/sglang-rocm:v1.0.0-rocm10-mi30x-20261206` and
-  `-mi35x-20261206` (docs, examples and `models.tsv`), and a bare-metal install defaults to `SGLANG_REF` at the
+  `-mi35x-20261206` (docs and examples), and a bare-metal install defaults to `SGLANG_REF` at the
   `v1.0.0` release commit with `SGLANG_PRETEND_VERSION=1.0.0`. SGLang 1.0.0
   rejects `--disable-cuda-graph` and `--enable-dp-attention` at launch, so
   Hyperloom switches the graphs off with `--disable-decode-cuda-graph
@@ -664,6 +664,16 @@ it.
   special-cased.** A spec that still carries it starts without the warning
   `multibranch.make_before_break is ignored`; the key is not read, as before.
   See [Upgrade](reference/upgrade.md).
+
+- **A round on a Radeon card that publishes only `power1_average` records GPU
+  power and energy.** amdgpu gives a Radeon PRO W7900 (gfx1100) and a Radeon
+  AI PRO R9700 (gfx1201) a `PPT` hwmon channel with `power1_average` and no
+  `power1_input`, the only file the 1 s power stream read, so every round on
+  such a card ended with `power_valid: 0`, no `power_watts` and no energy or
+  joules-per-token figure. The stream now reads `power1_average` where a card
+  has no `power1_input`, and still reads `power1_input` where it has one.
+  Each card's static block in `power.json` names the file read as
+  `power_channel`; an `_average` reading is smoothed by the firmware.
 
 ## Hyperloom 1.2.1 release
 

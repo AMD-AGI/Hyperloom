@@ -82,7 +82,7 @@ The Anthropic-side credentials `install.sh` persists (`ANTHROPIC_BASE_URL`,
 you put in `.env`) stay out of the checkout's `.env` when another account can
 write it: the checkout directory or `.env` is writable by a group or others,
 belongs to another account, or `.env` is a link. A source directory bind-mounted
-from shared storage, as the Slurm job's `--source-dir` is, is the usual case.
+from shared storage is the usual case.
 There another account could read or rewrite them, so `install.sh` writes them
 into the container-local `kernel-agent.env.sh` (`KERNEL_AGENT_ENV`) alone. The
 checkout is judged where it is, so one you reach through your own link (`~/hl ->
@@ -114,7 +114,7 @@ Readers that took the credentials from `.env` take them from that file instead,
 after the shell: `install.sh` itself, so a re-install in the same
 container keeps them, and the CLI preflight, which counts them as `.env`'s when
 it decides whether a single provider side is configured. The documented `source`
-line and the Slurm job load that file anyway. A new container has no such file,
+line loads that file anyway. A new container has no such file,
 so export the credentials in the shell that runs `install.sh` there; to rotate a
 key, export the new one and re-run `install.sh`.
 

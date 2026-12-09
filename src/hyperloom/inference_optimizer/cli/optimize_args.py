@@ -421,7 +421,7 @@ def add_research_arguments(opt: argparse.ArgumentParser) -> None:
 
 
 def add_recon_arguments(opt: argparse.ArgumentParser) -> None:
-    """Add the static-recon, recipe-sediment and target-advisory toggles of ``optimize``."""
+    """Add the static-recon and recipe-sediment toggles of ``optimize``."""
     opt.add_argument(
         "--static-recon",
         dest="static_recon",
@@ -446,18 +446,6 @@ def add_recon_arguments(opt: argparse.ArgumentParser) -> None:
         "REVERTs land in ``what_failed`` so the next warm-start avoids "
         "re-testing them. Default on; pass ``--no-recipe-sediment`` to "
         "keep the recipe purely ephemeral.",
-    )
-    opt.add_argument(
-        "--target-advisory",
-        dest="target_advisory",
-        action=argparse.BooleanOptionalAction,
-        default=True,
-        help="Inject an advisory 'External target gap' block (throughput / "
-        "TPOT / interactivity gap vs the LLM-authored competitor "
-        "target) into the orchestration and specialist prompts; when "
-        "the TPOT ratio dominates it nudges toward latency-reducing "
-        "directions. Advisory only — never gates Objective or scoring. "
-        "Default on; pass ``--no-target-advisory`` to disable.",
     )
 
 

@@ -15,9 +15,10 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV, benchmark_config_path
-from hyperloom_common.env import EnvValueError
+from hyperloom_common.env import EnvValueError, knowledge_local_root
+from hyperloom_common.kb_store_local import LocalKBStore
 from hyperloom_common.llm.llm_config import resolve_agent_backend
-from hyperloom_common.shared_storage import setgid_warnings, writable_problems
+from hyperloom_common.shared_storage import make_shared_dirs, setgid_warnings, writable_problems
 from hyperloom.common.perf_metric import agentx_enabled
 from hyperloom.measure.long_context.staging import CACHE_ENV as RUNNER_CACHE_ENV
 from hyperloom.orchestrator.knowledge.remote_recipe.client import RemoteRecipeClient, RemoteRecipeConfigurationError
@@ -92,6 +93,32 @@ def recipe_kb_from_env() -> RemoteRecipeClient | None:
         raise EnvironmentIncomplete(f"the Recipe KB is half configured: {exc}") from exc
 
 
+def recipe_kb_or_local() -> RemoteRecipeClient:
+    """The Recipe KB of :func:`recipe_kb_from_env`, and without ``KB_STORE_URL`` and ``KB_STORE_TOKEN`` the local one
+    in ``multibranch`` under the local knowledge root (:func:`knowledge_local_root`). Raises
+    :class:`EnvironmentIncomplete` when only one of the two is set, or naming ``KNOWLEDGE_LOCAL_ROOT`` when the local
+    directory cannot be made or written: it is made when missing and probed with a file made and removed, since its
+    first write comes only when the session closes."""
+
+    client = recipe_kb_from_env()
+    if client is not None:
+        return client
+    root = knowledge_local_root() / "multibranch"
+    try:
+        make_shared_dirs(root)
+    except OSError as exc:
+        problem = f"KNOWLEDGE_LOCAL_ROOT {root} cannot be made: {exc}"
+    else:
+        problem = next(iter(writable_problems({"KNOWLEDGE_LOCAL_ROOT": root})), "")
+    if problem:
+        raise EnvironmentIncomplete(
+            f"the local Recipe KB {root} cannot be used: {problem}; set KNOWLEDGE_LOCAL_ROOT to a writable"
+            " directory, or KB_STORE_URL and KB_STORE_TOKEN to use the KB Store"
+        )
+    log.info("Recipe KB: the local one in %s", root)
+    return RemoteRecipeClient(LocalKBStore(root))
+
+
 def require_writable_storage(env: Mapping[str, str], dirs: Mapping[str, Path]) -> None:
     """Raise :class:`EnvironmentIncomplete` naming ``HYPERLOOM_RSI_ARCHIVE`` when ``env`` does not set it (there is no
     default: the archive is the deployment's shared folder), and otherwise naming, in one message, the archive and each
@@ -146,6 +173,7 @@ __all__ = [
     "EnvironmentIncomplete",
     "hosted_runner_cache",
     "recipe_kb_from_env",
+    "recipe_kb_or_local",
     "require_priced_models",
     "require_session_environment",
     "require_workload_switch",

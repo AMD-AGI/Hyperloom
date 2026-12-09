@@ -273,7 +273,7 @@ def test_the_real_runner_records_every_kind_it_is_given(tmp_path):
     sub = _Sub(result="done")
     dispatcher = _dispatcher(tmp_path, state, sub)
 
-    unaudited = ("report", "recover", "session_breakdown", "target_analysis")
+    unaudited = ("report", "recover", "session_breakdown")
     for index, kind in enumerate(unaudited):
         asyncio.run(dispatcher.run_task_registered(_task(kind, f"t-{index}", state)))
 

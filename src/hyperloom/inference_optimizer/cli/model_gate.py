@@ -505,26 +505,6 @@ def _resolve_max_model_len(isl: int, osl: int, model_path: str) -> int:
     return desired
 
 
-def _emit_breakdown_to_langfuse(session_dir: Path) -> None:
-    """Best-effort: push the just-written ``session_breakdown.json`` to Langfuse."""
-    try:
-        from ..breakdown import patch_breakdown_langfuse
-        from hyperloom.inference_optimizer.trace.langfuse_emitter import (
-            flush_session,
-            record_session_breakdown,
-        )
-
-        flush_session(session_dir)
-        patch_breakdown_langfuse(session_dir)
-        record_session_breakdown(session_dir)
-    except (OSError, ValueError) as exc:
-        log.warning("session_breakdown Langfuse push failed on fail-fast", exc_info=True)
-        print(
-            f"WARNING: failed to emit session_breakdown to Langfuse on fail-fast: {exc!r}",
-            file=sys.stderr,
-        )
-
-
 def _persist_gate_stop_report(session_dir: Path, *, stop_reason: str, reason: str, warning_label: str) -> None:
     """Persist the gate stop reason to state.json and the final session report files."""
     try:
@@ -634,8 +614,6 @@ def _refuse_context_window(args: argparse.Namespace, session_dir: Path, demand: 
     # Delivery-artifact parity: emit session_breakdown.json here too since fail-fast exits before coordinator.run()'s
     # finally.
     _write_model_gate_breakdown(session_dir, failure_label="context")
-    # Langfuse parity: this gate exits before coordinator.run()'s finally, so push the breakdown to Langfuse here too.
-    _emit_breakdown_to_langfuse(session_dir)
     print(f"ERROR: {reason}", file=sys.stderr)
 
 
@@ -739,8 +717,6 @@ def _refuse_model_config(args: argparse.Namespace, session_dir: Path, *, model: 
         },
     )
     _write_model_gate_breakdown(session_dir, failure_label="config")
-    # Langfuse parity: this gate exits before coordinator.run()'s finally, so push the breakdown to Langfuse here too.
-    _emit_breakdown_to_langfuse(session_dir)
     print(f"ERROR: {reason}", file=sys.stderr)
 
 
@@ -840,7 +816,7 @@ def _reject_unsupported_arch(
     name: str,
     allow: bool,
 ) -> None:
-    """Fail-fast: stop report, failed gate check, breakdown, Langfuse."""
+    """Fail-fast: stop report, failed gate check, breakdown."""
     reason = _UNSUPPORTED_ARCH_REJECTED.format(name=name, **hit)
     _persist_gate_stop_report(
         session_dir, stop_reason="unsupported_model_arch", reason=reason, warning_label="unsupported-model"
@@ -859,7 +835,6 @@ def _reject_unsupported_arch(
         },
     )
     _write_model_gate_breakdown(session_dir, failure_label="unsupported-model")
-    _emit_breakdown_to_langfuse(session_dir)
     print(f"ERROR: {reason}", file=sys.stderr)
 
 

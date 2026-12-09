@@ -503,8 +503,8 @@ def _kernel_agent_env_problem(entry_stat: os.stat_result, *, is_dir: bool, also_
 
     The file carries credentials and is sourced, so it is read only from a directory of this account's, not a link,
     that its group and others cannot write, as a regular file of this account's, not a link, that they cannot write.
-    The rule's owner is ``runtime_env_private_kernel_agent_env`` in assets/runtime_env.sh (install.sh, the documented
-    ``source`` line, the slurm job); this is its copy for preflight, in the same words, and
+    The rule's owner is ``runtime_env_private_kernel_agent_env`` in assets/runtime_env.sh (install.sh and the
+    documented ``source`` line); this is its copy for preflight, in the same words, and
     ``test_install_session_paths.py`` holds every reader to the same refusals. ``_dotenv_not_private`` holds the
     checkout's ``.env`` to the same rule, with ``also_owner`` one more uid the entry may belong to.
     """

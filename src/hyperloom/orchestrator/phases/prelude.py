@@ -124,7 +124,7 @@ def _warm_donor_metadata(replay: Mapping[str, Any]) -> dict[str, Any]:
 
 
 class PreludePhase(_WarmReplaySettleMixin, _WarmKernelPrepMixin, _WarmLaunchSkipMixin, CoordinatorCollaborator):
-    """PRELUDE phase handler: session boot, target analysis, and phase seeding."""
+    """PRELUDE phase handler: session boot and phase seeding."""
 
     def internal_analysis_kind(self) -> str:
         """Pick the kind for the next Coordinator-internal analysis task: roofline when enable_roofline else profile."""

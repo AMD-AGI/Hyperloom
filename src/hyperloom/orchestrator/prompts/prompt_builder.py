@@ -39,7 +39,6 @@ from .transport import TRANSPORTS, TRANSPORT_STRUCTURED_OUTPUT, TRANSPORT_TOOLS
 
 # Phase ordering for the catalogue; every action's ``pipeline_phase`` must be listed.
 _PHASE_ORDER: tuple[str, ...] = (
-    "prep",
     "measure",
     "analysis",
     "explore",

@@ -16,7 +16,6 @@ from hyperloom.common.deadline import Deadline
 from hyperloom_common.llm.llm_attribution import current_action_scope
 from hyperloom_common.proctree import TERM_GRACE_SEC
 from hyperloom.inference_optimizer.session.optimization_journal import Verdict
-from hyperloom.inference_optimizer.trace.trajectory_trace import trajectory_scope
 from ..actions.cancel_channel import CancelScope, use_cancel_scope
 from ..actions.executors._subprocess_kill import (
     COOPERATIVE_REAP_BUDGET_SEC,
@@ -608,11 +607,7 @@ class DispatcherCollaborator(AdmissionMixin, DeadHolderAccountingMixin, Coordina
                 self._inflight_actions.pop(task.task_id, None)
                 self._executions.discard(asyncio.current_task())
 
-        with (
-            use_cancel_scope(cancel_scope),
-            current_action_scope(task.kind),
-            trajectory_scope(task_id=task.task_id, parent_span_id=task.task_id),
-        ):
+        with use_cancel_scope(cancel_scope), current_action_scope(task.kind):
             execution = asyncio.create_task(execute_and_complete())
         self._executions.add(execution)
         self._execution_of[task.task_id] = execution
