@@ -353,7 +353,7 @@ def _user_layer(point: _Point, base: BaseLaunch) -> LaunchDelta:
     """
     args_add = _user_args(point)
     ran = {name for name, _ in argv_flag_occurrences(args_add)}
-    dropped = tuple(f"--{name}" for name in _flag_groups(base.args) if name not in ran)
+    dropped = tuple(group[0] for name, group in _flag_groups(base.args).items() if name not in ran)
     unset = tuple(sorted(name for name, value in base.env.items() if isinstance(value, str) and name not in point.envs))
     return LaunchDelta(args_add=args_add, args_remove=dropped, env_set=_server_env(point), env_unset=unset)
 
@@ -854,7 +854,7 @@ def _layer_over_base(launch: AgentxLaunch, base: BaseLaunch, point_env: Mapping[
     env = {**point_env, **{name: str(value) for name, value in launch.env.items()}}
     return LaunchDelta(
         args_add=tuple(token for name, group in ran.items() if below.get(name) != group for token in group),
-        args_remove=tuple(f"--{name}" for name in _flag_groups(base.args) if name not in ran),
+        args_remove=tuple(group[0] for name, group in _flag_groups(base.args).items() if name not in ran),
         env_set={
             name: value for name, value in env.items() if name not in launch.unset_env and below_env.get(name) != value
         },

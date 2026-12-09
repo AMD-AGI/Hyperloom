@@ -158,8 +158,8 @@ class LaunchDelta:
     def __post_init__(self) -> None:
         object.__setattr__(self, "args_add", normalize_argv(_FIELDS.string_tuple(self.args_add, "the added args")))
         for spec in _FIELDS.string_tuple(self.args_remove, "the removed args"):
-            if not spec.startswith("--") or not parse_removal_specs([spec]):
-                raise ConfigError(f"a removed arg must name a long flag, got {spec!r}")
+            if not spec.startswith("-") or not parse_removal_specs([spec]):
+                raise ConfigError(f"a removed arg must name a flag, got {spec!r}")
         object.__setattr__(self, "env_set", _env_map(self.env_set, "the set env"))
         both = sorted(set(self.env_set) & set(_env_names(self.env_unset, "the unset env")))
         if both:

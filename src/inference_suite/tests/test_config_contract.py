@@ -423,7 +423,7 @@ def test_scriptable_params_are_env_names_the_round_does_not_set(name, match):
 def test_layers_refuse_contradictions():
     with pytest.raises(ConfigError, match="both sets and unsets"):
         LaunchDelta(env_set={"A": "1"}, env_unset=("A",))
-    with pytest.raises(ConfigError, match="long flag"):
+    with pytest.raises(ConfigError, match="must name a flag"):
         LaunchDelta(args_remove=("tp",))
     with pytest.raises(ConfigError, match="both prepends to and sets"):
         RunnerLayer(env_prepend={"PATH": "/x"}, env_set={"PATH": "/y"})
