@@ -303,26 +303,21 @@ def _has_latency(latency: dict) -> bool:
     return any(v is not None for stats in latency.values() for v in stats.values())
 
 
-# Directories a grid variant's slot runs a discarded round in: its warm-up round and its multi-node client warm-up
-# (orchestrator/actions/executors/grid/_grid_base.py WARMUP_ROUND_DIR and MN_WARMUP_DIR). Mirrored, not imported:
-# the Inspector may not import the orchestrator (the import-linter layers and acyclic contracts), and _grid_base would
-# add about half a second to its start; test_discarded_rounds_are_not_points reads the producer's constants.
-DISCARDED_ROUND_DIRS = frozenset({"warmup_round", "mn_warmup"})
+# The directory a grid variant's slot runs its discarded warm-up round in
+# (orchestrator/actions/executors/grid/_grid_base.py WARMUP_ROUND_DIR). Mirrored, not imported: the Inspector may not
+# import the orchestrator (the import-linter layers and acyclic contracts), and _grid_base would add about half a second
+# to its start; test_the_warmup_round_is_not_a_point reads the producer's constant.
+WARMUP_ROUND_DIR = "warmup_round"
 
 
 def benchmark_point(parts: tuple[str, ...], raw: Any, mtime: float | None) -> dict | None:
     """One measured benchmark run as a (tok/s, latencies) point, from its result file.
 
     *parts* is the file's path below ``runs/``: ``<kind>/<task_id>/.../benchmark_*/inferencex_result.json``.
-    Discarded rounds (:data:`DISCARDED_ROUND_DIRS`) and runs with no throughput or no latency are not points,
+    A warm-up round (:data:`WARMUP_ROUND_DIR`) and runs with no throughput or no latency are not points,
     and the baseline is :func:`baseline_point`'s.
     """
-    if (
-        not isinstance(raw, dict)
-        or len(parts) < 3
-        or not DISCARDED_ROUND_DIRS.isdisjoint(parts)
-        or parts[0] == _BASELINE
-    ):
+    if not isinstance(raw, dict) or len(parts) < 3 or WARMUP_ROUND_DIR in parts or parts[0] == _BASELINE:
         return None
     tput = raw.get("output_throughput")
     latency = _latencies(raw, lambda kind, stat: f"{stat}_{kind}_ms")
