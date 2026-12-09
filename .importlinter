@@ -270,7 +270,6 @@ ignore_imports =
     hyperloom.**.tests.** -> **
     kernelforge.tests.** -> **
     kernelforge.**.tests.** -> **
-    kernelforge.conftest -> **
 unmatched_ignore_imports_alerting = none
 
 
