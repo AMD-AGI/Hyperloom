@@ -299,26 +299,6 @@ detailed resolver and mode contracts.
 
 ---
 
-## InferenceX target comparison missing
-
-**Symptom**: Target-analysis step writes a `no_target_gpu_configured`
-marker and the run proceeds without an external reference (no "vs
-B200" number in the report).
-
-**Cause**: `--compare-against-gpu` was not supplied. The removed `classify`
-action no longer derives this automatically.
-
-**Fix**: Add the flag at launch:
-
-```bash
-python3 -m hyperloom optimize ... --compare-against-gpu B200
-```
-
-The marker is informational, not a failure — the optimisation still
-runs against your local baseline.
-
----
-
 ## How do I tell what's actually happening right now?
 
 Three commands give you a fast situation report:

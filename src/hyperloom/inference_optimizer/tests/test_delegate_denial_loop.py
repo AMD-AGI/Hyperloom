@@ -30,7 +30,7 @@ def _silent_coordinator(session_dir) -> Coordinator:
 
 def _delegate(
     *,
-    action: str = "target_analysis",  # proposable in the default PRELUDE phase
+    action: str = "baseline",  # proposable in the default PRELUDE phase
     params: dict | None = None,
     key: str | None = None,
 ) -> Intent:
@@ -92,9 +92,9 @@ async def test_delegate_onto_a_live_coordinator_row_is_answered_as_a_duplicate(s
     try:
         held, _ = await c.tasks.create_or_return_existing(
             TaskSpec(
-                kind="target_analysis",
+                kind="baseline",
                 params={"x": 1},
-                idempotency_key=c.proposals.action_key("target_analysis", {"x": 1}),
+                idempotency_key=c.proposals.action_key("baseline", {"x": 1}),
                 dispatch_class="coordinator",
             ),
         )
@@ -131,22 +131,26 @@ async def test_delegate_source_patch_without_git_root_is_refused_and_recorded_on
 async def test_a_delegate_is_keyed_by_its_work_not_by_the_tick_or_a_key_the_agent_wrote(session_dir):
     c = _silent_coordinator(session_dir)
     try:
+        c.shared_state.phase = "CLOSE"
         c.shared_state.tick = 42
-        await c.router.handle_delegate("orchestration", _delegate(params={"depth": 2}))
+        action = "session_breakdown"
+        await c.router.handle_delegate("orchestration", _delegate(action=action, params={"depth": 2}))
         (task,) = await c.tasks.by_state("queued")
-        assert re.match(r"^target_analysis:[0-9a-f]{16}$", task.idempotency_key)
+        assert re.match(r"^session_breakdown:[0-9a-f]{16}$", task.idempotency_key)
 
         c.shared_state.tick = 43
-        await c.router.handle_delegate("orchestration", _delegate(params={"depth": 2}, key="analysis-take-2"))
         await c.router.handle_delegate(
-            "orchestration", _delegate(params={"depth": 2, "idempotency_key": "analysis-take-3"})
+            "orchestration", _delegate(action=action, params={"depth": 2}, key="analysis-take-2")
+        )
+        await c.router.handle_delegate(
+            "orchestration", _delegate(action=action, params={"depth": 2, "idempotency_key": "analysis-take-3"})
         )
 
         assert [t.task_id for t in await c.tasks.by_state("queued")] == [task.task_id]
         assert "idempotency_key" not in task.params
         assert await _denied_rules(c) == ["duplicate_idempotency_key_running"] * 2
 
-        await c.router.handle_delegate("orchestration", _delegate(params={"depth": 3}))
+        await c.router.handle_delegate("orchestration", _delegate(action=action, params={"depth": 3}))
         assert len(await c.tasks.by_state("queued")) == 2
     finally:
         await c.stop()

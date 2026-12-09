@@ -104,25 +104,6 @@ def launches_by_round_slot(recorded: list[dict]) -> dict[str, dict]:
     return {launch["round_slot"]: launch for launch in recorded}
 
 
-def seed_target_analysis_marker(session_dir: Path) -> Path:
-    """Write a ``no_target_gpu_configured`` marker JSON at the session dir."""
-    from hyperloom.inference_optimizer.session.session_paths import target_baseline_json
-
-    path = target_baseline_json(session_dir)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(
-            {
-                "status": "skipped",
-                "reason": "no_target_gpu_configured",
-                "warning": "compare_against_gpu is empty",
-            }
-        ),
-        encoding="utf-8",
-    )
-    return path
-
-
 def seed_kernel_keep(
     state,
     kernel_id: str,
@@ -283,11 +264,9 @@ def claude_sdk(monkeypatch) -> ModuleType:
 
 @pytest.fixture
 def session_dir(tmp_path, monkeypatch) -> Path:
-    """A fresh session dir under an isolated ``USER_DATA_PATH``, seeded with the ``no_target_gpu_configured`` target-analysis marker."""
+    """A fresh session dir under an isolated ``USER_DATA_PATH``."""
     monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
-    sd = make_session_dir()
-    seed_target_analysis_marker(sd)
-    return sd
+    return make_session_dir()
 
 
 def make_fake_claude(

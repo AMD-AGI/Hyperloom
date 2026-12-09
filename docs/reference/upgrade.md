@@ -695,7 +695,7 @@ them:
   `reports/trace/forge_steps.jsonl` it counted.
 * The `ndjson_drain` close step, which the workflow-evaluation contract still
   listed though no session recorded it. New sessions stamp the contract digest
-  `f095ea5704e31135e2a07a2697f43c2781eaa9080d782cc9ec5f965bd1198238`.
+  `a4f50af3290db98a1c093281f3dca1a873cbd109505b211ce2c15b9326d81b20`.
 * `integration/summary.json` and `integration/results/*.json` under
   `kernel-agent/forge/`, and `results_dir` in the integration summary the
   KERNEL phase records; the summary itself still carries every patch's result.
@@ -863,6 +863,37 @@ skills run Docker on the current host. To run Docker on another host, add
 `HYPERLOOM_DOCKER_TARGET_HOST=<host>` to `.env` yourself: setup keeps keys it
 does not write. To run on a Slurm node,
 allocate it yourself and follow [Install](../install/install.md) on that node.
+
+### Required: `--compare-against-gpu` and the external GPU comparison are removed
+
+`hyperloom optimize` no longer compares a session with an InferenceX reference
+GPU. `--compare-against-gpu`, `--target-advisory` and `--no-target-advisory`
+are gone, and passing any of them fails with `unrecognized arguments`: drop
+them from your launchers. `INFERENCEX_BASE_URL`, `INFERENCEX_TIMEOUT_SEC` and
+`INFERENCEX_MAX_ATTEMPTS` are no longer read; drop them from `.env`.
+
+* `optimize` no longer prints the `Target advisory : ENABLED (External target
+  gap injected into prompts; advisory-only)` or `Target advisory : DISABLED
+  (--no-target-advisory)` start-up line, nor the `[target_analysis] no
+  --compare-against-gpu set` hint on stderr.
+* The `target_analysis` action is gone. PRELUDE offers only `baseline`,
+  ENABLEMENT offers the orchestrator no action, and a delegated
+  `target_analysis` is refused as `phase_incompatible`. The workflow-evaluation
+  contract drops it from its action lists, and its digest changes with it.
+* A session no longer writes `target_analysis/target_baseline.json`,
+  `target_analysis/target_analysis_report.md` or `competitor_target.json`, and
+  the session package no longer collects them. `final.json` no longer has
+  `external_baseline`, and `final.md` no longer has an External baseline
+  section. `state.json` drops `target_advisory_enabled`.
+* The orchestration prompt no longer carries `=== External target gap
+  (advisory) ===`, specialist prompts no longer carry the target gap, and a
+  `=== Priors-match (advisory ordering) ===` row no longer says
+  `aligns-with-latency-gap`; it lists only the research hints a variant matches.
+* `hyperloom.inference_optimizer.baseline_comparison` and
+  `hyperloom.orchestrator.actions.executors.TargetAnalysisExecutor` are
+  removed. The research scout's hints, still written to `research_hints.md` and
+  `research_hints.json`, moved to
+  `hyperloom.inference_optimizer.session.research_hints`.
 
 ## Upgrading from 1.2.0
 
@@ -3048,15 +3079,7 @@ multi-head latent attention (MLA) / native sparse attention (NSA) models.
 
 ### Required: pass `--compare-against-gpu` to opt into InferenceX reference fetching
 
-The `classify` action used to derive this implicitly. Without
-`--compare-against-gpu`, `target_analysis` writes a
-`no_target_gpu_configured` marker and the run proceeds without an
-external reference (the optimisation still works; you just don't get
-the "vs B200" comparison number).
-
-```diff
-+ --compare-against-gpu B200
-```
+`--compare-against-gpu` and the InferenceX reference comparison are removed; see *Upgrading from 1.2.1* above.
 
 ### Required: setup is no longer an in-loop action
 
