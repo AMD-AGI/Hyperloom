@@ -96,13 +96,12 @@ from hyperloom_multibranch.blackboard.rsi.playbook import (
 )
 from hyperloom_multibranch.blackboard.rsi.authoring import NO_ARCHIVE
 from hyperloom_multibranch.blackboard.rsi.frontier import (
-    FRONTIER_V1_LABEL,
     SETTLED_TESTS,
     FrontierPolicy,
+    FrontierScoring,
 )
 from hyperloom_multibranch.blackboard.rsi.lesson_recall import LessonRecall
 from hyperloom_multibranch.blackboard.rsi.lessons import LessonPool, LessonRevision, lesson_id_for, revision_id_for
-from hyperloom_multibranch.blackboard.rsi.session import FRONTIER_LOG
 from hyperloom_multibranch.blackboard.rsi.similarity import TaskConditions
 from hyperloom_multibranch.blackboard.tests.factories import delta, intent, request
 from hyperloom_multibranch.rulegate.critic import (
@@ -883,22 +882,26 @@ async def test_the_specialists_are_briefed_on_the_warm_start_leads_prelude_read_
     assert replay is not None and replay.parent_commit == await stage.repo.head(INTEGRATION_BRANCH)
 
 
-def _frontier_lines(stage: Stage) -> list[dict[str, Any]]:
-    return [json.loads(line) for line in (stage.layout.reports / FRONTIER_LOG).read_text().splitlines()]
+async def test_a_session_scores_its_frontier_with_the_defaults_for_its_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    built: list[FrontierScoring] = []
 
+    def recording(*args: Any) -> FrontierScoring:
+        built.append(FrontierScoring(*args))
+        return built[-1]
 
-async def test_a_session_scores_its_frontier_with_the_defaults_for_its_budget(tmp_path: Path) -> None:
+    monkeypatch.setattr(lifecycle, "FrontierScoring", recording)
     stage = _stage(tmp_path)
     _script(stage)
 
     outcome = await stage.run()
 
     defaults = FrontierPolicy.for_budget(GRADED_OUTPUT, SETTINGS.max_hours * MB_SECONDS_PER_HOUR)
-    lines = _frontier_lines(stage)
-    assert outcome.exit_code == 0 and lines
-    assert all(line["scorer"] == FRONTIER_V1_LABEL for line in lines)
-    assert all(line["new_branch_floor_pct"] == defaults.new_branch_floor_pct for line in lines)
-    assert all(line["window_seconds"] >= defaults.window_seconds for line in lines)
+    assert outcome.exit_code == 0 and built
+    assert all(scoring.policy.new_branch_floor_pct == defaults.new_branch_floor_pct for scoring in built)
+    assert all(scoring.policy.window_seconds >= defaults.window_seconds for scoring in built)
+    assert any("expected_gain_pct" in prompt for prompt in _judge_prompts(stage))
 
 
 async def test_the_judge_reads_the_headroom_to_the_ceiling_prelude_modelled_for_the_workload(
@@ -2404,7 +2407,7 @@ def test_a_final_only_of_another_account_of_the_group_finishes_what_one_account_
         directories = [root, *(path for path in found if not path.is_relative_to(layout.repo))]
         assert [path for path in directories if stat.S_IMODE(path.stat().st_mode) != 0o2775] == []
         records = (layout.roster, layout.decisions, layout.judge, layout.merges, layout.root_recipe, layout.pids)
-        records += (layout.report, layout.report_markdown, layout.reports / FRONTIER_LOG)
+        records += (layout.report, layout.report_markdown)
         assert [path for path in records if stat.S_IMODE(path.stat().st_mode) != 0o664] == [], (
             "every record a later leg reads or appends to is the group's"
         )

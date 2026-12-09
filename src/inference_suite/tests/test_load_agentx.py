@@ -257,7 +257,6 @@ def test_run_replays_then_aggregates_and_keeps_counts_that_agree(tmp_path, harne
     assert result.throughput["request_throughput"] == 1.5 and result.throughput["input_tokens_per_second"] is None
     assert result.latency_seconds["ttft_p99"] == 2.0 and result.e2e_norm_intvty["p50"] == 0.1
     assert not result.stopped_by_threshold and not result.fast_mode
-    assert result.request_export == "client/aiperf_artifacts/profile_export.jsonl"
 
 
 def test_the_aggregator_divides_per_gpu_throughput_by_the_cards_the_server_holds(tmp_path, harness):

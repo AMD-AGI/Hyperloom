@@ -81,7 +81,6 @@ from inference_suite.contracts.normalised import (
 )
 from inference_suite.contracts.report import (
     AGENTX_CONTEXT_OVERFLOW,
-    AGENTX_ERROR_RATE_DEFINITION,
     FIXED_METRIC_KEYS,
     GPU_METRIC_KEYS,
     REPORT_KEYS,
@@ -110,7 +109,6 @@ from inference_suite.contracts.report import (
 __all__ = [
     "AGENTX_CLIENT_ENV_PREFIX",
     "AGENTX_CONTEXT_OVERFLOW",
-    "AGENTX_ERROR_RATE_DEFINITION",
     "AGENTX_DEFAULT_DURATION_SEC",
     "AGENTX_FAST_MODE_ENV",
     "BASE_LAUNCH_SCHEMA",
