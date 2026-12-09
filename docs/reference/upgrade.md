@@ -821,6 +821,38 @@ and all but `hosted run` take `--launch-info-file PATH`. `conc-sweep` did not pr
 script that reads the whole of stdout as the session directory must read its first line, or `session_dir` of the
 launch line.
 
+### Recommended: a multi-branch session without the KB Store warm-starts from a local Recipe KB
+
+A `hyperloom-multibranch` session on this machine (`run`, `run --resume`,
+`final-only`) that sets neither `KB_STORE_URL` nor
+`KB_STORE_TOKEN` used to run with no Recipe KB: PRELUDE logged `no Recipe KB is
+configured` and CLOSE recorded `kb_write_back` as `disabled`. It now reads and
+writes a local Recipe KB in the `multibranch` sub-directory of the local
+knowledge root, `KNOWLEDGE_LOCAL_ROOT`: PRELUDE reads the
+champions an earlier session on the same identity and scope wrote as warm-start
+leads and replays the best one, and CLOSE writes the final recipe back when it
+beats the scope's champion. A session with both variables set uses the KB Store
+as before, one with only one set is still refused, and a hosted session
+(`--measurement hosted`, `hosted run`) without them still has no Recipe KB.
+
+- A session whose local Recipe KB directory cannot be made or written now
+  fails before a session directory is created, naming `KNOWLEDGE_LOCAL_ROOT`.
+- The second session on an identity and scope now starts from the first one's
+  champion, which moves what it measures. A comparison that must start cold, or
+  must not be steered by sessions it does not control, runs each leg with
+  `--degraded-kb`, which `run`, `run --resume` and `final-only` now take with
+  the meaning `hyperloom optimize` gives it: no Recipe KB, and neither
+  `KB_STORE_*` nor `KNOWLEDGE_LOCAL_ROOT` read. `conc-sweep` accepts it too.
+- `conc-sweep`, and the conc sweep of a hosted run, run no PRELUDE or CLOSE and
+  no longer read `KB_STORE_*`: only one of them set no longer refuses a sweep.
+- Nothing in the directory expires: remove an identity's directory to retire
+  its records. See
+  [Run multi-branch sessions](../how-to/run-multibranch.md#local-recipe-kb).
+- `hyperloom_multibranch.blackboard.knowledge.warm_start` no longer exports
+  `IDENTITY_LABELS`, `MODEL_LABEL`, `MODEL_TYPE_LABEL`,
+  `FRAMEWORK_VERSION_LABEL` and `labels_of`; import them from
+  `hyperloom_common.kb_store`.
+
 ### Required: the PrimaTune predictor is removed
 
 FRAMEWORK_AGENT no longer asks a PrimaTune service for launch proposals, and
