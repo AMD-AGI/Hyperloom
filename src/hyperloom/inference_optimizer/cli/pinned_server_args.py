@@ -7,7 +7,7 @@ unset.
 A pin names a flag; its value is the one the operator gave it, read when a leg pins: that leg's ``--server-args``,
 else the session's ``--reference-script`` base, else, for the context flag a round passes ``$MAX_MODEL_LEN`` to
 (vLLM's and ATOM's ``--max-model-len``), an explicit ``--max-model-len`` / ``$MAX_MODEL_LEN`` (on a resume, the
-context length the leg launches with when the operator gave it). ``max-model-len`` names the framework's context
+session's recorded context length when the operator gave it). ``max-model-len`` names the framework's context
 flag, so it pins sglang's ``--context-length``; that flag, named either way, takes the operator's value under any of
 its spellings and is pinned as the first (llama.cpp's ``-c`` as ``--ctx-size``), and two names of one flag are
 refused. A flag their launch gives more than once is refused. A flag the operator did not set is pinned unset, so the server keeps

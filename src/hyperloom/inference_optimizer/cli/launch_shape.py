@@ -245,6 +245,8 @@ def _resolve_run_topology(args: argparse.Namespace) -> None:
     if not _is_resume:
         _resolve_workload_knobs(args)
     elif recorded:
+        # What --pin-server-args may pin: a context this resume states, before the recorded one replaces it.
+        args.operator_max_model_len = args.max_model_len
         _settle_resumed_workload(args, recorded)
     tp_resolved = max(1, int(getattr(args, "tp", 1) or 1))
 

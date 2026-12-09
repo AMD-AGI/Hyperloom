@@ -228,35 +228,25 @@ def _settle_resumed_pins(
             pins,
             state.framework,
             state.optimization_stack,
-            _resumed_context(args, state) or None,
+            state.max_model_len or None,
             LaunchChange.of_measured(state.current_best_launch_evidence),
         )
     return pins
 
 
-def _resumed_context(args: argparse.Namespace, state: SharedState) -> int:
-    """The context length a resumed leg launches with: this resume's ``--max-model-len``, else the recorded value;
-    0 for none."""
-    return int(getattr(args, "max_model_len", None) or state.max_model_len or 0)
-
-
 def _resumed_operator_context(args: argparse.Namespace, state: SharedState, extra_env: Mapping[str, str]) -> int | None:
-    """The context length the resumed leg launches with when the operator gave it; ``None`` when the run derived it.
+    """The session's recorded context length when the operator gave it; ``None`` when the run derived it.
 
-    This resume's ``--max-model-len``, an ``--extra-env`` ``MAX_MODEL_LEN`` and a shell export over a session that
-    recorded none are the operator's. The session's recorded value is the leg's otherwise, and the state does not say
-    whether the operator gave it: it counts as theirs only when the session recorded a pin at it, since only the
-    operator's value was ever pinned, so a derived value is never pinned and a recorded pin is never refused for it.
+    A resume runs at the recorded context, which its ``--max-model-len`` or ``--extra-env MAX_MODEL_LEN`` may only
+    restate, so either of them, or an ``--extra-env`` pin the session recorded, makes it the operator's. The state does
+    not record whether the fresh run's value was the operator's otherwise: it counts as theirs only when the session
+    recorded a pin at it, since only the operator's value was ever pinned.
     """
-    launched = _resumed_context(args, state)
-    from_record = (
-        not getattr(args, "max_model_len", None)
-        and "MAX_MODEL_LEN" not in extra_env
-        and launched == state.max_model_len
-    )
-    if not launched or (from_record and recorded_context_pin(state.operator_pinned_args, state.framework) != launched):
+    context = state.max_model_len
+    stated = args.operator_max_model_len is not None or "MAX_MODEL_LEN" in extra_env
+    if not context or not (stated or recorded_context_pin(state.operator_pinned_args, state.framework) == context):
         return None
-    return launched
+    return context
 
 
 def _reexport_session_environment(

@@ -297,12 +297,12 @@ that would have served your value:
   context length counts as changed.
 
 The pins are recorded in `state.json` and kept by `--resume-from`. Passing
-`--pin-server-args` on a resume pins anew from that leg's values, the context
-length included: on vLLM and ATOM an explicit `--max-model-len` or
-`--extra-env MAX_MODEL_LEN=...` on the resume, or the session's recorded context
-length when the session already pinned that value. A `MAX_MODEL_LEN` exported in
-the shell counts only when the session recorded no context length: a resume
-writes its recorded value over it. A resume that keeps the recorded pins exits 2 when its
+`--pin-server-args` on a resume pins anew from that leg's values. A resume runs
+at the session's recorded context length, so on vLLM and ATOM it pins that
+length when the resume restates it (`--max-model-len` or
+`--extra-env MAX_MODEL_LEN=...` at the recorded value; another value exits 2),
+when the session's `--extra-env` set it, or when the session already pinned it;
+a length the run derived is not pinned. A resume that keeps the recorded pins exits 2 when its
 `--server-args` or reference script set a pinned flag to another value or no
 longer set it, or when its `--server-args` or the session's base set a flag
 pinned unset. Every round starts from the kept launch, so a pinned resume also

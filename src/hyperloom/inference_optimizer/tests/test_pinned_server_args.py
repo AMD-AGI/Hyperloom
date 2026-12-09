@@ -286,10 +286,10 @@ _LAUNCH = _OperatorLaunchShape("--max-model-len 131072", {})
 
 def _resume(tmp_path, stack, *, names=None, recorded="", launch=_LAUNCH, lock=None, **state_fields) -> ServerPins:
     """Settle a resume's pins as ``--resume-from`` does: a vLLM session's, its server args setting ``--max-model-len
-    131072`` unless ``launch`` says otherwise."""
+    131072`` unless ``launch`` says otherwise; the resume states no context length."""
     fields = {"framework": "vllm", **state_fields}
     state = SharedState(operator_pinned_args=recorded, optimization_stack=stack, **fields)
-    args = argparse.Namespace(pin_server_args=names, max_model_len=None)
+    args = argparse.Namespace(pin_server_args=names, operator_max_model_len=None)
     return _settle_resumed_pins(args, state, _SessionStart(tmp_path, lock or _Lock(), {}), launch)
 
 
@@ -348,11 +348,10 @@ def test_an_explore_keep_marked_replace_whose_launch_restates_the_pin_resumes(tm
     ("session_context", "kept"), [("131072", True), ("4096", False), (None, False)], ids=["pinned", "other", "unknown"]
 )
 def test_a_replaced_launch_naming_no_context_flag_keeps_the_pin_only_at_the_sessions_context(
-    tmp_path, monkeypatch, capsys, session_context, kept
+    tmp_path, capsys, session_context, kept
 ):
     """vLLM's launcher passes ``--max-model-len $MAX_MODEL_LEN`` to argv naming no context flag, so a replace keep
     that drops the flag serves the session's context length."""
-    monkeypatch.delenv("MAX_MODEL_LEN", raising=False)
     step = _kept("mns-512", extra_server_args="--max-num-seqs 512", args_mode="replace")
     state = {} if session_context is None else {"max_model_len": int(session_context)}
     if kept:
@@ -467,10 +466,9 @@ def test_a_resume_pinning_the_values_its_current_best_was_measured_with_keeps_th
     assert pins == _served("--max-model-len 131072 --max-num-seqs 64")
 
 
-def test_a_current_best_naming_the_pinned_context_keeps_it_whatever_max_model_len_it_ran_with(tmp_path, monkeypatch):
+def test_a_current_best_naming_the_pinned_context_keeps_it_whatever_max_model_len_it_ran_with(tmp_path):
     """vLLM's launcher passes ``MAX_MODEL_LEN`` only to argv naming no context flag, so the derived one never reached
     the server."""
-    monkeypatch.delenv("MAX_MODEL_LEN", raising=False)
     measured = _measured("--max-model-len 8192 --max-num-seqs 64", {"MAX_MODEL_LEN": "3072"})
     launch = _OperatorLaunchShape("--max-model-len 8192", {})
 
@@ -481,8 +479,7 @@ def test_a_current_best_naming_the_pinned_context_keeps_it_whatever_max_model_le
     assert pins == _served("--max-model-len 8192")
 
 
-def test_a_current_best_given_another_context_by_max_model_len_ends_the_run(tmp_path, monkeypatch, capsys):
-    monkeypatch.delenv("MAX_MODEL_LEN", raising=False)
+def test_a_current_best_given_another_context_by_max_model_len_ends_the_run(tmp_path, capsys):
     measured = _measured("--max-num-seqs 64", {"MAX_MODEL_LEN": "3072"})
 
     with pytest.raises(SystemExit) as exit_:
@@ -565,10 +562,8 @@ def test_a_pinned_resume_whose_frozen_base_is_off_its_record_ends_the_run_releas
 _NO_CONTEXT_ARGS = _OperatorLaunchShape("--gpu-memory-utilization 0.9", {})
 
 
-def test_a_resume_repinning_the_context_its_session_pinned_from_max_model_len_keeps_it(tmp_path, monkeypatch):
-    """The session pinned an explicit $MAX_MODEL_LEN, which the resume re-exports from the recorded value."""
-    monkeypatch.setenv("MAX_MODEL_LEN", "8192")
-
+def test_a_resume_repinning_the_context_its_session_pinned_from_max_model_len_keeps_it(tmp_path):
+    """The session pinned its explicit context, which the resume runs at without restating it."""
     pins = _resume(
         tmp_path,
         [],
@@ -590,12 +585,34 @@ def test_a_resume_pins_the_context_an_extra_env_pin_gives_it(tmp_path):
     assert pins == _served("--max-model-len 8192")
 
 
-def test_a_resume_cannot_pin_a_context_the_run_derived(tmp_path, monkeypatch, capsys):
-    monkeypatch.setenv("MAX_MODEL_LEN", "6144")
+def _pin_the_context_on_resume(tmp_path, request, monkeypatch, *passed: str) -> ServerPins:
+    """Pin ``max-model-len`` on a resume of a vLLM session that recorded a 6144 context and no pin, with ``passed`` on
+    the command line, through the CLI's settling of the resumed workload."""
+    from hyperloom.inference_optimizer.cli.launch_shape import _resolve_run_topology
+    from hyperloom.inference_optimizer.cli.parser import _build_parser
+    from hyperloom.inference_optimizer.tests.test_cli_resume_launch_shape import _recorded_session
+
+    session_dir = _recorded_session(tmp_path, request, framework="vllm", max_model_len=6144)
+    monkeypatch.setenv("INFERENCE_OPTIMIZER_EXTRA_ENV", "")
+    args = _build_parser().parse_args(
+        ["optimize", "--resume-from", str(session_dir), "--pin-server-args", "max-model-len", *passed]
+    )
+    _resolve_run_topology(args)
+    state = SharedState.load_or_init(session_dir)
+    return _settle_resumed_pins(args, state, _SessionStart(session_dir, _Lock(), {}), _NO_CONTEXT_ARGS)
+
+
+def test_a_resume_cannot_pin_a_context_the_run_derived(tmp_path, request, monkeypatch, capsys):
     with pytest.raises(SystemExit) as exit_:
-        _resume(tmp_path, [], names=("max-model-len",), launch=_NO_CONTEXT_ARGS, max_model_len=6144)
+        _pin_the_context_on_resume(tmp_path, request, monkeypatch)
     assert exit_.value.code == 2
     assert "cannot pin --max-model-len unset: the run adds it to every round" in capsys.readouterr().err
+
+
+def test_a_resume_that_restates_the_sessions_context_pins_it(tmp_path, request, monkeypatch):
+    pins = _pin_the_context_on_resume(tmp_path, request, monkeypatch, "--max-model-len", "6144")
+
+    assert pins == _served("--max-model-len 6144")
 
 
 def test_a_resume_whose_server_args_no_longer_set_a_pinned_flag_ends_the_run(tmp_path, capsys):
@@ -605,9 +622,7 @@ def test_a_resume_whose_server_args_no_longer_set_a_pinned_flag_ends_the_run(tmp
     assert "--max-num-seqs 256 is pinned; this leg's launch no longer sets --max-num-seqs" in capsys.readouterr().err
 
 
-def test_a_resume_whose_pinned_context_is_served_from_max_model_len_keeps_it(tmp_path, monkeypatch):
-    monkeypatch.setenv("MAX_MODEL_LEN", "8192")
-
+def test_a_resume_whose_pinned_context_is_served_from_max_model_len_keeps_it(tmp_path):
     pins = _resume(tmp_path, [], recorded="--max-model-len 8192", launch=_NO_CONTEXT_ARGS, max_model_len=8192)
 
     assert pins == _served("--max-model-len 8192")
