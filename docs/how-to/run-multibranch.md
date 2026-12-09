@@ -38,8 +38,8 @@ fails it the same way when that directory cannot be written.
 | `HYPERLOOM_RUNNER_CACHE` | with `--measurement hosted` | This host's runner cache directory, which holds the inference_suite staging every test runs. Hosted: an absolute path on storage the measurement sandboxes mount, no default. Local: `/runner-cache` when unset, and it must be writable. |
 | `HYPERLOOM_RUNNER_GPU_CARD` | with `--measurement hosted` | A recording of `amd-smi static --json` on a node the measurement sandboxes run on, which the session takes its card from (see `--gpu-type` below and [Run hosted multi-branch on a new cluster](hosted-multibranch-new-cluster.md#app-host)). Read in the new session, as said above. A local session reads its own cards and ignores it. |
 | `INFERENCE_SUITE_TOOL_CACHE` | no | The tool cache `install.sh` staged the pinned InferenceX client in, which every test runs. Default `inference-suite-tools` under the dependency cache. Without a staging there that verifies, the command fails, naming `python -m inference_suite stage --tool-cache <dir>`. |
-| `KB_STORE_URL`, `KB_STORE_TOKEN` | no | The Recipe KB PRELUDE reads warm-start leads from and CLOSE writes the final recipe back to. Both set: the KB Store's. Neither set: the local Recipe KB in `multibranch` under `KNOWLEDGE_LOCAL_ROOT` (see below); with `--measurement hosted` or `hosted run`, no Recipe KB. Only one set is refused. Each leg of a session (`run`, `run --resume`, `final-only`, `conc-sweep`) takes the Recipe KB its own environment names. |
-| `KNOWLEDGE_LOCAL_ROOT` | no | The local knowledge root ([knowledge base variables](../reference/environment-variables/env-vars-knowledge-base.md)); a session without `KB_STORE_*` reads and writes its local Recipe KB in its `multibranch` sub-directory. Not read by a hosted session. The command makes that directory when it is missing and fails naming the variable when it cannot be made or written. A session made with another directory, an empty one included, starts cold. See [Local Recipe KB](#local-recipe-kb). |
+| `KB_STORE_URL`, `KB_STORE_TOKEN` | no | The Recipe KB PRELUDE reads warm-start leads from and CLOSE writes the final recipe back to. Both set: the KB Store's. Neither set: the local Recipe KB in `multibranch` under `KNOWLEDGE_LOCAL_ROOT` (see below); with `--measurement hosted` or `hosted run`, no Recipe KB. Only one set is refused. Each leg of a session (`run`, `run --resume`, `final-only`) takes the Recipe KB its own environment names; `conc-sweep`, which runs no PRELUDE or CLOSE, reads no Recipe KB and neither variable. A leg given `--degraded-kb` has no Recipe KB and reads neither these nor `KNOWLEDGE_LOCAL_ROOT`. |
+| `KNOWLEDGE_LOCAL_ROOT` | no | The local knowledge root ([knowledge base variables](../reference/environment-variables/env-vars-knowledge-base.md)); a session without `KB_STORE_*` reads and writes its local Recipe KB in its `multibranch` sub-directory. Not read by a hosted session or by `conc-sweep`. The command makes that directory when it is missing and fails naming the variable when it cannot be made or written. A session made with another directory, an empty one included, starts cold. Not read with `--degraded-kb`. See [Local Recipe KB](#local-recipe-kb). |
 | `HYPERLOOM_KB_URL`, `HYPERLOOM_KB_TOKEN` | no | The Experience KB: the workspace's loopback service, whose URL and token `hyperloom-setup` writes into the workspace `.env`. Export them as the other variables here: `hyperloom-multibranch` reads no `.env`. Set: the briefs and the learnings tool recall past sessions' tests and learnings from it, and CLOSE writes this session's there; what the service does not take waits in the spool beside its data. A loopback service that is not serving is started before the session and left serving after it; one serving with other settings is not restarted. A service that cannot start, or a URL without its token, logs a warning and the session runs without it. Unset: no Experience KB. |
 | `HYPERLOOM_AGENTX_EARLY_STOP` | no | AgentX checkpoint mode: `shadow` (default here), `enforce` or `off`. Read once when the session starts and kept in `MB-manifest.json`, so a resumed session keeps it. Any other value is a usage error. |
 | `GITHUB_TOKEN` | no | Not checked when the session starts. The GitHub token this process asks GitHub with when a specialist searches an upstream repository's pull requests. `GH_TOKEN` is read when it is unset. Without either the session runs, logs one WARNING when its toolbox is built and asks GitHub anonymously, which GitHub refuses once the address's small quota is spent. See [Upstream pull-request search](#upstream-pull-request-search). |
@@ -127,8 +127,12 @@ config, patches and kernel files; CLOSE writes the final recipe and its files ba
   group-writable.
 - Nothing expires. To retire an identity's records, for example after an image update whose champion no longer
   applies, remove its directory; to retire one scope's champion, remove its file under `champions/`.
-- A comparison that must start cold, or must not be steered by another session's champion, points
-  `KNOWLEDGE_LOCAL_ROOT` at a directory of its own (an empty one starts cold).
+- A comparison that must start cold, or must not be steered by another session's champion, runs each leg with
+  `--degraded-kb`: no Recipe KB at all, as `hyperloom optimize --degraded-kb`. PRELUDE reads no warm-start leads,
+  CLOSE writes nothing back (`close.kb_write_back` is `disabled`), and neither `KB_STORE_*` nor
+  `KNOWLEDGE_LOCAL_ROOT` is read; the command logs `Recipe KB: disabled (--degraded-kb)` when it starts. Each leg
+  takes its own: a `run --resume` or `final-only` without it has the Recipe KB its environment names (`final-only`
+  runs CLOSE only). `conc-sweep` accepts the flag and reads no Recipe KB with or without it.
 - Back it up as you would the KB Store's data: it is the only copy.
 
 ## Upstream pull-request search
@@ -274,6 +278,9 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
   none. With none installed, every source is onboarded by a model, and the map, pack, launch and dossier options have
   no agent to act on.
 - **Scheduling playbook:** `--playbook auto|champion|challenger` (default `auto`).
+- **Recipe KB:** `--degraded-kb` runs the session with no Recipe KB, whatever `KB_STORE_*` and `KNOWLEDGE_LOCAL_ROOT`
+  say (see [Local Recipe KB](#local-recipe-kb)); `run --resume` and `final-only` take it too, each leg its own, and
+  `conc-sweep` accepts it, reading no Recipe KB either way. With `--measurement hosted` it means the same.
 
 ## Resuming a stopped session
 
@@ -314,7 +321,7 @@ the profile and the root commit are the ones the first PRELUDE recorded.
   already chose in FINAL, failed in PRELUDE or recorded no baseline, was
   measured in a grant's sandboxes (`--measurement hosted`), was to stop once its map was made, or already spent the GPU
   hours EXPLORE has under `--max-gpu-hours` (all of it less FINAL's share), which would send it straight to FINAL; or
-  any `run` option other than `-v` and `--launch-info-file` is given beside `--resume`.
+  any `run` option other than `-v`, `--launch-info-file` and `--degraded-kb` is given beside `--resume`.
 - **Busy (exit 3, nothing changed):** the session is still running, or another run over it holds its lock; see
   [Launcher contract](#launcher-contract).
 

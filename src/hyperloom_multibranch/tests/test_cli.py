@@ -1569,6 +1569,53 @@ def test_without_the_kb_store_the_recipe_kb_is_the_local_one_under_the_local_kno
     assert default.store.root.is_dir() and chosen.store.root.is_dir(), "made when missing, then probed"
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["run", *WORKLOAD_ARGS, "--degraded-kb"],
+        ["run", *WORKLOAD_ARGS, "--measurement", "hosted", "--degraded-kb"],
+        ["run", "--resume", "{session}", "--degraded-kb"],
+        ["final-only", "{session}", "--degraded-kb"],
+        ["conc-sweep", "{session}"],
+    ],
+    ids=["run", "run --measurement hosted", "run --resume", "final-only", "conc-sweep without the flag"],
+)
+@pytest.mark.parametrize("environment", ["a half-configured KB Store", "a local knowledge root that cannot be made"])
+@pytest.mark.usefixtures("ready_environment", "agent_cli")
+def test_degraded_kb_and_a_conc_sweep_run_with_no_recipe_kb_whatever_the_environment_names(
+    command: list[str],
+    environment: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    request: pytest.FixtureRequest,
+) -> None:
+    session = _ended_before_final(tmp_path / "MB-20300102T030405Z-0123abcd").root if "{session}" in command else None
+    if "hosted" in command:
+        request.getfixturevalue("handed")
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+    if environment == "a half-configured KB Store":
+        monkeypatch.setenv("KB_STORE_URL", "http://127.0.0.1:9/kb-store")
+    else:
+        (tmp_path / "blocker").write_text("")
+        monkeypatch.setenv("KNOWLEDGE_LOCAL_ROOT", str(tmp_path / "blocker" / "knowledge"))
+    chosen: list[object] = []
+
+    async def sweep_closed(*_: object) -> dict[str, str]:
+        return {"status": "succeeded"}
+
+    monkeypatch.setattr(cli, "session_services", chosen.append)
+    monkeypatch.setattr(cli, "load_peers", lambda workload: None)
+    monkeypatch.setattr(cli, "require_specialist_reach", lambda branches: None)
+    monkeypatch.setattr(cli, "sweep_closed", sweep_closed)
+    caplog.set_level(logging.INFO, logger=cli.__name__)
+
+    assert cli.main([arg.format(session=session) for arg in command]) == 0
+
+    assert chosen == [None]
+    assert ("Recipe KB: disabled (--degraded-kb)" in caplog.text) == ("--degraded-kb" in command)
+
+
 @pytest.mark.usefixtures("ready_environment", "agent_cli")
 @pytest.mark.parametrize("blocked", ["a file in the path", "a read-only parent"])
 def test_a_local_recipe_kb_that_cannot_be_made_fails_naming_the_variable_and_the_cause_before_anything_is_created(
@@ -1867,7 +1914,7 @@ def test_a_new_session_tells_its_launcher_which_process_serves_which_directory_b
         announced.append(capsys.readouterr().out)
         raise PeersUnavailable("no peer was built")
 
-    monkeypatch.setattr(cli, "ready_session", lambda workload, load: cli.ReadySession(None, None))
+    monkeypatch.setattr(cli, "ready_session", lambda workload, load, **_: cli.ReadySession(None, None))
     monkeypatch.setattr(cli, "require_specialist_reach", lambda branches: None)
     monkeypatch.setattr(cli, "Session", no_peers)
     handlers = list(logging.getLogger().handlers)
@@ -1905,7 +1952,7 @@ def test_a_run_over_a_session_tells_its_launcher_once_it_holds_the_session(
         held.append(layout.final_only_lock.exists())
         return {"status": "succeeded"}
 
-    monkeypatch.setattr(cli, "ready_session", lambda workload, load: cli.ReadySession(None, None))
+    monkeypatch.setattr(cli, "ready_session", lambda workload, load, **_: cli.ReadySession(None, None))
     monkeypatch.setattr(cli, "require_specialist_reach", lambda branches: None)
     monkeypatch.setattr(cli, "_run_leg", run_leg)
     monkeypatch.setattr(cli, "sweep_closed", sweep_closed)
@@ -1999,7 +2046,7 @@ def test_a_resume_takes_no_other_run_option(
         cli.main(["run", "--resume", str(layout.root), "--tp", "2", "--max-hours", "3"])
 
     assert exc.value.code == cli.EXIT_USAGE
-    assert "no option but -v and --launch-info-file; given: tp, max_hours" in capsys.readouterr().err
+    assert "no option but -v, --launch-info-file and --degraded-kb; given: tp, max_hours" in capsys.readouterr().err
     beside = ["--tp", "2", "--launch-info-file", str(tmp_path / "launch.json"), "-v"]
     with pytest.raises(SystemExit):
         cli.main(["run", "--resume", str(layout.root), *beside])
@@ -3729,7 +3776,10 @@ def test_a_sweep_spec_sweeps_the_closed_session_it_names_on_its_points_and_tests
     host = _sweep_host(tmp_path, monkeypatch)
     swept: list[tuple[Path, RunSettings, float | None]] = []
     ready = SimpleNamespace(peer_factory="peers", services="services")
-    monkeypatch.setattr(cli, "hosted_ready_session", lambda host, workload, *, local: ready)
+    sources: list[object] = []
+    monkeypatch.setattr(
+        cli, "hosted_ready_session", lambda host, workload, *, local, recipe_kb: sources.append(recipe_kb) or ready
+    )
     monkeypatch.setattr(cli, "machine_parallel_tests", lambda tp: 2)
     monkeypatch.setattr(
         cli,
@@ -3743,6 +3793,7 @@ def test_a_sweep_spec_sweeps_the_closed_session_it_names_on_its_points_and_tests
 
     assert start.run() == 0
     assert hosted_run_module.recorded_session(host.state_dir) == layout.root
+    assert sources == [cli._swept_recipe_kb], "a sweep reads no Recipe KB"
     [(root, settings, deadline)] = swept
     assert root == layout.root and deadline is None
     assert (settings.conc_sweep_concs, settings.conc_sweep_parallel) == ((2, 8), 4)

@@ -832,7 +832,7 @@ launch line.
 ### Recommended: a multi-branch session without the KB Store warm-starts from a local Recipe KB
 
 A `hyperloom-multibranch` session on this machine (`run`, `run --resume`,
-`final-only`, `conc-sweep`) that sets neither `KB_STORE_URL` nor
+`final-only`) that sets neither `KB_STORE_URL` nor
 `KB_STORE_TOKEN` used to run with no Recipe KB: PRELUDE logged `no Recipe KB is
 configured` and CLOSE recorded `kb_write_back` as `disabled`. It now reads and
 writes a local Recipe KB in the `multibranch` sub-directory of the local
@@ -847,8 +847,12 @@ as before, one with only one set is still refused, and a hosted session
   fails before a session directory is created, naming `KNOWLEDGE_LOCAL_ROOT`.
 - The second session on an identity and scope now starts from the first one's
   champion, which moves what it measures. A comparison that must start cold, or
-  must not be steered by sessions it does not control, sets
-  `KNOWLEDGE_LOCAL_ROOT` to a directory of its own.
+  must not be steered by sessions it does not control, runs each leg with
+  `--degraded-kb`, which `run`, `run --resume` and `final-only` now take with
+  the meaning `hyperloom optimize` gives it: no Recipe KB, and neither
+  `KB_STORE_*` nor `KNOWLEDGE_LOCAL_ROOT` read. `conc-sweep` accepts it too.
+- `conc-sweep`, and the conc sweep of a hosted run, run no PRELUDE or CLOSE and
+  no longer read `KB_STORE_*`: only one of them set no longer refuses a sweep.
 - Nothing in the directory expires: remove an identity's directory to retire
   its records. See
   [Run multi-branch sessions](../how-to/run-multibranch.md#local-recipe-kb).
