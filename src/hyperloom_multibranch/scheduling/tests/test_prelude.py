@@ -23,6 +23,7 @@ from hyperloom.contracts.measurement import Purpose, TestKind, TestResult
 from hyperloom.inference_optimizer.roofline_ceiling import compute_roofline_breakdown_from_state
 from hyperloom.contracts.recipe import PATCH_ROOT, LaunchConfig, PatchRef, RecipeDelta
 from hyperloom.measure.compile import LocalBlobStore
+from hyperloom.orchestrator.state.tests._session_base import freeze_base, session_base
 from hyperloom.orchestrator.tests._fixtures import MI355X_CARD, publish_card
 from hyperloom_multibranch.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer
 from hyperloom_multibranch.contracts.blackboard.interfaces import NotRecorded
@@ -249,6 +250,20 @@ async def _run(prelude: Prelude, workload: Workload = WORKLOAD) -> PreludeResult
 
 def _by_purpose(toolbox: RecordingToolbox, purpose: Purpose) -> list[str]:
     return [request_id for request_id, request in toolbox.requests.items() if request.purpose is purpose]
+
+
+async def test_a_base_launch_that_names_something_unexpressed_roots_the_session_on_an_incomplete_recipe(
+    tmp_path: Path, framework: Path
+) -> None:
+    layout = _layout(tmp_path)
+    layout.toolbox.mkdir(parents=True, exist_ok=True)
+    freeze_base(layout.toolbox, replace(session_base(), unexpressed=("patch",)))
+    peers = _peers(layout)
+
+    result = await _run(_prelude(layout, peers))
+
+    root = await peers.repo.read_recipe(result.root_commit)
+    assert root.unexpressed == ("patch",) and not root.complete
 
 
 async def test_prelude_starts_no_process_and_roots_on_the_checkout_with_root_tests_a_root_profile_and_the_champion(

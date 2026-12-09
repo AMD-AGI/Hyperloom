@@ -18,7 +18,11 @@ A fresh session resolves its base launch once, at launch, and freezes it as
 that file and resolves nothing. An InferenceX base also records, under `point`,
 the concurrencies its arm publishes (`source_concs`) and the launch the arm binds
 at each (`source_launches`: `conc`, `args`, `env`, laid out as the base's own),
-which the concurrency sweep seeds each point with; neither enters the digest. Sources are tried in this order, and the first that
+which the concurrency sweep seeds each point with; neither enters the digest. A base
+measured in an environment that holds what no launch carries lists it under
+`unexpressed` (an enablement that left patches, installed files or setup commands
+in place writes `patch`, `kept_artifacts`, `setup_commands`); the field is absent
+otherwise and does not enter the digest. Sources are tried in this order, and the first that
 holds a launch for the session's model, board, workload, concurrency, TP and EP
 gives the base:
 
