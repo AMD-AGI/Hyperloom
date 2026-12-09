@@ -59,9 +59,8 @@ Shell environment variables always win over `.env`.
 and `review`, and `src/hyperloom/inference_optimizer/assets/install.sh` honor
 this rule. `hyperloom optimize` requires the `$KERNEL_AGENT_ENV` file
 `install.sh` writes; `hyperloom-multibranch` reads it when it is there and runs
-without it when it is not. Both find `.env` in `$REPO_ROOT`, else in the source
-checkout they run from, so in a `pip install --target` workspace export
-`REPO_ROOT` to the workspace, as the setup does. Do *not*
+without it when it is not. Both read `$REPO_ROOT/.env`, else the `.env` of the
+checkout or `pip install --target` workspace they run from. Do *not*
 manually `source .env` from chat: it inverts the precedence and can
 overwrite an exported key with a stale value from disk.
 

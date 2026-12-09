@@ -55,8 +55,8 @@ hyperloom run --model /models/Llama-3-8B --framework vllm --gpu-type mi355x \
 ## Environment
 
 Every command but `hosted run` and `review` first takes each variable its shell leaves unset from the checkout's
-`.env` (`$REPO_ROOT/.env`, else the source checkout's; in a `pip install --target` workspace export `REPO_ROOT` to the
-workspace) and from the kernel-agent env file `install.sh` wrote in this container, when there is one, by the rules
+`.env` (`$REPO_ROOT/.env`, else the `.env` of the checkout or `pip install --target` workspace it runs from) and
+from the kernel-agent env file `install.sh` wrote in this container, when there is one, by the rules
 `hyperloom optimize` uses: the shell wins, a `.env` another account can write lends no credential, and a variable
 outside the `.env` allow list is named on stderr and skipped (see
 [Credential precedence](../reference/authentication.md#credential-precedence)). What these loaders report goes to
