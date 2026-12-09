@@ -5,37 +5,29 @@
 
 from __future__ import annotations
 
-import contextlib
 import gzip
-import json
 import logging
-import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 import yaml
 
-from hyperloom.common.benchmark_config import read_benchmark_point
 from hyperloom.orchestrator.trace_analysis._capture_shapes import is_capture_fragment
-from hyperloom_common.io import atomic_write_json, safe_mtime, safe_size
+from hyperloom_common.io import atomic_write_json, safe_size
 from hyperloom.common.profile_args import sanitize_profile_server_args as _sanitize_profile_server_args
 from hyperloom_common.timeutil import now_iso
-from hyperloom.inference_optimizer.session.paths import asset_root, mn_profile_trace_root, mn_provisioned_trace_dir
+from hyperloom.inference_optimizer.session.paths import asset_root
 from hyperloom.inference_optimizer import framework_registry
+from hyperloom.inference_optimizer.framework_registry import session_framework
 from .benchmark_result import round_succeeded
 from inference_suite.contracts import RunLayout
 from inference_suite.contracts.layout import CAPTURE_TRACE_DIRS
 from .baseline import BenchmarkRunExecutor
-from ._pd_profile_round import graph_capture_round, leave_capture_to_engines, trace_fs_round_start
+from ._profile_setup import profile_writes_graph_captures
 
 
 log = logging.getLogger(__name__)
-
-#: ``error_class`` of a multi-node profile skipped because its trace dir is not shared with the engine pods.
-PROFILE_TRACE_NOT_SHARED = "profile_trace_not_shared"
-#: ``error_class`` of a multi-node profile refused in an aggregated node-list session, which profiles PD roles only.
-PROFILE_AGGREGATED_NODE_LIST = "profile_aggregated_node_list"
 
 # Leading bytes of a trace to sample for sentinel substrings.
 _TRACE_INSPECT_BYTES = 2_000_000
@@ -90,13 +82,9 @@ def _sample_trace_text(path: Path) -> str | None:
 
 
 # Structured verdict ids for the post-profile trace validation.
-CHECK_INSTRUMENTATION_PREFLIGHT = "instrumentation_preflight"
 CHECK_CAPTURE_TRACES_PRESENT = "capture_traces_present"
 CHECK_CAPTURE_INPUT_DIMS = "capture_input_dims"
 CHECK_STEP_ANNOTATIONS = "step_annotations"
-CHECK_SPLIT_CHUNK_ANNOTATIONS = "split_chunk_annotations"
-CHECK_SGLANG_SHAPE_PROFILER = "sglang_shape_profiler"
-CHECK_STEADY_STATE_SPLIT_NAMING = "steady_state_split_naming"
 CHECK_TRACE_HAS_OPS = "trace_has_ops"
 CHECK_GRAPH_LAUNCH_COVERAGE = "graph_launch_coverage"
 CHECK_RANK_SHAPE = "rank_shape"
@@ -111,37 +99,6 @@ def _check_row(
 ) -> dict[str, Any]:
     """Build one structured check row."""
     return {"check_id": check_id, "status": status, "skip_reason": skip_reason, "detail": detail}
-
-
-def _instrumentation_preflight_row(envs: Mapping[str, Any]) -> dict[str, Any]:
-    """State, before the run, whether the annotations the trace checks look for can land at all.
-
-    When the TraceLens runtime patch is unavailable the env layer turns ``detailed_annotations`` and
-    ``shape_discovery`` off, which makes checks 3 and 5 certain to fail. Recording that decision here gives the
-    post-hoc failures their cause. This only reports it -- the run proceeds unchanged, because a trace without
-    annotations is still a trace.
-    """
-    degraded = str(envs.get("HYPERLOOM_PROFILE_DEGRADED_REASON") or "")
-    try:
-        extra_body = json.loads(str(envs.get("PROFILE_EXTRA_BODY") or "{}"))
-    except (TypeError, ValueError):
-        extra_body = {}
-    if not isinstance(extra_body, dict):
-        extra_body = {}
-    return _check_row(
-        CHECK_INSTRUMENTATION_PREFLIGHT,
-        status="failed" if degraded else "passed",
-        degraded_reason=degraded,
-        tracelens_patch_status=str(envs.get("HYPERLOOM_TRACELENS_PATCH_STATUS") or ""),
-        detailed_annotations=extra_body.get("detailed_annotations"),
-        shape_discovery=extra_body.get("shape_discovery"),
-        # The sglang flag the patched build exposes; absent means capture-time shapes were never requested.
-        shape_discovery_flag_present=(
-            "shape-discovery-for-cuda-graph-profile" in str(envs.get("EXTRA_SGLANG_ARGS") or "")
-        ),
-        # Named so a reader knows which post-hoc checks this predicts rather than having to rediscover the link.
-        predicts_failure_of=[CHECK_STEP_ANNOTATIONS, CHECK_SGLANG_SHAPE_PROFILER] if degraded else [],
-    )
 
 
 def _probe_check_rows(certificate: dict[str, Any]) -> list[dict[str, Any]]:
@@ -227,17 +184,9 @@ class _TraceProbe:
 def _build_trace_validate(
     health: dict[str, Any],
     probe: _TraceProbe,
-    *,
-    preflight: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Assemble the profile-stage trace validation block.
-
-    ``preflight`` leads the check list because it was known before the run: when it failed, the trace checks that
-    follow are consequences rather than independent findings.
-    """
+    """Assemble the profile-stage trace validation block."""
     checks = [row for row in (health.get("checks") or []) if isinstance(row, dict)]
-    if isinstance(preflight, dict):
-        checks = [preflight] + checks
     certificate = probe.certificate or {}
     if certificate:
         checks = checks + _probe_check_rows(certificate)
@@ -287,13 +236,21 @@ def _certify_trace_dir(trace_dir: Path, trace_input: Path, framework: str) -> di
 
 # A run_dir keeps the capture sidecars beside its ``torch_trace``.
 def _capture_trace_files(trace_dir: Path) -> tuple[Path | None, list[Path]]:
-    """The graph-capture folder under ``trace_dir`` (or a PD role's subdir, decode first, or its parent) and its files."""
-    bases = (trace_dir, trace_dir / "decode", trace_dir / "prefill", trace_dir.parent)
+    """The graph-capture folder under ``trace_dir`` (or its parent) and its files.
+
+    The first folder that holds a file wins, so an empty ``capture_traces/`` beside a populated ``graph_capture_profile/``
+    does not hide the files; when every folder is empty the first one is returned with no files.
+    """
+    bases = (trace_dir, trace_dir.parent)
     capture_dirs = [base / name for base in bases for name in CAPTURE_TRACE_DIRS]
-    capture = next((path for path in capture_dirs if path.is_dir()), None)
-    if capture is None:
+    existing = [path for path in capture_dirs if path.is_dir()]
+    if not existing:
         return None, []
-    return capture, sorted(p for p in capture.iterdir() if p.is_file())
+    for capture in existing:
+        files = sorted(p for p in capture.iterdir() if p.is_file())
+        if files:
+            return capture, files
+    return existing[0], []
 
 
 def _main_trace_and_text(trace_dir: Path) -> tuple[Path | None, str | None]:
@@ -311,8 +268,8 @@ def _check_capture_traces(capture: Path | None, capture_files: list[Path]) -> tu
     if capture is None:
         return _check_row(CHECK_CAPTURE_TRACES_PRESENT, status="failed", capture_dir_present=False, file_count=0), (
             "[1] graph-capture subdirectory missing — graph capture "
-            "didn't fire. Verify EXTRA_VLLM_ARGS / EXTRA_SGLANG_ARGS "
-            "include the TraceLens flag and the server-side patch landed."
+            "didn't fire. Verify the profiled server ran with SGLang "
+            "--enable-profile-cuda-graph."
         )
     row = _check_row(
         CHECK_CAPTURE_TRACES_PRESENT,
@@ -361,10 +318,8 @@ def _check_capture_input_dims(capture_files: list[Path]) -> tuple[dict, str]:
             f"[2] capture file {target.name} has no literal "
             f"'cpu_op' events in the first "
             f"{_TRACE_INSPECT_BYTES // 1_000_000} MB — on ROCm/SGLang "
-            "this is often just an event-naming difference (kernels "
-            "logged under 'sglang_profiler::*'); cross-check Check "
-            "[5] (kernel_shape_profiler) and the server log before "
-            "treating it as a capture regression."
+            "this is often just an event-naming difference; cross-check "
+            "the server log before treating it as a capture regression."
         )
     fraction = input_dims_count / cpu_op_count
     row = _check_row(
@@ -382,8 +337,8 @@ def _check_capture_input_dims(capture_files: list[Path]) -> tuple[dict, str]:
         f"[2] capture file {target.name}: only {100.0 * fraction:.1f}% of "
         f"cpu_op events carry 'Input Dims' (expected ≥ "
         f"{int(_INPUT_DIMS_FRACTION_FLOOR * 100)}%). Shape-"
-        "discovery instrumentation may not be fully active — "
-        "verify TraceLens server patch and capture flag."
+        "recording may not be on for the capture — verify the "
+        "profiler's record_shapes setting reached the server."
     )
 
 
@@ -429,71 +384,6 @@ def _check_step_annotations(main_trace: Path | None, main_text: str | None, scri
     )
 
 
-# Checks 4 and 6: the per-step split chunks carry annotations and are named for the steady state.
-def _check_split_chunks(split: Path, scriptable: bool) -> list[tuple[dict, str]]:
-    if not split.is_dir() or scriptable:
-        skip_reason = "scriptable framework has no per-step split" if scriptable else "no trace_split/ directory"
-        return [
-            (_check_row(CHECK_SPLIT_CHUNK_ANNOTATIONS, status="skipped", skip_reason=skip_reason), ""),
-            (_check_row(CHECK_STEADY_STATE_SPLIT_NAMING, status="skipped", skip_reason=skip_reason), ""),
-        ]
-    split_files = sorted(p for p in split.iterdir() if p.is_file())
-    return [_check_split_chunk_annotations(split_files), _check_steady_state_naming(split_files)]
-
-
-def _check_split_chunk_annotations(split_files: list[Path]) -> tuple[dict, str]:
-    empty_splits = [sp.name for sp in split_files if _split_chunk_is_empty(sp)]
-    chunk_row = _check_row(
-        CHECK_SPLIT_CHUNK_ANNOTATIONS,
-        status="failed" if (split_files and empty_splits) else "passed",
-        split_file_count=len(split_files),
-        empty_chunk_count=len(empty_splits),
-        empty_chunk_samples=empty_splits[:3],
-    )
-    if not (split_files and empty_splits):
-        return chunk_row, ""
-    return chunk_row, (
-        f"[4] {len(empty_splits)} trace_split/ file(s) have NO "
-        "execute_* user_annotations: "
-        f"{', '.join(empty_splits[:3])}"
-        + (f" (and {len(empty_splits) - 3} more)" if len(empty_splits) > 3 else "")
-        + " — splitter ran but the chunks are empty. Likely the "
-        "trace lacks the per-step annotations needed for splitting "
-        "(see check [3])."
-    )
-
-
-def _check_steady_state_naming(split_files: list[Path]) -> tuple[dict, str]:
-    names = [p.name for p in split_files]
-    has_extend = any("_extend_" in n or "extend_only_" in n for n in names)
-    has_decode = any("_decode_" in n or "decode_only_" in n for n in names)
-    has_steady_state = any("steady_state" in n for n in names)
-    unnamed = (has_extend or has_decode) and not has_steady_state
-    naming_row = _check_row(
-        CHECK_STEADY_STATE_SPLIT_NAMING,
-        status="failed" if unnamed else "passed",
-        has_extend=has_extend,
-        has_decode=has_decode,
-        has_steady_state=has_steady_state,
-    )
-    if not unnamed:
-        return naming_row, ""
-    return naming_row, (
-        "[6] trace_split/ has _extend_* / _decode_* files but NO "
-        "_steady_state_* — profile_by_stage=True leaked through, "
-        "PROFILE_EXTRA_BODY env was not consumed by the framework. "
-        "Check that the round's profile start request carried "
-        "PROFILE_EXTRA_BODY with profile_by_stage disabled."
-    )
-
-
-def _split_chunk_is_empty(chunk: Path) -> bool:
-    if not chunk.name.endswith(".json.gz"):
-        return False
-    text = _sample_trace_text(chunk)
-    return text is not None and text.count('"execute_') == 0
-
-
 def _check_trace_has_ops(main_trace: Path | None) -> tuple[dict, str]:
     # A metadata-only trace (no ``cpu_op`` / ``kernel`` events) means the profiler active window never recorded
     # real execution; flag it so roofline re-profiles rather than caching an empty snapshot.
@@ -509,45 +399,12 @@ def _check_trace_has_ops(main_trace: Path | None) -> tuple[dict, str]:
     if has_ops:
         return row, ""
     return row, (
-        f"[7] main trace {main_trace.name} has NO cpu_op / kernel "
+        f"[4] main trace {main_trace.name} has NO cpu_op / kernel "
         "events — the torch-profiler active window recorded nothing "
         "(metadata-only trace). On xDiT/diffusion this is the "
         "torch.profiler.schedule repeat=0 discard (the active window is "
         "dropped when the schedule restarts after the last active "
         "step). The trace is unusable for roofline; re-profile needed."
-    )
-
-
-def _check_sglang_shape_profiler(framework: str, main_trace: Path | None, main_text: str | None) -> tuple[dict, str]:
-    if framework.lower() != "sglang":
-        return _check_row(
-            CHECK_SGLANG_SHAPE_PROFILER,
-            status="skipped",
-            skip_reason=f"framework is {framework or 'unset'}, not sglang",
-        ), ""
-    if main_text is None or main_trace is None:
-        return _check_row(
-            CHECK_SGLANG_SHAPE_PROFILER, status="skipped", skip_reason="main trace could not be sampled"
-        ), ""
-    # Shape markers left by either mechanism: the sglang_profiler:: op
-    # namespace, or the kernel_shape_profiler frame (when with_stack is on).
-    present = any(marker in main_text for marker in ("sglang_profiler::", "kernel_shape_profiler"))
-    row = _check_row(
-        CHECK_SGLANG_SHAPE_PROFILER,
-        status="passed" if present else "failed",
-        sampled_file=main_trace.name,
-        sampled_bytes=_TRACE_INSPECT_BYTES,
-    )
-    if present:
-        return row, ""
-    return row, (
-        f"[5] sglang main trace ({main_trace.name}, sampled "
-        f"first {_TRACE_INSPECT_BYTES // 1_000_000} MB) lacks "
-        "kernel-shape events — shape discovery didn't reach the live "
-        "SGLang. For SGLang < 0.5.18 verify the _server_patcher "
-        "git-apply succeeded; for >= 0.5.18 verify the kernel_shape_tool "
-        "is on the server PYTHONPATH and TRACELENS_SHAPE_DISCOVERY=1 "
-        "(check log warnings)."
     )
 
 
@@ -557,17 +414,20 @@ def _validate_trace_structure(
 ) -> dict[str, Any]:
     """Post-profile sanity check on the produced trace structure."""
     # A roofline-composite ctx carries no framework, and an empty name resolves to the serving default — which fires
-    # every serving-only check below against a scriptable trace. $FRAMEWORK is the session-wide lock, so fall back to
-    # it.
-    framework = str(framework or os.environ.get("FRAMEWORK", "") or "")
-    # Scriptable image frameworks (xDiT diffusion) produce a plain torch-profiler trace, so checks 1-6
-    # (LLM/serving-specific) would emit spurious warnings; only check 7 (zero_ops) is meaningful and always runs.
+    # every serving-only check below against a scriptable trace.
+    framework = str(framework or session_framework())
+    # Scriptable image frameworks (xDiT diffusion) produce a plain torch-profiler trace, so checks 1-3
+    # (LLM/serving-specific) would emit spurious warnings; only check 4 (zero_ops) is meaningful and always runs.
     from hyperloom.inference_optimizer import framework_registry as _fw_reg
 
     scriptable = _fw_reg.is_scriptable(framework)
     capture_files: list[Path] = []
-    if scriptable:
-        skip = "scriptable framework writes a plain torch-profiler trace"
+    if scriptable or not profile_writes_graph_captures(framework):
+        skip = (
+            "scriptable framework writes a plain torch-profiler trace"
+            if scriptable
+            else f"a {framework} profile writes no graph-capture trace"
+        )
         capture_result = (_check_row(CHECK_CAPTURE_TRACES_PRESENT, status="skipped", skip_reason=skip), "")
     else:
         capture, capture_files = _capture_trace_files(trace_dir)
@@ -578,9 +438,7 @@ def _validate_trace_structure(
         capture_result,
         _check_capture_input_dims(capture_files),
         _check_step_annotations(main_trace, main_text, scriptable),
-        *_check_split_chunks(trace_dir / "trace_split", scriptable),
         _check_trace_has_ops(main_trace),
-        _check_sglang_shape_profiler(framework, main_trace, main_text),
     ]
     # Structured mirror of ``issues``: same findings, but with the measured values attached so a consumer can
     # compare attempts instead of diffing prose.
@@ -591,8 +449,8 @@ def _validate_trace_structure(
         for issue in issues:
             log.warning("trace structure check: %s", issue)
         log.warning(
-            "trace structure check: %d issue(s) detected — TraceLens "
-            "downstream analysis may be degraded. See per-issue messages "
+            "trace structure check: %d issue(s) detected — downstream "
+            "trace analysis may be degraded. See per-issue messages "
             "above for the actionable check.",
             len(issues),
         )
@@ -633,198 +491,6 @@ def _merge_profile_params(params: dict[str, Any]) -> None:
         params.setdefault("args_mode", "replace")
 
 
-def _mn_round_trace_root() -> str:
-    """Return the shared torch-trace base dir for multi-node, or ''."""
-    from ._multi_node_env import is_multi_node
-
-    if not is_multi_node():
-        return ""
-    provisioned = mn_provisioned_trace_dir()
-    if provisioned:
-        return provisioned
-    scoped = mn_profile_trace_root() / f"default-{os.getpid()}" / "torch_trace"
-    try:
-        scoped.mkdir(parents=True, exist_ok=True)
-    except OSError as exc:
-        log.warning(
-            "cannot mkdir multi-node profile fallback dir %s: %s; downstream readers may FileNotFoundError",
-            scoped,
-            exc,
-        )
-    return str(scoped)
-
-
-def _pd_profile_refusal(round_trace_root: str) -> dict[str, Any] | None:
-    """The refusal result of a multi-node profile whose trace dir the startup probe found not shared with the engine
-    pods, or of one in an aggregated node-list session, whose engines are profiled per PD role only; else ``None``."""
-    from hyperloom.inference_optimizer.multi_node.pd_session import TRACE_SHARE_ERROR_KEY, TRACE_SHARED_KEY, is_pd_state
-    from inference_suite.multinode import PdMode
-
-    from ._multi_node_env import _read_state
-
-    state = _read_state()
-    if state.get(TRACE_SHARED_KEY) is False:
-        reason = str(state.get(TRACE_SHARE_ERROR_KEY) or "not shared with the engine pods")
-        log.warning("profile_executor: skipping multi-node profile; trace dir %s: %s", round_trace_root, reason)
-        error_class = PROFILE_TRACE_NOT_SHARED
-        error = f"multi-node profile trace dir {round_trace_root} is not shared with the engine pods: {reason}"
-    elif is_pd_state(state) and state.get("pd_mode") == PdMode.AGGREGATED.value:
-        error_class = PROFILE_AGGREGATED_NODE_LIST
-        error = "multi-node profile rounds are not supported in an aggregated node-list session"
-    else:
-        return None
-    return {"status": "failed", "error_class": error_class, "error": error, "trace_dir": round_trace_root}
-
-
-# Restarts the multi-node server for this profiling round, with graph-capture profiling on for a PD node-list
-# session; returns the refusal result when it failed.
-async def _restart_round_server(params: dict[str, Any], round_trace_root: str) -> dict[str, Any] | None:
-    from ._multi_node_env import round_server_env
-    from .serving._multi_node_server_lifecycle import RoundServer, ServerRestartFailed, restart_server_for_round
-
-    extra_server_args, extra_env = graph_capture_round(
-        str(params.get("extra_server_args") or ""), _default_profile_config()
-    )
-    unset_envs = list(params.get("unset_envs") or ())
-    try:
-        await restart_server_for_round(
-            RoundServer.from_env(
-                extra_server_args,
-                str(params.get("model_path") or "").strip() or os.environ.get("MODEL_PATH") or None,
-            ),
-            extra_env={**round_server_env(params.get("extra_envs"), unset_envs), **extra_env} or None,
-            unset_env=unset_envs or None,
-            torch_profiler_dir=round_trace_root,
-        )
-    except ServerRestartFailed as exc:
-        return {
-            "status": "failed",
-            "error_class": "mn_server_restart_failed",
-            "error": str(exc),
-            "trace_dir": round_trace_root,
-        }
-    return None
-
-
-async def _trigger_engine_profiles(action: str, body: dict[str, Any] | None = None) -> None:
-    """Start or stop torch profiling on the PD engines of a node-list session, else on the Infera workers."""
-    from ._multi_node_env import is_pd_session
-    from .serving._multi_node_server_lifecycle import trigger_infera_engine_profile
-    from .serving._pd_round_server import trigger_pd_engine_profile
-
-    await (trigger_pd_engine_profile if is_pd_session() else trigger_infera_engine_profile)(action, body)
-
-
-def _profile_start_body(round_trace_root: str) -> dict[str, Any]:
-    """The ``/start_profile`` body of a multi-node round: ``PROFILE_EXTRA_BODY``'s ``output_dir``, else the round's."""
-    prof_body: dict[str, Any] = {}
-    try:
-        parsed = json.loads(os.environ.get("PROFILE_EXTRA_BODY") or "{}")
-    except (ValueError, TypeError):
-        parsed = {}
-    if isinstance(parsed, dict):
-        prof_body = {k: v for (k, v) in parsed.items() if k in ("output_dir",)}
-    if round_trace_root:
-        prof_body.setdefault("output_dir", round_trace_root)
-    return prof_body
-
-
-@contextlib.asynccontextmanager
-async def _engine_profile_window(round_trace_root: str, since_unix: float):
-    """Run the body with a profiling window on the multi-node engines: per-role step windows on the PD engines of a
-    node-list session in ``steps`` mode, else a warmup-then-bounded window (the PD engines, else the Infera workers).
-
-    Raises:
-        Exception: what a profiling call of the window raised, once the body has run.
-    """
-    import asyncio as _asyncio
-
-    from ._multi_node_env import is_pd_session
-    from ._pd_profile_window import pd_step_profile_window
-    from .serving._pd_round_server import PD_PROFILE_MODE_STEPS, pd_profile_mode
-
-    prof_body = _profile_start_body(round_trace_root)
-    if is_pd_session() and pd_profile_mode() == PD_PROFILE_MODE_STEPS:
-        async with pd_step_profile_window(prof_body, since_unix):
-            yield
-        return
-    warmup_s = float(os.environ.get("HYPERLOOM_MN_PROFILE_WARMUP_S", "60") or 60)
-    window_s = float(os.environ.get("HYPERLOOM_MN_PROFILE_WINDOW_S", "8") or 8)
-    started = {"v": False}
-
-    async def _bounded_profile_window() -> None:
-        await _asyncio.sleep(warmup_s)
-        await _trigger_engine_profiles("start", prof_body)
-        started["v"] = True
-        await _asyncio.sleep(window_s)
-        await _trigger_engine_profiles("stop")
-        started["v"] = False
-
-    prof_task = _asyncio.create_task(_bounded_profile_window())
-    failure: BaseException | None = None
-    try:
-        yield
-    finally:
-        if not prof_task.done():
-            prof_task.cancel()
-            try:
-                await prof_task
-            except (_asyncio.CancelledError, OSError, RuntimeError, ValueError) as exc:
-                log.debug("profile_executor: bounded profile task ended during cleanup: %r", exc)
-        elif not prof_task.cancelled():
-            failure = prof_task.exception()
-        if started.get("v"):
-            await _trigger_engine_profiles("stop")
-    if failure is not None:
-        raise failure
-
-
-# Attaches this round's multi-node trace files: a PD cluster's per-role traces (decode's main), else the heaviest file.
-def _record_mn_round_traces(result: dict[str, Any], round_trace_root: str, task_started_unix: float) -> None:
-    from .serving._pd_round_server import select_pd_node_traces
-
-    trace_dir = Path(round_trace_root)
-    if not trace_dir.is_dir():
-        result["trace_dir"] = None
-        result["trace_files"] = []
-        log.warning(
-            "profile_executor: round trace dir %s does not exist after the round completed; check sglang server logs for torch profiler errors",
-            round_trace_root,
-        )
-        return
-    node_traces = select_pd_node_traces(str(trace_dir), task_started_unix)
-    role_traces = {role: paths[0] for role, paths in node_traces.items()}
-    all_files = sorted(trace_dir.glob("*.trace.json.gz"))
-    trace_files = [p for p in all_files if safe_mtime(p) >= task_started_unix]
-    result["trace_dir"] = str(trace_dir)
-    result["trace_files"] = [str(p) for p in trace_files] + sorted(role_traces.values())
-    if role_traces:
-        result["role_traces"] = role_traces
-        result["role_node_traces"] = node_traces
-        result["main_trace_path"] = role_traces.get("decode") or role_traces["prefill"]
-        log.info("profile_executor: multi-node role traces selected: %s", role_traces)
-    elif trace_files:
-        main_trace = max(trace_files, key=safe_size)
-        result["main_trace_path"] = str(main_trace)
-        log.info(
-            "profile_executor: multi-node main trace selected: %s (%d candidate traces this round)",
-            main_trace.name,
-            len(trace_files),
-        )
-    elif all_files:
-        log.warning(
-            "profile_executor: multi-node trace dir %s has %d historical trace(s) but none with mtime >= %.0f (this round's start); sglang may have skipped /start_profile or the trace flush is lagging",
-            trace_dir,
-            len(all_files),
-            task_started_unix,
-        )
-    else:
-        log.warning(
-            "profile_executor: multi-node trace dir %s exists but no .trace.json.gz files found yet (server pods may still be flushing)",
-            trace_dir,
-        )
-
-
 def _first_trace_dir_with(workspace: Path, finder: Any) -> tuple[Path | None, list[Path]]:
     for trace_dir in _candidate_trace_dirs(workspace):
         if not trace_dir.is_dir():
@@ -835,9 +501,7 @@ def _first_trace_dir_with(workspace: Path, finder: Any) -> tuple[Path | None, li
     return None, []
 
 
-def _record_trace_validation(
-    result: dict[str, Any], trace_dir: Path, main_trace: Path, framework: str, preflight: Any
-) -> None:
+def _record_trace_validation(result: dict[str, Any], trace_dir: Path, main_trace: Path, framework: str) -> None:
     health = _validate_trace_structure(trace_dir, framework)
     result["trace_health"] = health
     certificate: dict[str, Any] = {}
@@ -850,7 +514,6 @@ def _record_trace_validation(
     result["trace_validate"] = _build_trace_validate(
         health,
         _TraceProbe(trace_dir, framework, certificate=certificate, error=probe_error),
-        preflight=preflight,
     )
     result["trace_validate_path"] = _write_trace_certificate(trace_dir, result["trace_validate"])
 
@@ -878,7 +541,7 @@ def _record_missing_traces(result: dict[str, Any], workspace: Path, workspace_st
 
 
 # Attaches the single-node trace dir this run produced, and certifies it.
-def _record_workspace_traces(result: dict[str, Any], workspace_str: str, framework: str, preflight: Any) -> None:
+def _record_workspace_traces(result: dict[str, Any], workspace_str: str, framework: str) -> None:
     workspace = Path(workspace_str)
     trace_dir, trace_files = _first_trace_dir_with(workspace, _trace_files_for_dir)
     capture_only = False
@@ -905,7 +568,7 @@ def _record_workspace_traces(result: dict[str, Any], workspace_str: str, framewo
         )
     result["main_trace_path"] = str(main_trace)
     try:
-        _record_trace_validation(result, trace_dir, main_trace, framework, preflight)
+        _record_trace_validation(result, trace_dir, main_trace, framework)
     except (OSError, RuntimeError, ValueError, TypeError) as exc:
         log.debug("profile_executor: trace structure validator failed: %s", exc)
 
@@ -920,22 +583,9 @@ def profile_trace_path(result: Any) -> str:
 PROFILE_DEFAULT_TIMEOUT_SEC = 14400  # 4 h wall cap
 
 
-def _is_split_chunk(path: Path, root: Path) -> bool:
-    """True when ``path`` is steady-state splitter output below ``root``."""
-    try:
-        relative = path.relative_to(root)
-    except ValueError:
-        relative = path
-    return any(part == "trace_split" for part in relative.parts)
-
-
 def _trace_files_for_dir(trace_dir: Path) -> list[Path]:
     """Return annotated ``*.trace.json.gz`` files under ``trace_dir``."""
-    candidates = [
-        p
-        for p in trace_dir.rglob("*.trace.json.gz")
-        if not is_capture_fragment(p, trace_dir) and not _is_split_chunk(p, trace_dir)
-    ]
+    candidates = [p for p in trace_dir.rglob("*.trace.json.gz") if not is_capture_fragment(p, trace_dir)]
     return sorted(candidates, key=lambda p: (-safe_size(p), str(p)))
 
 
@@ -945,7 +595,7 @@ def _capture_sidecar_traces_for_dir(trace_dir: Path) -> list[Path]:
 
 
 def _preferred_main_trace_path(trace_dir: Path, trace_files: list[Path]) -> Path:
-    """Trace path to pass downstream to TraceLens: the first ``merged-*`` trace, else ``trace_dir``."""
+    """Trace path to pass downstream to the trace analysis: the first ``merged-*`` trace, else ``trace_dir``."""
     merged = sorted(p for p in trace_files if p.name.startswith("merged-"))
     return merged[0] if merged else trace_dir
 
@@ -956,9 +606,8 @@ def _candidate_trace_dirs(workspace: Path) -> list[Path]:
 
 
 def _default_profile_config() -> Path:
-    """Resolve the shipped profile YAML for ``$FRAMEWORK``, or for the default framework when it is unset."""
-    fw = os.environ.get("FRAMEWORK") or framework_registry.DEFAULT_FRAMEWORK
-    return asset_root() / "assets" / "configs" / framework_registry.shipped_config_name("profile", fw)
+    """Resolve the shipped profile YAML for the session's framework."""
+    return asset_root() / "assets" / "configs" / framework_registry.shipped_config_name("profile", session_framework())
 
 
 class ProfileExecutor(BenchmarkRunExecutor):
@@ -982,9 +631,6 @@ class ProfileExecutor(BenchmarkRunExecutor):
         self._host_probe_dir: str = ""
         # Non-empty only when arming failed, and then says why (an empty probe dir cannot tell never-asked from failed).
         self._host_probe_status: str = ""
-        # Set by ``_prepare_point`` from the config the run will actually execute, so the post-hoc trace checks ship
-        # alongside the pre-run statement of whether their subject could have been produced.
-        self._instrumentation_preflight: dict[str, Any] | None = None
 
     def _resolve_default_config(self) -> Path:
         """Use the session workload for native AgentX diagnostics."""
@@ -1073,20 +719,6 @@ class ProfileExecutor(BenchmarkRunExecutor):
             log.warning("profile_executor: host-probe injection failed: %s", exc, exc_info=True)
             self._host_probe_dir = ""
             self._host_probe_status = f"probe_injection_failed: {exc}"
-        with contextlib.suppress(OSError, ValueError, yaml.YAMLError):
-            self._instrumentation_preflight = _instrumentation_preflight_row(read_benchmark_point(config_path).envs)
-        leave_capture_to_engines(config_path)
-
-    def drain_instrumentation_report(self) -> dict[str, Any] | None:
-        """Take the instrumentation report this executor produced, clearing it.
-
-        Draining rather than reading: the caller runs several profile attempts against this module-level singleton,
-        and an attempt that dies before materializing a config must report nothing rather than inherit the
-        previous attempt's report. Exposed because the report has to survive the paths where no result dict does
-        -- an executor that raises still patched, or still failed to.
-        """
-        report, self._instrumentation_preflight = self._instrumentation_preflight, None
-        return report
 
     def _collect_rewrite_evidence(self, result: dict[str, Any]) -> None:
         """Merge the per-rank host-probe reports onto ``result``."""
@@ -1140,34 +772,12 @@ class ProfileExecutor(BenchmarkRunExecutor):
             output_dir = self._resolve_workspace(ctx, "profile")
             output_dir.mkdir(parents=True, exist_ok=True)
             extra["workspace"] = str(output_dir)
-        import time as _time
-
-        task_started_unix = _time.time()
-        from ._multi_node_env import log_mn_banner
-
-        round_trace_root = _mn_round_trace_root()
-        log_mn_banner("profile_executor", log, trace_dir=round_trace_root)
-        if round_trace_root:
-            refusal = _pd_profile_refusal(round_trace_root)
-            if refusal is not None:
-                return refusal
-            task_started_unix = trace_fs_round_start(round_trace_root, task_started_unix)
-            refusal = await _restart_round_server(params, round_trace_root)
-            if refusal is not None:
-                return refusal
-            extra["mn_round_restarted"] = True
-        async with _engine_profile_window(round_trace_root, task_started_unix):
-            result = await super().__call__(ctx)
+        result = await super().__call__(ctx)
         self._collect_rewrite_evidence(result)
         workspace_str = result.get("workspace")
-        if round_trace_root:
-            _record_mn_round_traces(result, round_trace_root, task_started_unix)
-        elif workspace_str:
+        if workspace_str:
             _record_workspace_traces(
-                result,
-                workspace_str,
-                str(getattr(ctx, "framework", "") or extra.get("framework") or ""),
-                self._instrumentation_preflight,
+                result, workspace_str, str(getattr(ctx, "framework", "") or extra.get("framework") or "")
             )
         if result.get("main_trace_path"):
             result["trace_input_ready"] = True
@@ -1182,7 +792,7 @@ class ProfileExecutor(BenchmarkRunExecutor):
         if result.get("status") != "succeeded":
             return result
         framework = str(result.get("framework") or "")
-        _record_workspace_traces(result, result["workspace"], framework, self._instrumentation_preflight)
+        _record_workspace_traces(result, result["workspace"], framework)
         result["trace_input_ready"] = bool(result.get("main_trace_path"))
         return result
 

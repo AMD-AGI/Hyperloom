@@ -56,9 +56,9 @@ def _pids(path: Path) -> list[int]:
         ({"ROCR_VISIBLE_DEVICES": "4,6"}, "ROCR_VISIBLE_DEVICES=4,6"),
         ({"ROCR_VISIBLE_DEVICES": ""}, "ROCR_VISIBLE_DEVICES="),
         ({"ROCR_VISIBLE_DEVICES": "GPU-4b2c1a9f"}, "ROCR_VISIBLE_DEVICES=GPU-4b2c1a9f"),
-        # ROCr reads HSA_VISIBLE_DEVICES only when ROCR_VISIBLE_DEVICES is unset.
+        # HSA_VISIBLE_DEVICES selects no card.
         ({"ROCR_VISIBLE_DEVICES": "4", "HSA_VISIBLE_DEVICES": "6"}, ""),
-        ({"HSA_VISIBLE_DEVICES": "6"}, "HSA_VISIBLE_DEVICES=6"),
+        ({"HSA_VISIBLE_DEVICES": "6"}, "no ROCR_VISIBLE_DEVICES"),
         ({"HIP_VISIBLE_DEVICES": "4"}, "no ROCR_VISIBLE_DEVICES"),
     ],
 )

@@ -17,6 +17,7 @@ from hyperloom.common.perf_metric import agentx_active, constraint_fields
 from hyperloom.inference_optimizer.grid_server_args import compose_server_args
 from hyperloom.orchestrator.actions.executors.workload._workload_envs import prepare_grid_benchmark_config
 
+from hyperloom.inference_optimizer.framework_registry import session_framework
 from ....bringup import write_boot_observation
 from ....delivery import file_digest
 from ....delivery.ledger import append_record, load_records, mark_prepared
@@ -39,7 +40,6 @@ from ..grid._grid_runner import (
 from ..grid._grid_base import variant_config_of
 from ..grid._grid_variant_filter import (
     apply_aiter_moe_pin_filter,
-    apply_multi_node_invalid_variants,
     apply_user_skip_list,
     resolve_skip_spec,
 )
@@ -49,7 +49,7 @@ from ._integrate_vocabulary import FILTERED_BEFORE_BENCH_CLASS
 from ..patching._patch_artifacts import _ArtifactSpec
 from ..framework_change._spec_decode_context_copy import CONTEXT_COPY_REFUSAL
 from ..benchmark_run.accuracy import record_accuracy_round, run_candidate_accuracy_round
-from ..explore import filter_context_copy_drafts
+from ..explore_prefilter.launch_filters import filter_context_copy_drafts
 from ..workload._workload_envs import BenchmarkTarget, LaunchLayer, MaterializeOptions, default_baseline_config
 
 
@@ -357,11 +357,10 @@ def _filter_bench_grid(
     # The compatibility filter is deliberately absent: it shells out to build
     # the framework's arg parser, and a single authored variant must not pay
     # for that probe.
-    grid, mn_dropped = apply_multi_node_invalid_variants([variant])
-    grid, pin_dropped = apply_aiter_moe_pin_filter(grid)
+    grid, pin_dropped = apply_aiter_moe_pin_filter([variant])
     grid, skip_dropped = apply_user_skip_list(grid, skip_spec=resolve_skip_spec(params))
     grid, copy_dropped = _refuse_context_copy(grid, recipe=recipe, benchmark_mode=benchmark_mode)
-    return grid, mn_dropped + pin_dropped + skip_dropped + copy_dropped
+    return grid, pin_dropped + skip_dropped + copy_dropped
 
 
 def _refuse_context_copy(
@@ -458,7 +457,7 @@ def _grade_bench_accuracy(bench: dict[str, Any], bench_leg: _PatchBench, gate_ev
         gate_evidence["eval_probe"] = read_eval_probe(eval_search_root)
     if bench.get("status") != "succeeded":
         return
-    framework = params.get("framework") or os.environ.get("FRAMEWORK") or None
+    framework = params.get("framework") or session_framework()
     results_payload = parse_eval_results(eval_search_root, framework=framework, benchmark_mode=bench_leg.benchmark_mode)
     accuracy = results_payload.get("accuracy")
     # Raw accuracy for the KB record; ``accuracy_pass`` only carries a verdict.

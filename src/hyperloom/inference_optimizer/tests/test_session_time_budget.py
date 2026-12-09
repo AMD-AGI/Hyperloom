@@ -1451,7 +1451,7 @@ class TestTheSessionBudgetIsSummedForwardOverLegs:
         from inference_suite.frameworks import Framework
         from inference_suite.runtime.process import ServerPidfile, spawn
 
-        run_dir = coord.session_dir / "runs" / "roofline" / "post_opt"
+        run_dir = coord.session_dir / "runs" / "roofline" / "cycle_start"
         run_dir.mkdir(parents=True, exist_ok=True)
         spawned = spawn(
             (sys.executable, "-c", "import time; time.sleep(120)"), dict(os.environ), run_dir / "server.log"

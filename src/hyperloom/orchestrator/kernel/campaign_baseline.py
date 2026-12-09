@@ -3,7 +3,7 @@
 
 """Give the rewrite campaign a base commit that is what the server is running.
 
-Hyperloom dirties the framework trees by design: the TraceLens and ck-blockscale
+Hyperloom dirties the framework trees by design: the ck-blockscale
 instrumentation is patched in place, fusion writes its module beside the model it
 edits, and every lane's KEEP sits uncommitted until the session ends. So by the
 time the controller starts, "the code being served" and "the code at HEAD" are

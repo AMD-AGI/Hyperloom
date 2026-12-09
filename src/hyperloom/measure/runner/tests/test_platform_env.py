@@ -9,11 +9,12 @@ from hyperloom.measure.runner.platform_env import align_platform_env, take_topol
 
 
 def test_topology_variables_are_removed_and_returned():
-    env = {"MASTER_ADDR": "a", "RANK": "0", "PET_NNODES": "1", "PATH": "/bin"}
+    topology = {"MASTER_ADDR": "a", "RANK": "0", "LOCAL_RANK": "0", "PET_NNODES": "1", "SLURM_JOB_ID": "7"}
+    env = {**topology, "PATH": "/bin"}
 
     taken = take_topology(env)
 
-    assert taken == {"MASTER_ADDR": "a", "RANK": "0", "PET_NNODES": "1"}
+    assert taken == topology
     assert env == {"PATH": "/bin"}
 
 

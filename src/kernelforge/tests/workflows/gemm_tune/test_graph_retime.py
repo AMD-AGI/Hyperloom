@@ -299,7 +299,6 @@ def _ctx(tmp_path: Path) -> TuneContext:
 
 
 def test_the_bpreshuffle_tuner_reports_the_retimed_row(tmp_path, monkeypatch):
-    monkeypatch.delenv("FORGE_SPLITK_TRIAL", raising=False)
     monkeypatch.setitem(validate._TRIAL_OPS, _OP, lambda m, n, k, sk, device="cuda": True)
     timer = _GraphTimes({"ck_pick": 14.28, "asm_sk4": 13.54})
     monkeypatch.setattr(retime, "_WorkerRetime", lambda target, production, run_dir: timer)

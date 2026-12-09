@@ -54,7 +54,7 @@ _KERNEL_CATEGORY_RULES: tuple[tuple[str, str], ...] = (
     ),
     # MoE first among compute: its kernels are GEMMs too, and the table reports them separately.
     ("moe", r"fused_moe|mfma_moe|moe_align|moe_sum|moe_reduction|_routing|expert|grouped_topk"),
-    # Norms before the bare ``gemm`` substring, as in TraceLens: CamelCase ``GemmaRMSNorm`` still spells it.
+    # Norms before the bare ``gemm`` substring: CamelCase ``GemmaRMSNorm`` still spells it.
     ("rmsnorm", r"rmsnorm|rms_norm|_rms_"),
     ("layernorm", r"layernorm|layer_norm"),
     ("gemm", r"cijk_|tensile|gemm|matmul|_bhs_"),

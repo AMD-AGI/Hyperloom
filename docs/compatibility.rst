@@ -18,13 +18,9 @@ Hyperloom compatibility matrix
 
    <a href="https://github.com/AMD-AGI/GEAK"><i class="fab fa-github"></i></a>
 
-.. |intellikit-github| raw:: html
+.. |kernelforge-github| raw:: html
 
-   <a href="https://github.com/AMDResearch/intellikit"><i class="fab fa-github"></i></a>
-
-.. |agent-kernel-arena-github| raw:: html
-
-   <a href="https://github.com/AMD-AGI/AgentKernelArena"><i class="fab fa-github"></i></a>
+   <a href="https://github.com/AMD-AGI/Hyperloom/tree/main/src/kernelforge"><i class="fab fa-github"></i></a>
 
 This topic lists the hardware, inference frameworks, and container images that
 Hyperloom is validated against.
@@ -53,7 +49,7 @@ The following table lists the minimum requirements for running Hyperloom.
 +---------------------+--------------------------------------------------------+
 | Python              | >= 3.10                                                |
 +---------------------+--------------------------------------------------------+
-| Inference Framework | SGLang (>= 0.5.12), vLLM (>= 0.21.0),                  |
+| Inference Framework | SGLang (>= 0.5.14), vLLM (>= 0.21.0),                  |
 |                     | ATOM (preinstalled or setup-installed; see below),     |
 |                     | llama.cpp (built from your checkout; see below),       |
 |                     | plus ``custom``                                        |
@@ -89,19 +85,19 @@ The following table lists the validated Hyperloom version and component combinat
 +-------------------+---------------------------+------------------------+------------------------------------+---------------+-------------+-----------------------------+
 | Hyperloom version | Component                 | GPU                    | ROCm version                       | Ubuntu        | Python      | GitHub                      |
 +===================+===========================+========================+====================================+===============+=============+=============================+
-| 1.2.0             | `TraceLens 1.0.0`_        | Hardware-agnostic      | No dependency                      | OS-independent| >= 3.6      | |tracelens-github|          |
+| 1.2.1             | `TraceLens a601b9d`_      | Hardware-agnostic      | No dependency                      | OS-independent| >= 3.6      | |tracelens-github|          |
+|                   | (pinned commit)           |                        |                                    |               |             |                             |
 +                   +---------------------------+------------------------+------------------------------------+---------------+-------------+-----------------------------+
-|                   | `GEAK 4.0.0`_             | MI300X, MI325X, MI355X | 6.4.x, 7.0.x, 7.1.x, 7.2.x, 10.0.0 | 22.04, 24.04  | 3.8, 3.12   | |geak-github|               |
+|                   | `GEAK 4.3.0`_ or later    | MI300X, MI325X, MI355X | 6.4.x, 7.0.x, 7.1.x, 7.2.x, 10.0.0 | 22.04, 24.04  | 3.8, 3.12   | |geak-github|               |
+|                   | (installed from main)     | Radeon AI PRO R9700,   |                                    |               |             |                             |
+|                   |                           | Radeon AI PRO R9600D,  |                                    |               |             |                             |
+|                   |                           | Strix Halo             |                                    |               |             |                             |
 +                   +---------------------------+------------------------+------------------------------------+---------------+-------------+-----------------------------+
-|                   | `IntelliKit 0.1.1`_       | MI300X, MI325X, MI355X | 7.2.x, 10.0.0                      | 22.04, 24.04  | >= 3.10     | |intellikit-github|         |
-+                   +---------------------------+------------------------+------------------------------------+---------------+-------------+-----------------------------+
-|                   | `AgentKernelArena 0.2.0`_ | MI300X, MI325X, MI355X | 7.2.x, 10.0.0                      | 22.04, 24.04  | >= 3.10     | |agent-kernel-arena-github| |
+|                   | KernelForge 1.2.1         | MI300X, MI325X, MI355X | 7.2.x, 10.0.0                      | 22.04, 24.04  | >= 3.10     | |kernelforge-github|        |
 +-------------------+---------------------------+------------------------+------------------------------------+---------------+-------------+-----------------------------+
 
-.. _TraceLens 1.0.0: https://rocm.docs.amd.com/projects/tracelens/en/docs-1.0.0/
-.. _GEAK 4.0.0: https://rocm.docs.amd.com/projects/geak/en/docs-4.0.0/
-.. _IntelliKit 0.1.1: https://rocm.docs.amd.com/projects/intellikit/en/docs-0.1.1/
-.. _AgentKernelArena 0.2.0: https://rocm.docs.amd.com/projects/agent-kernel-arena/en/docs-0.2.0/
+.. _TraceLens a601b9d: https://github.com/AMD-AGI/TraceLens/commit/a601b9d0530fb5b5e53b99bcb29ab26a6acf8d65
+.. _GEAK 4.3.0: https://rocm.docs.amd.com/projects/geak/en/docs-4.3.0/
 
 .. note::
 
@@ -166,12 +162,12 @@ mirror, set the registry prefix accordingly.
 
    * - Image
      - GPU
-   * - ``lmsysorg/sglang-rocm:v0.5.23-rocm10-mi30x-20261111``
+   * - ``lmsysorg/sglang-rocm:v1.0.0-rocm10-mi30x-20261206``
      - MI300X / MI325X
-   * - ``lmsysorg/sglang-rocm:v0.5.23-rocm10-mi35x-20261111``
+   * - ``lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261206``
      - MI355X
    * - ``vllm/vllm-openai-rocm:v0.34.0-rocm100``
-     - MI300X / MI325X / MI355X
+     - MI300X / MI325X / MI355X; Radeon (gfx1201, gfx1100, gfx1151)
    * - ``rocm/atom-dev:v0.1.7-rc0``
      - MI355X (verified); MI300X / MI325X untested
 
@@ -254,8 +250,8 @@ end-to-end validation of every stack.
      - ROCm build matching the host ROCm
      - Preinstalled by the operator; not managed by Hyperloom.
    * - SGLang
-     - 0.5.23 (rocm10), pinned to commit ``297e54fd105e``
-     - Recommended ``docker`` stack uses the ``lmsysorg/sglang-rocm:v0.5.23-rocm10-*`` images above (ROCm 10.0 user space). ``SGLANG_REF`` is the ``v0.5.23`` release commit (peeled from the tag object). Through 0.5.18 the HIP extra pinned ``compressed-tensors==0.15.0``, which caps torch below 2.11 and therefore cannot resolve at all against a ROCm 10 stack; 0.5.19 moved that dependency into ``runtime_common`` unpinned, leaving the installer's ROCm torch constraint as the version pip solves for. Bare-metal installs on ROCm 10 take the source-install path; on ROCm 7.2.x hosts, ``SGLANG_ROCM_EXTRA=rocm724`` still selects the AMD wheel index. Kernel-shape profiling for SGLang >= 0.5.18 uses TraceLens ``kernel_shape_tool`` rather than git-applying SGLang roofline patches.
+     - 1.0.0 (rocm10), pinned to commit ``168f85b3a1d8``
+     - Recommended ``docker`` stack uses the ``lmsysorg/sglang-rocm:v1.0.0-rocm10-*`` images above (ROCm 10.0 user space). ``SGLANG_REF`` is the ``v1.0.0`` release commit (peeled from the tag object). Through 0.5.18 the HIP extra pinned ``compressed-tensors==0.15.0``, which caps torch below 2.11 and therefore cannot resolve at all against a ROCm 10 stack; 0.5.19 moved that dependency into ``runtime_common`` unpinned, leaving the installer's ROCm torch constraint as the version pip solves for. Bare-metal installs on ROCm 10 take the source-install path; on ROCm 7.2.x hosts, ``SGLANG_ROCM_EXTRA=rocm724`` still selects the AMD wheel index.
    * - vLLM
      - v0.34.0 source build, pinned to commit ``62d4bc3c7e33``, on ROCm 10; isolated venv
      - On ROCm 7.2.x, installs ``vllm==VLLM_VERSION+VLLM_ROCM_VARIANT`` from the wheels.vllm.ai pip index on Ubuntu 24.04+. vLLM's ROCm wheel pins its own torch, so it installs into a dedicated venv (``--framework-env isolated``, the default for vLLM) and never touches the host torch. vLLM 0.34.0 publishes only a ROCm 10 wheel (``rocm100``), so with the defaults this route stops before any change; ``VLLM_VERSION=0.33.0 VLLM_ROCM_VARIANT=rocm72`` installs ``vllm==0.33.0+rocm72`` instead. On ROCm 10 (``torch.version.hip`` 7.15) the installer checks out ``VLLM_SOURCE_REF`` (the ``v0.34.0`` release commit) into ``VLLM_ROOT`` (default ``/opt/hyperloom/vllm``) and builds it into ``VLLM_VENV_ROOT`` as a system-site-packages venv over the host ROCm torch. The source route requires ``--framework-env isolated``, ``git``, ``gcc``/``g++`` >= 11.3, ``cmake`` >= 3.26.1, ``ninja``, ``hipcc`` and the ROCm devel headers, installs AITER into the same venv when it is not already importable, and writes ``VLLM_ROCM_USE_AITER=1`` to ``.env`` when ``aiter`` imports. ``VLLM_INSTALL_METHOD`` (``auto``, ``wheel``, ``source``) can only confirm the detected route; a ROCm stack other than 7.2.x or 10 is rejected.
@@ -266,7 +262,7 @@ from source against the host ROCm, matching the ROCm 10 user space of the
 only install a release that has a ``rocm72`` wheel, which 0.34.0 does not; the SGLang stack
 installs from the ROCm 7.2.4 AMD wheel index when a host stays on ROCm 7.2.x;
 the recommended SGLang ``docker`` stack uses the two
-``lmsysorg/sglang-rocm:v0.5.23-rocm10-*`` images (ROCm 10.0). ``docker`` mode is still
+``lmsysorg/sglang-rocm:v1.0.0-rocm10-*`` images (ROCm 10.0). ``docker`` mode is still
 the preferred route for a pre-validated stack, since the images also pin the
 surrounding torch, Triton, and AITER builds.
 

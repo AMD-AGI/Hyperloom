@@ -26,6 +26,7 @@ from hyperloom.measure.jit.prune import (
     prune,
     prune_logged,
 )
+from hyperloom.measure.jit.key import extended_key
 from hyperloom.measure.jit.store import DirJitStore, Snapshot, StoredFile
 from hyperloom.measure.jit_kinds import AITER_JIT, TRITON
 
@@ -118,6 +119,29 @@ def test_noting_a_key_the_store_does_not_hold_or_a_name_that_is_no_key_writes_no
     note_used(store, AITER_JIT.name, None, now=NOW)
 
     assert sorted(path.relative_to(store.root) for path in store.root.rglob("*")) == before
+
+
+@pytest.mark.parametrize("bound", ["idle", "size"])
+def test_a_key_of_a_patch_trees_own_is_retired_and_removed_like_any_other(store, tmp_path, bound) -> None:
+    """A test whose patched code a key does not cover adds under a key of its own patch tree: one more key below the same
+    kind, which the idle and the size bound reclaim as they do every key, and whose blobs go once nothing lists them."""
+    own = extended_key(FRESH_KEY, [("sglang", "srt/a.py", "sha256:" + "f" * 64)])
+    tree_module = b"\x7fELF module the patched tree built"
+    _publish(store, tmp_path / "tree", own, {"module_shared.so": SHARED, "module_tree.so": tree_module})
+    _age(_blob(store, tree_module), NOW - 20 * DAY)
+    _age(_key_dir(store, own), NOW - (20 if bound == "idle" else 5) * DAY)
+    by_size = PruneLimits(max_idle_sec=14 * DAY, max_bytes=len(FRESH + SHARED), grace_sec=2 * DAY)
+    limits = LIMITS if bound == "idle" else by_size
+
+    done = prune(store, limits, now=NOW)
+
+    assert done.retired == 2, (
+        "the key unused for 20 days, and the tree's own (idle as long, or the least recently used)"
+    )
+    assert not _key_dir(store, own).exists() and _key_dir(store, FRESH_KEY).is_dir()
+    later = prune(store, limits, now=NOW + 3 * DAY)
+    assert later.removed == 2 and not _blob(store, tree_module).exists(), "what only the tree's key listed goes"
+    assert _blob(store, SHARED).is_file(), "what a live key lists stays"
 
 
 def test_over_the_size_bound_the_least_recently_used_keys_past_the_grace_are_retired_until_the_rest_fit(

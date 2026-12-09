@@ -48,6 +48,7 @@ from hyperloom.sandbox.templates import RESERVED_ENV_NAMES, LocalTemplate
 log = logging.getLogger(__name__)
 
 __all__ = [
+    "BASE_ENV_NAMES",
     "SGLANG_JIT_CACHE_ENV",
     "SGLANG_JIT_CACHE_PREFIX",
     "WORK_DIR",
@@ -68,6 +69,9 @@ _INHERITED_ENV = ("PATH", "LANG", "LC_ALL", "PYTHONPATH", "VIRTUAL_ENV")
 #: where :meth:`LocalSandbox.kill` deletes it.
 SGLANG_JIT_CACHE_ENV = "SGLANG_JIT_CACHE_DIR"
 SGLANG_JIT_CACHE_PREFIX = "/tmp/hl-sglang-jit-"
+#: What a sandbox's own environment sets before its template's variables, which win over it: a template that names one
+#: replaces the sandbox's search paths, home or JIT cache.
+BASE_ENV_NAMES = frozenset({*_INHERITED_ENV, "HOME", SGLANG_JIT_CACHE_ENV})
 _READER_JOIN_SEC = 2.0
 _CHUNK = 1 << 20
 
@@ -90,12 +94,11 @@ class SandboxPlan:
 
 @dataclass(frozen=True)
 class SandboxRuntime:
-    """How a sandbox's processes run: the end callback, the launcher's python, the account they run as, and what
-    confines them where no account is named (:class:`~hyperloom.sandbox.confined.SandboxConfiner`)."""
+    """How a sandbox's processes run: the end callback, the launcher's python, and what confines them, if anything
+    (:class:`~hyperloom.sandbox.confined.SandboxConfiner`)."""
 
     on_end: Callable[[LocalSandbox, bool], None]
     launcher_python: str
-    user: tuple[int, int] | None = None
     confiner: SandboxConfiner | None = None
 
 
@@ -121,7 +124,6 @@ class LocalSandbox:
         self._base_env = self._build_base_env(plan.create_envs, plan.platform_envs)
         self._on_end = runtime.on_end
         self._launcher_python = runtime.launcher_python
-        self._user = runtime.user
         self._confined: SandboxConfinement | None = None
         if runtime.confiner is not None:
             shape = SandboxShape(
@@ -264,21 +266,12 @@ class LocalSandbox:
 
     def _write_target(self, virt: str) -> int:
         """``virt`` open to write from its start, made with its parents if missing. A file made here is the app's alone
-        (:func:`~hyperloom.sandbox.rooted.open_rooted`), and is given to the account the sandbox's processes run as, if
-        any, as the provider gives it the rest of their tree: never a file that was there, which a process of theirs
-        may have linked to one of the app's, nor one made through a link left at its name."""
+        (:func:`~hyperloom.sandbox.rooted.open_rooted`)."""
         flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NONBLOCK
         try:
-            fd = self._open(virt, flags | os.O_EXCL, make_parents=True)
+            return self._open(virt, flags | os.O_EXCL, make_parents=True)
         except FileExistsError:
             return self._open(virt, flags)
-        if self._user is not None:
-            try:
-                os.fchown(fd, *self._user)
-            except BaseException:
-                os.close(fd)
-                raise
-        return fd
 
     def _file(self, path: str, *, write: bool) -> IO[bytes]:
         """The regular file ``path`` names, open to read, or to write from its start (made if missing, with its
@@ -383,9 +376,6 @@ class LocalSandbox:
         try:
             with self._lock:
                 self._require_alive()
-                extra: dict[str, object] = {}
-                if self._user is not None:
-                    extra = {"user": self._user[0], "group": self._user[1], "extra_groups": []}
                 launcher = launcher_argv(self._launcher_python, write_fd, argv)
                 with self._launched(launcher, {**self._base_env, **env}, cwd) as (command, command_env, fds):
                     proc = subprocess.Popen(
@@ -397,7 +387,6 @@ class LocalSandbox:
                         stderr=stderr,
                         start_new_session=True,
                         pass_fds=(write_fd, *fds),
-                        **extra,
                     )
                 self._procs.append(proc)
         except BaseException:

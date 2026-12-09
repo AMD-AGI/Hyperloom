@@ -11,6 +11,7 @@ import os
 import sys
 from typing import Any
 
+from hyperloom_common.env import EnvValueError, env_int
 from hyperloom.common.perf_metric import DATASET_PATH_ENV, agentx_enabled as _agentx_enabled, request_lengths_from_data
 from hyperloom.common.workload_defaults import (
     DEFAULT_ISL,
@@ -25,7 +26,6 @@ from .model_gate import (
     _load_model_max_position_embeddings,
     _resolve_max_model_len,
 )
-from .multi_node import _resolve_gpus_per_node, _resolve_mn_backend
 from .parser import _positive_int_arg
 from .preflight import _resumed_session_state
 
@@ -112,40 +112,22 @@ def _detect_checkpoint_precision(model_path: str | None) -> str:
 
 
 def _positive_env_int(name: str) -> int:
-    """``$name`` as a positive int, or 0 so the caller falls through to the next rung of its ladder."""
-    try:
-        value = int(os.environ.get(name.upper(), "").strip())
-    except ValueError:
-        return 0
-    return value if value > 0 else 0
+    """``$name`` as a positive int, or 0 when it is unset, blank or 0, so the caller falls through to the next rung of
+    its ladder."""
+    value = env_int(name.upper())
+    if value < 0:
+        raise EnvValueError(f"{name.upper()}={value} is not a positive integer")
+    return value
 
 
-def _seed_env_from_resumed_state(state: Any, pins: dict[str, str]) -> None:
-    """Put the session's recorded workload in the environment, so a resume outranks whatever the shell exported.
+def _resolve_workload_knobs(args: argparse.Namespace) -> None:
+    """Fill a fresh launch's unset numeric workload knobs on ``args``: flag, environment, default.
 
-    Hyperloom's own repro scripts ``export TP``/``CONC``/``ISL``/``OSL``, and sourcing one before a resume must not
-    silently re-measure the session at another shape. ``pins`` -- this resume's ``--extra-env``, or, when it
-    passes none, the pins persisted from the launch -- is skipped, so changing the workload stays an explicit act.
-    """
-    for name in ("ISL", "OSL", "CONC", "TP", "EP", "MAX_MODEL_LEN"):
-        recorded = getattr(state, name.lower(), 0)
-        if recorded and name not in pins:
-            os.environ[name] = str(recorded)
-
-
-def _resolve_workload_knobs(
-    args: argparse.Namespace,
-    state: Any | None = None,
-) -> None:
-    """Fill the unset numeric workload knobs on ``args``: flag, environment, resumed state, default.
-
-    The environment rung carries the ``--extra-env`` pins :func:`_export_operator_launch_shape` has already written,
-    and on a resume also the recorded workload :func:`_seed_env_from_resumed_state` writes over any shell export -- a
-    resumed value therefore arrives through that rung rather than through ``state``. Precision has its own function
-    because it reads the checkpoint, so it cannot run this early.
+    The environment rung carries the ``--extra-env`` pins :func:`_export_operator_launch_shape` has already written.
+    Precision has its own function because it reads the checkpoint, so it cannot run this early.
 
     ``args.operator_tp`` and ``args.operator_ep`` keep the TP and EP the flag or environment rung gave, ``None`` when
-    the ladder reached the state or default rung: a recipe chooses the topology the operator left open.
+    the ladder reached the default: a recipe chooses the topology the operator left open.
     """
     int_knobs = (
         ("isl", DEFAULT_ISL),
@@ -160,14 +142,11 @@ def _resolve_workload_knobs(
             val = _positive_env_int(name) or None
         if name in ("tp", "ep"):
             setattr(args, f"operator_{name}", None if val is None else int(val))
-        if val is None:
-            persisted = int(getattr(state, name, 0) or 0) if state is not None else 0
-            val = persisted if persisted > 0 else default
-        setattr(args, name, int(val))
+        setattr(args, name, int(default if val is None else val))
 
 
-def _resolve_precision(args: argparse.Namespace, state: Any | None = None) -> None:
-    """Fill ``args.precision``: flag, environment, resumed state, checkpoint detection, default.
+def _resolve_precision(args: argparse.Namespace) -> None:
+    """Fill a fresh launch's ``args.precision``: flag, environment, checkpoint detection, default.
 
     Must run after the model is resolved: the detection rung reads the checkpoint's ``config.json``, and finding
     nothing there settles ``args.precision`` on the default with no later call able to correct it. A ``PRECISION``
@@ -177,12 +156,7 @@ def _resolve_precision(args: argparse.Namespace, state: Any | None = None) -> No
     if not precision:
         precision = os.environ.get("PRECISION", "").strip()
     if not precision:
-        persisted = (getattr(state, "precision", "") or "").strip() if state is not None else ""
-        if persisted:
-            precision = persisted
-        else:
-            detected = _detect_checkpoint_precision(getattr(args, "model", None))
-            precision = detected or DEFAULT_PRECISION
+        precision = _detect_checkpoint_precision(getattr(args, "model", None)) or DEFAULT_PRECISION
     else:
         detected = _detect_checkpoint_precision(getattr(args, "model", None))
         if detected and detected != precision:
@@ -194,54 +168,48 @@ def _resolve_precision(args: argparse.Namespace, state: Any | None = None) -> No
     args.precision = precision
 
 
-def _export_workload_envs_for_optimize(
-    args: argparse.Namespace,
-    *,
-    tp_resolved: int,
-    ep_resolved: int,
-) -> None:
-    """Project resolved workload knobs (TP/CONC/EP) into env for downstream point YAMLs."""
+def _export_workload_envs_for_optimize(args: argparse.Namespace, *, tp_resolved: int) -> None:
+    """Export the resolved TP and CONC for the component scripts and timeout caps that read them."""
     os.environ["TP"] = str(max(1, int(tp_resolved or 1)))
-    os.environ["CONC"] = str(max(1, int(getattr(args, "conc", DEFAULT_CONC) or DEFAULT_CONC)))
-    os.environ["EP"] = str(max(1, int(ep_resolved or 1)))
+    os.environ["CONC"] = str(max(1, int(args.conc)))
 
 
-def _enforce_topology_gates(*, nodes: int, gpus_per_node: int, tp: int, ep: int) -> None:
-    """Fail fast on a TP/EP shape the cluster cannot place, rather than on a cryptic launcher crash mid-cold-start.
-
-    Multi-node only: a single node places whatever its own GPU count allows and the launcher reports that itself.
-    """
-    if nodes < 2:
-        return
-    total_gpus = nodes * gpus_per_node
-    # Gate 1: total cluster GPUs (nodes*gpus_per_node) must hold the model's TP shards.
-    if total_gpus < tp:
-        print(
-            f"ERROR: TP={tp} exceeds total GPU count "
-            f"({nodes} nodes * {gpus_per_node} "
-            f"gpus_per_node = {total_gpus}). Either lower --tp, raise "
-            "--nodes, or use a larger --gpus-per-node pod "
-            "template.",
-            file=sys.stderr,
-        )
-        sys.exit(2)
-    # Gate 2: EP cannot exceed TP (can't place more expert shards than ranks); fail before bootstrap.
-    if ep > tp:
-        print(
-            f"ERROR: EP={ep} > TP={tp}. Expert-parallel "
-            "size must be <= tensor-parallel size. Either lower --ep or "
-            "raise --tp.",
-            file=sys.stderr,
-        )
-        sys.exit(2)
-
-
-def _recorded_launch_pins(args: argparse.Namespace) -> tuple[str, dict[str, str]]:
-    """The ``--server-args`` and ``--extra-env`` pins in the ``state.json`` that ``--resume-from`` names, else none."""
-    recorded = _resumed_session_state(args) or {}
+def _recorded_launch_pins(recorded: dict[str, Any]) -> tuple[str, dict[str, str]]:
+    """The ``--server-args`` and ``--extra-env`` pins a resumed session's ``state.json`` records."""
     env = recorded.get("operator_extra_env")
     pins = {str(k).strip(): str(v) for k, v in env.items() if str(k).strip()} if isinstance(env, dict) else {}
     return str(recorded.get("operator_server_args") or ""), pins
+
+
+#: The knobs that define what a session measures, as ``SharedState`` names them.
+_SESSION_WORKLOAD_KNOBS = ("tp", "ep", "conc", "isl", "osl", "max_model_len", "precision")
+
+
+def recorded_session_shape(state: Any) -> dict[str, Any]:
+    """The workload *state* records, for a blank state that keeps measuring the same shape."""
+    return {name: getattr(state, name) for name in (*_SESSION_WORKLOAD_KNOBS, "profile_osl")}
+
+
+def _settle_resumed_workload(args: argparse.Namespace, recorded: dict[str, Any]) -> None:
+    """Put the session's recorded workload on ``args``; exit 2 when this resume's flag or pin names another value.
+
+    A resume measures the shape the session's baseline and KEEPs were measured at, so it cannot change it: an equal
+    value is accepted, a shell export is not read at all.
+    """
+    pins = parse_operator_extra_env(args)
+    for name in _SESSION_WORKLOAD_KNOBS:
+        persisted = recorded.get(name)
+        flag, pin = getattr(args, name, None), pins.get(name.upper())
+        for passed, shown in ((flag, f"--{name.replace('_', '-')} {flag}"), (pin, f"--extra-env {name.upper()}={pin}")):
+            if passed is not None and str(passed).strip() != str(persisted):
+                print(
+                    f"ERROR: cannot resume this session -- it was measured at {name.upper()}={persisted} and this "
+                    f"resume passes {shown}; a session's workload cannot change. Drop it to resume, or start a "
+                    "fresh session.",
+                    file=sys.stderr,
+                )
+                sys.exit(2)
+        setattr(args, name, persisted)
 
 
 def _launch_pins(
@@ -263,7 +231,8 @@ def _export_operator_launch_shape(
     bare ``os.environ.get``, so a pin the JSON blob alone carries is invisible to all of them. The blob is kept
     because it reaches ``state.json`` and names the previous launch's pins, which a resume dropping one must unset.
     """
-    from hyperloom.common.env_safety import OPERATOR_EXTRA_ENV_VAR, operator_extra_env
+    from hyperloom.common.env_safety import operator_extra_env
+    from hyperloom_common.child_env import OPERATOR_EXTRA_ENV_VAR
 
     if server_args:
         os.environ["INFERENCE_OPTIMIZER_SERVER_ARGS"] = server_args
@@ -301,48 +270,31 @@ def _export_predictor_settings(args: argparse.Namespace) -> None:
         print(f"  predictor          : {conf.mode} at {conf.endpoint}")
 
 
-def _resolve_run_topology(args: argparse.Namespace) -> int:
-    """Settle this run's launch shape, and return the node count the caller gates on.
+def _resolve_run_topology(args: argparse.Namespace) -> None:
+    """Settle this run's launch shape.
 
-    Everything else it settles -- the operator's pins, TP/EP, ISL/OSL/CONC, the
-    PD split, ``SKIP_VARIANTS`` -- leaves through ``os.environ``, which is how
-    the subprocess executors that inherit it read these. Only the node count has
-    a caller in this process, so only it is returned. A resume runs its own
-    ladder against the session's recorded values and skips the projection.
+    What it settles -- the operator's pins, TP/EP, ISL/OSL/CONC,
+    ``SKIP_VARIANTS`` -- leaves through ``os.environ``, which is how the
+    subprocess executors that inherit it read these. A resume takes the
+    session's recorded workload and skips the projection.
     """
-    # Surface --nodes (CLI flag wins) before _preflight runs.
-    nodes_resolved = max(1, int(args.nodes))
+    _is_resume = bool(getattr(args, "resume_from", None))
+    recorded = (_resumed_session_state(args) or {}) if _is_resume else {}
     # The operator's pins have to be in the environment before the ladder below reads them. A resume without pins of
     # its own takes the recorded ones here, so the gates that run before ``_resume_session`` read the same environment.
-    server_args, extra_env = _launch_pins(args, *_recorded_launch_pins(args))
+    server_args, extra_env = _launch_pins(args, *_recorded_launch_pins(recorded))
     _export_operator_launch_shape(server_args=server_args, extra_env=extra_env)
-    # Settle the knobs before the gates, the projection and ``_preflight`` derive from them. A resume runs its own
-    # ladder once the state is loaded.
-    _is_resume = bool(getattr(args, "resume_from", None))
+    # Settle the knobs before the gates, the projection and ``_preflight`` derive from them. A resume without a
+    # readable state is refused by the resume block, which reports why.
     if not _is_resume:
         _resolve_workload_knobs(args)
+    elif recorded:
+        _settle_resumed_workload(args, recorded)
     tp_resolved = max(1, int(getattr(args, "tp", 1) or 1))
-    ep_resolved = max(1, int(getattr(args, "ep", 1) or 1))
-    gpus_per_node_resolved = _resolve_gpus_per_node(args)
 
-    # Project before ``_preflight``: ``check_gpu_visibility`` reads ``$TP`` to warn when the run asks for more
-    # shards than rocm-smi can see.
     if not _is_resume:
-        _export_workload_envs_for_optimize(args, tp_resolved=tp_resolved, ep_resolved=ep_resolved)
+        _export_workload_envs_for_optimize(args, tp_resolved=tp_resolved)
 
-    _enforce_topology_gates(
-        nodes=nodes_resolved,
-        gpus_per_node=gpus_per_node_resolved,
-        tp=tp_resolved,
-        ep=ep_resolved,
-    )
-
-    os.environ["INFERENCE_OPTIMIZER_NODES"] = str(nodes_resolved)
-    # Multi-node topology handoff: export the CLI-flag-resolved backend / gpus-per-node so downstream subprocesses
-    # (kernel agent, benchmark, KB topology, state synthesis) read a single stable source.
-    if nodes_resolved >= 2:
-        os.environ["INFERENCE_OPTIMIZER_GPUS_PER_NODE"] = str(gpus_per_node_resolved)
-        os.environ["INFERENCE_OPTIMIZER_MN_BACKEND"] = _resolve_mn_backend(args)
     _export_predictor_settings(args)
     # The partition shape is deliberately NOT exported here.
 
@@ -351,59 +303,3 @@ def _resolve_run_topology(args: argparse.Namespace) -> int:
     # it from the flag it was passed rather than from what the original launch pinned.
     skip_variants_resolved = (getattr(args, "skip_variants", "") or "").strip()
     os.environ["SKIP_VARIANTS"] = skip_variants_resolved
-    # Surface PD_* knobs for executors; empty means "resolve from state.json", pd_mode always exported.
-    pd_mode = (getattr(args, "pd_mode", "") or "aggregated").lower()
-    if pd_mode == "disaggregated" and nodes_resolved < 2:
-        # PD disaggregation needs >=2 nodes (separate prefill + decode pods); fail at parse time.
-        print(
-            f"ERROR: --pd-mode disaggregated requires --nodes >= 2 "
-            f"(got --nodes {nodes_resolved}). PD splits the cluster "
-            "into prefill + decode groups; a single pod cannot host "
-            "both. Either drop --pd-mode (defaults to aggregated) or "
-            "raise --nodes.",
-            file=sys.stderr,
-        )
-        sys.exit(2)
-    os.environ["PD_MODE"] = pd_mode
-    if pd_mode == "disaggregated":
-        for cli_attr, env_key in (
-            ("pd_prefill_nodes", "PD_PREFILL_NODES"),
-            ("pd_decode_nodes", "PD_DECODE_NODES"),
-            ("pd_prefill_tp", "PD_PREFILL_TP"),
-            ("pd_decode_tp", "PD_DECODE_TP"),
-            ("pd_prefill_ep", "PD_PREFILL_EP"),
-            ("pd_decode_ep", "PD_DECODE_EP"),
-        ):
-            v = int(getattr(args, cli_attr, 0) or 0)
-            if v > 0:
-                os.environ[env_key] = str(v)
-        for cli_attr, env_key in (
-            ("pd_transfer_backend", "PD_TRANSFER_BACKEND"),
-            ("pd_ib_device", "PD_IB_DEVICE"),
-            ("pd_prefill_extra_args", "PD_PREFILL_EXTRA_ARGS"),
-            ("pd_decode_extra_args", "PD_DECODE_EXTRA_ARGS"),
-        ):
-            v = (getattr(args, cli_attr, "") or "").strip()
-            if v:
-                os.environ[env_key] = v
-    return nodes_resolved
-
-
-def _refuse_multinode_partition_shape(nodes: int, mode: str) -> None:
-    """Warn that a multi-node session records no partition shape; exit 2 when a mode was asserted."""
-    # Unconditional: the misleading record is produced by observing at all, not by asking for a mode.
-    print(
-        f"WARN: this session has --nodes {nodes}, and a compute-partition shape "
-        f"describes one card. The benchmark node's topology cannot be read from here, "
-        f"so no shape is recorded for this session.",
-        file=sys.stderr,
-    )
-    if mode:
-        print(
-            f"ERROR: --compute-partition-mode {mode} cannot be checked on a "
-            f"--nodes {nodes} session: the assertion is about the benchmark node's "
-            f"card, which this process cannot read. An unverifiable assertion is not "
-            f"a satisfied one. Drop the flag to run multi-node.",
-            file=sys.stderr,
-        )
-        sys.exit(2)

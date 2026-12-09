@@ -139,12 +139,20 @@ class TestResolveDevice:
         assert mod._resolve_device("2,3") == "cuda:2"
 
     def test_visible_env_maps_physical_to_local_index(self, monkeypatch):
+        monkeypatch.delenv("ROCR_VISIBLE_DEVICES", raising=False)
         monkeypatch.delenv("HIP_VISIBLE_DEVICES", raising=False)
         monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "4,5,6")
         # physical id 6 is the 3rd visible device -> local torch index 2
         assert mod._resolve_device("6") == "cuda:2"
 
+    def test_a_hip_mask_inside_a_rocr_mask_maps_through_both(self, monkeypatch):
+        monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
+        monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "4,5")
+        monkeypatch.setenv("HIP_VISIBLE_DEVICES", "0,1")
+        assert mod._resolve_device("5") == "cuda:1"
+
     def test_assigned_card_not_visible_falls_back(self, monkeypatch):
+        monkeypatch.delenv("ROCR_VISIBLE_DEVICES", raising=False)
         monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
         monkeypatch.setenv("HIP_VISIBLE_DEVICES", "0,1")
         assert mod._resolve_device("7") == "cuda"

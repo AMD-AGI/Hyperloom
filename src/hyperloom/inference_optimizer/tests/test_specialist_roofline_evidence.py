@@ -22,17 +22,6 @@ from hyperloom.orchestrator.prompts.roofline_evidence_section import roofline_ev
 from hyperloom.orchestrator.prompts.specialist_prompt_builder import build_specialist_prompts
 
 
-_ADD_NORM_FINDING = {
-    "kind": "add_norm",
-    "operation": "Unfused Add + RMSNorm in `DecoderLayer`",
-    "projected_e2e_pct": 2.4,
-    "members": [
-        {"kernel_names": ["add_kernel"], "kernel_launcher_path": "modeling.py(88): forward"},
-        {"kernel_names": ["rmsnorm_kernel"], "kernel_launcher_path": ""},
-    ],
-}
-
-
 def _make_coord(tmp_path: Path, *, state: SharedState) -> Coordinator:
     c = Coordinator.__new__(Coordinator)
     c.session_dir = tmp_path
@@ -44,16 +33,19 @@ def _make_coord(tmp_path: Path, *, state: SharedState) -> Coordinator:
 @pytest.mark.asyncio
 async def test_warm_specialist_params_injects_roofline_evidence(tmp_path):
     """``warm_specialist_params`` mirrors ``last_trace_analyze`` into ``params['roofline_evidence']``."""
-    analysis_path = tmp_path / "analysis.md"
-    analysis_path.write_text(
-        "## Executive Summary\n"
-        "| Metric | Value |\n"
-        "|--------|-------|\n"
-        "| Compute % | 32.1% |\n"
-        "| Idle % | 17.5% |\n"
-        "| Exposed Communication % | 41.8% |\n"
-        "| Top Bottleneck Category | rccl_AllReduce (41.8%) |\n",
-        encoding="utf-8",
+    analysis_path = tmp_path / "digest.md"
+    analysis_path.write_text("## Executive Summary\n", encoding="utf-8")
+    timeline = {
+        "span_ms": 100.0,
+        "compute_ms": 32.1,
+        "idle_ms": 17.5,
+        "exposed_comm_ms": 41.8,
+        "exposed_memcpy_ms": 0.0,
+    }
+    (tmp_path / "trace_digest.json").write_text(json.dumps({"timeline": timeline}), encoding="utf-8")
+    header = "phase,kernel,label,module,op,shapes,count,time_ms,percent,category,not_rewritable,tflops,tbps,bound,"
+    (tmp_path / "ops.csv").write_text(
+        header + "efficiency_percent\ndecode,ar,ncclAllReduce,,,[],8,41.8,41.8,Communication,,,,,\n", encoding="utf-8"
     )
 
     state = SharedState(
@@ -80,7 +72,6 @@ async def test_warm_specialist_params_injects_roofline_evidence(tmp_path):
                     for i in range(2, 11)
                 ],
             ],
-            "fusion_findings": [_ADD_NORM_FINDING],
         },
     )
 
@@ -94,11 +85,10 @@ async def test_warm_specialist_params_injects_roofline_evidence(tmp_path):
     assert ev["roofline_snapshot_id"] == 3
     assert len(ev["hot_kernels_top15"]) == 10
     assert ev["hot_kernels_top15"][0]["kernel_id"] == "k1"
-    assert ev["fusion_findings"] == [_ADD_NORM_FINDING]
     assert ev["executive_summary"]["compute_pct"] == pytest.approx(32.1, rel=0.01)
     assert ev["executive_summary"]["idle_pct"] == pytest.approx(17.5, rel=0.01)
     assert ev["executive_summary"]["comm_pct"] == pytest.approx(41.8, rel=0.01)
-    assert ev["executive_summary"]["top_bottleneck"] == "rccl_AllReduce"
+    assert ev["executive_summary"]["top_bottleneck"] == "Communication"
 
 
 @pytest.mark.asyncio
@@ -219,14 +209,6 @@ def test_section_renders_executive_summary_and_hot_kernels():
     assert "/sd/.../analysis.md" in text
 
 
-def test_section_renders_fusion_findings_only_when_tracelens_reported_some():
-    section = roofline_evidence_section(_make_inp({"fusion_findings": [_ADD_NORM_FINDING]}))
-    assert "| add_norm | Unfused Add + RMSNorm in `DecoderLayer` | 2.40% | modeling.py(88): forward |" in section
-
-    section = roofline_evidence_section(_make_inp({"fusion_findings": [], "roofline_snapshot_id": 1}))
-    assert not any("Kernel fusion opportunities" in row for row in section)
-
-
 def test_section_renders_none_when_evidence_empty():
     inp = _make_inp({})
     section = roofline_evidence_section(inp)
@@ -245,13 +227,10 @@ def test_section_promises_no_snapshot_of_a_framework_that_runs_under_no_torch_pr
         assert "auto-enqueues" in text and "no torch profiler" not in text
 
 
-@pytest.mark.parametrize(
-    ("report", "label"),
-    [("/sd/analysis.md", "Full analysis.md path"), ("/sd/analysis.json", "Full TraceLens report path")],
-)
-def test_section_labels_the_report_by_its_format(report, label):
-    section = roofline_evidence_section(_make_inp({"analysis_md_path": report}))
-    assert f"**{label}:** `{report}`" in section
+def test_section_names_the_digest_and_the_raw_trace_to_fall_back_to():
+    section = roofline_evidence_section(_make_inp({"analysis_md_path": "/sd/digest.md"}))
+    assert "**Trace digest path:** `/sd/digest.md`" in section
+    assert "raw trace" in section[-1]
 
 
 def test_build_specialist_prompts_inserts_section_between_kb_and_recipe():
@@ -268,43 +247,3 @@ def test_build_specialist_prompts_inserts_section_between_kb_and_recipe():
     roof_idx = user.index("## 4a. ROOFLINE EVIDENCE")
     recipe_idx = user.index("## 5. WARM-START RECIPE SUMMARY")
     assert kb_idx < roof_idx < recipe_idx
-
-
-@pytest.mark.asyncio
-async def test_recorded_system_findings_reach_the_coordinator_digest_and_the_specialist_section(tmp_path):
-    """A finding whose table TraceLens could not read back has no share row; it is listed, not a crash."""
-    comm = {
-        "operation": "Exposed Collective Communication",
-        "node": None,
-        "members": [{"metric": "Exposed Communication %", "value": 60.72, "unit": "%"}],
-        "impact": None,
-        "resolution": "Overlap the all-gather with compute.",
-        "priority": 1,
-    }
-    off_contract = {"operation": "H2D memcpy hygiene check", "node": None, "members": [], "priority": 2}
-    analysis_md = tmp_path / "analysis.md"
-    analysis_md.write_text("# Executive Summary\n", encoding="utf-8")
-    (tmp_path / "analysis.json").write_text(
-        json.dumps({"system_optimizations": [comm, off_contract]}), encoding="utf-8"
-    )
-    state = SharedState()
-    state.record_trace_analyze(
-        {"trace_input": str(tmp_path / "trace.json")},
-        {"hot_kernels": [], "trace_report_path": str(analysis_md), "trace_health_warnings": []},
-    )
-    lines = [
-        "P1 Exposed Collective Communication  Exposed Communication %: 60.72%",
-        "P2 H2D memcpy hygiene check  share: n/a",
-    ]
-
-    digest = state.to_prompt_summary()
-    assert all(f"  {line}" in digest for line in lines)
-
-    params: dict[str, Any] = {"domain": "serving_specialist"}
-    await _make_coord(tmp_path, state=state).specialist_dispatch.warm_specialist_params(params)
-    section = roofline_evidence_section(_make_inp(params["roofline_evidence"]))
-    assert all(f"- {line}" in section for line in lines)
-
-    state.last_trace_analyze["system_findings"] = []
-    assert "system_findings:" not in state.to_prompt_summary()
-    assert not any("System bottlenecks" in row for row in roofline_evidence_section(_make_inp({"system_findings": []})))

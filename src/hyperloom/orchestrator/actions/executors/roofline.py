@@ -8,26 +8,21 @@ from __future__ import annotations
 import asyncio
 import functools
 import logging
-import os
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 from hyperloom.common.provenance import detect_kineto_backend
-from hyperloom.common.tracelens_report import analysis_json_path
 from hyperloom_common.timeutil import now_iso
+from hyperloom.inference_optimizer.framework_registry import session_framework
 from ...phases.machine_state import LifecycleMark, record_lifecycle_event
 from ...loop.sub_agent_runner import RunnerContext
 from ...state.analysis_failures import remember_roofline_failure
 from hyperloom.inference_optimizer.trace.task_progress import report_progress
-from hyperloom.orchestrator.trace_analysis import pd_node_traces
-from ._multi_node_env import is_multi_node
-from ._pd_role_trace import ROLE_STEADY_STATE_MODE, hot_kernels, node_trace_summaries
-from .trace_analyze import PD_ROLE_TRACE_KEY
+from hyperloom.orchestrator.trace_analysis.hl_trace.digest import DEGRADING_WARNINGS
 from .profile import profile_trace_path
 from .serving._profile_evidence import (
-    drain_instrumentation,
     marker_hit_context,
     preflight_probe,
     reap_session_orphans,
@@ -38,11 +33,8 @@ from .serving._profile_evidence import (
 from ..stop_attribution import ORCHESTRATOR_CANCELLED_CLASS
 from hyperloom.inference_optimizer.breakdown.recorder.event_ids import INLINE_EVENT_PARAM
 from hyperloom.inference_optimizer.breakdown.recorder.roofline_event import (
-    ANALYSIS_ATTEMPT_COMPUTE_BOUND,
     ANALYSIS_ATTEMPT_INITIAL,
-    ANALYSIS_ATTEMPT_N26_RETRY,
     PRODUCER as _RECORDER_PRODUCER,
-    PROFILE_ATTEMPT_COMPUTE_BOUND,
     PROFILE_ATTEMPT_INITIAL,
     AnalysisRunOutcome,
     ProfileRunOutcome,
@@ -86,9 +78,6 @@ _TERMINAL_CAPTURE_REASONS = frozenset(
     }
 )
 
-# Env switch for the multi-node compute-bound auto re-profile (default on; set to "0" to disable).
-_AUTO_COMPUTE_BOUND_ENV = "HYPERLOOM_PROFILE_AUTO_COMPUTE_BOUND"
-
 
 def _gpu_trace_unsupported_reason(profile_result: dict[str, Any]) -> str:
     """Why this stack can never record GPU kernels, or empty when the capture merely failed this time. Demands a
@@ -109,40 +98,12 @@ def _gpu_trace_unsupported_reason(profile_result: dict[str, Any]) -> str:
     )
 
 
-def _trace_is_high_idle(ta_result: dict[str, Any]) -> bool:
-    """Whether trace_analyze flagged the profiled step as host-bound (high GPU idle), i.e. carries a ``high_gpu_idle_pct`` trace-health warning."""
-    if not isinstance(ta_result, dict):
-        return False
-    for w in ta_result.get("trace_health_warnings") or []:
-        if isinstance(w, dict) and w.get("code") == "high_gpu_idle_pct":
-            return True
-    return False
-
-
 # seconds + ``+00:00`` (canonical helper; kept importable for callers).
 _now_iso = functools.partial(now_iso, "seconds")
 
 
-# Auto-recover from TraceLens steady_state_chunk_* failures: re-issue ONCE with the first non-empty mode from the
-# warning's ``non_empty_modes``.
-_AUTO_RETRY_WARNING_CODES = frozenset(
-    {
-        "steady_state_chunk_missing",
-        # low-quality or zero-GPU-events chunk; same recovery path via ``non_empty_modes``.
-        "steady_state_chunk_low_quality",
-    }
-)
-
 # trace_analyze warnings that mark its analysis degraded; kernel work still dispatches on it, labelled.
-_DEGRADING_WARNING_CODES = frozenset(
-    {
-        "trace_quality_poor",
-        "kernel_source_unresolved",
-        "trace_split_phase_unconfirmed",
-        "trace_split_manifest_missing",
-        "gpu_arch_json_vendor_peak",
-    }
-)
+_DEGRADING_WARNING_CODES = DEGRADING_WARNINGS
 
 
 def _analysis_degraded(ta_result: dict[str, Any]) -> bool:
@@ -151,30 +112,6 @@ def _analysis_degraded(ta_result: dict[str, Any]) -> bool:
         isinstance(w, dict) and w.get("code") in _DEGRADING_WARNING_CODES
         for w in ta_result.get("trace_health_warnings") or []
     )
-
-
-def _extract_steady_state_retry_mode(
-    ta_result: dict[str, Any],
-) -> "tuple[str, dict[str, Any]] | None":
-    """Inspect a failed trace_analyze result for a steady-state recovery hint."""
-    if not isinstance(ta_result, dict):
-        return None
-    warnings = ta_result.get("trace_health_warnings") or []
-    if not isinstance(warnings, list):
-        return None
-    for w in warnings:
-        if not isinstance(w, dict):
-            continue
-        if w.get("code") not in _AUTO_RETRY_WARNING_CODES:
-            continue
-        # Splitter-accepted alternates (non_empty_modes / available_modes).
-        modes = w.get("non_empty_modes") or w.get("available_modes") or []
-        if not isinstance(modes, list):
-            continue
-        for candidate in modes:
-            if isinstance(candidate, str) and candidate.strip():
-                return candidate.strip(), w
-    return None
 
 
 def _fail(
@@ -205,7 +142,7 @@ def _fail(
                 "error_class",
                 "main_trace_path",
                 "trace_files",
-                "analysis_md_path",
+                "trace_report_path",
                 "hot_kernels",
             )
             if k in sub_result
@@ -279,11 +216,10 @@ class _RunEnd:
 
 @dataclass(frozen=True)
 class _AnalysisAttempt:
-    """Which trace-analysis attempt a run is: its reported label, recorded reason and failure-message context."""
+    """Which trace-analysis attempt a run is: its reported label and recorded reason."""
 
     label: str
     attempt_reason: str
-    context: str = ""
 
 
 @dataclass(frozen=True)
@@ -301,29 +237,6 @@ class _AnalysedProfile:
 
     profile: _ProfileOutcome
     analysis: _AnalysisOutcome
-
-
-@dataclass(frozen=True)
-class _ProfileArm:
-    """The configuration every profile attempt of one action runs under.
-
-    Fixed for the whole action: roofline profiles the arm it was handed. Re-booting eager after a capture crash would
-    produce a trace of a configuration nobody asked to measure, and choosing a configuration is enablement's job.
-    ``HYPERLOOM_PROFILE_DISABLE_CUDA_GRAPH`` stays as an operator override, read once per action.
-    """
-
-    framework: str
-    env_disable_cuda_graph: str
-
-    @classmethod
-    def resolve(cls, framework: str) -> _ProfileArm:
-        """Read the operator override for an action profiling ``framework``."""
-        return cls(framework, os.environ.get("HYPERLOOM_PROFILE_DISABLE_CUDA_GRAPH", "").strip())
-
-    @property
-    def disable_cuda_graph(self) -> bool:
-        """bool: Whether the override turns graph capture off."""
-        return self.env_disable_cuda_graph.lower() in {"1", "true", "yes", "on"}
 
 
 @dataclass(frozen=True)
@@ -357,8 +270,8 @@ _UNUSABLE_TRACES: tuple[tuple[Callable[[dict[str, Any], str], bool], str, str, s
         lambda result, trace: result.get("profile_trace_selection_reason") == "capture_only_fallback",
         "profile_capture_only",
         "capture_only",
-        "profile produced only CUDA-graph capture sidecars under capture_traces/ (no annotated steady-state trace); "
-        "the steady-state splitter cannot use these",
+        "profile produced only CUDA-graph capture sidecars under capture_traces/ (no annotated serving trace); "
+        "the trace digest cannot use these",
     ),
     (
         lambda result, trace: bool((result.get("trace_health") or {}).get("zero_ops")),
@@ -408,27 +321,20 @@ async def _end_profile_run(
     recorder: Any,
     run_index: int,
     session_dir: Path,
-    arm: _ProfileArm,
     end: _RunEnd,
 ) -> None:
-    """Row one profile attempt with the process and patch state it left behind."""
-    from .profile import profile_executor
-
+    """Row one profile attempt with the process state it left behind."""
     if recorder is None:
         return
     recorder.end_profile_run(
         run_index,
         ProfileRunOutcome(
             status=end.status,
-            disable_cuda_graph=arm.disable_cuda_graph,
             profile_result=end.result,
             failure=end.failure,
             # Probed on every attempt, not only the failed ones: the run this is meant to catch is the one that reports
             # success.
             server_liveness=await asyncio.to_thread(server_liveness_probe, session_dir, recorder.task_id),
-            # Drained per attempt, so every attempt carries which patchers ran and what they returned -- including the
-            # attempts that raised, where no result dict exists to carry it.
-            instrumentation=drain_instrumentation(profile_executor),
         ),
     )
 
@@ -437,7 +343,6 @@ async def _adopt_profile(
     recorder: Any,
     run_index: int,
     session_dir: Path,
-    arm: _ProfileArm,
     profiled: _ProfileOutcome,
 ) -> _ProfileOutcome:
     """Row the profile whose trace the action carries forward, and adopt it."""
@@ -450,7 +355,7 @@ async def _adopt_profile(
             profiled.trace_path,
         )
     status = "recovered" if recovered else "succeeded"
-    await _end_profile_run(recorder, run_index, session_dir, arm, _RunEnd(status, result))
+    await _end_profile_run(recorder, run_index, session_dir, _RunEnd(status, result))
     if recorder is not None:
         recorder.adopt_profile_run(run_index=run_index, profile_result=result, recovered=recovered, params=params)
     return profiled
@@ -460,7 +365,7 @@ async def _fail_on_capture(
     recorder: Any,
     task: Any,
     session_dir: Path,
-    arm: _ProfileArm,
+    framework: str,
     unusable: _Unusable,
 ) -> dict[str, Any] | None:
     """Fail on a classified cuda-graph capture failure, leaving its evidence on disk; ``None`` when there is none.
@@ -472,10 +377,8 @@ async def _fail_on_capture(
     """
     from .benchmark_run.bringup import _classify_cuda_graph_capture_failure
 
-    # With capture already off, a marker in the log tail says nothing about this run -- the tail can span an earlier
-    # boot -- and "does not re-profile with graph capture disabled" would be nonsense to read on such a run.
     sources = unusable.evidence
-    if arm.disable_cuda_graph or not sources:
+    if not sources:
         return None
     category, marker = _classify_cuda_graph_capture_failure(*sources.values())
     if not category:
@@ -490,9 +393,7 @@ async def _fail_on_capture(
             "task_id": task_id,
             "recorded_at_iso": _now_iso(),
             "config": {
-                "framework": arm.framework,
-                "disable_cuda_graph": arm.disable_cuda_graph,
-                "env_disable_cuda_graph": arm.env_disable_cuda_graph,
+                "framework": framework,
                 "extra_server_args": params.get("extra_server_args"),
                 "workload": {k: params.get(k) for k in _CAPTURE_DIAGNOSIS_WORKLOAD_KEYS if k in params},
             },
@@ -509,65 +410,6 @@ async def _fail_on_capture(
     return _fail(recorder, f"profile_cuda_graph_capture_{category}", message, unusable.result)
 
 
-async def _compute_bound_profile(
-    recorder: Any, session_dir: Path, arm: _ProfileArm, cb_ctx: RunnerContext
-) -> tuple[int, Any]:
-    """Run and row the compute-bound profile; return its run index and what the profiler returned.
-
-    Rowed before anything raises out of here: the fail-soft handler only narrates the outcome, and an attempt the
-    event never rows is an attempt ``attempt_count`` does not count.
-    """
-    from .profile import profile_executor
-
-    run_index = recorder.begin_profile_run(attempt_reason=PROFILE_ATTEMPT_COMPUTE_BOUND) if recorder is not None else 0
-    try:
-        cb_profile = await _reported("profile_compute_bound", lambda: profile_executor(cb_ctx))
-    except Exception as exc:
-        message = f"compute-bound re-profile raised: {exc!r}"
-        failure = {"stage": "profile", "error_class": type(exc).__name__, "message": message}
-        await _end_profile_run(recorder, run_index, session_dir, arm, _RunEnd("failed", failure=failure))
-        raise
-    result = cb_profile if isinstance(cb_profile, dict) else None
-    if profile_trace_path(cb_profile):
-        await _end_profile_run(recorder, run_index, session_dir, arm, _RunEnd("succeeded", result))
-    else:
-        message = "compute-bound re-profile produced no trace path"
-        failure = {"stage": "profile_no_trace", "error_class": "no_trace", "message": message}
-        await _end_profile_run(recorder, run_index, session_dir, arm, _RunEnd("failed", result, failure))
-    return run_index, cb_profile
-
-
-async def _compute_bound_analysis(recorder: Any, session_dir: Path, payload: dict[str, Any]) -> _AnalysisOutcome | None:
-    """Run and row the compute-bound re-analysis; return it when it succeeded, else ``None``.
-
-    Rowed before anything raises out of here, for the same reason as the re-profile.
-    """
-    from .trace_analyze import trace_analyze_handler
-
-    run_index = (
-        recorder.begin_analysis_run(attempt_reason=ANALYSIS_ATTEMPT_COMPUTE_BOUND) if recorder is not None else 0
-    )
-    try:
-        result = await _reported(
-            "trace_analyze_compute_bound", lambda: trace_analyze_handler(payload, session_dir=session_dir)
-        )
-    except Exception as exc:
-        message = f"compute-bound re-analysis raised: {exc!r}"
-        failure = {"stage": "trace_analyze", "error_class": type(exc).__name__, "message": message}
-        _end_analysis_run(recorder, run_index, payload, _RunEnd("failed", failure=failure))
-        raise
-    if isinstance(result, dict) and result.get("status") == "ok":
-        _end_analysis_run(recorder, run_index, payload, _RunEnd("succeeded", result))
-        return _AnalysisOutcome(payload=payload, result=result, run_index=run_index)
-    if isinstance(result, dict):
-        message, row_result = str(result.get("error") or "compute-bound re-analysis failed"), result
-    else:
-        message, row_result = f"non-dict result: {type(result).__name__}", None
-    failure = {"stage": "trace_analyze", "error_class": "compute_bound_reanalyze", "message": message}
-    _end_analysis_run(recorder, run_index, payload, _RunEnd("failed", row_result, failure))
-    return None
-
-
 def _end_analysis_run(recorder: Any, run_index: int, payload: dict[str, Any], end: _RunEnd) -> None:
     """Row one trace-analysis attempt against the request it ran."""
     if recorder is not None:
@@ -576,7 +418,6 @@ def _end_analysis_run(recorder: Any, run_index: int, payload: dict[str, Any], en
             AnalysisRunOutcome(
                 status=end.status,
                 trace_input=str(payload["trace_input"]),
-                requested_steady_state_mode=str(payload.get("steady_state_mode") or ""),
                 ta_result=end.result,
                 failure=end.failure,
             ),
@@ -598,76 +439,26 @@ async def _preflight(recorder: Any, session_dir: Path) -> None:
         )
 
 
-def _analysis_payload(task_params: dict[str, Any], *, trace_path: str, framework: str) -> dict[str, Any]:
+def _analysis_payload(task_params: dict[str, Any], *, trace_path: str) -> dict[str, Any]:
     """Build the trace_analyze request for the adopted trace.
 
     The arm is named explicitly so neither the snapshot's ceiling precision nor the recorded workload relies on a
-    transient current_best inference. Each roofline writes its own report so the PRELUDE baseline snapshot is never
-    overwritten: prelude keeps the default file, close_post_opt the "after" file, every other reason a rolling one.
+    transient current_best inference. The PRELUDE roofline keeps the default report file and every later one writes a
+    rolling file, so the baseline snapshot is never overwritten.
     """
     reason = str(task_params.get("reason") or "")
-    payload: dict[str, Any] = {"trace_input": str(trace_path), "framework": framework}
+    payload: dict[str, Any] = {"trace_input": str(trace_path)}
     if task_params.get("workspace_path") not in (None, ""):
         payload["workspace_path"] = task_params["workspace_path"]
     payload["roofline_arm"] = roofline_arm(reason)
-    output_name = {"prelude_initial": "", "close_post_opt": "kernel_roofline_opt.json"}.get(
-        reason, "kernel_roofline_current.json"
-    )
-    if output_name:
-        payload["roofline_output_name"] = output_name
+    if reason != "prelude_initial":
+        payload["roofline_output_name"] = "kernel_roofline_current.json"
     return payload
 
 
-def _pd_main_role(profiled: _ProfileOutcome) -> str:
-    """The PD role whose trace the profile adopted as its main trace, or '' outside a PD cluster."""
-    role_traces = profiled.result.get("role_traces")
-    if not isinstance(role_traces, dict):
-        return ""
-    return next((role for role, path in role_traces.items() if path and path == profiled.trace_path), "")
-
-
-def _pd_multi_trace_input(profile_result: dict[str, Any]) -> dict[str, Any] | None:
-    """The multi-trace analysis input of a PD profile with decode nodes and two or more nodes in all, else ``None``."""
-    node_traces = profile_result.get("role_node_traces")
-    if not isinstance(node_traces, dict) or not node_traces.get("decode"):
-        return None
-    if sum(len(paths or []) for paths in node_traces.values()) < 2:
-        return None
-    return {"role_node_traces": node_traces}
-
-
-def _pd_node_summaries(profile_result: dict[str, Any], main_role: str, analysis: _AnalysisOutcome) -> dict[str, Any]:
-    """Each PD node's top kernels from the analysis's ``analysis.json``, the focus node carrying its warning codes.
-
-    A multi-trace analysis, one that built PD jobs, names its nodes ``<role>_<n>``; a single-trace analysis is
-    summarised under ``main_role``.
-    """
-    report = str(analysis.result.get("trace_report_path") or "")
-    if not report:
-        return {}
-    selection = (analysis.result.get("analysis_meta") or {}).get("selection") or {}
-    pd_input = analysis.payload.get("pd_node_traces") if selection.get("pd_jobs") else None
-    if pd_input:
-        node_traces = pd_node_traces(pd_input.get("role_node_traces") or {})
-    else:
-        node_traces = {main_role: str((profile_result.get("role_traces") or {}).get(main_role) or "")}
-    warnings = [
-        w
-        for w in analysis.result.get("trace_health_warnings") or []
-        if isinstance(w, dict) and w.get("code") and w.get("severity") != "info"
-    ]
-    return node_trace_summaries(analysis_json_path(report), node_traces, warnings)
-
-
-def _record_pd_compute_bound_skip(recorder: Any) -> None:
-    """Record that a node-list PD session skips the compute-bound re-profile, which cannot drop its frozen DP flags."""
-    log.info("roofline: node-list PD session; the compute-bound re-profile is skipped (frozen DP attention stays)")
-    if recorder is not None:
-        recorder.record_compute_bound_reprofile(
-            attempted=False,
-            adopted=False,
-            reason="node-list PD session: the frozen launch keeps its DP attention",
-        )
+def hot_kernels(ta_result: dict[str, Any]) -> list[Any]:
+    """The hot kernels an analysis surfaced."""
+    return ta_result.get("hot_kernels_top15") or ta_result.get("hot_kernels") or []
 
 
 def _flag_attribution_degraded(ta_result: dict[str, Any], profile_result: dict[str, Any]) -> bool:
@@ -687,7 +478,7 @@ def _flag_attribution_degraded(ta_result: dict[str, Any], profile_result: dict[s
             "has no execute_*/user_annotation events, so per-kernel "
             "device time is folded into hipGraphLaunch wrappers under "
             "cuda-graph capture (#431). Re-profile without capture (append "
-            "--disable-cuda-graph to EXTRA_SGLANG_ARGS, or "
+            "--disable-decode-cuda-graph --disable-prefill-cuda-graph to EXTRA_SGLANG_ARGS, or "
             "--compilation-config.cudagraph_mode NONE to EXTRA_VLLM_ARGS) so "
             "per-step annotations fire, or enable a capture-fold fallback over capture_traces/."
         ),
@@ -695,20 +486,6 @@ def _flag_attribution_degraded(ta_result: dict[str, Any], profile_result: dict[s
     }
     ta_result["trace_health_warnings"] = [*(ta_result.get("trace_health_warnings") or []), warning]
     return True
-
-
-def _wants_compute_bound_reprofile(ta_result: dict[str, Any]) -> bool:
-    """Whether an analysis is the multi-node host-bound shape a compute-bound re-profile exists for.
-
-    A host-bound (high-idle) trace under PD-disagg + DP yields zero kernel candidates because the per-rank per-step
-    batch is tiny.
-    """
-    return (
-        not hot_kernels(ta_result)
-        and is_multi_node()
-        and os.environ.get(_AUTO_COMPUTE_BOUND_ENV, "1").strip() != "0"
-        and _trace_is_high_idle(ta_result)
-    )
 
 
 class RooflineExecutor:
@@ -777,51 +554,37 @@ class RooflineExecutor:
         """Run the roofline action for the given context."""
         session_dir = Path(ctx.extra["session_dir"])
         started = time.monotonic()
-        self._record_lifecycle(session_dir, status="START", detail="auto-roofline: profile + TraceLens")
-        arm = _ProfileArm.resolve(self._resolve_framework(ctx))
+        self._record_lifecycle(session_dir, status="START", detail="auto-roofline: profile + trace digest")
+        framework = self._resolve_framework(ctx)
         if recorder is not None:
             recorder.begin()
         await _preflight(recorder, session_dir)
 
-        profiled = await self._profile_until_usable(ctx, recorder, arm)
+        profiled = await self._profile_until_usable(ctx, recorder, framework)
         if not isinstance(profiled, _ProfileOutcome):
             return profiled
         self._record_profile_findings(profiled)
-        payload = _analysis_payload(ctx.task.params or {}, trace_path=profiled.trace_path, framework=arm.framework)
-        main_role = _pd_main_role(profiled)
-        if main_role:
-            payload.setdefault("steady_state_mode", ROLE_STEADY_STATE_MODE[main_role])
-            payload[PD_ROLE_TRACE_KEY] = True
-            pd_input = _pd_multi_trace_input(profiled.result)
-            if pd_input:
-                payload["pd_node_traces"] = pd_input
+        payload = _analysis_payload(ctx.task.params or {}, trace_path=profiled.trace_path)
 
         analysis = await self._analyze(ctx, recorder, payload)
         if not isinstance(analysis, _AnalysisOutcome):
             return analysis
-        if main_role:
-            self.shared_state.last_trace_analyze_by_role = _pd_node_summaries(profiled.result, main_role, analysis)
         attribution_degraded = _flag_attribution_degraded(analysis.result, profiled.result)
         analysed = _AnalysedProfile(profiled, analysis)
-        if _wants_compute_bound_reprofile(analysis.result):
-            if main_role:
-                _record_pd_compute_bound_skip(recorder)
-            else:
-                analysed = await self._compute_bound_reprofile(ctx, recorder, arm, analysis) or analysed
         return self._conclude(ctx, recorder, analysed, attribution_degraded=attribution_degraded, started=started)
 
     async def _profile_until_usable(
-        self, ctx: RunnerContext, recorder: Any, arm: _ProfileArm
+        self, ctx: RunnerContext, recorder: Any, framework: str
     ) -> _ProfileOutcome | dict[str, Any]:
         """Profile once and adopt its trace, or return the failure result.
 
         A failed profile is not re-run: the same configuration fails the same way, and the session degrades instead.
         """
-        from .profile import PROFILE_TRACE_NOT_SHARED, profile_executor
+        from .profile import profile_executor
 
         session_dir = Path(ctx.extra["session_dir"])
         run = recorder.begin_profile_run(attempt_reason=PROFILE_ATTEMPT_INITIAL) if recorder is not None else 0
-        profile_ctx = self._wrap_profile_ctx(ctx, disable_cuda_graph=arm.disable_cuda_graph, framework=arm.framework)
+        profile_ctx = self._wrap_profile_ctx(ctx)
         returned: Any = None
         try:
             returned = await _reported("profile", lambda: profile_executor(profile_ctx))
@@ -832,13 +595,11 @@ class RooflineExecutor:
             unusable = _classify_profile(returned)
         if unusable is None:
             return await _adopt_profile(
-                recorder, run, session_dir, arm, _ProfileOutcome.of(returned, dict(profile_ctx.task.params or {}))
+                recorder, run, session_dir, _ProfileOutcome.of(returned, dict(profile_ctx.task.params or {}))
             )
         log.warning("roofline profile failed (%s): %s", unusable.error_class, unusable.message)
-        if unusable.error_class == PROFILE_TRACE_NOT_SHARED and not self.shared_state.gpu_trace_unsupported_reason:
-            self.shared_state.gpu_trace_unsupported_reason = unusable.message
-        await _end_profile_run(recorder, run, session_dir, arm, _RunEnd("failed", unusable.result, unusable.failure))
-        captured = await _fail_on_capture(recorder, ctx.task, session_dir, arm, unusable)
+        await _end_profile_run(recorder, run, session_dir, _RunEnd("failed", unusable.result, unusable.failure))
+        captured = await _fail_on_capture(recorder, ctx.task, session_dir, framework, unusable)
         if captured is not None:
             return captured
         return _fail(recorder, unusable.stage, unusable.message, returned)
@@ -877,66 +638,13 @@ class RooflineExecutor:
     async def _analyze(
         self, ctx: RunnerContext, recorder: Any, payload: dict[str, Any]
     ) -> _AnalysisOutcome | dict[str, Any]:
-        """Analyse the adopted trace, re-splitting it once when TraceLens names a usable steady-state mode (N26).
-
-        Returns the analysis the action concludes from, or the failure result.
-        """
+        """Analyse the adopted trace; return the analysis the action concludes from, or the failure result."""
         analysis = await self._trace_analyze_once(
             ctx, recorder, payload, _AnalysisAttempt("trace_analyze", ANALYSIS_ATTEMPT_INITIAL)
         )
         if isinstance(analysis, _AnalysisOutcome) and analysis.result.get("status") != "ok":
-            hint = _extract_steady_state_retry_mode(analysis.result)
-            if hint is not None:
-                analysis = await self._n26_retry(ctx, recorder, payload, *hint)
-        if isinstance(analysis, _AnalysisOutcome) and analysis.result.get("status") != "ok":
             error = str(analysis.result.get("error") or "trace_analyze sub-step failed")
             return _fail(recorder, "trace_analyze", error, analysis.result)
-        return analysis
-
-    async def _n26_retry(
-        self,
-        ctx: RunnerContext,
-        recorder: Any,
-        payload: dict[str, Any],
-        retry_mode: str,
-        source_warning: dict[str, Any],
-    ) -> _AnalysisOutcome | dict[str, Any]:
-        """Re-split the same trace with the mode the recovery warning names and analyse it once (no re-benchmark)."""
-        from_mode = source_warning.get("requested_mode") or "mixed"
-        busy_ratio = source_warning.get("busy_ratio")
-        threshold = source_warning.get("threshold")
-        warning_code = source_warning.get("code", "")
-        log.warning(
-            "roofline: N26 auto-retry — adjusting steady-state window "
-            "(mode %s -> %s%s); re-analyzing same trace without re-benchmarking. "
-            "This is a self-healing step, NOT a failure — monitoring should "
-            "expect a brief pause here.",
-            from_mode,
-            retry_mode,
-            (
-                f", busy_ratio={busy_ratio * 100:.2f}% < threshold={threshold * 100:.0f}%"
-                if busy_ratio is not None and threshold is not None
-                else (f", warning={warning_code}" if warning_code else "")
-            ),
-        )
-        retry_payload = {**payload, "steady_state_mode": retry_mode}
-        attempt = _AnalysisAttempt(
-            "trace_analyze_n26_retry", ANALYSIS_ATTEMPT_N26_RETRY, context=f" on N26 auto-retry (mode={retry_mode})"
-        )
-        analysis = await self._trace_analyze_once(ctx, recorder, retry_payload, attempt)
-        if isinstance(analysis, _AnalysisOutcome):
-            status = analysis.result.get("status")
-            log.log(
-                logging.INFO if status == "ok" else logging.ERROR,
-                "roofline: N26 auto-retry completed (mode %s -> %s, status=%s).",
-                from_mode,
-                retry_mode,
-                status,
-            )
-            analysis.result.setdefault(
-                "n26_auto_retry",
-                {"applied": True, "from_mode": from_mode, "to_mode": retry_mode, "source_warning_code": warning_code},
-            )
         return analysis
 
     async def _trace_analyze_once(
@@ -946,10 +654,7 @@ class RooflineExecutor:
         payload: dict[str, Any],
         attempt: _AnalysisAttempt,
     ) -> _AnalysisOutcome | dict[str, Any]:
-        """Run and row one trace analysis; return it, or the failure result when the handler produced no result.
-
-        ``attempt.context`` names the attempt in the failure message.
-        """
+        """Run and row one trace analysis; return it, or the failure result when the handler produced no result."""
         from .trace_analyze import trace_analyze_handler
 
         session_dir = Path(ctx.extra["session_dir"])
@@ -957,8 +662,8 @@ class RooflineExecutor:
         try:
             result = await _reported(attempt.label, lambda: trace_analyze_handler(payload, session_dir=session_dir))
         except Exception as exc:  # isolation boundary: one trace analysis run
-            log.warning("roofline: trace_analyze_handler raised%s", attempt.context, exc_info=True)
-            error_class, message = type(exc).__name__, f"trace_analyze_handler raised{attempt.context}: {exc!r}"
+            log.warning("roofline: trace_analyze_handler raised", exc_info=True)
+            error_class, message = type(exc).__name__, f"trace_analyze_handler raised: {exc!r}"
         else:
             if isinstance(result, dict):
                 ok = result.get("status") == "ok"
@@ -971,63 +676,11 @@ class RooflineExecutor:
                 _end_analysis_run(recorder, run_index, payload, end)
                 return _AnalysisOutcome(payload=payload, result=result, run_index=run_index)
             error_class = "bad_return"
-            message = f"trace_analyze_handler returned non-dict{attempt.context}: {type(result).__name__}"
+            message = f"trace_analyze_handler returned non-dict: {type(result).__name__}"
         log.error("roofline: %s", message)
         failure = {"stage": "trace_analyze", "error_class": error_class, "message": message}
         _end_analysis_run(recorder, run_index, payload, _RunEnd("failed", failure=failure))
         return _fail(recorder, "trace_analyze", message)
-
-    async def _compute_bound_reprofile(
-        self, ctx: RunnerContext, recorder: Any, arm: _ProfileArm, analysis: _AnalysisOutcome
-    ) -> _AnalysedProfile | None:
-        """Re-profile a host-bound trace once with DP attention stripped; return the pair to adopt, or ``None``.
-
-        A re-profile or re-analysis that returns a failure leaves the original analysis standing; one that raises does
-        not, and the action crashes with its attempt rows already written.
-        """
-        from .serving._multi_node_server_lifecycle import _COMPUTE_BOUND_PROFILE_ENV, _scoped_env
-
-        log.info(
-            "roofline: host-bound trace (0 hot kernels + high GPU idle); "
-            "attempting one compute-bound re-profile (DP-attention stripped)"
-        )
-        with _scoped_env({_COMPUTE_BOUND_PROFILE_ENV: "1"}):
-            adopted, outcome = await self._compute_bound_attempt(ctx, recorder, arm, analysis.payload)
-        if recorder is not None:
-            recorder.record_compute_bound_reprofile(attempted=True, adopted=adopted is not None, reason=outcome)
-        return adopted
-
-    async def _compute_bound_attempt(
-        self, ctx: RunnerContext, recorder: Any, arm: _ProfileArm, payload: dict[str, Any]
-    ) -> tuple[_AnalysedProfile | None, str]:
-        """Profile and analyse once under the compute-bound override; return the pair to adopt and why."""
-        session_dir = Path(ctx.extra["session_dir"])
-        cb_ctx = self._wrap_profile_ctx(ctx, disable_cuda_graph=arm.disable_cuda_graph, framework=arm.framework)
-        profile_run, cb_profile = await _compute_bound_profile(recorder, session_dir, arm, cb_ctx)
-        cb_trace = profile_trace_path(cb_profile)
-        if not cb_trace:
-            return None, "re-profile produced no usable trace"
-        cb_payload = {
-            "trace_input": cb_trace,
-            "framework": payload["framework"],
-            **{key: payload[key] for key in ("roofline_arm", "roofline_output_name") if key in payload},
-        }
-        analysis = await _compute_bound_analysis(recorder, session_dir, cb_payload)
-        if analysis is None:
-            return None, "re-profile produced no usable trace"
-        cb_hot = hot_kernels(analysis.result)
-        if not cb_hot:
-            log.info("roofline: compute-bound re-profile still host-bound / no hot kernels; keeping original result")
-            return None, "still host-bound: re-analysis surfaced no hot kernels"
-        log.info(
-            "roofline: compute-bound re-profile surfaced %d hot kernel(s); adopting it for candidate dispatch",
-            len(cb_hot),
-        )
-        params = dict(cb_ctx.task.params or {})
-        if recorder is not None:
-            recorder.adopt_profile_run(run_index=profile_run, profile_result=cb_profile, params=params)
-        profile = _ProfileOutcome(result=cb_profile, trace_path=cb_trace, warning=None, params=params)
-        return _AnalysedProfile(profile, analysis), f"adopted: surfaced {len(cb_hot)} hot kernel(s)"
 
     def _conclude(
         self,
@@ -1049,7 +702,6 @@ class RooflineExecutor:
         self.shared_state.last_profile_status = status
         self.shared_state.record_profile_workload(profile.params, arm=analysis.payload["roofline_arm"])
         self.shared_state.record_trace_analyze(analysis.payload, analysis.result)
-        self.shared_state.roofline_runtime_sec = max(self.shared_state.roofline_runtime_sec, time.monotonic() - started)
         cached = self.shared_state.last_trace_analyze or {}
         if recorder is not None:
             recorder.adopt_analysis_run(run_index=analysis.run_index, ta_result=analysis.result, trace_input=trace_path)
@@ -1111,40 +763,22 @@ class RooflineExecutor:
 
     # Helpers (instance methods so tests can subclass / monkeypatch)
     def _resolve_framework(self, ctx: RunnerContext) -> str:
-        """Resolve the active framework: task params > FRAMEWORK env > shared_state.framework."""
+        """Resolve the active framework: task params > shared_state.framework > the session's."""
         params = ctx.task.params or {}
-        fw = str(params.get("framework") or "").strip()
-        if fw:
-            return fw
-        fw = os.environ.get("FRAMEWORK", "").strip()
-        if fw:
-            return fw
-        return str(getattr(self.shared_state, "framework", "") or "").strip()
+        named = params.get("framework") or getattr(self.shared_state, "framework", "")
+        return str(named or "").strip() or session_framework()
 
     @staticmethod
-    def _wrap_profile_ctx(
-        parent_ctx: RunnerContext,
-        *,
-        disable_cuda_graph: bool = False,
-        framework: str = "",
-    ) -> RunnerContext:
+    def _wrap_profile_ctx(parent_ctx: RunnerContext) -> RunnerContext:
         """Construct a child RunnerContext for profile_executor."""
         from ...state.task_registry import Task
 
         parent_task = parent_ctx.task
-        params = dict(parent_task.params or {})
-        if disable_cuda_graph:
-            from .benchmark_run.bringup import _with_cuda_graph_disabled
-
-            params["base_extra_args"] = _with_cuda_graph_disabled(
-                str(params.get("base_extra_args") or ""),
-                framework or str(params.get("framework") or ""),
-            )
         sub_task = Task(
             task_id=f"{parent_task.task_id}-profile",
             kind="profile",
             state="running",
-            params=params,
+            params=dict(parent_task.params or {}),
             idempotency_key=f"{parent_task.idempotency_key}-profile",
             requires_lanes=list(parent_task.requires_lanes or []),
             lease_ttl_sec=parent_task.lease_ttl_sec,

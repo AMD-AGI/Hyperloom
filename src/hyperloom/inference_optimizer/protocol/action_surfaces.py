@@ -223,7 +223,7 @@ ACTION_CATALOGUE: Mapping[str, ActionMetadata] = MappingProxyType(
             lease_ttl_sec=2700,
             requires_lanes=("profile_lane",),
             description=(
-                "Coordinator-internal: lightweight roofline alternative — torch_profiler trace only, no analysis.md. "
+                "Coordinator-internal: lightweight roofline alternative — torch_profiler trace only, no trace digest. "
                 "Enqueued when ``--no-enable-roofline``; LLM-proposed delegate is denied."
             ),
         ),
@@ -268,7 +268,7 @@ ACTION_CATALOGUE: Mapping[str, ActionMetadata] = MappingProxyType(
             lease_ttl_sec=2700,
             requires_lanes=("profile_lane",),
             description=(
-                "Composite action: runs profile + trace_analyze atomically to produce a fresh TraceLens analysis.md "
+                "Composite action: runs profile + trace_analyze atomically to produce a fresh trace digest "
                 "snapshot. Required prerequisite for explore."
             ),
         ),

@@ -25,7 +25,7 @@ from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 
-from hyperloom_common.env import env_flag
+from hyperloom_common.env import env_bool
 from hyperloom_common.shared_storage import (
     SHARED_DIR_MODE,
     copy_shared_file,
@@ -106,16 +106,11 @@ PACKAGE_GLOBS: tuple[str, ...] = (
     "target_analysis/target_analysis_report.md",
     # ── coordinator DB ────────────────────────────────────────────────
     "storage/coordinator.db",
-    # ── TraceLens analysis/report family (dynamic <ts>/<tl-id> subdirs) ─
-    "kernel-agent/runs/**/tracelens/analysis.md",
-    "kernel-agent/runs/**/tracelens/tracelens_report.json",
-    "kernel-agent/runs/**/tracelens/summary.json",
-    "kernel-agent/runs/**/tracelens/priority_data.json",
-    "kernel-agent/runs/**/kernel_candidates.json",
-    "kernel-agent/runs/**/trace_input_manifest.json",
-    "kernel-agent/runs/**/tracelens/category_findings/*.md",
-    "kernel-agent/runs/**/tracelens/system_findings/*.md",
-    "kernel-agent/runs/**/tracelens/perf_report_csvs/*.csv",
+    # ── trace digests (one <ts>_<id> subdir per analysis run) ─
+    "kernel-agent/runs/trace_digest/*/digest.md",
+    "kernel-agent/runs/trace_digest/*/trace_digest.json",
+    "kernel-agent/runs/trace_digest/*/ops.csv",
+    "kernel-agent/runs/trace_digest/*/kernel_candidates.json",
     # ── an inference_suite round's run_dir: its client result, its report, the launch and config it ran, its phase
     # instants (small JSON; NOT the trace blobs) ─
     "runs/**/inferencex_result.json",
@@ -147,7 +142,7 @@ def _dest_root(session_dir: Path) -> Path:
 
 def _loose_enabled() -> bool:
     """Whether to also drop loose (unzipped) copies. Defaults to True."""
-    return env_flag(ENV_PACKAGE_LOOSE, default=True)
+    return env_bool(ENV_PACKAGE_LOOSE, default=True)
 
 
 # ``state.json`` keeps the operator's ``--extra-env`` values in plaintext because ``--resume`` re-exports them from

@@ -6,13 +6,11 @@
 from __future__ import annotations
 
 import asyncio
-import csv
 import logging as _logging
-import os
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, NamedTuple
 
-from hyperloom_common.env import env_flag
 from hyperloom.orchestrator.lever import patch_lever_kind, patch_owner_phase
 
 from ..collaborator import CoordinatorCollaborator
@@ -44,7 +42,7 @@ _ADMISSION_DROPS: tuple[tuple[str, str], ...] = (
 _MODEL_INFO_DOMAINS: frozenset[str] = frozenset({"static_recon_specialist", "speculative_decoding_specialist"})
 
 #: The ``last_trace_analyze`` lists a specialist's roofline evidence carries.
-_ROOFLINE_EVIDENCE_LISTS: tuple[str, ...] = ("hot_kernels_top15", "fusion_findings", "system_findings")
+_ROOFLINE_EVIDENCE_LISTS: tuple[str, ...] = ("hot_kernels_top15",)
 
 
 #: ``(SharedState attribute, param key, conversion)`` for the values a specialist is warmed with. The converted value
@@ -98,20 +96,6 @@ class ClassifiedFailure(NamedTuple):
 
     ftype: SpecialistFailureType
     error: str
-
-
-def _auto_retry_cap() -> int:
-    """How many infra-failure retries a specialist gets; the default when the override is not an integer."""
-    try:
-        cap = int(
-            os.environ.get(
-                "INFERENCE_OPTIMIZER_SPECIALIST_AUTO_RETRY_MAX",
-                str(SPECIALIST_AUTO_RETRY_MAX),
-            )
-        )
-    except (TypeError, ValueError):
-        cap = SPECIALIST_AUTO_RETRY_MAX
-    return cap
 
 
 def _auto_retry_key(task: "Task", next_attempt: int) -> str:
@@ -261,27 +245,16 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
         self._warm_progress(params)
 
         # Pack bottleneck signals into roofline_evidence for the specialist.
-        # Hot kernels alone are enough: a trace whose quality gate withheld
-        # analysis.md still names where device time goes.
+        # Hot kernels alone are enough: they name where device time goes.
         last_ta = getattr(state, "last_trace_analyze", None) or {}
         has_evidence = isinstance(last_ta, dict) and bool(
             last_ta.get("has_analysis_md") or last_ta.get("hot_kernels_top15")
         )
         if has_evidence and "roofline_evidence" not in params:
-            from hyperloom.inference_optimizer.roofline_snapshot import extract_workload_summary
+            from hyperloom.orchestrator.trace_analysis.hl_trace.digest import workload_summary
 
             analysis_path = str(last_ta.get("analysis_md_path") or "")
-            executive_summary: dict[str, Any] = {}
-            if analysis_path:
-                try:
-                    executive_summary = extract_workload_summary(analysis_path)
-                except (ValueError, csv.Error) as exc:
-                    log.warning(
-                        "specialist warmup: extract_workload_summary(%s) failed: %r",
-                        analysis_path,
-                        exc,
-                    )
-                    executive_summary = {}
+            executive_summary = await asyncio.to_thread(workload_summary, Path(analysis_path)) if analysis_path else {}
             params["roofline_evidence"] = {
                 "analysis_md_path": analysis_path,
                 "roofline_snapshot_id": last_ta.get("roofline_snapshot_id"),
@@ -450,8 +423,7 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
         this attempt's delegated_result + bookkeeping). Only infra failures
         (timeout / crash / stale-heartbeat / dead holder, per ``classify_specialist_failure``)
         are retried, capped at :data:`SPECIALIST_AUTO_RETRY_MAX`; the failure
-        reason is injected into the retry prompt. Disabled when
-        ``INFERENCE_OPTIMIZER_SPECIALIST_AUTO_RETRY`` is set to ``0``.
+        reason is injected into the retry prompt.
 
         Args:
             task: The specialist task whose attempt just failed.
@@ -462,9 +434,7 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
             ``True`` when a retry was scheduled (caller must skip this
             attempt's bookkeeping); ``False`` otherwise.
         """
-        if not env_flag("INFERENCE_OPTIMIZER_SPECIALIST_AUTO_RETRY", default=True):
-            return False
-        cap = _auto_retry_cap()
+        cap = SPECIALIST_AUTO_RETRY_MAX
         if cap <= 0:
             return False
         result_dict = result.result if isinstance(result.result, dict) else {}

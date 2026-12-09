@@ -67,7 +67,7 @@ def _names(target: str, gfx: str = "gfx1100") -> str:
     return f"import json\nprint(json.dumps({{'gfx': {gfx!r}, 'target': {target!r}, 'visible_gpu_agents': 1}}))\n"
 
 
-def _check(monkeypatch, card: gpu_card.GpuCard | None, *, nodes: int = 1, no_kernel: bool = False):
+def _check(monkeypatch, card: gpu_card.GpuCard | None, *, no_kernel: bool = False):
     """Run the check on a session that published ``card``; returns the parsed flags, carrying the install event."""
     if card is None:
         monkeypatch.delenv(gpu_card.SESSION_CARD_ENV, raising=False)
@@ -75,7 +75,7 @@ def _check(monkeypatch, card: gpu_card.GpuCard | None, *, nodes: int = 1, no_ker
         publish_card(monkeypatch, card)
     args = argparse.Namespace(no_kernel=no_kernel)
     _begin_install_event(args)
-    geak_target.check_geak_target(args, nodes=nodes)
+    geak_target.check_geak_target(args)
     return args
 
 
@@ -90,7 +90,7 @@ def _refused(monkeypatch, capsys, card: gpu_card.GpuCard = W7900_DS) -> str:
     _begin_install_event(args)
     publish_card(monkeypatch, card)
     with pytest.raises(SystemExit) as exc:
-        geak_target.check_geak_target(args, nodes=1)
+        geak_target.check_geak_target(args)
     assert exc.value.code == 2
     assert pending_install_event(args)["ext"]["hard_fail_step_id"] == "check_geak_target"
     err = capsys.readouterr().err
@@ -194,22 +194,19 @@ def test_an_installs_geak_e2e_runner_wins_over_a_newer_geak_root(tmp_path, monke
 
 
 @pytest.mark.parametrize(
-    ("nodes", "no_kernel", "env", "skip_reason"),
+    ("no_kernel", "env", "skip_reason"),
     [
-        (1, True, {}, "no_kernel"),
-        (1, False, {"KERNEL_OPT_BACKEND_ORDER": "forge"}, "forge_enabled"),
-        (2, False, {}, "remote_gpus"),
+        (True, {}, "no_kernel"),
+        (False, {"KERNEL_OPT_BACKEND_ORDER": "forge"}, "forge_enabled"),
     ],
-    ids=["no-kernel", "forge", "multi-node"],
+    ids=["no-kernel", "forge"],
 )
-def test_geak_is_not_asked_when_it_will_not_be_handed_the_card(
-    tmp_path, monkeypatch, nodes, no_kernel, env, skip_reason
-):
+def test_geak_is_not_asked_when_it_will_not_be_handed_the_card(tmp_path, monkeypatch, no_kernel, env, skip_reason):
     _use_geak(monkeypatch, _geak_root(tmp_path, _names("unknown")))
     for name, value in env.items():
         monkeypatch.setenv(name, value)
 
-    step = _step(_check(monkeypatch, W7900_DS, nodes=nodes, no_kernel=no_kernel))
+    step = _step(_check(monkeypatch, W7900_DS, no_kernel=no_kernel))
 
     assert step is not None
     assert (step["status"], step["skip_reason"]) == ("skipped", skip_reason)
@@ -229,7 +226,7 @@ def test_a_check_with_no_install_event_open_still_refuses(tmp_path, monkeypatch)
     publish_card(monkeypatch, W7900_DS)
 
     with pytest.raises(SystemExit) as exc:
-        geak_target.check_geak_target(argparse.Namespace(), nodes=1)
+        geak_target.check_geak_target(argparse.Namespace())
 
     assert exc.value.code == 2
 

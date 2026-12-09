@@ -13,7 +13,10 @@ import stat
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, MutableMapping, Sequence
-from hyperloom_common.credential_names import env_name_spelled_by, is_credential_env_name
+from hyperloom_common.child_env import OPERATOR_EXTRA_ENV_VAR
+from hyperloom_common.credential_names import CONTROL_PLANE_CREDENTIAL_ENV_NAMES, is_credential_env_name
+from hyperloom_common.env import env_bool
+from hyperloom_common.proxy_names import PROXY_ENV_NAMES
 from hyperloom_common.git_safety import trusted_admin_dir
 from hyperloom_common.fs_utils import rewrite_lines_nofollow
 
@@ -32,9 +35,10 @@ from hyperloom.common.outside_facts import (
     ENV_RANDOM_RANGE_RATIO,
     ENV_RUN_EVAL,
     ENV_TP,
+    TUNABLEOP_TABLE_ENV,
 )
 from hyperloom.common.url_userinfo import CREDENTIALED_URL_RE
-from hyperloom.common.visible_devices import GPU_MASK_ENV_NAMES
+from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 
 import json
 import logging
@@ -69,51 +73,6 @@ BLOCKED_UNTRUSTED_ENV_NAMES: frozenset[str] = frozenset(
         # site.py adds its site-packages to sys.path, so it loads arbitrary code.
         "PYTHONUSERBASE",
         "SHELLOPTS",
-    }
-)
-
-BLOCKED_CHILD_ENV_NAMES: frozenset[str] = frozenset(
-    {
-        "BASH_ENV",
-        "ENV",
-        "GCONV_PATH",
-        "LD_AUDIT",
-        "LD_PRELOAD",
-        "PYTHONINSPECT",
-        "PYTHONSTARTUP",
-        "SHELLOPTS",
-    }
-)
-
-BENCHMARK_SECRET_ENV_NAMES: frozenset[str] = frozenset(
-    {
-        "AMD_API_KEY",
-        "AMD_LLM_API_KEY",
-        "ANTHROPIC_API_KEY",
-        "ANTHROPIC_AUTH_TOKEN",
-        "ANTHROPIC_CUSTOM_HEADERS",
-        "CLAUDE_CODE_OAUTH_TOKEN",
-        "CLAW_API_KEY",
-        "DEEPSEEK_API_KEY",
-        "GEAK_API_KEY",
-        "KB_STORE_TOKEN",
-        "LLM_API_KEY",
-        "LLM_GATEWAY_KEY",
-        "LLM_PROXY_API_KEY",
-        "OPENAI_API_KEY",
-        "OPENAI_CUSTOM_HEADERS",
-        # Hosted measurement: a sandbox API key per role, the application's MCP token and the path of a sealed
-        # runner's signing key. Only a name listed here is removed from a child process's environment.
-        "HYPERLOOM_MCP_TOKEN",
-        "HYPERLOOM_SANDBOX_KEY_DEV",
-        "HYPERLOOM_SANDBOX_KEY_MEASUREMENT",
-        "HYPERLOOM_SANDBOX_KEY_SUBRUN",
-        "HYPERLOOM_SIGNING_KEY_FILE",
-        "AWS_ACCESS_KEY_ID",
-        "AWS_SECRET_ACCESS_KEY",
-        "AWS_SESSION_TOKEN",
-        # Legacy: nothing reads it, but it is scrubbed if present.
-        "SAFE_API_KEY",
     }
 )
 
@@ -168,8 +127,6 @@ _SECRET_REDACTION_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     ),
 )
 
-# Route this account's traffic: allowed from a private .env, never from an untrusted source or a shared .env.
-_PROXY_ENV_NAMES: tuple[str, ...] = ("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY")
 # Where this account's runtime dir and kernel-agent env file are: read from a private .env and the kernel-agent env
 # file, never from a shared .env.
 _RUNTIME_PATH_ENV_NAMES: tuple[str, ...] = ("HYPERLOOM_RUNTIME_DIR", "KERNEL_AGENT_ENV")
@@ -187,11 +144,6 @@ DOTENV_EXACT_ALLOWLIST: frozenset[str] = frozenset(
         "CLAUDE_MODEL",
         "CODEX_MODEL",
         "DATASET_PATH",
-        # Retired provider variables, still readable so a pre-migration .env can be normalized by
-        # hyperloom_common.llm.llm_config.deepseek_compat_env.
-        "DEEPSEEK_API_KEY",
-        "DEEPSEEK_BASE_URL",
-        "DEEPSEEK_MODEL",
         "DSH_MODEL",
         "FRAMEWORK",
         "GEAK_CLAUDE_MODEL",
@@ -203,7 +155,6 @@ DOTENV_EXACT_ALLOWLIST: frozenset[str] = frozenset(
         "HF_TOKEN",
         "HYPERLOOM_DOCKER_TARGET_HOST",
         "HYPERLOOM_FRAMEWORK_ENV",
-        "HYPERLOOM_LLM_MODE",
         "HYPERLOOM_RUN_MODE",
         "HYPERLOOM_SKILL_PATH",
         "HYPERLOOM_WHEEL_REPO",
@@ -215,13 +166,13 @@ DOTENV_EXACT_ALLOWLIST: frozenset[str] = frozenset(
         "OPENAI_CUSTOM_HEADERS",
         "ROCM_PATH",
         "SGLANG_ROCM_EXTRA",
-        "SGLANG_ROCM_INDEX_URL",
         "SGLANG_ROCM_PYPI_VERSION",
         "USER_DATA_PATH",
         "VIRTUAL_ENV",
         "VLLM_PYTHON",
         "VLLM_VENV_ROOT",
-        *_PROXY_ENV_NAMES,
+        # Route this account's traffic: allowed from a private .env, never from an untrusted source or a shared .env.
+        *PROXY_ENV_NAMES,
         *_RUNTIME_PATH_ENV_NAMES,
     }
 )
@@ -244,7 +195,7 @@ DOTENV_PREFIX_ALLOWLIST: tuple[str, ...] = (
 # What a ``.env`` another account can write (a checkout on shared storage) lends: each name with the values it may carry,
 # choices among what this account ships, none naming a program, package, path, host, model or credential. Every other
 # allowed name picks what an install fetches or runs (GEAK_REPO, VLLM_ROCM_INDEX, *_ROOT), where this account's traffic
-# or key goes (the proxies, OPENAI_BASE_URL, GEAK_BASE_URL) or is written unquoted into a file this account sources
+# or key goes (the proxies, OPENAI_BASE_URL) or is written unquoted into a file this account sources
 # (model names), so only a private ``.env`` lends it. A listed name with an unlisted value is refused too (FRAMEWORK
 # names a script path); each value is compared whole. The shell's copy is RUNTIME_ENV_DOTENV_NOT_PRIVATE_LENT in
 # assets/runtime_env.sh; test_dotenv_allow_list.py holds the two equal and FRAMEWORK's values to the registry.
@@ -255,7 +206,6 @@ DOTENV_NOT_PRIVATE_LENT_VALUES: Mapping[str, frozenset[str]] = MappingProxyType(
         "HF_HUB_OFFLINE": frozenset({"0", "1"}),
         "HYPERLOOM_DOTENV_CREDENTIALS": frozenset({"kernel-agent-env"}),
         "HYPERLOOM_FRAMEWORK_ENV": frozenset({"isolated", "shared"}),
-        "HYPERLOOM_LLM_MODE": frozenset({"anthropic", "deepseek", "openai"}),
         "HYPERLOOM_RUN_MODE": frozenset({"baremetal", "docker"}),
     }
 )
@@ -272,16 +222,10 @@ KERNEL_AGENT_ENV_EXACT_ALLOWLIST: frozenset[str] = frozenset(
         "GEAK_CLAUDE_BIN",
         "GEAK_CLAUDE_MODEL",
         "GEAK_E2E_RUNNER",
-        "GEAK_MAX_BENCHMARK_SHAPES",
         "GEAK_ROOT",
-        "GEAK_RUN_MODE",
-        "GEAK_SCORE_TARGET",
-        "GEAK_SKIP_PROFILE",
-        "HYPERLOOM_ROOT",
         "HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV",
         "INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS",
         "INFERENCEX_PATH",
-        "KERNEL_AGENT_LOG_LEVEL",
         # KernelForge's writable-state root.
         "KERNELFORGE_PROJECT_ROOT",
         "KERNEL_OPT_BACKEND_ORDER",
@@ -297,13 +241,88 @@ KERNEL_AGENT_ENV_EXACT_ALLOWLIST: frozenset[str] = frozenset(
     }
 )
 
+#: What an agent CLI takes from this host's environment wherever it runs: its LLM gateway and models, the session it
+#: reports spend under, the prompt-cache TTL the session runs at, the proxy in whichever case the host spells it, the
+#: TLS trust a gateway behind an intercepting proxy needs (the CLIs are Node processes, which read neither
+#: ``SSL_CERT_FILE`` nor ``REQUESTS_CA_BUNDLE``) and the Hugging Face mirror.
+AGENT_CLI_ENV_NAMES: frozenset[str] = frozenset(
+    {
+        "ANTHROPIC_BASE_URL",
+        "AWS_DEFAULT_REGION",
+        "AWS_REGION",
+        "CLAUDE_CODE_PROMPT_CACHE_TTL",
+        "CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL",
+        "CLAUDE_CODE_USE_BEDROCK",
+        "CLAUDE_MODEL",
+        "CLAW_SESSION_ID",
+        "CODEX_MODEL",
+        "CURL_CA_BUNDLE",
+        "GEAK_CLAUDE_MODEL",
+        "GIT_SSL_CAINFO",
+        "HF_ENDPOINT",
+        "HF_HUB_OFFLINE",
+        "NODE_EXTRA_CA_CERTS",
+        "NODE_TLS_REJECT_UNAUTHORIZED",
+        "OPENAI_BASE_URL",
+        *PROXY_ENV_NAMES,
+        "REQUESTS_CA_BUNDLE",
+        "SSL_CERT_FILE",
+    }
+)
+#: The credentials an agent CLI logs in with, Bedrock's included; withheld when
+#: ``HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=0`` (:func:`agent_cli_inherits_secrets`).
+AGENT_CLI_SECRET_ENV_NAMES: frozenset[str] = frozenset(
+    {
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "ANTHROPIC_CUSTOM_HEADERS",
+        "AWS_ACCESS_KEY_ID",
+        "AWS_CONFIG_FILE",
+        "AWS_PROFILE",
+        "AWS_SECRET_ACCESS_KEY",
+        "AWS_SESSION_TOKEN",
+        "AWS_SHARED_CREDENTIALS_FILE",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "OPENAI_API_KEY",
+        "OPENAI_CUSTOM_HEADERS",
+    }
+)
+#: What an agent CLI on this host takes besides: its paths, locale, account, card and caches. A remote sandbox has its
+#: own. ``HF_TOKEN`` is not among them; a login under ``HF_HOME`` is still read.
+AGENT_CLI_HOST_ENV_NAMES: frozenset[str] = frozenset(
+    {
+        "CLAUDE_CONFIG_DIR",
+        "HF_HOME",
+        "HF_HUB_CACHE",
+        "HOME",
+        # A specialist's rebench renders and records the session's rounds: its framework and card, as the gate's do.
+        "FRAMEWORK",
+        "HYPERLOOM_GPU_CARD",
+        "INFERENCEX_PATH",
+        "LANG",
+        "LC_ALL",
+        "PATH",
+        "TEMP",
+        "TMP",
+        "TMPDIR",
+        "USER",
+        "USERNAME",
+    }
+)
+
+
+def agent_cli_inherits_secrets() -> bool:
+    """Whether an agent CLI is given :data:`AGENT_CLI_SECRET_ENV_NAMES` (``HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV``)."""
+    return env_bool("HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV", True)
+
+
 # Env names an untrusted external source (reference recipe, framework-switch manifest) may never set: shell-unsafe
 # vars plus the workload/benchmark keys the optimizer's CLI flags own — setting one retargets the benchmark instead of
 # toggling a knob.
 BLOCKED_EXTERNAL_ENV_NAMES: frozenset[str] = (
     BLOCKED_UNTRUSTED_ENV_NAMES
-    | BENCHMARK_SECRET_ENV_NAMES
-    | GPU_MASK_ENV_NAMES
+    | CONTROL_PLANE_CREDENTIAL_ENV_NAMES
+    | frozenset(GPU_MASK_ENV_NAMES)
     | frozenset(
         {
             "HOME",
@@ -331,7 +350,7 @@ BLOCKED_EXTERNAL_ENV_NAMES: frozenset[str] = (
             # Reroute traffic, model downloads or TLS trust.
             "CURL_CA_BUNDLE",
             "HF_ENDPOINT",
-            *_PROXY_ENV_NAMES,
+            *PROXY_ENV_NAMES,
             "REQUESTS_CA_BUNDLE",
             "SSL_CERT_DIR",
             "SSL_CERT_FILE",
@@ -360,6 +379,7 @@ LAUNCH_PROVIDED_ENV_NAMES: frozenset[str] = frozenset(
 # Prefixes of the same kind: everything a job scheduler or an elastic launch exports around the process it starts.
 LAUNCH_PROVIDED_ENV_PREFIXES: tuple[str, ...] = (
     "OMPI_",
+    "PET_",
     "PMIX_",
     "PMI_",
     "SLURM_",
@@ -367,7 +387,7 @@ LAUNCH_PROVIDED_ENV_PREFIXES: tuple[str, ...] = (
 )
 
 # Env names a per-variant override may never set.
-BLOCKED_VARIANT_ENV_NAMES: frozenset[str] = BLOCKED_UNTRUSTED_ENV_NAMES | BENCHMARK_SECRET_ENV_NAMES
+BLOCKED_VARIANT_ENV_NAMES: frozenset[str] = BLOCKED_UNTRUSTED_ENV_NAMES | CONTROL_PLANE_CREDENTIAL_ENV_NAMES
 
 
 def is_launch_provided_env_name(key: object) -> bool:
@@ -378,33 +398,8 @@ def is_launch_provided_env_name(key: object) -> bool:
     return upper.startswith(LAUNCH_PROVIDED_ENV_PREFIXES)
 
 
-# Credential-shaped name fragments, so an unlisted secret cannot be persisted into a session YAML by name alone.
-_SECRET_NAME_FRAGMENTS: tuple[str, ...] = ("APIKEY", "API_KEY", "TOKEN", "SECRET", "PASSWORD", "CREDENTIAL")
-
-# Masked out before matching, not exempted whole, so TOKENIZER_API_KEY still reads as a credential while
-# TOKENIZERS_PARALLELISM does not.
-_SECRET_FRAGMENT_EXEMPTIONS: tuple[str, ...] = ("TOKENIZER",)
-
-
-def is_secret_shaped_env_name(key: object) -> bool:
-    """True when a name looks like a credential rather than a tuning knob."""
-    upper = str(key or "").strip().upper()
-    for exempt in _SECRET_FRAGMENT_EXEMPTIONS:
-        upper = upper.replace(exempt, "")
-    # Header strings carry Authorization values, matching the ``*CUSTOM_HEADERS`` text-redaction pattern above.
-    if upper.endswith("CUSTOM_HEADERS"):
-        return True
-    return any(fragment in upper for fragment in _SECRET_NAME_FRAGMENTS)
-
-
-def is_credential_name(name: object) -> bool:
-    """True when an env name or a flag says its value is a credential: one of Hyperloom's own secrets, or any name
-    :func:`~hyperloom_common.credential_names.is_credential_env_name` classifies as one."""
-    return env_name_spelled_by(name) in BENCHMARK_SECRET_ENV_NAMES or is_credential_env_name(name)
-
-
 def _is_credential_flag(word: str) -> bool:
-    return word.startswith("-") and is_credential_name(word)
+    return word.startswith("-") and is_credential_env_name(word)
 
 
 def credential_arg_indices(argv: Sequence[str]) -> list[int]:
@@ -430,7 +425,7 @@ def redact_secret_env_values(env: Mapping[str, object] | None) -> dict[str, obje
     """
     return {
         key: "[REDACTED]"
-        if is_credential_name(key)
+        if is_credential_env_name(key)
         else (redact_secret_values(value) if isinstance(value, str) and value else value)
         for key, value in (env or {}).items()
     }
@@ -453,11 +448,11 @@ def holds_credentials(value: object, *, in_env: bool = False) -> bool:
         return (
             redact_secret_values(value) != value
             or CREDENTIALED_URL_RE.search(value) is not None
-            or any(is_credential_name(flag) for flag in flags)
+            or any(is_credential_env_name(flag) for flag in flags)
         )
     if isinstance(value, Mapping):
         return any(
-            (in_env and is_credential_name(key) and bool(item)) or holds_credentials(item, in_env=is_env_field(key))
+            (in_env and is_credential_env_name(key) and bool(item)) or holds_credentials(item, in_env=is_env_field(key))
             for key, item in value.items()
         )
     if isinstance(value, (list, tuple)):
@@ -470,7 +465,7 @@ def is_allowed_external_env_key(key: object) -> bool:
     upper = str(key or "").strip().upper()
     if not valid_env_key(upper) or upper in BLOCKED_EXTERNAL_ENV_NAMES:
         return False
-    return not is_credential_name(upper)
+    return not is_credential_env_name(upper)
 
 
 def is_allowed_variant_env_key(key: object) -> bool:
@@ -545,8 +540,10 @@ def filter_untrusted_env_mapping(
 # Env vars whose value names the config files the serving stack reads unconditionally: aiter's tuned-GEMM loader
 # skips its merge default and reads exactly the AITER_CONFIG_* list when one is set, so a value with nothing loadable
 # in it kills the server at config load instead of falling back to the default table. Values that are not file paths
-# (e.g. geak's JSON-payload AITER_CONFIG) do not carry the trailing underscore and stay untouched.
+# (e.g. geak's JSON-payload AITER_CONFIG) do not carry the trailing underscore and stay untouched. PyTorch's TunableOp
+# results file is one more such table, named by one exact variable.
 FILE_REFERENCING_ENV_PREFIXES: tuple[str, ...] = ("AITER_CONFIG_",)
+FILE_REFERENCING_ENV_NAMES: frozenset[str] = frozenset({TUNABLEOP_TABLE_ENV})
 
 # A set value holds one or more config files, joined the way aiter splits them again (``os.pathsep``).
 ENV_FILE_LIST_SEP = ":"
@@ -554,7 +551,8 @@ ENV_FILE_LIST_SEP = ":"
 
 def is_file_referencing_env_name(name: object) -> bool:
     """Whether this env var's value names config files the serving stack reads (a ``:``-joined list of paths)."""
-    return str(name or "").strip().upper().startswith(FILE_REFERENCING_ENV_PREFIXES)
+    upper = str(name or "").strip().upper()
+    return upper in FILE_REFERENCING_ENV_NAMES or upper.startswith(FILE_REFERENCING_ENV_PREFIXES)
 
 
 def env_file_list_elements(value: object) -> list[str]:
@@ -603,9 +601,6 @@ def ungrounded_env_file_reason(envs: Mapping[str, object] | None) -> str | None:
     return None
 
 
-OPERATOR_EXTRA_ENV_VAR = "INFERENCE_OPTIMIZER_EXTRA_ENV"
-
-
 def operator_extra_env(raw: str | None = None) -> dict[str, str]:
     """Return the operator's ``--extra-env`` pins from the CLI handoff blob.
 
@@ -630,31 +625,6 @@ def operator_extra_env(raw: str | None = None) -> dict[str, str]:
         log.warning("ignoring non-object %s; the operator's pins are not in effect", OPERATOR_EXTRA_ENV_VAR)
         return {}
     return {str(key).strip(): str(value) for key, value in parsed.items() if str(key).strip()}
-
-
-def scrub_child_process_env(env: dict[str, str]) -> dict[str, str]:
-    """Remove startup/preload hooks from a child-process environment in place."""
-    for name in BLOCKED_CHILD_ENV_NAMES:
-        env.pop(name, None)
-    return env
-
-
-def scrub_benchmark_process_env(env: dict[str, str]) -> dict[str, str]:
-    """Remove control-plane credentials from a benchmark environment in place."""
-    scrub_child_process_env(env)
-    for name in BENCHMARK_SECRET_ENV_NAMES:
-        env.pop(name, None)
-    # The --extra-env blob repeats every pin's value, credentials included; each pin is also exported by name.
-    env.pop(OPERATOR_EXTRA_ENV_VAR, None)
-    return env
-
-
-def build_benchmark_env(*layers: Mapping[str, object] | None) -> dict[str, str]:
-    """Build a benchmark subprocess env: parent env under each layer, later winning."""
-    env = os.environ.copy()
-    for layer in layers:
-        env.update({str(key).upper(): str(value) for key, value in (layer or {}).items()})
-    return scrub_benchmark_process_env(env)
 
 
 def redact_secret_values(text: str) -> str:
@@ -905,17 +875,18 @@ def missing_launch_capabilities() -> list[str]:
 
 
 __all__ = [
-    "BENCHMARK_SECRET_ENV_NAMES",
-    "BLOCKED_CHILD_ENV_NAMES",
+    "AGENT_CLI_ENV_NAMES",
+    "AGENT_CLI_HOST_ENV_NAMES",
+    "AGENT_CLI_SECRET_ENV_NAMES",
     "BLOCKED_EXTERNAL_ENV_NAMES",
     "BLOCKED_UNTRUSTED_ENV_NAMES",
     "BLOCKED_VARIANT_ENV_NAMES",
     "ENV_FILE_LIST_SEP",
+    "FILE_REFERENCING_ENV_NAMES",
     "FILE_REFERENCING_ENV_PREFIXES",
     "LAUNCH_PROVIDED_ENV_NAMES",
     "LAUNCH_PROVIDED_ENV_PREFIXES",
-    "OPERATOR_EXTRA_ENV_VAR",
-    "build_benchmark_env",
+    "agent_cli_inherits_secrets",
     "credential_arg_indices",
     "env_file_list_elements",
     "filter_untrusted_env_mapping",
@@ -924,18 +895,14 @@ __all__ = [
     "is_allowed_external_env_key",
     "is_allowed_kernel_agent_env_key",
     "is_allowed_variant_env_key",
-    "is_credential_name",
     "is_env_field",
     "is_file_referencing_env_name",
     "is_launch_provided_env_name",
     "is_python_package_root",
-    "is_secret_shaped_env_name",
     "operator_extra_env",
     "redact_file_in_place",
     "redact_secret_env_values",
     "redact_secret_values",
-    "scrub_benchmark_process_env",
-    "scrub_child_process_env",
     "ungrounded_env_file_reason",
     "valid_env_key",
 ]

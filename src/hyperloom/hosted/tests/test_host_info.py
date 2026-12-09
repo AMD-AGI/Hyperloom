@@ -13,12 +13,16 @@ from datetime import datetime, timezone
 
 import pytest
 
-from hyperloom.common import env_safety
+from hyperloom_common.child_env import without_credentials
+from hyperloom_common.credential_names import is_credential_env_name
 from hyperloom.hosted import host_info
 from hyperloom.hosted.host_info import HostGroup, HostInfoError, Var, read_host_info, take_host_info
+from hyperloom.sandbox import socket
 
+#: Every host-only input whose value is a credential.
+SECRET_VARS = tuple(name for name in host_info.HOST_ONLY_VARS if is_credential_env_name(name))
 # Distinct, recognisable values, so a leak anywhere is found by a plain substring search.
-_SECRETS = {name: f"sentinel-secret-{index}-{index}{index}{index}" for index, name in enumerate(host_info.SECRET_VARS)}
+_SECRETS = {name: f"sentinel-secret-{index}-{index}{index}{index}" for index, name in enumerate(SECRET_VARS)}
 _ALL_GROUPS = tuple(HostGroup)
 
 
@@ -33,11 +37,9 @@ def env(tmp_path):
         Var.STATE_DIR: str(tmp_path / "state"),
         Var.MCP_HOST: "0.0.0.0",
         Var.MCP_PORT: "8765",
-        Var.MCP_PUBLIC_URL: "https://app.example.test:8765",
         Var.SANDBOX_TEMPLATES: json.dumps({"measurement": {"1": "r1", "8": "r8"}, "dev": "d"}),
         Var.E2B_API_URL: "https://api.sandbox.example.test",
         Var.E2B_SANDBOX_URL: "https://sbx.example.test",
-        Var.RESULT_ARCHIVE: "s3://results-bucket/hl/runs",
         Var.ARCHIVE_ENDPOINT_URL: "https://s3.example.test",
         Var.ARCHIVE_REGION: "us-east-1",
         Var.SOURCE_REPO: "AMD-AGI/Hyperloom",
@@ -45,7 +47,6 @@ def env(tmp_path):
         Var.GRANT_LIMITS: json.dumps({"max_sandboxes": 2, "max_gpus": 8, "gpu_hours": 4, "max_runtime_sec": 3600}),
         Var.NODE_NAME: "node-3",
         Var.CLAW_SESSION_ID: "sess-9",
-        Var.SANDBOX_WORKSPACE: "workspace-a",
         **_SECRETS,
     }
 
@@ -65,8 +66,7 @@ def test_the_retired_events_and_mcp_inputs_are_not_read_but_still_taken_from_the
     env[Var.EVENTS_DIR] = "relative/events"
     env[Var.MCP_PORT] = "not a port"
     env[Var.MCP_TOKEN] = "short"
-    env[Var.SANDBOX_WORKSPACE] = "top models"
-    retired = (Var.EVENTS_DIR, Var.MCP_HOST, Var.MCP_PORT, Var.MCP_TOKEN, Var.SANDBOX_WORKSPACE)
+    retired = (Var.EVENTS_DIR, Var.MCP_HOST, Var.MCP_PORT, Var.MCP_TOKEN)
 
     info = take_host_info(env, require=_ALL_GROUPS)
 
@@ -188,7 +188,6 @@ def test_take_removes_every_host_only_input_and_keeps_the_ones_others_read(env):
     }
     assert info.sandbox_keys.dev.reveal() == _SECRETS[Var.SANDBOX_KEY_DEV]
     assert info.run_id == "run-1"
-    assert set(host_info.SECRET_VARS) <= set(host_info.HOST_ONLY_VARS)
 
 
 def test_take_leaves_the_environment_alone_when_the_read_fails(env):
@@ -216,7 +215,7 @@ def test_a_run_no_host_started_reads_its_grant_without_the_run_state_or_input(en
     assert info.run_created_at == datetime(2026, 10, 1, 12, 30, tzinfo=timezone.utc)
     assert info.grant_limits.max_gpus == 8
     assert info.sandbox_keys.measurement.reveal() == _SECRETS[Var.SANDBOX_KEY_MEASUREMENT]
-    assert not [name for name in host_info.SECRET_VARS if name in env], "no child inherits a key"
+    assert not [name for name in SECRET_VARS if name in env], "no child inherits a key"
 
 
 def test_a_grant_missing_its_limits_start_or_source_names_each_and_no_value(env):
@@ -276,12 +275,9 @@ def test_a_secret_cannot_be_pickled(env):
 # ---- child processes never inherit them -----------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("name", host_info.SECRET_VARS)
-def test_a_child_environment_built_through_env_safety_lacks_each_credential(name, monkeypatch):
-    monkeypatch.setenv(name, "credential")
-
-    assert name not in env_safety.build_benchmark_env()
-    assert name not in env_safety.scrub_benchmark_process_env({name: "credential", "PATH": "/bin"})
+@pytest.mark.parametrize("name", SECRET_VARS)
+def test_a_child_environment_built_without_credentials_lacks_each_credential(name):
+    assert without_credentials({name: "credential", "PATH": "/bin"}) == {"PATH": "/bin"}
 
 
 def test_a_child_started_without_env_sees_none_of_the_removed_inputs_and_still_sees_the_kept_ones(env, monkeypatch):
@@ -342,3 +338,113 @@ def test_take_removes_the_grant_limits_from_the_environment(env):
     info = take_host_info(env)
     assert Var.GRANT_LIMITS not in env and Var.GRANT_LIMITS in host_info.HOST_ONLY_VARS
     assert info.grant_limits.gpu_hours == 12.5
+
+
+# -- metadata added to every sandbox create ----------------------------------------------------------------------
+_WORKSPACE = "sentinel-metadata-value-77"
+
+
+def test_the_sandbox_metadata_is_optional_and_read_when_set(env):
+    assert read_host_info(env).sandbox_metadata == {}, "unset"
+    for blank in ("", "  "):
+        env[Var.SANDBOX_METADATA] = blank
+        assert read_host_info(env, require=_ALL_GROUPS).sandbox_metadata == {}, "blank counts as unset"
+    env[Var.SANDBOX_METADATA] = "{}"
+    assert read_host_info(env).sandbox_metadata == {}
+    env[Var.SANDBOX_METADATA] = json.dumps({"agent-sandbox.io/workspace": _WORKSPACE, "team.example/x": "y z"})
+    assert read_host_info(env).sandbox_metadata == {"agent-sandbox.io/workspace": _WORKSPACE, "team.example/x": "y z"}
+
+
+_LONG_ENTRIES = {f"k{index}": "v" for index in range(17)}
+
+
+@pytest.mark.parametrize(
+    ("value", "reason"),
+    [
+        ("{not json", "is not valid JSON"),
+        ('["a"]', "must be a JSON object"),
+        ('"text"', "must be a JSON object"),
+        (json.dumps({"k": 1}), "the value of key 'k' must be a string"),
+        (json.dumps({"k": None}), "the value of key 'k' must be a string"),
+        (json.dumps({"k": {"nested": "v"}}), "the value of key 'k' must be a string"),
+        (json.dumps({"k": ""}), "the value of key 'k' must be 1 to 1024 characters"),
+        (json.dumps({"k": "v" * 1025}), "the value of key 'k' must be 1 to 1024 characters"),
+        (json.dumps({"k": "line\nbreak"}), "the value of key 'k' contains a control character"),
+        (json.dumps({"": "v"}), "every key must be a non-empty string"),
+        (json.dumps({"a key": "v"}), "a key contains whitespace or a control character"),
+        (json.dumps({"k" * 257: "v"}), "a key is longer than 256 characters"),
+        ('{"k": "v1", "k": "v2"}', "key 'k' appears more than once"),
+        (json.dumps(_LONG_ENTRIES), "must have at most 16 entries"),
+        (
+            json.dumps({"k": "v" * 1000, "l": "v" * 1000, "m": "v" * 1000, "n": "v" * 1000, "o": "v" * 100}),
+            "4096 bytes",
+        ),
+    ],
+)
+def test_malformed_sandbox_metadata_is_refused_with_the_reason_and_never_the_value(env, value, reason):
+    env[Var.SANDBOX_METADATA] = value
+    with pytest.raises(HostInfoError) as raised:
+        read_host_info(env)
+    assert set(raised.value.invalid) == {Var.SANDBOX_METADATA}
+    assert reason in raised.value.invalid[Var.SANDBOX_METADATA]
+    assert Var.SANDBOX_METADATA in str(raised.value)
+    assert "v1" not in str(raised.value) and "vvvv" not in str(raised.value) and "break" not in str(raised.value)
+
+
+def test_limits_hold_at_their_edges(env):
+    """16 entries, a 256-character key and a 1024-character value are within the limits."""
+    fits = {f"k{index}": "v" for index in range(15)} | {"k" * 256: "v" * 1024}
+    env[Var.SANDBOX_METADATA] = json.dumps(fits)
+    assert read_host_info(env).sandbox_metadata == fits
+
+
+#: Spelled out, not read from the module: a key dropped from the reserved set must fail here.
+_RESERVED = [
+    *(
+        f"agent-sandbox.io/{name}"
+        for name in (
+            "idempotency-key",
+            "pending-timeout",
+            "priority",
+            "avoid-nodes",
+            "async",
+            "node-name",
+            "signing-public-key",
+            "same-node",
+            "preferred-node",
+            "nodes",
+            "owner-user-id",
+            "cluster-kind",
+            "ssh-key-sealed",
+        )
+    ),
+    "hyperloom.run-id",
+    "hyperloom.anything-later",
+]
+
+
+@pytest.mark.parametrize("key", _RESERVED)
+def test_a_key_hyperloom_writes_is_refused_naming_the_key_and_not_the_value(env, key):
+    env[Var.SANDBOX_METADATA] = json.dumps({"agent-sandbox.io/workspace": "w", key: _WORKSPACE})
+    with pytest.raises(HostInfoError) as raised:
+        read_host_info(env)
+    why = raised.value.invalid[Var.SANDBOX_METADATA]
+    assert repr(key) in why and "by Hyperloom" in why
+    assert _WORKSPACE not in str(raised.value)
+
+
+def test_bad_sandbox_metadata_is_reported_with_the_other_bad_inputs(env):
+    del env[Var.RUN_ID]
+    env[Var.RUN_CREATED_AT] = "yesterday"
+    env[Var.SANDBOX_METADATA] = json.dumps({socket.PENDING_TIMEOUT_KEY: "60"})
+    with pytest.raises(HostInfoError) as raised:
+        read_host_info(env)
+    assert raised.value.missing == (Var.RUN_ID,)
+    assert set(raised.value.invalid) == {Var.RUN_CREATED_AT, Var.SANDBOX_METADATA}
+
+
+def test_take_removes_the_sandbox_metadata_from_the_environment(env):
+    env[Var.SANDBOX_METADATA] = json.dumps({"agent-sandbox.io/workspace": _WORKSPACE})
+    info = take_host_info(env)
+    assert Var.SANDBOX_METADATA not in env and Var.SANDBOX_METADATA in host_info.HOST_ONLY_VARS
+    assert info.sandbox_metadata == {"agent-sandbox.io/workspace": _WORKSPACE}

@@ -42,7 +42,6 @@ def isolated_env(monkeypatch):
         "FRAMEWORK",
         "FRAMEWORK_VERSION",
         "GPU_TYPE",
-        "TARGET_GPU_TYPE",
         "MODEL_PATH",
         "TP",
         "EP",
@@ -54,9 +53,7 @@ def isolated_env(monkeypatch):
         "INFERENCE_OPTIMIZER_EXTRA_ENV",
         "INFERENCE_OPTIMIZER_SERVER_ARGS",
         "TEST_SERVER_KNOB",
-        "INFERENCE_OPTIMIZER_NODES",
         "SKIP_VARIANTS",
-        "PD_MODE",
     ):
         monkeypatch.setenv(key, "")
     monkeypatch.setenv("HYPERLOOM_AGENTX", "1")
@@ -217,7 +214,6 @@ def test_native_resume_does_not_regenerate_missing_snapshot(tmp_path):
 @pytest.mark.parametrize(
     "flags",
     [
-        ["--nodes", "2"],
         ["--isl", "1024"],
         ["--osl", "512"],
         ["--quantize", "fp8"],
@@ -246,8 +242,8 @@ def test_an_operator_launch_file_is_accepted_for_agentx(tmp_path):
 
 def test_operator_switch_uses_same_native_validation(monkeypatch):
     monkeypatch.setenv("HYPERLOOM_AGENTX", "")
-    args = _build_parser().parse_args(["optimize", "--extra-env", "HYPERLOOM_AGENTX=1", "--nodes", "2"])
-    with pytest.raises(ValueError, match="one node"):
+    args = _build_parser().parse_args(["optimize", "--extra-env", "HYPERLOOM_AGENTX=1", "--isl", "1024"])
+    with pytest.raises(ValueError, match="does not support these CLI overrides"):
         configure_benchmark(args)
 
 
@@ -279,7 +275,6 @@ def test_generated_snapshot_records_the_base_topology_and_precedes_manifest(tmp_
     configure_benchmark(args)
     launch_shape._resolve_run_topology(args)
     for name in (
-        "_enforce_expected_framework",
         "_apply_operator_supplied_paths",
         "_require_custom_entrypoint",
     ):
@@ -304,7 +299,7 @@ def test_generated_snapshot_records_the_base_topology_and_precedes_manifest(tmp_
 
     monkeypatch.setattr(cli, "write_manifest", manifest)
     with pytest.raises(ManifestReached):
-        asyncio.run(cli._seed_fresh_session(args, nodes_resolved=1))
+        asyncio.run(cli._seed_fresh_session(args))
 
 
 def test_operator_argument_can_be_ablated(tmp_path, monkeypatch):

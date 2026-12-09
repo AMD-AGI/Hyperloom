@@ -16,6 +16,7 @@ from typing import Protocol
 from hyperloom.common.perf_metric import GRADED_ERROR_RATE
 from hyperloom.contracts.long_context import LONG_CONTEXT_COMPLETE, refuses
 from hyperloom.contracts.measurement import Purpose, TestKind, TestRequest, TestResult
+from hyperloom.contracts.recipe import RecipeDelta
 from hyperloom_multibranch.contracts.judgement import AccuracyVerdict, Judgement, Verdict
 from hyperloom_multibranch.contracts.blackboard.interfaces import CommitQuery, GateRecords
 from hyperloom_multibranch.contracts.blackboard.records import BaselineRecord, TestRecord
@@ -47,7 +48,8 @@ class Rule(Protocol):
 
     PRELUDE submits ``baseline_tests`` root tests, and the baseline needs ``min_baselines`` of them measured.
     ``confirms_ahead`` says whether a test is short enough to submit its confirming retest before the judgement asks
-    for it.
+    for it. ``first`` and ``retest`` read a test against its parent's recorded values and the root's baseline values
+    (:func:`root_values`), which a rule that holds nothing to the root ignores.
     """
 
     accuracy_round: bool
@@ -59,9 +61,11 @@ class Rule(Protocol):
 
     async def baseline(self, store: GateRecords, root_commit: str, records: Sequence[TestRecord]) -> BaselineRecord: ...
 
-    async def first(self, record: TestRecord, parent: Mapping[str, float]) -> Judgement: ...
+    async def first(self, record: TestRecord, parent: Mapping[str, float], root: Mapping[str, float]) -> Judgement: ...
 
-    async def retest(self, first: Judgement, record: TestRecord, parent: Mapping[str, float]) -> Judgement: ...
+    async def retest(
+        self, first: Judgement, record: TestRecord, parent: Mapping[str, float], root: Mapping[str, float]
+    ) -> Judgement: ...
 
     async def accuracy_passes(self, record: TestRecord) -> bool: ...
 
@@ -87,11 +91,13 @@ class InferenceXRule(Rule):
     async def baseline(self, store: GateRecords, root_commit: str, records: Sequence[TestRecord]) -> BaselineRecord:
         return await write_inferencex_baseline(store, root_commit, records, self.concurrency)
 
-    async def first(self, record: TestRecord, parent: Mapping[str, float]) -> Judgement:
+    async def first(self, record: TestRecord, parent: Mapping[str, float], root: Mapping[str, float]) -> Judgement:
         baseline = await read_inferencex_baseline(self.blackboard)
         return inferencex.compare(self._candidate(record), baseline, parent, record.request_id)
 
-    async def retest(self, first: Judgement, record: TestRecord, parent: Mapping[str, float]) -> Judgement:
+    async def retest(
+        self, first: Judgement, record: TestRecord, parent: Mapping[str, float], root: Mapping[str, float]
+    ) -> Judgement:
         baseline = await read_inferencex_baseline(self.blackboard)
         return inferencex.confirm(first, self._candidate(record), baseline, parent, record.request_id)
 
@@ -111,6 +117,17 @@ class InferenceXRule(Rule):
             dropped=dropped,
             long_context_dropped=long_context_dropped,
         )
+
+
+@dataclass(frozen=True)
+class ScriptableRule(InferenceXRule):
+    """The InferenceX rule over a server-less script's images per second, its image-quality gate the accuracy score (a
+    failed gate scores 0). The script sends no requests and holds no server, so no consistency check applies."""
+
+    runs_consistency_checks = False
+
+    def _candidate(self, record: TestRecord) -> inferencex.InferenceXReading:
+        return inferencex_reading(_result(record), self.concurrency)
 
 
 @dataclass(frozen=True)
@@ -135,21 +152,35 @@ class AgentXRule(Rule):
             raise ValueError(f"an AgentX baseline is one run of the root, not {len(records)} root tests")
         return await write_agentx_baseline(store, root_commit, records[0], self.objective)
 
-    async def first(self, record: TestRecord, parent: Mapping[str, float]) -> Judgement:
+    async def first(self, record: TestRecord, parent: Mapping[str, float], root: Mapping[str, float]) -> Judgement:
         """A candidate the checkpoint stopped is judged on its ruling (:func:`stopped_at_checkpoint`)."""
         ruling = _result(record).agentx_checkpoint
         if ruling is not None and ruling.stopped:
             return agentx.trailed(ruling, record.request_id, self.objective)
-        return agentx.compare(self._reading(record), parent, record.request_id, self.objective)
+        return agentx.compare(self._reading(record), parent, record.request_id, self.objective, root)
 
-    async def retest(self, first: Judgement, record: TestRecord, parent: Mapping[str, float]) -> Judgement:
-        return agentx.confirm(first, self._reading(record), parent, record.request_id, self.objective)
+    async def retest(
+        self, first: Judgement, record: TestRecord, parent: Mapping[str, float], root: Mapping[str, float]
+    ) -> Judgement:
+        return agentx.confirm(
+            first, self._reading(record), agentx.Against(parent, root), record.request_id, self.objective
+        )
 
     async def accuracy_passes(self, record: TestRecord) -> bool:
         return agentx_accuracy_ok(self._reading(record).get(GRADED_ERROR_RATE))
 
     def _reading(self, record: TestRecord) -> dict[str, float]:
         return agentx_reading(_result(record), self.objective.metric)
+
+
+async def root_values(blackboard: CommitQuery, record: TestRecord) -> Mapping[str, float]:
+    """The root's PRELUDE baseline values ``record`` is held to; none for a test of the root itself unchanged, which is
+    the reference."""
+    baseline = await blackboard.baseline()
+    request = record.request
+    if request.parent_commit == baseline.root_commit and request.delta == RecipeDelta():
+        return {}
+    return baseline.values
 
 
 def ran_accuracy(request: TestRequest, rule: Rule) -> bool:
@@ -235,10 +266,12 @@ __all__ = [
     "AgentXRule",
     "InferenceXRule",
     "Rule",
+    "ScriptableRule",
     "lands_as_retraction",
     "ran_accuracy",
     "repeats",
     "retest_request",
     "retracts",
+    "root_values",
     "stopped_at_checkpoint",
 ]

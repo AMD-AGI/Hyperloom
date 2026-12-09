@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import errno
+import gzip
 import hashlib
 import importlib.metadata
 import json
@@ -51,6 +52,7 @@ from hyperloom.contracts.measurement import SandboxFacts
 from hyperloom.orchestrator.actions.executors.workload._workload_envs import default_baseline_config
 from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, MI355X_CARD
 from inference_suite import staging_key
+from inference_suite.telemetry.kv_poll import server_metrics_exports
 
 SHEET_IMAGE = spec_document()["image"]["digest"]
 POINT = {"benchmark": {"model": "/m", "framework": "sglang", "envs": {"TP": 1, "CONC": 4, "RUN_EVAL": "false"}}}
@@ -222,9 +224,9 @@ def _point_config(benchmark: dict) -> list[dict]:
 def test_a_sheet_whose_point_inference_suite_does_not_run_is_refused(tmp_path, env, monkeypatch):
     backend = _Backend(_ok)
     monkeypatch.setattr(runner, "LocalMeasurementBackend", backend)
-    reason = "'xdit' serves nothing; a hyperloom.measurement-spec/v2 sheet measures a server"
+    reason = "'nonesuch' is no framework a hyperloom.measurement-spec/v2 sheet's rounds run"
 
-    assert _go(tmp_path, env, _sheet(config=_point_config({"framework": "xdit"}))) == 3
+    assert _go(tmp_path, env, _sheet(config=_point_config({"framework": "nonesuch"}))) == 3
 
     status = _status(tmp_path)
     assert status["error_class"] == "spec_rejected" and reason in status["message"], status
@@ -297,6 +299,40 @@ def test_a_successful_test_leaves_a_signed_manifest_and_status_last(tmp_path, en
     assert _status(tmp_path) == {"state": "succeeded", "error_class": None, "message": ""}
 
 
+def test_aiperfs_diagnostic_exports_are_signed_gzipped_after_the_round_read_them(tmp_path, env, key, monkeypatch):
+    read_by_the_round = []
+
+    def agentx_round(call):
+        artifacts = call.output_dir / "client" / "aiperf_artifacts"
+        (artifacts / "logs").mkdir(parents=True)
+        for name in ("server_metrics_export.json", "profile_export_aiperf_timeslices.csv", "profile_export.jsonl"):
+            (artifacts / name).write_text(name * 100)
+        (artifacts / "logs" / "aiperf.log").write_text("log")
+        # the round's KV telemetry reads aiperf's server-metrics export before the round ends
+        read_by_the_round.extend(server_metrics_exports(call.output_dir / "client"))
+        return _ok(call)
+
+    monkeypatch.setattr(runner, "LocalMeasurementBackend", _Backend(agentx_round))
+
+    assert _go(tmp_path, env, _sheet()) == 0
+
+    assert [path.name for path in read_by_the_round] == ["server_metrics_export.json"]
+    out = tmp_path / "out"
+    raw = (out / "manifest.json").read_bytes()
+    assert signing.verify(raw, (out / "manifest.sig").read_text(), signing.public_key_pem(key))
+    listed = {f.path: f for f in ResultManifest.from_bytes(raw).files}
+    artifacts = "client/aiperf_artifacts/"
+    assert sorted(path for path in listed if path.startswith(artifacts)) == [
+        artifacts + "logs/aiperf.log",
+        artifacts + "profile_export.jsonl",
+        artifacts + "profile_export_aiperf_timeslices.csv.gz",
+        artifacts + "server_metrics_export.json.gz",
+    ]
+    gzipped = (out / "files" / artifacts / "server_metrics_export.json.gz").read_bytes()
+    assert gzip.decompress(gzipped) == b"server_metrics_export.json" * 100
+    assert listed[artifacts + "server_metrics_export.json.gz"].sha256 == hashlib.sha256(gzipped).hexdigest()
+
+
 def test_the_call_is_built_from_the_sheet_and_the_environment_is_the_sandboxes(tmp_path, env, monkeypatch):
     backend = _Backend(_ok)
     monkeypatch.setattr(runner, "LocalMeasurementBackend", backend)
@@ -313,25 +349,6 @@ def test_the_call_is_built_from_the_sheet_and_the_environment_is_the_sandboxes(t
     assert rewritten["envs"]["ROCR_VISIBLE_DEVICES"] == "0"
     assert env["NCCL_IB_SL"] == "3" and "MASTER_ADDR" not in env and "PET_RANK" not in env
     assert "HYPERLOOM_SIGNING_KEY_FILE" not in env
-
-
-def test_a_profile_whose_patch_cannot_be_laid_in_its_farm_runs_and_its_points_and_status_say_so(
-    tmp_path, env, monkeypatch
-):
-    backend = _Backend(_ok)
-    monkeypatch.setattr(runner, "LocalMeasurementBackend", backend)
-    laid: list[dict] = []
-    note = "profile_patch_not_laid: TraceLens's patch cannot be laid in the sglang the test rebuilt"
-    monkeypatch.setattr(runner, "lay_profile_patch", lambda farm, config: laid.append(config) or note)
-
-    assert _go(tmp_path, env, _sheet(kind="profile")) == 0
-
-    (call,) = backend.calls
-    assert laid == [POINT], "the patch is laid for the point the sheet names"
-    assert yaml.safe_load(call.points[0].read_text())["benchmark"]["envs"]["HYPERLOOM_TRACELENS_PATCH_STATUS"] == (
-        "unavailable"
-    )
-    assert _status(tmp_path) == {"state": "succeeded", "error_class": None, "message": note}
 
 
 def test_a_failed_test_is_a_signed_result_with_its_failure_class(tmp_path, env, monkeypatch):

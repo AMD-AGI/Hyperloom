@@ -5,7 +5,7 @@ myst:
         "keywords": "Hyperloom, Experience KB, collect, mapping, schema, declaration, session breakdown, hyperloom-kb-collect, KernelForge, kernelforge-v1"
 ---
 
-# Experience collection
+# Hyperloom experience collection
 
 `collect` turns one producer log document into complete Experiences through a
 **mapping**: a YAML file that says which parts of the document are units, how
@@ -168,9 +168,11 @@ A mapping cannot turn these off:
   `ConfigurationError` before anything is written.
 - Credential-shaped content skips the unit: private keys, bearer/API/GitHub/AWS
   tokens, JWTs, presigned URLs, and -- outside prose fields -- credential
-  assignments, credential CLI flags, and credential-shaped keys (a name containing
-  `TOKEN`, `SECRET`, `PASSWORD`, `API_KEY`, or `CREDENTIAL`, with `TOKENIZER`
-  exempt). The prose fields, `rationale.reasoning`, `rationale.alternatives`,
+  assignments, credential CLI flags, and credential-shaped keys (the rule every
+  Hyperloom record uses: a name containing `SECRET`, `PASSWORD`, `PASSWD`,
+  `CREDENTIAL`, `API_KEY`, `ACCESS_KEY`, `PRIVATE_KEY`, `AUTH`, `HEADERS` or
+  `SIGNATURE`, ending in a `KEY` segment, or with a word ending in `TOKEN`, so
+  `max_tokens` and `PER_TOKEN` knobs are not credentials). The prose fields, `rationale.reasoning`, `rationale.alternatives`,
   every `reflection` field, `notes`, `raw_logs`, and the change field with the
   `summary` role, get only the token formats, so prose and raw logs are not
   mistaken for an assignment. A file field the mapping lists in `code_fields` is screened the
@@ -274,7 +276,7 @@ It reads:
   and it is not a measurement role;
 - `rationale.reasoning` from the whole lesson KernelForge writes for the
   iteration, `lessons/iter_NNN.md` (see the
-  [autonomous loop](../kernelforge/how-to/autonomous-loop.md)). That file is the
+  [autonomous loop](../components/kernelforge/how-to/autonomous-loop.md)). That file is the
   only reasoning record. It holds what the round's sessions recorded,
   including `HELD-FIXED`, `NEGATIVES`, and `DISPROOF`; a round of several
   lanes has each session's record under its own heading, every lane and then
@@ -303,17 +305,9 @@ A round has no plan, so an Experience carries none, and the Analysis Agent's
 report is not collected. A document an earlier `export-runs` wrote may still
 name `plan`, `plan_file` or `analysis_report`; the mapping reads none of them.
 
-Every Experience has a `raw_logs` field, from the document's top-level
-`raw_logs`, and it is intentionally empty for now: it links exactly one 0-byte
-file, `raw-logs-not-collected.log`, and no run logs. The global KB refuses a
-complete Experience without raw logs (HTTP 400
-`a complete Experience requires raw_logs`), and KernelForge's run logs are not
-collected yet. `kernelforge export-runs` writes that file beside its document,
-which names it relative to itself, and collection reads a relative path from
-the document's directory, so the file has to stay beside the document or every
-candidate is skipped. A document without a top-level `raw_logs`, such as one an
-earlier `export-runs` wrote, gives Experiences without raw logs, which the
-global KB refuses: export its runs again before collecting them.
+An Experience carries no raw logs: KernelForge's run logs are not collected
+yet. A top-level `raw_logs` that an earlier `export-runs` wrote into its
+document is not read.
 
 Of the run's own files, an Experience links only the measured kernel and the
 archived diff above, so they are the only ones that go with it to a KB. No `forge-loop.log`, `events.jsonl`, or other archive file does;

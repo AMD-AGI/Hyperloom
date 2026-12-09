@@ -25,7 +25,7 @@ candidate kernels then happens inside GEAK's Workflows on the on-box GPUs.
 
 ## Role in Hyperloom
 
-Hyperloom uses GEAK as the **whole-pipeline e2e delegate** when
+Hyperloom uses GEAK as the whole-pipeline e2e delegate when
 `KERNEL_OPT_BACKEND_ORDER=geak` (the bare-metal default). In this mode the
 orchestrator hands the optimization workload to
 `src/hyperloom/orchestrator/kernel/geak_runner.py`, which resolves the
@@ -69,22 +69,14 @@ coordinate systems:
 |-------|-------------------|-------|
 | `gpu_ids` | HIP-level device list — HIP indexes into the ROCr-visible set | logical positions inside a ROCr-level mask in the process env, which GEAK inherits, capped at `tp` and at the mask width (`ROCR=6` → `"0"`); a HIP-level mask nested inside that slice is already logical and is forwarded instead (`ROCR=4,5,6,7` + `HIP=2,3` → `"2,3"`, i.e. cards 6 and 7); any other mask, a baseline-recipe ROCr mask included, passes through uncapped (`HIP=4,5` → `"4,5"`); `0..tp-1` when the run is unpinned. Never empty — a falsy `gpu_ids` sends GEAK back to its own `0..tp-1` fallback |
 | `gpu_ids_space` | — | `"logical"` when `gpu_ids` indexes into a ROCr mask that is in force for the launched servers, `"absolute"` when they are whole-machine ids, `"none"` when the mask is set but empty. The one field that makes the coordinate systems distinguishable from the payload alone |
-| `gpu_pin` | absolute device ids | `{"var", "value", "ids", "count", "source"}` for the winning mask, plus `"inner"` (the same shape) when a HIP-level mask is nested inside a ROCr-level one. Omitted entirely only when no mask is set anywhere, which means "whole machine visible", not "pinned to card 0"; a mask that is *set but empty* is reported with `count: 0` (zero devices visible). `value` is the mask as authored, only whitespace-trimmed and (for a YAML sequence) comma-joined, so a UUID mask can be re-exported as-is; `ids` are its numeric ids and `count` how many devices it exposes — both derived from the same effective token list, with duplicate and negative ordinals dropped, so `count >= len(ids)` always and they differ only for a (partly) non-numeric mask |
+| `gpu_pin` | absolute device ids | `{"var", "value", "ids", "count", "source"}` for the winning mask, plus `"inner"` (the same shape) when a HIP-level mask is nested inside a ROCr-level one. Omitted entirely only when no mask is set anywhere, which means "whole machine visible", not "pinned to card 0"; a mask that is *set but empty* is reported with `count: 0` (zero devices visible). `value` is the mask as authored, only whitespace-trimmed and (for a YAML sequence) comma-joined, so a UUID mask can be re-exported as-is; `ids` are its numeric ids and `count` how many devices it exposes — both derived from the same effective token list, with negative ordinals dropped and a mask that repeats a card exposing none, so `count >= len(ids)` always and they differ only for a (partly) non-numeric mask |
 
-The mask is resolved variable-major, over the full ROCm precedence chain in
-`common/visible_devices.py`: the ROCr-level masks (`ROCR_VISIBLE_DEVICES`, then
-its legacy spelling `HSA_VISIBLE_DEVICES`) before the HIP-level ones
-(`HIP_VISIBLE_DEVICES`, `CUDA_VISIBLE_DEVICES`, `GPU_DEVICE_ORDINAL`). Within
+The mask is resolved variable-major, over the ROCm precedence chain in
+`hyperloom_common/visible_devices.py`: `ROCR_VISIBLE_DEVICES` before the
+HIP-level masks (`HIP_VISIBLE_DEVICES`, then `CUDA_VISIBLE_DEVICES`). Within
 each variable the process environment comes before the materialized baseline
-recipe's `benchmark.envs`.
-
-That module is also the single definition of the tuple and the mask parser that
-`orchestrator/bus/gpu_pool.py`, `orchestrator/policy/gate.py` and
-`common/env_safety.py` use. Those layers
-read the narrower `COUNTING_VISIBLE_DEVICE_VARS` on purpose — they answer "how
-many GPUs does this process have", and widening that would change GPU accounting
-repo-wide — while this resolver answers "where is this run pinned", and a run
-pinned with a legacy spelling is really pinned.
+recipe's `benchmark.envs`. `HSA_VISIBLE_DEVICES` and `GPU_DEVICE_ORDINAL` select
+no card on current ROCm and pin nothing.
 
 The process env comes first because the recipe's ROCR key alone is not evidence
 of a pin: `materialize_config_with_envs` writes a mask into every materialized

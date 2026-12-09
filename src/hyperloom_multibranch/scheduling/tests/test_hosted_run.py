@@ -541,6 +541,13 @@ def test_an_agentx_spec_forwards_its_trace_window_objective_and_boot_budget() ->
     )
 
 
+def test_a_scriptable_spec_forwards_the_model_name_its_script_asks_for() -> None:
+    given = {"workload": "scriptable", "xdit_model_name": "black-forest-labs/FLUX.2-dev"}
+    spec = _spec("hosted", workload=AGENTX_WORKLOAD, multibranch=given)
+
+    assert "--xdit-model-name=black-forest-labs/FLUX.2-dev" in run_argv(spec, 1.0, 8)
+
+
 def test_a_spec_that_names_none_of_them_leaves_them_to_runs_defaults() -> None:
     for spec in (_spec("hosted"), _spec("hosted", workload=AGENTX_WORKLOAD, multibranch={"workload": "agentx"})):
         argv = run_argv(spec, 1.0, 8)

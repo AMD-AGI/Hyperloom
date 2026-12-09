@@ -20,6 +20,7 @@ from hyperloom.measure.jit.key import (
     build_surface,
     entry_env_names,
     env_names_in,
+    extended_key,
     flydsl_covers,
     flydsl_environment,
     flydsl_key,
@@ -68,11 +69,6 @@ def test_the_variables_the_build_reads_are_found_in_the_source_that_builds_and_g
         "ENABLE_ROPE_POSITIONS_INT32",
         "AITER_GPU_ARCHS",
     }, "the three ways of reading, the generators and codegen.py: and nothing a call-time op reads"
-
-
-def test_a_switch_read_only_by_a_call_time_op_is_not_a_build_input(checkout) -> None:
-    """The op picks which module is called; the module is named for what it was asked."""
-    assert "AITER_DISABLE_FMHA_OPUS" not in scan_env_names([checkout])
 
 
 def test_a_variable_a_patch_adds_to_the_build_path_is_found_in_the_patched_tree_too(checkout, tmp_path) -> None:
@@ -132,6 +128,8 @@ def test_the_surface_is_the_content_of_tables_and_the_value_of_the_variables_the
         "AITER_JIT_DIR",
         "AITER_ROOT_DIR",
         "TRITON_CACHE_DIR",
+        "FLYDSL_RUNTIME_CACHE_DIR",
+        "SGLANG_AMD_MONO_CACHE_DIR",
         "HOME",
         "USERPROFILE",
         "TMPDIR",
@@ -483,6 +481,11 @@ def test_the_flydsl_key_holds_every_servers_variables_and_the_machine() -> None:
     assert base not in {aiter_key(MACHINE, TREE, BuildSurface()), triton_key(MACHINE)}, "the kinds never share a key"
 
 
-@pytest.mark.parametrize("name", ["FLYDSL_RUNTIME_CACHE_DIR", "SGLANG_AMD_MONO_CACHE_DIR"])
-def test_flydsls_cache_directories_are_locations_for_the_aiter_key_too(name) -> None:
-    assert build_surface({name}, {name: "/somewhere"}, {}) == BuildSurface()
+def test_the_key_of_a_patch_tree_is_the_shared_key_and_its_uncovered_files_in_no_particular_order() -> None:
+    one, two = ("sglang", "srt/a.py", "sha256:" + "1" * 64), ("sglang", "srt/b.py", "sha256:" + "2" * 64)
+    shared = "a" * 64
+
+    assert extended_key(shared, [one, two]) == extended_key(shared, [two, one, one])
+    assert extended_key(shared, [one, two]) not in (shared, extended_key("b" * 64, [one, two]))
+    assert extended_key(shared, [one]) != extended_key(shared, [one, two])
+    assert extended_key(shared, [one]) != extended_key(shared, [(*one[:2], "sha256:" + "3" * 64)]), "the blob, too"

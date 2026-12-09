@@ -68,7 +68,7 @@ from hyperloom_multibranch.toolbox.queue import QueuePolicy
 from hyperloom_multibranch.toolbox.resume_guard import MeasuredOn
 from hyperloom_multibranch.toolbox.native_builds import base_bins_env, native_builds, with_native_plan
 from hyperloom_multibranch.toolbox.long_context import environment_long_context, sees_runner_cache
-from hyperloom_multibranch.toolbox.tools import AsyncTool, tracelens_tool
+from hyperloom_multibranch.toolbox.tools import AsyncTool, trace_tool
 from hyperloom_multibranch.toolbox.toolbox import AcceptanceSetup, ToolboxTuning
 
 __all__ = [
@@ -129,6 +129,8 @@ class HostedToolboxInputs:
             session keeps after its last test, which the session works out
             (:attr:`~hyperloom_multibranch.scheduling.hosted_run.GrantEnd.tests_end_by`). An infrastructure retry never
             waits past one typical test before it (:class:`~.toolbox.ToolboxTuning`). ``None``: no such time.
+        sandbox_metadata: Metadata added to every create of either role (``HYPERLOOM_SANDBOX_METADATA``, parsed); the
+            service provider refuses a key Hyperloom writes (:class:`~hyperloom.sandbox.e2b.E2BSandboxProvider`).
 
     Raises:
         ValueError: When ``dev_key`` is empty, ``tp`` is below one or the limits are not a valid grant; the message
@@ -148,6 +150,7 @@ class HostedToolboxInputs:
     runner_cache_manifest_sha256: str | None = None
     session_id: str | None = None
     tests_end_by: float | None = None
+    sandbox_metadata: Mapping[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.dev_key is not None and not self.dev_key.strip():
@@ -180,9 +183,9 @@ class HostedOptions:
     infrastructure retries per test before it ends as ``measurement_failed``, ``infra_backoff_seconds`` the wait before each
     one after a failure that is not the node's (:class:`~.attempts.InfraBackoff`) and ``poll_interval_sec`` how often
     the backend polls a runner sandbox for its result.
-    ``tools`` are the asynchronous tools ``start_analysis`` may reach; ``None`` is the hosted set, TraceLens: it reads the
-    traces a profile test lands below ``session_dir``. ``knob_tune`` leases a card of a local pool and the roofline
-    profiles on host cards, and the hosted toolbox has neither. ``retry`` is how the service client repeats a control-plane
+    ``tools`` are the asynchronous tools ``start_analysis`` may reach; ``None`` is the hosted set, the trace digest: it
+    reads the traces a profile test lands below ``session_dir``. ``knob_tune`` leases a card of a local pool, and the
+    hosted toolbox has none. ``retry`` is how the service client repeats a control-plane
     call, ``lease_tuning`` the lifetime and waits of a branch's ``dev`` sandbox. The long-context check's prompt set is
     ``acceptance.long_context``, else the key in ``HYPERLOOM_LONG_CONTEXT`` of the host environment (``off`` there runs no
     check), else the model's own set at the context each test's launch serves (``long_context.ServedLongContext``). The
@@ -378,7 +381,9 @@ def _service_provider(inputs: HostedToolboxInputs, retry: RetryPolicy) -> E2BSan
     keys: dict[Role, str] = {MEASUREMENT_ROLE: inputs.measurement_key}
     if inputs.dev_key is not None:
         keys["dev"] = inputs.dev_key
-    return E2BSandboxProvider(keys, api_url=inputs.api_url, sandbox_url=inputs.sandbox_url, retry=retry)
+    return E2BSandboxProvider(
+        keys, api_url=inputs.api_url, sandbox_url=inputs.sandbox_url, retry=retry, metadata=inputs.sandbox_metadata
+    )
 
 
 def _leases(provider: SandboxProvider, inputs: HostedToolboxInputs, tuning: LeaseTuning) -> HostedBranchLeases | None:
@@ -529,14 +534,14 @@ def build_hosted_toolbox(
         boot_budget_sec=options.boot_budget_sec,
         workload_kind=acceptance.workload_kind,
     )
-    executor.smoke = merge_smoke_from(os.environ)
+    executor.smoke = merge_smoke_from(os.environ, spec.card)
     toolbox = HostedToolbox(
         session_stores(
             blackboard, directory, inputs.run_id, native.driver if native else None, inputs.session_id or ""
         ),
         executor,
         acceptance,
-        tools=session_tools(options.tools if options.tools is not None else (tracelens_tool(),), blackboard, directory),
+        tools=session_tools(options.tools if options.tools is not None else (trace_tool(),), blackboard, directory),
         tuning=ToolboxTuning(
             policy=capped_policy(options.policy, parallel),
             max_infra_retries=options.max_infra_retries,

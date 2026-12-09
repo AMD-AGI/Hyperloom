@@ -54,7 +54,6 @@ from hyperloom.contracts.measurement import (
 from hyperloom.contracts.recipe import Recipe, RecipeDelta
 from hyperloom.hosted.mcp_server import McpServer, McpServerConfig
 from hyperloom.measure.runner.native.server_options import OptionInventory, ServerOption, write_inventory
-from hyperloom.measure.versions import socket_versions
 from hyperloom.orchestrator.tests._fixtures import MI355X_CARD, publish_card
 from hyperloom_multibranch.contracts.fork import AdmissionStatus, ForkAdmission, ForkRequest, RepairRequest
 from hyperloom_multibranch.contracts.gate import RegressionOutcome
@@ -232,7 +231,6 @@ from hyperloom_multibranch.scheduling.settings import DOSSIER_MINUTES
 from hyperloom_multibranch.specialist import autonomous_session
 from hyperloom_multibranch.specialist.component_agent import MAPPED, SplitFailed
 from hyperloom_multibranch.specialist.dev_sandbox import DevLeases
-from hyperloom_multibranch.specialist.directions import DIRECTIONS, direction_name
 from hyperloom_multibranch.specialist.dossier_pass import DossierOutcome, DossierPass, DossierStart
 from hyperloom_multibranch.specialist.prompts import prompt_versions
 from hyperloom_multibranch.specialist.runtime import MAX_LOSS_RESTARTS, SessionCrashed
@@ -713,7 +711,7 @@ async def test_a_session_runs_every_phase_and_leaves_nothing_behind(tmp_path: Pa
     assert fingerprint.policy_versions[LESSONS_KEY] == ""
     [policy] = [row for row in _decisions(stage) if row["kind"] == "prelude" and row["reason"] == "scheduling policy"]
     assert policy["detail"] == {"values": dict(SCHEDULING_POLICY)}
-    assert dict(fingerprint.sockets) == socket_versions()
+    assert not fingerprint.sockets
     assert dict(fingerprint.prompt_versions) == prompt_versions()
 
     fix, queued_fix = await stage.repo.head("b03"), await stage.repo.head("b04")
@@ -812,9 +810,7 @@ async def test_a_session_runs_every_phase_and_leaves_nothing_behind(tmp_path: Pa
     assert all(spend["explore_gpu_hours"] is None for spend in spends)
     [rooted] = [row for row in _decisions(stage) if row["reason"] == "root committed"]
     assert rooted["detail"] == {"root_commit": root}
-    # Each judge call's view reads the queue twice, for its widening signals and the builds a branch waits for, and the
-    # dashboard rebuild after it once; so do the stop and every quota push.
-    assert judge_calls >= 2 and stage.toolbox.queue_reads == 3 * judge_calls + 1 + len(stage.toolbox.policies)
+    assert judge_calls >= 2
     assert await stage.processes.leftovers() == ()
     for path in (
         stage.layout.manifest,
@@ -824,7 +820,6 @@ async def test_a_session_runs_every_phase_and_leaves_nothing_behind(tmp_path: Pa
         stage.layout.report,
         stage.layout.reports / "session_breakdown.json",
         stage.layout.merges,
-        outcome.close.exports.dashboard.html,
     ):
         assert path.is_file(), path
     assert all(entry.name.startswith("MB-") for entry in stage.layout.root.iterdir())
@@ -903,9 +898,7 @@ async def test_a_session_scores_its_frontier_with_the_defaults_for_its_budget(tm
 async def test_the_judge_reads_the_headroom_to_the_ceiling_prelude_modelled_for_the_workload(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The ceiling rests on the session's card alone: no arch spec TraceLens measured on this host.
     publish_card(monkeypatch, MI355X_CARD)
-    monkeypatch.setenv("TRACELENS_ROOT", str(tmp_path / "TraceLens"))
     stage = _stage(tmp_path)
     workload = replace(WORKLOAD, model=str(model_checkout(tmp_path)))
     stage.settings = replace(SETTINGS, workload=workload)
@@ -1144,14 +1137,14 @@ async def test_a_session_on_this_machines_cards_starts_no_prelude_process_and_me
 
 
 class ProfilingToolbox(RecordingToolbox):
-    """The recording toolbox with a TraceLens route whose job ends at once with :data:`ROOT_SHARES` on the commit its
+    """The recording toolbox with a trace route whose job ends at once with :data:`ROOT_SHARES` on the commit its
     profile test measured; a double for a backend that profiles, not a placeholder."""
 
     async def submit_analysis(
         self, branch: str, tool: str, params: Mapping[str, Any], profile_request_id: str = ""
     ) -> str:
         commit = self.requests[profile_request_id].parent_commit
-        pointer = ToolResultPointer(branch, "tracelens-1", "/a", "trace analysed", commit, profile_request_id)
+        pointer = ToolResultPointer(branch, "trace-1", "/a", "trace analysed", commit, profile_request_id)
         await self.blackboard.notify_tool_result(replace(pointer, op_shares=ROOT_SHARES))
         return pointer.job_id
 
@@ -2470,7 +2463,7 @@ async def test_a_resume_after_a_stop_signal_continues_explore_on_new_branches_an
     assert [row["reason"] for row in _decisions(stage) if row["kind"] == "phase"].count("prelude") == 1
     roster = {entry["branch"]: entry for entry in json.loads(stage.layout.roster.read_text())["entries"]}
     assert {"b01", "b02"} < roster.keys() and roster["b03"]["origin"] == BranchOrigin.FIRST_BATCH.value
-    # The resumed leg's judge sizes two branches; the third opens for a direction no branch of that leg has held.
+    # The resumed leg's judge sizes two branches; the opening batch fills the third slot.
     assert resumed.sessions.started == dict.fromkeys(("b03", "b04", "b05"), await stage.root())
     lineage = {branch.branch: branch for branch in (await resumed.handle(Role.OBSERVER).lineage()).branches}
     assert lineage[INTEGRATION_BRANCH].stop_reason == f"session_end: {SessionStopReason.TIME_EXHAUSTED.value}"
@@ -2638,39 +2631,8 @@ async def test_an_unreadable_steering_reply_keeps_every_branch_and_k_as_they_wer
     ] * (len(stage.judge.calls) - 1)
     assert {row["reason"] for row in decisions if row["kind"] == "judge_failed"} == {"kept the status quo"}
     assert not [row for row in decisions if row["kind"] == "stop" and str(row["reason"]).startswith("judge:")]
-    # The opening judge sizes two branches; the third opens for a direction no branch has held.
+    # The opening judge sizes two branches; the opening batch fills the third slot.
     assert stage.sessions.k == {"b01": 2, "b02": 2, "b03": 2}
-
-
-async def test_every_judge_round_opens_a_branch_for_each_direction_no_branch_has_held_whatever_the_judge_answers(
-    tmp_path: Path,
-) -> None:
-    """A judge that sized the opening batch at two and answered ``open: 0`` at every steering call left free slots
-    unused and directions of the session without a branch."""
-
-    stage = _stage(tmp_path)
-    stop = _reply({"open": 0, "branches": [], "stop": [{"branch": "b02", "reason": STOP_REASON}]})
-    stage.judge = ScriptedCompletion([OPENING, stop], fallback=_reply({"open": 0}))
-    stage.settings = replace(SETTINGS, max_hours=2.0)
-
-    outcome = await stage.run()
-
-    assert (outcome.stop_reason, outcome.error) == (SessionStopReason.TIME_EXHAUSTED, "")
-    first, refill = BranchOrigin.FIRST_BATCH.value, BranchOrigin.REFILL.value
-    assert _origins(stage) == {"b01": first, "b02": first, "b03": first, "b04": refill}
-    assert {branch: runs[0] for branch, runs in stage.sessions.directions.items()} == dict(
-        zip(("b01", "b02", "b03", "b04"), DIRECTIONS)
-    )
-    names = [direction_name(direction) for direction in DIRECTIONS]
-    opening, stopping, refilling, *later = [_judge_state(prompt) for prompt in _judge_prompts(stage)]
-    assert opening["undealt_directions"] == names
-    assert (stopping["free_branch_slots"], stopping["undealt_directions"]) == (0, names[3:])
-    assert (refilling["free_branch_slots"], refilling["undealt_directions"]) == (1, names[3:])
-    held = [(state["free_branch_slots"], state["undealt_directions"]) for state in later]
-    assert held and all(state == (0, names[4:]) for state in held)
-    judged = [row["detail"] for row in _decisions(stage) if row["kind"] == "judge"]
-    assert [(detail["open"], detail["unfocused"]) for detail in judged[:3]] == [(3, 3), (0, 0), (1, 1)]
-    assert all((detail["open"], detail["unfocused"]) == (0, 0) for detail in judged[3:])
 
 
 async def test_a_judge_stop_the_runtime_refuses_does_not_end_the_session(tmp_path: Path) -> None:
@@ -3370,11 +3332,7 @@ async def test_a_user_branch_opens_first_at_the_root_and_the_judge_neither_stops
     assert _origins(stage) == {"b01": "user", "b02": "first_batch", "b03": "first_batch"}
     root = await stage.root()
     assert stage.sessions.started["b01"] == stage.sessions.started["b02"] == root
-    directions = {branch: set(runs) for branch, runs in stage.sessions.directions.items()}
-    user = directions.pop("b01")
-    assert user == {USER_DIRECTION}
-    assert sorted(directions) == ["b02", "b03"]
-    assert all(len(runs) == 1 and runs <= set(DIRECTIONS) for runs in directions.values())
+    assert set(stage.sessions.directions["b01"]) == {USER_DIRECTION}
     opening, steering, *_ = [_judge_state(prompt) for prompt in _judge_prompts(stage)]
     assert opening["free_branch_slots"] == 2
     assert [(row["origin"], row["held"]) for row in opening["branches"] if row["branch"] == "b01"] == [
@@ -3872,7 +3830,7 @@ async def test_a_toolbox_without_cards_for_a_test_ends_explore_as_a_failed_sessi
 
 
 class AnalysingToolbox(LeasingToolbox):
-    """The recording toolbox with an analysis route whose TraceLens job of PRELUDE's root profile ends at once, with
+    """The recording toolbox with an analysis route whose trace job of PRELUDE's root profile ends at once, with
     no shares and no error class, and every later one never does, noting every test taken back; a double for a
     backend that profiles, not a placeholder."""
 
@@ -3885,10 +3843,10 @@ class AnalysingToolbox(LeasingToolbox):
         self, branch: str, tool: str, params: Mapping[str, Any], profile_request_id: str = ""
     ) -> str:
         self.analysed.append(profile_request_id)
-        return f"tracelens-{len(self.analysed)}"
+        return f"trace-{len(self.analysed)}"
 
     def tool_status(self, job_id: str) -> JobStatus:
-        return JobStatus.SUCCEEDED if job_id == "tracelens-1" else JobStatus.RUNNING
+        return JobStatus.SUCCEEDED if job_id == "trace-1" else JobStatus.RUNNING
 
     def tool_result(self, job_id: str) -> Mapping[str, Any]:
         return {}

@@ -272,7 +272,6 @@ def test_a_short_ref_is_set_up_at_its_full_commit_the_toolbox_accepts_and_settin
     monkeypatch.setattr(preflight, "geteuid", lambda: 0)
     monkeypatch.setattr(preflight, "which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(preflight, "account_problem", lambda: None)
-    monkeypatch.setattr(preflight, "tracelens_problem", lambda: None)
     native = native_builds(
         environ, LocalBlobStore(tmp_path / "blobs"), "sha256:" + "a" * 64, isolation=lambda: Unisolated("a stand-in")
     )
@@ -356,7 +355,6 @@ def test_a_pinned_checkout_is_set_up_as_a_worktree_at_its_head_the_toolbox_build
     monkeypatch.setattr(preflight, "geteuid", lambda: 0)
     monkeypatch.setattr(preflight, "which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(preflight, "account_problem", lambda: None)
-    monkeypatch.setattr(preflight, "tracelens_problem", lambda: None)
     native = native_builds(
         environ, LocalBlobStore(tmp_path / "blobs"), "sha256:" + "a" * 64, isolation=lambda: Unisolated("a stand-in")
     )

@@ -578,11 +578,7 @@ def test_records_survive_on_the_local_backend_too(tmp_path):
     spec, _driver = _spec(tmp_path)
     artifact = b"line1\r\nline2\r\n\xff"
     Path(spec.flydsl_kernel).write_bytes(artifact)
-    knowledge = KnowledgeConfig.from_env(
-        {},
-        mode="local",
-        local_root=tmp_path / "local-knowledge",
-    )
+    knowledge = KnowledgeConfig.from_env({"KNOWLEDGE_LOCAL_ROOT": str(tmp_path / "local-knowledge")}, mode="local")
     assert knowledge.mode is KnowledgeStoreMode.LOCAL
     config = Config.from_env(
         workspace=spec.workspace,
@@ -612,11 +608,7 @@ def test_records_survive_on_the_local_backend_too(tmp_path):
 
 def test_local_materialization_rejects_symlink_artifacts(tmp_path):
     spec, _driver = _spec(tmp_path)
-    knowledge = KnowledgeConfig.from_env(
-        {},
-        mode="local",
-        local_root=tmp_path / "local-knowledge",
-    )
+    knowledge = KnowledgeConfig.from_env({"KNOWLEDGE_LOCAL_ROOT": str(tmp_path / "local-knowledge")}, mode="local")
     config = Config.from_env(
         workspace=spec.workspace,
         gpu_target="gfx950",

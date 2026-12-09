@@ -40,7 +40,7 @@ __all__ = [
 _JSON = "--json"
 #: How long a visible card that holds memory before the test is read again. A server that crashed in the test before on
 #: the card frees its memory only once its processes are torn down, and a retry that starts at once finds the card still
-#: held and fails; a holder that lasts longer is not the last test's. The census's settle (``EXCESS_SETTLE_SEC``) is for
+#: held and fails; a holder that lasts longer is not the last test's. The card watch's settle (``EXCESS_SETTLE_SEC``) is for
 #: a server that exited, which frees its memory in seconds.
 CARD_RELEASE_WAIT_SEC = 60.0
 _RELEASE_STEP_SEC = 1.0
@@ -175,7 +175,9 @@ def ecc_counts(
 
 
 def busy_gpus(visible: Sequence[int], usage: Callable[[], list[GpuVram] | None] = gpu_vram_usage) -> list[int] | None:
-    """The visible GPUs that have memory resident, or ``None`` when the memory use of any of them cannot be read."""
+    """The visible GPUs :func:`hyperloom.common.rocm_smi.vram_busy` counts busy (a process the kernel lists holds more
+    than 1 GiB on it, or, where that list does not name the card, its used VRAM is above 1% of it and 1 GiB), or
+    ``None`` when the memory use of any of them cannot be read."""
     used = usage()
     if used is None or any(index >= len(used) for index in visible):
         return None
@@ -183,7 +185,7 @@ def busy_gpus(visible: Sequence[int], usage: Callable[[], list[GpuVram] | None] 
 
 
 def released_gpus(visible: Sequence[int]) -> list[int] | None:
-    """:func:`busy_gpus`, read again every second while a card holds memory, until it is released or
+    """:func:`busy_gpus`, read again every second while a card is busy, until it is released or
     :data:`CARD_RELEASE_WAIT_SEC` has passed; the last reading decides."""
     deadline = time.monotonic() + CARD_RELEASE_WAIT_SEC
     busy = busy_gpus(visible)
