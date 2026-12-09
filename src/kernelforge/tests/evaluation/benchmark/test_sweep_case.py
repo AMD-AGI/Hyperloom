@@ -755,7 +755,8 @@ def _reference_template_main(monkeypatch, argv: list[str]):
     exec(compile(task_preparer_prompts.REFERENCE_DRIVER_TEMPLATE, "driver_template.py", "exec"), namespace)
     namespace["CASES"].update({"sq64": {"M": 8, "N": 8}, "sq7211": {"M": 8, "N": 9}})
     benched: list[str] = []
-    namespace["_run_bench"] = lambda _d, case_id, *_a: benched.append(case_id)
+    case_of = {id(dims): case_id for case_id, dims in namespace["CASES"].items()}
+    namespace["_run_bench"] = lambda dims, *_a: benched.append(case_of[id(dims)]) or 0.5
     monkeypatch.setattr(sys, "argv", ["driver_template.py", *argv])
     return namespace["main"](), benched
 
