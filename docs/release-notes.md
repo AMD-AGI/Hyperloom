@@ -441,8 +441,8 @@ it.
   longer carries `runner.ecc_delta` or the six `timing` fields besides
   `phases` (`runner_started_unix`, `spec_received_unix`, `server_ready_unix`,
   `finished_unix`, `jit_compile_sec`, `model_load_sec`); the
-  `measurement_result.v2` schema marks them deprecated, and a manifest an
-  older runner signed with them still loads, the keys ignored. A
+  `measurement_result.v2` schema no longer lists them, and a manifest an
+  older runner signed with them is refused (`unknown key`). A
   `specialist_resources` record drops `worktree_disk_bytes` and
   `selfcheck_venv_disk_bytes`, which were always `null`. The three copies of a
   ready build's name are one, `hyperloom.measure.jit.native.needs.BuildRef`

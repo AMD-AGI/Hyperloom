@@ -162,8 +162,8 @@ or reading a removed attribute fails with `TypeError` or `AttributeError`.
   `timing.spec_received_unix`, `timing.server_ready_unix`,
   `timing.finished_unix`, `timing.jit_compile_sec` and
   `timing.model_load_sec`; `timing` holds only `phases`. The schema keeps its
-  version and marks these keys deprecated, and a manifest an older runner
-  signed with them still loads, the keys ignored. For the time a test spent,
+  version and no longer lists these keys, and a manifest an older runner
+  signed with them is refused (`unknown key`). For the time a test spent,
   read `timing.phases`; for its compile seconds, read
   `jit_cache.jit_compile_sec`. In Python, `hyperloom.measure.manifest.EccDelta`,
   `RunnerFacts.ecc_delta` and those six `Timing` attributes are gone.
