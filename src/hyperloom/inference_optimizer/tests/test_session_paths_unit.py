@@ -106,7 +106,6 @@ def test_agent_paths():
 
 def test_recipe_snapshot_paths():
     assert sp.recipe_snapshot_dir(SD) == SD / "runtime" / "recipe_snapshot"
-    assert sp.recipe_snapshot_audit_jsonl(SD).name == ".audit.jsonl"
 
 
 def test_fs_safe_id_folds_a_fusion_operator_name():

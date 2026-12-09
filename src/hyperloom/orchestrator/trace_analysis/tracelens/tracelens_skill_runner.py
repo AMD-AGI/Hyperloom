@@ -616,7 +616,8 @@ def _claude_skill_options(run: _SkillRun, model: str, bounds: _StreamIdleBounds)
         "allowed_tools": DEFAULT_ALLOWED_TOOLS,
         "stderr": lambda line: log(f"[claude-sdk] {line.rstrip()}") if log else None,
         "model": model,
-        # Partial-message stream events arrive throughout a long reply, so each one resets the stream's idle timer.
+        # Without partial messages the CLI emits a content block only once it is complete, so one long block
+        # would trip the per-message idle timeout; its stream events arrive throughout the reply.
         "include_partial_messages": True,
         # Roots Bash relative paths at TraceLens; harmless in tests via FakeOptions.
         "cwd": str(run.request.tracelens_root),

@@ -570,7 +570,7 @@ class TaskRegistry:
         reclaimed: list[str] = []
         async with self.db.transaction() as cur:
             cur.execute(
-                "SELECT t.task_id, t.kind, t.history, l.pid, l.owner_scope "
+                "SELECT t.task_id, t.history, l.pid, l.owner_scope "
                 "FROM tasks t JOIN leases l ON l.task_id = t.task_id "
                 "WHERE t.state='running' AND l.pid > 0"
             )

@@ -288,11 +288,6 @@ def recipe_snapshot_dir(session_dir: Path) -> Path:
     return Path(session_dir) / "runtime" / "recipe_snapshot"
 
 
-def recipe_snapshot_audit_jsonl(session_dir: Path) -> Path:
-    """``<sd>/runtime/recipe_snapshot/.audit.jsonl`` — append-only audit of local Recipe operations and remote KB Store publish attempts."""
-    return recipe_snapshot_dir(session_dir) / ".audit.jsonl"
-
-
 def session_failures_dir(session_dir: Path) -> Path:
     """Compute ``<sd>/reports/failures/`` — durable failure evidence store."""
     return reports_dir(session_dir) / "failures"

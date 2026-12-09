@@ -367,8 +367,8 @@ class ClosePhase(CoordinatorCollaborator):
         # is stated here or nowhere.
         await self._run_close_step("final_recipe", self._record_close_final_recipe())
 
-        # Fact finalize (Recipe KB commit): publish before report/breakdown so the terminal outcome and
-        # audit row are captured by the session's final telemetry.
+        # Fact finalize (Recipe KB commit): publish before report/breakdown so the terminal outcome is captured by
+        # the session's final telemetry.
         await self._run_close_step("fact_finalize", self._do_fact_finalize())
 
         # Report.

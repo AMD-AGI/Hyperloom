@@ -1116,6 +1116,7 @@ def test_run_tracelens_skill_uses_hermetic_claude_env(tmp_path, monkeypatch):
 
     opts = _claude_skill_options(tmp_path)
     assert opts["setting_sources"] == []
+    assert opts["include_partial_messages"] is True
     child_env = opts["env"]
     assert child_env["ANTHROPIC_BASE_URL"] == "https://api.anthropic.com"
     assert child_env["_".join(("ANTHROPIC", "API", "KEY"))] == "anthropic-token-active"

@@ -3073,7 +3073,7 @@ class TestRunGemmTuningHandler:
         assert result["extra_envs"] == {"AITER_CONFIG_FMOE": "/tmp/fmoe.csv"}
 
     def test_handler_writes_gemm_tuning_audit_row(self, tmp_path, monkeypatch):
-        """run_gemm_tuning_handler appends a source-attribution audit row backfilled as a ``gemm_tuning:<engine>`` span."""
+        """run_gemm_tuning_handler appends a source-attribution audit row."""
         from hyperloom.inference_optimizer.session.session_paths import gemm_tuning_steps_path
 
         model_dir = tmp_path / "qwen"

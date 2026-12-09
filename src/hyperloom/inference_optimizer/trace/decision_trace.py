@@ -11,7 +11,6 @@ The breakdown never reads it.
 
 from __future__ import annotations
 
-import hashlib
 import json
 from pathlib import Path
 from typing import Any
@@ -115,11 +114,6 @@ def _decision_key(task_id: str) -> str | None:
     return None
 
 
-def _decision_id(kind: str, *facts: Any) -> str:
-    """Name one decision by the facts its source records once, so the id survives every rewrite of the trace."""
-    return hashlib.sha256(json.dumps([kind, *facts]).encode("utf-8")).hexdigest()[:16]
-
-
 def _keep_revert_decision(entry: JournalEntry, phase_windows: list[tuple[float, str]]) -> dict[str, Any]:
     """The trace row for one KEEP/REVERT journal entry, still carrying its call-join ``key``."""
     ts = iso_z(entry.ts)
@@ -142,7 +136,6 @@ def _keep_revert_decision(entry: JournalEntry, phase_windows: list[tuple[float, 
     if entry.metrics:
         decision["metrics"] = entry.metrics
     return {
-        "decision_id": _decision_id("keep_revert", *entry.dedupe_key()),
         "key": _decision_key(entry.task_id),
         "phase": entry.phase.strip() or _phase_at(ts, phase_windows),
         "tick": entry.tick,
@@ -161,9 +154,6 @@ def write_decision_trace(
     Reads the per-call token rows (``reports/trace/llm_calls.jsonl``) and the
     decision rows (``optimization_journal.json`` KEEP/REVERT entries), then
     attaches each decision's LLM calls by the shared ``task_id`` key.
-
-    Every row carries a ``decision_id`` that stays the same across rewrites:
-    the journal entry's ``dedupe_key``.
 
     Writes an empty file when no trace files exist, so a session that ran before
     the trace subsystem landed degrades cleanly. Best-effort: an OSError lands

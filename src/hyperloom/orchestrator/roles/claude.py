@@ -483,7 +483,8 @@ class ClaudeBackend:
         turn_marker: str | None,
     ) -> dict[str, Any]:
         """The SDK options every turn carries, whatever it is allowed to do: model, CLI, prompt, environment, effort."""
-        # Partial-message stream events arrive throughout a long reply, so each one resets the stream's idle timer.
+        # Without partial messages the CLI emits a content block only once it is complete, so one long block
+        # would trip the per-message idle timeout; its stream events arrive throughout the reply.
         kwargs: dict[str, Any] = {"max_turns": self.max_turns_default, "include_partial_messages": True}
         if self.model:
             kwargs["model"] = self.model
