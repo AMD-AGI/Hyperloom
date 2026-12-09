@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import os
-import re
 import sys
 from pathlib import Path
 
@@ -14,14 +13,18 @@ from hyperloom.common.preflight import PreflightRefused, exit_on_refusal
 from hyperloom_common.llm.llm_config import (
     ANTHROPIC_SYNTHESIZABLE_KEY_ENVS,
     CLAUDE_OAUTH_TOKEN_ENV,
+    DEFAULT_ANTHROPIC_BASE_URL,
     DEFAULT_CLAUDE_MODEL,
     DEFAULT_CODEX_MODEL,
+    DEFAULT_OPENAI_BASE_URL,
     anthropic_synthesizable_key,
+    credential_shape_conflict,
     has_anthropic_credential,
+    has_usable_provider_side,
+    normalize_anthropic_base_url,
 )
 
-_OFFICIAL_ANTHROPIC_BASE_URL = "https://api.anthropic.com"
-_OFFICIAL_OPENAI_BASE_URL = "https://api.openai.com/v1"
+from .preflight_env import _resolve_dotenv_file
 
 # AMD Claude allowlist, ordered best-first: on a catalog miss preflight walks this tuple and takes the first id the
 # gateway actually serves, so the order is the fallback ladder.
@@ -45,66 +48,10 @@ _CODEX_FALLBACK_MODELS = (
 # attempt.
 _CATALOG_RETRY_DELAYS_SEC = (1.0, 3.0, 5.0)
 
-# Matches the ``base_url:`` line in a legacy / explicitly supplied GEAK litellm yaml.
-_GEAK_BASE_URL_RE = re.compile(r"(?m)^([ \t]*base_url[ \t]*:[ \t]*).*$")
-
-
-def _sync_geak_config_base_url(geak_config_path: str, base_url: str) -> bool:
-    """Rewrite ``base_url:`` in the GEAK litellm config to match ``base_url``."""
-    if not geak_config_path or not base_url:
-        return False
-    path = Path(geak_config_path)
-    try:
-        if not path.is_file():
-            return False
-        text = path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return False
-    match = _GEAK_BASE_URL_RE.search(text)
-    if match is None:
-        return False
-    current = match.group(0)[len(match.group(1)) :].strip()
-    if current == base_url:
-        return False
-    # Function replacement so a URL with regex backreference chars can't corrupt it.
-    new_text = _GEAK_BASE_URL_RE.sub(
-        lambda m: m.group(1) + base_url,
-        text,
-        count=1,
-    )
-    try:
-        path.write_text(new_text, encoding="utf-8")
-    except OSError:
-        return False
-    return True
-
-
-def sync_geak_config_endpoint() -> None:
-    """A supplied GEAK_CONFIG yaml may carry its own endpoint; sync it so an override reaches GEAK."""
-    geak_cfg = os.environ.get("GEAK_CONFIG", "").strip()
-    geak_url = os.environ.get("GEAK_BASE_URL", "").strip()
-    if geak_cfg and geak_url and _sync_geak_config_base_url(geak_cfg, geak_url):
-        print(f"Preflight: synced GEAK config base_url -> {geak_url} ({geak_cfg})")
-
 
 def _has_claude_oauth_token() -> bool:
     """True when a ``claude setup-token`` subscription credential is exported."""
     return bool(os.environ.get(CLAUDE_OAUTH_TOKEN_ENV, "").strip())
-
-
-def is_stale_proxy_url(value: str | None) -> bool:
-    """Return true for the retired local llm-proxy endpoint."""
-    if not value:
-        return False
-    from urllib.parse import urlparse
-
-    parsed = urlparse(str(value).strip())
-    if parsed.hostname not in {"127.0.0.1", "localhost"}:
-        return False
-    try:
-        return parsed.port == 4002
-    except ValueError:
-        return False
 
 
 def resolve_llm_endpoints() -> tuple[str, str]:
@@ -113,16 +60,25 @@ def resolve_llm_endpoints() -> tuple[str, str]:
     anthropic_url = os.environ.get("ANTHROPIC_BASE_URL", "").strip()
 
     if not anthropic_url and has_anthropic_credential():
-        anthropic_url = _OFFICIAL_ANTHROPIC_BASE_URL
+        anthropic_url = DEFAULT_ANTHROPIC_BASE_URL
     if not openai_url and os.environ.get("OPENAI_API_KEY"):
-        openai_url = _OFFICIAL_OPENAI_BASE_URL
+        openai_url = DEFAULT_OPENAI_BASE_URL
     return anthropic_url, openai_url
 
 
-def reset_claude_config_to_upstream(primary_api_key: str, anthropic_base_url: str) -> None:
+def write_claude_config() -> None:
+    """Point ``~/.claude/config.json`` at the Anthropic side this environment configures.
+
+    The one writer of that file: preflight runs it, and so does ``install_kernel_tools.sh``.
+    """
+    _reset_claude_config_to_upstream(anthropic_synthesizable_key(), resolve_llm_endpoints()[0])
+
+
+def _reset_claude_config_to_upstream(primary_api_key: str, anthropic_base_url: str) -> None:
     """Point ``~/.claude/config.json`` ``customApiUrl`` at the upstream gateway."""
     import json as _json
 
+    anthropic_base_url = normalize_anthropic_base_url(anthropic_base_url)
     if not anthropic_base_url:
         return
     oauth_token = os.environ.get(CLAUDE_OAUTH_TOKEN_ENV, "").strip()
@@ -130,14 +86,14 @@ def reset_claude_config_to_upstream(primary_api_key: str, anthropic_base_url: st
         # primaryApiKey is an API-credits credential; persisting the subscription token here would move the run off
         # the Max/Pro plan onto API billing.
         print(
-            "Preflight: refusing to write CLAUDE_CODE_OAUTH_TOKEN into "
+            "Refusing to write CLAUDE_CODE_OAUTH_TOKEN into "
             "~/.claude/config.json primaryApiKey (subscription credential)"
         )
         primary_api_key = ""
     if oauth_token and not anthropic_synthesizable_key():
         # Subscription mode: the token is only valid against Anthropic itself, so writing customApiUrl would point the
         # CLI away from the endpoint that accepts it.
-        print("Preflight: subscription token in use; ~/.claude/config.json left alone")
+        print("Subscription token in use; ~/.claude/config.json left alone")
         return
     claude_config_path = Path.home() / ".claude" / "config.json"
     config_data: dict = {}
@@ -148,7 +104,7 @@ def reset_claude_config_to_upstream(primary_api_key: str, anthropic_base_url: st
             config_data = {}
         current_url = config_data.get("customApiUrl", "")
         if current_url == anthropic_base_url:
-            print("Preflight: ~/.claude/config.json already points at upstream")
+            print("~/.claude/config.json already points at upstream")
             return
 
     config_data.setdefault("theme", "dark")
@@ -164,40 +120,12 @@ def reset_claude_config_to_upstream(primary_api_key: str, anthropic_base_url: st
         encoding="utf-8",
     )
     claude_config_path.chmod(0o600)
-    print(f"Preflight: updated ~/.claude/config.json customApiUrl -> {anthropic_base_url}")
+    print(f"Updated ~/.claude/config.json customApiUrl -> {anthropic_base_url}")
 
 
 def _reject_cross_provider_pairing() -> None:
     """Raise :class:`PreflightRefused` unless the credentials form one of the three legal shapes."""
-    openai_url = os.environ.get("OPENAI_BASE_URL", "").strip()
-    anthropic_url = os.environ.get("ANTHROPIC_BASE_URL", "").strip()
-    openai_key = os.environ.get("OPENAI_API_KEY", "").strip()
-    anthropic_key = has_anthropic_credential()
-    # A subscription OAuth token only validates against Anthropic itself, so it implies the official endpoint and
-    # completes the side without a base URL.
-    if anthropic_url:
-        anthropic_endpoint = anthropic_url
-    elif _has_claude_oauth_token():
-        anthropic_endpoint = _OFFICIAL_ANTHROPIC_BASE_URL
-    else:
-        anthropic_endpoint = ""
-    offender = ""
-    if openai_url and not openai_key and anthropic_key:
-        offender = "OPENAI_BASE_URL is set without an OPENAI_API_KEY, while an Anthropic-side key is configured"
-    elif anthropic_url and not anthropic_key and openai_key:
-        offender = "ANTHROPIC_BASE_URL is set without an Anthropic-side key, while an OPENAI_API_KEY is configured"
-    elif openai_url and anthropic_key and not anthropic_endpoint:
-        offender = (
-            "an Anthropic-side key is configured without ANTHROPIC_BASE_URL, "
-            "while the OpenAI side points at OPENAI_BASE_URL"
-        )
-    elif anthropic_url and openai_key and not openai_url:
-        # Only an explicit ANTHROPIC_BASE_URL signals a gateway-shaped deploy whose OPENAI_API_KEY is likely a gateway
-        # key missing its own URL.
-        offender = (
-            "OPENAI_API_KEY is configured without OPENAI_BASE_URL, while the "
-            "Anthropic side points at ANTHROPIC_BASE_URL"
-        )
+    offender = credential_shape_conflict()
     if not offender:
         return
     raise PreflightRefused(
@@ -238,12 +166,12 @@ def _warn_on_oauth_against_a_foreign_endpoint() -> None:
     if not _has_claude_oauth_token() or anthropic_synthesizable_key():
         return
     base_url = os.environ.get("ANTHROPIC_BASE_URL", "").strip()
-    if not base_url or base_url.rstrip("/") == _OFFICIAL_ANTHROPIC_BASE_URL:
+    if not base_url or base_url.rstrip("/") == DEFAULT_ANTHROPIC_BASE_URL:
         return
     print(
         "Preflight: WARNING — CLAUDE_CODE_OAUTH_TOKEN is set with "
         f"ANTHROPIC_BASE_URL={base_url}. A subscription token is only valid against "
-        f"{_OFFICIAL_ANTHROPIC_BASE_URL}, so this run cannot authenticate, and the "
+        f"{DEFAULT_ANTHROPIC_BASE_URL}, so this run cannot authenticate, and the "
         "token would be sent to that endpoint. Unset ANTHROPIC_BASE_URL to use the "
         "subscription, or supply an API key that endpoint accepts.",
         file=sys.stderr,
@@ -254,7 +182,7 @@ def _warn_on_oauth_widened_provider_shape() -> None:
     """Warn when a subscription token turns an OpenAI-only deploy dual-sided."""
     if not _has_claude_oauth_token():
         return
-    if anthropic_synthesizable_key() or os.environ.get("DEEPSEEK_API_KEY", "").strip():
+    if anthropic_synthesizable_key():
         return
     if os.environ.get("ANTHROPIC_BASE_URL", "").strip():
         return
@@ -282,19 +210,17 @@ def check_credentials() -> None:
     _warn_on_shadowed_oauth_token()
     _warn_on_oauth_against_a_foreign_endpoint()
     _warn_on_oauth_widened_provider_shape()
-    anthropic_url, openai_url = resolve_llm_endpoints()
-    if (anthropic_url and has_anthropic_credential()) or (openai_url and os.environ.get("OPENAI_API_KEY")):
+    if has_usable_provider_side():
         return
 
-    repo_root = os.environ.get("REPO_ROOT") or os.getcwd()
-    env_file = Path(repo_root) / ".env"
-    env_status = "present" if env_file.exists() else "not found"
+    env_file = _resolve_dotenv_file()
+    env_status = f"present: {env_file}" if env_file else "not found"
     raise PreflightRefused(
         "\nERROR: Missing required credential(s): a usable endpoint/key pair "
         "(OPENAI_API_KEY / ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN / CLAUDE_CODE_OAUTH_TOKEN)\n\n"
         "Tried loading from:\n"
         "  - shell environment\n"
-        f"  - $REPO_ROOT/.env  ({env_status}: {env_file})\n\n"
+        f"  - $REPO_ROOT/.env, else the checkout's .env  ({env_status})\n\n"
         "Each provider side needs BOTH its own base URL and its own key; a side\n"
         "you leave unset just disables the features that speak its protocol.\n"
         "Configure ONE of:\n"

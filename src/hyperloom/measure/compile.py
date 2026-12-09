@@ -90,6 +90,7 @@ from hyperloom.measure.jit.modules import (
 from hyperloom.measure.framework.table_modules import named_table_modules
 from hyperloom.measure.framework.tables import AITER_VARIABLE_PREFIX
 from hyperloom.inference_optimizer.framework_paths import GENERIC_FRAMEWORK_ROOT_ENV
+from hyperloom_common.tunableop import DEVICE_ORDINALS
 
 
 ATTACH_PLACEHOLDER = "${HL_ATTACH:%s}"
@@ -107,7 +108,6 @@ LOADABLE_KERNEL_KINDS = frozenset({KernelKind.GEMM})
 #: on N cards reads 0..N-1). A table loaded through one of them is placed under the name the variable holds and under the
 #: name of each of the ``DEVICE_ORDINALS`` of a node, so a test on any number of its cards finds its file.
 PER_DEVICE_TABLE_ENVS = frozenset({TUNABLEOP_TABLE_ENV})
-DEVICE_ORDINALS = range(8)
 TABLE_EXTENSION = ".csv"
 #: Directories an editable-installed source tree may live in and still count as part of the image.
 IMAGE_SOURCE_ROOTS = (SGLANG_IMAGE_WORKSPACE, "/opt", "/app", "/usr")

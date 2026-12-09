@@ -172,16 +172,16 @@ def default_benchmark_timeout_sec(env: Mapping[str, str] | None = None) -> float
     """
     from hyperloom.common.agentx_workload import (
         canonical_benchmark_timeout_sec,
-        is_canonical_agentx,
         is_mlperf_backend,
         mlperf_benchmark_timeout_sec,
     )
+    from hyperloom.common.perf_metric import agentx_enabled
 
     source = os.environ if env is None else env
     stock = 7800.0
     if is_mlperf_backend(source):
         return max(stock, mlperf_benchmark_timeout_sec(source))
-    if is_canonical_agentx(source):
+    if agentx_enabled(source):
         return max(stock, canonical_benchmark_timeout_sec(source))
     return stock
 

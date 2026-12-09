@@ -94,9 +94,9 @@ def system_finding_summary(finding: Mapping[str, Any]) -> str:
 def system_findings(report_path: str | Path) -> list[dict[str, Any]]:
     """The report's ``system_optimizations[]`` in TraceLens' order (report priority, largest share of GPU time first).
 
-    Each finding keeps its fixed ``operation`` title, the ``node`` of a multi-node report (empty otherwise), the report
-    ``priority`` and its metric rows (``value`` is None when unreadable). Its ``resolution`` is left in the report, where
-    the agents read it. A missing report or key reads as no findings.
+    Each finding keeps its fixed ``operation`` title, an optional ``node`` label from the report (empty when unset), the
+    report ``priority`` and its metric rows (``value`` is None when unreadable). Its ``resolution`` is left in the
+    report, where the agents read it. A missing report or key reads as no findings.
     """
     report = read_json(analysis_json_path(report_path), default={}, require_dict=True)
     findings: list[dict[str, Any]] = []

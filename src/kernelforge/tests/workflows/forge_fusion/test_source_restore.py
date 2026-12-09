@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -69,6 +70,25 @@ def test_the_attempt_is_preserved_before_being_discarded(tmp_path):
     kept = out / ".failed" / "vllm" / "model_executor" / "models" / "qwen3.py"
     assert kept.is_file()
     assert kept.read_text(encoding="utf-8") == AUTHORED
+
+
+def test_a_dirty_tracked_source_is_backed_up_under_the_forge_project_root(tmp_path, monkeypatch):
+    """The copy taken before ``git checkout`` overwrites it must not land where a tmp reaper deletes it."""
+    root, source, out = _tree(tmp_path)
+    git = ["git", "-C", str(root), "-c", "user.email=a@b.c", "-c", "user.name=t"]
+    subprocess.run([*git, "init", "-q"], check=True)
+    subprocess.run([*git, "add", "."], check=True)
+    subprocess.run([*git, "commit", "-qm", "base"], check=True)
+    project_root = tmp_path / "kf"
+    monkeypatch.setenv("KERNELFORGE_PROJECT_ROOT", str(project_root))
+    monkeypatch.delenv("USER_DATA_PATH", raising=False)
+    pristine = _snapshot_fusion_source(str(root), str(source), out)
+    source.write_text(AUTHORED, encoding="utf-8")
+
+    _discard_failed_attempt(str(root), str(source), out, pristine)
+    assert source.read_text(encoding="utf-8") == PRISTINE
+    backups = list((project_root / "forge_fusion" / "source_backups").glob("*/vllm/model_executor/models/qwen3.py"))
+    assert [b.read_text(encoding="utf-8") for b in backups] == [AUTHORED]
 
 
 def test_author_created_modules_are_removed(tmp_path):

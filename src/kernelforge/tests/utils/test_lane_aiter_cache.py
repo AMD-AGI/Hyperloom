@@ -326,20 +326,15 @@ async def test_claude_hands_the_session_environment_to_its_cli(tmp_path, monkeyp
     assert _overlay(captured["options"]) == {**_session_defaults(), "AITER_JIT_DIR": "/lane/1/jit"}
 
 
-def test_codex_hands_the_session_environment_to_its_app_server(tmp_path):
+def test_codex_hands_the_session_environment_to_its_app_server(tmp_path, monkeypatch):
     """Codex spawns its app server with the overlay applied over the child env."""
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://gateway.example.invalid/v1")
+    monkeypatch.setenv("OPENAI_API_KEY", "test-secret")
     backend = CodexBackend(
         runtime=AgentRuntimeConfig(
             provider="codex",
             model="gpt-test",
-            options={
-                "home": str(tmp_path / "codex-home"),
-                "gateway": {
-                    "base_url": "https://gateway.example.invalid/v1",
-                    "key_env": "FAKE_CODEX_API_KEY",
-                    "headers": {"user": "test-user"},
-                },
-            },
+            options={"home": str(tmp_path / "codex-home")},
         ),
     )
     sdk = SimpleNamespace(CodexConfig=lambda **kwargs: SimpleNamespace(**kwargs))

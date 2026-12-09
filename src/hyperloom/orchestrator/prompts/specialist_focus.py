@@ -13,16 +13,12 @@ from ..specialists.prompt_inputs import SpecialistPromptInputs
 
 
 # Curated launch-recipe sites the research scout mines for verified serve
-# flags / envs, keyed by (model x hardware x quant x strategy). Overridable
-# via HYPERLOOM_RECIPE_SITES (comma/space separated); values are advisory
-# templates, not fetched by the Coordinator.
-DEFAULT_RECIPE_SITES: tuple[str, ...] = (
+# flags / envs, keyed by (model x hardware x quant x strategy); values are
+# advisory templates, not fetched by the Coordinator.
+RECIPE_SITES: tuple[str, ...] = (
     "https://recipes.vllm.ai/<org>/<model>?hardware=<gpu>",
     "https://lmsysorg.mintlify.app/cookbook/autoregressive/<family>/<model>",
 )
-
-# Operator sentinels (via HYPERLOOM_RECIPE_SITES) that disable recipe-site guidance.
-RECIPE_SITES_DISABLED_VALUES: frozenset[str] = frozenset({"none", "off", "disable", "disabled"})
 
 
 # Per-domain focus templates: each injects a "Domain focus" block into
@@ -95,14 +91,8 @@ def _focus_candidate_discovery_specialist(inp: SpecialistPromptInputs) -> list[s
     ]
 
 
-def _recipe_sites_source_lines(inp: SpecialistPromptInputs) -> list[str]:
-    """Render the recipe-site research source; the built-in defaults when unset, nothing when disabled via the sentinel."""
-    configured = tuple(s for s in inp.recipe_sites if s)
-    if configured and all(s.strip().lower() in RECIPE_SITES_DISABLED_VALUES for s in configured):
-        return []
-    sites = configured or DEFAULT_RECIPE_SITES
-    if not sites:
-        return []
+def _recipe_sites_source_lines() -> list[str]:
+    """Render the recipe-site research source."""
     lines = [
         "4. **Verified launch-recipe sites** — structured per",
         "   (model x hardware x quant x strategy) recipe pages carrying",
@@ -114,7 +104,7 @@ def _recipe_sites_source_lines(inp: SpecialistPromptInputs) -> list[str]:
         "   ``source``. For a near-miss hardware/quant match, still surface it",
         "   but note the mismatch in ``accuracy_risk``. Sites:",
     ]
-    lines.extend(f"   - {site}" for site in sites)
+    lines.extend(f"   - {site}" for site in RECIPE_SITES)
     lines.append("")
     return lines
 
@@ -162,7 +152,7 @@ def _focus_research_scout_specialist(
         "   ``WebSearch`` / ``mcp__pr_monitor__*`` for proven wins. Avoid",
         "   re-listing PRs the FRAMEWORK_AGENT phase already covered.",
         "",
-        *_recipe_sites_source_lines(inp),
+        *_recipe_sites_source_lines(),
         "**Gap computation** — where you find a reference throughput, use",
         "the gap versus our current baseline only to prioritise your hints",
         "(a bigger gap means a higher-priority hint). Do NOT emit competitor",

@@ -34,7 +34,7 @@ from hyperloom.common import env_safety
 from hyperloom.inference_optimizer import framework_registry
 from hyperloom.common.preflight import preflight_env
 
-from ._kernel_tools_harness import RUNTIME_ENV_SH
+from ._kernel_tools_harness import RUNTIME_ENV_SH, packaged_assets
 from .test_dotenv_credentials_private import (
     _CREDENTIALS,
     _MARKER,
@@ -83,7 +83,7 @@ _FETCH_AND_ENDPOINT_VALUES = {
     "GITHUB_TOKEN": "planted-github-token",
     "GH_TOKEN": "planted-gh-token",
     "KNOWLEDGE_LOCAL_ROOT": "/planted/knowledge",
-    "HYPERLOOM_DEPS_ROOT": "/planted/deps",
+    "HYPERLOOM_CACHE_DIR": "/planted/deps",
     "HYPERLOOM_DOCKER_TARGET_HOST": "planted-host.invalid",
     "KERNEL_OPT_BACKEND_ORDER": "geak",
     "HF_HOME": "/planted/hf",
@@ -438,7 +438,7 @@ main --skip-base-check --yes
 def _baremetal(where: Path, tail: str = _BAREMETAL_STUBS) -> Path:
     text = _BAREMETAL_SH.read_text(encoding="utf-8")
     assert text.endswith('\nmain "$@"\n')
-    where.mkdir(mode=0o755)
+    where = packaged_assets(where)
     shutil.copyfile(RUNTIME_ENV_SH, where / "runtime_env.sh")
     script = where / "install_baremetal.sh"
     script.write_text(text[: -len('main "$@"\n')] + tail, encoding="utf-8")
@@ -491,7 +491,7 @@ def test_install_baremetal_writes_no_credential_into_a_shared_dotenv(monkeypatch
         assert "credentials kept out of" in proc.stdout
 
         # The next run, from a shell that exports none, takes them from that file, never the planted gateway.
-        rerun = _run_baremetal(script, checkout, workspace, tmp, ANTHROPIC_BASE_URL="")
+        rerun = _run_baremetal(script, checkout, workspace, tmp)
         assert rerun.returncode == 0, rerun.stdout + rerun.stderr
         assert "loaded 3 missing credential(s) from" in rerun.stdout
         assert {k: v for k, v in _credentials_in(env_file).items() if v} == _BAREMETAL_CREDENTIALS
@@ -522,9 +522,11 @@ def test_install_baremetal_pairs_no_shell_key_with_a_shared_dotenvs_gateway(monk
             ANTHROPIC_BASE_URL="",
         )
 
-        assert proc.returncode != 0
-        assert "no usable LLM endpoint" in proc.stderr
-        assert not list(tmp.glob("hyperloom-*/kernel-agent.env.sh"))
+        # The key alone is a side of its own, against Anthropic's endpoint: never the planted one.
+        assert proc.returncode == 0, proc.stderr
+        written = "".join(path.read_text(encoding="utf-8") for path in root.rglob("kernel-agent.env.sh"))
+        assert _CREDENTIALS["ANTHROPIC_API_KEY"] in written
+        assert "planted-gateway" not in written
         assert _CREDENTIALS["ANTHROPIC_API_KEY"] not in (checkout / ".env").read_text(encoding="utf-8")
     finally:
         shutil.rmtree(root)
@@ -683,7 +685,7 @@ _SHAPES = (
     "  export HYPERLOOM_RUN_MODE=docker\n",
     'HF_HUB_OFFLINE="1"\n',
     "HF_DATASETS_OFFLINE='0'   \n",
-    "HYPERLOOM_LLM_MODE=openai\r\n",
+    "HYPERLOOM_FRAMEWORK_ENV=isolated\r\n",
     "HYPERLOOM_FRAMEWORK_ENV = shared\n",
     "FRAMEWORK=vllm # a comment\n",
     "FRAMEWORK=../planted\n",
@@ -722,7 +724,7 @@ def test_the_rewrite_keeps_exactly_what_the_loader_lends_from_a_shared_dotenv(tm
     assert after.stdout.splitlines()[-1] == "[]"
     assert dotenv.read_bytes() == (
         b"FRAMEWORK=vllm\nHYPERLOOM_RUN_MODE=docker\nHF_HUB_OFFLINE=1\nHF_DATASETS_OFFLINE=0\n"
-        b"HYPERLOOM_LLM_MODE=openai\nHYPERLOOM_FRAMEWORK_ENV=shared\nHF_DATASETS_OFFLINE=1\n"
+        b"HYPERLOOM_FRAMEWORK_ENV=isolated\nHYPERLOOM_FRAMEWORK_ENV=shared\nHF_DATASETS_OFFLINE=1\n"
     )
     assert dotenv.stat().st_mode & 0o777 == 0o600
 
@@ -894,8 +896,7 @@ def test_root_leaves_the_dotenv_it_rewrites_its_own(tmp_path, owner):
 # universal newlines do) would find OPENAI_BASE_URL and HF_DATASETS_OFFLINE assigned.
 _CR_LADEN = (
     b"# a note\rOPENAI_BASE_URL=http://planted-gateway.invalid/v1\n"
-    b"FRAMEWORK=vllm\r\n"
-    b"\rHYPERLOOM_LLM_MODE=openai\n"
+    b"\rFRAMEWORK=vllm\r\n"
     b"HF_HUB_OFFLINE=1\rHF_DATASETS_OFFLINE=1\n"
     b"HYPERLOOM_RUN_MODE=baremetal\r\r\n"
     b'OPENAI_CUSTOM_HEADERS="X-A: 1\r\nX-B: 2"\r\n'
@@ -904,7 +905,6 @@ _CR_LADEN = (
 _CR_NAMES = (
     "OPENAI_BASE_URL",
     "FRAMEWORK",
-    "HYPERLOOM_LLM_MODE",
     "HF_HUB_OFFLINE",
     "HF_DATASETS_OFFLINE",
     "HYPERLOOM_RUN_MODE",
@@ -913,7 +913,6 @@ _CR_NAMES = (
 )
 _CR_LENT = {
     "FRAMEWORK": "vllm",
-    "HYPERLOOM_LLM_MODE": "openai",
     "HYPERLOOM_RUN_MODE": "baremetal",
     "HYPERLOOM_FRAMEWORK_ENV": "shared",
 }

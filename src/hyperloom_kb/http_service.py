@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Authenticated HTTP service for one Experience KB, kept in a PostgreSQL database and its home's record files."""
+"""Authenticated HTTP service for one Experience KB, kept in its home's database and record files."""
 
 from __future__ import annotations
 
@@ -11,12 +11,11 @@ import hmac
 import json
 import logging
 import os
-import shutil
 import signal
 import threading
 import time
 from collections.abc import Iterator, Mapping
-from contextlib import ExitStack, contextmanager, suppress
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -25,11 +24,7 @@ from typing import Any, BinaryIO, TextIO, cast
 from urllib.parse import parse_qs, urlsplit
 
 from hyperloom_kb.config import PACKAGED_DECLARATION, load_declaration
-from hyperloom_kb.database import (
-    DatabaseError,
-    WriteSource,
-    open_database,
-)
+from hyperloom_kb.database import DatabaseError, open_database
 from hyperloom_kb.experience_service import (
     _MISSING_FILES,
     DEFAULT_READ_LIMIT,
@@ -61,7 +56,7 @@ from hyperloom_kb.knowledge_read import (
     PlannerConfiguration,
     PlannerGatewayConfig,
 )
-from hyperloom_kb.remote import ReadQuery, RemoteClient, RemoteConfig
+from hyperloom_kb.remote import ReadQuery
 from hyperloom_kb.schema import (
     MAX_FILE_BYTES,
     Experience,
@@ -73,14 +68,12 @@ from hyperloom_kb.storage import (
     ImmutableExperienceConflict,
     StorageContractError,
 )
-from hyperloom_kb.sync import SyncUnavailable, global_config_from_env
 
 log = logging.getLogger(__name__)
 
 DEFAULT_HOME = Path("~/.local/share/hyperloom-kb").expanduser()
-# Held by the one service process that serves a home's SQLite database, for as long as it serves it.
+# Held by the one service process that serves a home, for as long as it serves it.
 SERVICE_LOCK = "service.lock"
-DATABASE_URL_ENV = "HYPERLOOM_KB_DATABASE_URL"
 # A SIGTERM lets requests in flight finish this long; below an orchestrator's usual 30 s grace period.
 DRAIN_SECONDS = 25.0
 # A transport guard, not a data policy: a record's text fields and the size of each file it names are bounded by its
@@ -99,26 +92,16 @@ class ServiceSettings:
 
     planner: PlannerGatewayConfig | None
     planner_problem: str
-    global_kb: RemoteConfig | None
-    global_problem: str
-    # Empty keeps the database in a SQLite file in the home.
-    database_url: str = ""
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> ServiceSettings:
         planner: PlannerGatewayConfig | None = None
-        global_kb: RemoteConfig | None = None
-        planner_problem = global_problem = ""
+        planner_problem = ""
         try:
             planner = PlannerGatewayConfig.from_env(env)
         except ValueError as exc:
             planner_problem = str(exc)
-        try:
-            global_kb = global_config_from_env(env)
-        except SyncUnavailable as exc:
-            global_problem = str(exc)
-        database_url = str(env.get(DATABASE_URL_ENV) or "").strip()
-        return cls(planner, planner_problem, global_kb, global_problem, database_url)
+        return cls(planner, planner_problem)
 
     def digest(self) -> str:
         """Equal digests mean two environments start behaviorally identical services, whatever their spelling."""
@@ -136,9 +119,7 @@ class ServiceSettings:
                 planner.timeout_seconds,
                 planner.max_output_tokens,
             ],
-            "global": None if self.global_kb is None else [self.global_kb.base_url, self.global_kb.token],
-            "problems": [self.planner_problem, self.global_problem],
-            "database": self.database_url,
+            "problem": self.planner_problem,
         }
         return hashlib.sha256(_canonical(values).encode()).hexdigest()
 
@@ -234,20 +215,8 @@ class RequestHandler(BaseHTTPRequestHandler):
     def _body(self) -> dict[str, JsonValue]:
         return _json_object(json.loads(self.rfile.read(self._length(_MAX_REQUEST_BYTES))), "request body")
 
-    def _send_file(self, path: Path, size: int) -> None:
-        context = current_request.get()
-        with path.open("rb") as stream:
-            self.send_response(HTTPStatus.OK)
-            self.send_header("Content-Type", "application/octet-stream")
-            self.send_header("Content-Length", str(size))
-            if context is not None:
-                self.send_header(REQUEST_ID_HEADER, context.request_id)
-            self.end_headers()
-            shutil.copyfileobj(stream, self.wfile)
-        self._answered = (int(HTTPStatus.OK), size)
-
-    def _dispatch_transfer(self, app: ExperienceHTTPService, path: str) -> bool:
-        """Serve push, pull, rebind and the file routes they move files over; ``False`` for any other path."""
+    def _dispatch_files(self, app: ExperienceHTTPService, path: str) -> bool:
+        """Serve the file routes; ``False`` for any other path."""
 
         if self.command == _POST and path == _FILES_MISSING:
             body = self._body()
@@ -260,18 +229,6 @@ class RequestHandler(BaseHTTPRequestHandler):
         elif self.command == _PUT and path.startswith(_FILES_PREFIX):
             sha256 = path.removeprefix(_FILES_PREFIX)
             self._write(HTTPStatus.OK, app.put_file(sha256, self._length(MAX_FILE_BYTES), cast(BinaryIO, self.rfile)))
-        elif self.command == _GET and path.startswith(_FILES_PREFIX):
-            self._send_file(*app.held_file(path.removeprefix(_FILES_PREFIX)))
-        elif self.command == _POST and path == "/v1/push":
-            _reject_unknown(self._body(), frozenset())
-            self._write(HTTPStatus.OK, app.push())
-        elif self.command == _POST and path == "/v1/pull":
-            body = self._body()
-            _reject_unknown(body, frozenset({"schema_ref"}))
-            self._write(HTTPStatus.OK, app.pull(_required_text(body.get("schema_ref"), "schema_ref")))
-        elif self.command == _POST and path == "/v1/rebind":
-            _reject_unknown(self._body(), frozenset())
-            self._write(HTTPStatus.OK, app.rebind())
         else:
             return False
         return True
@@ -334,7 +291,7 @@ class RequestHandler(BaseHTTPRequestHandler):
                 ),
             )
             return
-        if self._dispatch_state(app, parsed.path, query) or self._dispatch_transfer(app, parsed.path):
+        if self._dispatch_state(app, parsed.path, query) or self._dispatch_files(app, parsed.path):
             return
         if self.command == _POST and parsed.path == "/v1/read":
             self._write(HTTPStatus.OK, app.read(_read_query(self._body())))
@@ -347,14 +304,9 @@ class RequestHandler(BaseHTTPRequestHandler):
             if experience.id != parsed.path.removeprefix(prefix):
                 raise HTTPServiceError("Experience path id differs from payload")
             declaration = body.get("declaration")
-            context = current_request.get()
             self._write(
                 HTTPStatus.OK,
-                app.write(
-                    experience,
-                    None if declaration is None else ExperienceDeclaration.from_dict(declaration),
-                    source=WriteSource(context.client_kb_id, context.client_name, context.request_id),
-                ),
+                app.write(experience, None if declaration is None else ExperienceDeclaration.from_dict(declaration)),
             )
             return
         self._write(HTTPStatus.NOT_FOUND, {"error": "not_found"})
@@ -447,8 +399,6 @@ class RequestHandler(BaseHTTPRequestHandler):
             self._write(
                 HTTPStatus.CONFLICT, {"error": _MISSING_FILES, "detail": str(exc), "missing": list(exc.missing)}
             )
-        except SyncUnavailable as exc:
-            self._write(HTTPStatus.CONFLICT, {"error": "sync_unavailable", "detail": str(exc)})
         except (ValueError, StorageContractError) as exc:
             self._write(HTTPStatus.BAD_REQUEST, {"error": "invalid_request", "detail": str(exc)})
         except Exception as exc:
@@ -484,11 +434,7 @@ def create_http_server(
 
 @contextmanager
 def _sole_service(home: Path) -> Iterator[TextIO]:
-    """Hold ``home`` for this process, or exit naming the service that does.
-
-    The home's SQLite database holds a push's or a pull's lock within one process only, so a second service on the
-    same home could interleave its syncs with the holder's.
-    """
+    """Hold ``home`` for this process, or exit naming the service that does."""
 
     import fcntl
 
@@ -556,19 +502,15 @@ def main(argv: list[str] | None = None) -> int:
         planner = LLMQueryPlanner(
             GatewayPlannerBackend(settings.planner), PlannerConfiguration.create(settings.planner.model)
         )
-    if settings.global_problem:
-        log.warning("Push and pull are unavailable: %s", settings.global_problem)
     # A service manager stops the service with SIGTERM: it stops taking requests and lets the ones in flight finish.
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda _signum, _frame: stop.set())
     home = args.home.expanduser()
-    with ExitStack() as stack:
-        lock = None if settings.database_url else stack.enter_context(_sole_service(home))
+    with _sole_service(home) as lock:
         try:
-            database = open_database(home, settings.database_url)
+            database = open_database(home)
         except DatabaseError as exc:
             raise SystemExit(str(exc)) from None
-        stack.callback(database.close)
         app = ExperienceHTTPService(
             HTTPServiceConfig(
                 home, os.environ.get("HYPERLOOM_KB_TOKEN", ""), name=args.name, config_digest=settings.digest()
@@ -576,13 +518,11 @@ def main(argv: list[str] | None = None) -> int:
             load_declaration(args.declaration),
             planner,
             database=database,
-            global_kb=None if settings.global_kb is None else RemoteClient(settings.global_kb),
         )
         for seed in args.seed_jsonl:
             log.info("seeded %s: %s", seed, _canonical(app.seed(seed)))
         server = create_http_server(app, args.host, args.port)
-        if lock is not None:
-            _record_holder(lock, server.server_address[1])
+        _record_holder(lock, server.server_address[1])
         event(
             log,
             "listening",
@@ -601,7 +541,6 @@ def main(argv: list[str] | None = None) -> int:
 
 __all__ = [
     "ExperienceHTTPServer",
-    "DATABASE_URL_ENV",
     "RequestHandler",
     "ServiceSettings",
     "create_http_server",

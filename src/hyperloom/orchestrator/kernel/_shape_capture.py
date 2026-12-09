@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Mapping, NamedTuple
 
 from hyperloom.common.ports import pick_server_port
-from hyperloom_common.env import env_bool
+from hyperloom_common.env import env_bool, env_int
 from hyperloom.orchestrator.trace_analysis._capture_shapes import is_capture_fragment as _shared_is_capture_fragment
 
 from ..actions.executors._kernel_agent_tool import HandlerResult
@@ -105,10 +105,7 @@ async def _capture_tunableop_recording(run: _ShapeCaptureRun, state: Any) -> Han
             run.capture_dir,
         )
     capture_port = pick_server_port()
-    try:
-        timeout_sec = int(os.environ.get("HYPERLOOM_GEMM_SHAPE_CAPTURE_TIMEOUT_SEC") or _DEFAULT_CAPTURE_TIMEOUT_SEC)
-    except (TypeError, ValueError):
-        timeout_sec = _DEFAULT_CAPTURE_TIMEOUT_SEC
+    timeout_sec = env_int("HYPERLOOM_GEMM_SHAPE_CAPTURE_TIMEOUT_SEC", _DEFAULT_CAPTURE_TIMEOUT_SEC)
 
     # unset_envs is applied after extra_envs, so any PYTORCH_TUNABLEOP_* name left here strips the recording.
     kept_unset = [name for name in run.unset_envs if not name.startswith("PYTORCH_TUNABLEOP_")]
@@ -116,7 +113,7 @@ async def _capture_tunableop_recording(run: _ShapeCaptureRun, state: Any) -> Han
     task_params.update(
         {
             "extra_envs": _tunableop_recording_envs(run.envs, capture_port, run.capture_dir),
-            "unset_envs": [*kept_unset, "HL_TUNABLEOP_MODE", "HL_TUNABLEOP_FILE", "HL_TUNABLEOP_VERBOSE"],
+            "unset_envs": kept_unset,
             "remove_args": [*run.remove_args, "--port"],
             "config_path": config_path,
             "timeout_sec": max(60, timeout_sec),
@@ -206,9 +203,7 @@ def _vllm_block_fp8_profile_capture_required(
         or not env_bool("HYPERLOOM_GEMM_SHAPE_CAPTURE", True)
     ):
         return False
-    from ..actions.executors._multi_node_env import is_multi_node
-
-    return not is_multi_node()
+    return True
 
 
 def _trace_event_block_fp8_shape(event: Any) -> tuple[int, int, int] | None:
@@ -397,10 +392,6 @@ def _vllm_dense_shape_capture_required(
         or not env_bool("HYPERLOOM_GEMM_SHAPE_CAPTURE", True)
     ):
         return False
-    from ..actions.executors._multi_node_env import is_multi_node
-
-    if is_multi_node():
-        return False
 
     from hyperloom.inference_optimizer.model_config_utils import summarize_model_config
 
@@ -565,16 +556,11 @@ def _capture_task_params(run: _ShapeCaptureRun, state: Any) -> dict[str, Any]:
 
 
 def _tunableop_recording_envs(inherited: Mapping[str, str], port: int, capture_dir: Path) -> dict[str, str]:
-    envs = {
-        key: value for key, value in inherited.items() if not key.startswith(("PYTORCH_TUNABLEOP_", "HL_TUNABLEOP_"))
-    }
+    envs = {key: value for key, value in inherited.items() if not key.startswith("PYTORCH_TUNABLEOP_")}
     envs.update(
         {
             "PORT": str(port),
             "RUN_EVAL": "false",
-            "HL_TUNABLEOP_MODE": "",
-            "HL_TUNABLEOP_FILE": "",
-            "HL_TUNABLEOP_VERBOSE": "",
             "PYTORCH_TUNABLEOP_ENABLED": "1",
             "PYTORCH_TUNABLEOP_TUNING": "0",
             "PYTORCH_TUNABLEOP_RECORD_UNTUNED": "1",

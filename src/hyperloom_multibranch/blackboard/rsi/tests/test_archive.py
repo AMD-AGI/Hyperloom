@@ -21,6 +21,7 @@ from hyperloom_multibranch.contracts.blackboard.peers import IntentLayer
 from hyperloom_multibranch.contracts.blackboard.records import REPLAY_TARGET, BlackboardSnapshot, Probation, TestRecord
 from hyperloom_multibranch.contracts.blackboard.vocab import BranchDriver, CommitOrigin, LineageKind
 from hyperloom_multibranch.blackboard.families import Mechanism, family_of
+from hyperloom_common.env import EnvValueError
 from hyperloom_common.io import WriteOptions, atomic_write_text
 from hyperloom_common.tests.shared_accounts import other_accounts
 from hyperloom_multibranch.blackboard.local import files
@@ -396,6 +397,9 @@ def test_a_write_only_session_reads_no_archive_and_still_archives_into_it(
 
     assert TreeArchive.read_from_env(env) is None and written is not None
     assert TreeArchive.read_from_env({**env, WRITE_ONLY_ENV: "0"}) is not None
+    assert TreeArchive.read_from_env({**env, WRITE_ONLY_ENV: "true"}) is None
+    with pytest.raises(EnvValueError, match=WRITE_ONLY_ENV):
+        TreeArchive.read_from_env({**env, WRITE_ONLY_ENV: "ture"})
     assert archive_session(snapshot, METRIC, written).status == ARCHIVED
     assert [item.session_id for item in written.load()] == ["sess-1"]
 

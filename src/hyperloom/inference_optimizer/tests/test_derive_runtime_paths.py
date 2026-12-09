@@ -46,12 +46,13 @@ def test_other_frameworks_do_not_activate_the_vllm_venv(monkeypatch, framework):
 
 @pytest.mark.parametrize("framework", [None, "atom", "vllm"])
 @pytest.mark.parametrize("environment_framework", [None, "sglang"])
+@pytest.mark.usefixtures("process_environ")
 def test_preflight_derives_paths_from_the_actual_framework_argument(
     monkeypatch, tmp_path, framework, environment_framework
 ):
     monkeypatch.setenv("REPO_ROOT", str(tmp_path))
     kernel_env = tmp_path / "kernel-agent.env.sh"
-    kernel_env.write_text("KERNEL_AGENT_LOG_LEVEL=INFO\n", encoding="utf-8")
+    kernel_env.write_text("GEAK_CLAUDE_MODEL=file-model\n", encoding="utf-8")
     monkeypatch.setenv("KERNEL_AGENT_ENV", str(kernel_env))
     monkeypatch.delenv("USER_DATA_PATH", raising=False)
     monkeypatch.delenv("FRAMEWORK", raising=False)
@@ -323,7 +324,7 @@ def test_rocm_path_points_at_the_wheel_carrying_the_unversioned_library(tmp_path
     core = _wheel_root(tmp_path, "_rocm_sdk_core", "librocm_smi64.so.1")
     devel = _wheel_root(tmp_path, "_rocm_sdk_devel", "librocm_smi64.so", "librocm_smi64.so.1")
     monkeypatch.setattr(cli_preflight_env, "_rocm_sdk_wheel_roots", lambda: [core, devel])
-    monkeypatch.setenv("ROCM_PATH", "/opt/rocm")  # Ray's default; a wheel install never creates it.
+    monkeypatch.setenv("ROCM_PATH", "/opt/rocm")  # Common default; a wheel install never creates it.
 
     cli_preflight_env._derive_rocm_path()
 

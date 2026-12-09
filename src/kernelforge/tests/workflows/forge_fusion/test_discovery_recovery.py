@@ -93,18 +93,6 @@ def test_turn_budget_leaves_room_for_the_tools_discovery_is_given(tmp_path) -> N
     assert policy.max_turns > 1
 
 
-def test_turn_budget_is_configurable(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("FORGE_FUSION_DISCOVERY_TURNS", "5")
-    captured: dict = {}
-    fn = discover_module.registered_agent_llm_fn(
-        _backend(captured), DiscoverySession(model="gpt-test", timeout_s=10, workdir=str(tmp_path))
-    )
-
-    fn("DISCOVERY PROMPT")
-
-    assert captured["spec"].tool_policy.max_turns == 5
-
-
 def _backend_returning(results: list, calls: list):
     """A backend replaying ``results``, one per call."""
 

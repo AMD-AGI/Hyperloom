@@ -277,10 +277,11 @@ class TestN24KernelAgentEnvHardFail:
     """A missing/empty ``kernel-agent.env.sh`` aborts with sys.exit(2)."""
 
     @pytest.fixture(autouse=True)
-    def _isolate_env(self, monkeypatch):
+    def _isolate_env(self, monkeypatch, process_environ):
         for var in (
             "KERNEL_AGENT_ENV",
             "USER_DATA_PATH",
+            "GEAK_CLAUDE_MODEL",
         ):
             monkeypatch.delenv(var, raising=False)
 
@@ -323,27 +324,27 @@ class TestN24KernelAgentEnvHardFail:
 
     def test_sources_vars_on_success(self, tmp_path, monkeypatch, capsys):
         _installed_env_file(tmp_path, monkeypatch).write_text(
-            "# valid env file\nexport KERNEL_AGENT_LOG_LEVEL=INFO\n",
+            "# valid env file\nexport GEAK_CLAUDE_MODEL=file-model\n",
             encoding="utf-8",
         )
         cli_preflight_env.load_kernel_agent_env_fallback()
         import os as _os
 
-        assert _os.environ["KERNEL_AGENT_LOG_LEVEL"] == "INFO"
+        assert _os.environ["GEAK_CLAUDE_MODEL"] == "file-model"
         out = capsys.readouterr().out
         assert "loaded" in out
         assert "kernel-agent" in out
 
     def test_env_wins_over_file(self, tmp_path, monkeypatch, capsys):
         _installed_env_file(tmp_path, monkeypatch).write_text(
-            "export KERNEL_AGENT_LOG_LEVEL=INFO\n",
+            "export GEAK_CLAUDE_MODEL=file-model\n",
             encoding="utf-8",
         )
-        monkeypatch.setenv("KERNEL_AGENT_LOG_LEVEL", "DEBUG")
+        monkeypatch.setenv("GEAK_CLAUDE_MODEL", "shell-model")
         cli_preflight_env.load_kernel_agent_env_fallback()
         import os as _os
 
-        assert _os.environ["KERNEL_AGENT_LOG_LEVEL"] == "DEBUG"
+        assert _os.environ["GEAK_CLAUDE_MODEL"] == "shell-model"
 
     def test_credential_fallback_block_parses_without_warnings(
         self,
@@ -382,7 +383,7 @@ class TestN24KernelAgentEnvHardFail:
     ):
         custom = tmp_path / "custom-loc.sh"
         custom.write_text(
-            "export KERNEL_AGENT_LOG_LEVEL=INFO\n",
+            "export GEAK_CLAUDE_MODEL=file-model\n",
             encoding="utf-8",
         )
         monkeypatch.setenv("KERNEL_AGENT_ENV", str(custom))

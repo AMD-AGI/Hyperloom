@@ -4,14 +4,17 @@
 from __future__ import annotations
 
 import os
+import shlex
+import shutil
 import subprocess
 
 from pathlib import Path
 
 import pytest
 
-from hyperloom_common.llm.llm_config import deepseek_compat_env
 from hyperloom.inference_optimizer import setup
+
+from ._kernel_tools_harness import RUNTIME_ENV_SH
 
 
 class _Completed:
@@ -79,7 +82,6 @@ def test_setup_cli_scrubs_ambient_llm_env_when_dotenv_exists(tmp_path: Path, mon
     monkeypatch.setenv("ANTHROPIC_CUSTOM_HEADERS", "Ocp-Apim-Subscription-Key: stale")
     monkeypatch.setenv("OPENAI_BASE_URL", "https://gateway.example/v1")
     monkeypatch.setenv("OPENAI_API_KEY", "stale-openai-key")
-    monkeypatch.setenv("DEEPSEEK_API_KEY", "stale-deepseek-key")
     monkeypatch.setenv("LLM_GATEWAY_KEY", "stale-gateway-key")
     monkeypatch.setenv("CLAUDE_MODEL", "stale-claude-model")
     monkeypatch.setenv("CODEX_MODEL", "stale-codex-model")
@@ -101,12 +103,34 @@ def test_setup_cli_scrubs_ambient_llm_env_when_dotenv_exists(tmp_path: Path, mon
         "ANTHROPIC_CUSTOM_HEADERS",
         "OPENAI_BASE_URL",
         "OPENAI_API_KEY",
-        "DEEPSEEK_API_KEY",
         "LLM_GATEWAY_KEY",
         "CLAUDE_MODEL",
         "CODEX_MODEL",
     ):
         assert key not in env
+
+
+def test_setup_cli_keeps_ambient_env_when_the_run_mode_line_is_commented_out(tmp_path: Path, monkeypatch):
+    installer = tmp_path / "install_baremetal.sh"
+    installer.write_text("#!/bin/sh\n", encoding="utf-8")
+    (tmp_path / ".env").write_text("# HYPERLOOM_RUN_MODE=baremetal\nCLAUDE_MODEL=from-file\n", encoding="utf-8")
+    seen: dict[str, dict[str, str]] = {}
+
+    def _fake_run(cmd, *, env):
+        seen["env"] = env
+        return _Completed()
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("HYPERLOOM_SETUP_ENV_AUTHORITATIVE", raising=False)
+    monkeypatch.setenv("CLAUDE_MODEL", "ambient-model")
+    monkeypatch.setattr(setup, "_INSTALL_BAREMETAL_SH", installer)
+    monkeypatch.setattr(setup, "_PACKAGE_SKILL", tmp_path / "SKILL.md")
+    monkeypatch.setattr(setup.subprocess, "run", _fake_run)
+
+    setup.main([])
+
+    assert seen["env"]["CLAUDE_MODEL"] == "ambient-model"
+    assert "HYPERLOOM_SETUP_ENV_AUTHORITATIVE" not in seen["env"]
 
 
 def test_setup_cli_scrubs_stale_workspace_runtime_env_when_dotenv_exists(tmp_path: Path, monkeypatch):
@@ -136,10 +160,6 @@ def test_setup_cli_scrubs_stale_workspace_runtime_env_when_dotenv_exists(tmp_pat
     monkeypatch.setenv("USER_DATA_PATH", "/old/workspace/session")
     monkeypatch.setenv("HYPERLOOM_RUNTIME_DIR", "/old/workspace/session/runtime")
     monkeypatch.setenv("KERNEL_AGENT_ENV", "/old/workspace/session/runtime/kernel-agent.env.sh")
-    monkeypatch.setenv("HYPERLOOM_ROOT", "/old/workspace/session/runtime/source-mirrors")
-    monkeypatch.setenv("KERNEL_AGENT_ROOT", "/old/workspace/kernel-agent")
-    monkeypatch.setenv("HYPERLOOM_KERNEL_AGENT_ROOT", "/old/workspace/kernel-agent")
-    monkeypatch.setenv("FRAMEWORK_AGENT_ROOT", "/old/workspace/hyperloom/agents/framework")
     monkeypatch.setenv("HYPERLOOM_SKILL_PATH", "/old/workspace/hyperloom/inference_optimizer/SKILL.md")
     monkeypatch.setenv("PYTHONPATH", "/old/workspace:/old/site-packages")
     monkeypatch.setattr(setup, "_INSTALL_BAREMETAL_SH", installer)
@@ -157,13 +177,14 @@ def test_setup_cli_scrubs_stale_workspace_runtime_env_when_dotenv_exists(tmp_pat
         "USER_DATA_PATH",
         "HYPERLOOM_RUNTIME_DIR",
         "KERNEL_AGENT_ENV",
-        "HYPERLOOM_ROOT",
-        "KERNEL_AGENT_ROOT",
-        "HYPERLOOM_KERNEL_AGENT_ROOT",
-        "FRAMEWORK_AGENT_ROOT",
         "PYTHONPATH",
     ):
         assert key not in env
+
+
+# Every assignment exported, as the operator's shell and the installers' .env loaders export them: the credential
+# checks run in a Python child (runtime_env_llm_config).
+_CREDENTIAL_SHELL = ("set -a", f". {shlex.quote(RUNTIME_ENV_SH.as_posix())}")
 
 
 def _credential_functions() -> str:
@@ -185,6 +206,7 @@ def test_baremetal_setup_accepts_a_codex_only_gateway(tmp_path: Path):
             [
                 "#!/usr/bin/env bash",
                 "set -euo pipefail",
+                *_CREDENTIAL_SHELL,
                 f"DOTENV={dotenv}",
                 "CHECK_ONLY=0",
                 "DRY_RUN=0",
@@ -195,7 +217,6 @@ def test_baremetal_setup_accepts_a_codex_only_gateway(tmp_path: Path):
                 "is_interactive() { return 1; }",
                 _credential_functions(),
                 "unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL CLAUDE_CODE_OAUTH_TOKEN",
-                "unset DEEPSEEK_API_KEY DEEPSEEK_BASE_URL",
                 "OPENAI_BASE_URL=https://gw.example.com/api/v1/llm-proxy/v1",
                 "OPENAI_API_KEY=ak-codex-only",
                 "CODEX_MODEL=glm-5-3",
@@ -227,6 +248,7 @@ def test_baremetal_setup_still_rejects_a_half_configured_openai_side(tmp_path: P
             [
                 "#!/usr/bin/env bash",
                 "set -euo pipefail",
+                *_CREDENTIAL_SHELL,
                 f"DOTENV={dotenv}",
                 "CHECK_ONLY=0",
                 "DRY_RUN=0",
@@ -237,7 +259,7 @@ def test_baremetal_setup_still_rejects_a_half_configured_openai_side(tmp_path: P
                 "is_interactive() { return 1; }",
                 _credential_functions(),
                 "unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL CLAUDE_CODE_OAUTH_TOKEN",
-                "unset DEEPSEEK_API_KEY DEEPSEEK_BASE_URL OPENAI_API_KEY",
+                "unset OPENAI_API_KEY",
                 "OPENAI_BASE_URL=https://gw.example.com/api/v1/llm-proxy/v1",
                 "resolve_credentials",
             ]
@@ -281,6 +303,7 @@ def test_baremetal_setup_authoritative_anthropic_env_removes_openai_keys(tmp_pat
             [
                 "#!/usr/bin/env bash",
                 "set -euo pipefail",
+                *_CREDENTIAL_SHELL,
                 f"DOTENV={dotenv}",
                 "CHECK_ONLY=0",
                 "DRY_RUN=0",
@@ -291,7 +314,6 @@ def test_baremetal_setup_authoritative_anthropic_env_removes_openai_keys(tmp_pat
                 "is_interactive() { return 1; }",
                 credential_functions,
                 "unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL ANTHROPIC_CUSTOM_HEADERS",
-                "unset DEEPSEEK_API_KEY DEEPSEEK_BASE_URL",
                 "HYPERLOOM_SETUP_ENV_AUTHORITATIVE=1",
                 "OPENAI_BASE_URL=https://api.anthropic.com",
                 "OPENAI_API_KEY=ambient-openai-key",
@@ -322,87 +344,6 @@ def test_baremetal_setup_authoritative_anthropic_env_removes_openai_keys(tmp_pat
     assert resolved_env == ("OPENAI_BASE_URL=\nOPENAI_API_KEY=\nOPENAI_CUSTOM_HEADERS=\nLLM_GATEWAY_KEY=\n")
 
 
-def test_baremetal_setup_migrates_retired_deepseek_env_to_both_sides(tmp_path: Path):
-    """A legacy DEEPSEEK_* .env is rewritten into the standard two-sided form."""
-    install_script = Path(setup.__file__).resolve().parent / "assets" / "install_baremetal.sh"
-    script_text = install_script.read_text(encoding="utf-8")
-    start = script_text.index("read_dotenv_var() {")
-    end = script_text.index("\nwrite_runtime_dotenv() {")
-    credential_functions = script_text[start:end]
-    dotenv = tmp_path / ".env"
-    dotenv.write_text(
-        "\n".join(
-            [
-                "HYPERLOOM_LLM_MODE=deepseek",
-                "DEEPSEEK_API_KEY=deepseek-test-key",
-                "DEEPSEEK_BASE_URL=https://api.deepseek.com/anthropic",
-                "OPENAI_BASE_URL=https://gateway.example/v1",
-                "OPENAI_API_KEY=stale-openai-key",
-                "LLM_GATEWAY_KEY=stale-gateway-key",
-                "SAFE_API_KEY=stale-safe-key",
-            ]
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-    runner = tmp_path / "deepseek-run.sh"
-    runner.write_text(
-        "\n".join(
-            [
-                "#!/usr/bin/env bash",
-                "set -euo pipefail",
-                # The credentials in this scenario must come from .env alone, so don't inherit any provider variable
-                # from the pytest process.
-                "unset OPENAI_BASE_URL OPENAI_API_KEY OPENAI_CUSTOM_HEADERS",
-                "unset ANTHROPIC_BASE_URL ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN",
-                "unset CLAUDE_MODEL CODEX_MODEL GEAK_CLAUDE_MODEL",
-                "unset DEEPSEEK_API_KEY DEEPSEEK_BASE_URL DEEPSEEK_MODEL",
-                f"DOTENV={dotenv}",
-                "CHECK_ONLY=0",
-                "DRY_RUN=0",
-                "log() { :; }",
-                "warn() { :; }",
-                'die() { echo "$*" >&2; exit 99; }',
-                "is_interactive() { return 1; }",
-                credential_functions,
-                "HYPERLOOM_SETUP_ENV_AUTHORITATIVE=1",
-                "SAFE_API_KEY=ambient-safe-key",
-                "LLM_GATEWAY_KEY=ambient-gateway-key",
-                "resolve_credentials",
-                f"printf 'OPENAI_BASE_URL=%s\n' \"${{OPENAI_BASE_URL-}}\" > {tmp_path / 'deepseek-env.txt'}",
-                f"printf 'OPENAI_API_KEY=%s\n' \"${{OPENAI_API_KEY-}}\" >> {tmp_path / 'deepseek-env.txt'}",
-                f"printf 'ANTHROPIC_BASE_URL=%s\n' \"${{ANTHROPIC_BASE_URL-}}\" >> {tmp_path / 'deepseek-env.txt'}",
-                f"printf 'ANTHROPIC_API_KEY=%s\n' \"${{ANTHROPIC_API_KEY-}}\" >> {tmp_path / 'deepseek-env.txt'}",
-                f"printf 'CLAUDE_MODEL=%s\n' \"${{CLAUDE_MODEL-}}\" >> {tmp_path / 'deepseek-env.txt'}",
-                f"printf 'DEEPSEEK_API_KEY=%s\n' \"${{DEEPSEEK_API_KEY-}}\" >> {tmp_path / 'deepseek-env.txt'}",
-            ]
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-
-    subprocess.run(["bash", str(runner)], check=True)
-
-    text = dotenv.read_text(encoding="utf-8")
-    # Retired variables are gone; both protocol sides now point at DeepSeek.
-    assert "DEEPSEEK_API_KEY=" not in text
-    assert "DEEPSEEK_BASE_URL=" not in text
-    assert "ANTHROPIC_BASE_URL=https://api.deepseek.com/anthropic" in text
-    assert "ANTHROPIC_API_KEY=deepseek-test-key" in text
-    assert "OPENAI_BASE_URL=https://api.deepseek.com/v1" in text
-    assert "OPENAI_API_KEY=deepseek-test-key" in text
-    assert "SAFE_API_KEY=" not in text
-    resolved_env = (tmp_path / "deepseek-env.txt").read_text(encoding="utf-8")
-    assert resolved_env == (
-        "OPENAI_BASE_URL=https://api.deepseek.com/v1\n"
-        "OPENAI_API_KEY=deepseek-test-key\n"
-        "ANTHROPIC_BASE_URL=https://api.deepseek.com/anthropic\n"
-        "ANTHROPIC_API_KEY=deepseek-test-key\n"
-        "CLAUDE_MODEL=deepseek-v4-pro\n"
-        "DEEPSEEK_API_KEY=\n"
-    )
-
-
 def _baremetal_credential_functions() -> str:
     install_script = Path(setup.__file__).resolve().parent / "assets" / "install_baremetal.sh"
     script_text = install_script.read_text(encoding="utf-8")
@@ -418,7 +359,6 @@ _CLEAN_PROVIDER_ENV = [
     # what these runs resolve.
     "unset CLAUDE_CODE_OAUTH_TOKEN",
     "unset CLAUDE_MODEL CODEX_MODEL GEAK_CLAUDE_MODEL",
-    "unset DEEPSEEK_API_KEY DEEPSEEK_BASE_URL DEEPSEEK_MODEL",
 ]
 
 
@@ -445,6 +385,7 @@ def test_baremetal_setup_keeps_hand_written_dual_protocol_openai_side(tmp_path: 
             [
                 "#!/usr/bin/env bash",
                 "set -euo pipefail",
+                *_CREDENTIAL_SHELL,
                 *_CLEAN_PROVIDER_ENV,
                 f"DOTENV={dotenv}",
                 "CHECK_ONLY=0",
@@ -499,6 +440,7 @@ def test_baremetal_setup_keeps_both_providers_on_separate_hosts(tmp_path: Path):
             [
                 "#!/usr/bin/env bash",
                 "set -euo pipefail",
+                *_CREDENTIAL_SHELL,
                 *_CLEAN_PROVIDER_ENV,
                 f"DOTENV={dotenv}",
                 "CHECK_ONLY=0",
@@ -528,156 +470,12 @@ def test_baremetal_setup_keeps_both_providers_on_separate_hosts(tmp_path: Path):
     assert "CODEX_MODEL=codex-test-model" in text
 
 
-def test_baremetal_setup_keeps_legacy_env_when_validation_fails(tmp_path: Path):
-    """A failed run must not consume the operator's only copy of the config."""
-    dotenv = tmp_path / ".env"
-    dotenv.write_text("DEEPSEEK_BASE_URL=https://api.deepseek.com/anthropic\n", encoding="utf-8")
-    runner = tmp_path / "fail-run.sh"
-    runner.write_text(
-        "\n".join(
-            [
-                "#!/usr/bin/env bash",
-                "set -euo pipefail",
-                *_CLEAN_PROVIDER_ENV,
-                f"DOTENV={dotenv}",
-                "CHECK_ONLY=0",
-                "DRY_RUN=0",
-                "log() { :; }",
-                "warn() { :; }",
-                'die() { echo "$*" >&2; exit 99; }',
-                "is_interactive() { return 1; }",
-                _baremetal_credential_functions(),
-                "resolve_credentials",
-            ]
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-
-    proc = subprocess.run(["bash", str(runner)], capture_output=True, text=True)
-
-    assert proc.returncode == 99, f"expected the credential die(), got {proc.returncode}: {proc.stderr}"
-    assert "DEEPSEEK_BASE_URL=https://api.deepseek.com/anthropic" in dotenv.read_text(encoding="utf-8")
-
-
-_SHIM_REPORTED_VARS = (
-    "ANTHROPIC_BASE_URL",
-    "_".join(("ANTHROPIC", "API", "KEY")),
-    "OPENAI_BASE_URL",
-    "_".join(("OPENAI", "API", "KEY")),
-    "CLAUDE_MODEL",
-    "CODEX_MODEL",
-    "GEAK_CLAUDE_MODEL",
-)
-
-_SHIM_CASES = {
-    "key only": {"_".join(("DEEPSEEK", "API", "KEY")): "sk-ds"},
-    "explicit anthropic key": {
-        "_".join(("DEEPSEEK", "API", "KEY")): "sk-ds",
-        "_".join(("ANTHROPIC", "API", "KEY")): "sk-real",
-    },
-    "explicit anthropic url": {
-        "_".join(("DEEPSEEK", "API", "KEY")): "sk-ds",
-        "ANTHROPIC_BASE_URL": "https://gw.example/anthropic",
-    },
-    "foreign openai side": {
-        "_".join(("DEEPSEEK", "API", "KEY")): "sk-ds",
-        "OPENAI_BASE_URL": "https://gw.example/v1",
-        "_".join(("OPENAI", "API", "KEY")): "sk-gw",
-    },
-    "explicit models": {
-        "_".join(("DEEPSEEK", "API", "KEY")): "sk-ds",
-        "CLAUDE_MODEL": "claude-opus-5",
-        "CODEX_MODEL": "gpt-5.6-sol",
-    },
-    "uppercase anthropic segment": {
-        "_".join(("DEEPSEEK", "API", "KEY")): "sk-ds",
-        "DEEPSEEK_BASE_URL": "https://gw.example/Anthropic",
-    },
-    "bare deepseek host": {
-        "_".join(("DEEPSEEK", "API", "KEY")): "sk-ds",
-        "DEEPSEEK_BASE_URL": "https://api.deepseek.com",
-    },
-    # A subscription token is a configured Anthropic side, so a stale DEEPSEEK_* leftover must be ignored whole rather
-    # than pointing the run at DeepSeek's host -- where the migrated API key would also outrank the token and move the
-    # run onto API billing.
-    "subscription token already configured": {
-        "_".join(("DEEPSEEK", "API", "KEY")): "sk-ds",
-        "_".join(("CLAUDE", "CODE", "OAUTH", "TOKEN")): "sk-ant-oat01-fake",
-    },
-}
-
-
-def _optimizer_shim() -> tuple[str, str]:
-    install_script = Path(setup.__file__).resolve().parent / "assets" / "install.sh"
-    script_text = install_script.read_text(encoding="utf-8")
-    start = script_text.index("normalize_legacy_deepseek_env() {")
-    end = script_text.index("\npreflight_validate_credentials() {")
-    return script_text[start:end], "normalize_legacy_deepseek_env"
-
-
-def _baremetal_shim() -> tuple[str, str]:
-    # Carries read_dotenv_var along, which this shim consults for each retired key.
-    return _baremetal_credential_functions(), "migrate_legacy_deepseek_env"
-
-
-_SHIM_INSTALLERS = {
-    "install.sh": _optimizer_shim,
-    "install_baremetal.sh": _baremetal_shim,
-}
-
-
-@pytest.mark.parametrize("installer", sorted(_SHIM_INSTALLERS))
-@pytest.mark.parametrize("case", sorted(_SHIM_CASES))
-def test_shell_shim_matches_python_deepseek_compat_env(tmp_path: Path, case: str, installer: str):
-    """Every shell shim and ``deepseek_compat_env`` must resolve identically."""
-    env = _SHIM_CASES[case]
-    shim_text, entry_point = _SHIM_INSTALLERS[installer]()
-
-    runner = tmp_path / "shim.sh"
-    runner.write_text(
-        "\n".join(
-            [
-                "#!/usr/bin/env bash",
-                "set -euo pipefail",
-                # The Python side is given an explicit mapping, so the shell has to start from the same blank slate
-                # rather than inherit pytest's.
-                *_CLEAN_PROVIDER_ENV,
-                "warn() { :; }",
-                "log() { :; }",
-                f'DOTENV="{tmp_path / "absent.env"}"',
-                *(f'export {name}="{value}"' for name, value in env.items()),
-                shim_text,
-                entry_point,
-                *(
-                    f'printf "%s=%s\\n" {name} "${{{name}-}}"'
-                    for name in (*_SHIM_REPORTED_VARS, "ANTHROPIC_AUTH_TOKEN")
-                ),
-            ]
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-
-    proc = subprocess.run(["bash", str(runner)], capture_output=True, text=True, check=True)
-    from_shell = dict(line.split("=", 1) for line in proc.stdout.splitlines() if "=" in line)
-    from_python = {**env, **deepseek_compat_env(env)}
-
-    for name in _SHIM_REPORTED_VARS:
-        assert from_shell.get(name, "") == from_python.get(name, ""), name
-    # The documented exception, asserted rather than assumed: no installer may start writing the bearer spelling
-    # without this test being updated.
-    assert from_shell.get("ANTHROPIC_AUTH_TOKEN", "") == env.get("ANTHROPIC_AUTH_TOKEN", "")
-
-
 def test_install_preflights_accept_dual_protocol_gateway(tmp_path: Path):
     script_paths = [
         (
             "install",
             Path(setup.__file__).resolve().parent / "assets" / "install.sh",
-            # The gate is what's under test here; the legacy shim has its own coverage and is defined outside the
-            # extracted slice.
-            ["preflight_load_dotenv() { :; }", "normalize_legacy_deepseek_env() { :; }"],
+            ["preflight_load_dotenv() { :; }"],
         ),
     ]
     for name, script_path, stubs in script_paths:
@@ -685,15 +483,14 @@ def test_install_preflights_accept_dual_protocol_gateway(tmp_path: Path):
         # Start at the cross-provider check so the extracted slice is the whole credential preflight, including the
         # rejection helper it calls.
         start = script_text.index("preflight_reject_cross_provider() {")
-        end = script_text.index(
-            "\npreflight_validate_credentials", script_text.index("preflight_validate_credentials() {")
-        )
+        end = script_text.index("\n}\n", script_text.index("preflight_validate_credentials() {")) + 3
         runner = tmp_path / f"{name}-dual-protocol-preflight.sh"
         runner.write_text(
             "\n".join(
                 [
                     "#!/usr/bin/env bash",
                     "set -euo pipefail",
+                    *_CREDENTIAL_SHELL,
                     f"REPO_ROOT={tmp_path}",
                     "CHECK_ONLY=0",
                     "DRY_RUN=0",
@@ -728,15 +525,14 @@ def test_install_preflights_reject_cross_provider_pairing(tmp_path: Path):
     for name, script_path, stubs in script_paths:
         script_text = script_path.read_text(encoding="utf-8")
         start = script_text.index("preflight_reject_cross_provider() {")
-        end = script_text.index(
-            "\npreflight_validate_credentials", script_text.index("preflight_validate_credentials() {")
-        )
+        end = script_text.index("\n}\n", script_text.index("preflight_validate_credentials() {")) + 3
         runner = tmp_path / f"{name}-cross-provider.sh"
         runner.write_text(
             "\n".join(
                 [
                     "#!/usr/bin/env bash",
                     "set -uo pipefail",
+                    *_CREDENTIAL_SHELL,
                     f"REPO_ROOT={tmp_path}",
                     "CHECK_ONLY=0",
                     "DRY_RUN=0",
@@ -776,6 +572,7 @@ def test_baremetal_setup_rejects_cross_provider_pairing(tmp_path: Path):
             [
                 "#!/usr/bin/env bash",
                 "set -uo pipefail",
+                *_CREDENTIAL_SHELL,
                 f"DOTENV={dotenv}",
                 "CHECK_ONLY=0",
                 "DRY_RUN=0",
@@ -803,13 +600,24 @@ def test_baremetal_setup_rejects_cross_provider_pairing(tmp_path: Path):
 
 def _oauth_only_env() -> dict[str, str]:
     """Ambient provider credentials would mask an oauth-only preflight."""
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("ANTHROPIC_", "OPENAI_", "DEEPSEEK_"))}
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("ANTHROPIC_", "OPENAI_"))}
     env.pop("CLAUDE_CODE_OAUTH_TOKEN", None)
+    env.pop("CLAUDE_CODE_USE_BEDROCK", None)
     return env
 
 
-def test_install_preflights_accept_oauth_only_credentials(tmp_path: Path):
-    """A Claude subscription token alone is a self-consistent Anthropic side."""
+@pytest.mark.parametrize(
+    "credential",
+    [
+        pytest.param("CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-test", id="oauth-token"),
+        pytest.param("ANTHROPIC_API_KEY=sk-ant-test", id="official-anthropic-key"),
+        pytest.param("OPENAI_API_KEY=sk-openai-test", id="official-openai-key"),
+        pytest.param("CLAUDE_CODE_USE_BEDROCK=1", id="bedrock"),
+    ],
+)
+def test_install_preflights_accept_a_side_that_needs_no_base_url(tmp_path: Path, credential: str):
+    """A key for the provider's own endpoint, a subscription token or Bedrock is a self-consistent side alone, as in
+    the CLI preflight."""
     script_paths = [
         (
             "install",
@@ -820,19 +628,18 @@ def test_install_preflights_accept_oauth_only_credentials(tmp_path: Path):
     for name, script_path, stubs in script_paths:
         script_text = script_path.read_text(encoding="utf-8")
         start = script_text.index("preflight_reject_cross_provider() {")
-        end = script_text.index(
-            "\npreflight_validate_credentials", script_text.index("preflight_validate_credentials() {")
-        )
+        end = script_text.index("\n}\n", script_text.index("preflight_validate_credentials() {")) + 3
         runner = tmp_path / f"{name}-oauth-preflight.sh"
         runner.write_text(
             "\n".join(
                 [
                     "#!/usr/bin/env bash",
                     "set -uo pipefail",
+                    *_CREDENTIAL_SHELL,
                     f"REPO_ROOT={tmp_path}",
                     "CHECK_ONLY=0",
                     "DRY_RUN=0",
-                    "CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-test",
+                    credential,
                     "log() { :; }",
                     'warn() { echo "$*" >&2; }',
                     'die() { echo "$*" >&2; exit 99; }',
@@ -847,7 +654,7 @@ def test_install_preflights_accept_oauth_only_credentials(tmp_path: Path):
 
         proc = subprocess.run(["bash", str(runner)], capture_output=True, text=True, env=_oauth_only_env())
 
-        assert proc.returncode == 0, f"{name}: oauth-only rejected: {proc.stderr}"
+        assert proc.returncode == 0, f"{name}: {credential} rejected: {proc.stderr}"
 
 
 def test_baremetal_setup_accepts_oauth_only_without_mirroring_it(tmp_path: Path):
@@ -866,6 +673,7 @@ def test_baremetal_setup_accepts_oauth_only_without_mirroring_it(tmp_path: Path)
             [
                 "#!/usr/bin/env bash",
                 "set -uo pipefail",
+                *_CREDENTIAL_SHELL,
                 f"DOTENV={dotenv}",
                 "CHECK_ONLY=0",
                 "DRY_RUN=0",
@@ -906,15 +714,14 @@ def test_install_preflights_accept_oauth_alongside_bare_openai_key(tmp_path: Pat
     for name, script_path, stubs in script_paths:
         script_text = script_path.read_text(encoding="utf-8")
         start = script_text.index("preflight_reject_cross_provider() {")
-        end = script_text.index(
-            "\npreflight_validate_credentials", script_text.index("preflight_validate_credentials() {")
-        )
+        end = script_text.index("\n}\n", script_text.index("preflight_validate_credentials() {")) + 3
         runner = tmp_path / f"{name}-oauth-openai-pair.sh"
         runner.write_text(
             "\n".join(
                 [
                     "#!/usr/bin/env bash",
                     "set -uo pipefail",
+                    *_CREDENTIAL_SHELL,
                     f"REPO_ROOT={tmp_path}",
                     "CHECK_ONLY=0",
                     "DRY_RUN=0",
@@ -949,15 +756,14 @@ def test_install_preflights_still_reject_gateway_url_with_bare_openai_key(tmp_pa
     for name, script_path, stubs in script_paths:
         script_text = script_path.read_text(encoding="utf-8")
         start = script_text.index("preflight_reject_cross_provider() {")
-        end = script_text.index(
-            "\npreflight_validate_credentials", script_text.index("preflight_validate_credentials() {")
-        )
+        end = script_text.index("\n}\n", script_text.index("preflight_validate_credentials() {")) + 3
         runner = tmp_path / f"{name}-gateway-bare-openai.sh"
         runner.write_text(
             "\n".join(
                 [
                     "#!/usr/bin/env bash",
                     "set -uo pipefail",
+                    *_CREDENTIAL_SHELL,
                     f"REPO_ROOT={tmp_path}",
                     "CHECK_ONLY=0",
                     "DRY_RUN=0",
@@ -997,6 +803,7 @@ def test_baremetal_setup_accepts_oauth_alongside_bare_openai_key(tmp_path: Path)
             [
                 "#!/usr/bin/env bash",
                 "set -uo pipefail",
+                *_CREDENTIAL_SHELL,
                 f"DOTENV={dotenv}",
                 "CHECK_ONLY=0",
                 "DRY_RUN=0",
@@ -2707,7 +2514,7 @@ def test_baremetal_sglang_installs_aiter_when_find_spec_succeeds_but_import_fail
                 "AITER_REPO=https://example.invalid/aiter.git",
                 f"AITER_ROOT={tmp_path / 'aiter'}",
                 f"resolve_python() {{ printf '%s\\n' {fake_py}; }}",
-                f"framework_deps_root() {{ printf '%s\\n' {tmp_path}; }}",
+                f"runtime_env_deps_root() {{ printf '%s\\n' {tmp_path}; }}",
                 "log() { :; }",
                 "warn() { :; }",
                 'die() { echo "$*" >&2; exit 99; }',
@@ -2734,11 +2541,7 @@ def test_baremetal_sglang_installs_aiter_when_find_spec_succeeds_but_import_fail
 
 
 def test_packaged_install_sh_resolves_target_workspace_root(tmp_path: Path):
-    install_script = Path(setup.__file__).resolve().parent / "assets" / "install.sh"
-    script_text = install_script.read_text(encoding="utf-8")
-    start = script_text.index("resolve_repo_root() {")
-    end = script_text.index('\nREPO_ROOT="$(resolve_repo_root)"', start)
-    resolve_repo_root = script_text[start:end]
+    runtime_env = Path(setup.__file__).resolve().parent / "assets" / "runtime_env.sh"
 
     source_root = tmp_path / "source"
     source_assets = source_root / "src" / "hyperloom" / "inference_optimizer" / "assets"
@@ -2749,34 +2552,19 @@ def test_packaged_install_sh_resolves_target_workspace_root(tmp_path: Path):
     packaged_assets = target_root / "hyperloom" / "inference_optimizer" / "assets"
     packaged_assets.mkdir(parents=True)
 
-    runner = tmp_path / "resolve-root.sh"
-    runner.write_text(
-        "\n".join(
-            [
-                "#!/usr/bin/env bash",
-                "set -euo pipefail",
-                resolve_repo_root,
-                f"_script_dir={source_assets}",
-                "unset REPO_ROOT",
-                "printf 'source=%s\n' \"$(resolve_repo_root)\"",
-                f"_script_dir={packaged_assets}",
-                "unset REPO_ROOT",
-                "printf 'packaged=%s\n' \"$(resolve_repo_root)\"",
-            ]
-        )
-        + "\n",
-        encoding="utf-8",
-    )
+    def resolved(assets: Path) -> str:
+        shutil.copy(runtime_env, assets / "runtime_env.sh")
+        env = {key: value for key, value in os.environ.items() if key != "REPO_ROOT"}
+        return subprocess.run(
+            ["bash", "-c", '. "$1" && runtime_env_repo_root', "bash", str(assets / "runtime_env.sh")],
+            check=True,
+            text=True,
+            stdout=subprocess.PIPE,
+            env=env,
+        ).stdout
 
-    out = subprocess.run(
-        ["bash", str(runner)],
-        check=True,
-        text=True,
-        stdout=subprocess.PIPE,
-    ).stdout
-
-    assert f"source={source_root}\n" in out
-    assert f"packaged={target_root}\n" in out
+    assert resolved(source_assets) == f"{source_root}\n"
+    assert resolved(packaged_assets) == f"{target_root}\n"
 
 
 def test_install_sh_scrubs_stale_runtime_env_for_setup_dotenv(tmp_path: Path):
@@ -2812,10 +2600,6 @@ def test_install_sh_scrubs_stale_runtime_env_for_setup_dotenv(tmp_path: Path):
                 "USER_DATA_PATH=/old/workspace/session",
                 "HYPERLOOM_RUNTIME_DIR=/old/workspace/session/runtime",
                 "KERNEL_AGENT_ENV=/old/workspace/session/runtime/kernel-agent.env.sh",
-                "HYPERLOOM_ROOT=/old/workspace/session/runtime/source-mirrors",
-                "KERNEL_AGENT_ROOT=/old/workspace/kernel-agent",
-                "HYPERLOOM_KERNEL_AGENT_ROOT=/old/workspace/kernel-agent",
-                "FRAMEWORK_AGENT_ROOT=/old/workspace/hyperloom/agents/framework",
                 "HYPERLOOM_SKILL_PATH=/old/workspace/hyperloom/inference_optimizer/SKILL.md",
                 "PYTHONPATH=/old/workspace",
                 "scrub_stale_workspace_env_for_setup_dotenv",
@@ -2824,7 +2608,6 @@ def test_install_sh_scrubs_stale_runtime_env_for_setup_dotenv(tmp_path: Path):
                 "printf 'USER_DATA_PATH=%s\n' \"${USER_DATA_PATH-}\"",
                 "printf 'HYPERLOOM_RUNTIME_DIR=%s\n' \"${HYPERLOOM_RUNTIME_DIR-}\"",
                 "printf 'KERNEL_AGENT_ENV=%s\n' \"${KERNEL_AGENT_ENV-}\"",
-                "printf 'KERNEL_AGENT_ROOT=%s\n' \"${KERNEL_AGENT_ROOT-}\"",
             ]
         )
         + "\n",
@@ -2844,7 +2627,6 @@ def test_install_sh_scrubs_stale_runtime_env_for_setup_dotenv(tmp_path: Path):
     kernel_agent_env = next(line for line in out.splitlines() if line.startswith("KERNEL_AGENT_ENV="))
     assert kernel_agent_env.endswith("/kernel-agent.env.sh")
     assert str(workspace) not in kernel_agent_env
-    assert "KERNEL_AGENT_ROOT=\n" in out
     assert "/old/workspace" not in out
 
 
@@ -2880,8 +2662,6 @@ def test_kernel_env_authoritative_anthropic_mode_does_not_emit_openai_aliases(tm
                 "OPENAI_API_KEY=stale-openai-key",
                 "LLM_GATEWAY_KEY=stale-gateway-key",
                 "SAFE_API_KEY=stale-safe-key",
-                "DEEPSEEK_API_KEY=stale-deepseek-key",
-                "DEEPSEEK_BASE_URL=https://api.deepseek.com/anthropic",
             ]
         )
         + "\n",
@@ -2900,7 +2680,6 @@ def test_kernel_env_authoritative_anthropic_mode_does_not_emit_openai_aliases(tm
                 "CHECK_ONLY=0",
                 "DRY_RUN=0",
                 "HYPERLOOM_SETUP_ENV_AUTHORITATIVE=1",
-                "HYPERLOOM_SETUP_LLM_MODE=anthropic",
                 "_ANTHROPIC_BASE_URL_VAL=https://api.anthropic.com",
                 "_ANTHROPIC_KEY_VAL='<PLEASE_FILL_IN>'",
                 "_OPENAI_BASE_URL_VAL=",
@@ -2909,14 +2688,9 @@ def test_kernel_env_authoritative_anthropic_mode_does_not_emit_openai_aliases(tm
                 "LLM_API_KEY=",
                 "PYTHONPATH=",
                 "INFERENCEX_PATH=",
-                "HYPERLOOM_ROOT=",
                 "GEAK_E2E_RUNNER=",
                 "GEAK_ROOT=",
                 "GEAK_CLAUDE_MODEL_VAL=",
-                "GEAK_RUN_MODE_VAL=",
-                "GEAK_SCORE_TARGET=",
-                "GEAK_SKIP_PROFILE=",
-                "GEAK_MAX_BENCHMARK_SHAPES=",
                 "log() { :; }",
                 "warn() { :; }",
                 dotenv_helpers,
@@ -2939,11 +2713,9 @@ def test_kernel_env_authoritative_anthropic_mode_does_not_emit_openai_aliases(tm
     # The OpenAI side is not resolved by this installer, so its .env entries stay.
     assert "OPENAI_BASE_URL=https://api.anthropic.com" in dotenv_text
     assert "OPENAI_API_KEY=stale-openai-key" in dotenv_text
-    # Gateway aliases it does own, and retired provider variables, are still purged.
+    # Gateway aliases it does own are still purged.
     assert "LLM_GATEWAY_KEY=" not in dotenv_text
     assert "SAFE_API_KEY=" not in dotenv_text
-    assert "DEEPSEEK_API_KEY=" not in dotenv_text
-    assert "DEEPSEEK_BASE_URL=" not in dotenv_text
 
 
 def test_kernel_env_keeps_anthropic_creds_in_dotenv(tmp_path: Path):
@@ -2983,14 +2755,9 @@ def test_kernel_env_keeps_anthropic_creds_in_dotenv(tmp_path: Path):
                 "LLM_API_KEY=",
                 "PYTHONPATH=",
                 "INFERENCEX_PATH=",
-                "HYPERLOOM_ROOT=",
                 "GEAK_E2E_RUNNER=",
                 "GEAK_ROOT=",
                 "GEAK_CLAUDE_MODEL_VAL=",
-                "GEAK_RUN_MODE_VAL=",
-                "GEAK_SCORE_TARGET=",
-                "GEAK_SKIP_PROFILE=",
-                "GEAK_MAX_BENCHMARK_SHAPES=",
                 "log() { :; }",
                 "warn() { :; }",
                 dotenv_helpers,
@@ -3021,7 +2788,8 @@ def test_kernel_env_keeps_anthropic_creds_in_dotenv(tmp_path: Path):
 
 
 def test_kernel_env_persists_geak_claude_model_to_dotenv(tmp_path: Path):
-    """Fresh-shell CLI starts from .env, so GEAK_CLAUDE_MODEL must be persisted there in addition to kernel-agent.env.sh."""
+    """Fresh-shell CLI starts from .env, so an operator-set GEAK_CLAUDE_MODEL is persisted there in addition to
+    kernel-agent.env.sh."""
 
     def bash_path(path: Path) -> str:
         text = str(path)
@@ -3057,14 +2825,9 @@ def test_kernel_env_persists_geak_claude_model_to_dotenv(tmp_path: Path):
                 "LLM_API_KEY=",
                 "PYTHONPATH=",
                 "INFERENCEX_PATH=",
-                "HYPERLOOM_ROOT=",
                 "GEAK_E2E_RUNNER=",
                 "GEAK_ROOT=",
-                "GEAK_CLAUDE_MODEL_VAL=claude-opus-4-8",
-                "GEAK_RUN_MODE_VAL=",
-                "GEAK_SCORE_TARGET=",
-                "GEAK_SKIP_PROFILE=",
-                "GEAK_MAX_BENCHMARK_SHAPES=",
+                "GEAK_CLAUDE_MODEL=claude-opus-4-8",
                 "log() { :; }",
                 "warn() { :; }",
                 dotenv_helpers,

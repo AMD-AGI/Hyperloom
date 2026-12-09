@@ -119,8 +119,7 @@ def _prompts(monkeypatch, isolation: str = NONE, gfx: str = "gfx1100", **dispatc
     publish_card(monkeypatch, replace(MI355X_CARD, gfx=gfx))
     report = IsolationReport(specialists=isolation, sandboxes=NONE, required=False, bwrap=None, reasons=())
     monkeypatch.setattr(native_server_blocks, "agent_isolation_report", lambda: report)
-    for name in ("HYPERLOOM_GFX_ARCH", "GFX_ARCH"):
-        monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv("HYPERLOOM_GFX_ARCH", raising=False)
     given = {"framework": "llamacpp", "gpu_type": "w7900d", **_PATCH_WITH_CARDS, **dispatch}
     inputs = SpecialistPromptInputs(domain=get_domain("serving_specialist"), **given)
     return " ".join(build_specialist_prompts(inputs))

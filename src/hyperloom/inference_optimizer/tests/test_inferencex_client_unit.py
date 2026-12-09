@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Unit tests for the InferenceX HTTP client (env resolvers and transport)."""
+"""Unit tests for the InferenceX HTTP client (transport and parsing)."""
 
 from __future__ import annotations
 
@@ -16,32 +16,6 @@ import pytest
 
 from hyperloom.inference_optimizer.baseline_comparison import inferencex_client as ix
 from hyperloom.inference_optimizer.baseline_comparison.types import BaselineQuery
-
-
-# ---- env resolvers --------------------------------------------------------
-def test_base_url_default_and_override(monkeypatch):
-    monkeypatch.delenv("INFERENCEX_BASE_URL", raising=False)
-    assert ix.base_url() == ix.DEFAULT_BASE_URL
-    monkeypatch.setenv("INFERENCEX_BASE_URL", "http://local/api")
-    assert ix.base_url() == "http://local/api"
-
-
-def test_timeout_sec_variants(monkeypatch):
-    monkeypatch.delenv("INFERENCEX_TIMEOUT_SEC", raising=False)
-    assert ix._timeout_sec() == ix.DEFAULT_TIMEOUT_SEC
-    monkeypatch.setenv("INFERENCEX_TIMEOUT_SEC", "0.1")  # clamped to 0.5 floor
-    assert ix._timeout_sec() == 0.5
-    monkeypatch.setenv("INFERENCEX_TIMEOUT_SEC", "not-a-float")
-    assert ix._timeout_sec() == ix.DEFAULT_TIMEOUT_SEC
-
-
-def test_max_attempts_variants(monkeypatch):
-    monkeypatch.delenv("INFERENCEX_MAX_ATTEMPTS", raising=False)
-    assert ix._max_attempts() == ix.DEFAULT_MAX_ATTEMPTS
-    monkeypatch.setenv("INFERENCEX_MAX_ATTEMPTS", "0")  # clamped to >=1
-    assert ix._max_attempts() == 1
-    monkeypatch.setenv("INFERENCEX_MAX_ATTEMPTS", "bad")
-    assert ix._max_attempts() == ix.DEFAULT_MAX_ATTEMPTS
 
 
 # ---- _fetch_raw -----------------------------------------------------------
@@ -173,7 +147,7 @@ def test_fetch_rows_retries_then_none(monkeypatch):
         calls["n"] += 1
         raise ix.InferenceXFetchError("HTTP 503")
 
-    monkeypatch.setenv("INFERENCEX_MAX_ATTEMPTS", "3")
+    monkeypatch.setattr(ix, "DEFAULT_MAX_ATTEMPTS", 3)
     monkeypatch.setattr(ix, "_fetch_raw", _boom)
     assert ix.fetch_rows("MiniMax-M2.5") is None
     assert calls["n"] == 3
@@ -276,7 +250,7 @@ def test_agentic_interactivity_joins_by_normalized_id_not_response_order(monkeyp
         calls.append(url)
         return json.dumps(payload).encode()
 
-    monkeypatch.setenv("INFERENCEX_BASE_URL", "https://reference.test/api/v1")
+    monkeypatch.setattr(ix, "DEFAULT_BASE_URL", "https://reference.test/api/v1")
     monkeypatch.setattr(ix, "_fetch_raw", fetch)
     assert ix.fetch_agentic_interactivity(["0010", 20, "20"]) == {"10": 4.25, "20": 8.5}
     assert len(calls) == 1
@@ -334,7 +308,7 @@ def test_agentic_interactivity_rejects_invalid_request_ids(monkeypatch, value):
 
 def test_agentic_interactivity_retries_transport_then_parses_gzip(monkeypatch):
     calls = []
-    monkeypatch.setenv("INFERENCEX_MAX_ATTEMPTS", "2")
+    monkeypatch.setattr(ix, "DEFAULT_MAX_ATTEMPTS", 2)
 
     def fetch(url):
         calls.append(url)
@@ -369,7 +343,7 @@ def test_agentic_interactivity_empty_response_is_valid_no_data(monkeypatch):
 
 def test_agentic_interactivity_failed_batch_does_not_return_partial_success(monkeypatch):
     calls = []
-    monkeypatch.setenv("INFERENCEX_MAX_ATTEMPTS", "2")
+    monkeypatch.setattr(ix, "DEFAULT_MAX_ATTEMPTS", 2)
 
     def fetch(url):
         calls.append(url)
@@ -390,6 +364,6 @@ def test_agentic_interactivity_rejects_truncated_gzip_response(monkeypatch, enco
 
 
 def test_agentic_interactivity_rejects_non_http_base_url(monkeypatch):
-    monkeypatch.setenv("INFERENCEX_BASE_URL", "file:///reference")
+    monkeypatch.setattr(ix, "DEFAULT_BASE_URL", "file:///reference")
     monkeypatch.setattr(ix.urllib.request, "urlopen", lambda *args, **kwargs: pytest.fail("unsafe URL opened"))
     assert ix.fetch_agentic_interactivity([1]) is None

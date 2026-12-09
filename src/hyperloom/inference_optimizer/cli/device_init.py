@@ -10,7 +10,7 @@ import subprocess
 import sys
 from typing import NamedTuple, NoReturn
 
-from hyperloom.common.visible_devices import rocm_smi_gpu_count
+from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES, rocm_smi_gpu_count
 
 
 class _Probe(NamedTuple):
@@ -34,11 +34,7 @@ def _rocm_smi_visible_gpus() -> tuple[int | None, str | None]:
 def _device_visibility_split(python_exe: str | None, visible: int | None) -> str:
     """State what rocm-smi and the probe each saw, with the masks in force; draw no conclusion from the split."""
     masks = (
-        ", ".join(
-            f"{name}={os.environ[name]!r}"
-            for name in ("ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES")
-            if name in os.environ
-        )
+        ", ".join(f"{name}={os.environ[name]!r}" for name in GPU_MASK_ENV_NAMES if name in os.environ)
         or "no visible-device mask set"
     )
     seen = "rocm-smi could not be read" if visible is None else f"rocm-smi reports {visible} GPU(s)"

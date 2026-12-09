@@ -18,7 +18,6 @@ from kernelforge.workflows.forge_fusion.llm_failure import (
     TIMEOUT,
     LlmUnavailableError,
     classify_llm_error,
-    env_setting,
     is_agent_safety_error,
     is_agent_timeout_error,
     retry_delay,
@@ -117,17 +116,6 @@ def test_backoff_jitter_spreads_a_batch_of_pods():
     high = retry_delay(3, base_sec=5.0, max_sec=120.0, rng=lambda: 1.0)
     assert low == pytest.approx(22.5)
     assert high == pytest.approx(45.0)
-
-
-def test_env_setting_ignores_unparseable_and_negative_overrides(monkeypatch):
-    monkeypatch.setenv("FF_TEST_SETTING", "not-a-number")
-    assert env_setting("FF_TEST_SETTING", 7, cast=int) == 7
-    monkeypatch.setenv("FF_TEST_SETTING", "-3")
-    assert env_setting("FF_TEST_SETTING", 7, cast=int) == 7
-    monkeypatch.setenv("FF_TEST_SETTING", "2")
-    assert env_setting("FF_TEST_SETTING", 7, cast=int) == 2
-    monkeypatch.delenv("FF_TEST_SETTING")
-    assert env_setting("FF_TEST_SETTING", 7, cast=int) == 7
 
 
 def _launch_bound_diagnosis():

@@ -164,11 +164,6 @@ async def test_unkept_measurement_settles_no_promote_without_promotion(coordinat
             id="earlier_integration_left_unrestored",
         ),
         pytest.param(
-            {"status": "skipped", "skipped_reason": "multi_node_unsupported", "reason": "not supported multi-node"},
-            "not supported multi-node",
-            id="multi_node_skip",
-        ),
-        pytest.param(
             {"status": "apply_failed", "error_class": "git_apply_failed", "error": _APPLY_ERRORS},
             str(_APPLY_ERRORS),
             id="patch_did_not_apply",

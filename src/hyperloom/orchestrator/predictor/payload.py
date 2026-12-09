@@ -183,7 +183,7 @@ def build_request(
             # Candidates are graded against the champion once the stack is non-empty.
             "current_best_tput": optional_positive_float(best.get("tput")),
             "cumulative_gain_validated": to_float(state.cumulative_gain_validated),
-            # Decays with the macro-cycle and doubles on multi-node.
+            # Decays with the macro-cycle.
             "keep_threshold_pct": budget.keep_threshold_pct,
             "optimization_stack": _stack(state),
         },

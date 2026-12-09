@@ -10,8 +10,6 @@ set -euo pipefail
 
 GPUS="${GPUS:-1}"
 MAX_HOURS="${MAX_HOURS:-1.0}"
-MAX_ITERS="${MAX_ITERS:-100}"
-GPU_TARGET="${GPU_TARGET:-gfx950}"
 POLL_INTERVAL_S="${POLL_INTERVAL_S:-60}"
 # Seconds to wait for a GPU before giving up. Counted until the run starts; the run
 # then has its own deadline from MAX_HOURS, so a busy cluster cannot spend it.
@@ -106,7 +104,6 @@ report_upsert() { # result
       --detail-file "$detail_file" \
       --forge-result-file "$forge_result_file" \
       --max-hours "$MAX_HOURS" \
-      --max-iters "$MAX_ITERS" \
       --gpus "$GPUS" \
       --head-ref "$HEAD_REF" \
       --head-sha "$HEAD_SHA" \

@@ -108,7 +108,7 @@ def collect_v6_metadata(sources: MetadataSources, *, exported_at_utc: str) -> di
         "launch_server_args": str(state.get("operator_server_args") or ""),
         "architecture": architecture_block(sources.model_info, model_class=workload.get("model_class")),
     }
-    signature = workload_signature(task_config)
+    signature = workload_signature(task_config, str(state.get("benchmark_mode") or ""))
     if signature:
         task_config["workload_signature"] = signature
     projected = {

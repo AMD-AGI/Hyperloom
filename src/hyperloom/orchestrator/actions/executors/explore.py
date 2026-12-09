@@ -6,6 +6,7 @@
 from __future__ import annotations
 from hyperloom.orchestrator.actions.executors.workload._workload_envs import prepare_grid_benchmark_config
 from hyperloom.common.benchmark_config import BenchmarkPoint
+import asyncio
 import functools
 import logging
 import os
@@ -32,6 +33,7 @@ from hyperloom.common.perf_metric import (
     constraint_fields,
     graded_axes_of,
     perf_snapshot_from_mapping,
+    prompt_dataset_session,
     resolve_grading_anchor_perf,
     stamp_output_per_gpu,
 )
@@ -79,6 +81,8 @@ from .explore_prefilter.launch_filters import (
     filter_baseline_noop_variants,
     filter_context_copy_drafts,
     filter_operator_pinned_envs,
+    filter_synthetic_drafts,
+    launch_forces_acceptance,
     launch_identity,
     observed_launch_from_state,
 )
@@ -105,13 +109,12 @@ from .grid._grid_variant_filter import (
     ServingStack,
     apply_aiter_moe_pin_filter,
     apply_compatibility_filter,
-    apply_multi_node_invalid_variants,
     apply_user_skip_list,
-    reorder_grid_for_multi_node,
     resolve_skip_spec,
 )
 from hyperloom.inference_optimizer.framework_registry import is_scriptable, server_args_env_name
 from hyperloom.inference_optimizer.grid_server_args import compose_server_args, removals_absent_from_args
+from .explore_prefilter.spec_decode_golden import session_golden_lookup
 from .framework_change._spec_decode_context_copy import CONTEXT_COPY_REFUSAL
 
 from .workload._launch_restatement import observed_launch_after
@@ -258,11 +261,9 @@ class _ExploreRound:
         self.running_perf: Any = None
         self.keep_threshold_pct = float(params["keep_threshold_pct"])
         self.accuracy_reference = AccuracyReference.of_session(self.ss, params)
-        # A context-copying draft is refused on the synthetic benchmark, whose repetition loops it would copy.
-        self.refuse_context_copy = not agentx_active(
-            benchmark_mode=getattr(self.ss, "benchmark_mode", "")
-        ) and not is_stack_revalidation(params)
-        self.ws_sig = workload_signature()
+        # The synthetic benchmark's repetition loops would grade a draft at an acceptance real text does not reach.
+        self.synthetic = not agentx_active(benchmark_mode=getattr(self.ss, "benchmark_mode", ""))
+        self.ws_sig = workload_signature(self.ss)
         # Seeded by the Coordinator from the durable cursor: this executor holds no history of its own, so it
         # cannot count the rounds before this one.
         self.round_id = f"explore-{(to_int(params.get('explore_search_cursor'), 0) or 0) + 1:03d}"
@@ -276,6 +277,7 @@ class _ExploreRound:
         self.grid: list[GridVariant] = []
         self.runnable: list[GridVariant] = []
         self.skipped: list[dict[str, Any]] = []
+        self.forcing: set[str] = set()  # variants whose launch simulates acceptance: their eval runs on its own
         self.winners: list[dict[str, Any]] = []
         self.losers: list[dict[str, Any]] = []
         self.winners_history: list[dict[str, Any]] = []
@@ -298,7 +300,7 @@ class _ExploreRound:
         self._open_schedule()
         round_ctx = await prefilter_round(self, session_dir)
         for idx, gv in enumerate(self.runnable):
-            if self._refused(gv, idx):
+            if await self._refused(gv, idx):
                 if self.run_stop is not None:
                     break
                 continue
@@ -425,7 +427,7 @@ class _ExploreRound:
         self.grid = grid
 
     def _shape_runnable(self) -> None:
-        runnable, invalid = apply_multi_node_invalid_variants(list(self.grid))
+        runnable = list(self.grid)
         # Honour an operator-pinned SGLANG_USE_AITER=0: drop variants that would re-enable the (hang-prone) aiter
         # MoE runner.
         runnable, aiter_pinned = apply_aiter_moe_pin_filter(runnable)
@@ -443,7 +445,7 @@ class _ExploreRound:
         )
         # Operator-supplied --skip-variants patterns.
         runnable, skipped = apply_user_skip_list(runnable, skip_spec=resolve_skip_spec(self.params))
-        for dropped in (*invalid, *aiter_pinned, *incompatible, *skipped):
+        for dropped in (*aiter_pinned, *incompatible, *skipped):
             self.skipped.append(
                 {
                     "name": dropped.get("name", ""),
@@ -451,7 +453,7 @@ class _ExploreRound:
                     "detail": dropped.get("reason", ""),
                 }
             )
-        self.runnable = reorder_grid_for_multi_node(runnable)
+        self.runnable = runnable
         self._drop_leading_noops()
 
     def _drop_leading_noops(self) -> None:
@@ -489,7 +491,7 @@ class _ExploreRound:
         )
 
     def _open_schedule(self) -> None:
-        # Single-node server_lifecycle eligibility (multi-node / non-builtin script / profiler-on falls back to a
+        # Server_lifecycle eligibility (non-builtin script / profiler-on falls back to a
         # cold decision round instead of one that re-attaches to the warmup's server).
         lifecycle = resolve_lifecycle_params(self.config_path)
         self.lifecycle_eligible = bool(lifecycle.get("eligible"))
@@ -516,7 +518,7 @@ class _ExploreRound:
 
     # ----- one variant -----------------------------------------------------
 
-    def _refused(self, gv: GridVariant, idx: int) -> bool:
+    async def _refused(self, gv: GridVariant, idx: int) -> bool:
         if twin := self.launched.get(launch_identity(self._recipe(), gv)):
             self._decided_without_measuring(gv, ROUND_DUP, duplicate_of=twin)
             return True
@@ -527,7 +529,7 @@ class _ExploreRound:
         if self._already_measured(gv) or self._carries_dead_change(gv):
             self.judged_without_measuring += 1
             return True
-        return self._out_of_budget(idx) or self._refuses_context_copy(gv)
+        return self._out_of_budget(idx) or await self._refuses_synthetic_draft(gv)
 
     def _decided_without_measuring(
         self, gv: GridVariant, reason: str, *, detail: str = "", duplicate_of: str = ""
@@ -647,17 +649,28 @@ class _ExploreRound:
         )
         return True
 
-    def _refuses_context_copy(self, gv: GridVariant) -> bool:
+    async def _refuses_synthetic_draft(self, gv: GridVariant) -> bool:
         # Whether the synthetic benchmark refuses this variant's speculative-decoding draft, recording it.
-        #
-        # Judged against the stack as it stands now: a KEEP earlier in this round may have changed it.
-        if not self.refuse_context_copy:
+        # Judged against the stack as it stands now: a KEEP earlier in this round may have changed it. A stack
+        # revalidation replays what was kept and is never refused, but a forcing it replays is still noted.
+        if not self.synthetic:
             return False
-        _, refused = filter_context_copy_drafts([gv], recipe=self._recipe())
+        if launch_forces_acceptance(self._recipe(), gv):
+            self.forcing.add(gv.name)
+        if is_stack_revalidation(self.params):
+            return False
+        if prompt_dataset_session(self.ss):
+            # A dataset's prompts are real and end where the model ends them: only a copying draft is refused.
+            _, copied = filter_context_copy_drafts([gv], recipe=self._recipe())
+            refused = [(name, CONTEXT_COPY_REFUSAL, detail) for name, detail in copied]
+        else:
+            lookup = session_golden_lookup(self.session_dir, self.framework)
+            # The lookup runs the staged interpreter, up to its timeout: off the event loop.
+            _, refused = await asyncio.to_thread(filter_synthetic_drafts, [gv], recipe=self._recipe(), lookup=lookup)
         if not refused:
             return False
-        log.warning("explore: refusing variant %s (%s)", gv.name, refused[0][1])
-        self.skipped.append({"name": gv.name, "reason": CONTEXT_COPY_REFUSAL, "detail": refused[0][1]})
+        log.warning("explore: refusing variant %s (%s)", gv.name, refused[0][2])
+        self.skipped.append({"name": gv.name, "reason": refused[0][1], "detail": refused[0][2]})
         return True
 
     def _stopped_by_the_run(self, result: Any, gv: GridVariant, idx: int, round_label: str) -> bool:
@@ -679,6 +692,7 @@ class _ExploreRound:
         return True
 
     async def _measure(self, gv: GridVariant, run_gv: GridVariant, idx: int, slot: Path) -> Any:
+        run_gv = variant_with_eval_off(run_gv) if gv.name in self.forcing else run_gv
         self.launched[launch_identity(self._recipe(), gv)] = variant_fingerprint(gv)
         # The warmup and decision rounds share this slot as the lifecycle pid_dir so the decision round
         # re-attaches to the server the warmup left hot.
@@ -808,7 +822,7 @@ class _ExploreRound:
             "validation_basis": "",
         }
         if row["outcome"] == TS_FAILED and not row["reason"]:
-            if accuracy_round_due(self.ss):
+            if accuracy_round_due(self.ss) or (gv.name in self.forcing and self.accuracy_reference.score > 0):
                 await self._run_accuracy_round(row, slot, r.workspace)
             self._apply_accuracy_gate(row, slot)
         self._record(gv, row)

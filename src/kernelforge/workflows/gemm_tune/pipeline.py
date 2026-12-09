@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
 
+from hyperloom_common.env import is_truthy
 from hyperloom_common.timeutil import now_iso
 
 from . import __version__
@@ -82,7 +83,7 @@ def _demand_from_serving_log(server_log: str, output_dir: Path) -> str:
 
     # Hyperloom sets this for serving runs, making zero hits conclusive.
     # Operator logs without it remain inconclusive.
-    hit_logging = os.environ.get("AITER_LOG_TUNED_CONFIG", "").strip() not in ("", "0")
+    hit_logging = is_truthy(os.environ.get("AITER_LOG_TUNED_CONFIG"))
     report = parse_log_file(server_log, hit_logging=hit_logging or None)
 
     demands = report.get("demands") or []

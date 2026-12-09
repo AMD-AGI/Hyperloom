@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 
 from hyperloom.common.env_safety import BLOCKED_EXTERNAL_ENV_NAMES
-from hyperloom.common.visible_devices import GPU_MASK_ENV_NAMES
+from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 from hyperloom.orchestrator.actions.executors.framework_change import _framework_switch_manifest as manifest
 
 

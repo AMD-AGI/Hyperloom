@@ -54,12 +54,12 @@ generic `FRAMEWORK_REPO_PATH`: a session is single-framework by construction
 (the CLI locks `$FRAMEWORK` for the run), so the prefix resolves no possible
 collision and only forces you to rename variables when you switch frameworks.
 
-`--framework-path` and `--benchmark-scripts-dir` set `FRAMEWORK_REPO_PATH` and
-`HYPERLOOM_BYPASS_SCRIPTS_DIR` only when those are not already exported: a
-non-empty exported value wins over the flag, so unset a stale one before
-launch. The same variable serves a shipped framework you build from source: an
-editable `vllm` or `sglang` checkout is as invisible to the source probe as a
-custom one, so point `FRAMEWORK_REPO_PATH` (or `--framework-path`) at it.
+A flag wins over an exported value: `--framework-path` sets
+`<FRAMEWORK>_REPO_PATH`, `<FRAMEWORK>_DIR` and `FRAMEWORK_REPO_PATH` to its
+path, and without the flag the CLI sets all three to the tree the order above
+resolves, and `--benchmark-scripts-dir` sets `HYPERLOOM_BYPASS_SCRIPTS_DIR`. The same variable serves a shipped framework
+you build from source: an editable `vllm` or `sglang` checkout is as invisible
+to the source probe as a custom one, so point `FRAMEWORK_REPO_PATH` (or `--framework-path`) at it.
 
 ```{warning}
 Hyperloom commits into this tree. Each accepted candidate lands as a commit
@@ -84,7 +84,8 @@ base launch. A round whose script has changed since is refused with
 `source_files_changed`; start a new session to measure an edited script.
 
 Your script is invoked with `RESULT_DIR`, `RESULT_FILENAME=inferencex_result`,
-`MODEL`, `TP`, `ROCR_VISIBLE_DEVICES` and, when the session holds a quality
+`MODEL`, `TP`, `ROCR_VISIBLE_DEVICES` (the round's cards), `HIP_VISIBLE_DEVICES`
+(`0..N-1` over them) and, when the session holds a quality
 reference, `QUALITY_REFERENCE` injected into its environment; a profile round
 adds `PROFILE=1` and the trace directory as `VLLM_TORCH_PROFILER_DIR` and
 `SGLANG_TORCH_PROFILER_DIR`. Pins named like an acceptance threshold (`*_MAX`,
@@ -157,14 +158,10 @@ is withheld. For a knob Hyperloom resolves itself — `ISL`, `OSL`, `CONC`, `TP`
 `EP`, `PRECISION`, `MAX_MODEL_LEN`, `FRAMEWORK` — the environment is one rung of
 that knob's ladder: an explicit flag wins, then the environment (where your
 pin lands), then the default. So `--extra-env ISL=4096` sets the ISL, and
-`--isl 2048 --extra-env ISL=4096` runs at 2048. On a resume the two stop being
-equivalent for `ISL`, `OSL`, `CONC`, `TP`, `EP` and — when the session recorded
-one — `MAX_MODEL_LEN`: the pin is still honoured, but a bare `export` is
-overwritten by the session's recorded value, so the ladder reads flag, then the
-pins in effect for this resume (its own `--extra-env`, or the launch's persisted
-pins when it passes none), then the recorded value, then the environment, then
-the default. `PRECISION` keeps the fresh-launch ladder on a resume too, with
-the recorded value and the checkpoint's dtype below the environment. `FRAMEWORK`
+`--isl 2048 --extra-env ISL=4096` runs at 2048. A resume runs the workload the
+session recorded for `ISL`, `OSL`, `CONC`, `TP`, `EP`, `PRECISION` and
+`MAX_MODEL_LEN`: a bare `export` is overwritten, and a flag or pin naming
+another value is refused with exit 2. `FRAMEWORK`
 belongs to the session: a resume re-exports the recorded framework and reads
 `$FRAMEWORK` only when the session recorded none, so neither a pin nor a flag
 changes it.

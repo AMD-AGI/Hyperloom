@@ -130,11 +130,11 @@ class TestFillIntegrateDefaultsFromState:
         }
 
     def test_current_best_overlay_is_on_the_candidates_import_path(self, session_dir):
-        """A kept recipe that is loaded from a directory on the import path (a TunableOp candidate's hook) has to be
-        loaded in the launch a later candidate is measured on, or that candidate is graded against a throughput it
-        was never given the means to reach."""
-        state = _seed_state(session_dir, current_best_envs={"HL_TUNABLEOP_MODE": "candidate"})
-        state.current_best["final_overlay"] = "/session/gemm/runtime_sitecustomize"
+        """A kept recipe that is loaded from a directory on the import path (a GEAK overlay) has to be loaded in the
+        launch a later candidate is measured on, or that candidate is graded against a throughput it was never given
+        the means to reach."""
+        state = _seed_state(session_dir, current_best_args="--page-size 16")
+        state.current_best["final_overlay"] = "/session/geak/overlay"
         state.save(session_dir)
 
         out = integrate_payload._fill_integrate_defaults_from_state(
@@ -143,7 +143,7 @@ class TestFillIntegrateDefaultsFromState:
 
         assert out["runtime_override"] == {
             "path_prefix": "/candidate/bin",
-            "pythonpath_prefix": "/session/gemm/runtime_sitecustomize",
+            "pythonpath_prefix": "/session/geak/overlay",
         }
 
     def test_a_candidate_naming_its_own_import_directory_keeps_it(self, session_dir):

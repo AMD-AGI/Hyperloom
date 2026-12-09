@@ -13,7 +13,6 @@ import time
 from hyperloom_common.llm import llm_config
 from hyperloom_common.env import env_bool
 from hyperloom_common.llm.llm_config import CLAUDE_OAUTH_TOKEN_ENV
-from hyperloom_common.llm.llm_headers import parse_custom_headers
 from hyperloom.common.preflight import PreflightRefused
 from .credentials import (
     _CLAUDE_ALLOWED_MODELS,
@@ -21,15 +20,6 @@ from .credentials import (
     _CATALOG_RETRY_DELAYS_SEC,
     resolve_llm_endpoints,
 )
-
-
-# Per-attempt read timeout for the gateway /models catalog probe.
-try:
-    _CATALOG_REQUEST_TIMEOUT_SEC = float(
-        os.environ.get("INFERENCE_OPTIMIZER_CATALOG_PROBE_TIMEOUT_SEC", "5.0") or "5.0"
-    )
-except (TypeError, ValueError):
-    _CATALOG_REQUEST_TIMEOUT_SEC = 5.0
 
 
 #: The prefix of a Claude model id.
@@ -71,7 +61,7 @@ def _probe_llm_catalog(
             resp = httpx.get(
                 probe_url,
                 headers=headers,
-                timeout=_CATALOG_REQUEST_TIMEOUT_SEC,
+                timeout=5.0,
             )
         except (httpx.HTTPError, httpx.InvalidURL) as exc:
             last_err = f"{type(exc).__name__}: {exc}"
@@ -117,7 +107,7 @@ def _catalog_probe_headers(*, base_url: str, api_key: str) -> dict[str, str]:
     probe = (base_url or "").strip().rstrip("/")
     probing_openai = bool(openai_base) and (probe == openai_base or probe.startswith(openai_base + "/"))
     env_name = "OPENAI_CUSTOM_HEADERS" if probing_openai else "ANTHROPIC_CUSTOM_HEADERS"
-    headers = parse_custom_headers(os.environ.get(env_name))
+    headers = llm_config.gateway_headers(env_name)
     if api_key and not any(name.lower() == "authorization" for name in headers):
         headers["Authorization"] = f"Bearer {api_key}"
     return headers
@@ -184,11 +174,6 @@ def _reject_unusable_claude_model(chosen: str, *, allow_custom: bool) -> None:
         sys.exit(2)
 
 
-def _anthropic_catalog_key() -> str:
-    """The Anthropic-side key a catalog request can carry; a subscription token is none."""
-    return os.environ.get("ANTHROPIC_API_KEY", "") or os.environ.get("ANTHROPIC_AUTH_TOKEN", "")
-
-
 def _catalog_probe_candidates(
     resolved_urls: tuple[str, str],
     *,
@@ -205,7 +190,7 @@ def _catalog_probe_candidates(
         anthropic_url = resolved_urls[0]
     if not openai_url:
         openai_url = resolved_urls[1]
-    anthropic_key = _anthropic_catalog_key()
+    anthropic_key = llm_config.anthropic_synthesizable_key()
     # OpenAI-side key only.
     openai_key = os.environ.get("OPENAI_API_KEY", "")
     candidates: list[tuple[str, str]] = []
@@ -238,20 +223,12 @@ def _probe_claude_catalog(
     cannot authenticate one -- the static allowlist gate has already run, and
     it is the only check the probe would have added.
     """
-    override_url = os.environ.get("INFERENCE_OPTIMIZER_CATALOG_PROBE_URL", "").strip()
-    if not override_url and _catalog_probe_has_no_credential():
+    if _catalog_probe_has_no_credential():
         print(
             "Preflight: catalog probe skipped: oauth-only credential "
             f"(CLAUDE_CODE_OAUTH_TOKEN); cannot verify --claude-model={chosen!r}. Proceeding."
         )
         return None, False
-    if override_url:
-        api_key = (
-            os.environ.get("ANTHROPIC_API_KEY", "")
-            or os.environ.get("ANTHROPIC_AUTH_TOKEN", "")
-            or os.environ.get("OPENAI_API_KEY", "")
-        )
-        return _probe_llm_catalog(base_url=override_url, api_key=api_key), True
     catalog_ids: set[str] | frozenset[str] | None = None
     seen_urls: set[str] = set()
     for cand_url, cand_key in _catalog_probe_candidates(resolved_urls, claude_follows_codex=claude_follows_codex):
@@ -352,7 +329,7 @@ def require_model_in_catalog(model: str) -> None:
     Unlike that function, a catalog that cannot be read refuses, and a model the catalog does not list is not exchanged
     for another.
     """
-    if not os.environ.get("INFERENCE_OPTIMIZER_CATALOG_PROBE_URL", "").strip() and not _anthropic_catalog_key():
+    if not llm_config.anthropic_synthesizable_key():
         print(f"Preflight: catalog probe skipped: the Anthropic side has no API key; cannot verify {model!r}.")
         return
     catalog_ids, probed = _probe_claude_catalog(resolve_llm_endpoints(), chosen=model, claude_follows_codex=False)
@@ -380,6 +357,8 @@ def resolve_models_for_run(
     codex_follows_claude: bool,
 ) -> None:
     """Resolve both model ids against the gateway before any session work."""
+    args.claude_model = args.claude_model or llm_config.resolve_forge_llm_model(llm_config.AGENT_BACKEND_CLAUDE)
+    args.codex_model = args.codex_model or llm_config.resolve_forge_llm_model(llm_config.AGENT_BACKEND_CODEX)
     if claude_follows_codex:
         # codex_model is about to become the orchestration model, so it needs the ladder.
         _smoke_test_codex_model(args, resolved_urls)
@@ -400,9 +379,7 @@ def _smoke_test_codex_model(
 
     Steps down the ladder before Coordinator starts.
     """
-    openai_url = os.environ.get("INFERENCE_OPTIMIZER_CATALOG_PROBE_URL", "").strip()
-    if not openai_url:
-        openai_url = os.environ.get("OPENAI_BASE_URL", "").strip()
+    openai_url = os.environ.get("OPENAI_BASE_URL", "").strip()
     if not openai_url:
         openai_url = resolved_urls[1]
     # OpenAI-side key only.

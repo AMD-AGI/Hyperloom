@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from hyperloom.agents.framework import isolation
 from hyperloom.measure.runner.native.preflight import native_preflight
 
 
@@ -21,7 +22,7 @@ def _tool(directory: Path, name: str, body: str) -> str:
 
 @pytest.fixture
 def tools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, tuple[str, ...]]:
-    monkeypatch.setenv("FRAMEWORK_EXPLORER_DISK_MIN_GB", "0")
+    monkeypatch.setattr(isolation, "DISK_MIN_GB", 0.0)
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     return {

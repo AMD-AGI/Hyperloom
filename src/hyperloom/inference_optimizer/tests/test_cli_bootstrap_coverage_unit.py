@@ -76,7 +76,7 @@ def test_seed_keeps_the_model_arch_of_an_hf_cache_snapshot_launch(
     the hash, so the stale guard accepts the session's profile only by recovering the repo name from the raw ``--model``
     path."""
     monkeypatch.setattr(cb, "_load_model_config_tags", lambda _p: {})
-    from hyperloom.common import visible_devices
+    from hyperloom_common import visible_devices
     from hyperloom.orchestrator.policy import gate as policy
 
     monkeypatch.setattr(visible_devices, "detect_gpu_count", lambda: 8)

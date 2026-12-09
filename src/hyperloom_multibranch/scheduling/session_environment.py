@@ -23,9 +23,9 @@ from hyperloom.common.preflight.model_catalog import require_model_in_catalog
 from hyperloom.common.preflight.preflight_env import (
     ANTHROPIC_FALLBACK_KEYS,
     PROVIDER_FALLBACK_KEYS,
+    apply_gateway_model_defaults,
     load_dotenv,
     load_kernel_agent_env_if_written,
-    normalize_legacy_deepseek_env,
     provider_only_mode,
     restore_provider_only_mode,
 )
@@ -110,10 +110,10 @@ def load_operator_env() -> None:
     """Fill what the process environment leaves unset from the checkout's ``.env`` and, where install.sh wrote one in
     this container, the kernel-agent env file, by the rules of ``hyperloom optimize``'s preflight: the process's own
     variables win, a single-provider environment takes no other provider's credentials from the kernel-agent env file,
-    a retired ``DEEPSEEK_*`` configuration is normalized, and the credential references of the gateway headers are
-    expanded, since the specialists' agent CLI sends the headers it inherits as written. What the loaders report goes
-    to stderr: stdout carries the session directory alone. Raises :class:`EnvironmentIncomplete` naming a file that is
-    refused, and ValueError naming a ``.env`` line that cannot be read."""
+    a gateway that serves only its own models supplies the model ids it implies, and the credential references of the
+    gateway headers are expanded, since the specialists' agent CLI sends the headers it inherits as written. What the
+    loaders report goes to stderr: stdout carries the session directory alone. Raises :class:`EnvironmentIncomplete`
+    naming a file that is refused, and ValueError naming a ``.env`` line that cannot be read."""
 
     with contextlib.redirect_stdout(sys.stderr):
         try:
@@ -122,7 +122,7 @@ def load_operator_env() -> None:
             snapshot = {key: os.environ.get(key) for key in (*PROVIDER_FALLBACK_KEYS, *ANTHROPIC_FALLBACK_KEYS)}
             load_kernel_agent_env_if_written()
             restore_provider_only_mode(provider_mode, snapshot)
-            normalize_legacy_deepseek_env()
+            apply_gateway_model_defaults()
         except PreflightRefused as exc:
             raise EnvironmentIncomplete(str(exc).strip()) from exc
     expand_custom_header_env_refs()
