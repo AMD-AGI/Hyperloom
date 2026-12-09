@@ -106,13 +106,15 @@ def stage_layers(num_layers: int, pp: int) -> tuple[int, int] | None:
 
 
 def layout_args(layout: Layout) -> str:
-    """The overrides that make a recipe train in ``layout``: its parallel sizes, its micro-batch, its global batch and
-    depth, and an uneven pipeline's first and last stages."""
+    """The overrides that make a recipe train in ``layout``: its parallel sizes (the experts' tensor-parallel size 1),
+    its micro-batch, its global batch and depth, and an uneven pipeline's first and last stages."""
 
     args = [
         f"--tensor_model_parallel_size {layout.tp}",
         f"--pipeline_model_parallel_size {layout.pp}",
         f"--expert_model_parallel_size {layout.ep}",
+        # Experts are never tensor-parallel here: Primus-Turbo's grouped GEMM runs them whole.
+        "--expert_tensor_parallel_size 1",
         f"--context_parallel_size {layout.cp}",
         f"--micro_batch_size {layout.micro_batch}",
         f"--global_batch_size {layout.global_batch}",

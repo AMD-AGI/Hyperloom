@@ -14,6 +14,7 @@ import pytest
 
 from hyperloom_multibranch.training.layouts import (
     LayoutSearch,
+    at_depth,
     LayoutSpace,
     Projected,
     candidates,
@@ -64,36 +65,46 @@ def test_layouts_whose_simulated_memory_fits_rank_first_by_projected_speed():
     assert not ranked[-1].fits and ranked[-1].error == "projection failed"
 
 
-def test_a_window_measures_the_recipe_and_the_best_layouts_its_nodes_express(tmp_path):
-    arms = window_arms(_ranked(), RECIPE, 2, 12, tmp_path, best=3)
+def test_a_window_measures_the_recipe_and_the_best_layouts_its_nodes_express_at_two_depths(tmp_path):
+    arms = window_arms(_ranked(), RECIPE, 2, (12, 24), tmp_path, best=3)
     # Four stages of an expert group of 8, or one group of 32, need 4 nodes: on 2 those layouts are not measured.
-    assert [arm.name for arm, _, _ in arms] == [
-        "tp1-pp1-ep8-cp1-mb1",
-        "tp1-pp2-ep8-cp1-mb1",
-        "tp1-pp1-ep16-cp1-mb1",
+    assert [arm.arm.name for arm in arms] == [
+        "tp1-pp1-ep8-cp1-mb1@12",
+        "tp1-pp1-ep8-cp1-mb1@24",
+        "tp1-pp2-ep8-cp1-mb1@12",
+        "tp1-pp2-ep8-cp1-mb1@24",
+        "tp1-pp1-ep16-cp1-mb1@12",
+        "tp1-pp1-ep16-cp1-mb1@24",
     ]
-    pp2 = arms[1][0].envs["HL_SCALE_ARGS"]
-    assert "--pipeline_model_parallel_size 2" in pp2 and "--global_batch_size 256 --num_layers 12" in pp2
+    pp2 = arms[3].arm.envs["HL_SCALE_ARGS"]
+    assert "--pipeline_model_parallel_size 2" in pp2 and "--expert_tensor_parallel_size 1" in pp2
+    assert "--global_batch_size 256 --num_layers 24" in pp2
 
 
-def test_the_fastest_measured_layout_that_fits_is_chosen_else_the_best_projected(tmp_path):
+def test_a_pipeline_s_ratio_is_carried_to_the_target_s_depth():
+    # Measured 15% slower at 12 layers and 8% at 24: the one-sided stages weigh 1/depth, so about 2% at 94.
+    assert at_depth({12: 0.85, 24: 0.92}, 94) == pytest.approx(0.972, abs=1e-3)
+    assert at_depth({12: 1.05}, 94) == 1.05
+    assert at_depth({12: 1.0, 24: 1.0}, 94) == pytest.approx(1.0)
+
+
+def test_the_fastest_layout_at_the_target_s_depth_that_fits_is_chosen_else_the_best_projected(tmp_path):
     ranked = _ranked()
-    arms = window_arms(ranked, RECIPE, 2, 12, tmp_path, best=2)
-    proxies = {f"2n-{name_of(proxy)}": Projected(proxy, 100.0, 1.0) for _, _, proxy in arms}
-    record = {
-        "status": "measured",
-        "readings": {"tp1-pp1-ep8-cp1-mb1": [17000.0, 17100.0], "tp1-pp2-ep8-cp1-mb1": [16900.0, 16950.0],
-                     "tp1-pp1-ep16-cp1-mb1": [15000.0, None]},
-        "peaks": {"tp1-pp1-ep8-cp1-mb1": 130.0, "tp1-pp2-ep8-cp1-mb1": 120.0, "tp1-pp1-ep16-cp1-mb1": 110.0},
+    arms = window_arms(ranked, RECIPE, 2, (12, 24), tmp_path, best=2)
+    proxies = {f"2n-{name_of(arm.proxy)}": Projected(arm.proxy, 100.0, 1.0) for arm in arms}
+    readings = {
+        "tp1-pp1-ep8-cp1-mb1@12": [17000.0, 17000.0], "tp1-pp1-ep8-cp1-mb1@24": [16000.0, 16000.0],
+        "tp1-pp2-ep8-cp1-mb1@12": [14450.0, 14450.0], "tp1-pp2-ep8-cp1-mb1@24": [14720.0, None],
+        "tp1-pp1-ep16-cp1-mb1@12": [15000.0, None], "tp1-pp1-ep16-cp1-mb1@24": [14000.0, 14000.0],
     }  # fmt: skip
-    decision = choose(ranked, arms, record, proxies, 256.0)
-    # The recipe's layout is fastest but its estimate, 241 + 30 GB, does not fit: two stages do (172 + 20).
+    peaks = {"tp1-pp1-ep8-cp1-mb1@24": 130.0, "tp1-pp2-ep8-cp1-mb1@24": 120.0, "tp1-pp1-ep16-cp1-mb1@24": 110.0}
+    decision = choose(ranked, arms, {"status": "measured", "readings": readings, "peaks": peaks}, proxies, 256.0)
+    rows = {row["name"]: row for row in decision["measured"]}
+    # The recipe's layout does not fit (241 + 30 GB); two stages, 15% and 8% slower at 12 and 24 layers, are about
+    # 2% slower at 94 and fit (172 + 20); EP16 fits but is 12% slower.
+    assert not rows["tp1-pp1-ep8-cp1-mb1"]["fits"] and rows["tp1-pp1-ep8-cp1-mb1"]["ratio_at_target"] == 1.0
+    assert rows["tp1-pp2-ep8-cp1-mb1"]["ratio_at_target"] == pytest.approx(0.972, abs=1e-3)
     assert decision["chosen"] == "tp1-pp2-ep8-cp1-mb1"
-    assert {row["name"]: row["fits"] for row in decision["measured"]} == {
-        "tp1-pp1-ep8-cp1-mb1": False,
-        "tp1-pp2-ep8-cp1-mb1": True,
-        "tp1-pp1-ep16-cp1-mb1": True,
-    }
     assert layout_of(decision) == dataclasses.replace(RECIPE, pp=2)
     assert choose(ranked, arms, None, proxies, 256.0)["chosen"] == "tp1-pp4-ep8-cp1-mb1"
     assert choose([r for r in ranked if not r.fits], arms, None, proxies, 256.0)["chosen"] is None
@@ -101,7 +112,7 @@ def test_the_fastest_measured_layout_that_fits_is_chosen_else_the_best_projected
 
 def test_a_search_projects_on_one_node_measures_on_the_window_s_and_records_its_choice(cluster, tmp_path):
     space = LayoutSpace(tp=(1,), pp=(1, 2, 4), ep=(8, 16), micro_batch=(1,))
-    search = LayoutSearch(RECIPE, space, 256.0, cluster["root"], cluster["config"], 2, 12, best=2)
+    search = LayoutSearch(RECIPE, space, 256.0, cluster["root"], cluster["config"], 2, (12, 24), best=2)
     state = WindowState.at(tmp_path / "state")
     booked = []
 
@@ -116,9 +127,9 @@ def test_a_search_projects_on_one_node_measures_on_the_window_s_and_records_its_
         and not plan.loss_check
         and [arm.name for arm in plan.arms]
         == [
-            "tp1-pp1-ep8-cp1-mb1",
-            "tp1-pp2-ep8-cp1-mb1",
-            "tp1-pp1-ep16-cp1-mb1",
+            f"{layout}@{depth}"
+            for layout in ("tp1-pp1-ep8-cp1-mb1", "tp1-pp2-ep8-cp1-mb1", "tp1-pp1-ep16-cp1-mb1")
+            for depth in (12, 24)
         ]
     )
     warmup = json.loads((tmp_path / "t0" / "t0-layouts" / "warmup" / "perf" / "result.json").read_text())
@@ -133,7 +144,7 @@ def test_a_search_projects_on_one_node_measures_on_the_window_s_and_records_its_
 
 def test_a_window_the_budget_refuses_leaves_the_choice_to_the_projections(cluster, tmp_path):
     space = LayoutSpace(tp=(1,), pp=(1, 2), ep=(8,), micro_batch=(1,))
-    search = LayoutSearch(RECIPE, space, 256.0, cluster["root"], cluster["config"], 2, 12)
+    search = LayoutSearch(RECIPE, space, 256.0, cluster["root"], cluster["config"], 2, (12, 24))
     record = search_layouts(search, tmp_path / "t0", lambda *_: "over budget")
     assert record["window_skipped"] == "over budget" and record["chosen"] == "tp1-pp2-ep8-cp1-mb1"
     assert Path(tmp_path / "t0" / "target" / "projection" / "projections").is_dir()

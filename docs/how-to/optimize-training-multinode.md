@@ -26,6 +26,30 @@ funnel (`python -m hyperloom_multibranch.training.funnel`) does the following in
 Every window's gain, beside the gain the search predicted for it, is a calibration pair. Once enough pairs exist, a
 proxy whose gains no longer rank like the windows' pauses promotion.
 
+## Choosing the parallel layout
+
+The layout (TP, PP, EP, micro-batch) decides what each GPU holds and computes. It decides whether the target fits at
+all, and it bounds what the kernels a search tunes can reach. With `--search-layouts`, the funnel chooses it before
+anything else (`training/layouts.py`, recorded in `t0/layout.json`):
+
+1. **Enumerate.** Every combination of `--layout-tp`, `--layout-pp`, `--layout-ep` and `--layout-micro-batch` that
+   the target's GPUs, depth and global batch admit. A pipeline whose stages cannot split the layers evenly gives its
+   first and last stages fewer layers (`--decoder_first_pipeline_num_layers`, `--decoder_last_pipeline_num_layers`).
+2. **Project.** Primus's simulated memory and performance projection of each layout at the target, in one run of the
+   bench script's `projection` mode on one node. `--projection-args` passes the performance projection's own options,
+   such as `--gpu-arch mi325x --enable-deepep --sync-free-stage 2`. Layouts whose simulated memory alone exceeds the
+   target's are dropped. The rest are ranked by projected tokens/s/GPU.
+3. **Measure.** The recipe's own layout and the best `--layout-arms` projected layouts that the window's nodes can
+   express are measured as shape-faithful proxies in one window: the same per-GPU work and micro-batches per rank,
+   12 layers. A pipeline the window cannot hold (four stages of an expert group of 8 need 4 nodes) is not measured,
+   and only its projection speaks for it.
+4. **Choose** the fastest measured layout whose estimated peak at the target is within 95% of its memory. A layout's
+   estimate is its target projection plus the gap between its proxy's measured and simulated peaks. With no measured
+   layout that fits, the funnel takes the best projected one.
+
+Every later tier runs the chosen layout. The search's 1-node proxy runs one stage of a pipeline it cannot hold; the
+windows keep the pipeline where their nodes hold it; the target window runs the layout itself.
+
 ## The proxy
 
 `training/proxy.py` builds the proxy from the target layout:
@@ -37,9 +61,9 @@ proxy whose gains no longer rank like the windows' pauses promotion.
 What the proxy cannot show is recorded in `proxy.json` and told to the agents: the cross-node data-parallel gradient
 sync, any group that spans nodes at the target, the optimizer state per GPU, and the pipeline bubble.
 
-The proxy's scale reaches the bench script as `HL_SCALE_ARGS` (for example `--num_layers 12 --global_batch_size 128`),
-which every training mode adds before the candidate's overrides. `num_layers` and `global_batch_size` stay pinned for
-candidates.
+The proxy's layout and scale reach the bench script as `HL_SCALE_ARGS` (its parallel sizes, micro-batch, global batch
+and depth), which every training mode adds before the candidate's overrides. A candidate may not override what
+`HL_SCALE_ARGS` sets.
 
 ## The memory gate
 
@@ -67,7 +91,8 @@ target has, and may not make a target that is already short of memory shorter.
    measured windows' readings) is **not measured**: its failing nodes are quarantined and the nodes are released at
    once.
 3. **Warm up** with one short run of the root.
-4. **Measure** in rounds: one throughput run of every arm per round, the order rotated each round. An arm's gain is
+4. **Measure** in rounds: one throughput run of every arm per round, the order rotated each round. A failed run is
+   run again once. An arm's gain is
    the mean of its ratios to the root's run in the same round. The bar is the training rule's, from the spread of the
    root's runs.
 5. **Check loss** (optional): two loss runs of the root and one of each arm, held to the root's curves and gradient
@@ -105,6 +130,7 @@ python -m hyperloom_multibranch.training.funnel \
   --net-env NCCL_SOCKET_IFNAME=eth1 --net-env GLOO_SOCKET_IFNAME=eth1 --net-env NCCL_IB_HCA=mlx5 \
   --net-env NCCL_IB_GID_INDEX=3 --net-env NCCL_IB_TC=104 --net-env NCCL_CROSS_NIC=0 --net-env NCCL_PXN_DISABLE=0 \
   --target-nodes 8 --ep 8 --micro-batch 1 --global-batch 1024 --num-layers 94 --proxy-layers 12 --memory-gb 256 \
+  --search-layouts --projection-args "--gpu-arch mi325x --enable-deepep --sync-free-stage 2" \
   --t1-hours 5 --window-nodes 2 --budget-gpu-hours 48
 ```
 

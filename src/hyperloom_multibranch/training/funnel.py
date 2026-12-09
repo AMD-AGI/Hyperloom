@@ -323,9 +323,10 @@ def _layout_search(options: argparse.Namespace, recipe: Layout) -> LayoutSearch:
         tp=tuple(options.layout_tp), pp=tuple(options.layout_pp), ep=tuple(options.layout_ep),
         micro_batch=tuple(options.layout_micro_batch),
     )  # fmt: skip
+    depths = (options.proxy_layers, 2 * options.proxy_layers)
     return LayoutSearch(
-        recipe, space, options.memory_gb, options.checkout.resolve(), config, options.window_nodes,
-        options.proxy_layers, best=options.layout_arms,
+        recipe, space, options.memory_gb, options.checkout.resolve(), config, options.window_nodes, depths,
+        best=options.layout_arms,
     )  # fmt: skip
 
 
@@ -534,7 +535,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--layout-pp", type=int, nargs="+", default=[1, 2, 4])
     parser.add_argument("--layout-ep", type=int, nargs="+", default=[8, 16, 32])
     parser.add_argument("--layout-micro-batch", type=int, nargs="+", default=[1, 2])
-    parser.add_argument("--layout-arms", type=int, default=3, help="the projected layouts the layout window measures")
+    parser.add_argument("--layout-arms", type=int, default=2, help="the projected layouts the layout window measures")
     parser.add_argument(
         "--projection-args",
         default="",

@@ -12,14 +12,16 @@ chosen in three steps:
 2. **Project** (:func:`project_layouts`): Primus's simulated memory and performance projection of each, at the target,
    in one run of the bench script's ``projection`` mode (no GPU is used). A layout whose simulated memory alone exceeds
    the target's is dropped; the rest are ranked by projected tokens/s/GPU (:func:`rank`).
-3. **Measure** (:func:`layout_window`): the best projected layouts that the window's nodes can express, each as a
+3. **Measure** (:func:`window_arms`): the best projected layouts that the window's nodes can express, each as a
    shape-faithful proxy (:func:`~.proxy.build_proxy`: the same per-GPU work and micro-batches per rank, the depth
-   cut), measured against the recipe's own layout in one window, rounds rotated. Each arm's measured peak beside its
-   simulated one gives that layout's memory gap, which carries its target projection to an estimate
+   cut) at two depths, measured against the recipe's own layout in one window, rounds rotated. A shallow proxy
+   overweights a pipeline's one-sided stages (the output layer and loss on the last), so each layout's speed relative
+   to the recipe's is carried to the target's depth (:func:`at_depth`). Each layout's measured peak beside its
+   simulated one gives its memory gap, which carries its target projection to an estimate
    (:func:`~.projection.target_peak_gb`).
 
-:func:`choose` takes the fastest measured layout whose estimated peak fits, or, with no window measured, the best
-projected one; ``layout.json`` records every projection, the window and the choice.
+:func:`choose` takes the fastest measured layout at the target's depth whose estimated peak fits, or, with no window
+measured, the best projected one; ``layout.json`` records every projection, the window and the choice.
 """
 
 from __future__ import annotations
@@ -150,29 +152,44 @@ def rank(projected: Iterable[Projected], memory_gb: float) -> list[Ranked]:
     return sorted(ranked, key=lambda r: (not r.fits, -(r.tokens_per_gpu or 0.0)))
 
 
-def window_arms(
-    ranked: Sequence[Ranked], recipe: Layout, nodes: int, num_layers: int, tree: Path, best: int
-) -> list[tuple[Arm, Layout, Layout]]:
-    """The window's arms: the recipe's layout first, then the ``best`` fitting layouts the window's ``nodes`` can
-    express as a proxy of their own, each as ``(arm, target layout, proxy layout)``. A layout whose pipeline the nodes
-    cannot hold, or whose proxy is another arm's, is not measured: only its projection speaks for it."""
+@dataclass(frozen=True)
+class LayoutArm:
+    """One arm of a layout window: the layout at the target, its proxy on the window's nodes, and the proxy's depth."""
 
-    arms: list[tuple[Arm, Layout, Layout]] = []
+    arm: Arm
+    layout: Layout
+    proxy: Layout
+
+    @property
+    def depth(self) -> int:
+        return self.proxy.num_layers
+
+
+def window_arms(
+    ranked: Sequence[Ranked], recipe: Layout, nodes: int, depths: Sequence[int], tree: Path, best: int
+) -> list[LayoutArm]:
+    """The window's arms: the recipe's layout first, then the ``best`` fitting layouts the window's ``nodes`` can
+    express as a proxy of their own, each at every one of ``depths`` (``<layout>@<layers>``). A layout whose pipeline
+    the nodes cannot hold at every depth, or whose proxies are another layout's, is not measured: only its projection
+    speaks for it."""
+
+    arms: list[LayoutArm] = []
     seen: set[str] = set()
-    pool = [recipe] + [r.layout for r in ranked if r.fits and r.layout != recipe]
-    for layout in pool:
+    layouts = 0
+    for layout in [recipe] + [r.layout for r in ranked if r.fits and r.layout != recipe]:
         try:
-            proxy = build_proxy(layout, nodes, num_layers=num_layers).proxy
+            proxies = [build_proxy(layout, nodes, num_layers=depth).proxy for depth in depths]
         except ValueError:
             continue
-        if proxy.pp != layout.pp:
+        key = " ".join(layout_args(proxy) for proxy in proxies)
+        if any(proxy.pp != layout.pp for proxy in proxies) or key in seen:
             continue
-        args = layout_args(proxy)
-        if args in seen:
-            continue
-        seen.add(args)
-        arms.append((Arm(name_of(layout), tree, {"HL_SCALE_ARGS": args}), layout, proxy))
-        if len(arms) == best + 1:
+        seen.add(key)
+        for proxy in proxies:
+            arm = Arm(f"{name_of(layout)}@{proxy.num_layers}", tree, {"HL_SCALE_ARGS": layout_args(proxy)})
+            arms.append(LayoutArm(arm, layout, proxy))
+        layouts += 1
+        if layouts == best + 1:
             break
     return arms
 
@@ -182,48 +199,92 @@ def _mean(values: Sequence[float | None]) -> float | None:
     return sum(measured) / len(measured) if measured else None
 
 
+def at_depth(ratios: Mapping[int, float], layers: int) -> float:
+    """A layout's speed relative to the recipe's at ``layers``, from its ratios measured at shallower depths: a
+    pipeline's one-sided stages (the embedding on the first, the output layer and loss on the last) weigh less the
+    more layers a stage holds, so the ratio is fitted as ``a + b / depth`` through the two deepest measured and read at
+    ``layers``; one measured depth is taken as it is."""
+
+    depths = sorted(ratios)
+    if len(depths) == 1:
+        return ratios[depths[0]]
+    shallow, deep = depths[-2], depths[-1]
+    b = (ratios[shallow] - ratios[deep]) / (1 / shallow - 1 / deep)
+    return ratios[deep] - b / deep + b / layers
+
+
+def _estimate(
+    arm: LayoutArm, peak: float | None, proxies: Mapping[str, Projected], target: Ranked | None
+) -> float | None:
+    """A layout's estimated peak at the target: its projection there plus the gap its proxy measured."""
+
+    simulated = proxies.get(_projection_name(arm.proxy))
+    if peak is None or not (simulated and simulated.memory_gb and target and target.memory_gb):
+        return None
+    return target.memory_gb + peak - simulated.memory_gb
+
+
+def _measured(
+    own: Sequence[LayoutArm],
+    record: Mapping[str, Any],
+    recipe: Mapping[int, float | None],
+    proxies: Mapping[str, Projected],
+    target: Ranked | None,
+    memory_gb: float,
+) -> dict[str, Any]:
+    """What a window measured of one layout's arms: its speed at each depth, its ratios to the recipe's there and at
+    the target's depth, its deepest proxy's peak and the estimate it gives at the target."""
+
+    tokens = {arm.depth: _mean(record["readings"].get(arm.arm.name, ())) for arm in own}
+    ratios = {
+        depth: value / recipe[depth] for depth, value in tokens.items() if value is not None and recipe.get(depth)
+    }
+    deepest = max(own, key=lambda arm: arm.depth)
+    peak = (record.get("peaks") or {}).get(deepest.arm.name)
+    estimate = _estimate(deepest, peak, proxies, target)
+    return {
+        "name": name_of(deepest.layout),
+        "tokens_per_gpu": {str(depth): value for depth, value in tokens.items()},
+        "ratio_to_recipe": {str(depth): value for depth, value in ratios.items()},
+        "ratio_at_target": at_depth(ratios, deepest.layout.num_layers) if ratios else None,
+        "peak_gb": peak,
+        "target_peak_gb": estimate,
+        "fits": estimate is not None and estimate <= MEMORY_HEADROOM * memory_gb,
+    }
+
+
 def choose(
     ranked: Sequence[Ranked],
-    arms: Sequence[tuple[Arm, Layout, Layout]],
+    arms: Sequence[LayoutArm],
     record: Mapping[str, Any] | None,
     proxies: Mapping[str, Projected],
     memory_gb: float,
 ) -> dict[str, Any]:
-    """The layout to train: among the window's measured arms, the fastest whose estimated peak at the target (its
-    projection there plus the gap its proxy measured) is within :data:`MEMORY_HEADROOM` of ``memory_gb``; without a
+    """The layout to train: among the window's measured layouts, the fastest at the target's depth (:func:`at_depth`
+    of its ratios to the recipe's layout at each measured depth) whose estimated peak at the target (its projection
+    there plus the gap its deepest proxy measured) is within :data:`MEMORY_HEADROOM` of ``memory_gb``; without a
     measured window, the best projected layout that fits."""
 
     targets = {r.name: r for r in ranked}
     measured = []
     if record is not None and record.get("status") == MEASURED:
-        for arm, layout, proxy in arms:
-            tokens = _mean(record["readings"].get(arm.name, ()))
-            peak = (record.get("peaks") or {}).get(arm.name)
-            simulated = proxies.get(_projection_name(proxy))
-            target = targets.get(arm.name)
-            estimate = None
-            if peak is not None and simulated and simulated.memory_gb and target and target.memory_gb:
-                estimate = target.memory_gb + peak - simulated.memory_gb
-            fits = estimate is not None and estimate <= MEMORY_HEADROOM * memory_gb
-            measured.append(
-                {"name": arm.name, "tokens_per_gpu": tokens, "peak_gb": peak, "target_peak_gb": estimate, "fits": fits}
-            )
-    fitting = [row for row in measured if row["fits"] and row["tokens_per_gpu"] is not None]
+        recipe = {
+            arm.depth: _mean(record["readings"].get(arm.arm.name, ())) for arm in arms if arm.layout == arms[0].layout
+        }
+        for name in dict.fromkeys(name_of(arm.layout) for arm in arms):
+            own = [arm for arm in arms if name_of(arm.layout) == name]
+            measured.append(_measured(own, record, recipe, proxies, targets.get(name), memory_gb))
+    fitting = [row for row in measured if row["fits"] and row["ratio_at_target"] is not None]
+    projected = [r for r in ranked if r.fits]
     if fitting:
-        best = max(fitting, key=lambda row: row["tokens_per_gpu"])
-        how = "the fastest measured layout whose estimated peak at the target fits"
-    else:
-        projected = [r for r in ranked if r.fits]
-        if not projected:
-            return {"chosen": None, "how": "no layout's projected memory fits the target", "measured": measured}
-        best = {"name": projected[0].name}
+        name = max(fitting, key=lambda row: row["ratio_at_target"])["name"]
+        how = "the fastest measured layout at the target's depth whose estimated peak at the target fits"
+    elif projected:
+        name = projected[0].name
         how = "the best projected layout that fits (no measured layout fits, or no window was measured)"
-    return {
-        "chosen": best["name"],
-        "layout": dataclasses.asdict(targets[best["name"]].layout),
-        "how": how,
-        "measured": measured,
-    }
+    else:
+        return {"chosen": None, "how": "no layout's projected memory fits the target", "measured": measured}
+    return {"chosen": name, "layout": dataclasses.asdict(targets[name].layout), "how": how, "measured": measured}
 
 
 def layout_record(ranked: Sequence[Ranked], decision: Mapping[str, Any], window: Mapping[str, Any] | None) -> dict:
@@ -249,7 +310,8 @@ def layout_record(ranked: Sequence[Ranked], decision: Mapping[str, Any], window:
 class LayoutSearch:
     """What a layout search needs: the recipe's own layout, the sizes to try, the target's memory per GPU, the tree it
     runs, the runner config of its runs (the recipe, the bench script, the cluster), the window's nodes and the
-    proxies' depth, how many projected layouts the window measures, and its measuring rounds."""
+    proxies' depths (two: a pipeline's measured cost is carried to the target's depth), how many projected layouts the
+    window measures, and its measuring rounds."""
 
     recipe: Layout
     space: LayoutSpace
@@ -257,7 +319,7 @@ class LayoutSearch:
     tree: Path
     config: RunnerConfig
     window_nodes: int
-    proxy_layers: int
+    depths: tuple[int, ...]
     best: int = 3
     repeats: int = 2
 
@@ -280,19 +342,19 @@ def search_layouts(search: LayoutSearch, out: Path, book: Booker) -> dict[str, A
     try:
         projected = project_layouts(runner, search.tree, candidates(search.recipe, search.space), out / "target")
         ranked = rank(projected.values(), search.memory_gb)
-        arms = window_arms(ranked, search.recipe, search.window_nodes, search.proxy_layers, search.tree, search.best)
-        proxies = project_layouts(runner, search.tree, [proxy for _, _, proxy in arms], out / "proxies")
+        arms = window_arms(ranked, search.recipe, search.window_nodes, search.depths, search.tree, search.best)
+        proxies = project_layouts(runner, search.tree, [arm.proxy for arm in arms], out / "proxies")
     finally:
         transport.close()
     window: dict[str, Any] | str | None = None
-    if len(arms) > 1:
+    if len({name_of(arm.layout) for arm in arms}) > 1:
         runs = 1 + search.repeats * len(arms)
         hours = LAYOUT_WINDOW_OVERHEAD_HOURS + runs * LAYOUT_RUN_SECONDS / 3600
         plan = WindowPlan(
             "t0-layouts",
             search.window_nodes,
             search.config.cluster,
-            tuple(arm for arm, _, _ in arms),
+            tuple(arm.arm for arm in arms),
             search.config.account,
             max(1.0, round(2 * hours)),
             repeats=search.repeats,
@@ -319,10 +381,12 @@ def save(path: Path, record: Mapping[str, Any]) -> None:
 
 __all__ = [
     "MEMORY_HEADROOM",
+    "LayoutArm",
     "LayoutSearch",
     "LayoutSpace",
     "Projected",
     "Ranked",
+    "at_depth",
     "candidates",
     "choose",
     "layout_of",
