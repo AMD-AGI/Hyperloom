@@ -128,7 +128,12 @@ that runs **before** `python -m hyperloom optimize` is even spawned.
 
 Before every `python -m hyperloom optimize` invocation (fresh start OR
 `--resume-from`), verify that every visible GPU on this pod has **zero
-foreign serving PIDs and VRAM usage below 1% of each card's total capacity**. A leftover
+foreign serving PIDs and no process holding VRAM on it**: a card is busy when the
+kernel lists a process with more than 1 GiB resident on it
+(`/sys/class/kfd/kfd/proc/<pid>/vram_<gpu_id>`), or, where that per-process
+figure cannot be read, when its used VRAM is above both 1% of the card's total
+capacity and 1 GiB. Used VRAM alone is not the rule: the driver reserves about
+500 MiB on an idle card, above 1% of a 16 GB card. A leftover
 `sglang.launch_server` / `vllm serve` / `atom.entrypoints` server from a previous
 run silently degrades the next `baseline` by 5–30 % (shares VRAM +
 schedules on the same XCD); `current_best` cannot detect this
@@ -202,7 +207,7 @@ pgrep -af 'atom\.entrypoints|sglang\.launch_server|sglang::|vllm\.entrypoints|vl
 
 # VRAM — stdlib-only rocm-smi parse (must run on docker host; no hyperloom import)
 python3 - <<'PY'
-import json, shutil, subprocess
+import json, os, shutil, subprocess
 
 def unreadable():
     print("gpu_vram=unreadable")
@@ -262,9 +267,36 @@ if not rows:
     unreadable()
     raise SystemExit(0)
 
+# Busy = the kernel lists a process with > 1 GiB on the card. The driver's idle
+# reservation (~500 MiB) counts as used VRAM, so used VRAM decides only where the
+# kernel's list cannot be read: above both 1% of the card and 1 GiB.
+KFD = "/sys/class/kfd/kfd"
+held = None
+try:
+    ids = []
+    for n in sorted(int(d) for d in os.listdir(f"{KFD}/topology/nodes") if d.isdigit()):
+        with open(f"{KFD}/topology/nodes/{n}/gpu_id") as f:
+            gpu_id = int(f.read())
+        if gpu_id:
+            ids.append(gpu_id)
+    if len(ids) == len(rows):
+        held = [False] * len(ids)
+        for pid in os.listdir(f"{KFD}/proc"):
+            for i, gpu_id in enumerate(ids):
+                try:
+                    with open(f"{KFD}/proc/{pid}/vram_{gpu_id}") as f:
+                        held[i] = held[i] or int(f.read()) > 1 << 30
+                except (FileNotFoundError, ProcessLookupError):
+                    pass
+except (OSError, ValueError):
+    held = None
+
 for i, (used_mib, total_mib) in enumerate(rows):
     pct = used_mib / total_mib
-    busy = pct > 0.01
+    if held is not None:
+        busy = held[i]
+    else:
+        busy = used_mib > max(0.01 * total_mib, 1024.0)
     print(
         f"gpu{i}_vram_used={used_mib:.1f}/{total_mib:.1f} MiB "
         f"({pct:.2%}) {'BUSY' if busy else 'idle'}"
