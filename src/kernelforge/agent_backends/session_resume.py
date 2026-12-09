@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 import random
 import time
 from dataclasses import dataclass
@@ -107,12 +106,12 @@ RESUME_PROMPT = (
 
 @dataclass(frozen=True)
 class ResumePolicy:
-    """How often and how long a session is retried; ``None`` reads the ``FORGE_AGENT_API_*`` override."""
+    """How often and how long a session is retried."""
 
-    max_resumes: int | None = None
-    base_delay_sec: float | None = None
-    max_delay_sec: float | None = None
-    deadline_sec: float | None = None
+    max_resumes: int = DEFAULT_MAX_RESUMES
+    base_delay_sec: float = DEFAULT_BASE_DELAY_SEC
+    max_delay_sec: float = DEFAULT_MAX_DELAY_SEC
+    deadline_sec: float = DEFAULT_DEADLINE_SEC
 
 
 @dataclass(frozen=True)
@@ -122,24 +121,6 @@ class ResumeClock:
     monotonic: Callable[[], float] = time.monotonic
     sleep: Callable = asyncio.sleep
     rng: Callable[[], float] = random.random
-
-
-def _env_number(name: str, default: float, *, cast: Callable[[str], Any]) -> Any:
-    """Read one operator override, ignoring anything unparseable."""
-    raw = os.environ.get(name, "").strip()
-    if not raw:
-        return default
-    try:
-        value = cast(raw)
-    except ValueError:
-        log.warning("ignoring unparseable %s=%r", name, raw)
-        return default
-    return value if value >= 0 else default
-
-
-def _policy_or_env(value: float | None, name: str, default: float, *, cast: Callable[[str], Any]) -> Any:
-    """``value`` when the policy sets it, else the operator override ``name`` or ``default``."""
-    return value if value is not None else _env_number(name, default, cast=cast)
 
 
 def is_api_failure(result: Any) -> bool:
@@ -325,19 +306,10 @@ async def run_session_with_api_resume(
     clock: ResumeClock = ResumeClock(),
 ) -> AgentRunResult:
     """Run one agent session, resuming it whenever the API — not the agent — fails."""
-    resume_budget = int(
-        _policy_or_env(policy.max_resumes, "FORGE_AGENT_API_MAX_RESUMES", DEFAULT_MAX_RESUMES, cast=int)
-    )
-    base = float(
-        _policy_or_env(policy.base_delay_sec, "FORGE_AGENT_API_RETRY_BASE_SEC", DEFAULT_BASE_DELAY_SEC, cast=float)
-    )
-    ceiling = float(
-        _policy_or_env(policy.max_delay_sec, "FORGE_AGENT_API_RETRY_MAX_SEC", DEFAULT_MAX_DELAY_SEC, cast=float)
-    )
-
-    budget_sec = float(
-        _policy_or_env(policy.deadline_sec, "FORGE_AGENT_API_RETRY_DEADLINE_SEC", DEFAULT_DEADLINE_SEC, cast=float)
-    )
+    resume_budget = int(policy.max_resumes)
+    base = float(policy.base_delay_sec)
+    ceiling = float(policy.max_delay_sec)
+    budget_sec = float(policy.deadline_sec)
     monotonic = clock.monotonic
     started_at = monotonic()
 

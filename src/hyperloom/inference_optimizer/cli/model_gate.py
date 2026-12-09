@@ -315,7 +315,7 @@ def _model_gate_workload(args: argparse.Namespace) -> dict[str, Any]:
         "model_name": str(getattr(args, "model_display_name", "") or "")
         or (Path(model_path).name if model_path else ""),
         "framework": str(getattr(args, "framework", "") or os.environ.get("FRAMEWORK", "")),
-        "gpu_type": str(getattr(args, "gpu_type", "") or os.environ.get("TARGET_GPU_TYPE", "")),
+        "gpu_type": str(getattr(args, "gpu_type", "") or os.environ.get("GPU_TYPE", "")),
         "isl": int(getattr(args, "isl", 0) or 0),
         "osl": int(getattr(args, "osl", 0) or 0),
         "allow_mm_text_fallback": bool(getattr(args, "allow_mm_text_fallback", True)),

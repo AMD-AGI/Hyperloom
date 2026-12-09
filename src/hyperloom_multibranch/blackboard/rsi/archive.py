@@ -27,6 +27,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 
+from hyperloom_common.env import env_bool
 from hyperloom_multibranch.contracts.blackboard import INTEGRATION_BRANCH, NotRecorded
 from hyperloom_multibranch.contracts.blackboard.peers import (
     Intent,
@@ -583,7 +584,7 @@ class TreeArchive:
         """The archive a running session reads: the one :meth:`from_env` gives, ``None`` when :data:`WRITE_ONLY_ENV`
         makes it write-only."""
 
-        if str((os.environ if env is None else env).get(WRITE_ONLY_ENV) or "").strip() == "1":
+        if env_bool(WRITE_ONLY_ENV, env=env):
             return None
         return cls.from_env(env)
 

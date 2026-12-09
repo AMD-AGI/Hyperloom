@@ -119,10 +119,10 @@ _INTVTY = {"objective": "e2e_norm_intvty_p90", "noise_pct": 5.0}
 _OUTPUT = {"objective": "output_throughput", "noise_pct": 5.0}
 
 
-def test_an_aiperf_session_seeded_on_output_is_not_told_it_runs_mlperf(monkeypatch):
+def test_an_inferencex_session_seeded_on_output_is_not_told_it_runs_mlperf(monkeypatch):
     """The MLPerf wording follows the recorded backend, not whether interactivity happens to be off."""
     monkeypatch.delenv("HYPERLOOM_AGENTIC_BACKEND", raising=False)
-    body = "\n".join(grading_lines(_OUTPUT, "aiperf"))
+    body = "\n".join(grading_lines(_OUTPUT, "inferencex"))
     assert "output token throughput" in body
     assert "MLPerf" not in body
 
@@ -136,4 +136,4 @@ def test_the_axis_comes_from_the_recorded_grading_not_the_process_env(monkeypatc
     """A resumed process with HYPERLOOM_PERF_METRIC changed must still describe the axis the session grades on."""
     monkeypatch.setenv("HYPERLOOM_PERF_METRIC", "output_throughput")
     monkeypatch.delenv("HYPERLOOM_AGENTIC_BACKEND", raising=False)
-    assert "E2E normalised interactivity P50" in "\n".join(grading_lines(_INTVTY, "aiperf"))
+    assert "E2E normalised interactivity P50" in "\n".join(grading_lines(_INTVTY, "inferencex"))

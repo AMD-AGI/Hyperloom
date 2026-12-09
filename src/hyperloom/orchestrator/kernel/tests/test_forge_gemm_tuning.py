@@ -96,7 +96,7 @@ def test_build_cmd_asserts_every_option_it_can_emit():
     assert emitted <= declared, f"option(s) not declared here: {sorted(emitted - declared)}"
 
 
-def test_build_cmd_forwards_provenance_but_no_knowledge_base_options(monkeypatch):
+def test_build_cmd_forwards_no_knowledge_base_options():
     """Tuning has no knowledge base; asking it to consult one aborts the run."""
     payload = _payload()
     payload.update(
@@ -106,17 +106,11 @@ def test_build_cmd_forwards_provenance_but_no_knowledge_base_options(monkeypatch
             "kb_strict_lib": True,
         }
     )
-    monkeypatch.setenv("FORGE_GEMM_TUNE_KB_CURRENT_LIB", "aiter-1")
-    monkeypatch.setenv("FORGE_GEMM_TUNE_KB_READ", "1")
-    monkeypatch.setenv("FORGE_GEMM_TUNE_KB_ACCEPT_CANDIDATE", "1")
-    monkeypatch.setenv("FORGE_GEMM_TUNE_KB_STRICT_LIB", "1")
 
     cmd = forge_gemm_tuning.build_command(payload)
 
     for retired in ("--kb-read", "--kb-accept-candidate", "--kb-strict-lib"):
         assert retired not in cmd
-    # Which backend build produced the artifact is provenance, and still travels.
-    assert cmd[cmd.index("--kb-current-lib") + 1] == "aiter-1"
 
 
 def test_build_cmd_requires_mandatory_fields():

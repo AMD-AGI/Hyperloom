@@ -261,16 +261,6 @@ def _as_int(value: Any, default: int) -> int:
         return default
 
 
-def _first_env_or(bench_envs: dict, key: str, default: Any, *, ambient: bool = True) -> Any:
-    """Ambient env wins over YAML envs, then default."""
-    val = os.environ.get(key) if ambient else None
-    if val is None or str(val).strip() == "":
-        val = bench_envs.get(key)
-    if val is None or str(val).strip() == "":
-        return default
-    return val
-
-
 def _precision_to_weight_dtype(precision: str) -> str:
     p = (precision or "").strip().lower()
     if p in (DTYPE_FP8, "e4m3", "e5m2", "fp8_hybrid", "hybrid"):
@@ -384,29 +374,20 @@ def _parse_server_arg_int(server_args: str, *flags: str) -> int:
         return 0
 
 
-def spec_from_point(point: BenchmarkPoint, *, ambient: bool = True) -> ServingSpec:
-    """Extract a :class:`ServingSpec` from a benchmark point.
-
-    ``ambient=False`` reads the point alone, without the process env. That is what a caller comparing two
-    materialized configs needs, since an exported ``CONC`` would otherwise
-    project every variant at the same concurrency.
-    """
-
-    def override(name: str) -> str:
-        return (os.environ.get(name) or "") if ambient else ""
-
+def spec_from_point(point: BenchmarkPoint) -> ServingSpec:
+    """Extract a :class:`ServingSpec` from a benchmark point, which alone it reads."""
     envs = dict(point.envs)
     framework = (point.framework or _DEFAULT_FRAMEWORK).lower()
-    model_path = point.model or override("MODEL")
+    model_path = point.model
     # Infera names the engine as a free string, so a build ("mori-sglang") is a
     # regime of its own and reaches us as one. Resolving the args env through the
     # registry rather than an exact table means such a build still has its server
     # args read -- the hand-rolled table returned nothing for it, which silently
     # dropped the attention backend, KV dtype and speculative flags that decide
     # the regime.
-    extra_args = str(_first_env_or(envs, server_args_env_name(framework), "", ambient=ambient))
+    extra_args = str(envs.get(server_args_env_name(framework)) or "")
 
-    tp = _as_int(_first_env_or(envs, "TP", 1, ambient=ambient), 1)
+    tp = _as_int(envs.get("TP"), 1)
     # EP/PP: from the server args, else 1.
     ep = _parse_server_arg_int(extra_args, "--ep-size", "--expert-parallel-size", "--moe-ep-size") or 1
     pp = _parse_server_arg_int(extra_args, "--pp-size", "--pipeline-parallel-size") or 1
@@ -418,7 +399,7 @@ def spec_from_point(point: BenchmarkPoint, *, ambient: bool = True) -> ServingSp
     # see look like one it cannot, and projected an fp8 candidate as bf16.
     kv_dtype = str(_parse_kv_cache_dtype(extra_args) or DTYPE_BF16).lower()
 
-    conc = max(1, _as_int(_first_env_or(envs, "CONC", _DEFAULT_CONC, ambient=ambient), _DEFAULT_CONC))
+    conc = max(1, _as_int(envs.get("CONC"), _DEFAULT_CONC))
     # A running batch cannot exceed the scheduler's cap on concurrent sequences,
     # so a variant that lowers it lowers the batch the decode step actually runs.
     max_seqs = _parse_server_arg_int(extra_args, *_MAX_SEQS_FLAGS)
@@ -432,12 +413,12 @@ def spec_from_point(point: BenchmarkPoint, *, ambient: bool = True) -> ServingSp
         ep=max(1, ep),
         pp=max(1, pp),
         conc=conc,
-        isl=max(1, _as_int(_first_env_or(envs, "ISL", _DEFAULT_SEQ_LEN, ambient=ambient), _DEFAULT_SEQ_LEN)),
-        osl=max(1, _as_int(_first_env_or(envs, "OSL", _DEFAULT_SEQ_LEN, ambient=ambient), _DEFAULT_SEQ_LEN)),
+        isl=max(1, _as_int(envs.get("ISL"), _DEFAULT_SEQ_LEN)),
+        osl=max(1, _as_int(envs.get("OSL"), _DEFAULT_SEQ_LEN)),
         weight_dtype=weight_dtype,
         kv_cache_dtype=kv_dtype,
         extra_server_args=extra_args,
-        num_prompts=max(0, _as_int(_first_env_or(envs, "NUM_PROMPTS", 0, ambient=ambient), 0)),
+        num_prompts=max(0, _as_int(envs.get("NUM_PROMPTS"), 0)),
         launch=reuse.launch_digest(envs, reuse.HARNESS_ENVS | {server_args_env_name(framework)}),
     )
 

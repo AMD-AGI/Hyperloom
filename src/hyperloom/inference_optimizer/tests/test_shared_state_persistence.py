@@ -303,11 +303,12 @@ def test_a_key_the_state_does_not_declare_is_dropped_on_load():
 
 
 def test_save_renders_current_setting_sh(tmp_path, monkeypatch):
-    """save() emits a current_setting.sh that re-feeds as a --reference-script launch file."""
-    monkeypatch.setenv("FRAMEWORK", "vllm")
+    """save() emits a current_setting.sh, for the framework the session records, that re-feeds as a
+    --reference-script launch file."""
+    monkeypatch.setenv("FRAMEWORK", "sglang")
     sd = tmp_path / "session"
     sd.mkdir()
-    s = SharedState(session_id="t", model_name="m", model_path="/x/m")
+    s = SharedState(session_id="t", model_name="m", model_path="/x/m", framework="vllm")
     s.current_best = {
         "extra_server_args": "--block-size 128 --attention-backend TRITON_ATTN",
         "extra_envs": {"VLLM_ROCM_USE_AITER": "1"},

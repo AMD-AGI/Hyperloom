@@ -28,13 +28,6 @@ from hyperloom.orchestrator.actions.executors.workload._workload_envs import Ben
 
 
 @pytest.fixture(autouse=True)
-def _no_multi_node_warmup(monkeypatch):
-    # Multi-node client warmup is orthogonal noise; keep it off so the mocked ``run_with_session_kill`` call counts
-    # are unambiguous.
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_MN_BENCH_WARMUP", "0")
-
-
-@pytest.fixture(autouse=True)
 def _single_node_default(monkeypatch):
     monkeypatch.setattr(mne, "is_multi_node", lambda: False)
 

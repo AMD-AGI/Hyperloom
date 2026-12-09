@@ -21,6 +21,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom_common import aiter_jit_cache
+from hyperloom.inference_optimizer.multi_node.cluster_access import per_round_forward_overrides
 from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
 
 
@@ -92,16 +93,15 @@ def _load_script_module(unique_name: str, script_name: str):
 
 
 def test_resolve_kb_topology_carries_formation_and_backend(monkeypatch, tmp_path):
-    """tp/ep/backend are part of the KB key, so they must survive the env hop."""
+    """tp/ep/backend are part of the KB key: before any restart TP/EP are the session's own."""
     monkeypatch.delenv("HYPERLOOM_MN_EXT_SERVICE_URL", raising=False)
     monkeypatch.setenv("MULTI_NODE_STATE_FILE", str(tmp_path / "state.json"))
     monkeypatch.setenv("INFERENCE_OPTIMIZER_NODES", "2")
     monkeypatch.setenv("INFERENCE_OPTIMIZER_GPUS_PER_NODE", "8")
-    monkeypatch.setenv("TP", "8")
-    monkeypatch.setenv("EP", "4")
+    monkeypatch.setenv("TP", "2")
     monkeypatch.setenv("INFERENCE_OPTIMIZER_MN_BACKEND", "infera")
 
-    topo = mne.resolve_kb_topology()
+    topo = mne.resolve_kb_topology(session_tp=8, session_ep=4)
 
     assert topo.nodes == 2
     assert topo.gpus_per_node == 8
@@ -119,7 +119,6 @@ def _kb_env(monkeypatch, tmp_path, **env):
         "INFERENCE_OPTIMIZER_GPUS_PER_NODE",
         "TP",
         "EP",
-        "PD_MODE",
         "HYPERLOOM_PARTITION_MODE",
     ):
         monkeypatch.delenv(key, raising=False)
@@ -134,7 +133,7 @@ def test_resolve_kb_topology_carries_the_partition_mode_into_the_key(monkeypatch
     _kb_env(monkeypatch, tmp_path, HYPERLOOM_PARTITION_MODE="CPX")
     monkeypatch.setattr(mne, "_read_state", dict)
 
-    topo = mne.resolve_kb_topology()
+    topo = mne.resolve_kb_topology(session_tp=0, session_ep=0)
 
     assert topo.partition_mode == "CPX"
     assert kb_hardware_slug("MI300X", topo) == "MI300X_cpx"
@@ -145,7 +144,7 @@ def test_resolve_kb_topology_prefers_persisted_partition_mode_on_resume(monkeypa
     _kb_env(monkeypatch, tmp_path, HYPERLOOM_PARTITION_MODE="SPX")
     monkeypatch.setattr(mne, "_read_state", lambda: {"compute_partition": {"mode": "cpx"}})
 
-    assert mne.resolve_kb_topology().partition_mode == "CPX"
+    assert mne.resolve_kb_topology(session_tp=0, session_ep=0).partition_mode == "CPX"
 
 
 def test_resolve_kb_topology_leaves_the_partition_mode_unset_when_nobody_published_one(monkeypatch, tmp_path):
@@ -155,21 +154,34 @@ def test_resolve_kb_topology_leaves_the_partition_mode_unset_when_nobody_publish
     _kb_env(monkeypatch, tmp_path)
     monkeypatch.setattr(mne, "_read_state", dict)
 
-    topo = mne.resolve_kb_topology()
+    topo = mne.resolve_kb_topology(session_tp=0, session_ep=0)
 
     assert topo.partition_mode == ""
     assert kb_hardware_slug("MI300X", topo) == "MI300X"
 
 
-def test_resolve_kb_topology_prefers_env_over_state(monkeypatch, tmp_path):
-    """Env is exported before T0 and stable across a resume, so it outranks state."""
-    _kb_env(monkeypatch, tmp_path, TP="8", EP="4", INFERENCE_OPTIMIZER_NODES="2")
-    monkeypatch.setattr(mne, "_read_state", lambda: {"nodes": 2, "tp": 2, "ep": 2})
+def test_resolve_kb_topology_prefers_state_over_env(monkeypatch, tmp_path):
+    """The KB key is the topology the cluster was launched at, the one its restarts read: a ``PD_*`` export is not
+    read and the shell's TP/EP give way to the recorded ones."""
+    _kb_env(monkeypatch, tmp_path, TP="8", EP="4", INFERENCE_OPTIMIZER_NODES="2", PD_MODE="aggregated")
+    monkeypatch.setenv("PD_PREFILL_NODES", "3")
+    monkeypatch.setattr(
+        mne,
+        "_read_state",
+        lambda: {
+            "nodes": 2,
+            "tp": 2,
+            "last_restart_ep": 2,
+            "pd_mode": "disaggregated",
+            "pd_prefill_nodes": 1,
+            "last_restart_pd_decode_nodes": 1,
+        },
+    )
 
-    topo = mne.resolve_kb_topology()
+    topo = mne.resolve_kb_topology(session_tp=0, session_ep=0)
 
-    assert topo.tp == 8
-    assert topo.ep == 4
+    assert (topo.tp, topo.ep) == (2, 2)
+    assert (topo.pd_mode, topo.pd_prefill_nodes, topo.pd_decode_nodes) == ("disaggregated", 1, 1)
 
 
 def test_resolve_kb_topology_falls_back_to_state_on_unparsable_env(monkeypatch, tmp_path):
@@ -177,7 +189,7 @@ def test_resolve_kb_topology_falls_back_to_state_on_unparsable_env(monkeypatch, 
     _kb_env(monkeypatch, tmp_path, TP="not-a-number", EP="", INFERENCE_OPTIMIZER_NODES="2")
     monkeypatch.setattr(mne, "_read_state", lambda: {"nodes": 2, "tp": 4, "last_restart_ep": 8})
 
-    topo = mne.resolve_kb_topology()
+    topo = mne.resolve_kb_topology(session_tp=0, session_ep=0)
 
     assert topo.tp == 4
     assert topo.ep == 8
@@ -190,7 +202,7 @@ def test_resolve_kb_topology_leaves_tp_unspecified_rather_than_inventing_one(mon
     _kb_env(monkeypatch, tmp_path, INFERENCE_OPTIMIZER_NODES="2", INFERENCE_OPTIMIZER_GPUS_PER_NODE="8")
     monkeypatch.setattr(mne, "_read_state", lambda: {"nodes": 2})
 
-    topo = mne.resolve_kb_topology()
+    topo = mne.resolve_kb_topology(session_tp=0, session_ep=0)
 
     assert topo.tp == 0
     assert topo.ep == 0
@@ -210,7 +222,7 @@ def test_resolve_kb_topology_backend_matches_the_handoff_routing(monkeypatch, tm
         monkeypatch.delenv(f"HYPERLOOM_MN_EXT_{var}", raising=False)
 
     assert ext.build_external_state_from_env()["backend"] == "rayjob"
-    assert mne.resolve_kb_topology().backend == "rayjob"
+    assert mne.resolve_kb_topology(session_tp=0, session_ep=0).backend == "rayjob"
 
 
 def _pd_legs_probe(lm, monkeypatch, *, healthy: set[str], log_dir: str | None = None):
@@ -678,7 +690,7 @@ def test_pd_decode_dist_init_port_derives_from_prefill():
     assert not hasattr(lm, "_PD_DECODE_DIST_INIT_PORT"), (
         "_PD_DECODE_DIST_INIT_PORT was reintroduced — decode port must "
         "derive from args.dist_init_port + 1, not a separate constant, "
-        "or override of $RAYJOB_DIST_INIT_PORT silently collides."
+        "or override of --dist-init-port silently collides."
     )
 
 
@@ -759,12 +771,65 @@ def test_subprocess_env_prepends_venv_bin(monkeypatch):
     assert env["PATH"].startswith("/opt/venv/bin:")
 
 
+def test_subprocess_env_drops_every_empty_gpu_mask(monkeypatch):
+    lm = _load_script_module("lm_test_env_masks", "launch_multinode.py")
+    monkeypatch.setenv("HSA_VISIBLE_DEVICES", "")
+    monkeypatch.setenv("HIP_VISIBLE_DEVICES", "")
+    monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "0,1")
+    env = lm._subprocess_env()
+    assert "HSA_VISIBLE_DEVICES" not in env and "HIP_VISIBLE_DEVICES" not in env
+    assert env["ROCR_VISIBLE_DEVICES"] == "0,1"
+
+
 def test_subprocess_env_idempotent_if_already_first(monkeypatch):
     lm = _load_script_module("lm_test_env2", "launch_multinode.py")
     monkeypatch.setenv("PATH", "/opt/venv/bin:/usr/bin")
     env = lm._subprocess_env()
     assert env["PATH"].startswith("/opt/venv/bin")
     assert env["PATH"].count("/opt/venv/bin") == 1
+
+
+def test_rayjob_round_unset_reaches_the_server_env(monkeypatch):
+    """A round's HYPERLOOM_MN_UNSET_FWD_ENV drops the var from the RayJob server env, as it does on Infera."""
+    from hyperloom.inference_optimizer.multi_node import cli as mncli
+
+    lm = _load_script_module("lm_test_env_unset", "launch_multinode.py")
+    monkeypatch.setenv("HYPERLOOM_MN_UNSET_FWD_ENV", json.dumps(["SGLANG_USE_AITER", "MORI_X"]))
+    monkeypatch.setenv("HYPERLOOM_MN_EXTRA_FWD_ENV", json.dumps({"MORI_X": "1"}))
+    runtime_env = mncli._forward_runtime_env(per_round_forward_overrides())
+    assert runtime_env is not None
+
+    # The head pod runs with the image env plus the runtime_env vars.
+    monkeypatch.setenv("SGLANG_USE_AITER", "1")
+    for key, value in runtime_env["env_vars"].items():
+        monkeypatch.setenv(key, value)
+    env = lm._subprocess_env()
+
+    assert "SGLANG_USE_AITER" not in env
+    assert env["MORI_X"] == "1", "a var the round also sets is reinstated, not dropped"
+    args = argparse.Namespace(framework="sglang", model="m", tp=8, extra_args="")
+    assert mncli._rayjob_topology_fingerprint(args, 2, runtime_env["env_vars"]) != (
+        mncli._rayjob_topology_fingerprint(args, 2, {"MORI_X": "1"})
+    )
+
+
+def test_rayjob_round_fused_decode_mla_wins_over_the_launcher_default(monkeypatch):
+    """A round that forwards SGLANG_ROCM_FUSED_DECODE_MLA runs with it; otherwise the launcher pins 0 over the image's 1."""
+    from hyperloom.inference_optimizer.multi_node import cli as mncli
+
+    lm = _load_script_module("lm_test_env_fused_mla", "launch_multinode.py")
+    monkeypatch.delenv("HYPERLOOM_MN_UNSET_FWD_ENV", raising=False)
+    monkeypatch.setenv("SGLANG_ROCM_FUSED_DECODE_MLA", "1")
+
+    monkeypatch.setenv("HYPERLOOM_MN_EXTRA_FWD_ENV", json.dumps({"MORI_X": "1"}))
+    for key, value in mncli._forward_runtime_env(per_round_forward_overrides())["env_vars"].items():
+        monkeypatch.setenv(key, value)
+    assert lm._subprocess_env()["SGLANG_ROCM_FUSED_DECODE_MLA"] == "0"
+
+    monkeypatch.setenv("HYPERLOOM_MN_EXTRA_FWD_ENV", json.dumps({"SGLANG_ROCM_FUSED_DECODE_MLA": "1"}))
+    for key, value in mncli._forward_runtime_env(per_round_forward_overrides())["env_vars"].items():
+        monkeypatch.setenv(key, value)
+    assert lm._subprocess_env()["SGLANG_ROCM_FUSED_DECODE_MLA"] == "1"
 
 
 def test_detach_framework_launch_starts_sleep(tmp_path):
@@ -1025,19 +1090,28 @@ def test_infera_pid_probe_reads_the_pid_file_the_launcher_and_kill_use(tmp_path)
 # Infera kernel ops routing/isolation (apply-patch / install-geak).
 
 
-def test_resolve_geak_src_resolution_order(monkeypatch):
+def test_bootstrap_install_geak_installs_the_geak_root_checkout_on_every_pod(monkeypatch):
+    # The bootstrap hook passes no --geak-src: the pods get the GEAK_ROOT checkout install.sh cloned.
+    from hyperloom.inference_optimizer.multi_node import cli as mn_cli
     from hyperloom.inference_optimizer.multi_node.commands import infera as mn_infera
 
-    monkeypatch.delenv("HYPERLOOM_GEAK_SRC", raising=False)
-    monkeypatch.delenv("HYPERLOOM_ROOT", raising=False)
-    monkeypatch.delenv("USER_DATA_PATH", raising=False)
-    assert mn_infera._resolve_geak_src("/x/geak") == "/x/geak"  # explicit wins
-    monkeypatch.setenv("USER_DATA_PATH", "/data")
-    assert mn_infera._resolve_geak_src(None) == "/data/runtime/geak"
-    monkeypatch.setenv("HYPERLOOM_ROOT", "/r")
-    assert mn_infera._resolve_geak_src(None) == "/r/geak"
-    monkeypatch.setenv("HYPERLOOM_GEAK_SRC", "/explicit/geak")
-    assert mn_infera._resolve_geak_src(None) == "/explicit/geak"
+    state = {"backend": "infera", "worker_pod_ips": ["10.0.0.1", "10.0.0.2"], "ssh_key_path": "/k"}
+    monkeypatch.setattr(mn_cli, "_load_state", lambda: dict(state))
+    monkeypatch.setattr(mn_infera, "_infera_require_state", lambda: dict(state))
+    monkeypatch.setattr(mn_infera, "read_pod_script", lambda name: f"script:{name}")
+    monkeypatch.setenv("GEAK_ROOT", "/shared/cache/GEAK@abc")
+    calls: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        mn_infera._mn_cli,
+        "_infera_ssh_run_script",
+        lambda st, ip, script, **kw: (
+            calls.append((ip, script.args))
+            or subprocess.CompletedProcess([], 0, stdout='{"status":"installed"}', stderr="")
+        ),
+    )
+
+    assert mn_cli.install_geak_on_pods_best_effort() == 0
+    assert calls == [("10.0.0.1", "/shared/cache/GEAK@abc"), ("10.0.0.2", "/shared/cache/GEAK@abc")]
 
 
 def test_apply_patch_routes_to_infera_only_when_backend_infera(tmp_path, monkeypatch):
@@ -1379,7 +1453,9 @@ def test_multinode_launch_entrypoint_neutralizes_malicious_extra_args(monkeypatc
         ep=1,
         pd_mode="aggregated",
     )
-    ep = pod_entrypoints._build_multinode_launch_entrypoint(ns, nnodes=2, pid_dir="/tmp/pids", log_dir="/tmp/logs")
+    ep = pod_entrypoints._build_multinode_launch_entrypoint(
+        ns, nnodes=2, pid_dir="/tmp/pids", log_dir="/tmp/logs", trace_dir=""
+    )
     assert "1; touch /tmp/pwned" not in ep
     assert "'1;'" in ep
 

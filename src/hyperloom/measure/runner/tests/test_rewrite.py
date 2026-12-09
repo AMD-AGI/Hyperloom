@@ -57,22 +57,20 @@ benchmark:
   envs:
     TP: 1
     HYPERLOOM_QUALITY_REF: ""
-    XDIT_QUALITY_REF: ""
     HYPERLOOM_QUALITY_REF_WRITE: quality_ref/reference.png
-    XDIT_QUALITY_REF_WRITE: quality_ref/reference.png
 """
 
 
 def test_a_quality_reference_a_point_establishes_is_written_into_the_sandboxs_output(tmp_path):
     reference = tmp_path / "out" / "files" / "quality_ref" / "reference.png"
     envs = _rewrite(tmp_path, sheet=SCRIPTABLE_SHEET, quality_reference=reference)["envs"]
-    assert envs["HYPERLOOM_QUALITY_REF_WRITE"] == envs["XDIT_QUALITY_REF_WRITE"] == str(reference)
-    assert envs["HYPERLOOM_QUALITY_REF"] == envs["XDIT_QUALITY_REF"] == ""
+    assert envs["HYPERLOOM_QUALITY_REF_WRITE"] == str(reference)
+    assert envs["HYPERLOOM_QUALITY_REF"] == ""
 
 
 def test_a_point_that_writes_no_quality_reference_is_left_writing_none(tmp_path):
     envs = _rewrite(tmp_path, quality_reference=tmp_path / "reference.png")["envs"]
-    assert "HYPERLOOM_QUALITY_REF_WRITE" not in envs and "XDIT_QUALITY_REF_WRITE" not in envs
+    assert "HYPERLOOM_QUALITY_REF_WRITE" not in envs
 
 
 HOST_PATH_SHEET = """

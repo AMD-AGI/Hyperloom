@@ -65,6 +65,7 @@ from hyperloom.common.codex_session import (
     CodexSessionUnavailableError,
     codex_sdk_version,
     load_codex_sdk,
+    reasoning_effort_overrides,
     resolve_codex_provider_config,
 )
 from hyperloom.orchestrator.specialists.launch_env import CODEX_BYPASS_FLAG
@@ -607,8 +608,9 @@ class Bridge:
         except CodexSessionUnavailableError as error:
             raise Refused(str(error)) from error
         reading = reading_overrides(cwd) if options.reading else ()
+        overrides = (*CODEX_BASE_OVERRIDES, *provider.overrides, *reasoning_effort_overrides(os.environ), *reading)
         config = sdk.CodexConfig(
-            config_overrides=(*CODEX_BASE_OVERRIDES, *provider.overrides, *reading),
+            config_overrides=overrides,
             cwd=str(cwd),
             env=runtime_env({**os.environ, **dict(provider.env_additions)}),
             client_name=CLIENT_NAME,

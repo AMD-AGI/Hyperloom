@@ -215,8 +215,9 @@ def test_the_deepseek_harness_asks_its_single_questions_of_its_own_gateway_and_m
 
 
 def test_a_deepseek_harness_without_a_gateway_serves_no_single_question() -> None:
+    """A whole Anthropic configuration is no gateway for the harness: it reads the OpenAI side alone."""
     with pytest.raises(BackendUnavailable, match="cannot reach a model.*OPENAI_"):
-        BACKENDS["deepseek"].single_call({"CLAUDE_MODEL": "claude-opus-5-5"})
+        BACKENDS["deepseek"].single_call(CLAUDE_SIDE)
 
 
 def test_claude_asks_its_single_questions_on_the_anthropic_line() -> None:

@@ -22,9 +22,8 @@ from ray.util.scheduling_strategies import NodeAffinitySchedulingStrategy
 
 # Default rendezvous / serving ports to drain before returning success, so the subsequent launch_multinode.py can bind
 # rank-0's TCPStore + HTTP without colliding with a still-dying prior server (the cause of "Rank N scheduler died
-# during initialization (exit -6)" + NCCL "TCPStore shut down too early" on restart). dist-init defaults to
-# $RAYJOB_DIST_INIT_PORT else 29500; 8888 is the aggregated inference port; 30000/30001 are the PD prefill/decode
-# ports.
+# during initialization (exit -6)" + NCCL "TCPStore shut down too early" on restart). 29500 is the dist-init port
+# launch_multinode.py defaults to; 8888 is the aggregated inference port; 30000/30001 are the PD prefill/decode ports.
 _DEFAULT_DIST_INIT_PORT = 29500
 
 # _kill_remote runs SIGTERM -> sleep(grace) -> SIGKILL sequentially per pid file, so a node with K pid files spends up
@@ -428,9 +427,8 @@ def main() -> int:
     p.add_argument("--grace-sec", type=int, default=5, help="seconds between SIGTERM and SIGKILL (default 5)")
     args = p.parse_args()
 
-    dist_port = int(os.environ.get("RAYJOB_DIST_INIT_PORT", _DEFAULT_DIST_INIT_PORT) or _DEFAULT_DIST_INIT_PORT)
     # dist-init/TCPStore + aggregated HTTP + PD prefill/decode HTTP.
-    drain_ports = sorted({dist_port, 8888, 30000, 30001})
+    drain_ports = sorted({_DEFAULT_DIST_INIT_PORT, 8888, 30000, 30001})
     waits = KillWaits()
 
     _log(f"pid_dir={args.pid_dir} grace={args.grace_sec}s drain_ports={drain_ports} {waits}")

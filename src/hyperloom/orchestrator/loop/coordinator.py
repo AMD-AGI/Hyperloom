@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, AbstractSet, Any, Awaitable, Callable
 
 from hyperloom_common.env import env_float
 from hyperloom_common.timeutil import now_iso
-from hyperloom.orchestrator.knowledge.config import KnowledgeConfig, KnowledgeStoreMode
+from kernelforge.config import KnowledgeConfig, KnowledgeStoreMode
 from hyperloom.orchestrator.knowledge.recipe_kb import RecipeKB
 
 # Periodic in-process maintenance cadence (lease cleanup report + disk trim), in wall-clock seconds.

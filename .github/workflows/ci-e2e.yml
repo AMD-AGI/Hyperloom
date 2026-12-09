@@ -195,16 +195,19 @@ jobs:
           CI_E2E_USER_NAME: ${{ secrets.CI_E2E_USER_NAME }}
           # Per-PR checkout base dir.
           CI_E2E_PR_CHECK_BASE: ${{ secrets.CI_E2E_PR_CHECK_BASE }}
-          # The API endpoint may use a private CA; skip TLS verify unless a CA bundle is
-          # provided. Set the CI_E2E_INSECURE secret to 0 once the runner trusts the CA.
-          CI_E2E_INSECURE: ${{ secrets.CI_E2E_INSECURE || '1' }}
+          # Set the CI_E2E_INSECURE secret to 1 to skip TLS verification against an
+          # https facade with a private CA; the in-cluster default is plain http.
+          CI_E2E_INSECURE: ${{ secrets.CI_E2E_INSECURE || '0' }}
           PR_NUMBER: ${{ needs.resolve.outputs.pr_number }}
           HEAD_REF: ${{ needs.resolve.outputs.head_ref }}
           HEAD_SHA: ${{ needs.resolve.outputs.head_sha }}
-          # Tokenized clone URLs so the run can clone this PR branch. github.token is
-          # ephemeral (expires with the run) and can read same-repo PRs.
-          HEAD_REPO_URL: ${{ needs.resolve.outputs.head_repo && format('https://x-access-token:{0}@github.com/{1}.git', github.token, needs.resolve.outputs.head_repo) || '' }}
-          BASE_REPO_URL: ${{ format('https://x-access-token:{0}@github.com/{1}.git', github.token, github.repository) }}
+          HEAD_REPO_URL: ${{ needs.resolve.outputs.head_repo && format('https://github.com/{0}.git', needs.resolve.outputs.head_repo) || '' }}
+          BASE_REPO_URL: https://github.com/${{ github.repository }}.git
+          # The clone credential the run presents to git, as userinfo. `dispatron-ci`
+          # reads it as its --source-token default and sends it under a key the
+          # platform masks, so it never sits in the CLI's argv or in a URL.
+          # github.token is ephemeral (expires with the run) and can read same-repo PRs.
+          HYPERLOOM_SOURCE_TOKEN: x-access-token:${{ github.token }}
           # Live commit status on the PR, refreshed every STATUS_INTERVAL_S.
           GH_STATUS_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_STATUS_REPO: ${{ github.repository }}

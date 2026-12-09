@@ -168,8 +168,8 @@ The following flags are used in multi-node workload skill blocks.
 | `--gpus-per-node` | GPUs per pod (default 8); feeds the TP feasibility check |
 | `--tp` | Tensor parallelism degree |
 | `--ep` | Expert parallelism degree (MoE; often `ep == tp`) |
-| `--isl`, `--osl`, `--conc` | Benchmark input length, output length, and concurrency. The flag wins; on a fresh launch the corresponding env var is next, then the default. On a resume it is the pins in effect for this resume (its own `--extra-env`, or the launch's persisted pins when it passes none), then the session's recorded value, then the env var, then the default |
-| `--gpu-type`, `--precision` | Target GPU (for example `mi325x`) and dtype (`bf16`). `--precision` has its own ladder on both branches: the flag, then `$PRECISION`, then the session's recorded value, then the checkpoint's dtype, then the default. The GPU type is the market name a remote node reports (through `amd-smi`, else `rocm-smi`, else torch), reduced to its model designation; `--gpu-type` (any name) is used when the node reports none, and a flag the card contradicts is overridden with a warning. A resume takes the GPU type from the session and ignores the flag, and reads the remote card again |
+| `--isl`, `--osl`, `--conc` | Benchmark input length, output length, and concurrency. The flag wins, then the corresponding env var, then the default. A resume runs the session's recorded values and refuses a flag or pin naming another (exit 2) |
+| `--gpu-type`, `--precision` | Target GPU (for example `mi325x`) and dtype (`bf16`). `--precision` on a fresh launch is the flag, then `$PRECISION`, then the checkpoint's dtype, then the default; a resume runs the recorded precision. The GPU type is the market name a remote node reports (through `amd-smi`, else `rocm-smi`, else torch), reduced to its model designation; `--gpu-type` (any name) is used when the node reports none, and a flag the card contradicts is overridden with a warning. A resume takes the GPU type from the session and ignores the flag, and reads the remote card again |
 | `--framework` | `sglang` |
 | `--target-gain`, `--max-hours` | Optimization goal and time budget |
 | `--pd-mode disaggregated` | Enable PD disaggregation (infera and rayjob) |
@@ -186,7 +186,7 @@ The following variables are exported on the sandbox side before calling `optimiz
 
 | Variable | Meaning |
 |----------|---------|
-| `RANDOM_RANGE_RATIO` | Sequence-length jitter for the benchmark |
+| `RANDOM_RANGE_RATIO` | Sequence-length jitter for the benchmark; pass it as `optimize --extra-env RANDOM_RANGE_RATIO=<r>`, an `export` alone does not reach the rounds |
 | `INFERENCE_SUITE_TOOL_CACHE` | InferenceSuite tool cache under `${NFS_SHARED_ROOT}`, staged by `install.sh` |
 | `SGLANG_DISAGGREGATION_*_TIMEOUT` | PD bootstrap and wait timeouts (Workload A only) |
 | `HYPERLOOM_MN_PROFILE_WITH_STACK` | A true value (`1`, `true`, `yes`, `on`) records Python stacks in node-list engine traces (default off) |
@@ -201,7 +201,7 @@ torch profiling on each engine, launches the engines with graph-capture profilin
 its own. Other multi-node sessions profile as before.
 
 Forge is not in that list and does not need to be: it ships inside the Hyperloom
-wheel, so there is no checkout to export. `FORGE_PATH` is removed. Set
+wheel, so there is no checkout to export. Set
 `KERNELFORGE_PROJECT_ROOT` only to point forge's writable state, or a resource
 override, somewhere other than the default.
 

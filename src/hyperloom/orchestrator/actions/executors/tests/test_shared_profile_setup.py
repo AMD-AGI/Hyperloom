@@ -22,26 +22,12 @@ def load_benchmark(path: Path) -> dict:
     return yaml.safe_load(path.read_text(encoding="utf-8"))["benchmark"]
 
 
-@pytest.fixture(autouse=True)
-def profile_environment(monkeypatch):
-    for name in (
-        "PROFILE_OSL",
-        "HYPERLOOM_PROFILE_MAX_ITERS",
-        "HYPERLOOM_PROFILE_DELAY_ITERS",
-        "ISL",
-        "OSL",
-        "CONC",
-        "TP",
-    ):
-        monkeypatch.delenv(name, raising=False)
-
-
 def _fixed_profile(framework: str) -> dict:
     source = asset_root() / "assets" / "configs" / f"profile_{framework}.yaml"
     bench = yaml.safe_load(source.read_text(encoding="utf-8"))["benchmark"]
     bench["model"] = "Qwen/Qwen3-0.6B"
     bench["envs"].update({"TP": 1, "CONC": 4, "ISL": 256, "OSL": 8192})
-    prepare_profile(bench, bench["envs"])
+    prepare_profile(bench, bench["envs"], profile_osl=0)
     return bench
 
 
@@ -101,10 +87,7 @@ def test_native_and_fixed_profiles_do_not_share_launch_controls(tmp_path, framew
 
 @pytest.mark.parametrize("framework", ["sglang", "vllm"])
 @pytest.mark.parametrize("detailed", [False, True])
-def test_native_profile_preserves_explicit_capture_settings(tmp_path, monkeypatch, framework, detailed):
-    monkeypatch.setenv("HYPERLOOM_PROFILE_MAX_ITERS", "7")
-    monkeypatch.setenv("HYPERLOOM_PROFILE_DELAY_ITERS", "2")
-    monkeypatch.setenv("PROFILE_OSL", "3")
+def test_native_profile_preserves_explicit_capture_settings(tmp_path, framework, detailed):
     requested = {
         "enabled": False,
         "num_steps": 80,
@@ -159,7 +142,7 @@ def test_fixed_sequence_materialization_keeps_its_capture_plan(tmp_path):
     assert int(rendered["envs"]["OSL"]) == 512
 
 
-@pytest.mark.parametrize("timeout,expected", [("600", "1200"), ("2400", "2400")])
+@pytest.mark.parametrize("timeout,expected", [("600", "1200"), ("2400", "2400"), ("2400.0", "2400")])
 def test_native_vllm_timeout_preserves_a_longer_server_timeout(tmp_path, timeout, expected):
     launch = {
         "version": 1,
@@ -197,19 +180,17 @@ def test_native_setup_preserves_annotations_without_rewriting_client_body(tmp_pa
 
 
 def test_fixed_setup_preserves_request_options_and_capture_window(monkeypatch):
-    monkeypatch.setenv("HYPERLOOM_PROFILE_MAX_ITERS", "9")
-    monkeypatch.setenv("HYPERLOOM_PROFILE_DELAY_ITERS", "2")
     envs = {
         "CONC": 4,
         "OSL": 512,
         "PROFILE_EXTRA_BODY": json.dumps({"detailed_annotations": False, "client_option": "retained"}),
     }
-    prepare_profile({"framework": "sglang", "model": "Qwen/Qwen3-0.6B"}, envs)
+    prepare_profile({"framework": "sglang", "model": "Qwen/Qwen3-0.6B"}, envs, profile_osl=0)
     assert json.loads(envs["PROFILE_EXTRA_BODY"]) == {
         "detailed_annotations": False,
         "client_option": "retained",
-        "start_step": 2,
-        "num_steps": 9,
+        "start_step": 3008,
+        "num_steps": 128,
     }
 
 
@@ -297,10 +278,3 @@ def test_vllm_speculative_launch_reaches_the_profile_window(tmp_path, args_mode)
     assert f"--profiler-config.delay_iterations {6080 // 4}" in args
     assert int(envs["NUM_PROMPTS"]) == 824
     assert 6080 // 4 + 128 <= _steps_at_full_acceptance(envs, 4) // 2
-
-
-def test_an_operator_capture_window_is_left_as_written(tmp_path, monkeypatch):
-    monkeypatch.setenv("HYPERLOOM_PROFILE_MAX_ITERS", "16")
-    monkeypatch.setenv("HYPERLOOM_PROFILE_DELAY_ITERS", "40")
-    body = json.loads(_materialized_profile(tmp_path, "sglang", _SGLANG_MTP)["PROFILE_EXTRA_BODY"])
-    assert (body["start_step"], body["num_steps"]) == (40, 16)

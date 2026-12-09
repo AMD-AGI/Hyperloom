@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import stat
+import tempfile
 from pathlib import Path
 
 from ..session.paths import ENV_CURRENT_SESSION_DIR
@@ -25,6 +26,15 @@ def resolve_state_file() -> Path:
         "cannot resolve multi-node state file: set $MULTI_NODE_STATE_FILE explicitly "
         "or call bind_state_file_to_session() to pin it under the active session dir"
     )
+
+
+def server_log_dir() -> str:
+    """Where the pods write their server logs and GPU metrics: ``server_logs`` beside this session's state file, which
+    the pods see on the shared mount."""
+    try:
+        return str(resolve_state_file().parent / "server_logs")
+    except RuntimeError:  # state file unresolvable (dev/single box)
+        return str(Path(tempfile.gettempdir()) / "multi_node_logs")
 
 
 def multi_node_state_env() -> dict[str, str]:
@@ -60,9 +70,14 @@ def _ensure_runtime_dir(runtime_dir: Path) -> None:
         warn(f"could not chmod runtime dir {runtime_dir} to 0700: {exc}")
 
 
+def session_state_file(session_dir: Path) -> Path:
+    """The multi-node state file of the session in ``session_dir``."""
+    return session_dir / _RUNTIME_REL
+
+
 def bind_state_file_to_session(session_dir: Path) -> Path:
     """Pin ``$MULTI_NODE_STATE_FILE`` under ``session_dir``."""
-    target = session_dir / _RUNTIME_REL
+    target = session_state_file(session_dir)
     _ensure_runtime_dir(target.parent)
     os.environ["MULTI_NODE_STATE_FILE"] = str(target)
     return target

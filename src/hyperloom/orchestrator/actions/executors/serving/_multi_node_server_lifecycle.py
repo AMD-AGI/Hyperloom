@@ -7,57 +7,54 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import json
 import logging
 import os
 import subprocess
-from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Iterator, Mapping
+from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
+from hyperloom_common.coerce import to_int
 from hyperloom_common.timeutil import format_exc_brief
-from hyperloom_common.env import EnvValueError, env_flag
+from hyperloom_common.env import EnvValueError, env_bool, is_truthy
 from hyperloom.inference_optimizer import multi_node
-from hyperloom.inference_optimizer.multi_node._internal.env_safety import filter_forward_env
+from hyperloom.common.env_safety import filter_untrusted_env_mapping, is_allowed_variant_env_key
+from hyperloom.inference_optimizer.multi_node import (
+    COMPLETION_PROBE_MIN_TOKENS,
+    COMPLETION_PROBE_TOKENS,
+    launched_value,
+)
+from hyperloom.inference_optimizer.multi_node.state_paths import server_log_dir
+from hyperloom.inference_optimizer.session.paths import session_dir
+from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom.inference_optimizer.multi_node._internal.server_args_safety import (
     ServerArgsRejected,
     validate_server_args,
 )
+from hyperloom.inference_optimizer.framework_registry import session_framework
 from .._multi_node_env import _read_state, is_multi_node, is_pd_session
-from ._multi_node_restart_settings import RestartSettings, ServerRestartFailed
+from ._multi_node_restart_settings import (
+    COMPLETION_PROBE_COUNT,
+    COMPLETIONS_GRACE_S,
+    HEALTH_POLL_S,
+    HEALTH_WAIT_AITER_S,
+    MODELS_EMPTY_GRACE_S,
+    PUBLISHED_DNS_SKIP_AFTER,
+    PUBLISHED_READY_OK_STREAK,
+    PUBLISHED_READY_S,
+    WORKER_CRASH_GRACE_S,
+    WORKER_WEDGE_GRACE_S,
+    RestartSettings,
+    ServerRestartFailed,
+)
 
-# Control variables the multi-node launcher reads out of this process' environment for one restart.
-_PROFILE_TRACE_DIR_ENV = "HYPERLOOM_MN_PROFILE_TRACE_DIR"
-_EXTRA_FWD_ENV = "HYPERLOOM_MN_EXTRA_FWD_ENV"
-_UNSET_FWD_ENV = "HYPERLOOM_MN_UNSET_FWD_ENV"
-_RESUME_RUNNING_ENV = "MULTI_NODE_RESTART_RESUME_RUNNING"
+if TYPE_CHECKING:
+    from hyperloom.inference_optimizer.multi_node.cluster_access import RoundForward
 
 # Gate for the reclaim-and-retry path in ``restart_server_for_round``: when a restart fails, best-effort remote
 # ``kill-inference`` (Infera SSH fan-out / RayJob Dashboard kill job) reclaims VRAM pinned by a crashed prior server,
 # then exactly one forced fresh restart is retried.
 _MN_RESTART_RECLAIM_RETRY_ENV = "HYPERLOOM_MN_RESTART_RECLAIM_RETRY"
-
-
-def _apply_env(values: Mapping[str, str | None]) -> None:
-    """Set each variable, removing the ones whose value is ``None``."""
-    for name, value in values.items():
-        if value is None:
-            os.environ.pop(name, None)
-        else:
-            os.environ[name] = value
-
-
-@contextmanager
-def _scoped_env(values: Mapping[str, str | None]) -> Iterator[None]:
-    """Apply each variable for the block, restoring what was there on exit."""
-    saved: dict[str, str | None] = {name: os.environ.get(name) for name in values}
-    try:
-        _apply_env(values)
-        yield
-    finally:
-        _apply_env(saved)
-
 
 log = logging.getLogger(__name__)
 
@@ -84,16 +81,6 @@ def _state_or_env(state: dict, state_key: str, env_key: str, default: str = "") 
     return str(state.get(state_key) or os.environ.get(env_key, "") or default).strip()
 
 
-def _state_or_env_int(state: dict, state_key: str, env_key: str) -> int:
-    for raw in (state.get(state_key), os.environ.get(env_key, "")):
-        if raw:
-            try:
-                return int(raw)
-            except (TypeError, ValueError):
-                continue
-    return 0
-
-
 def _validate_pd_split(state_nodes: int, pn: int, dn: int, ptp: int, dtp: int) -> None:
     if pn <= 0 or dn <= 0:
         raise ServerRestartFailed(
@@ -108,9 +95,16 @@ def _validate_pd_split(state_nodes: int, pn: int, dn: int, ptp: int, dtp: int) -
 
 
 def _resolve_pd_args(*, tp_int: int) -> dict:
-    """Resolve PD knobs with state.json + env fallback."""
+    """Resolve the PD knobs from the multi-node state: the last restart's, else the session's adoption record."""
     state = _read_state()
-    mode = _state_or_env(state, "last_restart_pd_mode", "PD_MODE", "aggregated").lower()
+
+    def _launched_int(key: str) -> int:
+        return to_int(launched_value(state, key), 0)
+
+    def _launched_text(key: str) -> str:
+        return str(launched_value(state, key) or "").strip()
+
+    mode = (_launched_text("pd_mode") or "aggregated").lower()
     if mode not in ("aggregated", "disaggregated"):
         raise ServerRestartFailed(f"unsupported pd_mode {mode!r}; expected 'aggregated' or 'disaggregated'")
 
@@ -127,17 +121,12 @@ def _resolve_pd_args(*, tp_int: int) -> dict:
             "with `--nodes >=2` or drop --pd-mode."
         )
 
-    pn = _state_or_env_int(state, "last_restart_pd_prefill_nodes", "PD_PREFILL_NODES")
-    dn = _state_or_env_int(state, "last_restart_pd_decode_nodes", "PD_DECODE_NODES")
-    # Resume fallback: the restart path launches with ``pn or len(pods)`` but persists the raw arg (often 0), so a
-    # resume that also lost the ``$PD_*_NODES`` env would leave pn/dn at 0 and wrongly fail the disaggregated gate
-    # below (e.g. auto-roofline after resume).
-    if pn <= 0:
-        pn = len(state.get("prefill_pod_ips") or state.get("prefill_pods") or [])
-    if dn <= 0:
-        dn = len(state.get("decode_pod_ips") or state.get("decode_pods") or [])
-    ptp = _state_or_env_int(state, "last_restart_pd_prefill_tp", "PD_PREFILL_TP") or tp_int
-    dtp = _state_or_env_int(state, "last_restart_pd_decode_tp", "PD_DECODE_TP") or tp_int
+    # The restart path launches with ``pn or len(pods)`` but persists the raw arg (often 0), so a split neither the
+    # restart nor the adoption recorded is the pod count of each role.
+    pn = _launched_int("pd_prefill_nodes") or len(state.get("prefill_pod_ips") or state.get("prefill_pods") or [])
+    dn = _launched_int("pd_decode_nodes") or len(state.get("decode_pod_ips") or state.get("decode_pods") or [])
+    ptp = _launched_int("pd_prefill_tp") or tp_int
+    dtp = _launched_int("pd_decode_tp") or tp_int
     _validate_pd_split(state_nodes, pn, dn, ptp, dtp)
 
     out.update(
@@ -146,15 +135,13 @@ def _resolve_pd_args(*, tp_int: int) -> dict:
             "pd_decode_nodes": dn,
             "pd_prefill_tp": ptp,
             "pd_decode_tp": dtp,
-            "pd_transfer_backend": _state_or_env(state, "last_restart_pd_transfer_backend", "PD_TRANSFER_BACKEND"),
-            "pd_ib_device": _state_or_env(state, "last_restart_pd_ib_device", "PD_IB_DEVICE"),
+            "pd_transfer_backend": _launched_text("pd_transfer_backend"),
+            "pd_ib_device": _launched_text("pd_ib_device"),
             # Per-role EP / extra server args; 0 / "" falls back to the shared --ep / --extra-args.
-            "pd_prefill_ep": _state_or_env_int(state, "last_restart_pd_prefill_ep", "PD_PREFILL_EP"),
-            "pd_decode_ep": _state_or_env_int(state, "last_restart_pd_decode_ep", "PD_DECODE_EP"),
-            "pd_prefill_extra_args": _state_or_env(
-                state, "last_restart_pd_prefill_extra_args", "PD_PREFILL_EXTRA_ARGS"
-            ),
-            "pd_decode_extra_args": _state_or_env(state, "last_restart_pd_decode_extra_args", "PD_DECODE_EXTRA_ARGS"),
+            "pd_prefill_ep": _launched_int("pd_prefill_ep"),
+            "pd_decode_ep": _launched_int("pd_decode_ep"),
+            "pd_prefill_extra_args": _launched_text("pd_prefill_extra_args"),
+            "pd_decode_extra_args": _launched_text("pd_decode_extra_args"),
         }
     )
     return out
@@ -162,41 +149,39 @@ def _resolve_pd_args(*, tp_int: int) -> dict:
 
 @dataclass(frozen=True)
 class RoundServer:
-    """The server one multi-node round restarts; unset identity fields fall back to state.json, then env."""
+    """The server one multi-node round restarts; unset identity fields fall back to state.json, then env.
+
+    ``aiter_rebuild`` (the re-baseline of a cpp_itfs patch) has the SSH-launched ranks rebuild aiter's
+    runtime-compiled kernels on import.
+    """
 
     extra_server_args: str = ""
     framework: str | None = None
     model_path: str | None = None
     tp: int | None = None
     ep: int | None = None
+    aiter_rebuild: bool = False
 
     @classmethod
-    def from_env(cls, extra_server_args: str, model_path: str | None) -> RoundServer:
-        """This round's args and model on the framework, TP and EP the launch environment names."""
+    def from_env(cls, extra_server_args: str, model_path: str | None, *, aiter_rebuild: bool = False) -> RoundServer:
+        """This round's args and model on the framework the launch environment names, at the cluster's TP and EP."""
         return cls(
             extra_server_args,
-            framework=os.environ.get("FRAMEWORK") or None,
+            framework=session_framework(),
             model_path=model_path,
-            tp=int(os.environ.get("TP") or 0) or None,
-            ep=int(os.environ.get("EP") or 0) or None,
+            aiter_rebuild=aiter_rebuild,
         )
 
 
 def _resolve_round_args(server: RoundServer) -> tuple[str, str, int, int]:
-    """Resolve (framework, model, tp, ep) for the restart, with state fallback."""
+    """Resolve (framework, model, tp, ep) for the restart: TP and EP as named, else as the cluster's last restart ran
+    them, else as the session recorded them."""
     state = _read_state()
+    session = SharedState.load_or_init(session_dir())
     fw = (server.framework or _state_or_env(state, "last_restart_framework", "FRAMEWORK", "sglang")).strip().lower()
     mdl = (server.model_path or _state_or_env(state, "last_restart_model", "MODEL_PATH")).strip()
-    try:
-        tp_int = int(server.tp if server.tp is not None else _state_or_env(state, "last_restart_tp", "TP", "0"))
-    except (TypeError, ValueError):
-        tp_int = 0
-    try:
-        ep_int = int(server.ep if server.ep is not None else _state_or_env(state, "last_restart_ep", "EP", "1"))
-    except (TypeError, ValueError):
-        ep_int = 1
-    if ep_int < 1:
-        ep_int = 1
+    tp_int = server.tp if server.tp is not None else to_int(state.get("last_restart_tp"), 0) or session.tp
+    ep_int = max(1, server.ep if server.ep is not None else to_int(state.get("last_restart_ep"), 0) or session.ep)
     if not mdl or tp_int <= 0:
         raise ServerRestartFailed(
             "cannot restart multi-node server: missing model/tp "
@@ -238,22 +223,26 @@ def _uses_aiter(
         parts.append(str(pd.get("pd_decode_extra_args") or ""))
     if "aiter" in " ".join(parts).lower():
         return True
-    if extra_env and str(extra_env.get("SGLANG_USE_AITER", "")).strip() in {"1", "true", "True"}:
-        return True
-    return False
+    return bool(extra_env) and is_truthy(extra_env.get("SGLANG_USE_AITER"))
 
 
-# Per-variant env overrides -> forwarded to the SSH-launched sglang via
-# ``multi_node/commands/infera.py::_collect_forward_env`` (reads these control envs).
-def _restart_env_scope(extra_env: dict[str, str] | None, unset_env, torch_profiler_dir: str):
-    forwarded = json.dumps(filter_forward_env({str(k): str(v) for k, v in extra_env.items()})) if extra_env else None
-    unset_keys = [str(k).strip() for k in (unset_env or []) if str(k).strip()]
-    return _scoped_env(
-        {
-            _PROFILE_TRACE_DIR_ENV: torch_profiler_dir or None,
-            _EXTRA_FWD_ENV: forwarded,
-            _UNSET_FWD_ENV: json.dumps(unset_keys) if unset_keys else None,
-        }
+def _round_forward(
+    server: RoundServer, extra_env: dict[str, str] | None, unset_env, torch_profiler_dir: str
+) -> RoundForward:
+    """What this restart hands the ranks: the round's env overrides and unsets, its torch trace dir and whether the
+    ranks rebuild aiter."""
+    # Local import to keep httpx out of the single-node import path.
+    from hyperloom.inference_optimizer.multi_node.cluster_access import RoundForward, resume_running_from_env
+
+    overrides, dropped = filter_untrusted_env_mapping(extra_env, allow_predicate=is_allowed_variant_env_key)
+    if dropped:
+        log.warning("not forwarding disallowed env keys to the ranks: %s", sorted(dropped))
+    unset = sorted({str(k).strip() for k in (unset_env or []) if str(k).strip()})
+    return RoundForward(
+        overrides={"set": overrides, "unset": unset},
+        trace_dir=torch_profiler_dir,
+        resume_running=resume_running_from_env(),
+        aiter_rebuild="1" if server.aiter_rebuild else "",
     )
 
 
@@ -280,17 +269,15 @@ def _health_wait_budget(
     # relaunch succeeds).
     if settings.health_wait_explicit or not _uses_aiter(extra_server_args, pd, extra_env):
         return poll_timeout_s, health_wait_s
-    aiter_wait = settings.health_wait_aiter_s
-    if aiter_wait <= health_wait_s:
+    if HEALTH_WAIT_AITER_S <= health_wait_s:
         return poll_timeout_s, health_wait_s
     log.info(
-        "restart_server_for_round: aiter kernels detected; widening "
-        "worker /health wait %ds -> %ds for cold JIT/autotune "
-        "(HYPERLOOM_MN_HEALTH_WAIT_AITER_S)",
+        "restart_server_for_round: aiter kernels detected; widening worker /health wait %ds -> %ds for cold "
+        "JIT/autotune",
         health_wait_s,
-        aiter_wait,
+        HEALTH_WAIT_AITER_S,
     )
-    return max(poll_timeout_s, aiter_wait), aiter_wait
+    return max(poll_timeout_s, HEALTH_WAIT_AITER_S), HEALTH_WAIT_AITER_S
 
 
 def _restart_namespace(
@@ -366,14 +353,14 @@ async def restart_server_for_round(
             "restart_server_for_round: external service URL (benchmark-only, no SSH control); skipping server restart"
         )
         return
+    forward = _round_forward(server, extra_env, unset_env, torch_profiler_dir)
     if is_pd_session():
         from ._pd_round_server import restart_pd_round
 
         settings = _read_restart_settings(server.extra_server_args)
         async with _get_restart_lock():
             _make_profiler_dir(torch_profiler_dir)
-            with _restart_env_scope(extra_env, unset_env, torch_profiler_dir):
-                await restart_pd_round(server.extra_server_args, settings.poll_timeout_s)
+            await restart_pd_round(server.extra_server_args, settings.poll_timeout_s, forward)
         return
 
     round_args = _resolve_round_args(server)
@@ -396,49 +383,48 @@ async def restart_server_for_round(
 
     async with _get_restart_lock():
         _make_profiler_dir(torch_profiler_dir)
-        with _restart_env_scope(extra_env, unset_env, torch_profiler_dir):
-            # Local import to keep httpx out of the single-node import path.
-            from hyperloom.inference_optimizer.multi_node.cli import cmd_restart_server
+        # Local import to keep httpx out of the single-node import path.
+        from hyperloom.inference_optimizer.multi_node.cli import cmd_restart_server
 
-            # Align launch-driver poll with /health wait for JIT-heavy MoE runs.
-            poll_timeout_s, health_wait_s = _health_wait_budget(settings, extra_server_args, pd, extra_env)
-            ns = _restart_namespace(round_args, extra_server_args, poll_timeout_s, pd)
-            _log_restart_plan(round_args, pd, extra_server_args, torch_profiler_dir)
+        # Align launch-driver poll with /health wait for JIT-heavy MoE runs.
+        poll_timeout_s, health_wait_s = _health_wait_budget(settings, extra_server_args, pd, extra_env)
+        ns = _restart_namespace(round_args, extra_server_args, poll_timeout_s, pd)
+        _log_restart_plan(round_args, pd, extra_server_args, torch_profiler_dir)
 
-            # One kill+launch attempt + post-launch /health wait.
-            async def _restart_and_wait(force_full: bool) -> None:
-                """Run one restart attempt and wait for /health readiness."""
-                with _scoped_env({_RESUME_RUNNING_ENV: "0"} if force_full else {}):
-                    try:
-                        rc = await asyncio.to_thread(cmd_restart_server, ns)
-                    except Exception as exc:
-                        raise ServerRestartFailed(f"cmd_restart_server raised: {exc!r}") from exc
+        # One kill+launch attempt + post-launch /health wait.
+        async def _restart_and_wait(force_full: bool) -> None:
+            """Run one restart attempt and wait for /health readiness."""
+            attempt = replace(forward, resume_running=False) if force_full else forward
+            try:
+                rc = await asyncio.to_thread(cmd_restart_server, ns, attempt)
+            except Exception as exc:
+                raise ServerRestartFailed(f"cmd_restart_server raised: {exc!r}") from exc
 
-                if rc != 0:
-                    raise ServerRestartFailed(
-                        f"cmd_restart_server returned non-zero rc={rc} "
-                        f"(framework={fw} tp={tp_int} extra_args={extra_server_args!r})"
-                    )
+            if rc != 0:
+                raise ServerRestartFailed(
+                    f"cmd_restart_server returned non-zero rc={rc} "
+                    f"(framework={fw} tp={tp_int} extra_args={extra_server_args!r})"
+                )
 
-                # cmd_restart_server returns when actors are spawned, but a cold MoE weight-load can need 20-30 min
-                # before /health flips; poll it here so the downstream baseline doesn't fire against a not-yet-ready
-                # server.
-                try:
-                    # PD restart: ensure BOTH prefill+decode legs are /health-ready (mooncake init done) before the
-                    # frontend completions probe, so its grace does not expire against a half-ready pair.
-                    await _wait_for_workers_ready_async(settings, timeout_s=health_wait_s)
-                    await _wait_for_server_health_async(settings, timeout_s=health_wait_s)
-                    # The reachable /health above can be a pod-pinned head address; the benchmark dials the published
-                    # ClusterIP Service, whose endpoints lag readiness after a restart.
-                    await _wait_for_published_service_ready_async(settings)
-                except ServerRestartFailed as exc:
-                    _collect_worker_server_logs(_read_state(), str(exc))
-                    raise
-                except Exception as exc:
-                    _collect_worker_server_logs(_read_state(), repr(exc))
-                    raise ServerRestartFailed(f"post-launch /health wait raised: {exc!r}") from exc
+            # cmd_restart_server returns when actors are spawned, but a cold MoE weight-load can need 20-30 min
+            # before /health flips; poll it here so the downstream baseline doesn't fire against a not-yet-ready
+            # server.
+            try:
+                # PD restart: ensure BOTH prefill+decode legs are /health-ready (mooncake init done) before the
+                # frontend completions probe, so its grace does not expire against a half-ready pair.
+                await _wait_for_workers_ready_async(timeout_s=health_wait_s)
+                await _wait_for_server_health_async(timeout_s=health_wait_s)
+                # The reachable /health above can be a pod-pinned head address; the benchmark dials the published
+                # ClusterIP Service, whose endpoints lag readiness after a restart.
+                await _wait_for_published_service_ready_async()
+            except ServerRestartFailed as exc:
+                _collect_worker_server_logs(_read_state(), str(exc))
+                raise
+            except Exception as exc:
+                _collect_worker_server_logs(_read_state(), repr(exc))
+                raise ServerRestartFailed(f"post-launch /health wait raised: {exc!r}") from exc
 
-            await _restart_with_reclaim_retry(_restart_and_wait, force_full_restart)
+        await _restart_with_reclaim_retry(_restart_and_wait, force_full_restart)
 
 
 def _log_restart_plan(round_args: tuple[str, str, int, int], pd: dict, extra_args: str, trace_dir: str) -> None:
@@ -480,7 +466,7 @@ async def _restart_with_reclaim_retry(restart_and_wait: Callable[..., Awaitable[
         await restart_and_wait(force_full)
     except ServerRestartFailed as first_exc:
         # C — multi-node VRAM reclaim before exactly one retry.
-        if not env_flag(_MN_RESTART_RECLAIM_RETRY_ENV, default=True):
+        if not env_bool(_MN_RESTART_RECLAIM_RETRY_ENV, default=True):
             raise
         log.warning(
             "restart_server_for_round: restart failed (%s); attempting best-effort remote kill-inference + one retry",
@@ -696,24 +682,22 @@ def _worker_fastfail_reason(
     return None
 
 
-async def _wait_for_workers_ready_async(settings: RestartSettings, timeout_s: int) -> None:
+async def _wait_for_workers_ready_async(timeout_s: int) -> None:
     """Wait for every prefill/decode worker's own /health to return 200 before the frontend serving probe runs."""
     import time as _t
 
     import httpx as _httpx
 
-    port = settings.worker_port
+    # Every pod engine serves on launch_infera_node.py's fixed port.
+    port = 30000
     targets = _worker_health_targets(_read_state())
     if not targets:
         return
     started = _t.monotonic()
     ready: set[str] = set()
-    # Detokenizer-wedge fast-fail: bail early on a wedged worker instead of burning the full timeout.
-    wedge_grace = settings.worker_wedge_grace_s
-    fastfail = env_flag("HYPERLOOM_MN_WORKER_WEDGE_FASTFAIL", default=True)
-    # Startup-crash fast-fail: an argparse rejection / fatal exit is terminal, so bail within seconds instead of the
-    # full gate.
-    crash_grace = settings.worker_crash_grace_s
+    # Fast-fail on a wedged detokenizer, and within seconds on a startup crash (an argparse rejection or a fatal exit
+    # is terminal), instead of burning the full timeout.
+    fastfail = env_bool("HYPERLOOM_MN_WORKER_WEDGE_FASTFAIL", default=True)
     log.info("waiting for %d worker(s) /health on port %d before frontend probe", len(targets), port)
     async with _httpx.AsyncClient(timeout=10.0) as client:
         while True:
@@ -745,28 +729,25 @@ async def _wait_for_workers_ready_async(settings: RestartSettings, timeout_s: in
                 )
             reason = (
                 _worker_fastfail_reason(
-                    pending, elapsed=elapsed, crash_grace=crash_grace, wedge_grace=wedge_grace, timeout_s=timeout_s
+                    pending,
+                    elapsed=elapsed,
+                    crash_grace=WORKER_CRASH_GRACE_S,
+                    wedge_grace=WORKER_WEDGE_GRACE_S,
+                    timeout_s=timeout_s,
                 )
                 if fastfail
                 else None
             )
             if reason:
                 raise ServerRestartFailed(reason)
-            await asyncio.sleep(settings.health_poll_s)
-
-
-def _shared_server_log_dir() -> str:
-    shared = os.path.expandvars(os.environ.get("HYPERLOOM_MN_SERVER_LOG_DIR", "").strip())
-    return shared if shared.startswith("/") and "$" not in shared else ""
+            await asyncio.sleep(HEALTH_POLL_S)
 
 
 def _shared_worker_log_tail(ip: str, max_bytes: int = 2_000_000) -> str | None:
     """Best-effort tail of a worker's shared-FS sglang server log."""
     import glob as _glob
 
-    shared = _shared_server_log_dir()
-    if not shared:
-        return None
+    shared = server_log_dir()
     matches = _glob.glob(os.path.join(shared, "mn_infera_server_" + str(ip) + "_r*.log"))
     if not matches:
         return None
@@ -797,15 +778,12 @@ def _ssh_worker_log_tail(ip: str, port: int, remote: str, key_path: str, known_h
 
 
 def _collect_worker_server_logs(state: dict, reason: str) -> None:
-    """Best-effort: capture each prefill/decode pod sglang server log into ``$INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR/server_logs`` when a restart fails its health/serving probe, so a 503 / KV handoff / cold-JIT failure leaves a post-mortem after the pods are torn down."""
+    """Best-effort: capture each prefill/decode pod sglang server log into :func:`server_log_dir` when a restart fails its health/serving probe, so a 503 / KV handoff / cold-JIT failure leaves a post-mortem after the pods are torn down."""
     import time as _t
 
     from hyperloom.inference_optimizer.multi_node import INFERA_POD_LOG_FILE
 
-    sess = os.environ.get("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", "")
-    if not sess:
-        return
-    out_dir = os.path.join(sess, "server_logs")
+    out_dir = server_log_dir()
     ts = _t.strftime("%Y%m%dT%H%M%SZ", _t.gmtime())
     try:
         os.makedirs(out_dir, exist_ok=True)
@@ -813,7 +791,7 @@ def _collect_worker_server_logs(state: dict, reason: str) -> None:
         return
     key_path = state.get("ssh_key_path")
     known_hosts = state.get("ssh_known_hosts")
-    remote = os.environ.get("HYPERLOOM_MN_SERVER_LOG_PATH", INFERA_POD_LOG_FILE)
+    remote = INFERA_POD_LOG_FILE
     default_port = int(state.get("ssh_port") or 2233)
     for role in ("prefill", "decode", "worker"):
         for pod in state.get(role + "_pods") or []:
@@ -848,7 +826,6 @@ def _collect_worker_server_logs(state: dict, reason: str) -> None:
 class _ServingWait:
     """Serving-readiness state of one :func:`_wait_for_server_health_async` wait."""
 
-    settings: RestartSettings
     base: str
     timeout_s: int
     last_err: str = ""
@@ -858,7 +835,6 @@ class _ServingWait:
 
     async def probe_serving(self, client: Any, elapsed: int) -> bool:
         """Probe /v1/models then /v1/completions once; True once enough consecutive completions served."""
-        settings = self.settings
         models, probe_err = await _probe_model_ids(client, self.base + "/v1/models")
         if not models:
             if not probe_err:
@@ -878,20 +854,20 @@ class _ServingWait:
         # the first token): a PD run with an unready or KV-broken decode then fails the probe instead of passing
         # on a prefill-only 200.
         gen_toks, probe_err = await _probe_completion_tokens(
-            client, self.base + "/v1/completions", models, settings.completion_probe_tokens
+            client, self.base + "/v1/completions", models, COMPLETION_PROBE_TOKENS
         )
-        if gen_toks < settings.completion_probe_min_tokens:
+        if gen_toks < COMPLETION_PROBE_MIN_TOKENS:
             # HTTP 200 but decode leg produced nothing (unready / broken PD KV handoff) — do NOT
             # count as ready.
             self.consecutive_completion_ok = 0
             self.last_err = probe_err or (
                 f"completion_probe_zero_tokens gen={gen_toks} "
-                f"(need>={settings.completion_probe_min_tokens}; decode leg not serving)"
+                f"(need>={COMPLETION_PROBE_MIN_TOKENS}; decode leg not serving)"
             )
             return False
         self.consecutive_completion_ok += 1
         # require N consecutive successful completions before declaring ready
-        if self.consecutive_completion_ok >= settings.completion_probe_count:
+        if self.consecutive_completion_ok >= COMPLETION_PROBE_COUNT:
             log.info(
                 "post-restart READY after %ds (n=%d, models_at=%ds, completion_ok_x%d, gen_tokens=%d)",
                 elapsed,
@@ -902,14 +878,13 @@ class _ServingWait:
             )
             return True
         self.last_err = (
-            f"completion_probe ok x{self.consecutive_completion_ok}/"
-            f"{settings.completion_probe_count} (gen_tokens={gen_toks})"
+            f"completion_probe ok x{self.consecutive_completion_ok}/{COMPLETION_PROBE_COUNT} (gen_tokens={gen_toks})"
         )
         return False
 
     def raise_if_stalled(self, elapsed: int) -> None:
         """Raise ``ServerRestartFailed`` once a fast-fail grace or ``timeout_s`` has run out."""
-        settings, health_ok_at, models_ready_at = self.settings, self.health_ok_at, self.models_ready_at
+        health_ok_at, models_ready_at = self.health_ok_at, self.models_ready_at
         # Fast-fail grace: if /health is up but /v1/models never registers within this many seconds, the GPU workers
         # crashed on launch (e.g. an unrecognized server flag) rather than slowly loading — bail early instead of
         # burning the full timeout_s.
@@ -917,21 +892,19 @@ class _ServingWait:
             elapsed=elapsed,
             health_ok_at=health_ok_at,
             models_ready_at=models_ready_at,
-            grace_s=settings.models_empty_grace_s,
+            grace_s=MODELS_EMPTY_GRACE_S,
         ):
             raise ServerRestartFailed(
                 f"/v1/models still empty {elapsed - health_ok_at}s after /health "
-                f"(> grace {settings.models_empty_grace_s}s); GPU workers crashed on launch "
+                f"(> grace {MODELS_EMPTY_GRACE_S}s); GPU workers crashed on launch "
                 f"(url={self.base + '/v1/models'}, last_err={self.last_err})"
             )
         # Fast-fail when /v1/models is populated but /v1/completions never serves within this window (PD
         # prefill<->decode KV handoff broken on restart -> HTTP 503 every probe).
-        if _completions_stalled_too_long(
-            elapsed=elapsed, models_ready_at=models_ready_at, grace_s=settings.completions_grace_s
-        ):
+        if _completions_stalled_too_long(elapsed=elapsed, models_ready_at=models_ready_at, grace_s=COMPLETIONS_GRACE_S):
             raise ServerRestartFailed(
                 f"/v1/models populated at {models_ready_at}s but /v1/completions still "
-                f"not serving {elapsed - models_ready_at}s later (> grace {settings.completions_grace_s}s); "
+                f"not serving {elapsed - models_ready_at}s later (> grace {COMPLETIONS_GRACE_S}s); "
                 f"serving broken, likely PD KV handoff on restart "
                 f"(url={self.base + '/v1/completions'}, last_err={self.last_err})"
             )
@@ -942,7 +915,7 @@ class _ServingWait:
             )
 
 
-async def _wait_for_server_health_async(settings: RestartSettings, timeout_s: int) -> None:
+async def _wait_for_server_health_async(timeout_s: int) -> None:
     """Poll the multi_node service_url /health until 200 or timeout."""
     import time as _time
 
@@ -963,14 +936,14 @@ async def _wait_for_server_health_async(settings: RestartSettings, timeout_s: in
         "post-restart /health wait: url=%s timeout_s=%d poll_every_s=%d",
         health_url,
         timeout_s,
-        settings.health_poll_s,
+        HEALTH_POLL_S,
     )
     # Infera-ONLY serving-readiness extension. When it is on, also do a 1-token completion probe to confirm workers
     # actually serve traffic (Infera registers models in /v1/models before the worker is ready to accept requests;
     # this causes the first benchmark to get 503 "Model temporarily unavailable" for every request, surfacing as
     # `completed=0` -> `baseline_failed`).
     wait_model_ready = str(state.get("backend") or "").strip().lower() == "infera"
-    wait = _ServingWait(settings, base, timeout_s)
+    wait = _ServingWait(base, timeout_s)
     async with _httpx.AsyncClient(timeout=15.0) as client:
         while True:
             elapsed = int(_time.monotonic() - started)
@@ -989,9 +962,9 @@ async def _wait_for_server_health_async(settings: RestartSettings, timeout_s: in
                 if await wait.probe_serving(client, elapsed):
                     return
             wait.raise_if_stalled(elapsed)
-            if elapsed % 60 < settings.health_poll_s:
+            if elapsed % 60 < HEALTH_POLL_S:
                 log.info("post-restart /health still waiting t=%ds last_err=%s", elapsed, wait.last_err)
-            await asyncio.sleep(settings.health_poll_s)
+            await asyncio.sleep(HEALTH_POLL_S)
 
 
 def _is_name_resolution_error(exc: BaseException) -> bool:
@@ -1017,7 +990,7 @@ def _is_name_resolution_error(exc: BaseException) -> bool:
     return False
 
 
-def _warn_published_gate_skipped(health_url: str, dns_failures: int, health_poll_s: int) -> None:
+def _warn_published_gate_skipped(health_url: str, dns_failures: int) -> None:
     """Warn that the published-service readiness gate is skipped because its URL never resolved."""
     # Surface, don't degrade silently: to the caller this is indistinguishable from a pass, so a
     # later completed=0 / round_nonzero_invalid_measurement has no other clue it was this skip.
@@ -1028,17 +1001,13 @@ def _warn_published_gate_skipped(health_url: str, dns_failures: int, health_poll
         "completed=0 / ECONNREFUSED likely traces back to this skip.",
         health_url,
         dns_failures,
-        dns_failures * health_poll_s,
+        dns_failures * HEALTH_POLL_S,
     )
 
 
-async def _wait_for_published_service_ready_async(settings: RestartSettings) -> None:
+async def _wait_for_published_service_ready_async() -> None:
     """Gate on the published ``service_url`` the benchmark dials, not only the reachable address :func:`_wait_for_server_health_async` proves."""
     import time as _time
-
-    if settings.published_ready_s <= 0:
-        log.info("post-restart published-service gate disabled (HYPERLOOM_MN_PUBLISHED_READY_S<=0)")
-        return
 
     import httpx as _httpx
 
@@ -1054,8 +1023,7 @@ async def _wait_for_published_service_ready_async(settings: RestartSettings) -> 
         return
 
     health_url = published + "/health"
-    # Consecutive 200s required so a single endpoint-list flap does not pass us (override:
-    # HYPERLOOM_MN_PUBLISHED_READY_OK_STREAK).
+    # Consecutive 200s required so a single endpoint-list flap does not pass us.
     ok_streak = 0
     # Skip only after this many CONSECUTIVE name-resolution failures, so a CoreDNS blip inside the readiness window
     # (which resolves on a later poll) does not disable the gate exactly when it is needed.
@@ -1065,7 +1033,7 @@ async def _wait_for_published_service_ready_async(settings: RestartSettings) -> 
     log.info(
         "post-restart published-service /health wait: url=%s timeout_s=%d",
         health_url,
-        settings.published_ready_s,
+        PUBLISHED_READY_S,
     )
     async with _httpx.AsyncClient(timeout=15.0) as client:
         while True:
@@ -1076,12 +1044,12 @@ async def _wait_for_published_service_ready_async(settings: RestartSettings) -> 
                 unresolved = _is_name_resolution_error(exc)
                 # Reaching the host (a real refuse/5xx) resets the count: keep waiting.
                 dns_failures = dns_failures + 1 if unresolved else 0
-                if unresolved and dns_failures >= settings.published_dns_skip_after:
-                    _warn_published_gate_skipped(health_url, dns_failures, settings.health_poll_s)
+                if unresolved and dns_failures >= PUBLISHED_DNS_SKIP_AFTER:
+                    _warn_published_gate_skipped(health_url, dns_failures)
                     return
                 ok_streak = 0
                 last_err = (
-                    f"name resolution failed ({dns_failures}/{settings.published_dns_skip_after})"
+                    f"name resolution failed ({dns_failures}/{PUBLISHED_DNS_SKIP_AFTER})"
                     if unresolved
                     else format_exc_brief(exc, limit=120)
                 )
@@ -1090,16 +1058,16 @@ async def _wait_for_published_service_ready_async(settings: RestartSettings) -> 
                 ok_streak = ok_streak + 1 if resp.status_code == 200 else 0
                 if resp.status_code != 200:
                     last_err = f"http_status={resp.status_code}"
-                elif ok_streak >= settings.published_ready_ok_streak:
+                elif ok_streak >= PUBLISHED_READY_OK_STREAK:
                     log.info("post-restart published-service /health OK after %ds (url=%s)", elapsed, health_url)
                     return
-            if elapsed > settings.published_ready_s:
+            if elapsed > PUBLISHED_READY_S:
                 raise ServerRestartFailed(
-                    f"published service /health did not return 200 within {settings.published_ready_s}s "
+                    f"published service /health did not return 200 within {PUBLISHED_READY_S}s "
                     f"(url={health_url}, last_err={last_err}); the endpoint the benchmark "
                     f"dials had no ready backend (post-restart readiness window did not close)"
                 )
-            await asyncio.sleep(settings.health_poll_s)
+            await asyncio.sleep(HEALTH_POLL_S)
 
 
 __all__ = [

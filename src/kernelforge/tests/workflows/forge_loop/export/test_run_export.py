@@ -58,11 +58,6 @@ LANE_LESSON = (
 KB_RECORD = "kernel:forge-loop:softmax:unknown:unknown:triton:mi300x/rewrite-softmax-92fe883d6dc2-e45ae0d5646e"
 BASELINE_COMMIT = "ce146831869e122424b2a67038ae466565882a3d"
 KEPT_COMMIT = "761247d9b335287cd89902de285dbee4c0e0d96b"
-EMPTY_RAW_LOG = {
-    "name": "raw-logs-not-collected.log",
-    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    "bytes": 0,
-}
 
 
 def _write(path: Path, content: str) -> Path:
@@ -432,16 +427,9 @@ def test_lane_copies_are_not_runs_and_unreadable_archives_say_why(tmp_path: Path
     }
 
 
-@pytest.mark.parametrize(
-    "stale",
-    [pytest.param(None, id="new-directory"), pytest.param("a log someone left\n", id="stale-raw-log")],
-)
-def test_export_runs_writes_the_document_and_an_empty_raw_log_beside_it(tmp_path: Path, stale: str | None) -> None:
+def test_export_runs_writes_only_the_document(tmp_path: Path) -> None:
     _plain_run(tmp_path / "logs")
     output = tmp_path / "out" / "runs.json"
-    raw_log = output.parent / "raw-logs-not-collected.log"
-    if stale is not None:
-        _write(raw_log, stale)
 
     result = CliRunner().invoke(main, ["export-runs", str(tmp_path / "logs"), "--output", str(output)])
 
@@ -449,8 +437,8 @@ def test_export_runs_writes_the_document_and_an_empty_raw_log_beside_it(tmp_path
     assert result.output == f"wrote 3 runs to {output}\n"
     document = json.loads(output.read_text(encoding="utf-8"))
     assert document == normalize([tmp_path / "logs"])
-    assert document["raw_logs"] == [raw_log.name]
-    assert raw_log.read_bytes() == b""
+    assert list(document) == ["runs"]
+    assert list(output.parent.iterdir()) == [output]
 
 
 def test_the_exported_document_collects_through_the_packaged_mapping(tmp_path: Path) -> None:
@@ -477,7 +465,7 @@ def test_the_exported_document_collects_through_the_packaged_mapping(tmp_path: P
     assert "llm_backend" not in row.experience.provenance.extra
     assert "llm_model" not in row.experience.provenance.extra
     assert row.experience.provenance.extra["meta"] == _published_meta(_meta(layout, 1))
-    assert [ref.to_dict() for ref in row.experience.raw_logs] == [EMPTY_RAW_LOG]
+    assert row.experience.raw_logs == ()
     # A round whose sessions wrote no lesson keeps an excerpt of the session's own rationale as its reasoning.
     assert [(row.unit_id, row.experience.rationale["reasoning"]) for row in report.collected[1:]] == [
         (f"{WORKSPACE}/iteration-2", SECOND_RATIONALE),

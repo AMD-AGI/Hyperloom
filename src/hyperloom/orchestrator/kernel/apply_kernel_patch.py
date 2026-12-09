@@ -18,6 +18,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, NamedTuple
 
+from hyperloom_common.env import env_int
 from hyperloom_common.timeutil import now_iso
 from hyperloom_common.unified_diff import PatchOp, PatchTarget, repo_relative_manifest
 from hyperloom.inference_optimizer.multi_node.scripts.patch_path_safety import DEFAULT_KERNEL_BACKUP_ROOT
@@ -104,12 +105,9 @@ def _is_multi_node() -> bool:
 
     Returns:
         ``True`` when ``$INFERENCE_OPTIMIZER_NODES`` is ``>= 2``; ``False``
-        otherwise (including when the env var is unset or non-numeric).
+        otherwise, including when the env var is unset.
     """
-    try:
-        return int(os.environ.get("INFERENCE_OPTIMIZER_NODES", "0") or 0) >= 2
-    except ValueError:
-        return False
+    return env_int("INFERENCE_OPTIMIZER_NODES") >= 2
 
 
 @dataclass(frozen=True)

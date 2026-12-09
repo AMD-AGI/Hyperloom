@@ -7,10 +7,10 @@ from __future__ import annotations
 
 import contextlib
 import logging
-import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from hyperloom_common.env import env_bool
 from hyperloom_common.io import DURABLE, JsonFormat, atomic_write_json
 
 from .campaign import _safe_artifact_id
@@ -163,7 +163,7 @@ def _run_serving_smoke(recipe, base_note: str, session: ServingSession, out: Pat
 
 def _serving_check_enabled() -> bool:
     """Serving smoke is ON by default; ``FORGE_FUSION_SERVING_CHECK=0`` disables it."""
-    return os.environ.get("FORGE_FUSION_SERVING_CHECK", "1") != "0"
+    return env_bool("FORGE_FUSION_SERVING_CHECK", True)
 
 
 def _export_salvage_patch(

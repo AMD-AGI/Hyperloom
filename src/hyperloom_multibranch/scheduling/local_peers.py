@@ -51,10 +51,9 @@ from typing import TYPE_CHECKING, ClassVar, Protocol
 
 from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV
 from inference_suite.contracts import AGENTX_DEFAULT_DURATION_SEC
-from hyperloom_common.llm.llm_config import provider_model_defaults, resolve_agent_backend, resolve_forge_llm_model
+from hyperloom_common.llm.llm_config import resolve_agent_backend, resolve_forge_llm_model
 from hyperloom.common.model_paths import resolve_serving_model_path
 from hyperloom.inference_optimizer.framework_registry import model_name_env
-from hyperloom.common.outside_facts import ENV_MAX_MODEL_LEN
 from hyperloom.common.perf_metric import DATASET_PATH_ENV
 from hyperloom_common import gpu_card
 from hyperloom_common.amd_smi import AmdSmiError
@@ -84,18 +83,19 @@ from hyperloom_multibranch.scheduling.peers import PeerFactory, Peers, PeerSetup
 from hyperloom_multibranch.scheduling.session_base import freeze_session_base, served_launch
 from hyperloom_multibranch.scheduling.settings import AGENT_PORT, Workload
 from hyperloom_multibranch.specialist.backends import BACKENDS, AgentBackend, BackendUnavailable
-from hyperloom_multibranch.specialist.directions import session_directions
 from hyperloom_multibranch.specialist.fix_check import FixChecking
 from hyperloom_multibranch.specialist.fix_tools import register_fix_tools
 from hyperloom_multibranch.specialist.judging import Judging
-from hyperloom_multibranch.specialist.runtime import RuntimePacing, SessionFactory, SpecialistRuntime
+from hyperloom_multibranch.specialist.runtime import RuntimePacing, SpecialistRuntime
 
 if TYPE_CHECKING:
+    from hyperloom.orchestrator.actions.executors import GoldenLookup
     from hyperloom_multibranch.specialist.agent_onboarding import AgentSpec
     from hyperloom_multibranch.specialist.gate_client import GateClient
     from pathlib import Path
 
     from hyperloom.hosted.mcp_server import McpServer
+    from hyperloom.orchestrator.actions.executors import WorkloadShape
     from inference_suite.contracts import BaseLaunch
     from hyperloom.measure.hosted_spec import SpecContext
     from hyperloom.measure.pins import ActiveImage
@@ -124,6 +124,7 @@ POINTS_DIR = "points"
 BENCHMARK_FILE = "benchmark.yaml"
 #: A claim's lease on the specialist tools: the runtime renews it every 10 minutes.
 CLAIM_TTL_SECONDS = 1800.0
+_RUNTIME_PACING = RuntimePacing(claim_ttl_seconds=CLAIM_TTL_SECONDS)
 #: Where a machine's render nodes are, one ``renderD*`` for every card a process there can open.
 RENDER_NODE_DIR = "/dev/dri"
 #: The switch the main flow and the measurement renderer read an AgentX workload from
@@ -249,7 +250,10 @@ class LocalCards:
         session = LocalSession(layout.toolbox, layout.session_id, self.cards, setup.workload.tp)
         # The tests read private copies of the tables of the aiter this machine's servers import (a vLLM image's
         # site-packages, not an SGLang image's workspace), or a keep that adds rows to a default table is refused.
+        # The runners and the agents' leases start from the launch environment, which names the workload's model only
+        # when the launching shell did: the model is the workload's, as the renderer serves it.
         options = LocalOptions(
+            runner_envs={"MODEL_PATH": workload_environment(setup.workload)["MODEL_PATH"]},
             timeout_sec=attempt_timeout_sec(setup.workload) * setup.test_points,
             boot_budget_sec=setup.workload.boot_budget_sec,
             framework_configs=str(image_configs()),
@@ -281,9 +285,9 @@ def workload_environment(workload: Workload) -> Mapping[str, str]:
     """The workload as the process environment carries it to the main flow's config renderer, which the toolbox
     renders the canonical measurement and every test's points with, and to the kernel tuning the toolbox runs, which
     takes its backend from ``KERNEL_OPT_BACKEND_ORDER``; ``hyperloom optimize`` exports the same, the model resolved to
-    the directory a server loads it from. ``GPU_TYPE`` and ``TARGET_GPU_TYPE`` are both the board, as ``hyperloom optimize``
-    sets them. An InferenceX workload carries its sequence lengths, the prompt dataset it names and the context it was
-    settled at; an AgentX one carries :data:`AGENTX_ENV` instead."""
+    the directory a server loads it from, and ``GPU_TYPE`` the board. An InferenceX workload carries the prompt dataset
+    it names; an AgentX one carries :data:`AGENTX_ENV` instead. The shape the points run at reaches the renderer as
+    :func:`workload_shape`."""
 
     shape = workload.inferencex
     if workload.scriptable is not None:
@@ -293,20 +297,34 @@ def workload_environment(workload: Workload) -> Mapping[str, str]:
     elif shape is None:
         workload_specific = {AGENTX_ENV: "1"}
     else:
-        dataset = {DATASET_PATH_ENV: shape.dataset} if shape.dataset else {}
-        context = {ENV_MAX_MODEL_LEN: str(shape.max_model_len)} if shape.max_model_len is not None else {}
-        workload_specific = {"ISL": str(shape.isl), "OSL": str(shape.osl), **dataset, **context}
+        workload_specific = {DATASET_PATH_ENV: shape.dataset} if shape.dataset else {}
     return {
         "FRAMEWORK": workload.framework,
         "MODEL_PATH": resolve_serving_model_path(workload.model),
-        "TP": str(workload.tp),
-        "EP": str(workload.ep),
         **workload_specific,
-        "PRECISION": workload.precision,
         "GPU_TYPE": workload.gpu_type,
-        "TARGET_GPU_TYPE": workload.gpu_type,
         "KERNEL_OPT_BACKEND_ORDER": workload.kernel_optimizer.value,
     }
+
+
+def workload_shape(workload: Workload) -> WorkloadShape:
+    """The topology, concurrency and precision every point of ``workload`` is rendered at, and for an InferenceX
+    workload its sequence lengths and the context it was settled at."""
+
+    from hyperloom.orchestrator.actions.executors import WorkloadShape
+
+    request = workload.inferencex
+    lengths = {} if request is None else {"isl": request.isl, "osl": request.osl}
+    context = {} if request is None or request.max_model_len is None else {"max_model_len": request.max_model_len}
+    return WorkloadShape(
+        tp=workload.tp,
+        ep=workload.ep,
+        conc=workload.conc,
+        precision=workload.precision,
+        benchmark_mode="agentx" if workload.agentx else "synthetic",
+        **lengths,
+        **context,
+    )
 
 
 def attempt_timeout_sec(workload: Workload) -> int:
@@ -386,6 +404,7 @@ def _canonical(out_dir: Path, workload: Workload, host: MeasurementHost, frozen:
             gpu_type=workload.gpu_type,
             inferencex_path=host.inferencex.path,
             frozen_base=frozen,
+            shape=workload_shape(workload),
         )
     except PointError as exc:
         raise PeersUnavailable(f"the canonical measurement cannot be taken: {exc}") from exc
@@ -463,7 +482,7 @@ def local_peers(host: MeasurementHost, sessions: SpecialistSessions, setup: Peer
     runner = ReproRunner(toolbox, gate_blackboard, toolbox)
     fixes = FixChecking(runner, setup.critic, setup.blobs, _specialist_role(workload))
     judging = Judging(gate, toolbox, rule, setup.blobs, fixes)
-    runtime = _specialist_runtime(workload, runtime_blackboard, judging, built.factory)
+    runtime = SpecialistRuntime(runtime_blackboard, judging, built.factory, pacing=_RUNTIME_PACING)
     mcp.start()
     gate_service = GateService(gate_blackboard, toolbox, rule, toolbox)
     regression = RegressionSet(gate_blackboard, runner, repo, pool=session_cases(host.image.digest, gate_blackboard))
@@ -480,20 +499,6 @@ def local_peers(host: MeasurementHost, sessions: SpecialistSessions, setup: Peer
         isolation,
         built.dossier_pass,
         leases,
-    )
-
-
-def _specialist_runtime(
-    workload: Workload, blackboards: Callable[[str], LocalBlackboard], judging: Judging, sessions: SessionFactory
-) -> SpecialistRuntime:
-    """The specialists' runtime, which deals the directions of a server built as ``workload``'s framework is."""
-
-    return SpecialistRuntime(
-        blackboards,
-        judging,
-        sessions,
-        pacing=RuntimePacing(claim_ttl_seconds=CLAIM_TTL_SECONDS),
-        directions=session_directions(_checkout_built((workload.framework,)), workload.kind),
     )
 
 
@@ -581,9 +586,27 @@ def _toolbox(
     if workload.kind is WorkloadKind.AGENTX:
         checkpoint = CheckpointReferences(setup.agentx_early_stop, workload.agentx_objective, blackboard)
     acceptance = AcceptanceSetup(
-        repo, planner, image.digest, workload_kind=workload.kind, explore_accuracy=False, checkpoint=checkpoint
+        repo,
+        planner,
+        image.digest,
+        workload_kind=workload.kind,
+        explore_accuracy=False,
+        checkpoint=checkpoint,
+        golden=_golden_lookup(layout.toolbox, workload),
     )
     return host.backend.toolbox(setup, blackboard, acceptance, spec)
+
+
+def _golden_lookup(toolbox_dir: Path, workload: Workload) -> GoldenLookup | None:
+    """How acceptance reads the golden acceptance of a draft a candidate turns on: from the staged InferenceX, for the
+    model of the base launch frozen in ``toolbox_dir``; ``None`` for an AgentX workload and for one that sends a
+    prompt dataset, whose prompts are real."""
+
+    from hyperloom.orchestrator.actions.executors import session_golden_lookup
+
+    if workload.inferencex is None or workload.inferencex.dataset:
+        return None
+    return session_golden_lookup(toolbox_dir, workload.framework)
 
 
 def _specialist_briefs(setup: PeerSetup, repo: GitExperimentRepo) -> SessionBriefs:
@@ -662,8 +685,8 @@ def render_nodes() -> int:
 
 
 def machine_cards() -> tuple[int, ...]:
-    """The cards of this machine the session may use: the absolute ids the first visible-device mask set names, or,
-    when none is set, as many as ``rocm-smi`` shows from card 0; none when neither shows any. Raises
+    """The cards of this machine the session may use: the absolute ids its visible-device masks leave it
+    (:func:`~hyperloom_common.visible_devices.effective_devices`), or, when none is set, as many as ``rocm-smi`` shows from card 0; none when neither shows any. Raises
     :class:`PeersUnavailable` when ``rocm-smi`` shows more cards than this machine holds render nodes
     (:func:`render_nodes`): in a container given some of a node's cards it shows them all, and a test leased one it
     was not given could not open it.
@@ -673,12 +696,11 @@ def machine_cards() -> tuple[int, ...]:
     whole-machine pool by the same rule (``hyperloom.orchestrator.bus.gpu_pool``), which the scheduler does not load.
     """
 
-    from hyperloom.common.visible_devices import COUNTING_VISIBLE_DEVICE_VARS, detect_gpu_count, parse_device_list
+    from hyperloom_common.visible_devices import detect_gpu_count, effective_devices, parse_device_list
 
-    for name in COUNTING_VISIBLE_DEVICE_VARS:
-        mask = os.environ.get(name)
-        if mask is not None:
-            return tuple(parse_device_list(mask))
+    devices = effective_devices(os.environ)
+    if devices is not None:
+        return tuple(parse_device_list(devices))
     shown, nodes = detect_gpu_count(), render_nodes()
     if shown > nodes:
         raise PeersUnavailable(
@@ -735,7 +757,7 @@ def specialist_model(env: Mapping[str, str]) -> str:
     """The model every specialist of a session runs on: the one ``env`` names for the backend its specialists run
     (:func:`specialist_command`); raises ValueError as that does."""
 
-    return resolve_forge_llm_model(resolve_agent_backend(env), env={**env, **provider_model_defaults(env)})
+    return resolve_forge_llm_model(resolve_agent_backend(env), env=env)
 
 
 def specialist_command(env: Mapping[str, str]) -> AgentCommand:
@@ -1123,5 +1145,6 @@ __all__ = [
     "specialist_model",
     "specialist_recall",
     "workload_environment",
+    "workload_shape",
     "workload_rule",
 ]

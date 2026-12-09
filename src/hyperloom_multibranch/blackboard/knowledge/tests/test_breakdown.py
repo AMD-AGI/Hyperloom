@@ -117,7 +117,7 @@ def test_a_hosted_run_adds_the_session_block_and_its_records_under_the_names_the
     hosted = {
         "CLAW_SESSION_ID": "claw-7",
         "HYPERLOOM_CODE_REVISION": "not-this-one",
-        "HYPERLOOM_IMAGE": "rocm/sglang:x",
+        "HYPERLOOM_ACTIVE_IMAGE_REF": "rocm/sglang:x",
     }
     sandbox = {"request_id": "r1", "sandbox_id": "sb-1", "node_name": "node-1", "same_node": True}
     (tmp_path / "hosted").mkdir()

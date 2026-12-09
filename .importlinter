@@ -76,7 +76,6 @@ ignore_imports =
     hyperloom.inference_optimizer.cli.executors -> hyperloom.orchestrator.specialists.mcp_config
     hyperloom.inference_optimizer.cli.executors -> hyperloom.orchestrator.specialists.runner
     hyperloom.inference_optimizer.cli.executors -> hyperloom.orchestrator.specialists.subprocess_
-    hyperloom.inference_optimizer.cli.kb -> hyperloom.orchestrator.knowledge.config
     hyperloom.inference_optimizer.cli.kb -> hyperloom.orchestrator.knowledge.knowledge_plane
     hyperloom.inference_optimizer.cli.kb -> hyperloom.orchestrator.knowledge.recipe_kb
     hyperloom.inference_optimizer.cli.kb -> hyperloom.orchestrator.knowledge.recipe_kb_t0
@@ -349,6 +348,7 @@ forbidden_modules =
     inference_suite.eval
     inference_suite.framework_probe
     inference_suite.framework_version
+    inference_suite.golden_lookup
     inference_suite.load
     inference_suite.multinode.cli
     inference_suite.multinode.commands
@@ -393,7 +393,7 @@ layers =
     inference_suite.load | inference_suite.eval | inference_suite.profile
     inference_suite.runtime
     inference_suite.telemetry
-    inference_suite.compose
+    inference_suite.compose | inference_suite.golden_lookup
     inference_suite.recipe | inference_suite.parser_check | inference_suite.framework_version
     inference_suite.framework_probe | inference_suite.staging
     inference_suite.client_env
@@ -441,7 +441,6 @@ ignore_imports =
     hyperloom.inference_optimizer.cli.executors -> hyperloom.orchestrator.specialists.mcp_config
     hyperloom.inference_optimizer.cli.executors -> hyperloom.orchestrator.specialists.runner
     hyperloom.inference_optimizer.cli.executors -> hyperloom.orchestrator.specialists.subprocess_
-    hyperloom.inference_optimizer.cli.kb -> hyperloom.orchestrator.knowledge.config
     hyperloom.inference_optimizer.cli.kb -> hyperloom.orchestrator.knowledge.knowledge_plane
     hyperloom.inference_optimizer.cli.kb -> hyperloom.orchestrator.knowledge.recipe_kb
     hyperloom.inference_optimizer.cli.kb -> hyperloom.orchestrator.knowledge.recipe_kb_t0

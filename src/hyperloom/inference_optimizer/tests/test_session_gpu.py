@@ -13,7 +13,7 @@ import pytest
 
 from hyperloom_common import gpu_card
 from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV
-from hyperloom.common.visible_devices import VISIBLE_DEVICE_VARS
+from hyperloom_common.visible_devices import VISIBLE_DEVICE_VARS
 from hyperloom.inference_optimizer import cli
 from hyperloom.inference_optimizer.cli import launch_shape, session_resume
 from hyperloom.inference_optimizer.cli.benchmark_config import configure_benchmark
@@ -29,7 +29,6 @@ def isolated_env(monkeypatch):
         "FRAMEWORK",
         "FRAMEWORK_VERSION",
         "GPU_TYPE",
-        "TARGET_GPU_TYPE",
         "MODEL_PATH",
         "TP",
         "EP",
@@ -60,8 +59,7 @@ def _seed(tmp_path, monkeypatch, *flags: str) -> list:
     args = _build_parser().parse_args(["optimize", "--model", "/model", *flags])
     configure_benchmark(args)
     launch_shape._resolve_run_topology(args)
-    for name in ("_enforce_expected_framework", "_apply_operator_supplied_paths"):
-        monkeypatch.setattr(cli, name, lambda *a, **kw: None)
+    monkeypatch.setattr(cli, "_apply_operator_supplied_paths", lambda *a, **kw: None)
     monkeypatch.setattr(cli, "resolve_framework_version", lambda args: "test-version")
     monkeypatch.setattr(cli, "make_session_dir", lambda **kw: tmp_path)
     monkeypatch.setattr(cli, "_acquire_session_lock_or_exit", lambda path: None)
@@ -89,7 +87,7 @@ def test_a_fresh_session_publishes_its_card_before_the_quantization_prelude(tmp_
 
     assert _seed(tmp_path, monkeypatch, "--framework", "vllm") == [MI355X_CARD]
     assert gpu_card.session_card() == MI355X_CARD
-    assert os.environ["GPU_TYPE"] == os.environ["TARGET_GPU_TYPE"] == "mi355x"
+    assert os.environ["GPU_TYPE"] == "mi355x"
 
 
 def test_any_name_is_accepted_as_the_gpu_type():
@@ -104,14 +102,14 @@ def test_the_cards_own_name_wins_over_a_given_gpu_type_and_says_so(monkeypatch, 
 
     cli._resolve_target_gpu(args, nodes=1)
 
-    assert args.gpu_type == os.environ["GPU_TYPE"] == os.environ["TARGET_GPU_TYPE"] == "mi355x"
+    assert args.gpu_type == os.environ["GPU_TYPE"] == "mi355x"
     warning = capsys.readouterr().err
     assert warning.startswith("WARN:") and "'mi350x'" in warning and "using 'mi355x'" in warning
 
 
 def test_without_a_readable_card_the_flag_then_the_environment_names_the_gpu_type(monkeypatch):
-    monkeypatch.setenv("TARGET_GPU_TYPE", "MI350X")
-    monkeypatch.setenv("GPU_TYPE", "mi300x")
+    monkeypatch.setenv("TARGET_GPU_TYPE", "mi300x")
+    monkeypatch.setenv("GPU_TYPE", "MI350X")
 
     cli._resolve_target_gpu(args := _args(), nodes=1)
     assert args.gpu_type == "mi350x"
@@ -172,6 +170,16 @@ def test_a_mask_naming_a_card_the_machine_does_not_have_exits_two(monkeypatch, c
 
     assert exc.value.code == 2
     assert f"the visible-device mask {mask!r} names a GPU this machine does not have" in capsys.readouterr().err
+
+
+def test_a_blank_mask_leaves_the_session_no_card(monkeypatch, capsys):
+    _host(monkeypatch, MI325X_CARD, MI355X_CARD)
+    monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "")
+
+    cli._resolve_target_gpu(_args("--gpu-type", "mi355x"), nodes=1)
+
+    assert gpu_card.session_card() is None
+    assert "the device masks leave this process no GPU" in capsys.readouterr().out
 
 
 def test_a_card_without_a_model_designation_takes_the_given_name_else_its_arch(monkeypatch, capsys):

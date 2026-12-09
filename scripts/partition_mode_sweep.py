@@ -104,6 +104,7 @@ import yaml  # noqa: E402
 from hyperloom_common import gpu_card  # noqa: E402
 from hyperloom_common.coerce import to_float  # noqa: E402
 from hyperloom_common.jsonio import read_json_strict  # noqa: E402
+from hyperloom_common.visible_devices import pin_cards  # noqa: E402
 from hyperloom.common.round_measurement import round_measurement  # noqa: E402
 from hyperloom.common.gpu_partition import (  # noqa: E402
     MODE_PARTITION_COUNTS,
@@ -648,9 +649,7 @@ def partition_env(
 ) -> dict[str, str]:
     """Environment for one partition's benchmark process."""
     env = dict(base)
-    env["ROCR_VISIBLE_DEVICES"] = str(device)
-    env.pop("HIP_VISIBLE_DEVICES", None)
-    env.pop("CUDA_VISIBLE_DEVICES", None)
+    pin_cards(env, [device])
     env[PARTITION_MODE_ENV] = layout.mode
     env[PARTITION_COUNT_ENV] = str(layout.partitions)
     env[PARTITION_CU_ENV] = str(layout.cu_per_partition)

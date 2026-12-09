@@ -37,7 +37,7 @@ from collections.abc import Iterator, Mapping, MutableMapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 
-from hyperloom.common.provenance import detect_gfx_arch
+from hyperloom_common.gpu_card import GFX_ARCH_ENV, session_gfx
 from hyperloom.contracts.recipe import PATCH_ROOT, ComponentPatches, PatchRef
 from hyperloom.inference_optimizer import framework_registry
 from hyperloom.inference_optimizer.framework_paths import GENERIC_FRAMEWORK_ROOT_ENV
@@ -380,10 +380,10 @@ def _image_digest(environ: Mapping[str, str]) -> str:
 
 
 def _gfx_arch(environ: Mapping[str, str]) -> str:
-    gfx = detect_gfx_arch(environ)
+    gfx = session_gfx(environ)
     if not gfx:
         raise NativeBuildsRefused(
-            "a native build needs the GPU architecture, and the session read no card: set HYPERLOOM_GFX_ARCH"
+            f"a native build needs the GPU architecture, and the session read no card: set {GFX_ARCH_ENV}"
         )
     return gfx
 

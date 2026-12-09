@@ -22,7 +22,6 @@ from inference_suite.contracts import RunLayout
 from inference_suite.server_log import death_excerpt
 
 from hyperloom.common.deadline import Deadline
-from hyperloom_common.env import env_flag
 from hyperloom.common.env_safety import redact_secret_values
 
 from ....state import failure_evidence
@@ -75,10 +74,11 @@ from ._grid_base import (
     runnable_moe_backend_args,
     variant_slot,
 )
-from hyperloom.inference_optimizer.framework_registry import server_args_env_name
+from hyperloom.inference_optimizer.framework_registry import server_args_env_name, session_framework
 from hyperloom.inference_optimizer.grid_server_args import (
     compose_server_args,
     dedupe_extra_server_args,
+    refuse_harness_flag_change,
 )
 from ._capability_probe import unsupported_capability_reason
 from ._grid_inputs import _resolve_session_dir
@@ -116,8 +116,9 @@ _BENCHMARK_CAP_ERROR = "benchmark_cap_error"
 
 
 def _run_grid_warmup_enabled() -> bool:
-    """Whether ``run_grid`` should discard a cold warmup round when possible; a point measured once never has one."""
-    return env_flag("INFERENCE_OPTIMIZER_RUN_GRID_WARMUP", default=not os.environ.get("PYTEST_CURRENT_TEST"))
+    """Whether ``run_grid`` should discard a cold warmup round when possible (always, outside pytest); a point measured
+    once never has one."""
+    return not os.environ.get("PYTEST_CURRENT_TEST")
 
 
 @dataclass(frozen=True)
@@ -216,9 +217,9 @@ def _multi_node_warmup_rounds(variant_expected_sec: Any) -> int:
     """The extra warmup pass a multi-node variant costs, counted only where rounds are budgeted at all."""
     if variant_expected_sec is None:
         return 0
-    from .._multi_node_env import is_multi_node, mn_bench_warmup_enabled
+    from .._multi_node_env import is_multi_node
 
-    return 1 if (is_multi_node() and mn_bench_warmup_enabled()) else 0
+    return 1 if is_multi_node() else 0
 
 
 class _GridRun(NamedTuple):
@@ -568,13 +569,9 @@ async def _restart_multi_node_server(run: _GridRun, at: _VariantSlot, rounds: _V
 
     unset_envs = [str(k) for k in getattr(at.variant, "unset_envs", []) or [] if str(k).strip()]
     try:
-        # PD knobs auto-resolved from $PD_* env; PD config stays constant across variants within one run.
+        # PD knobs and TP / EP resolve from the multi-node state; they stay constant across the variants of a run.
         await restart_server_for_round(
-            RoundServer(
-                rounds.mn_effective_args,
-                model_path=run.recipe.target.model_path,
-                ep=int(os.environ.get("EP") or 0) or None,
-            ),
+            RoundServer(rounds.mn_effective_args, model_path=run.recipe.target.model_path),
             extra_env=round_server_env(at.variant.extra_envs, unset_envs),
             unset_env=unset_envs,
         )
@@ -585,9 +582,9 @@ async def _restart_multi_node_server(run: _GridRun, at: _VariantSlot, rounds: _V
 
 async def _run_multi_node_warmup(run: _GridRun, at: _VariantSlot, rounds: _VariantRounds) -> None:
     """Run and discard one client pass against the just-restarted, persistent remote server."""
-    from .._multi_node_env import is_multi_node, mn_bench_warmup_enabled
+    from .._multi_node_env import is_multi_node
 
-    if not is_multi_node() or not mn_bench_warmup_enabled():
+    if not is_multi_node():
         return
     warm_slot = at.path / MN_WARMUP_DIR
     started_unix = time.time()
@@ -861,7 +858,7 @@ def _attach_grid_launch_evidence(
             actual_log = _existing_log_path(Path(ready_server_log))
         result.server_log_path = actual_log
         evidence = build_launch_evidence(
-            RequestedLaunch(config_path, os.environ.get("FRAMEWORK", "")),
+            RequestedLaunch(config_path, session_framework()),
             actual_server_log=actual_log,
             slot=slot,
             caller_reused_ready_server=caller_reused_ready_server,
@@ -946,6 +943,8 @@ def _build_variant_yaml(
     if _rt_override := getattr(variant, "runtime_override", None):
         apply_runtime_override(envs, _rt_override)
     refuse_unpinned_speculative_change(base_args, base_envs, combined, envs)
+    # The carrier as the server will read it: deduped at composition, then a variant's own env layer may replace it.
+    refuse_harness_flag_change(dedupe_extra_server_args(base_args), envs.get(extra_args_env, ""))
     # ``envs`` is the launch's environment, TP included; the AgentX branch meets it in ``materialize_variant``.
     speculative_capability.refuse_unrunnable_speculative_stack(combined, bench, envs=envs, model_path=target.model_path)
 

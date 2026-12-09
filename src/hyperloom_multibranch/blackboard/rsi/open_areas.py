@@ -11,7 +11,7 @@ the integration head as it stands were focused on and stopped without a commit, 
 branch focused on them gave up on at that head, its give-up quoting an EXHAUSTED record that finds no ceiling above the
 bar or every idea tested or claimed there; a commit of the integration head's recipe counts as that head. A branch whose
 specialist gave up after crashes before any test of it was judged explored nothing of its op and counts only toward
-twice the limit. A record alone is about one of the session's directions, not the op, and spends nothing, nor does one
+twice the limit. A record alone spends nothing, nor does one
 that waits on a tool or a capability, nor one of a branch the judge or the session's end stopped: only a give-up quoting
 it does. A spent op
 opens again once the integration head moves, and an op of a direction of the map once its agent branch stops. With too

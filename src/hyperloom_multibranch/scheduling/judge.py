@@ -117,10 +117,11 @@ _STOP_ONLY_HOLDS = ENVELOPE_HOLDS | {HoldReason.DEV_WAIT}
 
 @dataclass(frozen=True)
 class JudgeView:
-    """What the judge sees; ``opening`` is true only for the call that sizes the opening batch, which opens at least
-    as many branches as tests can run at once, less the specialist branches open already.
+    """What the judge sees; ``opening`` is true only for the call that sizes the opening batch, which fills
+    ``free_slots`` while EXPLORE has time for a new branch (:func:`cap_decision`).
 
-    ``free_slots`` is the roster's own count of branches that may still be opened; ``pending`` are the shares, forks
+    ``free_slots`` is the roster's own count of branches that may still be opened, the slots a mapping branch holds
+    for its shares left out; ``pending`` are the shares, forks
     and repairs the fork desk queued for a slot: shares first, then forks and repairs oldest first; ``history`` is
     the blackboard's
     digest of similar archived sessions, empty when the archive holds none. ``widening`` says whether a branch
@@ -145,8 +146,6 @@ class JudgeView:
     ``open_areas`` says where a new branch could open and ``playbook`` is the scheduling playbook the session
     plays, as the RSI renders them; both are empty for a session that reads no archive. ``agent_map`` is the agent map
     as :func:`~hyperloom_multibranch.scheduling.agent_map.render_map` gives it, empty for a session with none.
-    ``undealt`` names the session's directions no branch has held yet that branches opened now with no focus would be
-    dealt, none while the scheduler would open no such branch; :func:`coverage_floor` opens a branch for each.
     ``workload`` is the session's workload, whose kind picks the system prompt (:func:`system_prompt`).
     """
 
@@ -183,7 +182,6 @@ class JudgeView:
     open_areas: str = ""
     playbook: str = ""
     agent_map: str = ""
-    undealt: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -342,12 +340,9 @@ class JudgeDecision:
 
     ``focus`` is the op the judge names for each branch opened now, in the order they open; ``""`` and a branch past its end leave the
     branch to the default focus. ``held`` names the branches whose stop or lower K was refused, once each.
-    ``unfocused`` is how many of the branches opened now, the first ones, open with no focus for the directions no
-    branch has held (:func:`coverage_floor`); ``focus`` is for the branches after them.
     """
 
     open_count: int = 0
-    unfocused: int = 0
     focus: tuple[str, ...] = ()
     k: tuple[KOrder, ...] = ()
     stop: tuple[StopOrder, ...] = ()
@@ -482,7 +477,6 @@ def render_prompt(view: JudgeView) -> str:
         "cold_start": _cold_start(view.widening),
         "idle_test_slots": view.widening.idle_test_slots,
         "queued_tests": view.widening.queued_tests,
-        "undealt_directions": list(view.undealt),
         "pending": [_pending_row(pending, view.now) for pending in view.pending],
         "session_remaining_seconds": round(view.session_remaining_seconds),
         "integration": {
@@ -581,26 +575,17 @@ def parse_decision(reply: str) -> JudgeDecision | None:
         return None
 
 
-def coverage_floor(view: JudgeView) -> int:
-    """How many branches open at this call with no focus whatever the judge answers: one for each direction no branch
-    has held, within the free slots, while a branch opened now still has the time to show a trend."""
-
-    if view.explore_remaining_seconds < view.widening.min_useful_seconds:
-        return 0
-    return min(view.free_slots, len(view.undealt))
-
-
 def cap_decision(decision: JudgeDecision, view: JudgeView) -> JudgeDecision:
     """``decision`` cut to the caps and to the live branches; applying it twice changes nothing more.
 
     Orders naming an unknown or stopped branch are dropped, the integration branch cannot be stopped, a branch being
     stopped gets no K order, and a later order for the same branch replaces an earlier one. The opening call opens
-    at least as many branches as tests can run at once (``max_parallel_tests``, within ``max_branches``), less the
-    specialist branches open already, so no card waits for the one branch's next test; every call opens at least the
-    :func:`coverage_floor`, those branches first and with no focus, and no call opens more than
-    ``max_branches``. The free slots are not a cut here: they are read before the stops free theirs, and the branches that find no slot
-    are cut as they open. The held branches are not a cut here either: :func:`hold_decision` cuts them as the
-    decision is applied.
+    at least the free slots (``view.free_slots``), so the session starts on every slot it can open a branch in; with
+    less of EXPLORE left than a new branch needs, at least as many as tests can run at once (``max_parallel_tests``,
+    within ``max_branches``), less the specialist branches open already, so no card waits for the one branch's next
+    test. A later call opens what the judge asks, and no call opens more than ``max_branches``. The free slots are
+    never a cut here, as a stop in the same answer frees one more: the branches that find no slot are cut as they
+    open. The held branches are not a cut here either: :func:`hold_decision` cuts them as the decision is applied.
     """
 
     live = {entry.branch: entry for entry in view.roster if entry.stop is None}
@@ -614,14 +599,17 @@ def cap_decision(decision: JudgeDecision, view: JudgeView) -> JudgeDecision:
         for order in decision.k
         if order.branch in live and order.branch not in asked
     }
-    wide = min(view.caps.max_branches, view.caps.max_parallel_tests)
-    floor = max(wide - open_specialists(view.roster), 0) if view.opening else 0
-    unfocused = coverage_floor(view)
-    opened = min(max(decision.open_count, floor, unfocused), view.caps.max_branches)
+    if not view.opening:
+        floor = 0
+    elif view.explore_remaining_seconds >= view.widening.min_useful_seconds:
+        floor = view.free_slots
+    else:
+        wide = min(view.caps.max_branches, view.caps.max_parallel_tests)
+        floor = max(wide - open_specialists(view.roster), 0)
+    opened = min(max(decision.open_count, floor), view.caps.max_branches)
     return JudgeDecision(
         open_count=opened,
-        unfocused=unfocused,
-        focus=decision.focus[: opened - unfocused],
+        focus=decision.focus[:opened],
         k=tuple(ks.values()),
         stop=tuple(asked.values()),
         session_stop=decision.session_stop,
@@ -699,7 +687,6 @@ __all__ = [
     "QueuedIntent",
     "StopOrder",
     "cap_decision",
-    "coverage_floor",
     "dev_wait_holds",
     "envelope_holds",
     "parse_decision",

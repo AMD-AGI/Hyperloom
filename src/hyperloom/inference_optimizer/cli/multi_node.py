@@ -14,7 +14,7 @@ from typing import Any, NoReturn, TypeVar
 
 from inference_suite.contracts.base_launch import BaseLaunch, LaunchQuery
 
-from ..multi_node import TopologyHandoffError, topology_file_overlay
+from ..multi_node import PD_TOPOLOGY_KEYS, TopologyHandoffError, topology_file_overlay
 
 _T = TypeVar("_T")
 
@@ -71,7 +71,6 @@ def _resolve_mn_backend(args: argparse.Namespace) -> str:
         (getattr(args, "mn_backend", None) or "").strip()
         or from_file
         or os.environ.get("INFERENCE_OPTIMIZER_MN_BACKEND", "").strip()
-        or os.environ.get("MN_BACKEND", "").strip()
         or (node_list_backend(nodes) if (nodes := _hand_off_node_list()) is not None else "rayjob")
     ).lower()
     choices = ("rayjob", *SSH_BACKENDS)
@@ -108,7 +107,7 @@ def freeze_pd_session_launch(
     nodes = _hand_off_node_list()
     if nodes is None:
         _exit_refused(f"--mn-backend {_resolve_mn_backend(args)} needs the HYPERLOOM_MN_NODE_LIST hand-off")
-    pd_mode = (os.environ.get("PD_MODE", "") or "aggregated").strip().lower()
+    pd_mode = str(getattr(args, "pd_mode", None) or "aggregated").lower()
     if pd_mode != nodes.mode.value:
         _exit_refused(
             f"the handed-over cluster is {nodes.mode.value}, the session {pd_mode}; pass --pd-mode {nodes.mode.value}"
@@ -123,7 +122,7 @@ def freeze_pd_session_launch(
     base = client_base(launch, session)
     write_base_launch(session_dir, base)
     args.tp, args.ep = base.topology.tp, base.topology.ep
-    os.environ["TP"], os.environ["EP"] = str(base.topology.tp), str(base.topology.ep)
+    os.environ["TP"] = str(base.topology.tp)
     return base
 
 
@@ -154,12 +153,12 @@ def _bind_pd_launch(ext_state: dict[str, Any], session_dir: Path) -> None:
 
     from ..multi_node._internal.external_state import load_multi_node_state
     from ..multi_node.pd_session import PD_DIGEST_KEY, PdSessionError, bind_launch
-    from ..session.paths import mn_profile_trace_root, mn_provisioned_trace_dir
+    from ..session.paths import mn_profile_trace_root
 
     frozen = str(load_multi_node_state().get(PD_DIGEST_KEY) or "")
-    root = mn_provisioned_trace_dir() or str(mn_profile_trace_root())
+    root = mn_profile_trace_root()
     try:
-        reason = bind_launch(ext_state, session_dir / RECORD_NAME, frozen, Path(root))
+        reason = bind_launch(ext_state, session_dir / RECORD_NAME, frozen, root)
     except PdSessionError as exc:
         _exit_refused(str(exc))
     if reason:
@@ -195,7 +194,9 @@ def _prepare_multi_node_state(args: argparse.Namespace, session_dir: Path) -> No
         )
         sys.exit(2)
 
-    ext_state = build_external_state_from_env()
+    ext_state = build_external_state_from_env(
+        {key: value for key in PD_TOPOLOGY_KEYS if (value := getattr(args, key, None))}
+    )
     ext_state["backend"] = _resolve_mn_backend(args)
     _reject_unusable_backend(ext_state)
     if is_pd_state(ext_state):
@@ -205,7 +206,6 @@ def _prepare_multi_node_state(args: argparse.Namespace, session_dir: Path) -> No
     except OSError as exc:
         print(f"ERROR: cannot write multi-node state: {exc}", file=sys.stderr)
         sys.exit(2)
-    os.environ["BENCHMARK_BASE_URL"] = ext_state["service_url"]
     # Report server *control*, not SSH specifically: rayjob restarts through the Ray dashboard with no SSH at all, so
     # keying this on SSH labelled a fully controllable rayjob cluster "benchmark-only" and gave the genuinely
     # uncontrollable one the same words -- exactly backwards on the one line an operator reads to find out whether the
