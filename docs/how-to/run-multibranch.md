@@ -292,9 +292,21 @@ the profile and the root commit are the ones the first PRELUDE recorded.
   logs the old and the new id when it changes; a leg given none keeps the recorded id. The manifest is the one record
   of the id: the toolbox's `state.json` and `retest_view.json` do not carry it.
 - **Deadline:** the session's deadline moves by its downtime, the time between the last decision the earlier run
-  recorded and the resume. The new deadline is written to the manifest and recorded as a `resume` phase in
-  `MB-decisions.jsonl` with `ended`, `downtime_seconds` and `deadline`. GPU hours are not given back: the session
-  reads what it spent, before the stop included, from its blackboard.
+  recorded and the resume, and by `--extend-hours N` when it is given: N more hours, a positive number. The new
+  deadline is written to the manifest and recorded as a `resume` phase in `MB-decisions.jsonl` with `ended`,
+  `downtime_seconds`, `extended_seconds` (0 without `--extend-hours`) and `deadline`. A later resume starts from the
+  deadline the manifest then holds, so the hours of several resumes add up. `settings.max_hours` in the manifest
+  stays what the session was started with: the frontier policy and the budget the RSI archive records still follow
+  it, and the time the session has is `deadline` less `started_at`. GPU hours and LLM dollars are not given back: the
+  session reads what it spent, before the stop included, from its blackboard, and `--extend-hours` extends neither
+  `--max-gpu-hours` nor `--max-llm-usd`.
+- **Time left:** the resume logs one line with the deadline it had, the downtime and the extension that moved it, the
+  new deadline and the time that leaves. Without `--extend-hours` a resume has only what the session had left when it
+  stopped, and a WARNING says what that costs: with no more than FINAL keeps for its validation (the longest root
+  test and the CLOSE grace) the leg has no EXPLORE and goes straight to FINAL, and once the deadline has passed, as
+  for a session that ended `time_exhausted` before FINAL, the leg ends at once as `time_exhausted` again with no
+  FINAL. Give `--extend-hours`, or finish the session with `final-only`. The resumed leg starts on the integration
+  head with fresh branches, so the hours buy new exploration, not a continuation of the branches that were open.
 - **Hosted:** a session measured in a grant's sandboxes is resumed by a restart of its hosted run, not by
   `run --resume`. Its budget counts from the original start, for `--max-hours` as for `--max-gpu-hours`: the deadline
   stays the one the first start set and the `resume` phase records it with the downtime. Such a resume is refused when
@@ -314,8 +326,10 @@ the profile and the root commit are the ones the first PRELUDE recorded.
   was written by another tree than this one (the package version and commit `MB-manifest.json` records),
   already chose in FINAL, failed in PRELUDE or recorded no baseline, was
   measured in a grant's sandboxes (`--measurement hosted`), was to stop once its map was made, or already spent the GPU
-  hours EXPLORE has under `--max-gpu-hours` (all of it less FINAL's share), which would send it straight to FINAL; or
-  any `run` option other than `-v` and `--launch-info-file` is given beside `--resume`.
+  hours EXPLORE has under `--max-gpu-hours` (all of it less FINAL's share), which would send it straight to FINAL;
+  `--extend-hours` is given to a session started with `--max-hours 0`, which has no time limit to extend, is not a
+  positive number, or is given without `--resume`; or any `run` option other than `--extend-hours`, `-v` and
+  `--launch-info-file` is given beside `--resume`.
 - **Busy (exit 3, nothing changed):** the session is still running, or another run over it holds its lock; see
   [Launcher contract](#launcher-contract).
 

@@ -109,8 +109,17 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _add_run_options(run: argparse.ArgumentParser) -> None:
-    resume = "Continue the session in SESSION_DIR, which ended before FINAL, on its own settings; no option but -v and --launch-info-file."
+    resume = (
+        "Continue the session in SESSION_DIR, which ended before FINAL, on its own settings; no other option but"
+        " --extend-hours, -v and --launch-info-file."
+    )
     run.add_argument("--resume", type=Path, metavar="SESSION_DIR", help=resume)
+    run.add_argument(
+        "--extend-hours",
+        type=_positive_hours,
+        metavar="N",
+        help="Beside --resume: move the session's deadline N hours later, on top of the time it was down.",
+    )
     _add_workload_options(run)
     _add_budget_options(run)
     _add_specialist_input_options(run)
@@ -713,6 +722,8 @@ def settings_from(
     ``tests_that_fit`` says how many tests of a TP run at once where the session measures, raising ValueError when one
     does not fit: this machine's cards for ``run``, the grant for ``hosted run``."""
 
+    if args.extend_hours is not None:
+        raise ValueError("--extend-hours extends the session --resume continues; it is given beside --resume only")
     missing = [f"--{name.replace('_', '-')}" for name in RUN_REQUIRED if getattr(args, name) is None]
     if missing:
         raise ValueError(f"the following arguments are required: {', '.join(missing)}")
@@ -799,6 +810,13 @@ def _positive_int(value: str) -> int:
     return number
 
 
+def _positive_hours(value: str) -> float:
+    hours = float(value)
+    if not (hours > 0 and math.isfinite(hours)):
+        raise argparse.ArgumentTypeError(f"expected a positive number of hours, got {value}")
+    return hours
+
+
 def _limit_errors(args: argparse.Namespace) -> list[str]:
     """What is wrong with the session's limits: its hours, GPU hours, LLM dollars, judge interval, agent minutes, dev
     sandboxes and boot budget."""
@@ -845,14 +863,18 @@ def _parallel_tests(args: argparse.Namespace, tests_that_fit: Callable[[int], in
 
 
 def refuse_options_beside_resume(args: argparse.Namespace) -> None:
-    """Raise ValueError naming the options of ``run`` given beside ``--resume``, whose session's manifest sets them."""
+    """Raise ValueError naming the options of ``run`` given beside ``--resume``, whose session's manifest sets them;
+    ``--extend-hours`` and the launcher's options are the ones that may be."""
 
     defaults = argparse.ArgumentParser()
     _add_run_options(defaults)
     unset = vars(defaults.parse_args([]))
-    beside = ("resume", *LAUNCHER_OPTIONS)
+    beside = ("resume", "extend_hours", *LAUNCHER_OPTIONS)
     if given := [name for name, value in unset.items() if name not in beside and getattr(args, name) != value]:
-        raise ValueError(f"--resume takes no option but -v and --launch-info-file; given: {', '.join(given)}")
+        raise ValueError(
+            "--resume takes the session's own settings and no other option but --extend-hours, -v and"
+            f" --launch-info-file; given: {', '.join(given)}"
+        )
 
 
 __all__ = [
