@@ -151,7 +151,6 @@ from hyperloom_multibranch.specialist.agent_session import AgentCommand, AgentSe
 from hyperloom_multibranch.specialist.agent_sessions import LocalAgentSandboxes, RemoteAgentSandboxes
 from hyperloom_multibranch.specialist.backends.claude import PROMPT_CACHE_TTL_ENV
 from hyperloom_multibranch.specialist.dev_sandbox import DEV_DIR, DevLeases
-from hyperloom_multibranch.specialist.directions import CHECKOUT_DIRECTIONS, DIRECTIONS, direction_name
 from hyperloom_multibranch.specialist.remote_sandbox import RemoteAgentSandbox
 from hyperloom_multibranch.tests.fakes import RefusingCritic
 from hyperloom_multibranch.tests.staging_rig import verified_tool_cache
@@ -710,16 +709,13 @@ def test_a_server_built_from_its_checkout_refuses_the_peers_on_a_host_with_no_bu
     require_framework_package("llamacpp")
 
 
-@pytest.mark.parametrize(
-    ("framework", "dealt", "profiled"), [("llamacpp", CHECKOUT_DIRECTIONS, False), ("sglang", DIRECTIONS, True)]
-)
-def test_the_specialists_of_a_server_built_from_its_checkout_get_its_directions_test_outputs_and_no_profiler(
-    framework: str, dealt: tuple[str, ...], profiled: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(("framework", "profiled"), [("llamacpp", False), ("sglang", True)])
+def test_the_specialists_of_a_server_built_from_its_checkout_get_its_test_outputs_and_no_profiler(
+    framework: str, profiled: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     setup = _specialist_setup(tmp_path, monkeypatch, replace(WORKLOAD, framework=framework))
     role = " ".join(setup.role.split())
 
-    assert "; ".join(direction_name(direction) for direction in dealt) + "." in role
     assert setup.profiled is profiled
     assert ("This server runs under no profiler here" in role) is not profiled
     assert (str(tmp_path / "MB-toolbox") in role) is (framework == "llamacpp")

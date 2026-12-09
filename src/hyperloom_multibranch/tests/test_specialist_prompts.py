@@ -26,12 +26,6 @@ from hyperloom_multibranch.contracts.blackboard.records import BranchLogRecord, 
 from hyperloom_multibranch.contracts.blackboard.vocab import InboxKind
 from hyperloom_multibranch.rulegate.agentx import DECODE_SPEED_BELOW_ROOT, DECODE_SPEED_FLOOR_PCT, AgentXObjective
 from hyperloom_multibranch.specialist import prompts
-from hyperloom_multibranch.specialist.directions import (
-    CHECKOUT_DIRECTIONS,
-    DIRECTIONS,
-    SCRIPTABLE_DIRECTIONS,
-    session_directions,
-)
 from hyperloom_multibranch.contracts.blackboard.exhausted import EXHAUSTED_PREFIX, ExhaustedWhy
 from hyperloom_multibranch.contracts.sources import NativeTree, SourceRoot
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind
@@ -211,13 +205,14 @@ def test_an_inferencex_role_names_its_bar_and_defects_and_no_agentx_objective():
 
 
 def test_a_scriptable_role_names_what_its_script_makes_fixed_and_its_image_quality_gate():
-    role = " ".join(role_prompt(RoleWorkload(NAMED, WorkloadKind.SCRIPTABLE)).split())
+    told = role_prompt(RoleWorkload(NAMED, WorkloadKind.SCRIPTABLE))
+    role = " ".join(told.split())
 
     assert "graded on the images it makes per second" in role and "a change of any of them is refused" in role
     assert "options of the xDiT CLI, given after the script's own" in role
     assert "the image-quality gate" in role and "LPIPS at most 0.15, SSIM at least 0.85, MSE at most 0.006" in role
     assert "dropped_requests" not in role and "long_context_dropped" not in role
-    assert "; ".join(text.split(":")[0] for text in SCRIPTABLE_DIRECTIONS) in role
+    assert prompts._SCRIPTABLE_LEVERS in told
 
 
 @pytest.mark.parametrize("objective", list(AgentXObjective))
@@ -273,9 +268,7 @@ def test_the_role_says_a_branch_opened_on_a_focus_starts_from_that_operator():
     prompt = role_prompt(WORKLOAD)
 
     label = FOCUS_LINE.split(",")[0]
-    assert (
-        f'When the brief names a "{label}", start from that operator, within your direction if you have one' in prompt
-    )
+    assert f'When the brief names a "{label}", start from that operator' in prompt
 
 
 def test_the_role_says_how_to_record_a_direction_done_on_a_head_with_every_reason():
@@ -285,7 +278,6 @@ def test_the_role_says_how_to_record_a_direction_done_on_a_head_with_every_reaso
     assert all(why.value in prompt for why in ExhaustedWhy)
     assert "does not stop your branch" in prompt
     assert "at least one: a direction you have not tested is not done" in prompt
-    assert "direction (the name of the session's direction exactly as listed below" in prompt
 
 
 def test_the_role_tests_a_replayable_champion_on_the_head_before_other_directions():
@@ -342,16 +334,6 @@ def test_every_launch_shows_the_branch_s_direction_before_the_brief():
     assert "Your branch's direction" not in _launch(brief="leads: none", direction=" \n")
 
 
-def test_the_session_s_directions_are_distinct_and_lead_with_the_four_a_small_session_takes():
-    assert len(set(DIRECTIONS)) == len(DIRECTIONS) == 11
-    assert [text.split(":")[0] for text in DIRECTIONS[:4]] == [
-        "Fast path checks",
-        "GEMM tuning",
-        "Fusion",
-        "Server arguments and environment variables",
-    ]
-
-
 #: The options of the server the rule pack states, which a prompt repeats.
 _STATED_OPTIONS = server_options_named(
     " ".join((*NATIVE_SERVING["llamacpp"].values(), *NATIVE_AUX_MODEL_FLAGS["llamacpp"]))
@@ -362,28 +344,6 @@ def _handed_over(text: str) -> set[str]:
     """What ``text`` names that a specialist is to find: a prompt teaches the method and asks for evidence, and an
     option of the server, a word of a kernel knob or a pull request it named would be the answer handed over."""
     return (server_options_named(text) - _STATED_OPTIONS) | knob_words_named(text) | pull_requests_named(text)
-
-
-def test_the_directions_of_a_checkout_built_server_name_no_answer():
-    assert [_handed_over(text) for text in CHECKOUT_DIRECTIONS] == [set()] * len(CHECKOUT_DIRECTIONS)
-
-
-def test_the_directions_of_a_scriptable_script_are_distinct_and_name_no_answer():
-    assert len({text.split(":")[0] for text in SCRIPTABLE_DIRECTIONS}) == len(SCRIPTABLE_DIRECTIONS) == 5
-    assert [_handed_over(text) for text in SCRIPTABLE_DIRECTIONS] == [set()] * len(SCRIPTABLE_DIRECTIONS)
-
-
-@pytest.mark.parametrize(
-    ("kind", "checkouts", "dealt"),
-    [
-        (WorkloadKind.INFERENCEX, (), DIRECTIONS),
-        (WorkloadKind.AGENTX, ("vllm",), CHECKOUT_DIRECTIONS),
-        (WorkloadKind.SCRIPTABLE, (), SCRIPTABLE_DIRECTIONS),
-        (WorkloadKind.SCRIPTABLE, ("xdit",), SCRIPTABLE_DIRECTIONS),
-    ],
-)
-def test_a_session_deals_the_directions_of_its_workload_and_its_server(kind, checkouts, dealt):
-    assert session_directions(checkouts, kind) == dealt
 
 
 def test_each_prompt_is_versioned_by_its_own_text(monkeypatch):
@@ -410,7 +370,7 @@ def test_each_prompt_is_versioned_by_its_own_text(monkeypatch):
         ("_HOLDS", lambda holds: {**holds, "geak": holds["geak"] + " more"}, "specialist_role"),
         ("_INFERENCEX_GRADING", lambda grading: replace(grading, trade_off=", more"), "specialist_role"),
         ("_scriptable_grading", lambda grading: lambda: replace(grading(), trade_off=", more"), "specialist_role"),
-        ("SCRIPTABLE_DIRECTIONS", lambda texts: (*texts, "Another: one more."), "specialist_role"),
+        ("_SCRIPTABLE_LEVERS", lambda text: text + " One more rule.", "specialist_role"),
         ("_LEASE_WAKE", lambda text: text + " One more rule.", "specialist_launch"),
         ("_UNPROFILED", lambda text: text + " One more rule.", "specialist_role"),
         ("_CHECKOUT_REVIEW", lambda text: text + " One more rule.", "specialist_role"),
@@ -518,14 +478,14 @@ def test_the_role_tells_a_specialist_of_a_checkout_built_framework_which_trees_i
     assert "llamacpp's source" not in role_prompt(WORKLOAD)
 
 
-def test_what_a_specialist_of_a_checkout_built_server_is_told_names_no_answer(tmp_path):
+def test_what_a_specialist_of_a_checkout_built_server_or_a_scriptable_script_is_told_names_no_answer(tmp_path):
     server = RoleServer(checkouts=("llamacpp",), test_outputs=_inventory(tmp_path).parent, profiled=False)
     role = role_prompt(WORKLOAD, server=server)
 
     assert _handed_over(role) == set()
     assert not any(knob in role for knob in kernel_knobs())
-    assert "the settings branch sweeps" not in role
     assert _handed_over(prompts.nudge_message(profiled=False)) == set()
+    assert _handed_over(role_prompt(RoleWorkload(NAMED, WorkloadKind.SCRIPTABLE))) == set()
 
 
 #: The directory a test result's output_dir is relative to.

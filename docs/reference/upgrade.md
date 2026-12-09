@@ -91,6 +91,38 @@ Nothing else is compared, so these are not refused:
 * A `state.json` another tree wrote beside such a database loads with the keys
   this release does not know dropped.
 
+### Required: multi-branch specialists are dealt no session directions
+
+A multi-branch session no longer hands its branches a direction from a built-in
+list, and its scheduler no longer opens a branch for each direction no branch
+has held. `--specialist-prompt` is unchanged. Nothing inside Hyperloom reads
+what is removed; importing a removed name fails with `ImportError`, and passing
+or reading a removed attribute fails with `TypeError` or `AttributeError`.
+
+- `hyperloom_multibranch.specialist.directions` is gone, with `DIRECTIONS`,
+  `CHECKOUT_DIRECTIONS`, `SCRIPTABLE_DIRECTIONS`, `session_directions`,
+  `session_direction` and `direction_name`, and `SpecialistRuntime` no longer
+  takes `directions=`.
+- `hyperloom_multibranch.scheduling.judge.coverage_floor`, `JudgeView.undealt`,
+  `JudgeDecision.unfocused`, `SpecialistLifecycle.undealt_directions` and
+  `BranchTask.focus` are gone. The judge's state no longer carries
+  `undealt_directions`, and a judge row of `MB-scheduling/MB-decisions.jsonl`
+  no longer carries `detail.unfocused`.
+- An EXHAUSTED branch-log record no longer has a `direction` key:
+  `Exhausted.direction` is gone, and a record written with the key still
+  reads, the key ignored. `exhausted_records` is gone: use `latest_exhausted`.
+- While EXPLORE has time for a new branch, the opening batch fills every free
+  branch slot; before, it opened one branch for each built-in direction not
+  yet held, within the free slots (5 directions for a server built from its
+  checkout or a scriptable session, 11 for an installed framework), and never
+  fewer than tests run at once. A session with more slots than that and fewer
+  tests at once than slots starts more branches: `--max-branches 8` with
+  `--max-parallel-tests 2` on llama.cpp opened 5 and now opens 8. The default
+  4 branches on one test at a time opened 4 and still do. After the opening
+  batch a free slot is filled only when the judge asks for a branch: a judge
+  that answers `open: 0` leaves it empty, where before the scheduler also
+  refilled it while a built-in direction had not been held.
+
 ### Required: a kernel phase on a gfx1100 card needs a GEAK that names it
 
 With the kernel phase on, a start or resume on a gfx1100 card now exits with
