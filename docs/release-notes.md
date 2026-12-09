@@ -136,8 +136,9 @@ it.
 - **`kernelforge forge-loop --bench-repeat` times the rounds it records.** **Breaking:** above 1, a measurement whose
   driver does not print `bench_repeat: <n>` is refused (`REPEAT NOT CONFIRMED`); before, such a driver timed one round
   and the record said `<n>`. The reference driver template and `dist_harness.py` now run the rounds and print the line,
-  as the aiter all-reduce and assembly examples do. A driver prepared earlier needs `--repeat` or `--bench-repeat 1`.
-  See [Upgrade](reference/upgrade.md).
+  as the aiter all-reduce and assembly examples do; the other packaged examples need `--bench-repeat 1`, as does a
+  driver prepared earlier unless it is given `--repeat`. A bench now gets 300 s per round instead of 300 s for all of
+  them. See [Upgrade](reference/upgrade.md).
 - **Multi-node readiness, logs and traces have fixed places.** The twelve `HYPERLOOM_MN_*` readiness settings are not
   read (`HYPERLOOM_MN_HEALTH_WAIT_S` still sets the overall wait); a profile round's torch traces go to
   `<workspace>/profile-traces/` (`HYPERLOOM_MN_PROFILE_TRACE_DIR` is not read, and a standalone `restart-server` gives

@@ -627,6 +627,10 @@ them.
 * A driver prepared earlier keeps its own template code and its own copy of `dist_harness.py`. Give it `--repeat <n>`
   (time the whole suite `<n>` times in-process, print each case's `case_ms` once as the median of its rounds, and print
   `bench_repeat: <n>`), or run with `--bench-repeat 1`. A resumed campaign keeps the `bench_repeat` it started with.
+* Of the packaged examples, only the aiter all-reduce and the two assembly vector-add drivers take `--repeat`; run
+  the others with `--bench-repeat 1`.
+* A bench now has 300 s per round, so `--bench-repeat <n>` gives it `<n>` × 300 s; in 1.2.1 it had 300 s whatever
+  `<n>` was. The in-session gate's budget and how long a lane may hold its GPU grow with it.
 * `--bench-repeat 1`, the default, is unchanged: the driver gets no `--repeat` and no line is required.
 
 ### Required: the global Experience KB is removed
