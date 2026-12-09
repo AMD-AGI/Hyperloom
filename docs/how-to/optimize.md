@@ -292,8 +292,9 @@ that would have served your value:
   the runner's flags and the context flag's spellings are never read this way;
 - each kept step is read on its own, so a keep or a resume is refused when one
   step breaks a pin that a later step restores;
-- on vLLM and ATOM, a pinned context length whose round value cannot be read
-  from `MAX_MODEL_LEN` counts as changed.
+- on vLLM and ATOM, a replaced launch without the context flag runs at the
+  context length the session recorded; when it recorded none, a pinned
+  context length counts as changed.
 
 The pins are recorded in `state.json` and kept by `--resume-from`. Passing
 `--pin-server-args` on a resume pins anew from that leg's values, the context

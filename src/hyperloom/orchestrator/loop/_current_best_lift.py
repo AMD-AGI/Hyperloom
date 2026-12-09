@@ -18,7 +18,7 @@ from hyperloom.inference_optimizer.grid_server_args import (
     merge_cumulative_extra_server_args,
     strip_benchmark_harness_flags,
 )
-from hyperloom.inference_optimizer.pinned_change import LaunchChange, pin_break, round_context_length
+from hyperloom.inference_optimizer.pinned_change import LaunchChange, pin_break
 from hyperloom.inference_optimizer.session.optimization_journal import classify_change_kind, operation_kind_for
 from hyperloom.orchestrator.lever import lever_kind_for_task
 from inference_suite.contracts import FailedStep
@@ -325,7 +325,9 @@ class CurrentBestLiftMixin:
         if not pins:
             return None
         change = LaunchChange.of_kept({**bv, **_kept_args(launch)})
-        return pin_break(pins, Framework(self.shared_state.framework), change, round_context_length())
+        # The session's recorded context is the MAX_MODEL_LEN every round renders, whatever the shell exports.
+        context = self.shared_state.max_model_len or None
+        return pin_break(pins, Framework(self.shared_state.framework), change, context)
 
     def _refuses_graded_winner(self, task_kind: str, bv: Mapping[str, Any], graded: "GradedComparison") -> bool:
         from hyperloom.common.perf_metric import VERDICT_KEEP

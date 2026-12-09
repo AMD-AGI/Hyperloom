@@ -14,7 +14,6 @@ flag pinned unset, so it has nothing to add for one.
 
 from __future__ import annotations
 
-import os
 import shlex
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -122,12 +121,6 @@ class LaunchChange:
             return None
         envs = {str(name): str(value) for name, value in dict(evidence.get("requested_server_env") or {}).items()}
         return cls(tuple(compact_json_server_args(launched).split()), (), True, envs, frozenset())
-
-
-def round_context_length() -> int | None:
-    """The context length this leg's rounds launch with: ``$MAX_MODEL_LEN``, which the CLI exports for every leg;
-    ``None`` when it is unset."""
-    return optional_positive_int(os.environ.get(ENV_MAX_MODEL_LEN))
 
 
 def pin_break(pins: ServerPins, framework: Framework, change: LaunchChange, context_length: int | None) -> str | None:
@@ -240,4 +233,4 @@ def _context_env_break(pinned: Sequence[str], framework: Framework, change: Laun
     return None
 
 
-__all__ = ["LaunchChange", "ServerPins", "pin_break", "pinned_context", "round_context_length", "with_pins_served"]
+__all__ = ["LaunchChange", "ServerPins", "pin_break", "pinned_context", "with_pins_served"]
