@@ -208,6 +208,24 @@ def test_warmstart_baseline_defaults_to_single_shot(tmp_path):
     assert "--repeat" not in argv
 
 
+def test_a_bench_gets_one_round_limit_per_round(monkeypatch):
+    """The loop and the warm-start baseline give a bench of N rounds N times one round's limit."""
+    from kernelforge.workflows.forge_loop.iteration.iteration_types import IterationConfig
+    from kernelforge.workflows.forge_loop.memory import kb_warmstart as warmstart
+
+    limits = []
+
+    async def bench(_run, *, timeout_sec):
+        limits.append(timeout_sec)
+        return {"success": False}
+
+    monkeypatch.setattr(bench_module, "bench_wallclock", bench)
+    warmstart._bench_once("drv.py", bench_repeat=3)
+    loop = IterationConfig(kernel_file="kernel.py", driver_script="drv.py", bench_repeat=3)
+
+    assert limits == [loop.bench_timeout_sec] == [3 * bench_module.BENCH_ROUND_TIMEOUT_SEC]
+
+
 def _load_driver_module():
     """Import the all-reduce driver without its torch/torchrun dependencies."""
     import sys

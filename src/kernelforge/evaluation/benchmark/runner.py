@@ -89,6 +89,9 @@ SWEEP_ECHO = "sweep_const"
 # What a driver given `--repeat N` prints once it has timed its suite N times in-process: `bench_repeat: N`.
 REPEAT_ECHO = "bench_repeat"
 
+# How long one round of a driver's timed suite may run.
+BENCH_ROUND_TIMEOUT_SEC = 300
+
 # Marks a measurement as exploratory.
 EXPLORATORY_KIND = "exploratory"
 
@@ -120,6 +123,11 @@ class BenchRun:
     # Laid over this process's environment (less Hyperloom's own credentials) for the driver, for a workspace that
     # keeps its own build caches.
     env: Mapping[str, str] | None = None
+
+
+def bench_timeout_for(repeat: int) -> int:
+    """How long a bench may run: one round's limit for each of its ``repeat`` rounds."""
+    return BENCH_ROUND_TIMEOUT_SEC * repeat
 
 
 def bench_command(run: BenchRun) -> list[str]:
@@ -263,7 +271,7 @@ def aggregate_benchmark_measurements(measurements: list[dict]) -> dict:
     }
 
 
-async def measure_wallclock(run: BenchRun, *, measurements: int, timeout_sec: int = 300) -> dict:
+async def measure_wallclock(run: BenchRun, *, measurements: int, timeout_sec: int = BENCH_ROUND_TIMEOUT_SEC) -> dict:
     """Run independent benchmarks and aggregate their per-case medians."""
     results = []
     for _ in range(measurements):
@@ -418,7 +426,7 @@ def _aggregate_result(
 async def bench_wallclock(
     run: BenchRun,
     *,
-    timeout_sec: int = 300,
+    timeout_sec: int = BENCH_ROUND_TIMEOUT_SEC,
     on_result: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict:
     """Run a wall-clock benchmark with GPU synchronization."""
