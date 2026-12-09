@@ -11,8 +11,9 @@ the ``gpu_id`` and ``properties`` of every GPU node it is not given, and the run
 numbers the cards; so does this reader. A view that is refused every GPU node, or a card it cannot read, is not one
 whose cards are free: its error is ``denied``.
 
-A card's PCI address is the one its node's properties state, which is how a tool that numbers cards by PCI address
-(rocm-smi, amd-smi) is matched to it. A card's memory is read from the driver's counters (the rule pack's
+A card's PCI address is the one its node's properties state (:func:`hyperloom_common.kfd.gpu_ids_by_pci_bus`, which
+gives an address two nodes share to neither), which is how a tool that numbers cards by PCI address (rocm-smi, amd-smi)
+is matched to it. A card's memory is read from the driver's counters (the rule pack's
 ``amdgpu_vram_counters``) in the device directory of the render node its node of the topology names. The DRM class
 directory lists every GPU of the machine, other containers' as well, and neither its order nor rocm-smi's is the
 runtime's, so a card is never found by a position.
@@ -41,8 +42,6 @@ from hyperloom.common.outside_facts import (
     DRM_RENDER_NODE_PREFIX,
     DRM_VRAM_TOTAL_FILE,
     DRM_VRAM_USED_FILE,
-    KFD_DOMAIN_KEY,
-    KFD_LOCATION_ID_KEY,
     KFD_NODE_GPU_ID,
     KFD_NODE_PROPERTIES,
     KFD_NODES,
@@ -204,39 +203,37 @@ def select_gpus(kfd: Path, cards: Sequence[int]) -> dict[int, GpuNode]:
     return {card: gpus[card] for card in cards}
 
 
-def _properties(kfd: Path, node: int) -> dict[str, str]:
-    """The properties of a GPU's topology node, by key; none when they cannot be read."""
+def render_minor(kfd: Path, node: int) -> int | None:
+    """The minor of the render node of a GPU's topology node, or ``None`` when its properties do not say."""
     try:
         text = (kfd / KFD_NODES / str(node) / KFD_NODE_PROPERTIES).read_text(encoding="utf-8", errors="replace")
     except OSError:
-        return {}
-    return {key: value.strip() for key, _, value in (line.partition(" ") for line in text.splitlines())}
-
-
-def render_minor(kfd: Path, node: int) -> int | None:
-    """The minor of the render node of a GPU's topology node, or ``None`` when its properties do not say."""
-    value = _properties(kfd, node).get(KFD_RENDER_MINOR_KEY, "")
-    return int(value) if value.isdigit() and int(value) > 0 else None
+        return None
+    for line in text.splitlines():
+        key, _, value = line.partition(" ")
+        if key == KFD_RENDER_MINOR_KEY:
+            return int(value) if value.strip().isdigit() and int(value) > 0 else None
+    return None
 
 
 def card_pci_addresses(cards: Sequence[int]) -> dict[int, str]:
-    """The PCI address of each of ``cards`` (``0000:f5:00.0``), as the domain and location_id of its node state it.
+    """The PCI address of each of ``cards`` (``0000:f5:00.0``), as :func:`hyperloom_common.kfd.gpu_ids_by_pci_bus` reads
+    it from the domain and location_id of its node.
 
     Raises:
-        KfdUnreadable: When a card is not one this view can read (see :func:`select_gpus`), or its node states no PCI
-            address.
+        KfdUnreadable: When a card is not one this view can read (see :func:`select_gpus`), a GPU node of this view
+            states no PCI address, or a card shares its address with another node.
     """
     kfd = KFD_PATH
-    return {card: _pci_address(kfd, gpu) for card, gpu in select_gpus(kfd, cards).items()}
-
-
-def _pci_address(kfd: Path, gpu: GpuNode) -> str:
-    properties = _properties(kfd, gpu.node)
-    domain, location = properties.get(KFD_DOMAIN_KEY, ""), properties.get(KFD_LOCATION_ID_KEY, "")
-    if not (domain.isdigit() and location.isdigit()):
-        raise KfdUnreadable(f"node {gpu.node} of the GPU topology of {kfd} states no PCI address")
-    bus, devfn = divmod(int(location), 256)
-    return f"{int(domain):04x}:{bus:02x}:{devfn >> 3:02x}.{devfn & 7:x}"
+    gpus = select_gpus(kfd, cards)
+    try:
+        by_gpu_id = {gpu_id: bus for bus, gpu_id in common_kfd.gpu_ids_by_pci_bus(kfd).items()}
+    except common_kfd.KfdUnreadable as exc:
+        raise KfdUnreadable(str(exc), denied=exc.refused) from exc
+    shared = [card for card, gpu in gpus.items() if gpu.gpu_id not in by_gpu_id]
+    if shared:
+        raise KfdUnreadable(f"card(s) {shared} share their PCI address with another node of {kfd}")
+    return {card: by_gpu_id[gpu.gpu_id] for card, gpu in gpus.items()}
 
 
 def card_vram(cards: Sequence[int] | None = None) -> dict[int, GpuVram]:

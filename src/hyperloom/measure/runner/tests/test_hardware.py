@@ -276,11 +276,15 @@ def test_ras_information_that_does_not_cover_every_visible_gpu_is_not_a_reading(
     assert ecc_counts([1], _runner({}), _rocm_smi(machine, _ras({"ATHUB": None}))) is None
 
 
-def test_the_ras_counts_need_the_pci_address_of_every_visible_card(machine: KernelTree) -> None:
-    (machine.node(0) / "properties").write_text("drm_render_minor 128\n")
+def test_the_ras_counts_need_a_pci_address_of_its_own_for_every_gpu_node(machine: KernelTree) -> None:
+    properties = machine.node(0) / "properties"
+    stated = properties.read_text()
+    properties.write_text("drm_render_minor 128\n")
+    assert ecc_counts([1], _runner({}), _rocm_smi(machine, RAS)) is None, "card 0's node states no PCI address"
 
-    assert ecc_counts([1], _runner({}), _rocm_smi(machine, RAS)) == {1: EccCounts(5, 1)}
-    assert ecc_counts([0, 1], _runner({}), _rocm_smi(machine, RAS)) is None, "card 0's node states no PCI address"
+    properties.write_text(stated)
+    (machine.node(1) / "properties").write_text(f"drm_render_minor 136\ndomain 0\nlocation_id {0x15 << 8}\n")
+    assert ecc_counts([0], _runner({}), _rocm_smi(machine, RAS)) is None, "card 1's node states card 0's address"
 
 
 @pytest.fixture
