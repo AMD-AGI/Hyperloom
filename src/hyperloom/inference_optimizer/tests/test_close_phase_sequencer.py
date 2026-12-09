@@ -498,7 +498,7 @@ async def test_the_sequencer_records_the_state_a_running_report_ended_in(coord):
 
 
 @pytest.mark.asyncio
-async def test_a_resumed_leg_writes_its_own_report_and_breakdown(coord, tmp_path, monkeypatch):
+async def test_a_resumed_leg_writes_its_own_report_and_breakdown(coord):
     """An earlier leg's signal close already ran both steps; the resumed leg must not keep their stale artifacts."""
     coord.shared_state.phase_history = [_close_phase_history_row()]
     for kind in ("report", "session_breakdown"):
@@ -520,11 +520,7 @@ async def test_a_resumed_leg_writes_its_own_report_and_breakdown(coord, tmp_path
 
 
 @pytest.mark.asyncio
-async def test_close_sequencer_runs_all_steps_in_order_happy_path(
-    coord,
-    tmp_path,
-    monkeypatch,
-):
+async def test_close_sequencer_runs_all_steps_in_order_happy_path(coord):
     coord.shared_state.phase_history = [_close_phase_history_row()]
     coord.knowledge_plane = KnowledgePlane(recipe_kb=_StubRecipeKB())
     coord.shared_state.recipe_kb_session_id = "sid-test"
@@ -563,11 +559,7 @@ async def test_close_sequencer_runs_all_steps_in_order_happy_path(
 
 
 @pytest.mark.asyncio
-async def test_close_sequencer_records_its_own_verdict(
-    coord,
-    tmp_path,
-    monkeypatch,
-):
+async def test_close_sequencer_records_its_own_verdict(coord, tmp_path):
     """The sequencer states the close-out rather than leaving it to be inferred.
 
     The projection this replaces had to guess a verdict from which steps were
@@ -645,7 +637,7 @@ async def test_close_sequencer_records_its_own_verdict(
         ),
     ],
 )
-async def test_close_sequencer_records_the_unsettled_geak_candidate(coord, tmp_path, monkeypatch, pending, expected):
+async def test_close_sequencer_records_the_unsettled_geak_candidate(coord, tmp_path, pending, expected):
     coord.shared_state.phase_history = [_close_phase_history_row()]
     coord.shared_state.stop_reason = "cycle_end_done"
     coord.shared_state.geak_pending = dict(pending)
@@ -659,7 +651,7 @@ async def test_close_sequencer_records_the_unsettled_geak_candidate(coord, tmp_p
 
 
 @pytest.mark.asyncio
-async def test_a_resumed_close_replaces_the_candidate_the_first_close_recorded(coord, tmp_path, monkeypatch):
+async def test_a_resumed_close_replaces_the_candidate_the_first_close_recorded(coord, tmp_path):
     coord.shared_state.phase_history = [_close_phase_history_row()]
     coord.shared_state.stop_reason = "cycle_end_done"
     transition = Transition(from_phase="CYCLE_END", to_phase="CLOSE", reason="test", evidence={})
@@ -677,7 +669,7 @@ async def test_a_resumed_close_replaces_the_candidate_the_first_close_recorded(c
 
 
 @pytest.mark.asyncio
-async def test_close_sequencer_records_no_geak_candidate_when_none_is_pending(coord, tmp_path, monkeypatch):
+async def test_close_sequencer_records_no_geak_candidate_when_none_is_pending(coord, tmp_path):
     coord.shared_state.phase_history = [_close_phase_history_row()]
     coord.shared_state.stop_reason = "cycle_end_done"
     coord.shared_state.geak_pending = {}
@@ -690,11 +682,7 @@ async def test_close_sequencer_records_no_geak_candidate_when_none_is_pending(co
 
 
 @pytest.mark.asyncio
-async def test_close_sequencer_records_the_recipe_publication_under_close(
-    coord,
-    tmp_path,
-    monkeypatch,
-):
+async def test_close_sequencer_records_the_recipe_publication_under_close(coord, tmp_path):
     """The publication lands in ``close.kb_write_back``, not the timeline.
 
     It is what the session does unconditionally on its way out, so whether it
@@ -724,11 +712,7 @@ async def test_close_sequencer_records_the_recipe_publication_under_close(
 
 
 @pytest.mark.asyncio
-async def test_close_sequencer_records_degraded_when_a_step_fails(
-    coord,
-    tmp_path,
-    monkeypatch,
-):
+async def test_close_sequencer_records_degraded_when_a_step_fails(coord, tmp_path):
     """``degraded`` now means a step failed, which is what it always read as."""
     coord.shared_state.phase_history = [_close_phase_history_row()]
     coord.knowledge_plane = KnowledgePlane(recipe_kb=_StubRecipeKB())
@@ -776,7 +760,7 @@ _CLOSE_SAVE_SITES = {
 
 
 @pytest.fixture
-def fail_close_save(coord, tmp_path, monkeypatch):
+def fail_close_save(coord, monkeypatch):
     """Return an async runner that makes the first matching ``state.save`` inside a close site raise ``exc``."""
     coord.shared_state.phase_history = [_close_phase_history_row()]
     state = coord.shared_state
@@ -828,7 +812,7 @@ _CLOSE_RECORD_STEPS = [
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("step", "target"), _CLOSE_RECORD_STEPS)
-async def test_close_sequencer_records_a_failed_record_step_and_carries_on(coord, tmp_path, monkeypatch, step, target):
+async def test_close_sequencer_records_a_failed_record_step_and_carries_on(coord, monkeypatch, step, target):
     coord.shared_state.phase_history = [_close_phase_history_row()]
     boom = RuntimeError(f"{target} boom")
 

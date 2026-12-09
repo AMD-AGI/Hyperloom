@@ -231,8 +231,8 @@ def test_rows_learn_how_much_was_in_flight(tmp_path):
 
     Repeating the ids on every row copied the same set dozens of times over -- a
     trajectory lasts minutes, rows are seconds apart -- and made 65% of a 4.6 MB
-    artifact that ships in the session bundle. The spans in the timeline answer
-    the same question exactly, and without a truncation cap.
+    artifact. The spans in the timeline answer the same question exactly, and
+    without a truncation cap.
     """
     records = parse_profile_export(
         _export(

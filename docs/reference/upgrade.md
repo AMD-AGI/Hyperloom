@@ -301,8 +301,8 @@ installs or runs it unless asked to.
   `analysis.json`, `perf_report.xlsx`, the `tracelens/` directory (with
   `summary.json`, `tracelens_report.json`, `perf_report_csvs/`,
   `category_findings/` and `system_findings/`) and
-  `kernel_source_resolution.json` are no longer written; the session package
-  collects the digest's files instead. `last_trace_analyze.analysis_md_path` names
+  `kernel_source_resolution.json` are no longer written.
+  `last_trace_analyze.analysis_md_path` names
   `digest.md`. A candidate row's `source_file` is empty: the agent that
   rewrites a kernel locates its source. A trace with high GPU idle or low
   compute still lists its hot kernels.
@@ -881,8 +881,8 @@ them from your launchers. `INFERENCEX_BASE_URL`, `INFERENCEX_TIMEOUT_SEC` and
   `target_analysis` is refused as `phase_incompatible`. The workflow-evaluation
   contract drops it from its action lists, and its digest changes with it.
 * A session no longer writes `target_analysis/target_baseline.json`,
-  `target_analysis/target_analysis_report.md` or `competitor_target.json`, and
-  the session package no longer collects them. `final.json` no longer has
+  `target_analysis/target_analysis_report.md` or `competitor_target.json`.
+  `final.json` no longer has
   `external_baseline`, and `final.md` no longer has an External baseline
   section. `state.json` drops `target_advisory_enabled`.
 * The orchestration prompt no longer carries `=== External target gap
@@ -895,7 +895,7 @@ them from your launchers. `INFERENCEX_BASE_URL`, `INFERENCEX_TIMEOUT_SEC` and
   `research_hints.json`, moved to
   `hyperloom.inference_optimizer.session.research_hints`.
 
-### Recommended: drop `HYPERLOOM_SESSION_PACKAGE_DEST`; the session package is removed
+### Required: the session package is removed
 
 `hyperloom optimize`, `hyperloom recover` and `hyperloom conc-sweep` no longer
 write the session package: no `hyperloom-session-packages/<session id>.zip`,
@@ -903,6 +903,12 @@ no loose copies and no `PACKAGE_MANIFEST.json` / `PACKAGE_MANIFEST.txt` under
 `<session dir>/archive/` or the destination you named. Read the files from the
 session directory itself.
 
+* `state.json` in the session directory carries `operator_extra_env`, the
+  `--extra-env` values, unmasked: the package held the only copy with them
+  masked. Whatever copies a session out of its directory must leave
+  `state.json` behind or mask `operator_extra_env` itself.
+* The completeness record of `PACKAGE_MANIFEST.json` (`complete`,
+  `dropped_files`, `failed_files`, `refused_files`) is gone with it.
 * `HYPERLOOM_SESSION_PACKAGE_DEST` and `HYPERLOOM_SESSION_PACKAGE_LOOSE` are no
   longer read and are silently ignored; drop them from scripts and `.env`.
 * CLOSE no longer runs the `artifact_package` step: `close.steps` in
@@ -1279,12 +1285,7 @@ conc-sweep arm strategy `serving_lease_held` or the `ensure_ray` install step.
 
 ### Required: name the session package destination if you collect it from `/workspace`
 
-With `HYPERLOOM_SESSION_PACKAGE_DEST` unset, `hyperloom optimize` and
-`hyperloom recover` write the session package and its loose copies to
-`<session dir>/archive/` instead of `/workspace`. A deployment that collects
-the package from `/workspace`, such as a sandbox that syncs that directory,
-exports `HYPERLOOM_SESSION_PACKAGE_DEST=/workspace` in the environment the
-two commands inherit.
+The session package is removed; see *Upgrading from 1.2.1* above.
 
 ### Required: set `HYPERLOOM_RUNNER_GPU_CARD` on a hosted multi-branch app host
 

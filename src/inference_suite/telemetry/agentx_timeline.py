@@ -316,7 +316,7 @@ def correlate_rows(rows: list[dict[str, Any]], records: list[RequestRecord]) -> 
         # beside this artifact -- so "which trajectory was live when the pool spiked" is answered by intersecting the
         # row's scrape window with those spans, exactly and without truncation. Repeating the ids here instead cost 1280
         # bytes a row, measured: a trajectory lasts minutes while rows are seconds apart, so the same set was copied
-        # dozens of times over, and it made 65% of a 4.6 MB artifact that ships in the session bundle.
+        # dozens of times over, and it made 65% of a 4.6 MB artifact.
         workload["in_flight"] = {
             "requests": len(in_flight),
             "trajectories": len({r.trajectory_id for r in in_flight if r.trajectory_id}),
