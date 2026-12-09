@@ -22,12 +22,11 @@ from hyperloom.common.agent_cli import resolve_claude_executable, resolve_codex_
 from hyperloom_common.llm.llm_config import (
     AGENT_BACKEND_CODEX,
     CLAUDE_OAUTH_TOKEN_ENV,
-    DEFAULT_CLAUDE_MODEL,
     anthropic_synthesizable_key,
     expand_custom_header_env_refs,
     preferred_agent_backend,
 )
-from hyperloom_common.env import forge_explicitly_enabled
+from hyperloom_common.env import env_bool, forge_explicitly_enabled
 from hyperloom.common.platform_probe import probe_cpu_platform
 from hyperloom_common.pr_monitor_urls import kb_store_url
 from hyperloom.common.provenance import (
@@ -35,12 +34,10 @@ from hyperloom.common.provenance import (
     RESOLVED_FRAMEWORK_PYTHON_ENV,
 )
 from hyperloom_common.timeutil import now_iso
-from hyperloom.common.visible_devices import hip_mask_within_rocr
 from hyperloom.common.model_paths import resolve_serving_model_path
 
 from .. import framework_registry
 from .bootstrap import parse_operator_extra_env
-from .device_init import _rocm_smi_visible_gpus
 from .framework_probe import (
     SKIP_FRAMEWORK_CHECK_ENV,
     _framework_probe_interpreters,
@@ -52,28 +49,26 @@ from .framework_probe import (
 from .geak_binaries import check_geak_binaries
 from .install_event import InstallStep, _begin_install_event, _record_install_step, _run_install_step
 from .ir3_probe import run_ir3_probe_script
-from .preflight_env import (
-    _ANTHROPIC_FALLBACK_KEYS,
-    _PROVIDER_FALLBACK_KEYS,
-    _derive_runtime_paths,
-    _load_dotenv_fallback,
-    _load_kernel_agent_env_fallback,
-    _normalize_legacy_deepseek_env,
-    _provider_only_mode,
-    _restore_provider_only_mode,
+from hyperloom.common.preflight.preflight_env import (
+    ANTHROPIC_FALLBACK_KEYS,
+    PROVIDER_FALLBACK_KEYS,
+    apply_gateway_model_defaults,
+    derive_runtime_paths,
+    load_dotenv_fallback,
+    load_kernel_agent_env_fallback,
+    provider_only_mode,
+    restore_provider_only_mode,
 )
 from .server_args import validate_server_args
 
-from .credentials import (
-    _is_stale_proxy_url,
-    _resolve_llm_endpoints,
-    _reset_claude_config_to_upstream,
-    _sync_geak_config_endpoint,
-    _validate_credentials,
+from hyperloom.common.preflight.credentials import (
+    resolve_llm_endpoints,
+    write_claude_config,
+    validate_credentials,
 )
 from ..session.paths import (
-    DEFAULT_SESSION_DIR,
     ENV_USER_DATA_PATH,
+    default_workspace_root as _default_workspace_root,
     session_dir as _session_dir_resolve,
     workspace_root as _workspace_root_resolve,
 )
@@ -184,20 +179,13 @@ def _check_serving_framework(args, benchmark_python: str) -> dict[str, Any]:
     framework = _selected_framework(args)
     if framework_registry.is_scriptable(framework):
         return {"status": "skipped", "skip_reason": "scriptable_framework", "target": framework}
-    if os.environ.get(SKIP_FRAMEWORK_CHECK_ENV, "").strip():
+    if env_bool(SKIP_FRAMEWORK_CHECK_ENV):
         print(f"Preflight: {SKIP_FRAMEWORK_CHECK_ENV} set; skipping the {framework} importability check")
         return {"status": "skipped", "skip_reason": "skip_framework_check_env", "target": framework}
     remote_base_url = os.environ.get("BENCHMARK_BASE_URL", "").strip()
     if remote_base_url:
         print(f"Preflight: BENCHMARK_BASE_URL={remote_base_url}; skipping the local {framework} check (remote server)")
         return {"status": "skipped", "skip_reason": "remote_benchmark_url", "target": framework}
-
-    from hyperloom.inference_optimizer.multi_node._internal.external_state import external_service_url
-    from hyperloom.orchestrator.actions.executors._multi_node_env import is_multi_node
-
-    if is_multi_node() and external_service_url():
-        print(f"Preflight: external multi-node mode; skipping the local {framework} check (serving is on remote pods)")
-        return {"status": "skipped", "skip_reason": "external_multi_node", "target": framework}
 
     interpreters = _framework_probe_interpreters(framework, benchmark_python)
     found, probe = _resolve_framework_build(framework, interpreters)
@@ -325,68 +313,6 @@ def _pin_resumed_session_args(args: argparse.Namespace) -> None:
         args.no_kernel = True
 
 
-def _normalize_hip_visible_devices() -> None:
-    """Re-index HIP within the device view selected by ROCR."""
-    value = hip_mask_within_rocr(os.environ)
-    if value is None:
-        return
-    previous = os.environ.get("HIP_VISIBLE_DEVICES")
-    if previous == value:
-        return
-    os.environ["HIP_VISIBLE_DEVICES"] = value
-    print(
-        f"Preflight: WARNING — normalized HIP_VISIBLE_DEVICES={previous!r} to {value!r} "
-        f"within ROCR_VISIBLE_DEVICES={os.environ['ROCR_VISIBLE_DEVICES']!r}"
-    )
-
-
-def _check_gpu_visibility() -> dict[str, Any]:
-    """Best-effort informational check of visible GPU count vs ``$TP`` (silent when rocm-smi is absent)."""
-    # External multi-node: GPUs are on remote pods, not this sandbox.
-    from hyperloom.inference_optimizer.multi_node._internal.external_state import external_service_url
-    from hyperloom.orchestrator.actions.executors._multi_node_env import is_multi_node
-
-    if is_multi_node() and external_service_url():
-        print("Preflight: external multi-node mode; skipping local GPU visibility check (GPUs are on remote pods)")
-        return {
-            "status": "skipped",
-            "skip_reason": "external_multi_node",
-            "detail": {"visible": None, "tp_requested": None, "warn": None},
-        }
-    visible, skip_reason = _rocm_smi_visible_gpus()
-    if visible is None:
-        return {
-            "status": "skipped",
-            "skip_reason": skip_reason,
-            "detail": {"visible": None, "tp_requested": None, "warn": None},
-        }
-    try:
-        wanted = int(os.environ.get("TP", "1") or "1")
-    except ValueError:
-        wanted = 1
-    if visible == 0:
-        warning = "rocm-smi sees 0 GPUs; benchmark will fail"
-        print(f"Preflight: WARNING — {warning}")
-        return {
-            "status": "warned",
-            "skip_reason": None,
-            "detail": {"visible": visible, "tp_requested": wanted, "warn": warning},
-        }
-    if wanted > visible:
-        warning = f"TP={wanted} but rocm-smi sees {visible} GPU(s); sglang/vllm may fail to load weights"
-        print(f"Preflight: WARNING — {warning}. Lower TP or adjust ROCR_VISIBLE_DEVICES.")
-        return {
-            "status": "warned",
-            "skip_reason": None,
-            "detail": {"visible": visible, "tp_requested": wanted, "warn": warning},
-        }
-    return {
-        "status": "applied",
-        "skip_reason": None,
-        "detail": {"visible": visible, "tp_requested": wanted, "warn": None},
-    }
-
-
 def _check_shm_disk() -> dict[str, Any]:
     """Warn (not fail-fast) on tight ``/dev/shm`` (vLLM/NCCL IPC needs headroom)."""
     try:
@@ -505,7 +431,7 @@ def _emit_preflight_diagnostics(
         f"  session_dir         = {_session_dir_resolve()}  "
         f"({ENV_USER_DATA_PATH}="
         f"{os.environ.get(ENV_USER_DATA_PATH, '<unset>')}, "
-        f"default={DEFAULT_SESSION_DIR})"
+        f"default={_default_workspace_root()})"
     )
     print(f"  benchmark_python    = {benchmark_python}")
     print(f"  aiter jit cache     = {cache_line}")
@@ -574,7 +500,7 @@ def _finish_install_event(event: dict[str, Any], *, args: argparse.Namespace, ru
 
 def _export_llm_endpoints() -> tuple[str, str]:
     """Resolve and export the Anthropic and OpenAI base URLs; at least one is non-empty after credential validation."""
-    anthropic_url, openai_url = _resolve_llm_endpoints()
+    anthropic_url, openai_url = resolve_llm_endpoints()
     # A subscription token needs no endpoint: the Claude CLI knows where to go.
     skip_anthropic_export = (
         not os.environ.get("ANTHROPIC_BASE_URL", "").strip()
@@ -592,42 +518,8 @@ def _export_llm_endpoints() -> tuple[str, str]:
             print(f"Preflight: {var} {prev or '<unset>'} -> {want} (resolved endpoint)")
     # Claude CLI primary key: Anthropic-side credentials only, and only the synthesizable subset so a subscription
     # token never lands in config.json.
-    _reset_claude_config_to_upstream(anthropic_synthesizable_key(), anthropic_url)
-    if anthropic_url and not openai_url and not os.environ.get("GEAK_CLAUDE_MODEL"):
-        geak_claude_model = os.environ.get("CLAUDE_MODEL", "").strip() or DEFAULT_CLAUDE_MODEL
-        os.environ["GEAK_CLAUDE_MODEL"] = geak_claude_model
-        print(f"Preflight: GEAK_CLAUDE_MODEL <unset> -> {geak_claude_model} (GEAKv4 Claude workflow)")
-    _export_gateway_alias(openai_url)
-    _sync_geak_config_endpoint()
+    write_claude_config()
     return anthropic_url, openai_url
-
-
-def _export_gateway_alias(gateway_url: str) -> None:
-    """Point ``LLM_API_BASE`` at the gateway.
-
-    It addresses an OpenAI-protocol endpoint, so it defaults to the resolved
-    OpenAI-side URL and stays unset when that side is not configured.
-    """
-    if not gateway_url:
-        return
-    for alias in ("LLM_API_BASE",):
-        current = os.environ.get(alias, "").strip()
-        if current and current != gateway_url:
-            # A genuine operator override is preserved, but a leftover install-time proxy is unreachable and
-            # force-rewritten.
-            if _is_stale_proxy_url(current):
-                os.environ[alias] = gateway_url
-                print(
-                    f"Preflight: {alias} {current} -> {gateway_url} "
-                    "(stale install-time proxy; force-rewritten to gateway)"
-                )
-                continue
-            print(f"Preflight: {alias} kept at {current} (operator override; not forced to gateway)")
-            continue
-        if os.environ.get(alias) != gateway_url:
-            prev = os.environ.get(alias, "")
-            os.environ[alias] = gateway_url
-            print(f"Preflight: {alias} {prev or '<unset>'} -> {gateway_url} (direct to gateway)")
 
 
 def _check_kernel_clis(install_event: Any, args: argparse.Namespace) -> None:
@@ -662,11 +554,7 @@ def _validate_explicit_server_limits(args: argparse.Namespace) -> None:
             "operator_server_args", ""
         )
         if getattr(args, "max_model_len", None) is None:
-            effective.max_model_len = (
-                pins["MAX_MODEL_LEN"]
-                if "MAX_MODEL_LEN" in pins
-                else state.get("max_model_len") or os.environ.get("MAX_MODEL_LEN", "").strip() or None
-            )
+            effective.max_model_len = state.get("max_model_len") or None
     model = str(state.get("model_path") or getattr(args, "model", None) or os.environ.get("MODEL_PATH", ""))
     validate_server_args(effective, resolve_serving_model_path(model, model_base=pins.get("HL_MODEL_BASE")))
 
@@ -677,17 +565,19 @@ def _normalize_preflight_env(args: argparse.Namespace, install_event: dict[str, 
         install_event,
         step_id="load_dotenv",
         category="normalize",
-        action=_load_dotenv_fallback,
+        action=load_dotenv_fallback,
     )
+    # Children (the knowledge base, Forge) follow the workspace this run chose, its default included.
+    os.environ["USER_DATA_PATH"] = str(_workspace_root_resolve().absolute())
     # ``.env`` is operator configuration, so both the single-provider intent and the restore baseline are taken after
     # it loads.
-    provider_mode = _provider_only_mode()
-    provider_snapshot = {key: os.environ.get(key) for key in (*_PROVIDER_FALLBACK_KEYS, *_ANTHROPIC_FALLBACK_KEYS)}
+    provider_mode = provider_only_mode()
+    provider_snapshot = {key: os.environ.get(key) for key in (*PROVIDER_FALLBACK_KEYS, *ANTHROPIC_FALLBACK_KEYS)}
     _run_install_step(
         install_event,
         step_id="load_kernel_agent_env",
         category="normalize",
-        action=_load_kernel_agent_env_fallback,
+        action=load_kernel_agent_env_fallback,
     )
     if framework_arg := getattr(args, "framework", None):
         os.environ["FRAMEWORK"] = framework_arg.strip().lower()
@@ -697,15 +587,14 @@ def _normalize_preflight_env(args: argparse.Namespace, install_event: dict[str, 
         category="check",
         action=lambda: _validate_explicit_server_limits(args),
     )
-    _derive_runtime_paths()
-    _restore_provider_only_mode(provider_mode, provider_snapshot)
+    derive_runtime_paths()
+    restore_provider_only_mode(provider_mode, provider_snapshot)
     _run_install_step(
         install_event,
-        step_id="normalize_legacy_deepseek_env",
+        step_id="apply_gateway_model_defaults",
         category="normalize",
-        action=_normalize_legacy_deepseek_env,
+        action=apply_gateway_model_defaults,
     )
-    # After the legacy normalization, which can create the credentials a header references.
     expand_custom_header_env_refs()
 
     # Fail fast on missing credentials after the fallback loaders.
@@ -713,21 +602,13 @@ def _normalize_preflight_env(args: argparse.Namespace, install_event: dict[str, 
         install_event,
         step_id="validate_credentials",
         category="check",
-        action=_validate_credentials,
+        action=validate_credentials,
         detail={"exit_code": 0},
     )
 
 
 def _check_host_runtime(install_event: dict[str, Any]) -> None:
-    """Normalize the ROCm device env and run the GPU, shm and platform-tuning checks."""
-    # --- ROCm env hygiene + GPU/shm sanity (defensive WARN-only) ---
-    _normalize_hip_visible_devices()
-    _run_install_step(
-        install_event,
-        step_id="check_gpu_visibility",
-        category="check",
-        action=_check_gpu_visibility,
-    )
+    """Run the shm and platform-tuning checks."""
     _run_install_step(
         install_event,
         step_id="check_shm_disk",
@@ -845,7 +726,7 @@ def _run_ir3_preflight(args: argparse.Namespace) -> dict[str, Any]:
     user_data = _workspace_root_resolve()
     marker_path = user_data / "runtime" / "recipe_kb" / ".kb_preflight.json"
     script = _ASSETS / "preflight_kb.sh"
-    env = os.environ.copy()
+    env = {**os.environ, "USER_DATA_PATH": str(user_data)}
     resolved_kb_store_url = kb_store_url(env=env)
     if resolved_kb_store_url:
         # Local mode may derive the default without exporting KB_STORE_URL.

@@ -390,7 +390,7 @@ async def test_an_agentx_prelude_anchors_its_baseline_on_one_root_test_and_has_n
 
     [root_test], [profile] = _by_purpose(peers.toolbox, Purpose.BASELINE), _by_purpose(peers.toolbox, Purpose.PROFILE)
     baseline = await _blackboard(layout).baseline()
-    assert (baseline.root_commit, baseline.request_ids, baseline.source) == (result.root_commit, (root_test,), "")
+    assert (baseline.root_commit, baseline.request_ids) == (result.root_commit, (root_test,))
     assert result.longest_root_test == FakeToolboxConfig().attempt_seconds
     assert peers.toolbox.analysed == [profile]
     # Its point names no prompt and output length, which the analysis takes from the baseline: it waited for it.

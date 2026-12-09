@@ -142,9 +142,7 @@ class WindowCapture:
     """
 
     profiling_start_unix: float | None
-    window_open_unix: float | None
     window_close_unix: float | None
-    running_requests_in_window: int | None
     error: str | None
 
     def to_document(self) -> dict[str, object]:

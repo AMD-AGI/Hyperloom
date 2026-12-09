@@ -524,20 +524,6 @@ def test_a_document_written_before_the_warnings_loads_with_none() -> None:
     assert TestResult.from_document(document).nonfatal_warnings == ()
 
 
-def test_documents_written_while_the_short_prompt_check_existed_load_and_drop_its_keys() -> None:
-    plain_result = _result().to_document()
-    old_result = {**plain_result, "short_prompt_consistency": {"status": "incomplete", "reason": "not held"}}
-    plain_request = _request().to_document()
-
-    loaded = TestResult.from_document(old_result)
-    request = TestRequest.from_document({**plain_request, "consistency_check": True})
-
-    assert loaded == TestResult.from_document(plain_result)
-    assert "short_prompt_consistency" not in loaded.to_document()
-    assert request == TestRequest.from_document(plain_request)
-    assert "consistency_check" not in request.to_document()
-
-
 @pytest.mark.parametrize("bad", [("ok", 3), "a string", ["list"], (None,)])
 def test_warnings_must_be_a_tuple_of_strings(bad: object) -> None:
     with pytest.raises(MeasurementError, match="nonfatal_warnings must be a tuple of strings"):

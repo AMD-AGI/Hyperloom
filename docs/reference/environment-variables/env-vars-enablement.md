@@ -13,7 +13,7 @@ to `all`:
 - `launch` — a baseline that cannot boot routes into patch authoring.
 - `eval` — a baseline that boots and measures throughput but fails its accuracy
   eval (crashes, produces no result, or scores below the floor) routes into
-  patch authoring. Single-node only; multi-node keeps the strict stop.
+  patch authoring.
 - `all` (default) — both lanes.
 - `off` — neither lane engages, and a baseline that keeps failing terminates the
   run with `stop_reason='baseline_failed'` instead of opening an authoring loop.

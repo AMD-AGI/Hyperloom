@@ -27,8 +27,6 @@ name: Tests with Coverage
 # run -- so the 90% gate is unchanged.
 #
 # Coverage per-tree summary reads ``[tool.coverage.run].source`` the same way.
-# When ``OOB/`` is present, ``pip install -e "./OOB"`` enables ``agent_mcp_server``
-# UTs; if absent, install is skipped (``importorskip`` in OOB tests).
 # Two Python legs (3.10 + 3.11).
 # pull_request runs use the workflow definition from the PR merge ref.
 on:
@@ -92,21 +90,7 @@ jobs:
         # pyproject.toml ([tool.hyperloom.tests_coverage]). GitHub matrices
         # cannot read that value dynamically, so it is mirrored here.
         shard: [1, 2, 3, 4, 5, 6]
-    # The Experience KB tests keep their databases in SQLite, as a workspace's service does, and on Python 3.11 on this
-    # PostgreSQL server instead, as a global KB served by several processes does, so both databases are tested.
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_HOST_AUTH_METHOD: trust
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 12
     env:
-      HYPERLOOM_KB_TEST_DATABASE_URL: ${{ matrix.python-version == '3.11' && 'postgresql://postgres@localhost:5432/postgres' || '' }}
       # The agent isolation tests (real bubblewrap sandboxes) fail here instead of skipping when they cannot run.
       HYPERLOOM_REQUIRE_ISOLATION_TESTS: "1"
     steps:
@@ -126,11 +110,6 @@ jobs:
         run: |
           pip install --upgrade pip
           pip install -e ".[test,ci]"
-          if [ -f OOB/pyproject.toml ]; then
-            pip install -e "./OOB"
-          else
-            echo "::notice::OOB/ not in checkout (no pyproject.toml); skipping editable OOB install."
-          fi
 
       # Kernel tool tests import TraceLens as a module, so it must be importable for
       # collection. It is not on PyPI: derive the repo+SHA from install_kernel_tools.sh

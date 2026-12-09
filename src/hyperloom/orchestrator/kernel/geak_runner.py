@@ -17,7 +17,8 @@ from pathlib import Path
 from typing import IO
 
 from hyperloom.common.env_safety import redact_secret_values
-from hyperloom.common.geak_checkout import resolve_e2e_runner
+from hyperloom.common.dep_checkouts import resolve_e2e_runner
+from hyperloom_common.env import env_int
 from hyperloom_common.proctree import signal_group
 
 _TAIL_CHARS = 4000
@@ -44,8 +45,7 @@ def call_geak(handoff: dict, output_dir: Path, *, timeout_s: int) -> dict:
     env = dict(os.environ)
     # ``timeout_s`` is authoritative: run_e2e.py reads GEAK_E2E_TIMEOUT_S to self-stop before the outer subprocess
     # kill.
-    grace_raw = os.environ.get("GEAK_FLUSH_GRACE_S", "").strip()
-    flush_grace = int(grace_raw) if grace_raw.isdigit() and int(grace_raw) > 0 else 180
+    flush_grace = env_int("GEAK_FLUSH_GRACE_S", 180)
     inner_timeout = max(60, timeout_s - flush_grace)
     env["GEAK_E2E_TIMEOUT_S"] = str(inner_timeout)  # run_e2e's anyio budget
 

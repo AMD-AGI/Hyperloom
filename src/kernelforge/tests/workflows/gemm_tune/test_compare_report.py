@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 import kernelforge.workflows.gemm_tune.tuners._aiter_dense_common as ac
+from kernelforge.tests.workflows.gemm_tune._fake_aiter import no_splitk_trial
 from kernelforge.workflows.gemm_tune.tuners.base import TuneContext
 
 _HDR = "gfx,cu_num,M,N,K,libtype,kernelId,splitK,us,kernelName,tflops,bw,errRatio"
@@ -49,7 +50,7 @@ def _ctx(tmp_path):
 
 
 def _prep(tmp_path, monkeypatch, *, compare_dir: Path | None = None):
-    monkeypatch.setenv("FORGE_SPLITK_TRIAL", "0")
+    no_splitk_trial(monkeypatch)
     (tmp_path / "in.csv").write_text("M,N,K\n8192,5120,5120\n")
     row = "gfx950,256,8192,5120,5120,ck,8,0,269.71,knl,100,1000,0.0\n"
     (tmp_path / "tuned_a8w8_blockscale.csv").write_text(_HDR + "\n" + row)

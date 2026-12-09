@@ -129,14 +129,13 @@ def _resolve_flydsl_source_fallback() -> str:
     """Resolve the real FlyDSL MoE kernel source for synthetic pseudo-ops.
 
     Used for FlyDSL pseudo-ops, looking for
-    ``$DSL2_ROOT/kernels/moe_gemm_2stage.py`` and known fallback roots.
+    ``$FLYDSL_ROOT/kernels/moe_gemm_2stage.py`` and known fallback roots.
 
     Returns:
         The first existing FlyDSL MoE kernel source path, or ``""`` when none
         exists.
     """
     roots = [
-        os.environ.get("DSL2_ROOT", "").strip(),
         os.environ.get("FLYDSL_ROOT", "").strip(),
         "/opt/FlyDSL",
         "/sgl-workspace/flydsl",

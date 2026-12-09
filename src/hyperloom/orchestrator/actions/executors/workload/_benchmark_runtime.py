@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import os
 from typing import Any
 
 from hyperloom.common.agentx_workload import is_agentx_client_script, pin_mlperf_round_concurrency
@@ -17,18 +16,6 @@ from ._framework_runtime import apply_scriptable_runtime_defaults
 from ..gpu._gpu_pin import pin_rocr_visible_devices
 
 
-def _apply_sizing_env_overrides(envs: dict[str, Any]) -> None:
-    """Pull the round's shape (ISL/OSL/MAX_MODEL_LEN/TP/CONC) out of the ambient env into ``envs``."""
-    for env_key in ("ISL", "OSL", "MAX_MODEL_LEN", "TP", "CONC"):
-        val = os.environ.get(env_key, "").strip()
-        if not val:
-            continue
-        # TP yaml-explicit wins: a stale state.tp must not downgrade a YAML-pinned TP.
-        if env_key == "TP" and envs.get("TP") not in (None, 0, "", "0"):
-            continue
-        envs[env_key] = int(val)
-
-
 def apply_runtime_benchmark_overrides(
     bench: dict[str, Any],
     *,
@@ -37,15 +24,11 @@ def apply_runtime_benchmark_overrides(
     benchmark_script: str | None = None,
     conc: Any = None,
 ) -> dict[str, Any]:
-    """Apply runtime env/CLI overrides to a point YAML."""
-    agentx_mode = True if is_agentx_client_script(str(bench.get("benchmark_script") or "")) else None
+    """Apply the run's model, script and runner overrides to a rendered point YAML, whose shape it keeps."""
+    agentx_mode = is_agentx_client_script(str(bench.get("benchmark_script") or ""))
 
     if model_path:
         bench["model"] = str(model_path)
-
-    precision = os.environ.get("PRECISION", "").strip()
-    if precision:
-        bench["precision"] = precision
 
     if benchmark_script:
         bench["benchmark_script"] = str(benchmark_script)
@@ -59,7 +42,6 @@ def apply_runtime_benchmark_overrides(
         gpu_type=gpu_type,
         explicit_benchmark_script=bool(benchmark_script),
     )
-    _apply_sizing_env_overrides(envs)
     pin_mlperf_round_concurrency(envs)
     pin_rocr_visible_devices(envs, cards=session_cards(session_dir(), int(envs.get("TP", 1) or 1)))
 

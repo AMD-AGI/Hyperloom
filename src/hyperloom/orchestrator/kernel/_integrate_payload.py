@@ -23,7 +23,7 @@ def _preapplied_snapshot_payload(payload: dict) -> dict:
     A controller publication is git-applied before the validator runs, so the
     patch's final bytes are on disk already. Handing them over as a snapshot
     keeps the diff a manifest of changed paths only, which is what lets the
-    normal apply run its backup, invalidation, fan-out and rebuild.
+    normal apply run its backup, invalidation and rebuild.
 
 
 

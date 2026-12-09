@@ -32,6 +32,7 @@ from functools import partial
 from pathlib import Path, PurePosixPath
 
 from hyperloom.common.outside_facts import component_layouts
+from hyperloom_common.rocm import rocm_root
 from hyperloom.measure.compile import ComponentLayout
 from hyperloom.measure.runner.native.preflight import Preflight, native_preflight
 from hyperloom.orchestrator.enablement.runtime.build_actions import TargetedBuildAction
@@ -77,9 +78,7 @@ _MAX_OUTPUT_BYTES = 2 * 1024**3
 _IN_PLACE = ("build_ext", "--inplace")
 #: The variables that name the ROCm root, in the order the single-lineage vLLM build reads them, and where it is when
 #: none is set.
-_ROCM_ROOT_VARIABLES = ("ROCM_HOME", "CUDA_HOME", "ROCM_PATH", "HIP_PATH")
 _ROCM_ROOT_SET = ("CUDA_HOME", "ROCM_HOME", "ROCM_PATH", "HIP_HOME")
-_DEFAULT_ROCM_ROOT = "/opt/rocm"
 _LLAMACPP = "llamacpp"
 _LLAMACPP_RECIPE_VERSION = "llamacpp/3"
 _LLAMACPP_BUILD = "build"
@@ -280,11 +279,8 @@ def native_recipes() -> dict[str, NativeRecipe]:
 
 def rocm_variables(environ: Mapping[str, str] | None = None) -> dict[str, str]:
     """The ROCm root as the single-lineage vLLM build names it: vLLM's ROCm build reads the toolchain root from
-    ``CUDA_HOME`` as well. The first of ``ROCM_HOME``, ``CUDA_HOME``, ``ROCM_PATH`` and ``HIP_PATH`` set, else
-    ``/opt/rocm``."""
-    environ = os.environ if environ is None else environ
-    root = next((environ[name].strip() for name in _ROCM_ROOT_VARIABLES if environ.get(name, "").strip()), "")
-    return dict.fromkeys(_ROCM_ROOT_SET, root or _DEFAULT_ROCM_ROOT)
+    ``CUDA_HOME`` as well. The root is :func:`hyperloom_common.rocm.rocm_root`."""
+    return dict.fromkeys(_ROCM_ROOT_SET, rocm_root(environ))
 
 
 def _hip_clang(root: str) -> str:

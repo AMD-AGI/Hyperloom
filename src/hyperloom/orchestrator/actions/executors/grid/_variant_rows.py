@@ -97,7 +97,6 @@ class _VariantRounds(NamedTuple):
     cfg_path: Path
     lifecycle: dict[str, Any]
     auto_warmup: bool
-    mn_effective_args: str
     benchmark_timeout_sec: float
 
 

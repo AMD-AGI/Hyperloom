@@ -20,6 +20,8 @@ from hyperloom.common.provenance import (
 from hyperloom.inference_optimizer.cli import framework_probe, preflight
 
 _SKIP_ENV = "HYPERLOOM_SKIP_FRAMEWORK_CHECK"
+#: A benchmark interpreter distinct from the one running the tests, the probe's second candidate.
+_BENCH_PYTHON = "/opt/bench-venv/bin/python"
 
 
 @pytest.fixture(autouse=True)
@@ -28,15 +30,12 @@ def _clear_env(monkeypatch):
         _SKIP_ENV,
         "FRAMEWORK",
         "BENCHMARK_BASE_URL",
-        "VLLM_VENV_ROOT",
         "FRAMEWORK_ENV",
         "PYTHON",
         "VIRTUAL_ENV",
         "HYPERLOOM_RUN_MODE",
-        "HYPERLOOM_MN_EXT_SERVICE_URL",
-        "INFERENCE_OPTIMIZER_NODES",
         "KUBERNETES_SERVICE_HOST",
-        "HYPERLOOM_IMAGE",
+        "IMAGE",
         # The check publishes these; without the reset they leak into every later test in the session and into
         # provenance lookups.
         RESOLVED_FRAMEWORK_PYTHON_ENV,
@@ -159,15 +158,6 @@ def test_remote_client_is_exempt(monkeypatch):
     preflight._check_serving_framework(_args("vllm"), "/usr/bin/python3")
 
 
-def test_external_multi_node_is_exempt(monkeypatch):
-    """Mirrors the GPU-visibility skip: serving happens on remote pods."""
-    monkeypatch.setenv("HYPERLOOM_MN_EXT_SERVICE_URL", "http://claw-rayjob:8000")
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_NODES", "2")
-    _refuse_probe(monkeypatch)
-
-    preflight._check_serving_framework(_args("vllm"), "/usr/bin/python3")
-
-
 def test_escape_hatch_is_exempt(monkeypatch, capsys):
     """Parity with install_baremetal.sh's --skip-base-check."""
     monkeypatch.setenv(_SKIP_ENV, "1")
@@ -178,41 +168,15 @@ def test_escape_hatch_is_exempt(monkeypatch, capsys):
     assert _SKIP_ENV in capsys.readouterr().out
 
 
-def test_isolated_vllm_venv_is_probed(isolated_vllm, monkeypatch):
-    """vLLM installs into $VLLM_VENV_ROOT, invisible to the benchmark python."""
-    calls = _probe_result(monkeypatch, importable=False)
+@pytest.mark.parametrize("value", ["0", "false"])
+def test_falsy_escape_hatch_still_runs_the_check(monkeypatch, value):
+    """``=0``/``=false`` mean off, so the importability gate still runs."""
+    monkeypatch.setenv(_SKIP_ENV, value)
+    _probe_result(monkeypatch, importable=False)
     monkeypatch.setattr(framework_probe, "_in_container", lambda: False)
 
     with pytest.raises(SystemExit):
         preflight._check_serving_framework(_args("vllm"), "/usr/bin/python3")
-
-    assert isolated_vllm in [c[0] for c in calls]
-
-
-def test_a_venv_root_without_a_python_is_not_probed(monkeypatch):
-    """The variable can outlive the venv, and a stale path is not a candidate."""
-    monkeypatch.setenv("VLLM_VENV_ROOT", "/opt/hyperloom/vllm-venv-that-is-gone")
-
-    probed = framework_probe._framework_probe_interpreters("vllm", "/usr/bin/python3")
-
-    assert not any("vllm-venv" in candidate for candidate in probed)
-
-
-def test_the_install_mode_flag_does_not_gate_the_probe(isolated_vllm, monkeypatch):
-    """The installer keeps that flag under a name nothing else reads."""
-    monkeypatch.delenv("FRAMEWORK_ENV", raising=False)
-    monkeypatch.delenv("HYPERLOOM_FRAMEWORK_ENV", raising=False)
-
-    probed = framework_probe._framework_probe_interpreters("vllm", "/usr/bin/python3")
-
-    assert probed[0] == isolated_vllm
-
-
-def test_no_other_framework_probes_the_vllm_venv(isolated_vllm):
-    """That venv holds vLLM only, so sglang has no business being looked for there."""
-    probed = framework_probe._framework_probe_interpreters("sglang", "/usr/bin/python3")
-
-    assert isolated_vllm not in probed
 
 
 def test_container_message_omits_the_container_remedy(monkeypatch, capsys):
@@ -273,63 +237,41 @@ def test_rocm_build_proceeds_quietly(monkeypatch, capsys):
     assert "could not verify" not in out
 
 
-@pytest.fixture
-def isolated_vllm(monkeypatch, tmp_path):
-    """The shape install_baremetal.sh switches its own probe on, and returns its python."""
-    venv = tmp_path / "vllm-venv"
-    python = venv / "bin" / "python"
-    python.parent.mkdir(parents=True)
-    python.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-    python.chmod(0o755)
-    monkeypatch.setenv("VLLM_VENV_ROOT", str(venv))
-
-    return str(python)
-
-
-def test_isolated_venv_rocm_build_beats_a_stray_cuda_wheel(isolated_vllm, monkeypatch, capsys):
+def test_a_later_rocm_build_beats_a_stray_cuda_wheel(monkeypatch, capsys):
     """Stopping at the first importable candidate rejects a working host."""
     _probe_per_interpreter(
         monkeypatch,
-        {"/usr/bin/python3": (True, False), isolated_vllm: (True, True)},
+        {_BENCH_PYTHON: (True, False), sys.executable: (True, True)},
     )
 
-    preflight._check_serving_framework(_args("vllm"), "/usr/bin/python3")
+    preflight._check_serving_framework(_args("vllm"), _BENCH_PYTHON)
 
-    assert isolated_vllm in capsys.readouterr().out
-
-
-def test_isolated_venv_is_probed_before_the_benchmark_interpreter(isolated_vllm, monkeypatch):
-    """Mirror install_baremetal.sh, which switches the probe to the venv."""
-    calls = _probe_per_interpreter(monkeypatch, {isolated_vllm: (True, True)})
-
-    preflight._check_serving_framework(_args("vllm"), "/usr/bin/python3")
-
-    assert calls[0][0] == isolated_vllm
+    assert sys.executable in capsys.readouterr().out
 
 
-def test_every_importable_candidate_cuda_still_fails(isolated_vllm, monkeypatch, capsys):
+def test_every_importable_candidate_cuda_still_fails(monkeypatch, capsys):
     """Scanning all candidates must not weaken the gate when all are wrong."""
     _probe_per_interpreter(
         monkeypatch,
-        {"/usr/bin/python3": (True, False), isolated_vllm: (True, False)},
+        {_BENCH_PYTHON: (True, False), sys.executable: (True, False)},
     )
 
     with pytest.raises(SystemExit) as excinfo:
-        preflight._check_serving_framework(_args("vllm"), "/usr/bin/python3")
+        preflight._check_serving_framework(_args("vllm"), _BENCH_PYTHON)
 
     assert excinfo.value.code == 2
     assert "NOT a ROCm build" in capsys.readouterr().err
 
 
-def test_an_inconclusive_candidate_is_reported_before_a_refuted_one(isolated_vllm, monkeypatch, capsys):
+def test_an_inconclusive_candidate_is_reported_before_a_refuted_one(monkeypatch, capsys):
     """Both stop the run, but "NOT a ROCm build" is a verdict the unclear candidate never reached."""
     _probe_per_interpreter(
         monkeypatch,
-        {"/usr/bin/python3": (True, False), isolated_vllm: (True, None)},
+        {_BENCH_PYTHON: (True, False), sys.executable: (True, None)},
     )
 
     with pytest.raises(SystemExit):
-        preflight._check_serving_framework(_args("vllm"), "/usr/bin/python3")
+        preflight._check_serving_framework(_args("vllm"), _BENCH_PYTHON)
 
     err = capsys.readouterr().err
     assert "reached no verdict" in err
@@ -486,16 +428,16 @@ def test_any_unclear_exit_reaches_no_verdict_whatever_it_printed(monkeypatch, re
     assert stderr.splitlines()[-1] in probe.detail
 
 
-def test_the_first_unclear_candidate_is_the_one_reported(isolated_vllm, monkeypatch):
+def test_the_first_unclear_candidate_is_the_one_reported(monkeypatch):
     """Every unclear candidate blocks, so there is nothing to rank: the scan keeps the first."""
     monkeypatch.setattr(framework_probe, "_framework_importable", lambda _fw, _py: framework_probe._Probe(True))
     probes = {
         "/usr/bin/python3": framework_probe._Probe(None, "unclear"),
-        isolated_vllm: framework_probe._Probe(None, _DEVICE_INIT_TRACEBACK),
+        _BENCH_PYTHON: framework_probe._Probe(None, _DEVICE_INIT_TRACEBACK),
     }
     monkeypatch.setattr(framework_probe, "_probe_rocm_build", lambda _fw, py: probes[py])
 
-    found, probe = framework_probe._resolve_framework_build("vllm", ["/usr/bin/python3", isolated_vllm])
+    found, probe = framework_probe._resolve_framework_build("vllm", ["/usr/bin/python3", _BENCH_PYTHON])
 
     assert found == "/usr/bin/python3"
     assert probe.verdict is None
@@ -638,8 +580,8 @@ def test_in_container_trusts_an_on_disk_image_marker(monkeypatch):
 
 
 def test_host_image_env_is_not_container_proof(monkeypatch):
-    """The demo skills export HYPERLOOM_IMAGE on the *host* to pick an image."""
-    monkeypatch.setenv("HYPERLOOM_IMAGE", "rocm-image")
+    """A launcher may export IMAGE on the *host* to pick an image."""
+    monkeypatch.setenv("IMAGE", "rocm-image")
     _fake_container_fs(monkeypatch)
 
     assert framework_probe._in_container() is False
@@ -869,13 +811,6 @@ def test_a_rocm_probe_timeout_publishes_nothing(monkeypatch):
     [
         pytest.param(lambda mp: mp.setenv(_SKIP_ENV, "1"), id="skip_env"),
         pytest.param(lambda mp: mp.setenv("BENCHMARK_BASE_URL", "http://serving-host:8888"), id="remote_url"),
-        pytest.param(
-            lambda mp: (
-                mp.setenv("HYPERLOOM_MN_EXT_SERVICE_URL", "http://claw-rayjob:8000"),
-                mp.setenv("INFERENCE_OPTIMIZER_NODES", "2"),
-            ),
-            id="external_multi_node",
-        ),
     ],
 )
 def test_an_exempt_path_publishes_nothing(monkeypatch, setup):

@@ -201,7 +201,7 @@ path.
 
 **Scope**: This entry covers SDK turns that go through `_codex_home_parent` only.
 It does not cover Forge-fusion / GEAK Codex (KernelForge uses its own home
-under `~/.cache/kernelforge/codex_home`) or subprocess specialist Codex
+under `${XDG_CACHE_HOME:-~/.cache}/kernelforge/codex_home`) or subprocess specialist Codex
 tasks (`CODEX_HOME=<task-workspace>/.codex`, which also ignores
 `HYPERLOOM_RUNTIME_DIR`). Treat stalls on those paths as separate placement
 issues.
@@ -219,7 +219,7 @@ chmod 700 "$HYPERLOOM_RUNTIME_DIR"
 ```
 
 Use a per-job subdirectory when several runs can share one node (for example,
-`/var/lib/hyperloom/runtime-$SLURM_JOB_ID`).
+`/var/lib/hyperloom/runtime-<job-id>`).
 
 **Verify**:
 
@@ -296,26 +296,6 @@ Missing remote credentials and failed legacy migration are startup errors by
 design; they prevent silent cold starts. See
 [Integrate Recipe knowledge base in Hyperloom](integrate-kb.md) for the
 detailed resolver and mode contracts.
-
----
-
-## InferenceX target comparison missing
-
-**Symptom**: Target-analysis step writes a `no_target_gpu_configured`
-marker and the run proceeds without an external reference (no "vs
-B200" number in the report).
-
-**Cause**: `--compare-against-gpu` was not supplied. The removed `classify`
-action no longer derives this automatically.
-
-**Fix**: Add the flag at launch:
-
-```bash
-python3 -m hyperloom optimize ... --compare-against-gpu B200
-```
-
-The marker is informational, not a failure — the optimisation still
-runs against your local baseline.
 
 ---
 

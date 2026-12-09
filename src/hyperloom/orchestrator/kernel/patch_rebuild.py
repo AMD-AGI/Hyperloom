@@ -479,18 +479,6 @@ def _runtime_jit_invalidation_error(
     return ""
 
 
-def _remote_jit_invalidation_error(records_by_host: dict[str, list[dict[str, Any]]]) -> str:
-    """Name the pods whose apply records do not hold exactly one JIT backup, the one pod-side revert restores."""
-    if not records_by_host:
-        return "no pod reported an invalidation"
-    missed = sorted(
-        host
-        for host, records in records_by_host.items()
-        if sum((record.get("jit_backup") or {}).get("status") in {"ok", "clean"} for record in records) != 1
-    )
-    return f"pods {missed} did not invalidate it exactly once" if missed else ""
-
-
 def _rebuild_ok_to_proceed(result: dict[str, Any]) -> bool:
     """Return whether apply may proceed after this rebuild result."""
     return result.get("status") in {"ok", "deferred"}

@@ -64,7 +64,6 @@ from hyperloom_multibranch.blackboard.rsi.session import (
     DISABLED,
     EXPERIENCE_RECEIPT,
     FAILED,
-    FRONTIER_LOG,
     LEARNING_RECEIPT,
     MULTIBRANCH_RECEIPT,
     NO_CASE,
@@ -595,22 +594,20 @@ def test_the_breakdown_records_the_knowledge_steps_only_when_given(snapshot: Bla
     assert "knowledge" not in build_breakdown(snapshot)["close"]
 
 
-async def test_frontier_scoring_sizes_its_windows_to_the_budget_reads_the_archive_and_logs(
+async def test_frontier_scoring_sizes_its_windows_to_the_budget_and_reads_the_archive(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     blackboard = await scripted_session(tmp_path / "blackboard", FakeClock())
     TreeArchive(tmp_path / "archive").put(PAST)
     monkeypatch.setenv(ARCHIVE_ENV, str(tmp_path / "archive"))
-    path = tmp_path / "reports" / FRONTIER_LOG
     history = session.archived_history()
     policy = FrontierPolicy.for_budget(METRIC, BUDGET)
 
-    scoring = FrontierScoring(blackboard, policy, history, log=path)
+    scoring = FrontierScoring(blackboard, policy, history)
     await scoring.progress()
 
     assert scoring.policy == policy
     assert [item.session_id for item in scoring.history] == ["past"]
-    assert len(path.read_text(encoding="utf-8").splitlines()) == 1
 
 
 @pytest.mark.usefixtures("unconfigured")
@@ -637,7 +634,7 @@ async def test_without_a_budget_or_an_archive_the_defaults_stand(tmp_path: Path)
     plain = FrontierScoring(blackboard, FrontierPolicy(METRIC))
     given = FrontierScoring(blackboard, FrontierPolicy(METRIC), (PAST,))
 
-    assert (plain.policy, plain.history, plain.log) == (FrontierPolicy(METRIC), (), None)
+    assert (plain.policy, plain.history) == (FrontierPolicy(METRIC), ())
     assert given.history == (PAST,)
     assert FrontierScoring(blackboard, chosen).policy == chosen
 

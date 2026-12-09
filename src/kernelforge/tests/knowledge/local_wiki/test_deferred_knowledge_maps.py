@@ -91,42 +91,17 @@ def test_a_pillar_with_no_map_is_left_inlined(tmp_path: Path) -> None:
     assert "Map not inlined" not in text
 
 
-@pytest.mark.parametrize("value", ["1", "true", "YES"])
-def test_the_knob_reads_the_environment(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+def test_the_maps_are_deferred_by_default() -> None:
     from kernelforge.config import Config
 
-    monkeypatch.setenv("KERNELFORGE_DEFER_KNOWLEDGE_MAPS", value)
     assert Config().defer_knowledge_maps is True
+    assert Config.from_env().defer_knowledge_maps is True
 
 
-def test_the_knob_is_on_when_the_environment_says_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
-    from kernelforge.config import Config
-
-    monkeypatch.delenv("KERNELFORGE_DEFER_KNOWLEDGE_MAPS", raising=False)
-    assert Config().defer_knowledge_maps is True
-
-
-@pytest.mark.parametrize("value", ["0", "false", "NO"])
-def test_the_environment_can_still_turn_the_pointers_off(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
-    from kernelforge.config import Config
-
-    monkeypatch.setenv("KERNELFORGE_DEFER_KNOWLEDGE_MAPS", value)
-    assert Config().defer_knowledge_maps is False
-
-
-def test_an_explicit_choice_beats_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The same trap ``include_mori_kb`` documents: False must not read as unset."""
-    from kernelforge.config import Config
-
-    monkeypatch.setenv("KERNELFORGE_DEFER_KNOWLEDGE_MAPS", "1")
-    assert Config(defer_knowledge_maps=False).defer_knowledge_maps is False
-
-
-def test_the_kernel_backend_prompt_carries_the_choice(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_kernel_backend_prompt_carries_the_choice() -> None:
     from kernelforge.config import Config
     from kernelforge.kernel_backends.base import build_single_kernel_backend_prompt
 
-    monkeypatch.delenv("KERNELFORGE_DEFER_KNOWLEDGE_MAPS", raising=False)
     inlined = build_single_kernel_backend_prompt(Config(defer_knowledge_maps=False), "triton")
     deferred = build_single_kernel_backend_prompt(Config(), "triton")
     # triton carries gluon, so the default already defers exactly that one map.

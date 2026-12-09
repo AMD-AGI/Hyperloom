@@ -133,11 +133,14 @@ def test_the_import_sees_no_gpu(tmp_path: Path, framework: Framework, monkeypatc
     monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "2,3")
     monkeypatch.setenv("HIP_VISIBLE_DEVICES", "0,1")
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0")
+    monkeypatch.setenv("HSA_VISIBLE_DEVICES", "2,3")
+    monkeypatch.setenv("GPU_DEVICE_ORDINAL", "0")
     probe = (
         "import os\n"
         "seen = tuple(os.environ.get(name) for name in"
-        " ('ROCR_VISIBLE_DEVICES', 'HIP_VISIBLE_DEVICES', 'CUDA_VISIBLE_DEVICES'))\n"
-        "if seen != ('', '', ''):\n"
+        " ('ROCR_VISIBLE_DEVICES', 'HSA_VISIBLE_DEVICES', 'HIP_VISIBLE_DEVICES', 'CUDA_VISIBLE_DEVICES',"
+        " 'GPU_DEVICE_ORDINAL'))\n"
+        "if seen != ('', '', '', '', ''):\n"
         "    from sglang.srt.b import gpu_visible\n"
     )
     assert _check(tmp_path, framework, {"srt/a.py": (OLD_A, probe)}, MERGE_OWN) is None

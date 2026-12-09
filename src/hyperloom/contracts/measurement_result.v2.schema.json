@@ -120,33 +120,6 @@
             "minimum": 0
           }
         },
-        "ecc_delta": {
-          "deprecated": true,
-          "description": "Written by older runners and read by nothing; a manifest may still carry it, and readers ignore it.",
-          "oneOf": [
-            {
-              "type": "null"
-            },
-            {
-              "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "correctable",
-                "uncorrectable"
-              ],
-              "properties": {
-                "correctable": {
-                  "type": "integer",
-                  "minimum": 0
-                },
-                "uncorrectable": {
-                  "type": "integer",
-                  "minimum": 0
-                }
-              }
-            }
-          ]
-        },
         "rule_pack": {
           "type": "object",
           "additionalProperties": false,
@@ -281,51 +254,6 @@
         "phases"
       ],
       "properties": {
-        "runner_started_unix": {
-          "deprecated": true,
-          "description": "Written by older runners and read by nothing; a manifest may still carry it, and readers ignore it.",
-          "type": "number",
-          "minimum": 0
-        },
-        "spec_received_unix": {
-          "deprecated": true,
-          "description": "Written by older runners and read by nothing; a manifest may still carry it, and readers ignore it.",
-          "type": "number",
-          "minimum": 0
-        },
-        "server_ready_unix": {
-          "deprecated": true,
-          "description": "Written by older runners and read by nothing; a manifest may still carry it, and readers ignore it.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "minimum": 0
-        },
-        "finished_unix": {
-          "deprecated": true,
-          "description": "Written by older runners and read by nothing; a manifest may still carry it, and readers ignore it.",
-          "type": "number",
-          "minimum": 0
-        },
-        "jit_compile_sec": {
-          "deprecated": true,
-          "description": "Written by older runners and read by nothing; a manifest may still carry it, and readers ignore it.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "minimum": 0
-        },
-        "model_load_sec": {
-          "deprecated": true,
-          "description": "Written by older runners and read by nothing; a manifest may still carry it, and readers ignore it.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "minimum": 0
-        },
         "phases": {
           "type": "array",
           "maxItems": 4096,

@@ -194,9 +194,8 @@ def _reference(canonical: CanonicalMeasurement, pins: Mapping[str, str], seed: M
 _NO_EVALUATION = "false"
 #: The file :func:`default_canonical` renders the canonical measurement to, in its ``out_dir``.
 CANONICAL_FILE = "canonical.yaml"
-#: The round's shape ``run_grid`` takes from the process environment over a point's own ``envs`` (the old flow's CLI
-#: exports them): a runner clears them, or a value left in its process measures every point at that value.
-AMBIENT_SHAPE_ENVS = (ENV_ISL, ENV_OSL, ENV_MAX_MODEL_LEN, ENV_TP, ENV_CONC)
+#: The round's shape a rendered point's environment carries: the measurement sets it, not the launch a test serves.
+_ROUND_SHAPE_ENVS = (ENV_ISL, ENV_OSL, ENV_MAX_MODEL_LEN, ENV_TP, ENV_CONC)
 
 
 def default_canonical(
@@ -348,7 +347,7 @@ def served_launch(canonical: CanonicalMeasurement, launch: LaunchConfig) -> Serv
     every test but a sweep's is (:meth:`CanonicalMeasurement.seeded_by_session`, :func:`_rendered_point`) and read back
     (:func:`launch_carriers`), its environment less what the measurement and the runner set themselves: the
     variables of the workload, the evaluation and the request (:func:`measurement_envs`), the round's shape
-    (:data:`AMBIENT_SHAPE_ENVS`), those the runner owns on the session's base, and the one carrying the arguments.
+    (:data:`_ROUND_SHAPE_ENVS`), those the runner owns on the session's base, and the one carrying the arguments.
     Raises as :func:`generate_points` does for a launch no point can be rendered with."""
 
     owned = () if canonical.frozen_base is None else runner_owned(canonical.frozen_base).env
@@ -361,7 +360,7 @@ def served_launch(canonical: CanonicalMeasurement, launch: LaunchConfig) -> Serv
         shutil.rmtree(scratch, ignore_errors=True)
     envs, args = launch_carriers(config)
     carrier = framework_registry.FRAMEWORKS.get(BenchmarkPoint.from_document(config).framework.lower())
-    measured = {*measurement_envs(envs), *AMBIENT_SHAPE_ENVS, *owned}
+    measured = {*measurement_envs(envs), *_ROUND_SHAPE_ENVS, *owned}
     if carrier is not None:
         measured.add(carrier.extra_args_env)
     env = {str(name): str(value) for name, value in envs.items() if name not in measured and value is not None}
@@ -533,7 +532,6 @@ def accept_measurement(
 
 __all__ = [
     "AGENTX_PROFILE_STEPS",
-    "AMBIENT_SHAPE_ENVS",
     "CANONICAL_FILE",
     "AcceptedMeasurement",
     "CanonicalMeasurement",

@@ -20,9 +20,7 @@ specialist gave up, a fork the gate did not land, or an admitted fork or repair 
 changes what the branches are worth: a merge that moved the integration head by a large gain, the bottleneck of the
 profile taken of the integration head after such a merge moving, or a quarantined measurement node. A branch the
 judge opens after the opening batch starts from the integration head, briefed on a focus; in a session that plays a
-playbook, one opens while the open areas leave no op open only on a focus the judge names. While directions of the
-session are left that no branch has held, every judge round opens a branch with no focus for each, within the free
-slots, whatever the judge answers (:func:`~hyperloom_multibranch.scheduling.judge.coverage_floor`). The judge reads the
+playbook, one opens while the open areas leave no op open only on a focus the judge names. The judge reads the
 frontier-scored progress, how similar archived sessions went, which running branches made much the same change, the
 events since its last call, how far each branch lies behind the integration head, which branches lead it while their
 commits fail to merge, whether a profile of the integration head runs, the GPU hours (tests' GPU time plus card
@@ -73,7 +71,6 @@ from hyperloom_multibranch.scheduling.agent_map import render_map
 from hyperloom_multibranch.scheduling.budget import MB_SECONDS_PER_HOUR
 from hyperloom_multibranch.scheduling.branches import (
     SPECIALIST_START_SECONDS,
-    UNFOCUSED,
     BatchStart,
     BranchControl,
     BranchFocus,
@@ -391,7 +388,7 @@ class Explorer:
     async def _budget_spent(self, window: ExploreWindow) -> SessionStopReason | None:
         """The budget the session used up, if any: the GPU seconds EXPLORE has, tests' and leases' alike, then the
         session's LLM dollars.
-        Reads the blackboard's own progress: a frontier-scored read appends a round to the frontier log."""
+        Reads the blackboard's own progress."""
 
         gpu_limited = window.explore_gpu_seconds != math.inf
         if gpu_limited and spent_gpu_seconds(await self._blackboard.progress()) >= window.explore_gpu_seconds:
@@ -452,7 +449,6 @@ class Explorer:
         snapshot = await self._blackboard.snapshot()
         specialists = await self._specialist_states()
         await self._record_probations(snapshot, progress)
-        opens_on = window.start_commit if opening else await self._branches.integration_head()
         view = JudgeView(
             now=now,
             explore_remaining_seconds=max(window.explore_end - now, 0.0),
@@ -483,7 +479,6 @@ class Explorer:
             queued=queued_intents(snapshot.records, snapshot.intents),
             building=await waiting_builds(self._toolbox, snapshot.records),
             focus={node.branch: node.focus for node in snapshot.lineage.branches if node.focus},
-            undealt=await self._specialists.undealt_directions(opens_on),
             workload=self._workload,
         )
         view = self._with_playbook(view, snapshot)
@@ -499,8 +494,7 @@ class Explorer:
 
     def _with_playbook(self, view: JudgeView, snapshot: BlackboardSnapshot) -> JudgeView:
         """``view`` with the playbook the session plays and where a new branch could open under it in what is left of
-        EXPLORE, kept for the round's opens, and with no direction to deal at a steering call the playbook lets no
-        unfocused branch open at (:meth:`_playbook_room`); as it is for a session that plays none."""
+        EXPLORE, kept for the round's opens; as it is for a session that plays none."""
 
         if self._play is None:
             return view
@@ -509,8 +503,6 @@ class Explorer:
             snapshot, self._progress.history, self._metric, seconds_left=left, playbook=playbook
         )
         self._areas_profile = snapshot.op_shares.get(self._areas.profiled)
-        if not view.opening and (self._areas.too_late or self._areas.exhausted):
-            view = replace(view, undealt=())
         return replace(view, open_areas=self._areas.render(), playbook=self._play.render())
 
     async def _specialist_states(self) -> dict[str, SpecialistStatus]:
@@ -591,7 +583,6 @@ class Explorer:
                 decision.session_stop or "applied",
                 detail={
                     "open": decision.open_count,
-                    "unfocused": decision.unfocused,
                     "k": {order.branch: order.k for order in decision.k},
                     "stop": {order.branch: order.reason for order in decision.stop},
                     "held": {order.branch: order.reason.value for order in decision.held},
@@ -657,20 +648,18 @@ class Explorer:
         await asyncio.to_thread(_record_versions, self._manifest, played)
 
     async def _focus(self, decision: JudgeDecision, start: BatchStart) -> tuple[BranchFocus, ...]:
-        """The focus of each branch opened from ``start`` after the opening batch: none for the first ones, which the
-        decision opens for the directions no branch has held, then, in a session that plays a playbook, the profile
-        op the judge named for it, else the round's open areas in turn, and only the named ones while those areas
-        leave no op open; in one that plays none, as :meth:`SessionEvents.focus_on` gives it."""
+        """The focus of each branch opened from ``start`` after the opening batch: in a session that plays a playbook,
+        the profile op the judge named for it, else the round's open areas in turn, and only the named ones while
+        those areas leave no op open; in one that plays none, as :meth:`SessionEvents.focus_on` gives it."""
 
-        asked = decision.open_count - decision.unfocused
         if self._areas is None:
-            focus = await self._events.focus_on(start.start_commit, decision.focus, asked)
+            focus = await self._events.focus_on(start.start_commit, decision.focus, decision.open_count)
         else:
             ranked = [item.op for item in self._areas.ops]
-            focus = refill_focus(decision.focus, asked, self._areas_profile, ranked)
+            focus = refill_focus(decision.focus, decision.open_count, self._areas_profile, ranked)
             if self._areas.exhausted:
                 return tuple(aim for aim in focus if aim.text)
-        return (UNFOCUSED,) * decision.unfocused + focus
+        return focus
 
     async def _open_batch(
         self, count: int, start: BatchStart, focus: tuple[BranchFocus, ...] = ()

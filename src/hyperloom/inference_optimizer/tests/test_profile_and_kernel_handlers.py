@@ -8,7 +8,6 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
-import os
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -85,7 +84,6 @@ def _backends_silent() -> dict[str, object]:
 
 def test_mi325x_session_records_the_real_gpu_type(tmp_path, monkeypatch):
     monkeypatch.setenv("FRAMEWORK", "sglang")
-    monkeypatch.setenv("TARGET_GPU_TYPE", "mi325x")
     args = cli_parser._build_parser().parse_args(
         ["optimize", "--model", "/models/Qwen3", "--max-hours", "1", "--gpu-type", "mi325x"]
     )
@@ -105,12 +103,10 @@ def test_mi325x_session_records_the_real_gpu_type(tmp_path, monkeypatch):
     assert manifest["gpu_card"] == dataclasses.asdict(MI325X_CARD)
     assert manifest["gfx_arch"] == "gfx942"
     assert state.gpu_type == "mi325x"
-    assert os.environ["TARGET_GPU_TYPE"] == "mi325x"
 
 
 def test_mi308x_session_records_the_real_gpu_type(tmp_path, monkeypatch):
     monkeypatch.setenv("FRAMEWORK", "sglang")
-    monkeypatch.setenv("TARGET_GPU_TYPE", "mi308x")
     args = cli_parser._build_parser().parse_args(
         ["optimize", "--model", "/models/Qwen3", "--max-hours", "1", "--gpu-type", "mi308x"]
     )
@@ -128,7 +124,6 @@ def test_mi308x_session_records_the_real_gpu_type(tmp_path, monkeypatch):
     # A label given without a readable card: the name is kept, and no facts are invented for it.
     assert (manifest["gpu_card"], manifest["gfx_arch"]) == (None, None)
     assert state.gpu_type == "mi308x"
-    assert os.environ["TARGET_GPU_TYPE"] == "mi308x"
 
 
 # ProfileExecutor
@@ -214,40 +209,15 @@ def test_the_board_leaves_the_point_script_as_written(tmp_path, script):
     assert rendered.get("benchmark_script") == script
 
 
-# TP / CONC env must override yaml hardcode.
-def test_materialize_config_tp_env_overrides_yaml_hardcode(tmp_path, monkeypatch):
-    """TP env var must override yaml hardcode (was 1, becomes 8)."""
-    import yaml
-
-    monkeypatch.setenv("TP", "8")
-    monkeypatch.delenv("ROCR_VISIBLE_DEVICES", raising=False)
-    out = materialize_benchmark_config(_PROFILE_SGLANG_CONFIG, tmp_path)
-    rendered = yaml.safe_load(out.read_text())
-    envs = rendered["benchmark"]["envs"]
-    assert envs["TP"] == 8, f"TP not overridden: {envs.get('TP')}"
-
-
-def test_materialize_config_conc_env_overrides_yaml_hardcode(tmp_path, monkeypatch):
-    """CONC env var must override yaml hardcode."""
-    import yaml
-
-    monkeypatch.setenv("CONC", "64")
-    out = materialize_benchmark_config(_PROFILE_SGLANG_CONFIG, tmp_path)
-    rendered = yaml.safe_load(out.read_text())
-    envs = rendered["benchmark"]["envs"]
-    assert envs["CONC"] == 64, f"CONC not overridden: {envs.get('CONC')}"
-
-
-def test_materialize_config_rocr_visible_devices_auto_expands_when_tp_overridden(
+def test_materialize_config_rocr_visible_devices_auto_expands_to_the_points_tp(
     tmp_path,
     monkeypatch,
 ):
-    """When TP=8 is set via env but ROCR_VISIBLE_DEVICES isn't explicit, expand the GPU list to 0..TP-1 so vllm/sglang
-    sees enough devices.
+    """When the point runs at TP=8 and ROCR_VISIBLE_DEVICES isn't explicit, expand the GPU list to 0..TP-1 so
+    vllm/sglang sees enough devices.
     """
     import yaml
 
-    monkeypatch.setenv("TP", "8")
     monkeypatch.delenv("ROCR_VISIBLE_DEVICES", raising=False)
     out = materialize_benchmark_config(_PROFILE_SGLANG_CONFIG, tmp_path)
     rendered = yaml.safe_load(out.read_text())
@@ -257,21 +227,6 @@ def test_materialize_config_rocr_visible_devices_auto_expands_when_tp_overridden
     )
 
 
-def test_materialize_config_rocr_visible_devices_explicit_env_wins_when_enough(
-    tmp_path,
-    monkeypatch,
-):
-    """Explicit ROCR_VISIBLE_DEVICES wins when it has at least TP devices."""
-    import yaml
-
-    monkeypatch.setenv("TP", "4")
-    monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "4,5,6,7")
-    out = materialize_benchmark_config(_PROFILE_SGLANG_CONFIG, tmp_path)
-    rendered = yaml.safe_load(out.read_text())
-    envs = rendered["benchmark"]["envs"]
-    assert envs["ROCR_VISIBLE_DEVICES"] == "4,5,6,7"
-
-
 def test_materialize_config_rocr_visible_devices_stays_on_session_cards_when_under_tp(
     tmp_path,
     monkeypatch,
@@ -279,7 +234,6 @@ def test_materialize_config_rocr_visible_devices_stays_on_session_cards_when_und
     """A process mask narrower than TP is not widened onto cards outside it."""
     import yaml
 
-    monkeypatch.setenv("TP", "8")
     monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "4,5,6,7")
     out = materialize_benchmark_config(_PROFILE_SGLANG_CONFIG, tmp_path)
     rendered = yaml.safe_load(out.read_text())
@@ -406,11 +360,11 @@ def test_materialize_profile_window_vllm_skill_formula_explicit_R(
     tmp_path,
     monkeypatch,
 ):
-    """vLLM: explicit R=0.5 must shrink delay (warmup: 3*OSL*(R+1) term)."""
+    """vLLM: a pinned R=0.5 must shrink delay (warmup: 3*OSL*(R+1) term)."""
     import yaml
 
     _clear_workload_env(monkeypatch)
-    monkeypatch.setenv("RANDOM_RANGE_RATIO", "0.5")
+    monkeypatch.setenv("INFERENCE_OPTIMIZER_EXTRA_ENV", json.dumps({"RANDOM_RANGE_RATIO": "0.5"}))
     src = _profile_yaml(tmp_path, "vllm", {"CONC": 32, "ISL": 256, "OSL": 1024})
     out = materialize_benchmark_config(src, tmp_path)
     rendered = yaml.safe_load(out.read_text())
@@ -419,8 +373,7 @@ def test_materialize_profile_window_vllm_skill_formula_explicit_R(
     extra = envs["EXTRA_VLLM_ARGS"]
     assert "--profiler-config.delay_iterations 4544" in extra, extra
     assert "--profiler-config.max_iterations 128" in extra, extra
-    # And R must round-trip into the YAML as a float, not stringified-int.
-    assert envs["RANDOM_RANGE_RATIO"] == 0.5
+    assert float(envs["RANDOM_RANGE_RATIO"]) == 0.5
 
 
 def test_materialize_profile_bounds_survive_a_replacing_candidate(
@@ -1065,13 +1018,6 @@ def test_profile_server_args_sanitizer_degrades_on_unbalanced_quote():
     assert "--bar" in result
 
 
-def test_atom_disables_cuda_graphs_with_its_own_flag():
-    """atom's argparse knows ``--enforce-eager``, not sglang's ``--disable-cuda-graph``."""
-    from hyperloom.orchestrator.actions.executors.benchmark_run.bringup import _with_cuda_graph_disabled
-
-    assert _with_cuda_graph_disabled("--trust-remote-code", "atom") == "--trust-remote-code --enforce-eager"
-
-
 def test_server_args_env_name_atom():
     """atom maps to EXTRA_ATOM_ARGS (the atom branch sits before vllm to avoid substring collisions)."""
     from hyperloom.inference_optimizer.framework_registry import server_args_env_name
@@ -1277,7 +1223,7 @@ def _native_profile_result(trace: Path) -> dict:
     from hyperloom.common.tests.test_round_measurement import _agentx
     from inference_suite.contracts import ProfileResult
 
-    profile = ProfileResult(trace_dirs=("profile/torch_trace",), has_step_traces=True)
+    profile = ProfileResult(trace_dirs=("profile/torch_trace",))
     return {
         **round_measurement(_agentx(profile=profile), None),
         "status": "succeeded",

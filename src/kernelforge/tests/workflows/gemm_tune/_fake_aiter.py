@@ -38,3 +38,12 @@ def fake_aiter(monkeypatch, k: int) -> list[tuple[str, int]]:
     monkeypatch.setitem(sys.modules, "aiter", aiter)
     monkeypatch.setitem(sys.modules, "torch", mock.MagicMock())
     return calls
+
+
+def no_splitk_trial(monkeypatch) -> None:
+    """Keep the dense driver off the in-process GPU trial, rel-norm check and graph re-time: the static cap applies."""
+    import kernelforge.workflows.gemm_tune.tuners._aiter_dense_common as ac
+
+    monkeypatch.setattr(ac, "_splitk_support_fn", lambda *_args: None)
+    monkeypatch.setattr(ac, "_splitk_rel_norm_fn", lambda *_args: None)
+    monkeypatch.setattr(ac, "retime_table", lambda *_args: [])

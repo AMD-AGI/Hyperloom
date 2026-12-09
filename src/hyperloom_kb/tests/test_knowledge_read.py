@@ -375,6 +375,22 @@ def test_a_planner_call_gives_up_after_twenty_seconds_unless_configured_otherwis
     assert PlannerGatewayConfig.from_env({**env, "LOCAL_KB_PLANNER_TIMEOUT_SECONDS": "45"}).timeout_seconds == 45.0
 
 
+@pytest.mark.parametrize(
+    ("name", "value", "error"),
+    [
+        ("LOCAL_KB_PLANNER_TIMEOUT_SECONDS", "30s", "LOCAL_KB_PLANNER_TIMEOUT_SECONDS"),
+        ("LOCAL_KB_PLANNER_MAX_OUTPUT_TOKENS", "1.5k", "LOCAL_KB_PLANNER_MAX_OUTPUT_TOKENS"),
+        ("LOCAL_KB_PLANNER_TIMEOUT_SECONDS", "inf", "positive and finite"),
+        ("LOCAL_KB_PLANNER_TIMEOUT_SECONDS", "nan", "positive and finite"),
+    ],
+)
+def test_an_unreadable_planner_limit_is_refused_by_name(name: str, value: str, error: str) -> None:
+    env = {"ANTHROPIC_BASE_URL": "https://planner.example", "ANTHROPIC_API_KEY": "secret", "CLAUDE_MODEL": "m"}
+
+    with pytest.raises(ValueError, match=error):
+        PlannerGatewayConfig.from_env({**env, name: value})
+
+
 def test_read_service_plans_queries_and_returns_prompt_ready_evidence() -> None:
     (
         schema,

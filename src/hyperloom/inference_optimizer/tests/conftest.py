@@ -99,39 +99,9 @@ def process_environ():
         yield
 
 
-def enable_multi_node(monkeypatch, nodes: int = 2) -> None:
-    """Put the executors in multi-node mode with a no-op per-round server restart."""
-    from hyperloom.orchestrator.actions.executors.serving import _multi_node_server_lifecycle as mnl
-
-    async def _no_restart(*_args, **_kwargs) -> None:
-        return None
-
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_NODES", str(nodes))
-    monkeypatch.setattr(mnl, "restart_server_for_round", _no_restart)
-
-
 def launches_by_round_slot(recorded: list[dict]) -> dict[str, dict]:
     """Index recorded benchmark launches by the output slot each round ran in."""
     return {launch["round_slot"]: launch for launch in recorded}
-
-
-def seed_target_analysis_marker(session_dir: Path) -> Path:
-    """Write a ``no_target_gpu_configured`` marker JSON at the session dir."""
-    from hyperloom.inference_optimizer.session.session_paths import target_baseline_json
-
-    path = target_baseline_json(session_dir)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(
-            {
-                "status": "skipped",
-                "reason": "no_target_gpu_configured",
-                "warning": "compare_against_gpu is empty",
-            }
-        ),
-        encoding="utf-8",
-    )
-    return path
 
 
 def seed_kernel_keep(
@@ -294,11 +264,9 @@ def claude_sdk(monkeypatch) -> ModuleType:
 
 @pytest.fixture
 def session_dir(tmp_path, monkeypatch) -> Path:
-    """A fresh session dir under an isolated ``USER_DATA_PATH``, seeded with the ``no_target_gpu_configured`` target-analysis marker."""
+    """A fresh session dir under an isolated ``USER_DATA_PATH``."""
     monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
-    sd = make_session_dir()
-    seed_target_analysis_marker(sd)
-    return sd
+    return make_session_dir()
 
 
 def make_fake_claude(
@@ -637,7 +605,8 @@ def cli_call_sequence(entry: str) -> list[str]:
     import pathlib
 
     from hyperloom.inference_optimizer import cli
-    from hyperloom.inference_optimizer.cli import launch_shape, model_catalog, session_resume, session_setup
+    from hyperloom.common.preflight import model_catalog
+    from hyperloom.inference_optimizer.cli import launch_shape, session_resume, session_setup
 
     functions = {}
     for module in (cli, model_catalog, launch_shape, session_resume, session_setup):

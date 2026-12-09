@@ -83,8 +83,7 @@ that same path.
 
 Every test runs in a measurement sandbox of its own, closed when the test ends, and the session runs as many tests at
 once as the grant fits at the session's TP: `min(max_gpus // tp, max_sandboxes)`. On a cluster that queues sandboxes,
-each test's sandbox therefore queues for a node. `multibranch.make_before_break` in a campaign spec is accepted and
-ignored, with a warning in the log.
+each test's sandbox therefore queues for a node.
 
 ### AgentX window and boot budget
 
@@ -185,7 +184,7 @@ template and starts whether or not the host gives it a `dev` key. A session that
 instead of being restarted. The session runs only processes in a `dev` sandbox: their
 files stay in the session directory, so the template must mount the storage `USER_DATA_PATH` is on at the same path, read
 and write, and the model at the path the campaign spec names. The sandbox's commands run as root and are given the app
-host's LLM gateway variables (`ANTHROPIC_*`, `OPENAI_*`) and its CA bundle variables (`SSL_CERT_FILE` and the like), whose
+host's LLM gateway variables (`ANTHROPIC_*`, `OPENAI_*`, Bedrock's AWS variables) and its CA bundle variables (`SSL_CERT_FILE` and the like), whose
 paths must exist in the sandbox too. The gateway variables include its credentials, which any command in the sandbox can
 read, so give the app host a gateway key that agents' commands may see. A lease lives as long as its holder needs it,
 bounded by the grant's `max_runtime_sec`.
@@ -283,8 +282,8 @@ files alone, and patches its aiperf to export `error_osl` (a client the patch do
     .staging-<staging key>-<uuid>/                         a build in progress; no reader looks inside
 ```
 
-The staging key is the sha256 of the InferenceX pin, the interpreter build, the client lock and the client's patch, so a
-change to any of them publishes a new directory beside the old one. Builders share the directory without a lock: each builds in its own
+The staging key is the sha256 of the InferenceX pin, the InferenceX files staged and required, the interpreter build, the
+client lock and the client's patch, so a change to any of them publishes a new directory beside the old one. Builders share the directory without a lock: each builds in its own
 `.staging-*` directory, syncs it and renames it to the key. A builder that loses the rename removes its own directory
 and uses the winner once the winner's normalised manifest (each package's name, version and wheel sha256, the
 interpreter and the InferenceX pin) is the one it built; one that differs is refused, naming the packages. A

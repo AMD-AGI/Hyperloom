@@ -19,7 +19,6 @@ from hyperloom_multibranch.contracts.fork import AdmissionStatus, RepairRequest
 from hyperloom_multibranch.contracts.intent import Intent, IntentLayer
 from hyperloom_multibranch.contracts.judgement import AccuracyVerdict, Judgement, Verdict
 from hyperloom_multibranch.contracts.lifecycle import BranchTask
-from hyperloom_multibranch.specialist.directions import DIRECTIONS
 from hyperloom_multibranch.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer
 from hyperloom_multibranch.contracts.blackboard.records import LineageEvent
 from hyperloom_multibranch.contracts.blackboard.vocab import BranchDriver, LineageKind
@@ -47,7 +46,6 @@ from hyperloom_multibranch.scheduling.tests.peer_fakes import (
     specialist_runtime,
     tagged,
 )
-from hyperloom_multibranch.specialist.directions import DIRECTIONS
 
 NOW = 1_700_000_000.0
 OPEN_BY = NOW + 3600.0
@@ -223,7 +221,6 @@ async def test_a_batch_briefs_and_logs_the_judges_focus_as_written_and_names_its
     assert start.start_commit == bench.root
     assert {branch: briefs.for_branch(branch).focus for branch in ("b01", "b02")} == {"b01": ASKED, "b02": ""}
     assert bench.sessions.briefs == {"b01": "", "b02": ""}
-    assert bench.sessions.directions == {"b01": [""], "b02": [DIRECTIONS[0]]}
     opened = [json.loads(line) for line in (tmp_path / "MB-decisions.jsonl").read_text().splitlines()]
     assert [(row["branch"], row["detail"]["focus"]) for row in opened if row["kind"] == "open"] == [
         ("b01", ASKED),
@@ -299,7 +296,7 @@ async def test_the_blackboard_records_an_agent_branch_as_autonomous_and_a_user_b
     assert (drivers["b01"], drivers["b02"]) == (BranchDriver.SPECIALIST, BranchDriver.AUTONOMOUS)
 
 
-async def test_each_user_branchs_specialist_runs_on_its_own_direction_in_every_launch_and_a_judge_opened_one_on_a_built_in_one(
+async def test_each_user_branchs_specialist_runs_on_its_own_direction_in_every_launch_and_a_judge_opened_one_on_none(
     tmp_path: Path,
 ) -> None:
     crashed: list[str] = []
@@ -320,8 +317,7 @@ async def test_each_user_branchs_specialist_runs_on_its_own_direction_in_every_l
     user_second = directions.pop("b02")
     assert user_first == ["Fuse the MoE gate.", "Fuse the MoE gate."]
     assert user_second == ["Tune attention."]
-    [built_in] = directions.pop("b03")
-    assert built_in in DIRECTIONS and not directions
+    assert directions == {"b03": [""]}
 
 
 def _repair_of(parent_commit: str) -> RepairRequest:

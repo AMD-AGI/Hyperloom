@@ -58,26 +58,6 @@ def test_a_test_record_survives_json_with_its_recipe_delta_enums_and_mappings() 
     assert stored["result"]["rounds"][0]["phase"] == "measure"
 
 
-@pytest.mark.parametrize(("accuracy_ok", "accuracy"), [(True, AccuracyVerdict.PASSED), (False, AccuracyVerdict.FAILED)])
-def test_a_judgement_stored_with_its_accuracy_flag_reads_as_passed_or_failed(accuracy_ok, accuracy) -> None:
-    stored = json.loads(json.dumps(codec.encode(_record())))
-    del stored["judgement"]["accuracy"]
-    stored["judgement"]["accuracy_ok"] = accuracy_ok
-
-    decoded = codec.decode(records.TestRecord, stored)
-
-    assert decoded.judgement is not None and decoded.judgement.accuracy is accuracy
-
-
-def test_a_judgement_whose_accuracy_flag_is_not_a_bool_is_refused() -> None:
-    stored = json.loads(json.dumps(codec.encode(_record())))
-    del stored["judgement"]["accuracy"]
-    stored["judgement"]["accuracy_ok"] = "yes"
-
-    with pytest.raises(TypeError):
-        codec.decode(records.TestRecord, stored)
-
-
 def test_a_judgement_on_throughput_alone_survives_json_as_not_measured() -> None:
     record = _record()
     judgement = dataclasses.replace(record.judgement, accuracy=AccuracyVerdict.NOT_MEASURED)

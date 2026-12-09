@@ -199,7 +199,6 @@ def _round_facts(report: Report, launch: Launch | None) -> dict[str, Any]:
         "conc": report.concurrency,
         "workload_kind": report.workload_kind.value,
         "workload_identity": report.workload_digest,
-        "launch_digest": report.launch_digest,
         "throughput_unit": None,
         "quality_gate": None,
         "latency_s": None,

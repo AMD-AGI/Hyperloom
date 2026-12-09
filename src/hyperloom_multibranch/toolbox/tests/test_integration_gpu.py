@@ -33,6 +33,7 @@ from hyperloom_multibranch.toolbox.tests.gpu_session import freeze_gpu_session_b
 from hyperloom_multibranch.toolbox.tests.integration_inputs import (
     IMAGE,
     PATCHED_FILE,
+    WORKLOAD_SHAPE,
     baseline_recipe,
     comment_patch_delta,
     probes,
@@ -70,7 +71,11 @@ async def test_a_round_of_two_branches_with_real_measurements(monkeypatch: pytes
     )
     freeze_gpu_session_base(root / "session", MODEL, spec.gpu_type, tp=1, conc=PRIMARY)
     canonical = default_canonical(
-        root / "canonical", primary_concurrency=PRIMARY, config_path=default_baseline_config(), model_path=MODEL
+        root / "canonical",
+        primary_concurrency=PRIMARY,
+        config_path=default_baseline_config(),
+        model_path=MODEL,
+        shape=WORKLOAD_SHAPE,
     )
     variant = Variant(
         CARDS,

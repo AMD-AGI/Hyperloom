@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Sequence
 
 from kernelforge.workflows.forge_loop.bootstrap.errors import ForgeLoopError, ForgeLoopUsageError, InvalidOptionValue
 from kernelforge.workflows.forge_loop.bootstrap.lanes import LaneBinding
-from kernelforge.workflows.forge_loop.bootstrap.pr_references import _collect_pr_kb_context, _write_pr_provenance
+from kernelforge.workflows.forge_loop.bootstrap.pr_references import _collect_pr_kb_context
 from kernelforge.workflows.forge_loop.bootstrap.preparation import (
     _AssemblyPreparation,
     _prepare_assembly_task,
@@ -39,7 +39,6 @@ from hyperloom_common.io import DURABLE, JsonFormat, atomic_write_json
 from kernelforge.utils.git import git_head
 from kernelforge.utils.import_root import import_path_first
 from kernelforge.utils.gpu_arch import Profiler, arch_profile
-from kernelforge.workflows.forge_loop.campaign.schema import ExperimentSubject
 
 if TYPE_CHECKING:
     from kernelforge.workflows.forge_loop.search.agent_relay import AgentAvailabilitySnapshot, AgentRelayConfig
@@ -131,23 +130,6 @@ def _load_external_baseline(path: str) -> tuple[float, dict[str, float]]:
     return wall_ms, case_times
 
 
-def _profile_timeout_override(env_timeout, profile_timeout_sec: int) -> int:
-    """The Analysis workflow deadline, overridden by the environment when it names a usable one.
-
-    This is the deadline resume tooling sets; ``--profile-timeout-sec`` is the
-    default when the environment is unset.
-    """
-    if env_timeout is None or env_timeout.strip() == "":
-        return profile_timeout_sec
-    try:
-        override = int(env_timeout)
-    except ValueError as error:
-        raise ForgeLoopError("FORGE_PROFILE_TIMEOUT_SEC must be an integer") from error
-    if override <= 0:
-        raise ForgeLoopError("FORGE_PROFILE_TIMEOUT_SEC must be positive")
-    return override
-
-
 def _reject_incompatible_loop_options(*, producer: str) -> None:
     """Refuse an option combination the loop cannot honour, before anything is set up."""
     if producer:
@@ -208,17 +190,14 @@ def _record_experiment_accounting(tracker, *, experiment_id, llm_usage: dict, kb
         print(f"Warning: failed to record KB experience for experiment {experiment_id}: {exc}", file=sys.stderr)
 
 
-def _ensure_recovery_experiment(tracker, caller_experiment_id: str, *, kernel: str) -> None:
+def _ensure_recovery_experiment(tracker, caller_experiment_id: str) -> None:
     """Make sure the caller-owned recovery record exists, so a hard kill still has one to recover from."""
     if not caller_experiment_id:
         return
     try:
         tracker.get(caller_experiment_id)
     except FileNotFoundError:
-        tracker.create(
-            ExperimentSubject(Path(kernel).stem, description=f"External recovery channel for {caller_experiment_id}"),
-            experiment_id=caller_experiment_id,
-        )
+        tracker.create(experiment_id=caller_experiment_id)
 
 
 def _program_context(
@@ -463,8 +442,8 @@ def _put_workspace_first_on_import_path(import_name: str | None, workspace: Path
 def run_forge_loop(request: ForgeLoopRequest, *, publish_result: Callable[[dict], None]) -> dict:
     """Run one forge-loop campaign and return its result.
 
-    ``publish_result`` receives the result -- or, when task preparation fails, the failure -- as soon as it exists,
-    before the run's PR provenance is written. A run that is refused raises :class:`ForgeLoopError`.
+    ``publish_result`` receives the result -- or, when task preparation fails, the failure -- as soon as it exists.
+    A run that is refused raises :class:`ForgeLoopError`.
     """
     try:
         knowledge_config = KnowledgeConfig.from_env()
@@ -582,11 +561,6 @@ def _agent_session(inputs: _RunInputs, opened: _OpenedCampaign) -> _AgentSession
 
     request, workspace = inputs.request, inputs.workspace
     campaign = opened.resolution.campaign
-    # Resume tooling may override the complete Analysis workflow deadline via FORGE_PROFILE_TIMEOUT_SEC;
-    # --profile-timeout-sec is the default when the env is unset.
-    profile_timeout_sec = _profile_timeout_override(
-        os.environ.get("FORGE_PROFILE_TIMEOUT_SEC"), request.roles.profile_timeout_sec
-    )
     config = _session_config(campaign, workspace, inputs.knowledge_config, opened.agent_runtime_overrides)
     try:
         session_relay = resolve_session_relay(campaign.agent_relay, config)
@@ -602,7 +576,10 @@ def _agent_session(inputs: _RunInputs, opened: _OpenedCampaign) -> _AgentSession
     source_files = [str((workspace / path).resolve()) for path in campaign.source_files]
     _isolate_aiter_cache(config.experiments_dir, request.artifacts.aiter_cache_max_gb, source_files)
     return _AgentSession(
-        config=config, relay=session_relay, availability=availability, profile_timeout_sec=profile_timeout_sec
+        config=config,
+        relay=session_relay,
+        availability=availability,
+        profile_timeout_sec=request.roles.profile_timeout_sec,
     )
 
 
@@ -684,7 +661,7 @@ def _new_run(
     # The caller-owned experiment ID is an EXTERNAL recovery channel, deliberately independent of the internal
     # per-segment experiment identity (each resume segment gets a fresh ID so the campaign parent/child chain stays
     # intact).
-    _ensure_recovery_experiment(tracker, run.caller_experiment_id, kernel=iter_config.kernel_file)
+    _ensure_recovery_experiment(tracker, run.caller_experiment_id)
     return run
 
 
@@ -839,7 +816,7 @@ def _search(
 
 
 def _publish(run: _ForgeRun, loop_runner: IterationLoop, reporter: _RunReporter) -> dict:
-    """Publish the final best, account for the run, and hand its result to the caller before writing provenance."""
+    """Publish the final best, account for the run, and hand its result to the caller."""
     kb_experience = reporter.publish_final_best(llm_summary=run.deadline.remaining(reserve=30.0) >= 60.0)
     loop_runner._checkpoint_llm_usage()
     experiment_id = getattr(loop_runner.experiment, "experiment_id", None)
@@ -857,10 +834,4 @@ def _publish(run: _ForgeRun, loop_runner: IterationLoop, reporter: _RunReporter)
     if result_json:
         atomic_write_json(result_json, result, fmt=JsonFormat(trailing_newline=True), options=DURABLE)
     run.publish_result(result)
-    _write_pr_provenance(
-        workspace_dir=run.request.campaign.workspace_dir,
-        surfaced=run.iter_config.pr_reference_labels,
-        winning_iteration=int(result.get("best_iteration") or 0),
-        experiment_id=str(result.get("experiment_id") or ""),
-    )
     return result

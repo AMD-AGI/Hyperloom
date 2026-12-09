@@ -178,11 +178,12 @@ def test_remote_read_falls_back_across_known_framework_version_and_gpu(
     store = InMemoryKBStore()
     monkeypatch.setattr(record_store, "KBStoreClient", lambda *args, **kwargs: store)
     knowledge = KnowledgeConfig.from_env(
-        {},
+        {
+            "KNOWLEDGE_LOCAL_ROOT": str(tmp_path / "knowledge"),
+            "KB_STORE_URL": "http://in-memory",
+            "KB_STORE_TOKEN": "token",
+        },
         mode="remote",
-        local_root=tmp_path / "knowledge",
-        kb_store_url="http://in-memory",
-        kb_store_token="token",
     )
     config = Config.from_env(
         workspace=str(workspace),
@@ -351,11 +352,12 @@ def test_read_error_is_sanitized_and_bounded():
 
 def test_a_failed_read_does_not_leak_the_kb_store_token(tmp_path, workspace, monkeypatch):
     knowledge = KnowledgeConfig.from_env(
-        {},
+        {
+            "KNOWLEDGE_LOCAL_ROOT": str(tmp_path / "knowledge"),
+            "KB_STORE_URL": "http://in-memory",
+            "KB_STORE_TOKEN": "kb-secret-value",
+        },
         mode="remote",
-        local_root=tmp_path / "knowledge",
-        kb_store_url="http://in-memory",
-        kb_store_token="kb-secret-value",
     )
     config = Config.from_env(
         workspace=str(workspace),

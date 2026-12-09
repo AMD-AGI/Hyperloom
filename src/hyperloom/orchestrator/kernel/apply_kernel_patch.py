@@ -12,15 +12,12 @@ import py_compile
 import re
 import shlex
 import shutil
-import subprocess
-import sys
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Iterable, NamedTuple
 
 from hyperloom_common.timeutil import now_iso
 from hyperloom_common.unified_diff import PatchOp, PatchTarget, repo_relative_manifest
-from hyperloom.inference_optimizer.multi_node.scripts.patch_path_safety import DEFAULT_KERNEL_BACKUP_ROOT
 
 from .patch_jit_cache import (
     _invalidate_aiter_cpp_itfs_cache,
@@ -35,18 +32,15 @@ from .patch_rebuild import (
     _detect_strategy,
     _discover_artifacts,
     _rebuild_ok_to_proceed,
-    _remote_jit_invalidation_error,
     _run_strategy_rebuild,
     _runtime_jit_invalidation_error,
 )
 from .patch_restore import (
-    MANIFEST_MULTINODE,
     clear_python_kernel_caches,
     restore_backed_up_artifacts,
     restore_cpp_itfs_cache_state,
     restore_jit_build_state,
     restore_source_backups,
-    revert_on_patched_pods,
     write_revert_outcome,
 )
 from .patch_snapshot import PatchRefused, apply_snapshot, contained_dest, path_hash
@@ -88,142 +82,6 @@ def _coerce_rebuild_command(rebuild_command: "list[str] | str | None") -> list[s
 
 
 _MANIFEST_NAME = "manifest.json"
-
-
-def _pod_backup_dir() -> str:
-    return os.environ.get("HYPERLOOM_MN_KERNEL_BACKUP_DIR", DEFAULT_KERNEL_BACKUP_ROOT)
-
-
-def _is_multi_node() -> bool:
-    """Report whether a multi-node RayJob is active.
-
-    Relies solely on the trusted in-process ``$INFERENCE_OPTIMIZER_NODES``
-    signal that the optimizer CLI exports at launch (inherited by this
-    process). No state file is read, so a co-tenant cannot force multi-node
-    fan-out by planting a world-writable ``multi_node_state.json``.
-
-    Returns:
-        ``True`` when ``$INFERENCE_OPTIMIZER_NODES`` is ``>= 2``; ``False``
-        otherwise (including when the env var is unset or non-numeric).
-    """
-    try:
-        return int(os.environ.get("INFERENCE_OPTIMIZER_NODES", "0") or 0) >= 2
-    except ValueError:
-        return False
-
-
-@dataclass(frozen=True)
-class PodPatchApply:
-    """One file to patch on every pod.
-
-    Attributes:
-        target_file: The file to patch on each pod.
-        patch_path: Path to the patch file to apply.
-        kernel_id: Identifier of the kernel being patched.
-        backup_dir_on_pod: Directory on each pod to store backups.
-        jit_build_dir: JIT build directory to back up on each pod, or ``""``.
-    """
-
-    target_file: Path
-    patch_path: Path
-    kernel_id: str
-    backup_dir_on_pod: str
-    jit_build_dir: str = ""
-
-
-def _dispatch_multinode_apply(apply: PodPatchApply, timeout_sec: int = 180) -> dict[str, Any]:
-    """Fan a patch out to every pod (head + workers).
-
-    Args:
-        apply: The file, its patch and the per-pod backup locations.
-        timeout_sec: Subprocess timeout in seconds.
-
-    Returns:
-        The parsed JSON result from the multi-node dispatch.
-
-    Raises:
-        RuntimeError: On subprocess failure, non-JSON output, or a pod status
-            other than ``ok`` (so the caller can roll back the local copy).
-    """
-    cmd = [
-        sys.executable,
-        "-m",
-        "hyperloom",
-        "multi-node",
-        "apply-patch",
-        "--patch-file",
-        str(apply.patch_path),
-        "--target-path",
-        str(apply.target_file),
-        "--backup-dir",
-        apply.backup_dir_on_pod,
-        "--kernel-id",
-        apply.kernel_id or "",
-        "--jit-build-dir",
-        str(apply.jit_build_dir or ""),
-    ]
-    proc = subprocess.run(
-        cmd,
-        capture_output=True,
-        text=True,
-        timeout=timeout_sec,
-    )
-    if proc.returncode != 0:
-        raise RuntimeError(
-            f"multi-node apply-patch returned rc={proc.returncode}: stderr={(proc.stderr or '')[-2000:]!r}"
-        )
-    try:
-        parsed = (
-            json.loads(proc.stdout.strip().splitlines()[-1])
-            if proc.stdout.strip().startswith("{") is False
-            else json.loads(proc.stdout)
-        )
-    except (json.JSONDecodeError, IndexError) as exc:
-        raise RuntimeError(
-            f"multi-node apply-patch stdout not JSON: {exc!r}; stdout_tail={(proc.stdout or '')[-2000:]!r}"
-        ) from exc
-    if str(parsed.get("status", "")).lower() != "ok":
-        raise RuntimeError(
-            f"multi-node apply-patch reported status={parsed.get('status')!r}: failures={parsed.get('failures')!r}"
-        )
-    return parsed
-
-
-def _dispatch_multinode_finalize(
-    records_by_host: dict[str, list[dict[str, Any]]],
-    timeout_sec: int = 120,
-) -> dict[str, Any]:
-    """Delete accepted transaction backups on every inference pod."""
-    cmd = [
-        sys.executable,
-        "-m",
-        "hyperloom",
-        "multi-node",
-        "finalize-patch",
-        "--records-json",
-        json.dumps(records_by_host, sort_keys=True),
-        "--timeout-sec",
-        str(timeout_sec),
-    ]
-    proc = subprocess.run(
-        cmd,
-        capture_output=True,
-        text=True,
-        timeout=timeout_sec,
-    )
-    out = (proc.stdout or "").strip()
-    try:
-        parsed = json.loads(out) if out.startswith("{") else {}
-    except json.JSONDecodeError:
-        parsed = {}
-    if proc.returncode != 0 or parsed.get("status") != "ok":
-        return {
-            "status": "partial",
-            "returncode": proc.returncode,
-            "result": parsed,
-            "stderr_tail": (proc.stderr or "")[-2000:],
-        }
-    return parsed
 
 
 def _safe_name(value: str) -> str:
@@ -303,17 +161,15 @@ def revert_kernel_patch(manifest_path: str | Path) -> dict[str, Any]:
     """Revert a previously applied kernel patch from its manifest.
 
     Restores backed-up artifacts and source, clears Python caches when the
-    target is Python, restores recorded AITER build state and serving modules,
-    and fans out a best-effort revert to multi-node pods. The manifest is updated
-    in place with the reverted status.
+    target is Python, and restores recorded AITER build state and serving modules.
+    The manifest is updated in place with the reverted status.
 
     Args:
         manifest_path (str | Path): Path to the apply manifest JSON file.
 
     Returns:
         dict[str, Any]: A result dict with ``status``, ``manifest_path``,
-            ``restored_paths``, ``reverted_at`` and, when fan-out ran, a
-            ``multinode_revert`` block.
+            ``restored_paths`` and ``reverted_at``.
     """
     manifest_file = Path(manifest_path)
     manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
@@ -338,7 +194,6 @@ def revert_kernel_patch(manifest_path: str | Path) -> dict[str, Any]:
         restore_source_backups(manifest, backup_root),
         restore_jit_build_state(manifest, backup_root),
         restore_cpp_itfs_cache_state(manifest),
-        revert_on_patched_pods(manifest),
     ]
     return write_revert_outcome(manifest_file, manifest, steps)
 
@@ -363,24 +218,13 @@ def finalize_kernel_patch(manifest_path: str | Path) -> dict[str, Any]:
             "error": f"cannot finalize manifest in state {manifest_status!r}",
         }
     backup_root = manifest_file.resolve().parent
-    issues: list[dict[str, Any]] = []
-    multinode = manifest.get(MANIFEST_MULTINODE) or {}
-    records_by_host = dict(multinode.get("records_by_host") or {})
-    remote_result: dict[str, Any] = {}
-    if records_by_host:
-        remote_result = _dispatch_multinode_finalize(records_by_host)
-        if remote_result.get("status") != "ok":
-            issues.append({"kind": "multinode_finalize", **remote_result})
-
     deletion = _delete_recorded_backups(_recorded_backup_paths(manifest), backup_root)
     deleted = deletion.deleted
-    issues.extend(deletion.issues)
+    issues = deletion.issues
 
     manifest["status"] = "finalized_partial" if issues else "finalized"
     manifest["finalized_at"] = now_iso(timespec="auto")
     manifest["finalize_deleted"] = deleted
-    if remote_result:
-        manifest["multinode_finalize"] = remote_result
     if issues:
         manifest["finalize_issues"] = issues
     manifest_file.write_text(
@@ -392,7 +236,6 @@ def finalize_kernel_patch(manifest_path: str | Path) -> dict[str, Any]:
         "manifest_path": str(manifest_file),
         "deleted": deleted,
         "issues": issues,
-        "multinode_finalize": remote_result,
     }
 
 
@@ -489,7 +332,7 @@ class KernelPatchRequest:
 
 
 def apply_kernel_patch(request: KernelPatchRequest) -> dict[str, Any]:
-    """Apply an optimized kernel file with backup, rebuild, and fan-out.
+    """Apply an optimized kernel file with backup and rebuild.
 
     Two modes:
 
@@ -502,8 +345,8 @@ def apply_kernel_patch(request: KernelPatchRequest) -> dict[str, Any]:
     - **legacy full-source mode** (no ``snapshot_dir``): ``patch_path`` is a
       complete replacement file for a single ``target_file`` (whole-file copy).
 
-    Both back up the prior state, rebuild compiled targets, fan out to multi-node
-    pods, and revert automatically on rebuild failure.
+    Both back up the prior state, rebuild compiled targets, and revert
+    automatically on rebuild failure.
 
     Args:
         request (KernelPatchRequest): The patch, its target, and the rebuild options.
@@ -511,8 +354,7 @@ def apply_kernel_patch(request: KernelPatchRequest) -> dict[str, Any]:
     Returns:
         dict[str, Any]: A result dict with ``status`` and, on success, the
             manifest path, target, backup dir, compiled flag, artifact count,
-            cache-clear / rebuild / jit-build records, and an optional
-            ``multinode`` block.
+            cache-clear / rebuild / jit-build records.
     """
     try:
         if request.snapshot_dir is not None:
@@ -544,31 +386,6 @@ class _PatchDeployment:
         self.persist()
 
 
-@dataclass
-class _PodFanout:
-    records_by_host: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
-    backup_map: dict[str, str] = field(default_factory=dict)
-
-    def absorb(self, dispatch_result: dict[str, Any]) -> None:
-        for entry in dispatch_result.get("per_node", []) or []:
-            host = (entry.get("host") or "").strip()
-            if not host:
-                continue
-            self.records_by_host.setdefault(host, []).append(dict(entry))
-            backup_path = (entry.get("backup_path") or "").strip()
-            if backup_path:
-                self.backup_map[host] = backup_path
-
-    def block(self, status: str, target: Path, pod_backup_dir: str) -> dict[str, Any]:
-        return {
-            "status": status,
-            "target_path": str(target),
-            "backup_dir_on_pod": pod_backup_dir,
-            "host_backup_map": self.backup_map,
-            "records_by_host": self.records_by_host,
-        }
-
-
 class _RebuildPlan(NamedTuple):
     strategies: list[dict[str, Any]]
     jit_strategy: dict[str, Any]
@@ -577,7 +394,6 @@ class _RebuildPlan(NamedTuple):
     cpp_itfs_target: Path
     command_override: list[str]
     timeout_sec: int
-    pod_records: dict[str, list[dict[str, Any]]] | None
 
 
 class _RebuildRecords(NamedTuple):
@@ -614,13 +430,8 @@ def _invalidate_and_rebuild(deployment: _PatchDeployment, plan: _RebuildPlan) ->
 
 
 def _invalidate_jit_build(deployment: _PatchDeployment, plan: _RebuildPlan) -> dict[str, Any]:
-    if plan.pod_records is not None:
-        # Each pod's record in manifest["multinode"] holds its JIT backup; revert and finalize read it there.
-        backup: dict[str, Any] = {"status": "remote"}
-        invalidation_error = _remote_jit_invalidation_error(plan.pod_records)
-    else:
-        backup = _invalidate_aiter_jit_build(plan.jit_target, deployment.backup_dir, jit_build_dir=plan.jit_build_dir)
-        invalidation_error = _runtime_jit_invalidation_error(plan.jit_strategy, backup)
+    backup = _invalidate_aiter_jit_build(plan.jit_target, deployment.backup_dir, jit_build_dir=plan.jit_build_dir)
+    invalidation_error = _runtime_jit_invalidation_error(plan.jit_strategy, backup)
     if backup.get("status") in {"ok", "clean"}:
         # Persist the backup record before rebuild so a failure can still restore.
         deployment.record("jit_build_backup", backup)
@@ -648,7 +459,7 @@ def _invalidate_cpp_itfs_cache(deployment: _PatchDeployment, plan: _RebuildPlan)
         return backup
     if backup.get("status") != "failed":
         return backup
-    # The manifest owns both local and per-pod source/JIT backups.
+    # The manifest owns the source/JIT backups.
     revert = revert_kernel_patch(deployment.manifest_path)
     raise PatchRefused(
         {
@@ -690,7 +501,6 @@ def _finish_apply(
     records: _RebuildRecords,
     cache_clear: dict[str, Any],
     compiled: bool,
-    multinode: dict[str, Any],
 ) -> dict[str, Any]:
     manifest = deployment.manifest
     manifest["status"] = "applied"
@@ -698,12 +508,12 @@ def _finish_apply(
     manifest["rebuild"] = records.rebuild
     manifest["cache_clear"] = cache_clear
     # Surface skipped reasons too, for manifest auditing and integrate verification.
-    if records.jit_build_backup.get("status") in {"ok", "clean", "remote", "skipped"}:
+    if records.jit_build_backup.get("status") in {"ok", "clean", "skipped"}:
         manifest["jit_build_backup"] = records.jit_build_backup
     if records.cpp_itfs_cache_backup.get("status") in {"ok", "skipped"}:
         manifest["cpp_itfs_cache_backup"] = records.cpp_itfs_cache_backup
     deployment.persist()
-    result: dict[str, Any] = {
+    return {
         "status": "ok",
         "manifest_path": str(deployment.manifest_path),
         "target_file": str(deployment.target),
@@ -715,10 +525,6 @@ def _finish_apply(
         "jit_build_backup": records.jit_build_backup,
         "cpp_itfs_cache_backup": records.cpp_itfs_cache_backup,
     }
-    # Only attach the multinode key when fan-out actually ran.
-    if multinode:
-        result[MANIFEST_MULTINODE] = multinode
-    return result
 
 
 def _apply_whole_file_patch(request: KernelPatchRequest) -> dict[str, Any]:
@@ -733,11 +539,11 @@ def _apply_whole_file_patch(request: KernelPatchRequest) -> dict[str, Any]:
         validate_patch_source(patch, target)
     except (ValueError, OSError, py_compile.PyCompileError) as exc:
         raise PatchRefused({"status": "failed", "error": str(exc)}) from exc
-    # Coerce/validate the rebuild_command BEFORE any file/pod mutation so an
+    # Coerce/validate the rebuild_command BEFORE any file mutation so an
     # invalid (shell-control) command fails all-or-nothing instead of aborting
-    # after the patch is already copied onto the live target / fanned out.
+    # after the patch is already copied onto the live target.
     command_override = _patch_rebuild_argv(request)
-    if not request.skip_rebuild and not _is_multi_node():
+    if not request.skip_rebuild:
         _refuse_untrusted_jit_strategies([strategy])
 
     deployment = _prepare_whole_file_apply(request, patch, target, strategy)
@@ -750,7 +556,6 @@ def _apply_whole_file_patch(request: KernelPatchRequest) -> dict[str, Any]:
         if target.suffix.lower() in PYTHON_SOURCE_SUFFIXES
         else {"status": "skipped", "reason": "not a python source target"}
     )
-    multinode = _fan_whole_file_out_to_pods(request, deployment, patch, strategy) if _is_multi_node() else {}
 
     compiled = bool(strategy["compiled"])
     records = _rebuild_not_run()
@@ -766,10 +571,9 @@ def _apply_whole_file_patch(request: KernelPatchRequest) -> dict[str, Any]:
                 cpp_itfs_target=target,
                 command_override=command_override,
                 timeout_sec=request.rebuild_timeout_sec,
-                pod_records=multinode.get("records_by_host") if (multinode and jit_build_dir) else None,
             ),
         )
-    return _finish_apply(deployment, records, cache_clear, compiled, multinode)
+    return _finish_apply(deployment, records, cache_clear, compiled)
 
 
 def _prepare_whole_file_apply(
@@ -808,48 +612,6 @@ def _prepare_whole_file_apply(
     return deployment
 
 
-def _fan_whole_file_out_to_pods(
-    request: KernelPatchRequest,
-    deployment: _PatchDeployment,
-    patch: Path,
-    strategy: dict[str, Any],
-) -> dict[str, Any]:
-    pod_backup_dir = _pod_backup_dir()
-    jit_build_dir = str(strategy.get("jit_build_dir") or "").strip()
-    remote_jit_dir = jit_build_dir if (strategy["compiled"] and not request.skip_rebuild) else ""
-    fanout = _PodFanout()
-    try:
-        fanout.absorb(
-            _dispatch_multinode_apply(
-                PodPatchApply(
-                    target_file=deployment.target,
-                    patch_path=patch,
-                    kernel_id=request.kernel_id,
-                    backup_dir_on_pod=pod_backup_dir,
-                    jit_build_dir=remote_jit_dir,
-                )
-            )
-        )
-    except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
-        # Pod fan-out failed: revert sandbox copy.
-        backup_path = deployment.manifest["source_backup"]["backup_path"]
-        try:
-            shutil.copy2(backup_path, deployment.target)
-        except OSError:
-            pass
-        raise PatchRefused(
-            {
-                "status": "failed",
-                "error": (f"multi-node apply fan-out failed; sandbox copy reverted to {backup_path}: {exc}"),
-                "manifest_path": str(deployment.manifest_path),
-            }
-        ) from exc
-    # Persist multinode info now so a later rebuild failure reverts pod-side patches too.
-    block = fanout.block("ok", deployment.target, pod_backup_dir)
-    deployment.record(MANIFEST_MULTINODE, block)
-    return block
-
-
 class _SnapshotPlan(NamedTuple):
     patch: Path
     target: Path
@@ -867,9 +629,9 @@ def _apply_kernel_patch_snapshot(request: KernelPatchRequest) -> dict[str, Any]:
 
     See :func:`apply_kernel_patch` for the contract. The diff at
     ``request.patch_path`` is parsed only as a manifest; contents come from
-    ``request.snapshot_dir``. Rebuild, JIT/cpp_itfs invalidation, and
-    multi-node fan-out are driven off the **whole** edited set so companion
-    compiled files and worker pods are not missed, and all-or-nothing spans
+    ``request.snapshot_dir``. Rebuild and JIT/cpp_itfs invalidation are
+    driven off the **whole** edited set so companion compiled files are not
+    missed, and all-or-nothing spans
     apply to rebuild (a rebuild failure restores every touched path).
 
     Raises:
@@ -885,7 +647,6 @@ def _apply_kernel_patch_snapshot(request: KernelPatchRequest) -> dict[str, Any]:
     for path in plan.write_paths:
         if path.suffix.lower() in PYTHON_SOURCE_SUFFIXES:
             cache_clear = clear_python_kernel_caches(path)
-    multinode = _fan_snapshot_out_to_pods(request, deployment, plan) if _is_multi_node() else {}
 
     compiled = bool(plan.rebuild_strategies)
     records = _rebuild_not_run()
@@ -903,10 +664,9 @@ def _apply_kernel_patch_snapshot(request: KernelPatchRequest) -> dict[str, Any]:
                 ),
                 command_override=plan.command_override,
                 timeout_sec=request.rebuild_timeout_sec,
-                pod_records=multinode.get("records_by_host") if (multinode and jit_build_dir) else None,
             ),
         )
-    result = _finish_apply(deployment, records, cache_clear, compiled, multinode)
+    result = _finish_apply(deployment, records, cache_clear, compiled)
     result["touched"] = touched
     return result
 
@@ -921,7 +681,7 @@ def _snapshot_plan(request: KernelPatchRequest) -> _SnapshotPlan:
     except ValueError as exc:
         raise PatchRefused({"status": "failed", "error": f"unparseable patch: {exc}"}) from exc
     primary_strategy = _detect_strategy(target)
-    # Coerce/validate rebuild_command BEFORE any file/pod mutation (all-or-nothing).
+    # Coerce/validate rebuild_command BEFORE any file mutation (all-or-nothing).
     command_override = _patch_rebuild_argv(request)
     resolved_root = str(request.repo_root or "") or primary_strategy["root"]
     if not resolved_root:
@@ -946,7 +706,7 @@ def _snapshot_plan(request: KernelPatchRequest) -> _SnapshotPlan:
     ]
     if len(jit_strategies) > 1:
         raise PatchRefused({"status": "failed", "error": "snapshot spans multiple AITER JIT roots"})
-    if not request.skip_rebuild and not _is_multi_node():
+    if not request.skip_rebuild:
         _refuse_untrusted_jit_strategies(jit_strategies)
     return _SnapshotPlan(
         patch=patch,
@@ -1064,45 +824,3 @@ def _snapshot_mismatch(request: KernelPatchRequest, plan: _SnapshotPlan) -> str:
 def _snapshot_jit_build_dir(plan: _SnapshotPlan) -> str:
     jit_strategy = plan.jit_strategies[0] if plan.jit_strategies else {}
     return str(jit_strategy.get("jit_build_dir") or "").strip()
-
-
-def _fan_snapshot_out_to_pods(
-    request: KernelPatchRequest,
-    deployment: _PatchDeployment,
-    plan: _SnapshotPlan,
-) -> dict[str, Any]:
-    pod_backup_dir = _pod_backup_dir()
-    snap = Path(request.snapshot_dir)
-    jit_build_dir = _snapshot_jit_build_dir(plan)
-    jit_dispatch_target = next((path for path in plan.write_paths if _target_uses_aiter_jit(path)), None)
-    fanout = _PodFanout()
-    try:
-        for path in plan.write_paths:
-            carries_jit = path == jit_dispatch_target and jit_build_dir and not request.skip_rebuild
-            fanout.absorb(
-                _dispatch_multinode_apply(
-                    PodPatchApply(
-                        target_file=path,
-                        patch_path=snap / Path(path).relative_to(plan.repo_root),
-                        kernel_id=request.kernel_id,
-                        backup_dir_on_pod=pod_backup_dir,
-                        jit_build_dir=jit_build_dir if carries_jit else "",
-                    )
-                )
-            )
-            # Persist after every file so a later dispatch failure can
-            # revert all already-patched files on every pod.
-            deployment.record(MANIFEST_MULTINODE, fanout.block("partial", plan.target, pod_backup_dir))
-    except (OSError, subprocess.SubprocessError, RuntimeError, ValueError) as exc:
-        revert = revert_kernel_patch(deployment.manifest_path)
-        raise PatchRefused(
-            {
-                "status": "failed",
-                "error": f"multi-node apply fan-out failed; repo restored: {exc}",
-                "manifest_path": str(deployment.manifest_path),
-                "revert": revert,
-            }
-        ) from exc
-    block = fanout.block("ok", plan.target, pod_backup_dir)
-    deployment.record(MANIFEST_MULTINODE, block)
-    return block

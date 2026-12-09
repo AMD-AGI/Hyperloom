@@ -45,7 +45,6 @@ def _args(**overrides):
         no_framework_agent=True,
         research_scout=False,
         research_scout_interval=0,
-        target_advisory=False,
         recipe_sediment=False,
         enable_conc_sweep=True,
         conc_sweep_concs=(1, 4, 8),
@@ -97,7 +96,7 @@ def test_seed_shared_state_populates_geak_and_cli_overrides(
         lambda frozen: {"base_launch_digest": "d" * 64} if frozen is base else {},
     )
 
-    from hyperloom.common import visible_devices
+    from hyperloom_common import visible_devices
     from hyperloom.orchestrator.policy import gate as policy
 
     monkeypatch.setattr(visible_devices, "detect_gpu_count", lambda: 8)
@@ -149,13 +148,16 @@ def test_seed_shared_state_populates_geak_and_cli_overrides(
 def test_seed_shared_state_records_custom_workload_paths(
     tmp_path: Path,
     monkeypatch,
+    process_environ,
 ) -> None:
+    fw = tmp_path / "fw"
+    fw.mkdir()
     monkeypatch.setenv("FRAMEWORK", "custom")
     monkeypatch.setenv("HYPERLOOM_BYPASS_SCRIPTS_DIR", "/scripts")
-    monkeypatch.setenv("FRAMEWORK_REPO_PATH", "/fw")
+    monkeypatch.setenv("FRAMEWORK_REPO_PATH", str(fw))
     monkeypatch.setattr(cb, "_load_model_config_tags", lambda _p: {})
     monkeypatch.setattr(cb, "_load_model_arch", lambda *_a, **_k: {})
-    from hyperloom.common import visible_devices
+    from hyperloom_common import visible_devices
     from hyperloom.orchestrator.policy import gate as policy
 
     monkeypatch.setattr(visible_devices, "detect_gpu_count", lambda: 1)
@@ -169,17 +171,43 @@ def test_seed_shared_state_records_custom_workload_paths(
         settled=cb.SettledLaunch(compute_partition={}, gpu_power_settings={}, base=None),
     )
     assert state.bypass_scripts_dir == "/scripts"
-    assert state.framework_repo_path == "/fw"
+    assert state.framework_repo_path == f"{fw}/"
     assert not hasattr(state, "benchmark_backend")
     # No KB has run yet: the framework on disk comes from the seed alone.
     assert SharedState.load_or_init(tmp_path).framework == "custom"
+
+
+def test_seed_shared_state_records_the_tree_the_session_patches(tmp_path: Path, monkeypatch, process_environ) -> None:
+    """A stale FRAMEWORK_REPO_PATH beside SGLANG_REPO_PATH: the resolver patches the SGLANG one, so that is recorded."""
+    stale, patched = tmp_path / "stale", tmp_path / "patched"
+    stale.mkdir()
+    patched.mkdir()
+    monkeypatch.setenv("FRAMEWORK", "sglang")
+    monkeypatch.setenv("FRAMEWORK_REPO_PATH", str(stale))
+    monkeypatch.setenv("SGLANG_REPO_PATH", str(patched))
+    monkeypatch.setattr(cb, "_load_model_config_tags", lambda _p: {})
+    monkeypatch.setattr(cb, "_load_model_arch", lambda *_a, **_k: {})
+    from hyperloom_common import visible_devices
+    from hyperloom.orchestrator.policy import gate as policy
+
+    monkeypatch.setattr(visible_devices, "detect_gpu_count", lambda: 1)
+    monkeypatch.setattr(policy, "research_lane_ceiling", lambda: 1)
+
+    state = cb._seed_shared_state(
+        tmp_path,
+        _args(framework="sglang"),
+        session_id="s-sglang",
+        framework="sglang",
+        settled=cb.SettledLaunch(compute_partition={}, gpu_power_settings={}, base=None),
+    )
+    assert state.framework_repo_path == f"{patched}/"
 
 
 def _neutralize_seed_io(monkeypatch, *, gpu_count: int = 1, lane_ceiling: int = 1):
     """Stub the model/recipe reads so a seed can be asserted on one field."""
     monkeypatch.setattr(cb, "_load_model_config_tags", lambda _p: {})
     monkeypatch.setattr(cb, "_load_model_arch", lambda *_a, **_k: {})
-    from hyperloom.common import visible_devices
+    from hyperloom_common import visible_devices
     from hyperloom.orchestrator.policy import gate as policy
 
     monkeypatch.setattr(visible_devices, "detect_gpu_count", lambda: gpu_count)
@@ -263,7 +291,7 @@ def test_seed_shared_state_loads_model_arch_from_session_dir(
 
     monkeypatch.setattr(cb, "_load_model_arch", _load_arch)
 
-    from hyperloom.common import visible_devices
+    from hyperloom_common import visible_devices
     from hyperloom.orchestrator.policy import gate as policy
 
     monkeypatch.setattr(visible_devices, "detect_gpu_count", lambda: 1)
@@ -291,7 +319,7 @@ def test_seed_shared_state_preserves_quantized_model_identity(
     monkeypatch.setattr(cb, "_load_model_config_tags", lambda _p: {})
     monkeypatch.setattr(cb, "_load_model_arch", lambda *_a, **_k: {})
 
-    from hyperloom.common import visible_devices
+    from hyperloom_common import visible_devices
     from hyperloom.orchestrator.policy import gate as policy
 
     monkeypatch.setattr(visible_devices, "detect_gpu_count", lambda: 8)

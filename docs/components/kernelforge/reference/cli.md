@@ -369,10 +369,10 @@ Search and execution:
 | `--min-improvement-pct <p>` | `3.0` | Minimum improvement threshold, in percent. |
 | `--timeout <s>` | `10800` | Per-tuner timeout. The first run includes JIT compilation. The aiter dense and sglang bf16 tuners tune in chunks, each sized by the wall time the chunks before it took, until this deadline; a chunk killed at it loses only its own shapes. `FORGE_DEMAND_MAX_SHAPES` caps the shapes instead. |
 | `--global-timeout <s>` | `0` (unlimited) | Timeout for the entire session. |
-| `--mp <n>` | `0` | GPUs to tune on in parallel. `0` is every GPU the process can see: `--gpu-ids`, else the device mask (`ROCR_VISIBLE_DEVICES`, `HIP_VISIBLE_DEVICES`, `CUDA_VISIBLE_DEVICES`), else what torch counts. |
+| `--mp <n>` | `0` | GPUs to tune on in parallel. `0` is every GPU the process can see: `--gpu-ids`, else the cards its device masks leave it (`HIP_VISIBLE_DEVICES`, else `CUDA_VISIBLE_DEVICES`, counted inside `ROCR_VISIBLE_DEVICES`; a blank mask leaves none), else what torch counts. |
 | `--gpu-ids <a,b>` | all | Comma-separated GPU IDs to use. |
 | `--skip-gpu-check` | off | Skip the `rocm-smi` preflight check. |
-| `--kb-current-lib <v>` | `''` | Current backend `lib_version`, recorded as artifact provenance. |
+| `--kb-current-lib <v>` | `''` | Ignored: nothing records the backend `lib_version` any more. |
 | `--verbose` / `-v` | off | Verbose logging. |
 
 ### gemm-tune plan
@@ -529,10 +529,9 @@ printed to stdout wrapped in `__FORGE_ROOFLINE_CEILING_RESULT__` sentinels.
 ## export-runs
 
 Writes the runs found under one or more directories as one JSON document,
-`{"runs": [...], "raw_logs": ["raw-logs-not-collected.log"]}`, for
+`{"runs": [...]}`, for
 `hyperloom-kb-collect --mapping kernelforge-v1` (see
-{doc}`Experience collection </reference/experience-kb-collect>`), and an empty
-`raw-logs-not-collected.log` beside it. A run is a plain `forge-loop` run's
+{doc}`Experience collection </reference/experience-kb-collect>`). A run is a plain `forge-loop` run's
 `forge_experiments/` directory, which holds `campaign_config.json` and
 `run_state.json`. A directory that never wrote those two files is not a run
 this export reports. Each candidate the run archived
@@ -565,17 +564,10 @@ stops with an error and writes nothing when it cannot list a directory under
 the log roots or read a file it needs, such as a JSON record, a plan, a
 lesson, or a log, naming that path.
 
-The document names the empty file, relative to itself, as the raw log of every
-Experience collected from it, and no run log goes with an Experience: the
-global KB refuses a complete Experience without raw logs, and KernelForge's run
-logs are not collected yet. Keep the file beside the document: collection reads
-that name from the document's directory and skips every candidate when the file
-is missing. The export empties any file of that name already there. A document
-without a top-level `raw_logs`, such as one an earlier `export-runs` wrote,
-gives Experiences the global KB refuses: export its runs again before
-collecting them.
+No run log goes with an Experience: KernelForge's run logs are not collected
+yet.
 
 | Argument / option | Default | Meaning |
 |:--|:--|:--|
 | `LOG_ROOT...` | required | One or more directories to read runs from, in the order given. |
-| `--output <file>` / `-o` | required | Where to write the JSON document. The empty `raw-logs-not-collected.log` is written beside it. |
+| `--output <file>` / `-o` | required | Where to write the JSON document. |

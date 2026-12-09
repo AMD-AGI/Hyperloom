@@ -36,10 +36,7 @@ continue without asking. Load LLM API keys/base URLs and `FRAMEWORK` from `.env`
 
 - Do **not** modify any GPU-related environment variable or device visibility.
 - Do **not** choose GPUs via `rocm-smi`.
-- If `HYPERLOOM_RUN_MODE=docker`, run `optimize` **inside the container you started in
-  setup** via `docker exec -w "$REPO_ROOT" "$HYPERLOOM_CONTAINER_NAME" …` (per the demo
-  skill's docker mode). Do **not** start a new container and do **not** change its
-  device/isolation flags. Otherwise (baremetal) run directly and do not run `docker`.
+- Run `optimize` directly (`HYPERLOOM_RUN_MODE=baremetal`); do **not** run `docker`.
 - Do **not** modify `USER_DATA_PATH`.
 - Do **not** start a background watchdog or automatic resume loop. Launch the optimizer
   itself detached, preserve its logs and launch-info JSON, and let the release harness

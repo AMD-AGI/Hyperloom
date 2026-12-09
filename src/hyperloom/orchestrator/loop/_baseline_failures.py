@@ -322,7 +322,6 @@ class BaselineFailureMixin:
         err_class: str,
     ) -> None:
         from ..actions.executors._accuracy_gate import eval_enablement_allowed
-        from ..actions.executors._multi_node_env import is_multi_node
 
         stopped_by_the_run = stopped_by_the_run_class(err_class) is not None
         eval_failed = bool(result_payload.get(BASELINE_EVAL_FAILED_KEY))
@@ -333,14 +332,14 @@ class BaselineFailureMixin:
                 err_class=err_class,
                 stopped_by_the_run=stopped_by_the_run,
             )
-        # Single-node eval-pending failure: throughput measured fine and the eval
+        # Eval-pending failure: throughput measured fine and the eval
         # is expected to re-run under enablement, so do not spend the
-        # baseline_failed budget yet. Multi-node keeps the strict backstop, and
-        # so does a session that never admitted the eval lane -- nothing would
+        # baseline_failed budget yet. A session that never admitted the eval
+        # lane keeps the strict backstop -- nothing would
         # re-run the eval, so holding the budget just stalls the run. Baseline
         # failures are also the ENABLEMENT phase's own input, and its attempt cap
         # bounds them -- including a PRELUDE retry that settles before the transition.
-        eval_pending_suppress = eval_failed and not is_multi_node() and eval_enablement_allowed(self.shared_state)
+        eval_pending_suppress = eval_failed and eval_enablement_allowed(self.shared_state)
         phase = str(self.shared_state.phase or "").strip().upper()
         in_enablement = phase == PHASE_ENABLEMENT or (
             phase == PHASE_PRELUDE and self._coord.enablement_lane.enablement_admitted()

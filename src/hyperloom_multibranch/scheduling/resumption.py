@@ -5,8 +5,8 @@
 resumed (:meth:`~hyperloom_multibranch.scheduling.lifecycle.Session.resume`), and the deadline ``run --resume`` resumes
 it up to.
 
-``run --resume`` admits it with :func:`resumable_run` and gives back the time it was down
-(:func:`deadline_after_downtime`); a hosted restart admits it with
+``run --resume`` admits it with :func:`resumable_run` and gives back the time it was down, and what ``--extend-hours``
+adds (:func:`resume_deadline`); a hosted restart admits it with
 :func:`~hyperloom_multibranch.scheduling.hosted_run.hosted_resume_deadline` and gives nothing back. Both refuse with
 :class:`ResumeRefused`, which leaves the session to be finished instead.
 """
@@ -14,8 +14,10 @@ it up to.
 from __future__ import annotations
 
 import asyncio
+import logging
 import math
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 
 from hyperloom_common.jsonio import read_jsonl
@@ -23,7 +25,7 @@ from hyperloom_multibranch.blackboard import LocalBlackboard
 from hyperloom_multibranch.contracts.blackboard import Role, Writer
 from hyperloom_multibranch.contracts.blackboard.interfaces import NotRecorded
 from hyperloom_multibranch.contracts.blackboard.records import BaselineRecord
-from hyperloom_multibranch.scheduling.budget import MB_SECONDS_PER_HOUR, explore_gpu_seconds
+from hyperloom_multibranch.scheduling.budget import MB_SECONDS_PER_HOUR, SessionBudget, explore_gpu_seconds
 from hyperloom_multibranch.scheduling.close import ended_before_final
 from hyperloom_multibranch.scheduling.decisions import downtime_until
 from hyperloom_multibranch.scheduling.explore import spent_gpu_seconds
@@ -32,6 +34,8 @@ from hyperloom_multibranch.scheduling.manifest import SessionManifest, code_vers
 from hyperloom_multibranch.scheduling.prelude import baseline_decision
 from hyperloom_multibranch.scheduling.settings import RunSettings
 from hyperloom_multibranch.scheduling.stops import SessionStopReason
+
+logger = logging.getLogger(__name__)
 
 #: The writer name a resume check reads a session's blackboard as; it writes nothing.
 RESUME_READER = "resume-check"
@@ -114,13 +118,18 @@ def require_resumable(persisted: PersistedRun) -> None:
             )
 
 
-def resumable_run(root: Path) -> PersistedRun:
-    """:func:`persisted_run` for ``run --resume``; raises what
+def resumable_run(root: Path, extend_hours: float | None = None) -> PersistedRun:
+    """:func:`persisted_run` for ``run --resume``, given ``--extend-hours`` or not; raises what
     :func:`require_resumable` raises, and ResumeRefused too when the session was measured in a grant's sandboxes,
-    which a resume on this machine does not lease again: a hosted restart resumes it instead. Writes nothing."""
+    which a resume on this machine does not lease again: a hosted restart resumes it instead, or when
+    ``extend_hours`` is given to a session ``--max-hours 0`` set no time limit. Writes nothing."""
 
     persisted = persisted_run(root)
     require_resumable(persisted)
+    if extend_hours is not None and not persisted.settings.max_hours:
+        raise ResumeRefused(
+            f"the session in {root} has no time limit (--max-hours 0), so --extend-hours has nothing to extend"
+        )
     if persisted.layout.runner_source.exists():
         raise ResumeRefused(
             f"the session in {root} was measured in a grant's sandboxes and a resume measures on this machine's cards;"
@@ -129,21 +138,67 @@ def resumable_run(root: Path) -> PersistedRun:
     return persisted
 
 
-def deadline_after_downtime(layout: SessionLayout, now: float) -> float:
-    """The deadline of the session in ``layout`` moved by the time it was down until ``now``: what ``run --resume``
-    gives back. GPU hours are not given back: the session reads what it spent from its blackboard."""
+@dataclass(frozen=True)
+class ResumeDeadline:
+    """The deadline a resume runs a session up to, and the seconds of it ``--extend-hours`` added."""
 
-    return read_manifest(layout.manifest).deadline + downtime_until(layout.decisions, now)
+    until: float
+    extended_seconds: float = 0.0
+
+
+def resume_deadline(layout: SessionLayout, now: float, extend_hours: float | None = None) -> ResumeDeadline:
+    """The deadline ``run --resume`` resumes the session in ``layout`` up to at ``now``: the one its manifest holds,
+    moved by the time the session was down and by ``extend_hours``, its ``--extend-hours``. Logs it with the time it
+    leaves, and a warning when that leaves EXPLORE none. GPU hours are not given back: the session reads what it
+    spent from its blackboard."""
+
+    manifest = read_manifest(layout.manifest)
+    downtime = downtime_until(layout.decisions, now)
+    extended = (extend_hours or 0.0) * MB_SECONDS_PER_HOUR
+    until = manifest.deadline + downtime + extended
+    logger.info(
+        "the session in %s resumes up to %s: its deadline, %s, moved %s for the time it was down and %s by"
+        " --extend-hours, which leaves it %s",
+        layout.root,
+        _utc(until),
+        _utc(manifest.deadline),
+        _hours(downtime),
+        _hours(extended),
+        _hours(max(until - now, 0.0)),
+    )
+    baseline = baseline_decision(read_jsonl(layout.decisions))
+    assert baseline is not None, "resumable_run admits a session only once PRELUDE recorded its baseline decision"
+    budget = SessionBudget(manifest.started_at, until - manifest.started_at)
+    if until <= now:
+        logger.warning(
+            "the session's deadline has passed, so this leg ends at once as time_exhausted, with no EXPLORE and no"
+            " FINAL: give --extend-hours to explore further, or finish the session with final-only"
+        )
+    elif budget.explore_end(now, float(baseline["detail"]["longest_test_seconds"])) <= now:
+        logger.warning(
+            "the time the session has left is what FINAL keeps for its validation, so this leg has no EXPLORE and"
+            " goes straight to FINAL: give --extend-hours to explore further"
+        )
+    return ResumeDeadline(until, extended)
+
+
+def _utc(at: float) -> str:
+    return datetime.fromtimestamp(at, timezone.utc).isoformat(timespec="seconds")
+
+
+def _hours(seconds: float) -> str:
+    return f"{seconds / MB_SECONDS_PER_HOUR:.2f} h"
 
 
 __all__ = [
     "RESUME_READER",
     "PersistedRun",
+    "ResumeDeadline",
     "ResumeRefused",
-    "deadline_after_downtime",
     "persisted_run",
     "recorded_baseline",
     "refuse_other_tree",
     "require_resumable",
     "resumable_run",
+    "resume_deadline",
 ]

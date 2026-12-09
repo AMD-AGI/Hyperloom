@@ -10,7 +10,7 @@ import json
 
 import pytest
 
-from hyperloom.common.env_safety import OPERATOR_EXTRA_ENV_VAR
+from hyperloom_common.child_env import OPERATOR_EXTRA_ENV_VAR
 from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom.orchestrator.state.state_file import database_file_mode
 

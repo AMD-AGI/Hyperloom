@@ -67,7 +67,6 @@ def test_create_save_load_normalizes_and_persists_campaign(tmp_path, monkeypatch
     program = tmp_path / "program.md"
     program.write_text("# Optimize fused kernel\n")
     monkeypatch.setenv("GPU_TARGET", "gfx950")
-    monkeypatch.setenv("FORGE_KERNEL_BACKEND", "triton")
 
     config = create_campaign_config(
         str(workspace),
@@ -362,7 +361,6 @@ def test_store_rejects_unknown_campaign_fields(tmp_path, monkeypatch):
 
 
 def test_infer_kernel_backend_requires_unambiguous_backend(tmp_path, monkeypatch):
-    monkeypatch.delenv("FORGE_KERNEL_BACKEND", raising=False)
     triton_kernel = tmp_path / "triton_kernel.py"
     triton_kernel.write_text("import triton\n@triton.jit\ndef kernel():\n    pass\n")
     hip_kernel = tmp_path / "kernel.hip"
@@ -374,12 +372,6 @@ def test_infer_kernel_backend_requires_unambiguous_backend(tmp_path, monkeypatch
     assert infer_kernel_backend([hip_kernel]) == "hip"
     with pytest.raises(ValueError, match="infer"):
         infer_kernel_backend([unknown_kernel])
-
-
-def test_infer_kernel_backend_falls_back_from_unknown_environment_override(monkeypatch):
-    monkeypatch.setenv("FORGE_KERNEL_BACKEND", "tilelang")
-
-    assert infer_kernel_backend([]) == "flydsl"
 
 
 @pytest.mark.parametrize(
@@ -422,7 +414,6 @@ def test_external_driver_is_accepted_and_stored_absolute(tmp_path, monkeypatch):
     external.parent.mkdir()
     external.write_text("pass\n")
     monkeypatch.setenv("GPU_TARGET", "gfx950")
-    monkeypatch.setenv("FORGE_KERNEL_BACKEND", "triton")
 
     config = create_campaign_config(
         str(workspace),
@@ -441,7 +432,6 @@ def test_external_driver_is_accepted_and_stored_absolute(tmp_path, monkeypatch):
 def test_missing_external_driver_still_fails(tmp_path, monkeypatch):
     workspace, kernel, _, _ = _git_workspace(tmp_path)
     monkeypatch.setenv("GPU_TARGET", "gfx950")
-    monkeypatch.setenv("FORGE_KERNEL_BACKEND", "triton")
 
     with pytest.raises(ValueError, match="driver is not a file"):
         create_campaign_config(
@@ -461,7 +451,6 @@ def test_external_source_file_is_still_rejected(tmp_path, monkeypatch):
     outside = tmp_path / "outside.py"
     outside.write_text("VALUE = 2\n")
     monkeypatch.setenv("GPU_TARGET", "gfx950")
-    monkeypatch.setenv("FORGE_KERNEL_BACKEND", "triton")
 
     with pytest.raises(ValueError, match="source file must be inside workspace"):
         create_campaign_config(
@@ -479,7 +468,6 @@ def _campaign_payload(tmp_path, monkeypatch, name="payload"):
     """A freshly created, valid campaign config as its persisted dict."""
     workspace, kernel, _helper, driver = _git_workspace(tmp_path, name)
     monkeypatch.setenv("GPU_TARGET", "gfx950")
-    monkeypatch.setenv("FORGE_KERNEL_BACKEND", "triton")
     config = create_campaign_config(
         str(workspace), CampaignInputs(kernel=str(kernel), driver=str(driver), source_files="", program_md_file=None)
     )
@@ -754,7 +742,6 @@ def test_workspace_relative_inputs_resolve_like_absolute_ones(tmp_path, monkeypa
     """Callers may pass paths relative to the workspace, or a directory by mistake."""
     workspace, kernel, helper, driver = _git_workspace(tmp_path)
     monkeypatch.setenv("GPU_TARGET", "gfx950")
-    monkeypatch.setenv("FORGE_KERNEL_BACKEND", "triton")
 
     relative = create_campaign_config(
         str(workspace),
@@ -795,7 +782,6 @@ def test_infer_kernel_backend_prefers_the_more_specific_backend(
     expected,
 ):
     """Backend detection is ordered; a generic marker must not win over a library."""
-    monkeypatch.delenv("FORGE_KERNEL_BACKEND", raising=False)
     path = tmp_path / filename
     path.write_text(source)
 
@@ -806,7 +792,6 @@ def test_infer_kernel_backend_falls_back_to_the_path_when_content_is_unreadable(
     tmp_path,
     monkeypatch,
 ):
-    monkeypatch.delenv("FORGE_KERNEL_BACKEND", raising=False)
     unreadable = tmp_path / "aiter" / "ops"
     unreadable.mkdir(parents=True)
 
@@ -820,7 +805,6 @@ def test_implementation_contract_is_rederived_from_the_pristine_lineage(
     """A resume re-derives the contract; the loop's own edits must not move it."""
     workspace, kernel, _helper, driver = _git_workspace(tmp_path)
     monkeypatch.setenv("GPU_TARGET", "gfx950")
-    monkeypatch.setenv("FORGE_KERNEL_BACKEND", "triton")
     config = create_campaign_config(
         str(workspace), CampaignInputs(kernel=str(kernel), driver=str(driver), source_files="", program_md_file=None)
     )
@@ -852,7 +836,6 @@ def test_an_unreachable_base_commit_is_not_signed_as_pristine(tmp_path, monkeypa
     """A lineage the workspace cannot reach must fail, not quietly become the working tree."""
     workspace, kernel, _helper, driver = _git_workspace(tmp_path)
     monkeypatch.setenv("GPU_TARGET", "gfx950")
-    monkeypatch.setenv("FORGE_KERNEL_BACKEND", "triton")
     config = create_campaign_config(
         str(workspace), CampaignInputs(kernel=str(kernel), driver=str(driver), source_files="", program_md_file=None)
     )

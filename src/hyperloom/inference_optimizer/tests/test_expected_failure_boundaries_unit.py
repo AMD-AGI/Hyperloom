@@ -13,12 +13,11 @@ import types
 import httpx
 import pytest
 
-from hyperloom.inference_optimizer.cli import model_catalog
+from hyperloom.common.preflight import model_catalog
 from hyperloom.inference_optimizer.recipe_snapshot_constants import (
     DEFAULT_FRAMEWORK_VERSION_SLUG,
     detect_framework_version,
 )
-from hyperloom.inference_optimizer.tools import backfill_langfuse
 
 
 class _ExplodingFinder(importlib.abc.MetaPathFinder):
@@ -55,7 +54,6 @@ def _clean_env(monkeypatch):
 
 _IMPORT_SITES = {
     "framework_version": ("vllm", lambda: detect_framework_version("vllm")),
-    "backfill_ingest": ("langfuse", lambda: backfill_langfuse.ingest({})),
 }
 
 
@@ -70,7 +68,6 @@ def test_unexpected_import_error_propagates(break_import, module, call):
 _EXPECTED_IMPORT_FAILURES = [
     ("vllm", ImportError, lambda: detect_framework_version("vllm"), DEFAULT_FRAMEWORK_VERSION_SLUG),
     ("vllm", OSError, lambda: detect_framework_version("vllm"), DEFAULT_FRAMEWORK_VERSION_SLUG),
-    ("langfuse", ImportError, lambda: backfill_langfuse.ingest({}), 3),
 ]
 
 

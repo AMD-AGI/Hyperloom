@@ -11,7 +11,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from hyperloom_common.env import env_flag
+from hyperloom_common.env import env_bool
 
 from ._io_utils import append_log
 from ._kernel_classification import _aiter_csrc_root
@@ -126,7 +126,7 @@ def _attach_collective_workloads(
         if _has_workload(row) and _is_all_reduce_name(row):
             families.setdefault(_workload_family(row), []).append(row)
     sole_family: list[dict[str, Any]] = []
-    if len(families) == 1 and env_flag("HYPERLOOM_COLLECTIVE_ALLOW_INFERRED_SHAPES"):
+    if len(families) == 1 and env_bool("HYPERLOOM_COLLECTIVE_ALLOW_INFERRED_SHAPES"):
         sole_family = next(iter(families.values()))
     appended: list[dict[str, Any]] = []
     for item in extracted:

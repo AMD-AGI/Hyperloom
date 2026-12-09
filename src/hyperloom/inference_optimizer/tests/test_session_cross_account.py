@@ -451,7 +451,7 @@ _BUS_LEG = textwrap.dedent(
     """
     import asyncio, json, os, stat
     from pathlib import Path
-    from hyperloom.common.env_safety import OPERATOR_EXTRA_ENV_VAR
+    from hyperloom_common.child_env import OPERATOR_EXTRA_ENV_VAR
     from hyperloom.inference_optimizer.cli.parser import _build_parser
     from hyperloom.inference_optimizer.session import paths
     from hyperloom.inference_optimizer.session.manifest import write_manifest

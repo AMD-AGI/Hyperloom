@@ -29,11 +29,12 @@
 #   MAX_HOURS           optimizer time budget (hours)    (default 0.5)
 #   PR_NUMBER           PR number (for the job name and the report comment)
 #   HEAD_REF / HEAD_SHA the branch and the exact commit to run
-#   HEAD_REPO_URL       PR head repo clone url (forks); token in userinfo is fine,
-#                       the CLI lifts it out rather than putting it in `params`
-#   BASE_REPO_URL       base repo clone url
+#   HEAD_REPO_URL       PR head repo clone url (forks), without credentials
+#   BASE_REPO_URL       base repo clone url, without credentials
+#   HYPERLOOM_SOURCE_TOKEN  clone credential as userinfo (`x-access-token:<token>`);
+#                       read by `dispatron-ci` itself as its --source-token default
 #   MODEL_BASE          local model base dir (optional)
-#   POLL_INTERVAL_S     seconds between polls             (default 30)
+#   POLL_INTERVAL_S     seconds between polls             (default 30; ci-e2e.yml passes 60)
 #   QUEUE_TIMEOUT_S     seconds to wait for a GPU before giving up (default 14400).
 #                       Counted until the run starts, so a busy cluster cannot spend
 #                       the run's own time.

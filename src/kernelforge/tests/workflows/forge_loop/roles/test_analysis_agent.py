@@ -366,7 +366,6 @@ async def test_analysis_agent_publishes_multi_case_bundle(tmp_path) -> None:
     resumed_context = replace(
         context,
         analysis_commit="def456",
-        canonical_commit="def456",
         evidence_commit="abc123",
         evidence_stale=True,
         evidence_status="profiled",
@@ -405,7 +404,6 @@ async def test_published_evidence_cross_checks_request_and_manifest_digests(
     current = replace(
         context,
         analysis_commit="def456",
-        canonical_commit="def456",
         evidence_commit="abc123",
         evidence_stale=True,
     )
@@ -572,12 +570,7 @@ async def test_incomplete_markdown_analysis_publishes_partial(
     assert "analysis_profile_skipped" in bundle.cases[1].flags
 
 
-async def test_analysis_agent_resumes_same_session_after_api_failure(
-    tmp_path,
-    monkeypatch,
-) -> None:
-    monkeypatch.setenv("FORGE_AGENT_API_BASE_DELAY_SEC", "0")
-    monkeypatch.setenv("FORGE_AGENT_API_MAX_DELAY_SEC", "0")
+async def test_analysis_agent_resumes_same_session_after_api_failure(tmp_path) -> None:
     workspace, kernel, driver = _workspace(tmp_path)
     backend = _ResumableAnalysisBackend()
 
