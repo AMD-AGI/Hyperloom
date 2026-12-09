@@ -73,7 +73,7 @@ def _run(view: dict) -> list[str]:
         f"Session {run.get('session_id')} ({mode}); clock {hms(clock.get('now'))} UTC"
         + (f", replay started {hms(clock.get('start'))}, ends {hms(clock.get('end'))}" if mode == _REPLAY else ""),
         f"Model {run.get('model')}; framework {s.get('framework')} {s.get('framework_version') or ''}; "
-        f"GPU {s.get('gpu_type')} TP={s.get('tp')} EP={s.get('ep')} nodes={s.get('nodes')}",
+        f"GPU {s.get('gpu_type')} TP={s.get('tp')} EP={s.get('ep')}",
         f"Workload ISL={s.get('isl')} OSL={s.get('osl')} conc={s.get('conc')} precision={s.get('precision')}",
     ]
     if manifest.get("objective"):
