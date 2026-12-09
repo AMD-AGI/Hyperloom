@@ -288,7 +288,7 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
 - **GPU type and card:** `--gpu-type` is the label the session files its results under (recipes and the Recipe KB),
   in any case; any name is accepted. Not given, it is the label of this machine's cards (`mi355x` for an AMD Instinct
   MI355X), and a machine whose cards cannot be described is a usage error asking for it; `--measurement hosted` must
-  give it, and `--framework` and `--tp` too where no `--reference-script` record names them. The facts come from the card itself: when
+  give it and `--tp`, and `--framework` where no `--reference-script` record names it. The facts come from the card itself: when
   the session starts it reads the cards it measures on (`amd-smi`, else `rocm-smi`, else torch; in a hosted session,
   the recording `HYPERLOOM_RUNNER_GPU_CARD` names) and every test's base launch, roofline and measurement sheet follow
   that card's arch, compute units, memory and clocks. Cards of more than one kind, or cards no probe describes, refuse the
