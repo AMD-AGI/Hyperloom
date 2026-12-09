@@ -265,7 +265,8 @@ def run_window(plan: WindowPlan, config: RunnerConfig, state: WindowState, out: 
         if record["preflight"]["ok"]:
             runners = {arm.name: _arm_runner(base, arm, transport) for arm in plan.arms}
             try:
-                base.run(plan.arms[0].tree, PERF, TrainingJob((), {"HL_ITERS": WARMUP_ITERS}), out / "warmup")
+                root = plan.arms[0]
+                runners[root.name].run(root.tree, PERF, TrainingJob((), {"HL_ITERS": WARMUP_ITERS}), out / "warmup")
             except RunFailed as failed:
                 logger.warning("the window's warm-up run failed: %s", failed)
             record.update(measure(runners, plan.arms, plan.repeats, out / "runs"))

@@ -121,6 +121,8 @@ def test_a_search_projects_on_one_node_measures_on_the_window_s_and_records_its_
             "tp1-pp1-ep16-cp1-mb1",
         ]
     )
+    warmup = json.loads((tmp_path / "t0" / "t0-layouts" / "warmup" / "perf" / "result.json").read_text())
+    assert warmup["scale"] == plan.arms[0].envs["HL_SCALE_ARGS"]
     # The fake's pipelined proxy runs 1000 tokens/s/GPU faster and fits: it is chosen.
     assert record["chosen"] == "tp1-pp2-ep8-cp1-mb1" and record["window"]["status"] == "measured"
     assert [row["name"] for row in record["projected"]][0] == "tp1-pp4-ep8-cp1-mb1"

@@ -118,5 +118,6 @@ print(json.dumps({
     "completed": True, "skipped_total": 0, "nan_total": int(os.environ.get("FAKE_NAN", "0")),
     "per_iter": {"iteration": list(range(1, 11)), "loss": loss, "grad_norm": [3.0] * 10},
     "hl_mode": mode, "args": args, "marker": marker, "knob": os.environ.get("KNOB", ""),
+    "scale": os.environ.get("HL_SCALE_ARGS", ""),
 }))
 PY
