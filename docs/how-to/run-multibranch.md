@@ -4,7 +4,7 @@ myst:
         "description": "Run a multi-branch Hyperloom session with hyperloom-multibranch run: the environment it needs, its options grouped by what they control, and its exit codes."
         "keywords": "Hyperloom, multi-branch, MB, hyperloom-multibranch, run, RSI archive, runner cache, Recipe KB"
 ---
-# Running a multi-branch session
+# Running a Hyperloom multi-branch session
 
 `hyperloom-multibranch` (also `python -m hyperloom_multibranch`) is installed with Hyperloom. `run` starts one
 session: PRELUDE, EXPLORE, FINAL and CLOSE; `run --resume SESSION_DIR` continues one that stopped before FINAL (see
@@ -20,7 +20,35 @@ hyperloom-multibranch run --model /models/Llama-3-8B --framework vllm --gpu-type
   --workload inferencex --tp 2 --conc 16 --isl 1024 --osl 512 --precision fp8 --max-hours 6
 ```
 
-The session directory is created under `USER_DATA_PATH` and its path is printed when it starts.
+The session directory is created under `USER_DATA_PATH` and its path is printed when it starts, followed by the
+launch line a launcher reads (see [Launcher contract](#launcher-contract)).
+
+## Starting a session with `hyperloom run`
+
+`hyperloom run` starts the same session with the same options, with one default changed: **it opens one branch, where
+`hyperloom-multibranch run` opens four.** The same command line therefore gives a different session under each
+name; pass `--max-branches N` to either for the same one.
+
+```bash
+hyperloom run --model /models/Llama-3-8B --framework vllm --gpu-type mi355x \
+  --workload inferencex --tp 2 --conc 16 --isl 1024 --osl 512 --precision fp8 --max-hours 6
+```
+
+- **One branch:** the only branch runs as many tests at once as fit at TP. A new branch opens only after it is
+  stopped, so there is rarely a second branch to fork from or to repair. `--specialist-prompt` and
+  `--autonomous-agent` each take a branch: more than one of them in total is a usage error unless `--max-branches`
+  makes room.
+- **Resume and finish:** `hyperloom run --resume SESSION_DIR` and `hyperloom final-only SESSION_DIR` are
+  `hyperloom-multibranch run --resume` and `final-only`. Either name continues or finishes a session the other
+  started, on the branch count its manifest holds.
+- **The command behind it:** `hyperloom run` and `hyperloom final-only` replace themselves with the
+  `hyperloom-multibranch` command installed beside the running interpreter, so the process an operator started is
+  the session's, and help and error messages are that command's. `hyperloom run` adds `--max-branches 1` to the
+  command line it hands over unless that line gives `--max-branches` or `--resume`, in any spelling
+  `hyperloom-multibranch` reads as one of them (`--max-b 2`, `--res=DIR`); `final-only` is handed over as given.
+  They exit 2, naming the command, when it is not installed.
+
+`hyperloom optimize` is unchanged and is not a multi-branch session.
 
 ## Environment
 
@@ -62,9 +90,10 @@ FINAL and baseline tests, correctness fixes and retractions are never judged, no
 throughput verdict.
 
 `HYPERLOOM_ACTIVE_IMAGE_REF` and `HYPERLOOM_ACTIVE_IMAGE_DIGEST` must name the image the session runs on, and the
-agent CLI the specialists run must be installed: on `PATH`, or, for `claude`, in `~/.local/bin`, where `install.sh`
-puts it (only a shell that sourced the kernel-agent env file has that on `PATH`). `--measurement hosted` also needs the grant variables its help lists
-(see [Hosted run inputs](../reference/environment-variables.md#hosted-run-inputs)).
+agent CLI the specialists run must be installed: `claude` on `PATH` or in `~/.local/bin`, where `install.sh`
+puts it (only a shell that sourced the kernel-agent env file has that on `PATH`), and for `codex` the Codex SDK
+(`openai-codex`). `--measurement hosted` also needs the grant variables its help lists
+(see [Hosted run inputs](../reference/environment-variables/env-vars-hosted-inputs.md)).
 
 The specialists run on `claude` or `codex`, whichever the credentials pick, unless `INFERENCE_OPTIMIZER_AGENT_BACKEND`
 names one, as it does for `hyperloom optimize`. `INFERENCE_OPTIMIZER_AGENT_BACKEND=deepseek` runs them, and the
@@ -77,9 +106,21 @@ spend priced at the harness model's rates. It runs with the harness's own sandbo
 given, and without the harness tools that ask a person, install plugins or schedule reminders. Onboarding reads the
 agent's checkout with file reading and search only: no shell at all, and no instructions or skills taken from the
 checkout. The judge, the patch resolver, the fix critic and the playbook author of a harness session ask the same model
-at the same gateway, so the session needs the harness's configuration alone; a session on `claude` or `codex` asks
-them on the Anthropic line (`CLAUDE_MODEL`). A harness session whose gateway is not configured is refused before
-anything is created.
+at the same gateway, so the session needs the harness's configuration alone; a session on `claude` asks them on the
+Anthropic line (`CLAUDE_MODEL`), and one on `codex` asks `CODEX_MODEL` over the OpenAI gateway's chat completions, so
+it needs only the OpenAI side's credentials. A harness or `codex` session whose gateway is not configured is refused
+before anything is created.
+
+A `codex` specialist runs Codex's app-server through the Codex SDK, which ships the `codex` binary, so it needs no
+`codex` on `PATH`; it needs the `OPENAI_BASE_URL` / `OPENAI_API_KEY` gateway and runs the model `CODEX_MODEL` names.
+It keeps one conversation across turns, is woken with what arrives for its branch, and is resumed after a crash or an
+idle end from the thread Codex keeps in the branch's `session/.codex`, as a `claude` one is. The session's tools are
+its MCP server, and its token spend is priced at the model's rates. It asks for no approval and runs with Codex's own
+sandbox off, in the sandbox its launch is given. Onboarding an autonomous branch's agent on `codex` reads the agent's
+checkout with commands that only print: Codex asks before every command, and only a lone `ls`, `cat`, `head`, `tail`,
+`wc`, `grep`, `pwd`, `sed -n` of a line range, `rg` that runs no other program, or `git ls-files` is let run; every
+other command and every file change is declined. The checkout's `AGENTS.md`, skills and project configuration are not
+read, and no MCP server, web search or sub-agent is used.
 
 Before a test that carries patches is given a sandbox or cards, its toolbox byte-compiles every Python file the patch
 stack changes and imports each patched component on CPU, with no GPU visible (the merge smoke). A file that does not
@@ -163,15 +204,19 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
 
 `hyperloom-multibranch run --help` has the full text of each option.
 
-- **Workload:** `--model`, `--framework`, `--gpu-type`, `--workload` (`inferencex` or `agentx`), `--tp`, `--ep`
-  (expert-parallel size, default 1), `--conc`, `--precision`; `--isl`/`--osl` for `inferencex` only,
+- **Workload:** `--model`, `--framework`, `--gpu-type`, `--workload` (`inferencex`, `agentx` or `scriptable`), `--tp`,
+  `--ep` (expert-parallel size, default 1), `--conc`, `--precision`; `--isl`/`--osl` for `inferencex` only,
   `--agentx-duration-sec` (the trace window each test replays, the harness's default when not given) and
   `--agentx-objective` for `agentx` only; `--kernel-optimizer`;
+  `--xdit-model-name` (the model's Hugging Face id, e.g. `black-forest-labs/FLUX.2-dev`) for `scriptable` only, which
+  it requires. A `scriptable` workload runs `--framework xdit`'s shipped `xdit.sh`, graded on images per second with
+  its image-quality gate against the BF16 reference image the baseline makes as the accuracy check; it takes
+  `--conc 1` and refuses `--isl`/`--osl`, `--reference-script`, `--conc-sweep-concs` and `--autonomous-agent`;
   `--boot-budget-sec` (see **Boot budget** below);
   `--inferencex-commit SHA` to resolve the session's base launch from InferenceX at that commit instead of `main`
   (see [Base launch](../reference/inference-suite.md#base-launch)).
-- **GPU type and card:** `--gpu-type` is the label the session files its results under (recipes, the Recipe KB, the
-  TraceLens arch spec the analyses read), in any case; any name is accepted. The facts come from the card itself: when
+- **GPU type and card:** `--gpu-type` is the label the session files its results under (recipes and the Recipe KB),
+  in any case; any name is accepted. The facts come from the card itself: when
   the session starts it reads the cards it measures on (`amd-smi`, else `rocm-smi`, else torch; in a hosted session,
   the recording `HYPERLOOM_RUNNER_GPU_CARD` names) and every test's base launch, roofline and measurement sheet follow
   that card's arch, compute units, memory and clocks. Cards of more than one kind, or cards no probe describes, refuse the
@@ -183,12 +228,20 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
   change is kept on a 2% gain on that metric in one measurement, while P90 interactivity and the other axis hold
   within the noise band (`HYPERLOOM_PERF_NOISE_PCT`, default 5%): total token throughput under `p50_interactivity`
   (refusal `total_regressed`), P50 interactivity under `total_token_throughput` (`p50_regressed`); P90 refuses as
-  `p90_regressed`. Output throughput is recorded but guards neither, as it follows the trace window's output-length
-  mix. A gain a guard holds back is retested once; the error-rate threshold holds under both. `total_token_throughput`
+  `p90_regressed`. `p50_interactivity` also holds each user's P50 decode speed, `1000 / tpot_p50_ms` in tokens per
+  second, in the same band (`decode_speed_regressed`): its objective counts the time to first token, so a faster
+  prefill could otherwise pay for slower decode. A judgement records the decode speed and the `tpot_p50_ms` it was
+  derived from, and a root test without a `tpot_p50_ms` sets no baseline. Each step holds that band against its parent
+  only, so a chain of steps could end further below the root: every candidate but the root itself is also refused when
+  its decode speed falls more than a fixed 5% below the root's PRELUDE baseline (`decode_speed_below_root`), a child of
+  the root included. That 5% is a bound on the whole chain, not the noise band, and `HYPERLOOM_PERF_NOISE_PCT` does
+  not move it; like a guard it holds a gain back for a retest and refuses a candidate short of the bar outright, and a
+  candidate that reports no decode speed is refused by it. Output throughput is recorded but guards neither, as it
+  follows the trace window's output-length mix. A gain a guard holds back is retested once; the error-rate threshold holds under both. `total_token_throughput`
   suits a high `--conc` only: at a low one the trace's tool and think time paces the lanes, so a server gain barely
   moves it (the same stack on GLM-5.3 TP4/EP4 gained +1.8% total per GPU at conc 4 and +7–14% at conc 8–16). The
   bar and guards are read from the code, so a resumed session judges by the current rule. The manifest records the
-  objective, so a resumed session keeps it; the frontier, FINAL, the dashboard and `MB-report.md` all read that metric. A
+  objective, so a resumed session keeps it; the frontier, FINAL and `MB-report.md` all read that metric. A
   `total_token_throughput` session writes no Recipe KB record: the KB partitions by workload, not objective.
 - **Boot budget:** `--boot-budget-sec SECONDS` (a positive whole number, at most 21600, 6 h) is how long, at least, the
   server of a test may take to be ready, for a model whose checkpoint takes long to load. Without it, a test's timeout
@@ -204,7 +257,7 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
   the base comes from the recipe sources. Every component agent is served the frozen base unless `--agent-launch`
   gives a launch file.
 - **Limits:** `--max-hours` (default 2, 0 for none), `--max-gpu-hours` and `--max-llm-usd` (0 for none),
-  `--max-branches` (default 4). A negative or non-finite limit is a usage error.
+  `--max-branches` (default 4; 1 under `hyperloom run`). A negative or non-finite limit is a usage error.
 - **Concurrency:** `--max-parallel-tests` (default: as many as fit at TP), `--max-k-per-branch` (default:
   `--max-parallel-tests`; the tests a specialist's branch runs at once when it opens, which the judge then lowers and
   raises branch by branch; the integration branch's K is bounded by `--max-parallel-tests`),
@@ -258,11 +311,13 @@ the profile and the root commit are the ones the first PRELUDE recorded.
   `an earlier CLOSE of this session archived its search tree`. This holds for every later CLOSE of that session, a
   second `--resume` or a `final-only` included, and also when the earlier CLOSE's exports failed after it archived.
 - **Refusals (exit 2, nothing changed):** `SESSION_DIR` is not a directory or holds no session that ran; the session
-  was written by another tree than this one (the package version and commit `MB-manifest.json` records), is
-  still running, already chose in FINAL, failed in PRELUDE or recorded no baseline, was
+  was written by another tree than this one (the package version and commit `MB-manifest.json` records),
+  already chose in FINAL, failed in PRELUDE or recorded no baseline, was
   measured in a grant's sandboxes (`--measurement hosted`), was to stop once its map was made, or already spent the GPU
   hours EXPLORE has under `--max-gpu-hours` (all of it less FINAL's share), which would send it straight to FINAL; or
-  any other `run` option is given beside `--resume`.
+  any `run` option other than `-v` and `--launch-info-file` is given beside `--resume`.
+- **Busy (exit 3, nothing changed):** the session is still running, or another run over it holds its lock; see
+  [Launcher contract](#launcher-contract).
 
 A session that cannot be resumed but stopped before FINAL can still be finished with `final-only SESSION_DIR`, by the
 tree that wrote it.
@@ -272,13 +327,16 @@ tree that wrote it.
 `run` (on by default; `--no-enable-conc-sweep`, hosted `multibranch.conc_sweep: false`, turns it off) sweeps the closed session's root and the commit
 FINAL chose once CLOSE has run, apart from `--max-hours` and `--max-gpu-hours`; `conc-sweep SESSION_DIR` runs the same
 sweep by hand, measured on this machine, and takes `--conc-sweep-concs` and `--conc-sweep-parallel` in place of the
-session's own. It runs only when FINAL chose a commit other than the root whose reproduction gained over the baseline.
+session's own. The commit FINAL chose is swept only when it is not the root and its reproduction gained over the
+baseline; when FINAL chose the root, chose nothing or chose a commit that did not gain, the root alone is swept, and
+the summary's `optimized` arm reads `{"commit": null, "points": [], "skip_reason": "no_optimization"}` with an
+empty `comparison`. A session that closed with no FINAL (no baseline) is not swept (`skipped`, `no_optimization`).
 The points are `--conc-sweep-concs C1,C2,...` when given (hosted: `multibranch.conc_sweep_concs`), else every
 concurrency the InferenceX recipe of the frozen base publishes for the workload, with `--conc` among them; a
 `--reference-script` base needs them given. Each point is seeded with the recipe's own launch at its concurrency
 (the nearest higher one the recipe publishes, else its highest), under what the commit changes of the session's
 launch, its request cap
-included even below its concurrency, as InferenceX measures it. The tests run a concurrency's baseline and commit point together, `--conc-sweep-parallel N` of them at
+included even below its concurrency, as InferenceX measures it. The tests run a concurrency's baseline and commit point together (where both arms run), `--conc-sweep-parallel N` of them at
 once (hosted: `multibranch.conc_sweep_parallel`; 2 by default, 1 for one at a time), within `--max-parallel-tests`.
 An AgentX point is a test of its own; an InferenceX arm is one sweep test over the points that launch alike, whose
 timeout scales with them. The tests are session measurements of the commits as they are: no accuracy and no checks.
@@ -286,7 +344,8 @@ timeout scales with them. The tests are session measurements of the commits as t
 The sweep logs its estimated length (each point priced as the session's longest root test) and, hosted, how long it
 has: a point that would end past the grant's tests' end is not started and reads `skipped_budget`. It writes
 `MB-reports/conc_sweep_summary.json`, `conc_sweep_raw.csv` and `conc_sweep_curve.png`, the summary after every test,
-with `status` `succeeded`, `partial`, `failed`, `skipped` or `cancelled` (a stop signal; the measured points stay), and
+with `status` `succeeded`, `partial`, `failed`, `skipped` or `cancelled` (a stop signal; the measured points stay;
+a root-only sweep is judged on its baseline points), and
 carries the summary each time as `conc_sweep_summary` in `MB-reports/session_breakdown.json`; its header adds the image the tests ran (`run_image`) beside the base's. A base frozen before it recorded its per-concurrency
 launches is skipped (`no_source_launches`) until they are backfilled (see the single-lineage
 [optimize guide](optimize.md#sweep-concurrency-after-the-session)). A
@@ -304,7 +363,57 @@ sweep, start another such run on the same session, which measures only the point
 same run takes over the lock its earlier start left in the session. The runner source is cloned per commit
 (`MB-runner-source/<sha>`), so a run of newer code than the session's measures with its own.
 
-## Exit codes
+## Launcher contract
 
-0 when the session ran its course, a spent budget included; 1 when it failed or was stopped, or the environment kept
-it from starting; 2 on a usage error.
+A launcher that starts a session detached (`setsid nohup ... &`) is not its parent. `run`, `run --resume`,
+`final-only` and `conc-sweep` tell it which process serves which session, with the keys `hyperloom optimize` uses
+(see [Launcher contract](../reference/operations.md#launcher-contract) in the operations reference).
+
+### Launch line
+
+stdout carries the session directory on a line of its own, then one line
+
+```text
+HYPERLOOM_LAUNCH event=launch pid=... session_dir=... session_id=... run_log=... manifest=... gpu_type=... framework=... model=...
+```
+
+with shell-quoted values. `--launch-info-file PATH` writes the same keys to `PATH` as JSON, creates its parent
+directory and adds a stdout line `Launch info file: PATH`. `hosted run` takes no options, so it prints the launch
+line only, once for each session it runs: a restart that closes an earlier session before starting a new one prints
+two.
+
+| Key | Value |
+|---|---|
+| `event` | `launch`, for a new session and for a run over an existing one alike |
+| `pid` | The scheduler process: the one that printed the line |
+| `session_dir` | The session directory, `MB-<UTC>-<id>` |
+| `session_id` | The name of that directory |
+| `run_log` | `MB-logs/MB-scheduler.log` in the session directory, the scheduler's own log |
+| `manifest` | `MB-manifest.json` in the session directory |
+| `gpu_type`, `framework`, `model` | The session's workload: `--gpu-type`, `--framework` and `--model`, from the manifest for a run over an existing session |
+
+- **When:** a new session prints the line as soon as its directory exists, before anything is measured and before
+  the scheduler writes `MB-manifest.json`, so the file `manifest` names appears a moment later. A run over an
+  existing session prints it once it holds the session's lock; a run that is refused prints none and leaves
+  `PATH` untouched.
+- **How it ended:** the line says where the session is, not how it went. Read the stop reason from
+  `MB-reports/MB-report.json` in `session_dir`; a session with no report whose `pid` is gone was killed.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | The session ran its course, a spent budget included |
+| 1 | The session failed or was stopped, or the environment kept it from starting |
+| 2 | A usage error |
+| 3 | Another process holds the session |
+
+Exit 3 is what `run --resume`, `final-only` and `conc-sweep` return, having changed nothing, when another run holds
+the session's lock file `MB-final-only.lock`: a `run --resume`, a `final-only`, a `conc-sweep`, or the sweep a
+session runs after its CLOSE. `run --resume` and `final-only` return it too when a process the session recorded is
+still running on this machine. stderr names the lock file or the processes. Stop that run or wait for it to end,
+then start the command again.
+
+A lock file outlives a holder that was killed, so exit 3 does not prove that something is still running: the file
+holds the pid of the process that took it, and when that process is gone, delete the file. A session that ran on a
+machine that is gone records processes of another environment, which do not keep it busy.

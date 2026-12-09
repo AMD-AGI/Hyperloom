@@ -1676,6 +1676,20 @@ async def test_an_agent_in_component_mode_stopped_by_mb_records_its_sigterm_exit
     assert (await rig.notices())[-1] == f"{NOTICE} the agent stopped: sigterm"
 
 
+async def test_killing_a_process_whose_group_is_gone_before_its_returncode_is_set_returns(tmp_path: Path) -> None:
+    gone = subprocess.Popen(["true"], start_new_session=True)
+    gone.wait()
+    waited: list[bool] = []
+
+    async def wait() -> int:
+        waited.append(True)
+        return 0
+
+    await LocalProcess(SimpleNamespace(pid=gone.pid, returncode=None, wait=wait), tmp_path / "log").kill()
+
+    assert waited == [True]
+
+
 async def test_a_stop_whose_kill_times_out_is_noted_and_the_lease_still_goes_back(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

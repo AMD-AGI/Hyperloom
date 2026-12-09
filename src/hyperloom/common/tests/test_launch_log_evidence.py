@@ -268,3 +268,34 @@ def test_flag_spellings_fold_to_the_name_the_engine_reports() -> None:
         assert evidence.launch_flag_setting_name(flag, "sglang") == "dp_size", flag
     assert evidence.launch_flag_setting_name("--tensor-parallel-size", "sglang") == "tp_size"
     assert evidence.launch_flag_setting_name("--tensor-parallel-size", "vllm") == "tensor_parallel_size"
+
+
+def test_the_attention_dp_size_flag_meets_the_setting_the_engine_reports() -> None:
+    for flag in ("--attn-dp-size", "--attention-data-parallel-size"):
+        assert evidence.launch_flag_setting_name(flag, "sglang") == "attn_dp_size", flag
+
+
+def test_the_attention_dp_size_is_part_of_the_observed_identity(tmp_path: Path) -> None:
+    log = tmp_path / "server.log"
+    log.write_text("server_args={'tp_size': 8, 'dp_size': 1, 'attn_dp_size': 8}\n", encoding="utf-8")
+
+    assert evidence.observed_server_identity_from_log(str(log), "sglang") == {
+        "tp_size": 8,
+        "dp_size": 1,
+        "attn_dp_size": 8,
+    }
+
+
+@pytest.mark.parametrize(
+    ("config", "rewritten"),
+    [
+        ({"enable_dp_attention": True, "chunked_prefill_size": 8192}, True),
+        ({"attn_dp_size": 8, "chunked_prefill_size": 8192, "cuda_graph_max_bs": 32}, True),
+        ({"attn_dp_size": 1, "chunked_prefill_size": 8192}, False),
+        ({"chunked_prefill_size": 8192}, False),
+    ],
+)
+def test_dp_attention_rewrites_the_settings_it_derives(config: dict, rewritten: bool) -> None:
+    names = evidence.settings_the_engine_rewrote(config)
+
+    assert ("chunked_prefill_size" in names) is rewritten

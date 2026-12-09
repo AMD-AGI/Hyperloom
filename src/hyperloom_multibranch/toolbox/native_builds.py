@@ -63,9 +63,9 @@ from hyperloom.measure.runner.native.planning import NativeSite
 from hyperloom.measure.runner.native.recipes import CommitSource, native_recipes
 from hyperloom.measure.runner.native.session import BuildStatus, NativeBuildSession, open_session, pinned_checkouts
 from hyperloom.measure.runner.native.session_builds import lay_executables
+from hyperloom_multibranch.frameworks import image_components
 from hyperloom_multibranch.toolbox.build_preflight import (
     FULL_COMMIT,
-    SGL_KERNEL,
     PreflightSite,
     build_preflight,
     signing_key_problem,
@@ -76,7 +76,6 @@ from hyperloom_multibranch.toolbox.toolbox import AcceptanceSetup
 __all__ = [
     "BUILD_GFX_ENV",
     "BUILD_IMAGE_ROOT_ENV",
-    "BUILD_SGLANG_REF_ENV",
     "BUILD_SIGNING_KEY_ENV",
     "BUILD_SOURCES_ENV",
     "BUILDER_IMAGE_ENV",
@@ -94,7 +93,6 @@ BUILD_SOURCES_ENV = "HYPERLOOM_BUILD_SOURCES"
 BUILD_IMAGE_ROOT_ENV = "HYPERLOOM_BUILD_IMAGE_ROOT"
 BUILD_GFX_ENV = "HYPERLOOM_BUILD_GFX"
 BUILDER_IMAGE_ENV = "HYPERLOOM_BUILDER_IMAGE"
-BUILD_SGLANG_REF_ENV = "HYPERLOOM_BUILD_SGLANG_REF"
 _DEFAULT_PYTHON = "python3"
 
 
@@ -122,19 +120,24 @@ def _required(environ: Mapping[str, str], name: str) -> str:
 
 
 def named_commits(environ: Mapping[str, str]) -> dict[str, str]:
-    """The upstream commit of each component no image names, by component: the one ``environ`` names for sgl_kernel,
-    and the ``HEAD`` of the framework checkout it names for a component built from its pinned checkout
+    """The upstream commit of each component no image names, by component: the one ``environ`` names in its
+    framework's variable (``HYPERLOOM_BUILD_SGLANG_REF`` for sgl_kernel) for a component an image installs, and the
+    ``HEAD`` of the framework checkout it names for a component built from its pinned checkout
     (:func:`~hyperloom.measure.runner.native.session.pinned_checkouts`).
 
     Raises:
-        BuildStoreConfigError: ``HYPERLOOM_BUILD_SGLANG_REF`` is set to something other than a full commit id, or the
+        BuildStoreConfigError: A framework's variable is set to something other than a full commit id, or the
             pinned checkout's ``HEAD`` cannot be read or differs from its tracked files.
     """
-    ref = environ.get(BUILD_SGLANG_REF_ENV, "").strip()
-    if ref and not FULL_COMMIT.fullmatch(ref):
-        raise BuildStoreConfigError(f"{BUILD_SGLANG_REF_ENV} must be a full lowercase commit id")
+    named = {}
+    for component, framework in image_components().items():
+        ref = environ.get(framework.commit_env, "").strip() if framework.commit_env else ""
+        if ref and not FULL_COMMIT.fullmatch(ref):
+            raise BuildStoreConfigError(f"{framework.commit_env} must be a full lowercase commit id")
+        if ref:
+            named[component] = ref
     pinned = {found.component: found.commit for found in pinned_checkouts(native_recipes(), environ)}
-    return {SGL_KERNEL: ref, **pinned} if ref else pinned
+    return {**named, **pinned}
 
 
 def _signer(path: Path) -> Signer:

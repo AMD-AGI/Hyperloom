@@ -13,6 +13,72 @@ import pytest
 from inference_suite.runtime.weight_loads import weight_loads
 
 _SGLANG = ("python", "-m", "sglang.launch_server", "--tp", "8")
+_V4 = "DeepseekV4ForCausalLM"
+#: Each argument of the launch named here is replaced by the path of that checkpoint, made for the case.
+_DRAFTS = {"{gemma}": "Gemma4AssistantForCausalLM", "{nextn}": "DeepseekV3ForCausalLMNextN"}
+_EAGLE = ("--speculative-algorithm", "EAGLE")
+_TOPK = ("--speculative-eagle-topk", "1")
+_MULTI = ("--speculative-algorithm", "EAGLE", "--enable-multi-layer-eagle")
+_MEASURED_DSPARK = ("python", "-m", "sglang.launch_server", "--model-path", "{model}", "--tp", "2")
+
+
+def _case(flags: tuple[str, ...], loads: int | None, case: str, architecture: str | None = _V4, head=_SGLANG):
+    """A launch of ``head`` and ``flags`` on a checkpoint of ``architecture`` (``None``: no readable checkpoint)."""
+    return pytest.param((*head, *flags), architecture, loads, id=case)
+
+
+_CASES = [
+    _case((), 1, "no-draft"),
+    _case(("--speculative-algorithm", "NONE"), 1, "algorithm-NONE"),
+    *(_case(("--speculative-algorithm", name), 1, f"no-draft-runner-{name}") for name in ("NGRAM", "ngram", "UNO")),
+    _case(("--speculative-algorithm", "EAGLE", *_TOPK), 2, "spelling-algorithm"),
+    _case(("--speculative_algorithm=NEXTN", *_TOPK), 2, "spelling-underscores-and-equals"),
+    _case(("--speculative-algo", "EAGLE", *_TOPK), 2, "spelling-prefix"),
+    _case(("--speculative-algo=eagle3", *_TOPK), 2, "spelling-prefix-and-equals"),
+    _case(("--speculative-al", "STANDALONE", *_TOPK), 2, "spelling-shorter-prefix"),
+    _case(("--speculative-algorithm", "NONE", "--speculative-algo", "EAGLE", *_TOPK), 2, "spelling-the-last-counts"),
+    _case((*_EAGLE, *_TOPK, "--speculative-num-steps", "3"), 2, "measured-dsv4-mtp-target-then-one-draft"),
+    _case((*_MULTI, "--speculative-num-steps", "3"), 4, "multi-layer-one-draft-load-per-step"),
+    _case(
+        ("--speculative-algo", "NEXTN", "--enable-multi", "--speculative-num-steps=3"),
+        4,
+        "multi-layer-argparse-takes-any-unambiguous-prefix",
+    ),
+    _case(("--speculative-algo", "EAGLE3", "--enable-m", "--speculative-num-s", "2"), 3, "multi-layer-eagle3"),
+    _case(_MULTI, None, "multi-layer-no-step-count"),
+    _case((*_MULTI, "--speculative-num-steps", "3", "--speculative-ad"), None, "multi-layer-adaptive-steps"),
+    *(
+        _case(
+            ("--speculative-algorithm", algorithm),
+            loads,
+            f"multi-layer-by-architecture-{architecture}-{algorithm}",
+            architecture,
+        )
+        for architecture in ("MiMoV2ForCausalLM", "Step3p5ForCausalLM", "GigaChat35ForCausalLM")
+        for algorithm, loads in (("EAGLE", None), ("NEXTN", None), ("NGRAM", 1))
+    ),
+    _case(_EAGLE, None, "unreadable-checkpoint-EAGLE", None),
+    _case(("--speculative-algorithm", "STANDALONE"), 2, "unreadable-checkpoint-STANDALONE", None),
+    _case((*_EAGLE, "--speculative-draft-model-path", "{gemma}"), None, "draft-frozen-kv-mtp"),
+    _case((*_EAGLE, "--speculative-draft-model", "org/Remote-NextN"), None, "draft-that-cannot-be-read"),
+    _case((*_EAGLE, "--speculative-draft-model-path", "{nextn}"), 2, "draft-nextn"),
+    _case(("--speculative-algorithm", "DSPARK"), 2, "dspark"),
+    _case(("--speculative-algorithm=dspark",), 2, "dspark-lower-case-equals"),
+    _case(("--speculative-algo", "DSPARK", "--speculative-dspark-block-size", "5"), 2, "dspark-block-size"),
+    _case(
+        ("--speculative_algorithm", "DSPARK", "--speculative_dspark_block_size=8", "--speculative-num-steps", "4"),
+        2,
+        "dspark-num-steps",
+    ),
+    _case(
+        ("--speculative-algorithm", "DSPARK", "--speculative-dspark-block-size", "5"),
+        2,
+        "measured-dspark-target-then-the-draft-on-every-rank",
+        head=_MEASURED_DSPARK,
+    ),
+    *(_case(("--speculative-algorithm", name), None, f"runners-not-known-{name}") for name in ("DFLASH", "MY_PLUGIN")),
+    _case(("--config", "server.yaml"), None, "flags-from-a-config-file"),
+]
 
 
 def _checkpoint(root: Path, name: str, architecture: str) -> str:
@@ -22,127 +88,9 @@ def _checkpoint(root: Path, name: str, architecture: str) -> str:
     return str(path)
 
 
-@pytest.fixture
-def deepseek_v4(tmp_path) -> str:
-    return _checkpoint(tmp_path, "dsv4", "DeepseekV4ForCausalLM")
+@pytest.mark.parametrize(("argv", "architecture", "loads"), _CASES)
+def test_a_launch_runs_the_weight_loads_its_flags_and_checkpoint_settle(tmp_path, argv, architecture, loads) -> None:
+    model = str(tmp_path / "missing") if architecture is None else _checkpoint(tmp_path, "model", architecture)
+    paths = {"{model}": model, **{name: _checkpoint(tmp_path, name[1:-1], made) for name, made in _DRAFTS.items()}}
 
-
-def test_a_launch_without_a_draft_runs_one_load(deepseek_v4) -> None:
-    assert weight_loads(_SGLANG, deepseek_v4) == 1
-    assert weight_loads((*_SGLANG, "--speculative-algorithm", "NONE"), deepseek_v4) == 1
-
-
-@pytest.mark.parametrize("algorithm", ["NGRAM", "ngram", "UNO"])
-def test_an_algorithm_that_builds_no_draft_runner_runs_one_load(deepseek_v4, algorithm) -> None:
-    assert weight_loads((*_SGLANG, "--speculative-algorithm", algorithm), deepseek_v4) == 1
-
-
-@pytest.mark.parametrize(
-    "flags",
-    [
-        ("--speculative-algorithm", "EAGLE"),
-        ("--speculative_algorithm=NEXTN",),
-        ("--speculative-algo", "EAGLE"),
-        ("--speculative-algo=eagle3",),
-        ("--speculative-al", "STANDALONE"),
-        ("--speculative-algorithm", "NONE", "--speculative-algo", "EAGLE"),
-    ],
-)
-def test_every_spelling_of_the_flag_counts_the_draft(deepseek_v4, flags) -> None:
-    assert weight_loads((*_SGLANG, *flags, "--speculative-eagle-topk", "1"), deepseek_v4) == 2
-
-
-def test_deepseek_v4_built_in_mtp_waits_for_its_draft_load(deepseek_v4) -> None:
-    flags = ("--speculative-algorithm", "EAGLE", "--speculative-eagle-topk", "1", "--speculative-num-steps", "3")
-    assert weight_loads((*_SGLANG, *flags), deepseek_v4) == 2, "the measured case: target, then one draft load"
-
-
-def test_multi_layer_eagle_runs_one_draft_load_per_step(deepseek_v4) -> None:
-    flags = ("--speculative-algorithm", "EAGLE", "--enable-multi-layer-eagle", "--speculative-num-steps", "3")
-    assert weight_loads((*_SGLANG, *flags), deepseek_v4) == 4
-    abbreviated = ("--speculative-algo", "NEXTN", "--enable-multi", "--speculative-num-steps=3")
-    assert weight_loads((*_SGLANG, *abbreviated), deepseek_v4) == 4, "argparse takes any unambiguous prefix"
-    assert (
-        weight_loads((*_SGLANG, "--speculative-algo", "EAGLE3", "--enable-m", "--speculative-num-s", "2"), deepseek_v4)
-        == 3
-    )
-
-
-@pytest.mark.parametrize(
-    "flags",
-    [
-        ("--speculative-algorithm", "EAGLE", "--enable-multi-layer-eagle"),
-        (
-            "--speculative-algorithm",
-            "EAGLE",
-            "--enable-multi-layer-eagle",
-            "--speculative-num-steps",
-            "3",
-            "--speculative-ad",
-        ),
-    ],
-)
-def test_multi_layer_eagle_with_no_known_step_count_reads_until_ready(deepseek_v4, flags) -> None:
-    assert weight_loads((*_SGLANG, *flags), deepseek_v4) is None
-
-
-@pytest.mark.parametrize("architecture", ["MiMoV2ForCausalLM", "Step3p5ForCausalLM", "GigaChat35ForCausalLM"])
-def test_a_model_sglang_turns_multi_layer_by_architecture_reads_until_ready(tmp_path, architecture) -> None:
-    model = _checkpoint(tmp_path, "model", architecture)
-    assert weight_loads((*_SGLANG, "--speculative-algorithm", "EAGLE"), model) is None
-    assert weight_loads((*_SGLANG, "--speculative-algorithm", "NEXTN"), model) is None
-    assert weight_loads((*_SGLANG, "--speculative-algorithm", "NGRAM"), model) == 1
-
-
-def test_an_unreadable_checkpoint_config_reads_until_ready(tmp_path) -> None:
-    assert weight_loads((*_SGLANG, "--speculative-algorithm", "EAGLE"), str(tmp_path / "missing")) is None
-    assert weight_loads((*_SGLANG, "--speculative-algorithm", "STANDALONE"), str(tmp_path / "missing")) == 2
-
-
-def test_a_draft_sglang_runs_as_frozen_kv_mtp_or_cannot_read_reads_until_ready(tmp_path, deepseek_v4) -> None:
-    gemma = _checkpoint(tmp_path, "gemma", "Gemma4AssistantForCausalLM")
-    nextn = _checkpoint(tmp_path, "nextn", "DeepseekV3ForCausalLMNextN")
-    eagle = (*_SGLANG, "--speculative-algorithm", "EAGLE")
-    assert weight_loads((*eagle, "--speculative-draft-model-path", gemma), deepseek_v4) is None
-    assert weight_loads((*eagle, "--speculative-draft-model", "org/Remote-NextN"), deepseek_v4) is None
-    assert weight_loads((*eagle, "--speculative-draft-model-path", nextn), deepseek_v4) == 2
-
-
-@pytest.mark.parametrize(
-    "flags",
-    [
-        ("--speculative-algorithm", "DSPARK"),
-        ("--speculative-algorithm=dspark",),
-        ("--speculative-algo", "DSPARK", "--speculative-dspark-block-size", "5"),
-        ("--speculative_algorithm", "DSPARK", "--speculative_dspark_block_size=8", "--speculative-num-steps", "4"),
-    ],
-)
-def test_dspark_runs_one_draft_load_whatever_its_speculative_flags(deepseek_v4, flags) -> None:
-    assert weight_loads((*_SGLANG, *flags), deepseek_v4) == 2
-
-
-def test_the_measured_dspark_launch_stops_after_its_draft_load(tmp_path) -> None:
-    flash = _checkpoint(tmp_path, "dsv4-flash", "DeepseekV4ForCausalLM")
-    argv = (
-        "python",
-        "-m",
-        "sglang.launch_server",
-        "--model-path",
-        flash,
-        "--tp",
-        "2",
-        "--speculative-algorithm",
-        "DSPARK",
-        "--speculative-dspark-block-size",
-        "5",
-    )
-    assert weight_loads(argv, flash) == 2, "the measured case: target, then the DSpark draft, on every rank"
-
-
-@pytest.mark.parametrize("algorithm", ["DFLASH", "MY_PLUGIN"])
-def test_an_algorithm_whose_runners_are_not_known_reads_until_ready(deepseek_v4, algorithm) -> None:
-    assert weight_loads((*_SGLANG, "--speculative-algorithm", algorithm), deepseek_v4) is None
-
-
-def test_a_launch_that_takes_its_flags_from_a_config_file_reads_until_ready(deepseek_v4) -> None:
-    assert weight_loads((*_SGLANG, "--config", "server.yaml"), deepseek_v4) is None
+    assert weight_loads(tuple(paths.get(arg, arg) for arg in argv), model) == loads

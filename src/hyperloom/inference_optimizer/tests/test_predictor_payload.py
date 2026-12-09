@@ -14,47 +14,27 @@ import pytest
 from hyperloom.orchestrator.phases.framework import predictor_budget
 from hyperloom.orchestrator.predictor.payload import build_request as _build_request
 from hyperloom.orchestrator.predictor.sidecars import load_sidecars
-from hyperloom.orchestrator.predictor.source_sites import load_source_sites
 from hyperloom.orchestrator.state.shared_state import SharedState
 
 
 def build_request(state: SharedState) -> dict:
-    """The body the pump sends: source sites and sidecars from the session's own analysis run, FRAMEWORK's clock."""
+    """The body the pump sends: sidecars from the session's own analysis run, FRAMEWORK's clock."""
     path = state.last_trace_analyze.get("analysis_md_path")
-    budget = predictor_budget(state)
-    return _build_request(
-        state,
-        sites=load_source_sites(path),
-        sidecars=load_sidecars(path),
-        budget=budget,
-    )
+    return _build_request(state, sidecars=load_sidecars(path), budget=predictor_budget(state))
 
 
-ANALYSIS_JSON = {
-    "executive_summary": {
-        "metrics": {"total_time_ms": 263.98, "compute_pct": 68.2, "idle_pct": 28.6, "exposed_communication_pct": 3.2}
-    },
-}
-
-SUMMARY_TASKS = [
-    {"kernel_id": "k1", "kernel_category": "GEMM", "gpu_pct": 40.1},
-    {"kernel_id": "k2", "kernel_category": "InferenceAttention", "gpu_pct": 25.0},
-    {"kernel_id": "k3", "kernel_category": "LayerNorm", "gpu_pct": 4.0},
-    {"kernel_id": "k4", "kernel_category": "GEMM", "gpu_pct": 10.0},
-]
+TIMELINE = {"span_ms": 263.98, "busy_ms": 188.48, "idle_ms": 75.5, "exposed_comm_ms": 8.4472}
+#: ``ops.csv`` rows (category, time_ms) over two phases: GEMM 50.1, attention 25, normalization 4 of 100 ms.
+OPS = [("GEMM", 40.1), ("Attention", 25.0), ("Normalization", 4.0), ("GEMM", 10.0), ("Other", 20.9)]
 
 
 def _state(tmp_path: Path) -> SharedState:
-    report_path = tmp_path / "tracelens" / "analysis.md"
+    report_path = tmp_path / "digest" / "digest.md"
     report_path.parent.mkdir()
-    (report_path.parent / "analysis.json").write_text(json.dumps(ANALYSIS_JSON))
-    (report_path.parent / "summary.json").write_text(json.dumps({"tasks": SUMMARY_TASKS}))
-    entries = [
-        {"kernel_id": "k1", "name": "aten::mm", "source_file": "/x/tuned_gemm.py", "method": "symbol_index",
-         "source_line": 395, "source_function": "torch_gemm"},
-        {"kernel_id": "k2", "name": "flash_attn", "source_file": "/x/attention.py", "method": "unresolved"},
-    ]  # fmt: skip
-    (tmp_path / "kernel_source_resolution.json").write_text(json.dumps({"schema_version": "1.1.0", "entries": entries}))
+    (report_path.parent / "trace_digest.json").write_text(json.dumps({"timeline": TIMELINE}))
+    rows = "".join(f"decode,k,k,,,[],1,{ms},0,{category},,,,,\n" for category, ms in OPS)
+    header = "phase,kernel,label,module,op,shapes,count,time_ms,percent,category,not_rewritable,tflops,tbps,bound,"
+    (report_path.parent / "ops.csv").write_text(header + "efficiency_percent\n" + rows)
     state = SharedState()
     state.model_name, state.framework, state.gpu_type, state.tp = "Qwen3-8B", "vllm", "mi355x", 8
     state.model_info = {"model_type": "qwen3", "num_hidden_layers": 36, "vocab_size": 151936}
@@ -70,7 +50,11 @@ def _state(tmp_path: Path) -> SharedState:
             "roofline_bound_kind": "memory",
             "achieved_tok_per_sec": 5000,
             "gap_to_roofline_pct": 44.4,
-            "perfmodel_breakdown": {"hbm_bw_gbps": 8000, "ops": [{"bound": "memory"}, {"bound": "compute"}]},
+            "perfmodel_breakdown": {
+                "hbm_bw_gbps": 8000,
+                "peak_tflops": 2300.0,
+                "ops": [{"bound": "memory"}, {"bound": "compute"}],
+            },
         }
     ]
     state.last_trace_analyze = {
@@ -113,7 +97,7 @@ def test_the_body_carries_exactly_the_fields_the_service_reads(tmp_path):
     json.dumps(body)
 
 
-def test_evidence_blocks_come_from_the_sidecars_the_rows_the_roofline_and_the_source_artifact(tmp_path):
+def test_evidence_blocks_come_from_the_sidecars_the_rows_and_the_roofline(tmp_path):
     ev = build_request(_state(tmp_path))["evidence"]
 
     assert ev["profile_available"] and 0 <= ev["profile_age_sec"] < 60
@@ -126,34 +110,26 @@ def test_evidence_blocks_come_from_the_sidecars_the_rows_the_roofline_and_the_so
     assert ev["operators"] == {
         "top_bottleneck_category": "GEMM",
         "attribution_pct": None,
-        "category_pct": {"GEMM": 50.1, "SDPA": 25.0, "Normalization": 4.0},
-        "top3_cumulative_pct": 79.1,
+        "category_pct": {"GEMM": 50.1, "SDPA": 25.0, "Normalization": 4.0, "Other": 20.9},
+        "top3_cumulative_pct": 96.0,
     }
     assert ev["roofline"]["n_ops_total"] == 2 and ev["roofline"]["n_ops_memory_bound"] == 1
-    assert ev["roofline"]["peak_achievable_tflops"] is None
+    assert ev["roofline"]["peak_achievable_tflops"] == 2300.0
     mm, attn = ev["hot_kernels"]
     assert mm["args"] == "(4096,4096) bf16, (4096,11008) bf16"
     assert (mm["call_count"], mm["time_us"]) == (1440, 1200.5)
     assert (attn["args"], attn["call_count"], attn["time_us"]) == (None, 64, 800.0)
-    assert (mm["source_file"], mm["source_line"], mm["source_function"]) == ("/x/tuned_gemm.py", 395, "torch_gemm")
-    # An unresolved entry leaves the row's own file and no frame; an unclassified bound is dropped.
-    assert (attn["source_file"], attn["source_line"], attn["bound_type"]) == ("attention.py", None, None)
-
-
-def test_a_source_artifact_of_another_major_is_ignored(tmp_path):
-    state = _state(tmp_path)
-    (tmp_path / "kernel_source_resolution.json").write_text(json.dumps({"schema_version": "2.0.0", "entries": []}))
-    mm = build_request(state)["evidence"]["hot_kernels"][0]
-    assert (mm["source_file"], mm["source_line"]) == ("tuned_gemm.py", None)
+    # The row's own file and no frame; an unclassified bound is dropped.
+    assert (mm["source_file"], mm["source_line"], mm["source_function"]) == ("tuned_gemm.py", None, None)
+    assert (attn["source_file"], attn["bound_type"]) == ("attention.py", None)
 
 
 def test_missing_or_malformed_sidecars_add_nothing(tmp_path):
-    report_dir = tmp_path / "tracelens"
+    report_dir = tmp_path / "digest"
     report_dir.mkdir()
-    assert load_sidecars(report_dir / "analysis.md") == {}
-    (report_dir / "analysis.json").write_text("{not json")
-    (report_dir / "summary.json").write_text(json.dumps({"tasks": {"k1": {}}}))
-    assert load_sidecars(report_dir / "analysis.md") == {}
+    assert load_sidecars(report_dir / "digest.md") == {}
+    (report_dir / "trace_digest.json").write_text("{not json")
+    assert load_sidecars(report_dir / "digest.md") == {}
     assert load_sidecars(None) == {}
 
 
@@ -164,7 +140,7 @@ def test_no_profile_sends_only_the_flag():
 @pytest.mark.parametrize("kept", ["report", "hot_kernels"])
 def test_either_input_alone_is_a_profile(tmp_path, kept):
     state = _state(tmp_path)
-    (tmp_path / "tracelens" / "analysis.json").unlink()
+    (tmp_path / "digest" / "trace_digest.json").unlink()
     if kept == "report":
         state.last_trace_analyze["hot_kernels_top15"] = []
         state.last_trace_analyze["has_analysis_md"] = True

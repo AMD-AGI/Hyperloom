@@ -108,7 +108,6 @@ _CANDIDATE_ERROR_CLASSES = frozenset(
 )
 _ENVIRONMENT_ERROR_CLASSES = frozenset(
     {
-        "mn_server_restart_failed",
         HOST_GPUS_UNAVAILABLE,
         "disk_full",
         FailedStep.FRAMEWORK_VERSION_TOO_OLD.value,

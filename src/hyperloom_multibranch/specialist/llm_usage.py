@@ -10,8 +10,8 @@ the last one counts every finished query of a log, which holds one launch, and o
 launch resumed the conversation: a resumed CLI starts from the totals the conversation had reached, which are its first
 row's less that query's own ``usage``, and a Task sub-agent that query ran is left out with them. A row without
 ``modelUsage`` counts its own ``usage`` under the model of the query's messages. The calls of a query the launch was
-killed in have no result row and are read from their messages, each id once. Codex logs each turn's usage when the
-turn completes, without the model.
+killed in have no result row and are read from their messages, each id once. The Codex bridge writes the same rows, a
+result's ``usage`` without ``modelUsage``.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ from typing import Any
 
 from hyperloom_common.llm.llm_prices import TokenCounts, model_key, price_of
 
-#: The model of calls the log does not name (codex turns): the launch's own model.
+#: The model of calls the log does not name: the launch's own model.
 UNNAMED = ""
 #: How Claude Code marks the messages it makes up itself (API errors, interrupts), which are no model call.
 _SYNTHETIC = "<"
@@ -33,7 +33,7 @@ _SYNTHETIC = "<"
 @dataclass(frozen=True)
 class LaunchUsage:
     """The tokens of a launch's model calls by the model the log names (``UNNAMED`` when it names none), and the CLI
-    session or thread id it ran under."""
+    session id it ran under."""
 
     tokens: Mapping[str, TokenCounts]
     session_id: str
@@ -44,14 +44,14 @@ class LaunchUsage:
 
 
 def launch_usage(process_log: Path, *, resumed: bool = False) -> LaunchUsage:
-    """Every model call a Claude or codex stream-json log records; none when the log is missing. A ``resumed`` log
-    counts only its own launch's calls, not those its conversation made before."""
+    """Every model call a stream-json log records; none when the log is missing. A ``resumed`` log counts only its own
+    launch's calls, not those its conversation made before."""
     running: dict[str, TokenCounts] = {}
     tokens: dict[str, TokenCounts] = {}
     unfinished: dict[str, tuple[str, TokenCounts]] = {}
     session_id, model = "", UNNAMED
     for row in _rows(process_log):
-        session_id = session_id or str(row.get("session_id") or row.get("thread_id") or "")
+        session_id = session_id or str(row.get("session_id") or "")
         usage, totals = row.get("usage"), _model_totals(row)
         message = _model_call(row)
         if message is not None:
@@ -64,8 +64,6 @@ def launch_usage(process_log: Path, *, resumed: bool = False) -> LaunchUsage:
         elif row.get("type") == "result" and isinstance(usage, Mapping):
             _add(tokens, model, TokenCounts.from_anthropic_usage(usage))
             unfinished.clear()
-        elif row.get("type") == "turn.completed" and isinstance(usage, Mapping):
-            _add(tokens, UNNAMED, _codex_tokens(usage))
     if resumed:
         running = tokens_beyond(running, _carried_in(process_log))
     for named, counts in [*running.items(), *unfinished.values()]:
@@ -134,7 +132,7 @@ def _rows(process_log: Path) -> Iterator[Mapping[str, object]]:
         return
     with handle:
         for line in handle:
-            if '"usage"' not in line and '"session_id"' not in line and '"thread_id"' not in line:
+            if '"usage"' not in line and '"session_id"' not in line:
                 continue
             try:
                 row = json.loads(line)
@@ -142,11 +140,6 @@ def _rows(process_log: Path) -> Iterator[Mapping[str, object]]:
                 continue
             if isinstance(row, dict):
                 yield row
-
-
-def _codex_tokens(usage: Mapping[str, object]) -> TokenCounts:
-    cached = _count(usage, "cached_input_tokens")
-    return TokenCounts(max(0, _count(usage, "input_tokens") - cached), _count(usage, "output_tokens"), cached)
 
 
 def _model_totals(row: Mapping[str, object]) -> dict[str, TokenCounts] | None:

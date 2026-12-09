@@ -14,7 +14,8 @@ import dataclasses
 import hashlib
 from collections.abc import Mapping, Sequence
 
-from hyperloom.common.env_safety import credential_arg_indices, is_credential_name, redact_secret_values
+from hyperloom.common.env_safety import credential_arg_indices, redact_secret_values
+from hyperloom_common.credential_names import is_credential_env_name
 from inference_suite.contracts import BaseLaunch, Redacted
 
 
@@ -22,7 +23,7 @@ def redact_credential_env(base: BaseLaunch) -> BaseLaunch:
     """``base`` with the value of every credential-named env replaced by its sha256."""
     env = {
         name: Redacted(hashlib.sha256(value.encode()).hexdigest())
-        if isinstance(value, str) and is_credential_name(name)
+        if isinstance(value, str) and is_credential_env_name(name)
         else value
         for name, value in base.env.items()
     }
@@ -33,7 +34,7 @@ def _clear_env(what: str, env: Mapping[str, object]) -> list[str]:
     return [
         f"{what} {name}"
         for name, value in env.items()
-        if isinstance(value, str) and (is_credential_name(name) or redact_secret_values(value) != value)
+        if isinstance(value, str) and (is_credential_env_name(name) or redact_secret_values(value) != value)
     ]
 
 
@@ -45,7 +46,8 @@ def credentials_in_the_clear(base: BaseLaunch) -> list[str]:
     """Where ``base`` holds a credential that is not redacted, by place and env name or word index, never by value."""
     found = _clear_words("entrypoint word", base.entrypoint) + _clear_words("arg", base.args)
     found += _clear_env("env", base.env)
-    found += _clear_words("client arg", base.client.args) + _clear_env("client env", base.client.env)
+    if base.client is not None:
+        found += _clear_words("client arg", base.client.args) + _clear_env("client env", base.client.env)
     if base.golden_al is not None:
         found += _clear_words("golden arg", base.golden_al.args) + _clear_env("golden env", base.golden_al.env)
     return found

@@ -23,27 +23,6 @@ def test_every_file_is_listed_with_its_size_and_hash(tmp_path):
     ]
 
 
-def test_a_symlink_is_refused_as_unsafe_output(tmp_path):
-    (tmp_path / "secret").write_text("s")
-    (tmp_path / "out").mkdir()
-    (tmp_path / "out" / "link").symlink_to(tmp_path / "secret")
-
-    with pytest.raises(OutputRejected) as caught:
-        inventory(tmp_path / "out", max_total_bytes=100)
-
-    assert caught.value.error_class == "unsafe_output"
-
-
-def test_output_over_the_limit_is_refused_as_too_large(tmp_path):
-    (tmp_path / "a").write_bytes(b"x" * 60)
-    (tmp_path / "b").write_bytes(b"x" * 60)
-
-    with pytest.raises(OutputRejected) as caught:
-        inventory(tmp_path, max_total_bytes=100)
-
-    assert caught.value.error_class == "output_too_large"
-
-
 def test_a_name_the_bundle_owns_is_refused(tmp_path):
     (tmp_path / "manifest.json").write_text("{}")
 

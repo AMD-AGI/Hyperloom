@@ -226,7 +226,8 @@ class TestTheMoeCsvTunesOnlyWhatItsLookupsMissed:
             seen["tokens"] = [row.split(",")[0] for row in Path(path).read_text(encoding="utf-8").splitlines()[1:]]
             raise _StopHere
 
-        from hyperloom.common import model_paths, visible_devices
+        from hyperloom.common import model_paths
+        from hyperloom_common import visible_devices
 
         monkeypatch.setattr(forge_gemm_tuning, "_forge_gemm_tune_available", lambda: True)
         monkeypatch.setattr(forge_gemm_tuning, "_resolve_forge_precision_and_quant", lambda *_a, **_k: ("bf16", ""))

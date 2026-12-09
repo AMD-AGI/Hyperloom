@@ -7,12 +7,12 @@ from __future__ import annotations
 
 import contextlib
 import logging
-import os
 import shutil
 import time
 from pathlib import Path
 from typing import Sequence
 
+from kernelforge.config.resources import default_project_root
 from kernelforge.utils.git import git
 
 from .emit import _git_tracks, _is_fused_module_name
@@ -185,13 +185,7 @@ def _reset_fusion_source(repo_root: str, source_file: str, pristine_dir: str = "
         )
         src = Path(repo_root) / rel
         if status.returncode == 0 and status.stdout.strip() and src.is_file():
-            backup = (
-                Path(os.environ.get("USER_DATA_PATH") or "/tmp")
-                / "forge_fusion"
-                / "source_backups"
-                / str(time.time_ns())
-                / rel
-            )
+            backup = default_project_root() / "forge_fusion" / "source_backups" / str(time.time_ns()) / rel
             backup.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, backup)
             log.warning("backed up dirty fusion source before reset: %s", backup)

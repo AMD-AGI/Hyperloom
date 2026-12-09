@@ -17,11 +17,14 @@ from pathlib import Path
 
 import pytest
 
+import hyperloom_common
+
 from ._kernel_tools_harness import sourceable_kernel_tools
 
 
 INSTALL_SH = Path(__file__).resolve().parents[1] / "assets" / "install_kernel_tools.sh"
 _BASE_PATH = os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin")
+_PACKAGE_ROOT = Path(hyperloom_common.__file__).resolve().parents[1]
 
 
 def _extract_func(name: str, *, required: bool = True) -> str:
@@ -133,15 +136,23 @@ def _run_claude_cli(
         _write_executable(stubs / "claude", _FAKE_CLAUDE)
     home = tmp_path / "home"
     home.mkdir(exist_ok=True)
-    env = {"PATH": f"{stubs}:{tools}", "HOME": str(home), "TEST_STATE": str(sandbox), **(extra_env or {})}
+    env = {
+        "PATH": f"{stubs}:{tools}",
+        "HOME": str(home),
+        "TEST_STATE": str(sandbox),
+        # The config.json write is preflight's, run in Hyperloom's Python.
+        "PYTHON": sys.executable,
+        "PYTHONPATH": str(_PACKAGE_ROOT),
+        "ANTHROPIC_API_KEY": "sk-hl-test-key",
+        "ANTHROPIC_BASE_URL": "https://gateway.example.com/v1/",
+        **(extra_env or {}),
+    }
     script = f"""set -euo pipefail
 log() {{ printf '[log] %s\\n' "$*"; }}
 warn() {{ printf '[warn] %s\\n' "$*" >&2; }}
 die() {{ printf '[die] %s\\n' "$*" >&2; exit 1; }}
 CHECK_ONLY={int(check_only)}
 DRY_RUN=0
-_ANTHROPIC_KEY_VAL=sk-hl-test-key
-_ANTHROPIC_BASE_URL_VAL=https://gateway.example.com/v1/
 {_extract_func("_home_dir")}
 {_extract_func(_CLAUDE_FN)}
 {_CLAUDE_FN}
@@ -185,30 +196,6 @@ def test_reuses_claude_already_on_path(tmp_path: Path) -> None:
     config = json.loads((tmp_path / "home" / ".claude" / "config.json").read_text(encoding="utf-8"))
     assert config["primaryApiKey"] == "sk-hl-test-key"
     assert config["customApiUrl"] == "https://gateway.example.com"
-
-
-def test_version_pin_installs_that_version_ahead_of_the_claude_on_path(tmp_path: Path) -> None:
-    """A pin must reach every consumer, so the pinned copy is the one PATH resolves, not the image's."""
-    proc = _run_claude_cli(tmp_path, claude_on_path=True, extra_env={"HYPERLOOM_CLAUDE_CODE_VERSION": "2.1.200"})
-    combined = proc.stdout + proc.stderr
-    assert proc.returncode == 0, combined
-    assert _installed_target(tmp_path) == "2.1.200", combined
-    assert f"CLAUDE_ON_PATH={tmp_path / 'home' / '.local' / 'bin' / 'claude'}" in combined, combined
-
-
-def test_version_pin_wins_when_the_home_bin_dir_is_already_on_path_behind_the_image_claude(tmp_path: Path) -> None:
-    """A pin must reach PATH and the env file even when ~/.local/bin was already on PATH, behind another claude."""
-    sandbox = tmp_path / "sandbox"
-    home_bin = tmp_path / "home" / ".local" / "bin"
-    path = f"{sandbox / 'stubs'}:{sandbox / 'tools'}:{home_bin}"
-    proc = _run_claude_cli(
-        tmp_path, claude_on_path=True, extra_env={"PATH": path, "HYPERLOOM_CLAUDE_CODE_VERSION": "2.1.200"}
-    )
-    combined = proc.stdout + proc.stderr
-    assert proc.returncode == 0, combined
-    assert _installed_target(tmp_path) == "2.1.200", combined
-    assert f"CLAUDE_ON_PATH={home_bin / 'claude'}" in combined, combined
-    assert f"CLAUDE_PATH_DIR={home_bin}" in combined, combined
 
 
 @pytest.mark.parametrize(

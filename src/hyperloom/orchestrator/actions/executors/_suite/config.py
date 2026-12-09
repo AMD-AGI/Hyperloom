@@ -68,7 +68,9 @@ from inference_suite.argv import (
     argv_flag_occurrences,
     canonical_flag_name,
     is_flag,
+    json_object,
     normalize_argv,
+    parse_removal_specs,
     remove_server_args,
 )
 from inference_suite.contracts import (
@@ -101,9 +103,10 @@ from inference_suite.contracts import (
     WorkloadKind,
 )
 from inference_suite.frameworks import Framework, FrameworkKind, framework_facts
+from inference_suite.golden import real_acceptance
 
 from ..gpu._gpu_pin import ROCR_AUTOFILL_ENV
-from ..workload._workload_envs import QUALITY_REF_ENVS
+from ..workload._workload_envs import QUALITY_REF_ENV
 from .._profile_setup import (
     _DELAY_ITERATIONS,
     _MAX_ITERATIONS,
@@ -710,15 +713,15 @@ def scriptable_workload(bench: Mapping[str, Any], envs: Mapping[str, str]) -> Sc
 
     The script sees every variable of the point, and ``RUNNER_TYPE`` and ``PRECISION`` from its block where the
     environment names neither, less the names the round sets itself (the result's place, the model, the GPUs, the
-    profiler's switch). The quality reference is the point's ``HYPERLOOM_QUALITY_REF`` (or ``XDIT_QUALITY_REF``),
-    which stays in the environment for scripts that read either name.
+    profiler's switch). The quality reference is the point's ``HYPERLOOM_QUALITY_REF``,
+    which stays in the environment for scripts that read it.
 
     Raises:
         ConfigError: When a variable the point sets reads as an acceptance threshold, which the caller judges (D2).
     """
     block = {name: str(bench[key]) for name, key in _SCRIPT_BLOCK_ENV.items() if bench.get(key)}
     params = {name: value for name, value in {**block, **envs}.items() if name not in _SCRIPT_ROUND_SET}
-    reference = next((envs[name] for name in QUALITY_REF_ENVS if envs.get(name, "").strip()), None)
+    reference = envs.get(QUALITY_REF_ENV, "").strip() or None
     return ScriptableWorkload(params=params, quality_reference=reference)
 
 
@@ -859,29 +862,65 @@ def _layer_over_base(launch: AgentxLaunch, base: BaseLaunch, point_env: Mapping[
     )
 
 
+def _real_acceptance_layer(user: LaunchDelta, base: BaseLaunch) -> LaunchDelta:
+    """``user`` with every acceptance simulation the composed launch would run taken out: its own, and what it would
+    inherit from ``base``'s args and env, which it removes and, for a speculative config, restates without the
+    simulation. The draft stays."""
+    args, env = real_acceptance(user.args_add, user.env_set)
+    real_args, real_env = real_acceptance(base.args, base.env)
+    inherited = dict(argv_flag_occurrences(base.args))
+    real = dict(argv_flag_occurrences(real_args))
+    layered = {name for name, _ in argv_flag_occurrences(args)}
+    layered |= {canonical_flag_name(flag) for flag, _ in parse_removal_specs(list(user.args_remove))}
+    removed = sorted(f"--{name}" for name in inherited.keys() - real.keys() - layered)
+    restated = [
+        token
+        for name, value in real.items()
+        if name not in layered and (json_object(value) or value) != (json_object(inherited[name]) or inherited[name])
+        for token in (f"--{name}", value)
+    ]
+    unset = sorted(base.env.keys() - real_env.keys() - env.keys() - set(user.env_unset))
+    return replace(
+        user,
+        args_add=(*args, *restated),
+        args_remove=(*user.args_remove, *removed),
+        env_set=env,
+        env_unset=(*user.env_unset, *unset),
+    )
+
+
 def accuracy_config(
     document: Mapping[str, object], base: BaseLaunch, settings: RoundSettings, timeout_sec: float
 ) -> SuiteConfig:
-    """The D9 accuracy round of the AgentX point ``document``: its launch on ``base`` less the golden layer, eval only.
+    """The accuracy round of the point ``document``: its launch on ``base`` with every acceptance simulation taken
+    out, eval only. The base's golden layer is left out (D9), and a forced acceptance the point's own layer sets or
+    inherits from the base's args and env is removed (:func:`~inference_suite.golden.real_acceptance`), so the eval
+    scores the target model's own text; an AgentX point's launch is its AgentX server's, any other point's the fixed
+    round's.
 
     The round owns its server, so a client-only session, whose server is someone else's, has no accuracy round.
     ``timeout_sec`` bounds the server's boot and the eval each.
 
     Raises:
-        ConfigError: When the point is not AgentX, does not run the session base, names another framework or topology
-            than ``base``, or the session's rounds measure an external server.
+        ConfigError: When the point does not run the session base, names another framework or topology than ``base``,
+            or the session's rounds measure an external server.
     """
     bench = _bench(document)
-    if not is_agentx(bench):
-        raise ConfigError("an accuracy round serves an AgentX point")
     if settings.server_url is not None:
         raise ConfigError("an accuracy round owns its server, and a client-only session's server is external")
     point = _point_of(bench, timeout_sec, timeout_sec)
     point = replace(point, model=point.text(_MODEL_PATH_ENV) or point.model)
     _check_base(point, base)
-    server = _agentx_server(point, bench, base, settings)
+    if is_agentx(bench):
+        server = _agentx_server(point, bench, base, settings)
+    else:
+        server = _server(point, base, settings, None, _user_layer(point, base))
     return SuiteConfig(
-        server=replace(server, golden=GoldenUse.APPLY if base.golden_al is None else GoldenUse.EXCLUDE),
+        server=replace(
+            server,
+            user=_real_acceptance_layer(server.user, base),
+            golden=GoldenUse.APPLY if base.golden_al is None else GoldenUse.EXCLUDE,
+        ),
         workload=WorkloadKind.NONE,
         eval=_eval(point, enabled=True),
         telemetry=settings.telemetry,

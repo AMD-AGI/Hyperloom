@@ -76,7 +76,7 @@ def test_prefers_vendor_fork_for_the_running_platform(tmp_path: Path, monkeypatc
             encoding="utf-8",
         )
     model_path = _model_dir(tmp_path, model_type="deepseek_v4", architectures=["DeepseekV4ForCausalLM"])
-    monkeypatch.setenv("FORGE_FUSION_VENDOR", "amd")
+    monkeypatch.setattr("kernelforge.workflows.forge_fusion.locate._vendor_priority", lambda: ("amd",))
 
     got, _how = resolve_framework_source_file(model_path, "vllm", framework_root=_root(tmp_path))
 

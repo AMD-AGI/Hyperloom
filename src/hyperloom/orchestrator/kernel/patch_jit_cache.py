@@ -253,24 +253,6 @@ def _target_is_in_aiter_cpp_itfs(target_file: Path) -> bool:
     )
 
 
-def _aiter_cpp_itfs_build_dir() -> Path:
-    """Resolve aiter's cpp_itfs runtime ``BUILD_DIR``.
-
-    Mirrors aiter ``csrc/cpp_itfs/utils.py``: ``$AITER_ROOT_DIR/build`` with
-    ``$AITER_ROOT_DIR`` defaulting to ``$HOME/.aiter``. Honouring both env
-    vars keeps non-default deployments + unit tests correct without importing
-    aiter into this standalone tool.
-
-    Returns:
-        The resolved cpp_itfs ``build`` directory path.
-    """
-    root = os.environ.get("AITER_ROOT_DIR", "").strip()
-    if not root:
-        home = Path(os.environ.get("HOME", "~")).expanduser()
-        root = str(home / ".aiter")
-    return Path(root) / "build"
-
-
 def _cpp_itfs_module_names(target_file: Path) -> list[str]:
     """Collect ``MD_NAME`` prefixes for the cpp_itfs module(s) a source feeds.
 
@@ -338,7 +320,7 @@ def _invalidate_aiter_cpp_itfs_cache(
             "is_cpp_itfs": False,
             "reason": "target not under aiter/csrc/cpp_itfs/",
         }
-    build_dir = build_dir_override or _aiter_cpp_itfs_build_dir()
+    build_dir = build_dir_override or aiter_jit_cache.cpp_itfs_build_dir()
     module_names = _cpp_itfs_module_names(target_file)
     scope = "module" if module_names else "build_root"
     record: dict[str, Any] = {

@@ -13,6 +13,7 @@ import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
+from hyperloom_common.rocm import rocm_root
 from kernelforge.kernel_backends.assembly.compiler import AssemblyError, _validate_source
 from kernelforge.kernel_backends.assembly.flydsl import with_assembly
 
@@ -186,7 +187,7 @@ class FlyDSLAssembly:
             compiled,
             self.source,
             gpu_target=self.target,
-            toolchain_dir=Path(os.environ.get("ROCM_PATH", "/opt/rocm")) / "llvm/bin",
+            toolchain_dir=Path(rocm_root()) / "llvm/bin",
         )
 
     def _check(self, fingerprint: str) -> None:

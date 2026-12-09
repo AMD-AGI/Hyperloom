@@ -7,7 +7,7 @@ myst:
 # `session_breakdown.json` integration in Hyperloom
 
 ```{note}
-This page is for **integrators and downstream consumers** — teams building
+This page is for integrators and downstream consumers — teams building
 dashboards, reporting pipelines, or services
 that read Hyperloom session output programmatically. If you just ran an
 optimization and want to check your results, read the three headline fields
@@ -73,7 +73,7 @@ types: they were already stripped before export and never appeared on the wire.
 Four keys that only ever carried a constant are removed with the disposition
 `removed in 6.1, constant`: `roofline` event
 `ext.actions[].kernel_roofline.kernels[].roofline_measured` (always `false`;
-`roofline_source` states whether a row's bound is analytical or a placeholder),
+every row of the table carries a computed bound),
 `baseline` event `ext.actions[].convergence` (always `insufficient_rounds`), and
 `conc_sweep` `budget.raised` (always `false`) and `budget.granted_total_sec`
 (always equal to `budget.declared_total_sec`).
@@ -110,10 +110,38 @@ release, are removed with the disposition `removed in 6.1, producer removed`:
   `roofline` event `ext.actions[].analysis.effective_run` and `kernel_agent`
   `trace_analyze_runs[]`: only the `bypass` route varied them.
 
-The value `bypass` is no longer written either: `route` is `agent` or
-`non-llm` and `tool` is `tracelens`, `metadata.versions.tools` has no `bypass`
-entry, a trace certificate's `usable_by` names only `tracelens`, and the
-warning code `bypass_graph_under_recorded` is now `graph_under_recorded`.
+The value `bypass` is no longer written either, and the warning code
+`bypass_graph_under_recorded` is now `graph_under_recorded`.
+
+Hyperloom's own trace digest replaces the TraceLens analysis. In the
+`roofline` event's `ext.actions[].analysis` blocks, `tool` is `trace_digest`
+and `duration_sec` is new; `route`, `tool_run_id`, `steady_state`,
+`preflight`, `split`, `selection`, `steps` and `route_ext`, and the artifact
+keys `analysis_report_path`, `tracelens_summary_path` and `cli_log_path`, are
+removed with the disposition `removed in 6.1, producer removed`. `artifacts`
+gains `ops_csv_path` and `trace_digest_path`, and `trace_report_path` names
+the digest's `digest.md`. `metadata.versions.tools` has no `tracelens` entry. A
+trace certificate's `usable_by` names `trace_digest`, its
+`file_count_by_role` has no `split_chunk`, and it writes no
+`split_chunk_annotations`, `steady_state_split_naming`, `sglang_shape_profiler`
+or `instrumentation_preflight` check. In `ext.actions[].kernel_roofline`,
+`schema_version` and `trace_input_type`, and on its `kernels[]` rows
+`bottleneck`, `compute_utilization_pct`, `bandwidth_utilization_pct`,
+`roofline_name`, `roofline_source`, `suggestion` and `recommended_actions`, are
+removed with the same disposition. Sessions recorded before keep the old
+values.
+On `kernel_agent` `ext.forge.discovered_kernels[]` rows the keys stay, but
+the digest's rows carry no bottleneck, utilization, suggestion or
+recommendation: `bottleneck` and `optimization_notes` are empty,
+`bandwidth_util_pct` and `compute_util_pct` are null,
+`recommended_backends` and `recommended_actions` are empty lists, and
+`selected` now means `reusable_native_kernel`.
+
+The PerfModel now rests on the card's vendor peak rather than TraceLens'
+measured achievable peak, so its key is renamed. Disposition: `roofline` event
+`ext.actions[].outcome.snapshot.perfmodel_breakdown.peak_achievable_tflops` →
+`perfmodel_breakdown.peak_tflops`. Snapshots recorded before keep the old key,
+so readers must accept both.
 
 Orchestration can no longer request a trace analysis of the kernel agent, so
 `kernel_agent` `ext.forge.trace_analyze_runs` is removed with the disposition
@@ -209,12 +237,21 @@ Because the sweep runs after CLOSE, the breakdown CLOSE sends to Langfuse never
 carries it, and a consumer that read the breakdown at CLOSE has to read it again
 for the sweep.
 
-The section is the schema `2.0` report, under the key breakdowns carried the
+The section is the schema `2.1` report, under the key breakdowns carried the
 sweep under before #1455. Its point rows, `comparison` and `summary` keep the
 fields of that earlier block; its header does not: `concs` and `concs_source`
 replace `concs_requested`, the budget keys, `was_skipped` and the report paths
 are gone, `estimated_sec` and `cancel_reason` are new, and `status` is one of
 `in_progress`, `succeeded`, `partial`, `failed`, `skipped` or `cancelled`.
+A multi-branch sweep whose FINAL chose no commit beside the root that gained
+sweeps the root alone: `status` is judged on the baseline points, the
+`optimized` arm is `{"commit": null, "points": [], "skip_reason":
+"no_optimization"}`, `comparison` is empty and the `summary` pairs are 0. The
+whole sweep reports `skipped` only with one of these `skip_reason`s:
+`no_optimization` (the session closed with no FINAL), `no_source_launches` (an
+InferenceX base frozen before it recorded a launch per concurrency) and
+`no_sweep_points` (any other base, swept without `--conc-sweep-concs`). A frozen
+base that cannot be read writes no summary: the sweep ends with a usage error.
 
 A multi-branch breakdown carries it the same way, from
 `MB-reports/conc_sweep_summary.json`, and its arms differ in shape: a
@@ -437,7 +474,7 @@ entrypoint, model, topology, args, env, golden acceptance and client), not
 The starting point Hyperloom measured before any modifications.
 Includes throughput, accuracy, optional time to first token (TTFT) and end-to-end latency (E2EL), the materialised
 benchmark config path, attempt history (in case the baseline required
-retries), and the `BenchmarkInvocation` record needed to **replay**
+retries), and the `BenchmarkInvocation` record needed to replay
 the exact baseline benchmark.
 
 Disposition: `baseline.throughput_tok_s_per_gpu` (6.0) → `baseline.output_throughput` (6.1).
@@ -467,8 +504,9 @@ tensor-parallel degree is known. The set is
 `common/perf_metric.py:GRADED_AXIS_KEYS`, which both publishing projections
 read, and it is grouped as:
 
-* the objective and its two guards — `e2e_norm_intvty_p50`,
-  `e2e_norm_intvty_p90`, `output_tput_per_gpu`;
+* the objective and its guards — `e2e_norm_intvty_p50`,
+  `e2e_norm_intvty_p90`, `output_tput_per_gpu`; the decode-speed guard,
+  `1000 / tpot_p50_ms`, is published as the `tpot_p50_ms` below;
 * the comparability inputs a candidate/anchor pair is refused on —
   `duration_seconds`, `request_error_rate`. A pair is graded only when both
   replayed a window of the same length and the candidate's error rate exceeds
@@ -507,7 +545,7 @@ downstream consumers:
 | `invocation`                       | Same shape as `baseline.invocation`; lets a consumer replay the final benchmark.          |
 | `closing_phase_entered`            | True iff Coordinator entered the closing phase cleanly (vs SIGTERM exit).                  |
 
-> **Scope of `output_throughput`: whole-server total in `throughput_unit`, not per-GPU.**
+> Scope of `output_throughput`: whole-server total in `throughput_unit`, not per-GPU.
 > Do not divide it by a GPU count.
 > `cumulative_gain_pct_validated` is a ratio of two such numbers and is unaffected.
 > Disposition: `throughput_tok_s_per_gpu` (6.0) → `output_throughput` (6.1).
@@ -571,7 +609,7 @@ The following example shows a complete `session_breakdown.json` for a finished G
       "schema_version": "hyperloom.session_breakdown.v6.1",
       "hyperloom": "a1b2c3d",
       "framework": "sglang",
-      "framework_version": "0.5.23",
+      "framework_version": "1.0.0",
       "tools": {
         "geak": { "tool": "geak", "root_dir": "/opt/geak", "commit": "9f8e7d6", "version": "0.4.2" }
       }
@@ -591,8 +629,8 @@ The following example shows a complete `session_breakdown.json` for a finished G
       "session_dir": "/workspace/hyperloom/GLM-5-FP8/20260517T113000Z",
       "user_data_path": "/workspace",
       "tick_count": 89,
-      "image": "lmsysorg/sglang-rocm:v0.5.23-rocm10-mi30x-20261102",
-      "image_id": "sglang-rocm:v0.5.23-rocm10-mi30x-20261102",
+      "image": "lmsysorg/sglang-rocm:v1.0.0-rocm10-mi30x-20261206",
+      "image_id": "sglang-rocm:v1.0.0-rocm10-mi30x-20261206",
       "recovery": {
         "recovered": false,
         "crash_count": 0,
@@ -604,7 +642,7 @@ The following example shows a complete `session_breakdown.json` for a finished G
     },
     "task_config": {
       "framework_name": "sglang",
-      "framework_version": "0.5.23",
+      "framework_version": "1.0.0",
       "model_name": "GLM-5-FP8",
       "model_path": "/models/GLM-5-FP8",
       "gpu_type": "mi355x",

@@ -211,14 +211,11 @@ def record_baseline_progress(
     *,
     failure_streak: Any = None,
     total_failures: Any = None,
-    arg_error_streak: Any = None,
 ) -> None:
     """Record the session's final tally of baseline failures.
 
     No baseline event can hold these: an event closes when its measurement
     ends, but the counters are advanced afterwards by the write-back.
-    ``arg_error_streak`` is apart because a rejected server arg is a
-    configuration error the session can correct.
     """
     _write(
         session_dir,
@@ -226,7 +223,6 @@ def record_baseline_progress(
             "baseline_progress": {
                 "failure_streak": to_int(failure_streak) or 0,
                 "total_failures": to_int(total_failures) or 0,
-                "arg_error_streak": to_int(arg_error_streak) or 0,
             }
         },
     )

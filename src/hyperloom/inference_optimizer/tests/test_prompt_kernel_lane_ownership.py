@@ -99,4 +99,4 @@ def test_the_owned_lanes_are_named_as_coordinator_owned(kernel_prompt):
 def test_no_analysis_recommendation_routes_to_an_owned_request_kind(kernel_prompt):
     """Analysis-driven targeting may only route to actions the model can emit."""
     assert "run `run_gemm_tuning` first" not in kernel_prompt
-    assert "## Compute Kernel Optimizations" in kernel_prompt
+    assert "A hot rewritable kernel" in kernel_prompt

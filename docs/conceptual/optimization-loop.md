@@ -92,7 +92,7 @@ is not allowed to propose them.
 Every phase transition is a GPU barrier: the Coordinator stops admitting new
 work, drops queued work the next phase does not support, and commits the
 transition only once the actions already running have finished and been
-booked. A phase budget never cancels running work -- the last action in
+booked. A phase budget never cancels running work: the last action in
 flight, such as a GEAK rebench, completes and settles its result. Running
 work is cancelled only when the run is already over: a terminal transition to
 CLOSE (a recorded stop reason such as an unhealthy backend, a failed baseline,
@@ -117,13 +117,12 @@ PRELUDE establishes the session baseline:
    invocation needed to reproduce it.
 3. `roofline` or `profile` captures the first performance analysis.
    `roofline` is the preferred composite path when enabled; it wraps
-   profiling, trace analysis, and `analysis.md` snapshot publication.
+   profiling, trace analysis, and snapshot publication.
 
-The `roofline` executor makes no LLM call of its own. It runs the profile and
-the TraceLens analysis, and stores TraceLens's report (`analysis.md`, or
-`analysis.json` when the session analyses traces without an LLM) verbatim with
-the snapshot. Orchestration's prompt carries a digest of the snapshot
-(`profiler_digest`) and names the report's file on its `analysis_md=` line.
+The `roofline` executor makes no LLM call. It runs the profile and the trace
+digest, and records the digest's `digest.md` with the snapshot. Orchestration's
+prompt carries a summary of the snapshot (`profiler_digest`) and names
+`digest.md` on its `analysis_md=` line.
 
 `model_class` is supplied by the launcher or derived once from model
 metadata at boot. There is no separate live `classify` action.
@@ -131,10 +130,10 @@ metadata at boot. There is no separate live `classify` action.
 ## ENABLEMENT
 
 ENABLEMENT is entered when a baseline fails and enablement is admitted
-(`--enablement` is not `off` and the run is not multi-node). It is skipped
-entirely on runs where the baseline boots on the first attempt. A baseline the
-harness refused to launch because the host lacked the idle GPUs it needs never
-enters it: no server started, so the run stops on the first refusal with
+(`--enablement` is not `off`). It is skipped entirely on runs where the
+baseline boots on the first attempt. A baseline the harness refused to launch
+because the host lacked the idle GPUs it needs never enters it: no server
+started, so the run stops on the first refusal with
 `stop_reason='host_gpus_unavailable'`.
 
 Admission is controlled by `--enablement {off,launch,eval,all}`,
@@ -167,11 +166,11 @@ rather than opening an authoring loop.
 
 When the admitted lane fires — a `(model, backend)` combination cannot launch, or
 it launches but fails its accuracy eval (`accuracy_below_floor` /
-`eval_runtime_failure`) — enablement repairs it along two axes. **Diagnosis (once):** work out which capability layer is
+`eval_runtime_failure`) — enablement repairs it along two axes. Diagnosis (once): work out which capability layer is
 missing — read the failure signature, the model's `config.json` architecture,
 the framework's supported-architecture registry and installed version, and
 upstream (whether the capability already exists and in which version/PR). That
-picks the entry rung. **Climb (as needed):** start at the lowest plausible rung
+picks the entry rung. Climb (as needed): start at the lowest plausible rung
 and go up only when the current rung cannot make it boot; after each cleared
 boot failure, re-diagnose the new (deeper) failure and pick a rung again
 (serial enablement — each round's fix is cumulative). A model whose architecture is
@@ -220,12 +219,12 @@ authoring specialist's prompt. The rungs, in increasing complexity:
    the same ROCm pins as Rung 3, minus the component it builds. Auto-escalation into
    Rung 5 can be disabled with the `HYPERLOOM_ENABLEMENT_DISABLE_TARGETED_BUILD`
    environment variable (see
-   [Targeted builds (Rung 5)](../reference/environment-variables.md#targeted-builds-rung-5)).
+   [Targeted builds (Rung 5)](../reference/environment-variables/env-vars-targeted-builds.md)).
 
 ### Latency budget (constraint on KEEP)
 
-`--max-latency-ms` sets a ceiling on mean end-to-end latency, for **scriptable
-workloads only** (`xdit`, `custom`); the CLI refuses it for a serving framework.
+`--max-latency-ms` sets a ceiling on mean end-to-end latency, for scriptable
+workloads only (`xdit`, `custom`); the CLI refuses it for a serving framework.
 A scriptable workload grades on output throughput alone, and it is the only
 kind compute partitioning places work for, so it is where a throughput-only
 gate can buy throughput with per-request latency. An AgentX serving session
@@ -307,8 +306,7 @@ launch; `--gpu-power-cap-w`, `--gpu-perf-level` and `--gpu-sclk-max-mhz` then
 assert them, the way `--compute-partition-mode` asserts a partition mode: the
 session refuses to start (and to resume) if a card it uses is at a different
 value. The observed cap, perf level and sclk limit are recorded in the platform
-fingerprint whether or not they are asserted. None can be checked on a
-multi-node session, so asserting one there refuses. The sclk limit is read from
+fingerprint whether or not they are asserted. The sclk limit is read from
 `amd-smi metric --clock`, where a limit set with `-L` shows; it is a ceiling,
 not a locked clock, so under load a card may run below it. The limit is only
 ever asserted: `--apply-gpu-power-settings` sets the cap and perf level, not the
@@ -338,8 +336,7 @@ card, as everywhere else, even if its tensor parallelism uses fewer.
 `--allow-shared-npm-node` measures anyway and records the cards left out as a
 list of amd-smi indices under `shared_npm_node` (`null` when the mask's cards
 cannot be named). Like `--apply-gpu-power-settings`, the permission is not kept:
-pass it again on resume. A node with NPM disabled, or without it, and a
-multi-node session are not checked.
+pass it again on resume. A node with NPM disabled, or without it, is not checked.
 
 ### Applying the power settings (opt-in)
 
@@ -367,7 +364,6 @@ refuses, with nothing left changed:
   change the sibling partitions, which other sessions may use;
 - when the declared cap is not a whole number of watts, which `amd-smi set`
   does not take;
-- on multi-node;
 - on a masked card `amd-smi` does not report, or whose current value cannot be
   read, since nothing could restore it;
 - on a card that already holds more than 2 GB of VRAM before the session
@@ -450,8 +446,7 @@ The session refuses to start (exit 2) if a listed GPU is not one it can use
 (its visible-device mask, or every card `amd-smi` reports when there is no
 mask), or if the per-GPU limits add up to more than `--max-power-w`. Either
 budget is refused, at launch and on resume, when no round could be measured: on
-a multi-node session (the sampler reads only its own host's cards), on a
-scriptable framework (`xdit`, `custom`: the sampler follows a server's measured
+a scriptable framework (`xdit`, `custom`: the sampler follows a server's measured
 phase, and a scriptable round runs no server), with
 `HYPERLOOM_GPU_POWER_SAMPLING=0`, or without `amd-smi` on `PATH`. Resuming with
 different values is refused.
@@ -515,7 +510,7 @@ default branch.
   so a crash or resume reclaims the running build or cleans up the orphaned
   one rather than leaking it.
 
-## FRAMEWORK_AGENT — the optimisation phase
+## FRAMEWORK_AGENT: the optimization phase
 
 One phase, two levers worked in parallel:
 
@@ -571,7 +566,7 @@ passed as `--add-dir` entries. It loads no user, project or local settings
 these flags is filesystem containment. What the process can read and write is
 decided by the isolation its launch runs under: another account, a bubblewrap
 sandbox, or unconfined where neither works (see
-[Agent isolation](../reference/environment-variables.md#agent-isolation)).
+[Agent isolation](../reference/environment-variables/env-vars-security.md#agent-isolation)).
 Whichever applies, the prompt rules send every patch through `integrate_patch`,
 never straight into a source tree. When a specialist finishes with a patch, the
 Coordinator queues the `integrate_patch` for that deliverable itself; the
@@ -603,7 +598,7 @@ wait, a new specialist delegate is refused (`specialist_untested_backlog_full`),
 so dispatch cannot outrun the benchmark lane; a specialist already queued or
 running still records every proposal it returns.
 
-The phase advances to KERNEL_AGENT only when **both** levers are dry
+The phase advances to KERNEL_AGENT only when both levers are dry
 (`optimize_no_more_leverage`). Either arm going quiet raises
 `switch_bottleneck` so the next macro-cycle steers off this bottleneck,
 without abandoning the lever that is still paying. It also exits when its

@@ -31,7 +31,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
 
-from hyperloom.common.env_safety import GPU_MASK_ENV_NAMES, is_secret_shaped_env_name, scrub_benchmark_process_env
+from hyperloom.common.env_safety import GPU_MASK_ENV_NAMES
+from hyperloom_common.child_env import without_credentials
 from hyperloom.inference_optimizer.session.session_paths import fs_safe_id
 from hyperloom.measure.sandboxes import DEFAULT_RUNNER_START_TIMEOUT_SEC
 from hyperloom.sandbox.card_occupancy import CardReading, read_listed
@@ -68,14 +69,6 @@ _GIB = 1 << 30
 
 
 @dataclass(frozen=True)
-class _Terms:
-    """How a lease waits: ``wait`` seconds for its cards, and whether it holds back new tests (``pausing``)."""
-
-    wait: float
-    pausing: bool = False
-
-
-@dataclass(frozen=True)
 class CardDrain:
     """How a released lease's cards are waited on (see the module's description): ``read`` lists what the kernel has on
     some cards, ``drain_sec`` and ``recheck_sec`` are :data:`CARD_DRAIN_SEC` and :data:`CARD_RECHECK_SEC` unless a test
@@ -91,7 +84,7 @@ class BranchLeases:
 
     ``area`` is the directory the leases' working directories are made in, each holder's in a directory of its own
     (:meth:`holder_area`), so a holder's agent may be shown its own leases and no other's; ``cards_per_test`` the
-    cards one test of the session needs, ``image_env`` the environment the session's tests start from. All state is
+    cards one test of the session needs, ``env`` the environment a lease's commands start from. All state is
     guarded by one lock, so a lease and its release may race from any task or thread: a lease's cards go back exactly
     once. ``on_release`` is called after cards went back (on the thread that released, or on the one that waited for
     them to be freed), so the toolbox can start the tests they now let run. ``drain`` says how a released lease's
@@ -104,16 +97,15 @@ class BranchLeases:
         provider: LocalSandboxProvider,
         area: Path,
         cards_per_test: int,
-        image_env: Mapping[str, str],
+        env: Mapping[str, str],
         drain: CardDrain = CardDrain(),
     ) -> None:
         self._provider = provider
         self._area = area
         self.cards_per_test = cards_per_test
-        self._env = _agent_env(image_env)
+        self._env = _agent_env(env)
         self._guard = threading.Lock()
         self._promised: dict[str, int] = {}
-        self._pausing: set[str] = set()
         self._granted: dict[str, BranchLease] = {}
         self._closed = False
         self.on_release: Callable[[], None] = _nothing
@@ -133,12 +125,10 @@ class BranchLeases:
 
     def tests_at_once(self) -> int:
         """How many tests the cards left for measurement run at once, at least one so that a toolbox which lost its
-        cards fails its tests instead of parking them; none while a pausing lease (:meth:`lease_pausing`) takes the
-        cards one test needs."""
+        cards fails its tests instead of parking them."""
 
         with self._guard:
-            by_cards = self._capacity().measurement_cards // self.cards_per_test
-            return by_cards if self._pausing else max(1, by_cards)
+            return max(1, self._capacity().measurement_cards // self.cards_per_test)
 
     def can_lease(self, cards: int) -> bool:
         """Whether a lease of ``cards`` would leave as many cards as one test needs, as far as the pool's size goes."""
@@ -184,31 +174,11 @@ class BranchLeases:
                 :class:`~hyperloom_multibranch.toolbox.lease_ledger.LeaseLedger`); the cards go back.
         """
 
-        return await self._lease(holder, cards, root, charge, _Terms(lease_wait(wait_sec, LEASE_WAIT_SECONDS)))
-
-    async def lease_pausing(
-        self, holder: str, cards: int, root: Path | None = None, *, charge: LeaseCharge
-    ) -> BranchLease:
-        """Lease ``cards`` cards to ``holder`` as :meth:`lease` does, for a short tool job that may take cards one test
-        needs: from the request until the release no new test starts if fewer than one test's cards are left
-        (:meth:`tests_at_once`), and the running tests keep their cards until they end, so the lease waits for them and
-        is not overtaken by the next. It waits until the cards are free or the toolbox closes.
-
-        Raises:
-            RequestRejected: ``lease_exists`` when the holder holds a lease, ``invalid_request`` for fewer than one card.
-            SandboxUnavailable: When the toolbox closed.
-            RequestRejected, SandboxUnavailable: When the blackboard did not record the grant; the cards go back.
-        """
-
-        return await self._lease(holder, cards, root, charge, _Terms(math.inf, pausing=True))
-
-    async def _lease(
-        self, holder: str, cards: int, root: Path | None, charge: LeaseCharge, terms: _Terms
-    ) -> BranchLease:
-        self._promise(holder, cards, pausing=terms.pausing)
+        wait = lease_wait(wait_sec, LEASE_WAIT_SECONDS)
+        self._promise(holder, cards)
         gpu_ids: tuple[int, ...] = ()
         try:
-            gpu_ids = await self._take(cards, terms.wait)
+            gpu_ids = await self._take(cards, wait)
             lease = self._grant(holder, gpu_ids, root)
             start = LeaseStart(
                 lease_id=lease.lease_id,
@@ -243,7 +213,6 @@ class BranchLeases:
             if lease is None:
                 return
             del self._promised[lease.branch_id]
-            self._pausing.discard(lease.branch_id)
             self._held_out.update(lease.gpu_ids)
         busy = self._busy(lease.gpu_ids)
         self._give_back(lease_id, [card for card in lease.gpu_ids if card not in busy])
@@ -273,17 +242,12 @@ class BranchLeases:
     def _check(self, cards: int) -> None:
         refuse_unfit_cards(cards, self._capacity().measurement_cards, self.cards_per_test)
 
-    def _promise(self, holder: str, cards: int, *, pausing: bool) -> None:
+    def _promise(self, holder: str, cards: int) -> None:
         with self._guard:
             if holder in self._promised:
                 raise RequestRejected(f"{holder!r} already holds a lease", "lease_exists")
-            if not pausing:
-                self._check(cards)
-            elif cards < 1:
-                raise RequestRejected(f"a lease needs at least one card, not {cards}")
+            self._check(cards)
             self._promised[holder] = cards
-            if pausing:
-                self._pausing.add(holder)
 
     async def _take(self, cards: int, wait: float) -> tuple[int, ...]:
         """The cards, taken as soon as they are free and no process holds them; the pool is asked at least once, whatever
@@ -384,7 +348,6 @@ class BranchLeases:
     def _forget(self, holder: str, gpu_ids: tuple[int, ...]) -> None:
         with self._guard:
             del self._promised[holder]
-            self._pausing.discard(holder)
             if gpu_ids:
                 self._provider.pool.release(gpu_ids)
         self.on_release()
@@ -428,12 +391,8 @@ def _nothing() -> None:
     """The release hook of a holder of cards that has nothing to start when they come back."""
 
 
-def _agent_env(image_env: Mapping[str, str]) -> dict[str, str]:
-    """``image_env`` without credentials, hooks that run code at start-up, or a mask of the visible cards."""
+def _agent_env(env: Mapping[str, str]) -> dict[str, str]:
+    """``env`` as a measured child gets it (:func:`~hyperloom_common.child_env.without_credentials`), without a mask
+    of the visible cards."""
 
-    kept = {
-        name: value
-        for name, value in image_env.items()
-        if name not in GPU_MASK_ENV_NAMES and not is_secret_shaped_env_name(name)
-    }
-    return scrub_benchmark_process_env(kept)
+    return without_credentials({name: value for name, value in env.items() if name not in GPU_MASK_ENV_NAMES})

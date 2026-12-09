@@ -10,9 +10,10 @@ specialist the server serves, so the caller is the handle's writer and never an 
 
 The tools are a specialist's reads and its own writes: lookup, claim, release, search, record, branch_log,
 append_branch_log, learn, learnings and brief. A granted claim also says what the briefing knows of its direction's
-family, when it is a :class:`DirectionNotes`, and lists what the finder knows about the direction: this session's
-learnings, and past sessions' lessons when it has them. A learning may correct or retire a past
-session's lesson the finder knows. Renewing a claim is the runtime's heartbeat, and what only a program writes
+family, when it is a :class:`DirectionNotes`, lists the recent work of the other branches, unfiltered so that a
+duplicate worded otherwise still shows, with the intent's tests on other commits, and lists what the finder knows about
+the direction: this session's learnings, and past sessions' lessons when it has them. A learning may correct or retire
+a past session's lesson the finder knows. Renewing a claim is the runtime's heartbeat, and what only a program writes
 (requests, results, judgements, lineage, baselines, quarantine) has no tool.
 
 An intent is named by its target, mechanism and layer, and a change by its recipe delta document, whose fingerprint
@@ -23,7 +24,7 @@ the tool computes. Output stays small: a line is at most 160 characters, a list 
 from __future__ import annotations
 
 import json
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Any, Protocol, runtime_checkable
@@ -45,9 +46,11 @@ from hyperloom_multibranch.contracts.blackboard.peers import (
     HypothesisStatus,
     Intent,
     IntentLayer,
+    Purpose,
     Validity,
 )
 from hyperloom_multibranch.contracts.blackboard.records import (
+    BlackboardSnapshot,
     BranchLogRecord,
     Claim,
     ClaimKey,
@@ -68,8 +71,8 @@ from hyperloom_multibranch.contracts.blackboard.records import (
     amdahl_ceiling_pct,
     is_lesson_id,
 )
-from hyperloom_multibranch.contracts.blackboard.vocab import DedupStatus, LearningKind, UnfinishedReason
-from hyperloom_multibranch.blackboard.changes import NO_CHANGE
+from hyperloom_multibranch.contracts.blackboard.vocab import ClaimStatus, DedupStatus, LearningKind, UnfinishedReason
+from hyperloom_multibranch.blackboard.changes import NO_CHANGE, describe_change
 from hyperloom_multibranch.blackboard.families import family_of
 from hyperloom_multibranch.blackboard.knowledge.lessons import clip
 from hyperloom_multibranch.blackboard.learning_search import LearningFinder, SessionLearnings, fit_lines
@@ -100,7 +103,7 @@ FOCUS_BRANCHES = 5
 FOCUS_HISTORY_TITLE = (
     "Earlier branches on this focus, newest first: start where they ended. Before your first test, write in your "
     "branch log what your angle tries that theirs did not, or which reopen_if your head now meets; with neither, "
-    "take another of the session's directions:"
+    "choose another direction:"
 )
 SETTINGS_TITLE = (
     "Settings this session has not tried (a draw of each family's commit odds x the gain within reach / the cost "
@@ -113,6 +116,12 @@ CODE_TITLE = (
 MAP_TITLE = (
     "The agent map, binding: do not work a direction a running agent branch holds, and reopen a set-aside one only if "
     "your intent answers its reason, saying how:"
+)
+#: How many lines of other branches' work a granted claim lists, newest first.
+RELATED_WORK = 15
+RELATED_TITLE = (
+    "Other branches' work, newest first: check none of it is your change before you write it; release a duplicate, "
+    f"and build on a gain with {REPLAY_TOOL} of its request_id:"
 )
 _UNFINISHED = {
     UnfinishedReason.REPAIR_UNFINISHED: "blocked, its repair never finished",
@@ -200,6 +209,79 @@ def render_claim(claim: Claim) -> str:
         LINE_CHARS,
     )
     return f"{held}\nintent fingerprint (submit tests with it): {claim.key.intent_fingerprint}"
+
+
+def _replays(intent: Intent) -> bool:
+    return intent.fingerprint == intent_fingerprint(REPLAY_TARGET, intent.mechanism, intent.layer)
+
+
+def _named(intent: Intent | None, parent_commit: str) -> str:
+    if intent is None:
+        return f"? on {parent_commit}"
+    return f"{intent.target} / {intent.mechanism} ({intent.layer.value}) on {parent_commit}"
+
+
+def _shown(record: TestRecord, intents: Mapping[str, Intent]) -> bool:
+    """Whether a test is an explore of a change, in flight or measured and never withdrawn, that is no replay."""
+
+    request = record.request
+    known = intents.get(request.intent_fingerprint or "")
+    return (
+        request.purpose is Purpose.EXPLORE
+        and record.withdrawn_at is None
+        and (record.in_flight or record.measured)
+        and not (known is not None and _replays(known))
+        and describe_change(request.delta) != NO_CHANGE
+    )
+
+
+def _test_line(record: TestRecord, intents: Mapping[str, Intent]) -> str:
+    request = record.request
+    named = _named(intents.get(request.intent_fingerprint or ""), request.parent_commit)
+    return f"- {record.request_id} {request.branch}, {outcome(record)}: {named}; {describe_change(request.delta)}"
+
+
+def _newest(records: Iterable[TestRecord]) -> list[TestRecord]:
+    return sorted(records, key=lambda record: record.measured_at or record.requested_at, reverse=True)
+
+
+def _related_work(snapshot: BlackboardSnapshot, intent: Intent, elsewhere: Sequence[TestRecord]) -> list[str]:
+    """What else is being done, for the claim of ``intent`` its branch was granted: the intent's tests measured on other
+    commits ``elsewhere``, then the other branches' live claims, their explores in flight and their measured explores,
+    each newest first; at most :data:`RELATED_WORK` lines, none for a replay, which repeats a known change by design."""
+
+    if _replays(intent):
+        return []
+    intents = snapshot.intents
+    tested = _newest(record for record in elsewhere if _shown(record, intents))
+    listed = {record.request_id for record in tested}
+    theirs = [
+        record
+        for record in snapshot.records
+        if record.request.branch != intent.branch and record.request_id not in listed and _shown(record, intents)
+    ]
+    found = [
+        *(_test_line(record, intents) for record in tested),
+        *(_claim_line(claim) for claim in _live_claims(snapshot, intent.branch)),
+        *(_test_line(record, intents) for record in _newest(record for record in theirs if record.in_flight)),
+        *(_test_line(record, intents) for record in _newest(record for record in theirs if record.measured)),
+    ]
+    return [clip(line, LINE_CHARS) for line in found[:RELATED_WORK]]
+
+
+def _live_claims(snapshot: BlackboardSnapshot, branch: str) -> list[Claim]:
+    """The other branches' held claims no test carries yet, that are no replay, the newest first."""
+
+    live = (
+        claim
+        for claim in snapshot.claims
+        if claim.holder != branch and claim.status is ClaimStatus.HELD and claim.request_id is None
+    )
+    return sorted((claim for claim in live if not _replays(claim.intent)), key=lambda c: c.acquired_at, reverse=True)
+
+
+def _claim_line(claim: Claim) -> str:
+    return f"- {claim.holder} claimed {_named(claim.intent, claim.key.parent_commit)}"
 
 
 def render_ops(shares: OpShares) -> str:
@@ -463,8 +545,19 @@ class _SpecialistTools:
         change = RecipeDelta.from_document(arguments.get("change") or {})
         note = await self.briefing.direction_note(intent, change) if isinstance(self.briefing, DirectionNotes) else ""
         family = family_of(target, mechanism, layer, change)
-        learnt = await self.finder.about(snapshot, f"{target} {mechanism}", branch=self.branch, family=family)
-        return "\n".join([render_claim(held), *([bounded] if bounded else []), *([note] if note else []), *learnt])
+        answer = await self.blackboard.lookup(key, _action(arguments))
+        related = _related_work(snapshot, intent, answer.elsewhere)
+        head = "\n".join(
+            [
+                render_claim(held),
+                *([bounded] if bounded else []),
+                *([note] if note else []),
+                *([RELATED_TITLE, *related] if related else []),
+            ]
+        )
+        query, room = f"{target} {mechanism}", MAX_REPLY_CHARS - len(head)
+        learnt = await self.finder.about(snapshot, query, branch=self.branch, room=room, family=family)
+        return "\n".join([head, *learnt])
 
     async def release(self, arguments: Arguments) -> str:
         released = await self.blackboard.release(_key(arguments))
@@ -761,6 +854,8 @@ __all__ = [
     "MAX_LINES",
     "MAX_REPLY_CHARS",
     "PATCH_PAGE_CHARS",
+    "RELATED_TITLE",
+    "RELATED_WORK",
     "SETTINGS_TITLE",
     "TOOL_PREFIX",
     "BlackboardTool",

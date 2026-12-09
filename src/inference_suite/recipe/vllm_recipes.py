@@ -24,14 +24,14 @@ from urllib.parse import quote, urlencode
 from hyperloom_common.contract_fields import ContractFields
 from inference_suite.argv import argv_flag_occurrences, canonical_flag_name, speculative_config
 from inference_suite.contracts.base_launch import LaunchQuery, LaunchSource, SourceKind, Topology, Workload
+from inference_suite.frameworks import Framework, framework_facts
 from inference_suite.recipe.model import (
-    VLLM_ENTRYPOINT,
-    VLLM_RUNNER_OWNED,
-    VLLM_TOPOLOGY,
     ApiResponse,
     RecipeSourceError,
     SourceLaunch,
     SourceMiss,
+    TopologySpelling,
+    runner_owned,
 )
 
 VLLM_RECIPES_SITE = "https://recipes.vllm.ai"
@@ -39,7 +39,10 @@ STRATEGY = "single_node_tp"
 BASELINE_PRESET = "baseline"
 
 _FIELDS = ContractFields(RecipeSourceError)
-_FRAMEWORK = "vllm"
+_FRAMEWORK = Framework.VLLM.value
+_ENTRYPOINT = framework_facts(Framework.VLLM).server_command.entrypoint
+_RUNNER_OWNED = runner_owned(Framework.VLLM)
+_TOPOLOGY = TopologySpelling.of(Framework.VLLM)
 _OK = 200
 _AGENTIC = re.compile(r"^agentic\b", re.IGNORECASE)
 _NO_OFFLOAD = frozenset({"off", "none"})
@@ -184,9 +187,9 @@ def _adjusted(selection: Mapping[str, Any]) -> str | None:
 
 def _served_model(rendered: Mapping[str, Any]) -> str:
     argv = _FIELDS.strings(rendered.get("argv"), "the rendering's argv")
-    if tuple(argv[: len(VLLM_ENTRYPOINT)]) != VLLM_ENTRYPOINT or len(argv) <= len(VLLM_ENTRYPOINT):
+    if tuple(argv[: len(_ENTRYPOINT)]) != _ENTRYPOINT or len(argv) <= len(_ENTRYPOINT):
         raise RecipeSourceError(f"its argv {list(argv)} does not start a vLLM server for a model")
-    return argv[len(VLLM_ENTRYPOINT)]
+    return argv[len(_ENTRYPOINT)]
 
 
 def _mismatch(rendered: Mapping[str, Any], query: LaunchQuery) -> str | None:
@@ -210,10 +213,10 @@ def _server_args(argv: Sequence[str]) -> tuple[tuple[str, ...], tuple[str, ...]]
     args: list[str] = []
     stripped: list[str] = []
     owned = False
-    for token in argv[len(VLLM_ENTRYPOINT) + 1 :]:
+    for token in argv[len(_ENTRYPOINT) + 1 :]:
         if token.startswith("-") and not token[1:2].isdigit():
             flag = token.partition("=")[0]
-            owned = canonical_flag_name(flag) in VLLM_RUNNER_OWNED
+            owned = canonical_flag_name(flag) in _RUNNER_OWNED
             stripped += [flag] if owned else []
         if not owned:
             args.append(token)
@@ -239,7 +242,7 @@ def _launch(rendering: _Rendering, response: ApiResponse, query: LaunchQuery) ->
     if mismatch is not None:
         return f"{response.url}: {mismatch}"
     args, stripped = _server_args(_FIELDS.strings(rendered.get("argv"), "the rendering's argv"))
-    topology = VLLM_TOPOLOGY.read(args)
+    topology = _TOPOLOGY.read(args)
     misfit = _misfit(args, topology, query)
     if misfit is not None:
         return f"{response.url}: {misfit}"
@@ -259,7 +262,7 @@ def _launch(rendering: _Rendering, response: ApiResponse, query: LaunchQuery) ->
             strategy=STRATEGY,
         ),
         framework=_FRAMEWORK,
-        entrypoint=VLLM_ENTRYPOINT,
+        entrypoint=_ENTRYPOINT,
         topology=topology,
         conc=rendering.conc,
         exact=rendering.exact,

@@ -1,12 +1,12 @@
 ---
 myst:
     html_meta:
-        "description": "Diagnose and fix common Hyperloom failures: LLM gateway 401s, VRAM exhaustion, TraceLens CLI errors, KB write failures, and session resume problems."
-        "keywords": "Hyperloom, troubleshooting, LLM gateway, VRAM, OOM, GEAK, TraceLens, IntelliKit, KB, LLM inference, AMD GPU, session resume, debugging"
+        "description": "Diagnose and fix common Hyperloom failures: LLM gateway 401s, VRAM exhaustion, KB write failures, and session resume problems."
+        "keywords": "Hyperloom, troubleshooting, LLM gateway, VRAM, OOM, GEAK, KB, LLM inference, AMD GPU, session resume, debugging"
 ---
 # Troubleshooting Hyperloom
 
-A consolidated symptom → cause → fix index for the most common Hyperloom failures. If a symptom isn't listed here, check the
+A consolidated symptom-cause-fix index for the most common Hyperloom failures. If a symptom isn't listed here, check the
 upstream SKILL file for the component you're touching:
 [`inference_optimizer/SKILL.md`](https://github.com/AMD-AGI/Hyperloom/blob/main/src/hyperloom/inference_optimizer/SKILL.md),
 [`kernel-execution-path.md`](https://github.com/AMD-AGI/Hyperloom/blob/main/docs/reference/kernel-execution-path.md).
@@ -168,14 +168,13 @@ The installer is idempotent and re-installs only what's missing.
 
 ---
 
-## Codex SDK turns stall or TraceLens roofline times out
+## Codex SDK turns stall
 
 **Symptom**: On code paths that use the shared Codex SDK session helper
-(TraceLens roofline via `run_codex_turn`, orchestrator Codex turns), one or
+(orchestrator Codex turns via `run_codex_turn`), one or
 more of:
 
-* A Codex stage hits its phase budget with no declared output (for example,
-  no `analysis.md`).
+* A Codex stage hits its phase budget with no declared output.
 * Individual turns take minutes even when the upstream LLM responds in seconds.
 * Codex internal logs report `pool timed out while waiting for an open
   connection` or `state db update_thread_metadata failed`.
@@ -185,7 +184,7 @@ more of:
 
 1. `HYPERLOOM_RUNTIME_DIR` when set (must be outside a source checkout and
    creatable, or the turn raises `CodexSessionUnavailableError`).
-2. Otherwise the first safe declared **writable root** for that turn.
+2. Otherwise the first safe declared writable root for that turn.
 3. Otherwise the run working directory.
 
 Each turn then creates a mode-`0700` `.hyperloom-codex-home-*` directory under
@@ -193,7 +192,7 @@ that parent; Codex stores SQLite (WAL) state there. When the SDK client closes,
 `_cleanup_codex_home` removes that directory — it is not left behind for a
 post-stage listing.
 
-Installers often **export** `HYPERLOOM_RUNTIME_DIR=$USER_DATA_PATH/runtime`, but
+Installers often export `HYPERLOOM_RUNTIME_DIR=$USER_DATA_PATH/runtime`, but
 that is launch configuration, not a separate placement rule inside
 `_codex_home_parent`. If that path (or an unset-runtime writable root) sits on
 storage that does not support the file locking SQLite needs, concurrent writers
@@ -201,8 +200,8 @@ from the main agent and spawned sub-agents can block for minutes on the critical
 path.
 
 **Scope**: This entry covers SDK turns that go through `_codex_home_parent` only.
-It does **not** cover Forge-fusion / GEAK Codex (KernelForge uses its own home
-under `~/.cache/kernelforge/codex_home`) or subprocess **specialist** Codex
+It does not cover Forge-fusion / GEAK Codex (KernelForge uses its own home
+under `${XDG_CACHE_HOME:-~/.cache}/kernelforge/codex_home`) or subprocess specialist Codex
 tasks (`CODEX_HOME=<task-workspace>/.codex`, which also ignores
 `HYPERLOOM_RUNTIME_DIR`). Treat stalls on those paths as separate placement
 issues.
@@ -236,80 +235,6 @@ Use a per-job subdirectory when several runs can share one node (for example,
 
 See [Environment variables](environment-variables.md) for
 `HYPERLOOM_RUNTIME_DIR` and Codex `CODEX_HOME` lifecycle.
-
----
-
-## TraceLens root or CLI check fails
-
-**Symptom.** `trace_analyze` returns `TraceLens root not found`,
-`incomplete (not a git checkout)`, or
-`TraceLens_generate_perf_report_from_config: command not found`.
-
-**Cause**: `TraceLens-internal` isn't installed, or the pinned TraceLens
-(which provides the config-driven report CLI) isn't the installed one.
-
-**Fix**:
-
-1. Re-run `install.sh` (it clones AMD-AGI/TraceLens into the pod-local
-   open-source checkout root, pins it to a fixed SHA, runs `pip install -e`,
-   and smokes the CLI):
-   ```bash
-   bash "$REPO_ROOT/hyperloom/inference_optimizer/assets/install.sh"
-   ```
-2. If `install.sh` succeeds but the CLI still isn't on PATH, install
-   manually. By default use the installer-managed clone; only point
-   `TRACELENS_ROOT` at a pre-existing checkout you maintain as an
-   explicit operator override — that skips both the clone and the SHA
-   pin:
-   ```bash
-   export TRACELENS_ROOT="${TRACELENS_ROOT:-${HYPERLOOM_CACHE_DIR:-$REPO_ROOT/.cache}/TraceLens}"
-   cd "$TRACELENS_ROOT"
-   pip install -e .
-   TraceLens_generate_perf_report_from_config --help
-   ```
-3. The optional internal extension is enabled only when
-   `TRACELENS_INTERNAL_ROOT` is set to your own existing checkout
-   (no default path; leave unset for the open-source-only report).
-
----
-
-## TraceLens root dangling after a deps-cache default change
-
-**Symptom**: `trace_analyze` fails with `TraceLens root not found` or
-`incomplete (not a git checkout)` even after re-running `install.sh`,
-and the runtime never self-heals the checkout.
-
-**Cause**: The open-source deps now default to the writable, repo-local
-`${HYPERLOOM_CACHE_DIR:-$REPO_ROOT/.cache}`, cloned per revision as
-`TraceLens@<sha>`. A stale `kernel-agent.env.sh` or `.env` that still
-pins `TRACELENS_ROOT` to an old path (for example, `/tmp/...` or
-`/opt/hyperloom/open-source-repos/...`) is treated as an explicit
-operator override — self-heal is scoped to the installer-managed default
-only, so a non-default path is never auto-re-cloned and fails fast when
-that path is missing or reaped.
-
-**Fix**: Pick one:
-
-1. **Re-run the installer (preferred).** Remove the stale pin so the
-   default is re-resolved to the cache root, then reinstall:
-   ```bash
-   unset TRACELENS_ROOT   # remove any hard-coded old path from env or .env first
-   bash "$REPO_ROOT/hyperloom/inference_optimizer/assets/install.sh"
-   ```
-   The installer rewrites `kernel-agent.env.sh` with the
-   `${HYPERLOOM_CACHE_DIR:-$REPO_ROOT/.cache}/TraceLens@<sha>` default and
-   clones and pins TraceLens there.
-2. **Point the deps cache at a different writable directory** (for example, a
-   shared or larger volume):
-   ```bash
-   export HYPERLOOM_CACHE_DIR="$USER_DATA_PATH/.hyperloom-cache"
-   unset TRACELENS_ROOT
-   bash "$REPO_ROOT/hyperloom/inference_optimizer/assets/install.sh"
-   ```
-3. **Keep an operator checkout** only if you deliberately maintain one —
-   set `TRACELENS_ROOT` to that path. It is adopted as-is (no clone, no
-   SHA pin, no self-heal), so you own keeping it present and on the right
-   ref.
 
 ---
 

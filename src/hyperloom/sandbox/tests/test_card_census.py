@@ -26,6 +26,7 @@ from hyperloom.sandbox.card_occupancy import (
     Intrusion,
     OwnProcesses,
     read_holders,
+    read_settled_holders,
     read_listed,
 )
 from hyperloom.sandbox.tests.kernel_tree import KernelTree
@@ -75,6 +76,11 @@ def _serve(
     tree.holds(host_pid, card, vram=_SERVER_VRAM, queues=6)
     tree.process(pod_pid)
     tree.renders(pod_pid, card, kib=kib if kib is not None else _SERVER_VRAM // 1024)
+
+
+def _settled(tree: KernelTree) -> CardReading:
+    """What the pool reads: one look, read again while a card holds an excess (:func:`read_settled_holders`)."""
+    return read_settled_holders([_CARD], kfd=tree.kfd, procfs=tree.procfs)
 
 
 def _read(tree: KernelTree, cards: list[int] | None = None) -> CardReading:
@@ -233,7 +239,7 @@ def test_an_excess_that_is_gone_at_the_next_read_was_a_process_that_ended_betwee
 
     monkeypatch.setattr(card_occupancy.drm_fdinfo, "clients_by_render_minor", reads)
 
-    reading = _read(pod)
+    reading = _settled(pod)
 
     assert reading.unaccounted == {_CARD: 0}
     assert _whats(reading, before_test=False) == []
@@ -259,7 +265,7 @@ def test_a_server_that_exited_keeps_its_memory_listed_for_seconds_and_is_not_for
 
     monkeypatch.setattr(card_occupancy, "_census_once", census_once)
 
-    reading = _read(pod)
+    reading = _settled(pod)
 
     assert _whats(reading, before_test=False) == []
     assert reading.unaccounted == {_CARD: 0}
@@ -271,10 +277,20 @@ def test_an_excess_that_outlasts_the_settle_time_is_foreign_and_is_read_no_longe
 ) -> None:
     pod.holds(3002, _CARD, vram=_FOREIGN_VRAM, queues=2)
 
-    reading = _read(pod)
+    reading = _settled(pod)
 
     assert _whats(reading, before_test=False) == ["3.0 GiB on card 5 that no process this container sees accounts for"]
     assert sum(clock.sleeps) == pytest.approx(card_occupancy.EXCESS_SETTLE_SEC)
+
+
+def test_one_read_of_the_holders_is_one_look_and_is_not_read_again(pod: KernelTree, clock: _Clock) -> None:
+    """The card watch settles its own looks, so :func:`read_holders` reads once and one look has one budget."""
+    pod.holds(3002, _CARD, vram=_FOREIGN_VRAM, queues=2)
+
+    reading = _read(pod)
+
+    assert _whats(reading, before_test=False) == ["3.0 GiB on card 5 that no process this container sees accounts for"]
+    assert clock.sleeps == []
 
 
 def test_the_holders_of_a_card_whose_memory_the_pod_accounts_for_are_remembered_and_not_those_of_one_with_an_excess(

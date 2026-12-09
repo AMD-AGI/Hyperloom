@@ -1,54 +1,46 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""A tuner subprocess sees one HIP/CUDA device mask, whichever of the two it inherited."""
+"""A generated tuner script runs on the device mask it inherits, and pins its own card only when it inherits none."""
 
 from __future__ import annotations
 
 import sys
+from collections import defaultdict
 from pathlib import Path
 
-from kernelforge.workflows.gemm_tune.utils import run_subprocess
+import pytest
 
-# What the generated vllm_dense_tunableop and vllm_moe_triton scripts do before they import torch.
-_TUNER_PREAMBLE = (
-    "import os; "
-    "os.environ.setdefault('CUDA_VISIBLE_DEVICES', '0'); "
-    "os.environ.setdefault('HIP_VISIBLE_DEVICES', '0'); "
-    "print(os.environ['HIP_VISIBLE_DEVICES'], os.environ['CUDA_VISIBLE_DEVICES'])"
-)
+from kernelforge.workflows.gemm_tune.tuners.vllm_dense_tunableop import _TUNABLEOP_SCRIPT_TEMPLATE
+from kernelforge.workflows.gemm_tune.utils import run_subprocess
 
 
 def _masks_seen(tmp_path: Path) -> str:
-    rc, out, _err = run_subprocess([sys.executable, "-c", _TUNER_PREAMBLE], cwd=tmp_path, timeout_s=60)
+    """The HIP and CUDA masks the dense TunableOp script has set when it reaches its tuning settings."""
+    script = _TUNABLEOP_SCRIPT_TEMPLATE.format_map(defaultdict(str, gpu_id="3"))
+    head = script[: script.index('os.environ["PYTORCH_TUNABLEOP_ENABLED"]')]
+    probe = head + "print(os.environ.get('HIP_VISIBLE_DEVICES'), os.environ.get('CUDA_VISIBLE_DEVICES'))\n"
+    rc, out, _err = run_subprocess([sys.executable, "-c", probe], cwd=tmp_path, timeout_s=60)
     assert rc == 0
-    return out.strip()
+    return out.rstrip("\n")
 
 
-def test_an_inherited_hip_mask_reaches_cuda_too(tmp_path: Path, monkeypatch) -> None:
-    """The aborted tuner: preflight had re-indexed HIP to 0,1 within ROCR, and the script defaulted CUDA to 0."""
-    monkeypatch.setenv("HIP_VISIBLE_DEVICES", "0,1")
-    monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
+@pytest.mark.parametrize(
+    ("hip", "cuda", "seen"),
+    [
+        ("0,1", None, "0,1 None"),
+        (None, "2", "None 2"),
+        ("", None, " None"),
+        (None, None, "3 None"),
+    ],
+)
+def test_the_script_keeps_an_inherited_mask(
+    hip: str | None, cuda: str | None, seen: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name, value in (("HIP_VISIBLE_DEVICES", hip), ("CUDA_VISIBLE_DEVICES", cuda)):
+        if value is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, value)
 
-    assert _masks_seen(tmp_path) == "0,1 0,1"
-
-
-def test_an_inherited_cuda_mask_reaches_hip_too(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.delenv("HIP_VISIBLE_DEVICES", raising=False)
-    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "2")
-
-    assert _masks_seen(tmp_path) == "2 2"
-
-
-def test_hip_wins_when_the_two_masks_disagree(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("HIP_VISIBLE_DEVICES", "1")
-    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0")
-
-    assert _masks_seen(tmp_path) == "1 1"
-
-
-def test_without_an_inherited_mask_the_script_pins_its_own_gpu(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.delenv("HIP_VISIBLE_DEVICES", raising=False)
-    monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
-
-    assert _masks_seen(tmp_path) == "0 0"
+    assert _masks_seen(tmp_path) == seen

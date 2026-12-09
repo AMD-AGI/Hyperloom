@@ -111,11 +111,6 @@ def test_target_analysis_paths():
     assert sp.target_analysis_report_md(SD).name == "target_analysis_report.md"
 
 
-def test_recipe_kb_paths():
-    assert sp.recipe_kb_dir(SD) == SD / "runtime" / "recipe_kb"
-    assert sp.recipe_kb_pitfalls_json(SD).name == ".kb_pitfalls.json"
-
-
 def test_recipe_snapshot_paths():
     assert sp.recipe_snapshot_dir(SD) == SD / "runtime" / "recipe_snapshot"
     assert sp.recipe_snapshot_audit_jsonl(SD).name == ".audit.jsonl"

@@ -15,6 +15,8 @@ from pathlib import Path
 
 import pytest
 
+from hyperloom.orchestrator.trace_analysis.tracelens.report import TRACELENS_REPORT_ENV, report_enabled
+
 from ._kernel_tools_harness import KERNEL_TOOLS_SH, install_sh_function, sourceable_kernel_tools
 
 
@@ -148,3 +150,16 @@ def test_check_only_report_carries_the_kernel_tools_stale_keys(tmp_path: Path, s
     assert proc.returncode == 0, proc.stderr
     reported = [line.removeprefix("stale: ") for line in proc.stdout.splitlines() if line.startswith("stale: ")]
     assert reported == (["INFERENCEX_REF", "TRACELENS_ROOT", "GEAK_ROOT"] if stale else ["INFERENCEX_REF"])
+
+
+@pytest.mark.parametrize("value", ["", "1", "true", "ON", "yes", "0", "off", "no"])
+def test_the_install_takes_tracelens_on_the_values_the_session_starts_its_report_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    """A default install clones no TraceLens; the switch that brings it back is the one the session reads."""
+    printed = _source_kernel_tools(
+        tmp_path, {TRACELENS_REPORT_ENV: value}, "if _tracelens_enabled; then echo on; else echo off; fi"
+    )
+    monkeypatch.setenv(TRACELENS_REPORT_ENV, value)
+
+    assert (printed.strip() == "on") is report_enabled()

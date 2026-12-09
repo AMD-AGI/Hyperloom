@@ -25,6 +25,8 @@ from enum import Enum
 from hyperloom_multibranch.contracts.blackboard.peers import BranchLogType, HypothesisStatus, Validity, Verdict
 from hyperloom_multibranch.contracts.blackboard.records import BlackboardSnapshot, SessionProfile, TestRecord
 from hyperloom_multibranch.contracts.blackboard.vocab import COMMITTING, Conclusion
+from hyperloom_multibranch.contracts.toolbox import WorkloadKind
+from hyperloom_multibranch.blackboard.knowledge.workload import session_workload
 
 MAX_ITEMS = 20
 MAX_ITEM_CHARS = 300
@@ -133,7 +135,7 @@ def later_retractions(record: TestRecord, snapshot: BlackboardSnapshot) -> tuple
 def _unchecked(profile: SessionProfile | None) -> str:
     """What an AgentX session's worked lesson adds; an AgentX trace replay has no input length."""
 
-    return UNCHECKED_OUTPUTS if profile is not None and profile.isl is None else ""
+    return UNCHECKED_OUTPUTS if profile is not None and session_workload(profile) is WorkloadKind.AGENTX else ""
 
 
 def per_test_lessons(snapshot: BlackboardSnapshot) -> tuple[Lesson, ...]:

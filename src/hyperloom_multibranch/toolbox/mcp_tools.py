@@ -13,7 +13,7 @@ them:
 * ``submit_test``, ``test_result``, ``cancel_test`` and ``queue_state`` go through the toolbox interface;
 * ``wait_test`` blocks on one test of the branch until its record says it is over or the wait runs out, and then
   reports how far it has got (the toolbox's ``progress``);
-* ``start_analysis`` starts one of the analysis tools the toolbox serves (``tracelens``, ``roofline``, ...:
+* ``start_analysis`` starts one of the analysis tools the toolbox serves (``trace``, ``knob_tune``, ...:
   its :attr:`~.analysis.AnalysisStarter.analysis_tools`, which the tool's schema and description list, no more) on the
   branch's head commit (an :class:`~.analysis.AnalysisStarter`, the real toolbox);
 * ``analysis_result``, served with an analysis tool, reads the result record of a job of the branch from the toolbox,
@@ -91,7 +91,7 @@ from hyperloom_multibranch.toolbox.option_reviews import (
     ReviewRefused,
 )
 from hyperloom_multibranch.toolbox.tools.knob_tune import KNOB_TUNE_TOOL
-from hyperloom_multibranch.toolbox.tools.roofline import ROOFLINE_TOOL, TRACELENS_TOOL
+from hyperloom_multibranch.toolbox.tools.trace import TRACE_TOOL
 from hyperloom_multibranch.toolbox.tools.upstream_pr import DEFAULT_LIMIT, MAX_LIMIT, UPSTREAM_PR_TOOL
 
 if TYPE_CHECKING:
@@ -211,8 +211,7 @@ _SUBMIT_TEST: dict[str, Any] = {
     "additionalProperties": False,
 }
 _ANALYSIS_BLURBS = {
-    TRACELENS_TOOL: "analyse a trace",
-    ROOFLINE_TOOL: "the kernel roofline of a trace",
+    TRACE_TOOL: "digest a trace: op shares by phase, hot kernels with their module, op and shapes, GEMM roofline",
     KNOB_TUNE_TOOL: "sweep a compile-time kernel knob on one card",
     UPSTREAM_PR_TOOL: "search upstream pull requests",
 }
@@ -302,7 +301,7 @@ def _start_analysis_schema(served: Sequence[str]) -> dict[str, Any]:
     The commit is the branch head, read by the server; a request that names a commit or a branch is refused by the
     schema. With nothing served ``tool`` has no ``enum``, so a call reaches the toolbox's own refusal by name.
     """
-    needing = " and ".join(tool for tool in (TRACELENS_TOOL, ROOFLINE_TOOL) if tool in served)
+    needing = TRACE_TOOL if TRACE_TOOL in served else ""
     profile_note = f"required for {needing}, checked by the server" if needing else "checked by the server"
     tool: dict[str, Any] = {"type": _STRING, "description": f"One of: {', '.join(served) or 'none served here'}."}
     if served:

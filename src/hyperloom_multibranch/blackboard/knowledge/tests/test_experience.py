@@ -313,6 +313,14 @@ def test_an_agentx_session_graded_on_total_throughput_records_every_change_on_th
     assert {experience.objective for experience in own.values()} == {"e2e_total_throughput@v1"}
 
 
+def test_a_scriptable_session_naming_no_input_length_records_its_changes_on_throughput(
+    snapshot: BlackboardSnapshot,
+) -> None:
+    scriptable = dataclasses.replace(snapshot, profile=profile(framework="xdit", isl=None, osl=None))
+
+    assert _objective(scriptable, METRIC) == THROUGHPUT_OBJECTIVE
+
+
 def test_a_judgement_waiting_on_its_split_or_its_diagnosis_waits_to_be_published(snapshot: BlackboardSnapshot) -> None:
     (record,) = [record for record in snapshot.records if record.request_id == "r1"]
     pending = [

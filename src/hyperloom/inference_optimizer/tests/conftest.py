@@ -99,17 +99,6 @@ def process_environ():
         yield
 
 
-def enable_multi_node(monkeypatch, nodes: int = 2) -> None:
-    """Put the executors in multi-node mode with a no-op per-round server restart."""
-    from hyperloom.orchestrator.actions.executors.serving import _multi_node_server_lifecycle as mnl
-
-    async def _no_restart(*_args, **_kwargs) -> None:
-        return None
-
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_NODES", str(nodes))
-    monkeypatch.setattr(mnl, "restart_server_for_round", _no_restart)
-
-
 def launches_by_round_slot(recorded: list[dict]) -> dict[str, dict]:
     """Index recorded benchmark launches by the output slot each round ran in."""
     return {launch["round_slot"]: launch for launch in recorded}
@@ -686,7 +675,6 @@ def write_benchmark_yaml(
         "profiler": {
             "torch_profiler": {"enabled": False},
             "system_profiler": {"enabled": False},
-            "tracelens": {"enabled": False},
         },
         "gpu_selection": {"auto": False},
     }

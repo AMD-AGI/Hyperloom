@@ -60,7 +60,7 @@ async def _drive(tmp_path: Path, report: Path, *, timeout_sec: float | None = No
 async def test_a_session_that_stopped_short_is_continued_until_its_report_exists(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A live TraceLens run ended on a tool call written as text, and analysis.md was never written."""
+    """A live run ended on a tool call written as text, and its report was never written."""
     report = tmp_path / "analysis.md"
     _install(monkeypatch, [None, lambda: report.write_text("done")])
 
@@ -95,7 +95,7 @@ async def test_a_session_that_finished_is_not_continued(tmp_path: Path, monkeypa
 
 
 async def test_the_caller_budget_bounds_every_turn(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A TraceLens budget of a few minutes must not leave a turn running for the harness default of two hours."""
+    """A caller budget of a few minutes must not leave a turn running for the harness default of two hours."""
     report = tmp_path / "analysis.md"
     monkeypatch.setattr(deepseek_task, "MAX_CONTINUATIONS", 1)
     _install(monkeypatch, [])

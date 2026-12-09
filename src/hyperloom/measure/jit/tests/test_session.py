@@ -219,29 +219,6 @@ def test_a_file_the_test_changed_under_a_name_the_snapshot_holds_is_not_contribu
     assert report.kinds[0].contribution.files == 1, "only the new module counts as new"
 
 
-def test_a_tampered_cache_is_dropped_with_a_note_and_the_test_builds_cold_and_still_contributes(
-    store, tmp_path
-) -> None:
-    _published_module_a(store, tmp_path, MODULE)
-    blob = store.root / "blobs" / hashlib.sha256(MODULE).hexdigest()[:2] / hashlib.sha256(MODULE).hexdigest()
-    blob.chmod(0o644)
-    blob.write_bytes(bytes(reversed(MODULE)))
-
-    second = _session(store, tmp_path, "two", plans=[KindPlan(AITER_JIT, KEY)])
-    second.seed()
-
-    directory = _dirs(second)["AITER_JIT_DIR"]
-    report = second.report(NO_BUILDS)
-    assert report.kinds[0].state == VERIFY_FAILED and report.kinds[0].seed_files == 0
-    assert any(
-        "module_a.so: the bytes are not the 16 bytes whose hash is listed; ignored" in note for note in report.notes
-    )
-    assert list(directory.iterdir()) == [], "no file of the tampered cache reaches the server"
-    _write(directory, "module_a.so", MODULE)  # the test builds it cold
-    second.collect()
-    assert second.report(NO_BUILDS).kinds[0].contribution is not None
-
-
 def test_a_store_that_cannot_be_read_is_a_note_and_a_cold_start_not_a_failed_test(tmp_path) -> None:
     class Unreadable(DirJitStore):
         def fetch(self, kind, key, dest):

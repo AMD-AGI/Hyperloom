@@ -54,36 +54,17 @@ from itertools import islice
 from typing import NamedTuple
 
 from hyperloom.contracts.recipe import REMOVED, LaunchConfig
+from hyperloom_multibranch.frameworks import config_override_flags, own_options, vllm, weight_precision_flags
 from inference_suite.argv import tokenize_server_args_preserving_json
 
 #: The launch flags that set the served weights' precision, by the name a change is reported under, each with its
-#: spellings: the quantization method, its config and parameter file, ATOM's online quantization, the weights' dtype,
-#: the checkpoint (vLLM's ``--model``, SGLang's ``--model-path``) and its revision, the files that can set any of them
-#: (none is read here: ``--config`` of flags, vLLM's ``--hf-config-path``, SGLang's ``--decrypted-config-file``),
-#: ModelOpt's and torchao's quantization, SGLang's quantize-and-serve, ModelOpt's checkpoint paths (a restore takes the
-#: quantizer state from its file; any of them sends SGLang's ``modelopt_fp4`` to ModelOpt's calibrating loader), and
-#: the load format and its loader's extra config (:data:`SPEED_ONLY_LOAD_FORMATS`). A launch word counts as one of these
-#: spellings when the frameworks' parsers read it as that spelling: see :func:`_flag` and :func:`_names`.
-WEIGHT_PRECISION_FLAGS: Mapping[str, tuple[str, ...]] = {
-    "--quantization": ("--quantization", "-q"),
-    "--quantization-config": ("--quantization-config",),
-    "--quantization-param-path": ("--quantization-param-path",),
-    "--online-quant-config": ("--online-quant-config", "--online_quant_config"),
-    "--dtype": ("--dtype",),
-    "the checkpoint": ("--model", "--model-path"),
-    "the checkpoint's revision": ("--revision",),
-    "--config": ("--config",),
-    "--modelopt-quant": ("--modelopt-quant",),
-    "--torchao-config": ("--torchao-config",),
-    "--quantize-and-serve": ("--quantize-and-serve",),
-    "--hf-config-path": ("--hf-config-path",),
-    "--decrypted-config-file": ("--decrypted-config-file",),
-    "--modelopt-checkpoint-restore-path": ("--modelopt-checkpoint-restore-path",),
-    "--modelopt-checkpoint-save-path": ("--modelopt-checkpoint-save-path",),
-    "--modelopt-export-path": ("--modelopt-export-path",),
-    "--load-format": ("--load-format",),
-    "--model-loader-extra-config": ("--model-loader-extra-config",),
-}
+#: spellings in every framework (:func:`~hyperloom_multibranch.frameworks.weight_precision_flags`): the quantization
+#: method, its config and parameter file, online quantization, the weights' dtype, the checkpoint and its revision, the
+#: files that can set any of them (none is read here), ModelOpt's and torchao's quantization, quantize-and-serve,
+#: ModelOpt's checkpoint paths, and the load format and its loader's extra config (:data:`SPEED_ONLY_LOAD_FORMATS`). A
+#: launch word counts as one of these spellings when the frameworks' parsers read it as that spelling: see
+#: :func:`_flag` and :func:`_names`.
+WEIGHT_PRECISION_FLAGS = weight_precision_flags()
 
 #: The values of vLLM's and SGLang's ``--load-format`` (lower-cased, as both read it; absent is ``auto``) among which a
 #: change is none: on both main branches of 2026-11-07 each is the default loader's, which copies the checkpoint's own
@@ -91,7 +72,7 @@ WEIGHT_PRECISION_FLAGS: Mapping[str, tuple[str, ...]] = {
 #: ``*.pt``, ``*.bin`` through numpy). Any other value may quantize what it loads (SGLang's ``flash_rl`` serves a BF16
 #: checkpoint in FP8) or load no checkpoint (``dummy``), so a change to, from or between them is a change;
 #: ``runai_streamer`` among them, since SGLang does not route it to ModelOpt's loader, which quantizes the weights.
-SPEED_ONLY_LOAD_FORMATS = frozenset({"auto", "pt", "safetensors", "npcache", "fastsafetensors"})
+SPEED_ONLY_LOAD_FORMATS = ("auto", "pt", "safetensors", "npcache", "fastsafetensors")
 
 _LOAD_FORMAT = "--load-format"
 
@@ -103,14 +84,13 @@ _SPEED_ONLY_WHERE_LOADED_SO = frozenset({_LOAD_FORMAT, "--model-loader-extra-con
 
 #: The keys of a model's config that set its weights' dtype or quantization: vLLM and SGLang read
 #: ``compression_config`` (compressed-tensors' key) as the quantization config when ``quantization_config`` is absent.
-WEIGHT_PRECISION_KEYS = frozenset({"torch_dtype", "dtype", "quantization_config", "compression_config"})
+WEIGHT_PRECISION_KEYS = ("torch_dtype", "dtype", "quantization_config", "compression_config")
 
-#: Flags with other uses (the context length, say) whose JSON value overrides the model's config: vLLM's
-#: ``--hf-overrides`` and SGLang's ``--json-model-override-args``. They count only in what they set under one of
+#: Flags with other uses (the context length, say) whose JSON value overrides the model's config
+#: (:func:`~hyperloom_multibranch.frameworks.config_override_flags`). They count only in what they set under one of
 #: :data:`WEIGHT_PRECISION_KEYS`, at any depth of the value, by the name a change of that is reported under.
 WEIGHT_PRECISION_OVERRIDE_FLAGS: Mapping[str, str] = {
-    flag: f"{flag} ({', '.join(sorted(WEIGHT_PRECISION_KEYS))})"
-    for flag in ("--hf-overrides", "--json-model-override-args")
+    flag: f"{flag} ({', '.join(sorted(WEIGHT_PRECISION_KEYS))})" for flag in sorted(config_override_flags())
 }
 
 #: The one-letter spellings (``-q``), whose value argparse also reads attached to them.
@@ -120,14 +100,9 @@ _SHORT_SPELLINGS = frozenset(
 
 _OVERRIDE_SETTINGS = frozenset(WEIGHT_PRECISION_OVERRIDE_FLAGS.values())
 
-#: The options of the frameworks' servers that are a strict prefix of a spelling here: argparse reads each as itself,
-#: never as a spelling it begins. SGLang's diffusion server (``sglang serve`` of a diffusion model) takes ``--mode`` for
-#: its ``--performance-mode``, which begins ``--model``. On their main branches of 2026-11-07 no other long option of
-#: vLLM's ``serve`` or of SGLang's servers begins a spelling here without being one.
-_OWN_OPTIONS = frozenset({"--mode"})
-
-#: The option vLLM reads a word ``-O<rest>`` as, ``<rest>`` its value.
-_OPTIMIZATION_LEVEL = "--optimization-level"
+#: The options of the frameworks' servers that are a strict prefix of a spelling here. On their main branches of
+#: 2026-11-07 no other long option of vLLM's ``serve`` or of SGLang's servers begins a spelling here without being one.
+_OWN_OPTIONS = own_options()
 
 _NOT_SET = "(not set)"
 _ON = "(on)"
@@ -222,7 +197,7 @@ def _flags(server_args: str) -> list[_Occurrence]:
     ``--hf-overrides.foo -qfp8`` sets ``foo`` to ``-qfp8`` and quantizes nothing. A word after that value is read with
     the flag before the dotted one, as argparse reads what is left.
     """
-    words = _vllm_words(_words(server_args))
+    words = vllm.words_as_read(_words(server_args))
     found: list[tuple[_Occurrence, list[str]]] = []
     dotted: list[_Occurrence] = []
     for word in words:
@@ -244,17 +219,6 @@ def _words(server_args: str) -> list[str]:
     """``server_args`` as its words, a JSON value one word."""
     parsed = tokenize_server_args_preserving_json(server_args)
     return parsed[1] if parsed is not None else server_args.split()
-
-
-def _vllm_words(words: list[str]) -> Iterator[str]:
-    """``words`` with each ``-O<rest>`` other than ``-O`` itself as ``--optimization-level <rest>`` (``-O=<rest>``
-    too), as vLLM reads them before anything else."""
-    for word in words:
-        if word.startswith("-O") and word != "-O":
-            yield _OPTIMIZATION_LEVEL
-            yield word[3:] if word[2] == "=" else word[2:]
-        else:
-            yield word
 
 
 def _flag(word: str) -> _Occurrence:
@@ -329,12 +293,13 @@ def _override_setting(occurrences: list[_Occurrence]) -> _Setting | None:
 def _in_order(occurrences: list[_Occurrence]) -> list[tuple[str, ...] | dict[str, object]]:
     """The values ``occurrences`` give one setting, in the order argparse reads them, whose last takes effect: each
     occurrence that is not dotted in turn, then each spelling's dotted ones as the one JSON value vLLM merges them
-    into (:func:`_merge`), in the order the spellings first come, as vLLM gives them after all the others."""
+    into (:func:`~hyperloom_multibranch.frameworks.vllm.merge_dotted`), in the order the spellings first come, as vLLM
+    gives them after all the others."""
     plain: list[tuple[str, ...] | dict[str, object]] = []
     dotted: dict[str, dict[str, object]] = {}
     for occurrence in occurrences:
         if occurrence.dotted:
-            _merge(dotted.setdefault(occurrence.flag, {}), _dotted_value(occurrence.values))
+            vllm.merge_dotted(dotted.setdefault(occurrence.flag, {}), vllm.dotted_value(occurrence.values))
         else:
             plain.append(occurrence.values)
     return [*plain, *dotted.values()]
@@ -351,39 +316,6 @@ def _plain_value(words: tuple[str, ...]) -> tuple[str, ...]:
     except ValueError:
         return (f"(unparsed) {text}",) if any(key in text for key in WEIGHT_PRECISION_KEYS) else _NO_KEY
     return _set_under_keys(value)
-
-
-def _dotted_value(words: tuple[str, ...]) -> dict[str, object]:
-    """The JSON value vLLM makes of ``--flag.a.b value``, ``words`` being ``(".a.b", "value")``:
-    ``{"a": {"b": value}}``, with ``value`` read as JSON, else as its text, and a last key ending in ``+`` taking its
-    comma-separated items as a list. A dotted path that ends at a key or passes through one sets it."""
-    *path, last = words[0][1:].split(".")
-    text = " ".join(words[1:])
-    value: object
-    if last.endswith("+"):
-        last, value = last.removesuffix("+"), text.split(",")
-    else:
-        try:
-            value = json.loads(text)
-        except ValueError:
-            value = text
-    nested: dict[str, object] = {last: value}
-    for key in reversed(path):
-        nested = {key: nested}
-    return nested
-
-
-def _merge(into: dict[str, object], value: dict[str, object]) -> None:
-    """Merge ``value`` into ``into`` as vLLM merges dotted occurrences: an object key by key, a list appended to a list,
-    anything else replacing what was there."""
-    for key, item in value.items():
-        current = into.get(key)
-        if isinstance(item, dict) and isinstance(current, dict):
-            _merge(current, item)
-        elif isinstance(item, list) and isinstance(current, list):
-            into[key] = [*current, *item]
-        else:
-            into[key] = item
 
 
 def _set_under_keys(value: object) -> tuple[str, ...]:
