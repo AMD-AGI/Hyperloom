@@ -94,6 +94,7 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--iters", type=int, default=30)
     parser.add_argument("--bench-mode", action="store_true")
     parser.add_argument("--bench-case", default="")
+    parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--profile-run", action="store_true")
     parser.add_argument("--profile-case", default="")
     # Accepted and ignored: the loop passes them to every driver, and refusing
@@ -305,6 +306,26 @@ def _context_for(context: RankContext, case: Case) -> RankContext:
     )
 
 
+def _bench_rounds(cases: Sequence[Case], context: RankContext, seed: int, args: argparse.Namespace) -> None:
+    """Time the selected cases ``--repeat`` times; rank 0 reports each case's median over its rounds."""
+    speak = context.rank == 0
+    selected = _select(cases, args.bench_case)
+    rounds = max(1, args.repeat)
+    round_ms: dict[str, list[float]] = {case.case_id: [] for case in selected}
+    # Each round times the whole selection, so a drift over the run reaches every case alike.
+    for _ in range(rounds):
+        for case in selected:
+            samples = _bench_case(case, _context_for(context, case), seed, args.warmup, args.iters)
+            round_ms[case.case_id].append(statistics.median(samples))
+            if speak:
+                for sample in samples:
+                    print(f"wall_ms: {sample:.6f}")
+    if speak:
+        for case_id, medians in round_ms.items():
+            print(f"case_ms: {case_id} {statistics.median(medians):.6f}")
+        print(f"bench_repeat: {rounds}")
+
+
 def _run_worker(cases: Sequence[Case], context: RankContext, seed: int, args: argparse.Namespace) -> int:
     speak = context.rank == 0
     MEASURED[0] += 1
@@ -318,13 +339,7 @@ def _run_worker(cases: Sequence[Case], context: RankContext, seed: int, args: ar
         return 0
 
     if args.bench_mode:
-        for case in _select(cases, args.bench_case):
-            scoped = _context_for(context, case)
-            samples = _bench_case(case, scoped, seed, args.warmup, args.iters)
-            if speak:
-                for sample in samples:
-                    print(f"wall_ms: {sample:.6f}")
-                print(f"case_ms: {case.case_id} {statistics.median(samples):.6f}")
+        _bench_rounds(cases, context, seed, args)
         return 0
 
     worst = math.inf
