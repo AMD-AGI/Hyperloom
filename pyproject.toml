@@ -148,7 +148,7 @@ inferasim = [
 # Local dev tooling: pre-commit hooks, formatters, type checker.
 dev = [
     "pre-commit>=4.0",
-    "ruff>=0.8,<1",
+    "ruff==0.16.2",
     "mypy>=1.0",
     "reuse>=5.0",
 ]
