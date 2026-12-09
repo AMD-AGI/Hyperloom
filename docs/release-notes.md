@@ -22,6 +22,18 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **An idle 16 GB card is no longer reported busy.** `hyperloom check`, the
+  runner's hardware check and the GEAK hand-off now count a card busy when the
+  kernel lists a process with more than 1 GiB resident on it
+  (`/sys/class/kfd/kfd/proc/<pid>/vram_<gpu_id>`), the rule the inference
+  suite's GPU holder check applies. Before, they counted a card busy when
+  rocm-smi reported more than 1% of its VRAM used, and the driver's idle
+  reservation (519 MiB on a Radeon RX 9070 XT) is above 1% of a 16 GB card, so
+  `hyperloom check` exited BUSY and the GEAK hand-off was refused as
+  `gpus_busy_at_handoff` on an idle card. Where the kernel's list cannot be
+  read for a card, its used VRAM still decides, now above both 1% of the card
+  and 1 GiB.
+
 - **Multi-branch specialists are dealt no session directions.** A branch
   opened with no task starts from its brief and chooses its work from its
   head's evidence; a `--specialist-prompt` branch still opens on the text you
