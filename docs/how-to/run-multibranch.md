@@ -68,7 +68,8 @@ that only `.env` names does not reach it, so export it in the shell.
 The LLM credentials are then held to the rule `hyperloom optimize` holds them to (one provider's key never paired with
 the other's endpoint, and at least one usable endpoint and key), and when the session's roles run on Claude, the
 Anthropic gateway's model catalog must list the model they run on; a catalog that cannot be read refuses the session
-too. Either failure exits 1 with the reason on stderr, before anything is created.
+too. Either failure exits 1 with the reason on stderr, before anything is created. `conc-sweep`, which calls no LLM,
+checks neither.
 
 Every variable below is checked before anything is created: a missing or malformed one fails the command with no
 session directory left behind. Two steps run later, in the new session before PRELUDE: the read of

@@ -2045,6 +2045,27 @@ def test_a_run_over_a_session_tells_its_launcher_once_it_holds_the_session(
     assert json.loads(info_file.read_text(encoding="utf-8"))["pid"] == os.getpid()
 
 
+@pytest.mark.usefixtures("ready_environment", "agent_binaries")
+def test_a_conc_sweep_calls_no_llm_so_it_runs_without_llm_credentials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    layout = _ended_before_final(tmp_path / "MB-20300102T030405Z-0123abcd")
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    monkeypatch.setattr(model_catalog, "_probe_llm_catalog", lambda **_: None)
+    swept: list[Path] = []
+
+    async def sweep_closed(swept_layout: SessionLayout, *_: object) -> dict[str, str]:
+        swept.append(swept_layout.root)
+        return {"status": "succeeded"}
+
+    monkeypatch.setattr(cli, "ready_session", lambda workload, load: cli.ReadySession(None, None))
+    monkeypatch.setattr(cli, "sweep_closed", sweep_closed)
+
+    assert cli.main(["conc-sweep", str(layout.root)]) == 0
+
+    assert swept == [layout.root]
+
+
 @pytest.mark.usefixtures("ready_environment")
 def test_final_only_finishes_the_session_on_the_settings_its_manifest_holds(
     agent_cli: list[RunSettings], tmp_path: Path, monkeypatch: pytest.MonkeyPatch

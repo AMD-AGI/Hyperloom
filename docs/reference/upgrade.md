@@ -222,7 +222,8 @@ Experience KB, `KB_STORE_URL` and `KB_STORE_TOKEN` the Recipe KB; a
 `HYPERLOOM_BENCHMARK_CONFIG` there is refused, as either is from the shell. Drop the `load_dotenv_no_clobber` step from launch scripts, or
 keep it: it changes nothing.
 
-Before it creates the session directory, a session now exits 1 when the LLM
+Before it creates the session directory, a session (every command but
+`conc-sweep`, which calls no LLM) now exits 1 when the LLM
 credentials are ones `hyperloom optimize` refuses (no usable endpoint and key,
 or one provider's key with the other's endpoint), so a CLI logged in by other
 means with no credential in the environment no longer starts one; and, when

@@ -79,7 +79,8 @@ one, as ``hyperloom optimize`` does
 (:func:`~hyperloom_multibranch.scheduling.session_environment.load_operator_env`). The environment and the peers a
 session needs are checked before anything is created, so a missing one fails the command without leaving a session
 directory behind: LLM credentials ``hyperloom optimize`` refuses, and for roles that run on Claude a gateway whose model
-catalog cannot be read or does not list their model, are refused; the Recipe KB that
+catalog cannot be read or does not list their model, are refused, except by ``conc-sweep``, which calls no LLM; the
+Recipe KB that
 PRELUDE reads warm-start leads from and CLOSE writes the final recipe back to is configured by ``KB_STORE_URL`` and
 ``KB_STORE_TOKEN``, both or neither, and is not used without them; the RSI archive ``HYPERLOOM_RSI_ARCHIVE``
 names must be set and a writable directory (no path is assumed: each deployment names its own shared folder); a
@@ -728,7 +729,8 @@ def main(argv: list[str] | None = None) -> int:
             grant = _handed_grant(args) if args.measurement == HOSTED_MEASUREMENT else None
             settings = _run_settings(args, grant)
         require_session_environment(settings, os.environ)
-        require_llm_access(os.environ)
+        if swept is None:
+            require_llm_access(os.environ)
     except SessionBusy as exc:
         print(f"{PROG}: {exc}", file=sys.stderr)
         return EXIT_BUSY
