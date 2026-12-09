@@ -23,11 +23,13 @@ class AgentSpec:
     ``cards``, the GPUs it may use, ``seconds``, how long it may run (0: until MB stops it), ``port``, the first of
     the ports its servers may listen on, ``client``, the command the gate measures a server on ``port`` with (empty when
     the session has none to give), ``client_seconds``, how long one measurement by it may take (``0`` when the
-    agent's own cap bounds it), ``baseline``, what the gate measured of the metric on the session's root (``None``
-    before it did), ``knowledge``, the notes on the integration head the agent reads each iteration, and, for an agent
-    run as a component, ``deadline``, the clock time it ends by, ``root``, the commit of ``workspace`` its patches
-    are made against, and ``root_shares``, the op shares of the session root's profile (``None`` when it has none),
-    which the profile file says came from ``root_shares_source``. An adapter (:mod:`component_agent`) is also given
+    agent's own cap bounds it), ``metric_file``, the file of its result directory ``client`` writes, and
+    ``metric_field``, the dotted field of that file holding ``metric`` (both empty without ``client``), ``baseline``,
+    what the gate measured of the metric on the session's root (``None`` before it did), ``knowledge``, the notes on
+    the integration head the agent reads each iteration, and, for an agent run as a component, ``deadline``, the
+    clock time it ends by, ``root``, the commit of ``workspace`` its patches are made against, and ``root_shares``,
+    the op shares of the session root's profile (``None`` when it has none), which the profile file says came from
+    ``root_shares_source``. An adapter (:mod:`component_agent`) is also given
     ``ep``, the expert-parallel size the workload is served at, and may be given ``plan``, the file of the branch's
     share of the session's directions, ``pack``, the name of the pack it runs (``None`` for the adapter's default),
     ``launch``, the file of the launch the recipe's adds to (``None`` when the recipe's is the whole launch),
@@ -53,6 +55,8 @@ class AgentSpec:
     port: int
     client: str = ""
     client_seconds: float = 0.0
+    metric_file: str = ""
+    metric_field: str = ""
     baseline: float | None = None
     knowledge: str = ""
     deadline: float = 0.0
@@ -84,6 +88,8 @@ class AgentSpec:
             "seconds": self.seconds,
             "port": self.port,
             "client": self.client,
+            "metric_file": self.metric_file,
+            "metric_field": self.metric_field,
             "baseline": self.baseline,
             "knowledge": self.knowledge,
             "deadline": self.deadline,

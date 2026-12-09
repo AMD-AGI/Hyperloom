@@ -244,6 +244,10 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
   [GEAK on an autonomous branch](#geak-on-an-autonomous-branch).
   Each agent measures with the gate's own client: on `agentx`, the gate's replay run by
   `python -m inference_suite run` against the agent's server, so an agent needs no bench variables in its launch.
+  Its spec names where that client's result holds the session's metric (`metric_file` and the dotted `metric_field`:
+  on `agentx`, `report.json` and for example `agentx.throughput.total_tokens_per_second`; on `inferencex`,
+  `inferencex_result.json` and `output_throughput`), and on `agentx` the trace window each test replays
+  (`workload.duration_s`), which the onboarding hands the agent as its workload's length.
   A component agent is a source whose checkout an adapter recognises. An adapter is a package of its own, installed
   beside Hyperloom and declared under the entry-point group `hyperloom_multibranch.component_agents`; Hyperloom ships
   none. With none installed, every source is onboarded by a model, and the map, pack, launch and dossier options have

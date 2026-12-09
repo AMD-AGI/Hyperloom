@@ -352,6 +352,12 @@ def test_the_agents_are_asked_for_the_metric_the_session_is_graded_on() -> None:
     )
 
 
+def test_the_agents_are_handed_the_trace_window_an_agentx_test_replays_and_an_inferencex_workload_none() -> None:
+    assert _agent_spec(replace(TOTAL_AGENTX, agentx_duration_sec=1800)).workload["duration_s"] == 1800
+    assert _agent_spec(TOTAL_AGENTX).workload["duration_s"] == AGENTX_TRACE_SEC
+    assert "duration_s" not in _agent_spec(WORKLOAD).workload
+
+
 def test_the_specialists_are_told_an_agentx_workload_and_no_sequence_lengths() -> None:
     assert _specialist_role(WORKLOAD) == "Llama-3-8B on sglang, bf16, TP 2, ISL 1024, OSL 512, concurrency 16, mi355x"
     assert _specialist_role(AGENTX) == (

@@ -317,11 +317,16 @@ def attempt_timeout_sec(workload: Workload) -> int:
 
     from hyperloom_multibranch.toolbox.hosted_executor import DEFAULT_TEST_TIMEOUT_SEC
 
-    trace = (workload.agentx_duration_sec or AGENTX_TRACE_SEC) if workload.agentx else 0
+    trace = _trace_window_sec(workload) if workload.agentx else 0
     default = trace + AGENTX_OUTSIDE_TRACE_SEC if workload.agentx else DEFAULT_TEST_TIMEOUT_SEC
     if workload.boot_budget_sec is None:
         return default
     return max(default, trace + OUTSIDE_BOOT_SEC + workload.boot_budget_sec)
+
+
+def _trace_window_sec(workload: Workload) -> int:
+    """The trace window each test of the AgentX ``workload`` replays."""
+    return workload.agentx_duration_sec or AGENTX_TRACE_SEC
 
 
 def _export_workload(workload: Workload, toolbox_dir: Path, image_ref: str) -> None:
@@ -1027,7 +1032,8 @@ def _agent_spec(
     """What every agent of a session of ``workload`` is asked to optimize, a component agent on ``pack`` when one is
     named, served the launch in the file ``launch`` with the root's added when one is given, its own review gate
     handed over as ``review`` says; the root's launch, the workspace, the cards and a port block from ``port`` on are
-    each branch's own."""
+    each branch's own. Its workload names an InferenceX one's request shape and an AgentX one's trace window
+    (``duration_s``)."""
 
     from hyperloom_multibranch.specialist.agent_onboarding import AgentSpec
 
@@ -1035,6 +1041,8 @@ def _agent_spec(
     requests = {"kind": workload.kind.value, "conc": workload.conc}
     if shape is not None:
         requests.update(isl=shape.isl, osl=shape.osl)
+    if workload.agentx:
+        requests.update(duration_s=_trace_window_sec(workload))
     return AgentSpec(
         model=resolve_serving_model_path(workload.model),
         framework=workload.framework,

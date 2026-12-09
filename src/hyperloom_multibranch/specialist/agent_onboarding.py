@@ -608,10 +608,13 @@ its session a directory in the checkout, and answer "snapshots".
 
 MB judges every change the agent keeps by measuring it with "client", the gate's own benchmark client, against a
 server on "port"; another client sends other prompts and ranks changes otherwise. Unless "client" is empty, make the
-agent measure every A/B, its baseline included, with exactly that command, changing only the port of --base-url to the
-server it measures and --result-dir to a directory of its own: no other client, dataset, prompt count or warmup, even
-when the agent ships a benchmark of its own. "baseline" is what the gate measured of "metric" on the session's root
-with it, which the agent's own measurement of that recipe should come close to.
+agent measure every A/B, its baseline included, with exactly that command, changing only the port it measures
+(--base-url's, or server.port in an AgentX replay's --config file) and its result directory (--result-dir, or
+--run-dir, a new empty one for each measurement): no other client, dataset, prompt count or warmup, even when the agent
+ships a benchmark of its own. Read "metric" from the field "metric_field" of the file "metric_file" the command writes
+in that result directory. "baseline" is what the gate measured of "metric" on the session's root with it,
+which the agent's own measurement of that recipe should come close to. When "workload" names a "duration_s", give the
+agent that trace window as the length of the workload it measures.
 
 "knowledge" is a markdown file MB rewrites whenever the session's integration branch takes a change from another
 branch: its server arguments, environment, patches and the changes merged into it. Make the agent read it at the start
