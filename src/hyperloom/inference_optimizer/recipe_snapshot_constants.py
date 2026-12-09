@@ -39,7 +39,7 @@ def _slug(value: str, default: str) -> str:
     return cleaned if cleaned.strip(".") else default
 
 
-def _architectures_slug(value: "str | list[str]") -> str:
+def architectures_slug(value: "str | list[str]") -> str:
     """Serialize an architectures value into a stable slug for canonical_id."""
     if isinstance(value, list):
         parts = sorted(_slug(v, "") for v in value if (v or "").strip())
@@ -70,7 +70,7 @@ def recipe_canonical_id(identity: RecipeIdentity, scheme: str = "inference") -> 
         f"{_slug(identity.hardware, DEFAULT_HARDWARE_SLUG)}:"
         f"{_slug(identity.framework_name, DEFAULT_FRAMEWORK_SLUG)}:"
         f"{_slug(identity.model_type, DEFAULT_MODEL_TYPE_SLUG)}:"
-        f"{_architectures_slug(identity.architectures)}:"
+        f"{architectures_slug(identity.architectures)}:"
         f"{_slug(identity.framework_version, DEFAULT_FRAMEWORK_VERSION_SLUG)}:"
         f"{_slug(identity.precision, DEFAULT_PRECISION_SLUG)}"
     )
@@ -179,6 +179,7 @@ __all__ = [
     "DEFAULT_FRAMEWORK_VERSION_SLUG",
     "DEFAULT_PRECISION_SLUG",
     "RecipeIdentity",
+    "architectures_slug",
     "recipe_canonical_id",
     "KbTopology",
     "resolve_kb_topology",

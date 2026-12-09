@@ -212,12 +212,12 @@ def _donor_is_trustworthy(donor: Mapping[str, Any], identity: Mapping[str, Any],
     if _max_session_gain(donor) <= 0:
         return False
     # Require a concrete architecture matching the target.
-    from hyperloom.inference_optimizer.recipe_snapshot_constants import _architectures_slug
+    from hyperloom.inference_optimizer.recipe_snapshot_constants import architectures_slug
 
     donor_arch_value = donor.get("architectures")
     if donor_arch_value in (None, "", []):
         donor_arch_value = _candidate_dimension(donor, "architectures")
-    donor_arch = _architectures_slug(donor_arch_value)
+    donor_arch = architectures_slug(donor_arch_value)
     donor_mt = _candidate_dimension(donor, "model_type")
     _unknown = {"", "unknown", "unknown_arch", "unknown_model_type"}
     if donor_arch in _unknown or donor_mt in _unknown:
@@ -685,7 +685,7 @@ def _resolve_t0_identity(
     fingerprint: Mapping[str, Any],
 ) -> dict[str, Any]:
     """Resolve the seven-tuple a T0 anchor is written and searched under."""
-    from hyperloom.inference_optimizer.recipe_snapshot_constants import _architectures_slug, resolve_kb_topology
+    from hyperloom.inference_optimizer.recipe_snapshot_constants import architectures_slug, resolve_kb_topology
 
     model = _text(workload) or "unknown_model"
     # Topology-aware hardware slug, resolved once so the cid, the stored ``hardware`` field, and every warm-start tier
@@ -711,7 +711,7 @@ def _resolve_t0_identity(
         "hardware": hardware,
         "framework_name": framework,
         "model_type": _text(getattr(shared_state, "model_type", "")),
-        "architectures": _architectures_slug(architectures),
+        "architectures": architectures_slug(architectures),
         "framework_version": recipe_framework_version(version),
         "precision": _text(getattr(shared_state, "precision", "")),
         # The resolved version with its build suffix, which the session state keeps.
