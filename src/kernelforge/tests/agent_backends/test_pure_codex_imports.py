@@ -57,6 +57,6 @@ def test_provider_sdks_are_not_core_dependencies(repo_root: Path) -> None:
     assert "claude-agent-sdk" not in core_section
     assert "openai-codex" not in core_section
     assert '"claude-agent-sdk>=0.2.110"' in pyproject
-    assert '"openai-codex>=0.144"' in pyproject
+    assert '"openai-codex>=0.173"' in pyproject
     # No exact pin may creep back in: it would conflict with the floor above.
     assert "openai-codex==" not in pyproject

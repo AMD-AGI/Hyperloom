@@ -99,6 +99,9 @@ class AgentCapabilities:
     # Whether the provider marks every process a session starts and ends them with the session. The mark is what
     # ``kernelforge.utils.session_kill`` selects by, so only a session of such a provider can use it.
     session_process_mark: bool = False
+    # Whether a shell command that signals processes chosen by name out of every process on the host is refused
+    # before it runs: by the hooks of a provider that runs ``AgentRunSpec.hooks``, or by the provider's own check.
+    kill_by_name_denied: bool = False
     # Whether ``AgentRunSpec.shared_prompt_prefix`` becomes a cache entry of its own that a later session sending the
     # same prefix reads, and whether the provider reports ``on_response_started``.
     shared_prompt_cache: bool = False
