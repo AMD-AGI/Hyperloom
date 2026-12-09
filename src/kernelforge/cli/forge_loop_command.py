@@ -220,10 +220,11 @@ ANALYSIS_TIMEOUT_SEC = 7200
             "--bench-repeat",
             default=1,
             type=click.IntRange(min=1),
-            help="How many times each bench repeats its measurement in-process, "
-            "reporting the per-case median. Default 1 (single shot). >1 "
-            "shrinks run-to-run spread. Requires a driver that accepts "
-            "--repeat; the flag is omitted entirely when this is 1.",
+            help="How many rounds each bench times in-process, scoring each case "
+            "on the median of its rounds. Default 1 (single shot). >1 shrinks "
+            "run-to-run spread: the driver gets --repeat and must print "
+            "'bench_repeat: <n>', or the measurement is refused. The flag is "
+            "omitted entirely when this is 1.",
         ),
         click.option(
             "--case-aggregate",
