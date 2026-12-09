@@ -17,6 +17,7 @@ from pathlib import Path
 from collections.abc import Iterator
 from typing import Any
 
+from hyperloom_common.child_env import without_control_plane_credentials
 from hyperloom_common.core_dumps import NO_GPU_COREDUMP_ENV, forbid_core_dumps
 
 from ..utils import cap_build_parallelism
@@ -71,7 +72,7 @@ class SandboxLimits:
 
 
 def _sandbox_env(limits: SandboxLimits) -> dict[str, str]:
-    env = dict(os.environ)
+    env = without_control_plane_credentials(os.environ)
     env.update(
         {
             "HIP_VISIBLE_DEVICES": limits.gpu_id,

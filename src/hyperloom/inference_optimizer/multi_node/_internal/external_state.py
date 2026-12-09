@@ -8,14 +8,16 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
+from collections.abc import Mapping
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
+from hyperloom_common.env import env_int
 from inference_suite.multinode import NODE_LIST_ENV
 
-from ..state_paths import resolve_state_file, state_file_safe_to_read
+from ..state_paths import resolve_state_file, session_state_file, state_file_safe_to_read
 from .infera_support import ssh_role_port_offset
 from .pd_handoff import (
     NODE_LIST_KEY,
@@ -59,6 +61,24 @@ _HANDOFF_IDENTITY_KEYS = (
     "worker_pod_ips",
 )
 
+#: The prefill-decode topology of a session, under the names ``optimize``'s ``--pd-*`` flags and the state give it.
+PD_TOPOLOGY_KEYS = (
+    "pd_mode",
+    "pd_prefill_nodes",
+    "pd_decode_nodes",
+    "pd_prefill_tp",
+    "pd_decode_tp",
+    "pd_prefill_ep",
+    "pd_decode_ep",
+    "pd_transfer_backend",
+    "pd_ib_device",
+    "pd_prefill_extra_args",
+    "pd_decode_extra_args",
+)
+
+#: An aggregated session's topology: it sets none of :data:`PD_TOPOLOGY_KEYS`.
+_NO_PD: Mapping[str, Any] = MappingProxyType({})
+
 # Port assumed when a ClusterIP service URL carries none.
 _DEFAULT_FRONTEND_PORT = "8888"
 
@@ -86,28 +106,25 @@ def _handoff_pod_count(pd_mode: str, *, prefill: list[str], decode: list[str], w
     return len(set(used))
 
 
+def _lookup_int(get: Lookup, name: str, default: int) -> int:
+    """The integer ``get`` holds for ``name``, ``default`` when blank; a value that is not one raises
+    :class:`~hyperloom_common.env.EnvValueError`."""
+    return env_int(name, default, env={name: get(name)})
+
+
 def _handoff_nodes(get: Lookup, pod_ip_count: int) -> int:
     """Resolve the run's node count from the only source allowed to state it."""
-    raw = get("INFERENCE_OPTIMIZER_NODES").strip()
-    if raw:
-        try:
-            stated = int(raw)
-        except ValueError:
+    if get("INFERENCE_OPTIMIZER_NODES").strip():
+        stated = _lookup_int(get, "INFERENCE_OPTIMIZER_NODES", 1)
+        if pod_ip_count and stated != pod_ip_count:
             log.warning(
-                "external mode: INFERENCE_OPTIMIZER_NODES=%r is not an integer; treating the run "
-                "as single-pod. Pass --nodes to state the cluster's size.",
-                raw,
+                "external mode: INFERENCE_OPTIMIZER_NODES=%d disagrees with the %d GPU pod IPs "
+                "handed over; honouring the stated value",
+                stated,
+                pod_ip_count,
             )
-        else:
-            if pod_ip_count and stated != pod_ip_count:
-                log.warning(
-                    "external mode: INFERENCE_OPTIMIZER_NODES=%d disagrees with the %d GPU pod IPs "
-                    "handed over; honouring the stated value",
-                    stated,
-                    pod_ip_count,
-                )
-            return max(1, stated)
-    elif pod_ip_count > 1:
+        return max(1, stated)
+    if pod_ip_count > 1:
         log.warning(
             "external mode: the hand-off carries %d GPU pod IPs but INFERENCE_OPTIMIZER_NODES is "
             "unset, so this run takes the single-pod path and will start one detached server "
@@ -157,11 +174,11 @@ def _record_pd_split(state: dict[str, Any], pd_mode: str, pn: int, dn: int) -> N
         state["last_restart_pd_mode"] = "disaggregated"
 
 
-def build_external_state_from_env() -> dict[str, Any]:
-    """Synthesize multi-node state from ``TOPOLOGY_HANDOFF_FILE`` or, without it, ``HYPERLOOM_MN_EXT_*`` env vars."""
+def build_external_state_from_env(pd: Mapping[str, Any] = _NO_PD) -> dict[str, Any]:
+    """Multi-node state from the hand-off (its file, else ``HYPERLOOM_MN_EXT_*``) and the session's ``pd`` topology."""
     nodes = handed_node_list()
     if nodes is not None:
-        return pd_state(nodes, node_list_backend(nodes))
+        return {**pd, **pd_state(nodes, node_list_backend(nodes))}
     get = handoff_lookup()
     url = _service_url(get)
     if not url:
@@ -170,18 +187,11 @@ def build_external_state_from_env() -> dict[str, Any]:
     def _ips(name: str) -> list[str]:
         return [x.strip() for x in get(name).split(",") if x.strip()]
 
-    def _int_env(name: str, default: int) -> int:
-        try:
-            return int(get(name) or default)
-        except ValueError:
-            return default
-
     ssh_key = get("HYPERLOOM_MN_EXT_SSH_KEY").strip()
-    ssh_port = _int_env("HYPERLOOM_MN_EXT_SSH_PORT", DEFAULT_SSH_PORT)
+    ssh_port = _lookup_int(get, "HYPERLOOM_MN_EXT_SSH_PORT", DEFAULT_SSH_PORT)
     known_hosts = get("HYPERLOOM_MN_EXT_SSH_KNOWN_HOSTS").strip()
-    gpn = _int_env("INFERENCE_OPTIMIZER_GPUS_PER_NODE", 8)
-    # From the --pd-mode flag, mirrored into the env by `optimize`.
-    pd_mode = (os.environ.get("PD_MODE", "") or "aggregated").strip().lower()
+    gpn = _lookup_int(get, "INFERENCE_OPTIMIZER_GPUS_PER_NODE", 8)
+    pd_mode = str(pd.get("pd_mode") or "aggregated").strip().lower()
 
     prefill, decode, worker = (
         _ips("HYPERLOOM_MN_EXT_PREFILL_IPS"),
@@ -199,10 +209,11 @@ def build_external_state_from_env() -> dict[str, Any]:
     ray_address = f"{head_ip}:6379" if head_ip else ""
     ray_dash_token = get("HYPERLOOM_MN_EXT_RAY_DASHBOARD_TOKEN").strip()
 
-    pn = _int_env("PD_PREFILL_NODES", 0) or len(prefill)
-    dn = _int_env("PD_DECODE_NODES", 0) or len(decode)
+    pn = int(pd.get("pd_prefill_nodes") or 0) or len(prefill)
+    dn = int(pd.get("pd_decode_nodes") or 0) or len(decode)
 
     state: dict[str, Any] = {
+        **pd,
         "backend": backend,
         "external": True,
         "service_url": url,
@@ -297,17 +308,31 @@ def _describes_same_handoff(disk: dict[str, Any], ext_state: dict[str, Any]) -> 
 
 
 def _carry_disk_bookkeeping(disk: dict[str, Any], ext_state: dict[str, Any]) -> None:
-    """Copy on-disk session bookkeeping into ``ext_state`` without overriding hand-off keys."""
+    """Copy on-disk session bookkeeping into ``ext_state`` without overriding hand-off keys, and the session's
+    prefill-decode topology over the aggregated default the hand-off alone gives."""
     for key, value in disk.items():
         carried = key.startswith(_SESSION_KEY_PREFIX) or key in _HANDOFF_CARRIED_KEYS
         if carried and key not in ext_state:
             ext_state[key] = value
+    # The hand-off does not describe the prefill-decode topology; the session recorded it when it adopted the cluster.
+    ext_state.update({key: disk[key] for key in PD_TOPOLOGY_KEYS if key in disk})
     # A node-list cluster's pods carry the commands of its launch, and its backend is the one adoption resolved; the
     # hand-off alone gives neither.
     if ext_state.get(NODE_LIST_KEY) is True:
         for key in (PODS_KEY, "backend"):
             if disk.get(key):
                 ext_state[key] = disk[key]
+
+
+def launched_value(state: dict[str, Any], key: str) -> Any:
+    """``key`` as the cluster's last restart ran it, else as the session recorded it; ``None`` when neither did."""
+    return state.get(f"{_SESSION_KEY_PREFIX}restart_{key}") or state.get(key) or None
+
+
+def recorded_pd_topology(session_dir: Path) -> dict[str, Any]:
+    """The prefill-decode topology the multi-node state in ``session_dir`` records, keyed as the ``--pd-*`` flags."""
+    state = _read_state_file(session_state_file(session_dir))
+    return {key: value for key in PD_TOPOLOGY_KEYS if (value := launched_value(state, key)) is not None}
 
 
 def load_multi_node_state() -> dict[str, Any]:

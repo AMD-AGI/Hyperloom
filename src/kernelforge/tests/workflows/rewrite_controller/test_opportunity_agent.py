@@ -13,6 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 import kernelforge.workflows.rewrite_controller.opportunity_agent as opportunity_agent_module
+from kernelforge.agent_backends import session_resume
 from kernelforge.agent_backends.base import (
     AgentCapabilities,
     AgentProviderError,
@@ -221,7 +222,7 @@ def test_a_resumable_stream_failure_continues_the_same_session(
 ) -> None:
     repo, _base_commit = _repo(tmp_path)
     layout = ControllerLayout(tmp_path / "output")
-    monkeypatch.setenv("FORGE_AGENT_API_RETRY_BASE_SEC", "0")
+    monkeypatch.setattr(session_resume, "_delay_for", lambda *_args, **_kwargs: 0.0)
     backend = _ResumableBackend(
         lambda staging: _write_staged_task(staging, repo),
         first=AgentRunResult(text="", end_reason="sdk_error", session_id="session-1"),
@@ -627,7 +628,7 @@ def test_hookless_resume_republication_clears_a_corrected_refusal(
     """The outer Stop loop must republish between resumes, not reuse stale rejection.json."""
     repo, _commit = _repo(tmp_path)
     layout = ControllerLayout(tmp_path / "output")
-    monkeypatch.setenv("FORGE_AGENT_API_RETRY_BASE_SEC", "0")
+    monkeypatch.setattr(session_resume, "_delay_for", lambda *_args, **_kwargs: 0.0)
 
     def _fix_on_resume(staging: Path) -> None:
         _repair_staged_task(staging / "draft", repo)
@@ -650,7 +651,7 @@ def test_hookless_resume_stops_when_the_analysis_deadline_is_exhausted(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     layout = ControllerLayout(tmp_path / "output")
-    monkeypatch.setenv("FORGE_AGENT_API_RETRY_BASE_SEC", "0")
+    monkeypatch.setattr(session_resume, "_delay_for", lambda *_args, **_kwargs: 0.0)
 
     class _SlowHookless(_HooklessResumableBackend):
         async def resume(self, spec, session_id, feedback, usage=None):
@@ -674,7 +675,7 @@ def test_hookless_resume_stops_when_the_analysis_deadline_is_exhausted(
 
 def test_hookless_resume_failure_is_reported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     layout = ControllerLayout(tmp_path / "output")
-    monkeypatch.setenv("FORGE_AGENT_API_RETRY_BASE_SEC", "0")
+    monkeypatch.setattr(session_resume, "_delay_for", lambda *_args, **_kwargs: 0.0)
     backend = _HooklessResumableBackend(
         lambda staging: _refused_draft(staging),
         resume_error=AgentProviderError("resume unavailable"),
@@ -692,7 +693,7 @@ def test_a_resume_whose_cli_is_gone_ends_the_analysis_with_its_stack(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     layout = ControllerLayout(tmp_path / "output")
-    monkeypatch.setenv("FORGE_AGENT_API_RETRY_BASE_SEC", "0")
+    monkeypatch.setattr(session_resume, "_delay_for", lambda *_args, **_kwargs: 0.0)
     missing = FileNotFoundError(2, "No such file or directory", "claude")
     backend = _HooklessResumableBackend(lambda staging: _refused_draft(staging), resume_error=missing)
     agent = OpportunityAnalysisAgent(backend=backend, timeout_sec=10, max_turns=5)

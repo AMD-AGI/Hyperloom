@@ -225,7 +225,7 @@ def _reap_stale_engines_by_cmdline(kill_wait_s: float) -> None:
 
 def _kill_prior(pid_file: Path) -> None:
     """SIGTERM then SIGKILL the prior server's whole process tree, then sweep any residual holder of the managed sglang engine ports."""
-    kill_wait_s = float(os.environ.get("HYPERLOOM_MN_KILL_WAIT_S", "120") or 120)
+    kill_wait_s = 120.0
     try:
         pid = int(pid_file.read_text(encoding="utf-8").strip())
     except (ValueError, OSError):
@@ -402,7 +402,7 @@ def _start_gpu_sampler(out_csv: Path, pid_file: Path) -> None:
     ``out_csv`` on shared FS for the client to harvest."""
     import shutil
 
-    interval = max(1, int(os.environ.get("HYPERLOOM_MN_GPU_SAMPLE_INTERVAL_S", "5") or "5"))
+    interval = 5
     rocm = shutil.which("rocm-smi") or "/opt/rocm/bin/rocm-smi"
     if not Path(rocm).exists():
         _log("rocm-smi not found; skipping GPU sampler")

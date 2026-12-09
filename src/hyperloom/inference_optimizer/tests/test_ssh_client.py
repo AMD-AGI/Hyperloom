@@ -103,12 +103,13 @@ def test_ssh_run_script_base64_wraps_and_prepends_env(monkeypatch, known_hosts, 
     assert "python3" in remote_cmd and "--flag v" in remote_cmd
 
 
-def test_ssh_run_script_rejects_invalid_env_key(monkeypatch, known_hosts):
+@pytest.mark.parametrize("name", ["BAD KEY", "LD_PRELOAD", "ANTHROPIC_API_KEY"])
+def test_ssh_run_script_rejects_a_disallowed_env_key(monkeypatch, known_hosts, name):
     monkeypatch.setattr(ssh_client.subprocess, "run", lambda *a, **kw: _FakeCompleted(0))
     with pytest.raises(ValueError, match="disallowed SSH forward env keys"):
         ssh_client.ssh_run_script(
             ssh_client.SshTarget("h", "/k", known_hosts),
-            ssh_client.RemoteScript("x=1", "python3", "", env={"BAD KEY": "1"}),
+            ssh_client.RemoteScript("x=1", "python3", "", env={name: "1"}),
         )
 
 

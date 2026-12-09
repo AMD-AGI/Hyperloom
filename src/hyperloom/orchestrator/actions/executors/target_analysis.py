@@ -9,7 +9,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from hyperloom_common.env import env_int, env_str
+from hyperloom_common.env import env_str
 from hyperloom.inference_optimizer.baseline_comparison.target_analyzer import (
     analyze,
     clear_competitor_target,
@@ -43,9 +43,9 @@ class TargetAnalysisExecutor:
         session_dir = Path(ctx.extra["session_dir"])
         compare_against_gpu = str(params.get("compare_against_gpu") or self.compare_against_gpu or "").strip()
         framework = str(params.get("framework") or getattr(state, "framework", "") or env_str("FRAMEWORK"))
-        precision = str(params.get("precision") or env_str("PRECISION") or getattr(state, "precision", ""))
-        isl = int(params.get("isl") or env_int("ISL", 0))
-        osl = int(params.get("osl") or env_int("OSL", 0))
+        precision = str(params.get("precision") or getattr(state, "precision", ""))
+        isl = int(params.get("isl") or getattr(state, "isl", 0))
+        osl = int(params.get("osl") or getattr(state, "osl", 0))
 
         try:
             summary = analyze(

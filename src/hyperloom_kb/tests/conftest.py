@@ -5,31 +5,30 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 
 import pytest
 
-from hyperloom_kb.database import Database
-from hyperloom_kb.tests.database_fixtures import database_url, new_database, postgres_conninfo
+from hyperloom_kb.database import SQLITE_FILE, Database
 
-_factory: list[Callable[[], Database]] = []
+_factories: list[pytest.TempPathFactory] = []
 
 
 def fresh_database() -> Database:
-    """A new database for the running test, closed and dropped when it ends."""
+    """A new database for the running test, in a directory of its own that pytest removes."""
 
-    if not _factory:
+    if not _factories:
         raise RuntimeError("fresh_database() serves only a running test of hyperloom_kb")
-    return _factory[-1]()
+    return Database(_factories[-1].mktemp("kb-database") / SQLITE_FILE)
 
 
 @pytest.fixture(autouse=True)
-def _fresh_databases(new_database: Callable[[], Database]) -> Iterator[None]:
-    _factory.append(new_database)
+def _fresh_databases(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    _factories.append(tmp_path_factory)
     try:
         yield
     finally:
-        _factory.pop()
+        _factories.pop()
 
 
-__all__ = ["database_url", "fresh_database", "new_database", "postgres_conninfo"]
+__all__ = ["fresh_database"]

@@ -168,13 +168,9 @@ def add_pd_topology_arguments(opt: argparse.ArgumentParser) -> None:
         "--pd-mode",
         choices=("aggregated", "disaggregated"),
         default="aggregated",
-        help="Prefill-Decode disaggregation mode. ALWAYS defaults to "
-        "`aggregated` regardless of any inherited $PD_MODE env, so "
-        "PD only turns on when the agent explicitly passes "
-        "`--pd-mode disaggregated` (driven by the prompt's "
-        "Environment block having a PD_MODE=disaggregated line). "
-        "Stale env from a previous restart cannot accidentally "
-        "re-enable PD.",
+        help="Prefill-Decode disaggregation mode (default `aggregated`). "
+        "The --pd-* flags are recorded in the session's multi-node state "
+        "when the cluster is adopted; a resume takes the recorded ones.",
     )
     opt.add_argument(
         "--pd-prefill-nodes",
@@ -383,7 +379,7 @@ def add_run_mode_arguments(opt: argparse.ArgumentParser) -> None:
         type=str,
         default=None,
         help="Write a JSON file with the launched session's pid, "
-        "session_dir, session_id, run_log, manifest path, gpu_type, "
+        "session_dir, session_id, manifest path, gpu_type, "
         "framework and model. Launcher scripts can ``jq -r .pid`` / "
         "``jq -r .session_dir`` instead of grepping stdout or "
         "pgrep'ing. Always emitted alongside the ``HYPERLOOM_LAUNCH "

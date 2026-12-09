@@ -7,7 +7,7 @@ multi-branch specialist alike.
 The method is the same for every such server: a time budget of one decode step from the timing lines of a measured
 round's log, which the specialist is handed since a sandbox shows it no log, then the levers the launch does not use
 yet (an option of the server, an auxiliary model file, a source change in the GPU
-backend), each bounded by the share of the step it touches and stated with what would prove it wrong. The text names no
+backend) and how the host work between GPU launches is cut, each bounded by the share of the step it touches and stated with what would prove it wrong. The text names no
 server: where a server's options are defined, the flag that names its auxiliary model, the words of its timing lines
 and the host side of its decode loop are the rule pack's, by component, and so are the files of its GPU kernels.
 
@@ -49,16 +49,24 @@ prints those the server takes). {whole_list} For each option \
 that moves work off the part of the step your budget shows largest, or removes it, read the path it switches on \
 ({host_loop}) and make it a candidate: it is a code path this session has not measured, not a value in the settings \
 sweep, and it costs no build. No option is ruled out by a label in its help text: each is judged by the measurement \
-and the accuracy gate.
+and the accuracy gate. For a numeric option the launch already sets, measure the nearest value on each side of the \
+launch's value before you call the launch's value best: one distant value says nothing about its neighbours.
 (b) An auxiliary model file. {aux_model_flag} names the draft model or speculative head. List the directory of every \
 model file the launch names, following symlinks, for other builds of that file. \
 The served model's weights stay as the session has them; a draft the target verifies is not those weights, so which \
 of the files already there drafts is a launch choice, decided by the acceptance on the "{speculative_stats}" line and \
-the accuracy gate. Its ceiling is the drafts' share of the step.
-(c) A source change in the GPU backend{kernel_dirs}: a launch constant fixed per architecture \
+the accuracy gate. Make each other build a candidate as the launch's auxiliary model, then measure again, on the \
+file that won, the settings that depend on it: the best settings move with the file. Its ceiling is the drafts' share \
+of the step.
+(c) A source change in the GPU backend{kernel_dirs}: a launch constant or branch fixed per architecture \
 that was chosen for another shape or card than this workload's, or two kernels \
-that can be one (a small kernel feeding a larger one, two kernels reading the same input). Its ceiling is the part of \
+that can be one (a small kernel feeding a larger one, two kernels reading the same input). Read how each kernel that \
+this model's weight format takes is launched for this card's architecture, and measure the alternatives of such a \
+constant or branch as a source change with a one-time log line on the path. Its ceiling is the part of \
 those kernels' share that lies above their bandwidth bound.
+Host work between GPU launches: read the host side of the decode loop, put one-time timing log lines around its \
+stages in a candidate, and remove or move the largest: first with an option the server already has for that stage, \
+else with a source change.
 Order candidates by expected gain, the share touched times the part of it the lever removes; at equal gain a launch \
 change goes before a build. With each one state the budget line it acts on, the gain you expect and its upper bound, \
 and the observation that would prove it wrong (the timing line that must move, the acceptance that must hold), so a \

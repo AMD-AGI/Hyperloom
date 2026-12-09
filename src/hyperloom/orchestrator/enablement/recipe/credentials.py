@@ -18,7 +18,8 @@ from typing import Any, Iterable, Mapping
 from urllib.parse import urlsplit
 
 from hyperloom.common.url_userinfo import CREDENTIALED_URL_RE, VCS_SCHEME_PREFIXES
-from hyperloom.common.env_safety import is_secret_shaped_env_name, redact_secret_values
+from hyperloom.common.env_safety import redact_secret_values
+from hyperloom_common.credential_names import is_credential_env_name
 
 #: Installer families the setup allowlist admits, keyed by the token that
 #: introduces the command. Only the ``pip`` family is covered by the KEEP-time
@@ -255,7 +256,7 @@ def classify_credential_class(cmd: str) -> str | None:
     found under are never recorded.
     """
     assignments, tokens = split_env_assignments(cmd)
-    if any(is_secret_shaped_env_name(name) for name, _option, _value in assignment_pairs(assignments)):
+    if any(is_credential_env_name(name) for name, _option, _value in assignment_pairs(assignments)):
         return "env_assignment"
     family = installer_class(cmd)
     pairs = [(option, value) for _name, option, value in assignment_pairs(assignments)]

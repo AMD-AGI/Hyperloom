@@ -3,12 +3,12 @@
 
 """Shared workload-env materialization (single source of truth).
 
-This module is the single source of truth for rendering a point YAML with the
-user's actual process-env workload contract, so the baseline and grid-runner
-paths render identical YAML:
+This module is the single source of truth for rendering a point YAML at the
+session's workload shape, so the baseline and grid-runner paths render
+identical YAML:
 
-* :func:`materialize_config_with_envs` — write a per-run YAML honoring process
-  env (+ optional caller overrides).
+* :func:`materialize_config_with_envs` — write a per-run YAML at that shape
+  (+ optional caller overrides).
 * :func:`default_baseline_config` — pick the shipped YAML by ``$FRAMEWORK``.
 
 Used by ``baseline.py`` (materializes once, surfaces the path) and the
@@ -31,19 +31,19 @@ import yaml
 from hyperloom.common.benchmark_config import BenchmarkPoint, read_benchmark_point
 from hyperloom.common.outside_facts import ENV_EVAL_LIMIT, ENV_EVAL_TASKS, ENV_EVAL_TOKENIZED_REQUESTS
 from hyperloom.common.agentx_workload import is_agentx_client_key, is_agentx_client_script
-from hyperloom.common.visible_devices import mask_tokens
+from hyperloom_common.visible_devices import mask_tokens
 from hyperloom.common.session_files import shared_options
 from hyperloom_common.coerce import to_str_list
 from hyperloom_common.io import atomic_write_text
 from inference_suite.argv import sglang_graph_disabled
 from hyperloom_common import gpu_card
-from hyperloom.common.perf_metric import DATASET_PATH_ENV, agentx_enabled
+from hyperloom.common.perf_metric import DATASET_PATH_ENV, is_agentx_mode
 from hyperloom.common.env_safety import (
-    BENCHMARK_SECRET_ENV_NAMES,
     BLOCKED_EXTERNAL_ENV_NAMES,
     filter_untrusted_env_mapping,
     is_allowed_variant_env_key,
 )
+from hyperloom_common.credential_names import CONTROL_PLANE_CREDENTIAL_ENV_NAMES
 from hyperloom.common.workload_defaults import (
     DEFAULT_CONC,
     DEFAULT_ISL,
@@ -67,6 +67,7 @@ from hyperloom.inference_optimizer import framework_registry
 from hyperloom.inference_optimizer.framework_registry import server_args_env_name
 from hyperloom.orchestrator.state.base_launch import ServerBase, session_cards, session_server_base
 from hyperloom.orchestrator.state.failure_evidence import YAML_BUILD_ERROR
+from hyperloom.orchestrator.state.shared_state import SharedState
 from ..gpu._gpu_pin import pin_rocr_visible_devices
 from ..serving._server_argv import (
     NO_TRUST_REMOTE_CODE_FLAGS,
@@ -109,29 +110,10 @@ def without_dead_cuda_graph_profile(tokens: list[str]) -> list[str]:
     return [token for token in tokens if token != _SGLANG_PROFILE_CUDA_GRAPH_FLAG]
 
 
-# Quality-reference env names, in resolution order. Every scriptable workload
-# needs this gate, so the contract is the framework-neutral ``HYPERLOOM_`` pair.
-# The ``XDIT_`` pair predates ``--framework custom`` and is still both read and
-# written because operator bench scripts live outside this repo and cannot be
-# renamed in lockstep; drop it once those scripts have moved over.
-QUALITY_REF_ENVS = ("HYPERLOOM_QUALITY_REF", "XDIT_QUALITY_REF")
-QUALITY_REF_WRITE_ENVS = ("HYPERLOOM_QUALITY_REF_WRITE", "XDIT_QUALITY_REF_WRITE")
-
-
-def _first_env(names: tuple[str, ...]) -> str:
-    """Return the first non-empty stripped value among ``names`` in ``os.environ``.
-
-    Args:
-        names (tuple[str, ...]): Env var names in resolution order.
-
-    Returns:
-        str: The first non-empty value, or ``""`` when none is set.
-    """
-    for name in names:
-        value = os.environ.get(name, "").strip()
-        if value:
-            return value
-    return ""
+# The scriptable quality gate's reference artifact: the baseline writes it via
+# the ``_WRITE`` name, every later candidate compares against the other.
+QUALITY_REF_ENV = "HYPERLOOM_QUALITY_REF"
+QUALITY_REF_WRITE_ENV = "HYPERLOOM_QUALITY_REF_WRITE"
 
 
 def _model_requires_remote_code(model_path: str | None) -> bool:
@@ -217,22 +199,8 @@ class PromptDatasetError(ValueError):
     error_class = YAML_BUILD_ERROR
 
 
-def _coerce_workload_int_env(env_key: str, raw: str) -> int:
-    """Coerce workload env values, accepting ``CONC`` comma ladders."""
-    text = str(raw or "").strip()
-    if env_key == "CONC" and "," in text:
-        values = [int(tok.strip()) for tok in text.split(",") if tok.strip()]
-        if not values or any(v <= 0 for v in values):
-            raise ValueError(f"{env_key}={raw!r} must contain positive integers")
-        return values[0]
-    value = int(text)
-    if value <= 0:
-        raise ValueError(f"{env_key}={raw!r} must be positive")
-    return value
-
-
 def default_baseline_config() -> Path:
-    """Resolve the shipped point YAML for ``$FRAMEWORK``, or for the default framework when it is unset.
+    """Resolve the shipped point YAML for the session's framework (``$FRAMEWORK``).
 
     Resolved at call time so ``$INFERENCE_OPTIMIZER_ASSET_ROOT`` is honoured.
 
@@ -244,8 +212,12 @@ def default_baseline_config() -> Path:
     source = benchmark_config_path()
     if source is not None:
         return source
-    fw = os.environ.get("FRAMEWORK") or framework_registry.DEFAULT_FRAMEWORK
-    return asset_root() / "assets" / "configs" / framework_registry.shipped_config_name("baseline", fw)
+    return (
+        asset_root()
+        / "assets"
+        / "configs"
+        / framework_registry.shipped_config_name("baseline", framework_registry.session_framework())
+    )
 
 
 def _finalize_framework_server_args(bench: dict[str, Any], window: _RequestWindow) -> None:
@@ -269,7 +241,7 @@ def _finalize_framework_server_args(bench: dict[str, Any], window: _RequestWindo
         resolved_server_args,
         bench.get("framework"),
         bench.get("model"),
-        WorkloadTokenWindow(window.isl, window.osl, envs.get("MAX_MODEL_LEN") or os.environ.get("MAX_MODEL_LEN")),
+        WorkloadTokenWindow(window.isl, window.osl, envs.get("MAX_MODEL_LEN")),
     )
     resolved_server_args = inject_sglang_watchdog_timeout(
         resolved_server_args,
@@ -314,12 +286,11 @@ class _RequestWindow(NamedTuple):
     xdit_profiler_args: tuple[str, ...] = ()
 
 
-def _pin_benchmark_target(bench: dict[str, Any], target: BenchmarkTarget) -> None:
+def _pin_benchmark_target(bench: dict[str, Any], target: BenchmarkTarget, shape: WorkloadShape) -> None:
     if target.model_path:
         bench["model"] = str(target.model_path)
-    precision = os.environ.get("PRECISION", "").strip()
-    if precision:
-        bench["precision"] = precision
+    if shape.precision:
+        bench["precision"] = shape.precision
     if target.benchmark_script:
         bench["benchmark_script"] = str(target.benchmark_script)
     effective_inferencex_path = os.environ.get("INFERENCEX_PATH", "").strip()
@@ -347,16 +318,21 @@ def _refuse_framework_script_mismatch(bench: dict[str, Any]) -> None:
             )
 
 
-def _pin_workload_shape_envs(envs: dict[str, Any], *, in_session: bool) -> None:
-    for env_key in ("CONC", "ISL", "OSL", "MAX_MODEL_LEN", "TP", "EP", "PORT"):
-        val = os.environ.get(env_key, "").strip()
-        if val:
-            envs[env_key] = _coerce_workload_int_env(env_key, val)
-    # RANDOM_RANGE_RATIO is a float feeding the steady-state formulas below; do
-    # NOT coerce to int.
-    r_env = os.environ.get("RANDOM_RANGE_RATIO", "").strip()
-    if r_env:
-        envs["RANDOM_RANGE_RATIO"] = float(r_env)
+def _pin_workload_shape_envs(envs: dict[str, Any], shape: WorkloadShape, *, in_session: bool) -> None:
+    for env_key, value in (
+        ("CONC", shape.conc),
+        ("ISL", shape.isl),
+        ("OSL", shape.osl),
+        ("MAX_MODEL_LEN", shape.max_model_len),
+        ("TP", shape.tp),
+        ("EP", shape.ep),
+    ):
+        if value > 0:
+            envs[env_key] = value
+    # A float feeding the steady-state formulas below, which run before the pins are merged into ``envs``.
+    ratio = str(_operator_extra_env().get("RANDOM_RANGE_RATIO", "")).strip()
+    if ratio:
+        envs["RANDOM_RANGE_RATIO"] = float(ratio)
     dataset = os.environ.get(DATASET_PATH_ENV, "").strip()
     if dataset:
         envs[DATASET_PATH_ENV] = dataset
@@ -419,7 +395,7 @@ def _sent_dataset(bench: Mapping[str, Any]) -> str:
     return str(bench["envs"].get(DATASET_PATH_ENV) or "").strip()
 
 
-def _shape_request_window(bench: dict[str, Any]) -> _RequestWindow:
+def _shape_request_window(bench: dict[str, Any], profile_osl: int) -> _RequestWindow:
     from hyperloom.inference_optimizer import framework_registry
 
     envs = bench["envs"]
@@ -452,7 +428,7 @@ def _shape_request_window(bench: dict[str, Any]) -> _RequestWindow:
     if is_profile and serves_requests:
         from .._profile_setup import prepare_profile
 
-        outcome = prepare_profile(bench, envs)
+        outcome = prepare_profile(bench, envs, profile_osl=profile_osl)
         osl_val = int(envs["OSL"])
         profile_num_prompts = outcome.num_prompts
         vllm_flags = outcome.vllm_flags
@@ -577,19 +553,18 @@ def _publish_scriptable_wiring(bench: dict[str, Any], window: _RequestWindow, op
     # ``$INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR``) so baseline + variants
     # resolve the same file.
     if not window.serves_requests:
-        _qref = options.quality_ref or _first_env(QUALITY_REF_ENVS)
+        _qref = options.quality_ref or os.environ.get(QUALITY_REF_ENV, "").strip()
         if not _qref:
             _qref = str(session_dir() / "storage" / "quality_ref" / "baseline.png")
         if window.profiling:
             _ref_compare, _ref_write = "", ""
         elif options.establish_quality_ref:
-            _ref_compare, _ref_write = "", (options.quality_ref or _first_env(QUALITY_REF_WRITE_ENVS) or _qref)
+            _write = options.quality_ref or os.environ.get(QUALITY_REF_WRITE_ENV, "").strip()
+            _ref_compare, _ref_write = "", _write or _qref
         else:
             _ref_compare, _ref_write = _qref, ""
-        for _name in QUALITY_REF_ENVS:
-            envs[_name] = _ref_compare
-        for _name in QUALITY_REF_WRITE_ENVS:
-            envs[_name] = _ref_write
+        envs[QUALITY_REF_ENV] = _ref_compare
+        envs[QUALITY_REF_WRITE_ENV] = _ref_write
     # These three are read by the xDiT runner and by nothing else, so they are
     # keyed on the framework rather than on scriptability: an operator-supplied
     # ``custom`` workload must not have its baseline altered by settings it
@@ -724,9 +699,9 @@ def _pin_accuracy_eval_envs(envs: dict[str, Any]) -> None:
     # sglang server directly, which accepts token-id prompts).
     _eval_tok_env = os.environ.get(ENV_EVAL_TOKENIZED_REQUESTS, "").strip()
     if not _eval_tok_env:
-        from .._multi_node_env import resolve_kb_topology
+        from .._multi_node_env import launched_pd_mode
 
-        if str(resolve_kb_topology().pd_mode or "").lower() == "disaggregated":
+        if launched_pd_mode() == "disaggregated":
             _eval_tok_env = "false"
     if _eval_tok_env and ENV_EVAL_TOKENIZED_REQUESTS not in envs:
         envs[ENV_EVAL_TOKENIZED_REQUESTS] = _eval_tok_env
@@ -828,7 +803,7 @@ def _drop_benchmark_credentials(envs: dict[str, Any]) -> None:
     # The rendered YAML is persisted, so credentials must not reach it.
     filtered_envs, dropped_credentials = filter_untrusted_env_mapping(
         envs,
-        allow_predicate=lambda key: key not in BENCHMARK_SECRET_ENV_NAMES,
+        allow_predicate=lambda key: key not in CONTROL_PLANE_CREDENTIAL_ENV_NAMES,
     )
     if dropped_credentials:
         log.warning(
@@ -859,23 +834,56 @@ class BenchmarkTarget:
 
 
 @dataclass(frozen=True)
+class WorkloadShape:
+    """The topology and request shape a rendered point runs at; a zero or empty field keeps the point's own value."""
+
+    tp: int = 0
+    ep: int = 0
+    conc: int = 0
+    isl: int = 0
+    osl: int = 0
+    max_model_len: int = 0
+    precision: str = ""
+    #: The output length a profile point runs at instead of its OSL; 0 lets the profile size it.
+    profile_osl: int = 0
+    benchmark_mode: str = ""
+
+    @classmethod
+    def of_session(cls, session: Path) -> WorkloadShape:
+        """The shape the session at ``session`` recorded."""
+        state = SharedState.load_or_init(session)
+        return cls(
+            state.tp,
+            state.ep,
+            state.conc,
+            state.isl,
+            state.osl,
+            state.max_model_len,
+            state.precision,
+            state.profile_osl,
+            state.benchmark_mode,
+        )
+
+
+@dataclass(frozen=True)
 class MaterializeOptions:
     """Per-run choices for a materialized config beyond its launch layer and target.
 
-    ``server_base`` is the frozen base a launch is seeded with; ``None`` reads the current session's, and a
-    renderer outside a session (the multibranch toolbox) names its own and reads no session state, whose directory is
-    then the workspace root and its ``state.json`` another run's: its point runs on that base, on its TP's cards.
-    ``quality_ref`` is the image a scriptable point's quality gate compares with, or writes when it establishes it;
-    ``None`` reads it from the process environment, else derives it below the current session's directory.
+    ``server_base`` is the frozen base a launch is seeded with and ``shape`` the shape it runs at; ``None`` reads the
+    current session's, and a renderer outside a session (the multibranch toolbox) names its own and reads no session
+    state, whose directory is then the workspace root and its ``state.json`` another run's: its point runs on that
+    base, on its TP's cards. ``quality_ref`` is the image a scriptable point's quality gate compares with, or writes
+    when it establishes it; ``None`` reads it from the process environment, else derives it below the current
+    session's directory.
     """
 
     out_name: str = "baseline_config.with_envs.yaml"
     establish_quality_ref: bool = False
     quality_ref: str | None = None
     flydsl_source_dirs: bool = False
-    agentx_mode: bool | None = None
     grading: Mapping[str, Any] | None = None
     server_base: ServerBase | None = None
+    shape: WorkloadShape | None = None
 
 
 def prepare_grid_benchmark_config(
@@ -972,8 +980,9 @@ def materialize_config_with_envs(
 ) -> Path:
     """Render a per-run point YAML with caller-provided overrides.
 
-    The process env wins over the YAML defaults, except a point's own ``ROCR_VISIBLE_DEVICES``
-    (see :func:`pin_rocr_visible_devices`), and the body is the order the phases run
+    The shape (``options.shape``, else the session's) wins over the YAML defaults, a point's own
+    ``ROCR_VISIBLE_DEVICES`` over the process's (see :func:`pin_rocr_visible_devices`), and the body is the order the
+    phases run
     in: what the run launches, the request shape it serves, the server arguments composed
     from every source, the per-framework and per-model envs, and the caller's own removals.
 
@@ -990,8 +999,9 @@ def materialize_config_with_envs(
     with config_path.open(encoding="utf-8") as f:
         cfg = yaml.safe_load(f) or {}
     bench = cfg.setdefault("benchmark", {})
-    _pin_benchmark_target(bench, target)
-    agentx_run = agentx_enabled() if options.agentx_mode is None else options.agentx_mode
+    shape = WorkloadShape.of_session(session_dir()) if options.shape is None else options.shape
+    _pin_benchmark_target(bench, target, shape)
+    agentx_run = is_agentx_mode(shape.benchmark_mode)
     envs = bench["envs"] = {k: v for k, v in (bench.get("envs") or {}).items() if agentx_run or k != "RUN_EVAL"}
     runtime_path = os.environ.get("PATH", "").strip()
     if "PATH" in envs and runtime_path:
@@ -999,11 +1009,11 @@ def materialize_config_with_envs(
     apply_scriptable_runtime_defaults(
         bench, envs, gpu_type=target.gpu_type, explicit_benchmark_script=bool(target.benchmark_script)
     )
+    _pin_workload_shape_envs(envs, shape, in_session=options.server_base is None)
     apply_agentx_switch(bench, target.model_path, active=agentx_run, grading=options.grading)
     _refuse_framework_script_mismatch(bench)
-    _pin_workload_shape_envs(envs, in_session=options.server_base is None)
     framework_env = server_args_env_name(bench.get("framework"))
-    window = _shape_request_window(bench)
+    window = _shape_request_window(bench, shape.profile_osl)
     _seed_base_launch(
         bench, framework_env, session_server_base() if options.server_base is None else options.server_base
     )

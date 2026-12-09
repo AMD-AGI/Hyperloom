@@ -171,14 +171,19 @@ def test_a_discarded_warmup_round_of_a_dataset_point_sends_random_prompts(
     assert (config.fixed.dataset and config.fixed.dataset.path) == dataset
 
 
-@pytest.mark.parametrize(("session_mask", "gpus"), [("4,5,6,7", (4, 5)), (None, (0, 1))])
+@pytest.mark.parametrize(
+    ("session_mask", "hip_mask", "gpus"),
+    [("4,5,6,7", None, (4, 5)), (None, None, (0, 1)), ("4,5,6,7", "2,3", (6, 7))],
+)
 def test_a_point_without_a_gpu_mask_runs_on_the_first_cards_of_the_sessions_mask(
-    session, tmp_path, monkeypatch, session_mask, gpus
+    session, tmp_path, monkeypatch, session_mask, hip_mask, gpus
 ) -> None:
-    if session_mask is None:
-        monkeypatch.delenv("ROCR_VISIBLE_DEVICES", raising=False)
-    else:
-        monkeypatch.setenv("ROCR_VISIBLE_DEVICES", session_mask)
+    for name, mask in (("ROCR_VISIBLE_DEVICES", session_mask), ("HIP_VISIBLE_DEVICES", hip_mask)):
+        if mask is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, mask)
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
     rounds = _rounds()
     monkeypatch.setattr(suite_rounds, "run_round", rounds.run_round)
     request = _maskless_round(tmp_path / "slot" / "point.yaml")

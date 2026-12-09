@@ -35,8 +35,10 @@ local recipe KB under:
 $USER_DATA_PATH/knowledge
 ```
 
-If `USER_DATA_PATH` is unset, the default is
-`~/.cache/hyperloom/knowledge`.
+`hyperloom optimize` exports the workspace it defaults to when `USER_DATA_PATH`
+is unset, so its runs use `<that workspace>/knowledge`. Elsewhere, an unset or
+blank `USER_DATA_PATH` means `$XDG_CACHE_HOME/hyperloom/knowledge` (an absolute
+`XDG_CACHE_HOME`), else `~/.cache/hyperloom/knowledge`.
 
 To choose an explicit local path:
 
@@ -57,7 +59,8 @@ python3 -m hyperloom optimize --degraded-kb ...
 Local/default mode uses this resolver order:
 
 1. `KNOWLEDGE_LOCAL_ROOT` when set
-2. `$USER_DATA_PATH/knowledge`, otherwise `~/.cache/hyperloom/knowledge`
+2. `$USER_DATA_PATH/knowledge`, otherwise `$XDG_CACHE_HOME/hyperloom/knowledge`
+   or `~/.cache/hyperloom/knowledge`
 
 The store uses a nested on-disk layout keyed by recipe canonical-id components.
 Treat the directory as Hyperloom-owned; use the CLI/runtime APIs rather than

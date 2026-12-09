@@ -8,7 +8,6 @@ from __future__ import annotations
 import asyncio
 import functools
 import logging
-import os
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -16,6 +15,7 @@ from typing import Any, Awaitable, Callable
 
 from hyperloom.common.provenance import detect_kineto_backend
 from hyperloom_common.timeutil import now_iso
+from hyperloom.inference_optimizer.framework_registry import session_framework
 from ...phases.machine_state import LifecycleMark, record_lifecycle_event
 from ...loop.sub_agent_runner import RunnerContext
 from ...state.analysis_failures import remember_roofline_failure
@@ -248,29 +248,6 @@ class _AnalysedProfile:
 
 
 @dataclass(frozen=True)
-class _ProfileArm:
-    """The configuration every profile attempt of one action runs under.
-
-    Fixed for the whole action: roofline profiles the arm it was handed. Re-booting eager after a capture crash would
-    produce a trace of a configuration nobody asked to measure, and choosing a configuration is enablement's job.
-    ``HYPERLOOM_PROFILE_DISABLE_CUDA_GRAPH`` stays as an operator override, read once per action.
-    """
-
-    framework: str
-    env_disable_cuda_graph: str
-
-    @classmethod
-    def resolve(cls, framework: str) -> _ProfileArm:
-        """Read the operator override for an action profiling ``framework``."""
-        return cls(framework, os.environ.get("HYPERLOOM_PROFILE_DISABLE_CUDA_GRAPH", "").strip())
-
-    @property
-    def disable_cuda_graph(self) -> bool:
-        """bool: Whether the override turns graph capture off."""
-        return self.env_disable_cuda_graph.lower() in {"1", "true", "yes", "on"}
-
-
-@dataclass(frozen=True)
 class _Unusable:
     """Why the profile cannot be carried forward."""
 
@@ -352,7 +329,6 @@ async def _end_profile_run(
     recorder: Any,
     run_index: int,
     session_dir: Path,
-    arm: _ProfileArm,
     end: _RunEnd,
 ) -> None:
     """Row one profile attempt with the process state it left behind."""
@@ -362,7 +338,6 @@ async def _end_profile_run(
         run_index,
         ProfileRunOutcome(
             status=end.status,
-            disable_cuda_graph=arm.disable_cuda_graph,
             profile_result=end.result,
             failure=end.failure,
             # Probed on every attempt, not only the failed ones: the run this is meant to catch is the one that reports
@@ -376,7 +351,6 @@ async def _adopt_profile(
     recorder: Any,
     run_index: int,
     session_dir: Path,
-    arm: _ProfileArm,
     profiled: _ProfileOutcome,
 ) -> _ProfileOutcome:
     """Row the profile whose trace the action carries forward, and adopt it."""
@@ -389,7 +363,7 @@ async def _adopt_profile(
             profiled.trace_path,
         )
     status = "recovered" if recovered else "succeeded"
-    await _end_profile_run(recorder, run_index, session_dir, arm, _RunEnd(status, result))
+    await _end_profile_run(recorder, run_index, session_dir, _RunEnd(status, result))
     if recorder is not None:
         recorder.adopt_profile_run(run_index=run_index, profile_result=result, recovered=recovered, params=params)
     return profiled
@@ -399,7 +373,7 @@ async def _fail_on_capture(
     recorder: Any,
     task: Any,
     session_dir: Path,
-    arm: _ProfileArm,
+    framework: str,
     unusable: _Unusable,
 ) -> dict[str, Any] | None:
     """Fail on a classified cuda-graph capture failure, leaving its evidence on disk; ``None`` when there is none.
@@ -411,10 +385,8 @@ async def _fail_on_capture(
     """
     from .benchmark_run.bringup import _classify_cuda_graph_capture_failure
 
-    # With capture already off, a marker in the log tail says nothing about this run -- the tail can span an earlier
-    # boot -- and "does not re-profile with graph capture disabled" would be nonsense to read on such a run.
     sources = unusable.evidence
-    if arm.disable_cuda_graph or not sources:
+    if not sources:
         return None
     category, marker = _classify_cuda_graph_capture_failure(*sources.values())
     if not category:
@@ -429,9 +401,7 @@ async def _fail_on_capture(
             "task_id": task_id,
             "recorded_at_iso": _now_iso(),
             "config": {
-                "framework": arm.framework,
-                "disable_cuda_graph": arm.disable_cuda_graph,
-                "env_disable_cuda_graph": arm.env_disable_cuda_graph,
+                "framework": framework,
                 "extra_server_args": params.get("extra_server_args"),
                 "workload": {k: params.get(k) for k in _CAPTURE_DIAGNOSIS_WORKLOAD_KEYS if k in params},
             },
@@ -620,12 +590,12 @@ class RooflineExecutor:
         session_dir = Path(ctx.extra["session_dir"])
         started = time.monotonic()
         self._record_lifecycle(session_dir, status="START", detail="auto-roofline: profile + trace digest")
-        arm = _ProfileArm.resolve(self._resolve_framework(ctx))
+        framework = self._resolve_framework(ctx)
         if recorder is not None:
             recorder.begin()
         await _preflight(recorder, session_dir)
 
-        profiled = await self._profile_until_usable(ctx, recorder, arm)
+        profiled = await self._profile_until_usable(ctx, recorder, framework)
         if not isinstance(profiled, _ProfileOutcome):
             return profiled
         self._record_profile_findings(profiled)
@@ -656,7 +626,7 @@ class RooflineExecutor:
         )
 
     async def _profile_until_usable(
-        self, ctx: RunnerContext, recorder: Any, arm: _ProfileArm
+        self, ctx: RunnerContext, recorder: Any, framework: str
     ) -> _ProfileOutcome | dict[str, Any]:
         """Profile once and adopt its trace, or return the failure result.
 
@@ -666,7 +636,7 @@ class RooflineExecutor:
 
         session_dir = Path(ctx.extra["session_dir"])
         run = recorder.begin_profile_run(attempt_reason=PROFILE_ATTEMPT_INITIAL) if recorder is not None else 0
-        profile_ctx = self._wrap_profile_ctx(ctx, disable_cuda_graph=arm.disable_cuda_graph, framework=arm.framework)
+        profile_ctx = self._wrap_profile_ctx(ctx)
         returned: Any = None
         try:
             returned = await _reported("profile", lambda: profile_executor(profile_ctx))
@@ -677,13 +647,13 @@ class RooflineExecutor:
             unusable = _classify_profile(returned)
         if unusable is None:
             return await _adopt_profile(
-                recorder, run, session_dir, arm, _ProfileOutcome.of(returned, dict(profile_ctx.task.params or {}))
+                recorder, run, session_dir, _ProfileOutcome.of(returned, dict(profile_ctx.task.params or {}))
             )
         log.warning("roofline profile failed (%s): %s", unusable.error_class, unusable.message)
         if unusable.error_class == PROFILE_TRACE_NOT_SHARED and not self.shared_state.gpu_trace_unsupported_reason:
             self.shared_state.gpu_trace_unsupported_reason = unusable.message
-        await _end_profile_run(recorder, run, session_dir, arm, _RunEnd("failed", unusable.result, unusable.failure))
-        captured = await _fail_on_capture(recorder, ctx.task, session_dir, arm, unusable)
+        await _end_profile_run(recorder, run, session_dir, _RunEnd("failed", unusable.result, unusable.failure))
+        captured = await _fail_on_capture(recorder, ctx.task, session_dir, framework, unusable)
         if captured is not None:
             return captured
         return _fail(recorder, unusable.stage, unusable.message, returned)
@@ -852,40 +822,22 @@ class RooflineExecutor:
 
     # Helpers (instance methods so tests can subclass / monkeypatch)
     def _resolve_framework(self, ctx: RunnerContext) -> str:
-        """Resolve the active framework: task params > FRAMEWORK env > shared_state.framework."""
+        """Resolve the active framework: task params > shared_state.framework > the session's."""
         params = ctx.task.params or {}
-        fw = str(params.get("framework") or "").strip()
-        if fw:
-            return fw
-        fw = os.environ.get("FRAMEWORK", "").strip()
-        if fw:
-            return fw
-        return str(getattr(self.shared_state, "framework", "") or "").strip()
+        named = params.get("framework") or getattr(self.shared_state, "framework", "")
+        return str(named or "").strip() or session_framework()
 
     @staticmethod
-    def _wrap_profile_ctx(
-        parent_ctx: RunnerContext,
-        *,
-        disable_cuda_graph: bool = False,
-        framework: str = "",
-    ) -> RunnerContext:
+    def _wrap_profile_ctx(parent_ctx: RunnerContext) -> RunnerContext:
         """Construct a child RunnerContext for profile_executor."""
         from ...state.task_registry import Task
 
         parent_task = parent_ctx.task
-        params = dict(parent_task.params or {})
-        if disable_cuda_graph:
-            from .benchmark_run.bringup import _with_cuda_graph_disabled
-
-            params["base_extra_args"] = _with_cuda_graph_disabled(
-                str(params.get("base_extra_args") or ""),
-                framework or str(params.get("framework") or ""),
-            )
         sub_task = Task(
             task_id=f"{parent_task.task_id}-profile",
             kind="profile",
             state="running",
-            params=params,
+            params=dict(parent_task.params or {}),
             idempotency_key=f"{parent_task.idempotency_key}-profile",
             requires_lanes=list(parent_task.requires_lanes or []),
             lease_ttl_sec=parent_task.lease_ttl_sec,

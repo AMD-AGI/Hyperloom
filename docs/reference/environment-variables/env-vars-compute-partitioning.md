@@ -114,9 +114,9 @@ a measurement — a mode with six of eight reporting is unmeasured, not slow.
 
 It publishes the same `HYPERLOOM_PARTITION_*` variables as a session, so a
 benchmark entrypoint written against the table above works unchanged under
-either. It pins each process with `ROCR_VISIBLE_DEVICES` and removes any
-inherited `HIP_VISIBLE_DEVICES`, because two masks apply in sequence and the
-second indexes into the first.
+either. It pins each process with `ROCR_VISIBLE_DEVICES`, drops every
+inherited mask and sets `HIP_VISIBLE_DEVICES=0`, because two masks apply in
+sequence and the second indexes into the first.
 
 The privileged `amd-smi set` lives here and nowhere else. An operator-run script
 between benchmarks is a reasonable place for a card-wide mutation that evicts

@@ -11,7 +11,7 @@ from pathlib import Path
 
 from inference_suite.multinode import ssh_options
 
-from .env_safety import assert_forward_env_keys
+from hyperloom.common.env_safety import is_allowed_variant_env_key
 
 # Default sshd port baked into the image's mn-sshd-init.sh.
 DEFAULT_SSH_PORT = 2233
@@ -75,7 +75,8 @@ def ssh_run_script(target: SshTarget, script: RemoteScript, *, timeout: int = 60
     enc = base64.b64encode(script.text.encode("utf-8")).decode("ascii")
     env_prefix = ""
     if script.env:
-        assert_forward_env_keys(script.env)
+        if bad := sorted(name for name in script.env if not is_allowed_variant_env_key(name)):
+            raise ValueError(f"disallowed SSH forward env keys: {bad!r}")
         env_prefix = "".join(f"{k}={shlex.quote(str(v))} " for k, v in script.env.items())
     remote_path = shlex.quote(script.remote_path)
     remote_cmd = (

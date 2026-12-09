@@ -233,7 +233,7 @@ def _aiter_csrc_root() -> str:
 def _flydsl_reusable_roots() -> tuple[str, ...]:
     """Resolve FlyDSL checkout root(s) for moe_flydsl pseudo-ops.
 
-    ``$DSL2_ROOT`` / ``$FLYDSL_ROOT`` take precedence over the WekaFS default.
+    ``$FLYDSL_ROOT`` takes precedence over the WekaFS default.
     Uncached, so an env override applies without a process restart.
 
     Returns:

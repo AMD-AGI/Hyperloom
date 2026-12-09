@@ -166,7 +166,7 @@ class RoundContext:
             "model": str(self.target.model_path or ""),
             "framework": self.framework,
             "gpu": self.gpu.lower(),
-            "workload_signature": workload_signature(),
+            "workload_signature": workload_signature(self.state),
             "runtime": dict(sorted(self.runtime.items())),
             "benchmark": reuse.benchmark_identity(
                 self.point, volatile_roots=[str(self.output_root), str(self.session_dir or "")]
@@ -329,7 +329,7 @@ def _record_anchor(ctx: RoundContext, gv: GridVariant, result: Any, verdict: Ver
         return
     try:
         cfg = ctx.materialize(gv, verdict.stack, Path(ctx.output_root) / "_anchor_spec" / (gv.name or "variant"))
-        spec = bridge.spec_from_point(read_benchmark_point(Path(cfg)), ambient=False)
+        spec = bridge.spec_from_point(read_benchmark_point(Path(cfg)))
         spec.runtime, spec.gpu = ctx.runtime, ctx.gpu
         source = {"round_id": verdict.round_id, "variant": gv.name, "workspace": getattr(result, "workspace", None)}
         anchors.record_measured_anchor(spec, tpot_mean_ms=result.tpot_mean_ms, source=source)

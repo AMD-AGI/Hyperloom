@@ -52,3 +52,14 @@ that tells the optimizer a cluster is ready; the rest describe how to reach it.
 Infera external mode requires `HYPERLOOM_MN_EXT_SSH_KEY` plus at least one
 `*_IPS` list, or the run fails fast at startup. RayJob external mode ignores
 the SSH / IP vars and uses `HYPERLOOM_MN_EXT_HEAD_IP` for restarts.
+
+## Restart and health settings
+
+Each multi-node restart reads these. Its readiness waits and probe counts are
+fixed; a launch that uses aiter kernels waits 1800 s for the workers' `/health`
+unless `HYPERLOOM_MN_HEALTH_WAIT_S` is set.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `HYPERLOOM_MN_WORKER_WEDGE_FASTFAIL` | `1` (on) | `0` turns off both early failures (wedge and startup crash), so a pending worker waits out the full health timeout. |
+| `HYPERLOOM_MN_RESTART_RECLAIM_RETRY` | `1` (on) | When a restart fails, kill the remote inference processes to reclaim VRAM and retry once as a full restart; `0` fails at once. |

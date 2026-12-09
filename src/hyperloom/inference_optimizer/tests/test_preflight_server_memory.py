@@ -9,7 +9,6 @@ import asyncio
 import json
 import os
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import pytest
@@ -17,10 +16,11 @@ import pytest
 from hyperloom.inference_optimizer import cli
 from hyperloom.inference_optimizer.cli import launch_shape
 from hyperloom.common.model_paths import resolve_serving_model_path
-from hyperloom.inference_optimizer.cli import preflight
+from hyperloom.inference_optimizer.cli import preflight, session_resume
 from hyperloom.inference_optimizer.cli.bootstrap import parse_operator_extra_env
 from hyperloom.inference_optimizer.session.paths import ENV_CURRENT_SESSION_DIR
 from hyperloom.inference_optimizer.session.sbd_v6 import read_timeline_events
+from hyperloom.orchestrator.state.shared_state import SharedState
 
 
 class PreflightReachedCredentials(Exception):
@@ -34,7 +34,7 @@ def isolated_preflight(tmp_path, monkeypatch):
     monkeypatch.delenv("MAX_MODEL_LEN", raising=False)
     for name in ("_load_dotenv_fallback", "_load_kernel_agent_env_fallback", "_derive_runtime_paths"):
         monkeypatch.setattr(preflight, name, lambda: None)
-    monkeypatch.setattr(preflight, "_normalize_legacy_deepseek_env", dict)
+    monkeypatch.setattr(preflight, "_apply_gateway_model_defaults", dict)
     monkeypatch.setattr(preflight, "expand_custom_header_env_refs", lambda: None)
     monkeypatch.setattr(preflight, "_validate_credentials", Mock(side_effect=PreflightReachedCredentials))
     monkeypatch.setattr(
@@ -197,8 +197,8 @@ def test_resume_limit_inputs_match_restoration(tmp_path, monkeypatch, recorded_a
         effective = captured.call_args.args[0]
         pins = parse_operator_extra_env(args) or recorded_pins
         launch_shape._export_operator_launch_shape(server_args=args.server_args or recorded_args, extra_env=pins)
-        launch_shape._seed_env_from_resumed_state(SimpleNamespace(**state), pins)
-        assert str(effective.max_model_len) == os.environ["MAX_MODEL_LEN"]
+        session_resume._reexport_recorded_workload(SharedState.from_dict(state))
+        assert str(effective.max_model_len) == str(state["max_model_len"])
         assert effective.server_args == os.environ.get("INFERENCE_OPTIMIZER_SERVER_ARGS", "")
         assert captured.call_args.args[1] == resolve_serving_model_path(state["model_path"])
 

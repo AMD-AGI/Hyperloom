@@ -414,6 +414,9 @@ def _install_fake_codex_sdk(monkeypatch: pytest.MonkeyPatch) -> None:
         "kernelforge.agent_backends.codex._load_codex_sdk",
         load_sdk,
     )
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://gateway.example.invalid/v1")
+    monkeypatch.setenv("OPENAI_API_KEY", "test-secret")
+    monkeypatch.delenv("OPENAI_CUSTOM_HEADERS", raising=False)
 
 
 def _spec(repo: Path, kernel: Path, driver: Path, timeout: int = 2) -> AgentRunSpec:
@@ -437,13 +440,6 @@ def _backend(fake: Path) -> CodexBackend:
             provider="codex",
             model=DEFAULT_CODEX_MODEL,
             executable=str(fake),
-            options={
-                "gateway": {
-                    "base_url": "https://gateway.example.invalid/v1",
-                    "key_env": "FAKE_CODEX_API_KEY",
-                    "headers": {"user": "test-user"},
-                },
-            },
         )
     )
 
@@ -2433,7 +2429,6 @@ def _gateway_backend(executable: str = "") -> CodexBackend:
             provider="codex",
             model=DEFAULT_CODEX_MODEL,
             executable=executable,
-            options={"gateway": {"base_url": "https://gateway.example.invalid/v1", "key_env": "FAKE_CODEX_API_KEY"}},
         )
     )
 

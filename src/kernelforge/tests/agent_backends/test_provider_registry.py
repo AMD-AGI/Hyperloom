@@ -495,15 +495,6 @@ def test_an_unregistered_provider_is_refused_when_its_runtime_is_resolved(backen
         agent_runtime(config)
 
 
-def test_explicit_agent_options_do_not_parse_environment(monkeypatch) -> None:
-    """Let explicit provider options override malformed environment JSON."""
-    monkeypatch.setenv("FORGE_AGENT_OPTIONS_JSON", "{invalid")
-
-    config = Config.from_env(agent_options={"temperature": 0})
-
-    assert config.agent_options == {"temperature": 0}
-
-
 def test_builtin_codex_consumes_generic_runtime() -> None:
     """Configure the built-in Codex backend through provider-neutral fields."""
     runtime = resolve_agent_runtime(

@@ -457,6 +457,9 @@ _AGENTX_KEYS = field_names(AgentxWorkload)
 class ScriptableRunEnv(str, Enum):
     """The env names the round sets for a scriptable script; a param naming one is refused.
 
+    The GPUs are masked as a served round's are: ``ROCR_VISIBLE_DEVICES`` names the cards, ``HIP_VISIBLE_DEVICES`` all
+    of them in that order (``0..N-1``), since Ray refuses a ROCr mask without it.
+
     A profile round sets ``PROFILE=1`` and names its torch trace directory under both framework spellings, the
     contract scriptable scripts were written against.
     """
@@ -466,6 +469,7 @@ class ScriptableRunEnv(str, Enum):
     MODEL = "MODEL"
     TP = "TP"
     ROCR_VISIBLE_DEVICES = "ROCR_VISIBLE_DEVICES"
+    HIP_VISIBLE_DEVICES = "HIP_VISIBLE_DEVICES"
     QUALITY_REFERENCE = "QUALITY_REFERENCE"
     PROFILE = "PROFILE"
     VLLM_TORCH_PROFILER_DIR = "VLLM_TORCH_PROFILER_DIR"

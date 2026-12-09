@@ -15,8 +15,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from hyperloom.common.env_safety import filter_untrusted_env_mapping, is_allowed_variant_env_key
+
 from .._internal import infera_support
-from .._internal.env_safety import filter_forward_env
 from .._internal.graph_captures import drop_graph_captures
 from .._internal.log import info, warn, err
 from .._internal.server_args_safety import ServerArgsRejected, validate_server_args
@@ -25,6 +26,7 @@ from .. import cluster_access as _mn_cli
 from .._internal.pd_handoff import is_ssh_backed
 from ..pod_entrypoints import KERNEL_NODE_OPS_DEPS, LAUNCHER_DEPS, extract_pod_json
 from ..pod_entrypoints import read_bundled_pod_python_script, read_pod_script
+from ..state_paths import server_log_dir
 
 
 def _infera_target_for_host(state: dict[str, Any], ip: str) -> dict[str, Any]:
@@ -50,7 +52,7 @@ def _infera_require_state() -> dict[str, Any]:
             f"no GPU pod IPs in state for pd_mode={state.get('pd_mode')!r}. That mode reads "
             f"{'HYPERLOOM_MN_EXT_PREFILL_IPS + _DECODE_IPS' if state.get('pd_mode') == 'disaggregated' else 'HYPERLOOM_MN_EXT_WORKER_IPS'} "
             f"and nothing else, so a hand-off whose IPs live under the other names looks empty here: "
-            f"a PD cluster needs PD_MODE=disaggregated set too. (LWS pods may also not have had IPs "
+            f"a PD cluster needs a session started with --pd-mode disaggregated. (LWS pods may also not have had IPs "
             f"yet when the workload reached Running.)"
         )
     if not state.get("ssh_key_path"):
@@ -63,18 +65,18 @@ def _infera_require_state() -> dict[str, Any]:
 _FORWARD_ENV_PREFIXES = ("MORI_", "SGLANG_MORI_", "SGLANG_DISAGGREGATION_", "MC_")
 
 
-def _collect_forward_env() -> dict[str, str]:
-    """Read prompt-provided tuning vars from os.environ for SSH forwarding."""
+def _collect_forward_env(forward: _mn_cli.RoundForward) -> dict[str, str]:
+    """The env the SSH-launched servers get: prompt-provided tuning vars from os.environ, then the round's own."""
     fwd = {k: v for k, v in os.environ.items() if any(k.startswith(p) for p in _FORWARD_ENV_PREFIXES)}
     # Multi-node torch profiler: the infera SSH path (unlike the RayJob path in launch_multinode.py) never pins
     # SGLANG_TORCH_PROFILER_DIR, so sglang writes traces to pod-local /tmp where the sandbox cannot read them ->
     # roofline's profile_no_trace_failed.
-    trace_dir = os.environ.get("HYPERLOOM_MN_PROFILE_TRACE_DIR", "").strip()
+    trace_dir = forward.trace_dir
     if trace_dir and "SGLANG_TORCH_PROFILER_DIR" not in fwd:
         fwd["SGLANG_TORCH_PROFILER_DIR"] = trace_dir
     # Explicit per-variant overrides are forwarded verbatim regardless of prefix and take precedence over
     # prefix-matched values for the same key; the unsets are applied first so an override can reinstate a key.
-    overrides = _mn_cli.per_round_forward_overrides()
+    overrides = forward.overrides
     for key in overrides["unset"]:
         fwd.pop(key, None)
     fwd.update(overrides["set"])
@@ -82,27 +84,26 @@ def _collect_forward_env() -> dict[str, str]:
     # those vars are undefined) writes traces to an absolute shared-FS path, not an unresolved literal.
     if fwd.get("SGLANG_TORCH_PROFILER_DIR"):
         fwd["SGLANG_TORCH_PROFILER_DIR"] = os.path.expandvars(fwd["SGLANG_TORCH_PROFILER_DIR"])
-    # Forward a shared-FS (WekaFS) server-log dir so the SSH-launched sglang writes server.log to shared storage the
-    # client can read, not pod-local /tmp.
-    _slog = os.path.expandvars(
-        os.environ.get("HYPERLOOM_MN_SERVER_LOG_DIR", "").strip() or "$USER_DATA_PATH/server_logs"
-    )
-    if _slog.startswith("/") and "$" not in _slog:
-        fwd["HYPERLOOM_MN_SERVER_LOG_DIR"] = _slog
-    # aiter/cpp_itfs runtime-compiled kernels (GH #458): the integrate re-baseline sets AITER_REBUILD=1 (transiently)
-    # so aiter wipes its build dir and recompiles the patched kernel on import.
-    aiter_rebuild = os.environ.get("AITER_REBUILD", "").strip()
-    if aiter_rebuild:
-        fwd["AITER_REBUILD"] = aiter_rebuild
-    return filter_forward_env(fwd)
+    # The SSH-launched server writes server.log and GPU metrics to shared storage the client reads, not pod-local /tmp.
+    fwd["HYPERLOOM_MN_SERVER_LOG_DIR"] = server_log_dir()
+    # aiter/cpp_itfs runtime-compiled kernels: the integrate re-baseline of a cpp_itfs patch asks for
+    # AITER_REBUILD=1 so aiter wipes its build dir and recompiles the patched kernel on import.
+    if forward.aiter_rebuild:
+        fwd["AITER_REBUILD"] = forward.aiter_rebuild
+    allowed, dropped = filter_untrusted_env_mapping(fwd, allow_predicate=is_allowed_variant_env_key)
+    if dropped:
+        warn(f"not forwarding disallowed env keys to the pods: {sorted(dropped)}")
+    return allowed
 
 
 @dataclass(frozen=True)
 class _FanoutOptions:
-    """How one infera command runs its SSH fan-outs: the per-pod timeout and whether pod output is echoed."""
+    """How one infera command runs its SSH fan-outs: the per-pod timeout, whether pod output is echoed, and the env
+    the launched children get (:func:`_collect_forward_env`)."""
 
     poll_timeout: int
     print_logs: bool
+    forward_env: dict[str, str]
 
 
 def _ssh_timeout_record(ip: str, port: int) -> dict[str, Any]:
@@ -121,7 +122,7 @@ def _infera_fanout_launch(
     """Ship + run launch_infera_node.py on each GPU pod over SSH."""
     poll_timeout = options.poll_timeout
     script = read_bundled_pod_python_script("launch_infera_node.py", LAUNCHER_DEPS)
-    forward_env = _collect_forward_env()
+    forward_env = options.forward_env
     if forward_env:
         info(f"{label}: forwarding {len(forward_env)} tuning env vars to SSH child")
     results: list[dict] = []
@@ -216,7 +217,8 @@ def _infera_restart_config_matches(
     args: argparse.Namespace,
     framework: str,
     pd_mode: str,
-    kv_transfer_backend: str = "",
+    *,
+    forward_overrides: dict[str, Any],
 ) -> bool:
     """Whether the requested restart matches the last successful Infera launch."""
     base_match = (
@@ -229,18 +231,22 @@ def _infera_restart_config_matches(
         == _mn_cli._normalize_extra_args(getattr(args, "extra_args", ""))
         # The servers were launched over SSH with these, so a round that changes only them needs a relaunch to take
         # effect; resuming would benchmark the previous environment and report the new one.
-        and state.get("last_restart_forward_env") == _mn_cli.per_round_forward_overrides()
+        and state.get("last_restart_forward_env") == forward_overrides
     )
     if not base_match:
         return False
-    if pd_mode != "disaggregated":
-        return True
+    return pd_mode != "disaggregated" or _pd_restart_matches(state, args)
+
+
+def _pd_restart_matches(state: dict[str, Any], args: argparse.Namespace) -> bool:
+    """Whether a disaggregated restart asks for the PD topology and transfer backend last launched."""
     for name, unset in _PD_ROLE_OVERRIDES.items():
         if (state.get(f"last_restart_{name}") or unset) != getattr(args, name):
             return False
     # Compare effective PD topology (CLI explicit > pod-list inference), not raw CLI zeros left unset by the operator.
     prefill_n, decode_n = _pd_role_pod_counts(state)
     args_pn, args_dn = _resolve_pd_node_counts(args, state)
+    kv_transfer_backend = getattr(args, "pd_transfer_backend", "") or ""
     return (
         args_pn == (state.get("last_restart_pd_prefill_nodes") or prefill_n)
         and args_dn == (state.get("last_restart_pd_decode_nodes") or decode_n)
@@ -285,8 +291,8 @@ def _infera_launch_pd_groups(
         raise _mn_cli.ConfigurationError(
             f"PD disaggregation was requested but the state records no {' or '.join(missing)} pods. "
             f"state pd_mode={state.get('pd_mode')!r}: the pod lists are chosen by the state's own mode, "
-            f"so a PD hand-off needs PD_MODE=disaggregated (or --pd-mode disaggregated on `optimize`, "
-            f"which exports it) alongside HYPERLOOM_MN_EXT_PREFILL_IPS / _DECODE_IPS."
+            f"so a PD hand-off needs a session started with --pd-mode disaggregated alongside "
+            f"HYPERLOOM_MN_EXT_PREFILL_IPS / _DECODE_IPS."
         )
     pn, dn = _resolve_pd_node_counts(args, state, prefill_targets=prefill_targets, decode_targets=decode_targets)
     shared_ep = int(getattr(args, "ep", 1) or 1)
@@ -323,8 +329,7 @@ def _infera_launch_pd_groups(
     state["pd_decode_nodes"] = dn
     state["last_restart_pd_prefill_nodes"] = pn
     state["last_restart_pd_decode_nodes"] = dn
-    # The orchestrator's PD arg resolution reads this key as its fallback tier between an explicit argument and
-    # $PD_TRANSFER_BACKEND.
+    # The orchestrator's PD arg resolution reads this key ahead of the session's adoption record.
     state["last_restart_pd_transfer_backend"] = kv
     for name in _PD_ROLE_OVERRIDES:
         state[f"last_restart_{name}"] = getattr(args, name)
@@ -355,7 +360,9 @@ def _infera_launch_workers(
     return rc, {"worker": results}
 
 
-def _record_last_restart(state: dict[str, Any], args: argparse.Namespace, framework: str, pd_mode: str) -> None:
+def _record_last_restart(
+    state: dict[str, Any], args: argparse.Namespace, framework: str, pd_mode: str, forward_overrides: dict[str, Any]
+) -> None:
     """Stamp the launched config onto ``state`` for the next restart's resume fast-path."""
     state["last_restart_framework"] = framework
     state["last_restart_model"] = args.model
@@ -363,7 +370,7 @@ def _record_last_restart(state: dict[str, Any], args: argparse.Namespace, framew
     state["last_restart_ep"] = int(getattr(args, "ep", 1) or 1)
     state["last_restart_pd_mode"] = pd_mode
     state["last_restart_extra_args"] = _mn_cli._normalize_extra_args(getattr(args, "extra_args", ""))
-    state["last_restart_forward_env"] = _mn_cli.per_round_forward_overrides()
+    state["last_restart_forward_env"] = forward_overrides
 
 
 def _infera_ensure_frontend(state: dict[str, Any], model: str) -> tuple[int, list[dict]]:
@@ -396,7 +403,7 @@ def _infera_ensure_frontend(state: dict[str, Any], model: str) -> tuple[int, lis
     return rc_total, results
 
 
-def _infera_restart_server(args: argparse.Namespace) -> int:
+def _infera_restart_server(args: argparse.Namespace, forward: _mn_cli.RoundForward) -> int:
     """Infera restart: SSH fan-out launch_infera_node.py to every worker pod."""
     state = _infera_require_state()
     framework = (args.framework or state.get("framework") or "sglang").lower()
@@ -420,18 +427,16 @@ def _infera_restart_server(args: argparse.Namespace) -> int:
     # Empty is a valid answer: it leaves the flag off so sglang picks its own default, which is the backend preferred
     # on this fabric anyway.
     kv = getattr(args, "pd_transfer_backend", "") or ""
-    fanout = _FanoutOptions(_mn_cli._poll_timeout_from_args(args), getattr(args, "print_logs", False))
+    fanout = _FanoutOptions(
+        _mn_cli._poll_timeout_from_args(args), getattr(args, "print_logs", False), _collect_forward_env(forward)
+    )
 
     # Resume fast-path (parity with the RayJob path): if this restart's config matches the last successful launch AND
     # every GPU pod's prior server is still alive, skip the SSH kill+relaunch (which re-triggers a multi-minute MoE
     # cold start).
-    resume_enabled = os.environ.get("MULTI_NODE_RESTART_RESUME_RUNNING", "1").strip().lower() not in (
-        "0",
-        "false",
-        "no",
-        "off",
-    )
-    if resume_enabled and _infera_restart_config_matches(state, args, framework, pd_mode, kv):
+    if forward.resume_running and _infera_restart_config_matches(
+        state, args, framework, pd_mode, forward_overrides=forward.overrides
+    ):
         probe_timeout = min(30, max(10, int(fanout.poll_timeout)))
         if _infera_servers_alive(state, infera_support.gpu_ssh_targets_from_state(state), timeout=probe_timeout):
             info(
@@ -447,7 +452,7 @@ def _infera_restart_server(args: argparse.Namespace) -> int:
             )
             return 0 if rc == 0 else 1
 
-    drop_graph_captures()
+    drop_graph_captures(forward.trace_dir)
     if pd_mode == "disaggregated":
         rc_total, all_results = _infera_launch_pd_groups(state, args, framework, kv, fanout)
     else:
@@ -455,7 +460,7 @@ def _infera_restart_server(args: argparse.Namespace) -> int:
     rc, all_results["router"] = _infera_ensure_frontend(state, args.model)
     rc_total = rc_total or rc
 
-    _record_last_restart(state, args, framework, pd_mode)
+    _record_last_restart(state, args, framework, pd_mode, forward.overrides)
     _mn_cli._save_state(state)
     print(
         json.dumps(
@@ -482,7 +487,11 @@ def _infera_kill_inference(args: argparse.Namespace) -> int:
         launch_args,
         gpu_targets,
         label="kill",
-        options=_FanoutOptions(_mn_cli._poll_timeout_from_args(args), getattr(args, "print_logs", False)),
+        options=_FanoutOptions(
+            _mn_cli._poll_timeout_from_args(args),
+            getattr(args, "print_logs", False),
+            _collect_forward_env(_mn_cli.RoundForward.from_env()),
+        ),
     )
     print(
         json.dumps(
@@ -675,19 +684,10 @@ def _infera_finalize_patch(args: argparse.Namespace) -> int:
 
 
 def _resolve_geak_src(explicit: str | None) -> str:
-    """Resolve the shared-FS GEAK source dir the sandbox install.sh cloned."""
+    """The shared-FS GEAK source dir: ``--geak-src``, else the ``GEAK_ROOT`` checkout install.sh cloned."""
     if explicit and explicit.strip():
         return explicit.strip()
-    env = os.environ.get("HYPERLOOM_GEAK_SRC", "").strip()
-    if env:
-        return env
-    root = os.environ.get("HYPERLOOM_ROOT", "").strip()
-    if root:
-        return f"{root.rstrip('/')}/geak"
-    udp = os.environ.get("USER_DATA_PATH", "").strip()
-    if udp:
-        return f"{udp.rstrip('/')}/runtime/geak"
-    return ""
+    return os.environ.get("GEAK_ROOT", "").strip()
 
 
 def cmd_install_geak(args: argparse.Namespace) -> int:
@@ -695,7 +695,7 @@ def cmd_install_geak(args: argparse.Namespace) -> int:
     state = _infera_require_state()
     geak_src = _resolve_geak_src(getattr(args, "geak_src", None))
     if not geak_src:
-        err("install-geak: cannot resolve GEAK source dir; pass --geak-src or set $HYPERLOOM_ROOT / $USER_DATA_PATH")
+        err("install-geak: cannot resolve GEAK source dir; pass --geak-src or set $GEAK_ROOT")
         return _mn_cli.EXIT_CONFIG_ERROR
     script = read_pod_script("install_geak_node.sh")
     gpu_targets = infera_support.gpu_ssh_targets_from_state(state)

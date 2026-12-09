@@ -11,10 +11,13 @@ import os
 import shutil
 import socket
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+
+from hyperloom.inference_optimizer.multi_node.cluster_access import RoundForward, per_round_forward_overrides
 
 
 # Shared test helpers
@@ -153,22 +156,14 @@ def test_gain_math_branches() -> None:
 # hyperloom_common.llm.llm_config
 
 
-def test_llm_config_parse_and_derive_edges() -> None:
-    from hyperloom_common.llm.llm_config import (
-        claude_sdk_env_options,
-        derive_openai_base_url,
-    )
+def test_llm_config_parse_edges() -> None:
+    from hyperloom_common.llm.llm_config import claude_sdk_env_options
     from hyperloom_common.llm.llm_headers import parse_custom_headers
 
     assert parse_custom_headers(None) == {}
     assert parse_custom_headers("   ") == {}
     assert parse_custom_headers('{"X-Team": " hyperloom ", "": "drop"}') == {"X-Team": "hyperloom"}
     assert parse_custom_headers("{not json}\nX-Fallback: yes") == {"X-Fallback": "yes"}
-
-    assert derive_openai_base_url(None) is None
-    assert derive_openai_base_url("   ") is None
-    assert derive_openai_base_url("https://gw.example/Unified") == "https://gw.example/Unified/v1"
-    assert derive_openai_base_url("https://gw.example/custom") == "https://gw.example/custom"
 
     assert claude_sdk_env_options(env={}) == {}
 
@@ -412,7 +407,6 @@ def test_infera_forward_env_and_fanout(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setenv("MORI_FOO", "1")
     monkeypatch.setenv("SGLANG_MORI_BAR", "2")
-    monkeypatch.setenv("HYPERLOOM_MN_PROFILE_TRACE_DIR", "/shared/traces")
     monkeypatch.setenv(
         "HYPERLOOM_MN_EXTRA_FWD_ENV",
         json.dumps({"SGLANG_USE_AITER": "1", "MORI_FOO": "override", "SGLANG_MORI_BAR": "explicit"}),
@@ -420,7 +414,7 @@ def test_infera_forward_env_and_fanout(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HYPERLOOM_MN_UNSET_FWD_ENV", json.dumps(["SGLANG_MORI_BAR"]))
     for k in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_BASE_URL"):
         monkeypatch.setenv(k, f"secret-{k}")
-    fwd = inf._collect_forward_env()
+    fwd = inf._collect_forward_env(replace(RoundForward.from_env(), trace_dir="/shared/traces"))
     assert fwd["MORI_FOO"] == "override"
     assert fwd["SGLANG_TORCH_PROFILER_DIR"] == "/shared/traces"
     assert fwd["SGLANG_USE_AITER"] == "1"
@@ -429,7 +423,7 @@ def test_infera_forward_env_and_fanout(monkeypatch: pytest.MonkeyPatch) -> None:
         assert k not in fwd
 
     monkeypatch.setenv("HYPERLOOM_MN_EXTRA_FWD_ENV", "{bad")
-    assert inf._collect_forward_env()["MORI_FOO"] == "1"
+    assert inf._collect_forward_env(RoundForward.from_env())["MORI_FOO"] == "1"
 
     calls: list[tuple[str, str]] = []
     monkeypatch.setattr(inf, "read_pod_script", lambda name: f"script:{name}")
@@ -451,7 +445,7 @@ def test_infera_forward_env_and_fanout(monkeypatch: pytest.MonkeyPatch) -> None:
         "--model /m",
         targets,
         label="restart",
-        options=inf._FanoutOptions(poll_timeout=5, print_logs=True),
+        options=inf._FanoutOptions(poll_timeout=5, print_logs=True, forward_env={}),
     )
     assert rc == 1
     assert [r["podIP"] for r in results] == ["10.0.0.1", "10.0.0.2", "10.0.0.3"]
@@ -474,7 +468,9 @@ def test_rayjob_forward_runtime_env_carries_extra_env(monkeypatch: pytest.Monkey
         "HYPERLOOM_MN_EXTRA_FWD_ENV",
         json.dumps({"SGLANG_USE_AITER": "0", "LD_PRELOAD": "/evil.so"}),
     )
-    assert runtime_env() == {"env_vars": {"SGLANG_USE_AITER": "0"}}, "denied keys must not reach the pods"
+    assert runtime_env() == {
+        "env_vars": {"SGLANG_USE_AITER": "0", "HYPERLOOM_MN_EXTRA_FWD_ENV": '{"SGLANG_USE_AITER": "0"}'}
+    }, "denied keys must not reach the pods"
 
     monkeypatch.setenv("HYPERLOOM_MN_EXTRA_FWD_ENV", "{bad")
     assert runtime_env() is None
@@ -534,7 +530,7 @@ def test_infera_restart_and_kill_paths(monkeypatch: pytest.MonkeyPatch) -> None:
             fanout_calls.append((kw["label"], [t["podIP"] for t in targets])) or (0, [{"ok": True}])
         ),
     )
-    assert inf._infera_restart_server(_restart_args()) == 0
+    assert inf._infera_restart_server(_restart_args(), RoundForward.from_env()) == 0
     assert build_calls[-1].nnodes == 2
     assert fanout_calls[-1] == ("restart", ["10.0.1.0", "10.0.1.1"])
     assert saved[-1]["last_restart_pd_mode"] == "aggregated"
@@ -555,7 +551,8 @@ def test_infera_restart_and_kill_paths(monkeypatch: pytest.MonkeyPatch) -> None:
                 pd_decode_tp=4,
                 pd_prefill_extra_args="--prefill",
                 pd_decode_extra_args="--decode",
-            )
+            ),
+            RoundForward.from_env(),
         )
         == 0
     )
@@ -565,7 +562,7 @@ def test_infera_restart_and_kill_paths(monkeypatch: pytest.MonkeyPatch) -> None:
     assert saved[-1]["last_restart_pd_decode_nodes"] == 1
 
     monkeypatch.setattr(inf, "_infera_require_state", lambda: dict(pd_state))
-    assert inf._infera_restart_server(_restart_args()) == 0
+    assert inf._infera_restart_server(_restart_args(), RoundForward.from_env()) == 0
     assert saved[-1]["pd_prefill_nodes"] == 1
     assert saved[-1]["pd_decode_nodes"] == 1
     assert saved[-1]["last_restart_pd_prefill_nodes"] == 1
@@ -573,7 +570,7 @@ def test_infera_restart_and_kill_paths(monkeypatch: pytest.MonkeyPatch) -> None:
 
     pd_state["framework"] = "vllm"
     with pytest.raises(RuntimeError, match="sglang-only"):
-        inf._infera_restart_server(_restart_args())
+        inf._infera_restart_server(_restart_args(), RoundForward.from_env())
 
     monkeypatch.setattr(inf, "_infera_require_state", lambda: dict(state | {"last_restart_framework": "vllm"}))
     assert inf._infera_kill_inference(argparse.Namespace(poll_timeout=10, print_logs=False)) == 0
@@ -619,7 +616,6 @@ def test_infera_restart_ensures_the_frontend_and_drops_captures_only_when_it_lau
 
     capture = tmp_path / "trace" / "decode" / "graph_capture_profile"
     capture.mkdir(parents=True)
-    monkeypatch.setenv("HYPERLOOM_MN_PROFILE_TRACE_DIR", str(tmp_path / "trace"))
 
     state = {
         "backend": "infera",
@@ -647,7 +643,8 @@ def test_infera_restart_ensures_the_frontend_and_drops_captures_only_when_it_lau
         ),
     )
 
-    assert inf._infera_restart_server(_restart_args()) == 0
+    forward = replace(RoundForward.from_env(), trace_dir=str(tmp_path / "trace"))
+    assert inf._infera_restart_server(_restart_args(), forward) == 0
     assert [(ip, port) for ip, port, _ in sent] == [("10.0.0.9", 2242)]
     assert "python3 -m infera.server --host 0.0.0.0 --port 8000 --router-tokenizer-path /models/m" in sent[0][2]
     assert capture.is_dir() is resumed
@@ -746,14 +743,12 @@ def test_infera_geak_install(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) ->
     monkeypatch.setattr(inf, "_infera_require_state", lambda: dict(state))
     monkeypatch.setattr(inf._mn_cli, "_poll_timeout_from_args", lambda args: 5)
 
-    monkeypatch.delenv("HYPERLOOM_GEAK_SRC", raising=False)
-    monkeypatch.delenv("HYPERLOOM_ROOT", raising=False)
-    monkeypatch.delenv("USER_DATA_PATH", raising=False)
+    monkeypatch.delenv("GEAK_ROOT", raising=False)
     assert (
         inf.cmd_install_geak(argparse.Namespace(geak_src="", poll_timeout=5, print_logs=False))
         == inf._mn_cli.EXIT_CONFIG_ERROR
     )
-    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+    monkeypatch.setenv("GEAK_ROOT", str(tmp_path))
     monkeypatch.setattr(
         inf._mn_cli,
         "_infera_ssh_run_script",
@@ -766,7 +761,12 @@ def test_infera_geak_install(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) ->
 def test_infera_restart_config_and_alive(monkeypatch: pytest.MonkeyPatch) -> None:
     import hyperloom.inference_optimizer.multi_node.commands.infera as inf
 
-    assert inf._infera_restart_config_matches({}, argparse.Namespace(), "sglang", "aggregated") is False
+    assert (
+        inf._infera_restart_config_matches(
+            {}, argparse.Namespace(), "sglang", "aggregated", forward_overrides=per_round_forward_overrides()
+        )
+        is False
+    )
 
     no_overrides = {"set": {}, "unset": []}
     agg_state = {
@@ -781,15 +781,29 @@ def test_infera_restart_config_and_alive(monkeypatch: pytest.MonkeyPatch) -> Non
     agg_args = argparse.Namespace(model="/m", tp=8, ep=8, extra_args="--foo 1")
     monkeypatch.delenv("HYPERLOOM_MN_EXTRA_FWD_ENV", raising=False)
     monkeypatch.delenv("HYPERLOOM_MN_UNSET_FWD_ENV", raising=False)
-    assert inf._infera_restart_config_matches(agg_state, agg_args, "sglang", "aggregated") is True
+    assert (
+        inf._infera_restart_config_matches(
+            agg_state, agg_args, "sglang", "aggregated", forward_overrides=per_round_forward_overrides()
+        )
+        is True
+    )
 
     # A state written before the launch env was recorded cannot show what the running servers were launched with,
     # so it relaunches rather than benchmarking an environment it cannot account for.
     pre_upgrade_state = {k: v for k, v in agg_state.items() if k != "last_restart_forward_env"}
-    assert inf._infera_restart_config_matches(pre_upgrade_state, agg_args, "sglang", "aggregated") is False
     assert (
         inf._infera_restart_config_matches(
-            agg_state, argparse.Namespace(model="/m", tp=4, ep=8, extra_args="--foo 1"), "sglang", "aggregated"
+            pre_upgrade_state, agg_args, "sglang", "aggregated", forward_overrides=per_round_forward_overrides()
+        )
+        is False
+    )
+    assert (
+        inf._infera_restart_config_matches(
+            agg_state,
+            argparse.Namespace(model="/m", tp=4, ep=8, extra_args="--foo 1"),
+            "sglang",
+            "aggregated",
+            forward_overrides=per_round_forward_overrides(),
         )
         is False
     )
@@ -821,7 +835,12 @@ def test_infera_restart_config_and_alive(monkeypatch: pytest.MonkeyPatch) -> Non
         pd_prefill_extra_args="",
         pd_decode_extra_args="",
     )
-    assert inf._infera_restart_config_matches(pd_state, pd_args, "sglang", "disaggregated") is True
+    assert (
+        inf._infera_restart_config_matches(
+            pd_state, pd_args, "sglang", "disaggregated", forward_overrides=per_round_forward_overrides()
+        )
+        is True
+    )
 
     assert inf._infera_servers_alive({}, [], timeout=5) is False
 
@@ -861,7 +880,12 @@ def test_a_changed_per_round_forward_env_blocks_an_infera_resume(
     }
     args = argparse.Namespace(model="/m", tp=8, ep=8, extra_args="--foo 1")
 
-    assert inf._infera_restart_config_matches(state, args, "sglang", "aggregated") is False
+    assert (
+        inf._infera_restart_config_matches(
+            state, args, "sglang", "aggregated", forward_overrides=per_round_forward_overrides()
+        )
+        is False
+    )
 
 
 def test_an_unchanged_per_round_forward_env_still_allows_an_infera_resume(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -881,7 +905,12 @@ def test_an_unchanged_per_round_forward_env_still_allows_an_infera_resume(monkey
     }
     args = argparse.Namespace(model="/m", tp=8, ep=8, extra_args="--foo 1")
 
-    assert inf._infera_restart_config_matches(state, args, "sglang", "aggregated") is True
+    assert (
+        inf._infera_restart_config_matches(
+            state, args, "sglang", "aggregated", forward_overrides=per_round_forward_overrides()
+        )
+        is True
+    )
 
     state = {"ssh_key_path": "/tmp/k"}
     targets = [{"podIP": "10.0.0.1", "sshPort": 2222}]
@@ -946,7 +975,7 @@ def test_infera_restart_resume_fast_path(monkeypatch: pytest.MonkeyPatch, capsys
         pd_prefill_extra_args="",
         pd_decode_extra_args="",
     )
-    assert inf._infera_restart_server(args) == 0
+    assert inf._infera_restart_server(args, RoundForward.from_env()) == 0
     out = capsys.readouterr().out
     assert '"resumed": true' in out
 
@@ -984,7 +1013,6 @@ def test_infera_install_timeout_failure(monkeypatch: pytest.MonkeyPatch) -> None
 def test_framework_isolation_helpers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from hyperloom.agents.framework import isolation
     from hyperloom.agents.framework.models import Candidate
-    from hyperloom_common.env import EnvValueError
 
     repo_url = "https://github.com/sgl-project/sglang.git"
     candidate = Candidate(ref="PR:42")
@@ -994,10 +1022,7 @@ def test_framework_isolation_helpers(tmp_path: Path, monkeypatch: pytest.MonkeyP
 
     usage = SimpleNamespace(free=2 * 1024**3)
     monkeypatch.setattr(isolation.shutil, "disk_usage", lambda _p: usage)
-    monkeypatch.setenv("FRAMEWORK_EXPLORER_DISK_MIN_GB", "bad")
-    with pytest.raises(EnvValueError, match="FRAMEWORK_EXPLORER_DISK_MIN_GB"):
-        isolation.disk_preflight(tmp_path / "typo", n_candidates=1)
-    monkeypatch.setenv("FRAMEWORK_EXPLORER_DISK_MIN_GB", "1.0")
+    monkeypatch.setattr(isolation, "DISK_MIN_GB", 1.0)
     isolation.disk_preflight(tmp_path / "ok", n_candidates=1, per_candidate_gb=0.5)
     with pytest.raises(isolation.DiskPreflightError, match="insufficient disk"):
         isolation.disk_preflight(tmp_path / "bad", n_candidates=3, per_candidate_gb=1.0)
@@ -1186,19 +1211,3 @@ def test_parse_quality_gate_paths(tmp_path: Path) -> None:
     write_scriptable_run_dir(run_dir, {"passed": True})
     res3 = ag.parse_quality_gate(tmp_path)
     assert res3["quality_gate"] == {"passed": True}
-
-
-# inference_optimizer.trace.trace_env
-
-
-def test_env_flag_tokens(monkeypatch: pytest.MonkeyPatch) -> None:
-    from hyperloom_common import env as common_env
-
-    monkeypatch.setenv("HL_TEST_FLAG", "on")
-    assert common_env.env_flag("HL_TEST_FLAG") is True
-    monkeypatch.setenv("HL_TEST_FLAG", "off")
-    assert common_env.env_flag("HL_TEST_FLAG") is False
-    monkeypatch.setenv("HL_TEST_FLAG", "maybe")
-    assert common_env.env_flag("HL_TEST_FLAG", default=True) is True
-    monkeypatch.delenv("HL_TEST_FLAG", raising=False)
-    assert common_env.env_flag("HL_TEST_FLAG", default=False) is False

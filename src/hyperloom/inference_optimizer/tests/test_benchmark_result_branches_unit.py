@@ -42,7 +42,7 @@ def test_harvest_mn_gpu_metrics_folds_pod_csvs(monkeypatch, tmp_path):
 
     shared = tmp_path / "server_logs"
     shared.mkdir()
-    monkeypatch.setenv("HYPERLOOM_MN_SERVER_LOG_DIR", str(shared))
+    monkeypatch.setenv("MULTI_NODE_STATE_FILE", str(tmp_path / "multi_node_state.json"))
 
     header = "timestamp,Temperature (Junction) (C),Average Socket Power (W)"
     (shared / "gpu_metrics_10.0.0.1.csv").write_text(f"{header}\n1000,55,300\n1001,56,310\n", encoding="utf-8")
@@ -67,7 +67,7 @@ def test_harvest_mn_gpu_metrics_no_csvs(monkeypatch, tmp_path):
     monkeypatch.setattr(mn, "is_multi_node", lambda: True)
     shared = tmp_path / "server_logs"
     shared.mkdir()
-    monkeypatch.setenv("HYPERLOOM_MN_SERVER_LOG_DIR", str(shared))
+    monkeypatch.setenv("MULTI_NODE_STATE_FILE", str(tmp_path / "multi_node_state.json"))
     assert br.harvest_mn_gpu_metrics(tmp_path / "ws") == {}
 
 
@@ -83,15 +83,6 @@ def test_is_valid_measurement_scriptable_gate(monkeypatch):
     assert br.is_valid_measurement({"quality_gate": {"passed": False}, "output_throughput": 5.0}) is False
 
 
-def test_harvest_mn_gpu_metrics_non_absolute_dir(monkeypatch, tmp_path):
-    # Unresolved / relative shared dir is treated as absent.
-    import hyperloom.orchestrator.actions.executors._multi_node_env as mn
-
-    monkeypatch.setattr(mn, "is_multi_node", lambda: True)
-    monkeypatch.setenv("HYPERLOOM_MN_SERVER_LOG_DIR", "relative/path")
-    assert br.harvest_mn_gpu_metrics(tmp_path / "ws") == {}
-
-
 def test_harvest_mn_gpu_metrics_window_and_malformed_rows(monkeypatch, tmp_path):
     import hyperloom.orchestrator.actions.executors._multi_node_env as mn
 
@@ -100,7 +91,7 @@ def test_harvest_mn_gpu_metrics_window_and_malformed_rows(monkeypatch, tmp_path)
 
     shared = tmp_path / "server_logs"
     shared.mkdir()
-    monkeypatch.setenv("HYPERLOOM_MN_SERVER_LOG_DIR", str(shared))
+    monkeypatch.setenv("MULTI_NODE_STATE_FILE", str(tmp_path / "multi_node_state.json"))
 
     header = "timestamp,Temperature (Junction) (C),Average Socket Power (W)"
     # Rows: one in-window, one out-of-window (dropped), one blank, one bad ts.
@@ -141,7 +132,7 @@ def test_harvest_mn_gpu_metrics_writes_nothing_without_usable_rows(monkeypatch, 
     monkeypatch.setattr(mn, "pd_topology_from_state", dict)
     shared = tmp_path / "server_logs"
     shared.mkdir()
-    monkeypatch.setenv("HYPERLOOM_MN_SERVER_LOG_DIR", str(shared))
+    monkeypatch.setenv("MULTI_NODE_STATE_FILE", str(tmp_path / "multi_node_state.json"))
     pod_csv = shared / "gpu_metrics_hostA.csv"
     pod_csv.write_text(f"timestamp,temp,power\n{pod_rows}", encoding="utf-8")
 

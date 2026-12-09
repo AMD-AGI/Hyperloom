@@ -106,7 +106,7 @@ def test_build_manifest_with_args(monkeypatch):
 
 
 def test_build_manifest_shared_provenance_fields(monkeypatch):
-    """Schema v4 carries gfx/EP/graph-mode/server-args from the shared WP-0 provenance builder."""
+    """Schema v4 carries gfx/EP/server-args from the shared WP-0 provenance builder."""
     monkeypatch.setattr(mf, "_build_dependencies", dict)
     monkeypatch.setattr(
         mf,
@@ -114,7 +114,6 @@ def test_build_manifest_shared_provenance_fields(monkeypatch):
         lambda *a, **k: {
             "gfx_arch": "gfx950",
             "ep": 8,
-            "graph_mode": "graph_capture",
             "server_args": ["--tp", "1"],
             "server_args_hash": "abc123",
             "code_revision": "rev1",
@@ -125,7 +124,6 @@ def test_build_manifest_shared_provenance_fields(monkeypatch):
     assert m["schema_version"] == 4
     assert m["gfx_arch"] == "gfx950"
     assert m["ep"] == 8
-    assert m["graph_mode"] == "graph_capture"
     assert m["server_args"] == ["--tp", "1"]
     assert m["server_args_hash"] == "abc123"
     assert (m["code_revision"], m["image"]) == ("rev1", "img:tag")

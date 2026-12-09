@@ -16,7 +16,6 @@ from hyperloom.measure import local_templates
 from hyperloom.measure.local_templates import (
     host_hf_env,
     host_prefetch_env,
-    image_env,
     launch_env,
     local_runner_command,
     local_runner_template,
@@ -105,40 +104,14 @@ IMAGE = {
 }
 
 
-def test_the_image_variables_are_taken_by_name_and_nothing_else() -> None:
-    environ = {**IMAGE, "HOME": "/root", "PATH": "/bin", "KUBERNETES_SERVICE_HOST": "10.0.0.1", "AWS_REGION": "x"}
-    assert image_env(environ) == IMAGE
-
-
-def test_a_credential_shaped_name_is_left_out_even_when_a_prefix_matches() -> None:
-    secrets = {
-        "SGLANG_API_KEY": "k",
-        "HIP_ACCESS_TOKEN": "t",
-        "AITER_SECRET": "s",
-        "TRITON_PASSWORD": "p",
-        "ROCM_CUSTOM_HEADERS": "h",
-    }
-    assert image_env({**IMAGE, **secrets}) == IMAGE
-
-
-def test_the_gpu_masks_are_left_out_even_when_a_prefix_matches() -> None:
-    """The image's profile exports masks for all eight cards; the sandbox's mask for its leased cards must be the only
-    one, or torch refuses: HIP_VISIBLE_DEVICES contains more devices than ROCR_VISIBLE_DEVICES."""
-    masks = {
-        "HIP_VISIBLE_DEVICES": "0,1,2,3,4,5,6,7",
-        "HSA_VISIBLE_DEVICES": "0,1,2,3,4,5,6,7",
-        "ROCR_VISIBLE_DEVICES": "0,1,2,3,4,5,6,7",
-    }
-    assert image_env({**IMAGE, **masks}) == IMAGE
-
-
 def test_a_test_runner_starts_from_every_launch_variable_the_sandbox_platform_and_credentials_do_not_own(
     launched: Launch,
 ) -> None:
     """Every variable the container, the Pod or the operator's shell set reaches a test's runner, as it does a hosted
     one, whatever its name. The sandbox's own search paths and home, the platform's names (a template naming one is
     refused) and the card masks (an inherited one names more cards than the sandbox leased) are the sandbox's; a
-    start-up hook, a host-only input a hosted run removes once read, and a credential are no test's."""
+    start-up hook, a host-only input a hosted run removes once read, and a credential but ``HF_TOKEN`` are no
+    test's."""
     kept = {
         **IMAGE,
         "ROCPROFILER_QUEUE_INTERPOSITION": "0",
@@ -146,18 +119,27 @@ def test_a_test_runner_starts_from_every_launch_variable_the_sandbox_platform_an
         "NCCL_SOCKET_IFNAME": "eth0",
         "SAFETENSORS_FAST_GPU": "1",
         "MASTER_ADDR": "10.0.0.2",
+        "HF_TOKEN": "t",
     }
     owned = {"PATH": "/usr/bin", "PYTHONPATH": "/app", "HOME": "/root", "SGLANG_JIT_CACHE_DIR": "/cache"}
-    platform = {"NODE_NAME": "node-1", "HIP_VISIBLE_DEVICES": "0,1,2,3", "ROCR_VISIBLE_DEVICES": "0,1,2,3"}
+    platform = {
+        "NODE_NAME": "node-1",
+        "HIP_VISIBLE_DEVICES": "0,1,2,3",
+        "HSA_VISIBLE_DEVICES": "0,1,2,3",
+        "ROCR_VISIBLE_DEVICES": "0,1,2,3",
+    }
     hooks = {"LD_PRELOAD": "/lib/hook.so", "PYTHONSTARTUP": "/etc/startup.py"}
     host_inputs = {"HYPERLOOM_STATE_DIR": "/state", "HYPERLOOM_RUN_ID": "run-1", "E2B_API_URL": "https://e2b.example"}
     credentials = {
         "ANTHROPIC_API_KEY": "k",
-        "HF_TOKEN": "t",
         "AWS_ACCESS_KEY_ID": "a",
         "GITHUB_TOKEN": "g",
         "GH_TOKEN": "g",
         "INFERENCE_OPTIMIZER_EXTRA_ENV": "HF_TOKEN=t",
+        "SGLANG_API_KEY": "k",
+        "HIP_ACCESS_TOKEN": "t",
+        "TRITON_PASSWORD": "p",
+        "ROCM_CUSTOM_HEADERS": "h",
     }
     launched({**kept, **owned, **platform, **hooks, **host_inputs, **credentials})
 

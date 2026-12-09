@@ -572,12 +572,7 @@ async def test_incomplete_markdown_analysis_publishes_partial(
     assert "analysis_profile_skipped" in bundle.cases[1].flags
 
 
-async def test_analysis_agent_resumes_same_session_after_api_failure(
-    tmp_path,
-    monkeypatch,
-) -> None:
-    monkeypatch.setenv("FORGE_AGENT_API_BASE_DELAY_SEC", "0")
-    monkeypatch.setenv("FORGE_AGENT_API_MAX_DELAY_SEC", "0")
+async def test_analysis_agent_resumes_same_session_after_api_failure(tmp_path) -> None:
     workspace, kernel, driver = _workspace(tmp_path)
     backend = _ResumableAnalysisBackend()
 

@@ -92,6 +92,25 @@ class TestDerivingDemand:
         assert key["tokens"] == [16]
         assert key["inter_dim"] == "384"
 
+    @pytest.mark.parametrize(("value", "expected"), [("1", True), ("0", None), ("false", None), ("off", None)])
+    def test_hit_logging_reads_the_shared_boolean_vocabulary(self, tmp_path, monkeypatch, value, expected):
+        from kernelforge.workflows.gemm_tune import evidence
+
+        seen = {}
+
+        def parse(path, *, hit_logging):
+            seen["hit_logging"] = hit_logging
+            return {}
+
+        monkeypatch.setattr(evidence, "parse_log_file", parse)
+        monkeypatch.setenv("AITER_LOG_TUNED_CONFIG", value)
+        out = tmp_path / "out"
+        out.mkdir()
+
+        cli._demand_from_serving_log(_log(tmp_path, [_HIT]), out)
+
+        assert seen["hit_logging"] is expected
+
     def test_an_unrelated_log_is_not_demand(self, tmp_path):
         src = _log(tmp_path, ["INFO server started", "INFO ready"])
         out = tmp_path / "out"

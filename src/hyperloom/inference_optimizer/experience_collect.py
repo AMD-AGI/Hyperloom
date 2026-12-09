@@ -20,8 +20,6 @@ from typing import Any
 from hyperloom.inference_optimizer.experience_kb_service import (
     MAPPING,
     REQUEST_TIMEOUT_SECONDS,
-    auto_push,
-    check_auto_push,
     spool_root,
 )
 from hyperloom_kb import ConfigurationError, RemoteClientError, experience_kb_from_env
@@ -45,8 +43,6 @@ def validate_config() -> None:
         return
     load_mapping(MAPPING)
     experience_kb_from_env(spool_root=spool_root(), timeout_seconds=REQUEST_TIMEOUT_SECONDS)
-    # Surfaces an unusable auto-push setting at launch rather than three hours later; it never stops the run.
-    check_auto_push()
 
 
 def collect_session(session_dir: Path, breakdown: Mapping[str, Any]) -> None:
@@ -65,7 +61,6 @@ def collect_session(session_dir: Path, breakdown: Mapping[str, Any]) -> None:
         )
         return
     log.info("Experience collection for %s: %s", session_dir, report.to_dict()["counts"])
-    auto_push()
 
 
 __all__ = ["RECEIPT", "URL_ENV", "collect_session", "enabled", "validate_config"]

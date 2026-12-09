@@ -400,9 +400,7 @@ def _asm_row(sk, us, name):
 
 @pytest.mark.parametrize("asm_splitk", [3, 6])
 def test_bpreshuffle_asm_cap_uses_the_per_shape_trial(tmp_path, monkeypatch, asm_splitk):
-    # Hand-tuned down_proj rows were asm splitK 3-6; the static FORGE_MAX_SPLITK=2 would rewrite them to splitK<=2.
-    monkeypatch.delenv("FORGE_SPLITK_TRIAL", raising=False)
-    monkeypatch.delenv("FORGE_MAX_SPLITK", raising=False)
+    # Hand-tuned down_proj rows were asm splitK 3-6; the static split-K cap of 2 would rewrite them to splitK<=2.
     fake_aiter(monkeypatch, k=17408)
     art, prof = tmp_path / "a.csv", tmp_path / "p.csv"
     _write(art, [_asm_row(asm_splitk, 24.4, "asm_win")])
@@ -416,7 +414,6 @@ def test_bpreshuffle_asm_cap_uses_the_per_shape_trial(tmp_path, monkeypatch, asm
 
 
 def test_unregistered_op_keeps_the_static_cap(tmp_path, monkeypatch):
-    monkeypatch.delenv("FORGE_SPLITK_TRIAL", raising=False)
     calls = fake_aiter(monkeypatch, k=17408)
     assert ac._splitk_support_fn("a4w4_blockscale", object())(64, 5120, 17408) is None
     assert not calls

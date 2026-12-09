@@ -19,7 +19,7 @@ from hyperloom.inference_optimizer.multi_node._internal import external_state as
 from hyperloom.inference_optimizer.multi_node._internal import topology_file as topo
 from hyperloom.inference_optimizer.multi_node.state_paths import resolve_state_file
 
-_LEGACY_NAMES = topo.COVERED_NAMES + ("PD_MODE", "PD_PREFILL_NODES", "PD_DECODE_NODES")
+_LEGACY_NAMES = topo.COVERED_NAMES
 
 
 @pytest.fixture(autouse=True)
@@ -93,18 +93,14 @@ def _legacy_env(doc: dict[str, Any], tmp_path: Path) -> dict[str, str]:
 
 def _state_from_file(monkeypatch: pytest.MonkeyPatch, path: Path, pd_mode: str = "") -> dict[str, Any]:
     monkeypatch.setenv(topo.TOPOLOGY_FILE_ENV, str(path))
-    if pd_mode:
-        monkeypatch.setenv("PD_MODE", pd_mode)
-    return ext.build_external_state_from_env()
+    return ext.build_external_state_from_env({"pd_mode": pd_mode})
 
 
 def _state_from_legacy(monkeypatch: pytest.MonkeyPatch, env: dict[str, str], pd_mode: str = "") -> dict[str, Any]:
     monkeypatch.delenv(topo.TOPOLOGY_FILE_ENV, raising=False)
     for name, value in env.items():
         monkeypatch.setenv(name, value)
-    if pd_mode:
-        monkeypatch.setenv("PD_MODE", pd_mode)
-    return ext.build_external_state_from_env()
+    return ext.build_external_state_from_env({"pd_mode": pd_mode})
 
 
 def _assert_same_state_item_by_item(from_file: dict[str, Any], from_legacy: dict[str, Any]) -> None:
@@ -340,7 +336,6 @@ def _session(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     session = tmp_path / "session"
     session.mkdir()
     monkeypatch.setenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", str(session))
-    monkeypatch.setenv("BENCHMARK_BASE_URL", "")  # restored by monkeypatch; the launch sets it
 
 
 def test_the_files_backend_is_the_launch_backend_when_no_flag_or_variable_says_otherwise(
