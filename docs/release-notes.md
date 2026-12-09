@@ -579,6 +579,17 @@ it.
   `--enable-dp-attention` in the SGLang server args you pass with
   `--attn-dp-size <n>`, a command-line flag from SGLang 0.5.22.
 
+- **The validated vLLM stack is 0.35.0 (ROCm 10.1 docker image and source
+  build).** The recommended image is
+  `docker.io/vllm/vllm-openai-rocm:v0.35.0-rocm101` (docs, examples,
+  `models.tsv` and the installer hint), and the bare-metal defaults are
+  `VLLM_VERSION=0.35.0` with `VLLM_SOURCE_REF` at the `v0.35.0` release
+  commit. vLLM 0.35.0 publishes only a ROCm 10.1 wheel, so the ROCm 7.2.x wheel
+  route still stops before any change. Upgrade note: move from
+  `v0.34.0-rocm100` to `v0.35.0-rocm101`, and drop `--disable-cascade-attn`,
+  `--mamba-cache-mode` and `--log-config-file` from the vLLM server args you
+  pass: 0.35.0 removed them.
+
 ## Hyperloom 1.2.1 release
 
 ### Release notes
