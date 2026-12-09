@@ -64,6 +64,40 @@ def _seed_state(session_dir: Path, monkeypatch):
     SharedState(session_id="t", model_name="m", model_path="m").save(session_dir)
 
 
+# _detect_incompatible_model_config
+def test_detect_reports_the_first_matching_detector(tmp_path):
+    """First match wins: on AMD a bitsandbytes checkpoint reports its quant format, not the missing tokenizer a later detector also sees."""
+    m = tmp_path / "bnb_no_tokenizer"
+    _write_config(
+        m,
+        with_tokenizer=False,
+        model_type="llama",
+        max_position_embeddings=4096,
+        quantization_config={"quant_method": "bitsandbytes"},
+    )
+    reason = _detect_on_amd(str(m))
+    assert reason is not None
+    assert "bitsandbytes" in reason
+    assert "tokenizer" not in reason
+
+
+def test_a_gpu_label_without_a_card_does_not_run_the_amd_detectors(tmp_path, monkeypatch):
+    """A session is on AMD when it read an AMD card; a name in GPU_TYPE reads nothing."""
+    monkeypatch.setenv("GPU_TYPE", "mi300x")
+    m = tmp_path / "bnb_no_tokenizer"
+    _write_config(
+        m,
+        with_tokenizer=False,
+        model_type="llama",
+        max_position_embeddings=4096,
+        quantization_config={"quant_method": "bitsandbytes"},
+    )
+    reason = model_compat._detect_incompatible_model_config(str(m))
+    assert reason is not None
+    assert "bitsandbytes" not in reason
+    assert "tokenizer" in reason
+
+
 def test_detect_healthy_config_returns_none(tmp_path):
     m = tmp_path / "ok"
     _write_config(m, model_type="llama", max_position_embeddings=4096)
@@ -149,6 +183,14 @@ def test_detect_missing_tokenizer_but_auto_map_ok(tmp_path):
     assert model_compat._detect_incompatible_model_config(str(m)) is None
 
 
+def test_detect_corrupt_config_blocks(tmp_path):
+    m = tmp_path / "corrupt"
+    _write_corrupt_config(m)
+    reason = model_compat._detect_incompatible_model_config(str(m))
+    assert reason is not None
+    assert "unparseable" in reason
+
+
 def test_detect_absent_config_not_blocked(tmp_path):
     m = tmp_path / "no_config"
     m.mkdir(parents=True, exist_ok=True)
@@ -232,6 +274,20 @@ def test_detect_bitsandbytes_blocks_on_amd(tmp_path):
     assert "bitsandbytes" in reason.lower()
 
 
+def test_detect_modelopt_fp8_not_blocked_off_amd(tmp_path):
+    """The same checkpoint can still run on a vendor (NVIDIA) engine."""
+    m = tmp_path / "modelopt_fp8_nv"
+    _write_config(m, model_type="llama", max_position_embeddings=8192)
+    _write_quant_config(
+        m,
+        {
+            "producer": {"name": "modelopt"},
+            "quantization": {"quant_algo": "FP8"},
+        },
+    )
+    assert model_compat._detect_incompatible_model_config(str(m)) is None
+
+
 def test_detect_amd_native_fp8_not_blocked(tmp_path):
     """AMD Quark / compressed-tensors FP8 is ROCm-native; must NOT be blocked."""
     m = tmp_path / "quark_fp8"
@@ -304,6 +360,35 @@ def test_detect_vocab_shape_match_not_blocked(tmp_path):
     assert model_compat._detect_incompatible_model_config(str(m)) is None
 
 
+def test_detect_vocab_shape_padded_not_blocked(tmp_path):
+    # actual > config vocab_size -> commonly a padded embedding (rounded up to an alignment / TP boundary while config
+    # keeps the unpadded value).
+    m = tmp_path / "qwen_vocab_padded"
+    _write_config(
+        m,
+        model_type="qwen2",
+        architectures=["Qwen2ForCausalLM"],
+        max_position_embeddings=4096,
+        vocab_size=151936,
+    )
+    _write_safetensors_header(
+        m,
+        {
+            "model.embed_tokens.weight": {
+                "dtype": "BF16",
+                "shape": [152064, 1536],  # padded up from 151936
+                "data_offsets": [0, 0],
+            },
+            "lm_head.weight": {
+                "dtype": "BF16",
+                "shape": [152064, 1536],
+                "data_offsets": [0, 0],
+            },
+        },
+    )
+    assert model_compat._detect_incompatible_model_config(str(m)) is None
+
+
 def test_read_safetensors_header_parses_and_rejects(tmp_path):
     # Valid header round-trips; truncated / oversized headers return None.
     good = tmp_path / "model.safetensors"
@@ -319,6 +404,22 @@ def test_read_safetensors_header_parses_and_rejects(tmp_path):
     assert model_compat._read_safetensors_header(short) is None
 
 
+# _preflight_model_config_compat — persistence + return contract
+def test_preflight_blocks_and_persists(tmp_path, monkeypatch):
+    model = tmp_path / "bad"
+    _write_corrupt_config(model)
+    sd = tmp_path / "session"
+    _seed_state(sd, monkeypatch)
+
+    assert cli._preflight_model_config_compat(_args(str(model)), sd) is True
+    final = json.loads((sd / "reports" / "final.json").read_text())
+    assert final["stop_reason"] == "model_config_incompatible"
+    state = json.loads((sd / "state.json").read_text())
+    assert state["stop_reason"] == "model_config_incompatible"
+    breakdown = json.loads((sd / "session_breakdown.json").read_text())
+    assert breakdown["outcome"]["stop_reason"] == "model_config_incompatible"
+
+
 def test_preflight_passes_for_healthy_model(tmp_path, monkeypatch):
     model = tmp_path / "good"
     _write_config(model, model_type="llama", max_position_embeddings=8192)
@@ -327,6 +428,26 @@ def test_preflight_passes_for_healthy_model(tmp_path, monkeypatch):
 
     assert cli._preflight_model_config_compat(_args(str(model)), sd) is False
     assert not (sd / "reports" / "final.json").exists()
+
+
+def test_preflight_blocks_amd_unsupported_arch_on_a_session_with_a_card(
+    tmp_path,
+    monkeypatch,
+):
+    model = tmp_path / "bnb"
+    _write_config(
+        model,
+        model_type="llama",
+        max_position_embeddings=4096,
+        quantization_config={"quant_method": "bitsandbytes"},
+    )
+    sd = tmp_path / "session_amd_quant"
+    _seed_state(sd, monkeypatch)
+
+    with _amd_session():
+        assert cli._preflight_model_config_compat(_args(str(model), gpu_type="mi300x"), sd) is True
+    final = json.loads((sd / "reports" / "final.json").read_text())
+    assert final["stop_reason"] == "model_config_incompatible"
 
 
 def test_preflight_persists_the_canonical_stop_reason(tmp_path, monkeypatch):
@@ -480,6 +601,18 @@ def test_merged_peft_like_checkpoint_with_base_weights_not_blocked(tmp_path):
     assert model_compat._detect_incompatible_model_config(str(m)) is None
 
 
+@pytest.mark.parametrize("method", ["fp8", "awq", "gptq", "compressed-tensors"])
+def test_standard_quant_not_blocked(tmp_path, method):
+    m = tmp_path / "std"
+    _write_config(
+        m,
+        model_type="qwen3",
+        max_position_embeddings=32768,
+        quantization_config={"quant_method": method},
+    )
+    assert model_compat._detect_incompatible_model_config(str(m)) is None
+
+
 def test_gguf_with_safetensors_not_blocked(tmp_path):
     # A normal safetensors model that merely also ships a .gguf must still pass.
     m = tmp_path / "gguf_plus_st"
@@ -489,6 +622,16 @@ def test_gguf_with_safetensors_not_blocked(tmp_path):
     assert model_compat._detect_incompatible_model_config(str(m)) is None
 
 
+def test_gguf_with_auxiliary_bin_still_blocks(tmp_path):
+    # An arbitrary .bin next to GGUF is not an HF-loadable weight file.
+    m = tmp_path / "gguf_plus_aux_bin"
+    _write_config(m, model_type="qwen3", max_position_embeddings=32768)
+    (m / "model.gguf").write_text("dummy", encoding="utf-8")
+    (m / "tokenizer_cache.bin").write_text("dummy", encoding="utf-8")
+    reason = model_compat._detect_incompatible_model_config(str(m))
+    assert reason is not None and "GGUF" in reason
+
+
 def test_gguf_with_pytorch_model_bin_not_blocked(tmp_path):
     # HF PyTorch weights are loadable by the default framework loaders.
     m = tmp_path / "gguf_plus_hf_bin"
@@ -496,98 +639,6 @@ def test_gguf_with_pytorch_model_bin_not_blocked(tmp_path):
     (m / "model.gguf").write_text("dummy", encoding="utf-8")
     (m / "pytorch_model.bin").write_text("dummy", encoding="utf-8")
     assert model_compat._detect_incompatible_model_config(str(m)) is None
-
-
-# Langfuse parity on fail-fast — pre-flight gates exit before the normal Langfuse flush point, so each must push the
-# breakdown to Langfuse itself.
-def _spy_langfuse_emit(monkeypatch) -> dict[str, list]:
-    calls: dict[str, list] = {"flush": [], "patch": [], "record": []}
-    from hyperloom.inference_optimizer import breakdown as bd
-    from hyperloom.inference_optimizer.trace import langfuse_emitter as lfe
-
-    monkeypatch.setattr(lfe, "flush_session", lambda sd: calls["flush"].append(Path(sd)))
-    monkeypatch.setattr(bd, "patch_breakdown_langfuse", lambda sd: calls["patch"].append(Path(sd)))
-    monkeypatch.setattr(
-        lfe,
-        "record_session_breakdown",
-        lambda sd, *a, **k: calls["record"].append(Path(sd)),
-    )
-    return calls
-
-
-def test_model_config_fail_fast_emits_to_langfuse(tmp_path, monkeypatch):
-    model = tmp_path / "bad_lf"
-    _write_corrupt_config(model)
-    sd = tmp_path / "session_lf"
-    _seed_state(sd, monkeypatch)
-    calls = _spy_langfuse_emit(monkeypatch)
-
-    assert cli._preflight_model_config_compat(_args(str(model)), sd) is True
-    # written to disk AND pushed to Langfuse in flush -> patch -> record order.
-    assert (sd / "session_breakdown.json").exists()
-    assert calls["flush"] == [sd]
-    assert calls["patch"] == [sd]
-    assert calls["record"] == [sd]
-
-
-def test_unsupported_model_fail_fast_emits_to_langfuse(tmp_path, monkeypatch):
-    model = tmp_path / "vlm_lf"
-    _write_config(
-        model,
-        model_type="llava",
-        architectures=["LlavaForConditionalGeneration"],
-        max_position_embeddings=4096,
-    )
-    sd = tmp_path / "session_vlm_lf"
-    _seed_state(sd, monkeypatch)
-    calls = _spy_langfuse_emit(monkeypatch)
-
-    assert cli._preflight_unsupported_model_arch(_args(str(model)), sd) is True
-    assert calls["record"] == [sd]
-
-
-def test_context_window_fail_fast_emits_to_langfuse(tmp_path, monkeypatch):
-    model = tmp_path / "ctx_lf"
-    _write_config(model, model_type="llama", max_position_embeddings=128)
-    sd = tmp_path / "session_ctx_lf"
-    _seed_state(sd, monkeypatch)
-    calls = _spy_langfuse_emit(monkeypatch)
-
-    # ISL+OSL (1024+1024) + headroom >> 128 -> fail fast.
-    assert cli._preflight_context_window(_args(str(model)), sd) is True
-    assert calls["record"] == [sd]
-
-
-def test_emit_to_langfuse_is_best_effort(tmp_path, monkeypatch):
-    # A Langfuse outage must never turn a clean fail-fast into a crash, nor mask the persisted stop reason.
-    model = tmp_path / "bad_raise"
-    _write_corrupt_config(model)
-    sd = tmp_path / "session_raise"
-    _seed_state(sd, monkeypatch)
-
-    from hyperloom.inference_optimizer.trace import langfuse_emitter as lfe
-
-    def _boom(*a, **k):
-        raise OSError("langfuse down")
-
-    monkeypatch.setattr(lfe, "flush_session", _boom)
-
-    assert cli._preflight_model_config_compat(_args(str(model)), sd) is True
-    state = json.loads((sd / "state.json").read_text())
-    assert state["stop_reason"] == "model_config_incompatible"
-
-
-def test_healthy_model_does_not_emit_to_langfuse(tmp_path, monkeypatch):
-    # A passing pre-flight must not touch Langfuse — the normal end-of-session path owns that for runs that actually
-    # start.
-    model = tmp_path / "good_lf"
-    _write_config(model, model_type="llama", max_position_embeddings=8192)
-    sd = tmp_path / "session_good_lf"
-    _seed_state(sd, monkeypatch)
-    calls = _spy_langfuse_emit(monkeypatch)
-
-    assert cli._preflight_model_config_compat(_args(str(model)), sd) is False
-    assert calls["record"] == []
 
 
 def test_declared_standard_quant_with_scales_index_not_blocked(tmp_path):

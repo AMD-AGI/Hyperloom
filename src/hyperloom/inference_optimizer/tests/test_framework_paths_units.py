@@ -14,6 +14,7 @@ import pytest
 from hyperloom.inference_optimizer import framework_paths as fp
 from hyperloom.inference_optimizer import framework_registry as fr
 from hyperloom.inference_optimizer.protocol.action_surfaces import ACTION_CATALOGUE, FULL_ENABLED_ACTIONS
+from hyperloom.inference_optimizer.framework_paths import probe_framework_source_roots_for_env
 from hyperloom.orchestrator.prompts.prompt_builder import (
     build_orchestration_prompt,
     PromptAssets,
@@ -49,6 +50,21 @@ class TestFindSpecOrigin:
 
         monkeypatch.setattr(importlib.util, "find_spec", boom)
         assert fp._find_spec_origin("pkg") is None
+
+
+class TestGlobInstallPackageRoots:
+    def test_finds_dist_packages_under_usr_local(self, tmp_path, monkeypatch):
+        base = tmp_path / "usr_local_lib" / "python3.12" / "dist-packages"
+        (base / "vllm").mkdir(parents=True)
+        (base / "aiter_meta").mkdir()
+        monkeypatch.setattr(
+            fp,
+            "_INSTALL_GLOB_PARENTS",
+            (tmp_path / "usr_local_lib",),
+        )
+        roots = fp._glob_install_package_roots()
+        assert any("dist-packages/vllm/" in r for r in roots)
+        assert any("dist-packages/aiter_meta/" in r for r in roots)
 
 
 class TestResolveFlydslSourceRoots:
@@ -110,6 +126,14 @@ class TestResolveKernelSearchRoots:
         monkeypatch.setenv("INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS", "relative/path")
         assert not any("relative/path" in root for root in fp.resolve_kernel_search_roots())
 
+    def test_includes_explicit_framework_checkout(self, monkeypatch, tmp_path):
+        """An editable checkout is invisible to importlib; the env var finds it."""
+        checkout = tmp_path / "my-vllm"
+        checkout.mkdir()
+        monkeypatch.setattr(fp, "_discover_installed_framework_roots", lambda: ())
+        monkeypatch.setenv(fp.GENERIC_FRAMEWORK_ROOT_ENV, str(checkout))
+        assert f"{checkout}/" in fp.resolve_kernel_search_roots()
+
 
 class TestResolveKnownSourcePrefixes:
     """Classification prefixes, not directories anyone opens.
@@ -146,6 +170,19 @@ class TestEveryKernelSourcePackageIsDiscoverable:
     some of the three mechanisms is the shape of that bug, so the tests below
     assert all three derive from the same tuple.
     """
+
+    def test_importlib_discovery_covers_every_package(self, monkeypatch, tmp_path):
+        """A standalone wheel is found by spec origin alone."""
+        located = tmp_path / "sgl_kernel"
+        located.mkdir()
+        monkeypatch.setattr(
+            fp,
+            "_find_spec_origin",
+            lambda name: str(located) if name == "sgl_kernel" else None,
+        )
+        monkeypatch.delenv("VIRTUAL_ENV", raising=False)
+        monkeypatch.setattr(fp, "_glob_install_package_roots", lambda: ())
+        assert f"{located}/" in fp._discover_installed_framework_roots()
 
     def test_the_venv_glob_covers_every_package(self, monkeypatch, tmp_path):
         """A wheel under ``$VIRTUAL_ENV`` that importlib cannot see."""
@@ -198,6 +235,22 @@ class TestFlydslExtraSourceDirs:
 
 
 class TestProbeFrameworkSourceRootsForEnv:
+    def test_returns_existing_dirs_only(self, tmp_path, monkeypatch):
+        present = tmp_path / "fake_root"
+        present.mkdir()
+        monkeypatch.setattr(
+            fp,
+            "_discover_installed_framework_roots",
+            lambda: (
+                f"{present}/",
+                f"{tmp_path / 'missing'}/",
+            ),
+        )
+        monkeypatch.setattr(fp, "_DEFAULT_SOURCE_ROOTS", ())
+        monkeypatch.setattr(fp, "resolve_flydsl_source_roots", lambda: ())
+        result = fp.probe_framework_source_roots_for_env()
+        assert result == f"{present}/"
+
     def test_includes_site_packages_when_virtual_env_set(
         self,
         tmp_path,
@@ -268,6 +321,14 @@ class TestScriptableRepoRootDiscovery:
 
         assert f"{checkout}/" in fp.resolve_kernel_search_roots()
 
+    def test_dir_alias_also_discovered(self, tmp_path, monkeypatch):
+        checkout = tmp_path / "my-framework"
+        checkout.mkdir()
+        monkeypatch.delenv("CUSTOM_REPO_PATH", raising=False)
+        monkeypatch.setenv("CUSTOM_DIR", str(checkout))
+
+        assert f"{checkout}/" in fp.resolve_kernel_search_roots()
+
     def test_missing_checkout_is_ignored(self, tmp_path, monkeypatch):
         monkeypatch.setenv("CUSTOM_REPO_PATH", str(tmp_path / "absent"))
 
@@ -291,6 +352,29 @@ class TestGenericFrameworkRepoPath:
 
         assert f"{checkout}/" in fp.resolve_kernel_search_roots()
 
+    def test_generic_env_works_for_a_non_scriptable_framework(self, tmp_path, monkeypatch):
+        """An editable vllm tree is not discoverable by importlib or site-packages."""
+        checkout = tmp_path / "vllm-src"
+        (checkout / "vllm").mkdir(parents=True)
+        monkeypatch.delenv("CUSTOM_REPO_PATH", raising=False)
+        monkeypatch.setenv("FRAMEWORK", "vllm")
+        monkeypatch.setenv("FRAMEWORK_REPO_PATH", str(checkout))
+
+        assert f"{checkout}/" in fp.resolve_kernel_search_roots()
+
+    def test_prefixed_value_still_wins_so_nothing_existing_changes(self, tmp_path, monkeypatch):
+        """Both are accepted, and the prefixed one keeps its precedence."""
+        prefixed = tmp_path / "prefixed"
+        (prefixed / "hyvideo").mkdir(parents=True)
+        generic = tmp_path / "generic"
+        generic.mkdir()
+        monkeypatch.setenv("CUSTOM_REPO_PATH", str(prefixed))
+        monkeypatch.setenv("FRAMEWORK_REPO_PATH", str(generic))
+
+        roots = fp.resolve_kernel_search_roots()
+        assert f"{prefixed}/" in roots
+        assert roots.index(f"{prefixed}/") < roots.index(f"{generic}/")
+
     def test_missing_generic_checkout_is_ignored(self, tmp_path, monkeypatch):
         monkeypatch.setenv("FRAMEWORK_REPO_PATH", str(tmp_path / "absent"))
 
@@ -305,6 +389,23 @@ class TestGenericFrameworkRepoPath:
         summary = fp.summarise_framework_root_discovery(fp.probe_framework_source_roots_for_env())
 
         assert "xdit=ok" in summary
+
+
+class TestProbeIncludesXditWhenInstalled:
+    def test_xfuser_picked_up_via_find_spec(self, tmp_path, monkeypatch):
+        """A real ``find_spec('xfuser')`` origin is included."""
+        origin = tmp_path / "xfuser_pkg"
+        origin.mkdir()
+        monkeypatch.setattr(fp, "_DEFAULT_SOURCE_ROOTS", ())
+
+        spec_map = {"xfuser": origin}
+        monkeypatch.setattr(
+            fp,
+            "_find_spec_origin",
+            lambda name: spec_map.get(name),
+        )
+        result = fp.probe_framework_source_roots_for_env()
+        assert f"{origin}/" in result
 
 
 # atom enablement
@@ -352,6 +453,22 @@ class TestSummariseFrameworkRootDiscovery:
         for bucket, status in expected.items():
             assert f"{bucket}={status}" in out
 
+    @pytest.mark.parametrize(
+        ("root", "bucket"),
+        [("/sgl-workspace/atomic_kernel/", "atom"), ("/sgl-workspace/xdit_tools/", "xdit")],
+        ids=["atomic_kernel", "xdit_tools"],
+    )
+    def test_does_not_substring_match_unrelated_paths(self, root, bucket):
+        """Only paths whose last directory IS the framework's count; a name merely containing it must not."""
+        assert f"{bucket}=missing" in fp.summarise_framework_root_discovery(root)
+
+    @pytest.mark.parametrize(
+        ("root", "bucket"),
+        [("/work/xdit/", "xdit"), ("/work/XDiT/", "xdit"), ("/opt/SGLang/", "sglang"), ("/app/ATOM/", "atom")],
+    )
+    def test_directory_names_match_case_insensitively(self, root, bucket):
+        assert f"{bucket}=ok" in fp.summarise_framework_root_discovery(root)
+
     def test_lowercase_xdit_checkout_reads_as_the_tree_it_resolves_to(self, tmp_path, monkeypatch):
         """The resolver and the summary must agree on an env-named checkout whatever its case."""
         checkout = tmp_path / "xdit"
@@ -392,6 +509,17 @@ def test_prompt_renders_framework_source_roots(registry=None):
     assert "framework_source_roots:" in text
     assert "/custom/sglang/" in text
     assert "site-packages/vllm/" in text
+
+
+def test_probe_framework_source_roots_includes_defaults(tmp_path, monkeypatch):
+    ws = tmp_path / "sgl-workspace" / "sglang"
+    ws.mkdir(parents=True)
+    monkeypatch.setattr(
+        "hyperloom.inference_optimizer.framework_paths._DEFAULT_SOURCE_ROOTS",
+        (str(ws) + "/",),
+    )
+    out = probe_framework_source_roots_for_env()
+    assert str(ws) in out or (str(ws) + "/") in out
 
 
 # apply_kernel_patch strategy detection
@@ -480,7 +608,37 @@ def test_invalidate_aiter_jit_build_ignores_orphaned_prior_backup(
     assert Path(second["backup_path"]).is_dir()
 
 
+class TestPointSessionFrameworkRoot:
+    def test_every_resolver_names_the_pointed_root_over_a_prior_pin(self, monkeypatch, tmp_path):
+        prior = tmp_path / "image"
+        prior.mkdir()
+        checkout = tmp_path / "attempt-src"
+        checkout.mkdir()
+        monkeypatch.setenv("FRAMEWORK", "sglang")
+        monkeypatch.setenv("SGLANG_DIR", str(prior))
+        monkeypatch.setenv("SGLANG_REPO_PATH", "")
+        monkeypatch.setenv("FRAMEWORK_REPO_PATH", "")
+
+        fp.point_session_framework_root(str(checkout), "sglang")
+        assert fp.resolve_session_framework_root() == f"{checkout}/"
+        assert fp.resolve_framework_tree("sglang") == f"{checkout}/"
+
+
 class TestResolveFrameworkTree:
+    def test_prefixed_env_wins(self, monkeypatch, tmp_path):
+        tree = tmp_path / "sglang"
+        tree.mkdir()
+        monkeypatch.setenv("SGLANG_REPO_PATH", str(tree))
+        assert fp.resolve_framework_tree("sglang") == f"{tree}/"
+
+    def test_generic_env_is_used_when_no_prefixed_one(self, monkeypatch, tmp_path):
+        tree = tmp_path / "generic"
+        tree.mkdir()
+        monkeypatch.delenv("SGLANG_REPO_PATH", raising=False)
+        monkeypatch.delenv("SGLANG_DIR", raising=False)
+        monkeypatch.setenv("FRAMEWORK_REPO_PATH", str(tree))
+        assert fp.resolve_framework_tree("sglang") == f"{tree}/"
+
     def test_absent_env_falls_to_package_origin(self, monkeypatch, tmp_path):
         pkg_dir = tmp_path / "site-packages" / "vllm"
         pkg_dir.mkdir(parents=True)
@@ -569,6 +727,16 @@ class TestServedSourceTrees:
             fp.FrameworkTree(tree=site / "vllm", root=site / "vllm", checkout=False),
             fp.FrameworkTree(tree=site / "aiter", root=site / "aiter", checkout=False),
         )
+
+    def test_one_checkout_serving_two_packages_is_named_once(self, tmp_path):
+        checkout = git_repo_tracking(
+            tmp_path / "sglang", "python/sglang/__init__.py", "sgl-kernel/python/sgl_kernel/__init__.py"
+        )
+        roots = [checkout / "python" / "sglang", checkout / "sgl-kernel" / "python" / "sgl_kernel"]
+
+        (tree,) = fp.served_source_trees([str(root) for root in roots])
+
+        assert (tree.root, tree.checkout) == (checkout, True)
 
 
 def test_the_operator_script_is_the_framework_and_runner_named_one_then_the_only_one(tmp_path, monkeypatch):

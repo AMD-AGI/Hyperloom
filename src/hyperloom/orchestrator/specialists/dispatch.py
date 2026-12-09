@@ -18,7 +18,6 @@ from ..measurement.runtime_findings import render_runtime_findings
 from ..state.shared_state import KbInjection
 from ..state.task_registry import TaskSpec
 from ..phases import machine_state as _phase_state
-from hyperloom.inference_optimizer.trace.trajectory_trace import EVENT_TASK_RETRY, record_event, trajectory_scope
 from .failure_class import SpecialistFailureType, classify_specialist_failure
 from .runner import specialist_patch_preflight_error
 
@@ -333,13 +332,8 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
             if _dirs:
                 params["source_hint_directories"] = list(_dirs)
 
-        if "target_gap_notes" not in params:
-            _gap_notes = self._coord.conversation.target_gap_advisory_block()
-            if _gap_notes:
-                params["target_gap_notes"] = _gap_notes
-
         if "research_hints" not in params:
-            from hyperloom.inference_optimizer.baseline_comparison import research_hints as _research_hints
+            from hyperloom.inference_optimizer.session import research_hints as _research_hints
 
             _hints_block = _research_hints.summarise_for_prompt(self.session_dir)
             if _hints_block:
@@ -466,17 +460,16 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
 
         retry_key = _auto_retry_key(task, next_attempt)
 
-        with trajectory_scope(parent_span_id=task.task_id):
-            new_task, was_existing = await self.tasks.create_or_return_existing(
-                TaskSpec(
-                    kind="specialist",
-                    params=retry_params,
-                    idempotency_key=retry_key,
-                    requires_lanes=lanes,
-                    lease_ttl_sec=ttl,
-                    dispatch_class="coordinator",
-                )
+        new_task, was_existing = await self.tasks.create_or_return_existing(
+            TaskSpec(
+                kind="specialist",
+                params=retry_params,
+                idempotency_key=retry_key,
+                requires_lanes=lanes,
+                lease_ttl_sec=ttl,
+                dispatch_class="coordinator",
             )
+        )
         if was_existing:
             # Retry slot already taken: let normal bookkeeping record this attempt.
             await self._record_specialist_retry_exhausted(
@@ -501,21 +494,8 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
         attempt: int,
         cap: int,
     ) -> None:
-        """Record the retry on the trajectory and the bus, and log it."""
+        """Record the retry on the bus, and log it."""
         ftype, error = failure.ftype, failure.error
-        record_event(
-            EVENT_TASK_RETRY,
-            task_id=task.task_id,
-            parent_span_id=task.task_id,
-            attributes={
-                "name": "specialist",
-                "retry_task_id": retry_task.task_id,
-                "attempt": attempt,
-                "max_attempts": cap,
-                "failure_type": ftype.value,
-                "reason": error[:200],
-            },
-        )
         await self.bus.record_observation(
             "coordinator",
             "observation",
@@ -831,15 +811,10 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
     async def _harvest_specialist_findings(self, done_payload: dict[str, Any]) -> None:
         """Persist a specialist round's sourced findings as research hints.
 
-        Any ``competitor_target`` numbers emitted are intentionally ignored here:
-        measured competitor baselines are sourced from InferenceX, not authored
-        by specialists, so LLM-written numbers must never be persisted as a
-        consumable target.
-
         Args:
             done_payload: The completed specialist task payload.
         """
-        from hyperloom.inference_optimizer.baseline_comparison import research_hints as _research_hints
+        from hyperloom.inference_optimizer.session import research_hints as _research_hints
 
         hints = done_payload.get("new_findings") or []
         if not isinstance(hints, list):

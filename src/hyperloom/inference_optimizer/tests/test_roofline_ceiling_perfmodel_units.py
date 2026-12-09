@@ -7,14 +7,18 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import dataclasses
 
 import pytest
 
+from hyperloom_common.gpu_card import GpuCard
 from hyperloom.inference_optimizer import roofline_ceiling as rc
 from hyperloom.inference_optimizer import roofline_model_meta as rmm
 from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, MI355X_CARD, publish_card
+
+R9700_CARD = GpuCard("AMD Radeon AI PRO R9700", "7551", "gfx1201", 64, 32624, 640.0, 2920)
 
 
 # ---- op formulas ----
@@ -67,6 +71,11 @@ def test_fused_moe_active_experts_saturate_with_batch_size():
     all_experts = num_experts * n * k * bpe * 3
     assert _expert_bytes(4096) == pytest.approx(all_experts)
     assert one_token < _expert_bytes(8) < all_experts
+
+
+def test_fused_moe_bytes_defaults_activations_to_the_weight_width():
+    shape = rc._MoeShape(M=4, K=16, N=32, num_experts=8, topk=2)
+    assert rc._fused_moe_bytes(shape, weight_bpe=1.0) == rc._fused_moe_bytes(shape, weight_bpe=1.0, act_bpe=1.0)
 
 
 # ---- compute_roofline_from_perfmodel ----
@@ -223,6 +232,12 @@ def test_load_model_meta_treats_a_missing_kv_head_count_as_multi_head(tmp_path):
     assert rmm.load_model_meta(_write_model(tmp_path / "m", cfg)).num_kv_heads == 8
 
 
+def test_load_model_meta_sizes_weights_by_the_quantization_method(tmp_path):
+    """quant_method outranks torch_dtype: the checkpoint is stored quantized."""
+    cfg = {**_DENSE_CFG, "quantization_config": {"quant_method": "fp8"}}
+    assert rmm.load_model_meta(_write_model(tmp_path / "m", cfg)).weight_dtype_bytes == 1.0
+
+
 def test_load_model_meta_decomposes_a_moe_checkpoint(tmp_path):
     """Only the routed experts a token activates count toward its weight IO."""
     cfg = {
@@ -242,6 +257,23 @@ def test_load_model_meta_decomposes_a_moe_checkpoint(tmp_path):
     assert meta.active_weight_bytes < meta.weight_bytes
 
 
+def test_load_model_meta_sizes_routed_experts_at_their_own_precision(tmp_path):
+    """fp4 experts under an fp8 model: the global dtype would over-count them."""
+    cfg = {
+        **_DENSE_CFG,
+        "num_experts": 8,
+        "num_experts_per_tok": 2,
+        "moe_intermediate_size": 256,
+        "quantization_config": {"quant_method": "fp8"},
+        "expert_dtype": "fp4",
+    }
+    meta = rmm.load_model_meta(_write_model(tmp_path / "m", cfg, weight_bytes=64 * 1024**2))
+
+    assert meta.weight_dtype_bytes == 1.0
+    assert meta.expert_weight_dtype_bytes == 0.5
+    assert meta.expert_weight_bytes > 0
+
+
 #: The Quark MXFP4 shape, verbatim from
 #: ``Qwen3.8-2.4T-A95B-Quark-MXFP4/config.json``: ``quant_method`` names the
 #: toolkit, and the weight precision sits on the nested global weight spec.
@@ -255,6 +287,11 @@ _QUARK_MXFP4_QUANT_CFG = {
     },
     "layer_quant_config": {},
 }
+
+
+def test_quant_config_weight_bytes_reads_the_nested_quark_weight_spec():
+    """quant_method says "quark"; only the nested weight spec names the precision."""
+    assert rmm._resolve_quant_config_weight_bytes(_QUARK_MXFP4_QUANT_CFG) == 0.5
 
 
 def test_quant_config_weight_bytes_still_takes_a_precision_named_method():
@@ -286,10 +323,37 @@ def test_quant_config_weight_bytes_takes_the_precision_most_groups_agree_on():
     assert rmm._resolve_quant_config_weight_bytes(cfg) == 1.0
 
 
+def test_quant_config_weight_bytes_breaks_a_tie_toward_the_wider_type():
+    # Undercounting weight bytes raises the roofline and reports a real regression as "already at ceiling", so a tie
+    # resolves upward.
+    cfg = {
+        "quant_method": "quark",
+        "layer_quant_config": {
+            "a": {"weight": {"dtype": "fp4"}},
+            "b": {"weight": {"dtype": "fp8"}},
+        },
+    }
+    assert rmm._resolve_quant_config_weight_bytes(cfg) == 1.0
+
+
+def test_a_whole_checkpoint_scope_still_outranks_the_per_group_ones():
+    cfg = {
+        "quant_method": "quark",
+        "global_quant_config": {"weight": {"dtype": "fp4"}},
+        "layer_quant_config": {"a": {"weight": {"dtype": "fp8"}}, "b": {"weight": {"dtype": "fp8"}}},
+    }
+    assert rmm._resolve_quant_config_weight_bytes(cfg) == 0.5
+
+
 @pytest.mark.parametrize("quant_cfg", [None, {}, "fp8", {"quant_method": "unknown-toolkit"}])
 def test_quant_config_weight_bytes_is_silent_without_a_decisive_signal(quant_cfg):
     """No signal returns 0.0 so the caller falls back to the checkpoint dtype."""
     assert rmm._resolve_quant_config_weight_bytes(quant_cfg) == 0.0
+
+
+def test_quant_config_weight_bytes_knows_mxfp8():
+    """MiniMax-M3-MXFP8 names the method ``mxfp8`` with no nested weight spec."""
+    assert rmm._resolve_quant_config_weight_bytes({"quant_method": "mxfp8"}) == 1.0
 
 
 @pytest.mark.parametrize(
@@ -333,6 +397,25 @@ def test_moe_decomposition_reads_a_gemma_style_topk_alias():
     _, total, experts, per_tok = rmm._compute_expert_decomposition(cfg, weight_bytes=51_611_872_412, expert_bpe=2.0)
     assert (experts, per_tok) == (128, 8)
     assert total == 30 * 128 * 3 * 2816 * 704 * 2
+
+
+def test_moe_decomposition_sizes_latent_experts_at_their_own_width():
+    """Sizing Kimi-K3's experts at hidden_size doubles them past the checkpoint."""
+    cfg = {
+        "num_experts": 896,
+        "num_experts_per_token": 16,
+        "hidden_size": 7168,
+        "routed_expert_hidden_size": 3584,
+        "num_hidden_layers": 93,
+        "moe_intermediate_size": 3072,
+    }
+    weight_bytes = 1_560_860_324_864
+    _, total, experts, _ = rmm._compute_expert_decomposition(cfg, weight_bytes=weight_bytes, expert_bpe=0.5)
+    assert experts == 896
+    assert total == int(93 * 896 * 3 * 3584 * 3072 * 0.5)
+    # The residual width would overshoot the checkpoint and safe-degrade.
+    wide = {k: v for k, v in cfg.items() if k != "routed_expert_hidden_size"}
+    assert rmm._compute_expert_decomposition(wide, weight_bytes=weight_bytes, expert_bpe=0.5)[2] == 0
 
 
 def test_perfmodel_sizes_the_moe_op_at_the_latent_expert_width(tmp_path):
@@ -391,6 +474,43 @@ def test_load_model_meta_keeps_a_quark_moe_checkpoint_decomposed(tmp_path):
         0,
         0,
     )
+
+
+def test_perfmodel_attributes_the_moe_ffn_for_a_quark_checkpoint(tmp_path):
+    """The MoE op must appear, and dominate: it is most of the weight IO."""
+    cfg = {
+        **_DENSE_CFG,
+        "num_experts": 512,
+        "num_experts_per_tok": 10,
+        "moe_intermediate_size": 2048,
+        "quantization_config": _QUARK_MXFP4_QUANT_CFG,
+    }
+    expert_elems = 4 * 512 * 3 * 512 * 2048
+    meta = rmm.load_model_meta(_write_model(tmp_path / "m", cfg, weight_bytes=int(expert_elems * 0.5 * 1.15)))
+    breakdown = rc.compute_roofline_from_perfmodel(
+        meta=meta,
+        target=rc.ComputeTarget(card=MI355X_CARD, num_gpus=8, precision_tag="mxfp4"),
+        shape=rc.DecodeShape(isl=8192, osl=1024, concurrency=64),
+    )
+
+    ops = {o.name: o.pct_time for o in breakdown.ops}
+    assert "moe_fused" in ops
+    assert ops["moe_fused"] == max(ops.values())
+    # Dense gate/up/down must not double-count the FFN alongside the MoE op.
+    assert not {"gate_proj", "up_proj", "down_proj"} & set(ops)
+
+
+def test_moe_decomposition_degrades_when_the_experts_exceed_the_checkpoint():
+    """An implausible decomposition is dropped rather than published."""
+    cfg = {
+        "num_experts": 8,
+        "num_experts_per_tok": 2,
+        "hidden_size": 512,
+        "num_hidden_layers": 4,
+        "moe_intermediate_size": 256,
+    }
+    active, total, experts, per_tok = rmm._compute_expert_decomposition(cfg, weight_bytes=1024, expert_bpe=2.0)
+    assert (active, total, experts, per_tok) == (1024, 0, 0, 0)
 
 
 @pytest.mark.parametrize(
@@ -498,6 +618,61 @@ def test_runtime_general_dtype_preserves_experts_stored_elsewhere(
     assert after.bytes_moved == 2 * (3 * 16 * 8 * 0.5 + 2 * 16 * act_bpe)
 
 
+@pytest.mark.parametrize(
+    ("server_args", "expected_bytes"),
+    [("--quantization fp8", (8192, 5888, 3072)), ("--dtype float32", (32768, 23552, 12288))],
+    ids=["quantization", "dtype"],
+)
+def test_declaring_the_experts_at_the_general_precision_is_not_a_second_precision(
+    tmp_path, server_args, expected_bytes
+):
+    """A config that writes ``expert_dtype`` out and one that leaves it inherited describe one model."""
+    state = _launched_with(tmp_path, server_args)
+    inherited = _load_small_moe_meta(tmp_path / "inherited")
+    declared = _load_small_moe_meta(tmp_path / "declared", expert_dtype="bfloat16")
+    applied = [rc.apply_runtime_dtype(meta, rc.resolve_runtime_dtype(state, meta)) for meta in (inherited, declared)]
+    sizes = [(m.weight_bytes, m.active_weight_bytes, m.expert_weight_bytes) for m in applied]
+    assert sizes[0] == sizes[1] == expected_bytes
+    moved = [next(op for op in _perfmodel(m, concurrency=1).ops if op.name == "moe_fused").bytes_moved for m in applied]
+    assert moved[0] == moved[1]
+
+
+def test_runtime_dtype_noop_preserves_moe_metadata(tmp_path):
+    meta = _load_small_moe_meta(tmp_path, expert_dtype="fp4")
+    rt = rc.resolve_runtime_dtype(SimpleNamespace(), meta)
+
+    assert rc.apply_runtime_dtype(meta, rt) == meta
+
+
+@pytest.mark.parametrize(
+    "server_args, source",
+    [
+        ("--quantization fp8 --dtype float32", "server_args_quantization"),
+        ("--dtype float32", "quantization_config"),
+    ],
+)
+def test_prequantized_moe_runtime_dtype_keeps_checkpoint_bytes(tmp_path, server_args, source):
+    meta = _load_small_moe_meta(tmp_path, quantization_config={"quant_method": "fp8"}, expert_dtype="fp4")
+    rt = rc.resolve_runtime_dtype(_launched_with(tmp_path, server_args), meta)
+
+    assert rt.source == source
+    assert rt.weight_dtype_bytes == 1.0
+    assert meta.expert_weight_dtype_bytes == 0.5
+    assert rc.apply_runtime_dtype(meta, rt) == meta
+
+
+def test_cli_fp8_still_overrides_a_uniform_fp4_checkpoint(tmp_path):
+    meta = _load_small_moe_meta(tmp_path, quantization_config={"quant_method": "fp4"})
+    rt = rc.resolve_runtime_dtype(_launched_with(tmp_path, "--quantization fp8"), meta)
+    applied = rc.apply_runtime_dtype(meta, rt)
+
+    assert rt.source == "server_args_quantization"
+    assert rt.weight_dtype_bytes == 1.0
+    assert (meta.expert_weight_dtype_bytes, applied.expert_weight_dtype_bytes) == (0.5, 1.0)
+    assert (applied.weight_bytes, applied.active_weight_bytes, applied.expert_weight_bytes) == (32768, 30464, 3072)
+    assert rc.apply_runtime_dtype(applied, rt) == applied
+
+
 def test_runtime_dtype_still_scales_dense_weights(tmp_path):
     meta = _dense_meta(weight_bytes=16384, active_weight_bytes=16384)
     rt = rc.resolve_runtime_dtype(_launched_with(tmp_path, "--dtype fp8"), meta)
@@ -560,6 +735,12 @@ def test_runtime_workload_prefers_the_benchmark_envs_over_state(tmp_path):
     assert rt.framework == "sglang"
 
 
+def test_runtime_workload_falls_back_to_state_when_the_envs_are_silent(tmp_path):
+    st = _state(tmp_path, {"model": "/m", "envs": {}}, tp=4, conc=16, isl=512, osl=32)
+    rt = rc.resolve_runtime_workload(st)
+    assert (rt.tp, rt.concurrency, rt.isl, rt.osl) == (4, 16, 512, 32)
+
+
 def test_runtime_workload_defaults_concurrency_to_one(tmp_path):
     """Every other geometry field may be unknown; a batch of zero cannot be."""
     rt = rc.resolve_runtime_workload(_state(tmp_path, {"envs": {}}))
@@ -604,6 +785,11 @@ def test_breakdown_from_state_routes_a_diffusion_run_to_the_image_ceiling(tmp_pa
     bd = rc.compute_roofline_breakdown_from_state(_state(tmp_path, bench))
     # No transformer config on disk, so the diffusion arm has nothing to model.
     assert bd == rc._EMPTY_BREAKDOWN
+
+
+def test_select_peak_and_bound_takes_the_lower_side():
+    assert rc.select_peak_and_bound(100.0, 250.0) == (100.0, "memory")
+    assert rc.select_peak_and_bound(400.0, 250.0) == (250.0, "compute")
 
 
 @pytest.mark.parametrize("mem, cmp", [(0.0, 250.0), (100.0, 0.0), (0.0, 0.0)])
@@ -738,6 +924,24 @@ def test_compute_peak_is_the_card_vendor_peak():
     }
 
 
+@pytest.mark.parametrize(
+    ("tag", "precision"),
+    [
+        ("bfloat16", "bf16"),
+        ("float16", "fp16"),
+        ("float8_e4m3fn", "fp8"),
+        ("float8_e5m2", "fp8"),
+        ("FP8", "fp8"),
+        ("float32", "fp32"),
+        ("mxfp4", "fp4"),
+        ("float4", "fp4"),
+    ],
+)
+def test_each_spelling_of_a_precision_reads_the_peak_at_that_precision(tag, precision):
+    target = rc.ComputeTarget(card=MI355X_CARD, num_gpus=1, precision_tag=tag)
+    assert rc.resolve_compute_peak_provenance(target)["compute_peak_tflops"] == MI355X_CARD.peak_tflops(precision)
+
+
 def test_compute_compute_bound_ceiling_fallback_and_degrade_to_zero():
     target = rc.ComputeTarget(card=MI325X_CARD, num_gpus=2, precision_tag="bf16")
 
@@ -794,3 +998,8 @@ def test_a_nested_spec_reads_the_quant_only_tags_too(tag, expected):
     """The nested path must consult both tables, exactly as the flat one does."""
     cfg = {"quant_method": "quark", "global_quant_config": {"weight": {"dtype": tag}}}
     assert rmm._resolve_quant_config_weight_bytes(cfg) == expected
+
+
+def test_num_bits_still_wins_when_the_tag_is_unknown():
+    cfg = {"quant_method": "quark", "global_quant_config": {"weight": {"dtype": "some_new_format", "num_bits": 6}}}
+    assert rmm._resolve_quant_config_weight_bytes(cfg) == 0.75

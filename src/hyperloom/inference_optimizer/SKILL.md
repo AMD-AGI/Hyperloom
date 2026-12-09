@@ -128,7 +128,12 @@ that runs **before** `python -m hyperloom optimize` is even spawned.
 
 Before every `python -m hyperloom optimize` invocation (fresh start OR
 `--resume-from`), verify that every visible GPU on this pod has **zero
-foreign serving PIDs and VRAM usage below 1% of each card's total capacity**. A leftover
+foreign serving PIDs and no process holding VRAM on it**: a card is busy when the
+kernel lists a process with more than 1 GiB resident on it
+(`/sys/class/kfd/kfd/proc/<pid>/vram_<gpu_id>`), or, where that per-process
+figure cannot be read, when its used VRAM is above both 1% of the card's total
+capacity and 1 GiB. Used VRAM alone is not the rule: the driver reserves about
+500 MiB on an idle card, above 1% of a 16 GB card. A leftover
 `sglang.launch_server` / `vllm serve` / `atom.entrypoints` server from a previous
 run silently degrades the next `baseline` by 5–30 % (shares VRAM +
 schedules on the same XCD); `current_best` cannot detect this
@@ -201,7 +206,7 @@ pgrep -af 'atom\.entrypoints|sglang\.launch_server|sglang::|vllm\.entrypoints|vl
 
 # VRAM — stdlib-only rocm-smi parse (must run on docker host; no hyperloom import)
 python3 - <<'PY'
-import json, shutil, subprocess
+import json, os, shutil, subprocess
 
 def unreadable():
     print("gpu_vram=unreadable")
@@ -261,9 +266,36 @@ if not rows:
     unreadable()
     raise SystemExit(0)
 
+# Busy = the kernel lists a process with > 1 GiB on the card. The driver's idle
+# reservation (~500 MiB) counts as used VRAM, so used VRAM decides only where the
+# kernel's list cannot be read: above both 1% of the card and 1 GiB.
+KFD = "/sys/class/kfd/kfd"
+held = None
+try:
+    ids = []
+    for n in sorted(int(d) for d in os.listdir(f"{KFD}/topology/nodes") if d.isdigit()):
+        with open(f"{KFD}/topology/nodes/{n}/gpu_id") as f:
+            gpu_id = int(f.read())
+        if gpu_id:
+            ids.append(gpu_id)
+    if len(ids) == len(rows):
+        held = [False] * len(ids)
+        for pid in os.listdir(f"{KFD}/proc"):
+            for i, gpu_id in enumerate(ids):
+                try:
+                    with open(f"{KFD}/proc/{pid}/vram_{gpu_id}") as f:
+                        held[i] = held[i] or int(f.read()) > 1 << 30
+                except (FileNotFoundError, ProcessLookupError):
+                    pass
+except (OSError, ValueError):
+    held = None
+
 for i, (used_mib, total_mib) in enumerate(rows):
     pct = used_mib / total_mib
-    busy = pct > 0.01
+    if held is not None:
+        busy = held[i]
+    else:
+        busy = used_mib > max(0.01 * total_mib, 1024.0)
     print(
         f"gpu{i}_vram_used={used_mib:.1f}/{total_mib:.1f} MiB "
         f"({pct:.2%}) {'BUSY' if busy else 'idle'}"
@@ -382,21 +414,11 @@ brief:
   runs without it and a `custom_specialist_refused` observation names the rule.
   With `HYPERLOOM_CUSTOM_SPECIALIST_ONLY=1`
   FRAMEWORK_AGENT runs nothing else: Orchestration takes no turn there, the
-  custom task may run to the phase end with no lease extension, the Coordinator's own discovery, scout,
-  predictor and general bench are skipped, and the phase hints
+  custom task may run to the phase end with no lease extension, the Coordinator's own discovery, scout
+  and general bench are skipped, and the phase hints
   `skip_to_sweep` once the custom task (or its refused admission), its grid and
   its `integrate_patch` tasks are done; the exit goes to KERNEL_AGENT when that phase is
   enabled, else CYCLE_END, and later phases run as usual.
-- **PrimaTune predictor rows**: with `--primatune-endpoint` and
-  `--primatune-mode active`, the predictor's proposals lead the untested-proposal
-  block. Orchestration copies the ones worth a slot into its next `explore` grid
-  verbatim, keeping each row's name, fields and `provenance: primatune`; a row
-  that a queued or running grid already holds is listed by name only. A source
-  change arrives as a mandate: dispatch
-  `delegate{action_name='specialist', params={scope:'freeform', mode:'patch', primatune_mandate_id:'<id>', task_description:'<one line>'}}`
-  with the id copied verbatim, and the Coordinator substitutes the mandate's own
-  text for the one-line `task_description`. A `primatune_mandate_id` no predictor round
-  carries is denied (`unknown_primatune_mandate`) rather than dispatched.
 - **Plateau**: both arms' signals are computed every tick and rendered in the
   orchestration prompt. One arm dry is advisory — the phase stays open on the
   other lever. **Both arms dry advances the phase** via
@@ -705,8 +727,7 @@ python3 -m hyperloom optimize \
   --conc 64 \                  # client concurrency — pass the prompt's value; default 64
   --tp 1 --ep 1 \              # parallelism — pass the prompt's TP/EP; defaults 1/1
   --precision bf16 \           # match the checkpoint (bf16 default); use fp8 for an FP8 checkpoint
-  --max-hours 2 \
-  --compare-against-gpu B200   # optional — when set, fetches real InferenceX reference; when unset, target_analysis still runs and writes a 'no_target_gpu_configured' marker JSON
+  --max-hours 2
 ```
 
 **Caller responsibility (post-classify-removal)**: the in-loop `setup` /
@@ -741,14 +762,10 @@ and the operator's stated value is lost:
 | Node power management | `--node-power-management` / `--node-power-limit-w` | Always assertions (MI350 series). Only when the prompt says NPM was enabled or disabled, or a node limit was set, on the BMC; the session refuses to start if `amd-smi node -p` differs. Never set by the session. |
 | Shared NPM node | `--allow-shared-npm-node` | With NPM enabled the session refuses to start unless its visible-device mask covers every GPU on the node. Pass it only when the prompt says to run on part of an NPM node anyway, on every launch and resume; the cards left out are recorded with the session. |
 | Max model len | `--max-model-len` | Optional; auto-derived from ISL+OSL+headroom when omitted. |
-| External reference GPU | `--compare-against-gpu` | `target_analysis` writes `target_analysis/target_baseline.json` for query/status metadata and `competitor_target.json` for both advisory and final-report comparisons. Without a target GPU it writes `reason="no_target_gpu_configured"` and clears the competitor target. AgentX reads accepted `current_best.total_throughput / state.tp` and `current_best.e2e_norm_intvty_p90` at `state.conc`; it does not reread raw results or recipes. Missing targets or axes remain unavailable. This is a cross-system advisory, not proof of identical measurement estimators or deployment, and never changes Objective or KEEP/REVERT. |
-| Target advisory | `--no-target-advisory` | Disable external-target hints in prompts without disabling final-report comparison. `primary_gap` uses the existing latency/throughput categories; the interactivity axis is displayed as interactivity. |
 | Quantization prelude | `--quantize` | Optional. Natural-language quantization request. Runs the quantization-agent once before the loop and rewrites `--model` to the quantized model. See Step 2b. Never runs on a resume. |
 | Env pins | `--extra-env NAME=VALUE` | Repeatable; forward **every** one verbatim as its own flag (do not drop any or fold into the `Environment:` block). The CLI persists them in `state.json` and serializes them into `$INFERENCE_OPTIMIZER_EXTRA_ENV`; a dropped pin is lost silently — e.g. a missing `SGLANG_USE_AITER=0` leaves the explore aiter-MoE filter blind. A `--resume-from` re-exports the persisted set, so re-pass them only to change the set. |
 | Session directory | `--session-dir DIR` | Only when a launcher must know the session path before the run starts. An absolute path below `$USER_DATA_PATH`; the new session is created in exactly that directory instead of `<model>/<UTC_ts>-<rand8>`. The CLI refuses it (exit 2) together with `--resume-from`, which names the directory it resumes. Absent, the directory is generated as before. |
 | Operator-defined specialist | `--custom-specialist-prompt-file` + `--custom-specialist-description` | Only when the prompt asks for a specialist with its own focus. Write the operator's focus text verbatim to a file and pass its path (max 16 KiB); the description is one line (max 200 chars) describing it in its own prompt. Pass both or neither. Export `HYPERLOOM_CUSTOM_SPECIALIST_ONLY=1` before launch only when the prompt asks to run that specialist alone. The CLI refuses them (exit 2) together with `--no-framework-agent`, `--research-lane-capacity 0` or `--reset-state`. Persisted in `state.json`; a `--resume-from` keeps the stored definition, so re-pass both only to replace it, or pass `--reset-state` alone to clear it. |
-| PrimaTune predictor | `--primatune-endpoint` + `--primatune-mode` | Only when the prompt names a PrimaTune service. `active` queues its proposals for benchmarking; `shadow`, the default with an endpoint, only logs them; `off` disables an endpoint the environment exports. Not persisted: a `--resume-from` relaunch needs the flags again unless the shell exports `HYPERLOOM_PREDICTOR_ENDPOINT` / `HYPERLOOM_PREDICTOR_MODE`. See `docs/reference/primatune-predictor.md`. |
-
 ### Step 2b — Optional quantization prelude (`--quantize`)
 
 When the user asks to **quantize the model before optimizing** (e.g. "quantize

@@ -14,6 +14,7 @@ import pytest
 
 from hyperloom.orchestrator.knowledge.recipe_kb_t0 import (
     _cascade_warm_start_search,
+    _donor_is_trustworthy,
     _experience_rows,
     T0AnchorRequest,
     run_t0_anchor,
@@ -28,6 +29,24 @@ from hyperloom.orchestrator.knowledge.recipe_kb import (
 )
 from hyperloom_common.gpu_card import GpuCard
 from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, MI355X_CARD, publish_card
+
+
+def test_agentx_donor_ignores_fixed_length_placeholders() -> None:
+    donor = {
+        "replayable": True,
+        "best_config": {"extra_server_args": "--page-size 32"},
+        "sessions": [{"gain_pct": 20.0}],
+        "architectures": "arch",
+        "model_type": "mt",
+        "conc": 64,
+        "isl": 2048,
+        "osl": 512,
+    }
+    assert _donor_is_trustworthy(
+        donor,
+        {"architectures": "arch", "model_type": "mt"},
+        {"conc": 64, "isl": None, "osl": None},
+    )
 
 
 # Fake SharedState — only the fields the anchor reads
@@ -144,6 +163,25 @@ def test_t0_anchor_writes_recipe_row_with_arbor_schema(
     assert row.get("tp") == 8
 
 
+def test_t0_anchor_sets_warm_start_recipe_on_state(
+    kb: RecipeKB,
+    session_dir: Path,
+) -> None:
+    """``warm_start_recipe`` is set on the shared state after anchor lookup."""
+    state = _FakeSharedState()
+    run_t0_anchor(
+        kb,
+        state,
+        T0AnchorRequest(workload="m", hw="mi300x", extra_attrs={"framework_name": "sglang"}),
+        session_dir=session_dir,
+    )
+    # Bare T0 anchor row is classified seed_only/conf 0.0 (not actionable).
+    assert state.warm_start_recipe.get("tier") == "seed_only"
+    assert state.warm_start_recipe.get("confidence") == 0.0
+    assert state.warm_start_context.get("status") == "seed_only"
+    assert state.warm_start_context["match"]["source"] == "local-json"
+
+
 # warm-start surfacing pitfalls / lessons embedded in the recipe row
 def test_t0_anchor_surfaces_pitfalls_and_lessons_from_existing_row(
     kb: RecipeKB,
@@ -180,6 +218,60 @@ def test_t0_anchor_surfaces_pitfalls_and_lessons_from_existing_row(
     assert "attrs" not in state.warm_start_lessons[0]
     assert state.warm_start_recipe["tier"] == "exact"
     assert state.warm_start_recipe["confidence"] == 1.0
+
+
+def test_t0_anchor_drops_an_unparseable_row_on_disk_and_says_so(
+    kb: RecipeKB,
+    session_dir: Path,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A row the schema cannot parse is dropped loudly, not rendered as nothing.
+
+    ``Recipe.from_dict`` reads ``statement`` off each lesson, so a row on disk in
+    any other shape comes back empty rather than wrapped — the local store cannot
+    hand T0 something to unwrap. What matters here is the difference from before:
+    the empty row is dropped with a log naming the field, instead of reaching the
+    prompt and rendering as ``(none)`` with no signal anywhere.
+    """
+    state = _FakeSharedState()
+    cid = _expected_cid(state, "M", "MI300X")
+    kb.put_recipe(
+        RecipeUpsert(
+            canonical_id=cid,
+            model="M",
+            hardware="MI300X",
+            framework_name="sglang",
+            framework_version="0.4.5",
+            precision="fp8",
+            lessons=[{"statement": "placeholder", "measured_impact": "+1%"}],
+            provenance={"source": "seed", "generator": "ut"},
+        )
+    )
+    recipe_path = next((tmp_path / "kb").rglob("recipe.json"))
+    row = json.loads(recipe_path.read_text(encoding="utf-8"))
+    row["lessons"] = [{"attrs": {"statement": "wrapped", "measured_impact": "+9%"}}]
+    recipe_path.write_text(json.dumps(row), encoding="utf-8")
+
+    with caplog.at_level("WARNING"):
+        run_t0_anchor(
+            kb,
+            state,
+            T0AnchorRequest(workload="M", hw="MI300X", extra_attrs={"framework_name": "sglang"}),
+            session_dir=session_dir,
+        )
+    assert state.warm_start_lessons == []
+    assert "warm_start_lessons: dropped 1 row(s) missing 'statement'" in caplog.text
+
+
+def test_experience_rows_passes_through_the_stored_flat_shape() -> None:
+    """The stored shape is flat; normalisation must not restructure it."""
+    rows = _experience_rows(
+        [{"statement": "Y is the answer", "measured_impact": "+15%"}],
+        "statement",
+        "lessons",
+    )
+    assert rows == [{"statement": "Y is the answer", "measured_impact": "+15%"}]
 
 
 def test_experience_rows_unwraps_a_wrapped_row_once() -> None:

@@ -135,6 +135,14 @@ def test_guidance_carries_no_image_tags_or_doc_paths(monkeypatch, capsys, in_con
     assert "--install-framework vllm" in err
 
 
+def test_importable_framework_proceeds(monkeypatch, capsys):
+    _probe_result(monkeypatch, importable=True)
+
+    preflight._check_serving_framework(_args("sglang"), "/usr/bin/python3")
+
+    assert "sglang" in capsys.readouterr().out
+
+
 def test_scriptable_framework_is_exempt(monkeypatch):
     """xDiT/custom own their entrypoint; no serving package is required."""
     _refuse_probe(monkeypatch)
@@ -190,6 +198,43 @@ def test_framework_falls_back_to_env_then_default(monkeypatch):
     _refuse_probe(monkeypatch)
 
     preflight._check_serving_framework(_args(None), "/usr/bin/python3")
+
+
+def test_cuda_build_exits_even_though_importable(monkeypatch, capsys):
+    """``pip install vllm`` from PyPI yields an importable CUDA build."""
+    _probe_result(monkeypatch, importable=True, rocm=False)
+
+    with pytest.raises(SystemExit) as excinfo:
+        preflight._check_serving_framework(_args("vllm"), "/usr/bin/python3")
+
+    assert excinfo.value.code == 2
+    err = capsys.readouterr().err
+    assert "NOT a ROCm build" in err
+    assert "PyPI" in err
+    assert _SKIP_ENV in err
+
+
+def test_an_inconclusive_rocm_probe_blocks(monkeypatch, capsys):
+    """A probe that cannot answer classifies nothing: the stack serving imports stayed unverified."""
+    _probe_result(monkeypatch, importable=True, rocm=None)
+
+    with pytest.raises(SystemExit) as excinfo:
+        preflight._check_serving_framework(_args("vllm"), "/usr/bin/python3")
+
+    assert excinfo.value.code == 2
+    err = capsys.readouterr().err
+    assert "reached no verdict" in err
+    assert _SKIP_ENV in err
+
+
+def test_rocm_build_proceeds_quietly(monkeypatch, capsys):
+    _probe_result(monkeypatch, importable=True, rocm=True)
+
+    preflight._check_serving_framework(_args("sglang"), "/usr/bin/python3")
+
+    out = capsys.readouterr().out
+    assert "ROCm" in out
+    assert "could not verify" not in out
 
 
 def test_a_later_rocm_build_beats_a_stray_cuda_wheel(monkeypatch, capsys):
@@ -364,6 +409,25 @@ def test_the_escape_hatch_still_clears_an_unverified_build(monkeypatch):
     assert result["status"] == "skipped"
 
 
+@pytest.mark.parametrize("returncode", [3, -11])
+@pytest.mark.parametrize("stderr", [_DEVICE_INIT_TRACEBACK, "ImportError: no libhip"])
+def test_any_unclear_exit_reaches_no_verdict_whatever_it_printed(monkeypatch, returncode, stderr):
+    """A caught exception (rc 3) and a signal death both answer nothing; their stderr is evidence, not a class."""
+
+    class _Proc:
+        def __init__(self, rc, err):
+            self.returncode = rc
+            self.stdout = ""
+            self.stderr = err
+
+    monkeypatch.setattr(framework_probe.subprocess, "run", lambda *_a, **_k: _Proc(returncode, stderr))
+
+    probe = framework_probe._probe_rocm_build("vllm", "/usr/bin/python3")
+
+    assert probe.verdict is None
+    assert stderr.splitlines()[-1] in probe.detail
+
+
 def test_the_first_unclear_candidate_is_the_one_reported(monkeypatch):
     """Every unclear candidate blocks, so there is nothing to rank: the scan keeps the first."""
     monkeypatch.setattr(framework_probe, "_framework_importable", lambda _fw, _py: framework_probe._Probe(True))
@@ -386,6 +450,20 @@ def test_probe_stderr_tail_is_bounded():
     assert 0 < len(tail) <= 1000
     assert "line-499" in tail
     assert "line-0 " not in tail
+
+
+def test_a_remote_server_is_pointed_at_benchmark_base_url(monkeypatch, capsys):
+    """A server that lives elsewhere is configured, not waved through."""
+    _probe_result(monkeypatch, importable=False)
+    monkeypatch.setattr(framework_probe, "_in_container", lambda: False)
+
+    with pytest.raises(SystemExit):
+        preflight._check_serving_framework(_args("vllm"), "/usr/bin/python3")
+
+    err = capsys.readouterr().err
+    assert "BENCHMARK_BASE_URL" in err
+    assert err.index("BENCHMARK_BASE_URL") < err.index(_SKIP_ENV)
+    assert "last resort" in err
 
 
 @pytest.mark.parametrize(
@@ -502,7 +580,7 @@ def test_in_container_trusts_an_on_disk_image_marker(monkeypatch):
 
 
 def test_host_image_env_is_not_container_proof(monkeypatch):
-    """The slurm job exports IMAGE on the *host* to pick an image."""
+    """A launcher may export IMAGE on the *host* to pick an image."""
     monkeypatch.setenv("IMAGE", "rocm-image")
     _fake_container_fs(monkeypatch)
 
@@ -574,6 +652,18 @@ def test_atom_import_failure_cannot_pass_a_find_spec_check(atom_runtime, capsys)
 
     assert failure.value.code == 2
     assert "atom runtime dependency is broken" in capsys.readouterr().err
+
+
+def test_atom_cpu_torch_is_rejected_by_the_real_probe(atom_runtime, capsys):
+    (atom_runtime / "torch.py").write_text(
+        "from types import SimpleNamespace\nversion = SimpleNamespace(hip=None)\n", encoding="utf-8"
+    )
+
+    with pytest.raises(SystemExit) as failure:
+        preflight._check_serving_framework(_args("atom"), sys.executable)
+
+    assert failure.value.code == 2
+    assert "torch.version.hip" in capsys.readouterr().err
 
 
 def test_atom_explicit_bad_python_pin_is_not_ignored(atom_runtime, monkeypatch, capsys):
@@ -671,6 +761,16 @@ def test_the_remedy_matches_the_documented_setup_invocation(framework):
 # --- the resolved-interpreter publish contract -----------------------------
 
 
+def test_a_resolved_interpreter_is_published_with_its_framework(monkeypatch):
+    """provenance reads the pair; an unlabelled interpreter is unusable."""
+    _probe_result(monkeypatch, importable=True)
+
+    preflight._check_serving_framework(_args("vllm"), "/usr/bin/python3")
+
+    assert os.environ[RESOLVED_FRAMEWORK_PYTHON_ENV] == "/usr/bin/python3"
+    assert os.environ[RESOLVED_FRAMEWORK_ENV] == "vllm"
+
+
 def test_a_refuted_build_is_not_published(monkeypatch):
     """A candidate proven to be the wrong build must not become the answer."""
     _probe_result(monkeypatch, importable=True, rocm=False)
@@ -679,6 +779,29 @@ def test_a_refuted_build_is_not_published(monkeypatch):
     with pytest.raises(SystemExit):
         preflight._check_serving_framework(_args("vllm"), "/usr/bin/python3")
 
+    assert RESOLVED_FRAMEWORK_PYTHON_ENV not in os.environ
+    assert RESOLVED_FRAMEWORK_ENV not in os.environ
+
+
+def test_a_rocm_probe_timeout_publishes_nothing(monkeypatch):
+    """A probe that ran out of time verified nothing, so there is no resolved interpreter to hand on."""
+
+    class _Proc:
+        returncode = 0
+        stdout = ""
+        stderr = ""
+
+    monkeypatch.setattr(framework_probe.subprocess, "run", lambda cmd, *a, **k: _Proc())
+    monkeypatch.setattr(
+        framework_probe,
+        "_probe_rocm_build",
+        lambda _fw, _py: framework_probe._Probe(None, timed_out=True),
+    )
+
+    with pytest.raises(SystemExit) as excinfo:
+        preflight._check_serving_framework(_args("vllm"), "/usr/bin/python3")
+
+    assert excinfo.value.code == 2
     assert RESOLVED_FRAMEWORK_PYTHON_ENV not in os.environ
     assert RESOLVED_FRAMEWORK_ENV not in os.environ
 

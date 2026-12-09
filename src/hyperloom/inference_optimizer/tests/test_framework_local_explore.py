@@ -129,6 +129,16 @@ def test_gap_compose_includes_framework_and_gpu(tmp_path: Path):
     assert "sglang" in keywords
 
 
+# --------------------------------------------------------------------------- # 4.
+def test_local_explore_direct_dispatch_disabled_arm_creates_nothing(tmp_path: Path):
+    """When the arm is off the pump falls through to phase_done without dispatching."""
+    stub = _stub(tmp_path, local_explore=False)
+    stub.shared_state.framework_agent_empty_discoveries = framework_discovery.DISCOVER_FAILURE_RETRY_LIMIT
+    asyncio.run(stub.phase_framework._pump_framework_agent_phase())
+    assert stub.tasks.created == []
+    assert stub.shared_state.framework_agent_phase_done is True
+
+
 def test_local_explore_direct_dispatch_creates_specialist(tmp_path: Path):
     """The pump dispatches a local-explore specialist directly, without a pseudo-candidate."""
     stub = _stub(tmp_path, local_explore=True)
@@ -234,6 +244,32 @@ def test_pump_pivots_to_local_explore_on_discovery_failure(tmp_path: Path):
     assert stub.tasks.created[0]["params"]["framework_agent_candidate_id"] == "local_explore:0"
 
 
+def test_the_arm_stops_once_its_rounds_run_the_source_lever_dry(tmp_path: Path):
+    """Its round id advances on every settled round, so dryness, not a per-key retry cap, is what bounds it."""
+    from hyperloom.orchestrator.lever import LEVER_SOURCE_PATCH
+
+    stub = _stub(tmp_path, local_explore=True)
+    state = stub.shared_state
+    state.framework_agent_empty_discoveries = framework_discovery.DISCOVER_FAILURE_RETRY_LIMIT
+    state.attempts = [
+        {"lever_kind": LEVER_SOURCE_PATCH, "outcome": "author_empty", "adopted": False, "cycle": state.macro_cycle}
+    ] * _phase_state.DEFAULT_FRAMEWORK_PLATEAU_NO_KEEP_STREAK
+
+    asyncio.run(stub.phase_framework._pump_framework_agent_phase())
+
+    assert stub.tasks.created == []
+    assert state.framework_agent_phase_done is True
+
+
+def test_pump_falls_back_to_exit_when_arm_disabled(tmp_path: Path):
+    """No candidates, no discovery to be had, arm off -> the source arm is dry."""
+    stub = _stub(tmp_path, local_explore=False)
+    stub.shared_state.framework_agent_empty_discoveries = framework_discovery.DISCOVER_FAILURE_RETRY_LIMIT
+    asyncio.run(stub.phase_framework._pump_framework_agent_phase())
+    assert stub.tasks.created == []
+    assert stub.shared_state.framework_agent_phase_done is True
+
+
 def test_rounds_that_return_only_config_proposals_still_run_the_arm_dry(tmp_path: Path):
     """A round that lands no patch is charged to the source lever whatever else it returned, so the streak bounds an
     arm whose specialists keep answering with the same server flag."""
@@ -331,6 +367,26 @@ def test_local_explore_dispatch_registers_gap_on_real_state(tmp_path: Path):
     resolved = stub.shared_state.find_gap(gap_cid)
     assert resolved is not None, f"find_gap({gap_cid!r}) returned None; gap was not registered"
     assert resolved["layer"] == "framework"
+
+
+def test_each_discovery_retry_takes_a_fresh_idempotency_key(tmp_path: Path):
+    """Retries must not collide on one key, or the streak can never advance."""
+    stub = _stub(tmp_path, local_explore=False)
+    keys = []
+    for empties in range(framework_discovery.DISCOVER_FAILURE_RETRY_LIMIT):
+        stub.shared_state.framework_agent_empty_discoveries = empties
+        assert (
+            asyncio.run(stub.phase_framework._maybe_enqueue_candidate_discovery(reason="candidate_pool_empty")) is True
+        )
+        keys.append(stub.tasks.created[-1]["idempotency_key"])
+        # The dispatched round settles: nothing is in flight, so the next tick asks again and the key is all that
+        # stands between a real retry and a re-fetch of the finished one.
+        stub.tasks.settle_queued()
+    assert len(set(keys)) == len(keys)
+
+    # Budget spent: the lane declines so the rungs below it are reachable.
+    stub.shared_state.framework_agent_empty_discoveries = framework_discovery.DISCOVER_FAILURE_RETRY_LIMIT
+    assert asyncio.run(stub.phase_framework._maybe_enqueue_candidate_discovery(reason="candidate_pool_empty")) is False
 
 
 def test_a_discovery_specialist_orchestration_dispatched_does_not_hold_back_the_phase_round(tmp_path: Path):

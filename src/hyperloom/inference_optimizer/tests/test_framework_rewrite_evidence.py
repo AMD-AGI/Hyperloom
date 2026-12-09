@@ -602,6 +602,28 @@ def test_adjacent_same_shape_collectives_become_a_fusion_candidate():
     assert fusion[0]["site"] == "models/attention.py:sequence_parallel_attention_vision"
 
 
+def test_one_collective_in_a_loop_is_not_a_fusion_candidate():
+    """A single call line, however hot, offers nothing to fuse with."""
+    document = evidence.build_evidence(
+        [
+            _report(
+                host_calls=[
+                    {
+                        "api": "torch.distributed.all_to_all_single",
+                        "site": "utils/communications.py:75:_all_to_all_4D",
+                        "count": 3000,
+                        "wall_s": 30.0,
+                        "bytes": 0,
+                        "shape_sigs": ["(2, 2, 6240, 128)@torch.bfloat16"],
+                        "callers": ["models/attention.py:412:sequence_parallel_attention_vision"],
+                    }
+                ]
+            )
+        ]
+    )
+    assert not [c for c in document["candidates"] if c["category"] == evidence.CATEGORY_FUSE_COLLECTIVES]
+
+
 def test_mixed_payload_shapes_are_not_a_fusion_candidate():
     """Fusion needs one identical payload shape; mixed shapes cannot be packed."""
     document = evidence.build_evidence(
@@ -798,6 +820,69 @@ def test_a_constructor_that_stops_being_called_is_demoted_like_setup_host_work()
     assert constructor["hot_loop_start_s"] == pytest.approx(580.6, abs=0.01)
 
 
+def test_a_long_tail_after_the_hot_loop_does_not_demote_the_hot_loop():
+    """A benchmark leg does not end when its hot loop ends, and the split must survive that."""
+    document = evidence.build_evidence(
+        [
+            _report(
+                wall_seconds=2476.65,
+                host_calls=[
+                    {
+                        "api": "torch.Tensor.cpu",
+                        "site": "hyvideo/utils/communications.py:53:_all_to_all_4D",
+                        "count": 2393792,
+                        "wall_s": 60.0,
+                        "bytes": 0,
+                        "shape_sigs": [],
+                        "callers": [],
+                        "first_s": 160.4,
+                        "last_s": 995.3,
+                    },
+                    {
+                        # Five calls, spanning most of the leg: phase barriers.
+                        "api": "torch.distributed.barrier",
+                        "site": "mypkg/pipelines/pipeline.py:1900:__call__",
+                        "count": 5,
+                        "wall_s": 120.0,
+                        "bytes": 0,
+                        "shape_sigs": [],
+                        "callers": [],
+                        "first_s": 518.6,
+                        "last_s": 1393.5,
+                    },
+                    {
+                        # Weight loading: more wall time than the hot-path finding, which is why it has to be demoted
+                        # rather than out-ranked.
+                        "api": "torch.Tensor.to",
+                        "site": "mypkg/pipelines/pipeline.py:2106:create_pipeline",
+                        "count": 218,
+                        "wall_s": 29.7,
+                        "bytes": 5 * 1024**3,
+                        "shape_sigs": [],
+                        "callers": [],
+                        "first_s": 8.2,
+                        "last_s": 74.5,
+                    },
+                ],
+            )
+        ]
+    )
+    by_site = {row["site"]: row for row in document["candidates"]}
+    hot = by_site["hyvideo/utils/communications.py:53:_all_to_all_4D"]
+    setup = by_site["mypkg/pipelines/pipeline.py:2106:create_pipeline"]
+
+    # The hot loop itself, which the tail must not demote.
+    assert not hot.get("setup_phase")
+    assert hot["rank"] == 1
+    assert hot["hot_loop_start_s"] == pytest.approx(160.4, abs=0.01)
+    # Weight loading finished before the hot loop began, so it is demoted despite spending more wall time (29.7s) than
+    # the finding that now outranks it.
+    assert setup.get("setup_phase") is True
+    assert "before the hot loop" in setup["signal"]
+    # `barrier` is in no category, so it never becomes a candidate — which is what made this bug so easy to miss.
+    assert "mypkg/pipelines/pipeline.py:1900:__call__" not in by_site
+
+
 def test_a_flat_call_distribution_demotes_nothing():
     """With no dominant call site there is no hot loop to anchor on, so demote nothing."""
     document = evidence.build_evidence(
@@ -884,6 +969,30 @@ def test_a_collective_fused_only_during_setup_is_demoted():
     assert fusion[0].get("setup_phase") is True
 
 
+def test_a_report_without_timestamps_is_not_assumed_to_be_setup():
+    """An older probe report has no timing, so nothing may be demoted on absent evidence."""
+    document = evidence.build_evidence(
+        [
+            _report(
+                host_calls=[
+                    {
+                        "api": "torch.distributed.all_gather_object",
+                        "site": "c.py:1:f",
+                        "count": 5000,
+                        "wall_s": 10.0,
+                        "bytes": 0,
+                        "shape_sigs": [],
+                        "callers": [],
+                    }
+                ]
+            )
+        ]
+    )
+    candidate = document["candidates"][0]
+    assert not candidate.get("setup_phase")
+    assert "last_call_frac" not in candidate
+
+
 def test_probe_reports_are_keyed_by_pid_not_only_rank(probe_module, tmp_path, monkeypatch):
     """Two processes sharing a RANK must not overwrite each other's report."""
     monkeypatch.setenv("RANK", "0")
@@ -901,6 +1010,82 @@ def test_the_aggregator_reads_every_pid_report(tmp_path):
     (tmp_path / "hl_host_probe_rank0_pid100.json").write_text(json.dumps(_report(rank=0)), encoding="utf-8")
     (tmp_path / "hl_host_probe_rank0_pid200.json").write_text(json.dumps(_report(rank=0)), encoding="utf-8")
     assert len(evidence.read_probe_reports(tmp_path)) == 2
+
+
+def test_reallocated_invariant_arguments_become_a_hoist_enabler():
+    """High loose repeats with low strict repeats is the loop-hoist signature."""
+    document = evidence.build_evidence(
+        [
+            _report(
+                framework_calls=[
+                    {
+                        "function": "mypkg/transformer.py:301:_expand_geometry",
+                        "count": 1000,
+                        "wall_s": 20.0,
+                        "arg_samples": 256,
+                        "strict_distinct": 256,
+                        "loose_distinct": 2,
+                        "strict_repeat_rate": 0.0,
+                        "loose_repeat_rate": 0.992,
+                    }
+                ]
+            )
+        ]
+    )
+    candidate = document["candidates"][0]
+    assert candidate["category"] == evidence.CATEGORY_HOIST
+    assert candidate["taxonomy"] == "b"
+    assert candidate["enabler"] is True
+    assert "would never hit" in candidate["signal"]
+    assert "enabler" in candidate["suggested_rewrite"]
+
+
+def test_a_recomputed_constant_is_a_memoize_candidate_not_a_hoist_one():
+    """A high strict rate wins over a high loose rate: nothing needs hoisting."""
+    document = evidence.build_evidence(
+        [
+            _report(
+                framework_calls=[
+                    {
+                        "function": "prope/camera_rope.py:210:_prepare_apply_fns_all_dim",
+                        "count": 2000,
+                        "wall_s": 33.0,
+                        "arg_samples": 256,
+                        "strict_distinct": 4,
+                        "loose_distinct": 1,
+                        "strict_repeat_rate": 0.984,
+                        "loose_repeat_rate": 0.996,
+                    }
+                ]
+            )
+        ]
+    )
+    assert document["candidates"][0]["category"] == evidence.CATEGORY_MEMOIZE
+
+
+def test_a_mixed_site_is_a_hoist_candidate_but_not_a_pure_enabler():
+    """Partly-stable arguments mean part of the win is already reachable."""
+    document = evidence.build_evidence(
+        [
+            _report(
+                framework_calls=[
+                    {
+                        "function": "mypkg/transformer.py:301:_expand_geometry",
+                        "count": 1600,
+                        "wall_s": 20.0,
+                        "arg_samples": 160,
+                        "strict_distinct": 81,
+                        "loose_distinct": 2,
+                        "strict_repeat_rate": 0.49,
+                        "loose_repeat_rate": 0.99,
+                    }
+                ]
+            )
+        ]
+    )
+    candidate = document["candidates"][0]
+    assert candidate["category"] == evidence.CATEGORY_HOIST
+    assert candidate["enabler"] is False
 
 
 def test_a_genuinely_varying_function_is_not_a_candidate():
@@ -1087,12 +1272,39 @@ def test_promoting_evidence_never_clears_a_path_already_on_record():
     assert state.last_framework_rewrite_evidence == "/kept/evidence.json"
 
 
+def test_probe_env_drops_a_bare_site_packages_root(tmp_path):
+    """A site-packages root attributes call sites to torch, which is never a rewrite target."""
+    env = evidence.build_probe_env(
+        probe_dir=tmp_path,
+        source_roots=[
+            "/usr/local/lib/python3.12/dist-packages/",
+            "/usr/lib/python3/dist-packages",
+            "/opt/venv/lib/python3.12/site-packages/",
+            "/usr/local/lib/python3.12/dist-packages/sglang/",
+            "/opt/framework-checkout/",
+            "/opt/rocm/",
+        ],
+    )
+    kept = env["HYPERLOOM_HOST_PROBE_ROOTS"].split(os.pathsep)
+    assert "/usr/local/lib/python3.12/dist-packages/sglang/" in kept
+    assert "/opt/framework-checkout/" in kept
+    assert "/opt/rocm/" in kept
+    assert not [r for r in kept if r.rstrip("/").endswith(("dist-packages", "site-packages"))]
+
+
 def test_probe_env_keeps_the_probe_off_when_every_root_is_too_wide(tmp_path):
     """Dropping every root must not silently leave the probe attributing to torch."""
     env = evidence.build_probe_env(
         probe_dir=tmp_path,
         source_roots=["/usr/local/lib/python3.12/dist-packages/"],
     )
+    assert "HYPERLOOM_HOST_PROBE_ROOTS" not in env
+
+
+def test_probe_env_omits_deep_and_roots_when_not_asked(tmp_path):
+    """Tier 2 and root attribution are both opt-in."""
+    env = evidence.build_probe_env(probe_dir=tmp_path, source_roots=[])
+    assert "HYPERLOOM_HOST_PROBE_DEEP" not in env
     assert "HYPERLOOM_HOST_PROBE_ROOTS" not in env
 
 

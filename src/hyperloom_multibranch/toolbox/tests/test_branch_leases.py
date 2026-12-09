@@ -329,7 +329,9 @@ async def test_the_lease_env_is_the_runner_env_without_secrets_but_hf_token_or_a
         "PYTORCH_TUNABLEOP_ENABLED": "0",
         "HF_TOKEN": "hf_secret",
         "HIP_VISIBLE_DEVICES": ",".join(map(str, lease.gpu_ids)),
-    }
+        "HYPERLOOM_ACTIVE_IMAGE_REF": "registry.invalid/fw@sha256:" + "22" * 32,
+        "HYPERLOOM_ACTIVE_IMAGE_DIGEST": "sha256:" + "22" * 32,
+    }, "the runner's own environment, the image the session pinned included"
 
 
 async def test_the_runner_and_a_lease_start_from_the_launch_environment(

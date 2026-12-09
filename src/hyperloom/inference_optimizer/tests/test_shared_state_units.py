@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import time
 from datetime import datetime, timezone
 
 import pytest
@@ -201,6 +202,18 @@ class TestSessionBudget:
         state.charge_elapsed(now_unix=1_200.0)
         assert state.elapsed_charged_sec == pytest.approx(600.0)
 
+    def test_a_spent_budget_reads_as_zero_not_negative(self):
+        state = SharedState(session_id="s", max_minutes=60)
+        state.begin_leg(now_unix=1_000.0)
+        assert state.remaining_minutes(now=_at(9_000.0)) == 0.0
+
+    def test_a_spent_budget_yields_an_expired_deadline_not_none(self):
+        state = SharedState(session_id="s", max_minutes=60)
+        state.begin_leg(now_unix=time.time() - 7_200.0)
+        deadline = state.session_deadline()
+        assert deadline is not None
+        assert deadline.expired()
+
     def test_an_extension_lengthens_the_budget_without_refunding_elapsed(self):
         state = SharedState(session_id="s", max_minutes=60)
         state.begin_leg(now_unix=1_000.0)
@@ -335,6 +348,21 @@ class TestKernelPatchIdentity:
         from hyperloom.orchestrator.kernel.kernel_decisions import kernel_patch_key
 
         assert kernel_patch_key({"kernel_id": "k1"}) == ""
+
+    def test_find_rejected_kernel_patch_lookup(self):
+        from hyperloom.orchestrator.kernel.kernel_decisions import find_rejected_kernel_patch
+
+        s = SharedState()
+        s.kernel_integrate_attempts["k1|/srv/k1.py|--a 1"] = {"rejected": {"reason": "no_e2e_gain"}}
+        hit = find_rejected_kernel_patch(
+            s,
+            {
+                "kernel_id": "k1",
+                "patch_path": "/srv/k1.py",
+                "extra_server_args": "--a 1",
+            },
+        )
+        assert hit and hit["reason"] == "no_e2e_gain"
 
     def test_find_rejected_kernel_patch_missing_returns_none(self):
         from hyperloom.orchestrator.kernel.kernel_decisions import find_rejected_kernel_patch
@@ -710,6 +738,23 @@ def test_record_action_failure_basic_fields():
     assert entry["reported_success"] is False
 
 
+def test_record_action_failure_truncates_excerpt_and_tails_subprocess():
+    s = SharedState()
+    long_err = "x" * 2500
+    s.record_action_failure(
+        action="explore",
+        task_id="t-2",
+        result={
+            "error_class": "subprocess_nonzero",
+            "error": long_err,
+        },
+    )
+    entry = s.last_action_failures[0]
+    assert len(entry["error_excerpt"]) == 1200
+    assert entry["stderr_tail"] is not None
+    assert len(entry["stderr_tail"]) == 1000
+
+
 def test_record_action_failure_caps_at_default():
     s = SharedState()
     for i in range(_DEFAULT_LAST_FAILURES + 3):
@@ -753,6 +798,21 @@ def test_save_load_round_trips_failure_log(tmp_path):
     assert len(s2.last_action_failures) == 1
     assert s2.last_action_failures[0]["action"] == "sweep"
     assert s2.last_action_failures[0]["error_class"] == "subprocess_nonzero"
+
+
+def test_record_action_failure_captures_stderr_tail_for_kv_cache_oom():
+    # kv_cache_oom is a subprocess-style failure, so its stderr tail is captured.
+    s = SharedState()
+    entry = s.record_action_failure(
+        action="explore",
+        task_id="t-kvoom",
+        result={
+            "error_class": "kv_cache_oom",
+            "error": "Loaded weights leave no GPU memory for the KV cache",
+        },
+    )
+    assert entry["stderr_tail"] is not None
+    assert "no GPU memory for the KV cache" in entry["stderr_tail"]
 
 
 def test_record_baseline_attempt_kv_cache_oom_captures_stderr_tail():

@@ -563,7 +563,7 @@ write_env_file() {
   # first install runs install.sh -- so a credential re-exported unconditionally
   # outranks a key the operator just rotated, on every later launch, with nothing
   # to show for it (#1169). Assigning only when unset keeps the snapshot useful
-  # for the slurm path that sources the env file alone, and announces a
+  # for a shell whose .env lends no credential, and announces a
   # mismatch (never a value) so a rotation that has not reached this file stays
   # visible at launch. Defined here so the emitted block travels with the
   # function body.

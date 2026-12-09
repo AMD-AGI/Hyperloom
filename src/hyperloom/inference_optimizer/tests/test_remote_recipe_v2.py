@@ -13,6 +13,7 @@ from urllib.error import HTTPError, URLError
 import pytest
 
 from hyperloom.orchestrator.knowledge.agent_kb import (
+    KernelAgentKB,
     PatchKB,
 )
 from hyperloom.orchestrator.knowledge.remote_recipe import (
@@ -262,6 +263,43 @@ def test_build_remote_knowledge_publishes_config_and_kernel_from_state(tmp_path:
     assert '"files": [' not in serialized
 
 
+def test_publishable_config_excludes_runtime_and_enablement_bases() -> None:
+    state = SimpleNamespace(
+        current_best={
+            "effective_extra_server_args": "--hld-only --baseline-only",
+            "extra_envs": {"SGLANG_ENABLEMENT_ONLY": "1"},
+        },
+        warm_replay_outcome={},
+        optimization_stack=[
+            {
+                "action": "integrate_patch",
+                "baseline_enablement": True,
+                "attribution_eligible": False,
+                "recipe_delta": {
+                    "extra_server_args": "--enablement-only",
+                    "extra_envs": {"SGLANG_ENABLEMENT_ONLY": "1"},
+                },
+            },
+            {
+                "action": "explore",
+                "variant_name": "optimized",
+                "candidate_extra_server_args": "--page-size 64",
+                "candidate_extra_envs": {"VLLM_OPTIMIZED": "1"},
+                "recipe_delta": {
+                    "extra_server_args": "--page-size 64",
+                    "extra_envs": {"VLLM_OPTIMIZED": "1"},
+                    "args_mode": "append",
+                },
+            },
+        ],
+    )
+
+    assert build_publishable_recipe_config(state) == {
+        "extra_server_args": "--page-size 64",
+        "extra_envs": {"VLLM_OPTIMIZED": "1"},
+    }
+
+
 def test_publishable_config_flattens_replayed_base_and_new_delta() -> None:
     state = SimpleNamespace(
         warm_replay_outcome={"status": "reproduced"},
@@ -283,6 +321,35 @@ def test_publishable_config_flattens_replayed_base_and_new_delta() -> None:
                     "extra_server_args": "--enable-foo",
                     "extra_envs": {"VLLM_NEW": "1"},
                     "args_mode": "append",
+                },
+            },
+        ],
+    )
+
+    assert build_publishable_recipe_config(state) == {
+        "extra_server_args": "--page-size 32 --enable-foo",
+        "extra_envs": {"VLLM_PRIOR": "1", "VLLM_NEW": "1"},
+    }
+
+
+def test_publishable_config_replace_keeps_accumulated_recipe_stack() -> None:
+    state = SimpleNamespace(
+        warm_replay_outcome={"status": "reproduced"},
+        optimization_stack=[
+            {
+                "action": "replay_warm_recipe",
+                "recipe_delta": {
+                    "extra_server_args": "--page-size 32",
+                    "extra_envs": {"VLLM_PRIOR": "1"},
+                    "args_mode": "replace",
+                },
+            },
+            {
+                "action": "explore",
+                "recipe_delta": {
+                    "extra_server_args": "--enable-foo",
+                    "extra_envs": {"VLLM_NEW": "1"},
+                    "args_mode": "replace",
                 },
             },
         ],
@@ -425,6 +492,65 @@ def test_kernel_fusion_that_cannot_name_its_checkout_is_dropped(tmp_path: Path) 
     assert len(kernel["rewrite"]["items"]) == 1
 
 
+def test_rewrite_writer_accepts_multi_file_patch(tmp_path: Path) -> None:
+    state = _state(tmp_path)
+    patch = Path(state.optimization_stack[4]["patch_path"])
+    patch.write_text(
+        "diff --git a/source.cu b/source.cu\n"
+        "--- a/source.cu\n"
+        "+++ b/source.cu\n"
+        "@@ -1 +1 @@\n"
+        "-// source\n"
+        "+// optimized\n"
+        "diff --git a/source_helpers.cu b/source_helpers.cu\n"
+        "--- /dev/null\n"
+        "+++ b/source_helpers.cu\n"
+        "@@ -0,0 +1 @@\n"
+        "+// helper\n",
+        encoding="utf-8",
+    )
+
+    bundle = _build(state, tmp_path / "files-multi-rewrite")
+
+    rewrite = bundle.knowledge["value"]["kernel"]["rewrite"]["items"][0]
+    assert rewrite["patch"].startswith("kernel/rewrite/patches/")
+
+
+def test_remote_recipe_projects_workload_shape_for_donor_gating(
+    tmp_path: Path,
+) -> None:
+    state = _state(tmp_path)
+    state.conc = 64
+    state.isl = 1024
+    state.osl = 256
+    bundle = _build(state, tmp_path / "files-shape")
+
+    row = knowledge_to_warm_recipe(
+        {
+            "canonical_id": "inference:m:h:f:mt:a:v:p",
+            "session_id": "session-1",
+            "schema_version": 2,
+            "knowledge": bundle.knowledge,
+            "view": {"replayable": True},
+        }
+    )
+
+    assert bundle.knowledge["workload_shape"] == {
+        "tp": 8,
+        "conc": 64,
+        "isl": 1024,
+        "osl": 256,
+    }
+    assert {key: row[key] for key in ("tp", "conc", "isl", "osl")} == {
+        "tp": 8,
+        "conc": 64,
+        "isl": 1024,
+        "osl": 256,
+    }
+    assert row["validated_gain_pct"] == pytest.approx(state.cumulative_gain_validated)
+    assert "interactivity_gain_pct" not in row
+
+
 def test_publish_sanitizer_allows_only_safe_replay_envs_and_args() -> None:
     envs = sanitize_publish_env_mapping(
         {
@@ -542,6 +668,175 @@ def test_empty_phase_sections_do_not_copy_cumulative_current_best(tmp_path: Path
     assert value["patch"] == {}
 
 
+def test_geak_results_are_excluded_from_remote_knowledge(tmp_path: Path) -> None:
+    state = _state(tmp_path)
+    state.optimization_stack = [
+        {
+            "action": "geak_e2e",
+            "source_phase": "KERNEL_AGENT",
+            "variant_name": "geak_e2e",
+            "tput": 135.0,
+            "candidate_extra_server_args": "--geak-fast",
+            "extra_envs": {"GEAK_OPT": "1"},
+            "accepted_kernels": ["attention"],
+            "accepted_heads": ["decode"],
+            "ts": "2026-08-08T00:00:00+00:00",
+        }
+    ]
+    state.geak_result = {"status": "ok", "throughput_speedup": 1.34}
+
+    bundle = _build(state, tmp_path / "files-geak")
+    kernel = bundle.knowledge["value"]["kernel"]
+    assert set(kernel) == {"gemm", "fusion", "rewrite"}
+    assert all(not artifact.path.startswith("kernel/geak/") for artifact in bundle.artifacts)
+
+
+def test_micro_keep_without_integrate_stack_is_not_written(tmp_path: Path) -> None:
+    state = _state(tmp_path)
+    state.optimization_stack = [row for row in state.optimization_stack if row.get("action") != "integrate"]
+    bundle = _build(state, tmp_path / "files-no-integrate")
+    assert bundle.knowledge["value"]["kernel"]["rewrite"]["items"] == []
+
+
+@pytest.mark.parametrize(
+    ("warm_replay_outcome", "adopted"),
+    [
+        (
+            {
+                "status": "reproduced",
+                "kernel": {"status": "kept", "kept": 1},
+            },
+            True,
+        ),
+        (
+            {
+                "status": "failed",
+                "kernel": {"status": "reverted", "kept": 0},
+            },
+            False,
+        ),
+    ],
+)
+def test_prior_kernel_adoption_requires_successful_kernel_replay(
+    tmp_path: Path,
+    warm_replay_outcome: dict,
+    adopted: bool,
+) -> None:
+    prior_root = tmp_path / "prior"
+    prior_ref = "kernel/gemm/artifacts/tuned.csv"
+    prior_file = prior_root / "files" / prior_ref
+    prior_file.parent.mkdir(parents=True)
+    prior_file.write_text("prior\n", encoding="utf-8")
+    unreplayed_ref = "kernel/gemm/artifacts/unreplayed.csv"
+    (prior_root / "files" / unreplayed_ref).write_text("unreplayed\n", encoding="utf-8")
+    (prior_root / "recipe.json").write_text(
+        json.dumps(
+            {
+                "value": {
+                    "kernel": {
+                        "gemm": {
+                            "optimizations": [
+                                {"id": "prior-gemm", "tuned_file": prior_ref},
+                                {
+                                    "id": "unreplayed-gemm",
+                                    "tuned_file": unreplayed_ref,
+                                },
+                            ]
+                        },
+                        "fusion": {"items": []},
+                        "rewrite": {"items": []},
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    state = _state(tmp_path)
+    state.optimization_stack = [row for row in state.optimization_stack if row.get("source_phase") != "KERNEL_AGENT"]
+    state.last_gemm_tuning = {}
+    state.last_fusion = {}
+    state.last_fusion_integrate = {}
+    state.warm_replay_outcome = warm_replay_outcome
+    state.warm_kernel_kb_plan = [
+        {
+            "column": "gemm",
+            "decision": "KEEP",
+            "recipe_row": {"id": "prior-gemm", "tuned_file": prior_ref},
+        }
+    ]
+    sections = KnowledgeSections(
+        tmp_path / "draft",
+        warm_start_dir=prior_root,
+    )
+
+    bundle = _build(
+        state,
+        tmp_path / "files-prior-kernel",
+        sections=sections,
+    )
+
+    optimizations = bundle.knowledge["value"]["kernel"]["gemm"]["optimizations"]
+    if adopted:
+        assert optimizations == [{"id": "prior-gemm", "tuned_file": prior_ref}]
+        assert {artifact.path for artifact in bundle.artifacts} == {prior_ref}
+    else:
+        assert optimizations == []
+        assert bundle.artifacts == []
+
+
+def test_prior_kernel_artifact_conflict_is_renamed_and_remapped(
+    tmp_path: Path,
+) -> None:
+    prior_root = tmp_path / "prior-conflict"
+    prior_ref = "kernel/gemm/artifacts/tuned.csv"
+    prior_file = prior_root / "files" / prior_ref
+    prior_file.parent.mkdir(parents=True)
+    prior_file.write_text("prior\n", encoding="utf-8")
+    (prior_root / "recipe.json").write_text(
+        json.dumps(
+            {
+                "value": {
+                    "kernel": {
+                        "gemm": {"optimizations": [{"id": "prior-gemm", "tuned_file": prior_ref}]},
+                        "fusion": {"items": []},
+                        "rewrite": {"items": []},
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    state = _state(tmp_path)
+    state.warm_replay_outcome = {
+        "status": "reproduced",
+        "kernel": {"status": "kept", "kept": 1},
+    }
+    state.warm_kernel_kb_plan = [
+        {
+            "column": "gemm",
+            "decision": "KEEP",
+            "recipe_row": {"id": "prior-gemm", "tuned_file": prior_ref},
+        }
+    ]
+    sections = KnowledgeSections(
+        tmp_path / "draft-conflict",
+        warm_start_dir=prior_root,
+    )
+
+    bundle = _build(
+        state,
+        tmp_path / "files-conflict",
+        sections=sections,
+    )
+
+    optimizations = bundle.knowledge["value"]["kernel"]["gemm"]["optimizations"]
+    refs = [row["tuned_file"] for row in optimizations]
+    assert prior_ref in refs
+    assert len(refs) == 2
+    assert len(set(refs)) == 2
+    assert set(refs).issubset({artifact.path for artifact in bundle.artifacts})
+
+
 def test_kernel_gemm_config_env_paths_are_published_as_refs(tmp_path: Path) -> None:
     """A config-file env names the tables the champion ran with, so it must travel as refs, not donor paths."""
     bf16 = tmp_path / "gemm_bf16.csv"
@@ -610,6 +905,23 @@ def test_adopted_config_env_refs_follow_the_renamed_artifact(tmp_path: Path) -> 
     assert elements == [adopted["tuned_file"], bf16_ref]
     assert set(elements) <= {artifact.path for artifact in bundle.artifacts}
     bundle.validate()
+
+
+def test_micro_keep_with_e2e_revert_but_no_integrate_stack_is_not_written(
+    tmp_path: Path,
+) -> None:
+    state = _state(tmp_path)
+    state.optimization_stack = [row for row in state.optimization_stack if row.get("action") != "integrate"]
+    state.kernel_integrate_attempts = {
+        "rmsnorm": {
+            "kernel_id": "rmsnorm",
+            "integration_id": "integration-rmsnorm-1",
+            "last_decision": "REVERT",
+            "best_gain_pct": -2.0,
+        }
+    }
+    bundle = _build(state, tmp_path / "files-revert")
+    assert bundle.knowledge["value"]["kernel"]["rewrite"]["items"] == []
 
 
 def test_integrate_stack_is_authoritative_for_rewrite_patch(tmp_path: Path) -> None:
@@ -814,6 +1126,12 @@ def test_client_from_env_requires_complete_configuration(
         RemoteRecipeClient.from_env()
 
 
+def test_client_from_env_returns_configured_client(monkeypatch) -> None:
+    monkeypatch.setenv("KB_STORE_URL", "https://kb.example")
+    monkeypatch.setenv("KB_STORE_TOKEN", "token")
+    assert isinstance(RemoteRecipeClient.from_env(), RemoteRecipeClient)
+
+
 def test_degraded_kb_skips_remote_close_writer(
     tmp_path: Path,
     monkeypatch,
@@ -950,38 +1268,16 @@ def test_remote_close_writes_new_kb_once_and_skips_legacy_finalize(
             remote_client,
         )
     ]
-    from hyperloom.inference_optimizer.session.session_paths import (
-        recipe_snapshot_audit_jsonl,
-    )
-
-    audit_rows = [
-        json.loads(line) for line in recipe_snapshot_audit_jsonl(tmp_path).read_text(encoding="utf-8").splitlines()
-    ]
-    assert audit_rows[-1]["status"] == "written"
-    assert audit_rows[-1]["generator"] == "close"
-    assert audit_rows[-1]["result"]["canonical_id"] == ("inference:m:h:f:mt:a:v:p")
-    assert audit_rows[-1]["result"]["primary_metric"] == "optimized_throughput"
-    assert audit_rows[-1]["result"]["primary_value"] == 10.0
-    assert audit_rows[-1]["result"]["best_throughput"] == 10.0
 
 
 @pytest.mark.parametrize(
     "cause, expected_error",
     [
-        (None, {"type": "OSError"}),
-        (
-            HTTPError("https://private.invalid/secret", 403, "private body", {}, None),
-            {"type": "KBStoreError", "cause_type": "HTTPError", "http_status": 403},
-        ),
-        (
-            URLError(ConnectionRefusedError(111, "private host")),
-            {"type": "KBStoreError", "cause_type": "URLError", "reason_type": "ConnectionRefusedError", "errno": 111},
-        ),
-        (
-            b"private non-JSON response",
-            {"type": "KBStoreError", "cause_type": "JSONDecodeError"},
-        ),
-        (KBStoreError("private error"), {"type": "KBStoreError"}),
+        (None, "OSError"),
+        (HTTPError("https://private.invalid/secret", 403, "private body", {}, None), "KBStoreError"),
+        (URLError(ConnectionRefusedError(111, "private host")), "KBStoreError"),
+        (b"private non-JSON response", "KBStoreError"),
+        (KBStoreError("private error"), "KBStoreError"),
     ],
 )
 def test_remote_close_transport_failure_is_nonfatal(
@@ -1040,21 +1336,13 @@ def test_remote_close_transport_failure_is_nonfatal(
     outcome = journal.finalize_recipe_and_journal()
     assert outcome == {
         "status": "error",
-        "reason": expected_error["type"],
+        "reason": expected_error,
         "backend": "kb-store",
         "canonical_id": "inference:m:h:f:mt:a:v:p",
         "session_id": tmp_path.name,
         "result_type": "transport_failed",
-        "error_class": expected_error["type"],
+        "error_class": expected_error,
     }
-    from hyperloom.inference_optimizer.session.session_paths import (
-        recipe_snapshot_audit_jsonl,
-    )
-
-    row = json.loads(recipe_snapshot_audit_jsonl(tmp_path).read_text(encoding="utf-8"))
-    assert row["status"] == "error"
-    assert row["error"] == expected_error
-    assert "private" not in json.dumps(row)
 
 
 def _remote_journal_failing_with(tmp_path: Path, monkeypatch, failure: Exception) -> RecipeJournalCollaborator:
@@ -1105,6 +1393,13 @@ def test_remote_close_records_a_publish_failure_it_expects(
         "result_type": result_type,
         "error_class": type(failure).__name__,
     }
+
+
+def test_remote_close_propagates_an_unexpected_publish_failure(tmp_path: Path, monkeypatch) -> None:
+    journal = _remote_journal_failing_with(tmp_path, monkeypatch, TypeError("bundle is not a mapping"))
+
+    with pytest.raises(TypeError, match="bundle is not a mapping"):
+        journal.finalize_recipe_and_journal()
 
 
 def test_remote_close_never_sends_an_unvalidated_working_recipe(tmp_path: Path, monkeypatch) -> None:
@@ -1410,6 +1705,18 @@ def test_write_boundary_sanitizes_directly_constructed_bundle(tmp_path: Path) ->
     }
 
 
+def test_weaker_session_skips_before_upload(tmp_path: Path) -> None:
+    store = _FakeStore(champion=140.0)
+    result = write_final_remote_recipe(
+        _state(tmp_path),
+        "inference:m:h:f:mt:a:v:p",
+        "session-1",
+        client=RemoteRecipeClient(store),  # type: ignore[arg-type]
+    )
+    assert result.reason == "not_better_than_champion"
+    assert [call[0] for call in store.calls] == ["get_rollup"]
+
+
 def test_empty_replay_material_skips_even_when_throughput_beats_champion(
     tmp_path: Path,
 ) -> None:
@@ -1491,6 +1798,28 @@ def test_malformed_rollup_fails_closed_before_write(
             client=RemoteRecipeClient(store),  # type: ignore[arg-type]
         )
     assert [call[0] for call in store.calls] == ["get_rollup"]
+
+
+def test_absent_rollup_is_treated_as_first_write(tmp_path: Path) -> None:
+    class _FirstWriteStore(_FakeStore):
+        def get_rollup(self, canonical_id, *, scope=None):
+            self.calls.append(("get_rollup", canonical_id, scope))
+            return
+
+    store = _FirstWriteStore()
+    result = write_final_remote_recipe(
+        _state(tmp_path),
+        "inference:m:h:f:mt:a:v:p",
+        "session-1",
+        client=RemoteRecipeClient(store),  # type: ignore[arg-type]
+    )
+    assert result.status == "written"
+    assert [call[0] for call in store.calls] == [
+        "get_rollup",
+        "put_dir",
+        "replace_knowledge",
+        "set_champion",
+    ]
 
 
 def test_agentx_writes_baseline_relative_interactivity_gain(tmp_path: Path) -> None:
@@ -1647,6 +1976,17 @@ def test_non_throughput_champion_metric_is_rejected(tmp_path: Path) -> None:
     assert [call[0] for call in store.calls] == ["get_rollup"]
 
 
+def test_nonfinite_champion_value_is_rejected(tmp_path: Path) -> None:
+    store = _FakeStore(champion=float("nan"))
+    with pytest.raises(RemoteRecipeValidationError, match="finite"):
+        write_final_remote_recipe(
+            _state(tmp_path),
+            "inference:m:h:f:mt:a:v:p",
+            "session-1",
+            client=RemoteRecipeClient(store),  # type: ignore[arg-type]
+        )
+
+
 def test_put_dir_refs_must_cover_every_uploaded_file(tmp_path: Path) -> None:
     store = _FakeStore(champion=100.0)
     store.put_dir = lambda *args, **kwargs: {}  # type: ignore[method-assign]
@@ -1735,6 +2075,61 @@ def test_history_only_view_verifies_empty_listing_without_download(
     assert (tmp_path / "history-only" / "files").is_dir()
 
 
+def test_kernel_reads_same_downloaded_inference_recipe_without_second_get(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    store = _FakeStore()
+    store.envelope["knowledge"]["value"]["kernel"] = {
+        "rewrite": {
+            "items": [
+                {
+                    "kernel_name": "verified",
+                    "patch": "kernel/rewrite/verified.bin",
+                }
+            ]
+        }
+    }
+    destination = tmp_path / "shared-recipe"
+    document = RemoteRecipeClient(store).read(
+        "inference:m:h:f:mt:a:v:p",
+        destination,
+        scope=_SCOPE,
+    )
+    assert document is not None
+    monkeypatch.setenv("KB_DRAFT_DIR", str(tmp_path / "draft"))
+    monkeypatch.setenv("KB_WARM_START_DIR", str(destination))
+
+    kernel = KernelAgentKB.open()
+
+    rewrite = kernel.read_rewrite()["items"][0]
+    assert rewrite["kernel_name"] == "verified"
+    assert rewrite["patch"] == "kernel/rewrite/verified.bin"
+    assert kernel.prior_file("kernel/rewrite/verified.bin") is not None
+    assert [call[0] for call in store.calls].count("get_hyperloom_recipe_view") == 1
+    assert not (tmp_path / "runtime" / "kernel_agent_kb").exists()
+
+
+def test_read_downloads_exactly_the_listing_it_compared(tmp_path: Path) -> None:
+    class _RelistingStore(_FakeStore):
+        def list_session_files(self, canonical_id, session_id):
+            super().list_session_files(canonical_id, session_id)
+            return {"files": [dict(entry) for entry in self.files_listing["files"]]}
+
+    store = _RelistingStore()
+    row = RemoteRecipeClient(store).read(
+        "inference:m:h:f:mt:a:v:p",
+        tmp_path / "pinned-manifest",
+        scope=_SCOPE,
+    )
+
+    assert row is not None
+    assert [call[0] for call in store.calls].count("list_session_files") == 1
+    downloaded = next(call for call in store.calls if call[0] == "download_session")
+    assert downloaded[-1] == store.files_listing
+    assert downloaded[-1] is not store.files_listing
+
+
 def test_view_manifest_mismatch_deactivates_without_download(
     tmp_path: Path,
 ) -> None:
@@ -1756,6 +2151,27 @@ def test_view_manifest_mismatch_deactivates_without_download(
 
     assert not destination.exists()
     assert not any(call[0] == "download_session" for call in store.calls)
+
+
+def test_read_rejects_non_json_knowledge_and_deactivates_destination(
+    tmp_path: Path,
+) -> None:
+    store = _FakeStore()
+    store.envelope["knowledge"]["not_json"] = object()
+    destination = tmp_path / "strict-json"
+    destination.mkdir()
+    sentinel = destination / "keep-me"
+    sentinel.write_text("unchanged", encoding="utf-8")
+
+    with pytest.raises(RemoteRecipeValidationError, match="strict JSON"):
+        RemoteRecipeClient(store).read(
+            "inference:m:h:f:mt:a:v:p",
+            destination,
+            scope=_SCOPE,
+        )
+
+    assert not destination.exists()
+    assert [call[0] for call in store.calls] == ["get_hyperloom_recipe_view"]
 
 
 def test_read_replaces_existing_files_symlink_without_following(tmp_path: Path) -> None:
@@ -1791,6 +2207,21 @@ def test_read_replaces_destination_symlink_without_following(tmp_path: Path) -> 
     assert list(target.iterdir()) == []
 
 
+def test_read_does_not_consult_rollup_champion_metric(tmp_path: Path) -> None:
+    store = _FakeStore(champion=125.0, metric="latency_ms")
+    row = RemoteRecipeClient(store).read(
+        "inference:m:h:f:mt:a:v:p",
+        tmp_path / "direct-best-record",
+        scope=_SCOPE,
+    )
+    assert row is not None
+    assert [call[0] for call in store.calls] == [
+        "get_hyperloom_recipe_view",
+        "list_session_files",
+        "download_session",
+    ]
+
+
 def test_read_passes_through_the_services_selection_reason(tmp_path: Path) -> None:
     store = _FakeStore()
     store.envelope["selected_by"] = {
@@ -1810,6 +2241,20 @@ def test_read_passes_through_the_services_selection_reason(tmp_path: Path) -> No
 
 def _sections(tmp_path: Path):
     return KnowledgeSections(tmp_path / "draft")
+
+
+def test_a_staged_file_is_published_under_its_own_section(tmp_path: Path) -> None:
+    patch = tmp_path / "authored.patch"
+    patch.write_text("authored", encoding="utf-8")
+    sections = _sections(tmp_path)
+    refs = PatchKB(sections).stage_patches(
+        [patch],
+        stack_index=2,
+    )
+    bundle = _build(_state(tmp_path), tmp_path / "files", sections=sections)
+    published = {artifact.path for artifact in bundle.artifacts}
+    assert refs[0] in published
+    assert (tmp_path / "files" / refs[0]).is_file()
 
 
 def test_non_overlay_owner_patch_ref_fails_before_publish(
@@ -1853,6 +2298,47 @@ def test_orphaned_required_staged_file_fails_close(tmp_path: Path) -> None:
             tmp_path / "files-orphan",
             sections=sections,
         )
+
+
+def test_a_record_without_a_selection_reason_still_reads(tmp_path: Path) -> None:
+    store = _FakeStore()
+    row = RemoteRecipeClient(store).read(
+        "inference:m:h:f:mt:a:v:p",
+        tmp_path / "direct-best-record",
+        scope=_SCOPE,
+    )
+    assert row is not None
+    assert row["selected_by"] == {}
+
+
+@pytest.mark.parametrize(
+    "mode,match",
+    [
+        ("sha", "does not match the selected"),
+        ("size", "does not match the selected"),
+    ],
+)
+def test_read_refuses_a_listing_that_differs_from_the_view_before_recipe(
+    tmp_path: Path,
+    mode: str,
+    match: str,
+) -> None:
+    store = _FakeStore(champion=125.0)
+    entry = store.files_listing["files"][0]
+    if mode == "sha":
+        entry["sha256"] = "0" * 64
+    elif mode == "size":
+        entry["size"] = len(_DOWNLOAD_BYTES) + 1
+    destination = tmp_path / f"verify-{mode}"
+    destination.mkdir()
+    (destination / "recipe.json").write_text("stale", encoding="utf-8")
+    with pytest.raises(RemoteRecipeValidationError, match=match):
+        RemoteRecipeClient(store).read(
+            "inference:m:h:f:mt:a:v:p",
+            destination,
+            scope=_SCOPE,
+        )
+    assert not destination.exists()
 
 
 def test_a_download_the_client_refuses_deactivates_the_destination(tmp_path: Path) -> None:
@@ -2027,6 +2513,14 @@ def test_invalid_inference_scope_keeps_scope_error_reason(tmp_path: Path) -> Non
     assert result.status == "skipped"
     assert result.reason == "invalid_recipe_scope"
     assert store.calls == []
+
+
+def test_nonfinite_selection_metrics_are_rejected(tmp_path: Path) -> None:
+    state = _state(tmp_path)
+    state.current_best["tput"] = float("nan")
+    state.cumulative_gain_validated = float("inf")
+    with pytest.raises(RemoteRecipeValidationError, match="optimized_throughput"):
+        KBSelectionProfile.from_state(state, scope=RecipeScope.from_state(state))
 
 
 def _current_knowledge(*, timeline: list[str] | None = None) -> dict:

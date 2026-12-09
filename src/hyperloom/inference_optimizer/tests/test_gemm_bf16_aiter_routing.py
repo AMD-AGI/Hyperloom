@@ -44,6 +44,11 @@ def _log(tmp_path, text: str) -> str:
     return str(path)
 
 
+AITER_FUSED_MOE = (
+    "(Worker_TP0 pid=1) [aiter] [fused_moe] using 2stage default for "
+    "('gfx950', 256, 256, 8192, 1536, 128, 4, 'ActivationType.Swiglu', 'torch.bfloat16', "
+    "'torch.float8_e4m3fn', 'torch.float4_e2m1fn_x2', 'QuantType.per_1x32', True, False)"
+)
 AITER_FUSED_MOE_BF16_FP4 = (
     "(Worker_TP0 pid=1) [aiter] [fused_moe] using 2stage default for "
     "('gfx950', 256, 256, 8192, 3072, 128, 4, 'ActivationType.Swiglu', 'torch.bfloat16', "
@@ -70,9 +75,24 @@ REAL_2STAGE_WITH_KERNEL_NAMES = (
     "('gfx950', 256, 8192, 7168, 512, 384, 6, 'ActivationType.Silu', 'torch.bfloat16', "
     "'torch.float8_e4m3fn', 'torch.float4_e2m1fn_x2', 'QuantType.per_1x32', True, False)"
 )
+REAL_UNQUOTED_ACTIVATION = (
+    "[aiter] [fused_moe] using 2stage default for ('gfx950', 256, 128, 6144, 2048, 65, 9, "
+    "<ActivationType.Silu: 0>, 'torch.bfloat16', 'torch.float4_e2m1fn_x2', "
+    "'torch.float4_e2m1fn_x2', 'QuantType.per_1x32', True, False)"
+)
 
 
 class TestAiterServingEvidence:
+    def test_detects_bf16_dense(self, tmp_path):
+        assert serving_log_evidence._aiter_serving_evidence(_log(tmp_path, AITER_BF16_MISS)) == {"bf16_dense"}
+
+    def test_detects_fused_moe(self, tmp_path):
+        assert serving_log_evidence._aiter_serving_evidence(_log(tmp_path, AITER_FUSED_MOE)) == {"fused_moe"}
+
+    def test_detects_mxfp4_moe_backend_line(self, tmp_path):
+        line = "INFO [mxfp4.py:513] Using 'AITER_MXFP4_BF16' Mxfp4 MoE backend."
+        assert serving_log_evidence._aiter_serving_evidence(_log(tmp_path, line)) == {"fused_moe"}
+
     def test_no_evidence(self, tmp_path):
         assert serving_log_evidence._aiter_serving_evidence(_log(tmp_path, "INFO server started\n")) == set()
 
@@ -99,13 +119,92 @@ def _moe_tuple(
 
 
 class TestCkMoeTunerSupport:
+    def test_bf16_activation_with_fp4_weights_is_unsupported(self, tmp_path):
+        """Measured: candidate generation raises 'Unsupported data type combination'."""
+        log = _log(tmp_path, _moe_tuple("torch.bfloat16", "torch.float4_e2m1fn_x2"))
+        assert not aiter_tuner_support._aiter_ck_moe_tuner_supports(log, "gfx950")
+
+    def test_fp8_activation_with_fp4_weights_is_supported(self, tmp_path):
+        log = _log(tmp_path, _moe_tuple("torch.float8_e4m3fn", "torch.float4_e2m1fn_x2"))
+        assert aiter_tuner_support._aiter_ck_moe_tuner_supports(log, "gfx950")
+
+    def test_fp4_activation_and_weights_is_supported(self, tmp_path):
+        log = _log(tmp_path, _moe_tuple("torch.float4_e2m1fn_x2", "torch.float4_e2m1fn_x2"))
+        assert aiter_tuner_support._aiter_ck_moe_tuner_supports(log, "gfx950")
+
     def test_unquantised_bf16_moe_is_supported(self, tmp_path):
         log = _log(tmp_path, _moe_tuple("torch.bfloat16", "torch.bfloat16", "QuantType.No"))
         assert aiter_tuner_support._aiter_ck_moe_tuner_supports(log, "gfx950")
 
+    def test_a_mixed_log_stays_tunable_because_rows_are_filtered(self, tmp_path):
+        """One checkpoint dispatches several pairs; the tunable ones still count."""
+        log = _log(
+            tmp_path,
+            _moe_tuple("torch.float8_e4m3fn", "torch.float4_e2m1fn_x2")
+            + "\n"
+            + _moe_tuple("torch.bfloat16", "torch.float4_e2m1fn_x2", expert=257, topk=5),
+        )
+        assert aiter_tuner_support._aiter_ck_moe_tuner_supports(log, "gfx950")
+
+    def test_an_entirely_unsupported_log_is_rejected(self, tmp_path):
+        log = _log(
+            tmp_path,
+            _moe_tuple("torch.bfloat16", "torch.float4_e2m1fn_x2")
+            + "\n"
+            + _moe_tuple("torch.bfloat16", "torch.float4_e2m1fn_x2", expert=257, topk=5),
+        )
+        assert not aiter_tuner_support._aiter_ck_moe_tuner_supports(log, "gfx950")
+
+    def test_moe_evidence_without_a_parseable_tuple_preserves_mi_routing(self, tmp_path):
+        log = _log(tmp_path, "INFO Using 'AITER_MXFP4_BF16' Mxfp4 MoE backend.\n")
+        assert aiter_tuner_support._aiter_ck_moe_tuner_supports(log, "gfx942")
+        assert aiter_tuner_support._aiter_ck_moe_tuner_supports(log, "gfx950")
+        assert not aiter_tuner_support._aiter_ck_moe_tuner_supports(log, "gfx1201")
+
 
 class TestDispatchKeyExtraction:
     """The parser must read every wording aiter actually emits."""
+
+    def test_matches_the_plain_default_wording(self, tmp_path):
+        keys = aiter_tuner_support._aiter_fused_moe_dispatch_keys(_log(tmp_path, REAL_2STAGE_DEFAULT))
+        assert len(keys) == 1
+        assert keys[0]["inter_dim"] == "512"
+        assert keys[0]["q_dtype_a"] == "torch.float8_e4m3fn"
+        assert keys[0]["q_dtype_w"] == "torch.float4_e2m1fn_x2"
+        assert keys[0]["expert"] == "256"
+        assert keys[0]["topk"] == "6"
+
+    def test_matches_the_flydsl_fallback_wording(self, tmp_path):
+        keys = aiter_tuner_support._aiter_fused_moe_dispatch_keys(_log(tmp_path, REAL_NO_TUNED_FLYDSL))
+        assert len(keys) == 1
+        assert keys[0]["inter_dim"] == "512"
+
+    def test_matches_the_wording_that_interposes_kernel_names(self, tmp_path):
+        """This form puts its own parenthesised group before the tuple."""
+        keys = aiter_tuner_support._aiter_fused_moe_dispatch_keys(_log(tmp_path, REAL_2STAGE_WITH_KERNEL_NAMES))
+        assert len(keys) == 1
+        assert keys[0]["model_dim"] == "7168"
+        assert keys[0]["expert"] == "384"
+
+    def test_matches_the_unquoted_activation_repr(self, tmp_path):
+        keys = aiter_tuner_support._aiter_fused_moe_dispatch_keys(_log(tmp_path, REAL_UNQUOTED_ACTIVATION))
+        assert len(keys) == 1
+        assert keys[0]["act_type"] == "ActivationType.Silu"
+        assert keys[0]["expert"] == "65"
+        assert keys[0]["q_dtype_a"] == "torch.float4_e2m1fn_x2"
+
+    def test_dedupes_on_everything_but_the_token_count(self, tmp_path):
+        a = REAL_2STAGE_DEFAULT
+        b = REAL_2STAGE_DEFAULT.replace("256, 256, 4096", "256, 512, 4096")
+        keys = aiter_tuner_support._aiter_fused_moe_dispatch_keys(_log(tmp_path, a + "\n" + b))
+        assert len(keys) == 1
+
+    def test_keeps_distinct_problems_from_one_model(self, tmp_path):
+        """The EP path inflates expert/topk by one; that is a separate problem."""
+        a = _moe_tuple("torch.float8_e4m3fn", "torch.float4_e2m1fn_x2")
+        b = _moe_tuple("torch.float8_e4m3fn", "torch.float4_e2m1fn_x2", expert=129, topk=5)
+        keys = aiter_tuner_support._aiter_fused_moe_dispatch_keys(_log(tmp_path, a + "\n" + b))
+        assert len(keys) == 2
 
     def test_missing_log(self, tmp_path):
         assert aiter_tuner_support._aiter_fused_moe_dispatch_keys("") == []
@@ -125,6 +224,9 @@ class TestDtypePairSupport:
             ("torch.float4_e2m1fn_x2", "torch.float4_e2m1fn_x2"),
         ):
             assert aiter_tuner_support._aiter_moe_dtype_pair_supported(act, weight), (act, weight)
+
+    def test_bf16_activation_with_fp4_weight_is_the_known_rejection(self):
+        assert not aiter_tuner_support._aiter_moe_dtype_pair_supported("torch.bfloat16", "torch.float4_e2m1fn_x2")
 
     def test_int8_activation_does_not_qualify_for_the_a8w4_family(self):
         """The a8w4 branch requires an FP8 activation specifically."""
@@ -241,6 +343,17 @@ class TestResolveVllmAiterRouting:
         )
         assert flags == vllm_aiter_routing.VllmAiterRouting(bf16_dense=True, fused_moe=False)
 
+    def test_moe_model_on_aiter_fused_moe(self, tmp_path):
+        flags = vllm_aiter_routing._resolve_vllm_aiter_routing(
+            model_path=_model(tmp_path, moe=True),
+            server_log=_log(tmp_path, AITER_FUSED_MOE),
+            tp=1,
+            gfx="gfx950",
+        )
+        assert flags.fused_moe is True
+        # A MoE checkpoint's dense side rides along with its MoE routing.
+        assert flags.bf16_dense is False
+
     @pytest.mark.parametrize(("gfx", "expected"), [("gfx1201", False), ("gfx950", True)])
     def test_moe_marker_without_dispatch_keys_keeps_mi_behavior(self, tmp_path, gfx, expected):
         log = _log(tmp_path, "INFO Using 'AITER_MXFP4_BF16' Mxfp4 MoE backend.\n")
@@ -257,6 +370,22 @@ class TestResolveVllmAiterRouting:
             gfx="gfx950",
         )
         assert flags.fused_moe is False
+
+    def test_moe_blocked_when_ck_cannot_serve_the_shard(self, tmp_path):
+        """moe_intermediate_size=1536 shards to 192 at tp=8, which CK rejects."""
+        flags = vllm_aiter_routing._resolve_vllm_aiter_routing(
+            model_path=_model(tmp_path, moe=True),
+            server_log=_log(tmp_path, AITER_FUSED_MOE),
+            tp=8,
+            gfx="gfx950",
+        )
+        assert flags.fused_moe is False
+
+    def test_no_evidence_routes_nothing(self, tmp_path):
+        flags = vllm_aiter_routing._resolve_vllm_aiter_routing(
+            model_path=_model(tmp_path), server_log=_log(tmp_path, "INFO up\n"), tp=1, gfx="gfx950"
+        )
+        assert flags == vllm_aiter_routing.VllmAiterRouting(bf16_dense=False, fused_moe=False)
 
 
 class TestForgeFrameworkRouting:

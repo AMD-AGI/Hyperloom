@@ -74,8 +74,8 @@ class V6PhaseAction(TypedDict, total=False):
     neither could be expressed by a flat row -- so restating any of it here
     would put one semantic in two places. The detail is reached by joining on
     :attr:`task_id`, which those rows already carry. For ``report``,
-    ``recover``, ``session_breakdown`` and ``target_analysis``, which no stage
-    event covers, this row is the only record and the join finds nothing.
+    ``recover`` and ``session_breakdown``, which no stage event covers, this
+    row is the only record and the join finds nothing.
 
     :attr:`phase` and :attr:`macro_cycle` are recorded at the dispatch, not at
     the settle. An action can outlive the phase that ordered it -- a baseline

@@ -210,6 +210,11 @@ def test_detect_image_env_wins_over_markers(monkeypatch):
     assert _prov.detect_image({"IMAGE": " env/img:1 "}) == "env/img:1"
 
 
+def test_detect_image_none_when_absent(pid1_cgroup):
+    # no image env vars, no marker files, and no PID 1 cgroup file -> None.
+    assert _prov.detect_image({}) is None
+
+
 @pytest.mark.parametrize(
     ("cgroup", "expected"),
     [
@@ -222,6 +227,23 @@ def test_detect_image_env_wins_over_markers(monkeypatch):
 def test_detect_image_falls_back_to_the_cgroup_container_id(pid1_cgroup, cgroup, expected):
     pid1_cgroup(cgroup)
     assert _prov.detect_image({}) == expected
+
+
+def test_detect_image_from_marker(monkeypatch):
+    monkeypatch.setattr(_prov, "_read_first_line", lambda p: "myrepo/img:tag")
+    assert _prov.detect_image({}) == "myrepo/img:tag"
+
+
+def test_detect_image_probe_false_skips_markers(monkeypatch, pid1_cgroup):
+    # probe=False must be hermetic: no marker or cgroup reads even if one would match (else provenance becomes
+    # host-dependent and non-reproducible for hashing).
+    pid1_cgroup("12:devices:/docker/0123456789abcdef0123\n")
+
+    def _boom(p):
+        raise AssertionError("marker file must not be read when probe=False")
+
+    monkeypatch.setattr(_prov, "_read_first_line", _boom)
+    assert _prov.detect_image({}, probe=False) is None
 
 
 def test_build_provenance_probe_false_image_hermetic(monkeypatch):
@@ -306,6 +328,19 @@ def test_a_develop_checkout_reached_through_a_pth_file_is_versioned(tmp_path):
         "HYPERLOOM_RESOLVED_FRAMEWORK_PYTHON": str(venv_root / "bin" / "python"),
     }
     assert _prov.detect_stack_fingerprint(env, probe=True)["vllm"] == "0.29.0+rocm100"
+
+
+def test_an_operator_pin_still_wins_over_the_resolved_interpreter(tmp_path):
+    python_exe = _installed(tmp_path / "vllm-venv", "vllm", "0.27.1+rocm723")
+    fp = _prov.detect_stack_fingerprint(
+        {
+            "HYPERLOOM_RESOLVED_FRAMEWORK": "vllm",
+            "HYPERLOOM_RESOLVED_FRAMEWORK_PYTHON": python_exe,
+            "VLLM_VERSION": "0.28.0-rc1",
+        },
+        probe=True,
+    )
+    assert fp["vllm"] == "0.28.0-rc1"
 
 
 def test_an_interpreter_whose_prefix_yields_nothing_falls_back(tmp_path):
@@ -413,6 +448,14 @@ def test_the_kineto_backend_is_read_from_the_trace_head(tmp_path, head, expected
     assert _prov.detect_kineto_backend(trace) == expected
 
 
+def test_an_unreadable_trace_yields_no_backend(tmp_path):
+    """A backend we could not read must come back empty rather than as a guess, since this is recorded as fact."""
+    broken = tmp_path / "broken.trace.json.gz"
+    broken.write_bytes(b"not gzip at all")
+    assert _prov.detect_kineto_backend(broken) == ""
+    assert _prov.detect_kineto_backend(tmp_path / "absent.trace.json.gz") == ""
+
+
 def test_a_workspace_directory_resolves_to_the_trace_inside_it(tmp_path):
     """Profile executors record the workspace directory, so reading the file directly finds nothing."""
     workspace = tmp_path / "torch_trace"
@@ -452,6 +495,21 @@ def test_the_aiter_ref_the_installer_resolved_reaches_the_fingerprint(monkeypatc
     assert _prov.detect_stack_fingerprint({"AITER_REF": "v0.1.9"}, probe=True)["aiter"] == "v0.1.9"
 
 
+def test_an_operator_aiter_commit_outranks_the_installer_ref(monkeypatch):
+    """A commit is the finer pin, so an explicit one must not be displaced by the tag the installer chose."""
+    monkeypatch.setattr(_prov._im, "version", _only_installed(**{"amd-aiter": "0.1.9"}))
+
+    env = {"AITER_COMMIT": "abc123", "AITER_REF": "v0.1.9"}
+    assert _prov.detect_stack_fingerprint(env, probe=True)["aiter"] == "abc123"
+
+
+def test_the_probe_reads_the_distribution_aiter_renamed_itself_to(monkeypatch):
+    """AITER renamed its distribution to ``amd-aiter`` at v0.1.8, so the old lookup found nothing on any new host."""
+    monkeypatch.setattr(_prov._im, "version", _only_installed(**{"amd-aiter": "0.1.9"}))
+
+    assert _prov.detect_stack_fingerprint({}, probe=True)["aiter"] == "0.1.9"
+
+
 def test_the_unrelated_pypi_aiter_is_never_recorded_as_the_amd_one(monkeypatch):
     """``aiter`` on PyPI is a 2019 async-iterator library. Its version looks like an answer and is not one."""
     monkeypatch.setattr(_prov._im, "version", _only_installed(aiter="0.13.20191203"))
@@ -474,6 +532,33 @@ def test_the_venv_is_not_scanned_under_probe_false(tmp_path):
         {"HYPERLOOM_RESOLVED_FRAMEWORK": "vllm", "HYPERLOOM_RESOLVED_FRAMEWORK_PYTHON": python_exe}, probe=False
     )
     assert fp["vllm"] == "unknown"
+
+
+def test_the_lever_is_what_came_back_not_what_was_asked_for():
+    """A config deliverable is a config lever, whoever dispatched it."""
+    from hyperloom.orchestrator.lever import (
+        LEVER_CONFIG,
+        LEVER_SOURCE_PATCH,
+        patch_lever_kind,
+    )
+
+    config_deliverable = {
+        "framework_agent_candidate_id": "local_explore:0",
+        "specialist_task_id": "t1",
+        "extra_server_args": "--max-num-batched-tokens 16384",
+        "extra_envs": {},
+        "patch_name": "",
+    }
+    assert patch_lever_kind(config_deliverable) == LEVER_CONFIG
+
+    # The same arm, when it really does write a diff.
+    source_deliverable = {
+        "framework_agent_candidate_id": "local_explore:0",
+        "specialist_task_id": "t1",
+        "patches_applied": ["/w/a.patch"],
+        "extra_server_args": "",
+    }
+    assert patch_lever_kind(source_deliverable) == LEVER_SOURCE_PATCH
 
 
 def test_an_explicit_stamp_still_outranks_the_derivation():

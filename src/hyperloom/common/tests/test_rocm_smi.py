@@ -6,14 +6,20 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
 from hyperloom.common import rocm_smi
-from hyperloom.common.rocm_smi import GpuVram, gpu_vram_usage
+from hyperloom.common.rocm_smi import GpuVram, gpu_vram_usage, vram_busy
 
 _TOTAL_B = 288 * 1024**3
 _TOTAL_MIB = 288 * 1024.0
+_MIB = 1024**2
+_GIB = 1024**3
+#: A Radeon RX 9070 XT: 16,304 MiB, 519 MiB of it used by the driver with nothing running.
+_RDNA4_TOTAL_B = 16304 * _MIB
+_RDNA4_IDLE_B = 519 * _MIB
 
 
 class _FakeProc:
@@ -23,8 +29,26 @@ class _FakeProc:
 
 
 @pytest.fixture(autouse=True)
-def _binary_on_path(monkeypatch: pytest.MonkeyPatch) -> None:
+def kfd_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """rocm-smi is on PATH; the kernel's list is read from ``tmp_path / "kfd"``, absent until a test writes it."""
     monkeypatch.setattr(rocm_smi.shutil, "which", lambda _n: "/opt/rocm/bin/rocm-smi")
+    monkeypatch.setattr(rocm_smi, "_KFD_ROOT", tmp_path / "kfd")
+    return tmp_path / "kfd"
+
+
+def _kfd(root: Path, gpus: dict[int, tuple[int, int]], resident: dict[int, dict[int, int]]) -> None:
+    """A KFD tree: ``gpus`` maps a topology node to its ``(gpu_id, location_id)``; ``resident`` maps a pid to its bytes
+    on each gpu_id. Node 0 is the CPU."""
+    (root / "proc").mkdir(parents=True)
+    for node, (gpu_id, location) in {0: (0, 0), **gpus}.items():
+        path = root / "topology" / "nodes" / str(node)
+        path.mkdir(parents=True)
+        (path / "gpu_id").write_text(f"{gpu_id}\n")
+        (path / "properties").write_text(f"cpu_cores_count 0\nlocation_id {location}\ndomain 0\n")
+    for pid, on in resident.items():
+        (root / "proc" / str(pid)).mkdir()
+        for gpu_id, size in on.items():
+            (root / "proc" / str(pid) / f"vram_{gpu_id}").write_text(f"{size}\n")
 
 
 def _stub_output(monkeypatch: pytest.MonkeyPatch, payload: object) -> None:
@@ -32,11 +56,9 @@ def _stub_output(monkeypatch: pytest.MonkeyPatch, payload: object) -> None:
     monkeypatch.setattr(rocm_smi.subprocess, "run", lambda *a, **k: _FakeProc(0, text))
 
 
-def _card(used_b: int) -> dict[str, str]:
-    return {
-        "VRAM Total Memory (B)": str(_TOTAL_B),
-        "VRAM Total Used Memory (B)": str(used_b),
-    }
+def _card(used_b: int, bus: str | None = None, total_b: int = _TOTAL_B) -> dict[str, str]:
+    card = {"VRAM Total Memory (B)": str(total_b), "VRAM Total Used Memory (B)": str(used_b)}
+    return card if bus is None else {**card, "PCI Bus": bus}
 
 
 def test_parses_used_and_total_per_card(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -89,3 +111,98 @@ def test_none_on_unusable_output(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(rocm_smi.subprocess, "run", lambda *a, **k: (_ for _ in ()).throw(OSError("no device")))
     assert gpu_vram_usage() is None
+
+
+def _rdna4(used_b: int, bus: str) -> dict[str, str]:
+    return {"VRAM Total Memory (B)": str(_RDNA4_TOTAL_B), "VRAM Total Used Memory (B)": str(used_b), "PCI Bus": bus}
+
+
+def test_the_drivers_idle_reservation_on_a_16_gb_card_is_not_busy(monkeypatch, kfd_root):
+    """519 MiB used with no process listed by the kernel is idle, though it is above 1% of the card (#2982)."""
+    _kfd(kfd_root, {1: (4660, 0x0300)}, {})
+    _stub_output(monkeypatch, {"card0": _rdna4(_RDNA4_IDLE_B, "0000:03:00.0")})
+
+    [gpu] = gpu_vram_usage()
+
+    assert gpu.held is False
+    assert not vram_busy(gpu)
+
+
+def test_a_process_the_kernel_lists_holds_the_card_rocm_smi_names_at_its_pci_address(monkeypatch, kfd_root):
+    """rocm-smi's cards are matched to the kernel's GPUs by PCI address, whatever order each lists them in."""
+    _kfd(kfd_root, {1: (4660, 0xC100), 2: (8800, 0x0300)}, {5150: {8800: 8 * _GIB}, 5151: {4660: _MIB}})
+    _stub_output(
+        monkeypatch,
+        {"card0": _rdna4(9 * _GIB, "0000:03:00.0"), "card1": _rdna4(_RDNA4_IDLE_B + _MIB, "0000:C1:00.0")},
+    )
+
+    usage = gpu_vram_usage()
+
+    assert [gpu.held for gpu in usage] == [True, False]
+    assert [vram_busy(gpu) for gpu in usage] == [True, False]
+
+
+def test_without_the_kernels_list_used_vram_above_one_gib_and_one_percent_decides(monkeypatch):
+    """No KFD interface: the idle reservation of a 16 GB card stays below the 1 GiB floor; a large card keeps 1%."""
+    _stub_output(
+        monkeypatch,
+        {
+            "card0": _rdna4(_RDNA4_IDLE_B, "0000:03:00.0"),
+            "card1": _rdna4(2 * _GIB, "0000:04:00.0"),
+            "card2": _card(2 * _GIB),
+            "card3": _card(4 * _GIB),
+        },
+    )
+
+    usage = gpu_vram_usage()
+
+    assert [gpu.held for gpu in usage] == [None] * 4
+    assert [vram_busy(gpu) for gpu in usage] == [False, True, False, True]
+
+
+def test_cards_rocm_smi_prints_at_one_address_fall_back_to_used_vram(monkeypatch, kfd_root):
+    """The partitions of one card share its address in rocm-smi, so the kernel's GPU of each is not known."""
+    _kfd(kfd_root, {1: (4660, 0x0300), 2: (4661, 0x0301)}, {5150: {4660: 8 * _GIB}})
+    _stub_output(
+        monkeypatch, {"card0": _rdna4(9 * _GIB, "0000:03:00.0"), "card1": _rdna4(_RDNA4_IDLE_B, "0000:03:00.0")}
+    )
+
+    usage = gpu_vram_usage()
+
+    assert [gpu.held for gpu in usage] == [None, None]
+    assert [vram_busy(gpu) for gpu in usage] == [True, False]
+
+
+def test_a_card_the_kernels_list_does_not_name_falls_back_to_used_vram(monkeypatch, kfd_root):
+    """A card whose node this view is refused, or that rocm-smi gives no address for, is judged by its used VRAM."""
+    _kfd(kfd_root, {1: (4660, 0x0300)}, {})
+    _stub_output(
+        monkeypatch,
+        {"card0": _rdna4(_RDNA4_IDLE_B, "0000:03:00.0"), "card1": _card(4 * _GIB), "card2": _rdna4(2 * _GIB, "N/A")},
+    )
+
+    usage = gpu_vram_usage()
+
+    assert [gpu.held for gpu in usage] == [False, None, None]
+    assert [vram_busy(gpu) for gpu in usage] == [False, True, True]
+
+
+def test_on_a_card_the_kernel_lists_its_processes_decide_where_used_vram_would_not(monkeypatch, kfd_root):
+    """Where the two rules disagree, the kernel's per-process figure decides: 40 GiB used of a 192 GiB card with no
+    process over 1 GiB is free, though above 1% of it; a process with 2 GiB on a 288 GiB card makes it busy, though
+    2.25 GiB used is under 1% of it."""
+    _kfd(kfd_root, {1: (4660, 0x0500), 2: (8800, 0x0600)}, {5150: {4660: 512 * _MIB}, 5151: {8800: 2 * _GIB}})
+    _stub_output(
+        monkeypatch,
+        {
+            "card0": _card(40 * _GIB, "0000:05:00.0", total_b=192 * _GIB),
+            "card1": _card(2 * _GIB + 256 * _MIB, "0000:06:00.0"),
+        },
+    )
+
+    usage = gpu_vram_usage()
+
+    assert [gpu.held for gpu in usage] == [False, True]
+    fallback = [gpu.used_mib > max(gpu.total_mib * 0.01, 1024.0) for gpu in usage]
+    assert fallback == [True, False], "the fixture is one where used VRAM alone would decide the other way"
+    assert [vram_busy(gpu) for gpu in usage] == [False, True]

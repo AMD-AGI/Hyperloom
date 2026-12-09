@@ -279,10 +279,27 @@ class TestResolve:
         declared = DeclaredPowerSettings(**{key: value for key in fields if (value := kw.pop(key, None)) is not None})
         return resolve_gpu_power_settings(declared, **kw)
 
+    def test_the_node_npm_state_is_recorded_without_a_declaration(self, monkeypatch):
+        record, error = self._resolve(monkeypatch)
+        assert error == ""
+        assert record["node"] == {"npm": "enabled", "node_power_limit_w": 8000.0}
+
     def test_a_node_without_npm_support_records_no_node_and_does_not_refuse(self, monkeypatch):
         record, error = self._resolve(monkeypatch, read_node=_no_node_command)
         assert error == ""
         assert "node" not in record
+
+    def test_a_declared_npm_state_the_node_is_at_holds(self, monkeypatch):
+        record, error = self._resolve(monkeypatch, npm="enabled", node_power_limit_w=8000.0)
+        assert error == ""
+        assert record["declared"] == {"npm": "enabled", "node_power_limit_w": 8000.0}
+
+    def test_a_declared_npm_state_the_node_is_not_at_refuses_and_points_at_the_bmc(self, monkeypatch):
+        _, error = self._resolve(monkeypatch, npm="enabled", read_node=_node_reader("DISABLED", 0))
+        assert error == (
+            "the node is not at the declared power management settings (NPM is set on the BMC): "
+            "node power management is 'disabled', declared 'enabled'"
+        )
 
     def test_a_declared_node_limit_firmware_clamped_refuses(self, monkeypatch):
         """The BMC may be asked for 8400 W while firmware enforces 8000 W; the enforced limit is the contract."""
@@ -323,6 +340,10 @@ class TestResolve:
         assert error == ""
         assert record["declared"] == {}
         assert record["observed"]["1"] == {"power_cap_w": 1000.0, "perf_level": "determinism", "sclk_max_mhz": None}
+
+    def test_a_declared_cap_the_cards_are_not_at_refuses(self, monkeypatch):
+        _, error = self._resolve(monkeypatch, power_cap_w=1000.0)
+        assert "GPU 0 power cap is 1400.0 W" in error
 
     def test_only_the_cards_the_session_uses_are_checked(self, monkeypatch, amd_smi):
         from hyperloom.inference_optimizer.cli.bootstrap import resolve_gpu_power_settings
@@ -534,6 +555,14 @@ class TestSharedNpmNode:
         """No mask counts as every card, as everywhere else, whatever the session's tensor parallelism."""
         record, error = self._resume(monkeypatch, mask)
         assert (error, "shared_npm_node" in record) == ("", False)
+
+    def test_part_of_an_npm_node_refuses_naming_the_cards_left_out_in_amd_smi_order(self, monkeypatch):
+        """ROCm cards 0 and 4 are amd-smi 3 and 7 on this board, so those two are the ones the session has."""
+        _, error = self._resume(monkeypatch, "0,4")
+        assert error.startswith(
+            "node power management is enabled and GPU(s) 0, 1, 2, 4, 5, 6 are outside this session: "
+        )
+        assert "pass --allow-shared-npm-node (on every launch and resume)" in error
 
     @pytest.mark.parametrize("npm", ["DISABLED", "", None], ids=["npm-disabled", "npm-unread", "no-npm"])
     def test_part_of_a_node_without_npm_runs(self, monkeypatch, npm):

@@ -23,6 +23,33 @@ hyperloom-multibranch run --model /models/Llama-3-8B --framework vllm --gpu-type
 The session directory is created under `USER_DATA_PATH` and its path is printed when it starts, followed by the
 launch line a launcher reads (see [Launcher contract](#launcher-contract)).
 
+## Starting a session with `hyperloom run`
+
+`hyperloom run` starts the same session with the same options, with one default changed: **it opens one branch, where
+`hyperloom-multibranch run` opens four.** The same command line therefore gives a different session under each
+name; pass `--max-branches N` to either for the same one.
+
+```bash
+hyperloom run --model /models/Llama-3-8B --framework vllm --gpu-type mi355x \
+  --workload inferencex --tp 2 --conc 16 --isl 1024 --osl 512 --precision fp8 --max-hours 6
+```
+
+- **One branch:** the only branch runs as many tests at once as fit at TP. A new branch opens only after it is
+  stopped, so there is rarely a second branch to fork from or to repair. `--specialist-prompt` and
+  `--autonomous-agent` each take a branch: more than one of them in total is a usage error unless `--max-branches`
+  makes room.
+- **Resume and finish:** `hyperloom run --resume SESSION_DIR` and `hyperloom final-only SESSION_DIR` are
+  `hyperloom-multibranch run --resume` and `final-only`. Either name continues or finishes a session the other
+  started, on the branch count its manifest holds.
+- **The command behind it:** `hyperloom run` and `hyperloom final-only` replace themselves with the
+  `hyperloom-multibranch` command installed beside the running interpreter, so the process an operator started is
+  the session's, and help and error messages are that command's. `hyperloom run` adds `--max-branches 1` to the
+  command line it hands over unless that line gives `--max-branches` or `--resume`, in any spelling
+  `hyperloom-multibranch` reads as one of them (`--max-b 2`, `--res=DIR`); `final-only` is handed over as given.
+  They exit 2, naming the command, when it is not installed.
+
+`hyperloom optimize` is unchanged and is not a multi-branch session.
+
 ## Environment
 
 Every variable below is checked before anything is created: a missing or malformed one fails the command with no
@@ -38,7 +65,8 @@ fails it the same way when that directory cannot be written.
 | `HYPERLOOM_RUNNER_CACHE` | with `--measurement hosted` | This host's runner cache directory, which holds the inference_suite staging every test runs. Hosted: an absolute path on storage the measurement sandboxes mount, no default. Local: `/runner-cache` when unset, and it must be writable. |
 | `HYPERLOOM_RUNNER_GPU_CARD` | with `--measurement hosted` | A recording of `amd-smi static --json` on a node the measurement sandboxes run on, which the session takes its card from (see `--gpu-type` below and [Run hosted multi-branch on a new cluster](hosted-multibranch-new-cluster.md#app-host)). Read in the new session, as said above. A local session reads its own cards and ignores it. |
 | `INFERENCE_SUITE_TOOL_CACHE` | no | The tool cache `install.sh` staged the pinned InferenceX client in, which every test runs. Default `inference-suite-tools` under the dependency cache. Without a staging there that verifies, the command fails, naming `python -m inference_suite stage --tool-cache <dir>`. |
-| `KB_STORE_URL`, `KB_STORE_TOKEN` | no | Both set: PRELUDE reads warm-start leads from the Recipe KB and CLOSE writes the final recipe back. Neither set: no Recipe KB. Only one set is refused. |
+| `KB_STORE_URL`, `KB_STORE_TOKEN` | no | The Recipe KB PRELUDE reads warm-start leads from and CLOSE writes the final recipe back to. Both set: the KB Store's. Neither set: the local Recipe KB in `multibranch` under `KNOWLEDGE_LOCAL_ROOT` (see below); with `--measurement hosted` or `hosted run`, no Recipe KB. Only one set is refused. Each leg of a session (`run`, `run --resume`, `final-only`) takes the Recipe KB its own environment names; `conc-sweep`, which runs no PRELUDE or CLOSE, reads no Recipe KB and neither variable. A leg given `--degraded-kb` has no Recipe KB and reads neither these nor `KNOWLEDGE_LOCAL_ROOT`. |
+| `KNOWLEDGE_LOCAL_ROOT` | no | The local knowledge root ([knowledge base variables](../reference/environment-variables/env-vars-knowledge-base.md)); a session without `KB_STORE_*` reads and writes its local Recipe KB in its `multibranch` sub-directory. Not read by a hosted session or by `conc-sweep`. The command makes that directory when it is missing and fails naming the variable when it cannot be made or written. A session made with another directory, an empty one included, starts cold. Not read with `--degraded-kb`. See [Local Recipe KB](#local-recipe-kb). |
 | `HYPERLOOM_KB_URL`, `HYPERLOOM_KB_TOKEN` | no | The Experience KB: the workspace's loopback service, whose URL and token `hyperloom-setup` writes into the workspace `.env`. Export them as the other variables here: `hyperloom-multibranch` reads no `.env`. Set: the briefs and the learnings tool recall past sessions' tests and learnings from it, and CLOSE writes this session's there; what the service does not take waits in the spool beside its data. A loopback service that is not serving is started before the session and left serving after it; one serving with other settings is not restarted. A service that cannot start, or a URL without its token, logs a warning and the session runs without it. Unset: no Experience KB. |
 | `HYPERLOOM_AGENTX_EARLY_STOP` | no | AgentX checkpoint mode: `shadow` (default here), `enforce` or `off`. Read once when the session starts and kept in `MB-manifest.json`, so a resumed session keeps it. Any other value is a usage error. |
 | `GITHUB_TOKEN` | no | Not checked when the session starts. The GitHub token this process asks GitHub with when a specialist searches an upstream repository's pull requests. `GH_TOKEN` is read when it is unset. Without either the session runs, logs one WARNING when its toolbox is built and asks GitHub anonymously, which GitHub refuses once the address's small quota is spent. See [Upstream pull-request search](#upstream-pull-request-search). |
@@ -62,7 +90,24 @@ FINAL and baseline tests, correctness fixes and retractions are never judged, no
 `total_token_throughput`, where P50 is only a guard within a 5% band and nothing shows the first half hour predicts a
 throughput verdict.
 
-`HYPERLOOM_ACTIVE_IMAGE_REF` and `HYPERLOOM_ACTIVE_IMAGE_DIGEST` must name the image the session runs on, and the
+`HYPERLOOM_ACTIVE_IMAGE_REF` and `HYPERLOOM_ACTIVE_IMAGE_DIGEST` name the image the session runs on. A session on
+this machine's cards whose launcher sets neither runs on the identity of its software stack instead: a `sha256` over
+the Python and ROCm versions, the `hipcc` version, and the version and `RECORD` hash of the installed torch, Triton,
+aiter and framework distributions, with the git `HEAD`, diff and untracked files of any of them installed editable. Its
+reference reads `hyperloom-stack/<framework>-<version>`, which no registry serves. The session logs which it runs on
+and pins it once as it starts: every recipe carries it as its base image, the compiled-code cache, the native build
+store and the regression cases are shared with sessions on the same stack, and the Recipe KB records it with
+`base_image_source: stack`. The ROCm version is read from `.info/version` under the root `hipconfig --rocmpath`
+prints, with the `hipconfig` on `PATH`, so an image that installs ROCm as Python wheels and puts their `hipcc` and
+`hipconfig` entry-point scripts first on `PATH` (`/opt/venv/bin` in the SGLang ROCm 10 MI300X image) is identified
+too. A fact that cannot be probed, `hipcc` or `hipconfig` not on `PATH` say, a root without `.info/version`, or one of
+those distributions installed without a `RECORD` (a legacy `setup.py develop` or egg install), refuses the session, as
+one of the two variables without the other does. Git reads an editable tree with none of the account's git
+configuration or `GIT_*` variables. The same image named by its digest and identified by its stack is two images to
+the caches and the KB, which replays the other's champion without its kernels: in a container, set both variables.
+`run --resume`, `final-only` and `conc-sweep` are refused, before any test, when the image pinned now is not the one the
+session's root was committed on, naming both and, between two stacks, the facts that changed. `--measurement hosted` and
+`hosted run` still need both variables. The
 agent CLI the specialists run must be installed: `claude` on `PATH` or in `~/.local/bin`, where `install.sh`
 puts it (only a shell that sourced the kernel-agent env file has that on `PATH`), and for `codex` the Codex SDK
 (`openai-codex`). `--measurement hosted` also needs the grant variables its help lists
@@ -104,6 +149,35 @@ device as well. Every other import failure (a device probe that finds no GPU, a 
 where a GPU is seen, a missing module, a `NameError`) is logged and not judged, and the test is measured. A smoke that cannot run is an infrastructure failure
 (`smoke_not_run`), retried once. `HYPERLOOM_MERGE_SMOKE=off` in the session's environment turns it off; any
 value but `on`, `off` or empty is refused when the toolbox is built.
+
+## Local Recipe KB
+
+A session run on this machine without `KB_STORE_URL` and `KB_STORE_TOKEN` keeps its Recipe KB in the `multibranch`
+sub-directory of the local knowledge root, `KNOWLEDGE_LOCAL_ROOT`. The command names it on standard error when it starts,
+before the session's own log is opened (`Recipe KB: the local one in ...`). It answers what the KB Store would:
+PRELUDE reads the champions of the session's identity and scope as warm-start leads and replays the best one's launch
+config, patches and kernel files; CLOSE writes the final recipe and its files back when it beats the scope's champion
+(`close.kb_write_back` in `session_breakdown.json` is `written`, `skipped` with `not_better_than_champion`, or
+`failed`, as for the KB Store). The command makes the directory when it starts, if it is missing.
+
+- It is not `hyperloom optimize`'s local Recipe KB: the two hold different records and neither reads the other's.
+  Both live under one `KNOWLEDGE_LOCAL_ROOT`; the multi-branch records sit in its `multibranch` sub-directory.
+- The layout is one directory per part of the canonical id
+  (`multibranch/<scheme>/<model>/<hardware>/<framework>/<model type>/<architectures>/<framework version>/<precision>/`),
+  holding the identity's sessions (knowledge, file manifest and files) and one champion file per scope
+  (`champions/conc=64,isl=1024,kernel_optimizer=forge,osl=1024,tp=8.json`).
+- Several sessions, and several accounts of one group, can share the directory: a write holds the identity's lock and
+  replaces each file by rename, and a directory set up to be shared (`chmod 2775`) keeps what is written in it
+  group-writable.
+- Nothing expires. To retire an identity's records, for example after an image update whose champion no longer
+  applies, remove its directory; to retire one scope's champion, remove its file under `champions/`.
+- A comparison that must start cold, or must not be steered by another session's champion, runs each leg with
+  `--degraded-kb`: no Recipe KB at all, as `hyperloom optimize --degraded-kb`. PRELUDE reads no warm-start leads,
+  CLOSE writes nothing back (`close.kb_write_back` is `disabled`), and neither `KB_STORE_*` nor
+  `KNOWLEDGE_LOCAL_ROOT` is read; the command logs `Recipe KB: disabled (--degraded-kb)` when it starts. Each leg
+  takes its own: a `run --resume` or `final-only` without it has the Recipe KB its environment names (`final-only`
+  runs CLOSE only). `conc-sweep` accepts the flag and reads no Recipe KB with or without it.
+- Back it up as you would the KB Store's data: it is the only copy.
 
 ## Upstream pull-request search
 
@@ -230,7 +304,7 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
   the base comes from the recipe sources. Every component agent is served the frozen base unless `--agent-launch`
   gives a launch file.
 - **Limits:** `--max-hours` (default 2, 0 for none), `--max-gpu-hours` and `--max-llm-usd` (0 for none),
-  `--max-branches` (default 4). A negative or non-finite limit is a usage error.
+  `--max-branches` (default 4; 1 under `hyperloom run`). A negative or non-finite limit is a usage error.
 - **Concurrency:** `--max-parallel-tests` (default: as many as fit at TP), `--max-k-per-branch` (default:
   `--max-parallel-tests`; the tests a specialist's branch runs at once when it opens, which the judge then lowers and
   raises branch by branch; the integration branch's K is bounded by `--max-parallel-tests`),
@@ -248,6 +322,9 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
   none. With none installed, every source is onboarded by a model, and the map, pack, launch and dossier options have
   no agent to act on.
 - **Scheduling playbook:** `--playbook auto|champion|challenger` (default `auto`).
+- **Recipe KB:** `--degraded-kb` runs the session with no Recipe KB, whatever `KB_STORE_*` and `KNOWLEDGE_LOCAL_ROOT`
+  say (see [Local Recipe KB](#local-recipe-kb)); `run --resume` and `final-only` take it too, each leg its own, and
+  `conc-sweep` accepts it, reading no Recipe KB either way. With `--measurement hosted` it means the same.
 
 ## Resuming a stopped session
 
@@ -265,9 +342,21 @@ the profile and the root commit are the ones the first PRELUDE recorded.
   logs the old and the new id when it changes; a leg given none keeps the recorded id. The manifest is the one record
   of the id: the toolbox's `state.json` and `retest_view.json` do not carry it.
 - **Deadline:** the session's deadline moves by its downtime, the time between the last decision the earlier run
-  recorded and the resume. The new deadline is written to the manifest and recorded as a `resume` phase in
-  `MB-decisions.jsonl` with `ended`, `downtime_seconds` and `deadline`. GPU hours are not given back: the session
-  reads what it spent, before the stop included, from its blackboard.
+  recorded and the resume, and by `--extend-hours N` when it is given: N more hours, a positive number. The new
+  deadline is written to the manifest and recorded as a `resume` phase in `MB-decisions.jsonl` with `ended`,
+  `downtime_seconds`, `extended_seconds` (0 without `--extend-hours`) and `deadline`. A later resume starts from the
+  deadline the manifest then holds, so the hours of several resumes add up. `settings.max_hours` in the manifest
+  stays what the session was started with: the frontier policy and the budget the RSI archive records still follow
+  it, and the time the session has is `deadline` less `started_at`. GPU hours and LLM dollars are not given back: the
+  session reads what it spent, before the stop included, from its blackboard, and `--extend-hours` extends neither
+  `--max-gpu-hours` nor `--max-llm-usd`.
+- **Time left:** the resume logs one line with the deadline it had, the downtime and the extension that moved it, the
+  new deadline and the time that leaves. Without `--extend-hours` a resume has only what the session had left when it
+  stopped, and a WARNING says what that costs: with no more than FINAL keeps for its validation (the longest root
+  test and the CLOSE grace) the leg has no EXPLORE and goes straight to FINAL, and once the deadline has passed, as
+  for a session that ended `time_exhausted` before FINAL, the leg ends at once as `time_exhausted` again with no
+  FINAL. Give `--extend-hours`, or finish the session with `final-only`. The resumed leg starts on the integration
+  head with fresh branches, so the hours buy new exploration, not a continuation of the branches that were open.
 - **Hosted:** a session measured in a grant's sandboxes is resumed by a restart of its hosted run, not by
   `run --resume`. Its budget counts from the original start, for `--max-hours` as for `--max-gpu-hours`: the deadline
   stays the one the first start set and the `resume` phase records it with the downtime. Such a resume is refused when
@@ -287,8 +376,10 @@ the profile and the root commit are the ones the first PRELUDE recorded.
   was written by another tree than this one (the package version and commit `MB-manifest.json` records),
   already chose in FINAL, failed in PRELUDE or recorded no baseline, was
   measured in a grant's sandboxes (`--measurement hosted`), was to stop once its map was made, or already spent the GPU
-  hours EXPLORE has under `--max-gpu-hours` (all of it less FINAL's share), which would send it straight to FINAL; or
-  any `run` option other than `-v` and `--launch-info-file` is given beside `--resume`.
+  hours EXPLORE has under `--max-gpu-hours` (all of it less FINAL's share), which would send it straight to FINAL;
+  `--extend-hours` is given to a session started with `--max-hours 0`, which has no time limit to extend, is not a
+  positive number, or is given without `--resume`; or any `run` option other than `--extend-hours`, `-v`,
+  `--launch-info-file` and `--degraded-kb` is given beside `--resume`.
 - **Busy (exit 3, nothing changed):** the session is still running, or another run over it holds its lock; see
   [Launcher contract](#launcher-contract).
 

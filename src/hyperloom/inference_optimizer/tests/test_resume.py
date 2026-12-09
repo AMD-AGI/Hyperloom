@@ -51,6 +51,19 @@ class TestAClosedSessionIsReopenedOnResume:
     """CLOSE has no way out, so a leg that loads it would tick in it to the end."""
 
     @pytest.mark.asyncio
+    async def test_a_session_stopped_in_close_starts_the_next_leg_at_the_entrance(
+        self,
+        session_dir,
+    ):
+        SharedState(session_id="closed", phase="CLOSE").save(session_dir)
+
+        coordinator = Coordinator(session_dir, backends=_backends_full())
+        try:
+            assert coordinator.shared_state.phase == "PRELUDE"
+        finally:
+            await coordinator.stop()
+
+    @pytest.mark.asyncio
     async def test_the_reopening_is_recorded_as_the_transition_it_is(self, session_dir):
         """A phase the run did not reach by working its way there needs saying so."""
         SharedState(session_id="closed", phase="CLOSE").save(session_dir)
@@ -66,6 +79,20 @@ class TestAClosedSessionIsReopenedOnResume:
         assert latest["evidence"]["trigger"] == "resumed_from_close"
 
     @pytest.mark.asyncio
+    async def test_the_earlier_legs_close_sequence_does_not_count_for_this_one(
+        self,
+        session_dir,
+    ):
+        """The flag means \"the sequencer already wrote the breakdown\"."""
+        SharedState(session_id="closed", phase="CLOSE", close_sequence_done=True).save(session_dir)
+
+        coordinator = Coordinator(session_dir, backends=_backends_full())
+        try:
+            assert coordinator.shared_state.close_sequence_done is False
+        finally:
+            await coordinator.stop()
+
+    @pytest.mark.asyncio
     async def test_a_session_stopped_anywhere_else_resumes_where_it_stopped(self, session_dir):
         """Only the phase with no exit is reopened; the rest can still make progress."""
         SharedState(session_id="mid", phase="FRAMEWORK_AGENT").save(session_dir)
@@ -74,6 +101,32 @@ class TestAClosedSessionIsReopenedOnResume:
         try:
             assert coordinator.shared_state.phase == "FRAMEWORK_AGENT"
             assert coordinator.shared_state.phase_history == []
+        finally:
+            await coordinator.stop()
+
+    @pytest.mark.asyncio
+    async def test_the_reopened_leg_may_actually_measure_the_baseline_it_reopened_for(
+        self,
+        session_dir,
+    ):
+        """Reopening the phase is only half of it; the round has to be admissible."""
+        SharedState(
+            session_id="cold",
+            phase="CLOSE",
+            baseline_tput=1000.0,
+            baseline_measure_round_dropped=True,
+        ).save(session_dir)
+
+        coordinator = Coordinator(session_dir, backends=_backends_full())
+        try:
+            assert coordinator.shared_state.phase == "PRELUDE"
+            coordinator.policy.validate_intent(
+                "orchestration",
+                Intent(
+                    type=IntentType.DELEGATE,
+                    payload={"action_name": "baseline", "params": {}},
+                ),
+            )
         finally:
             await coordinator.stop()
 

@@ -62,6 +62,21 @@ def test_vae_geometry_survives_a_malformed_config(tmp_path):
 # ---- latent token grid ----
 
 
+def test_latent_tokens_divide_the_resolution_by_vae_and_patch_pack(tmp_path):
+    """FLUX packs a 2x2 latent patch into channels, so in_channels / latent = 4."""
+    path = _model(tmp_path, vae={"block_out_channels": [1, 2, 3, 4], "latent_channels": 16})
+    tokens = rc._diffusion_latent_tokens_from_resolution(path, {"in_channels": 64}, 1024, 1024)
+    # downscale = vae 8 * pack 2
+    assert tokens == (1024 // 16) * (1024 // 16)
+
+
+def test_latent_tokens_default_the_pack_when_it_is_not_a_square_ratio(tmp_path):
+    path = _model(tmp_path, vae={"block_out_channels": [1, 2, 3, 4], "latent_channels": 16})
+    # 48/16 = 3, not a perfect square -> keep the FLUX/SD3 default pack of 2.
+    tokens = rc._diffusion_latent_tokens_from_resolution(path, {"in_channels": 48}, 1024, 1024)
+    assert tokens == (1024 // 16) * (1024 // 16)
+
+
 @pytest.mark.parametrize("height, width", [(0, 1024), (1024, 0), (0, 0)])
 def test_latent_tokens_need_a_resolution(tmp_path, height, width):
     path = _model(tmp_path, vae={"block_out_channels": [1, 2], "latent_channels": 4})
@@ -139,6 +154,13 @@ def test_diffusion_memory_ceiling_reads_the_weights_once_per_step():
     assert img_s == pytest.approx(1.0 / (25 * (10 * gb / bw)))
 
 
+def test_diffusion_memory_ceiling_scales_with_the_gpu_count():
+    kw = dict(card=MI325X_CARD, weight_bytes=1024**3, num_steps=10)
+    assert rc.compute_diffusion_mem_img_per_sec(num_gpus=4, **kw) == pytest.approx(
+        4 * rc.compute_diffusion_mem_img_per_sec(num_gpus=1, **kw)
+    )
+
+
 @pytest.mark.parametrize(
     "over",
     [
@@ -178,6 +200,21 @@ def test_diffusion_compute_ceiling_sums_linear_and_attention_flops():
     attn = 4.0 * kw["num_layers"] * kw["latent_tokens"] ** 2 * kw["hidden_size"]
     peak = MI325X_CARD.peak_tflops("bf16") * 1e12
     assert _diffusion_compute_img_per_sec(**kw) == pytest.approx(peak / (kw["num_steps"] * (linear + attn)))
+
+
+def test_diffusion_compute_ceiling_scales_with_the_gpu_count():
+    kw = dict(
+        card=MI325X_CARD,
+        precision_tag="bf16",
+        dit_params=1_000_000,
+        latent_tokens=512,
+        num_layers=4,
+        hidden_size=128,
+        num_steps=10,
+    )
+    assert _diffusion_compute_img_per_sec(num_gpus=8, **kw) == pytest.approx(
+        8 * _diffusion_compute_img_per_sec(num_gpus=1, **kw)
+    )
 
 
 @pytest.mark.parametrize("over", [{"dit_params": 0}, {"latent_tokens": 0}, {"num_steps": 0}, {"card": None}])
@@ -249,6 +286,12 @@ def _flux_like(tmp_path: Path) -> str:
     (root / "config.json").write_text(json.dumps({"num_hidden_layers": 6}), encoding="utf-8")
     (root / "model.safetensors").write_bytes(b"\0" * (4 * 1024**2))
     return str(root)
+
+
+def test_diffusion_step_count_and_resolution_come_from_the_baseline_envs(tmp_path):
+    st = _xdit_state(tmp_path, str(tmp_path / "m"))
+    assert rc._read_diffusion_num_steps(st) == 25
+    assert rc._read_diffusion_resolution(st) == (1024, 1024)
 
 
 def test_custom_workload_gets_no_ceiling(tmp_path):

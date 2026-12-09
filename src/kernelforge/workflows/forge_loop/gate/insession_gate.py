@@ -616,7 +616,7 @@ class InSessionGate:
         return f"`{match.group(0)}` selects a device outside the queue" if match else ""
 
     # ── hooks ────────────────────────────────────────────────────────────────
-    async def _on_pre_edit(self, input_data: dict, tool_use_id: str | None, context: Any) -> dict:
+    async def _on_pre_edit(self, input_data: dict, _tool_use_id: str | None, context: Any) -> dict:
         """Deny any edit to a protected measurement file (harness/driver)."""
         if input_data.get("tool_name", "") not in _EDIT_TOOLS:
             return {}
@@ -651,7 +651,7 @@ class InSessionGate:
             }
         }
 
-    async def _on_pre_bash(self, input_data: dict, tool_use_id: str | None, context: Any) -> dict:
+    async def _on_pre_bash(self, input_data: dict, _tool_use_id: str | None, context: Any) -> dict:
         """Deny shell writes to protected harness files, device selection around the queue, and host-wide kills."""
         if input_data.get("tool_name", "") != "Bash":
             return {}
@@ -924,7 +924,7 @@ class InSessionGate:
             return self._allow()
         return await self._stop_performance_verdict()
 
-    async def _on_stop(self, input_data: dict, tool_use_id: str | None, context: Any) -> dict:
+    async def _on_stop(self, input_data: dict, _tool_use_id: str | None, context: Any) -> dict:
         try:
             # Harness protection (security, first).
             self._discard_session_bytecode()
