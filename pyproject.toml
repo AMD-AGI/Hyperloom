@@ -42,14 +42,6 @@ llm = [
 deepseek = [
     "deepseek-harness-sdk>=0.2.2rc2",
 ]
-# The Experience KB service on a PostgreSQL server (``HYPERLOOM_KB_DATABASE_URL``), as a global KB runs; a workspace's
-# service keeps its database in SQLite and needs none of this. The connection pool checks each connection it hands
-# out, which needs psycopg-pool 3.2.
-kb-service = [
-    "PyYAML>=6.0",
-    "psycopg[binary]>=3.2,<4",
-    "psycopg-pool>=3.2,<4",
-]
 # Full runtime dependency set installed by the packaged install.sh.
 runtime = [
     "PyYAML>=6.0",
@@ -125,8 +117,6 @@ test = [
     "hyperloom-inference_optimizer[runtime]",
     "hyperloom-inference_optimizer[hosted]",
     "hyperloom-inference_optimizer[ci]",
-    # The Experience KB tests run on PostgreSQL too when HYPERLOOM_KB_TEST_DATABASE_URL names a server.
-    "hyperloom-inference_optimizer[kb-service]",
     "pytest>=8.0",
     "pytest-asyncio>=1.0",
     "jsonschema>=4.18",
@@ -153,10 +143,6 @@ ci = [
     "tomli>=2.0.1; python_version < '3.11'",
     # The datasets cache tests load through the real library; the runner lock's pin.
     "datasets==5.1.0",
-]
-# Opt-in Langfuse trace sink (HYPERLOOM_LANGFUSE_ENABLE=1).
-trace = [
-    "langfuse>=2.0",
 ]
 # framework-agent patch-authoring / isolation path.
 ast = [
@@ -256,7 +242,7 @@ exclude = [
 ".cursor/skills/hyperloom-setup" = [
     "src/hyperloom/skills/hyperloom-setup/SKILL.md",
 ]
-# Operates any Experience KB service with the hyperloom-kb CLI: labels, restores, exclusions, sync.
+# Operates any Experience KB service with the hyperloom-kb CLI: labels, restores, exclusions.
 ".agents/skills/hyperloom-kb" = ["src/hyperloom_kb/skills/hyperloom-kb/SKILL.md"]
 ".claude/skills/hyperloom-kb" = ["src/hyperloom_kb/skills/hyperloom-kb/SKILL.md"]
 ".cursor/skills/hyperloom-kb" = ["src/hyperloom_kb/skills/hyperloom-kb/SKILL.md"]
@@ -298,14 +284,6 @@ hyperloom = [
     # PYTHONPATH prefix (see _framework_rewrite_evidence). Shipped so wheel
     # installs can arm it.
     "assets/host_probe/*.py",
-    # Slurm submission bundle (see docs/install/slurm.md).
-    "assets/slurm/*.sh",
-    "assets/slurm/*.sbatch",
-    "assets/slurm/*.tsv",
-    "assets/slurm/*.template",
-    # run_hyperloom.sbatch copies this template into the container at launch,
-    # so it has to ship alongside the .sbatch that references it.
-    "assets/slurm/*.sh.in",
     "references/*.md",
 ]
 "hyperloom.agents.quantization" = [
@@ -316,12 +294,6 @@ hyperloom = [
 "hyperloom.inference_optimizer.breakdown" = [
     "*.md",
     "contracts/*.json",
-]
-"hyperloom.inference_optimizer.multi_node" = [
-    "SKILL.md",
-]
-"hyperloom.inference_optimizer.multi_node.scripts" = [
-    "*.sh",
 ]
 # KernelForge's read-only resources live with their owning features and are
 # resolved through ``kernelforge.config.resources.resource_path``. The globs are
@@ -359,10 +331,6 @@ inference_suite = [
 "inference_suite.load" = [
     "scripts/*.sh",
 ]
-"inference_suite.multinode" = [
-    "pd_table/*.yaml",
-]
-
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 # One recursive glob covers every per-package tests/ dir under src/ --
@@ -410,23 +378,12 @@ omit = [
     # tests do run (``scripts/tests`` is in ``testpaths``); it is the measured
     # denominator they stay out of, not the suite.
     "scripts/*",
-    # The host-side PD driver: sent over SSH and run by ``python3 -`` on each host, and it ptraces the server it
-    # replaces, so its tests run it in a subprocess the coverage run does not follow.
-    "src/inference_suite/multinode/remote_driver.py",
     # CLI drivers.
     "src/hyperloom/inference_optimizer/cli/__init__.py",
     "src/hyperloom/inference_optimizer/cli/session_resume.py",
     "src/hyperloom/inference_optimizer/cli/session_setup.py",
-    "src/hyperloom/inference_optimizer/multi_node/cli.py",
-    "src/hyperloom/inference_optimizer/multi_node/cluster_access.py",
-    "src/hyperloom/inference_optimizer/multi_node/pod_entrypoints.py",
-    "src/hyperloom/inference_optimizer/multi_node/scripts/*",
-    # Multi-node internals (SSH, probes, Ray dashboard, state hand-off).
-    "src/hyperloom/inference_optimizer/multi_node/_internal/*",
-    # Subprocess wrappers + multi-node server lifecycle.
+    # Subprocess wrappers.
     "src/hyperloom/orchestrator/actions/executors/_subprocess_kill.py",
-    "src/hyperloom/orchestrator/actions/executors/serving/_multi_node_server_lifecycle.py",
-    "src/hyperloom/orchestrator/actions/executors/_multi_node_env.py",
     # Kernel tools that need real traces or a live framework install.
     "src/hyperloom/orchestrator/trace_analysis/tracelens/tracelens_analysis.py",
     "src/hyperloom/orchestrator/trace_analysis/tracelens/tracelens_skill_runner.py",
@@ -708,8 +665,6 @@ ignorelist = ["aiter"]
 "src/hyperloom/orchestrator/loop/coordinator.py" = ["E402"]
 "src/hyperloom/orchestrator/state/shared_state.py" = ["E402"]
 "src/hyperloom/inference_optimizer/cli/__init__.py" = ["E402"]
-"src/hyperloom/inference_optimizer/multi_node/cli.py" = ["E402"]
-"src/hyperloom/inference_optimizer/multi_node/commands/infera.py" = ["E402"]
 "src/hyperloom/orchestrator/specialists/runner.py" = ["E402"]
 "src/hyperloom/inference_optimizer/roofline_ceiling.py" = ["E402"]
 "src/hyperloom/orchestrator/prompts/specialist_prompt_builder.py" = ["E402"]

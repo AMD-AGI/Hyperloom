@@ -55,7 +55,7 @@ needs real time: authoring a conforming driver takes minutes, not seconds.
 | Variable | Default | Meaning |
 |---|---|---|
 | `FORGE_PREPARE_MAX_WALL` | `3000` | Wall-clock ceiling across all attempts |
-| `FORGE_PREPARE_ATTEMPT_CAP` | `900` | Ceiling for one attempt |
+| `FORGE_PREPARE_ATTEMPT_CAP` | `FORGE_PREPARE_MAX_WALL / FORGE_PREPARE_MAX_ATTEMPTS` (`1000`) | Ceiling for one attempt |
 | `FORGE_PREPARE_MAX_ATTEMPTS` | `3` | Attempt count ceiling |
 | `FORGE_PREPARE_MIN_RETRY` | `350` | Budget a *retry* must have before it is started at all |
 
@@ -63,7 +63,7 @@ The effective budget is `min(FORGE_PREPARE_MAX_WALL, what the per-kernel
 deadline leaves)`, and `forge-loop` logs it:
 
 ```
-[prepare] budget: wall=3000s attempt_cap=900s max_attempts=3
+[prepare] budget: wall=3000s attempt_cap=1000s max_attempts=3
 ```
 
 If that `wall` is small, preparation is being starved by the per-kernel

@@ -12,19 +12,16 @@ from __future__ import annotations
 
 from collections.abc import Mapping, MutableMapping
 
+from hyperloom.common.env_safety import is_launch_provided_env_name
 from hyperloom.measure.spec import PLATFORM_ENV_NAMES
 
 __all__ = ["align_platform_env", "take_topology"]
 
-_TOPOLOGY_NAMES = frozenset({"MASTER_ADDR", "MASTER_PORT", "WORLD_SIZE", "RANK"})
-_TOPOLOGY_PREFIX = "PET_"
-
 
 def take_topology(environ: MutableMapping[str, str]) -> dict[str, str]:
-    """Remove the job-topology variables from ``environ`` and return them, so no later process sees them."""
-    taken = {
-        name: value for name, value in environ.items() if name in _TOPOLOGY_NAMES or name.startswith(_TOPOLOGY_PREFIX)
-    }
+    """Remove the job-topology variables (:func:`~hyperloom.common.env_safety.is_launch_provided_env_name`) from
+    ``environ`` and return them, so no later process sees them."""
+    taken = {name: value for name, value in environ.items() if is_launch_provided_env_name(name)}
     for name in taken:
         del environ[name]
     return taken

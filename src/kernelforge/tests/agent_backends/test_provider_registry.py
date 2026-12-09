@@ -369,6 +369,22 @@ def test_a_provider_whose_check_raises_is_skipped(only_registered_providers) -> 
     assert registry.select_default_agent_provider("good-1").name == "goodcli"
 
 
+def test_entry_point_discovery_failure_is_recorded(monkeypatch) -> None:
+    """Unreadable package metadata disables plugins instead of raising."""
+
+    class _EntryPoints:
+        @staticmethod
+        def select(*, group):
+            raise OSError("metadata unreadable")
+
+    monkeypatch.setattr(entry_points.metadata, "entry_points", _EntryPoints)
+    monkeypatch.setattr(registry, "_plugins_loaded", False)
+    monkeypatch.setattr(registry, "_plugin_errors", {})
+    registry.discover_agent_providers(force=True)
+
+    assert registry._plugin_errors == {"<discovery>": "OSError: metadata unreadable"}
+
+
 def test_select_unknown_model_uses_registration_order(
     only_registered_providers,
 ) -> None:
@@ -477,15 +493,6 @@ def test_an_unregistered_provider_is_refused_when_its_runtime_is_resolved(backen
 
     with pytest.raises(ValueError, match="unknown agent provider 'nosuchcli'"):
         agent_runtime(config)
-
-
-def test_explicit_agent_options_do_not_parse_environment(monkeypatch) -> None:
-    """Let explicit provider options override malformed environment JSON."""
-    monkeypatch.setenv("FORGE_AGENT_OPTIONS_JSON", "{invalid")
-
-    config = Config.from_env(agent_options={"temperature": 0})
-
-    assert config.agent_options == {"temperature": 0}
 
 
 def test_builtin_codex_consumes_generic_runtime() -> None:

@@ -260,7 +260,7 @@ async def test_pruned_family_survives_coordinator_restart(session_dir):
             "orchestration",
             Intent(
                 type=IntentType.PRUNE_BRANCH,
-                payload={"family": "target_analysis", "reason": "expensive"},
+                payload={"family": "baseline", "reason": "expensive"},
             ),
         )
     finally:
@@ -269,12 +269,12 @@ async def test_pruned_family_survives_coordinator_restart(session_dir):
     # Fresh Coordinator must still observe the prune after restart.
     c2 = Coordinator(session_dir, backends=_backends_full())
     try:
-        assert c2.shared_state.is_pruned("target_analysis")
+        assert c2.shared_state.is_pruned("baseline")
         # Prune is advisory: a delegate the phase allows still queues its task.
         await c2.router.handle_intent(
-            "orchestration", Intent(type=IntentType.DELEGATE, payload={"action_name": "target_analysis"})
+            "orchestration", Intent(type=IntentType.DELEGATE, payload={"action_name": "baseline"})
         )
-        assert [t.kind for t in await c2.tasks.queued()] == ["target_analysis"]
+        assert [t.kind for t in await c2.tasks.queued()] == ["baseline"]
         obs = await c2.bus.tail(topic="observation")
         assert any(m.payload.get("kind") == "delegate_pruned_advisory" for m in obs)
     finally:
@@ -303,11 +303,12 @@ def test_a_key_the_state_does_not_declare_is_dropped_on_load():
 
 
 def test_save_renders_current_setting_sh(tmp_path, monkeypatch):
-    """save() emits a current_setting.sh that re-feeds as a --reference-script launch file."""
-    monkeypatch.setenv("FRAMEWORK", "vllm")
+    """save() emits a current_setting.sh, for the framework the session records, that re-feeds as a
+    --reference-script launch file."""
+    monkeypatch.setenv("FRAMEWORK", "sglang")
     sd = tmp_path / "session"
     sd.mkdir()
-    s = SharedState(session_id="t", model_name="m", model_path="/x/m")
+    s = SharedState(session_id="t", model_name="m", model_path="/x/m", framework="vllm")
     s.current_best = {
         "extra_server_args": "--block-size 128 --attention-backend TRITON_ATTN",
         "extra_envs": {"VLLM_ROCM_USE_AITER": "1"},

@@ -160,10 +160,9 @@ def test_context_window_stop_reason_is_canonical_vocab():
     assert is_valid_stop_reason("model_context_window_too_small")
 
 
-def test_preflight_persists_stop_reason_under_strict_env(tmp_path, monkeypatch):
-    """Under ``INFERENCE_OPTIMIZER_STRICT_STOP_REASON=1`` the preflight still persists the canonical stop_reason (proving the validated writer path + vocab registration)."""
+def test_preflight_persists_the_canonical_stop_reason(tmp_path, monkeypatch):
+    """The preflight persists the canonical stop_reason, not ``unknown`` (proving the validated writer path + vocab registration)."""
     monkeypatch.delenv(cli_model_gate._CONTEXT_HEADROOM_ENV, raising=False)
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_STRICT_STOP_REASON", "1")
     model = tmp_path / "ctx2048strict"
     _write_config(model, model_type="llama", max_position_embeddings=2048)
     sd = tmp_path / "session_strict"

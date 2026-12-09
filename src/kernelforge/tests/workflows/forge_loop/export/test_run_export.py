@@ -10,6 +10,7 @@ literal.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -51,12 +52,12 @@ SESSION_LESSON = (
     "HELD-FIXED: the output layout.\n"
     "NEGATIVES: a second pass over the row.\n"
 )
+LANE_LESSON = (
+    "The loads were 32-bit. I widened them to 128-bit.\n\nHELD-FIXED: the reduction.\nNEGATIVES: scalar loads.\n"
+)
 KB_RECORD = "kernel:forge-loop:softmax:unknown:unknown:triton:mi300x/rewrite-softmax-92fe883d6dc2-e45ae0d5646e"
-EMPTY_RAW_LOG = {
-    "name": "raw-logs-not-collected.log",
-    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    "bytes": 0,
-}
+BASELINE_COMMIT = "ce146831869e122424b2a67038ae466565882a3d"
+KEPT_COMMIT = "761247d9b335287cd89902de285dbee4c0e0d96b"
 
 
 def _write(path: Path, content: str) -> Path:
@@ -223,6 +224,11 @@ def _published_meta(meta: dict[str, Any]) -> dict[str, Any]:
     return {key: meta[key] for key in _PUBLISHED_META if key in meta and meta[key] is not None and meta[key] != ""}
 
 
+def _ref(path: Path) -> dict[str, Any]:
+    data = path.read_bytes()
+    return {"name": path.name, "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)}
+
+
 def test_a_kept_candidate_becomes_a_complete_unit(tmp_path: Path) -> None:
     layout = _plain_run(tmp_path)
     _loop_log(tmp_path / "forge-loop.log")
@@ -303,6 +309,19 @@ def test_identity_names_the_operator_and_the_kernel_kernelforge_files_its_record
     assert identities == [{**expected, "backend": "triton", "gpu": "mi300x"}] * 3
 
 
+def test_the_driver_hash_joins_identity_only_when_the_campaign_recorded_one(tmp_path: Path) -> None:
+    layout = _plain_run(tmp_path)
+    assert "driver_sha256" not in _units(tmp_path)[f"{WORKSPACE}/iteration-1"]["identity"]
+
+    digest = "ab" * 32
+    config = json.loads(layout.campaign_config.read_text(encoding="utf-8"))
+    _write_json(layout.campaign_config, {**config, "driver_sha256": digest})
+
+    identities = [unit["identity"]["driver_sha256"] for unit in _units(tmp_path).values()]
+
+    assert identities == [digest, digest, digest]
+
+
 def test_a_candidate_without_an_archived_diff_links_no_diff_file(tmp_path: Path) -> None:
     layout = _plain_run(tmp_path)
     (layout.candidate(3) / "change.diff").unlink()
@@ -311,6 +330,49 @@ def test_a_candidate_without_an_archived_diff_links_no_diff_file(tmp_path: Path)
 
     assert units[f"{WORKSPACE}/iteration-1"]["change_diff_file"].endswith("change.diff")
     assert "change_diff_file" not in units[f"{WORKSPACE}/iteration-3"]
+
+
+def test_each_log_attaches_to_the_run_whose_experiment_it_announces(tmp_path: Path) -> None:
+    _plain_run(tmp_path / "a", name="softmax-a", campaign_id="campaign-a", experiment="exp-a")
+    _plain_run(tmp_path / "b", name="softmax-b", campaign_id="campaign-b", experiment="exp-b")
+    _loop_log(tmp_path / "a" / "forge-loop.log", "exp-a", kb_record="record-a")
+    _loop_log(tmp_path / "b" / "forge-loop.log", "exp-b", kb_record="record-b")
+
+    units = _units(tmp_path)
+
+    first, second = units["softmax-a/iteration-1"], units["softmax-b/iteration-1"]
+    assert (first["run_id"], first["provenance"]["kb_record"]) == ("campaign-a", "record-a")
+    assert (second["run_id"], second["provenance"]["kb_record"]) == ("campaign-b", "record-b")
+
+
+def test_runs_whose_workspaces_share_a_name_keep_their_own_logs(tmp_path: Path) -> None:
+    """Both runs' workspaces are ``ws``. The experiment id each session printed tells their logs apart."""
+
+    for run in ("a", "b"):
+        _plain_run(tmp_path / run, name="ws", campaign_id=f"campaign-{run}", experiment=f"exp-{run}")
+        _loop_log(tmp_path / run / "forge-loop.log", f"exp-{run}", kb_record=f"record-{run}")
+
+    units = {(unit["run_id"], unit["seq"]): unit for unit in normalize([tmp_path])["runs"]}
+
+    kept = [units[(f"campaign-{run}", 1)]["provenance"] for run in ("a", "b")]
+    assert [provenance["kb_record"] for provenance in kept] == ["record-a", "record-b"]
+
+
+def test_a_controller_task_keeps_the_kb_record_its_session_printed(tmp_path: Path) -> None:
+    """The controller writes the log under tasks/<op> and moves forge_experiments to workspaces/<op>."""
+
+    op = "op-42"
+    root = tmp_path / "controller"
+    layout = _plain_run(root / "workspaces", name=op)
+    _loop_log(root / "tasks" / op / "forge-loop.stdout.log")
+
+    unit = _units(root)[f"{op}/iteration-1"]
+
+    assert layout.root.parent != (root / "tasks" / op)
+    assert unit["provenance"]["kb_record"] == KB_RECORD
+    dumped = json.dumps(unit)
+    assert "forge-loop.log" not in dumped
+    assert "forge-loop.stdout.log" not in dumped
 
 
 def test_two_controller_tasks_on_one_kernel_file_each_keep_their_own_record(tmp_path: Path) -> None:
@@ -335,6 +397,16 @@ def test_two_controller_tasks_on_one_kernel_file_each_keep_their_own_record(tmp_
     assert [units[f"campaign-{run}"]["provenance"]["kb_record"] for run in ("a", "b")] == ["record-a", "record-b"]
 
 
+def test_only_a_kept_candidate_carries_the_kb_record_its_iteration_wrote(tmp_path: Path) -> None:
+    _plain_run(tmp_path)
+    _loop_log(tmp_path / "forge-loop.log")
+
+    units = _units(tmp_path)
+
+    records = [units[f"{WORKSPACE}/iteration-{seq}"]["provenance"].get("kb_record") for seq in (1, 2, 3)]
+    assert records == [KB_RECORD, None, None]
+
+
 def test_lane_copies_are_not_runs_and_unreadable_archives_say_why(tmp_path: Path) -> None:
     layout = _plain_run(tmp_path)
     lane_copy = ExperimentsLayout.of(tmp_path / f"{LANE_ROOT_PREFIX}x1y2" / "2")
@@ -355,16 +427,9 @@ def test_lane_copies_are_not_runs_and_unreadable_archives_say_why(tmp_path: Path
     }
 
 
-@pytest.mark.parametrize(
-    "stale",
-    [pytest.param(None, id="new-directory"), pytest.param("a log someone left\n", id="stale-raw-log")],
-)
-def test_export_runs_writes_the_document_and_an_empty_raw_log_beside_it(tmp_path: Path, stale: str | None) -> None:
+def test_export_runs_writes_only_the_document(tmp_path: Path) -> None:
     _plain_run(tmp_path / "logs")
     output = tmp_path / "out" / "runs.json"
-    raw_log = output.parent / "raw-logs-not-collected.log"
-    if stale is not None:
-        _write(raw_log, stale)
 
     result = CliRunner().invoke(main, ["export-runs", str(tmp_path / "logs"), "--output", str(output)])
 
@@ -372,8 +437,8 @@ def test_export_runs_writes_the_document_and_an_empty_raw_log_beside_it(tmp_path
     assert result.output == f"wrote 3 runs to {output}\n"
     document = json.loads(output.read_text(encoding="utf-8"))
     assert document == normalize([tmp_path / "logs"])
-    assert document["raw_logs"] == [raw_log.name]
-    assert raw_log.read_bytes() == b""
+    assert list(document) == ["runs"]
+    assert list(output.parent.iterdir()) == [output]
 
 
 def test_the_exported_document_collects_through_the_packaged_mapping(tmp_path: Path) -> None:
@@ -400,13 +465,26 @@ def test_the_exported_document_collects_through_the_packaged_mapping(tmp_path: P
     assert "llm_backend" not in row.experience.provenance.extra
     assert "llm_model" not in row.experience.provenance.extra
     assert row.experience.provenance.extra["meta"] == _published_meta(_meta(layout, 1))
-    assert [ref.to_dict() for ref in row.experience.raw_logs] == [EMPTY_RAW_LOG]
+    assert row.experience.raw_logs == ()
     # A round whose sessions wrote no lesson keeps an excerpt of the session's own rationale as its reasoning.
     assert [(row.unit_id, row.experience.rationale["reasoning"]) for row in report.collected[1:]] == [
         (f"{WORKSPACE}/iteration-2", SECOND_RATIONALE),
         (f"{WORKSPACE}/iteration-3", "Merged lane 1 and lane 2 by row length."),
     ]
     assert not report.skipped
+
+
+def test_export_runs_names_runs_by_their_workspace_from_a_relative_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _plain_run(tmp_path)
+    monkeypatch.chdir(tmp_path / WORKSPACE)
+
+    result = CliRunner().invoke(main, ["export-runs", ".", "-o", str(tmp_path / "runs.json")])
+
+    assert result.exit_code == 0, result.output
+    runs = json.loads((tmp_path / "runs.json").read_text(encoding="utf-8"))["runs"]
+    assert [run["unit_id"] for run in runs] == [f"{WORKSPACE}/iteration-{seq}" for seq in (1, 2, 3)]
 
 
 @pytest.mark.parametrize("unreadable", ["log", "candidate record", "events log", "best bundle"])
@@ -437,6 +515,59 @@ def test_export_runs_stops_naming_a_path_it_cannot_read(tmp_path: Path, unreadab
     assert f"Error: cannot read {path}: Permission denied." in result.output
     assert "chown" in result.output
     assert not output.exists()
+
+
+def test_a_log_from_a_run_that_was_not_exported_attaches_to_no_run(tmp_path: Path) -> None:
+    """The log names the same kernel_path and workspace as the exported run, and announces a session that run did not
+    record. The kernel line does not decide, so the candidate keeps no record and the export still writes."""
+
+    logs = tmp_path / "logs"
+    layout = _plain_run(logs, name="ws", campaign_id="campaign-a", experiment="exp-exported")
+    config = json.loads(layout.campaign_config.read_text(encoding="utf-8"))
+    _write_json(layout.campaign_config, {**config, "kernel_path": "k.py"})
+    _write(
+        logs / "orphan.log",
+        "\n".join(
+            [
+                LOOP_BANNER,
+                "  Kernel: /srv/other/ws/k.py",
+                experiment_line("exp-other"),
+                iteration_header(1, 1.0, 110 * 60),
+                kb_write_line({"written": True, "solution": "record-other", "speedup": 1.18}),
+                "",
+            ]
+        ),
+    )
+    output = tmp_path / "runs.json"
+
+    result = CliRunner().invoke(main, ["export-runs", str(logs), "-o", str(output)])
+
+    assert result.exit_code == 0, result.output
+    kept = next(unit for unit in json.loads(output.read_text(encoding="utf-8"))["runs"] if unit["seq"] == 1)
+    assert "kb_record" not in kept["provenance"]
+
+
+def test_a_resumed_session_keeps_the_record_its_own_session_printed(tmp_path: Path) -> None:
+    """An interrupted session and the session that resumed it both print a record under iteration 2. The candidate
+    takes the record of the session its iteration_result names."""
+
+    layout = _plain_run(tmp_path, experiment="exp-new")
+    _write_json(layout.candidate(2) / CANDIDATE_META, {**_meta(layout, 2), "kept": True})
+    sessions = (
+        LOOP_BANNER,
+        experiment_line("exp-old"),
+        iteration_header(2, 1.0, 90 * 60),
+        kb_write_line({"written": True, "solution": "record-old", "speedup": 1.02}),
+        LOOP_BANNER,
+        experiment_line("exp-new"),
+        iteration_header(2, 1.18, 70 * 60),
+        kb_write_line({"written": True, "solution": "record-new", "speedup": 1.18}),
+    )
+    _write(tmp_path / "forge-loop.log", "".join(f"{line}\n" for line in sessions))
+
+    unit = _units(tmp_path)[f"{WORKSPACE}/iteration-2"]
+
+    assert unit["provenance"]["kb_record"] == "record-new"
 
 
 def test_two_logs_that_disagree_on_one_session_leave_the_record_unset(tmp_path: Path) -> None:

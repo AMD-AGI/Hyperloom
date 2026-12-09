@@ -93,6 +93,31 @@ def test_each_keep_publishes_versioned_bundle_and_best_only_report(tmp_path):
     assert "0.8000 ms" in report
 
 
+def test_report_marks_raw_wall_as_non_monotonic_diagnostic(tmp_path):
+    kernel = tmp_path / "kernel.py"
+    kernel.write_text("selected candidate\n")
+    publisher = BestResultPublisher(str(tmp_path))
+
+    manifest = _publish(
+        publisher,
+        iteration=1,
+        wall_ms=0.95,
+        mean_case_speedup=2.0,
+        plan="improve equal-weight case score",
+        changed_files=["kernel.py"],
+    )
+    report = (tmp_path / "forge_experiments" / "optimization_report.md").read_text()
+
+    assert manifest["best_wall_ms"] == 0.95
+    assert manifest["total_improved"] is True
+    assert manifest["aggregate_regression"] == ""
+    assert (
+        "- Selected candidate raw mean (diagnostic; not monotonic, but it "
+        "withdraws the improvement above when it contradicts the score): "
+        "0.9500 ms"
+    ) in report
+
+
 def test_manifest_withholds_improvement_when_slower_than_baseline(tmp_path):
     """The score can rise while the aggregate wall time regresses."""
     kernel = tmp_path / "kernel.py"

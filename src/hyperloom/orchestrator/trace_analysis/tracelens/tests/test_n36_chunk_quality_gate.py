@@ -132,8 +132,8 @@ def test_dsr1_style_low_quality_chunk_emits_warning(tl_module, split_dir):
     assert result["requested_mode"] == "mixed"
     assert result["busy_ratio"] < 0.01
     assert "prefilldecode" in result["non_empty_modes"]
-    # Remediation must point at the env knob the retry consumes.
-    assert "INFERENCE_OPTIMIZER_STEADY_STATE_MODE" in result["remediation"]
+    # Remediation must point at the roofline parameter the retry consumes.
+    assert "--steady-state-mode" in result["remediation"]
     assert "prefilldecode" in result["remediation"]
 
 
@@ -160,24 +160,11 @@ def test_high_quality_chunk_passes(tl_module, split_dir):
     assert result is None
 
 
-def test_quality_threshold_overridable_via_env(
-    tl_module,
-    split_dir,
-    monkeypatch,
-):
-    """Operator can tighten / loosen the quality threshold via env."""
+def test_a_chunk_above_the_quality_threshold_passes(tl_module, split_dir):
+    """The threshold is 5%: an 8%-busy chunk passes."""
     mixed_row = {"num_gpu_events": 1000, "gpu_duration": 1000000.0, "gpu_busy_duration": 80000.0}  # 8% busy
     pd_row = {"num_gpu_events": 2790, "gpu_duration": 4538984.0, "gpu_busy_duration": 2723452.0}  # 60% busy
-
-    # Default threshold 5%: 8% chunk passes.
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_CHUNK_QUALITY_MIN_BUSY_RATIO", raising=False)
     assert _run_quality_check(tl_module, split_dir, mixed_row, pd_row) is None
-
-    # Tightened to 20%: same chunk now fails.
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_CHUNK_QUALITY_MIN_BUSY_RATIO", "0.20")
-    result = _run_quality_check(tl_module, split_dir, mixed_row, pd_row)
-    assert result is not None
-    assert result["code"] == "steady_state_chunk_low_quality"
 
 
 def test_zero_gpu_events_chunk_fires_warning(tl_module, split_dir):

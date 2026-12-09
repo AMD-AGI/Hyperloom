@@ -80,8 +80,7 @@ Setup writes placeholders for missing secrets and preserves existing
 non-placeholder credentials. Fill in secrets directly in `.env`, never in chat.
 It also asks for `USER_DATA_PATH` (recommended: `<workspace>/session`), reuses a
 valid run mode from the shell or workspace `.env`, or asks you to choose
-`docker` or `baremetal`. It records the Docker target host when applicable.
-Demo skills reuse these settings.
+`docker` or `baremetal`. Demo skills reuse these settings.
 
 See [Authentication and credentials](../reference/authentication.md) for
 credential details.
@@ -141,6 +140,15 @@ The backend runs `install_baremetal.sh` in five phases:
 5. **Runtime env**: Persists bare-metal runtime vars (framework, ROCm/venv roots,
    etc.) into `.env`.
 
+A multi-branch session (`hyperloom-multibranch run`) on bare metal needs no image
+named: it runs on the identity of the host's software stack (see
+[Run a multi-branch session](../how-to/run-multibranch.md)), which needs `hipcc`
+and `hipconfig` on `PATH` and the ROCm version file `.info/version` under the
+root `hipconfig --rocmpath` prints. It still looks for the framework
+only in the interpreter it runs under, in `site-packages` or as an editable
+tree inside the image roots, so a vLLM in the isolated framework venv is not
+found and the session is refused at its start.
+
 The installer never installs ROCm itself; the host or image provides the runtime
 and a ROCm-built torch. Two framework-install details are worth knowing:
 
@@ -182,22 +190,6 @@ Requirements:
 In this scenario, `/hyperloom-setup` writes `.env` only and does *not* start a
 container. The selected demo skill owns the container lifecycle.
 
-If Slurm is available, setup also checks the current user's allocation so Docker
-runs on the intended single GPU host instead of a login host. The user chooses
-whether Docker should run on:
-
-- the current host;
-- one allocated Slurm host;
-- a custom host.
-
-The chosen host is written to `.env`:
-
-```bash
-HYPERLOOM_DOCKER_TARGET_HOST=<hostname>
-```
-
-The demo skill reads this value to target the chosen host.
-
 The demo skill runs the setup backend inside the container, so Phase 3 applies
 the ROCm profiler hotfix there too, but only for SGLang images: vLLM ROCm images
 ship their own profiler workaround. Setup reads the run mode from `.env`, so keep
@@ -220,7 +212,6 @@ Common keys:
 
 - `USER_DATA_PATH`
 - `HYPERLOOM_RUN_MODE`
-- `HYPERLOOM_DOCKER_TARGET_HOST` (only when `HYPERLOOM_RUN_MODE=docker`)
 
 Bare-metal setup might also write runtime vars such as `FRAMEWORK`, `ROCM_PATH`,
 `VIRTUAL_ENV`, and `VLLM_VENV_ROOT`. `AITER_REF` pins ROCm/aiter to a released
@@ -263,7 +254,7 @@ To also keep specialists away from the app's own files and `/proc/<pid>/environ`
 
 `.env` in the current workspace is the single source of truth; no extra script
 needs sourcing. Setup only needs to run again when changing the LLM provider,
-base URL, model, `USER_DATA_PATH`, run mode, Docker target host, or bare-metal
+base URL, model, `USER_DATA_PATH`, run mode, or bare-metal
 framework setup choice.
 
 ## Run a demo
@@ -476,8 +467,8 @@ framework, so nothing needs to be installed inside the container beyond
 Hyperloom's runtime deps. The following images are recommended:
 
 - `vllm`: `docker.io/vllm/vllm-openai-rocm:v0.34.0-rocm100`
-- `sglang` MI300X: `docker.io/lmsysorg/sglang-rocm:v0.5.23-rocm10-mi30x-20261111`
-- `sglang` MI355X: `docker.io/lmsysorg/sglang-rocm:v0.5.23-rocm10-mi35x-20261111`
+- `sglang` MI300X: `docker.io/lmsysorg/sglang-rocm:v1.0.0-rocm10-mi30x-20261206`
+- `sglang` MI355X: `docker.io/lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261206`
 
 Start a long-running container from the repo root, mounting it at the same path
 so `.env`, logs, and session artifacts stay valid:

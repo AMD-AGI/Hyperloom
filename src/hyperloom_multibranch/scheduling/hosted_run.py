@@ -102,6 +102,7 @@ from hyperloom_multibranch.scheduling.manifest import read_manifest
 from hyperloom_multibranch.scheduling.peers import PeersUnavailable
 from hyperloom_multibranch.scheduling.resumption import (
     PersistedRun,
+    ResumeDeadline,
     ResumeRefused,
     persisted_run,
     recorded_baseline,
@@ -606,10 +607,9 @@ def share_with_the_group(root: Path) -> None:
 
 def started_session(state_dir: Path, root: Path) -> None:
     """Take the session just created in ``root`` as the run's, before anything is built in it: shared with the group
-    (:func:`share_with_the_group`), printed on one stdout line and named in ``session.json`` (:func:`record_session`)."""
+    (:func:`share_with_the_group`) and named in ``session.json`` (:func:`record_session`)."""
 
     share_with_the_group(root)
-    print(root, flush=True)
     record_session(state_dir, root)
 
 
@@ -742,7 +742,7 @@ def hosted_restart_leg(
         log.warning("hosted run: finishing %s instead of resuming it: %s", root, exc)
         return finish
     log.info("hosted run: resuming %s up to the deadline its first start set", root)
-    return partial(resume, until=deadline, grant=grant)
+    return partial(resume, until=ResumeDeadline(deadline), grant=grant)
 
 
 #: What reading back an earlier session fails with when this account cannot read what it left: a file an earlier leg of

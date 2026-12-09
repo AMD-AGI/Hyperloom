@@ -74,6 +74,7 @@ def _explore_round() -> _ExploreRound:
     rnd.running_tput = rnd.base_tput = _ANCHOR["output_throughput"]
     rnd.round_id, rnd.ws_sig, rnd.framework = "round-1", "sig", "vllm"
     rnd.winners = []
+    rnd.forcing = set()
     # No baseline accuracy, so the accuracy gate rules nothing and the graded verdict stands.
     rnd.accuracy_reference = SimpleNamespace(score=0.0)
     rnd.recorded = []

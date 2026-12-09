@@ -25,10 +25,11 @@ from kernelforge.workflows.forge_loop.campaign.run_state import (
     make_event,
 )
 from kernelforge.workflows.forge_loop.iteration.iteration_types import WindowGain
-from kernelforge.workflows.forge_loop.iteration.runner import IterationLoop
+from kernelforge.workflows.forge_loop.iteration.runner import IterationLoop, IterationResult
 from kernelforge.workflows.forge_loop.search.search_policy import (
     MARGINAL_GAIN_WINDOW,
     OBJECTIVE_DISCOVER_NEW_MECHANISM,
+    NO_CHANGES_ESCALATION_THRESHOLD,
     NO_CHANGES_STREAK_WINDOW,
     SEARCH_MODE_DIVERSIFY,
     SEARCH_MODE_EXPLOIT,
@@ -38,8 +39,64 @@ from kernelforge.workflows.forge_loop.iteration import iteration_phases
 from kernelforge.tests.workflows.forge_loop.iteration._iteration_loop import (
     _make_loop,
     _no_change_agent,
+    _reduction_loop,
     _unused_supervisor,
 )
+
+
+def _empty_diff(iteration):
+    """One session that ended without a candidate diff at all."""
+    return IterationResult(
+        iteration=iteration,
+        duration_sec=0.01,
+        validation_passed=False,
+        validation_summary="NO TRACKED CHANGES: agent produced no candidate diff",
+        kept=False,
+    )
+
+
+def test_a_new_search_mode_starts_its_own_empty_diff_streak(tmp_path, monkeypatch):
+    """Two empty diffs escalate the search, so the count is per search mode.
+
+    Counting over iterations instead means that once the streak is at the
+    threshold every later attempt is escalated away on its first empty diff, on
+    one datum -- and the attempt hit hardest is the diversification the previous
+    escalation just forced.
+
+    Every outcome here records the same ``plan``, so a reset can only come from
+    the mode. That is the pairing this test exists for: the end-to-end case
+    proves one mode keeps counting across reworded headlines, and this one proves
+    a mode change resets even when the headline does not change.
+    """
+    loop, _workspace = _reduction_loop(tmp_path, monkeypatch)
+    headline = "rewrite the reduction with warp shuffles"
+
+    def streak():
+        return loop._consecutive_no_changes(loop.state_store.read_events())
+
+    for iteration in (1, 2):
+        loop._record_iteration_outcome(
+            _empty_diff(iteration),
+            plan=headline,
+            decision_label="NO_CHANGES",
+        )
+    exhausted_streak = streak()
+    loop.run_state.search_mode = SEARCH_MODE_DIVERSIFY
+    loop._record_iteration_outcome(
+        _empty_diff(3),
+        plan=headline,
+        decision_label="NO_CHANGES",
+    )
+    after_first_attempt = streak()
+    loop._record_iteration_outcome(
+        _empty_diff(4),
+        plan=headline,
+        decision_label="NO_CHANGES",
+    )
+
+    assert exhausted_streak == NO_CHANGES_ESCALATION_THRESHOLD
+    assert after_first_attempt == 1
+    assert streak() == NO_CHANGES_ESCALATION_THRESHOLD
 
 
 def test_warm_start_search_policy_is_exploit_and_persisted(
@@ -171,6 +228,32 @@ def test_a_flat_window_of_keeps_diversifies_a_campaign_that_never_stalled(
     # The ratio the decision was taken on is part of its audit trail: without it
     # the log says a window was flat but not how flat.
     assert recorded[-1]["window_gain_ratio"] == pytest.approx(0.02, abs=1e-9)
+
+
+def test_a_diversification_starts_the_marginal_gain_window_again():
+    """The round that acted on a flat window cannot be inside the next one.
+
+    Otherwise the same flat outcomes are still in reach once mode residence
+    expires, and the campaign diversifies again on evidence it already spent.
+    """
+    older = [_kept_outcome(offset + 1, 1.50 + 0.005 * offset) for offset in range(MARGINAL_GAIN_WINDOW + 1)]
+    diversified = _kept_outcome(
+        MARGINAL_GAIN_WINDOW + 2,
+        1.54,
+        mode=SEARCH_MODE_DIVERSIFY,
+    )
+    after = [_kept_outcome(MARGINAL_GAIN_WINDOW + 3 + offset, 1.54) for offset in range(MARGINAL_GAIN_WINDOW - 1)]
+
+    assert IterationLoop._exploit_window_gain(
+        older,
+        window=MARGINAL_GAIN_WINDOW,
+        since_iteration=0,
+    ).ratio == pytest.approx(0.02, abs=1e-9)
+    assert IterationLoop._exploit_window_gain(
+        [*older, diversified, *after],
+        window=MARGINAL_GAIN_WINDOW,
+        since_iteration=0,
+    ) == WindowGain(ratio=None, unavailable="short_window")
 
 
 @pytest.mark.parametrize(
@@ -318,6 +401,36 @@ def test_a_short_window_says_so_rather_than_saying_nothing(
     assert recorded[-1]["window_gain_unavailable"] == "short_window"
 
 
+def test_repeated_empty_diffs_escalate_before_the_generic_stall_threshold(
+    tmp_path,
+    monkeypatch,
+):
+    """Consecutive empty diffs must force a new direction on their own.
+
+    A direction the Implementer cannot express as an edit costs a whole session
+    per attempt, so waiting for ``supervise_after`` no-improvement iterations
+    lets the same fruitless direction be retried at full price.
+    """
+    loop, workspace = _make_loop(tmp_path, monkeypatch, session_count=3)
+    observed_modes = []
+
+    async def stuck_agent(_kernel_path, _history, session_sink):
+        session_sink["plan"] = "rewrite the reduction with warp shuffles"
+        observed_modes.append(loop.run_state.search_mode)
+        return "No source change was needed."
+
+    asyncio.run(loop.run(lane_agents(stuck_agent, supervisor_fn=_unused_supervisor)))
+
+    store = LoopStateStore(str(workspace))
+    state = store.load()
+    decisions = [event.get("decision") for event in store.read_events() if event.get("type") == "iteration_result"]
+
+    assert decisions == ["NO_CHANGES", "NO_CHANGES", "NO_CHANGES"]
+    assert state.stall.unresolved_stall_iters < loop.ic.supervise_after
+    assert observed_modes == ["EXPLOIT", "EXPLOIT", "DIVERSIFY"]
+    assert state.search_reason_codes == ["REPEATED_NO_CHANGES"]
+
+
 def test_single_empty_diff_does_not_escalate(tmp_path, monkeypatch):
     """One session that found nothing to change is not proof of a dead end."""
     loop, workspace = _make_loop(tmp_path, monkeypatch)
@@ -328,6 +441,111 @@ def test_single_empty_diff_does_not_escalate(tmp_path, monkeypatch):
 
     assert state.search_mode == "EXPLOIT"
     assert state.search_reason_codes == ["CANONICAL_GAIN_AVAILABLE"]
+
+
+def test_the_empty_diff_streak_survives_a_reworded_plan_headline(
+    tmp_path,
+    monkeypatch,
+):
+    """Rewording the same direction must not reset the streak.
+
+    Every session is asked to close with a fresh one-line ``PLAN:`` headline in
+    plain prose, so two sessions handed the same direction never word it the
+    same way. Counting the streak against that sentence therefore reset it on
+    every iteration and the escalation could only ever fire in a test that
+    pinned one literal across sessions.
+    """
+    loop, workspace = _make_loop(tmp_path, monkeypatch, session_count=3)
+    headlines = [
+        "fuse the two reduction passes",
+        "merge both reduction passes into one",
+        "collapse the reduction into a single pass",
+    ]
+    observed_modes = []
+
+    async def reworded_agent(_kernel_path, _history, session_sink):
+        session_sink["plan"] = headlines[len(loop.results)]
+        observed_modes.append(loop.run_state.search_mode)
+        return "No source change was needed."
+
+    asyncio.run(loop.run(lane_agents(reworded_agent, supervisor_fn=_unused_supervisor)))
+
+    store = LoopStateStore(str(workspace))
+    state = store.load()
+    decisions = [event.get("decision") for event in store.read_events() if event.get("type") == "iteration_result"]
+
+    assert decisions == ["NO_CHANGES", "NO_CHANGES", "NO_CHANGES"]
+    assert observed_modes == ["EXPLOIT", "EXPLOIT", "DIVERSIFY"]
+    assert state.search_reason_codes == ["REPEATED_NO_CHANGES"]
+
+
+def test_api_outage_does_not_break_the_empty_diff_streak(tmp_path, monkeypatch):
+    """An outage measured nothing, so it neither extends nor resets the streak.
+
+    Both halves are visible in the mode observed per iteration: the third
+    session still explores because the outage did not count as an empty diff,
+    and the fourth diversifies because the outage did not discard the first one
+    either. Skipping the outage outright is what makes the second half work: it
+    ran under EXPLOIT like its neighbours, but reading its mode at all would let
+    an outcome that measured nothing speak for the direction.
+    """
+    loop, workspace = _make_loop(tmp_path, monkeypatch, session_count=4)
+    plans = ["fuse the two passes", "", "fuse the two passes", "fuse the two passes"]
+    observed_modes = []
+
+    async def flaky_agent(_kernel_path, _history, session_sink):
+        attempt = len(loop.results)
+        session_sink["plan"] = plans[attempt]
+        observed_modes.append(loop.run_state.search_mode)
+        if attempt == 1:
+            session_sink["end_reason"] = iteration_phases.EXHAUSTED_END_REASON
+            return "agent session ended with an API error"
+        return "No source change was needed."
+
+    asyncio.run(loop.run(lane_agents(flaky_agent, supervisor_fn=_unused_supervisor)))
+
+    store = LoopStateStore(str(workspace))
+    state = store.load()
+    decisions = [event.get("decision") for event in store.read_events() if event.get("type") == "iteration_result"]
+
+    assert decisions == ["NO_CHANGES", "API_ERROR", "NO_CHANGES", "NO_CHANGES"]
+    assert observed_modes == ["EXPLOIT", "EXPLOIT", "EXPLOIT", "DIVERSIFY"]
+    assert state.search_reason_codes == ["REPEATED_NO_CHANGES"]
+
+
+def test_a_crashed_session_does_not_break_the_empty_diff_streak(
+    tmp_path,
+    monkeypatch,
+):
+    """A session that died measured nothing either, so it is transparent too.
+
+    AGENT_ERROR is produced on the same empty-diff branch as API_ERROR. It stays
+    out of INFRASTRUCTURE_DECISIONS because that set also picks the cumulative
+    counter bucket and there is none for an agent error, so it is the streak
+    that has to read it as an attempt which never reached the kernel.
+    """
+    loop, workspace = _make_loop(tmp_path, monkeypatch, session_count=4)
+    plan = "fuse the two passes"
+    observed_modes = []
+
+    async def crashing_agent(_kernel_path, _history, session_sink):
+        session_sink["plan"] = plan
+        observed_modes.append(loop.run_state.search_mode)
+        if len(loop.results) == 1:
+            raise RuntimeError("SDK stream died mid-session")
+        return "No source change was needed."
+
+    asyncio.run(loop.run(lane_agents(crashing_agent, supervisor_fn=_unused_supervisor)))
+
+    store = LoopStateStore(str(workspace))
+    state = store.load()
+    decisions = [event.get("decision") for event in store.read_events() if event.get("type") == "iteration_result"]
+
+    assert decisions == ["NO_CHANGES", "AGENT_ERROR", "NO_CHANGES", "NO_CHANGES"]
+    assert observed_modes == ["EXPLOIT", "EXPLOIT", "EXPLOIT", "DIVERSIFY"]
+    assert state.search_reason_codes == ["REPEATED_NO_CHANGES"]
+    assert state.cumulative.reverted == 4
+    assert state.stall.unresolved_stall_iters == 4
 
 
 def test_an_outage_run_cannot_push_the_first_empty_diff_out_of_the_window(

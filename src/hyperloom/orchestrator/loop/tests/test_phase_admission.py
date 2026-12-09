@@ -53,7 +53,6 @@ def test_a_baseline_proposed_in_the_optimisation_phase_is_refused():
         ("ENABLEMENT", "explore"),
         ("ENABLEMENT", "specialist"),
         ("ENABLEMENT", "integrate_patch"),
-        ("FRAMEWORK_AGENT", "target_analysis"),
         ("FRAMEWORK_AGENT", "report"),
         ("KERNEL_AGENT", "explore"),
         ("KERNEL_AGENT", "specialist"),
@@ -79,7 +78,6 @@ def test_a_phase_that_proposes_nothing_says_so():
         ("FRAMEWORK_AGENT", "explore"),
         ("FRAMEWORK_AGENT", "integrate_patch"),
         ("FRAMEWORK_AGENT", "specialist"),
-        ("ENABLEMENT", "target_analysis"),
         ("KERNEL_AGENT", "integrate"),
         ("CLOSE", "report"),
         ("CLOSE", "session_breakdown"),
@@ -109,7 +107,7 @@ def test_enablement_keeps_its_baseline_for_the_coordinator():
     denied = _dispatcher("ENABLEMENT").admission_denial_for_action("baseline")
 
     assert denied is not None and denied.rule == "phase_incompatible"
-    assert denied.hint == "ENABLEMENT proposes: target_analysis"
+    assert denied.hint == "ENABLEMENT proposes: (none)"
 
 
 def test_no_phase_entered_yet_proposes_nothing():

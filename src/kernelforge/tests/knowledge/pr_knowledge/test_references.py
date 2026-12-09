@@ -14,6 +14,8 @@ from kernelforge.knowledge.pr_knowledge.client import (
     PRTransportError,
 )
 from kernelforge.knowledge.pr_knowledge.references import (
+    DEFAULT_MAX_BYTES,
+    MAX_ENTRY_BYTES,
     UNTRUSTED_PREFIX,
     Snapshot,
     byte_len,
@@ -27,6 +29,7 @@ from kernelforge.knowledge.pr_knowledge.references import (
     load_snapshot,
     merge_references,
     query_key,
+    record_empty_query,
     refs_dir,
     render_entry,
     render_index,
@@ -105,6 +108,23 @@ def test_block_opens_with_the_untrusted_data_disclaimer():
     assert block.index(UNTRUSTED_PREFIX) < block.index("ROCm/FlyDSL#1")
 
 
+def test_empty_input_renders_nothing_not_a_bare_heading():
+    assert render_reference_set([]) == ""
+
+
+def test_entry_stays_within_the_per_entry_budget():
+    huge = _ref(
+        title="t" * 4000,
+        summary="s" * 4000,
+        risk_notes="r" * 4000,
+        expected_gain="g" * 4000,
+        components=tuple(f"component_{i}" for i in range(40)),
+        mechanisms=tuple(f"mechanism_{i}" for i in range(40)),
+    )
+
+    assert byte_len(render_entry(huge)) <= MAX_ENTRY_BYTES
+
+
 def test_entry_budget_keeps_every_actionable_field():
     """Share the entry budget instead of deleting trailing fields."""
     reference = _ref(
@@ -129,8 +149,50 @@ def test_entry_budget_keeps_every_actionable_field():
         assert field in entry
 
 
+def test_five_entries_fit_inside_the_total_budget():
+    """700 B x TOP_K plus the disclaimer must fit, or TOP_K silently shrinks."""
+    refs = [
+        _ref(
+            n,
+            title="t" * 300,
+            summary="s" * 300,
+            components=tuple(f"comp{i}" for i in range(8)),
+        )
+        for n in range(1, 6)
+    ]
+
+    block = render_reference_set(refs)
+
+    assert byte_len(block) <= DEFAULT_MAX_BYTES
+    for n in range(1, 6):
+        assert f"#{n} " in block
+
+
+def test_over_budget_drops_whole_entries_never_truncates_one():
+    refs = [_ref(n, summary="s" * 600) for n in range(1, 20)]
+
+    unbounded = render_reference_set(refs, max_bytes=1_000_000)
+    block = render_reference_set(refs, max_bytes=1500)
+    kept = block.count("- ROCm/FlyDSL#")
+
+    assert byte_len(block) <= 1500
+    assert 0 < kept < unbounded.count("- ROCm/FlyDSL#")
+    # Whatever survived is byte-identical to its unbounded rendering.
+    for reference in refs[:kept]:
+        assert render_entry(reference) in block
+
+
 def test_impossibly_small_budget_yields_nothing():
     assert render_reference_set([_ref()], max_bytes=10) == ""
+
+
+def test_entry_reports_state_score_source_and_size():
+    entry = render_entry(_ref(959, worth_trying=0.6, n_files=3))
+
+    assert "ROCm/FlyDSL#959 (merged, " in entry
+    assert "worth 0.60" in entry
+    assert "via file_path" in entry
+    assert "3 files" in entry
 
 
 @pytest.mark.parametrize(
@@ -152,6 +214,13 @@ def test_entry_header_names_the_state_the_service_reported(lifecycle, label):
         assert "open" not in header
 
 
+def test_unknown_score_is_labelled_not_rendered_as_none():
+    entry = render_entry(_ref(worth_trying=None))
+
+    assert "worth unknown" in entry
+    assert "None" not in entry
+
+
 def test_undistilled_reference_is_flagged():
     entry = render_entry(_ref(distill_absent=True))
 
@@ -170,10 +239,8 @@ def test_none_valued_optional_fields_do_not_crash_rendering():
     assert "r/x#1" in entry
 
 
-def test_environment_overrides_the_total_budget(monkeypatch):
-    monkeypatch.setenv("PR_KB_MAX_BYTES", "400")
-
-    block = render_reference_set([_ref(n, summary="s" * 300) for n in range(1, 6)])
+def test_max_bytes_bounds_the_total_budget():
+    block = render_reference_set([_ref(n, summary="s" * 300) for n in range(1, 6)], max_bytes=400)
 
     assert byte_len(block) <= 400
 
@@ -184,6 +251,14 @@ def test_entry_key_includes_head_and_schema():
 
 def test_entry_key_tolerates_a_missing_head():
     assert entry_key(_ref(7, head_sha="", schema_version="")) == "ROCm/FlyDSL#7@nohead:0"
+
+
+def test_force_push_produces_a_new_entry_rather_than_a_rewrite():
+    snapshot = Snapshot()
+    merge_references(snapshot, [_ref(7, head_sha="aaa")])
+    merge_references(snapshot, [_ref(7, head_sha="bbb")])
+
+    assert len(snapshot.entries) == 2
 
 
 def test_merge_is_monotonic_and_reports_only_new_entries():
@@ -197,11 +272,31 @@ def test_merge_is_monotonic_and_reports_only_new_entries():
     assert snapshot.entries[entry_key(_ref(1))]["worth_trying"] == "SENTINEL"
 
 
+def test_snapshot_round_trips_through_disk(tmp_path):
+    snapshot = Snapshot()
+    merge_references(snapshot, [_ref(1)])
+    record_empty_query(snapshot, query_key("search", "ROCm/aiter", "nothing"))
+
+    save_snapshot(str(tmp_path), snapshot)
+    restored = load_snapshot(str(tmp_path))
+
+    assert restored.entries == snapshot.entries
+    assert restored.empty_queries == snapshot.empty_queries
+
+
 def test_missing_snapshot_loads_empty(tmp_path):
     snapshot = load_snapshot(str(tmp_path))
 
     assert snapshot.entries == {}
     assert snapshot.empty_queries == {}
+
+
+def test_corrupt_snapshot_degrades_instead_of_raising(tmp_path):
+    path = refs_dir(str(tmp_path))
+    path.mkdir(parents=True, exist_ok=True)
+    (path / "snapshot.json").write_text("{not json")
+
+    assert load_snapshot(str(tmp_path)).entries == {}
 
 
 def test_snapshot_with_wrong_shape_degrades(tmp_path):
@@ -217,8 +312,28 @@ def test_snapshot_from_a_non_dict_payload_is_rejected():
         Snapshot.from_dict(["unexpected"])
 
 
+def test_snapshot_write_is_durable_and_leaves_no_temp_file(tmp_path):
+    save_snapshot(str(tmp_path), Snapshot())
+
+    directory = refs_dir(str(tmp_path))
+    assert (directory / "snapshot.json").is_file()
+    assert not [p for p in directory.iterdir() if p.name.endswith(".tmp")]
+
+
 def test_query_key_is_normalized():
     assert query_key("search", "R/x", "  Fused   RMSNorm ") == "search|R/x|fused rmsnorm"
+
+
+def test_unseen_query_is_not_cached_as_empty():
+    assert is_query_empty(Snapshot(), query_key("search", "R/x", "moe")) is False
+
+
+def test_recorded_empty_query_is_remembered():
+    snapshot = Snapshot()
+    key = query_key("file_path", "ROCm/FlyDSL", "a/b.py")
+    record_empty_query(snapshot, key)
+
+    assert is_query_empty(snapshot, key) is True
 
 
 def test_expired_empty_record_is_requeried():
@@ -357,6 +472,15 @@ def _pr_payload(number: int, worth: float = 0.6) -> dict:
     }
 
 
+def test_unreachable_service_with_no_cache_yields_an_empty_fragment(tmp_path):
+    result = collect_references(
+        workspace_dir=str(tmp_path), query=PrReferenceQuery(kernel_backend="aiter"), client=_StubClient(healthy=False)
+    )
+
+    assert result.reason == "service_unreachable"
+    assert result.prompt_context == ""
+
+
 def test_unreachable_service_still_shows_the_cached_references(tmp_path):
     """A transient outage must not retract references mid-campaign."""
     warm = _StubClient(by_query={"moe": [1]}, prs={1: _pr_payload(1)})
@@ -376,6 +500,23 @@ def test_unreachable_service_still_shows_the_cached_references(tmp_path):
     assert result.reason == "service_unreachable"
     assert result.stats["degraded_reason"] == "service_unreachable"
     assert result.stats["http_calls"] == 0
+
+
+def test_unresolvable_repo_still_shows_the_cached_references(tmp_path):
+    warm = _StubClient(by_query={"moe": [1]}, prs={1: _pr_payload(1)})
+    collect_references(
+        workspace_dir=str(tmp_path), query=PrReferenceQuery(kernel_backend="aiter", operator_name="moe"), client=warm
+    )
+
+    # A later invocation cannot resolve a repo at all.
+    result = collect_references(
+        workspace_dir=str(tmp_path),
+        query=PrReferenceQuery(kernel_backend="ck", operator_name="moe"),
+        client=_StubClient(),
+    )
+
+    assert result.injected
+    assert result.stats["degraded_reason"] == "repo_unresolved"
 
 
 def test_transport_failure_still_shows_the_cached_references(tmp_path):
@@ -410,6 +551,62 @@ def test_unexpected_client_failure_is_not_silenced(tmp_path):
             query=PrReferenceQuery(kernel_backend="aiter", operator_name="moe"),
             client=_Broken(),
         )
+
+
+def test_unresolvable_repo_makes_no_query(tmp_path):
+    client = _StubClient()
+
+    result = collect_references(
+        workspace_dir=str(tmp_path), query=PrReferenceQuery(kernel_backend="ck", operator_name="gemm"), client=client
+    )
+
+    assert result.reason == "repo_unresolved"
+    assert client.searched == []
+
+
+def test_successful_lookup_renders_persists_and_indexes(tmp_path):
+    client = _StubClient(by_query={"moe": [1]}, prs={1: _pr_payload(1)})
+
+    result = collect_references(
+        workspace_dir=str(tmp_path), query=PrReferenceQuery(kernel_backend="aiter", operator_name="moe"), client=client
+    )
+
+    assert result.injected
+    assert UNTRUSTED_PREFIX in result.prompt_context
+    assert result.stats["injected_bytes"] == byte_len(result.prompt_context)
+    directory = refs_dir(str(tmp_path))
+    assert (directory / "snapshot.json").is_file()
+    assert "ROCm/aiter#1" in (directory / "index.md").read_text()
+
+
+def test_a_closed_unmerged_pr_reaches_the_prompt_and_index_as_closed(tmp_path):
+    payload = _pr_payload(1)
+    payload["summary"].update(state="closed", is_merged=False)
+    client = _StubClient(by_query={"moe": [1]}, prs={1: payload})
+
+    result = collect_references(
+        workspace_dir=str(tmp_path), query=PrReferenceQuery(kernel_backend="aiter", operator_name="moe"), client=client
+    )
+
+    assert "- ROCm/aiter#1 (closed, worth 0.60" in result.prompt_context
+    assert "| ROCm/aiter#1 | 0.60 | closed |" in (refs_dir(str(tmp_path)) / "index.md").read_text()
+
+
+def test_deferred_persistence_leaves_the_workspace_untouched(tmp_path):
+    """A caller with a guard ahead of it must be able to query read-only."""
+    client = _StubClient(by_query={"moe": [1]}, prs={1: _pr_payload(1)})
+
+    result = collect_references(
+        workspace_dir=str(tmp_path),
+        query=PrReferenceQuery(kernel_backend="aiter", operator_name="moe"),
+        client=client,
+        persist=False,
+    )
+
+    assert result.injected, "the prompt is still rendered from memory"
+    assert result.pending_snapshot["entries"]
+    assert not refs_dir(str(tmp_path)).exists()
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_a_deferred_snapshot_is_persisted_on_commit(tmp_path):
@@ -472,6 +669,36 @@ def test_a_query_proven_empty_is_not_reissued(tmp_path):
     assert first.reason and second.reason == "no_candidate"
 
 
+def test_a_query_that_hit_is_reissued_on_the_next_call(tmp_path):
+    client = _StubClient(by_query={"moe": [1]}, prs={1: _pr_payload(1)})
+
+    collect_references(
+        workspace_dir=str(tmp_path), query=PrReferenceQuery(kernel_backend="aiter", operator_name="moe"), client=client
+    )
+    client.searched.clear()
+    collect_references(
+        workspace_dir=str(tmp_path), query=PrReferenceQuery(kernel_backend="aiter", operator_name="moe"), client=client
+    )
+
+    assert client.searched
+
+
+def test_snapshot_is_monotonic_across_two_lookups(tmp_path):
+    client = _StubClient(by_query={"moe": [1]}, prs={1: _pr_payload(1, worth=0.6)})
+    collect_references(
+        workspace_dir=str(tmp_path), query=PrReferenceQuery(kernel_backend="aiter", operator_name="moe"), client=client
+    )
+
+    client._prs = {1: _pr_payload(1, worth=0.1)}
+    collect_references(
+        workspace_dir=str(tmp_path), query=PrReferenceQuery(kernel_backend="aiter", operator_name="moe"), client=client
+    )
+
+    entries = load_snapshot(str(tmp_path)).entries
+    assert len(entries) == 1
+    assert next(iter(entries.values()))["worth_trying"] == pytest.approx(0.6)
+
+
 def test_resume_reinjects_from_the_snapshot_when_a_refresh_finds_nothing(tmp_path):
     """Dropping already-shown references mid-campaign would contradict the lesson."""
     client = _StubClient(by_query={"moe": [1]}, prs={1: _pr_payload(1)})
@@ -516,6 +743,26 @@ def test_service_outage_still_reinjects_what_was_already_shown(tmp_path):
     assert second.injected
     assert "ROCm/aiter#1" in second.prompt_context
     assert second.stats["degraded_reason"] == "service_unreachable"
+
+
+def test_all_queries_cached_empty_still_renders_prior_references(tmp_path):
+    client = _StubClient(by_file={"a.py": [1]}, by_query={}, prs={1: _pr_payload(1)})
+    (tmp_path / "a.py").write_text("x")
+    collect_references(
+        workspace_dir=str(tmp_path),
+        query=PrReferenceQuery(kernel_backend="aiter", source_files=["a.py"], operator_name="moe"),
+        client=client,
+    )
+
+    # Second call: the keyword query is now a cached miss, path query still hits.
+    second = collect_references(
+        workspace_dir=str(tmp_path),
+        query=PrReferenceQuery(kernel_backend="aiter", source_files=["a.py"], operator_name="moe"),
+        client=client,
+    )
+
+    assert second.injected
+    assert second.stats["skipped_cached_empty"] >= 1
 
 
 def test_snapshot_entry_round_trips_every_rendered_field(tmp_path):
@@ -641,6 +888,28 @@ class _ContractProbeUnavailableDiscovery(_PathIndexClient):
         return [FetchOutcome(path, error=PRTransportError("offline")) for path, _ in requests]
 
 
+def test_fork_upstream_is_identified_by_source_path():
+    """Resolve fork ownership from the exact source path."""
+    path = "csrc/py_itfs_ck/mha_batch_prefill_kernels.cu"
+    client = _PathIndexClient({path: "ROCm/aiter"})
+
+    assert identify_repo_by_path(client, path, PR_REPOS_EXPECTED, hint="carlushuang/aiter-k3") == (
+        "ROCm/aiter",
+        len(PR_REPOS_EXPECTED),
+        "",
+    )
+
+
+def test_a_path_no_repo_owns_identifies_nothing():
+    client = _PathIndexClient({})
+
+    assert identify_repo_by_path(client, "no/such/file.cu", PR_REPOS_EXPECTED) == (
+        "",
+        len(PR_REPOS_EXPECTED),
+        "",
+    )
+
+
 def test_name_affinity_resolves_multiple_path_owners():
     path = "a/b.cu"
     client = _PathIndexClient({path: {"ROCm/aiter", "ROCm/ATOM"}})
@@ -661,6 +930,36 @@ def test_identify_needs_both_a_path_and_candidates():
 
     assert identify_repo_by_path(client, "", ("ROCm/aiter",)) == ("", 0, "")
     assert identify_repo_by_path(client, "a/b.cu", ()) == ("", 0, "")
+
+
+def test_invalid_probe_payload_reports_a_contract_error():
+    assert identify_repo_by_path(
+        _InvalidProbeClient({}),
+        "a/b.cu",
+        ("ROCm/aiter",),
+    ) == ("", 1, REASON_CONTRACT_ERROR)
+
+
+def test_untracked_fork_recovers_and_still_injects(tmp_path):
+    """End to end: an untracked fork remote must not lose the feature when the source path can prove which upstream it belongs to."""
+    (tmp_path / "csrc").mkdir()
+    (tmp_path / "csrc" / "k.cu").write_text("// kernel")
+    client = _PathIndexClient(
+        {"csrc/k.cu": "ROCm/aiter"},
+        by_query={"mha": [1]},
+        prs={1: _pr_payload(1)},
+    )
+
+    result = collect_references(
+        workspace_dir=str(tmp_path),
+        query=PrReferenceQuery(
+            git_remote="https://github.com/carlushuang/aiter-k3.git", source_files=["csrc/k.cu"], operator_name="mha"
+        ),
+        client=client,
+    )
+
+    assert result.repo == "ROCm/aiter"
+    assert result.reason != "repo_untracked"
 
 
 def _fork_workspace(tmp_path):
@@ -857,6 +1156,16 @@ def test_a_budget_spent_before_probing_starts_no_probe(tmp_path):
 
     assert result.reason == REASON_SKIPPED_DEADLINE
     assert client.budgets == [], "probing must not start past the deadline"
+
+
+def test_probing_draws_on_the_caller_budget(tmp_path):
+    """Charge path probing to what is left of the caller's deadline."""
+    client = _BudgetRecordingClient({"csrc/k.cu": "ROCm/aiter"}, by_query={"mha": [1]}, prs={1: _pr_payload(1)})
+
+    collect_references(client=client, budget_sec=7.0, **_fork_workspace(tmp_path))
+
+    assert len(client.budgets) == 1
+    assert 0 < client.budgets[0] <= 7.0
 
 
 def test_an_unset_budget_does_not_starve_probing(tmp_path):

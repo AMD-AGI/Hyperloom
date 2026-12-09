@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 from typing import Any, NoReturn
 
-from hyperloom.common.geak_checkout import resolve_e2e_runner
+from hyperloom.common.dep_checkouts import resolve_e2e_runner
 from hyperloom_common.llm.llm_config import AGENT_BACKEND_CODEX, is_openai_only
 
 #: Every binary variable GEAK reads. An unset GEAK_CLAUDE_BIN leaves the Claude Agent SDK on its bundled CLI.

@@ -19,7 +19,9 @@ from kernelforge.workflows.rewrite_controller.worktree import (
     reclaim_campaign_branch,
     read_campaign_baseline,
     release_operator_worktree,
+    untracked_paths,
 )
+from kernelforge.utils.editable_repo import release_repo_lock
 from kernelforge.knowledge.kb_store.identity.kernel_recipe import (
     KernelRecipeIdentity,
     kernel_recipe_canonical_id,
@@ -287,6 +289,22 @@ def test_releasing_a_borrowed_repository_undoes_the_campaign(tmp_path: Path, edi
     assert borrowed.branch not in _git(repo, "branch", "--list", borrowed.branch)
 
 
+def test_a_second_campaign_can_borrow_the_repository_after_release(tmp_path: Path, editable) -> None:
+    """The lock has to come off, or the next operator never starts."""
+    repo, base_commit = _source_repo(tmp_path)
+    editable(repo)
+    task, _ = _task(tmp_path, repo, base_commit)
+    layout = ControllerLayout(tmp_path / "output")
+
+    release_operator_worktree(create_operator_worktree(task, layout))
+    again = create_operator_worktree(task, layout)
+
+    try:
+        assert again.inplace is True
+    finally:
+        release_operator_worktree(again)
+
+
 def test_a_repository_already_borrowed_is_refused(tmp_path: Path, editable) -> None:
     repo, base_commit = _source_repo(tmp_path)
     editable(repo)
@@ -401,6 +419,44 @@ def _abandon_campaign(repo: Path, base_commit: str, *, stage: str) -> None:
     _git(repo, "-c", "user.name=c", "-c", "user.email=c@l", "commit", "-m", "killed campaign")
 
 
+def test_reclaiming_a_branch_removes_what_that_campaign_created(tmp_path: Path) -> None:
+    repo, base_commit = _source_repo(tmp_path)
+    baseline = untracked_paths(repo)
+    _abandon_campaign(repo, base_commit, stage="--all")
+
+    branch = reclaim_campaign_branch(repo, base_commit, baseline_untracked=baseline)
+
+    assert branch == f"{CAMPAIGN_BRANCH_PREFIX}killed"
+    assert not (repo / "left_behind.py").exists()
+    assert (repo / "sglang" / "kernels" / "fused_moe.py").read_text(encoding="utf-8") == "VALUE = 1\n"
+    assert _git(repo, "status", "--porcelain") == ""
+
+
+@pytest.mark.parametrize("stage", ["--update", "--all"])
+def test_reclaiming_keeps_untracked_files_the_campaign_did_not_write(
+    tmp_path: Path,
+    stage: str,
+) -> None:
+    """A serving tree holds files no lane tracked -- fusion writes one.
+
+    The seal commits with ``add --update``, so a module another lane created is
+    untracked for the whole session. It also means a campaign that committed
+    with ``add --all`` swept it onto its own branch, which is why the restore
+    cannot be ``checkout --force``: that would delete it for being absent from
+    the base rather than leave it untracked for the inventory to judge.
+    """
+    repo, base_commit = _source_repo(tmp_path)
+    theirs = repo / "glm4_moe_fused_llm_allreduce.py"
+    theirs.write_text("another lane wrote this\n", encoding="utf-8")
+    baseline = untracked_paths(repo)
+    _abandon_campaign(repo, base_commit, stage=stage)
+
+    reclaim_campaign_branch(repo, base_commit, baseline_untracked=baseline)
+
+    assert theirs.read_text(encoding="utf-8") == "another lane wrote this\n"
+    assert not (repo / "left_behind.py").exists()
+
+
 def test_reclaiming_without_an_inventory_deletes_nothing(tmp_path: Path) -> None:
     """An empty inventory would read as "every untracked path is the campaign's".
 
@@ -488,6 +544,33 @@ def test_a_borrow_records_the_inventory_for_whoever_has_to_hand_it_back(
     assert read_campaign_baseline(repo) is None
 
 
+def test_a_later_borrow_reclaims_a_killed_campaign_from_the_record(
+    tmp_path: Path,
+    editable,
+) -> None:
+    repo, base_commit = _source_repo(tmp_path)
+    theirs = repo / "glm4_moe_fused_llm_allreduce.py"
+    theirs.write_text("another lane wrote this\n", encoding="utf-8")
+    editable(repo)
+    task, _ = _task(tmp_path, repo, base_commit)
+    layout = ControllerLayout(tmp_path / "output")
+
+    # A borrow the host killed: the record is on disk, nothing released.
+    killed = create_operator_worktree(task, layout)
+    (repo / "left_behind.py").write_text("x\n", encoding="utf-8")
+    _git(repo, "add", "--all")
+    _git(repo, "-c", "user.name=c", "-c", "user.email=c@l", "commit", "-m", "killed campaign")
+    release_repo_lock(killed.lock)
+
+    borrowed = create_operator_worktree(task, layout)
+
+    try:
+        assert not (repo / "left_behind.py").exists()
+        assert theirs.read_text(encoding="utf-8") == "another lane wrote this\n"
+    finally:
+        release_operator_worktree(borrowed)
+
+
 def test_releasing_a_borrowed_repository_twice_is_harmless(tmp_path: Path, editable) -> None:
     """Three lanes take this lock and each releases from a finally."""
     repo, base_commit = _source_repo(tmp_path)
@@ -553,3 +636,17 @@ def test_an_archive_that_failed_says_so(tmp_path: Path, monkeypatch, caplog) -> 
 
     assert "could not archive" in caplog.text
     assert "workspace.lock is held" in caplog.text
+
+
+def test_a_borrow_without_a_leftover_archives_nothing(tmp_path: Path, editable) -> None:
+    """The common case must not leave an empty archive behind for the sweep to read."""
+    repo, base_commit = _source_repo(tmp_path)
+    editable(repo)
+    task, _ = _task(tmp_path, repo, base_commit)
+    layout = ControllerLayout(tmp_path / "output")
+
+    borrowed = create_operator_worktree(task, layout)
+    try:
+        assert not (layout.workspace_dir(task.operator_id) / f"stale_{FORGE_LOOP_OUTPUT_DIRNAME}").exists()
+    finally:
+        release_operator_worktree(borrowed)

@@ -21,7 +21,7 @@ def workspace(tmp_path):
 
 @pytest.fixture()
 def config(tmp_path, workspace):
-    knowledge = KnowledgeConfig.from_env({}, mode="local", local_root=tmp_path / "knowledge")
+    knowledge = KnowledgeConfig.from_env({"KNOWLEDGE_LOCAL_ROOT": str(tmp_path / "knowledge")}, mode="local")
     return Config.from_env(
         workspace=str(workspace),
         gpu_target="gfx942",

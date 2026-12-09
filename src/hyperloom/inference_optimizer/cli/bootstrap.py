@@ -9,7 +9,6 @@ import argparse
 import json
 import logging
 import os
-import shlex
 import sys
 import time
 from dataclasses import dataclass, replace
@@ -37,8 +36,9 @@ from hyperloom.common.workload_defaults import (
     DEFAULT_PRECISION,
 )
 from ..session.paths import _SESSION_SKELETON
+from ..framework_paths import resolve_session_framework_root
 from ..session.base_launch import shared_state_fields
-from .base_launch import resolve_base_launch, server_session_query
+from .base_launch import resolve_base_launch
 from .executors import _build_specialist_executor, _register_executors
 from .model_gate import _load_model_arch, _load_model_config_tags
 from ..model_config_utils import summarize_model_config
@@ -55,19 +55,6 @@ log = logging.getLogger(__name__)
 _AGENTX_MODE = "agentx"
 _SYNTHETIC_MODE = "synthetic"
 _RESEARCH_SCOUT_INTERVAL = 3
-
-
-def warn_without_target_gpu(args: argparse.Namespace) -> None:
-    """Say on stderr that no target GPU was given, so the target analysis writes only its marker file."""
-    if (getattr(args, "compare_against_gpu", None) or "").strip():
-        return
-    print(
-        "[target_analysis] no --compare-against-gpu set; will write a "
-        "marker JSON at $SESSION_DIR/target_analysis/target_baseline.json "
-        "(reason=no_target_gpu_configured) — set --compare-against-gpu "
-        "to fetch real InferenceX reference data.",
-        file=sys.stderr,
-    )
 
 
 def parse_operator_extra_env(args: argparse.Namespace) -> dict[str, str]:
@@ -94,10 +81,9 @@ def _requested_framework(args: Any) -> str:
 
 
 def resolve_framework_version(args: argparse.Namespace) -> str:
-    """Resolve ``framework_version``: --framework-version > $FRAMEWORK_VERSION > auto-detect > ""."""
-    explicit = (getattr(args, "framework_version", None) or "").strip() or (
-        os.environ.get("FRAMEWORK_VERSION", "") or ""
-    ).strip()
+    """Resolve ``framework_version``: --framework-version > the pinned or detected one (``detect_framework_version``)
+    > ""."""
+    explicit = (getattr(args, "framework_version", None) or "").strip()
     if explicit:
         return explicit
     framework = _requested_framework(args)
@@ -246,7 +232,7 @@ def per_gpu_power_budget_resume_conflict(state: Any, requested: dict[str, float]
 
 
 def power_budget_unmeasurable_error(
-    *, total_w: float | None, per_gpu_w: dict[str, float] | None, nodes: int, framework: str | None
+    *, total_w: float | None, per_gpu_w: dict[str, float] | None, framework: str | None
 ) -> str:
     """Why a power budget could never be measured on this session, or ``""``; checked at launch and on resume.
 
@@ -255,11 +241,6 @@ def power_budget_unmeasurable_error(
     """
     if not (total_w and float(total_w) > 0) and not per_gpu_w:
         return ""
-    if nodes >= 2:
-        return (
-            "--max-power-w / --max-per-gpu-power-w cannot be measured on a multi-node session: the GPU power sampler "
-            "reads only this host's cards"
-        )
     from .. import framework_registry
 
     if framework_registry.is_scriptable(framework):
@@ -306,7 +287,6 @@ def per_gpu_power_budget_error(
 _MAX_LATENCY_MS = "max_latency_ms"
 _MAX_POWER_W = "max_power_w"
 _MAX_PER_GPU_POWER_W = "max_per_gpu_power_w"
-_NODES = "nodes"
 _GPU_POWER_CAP_W = "gpu_power_cap_w"
 _GPU_PERF_LEVEL = "gpu_perf_level"
 _GPU_SCLK_MAX_MHZ = "gpu_sclk_max_mhz"
@@ -341,14 +321,13 @@ def constraint_budget_resume_conflict(args: Any, state: Any) -> str:
         or power_budget_unmeasurable_error(
             total_w=getattr(state, "power_budget_w", 0.0),
             per_gpu_w=getattr(state, "power_budget_per_gpu_w", None),
-            nodes=max(int(getattr(args, _NODES, 1) or 1), int(getattr(state, _NODES, 1) or 1)),
             framework=state.framework,
         )
     )
 
 
 def _established_gpu_power_settings(
-    declared: Any, *, nodes: int, apply: bool, owner: str, allow_shared_npm_node: bool
+    declared: Any, *, apply: bool, owner: str, allow_shared_npm_node: bool
 ) -> tuple[dict[str, Any], str]:
     """Apply the declared settings when permitted, then check and record them; ``(record, error)``.
 
@@ -362,12 +341,12 @@ def _established_gpu_power_settings(
     applied: dict[str, Any] = {}
     try:
         if apply:
-            applied = gpu_power_apply.apply_for_session(declared, nodes=nodes, owner=owner)
+            applied = gpu_power_apply.apply_for_session(declared, owner=owner)
         else:
             gpu_power_apply.warn_about_orphaned_cards()
     except AmdSmiError as exc:
         return {}, f"cannot apply the declared GPU power settings: {exc}"
-    record, error = resolve_gpu_power_settings(declared, nodes=nodes, just_applied=bool(applied))
+    record, error = resolve_gpu_power_settings(declared, just_applied=bool(applied))
     if applied:
         record["applied"] = applied
     outside, shared = _shared_npm_node(record.get("node"))
@@ -412,7 +391,7 @@ def _per_gpu_launch_error(args: Any, available_gpus: set[int] | None) -> str:
     )
 
 
-def resolve_launch_gpu_power(args: Any, *, nodes: int, owner: str) -> dict[str, Any]:
+def resolve_launch_gpu_power(args: Any, *, owner: str) -> dict[str, Any]:
     """The launch's GPU power settings record; exits 2 before anything runs when the declared settings cannot be
     applied or a requested power budget cannot be measured or checked. Nothing is applied when a budget is refused."""
     from hyperloom_common.amd_smi import AmdSmiError
@@ -424,7 +403,6 @@ def resolve_launch_gpu_power(args: Any, *, nodes: int, owner: str) -> dict[str, 
     error = power_budget_unmeasurable_error(
         total_w=getattr(args, _MAX_POWER_W, None),
         per_gpu_w=getattr(args, _MAX_PER_GPU_POWER_W, None),
-        nodes=nodes,
         framework=_requested_framework(args),
     )
     if not error and getattr(args, _MAX_PER_GPU_POWER_W, None):
@@ -443,7 +421,6 @@ def resolve_launch_gpu_power(args: Any, *, nodes: int, owner: str) -> dict[str, 
                 npm=getattr(args, _NODE_POWER_MANAGEMENT, None) or "",
                 node_power_limit_w=getattr(args, _NODE_POWER_LIMIT_W, None),
             ),
-            nodes=nodes,
             apply=bool(getattr(args, "apply_gpu_power_settings", False)),
             owner=owner,
             allow_shared_npm_node=bool(getattr(args, _ALLOW_SHARED_NPM_NODE, False)),
@@ -473,7 +450,6 @@ def resume_gpu_power_settings(args: Any, state: Any) -> tuple[dict[str, Any], st
             npm=getattr(args, _NODE_POWER_MANAGEMENT, None) or declared.get("npm") or "",
             node_power_limit_w=getattr(args, _NODE_POWER_LIMIT_W, None) or declared.get("node_power_limit_w"),
         ),
-        nodes=max(int(getattr(args, _NODES, 1) or 1), int(getattr(state, _NODES, 1) or 1)),
         apply=apply,
         owner=str(getattr(state, "session_id", "") or ""),
         allow_shared_npm_node=bool(getattr(args, _ALLOW_SHARED_NPM_NODE, False)),
@@ -510,7 +486,6 @@ def _node_power_settings(declared: DeclaredPowerSettings) -> tuple[dict[str, Any
 def resolve_gpu_power_settings(
     declared_settings: DeclaredPowerSettings,
     *,
-    nodes: int,
     just_applied: bool = False,
 ) -> tuple[dict[str, Any], str]:
     """Read the cards' and the node's power settings and check the declared ones; ``(record, error)``.
@@ -526,14 +501,6 @@ def resolve_gpu_power_settings(
     from hyperloom.common.gpu_power_settings import read_gpu_power_settings, visible_gpu_indices
 
     declared = declared_settings.as_record()
-    if nodes >= 2:
-        if declared:
-            return {}, (
-                "--gpu-power-cap-w / --gpu-perf-level / --gpu-sclk-max-mhz / --node-power-management / "
-                "--node-power-limit-w cannot be checked on a multi-node session: they describe the benchmark nodes' "
-                "cards, which this process cannot read, and an unverifiable assertion is not a satisfied one"
-            )
-        return {}, ""
     # The node's settings need neither the cards' reading nor the mask, so only a card declaration refuses without them.
     cards_declared = any(declared_settings.card_row().values())
     try:
@@ -626,7 +593,6 @@ def _install_executors(
         )
     _register_executors(
         coordinator,
-        compare_against_gpu=getattr(args, "compare_against_gpu", None),
         session_dir=session_dir,
         specialist_executor=specialist_executor,
         native=_start_native_builds(coordinator, session_dir),
@@ -747,7 +713,6 @@ def _phase_toggle_fields(args: argparse.Namespace) -> dict[str, Any]:
             1, int(getattr(args, "research_scout_interval", _RESEARCH_SCOUT_INTERVAL) or _RESEARCH_SCOUT_INTERVAL)
         ),
         "static_recon_enabled": bool(getattr(args, "static_recon", True)),
-        "target_advisory_enabled": bool(getattr(args, "target_advisory", True)),
         "recipe_sediment_enabled": bool(getattr(args, "recipe_sediment", True)),
     }
 
@@ -758,26 +723,13 @@ def _benchmark_mode() -> str:
 
 def resolve_session_base(session_dir: Path, args: argparse.Namespace, *, framework: str) -> BaseLaunch:
     """Resolve a fresh session's base launch at its CONC; it settles the TP and EP the manifest and the seeded state
-    record.
-
-    A PD session has no single-node base: it freezes its PD launch and returns the client base its rounds measure it
-    with.
-    """
-    from .multi_node import freeze_pd_session_launch, is_pd_session
-
-    benchmark_mode = _benchmark_mode()
-    concurrencies = (int(args.conc),)
-    if is_pd_session(args):
-        query, inferencex_commit = server_session_query(
-            args, framework=framework, benchmark_mode=benchmark_mode, concurrencies=concurrencies
-        )
-        return freeze_pd_session_launch(session_dir, args, query, inferencex_commit)
+    record."""
     return resolve_base_launch(
         args,
         session_dir,
         framework=framework,
-        benchmark_mode=benchmark_mode,
-        concurrencies=concurrencies,
+        benchmark_mode=_benchmark_mode(),
+        concurrencies=(int(args.conc),),
     )
 
 
@@ -832,10 +784,9 @@ def _seed_shared_state(
         operator_extra_env=parse_operator_extra_env(args),
         **_custom_specialist_fields(args),
         bypass_scripts_dir=os.environ.get("HYPERLOOM_BYPASS_SCRIPTS_DIR", "").strip(),
-        framework_repo_path=os.environ.get("FRAMEWORK_REPO_PATH", "").strip(),
+        framework_repo_path=resolve_session_framework_root(),
         xdit_model_name=os.environ.get("XDIT_MODEL_NAME", "").strip(),
         compute_partition=dict(settled.compute_partition),
-        nodes=max(1, int(getattr(args, _NODES, 1) or 1)),
         **_warm_replay_fields(args),
         max_minutes=int((args.max_hours or 0) * 60),
         research_lane_capacity=resolve_research_lane_capacity(args),
@@ -882,41 +833,6 @@ def _print_session_skeleton(session_dir: Path) -> None:
         marker = "ok" if (session_dir / sub).is_dir() else "MISSING"
         print(f"  [{marker}] {sub}/")
     print("  [ok] manifest.json (written first)")
-
-
-@dataclass(frozen=True)
-class LaunchInfo:
-    """The optimizer process a launcher started and the session it serves, as harvested from HYPERLOOM_LAUNCH."""
-
-    pid: int
-    session_dir: Path
-    session_id: str
-    run_log: str
-    gpu_type: str
-    framework: str
-    model: str
-
-
-def _emit_launch_info(info: LaunchInfo, *, launch_info_file: str | None) -> None:
-    """Print the machine-readable HYPERLOOM_LAUNCH stdout line; optionally JSON-dump to ``launch_info_file``."""
-    launch_info: dict[str, Any] = {
-        "event": "launch",
-        "pid": info.pid,
-        "session_dir": str(info.session_dir),
-        "session_id": info.session_id,
-        "run_log": info.run_log,
-        "manifest": str(info.session_dir / "manifest.json"),
-        "gpu_type": info.gpu_type,
-        "framework": info.framework,
-        "model": info.model,
-    }
-    kv_body = " ".join(f"{k}={shlex.quote(str(v))}" for k, v in launch_info.items())
-    print(f"HYPERLOOM_LAUNCH {kv_body}")
-    if launch_info_file:
-        path = Path(launch_info_file)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(launch_info, indent=2))
-        print(f"Launch info file: {path}")
 
 
 def _print_final_summary(

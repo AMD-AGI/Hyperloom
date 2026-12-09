@@ -56,12 +56,6 @@ def resolve_lifecycle_params(materialized_config_path: Path) -> dict[str, Any]:
         info["reason"] = "scriptable framework (server-less; no server_lifecycle)"
         return info
 
-    from .._multi_node_env import is_multi_node
-
-    if is_multi_node():
-        info["reason"] = "multi-node (server_lifecycle is local-only)"
-        return info
-
     if point.torch_profiler:
         info["reason"] = "torch_profiler enabled (incompatible with reuse)"
         return info
@@ -137,7 +131,7 @@ class GpuHandoff(NamedTuple):
 
     #: This session's leftover servers that were stopped first.
     reaped: list[int]
-    #: ``(card, used_mib, total_mib)`` for every named card still holding VRAM at the deadline.
+    #: ``(card, used_mib, total_mib)`` for every named card still busy at the deadline.
     busy: list[tuple[int, float, float]]
     #: The directories whose ``server.pid`` outlived the reap, when ``busy`` is non-empty.
     holders: list[str]
@@ -152,7 +146,10 @@ def free_gpus_for_handoff(
     timeout_sec: float,
     poll_sec: float = _GPU_FREE_POLL_SECONDS,
 ) -> GpuHandoff:
-    """Stop this session's leftover servers, then wait up to ``timeout_sec`` for ``cards`` to hold no VRAM.
+    """Stop this session's leftover servers, then wait up to ``timeout_sec`` for ``cards`` to be free.
+
+    A card is free when :func:`hyperloom.common.rocm_smi.vram_busy` says so: no process the kernel lists holds more than
+    1 GiB on it, or, for a card that list does not name, its used VRAM is at most the larger of 1% of the card and 1 GiB.
 
     For a caller holding every serving lane: no round of this session can be serving then, so a server its pidfiles
     still name was left behind by a teardown that never reached it. The reap runs whatever VRAM reads, since a

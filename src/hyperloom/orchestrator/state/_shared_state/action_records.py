@@ -31,7 +31,6 @@ _INTEGRATE_FAULT_ERROR_CLASSES = frozenset(
         # The served context cannot host an eval request, so the accuracy gate can never return a verdict under this
         # configuration.
         "eval_context_too_small",
-        "mn_server_restart_failed_post_patch",
         "rebaseline_exception",
         "cpp_itfs_rebuild_not_verified",
         "framework_script_mismatch",

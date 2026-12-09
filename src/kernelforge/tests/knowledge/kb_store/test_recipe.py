@@ -143,6 +143,45 @@ def test_an_unexpected_store_error_propagates_from_every_read(tmp_path, read):
         _STORE_READS[read](kb, tmp_path)
 
 
+def test_a_rewrite_is_filed_under_its_producer_owned_identity(tmp_path, monkeypatch):
+    kb, store, _spec_ = _kb(tmp_path, monkeypatch)
+
+    outcome = kb.write_candidate({"rewrite_kind": "standalone_flydsl"}, speedup=2.0)
+
+    assert kb.canonical_id == SOFTMAX_IDENTITY
+    assert outcome["written"] is True
+    assert outcome["canonical_id"] == SOFTMAX_IDENTITY
+    document = store.knowledge[(SOFTMAX_IDENTITY, outcome["session_id"])]
+    assert document["producer"] == "flydsl"
+    assert document["value"] == {"rewrite_kind": "standalone_flydsl"}
+    assert document["identity"]["producer"] == "flydsl"
+    assert document["identity"]["gpu"] == "mi355x"
+    assert document["speedup"] == 2.0
+
+
+def test_sdk_opens_and_records_an_arbitrary_rewrite_backend(tmp_path, monkeypatch):
+    store = _use_in_memory_kb_store(monkeypatch)
+    identity = KernelRecipeIdentity(
+        producer="flydsl",
+        kernel_name="softmax",
+        framework="vllm",
+        framework_version=VLLM_VERSION,
+        backend="triton",
+        gpu="mi355x",
+    )
+
+    kb = KernelRecipeKB.open_identity(identity, _remote_config(tmp_path))
+    outcome = kb.write_candidate({"rewrite_kind": "triton"}, speedup=1.5)
+
+    canonical_id = f"kernel:flydsl:softmax:vllm:{VLLM_VERSION}:triton:mi355x"
+    assert kb.canonical_id == canonical_id
+    assert outcome["canonical_id"] == canonical_id
+    document = store.knowledge[(canonical_id, outcome["session_id"])]
+    assert document["producer"] == "flydsl"
+    assert document["identity"]["backend"] == "triton"
+    assert document["value"] == {"rewrite_kind": "triton"}
+
+
 def test_resolved_identity_allows_an_explicit_backend(tmp_path, monkeypatch):
     _use_in_memory_kb_store(monkeypatch)
     spec, _driver = _spec(tmp_path)
@@ -181,6 +220,79 @@ def test_recipe_identity_requires_a_supported_producer():
             backend="flydsl",
             gpu="mi355x",
         )
+
+
+def test_producers_have_independent_candidates_top1_and_champions(
+    tmp_path,
+    monkeypatch,
+):
+    store = _use_in_memory_kb_store(monkeypatch)
+    spec, _driver = _spec(tmp_path)
+    config = _remote_config(tmp_path)
+    flydsl_identity = _resolved_identity(
+        spec,
+        config,
+        producer="flydsl",
+        backend="flydsl",
+    )
+    forge_loop_identity = _resolved_identity(
+        spec,
+        config,
+        producer="forge-loop",
+        backend="flydsl",
+    )
+    flydsl = KernelRecipeKB.open_identity(flydsl_identity, config)
+    forge_loop = KernelRecipeKB.open_identity(forge_loop_identity, config)
+
+    flydsl.write_candidate({"owner": "flydsl", "rank": 2}, speedup=1.5)
+    flydsl_best = flydsl.write_candidate({"owner": "flydsl", "rank": 1}, speedup=2.0)
+    forge_loop.write_candidate({"owner": "forge-loop", "rank": 2}, speedup=3.0)
+    forge_loop_best = forge_loop.write_candidate({"owner": "forge-loop", "rank": 1}, speedup=4.0)
+
+    assert flydsl.canonical_id != forge_loop.canonical_id
+    assert flydsl.canonical_id == SOFTMAX_IDENTITY
+    assert forge_loop.canonical_id == (f"kernel:forge-loop:softmax:vllm:{VLLM_VERSION}:flydsl:mi355x")
+    flydsl_bundles = flydsl.read_top_n(tmp_path / "flydsl-priors", limit=2)
+    forge_bundles = forge_loop.read_top_n(tmp_path / "forge-priors", limit=2)
+    assert [item.value["owner"] for item in flydsl_bundles] == [
+        "flydsl",
+        "flydsl",
+    ]
+    assert [item.value["owner"] for item in forge_bundles] == [
+        "forge-loop",
+        "forge-loop",
+    ]
+    assert all(bundle.bundle_dir.parent.name == "flydsl-priors" for bundle in flydsl_bundles)
+    assert all(bundle.bundle_dir.parent.name == "forge-priors" for bundle in forge_bundles)
+    assert {json.loads(bundle.recipe_path.read_text(encoding="utf-8"))["producer"] for bundle in flydsl_bundles} == {
+        "flydsl"
+    }
+    assert {json.loads(bundle.recipe_path.read_text(encoding="utf-8"))["producer"] for bundle in forge_bundles} == {
+        "forge-loop"
+    }
+    assert flydsl.read_top_n(tmp_path / "flydsl-best", limit=1)[0].value == {
+        "owner": "flydsl",
+        "rank": 1,
+    }
+    assert forge_loop.read_top_n(tmp_path / "forge-best", limit=1)[0].value == {
+        "owner": "forge-loop",
+        "rank": 1,
+    }
+    assert store.champions[flydsl.canonical_id]["session_id"] == flydsl_best["session_id"]
+    assert store.champions[forge_loop.canonical_id]["session_id"] == forge_loop_best["session_id"]
+    assert store.knowledge[(forge_loop.canonical_id, forge_loop_best["session_id"])]["producer"] == "forge-loop"
+
+
+def test_a_file_list_becomes_artifacts_named_after_the_files(tmp_path, monkeypatch):
+    kb, store, spec = _kb(tmp_path, monkeypatch)
+    artifact = b"line1\r\nline2\r\n\xff"
+    Path(spec.flydsl_kernel).write_bytes(artifact)
+
+    outcome = kb.write_candidate({"metric": {}}, files=[spec.flydsl_kernel], speedup=1.5)
+
+    assert outcome["files"] == ["kernel.py"]
+    stored = store.files[(SOFTMAX_IDENTITY, outcome["session_id"])]
+    assert stored["kernel.py"] == artifact
 
 
 def test_a_mapping_names_the_artifacts_when_the_names_matter(tmp_path, monkeypatch):
@@ -248,6 +360,18 @@ def test_stage_revalidates_mapping_paths_without_overwriting_canary(tmp_path, mo
         kb._stage({rel_path: Path(spec.flydsl_kernel)}, staging)
 
     assert canary.read_bytes() == b"canary"
+
+
+def test_the_agent_reads_back_the_best_port_recorded_for_its_identity(
+    tmp_path,
+    monkeypatch,
+):
+    kb, _store, _spec_ = _kb(tmp_path, monkeypatch)
+    kb.write_candidate({"tag": "slow"}, speedup=1.2)
+    kb.write_candidate({"tag": "fast"}, speedup=3.0)
+
+    assert kb.read_top_n(tmp_path / "best", limit=1)[0].value == {"tag": "fast"}
+    assert [prior.value["tag"] for prior in kb.read_top_n(tmp_path / "top")] == ["fast", "slow"]
 
 
 def test_top_n_materializes_isolated_complete_bundles_and_only_downloads_limit(
@@ -428,6 +552,16 @@ def test_the_champion_pointer_only_moves_for_a_port_that_beats_the_incumbent(
     assert store.champions[SOFTMAX_IDENTITY]["value"] == 2.5
 
 
+def test_recording_the_same_port_twice_updates_one_candidate(tmp_path, monkeypatch):
+    kb, store, spec = _kb(tmp_path, monkeypatch)
+
+    first = kb.write_candidate({"tag": "same"}, files=[spec.flydsl_kernel], speedup=2.0)
+    second = kb.write_candidate({"tag": "same"}, files=[spec.flydsl_kernel], speedup=2.0)
+
+    assert first["session_id"] == second["session_id"]
+    assert len(store.knowledge) == 1
+
+
 def test_a_different_gpu_is_a_different_identity(tmp_path, monkeypatch):
     kb, _store, spec = _kb(tmp_path, monkeypatch)
     other_config = _remote_config(tmp_path)
@@ -444,11 +578,7 @@ def test_records_survive_on_the_local_backend_too(tmp_path):
     spec, _driver = _spec(tmp_path)
     artifact = b"line1\r\nline2\r\n\xff"
     Path(spec.flydsl_kernel).write_bytes(artifact)
-    knowledge = KnowledgeConfig.from_env(
-        {},
-        mode="local",
-        local_root=tmp_path / "local-knowledge",
-    )
+    knowledge = KnowledgeConfig.from_env({"KNOWLEDGE_LOCAL_ROOT": str(tmp_path / "local-knowledge")}, mode="local")
     assert knowledge.mode is KnowledgeStoreMode.LOCAL
     config = Config.from_env(
         workspace=spec.workspace,
@@ -478,11 +608,7 @@ def test_records_survive_on_the_local_backend_too(tmp_path):
 
 def test_local_materialization_rejects_symlink_artifacts(tmp_path):
     spec, _driver = _spec(tmp_path)
-    knowledge = KnowledgeConfig.from_env(
-        {},
-        mode="local",
-        local_root=tmp_path / "local-knowledge",
-    )
+    knowledge = KnowledgeConfig.from_env({"KNOWLEDGE_LOCAL_ROOT": str(tmp_path / "local-knowledge")}, mode="local")
     config = Config.from_env(
         workspace=spec.workspace,
         gpu_target="gfx950",

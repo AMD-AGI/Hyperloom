@@ -6,10 +6,12 @@
 from __future__ import annotations
 
 import logging
-import os
 from pathlib import Path
 from typing import Any
 
+from inference_suite.contracts import DEFAULT_MAX_TOKENS_CAP
+
+from hyperloom.inference_optimizer.framework_registry import session_framework
 from ..actions.executors._accuracy_gate import (
     ACCURACY_DEFINITION_DIGEST_KEY,
     EVAL_DEFINITION_DIGEST_KEY,
@@ -20,31 +22,26 @@ from ..actions.executors._accuracy_gate import (
     resolve_served_context,
     served_context_hosts_eval,
 )
+from ..actions.executors.serving._server_argv import config_point
 from ._integrate_outcomes import _applyback_verdict_pending
 from ._integrate_rebaseline import _IntegrateRebaseline
 
 log = logging.getLogger(__name__)
 
 
-# Mirrors the completion ceiling the inferencex eval shim installs; kept in sync
-# so the feasibility check reasons about the budget the eval will really ask for.
-_EVAL_DEFAULT_MAX_TOKENS = 4096
-
-
-def _eval_generation_budget() -> int:
+def _eval_generation_budget(materialized_config: str) -> int:
     """Completion tokens the eval harness reserves per sample.
 
-    Mirrors the clamp installed by the inferencex shim: ``HYPERLOOM_EVAL_MAX_TOKENS`` when it parses as a
-    positive integer, else the shim's own default.
+    Read where the eval reads it: the launched point's ``HYPERLOOM_EVAL_MAX_TOKENS``, else the eval's default cap.
     """
-    raw = (os.environ.get("HYPERLOOM_EVAL_MAX_TOKENS") or "").strip()
-    if not raw:
-        return _EVAL_DEFAULT_MAX_TOKENS
-    try:
-        value = int(raw)
-    except (TypeError, ValueError):
-        return _EVAL_DEFAULT_MAX_TOKENS
-    return value if value >= 0 else _EVAL_DEFAULT_MAX_TOKENS
+    raw = config_point(materialized_config).envs.get("HYPERLOOM_EVAL_MAX_TOKENS") if materialized_config else None
+    text = str(raw or "").strip()
+    return int(text) if text.isdigit() else DEFAULT_MAX_TOKENS_CAP
+
+
+def _launched_max_model_len(materialized_config: str) -> Any:
+    """The ``MAX_MODEL_LEN`` the launched point names, 0 when it names none."""
+    return config_point(materialized_config).envs.get("MAX_MODEL_LEN", 0) if materialized_config else 0
 
 
 def _integrate_eval_score(bench_result: dict[str, Any], workspace: Path) -> dict[str, Any]:
@@ -58,7 +55,7 @@ def _integrate_eval_score(bench_result: dict[str, Any], workspace: Path) -> dict
     }
     if attached["accuracy"] is not None:
         return attached
-    eval_out = parse_eval_results(workspace, framework=os.environ.get("FRAMEWORK") or None)
+    eval_out = parse_eval_results(workspace, framework=session_framework())
     parsed = eval_out.get("accuracy")
     if not isinstance(parsed, (int, float)):
         return attached
@@ -111,9 +108,9 @@ def grade_integrate_accuracy(
         fits, why = served_context_hosts_eval(
             served_max_model_len=resolve_served_context(
                 server_args=server_args,
-                env_max_model_len=os.environ.get("MAX_MODEL_LEN", 0),
+                env_max_model_len=_launched_max_model_len(str(bench_result.get("materialized_config") or "")),
             ),
-            eval_max_tokens=_eval_generation_budget(),
+            eval_max_tokens=_eval_generation_budget(str(bench_result.get("materialized_config") or "")),
         )
         if not fits:
             infeasible = True

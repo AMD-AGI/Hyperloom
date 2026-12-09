@@ -240,12 +240,10 @@ has covered the gap yet.
 
 **Where a grid comes from.** `=== Untested proposals (current cycle) ===`
 carries the executable proposals this cycle that no explore round has benched
-or has in its grid: predictor rows (`provenance: primatune`) first when a predictor is
-configured, then specialist proposals, most recent round first. Once no explore is
+or has in its grid: specialist proposals, most recent round first. Once no explore is
 queued or running, the Coordinator benches its head automatically (4 variants at
 a time), so dispatch an `explore` only for variants **not already in this
-queue** — except predictor rows, which that block asks you to copy into your
-own grid verbatim, keeping each row's name, fields and `provenance: primatune`.
+queue**.
 A proposal that a queued or running grid already holds is listed by name only;
 do not copy it again.
 Target **4 variants per grid, hard maximum 6**: they run serially on one

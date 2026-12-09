@@ -68,6 +68,7 @@ from hyperloom.orchestrator.knowledge.remote_recipe.models import (
     RemoteRecipeValidationError,
 )
 from hyperloom.orchestrator.knowledge.remote_recipe.values import knowledge_to_warm_recipe
+from hyperloom_common.kb_store import FRAMEWORK_VERSION_LABEL, labels_of
 from hyperloom_multibranch.contracts.blackboard.peers import IntentLayer
 from hyperloom_multibranch.contracts.blackboard.records import REPLAY_TOOL, SessionProfile, WarmReplay
 from hyperloom_multibranch.blackboard.changes import same_recipe
@@ -98,20 +99,6 @@ PATCH_REFERENCE = "patch"
 IMAGE_CHARS = 19
 #: How much of a blob's sha256 or an upstream commit a lead's line shows.
 SHORT_REF = 12
-MODEL_LABEL = "model"
-MODEL_TYPE_LABEL = "model_type"
-#: The one label a lead may differ in and still be read: a recipe measured on another framework release.
-FRAMEWORK_VERSION_LABEL = "framework_version"
-#: The KB labels of a recipe identity, in the order :func:`recipe_canonical_id` writes their slugs after the scheme.
-IDENTITY_LABELS = (
-    MODEL_LABEL,
-    "hardware",
-    "framework_name",
-    MODEL_TYPE_LABEL,
-    "architectures",
-    FRAMEWORK_VERSION_LABEL,
-    "precision",
-)
 _UNSAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
 _REPLAY_ERRORS = (KBStoreError, RemoteRecipeValidationError, RecipeError, BlobError, OSError, ValueError)
 _Read = TypeVar("_Read")
@@ -435,16 +422,6 @@ class WarmLead:
         return f"- {self.describe()}"
 
 
-def labels_of(canonical_id: str) -> dict[str, str]:
-    """The KB labels of ``canonical_id``: the slug of each serving dimension, as :func:`recipe_canonical_id` writes
-    them after its scheme. Raises ``ValueError`` when the id does not hold one slug per dimension."""
-
-    _, *slugs = canonical_id.split(":")
-    if len(slugs) != len(IDENTITY_LABELS):
-        raise ValueError(f"{canonical_id!r} does not hold one slug for each of {', '.join(IDENTITY_LABELS)}")
-    return dict(zip(IDENTITY_LABELS, slugs))
-
-
 def identity_labels(profile: SessionProfile) -> dict[str, str]:
     """The session's seven serving dimensions, as the KB labels them; ``ValueError`` as :func:`labels_of` raises it."""
 
@@ -680,15 +657,11 @@ def delta_layer(delta: RecipeDelta) -> IntentLayer:
 
 
 __all__ = [
-    "FRAMEWORK_VERSION_LABEL",
     "HEAD_FLAGS",
-    "IDENTITY_LABELS",
     "IMAGE_CHARS",
     "KB_RETRY_SECONDS",
     "LAUNCH_ONLY_REASON",
     "MAX_CANDIDATES",
-    "MODEL_LABEL",
-    "MODEL_TYPE_LABEL",
     "PATCH_REFERENCE",
     "REPLAY_LEADS",
     "SHORT_REF",
@@ -704,7 +677,6 @@ __all__ = [
     "candidates",
     "delta_layer",
     "identity_labels",
-    "labels_of",
     "lead_of",
     "replay",
     "replay_leads",

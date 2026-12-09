@@ -30,8 +30,8 @@ def publish_card(monkeypatch, card: GpuCard) -> GpuCard:
 
 @pytest.fixture(autouse=True)
 def _isolate_session_layout_env(monkeypatch, tmp_path_factory):
-    """Isolate a test from the host: no session-dir pin, single-node, no session card, no live GPU power sampling, and
-    a sandbox aiter.
+    """Isolate a test from the host: no session-dir pin, no session card, no live GPU power sampling, and a sandbox
+    aiter.
 
     Sampling follows ``amd-smi``, so on a GPU host every watchdog-driven test would otherwise query the real cards.
     Tests of the sampler turn it back on themselves.
@@ -43,9 +43,6 @@ def _isolate_session_layout_env(monkeypatch, tmp_path_factory):
     monkeypatch.delenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", raising=False)
     monkeypatch.delenv(SESSION_CARD_ENV, raising=False)
     monkeypatch.setenv("HYPERLOOM_GPU_POWER_SAMPLING", "0")
-    mn_state_sentinel = tmp_path_factory.mktemp("mn_state") / "missing_state.json"
-    monkeypatch.setenv("MULTI_NODE_STATE_FILE", str(mn_state_sentinel))
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_NODES", raising=False)
 
     aiter_sandbox = tmp_path_factory.mktemp("aiter_sandbox")
     (aiter_sandbox / "aiter" / "jit").mkdir(parents=True)
@@ -103,7 +100,8 @@ def _isolate_agent_isolation(monkeypatch) -> None:
 
 
 def _isolate_framework_trees(monkeypatch) -> None:
-    """Leave a test no host framework checkout to stash, reset or seal unless it names one itself.
+    """Leave a test no host framework checkout to stash, reset or seal unless it names one itself, in an SGLang
+    session (``FRAMEWORK``) unless it names another.
 
     The CLI writes ``FRAMEWORK`` and ``FRAMEWORK_REPO_PATH`` into ``os.environ``, so one CLI test
     would otherwise point every later test at the host's live tree.
@@ -111,8 +109,9 @@ def _isolate_framework_trees(monkeypatch) -> None:
     from hyperloom.orchestrator.kernel import campaign_baseline
 
     monkeypatch.setattr(campaign_baseline, "head_import_roots", lambda _framework: ())
-    for name in ("FRAMEWORK", "FRAMEWORK_REPO_PATH", "INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS"):
+    for name in ("FRAMEWORK_REPO_PATH", "INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS"):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("FRAMEWORK", "sglang")
 
 
 class NoLaunchBackendInstalled(BaseException):

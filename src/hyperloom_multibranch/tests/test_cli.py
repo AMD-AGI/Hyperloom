@@ -30,6 +30,7 @@ import json
 import logging
 import os
 import re
+import shlex
 import stat
 import subprocess
 import sys
@@ -49,8 +50,11 @@ from hyperloom_common import bwrap as bwrap_module
 from hyperloom_common import gpu_card
 from hyperloom_common.gpu_card import SESSION_CARD_ENV
 from hyperloom_common.bwrap import BwrapProbe
+from hyperloom_common.kb_store import KBStoreClient
+from hyperloom_common.kb_store_local import LocalKBStore
 from hyperloom_common.shared_storage import current_umask
-from hyperloom.common import agent_isolation, codex_session, visible_devices
+from hyperloom.common import agent_isolation, codex_session
+from hyperloom_common import visible_devices
 from hyperloom.common.env_safety import RunAs
 from hyperloom_common.llm import llm_config
 from hyperloom_common.llm.llm_config import (
@@ -65,13 +69,17 @@ from hyperloom_common.llm.llm_config import (
 from hyperloom.common.owner_scope import local_owner_scope
 from hyperloom.common.perf_metric import GRADED_INTVTY_P50, GRADED_OUTPUT, TOTAL_TOKEN_THROUGHPUT
 from hyperloom.hosted.campaign import CampaignSpec, parse_campaign
+from hyperloom.hosted.host_info import take_host_info
 from hyperloom.hosted.tests.test_campaign import MINIMAL
 from hyperloom.common.outside_facts.rule_pack import rule_pack_identity
+from hyperloom.contracts.recipe import Recipe
 from hyperloom.measure import compile as compile_module
-from hyperloom.measure import points
+from hyperloom.measure import points, stack_identity
 from hyperloom.measure.compile import PackageBase
+from hyperloom.measure.pins import ActiveImage, PinnedImage
 from hyperloom.measure.points import PointError
 from hyperloom.measure.runner.cache_build import CacheBuildError
+from hyperloom.measure.stack_identity import StackIdentity
 from hyperloom.orchestrator.state.base_launch import frozen_base
 from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom_multibranch import cli
@@ -105,7 +113,9 @@ from hyperloom_multibranch.scheduling.prelude import BASELINE_ESTABLISHED
 from hyperloom_multibranch.scheduling import review
 from hyperloom_multibranch.scheduling.layout import REVIEW_DIR, SessionLayout, create_session
 from hyperloom_multibranch.scheduling import lifecycle
-from hyperloom_multibranch.scheduling.resumption import PersistedRun, ResumeRefused, persisted_run
+from hyperloom_multibranch.scheduling import resumption
+from hyperloom_multibranch.scheduling.resumption import PersistedRun, ResumeDeadline, ResumeRefused, persisted_run
+from hyperloom_multibranch.scheduling.session_image import record_stack
 from hyperloom_multibranch.scheduling.session_types import COMPLETED_REASONS, SessionOutcome
 from hyperloom_multibranch.rulegate.agentx import AgentXObjective
 from hyperloom_multibranch.rulegate.critic import CRITIC_MAX_TOKENS, CRITIC_TIMEOUT_SECONDS
@@ -131,7 +141,10 @@ from hyperloom_multibranch.scheduling.settings import (
     Workload,
 )
 from hyperloom_multibranch.scheduling.session_base import freeze_session_base
-from hyperloom_multibranch.scheduling.session_environment import hosted_runner_cache, require_writable_storage
+from hyperloom_multibranch.scheduling.session_environment import (
+    hosted_runner_cache,
+    require_writable_storage,
+)
 from hyperloom_multibranch.scheduling.stops import SessionStopReason
 from hyperloom_multibranch.scheduling import specialist_reach
 from hyperloom_multibranch.scheduling.specialist_reach import ProbeResult
@@ -1011,10 +1024,11 @@ def test_a_benchmark_yaml_the_operator_names_exits_two(
 
 @pytest.fixture
 def ready_environment(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
-    """No Experience KB, no Recipe KB, the launcher's image named, the InferenceX client staged in the application's
-    tool cache, a model the price sheet lists, a writable RSI archive outside the test's workspace, the framework's
-    package installed in the image, the workloads' checkpoints under ``HL_MODEL_BASE``, and eight MI355Xs on this
-    machine, whose card the session publishes and leaves unpublished afterwards."""
+    """No Experience KB, no KB Store, so a local Recipe KB outside the test's workspace, the launcher's image named, the
+    InferenceX client staged in the application's tool cache, a model the price sheet lists, a writable RSI archive
+    outside the test's workspace, the framework's package installed in the image, the workloads' checkpoints under
+    ``HL_MODEL_BASE``, and eight MI355Xs on this machine, whose card the session publishes and leaves unpublished
+    afterwards."""
 
     monkeypatch.setattr(gpu_card, "read_cards", lambda: [MI355X_CARD] * 8)
     monkeypatch.setenv(SESSION_CARD_ENV, "")
@@ -1025,6 +1039,7 @@ def ready_environment(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.
     verified_tool_cache(tmp_path_factory.mktemp("inference-suite-tools"), monkeypatch)
     monkeypatch.delenv("KB_STORE_URL", raising=False)
     monkeypatch.delenv("KB_STORE_TOKEN", raising=False)
+    monkeypatch.setenv("KNOWLEDGE_LOCAL_ROOT", str(tmp_path_factory.mktemp("knowledge")))
     monkeypatch.setenv("CLAUDE_MODEL", DEFAULT_CLAUDE_MODEL)
     monkeypatch.setenv(ARCHIVE_ENV, str(tmp_path_factory.mktemp("rsi-archive")))
     installed = PackageBase("vllm", tmp_path_factory.mktemp("site-packages") / "vllm", "vllm", "0.0.0")
@@ -1057,7 +1072,7 @@ def agent_cli(agent_binaries: None, monkeypatch: pytest.MonkeyPatch) -> list[Run
         settings: RunSettings,
         peer_factory: PeerFactory,
         services: object,
-        report_root: object = None,
+        announce: object = None,
         grant: GrantEnd | None = None,
     ) -> int:
         runs.append(settings)
@@ -1066,11 +1081,11 @@ def agent_cli(agent_binaries: None, monkeypatch: pytest.MonkeyPatch) -> list[Run
 
     def final_only(
         persisted: PersistedRun,
-        peer_factory: PeerFactory,
-        services: object,
+        ready: cli.ReadySession,
         *,
         restart: bool = False,
         grant: GrantEnd | None = None,
+        announce: object = None,
     ) -> int:
         runs.append(persisted.settings)
         FINISHED_AS_RESTART.append(restart)
@@ -1078,19 +1093,21 @@ def agent_cli(agent_binaries: None, monkeypatch: pytest.MonkeyPatch) -> list[Run
 
     def resume(
         persisted: PersistedRun,
-        peer_factory: PeerFactory,
-        services: object,
-        until: float,
+        ready: cli.ReadySession,
+        until: ResumeDeadline,
         grant: GrantEnd | None,
+        announce: object = None,
     ) -> int:
         runs.append(persisted.settings)
-        RESUMED_TO.append(until)
+        RESUMED_TO.append(until.until)
+        EXTENDED_SECONDS.append(until.extended_seconds)
         EXPLORE_CAPS.append(None if grant is None else grant.explore_cap)
         return 0
 
     EXPLORE_CAPS.clear()
     FINISHED_AS_RESTART.clear()
     RESUMED_TO.clear()
+    EXTENDED_SECONDS.clear()
     monkeypatch.setattr(cli, "run_session", run_session)
     monkeypatch.setattr(cli, "final_only", final_only)
     monkeypatch.setattr(cli, "resume", resume)
@@ -1103,6 +1120,8 @@ EXPLORE_CAPS: list[ExploreCap | None] = []
 FINISHED_AS_RESTART: list[bool] = []
 #: The deadline of each resume :func:`agent_cli` noted.
 RESUMED_TO: list[float] = []
+#: The seconds ``--extend-hours`` gave each resume :func:`agent_cli` noted.
+EXTENDED_SECONDS: list[float] = []
 
 
 @pytest.mark.usefixtures("ready_environment")
@@ -1224,7 +1243,7 @@ def test_a_canonical_measurement_that_cannot_be_taken_fails_like_the_other_start
         captured.err
         == f"{cli_options.PROG}: cannot run a session, the canonical measurement cannot be taken: {refusal}\n"
     )
-    session_dir = Path(captured.out.strip())
+    session_dir = Path(captured.out.splitlines()[0])
     assert session_dir.is_dir() and tmp_path in session_dir.parents
 
 
@@ -1244,27 +1263,88 @@ def test_a_tool_cache_without_the_staged_client_fails_loudly_before_creating_any
     assert not (tmp_path / "workspace").exists()
 
 
-@pytest.mark.usefixtures("ready_environment", "agent_cli")
-def test_an_unnamed_image_fails_loudly_before_creating_anything(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+#: The software stack of this machine, which a session whose launcher names no image runs on.
+STACK = StackIdentity("vllm", "0.9.0", {"python": "3.12.3", "vllm.version": "0.9.0", "vllm.record": "a" * 64})
+
+
+@pytest.fixture
+def unnamed_image(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The launcher names no image, and this machine's software stack is :data:`STACK`."""
+
     for name in IMAGE_VARS:
         monkeypatch.delenv(name)
+    monkeypatch.setattr(stack_identity, "stack_identity", lambda framework: STACK)
 
-    assert cli.main(["run", *WORKLOAD_ARGS]) == cli.EXIT_FAILED
+
+@pytest.mark.usefixtures("ready_environment", "agent_binaries", "unnamed_image")
+def test_a_local_run_whose_launcher_names_no_image_runs_on_the_stack_and_records_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO)
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path / "workspace"))
+    hosts: list[object] = []
+
+    def run_session(
+        settings: RunSettings, peer_factory: PeerFactory, services: object, announce: Callable, *_: object
+    ) -> int:
+        announce(SessionLayout(tmp_path / "MB-session"), settings.workload)
+        hosts.append(peer_factory.args[0])  # type: ignore[attr-defined]
+        return 0
+
+    monkeypatch.setattr(cli, "run_session", run_session)
+
+    assert cli.main(["run", *WORKLOAD_ARGS]) == 0
+
+    on_stack = ActiveImage(STACK.ref, STACK.digest)
+    assert [host.image for host in hosts] == [on_stack]  # type: ignore[attr-defined]
+    assert {name: os.environ[name] for name in IMAGE_VARS} == on_stack.env(), "every later reader reads the stack"
+    assert f"the session runs on the stack image {STACK.ref}@{STACK.digest}" in caplog.text
+    recorded = json.loads(SessionLayout(tmp_path / "MB-session").stack_identity.read_text())
+    assert recorded == {"ref": STACK.ref, "digest": STACK.digest, "facts": dict(STACK.facts)}
+
+
+@pytest.mark.usefixtures("ready_environment", "unnamed_image")
+def test_a_hosted_run_whose_launcher_names_no_image_fails_loudly_before_creating_anything(
+    handed: Started, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli.main(["run", *WORKLOAD_ARGS, "--measurement", "hosted"]) == cli.EXIT_FAILED
 
     captured = capsys.readouterr()
     assert "measurement image cannot be pinned" in captured.err and all(name in captured.err for name in IMAGE_VARS)
-    assert captured.out == ""
-    assert not any(tmp_path.iterdir())
+    assert captured.out == "" and not handed.sessions
+    assert not (tmp_path / "workspace").exists()
+
+
+@pytest.mark.parametrize("command", [["run", "--resume"], ["final-only"], ["conc-sweep"]], ids=lambda c: c[-1])
+@pytest.mark.usefixtures("ready_environment", "unnamed_image")
+def test_a_session_taken_up_on_another_stack_than_its_root_is_refused_before_it_tests_anything(
+    command: list[str],
+    agent_cli: list[RunSettings],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    swept: list[SessionLayout] = []
+    monkeypatch.setattr(cli, "conc_sweep", lambda layout, *_: swept.append(layout) or 0)
+    earlier = StackIdentity("vllm", "0.9.0", {**STACK.facts, "vllm.record": "b" * 64})
+    layout = _ended_before_final(tmp_path / "session")
+    _killed(layout, ANOTHER_POD)
+    _write(layout.root_recipe, Recipe(earlier.digest).to_document())
+    record_stack(layout, PinnedImage(ActiveImage(earlier.ref, earlier.digest), earlier))
+
+    assert cli.main([*command, str(layout.root)]) == cli.EXIT_FAILED
+
+    err = " ".join(capsys.readouterr().err.split())
+    assert f"rooted on the image {earlier.digest} and this machine runs {STACK.ref}@{STACK.digest}" in err
+    assert "the stack facts that changed: vllm.record" in err
+    assert agent_cli == [] and swept == []
 
 
 def _codex_specialists(monkeypatch: pytest.MonkeyPatch, model: str) -> None:
     """Credential only the OpenAI side, so every agent of the session runs Codex on ``model``; its SDK counts as
     installed."""
 
-    for name in (*ANTHROPIC_CREDENTIAL_ENV_ORDER, "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"):
+    for name in (*ANTHROPIC_CREDENTIAL_ENV_ORDER, "CLAUDE_CODE_USE_BEDROCK"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("OPENAI_API_KEY", "dummy")
     monkeypatch.setenv("OPENAI_BASE_URL", "https://gateway.invalid/v1")
@@ -1538,6 +1618,106 @@ def test_a_half_configured_recipe_kb_fails_loudly_before_creating_anything(
 
 
 @pytest.mark.usefixtures("ready_environment", "agent_cli")
+def test_without_the_kb_store_the_recipe_kb_is_the_local_one_under_the_local_knowledge_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace, named = tmp_path / "workspace", tmp_path / "named"
+    workspace.mkdir()
+    monkeypatch.setenv("USER_DATA_PATH", str(workspace))
+    monkeypatch.delenv("KNOWLEDGE_LOCAL_ROOT")
+    default = cli.ready_session(None, lambda workload: None).services.recipe_kb
+    monkeypatch.setenv("KNOWLEDGE_LOCAL_ROOT", str(named))
+    chosen = cli.ready_session(None, lambda workload: None).services.recipe_kb
+    monkeypatch.setenv("KB_STORE_URL", "http://127.0.0.1:9/kb-store")
+    monkeypatch.setenv("KB_STORE_TOKEN", "dummy-token")
+    configured = cli.ready_session(None, lambda workload: None).services.recipe_kb
+
+    assert default is not None and isinstance(default.store, LocalKBStore)
+    assert chosen is not None and isinstance(chosen.store, LocalKBStore)
+    assert (default.store.root, chosen.store.root) == (workspace / "knowledge" / "multibranch", named / "multibranch")
+    assert configured is not None and isinstance(configured.store, KBStoreClient)
+    assert default.store.root.is_dir() and chosen.store.root.is_dir(), "made when missing, then probed"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["run", *WORKLOAD_ARGS, "--degraded-kb"],
+        ["run", *WORKLOAD_ARGS, "--measurement", "hosted", "--degraded-kb"],
+        ["run", "--resume", "{session}", "--degraded-kb"],
+        ["final-only", "{session}", "--degraded-kb"],
+        ["conc-sweep", "{session}"],
+    ],
+    ids=["run", "run --measurement hosted", "run --resume", "final-only", "conc-sweep without the flag"],
+)
+@pytest.mark.parametrize("environment", ["a half-configured KB Store", "a local knowledge root that cannot be made"])
+@pytest.mark.usefixtures("ready_environment", "agent_cli")
+def test_degraded_kb_and_a_conc_sweep_run_with_no_recipe_kb_whatever_the_environment_names(
+    command: list[str],
+    environment: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    request: pytest.FixtureRequest,
+) -> None:
+    session = _ended_before_final(tmp_path / "MB-20300102T030405Z-0123abcd").root if "{session}" in command else None
+    if "hosted" in command:
+        request.getfixturevalue("handed")
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+    if environment == "a half-configured KB Store":
+        monkeypatch.setenv("KB_STORE_URL", "http://127.0.0.1:9/kb-store")
+    else:
+        (tmp_path / "blocker").write_text("")
+        monkeypatch.setenv("KNOWLEDGE_LOCAL_ROOT", str(tmp_path / "blocker" / "knowledge"))
+    chosen: list[object] = []
+
+    async def sweep_closed(*_: object) -> dict[str, str]:
+        return {"status": "succeeded"}
+
+    monkeypatch.setattr(cli, "session_services", chosen.append)
+    monkeypatch.setattr(cli, "load_peers", lambda workload: None)
+    monkeypatch.setattr(cli, "require_specialist_reach", lambda branches: None)
+    monkeypatch.setattr(cli, "sweep_closed", sweep_closed)
+    caplog.set_level(logging.INFO, logger=cli.__name__)
+
+    assert cli.main([arg.format(session=session) for arg in command]) == 0
+
+    assert chosen == [None]
+    assert ("Recipe KB: disabled (--degraded-kb)" in caplog.text) == ("--degraded-kb" in command)
+
+
+@pytest.mark.usefixtures("ready_environment", "agent_cli")
+@pytest.mark.parametrize("blocked", ["a file in the path", "a read-only parent"])
+def test_a_local_recipe_kb_that_cannot_be_made_fails_naming_the_variable_and_the_cause_before_anything_is_created(
+    blocked: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    workspace, blocker = tmp_path / "workspace", tmp_path / "blocker"
+    workspace.mkdir()
+    if blocked == "a file in the path":
+        blocker.write_text("")
+        cause = "not a directory"
+    else:
+        if os.geteuid() == 0:
+            pytest.skip("root writes through a read-only mode")
+        blocker.mkdir()
+        blocker.chmod(0o555)
+        cause = "Permission denied"
+    monkeypatch.setenv("USER_DATA_PATH", str(workspace))
+    monkeypatch.setenv("KNOWLEDGE_LOCAL_ROOT", str(blocker / "knowledge"))
+
+    try:
+        assert cli.main(["run", *WORKLOAD_ARGS]) == cli.EXIT_FAILED
+    finally:
+        if blocker.is_dir():
+            blocker.chmod(0o755)
+
+    captured = capsys.readouterr()
+    assert f"KNOWLEDGE_LOCAL_ROOT {blocker / 'knowledge' / 'multibranch'} cannot be made" in captured.err
+    assert cause in captured.err and "Recipe KB" in captured.err
+    assert not any(workspace.iterdir())
+
+
+@pytest.mark.usefixtures("ready_environment", "agent_cli")
 def test_an_unset_rsi_archive_is_refused_naming_the_variable_before_anything_is_created(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -1591,7 +1771,7 @@ def _ended_before_final(root: Path, *, baseline: bool = True) -> SessionLayout:
     layout.reports.mkdir(parents=True)
     layout.prelude.mkdir(parents=True)
     _manifest(layout)
-    _write(layout.root_recipe, {"components": []})
+    _write(layout.root_recipe, Recipe(IMAGE[1]).to_document())
     if baseline:
         gate = LocalBlackboard(layout.blackboard, Writer(Role.GATE, "gate"))
         asyncio.run(gate.write_baseline(BaselineRecord("r0", {TOTAL_TOKEN_THROUGHPUT: 1.0}, {}, {}, ("t1",))))
@@ -1667,11 +1847,10 @@ def _killed(layout: SessionLayout, scope: str) -> None:
         (lambda layout: layout.manifest.unlink(), "is no multi-branch session that ran"),
         (_written_at_another_commit, ANOTHER_TREE),
         (lambda layout: layout.root_recipe.unlink(), "committed no root"),
-        (lambda layout: _killed(layout, local_owner_scope()), "is still running"),
         (lambda layout: _report(layout, final={"chosen": {"commit": "c9"}}), "already chose c9"),
         (lambda layout: _report(layout, stop_reason="prelude_baseline_failed"), "PRELUDE failed"),
     ],
-    ids=["no manifest", "another commit", "no root", "still running", "final ran", "prelude failed"],
+    ids=["no manifest", "another commit", "no root", "final ran", "prelude failed"],
 )
 @pytest.mark.usefixtures("ready_environment")
 def test_a_session_final_cannot_run_over_exits_two_and_changes_nothing(
@@ -1702,7 +1881,7 @@ def test_final_only_finishes_a_session_that_was_killed_before_it_could_close(
     _killed(layout, ANOTHER_POD)
     finished: list[PersistedRun] = []
 
-    def final_only(persisted: PersistedRun, peer_factory: PeerFactory, services: object) -> int:
+    def final_only(persisted: PersistedRun, ready: cli.ReadySession, **_: object) -> int:
         finished.append(persisted)
         return 1
 
@@ -1728,26 +1907,132 @@ def test_final_only_over_a_path_that_is_no_directory_exits_two(
     assert agent_cli == [] and not missing.exists()
 
 
-def test_a_final_only_holds_the_session_against_a_second_one_and_releases_it(
+def test_a_final_only_holds_the_session_against_a_second_run_and_releases_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     layout = _ended_before_final(tmp_path / "MB-20300102T030405Z-0123abcd")
     persisted = persisted_run(layout.root)
 
-    async def while_it_runs(
-        run: PersistedRun, peer_factory: object, services: object, leg: object, deadline_unix: float | None
-    ) -> int:
+    async def while_it_runs(run: PersistedRun, ready: cli.ReadySession, leg: object, deadline_unix: object) -> int:
         assert layout.final_only_lock.read_text(encoding="utf-8") == f"{os.getpid()}\n"
-        assert cli.final_only(run, peer_factory, services) == cli.EXIT_USAGE
-        assert cli.resume(run, peer_factory, services, 3600.0, None) == cli.EXIT_USAGE
+        before = _tree(layout.root)
+        assert cli.final_only(run, ready) == cli.EXIT_BUSY
+        assert cli.resume(run, ready, ResumeDeadline(3600.0), None) == cli.EXIT_BUSY
+        assert cli.conc_sweep(layout, run.settings, ready) == cli.EXIT_BUSY
+        assert _tree(layout.root) == before
         return 0
 
     monkeypatch.setattr(cli, "_run_leg", while_it_runs)
 
-    assert cli.final_only(persisted, None, None) == 0
+    assert cli.final_only(persisted, cli.ReadySession(None, None)) == 0  # type: ignore[arg-type]
 
-    assert str(layout.final_only_lock) in capsys.readouterr().err
+    captured = capsys.readouterr()
+    assert captured.err.count(str(layout.final_only_lock)) == 3
+    assert captured.out.count("HYPERLOOM_LAUNCH ") == 1, "a refused run announces nothing"
     assert not layout.final_only_lock.exists()
+
+
+@pytest.mark.parametrize("command", [["final-only"], ["run", "--resume"]], ids=["final-only", "run --resume"])
+@pytest.mark.usefixtures("ready_environment")
+def test_a_session_that_still_runs_is_busy_not_a_usage_error_and_changes_nothing(
+    command: list[str], agent_cli: list[RunSettings], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    layout = _ended_before_final(tmp_path / "MB-20300102T030405Z-0123abcd")
+    _killed(layout, local_owner_scope())
+    before = _tree(layout.root)
+
+    assert cli.main([*command, str(layout.root)]) == cli.EXIT_BUSY
+
+    captured = capsys.readouterr()
+    assert f"is still running as [{os.getpid()}]" in captured.err and "usage:" not in captured.err
+    assert captured.out == ""
+    assert agent_cli == [] and _tree(layout.root) == before
+
+
+def _launch_line(out: str) -> dict[str, str]:
+    """The keys of the one ``HYPERLOOM_LAUNCH`` line in ``out``, as a shell reads them."""
+
+    [line] = [line for line in out.splitlines() if line.startswith("HYPERLOOM_LAUNCH ")]
+    return dict(token.split("=", 1) for token in shlex.split(line)[1:])
+
+
+def _launch_info(layout: SessionLayout) -> dict[str, str]:
+    """What a run of this process over the session of :func:`_settings` in ``layout`` tells its launcher."""
+
+    return {
+        "event": "launch",
+        "pid": str(os.getpid()),
+        "session_dir": str(layout.root),
+        "session_id": layout.root.name,
+        "run_log": str(layout.scheduler_log),
+        "manifest": str(layout.root / "MB-manifest.json"),
+        "gpu_type": "mi300x",
+        "framework": "vllm",
+        "model": "/models/Llama-3-8B",
+    }
+
+
+@pytest.mark.usefixtures("ready_environment", "agent_binaries")
+def test_a_new_session_tells_its_launcher_which_process_serves_which_directory_before_anything_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+    info_file = tmp_path / "launcher" / "state" / "launch.json"
+    announced: list[str] = []
+
+    def no_peers(*args: object, **kwargs: object) -> object:
+        announced.append(capsys.readouterr().out)
+        raise PeersUnavailable("no peer was built")
+
+    monkeypatch.setattr(cli, "ready_session", lambda workload, load, **_: cli.ReadySession(None, None))
+    monkeypatch.setattr(cli, "require_specialist_reach", lambda branches: None)
+    monkeypatch.setattr(cli, "Session", no_peers)
+    handlers = list(logging.getLogger().handlers)
+
+    try:
+        assert cli.main(["run", *WORKLOAD_ARGS, "--launch-info-file", str(info_file)]) == cli.EXIT_FAILED
+    finally:
+        for handler in set(logging.getLogger().handlers) - set(handlers):
+            logging.getLogger().removeHandler(handler)
+
+    [out] = announced
+    [session_dir] = (tmp_path / "Llama-3-8B").iterdir()
+    assert out.splitlines()[0] == str(session_dir)
+    assert _launch_line(out) == _launch_info(SessionLayout(session_dir))
+    written = json.loads(info_file.read_text(encoding="utf-8"))
+    assert {key: str(value) for key, value in written.items()} == _launch_line(out)
+
+
+@pytest.mark.parametrize(
+    "command", [["final-only"], ["run", "--resume"], ["conc-sweep"]], ids=["final-only", "run --resume", "conc-sweep"]
+)
+@pytest.mark.usefixtures("ready_environment", "agent_binaries")
+def test_a_run_over_a_session_tells_its_launcher_once_it_holds_the_session(
+    command: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    layout = _ended_before_final(tmp_path / "MB-20300102T030405Z-0123abcd")
+    info_file = tmp_path / "launch.json"
+    held: list[bool] = []
+
+    async def run_leg(*_: object) -> int:
+        held.append(layout.final_only_lock.exists())
+        return 0
+
+    async def sweep_closed(*_: object) -> dict[str, str]:
+        held.append(layout.final_only_lock.exists())
+        return {"status": "succeeded"}
+
+    monkeypatch.setattr(cli, "ready_session", lambda workload, load, **_: cli.ReadySession(None, None))
+    monkeypatch.setattr(cli, "require_specialist_reach", lambda branches: None)
+    monkeypatch.setattr(cli, "_run_leg", run_leg)
+    monkeypatch.setattr(cli, "sweep_closed", sweep_closed)
+
+    assert cli.main([*command, str(layout.root), "--launch-info-file", str(info_file)]) == 0
+
+    out = capsys.readouterr().out
+    assert held == [True]
+    assert _launch_line(out) == _launch_info(layout)
+    assert json.loads(info_file.read_text(encoding="utf-8"))["pid"] == os.getpid()
 
 
 @pytest.mark.usefixtures("ready_environment")
@@ -1770,7 +2055,6 @@ def test_final_only_finishes_the_session_on_the_settings_its_manifest_holds(
     [
         (lambda layout: layout.manifest.unlink(), "is no multi-branch session that ran"),
         (_written_at_another_commit, ANOTHER_TREE),
-        (lambda layout: _killed(layout, local_owner_scope()), "is still running"),
         (lambda layout: _report(layout, final={"chosen": {"commit": "c9"}}), "already chose c9"),
         (lambda layout: _report(layout, stop_reason="prelude_baseline_failed"), "PRELUDE failed"),
         (lambda layout: _manifest(layout, settings=encode(replace(_settings(), stop_after_map=True))), "its map"),
@@ -1780,7 +2064,6 @@ def test_final_only_finishes_the_session_on_the_settings_its_manifest_holds(
     ids=[
         "no manifest",
         "another commit",
-        "still running",
         "final ran",
         "prelude failed",
         "stop after map",
@@ -1833,8 +2116,92 @@ def test_a_resume_takes_no_other_run_option(
         cli.main(["run", "--resume", str(layout.root), "--tp", "2", "--max-hours", "3"])
 
     assert exc.value.code == cli.EXIT_USAGE
-    assert "no other option; given: tp, max_hours" in capsys.readouterr().err
+    assert "no other option but --extend-hours, -v, --launch-info-file and --degraded-kb; given: tp, max_hours" in (
+        capsys.readouterr().err
+    )
+    beside = ["--tp", "2", "--launch-info-file", str(tmp_path / "launch.json"), "-v", "--extend-hours", "1"]
+    with pytest.raises(SystemExit):
+        cli.main(["run", "--resume", str(layout.root), *beside])
+    assert "; given: tp\n" in capsys.readouterr().err
     assert agent_cli == []
+
+
+@pytest.mark.parametrize(
+    ("argv", "error"),
+    [
+        (["--resume", "{session}", "--extend-hours", "0"], "expected a positive number of hours, got 0"),
+        (["--resume", "{session}", "--extend-hours", "-1"], "expected a positive number of hours, got -1"),
+        (["--resume", "{session}", "--extend-hours", "nan"], "expected a positive number of hours, got nan"),
+        ([*WORKLOAD_ARGS, "--extend-hours", "1"], "it is given beside --resume only"),
+    ],
+    ids=["zero", "negative", "not finite", "without --resume"],
+)
+@pytest.mark.usefixtures("ready_environment")
+def test_extend_hours_is_a_positive_number_of_hours_given_beside_resume(
+    argv: list[str], error: str, agent_cli: list[RunSettings], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    layout = _ended_before_final(tmp_path / "session")
+    before = _tree(layout.root)
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["run", *(arg.format(session=layout.root) for arg in argv)])
+
+    assert exc.value.code == cli.EXIT_USAGE
+    assert error in capsys.readouterr().err
+    assert agent_cli == [] and _tree(layout.root) == before
+
+
+@pytest.mark.usefixtures("ready_environment")
+def test_extend_hours_is_refused_for_a_session_with_no_time_limit(
+    agent_cli: list[RunSettings], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    layout = _ended_before_final(tmp_path / "session")
+    _manifest(layout, settings=encode(replace(_settings(), max_hours=0.0)))
+    before = _tree(layout.root)
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["run", "--resume", str(layout.root), "--extend-hours", "1"])
+
+    assert exc.value.code == cli.EXIT_USAGE
+    assert "has no time limit (--max-hours 0), so --extend-hours has nothing to extend" in capsys.readouterr().err
+    assert agent_cli == [] and _tree(layout.root) == before
+
+
+@pytest.mark.parametrize(
+    ("deadline", "extend", "warning"),
+    [
+        (3600.0, ["--extend-hours", "1.5"], None),
+        (30.0, [], "has no EXPLORE and goes straight to FINAL: give --extend-hours"),
+        (0.0, [], "ends at once as time_exhausted, with no EXPLORE and no FINAL: give --extend-hours"),
+    ],
+    ids=["extended", "left less than FINAL's reserve", "deadline passed"],
+)
+@pytest.mark.usefixtures("ready_environment")
+def test_a_resume_says_the_deadline_it_runs_up_to_and_warns_when_that_leaves_explore_no_time(
+    deadline: float,
+    extend: list[str],
+    warning: str | None,
+    agent_cli: list[RunSettings],
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    layout = _ended_before_final(tmp_path / "session")
+    _manifest(layout, deadline=deadline)
+
+    before = time.time()
+    with caplog.at_level(logging.INFO, logger=resumption.__name__):
+        assert cli.main(["run", "--resume", str(layout.root), *extend]) == 0
+
+    extended = 5400.0 if extend else 0.0
+    [until] = RESUMED_TO
+    assert deadline + extended + before <= until <= deadline + extended + time.time()
+    assert EXTENDED_SECONDS == [extended]
+    [summary, *warnings] = [record for record in caplog.records if record.name == resumption.__name__]
+    assert f"and {extended / 3600:.2f} h by --extend-hours, which leaves it {(deadline + extended) / 3600:.2f} h" in (
+        summary.getMessage()
+    )
+    assert [record.levelname for record in warnings] == ["WARNING"] * (warning is not None)
+    assert (warning or "") in "".join(record.getMessage() for record in warnings)
 
 
 def test_run_without_resume_still_requires_the_workload(capsys: pytest.CaptureFixture[str]) -> None:
@@ -1887,18 +2254,16 @@ def test_a_restart_leg_warns_its_conc_sweep_at_the_grants_tests_end(
     persisted = persisted_run(_ended_before_final(tmp_path / "session").root)
     ends: list[float | None] = []
 
-    async def run_leg(
-        run: PersistedRun, peer_factory: object, services: object, leg: object, deadline_unix: float | None
-    ) -> int:
+    async def run_leg(run: PersistedRun, ready: object, leg: object, deadline_unix: float | None) -> int:
         ends.append(deadline_unix)
         return 0
 
     monkeypatch.setattr(cli, "_run_leg", run_leg)
     grant = GrantEnd(at=10_000.0)
 
-    cli.final_only(persisted, None, None, restart=True, grant=grant)  # type: ignore[arg-type]
-    cli.resume(persisted, None, None, 3600.0, grant)  # type: ignore[arg-type]
-    cli.resume(persisted, None, None, 3600.0, None)  # type: ignore[arg-type]
+    cli.final_only(persisted, None, restart=True, grant=grant)  # type: ignore[arg-type]
+    cli.resume(persisted, None, ResumeDeadline(3600.0), grant)  # type: ignore[arg-type]
+    cli.resume(persisted, None, ResumeDeadline(3600.0), None)  # type: ignore[arg-type]
 
     assert ends == [grant.tests_end_by, grant.tests_end_by, None]
 
@@ -2071,10 +2436,10 @@ def _session_ending(stop_reason: str | None, returncode: int) -> Callable[..., i
     that reported ``stop_reason``, or without a CLOSE when it is ``None``."""
 
     def run_session(
-        settings: RunSettings, peer_factory: object, services: object, report_root: Callable, *_: object
+        settings: RunSettings, peer_factory: object, services: object, announce: Callable, *_: object
     ) -> int:
         layout = create_session(Path(os.environ["USER_DATA_PATH"]), settings.workload.model_basename, Clock())
-        report_root(layout.root)
+        announce(layout, settings.workload)
         if stop_reason is not None:
             _report(layout, stop_reason=stop_reason)
             return returncode
@@ -2476,7 +2841,7 @@ def test_a_spec_a_session_cannot_run_on_ends_the_run_for_good_naming_the_field_a
 
 @pytest.mark.usefixtures("ready_environment", "agent_cli")
 def test_a_hosted_session_that_ran_close_ends_the_run_for_good_with_its_stop_reason(
-    host: Host, monkeypatch: pytest.MonkeyPatch
+    host: Host, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr(cli, "run_session", _session_ending("time_exhausted", 0))
 
@@ -2485,6 +2850,7 @@ def test_a_hosted_session_that_ran_close_ends_the_run_for_good_with_its_stop_rea
     assert host.exit_document() == {"final": True, "returncode": 0, "stop_reason": "time_exhausted"}
     session = json.loads((host.state_dir / "session.json").read_text(encoding="utf-8"))["session_dir"]
     assert Path(session).parent.parent == host.workspace
+    assert _launch_line(capsys.readouterr().out)["session_dir"] == session
 
 
 @pytest.mark.usefixtures("ready_environment", "agent_cli")
@@ -2549,9 +2915,9 @@ def test_a_hosted_session_whose_base_launch_is_refused_ends_the_run_for_good_nam
     host: Host, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def base_refused(
-        settings: RunSettings, peer_factory: object, services: object, report_root: Callable, *_: object
+        settings: RunSettings, peer_factory: object, services: object, announce: Callable, *_: object
     ) -> int:
-        report_root(create_session(host.workspace, settings.workload.model_basename, Clock()).root)
+        announce(create_session(host.workspace, settings.workload.model_basename, Clock()), settings.workload)
         raise PeersUnavailable("the base launch could not be resolved: InferenceX has no commit 8a76a78e41")
 
     monkeypatch.setattr(cli, "run_session", base_refused)
@@ -2651,8 +3017,7 @@ def test_a_restart_that_finishes_a_preempted_session_ends_the_run_as_its_final_w
 
     def finish(
         persisted: PersistedRun,
-        peer_factory: PeerFactory,
-        services: object,
+        ready: cli.ReadySession,
         *,
         restart: bool = False,
         grant: GrantEnd | None = None,
@@ -2684,17 +3049,17 @@ def restart(agent_binaries: None, host: Host, monkeypatch: pytest.MonkeyPatch) -
 
     done = Restart([])
 
-    def final_only(persisted: PersistedRun, peer_factory: PeerFactory, services: object, **_: object) -> int:
+    def final_only(persisted: PersistedRun, ready: cli.ReadySession, **_: object) -> int:
         done.calls.append(("final-only", persisted.layout.root))
         _report(persisted.layout, stop_reason=persisted.ended.value, error=lifecycle.NO_BASELINE)
         return 1
 
     def run_session(
-        settings: RunSettings, peer_factory: object, services: object, report_root: Callable, *_: object
+        settings: RunSettings, peer_factory: object, services: object, announce: Callable, *_: object
     ) -> int:
         done.calls.append(("run", settings))
         layout = create_session(host.workspace, settings.workload.model_basename, Clock())
-        report_root(layout.root)
+        announce(layout, settings.workload)
         _report(layout, stop_reason="time_exhausted")
         return 0
 
@@ -2783,7 +3148,7 @@ def test_a_stop_while_a_restart_closes_the_session_before_its_baseline_starts_no
     layout = _killed_in_prelude(tmp_path / "MB-earlier-session")
     (host.state_dir / "session.json").write_text(json.dumps({"session_dir": str(layout.root)}), encoding="utf-8")
 
-    def stopped(persisted: PersistedRun, peer_factory: PeerFactory, services: object) -> int:
+    def stopped(persisted: PersistedRun, ready: cli.ReadySession) -> int:
         restart.calls.append(("final-only", persisted.layout.root))
         _report(persisted.layout, stop_reason=SessionStopReason.SIGNAL.value)
         return 1
@@ -2807,7 +3172,7 @@ def test_a_restart_takes_over_the_final_only_lock_a_start_killed_while_closing_l
     (host.state_dir / "session.json").write_text(json.dumps({"session_dir": str(layout.root)}), encoding="utf-8")
     held: list[bool] = []
 
-    def final_only(persisted: PersistedRun, peer_factory: PeerFactory, services: object, **_: object) -> int:
+    def final_only(persisted: PersistedRun, ready: cli.ReadySession, **_: object) -> int:
         held.append(persisted.layout.final_only_lock.exists())
         restart.calls.append(("final-only", persisted.layout.root))
         _report(persisted.layout, stop_reason=persisted.ended.value)
@@ -2888,9 +3253,7 @@ def test_a_restart_that_cannot_read_the_session_before_its_baseline_leaves_it_an
     (host.state_dir / "session.json").write_text(json.dumps({"session_dir": str(layout.root)}), encoding="utf-8")
     left = {path: path.read_bytes() for path in layout.root.rglob("*") if path.is_file() and path != state}
 
-    async def closing(
-        persisted: PersistedRun, peer_factory: PeerFactory, services: object, leg: object, deadline_unix: float | None
-    ) -> int:
+    async def closing(persisted: PersistedRun, ready: object, leg: object, deadline_unix: float | None) -> int:
         frozen_base(persisted.layout.toolbox)  # what building the close's peers reads first
         raise AssertionError("the session could be read")
 
@@ -2930,9 +3293,7 @@ def test_a_restart_refused_a_file_outside_the_session_it_closes_ends_the_run(
     (host.state_dir / "session.json").write_text(json.dumps({"session_dir": str(layout.root)}), encoding="utf-8")
     outside = tmp_path / "workspace-cache" / "index.json"
 
-    async def closing(
-        persisted: PersistedRun, peer_factory: PeerFactory, services: object, leg: object, deadline_unix: float | None
-    ) -> int:
+    async def closing(persisted: PersistedRun, ready: object, leg: object, deadline_unix: float | None) -> int:
         raise PermissionError(errno.EACCES, "Permission denied", str(outside))
 
     monkeypatch.setattr(cli, "final_only", CLOSING)
@@ -2992,7 +3353,7 @@ def test_a_final_only_takes_its_log_off_when_it_ends(tmp_path: Path, monkeypatch
     monkeypatch.setattr(cli, "Session", Finishing)
     handlers = list(logging.getLogger().handlers)
 
-    assert cli.final_only(persisted_run(layout.root), None, None) == 1
+    assert cli.final_only(persisted_run(layout.root), cli.ReadySession(None, None)) == 1  # type: ignore[arg-type]
     logging.getLogger("hyperloom_multibranch.test").warning("after it closed")
 
     assert logging.getLogger().handlers == handlers
@@ -3129,7 +3490,7 @@ def test_a_spec_measured_locally_whose_tp_this_container_cannot_hold_ends_the_ru
 def test_a_spec_measured_locally_on_a_container_given_fewer_cards_than_rocm_smi_shows_ends_the_run_for_good(
     host: Host, agent_cli: list[RunSettings], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    for name in visible_devices.COUNTING_VISIBLE_DEVICE_VARS:
+    for name in visible_devices.VISIBLE_DEVICE_VARS:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(visible_devices, "rocm_smi_gpu_count", lambda: 8)
     (tmp_path / "dri").mkdir()
@@ -3291,7 +3652,7 @@ def handed(agent_binaries: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     monkeypatch.setenv("HYPERLOOM_RUNNER_CACHE", str(tmp_path / "runner-cache"))
     started = Started([], [])
 
-    def run_session(settings: RunSettings, peer_factory: PeerFactory, services: object, **_: object) -> int:
+    def run_session(settings: RunSettings, peer_factory: PeerFactory, services: object, *_: object) -> int:
         started.sessions.append((settings, peer_factory))
         return 0
 
@@ -3331,6 +3692,14 @@ def test_a_hosted_run_measures_in_the_sandboxes_of_the_grant_handed_to_it(handed
     )
     assert settings == replace(on_three_tests, max_hours=settings.max_hours), "the flags give the workload"
     assert "HYPERLOOM_SANDBOX_KEY_MEASUREMENT" not in os.environ, "no child process inherits a grant key"
+
+
+@pytest.mark.usefixtures("ready_environment", "handed")
+def test_a_hosted_session_without_the_kb_store_has_no_recipe_kb(monkeypatch: pytest.MonkeyPatch) -> None:
+    host = take_host_info(os.environ, require=cli.HANDED_GRANT, require_run=False)
+    monkeypatch.setattr(cli, "load_hosted_peers", lambda workload, inputs: None)
+
+    assert cli.hosted_ready_session(host, None).services.recipe_kb is None
 
 
 @pytest.mark.usefixtures("ready_environment")
@@ -3557,12 +3926,15 @@ def test_a_sweep_spec_sweeps_the_closed_session_it_names_on_its_points_and_tests
     host = _sweep_host(tmp_path, monkeypatch)
     swept: list[tuple[Path, RunSettings, float | None]] = []
     ready = SimpleNamespace(peer_factory="peers", services="services")
-    monkeypatch.setattr(cli, "hosted_ready_session", lambda host, workload, *, local: ready)
+    sources: list[object] = []
+    monkeypatch.setattr(
+        cli, "hosted_ready_session", lambda host, workload, *, local, recipe_kb: sources.append(recipe_kb) or ready
+    )
     monkeypatch.setattr(cli, "machine_parallel_tests", lambda tp: 2)
     monkeypatch.setattr(
         cli,
         "conc_sweep",
-        lambda swept_layout, settings, peers, services, deadline_unix: (
+        lambda swept_layout, settings, ready, deadline_unix: (
             swept.append((swept_layout.root, settings, deadline_unix)) or 0
         ),
     )
@@ -3571,6 +3943,7 @@ def test_a_sweep_spec_sweeps_the_closed_session_it_names_on_its_points_and_tests
 
     assert start.run() == 0
     assert hosted_run_module.recorded_session(host.state_dir) == layout.root
+    assert sources == [cli._swept_recipe_kb], "a sweep reads no Recipe KB"
     [(root, settings, deadline)] = swept
     assert root == layout.root and deadline is None
     assert (settings.conc_sweep_concs, settings.conc_sweep_parallel) == ((2, 8), 4)

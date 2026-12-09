@@ -12,7 +12,6 @@ from kernelforge.config import Config, resolve_agent_model
 
 _ENV_KEYS = (
     "FORGE_AGENT_BACKEND",
-    "FORGE_AGENT_FALLBACK_PROVIDER",
     llm_config.AGENT_BACKEND_ENV,
 )
 
@@ -47,9 +46,8 @@ def test_forge_own_selection_still_wins(monkeypatch: pytest.MonkeyPatch) -> None
 
 def test_an_explicit_fallback_is_kept(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(llm_config.AGENT_BACKEND_ENV, "deepseek")
-    monkeypatch.setenv("FORGE_AGENT_FALLBACK_PROVIDER", "codex")
 
-    assert Config.from_env().agent_fallback_provider == "codex"
+    assert Config.from_env(agent_fallback_provider="codex").agent_fallback_provider == "codex"
 
 
 def test_nothing_named_keeps_the_default_ladder() -> None:

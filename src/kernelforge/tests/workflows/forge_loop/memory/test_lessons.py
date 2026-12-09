@@ -23,6 +23,7 @@ from kernelforge.workflows.forge_loop.memory.lessons import (
     format_outcome_line,
     format_scope_line,
     is_claim_disproved,
+    is_cutoff,
     parse_disproof_marker,
     parse_held_fixed,
     parse_negatives_marker,
@@ -62,6 +63,17 @@ def test_read_missing_iteration_is_empty(tmp_path):
 
 
 # ── the loop's machine-written half ───────────────────────────────────────────
+
+
+def test_append_outcome_preserves_the_narrative(tmp_path):
+    store = _store(tmp_path)
+    store.write(4, "tried three things")
+    appended = store.append_outcome(4, "OUTCOME: KEEP | wall 1.0000 ms")
+    assert appended
+
+    text = store.read(4)
+    assert "tried three things" in text
+    assert text.strip().endswith("OUTCOME: KEEP | wall 1.0000 ms")
 
 
 def test_append_outcome_without_a_narrative_still_records(tmp_path):
@@ -175,7 +187,44 @@ def test_prompt_stays_quiet_for_a_normal_session():
     assert "cut off" not in prompt
 
 
+@pytest.mark.parametrize(
+    "end_reason,expected",
+    [
+        ("turn_cap", True),
+        ("block_budget_exhausted", True),
+        ("converged", False),
+        ("candidate_submitted", False),
+        ("", False),
+    ],
+)
+def test_cutoff_classification(end_reason, expected):
+    assert is_cutoff(end_reason) is expected
+
+
 # ── summarize_iteration ───────────────────────────────────────────────────────
+
+
+def test_summarize_returns_the_text_and_leaves_the_store_alone(tmp_path):
+    """The caller writes the text: a lane's record is persisted with the iteration that measures it."""
+    store = _store(tmp_path)
+    seen: list[str] = []
+
+    async def fake_summarizer(prompt: str) -> str:
+        seen.append(prompt)
+        return "headline\n- [worse] bigger tile | 0.94x"
+
+    outcome = asyncio.run(
+        summarize_iteration(
+            iteration=2,
+            end_reason="turn_cap",
+            summarizer=fake_summarizer,
+        )
+    )
+
+    assert outcome
+    assert "bigger tile" in outcome.text
+    assert "turn_cap" in seen[0]
+    assert store.existing_iterations() == []
 
 
 def test_summarize_without_a_resumable_provider(tmp_path):
@@ -320,6 +369,15 @@ def test_held_fixed_is_read_only_from_its_own_marker_lines():
     )
     assert parse_held_fixed(document) == (("BLOCK_N", "16"), ("num_warps", "8"))
     assert parse_held_fixed("SPLIT_K=4 was best") == ()
+
+
+def test_scan_constant_values_finds_every_assignment():
+    """A call site passing a LITERAL is a real pin of that literal."""
+    source = "BLOCK_N = 64\nnum_warps=8\nfoo(BLOCK_N=128)\n"
+    found = scan_constant_values(source, ["BLOCK_N", "num_warps", "SPLIT_K"])
+    assert found["BLOCK_N"] == ("64", "128")
+    assert found["num_warps"] == ("8",)
+    assert "SPLIT_K" not in found
 
 
 def test_scope_holds_when_the_case_and_the_constants_still_match():
@@ -493,10 +551,25 @@ def test_a_call_site_keyword_is_not_an_assignment_of_the_constant():
     assert scan_constant_values(source, ["num_warps"]) == {"num_warps": ("1",)}
 
 
+def test_a_tuning_table_entry_counts_as_an_assignment():
+    """A dict literal is exactly the shape a pinned tile constant lives in."""
+    source = 'CONFIG = {"BLOCK_N": 16, "num_warps": 8}\n'
+    assert scan_constant_values(source, ["BLOCK_N", "num_warps"]) == {
+        "BLOCK_N": ("16",),
+        "num_warps": ("8",),
+    }
+
+
 def test_an_annotated_assignment_records_the_value_not_the_annotation():
     """A bare declaration binds no value, but it is not an absent name either."""
     found = scan_constant_values("BLOCK_N: int = 16\nSPLIT_K: int\n", ["BLOCK_N", "SPLIT_K"])
     assert found == {"BLOCK_N": ("16",), "SPLIT_K": ()}
+
+
+def test_a_parameter_default_is_not_an_assignment_of_the_constant():
+    """A parameter is a name the caller supplies, so no value was checked."""
+    source = "def launch(BLOCK_N=32):\n    return BLOCK_N\n"
+    assert scan_constant_values(source, ["BLOCK_N"]) == {"BLOCK_N": ()}
 
 
 def test_a_source_that_cannot_be_parsed_is_not_a_source_that_dropped_it():
@@ -508,6 +581,11 @@ def test_a_constant_is_looked_for_in_every_declared_source_file():
     """Tile and dispatch constants move to a sibling file; that is not gone."""
     found = scan_sources_with_coverage(["import config\n", "BLOCK_N = 16\n"], ["BLOCK_N"])[0]
     assert found == {"BLOCK_N": ("16",)}
+
+
+def test_a_constant_absent_from_every_parsed_file_is_absent():
+    found = scan_sources_with_coverage(["import config\n", "num_warps = 8\n"], ["BLOCK_N"])[0]
+    assert found == {}
 
 
 def test_nothing_is_known_when_no_source_file_could_be_parsed():
@@ -660,6 +738,25 @@ def test_a_pin_living_in_the_unparsable_file_is_not_reported_as_gone():
     assert "is not assigned" not in " ".join(reasons)
 
 
+def test_a_declared_file_that_could_not_be_read_travels_as_unchecked():
+    """None INSIDE the list is one unreadable file, not a shorter source set."""
+    mapping, complete = scan_sources_with_coverage([None, "num_warps = 8\n"], ["BLOCK_N"])
+    assert mapping == {} and complete is False
+    reasons = scope_conflicts(
+        LessonScope(
+            cases=("decode-t1",),
+            held_fixed=(("BLOCK_N", "16"),),
+            carries_negative=True,
+        ),
+        current_cases=("decode-t1",),
+        kernel_source=[None, "num_warps = 8\n"],
+    )
+    assert reasons == (
+        "BLOCK_N was not checked: part of the declared source could not be "
+        "read or parsed (pinned at 16 when this was measured)",
+    )
+
+
 def test_a_moved_value_is_still_reported_when_part_of_the_source_is_unchecked():
     """ "is now X" is an observation about a file that WAS read, not an inference."""
     reasons = scope_conflicts(
@@ -675,6 +772,27 @@ def test_a_moved_value_is_still_reported_when_part_of_the_source_is_unchecked():
 
 
 # ── a launch keyword is where a Triton constant is actually pinned ────────────
+
+
+def test_a_launch_keyword_holding_a_literal_keeps_the_pin_in_scope():
+    """`num_warps=8` at the launch IS the pin; reporting it gone defeats the check."""
+    source = "def launch(x):\n    kernel[(1,)](x, BLOCK_N=128, num_warps=8)\n"
+    assert scan_constant_values(source, ["BLOCK_N", "num_warps"]) == {
+        "BLOCK_N": ("128",),
+        "num_warps": ("8",),
+    }
+    assert (
+        scope_conflicts(
+            LessonScope(
+                cases=("decode-t1",),
+                held_fixed=(("BLOCK_N", "128"), ("num_warps", "8")),
+                carries_negative=True,
+            ),
+            current_cases=("decode-t1",),
+            kernel_source=source,
+        )
+        == ()
+    )
 
 
 def test_an_autotune_config_entry_is_a_pin():
@@ -893,6 +1011,28 @@ def test_an_undisproven_cannot_claim_renders_reopenable(tmp_path):
     assert "transposing LDS read" in rendered
 
 
+def test_a_cannot_claim_whose_experiment_was_run_stays_in_scope(tmp_path):
+    store = _store(tmp_path)
+    store.write(
+        1,
+        "the only real fix is a transposing LDS read; THIS BUILD CANNOT REACH IT",
+    )
+    store.append_scope(
+        1,
+        LessonScope(
+            cases=("decode-t1",),
+            held_fixed=(("BLOCK_N", "16"),),
+            carries_negative=True,
+            disproof="build-only ISA screen: ds_read_b64_tr_b16 fails to assemble",
+        ),
+    )
+
+    rendered = store.render_for_prompt(current_cases=("decode-t1",), kernel_source="BLOCK_N = 16\n")
+    assert "VALIDITY: IN SCOPE" in rendered
+    assert "VALIDITY: RE-OPENABLE" not in rendered
+    assert "feasibility claim tested by build-only ISA screen" in rendered
+
+
 def test_a_claim_its_own_experiment_refuted_does_not_keep_suppressing(tmp_path):
     """The inversion: a summarizer reporting its own premise FALSE."""
     store = _store(tmp_path)
@@ -989,6 +1129,14 @@ def test_a_document_claiming_nothing_unreachable_is_not_reopened_by_this(tmp_pat
     assert "do not re-derive it" in rendered
 
 
+def test_a_pipe_in_a_named_experiment_does_not_split_the_scope_line():
+    """The line is pipe-separated; a named experiment must not add a field."""
+    scope = LessonScope(disproof="objdump | grep ds_read_b64_tr_b16")
+    parsed = parse_scope_line(format_scope_line(scope))
+    assert parsed.disproof == "objdump / grep ds_read_b64_tr_b16"
+    assert parsed.carries_negative is None
+
+
 def test_a_long_named_experiment_is_marked_where_it_was_cut():
     line = format_scope_line(LessonScope(disproof="probe " * 60))
     assert line.endswith(" ...")
@@ -1021,6 +1169,19 @@ def test_an_experiment_that_was_run_but_not_named_is_not_a_disproof():
 def test_an_unrecognized_disproof_answer_is_read_as_an_open_obligation():
     """Be wrong in the direction that re-opens an axis, never the one that closes it."""
     assert parse_disproof_marker("DISPROOF: this would need a redesign of the whole template") == UNDISPROVEN_CLAIM
+
+
+def test_an_outstanding_obligation_outweighs_a_discharged_one():
+    assert (
+        parse_disproof_marker(
+            "DISPROOF: tested — the ISA screen rejected it\nDISPROOF: untested — nothing was run on the second claim"
+        )
+        == UNDISPROVEN_CLAIM
+    )
+    assert (
+        parse_disproof_marker("DISPROOF: none\nDISPROOF: tested — the ISA screen rejected it")
+        == "the ISA screen rejected it"
+    )
 
 
 def test_a_falsifying_result_is_not_an_obligation_discharged():
@@ -1064,4 +1225,34 @@ def test_an_obligation_after_a_discharged_line_still_wins():
     )
 
 
+def test_the_disproof_marker_survives_a_markdown_list_item():
+    assert parse_disproof_marker("- **DISPROOF:** none.") == NO_FEASIBILITY_CLAIM
+
+
 # ── what the summarizer is asked for ──────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("example", "parse", "reads_as"),
+    [
+        ("HELD-FIXED: BLOCK_N=16, num_warps=8", parse_held_fixed, (("BLOCK_N", "16"), ("num_warps", "8"))),
+        ("NEGATIVES: none", parse_negatives_marker, False),
+        ("NEGATIVES: split-K=4 (m64 0.105 vs 0.091 ms); BLOCK_N=128 (m4096 +7%)", parse_negatives_marker, True),
+        (
+            "DISPROOF: tested — <what you ran and what it showed>",
+            parse_disproof_marker,
+            "<what you ran and what it showed>",
+        ),
+        (
+            "DISPROOF: disproved — <what you ran and what it showed>",
+            parse_disproof_marker,
+            CLAIM_DISPROVED + "<what you ran and what it showed>",
+        ),
+        ("DISPROOF: untested — <the experiment>", parse_disproof_marker, UNDISPROVEN_CLAIM),
+        ("DISPROOF: none", parse_disproof_marker, NO_FEASIBILITY_CLAIM),
+    ],
+    ids=["held-fixed", "no-negatives", "negatives", "tested", "disproved", "untested", "no-claim"],
+)
+def test_every_marker_line_the_summary_prompt_shows_parses_as_it_says(example, parse, reads_as):
+    assert f"`{example}`" in build_summary_prompt(iteration=5, end_reason="converged")
+    assert parse(example) == reads_as

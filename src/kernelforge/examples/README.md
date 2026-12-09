@@ -65,8 +65,9 @@ kernel per elementwise step.
 # backend the task uses, and a configured Claude gateway:
 export ANTHROPIC_BASE_URL=...        # your gateway
 export ANTHROPIC_AUTH_TOKEN=...      # bearer token
-# Only if the gateway wants more than the credential ("Name: value" per line):
-# export ANTHROPIC_CUSTOM_HEADERS='Ocp-Apim-Subscription-Key: ${MY_SUB_KEY}'
+# Only if the gateway wants more than the credential ("Name: value" per line;
+# only ${ANTHROPIC_API_KEY}, ${ANTHROPIC_AUTH_TOKEN} and ${OPENAI_API_KEY} are expanded):
+# export ANTHROPIC_CUSTOM_HEADERS='Ocp-Apim-Subscription-Key: <subscription-key>'
 
 # From the task directory:
 cd flydsl-softmax-forge-loop
@@ -108,7 +109,7 @@ docker run --rm -it \
   -e ROCR_VISIBLE_DEVICES=0 -e HIP_VISIBLE_DEVICES=0 \
   -e ANTHROPIC_BASE_URL -e ANTHROPIC_AUTH_TOKEN \
   -v "$REPO_ROOT:/workspace" -w /workspace \
-  docker.io/primussafe/sglang:v0.5.12-rocm720-mi35x-profilerfix \
+  docker.io/lmsysorg/sglang-rocm:v0.5.14-rocm720-mi35x-20260710 \
   bash -lc "
     python -m pip install . &&
     examples/$CASE/run_example.sh /tmp/forge_run &&

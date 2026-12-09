@@ -93,8 +93,8 @@ class LLMCallRecord:
     # Reasoning models bill hidden reasoning output separately; kept next to the canonical four rather than folded
     # into ``output_tokens``, which counts only the visible reply.
     reasoning_output_tokens: int | None = None
-    # Wall-clock latency of the model call in ms, measured at the call site (None = not measured); the Langfuse
-    # generation is placed at ``[ts - latency_ms, ts]``.
+    # Wall-clock latency of the model call in ms, measured at the call site (None = not measured); the call spans
+    # ``[ts - latency_ms, ts]``.
     latency_ms: int | None = None
     # An ``error`` row records a call that never produced a usable response, so its token counters stay ``None``;
     # spend rollups must exclude it.
@@ -202,11 +202,6 @@ def append_llm_call(
             record.session_id,
             exc,
         )
-
-    # Second sink (opt-in): mirror the call to Langfuse live.
-    from .langfuse_emitter import get_emitter
-
-    get_emitter(session_dir).record_llm_call(row)
 
 
 # The closed on-disk schema: every record field plus the write-time ``ts``.

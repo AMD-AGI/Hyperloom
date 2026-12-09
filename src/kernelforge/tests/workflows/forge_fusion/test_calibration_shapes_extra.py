@@ -24,6 +24,10 @@ def test_load_calibration_bad_json(tmp_path):
     assert load_calibration_points(str(p)) == []
 
 
+def test_load_calibration_missing_file(tmp_path):
+    assert load_calibration_points(str(tmp_path / "nope.json")) == []
+
+
 def test_load_calibration_skips_bad_rows(tmp_path):
     p = tmp_path / "cal.json"
     p.write_text(
@@ -155,6 +159,31 @@ def test_shapes_non_dsv4_model_omits_o_groups_fields(tmp_path):
     assert harness_group_dim_mismatch("G = shapes['gqa_groups']\n", s) == ""
 
 
+def test_shapes_dsv4_o_groups_not_confused_with_gqa(tmp_path):
+    cfg = tmp_path / "config.json"
+    cfg.write_text(
+        json.dumps(
+            {
+                "model_type": "deepseek_v4",
+                "num_attention_heads": 128,
+                "num_key_value_heads": 1,
+                "o_groups": 16,
+                "head_dim": 512,
+                "qk_rope_head_dim": 64,
+                "o_lora_rank": 1024,
+                "hidden_size": 7168,
+            }
+        )
+    )
+    s = resolve_decode_shapes(str(tmp_path), attn_tp_size=1)
+    assert s["gqa_groups"] == 128
+    assert s["o_groups"] == 16
+    assert s["n_local_groups"] == 16
+    assert s["n_local_heads"] == 128
+    assert s["qk_rope_head_dim"] == 64
+    assert "n_local_groups" in s["group_axis_note"]
+
+
 def test_shapes_attn_tp_scales_local_dims(tmp_path):
     cfg = tmp_path / "config.json"
     cfg.write_text(
@@ -169,6 +198,31 @@ def test_shapes_attn_tp_scales_local_dims(tmp_path):
     s = resolve_decode_shapes(str(tmp_path), attn_tp_size=8)
     assert s["n_local_heads"] == 16
     assert s["n_local_groups"] == 2
+
+
+def test_shapes_dsv4_tp_sharded_attention_scales_group_axis(tmp_path):
+    """DSv4-Flash at tp=4 with attention sharded by TP (no DP-attention).
+
+    Same config as ``test_deepseek_v4_sparse_mla_matches_runtime_shapes`` in
+    gemm_tune, which is the sharding this repo already serves DSv4-Flash with.
+    """
+    cfg = tmp_path / "config.json"
+    cfg.write_text(
+        json.dumps(
+            {
+                "model_type": "deepseek_v4",
+                "hidden_size": 4096,
+                "num_attention_heads": 64,
+                "num_key_value_heads": 1,
+                "o_groups": 8,
+                "head_dim": 512,
+                "o_lora_rank": 1024,
+            }
+        )
+    )
+    s = resolve_decode_shapes(str(tmp_path), attn_tp_size=4)
+    assert s["n_local_groups"] == 2
+    assert s["n_local_heads"] == 16
 
 
 def test_harness_group_dim_mismatch_catches_gqa_as_g(tmp_path):

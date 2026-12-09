@@ -5,11 +5,8 @@
 
 from __future__ import annotations
 import logging as _logging
-import os
-import re
 from typing import Any
 
-from hyperloom_common.env import env_bool
 
 from ..knowledge.static_recon_checklist import STATIC_RECON_GAP_PREFIX
 from ..state.task_registry import Task, TaskSpec
@@ -99,11 +96,6 @@ class InternalTasksPhase(CoordinatorCollaborator):
         proven = self._research_scout_already_proven()
         if proven:
             params["already_proven"] = proven
-        recipe_sites = [
-            s.strip() for s in re.split(r"[,\s]+", os.environ.get("HYPERLOOM_RECIPE_SITES", "")) if s.strip()
-        ]
-        if recipe_sites:
-            params["recipe_sites"] = recipe_sites
         notes = self._research_scout_residual_questions()
         if notes:
             params["notes"] = notes
@@ -143,7 +135,7 @@ class InternalTasksPhase(CoordinatorCollaborator):
     async def maybe_enqueue_prelude_research_scout(self) -> None:
         """Force-dispatch the PRELUDE research scout (not LLM-proposable); writes hints skeleton first."""
         try:
-            from hyperloom.inference_optimizer.baseline_comparison import research_hints as _research_hints
+            from hyperloom.inference_optimizer.session import research_hints as _research_hints
 
             _research_hints.write_hints_skeleton(self.session_dir)
         except OSError:
@@ -259,8 +251,6 @@ class InternalTasksPhase(CoordinatorCollaborator):
 
     async def maybe_enqueue_trajectory_reviewer(self) -> None:
         """On a plateau, dispatch a Coordinator-owned readonly specialist seeded with the deterministic trajectory digest to propose fresh directions."""
-        if not env_bool("INFERENCE_OPTIMIZER_TRAJECTORY_LLM_REVIEW", default=True):
-            return
         state = self.shared_state
         plateau_active = bool(self._coord.conversation.plateau_advisory_block())
         if not plateau_active:

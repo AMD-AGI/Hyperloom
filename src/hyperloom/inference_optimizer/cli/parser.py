@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import argparse
-import os
 from pathlib import Path
 from typing import NoReturn
 
@@ -20,8 +19,6 @@ from .optimize_args import (
     add_framework_arguments,
     add_gpu_partition_arguments,
     add_kb_arguments,
-    add_pd_role_arguments,
-    add_pd_topology_arguments,
     add_phase_budget_arguments,
     add_plateau_arguments,
     add_prompt_arguments,
@@ -34,7 +31,7 @@ from .optimize_args import (
 )
 from .recover import add_recover_subparser
 from .session_target import add_session_dir_argument
-from hyperloom_common.llm.llm_config import is_anthropic_only, is_openai_only, provider_model_defaults
+from hyperloom_common.credential_names import is_credential_env_name
 
 # Workload knob fallbacks live in ``hyperloom.common`` so that the orchestrator
 # can read the same numbers without importing this module, which would close a
@@ -45,33 +42,13 @@ from hyperloom.common.workload_defaults import (
     DEFAULT_OSL,
     DEFAULT_TP,
 )
-from hyperloom_common.llm.llm_config import (
-    DEFAULT_CLAUDE_MODEL,
-    DEFAULT_CODEX_MODEL,
-)
 
 #: Fallback wall-clock budget. Named because ``--resume-from`` reads it back as
 #: the "operator did not set this" signal: unlike the target flags, this one has
 #: a real default, so the value alone cannot say whether it was asked for.
 DEFAULT_MAX_HOURS = 2.0
 
-# Substrings that mark a flag or a NAME=VALUE name as carrying a credential.
-_SECRET_NAME_HINTS = (
-    "token",
-    "secret",
-    "password",
-    "passwd",
-    "credential",
-    "key",
-    "auth",
-)
 _REDACTED = "***"
-
-
-def _is_secret_name(name: str) -> bool:
-    """Report whether a flag or variable name suggests a credential."""
-    lowered = name.lstrip("-").lower()
-    return any(hint in lowered for hint in _SECRET_NAME_HINTS)
 
 
 def _redact_unknown_args(tokens: list[str]) -> str:
@@ -79,7 +56,7 @@ def _redact_unknown_args(tokens: list[str]) -> str:
 
     def _mask(value: str, flag_is_secret: bool) -> str:
         name, sep, _ = value.partition("=")
-        if sep and _is_secret_name(name):
+        if sep and is_credential_env_name(name):
             return f"{name}={_REDACTED}"
         return _REDACTED if flag_is_secret else value
 
@@ -89,7 +66,7 @@ def _redact_unknown_args(tokens: list[str]) -> str:
     for token in tokens:
         if token.startswith("-"):
             flag, sep, inline = token.partition("=")
-            flag_is_secret = _is_secret_name(flag)
+            flag_is_secret = is_credential_env_name(flag)
             if sep:
                 rendered.append(f"{flag}={_mask(inline, flag_is_secret)}")
                 flag_is_secret = False
@@ -125,32 +102,6 @@ def _positive_int_arg(value: str) -> int:
     return parsed
 
 
-def _default_claude_model_env() -> str:
-    """Resolve the default Claude model from env."""
-    explicit = (os.environ.get("CLAUDE_MODEL") or "").strip()
-    if explicit:
-        return explicit
-    gateway_model = provider_model_defaults().get("CLAUDE_MODEL", "")
-    if gateway_model:
-        return gateway_model
-    if is_openai_only():
-        return (os.environ.get("CODEX_MODEL") or "").strip() or DEFAULT_CODEX_MODEL
-    return DEFAULT_CLAUDE_MODEL
-
-
-def _default_codex_model_env() -> str:
-    """Resolve the default Codex-style model from env."""
-    if is_anthropic_only():
-        return (os.environ.get("CLAUDE_MODEL") or "").strip() or DEFAULT_CLAUDE_MODEL
-    explicit = (os.environ.get("CODEX_MODEL") or "").strip()
-    if explicit:
-        return explicit
-    gateway_model = provider_model_defaults().get("CODEX_MODEL", "")
-    if gateway_model:
-        return gateway_model
-    return DEFAULT_CODEX_MODEL
-
-
 def _default_research_lane_capacity() -> int:
     """Default ``--research-lane-capacity`` to the GPU ceiling (2×GPU)."""
     from hyperloom.orchestrator.policy.gate import research_lane_ceiling
@@ -160,7 +111,7 @@ def _default_research_lane_capacity() -> int:
 
 def _default_gpu_specialist_capacity() -> int:
     """Default ``--gpu-specialist-capacity`` to the whole visible machine."""
-    from hyperloom.common.visible_devices import detect_gpu_count
+    from hyperloom_common.visible_devices import detect_gpu_count
 
     return detect_gpu_count()
 
@@ -300,9 +251,8 @@ def _add_parallelism_arguments(opt: argparse.ArgumentParser) -> None:
         "experts sharded by TP (legacy behaviour). >=2 enables true "
         "expert parallelism: sglang adds `--ep-size N`, vllm and atom "
         "add `--enable-expert-parallel` (EP then spans all TP ranks). "
-        "Typical: EP=TP. Default: 1. On a single node an EP that does "
-        "not divide TP is dropped with a warning; on multi-node EP > TP "
-        "is rejected at server-restart time.",
+        "Typical: EP=TP. Default: 1. An EP that does "
+        "not divide TP is dropped with a warning.",
     )
 
 
@@ -316,8 +266,8 @@ def _add_budget_arguments(opt: argparse.ArgumentParser) -> None:
         "globs to drop from the backends/params grids before launch. "
         "Examples: `attn_aiter` (exact), `attn_aiter,sched_dfs` (two "
         "exacts), `attn_*,vllm_aiter_*` (globs). Exported into "
-        "the internal SKIP_VARIANTS handoff so all executors and the multi-node orchestrator "
-        "subprocess see the same value. Dropped variants surface in "
+        "the internal SKIP_VARIANTS handoff so all executors "
+        "see the same value. Dropped variants surface in "
         "state.json under `explore_search.last_round.skipped_dup`, and in the "
         "action's per-variant outcomes, tagged `user_skip`.",
     )
@@ -377,27 +327,6 @@ def _add_model_context_arguments(opt: argparse.ArgumentParser) -> None:
             "is injected into prompts but drives no gating."
         ),
     )
-    opt.add_argument(
-        "--compare-against-gpu",
-        type=str,
-        default=None,
-        help=(
-            "Reference GPU hardware key for external baseline comparison "
-            "(e.g. b300 / mi355x / h200). target_analysis ALWAYS runs first, "
-            "before baseline, and always writes "
-            "$SESSION_DIR/target_analysis/target_baseline.json + a short "
-            "MD report. When this flag is set, the JSON carries the "
-            "matching InferenceX (https://inferencex.semianalysis.com) "
-            "reference data point; when unset, the JSON carries a "
-            "structured reason='no_target_gpu_configured' marker so the "
-            "report still has a deterministic 'External baseline' "
-            "section. The reference is API-measured and never influences "
-            "the Objective, scoring, or any KEEP/REVERT gate; a matching "
-            "row is surfaced to the gap advisory as direction only. "
-            "Other dimensions (model / framework / precision / ISL / OSL) "
-            "are derived from the corresponding CLI arguments."
-        ),
-    )
     opt.add_argument("--max-ticks", type=int, default=None, help="Hard tick cap (None = unlimited; mostly for tests)")
     opt.add_argument(
         "--tick-interval-sec",
@@ -405,8 +334,9 @@ def _add_model_context_arguments(opt: argparse.ArgumentParser) -> None:
         default=0.0,
         help="Wait after each tick, ended early when a running action finishes or a stop arrives (0 = none)",
     )
-    opt.add_argument("--claude-model", type=str, default=_default_claude_model_env())
-    opt.add_argument("--codex-model", type=str, default=_default_codex_model_env())
+    # Unset defaults resolve once preflight has loaded .env (_resolve_models_for_run).
+    opt.add_argument("--claude-model", type=str, default=None)
+    opt.add_argument("--codex-model", type=str, default=None)
 
 
 def _add_capacity_arguments(opt: argparse.ArgumentParser) -> None:
@@ -479,8 +409,6 @@ def _build_parser() -> argparse.ArgumentParser:
     add_framework_arguments(opt)
     add_cluster_arguments(opt)
     _add_parallelism_arguments(opt)
-    add_pd_topology_arguments(opt)
-    add_pd_role_arguments(opt)
     _add_budget_arguments(opt)
     add_workload_arguments(opt)
     add_base_launch_arguments(opt)

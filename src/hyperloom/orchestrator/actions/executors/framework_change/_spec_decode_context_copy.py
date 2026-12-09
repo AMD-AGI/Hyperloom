@@ -37,6 +37,8 @@ import shlex
 from collections.abc import Mapping
 from typing import Any
 
+from inference_suite.golden import SGLANG_ALGORITHM_FLAGS
+
 
 __all__ = [
     "CONTEXT_COPY_REFUSAL",
@@ -61,7 +63,7 @@ _SGLANG_COPY_ALGORITHMS = frozenset({"NGRAM"})
 _LLAMACPP_COPY_PREFIX = "ngram"
 
 _VLLM_CONFIG_FLAG = "--speculative-config"
-_SGLANG_ALGORITHM_FLAG = "--speculative-algorithm"
+_SGLANG_ALGORITHM_FLAGS = frozenset(f"--{name}" for name in SGLANG_ALGORITHM_FLAGS)
 _LLAMACPP_TYPE_FLAG = "--spec-type"
 _LLAMACPP_DEFAULT_FLAG = "--spec-default"
 #: The type ``--spec-default`` turns on (``ngram-mod`` with n_match 24, n_min 48, n_max 64 in llama.cpp's
@@ -129,7 +131,7 @@ def _method_in(text: str) -> str:
             key = name[len(_VLLM_CONFIG_FLAG) + 1 :]
             if key in ("method", "model"):
                 vllm[key] = value
-        elif name == _SGLANG_ALGORITHM_FLAG:
+        elif name in _SGLANG_ALGORITHM_FLAGS:
             sglang = value
         elif name == _LLAMACPP_TYPE_FLAG:
             llamacpp.extend(value.split(","))

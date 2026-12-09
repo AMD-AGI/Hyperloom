@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from kernelforge.utils.gpu_arch import canon_arch
+from hyperloom_common.gpu_card import canon_arch
 from kernelforge.workflows.rewrite_controller.contracts import KernelRewriteTask
 from kernelforge.workflows.rewrite_controller.worktree import (
     FORGE_LOOP_OUTPUT_DIRNAME,

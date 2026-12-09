@@ -41,8 +41,14 @@ from hyperloom.measure.compile import (
 from hyperloom_multibranch.contracts.blackboard.vocab import INTEGRATION_BRANCH
 from hyperloom_multibranch.contracts.repo import BranchMoved, BundleMerge, RepoMerge
 from hyperloom_multibranch.contracts.sources import NativeTree, SourceRoot, source_roots
-from hyperloom_common.git_safety import check_session_repository, git_dir_umask, share_objects_and_refs
-from hyperloom_multibranch.repo.isolated_git import INIT, SESSION_IDENTITY, blank_driver_programs, git_argv, git_env
+from hyperloom_common.git_safety import (
+    check_session_repository,
+    git_argv,
+    git_dir_umask,
+    git_env,
+    share_objects_and_refs,
+)
+from hyperloom_multibranch.repo.isolated_git import INIT, SESSION_IDENTITY, blank_driver_programs
 from hyperloom_multibranch.repo.merge import Stored, carry, stack_kernel_slot
 from hyperloom_multibranch.repo.rebase import Files
 from hyperloom_multibranch.repo.stack import ScratchBlobs, stack_files

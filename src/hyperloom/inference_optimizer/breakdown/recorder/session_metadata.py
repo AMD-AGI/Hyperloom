@@ -3,8 +3,8 @@
 Every metadata fact is written the moment it is decided instead of being
 re-derived when the breakdown is exported: session identity and the container
 image when the manifest is stamped, the structural model summary when the
-model's own config is parsed, the launch configuration and session lifecycle
-on every state save, and the Langfuse entrypoint when the emitter settles.
+model's own config is parsed, and the launch configuration and session
+lifecycle on every state save.
 
 All writes go through the recorder's ``metadata`` singleton and are
 deep-merged, so each producer contributes only the keys it owns and a later
@@ -29,8 +29,6 @@ from .trace import trace_skip
 
 SECTION = "metadata"
 PRODUCER_COORDINATOR = "coordinator"
-
-_LANGFUSE_FIELDS = ("enabled", "disabled_reason", "trace_id", "session_id", "trace_url")
 
 
 def _text(value: Any) -> str:
@@ -95,7 +93,7 @@ def record_metadata_identity(session_dir: Path | str | None, manifest: Mapping[s
         "max_model_len": workload.get("max_model_len"),
         "objective": dict(manifest.get("objective") or {}),
     }
-    signature = workload_signature(task_config)
+    signature = workload_signature(task_config, str(workload.get("benchmark_mode") or ""))
     if signature:
         task_config["workload_signature"] = signature
     payload: dict[str, Any] = {"session": session, "task_config": task_config}
@@ -105,19 +103,6 @@ def record_metadata_identity(session_dir: Path | str | None, manifest: Mapping[s
 
         payload["workflow"] = workflow_metadata(workflow_flags)
     _write(session_dir, payload)
-
-
-def record_metadata_langfuse(session_dir: Path | str | None, receipt: Mapping[str, Any]) -> None:
-    """Record the Langfuse entrypoint and push counts from an emitter receipt.
-
-    Called both when the emitter decides whether it is enabled and after the
-    final flush, so a session that pushed nothing still explains why. A falsy
-    ``session_dir`` is a no-op.
-    """
-    if not isinstance(receipt, Mapping) or not receipt:
-        trace_skip(reason="empty payload", section=SECTION)
-        return
-    _write(session_dir, {"langfuse": _langfuse(receipt)})
 
 
 def snapshot_metadata(rec: Recorder, state: Any) -> None:
@@ -186,7 +171,7 @@ def _launch_config(state: Any) -> dict[str, Any]:
     framework_version = _text(getattr(state, "framework_version", ""))
     if framework_version:
         config["framework_version"] = framework_version
-    signature = workload_signature(config)
+    signature = workload_signature(config, str(getattr(state, "benchmark_mode", "") or ""))
     if signature:
         config["workload_signature"] = signature
     return config
@@ -220,26 +205,7 @@ def _elapsed_seconds(state: Any) -> tuple[float, float]:
     return leg, total or leg
 
 
-def _langfuse(receipt: Mapping[str, Any]) -> dict[str, Any]:
-    """The Langfuse block, resolving ``trace_url`` from host + trace id."""
-    block: dict[str, Any] = {}
-    for field in _LANGFUSE_FIELDS:
-        if field in receipt:
-            block[field] = receipt[field]
-    block["enabled"] = bool(receipt.get("enabled"))
-    if not block.get("trace_url"):
-        config = receipt.get("config") if isinstance(receipt.get("config"), Mapping) else {}
-        host = _text(config.get("host")).rstrip("/")
-        trace_id = _text(receipt.get("trace_id"))
-        block["trace_url"] = f"{host}/trace/{trace_id}" if host and trace_id else None
-    counts = receipt.get("counts")
-    if isinstance(counts, Mapping):
-        block["counts"] = {str(k): int(v or 0) for k, v in counts.items()}
-    return block
-
-
 __all__ = [
     "record_metadata_identity",
-    "record_metadata_langfuse",
     "snapshot_metadata",
 ]

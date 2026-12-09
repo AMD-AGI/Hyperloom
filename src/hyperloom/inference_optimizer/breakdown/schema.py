@@ -120,17 +120,6 @@ class V6TaskConfig(TypedDict, total=False):
     architecture: V6ModelArchitecture
 
 
-class V6MetadataLangfuse(TypedDict, total=False):
-    """Live-Langfuse trace entrypoint and push receipt."""
-
-    enabled: bool
-    disabled_reason: str | None
-    trace_id: str | None
-    session_id: str | None
-    trace_url: str | None
-    counts: dict[str, int]
-
-
 class V6GradedAxes(TypedDict, total=False):
     """The axes an AgentX measurement is ranked and reported on.
 
@@ -202,7 +191,7 @@ class V6WorkflowMetadata(TypedDict, total=False):
 
 
 class V6Metadata(TypedDict, total=False):
-    """V6 task identity, configuration, versions, and trace entrypoint.
+    """V6 task identity, configuration, and versions.
 
     ``base_launch`` is the ``source``, ``image`` and ``topology`` of the session's frozen ``base_launch.json``, with
     the locations in ``source`` stripped of credentials; absent for a session that froze none.
@@ -213,7 +202,6 @@ class V6Metadata(TypedDict, total=False):
     session: V6MetadataSession
     task_config: V6TaskConfig
     grading: V6Grading
-    langfuse: V6MetadataLangfuse
     workflow: V6WorkflowMetadata
     base_launch: dict[str, Any]
     warnings: list[str]
@@ -732,7 +720,6 @@ __all__ = [
     "V6GradingTputGuard",
     "V6KBWriteBackExt",
     "V6Metadata",
-    "V6MetadataLangfuse",
     "V6MetadataRecovery",
     "V6MetadataSession",
     "V6MetadataVersions",

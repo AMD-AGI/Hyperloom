@@ -9,6 +9,7 @@ from kernelforge.tests.workflows.forge_loop.iteration._iteration_loop import lan
 import asyncio
 import json
 import math
+import random
 import statistics
 import subprocess
 from pathlib import Path
@@ -19,6 +20,7 @@ from kernelforge.workflows.forge_loop.bootstrap.errors import InvalidOptionValue
 from kernelforge.workflows.forge_loop.bootstrap.run import _load_external_baseline
 from kernelforge.workflows.forge_loop.memory import kb_warmstart as warmstart
 from kernelforge.evaluation.benchmark.baseline import (
+    BASELINE_DRIFT_TOLERANCE,
     BaselineReferenceError,
     check_baseline_against_reference,
     load_reference_case_times,
@@ -47,6 +49,7 @@ from kernelforge.evaluation.scoring import (
     measurement_sigma,
     passes_keep_threshold,
     required_keep_speedup,
+    rescaled_sigma,
     warm_start_improvement_flags,
 )
 from kernelforge.tests.workflows.forge_loop.iteration._iteration_loop import (
@@ -79,6 +82,42 @@ NOISY_SCORES = [4.377112, 4.385408, 4.401372]
 # ── Guard 1: the noise-relative KEEP margin ───────────────────────────────────
 
 
+def test_a_high_speedup_measurement_is_believed(monkeypatch):
+    """39 candidates scoring 19.92x-24.39x were thrown away as impossible."""
+    assert passes_keep_threshold(
+        INCIDENT_SCORES,
+        best_mean_case_speedup=FROZEN_INCUMBENT,
+    )
+    # These three agree to 0.033%, so the noise term is 0.055% of the incumbent and the 0.1% floor is what sets the
+    # bar: 19.940854x, asked of a candidate measuring 24.39x.
+    assert required_keep_speedup(FROZEN_INCUMBENT, INCIDENT_SCORES) == pytest.approx(
+        FROZEN_INCUMBENT * (1 + KEEP_MIN_MARGIN_FRACTION), abs=1e-6
+    )
+    assert required_keep_speedup(FROZEN_INCUMBENT, INCIDENT_SCORES) == pytest.approx(19.940854, abs=1e-6)
+
+
+def test_the_keep_margin_is_charged_in_units_of_the_measured_noise():
+    """Neither fixed rule could be right for both of these kernels."""
+    quiet_margin = required_keep_speedup(FROZEN_INCUMBENT, QUIET_SCORES)
+    quiet_margin -= FROZEN_INCUMBENT
+    noisy_margin = required_keep_speedup(NOISY_INCUMBENT, NOISY_SCORES)
+    noisy_margin -= NOISY_INCUMBENT
+
+    # The quiet kernel repeats to 0.022%, so t sigma / sqrt(n) is 0.037% of the incumbent -- under the 0.1% floor,
+    # which therefore sets its bar.
+    assert (
+        keep_t_critical(KEEP_MEASUREMENT_COUNT) * measurement_sigma(QUIET_SCORES) / math.sqrt(KEEP_MEASUREMENT_COUNT)
+        < FROZEN_INCUMBENT * KEEP_MIN_MARGIN_FRACTION
+    )
+    assert quiet_margin == pytest.approx(FROZEN_INCUMBENT * KEEP_MIN_MARGIN_FRACTION)
+    # The noisy one is an order of magnitude wider, so its own scatter sets the bar and asks over four times the
+    # relative gain of the quiet kernel's floor -- 0.475% against 0.1%.
+    assert noisy_margin == pytest.approx(
+        keep_t_critical(KEEP_MEASUREMENT_COUNT) * measurement_sigma(NOISY_SCORES) / math.sqrt(KEEP_MEASUREMENT_COUNT)
+    )
+    assert noisy_margin / NOISY_INCUMBENT > 4 * (quiet_margin / FROZEN_INCUMBENT)
+
+
 def test_a_quiet_kernel_earns_a_gain_the_old_multiplier_refused():
     """0.15% on a kernel that repeats to 0.022% is a certain improvement."""
     assert passes_keep_threshold(
@@ -107,6 +146,34 @@ def test_near_identical_measurements_fall_back_to_the_floor():
     )
     assert required_keep_speedup(2.5, freak_quiet) == pytest.approx(2.5 * (1.0 + KEEP_MIN_MARGIN_FRACTION))
     assert not passes_keep_threshold(freak_quiet, best_mean_case_speedup=2.5)
+
+
+# The 2026-08-23 21:28 iteration on sglang_tilelang_dsa_sparse_mla_glm5, which the old rule reverted with `mean case
+# speedup=1.396574x not better than best=1.393438x`.
+DOUBLE_CHARGED_INCUMBENT = 1.393438
+DOUBLE_CHARGED_SCORES = [1.398627, 1.398520, 1.396574]
+
+
+def test_a_single_low_draw_is_not_charged_twice():
+    """The 1.396574 draw was the score *and* the thing that raised the bar over it."""
+    mean_gain = statistics.fmean(DOUBLE_CHARGED_SCORES) / DOUBLE_CHARGED_INCUMBENT - 1
+    sigma = measurement_sigma(DOUBLE_CHARGED_SCORES)
+    t_statistic = (statistics.fmean(DOUBLE_CHARGED_SCORES) - DOUBLE_CHARGED_INCUMBENT) / (
+        sigma / math.sqrt(KEEP_MEASUREMENT_COUNT)
+    )
+
+    assert mean_gain > 0.003
+    assert t_statistic > 6.0
+    # The old rule's own arithmetic, reproduced: the weakest score missed best + 3 sigma by 0.00033x while the other
+    # two cleared it.
+    old_bar = DOUBLE_CHARGED_INCUMBENT + 3.0 * sigma
+    assert min(DOUBLE_CHARGED_SCORES) < old_bar
+    assert sorted(DOUBLE_CHARGED_SCORES)[1] > old_bar
+
+    assert passes_keep_threshold(
+        DOUBLE_CHARGED_SCORES,
+        best_mean_case_speedup=DOUBLE_CHARGED_INCUMBENT,
+    )
 
 
 def test_a_sigma_estimated_from_more_samples_is_charged_the_df_it_earned():
@@ -148,6 +215,42 @@ def test_an_unmeasured_spread_leaves_the_bar_at_the_floor():
     assert measurement_sigma([]) is None
     assert required_keep_speedup(2.5, []) == pytest.approx(2.5 * (1.0 + KEEP_MIN_MARGIN_FRACTION))
     assert not passes_keep_threshold([], best_mean_case_speedup=2.5)
+
+
+def test_the_printed_bar_is_the_bar_that_was_enforced(monkeypatch, capsys):
+    """A log naming a threshold other than the enforced one is worse than none."""
+    scores = [1.002, 1.006, 1.012]
+    loop, _calls = _measurement_loop(
+        monkeypatch,
+        {
+            "success": True,
+            "median_ms": 1.0 / scores[1],
+            "case_times": {"small": 1.0 / scores[1], "large": 1.0 / scores[1]},
+            "unscored_cases": [],
+            "measurement_count": 3,
+            "measurements": [
+                {
+                    "success": True,
+                    "case_times": {"small": 1.0 / score, "large": 1.0 / score},
+                    "unscored_cases": [],
+                }
+                for score in scores
+            ],
+            "message": "three measurements",
+        },
+    )
+
+    result = asyncio.run(loop.run_one_iteration(1))
+    bench_line = next(
+        line for line in capsys.readouterr().out.splitlines() if "[bench] pristine-relative scores=" in line
+    )
+
+    required = required_keep_speedup(1.0, scores)
+    assert f"sigma={measurement_sigma(scores):.6f}" in bench_line
+    assert f"required={required:.6f}x" in bench_line
+    # The scores straddle the bar they set, so the printed number is load-bearing rather than trivially cleared.
+    assert statistics.fmean(scores) < required <= max(scores)
+    assert result.kept is False
 
 
 def test_no_iteration_outcome_is_labelled_implausible(monkeypatch):
@@ -319,6 +422,17 @@ def test_a_candidate_that_was_merely_slow_advances_the_stall_streak():
 # ── Guard 2: best_ms < baseline_ms invariant ──────────────────────────────────
 
 
+def test_a_result_slower_than_baseline_is_not_reported_as_improved():
+    """A landed report claimed speedup 1.211 while being 1.93x slower overall."""
+    detail = aggregate_regression_detail(
+        baseline_ms=0.0303,
+        best_ms=0.0586,
+        mean_case_speedup=1.211,
+    )
+    assert detail
+    assert "0.0586" in detail and "0.0303" in detail
+
+
 def test_a_consistent_result_records_no_aggregate_regression():
     assert not aggregate_regression_detail(
         baseline_ms=0.0586,
@@ -339,6 +453,42 @@ def test_an_unmeasured_aggregate_is_not_reported_as_a_regression():
         best_ms=0.0586,
         mean_case_speedup=1.211,
     )
+
+
+def test_a_result_that_never_claimed_improvement_is_not_flagged():
+    """REVERT-only runs legitimately report the pristine time as the best."""
+    assert not aggregate_regression_detail(
+        baseline_ms=0.0303,
+        best_ms=0.0303,
+        mean_case_speedup=1.0,
+    )
+
+
+def test_a_warm_start_slower_in_aggregate_claims_no_improvement():
+    """A warm start ships a result JSON, a checkpoint and a manifest."""
+    flags = warm_start_improvement_flags(
+        pristine_ms=0.0303,
+        best_ms=0.0586,
+        mean_case_speedup=1.211,
+    )
+
+    assert flags["improved"] is False
+    assert flags["total_improved"] is False
+    assert "is not faster than the pristine baseline" in flags["aggregate_regression"]
+
+
+def test_a_warm_start_faster_in_aggregate_keeps_its_improvement():
+    flags = warm_start_improvement_flags(
+        pristine_ms=10.0,
+        best_ms=5.0,
+        mean_case_speedup=2.0,
+    )
+
+    assert flags == {
+        "aggregate_regression": "",
+        "improved": True,
+        "total_improved": True,
+    }
 
 
 def test_a_warm_start_that_gained_nothing_claims_nothing():
@@ -507,6 +657,27 @@ def _write_partly_readable_reference(
     (workspace / "baseline_perf.yaml").write_text("\n".join(lines) + "\n")
 
 
+def test_baseline_drift_from_the_shipped_reference_fails_loudly(tmp_path):
+    """Forge measured 0.162733 ms where the reference says 0.043476 ms."""
+    _write_reference(tmp_path, {"vllm-verified-mhc-fused-k001": 0.043476})
+
+    with pytest.raises(BaselineReferenceError) as excinfo:
+        check_baseline_against_reference(
+            str(tmp_path),
+            {"vllm-verified-mhc-fused-k001": 0.162733},
+        )
+
+    assert "0.162733" in str(excinfo.value)
+    assert "0.043476" in str(excinfo.value)
+
+
+def test_a_baseline_within_tolerance_is_accepted(tmp_path):
+    _write_reference(tmp_path, {"case": 1.0})
+    within = 1.0 * (1.0 + BASELINE_DRIFT_TOLERANCE * 0.9)
+
+    check_baseline_against_reference(str(tmp_path), {"case": within})
+
+
 def test_an_absent_reference_never_breaks_a_run(tmp_path):
     """Most task workspaces ship no reference; that must stay a no-op."""
     assert load_reference_case_times(str(tmp_path)) is None
@@ -516,6 +687,22 @@ def test_an_absent_reference_never_breaks_a_run(tmp_path):
     assert "ships no" in check.unverified_reason
 
 
+def test_a_checked_baseline_reports_how_many_cases_backed_it(tmp_path):
+    """Only 5 of the 36 kernels in daily CI ship a reference."""
+    _write_reference(tmp_path, {"case-a": 1.0, "case-b": 2.0, "unrelated": 9.0})
+
+    checked = check_baseline_against_reference(str(tmp_path), {"case-a": 1.0, "case-b": 2.0})
+
+    assert checked.compared_case_count == 2
+
+
+def test_reference_case_ids_follow_the_driver_underscore_convention(tmp_path):
+    """Drivers emit ``case_ms: <id with spaces replaced by underscores>``."""
+    _write_reference(tmp_path, {"decode graph k001": 0.2777})
+
+    assert load_reference_case_times(str(tmp_path)).case_times == {"decode_graph_k001": 0.2777}
+
+
 def test_an_unusable_reference_is_not_silently_ignored(tmp_path):
     """A present-but-unreadable reference would disable the check invisibly."""
     (tmp_path / "baseline_perf.yaml").write_text("test_cases: []\n")
@@ -523,6 +710,31 @@ def test_an_unusable_reference_is_not_silently_ignored(tmp_path):
     check = check_baseline_against_reference(str(tmp_path), {"case": 1.0})
 
     assert "no usable test case" in check.unverified_reason
+
+
+def test_a_reference_sharing_no_case_with_the_run_is_loud(tmp_path):
+    """Naming none of this run's cases means the check could not run at all."""
+    _write_reference(tmp_path, {"other-kernel-k001": 1.0})
+
+    check = check_baseline_against_reference(str(tmp_path), {"case": 1.0})
+
+    assert "names no case this run measured" in check.unverified_reason
+    assert "other-kernel-k001" in check.unverified_reason
+    assert "case" in check.unverified_reason
+
+
+def test_a_partly_readable_reference_reports_the_entries_it_dropped(tmp_path):
+    """Skipping 11 of 12 entries makes this a partial silent no-op."""
+    _write_partly_readable_reference(
+        tmp_path,
+        {"k001": 1.0},
+        [f"k{index:03d}" for index in range(2, 13)],
+    )
+
+    check = check_baseline_against_reference(str(tmp_path), {"k001": 1.0})
+
+    assert len(check.unusable_entries) == 11
+    assert any("k002" in entry for entry in check.unusable_entries)
 
 
 def test_a_fully_unreadable_reference_names_every_entry_it_lost(tmp_path):
@@ -553,6 +765,38 @@ def test_only_a_measured_disagreement_stops_the_run(tmp_path):
     )
 
 
+def test_a_check_reports_the_coverage_behind_its_numerator(tmp_path):
+    """One backed case out of twelve measured is not a verified anchor."""
+    _write_reference(tmp_path, {"k001": 1.0})
+    measured = {f"k{index:03d}": 1.0 for index in range(1, 13)}
+
+    check = check_baseline_against_reference(str(tmp_path), measured)
+
+    assert check.compared_case_count == 1
+    assert check.measured_case_count == 12
+    assert check.reference_case_count == 1
+
+
+def test_a_drifted_baseline_names_the_way_to_proceed(tmp_path):
+    """The reference was measured on one machine and one image."""
+    _write_reference(tmp_path, {"case": 1.0})
+
+    with pytest.raises(BaselineReferenceError) as excinfo:
+        check_baseline_against_reference(str(tmp_path), {"case": 1.4})
+
+    assert DRIFT_TOLERANCE_ENV in str(excinfo.value)
+
+
+def test_a_widened_drift_tolerance_is_honored_and_reported(tmp_path, monkeypatch):
+    _write_reference(tmp_path, {"case": 1.0})
+    monkeypatch.setenv(DRIFT_TOLERANCE_ENV, "0.5")
+
+    check = check_baseline_against_reference(str(tmp_path), {"case": 1.4})
+
+    assert check.drift_tolerance == 0.5
+    assert check.tolerance_overridden
+
+
 def test_an_unreadable_drift_override_fails_instead_of_defaulting(
     tmp_path,
     monkeypatch,
@@ -565,6 +809,38 @@ def test_an_unreadable_drift_override_fails_instead_of_defaulting(
         check_baseline_against_reference(str(tmp_path), {"case": 1.0})
 
     assert DRIFT_TOLERANCE_ENV in str(excinfo.value)
+
+
+def test_the_default_drift_tolerance_stays_fail_closed(tmp_path, monkeypatch):
+    monkeypatch.delenv(DRIFT_TOLERANCE_ENV, raising=False)
+    _write_reference(tmp_path, {"case": 1.0})
+
+    check = check_baseline_against_reference(str(tmp_path), {"case": 1.0})
+
+    assert check.drift_tolerance == BASELINE_DRIFT_TOLERANCE
+    assert not check.tolerance_overridden
+
+
+def test_loop_startup_rejects_a_drifted_pristine_baseline(tmp_path, monkeypatch):
+    """Fail before the agent burns the budget optimizing against a bad anchor."""
+    loop, workspace = _make_loop(tmp_path, monkeypatch)
+    _write_reference(workspace, {"case": 0.25})
+
+    with pytest.raises(BaselineReferenceError):
+        asyncio.run(loop.run(lane_agents(_no_change_agent, supervisor_fn=_unused_supervisor)))
+
+
+def test_loop_startup_accepts_a_matching_pristine_baseline(tmp_path, monkeypatch):
+    loop, workspace = _make_loop(tmp_path, monkeypatch)
+    _write_reference(workspace, {"case": 1.02})
+
+    asyncio.run(loop.run(lane_agents(_no_change_agent, supervisor_fn=_unused_supervisor)))
+
+    assert [
+        event.get("decision")
+        for event in LoopStateStore(str(workspace)).read_events()
+        if event.get("type") == "iteration_result"
+    ] == ["NO_CHANGES"]
 
 
 def test_loop_startup_says_when_the_anchor_is_unverified(
@@ -878,6 +1154,21 @@ def test_a_case_that_stays_unstable_keeps_the_inflated_bar_and_says_so(monkeypat
     assert result.kept is False
 
 
+def test_the_re_measure_loop_terminates_on_a_pathologically_noisy_case(monkeypatch, capsys):
+    """Every round comes back worse; the bound, not convergence, ends it."""
+    runs = _gqa_runs()
+    rounds = [_gqa_runs(level=level) for level in (8.0, 40.0, 200.0)]
+    loop, calls = _attributed_loop(monkeypatch, GQA_BASELINE, runs, rounds)
+    # A near-miss incumbent, so the purchase is made at all.
+    loop.best_mean_case_speedup = GQA_NEAR_MISS_INCUMBENT
+
+    result = asyncio.run(loop.run_one_iteration(1))
+
+    assert len(calls) == 1 + SIGMA_REMEASURE_MAX_ROUNDS
+    assert result.kept is False
+    assert "did not lower its spread" in _bench_line(capsys)
+
+
 def test_a_candidate_that_cannot_be_kept_at_any_sigma_buys_no_measurements(monkeypatch, capsys):
     """The bar is always strictly above the incumbent, so this is cost, not policy."""
     runs = _gqa_runs(scale=2.0)
@@ -904,6 +1195,127 @@ def test_a_candidate_already_clearing_the_bar_buys_no_measurements(monkeypatch, 
     assert len(calls) == 1
     assert "kept at the measured sigma" in line
     assert result.kept is True
+
+
+def test_an_aggregate_gain_carried_by_a_regressing_case_is_untouched(monkeypatch, capsys):
+    """A 2.5x win paid for with a 0.6x collapse. Nothing here is about sigma."""
+    baseline = {"won": 4.25, "lost": 1.0}
+    runs = [
+        {"won": 1.700, "lost": 1.600},
+        {"won": 1.704, "lost": 1.610},
+        {"won": 1.697, "lost": 1.595},
+    ]
+    loop, calls = _attributed_loop(monkeypatch, baseline, runs)
+
+    result = asyncio.run(loop.run_one_iteration(1))
+    line = _bench_line(capsys)
+    scores = _case_scores(runs, baseline)
+
+    assert len(calls) == 1
+    assert "sigma attributed" not in line
+    assert f"required={required_keep_speedup(1.0, scores):.6f}x" in line
+    assert result.kept is passes_keep_threshold(scores, best_mean_case_speedup=1.0)
+    assert result.bench_detail["case_times"]["lost"] > baseline["lost"]
+    assert scores == pytest.approx(result.bench_detail["measurement_mean_case_speedups"])
+
+
+def _old_rule_passes(incumbent: float, scores: list[float]) -> bool:
+    """``all(score >= best + 3 sigma)``, the rule the t test replaced."""
+    margin = max(3.0 * measurement_sigma(scores), incumbent * KEEP_MIN_MARGIN_FRACTION)
+    return all(score >= incumbent + margin for score in scores)
+
+
+def test_the_gate_trades_no_false_accepts_for_the_power_it_gains():
+    """The measurement the k = 3 calibration never made."""
+    rng = random.Random(20260824)
+    sigma = 0.0017  # the 2026-08 batch's median relative spread
+
+    def trial(true_gain_sigmas: float) -> tuple[bool, bool]:
+        incumbent = [rng.gauss(1.0, sigma) for _ in range(KEEP_MEASUREMENT_COUNT)]
+        true = 1.0 + true_gain_sigmas * sigma
+        scores = [rng.gauss(true, sigma) for _ in range(KEEP_MEASUREMENT_COUNT)]
+        return (
+            _old_rule_passes(min(incumbent), scores),
+            passes_keep_threshold(scores, best_mean_case_speedup=statistics.fmean(incumbent)),
+        )
+
+    trials = 20_000
+    null = [trial(0.0) for _ in range(trials)]
+    real = [trial(3.0) for _ in range(trials)]
+    old_false = sum(old for old, _new in null) / trials
+    new_false = sum(new for _old, new in null) / trials
+    old_power = sum(old for old, _new in real) / trials
+    new_power = sum(new for _old, new in real) / trials
+
+    # Against a measured incumbent the two rules admit noise at the same rate: the old rule's extra strictness was
+    # spent undoing its own minimum.
+    assert abs(new_false - old_false) < 0.01
+    # What it buys is the whole of the change.
+    assert old_power < 0.65 < 0.85 < new_power
+
+
+def test_the_one_place_the_new_rule_is_looser_is_the_first_keep():
+    """Against pristine there is no minimum to cancel, so the level is nominal."""
+    rng = random.Random(20260825)
+    sigma = 0.0017
+    trials = 20_000
+    old_false = new_false = 0
+    for _ in range(trials):
+        scores = [rng.gauss(1.0, sigma) for _ in range(KEEP_MEASUREMENT_COUNT)]
+        old_false += _old_rule_passes(1.0, scores)
+        new_false += passes_keep_threshold(scores, best_mean_case_speedup=1.0)
+
+    assert old_false / trials == pytest.approx(0.0105, abs=0.004)
+    assert new_false / trials == pytest.approx(0.039, abs=0.01)
+    # Still under the nominal 5% the t test would charge on its own, because the floor is what refuses the marginal
+    # draws here.
+    assert new_false / trials < 0.05
+
+
+def test_the_gqa_campaign_bar_stops_being_a_lottery():
+    """The regression fixture: 23 candidates on the archived GQA noise profile."""
+    rng = random.Random(20260821)
+
+    def draw(count):
+        return {
+            case_id: [GQA_CANDIDATE[case_id] * (1.0 + rng.gauss(0.0, GQA_SPREAD[case_id])) for _ in range(count)]
+            for case_id in GQA_BASELINE
+        }
+
+    aggregate_bars: list[float] = []
+    attributed_bars: list[float] = []
+    for _ in range(23):
+        series = draw(KEEP_MEASUREMENT_COUNT)
+        extended = {case_id: list(times) for case_id, times in series.items()}
+        scores = [
+            sum(GQA_BASELINE[case_id] / series[case_id][index] for case_id in GQA_BASELINE) / len(GQA_BASELINE)
+            for index in range(KEEP_MEASUREMENT_COUNT)
+        ]
+        sigma = measurement_sigma(scores)
+        # An incumbent a hair under the weakest score, so every candidate is a contender and the bar is the only thing
+        # deciding it.
+        incumbent = min(scores) * 0.999
+        aggregate_bars.append((required_keep_speedup(incumbent, scores) - incumbent) / incumbent)
+
+        base = attribute_sigma(series, GQA_BASELINE)
+        assert base.dominant_case == "m3-decode-q61"
+        current = base
+        for _round in range(SIGMA_REMEASURE_MAX_ROUNDS):
+            if current.dominant_case is None:
+                break
+            for case_id, times in draw(SIGMA_REMEASURE_BATCH).items():
+                extended[case_id].extend(times)
+            current = attribute_sigma(extended, GQA_BASELINE)
+        refined = rescaled_sigma(sigma, base, current)
+        attributed_bars.append((required_keep_speedup(incumbent, scores, sigma=refined) - incumbent) / incumbent)
+
+    aggregate_range = max(aggregate_bars) / min(aggregate_bars)
+    attributed_range = max(attributed_bars) / min(attributed_bars)
+
+    assert aggregate_range > 20.0
+    assert attributed_range < 5.0
+    assert max(attributed_bars) < max(aggregate_bars)
+    assert min(attributed_bars) > min(aggregate_bars)
 
 
 # ── Guard 6: a rejected candidate that beat the incumbent on one case ─────────
@@ -999,6 +1411,32 @@ def test_attribution_declines_rather_than_guesses():
     assert attribute_sigma({"a": [0.5] * 3, "b": [0.5] * 3}, baseline) is None
     # A non-positive timing, which the scoring path already refuses to divide by.
     assert attribute_sigma({"a": [0.5, 0.0, 0.5], "b": [0.5] * 3}, baseline) is None
+
+
+def test_a_case_that_carries_the_wall_time_is_never_re_measured():
+    """Noise on the case the campaign is optimising is the objective's own noise."""
+    baseline = {"cheap": 0.1, "heavy": 4.0}
+    series = {"cheap": [0.05, 0.0501, 0.04995], "heavy": [3.0, 3.2, 2.9]}
+
+    attribution = attribute_sigma(series, baseline)
+
+    assert attribution.variance_shares["heavy"] > 0.9
+    assert attribution.wall_shares["heavy"] > 0.5
+    assert attribution.dominant_case is None
+
+
+def test_a_larger_sample_can_raise_the_bar_as_well_as_lower_it():
+    """Re-measuring sharpens the estimate; it does not lean on one direction."""
+    baseline = {"cheap": 0.1, "big": 4.0}
+    quiet = {"cheap": [0.0500, 0.05001, 0.04999], "big": [2.0, 2.001, 1.999]}
+    base = attribute_sigma(quiet, baseline)
+    wide = attribute_sigma(
+        {case_id: list(times) + [times[1] * 1.05, times[1] * 0.95, times[1]] for case_id, times in quiet.items()},
+        baseline,
+    )
+
+    assert rescaled_sigma(0.01, base, wide) > 0.01
+    assert rescaled_sigma(0.01, wide, base) < 0.01
 
 
 # ── a scoring anchor measured outside the loop ───────────────────────────────

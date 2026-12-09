@@ -682,20 +682,6 @@ async def test_the_turn_row_carries_the_cache_writes_the_harness_reported(
     assert result.metadata["cache_creation_input_tokens"] == 11141
 
 
-async def test_an_open_trajectory_span_owns_the_call_id(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The token row and the trajectory row of one turn are joined on this id."""
-    from hyperloom.inference_optimizer.trace.trajectory_trace import trajectory_scope
-
-    _stub_turn(monkeypatch, DeepSeekSessionResult(text=_reply("send_message", {"topic": "x"})))
-    with trajectory_scope(call_id="span-call-1"):
-        result = await _backend(tmp_path).run("status?")
-
-    assert result.metadata["call_id"] == "span-call-1"
-
-
 def test_a_turn_reporting_no_usage_reports_no_fields() -> None:
     """Zeroed counts would be indistinguishable from a turn that really cost nothing."""
     assert usage_from_events([{"type": "tool/call", "data": {"name": "read"}}]) == {}

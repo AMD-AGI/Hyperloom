@@ -54,7 +54,7 @@ _runtime_env_read_quoted_value() {
 
 # Which workspace a run uses, and so which kernel-agent.env.sh it gets, follows one rule, kept here: install.sh sets
 # its paths through runtime_env_forget_stale_workspace and runtime_env_derive_runtime_paths, and the documented source
-# line and the slurm job ask runtime_env_kernel_agent_env_path for the file install.sh wrote. Preflight does not call
+# line asks runtime_env_kernel_agent_env_path for the file install.sh wrote. Preflight does not call
 # this file: cli/preflight_env.py mirrors the rule in Python (_workspace_selection, _kernel_agent_env_candidate), and
 # test_install_session_paths.py holds both to the same answer.
 #
@@ -65,13 +65,57 @@ _runtime_env_read_quoted_value() {
 #     checkout, so a copy of a derived path there belongs to whichever workspace wrote it last: when the caller
 #     names its own USER_DATA_PATH these come from that root, never from .env. This is how several sessions share
 #     one checkout, each exporting only its own USER_DATA_PATH.
-RUNTIME_ENV_WORKSPACE_DERIVED_KEYS="HYPERLOOM_RUNTIME_DIR KERNEL_AGENT_ENV HYPERLOOM_ROOT"
+RUNTIME_ENV_WORKSPACE_DERIVED_KEYS="HYPERLOOM_RUNTIME_DIR KERNEL_AGENT_ENV"
+
+# $REPO_ROOT, else the root these assets belong to: the source checkout holding pyproject.toml, else the directory
+# holding the installed hyperloom package (a pip --target workspace). repo_root in hyperloom/common/dep_checkouts.py is
+# the Python copy.
+runtime_env_repo_root() {
+  if [ -n "${REPO_ROOT:-}" ]; then
+    printf '%s\n' "$REPO_ROOT"
+    return 0
+  fi
+  local assets source_root
+  assets="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  source_root="$(cd "${assets}/../../../.." && pwd)"
+  if [ -f "${source_root}/pyproject.toml" ]; then
+    printf '%s\n' "$source_root"
+  else
+    (cd "${assets}/../../.." && pwd)
+  fi
+}
+
+# The workspace root when USER_DATA_PATH is unset: /workspace/hyperloom where /workspace can be made (container images
+# ship a writable one), else <physical cwd>/session. default_workspace_root in session/paths.py is the Python copy.
+runtime_env_default_workspace_root() {
+  # The nearest existing ancestor decides: -w is false for a path that does not exist yet.
+  local probe=/workspace
+  while [ ! -e "$probe" ] && [ "$probe" != / ]; do probe="$(dirname "$probe")"; done
+  if [ -w "$probe" ]; then printf '%s' /workspace/hyperloom; else printf '%s' "$(pwd -P)/session"; fi
+}
+
+# Default an empty USER_DATA_PATH to runtime_env_default_workspace_root and say so; status 1 when it is readonly.
+runtime_env_default_user_data_path() {
+  [ -z "${USER_DATA_PATH:-}" ] || return 0
+  if runtime_env_var_is_readonly USER_DATA_PATH; then
+    printf '%s\n' '[install ERROR] readonly USER_DATA_PATH is empty; cannot select a workspace root' >&2
+    return 1
+  fi
+  USER_DATA_PATH="$(runtime_env_default_workspace_root)"
+  echo "[install WARN] USER_DATA_PATH not set; defaulting to ${USER_DATA_PATH}. Set USER_DATA_PATH to persist artifacts under your data root." >&2
+}
+
+# The root install.sh clones dependency checkouts under; deps_cache_root in hyperloom/common/dep_checkouts.py is the
+# Python copy.
+runtime_env_deps_root() {
+  printf '%s' "${HYPERLOOM_CACHE_DIR:-${REPO_ROOT}/.cache}"
+}
 
 # Drop the caller's workspace selection when .env is setup-written; a readonly USER_DATA_PATH cannot be dropped.
 runtime_env_forget_stale_workspace() {
   setup_dotenv_is_authoritative || return 0
   runtime_env_var_is_readonly USER_DATA_PATH || unset USER_DATA_PATH
-  unset HYPERLOOM_RUNTIME_DIR KERNEL_AGENT_ENV HYPERLOOM_ROOT
+  unset HYPERLOOM_RUNTIME_DIR KERNEL_AGENT_ENV
 }
 
 # Fill the runtime paths from USER_DATA_PATH; call once the workspace is selected.
@@ -90,8 +134,6 @@ runtime_env_derive_runtime_paths() {
     key="$(runtime_env_absolute_path "$HYPERLOOM_RUNTIME_DIR" | sha256sum)"
     KERNEL_AGENT_ENV="${TMPDIR:-/tmp}/hyperloom-$(id -u)-${key:0:16}/kernel-agent.env.sh"
   fi
-  # Legacy variable kept for compatibility; open-source checkouts use install.sh's _open_source_root.
-  HYPERLOOM_ROOT="${HYPERLOOM_ROOT:-${HYPERLOOM_RUNTIME_DIR}/source-mirrors}"
 }
 
 # Print $1 as an absolute path, without a newline: a leading ~ or ~name expanded as Python's os.path.expanduser
@@ -167,7 +209,7 @@ runtime_env_remove_legacy_kernel_agent_env() {
 # a link, that its group and others cannot write, and read only as a regular file of this account's, not a link, that
 # its group and others cannot write. This is that rule's one owner: install.sh's writers call it with `write` (which
 # makes the directory 0700 when missing; the file itself is renamed into place), and runtime_env_kernel_agent_env_path,
-# behind the documented source line and the slurm job, calls it to read. A reader also refuses a directory or file that
+# behind the documented source line, calls it to read. A reader also refuses a directory or file that
 # does not exist: a path printed for it could be created by another account before the caller sources it. Preflight
 # reads the file in Python (_kernel_agent_env_problem in cli/preflight_env.py, with the same words);
 # test_install_session_paths.py holds every reader to the same refusals. Status 1 and why on stderr, naming the entry,
@@ -226,12 +268,11 @@ _runtime_env_not_private() {
 # preflight_load_dotenv). Preflight's copy of this list is _DOTENV_CREDENTIAL_KEYS in cli/preflight_env.py;
 # test_dotenv_credentials_private.py holds the two equal.
 RUNTIME_ENV_DOTENV_CREDENTIAL_KEYS="ANTHROPIC_BASE_URL ANTHROPIC_API_KEY ANTHROPIC_CUSTOM_HEADERS CLAUDE_CODE_OAUTH_TOKEN"
-# The retired spellings of those credentials (with the DeepSeek configuration that normalizes into them). A .env that
-# keeps no credentials (runtime_env_dotenv_credentials_elsewhere) lends none of these either: load_dotenv_no_clobber
-# skips them there, so a gateway URL, headers or key another account writes into a shared .env never pairs with this
-# account's key, and write_env_file removes them with the keys above. Preflight's copy is
+# The retired spellings of those credentials. A .env that keeps no credentials (runtime_env_dotenv_credentials_elsewhere)
+# lends none of these either: load_dotenv_no_clobber skips them there, so a gateway URL, headers or key another account
+# writes into a shared .env never pairs with this account's key, and write_env_file removes them with the keys above. Preflight's copy is
 # _DOTENV_RETIRED_CREDENTIAL_KEYS in cli/preflight_env.py.
-RUNTIME_ENV_DOTENV_RETIRED_CREDENTIAL_KEYS="ANTHROPIC_AUTH_TOKEN DEEPSEEK_API_KEY DEEPSEEK_BASE_URL DEEPSEEK_MODEL SAFE_API_KEY AMD_LLM_API_KEY LLM_GATEWAY_KEY GEAK_API_KEY"
+RUNTIME_ENV_DOTENV_RETIRED_CREDENTIAL_KEYS="ANTHROPIC_AUTH_TOKEN SAFE_API_KEY AMD_LLM_API_KEY LLM_GATEWAY_KEY GEAK_API_KEY"
 
 # Why another account can write the checkout's .env $1, or nothing when this account alone can: the checkout directory
 # is held to runtime_env_private_kernel_agent_env's rule for a directory and the file, when there is one, to its rule
@@ -427,7 +468,7 @@ _runtime_env_quote_ends() {
   [ $((${#run} % 2)) -eq 0 ]
 }
 
-# Export, as data and only where the variable is unset or empty, the RUNTIME_ENV_DOTENV_CREDENTIAL_KEYS lines of the
+# Export, as data and only where the variable is unset, the RUNTIME_ENV_DOTENV_CREDENTIAL_KEYS lines of the
 # kernel-agent env file $1 that install.sh wrote in this container: what a checkout's .env no longer carries once
 # another account can write it. Nothing when there is no such file; status 1, with runtime_env_private_kernel_agent_env's
 # refusal on stderr, for one another account could have written, which is not read. RUNTIME_ENV_CREDENTIALS_LOADED
@@ -451,7 +492,7 @@ runtime_env_load_kernel_agent_credentials() {
         value="$REPLY" ;;
       *) value="${value%"${value##*[![:space:]]}"}" ;;
     esac
-    [ -n "$value" ] && [ -z "${!key:-}" ] || continue
+    [ -n "$value" ] && [ -z "${!key+x}" ] || continue
     export "$key=$value"
     RUNTIME_ENV_CREDENTIALS_LOADED=$((RUNTIME_ENV_CREDENTIALS_LOADED + 1))
   done < "$file"
@@ -521,7 +562,7 @@ runtime_env_write_kernel_agent_credentials() {
 # is_lent_not_private_dotenv_assignment.
 RUNTIME_ENV_DOTENV_NOT_PRIVATE_LENT="FRAMEWORK=atom,custom,llamacpp,sglang,vllm,xdit HF_DATASETS_OFFLINE=0,1 HF_HUB_OFFLINE=0,1 \
 HYPERLOOM_DOTENV_CREDENTIALS=kernel-agent-env \
-HYPERLOOM_FRAMEWORK_ENV=isolated,shared HYPERLOOM_LLM_MODE=anthropic,deepseek,openai HYPERLOOM_RUN_MODE=baremetal,docker"
+HYPERLOOM_FRAMEWORK_ENV=isolated,shared HYPERLOOM_RUN_MODE=baremetal,docker"
 
 # Status 0 when a .env another account can write lends the variable named $1 (any case, as preflight compares it) with
 # the value $2, compared whole. The match and the fold run in the C locale: under a UTF-8 locale ${1^^} turns a long s
@@ -541,7 +582,7 @@ runtime_env_dotenv_lent() {
   return 1
 }
 
-# Export, where unset or empty, the assignments of $REPO_ROOT/.env. A .env that keeps no credentials
+# Export, where unset, the assignments of $REPO_ROOT/.env. A .env that keeps no credentials
 # (runtime_env_dotenv_credentials_elsewhere: another account can write it, or it carries
 # HYPERLOOM_DOTENV_CREDENTIALS=kernel-agent-env) lends none: its RUNTIME_ENV_DOTENV_CREDENTIAL_KEYS and
 # RUNTIME_ENV_DOTENV_RETIRED_CREDENTIAL_KEYS lines are skipped and counted in DOTENV_SKIPPED_CREDENTIAL_COUNT, and
@@ -554,11 +595,14 @@ runtime_env_dotenv_lent() {
 # _load_dotenv_fallback in cli/preflight_env.py.
 load_dotenv_no_clobber() {
   DOTENV_LOADED_COUNT=0
+  # shellcheck disable=SC2034 # read by install.sh after its top-level load
+  DOTENV_LOADED_KEYS=""
   # shellcheck disable=SC2034 # read by install.sh preflight_load_dotenv
   DOTENV_SKIPPED_CREDENTIAL_COUNT=0
   DOTENV_REFUSED_KEYS=""
   [ -f "$REPO_ROOT/.env" ] || return 0
   local loaded=0 skipped=0 authoritative=0 readonly_root=0 caller_root=0 skip_credentials=0 not_private refused=""
+  local loaded_keys=""
   not_private="$(runtime_env_dotenv_not_private "$REPO_ROOT/.env")"
   [ -z "$not_private" ] || skip_credentials=1
   [ "${HYPERLOOM_DOTENV_CREDENTIALS:-}" != kernel-agent-env ] || skip_credentials=1
@@ -625,13 +669,17 @@ load_dotenv_no_clobber() {
         fi
         continue
       fi
-      if [ -z "${!key:-}" ]; then
+      # A variable the caller set is kept even when empty, as preflight keeps it; only an empty run mode is filled.
+      if [ -z "${!key+x}" ] || { [ "$pass" = mode ] && [ -z "${!key}" ]; }; then
         export "$key=$value" || return 1
         loaded=$((loaded + 1))
+        [[ " $loaded_keys " == *" $key "* ]] || loaded_keys+="${loaded_keys:+ }$key"
       fi
     done < "$REPO_ROOT/.env"
   done
   DOTENV_LOADED_COUNT="$loaded"
+  # shellcheck disable=SC2034 # read by install.sh after its top-level load
+  DOTENV_LOADED_KEYS="$loaded_keys"
   # shellcheck disable=SC2034 # read by install.sh preflight_load_dotenv
   DOTENV_SKIPPED_CREDENTIAL_COUNT="$skipped"
   # shellcheck disable=SC2034 # for the caller; the warning below names them too
@@ -667,4 +715,14 @@ runtime_env_kernel_agent_env_path() {
   fi
   runtime_env_private_kernel_agent_env "$KERNEL_AGENT_ENV" || return 1
   printf '%s\n' "$KERNEL_AGENT_ENV"
+}
+
+# Print what the hyperloom_common.llm.llm_config query $1 returns for this shell's exported environment, so the
+# installers apply the CLI preflight's credential rules rather than a copy. That module imports only the standard
+# library, so it runs before Hyperloom is installed: it is imported from the tree this file ships in.
+runtime_env_llm_config() {
+  local root
+  root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)" || return 1
+  PYTHONPATH="${root}${PYTHONPATH:+:${PYTHONPATH}}" "${PYTHON:-python3}" -c \
+    'import sys; from hyperloom_common.llm import llm_config; print(getattr(llm_config, sys.argv[1])())' "$1"
 }
