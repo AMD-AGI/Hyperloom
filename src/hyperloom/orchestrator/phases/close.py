@@ -101,7 +101,7 @@ async def _package_on_daemon_thread(session_dir: Path, session_id: str) -> Path 
     Not ``asyncio.to_thread``: a copy stalled in the kernel (a file system that stops answering) outlives whoever
     stopped waiting for it, and a default-executor thread then holds the process, since ``asyncio.run`` waits for that
     executor and the interpreter joins its threads at exit. A daemon thread is left behind instead: the process exits,
-    and the package of that session is not written. A second package of the same session skips while it is stuck.
+    and the package of that session is not written.
     """
     from hyperloom.inference_optimizer.breakdown import package_session_artifacts
 
@@ -430,9 +430,7 @@ class ClosePhase(CoordinatorCollaborator):
             )
         else:
             await self._record_close_step(
-                "artifact_package",
-                status="skipped",
-                detail="no artifacts matched, session dir missing, or a package of it still being written",
+                "artifact_package", status="skipped", detail="no artifacts matched or session dir missing"
             )
         return pkg_path
 

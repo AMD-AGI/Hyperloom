@@ -572,17 +572,13 @@ it.
   `shutil.copy2()`, which now tries `copy_file_range()`; on an NFSv4.2 mount
   that becomes a server-side copy that could stall in the kernel for good. The
   loose copies are now read and written in user space and renamed into place,
-  with the source's mode and times as before. A package of a session that is
-  still being written makes the CLOSE rebuild skip with a warning instead of
-  blocking behind it; the CLI's terminal safety net waits up to five minutes
-  for it to finish and packages after it, or gives up with a warning that the
-  package in flight may be incomplete. The run's final close waits at most its stack
-  revalidation bound plus an hour for the close sequence, then closes the agent
-  backends and reaps the session's servers without it, and the package step
-  runs on a daemon thread so a copy still stuck does not keep the process from
-  exiting. Before, one stalled copy held the process, its agent CLIs and any
-  server it held indefinitely; `HYPERLOOM_SESSION_PACKAGE_LOOSE=0` was the
-  workaround.
+  with the source's mode and times as before. The run's final close waits at
+  most its stack revalidation bound plus an hour for the close sequence, then
+  closes the agent backends and reaps the session's servers without it, and the
+  package step runs on a daemon thread so a copy still stuck does not keep the
+  process from exiting. Before, one stalled copy held the process, its agent
+  CLIs and any server it held indefinitely; `HYPERLOOM_SESSION_PACKAGE_LOOSE=0`
+  was the workaround.
 
 ## Hyperloom 1.2.1 release
 
