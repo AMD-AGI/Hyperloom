@@ -4,7 +4,8 @@
 """What the machine says about its GPUs: what card each is, power cap, partition mode, ECC counts, memory in use.
 
 A card is numbered as ``ROCR_VISIBLE_DEVICES`` numbers it. The memory in use is read from the driver's counters of each
-card (:mod:`hyperloom.common.kfd_topology`), the rest through ``amd-smi`` and ``rocm-smi``, which number the cards by PCI
+card and the kernel's list of the processes holding it (:mod:`hyperloom.common.kfd_topology`), the rest through
+``amd-smi`` and ``rocm-smi``, which number the cards by PCI
 address instead: an amd-smi row is a card's by its KFD node (:func:`~hyperloom_common.amd_smi.gpus_in_rocm_order`), a
 rocm-smi row by the PCI address the card's node of the topology states. Each is ``None`` when it cannot be read. A value
 that could not be read is never filled in, and a check that needs it is not made (the runner records that it was not).
@@ -213,7 +214,9 @@ def ecc_counts(
 
 
 def busy_gpus(visible: Sequence[int]) -> list[int] | None:
-    """The visible GPUs that have memory resident, or ``None`` when the memory use of any of them cannot be read."""
+    """The visible GPUs :func:`hyperloom.common.kfd_topology.vram_busy` counts busy (a process the kernel lists holds
+    more than 1 GiB on it, or, where that list cannot be read, its used VRAM is above 1% of it and 1 GiB), or ``None``
+    when the memory use of any of them cannot be read."""
     try:
         used = card_vram(visible)
     except KfdUnreadable as exc:
@@ -223,7 +226,7 @@ def busy_gpus(visible: Sequence[int]) -> list[int] | None:
 
 
 def released_gpus(visible: Sequence[int]) -> list[int] | None:
-    """:func:`busy_gpus`, read again every second while a card holds memory, until it is released or
+    """:func:`busy_gpus`, read again every second while a card is busy, until it is released or
     :data:`CARD_RELEASE_WAIT_SEC` has passed; the last reading decides."""
     deadline = time.monotonic() + CARD_RELEASE_WAIT_SEC
     busy = busy_gpus(visible)

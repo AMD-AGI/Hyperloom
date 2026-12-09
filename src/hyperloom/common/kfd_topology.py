@@ -17,6 +17,12 @@ A card's PCI address is the one its node's properties state, which is how a tool
 directory lists every GPU of the machine, other containers' as well, and neither its order nor rocm-smi's is the
 runtime's, so a card is never found by a position.
 
+A card counts as busy when the kernel lists a process with more than 1 GiB resident on the ``gpu_id`` of the card's node
+(:func:`hyperloom_common.kfd.resident_pids`), the rule the inference suite's GPU holder check applies. The memory the
+driver's counters report as used is not that figure: it includes what the driver reserves on an idle card, about 500 MiB
+on a 16 GB RDNA4 card. Where the kernel's list of processes cannot be read, the used memory decides instead, above 1% of
+the card and at least 1 GiB.
+
 :data:`KFD_PATH` and :data:`DRM_PATH` are read when a reader is called, not when it is defined, so a test points every
 reader of the machine at a tree of its own at once.
 """
@@ -26,6 +32,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from pathlib import Path
 from typing import NamedTuple
+
+from hyperloom_common import kfd as common_kfd
 
 from hyperloom.common.outside_facts import (
     DRM_CLASS_ROOT,
@@ -45,6 +53,7 @@ from hyperloom.common.outside_facts import (
 __all__ = [
     "DRM_PATH",
     "KFD_PATH",
+    "VRAM_BUSY_FLOOR_MIB",
     "VRAM_BUSY_FRACTION",
     "GpuNode",
     "GpuVram",
@@ -60,8 +69,11 @@ __all__ = [
 
 KFD_PATH = Path(KFD_ROOT)
 DRM_PATH = Path(DRM_CLASS_ROOT)
-#: Share of a card's VRAM above which something is resident on it.
+#: Share of a card's VRAM above which something is resident on it, where the kernel's list of processes cannot be read.
 VRAM_BUSY_FRACTION = 0.01
+#: The least used VRAM that counts as busy on that fallback: the driver's reservation on an idle card does not scale
+#: with the card's memory, and is above 1% of a 16 GB card.
+VRAM_BUSY_FLOOR_MIB = 1024.0
 _MIB = 1 << 20
 #: What reading an entry that is gone raises (a process's, which went with it).
 _GONE = (FileNotFoundError, ProcessLookupError, NotADirectoryError)
@@ -93,15 +105,20 @@ class _Topology(NamedTuple):
 
 
 class GpuVram(NamedTuple):
-    """Per-GPU VRAM usage in MiB."""
+    """Per-GPU VRAM usage in MiB; ``held`` whether the kernel lists a process with more than 1 GiB resident on the
+    card, ``None`` when that cannot be read."""
 
     used_mib: float
     total_mib: float
+    held: bool | None = None
 
 
 def vram_busy(gpu: GpuVram) -> bool:
-    """Whether something holds VRAM on ``gpu``."""
-    return gpu.used_mib > gpu.total_mib * VRAM_BUSY_FRACTION
+    """Whether something holds VRAM on ``gpu``: a process the kernel lists on it, or, when that cannot be read, more
+    used VRAM than :data:`VRAM_BUSY_FRACTION` of the card and :data:`VRAM_BUSY_FLOOR_MIB`."""
+    if gpu.held is not None:
+        return gpu.held
+    return gpu.used_mib > max(gpu.total_mib * VRAM_BUSY_FRACTION, VRAM_BUSY_FLOOR_MIB)
 
 
 def read_number(path: Path) -> int | None:
@@ -223,7 +240,8 @@ def _pci_address(kfd: Path, gpu: GpuNode) -> str:
 
 
 def card_vram(cards: Sequence[int] | None = None) -> dict[int, GpuVram]:
-    """The video memory of each of ``cards``, or of every GPU this view can read when ``None``, by card.
+    """The video memory of each of ``cards``, or of every GPU this view can read when ``None``, by card, and whether the
+    kernel lists a process holding it.
 
     Raises:
         KfdUnreadable: When a card is not one this view can read (see :func:`select_gpus`), its node names no render
@@ -231,10 +249,21 @@ def card_vram(cards: Sequence[int] | None = None) -> dict[int, GpuVram]:
     """
     kfd = KFD_PATH
     gpus = dict(enumerate(_gpu_nodes(kfd).gpus)) if cards is None else select_gpus(kfd, cards)
-    return {card: _vram(kfd, gpu) for card, gpu in gpus.items()}
+    held = _held(kfd, [gpu.gpu_id for gpu in gpus.values()])
+    return {card: _vram(kfd, gpu, held.get(gpu.gpu_id)) for card, gpu in gpus.items()}
 
 
-def _vram(kfd: Path, gpu: GpuNode) -> GpuVram:
+def _held(kfd: Path, gpu_ids: list[int]) -> dict[int, bool]:
+    """Whether the kernel lists a process with more than 1 GiB resident on each of ``gpu_ids``; none when its list of
+    processes cannot be read."""
+    try:
+        resident = common_kfd.resident_pids(gpu_ids, kfd)
+    except common_kfd.KfdUnreadable:
+        return {}
+    return {gpu_id: bool(pids) for gpu_id, pids in resident.items()}
+
+
+def _vram(kfd: Path, gpu: GpuNode, held: bool | None) -> GpuVram:
     minor = render_minor(kfd, gpu.node)
     if minor is None:
         raise KfdUnreadable(f"node {gpu.node} of the GPU topology of {kfd} names no render node")
@@ -242,4 +271,4 @@ def _vram(kfd: Path, gpu: GpuNode) -> GpuVram:
     used, total = read_number(device / DRM_VRAM_USED_FILE), read_number(device / DRM_VRAM_TOTAL_FILE)
     if used is None or total is None or total <= 0:
         raise KfdUnreadable(f"{device} states no video memory (used {used}, total {total})")
-    return GpuVram(used / _MIB, total / _MIB)
+    return GpuVram(used / _MIB, total / _MIB, held)

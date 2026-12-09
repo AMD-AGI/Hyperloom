@@ -295,14 +295,42 @@ def container(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> KernelTree:
     return machine
 
 
-def test_busy_gpus_are_the_visible_cards_whose_own_memory_is_in_use(container: KernelTree) -> None:
-    container.vram_used(0, 120 << 30)
+def test_busy_gpus_are_the_visible_cards_the_kernel_lists_a_process_on(container: KernelTree) -> None:
+    container.holds(100, 0, vram=120 << 30)
     assert busy_gpus([0, 1]) == [], "the first GPU the machine lists is another container's, not card 0"
 
-    container.vram_used(5, 120 << 30)
+    container.holds(101, 5, vram=120 << 30)
     assert busy_gpus([0, 1]) == [1]
     assert busy_gpus([0]) == [], "a card this sandbox cannot use is not its concern"
-    assert kfd_topology.card_vram([1])[1].used_mib == 120 << 10, "the driver's bytes are read as MiB"
+
+
+def test_on_a_card_the_kernel_lists_its_processes_decide_not_its_used_vram(container: KernelTree) -> None:
+    """40 GiB used with no process over 1 GiB is the driver's, not another test's; a process with 2 GiB makes a card
+    busy though its used VRAM is under 1% of it."""
+    container.vram_used(4, 40 << 30)
+    container.holds(100, 4, vram=512 << 20)
+    container.holds(101, 5, vram=2 << 30)
+
+    by_used_vram = [kfd_topology.vram_busy(gpu._replace(held=None)) for gpu in kfd_topology.card_vram([0, 1]).values()]
+    assert by_used_vram == [True, False], "the fixture is one where used VRAM alone would decide the other way"
+    assert busy_gpus([0, 1]) == [1]
+
+
+def test_without_the_kernels_list_of_processes_used_vram_above_one_percent_and_one_gib_decides(
+    container: KernelTree,
+) -> None:
+    """The driver's reservation on an idle 16 GB card (519 MiB) stays under the 1 GiB floor; a large card keeps 1%."""
+    (container.kfd / "proc").rmdir()
+    for card in (4, 5):
+        (container.device(card) / "mem_info_vram_total").write_text(f"{16304 << 20}\n")
+    container.vram_used(4, 519 << 20)
+    container.vram_used(5, 2 << 30)
+    container.vram_used(6, 2 << 30)
+    container.vram_used(7, 4 << 30)
+
+    assert [gpu.held for gpu in kfd_topology.card_vram([0, 1, 2, 3]).values()] == [None] * 4
+    assert busy_gpus([0, 1, 2, 3]) == [1, 3]
+    assert kfd_topology.card_vram([1])[1].used_mib == 2 << 10, "the driver's bytes are read as MiB"
 
 
 def test_memory_use_that_cannot_be_read_is_none_not_free(container: KernelTree) -> None:
