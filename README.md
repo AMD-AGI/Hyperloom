@@ -212,7 +212,7 @@ the terms of the MIT license, provided the copyright notice and the
 permission notice are retained in all copies or substantial portions of
 the software.
 
-Third-party tools and agents (Cursor, Visual Studio, Claude Code, and Codex)
+Third-party tools and agents (Claude Code, Codex, DeepSeek Harness, and Cursor)
 that Hyperloom invokes are governed by their own separate license terms
 and are NOT covered by the MIT license above — see the "Third-party
 tools and agents" section in [`THIRD_PARTY.md`](https://github.com/AMD-AGI/Hyperloom/blob/main/THIRD_PARTY.md). You are responsible
