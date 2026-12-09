@@ -327,7 +327,10 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
 - **Base launch:** `--reference-script FILE`, a shell launch script or a base launch record frozen elsewhere, as for
   `hyperloom optimize`; the session freezes it as its base, a record without reading any recipe source. Without it
   the base comes from the recipe sources. Every component agent is served the frozen base unless `--agent-launch`
-  gives a launch file.
+  gives a launch file. To start from a combo an enablement repaired, give the record it wrote,
+  `<session>/reports/enablement/handover/base_launch.json`, in the environment the enablement ran in. When that
+  record names something as `unexpressed` (patches, installed files or setup commands the enablement left in place),
+  the session's recipes name it too, and CLOSE writes none back to the Recipe KB (`incomplete_recipe`).
 - **Limits:** `--max-hours` (default 2, 0 for none), `--max-gpu-hours` and `--max-llm-usd` (0 for none),
   `--max-branches` (default 4; 1 under `hyperloom run`). A negative or non-finite limit is a usage error.
 - **Concurrency:** `--max-parallel-tests` (default: as many as fit at TP), `--max-k-per-branch` (default:

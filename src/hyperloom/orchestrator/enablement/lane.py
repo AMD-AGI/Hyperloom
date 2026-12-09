@@ -27,6 +27,7 @@ from ..phases.machine_state import ENABLEMENT_MAX_ATTEMPTS as _ENABLEMENT_MAX_AT
 from ..loop.offload import offload
 from .params import ENABLEMENT_PARAMS_BUDGET_SEC
 from .artifacts import snapshot_round
+from .handover.writer import write_handover
 from ..state.round_store import ADVANCED, BOOTED, FAILED, Round
 from ..state.task_registry import TaskSpec, create_in_cursor, task_dispatch_origin
 
@@ -390,8 +391,9 @@ class EnablementLane(CoordinatorCollaborator):
         if await self.tasks.cancel_if_queued(holder, kind="specialist", reason="enablement_round_settled"):
             log.info("ENABLEMENT: cancelled specialist %s; its round was settled before it started", holder)
 
-    async def on_baseline_promoted(self) -> None:
-        """Take a baseline promoted outside a pending revalidation: an anchor ends a boot-origin lane.
+    async def on_baseline_promoted(self, run_dir: str) -> None:
+        """Take a baseline promoted outside a pending revalidation, measured in ``run_dir``: an anchor ends a
+        boot-origin lane.
 
         A boot-origin lane exists to make the combo boot, so an anchor reached by any route leaves it nothing to
         bring up. An eval-origin lane starts from a combo that already boots; only its revalidation ends it.
@@ -403,12 +405,13 @@ class EnablementLane(CoordinatorCollaborator):
             and state.enablement.accepts_rounds
             and float(state.baseline_tput or 0.0) > 0.0
         ):
-            await self.close_booted(reason="baseline anchored")
+            await self.close_booted(reason="baseline anchored", baseline_run_dir=run_dir)
             return
         state.enablement.origin = ""
 
-    async def close_booted(self, *, reason: str) -> None:
-        """End the lane on a combo that boots: mark it succeeded, settle its open round and close its event."""
+    async def close_booted(self, *, reason: str, baseline_run_dir: str) -> None:
+        """End the lane on a combo the baseline in ``baseline_run_dir`` showed to boot: mark it succeeded, settle its
+        open round, close its event and write what it hands over."""
         enablement = self.shared_state.enablement
         enablement.succeeded = True
         enablement.validation_pending = False
@@ -416,6 +419,11 @@ class EnablementLane(CoordinatorCollaborator):
         enablement.origin = ""
         await self.settle_enablement_round(BOOTED)
         await self.close_lane_event(outcome=enablement_event.OUTCOME_SUCCEEDED, reason=reason)
+        try:
+            write_handover(Path(self.session_dir), self.shared_state, baseline_run_dir)
+        except (OSError, ValueError):
+            # The lane has ended; what it could not hand over does not change its verdict.
+            log.exception("ENABLEMENT: the repaired launch and the kept patches were not written")
 
     async def close_lane_event(self, *, outcome: str, reason: str) -> None:
         """Close the enablement lane's event on the terminal it just reached.
