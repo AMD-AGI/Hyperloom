@@ -36,6 +36,7 @@ from hyperloom_multibranch.blackboard.rsi.archive import (
     TreeDirection,
     TreeProbation,
     archive_session,
+    named_archive,
     session_start,
     tree_document,
     tree_from_document,
@@ -376,6 +377,16 @@ def test_the_archive_lives_where_the_deployment_says(tmp_path: Path) -> None:
 
     assert archive is not None and archive.root == tmp_path / "trees"
     assert TreeArchive.from_env({}) is None
+
+
+def test_the_archive_a_manifest_records_is_the_named_directory_made_absolute(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    assert named_archive({ARCHIVE_ENV: " rsi "}) == str(Path.cwd() / "rsi")
+    assert named_archive({ARCHIVE_ENV: str(tmp_path / "shared")}) == str(tmp_path / "shared")
+    assert named_archive({}) is None and named_archive({ARCHIVE_ENV: "  "}) is None
 
 
 def test_a_write_only_session_reads_no_archive_and_still_archives_into_it(

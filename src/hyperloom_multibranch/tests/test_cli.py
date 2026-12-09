@@ -1937,23 +1937,95 @@ def test_an_unset_rsi_archive_is_the_workspaces_own_which_the_session_reads_and_
     assert caplog.text.count(f"the RSI archive is {archive}, this workspace's own") == 2
 
 
-@pytest.mark.parametrize(
-    "command", [["final-only"], ["run", "--resume"], ["conc-sweep"]], ids=["final-only", "run --resume", "conc-sweep"]
-)
+#: The commands that run over a session that exists, each given its directory.
+LEGS = [["final-only"], ["run", "--resume"], ["conc-sweep"]]
+LEG_IDS = ["final-only", "run --resume", "conc-sweep"]
+
+
+@pytest.mark.parametrize("command", LEGS, ids=LEG_IDS)
 @pytest.mark.usefixtures("ready_environment", "agent_cli")
-def test_a_leg_over_a_session_takes_the_archive_of_its_own_workspace_where_none_is_named(
-    command: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_a_leg_over_a_session_takes_the_archive_the_session_recorded_where_none_is_named(
+    command: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    recorded, workspace = tmp_path / "first-workspace" / "rsi-archive", tmp_path / "workspace"
+    recorded.mkdir(parents=True)
+    monkeypatch.setenv("USER_DATA_PATH", str(workspace))
+    monkeypatch.delenv(ARCHIVE_ENV)
+    layout = _ended_before_final(tmp_path / "elsewhere" / "session")
+    _manifest(layout, rsi_archive=str(recorded))
+    monkeypatch.setattr(cli, "conc_sweep", lambda *_, **__: 0)
+
+    with caplog.at_level(logging.INFO):
+        assert cli.main([*command, str(layout.root)]) == 0
+
+    assert os.environ[ARCHIVE_ENV] == str(recorded), "where the session archived, not the leg's own workspace"
+    assert not (workspace / "rsi-archive").exists()
+    assert f"the RSI archive is {recorded}, which the session recorded" in caplog.text
+
+
+@pytest.mark.parametrize("command", LEGS, ids=LEG_IDS)
+@pytest.mark.usefixtures("ready_environment", "agent_cli")
+def test_a_leg_over_a_session_that_recorded_no_archive_is_refused_where_none_is_named(
+    command: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     workspace = tmp_path / "workspace"
     monkeypatch.setenv("USER_DATA_PATH", str(workspace))
     monkeypatch.delenv(ARCHIVE_ENV)
     layout = _ended_before_final(tmp_path / "elsewhere" / "session")
-    monkeypatch.setattr(cli, "conc_sweep", lambda *_, **__: 0)
+    document = json.loads(layout.manifest.read_text(encoding="utf-8"))
+    del document["rsi_archive"]  # the manifest of a build that recorded none
+    _write(layout.manifest, document)
+    before = _tree(layout.root)
 
-    assert cli.main([*command, str(layout.root)]) == 0
+    assert cli.main([*command, str(layout.root)]) == cli.EXIT_FAILED
 
-    assert os.environ[ARCHIVE_ENV] == str(workspace / "rsi-archive"), "the leg's workspace, not where the session is"
-    assert (workspace / "rsi-archive").is_dir() and not (layout.root.parent / "rsi-archive").exists()
+    captured = capsys.readouterr()
+    assert f"{ARCHIVE_ENV} is not set" in captured.err and captured.out == ""
+    assert ARCHIVE_ENV not in os.environ and not (workspace / "rsi-archive").exists(), "the workspace's is not taken"
+    assert _tree(layout.root) == before, "the session directory is as it was"
+
+
+@pytest.mark.parametrize(
+    ("named", "warned"),
+    [("other-archive", True), ("first-archive", False), ("other-archive/../first-archive", False)],
+    ids=["another", "same", "same by another path"],
+)
+@pytest.mark.usefixtures("ready_environment", "agent_cli")
+def test_a_leg_takes_the_archive_it_is_given_and_is_warned_when_the_session_recorded_another(
+    named: str, warned: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    recorded, given = tmp_path / "first-archive", tmp_path / named
+    recorded.mkdir()
+    (tmp_path / "other-archive").mkdir()
+    monkeypatch.setenv(ARCHIVE_ENV, str(given))
+    layout = _ended_before_final(tmp_path / "session")
+    _manifest(layout, rsi_archive=str(recorded))
+
+    with caplog.at_level(logging.WARNING):
+        assert cli.main(["final-only", str(layout.root)]) == 0
+
+    assert os.environ[ARCHIVE_ENV] == str(given)
+    assert (f"names the RSI archive {given}, not {recorded}, which the session recorded" in caplog.text) is warned
+
+
+@pytest.mark.parametrize("command", LEGS, ids=LEG_IDS)
+@pytest.mark.usefixtures("ready_environment", "agent_cli")
+def test_a_leg_over_a_session_whose_recorded_archive_is_gone_is_refused_and_makes_none_in_its_place(
+    command: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    gone, workspace = tmp_path / "gone-archive", tmp_path / "workspace"
+    monkeypatch.setenv("USER_DATA_PATH", str(workspace))
+    monkeypatch.delenv(ARCHIVE_ENV)
+    layout = _ended_before_final(tmp_path / "session")
+    _manifest(layout, rsi_archive=str(gone))
+    before = _tree(layout.root)
+
+    assert cli.main([*command, str(layout.root)]) == cli.EXIT_FAILED
+
+    captured = capsys.readouterr()
+    assert f"{ARCHIVE_ENV} {gone}: ENOENT" in captured.err and captured.out == ""
+    assert not gone.exists() and not (workspace / "rsi-archive").exists()
+    assert _tree(layout.root) == before, "the session directory is as it was"
 
 
 @pytest.mark.usefixtures("ready_environment", "agent_cli")
@@ -2100,7 +2172,8 @@ def _killed_in_prelude(root: Path) -> SessionLayout:
 
 
 def _manifest(layout: SessionLayout, **fields: object) -> None:
-    """The manifest a run of :func:`_settings` wrote, with ``fields`` written over it to damage one of them."""
+    """The manifest a run of :func:`_settings` wrote, with ``fields`` written over it: to damage one of them, or to
+    record what a run that named an RSI archive would."""
 
     settings = _settings()
     document = encode(

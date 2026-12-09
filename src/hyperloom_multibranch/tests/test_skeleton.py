@@ -2609,6 +2609,38 @@ async def test_a_resume_after_a_close_whose_exports_failed_once_it_archived_arch
     assert tree.read_bytes() == archived and resumed.author.calls == []
 
 
+async def test_a_session_records_the_rsi_archive_it_uses_and_a_resume_the_one_it_is_given(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(ARCHIVE_ENV, str(tmp_path / "rsi"))
+    stage = _stage(tmp_path)
+    stage.steps = _signalling(stage)
+    await stage.run()
+    assert read_manifest(stage.layout.manifest).rsi_archive == str(tmp_path / "rsi")
+    monkeypatch.setenv(ARCHIVE_ENV, str(tmp_path / "given-rsi"))
+
+    persisted = await asyncio.to_thread(resumable_run, stage.layout.root)
+    await _resumed(stage, persisted.settings).resume(persisted.ended)
+
+    assert read_manifest(stage.layout.manifest).rsi_archive == str(tmp_path / "given-rsi")
+
+
+async def test_a_final_only_records_the_rsi_archive_it_is_given(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stage = _stage(tmp_path)
+    stage.scripts = SCRIPTS
+    stage.toolbox_type = StuckStopToolbox
+    await stage.run()
+    assert read_manifest(stage.layout.manifest).rsi_archive is None
+    monkeypatch.setenv(ARCHIVE_ENV, str(tmp_path / "rsi"))
+
+    persisted = persisted_run(stage.layout.root)
+    await _recovery(stage, persisted.settings).finish(persisted.ended)
+
+    assert read_manifest(stage.layout.manifest).rsi_archive == str(tmp_path / "rsi")
+
+
 async def test_a_resume_of_a_killed_session_stops_the_branches_it_left_open(tmp_path: Path) -> None:
     stage = _stage(tmp_path)
     stage.steps = _signalling(stage)

@@ -39,7 +39,9 @@ from hyperloom.orchestrator.knowledge.remote_recipe.client import RemoteRecipeCl
 from hyperloom_multibranch.contracts.llm_prices import price_of
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind
 from hyperloom_multibranch.blackboard.rsi.archive import ARCHIVE_ENV, LOCAL_ARCHIVE_DIR
+from hyperloom_multibranch.scheduling.layout import SessionLayout
 from hyperloom_multibranch.scheduling.local_peers import AGENTX_ENV, specialist_model
+from hyperloom_multibranch.scheduling.manifest import read_manifest
 from hyperloom_multibranch.scheduling.settings import RunSettings, Workload
 from hyperloom_multibranch.specialist.backends import BACKENDS, BackendUnavailable, SingleCall
 
@@ -174,18 +176,39 @@ def require_llm_access(env: Mapping[str, str]) -> None:
             raise EnvironmentIncomplete(str(exc).strip()) from exc
 
 
-def name_local_storage(env: MutableMapping[str, str], workspace: Path) -> None:
+def name_local_storage(env: MutableMapping[str, str], workspace: Path, session: SessionLayout | None) -> None:
     """Name in ``env`` the RSI archive and the runner cache of a session measured on this machine's cards, so that every
     reader in the session finds the same ones (a test's runner, which starts from the environment the command was
-    launched with, is told the runner cache by its template), and log which they are: the ones ``env``
-    names, else :data:`~hyperloom_multibranch.blackboard.rsi.archive.LOCAL_ARCHIVE_DIR` and the runner cache's own
-    default in ``workspace``. The workspace's archive is the sessions of that workspace alone, where a deployment's
-    shared one is all of its sessions. Each is made when missing, but an archive ``env`` names: that one must exist.
-    One that cannot be made is left for :func:`require_writable_storage` to name."""
+    launched with, is told the runner cache by its template), and log which they are. ``session`` is the one a leg
+    runs over, ``None`` for a command that starts one. The archive is the one ``env`` names; else the one ``session``
+    recorded in its manifest, so that the leg reads and archives where the session did; else, for a command that
+    starts a session, :data:`~hyperloom_multibranch.blackboard.rsi.archive.LOCAL_ARCHIVE_DIR` in ``workspace``. A leg
+    is warned when ``env`` names another archive than the recorded one, which it then takes, and is named none over a
+    session that recorded none, as one an earlier build wrote: that session named its archive in the environment, so
+    :func:`require_writable_storage` refuses the leg until it is named again. The runner cache is the one ``env``
+    names, else its own default in ``workspace``. The workspace's archive is the sessions of that workspace alone,
+    where a deployment's shared one is all of its sessions. Each is made when missing, but an archive ``env`` names or
+    a session recorded: that one must exist. One that cannot be made is left for :func:`require_writable_storage` to
+    name."""
 
-    if env.get(ARCHIVE_ENV, "").strip():
-        log.info("the RSI archive is %s, which %s names", env[ARCHIVE_ENV].strip(), ARCHIVE_ENV)
-    else:
+    recorded = None if session is None else read_manifest(session.manifest).rsi_archive
+    archive = env.get(ARCHIVE_ENV, "").strip()
+    if archive:
+        log.info("the RSI archive is %s, which %s names", archive, ARCHIVE_ENV)
+        if recorded and Path(archive).resolve() != Path(recorded).resolve():
+            log.warning(
+                "%s names the RSI archive %s, not %s, which the session recorded: this leg reads the named one's"
+                " predecessors, and where that archive does not hold the session's search tree a CLOSE it runs"
+                " archives it there and runs the knowledge steps, again when an earlier CLOSE ran them on the"
+                " recorded one",
+                ARCHIVE_ENV,
+                archive,
+                recorded,
+            )
+    elif recorded:
+        env[ARCHIVE_ENV] = recorded
+        log.info("the RSI archive is %s, which the session recorded: %s names none", recorded, ARCHIVE_ENV)
+    elif session is None:
         env[ARCHIVE_ENV] = str(_made(workspace.absolute() / LOCAL_ARCHIVE_DIR))
         log.info(
             "the RSI archive is %s, this workspace's own: %s names no archive shared with other workspaces",

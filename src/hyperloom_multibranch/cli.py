@@ -89,7 +89,8 @@ must be writable, or none for a hosted session; ``--degraded-kb``, which ``run``
 session none and reads none of these, and ``conc-sweep`` reads none at all; the RSI archive ``HYPERLOOM_RSI_ARCHIVE``
 names must be a writable directory, which a session measured on this machine's cards takes, when it is unset, as
 ``rsi-archive`` in its workspace, made when missing, and one measured in hosted sandboxes must set (a deployment names
-its shared folder); a session's runners read the inference_suite staging from ``HYPERLOOM_RUNNER_CACHE``, this host's
+its shared folder), and a command over an existing session, run with it unset, takes the one that session's manifest
+records; a session's runners read the inference_suite staging from ``HYPERLOOM_RUNNER_CACHE``, this host's
 directory of the runner cache, which must be writable, which a session measured in hosted sandboxes must set and one on
 this machine's cards takes as ``runner-cache`` in its workspace when unset, made when missing, and publishes the
 staging into once the session directory exists; the image the session runs on is named
@@ -770,7 +771,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "review":
         return review.main(args)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format=LOG_FORMAT)
-    persisted = grant = swept = None
+    persisted = grant = swept = pinned = None
     try:
         load_operator_env()
         if args.command == CONC_SWEEP_COMMAND:
@@ -805,9 +806,9 @@ def main(argv: list[str] | None = None) -> int:
     kb: _RecipeKbOverride = {"recipe_kb": _no_recipe_kb} if args.degraded_kb else {}
     try:
         taken_up = swept if persisted is None else persisted.layout
-        pinned = None if grant is not None else pin_local_image(settings.workload.framework, taken_up)
         if grant is None:
-            name_local_storage(os.environ, workspace_root())
+            pinned = pin_local_image(settings.workload.framework, taken_up)
+            name_local_storage(os.environ, workspace_root(), taken_up)
         if swept is not None:
             ready = ready_session(settings.workload, load_peers, recipe_kb=_swept_recipe_kb)
             return conc_sweep(swept, settings, ready, announce=announce)
