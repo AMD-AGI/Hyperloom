@@ -148,9 +148,7 @@ def _run_setup(
         "download_rocm_profiler_hotfix_libs() { die 'MUTATION: download'; }\n"
         "main\n",
     )
-    env = {
-        key: value for key, value in os.environ.items() if not key.startswith(("ANTHROPIC_", "OPENAI_", "DEEPSEEK_"))
-    }
+    env = {key: value for key, value in os.environ.items() if not key.startswith(("ANTHROPIC_", "OPENAI_"))}
     for key in (
         "VIRTUAL_ENV",
         "FRAMEWORK_ENV",

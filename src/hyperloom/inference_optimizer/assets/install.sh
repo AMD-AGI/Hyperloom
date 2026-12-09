@@ -48,31 +48,13 @@ done
 # Removed envs: WORKSPACE_ROOT / WORKSPACE_PATH (collapsed into USER_DATA_PATH).
 _script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-resolve_repo_root() {
-  if [ -n "${REPO_ROOT:-}" ]; then
-    printf '%s\n' "$REPO_ROOT"
-    return 0
-  fi
-  local source_root packaged_root
-  source_root="$(cd "${_script_dir}/../../../.." && pwd)"
-  packaged_root="$(cd "${_script_dir}/../../.." && pwd)"
-  if [ -f "${source_root}/pyproject.toml" ]; then
-    printf '%s\n' "$source_root"
-  else
-    printf '%s\n' "$packaged_root"
-  fi
-}
-
-REPO_ROOT="$(resolve_repo_root)"
 # shellcheck source=runtime_env.sh
 . "${_script_dir}/runtime_env.sh"
+REPO_ROOT="$(runtime_env_repo_root)"
 
 scrub_stale_workspace_env_for_setup_dotenv() {
   setup_dotenv_is_authoritative || return 0
   runtime_env_forget_stale_workspace
-  unset HYPERLOOM_KERNEL_AGENT_ROOT
-  unset KERNEL_AGENT_ROOT
-  unset FRAMEWORK_AGENT_ROOT
   unset HYPERLOOM_SKILL_PATH
   unset PYTHONPATH
 }
@@ -82,39 +64,16 @@ scrub_stale_workspace_env_for_setup_dotenv() {
 # The loader is no-clobber: explicit shell exports always win.
 scrub_stale_workspace_env_for_setup_dotenv
 load_dotenv_no_clobber
-# Capture whether USER_DATA_PATH was provided BEFORE applying the default so we
-# can warn loudly on the silent fallback. ${VAR:+1} is empty when VAR is unset
-# or empty, which is exactly the case the :- default below would absorb.
-_user_data_was_set="${USER_DATA_PATH:+1}"
-# Container images ship a writable /workspace; a bare-metal host off root has
-# neither it nor permission to create it, so the mkdir below would abort.
-_default_workspace_root() {
-  # The nearest existing ancestor decides: -w is false for a path that does not
-  # exist yet, which would divert root off a /workspace it can still create.
-  _ws_probe=/workspace
-  while [ ! -e "$_ws_probe" ] && [ "$_ws_probe" != / ]; do _ws_probe=$(dirname "$_ws_probe"); done
-  if [ -w "$_ws_probe" ]; then printf '%s' /workspace/hyperloom; else printf '%s' "$(pwd -P)/session"; fi
-}
-if [ -z "${USER_DATA_PATH:-}" ]; then
-  if runtime_env_var_is_readonly USER_DATA_PATH; then
-    printf '%s\n' '[install ERROR] readonly USER_DATA_PATH is empty; cannot select a workspace root' >&2
-    exit 1
-  fi
-  USER_DATA_PATH="$(_default_workspace_root)"
-fi
-if [ -z "${_user_data_was_set}" ]; then
-  echo "[install WARN] USER_DATA_PATH not set; defaulting to ${USER_DATA_PATH}. Set USER_DATA_PATH to persist artifacts under your data root." >&2
-fi
-# HYPERLOOM_RUNTIME_DIR, KERNEL_AGENT_ENV and HYPERLOOM_ROOT (legacy, kept for compatibility).
+runtime_env_default_user_data_path || exit 1
+# HYPERLOOM_RUNTIME_DIR and KERNEL_AGENT_ENV.
 runtime_env_derive_runtime_paths
 VLLM_IMAGE_SOURCE_ROOT="/app/vllm"
 VLLM_IMAGE_SOURCE_COMMIT="f46a9dfe2c5f57bebbd29556cbbb25eabd874226"
 VLLM_IMAGE_REPO="${VLLM_IMAGE_REPO:-https://github.com/vllm-project/vllm.git}"
 VLLM_IMAGE_SOURCE_ACTIVE=0
-# Writable, repo-local base for auto-cloned deps: $HYPERLOOM_CACHE_DIR else
-# $REPO_ROOT/.cache, cloned per revision (<name>@<sha>). Not /tmp (a reaper can
+# Writable, repo-local base for auto-cloned deps, cloned per revision (<name>@<sha>). Not /tmp (a reaper can
 # wipe it mid-run, leaving TRACELENS_ROOT dangling — #722).
-_open_source_root="${HYPERLOOM_CACHE_DIR:-${REPO_ROOT}/.cache}"
+_open_source_root="$(runtime_env_deps_root)"
 # The kernel tools ship inside the hyperloom package tree.
 # A missing pyproject at REPO_ROOT means setup is running from a pip --target
 # workspace rather than a source checkout, so the editable self-install step below is skipped.
@@ -140,14 +99,12 @@ _resolve_ref_sha() {
   printf '%s' "$sha"
 }
 
-# Bound cache growth: keep the newest $HYPERLOOM_CACHE_KEEP (default 3, 0 disables)
-# <name>@<sha> checkouts per dep, prune older ones. A moving branch ref (GEAK
-# `main`) resolves to a new SHA each HEAD bump, so the cache would grow unbounded.
+# Bound cache growth: keep the newest 3 <name>@<sha> checkouts per dep, prune
+# older ones. A moving branch ref (GEAK `main`) resolves to a new SHA each HEAD
+# bump, so the cache would grow unbounded.
 # Lock-held; the just-installed revision is newest, so always retained.
 _prune_dep_cache() {
-  local keep="${HYPERLOOM_CACHE_KEEP:-3}"
-  case "$keep" in ''|*[!0-9]*) keep=3 ;; esac
-  [ "$keep" -eq 0 ] && return 0
+  local keep=3
   local name stale listing
   for name in "$@"; do
     # `|| true`: no-match glob fails `ls` under `set -euo pipefail`. Collect, then act.
@@ -196,7 +153,7 @@ Env overrides:
   TRACELENS_INTERNAL_ROOT (set to enable the optional internal extension;
     unset => open-source-only),
   USER_DATA_PATH,
-  HYPERLOOM_RUNTIME_DIR, KERNEL_AGENT_ENV, HYPERLOOM_ROOT
+  HYPERLOOM_RUNTIME_DIR, KERNEL_AGENT_ENV
 EOF
 }
 
@@ -321,8 +278,6 @@ prepare_vllm_image_git_tree() {
        [ "$upstream_ref" != "$VLLM_IMAGE_SOURCE_COMMIT" ]; then
       die "vLLM image source HEAD is not the managed synthetic baseline: ${root}"; return 1
     fi
-    export VLLM_IMAGE_UPSTREAM_SHA="$VLLM_IMAGE_SOURCE_COMMIT"
-    export VLLM_IMAGE_BASELINE_SHA="$head"
     return 0
   fi
   git -C "$root" fetch --quiet origin "$VLLM_IMAGE_SOURCE_COMMIT" ||
@@ -332,10 +287,7 @@ prepare_vllm_image_git_tree() {
      ! GIT_INDEX_FILE="$index_tmp" git -C "$root" add -u -- .; then
     rm -f "$index_tmp"; die "failed to capture vLLM image tracked deltas"; return 1
   fi
-  commit_image_baseline "$root" "$VLLM_IMAGE_SOURCE_COMMIT" "$index_tmp" "Hyperloom prebuilt vLLM image baseline" ||
-    return 1
-  export VLLM_IMAGE_UPSTREAM_SHA="$VLLM_IMAGE_SOURCE_COMMIT"
-  export VLLM_IMAGE_BASELINE_SHA="$IMAGE_BASELINE_SHA"
+  commit_image_baseline "$root" "$VLLM_IMAGE_SOURCE_COMMIT" "$index_tmp" "Hyperloom prebuilt vLLM image baseline"
 }
 
 copy_missing_vllm_wheel_artifacts() {
@@ -444,9 +396,7 @@ persist_vllm_image_source_env() {
     "FRAMEWORK_REPO_PATH=${VLLM_IMAGE_SOURCE_ROOT}" \
     "VLLM_REPO_PATH=${VLLM_IMAGE_SOURCE_ROOT}" \
     "VLLM_DIR=${VLLM_IMAGE_SOURCE_ROOT}" \
-    "HYPERLOOM_VLLM_IMAGE_SOURCE=1" \
-    "VLLM_IMAGE_UPSTREAM_SHA=${VLLM_IMAGE_UPSTREAM_SHA}" \
-    "VLLM_IMAGE_BASELINE_SHA=${VLLM_IMAGE_BASELINE_SHA}"; do
+    "HYPERLOOM_VLLM_IMAGE_SOURCE=1"; do
     name="${pair%%=*}"
     value="${pair#*=}"
     if grep -q "^export ${name}=" "$KERNEL_AGENT_ENV" 2>/dev/null; then
@@ -513,73 +463,10 @@ preflight_load_dotenv() {
   fi
 }
 
-# Translate a retired DEEPSEEK_* configuration into the standard variables.
-# DeepSeek is a dual-protocol gateway, not a third provider: /anthropic speaks
-# the Anthropic API and /v1 speaks OpenAI chat-completions, both with the same
-# key. Endpoint and model derivation matches
-# hyperloom_common.llm.llm_config.deepseek_compat_env.
-normalize_legacy_deepseek_env() {
-  [ -n "${DEEPSEEK_API_KEY:-}" ] || [ -n "${DEEPSEEK_BASE_URL:-}" ] || return 0
-  # Adopt the gateway whole or not at all. Anything already on the Anthropic
-  # side means the retired variables are stale leftovers: half-adopting them
-  # would send an explicit Anthropic credential to DeepSeek's host.
-  if [ -n "${ANTHROPIC_BASE_URL:-}" ] || [ -n "${ANTHROPIC_API_KEY:-}" ] \
-     || [ -n "${ANTHROPIC_AUTH_TOKEN:-}" ] || [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
-    warn "DEEPSEEK_* is retired and ignored here: the Anthropic side is already configured"
-    return 0
-  fi
-  local base lowered anthropic_url openai_url model
-  base="${DEEPSEEK_BASE_URL:-}"
-  base="${base%/}"
-  # Case-insensitive match (AMD spells it /Anthropic); ${base%/*} drops the
-  # final segment whatever its casing.
-  lowered="$(printf '%s' "$base" | tr '[:upper:]' '[:lower:]')"
-  case "$lowered" in
-    "")           anthropic_url="https://api.deepseek.com/anthropic"; openai_url="https://api.deepseek.com/v1" ;;
-    */anthropic)  anthropic_url="$base"; openai_url="${base%/*}/v1" ;;
-    */v1)         anthropic_url="${base%/*}/anthropic"; openai_url="$base" ;;
-    https://api.deepseek.com|http://api.deepseek.com)
-                  anthropic_url="${base}/anthropic"; openai_url="${base}/v1" ;;
-    *)            anthropic_url="$base"; openai_url="${base}/v1" ;;
-  esac
-  model="${DEEPSEEK_MODEL:-deepseek-v4-pro}"
-  export ANTHROPIC_BASE_URL="$anthropic_url"
-  [ -n "${DEEPSEEK_API_KEY:-}" ] && export ANTHROPIC_API_KEY="$DEEPSEEK_API_KEY"
-  [ -n "${CLAUDE_MODEL:-}" ] || export CLAUDE_MODEL="$model"
-  # GEAKv4 follows whichever Claude model is actually in effect.
-  [ -n "${GEAK_CLAUDE_MODEL:-}" ] || export GEAK_CLAUDE_MODEL="${CLAUDE_MODEL:-$model}"
-  # The OpenAI side is adopted only when it is entirely free; otherwise some
-  # other gateway already runs there and keeps its own key and model.
-  if [ -z "${OPENAI_BASE_URL:-}" ] && [ -z "${OPENAI_API_KEY:-}" ]; then
-    export OPENAI_BASE_URL="$openai_url"
-    [ -n "${DEEPSEEK_API_KEY:-}" ] && export OPENAI_API_KEY="$DEEPSEEK_API_KEY"
-    [ -n "${CODEX_MODEL:-}" ] || export CODEX_MODEL="$model"
-  fi
-  unset DEEPSEEK_API_KEY DEEPSEEK_BASE_URL DEEPSEEK_MODEL
-  warn "DEEPSEEK_* is retired; normalized to ANTHROPIC_*/OPENAI_*"
-}
-
 # Reject one provider's base URL paired with only the other provider's key.
 preflight_reject_cross_provider() {
-  local a_key a_endpoint conflict=""
-  a_key="${ANTHROPIC_API_KEY:-${ANTHROPIC_AUTH_TOKEN:-${CLAUDE_CODE_OAUTH_TOKEN:-}}}"
-  a_endpoint="${ANTHROPIC_BASE_URL:-}"
-  # A subscription token only validates against Anthropic itself, so it implies
-  # the official endpoint and needs no ANTHROPIC_BASE_URL.
-  if [ -z "$a_endpoint" ] && [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
-    a_endpoint="https://api.anthropic.com"
-  fi
-  if [ -n "${OPENAI_BASE_URL:-}" ] && [ -z "${OPENAI_API_KEY:-}" ] && [ -n "$a_key" ]; then
-    conflict="OPENAI_BASE_URL is set without an OPENAI_API_KEY, while an Anthropic-side key is configured"
-  elif [ -n "${ANTHROPIC_BASE_URL:-}" ] && [ -z "$a_key" ] && [ -n "${OPENAI_API_KEY:-}" ]; then
-    conflict="ANTHROPIC_BASE_URL is set without an Anthropic-side key, while an OPENAI_API_KEY is configured"
-  elif [ -n "${OPENAI_BASE_URL:-}" ] && [ -n "$a_key" ] && [ -z "$a_endpoint" ]; then
-    conflict="an Anthropic-side key is configured without ANTHROPIC_BASE_URL, while the OpenAI side points at OPENAI_BASE_URL"
-  # Only an explicit ANTHROPIC_BASE_URL signals a gateway-shaped deploy whose
-  # OPENAI_API_KEY is likely a gateway key missing its own URL.
-  elif [ -n "${ANTHROPIC_BASE_URL:-}" ] && [ -n "${OPENAI_API_KEY:-}" ] && [ -z "${OPENAI_BASE_URL:-}" ]; then
-    conflict="OPENAI_API_KEY is configured without OPENAI_BASE_URL, while the Anthropic side points at ANTHROPIC_BASE_URL"
-  fi
+  local conflict
+  conflict="$(runtime_env_llm_config credential_shape_conflict)" || die "credential check failed under PYTHON=${PYTHON:-python3}"
   [ -z "$conflict" ] && return 0
   if [ "$CHECK_ONLY" -eq 1 ] || [ "$DRY_RUN" -eq 1 ]; then
     warn "conflicting LLM credentials: ${conflict}; continuing because --check-only / --dry-run is active."
@@ -596,22 +483,14 @@ EOF
 
 preflight_validate_credentials() {
   preflight_load_dotenv
-  normalize_legacy_deepseek_env
-  local missing=()
-  local has_anthropic=0 has_openai=0
-  # Each side needs its own base URL and key; an unset side is fine.
-  { [ -n "${ANTHROPIC_BASE_URL:-}" ] &&
-    { [ -n "${ANTHROPIC_API_KEY:-}" ] || [ -n "${ANTHROPIC_AUTH_TOKEN:-}" ]; }; } &&
-    has_anthropic=1
-  # A subscription token carries its own endpoint, so it is self-consistent alone.
-  [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && has_anthropic=1
-  { [ -n "${OPENAI_BASE_URL:-}" ] && [ -n "${OPENAI_API_KEY:-}" ]; } && has_openai=1
+  local missing=() usable
   preflight_reject_cross_provider || return 1
-  if [ "$has_anthropic" -eq 1 ] || [ "$has_openai" -eq 1 ]; then
+  usable="$(runtime_env_llm_config has_usable_provider_side)" || die "credential check failed under PYTHON=${PYTHON:-python3}"
+  if [ "$usable" = True ]; then
     log "credentials preflight: at least one self-consistent provider side present"
     return 0
   fi
-  missing+=("a self-consistent provider side: ANTHROPIC_BASE_URL + ANTHROPIC_API_KEY, or OPENAI_BASE_URL + OPENAI_API_KEY")
+  missing+=("a provider side with its own key: ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN / CLAUDE_CODE_OAUTH_TOKEN, or OPENAI_API_KEY, each with its *_BASE_URL unless it is the provider's own endpoint")
   local env_file_status elsewhere kernel_agent_source=""
   if [ -f "$REPO_ROOT/.env" ]; then
     env_file_status="present"
@@ -658,7 +537,6 @@ Fix one of:
 EOF
   exit 2
 }
-preflight_validate_credentials
 
 # --- 0. Resolve PYTHON ---
 # On hyperloom / sgl-workspace containers the canonical ROCm stack lives in
@@ -725,6 +603,7 @@ resolve_python() {
 
 resolve_python
 log "PYTHON=${PYTHON}"
+preflight_validate_credentials
 # Export PYTHON + prepend its bin dir so the kernel-agent steps'
 # bare `python3 -m pip ...` calls (install_kernel_tools.sh) land in
 # the same interpreter. Otherwise PATH-only resolution can split the
@@ -847,7 +726,6 @@ ensure_torch_compatible_with_gpu
 log "REPO_ROOT=${REPO_ROOT}"
 log "USER_DATA_PATH=${USER_DATA_PATH}"
 log "HYPERLOOM_RUNTIME_DIR=${HYPERLOOM_RUNTIME_DIR}"
-log "HYPERLOOM_ROOT=${HYPERLOOM_ROOT}"
 log "open_source_root=${_open_source_root}"
 log "KERNEL_AGENT_ENV=${KERNEL_AGENT_ENV}"
 log "INFERENCEX_REPO=${INFERENCEX_REPO}"
@@ -1048,19 +926,14 @@ ensure_hosted_extra() {
 # --- 1b. forge GEMM tuning (`kernelforge gemm-tune`) ---
 # Nothing to install: the tuner is a subpackage of the kernelforge that ships in
 # this distribution, so `pip install -e "${REPO_ROOT}[test]"` above already put
-# it in place. It used to be its own wheel, resolved from a checkout via
-# FORGE_GEMM_TUNE_ROOT / FORGE_PATH and pip-installed editable on the side; that
-# whole resolver is gone with the separate distribution. What remains is worth
-# keeping as a probe, because a partial install shows up here rather than in the
-# middle of a tuning run.
+# it in place. It stays as a probe, because a partial install shows up here
+# rather than in the middle of a tuning run.
 ensure_forge_gemm_tune() {
   # Ask whether the subcommand is REGISTERED, not merely whether the module
   # imports. Tuning runs as `python -m kernelforge.cli gemm-tune run`, and a
   # tree whose module imports fine while the command never registered passes an
   # import probe and then dies mid-run on "No such command 'gemm-tune'".
   # Registration happens at import, so main.commands is populated by then.
-  # (Absorbed from the FORGE_PATH-era probe this replaced, which learned the
-  # same lesson against a checkout instead of against a packaged subpackage.)
   local probe='
 import sys
 import kernelforge.workflows.gemm_tune.pipeline  # noqa: F401
@@ -1772,7 +1645,7 @@ install_kernel_agent_tools() {
   # A subshell keeps the steps' variables and PATH out of the steps that follow;
   # the pins it finds stale come back through a file, as its _STALE_KEYS ends with it.
   (
-    export REPO_ROOT HYPERLOOM_ROOT
+    export REPO_ROOT
     [ -n "${INFERENCEX_PATH:-}" ] && export INFERENCEX_PATH
     [ -n "${TRACELENS_INTERNAL_ROOT:-}" ] && export TRACELENS_INTERNAL_ROOT
     _STALE_KEYS=()
@@ -1811,23 +1684,6 @@ ensure_bubblewrap
 # Unconditional (not gated on the backend): the default-geak install a later
 # forge session inherits still gets rocprof-compute + pandas<3.
 ensure_rocprof_compute
-
-_write_specialist_secret_env_opt_in() {
-  if [ "$DRY_RUN" -eq 1 ] || [ "$CHECK_ONLY" -eq 1 ]; then
-    log "would append HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=1 to ${KERNEL_AGENT_ENV}"
-    return 0
-  fi
-  runtime_env_private_kernel_agent_env "$KERNEL_AGENT_ENV" write || die "kernel-agent env file not updated"
-  if [ -f "$KERNEL_AGENT_ENV" ] && grep -q '^export HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=' "$KERNEL_AGENT_ENV" 2>/dev/null; then
-    sed -i 's|^export HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=.*|export HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=1|' "$KERNEL_AGENT_ENV"
-  else
-    {
-      echo ""
-      echo "# Production bootstrap: specialist subprocesses need env credentials unless claude CLI auth is preconfigured"
-      echo "export HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=1"
-    } >> "$KERNEL_AGENT_ENV"
-  fi
-}
 
 # Runtime caches a framework checkout writes into itself without ignoring them.
 IMAGE_BASELINE_RUNTIME_CACHES=("aiter/jit/flydsl_cache/")
@@ -1923,7 +1779,6 @@ PY
   fi
 }
 
-_write_specialist_secret_env_opt_in
 _probe_framework_source_roots
 pin_framework_image_baselines
 

@@ -5,12 +5,11 @@
 
 from __future__ import annotations
 
-import contextlib
 import logging
 import os
 import time
 from pathlib import Path
-from typing import Any, BinaryIO, Iterator, NamedTuple
+from typing import Any, BinaryIO, Mapping, NamedTuple
 
 from hyperloom_common.coerce import to_str_list
 
@@ -249,6 +248,7 @@ def _integrate_rebaseline(
     *,
     session_dir: Path,
     performance_policy: dict[str, float],
+    apply_result: Mapping[str, Any],
 ) -> _IntegrateRebaseline:
     from hyperloom.inference_optimizer.breakdown.recorder.event_ids import INLINE_EVENT_PARAM
     from hyperloom.inference_optimizer.breakdown.recorder.kernel_event import kernel_event_id
@@ -275,7 +275,7 @@ def _integrate_rebaseline(
             "output_dir": str(workspace),
             "extra_server_args": extra_args,
             "extra_envs": dict(payload.get("extra_envs") or {}),
-            "runtime_override": payload.get("runtime_override", {}),
+            "runtime_override": _rebaseline_runtime(payload, apply_result),
             "remove_args": to_str_list(payload.get("remove_args")),
             "unset_envs": to_str_list(payload.get("unset_envs")),
             "args_mode": str(payload.get("args_mode") or "append"),
@@ -305,20 +305,20 @@ def _integrate_rebaseline(
     )
 
 
-@contextlib.contextmanager
-def _forced_cpp_itfs_rebuild(apply_result: dict) -> Iterator[None]:
-    if not (apply_result.get("cpp_itfs_cache_backup") or {}).get("is_cpp_itfs"):
-        yield
-        return
-    previous = os.environ.get("AITER_REBUILD")
-    os.environ["AITER_REBUILD"] = "1"
-    try:
-        yield
-    finally:
-        if previous is None:
-            os.environ.pop("AITER_REBUILD", None)
-        else:
-            os.environ["AITER_REBUILD"] = previous
+def _rebuilds_cpp_itfs(apply_result: Mapping[str, Any]) -> bool:
+    """Whether the applied patch is a cpp_itfs kernel, which aiter compiles at runtime: the servers of its
+    re-baseline must rebuild aiter's build dir rather than load the build of the unpatched source."""
+    return bool((apply_result.get("cpp_itfs_cache_backup") or {}).get("is_cpp_itfs"))
+
+
+def _rebaseline_runtime(payload: dict, apply_result: Mapping[str, Any]) -> Any:
+    """The re-baseline launch's runtime override: the request's, with ``AITER_REBUILD=1`` for a cpp_itfs patch."""
+    runtime = payload.get("runtime_override", {})
+    if not _rebuilds_cpp_itfs(apply_result):
+        return runtime
+    runtime = dict(runtime or {})
+    runtime["runtime_env"] = {**(runtime.get("runtime_env") or {}), "AITER_REBUILD": "1"}
+    return runtime
 
 
 async def _multi_node_restart_failure(
@@ -347,6 +347,7 @@ async def _multi_node_restart_failure(
             RoundServer.from_env(
                 rebaseline.server_args,
                 (str(payload.get("model_path") or "").strip() or os.environ.get("MODEL_PATH") or None),
+                aiter_rebuild=_rebuilds_cpp_itfs(apply_result),
             ),
             extra_env=round_server_env(params["extra_envs"], params["unset_envs"]) or None,
             unset_env=params["unset_envs"] or None,

@@ -36,6 +36,7 @@ from hyperloom.common.workload_defaults import (
     DEFAULT_PRECISION,
 )
 from ..session.paths import _SESSION_SKELETON
+from ..framework_paths import resolve_session_framework_root
 from ..session.base_launch import shared_state_fields
 from .base_launch import resolve_base_launch, server_session_query
 from .executors import _build_specialist_executor, _register_executors
@@ -93,10 +94,9 @@ def _requested_framework(args: Any) -> str:
 
 
 def resolve_framework_version(args: argparse.Namespace) -> str:
-    """Resolve ``framework_version``: --framework-version > $FRAMEWORK_VERSION > auto-detect > ""."""
-    explicit = (getattr(args, "framework_version", None) or "").strip() or (
-        os.environ.get("FRAMEWORK_VERSION", "") or ""
-    ).strip()
+    """Resolve ``framework_version``: --framework-version > the pinned or detected one (``detect_framework_version``)
+    > ""."""
+    explicit = (getattr(args, "framework_version", None) or "").strip()
     if explicit:
         return explicit
     framework = _requested_framework(args)
@@ -831,7 +831,7 @@ def _seed_shared_state(
         operator_extra_env=parse_operator_extra_env(args),
         **_custom_specialist_fields(args),
         bypass_scripts_dir=os.environ.get("HYPERLOOM_BYPASS_SCRIPTS_DIR", "").strip(),
-        framework_repo_path=os.environ.get("FRAMEWORK_REPO_PATH", "").strip(),
+        framework_repo_path=resolve_session_framework_root(),
         xdit_model_name=os.environ.get("XDIT_MODEL_NAME", "").strip(),
         compute_partition=dict(settled.compute_partition),
         nodes=max(1, int(getattr(args, _NODES, 1) or 1)),

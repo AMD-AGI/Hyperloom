@@ -13,18 +13,17 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sqlite3
 import uuid
 from collections.abc import Collection
 from dataclasses import dataclass
-from typing import Any
 
-from hyperloom_kb.database import Connection, utc_now
+from hyperloom_kb.database import utc_now
 from hyperloom_kb.schema import JsonValue
 
 LABEL_MANUAL = "manual"
 LABEL_BEFORE_RESTORE = "before_restore"
-LABEL_BEFORE_PULL = "before_pull"
-_AUTOMATIC_NAMES = {LABEL_BEFORE_RESTORE: "before restore", LABEL_BEFORE_PULL: "before pull"}
+_AUTOMATIC_NAMES = {LABEL_BEFORE_RESTORE: "before restore"}
 
 
 class UnknownStateItem(LookupError):
@@ -76,35 +75,33 @@ class LocalState:
     def __init__(self, kb_id: str) -> None:
         self.kb_id = kb_id
 
-    def _ids(self, connection: Connection, query: str, *args: str) -> frozenset[str]:
+    def _ids(self, connection: sqlite3.Connection, query: str, *args: str) -> frozenset[str]:
         return frozenset(str(row["experience_id"]) for row in connection.execute(query, (self.kb_id, *args)))
 
-    def stored(self, connection: Connection, schema_ref: str) -> frozenset[str]:
+    def stored(self, connection: sqlite3.Connection, schema_ref: str) -> frozenset[str]:
         return self._ids(
-            connection, "SELECT experience_id FROM experiences WHERE kb_id = %s AND schema_ref = %s", schema_ref
+            connection, "SELECT experience_id FROM experiences WHERE kb_id = ? AND schema_ref = ?", schema_ref
         )
 
-    def _outside(self, connection: Connection, schema_ref: str) -> frozenset[str]:
-        return self._ids(
-            connection, "SELECT experience_id FROM outside WHERE kb_id = %s AND schema_ref = %s", schema_ref
-        )
+    def _outside(self, connection: sqlite3.Connection, schema_ref: str) -> frozenset[str]:
+        return self._ids(connection, "SELECT experience_id FROM outside WHERE kb_id = ? AND schema_ref = ?", schema_ref)
 
-    def members(self, connection: Connection, schema_ref: str) -> frozenset[str]:
+    def members(self, connection: sqlite3.Connection, schema_ref: str) -> frozenset[str]:
         return self.stored(connection, schema_ref) - self._outside(connection, schema_ref)
 
-    def excluded(self, connection: Connection, schema_ref: str) -> frozenset[str]:
+    def excluded(self, connection: sqlite3.Connection, schema_ref: str) -> frozenset[str]:
         return self._ids(
-            connection, "SELECT experience_id FROM exclusions WHERE kb_id = %s AND schema_ref = %s", schema_ref
+            connection, "SELECT experience_id FROM exclusions WHERE kb_id = ? AND schema_ref = ?", schema_ref
         )
 
-    def visible(self, connection: Connection, schema_ref: str) -> frozenset[str]:
+    def visible(self, connection: sqlite3.Connection, schema_ref: str) -> frozenset[str]:
         return self.members(connection, schema_ref) - self.excluded(connection, schema_ref)
 
-    def exclude(self, connection: Connection, schema_ref: str, experience_id: str, reason: str) -> None:
+    def exclude(self, connection: sqlite3.Connection, schema_ref: str, experience_id: str, reason: str) -> None:
         at = utc_now()
         connection.execute(
             """
-            INSERT INTO exclusions(kb_id, schema_ref, experience_id, reason, excluded_at) VALUES (%s, %s, %s, %s, %s)
+            INSERT INTO exclusions(kb_id, schema_ref, experience_id, reason, excluded_at) VALUES (?, ?, ?, ?, ?)
             ON CONFLICT (kb_id, schema_ref, experience_id) DO UPDATE SET reason = excluded.reason,
                 excluded_at = excluded.excluded_at
             """,
@@ -112,81 +109,59 @@ class LocalState:
         )
         self._log(connection, schema_ref, _HistoryEntry(experience_id, "exclude", reason, at))
 
-    def include(self, connection: Connection, schema_ref: str, experience_id: str) -> bool:
-        """Let reads see an Experience again: lift its exclusion, release what that withheld, and put it back into
-        the state when a restore set it outside; ``False`` when it was none of these."""
+    def include(self, connection: sqlite3.Connection, schema_ref: str, experience_id: str) -> bool:
+        """Let reads see an Experience again: lift its exclusion, and put it back into the state when a restore set it
+        outside; ``False`` when it was neither."""
 
         lifted = connection.execute(
-            "DELETE FROM exclusions WHERE kb_id = %s AND schema_ref = %s AND experience_id = %s",
+            "DELETE FROM exclusions WHERE kb_id = ? AND schema_ref = ? AND experience_id = ?",
             (self.kb_id, schema_ref, experience_id),
         ).rowcount
         brought_in = connection.execute(
-            "DELETE FROM outside WHERE kb_id = %s AND schema_ref = %s AND experience_id = %s",
+            "DELETE FROM outside WHERE kb_id = ? AND schema_ref = ? AND experience_id = ?",
             (self.kb_id, schema_ref, experience_id),
         ).rowcount
-        released = bool(lifted) or experience_id in self.withheld(connection, schema_ref)
-        if released:
+        if lifted:
             self._log(connection, schema_ref, _HistoryEntry(experience_id, "include", "", utc_now()))
-        return released or bool(brought_in)
+        return bool(lifted or brought_in)
 
-    def withheld(self, connection: Connection, schema_ref: str) -> frozenset[str]:
-        """The Experiences last excluded and not included since; a restore that lifts an exclusion releases none."""
-
-        return self._ids(
-            connection,
-            """
-            SELECT experience_id FROM exclusion_history AS entry
-            WHERE kb_id = %s AND schema_ref = %s AND action = 'exclude' AND entry_id = (
-                SELECT MAX(latest.entry_id) FROM exclusion_history AS latest
-                WHERE latest.kb_id = entry.kb_id AND latest.schema_ref = entry.schema_ref
-                    AND latest.experience_id = entry.experience_id
-            )
-            """,
-            schema_ref,
-        )
-
-    def hidden_digest(self, connection: Connection, schema_ref: str) -> str:
-        """Changes whenever an exclusion or a restore changes which stored Experiences reads do not see."""
-
-        return _digest(self._outside(connection, schema_ref), self.excluded(connection, schema_ref))
-
-    def _log(self, connection: Connection, schema_ref: str, entry: _HistoryEntry) -> None:
+    def _log(self, connection: sqlite3.Connection, schema_ref: str, entry: _HistoryEntry) -> None:
         connection.execute(
             """
             INSERT INTO exclusion_history(kb_id, schema_ref, experience_id, action, reason, at)
-            VALUES (%s, %s, %s, %s, %s, %s)
+            VALUES (?, ?, ?, ?, ?, ?)
             """,
             (self.kb_id, schema_ref, entry.experience_id, entry.action, entry.reason, entry.at),
         )
 
-    def exclusions(self, connection: Connection, schema_ref: str) -> list[dict[str, JsonValue]]:
+    def exclusions(self, connection: sqlite3.Connection, schema_ref: str) -> list[dict[str, JsonValue]]:
         rows = connection.execute(
             """
-            SELECT experience_id, reason, excluded_at FROM exclusions WHERE kb_id = %s AND schema_ref = %s
+            SELECT experience_id, reason, excluded_at FROM exclusions WHERE kb_id = ? AND schema_ref = ?
             ORDER BY excluded_at, experience_id
             """,
             (self.kb_id, schema_ref),
         ).fetchall()
         return [dict(row) for row in rows]
 
-    def exclusion_history(self, connection: Connection, schema_ref: str) -> list[dict[str, JsonValue]]:
+    def exclusion_history(self, connection: sqlite3.Connection, schema_ref: str) -> list[dict[str, JsonValue]]:
         rows = connection.execute(
             """
-            SELECT experience_id, action, reason, at FROM exclusion_history WHERE kb_id = %s AND schema_ref = %s
+            SELECT experience_id, action, reason, at FROM exclusion_history WHERE kb_id = ? AND schema_ref = ?
             ORDER BY entry_id
             """,
             (self.kb_id, schema_ref),
         ).fetchall()
         return [dict(row) for row in rows]
 
-    def current(self, connection: Connection, schema_ref: str) -> tuple[Label | None, bool]:
+    def current(self, connection: sqlite3.Connection, schema_ref: str) -> tuple[Label | None, bool]:
         """The label the state was last saved as or restored to, and whether it changed since."""
 
         members, excluded = self.members(connection, schema_ref), self.excluded(connection, schema_ref)
         row = connection.execute(
             """
             SELECT labels.* FROM current_labels JOIN labels USING (kb_id, label_id)
-            WHERE current_labels.kb_id = %s AND current_labels.schema_ref = %s
+            WHERE current_labels.kb_id = ? AND current_labels.schema_ref = ?
             """,
             (self.kb_id, schema_ref),
         ).fetchone()
@@ -194,7 +169,9 @@ class LocalState:
             return None, bool(members or excluded)
         return self._label(connection, row), row["digest"] != _digest(members, excluded)
 
-    def label(self, connection: Connection, schema_ref: str, *, name: str = "", reason: str = LABEL_MANUAL) -> Label:
+    def label(
+        self, connection: sqlite3.Connection, schema_ref: str, *, name: str = "", reason: str = LABEL_MANUAL
+    ) -> Label:
         """Save the current state of ``schema_ref`` under a new label, which becomes its current label."""
 
         members, excluded = self.members(connection, schema_ref), self.excluded(connection, schema_ref)
@@ -205,46 +182,46 @@ class LocalState:
         connection.execute(
             """
             INSERT INTO labels(kb_id, label_id, schema_ref, name, reason, created_at, digest)
-            VALUES (%s, %s, %s, %s, %s, %s, %s)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
             (self.kb_id, label_id, schema_ref, name, reason, created_at, _digest(members, excluded)),
         )
         connection.executemany(
-            "INSERT INTO label_members(kb_id, label_id, experience_id) VALUES (%s, %s, %s)",
+            "INSERT INTO label_members(kb_id, label_id, experience_id) VALUES (?, ?, ?)",
             [(self.kb_id, label_id, experience_id) for experience_id in sorted(members)],
         )
         connection.execute(
             """
             INSERT INTO label_exclusions(kb_id, label_id, experience_id, reason, excluded_at)
-            SELECT kb_id, %s, experience_id, reason, excluded_at FROM exclusions WHERE kb_id = %s AND schema_ref = %s
+            SELECT kb_id, ?, experience_id, reason, excluded_at FROM exclusions WHERE kb_id = ? AND schema_ref = ?
             """,
             (label_id, self.kb_id, schema_ref),
         )
         self._make_current(connection, schema_ref, label_id)
         return self.get_label(connection, label_id)
 
-    def _make_current(self, connection: Connection, schema_ref: str, label_id: str) -> None:
+    def _make_current(self, connection: sqlite3.Connection, schema_ref: str, label_id: str) -> None:
         connection.execute(
             """
-            INSERT INTO current_labels(kb_id, schema_ref, label_id) VALUES (%s, %s, %s)
+            INSERT INTO current_labels(kb_id, schema_ref, label_id) VALUES (?, ?, ?)
             ON CONFLICT (kb_id, schema_ref) DO UPDATE SET label_id = excluded.label_id
             """,
             (self.kb_id, schema_ref, label_id),
         )
 
-    def save_if_modified(self, connection: Connection, schema_ref: str, reason: str) -> Label | None:
+    def save_if_modified(self, connection: sqlite3.Connection, schema_ref: str, reason: str) -> Label | None:
         """Label the current state when it differs from its current label, so the change it is about to undergo
         can be undone."""
 
         _, modified = self.current(connection, schema_ref)
         return self.label(connection, schema_ref, reason=reason) if modified else None
 
-    def _label(self, connection: Connection, row: dict[str, Any]) -> Label:
+    def _label(self, connection: sqlite3.Connection, row: sqlite3.Row) -> Label:
         label_id = str(row["label_id"])
 
         def count(table: str) -> int:
             counted = connection.execute(
-                f"SELECT COUNT(*) AS n FROM {table} WHERE kb_id = %s AND label_id = %s", (self.kb_id, label_id)
+                f"SELECT COUNT(*) AS n FROM {table} WHERE kb_id = ? AND label_id = ?", (self.kb_id, label_id)
             ).fetchone()
             return int(counted["n"]) if counted else 0
 
@@ -258,27 +235,27 @@ class LocalState:
             excluded_count=count("label_exclusions"),
         )
 
-    def get_label(self, connection: Connection, label_id: str) -> Label:
+    def get_label(self, connection: sqlite3.Connection, label_id: str) -> Label:
         row = connection.execute(
-            "SELECT * FROM labels WHERE kb_id = %s AND label_id = %s", (self.kb_id, label_id)
+            "SELECT * FROM labels WHERE kb_id = ? AND label_id = ?", (self.kb_id, label_id)
         ).fetchone()
         if row is None:
             raise UnknownStateItem(f"label {label_id} does not exist")
         return self._label(connection, row)
 
-    def labels(self, connection: Connection, schema_ref: str) -> list[Label]:
+    def labels(self, connection: sqlite3.Connection, schema_ref: str) -> list[Label]:
         rows = connection.execute(
-            "SELECT * FROM labels WHERE kb_id = %s AND schema_ref = %s ORDER BY created_at DESC, label_id",
+            "SELECT * FROM labels WHERE kb_id = ? AND schema_ref = ? ORDER BY created_at DESC, label_id",
             (self.kb_id, schema_ref),
         ).fetchall()
         return [self._label(connection, row) for row in rows]
 
-    def delete_label(self, connection: Connection, label_id: str) -> None:
+    def delete_label(self, connection: sqlite3.Connection, label_id: str) -> None:
         self.get_label(connection, label_id)
         for table in ("label_members", "label_exclusions", "current_labels", "labels"):
-            connection.execute(f"DELETE FROM {table} WHERE kb_id = %s AND label_id = %s", (self.kb_id, label_id))
+            connection.execute(f"DELETE FROM {table} WHERE kb_id = ? AND label_id = ?", (self.kb_id, label_id))
 
-    def restore(self, connection: Connection, label: Label) -> Label | None:
+    def restore(self, connection: sqlite3.Connection, label: Label) -> Label | None:
         """Make ``label``'s state the current one, first labelling a current state no label holds.
 
         Returns the label the replaced state was saved under, when it had to be saved.
@@ -286,41 +263,30 @@ class LocalState:
 
         saved = self.save_if_modified(connection, label.schema_ref, LABEL_BEFORE_RESTORE)
         members = self._ids(
-            connection, "SELECT experience_id FROM label_members WHERE kb_id = %s AND label_id = %s", label.label_id
+            connection, "SELECT experience_id FROM label_members WHERE kb_id = ? AND label_id = ?", label.label_id
         )
-        connection.execute("DELETE FROM outside WHERE kb_id = %s AND schema_ref = %s", (self.kb_id, label.schema_ref))
+        connection.execute("DELETE FROM outside WHERE kb_id = ? AND schema_ref = ?", (self.kb_id, label.schema_ref))
         connection.executemany(
-            "INSERT INTO outside(kb_id, schema_ref, experience_id) VALUES (%s, %s, %s)",
+            "INSERT INTO outside(kb_id, schema_ref, experience_id) VALUES (?, ?, ?)",
             [
                 (self.kb_id, label.schema_ref, experience_id)
                 for experience_id in sorted(self.stored(connection, label.schema_ref) - members)
             ],
         )
-        connection.execute(
-            "DELETE FROM exclusions WHERE kb_id = %s AND schema_ref = %s", (self.kb_id, label.schema_ref)
-        )
+        connection.execute("DELETE FROM exclusions WHERE kb_id = ? AND schema_ref = ?", (self.kb_id, label.schema_ref))
         connection.execute(
             """
             INSERT INTO exclusions(kb_id, schema_ref, experience_id, reason, excluded_at)
-            SELECT kb_id, %s, experience_id, reason, excluded_at FROM label_exclusions
-            WHERE kb_id = %s AND label_id = %s
+            SELECT kb_id, ?, experience_id, reason, excluded_at FROM label_exclusions
+            WHERE kb_id = ? AND label_id = ?
             """,
             (label.schema_ref, self.kb_id, label.label_id),
         )
         self._make_current(connection, label.schema_ref, label.label_id)
         return saved
 
-    def bring_in(self, connection: Connection, schema_ref: str, experience_ids: Collection[str]) -> None:
-        """Put stored Experiences a restore set outside back into the state; their exclusions stand."""
-
-        connection.executemany(
-            "DELETE FROM outside WHERE kb_id = %s AND schema_ref = %s AND experience_id = %s",
-            [(self.kb_id, schema_ref, experience_id) for experience_id in experience_ids],
-        )
-
 
 __all__ = [
-    "LABEL_BEFORE_PULL",
     "LABEL_BEFORE_RESTORE",
     "LABEL_MANUAL",
     "Label",

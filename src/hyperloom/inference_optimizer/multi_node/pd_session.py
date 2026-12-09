@@ -7,7 +7,6 @@ rounds."""
 from __future__ import annotations
 
 import logging
-import os
 import re
 import shlex
 import shutil
@@ -50,7 +49,7 @@ from inference_suite.multinode import (
     write_record,
 )
 
-from ._internal.external_state import load_multi_node_state
+from ._internal.external_state import launched_value, load_multi_node_state
 from ._internal.pd_handoff import (
     INFERA,
     PD_BACKENDS,
@@ -71,8 +70,6 @@ log = logging.getLogger(__name__)
 
 PD_LAUNCH_KEY = "pd_launch"
 PD_DIGEST_KEY = "pd_launch_digest"
-PREFILL_EXTRA_ENV = "PD_PREFILL_EXTRA_ARGS"
-DECODE_EXTRA_ENV = "PD_DECODE_EXTRA_ARGS"
 SERVER_LOG_DIR_ENV = "HYPERLOOM_MN_SERVER_LOG_DIR"
 TRACE_SHARE_PROBE_TIMEOUT_S = 30
 _POD_RANK_RE = re.compile(r"-TP-\d+")
@@ -188,8 +185,8 @@ def restart_round(state: dict[str, Any], shared_args: str, options: LaunchOption
     """Restart the session's cluster with one round's args over the frozen launch, record the pods of the launch as
     run in ``state``, and return it.
 
-    ``shared_args`` apply to every engine; ``$PD_PREFILL_EXTRA_ARGS`` and ``$PD_DECODE_EXTRA_ARGS`` to their own PD
-    role.
+    ``shared_args`` apply to every engine; the session's ``--pd-prefill-extra-args`` and ``--pd-decode-extra-args``
+    to their own PD role.
 
     Raises:
         PdSessionError: the launch cannot be verified, a host refused, or the cluster did not come up.
@@ -198,8 +195,8 @@ def restart_round(state: dict[str, Any], shared_args: str, options: LaunchOption
         session = _session_cluster(state)
         overrides = _round_overrides(
             shared_args,
-            os.environ.get(PREFILL_EXTRA_ENV, ""),
-            os.environ.get(DECODE_EXTRA_ENV, ""),
+            str(launched_value(state, "pd_prefill_extra_args") or ""),
+            str(launched_value(state, "pd_decode_extra_args") or ""),
             mode=session.launch.mode,
         )
         ran = restart(session.launch, _without_launcher_flags(session.launch, overrides), session.cluster, options)

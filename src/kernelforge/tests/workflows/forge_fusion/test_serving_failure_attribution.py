@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
+
 from kernelforge.workflows.forge_fusion import serving_gate
 from kernelforge.workflows.forge_fusion.serving_smoke import (
     SMOKE_STAGE_STARTUP_CRASH,
@@ -116,3 +118,23 @@ def test_an_env_boot_miss_stays_exportable_for_e2e(monkeypatch, tmp_path) -> Non
 
     assert result.kept is True
     assert result.best.kernel_speedup == 1.5
+
+
+@pytest.mark.parametrize("value", ["0", "false", "off"])
+def test_the_documented_off_switch_skips_the_smoke(monkeypatch, tmp_path, value) -> None:
+    monkeypatch.setenv("FORGE_FUSION_SERVING_CHECK", value)
+
+    def _no_smoke(*_args, **_kwargs):
+        raise AssertionError("the serving smoke ran although FORGE_FUSION_SERVING_CHECK turned it off")
+
+    monkeypatch.setattr(serving_gate, "serving_smoke_verdict", _no_smoke)
+    monkeypatch.setattr(serving_gate, "_export_salvage_patch", _no_smoke)
+    result = SimpleNamespace(
+        kept=True, best=SimpleNamespace(note=""), best_recipe=SimpleNamespace(), termination_reason=""
+    )
+
+    serving_gate.apply_serving_gate(
+        result, serving_gate.ServingSession(framework="vllm", model_path="/m", gpu="0", isl=8, osl=8), tmp_path
+    )
+
+    assert result.kept is True and result.termination_reason == ""

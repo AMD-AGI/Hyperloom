@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import logging
 import csv
-import os
 import time
 import re
 from pathlib import Path
@@ -18,6 +17,7 @@ from hyperloom.common.benchmark_config import read_benchmark_point
 from hyperloom_common.coerce import to_float, to_int
 from hyperloom.common.perf_metric import GRADED_INTVTY_P50_CHECKPOINT
 from inference_suite.contracts import Report
+from hyperloom.inference_optimizer.multi_node.state_paths import server_log_dir
 
 from .gpu._gpu_metrics import gpu_metrics_from_report
 from ._round_folder import RoundFolder
@@ -40,14 +40,7 @@ def _num_from_cell(cell: Any) -> float | None:
 
 def _pod_gpu_metric_csvs() -> list[Path]:
     """The per-pod GPU sampler CSVs sitting in the shared server-log dir the pods were told to write to."""
-    # Resolved exactly as cli.py forwards it to the pods (explicit env, else the $USER_DATA_PATH/server_logs
-    # default) so the client reads where the pod sampler wrote, without changing forwarding logic.
-    shared = os.path.expandvars(
-        os.environ.get("HYPERLOOM_MN_SERVER_LOG_DIR", "").strip() or "$USER_DATA_PATH/server_logs"
-    )
-    if not shared.startswith("/") or "$" in shared:
-        return []
-    src_dir = Path(shared)
+    src_dir = Path(server_log_dir())
     try:
         if not src_dir.is_dir():
             return []

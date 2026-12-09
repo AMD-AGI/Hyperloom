@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import json
-import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,9 +25,8 @@ UNSPLIT_MODE = "unsplit"
 STEADY_STATE_MODES = ("mixed", "decode_only", "prefilldecode", "generic", DECODE_ONLY_OR_GENERIC_MODE, UNSPLIT_MODE)
 
 
-def default_split_num_steps() -> int:
-    """The steady-state iterations the splitter extracts by default: ``$TRACELENS_SPLIT_NUM_STEPS``, else 32."""
-    return int(os.environ.get("TRACELENS_SPLIT_NUM_STEPS", "32") or 32)
+#: The steady-state iterations the splitter extracts by default.
+DEFAULT_SPLIT_NUM_STEPS = 32
 
 
 def copy_unsplit_trace(trace_path: Path, split_dir: Path) -> Path:
@@ -113,11 +111,7 @@ def _refuse_missing_steady_state_mode(
         "severity": "blocking",
         "requested_mode": steady_state_mode,
         "available_modes": available,
-        "remediation": (
-            "Re-issue roofline with env "
-            "INFERENCE_OPTIMIZER_STEADY_STATE_MODE set to one of "
-            f"{available} (or pass --steady-state-mode directly)."
-        ),
+        "remediation": f"Re-run tracelens_analysis with --steady-state-mode set to one of {available}.",
         "trace_input": str(analysis_trace_path),
         "split_dir": str(split_dir),
     }

@@ -9,7 +9,6 @@ import argparse
 import json
 import os
 import re
-from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -29,7 +28,7 @@ from hyperloom.orchestrator.actions.executors.workload._workload_envs import (
 )
 
 
-# ``_export_workload_envs_for_optimize`` writes TP/CONC/EP straight into ``os.environ``, which ``monkeypatch`` cannot
+# ``_export_workload_envs_for_optimize`` writes TP/CONC straight into ``os.environ``, which ``monkeypatch`` cannot
 # undo, so restore them here. The set covers every knob whose ladder has an environment rung: these tests assert
 # what the flags, the state and the defaults produce, so the environment has to be empty rather than whatever the
 # worker ran before them.
@@ -67,10 +66,10 @@ def _write_yaml_with_envs(path, framework, envs):
     path.write_text(yaml.safe_dump({"benchmark": bench}), encoding="utf-8")
 
 
-def _resolve_all(args, state=None) -> None:
+def _resolve_all(args) -> None:
     """Both halves of the ladder, in the order ``_run_optimize`` calls them."""
-    _resolve_workload_knobs(args, state)
-    _resolve_precision(args, state)
+    _resolve_workload_knobs(args)
+    _resolve_precision(args)
 
 
 def _knob_ns(**kwargs) -> argparse.Namespace:
@@ -93,40 +92,22 @@ def test_resolve_workload_knobs_explicit_flags_win():
     assert (a.isl, a.osl, a.conc, a.tp, a.ep, a.precision) == (512, 512, 32, 2, 2, "fp8")
 
 
-def test_resolve_workload_knobs_resume_restores_state():
-    """Resume without workload flags: persisted SharedState values win over defaults."""
-    a = _knob_ns()
-    state = SimpleNamespace(isl=4096, osl=2048, conc=128, tp=8, ep=8, precision="fp8")
-    _resolve_all(a, state)
-    assert (a.isl, a.osl, a.conc, a.tp, a.ep, a.precision) == (4096, 2048, 128, 8, 8, "fp8")
-
-
-def test_resolve_workload_knobs_resume_explicit_flag_overrides_state():
-    """Resume WITH an explicit flag: the flag wins over the persisted state."""
-    a = _knob_ns(tp=1)
-    state = SimpleNamespace(isl=4096, osl=2048, conc=128, tp=8, ep=8, precision="fp8")
-    _resolve_all(a, state)
-    assert a.tp == 1  # explicit --tp 1 wins
-    assert a.isl == 4096  # unset -> restored from state
-
-
 @pytest.mark.parametrize(
-    ("flags", "env", "state", "expected"),
+    ("flags", "env", "expected"),
     [
-        ({}, {}, None, (None, None)),
-        ({"tp": 8}, {}, None, (8, None)),
-        ({}, {"TP": "4", "EP": "2"}, None, (4, 2)),
-        ({}, {}, SimpleNamespace(tp=8, ep=8), (None, None)),
+        ({}, {}, (None, None)),
+        ({"tp": 8}, {}, (8, None)),
+        ({}, {"TP": "4", "EP": "2"}, (4, 2)),
     ],
 )
-def test_resolve_workload_knobs_keeps_only_the_operator_topology(monkeypatch, flags, env, state, expected):
-    """A flag or pin is the operator's topology; a default or a recorded value leaves it open for the recipe."""
+def test_resolve_workload_knobs_keeps_only_the_operator_topology(monkeypatch, flags, env, expected):
+    """A flag or pin is the operator's topology; a default leaves it open for the recipe."""
     for name, value in env.items():
         monkeypatch.setenv(name, value)
     a = _knob_ns(**flags)
-    _resolve_workload_knobs(a, state)
+    _resolve_workload_knobs(a)
     assert (a.operator_tp, a.operator_ep) == expected
-    assert a.tp == (expected[0] or getattr(state, "tp", 1))
+    assert a.tp == (expected[0] or 1)
 
 
 def test_framework_script_mismatch_fails_fast(tmp_path):
@@ -189,7 +170,7 @@ def test_single_node_explicit_tp_overrides_stale_env(monkeypatch):
     """`optimize --tp N` must reach YAML materialization on single-node."""
     monkeypatch.setenv("TP", "8")
 
-    _export_workload_envs_for_optimize(_ns(conc=64), tp_resolved=4, ep_resolved=1)
+    _export_workload_envs_for_optimize(_ns(conc=64), tp_resolved=4)
 
     assert os.environ["TP"] == "4"
 
@@ -198,14 +179,13 @@ def test_single_node_exports_resolved_workload_envs(monkeypatch):
     """Resolved workload knobs project into env unconditionally so SharedState, manifest, and the materialized YAML
     agree (issue #903).
     """
-    for key in ("TP", "CONC", "EP"):
+    for key in ("TP", "CONC"):
         monkeypatch.delenv(key, raising=False)
 
-    _export_workload_envs_for_optimize(_ns(conc=64), tp_resolved=1, ep_resolved=1)
+    _export_workload_envs_for_optimize(_ns(conc=64), tp_resolved=1)
 
     assert os.environ["TP"] == "1"
     assert os.environ["CONC"] == "64"
-    assert os.environ["EP"] == "1"
 
 
 def test_operator_server_args_env_routes_to_vllm_args(tmp_path, monkeypatch):
@@ -323,21 +303,6 @@ def test_json_serve_arg_survives_shape_capture_port_removal(tmp_path):
     assert "--port" not in args
     blob = args.split("--compilation-config ", 1)[1].strip()
     assert json.loads(blob) == {"cudagraph_mode": "FULL"}
-
-
-def test_conc_env_ladder_materializes_as_single_baseline_conc(
-    tmp_path,
-    monkeypatch,
-):
-    """CONC=4,16,128 is recognized as a ladder, not crashed by int()."""
-    monkeypatch.setenv("CONC", "4,16,128")
-    src = tmp_path / "cfg.yaml"
-    _write_yaml(src, "vllm")
-
-    out = materialize_config_with_envs(src, tmp_path / "out")
-    envs = yaml.safe_load(out.read_text())["benchmark"]["envs"]
-
-    assert envs["CONC"] == 4
 
 
 def test_explicit_max_model_len_wins_over_auto(tmp_path, monkeypatch):

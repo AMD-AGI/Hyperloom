@@ -36,12 +36,12 @@ class TestNegativeNumbersAreValuesNotFlags:
         assert out.dropped == ["--iters"]
 
 
-def test_corrupt_probe_cache_costs_a_reprobe_not_a_crash(tmp_path, monkeypatch):
+def test_corrupt_probe_cache_costs_a_reprobe_not_a_crash():
     # A truncated or hand-edited cache can decode to a list or a string just as validly as to a dict, and .get on
     # those raises rather than missing.
-    monkeypatch.setenv("FORGE_SCRIPT_PROBE_CACHE", str(tmp_path))
+    sp._cache_root().mkdir(parents=True)
     for payload in ("[1, 2, 3]", '"nope"', "null", "17"):
-        (tmp_path / "deadbeef.json").write_text(payload, encoding="utf-8")
+        (sp._cache_root() / "deadbeef.json").write_text(payload, encoding="utf-8")
         assert sp._read_cache("deadbeef") is None
 
 
@@ -62,7 +62,7 @@ options:
 
 @pytest.fixture(autouse=True)
 def _isolated_cache(tmp_path, monkeypatch):
-    monkeypatch.setenv("FORGE_SCRIPT_PROBE_CACHE", str(tmp_path / "probe_cache"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "probe_cache"))
     sp._MEMO.clear()
     yield
     sp._MEMO.clear()

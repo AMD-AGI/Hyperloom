@@ -7,12 +7,10 @@ from __future__ import annotations
 
 import asyncio
 import logging as _logging
-import os
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, NamedTuple
 
-from hyperloom_common.env import env_flag
 from hyperloom.orchestrator.lever import patch_lever_kind, patch_owner_phase
 
 from ..collaborator import CoordinatorCollaborator
@@ -98,20 +96,6 @@ class ClassifiedFailure(NamedTuple):
 
     ftype: SpecialistFailureType
     error: str
-
-
-def _auto_retry_cap() -> int:
-    """How many infra-failure retries a specialist gets; the default when the override is not an integer."""
-    try:
-        cap = int(
-            os.environ.get(
-                "INFERENCE_OPTIMIZER_SPECIALIST_AUTO_RETRY_MAX",
-                str(SPECIALIST_AUTO_RETRY_MAX),
-            )
-        )
-    except (TypeError, ValueError):
-        cap = SPECIALIST_AUTO_RETRY_MAX
-    return cap
 
 
 def _auto_retry_key(task: "Task", next_attempt: int) -> str:
@@ -439,8 +423,7 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
         this attempt's delegated_result + bookkeeping). Only infra failures
         (timeout / crash / stale-heartbeat / dead holder, per ``classify_specialist_failure``)
         are retried, capped at :data:`SPECIALIST_AUTO_RETRY_MAX`; the failure
-        reason is injected into the retry prompt. Disabled when
-        ``INFERENCE_OPTIMIZER_SPECIALIST_AUTO_RETRY`` is set to ``0``.
+        reason is injected into the retry prompt.
 
         Args:
             task: The specialist task whose attempt just failed.
@@ -451,9 +434,7 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
             ``True`` when a retry was scheduled (caller must skip this
             attempt's bookkeeping); ``False`` otherwise.
         """
-        if not env_flag("INFERENCE_OPTIMIZER_SPECIALIST_AUTO_RETRY", default=True):
-            return False
-        cap = _auto_retry_cap()
+        cap = SPECIALIST_AUTO_RETRY_MAX
         if cap <= 0:
             return False
         result_dict = result.result if isinstance(result.result, dict) else {}

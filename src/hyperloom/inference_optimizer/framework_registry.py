@@ -9,6 +9,7 @@ them and holds only Hyperloom's own facts.
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 
 from inference_suite.frameworks import Framework, FrameworkFacts, FrameworkKind, framework_facts
@@ -117,6 +118,9 @@ FRAMEWORKS: dict[str, FrameworkSpec] = {
 
 DEFAULT_FRAMEWORK = Framework.SGLANG.value
 
+#: The session's framework: the CLI settles it at start and resume and exports it to every process the session runs.
+SESSION_FRAMEWORK_ENV = "FRAMEWORK"
+
 # Server option that sets the engine's random seed. sglang draws a fresh one at
 # every start when it is not given; ATOM takes none. Frameworks absent here have none.
 SEED_FLAGS: dict[str, str] = {"sglang": "--random-seed", "vllm": "--seed"}
@@ -125,6 +129,21 @@ SEED_FLAGS: dict[str, str] = {"sglang": "--random-seed", "vllm": "--seed"}
 def names() -> tuple[str, ...]:
     """Return the canonical tuple of supported framework names."""
     return tuple(FRAMEWORKS)
+
+
+def session_framework() -> str:
+    """The framework this session serves, from :data:`SESSION_FRAMEWORK_ENV`.
+
+    Raises:
+        RuntimeError: The variable is unset or blank, so this process runs outside a session's settled environment.
+    """
+    framework = os.environ.get(SESSION_FRAMEWORK_ENV, "").strip().lower()
+    if not framework:
+        raise RuntimeError(
+            f"{SESSION_FRAMEWORK_ENV} is not set: the session's framework is settled by `hyperloom optimize` and "
+            f"exported to the processes it starts; set {SESSION_FRAMEWORK_ENV} to run this outside one"
+        )
+    return framework
 
 
 def is_supported(framework: str | None) -> bool:

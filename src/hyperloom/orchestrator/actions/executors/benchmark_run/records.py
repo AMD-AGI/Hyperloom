@@ -6,13 +6,13 @@
 from __future__ import annotations
 
 import logging
-import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Iterator, Mapping, NamedTuple
 
 import yaml
 
+from hyperloom.inference_optimizer.framework_registry import session_framework
 from ...stop_attribution import StoppedByTheRun
 from .._accuracy_gate import ACCURACY_DEFINITION_DIGEST_KEY, EVAL_DEFINITION_DIGEST_KEY
 from ..grid._grid_runner import stopped_by_the_run
@@ -220,7 +220,7 @@ def record_eval_score(result: dict[str, Any], eval_data: Mapping[str, Any]) -> b
 
 
 def _requested_framework(params: dict[str, Any]) -> str | None:
-    return str(params.get("framework") or "").strip() or os.environ.get("FRAMEWORK", "").strip() or None
+    return str(params.get("framework") or "").strip() or session_framework()
 
 
 def _is_double_run_accuracy_handoff(

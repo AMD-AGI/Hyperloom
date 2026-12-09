@@ -133,7 +133,7 @@ def _lever_seeded_payload(payload: list[Any], levers: list[dict[str, Any]]) -> l
 
 def _seed_grid_payload(params: dict[str, Any], framework: str, yaml_envs: dict[str, Any]) -> list[Any]:
     model_class = str(params.get("model_class") or "").strip() or os.environ.get("MODEL_CLASS", "").strip()
-    conc = to_int(params.get("conc") or yaml_envs.get("CONC") or os.environ.get("CONC") or 0, 0) or 0
+    conc = to_int(params.get("conc") or yaml_envs.get("CONC") or 0, 0) or 0
     seed = _default_grid_for_framework(framework, model_class=model_class, conc=conc)
     if not seed:
         return []

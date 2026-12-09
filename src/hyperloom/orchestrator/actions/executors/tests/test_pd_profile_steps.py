@@ -247,8 +247,7 @@ def test_time_mode_window_starts_and_stops_every_engine(window, monkeypatch: pyt
     assert events == ["pd:start:all", "pd:stop:all"]
 
 
-def test_a_multi_node_start_body_asks_for_step_annotations_and_keeps_the_operators_output_dir(monkeypatch):
-    monkeypatch.delenv("PROFILE_EXTRA_BODY", raising=False)
-    assert profile._profile_start_body("/round") == {"detailed_annotations": True, "output_dir": "/round"}
+def test_a_multi_node_start_body_asks_for_step_annotations_in_the_rounds_output_dir(monkeypatch):
+    """The round's trace root is the output dir; a ``PROFILE_EXTRA_BODY`` in this process' environment is not read."""
     monkeypatch.setenv("PROFILE_EXTRA_BODY", '{"output_dir": "/op", "num_steps": 3}')
-    assert profile._profile_start_body("/round") == {"detailed_annotations": True, "output_dir": "/op"}
+    assert profile._profile_start_body("/round") == {"detailed_annotations": True, "output_dir": "/round"}

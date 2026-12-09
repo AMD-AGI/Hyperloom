@@ -7,12 +7,15 @@ round's own envs over both, on the baseline and the grid path alike."""
 from __future__ import annotations
 
 import json
+import os
+import subprocess
 from pathlib import Path
 from types import MappingProxyType, SimpleNamespace
 
 import pytest
 
-from hyperloom.common.env_safety import OPERATOR_EXTRA_ENV_VAR
+from hyperloom_common.env import EnvValueError
+from hyperloom_common.child_env import OPERATOR_EXTRA_ENV_VAR
 from hyperloom.orchestrator.actions.executors.grid import _grid_runner
 from hyperloom.orchestrator.actions.executors import _multi_node_env, profile
 from hyperloom.orchestrator.actions.executors.serving import _multi_node_server_lifecycle as lifecycle
@@ -21,6 +24,7 @@ from hyperloom.orchestrator.actions.executors.baseline import BaselineExecutor
 from hyperloom.orchestrator.kernel import _integrate_rebaseline
 from hyperloom.orchestrator.state import base_launch
 from hyperloom.orchestrator.state.base_launch import ServerBase
+from hyperloom.orchestrator.state.shared_state import SharedState
 from inference_suite.recipe.defaults import default_table
 
 _TABLE_ROW = default_table().row("vllm", "gfx950")
@@ -161,3 +165,113 @@ async def test_a_rounds_own_env_wins_over_the_pin_and_its_unset_drops_the_base(
     await restart(tmp_path, {"VLLM_ROCM_USE_AITER": "candidate"}, ["SGLANG_REF_KNOB"])
 
     assert forwarded == [{"VLLM_ROCM_USE_AITER": "candidate"}]
+
+
+# A child spawned while a restart is in flight is spawned from ``os.environ``: what it would inherit is what the
+# process environment holds at that moment.
+_RESTART_CONTROLS = (
+    "HYPERLOOM_MN_EXTRA_FWD_ENV",
+    "HYPERLOOM_MN_UNSET_FWD_ENV",
+    "MULTI_NODE_RESTART_RESUME_RUNNING",
+)
+
+
+def _infera_cluster(monkeypatch) -> list[tuple[dict[str, str], dict[str, str]]]:
+    """An Infera cluster whose SSH launch records the env it forwards and the process env it was launched beside."""
+    from hyperloom.inference_optimizer.multi_node import cli, cluster_access
+    from hyperloom.inference_optimizer.multi_node._internal import external_state
+    from hyperloom.inference_optimizer.multi_node.commands import infera
+
+    state = {"backend": "infera", "nodes": 2, "worker_pod_ips": ["10.0.1.0"], "ssh_key_path": "/k", "ssh_port": 22}
+    for module in (cli, cluster_access):
+        monkeypatch.setattr(module, "_load_state", lambda: dict(state))
+    monkeypatch.setattr(cluster_access, "_save_state", lambda _state: None)
+    monkeypatch.setattr(lifecycle, "is_multi_node", lambda: True)
+    monkeypatch.setattr(lifecycle, "is_pd_session", lambda: False)
+    monkeypatch.setattr(lifecycle, "_read_state", dict)
+    monkeypatch.setattr(external_state, "external_service_url", lambda: "")
+    monkeypatch.setattr(infera, "_infera_ensure_frontend", lambda _state, _model: (0, []))
+    for wait in ("_wait_for_workers_ready_async", "_wait_for_server_health_async"):
+        monkeypatch.setattr(lifecycle, wait, _no_wait)
+    monkeypatch.setattr(lifecycle, "_wait_for_published_service_ready_async", _no_wait)
+    launches: list[tuple[dict[str, str], dict[str, str]]] = []
+
+    def _ssh(_state, _ip, script, **_kwargs):
+        launches.append((dict(script.env), dict(os.environ)))
+        return subprocess.CompletedProcess([], 0, stdout='{"status": "ok"}', stderr="")
+
+    monkeypatch.setattr(cluster_access, "_infera_ssh_run_script", _ssh)
+    return launches
+
+
+async def _no_wait(*_args, **_kwargs) -> None:
+    return None
+
+
+async def test_a_restart_hands_its_round_env_to_the_launch_and_leaves_the_process_env_alone(monkeypatch, tmp_path):
+    launches = _infera_cluster(monkeypatch)
+    monkeypatch.setenv("MORI_STALE", "pod-default")
+    trace_dir = str(tmp_path / "trace")
+
+    await lifecycle.restart_server_for_round(
+        lifecycle.RoundServer(framework="sglang", model_path="/models/m", tp=8, ep=1),
+        extra_env={"MORI_ROUND": "1"},
+        unset_env=["MORI_STALE"],
+        torch_profiler_dir=trace_dir,
+        force_full_restart=True,
+    )
+
+    [(launch_env, process_env)] = launches
+    assert launch_env["MORI_ROUND"] == "1"
+    assert launch_env["SGLANG_TORCH_PROFILER_DIR"] == trace_dir
+    assert "MORI_STALE" not in launch_env, "the round's unset drops a forwarded pod default"
+    assert not set(_RESTART_CONTROLS) & process_env.keys(), "a child spawned beside the launch inherits none of it"
+    assert "MORI_ROUND" not in process_env
+
+
+async def test_a_cpp_itfs_rebaseline_rebuilds_aiter_on_the_ranks_and_not_in_the_process(monkeypatch, tmp_path):
+    from hyperloom.orchestrator.kernel import request_handlers
+
+    launches = _infera_cluster(monkeypatch)
+    monkeypatch.delenv("AITER_REBUILD", raising=False)
+    monkeypatch.setenv("FRAMEWORK", "sglang")
+    SharedState(tp=8).save(tmp_path)
+    monkeypatch.setenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", str(tmp_path))
+
+    async def _rebaseline(*_args, **_kwargs):
+        return {"status": "failed"}
+
+    monkeypatch.setattr(request_handlers, "_run_integrate_rebaseline_with_lock_retry", _rebaseline)
+    cpp_itfs = {"status": "ok", "cpp_itfs_cache_backup": {"is_cpp_itfs": True}}
+
+    await request_handlers._measure_applied_integration(
+        {"kernel_id": "mha_fwd", "model_path": "/m", "base_tput": 100.0},
+        SimpleNamespace(),
+        cpp_itfs,
+        session_dir=tmp_path,
+        preapplied_git_patch=False,
+    )
+
+    [(launch_env, process_env)] = launches
+    assert launch_env["AITER_REBUILD"] == "1"
+    assert "AITER_REBUILD" not in process_env
+
+
+@pytest.mark.parametrize(("value", "keeps"), [(None, True), ("1", True), ("", False), ("off", False)])
+def test_a_restart_keeps_a_matching_launch_unless_resume_running_reads_off(monkeypatch, value, keeps):
+    from hyperloom.inference_optimizer.multi_node.cluster_access import resume_running_from_env
+
+    monkeypatch.delenv("MULTI_NODE_RESTART_RESUME_RUNNING", raising=False)
+    if value is not None:
+        monkeypatch.setenv("MULTI_NODE_RESTART_RESUME_RUNNING", value)
+
+    assert resume_running_from_env() is keeps
+
+
+def test_a_malformed_resume_running_stops_the_restart_naming_it(monkeypatch):
+    from hyperloom.inference_optimizer.multi_node.cluster_access import resume_running_from_env
+
+    monkeypatch.setenv("MULTI_NODE_RESTART_RESUME_RUNNING", "maybe")
+
+    with pytest.raises(EnvValueError, match="MULTI_NODE_RESTART_RESUME_RUNNING"):
+        resume_running_from_env()

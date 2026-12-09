@@ -26,10 +26,10 @@ from pathlib import Path
 import yaml
 
 from hyperloom_common.cpu_list import cpu_list
-from hyperloom_common.env import env_flag
-from hyperloom.common.env_safety import scrub_benchmark_process_env
+from hyperloom_common.child_env import without_credentials
+from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 from hyperloom.common.ports import pick_server_port
-from hyperloom.inference_optimizer.session.paths import resolve_dep_dir
+from hyperloom.common.dep_checkouts import resolve_dep_dir
 from hyperloom.orchestrator.state.base_launch import frozen_base
 from inference_suite import RoundResult, manifest_sha256, run_round
 from inference_suite.contracts import (
@@ -72,10 +72,6 @@ from .config import (
     suite_config,
 )
 
-#: Escape hatch for a round that must not pay even the cost of one HTTP GET every couple of seconds.
-_KV_METRICS_ENV = "INFERENCE_OPTIMIZER_KV_METRICS"
-
-
 TOOL_CACHE_DIR = "inference-suite-tools"
 TOOL_CACHE_ENV = "INFERENCE_SUITE_TOOL_CACHE"
 RUN_DIR_PREFIX = "suite_run_"
@@ -84,8 +80,6 @@ RUN_DIR_PREFIX = "suite_run_"
 SERVER_CPUS_ENV = "HYPERLOOM_SERVER_CPUS"
 
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-# The round masks the server's GPUs itself; a host mask inherited beneath it would renumber them.
-_GPU_MASK_ENVS = frozenset({"HIP_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES"})
 
 
 class SuiteRoundRefused(ValueError):
@@ -236,9 +230,17 @@ def deadline_unix(session_deadline_sec: float | None) -> int | None:
 
 
 def inherited_env_names(environ: Mapping[str, str]) -> tuple[str, ...]:
-    """The host environment a round's server and client see: the scrubbed process environment, less the GPU masks."""
-    scrubbed = scrub_benchmark_process_env(dict(environ))
-    return tuple(sorted(name for name in scrubbed if _ENV_NAME.fullmatch(name) and name not in _GPU_MASK_ENVS))
+    """The host environment a round's server and client see: the process environment without credentials
+    (:func:`~hyperloom_common.child_env.without_credentials`), less the GPU masks
+    (:data:`~hyperloom_common.visible_devices.GPU_MASK_ENV_NAMES`): the round masks the server's GPUs itself, and a host
+    mask inherited beneath it would renumber them."""
+    return tuple(
+        sorted(
+            name
+            for name in without_credentials(environ)
+            if _ENV_NAME.fullmatch(name) and name not in GPU_MASK_ENV_NAMES
+        )
+    )
 
 
 def _next_run_dir(round_dir: Path) -> Path:
@@ -262,7 +264,7 @@ def _settings(
         paths=RunPaths(str(run_dir), str(route.tool_cache), route.manifest_sha256),
         framework_python=route.framework_python,
         lifecycle=lifecycle,
-        telemetry=Telemetry(round_gpu_telemetry(), kv=env_flag(_KV_METRICS_ENV, default=True)),
+        telemetry=Telemetry(round_gpu_telemetry(), kv=True),
         silence_sec=resolve_benchmark_timeouts()[0],
         env_inherit=inherited_env_names({k: v for k, v in os.environ.items() if k not in env_drop}),
         deadline_unix=deadline,

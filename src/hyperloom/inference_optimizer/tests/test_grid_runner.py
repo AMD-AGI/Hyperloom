@@ -451,28 +451,24 @@ def test_apply_runtime_overrides_derives_nothing_from_the_board(script):
     assert bench.get("benchmark_script") == script
 
 
-def test_apply_runtime_overrides_yaml_tp_wins_over_env_on_resume(monkeypatch):
-    """A stale ``state.tp`` re-exported as ``os.environ['TP']`` on resume must not downgrade a YAML-pinned TP."""
-    monkeypatch.setenv("TP", "1")
+def test_apply_runtime_overrides_keep_the_rendered_shape_over_any_export(monkeypatch):
+    """A variant runs at the shape its rendered point carries; a shell export of the same names does not reach it."""
+    for name, value in (("TP", "1"), ("CONC", "128"), ("ISL", "7"), ("MAX_MODEL_LEN", "9"), ("PRECISION", "fp4")):
+        monkeypatch.setenv(name, value)
     bench = {
         "framework": "sglang",
+        "precision": "bf16",
         "envs": {"TP": 2, "CONC": 64, "ISL": 1024, "OSL": 1024},
     }
     apply_runtime_benchmark_overrides(bench, gpu_type="mi355x")
-    assert bench["envs"]["TP"] == 2, f"yaml-pinned TP=2 must win over os.environ['TP']=1; got TP={bench['envs']['TP']}"
-    # Other env keys still flow through normally (no yaml-wins for them).
-    monkeypatch.setenv("CONC", "128")
-    apply_runtime_benchmark_overrides(bench, gpu_type="mi355x")
-    assert bench["envs"]["CONC"] == 128
-    assert bench["envs"]["TP"] == 2
-
-
-def test_apply_runtime_overrides_env_tp_used_when_yaml_silent(monkeypatch):
-    """Companion: when yaml has no TP, env TP is still applied (guards against an over-broad fix)."""
-    monkeypatch.setenv("TP", "4")
-    bench = {"framework": "sglang", "envs": {}}
-    apply_runtime_benchmark_overrides(bench, gpu_type="mi355x")
-    assert bench["envs"]["TP"] == 4
+    assert {key: bench["envs"][key] for key in ("TP", "CONC", "ISL", "OSL")} == {
+        "TP": 2,
+        "CONC": 64,
+        "ISL": 1024,
+        "OSL": 1024,
+    }
+    assert "MAX_MODEL_LEN" not in bench["envs"]
+    assert bench["precision"] == "bf16"
 
 
 def test_build_variant_yaml_propagates_benchmark_script(tmp_path):

@@ -308,7 +308,8 @@ def test_pod_home_cache_uses_shared_package_discovery(tmp_path, monkeypatch, dis
     (package / "__init__.py").write_text("raise AssertionError('AITER must not be imported')\n", encoding="utf-8")
     monkeypatch.delitem(sys.modules, "aiter", raising=False)
     monkeypatch.delenv("AITER_JIT_DIR", raising=False)
-    monkeypatch.setenv("VLLM_VENV_ROOT", str(venv))
+    monkeypatch.setenv("HYPERLOOM_RESOLVED_FRAMEWORK", "vllm")
+    monkeypatch.setenv("HYPERLOOM_RESOLVED_FRAMEWORK_PYTHON", str(Path(str(venv)) / "bin" / "python"))
     if discovery == "importable":
         monkeypatch.syspath_prepend(str(package.parent))
         assert list(importlib.util.find_spec("aiter").submodule_search_locations) == [str(package)]

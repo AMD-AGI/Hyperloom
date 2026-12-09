@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
 import shlex
 from dataclasses import dataclass
@@ -403,38 +402,10 @@ def dedup_vllm_server_args(
 # firing SIGQUIT mid-warmup.
 DEFAULT_SGLANG_WATCHDOG_TIMEOUT_SEC = 1800
 
-SGLANG_WATCHDOG_TIMEOUT_ENV = "SGLANG_WATCHDOG_TIMEOUT"
-
 _SGLANG_WATCHDOG_FLAG = "--watchdog-timeout"
 
 # Matches space- or equals-separated form without false-matching a longer flag.
 _SGLANG_WATCHDOG_RE = re.compile(r"--watchdog-timeout(?:[=\s]|$)")
-
-
-def resolve_sglang_watchdog_timeout() -> int:
-    """Resolve the sglang scheduler watchdog timeout in seconds."""
-    raw = os.environ.get(SGLANG_WATCHDOG_TIMEOUT_ENV, "").strip()
-    if not raw:
-        return DEFAULT_SGLANG_WATCHDOG_TIMEOUT_SEC
-    try:
-        val = int(raw)
-    except ValueError:
-        log.warning(
-            "%s=%r is not an integer; using default %ds.",
-            SGLANG_WATCHDOG_TIMEOUT_ENV,
-            raw,
-            DEFAULT_SGLANG_WATCHDOG_TIMEOUT_SEC,
-        )
-        return DEFAULT_SGLANG_WATCHDOG_TIMEOUT_SEC
-    if val <= 0:
-        log.warning(
-            "%s=%d is not positive; using default %ds.",
-            SGLANG_WATCHDOG_TIMEOUT_ENV,
-            val,
-            DEFAULT_SGLANG_WATCHDOG_TIMEOUT_SEC,
-        )
-        return DEFAULT_SGLANG_WATCHDOG_TIMEOUT_SEC
-    return val
 
 
 def inject_sglang_watchdog_timeout(
@@ -447,8 +418,7 @@ def inject_sglang_watchdog_timeout(
         return args
     if _SGLANG_WATCHDOG_RE.search(args):
         return args
-    timeout = resolve_sglang_watchdog_timeout()
-    return merge_server_args(args, f"{_SGLANG_WATCHDOG_FLAG} {timeout}")
+    return merge_server_args(args, f"{_SGLANG_WATCHDOG_FLAG} {DEFAULT_SGLANG_WATCHDOG_TIMEOUT_SEC}")
 
 
 # sglang ``--context-length`` cap injection: sglang sizes ``max_total_tokens`` off the model's
@@ -456,10 +426,6 @@ def inject_sglang_watchdog_timeout(
 DEFAULT_SGLANG_CONTEXT_HEADROOM_TOKENS = 2048
 
 DEFAULT_SGLANG_CONTEXT_FLOOR_TOKENS = 8192
-
-SGLANG_CONTEXT_HEADROOM_ENV = "SGLANG_CONTEXT_HEADROOM_TOKENS"
-
-SGLANG_CONTEXT_FLOOR_ENV = "SGLANG_CONTEXT_FLOOR_TOKENS"
 
 _SGLANG_CONTEXT_LENGTH_FLAG = "--context-length"
 
@@ -478,43 +444,9 @@ _SGLANG_ATTN_BACKEND_RE = re.compile(r"--attention-backend(?:[=\s]|$)")
 _SGLANG_DUAL_CHUNK_BACKEND = "dual_chunk_flash_attn"
 
 
-def _resolve_nonneg_int_env(name: str, default: int) -> int:
-    """Read a non-negative integer env override, else return ``default``."""
-    raw = os.environ.get(name, "").strip()
-    if not raw:
-        return default
-    try:
-        val = int(raw)
-    except ValueError:
-        log.warning(
-            "%s=%r is not an integer; using default %d.",
-            name,
-            raw,
-            default,
-        )
-        return default
-    if val < 0:
-        log.warning(
-            "%s=%d is negative; using default %d.",
-            name,
-            val,
-            default,
-        )
-        return default
-    return val
-
-
 def resolve_sglang_context_cap(isl: int, osl: int) -> int:
     """Resolve the sglang ``--context-length`` cap for an ISL+OSL workload."""
-    headroom = _resolve_nonneg_int_env(
-        SGLANG_CONTEXT_HEADROOM_ENV,
-        DEFAULT_SGLANG_CONTEXT_HEADROOM_TOKENS,
-    )
-    floor = _resolve_nonneg_int_env(
-        SGLANG_CONTEXT_FLOOR_ENV,
-        DEFAULT_SGLANG_CONTEXT_FLOOR_TOKENS,
-    )
-    return max(int(isl) + int(osl) + headroom, floor)
+    return max(int(isl) + int(osl) + DEFAULT_SGLANG_CONTEXT_HEADROOM_TOKENS, DEFAULT_SGLANG_CONTEXT_FLOOR_TOKENS)
 
 
 def validate_warm_replay_context_length(
@@ -639,12 +571,9 @@ def inject_sglang_attention_backend(
 
     if not _model_has_dual_chunk_attention(str(model_path or "")):
         return args
-    backend = os.environ.get("HYPERLOOM_DUAL_CHUNK_BACKEND", "").strip() or _SGLANG_DUAL_CHUNK_BACKEND
-    if backend != _SGLANG_DUAL_CHUNK_BACKEND:
-        log.info("dual-chunk model: injecting --attention-backend %s from HYPERLOOM_DUAL_CHUNK_BACKEND.", backend)
     return merge_server_args(
         args,
-        f"{_SGLANG_ATTN_BACKEND_FLAG} {backend}",
+        f"{_SGLANG_ATTN_BACKEND_FLAG} {_SGLANG_DUAL_CHUNK_BACKEND}",
     )
 
 
@@ -777,103 +706,3 @@ def merge_cumulative_extra_server_args(
     else:
         merged = candidate or full or base
     return dedupe_extra_server_args(merged)
-
-
-def _json_with_field_set(blob: str, field: str, value: str) -> str | None:
-    """``blob`` with ``field`` set to ``value``, compact; ``None`` when it is not a JSON object."""
-    try:
-        config = json.loads(_argv.reserialize_json_blobs(blob))
-    except json.JSONDecodeError:
-        return None
-    if not isinstance(config, dict):
-        return None
-    if config.get(field) == value:
-        return blob
-    config[field] = value
-    return json.dumps(config, separators=(",", ":"))
-
-
-def _with_dotted_config_merged(args: str, flag: str) -> str:
-    """``args`` with vLLM's cudagraph mode forced off, keeping every other configured field.
-
-    vLLM collects every dotted ``--compilation-config.<field>`` into one dict and appends that
-    dict to argv LAST, so a dotted arg replaces a JSON-form ``--compilation-config`` outright --
-    every field, in either order, with no warning. Appending is therefore only correct when
-    there is no JSON form to lose; otherwise the field is merged into the existing object here.
-    """
-    option, off_value = flag.split()
-    config_option, field = option.split(".", 1)
-    tokens = _argv.split_args_preserving_json(args)
-    if tokens is None:
-        # Unsplittable args hold no object we could identify to merge into.
-        return f"{args} {flag}".strip()
-    if "--enforce-eager" in tokens:
-        return args
-
-    def _value_of(idx: int) -> tuple[str, int | None]:
-        """The option's value and the index holding it (``None`` for the ``--flag=value`` form)."""
-        token = tokens[idx]
-        if "=" in token:
-            return token.split("=", 1)[1], None
-        return (tokens[idx + 1], idx + 1) if idx + 1 < len(tokens) else ("", None)
-
-    dotted_mode_idx: int | None = None
-    json_idx: int | None = None
-    has_other_dotted = False
-    for idx, token in enumerate(tokens):
-        name = token.split("=", 1)[0]
-        if name == option:
-            dotted_mode_idx = idx
-        elif name.startswith(f"{config_option}."):
-            has_other_dotted = True
-        elif name == config_option:
-            json_idx = idx
-
-    if dotted_mode_idx is not None:
-        value, value_idx = _value_of(dotted_mode_idx)
-        if value == off_value:
-            return args
-        if value_idx is None:
-            tokens[dotted_mode_idx] = f"{option}={off_value}"
-        else:
-            tokens[value_idx] = off_value
-        return " ".join(tokens)
-    if json_idx is None or has_other_dotted:
-        # Dotted fields merge with each other, and the operator's own dotted arg is already
-        # costing them any JSON form, so appending loses nothing that was not lost already.
-        return f"{args} {flag}".strip()
-
-    value, value_idx = _value_of(json_idx)
-    merged = _json_with_field_set(value, field, off_value)
-    if merged is None:
-        log.warning(
-            "%s does not hold a JSON object, so capture is disabled by appending %s; "
-            "vLLM resolves the pair by discarding the existing value",
-            config_option,
-            flag,
-        )
-        return f"{args} {flag}".strip()
-    if merged == value:
-        return args
-    if value_idx is None:
-        tokens[json_idx] = f"{config_option}={merged}"
-    else:
-        tokens[value_idx] = merged
-    return " ".join(tokens)
-
-
-def with_capture_disabled(args: str, flag: str) -> str:
-    """``args`` with ``flag`` applied once (idempotent).
-
-    A dotted option (``--config.field value``) is merged into any existing ``--config`` rather
-    than appended, because the server resolves the pair by discarding that one; see
-    :func:`_with_dotted_config_merged`. Each plain flag is appended unless already present, by
-    whole token so ``--disable-decode-cuda-graph-extra`` is not mistaken for ``--disable-decode-cuda-graph``.
-    """
-    if "." in flag.split()[0]:
-        return _with_dotted_config_merged(args or "", flag)
-    present = (args or "").split()
-    missing = [token for token in flag.split() if token not in present]
-    if not missing:
-        return args or ""
-    return f"{args} {' '.join(missing)}".strip()

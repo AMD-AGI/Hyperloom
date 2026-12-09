@@ -610,7 +610,7 @@ async def test_explore_executor_empty_grid_returns_failed(sub_agent_runner, tmp_
         ),
     )
     sub.register_executor("explore", ExploreExecutor(session_dir=tmp_path))
-    res = await sub.run_task(task)
+    res = await sub.run_task(task, extra_context={"shared_state": SharedState()})
     assert res.result["status"] == "failed"
     assert res.result["error_class"] == "empty_grid"
 
@@ -754,7 +754,7 @@ async def test_explore_executor_atom_empty_grid_seeds_default_grid(
     )
     sub.register_executor("explore", ExploreExecutor(session_dir=tmp_path))
 
-    await sub.run_task(task)
+    await sub.run_task(task, extra_context={"shared_state": SharedState()})
 
     assert received_grid, "run_grid was not invoked by the seed path"
     flat_names = [n for sub in received_grid for n in sub]
@@ -789,7 +789,7 @@ async def _explore_after_a_dead_change(runner, tmp_path, monkeypatch, *, died, g
             **v00,
             "round_id": "explore-001",
             "outcome": "FAILED",
-            "workload_signature": workload_signature(),
+            "workload_signature": workload_signature(state),
             "extra_server_args": "",
             "error_class": "server_init_dead",
             "error_excerpt": _MOE_INIT_DEATH,
@@ -888,7 +888,7 @@ async def test_explore_executor_sglang_empty_grid_still_fails_with_empty_grid(
         ),
     )
     sub.register_executor("explore", ExploreExecutor(session_dir=tmp_path))
-    res = await sub.run_task(task)
+    res = await sub.run_task(task, extra_context={"shared_state": SharedState()})
     assert res.result["status"] == "failed"
     assert res.result["error_class"] == "empty_grid"
 

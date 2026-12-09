@@ -251,16 +251,36 @@ def discoverable_package(tmp_path, monkeypatch):
     monkeypatch.delitem(sys.modules, "aiter", raising=False)
     monkeypatch.syspath_prepend(str(package.parent))
     monkeypatch.delenv("AITER_JIT_DIR", raising=False)
-    monkeypatch.delenv("VLLM_VENV_ROOT", raising=False)
+    monkeypatch.delenv("HYPERLOOM_RESOLVED_FRAMEWORK", raising=False)
+    monkeypatch.delenv("HYPERLOOM_RESOLVED_FRAMEWORK_PYTHON", raising=False)
     return package
 
 
-def test_package_discovery_prefers_importable_package_without_importing(discoverable_package, tmp_path, monkeypatch):
+def _serve_vllm_from(monkeypatch, venv: Path) -> None:
+    monkeypatch.setenv("HYPERLOOM_RESOLVED_FRAMEWORK", "vllm")
+    monkeypatch.setenv("HYPERLOOM_RESOLVED_FRAMEWORK_PYTHON", str(venv / "bin" / "python"))
+
+
+def test_package_discovery_prefers_the_isolated_vllm_venv_without_importing(
+    discoverable_package, tmp_path, monkeypatch
+):
+    """The server loads the isolated venv's aiter, not the one this process could import."""
     venv = tmp_path / "venv"
     (venv / "lib/python3.12/site-packages/aiter").mkdir(parents=True)
-    monkeypatch.setenv("VLLM_VENV_ROOT", str(venv))
-    assert cache.resolve_package_root() == discoverable_package
+    _serve_vllm_from(monkeypatch, venv)
+    assert cache.resolve_package_root() == venv / "lib/python3.12/site-packages/aiter"
     assert "aiter" not in sys.modules
+
+
+@pytest.mark.parametrize("framework", ["sglang", ""])
+def test_a_session_serving_another_framework_takes_the_importable_package(
+    discoverable_package, tmp_path, monkeypatch, framework
+):
+    venv = tmp_path / "venv"
+    (venv / "lib/python3.12/site-packages/aiter").mkdir(parents=True)
+    _serve_vllm_from(monkeypatch, venv)
+    monkeypatch.setenv("HYPERLOOM_RESOLVED_FRAMEWORK", framework)
+    assert cache.resolve_package_root() == discoverable_package
 
 
 def test_package_discovery_uses_search_locations_not_origin(discoverable_package, monkeypatch):
@@ -276,7 +296,7 @@ def test_package_discovery_uses_existing_isolated_venv(tmp_path, monkeypatch, pa
     venv = tmp_path / "venv"
     package = venv / "lib" / "python3.12" / package_dir / "aiter"
     package.mkdir(parents=True)
-    monkeypatch.setenv("VLLM_VENV_ROOT", f"  {venv}  ")
+    _serve_vllm_from(monkeypatch, venv)
 
     def missing_spec(_):
         if missing == "import-error":
