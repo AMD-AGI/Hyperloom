@@ -41,9 +41,12 @@ _QUERY_TIMEOUT_SEC = 30.0
 _MICRO = 1e6
 _MILLI = 1e3
 
+#: The column a card's socket power is read into.
+_POWER_COLUMN = "power_w"
+
 #: The columns of one card's 1 s reading, in ``power.json``'s ``samples.fast`` order after ``mono, unix, gpu``.
 FAST_COLUMNS = (
-    "power_w",
+    _POWER_COLUMN,
     "junction_c",
     "mem_c",
     "sclk_mhz",
@@ -57,7 +60,7 @@ FAST_COLUMNS = (
 
 #: hwmon channels by the label amdgpu gives them, with the divisor that turns the raw value into the column's unit.
 _HWMON_CHANNELS = {
-    ("power", "PPT"): ("power_w", _MICRO),
+    ("power", "PPT"): (_POWER_COLUMN, _MICRO),
     ("temp", "junction"): ("junction_c", _MILLI),
     ("temp", "mem"): ("mem_c", _MILLI),
     ("freq", "sclk"): ("sclk_mhz", _MICRO),
@@ -65,7 +68,7 @@ _HWMON_CHANNELS = {
     ("in", "vddboard"): ("vddboard_mv", 1.0),
 }
 #: Columns amdgpu may publish as ``<channel>_average`` alone: a Radeon PRO W7900 or R9700 has no ``power1_input``.
-_AVERAGE_COLUMNS = frozenset({"power_w"})
+_AVERAGE_COLUMNS = frozenset({_POWER_COLUMN})
 #: Device files read with the card's hwmon, by column.
 _DEVICE_FILES = {
     "gfx_busy_pct": "gpu_busy_percent",
@@ -200,10 +203,10 @@ class GpuFiles:
     def read(self) -> tuple[float | None, ...]:
         """One reading of every :data:`FAST_COLUMNS` column; a file that is absent or fails to read is ``None``."""
         values = {column: _read_number(path, divisor) for column, (path, divisor) in self.columns.items()}
-        power = values.get("power_w")
+        power = values.get(_POWER_COLUMN)
         # No card draws 0 W: a non-positive socket power is a sensor that failed to read.
         if power is not None and power <= 0:
-            values["power_w"] = None
+            values[_POWER_COLUMN] = None
         return tuple(values.get(column) for column in FAST_COLUMNS)
 
     def static(self) -> dict[str, Any]:
@@ -218,7 +221,7 @@ class GpuFiles:
         return {
             "bdf": self.bdf,
             "hwmon": None if self.hwmon is None else self.hwmon.name,
-            "power_channel": self.columns["power_w"][0].name if "power_w" in self.columns else None,
+            "power_channel": self.columns[_POWER_COLUMN][0].name if _POWER_COLUMN in self.columns else None,
             "caps_w": caps,
             "perf_level": _read_text(self.device / _PERF_LEVEL),
             "pp_dpm": {name: _read_text(self.device / name) for name in _DPM_TABLES},
