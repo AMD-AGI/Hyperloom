@@ -708,6 +708,8 @@ them:
 * `runtime/recipe_kb/.kb_pitfalls.json` and `.kb_lessons.json` in the session
   directory; the matched rows are still in `state.json` as
   `warm_start_pitfalls` and `warm_start_lessons`.
+* `baseline.source` and `baseline.wall_seconds` in a multi-branch
+  `MB-reports/session_breakdown.json`, always `""` and `null`.
 
 ### Recommended: a multi-branch session no longer writes a dashboard
 

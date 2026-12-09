@@ -650,6 +650,10 @@ it.
   (`Dockerfile`, `setup_env.sh`, `check_env.sh`) never shipped in the wheel and
   no doc named it. See [Upgrade](reference/upgrade.md).
 
+- **A multi-branch breakdown's `baseline` drops `source` and
+  `wall_seconds`.** Nothing set them, so they were always `""` and `null` in
+  `MB-reports/session_breakdown.json`. See [Upgrade](reference/upgrade.md).
+
 ## Hyperloom 1.2.1 release
 
 ### Release notes

@@ -455,15 +455,6 @@ def test_the_window_holds_four_of_the_longest_root_tests_when_that_is_longer(sna
     assert paced(POLICY, 300.0) == POLICY and paced(POLICY, None) == POLICY
 
 
-def test_a_baseline_read_from_the_prelude_childs_run_paces_the_window_by_that_run(snapshot: BlackboardSnapshot) -> None:
-    assert snapshot.baseline is not None
-    child_run = dataclasses.replace(snapshot.baseline, request_ids=(), source="prelude-child:r1", wall_seconds=5288.0)
-
-    longest = longest_root_test_seconds(dataclasses.replace(snapshot, baselines=(child_run,)))
-
-    assert longest == 5288.0 and paced(POLICY, longest).window_seconds == 4 * 5288.0
-
-
 def test_the_headroom_caps_the_score_and_observation_keeps_a_floor(snapshot: BlackboardSnapshot) -> None:
     tight = dataclasses.replace(snapshot, profile=profile(roofline_ceiling={METRIC: 1050.0}))
     capped = _scores(tight)["s1"]
