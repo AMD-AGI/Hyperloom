@@ -63,7 +63,7 @@ from hyperloom_multibranch.blackboard.rsi.playbook import (
     session_playbook,
 )
 from hyperloom_multibranch.blackboard.rsi.archive import longest_root_test_seconds
-from hyperloom_multibranch.blackboard.rsi.session import FRONTIER_LOG, archived_history
+from hyperloom_multibranch.blackboard.rsi.session import archived_history
 from hyperloom_multibranch.scheduling.agent_map import SharedMap
 from hyperloom_multibranch.scheduling.agent_plans import (
     AGENT_SOURCES_UNREAD,
@@ -970,9 +970,8 @@ class Session:
         }
 
     def _scoring(self) -> FrontierScoring:
-        log = self._layout.reports / FRONTIER_LOG
         rule = self._play.stop_rule if self._play is not None else None
-        return FrontierScoring(self._blackboard, self._policy, self._history, log, rule)
+        return FrontierScoring(self._blackboard, self._policy, self._history, rule)
 
     def _explorer(self) -> Explorer:
         scoring = self._scoring()

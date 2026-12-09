@@ -26,7 +26,7 @@ it.
   `kernelforge gemm-tune run` writes no `tuning_artifact_manifest.json`; a forge-loop KB kernel record has no
   `dtypes`; a forge-loop experiment record keeps an `iteration_count` instead of `iterations` and drops its
   unread descriptive keys; forge-loop
-  writes no `pr_refs/provenance.json`. See [Upgrade](reference/upgrade.md).
+  writes no `pr_refs/provenance.json`; a multi-branch session writes no `MB-reports/frontier.jsonl`. See [Upgrade](reference/upgrade.md).
 - **A resumed multi-branch session can be given more time.**
   `hyperloom-multibranch run --resume SESSION_DIR --extend-hours N` moves the
   session's deadline N hours later, on top of the time it was down; `resume`
@@ -349,8 +349,7 @@ it.
   call, CLOSE and `final-only` no longer write them, `MB-report.json` drops
   `exports.dashboard` and `MB-report.md` its `Dashboard:` line. Nothing in a
   session read the page: the judge, the open areas and the playbook read the
-  blackboard. `MB-reports/frontier.jsonl` no longer gets a second line after
-  each judge call from the rebuild. `MB-reports/session_breakdown.json` and
+  blackboard. `MB-reports/session_breakdown.json` and
   `MB-scheduling/MB-decisions.jsonl` are written as before. See
   [Upgrade](reference/upgrade.md).
 - **`XDIT_QUALITY_REF` and `XDIT_QUALITY_REF_WRITE` are no longer read or written.** The quality gate, a round's

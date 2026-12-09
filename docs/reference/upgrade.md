@@ -207,6 +207,11 @@ finds it missing.
   `target_wall_ms`, `created_at`, `ended_at`, `changes_reverted` or
   `iterations`; an `iteration_count` counts the iterations instead.
 - forge-loop no longer writes `forge_experiments/pr_refs/provenance.json`.
+- A multi-branch session no longer writes `MB-reports/frontier.jsonl`; the
+  frontier scores the judge read stay in its prompts in
+  `MB-scheduling/MB-judge.jsonl`. In Python, `FrontierScoring` no longer takes
+  `log`, and `FRONTIER_LOG`, `FRONTIER_LOG_FORMAT` and `frontier_log_line` are
+  gone.
 
 ### Required: `phase_report`, `PHASE_ORDER` and `socket_versions` are removed
 
@@ -732,10 +737,7 @@ rebuilds `dashboard.json` and `dashboard.html` after each judge call, and CLOSE
 and `final-only` no longer write them. `MB-report.json` drops
 `exports.dashboard`, and `MB-report.md` drops its `Dashboard:` line. Stop
 reading the directory and the field; `MB-reports/session_breakdown.json` and
-`MB-scheduling/MB-decisions.jsonl` are written as before.
-`MB-reports/frontier.jsonl` no longer gets a second line after each judge call,
-which the EXPLORE rebuild appended when it scored the branches again, so a
-reader that counts its lines sees about half as many. The
+`MB-scheduling/MB-decisions.jsonl` are written as before. The
 `hyperloom_multibranch.blackboard.dashboard` package and
 `hyperloom_multibranch.scheduling.dashboard` are removed, with
 `SessionLayout.dashboard`, `ExportSources.dashboard`, `CloseExports.dashboard`
