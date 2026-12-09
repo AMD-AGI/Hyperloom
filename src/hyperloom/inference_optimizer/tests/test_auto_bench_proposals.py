@@ -165,25 +165,40 @@ async def test_no_enqueue_when_it_must_not_run():
         assert not _explores(fp)
 
 
-@pytest.mark.parametrize("no_source_changes", [True, False])
-async def test_a_proposal_naming_a_session_file_is_not_benched_under_no_source_changes(tmp_path, no_source_changes):
-    """The automatic bench asks no admission of its own: the proposal is dropped when the specialist's payload is
-    admitted, so the queue this bench reads never holds it."""
-    from hyperloom.orchestrator.specialists import patch_safety
+@pytest.mark.parametrize(
+    ("params", "benched"),
+    [
+        ({"no_source_changes": True}, ["plain"]),
+        ({"no_source_changes": True, "enablement": True}, ["plain"]),
+        ({}, ["plain", "templated"]),
+    ],
+    ids=["under the flag", "an enablement round under the flag", "without the flag"],
+)
+@pytest.mark.parametrize("session_file_first", [True, False])
+async def test_a_proposal_naming_a_session_file_is_not_benched_under_no_source_changes(
+    tmp_path, params, benched, session_file_first
+):
+    """The automatic bench asks no admission of its own, and a round integrates one row and records them all: the
+    proposal is dropped when the specialist's payload is admitted, in every round, so neither the row a round
+    integrates nor the queue this bench reads is ever it."""
+    from hyperloom.orchestrator.phases.framework_records import _framework_config_levers_from_done
+    from hyperloom.orchestrator.specialists.runner import SpecialistRunner, SpecialistSubprocessConfig
 
     session = tmp_path / "session"
     template = session / "runs" / "specialist" / "spec-1" / "scratch" / "template.jinja"
-    payload = {
-        "proposal_set": [
-            {"name": "templated", "extra_args": f"--chat-template {template}", "reason": "why"},
-            {"name": "plain", "extra_args": "--plain", "reason": "why"},
-        ]
-    }
-    patch_safety.admit_payload(payload, ([], [], {}, False), {}, session if no_source_changes else None)
+    rows = [
+        {"name": "templated", "extra_args": f"--chat-template {template}", "reason": "why"},
+        {"name": "plain", "extra_args": "--plain", "reason": "why"},
+    ]
+    payload = {"proposal_set": rows if session_file_first else rows[::-1]}
+    runner = SpecialistRunner(subprocess_config=SpecialistSubprocessConfig(), session_dir=session)
+    ctx = SimpleNamespace(task=SimpleNamespace(task_id="spec-1", params=params))
+    runner._patch_safety_notes(ctx, payload, ([], [], {}, False), {})
     fp = _phase(rounds=[{**_round(), "proposal_set": payload["proposal_set"]}])
 
     await fp._maybe_bench_untested_proposals()
 
     (call,) = _explores(fp)
-    benched = sorted(v["name"] for v in call["params"]["grid"])
-    assert benched == (["plain"] if no_source_changes else ["plain", "templated"])
+    assert sorted(v["name"] for v in call["params"]["grid"]) == benched
+    integrated = _framework_config_levers_from_done(payload)["name"]
+    assert integrated == ("plain" if params or not session_file_first else "templated")

@@ -18,8 +18,11 @@ _KEEP_OBSERVED_FIELDS = (
     "installed_versions_at_keep",
 )
 
-#: What ``last_refused_source_changes`` holds for a targeted build a specialist asked for.
+#: What ``last_refused_source_changes`` holds for what ``--no-source-changes`` refuses when the specialist
+#: delivers it, ahead of its round: a targeted build it asked for, a proposal naming a file of the session.
 _REFUSED_BUILD = "a targeted build"
+_REFUSED_SESSION_FILE = "a proposal that names a session file"
+_REFUSED_ON_DELIVERY = (_REFUSED_BUILD, _REFUSED_SESSION_FILE)
 #: The round statuses the lane rearms on: the round moved the lane forward.
 _GROUND_STATUSES = frozenset({"kept", "advanced"})
 
@@ -83,8 +86,9 @@ class EnablementRound:
     # (stderr, reject hunks, target source window), injected into the next
     # round's mandate so it re-grounds instead of resubmitting the same diff.
     last_apply_feedback: list = field(default_factory=list)
-    # What the last round delivered that ``--no-source-changes`` refuses (patches, a runtime, a build request). The
-    # lane stops on it: another round would author a change that is refused again.
+    # What the last round delivered that ``--no-source-changes`` refuses (patches, a runtime, a build request, a
+    # proposal naming a session file). The lane stops on it: another round would author a change that is refused
+    # again.
     last_refused_source_changes: list = field(default_factory=list)
     # Whether the last round's kept patches targeted more than one source tree;
     # injected into the next mandate so the specialist splits them per round.
@@ -139,16 +143,26 @@ class EnablementRound:
         self.last_inert_round_env_reads = [str(n) for n in (result.get("inert_round_env_reads") or [])[:8]]
         self.patches_span_multiple_roots = bool(result.get("patches_span_multiple_roots"))
         refused = [str(c) for c in (result.get("source_changes") or [])[:8]]
-        # A build request is refused when its specialist delivers it, ahead of this result of the same round: only
-        # a round that bought ground answers it.
-        asked_for_build = _REFUSED_BUILD in self.last_refused_source_changes and _REFUSED_BUILD not in refused
-        if asked_for_build and str(result.get("status") or "") not in _GROUND_STATUSES:
-            refused.append(_REFUSED_BUILD)
+        # What was refused when the specialist delivered it came ahead of this result of the same round: only a
+        # round that bought ground answers it.
+        if str(result.get("status") or "") not in _GROUND_STATUSES:
+            refused += [c for c in self._refused_on_delivery() if c not in refused]
         self.last_refused_source_changes = refused
 
     def note_refused_build_request(self) -> None:
         """Record that this round's specialist asked for a targeted build ``--no-source-changes`` refuses."""
-        self.last_refused_source_changes = [_REFUSED_BUILD]
+        self._note_refused_on_delivery(_REFUSED_BUILD)
+
+    def note_refused_session_file_proposal(self) -> None:
+        """Record that this round's specialist proposed a setting naming a session file, dropped at admission."""
+        self._note_refused_on_delivery(_REFUSED_SESSION_FILE)
+
+    def _refused_on_delivery(self) -> list[str]:
+        """What is held of this round's refusals at delivery; the gate's own findings are a settled round's."""
+        return [c for c in self.last_refused_source_changes if c in _REFUSED_ON_DELIVERY]
+
+    def _note_refused_on_delivery(self, what: str) -> None:
+        self.last_refused_source_changes = [*(c for c in self._refused_on_delivery() if c != what), what]
 
     def record_launch_observation(self, *, log: str, observation_path: str) -> None:
         """Record the boot the next enablement round authors against.

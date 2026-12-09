@@ -916,11 +916,10 @@ class SpecialistRunner:
     ) -> list[str]:
         """Apply the patch-safety gate to ``done_payload`` in place; its audit notes.
 
-        Under ``--no-source-changes`` a proposal may not name a file of this session. An enablement round is
-        left to ``integrate_patch``, which skips such a fix and ends the lane on it.
+        Under ``--no-source-changes`` no proposal may name a file of this session, in any round: the rows that
+        pass are what the round integrates and what a later bench of the queue reads.
         """
-        params = ctx.task.params or {}
-        refused = self.session_dir if params.get("no_source_changes") and not params.get("enablement") else None
+        refused = self.session_dir if (ctx.task.params or {}).get("no_source_changes") else None
         return _patch_safety.admit_payload(done_payload, vetted, patch_roots, refused).notes()
 
     # Worktree helpers

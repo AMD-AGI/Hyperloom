@@ -245,8 +245,8 @@ def _finalize(r, tmp_path, payload, params=None):
     [
         ({"no_source_changes": True}, False),
         ({}, True),
-        # An enablement round is left to integrate_patch, which skips such a fix and ends the lane on it.
-        ({"no_source_changes": True, "enablement": True}, True),
+        # An enablement round is no exception: the rows it records are benched later like any other round's.
+        ({"no_source_changes": True, "enablement": True}, False),
     ],
     ids=["under the flag", "without the flag", "an enablement round"],
 )

@@ -823,11 +823,14 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
                     "proposals_total": round_entry["proposals_total"],
                 },
             )
-        if bool((task.params or {}).get("enablement")) and isinstance(done_payload.get("needs_targeted_build"), dict):
+        enablement = bool((task.params or {}).get("enablement"))
+        if enablement and isinstance(done_payload.get("needs_targeted_build"), dict):
             await self._coord.enablement_build.maybe_enqueue_specialist_requested_build(
                 task_id=str(task.task_id or ""),
                 payload=done_payload,
             )
+        if enablement and done_payload.get("proposals_naming_session_file"):
+            self.shared_state.enablement.note_refused_session_file_proposal()
         await self._coord.phase_framework.integrate_specialist_deliverable(task=task, done_payload=done_payload)
 
     async def _harvest_specialist_findings(self, done_payload: dict[str, Any]) -> None:

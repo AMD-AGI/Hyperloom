@@ -237,6 +237,34 @@ def test_a_refused_build_request_outlives_its_rounds_configuration_unless_that_b
     assert lane_state.last_refused_source_changes == (["a targeted build"] if held else [])
 
 
+@pytest.mark.parametrize(("status", "held"), [("reverted", True), ("kept", False), ("advanced", False)])
+def test_a_dropped_session_file_proposal_outlives_its_rounds_configuration_unless_that_bought_ground(status, held):
+    """The same rule as for a build request, and the two are held together when one round delivers both."""
+    lane_state = EnablementRound()
+    lane_state.note_refused_build_request()
+    lane_state.note_refused_session_file_proposal()
+    lane_state.note_refused_session_file_proposal()
+
+    lane_state.record_round_defects({"status": status})
+
+    both = ["a targeted build", "a proposal that names a session file"]
+    assert lane_state.last_refused_source_changes == (both if held else [])
+
+
+@pytest.mark.asyncio
+async def test_a_session_file_proposal_dropped_with_no_round_to_run_stops_the_run(round_slot, registry):
+    """The round's only fix was dropped at admission, so nothing was integrated: the lane ends before another round."""
+    from hyperloom.inference_optimizer.breakdown.stop_reasons import SOURCE_CHANGE_REFUSED_STOP_REASON
+
+    session, _slot = round_slot
+    tasks, rounds, _locks = registry
+    lane = _lane(session, tasks, rounds, boot_log_for(LadderStage.ENGINE_INIT))
+    lane.shared_state.enablement.note_refused_session_file_proposal()
+
+    assert await lane._maybe_enqueue_enablement_specialist() == ""
+    assert lane.shared_state.stop_reason == SOURCE_CHANGE_REFUSED_STOP_REASON
+
+
 @pytest.mark.asyncio
 async def test_a_round_whose_configuration_fails_beside_a_refused_build_request_stops_the_run(round_slot, registry):
     """The configuration is tried first; when it buys nothing, what is left is a build the flag refuses."""

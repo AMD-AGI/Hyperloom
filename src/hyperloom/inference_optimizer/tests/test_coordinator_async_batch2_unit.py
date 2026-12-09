@@ -2135,6 +2135,27 @@ async def test_record_specialist_result_logs_proposals_that_named_a_session_file
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("enablement", [True, False])
+async def test_a_session_file_proposal_dropped_in_an_enablement_round_is_held_against_the_lane(
+    coord: Coordinator, enablement: bool
+) -> None:
+    """The lane stops on what the flag refused of its round; a round of another phase has no lane to stop."""
+    task = _ptask("rec-spec-lane", "specialist")
+    task.params = {"enablement": enablement}
+    await coord.specialist_dispatch.record_specialist_result(
+        task=task,
+        done_payload={
+            "domain": "enablement_specialist",
+            "proposal_set": [],
+            "proposals_naming_session_file": ["proposal 'templated': server arguments name a file"],
+        },
+        source="specialist:rec-spec-lane",
+    )
+    held = ["a proposal that names a session file"] if enablement else []
+    assert coord.shared_state.enablement.last_refused_source_changes == held
+
+
+@pytest.mark.asyncio
 async def test_record_specialist_result_harvests_findings(coord: Coordinator) -> None:
     """Findings are harvested from any domain that reports them, not just the scout."""
     from hyperloom.inference_optimizer.baseline_comparison import research_hints

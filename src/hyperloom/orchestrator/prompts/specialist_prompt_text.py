@@ -40,7 +40,8 @@ ENABLEMENT_LAUNCH_CONFIG_ONLY_LINES: tuple[str, ...] = (
     "### Launch configuration only (`--no-source-changes`)",
     "This session keeps a Rung 1 fix only: serve flags and environment variables, delivered in `proposal_set`. "
     "Every rung above it is refused: a source patch, a setup command, a `needs_runtime` or a "
-    "`needs_targeted_build` request.",
+    "`needs_targeted_build` request. So is a flag or variable that names a file you wrote: that proposal is "
+    "dropped.",
     "Exhaust Rung 1 first. If the gap cannot be cleared there, deliver the smallest higher-rung change once, as "
     "this playbook describes. The session does not apply it and the run stops on it "
     "(`enablement_blocked_by_no_source_changes`), with your deliverable as the record of what this model needs.",
