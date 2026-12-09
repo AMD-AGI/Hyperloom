@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import sqlite3
+import threading
 import time
 import uuid
 from collections.abc import Awaitable
@@ -93,6 +94,44 @@ class CloseArtifact(NamedTuple):
     digest: str = ""
 
 
+async def _package_on_daemon_thread(session_dir: Path, session_id: str) -> Path | None:
+    """:func:`~hyperloom.inference_optimizer.breakdown.package_session_artifacts` on a daemon thread of its own, off
+    the loop.
+
+    Not ``asyncio.to_thread``: a copy stalled in the kernel (a file system that stops answering) outlives whoever
+    stopped waiting for it, and a default-executor thread then holds the process, since ``asyncio.run`` waits for that
+    executor and the interpreter joins its threads at exit. A daemon thread is left behind instead: the process exits,
+    and the package of that session is not written. A second package of the same session skips while it is stuck.
+    """
+    from hyperloom.inference_optimizer.breakdown import package_session_artifacts
+
+    loop = asyncio.get_running_loop()
+    outcome: asyncio.Future[Path | None] = loop.create_future()
+
+    def _settle(result: Path | None, error: BaseException | None) -> None:
+        if outcome.done():  # the waiter was cancelled
+            return
+        if error is None:
+            outcome.set_result(result)
+        else:
+            outcome.set_exception(error)
+
+    def _work() -> None:
+        result: Path | None = None
+        error: BaseException | None = None
+        try:
+            result = package_session_artifacts(session_dir, session_id=session_id)
+        except BaseException as exc:  # noqa: BLE001 - handed to the waiter, which re-raises it
+            error = exc
+        try:
+            loop.call_soon_threadsafe(_settle, result, error)
+        except RuntimeError:  # the loop is closed: nobody is waiting
+            log.warning("session package of %s finished after its run had ended", session_dir)
+
+    threading.Thread(target=_work, name="hl-session-package", daemon=True).start()
+    return await outcome
+
+
 class ClosePhase(CoordinatorCollaborator):
     """CLOSE phase sequencer: runs the fixed 7-step shutdown sequence and marks close_sequence_done."""
 
@@ -104,6 +143,14 @@ class ClosePhase(CoordinatorCollaborator):
         """How long CLOSE waits for its full-stack revalidation to settle."""
         runtime_sec = float(self.shared_state.baseline_runtime_sec or 0.0)
         return max(float(self.CLOSE_STACK_REVALIDATION_TIMEOUT_SEC), 2.0 * runtime_sec)
+
+    # What the rest of the sequence may take after the stack revalidation: each task step is bounded on its own
+    # (_CLOSE_STEP_WAIT_CEILING_SEC), the package step only by the storage it writes to.
+    CLOSE_SEQUENCE_TIMEOUT_SEC: float = 3600.0
+
+    def close_sequence_timeout_sec(self) -> float:
+        """How long the run's last close waits for the sequence before releasing what the run holds without it."""
+        return self._close_stack_revalidation_timeout_sec() + float(self.CLOSE_SEQUENCE_TIMEOUT_SEC)
 
     async def _abandon_close_task(self, task: Task, *, reason: str) -> None:
         """Settle a close-owned task CLOSE stopped waiting for, so nothing dispatches or promotes it later."""
@@ -366,15 +413,9 @@ class ClosePhase(CoordinatorCollaborator):
         can pass it directly to the post-sequencer close-section rebuild.
         """
         session_id = str(self.shared_state.session_id or "")
-        from hyperloom.inference_optimizer.breakdown import package_session_artifacts
-
         # Zipping a large session walks thousands of files; off the loop so it does not stall the Coordinator's
         # other shutdown work.
-        pkg_path = await asyncio.to_thread(
-            package_session_artifacts,
-            self.session_dir,
-            session_id=session_id,
-        )
+        pkg_path = await _package_on_daemon_thread(self.session_dir, session_id)
         if pkg_path is not None:
             # The ZIP digest cannot live inside the SBD that same ZIP bundles without a self-reference, so the
             # receipt names the path only.
@@ -384,7 +425,9 @@ class ClosePhase(CoordinatorCollaborator):
             )
         else:
             await self._record_close_step(
-                "artifact_package", status="skipped", detail="no artifacts matched or session dir missing"
+                "artifact_package",
+                status="skipped",
+                detail="no artifacts matched, session dir missing, or a package of it still being written",
             )
         return pkg_path
 
@@ -470,14 +513,8 @@ class ClosePhase(CoordinatorCollaborator):
             from hyperloom.inference_optimizer.breakdown import patch_breakdown_close
 
             if patch_breakdown_close(self.session_dir) and pkg_path is not None:
-                from hyperloom.inference_optimizer.breakdown import package_session_artifacts
-
                 session_id = str(self.shared_state.session_id or "")
-                rebuilt = await asyncio.to_thread(
-                    package_session_artifacts,
-                    self.session_dir,
-                    session_id=session_id,
-                )
+                rebuilt = await _package_on_daemon_thread(self.session_dir, session_id)
                 if rebuilt is None:
                     log.warning(
                         "CLOSE step 6: close section refreshed but the artifact package rebuild produced "

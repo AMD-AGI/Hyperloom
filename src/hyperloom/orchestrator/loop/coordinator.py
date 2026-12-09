@@ -853,8 +853,18 @@ class Coordinator:
         )
         self.shared_state.save(self.session_dir)
         close_error: BaseException | None = None
+        # Bounded, so a close step stalled for good (a package copy on storage that stopped answering) still lets the
+        # backends close and the servers be reaped; the CLI's terminal artifacts stand in for the sequence it cut.
+        close_timeout = self.phase_close.close_sequence_timeout_sec()
         try:
-            await self.phase_close.ensure_close_sequence(reason=self.shared_state.stop_reason)
+            await asyncio.wait_for(
+                self.phase_close.ensure_close_sequence(reason=self.shared_state.stop_reason), timeout=close_timeout
+            )
+        except asyncio.TimeoutError:
+            log.error(
+                "Coordinator: terminal close sequence still running after %.0fs; cancelled so the run is released",
+                close_timeout,
+            )
         except (asyncio.CancelledError, Exception) as exc:  # re-raised once the run's resources are released
             log.exception("Coordinator: terminal close sequence did not finish")
             close_error = exc

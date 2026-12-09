@@ -6,7 +6,10 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import stat
+import threading
 import zipfile
 from pathlib import Path
 
@@ -385,14 +388,14 @@ def test_loose_manifest_describes_the_loose_tree(tmp_path: Path, dest: Path, mon
 
     sd = tmp_path / "session"
     _build_session(sd)
-    real_copy = sp.shutil.copy2
+    real_copy = sp._copy_loose_file
 
-    def _flaky(src, dst, **kw):
+    def _flaky(src, dst):
         if Path(dst).name == "final.json":
             raise OSError("disk gone")
-        return real_copy(src, dst, **kw)
+        return real_copy(src, dst)
 
-    monkeypatch.setattr(sp.shutil, "copy2", _flaky)
+    monkeypatch.setattr(sp, "_copy_loose_file", _flaky)
 
     out = package_session_artifacts(sd, session_id="sid")
 
@@ -752,7 +755,9 @@ def test_below_a_root_of_one_account_the_package_is_written_as_before(tmp_path: 
     (sd / "reports" / "final.md").chmod(0o640)
     package_session_artifacts(sd, session_id="s")
     assert stat.S_IMODE((dest / "reports").stat().st_mode) & stat.S_ISGID == 0
-    assert stat.S_IMODE((dest / "reports" / "final.md").stat().st_mode) == 0o640, "the source's mode, as copy2 keeps it"
+    assert stat.S_IMODE((dest / "reports" / "final.md").stat().st_mode) == 0o640, (
+        "the source's mode, as copy2 would keep it"
+    )
 
 
 @pytest.mark.parametrize(
@@ -800,3 +805,67 @@ def test_without_a_named_destination_the_package_stays_with_the_session(
     _build_session(sd)
 
     assert package_session_artifacts(sd, session_id="sid-1") == sd / "archive" / PACKAGE_SUBDIR / "sid-1.zip"
+
+
+def test_loose_copies_are_made_in_user_space_and_keep_mode_and_times(
+    tmp_path: Path, dest: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No kernel-side copy (``copy_file_range`` stalls on NFSv4.2), yet each copy keeps what ``copy2`` kept."""
+
+    def _kernel_copy(*_args, **_kwargs):
+        raise AssertionError("loose copies must not take the kernel's copy path")
+
+    monkeypatch.setattr(shutil, "copy2", _kernel_copy)
+    monkeypatch.setattr(shutil, "copyfile", _kernel_copy)
+    monkeypatch.setattr(os, "copy_file_range", _kernel_copy, raising=False)
+    sd = tmp_path / "session"
+    _build_session(sd)
+    src = sd / "reports" / "final.md"
+    src.chmod(0o640)
+    os.utime(src, ns=(1_000_000_000_000_000_000, 1_000_000_000_000_000_000))
+
+    package_session_artifacts(sd, session_id="s")
+
+    loose = json.loads((dest / MANIFEST_JSON_NAME).read_text(encoding="utf-8"))
+    copied = dest / "reports" / "final.md"
+    assert (loose["failed_files"], copied.read_text(encoding="utf-8")) == ([], "# final")
+    assert stat.S_IMODE(copied.stat().st_mode) == 0o640
+    assert copied.stat().st_mtime_ns == 1_000_000_000_000_000_000
+
+
+def test_a_package_still_being_written_makes_a_second_one_of_the_session_skip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A package step whose waiter gave up keeps writing; another caller for that session skips rather than block."""
+    from hyperloom.inference_optimizer.breakdown import session_package as sp
+
+    sd = tmp_path / "session"
+    _build_session(sd)
+    other = tmp_path / "other"
+    _build_session(other)
+    started, release = threading.Event(), threading.Event()
+    real_copy = sp._copy_loose_file
+    stalled = []
+
+    def _stalls_once(src, dst):
+        if not stalled:
+            stalled.append(dst)
+            started.set()
+            release.wait(timeout=30)
+        return real_copy(src, dst)
+
+    monkeypatch.setattr(sp, "_copy_loose_file", _stalls_once)
+    first: list[Path | None] = []
+    worker = threading.Thread(target=lambda: first.append(package_session_artifacts(sd, session_id="s")), daemon=True)
+    worker.start()
+    try:
+        assert started.wait(timeout=30)
+        with caplog.at_level("WARNING", logger=sp.__name__):
+            assert package_session_artifacts(sd, session_id="s") is None
+        assert "still being written" in caplog.text
+        assert package_session_artifacts(other, session_id="o") is not None, "another session is not held up"
+    finally:
+        release.set()
+        worker.join(timeout=30)
+    assert first and first[0] is not None
+    assert package_session_artifacts(sd, session_id="s") is not None, "the guard is let go once the first one ends"

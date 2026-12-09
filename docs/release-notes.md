@@ -442,6 +442,22 @@ it.
   `--enable-dp-attention` in the SGLang server args you pass with
   `--attn-dp-size <n>`, a command-line flag from SGLang 0.5.22.
 
+- **CLOSE no longer hangs on a session directory on NFSv4.2.** On Python 3.14
+  and later, the loose copies of the session package went through
+  `shutil.copy2()`, which now tries `copy_file_range()`; on an NFSv4.2 mount
+  that becomes a server-side copy that could stall in the kernel for good. The
+  loose copies are now read and written in user space and renamed into place,
+  with the source's mode and times as before. A package of a session that is
+  still being written makes any other package of it in the process (the CLOSE
+  rebuild, the CLI's terminal safety net) skip with a warning instead of
+  blocking behind it. The run's final close waits at most its stack
+  revalidation bound plus an hour for the close sequence, then closes the agent
+  backends and reaps the session's servers without it, and the package step
+  runs on a daemon thread so a copy still stuck does not keep the process from
+  exiting. Before, one stalled copy held the process, its agent CLIs and any
+  server it held indefinitely; `HYPERLOOM_SESSION_PACKAGE_LOOSE=0` was the
+  workaround.
+
 ## Hyperloom 1.2.1 release
 
 ### Release notes

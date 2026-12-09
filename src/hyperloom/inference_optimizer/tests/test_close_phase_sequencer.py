@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 import time
 import zipfile
 from dataclasses import dataclass, field
@@ -33,6 +34,7 @@ from hyperloom.orchestrator.phases.machine import Transition
 from hyperloom.orchestrator.phases.close import (
     _CLOSE_STEP_WAIT_CEILING_SEC,
     _CLOSE_STEP_WAIT_FLOOR_SEC,
+    _package_on_daemon_thread,
 )
 from hyperloom.orchestrator.actions.executors.session_breakdown import session_breakdown_executor
 from hyperloom.orchestrator.state.shared_state import SharedState
@@ -1554,3 +1556,53 @@ async def test_report_failure_emits_lifecycle_error_and_records_failed_step(tmp_
     assert [(row["step"], row["status"]) for row in lifecycle] == [("report", "START"), ("report", "ERROR")]
     assert "db down" in lifecycle[-1]["detail"]
     assert ("report", "failed") in [(step, status) for step, status, _ in steps]
+
+
+def test_a_stalled_package_copy_does_not_hold_the_event_loop_or_the_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The package step runs on a daemon thread: a waiter that gives up returns at once, ``asyncio.run`` does not wait
+    for the copy (it would for a default-executor thread), and the interpreter would not join it at exit."""
+    from hyperloom.inference_optimizer import breakdown
+
+    started, release = threading.Event(), threading.Event()
+    threads: list[threading.Thread] = []
+
+    def _stalled_package(session_dir, *, session_id=""):
+        threads.append(threading.current_thread())
+        started.set()
+        release.wait(timeout=30)
+
+    monkeypatch.setattr(breakdown, "package_session_artifacts", _stalled_package)
+
+    async def _give_up() -> None:
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(_package_on_daemon_thread(tmp_path, "sid"), timeout=0.05)
+
+    try:
+        t0 = time.monotonic()
+        asyncio.run(_give_up())
+        assert time.monotonic() - t0 < 10.0
+        assert started.is_set()
+        assert threads[0].daemon and threads[0].is_alive()
+    finally:
+        release.set()
+        if threads:
+            threads[0].join(timeout=30)
+
+
+@pytest.mark.asyncio
+async def test_the_daemon_thread_package_hands_back_its_result_and_its_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from hyperloom.inference_optimizer import breakdown
+
+    def _package(session_dir, *, session_id=""):
+        if session_id == "broken":
+            raise OSError("disk gone")
+        return Path(session_dir) / f"{session_id}.zip"
+
+    monkeypatch.setattr(breakdown, "package_session_artifacts", _package)
+    assert await _package_on_daemon_thread(tmp_path, "sid") == tmp_path / "sid.zip"
+    with pytest.raises(OSError, match="disk gone"):
+        await _package_on_daemon_thread(tmp_path, "broken")

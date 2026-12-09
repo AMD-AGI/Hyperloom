@@ -155,6 +155,48 @@ async def _noop_finalize() -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_stalled_close_sequence_is_bounded_and_the_run_is_still_released(session_dir, monkeypatch):
+    """A close step that never returns (a package copy on storage that stopped answering) must not keep the run's
+    backends open or its servers alive."""
+    from hyperloom.orchestrator.loop import coordinator as coordinator_module
+
+    c = Coordinator(session_dir, backends=_build_backends({}))
+    c._stop.set()
+    released: list[str] = []
+    stalled = asyncio.Event()
+
+    async def _close(*, reason):
+        await stalled.wait()
+
+    async def _close_backends(_backends):
+        released.append("backends")
+
+    def _reap(_session_dir, *, phase):
+        released.append(f"reap:{phase}")
+
+    monkeypatch.setattr(coordinator_module, "close_backends", _close_backends)
+    monkeypatch.setattr(coordinator_module, "reap_orphaned_servers_best_effort", _reap)
+    monkeypatch.setattr(c.phase_close, "close_sequence_timeout_sec", lambda: 0.05)
+    c.phase_close.ensure_close_sequence = _close
+    c._recipe_kb_t4_hook = _noop_finalize
+    try:
+        reason = await asyncio.wait_for(c.run(options=RunOptions(tick_interval_sec=0.0, max_ticks=1)), timeout=30)
+        assert (reason, released) == ("signal", ["backends", "reap:shutdown"])
+    finally:
+        await c.stop()
+
+
+def test_the_close_sequence_bound_covers_the_stack_revalidation_wait(session_dir):
+    c = Coordinator(session_dir, backends=_build_backends({}))
+    try:
+        c.shared_state.baseline_runtime_sec = 900.0
+        close = c.phase_close
+        assert close.close_sequence_timeout_sec() == 1800.0 + close.CLOSE_SEQUENCE_TIMEOUT_SEC
+    finally:
+        c.db.close()
+
+
+@pytest.mark.asyncio
 async def test_a_failed_close_sequence_fails_the_run_after_releasing_it(session_dir):
     c = Coordinator(session_dir, backends=_build_backends({}))
     c._stop.set()

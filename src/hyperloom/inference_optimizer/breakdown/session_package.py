@@ -19,6 +19,7 @@ import os
 import re
 import shutil
 import stat
+import threading
 import zipfile
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -200,6 +201,17 @@ def _file_mode(shared: int) -> int:
     return shared & 0o666
 
 
+def _copy_loose_file(src: Path, dst: Path) -> None:
+    """Copy ``src`` to a new file beside ``dst`` in user space, rename it over ``dst``, then give it ``src``'s mode and
+    times as ``shutil.copy2`` would.
+
+    Not ``shutil.copy2``: on Python 3.14 and later it tries ``os.copy_file_range()`` first, which on an NFSv4.2 mount
+    becomes a server-side copy that can stall in the kernel indefinitely, holding both files' inode locks.
+    """
+    copy_shared_file(src, dst, mode=0o600)
+    shutil.copystat(src, dst)
+
+
 def _copy_loose_tree(
     included: list[tuple[Path, str, int]],
     loose_dir: Path,
@@ -222,7 +234,7 @@ def _copy_loose_tree(
                     write_shared_bytes(dst, data, mode=_file_mode(shared))
                 sz = len(data)
             elif shared is None:
-                shutil.copy2(src, dst)
+                _copy_loose_file(src, dst)
             else:
                 copy_shared_file(src, dst, mode=_file_mode(shared))
             copied.append((rel, sz))
@@ -553,17 +565,40 @@ def _pack(
     return selected, truncated, reserved_overflow, dropped, reserved_bytes + optional_bytes
 
 
+# Sessions a package is being written for in this process. A package step whose caller stopped waiting (a cancelled
+# ``asyncio.to_thread``) keeps writing; a second one for the same session would write onto the same files and, on a
+# file system stalled in the first one's copy, block behind it.
+_PACKAGING: set[Path] = set()
+_PACKAGING_LOCK = threading.Lock()
+
+
 def package_session_artifacts(
     session_dir: Path | str,
     *,
     session_id: str = "",
 ) -> Path | None:
-    """Bundle curated artifacts of ``session_dir`` into one zip under the dest root (default ``<session_dir>/archive``)."""
+    """Bundle curated artifacts of ``session_dir`` into one zip under the dest root (default ``<session_dir>/archive``).
+
+    Returns ``None`` without writing when another call in this process is still packaging the same session.
+    """
     sd = Path(session_dir).resolve()
     if not sd.is_dir():
         log.warning("session package skipped: session_dir not a dir: %s", sd)
         return None
+    with _PACKAGING_LOCK:
+        if sd in _PACKAGING:
+            log.warning("session package skipped: a package of %s is still being written", sd)
+            return None
+        _PACKAGING.add(sd)
+    try:
+        return _package(sd, session_id)
+    finally:
+        with _PACKAGING_LOCK:
+            _PACKAGING.discard(sd)
 
+
+def _package(sd: Path, session_id: str) -> Path | None:
+    """:func:`package_session_artifacts` of a resolved session dir no other call is packaging."""
     sid = (session_id or "").strip() or sd.name
     matched, missing_globs, refused = _select(sd)
     if not matched:
