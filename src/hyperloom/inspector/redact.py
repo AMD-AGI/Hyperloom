@@ -9,8 +9,9 @@ name a secret) and textual (token shapes and ``KEY=value`` pairs in strings).
 
 It is a superset of what Hyperloom masks before it writes
 (:mod:`hyperloom.common.env_safety`): every shape :func:`redact_secret_values`
-masks, every name :func:`is_credential_name` calls a credential (as a key of an
-environment mapping, as ``NAME=value`` and as a ``--flag value``), plus the
+masks, every name :func:`~hyperloom_common.credential_names.is_credential_env_name`
+calls a credential (as a key of an environment mapping, as ``NAME=value`` and as a
+``--flag value``), plus the
 Inspector's own (URL credentials, ``x-api-key``).
 """
 
@@ -21,13 +22,9 @@ import re
 from collections.abc import Callable
 from typing import Any
 
-from hyperloom.common.env_safety import (
-    BENCHMARK_SECRET_ENV_NAMES,
-    is_credential_name,
-    is_env_field,
-    is_secret_shaped_env_name,
-    redact_secret_values,
-)
+from hyperloom_common.credential_names import CONTROL_PLANE_CREDENTIAL_ENV_NAMES, is_credential_env_name
+
+from hyperloom.common.env_safety import is_env_field, redact_secret_values
 
 MASK = "<redacted>"
 # The marker redact_secret_values writes in place of a secret; the Inspector shows its own.
@@ -73,7 +70,7 @@ _URL_CRED = re.compile(r"([a-z][a-z0-9+.\-]{0,30}://)([^/\s:@]+):([^/\s@]+)@", r
 def _mask_named(match: re.Match) -> str:
     """The ``name``, separator and value of *match*, the value masked when the name is a credential's."""
     name, sep, value = match.groups()
-    return name + sep + (MASK if is_credential_name(name) else value)
+    return name + sep + (MASK if is_credential_env_name(name) else value)
 
 
 def redact_text(text: str) -> str:
@@ -125,13 +122,13 @@ def _json_object(line: str) -> dict | None:
 def is_secret_key(key: str) -> bool:
     """Whether a dict key names a secret anywhere in a document: a credential-shaped key or one of Hyperloom's own
     secret environment names."""
-    return bool(_SECRET_KEY.search(key)) or key.upper() in BENCHMARK_SECRET_ENV_NAMES
+    return bool(_SECRET_KEY.search(key)) or key.upper() in CONTROL_PLANE_CREDENTIAL_ENV_NAMES
 
 
 def _is_secret_env_name(key: str) -> bool:
     """Whether a key of an environment mapping (``env``, ``extra_envs``, ``launch_env``) names a secret: also every
     name Hyperloom masks in one."""
-    return is_secret_key(key) or is_credential_name(key) or is_secret_shaped_env_name(key)
+    return is_secret_key(key) or is_credential_env_name(key)
 
 
 def redact(value: Any) -> Any:
