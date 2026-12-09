@@ -18,8 +18,6 @@ from ..state.task_registry import TERMINAL_STATES, Task, TaskSpec
 from ..state.shared_state import resolve_grading_anchor_tput
 
 if TYPE_CHECKING:
-    from ..predictor.payload import PhaseBudget
-    from ..predictor.view import SessionView
     from .machine import Transition
 from ..actions.executors.integrate import _integrate_vocabulary
 from hyperloom.orchestrator.lever import LEVER_UPSTREAM_PR
@@ -39,18 +37,6 @@ from .framework_local_explore import _LocalExploreMixin
 from .framework_proposals import _FrameworkProposalsMixin
 
 log = _logging.getLogger(__name__)
-
-
-def predictor_budget(state: SessionView) -> PhaseBudget:
-    """The FRAMEWORK clock a predictor request is conditioned on, read when the request goes out."""
-    from ..predictor.payload import PhaseBudget
-
-    remaining = _phase_state.phase_budget_remaining_seconds(state)
-    return PhaseBudget(
-        headroom_sec=None if remaining is None else float(remaining),
-        elapsed_sec=_phase_state.phase_elapsed_seconds(state),
-        keep_threshold_pct=_phase_state.resolve_keep_threshold(state),
-    )
 
 
 def _upstream_pr_integrate_params(state: Any, candidate: dict[str, Any], cand_id: str) -> dict[str, Any]:
@@ -101,8 +87,6 @@ class FrameworkPhase(
 
     # Set for the span of one FRAMEWORK entry; ``None`` outside it and when the recorder is unbound.
     _framework_timeline_recorder: Any = None
-    # The PrimaTune predictor's in-flight request, created on first use (``predictor.pump.PredictorPump``).
-    _predictor: Any = None
 
     def on_specialist_settled(self, task: "Task", done_payload: dict[str, Any], *, run_error: str) -> None:
         """Stamp an empty authoring round's terminal row and harvest a discovery round's candidates."""
@@ -279,38 +263,6 @@ class FrameworkPhase(
         if self.shared_state.custom_specialist_only:
             return
         await self._pump_framework_agent_phase()
-        # Before orchestration's first turn, so the first grid it composes can carry the answer; last, as on the
-        # tick, so a predictor fault reaches the transition's guard after the entry's own work has run.
-        await self._predictor_pump().settle(self.shared_state)
-
-    def _predictor_pump(self) -> Any:
-        from ..predictor.pump import PredictorPump
-
-        if self._predictor is None:
-            self._predictor = PredictorPump(budget=predictor_budget, on_filed=self._record_predictor_round)
-        return self._predictor
-
-    def _record_predictor_round(self, entry: dict[str, Any]) -> None:
-        """Record a filed predictor answer on this entry's event, as the config-arm run that produced it.
-
-        Keyed by the round id, since no task produced it; only an answer that
-        queued something is filed, so the run never reads as a failure.
-        """
-        from hyperloom.inference_optimizer.breakdown.recorder.framework_event import ROLE_CONFIG
-
-        rows = entry.get("proposal_set") or []
-        mandate = str(entry.get("mandate_id") or "")
-        _record_run(
-            self,
-            str(entry.get("round_id") or ""),
-            role=ROLE_CONFIG,
-            status="succeeded",
-            domain=str(entry.get("domain") or ""),
-            dispatched_at=str(entry.get("asked_at") or ""),
-            completed_at=str(entry.get("completed_at") or ""),
-            proposals_total=len(rows),
-            summary=f"{len(rows)} config row(s)" + (f", source-change mandate {mandate}" if mandate else ""),
-        )
 
     def _authoring_inflight_candidate_ids(self, queued: list[Any], running: list[Any]) -> set[str]:
         """Candidate ids with a live specialist / integrate_patch task."""
@@ -828,5 +780,3 @@ class FrameworkPhase(
         await self._coord.phase_internal.maybe_enqueue_config_plateau_static_recon()
         await self._coord.specialist_dispatch.ensure_custom_specialist()
         self._record_advisory_plateau()
-        # Last, as at entry, so a predictor fault surfaces after the phase's own work has run.
-        await self._predictor_pump().step(self.shared_state)

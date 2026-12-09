@@ -21,6 +21,7 @@ from hyperloom.common.workload_defaults import (
     DEFAULT_EP,
     DEFAULT_PRECISION,
 )
+from ..model_config_utils import detect_checkpoint_precision
 from .bootstrap import parse_operator_extra_env
 from .model_gate import (
     _load_model_max_position_embeddings,
@@ -82,35 +83,6 @@ def resolve_run_max_model_len(model: str, isl: int, osl: int, *, lengths_from_da
     return _resolve_max_model_len(isl, osl, model), "auto"
 
 
-def _detect_checkpoint_precision(model_path: str | None) -> str:
-    """Detect weight precision from model config.json; returns '' when it names none."""
-    if not model_path:
-        return ""
-    from hyperloom.inference_optimizer.model_config_utils import summarize_model_config
-
-    summary = summarize_model_config(str(model_path))
-    quant = (summary.get("quantization") or "").strip().lower()
-    if quant:
-        if quant.startswith("fp8"):
-            return "fp8"
-        if quant in ("fp4", "mxfp4", "nvfp4"):
-            return "fp4"
-        if quant in ("int8", "w8a8_int8"):
-            return "int8"
-        if quant in ("int4", "awq", "gptq"):
-            return "int4"
-        return quant
-    dtype = (summary.get("torch_dtype") or "").strip().lower()
-    _DTYPE_MAP = {
-        "bfloat16": "bf16",
-        "float16": "fp16",
-        "float32": "fp32",
-        "float8_e4m3fn": "fp8",
-        "float8_e5m2": "fp8",
-    }
-    return _DTYPE_MAP.get(dtype, dtype) if dtype else ""
-
-
 def _positive_env_int(name: str) -> int:
     """``$name`` as a positive int, or 0 when it is unset, blank or 0, so the caller falls through to the next rung of
     its ladder."""
@@ -156,9 +128,9 @@ def _resolve_precision(args: argparse.Namespace) -> None:
     if not precision:
         precision = os.environ.get("PRECISION", "").strip()
     if not precision:
-        precision = _detect_checkpoint_precision(getattr(args, "model", None)) or DEFAULT_PRECISION
+        precision = detect_checkpoint_precision(getattr(args, "model", None)) or DEFAULT_PRECISION
     else:
-        detected = _detect_checkpoint_precision(getattr(args, "model", None))
+        detected = detect_checkpoint_precision(getattr(args, "model", None))
         if detected and detected != precision:
             print(
                 f"WARN: --precision={precision!r} but checkpoint dtype is {detected!r}; "
@@ -250,26 +222,6 @@ def _export_operator_launch_shape(
         os.environ.pop(OPERATOR_EXTRA_ENV_VAR, None)
 
 
-def _export_predictor_settings(args: argparse.Namespace) -> None:
-    """Project ``--primatune-endpoint`` / ``--primatune-mode`` into the env the predictor reads.
-
-    An absent flag leaves the variable alone, so a value exported in the shell
-    still applies. Nothing is persisted: a ``--resume-from`` relaunch needs the
-    flags again unless the shell carries the variables.
-    """
-    from hyperloom.common import predictor_config
-
-    endpoint = str(getattr(args, "primatune_endpoint", "") or "").strip()
-    if endpoint:
-        os.environ[predictor_config.ENV_ENDPOINT] = endpoint
-    mode = str(getattr(args, "primatune_mode", "") or "").strip()
-    if mode:
-        os.environ[predictor_config.ENV_MODE] = mode
-    conf = predictor_config.load()
-    if conf.enabled:
-        print(f"  predictor          : {conf.mode} at {conf.endpoint}")
-
-
 def _resolve_run_topology(args: argparse.Namespace) -> None:
     """Settle this run's launch shape.
 
@@ -295,7 +247,6 @@ def _resolve_run_topology(args: argparse.Namespace) -> None:
     if not _is_resume:
         _export_workload_envs_for_optimize(args, tp_resolved=tp_resolved)
 
-    _export_predictor_settings(args)
     # The partition shape is deliberately NOT exported here.
 
     # User-declared grid skip list; re-export so subprocess executors inherit it (empty clears stale values).

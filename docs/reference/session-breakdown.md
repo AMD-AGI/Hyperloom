@@ -203,6 +203,11 @@ hold. These keys are removed with the same disposition:
 - `ext.builds`, with its `count`, `failed` and `rows[]`: read
   `enablement.build_manifest` in `state.json`.
 
+Live Langfuse tracing is removed, so `metadata.langfuse`, with every key under
+it, is removed with the disposition `removed in 6.1, producer removed`, and
+`close.steps` no longer has a `langfuse_flush` step. Nothing replaces them; the
+local `reports/trace/*.jsonl` ledger is written as before.
+
 Two figures are null instead of a fabricated default when they were not
 measured or not provided. `outcome.validation.attributed_gain_pct` and
 `unattributed_gain_pct` are null when no adoption could be measured, rather than
@@ -233,9 +238,9 @@ The concurrency sweep that runs after CLOSE (`--enable-conc-sweep` or
 verbatim, rewritten after every point. A breakdown of a session that ran no
 sweep has no such key. The copy is best effort: a breakdown the sweep cannot
 read or replace keeps its earlier content, and the report stays in `reports/`.
-Because the sweep runs after CLOSE, the breakdown CLOSE sends to Langfuse never
-carries it, and a consumer that read the breakdown at CLOSE has to read it again
-for the sweep.
+Because the sweep runs after CLOSE, the breakdown CLOSE writes never carries
+it, and a consumer that read the breakdown at CLOSE has to read it again for the
+sweep.
 
 The section is the schema `2.1` report, under the key breakdowns carried the
 sweep under before #1455. Its point rows, `comparison` and `summary` keep the
@@ -275,12 +280,10 @@ The round ledger arrives inside v6, as an added section of `enablement` rather
 than a new version: the round lifecycle is read from the durable round ledger
 in `storage/coordinator.db` — the only record that outlives the process that
 took a round — and is reported through `rounds[]` and its counters. The three
-state-sourced fields that ledger replaces are no longer emitted; each one's
-disposition is under
-[`enablement`](#enablement--admission-round-lifecycle-builds--attempt-runtimes).
-That block reports on the runtime a session built rather than on its results,
-and is emitted as `{}` on every session that ran no enablement, so it has never
-carried a field a consumer could gate on.
+state-sourced fields that ledger replaces are no longer emitted. The
+`enablement` block reports on the runtime a session built rather than on its
+results, and is emitted as `{}` on every session that ran no enablement, so it
+has never carried a field a consumer could gate on.
 
 V5 was the preceding cutover, for optimization results: consumers read only
 `optimizations`; the old `optimization_stack`, attribution, GEAK invocation,
@@ -324,7 +327,7 @@ The following JSON structure shows all top-level fields in `session_breakdown.js
   "exported_at_utc": "2026-05-17T12:34:56.789Z",
   "exporter_version": "session-breakdown-1.0.0",
 
-  "metadata":           { /* §3  Session identity, launch config, versions, Langfuse, warnings */ },
+  "metadata":           { /* §3  Session identity, launch config, versions, warnings */ },
   "outcome":            { /* terminal result — SaFE contract core */ },
   "timeline":           [ /* the run itself: one event per stage, in order */ ],
   "close":              { /* what the session settled at close */ },
@@ -367,8 +370,8 @@ started, …).
 ## `metadata` — `V6Metadata`
 
 Task identity, recorded as each fact is decided rather than re-derived at
-export. Five blocks: `session`, `task_config`, `grading`, `versions` and
-`langfuse`, plus the export's own `exported_at_utc` and `warnings`, and
+export. Four blocks: `session`, `task_config`, `grading` and `versions`,
+plus the export's own `exported_at_utc` and `warnings`, and
 `base_launch` when the session froze a base.
 
 `metadata.session` — identity and lifecycle:
@@ -440,10 +443,6 @@ recorded.
 `metadata.versions` — the schema version, the Hyperloom revision, the framework
 and its version, and a `tools` map carrying `{tool, root_dir, commit, version}`
 per external tool.
-
-`metadata.langfuse` — the live-Langfuse entrypoint: `enabled`,
-`disabled_reason`, `trace_id`, `session_id`, `trace_url` and push `counts`. The
-local trace jsonl is always written regardless.
 
 `metadata.base_launch` — the `source`, `image` and `topology` of the session's
 frozen `base_launch.json`; the base's args and env stay in the file. `source`
@@ -662,7 +661,6 @@ The following example shows a complete `session_breakdown.json` for a finished G
       "objective": "output_throughput",
       "tput_guard": { "enabled": false, "noise_pct": 5.0 }
     },
-    "langfuse": { "enabled": false, "disabled_reason": "no_credentials", "trace_url": null, "counts": {} },
     "warnings": []
   },
 

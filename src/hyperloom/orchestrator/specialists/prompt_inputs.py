@@ -25,8 +25,6 @@ class SpecialistPromptInputs:
     allocated_gpu_ids: tuple[int, ...] = ()
     tp: int = 0
     arch_notes: str = ""
-    # Advisory competitor target gap block; direction hint only.
-    target_gap_notes: str = ""
     # Already-proven warm-recipe optimizations the research scout should skip.
     already_proven: list[dict[str, str]] = field(default_factory=list)
     # Advisory research-hint block.

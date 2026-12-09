@@ -16,7 +16,7 @@ license = "MIT"
 license-files = ["LICENSE"]
 # Intentionally empty: the bare wheel carries no third-party runtime deps, so a
 # ``pip install --target`` workspace stays clean. Runtime deps come from the
-# ``runtime`` extra, installed by the packaged install.sh.
+# ``llm`` and ``forge`` extras, installed by the packaged install.sh.
 dependencies = []
 
 [project.urls]
@@ -42,11 +42,6 @@ llm = [
 deepseek = [
     "deepseek-harness-sdk>=0.2.2rc2",
 ]
-# Full runtime dependency set installed by the packaged install.sh.
-runtime = [
-    "PyYAML>=6.0",
-    "hyperloom-inference_optimizer[llm,forge]",
-]
 # Built-in kernel-opt agent (``kernelforge``). ``torch`` is deliberately absent:
 # the ROCm build is supplied by the container image and a bare specifier would
 # resolve to the CUDA wheel from PyPI.
@@ -54,12 +49,10 @@ runtime = [
 # ``llm`` is a hard requirement, not a convenience: forge's agent backends
 # lazy-import ``claude_agent_sdk`` and ``openai_codex`` at the first agent turn,
 # so a ``[forge]``-only install imports cleanly and then fails minutes into a
-# campaign. It only looked self-contained because ``runtime`` happens to pull
-# ``[llm,forge]`` together.
+# campaign.
 forge = [
     "click>=8.0",
     "PyYAML>=6.0",
-    "anthropic>=0.40",
     # The answer shapes agent sessions are held to are pydantic v2 models.
     "pydantic>=2.0",
     "hyperloom-inference_optimizer[llm]",
@@ -114,7 +107,7 @@ runner = [
     "tenacity",
 ]
 test = [
-    "hyperloom-inference_optimizer[runtime]",
+    "hyperloom-inference_optimizer[llm,forge]",
     "hyperloom-inference_optimizer[hosted]",
     "hyperloom-inference_optimizer[ci]",
     "pytest>=8.0",
@@ -122,13 +115,8 @@ test = [
     "jsonschema>=4.18",
     # Property-based tests over the bring-up ladder.
     "hypothesis>=6.0",
-    "respx>=0.21",
-    "requests>=2.28",
     # psutil-based live-compiler probe in _aiter_jit.
     "psutil>=5.9",
-    # framework-agent patch-authoring / isolation paths.
-    "libcst>=1.0",
-    "patch-ng>=1.18",
     # The inference_suite contract tests run the `.importlinter` contracts; same pin as lint.yml.
     "import-linter==2.15",
 ]
@@ -144,19 +132,6 @@ ci = [
     # The datasets cache tests load through the real library; the runner lock's pin.
     "datasets==5.1.0",
 ]
-# Opt-in Langfuse trace sink (HYPERLOOM_LANGFUSE_ENABLE=1).
-trace = [
-    "langfuse>=2.0",
-]
-# framework-agent patch-authoring / isolation path.
-ast = [
-    "libcst>=1.0",
-    "patch-ng>=1.18",
-]
-# Optional ``synthesize --with-llm`` KB-distillation backend.
-claude = [
-    "claude-agent-sdk>=0.2.110",
-]
 # InferaSim (Infera) serving projection for EXPLORE's projection router
 # (HYPERLOOM_EXPLORE_PROJECTION=1), lazy-imported by
 # ``orchestrator.actions.executors.explore_prefilter.inferasim_bridge``. Pinned: the
@@ -169,7 +144,7 @@ inferasim = [
 # Local dev tooling: pre-commit hooks, formatters, type checker.
 dev = [
     "pre-commit>=4.0",
-    "ruff>=0.8,<1",
+    "ruff==0.16.2",
     "mypy>=1.0",
     "reuse>=5.0",
 ]
@@ -270,8 +245,6 @@ hyperloom = [
     "hosted/*.sh",
     "orchestrator/prompts/*.md",
     "orchestrator/prompts/references/*.md",
-    # JSON Schemas of the hosted-measurement contracts (measurement spec and result manifest).
-    "contracts/*.schema.json",
     # The reference rule pack a session reads when HYPERLOOM_RULE_PACK names no other; importing outside_facts fails without it.
     "common/outside_facts/packs/*.yaml",
 ]
@@ -288,15 +261,6 @@ hyperloom = [
     # PYTHONPATH prefix (see _framework_rewrite_evidence). Shipped so wheel
     # installs can arm it.
     "assets/host_probe/*.py",
-    # Slurm submission bundle (see docs/install/slurm.md).
-    "assets/slurm/*.sh",
-    "assets/slurm/*.sbatch",
-    "assets/slurm/*.tsv",
-    "assets/slurm/*.template",
-    # run_hyperloom.sbatch copies this template into the container at launch,
-    # so it has to ship alongside the .sbatch that references it.
-    "assets/slurm/*.sh.in",
-    "references/*.md",
 ]
 "hyperloom.agents.quantization" = [
     "SKILL.md",
@@ -375,7 +339,6 @@ source = [
     "src/hyperloom_kb",
     "src/hyperloom_multibranch",
     "src/inference_suite",
-    "OOB",  # optional component; not always present in a clone
 ]
 # Omitted: tests / package boilerplate, CLI drivers, subprocess wrappers, and
 # live-serving plumbing that is covered end-to-end rather than by unit tests.
@@ -409,13 +372,6 @@ omit = [
     "src/hyperloom/orchestrator/kernel/geak_runner.py",
     # quantization_agent CLI driver (argparse entrypoint).
     "src/hyperloom/agents/quantization/cli.py",
-    # OOB server-side runtime (CLI, HTTP server, scheduler, auth proxy, agent
-    # backends). The unit-testable OOB logic stays measured.
-    "OOB/cli.py",
-    "OOB/server.py",
-    "OOB/scheduler.py",
-    "OOB/auth_proxy.py",
-    "OOB/backends/*",
     # lm-eval model class, imported only inside the eval process; CI does not install lm-eval.
     "src/inference_suite/eval/model.py",
     # Breakdown collectors — exercised end-to-end by the breakdown export tests.

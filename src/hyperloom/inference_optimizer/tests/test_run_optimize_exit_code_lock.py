@@ -25,7 +25,6 @@ def _record_terminal_writes(monkeypatch) -> list[str]:
         ("write_minimal_final_json", "final_json"),
         ("write_breakdown_json", "breakdown"),
         ("write_minimal_final_report", "final_md"),
-        ("package_session_artifacts", "package"),
     ):
         monkeypatch.setattr(
             f"hyperloom.inference_optimizer.breakdown.{name}",
@@ -51,7 +50,7 @@ def test_terminal_artifacts_keep_the_existing_write_order(tmp_path: Path, monkey
 
     ocli._write_cli_terminal_artifacts(tmp_path, SharedState(session_id="s"), "signal")
 
-    assert order == ["final_json", "breakdown", "final_md", "package"]
+    assert order == ["final_json", "breakdown", "final_md"]
 
 
 def test_terminal_safety_net_preserves_authored_stage(tmp_path: Path, monkeypatch) -> None:
@@ -71,14 +70,13 @@ def test_terminal_safety_net_does_not_invent_a_stage(tmp_path: Path, monkeypatch
     assert "outcome" not in assemble_parts(tmp_path)
 
 
-def test_completed_close_still_gets_its_close_out_package(tmp_path: Path, monkeypatch) -> None:
-    """The sequencer wrote the reports; the package is the session's, not the sequencer's."""
+def test_completed_close_leaves_the_sequencers_reports_alone(tmp_path: Path, monkeypatch) -> None:
     order = _record_terminal_writes(monkeypatch)
 
     state = SharedState(session_id="s", close_sequence_done=True)
     ocli._write_cli_terminal_artifacts(tmp_path, state, "signal")
 
-    assert order == ["final_json", "package"]
+    assert order == ["final_json"]
 
 
 def test_session_busy_exits_with_session_busy_code(tmp_path: Path) -> None:

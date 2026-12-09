@@ -63,16 +63,8 @@ def openai_usage_counts(usage: object) -> dict[str, int]:
     }
 
 
-def anthropic_usage_counts(usage: object) -> dict[str, int]:
-    """An Anthropic ``usage``, whose ``input_tokens`` is already the uncached share."""
-    if usage is None:
-        return {}
-    return {key: _token_count(usage, key) for key in TOKEN_KEYS}
-
-
 __all__ = [
     "TOKEN_KEYS",
-    "anthropic_usage_counts",
     "openai_usage_counts",
     "sdk_field",
     "uncached_input_tokens",

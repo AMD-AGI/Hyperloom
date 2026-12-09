@@ -125,8 +125,9 @@ def _prompts(monkeypatch, isolation: str = NONE, gfx: str = "gfx1100", **dispatc
     return " ".join(build_specialist_prompts(inputs))
 
 
-def test_a_patch_specialist_with_cards_is_offered_the_knob_sweep_of_its_session_on_those_cards(monkeypatch):
-    prompts = _prompts(monkeypatch)
+@pytest.mark.parametrize("gfx", ["gfx1100", "gfx1201"])
+def test_a_patch_specialist_with_cards_is_offered_the_knob_sweep_of_its_session_on_those_cards(monkeypatch, gfx):
+    prompts = _prompts(monkeypatch, gfx=gfx)
 
     assert f"ROCR_VISIBLE_DEVICES=3 {_KNOB_TUNE}" in prompts and "--session /session --knob" in prompts
 
@@ -137,7 +138,7 @@ def test_a_patch_specialist_with_cards_is_offered_the_knob_sweep_of_its_session_
         {"mode": "research"},
         {"allocated_gpu_ids": []},
         {"framework": "sglang"},
-        {"gfx": "gfx1201"},
+        {"gfx": "gfx942"},
         {"no_source_changes": True},
     ],
 )

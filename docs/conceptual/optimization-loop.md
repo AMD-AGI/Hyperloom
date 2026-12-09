@@ -105,17 +105,9 @@ transition itself.
 
 PRELUDE establishes the session baseline:
 
-1. `target_analysis` writes the reference summary and source-backed
-   `competitor_target.json`. With no external GPU configured, it writes a
-   no-target marker and clears the competitor target. Advisory and final-report
-   comparisons read the same target file; missing targets remain unavailable.
-   AgentX uses accepted `current_best` metrics, normalized by `state.tp` and
-   matched at `state.conc`, without rereading benchmark artifacts.
-   `--no-target-advisory` disables prompt hints, not the final comparison.
-   External references never change Objective, scoring, or KEEP/REVERT.
-2. `baseline` measures the starting throughput and records the benchmark
+1. `baseline` measures the starting throughput and records the benchmark
    invocation needed to reproduce it.
-3. `roofline` or `profile` captures the first performance analysis.
+2. `roofline` or `profile` captures the first performance analysis.
    `roofline` is the preferred composite path when enabled; it wraps
    profiling, trace analysis, and snapshot publication.
 
@@ -152,7 +144,7 @@ It exits terminally on `server_argv_invalid`, `environment_fault`, or
 source, file or runtime change: the session refuses that fix, and another round
 would author one that is refused again.
 
-Only the enablement lane authors rounds here; the LLM proposes `target_analysis`.
+Only the enablement lane authors rounds here; the LLM proposes no action.
 A round that reaches its executor after the lane stopped taking rounds is skipped.
 
 A KEEP or an advance ends the held round whoever authored it, since the wall
@@ -608,19 +600,7 @@ queued, running, or has already benchmarked the deliverable is refused as a
 duplicate, and one naming a specialist that has not ended with a result, or
 that left nothing to integrate, is denied.
 
-With a [PrimaTune](../reference/primatune-predictor.md) endpoint configured,
-the phase also asks that predictor for a launch recipe once per decision point:
-the macro cycle, the stack depth, and the number of profiles taken. At entry it
-asks after the phase's own first dispatch and, in `active` mode, waits up to
-five minutes for the answer before Orchestration's first turn, so the first
-grid can carry it. Every tick then files an answer that has arrived and asks
-again once a KEEP or a new profile has moved the decision point. The answer
-joins the untested-proposal queue ahead of the specialists' rows and counts as
-the phase's work; a source change it proposes is offered as a mandate a patch
-specialist takes by id. `shadow` asks and only logs; without an endpoint, or in
-`off`, nothing is asked and nothing waits.
-
-Executable proposals from specialists and the predictor wait in the macro
+Executable proposals from specialists wait in the macro
 cycle's untested-proposal queue. Whenever no explore task is queued or running,
 the Coordinator benches the head of that queue, four proposals per grid. A
 proposal an automatic grid carried to its end without a verdict leaves the queue

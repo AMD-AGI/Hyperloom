@@ -580,7 +580,7 @@ def test_in_container_trusts_an_on_disk_image_marker(monkeypatch):
 
 
 def test_host_image_env_is_not_container_proof(monkeypatch):
-    """The slurm job exports IMAGE on the *host* to pick an image."""
+    """A launcher may export IMAGE on the *host* to pick an image."""
     monkeypatch.setenv("IMAGE", "rocm-image")
     _fake_container_fs(monkeypatch)
 

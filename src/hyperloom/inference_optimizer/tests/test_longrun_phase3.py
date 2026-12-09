@@ -260,9 +260,6 @@ async def _build_minimal_coord(tmp_path: Path, monkeypatch):
 
     idle_plan = ScriptedPlan(turns=[])
     backends = {"orchestration": MockBackend(idle_plan)}
-    from .conftest import seed_target_analysis_marker
-
-    seed_target_analysis_marker(sd)
     return Coordinator(
         session_dir=sd,
         backends=backends,

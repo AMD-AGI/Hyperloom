@@ -820,19 +820,6 @@ def _publish_phase_boundary(boundary: _PhaseBoundary) -> None:
     from hyperloom_common.llm.llm_attribution import set_current_phase
 
     set_current_phase(boundary.to_phase)
-    from hyperloom.inference_optimizer.trace.trajectory_trace import EVENT_PHASE, record_event
-
-    record_event(
-        EVENT_PHASE,
-        phase=boundary.to_phase or None,
-        attributes={
-            "name": boundary.to_phase,
-            "from_phase": boundary.from_phase or None,
-            "to_phase": boundary.to_phase,
-            "reason": boundary.reason,
-            "macro_cycle": int(boundary.prev_cycle or 0),
-        },
-    )
     from hyperloom.inference_optimizer.breakdown.recorder import phase_event, record_stage_reached
     from hyperloom.inference_optimizer.breakdown.recorder.outcome_stage import PHASE_STAGES
     from hyperloom.inference_optimizer.breakdown.recorder.phase_records import PhaseCycle, PhaseEntry, PhaseExit

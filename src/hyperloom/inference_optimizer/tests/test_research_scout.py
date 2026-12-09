@@ -5,13 +5,11 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import pytest
 
-from hyperloom.inference_optimizer.session import session_paths
-from hyperloom.inference_optimizer.baseline_comparison import research_hints
+from hyperloom.inference_optimizer.session import research_hints, session_paths
 from hyperloom.orchestrator.specialists import domains as sd
 from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom.orchestrator.prompts import (
@@ -70,34 +68,6 @@ def test_skeleton_does_not_clobber_existing(tmp_path: Path):
     research_hints.append_hints(tmp_path, [{"what": "a", "source": "s1"}])
     research_hints.write_hints_skeleton(tmp_path)
     assert len(research_hints.load_hints(tmp_path)) == 1
-
-
-def test_competitor_target_requires_per_conc_source(tmp_path: Path):
-    ok = research_hints.write_competitor_target(
-        tmp_path,
-        {
-            "gpu": "MI300X",
-            "per_conc": [
-                {"conc": 8, "tput_per_gpu": 1000, "source": "mlperf"},
-                {"conc": 16, "tput_per_gpu": 900},
-            ],
-        },
-    )
-    assert ok is True
-    data = json.loads(session_paths.competitor_target_json(tmp_path).read_text())
-    assert len(data["per_conc"]) == 1
-    assert data["per_conc"][0]["source"] == "mlperf"
-
-
-def test_competitor_target_all_sourceless_writes_nothing(tmp_path: Path):
-    ok = research_hints.write_competitor_target(
-        tmp_path,
-        {
-            "per_conc": [{"conc": 8, "tput_per_gpu": 1000}],
-        },
-    )
-    assert ok is False
-    assert not session_paths.competitor_target_json(tmp_path).exists()
 
 
 @pytest.mark.asyncio

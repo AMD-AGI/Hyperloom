@@ -58,13 +58,12 @@ from .bootstrap import (
     resolve_session_base,
     resume_gpu_power_settings,
     SettledLaunch,
-    warn_without_target_gpu,
 )
 from hyperloom.orchestrator.actions.executors._aiter_jit import clean_stale_aiter_locks
 from hyperloom.common.launch_info import LaunchInfo, emit_launch_info
 from hyperloom.common.perf_metric import agentx_enabled as _agentx_enabled
 
-from .model_catalog import _resolve_models_for_run
+from hyperloom.common.preflight.model_catalog import resolve_models_for_run
 from .launch_shape import (
     _export_operator_launch_shape,
     _launch_pins,
@@ -285,8 +284,7 @@ def _exit_code_for_stop_reason(stop_reason: str | None, baseline_tput: float) ->
 def _write_cli_terminal_artifacts(session_dir: Path, state: SharedState, stop_reason: str | None) -> None:
     """Write the session's terminal artifacts in their established order.
 
-    A watchdog restart ends a leg, not the session, so it produces none of them
-    -- including the close-out package, which speaks for a finished run.
+    A watchdog restart ends a leg, not the session, so it produces none of them.
     """
     if stop_reason == SUPERVISOR_RESTART_REASON:
         return
@@ -318,26 +316,6 @@ def _write_cli_terminal_artifacts(session_dir: Path, state: SharedState, stop_re
             print(f"Final report      : {final_md}")
         except (OSError, ValueError, TypeError):
             log.exception("emergency final report write failed (non-fatal)")
-    try:
-        from hyperloom.inference_optimizer.trace.langfuse_emitter import flush_session, record_session_breakdown
-
-        flush_session(session_dir)
-        from ..breakdown import patch_breakdown_langfuse
-
-        patch_breakdown_langfuse(session_dir)
-        record_session_breakdown(session_dir)
-    except (OSError, ValueError):
-        log.debug("langfuse flush_session failed", exc_info=True)
-    # Safety net for paths that leave close_sequence_done False and never run
-    # the sequencer; ordered after langfuse so the package carries its patch.
-    try:
-        from ..breakdown import package_session_artifacts
-
-        pkg_path = package_session_artifacts(session_dir, session_id=str(getattr(state, "session_id", "") or ""))
-        if pkg_path is not None:
-            print(f"Artifact package  : {pkg_path}")
-    except (OSError, ValueError):
-        log.exception("session artifact package failed (non-fatal)")
 
 
 def _new_preflight_failure_session_dir(
@@ -452,10 +430,6 @@ def _create_fresh_session(args: argparse.Namespace, *, framework: str) -> _Sessi
     bind_benchmark(session_dir, args)
     manifest = write_manifest(session_dir, args=args)
     _persist_install_event(args, session_dir)
-    # One-shot Langfuse startup marker so a run killed before a breakdown still leaves a correlatable trace.
-    from hyperloom.inference_optimizer.trace.langfuse_emitter import record_session_start
-
-    record_session_start(session_dir)
     print(f"Session dir     : {session_dir}")
     print(f"Session id      : {manifest['session_id']}  (manifest label only)")
     _print_session_skeleton(session_dir)
@@ -779,7 +753,7 @@ async def _prepare_run(args: argparse.Namespace) -> _ProviderIntent:
     )
     # Model resolution makes blocking LLM calls; the subscription-token client refuses to run inside this loop.
     await asyncio.to_thread(
-        _resolve_models_for_run,
+        resolve_models_for_run,
         args,
         resolved_urls,
         claude_follows_codex=claude_follows_codex,
@@ -918,8 +892,6 @@ async def _run_optimize(args: argparse.Namespace) -> int:
         macro_cycle=_initial_macro_cycle,
     )
     _print_backend_banner(args, backends, lineup)
-
-    warn_without_target_gpu(args)
 
     stop_reason: str | None = None
     try:

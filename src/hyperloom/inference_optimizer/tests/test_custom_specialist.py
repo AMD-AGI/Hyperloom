@@ -819,7 +819,7 @@ def _recorder(calls: list[str]):
     ("only", "expected"),
     [
         (True, ["custom", "bench", "finish"]),
-        (False, ["framework", "bench", "scout", "recon", "custom", "predictor"]),
+        (False, ["framework", "bench", "scout", "recon", "custom"]),
     ],
 )
 async def test_only_mode_tick_runs_the_custom_work_alone(monkeypatch, only, expected):
@@ -830,7 +830,6 @@ async def test_only_mode_tick_runs_the_custom_work_alone(monkeypatch, only, expe
     monkeypatch.setattr(FrameworkPhase, "_pump_framework_agent_phase", _rec("framework"))
     monkeypatch.setattr(FrameworkPhase, "_maybe_bench_untested_proposals", _rec("bench"))
     monkeypatch.setattr(FrameworkPhase, "_maybe_finish_custom_only_cycle", _rec("finish"))
-    monkeypatch.setattr(FrameworkPhase, "_predictor_pump", lambda self: SimpleNamespace(step=_rec("predictor")))
     monkeypatch.setattr(FrameworkPhase, "_record_advisory_plateau", lambda self: None)
     state = SharedState(custom_specialist_prompt=_PROMPT, custom_specialist_only=only)
     coord = SimpleNamespace(
@@ -850,7 +849,7 @@ async def test_only_mode_tick_runs_the_custom_work_alone(monkeypatch, only, expe
 
 @pytest.mark.parametrize(
     ("only", "expected"),
-    [(True, ["reprofile", "custom"]), (False, ["reprofile", "custom", "framework", "predictor"])],
+    [(True, ["reprofile", "custom"]), (False, ["reprofile", "custom", "framework"])],
 )
 async def test_framework_entry_enqueues_the_custom_specialist_before_any_other_work(monkeypatch, only, expected):
     from hyperloom.orchestrator.phases.framework import FrameworkPhase
@@ -859,7 +858,6 @@ async def test_framework_entry_enqueues_the_custom_specialist_before_any_other_w
     _rec = _recorder(calls)
     monkeypatch.setattr(FrameworkPhase, "_open_framework_timeline", lambda self: None)
     monkeypatch.setattr(FrameworkPhase, "_pump_framework_agent_phase", _rec("framework"))
-    monkeypatch.setattr(FrameworkPhase, "_predictor_pump", lambda self: SimpleNamespace(settle=_rec("predictor")))
     state = SharedState(custom_specialist_prompt=_PROMPT, custom_specialist_only=only)
     coord = SimpleNamespace(
         shared_state=state,

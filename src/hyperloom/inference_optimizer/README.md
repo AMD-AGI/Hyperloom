@@ -64,7 +64,6 @@ Cursor and Claw.
 ```
 src/hyperloom/inference_optimizer/
 ├── SKILL.md                    # Agent instructions (Cursor / Claw entry point)
-├── references/                 # SKILL reference chapters (troubleshooting, rewrite patterns)
 ├── cli/                        # `python -m hyperloom optimize` entry point
 │   ├── __init__.py             # main()/_run_optimize()
 │   ├── parser.py               # _build_parser()
@@ -78,8 +77,8 @@ src/hyperloom/inference_optimizer/
 │   ├── manifest.py             # Session manifest writer
 │   ├── paths.py                # USER_DATA_PATH-rooted path helpers
 │   ├── session_paths.py        # Per-session artifact path helpers
+│   ├── research_hints.py       # Research-scout hint artifacts
 │   └── lock.py                 # Single-optimizer session lock
-├── baseline_comparison/        # InferenceX reference fetching & target analysis
 ├── breakdown/                  # session_breakdown.json producer (downstream contract)
 ├── tools/                      # Operator CLIs (dump_session_breakdown/event_counts/…)
 ├── assets/                     # install.sh + bare-metal/profile configs

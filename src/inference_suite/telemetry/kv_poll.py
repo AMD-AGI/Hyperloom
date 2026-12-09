@@ -42,7 +42,6 @@ log = logging.getLogger(__name__)
 __all__ = [
     "KvMetricsPoller",
     "KvSample",
-    "RUNNING_REQUEST_GAUGES",
     "aggregate_series",
     "canonical_label_key",
     "families_from_aiperf_record",
@@ -50,7 +49,6 @@ __all__ = [
     "parse_prometheus_text",
     "read_aiperf_phases",
     "read_aiperf_server_metrics",
-    "running_requests",
     "sample_from_families",
     "server_metrics_exports",
 ]
@@ -416,19 +414,6 @@ def aggregate_series(grouped: dict[str, dict[str, float]]) -> float | None:
     if not grouped:
         return None
     return sum(max(shards.values()) for shards in grouped.values() if shards)
-
-
-#: Each engine's gauge of the requests in its running batch.
-RUNNING_REQUEST_GAUGES = ("sglang:num_running_reqs", "vllm:num_requests_running", "atom:requests_running")
-
-
-def running_requests(families: ParsedFamilies) -> float | None:
-    """The requests running across the engine's independent units; ``None`` when it exposes no running gauge."""
-    for name in RUNNING_REQUEST_GAUGES:
-        total = aggregate_series(_series(families, name))
-        if total is not None:
-            return total
-    return None
 
 
 def _rank_keys(families: ParsedFamilies, names: tuple[str, ...]) -> list[str]:

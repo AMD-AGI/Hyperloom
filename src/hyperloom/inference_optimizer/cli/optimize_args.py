@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import argparse
 
-from hyperloom.common import predictor_config
 from hyperloom.common.concurrencies import parse_concurrencies
 from hyperloom.common.workload_defaults import DEFAULT_PRECISION
 
@@ -391,28 +390,7 @@ def add_kb_arguments(opt: argparse.ArgumentParser) -> None:
 
 
 def add_service_arguments(opt: argparse.ArgumentParser) -> None:
-    """Add the PrimaTune predictor and PR Monitor flags of ``optimize``."""
-    # PrimaTune predictor: off unless an endpoint is given, so a session that passes none behaves as before.
-    opt.add_argument(
-        "--primatune-endpoint",
-        dest="primatune_endpoint",
-        type=str,
-        default=None,
-        help="Base URL of a PrimaTune predictor service, asked once per FRAMEWORK_AGENT decision point. "
-        "Its proposals join the untested-proposal queue beside the specialists' and are graded by the "
-        "same KEEP threshold. Exported as $HYPERLOOM_PREDICTOR_ENDPOINT. "
-        "See docs/reference/primatune-predictor.md.",
-    )
-    opt.add_argument(
-        "--primatune-mode",
-        dest="primatune_mode",
-        type=str,
-        choices=predictor_config.MODES,
-        default=None,
-        help="'shadow' (the default once an endpoint is set) asks and logs, queueing nothing; "
-        "'active' queues the answer for benchmarking; 'off' disables. "
-        "Exported as $HYPERLOOM_PREDICTOR_MODE.",
-    )
+    """Add the PR Monitor flags of ``optimize``."""
     # PR Monitor REST + MCP are co-hosted by KB Store and derived from $KB_STORE_URL.
     opt.add_argument(
         "--degraded-pr",
@@ -469,7 +447,7 @@ def add_research_arguments(opt: argparse.ArgumentParser) -> None:
 
 
 def add_recon_arguments(opt: argparse.ArgumentParser) -> None:
-    """Add the static-recon, recipe-sediment and target-advisory toggles of ``optimize``."""
+    """Add the static-recon and recipe-sediment toggles of ``optimize``."""
     opt.add_argument(
         "--static-recon",
         dest="static_recon",
@@ -494,18 +472,6 @@ def add_recon_arguments(opt: argparse.ArgumentParser) -> None:
         "REVERTs land in ``what_failed`` so the next warm-start avoids "
         "re-testing them. Default on; pass ``--no-recipe-sediment`` to "
         "keep the recipe purely ephemeral.",
-    )
-    opt.add_argument(
-        "--target-advisory",
-        dest="target_advisory",
-        action=argparse.BooleanOptionalAction,
-        default=True,
-        help="Inject an advisory 'External target gap' block (throughput / "
-        "TPOT / interactivity gap vs the LLM-authored competitor "
-        "target) into the orchestration and specialist prompts; when "
-        "the TPOT ratio dominates it nudges toward latency-reducing "
-        "directions. Advisory only — never gates Objective or scoring. "
-        "Default on; pass ``--no-target-advisory`` to disable.",
     )
 
 

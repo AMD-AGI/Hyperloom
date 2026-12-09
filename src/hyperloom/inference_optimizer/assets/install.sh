@@ -63,6 +63,9 @@ scrub_stale_workspace_env_for_setup_dotenv() {
 # The loader is no-clobber: explicit shell exports always win.
 scrub_stale_workspace_env_for_setup_dotenv
 load_dotenv_no_clobber
+# Every variable .env lends is set here, so preflight_load_dotenv's later load finds them set; their names are logged
+# below the options, once log() is defined.
+_dotenv_loaded_keys="${DOTENV_LOADED_KEYS:-}"
 runtime_env_default_user_data_path || exit 1
 # HYPERLOOM_RUNTIME_DIR and KERNEL_AGENT_ENV.
 runtime_env_derive_runtime_paths
@@ -132,8 +135,6 @@ Usage: src/hyperloom/inference_optimizer/assets/install.sh [options]
 
 Installs:
   - inference_optimizer Python package (with claude_agent_sdk via [test])
-  - langfuse SDK, but ONLY when HYPERLOOM_LANGFUSE_ENABLE is on in the
-    environment / .env (opt-in live trace push; skipped otherwise)
   - Stages the InferenceSuite tools (InferenceX client, GSM8K task, AgentX
     harness) at the pinned commit into INFERENCE_SUITE_TOOL_CACHE
   - Benchmark client deps and scriptable quality-gate deps (SSIM/LPIPS)
@@ -169,6 +170,17 @@ done
 log() { echo "[inference-optimizer] $*"; }
 warn() { echo "[inference-optimizer WARN] $*" >&2; }
 die() { echo "[inference-optimizer ERROR] $*" >&2; exit 1; }
+
+# Name the variables the .env load above set, never their values, sorted under LC_ALL=C. Each is a valid variable
+# name (load_dotenv_no_clobber refuses any other), so splitting on spaces is safe.
+if [ -n "$_dotenv_loaded_keys" ]; then
+  # shellcheck disable=SC2086 # one name per word, split intended
+  mapfile -t _dotenv_loaded_names < <(printf '%s\n' $_dotenv_loaded_keys | LC_ALL=C sort)
+  printf -v _dotenv_loaded_list '%s, ' "${_dotenv_loaded_names[@]}"
+  log "loaded ${#_dotenv_loaded_names[@]} missing var(s) from $REPO_ROOT/.env (env wins): ${_dotenv_loaded_list%, }"
+  unset _dotenv_loaded_names _dotenv_loaded_list
+fi
+unset _dotenv_loaded_keys
 
 run() {
   log "$*"
@@ -442,10 +454,9 @@ acquire_install_lock() {
 # downgrades the die to a warn (introspection mode, no install runs).
 preflight_load_dotenv() {
   local elsewhere
+  # The top-level load already set every variable .env lends and logged their names. The loader keeps a variable
+  # that is set, even to an empty value, so this one finds nothing left to set and logs nothing.
   load_dotenv_no_clobber
-  if [ "${DOTENV_LOADED_COUNT:-0}" -gt 0 ]; then
-    log "loaded ${DOTENV_LOADED_COUNT} missing var(s) from $REPO_ROOT/.env (env wins)"
-  fi
   # A checkout another account can write keeps no credentials in .env: write_env_file put them in this container's
   # kernel-agent env file alone, so a re-install here takes them from there, as preflight does.
   elsewhere="$(runtime_env_dotenv_credentials_elsewhere "$REPO_ROOT/.env")"
@@ -986,8 +997,8 @@ sys.exit(0 if "gemm-tune" in getattr(main, "commands", {}) else 1)
 # Two known, accepted deltas vs. resolve_rocpc() (neither is a correctness bug —
 # both fall back safely and only affect which interpreter gets pinned):
 #   * First candidate: we probe $PYTHON where resolve_rocpc probes the RUNTIME
-#     sys.executable. $PYTHON is install-time sys.executable and, in the shared
-#     -venv carrier flow, is the SAME interpreter forge runs under, so they agree.
+#     sys.executable. $PYTHON is install-time sys.executable and is the SAME
+#     interpreter forge runs under, so they agree.
 #     If a deployment splits install-time and runtime Python, the pin may land on
 #     a non-preferred interpreter — the fallback + warn below make that visible.
 #   * `--help` passing proves rocprof-compute's deps import, NOT that its CSV
@@ -1197,9 +1208,9 @@ _ensure_pandas_lt3_for_rocpc() {
 
 ensure_rocprof_compute() {
   # UNCONDITIONAL, not gated on KERNEL_OPT_BACKEND_ORDER: install.sh runs at
-  # setup time under the default geak backend — the carrier sets
+  # setup time under the default geak backend — a launch sets
   # KERNEL_OPT_BACKEND_ORDER=forge only later on the optimize command, AFTER
-  # install.sh has finished (_incontainer.sh) — so a backend gate here would skip
+  # install.sh has finished — so a backend gate here would skip
   # the install and a later forge session would still profile on the PMC path.
   # rocprof-compute (~11 MB) + pandas<3 are only useful for forge but harmless
   # otherwise (pandas<3 is conflict-free), so running always is the safe,
@@ -1584,54 +1595,6 @@ ensure_scriptable_quality_deps() {
   done
 }
 
-# --- 3c. Langfuse SDK (opt-in live trace push) ---
-# The local reports/trace/*.jsonl ledger never needs this. Only the opt-in
-# live-Langfuse sink (HYPERLOOM_LANGFUSE_ENABLE=1) imports the SDK, and when
-# absent the emitter degrades to a silent no-op — so a run can look "fine"
-# while pushing nothing. Operators kept hitting that gap: they flipped the
-# flag + set the keys but forgot the separate `pip install '...[trace]'`,
-# and only noticed when session_breakdown showed sdk_available=false.
-#
-# Fix: when (and ONLY when) the Langfuse master switch is on in the loaded
-# environment (.env is sourced above by load_dotenv_no_clobber, so the flag
-# is visible here), guarantee the SDK is importable — install it on demand,
-# mirroring ensure_bench_serving_deps (import-probe first, pip only on miss).
-# Switch off => skipped entirely, so environments that don't use Langfuse
-# stay lean. Fail-soft: a failed install warns (the emitter's own no-op
-# fallback still protects the run) rather than aborting the whole install.
-_langfuse_enabled() {
-  case "$(printf '%s' "${HYPERLOOM_LANGFUSE_ENABLE:-}" | tr '[:upper:]' '[:lower:]')" in
-    1|true|yes|on) return 0 ;;
-    *) return 1 ;;
-  esac
-}
-
-ensure_langfuse_when_enabled() {
-  if ! _langfuse_enabled; then
-    log "langfuse: HYPERLOOM_LANGFUSE_ENABLE not set; skipping SDK install (local jsonl ledger is unaffected)"
-    return 0
-  fi
-  if "$PYTHON" -c "import langfuse" >/dev/null 2>&1; then
-    log "langfuse: SDK already importable"
-    return 0
-  fi
-  log "langfuse: HYPERLOOM_LANGFUSE_ENABLE is on but SDK missing — installing langfuse"
-  if [ "$CHECK_ONLY" -eq 1 ]; then
-    warn "langfuse: SDK missing (check-only; would install 'langfuse>=2.0')"
-    return 0
-  fi
-  if [ "$DRY_RUN" -eq 1 ]; then
-    log "would install 'langfuse>=2.0'"
-    return 0
-  fi
-  if "$PYTHON" -m pip install --quiet --no-cache-dir "${PIP_EXTRA[@]}" "langfuse>=2.0" \
-      && "$PYTHON" -c "import langfuse" >/dev/null 2>&1; then
-    log "langfuse: SDK installed OK"
-  else
-    warn "langfuse: SDK install failed; live push will degrade to a no-op (local jsonl ledger still written). Preinstall 'langfuse' in the image or run: \"\$PYTHON\" -m pip install 'langfuse>=2.0'"
-  fi
-}
-
 # --- 4. Kernel-agent tools ---
 install_kernel_agent_tools() {
   if [ "$DRY_RUN" -eq 1 ]; then
@@ -1665,7 +1628,6 @@ install_kernel_agent_tools() {
 ensure_inference_optimizer
 ensure_hosted_extra
 ensure_forge_gemm_tune
-ensure_langfuse_when_enabled
 # Hold the install lock for the whole mirror-mutating region (the
 # InferenceSuite staging fetch + the kernel-agent GEAK/TraceLens clones).
 acquire_install_lock

@@ -125,17 +125,13 @@ def _with_key(tmp_path: Path, key: str, value: object) -> Path:
     return tmp_path / "out"
 
 
-def test_the_file_names_no_server_and_an_older_files_held_server_is_read_and_ignored(tmp_path: Path) -> None:
-    with FakeServer() as server:
-        found = _run(tmp_path, _Host(server), served=4096)
+@pytest.mark.parametrize("server", ["held", "real_acceptance"])
+def test_the_file_names_no_server_and_one_an_older_release_wrote_with_a_server_is_refused(
+    tmp_path: Path, server: str
+) -> None:
+    with FakeServer() as server_process:
+        _run(tmp_path, _Host(server_process), served=4096)
 
     assert "server" not in json.loads((tmp_path / "out" / LONG_CONTEXT_DIR / OUTPUTS_FILE).read_text())
-    assert read_outputs(_with_key(tmp_path, "server", "held")) == found
-
-
-def test_an_outputs_file_naming_another_server_is_refused(tmp_path: Path) -> None:
-    with FakeServer() as server:
-        _run(tmp_path, _Host(server), served=4096)
-
     with pytest.raises(OutputsError, match="holds the keys"):
-        read_outputs(_with_key(tmp_path, "server", "real_acceptance"))
+        read_outputs(_with_key(tmp_path, "server", server))

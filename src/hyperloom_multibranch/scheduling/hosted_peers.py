@@ -42,7 +42,8 @@ from hyperloom_common.shared_storage import make_shared_dirs
 from hyperloom.measure.runner.cache_build import CacheBuildError, WheelTarget, runner_wheel_target
 from hyperloom_common.amd_smi import AmdSmiError
 from hyperloom_common.gpu_card import GpuCard, cards_of, one_kind
-from hyperloom_multibranch.repo.isolated_git import INIT, git_argv, git_env
+from hyperloom_common.git_safety import git_argv, git_env
+from hyperloom_multibranch.repo.isolated_git import INIT
 from hyperloom_multibranch.scheduling.hosted_run import grant_tests_end_by
 from hyperloom_multibranch.scheduling.layout import SessionLayout
 from hyperloom_multibranch.scheduling.local_peers import attempt_timeout_sec, load_peers, measurement_host, peers_on

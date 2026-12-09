@@ -8,14 +8,12 @@ from __future__ import annotations
 from copy import deepcopy
 import hashlib
 import json
-from zipfile import ZipFile
 
 import pytest
 from jsonschema import ValidationError, validate
 
 from hyperloom.common.perf_metric import VERDICT_KEEP, GradedComparison
 from hyperloom.inference_optimizer.breakdown.exporter import build, patch_breakdown_close, write_breakdown_json
-from hyperloom.inference_optimizer.breakdown.session_package import ENV_PACKAGE_DEST_ROOT, package_session_artifacts
 from hyperloom.inference_optimizer.breakdown.recorder import phase_event, record_stage_reached, stack_event
 from hyperloom.inference_optimizer.breakdown.recorder.close_out import (
     CloseStep,
@@ -270,8 +268,7 @@ def test_v2_budget_and_stack_ids_come_from_writers(tmp_path):
         validate(instance=fixture, schema=workflow_schema())
 
 
-def test_final_close_refresh_matches_rebuilt_package(tmp_path, monkeypatch):
-    monkeypatch.setenv(ENV_PACKAGE_DEST_ROOT, str(tmp_path / "workspace"))
+def test_final_close_refresh_validates_against_the_schema(tmp_path):
     write_manifest(tmp_path, session_id="v2-close")
     state = SharedState(session_id="v2-close", phase="CLOSE", baseline_tput=100.0)
     state.set_stop_reason("target_reached")
@@ -279,26 +276,15 @@ def test_final_close_refresh_matches_rebuilt_package(tmp_path, monkeypatch):
     record_close_opened(tmp_path)
     record_close_step(tmp_path, CloseStep(step="session_breakdown", status="done", optional=False))
     sbd_path = write_breakdown_json(tmp_path)
-    package = package_session_artifacts(tmp_path, session_id="v2-close")
-    assert package is not None
-    record_close_step(
-        tmp_path, CloseStep(step="artifact_package", status="done", optional=False, artifact_path=str(package))
-    )
     record_close_step(tmp_path, CloseStep(step="done", status="done", optional=False))
     record_close_settled(tmp_path)
     record_stage_reached(tmp_path, "close")
     assert patch_breakdown_close(tmp_path)
-    rebuilt = package_session_artifacts(tmp_path, session_id="v2-close")
-    assert rebuilt == package
 
     on_disk = json.loads(sbd_path.read_text(encoding="utf-8"))
     validate(instance=on_disk, schema=workflow_schema())
     assert on_disk["close"]["close_sequence_done"] is True
     assert on_disk["outcome"]["stage_reached_recorded"] == "close"
-    with ZipFile(package) as archive:
-        bundled = json.loads(archive.read("session_breakdown.json"))
-    assert bundled["close"] == on_disk["close"]
-    assert bundled["outcome"] == on_disk["outcome"]
     del on_disk["close"]["steps"][0]["optional"]
     with pytest.raises(ValidationError):
         validate(instance=on_disk, schema=workflow_schema())

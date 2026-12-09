@@ -6,13 +6,14 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import sys
 import time
-from contextlib import AbstractContextManager, AsyncExitStack, ExitStack
+from contextlib import AsyncExitStack, ExitStack
 from dataclasses import dataclass
-from typing import Iterable, Mapping, Sequence
+from typing import Any, Iterable, Mapping, Sequence
 from urllib.parse import urlsplit
 
 from hyperloom_common.env import is_truthy
@@ -20,15 +21,7 @@ from hyperloom_common.llm.llm_attribution import call_headers as _attribution_he
 from hyperloom_common.llm.llm_attribution import gateway_selected as _gateway_selected
 from hyperloom_common.llm.llm_attribution import inject_env as _inject_attribution_env
 from hyperloom_common.llm.llm_headers import expand_env_refs, parse_custom_headers
-from hyperloom_common.llm.llm_request_hooks import (
-    AnthropicStream,
-    PROTOCOL_ANTHROPIC_MESSAGES,
-    PROTOCOL_OPENAI_CHAT,
-    RequestObservation,
-    observed_request,
-)
 from hyperloom_common.llm.reasoning_effort import gateway_reasoning_effort, resolve_reasoning_effort
-from hyperloom_common.llm.token_usage import anthropic_usage_counts, openai_usage_counts, sdk_field
 
 log = logging.getLogger(__name__)
 
@@ -219,7 +212,7 @@ def anthropic_agent_credentialed(env: Mapping[str, str] | None = None) -> bool:
     Wider than :func:`has_anthropic_credential` by the managed gateways, which
     carry the credential themselves and so name no key. It is a predicate of its
     own rather than a widening of that one because the credential checks in
-    ``cli/credentials.py`` hand a key to the Anthropic Messages API or persist it
+    ``hyperloom/common/preflight/credentials.py`` hand a key to the Anthropic Messages API or persist it
     to ``~/.claude/config.json``, and a Bedrock box satisfies neither.
     """
     source = env if env is not None else os.environ
@@ -233,7 +226,7 @@ def openai_agent_credentialed(env: Mapping[str, str] | None = None) -> bool:
 
     ``OPENAI_API_KEY`` is the only name that authenticates one, which is the
     same name :mod:`hyperloom.common.codex_session` resolves and the same one
-    ``_validate_credentials`` admits a run on. A bare ``OPENAI_BASE_URL`` with
+    ``validate_credentials`` admits a run on. A bare ``OPENAI_BASE_URL`` with
     it unset is an endpoint hint, not a credential, and treating the URL alone
     as configured is what sends an unauthenticated Codex run.
     """
@@ -713,18 +706,6 @@ def _tag_request(params: dict[str, object], component: str, operation: str = "")
     return params
 
 
-def _observe_chat(observation: RequestObservation, resp: object) -> ChatCompletionResult:
-    """Fold one chat-completions response onto ``observation``, then flatten it."""
-    result = _chat_completion_result(resp)
-    observation.update(
-        response_id=sdk_field(resp, "id"),
-        model=sdk_field(resp, "model"),
-        stop_reason=result.finish_reason,
-        usage=openai_usage_counts(result.usage),
-    )
-    return result
-
-
 def chat_completion(
     client: object,
     *,
@@ -733,11 +714,8 @@ def chat_completion(
     **params: object,
 ) -> ChatCompletionResult:
     """Non-streaming chat completion; returns text, finish reason and usage."""
-    with observed_request(
-        protocol=PROTOCOL_OPENAI_CHAT, component=component, operation=operation, model=params.get("model")
-    ) as observation:
-        resp = client.chat.completions.create(**_tag_request(params, component, operation))
-        return _observe_chat(observation, resp)
+    resp = client.chat.completions.create(**_tag_request(params, component, operation))
+    return _chat_completion_result(resp)
 
 
 async def achat_completion(
@@ -748,11 +726,8 @@ async def achat_completion(
     **params: object,
 ) -> ChatCompletionResult:
     """Async non-streaming chat completion; returns text, finish reason and usage."""
-    with observed_request(
-        protocol=PROTOCOL_OPENAI_CHAT, component=component, operation=operation, model=params.get("model")
-    ) as observation:
-        resp = await client.chat.completions.create(**_tag_request(params, component, operation))
-        return _observe_chat(observation, resp)
+    resp = await client.chat.completions.create(**_tag_request(params, component, operation))
+    return _chat_completion_result(resp)
 
 
 def _anthropic_text_from_content(content: object) -> str:
@@ -805,16 +780,68 @@ def _attribution_tag_kwargs(component: str, operation: str = "") -> dict[str, ob
     return {"headers": headers} if headers else {}
 
 
-def _observed_messages(
-    component: str, operation: str, params: Mapping[str, object]
-) -> AbstractContextManager[RequestObservation]:
-    return observed_request(
-        protocol=PROTOCOL_ANTHROPIC_MESSAGES,
-        component=component,
-        operation=operation,
-        model=params.get("model"),
-        streamed=True,
-    )
+class AnthropicStream:
+    """A streamed Messages reply, folded back into the body a whole reply carries.
+
+    A line ends only at CR, LF or CRLF, as server-sent events end it: httpx's ``iter_lines`` also ends one at U+0085,
+    U+2028 and U+2029, which JSON carries unescaped. A last line with no LF yet waits for more bytes, since its CR may
+    be the first half of a CRLF. Bytes that arrive after ``deadline`` (``time.monotonic``) raise ``TimeoutError``.
+    """
+
+    def __init__(self, deadline: float | None = None) -> None:
+        self._deadline = deadline
+        self._pending = b""
+        self._data: list[bytes] = []
+        self._body: dict[str, Any] = {}
+        self._stopped = False
+
+    def feed(self, chunk: bytes) -> None:
+        if self._deadline is not None and time.monotonic() > self._deadline:
+            raise TimeoutError("anthropic messages reply outlasted its timeout_s")
+        lines = (self._pending + chunk).splitlines(keepends=True)
+        self._pending = lines.pop() if lines and not lines[-1].endswith(b"\n") else b""
+        for line in lines:
+            self._line(line.rstrip(b"\r\n"))
+
+    def finish(self) -> dict[str, Any]:
+        """Take the last line and return the reply's body; a stream that ended before ``message_stop`` raises."""
+        self._line(self._pending.rstrip(b"\r\n"))
+        self._line(b"")
+        if not self._stopped:
+            raise RuntimeError("anthropic messages stream ended before message_stop")
+        return self._body
+
+    def _line(self, line: bytes) -> None:
+        if line.startswith(b"data:"):
+            self._data.append(line[len(b"data:") :].strip())
+        elif not line and self._data:
+            data, self._data = b"\n".join(self._data), []
+            try:
+                event = json.loads(data)
+            except ValueError as exc:
+                raise RuntimeError(f"anthropic messages stream carried a non-JSON event: {exc!r}") from exc
+            try:
+                self._fold(event)
+            except (KeyError, IndexError, TypeError) as exc:
+                raise RuntimeError(f"anthropic messages stream carried a malformed event: {data[:200]!r}") from exc
+
+    def _fold(self, event: Mapping[str, Any]) -> None:
+        kind = event["type"]
+        if kind == "message_start":
+            self._body = event["message"]
+        elif kind == "content_block_start":
+            self._body["content"].append(event["content_block"])
+        elif kind == "content_block_delta" and event["delta"]["type"] == "text_delta":
+            self._body["content"][event["index"]]["text"] += event["delta"]["text"]
+        elif kind == "message_delta":
+            self._body.update(event["delta"])
+            self._body["usage"] = {**self._body["usage"], **event["usage"]}
+        elif kind == "message_stop":
+            self._stopped = True
+        elif kind == "error":
+            raise RuntimeError(
+                f"anthropic messages stream error: {event['error']['type']}: {event['error']['message']}"
+            )
 
 
 def _anthropic_failure(status: int, body: bytes) -> RuntimeError:
@@ -827,18 +854,6 @@ def _anthropic_body_result(body: Mapping[str, object]) -> AnthropicMessageResult
         stop_reason=body.get("stop_reason"),  # type: ignore[arg-type]
         usage=body.get("usage"),
     )
-
-
-def _observe_anthropic(observation: RequestObservation, body: Mapping[str, object]) -> AnthropicMessageResult:
-    """Fold one Messages reply body onto ``observation``, then flatten it."""
-    result = _anthropic_body_result(body)
-    observation.update(
-        response_id=body.get("id"),
-        model=body.get("model"),
-        stop_reason=result.stop_reason,
-        usage=anthropic_usage_counts(result.usage),
-    )
-    return result
 
 
 def _dial_anthropic_messages(
@@ -896,17 +911,15 @@ def anthropic_messages(
     usage. A streamed reply starts while it is written, so a gateway that cuts a request whose reply has not come does
     not cut a long one; ``timeout_s`` bounds the whole reply."""
     tag = _attribution_tag_kwargs(component, operation)
-    # Inside the observation: the re-dials belong to the one request the ledger records.
-    with _observed_messages(component, operation, params) as observation:
-        deadline = None if timeout_s is None else time.monotonic() + timeout_s
-        stream = AnthropicStream(observation, deadline)
-        with ExitStack() as dial:
-            resp = _dial_anthropic_messages(dial, client, params, tag, deadline)
-            if resp.status_code >= 400:
-                raise _anthropic_failure(resp.status_code, resp.read())
-            for chunk in resp.iter_bytes():
-                stream.feed(chunk)
-        return _observe_anthropic(observation, stream.finish())
+    deadline = None if timeout_s is None else time.monotonic() + timeout_s
+    stream = AnthropicStream(deadline)
+    with ExitStack() as dial:
+        resp = _dial_anthropic_messages(dial, client, params, tag, deadline)
+        if resp.status_code >= 400:
+            raise _anthropic_failure(resp.status_code, resp.read())
+        for chunk in resp.iter_bytes():
+            stream.feed(chunk)
+    return _anthropic_body_result(stream.finish())
 
 
 async def aanthropic_messages(
@@ -921,15 +934,14 @@ async def aanthropic_messages(
     tag = _attribution_tag_kwargs(component, operation)
 
     async def read() -> AnthropicMessageResult:
-        with _observed_messages(component, operation, params) as observation:
-            stream = AnthropicStream(observation)
-            async with AsyncExitStack() as dial:
-                resp = await _adial_anthropic_messages(dial, client, params, tag)
-                if resp.status_code >= 400:
-                    raise _anthropic_failure(resp.status_code, await resp.aread())
-                async for chunk in resp.aiter_bytes():
-                    stream.feed(chunk)
-            return _observe_anthropic(observation, stream.finish())
+        stream = AnthropicStream()
+        async with AsyncExitStack() as dial:
+            resp = await _adial_anthropic_messages(dial, client, params, tag)
+            if resp.status_code >= 400:
+                raise _anthropic_failure(resp.status_code, await resp.aread())
+            async for chunk in resp.aiter_bytes():
+                stream.feed(chunk)
+        return _anthropic_body_result(stream.finish())
 
     return await asyncio.wait_for(read(), timeout_s)
 

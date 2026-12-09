@@ -49,22 +49,22 @@ from .framework_probe import (
 from .geak_binaries import check_geak_binaries
 from .install_event import InstallStep, _begin_install_event, _record_install_step, _run_install_step
 from .ir3_probe import run_ir3_probe_script
-from .preflight_env import (
-    _ANTHROPIC_FALLBACK_KEYS,
-    _PROVIDER_FALLBACK_KEYS,
-    _apply_gateway_model_defaults,
-    _derive_runtime_paths,
-    _load_dotenv_fallback,
-    _load_kernel_agent_env_fallback,
-    _provider_only_mode,
-    _restore_provider_only_mode,
+from hyperloom.common.preflight.preflight_env import (
+    ANTHROPIC_FALLBACK_KEYS,
+    PROVIDER_FALLBACK_KEYS,
+    apply_gateway_model_defaults,
+    derive_runtime_paths,
+    load_dotenv_fallback,
+    load_kernel_agent_env_fallback,
+    provider_only_mode,
+    restore_provider_only_mode,
 )
 from .server_args import validate_server_args
 
-from .credentials import (
-    _resolve_llm_endpoints,
+from hyperloom.common.preflight.credentials import (
+    resolve_llm_endpoints,
     write_claude_config,
-    _validate_credentials,
+    validate_credentials,
 )
 from ..session.paths import (
     ENV_USER_DATA_PATH,
@@ -500,7 +500,7 @@ def _finish_install_event(event: dict[str, Any], *, args: argparse.Namespace, ru
 
 def _export_llm_endpoints() -> tuple[str, str]:
     """Resolve and export the Anthropic and OpenAI base URLs; at least one is non-empty after credential validation."""
-    anthropic_url, openai_url = _resolve_llm_endpoints()
+    anthropic_url, openai_url = resolve_llm_endpoints()
     # A subscription token needs no endpoint: the Claude CLI knows where to go.
     skip_anthropic_export = (
         not os.environ.get("ANTHROPIC_BASE_URL", "").strip()
@@ -565,19 +565,19 @@ def _normalize_preflight_env(args: argparse.Namespace, install_event: dict[str, 
         install_event,
         step_id="load_dotenv",
         category="normalize",
-        action=_load_dotenv_fallback,
+        action=load_dotenv_fallback,
     )
     # Children (the knowledge base, Forge) follow the workspace this run chose, its default included.
     os.environ["USER_DATA_PATH"] = str(_workspace_root_resolve().absolute())
     # ``.env`` is operator configuration, so both the single-provider intent and the restore baseline are taken after
     # it loads.
-    provider_mode = _provider_only_mode()
-    provider_snapshot = {key: os.environ.get(key) for key in (*_PROVIDER_FALLBACK_KEYS, *_ANTHROPIC_FALLBACK_KEYS)}
+    provider_mode = provider_only_mode()
+    provider_snapshot = {key: os.environ.get(key) for key in (*PROVIDER_FALLBACK_KEYS, *ANTHROPIC_FALLBACK_KEYS)}
     _run_install_step(
         install_event,
         step_id="load_kernel_agent_env",
         category="normalize",
-        action=_load_kernel_agent_env_fallback,
+        action=load_kernel_agent_env_fallback,
     )
     if framework_arg := getattr(args, "framework", None):
         os.environ["FRAMEWORK"] = framework_arg.strip().lower()
@@ -587,13 +587,13 @@ def _normalize_preflight_env(args: argparse.Namespace, install_event: dict[str, 
         category="check",
         action=lambda: _validate_explicit_server_limits(args),
     )
-    _derive_runtime_paths()
-    _restore_provider_only_mode(provider_mode, provider_snapshot)
+    derive_runtime_paths()
+    restore_provider_only_mode(provider_mode, provider_snapshot)
     _run_install_step(
         install_event,
         step_id="apply_gateway_model_defaults",
         category="normalize",
-        action=_apply_gateway_model_defaults,
+        action=apply_gateway_model_defaults,
     )
     expand_custom_header_env_refs()
 
@@ -602,7 +602,7 @@ def _normalize_preflight_env(args: argparse.Namespace, install_event: dict[str, 
         install_event,
         step_id="validate_credentials",
         category="check",
-        action=_validate_credentials,
+        action=validate_credentials,
         detail={"exit_code": 0},
     )
 

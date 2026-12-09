@@ -1223,7 +1223,7 @@ def _native_profile_result(trace: Path) -> dict:
     from hyperloom.common.tests.test_round_measurement import _agentx
     from inference_suite.contracts import ProfileResult
 
-    profile = ProfileResult(trace_dirs=("profile/torch_trace",), has_step_traces=True)
+    profile = ProfileResult(trace_dirs=("profile/torch_trace",))
     return {
         **round_measurement(_agentx(profile=profile), None),
         "status": "succeeded",
