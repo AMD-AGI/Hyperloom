@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, AbstractSet, Any, Awaitable, Callable
 
 from hyperloom_common.env import env_float
 from hyperloom_common.timeutil import now_iso
-from hyperloom.orchestrator.knowledge.config import KnowledgeConfig, KnowledgeStoreMode
+from kernelforge.config import KnowledgeConfig, KnowledgeStoreMode
 from hyperloom.orchestrator.knowledge.recipe_kb import RecipeKB
 
 # Periodic in-process maintenance cadence (lease cleanup report + disk trim), in wall-clock seconds.
@@ -99,10 +99,6 @@ def reap_orphaned_servers_best_effort(session_dir: Path, *, phase: str) -> None:
     co-located session's server and a recycled pid are never touched.
     """
     try:
-        from ..actions.executors._multi_node_env import is_multi_node
-
-        if is_multi_node():
-            return
         from ..actions.executors.serving._server_lifecycle import reap_orphaned_servers
 
         reaped = reap_orphaned_servers(session_dir)

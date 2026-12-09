@@ -26,7 +26,7 @@ from hyperloom.inference_optimizer.breakdown.recorder.assembler import assemble_
 from hyperloom.inference_optimizer.breakdown.recorder.sections import PHASE_EVENT_SECTIONS
 from hyperloom.inference_optimizer.protocol.action_surfaces import ACTION_CATALOGUE
 from hyperloom.inference_optimizer.session.sbd_v6 import read_timeline_events
-from hyperloom.orchestrator.knowledge.config import KnowledgeConfig, KnowledgeStoreMode
+from kernelforge.config import KnowledgeConfig, KnowledgeStoreMode
 from hyperloom.orchestrator.tests.mock_backend import MockBackend, MockTurn, ScriptedPlan
 from hyperloom.orchestrator.loop.coordinator import AdvisoryServices, Coordinator, RunOptions
 from hyperloom.orchestrator.phases import machine_state
@@ -1421,7 +1421,7 @@ def _remote_knowledge_plane_coordinator(tmp_path: Path) -> Coordinator:
     backends = {"orchestration": MockBackend(idle_plan)}
     config = KnowledgeConfig(
         mode=KnowledgeStoreMode.REMOTE,
-        local_root=str(tmp_path / "knowledge"),
+        local_root=tmp_path / "knowledge",
     )
     return Coordinator(
         session_dir=session_dir,
@@ -1491,7 +1491,7 @@ async def test_recipe_kb_t4_hook_local_skips_without_recipe_kb(
     backends = {"orchestration": MockBackend(idle_plan)}
     config = KnowledgeConfig(
         mode=KnowledgeStoreMode.LOCAL,
-        local_root=str(tmp_path / "knowledge"),
+        local_root=tmp_path / "knowledge",
     )
     coord = Coordinator(
         session_dir=session_dir,

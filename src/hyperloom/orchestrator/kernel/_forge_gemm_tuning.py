@@ -15,7 +15,9 @@ import sys
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from hyperloom.common.outside_facts import TUNABLEOP_TABLE_ENV
 from hyperloom_common import gpu_card
+from hyperloom_common.tunableop import place_device_tables
 from kernelforge.workflows.gemm_tune import RoutingEvidence, RoutingTarget
 
 from . import forge_gemm_tuning
@@ -26,7 +28,6 @@ from ._forge_gemm_probe import (
     _forge_gemm_tune_available,
     _parse_forge_gemm_sentinel,
     _read_forge_result_json,
-    _resolve_aiter_root_for_forge,
     _resolve_forge_precision_and_quant,
 )
 from ._forge_lane_budget import (
@@ -66,9 +67,6 @@ async def _invoke_forge_gemm_tune(input_payload: dict[str, Any], timeout: int) -
             "error_class": exc.__class__.__name__,
             "error": repr(exc),
         }
-    aiter_root = _resolve_aiter_root_for_forge()
-    if aiter_root:
-        cmd = ["env", f"AITER_ROOT_DIR={aiter_root}", *cmd]
     try:
         rc, stdout, stderr = await _run_subprocess(cmd, timeout_sec=timeout, label="forge_gemm_tuning")
     except subprocess.TimeoutExpired as exc:
@@ -179,7 +177,7 @@ class _ForgeShapeSources(NamedTuple):
 
 def _forge_gemm_run(state: Any, task_id: str, session_dir: Path) -> _ForgeGemmRun:
     from hyperloom.common.model_paths import resolve_local_model_dir, resolve_serving_model_path
-    from hyperloom.common.visible_devices import detect_gpu_count
+    from hyperloom_common.visible_devices import detect_gpu_count
 
     workspace = _gemm_tuning_workspace(task_id, session_dir=session_dir)
     workspace.mkdir(parents=True, exist_ok=True)
@@ -192,10 +190,9 @@ def _forge_gemm_run(state: Any, task_id: str, session_dir: Path) -> _ForgeGemmRu
     model_id = _state_setting(state, "model_path", os.environ.get("MODEL_PATH") or "")
     model_dir = resolve_local_model_dir(resolve_serving_model_path(model_id) or model_id) if model_id else None
 
-    tp = int(state.tp or os.environ.get("TP") or 1)
-    # Default mp = all visible GPUs.
-    detected_gpus = detect_gpu_count() or tp
-    mp = int(os.environ.get("FORGE_GEMM_TUNE_MP") or detected_gpus)
+    tp = int(state.tp)
+    # Tune on every visible GPU.
+    mp = detect_gpu_count() or tp
     return _ForgeGemmRun(
         session_dir=session_dir,
         workspace=workspace,
@@ -205,7 +202,7 @@ def _forge_gemm_run(state: Any, task_id: str, session_dir: Path) -> _ForgeGemmRu
         quant_type=quant_type,
         gfx=gpu_card.session_gfx(),
         tp=tp,
-        conc=int(state.conc or os.environ.get("CONC") or 64),
+        conc=int(state.conc),
         mp=mp,
         model_dir=str(model_dir) if model_dir is not None else "",
         model_id=model_id,
@@ -578,7 +575,8 @@ def _persist_forge_gemm_csv_durably(extra_envs: dict, *, model_path: str, sessio
     E2E rejected the candidate, and including servers for other models, since the
     scan does not discriminate by model. Replay does not need the scan: it
     restores the env var explicitly (see ``prelude_warm_kernel._warm_kernel_extra_envs``) and
-    defers a GEMM column that has no env at all.
+    defers a GEMM column that has no env at all. A TunableOp results file rides the same path, with the copy each
+    device ordinal reads it under beside it.
 
     The snapshot lands under ``<session_dir>/optimization_stack/src/`` (the same
     durable, run-cleanup-surviving location integrate_patch uses) -- NOT under the
@@ -598,6 +596,7 @@ def _persist_forge_gemm_csv_durably(extra_envs: dict, *, model_path: str, sessio
         "AITER_CONFIG_GEMM_A4W4": "a4w4_blockscale_tuned_gemm",
         "AITER_CONFIG_GEMM_BF16": "bf16_tuned_gemm",
         "AITER_CONFIG_FMOE": "tuned_fmoe",
+        TUNABLEOP_TABLE_ENV: "tunableop_results",
     }
     slug = (
         "".join(c if (c.isalnum() or c in "._-") else "_" for c in Path(model_path).name).strip("_").lower() or "model"
@@ -630,6 +629,8 @@ def _persist_forge_gemm_csv_durably(extra_envs: dict, *, model_path: str, sessio
         shutil.copy2(src_path, dst)
         updated[env_key] = str(dst)
         rel_paths.append(rel)
+        if env_key == TUNABLEOP_TABLE_ENV:
+            rel_paths.extend(str(path.relative_to(aiter_pkg)) for path in place_device_tables(dst))
 
     # Step 2 -- recipe-portability snapshot. Separate best-effort concern: a
     # snapshot failure must NOT discard the copy + repoint committed above.

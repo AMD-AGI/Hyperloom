@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 
+from hyperloom_common.env import env_bool
 from hyperloom_common.jsonio import read_json
 
 
@@ -168,8 +168,7 @@ def _has_glob(directory: Path, patterns: Iterable[str]) -> bool:
 
 def _strict_validation_enabled() -> bool:
     """Return whether strict validation mode is enabled."""
-    raw = os.environ.get(STRICT_VALIDATION_ENV, "1")
-    return raw.strip().lower() not in ("0", "false", "no", "")
+    return env_bool(STRICT_VALIDATION_ENV, True)
 
 
 # public entry

@@ -26,7 +26,7 @@ from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 
-from hyperloom_common.env import env_flag
+from hyperloom_common.env import env_bool
 from hyperloom_common.shared_storage import (
     SHARED_DIR_MODE,
     copy_shared_file,
@@ -143,7 +143,7 @@ def _dest_root(session_dir: Path) -> Path:
 
 def _loose_enabled() -> bool:
     """Whether to also drop loose (unzipped) copies. Defaults to True."""
-    return env_flag(ENV_PACKAGE_LOOSE, default=True)
+    return env_bool(ENV_PACKAGE_LOOSE, default=True)
 
 
 # ``state.json`` keeps the operator's ``--extra-env`` values in plaintext because ``--resume`` re-exports them from

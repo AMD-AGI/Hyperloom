@@ -131,23 +131,6 @@ def _load_external_baseline(path: str) -> tuple[float, dict[str, float]]:
     return wall_ms, case_times
 
 
-def _profile_timeout_override(env_timeout, profile_timeout_sec: int) -> int:
-    """The Analysis workflow deadline, overridden by the environment when it names a usable one.
-
-    This is the deadline resume tooling sets; ``--profile-timeout-sec`` is the
-    default when the environment is unset.
-    """
-    if env_timeout is None or env_timeout.strip() == "":
-        return profile_timeout_sec
-    try:
-        override = int(env_timeout)
-    except ValueError as error:
-        raise ForgeLoopError("FORGE_PROFILE_TIMEOUT_SEC must be an integer") from error
-    if override <= 0:
-        raise ForgeLoopError("FORGE_PROFILE_TIMEOUT_SEC must be positive")
-    return override
-
-
 def _reject_incompatible_loop_options(*, producer: str) -> None:
     """Refuse an option combination the loop cannot honour, before anything is set up."""
     if producer:
@@ -582,11 +565,6 @@ def _agent_session(inputs: _RunInputs, opened: _OpenedCampaign) -> _AgentSession
 
     request, workspace = inputs.request, inputs.workspace
     campaign = opened.resolution.campaign
-    # Resume tooling may override the complete Analysis workflow deadline via FORGE_PROFILE_TIMEOUT_SEC;
-    # --profile-timeout-sec is the default when the env is unset.
-    profile_timeout_sec = _profile_timeout_override(
-        os.environ.get("FORGE_PROFILE_TIMEOUT_SEC"), request.roles.profile_timeout_sec
-    )
     config = _session_config(campaign, workspace, inputs.knowledge_config, opened.agent_runtime_overrides)
     try:
         session_relay = resolve_session_relay(campaign.agent_relay, config)
@@ -602,7 +580,10 @@ def _agent_session(inputs: _RunInputs, opened: _OpenedCampaign) -> _AgentSession
     source_files = [str((workspace / path).resolve()) for path in campaign.source_files]
     _isolate_aiter_cache(config.experiments_dir, request.artifacts.aiter_cache_max_gb, source_files)
     return _AgentSession(
-        config=config, relay=session_relay, availability=availability, profile_timeout_sec=profile_timeout_sec
+        config=config,
+        relay=session_relay,
+        availability=availability,
+        profile_timeout_sec=request.roles.profile_timeout_sec,
     )
 
 

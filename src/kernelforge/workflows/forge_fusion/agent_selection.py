@@ -78,24 +78,8 @@ def _resolve_agent_sandbox_mode(explicit: Optional[str]) -> str:
     return mode
 
 
-# Per-attempt agent wall clock.
-_AGENT_TIMEOUT_DEFAULT_SEC = 7200
-
-
-def _agent_timeout_sec() -> int:
-    """Resolve the per-attempt agent wall clock, defaulting to two hours."""
-    raw = os.environ.get("FORGE_FUSION_AGENT_TIMEOUT_SEC", "").strip()
-    if not raw:
-        return _AGENT_TIMEOUT_DEFAULT_SEC
-    try:
-        value = int(raw)
-    except ValueError as exc:
-        raise FuseUsageError(
-            f"FORGE_FUSION_AGENT_TIMEOUT_SEC must be an integer number of seconds, got {raw!r}"
-        ) from exc
-    if value <= 0:
-        raise FuseUsageError("FORGE_FUSION_AGENT_TIMEOUT_SEC must be greater than zero")
-    return value
+# Per-attempt agent wall clock: two hours.
+_AGENT_TIMEOUT_SEC = 7200
 
 
 def _create_agent_backend(
@@ -110,7 +94,7 @@ def _create_agent_backend(
         provider,
         model=model,
         settings=AgentRuntimeSettings(
-            timeout_sec=_agent_timeout_sec(),
+            timeout_sec=_AGENT_TIMEOUT_SEC,
             # Same switches forge-loop reads. Omitting this pinned every fusion
             # session to the default depth no matter what the box asked for.
             reasoning_effort=resolve_agent_reasoning_effort(),

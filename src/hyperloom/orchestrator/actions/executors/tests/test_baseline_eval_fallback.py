@@ -409,9 +409,7 @@ def _write_minimal_route_yaml(tmp_path: Path, framework: str = "sglang") -> Path
     return p
 
 
-def _route(monkeypatch, framework, result, *, nodes=None, tmp_path=None):
-    if nodes is not None:
-        monkeypatch.setenv("INFERENCE_OPTIMIZER_NODES", str(nodes))
+def _route(framework, result, *, tmp_path=None):
     if tmp_path is not None and "materialized_config" not in result:
         result["materialized_config"] = str(_write_minimal_route_yaml(tmp_path, framework))
     executor = BaselineExecutor()
@@ -420,10 +418,10 @@ def _route(monkeypatch, framework, result, *, nodes=None, tmp_path=None):
     return rec.stop_reason
 
 
-def test_eval_enablement_missing_accuracy_routes_not_stop(monkeypatch, tmp_path):
+def test_eval_enablement_missing_accuracy_routes_not_stop(tmp_path):
     cfg_path = str(_write_minimal_route_yaml(tmp_path))
     result = {"status": "succeeded", "run_eval_disabled": False, "materialized_config": cfg_path}
-    reason = _route(monkeypatch, "sglang", result, tmp_path=tmp_path)
+    reason = _route("sglang", result, tmp_path=tmp_path)
     assert reason == ""
     assert result[BASELINE_EVAL_FAILED_KEY] is True
     assert result[BASELINE_EVAL_FAILURE_KIND_KEY] == EVAL_KIND_ACCURACY_UNAVAILABLE
@@ -434,16 +432,16 @@ def test_eval_enablement_missing_accuracy_routes_not_stop(monkeypatch, tmp_path)
 
 
 @pytest.mark.parametrize("observed", [0.0, DEFAULT_ENABLEMENT_ACCURACY_FLOOR / 2], ids=["zero", "positive"])
-def test_eval_enablement_accuracy_below_floor(monkeypatch, observed):
+def test_eval_enablement_accuracy_below_floor(observed):
     result = {"status": "succeeded", "accuracy": observed, "run_eval_disabled": False}
-    reason = _route(monkeypatch, "sglang", result)
+    reason = _route("sglang", result)
     assert reason == ""
     assert result[BASELINE_EVAL_FAILURE_KIND_KEY] == EVAL_KIND_ACCURACY_BELOW_FLOOR
     assert result[BASELINE_EVAL_OBSERVED_ACCURACY_KEY] == observed
     assert result[BASELINE_EVAL_ACCURACY_FLOOR_KEY] == DEFAULT_ENABLEMENT_ACCURACY_FLOOR
 
 
-def test_eval_enablement_probe_reports_generation_pathology(monkeypatch):
+def test_eval_enablement_probe_reports_generation_pathology():
     """A tripped probe changes what a ~0 score means: the eval was cut short because the model never stopped generating, not because it answered and got them wrong."""
     result = {
         "status": "succeeded",
@@ -456,7 +454,7 @@ def test_eval_enablement_probe_reports_generation_pathology(monkeypatch):
             "length_ratio_observed": 1.0,
         },
     }
-    reason = _route(monkeypatch, "sglang", result)
+    reason = _route("sglang", result)
     assert reason == ""
     assert result[BASELINE_EVAL_FAILURE_KIND_KEY] == EVAL_KIND_GENERATION_PATHOLOGY
     assert result[BASELINE_EVAL_OBSERVED_ACCURACY_KEY] == 0.0
@@ -464,38 +462,30 @@ def test_eval_enablement_probe_reports_generation_pathology(monkeypatch):
     assert "100% of 128 sampled responses" in evidence
 
 
-def test_eval_enablement_accuracy_at_floor_passes(monkeypatch):
+def test_eval_enablement_accuracy_at_floor_passes():
     result = {
         "status": "succeeded",
         "accuracy": DEFAULT_ENABLEMENT_ACCURACY_FLOOR,
         "run_eval_disabled": False,
     }
-    reason = _route(monkeypatch, "sglang", result)
+    reason = _route("sglang", result)
     assert reason == ""
     assert BASELINE_EVAL_FAILED_KEY not in result
 
 
-def test_eval_enablement_multi_node_falls_back_to_stop(monkeypatch):
-    result = {"status": "succeeded", "run_eval_disabled": False}
-    reason = _route(monkeypatch, "sglang", result, nodes=2)
-    assert reason == "baseline_accuracy_failed"
-    assert BASELINE_EVAL_FAILED_KEY not in result
-
-
-def test_eval_enablement_operator_optout_is_routed(monkeypatch):
+def test_eval_enablement_operator_optout_is_routed():
     """A disabled eval is not an opt-out: with enablement on it routes there."""
     result = {"status": "succeeded", "run_eval_disabled": True}
-    reason = _route(monkeypatch, "sglang", result)
+    reason = _route("sglang", result)
     assert reason == ""
     assert result[BASELINE_EVAL_FAILED_KEY] is True
 
 
-def test_eval_enablement_quality_ref_exempt_not_routed(monkeypatch):
+def test_eval_enablement_quality_ref_exempt_not_routed():
     """Synthetic kernel-lane re-baselines are neither routed nor stopped."""
     result = {"status": "succeeded", "run_eval_disabled": True}
     executor = BaselineExecutor()
     rec = SharedState(enablement_mode="eval")
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_NODES", raising=False)
     executor._maybe_stop_on_missing_baseline_accuracy(_stop_ctx("sglang", rec, {"quality_ref_exempt": True}), result)
     assert rec.stop_reason == ""
     assert BASELINE_EVAL_FAILED_KEY not in result

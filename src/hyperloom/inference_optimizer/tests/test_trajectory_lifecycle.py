@@ -170,7 +170,6 @@ async def test_an_auto_retry_hangs_off_the_failed_task(session_dir, monkeypatch)
     from hyperloom.orchestrator.loop.sub_agent_runner import SubAgentResult
     from hyperloom.orchestrator.state.task_registry import Task
 
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_SPECIALIST_AUTO_RETRY", "1")
     failed = Task(task_id="spec-r", kind="specialist", state="running", params={}, idempotency_key="spec-r-key")
     result = SubAgentResult(task_id="spec-r", state="failed", result={"runner_status": "stale"}, error="timeout")
     c = Coordinator(session_dir, backends=_backends(ScriptedPlan(turns=[], default_intent=_heartbeat())))

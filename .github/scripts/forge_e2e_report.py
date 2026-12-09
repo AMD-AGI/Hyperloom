@@ -108,7 +108,6 @@ class ForgeE2ERun:
 
     result_label: str
     max_hours: str
-    max_iters: str
     gpus: str
     head_ref: str
     head_sha: str
@@ -165,7 +164,7 @@ def render_report(
     terminal = terminal or now or datetime.now(timezone.utc)
     rows = [
         ("result", run.result_label),
-        ("example", f"`triton-softmax-forge-loop` (max_hours={run.max_hours}, max_iters={run.max_iters})"),
+        ("example", f"`triton-softmax-forge-loop` (max_hours={run.max_hours})"),
         ("resources", f"{run.gpus}× GPU"),
         ("PR branch", f"`{run.head_ref}`"),
         ("commit", f"`{run.head_sha}`"),
@@ -208,7 +207,6 @@ def main() -> int:
     render.add_argument("--detail-file", required=True)
     render.add_argument("--forge-result-file", default="")
     render.add_argument("--max-hours", required=True)
-    render.add_argument("--max-iters", required=True)
     render.add_argument("--gpus", required=True)
     render.add_argument("--head-ref", required=True)
     render.add_argument("--head-sha", required=True)
@@ -235,7 +233,6 @@ def main() -> int:
             ForgeE2ERun(
                 result_label=args.result_label,
                 max_hours=args.max_hours,
-                max_iters=args.max_iters,
                 gpus=args.gpus,
                 head_ref=args.head_ref,
                 head_sha=args.head_sha,

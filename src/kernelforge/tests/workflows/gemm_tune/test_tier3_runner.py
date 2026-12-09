@@ -32,12 +32,6 @@ def _gap(table="odd.csv", misses=100, kind="no_tuner", tuner=None):
     )
 
 
-@pytest.fixture(autouse=True)
-def _clean_gate_env(monkeypatch):
-    for var in (gate.ALLOW_ENV, gate.DISABLE_ENV, gate.MIN_MISSES_ENV):
-        monkeypatch.delenv(var, raising=False)
-
-
 class TestGate:
     def test_open_by_default_for_a_table_nothing_owns(self):
         # The other conditions already restrict this to gaps where no tuner exists, so the time a generated one spends
@@ -45,53 +39,30 @@ class TestGate:
         d = gate.should_generate([_gap()])
         assert d.allowed and d.gap.table == "odd.csv"
 
-    def test_the_kill_switch_closes_it_without_naming_tables(self, monkeypatch):
-        monkeypatch.setenv(gate.DISABLE_ENV, "1")
-        d = gate.should_generate([_gap()])
-        assert not d.allowed and gate.DISABLE_ENV in d.reasons[0]
-
-    def test_a_list_narrows_rather_than_enables(self, monkeypatch):
-        monkeypatch.setenv(gate.ALLOW_ENV, "odd.csv")
-        assert gate.should_generate([_gap()]).allowed
-        monkeypatch.setenv(gate.ALLOW_ENV, "something_else.csv")
-        d = gate.should_generate([_gap()])
-        assert not d.allowed and "does not list it" in d.reasons[0]
-
-    def test_a_wildcard_is_the_same_as_no_list(self, monkeypatch):
-        monkeypatch.setenv(gate.ALLOW_ENV, "*")
-        assert gate.should_generate([_gap()]).allowed
-
-    def test_an_unrouted_tuner_never_opens_the_gate(self, monkeypatch):
-        # Whatever the whitelist says. The table has an owner that was simply
-        # not selected, and generating a second one papers over that.
-        monkeypatch.setenv(gate.ALLOW_ENV, "*")
+    def test_an_unrouted_tuner_never_opens_the_gate(self):
+        # The table has an owner that was simply not selected, and generating a second one papers over that.
         d = gate.should_generate([_gap(kind="not_selected", tuner="a8w8")])
         assert not d.allowed
         assert "not_selected" in d.reasons[0]
 
-    def test_an_owner_that_produced_nothing_does_open_it(self, monkeypatch):
+    def test_an_owner_that_produced_nothing_does_open_it(self):
         # The table has an owner and is still untuned. That is the state the
         # runtime is in, and it is indistinguishable from having no owner.
-        monkeypatch.setenv(gate.ALLOW_ENV, "*")
         for kind in ("skipped", "empty"):
             d = gate.should_generate([_gap(kind=kind, tuner="a8w8")])
             assert d.allowed, kind
 
-    def test_too_little_demand_stays_closed(self, monkeypatch):
-        monkeypatch.setenv(gate.ALLOW_ENV, "*")
-        monkeypatch.setenv(gate.MIN_MISSES_ENV, "50")
+    def test_too_little_demand_stays_closed(self):
         d = gate.should_generate([_gap(misses=12)])
         assert not d.allowed and "below the floor" in d.reasons[0]
 
-    def test_a_gap_with_no_key_schema_cannot_be_written_against(self, monkeypatch):
-        monkeypatch.setenv(gate.ALLOW_ENV, "*")
+    def test_a_gap_with_no_key_schema_cannot_be_written_against(self):
         g = _gap()
         g.key_schema = []
         d = gate.should_generate([g])
         assert not d.allowed and "no key schema" in d.reasons[0]
 
-    def test_the_most_demanded_eligible_gap_wins(self, monkeypatch):
-        monkeypatch.setenv(gate.ALLOW_ENV, "*")
+    def test_the_most_demanded_eligible_gap_wins(self):
         d = gate.should_generate([_gap("small.csv", 30), _gap("big.csv", 900)])
         assert d.gap.table == "big.csv"
 
@@ -163,6 +134,20 @@ open({str(out)!r}, "w").write(os.environ.get("HIP_VISIBLE_DEVICES", "?"))
             script, tmp_path, expect=[out], limits=sandbox.SandboxLimits(gpu_id="3", timeout_s=60)
         )
         assert out.read_text(encoding="utf-8") == "3"
+
+    def test_the_script_never_sees_hyperlooms_own_credentials(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-secret")
+        monkeypatch.setenv("HF_TOKEN", "hf-download")
+        out = tmp_path / "env.txt"
+        script = self._script(
+            tmp_path,
+            f"""
+import os
+open({str(out)!r}, "w").write(os.environ.get("ANTHROPIC_API_KEY", "-") + " " + os.environ.get("HF_TOKEN", "-"))
+""",
+        )
+        sandbox.run_generated_tuner(script, tmp_path, expect=[out], limits=sandbox.SandboxLimits(timeout_s=60))
+        assert out.read_text(encoding="utf-8") == "- hf-download"
 
     def test_the_build_is_sized_to_the_container(self, tmp_path, monkeypatch):
         # The generated tuner shells out to aiter like every other tuner, but
@@ -582,7 +567,6 @@ class TestTheWholeChain:
 
     @pytest.fixture
     def open_gate(self, monkeypatch):
-        monkeypatch.setenv(gate.ALLOW_ENV, "*")
         monkeypatch.delenv(ledger.TRUST_ENV, raising=False)
 
     _HDR = "M,N,K,backend,config,default_us,tuned_us,improved"
@@ -709,10 +693,9 @@ class TestTheWholeChain:
         assert not out.attempted
         assert not out.script, "no script should have been generated"
 
-    def test_the_kill_switch_stops_it_before_anything_happens(self, tmp_path, monkeypatch):
-        monkeypatch.setenv(gate.DISABLE_ENV, "1")
+    def test_a_closed_gate_stops_it_before_anything_happens(self, tmp_path):
         out = attempt_generated_tuner(
-            gate.should_generate([_gap()]),
+            gate.should_generate([_gap(misses=1)]),
             lambda g: [],
             tmp_path,
         )
@@ -765,7 +748,6 @@ class TestTheDeployedBf16TableIsAnAiterTable:
         from kernelforge.workflows.gemm_tune.tier3 import dispatch
 
         header = self._aiter_bf16_header()
-        monkeypatch.setenv(gate.ALLOW_ENV, "*")
         monkeypatch.delenv(ledger.TRUST_ENV, raising=False)
         report = evidence.parse_log(
             "[aiter] shape is M:16, N:151936, K:4096 dtype='torch.bfloat16' otype='torch.bfloat16' "

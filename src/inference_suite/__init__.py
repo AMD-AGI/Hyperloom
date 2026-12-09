@@ -61,6 +61,7 @@ from inference_suite.parser_check import HelpOption, help_options
 from inference_suite.load.dataset_client import read_prompts
 from inference_suite.golden_lookup import GoldenLookupError, candidate_golden
 from inference_suite.load.fixed import ClientPass, ClientTarget, ClientTool, client_argv, fixed_client_env, warmup_pass
+from inference_suite.recipe.inferencex import AGENTX_TRACE_ENV, INFERENCEX_REPO
 from inference_suite.recipe.model import SourceGolden
 from inference_suite.recipe.resolve import Miss, SourceSnapshot, resolve_base
 from inference_suite.recipe.sources import (
@@ -93,6 +94,7 @@ from inference_suite.staging import (
 )
 
 __all__ = [
+    "AGENTX_TRACE_ENV",
     "CLIENT_FILE",
     "CLIENT_ROOT_ENV",
     "CLIENT_SCRIPT",
@@ -108,6 +110,7 @@ __all__ = [
     "HelpOption",
     "GoldenLookupError",
     "INFERENCEX_CLIENT_COMMIT",
+    "INFERENCEX_REPO",
     "InferencexCommitRefused",
     "LaunchQuery",
     "Miss",

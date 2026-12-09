@@ -26,7 +26,7 @@ log = logging.getLogger(__name__)
 
 # Outer subprocess cap for the whole GEMM-tuning run (all shapes/tuners) when there is
 # no lane share to take, as in an unbounded session; sized for large models with many
-# GEMM shapes. Override via HYPERLOOM_GEMM_TUNING_TIMEOUT_SEC.
+# GEMM shapes.
 _DEFAULT_GEMM_TUNING_TIMEOUT_SEC = 5 * 60 * 60
 
 
@@ -73,16 +73,9 @@ def _lane_remaining_minutes(state: Any) -> float | None:
 def _gemm_tuning_timeout_sec(*, lane_budget_sec: int = 0) -> int:
     """Resolve the GEMM-tuning subprocess timeout in seconds.
 
-    Reads the ``HYPERLOOM_GEMM_TUNING_TIMEOUT_SEC`` env var -- an operator input,
-    so it outranks a derived budget -- then the lane's share of the phase, then the
-    module default; the result is floored at 60 seconds.
+    The lane's share of the phase, else the module default; floored at 60 seconds.
     """
-    raw = os.environ.get("HYPERLOOM_GEMM_TUNING_TIMEOUT_SEC", "")
-    try:
-        value = int(float(raw))
-    except (TypeError, ValueError):
-        value = lane_budget_sec if lane_budget_sec > 0 else _DEFAULT_GEMM_TUNING_TIMEOUT_SEC
-    return max(60, value)
+    return max(60, lane_budget_sec if lane_budget_sec > 0 else _DEFAULT_GEMM_TUNING_TIMEOUT_SEC)
 
 
 def _gemm_router_targets(
@@ -160,8 +153,7 @@ def _fusion_attn_tp_size(state: object, *, tp: int) -> int:
     names = {name for name, _ in occurrences}
     dp = attention_dp_size(occurrences)
     if dp is None and canonical_flag_name(DP_ATTENTION_SWITCH) in names:
-        # launch_infera_node injects --dp-size = tp when a dp-attention flag arrives without one, and these args are
-        # read before that injection.
+        # When dp-attention is on but --dp-size is missing, treat attention DP as TP for this budget.
         dp = (
             optional_positive_int(server_arg_value(server_args, "--dp-size"), 0)
             or optional_positive_int(server_arg_value(server_args, "--data-parallel-size"), 0)

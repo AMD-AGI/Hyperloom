@@ -91,7 +91,7 @@ def test_re_offering_a_settled_verdict_is_logged(verdict: str, caplog: Any) -> N
 @pytest.mark.parametrize("verdict", _VERDICTS)
 def test_a_re_offered_verdict_survives_ten_cycles_as_a_verdict(verdict: str, monkeypatch: Any) -> None:
     """A verdict is stable across macro cycles: repeated re-offers of the same recipe neither change its status nor add a second record for it."""
-    monkeypatch.setenv("HL_KERNEL_PATCH_BUDGET", "1")
+    monkeypatch.setattr(kd, "DEFAULT_PATCH_BUDGET", 1)
     state, integration_id = _settled(verdict, micro=1.0)
     for _ in range(10):
         kd._evict_settled_integrations(state)
@@ -103,7 +103,7 @@ def test_a_re_offered_verdict_survives_ten_cycles_as_a_verdict(verdict: str, mon
 @pytest.mark.parametrize("verdict", _VERDICTS)
 def test_a_re_offered_verdict_is_still_reaped_once_over_the_cap(verdict: str, monkeypatch: Any) -> None:
     """Keeping the verdict keeps the record eligible for the queue's only deletion point, so a re-offered sibling is still reaped like any terminal."""
-    monkeypatch.setenv("HL_KERNEL_PATCH_BUDGET", "1")
+    monkeypatch.setattr(kd, "DEFAULT_PATCH_BUDGET", 1)
     state, integration_id = _settled(verdict, micro=1.0)
     for _ in range(10):
         kd._evict_settled_integrations(state)

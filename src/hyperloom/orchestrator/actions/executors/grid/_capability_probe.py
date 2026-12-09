@@ -6,12 +6,12 @@
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 
 from hyperloom_common.env import is_truthy
 from hyperloom.common.env_safety import ungrounded_env_file_reason
 
+from hyperloom.inference_optimizer.framework_registry import session_framework
 from .._benchmark_interpreter import _resolve_probe_python
 from ._grid_base import GridVariant
 
@@ -94,7 +94,7 @@ def unsupported_capability_reason(variant: "GridVariant") -> str | None:
     envs = {str(k): str(v) for k, v in (getattr(variant, "extra_envs", None) or {}).items()}
     if missing_file := ungrounded_env_file_reason(envs):
         return missing_file
-    if (os.environ.get("FRAMEWORK", "") or "sglang").strip().lower() != "vllm":
+    if session_framework() != "vllm":
         return None
     val = envs.get("VLLM_ROCM_USE_AITER_FUSION_SHARED_EXPERTS")
     if val is None or not is_truthy(val, default=True):

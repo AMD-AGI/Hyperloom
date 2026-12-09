@@ -297,22 +297,13 @@ def _merge_raw(raw: str | None, headers: Mapping[str, str]) -> str:
     return "\n".join(lines)
 
 
-def _merge_targets(env: Mapping[str, str]) -> tuple[str, ...]:
-    """Pick the ``*_CUSTOM_HEADERS`` variables safe to carry attribution."""
-    targets = [ANTHROPIC_CUSTOM_HEADERS_ENV]
-    fallback_available = bool((env.get(ANTHROPIC_CUSTOM_HEADERS_ENV) or "").strip())
-    if (env.get(OPENAI_CUSTOM_HEADERS_ENV) or "").strip() or not fallback_available:
-        targets.append(OPENAI_CUSTOM_HEADERS_ENV)
-    return tuple(targets)
-
-
 def _inherited_context(
     env: Mapping[str, str],
     headers: Sequence[AttributionHeader],
 ) -> dict[str, str]:
     """Recover the ambient attribution fields already present in ``env``."""
     recovered: dict[str, str] = {}
-    for variable in _merge_targets(env):
+    for variable in (ANTHROPIC_CUSTOM_HEADERS_ENV, OPENAI_CUSTOM_HEADERS_ENV):
         present = _raw_headers(env.get(variable))
         if not present:
             continue
@@ -355,7 +346,7 @@ def inject_env(
     )
     if not headers:
         return
-    for variable in _merge_targets(env):
+    for variable in (ANTHROPIC_CUSTOM_HEADERS_ENV, OPENAI_CUSTOM_HEADERS_ENV):
         env[variable] = _merge_raw(env.get(variable), headers)
 
 

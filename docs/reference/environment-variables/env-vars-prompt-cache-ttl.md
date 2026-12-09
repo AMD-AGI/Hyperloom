@@ -18,4 +18,4 @@ other value, or unset, the route keeps its own 5 minutes.
 | Variable | Default | Description |
 |---|---|---|
 | `CLAUDE_CODE_PROMPT_CACHE_TTL` | `1h` on InferenceX; unset (the CLI's `5m`) on AgentX | The TTL of a branch CLI's own prompt cache, `5m` or `1h`. |
-| `CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL` | As `CLAUDE_CODE_PROMPT_CACHE_TTL` | The TTL of its subagents' prompt cache. |
+| `CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL` | `1h` on InferenceX; unset on AgentX. Defaulted on its own: setting `CLAUDE_CODE_PROMPT_CACHE_TTL` does not change it | The TTL of its subagents' prompt cache. |

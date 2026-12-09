@@ -18,9 +18,10 @@ from hyperloom.common.agent_isolation import HOST_LAYER_ENV
 from hyperloom.hosted import entry, host_info
 from hyperloom.hosted.host_info import Var
 from hyperloom.hosted.tests.test_campaign import FULL, MINIMAL
+from hyperloom.hosted.tests.test_host_info import SECRET_VARS
 
 INSTALL_REAL = Path(entry.INSTALL_SCRIPT)
-_SECRETS = {name: f"sentinel-secret-{index}" for index, name in enumerate(host_info.SECRET_VARS)}
+_SECRETS = {name: f"sentinel-secret-{index}" for index, name in enumerate(SECRET_VARS)}
 _IMAGE = "registry.example/sglang:v0.5.4-rocm"
 
 

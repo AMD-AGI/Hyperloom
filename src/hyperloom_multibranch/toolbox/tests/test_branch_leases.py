@@ -63,9 +63,11 @@ async def local(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         return replace(runner_template(name, gpus=gpus), envs=dict(envs or {}))
 
     monkeypatch.setattr(local_hosted, "local_runner_template", fake_runner)
-    # The image's variables are this process's own (ROCM_PATH, LD_LIBRARY_PATH, HIP_* on a GPU machine): a test's
-    # toolbox starts from ``runner_envs`` alone, so what a test asserts does not depend on the machine it runs on.
-    monkeypatch.setattr(local_hosted, "image_env", dict)
+    # The launch environment is this process's own: a test's toolbox starts from an empty one and ``runner_envs``, so
+    # what a test asserts does not depend on the machine it runs on.
+    launched = tmp_path / "launched-environ"
+    launched.write_bytes(b"")
+    monkeypatch.setattr(local_templates, "_LAUNCH_ENVIRON", launched)
     monkeypatch.setattr(local_hosted, "host_hf_env", dict)
     # The same for the host's tool repositories, which a local runner's template carries when the host sets them.
     for name in local_hosted.HOST_TOOL_REPO_ENVS:
@@ -306,7 +308,9 @@ async def test_a_lease_still_waiting_when_the_toolbox_closes_is_refused_its_card
         await asyncio.wait_for(waiting, 30)
 
 
-async def test_the_lease_env_is_the_image_env_without_secrets_or_a_mask_of_other_cards(local: Make) -> None:
+async def test_the_lease_env_is_the_runner_env_without_secrets_but_hf_token_or_a_mask_of_other_cards(
+    local: Make,
+) -> None:
     image = {
         "SGLANG_USE_AITER": "1",
         "PYTORCH_TUNABLEOP_ENABLED": "0",
@@ -323,16 +327,17 @@ async def test_the_lease_env_is_the_image_env_without_secrets_or_a_mask_of_other
     assert dict(lease.env) == {
         "SGLANG_USE_AITER": "1",
         "PYTORCH_TUNABLEOP_ENABLED": "0",
+        "HF_TOKEN": "hf_secret",
         "HIP_VISIBLE_DEVICES": ",".join(map(str, lease.gpu_ids)),
     }
 
 
-async def test_the_runner_starts_from_the_launch_environment_and_a_lease_from_the_image_variables_alone(
+async def test_the_runner_and_a_lease_start_from_the_launch_environment(
     local: Make, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The measurement runner carries what the process was launched with, whatever its name:
-    ``ROCPROFILER_QUEUE_INTERPOSITION=0`` is what keeps the vLLM ROCm image's torch profile from hanging. An agent's
-    lease takes the image's prefixed variables alone."""
+    """The measurement runner and an agent's lease carry what the process was launched with, whatever its name:
+    ``ROCPROFILER_QUEUE_INTERPOSITION=0`` is what keeps the vLLM ROCm image's torch profile from hanging, in a test and
+    in what an agent tries on its cards alike."""
     launched = tmp_path / "environ"
     launched.write_bytes(b"ROCPROFILER_QUEUE_INTERPOSITION=0\0")
     monkeypatch.setattr(local_templates, "_LAUNCH_ENVIRON", launched)
@@ -340,7 +345,7 @@ async def test_the_runner_starts_from_the_launch_environment_and_a_lease_from_th
     [runner] = [template for template in box.provider._templates.values() if template.role == "measurement"]
     lease = await box.lease_branch_sandbox("b02", 1)
     assert runner.envs["ROCPROFILER_QUEUE_INTERPOSITION"] == "0"
-    assert "ROCPROFILER_QUEUE_INTERPOSITION" not in lease.env
+    assert lease.env["ROCPROFILER_QUEUE_INTERPOSITION"] == "0"
 
 
 async def test_a_toolbox_without_cards_of_its_own_refuses_a_lease(tmp_path: Path) -> None:

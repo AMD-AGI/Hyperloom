@@ -390,6 +390,7 @@ def test_the_docker_shim_reads_a_device_mask_the_agent_gives_as_indices_into_its
     assert visible("ROCR_VISIBLE_DEVICES", "0").stdout.strip() == "0/5,7"
     assert visible("HIP_VISIBLE_DEVICES", "1,0").stdout.strip() == "1,0/5,7"
     assert visible("CUDA_VISIBLE_DEVICES", "").stdout.strip() == "0,1/5,7"
+    assert visible("HSA_VISIBLE_DEVICES", "1").stdout.strip() == "1/5,7"
     refused = visible("ROCR_VISIBLE_DEVICES", "2")
     assert refused.returncode != 0 and "card" in refused.stderr
 

@@ -9,17 +9,15 @@ from pathlib import Path
 from typing import Any
 
 from .._round_folder import RoundFolder
-from ..benchmark_result import extract_benchmark_measurement, harvest_mn_gpu_metrics
+from ..benchmark_result import extract_benchmark_measurement
 from ._grid_base import WARMUP_ROUND_DIR
 
 
-def record_round(run_dir: Path, *, started_unix: float) -> dict[str, Any]:
+def record_round(run_dir: Path) -> dict[str, Any]:
     """Write what the host derives from the round in ``run_dir`` and return the round's measurement.
 
-    A multi-node round's pod GPU samples are merged into the run_dir as ``gpu_metrics.csv``; ``gpu_metrics.json`` goes
-    into the round directory holding the run_dir.
+    ``gpu_metrics.json`` goes into the round directory holding the run_dir.
     """
-    harvest_mn_gpu_metrics(run_dir, subprocess_started_unix=started_unix)
     RoundFolder.read(run_dir).write_gpu_metrics(run_dir.parent)
     return extract_benchmark_measurement(run_dir)
 

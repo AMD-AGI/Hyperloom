@@ -15,6 +15,7 @@ package to populate `session_breakdown.json` for downstream consumers.
 | `SANDBOX_USER_ID` | Hosted SaFE / Claw user id, written to `session.sandbox_user_id`. Set by Primus-Claw; unset for local runs.                                            |
 | `HYPERLOOM_LANGFUSE_ENABLE` | Primary switch (default off) for live Langfuse trace push. See details below. |
 | `HYPERLOOM_LLM_ATTRIBUTION` | Names the gateway whose attribution headers every LLM call should carry (default unset, emitting none). See details below. |
+| `HYPERLOOM_BREAKDOWN_TRACE` | Debugging aid (default off): truthy logs every Session Breakdown recorder write, with its call site, at the `TRACE` level. |
 
 **`HYPERLOOM_LANGFUSE_ENABLE`** details:
 

@@ -249,12 +249,6 @@ def test_an_engine_srtctl_does_not_start_is_not_reproduced(engine):
     assert f"it runs engine {engine}" in miss.reason
 
 
-def test_a_frontends_args_take_every_key_dashed():
-    config = {"policy_name": "random", "enable_trace": True, "off": False, "dropped": None, "hosts": ["a", "b"]}
-
-    assert srtctl_cli_args(None, config) == ("--enable-trace", "--hosts", "a", "b", "--policy-name", "random")
-
-
 def _launches_of(found):
     assert not isinstance(found, SourceMiss), found
     return found

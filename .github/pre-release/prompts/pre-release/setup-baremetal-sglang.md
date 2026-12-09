@@ -7,9 +7,9 @@ setup step for a **baremetal + SGLang** leg, then stop. Do not run the demo yet.
 
 A `.env` file exists in the current workspace (`REPO_ROOT`) with these values already
 set: `ANTHROPIC_API_KEY`, `CLAUDE_MODEL`, `USER_DATA_PATH`,
-`HYPERLOOM_RUN_MODE=baremetal`, `FRAMEWORK=sglang`, `MODEL_PATH`, `TARGET_GAIN`,
-`DEMO_HOURS`. The wheel is already installed via `pip install --target .` so a
-`hyperloom/` package directory is present.
+`HYPERLOOM_RUN_MODE=baremetal`, `FRAMEWORK=sglang`, `MODEL_PATH`. The wheel is
+already installed via `pip install --target .` so a `hyperloom/` package
+directory is present.
 
 ## Fixed decisions
 

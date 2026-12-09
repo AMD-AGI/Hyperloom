@@ -50,7 +50,7 @@ export CLAW_SESSION_ID="${CLAW_SESSION_ID:-$(cat /proc/sys/kernel/random/uuid)}"
 
 # --- shared filesystem (e.g. weka, /mnt/vast, ...) --------------------------
 # HL_SHARED_MOUNT is bind-mounted into the container and hosts all artifacts.
-export HL_SHARED_MOUNT="${HL_SHARED_MOUNT:-/path}"
+export HL_SHARED_MOUNT="${HL_SHARED_MOUNT:?HL_SHARED_MOUNT not set (pass submit.sh --shared-mount <path>)}"
 export USER_DATA_PATH="${HL_DATA_ROOT:-${HL_SHARED_MOUNT}/hyperloom-slurm}/${KEY}/${CLAW_SESSION_ID}"
 mkdir -p "$USER_DATA_PATH"
 
@@ -120,7 +120,7 @@ hl_kill_container_cgroup() {
 # client was demonstrably alive, and the reclaim below then SIGKILLed two healthy
 # neighbour jobs seconds after a new job landed on their node. Two reasons it
 # cannot be trusted here: procps matches against a command line it truncates
-# (ours runs past 4 KiB of `-e` pairs long before the session id appears), and
+# (ours used to run past 4 KiB of `-e` pairs before the session id appeared), and
 # the pattern is an ERE, so a session id is only accidentally a literal.
 # Walking /proc ourselves with `grep -qF` has neither problem.
 _hl_has_live_client() {
@@ -239,7 +239,6 @@ case "$RUNTIME" in
   docker)
     # Private registry image needs `docker login <registry>` first (or a
     # locally-cached image, in which case no login/pull is needed).
-    DOCKER_ENV=()
     # All three Anthropic credential forms are forwarded, plus each side's
     # gateway headers: a header-authenticated gateway rejects the call without
     # them, and forwarding only some forms silently downgrades the container to
@@ -247,7 +246,14 @@ case "$RUNTIME" in
     #
     # ROCR_VISIBLE_DEVICES/HIP_VISIBLE_DEVICES deliberately do not appear here;
     # see the mask note above the runtime detect.
-    for v in CLAW_SESSION_ID USER_DATA_PATH HL_SHARED_MOUNT \
+    #
+    # Each variable is passed by name (`-e NAME`): docker reads the value from
+    # its own environment, so no key ever appears in this client's command line
+    # (`ps`, /proc/<pid>/cmdline), which every account on the node can read.
+    # CLAW_SESSION_ID alone goes as NAME=value: _hl_has_live_client finds a live
+    # job's client by that string in its command line.
+    DOCKER_ENV=(-e "CLAW_SESSION_ID=${CLAW_SESSION_ID}")
+    for v in USER_DATA_PATH HL_SHARED_MOUNT \
              OPENAI_BASE_URL OPENAI_API_KEY OPENAI_CUSTOM_HEADERS \
              ANTHROPIC_BASE_URL ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN \
              ANTHROPIC_CUSTOM_HEADERS CLAUDE_CODE_OAUTH_TOKEN \
@@ -255,11 +261,14 @@ case "$RUNTIME" in
              HYPERLOOM_SOURCE_REPO HYPERLOOM_SOURCE_REF \
              KEY REPO_ID MODEL_PATH FRAMEWORK GPU_TYPE TP PREC ISL OSL CONC MODEL_CLASS \
              MAX_HOURS TARGET_GAIN EP_SIZE BACKEND KERNEL_OPT_BACKEND_ORDER HL_HOST_ALIAS_IP HL_HOST_ALIAS_NAME \
-             CURSOR_DEFAULT_MODEL GEAK_CLAUDE_MODEL CLAUDE_MODEL CODEX_MODEL LLM_MODEL \
-             KNOWLEDGE_STORE_MODE KNOWLEDGE_LOCAL_ROOT \
-             GBRAIN_BASE_URL GBRAIN_TOKEN \
+             GEAK_CLAUDE_MODEL CLAUDE_MODEL CODEX_MODEL \
+             HL_ALLOW_DANGEROUS_AGENT_PERMISSIONS \
+             KNOWLEDGE_STORE_MODE KNOWLEDGE_LOCAL_ROOT KB_STORE_URL KB_STORE_TOKEN \
              HYPERLOOM_LANGFUSE_ENABLE LANGFUSE_HOST LANGFUSE_PUBLIC_KEY LANGFUSE_SECRET_KEY; do
-      [ -n "${!v:-}" ] && DOCKER_ENV+=(-e "$v=${!v}")
+      if [ -n "${!v:-}" ]; then
+        export "$v"
+        DOCKER_ENV+=(-e "$v")
+      fi
     done
     ADD_HOST=()
     [ -n "${HL_HOST_ALIAS_NAME:-}" ] && [ -n "${HL_HOST_ALIAS_IP:-}" ] \

@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import os
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -37,12 +36,11 @@ class _ForgeDeadline:
 
     @classmethod
     def for_budget(cls, budget: TimeBudget) -> _ForgeDeadline:
-        """The caller's absolute deadline, else ``--max-hours`` from now, and the env's finalization reserve."""
+        """The caller's absolute deadline, else ``--max-hours`` from now, and a 120 s finalization reserve."""
         deadline_unix = budget.deadline_unix
         if deadline_unix <= 0:
             deadline_unix = time.time() + budget.max_hours * 3600.0
-        finalize_reserve_sec = max(30.0, float(os.environ.get("FORGE_FINALIZE_RESERVE_SEC", "120") or 120))
-        return cls(deadline_unix, finalize_reserve_sec)
+        return cls(deadline_unix, 120.0)
 
     def remaining(self, *, reserve: float = 0.0) -> float:
         """Seconds left before the deadline, less whatever reserve the caller must leave."""

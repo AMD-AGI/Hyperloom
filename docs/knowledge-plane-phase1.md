@@ -16,12 +16,9 @@ endpoint. Framework Doc, GEMM tuning, Read A, and Read C are unchanged.
 
 ## Configuration
 
-| Variable | Contract |
-| --- | --- |
-| `KNOWLEDGE_STORE_MODE` | `local` or `remote`; unset defaults to `local` |
-| `KNOWLEDGE_LOCAL_ROOT` | Local knowledge root. Defaults to `$USER_DATA_PATH/knowledge`, otherwise `~/.cache/hyperloom/knowledge` |
-| `KB_STORE_URL` | KB Service endpoint. Local Recipe mode defaults to `https://global.primus-safe.amd.com/knowledge-base` for PR Monitor only. Remote Recipe mode requires an explicit value. PR REST and MCP are derived as `/pr-monitor/v1` and `/pr-monitor/mcp/`. |
-| `KB_STORE_TOKEN` | Required only in `remote` mode |
+`KNOWLEDGE_STORE_MODE`, `KNOWLEDGE_LOCAL_ROOT`, `KB_STORE_URL` and
+`KB_STORE_TOKEN` are documented in
+[Knowledge base variables](reference/environment-variables/env-vars-knowledge-base.md).
 
 Unknown modes fail configuration. Remote mode fails before use if either
 credential is missing. `--degraded-kb` remains a complete Recipe KB opt-out; it

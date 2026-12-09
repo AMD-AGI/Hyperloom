@@ -1,46 +1,15 @@
-"""Shared GPU work-share gates: threshold resolution + trace-health warnings."""
+"""Shared GPU work-share gates: thresholds + trace-health warnings."""
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from typing import Any
 
-HIGH_IDLE_PCT_THRESHOLD_DEFAULT = 80.0
-HIGH_IDLE_PCT_THRESHOLD_ENV = "HYPERLOOM_TRACELENS_IDLE_PCT_THRESHOLD"
+#: Idle percent of trace wall time above which the high-idle gate fires.
+HIGH_IDLE_PCT_THRESHOLD = 80.0
 
-LOW_COMPUTE_PCT_THRESHOLD_DEFAULT = 10.0
-LOW_COMPUTE_PCT_THRESHOLD_ENV = "HYPERLOOM_TRACELENS_MIN_COMPUTE_PCT_THRESHOLD"
-
-
-def _resolve_pct_threshold(env_name: str, default: float) -> float:
-    """Return a percentage threshold from ``env_name``, falling back to ``default``."""
-    raw = os.environ.get(env_name, "").strip()
-    if not raw:
-        return default
-    try:
-        value = float(raw)
-    except (TypeError, ValueError):
-        return default
-    if value < 0.0:
-        return default
-    return value
-
-
-def resolve_idle_pct_threshold() -> float:
-    """Return the idle-percent gate threshold (default 80.0%)."""
-    return _resolve_pct_threshold(
-        HIGH_IDLE_PCT_THRESHOLD_ENV,
-        HIGH_IDLE_PCT_THRESHOLD_DEFAULT,
-    )
-
-
-def resolve_min_compute_pct_threshold() -> float:
-    """Return the minimum-compute-percent gate threshold (default 10.0%)."""
-    return _resolve_pct_threshold(
-        LOW_COMPUTE_PCT_THRESHOLD_ENV,
-        LOW_COMPUTE_PCT_THRESHOLD_DEFAULT,
-    )
+#: Compute percent of trace wall time below which the low-compute gate fires.
+LOW_COMPUTE_PCT_THRESHOLD = 10.0
 
 
 def build_high_idle_warning(

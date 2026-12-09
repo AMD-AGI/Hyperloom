@@ -16,6 +16,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional, Sequence
 
+from kernelforge.config.resources import default_project_root
+
 log = logging.getLogger("forge_fusion")
 
 # GPU hardware-exception / scheduler-crash signatures a kernel-level microbench
@@ -60,8 +62,7 @@ def _contains_marker(text: str, markers: Sequence[str]) -> bool:
 
 def _runtime_dir(kind: str) -> Path:
     """Return a writable runtime directory outside the source tree."""
-    root = Path(os.environ.get("USER_DATA_PATH") or "/tmp")
-    path = root / "forge_fusion" / kind
+    path = default_project_root() / "forge_fusion" / kind
     path.mkdir(parents=True, exist_ok=True)
     return path
 
