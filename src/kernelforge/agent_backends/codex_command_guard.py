@@ -30,6 +30,9 @@ _HOOK_TIMEOUT_SEC = 30
 # the hook was shown.
 _NO_TERMINAL_SESSIONS = "features.unified_exec_tty=false"
 
+# The tool name Codex gives a file edit in the call it writes to a hook.
+_EDIT_TOOL = "apply_patch"
+
 
 class CommandGuardError(RuntimeError):
     """Codex would not run the command guard, so a session started now would run unchecked."""
@@ -100,6 +103,10 @@ def decision(call: Mapping[str, Any]) -> dict[str, Any]:
     from kernelforge.utils.session_kill import pattern_kill_denial
     from kernelforge.utils.command_scope import host_wide_kill_reason
 
+    # Codex sends an edit as ``apply_patch`` with the patch text under ``command``: text a file is to hold, not a
+    # command about to run. Every other tool's ``command`` is read, so a shell tool under a new name stays checked.
+    if call.get("tool_name") == _EDIT_TOOL:
+        return {}
     command = (call.get("tool_input") or {}).get("command")
     if isinstance(command, list):
         command = shlex.join(str(word) for word in command)

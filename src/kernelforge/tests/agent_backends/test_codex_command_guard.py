@@ -48,13 +48,44 @@ def test_a_kill_that_chooses_its_targets_by_name_is_denied_with_the_scoped_comma
         _call("python3 forge_device.py python3 driver.py --bench"),
         _call("kill 4242"),
         _call("python3 -m kernelforge.utils.session_kill driver.py"),
-        {"hook_event_name": "PreToolUse", "tool_name": "apply_patch", "tool_input": {"patch": "pkill -f driver.py"}},
         {"hook_event_name": "PreToolUse", "tool_name": "Bash"},
     ],
-    ids=["a benchmark", "a named pid", "the scoped kill", "an edit that mentions one", "no input"],
+    ids=["a benchmark", "a named pid", "the scoped kill", "no input"],
 )
 def test_a_call_that_signals_nothing_by_name_is_let_through(call):
     assert decision(call) == {}
+
+
+def _edit(*lines: str) -> dict:
+    """The tool call Codex writes to a PreToolUse hook for one file edit: the patch text, under ``command``."""
+    patch = "\n".join(["*** Begin Patch", "*** Update File: run.sh", "@@", *lines, "*** End Patch"])
+    return {"hook_event_name": "PreToolUse", "tool_name": "apply_patch", "tool_input": {"command": patch}}
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        (" pkill -f bench", "-echo a", "+echo b"),
+        ("+if hung; then pkill -f driver.py; fi",),
+        ("+timeout 60 python3 b.py || pkill -f b.py",),
+        ("+# never run `pkill -f driver.py` here",),
+    ],
+    ids=["in an unchanged line", "in an added line", "after an operator", "quoted in a comment"],
+)
+def test_an_edit_whose_text_holds_a_kill_by_name_is_let_through(lines):
+    """Codex puts the patch of an edit where it puts a shell command, and what a file is to hold runs nothing.
+
+    The process rule in the session's own prompt writes the kill in backticks, so a comment that repeats it is
+    the edit a session is most likely to make.
+    """
+    assert decision(_edit(*lines)) == {}
+
+
+def test_the_text_of_an_edit_is_still_a_kill_when_a_shell_runs_it():
+    """What exempts an edit is the tool that carries it, not the shape of its text."""
+    patch = _edit("+if hung; then pkill -f driver.py; fi")["tool_input"]["command"]
+
+    assert decision(_call(patch))["hookSpecificOutput"]["permissionDecision"] == "deny"
 
 
 def _run_guard(stdin: str, cwd) -> subprocess.CompletedProcess:
