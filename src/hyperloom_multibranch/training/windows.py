@@ -11,9 +11,11 @@ A window measures its arms, the root first, on the same nodes (:func:`run_window
    bandwidth (the bench script's ``smoke`` and ``netcheck`` modes), judged by :func:`~.preflight.window_verdict`
    against the cluster's :class:`~.preflight.NetBaseline` and :class:`~.preflight.Quarantine`. A window that fails is
    NOT MEASURED: its failing nodes are quarantined, nothing is measured, and the nodes are given back at once.
-3. **Warm-up.** One short throughput run of the root, discarded: the container's first run compiles.
+3. **Warm-up.** One short throughput run of the root, discarded: the container's first run compiles. A root that
+   fails it twice (out of memory, a layout the framework refuses) stops the window: every run would fail the same way.
 4. **Measure.** :attr:`WindowPlan.repeats` rounds of one throughput run of every arm, each round's order rotated so no
-   arm always runs first, a failed run run again once; an arm's gain is the mean of its paired ratios to the root's run in the same round, and the
+   arm always runs first, a failed run run again once unless it ran out its time; an arm that fails both is measured
+   no more, and the root's doing so, or the window's charged GPU-hours reaching its cap, stops the window; an arm's gain is the mean of its paired ratios to the root's run in the same round, and the
    bar is the training rule's, from the spread of the root's runs (:func:`~.rulegate.training.training_bar_pct`).
 5. **Loss check.** With :attr:`WindowPlan.loss_check`, two loss runs of the root and one of each other arm: a change
    whose numerics depend on the data- or expert-parallel width shows here first.
@@ -42,6 +44,8 @@ from typing import Any
 
 from hyperloom_multibranch.rulegate.inferencex import DispersionThreshold
 from hyperloom_multibranch.rulegate.training import TrainingBaseline, training_bar_pct
+from hyperloom.contracts.measurement import FailureClass
+from hyperloom.measure.failures import TEST_TIMEOUT_REASON
 from hyperloom_multibranch.training.executor import LOSS, NETCHECK, PERF, SMOKE, RunFailed, loss_curve
 from hyperloom_multibranch.training.planner import TrainingJob
 from hyperloom_multibranch.training.preflight import (
@@ -78,7 +82,12 @@ class Arm:
 class WindowPlan:
     """What a window books and measures: its name, its nodes, their cluster and account, the allocation's hours, what
     an hour of one GPU there is charged as, the GPUs of a node, the measuring rounds, whether it checks the arms'
-    loss, and its arms, the root first."""
+    loss, its arms, the root first, and the charged GPU-hours past which it starts no more runs (None: no cap)."""
+
+    def charged(self, seconds: float) -> float:
+        """What holding the window's nodes for ``seconds`` is charged, in GPU-hours."""
+
+        return seconds / 3600 * self.nodes * self.gpus_per_node * self.charge
 
     name: str
     nodes: int
@@ -90,6 +99,7 @@ class WindowPlan:
     gpus_per_node: int = 8
     repeats: int = 3
     loss_check: bool = True
+    max_gpu_hours: float | None = None
 
     def __post_init__(self) -> None:
         if len(self.arms) < 2 or len({arm.name for arm in self.arms}) != len(self.arms):
@@ -185,29 +195,58 @@ def _arm_runner(base: Runner, arm: Arm, transport: Transport) -> Runner:
     return Runner(dataclasses.replace(base.config, envs={**base.config.envs, **arm.envs}), transport, base.home)
 
 
-def measure(runners: Mapping[str, Runner], arms: Sequence[Arm], repeats: int, out: Path) -> dict[str, Any]:
-    """The arms' throughput and peak memory, :func:`rounds` of one run each; the root's runs set the bar."""
+class _Stop(Exception):
+    """The window measures no more: its reason."""
+
+
+def _timed_out(summary: Mapping[str, Any]) -> bool:
+    return str(summary.get("error", "")).startswith(TEST_TIMEOUT_REASON)
+
+
+def measure(
+    runners: Mapping[str, Runner], arms: Sequence[Arm], plan: WindowPlan, out: Path, started: float
+) -> dict[str, Any]:
+    """The arms' throughput and peak memory, :func:`rounds` of one run each; the root's runs set the bar.
+
+    A failed run is run again once, unless it ran out its time. An arm whose run failed both times is measured no
+    more; when that arm is the root, or the window's charged GPU-hours reach :attr:`WindowPlan.max_gpu_hours`, the
+    window stops (``stopped`` says why)."""
 
     trees = {arm.name: arm.tree for arm in arms}
-    readings: dict[str, list[float | None]] = {arm.name: [None] * repeats for arm in arms}
+    readings: dict[str, list[float | None]] = {arm.name: [None] * plan.repeats for arm in arms}
     peaks: dict[str, float] = {}
     failures: dict[str, list[str]] = {}
-    for r, order in enumerate(rounds([arm.name for arm in arms], repeats)):
-        for name in order:
-            summary = perf(runners[name], trees[name], out / f"r{r + 1}-{name}", None)
-            if summary["status"] != "ok":
-                # A run's failure on a node a failed run left behind (its port still bound, its memory not yet
-                # freed) passes with the next: once.
-                failures.setdefault(name, []).append(f"{summary.get('blame')}: {summary.get('error')}")
-                time.sleep(RETRY_PAUSE)
-                summary = perf(runners[name], trees[name], out / f"r{r + 1}-{name}-again", None)
-            if summary["status"] == "ok":
-                readings[name][r] = float(summary["tokens_per_sec_per_gpu"])
-                if "peak_mem_gb" in summary:
-                    peaks[name] = max(peaks.get(name, 0.0), float(summary["peak_mem_gb"]))
-            else:
-                failures.setdefault(name, []).append(f"{summary.get('blame')}: {summary.get('error')}")
+    dropped: set[str] = set()
     root = arms[0].name
+
+    def run(name: str, r: int) -> None:
+        if plan.max_gpu_hours is not None and plan.charged(time.time() - started) >= plan.max_gpu_hours:
+            raise _Stop(f"the window reached its cap of {plan.max_gpu_hours:g} charged GPU-hours")
+        summary = perf(runners[name], trees[name], out / f"r{r + 1}-{name}", None)
+        if summary["status"] != "ok" and not _timed_out(summary):
+            # A run's failure on a node a failed run left behind (its port still bound, its memory not yet
+            # freed) passes with the next: once.
+            failures.setdefault(name, []).append(f"{summary.get('blame')}: {summary.get('error')}")
+            time.sleep(RETRY_PAUSE)
+            summary = perf(runners[name], trees[name], out / f"r{r + 1}-{name}-again", None)
+        if summary["status"] == "ok":
+            readings[name][r] = float(summary["tokens_per_sec_per_gpu"])
+            if "peak_mem_gb" in summary:
+                peaks[name] = max(peaks.get(name, 0.0), float(summary["peak_mem_gb"]))
+            return
+        failures.setdefault(name, []).append(f"{summary.get('blame')}: {summary.get('error')}")
+        dropped.add(name)
+        if name == root:
+            raise _Stop("the root failed: no arm can be compared")
+
+    stopped = None
+    try:
+        for r, order in enumerate(rounds([arm.name for arm in arms], plan.repeats)):
+            for name in order:
+                if name not in dropped:
+                    run(name, r)
+    except _Stop as stop:
+        stopped = str(stop)
     root_runs = [value for value in readings[root] if value is not None]
     bar = training_bar_pct(DispersionThreshold(tuple(root_runs))) if len(root_runs) >= 2 else None
     gains = paired_gains(readings, root)
@@ -215,6 +254,8 @@ def measure(runners: Mapping[str, Runner], arms: Sequence[Arm], repeats: int, ou
         "readings": readings,
         "peaks": peaks,
         "failures": failures,
+        "dropped": sorted(dropped),
+        "stopped": stopped,
         "bar_pct": bar,
         "gains_pct": gains,
         "verdicts": {name: verdict(gain, bar) if bar is not None else None for name, gain in gains.items()},
@@ -246,6 +287,23 @@ def loss_check(runners: Mapping[str, Runner], arms: Sequence[Arm], out: Path) ->
     return checked
 
 
+def _warm_up(runner: Runner, root: Arm, out: Path, record: dict[str, Any]) -> bool:
+    """One short run of the root, discarded; whether the window goes on. A root that fails here twice (an
+    out-of-memory, a layout the framework refuses) would fail every measured run: the window stops."""
+
+    for attempt in (1, 2):
+        try:
+            runner.run(root.tree, PERF, TrainingJob((), {"HL_ITERS": WARMUP_ITERS}), out / f"try{attempt}")
+            return True
+        except RunFailed as failed:
+            logger.warning("the window's warm-up run %s failed: %s", attempt, failed)
+            if failed.failure is not FailureClass.CANDIDATE:
+                return True
+            record["stopped"] = f"the root's warm-up failed: {failed.reason}"
+            time.sleep(RETRY_PAUSE)
+    return False
+
+
 def run_window(plan: WindowPlan, config: RunnerConfig, state: WindowState, out: Path) -> dict[str, Any]:
     """Book, check, measure and release one window (see the module docstring); returns and writes its record."""
 
@@ -272,16 +330,12 @@ def run_window(plan: WindowPlan, config: RunnerConfig, state: WindowState, out: 
         record["preflight"] = preflight(base, plan, state, out / "preflight")
         if record["preflight"]["ok"]:
             runners = {arm.name: _arm_runner(base, arm, transport) for arm in plan.arms}
-            try:
-                root = plan.arms[0]
-                runners[root.name].run(root.tree, PERF, TrainingJob((), {"HL_ITERS": WARMUP_ITERS}), out / "warmup")
-            except RunFailed as failed:
-                logger.warning("the window's warm-up run failed: %s", failed)
-            record.update(measure(runners, plan.arms, plan.repeats, out / "runs"))
-            if plan.loss_check:
-                record["loss"] = loss_check(runners, plan.arms, out / "loss")
-            root_runs = [value for value in record["readings"][plan.arms[0].name] if value is not None]
-            record["status"] = MEASURED if len(root_runs) >= 2 else NOT_MEASURED
+            if _warm_up(runners[plan.arms[0].name], plan.arms[0], out / "warmup", record):
+                record.update(measure(runners, plan.arms, plan, out / "runs", ready))
+                if plan.loss_check and not record["stopped"]:
+                    record["loss"] = loss_check(runners, plan.arms, out / "loss")
+                root_runs = [value for value in record["readings"][plan.arms[0].name] if value is not None]
+                record["status"] = MEASURED if len(root_runs) >= 2 else NOT_MEASURED
     finally:
         transport.close()
         held = (time.time() - ready) / 3600 if ready is not None else 0.0

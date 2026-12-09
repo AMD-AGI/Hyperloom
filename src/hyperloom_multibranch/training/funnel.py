@@ -65,6 +65,10 @@ CALIBRATION_FLOOR = 0.6
 WINDOW_OVERHEAD_HOURS = 0.25
 #: How much longer a run of the window's scale takes than one of the search's (more nodes start and rendezvous).
 WINDOW_RUN_FACTOR = 1.3
+#: How far past its expected cost a window may run before it starts no more runs.
+WINDOW_OVERRUN = 1.5
+#: A target window's run may take this many times its expected length before it is ended as hung.
+TARGET_RUN_TIMEOUT = 3
 
 
 def proxy_directives(target: Layout, proxy: Proxy, memory_gb: float) -> list[str]:
@@ -264,9 +268,13 @@ class _Windows:
         if (out / "window.json").is_file():
             record = json.loads((out / "window.json").read_text())
         else:
-            cost = expected_hours * plan.nodes * plan.gpus_per_node * plan.charge
+            cost = plan.charged(expected_hours * 3600)
             if self.spent + cost > self.budget:
                 return f"its expected {cost:.1f} GPU-hours exceed the budget's {self.budget:g}"
+            # A window that runs past what it was expected to cost stops: what is left of the budget, at most half
+            # again its expected cost.
+            cap = min(self.budget - self.spent, WINDOW_OVERRUN * cost)
+            plan = dataclasses.replace(plan, max_gpu_hours=cap)
             config = dataclasses.replace(config, envs={**config.envs, **self.net_envs}, root_target_gb=None)
             try:
                 record = run_window(plan, config, self.state, out)
@@ -428,12 +436,16 @@ def run_funnel(options: argparse.Namespace) -> dict[str, Any]:
             records["t2"] = booked
             _calibrate(windows, booked, promoted["predicted_target_pct"], calibration_file, options.recipe)
     if options.t3_cluster and _confirmed(records["t2"]):
-        hours = window_hours(at_depth(root, target.num_layers / search.proxy.num_layers), len(arms), 2, False)
+        deep = at_depth(root, target.num_layers / search.proxy.num_layers)
+        hours = window_hours(deep, len(arms), 2, False)
         plan = WindowPlan(
             "t3", target.nodes, options.t3_cluster, arms, options.t3_account, max(1.0, math.ceil(2 * hours)),
             charge=options.t3_charge, repeats=2, loss_check=False,
         )  # fmt: skip
-        booked = windows.book(plan, windows.scaled(layout_args(target)), hours)
+        config = windows.scaled(layout_args(target))
+        timeout = int(TARGET_RUN_TIMEOUT * WINDOW_RUN_FACTOR * deep["perf_seconds"])
+        config = dataclasses.replace(config, timeouts=dataclasses.replace(config.timeouts, perf_sec=timeout))
+        booked = windows.book(plan, config, hours)
         if isinstance(booked, str):
             report["t3_skipped"] = booked
         else:

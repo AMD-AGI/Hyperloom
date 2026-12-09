@@ -108,8 +108,8 @@ def _read(directory: Path, layout: Layout) -> Projected:
 
 
 def project_layouts(runner: Runner, tree: Path, layouts: Iterable[Layout], out: Path) -> dict[str, Projected]:
-    """Each layout's projection at its own nodes, by :func:`name_of` (a proxy's prefixed ``<nodes>n-``), from one run
-    of the bench script's ``projection`` mode. Raises :class:`RunFailed` when that run fails."""
+    """Each layout's projection at its own nodes and depth (``<nodes>n-<name>-l<layers>``), from one run of the bench
+    script's ``projection`` mode. Raises :class:`RunFailed` when that run fails."""
 
     named = {_projection_name(layout): layout for layout in layouts}
     listing = tree / PROJECTIONS_FILE
@@ -120,7 +120,7 @@ def project_layouts(runner: Runner, tree: Path, layouts: Iterable[Layout], out: 
 
 
 def _projection_name(layout: Layout) -> str:
-    return f"{layout.nodes}n-{name_of(layout)}"
+    return f"{layout.nodes}n-{name_of(layout)}-l{layout.num_layers}"
 
 
 @dataclass(frozen=True)
@@ -213,15 +213,33 @@ def at_depth(ratios: Mapping[int, float], layers: int) -> float:
     return ratios[deep] - b / deep + b / layers
 
 
-def _estimate(
-    arm: LayoutArm, peak: float | None, proxies: Mapping[str, Projected], target: Ranked | None
-) -> float | None:
-    """A layout's estimated peak at the target: its projection there plus the gap its proxy measured."""
+def gap_at(gaps: Mapping[int, float], layers: int) -> float:
+    """What a layout's measured peak exceeds its simulated one by at ``layers``, from the gaps its proxies measured:
+    the simulation leaves out memory each layer holds, so the gap is fitted as a line through the two deepest proxies
+    and read at ``layers``; one proxy's gap is taken as it is."""
 
-    simulated = proxies.get(_projection_name(arm.proxy))
-    if peak is None or not (simulated and simulated.memory_gb and target and target.memory_gb):
+    depths = sorted(gaps)
+    if len(depths) == 1:
+        return gaps[depths[0]]
+    shallow, deep = depths[-2], depths[-1]
+    per_layer = (gaps[deep] - gaps[shallow]) / (deep - shallow)
+    return gaps[deep] + per_layer * (layers - deep)
+
+
+def _estimate(
+    own: Sequence[LayoutArm], peaks: Mapping[str, float], proxies: Mapping[str, Projected], target: Ranked | None
+) -> float | None:
+    """A layout's estimated peak at the target: its projection there plus the gap its proxies measured, carried to
+    the target's depth (:func:`gap_at`)."""
+
+    if not (target and target.memory_gb):
         return None
-    return target.memory_gb + peak - simulated.memory_gb
+    gaps = {}
+    for arm in own:
+        simulated = proxies.get(_projection_name(arm.proxy))
+        if arm.arm.name in peaks and simulated and simulated.memory_gb:
+            gaps[arm.depth] = peaks[arm.arm.name] - simulated.memory_gb
+    return target.memory_gb + gap_at(gaps, target.layout.num_layers) if gaps else None
 
 
 def _measured(
@@ -233,7 +251,7 @@ def _measured(
     memory_gb: float,
 ) -> dict[str, Any]:
     """What a window measured of one layout's arms: its speed at each depth, its ratios to the recipe's there and at
-    the target's depth, its deepest proxy's peak and the estimate it gives at the target."""
+    the target's depth, its deepest proxy's peak, and its estimated peak at the target."""
 
     tokens = {arm.depth: _mean(record["readings"].get(arm.arm.name, ())) for arm in own}
     ratios = {
@@ -241,7 +259,7 @@ def _measured(
     }
     deepest = max(own, key=lambda arm: arm.depth)
     peak = (record.get("peaks") or {}).get(deepest.arm.name)
-    estimate = _estimate(deepest, peak, proxies, target)
+    estimate = _estimate(own, record.get("peaks") or {}, proxies, target)
     return {
         "name": name_of(deepest.layout),
         "tokens_per_gpu": {str(depth): value for depth, value in tokens.items()},
@@ -387,6 +405,7 @@ __all__ = [
     "Projected",
     "Ranked",
     "at_depth",
+    "gap_at",
     "candidates",
     "choose",
     "layout_of",

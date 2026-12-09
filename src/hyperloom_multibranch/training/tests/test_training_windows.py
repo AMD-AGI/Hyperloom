@@ -111,3 +111,31 @@ def test_a_run_that_fails_is_run_again_once_and_its_round_still_pairs(cluster, t
     # The root's first measured run failed; run again, its round still has every arm.
     assert record["status"] == MEASURED and all(None not in values for values in record["readings"].values())
     assert list(record["failures"]) == ["root"] and len(record["failures"]["root"]) == 1
+
+
+def _perf_runs(home: Path) -> int:
+    return _modes(home).count("perf")
+
+
+def test_a_root_that_fails_its_warm_up_stops_the_window_before_any_measured_run(cluster, tmp_path):
+    arms = (Arm("root", cluster["root"], {"FAKE_PERF_FAIL": "oom"}), Arm("kept", cluster["kept"]))
+    plan = WindowPlan(name="w", nodes=2, cluster="cluster-b", arms=arms)
+    record = run_window(plan, cluster["config"], cluster["state"], tmp_path / "w6")
+    assert record["status"] == NOT_MEASURED and record["stopped"].startswith("the root's warm-up failed")
+    assert _perf_runs(cluster["home"]) == 2 and "readings" not in record
+
+
+def test_an_arm_that_fails_twice_is_measured_no_more_and_the_window_goes_on(cluster, tmp_path):
+    arms = (Arm("root", cluster["root"]), Arm("kept", cluster["kept"], {"FAKE_PERF_FAIL": "oom"}))
+    plan = WindowPlan(name="w", nodes=2, cluster="cluster-b", arms=arms, loss_check=False)
+    record = run_window(plan, cluster["config"], cluster["state"], tmp_path / "w7")
+    # The warm-up, the root's three runs, and the kept arm's failed run and its one retry.
+    assert record["dropped"] == ["kept"] and _perf_runs(cluster["home"]) == 1 + 3 + 2
+    assert record["status"] == MEASURED and record["verdicts"] == {"kept": None}
+
+
+def test_a_window_past_its_cap_starts_no_more_runs(cluster, tmp_path):
+    plan = WindowPlan(name="w", nodes=2, cluster="cluster-b", arms=_plan(cluster).arms, max_gpu_hours=0.0)
+    record = run_window(plan, cluster["config"], cluster["state"], tmp_path / "w8")
+    assert record["stopped"] == "the window reached its cap of 0 charged GPU-hours"
+    assert record["status"] == NOT_MEASURED and _perf_runs(cluster["home"]) == 1

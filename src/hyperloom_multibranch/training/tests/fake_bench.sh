@@ -58,6 +58,9 @@ PY
     echo "$*" > "$RGPU_OUT/memory-args.txt"
     echo '{"completed": true}' > "$RGPU_OUT/result.json"; exit 0 ;;
 esac
+if [ "$HL_MODE" = perf ] && [ "${FAKE_PERF_FAIL:-}" = oom ]; then
+  echo "torch.OutOfMemoryError: HIP error: out of memory" >> "$RGPU_OUT/train.log"; exit 1
+fi
 if [ -n "${FAKE_FAIL_ONCE:-}" ] && [ "$HL_MODE" = perf ] && [ -z "${HL_ITERS:-}" ] && [ ! -e "$FAKE_FAIL_ONCE" ]; then
   touch "$FAKE_FAIL_ONCE"; echo "EADDRINUSE: address already in use" >> "$RGPU_OUT/train.log"; exit 1
 fi

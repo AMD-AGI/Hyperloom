@@ -15,6 +15,7 @@ import pytest
 from hyperloom_multibranch.training.layouts import (
     LayoutSearch,
     at_depth,
+    gap_at,
     LayoutSpace,
     Projected,
     candidates,
@@ -88,10 +89,16 @@ def test_a_pipeline_s_ratio_is_carried_to_the_target_s_depth():
     assert at_depth({12: 1.0, 24: 1.0}, 94) == pytest.approx(1.0)
 
 
+def test_a_memory_gap_that_grows_with_depth_is_carried_to_the_target_s():
+    # 20 GB over the simulation at 12 layers and 45 at 24: about 2 GB a layer the simulation leaves out.
+    assert gap_at({12: 20.0, 24: 45.0}, 94) == pytest.approx(190.8, abs=0.1)
+    assert gap_at({24: 30.0}, 94) == 30.0
+
+
 def test_the_fastest_layout_at_the_target_s_depth_that_fits_is_chosen_else_the_best_projected(tmp_path):
     ranked = _ranked()
     arms = window_arms(ranked, RECIPE, 2, (12, 24), tmp_path, best=2)
-    proxies = {f"2n-{name_of(arm.proxy)}": Projected(arm.proxy, 100.0, 1.0) for arm in arms}
+    proxies = {f"2n-{name_of(arm.proxy)}-l{arm.depth}": Projected(arm.proxy, 100.0, 1.0) for arm in arms}
     readings = {
         "tp1-pp1-ep8-cp1-mb1@12": [17000.0, 17000.0], "tp1-pp1-ep8-cp1-mb1@24": [16000.0, 16000.0],
         "tp1-pp2-ep8-cp1-mb1@12": [14450.0, 14450.0], "tp1-pp2-ep8-cp1-mb1@24": [14720.0, None],
@@ -132,7 +139,7 @@ def test_a_search_projects_on_one_node_measures_on_the_window_s_and_records_its_
             for depth in (12, 24)
         ]
     )
-    warmup = json.loads((tmp_path / "t0" / "t0-layouts" / "warmup" / "perf" / "result.json").read_text())
+    warmup = json.loads((tmp_path / "t0" / "t0-layouts" / "warmup" / "try1" / "perf" / "result.json").read_text())
     assert warmup["scale"] == plan.arms[0].envs["HL_SCALE_ARGS"]
     # The fake's pipelined proxy runs 1000 tokens/s/GPU faster and fits: it is chosen.
     assert record["chosen"] == "tp1-pp2-ep8-cp1-mb1" and record["window"]["status"] == "measured"
