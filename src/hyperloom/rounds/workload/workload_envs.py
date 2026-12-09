@@ -75,6 +75,7 @@ from inference_suite.argv import compact_json_server_args, remove_server_args
 from inference_suite import read_prompts
 from hyperloom.inference_optimizer import framework_registry
 from hyperloom.inference_optimizer.framework_registry import server_args_env_name
+from hyperloom.inference_optimizer.pinned_change import ServerPins
 from hyperloom.orchestrator.state.base_launch import ServerBase, session_cards, session_server_base
 from hyperloom.rounds.failure_evidence import YAML_BUILD_ERROR
 from hyperloom.orchestrator.state.shared_state import SharedState
@@ -863,6 +864,11 @@ class WorkloadShape:
             state.profile_osl,
             state.benchmark_mode,
         )
+
+
+def session_server_pins(session: Path) -> ServerPins:
+    """The server flags the session at ``session`` pinned, which every round of it holds."""
+    return SharedState.load_or_init(session).server_pins
 
 
 @dataclass(frozen=True)

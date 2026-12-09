@@ -22,7 +22,6 @@ from typing import Any
 
 from hyperloom_common.coerce import optional_positive_int, to_str_list
 from hyperloom.common.outside_facts import ENV_MAX_MODEL_LEN
-from hyperloom.common.session_files import PINNED_SERVER_ARGS_ENV, PINNED_UNSET_SERVER_ARGS_ENV
 from inference_suite.argv import (
     PinBreak,
     canonical_flag_name,
@@ -46,8 +45,8 @@ class ServerPins:
     """The server flags a session pins: ``served`` is the pinned argv, each flag the operator's launch sets with the
     operator's values; ``unset`` holds the long flags it does not set, which no launch of the session may set.
 
-    A session records them, and a run exports them to its rounds, as two texts: the pinned argv, and the unset flags
-    separated by spaces.
+    A session records them in its state, which its rounds read them from, as two texts: the pinned argv, and the unset
+    flags separated by spaces.
     """
 
     served: tuple[str, ...] = ()
@@ -57,11 +56,6 @@ class ServerPins:
     def read(cls, served: str, unset: str) -> ServerPins:
         return cls(tuple(shlex.split(served)), tuple(unset.split()))
 
-    @classmethod
-    def exported(cls) -> ServerPins:
-        """The pins this process's rounds hold, as :meth:`export` left them."""
-        return cls.read(os.environ.get(PINNED_SERVER_ARGS_ENV, ""), os.environ.get(PINNED_UNSET_SERVER_ARGS_ENV, ""))
-
     @property
     def served_text(self) -> str:
         return shlex.join(self.served)
@@ -69,14 +63,6 @@ class ServerPins:
     @property
     def unset_text(self) -> str:
         return " ".join(self.unset)
-
-    def export(self) -> None:
-        """Hand the pins to every round this process composes, clearing what an earlier leg or the shell left."""
-        for name, text in ((PINNED_SERVER_ARGS_ENV, self.served_text), (PINNED_UNSET_SERVER_ARGS_ENV, self.unset_text)):
-            if text:
-                os.environ[name] = text
-            else:
-                os.environ.pop(name, None)
 
     def __bool__(self) -> bool:
         return bool(self.served or self.unset)

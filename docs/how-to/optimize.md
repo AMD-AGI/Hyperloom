@@ -272,7 +272,8 @@ pins a flag that launch sets (below), so the script has nothing to add for one.
 Pins govern only the servers a Hyperloom round starts. They do not reach:
 
 - servers a GPU specialist starts on its own cards, its `rebench` helper
-  included: the specialist's environment does not carry the pins;
+  included: the specialist's environment does not name the session, whose
+  state the pins are read from;
 - the servers GEAK's own search starts: they run GEAK's flags, not yours, so
   GEAK can arrive at a change at another value of a pinned flag. The rebench
   round that decides its promotion holds the pins, as above;

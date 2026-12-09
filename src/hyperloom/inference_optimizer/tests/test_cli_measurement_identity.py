@@ -81,6 +81,15 @@ def test_a_reset_session_keeps_the_prompt_dataset_it_recorded(tmp_path, monkeypa
     assert SharedState.load_or_init(tmp_path).prompt_dataset == "/data/prompts.jsonl"
 
 
+def test_a_reset_session_keeps_the_server_pins_its_rounds_hold(tmp_path):
+    pinned = SharedState(
+        framework="vllm", operator_pinned_args="--max-model-len 8192", operator_pinned_unset="--max-num-seqs"
+    )
+    pinned.save(tmp_path)
+    _reset_state_file(tmp_path, pinned)
+    assert SharedState.load_or_init(tmp_path).server_pins == pinned.server_pins
+
+
 def test_a_reset_session_keeps_the_workload_its_rounds_render(tmp_path):
     from hyperloom.rounds.workload.workload_envs import WorkloadShape
 

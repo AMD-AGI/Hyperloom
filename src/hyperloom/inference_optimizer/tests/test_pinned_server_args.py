@@ -7,12 +7,10 @@ a resume does."""
 from __future__ import annotations
 
 import argparse
-import os
 from dataclasses import replace
 
 import pytest
 
-from hyperloom.common.session_files import PINNED_SERVER_ARGS_ENV, PINNED_UNSET_SERVER_ARGS_ENV
 from hyperloom.inference_optimizer.cli.pinned_server_args import (
     PinError,
     PinSources,
@@ -209,30 +207,19 @@ def test_a_framework_without_a_server_has_nothing_to_pin():
         resolve_pins(("max-model-len",), _sources("xdit"))
 
 
-def test_a_leg_that_pins_exports_and_returns_the_operators_values(monkeypatch):
-    monkeypatch.setenv(PINNED_SERVER_ARGS_ENV, "")
-
+def test_a_leg_that_pins_returns_the_operators_values():
     pins = settle_pins(("max-model-len",), _sources(max_model_len=131072), recorded=_served("--max-model-len 4096"))
 
     assert pins == _served("--max-model-len 131072")
-    assert os.environ[PINNED_SERVER_ARGS_ENV] == "--max-model-len 131072"
 
 
-def test_a_resume_that_does_not_pin_keeps_the_recorded_pins(monkeypatch):
-    monkeypatch.setenv(PINNED_SERVER_ARGS_ENV, "")
-
+def test_a_resume_that_does_not_pin_keeps_the_recorded_pins():
     recorded = ServerPins(("--max-num-seqs", "128"), ("--enforce-eager",))
 
-    pins = settle_pins(None, _sources(server_args="--max-num-seqs 128"), recorded=recorded)
-
-    assert pins == recorded
-    assert (os.environ[PINNED_SERVER_ARGS_ENV], os.environ[PINNED_UNSET_SERVER_ARGS_ENV]) == (
-        "--max-num-seqs 128",
-        "--enforce-eager",
-    )
+    assert settle_pins(None, _sources(server_args="--max-num-seqs 128"), recorded=recorded) == recorded
 
 
-def test_a_resume_whose_server_args_change_a_pinned_flag_is_refused_until_it_pins_again(monkeypatch, capsys):
+def test_a_resume_whose_server_args_change_a_pinned_flag_is_refused_until_it_pins_again(capsys):
     with pytest.raises(SystemExit) as exit_:
         settle_pins(None, _sources(server_args="--max-num-seqs 64"), recorded=_served("--max-num-seqs 128"))
     assert exit_.value.code == 2
@@ -249,27 +236,14 @@ def test_a_resume_whose_server_args_set_a_flag_pinned_unset_is_refused_until_it_
     )
 
 
-def test_an_unpinned_leg_clears_pins_a_shell_carried_over(monkeypatch):
-    monkeypatch.setenv(PINNED_SERVER_ARGS_ENV, "--max-model-len 4096")
-    monkeypatch.setenv(PINNED_UNSET_SERVER_ARGS_ENV, "--max-num-seqs")
-
-    assert settle_pins(None, _sources()) == ServerPins()
-    assert PINNED_SERVER_ARGS_ENV not in os.environ
-    assert PINNED_UNSET_SERVER_ARGS_ENV not in os.environ
-
-
-def test_pinning_a_flag_the_operator_did_not_set_exports_it_unset_and_names_it_at_start(monkeypatch, capsys):
-    monkeypatch.setenv(PINNED_SERVER_ARGS_ENV, "--max-model-len 4096")
-
+def test_pinning_a_flag_the_operator_did_not_set_pins_it_unset_and_names_it_at_start(capsys):
     pins = settle_pins(("max-num-seqs",), _sources())
 
     assert pins == ServerPins((), ("--max-num-seqs",))
-    assert os.environ[PINNED_UNSET_SERVER_ARGS_ENV] == "--max-num-seqs"
-    assert PINNED_SERVER_ARGS_ENV not in os.environ
     assert capsys.readouterr().out == "  pinned unset       : --max-num-seqs\n"
 
 
-def test_pinning_a_flag_the_run_sets_on_every_round_unset_ends_the_run(monkeypatch, capsys):
+def test_pinning_a_flag_the_run_sets_on_every_round_unset_ends_the_run(capsys):
     with pytest.raises(SystemExit) as exit_:
         settle_pins(("max-model-len",), _sources())
     assert exit_.value.code == 2
@@ -329,9 +303,8 @@ _STACK_LOWERING_THE_CONTEXT = [
     ("names", "recorded"), [(("max-model-len",), ""), (None, "--max-model-len 131072")], ids=["new-pin", "recorded"]
 )
 def test_a_resume_whose_kept_step_sets_a_pinned_flag_otherwise_ends_the_run_naming_the_step(
-    tmp_path, monkeypatch, capsys, names, recorded
+    tmp_path, capsys, names, recorded
 ):
-    monkeypatch.setenv(PINNED_SERVER_ARGS_ENV, "")
     with pytest.raises(SystemExit) as exit_:
         _resume(tmp_path, _STACK_LOWERING_THE_CONTEXT, names=names, recorded=recorded)
     assert exit_.value.code == 2
@@ -349,10 +322,7 @@ def test_a_resume_whose_kept_step_sets_a_pinned_flag_otherwise_ends_the_run_nami
     ],
     ids=["removes", "max-model-len-env"],
 )
-def test_a_resume_whose_kept_step_removes_a_pin_or_sets_its_env_ends_the_run(
-    tmp_path, monkeypatch, capsys, step, change
-):
-    monkeypatch.setenv(PINNED_SERVER_ARGS_ENV, "")
+def test_a_resume_whose_kept_step_removes_a_pin_or_sets_its_env_ends_the_run(tmp_path, capsys, step, change):
     with pytest.raises(SystemExit) as exit_:
         _resume(tmp_path, [step], recorded="--max-model-len 131072")
     assert exit_.value.code == 2
@@ -360,10 +330,9 @@ def test_a_resume_whose_kept_step_removes_a_pin_or_sets_its_env_ends_the_run(
 
 
 @pytest.mark.parametrize("removed", [[], ["--max-model-len"]], ids=["delta", "removed-and-restated"])
-def test_an_explore_keep_marked_replace_whose_launch_restates_the_pin_resumes(tmp_path, monkeypatch, removed):
+def test_an_explore_keep_marked_replace_whose_launch_restates_the_pin_resumes(tmp_path, removed):
     """Explore persists an ordinary KEEP as ``args_mode=replace`` with the args it launched, inherited ones included,
     while its candidate args stay the variant's delta; a removal those args restate removed nothing from them."""
-    monkeypatch.setenv(PINNED_SERVER_ARGS_ENV, "")
     step = _kept(
         "mns-512",
         candidate_extra_server_args="--max-num-seqs 512",
@@ -383,7 +352,6 @@ def test_a_replaced_launch_naming_no_context_flag_keeps_the_pin_only_at_the_sess
 ):
     """vLLM's launcher passes ``--max-model-len $MAX_MODEL_LEN`` to argv naming no context flag, so a replace keep
     that drops the flag serves the session's context length."""
-    monkeypatch.setenv(PINNED_SERVER_ARGS_ENV, "")
     monkeypatch.delenv("MAX_MODEL_LEN", raising=False)
     step = _kept("mns-512", extra_server_args="--max-num-seqs 512", args_mode="replace")
     state = {} if session_context is None else {"max_model_len": int(session_context)}
@@ -397,10 +365,9 @@ def test_a_replaced_launch_naming_no_context_flag_keeps_the_pin_only_at_the_sess
     assert "kept step 1 of 1 (explore 'mns-512') breaks a pinned server flag" in capsys.readouterr().err
 
 
-def test_a_replace_keep_that_drops_a_pin_ends_the_run(tmp_path, monkeypatch, capsys):
+def test_a_replace_keep_that_drops_a_pin_ends_the_run(tmp_path, capsys):
     """An explore variant of its own ``args_mode=replace`` launches only its argv, so a pin it does not restate is
     dropped though its candidate args never name the flag."""
-    monkeypatch.setenv(PINNED_SERVER_ARGS_ENV, "")
     step = _kept(
         "replace-mns",
         candidate_extra_server_args="--max-num-seqs 512",
@@ -419,10 +386,7 @@ def test_a_replace_keep_that_drops_a_pin_ends_the_run(tmp_path, monkeypatch, cap
     [("--context-length 131072 --max-num-seqs 512", True), ("--max-num-seqs 512", False)],
     ids=["restates", "drops"],
 )
-def test_a_keep_that_sets_the_args_carrier_is_read_as_the_launch_it_replaces(
-    tmp_path, monkeypatch, capsys, carried, kept
-):
-    monkeypatch.setenv(PINNED_SERVER_ARGS_ENV, "")
+def test_a_keep_that_sets_the_args_carrier_is_read_as_the_launch_it_replaces(tmp_path, capsys, carried, kept):
     step = _kept("carrier", candidate_extra_envs={"EXTRA_SGLANG_ARGS": carried})
     resume = {"recorded": "--context-length 131072", "framework": "sglang"}
     launch = _OperatorLaunchShape("--context-length 131072", {})
@@ -434,13 +398,11 @@ def test_a_keep_that_sets_the_args_carrier_is_read_as_the_launch_it_replaces(
     assert "as the change sets EXTRA_SGLANG_ARGS" in capsys.readouterr().err
 
 
-def test_an_unpinned_resume_keeps_a_stack_that_touches_the_flag(tmp_path, monkeypatch):
-    monkeypatch.setenv(PINNED_SERVER_ARGS_ENV, "")
+def test_an_unpinned_resume_keeps_a_stack_that_touches_the_flag(tmp_path):
     assert _resume(tmp_path, _STACK_LOWERING_THE_CONTEXT) == ServerPins()
 
 
-def test_a_resume_that_keeps_a_flag_pinned_unset_keeps_a_stack_that_leaves_it_unset(tmp_path, monkeypatch):
-    monkeypatch.setenv(PINNED_SERVER_ARGS_ENV, "")
+def test_a_resume_that_keeps_a_flag_pinned_unset_keeps_a_stack_that_leaves_it_unset(tmp_path):
     stack = [_kept("drop-mns", recipe_delta={"remove_args": ["--max-num-seqs"]})]
 
     assert _resume(tmp_path, stack, operator_pinned_unset="--max-num-seqs") == ServerPins((), ("--max-num-seqs",))
@@ -449,10 +411,7 @@ def test_a_resume_that_keeps_a_flag_pinned_unset_keeps_a_stack_that_leaves_it_un
 @pytest.mark.parametrize(
     ("names", "unset"), [(("max-num-seqs",), ""), (None, "--max-num-seqs")], ids=["new-pin", "recorded"]
 )
-def test_a_resume_whose_kept_step_sets_a_flag_pinned_unset_ends_the_run_naming_the_step(
-    tmp_path, monkeypatch, capsys, names, unset
-):
-    monkeypatch.setenv(PINNED_SERVER_ARGS_ENV, "")
+def test_a_resume_whose_kept_step_sets_a_flag_pinned_unset_ends_the_run_naming_the_step(tmp_path, capsys, names, unset):
     stack = [_kept("mns-64", candidate_extra_server_args="--max-num-seqs 64")]
     with pytest.raises(SystemExit) as exit_:
         _resume(tmp_path, stack, names=names, operator_pinned_unset=unset)
@@ -488,11 +447,10 @@ _MEASURED_BREAKS = (
     ids=["valued", "unset"],
 )
 def test_a_resume_pinning_a_flag_its_current_best_was_measured_otherwise_with_ends_the_run(
-    tmp_path, monkeypatch, capsys, server_args, broken
+    tmp_path, capsys, server_args, broken
 ):
     """Every round is compared to the current best and ``current_setting.sh`` replays its launch, which was never
     measured under the pin."""
-    monkeypatch.setenv(PINNED_SERVER_ARGS_ENV, "")
     launch = _OperatorLaunchShape(server_args, {})
     with pytest.raises(SystemExit) as exit_:
         _resume(tmp_path, [], names=("max-num-seqs",), launch=launch, current_best=_MEASURED_AT_64)
@@ -500,9 +458,8 @@ def test_a_resume_pinning_a_flag_its_current_best_was_measured_otherwise_with_en
     assert f"{_MEASURED_BREAKS}{broken}. Every round is compared to it" in capsys.readouterr().err
 
 
-def test_a_resume_pinning_the_values_its_current_best_was_measured_with_keeps_them(tmp_path, monkeypatch):
+def test_a_resume_pinning_the_values_its_current_best_was_measured_with_keeps_them(tmp_path):
     """The launcher passed the measured round its context from ``MAX_MODEL_LEN``, as its args named none."""
-    monkeypatch.setenv(PINNED_SERVER_ARGS_ENV, "")
     launch = _OperatorLaunchShape("--max-model-len 131072 --max-num-seqs 64", {})
 
     pins = _resume(tmp_path, [], names=("max-model-len", "max-num-seqs"), launch=launch, current_best=_MEASURED_AT_64)
@@ -513,7 +470,6 @@ def test_a_resume_pinning_the_values_its_current_best_was_measured_with_keeps_th
 def test_a_current_best_naming_the_pinned_context_keeps_it_whatever_max_model_len_it_ran_with(tmp_path, monkeypatch):
     """vLLM's launcher passes ``MAX_MODEL_LEN`` only to argv naming no context flag, so the derived one never reached
     the server."""
-    monkeypatch.setenv(PINNED_SERVER_ARGS_ENV, "")
     monkeypatch.delenv("MAX_MODEL_LEN", raising=False)
     measured = _measured("--max-model-len 8192 --max-num-seqs 64", {"MAX_MODEL_LEN": "3072"})
     launch = _OperatorLaunchShape("--max-model-len 8192", {})
@@ -526,7 +482,6 @@ def test_a_current_best_naming_the_pinned_context_keeps_it_whatever_max_model_le
 
 
 def test_a_current_best_given_another_context_by_max_model_len_ends_the_run(tmp_path, monkeypatch, capsys):
-    monkeypatch.setenv(PINNED_SERVER_ARGS_ENV, "")
     monkeypatch.delenv("MAX_MODEL_LEN", raising=False)
     measured = _measured("--max-num-seqs 64", {"MAX_MODEL_LEN": "3072"})
 
@@ -545,9 +500,8 @@ def test_a_current_best_given_another_context_by_max_model_len_ends_the_run(tmp_
     )
 
 
-def test_a_resume_reads_no_agentx_current_best_whose_evidence_does_not_carry_its_launch(tmp_path, monkeypatch):
+def test_a_resume_reads_no_agentx_current_best_whose_evidence_does_not_carry_its_launch(tmp_path):
     """An AgentX round keeps its launch in the point's AgentX overrides, not in the args its evidence records."""
-    monkeypatch.setenv(PINNED_SERVER_ARGS_ENV, "")
     launch = _OperatorLaunchShape("--max-model-len 131072 --max-num-seqs 128", {})
     measured = _measured("", {"MAX_MODEL_LEN": "131072"}, agentx=True)
 
@@ -556,8 +510,7 @@ def test_a_resume_reads_no_agentx_current_best_whose_evidence_does_not_carry_its
     assert pins == _served("--max-num-seqs 128")
 
 
-def test_a_current_best_whose_args_start_with_a_value_ends_the_run(tmp_path, monkeypatch, capsys):
-    monkeypatch.setenv(PINNED_SERVER_ARGS_ENV, "")
+def test_a_current_best_whose_args_start_with_a_value_ends_the_run(tmp_path, capsys):
     measured = _measured("8 --max-model-len 131072", {"MAX_MODEL_LEN": "131072"})
 
     with pytest.raises(SystemExit) as exit_:
@@ -588,8 +541,7 @@ def _off_pin_base(session_dir) -> str:
     return base.digest()
 
 
-def test_an_unpinned_resume_leaves_the_frozen_base_to_its_rounds(tmp_path, monkeypatch):
-    monkeypatch.setenv(PINNED_SERVER_ARGS_ENV, "")
+def test_an_unpinned_resume_leaves_the_frozen_base_to_its_rounds(tmp_path):
 
     assert _resume(tmp_path, [], base_launch_digest=_off_pin_base(tmp_path)) == ServerPins()
 
@@ -598,9 +550,8 @@ def test_an_unpinned_resume_leaves_the_frozen_base_to_its_rounds(tmp_path, monke
     ("names", "recorded"), [(("max-model-len",), ""), (None, "--max-model-len 131072")], ids=["new-pin", "recorded"]
 )
 def test_a_pinned_resume_whose_frozen_base_is_off_its_record_ends_the_run_releasing_the_session(
-    tmp_path, monkeypatch, capsys, names, recorded
+    tmp_path, capsys, names, recorded
 ):
-    monkeypatch.setenv(PINNED_SERVER_ARGS_ENV, "")
     lock = _Lock()
     with pytest.raises(SystemExit) as exit_:
         _resume(tmp_path, [], names=names, recorded=recorded, lock=lock, base_launch_digest=_off_pin_base(tmp_path))
@@ -616,7 +567,6 @@ _NO_CONTEXT_ARGS = _OperatorLaunchShape("--gpu-memory-utilization 0.9", {})
 
 def test_a_resume_repinning_the_context_its_session_pinned_from_max_model_len_keeps_it(tmp_path, monkeypatch):
     """The session pinned an explicit $MAX_MODEL_LEN, which the resume re-exports from the recorded value."""
-    monkeypatch.setenv(PINNED_SERVER_ARGS_ENV, "")
     monkeypatch.setenv("MAX_MODEL_LEN", "8192")
 
     pins = _resume(
@@ -631,9 +581,8 @@ def test_a_resume_repinning_the_context_its_session_pinned_from_max_model_len_ke
     assert pins == _served("--max-model-len 8192")
 
 
-def test_a_resume_pins_the_context_an_extra_env_pin_gives_it(tmp_path, monkeypatch):
+def test_a_resume_pins_the_context_an_extra_env_pin_gives_it(tmp_path):
     """A resume can only restate the session's context, so the pin holds the recorded value."""
-    monkeypatch.setenv(PINNED_SERVER_ARGS_ENV, "")
     launch = _OperatorLaunchShape("--gpu-memory-utilization 0.9", {"MAX_MODEL_LEN": "8192"})
 
     pins = _resume(tmp_path, [], names=("max-model-len",), launch=launch, max_model_len=8192)
@@ -642,7 +591,6 @@ def test_a_resume_pins_the_context_an_extra_env_pin_gives_it(tmp_path, monkeypat
 
 
 def test_a_resume_cannot_pin_a_context_the_run_derived(tmp_path, monkeypatch, capsys):
-    monkeypatch.setenv(PINNED_SERVER_ARGS_ENV, "")
     monkeypatch.setenv("MAX_MODEL_LEN", "6144")
     with pytest.raises(SystemExit) as exit_:
         _resume(tmp_path, [], names=("max-model-len",), launch=_NO_CONTEXT_ARGS, max_model_len=6144)
@@ -650,8 +598,7 @@ def test_a_resume_cannot_pin_a_context_the_run_derived(tmp_path, monkeypatch, ca
     assert "cannot pin --max-model-len unset: the run adds it to every round" in capsys.readouterr().err
 
 
-def test_a_resume_whose_server_args_no_longer_set_a_pinned_flag_ends_the_run(tmp_path, monkeypatch, capsys):
-    monkeypatch.setenv(PINNED_SERVER_ARGS_ENV, "")
+def test_a_resume_whose_server_args_no_longer_set_a_pinned_flag_ends_the_run(tmp_path, capsys):
     with pytest.raises(SystemExit) as exit_:
         _resume(tmp_path, [], recorded="--max-num-seqs 256", launch=_NO_CONTEXT_ARGS)
     assert exit_.value.code == 2
@@ -659,7 +606,6 @@ def test_a_resume_whose_server_args_no_longer_set_a_pinned_flag_ends_the_run(tmp
 
 
 def test_a_resume_whose_pinned_context_is_served_from_max_model_len_keeps_it(tmp_path, monkeypatch):
-    monkeypatch.setenv(PINNED_SERVER_ARGS_ENV, "")
     monkeypatch.setenv("MAX_MODEL_LEN", "8192")
 
     pins = _resume(tmp_path, [], recorded="--max-model-len 8192", launch=_NO_CONTEXT_ARGS, max_model_len=8192)
@@ -667,8 +613,7 @@ def test_a_resume_whose_pinned_context_is_served_from_max_model_len_keeps_it(tmp
     assert pins == _served("--max-model-len 8192")
 
 
-def test_a_resume_whose_pinned_flag_is_served_by_the_reference_script_keeps_it(tmp_path, monkeypatch):
-    monkeypatch.setenv(PINNED_SERVER_ARGS_ENV, "")
+def test_a_resume_whose_pinned_flag_is_served_by_the_reference_script_keeps_it(tmp_path):
     script = replace(_reference_script_base(), args=("--chunked-prefill-size", "4096"))
     script = replace(script, client=replace(script.client, commit=INFERENCEX_CLIENT_COMMIT))
     write_base_launch(tmp_path, script)

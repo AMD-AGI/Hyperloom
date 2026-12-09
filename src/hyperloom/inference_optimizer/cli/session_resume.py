@@ -205,12 +205,11 @@ def _settle_resumed_pins(
     """This leg's pinned server flags, read against its server args, the context it launches with and the session's
     frozen base, which no step the session kept may break.
 
-    A leg with no pins (none passed, none recorded) does nothing more than clear a pin a shell carried over: the base
-    is read, and held to the session's record, only for pins. A base that no longer matches that record ends the run
-    with exit code 2, the session lock released.
+    The base is read, and held to the session's record, only for pins (passed or recorded). A base that no longer
+    matches that record ends the run with exit code 2, the session lock released.
     """
     names = getattr(args, "pin_server_args", None)
-    recorded = ServerPins.read(state.operator_pinned_args, state.operator_pinned_unset)
+    recorded = state.server_pins
     base = None
     if names is not None or recorded:
         try:

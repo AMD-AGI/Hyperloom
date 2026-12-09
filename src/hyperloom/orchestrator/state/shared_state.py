@@ -36,6 +36,7 @@ from hyperloom_common.timeutil import now_iso
 from hyperloom_common.jsonio import read_json_strict
 from hyperloom.inference_optimizer.grading import resolved_grading
 from hyperloom.inference_optimizer.grid_server_args import strip_benchmark_harness_flags
+from hyperloom.inference_optimizer.pinned_change import ServerPins
 
 from ._shared_state.budget import _BudgetStateMixin
 from ._shared_state.enablement_round import EnablementRound
@@ -689,6 +690,11 @@ class SharedState(
             filtered["enablement"] = EnablementRound.from_dict(filtered["enablement"])
 
         return cls(**filtered)
+
+    @property
+    def server_pins(self) -> ServerPins:
+        """The server flags ``--pin-server-args`` pinned, which every round of the session holds."""
+        return ServerPins.read(self.operator_pinned_args, self.operator_pinned_unset)
 
     @property
     def current_best_launch_args(self) -> str | None:

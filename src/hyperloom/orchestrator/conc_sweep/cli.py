@@ -8,7 +8,6 @@ it: the points already measured stay in the report, which then reads ``cancelled
 process's current one, which every round resolves its frozen base from. Run on its own, it publishes the card the
 session archived, which the rounds and the roofline ceiling read, and exports the framework the session recorded,
 which the rounds serve.
-The command carries the session's recorded server-flag pins into its rounds, as ``optimize`` does.
 """
 
 from __future__ import annotations
@@ -29,7 +28,6 @@ from hyperloom_common import gpu_card
 from hyperloom_common.gpu_card import GpuCard
 from hyperloom.inference_optimizer.cli.session_setup import read_session_card
 from hyperloom.inference_optimizer.framework_registry import SESSION_FRAMEWORK_ENV
-from hyperloom.inference_optimizer.pinned_change import ServerPins
 from hyperloom.inference_optimizer.session.lock import SessionAlreadyRunning, SessionLock
 from hyperloom.inference_optimizer.session.manifest import load_manifest
 from hyperloom.inference_optimizer.session.paths import ENV_CURRENT_SESSION_DIR
@@ -97,9 +95,6 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     _publish_session_card(args.session_dir)
     _export_session_framework(args.session_dir)
-    # This process never ran ``optimize``, so the pins its rounds check come from the session's record, not the shell.
-    state = SharedState.load_or_init(args.session_dir)
-    ServerPins.read(state.operator_pinned_args, state.operator_pinned_unset).export()
     try:
         payload = asyncio.run(sweep_session(args.session_dir, concs=args.concs))
     except SessionAlreadyRunning as exc:

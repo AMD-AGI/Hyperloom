@@ -15,8 +15,9 @@ choosing it, unless no round could leave it unset: a flag every round launches w
 (:func:`~hyperloom.inference_optimizer.grid_server_args.flags_every_round_sets`), a key of a flag's JSON object, a
 flag the operator's launch sets under another name, and one the session's base sets under any name. A flag the run
 adds only for some models or only to a profiled round is not checked here: each round it adds it to is refused. The
-pins leave as :class:`~hyperloom.inference_optimizer.pinned_change.ServerPins`, exported to the rounds and recorded in
-``state.operator_pinned_args`` and ``state.operator_pinned_unset``; inference_suite refuses a round whose composed
+pins leave as :class:`~hyperloom.inference_optimizer.pinned_change.ServerPins`, recorded in
+``state.operator_pinned_args`` and ``state.operator_pinned_unset``, which every round of the session reads them from;
+inference_suite refuses a round whose composed
 launch serves them otherwise (``pinned_arg_changed``), so a resume whose session kept a step, or measured its current
 best with a launch, that breaks one of its pins is refused before anything is measured.
 """
@@ -163,7 +164,7 @@ def recorded_context_pin(pins: str, framework: str) -> int | None:
 
 
 def settle_pins(names: Sequence[str] | None, sources: PinSources, *, recorded: ServerPins = ServerPins()) -> ServerPins:
-    """This leg's pins, exported to the rounds it composes.
+    """This leg's pins, which the caller records in the session's state for its rounds.
 
     A leg that passes ``--pin-server-args`` (``names``) pins anew against ``sources``; one that does not keeps the
     session's ``recorded`` pins, which its own launch may not break. Every refusal ends the run with exit code 2
@@ -176,7 +177,6 @@ def settle_pins(names: Sequence[str] | None, sources: PinSources, *, recorded: S
         _refuse(f"--pin-server-args: {exc}")
     if conflicts:
         _refuse(f"{'; '.join(conflicts)}. Pass --pin-server-args again to pin this leg's values.")
-    pins.export()
     if pins.served:
         print(f"  pinned server args : {pins.served_text}")
     if pins.unset:

@@ -48,6 +48,7 @@ from inference_suite.contracts import (
 from ..cancel_channel import cancel_scope_listener
 from ..accuracy_gate import ACCURACY_DIR
 from ..workload.agentx_checkpoint import AgentxCheckpoint, SuiteRoundCheckpoint
+from ..workload.workload_envs import session_server_pins
 from ..benchmark_interpreter import resolve_probe_python
 from ..failed_step import failed_step_error_class
 from ..gpu.gpu_pin import session_cards_mask
@@ -108,6 +109,7 @@ class SuiteRoute:
     """What every inference_suite round of one attempt runs on; ``manifest_sha256`` is ``None`` when nothing is staged.
 
     ``server_url`` is the server the attempt's rounds measure without starting it, ``None`` when they serve locally.
+    ``pins`` are the server flags the session pinned, which every round holds.
     """
 
     base: BaseLaunch
@@ -115,6 +117,7 @@ class SuiteRoute:
     tool_cache: Path
     manifest_sha256: str | None
     framework_python: str
+    pins: ServerPins
     server_url: str | None = None
 
 
@@ -219,6 +222,7 @@ def session_route(session_dir: Path) -> SuiteRoute | None:
         tool_cache=tool_cache,
         manifest_sha256=manifest_sha256(tool_cache),
         framework_python=resolve_probe_python(frozen.launch.framework),
+        pins=session_server_pins(session_dir),
         server_url=client_only_server_url(),
     )
 
@@ -287,7 +291,7 @@ def _settings(
         server_url=route.server_url,
         server_cpus=_server_cpus(),
         boot_budget_sec=boot_budget,
-        pins=ServerPins.exported(),
+        pins=route.pins,
     )
 
 

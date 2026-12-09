@@ -225,9 +225,9 @@ def _build_orchestration_prompt(
 def _reset_state_file(session_dir: Path, state: SharedState) -> None:
     """Back up ``state.json`` to ``state.json.preReset.<unix_ts>`` and start fresh (Recipe KB untouched).
 
-    The fresh state keeps ``framework``, the measurement identity and the workload shape of *state*: the session is
-    single-framework and keeps its measurement path and shape, nothing after this point re-derives them, the rounds
-    render the recorded shape, and a later resume checks the identity and the shape.
+    The fresh state keeps ``framework``, the measurement identity, the workload shape and the server pins of *state*: the
+    session is single-framework and keeps its measurement path and shape, nothing after this point re-derives them, the
+    rounds render the recorded shape and hold the recorded pins, and a later resume checks the identity and the shape.
     It keeps ``--no-source-changes`` too, with the phases that flag turns off: a resume never turns it off.
     """
     state_path = session_dir / "state.json"
@@ -239,7 +239,13 @@ def _reset_state_file(session_dir: Path, state: SharedState) -> None:
     except OSError as exc:
         log.warning("--reset-state: could not move %s → %s: %s", state_path, backup_path, exc)
         return
-    fresh = SharedState(framework=state.framework, **fresh_measurement_fields(state), **recorded_session_shape(state))
+    fresh = SharedState(
+        framework=state.framework,
+        **fresh_measurement_fields(state),
+        **recorded_session_shape(state),
+        operator_pinned_args=state.operator_pinned_args,
+        operator_pinned_unset=state.operator_pinned_unset,
+    )
     if state.no_source_changes:
         _keep_launch_config_only(fresh)
     fresh.save(session_dir)
