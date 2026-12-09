@@ -275,12 +275,10 @@ The round ledger arrives inside v6, as an added section of `enablement` rather
 than a new version: the round lifecycle is read from the durable round ledger
 in `storage/coordinator.db` — the only record that outlives the process that
 took a round — and is reported through `rounds[]` and its counters. The three
-state-sourced fields that ledger replaces are no longer emitted; each one's
-disposition is under
-[`enablement`](#enablement--admission-round-lifecycle-builds--attempt-runtimes).
-That block reports on the runtime a session built rather than on its results,
-and is emitted as `{}` on every session that ran no enablement, so it has never
-carried a field a consumer could gate on.
+state-sourced fields that ledger replaces are no longer emitted. The
+`enablement` block reports on the runtime a session built rather than on its
+results, and is emitted as `{}` on every session that ran no enablement, so it
+has never carried a field a consumer could gate on.
 
 V5 was the preceding cutover, for optimization results: consumers read only
 `optimizations`; the old `optimization_stack`, attribution, GEAK invocation,
