@@ -499,12 +499,12 @@ base_preflight() {
   [ -r /etc/os-release ] && os_name="$(. /etc/os-release 2>/dev/null; echo "${NAME:-} ${VERSION_ID:-}")"
   log "OS: ${os_name:-unknown}"
 
-  if command -v rocm-smi >/dev/null 2>&1; then
+  if command -v rocm-smi >/dev/null 2>&1 || command -v amd-smi >/dev/null 2>&1; then
     local rocm_ver=""
     [ -r /opt/rocm/.info/version ] && rocm_ver="$(cat /opt/rocm/.info/version 2>/dev/null)"
     log "ROCm: present${rocm_ver:+ (version ${rocm_ver})}"
   else
-    warn "ROCm: rocm-smi not found. ${IMAGE_HINT}"; rc=1
+    warn "ROCm: neither rocm-smi nor amd-smi found. ${IMAGE_HINT}"; rc=1
   fi
 
   DETECTED_GPU="$(detect_gpu_label)"
