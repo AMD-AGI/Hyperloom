@@ -6,7 +6,8 @@
 A card counts as busy when the kernel lists a process with more than 1 GiB resident on it
 (:mod:`hyperloom_common.kfd`), the rule the inference suite's GPU holder check applies. The VRAM rocm-smi reports as
 used is not that figure: it includes what the driver reserves on an idle card, about 500 MiB on a 16 GB RDNA4 card.
-Where the kernel's list cannot be read for a card, its used VRAM decides instead, above 1% of the card and at least 1 GiB.
+Where the kernel's list cannot be read for a card, its used VRAM decides instead, above 1% of the card and at least
+1 GiB.
 """
 
 from __future__ import annotations

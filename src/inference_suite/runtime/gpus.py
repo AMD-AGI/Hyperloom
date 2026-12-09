@@ -10,19 +10,19 @@ before it spawns anything. A ROCm process opens every GPU ROCr enumerates whatev
 runs under a ROCr mask of its GPUs) and keeps its page tables and runtime context resident on each, so a process holds a
 GPU only when it has more than 1 GiB resident on that GPU.
 
-That figure is read from the kernel: ``/sys/class/kfd/kfd/proc/<pid>/vram_<gpu_id>`` holds the bytes process ``pid``
-has resident on the GPU whose ``topology/nodes/<n>/gpu_id`` is ``gpu_id``. ROCm numbers the GPUs in the order of
-those topology nodes (the nodes whose ``gpu_id`` is not 0, by node number), which is also the order of the ``node_id``
+That figure is read from the kernel: ``/sys/class/kfd/kfd/proc/<pid>/vram_<gpu_id>`` holds the bytes process ``pid`` has
+resident on the GPU whose ``topology/nodes/<n>/gpu_id`` is ``gpu_id``. ROCm numbers the GPUs in the order of those
+topology nodes (the nodes whose ``gpu_id`` is not 0, by node number), which is also the order of the ``node_id``
 ``amd-smi list`` reports per card, so ROCm GPU ``n`` is the ``n``-th such node and amd-smi card
-``gpus_in_rocm_order()[n]``; :mod:`hyperloom_common.kfd` reads the figure and the topology. amd-smi's own
-per-process figure is not used while the kernel's is readable: for a process that opened several cards (a vLLM worker
-opens the render nodes of all eight GPUs) ``amd-smi process`` 26.2 reports one number on every card, the
-tensor-parallel rank 0's resident bytes on all eight, while the kernel lists each rank's memory on its own GPU only. A container shown a subset of the GPUs is refused the ``gpu_id`` of the other
-GPU nodes; those nodes are left out and the GPUs are numbered among the readable ones, as the runtime numbers them
-(``hyperloom.sandbox.card_occupancy`` reads the topology the same way). When the kernel's list cannot be read (no
-driver interface, the topology or the process list refused, every GPU node refused, a process's file refused, or a
-topology whose GPU count differs from amd-smi's) the check logs why and amd-smi's figure decides instead, as it did
-before, including its rule that an entry reporting no memory holds the GPU.
+``gpus_in_rocm_order()[n]``; :mod:`hyperloom_common.kfd` reads the figure and the topology. amd-smi's own per-process
+figure is not used while the kernel's is readable: for a process that opened several cards (a vLLM worker opens the
+render nodes of all eight GPUs) ``amd-smi process`` 26.2 reports one number on every card, the tensor-parallel rank 0's
+resident bytes on all eight, while the kernel lists each rank's memory on its own GPU only. A container shown a subset
+of the GPUs is refused the ``gpu_id`` of the other GPU nodes; those nodes are left out and the GPUs are numbered among
+the readable ones, as the runtime numbers them (``hyperloom.sandbox.card_occupancy`` reads the topology the same way).
+When the kernel's list cannot be read (no driver interface, the topology or the process list refused, every GPU node
+refused, a process's file refused, or a topology whose GPU count differs from amd-smi's) the check logs why and
+amd-smi's figure decides instead, as it did before, including its rule that an entry reporting no memory holds the GPU.
 
 A GPU that is only held is read again until its holder exits or the release window passes, since the holder is most
 likely the previous round's server still exiting; a GPU no wait can free refuses at once.
