@@ -19,9 +19,7 @@ import os
 import re
 import shutil
 import stat
-import tempfile
 import zipfile
-from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from functools import lru_cache
@@ -207,22 +205,6 @@ def _file_mode(shared: int) -> int:
     return shared & 0o666
 
 
-def _copy_private_loose_file(source: Path, destination: Path) -> None:
-    """Preserve copy2 metadata without using NFSv4.2 server-side copy offload."""
-    with source.open("rb") as content:
-        output = tempfile.NamedTemporaryFile(dir=destination.parent, prefix=".package-", delete=False)
-        temporary = Path(output.name)
-        try:
-            with output:
-                shutil.copyfileobj(content, output)
-            shutil.copystat(source, temporary)
-            temporary.replace(destination)
-        except BaseException:
-            with suppress(OSError):
-                temporary.unlink(missing_ok=True)
-            raise
-
-
 def _copy_loose_tree(
     included: list[tuple[Path, str, int]],
     loose_dir: Path,
@@ -245,7 +227,16 @@ def _copy_loose_tree(
                     write_shared_bytes(dst, data, mode=_file_mode(shared))
                 sz = len(data)
             elif shared is None:
-                _copy_private_loose_file(src, dst)
+                source_stat = src.stat()
+                mode = stat.S_IMODE(source_stat.st_mode)
+                with (
+                    src.open("rb") as content,
+                    replace_shared_file(dst, mode=mode) as handle,
+                ):
+                    shutil.copyfileobj(content, handle)
+                    handle.flush()
+                    os.fchmod(handle.fileno(), mode)
+                    os.utime(handle.fileno(), ns=(source_stat.st_atime_ns, source_stat.st_mtime_ns))
             else:
                 copy_shared_file(src, dst, mode=_file_mode(shared))
             copied.append((rel, sz))

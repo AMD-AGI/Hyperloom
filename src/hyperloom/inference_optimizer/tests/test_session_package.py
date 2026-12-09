@@ -393,6 +393,7 @@ def test_manifest_never_claims_a_file_the_zip_lacks(tmp_path: Path, monkeypatch:
 
 def test_loose_manifest_describes_the_loose_tree(tmp_path: Path, dest: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A loose copy failure is reported in the loose manifest, not the zip's."""
+    from contextlib import contextmanager
     from hyperloom.inference_optimizer.breakdown import session_package as sp
 
     sd = tmp_path / "session"
@@ -400,14 +401,16 @@ def test_loose_manifest_describes_the_loose_tree(tmp_path: Path, dest: Path, mon
     previous = dest / "reports" / "final.json"
     previous.parent.mkdir(parents=True)
     previous.write_bytes(b"previous result")
-    real_copystat = shutil.copystat
+    real_replace = sp.replace_shared_file
 
-    def _flaky(src, dst, **kw):
-        if Path(src).name == "final.json":
-            raise OSError("disk gone")
-        return real_copystat(src, dst, **kw)
+    @contextmanager
+    def _flaky(path: Path, *, mode: int = 0o640):
+        with real_replace(path, mode=mode) as handle:
+            if path == previous:
+                raise OSError("disk gone")
+            yield handle
 
-    monkeypatch.setattr(sp.shutil, "copystat", _flaky)
+    monkeypatch.setattr(sp, "replace_shared_file", _flaky)
 
     out = package_session_artifacts(sd, session_id="sid")
 
@@ -419,7 +422,7 @@ def test_loose_manifest_describes_the_loose_tree(tmp_path: Path, dest: Path, mon
     assert loose["complete"] is False
     assert "reports/final.json" not in {e["path"] for e in loose["included_files"]}
     assert previous.read_bytes() == b"previous result"
-    assert list(previous.parent.glob(".package-*")) == []
+    assert [p for p in previous.parent.iterdir() if p.name.startswith(".")] == []
 
 
 def test_private_loose_copy_streams_and_replaces_existing_file(
