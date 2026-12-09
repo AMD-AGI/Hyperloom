@@ -241,20 +241,17 @@ def test_recover_session_status_and_run_paths(tmp_path: Path, monkeypatch: pytes
         lambda s: calls.append("write") or s / BREAKDOWN_FILENAME,
     )
     monkeypatch.setattr(breakdown_mod, "patch_breakdown_langfuse", lambda s: calls.append("patch"))
-    monkeypatch.setattr(
-        breakdown_mod, "package_session_artifacts", lambda s: calls.append("package") or s / "bundle.zip"
-    )
     monkeypatch.setattr(emitter, "flush_session", lambda s: calls.append("flush"))
     monkeypatch.setattr(emitter, "record_session_breakdown", lambda s: calls.append("record"))
     rc = recover._run_recover_session(argparse.Namespace(session_dir=session, force=True))
     assert rc == 0
-    assert calls == ["write", "flush", "patch", "record", "package"]
+    assert calls == ["write", "flush", "patch", "record"]
 
     monkeypatch.setattr(breakdown_mod, "write_breakdown_json", lambda _s: (_ for _ in ()).throw(RuntimeError("boom")))
     assert recover._run_recover_session(argparse.Namespace(session_dir=session, force=True)) == 1
 
 
-def test_recover_session_nonfatal_langfuse_and_package_errors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_recover_session_nonfatal_langfuse_errors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from hyperloom.inference_optimizer.cli import recover
     import hyperloom.inference_optimizer.breakdown as breakdown_mod
     import hyperloom.inference_optimizer.trace.langfuse_emitter as emitter
@@ -277,9 +274,6 @@ def test_recover_session_nonfatal_langfuse_and_package_errors(tmp_path: Path, mo
         breakdown_mod, "write_breakdown_json", lambda s: calls.append("write") or s / "session_breakdown.json"
     )
     monkeypatch.setattr(emitter, "flush_session", lambda _s: (_ for _ in ()).throw(OSError("langfuse down")))
-    monkeypatch.setattr(
-        breakdown_mod, "package_session_artifacts", lambda _s: (_ for _ in ()).throw(OSError("zip failed"))
-    )
 
     rc = recover._run_recover_session(argparse.Namespace(session_dir=session, force=True))
     assert rc == 0
@@ -315,7 +309,6 @@ def test_recover_looks_complete_requires_breakdown_on_disk(tmp_path: Path, monke
         lambda s: rebuilt.append(s) or s / BREAKDOWN_FILENAME,
     )
     monkeypatch.setattr(breakdown_mod, "patch_breakdown_langfuse", lambda _s: None)
-    monkeypatch.setattr(breakdown_mod, "package_session_artifacts", lambda _s: None)
     monkeypatch.setattr(emitter, "flush_session", lambda _s: None)
     monkeypatch.setattr(emitter, "record_session_breakdown", lambda _s: None)
 

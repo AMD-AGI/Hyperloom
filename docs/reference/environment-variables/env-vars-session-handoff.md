@@ -35,20 +35,15 @@ Primary switch (default off) for live Langfuse trace push.
 
   This lets an operator confirm post-hoc whether a run reached Langfuse.
 
-## Langfuse and artifact-package — security and known limitations
+## Langfuse — security and known limitations
 
 * **Sensitive data surface**: When live push is on, `conversations.jsonl`
   (and Langfuse Generations) carry full prompt/response text. `redact_secret_values`
   scrubs common token shapes (Bearer, `sk-`/`pk-`, GitHub tokens, some
   `KEY=value`) but is not a complete data loss prevention (DLP) filter — bare keys without a
-  recognizable prefix (for example, raw AWS `AKIA…`) can slip through. The artifact
-  packager also copies `reports/trace/*.jsonl` and, with the loose mode on by
-  default (`HYPERLOOM_SESSION_PACKAGE_LOOSE`), drops them under the package
-  destination `HYPERLOOM_SESSION_PACKAGE_DEST`: `<session dir>/archive/` when it is unset
-  (a deployment whose sync collects another directory sets the variable to it). If a session might
+  recognizable prefix (for example, raw AWS `AKIA…`) can slip through. If a session might
   contain customer code or secrets, define an explicit retention + access-control
-  policy for both the Langfuse project and the package destination, and consider
-  disabling live push or loose packaging for those runs.
+  policy for the Langfuse project, and consider disabling live push for those runs.
 * **`live push` + `backfill_langfuse` overlap**: Both derive the same
   `trace_id` from `claw_session_id`, so running the offline backfill *after* a
   live run re-emits the generations and decision scores onto the same trace and can
@@ -82,24 +77,6 @@ Primary switch (default off) for live Langfuse trace push.
   through the receipt read. The receipt also carries `payload_sha256` over its own body; a
   receipt whose hash does not match is ignored on read, so a torn file cannot
   suppress or replay the one-shot `session_start` / breakdown pushes.
-* **Package completeness**: `PACKAGE_MANIFEST` describes what was actually
-  written, and `included_files` never names a file the package lacks. Check
-  `complete` before treating a package as the whole selection; it is `false`
-  whenever anything selected is absent, and the reason is itemized in
-  `dropped_files` (the bundle caps at 5000 files / 256 MB and a very long
-  session can stop it short, alongside `truncated: true`; the files in
-  `reserved_paths` are outside those caps and share a ceiling of 64 MB, and
-  one that does not fit is dropped with `reserved_overflow: true`, as
-  `storage/coordinator.db` is once a session of about three days has grown it
-  past that), `failed_files`
-  (the write failed) or `refused_files` (the entry was not a regular file
-  inside the session — see below). The zip and the loose tree are written
-  independently and each carries a manifest describing its own contents.
-* **Session boundary**: a session directory is shared-filesystem state that
-  agents write into, so the packager only bundles entries that resolve
-  inside the session. A symlink pointing out of the session is refused
-  rather than followed, which keeps unrelated file content from being
-  copied to the dest root and synced onward.
 * **Generation duration is ~0**: Both live and backfill stamp a single
   timestamp (`end == start`), so Langfuse shows no meaningful per-Generation
   duration — counts/usage are accurate, latency is not captured.

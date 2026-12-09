@@ -57,7 +57,7 @@ def _close(session_dir: Path, *, warnings: list[str] | None = None) -> dict[str,
 def _run_sequence(session_dir: Path, *, fail: str = "") -> None:
     """Record a full close sequence, optionally failing one step."""
     record_close_opened(session_dir)
-    for step in ("sequencer_started", "fact_finalize", "report", "session_breakdown", "artifact_package", "done"):
+    for step in ("sequencer_started", "fact_finalize", "report", "session_breakdown", "langfuse_flush", "done"):
         status = "running" if step == "sequencer_started" else "done"
         if step == fail:
             status = "failed"
@@ -129,20 +129,14 @@ def test_artifacts_are_recorded_not_probed(sd: Path) -> None:
     reports.mkdir()
     final_json = reports / "final.json"
     final_json.write_text("{}", encoding="utf-8")
-    package = sd.parent / "workspace-pkg" / "session.zip"
-    package.parent.mkdir(parents=True)
-    package.write_text("zip", encoding="utf-8")
 
     _run_sequence(sd)
     record_close_artifacts(sd, final_json_path=final_json)
-    record_close_artifacts(sd, artifact_package_path=package)
     record_close_settled(sd)
     final_json.unlink()
 
     artifacts = _close(sd)["artifacts"]
     assert artifacts["final_json_path"] == "reports/final.json"
-    # Recorded by a later call, so the singleton merge must not have erased the earlier one.
-    assert artifacts["artifact_package_path"] == str(package)
     # Never recorded, so it stays absent rather than being invented.
     assert artifacts["final_md_path"] is None
     assert artifacts["session_breakdown_path"] == "session_breakdown.json"

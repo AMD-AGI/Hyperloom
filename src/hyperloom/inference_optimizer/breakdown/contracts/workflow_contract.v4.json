@@ -216,7 +216,6 @@
       {"step": "report", "optional": false},
       {"step": "session_breakdown", "optional": false},
       {"step": "langfuse_flush", "optional": true},
-      {"step": "artifact_package", "optional": false},
       {"step": "done", "optional": false}
     ]
   },

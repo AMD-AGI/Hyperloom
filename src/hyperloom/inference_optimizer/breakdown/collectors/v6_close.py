@@ -129,7 +129,6 @@ def _recorded_close(
             "final_json_path": artifacts.get("final_json_path") or None,
             "final_md_path": artifacts.get("final_md_path") or None,
             "session_breakdown_path": artifacts.get("session_breakdown_path") or SESSION_BREAKDOWN_PATH,
-            "artifact_package_path": artifacts.get("artifact_package_path") or None,
         },
     }
     for key in ("sequence_schema_version", "source"):
@@ -188,6 +187,5 @@ def _unclosed() -> dict[str, Any]:
             # The breakdown is being written right now, so its own presence
             # cannot be tested; the path is reported unconditionally.
             "session_breakdown_path": SESSION_BREAKDOWN_PATH,
-            "artifact_package_path": None,
         },
     }
