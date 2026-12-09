@@ -79,8 +79,7 @@ Setup writes placeholders for missing secrets and preserves existing
 non-placeholder credentials. Fill in secrets directly in `.env`, never in chat.
 It also asks for `USER_DATA_PATH` (recommended: `<workspace>/session`), reuses a
 valid run mode from the shell or workspace `.env`, or asks you to choose
-`docker` or `baremetal`. It records the Docker target host when applicable.
-Demo skills reuse these settings.
+`docker` or `baremetal`. Demo skills reuse these settings.
 
 See the installed setup skill for backend-specific configuration choices.
 
@@ -150,15 +149,6 @@ Requirements:
 
 In this scenario, `/hyperloom-setup` writes `.env` only and does **not** start a
 container. The selected demo skill owns the container lifecycle.
-
-Setup writes the current host to `.env` as the Docker target:
-
-```bash
-HYPERLOOM_DOCKER_TARGET_HOST=<hostname>
-```
-
-The demo skill reads this value to target that host; when it names another
-host, the demo skill runs the Docker commands there over SSH.
 
 ## Run a Demo
 

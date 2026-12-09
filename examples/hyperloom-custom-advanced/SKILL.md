@@ -6,7 +6,7 @@ description: Run an advanced configurable Hyperloom optimization session with ex
 # Hyperloom Custom Advanced Run
 
 Use this skill after `/hyperloom-setup` has prepared the current Hyperloom
-workspace. Setup writes `.env` with the run mode, target host, framework, LLM
+workspace. Setup writes `.env` with the run mode, framework, LLM
 configuration, and `USER_DATA_PATH`; this skill reuses those values and asks
 only for the advanced workload choices that differ from the fixed demo presets.
 

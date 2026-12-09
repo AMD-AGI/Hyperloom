@@ -864,8 +864,10 @@ that bundle read are ignored: `HL_ALLOW_DANGEROUS_AGENT_PERMISSIONS`,
 `HL_HOST_ALIAS_IP`, `HL_HOST_ALIAS_NAME`, `HL_CODEX_WIRE_API`, `HL_CI_E2E`,
 `HYPERLOOM_SOURCE_DIR` and `HYPERLOOM_SOURCE_REF`; drop them from scripts and
 `.env`. `/hyperloom-setup` in docker mode no longer looks for a
-Slurm allocation: it writes the current host as `HYPERLOOM_DOCKER_TARGET_HOST`,
-which you may edit to run Docker on another host. To run on a Slurm node,
+Slurm allocation and no longer writes `HYPERLOOM_DOCKER_TARGET_HOST`; the demo
+skills run Docker on the current host. To run Docker on another host, add
+`HYPERLOOM_DOCKER_TARGET_HOST=<host>` to `.env` yourself: setup keeps keys it
+does not write. To run on a Slurm node,
 allocate it yourself and follow [Install](../install/install.md) on that node.
 
 ## Upgrading from 1.2.0

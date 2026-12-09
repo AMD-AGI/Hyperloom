@@ -986,8 +986,8 @@ sys.exit(0 if "gemm-tune" in getattr(main, "commands", {}) else 1)
 # Two known, accepted deltas vs. resolve_rocpc() (neither is a correctness bug —
 # both fall back safely and only affect which interpreter gets pinned):
 #   * First candidate: we probe $PYTHON where resolve_rocpc probes the RUNTIME
-#     sys.executable. $PYTHON is install-time sys.executable and, in the shared
-#     -venv carrier flow, is the SAME interpreter forge runs under, so they agree.
+#     sys.executable. $PYTHON is install-time sys.executable and is the SAME
+#     interpreter forge runs under, so they agree.
 #     If a deployment splits install-time and runtime Python, the pin may land on
 #     a non-preferred interpreter — the fallback + warn below make that visible.
 #   * `--help` passing proves rocprof-compute's deps import, NOT that its CSV
