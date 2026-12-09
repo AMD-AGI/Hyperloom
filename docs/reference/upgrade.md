@@ -872,6 +872,10 @@ are gone, and passing any of them fails with `unrecognized arguments`: drop
 them from your launchers. `INFERENCEX_BASE_URL`, `INFERENCEX_TIMEOUT_SEC` and
 `INFERENCEX_MAX_ATTEMPTS` are no longer read; drop them from `.env`.
 
+* `optimize` no longer prints the `Target advisory : ENABLED (External target
+  gap injected into prompts; advisory-only)` or `Target advisory : DISABLED
+  (--no-target-advisory)` start-up line, nor the `[target_analysis] no
+  --compare-against-gpu set` hint on stderr.
 * The `target_analysis` action is gone. PRELUDE offers only `baseline`,
   ENABLEMENT offers the orchestrator no action, and a delegated
   `target_analysis` is refused as `phase_incompatible`. The workflow-evaluation
@@ -3075,15 +3079,7 @@ multi-head latent attention (MLA) / native sparse attention (NSA) models.
 
 ### Required: pass `--compare-against-gpu` to opt into InferenceX reference fetching
 
-The `classify` action used to derive this implicitly. Without
-`--compare-against-gpu`, `target_analysis` writes a
-`no_target_gpu_configured` marker and the run proceeds without an
-external reference (the optimisation still works; you just don't get
-the "vs B200" comparison number).
-
-```diff
-+ --compare-against-gpu B200
-```
+`--compare-against-gpu` and the InferenceX reference comparison are removed; see *Upgrading from 1.2.1* above.
 
 ### Required: setup is no longer an in-loop action
 
