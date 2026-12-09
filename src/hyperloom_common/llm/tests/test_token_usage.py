@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from hyperloom_common.llm.token_usage import anthropic_usage_counts, openai_usage_counts
+from hyperloom_common.llm.token_usage import openai_usage_counts, uncached_input_tokens
 
 
 def test_openai_input_excludes_both_cache_shares():
@@ -23,16 +23,12 @@ def test_openai_input_excludes_both_cache_shares():
     }
 
 
-def test_anthropic_counts_zero_fill_and_tolerate_garbage():
-    usage = {"input_tokens": "x", "output_tokens": 4, "cache_read_input_tokens": -7}
-    assert anthropic_usage_counts(usage) == {
-        "input_tokens": 0,
-        "output_tokens": 4,
-        "cache_creation_input_tokens": 0,
-        "cache_read_input_tokens": 0,
-    }
-
-
 def test_a_missing_usage_has_no_counts():
     assert openai_usage_counts(None) == {}
-    assert anthropic_usage_counts(None) == {}
+
+
+def test_uncached_input_subtracts_the_cached_prefix():
+    assert uncached_input_tokens(100, 30) == 70
+    assert uncached_input_tokens(100, None) == 100
+    assert uncached_input_tokens(10, 30) == 0
+    assert uncached_input_tokens(None, 5) is None

@@ -43,7 +43,7 @@ from .recipe_amend import (
     kb_best_config_overrides_for_keep,
     rows_not_superseded,
 )
-from .remote_publish import REMOTE_VALIDATION_ERROR, RemoteRecipeAudit, record_remote_recipe_audit, remote_result_type
+from .remote_publish import REMOTE_VALIDATION_ERROR, remote_result_type
 
 if TYPE_CHECKING:
     from ..loop.coordinator import Coordinator
@@ -810,11 +810,6 @@ class RecipeJournalCollaborator(CoordinatorCollaborator):
             canonical_id = self.workload_canonical_id()
             written = write_final_remote_recipe(state, canonical_id, session_id, client=RemoteRecipeClient.from_env())
         except (KBStoreError, OSError, ValueError) as exc:
-            record_remote_recipe_audit(
-                self.session_dir,
-                source,
-                RemoteRecipeAudit(status="error", canonical_id=canonical_id, session_id=session_id, error=exc),
-            )
             log.exception("Remote Recipe KB finalize failed (non-fatal)")
             return {
                 **_finalize_error(
@@ -836,18 +831,6 @@ class RecipeJournalCollaborator(CoordinatorCollaborator):
             written.reason,
             canonical_id,
             written.session_id,
-        )
-        record_remote_recipe_audit(
-            self.session_dir,
-            source,
-            RemoteRecipeAudit(
-                status=written.status,
-                canonical_id=canonical_id,
-                session_id=written.session_id,
-                primary_metric=written.primary_metric,
-                primary_value=written.primary_value,
-                reason=written.reason,
-            ),
         )
         return {
             **_finalize_outcome(

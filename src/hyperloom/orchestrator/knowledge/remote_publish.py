@@ -1,20 +1,11 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Result codes and audit rows for publishing the final Recipe to the remote KB Store."""
+"""Result codes for publishing the final Recipe to the remote KB Store."""
 
 from __future__ import annotations
 
-import logging as _logging
-from dataclasses import dataclass
-from datetime import datetime, timezone
-from pathlib import Path
-from typing import Any
-
-from hyperloom_common.io import JsonLineFormat, append_jsonl
 from hyperloom.inference_optimizer.breakdown.recorder import close_out as _close_out
-
-log = _logging.getLogger(__name__)
 
 
 # Stable ``result_type`` codes for the reasons the remote KB Store returns.
@@ -36,19 +27,6 @@ _REMOTE_RESULT_TYPES: dict[str, str] = {
 REMOTE_VALIDATION_ERROR = "RemoteRecipeValidationError"
 
 
-@dataclass(frozen=True)
-class RemoteRecipeAudit:
-    """The outcome of one remote Recipe KB publish attempt, as an audit row records it."""
-
-    status: str
-    canonical_id: str
-    session_id: str
-    primary_metric: str = ""
-    primary_value: float = 0.0
-    reason: str = ""
-    error: Exception | None = None
-
-
 def remote_result_type(status: str, reason: str) -> str:
     """The ``close_out.RESULT_*`` code for a remote KB Store write result.
 
@@ -64,59 +42,3 @@ def remote_result_type(status: str, reason: str) -> str:
     if verdict in {"skipped", "disabled"}:
         return _close_out.RESULT_SKIPPED_OTHER
     return _close_out.RESULT_TRANSPORT_FAILED
-
-
-def record_remote_recipe_audit(session_dir: Path, source: str, audit: RemoteRecipeAudit) -> None:
-    """Append one best-effort, secret-free KB Store publish audit row."""
-    try:
-        from .remote_recipe.audit import publish_error_fields
-        from hyperloom.inference_optimizer.session.session_paths import (
-            recipe_snapshot_audit_jsonl,
-        )
-
-        row: dict[str, Any] = {
-            "ts": datetime.now(timezone.utc).isoformat(timespec="microseconds"),
-            "op": "write",
-            "method": "write",
-            "mode": "remote",
-            "backend": "kb-store",
-            "remote": "kb-store",
-            "resolution": audit.status,
-            "success": audit.status in {"written", "skipped"},
-            "generator": source,
-            "phase": "CLOSE",
-            "status": audit.status,
-            "reason": audit.reason,
-            "request": {
-                "canonical_id": audit.canonical_id or None,
-                "session_id": audit.session_id or None,
-            },
-            "result": {
-                "canonical_id": audit.canonical_id,
-                "session_id": audit.session_id,
-                "created": audit.status == "written",
-            },
-            "provenance": {
-                "component": "remote_recipe",
-                "source": source,
-            },
-        }
-        if audit.primary_metric:
-            row["result"].update(
-                {
-                    "primary_metric": audit.primary_metric,
-                    "primary_value": audit.primary_value,
-                }
-            )
-        if audit.primary_metric == "optimized_throughput":
-            row["result"]["best_throughput"] = audit.primary_value
-        if audit.error is not None:
-            row["error"] = publish_error_fields(audit.error)
-        append_jsonl(
-            recipe_snapshot_audit_jsonl(session_dir),
-            row,
-            make_parents=True,
-            fmt=JsonLineFormat(sort_keys=True),
-        )
-    except OSError:
-        log.debug("Remote Recipe KB audit append failed", exc_info=True)

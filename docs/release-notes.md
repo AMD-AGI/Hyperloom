@@ -22,6 +22,17 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **A resumed multi-branch session can be given more time.**
+  `hyperloom-multibranch run --resume SESSION_DIR --extend-hours N` moves the
+  session's deadline N hours later, on top of the time it was down; `resume`
+  phases in `MB-decisions.jsonl` carry `extended_seconds`, and the hours of
+  several resumes add up in the manifest's `deadline`. Before, a resume had
+  only the time the session had left when it stopped, so a session whose
+  deadline passed before FINAL could not explore again without a new session
+  and a new PRELUDE. Every resume now logs the deadline it runs up to and the
+  time that leaves, with a WARNING when that leaves EXPLORE no time. See
+  [Resuming a stopped session](how-to/run-multibranch.md#resuming-a-stopped-session).
+
 - **The global Experience KB is removed; each workspace keeps its local one.** **Breaking:** none was deployed.
   `HYPERLOOM_GLOBAL_KB_URL` / `_TOKEN` are not read; `experience_kb_service push`/`pull` and `hyperloom-kb`
   `push`/`pull`/`rebind`, with their service routes, export and log fields, are gone. The service is SQLite only
@@ -223,6 +234,36 @@ it.
   the service ignores the metadata for it, so a hosted run on a grant should
   leave it unset. See [Environment
   variables](reference/environment-variables.md).
+- **A local multi-branch session starts without a named image.**
+  `hyperloom-multibranch run`, `run --resume`, `final-only` and `conc-sweep` on
+  this machine's cards no longer need `HYPERLOOM_ACTIVE_IMAGE_REF` and
+  `HYPERLOOM_ACTIVE_IMAGE_DIGEST`; with neither set, the session runs on the
+  identity of its software stack: a `sha256` over the Python, ROCm and `hipcc`
+  versions (ROCm's read under the root `hipconfig --rocmpath` prints, so ROCm
+  installed as Python wheels is identified too) and the version and `RECORD`
+  hash of the installed torch, Triton, aiter and framework distributions, with
+  the git `HEAD`, diff and untracked files of an editable install, under the
+  reference
+  `hyperloom-stack/<framework>-<version>`. The session logs which image it runs
+  on and sets both variables to it as it starts, and a new session records the
+  stack's facts in `MB-toolbox/stack-identity.json`. Its recipes carry that
+  digest as their base image, its compiled-code cache, native builds and
+  regression cases are shared with sessions on the same stack, the Recipe KB
+  write-back's provenance says `base_image_source: stack` (`declared` for a
+  named image), and an AgentX benchmark it writes names no `docker_image`. A
+  stack fact that cannot be probed, such as no `hipcc` or `hipconfig` on
+  `PATH`, no `.info/version` under that root, or an aiter installed by a legacy
+  `setup.py develop` (no `RECORD`), refuses the session as one variable without
+  the other always did. The same image named
+  by its digest and identified by its stack is two images to the caches and
+  the Recipe KB, so a container should keep naming its image. `run --resume`,
+  `final-only` and `conc-sweep` now refuse, exit 1, before any test, a session
+  whose root was committed on another image than the one pinned now, named
+  image or stack, naming both and the stack facts that changed; such a session
+  used to have every test refused as built on another image. `--measurement hosted`
+  and `hosted run` still need both variables. A bare-metal host whose framework
+  lives in a separate venv is still refused at its start. See
+  [Run a multi-branch session](how-to/run-multibranch.md).
 
 - **Hyperloom's own trace digest analyses every profile; TraceLens is
   optional.** No session needs TraceLens, and no profile round patches the
@@ -582,11 +623,16 @@ it.
   and `configs/amd-master.yaml`, so a tool cache staged before is staged again
   once, and a shared runner cache publishes a new staging directory beside the
   old one.
+- **`install.sh` names the variables it loads from `.env`.** It logs the
+  names of the variables its `.env` load set (never their values) after the
+  count, once, for the load at its start that sets them, so a `.env` that sets
+  `HF_TOKEN`, `ANTHROPIC_BASE_URL` or a proxy shows it in the log. It used to
+  log a count only when its credentials preflight found a variable still
+  empty.
 
 - **The validated SGLang stack is 1.0.0.** The recommended images are
   `lmsysorg/sglang-rocm:v1.0.0-rocm10-mi30x-20261206` and
-  `-mi35x-20261206` (docs, examples, `models.tsv` and the quick-start
-  Dockerfile), and a bare-metal install defaults to `SGLANG_REF` at the
+  `-mi35x-20261206` (docs, examples and the quick-start Dockerfile), and a bare-metal install defaults to `SGLANG_REF` at the
   `v1.0.0` release commit with `SGLANG_PRETEND_VERSION=1.0.0`. SGLang 1.0.0
   rejects `--disable-cuda-graph` and `--enable-dp-attention` at launch, so
   Hyperloom switches the graphs off with `--disable-decode-cuda-graph
@@ -594,6 +640,16 @@ it.
   `v0.5.23-rocm10-*-20261111` to `v1.0.0-rocm10-*-20261206`, and replace
   `--enable-dp-attention` in the SGLang server args you pass with
   `--attn-dp-size <n>`, a command-line flag from SGLang 0.5.22.
+
+- **A round on a Radeon card that publishes only `power1_average` records GPU
+  power and energy.** amdgpu gives a Radeon PRO W7900 (gfx1100) and a Radeon
+  AI PRO R9700 (gfx1201) a `PPT` hwmon channel with `power1_average` and no
+  `power1_input`, the only file the 1 s power stream read, so every round on
+  such a card ended with `power_valid: 0`, no `power_watts` and no energy or
+  joules-per-token figure. The stream now reads `power1_average` where a card
+  has no `power1_input`, and still reads `power1_input` where it has one.
+  Each card's static block in `power.json` names the file read as
+  `power_channel`; an `_average` reading is smoothed by the firmware.
 
 ## Hyperloom 1.2.1 release
 

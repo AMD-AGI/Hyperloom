@@ -71,14 +71,6 @@ from hyperloom.inference_optimizer.trace.llm_trace import (
     append_llm_call,
     new_call_id,
 )
-from hyperloom.inference_optimizer.trace.context_events import PromptSnapshotTracker, record_prompt_snapshot
-from hyperloom.inference_optimizer.trace.trajectory_trace import (
-    EVENT_LLM_CALL,
-    EVENT_SESSION,
-    llm_call_summary,
-    trajectory_scope,
-    trajectory_span,
-)
 from hyperloom.common.deadline import Deadline, seconds_until
 
 
@@ -230,8 +222,6 @@ class Coordinator:
         if float(self.shared_state.cycle_minutes or 0) <= 0:
             _cycle_hours = env_float("INFERENCE_OPTIMIZER_CYCLE_HOURS", default=DEFAULT_CYCLE_HOURS)
             self.shared_state.cycle_minutes = max(1.0, _cycle_hours * 60.0)
-
-        self._prompt_snapshots = PromptSnapshotTracker()
 
         # Consecutive BackendErrors, the back-off exponent.
         self._backend_error_streak: int = 0
@@ -787,26 +777,8 @@ class Coordinator:
 
     # Long-run interface
     async def run(self, *, objective: Objective | None = None, options: RunOptions = RunOptions()) -> str:
-        """Run reactor + dispatcher until a stop condition fires (priority order): signal, a stop_reason the phase machine recorded (a met target closes through CYCLE_END as one), time_exhausted (via closing phase), emergency, max_ticks. Sets + saves + returns shared_state.stop_reason.
-
-        The whole run is one ``session`` trajectory span, and every trajectory event recorded beneath it inherits this
-        session dir and the live phase / tick.
-        """
-        with (
-            trajectory_scope(
-                session_dir=self.session_dir,
-                component="coordinator",
-                phase_tick_source=self._trajectory_phase_tick,
-            ),
-            trajectory_span(EVENT_SESSION, attributes={"name": self.session_dir.name}) as span,
-        ):
-            stop_reason = await self._run_ticks(objective=objective, options=options)
-            span.finish(stop_reason=stop_reason)
-            return stop_reason
-
-    def _trajectory_phase_tick(self) -> tuple[str | None, int | None]:
-        """Live ``(phase, tick)`` for trajectory events recorded inside :meth:`run`."""
-        return (self.shared_state.phase or None), int(self.shared_state.tick or 0)
+        """Run reactor + dispatcher until a stop condition fires (priority order): signal, a stop_reason the phase machine recorded (a met target closes through CYCLE_END as one), time_exhausted (via closing phase), emergency, max_ticks. Sets + saves + returns shared_state.stop_reason."""
+        return await self._run_ticks(objective=objective, options=options)
 
     def _budget_stop_reason(self, options: RunOptions, *, ticks: int) -> str:
         """The reason the crash-rate and tick-count budgets ask the loop to stop for, or ``""``."""
@@ -941,14 +913,13 @@ class Coordinator:
         """Run one Orchestration turn, route its intents, and return the turn's result.
 
         ``request`` is appended to the composed prompt; a turn that carries one may legitimately reply without
-        intents. The turn is scoped as the agent on the trajectory, and the dispatcher pumps beside its LLM call.
+        intents. The dispatcher pumps beside the turn's LLM call.
         """
         pump = PumpBesideTurn(self.dispatcher, self.stop_requested)
-        with trajectory_scope(component=ORCHESTRATION_AGENT, agent=ORCHESTRATION_AGENT):
-            try:
-                return await self._reactor_turn(request=request, pump=pump)
-            finally:
-                self._pump_failure = self._pump_failure or pump.failure()
+        try:
+            return await self._reactor_turn(request=request, pump=pump)
+        finally:
+            self._pump_failure = self._pump_failure or pump.failure()
 
     async def _reactor_turn(self, *, request: str, pump: PumpBesideTurn) -> BackendTurnResult | None:
         """Body of :meth:`reactor_pass`."""
@@ -959,21 +930,10 @@ class Coordinator:
         _t0 = time.perf_counter()
         call_id = new_call_id()
         try:
-            with trajectory_span(
-                EVENT_LLM_CALL,
-                call_id=call_id,
-                attributes={"name": ORCHESTRATION_AGENT, "model": getattr(backend, "model", None)},
-            ) as call_span:
-                record_prompt_snapshot(
-                    self._prompt_snapshots.observe(
-                        ORCHESTRATION_AGENT, prompt=prompt, system_prompt=turn.system_prompt, tools=tools
-                    )
+            async with pump:
+                result: BackendTurnResult = await backend.run(
+                    prompt=prompt, system_prompt=turn.system_prompt, tools=tools
                 )
-                async with pump:
-                    result: BackendTurnResult = await backend.run(
-                        prompt=prompt, system_prompt=turn.system_prompt, tools=tools
-                    )
-                call_span.finish(**llm_call_summary(result.metadata))
         except BackendError as exc:
             if isinstance(exc, LLMCallFailed):
                 self._trace_reactor_llm_failure(
@@ -996,9 +956,8 @@ class Coordinator:
         trace_reactor_llm_call(self.session_dir, self.shared_state, result, latency_ms=latency_ms)
         # Full-trace: persist the redacted prompt+response for this turn.
         self.conversation.record_reactor_conversation(result, context=turn.context)
-        with trajectory_scope(call_id=call_id, parent_span_id=call_span.span_id):
-            for intent in result.intents:
-                await self.router.handle_intent(ORCHESTRATION_AGENT, intent)
+        for intent in result.intents:
+            await self.router.handle_intent(ORCHESTRATION_AGENT, intent)
         await self._settle_routed_turn(result, request=request)
         return result
 
@@ -1042,8 +1001,7 @@ class Coordinator:
         """Extend the ``BackendError`` streak and back the next turn off.
 
         A streak that has lasted ``_BACKEND_UNHEALTHY_STOP_SEC`` stops the session unless something else already has.
-        The failed turn never settled, so what admitted it admits it again once the back-off has passed; the error
-        is on the call's ``llm.call`` trajectory row.
+        The failed turn never settled, so what admitted it admits it again once the back-off has passed.
         """
         from hyperloom.inference_optimizer.breakdown.stop_reasons import BACKEND_UNHEALTHY_STOP_REASON
 

@@ -3,11 +3,9 @@
 
 """Full-trace subsystem: unified token + decision timeline.
 
-Feeds two parallel sinks: an always-written local ``reports/trace/*.jsonl``
-ledger that reconstructs, after the fact, a single timeline of
-``phase -> tick -> decision -> per-component token spend``, and an opt-in
-live Langfuse push (gated on ``HYPERLOOM_LANGFUSE_ENABLE`` + the
-``LANGFUSE_*`` credentials + an importable SDK).
+Writes a local ``reports/trace/*.jsonl`` ledger that reconstructs, after the
+fact, a single timeline of ``phase -> tick -> decision -> per-component token
+spend``.
 
 Modules:
 
@@ -20,16 +18,8 @@ Modules:
   conversation ledger.
 * :mod:`orchestration_trace` — :func:`write_mcp_setup_once`, the once-per-session
   MCP setup sidecar.
-* :mod:`langfuse_emitter` — the live push sink (:func:`get_emitter`,
-  :func:`flush_session`).
-* :mod:`langfuse_mapping` — projection of local rows onto Langfuse
-  traces / spans / generations / scores.
-* :mod:`trace_env` — the env-var knobs and credential resolution.
 * :mod:`task_progress` — the ambient heartbeat a long composite action reports
   its internal units through (:func:`progress_scope`, :func:`report_progress`).
-* :mod:`trajectory_trace` — the append-only ``reports/trace/trajectory/`` event
-  ledger (:func:`record_event`, :func:`trajectory_span`, :func:`trajectory_scope`);
-  :mod:`trajectory_projection` maps its rows onto Langfuse spans.
 
 The join of this ledger with the decision streams lives in
 :mod:`decision_trace` (:func:`write_session_decision_trace`), which produces

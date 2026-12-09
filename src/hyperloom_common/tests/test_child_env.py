@@ -15,7 +15,7 @@ def test_a_measured_child_keeps_knobs_and_the_model_download_token_and_loses_eve
         "LLM_GATEWAY_KEY": "gateway-secret",
         "KB_STORE_TOKEN": "kb-secret",
         "GITHUB_TOKEN": "gh-secret",
-        "LANGFUSE_SECRET_KEY": "lf-secret",
+        "SERVICE_SECRET_KEY": "service-secret",
         "AWS_ACCESS_KEY_ID": "aws",
         "INFERENCE_OPTIMIZER_EXTRA_ENV": '{"KB_STORE_TOKEN": "kb-secret", "VLLM_ROCM_USE_AITER": "1"}',
         "LD_PRELOAD": "evil.so",

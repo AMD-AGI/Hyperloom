@@ -694,7 +694,6 @@ async def test_a_lift_refused_integrate_patch_is_not_journalled_keep(session_dir
         ("specialist", {"runner_status": "ok", "specialist_done": {"proposal_set": []}}),
         ("report", {"status": "succeeded"}),
         ("session_breakdown", {"status": "succeeded"}),
-        ("target_analysis", {"status": "ok"}),
     ],
 )
 async def test_a_step_without_adoption_semantics_is_never_journalled_keep(session_dir, kind, payload):

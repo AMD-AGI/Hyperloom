@@ -4,7 +4,7 @@
 """A checkout another account can write keeps no credentials in its ``.env``.
 
 install_kernel_tools.sh ``write_env_file`` upserts the Anthropic key, the gateway URL and the subscription token into
-``$REPO_ROOT/.env``. A checkout bind-mounted from shared storage (the slurm job's ``HYPERLOOM_SOURCE_DIR``) keeps that
+``$REPO_ROOT/.env``. A checkout bind-mounted from shared storage keeps that
 file where other accounts read and rewrite it. On a checkout another account can write -- its directory or ``.env``
 group- or other-writable, another account's, or a link -- the credentials go to the container-local kernel-agent env
 file alone, the credential lines already in ``.env`` are removed (atomically, never through a link, every other byte
@@ -203,11 +203,10 @@ def _preflight_credentials(checkout: Path, workspace: Path, **exported: str) -> 
 
 
 def _sourced_credentials(checkout: Path, workspace: Path, where: str, line: str) -> dict[str, str]:
-    """The credentials a documented ``source`` line (the slurm job's under ``set -euo pipefail``) leaves in its shell."""
-    prelude = "set -euo pipefail\n" if where.endswith(".sh.in") else ""
+    """The credentials a documented ``source`` line leaves in its shell."""
     report = "".join(f'printf "%s\\0" "${{{key}-}}"\n' for key in _CREDENTIAL_KEYS)
     proc = subprocess.run(
-        ["bash", "-c", f"{prelude}{line}\n{report}", "bash", RUNTIME_ENV_SH.as_posix()],
+        ["bash", "-c", f"{line}\n{report}", "bash", RUNTIME_ENV_SH.as_posix()],
         cwd=checkout,
         env=_launch_env(checkout, workspace),
         capture_output=True,
@@ -301,8 +300,8 @@ _SHARED_KINDS = (
 @pytest.mark.parametrize("kind", _SHARED_KINDS)
 def test_a_shared_checkouts_dotenv_keeps_no_credentials_and_every_reader_still_gets_them(tmp_path, container, kind):
     """Exported in the install shell over a .env an older install left its own in: they end up in the container-local
-    file alone, .env keeps every other line and none of the old ones, and preflight, the documented source lines and
-    the slurm job all get them, from a launch shell that exports none."""
+    file alone, .env keeps every other line and none of the old ones, and preflight and the documented source lines
+    all get them, from a launch shell that exports none."""
     checkout, workspace = container
     said = _make_shared(checkout, kind)
     elsewhere = checkout.parent / "dotenv-elsewhere"
@@ -891,7 +890,7 @@ def _private_dir(path: Path, uid: int) -> Path:
 
 
 def test_a_bind_mounted_checkout_two_accounts_install_from(monkeypatch):
-    """The slurm case: one checkout on shared storage, group-writable, that a second account (uid 65534) installs from
+    """One checkout on shared storage, group-writable, that a second account (uid 65534) installs from
     first, with its own credentials, over a .env its older install left them in; then this account installs from it.
     Each account's credentials reach only its own container-local file, .env ends up with neither's, and this
     account's preflight gets its own."""

@@ -41,9 +41,12 @@ _QUERY_TIMEOUT_SEC = 30.0
 _MICRO = 1e6
 _MILLI = 1e3
 
+#: The column a card's socket power is read into.
+_POWER_COLUMN = "power_w"
+
 #: The columns of one card's 1 s reading, in ``power.json``'s ``samples.fast`` order after ``mono, unix, gpu``.
 FAST_COLUMNS = (
-    "power_w",
+    _POWER_COLUMN,
     "junction_c",
     "mem_c",
     "sclk_mhz",
@@ -57,13 +60,15 @@ FAST_COLUMNS = (
 
 #: hwmon channels by the label amdgpu gives them, with the divisor that turns the raw value into the column's unit.
 _HWMON_CHANNELS = {
-    ("power", "PPT"): ("power_w", _MICRO),
+    ("power", "PPT"): (_POWER_COLUMN, _MICRO),
     ("temp", "junction"): ("junction_c", _MILLI),
     ("temp", "mem"): ("mem_c", _MILLI),
     ("freq", "sclk"): ("sclk_mhz", _MICRO),
     ("freq", "mclk"): ("mclk_mhz", _MICRO),
     ("in", "vddboard"): ("vddboard_mv", 1.0),
 }
+#: Columns amdgpu may publish as ``<channel>_average`` alone: a Radeon PRO W7900 or R9700 has no ``power1_input``.
+_AVERAGE_COLUMNS = frozenset({_POWER_COLUMN})
 #: Device files read with the card's hwmon, by column.
 _DEVICE_FILES = {
     "gfx_busy_pct": "gpu_busy_percent",
@@ -93,6 +98,13 @@ def _read_number(path: Path, divisor: float = 1.0) -> float | None:
         return None if text is None else float(text) / divisor
     except ValueError:
         return None
+
+
+def _channel_file(label_file: Path, stem: str, column: str) -> Path:
+    """The file a labelled hwmon channel reads from: ``<stem>_input``, else ``<stem>_average`` where only that exists."""
+    reading = label_file.with_name(f"{stem}_input")
+    average = label_file.with_name(f"{stem}_average")
+    return average if column in _AVERAGE_COLUMNS and not reading.exists() and average.exists() else reading
 
 
 def amd_smi_query(*args: str, run: Callable[..., subprocess.CompletedProcess] = subprocess.run) -> Any:
@@ -182,7 +194,7 @@ class GpuFiles:
             stem = label_file.name[: -len("_label")]
             channel = _HWMON_CHANNELS.get((stem.rstrip("0123456789"), _read_text(label_file) or ""))
             if channel is not None:
-                columns[channel[0]] = (label_file.with_name(f"{stem}_input"), channel[1])
+                columns[channel[0]] = (_channel_file(label_file, stem, channel[0]), channel[1])
         for column, name in _DEVICE_FILES.items():
             if (device / name).exists():
                 columns[column] = (device / name, 1.0)
@@ -191,14 +203,17 @@ class GpuFiles:
     def read(self) -> tuple[float | None, ...]:
         """One reading of every :data:`FAST_COLUMNS` column; a file that is absent or fails to read is ``None``."""
         values = {column: _read_number(path, divisor) for column, (path, divisor) in self.columns.items()}
-        power = values.get("power_w")
+        power = values.get(_POWER_COLUMN)
         # No card draws 0 W: a non-positive socket power is a sensor that failed to read.
         if power is not None and power <= 0:
-            values["power_w"] = None
+            values[_POWER_COLUMN] = None
         return tuple(values.get(column) for column in FAST_COLUMNS)
 
     def static(self) -> dict[str, Any]:
-        """The card's power caps, performance level, DPM tables and VRAM size."""
+        """The card's power channel and caps, performance level, DPM tables and VRAM size.
+
+        ``power_channel`` names the hwmon file power is read from: an ``_average`` one is smoothed by the firmware.
+        """
         caps = {
             name: _read_number(self.hwmon / file, _MICRO) if self.hwmon is not None else None
             for name, file in _CAP_FILES.items()
@@ -206,6 +221,7 @@ class GpuFiles:
         return {
             "bdf": self.bdf,
             "hwmon": None if self.hwmon is None else self.hwmon.name,
+            "power_channel": self.columns[_POWER_COLUMN][0].name if _POWER_COLUMN in self.columns else None,
             "caps_w": caps,
             "perf_level": _read_text(self.device / _PERF_LEVEL),
             "pp_dpm": {name: _read_text(self.device / name) for name in _DPM_TABLES},
