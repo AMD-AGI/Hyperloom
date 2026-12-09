@@ -28,26 +28,6 @@ from ._common import (
 )
 
 
-def langfuse_block(langfuse: dict[str, Any]) -> dict[str, Any]:
-    """The trace entrypoint plus the reason a disabled session pushed nothing."""
-    config = langfuse.get("config") if isinstance(langfuse.get("config"), dict) else {}
-    trace_url = langfuse.get("trace_url")
-    if not trace_url:
-        host = str(config.get("host") or "").rstrip("/")
-        trace_id = str(langfuse.get("trace_id") or "").strip()
-        if host and trace_id:
-            trace_url = f"{host}/trace/{trace_id}"
-    counts = langfuse.get("counts")
-    return {
-        "enabled": bool(langfuse.get("enabled")),
-        "disabled_reason": langfuse.get("disabled_reason") or None,
-        "trace_id": langfuse.get("trace_id") or None,
-        "session_id": langfuse.get("session_id") or None,
-        "trace_url": trace_url or None,
-        "counts": {str(k): int(v or 0) for k, v in counts.items()} if isinstance(counts, dict) else {},
-    }
-
-
 @dataclass(frozen=True)
 class MetadataSources:
     """What the V6 ``metadata`` section is projected from.
@@ -56,7 +36,6 @@ class MetadataSources:
         session: The resolved ``session`` section.
         workload: The resolved ``workload`` section.
         model_info: The parsed model config summary.
-        langfuse: The Langfuse push receipt.
         state: Parsed ``state.json``.
         recorded: The recorder's ``metadata`` fragment, when present.
     """
@@ -64,7 +43,6 @@ class MetadataSources:
     session: dict[str, Any]
     workload: dict[str, Any]
     model_info: dict[str, Any]
-    langfuse: dict[str, Any]
     state: dict[str, Any]
     recorded: dict[str, Any] | None = None
 
@@ -122,7 +100,6 @@ def collect_v6_metadata(sources: MetadataSources, *, exported_at_utc: str) -> di
         },
         "session": _session_block(sources.session, state),
         "task_config": task_config,
-        "langfuse": langfuse_block(sources.langfuse),
     }
     grading = grading_block(state)
     if grading:
@@ -694,7 +671,6 @@ def _measured_final(validation: dict[str, Any], recipe: dict[str, Any]) -> dict[
 
 __all__ = [
     "collect_v6_metadata",
-    "langfuse_block",
     "collect_v6_outcome",
     "collect_v6_timeline",
 ]

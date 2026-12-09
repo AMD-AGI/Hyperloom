@@ -10,8 +10,6 @@ from pathlib import Path
 
 from ..protocol.action_surfaces import ACTION_CATALOGUE
 
-# Named because session_package.py needs them as glob strings, where a Path helper
-# does not fit.
 BRINGUP_SEGMENT: str = "bringup"
 ENABLEMENT_SEGMENT: str = "enablement"
 
@@ -203,11 +201,6 @@ def llm_calls_path(session_dir: Path) -> Path:
     return trace_dir(session_dir) / "llm_calls.jsonl"
 
 
-def trajectory_dir(session_dir: Path) -> Path:
-    """``<sd>/reports/trace/trajectory/`` — one ``<writer>.jsonl`` event shard per writing process; the append-only source of truth for the session trajectory (Langfuse spans are a projection of it)."""
-    return trace_dir(session_dir) / "trajectory"
-
-
 def decision_trace_path(session_dir: Path) -> Path:
     """``<sd>/reports/trace/decision_trace.jsonl`` — collector output joining every decision to its LLM token spend along the phase→tick timeline."""
     return trace_dir(session_dir) / "decision_trace.jsonl"
@@ -234,7 +227,7 @@ def research_hints_md(session_dir: Path) -> Path:
 
 
 def research_hints_json(session_dir: Path) -> Path:
-    """``<sd>/research_hints.json`` — structured mirror of the research hints (machine-readable; advisory gap-scoring reads this)."""
+    """``<sd>/research_hints.json`` — structured mirror of the research hints (machine-readable)."""
     return Path(session_dir) / "research_hints.json"
 
 
@@ -262,11 +255,6 @@ def next_forge_attempt_dir(session_dir: Path, macro_cycle: int) -> Path:
             except ValueError:
                 continue
     return forge_attempt_dir(session_dir, macro_cycle, highest + 1)
-
-
-def competitor_target_json(session_dir: Path) -> Path:
-    """``<sd>/competitor_target.json`` — LLM-authored competitor target numbers (each per-concurrency entry carries its own source)."""
-    return Path(session_dir) / "competitor_target.json"
 
 
 # Per-agent artefacts
@@ -303,31 +291,10 @@ def agent_mcp_setup_path(session_dir: Path, role: str) -> Path:
     return agent_dir(session_dir, role) / "mcp_setup.json"
 
 
-# External baseline comparison artefacts.
-def target_analysis_dir(session_dir: Path) -> Path:
-    """``<sd>/target_analysis/`` — external baseline artefacts."""
-    return Path(session_dir) / "target_analysis"
-
-
-def target_baseline_json(session_dir: Path) -> Path:
-    """Compute the path to the machine-readable target ``BaselineSummary``."""
-    return target_analysis_dir(session_dir) / "target_baseline.json"
-
-
-def target_analysis_report_md(session_dir: Path) -> Path:
-    """Compute the path to the short human-readable target-analysis note."""
-    return target_analysis_dir(session_dir) / "target_analysis_report.md"
-
-
 # recipe-snapshot per-session bookkeeping.
 def recipe_snapshot_dir(session_dir: Path) -> Path:
     """Compute ``<sd>/runtime/recipe_snapshot/``, the dispatcher bookkeeping root."""
     return Path(session_dir) / "runtime" / "recipe_snapshot"
-
-
-def recipe_snapshot_audit_jsonl(session_dir: Path) -> Path:
-    """``<sd>/runtime/recipe_snapshot/.audit.jsonl`` — append-only audit of local Recipe operations and remote KB Store publish attempts."""
-    return recipe_snapshot_dir(session_dir) / ".audit.jsonl"
 
 
 def session_failures_dir(session_dir: Path) -> Path:
@@ -350,7 +317,6 @@ __all__ = [
     "agent_mcp_setup_path",
     "agent_prompt_snapshot",
     "breakdown_parts_dir",
-    "competitor_target_json",
     "conversations_path",
     "decision_trace_path",
     "gemm_tuning_steps_path",
@@ -376,9 +342,5 @@ __all__ = [
     "sbd_v6_timeline_event_path",
     "sbd_v6_write_warnings_path",
     "state_path",
-    "target_analysis_dir",
-    "target_analysis_report_md",
-    "target_baseline_json",
     "trace_dir",
-    "trajectory_dir",
 ]

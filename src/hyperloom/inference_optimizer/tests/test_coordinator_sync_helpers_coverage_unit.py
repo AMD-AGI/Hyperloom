@@ -284,7 +284,7 @@ def test_specialist_findings_are_ordered_newest_first(coord: Coordinator) -> Non
 
 def test_specialist_findings_render_a_harvested_finding_once(coord: Coordinator) -> None:
     """Harvesting copies a round's sourced findings into research hints; the block still shows each once."""
-    from hyperloom.inference_optimizer.baseline_comparison import research_hints
+    from hyperloom.inference_optimizer.session import research_hints
 
     finding = {"what": "ngram spec decode stacks with expert parallel", "source": "measured r41"}
     coord.shared_state.specialist_rounds = [_round("serving_specialist", finding, 0.8)]
@@ -321,7 +321,7 @@ def test_specialist_findings_skip_rows_carrying_neither_findings_nor_questions(c
 def test_priors_match_advisory_reads_the_proposals_of_both_recent_rounds(coord: Coordinator) -> None:
     import asyncio
 
-    from hyperloom.inference_optimizer.baseline_comparison import research_hints
+    from hyperloom.inference_optimizer.session import research_hints
 
     research_hints.append_hints(coord.session_dir, [{"what": "cudagraph decode capture", "source": "measured r7"}])
     coord.shared_state.specialist_rounds = [

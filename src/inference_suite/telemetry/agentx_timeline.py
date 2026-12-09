@@ -52,8 +52,8 @@ _EXPORT_RELPATHS = ("aiperf_artifacts/profile_export.jsonl", "*/aiperf_artifacts
 _PHASE_KEY = "benchmark_phase"
 
 #: Cap on request-level events written out. A three-hour round at high concurrency produces well over a hundred
-#: thousand requests, and three events each would outweigh every other artifact in the session bundle combined. Over
-#: the cap the request layer is stride-sampled; the trajectory and turn layers are always complete, and the
+#: thousand requests, and three events each would outweigh every other artifact of the session combined. Over the
+#: cap the request layer is stride-sampled; the trajectory and turn layers are always complete, and the
 #: in-flight counts folded into the KV rows are computed from every record before any sampling.
 _MAX_REQUEST_EVENTS = 60000
 #: Event stamps are epoch seconds kept to the microsecond.
@@ -316,7 +316,7 @@ def correlate_rows(rows: list[dict[str, Any]], records: list[RequestRecord]) -> 
         # beside this artifact -- so "which trajectory was live when the pool spiked" is answered by intersecting the
         # row's scrape window with those spans, exactly and without truncation. Repeating the ids here instead cost 1280
         # bytes a row, measured: a trajectory lasts minutes while rows are seconds apart, so the same set was copied
-        # dozens of times over, and it made 65% of a 4.6 MB artifact that ships in the session bundle.
+        # dozens of times over, and it made 65% of a 4.6 MB artifact.
         workload["in_flight"] = {
             "requests": len(in_flight),
             "trajectories": len({r.trajectory_id for r in in_flight if r.trajectory_id}),

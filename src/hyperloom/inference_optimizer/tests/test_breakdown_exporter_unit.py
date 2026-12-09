@@ -156,20 +156,15 @@ def test_write_breakdown_json_custom_output(tmp_path):
     assert out.is_file()
 
 
-# ---- patch_breakdown_langfuse ----
+# ---- patch_breakdown_close ----
 
 
-def test_patch_breakdown_langfuse_no_breakdown(tmp_path):
-    assert ex.patch_breakdown_langfuse(tmp_path) is False
-
-
-@pytest.mark.parametrize("patch", [ex.patch_breakdown_langfuse, ex.patch_breakdown_close])
-def test_patch_breakdown_raises_on_an_unreadable_breakdown(tmp_path, patch):
+def test_patch_breakdown_raises_on_an_unreadable_breakdown(tmp_path):
     target = tmp_path / ex.BREAKDOWN_FILENAME
     target.write_text("{bad", encoding="utf-8")
 
     with pytest.raises(json.JSONDecodeError, match="Expecting property name"):
-        patch(tmp_path)
+        ex.patch_breakdown_close(tmp_path)
 
     assert target.read_text(encoding="utf-8") == "{bad"
 
@@ -500,20 +495,6 @@ def test_patch_breakdown_conc_sweep_writes_a_breakdown_kept_elsewhere(tmp_path):
 
     assert ex.patch_breakdown_conc_sweep(target, {**_SWEEP, "concs": (4, 16)}) is True
     assert json.loads(target.read_text())[ex.CONC_SWEEP_SECTION]["concs"] == [4, 16]
-
-
-def test_patch_breakdown_langfuse_success(tmp_path):
-    from hyperloom.inference_optimizer.trace.langfuse_emitter import _receipt_path
-
-    ex.write_breakdown_json(tmp_path)
-    receipt_path = _receipt_path(tmp_path)
-    receipt_path.parent.mkdir(parents=True, exist_ok=True)
-    receipt_path.write_text(json.dumps({"enabled": True, "counts_final": True}), encoding="utf-8")
-
-    assert ex.patch_breakdown_langfuse(tmp_path) is True
-    bd = json.loads((tmp_path / ex.BREAKDOWN_FILENAME).read_text())
-    assert bd["metadata"]["langfuse"]["enabled"] is True
-    assert ex.patch_breakdown_langfuse(tmp_path) is False
 
 
 # ---- outcome.final over the close-out's recipe ----

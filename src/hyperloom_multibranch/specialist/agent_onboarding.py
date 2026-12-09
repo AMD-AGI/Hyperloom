@@ -60,8 +60,8 @@ from hyperloom_common.shared_storage import (
     write_shared_text,
 )
 from hyperloom_multibranch.contracts.blackboard.records import OpShares
-from hyperloom_common.git_safety import NO_PROGRAMS
-from hyperloom_multibranch.repo.isolated_git import NO_LAZY_FETCH, blank_driver_programs, leading_options, trusting
+from hyperloom_common.git_safety import NO_LAZY_FETCH, NO_PROGRAMS
+from hyperloom_multibranch.repo.isolated_git import blank_driver_programs, leading_options, trusting
 from hyperloom_multibranch.specialist.agent_manifest import AgentManifest, ManifestError
 from hyperloom_multibranch.specialist.agent_spec import ROOT_PROFILE_SOURCE, AgentSpec
 from hyperloom_multibranch.specialist.component_agent import (

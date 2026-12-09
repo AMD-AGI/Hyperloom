@@ -33,7 +33,6 @@ LAYER = {"llm": 0, "core": 1, "exec": 2, "spec": 2, "agent": 2, "session": 3}
 _RETRY_SUFFIX = re.compile(r"-[0-9]+$")
 
 _ROOT_PRODUCERS = {
-    "target_analysis": "exec:target_analysis",
     "kernel-agent": KERNEL_AGENT,
     "kernel-agent-workspace": KERNEL_AGENT,
     "research_hints.json": "spec:research_scout",

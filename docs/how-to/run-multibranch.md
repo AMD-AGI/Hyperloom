@@ -89,7 +89,24 @@ FINAL and baseline tests, correctness fixes and retractions are never judged, no
 `total_token_throughput`, where P50 is only a guard within a 5% band and nothing shows the first half hour predicts a
 throughput verdict.
 
-`HYPERLOOM_ACTIVE_IMAGE_REF` and `HYPERLOOM_ACTIVE_IMAGE_DIGEST` must name the image the session runs on, and the
+`HYPERLOOM_ACTIVE_IMAGE_REF` and `HYPERLOOM_ACTIVE_IMAGE_DIGEST` name the image the session runs on. A session on
+this machine's cards whose launcher sets neither runs on the identity of its software stack instead: a `sha256` over
+the Python and ROCm versions, the `hipcc` version, and the version and `RECORD` hash of the installed torch, Triton,
+aiter and framework distributions, with the git `HEAD`, diff and untracked files of any of them installed editable. Its
+reference reads `hyperloom-stack/<framework>-<version>`, which no registry serves. The session logs which it runs on
+and pins it once as it starts: every recipe carries it as its base image, the compiled-code cache, the native build
+store and the regression cases are shared with sessions on the same stack, and the Recipe KB records it with
+`base_image_source: stack`. The ROCm version is read from `.info/version` under the root `hipconfig --rocmpath`
+prints, with the `hipconfig` on `PATH`, so an image that installs ROCm as Python wheels and puts their `hipcc` and
+`hipconfig` entry-point scripts first on `PATH` (`/opt/venv/bin` in the SGLang ROCm 10 MI300X image) is identified
+too. A fact that cannot be probed, `hipcc` or `hipconfig` not on `PATH` say, a root without `.info/version`, or one of
+those distributions installed without a `RECORD` (a legacy `setup.py develop` or egg install), refuses the session, as
+one of the two variables without the other does. Git reads an editable tree with none of the account's git
+configuration or `GIT_*` variables. The same image named by its digest and identified by its stack is two images to
+the caches and the KB, which replays the other's champion without its kernels: in a container, set both variables.
+`run --resume`, `final-only` and `conc-sweep` are refused, before any test, when the image pinned now is not the one the
+session's root was committed on, naming both and, between two stacks, the facts that changed. `--measurement hosted` and
+`hosted run` still need both variables. The
 agent CLI the specialists run must be installed: `claude` on `PATH` or in `~/.local/bin`, where `install.sh`
 puts it (only a shell that sourced the kernel-agent env file has that on `PATH`), and for `codex` the Codex SDK
 (`openai-codex`). `--measurement hosted` also needs the grant variables its help lists
@@ -292,9 +309,21 @@ the profile and the root commit are the ones the first PRELUDE recorded.
   logs the old and the new id when it changes; a leg given none keeps the recorded id. The manifest is the one record
   of the id: the toolbox's `state.json` and `retest_view.json` do not carry it.
 - **Deadline:** the session's deadline moves by its downtime, the time between the last decision the earlier run
-  recorded and the resume. The new deadline is written to the manifest and recorded as a `resume` phase in
-  `MB-decisions.jsonl` with `ended`, `downtime_seconds` and `deadline`. GPU hours are not given back: the session
-  reads what it spent, before the stop included, from its blackboard.
+  recorded and the resume, and by `--extend-hours N` when it is given: N more hours, a positive number. The new
+  deadline is written to the manifest and recorded as a `resume` phase in `MB-decisions.jsonl` with `ended`,
+  `downtime_seconds`, `extended_seconds` (0 without `--extend-hours`) and `deadline`. A later resume starts from the
+  deadline the manifest then holds, so the hours of several resumes add up. `settings.max_hours` in the manifest
+  stays what the session was started with: the frontier policy and the budget the RSI archive records still follow
+  it, and the time the session has is `deadline` less `started_at`. GPU hours and LLM dollars are not given back: the
+  session reads what it spent, before the stop included, from its blackboard, and `--extend-hours` extends neither
+  `--max-gpu-hours` nor `--max-llm-usd`.
+- **Time left:** the resume logs one line with the deadline it had, the downtime and the extension that moved it, the
+  new deadline and the time that leaves. Without `--extend-hours` a resume has only what the session had left when it
+  stopped, and a WARNING says what that costs: with no more than FINAL keeps for its validation (the longest root
+  test and the CLOSE grace) the leg has no EXPLORE and goes straight to FINAL, and once the deadline has passed, as
+  for a session that ended `time_exhausted` before FINAL, the leg ends at once as `time_exhausted` again with no
+  FINAL. Give `--extend-hours`, or finish the session with `final-only`. The resumed leg starts on the integration
+  head with fresh branches, so the hours buy new exploration, not a continuation of the branches that were open.
 - **Hosted:** a session measured in a grant's sandboxes is resumed by a restart of its hosted run, not by
   `run --resume`. Its budget counts from the original start, for `--max-hours` as for `--max-gpu-hours`: the deadline
   stays the one the first start set and the `resume` phase records it with the downtime. Such a resume is refused when
@@ -314,8 +343,10 @@ the profile and the root commit are the ones the first PRELUDE recorded.
   was written by another tree than this one (the package version and commit `MB-manifest.json` records),
   already chose in FINAL, failed in PRELUDE or recorded no baseline, was
   measured in a grant's sandboxes (`--measurement hosted`), was to stop once its map was made, or already spent the GPU
-  hours EXPLORE has under `--max-gpu-hours` (all of it less FINAL's share), which would send it straight to FINAL; or
-  any `run` option other than `-v` and `--launch-info-file` is given beside `--resume`.
+  hours EXPLORE has under `--max-gpu-hours` (all of it less FINAL's share), which would send it straight to FINAL;
+  `--extend-hours` is given to a session started with `--max-hours 0`, which has no time limit to extend, is not a
+  positive number, or is given without `--resume`; or any `run` option other than `--extend-hours`, `-v` and
+  `--launch-info-file` is given beside `--resume`.
 - **Busy (exit 3, nothing changed):** the session is still running, or another run over it holds its lock; see
   [Launcher contract](#launcher-contract).
 

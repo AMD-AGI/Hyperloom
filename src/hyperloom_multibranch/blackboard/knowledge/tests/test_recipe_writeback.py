@@ -26,6 +26,7 @@ from hyperloom.contracts.recipe import (
     with_unexpressed,
 )
 from hyperloom.measure.compile import LocalBlobStore
+from hyperloom.measure.pins import ImageSource
 from hyperloom.orchestrator.knowledge.remote_recipe import KBStoreError
 from hyperloom.orchestrator.knowledge.remote_recipe.client import RemoteRecipeClient
 from hyperloom.orchestrator.knowledge.remote_recipe.values import knowledge_to_warm_recipe
@@ -84,7 +85,7 @@ def final(tmp_path: Path) -> FinalRecipe:
         ),
         kernels=(KernelArtifact(KernelKind.GEMM, "moe_e8", "kernel/gemm/moe.json", _sha(KERNEL)),),
     )
-    return FinalRecipe("i1", recipe, checkout, METRIC)
+    return FinalRecipe("i1", recipe, checkout, METRIC, ImageSource.STACK)
 
 
 def _champion(value: float) -> dict[str, object]:
@@ -115,6 +116,7 @@ def test_a_session_past_the_champion_writes_its_recipe_files_and_lessons(
     provenance = knowledge["provenance"]
     assert (provenance["commit_id"], provenance["recipe_digest"]) == ("i1", final.recipe.digest())
     assert provenance["rule_pack"] == RULE_PACK
+    assert provenance["base_image_source"] == "stack"
     assert not {"warmup_round_seed", "synthesized_patches", "outputs_checked"} & provenance.keys()
     replayed = from_recipe_kb_value(knowledge["value"], base_image_digest=provenance["base_image_digest"])
     assert replayed == final.recipe
