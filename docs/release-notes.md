@@ -632,8 +632,7 @@ it.
 
 - **The validated SGLang stack is 1.0.0.** The recommended images are
   `lmsysorg/sglang-rocm:v1.0.0-rocm10-mi30x-20261206` and
-  `-mi35x-20261206` (docs, examples, `models.tsv` and the quick-start
-  Dockerfile), and a bare-metal install defaults to `SGLANG_REF` at the
+  `-mi35x-20261206` (docs, examples and the quick-start Dockerfile), and a bare-metal install defaults to `SGLANG_REF` at the
   `v1.0.0` release commit with `SGLANG_PRETEND_VERSION=1.0.0`. SGLang 1.0.0
   rejects `--disable-cuda-graph` and `--enable-dp-attention` at launch, so
   Hyperloom switches the graphs off with `--disable-decode-cuda-graph

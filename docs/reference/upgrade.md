@@ -477,12 +477,6 @@ a blank number means the default. Check the launchers and environment files that
   `HYPERLOOM_MEASUREMENT_MAX_AGE_DAYS`, `CU_NUM` (prewarm), `HYPERLOOM_EXPLORE_PROJECTION_TOP_K` (negative refused) and
   the two `HYPERLOOM_EXPLORE_PROJECTION_*MARGIN_PCT` (non-positive refused, no longer defaulted).
 
-### Required: a Slurm job needs `HL_SHARED_MOUNT`
-
-`run_hyperloom.sbatch` no longer defaults it to a `/path` placeholder and stops when it is unset (`HL_SHARED_MOUNT not
-set (pass submit.sh --shared-mount <path>)`): pass `submit.sh --shared-mount <path>` or export it. Keep `--model-base`
-under the shared mount (`HL_EXTRA_MOUNTS` was never read). See [Slurm](../install/slurm.md).
-
 ### Required: a session's workload, topology and model come from its flags and state
 
 * `optimize --resume-from` runs the recorded `TP`/`EP`/`CONC`/`ISL`/`OSL`/`MAX_MODEL_LEN`/`PRECISION`: a `--tp`,
@@ -848,6 +842,27 @@ the untested-proposal queue holds specialist proposals only.
   predictor answer.
 * `hyperloom.orchestrator.predictor` and `hyperloom.common.predictor_config`
   are removed; importing them fails with `No module named`.
+
+### Required: Slurm support is removed
+
+The Slurm submission bundle under
+`src/hyperloom/inference_optimizer/assets/slurm/` (`submit.sh`,
+`submit-vultr.sh`, `run_hyperloom.sbatch`, `_incontainer.sh.in`, `models.tsv`,
+`proxy.env.template`) is removed, no longer ships in the wheel, and the
+"Install on a Slurm cluster" guide is gone. A script that calls `submit.sh` or
+submits `run_hyperloom.sbatch` now fails with file not found. The variables only
+that bundle read are ignored: `HL_ALLOW_DANGEROUS_AGENT_PERMISSIONS`,
+`HL_CONF_DIR`, `HL_CONTAINER_RUNTIME`, `HL_SHARED_MOUNT`, `HL_DATA_ROOT`,
+`HL_GPU_TYPE_OVERRIDE`, `HL_PROXY_ENABLED`, `HL_CA_BUNDLE_HOST`,
+`HL_CA_BUNDLE_CONTAINER`, `HL_SHM_SIZE`, `HL_ORPHAN_MIN_AGE_S`,
+`HL_HOST_ALIAS_IP`, `HL_HOST_ALIAS_NAME`, `HL_CI_E2E`,
+`HYPERLOOM_SOURCE_DIR` and `HYPERLOOM_SOURCE_REF`; drop them from scripts and
+`.env`. `/hyperloom-setup` in docker mode no longer looks for a
+Slurm allocation and no longer writes `HYPERLOOM_DOCKER_TARGET_HOST`; the demo
+skills run Docker on the current host. To run Docker on another host, add
+`HYPERLOOM_DOCKER_TARGET_HOST=<host>` to `.env` yourself: setup keeps keys it
+does not write. To run on a Slurm node,
+allocate it yourself and follow [Install](../install/install.md) on that node.
 
 ## Upgrading from 1.2.0
 

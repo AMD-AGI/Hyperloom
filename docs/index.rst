@@ -19,7 +19,6 @@ The Hyperloom source code is hosted on GitHub at `https://github.com/AMD-AGI/Hyp
   .. grid-item-card:: Install
 
     * :doc:`Install on Docker or bare metal </install/install>`
-    * :doc:`Install on a Slurm cluster </install/slurm>`
 
   .. grid-item-card:: Components
 

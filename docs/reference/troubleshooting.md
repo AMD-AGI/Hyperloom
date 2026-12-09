@@ -219,7 +219,7 @@ chmod 700 "$HYPERLOOM_RUNTIME_DIR"
 ```
 
 Use a per-job subdirectory when several runs can share one node (for example,
-`/var/lib/hyperloom/runtime-$SLURM_JOB_ID`).
+`/var/lib/hyperloom/runtime-<job-id>`).
 
 **Verify**:
 
