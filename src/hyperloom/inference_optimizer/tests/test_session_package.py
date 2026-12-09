@@ -10,6 +10,7 @@ import os
 import shutil
 import stat
 import threading
+import time
 import zipfile
 from pathlib import Path
 
@@ -930,6 +931,8 @@ def test_the_cli_terminal_package_waits_a_bounded_while_for_one_in_flight(
 
 
 def test_a_close_package_does_not_wait_for_one_in_flight_by_default(tmp_path: Path) -> None:
+    """With the default arguments (the CLOSE path) a package in flight is skipped at once, not waited for: the
+    in-flight entry is never released here, so any non-zero default wait would run out its full timeout."""
     from hyperloom.inference_optimizer.breakdown import session_package as sp
 
     sd = tmp_path / "session"
@@ -937,7 +940,9 @@ def test_a_close_package_does_not_wait_for_one_in_flight_by_default(tmp_path: Pa
     with sp._PACKAGING_DONE:
         sp._PACKAGING.add(sd.resolve())
     try:
+        started = time.monotonic()
         assert package_session_artifacts(sd, session_id="s") is None
+        assert time.monotonic() - started < 0.5, "the default call waited for the package in flight"
     finally:
         with sp._PACKAGING_DONE:
             sp._PACKAGING.discard(sd.resolve())
