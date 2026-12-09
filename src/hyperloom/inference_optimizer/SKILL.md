@@ -996,8 +996,8 @@ Operator server flags have one supported CLI entry point:
 `INFERENCE_OPTIMIZER_SERVER_ARGS`, and YAML materialization routes it into
 `EXTRA_VLLM_ARGS` / `EXTRA_SGLANG_ARGS` / `EXTRA_ATOM_ARGS` for baseline,
 profile, explore, and sweep. Explicit `--max-model-len` / `$MAX_MODEL_LEN`
-wins over auto `ISL+OSL+headroom`. A comma `$CONC` value such as
-`4,16,128` is accepted for compatibility; baseline uses the first value.
+wins over auto `ISL+OSL+headroom`. `$CONC` is one integer: a comma list such as
+`4,16,128` stops the launch with `EnvValueError`.
 Native AgentX uses `HYPERLOOM_AGENTX=1` with the ordinary workload flags, or `--benchmark-config` for an AgentX workload YAML. Hyperloom archives the resolved workload as `benchmark.yaml`; CONC is fixed per session, so start a separate session to measure another concurrency.
 
 For server-less PyTorch workloads (`custom` and `xdit`), optimize the declared
@@ -1029,9 +1029,10 @@ audit.
 
 ### Workload-contract reuse (baseline → explore/sweep)
 
-`baseline` materializes its YAML once with the operator's process env
-(`CONC` / `ISL` / `OSL` / `TP` / `MAX_MODEL_LEN` / `PRECISION`
-/ `ROCR_VISIBLE_DEVICES` + adaptive `NUM_PROMPTS` / `NUM_WARMUPS`), saves it
+`baseline` materializes its YAML once with the session's recorded workload
+(`CONC` / `ISL` / `OSL` / `TP` / `MAX_MODEL_LEN` / `PRECISION` from the session state;
+changing them in the environment mid-session changes nothing) plus `ROCR_VISIBLE_DEVICES` and adaptive
+`NUM_PROMPTS` / `NUM_WARMUPS`, saves it
 as `baseline_config.with_envs.yaml`, and forwards the path as
 `task.params["config_path"]` to every `explore` / `sweep` task — so variants
 benchmark the **same workload baseline ran** (without it they'd fall back to

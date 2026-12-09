@@ -299,7 +299,7 @@ class _BenchmarkLaunchMixin:
             base = server_base.args
             if operator_args:
                 base = merge_server_args(base, operator_args) if base else operator_args
-            # PD knobs auto-resolved by the helper from $PD_* env, falling back to state.json.
+            # PD knobs resolve from the multi-node state.
             await restart_server_for_round(
                 RoundServer.from_env(
                     merge_server_args(base, server_args) if base else server_args, resolved_model or None
