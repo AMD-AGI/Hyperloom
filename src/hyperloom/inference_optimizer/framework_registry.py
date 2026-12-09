@@ -187,6 +187,14 @@ def loads_model_file(framework: str | None) -> bool:
     return _facts(_spec_or_default(framework)).model_file is not None
 
 
+def reads_hf_checkpoint(framework: str | None) -> bool:
+    """Return whether ``framework``'s server reads its checkpoint through an HF loader, so the loader's flags (such as
+    ``--trust-remote-code``) apply: not when it loads a model file itself (llama.cpp's GGUF) or a model card (a Loom
+    package's ``model.json``)."""
+    facts = _facts(_spec_or_default(framework))
+    return facts.model_file is None and facts.model_card is None
+
+
 def served_model(framework: str | None, model_path: str) -> str:
     """Return what ``framework``'s model flag names for the model at ``model_path``: the path, or the one model file
     in it for a framework that loads a file itself.

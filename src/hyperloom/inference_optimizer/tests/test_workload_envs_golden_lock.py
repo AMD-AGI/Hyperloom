@@ -280,3 +280,21 @@ def test_a_llamacpp_config_gets_no_flag_of_an_hf_loader(monkeypatch, tmp_path, m
         options=we.MaterializeOptions(server_base=ServerBase(args=_LLAMACPP_BASE)),
     )
     assert yaml.safe_load(rendered.read_text())["benchmark"]["envs"]["EXTRA_LLAMACPP_ARGS"] == _LLAMACPP_BASE
+
+
+_LOOM_BASE = "--device amdgpu://?completion_spin_ns=4294967295 --connections 256"
+
+
+@pytest.mark.parametrize("model", ["/models/Qwen3.6-35B-A3B-port", "/models/MiMo-V2-Flash-loom"])
+def test_a_loom_config_gets_no_flag_of_an_hf_loader(monkeypatch, tmp_path, model):
+    """loom-serve reads a Loom package's model card, not a checkpoint, and lists neither ``--trust-remote-code`` nor
+    ``--attention-backend``, so a baseline launch carrying one stops the session as ``server_argv_invalid``."""
+    _isolate(monkeypatch)
+    src = _write(tmp_path / "cfg.yaml", {"framework": "loom", "model": model, "envs": {}})
+    rendered = we.materialize_config_with_envs(
+        src,
+        tmp_path,
+        target=we.BenchmarkTarget(model_path=model),
+        options=we.MaterializeOptions(server_base=ServerBase(args=_LOOM_BASE)),
+    )
+    assert yaml.safe_load(rendered.read_text())["benchmark"]["envs"]["EXTRA_LOOM_ARGS"] == _LOOM_BASE
