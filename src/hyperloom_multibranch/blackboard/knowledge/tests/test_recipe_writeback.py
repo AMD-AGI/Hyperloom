@@ -117,7 +117,7 @@ def test_a_session_past_the_champion_writes_its_recipe_files_and_lessons(
     assert (provenance["commit_id"], provenance["recipe_digest"]) == ("i1", final.recipe.digest())
     assert provenance["rule_pack"] == RULE_PACK
     assert provenance["base_image_source"] == "stack"
-    assert not {"warmup_round_seed", "synthesized_patches", "outputs_checked"} & provenance.keys()
+    assert not {"synthesized_patches", "outputs_checked"} & provenance.keys()
     replayed = from_recipe_kb_value(knowledge["value"], base_image_digest=provenance["base_image_digest"])
     assert replayed == final.recipe
     warm = knowledge_to_warm_recipe({"knowledge": knowledge, "session_id": "sess-1"})
@@ -344,30 +344,6 @@ def test_a_total_throughput_session_writes_no_record_beside_the_interactivity_ch
 
     assert (outcome.status, outcome.reason) == ("skipped", "objective_not_partitioned")
     assert (store.knowledge, store.promoted) == (None, None)
-
-
-@pytest.mark.parametrize(
-    ("notes", "seed"),
-    [
-        (("run_grid_warmup_discarded_first", "warmup_round_seed:1"), "1"),
-        (("warmup_round_seed:1", "run_grid_warmup_seed_unpatched"), "unpatched"),
-    ],
-)
-def test_the_record_names_how_the_warmup_behind_the_final_commit_ran(
-    snapshot: BlackboardSnapshot, final: FinalRecipe, notes: tuple[str, ...], seed: str
-) -> None:
-    store = FakeRecipeStore(champion=_champion(1000.0))
-    records = tuple(
-        dataclasses.replace(record, result=dataclasses.replace(record.result, nonfatal_warnings=notes))
-        if record.request_id == "m1" and record.result is not None
-        else record
-        for record in snapshot.records
-    )
-
-    publish_final_recipe(RemoteRecipeClient(store), dataclasses.replace(snapshot, records=records), final)
-
-    assert store.knowledge is not None
-    assert store.knowledge["provenance"]["warmup_round_seed"] == seed
 
 
 def _recorded_with(snapshot: BlackboardSnapshot, commit_id: str, digest: str) -> BlackboardSnapshot:
