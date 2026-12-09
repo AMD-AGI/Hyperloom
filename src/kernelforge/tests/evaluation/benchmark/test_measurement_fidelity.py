@@ -22,11 +22,14 @@ from kernelforge.evaluation.benchmark.runner import (
     measure_wallclock,
 )
 
-# Records the argv it was invoked with so tests can assert on the exact flags bench_wallclock chose to pass.
+# Records the argv it was invoked with so tests can assert on the exact flags bench_wallclock chose to pass, and
+# confirms a --repeat the way a driver that runs the rounds does.
 _ARGV_DRIVER = """
 import json, pathlib, sys
 pathlib.Path(sys.argv[0] + ".argv").write_text(json.dumps(sys.argv[1:]))
 print("mean_ms: 5.0")
+if "--repeat" in sys.argv:
+    print("bench_repeat: " + sys.argv[sys.argv.index("--repeat") + 1])
 """
 
 
