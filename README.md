@@ -7,9 +7,9 @@
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://github.com/AMD-AGI/Hyperloom/blob/main/pyproject.toml)
 
 **ROCm™ Hyperloom** is a multi-agent harness that autonomously optimizes inference
-on AMD Instinct™ GPUs. It profiles each workload, searches framework and kernel
-optimizations, validates every candidate end to end, and carries proven results
-into a recipe knowledge base — without per-model human tuning.
+on AMD Instinct™ and AMD Radeon™ GPUs. It profiles each workload, searches framework
+and kernel optimizations, validates every candidate end to end, and carries proven
+results into a recipe knowledge base — without per-model human tuning.
 
 It supports text generation, image generation, and custom pipelines on vLLM,
 SGLang, and xDiT.
@@ -124,7 +124,7 @@ the knowledge base are described further in
 | Feature | Options |
 |------|-------|
 | Workload | Text generation, image generation, and custom / scriptable pipelines |
-| Platform | MI300X, MI325X, MI355X validated; any AMD GPU `amd-smi` describes runs (see [compatibility](docs/compatibility.rst)) |
+| Platform | Instinct MI300X, MI325X, MI355X validated; Radeon AI PRO R9700, Radeon AI PRO R9600D and Radeon PRO W7900D with the frameworks the [compatibility matrix](docs/compatibility.rst) lists for each; any other AMD GPU `amd-smi` describes runs untested |
 | Framework | SGLang, vLLM, xDiT |
 | Kernel language | HIP, Triton, FlyDSL |
 | Kernel backends | GEAK, KernelForge |
