@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from hyperloom.common.env_safety import (
+    KERNEL_AGENT_ENV_EXACT_ALLOWLIST,
     filter_untrusted_env_mapping,
     is_allowed_dotenv_key,
     is_allowed_kernel_agent_env_key,
@@ -142,12 +143,16 @@ def _restore_provider_only_mode(provider_mode: str, snapshot: dict[str, str | No
 
 
 _HOST_PYTHON_ENV_KEYS = frozenset({"PYTHON", "VIRTUAL_ENV", "INFERENCE_OPTIMIZER_FORCE_PYTHON"})
+# The names the kernel-agent env file may set, as its loader and its errors name them.
+_KERNEL_AGENT_ENV_FILE_KEYS = KERNEL_AGENT_ENV_EXACT_ALLOWLIST | _HOST_PYTHON_ENV_KEYS | {"HYPERLOOM_RUN_MODE"}
 
 # Paths install.sh derives from USER_DATA_PATH. The checkout's .env is shared by every session run from it, so when the
 # caller names its own workspace these come from that root, not from whichever workspace last wrote .env (mirrors
 # RUNTIME_ENV_WORKSPACE_DERIVED_KEYS in assets/runtime_env.sh). The kernel-agent.env.sh loaded next carries them.
 _WORKSPACE_DERIVED_ENV_KEYS = frozenset({"HYPERLOOM_RUNTIME_DIR", "KERNEL_AGENT_ENV", "HYPERLOOM_ROOT"})
 _KERNEL_AGENT_ENV_NAME = "kernel-agent.env.sh"
+# Where this package's install.sh is, in a checkout and in an installed wheel alike.
+_INSTALL_SH = Path(__file__).resolve().parent.parent / "assets" / "install.sh"
 # The credentials install_kernel_tools.sh write_env_file keeps in a private checkout's .env and, on a checkout another
 # account can write (_dotenv_not_private), in the kernel-agent env file alone (RUNTIME_ENV_DOTENV_CREDENTIAL_KEYS in
 # assets/runtime_env.sh; test_dotenv_credentials_private.py holds the two equal).
@@ -172,18 +177,18 @@ _DOTENV_RETIRED_CREDENTIAL_KEYS: tuple[str, ...] = (
 _DOTENV_CREDENTIALS_MARKER = "HYPERLOOM_DOTENV_CREDENTIALS"
 
 
-def _load_missing_env_vars(file_vars: dict[str, str]) -> int:
-    """Fill gaps without importing host Python choices into an explicit Docker run."""
+def _load_missing_env_vars(file_vars: dict[str, str]) -> list[str]:
+    """Fill gaps without importing host Python choices into an explicit Docker run; return the names set."""
     mode = (os.environ.get("HYPERLOOM_RUN_MODE") or file_vars.get("HYPERLOOM_RUN_MODE", "")).strip().lower()
-    loaded = 0
+    loaded: list[str] = []
     if mode and not os.environ.get("HYPERLOOM_RUN_MODE"):
         os.environ["HYPERLOOM_RUN_MODE"] = mode
-        loaded += 1
+        loaded.append("HYPERLOOM_RUN_MODE")
     for key, value in file_vars.items():
         if key in os.environ or (mode == "docker" and key in _HOST_PYTHON_ENV_KEYS):
             continue
         os.environ[key] = value
-        loaded += 1
+        loaded.append(key)
     return loaded
 
 
@@ -226,9 +231,10 @@ def _load_dotenv_fallback() -> dict[str, Any]:
     safe_vars = _allowed_dotenv_vars(env_file, parsed)
     if os.environ.get("USER_DATA_PATH", "").strip():
         safe_vars = {key: value for key, value in safe_vars.items() if key not in _WORKSPACE_DERIVED_ENV_KEYS}
-    loaded = _load_missing_env_vars(safe_vars)
-    if loaded:
-        print(f"Preflight: loaded {loaded} missing var(s) from {env_file} (env wins)")
+    names = _load_missing_env_vars(safe_vars)
+    if names:
+        print(f"Preflight: loaded {len(names)} missing var(s) from {env_file} (env wins): {', '.join(sorted(names))}")
+    loaded = len(names)
     detail: dict[str, Any] = {"vars_loaded": loaded, "source": str(env_file)}
     moved = None if elsewhere is None else _load_moved_dotenv_credentials(env_file, elsewhere)
     if moved is not None:
@@ -279,7 +285,7 @@ def _load_moved_dotenv_credentials(env_file: Path, elsewhere: str) -> dict[str, 
     ``preflight_load_dotenv`` does the same in shell (``runtime_env_load_kernel_agent_credentials``).
     """
     env_path, credentials = _kernel_agent_env_credentials()
-    loaded = _load_missing_env_vars(credentials)
+    loaded = len(_load_missing_env_vars(credentials))
     if loaded:
         print(
             f"Preflight: loaded {loaded} missing credential(s) from {env_path} (env wins): {env_file} keeps none, "
@@ -496,6 +502,19 @@ def _legacy_kernel_agent_env(runtime_dir: str, user_data: str) -> set[str]:
     return places
 
 
+def _kernel_agent_env_remedy() -> str:
+    """How to give preflight a kernel-agent env file, as true of an installed wheel as of a checkout."""
+    return (
+        f"Either (a) run `bash {_INSTALL_SH}` with this run's USER_DATA_PATH (or HYPERLOOM_RUNTIME_DIR) exported; it "
+        f"writes the file where this check looks: $KERNEL_AGENT_ENV, else "
+        f"${{TMPDIR:-/tmp}}/hyperloom-<uid>-<hash of the runtime dir>/{_KERNEL_AGENT_ENV_NAME}, the runtime dir being "
+        f"$HYPERLOOM_RUNTIME_DIR, else $USER_DATA_PATH/runtime; or (b) set $KERNEL_AGENT_ENV to a file of this "
+        f"account's that its group and others cannot write, in a directory they cannot write either, setting at least "
+        f"one of {', '.join(sorted(_KERNEL_AGENT_ENV_FILE_KEYS))}. --no-kernel does not skip this step: the file can "
+        f"carry the agent credentials, and the install always prepares the full runtime."
+    )
+
+
 def _kernel_agent_env_path() -> Path:
     """The kernel-agent env file this run sources; exit 2 when it cannot be resolved, does not exist, or is not private.
 
@@ -506,9 +525,7 @@ def _kernel_agent_env_path() -> Path:
     if not candidate:
         print(
             "Preflight: ERROR — none of $KERNEL_AGENT_ENV, $HYPERLOOM_RUNTIME_DIR, $USER_DATA_PATH is set. Cannot "
-            "resolve kernel-agent.env.sh. Run "
-            "src/hyperloom/inference_optimizer/assets/install.sh and export "
-            "USER_DATA_PATH=/path/to/sessions first.",
+            f"resolve {_KERNEL_AGENT_ENV_NAME}. {_kernel_agent_env_remedy()}",
             file=sys.stderr,
         )
         sys.exit(2)
@@ -522,12 +539,10 @@ def _kernel_agent_env_path() -> Path:
     if not env_path.is_file():
         print(
             f"Preflight: ERROR — kernel-agent env file not found at "
-            f"{env_path}. install.sh writes it into this container's "
-            f"temporary directory, never onto shared storage, so it does "
-            f"not outlive the container. Either "
-            f"(a) re-run src/hyperloom/inference_optimizer/assets/install.sh from this checkout in "
-            f"this container with the same USER_DATA_PATH (it writes the file where this check looks), or "
-            f"(b) set $KERNEL_AGENT_ENV to point at an existing file. "
+            f"{env_path}. install.sh writes it into the temporary directory of "
+            f"the host or container it runs in, never onto shared storage, so "
+            f"one that did not run it has none. "
+            f"{_kernel_agent_env_remedy()} "
             f"Aborting now (was: silently warning and "
             f"letting trace_analyze fail 10h in).",
             file=sys.stderr,
@@ -681,9 +696,7 @@ def _load_kernel_agent_env_fallback() -> dict[str, Any]:
     parsed_file_vars = _parse_env_assignments(_kernel_agent_env_text(env_path))
     file_vars, dropped_file_vars = filter_untrusted_env_mapping(
         parsed_file_vars,
-        allow_predicate=lambda key: (
-            key in _HOST_PYTHON_ENV_KEYS or key == "HYPERLOOM_RUN_MODE" or is_allowed_kernel_agent_env_key(key)
-        ),
+        allow_predicate=lambda key: key in _KERNEL_AGENT_ENV_FILE_KEYS or is_allowed_kernel_agent_env_key(key),
     )
     for key in dropped_file_vars:
         print(
@@ -693,15 +706,17 @@ def _load_kernel_agent_env_fallback() -> dict[str, Any]:
     if not file_vars:
         print(
             f"Preflight: ERROR — {env_path} sets no supported kernel-agent "
-            f"variables. The env file is malformed or stale. Re-run "
-            f"src/hyperloom/inference_optimizer/assets/install.sh to regenerate it.",
+            f"variables. The env file is malformed or stale. {_kernel_agent_env_remedy()}",
             file=sys.stderr,
         )
         sys.exit(2)
-    loaded = _load_missing_env_vars(file_vars)
-    print(f"Preflight: loaded {loaded} kernel-agent var(s) from {env_path} (env wins)")
+    names = _load_missing_env_vars(file_vars)
+    print(
+        f"Preflight: loaded {len(names)} kernel-agent var(s) from {env_path} (env wins)"
+        + (f": {', '.join(sorted(names))}" if names else "")
+    )
     return {
-        "status": "applied" if loaded else "already_present",
+        "status": "applied" if names else "already_present",
         "skip_reason": None,
-        "detail": {"vars_loaded": loaded, "env_file": str(env_path)},
+        "detail": {"vars_loaded": len(names), "env_file": str(env_path)},
     }
