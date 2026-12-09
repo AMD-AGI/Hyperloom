@@ -74,7 +74,6 @@ def report_document(
             "kb_write_back": encode(exports.kb_write_back),
             "knowledge": exports.knowledge_document(),
             "breakdown": str(exports.breakdown),
-            "dashboard": {"json": str(exports.dashboard.json), "html": str(exports.dashboard.html)},
             "agentx_checkpoint": None if exports.checkpoint is None else exports.checkpoint.to_document(),
         },
         "stop": {
@@ -86,9 +85,13 @@ def report_document(
     }
 
 
+class SessionBusy(ValueError):
+    """A process the session recorded still runs here, so nothing else may run over its directory until it ends."""
+
+
 def ended_before_final(layout: SessionLayout) -> SessionStopReason:
     """How the session in ``layout`` ended, for FINAL and CLOSE to carry forward; raises ValueError naming what keeps
-    FINAL from running over it.
+    FINAL from running over it, :class:`SessionBusy` when that is a process of it that still runs.
 
     Nothing the session recorded may still run, whatever its report says: a process of it that is alive would race
     the FINAL run, and a report says how CLOSE went, not that the kill it ordered reached everything.
@@ -100,7 +103,7 @@ def ended_before_final(layout: SessionLayout) -> SessionStopReason:
 
     alive = live_processes(layout.pids)
     if alive:
-        raise ValueError(
+        raise SessionBusy(
             f"the session in {layout.root} is still running as {[record.pid for record in alive]}; "
             "stop it before finishing it"
         )
@@ -188,7 +191,6 @@ def _export_lines(exports: CloseExports | None) -> list[str]:
         f"Recipe KB write-back: {kb.status} {kb.reason}".rstrip(),
         *step_lines(exports.knowledge_steps()),
         f"Breakdown: {exports.breakdown}",
-        f"Dashboard: {exports.dashboard.html}",
     ]
 
 
@@ -234,9 +236,7 @@ class Closer:
         stop = await self._stopper.stop_everything(stop_reason, hard_stop_at)
         exports = None
         try:
-            exports = await self._clock.wait_for(
-                self._exports.export(final, stop.queue), hard_stop_at - self._clock.now()
-            )
+            exports = await self._clock.wait_for(self._exports.export(final), hard_stop_at - self._clock.now())
         except EXPORT_FAILURES:
             logger.exception("the CLOSE exports did not finish")
         finally:
@@ -253,4 +253,12 @@ class Closer:
         atomic_write_text(self._layout.report_markdown, report_markdown(report, session_id, isolation), options=SHARED)
 
 
-__all__ = ["EXPORT_FAILURES", "CloseReport", "Closer", "ended_before_final", "report_document", "report_markdown"]
+__all__ = [
+    "EXPORT_FAILURES",
+    "CloseReport",
+    "Closer",
+    "SessionBusy",
+    "ended_before_final",
+    "report_document",
+    "report_markdown",
+]

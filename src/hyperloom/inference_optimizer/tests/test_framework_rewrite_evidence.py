@@ -53,6 +53,50 @@ def test_probe_requires_an_output_dir(probe_module, monkeypatch):
     assert probe_module.install_from_env() is None
 
 
+def test_strict_fingerprint_separates_tensor_identity(probe_module, tmp_path):
+    """Strict keys on tensor identity; loose keys only on shape/dtype/device."""
+    probe = probe_module.HostProbe(out_dir=str(tmp_path), roots=())
+
+    class _FakeTensor:
+        def __init__(self, ptr: int) -> None:
+            self.shape = (2, 3)
+            self.dtype = "float32"
+            self.device = "cuda:0"
+            self._version = 0
+            self._ptr = ptr
+
+        def data_ptr(self) -> int:
+            return self._ptr
+
+    same_value_new_buffer_a = _FakeTensor(0x1000)
+    same_value_new_buffer_b = _FakeTensor(0x2000)
+
+    assert probe._fingerprint(same_value_new_buffer_a, strict=False) == probe._fingerprint(
+        same_value_new_buffer_b, strict=False
+    )
+    assert probe._fingerprint(same_value_new_buffer_a, strict=True) != probe._fingerprint(
+        same_value_new_buffer_b, strict=True
+    )
+
+
+def test_a_live_tensor_keeps_its_generation_across_eviction(probe_module, tmp_path):
+    """Trimming the table must not turn a memoize candidate into a hoist candidate."""
+
+    class _Obj:
+        __slots__ = ("__weakref__",)
+
+    probe = probe_module.HostProbe(out_dir=str(tmp_path), roots=())
+    survivor = _Obj()
+    first = probe._object_generation(survivor)
+
+    # Churn well past the cap with objects that die immediately, as a rollout does.
+    for _ in range(probe_module._MAX_TRACKED_OBJECTS * 3):
+        probe._object_generation(_Obj())
+
+    assert probe._object_generation(survivor) == first, "a live, repeatedly-passed object was forgotten"
+    assert len(probe._object_generations) <= probe_module._MAX_TRACKED_OBJECTS, "the bound stopped holding"
+
+
 def test_a_repeatedly_passed_tensor_outlives_live_pressure(probe_module, tmp_path):
     """Reclaiming dead entries is not enough on its own."""
 
@@ -71,6 +115,17 @@ def test_a_repeatedly_passed_tensor_outlives_live_pressure(probe_module, tmp_pat
             probe._object_generation(invariant)  # the loop passes it every iteration
 
     assert probe._object_generation(invariant) == first, "the loop-invariant object was evicted"
+
+
+def test_eviction_still_gives_a_new_generation_to_a_new_object(probe_module, tmp_path):
+    """Keeping live objects must not go so far as to recycle their tokens."""
+
+    class _Obj:
+        __slots__ = ("__weakref__",)
+
+    probe = probe_module.HostProbe(out_dir=str(tmp_path), roots=())
+    seen = {probe._object_generation(_Obj()) for _ in range(probe_module._MAX_TRACKED_OBJECTS * 2)}
+    assert len(seen) == probe_module._MAX_TRACKED_OBJECTS * 2, "two distinct objects shared a generation"
 
 
 def test_strict_fingerprint_survives_allocator_address_reuse(probe_module, tmp_path):
@@ -121,11 +176,113 @@ def test_strict_fingerprint_falls_back_for_a_weakref_hostile_object(probe_module
     assert -0x99 in fingerprint
 
 
+def test_fingerprint_tolerates_a_storageless_tensor(probe_module, tmp_path):
+    """A tensor whose ``data_ptr`` raises still fingerprints (meta/fake tensors)."""
+    probe = probe_module.HostProbe(out_dir=str(tmp_path), roots=())
+
+    class _MetaTensor:
+        shape = (4,)
+        dtype = "bfloat16"
+        device = "meta"
+
+        def data_ptr(self):
+            raise RuntimeError("meta tensor has no storage")
+
+    fingerprint = probe._fingerprint(_MetaTensor(), strict=True)
+    assert fingerprint[0] == "T"
+    assert -1 in fingerprint
+
+
 def test_fingerprint_summarises_a_wide_container(probe_module, tmp_path):
     """A container past the width cap degrades to (type, length), not element-wise."""
     probe = probe_module.HostProbe(out_dir=str(tmp_path), roots=())
     wide = list(range(64))
     assert probe._fingerprint(wide, strict=True) == ("list", 64)
+
+
+class _TensorShapedScalar:
+    """Like a NumPy scalar: tensor-shaped attributes, no weak reference, no ``data_ptr``."""
+
+    __slots__ = ("value",)
+    shape = ()
+    dtype = "int64"
+    device = "cpu"
+
+    def __init__(self, value):
+        self.value = value
+
+
+def test_a_deep_probe_failure_never_reaches_the_profiled_call(probe_module, tmp_path):
+    framework_root = tmp_path / "fake_framework"
+    framework_root.mkdir()
+    module_path = framework_root / "step.py"
+    module_path.write_text("def step(scalar):\n    return scalar.value + 1\n", encoding="utf-8")
+    spec = importlib.util.spec_from_file_location("fake_framework_step", module_path)
+    assert spec is not None and spec.loader is not None
+    target = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(target)
+
+    probe = probe_module.HostProbe(out_dir=str(tmp_path / "out"), roots=(str(framework_root) + "/",), deep=True)
+    probe._install_tier2()
+    try:
+        result = target.step(_TensorShapedScalar(3))
+    finally:
+        sys.setprofile(None)
+        threading.setprofile(None)  # type: ignore[arg-type]
+
+    assert result == 4
+
+
+def test_deep_probe_counts_calls_and_argument_repeats(probe_module, tmp_path):
+    """The tier-2 hook attributes calls to framework roots and rates arg repeats."""
+    framework_root = tmp_path / "fake_framework"
+    framework_root.mkdir()
+    module_path = framework_root / "pipeline.py"
+    module_path.write_text(
+        "def invariant(value):\n"
+        "    return value * 2\n"
+        "\n"
+        "def varying(value):\n"
+        "    return value + 1\n"
+        "\n"
+        "def run(n):\n"
+        "    total = 0\n"
+        "    for i in range(n):\n"
+        "        total += invariant(7)\n"
+        "        total += varying(i)\n"
+        "    return total\n",
+        encoding="utf-8",
+    )
+    spec = importlib.util.spec_from_file_location("fake_framework_pipeline", module_path)
+    assert spec is not None and spec.loader is not None
+    target = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(target)
+
+    probe = probe_module.HostProbe(
+        out_dir=str(tmp_path / "out"),
+        roots=(str(framework_root) + "/",),
+        deep=True,
+    )
+    probe._install_tier2()
+    try:
+        target.run(50)
+    finally:
+        sys.setprofile(None)
+        threading.setprofile(None)  # type: ignore[arg-type]
+
+    report = probe.report()
+    by_name = {row["function"].rsplit(":", 1)[-1]: row for row in report["framework_calls"]}
+    assert by_name["invariant"]["count"] == 50
+    assert by_name["varying"]["count"] == 50
+    # Constant argument: every sampled call repeats the previous identity.
+    assert by_name["invariant"]["strict_repeat_rate"] > 0.9
+    # Loop counter: every call is distinct, so neither rate fires.
+    assert by_name["varying"]["strict_repeat_rate"] == 0.0
+    # Tier 2 timestamps its rows so the aggregator can tell a constructor that runs during model construction from a
+    # function that runs every step.
+    for row in report["framework_calls"]:
+        assert row["first_s"] >= 0.0
+        assert row["last_s"] >= row["first_s"]
 
 
 @pytest.mark.parametrize("arg_samples", [8, 0], ids=["zero-argument-call", "sampling-off"])
@@ -368,6 +525,28 @@ def test_object_collective_becomes_a_host_round_trip_candidate():
     assert "rendezvous" in candidate["suggested_rewrite"]
 
 
+def test_startup_only_site_is_below_the_reporting_floor():
+    """A site called a handful of times is start-up work, not the hot path."""
+    document = evidence.build_evidence(
+        [
+            _report(
+                host_calls=[
+                    {
+                        "api": "torch.distributed.all_gather_object",
+                        "site": "utils/setup.py:10:init",
+                        "count": evidence.MIN_HOST_CALLS - 1,
+                        "wall_s": 0.5,
+                        "bytes": 0,
+                        "shape_sigs": [],
+                        "callers": [],
+                    }
+                ]
+            )
+        ]
+    )
+    assert document["candidates"] == []
+
+
 def test_host_to_device_copies_become_a_residency_candidate():
     """Repeated H2D copies from a CPU source classify as keep-device-resident."""
     document = evidence.build_evidence(
@@ -421,6 +600,28 @@ def test_adjacent_same_shape_collectives_become_a_fusion_candidate():
     assert fusion[0]["taxonomy"] == "d"
     assert len(fusion[0]["call_lines"]) == 3
     assert fusion[0]["site"] == "models/attention.py:sequence_parallel_attention_vision"
+
+
+def test_one_collective_in_a_loop_is_not_a_fusion_candidate():
+    """A single call line, however hot, offers nothing to fuse with."""
+    document = evidence.build_evidence(
+        [
+            _report(
+                host_calls=[
+                    {
+                        "api": "torch.distributed.all_to_all_single",
+                        "site": "utils/communications.py:75:_all_to_all_4D",
+                        "count": 3000,
+                        "wall_s": 30.0,
+                        "bytes": 0,
+                        "shape_sigs": ["(2, 2, 6240, 128)@torch.bfloat16"],
+                        "callers": ["models/attention.py:412:sequence_parallel_attention_vision"],
+                    }
+                ]
+            )
+        ]
+    )
+    assert not [c for c in document["candidates"] if c["category"] == evidence.CATEGORY_FUSE_COLLECTIVES]
 
 
 def test_mixed_payload_shapes_are_not_a_fusion_candidate():
@@ -619,6 +820,69 @@ def test_a_constructor_that_stops_being_called_is_demoted_like_setup_host_work()
     assert constructor["hot_loop_start_s"] == pytest.approx(580.6, abs=0.01)
 
 
+def test_a_long_tail_after_the_hot_loop_does_not_demote_the_hot_loop():
+    """A benchmark leg does not end when its hot loop ends, and the split must survive that."""
+    document = evidence.build_evidence(
+        [
+            _report(
+                wall_seconds=2476.65,
+                host_calls=[
+                    {
+                        "api": "torch.Tensor.cpu",
+                        "site": "hyvideo/utils/communications.py:53:_all_to_all_4D",
+                        "count": 2393792,
+                        "wall_s": 60.0,
+                        "bytes": 0,
+                        "shape_sigs": [],
+                        "callers": [],
+                        "first_s": 160.4,
+                        "last_s": 995.3,
+                    },
+                    {
+                        # Five calls, spanning most of the leg: phase barriers.
+                        "api": "torch.distributed.barrier",
+                        "site": "mypkg/pipelines/pipeline.py:1900:__call__",
+                        "count": 5,
+                        "wall_s": 120.0,
+                        "bytes": 0,
+                        "shape_sigs": [],
+                        "callers": [],
+                        "first_s": 518.6,
+                        "last_s": 1393.5,
+                    },
+                    {
+                        # Weight loading: more wall time than the hot-path finding, which is why it has to be demoted
+                        # rather than out-ranked.
+                        "api": "torch.Tensor.to",
+                        "site": "mypkg/pipelines/pipeline.py:2106:create_pipeline",
+                        "count": 218,
+                        "wall_s": 29.7,
+                        "bytes": 5 * 1024**3,
+                        "shape_sigs": [],
+                        "callers": [],
+                        "first_s": 8.2,
+                        "last_s": 74.5,
+                    },
+                ],
+            )
+        ]
+    )
+    by_site = {row["site"]: row for row in document["candidates"]}
+    hot = by_site["hyvideo/utils/communications.py:53:_all_to_all_4D"]
+    setup = by_site["mypkg/pipelines/pipeline.py:2106:create_pipeline"]
+
+    # The hot loop itself, which the tail must not demote.
+    assert not hot.get("setup_phase")
+    assert hot["rank"] == 1
+    assert hot["hot_loop_start_s"] == pytest.approx(160.4, abs=0.01)
+    # Weight loading finished before the hot loop began, so it is demoted despite spending more wall time (29.7s) than
+    # the finding that now outranks it.
+    assert setup.get("setup_phase") is True
+    assert "before the hot loop" in setup["signal"]
+    # `barrier` is in no category, so it never becomes a candidate — which is what made this bug so easy to miss.
+    assert "mypkg/pipelines/pipeline.py:1900:__call__" not in by_site
+
+
 def test_a_flat_call_distribution_demotes_nothing():
     """With no dominant call site there is no hot loop to anchor on, so demote nothing."""
     document = evidence.build_evidence(
@@ -659,6 +923,192 @@ def test_mostly_uncalled_sites_do_not_anchor_a_hot_loop():
         for i, count in enumerate((100000, 5, 4, 3, 2, 1, 1))
     }
     assert evidence._hot_loop_start(called) == 10.0
+
+
+def test_a_collective_fused_only_during_setup_is_demoted():
+    """Fusion was the one category that never checked the hot-loop anchor."""
+    document = evidence.build_evidence(
+        [
+            _report(
+                wall_seconds=100.0,
+                host_calls=[
+                    # The loop: dominant call count, anchors hot_loop_start.
+                    {
+                        "api": "torch.Tensor.cpu",
+                        "site": "framework/loop.py:1:step",
+                        "count": 500000,
+                        "wall_s": 20.0,
+                        "bytes": 0,
+                        "shape_sigs": [],
+                        "callers": [],
+                        "first_s": 30.0,
+                        "last_s": 99.0,
+                    },
+                    # Adjacent same-shape collectives, all finished before it began.
+                    {
+                        "api": "torch.distributed.all_gather",
+                        "site": "framework/build.py:5:construct",
+                        "count": 6,
+                        "wall_s": 2.0,
+                        "bytes": 1024,
+                        "shape_sigs": ["f32[8]"],
+                        "callers": [
+                            "framework/build.py:10:construct",
+                            "framework/build.py:11:construct",
+                            "framework/build.py:12:construct",
+                        ],
+                        "first_s": 1.0,
+                        "last_s": 2.0,
+                    },
+                ],
+            )
+        ]
+    )
+    fusion = [row for row in document["candidates"] if row["category"] == evidence.CATEGORY_FUSE_COLLECTIVES]
+    assert fusion, "the fusion candidate disappeared"
+    assert fusion[0].get("setup_phase") is True
+
+
+def test_a_report_without_timestamps_is_not_assumed_to_be_setup():
+    """An older probe report has no timing, so nothing may be demoted on absent evidence."""
+    document = evidence.build_evidence(
+        [
+            _report(
+                host_calls=[
+                    {
+                        "api": "torch.distributed.all_gather_object",
+                        "site": "c.py:1:f",
+                        "count": 5000,
+                        "wall_s": 10.0,
+                        "bytes": 0,
+                        "shape_sigs": [],
+                        "callers": [],
+                    }
+                ]
+            )
+        ]
+    )
+    candidate = document["candidates"][0]
+    assert not candidate.get("setup_phase")
+    assert "last_call_frac" not in candidate
+
+
+def test_probe_reports_are_keyed_by_pid_not_only_rank(probe_module, tmp_path, monkeypatch):
+    """Two processes sharing a RANK must not overwrite each other's report."""
+    monkeypatch.setenv("RANK", "0")
+    out = tmp_path / "probe"
+    first = probe_module.HostProbe(out_dir=str(out), roots=()).write_report()
+    monkeypatch.setattr(probe_module.os, "getpid", lambda: 999999)
+    second = probe_module.HostProbe(out_dir=str(out), roots=()).write_report()
+    assert first != second
+    assert len(list(out.glob(evidence.PROBE_FILE_GLOB))) == 2
+    assert Path(second).name == "hl_host_probe_rank0_pid999999.json"
+
+
+def test_the_aggregator_reads_every_pid_report(tmp_path):
+    """The glob has to keep matching the pid-suffixed name."""
+    (tmp_path / "hl_host_probe_rank0_pid100.json").write_text(json.dumps(_report(rank=0)), encoding="utf-8")
+    (tmp_path / "hl_host_probe_rank0_pid200.json").write_text(json.dumps(_report(rank=0)), encoding="utf-8")
+    assert len(evidence.read_probe_reports(tmp_path)) == 2
+
+
+def test_reallocated_invariant_arguments_become_a_hoist_enabler():
+    """High loose repeats with low strict repeats is the loop-hoist signature."""
+    document = evidence.build_evidence(
+        [
+            _report(
+                framework_calls=[
+                    {
+                        "function": "mypkg/transformer.py:301:_expand_geometry",
+                        "count": 1000,
+                        "wall_s": 20.0,
+                        "arg_samples": 256,
+                        "strict_distinct": 256,
+                        "loose_distinct": 2,
+                        "strict_repeat_rate": 0.0,
+                        "loose_repeat_rate": 0.992,
+                    }
+                ]
+            )
+        ]
+    )
+    candidate = document["candidates"][0]
+    assert candidate["category"] == evidence.CATEGORY_HOIST
+    assert candidate["taxonomy"] == "b"
+    assert candidate["enabler"] is True
+    assert "would never hit" in candidate["signal"]
+    assert "enabler" in candidate["suggested_rewrite"]
+
+
+def test_a_recomputed_constant_is_a_memoize_candidate_not_a_hoist_one():
+    """A high strict rate wins over a high loose rate: nothing needs hoisting."""
+    document = evidence.build_evidence(
+        [
+            _report(
+                framework_calls=[
+                    {
+                        "function": "prope/camera_rope.py:210:_prepare_apply_fns_all_dim",
+                        "count": 2000,
+                        "wall_s": 33.0,
+                        "arg_samples": 256,
+                        "strict_distinct": 4,
+                        "loose_distinct": 1,
+                        "strict_repeat_rate": 0.984,
+                        "loose_repeat_rate": 0.996,
+                    }
+                ]
+            )
+        ]
+    )
+    assert document["candidates"][0]["category"] == evidence.CATEGORY_MEMOIZE
+
+
+def test_a_mixed_site_is_a_hoist_candidate_but_not_a_pure_enabler():
+    """Partly-stable arguments mean part of the win is already reachable."""
+    document = evidence.build_evidence(
+        [
+            _report(
+                framework_calls=[
+                    {
+                        "function": "mypkg/transformer.py:301:_expand_geometry",
+                        "count": 1600,
+                        "wall_s": 20.0,
+                        "arg_samples": 160,
+                        "strict_distinct": 81,
+                        "loose_distinct": 2,
+                        "strict_repeat_rate": 0.49,
+                        "loose_repeat_rate": 0.99,
+                    }
+                ]
+            )
+        ]
+    )
+    candidate = document["candidates"][0]
+    assert candidate["category"] == evidence.CATEGORY_HOIST
+    assert candidate["enabler"] is False
+
+
+def test_a_genuinely_varying_function_is_not_a_candidate():
+    """Neither rate firing means the work is real, not redundant."""
+    document = evidence.build_evidence(
+        [
+            _report(
+                framework_calls=[
+                    {
+                        "function": "models/attention.py:40:forward",
+                        "count": 5000,
+                        "wall_s": 90.0,
+                        "arg_samples": 256,
+                        "strict_distinct": 256,
+                        "loose_distinct": 256,
+                        "strict_repeat_rate": 0.0,
+                        "loose_repeat_rate": 0.0,
+                    }
+                ]
+            )
+        ]
+    )
+    assert document["candidates"] == []
 
 
 def test_missing_deep_probe_is_called_out():
@@ -822,6 +1272,49 @@ def test_promoting_evidence_never_clears_a_path_already_on_record():
     assert state.last_framework_rewrite_evidence == "/kept/evidence.json"
 
 
+def test_probe_env_drops_a_bare_site_packages_root(tmp_path):
+    """A site-packages root attributes call sites to torch, which is never a rewrite target."""
+    env = evidence.build_probe_env(
+        probe_dir=tmp_path,
+        source_roots=[
+            "/usr/local/lib/python3.12/dist-packages/",
+            "/usr/lib/python3/dist-packages",
+            "/opt/venv/lib/python3.12/site-packages/",
+            "/usr/local/lib/python3.12/dist-packages/sglang/",
+            "/opt/framework-checkout/",
+            "/opt/rocm/",
+        ],
+    )
+    kept = env["HYPERLOOM_HOST_PROBE_ROOTS"].split(os.pathsep)
+    assert "/usr/local/lib/python3.12/dist-packages/sglang/" in kept
+    assert "/opt/framework-checkout/" in kept
+    assert "/opt/rocm/" in kept
+    assert not [r for r in kept if r.rstrip("/").endswith(("dist-packages", "site-packages"))]
+
+
+def test_probe_env_keeps_the_probe_off_when_every_root_is_too_wide(tmp_path):
+    """Dropping every root must not silently leave the probe attributing to torch."""
+    env = evidence.build_probe_env(
+        probe_dir=tmp_path,
+        source_roots=["/usr/local/lib/python3.12/dist-packages/"],
+    )
+    assert "HYPERLOOM_HOST_PROBE_ROOTS" not in env
+
+
+def test_probe_env_omits_deep_and_roots_when_not_asked(tmp_path):
+    """Tier 2 and root attribution are both opt-in."""
+    env = evidence.build_probe_env(probe_dir=tmp_path, source_roots=[])
+    assert "HYPERLOOM_HOST_PROBE_DEEP" not in env
+    assert "HYPERLOOM_HOST_PROBE_ROOTS" not in env
+
+
+@pytest.mark.parametrize("value", ["0", "false", "no", "off", "OFF"])
+def test_probe_can_be_switched_off(monkeypatch, value):
+    """An operator chasing a profiler anomaly can take the probe out entirely."""
+    monkeypatch.setenv(evidence.ENABLE_ENV, value)
+    assert evidence.probe_enabled() is False
+
+
 @pytest.mark.parametrize("value", ["", "1", "true", "anything-else"])
 def test_probe_is_on_by_default(monkeypatch, value):
     """Tier 1 is cheap enough to be the default for the profile action."""
@@ -838,6 +1331,190 @@ def test_deep_probe_is_off_by_default(monkeypatch):
 
 
 # profile executor wiring
+
+
+def _write_profile_config(path: Path, envs: dict[str, Any] | None = None) -> None:
+    """Write a minimal materialized profile YAML."""
+    import yaml
+
+    path.write_text(
+        yaml.safe_dump({"benchmark": {"framework": "custom", "envs": dict(envs or {})}}),
+        encoding="utf-8",
+    )
+
+
+def test_probe_injection_prepends_to_an_existing_pythonpath(tmp_path, monkeypatch):
+    """The probe dir is prepended, never substituted for the framework's own path."""
+    import yaml
+
+    from hyperloom.orchestrator.actions.executors.profile import ProfileExecutor
+
+    monkeypatch.delenv(evidence.ENABLE_ENV, raising=False)
+    monkeypatch.delenv(evidence.DEEP_ENV, raising=False)
+    config = tmp_path / "profile.yaml"
+    _write_profile_config(config, {"PYTHONPATH": "/opt/framework/lib", "TP": 8})
+
+    probe_dir = ProfileExecutor()._inject_host_probe(config, tmp_path / "ws")
+
+    envs = yaml.safe_load(config.read_text(encoding="utf-8"))["benchmark"]["envs"]
+    entries = envs["PYTHONPATH"].split(":")
+    assert entries[0] == str(evidence.probe_asset_dir())
+    assert "/opt/framework/lib" in entries
+    assert envs["TP"] == 8
+    assert envs["HYPERLOOM_HOST_PROBE"] == "1"
+    assert envs["HYPERLOOM_HOST_PROBE_DIR"] == probe_dir
+    assert "HYPERLOOM_HOST_PROBE_DEEP" not in envs
+    assert Path(probe_dir).is_dir()
+
+
+def test_probe_injection_is_idempotent(tmp_path, monkeypatch):
+    """Re-arming does not stack duplicate PYTHONPATH entries."""
+    import yaml
+
+    from hyperloom.orchestrator.actions.executors.profile import ProfileExecutor
+
+    monkeypatch.delenv(evidence.ENABLE_ENV, raising=False)
+    config = tmp_path / "profile.yaml"
+    _write_profile_config(config)
+    executor = ProfileExecutor()
+    executor._inject_host_probe(config, tmp_path / "ws")
+    executor._inject_host_probe(config, tmp_path / "ws")
+    entries = yaml.safe_load(config.read_text(encoding="utf-8"))["benchmark"]["envs"]["PYTHONPATH"].split(":")
+    assert entries.count(str(evidence.probe_asset_dir())) == 1
+
+
+def _injected_pythonpath(tmp_path: Path, envs: dict[str, Any]) -> str:
+    """Arm the start-up shim on a fresh config carrying ``envs`` and return the resulting PYTHONPATH."""
+    import yaml
+
+    from hyperloom.orchestrator.actions.executors.profile import ProfileExecutor
+
+    config = tmp_path / "profile.yaml"
+    _write_profile_config(config, envs)
+    ProfileExecutor()._inject_host_probe(config, tmp_path / "ws")
+    return yaml.safe_load(config.read_text(encoding="utf-8"))["benchmark"]["envs"]["PYTHONPATH"]
+
+
+def test_probe_injection_keeps_the_inherited_pythonpath(tmp_path, monkeypatch):
+    """The launch takes the config's PYTHONPATH in place of the inherited one, so a config without one carries the inherited one."""
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(["/a", "/b"]))
+    shim = str(evidence.probe_asset_dir())
+    assert _injected_pythonpath(tmp_path, {"TP": 8}) == os.pathsep.join([shim, "/a", "/b"])
+
+
+def test_probe_injection_does_not_append_the_inherited_pythonpath_to_the_config_one(tmp_path, monkeypatch):
+    """A config that carries PYTHONPATH is authoritative over the inherited value."""
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(["/a", "/b"]))
+    shim = str(evidence.probe_asset_dir())
+    assert _injected_pythonpath(tmp_path, {"PYTHONPATH": "/c"}) == os.pathsep.join([shim, "/c"])
+
+
+def test_probe_injection_moves_a_present_shim_to_the_front(tmp_path, monkeypatch):
+    """Python imports only the first sitecustomize, so a shim already on the path but not first is moved up."""
+    import yaml
+
+    from hyperloom.orchestrator.actions.executors.profile import ProfileExecutor
+
+    monkeypatch.delenv("PYTHONPATH", raising=False)
+    shim = str(evidence.probe_asset_dir())
+    config = tmp_path / "profile.yaml"
+    _write_profile_config(config, {"PYTHONPATH": os.pathsep.join(["/c", shim, "", "/d"])})
+    executor = ProfileExecutor()
+    executor._inject_host_probe(config, tmp_path / "ws")
+    first = yaml.safe_load(config.read_text(encoding="utf-8"))["benchmark"]["envs"]["PYTHONPATH"]
+    assert first == os.pathsep.join([shim, "/c", "/d"])
+    executor._inject_host_probe(config, tmp_path / "ws")
+    assert yaml.safe_load(config.read_text(encoding="utf-8"))["benchmark"]["envs"]["PYTHONPATH"] == first
+
+
+def test_probe_injection_respects_the_off_switch(tmp_path, monkeypatch):
+    """With the probe switched off only the start-up shim goes in, without the probe's environment."""
+    import yaml
+
+    from hyperloom.orchestrator.actions.executors.profile import ProfileExecutor
+
+    monkeypatch.setenv(evidence.ENABLE_ENV, "0")
+    monkeypatch.delenv("PYTHONPATH", raising=False)
+    config = tmp_path / "profile.yaml"
+    _write_profile_config(config, {"TP": 8})
+    assert ProfileExecutor()._inject_host_probe(config, tmp_path / "ws") == ""
+    envs = yaml.safe_load(config.read_text(encoding="utf-8"))["benchmark"]["envs"]
+    assert envs == {"TP": 8, "PYTHONPATH": str(evidence.probe_asset_dir())}
+    assert not (tmp_path / "ws").exists()
+
+
+def test_evidence_collection_annotates_the_profile_result(tmp_path, monkeypatch):
+    """A successful aggregation surfaces the document path on the result."""
+    from hyperloom.orchestrator.actions.executors.profile import ProfileExecutor
+
+    workspace = tmp_path / "ws"
+    probe_dir = workspace / evidence.PROBE_SUBDIR
+    probe_dir.mkdir(parents=True)
+    (probe_dir / "hl_host_probe_rank0.json").write_text(
+        json.dumps(
+            _report(
+                host_calls=[
+                    {
+                        "api": "torch.distributed.all_gather_object",
+                        "site": "utils/communications.py:60:_all_to_all_4D",
+                        "count": 5000,
+                        "wall_s": 10.0,
+                        "bytes": 0,
+                        "shape_sigs": [],
+                        "callers": [],
+                    }
+                ]
+            )
+        ),
+        encoding="utf-8",
+    )
+    executor = ProfileExecutor()
+    executor._host_probe_dir = str(probe_dir)
+    result: dict[str, Any] = {}
+    executor._collect_rewrite_evidence(result)
+    assert result["framework_rewrite_candidate_count"] == 1
+    assert Path(result["framework_rewrite_evidence"]) == workspace / evidence.EVIDENCE_FILENAME
+
+
+def test_evidence_collection_is_silent_without_candidates(tmp_path):
+    """No candidates means no result key, so downstream cannot read an empty doc."""
+    from hyperloom.orchestrator.actions.executors.profile import ProfileExecutor
+
+    probe_dir = tmp_path / "ws" / evidence.PROBE_SUBDIR
+    probe_dir.mkdir(parents=True)
+    (probe_dir / "hl_host_probe_rank0.json").write_text(json.dumps(_report()), encoding="utf-8")
+    executor = ProfileExecutor()
+    executor._host_probe_dir = str(probe_dir)
+    result: dict[str, Any] = {}
+    executor._collect_rewrite_evidence(result)
+    assert "framework_rewrite_evidence" not in result
+
+
+def test_evidence_collection_reports_that_it_was_unarmed():
+    """An unarmed leg publishes no document, and says so rather than staying mute."""
+    from hyperloom.orchestrator.actions.executors.profile import ProfileExecutor
+
+    result: dict[str, Any] = {}
+    ProfileExecutor()._collect_rewrite_evidence(result)
+    assert result == {"framework_rewrite_evidence_status": "probe_not_armed"}
+
+
+def test_evidence_collection_reports_an_aggregation_failure(tmp_path, monkeypatch):
+    """A crash while merging the reports must not read as 'nothing to rewrite'."""
+    from hyperloom.orchestrator.actions.executors.framework_change import _framework_rewrite_evidence as _ev
+    from hyperloom.orchestrator.actions.executors.profile import ProfileExecutor
+
+    def _boom(*_args, **_kwargs):
+        raise ValueError("truncated report")
+
+    monkeypatch.setattr(_ev, "aggregate_probe_dir", _boom)
+    executor = ProfileExecutor()
+    executor._host_probe_dir = str(tmp_path / "host_probe")
+    result: dict[str, Any] = {}
+    executor._collect_rewrite_evidence(result)
+    assert result["framework_rewrite_evidence_status"].startswith("aggregation_failed")
+    assert "truncated report" in result["framework_rewrite_evidence_status"]
+    assert "framework_rewrite_evidence" not in result
 
 
 # gap composition
@@ -877,6 +1554,18 @@ def test_gap_carries_the_host_side_bottleneck(tmp_path):
     assert "collective_rendezvous" in keywords
 
 
+def test_gap_is_unchanged_without_evidence():
+    """Omitting the evidence path reproduces the previous gap exactly."""
+    from hyperloom.orchestrator.actions.executors.framework_change._framework_gap_composer import compose_gap
+
+    assert compose_gap(framework="sglang", gpu_type="mi300x", precision="fp8") == compose_gap(
+        framework="sglang",
+        gpu_type="mi300x",
+        precision="fp8",
+        rewrite_evidence_path=None,
+    )
+
+
 def test_gap_tolerates_a_missing_evidence_file(tmp_path):
     """A stale path degrades to the manifest-only gap rather than raising."""
     from hyperloom.orchestrator.actions.executors.framework_change._framework_gap_composer import compose_gap
@@ -911,4 +1600,14 @@ def test_site_stats_record_caps_shape_sigs_and_callers_while_tallies_grow(probe_
     assert "overflow-shape" not in stats.shape_sigs
     assert "overflow-caller" not in stats.callers
     assert stats.last_s == 99.0
+    assert stats.first_s == 1.0
+
+
+def test_site_stats_record_skips_empty_shape_and_caller(probe_module):
+    """Falsy shape_sig/caller must not occupy a cap slot."""
+    stats = probe_module._SiteStats()
+    stats.record(elapsed=0.1, nbytes=10, shape_sig="", caller="", at_s=1.0)
+    assert stats.count == 1
+    assert "" not in stats.shape_sigs
+    assert "" not in stats.callers
     assert stats.first_s == 1.0

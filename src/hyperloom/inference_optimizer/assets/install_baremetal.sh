@@ -15,18 +15,18 @@
 # Phase 5  runtime env     — persist bare-metal runtime vars into .env
 #
 # Scope: bare-metal base setup only. Open-source deps and the optimizer runtime
-# (io pkg, InferenceX, kernel-agent GEAK/TraceLens, fa) are installed
+# (io pkg, InferenceX, kernel-agent GEAK, fa) are installed
 # by the inference_optimizer skill, not here. It STOPS before launching.
 
 set -euo pipefail
 
 _script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="${REPO_ROOT:-$(cd "${_script_dir}/../../../.." && pwd)}"
+# shellcheck source=runtime_env.sh
+. "${_script_dir}/runtime_env.sh"
+REPO_ROOT="$(runtime_env_repo_root)"
 
 ENV_TEMPLATE="${REPO_ROOT}/.env.template"
 DOTENV="${REPO_ROOT}/.env"
-# shellcheck source=runtime_env.sh
-. "${_script_dir}/runtime_env.sh"
 # Set in main, before .env is first read or written: why another account can write .env
 # (runtime_env_dotenv_not_private), why it keeps no credentials (that, or the marker install_kernel_tools.sh
 # write_env_file leaves), and the kernel-agent env file that keeps them instead.
@@ -56,9 +56,9 @@ INSTALL_FRAMEWORK="none"
 _FRAMEWORK_ENV_WAS_SET="${FRAMEWORK_ENV+x}"
 FRAMEWORK_ENV="${FRAMEWORK_ENV:-shared}"
 SGLANG_REPO="${SGLANG_REPO:-https://github.com/sgl-project/sglang.git}"
-# Framework versions track docs/compatibility.rst (SGLang 0.5.23, ROCm 10 docker).
-# SGLANG_REF is the v0.5.23 release commit (peeled from the tag, not the tag
-# object) aligned with lmsysorg/sglang-rocm:v0.5.23-rocm10-* images. Through
+# Framework versions track docs/compatibility.rst (SGLang 1.0.0, ROCm 10 docker).
+# SGLANG_REF is the v1.0.0 release commit (peeled from the tag, not the tag
+# object) aligned with lmsysorg/sglang-rocm:v1.0.0-rocm10-* images. Through
 # 0.5.18 the HIP extra pinned compressed-tensors to 0.15.0, which caps torch
 # below 2.11 and so cannot resolve against a ROCm 10 stack at all; 0.5.19 moved
 # that dependency into runtime_common unpinned, which leaves the installer's
@@ -69,10 +69,10 @@ SGLANG_REPO="${SGLANG_REPO:-https://github.com/sgl-project/sglang.git}"
 # route uses the ROCm 10.0 vllm/vllm-openai-rocm image. AITER_REF
 # can pin ROCm/aiter to a released tag; when unset, the installer selects the
 # newest tag compatible with the already-installed ROCm torch/triton stack.
-SGLANG_REF="${SGLANG_REF:-297e54fd105e974cdf401e5b4d20253a22c16f90}"
+SGLANG_REF="${SGLANG_REF:-168f85b3a1d85935da845cef2dd7fdd777329db1}"
 # The pin is a commit SHA (not the annotated tag object), so setuptools_scm and
 # shallow git fetch behave predictably. Declare the point release for source installs.
-SGLANG_PRETEND_VERSION="${SGLANG_PRETEND_VERSION:-0.5.23}"
+SGLANG_PRETEND_VERSION="${SGLANG_PRETEND_VERSION:-1.0.0}"
 _SGLANG_ROCM_PYPI_VERSION_WAS_SET="${SGLANG_ROCM_PYPI_VERSION+x}"
 _AITER_REF_WAS_SET="${AITER_REF+x}"
 # Left unset so the wheel target is derived from the ROCm stack that is
@@ -145,10 +145,9 @@ prompt (TTY + not --yes). Configure Anthropic
 (ANTHROPIC_BASE_URL+ANTHROPIC_API_KEY/ANTHROPIC_AUTH_TOKEN) or a Claude
 subscription token (CLAUDE_CODE_OAUTH_TOKEN, from "claude setup-token"),
 matching runtime credential rules. A dual-protocol gateway such as DeepSeek
-additionally sets OPENAI_BASE_URL+OPENAI_API_KEY on the same host; retired
-DEEPSEEK_* values are migrated automatically.
+additionally sets OPENAI_BASE_URL+OPENAI_API_KEY on the same host.
 Env overrides honored: REPO_ROOT,
-USER_DATA_PATH, HYPERLOOM_DEPS_ROOT / HYPERLOOM_CACHE_DIR,
+USER_DATA_PATH, HYPERLOOM_CACHE_DIR,
 PYTHON, INFERENCE_OPTIMIZER_FORCE_PYTHON,
 SGLANG_REPO, SGLANG_REF, SGLANG_ROOT, SGLANG_ROCM_PYPI_VERSION,
 SGLANG_ROCM_EXTRA, SGLANG_BUILD_RUST_EXTS, AITER_REPO, AITER_REF, AITER_ROOT, ROCM_PATH, HIP_PATH,
@@ -204,7 +203,7 @@ log() { echo "[install-baremetal] $*"; }
 warn() { echo "[install-baremetal WARN] $*" >&2; }
 die() { echo "[install-baremetal ERROR] $*" >&2; exit 1; }
 
-IMAGE_HINT="Provision the ROCm framework base first (SGLang: lmsysorg/sglang-rocm:v0.5.23-rocm10-mi30x|mi35x-*; \
+IMAGE_HINT="Provision the ROCm framework base first (SGLang: lmsysorg/sglang-rocm:v1.0.0-rocm10-mi30x|mi35x-*; \
 vLLM bare-metal: Ubuntu 24.04+ host with ROCm torch, or use docker mode with \
 vllm/vllm-openai-rocm:v0.34.0-rocm100), then re-run."
 
@@ -617,11 +616,6 @@ parser.parse_args([])'; then
   log "Phase 1: base preflight OK"
 }
 
-# Return the shared dependency root used for bare-metal framework sources.
-framework_deps_root() {
-  printf '%s' "${HYPERLOOM_CACHE_DIR:-${HYPERLOOM_DEPS_ROOT:-${REPO_ROOT}/.cache}}"
-}
-
 # Return the first visible AMD GPU arch, e.g. gfx942.
 detect_rocm_gfx_arch() {
   command -v rocminfo >/dev/null 2>&1 && rocminfo 2>/dev/null | grep -oE 'gfx[0-9a-f]+' | head -1
@@ -883,7 +877,7 @@ install_sglang_framework() {
   local py deps_root aiter_root py_mm
   py="$(resolve_python)" || die "no usable Python found for SGLang install"
   refuse_atom_beside_vllm_or_sglang "$py" sglang
-  deps_root="$(framework_deps_root)"
+  deps_root="$(runtime_env_deps_root)"
   aiter_root="${AITER_ROOT:-${deps_root}/aiter}"
   py_mm="$("$py" - <<'PY'
 import sys
@@ -1009,7 +1003,7 @@ install_atom_from_source() {
 install_atom_framework() {
   local py deps_root aiter_root
   py="$(resolve_python)" || die "no usable Python found for ATOM install"
-  deps_root="$(framework_deps_root)"
+  deps_root="$(runtime_env_deps_root)"
   aiter_root="${AITER_ROOT:-${deps_root}/aiter}"
   refuse_atom_beside_vllm_or_sglang "$py" atom
   if vllm_overlay_is_valid "$VLLM_VENV_ROOT"; then
@@ -1388,7 +1382,7 @@ install_vllm_from_source() {
   if [ -e "$VLLM_VENV_ROOT" ] && ! vllm_overlay_is_valid "$VLLM_VENV_ROOT"; then
     die "existing VLLM_VENV_ROOT is not a system-site-packages venv: ${VLLM_VENV_ROOT}"
   fi
-  aiter_root="${AITER_ROOT:-$(framework_deps_root)/aiter}"
+  aiter_root="${AITER_ROOT:-$(runtime_env_deps_root)/aiter}"
   state="$(ensure_vllm_checkout "$VLLM_ROOT")" || return $?
   if vllm_overlay_is_valid "$VLLM_VENV_ROOT"; then
     inherit_vllm_base_site_packages "$base_py" "$py"
@@ -2397,78 +2391,13 @@ remove_dotenv_var() {
 
 # 1 when the Anthropic and OpenAI sides are two protocols of ONE gateway, so
 # the OpenAI side must survive the otherwise "Anthropic-only" .env cleanup.
-# Decided in resolve_credentials from the resolved URLs, NOT from whether a
-# legacy migration happened, so a hand-written two-sided config counts too.
+# Decided in resolve_credentials from the resolved URLs.
 DUAL_PROTOCOL_GATEWAY=0
-# 1 once a retired DEEPSEEK_* configuration has been translated, so the legacy
-# keys are dropped from .env only after credential validation passes.
-LEGACY_DEEPSEEK_MIGRATED=0
 
 # Return the authority (host[:port]) of a URL, or the empty string.
 url_authority() {
   local rest="${1#*://}"
   printf '%s' "${rest%%/*}"
-}
-
-# Translate a retired DEEPSEEK_* configuration into the standard variables.
-# DeepSeek is a dual-protocol gateway, not a third provider: /anthropic speaks
-# the Anthropic API and /v1 speaks OpenAI chat-completions, both authenticated
-# with the same key. Endpoint and model derivation matches
-# hyperloom_common.llm.llm_config.deepseek_compat_env; ANTHROPIC_AUTH_TOKEN is
-# deliberately not written here because .env only ever persists the API-key
-# spelling (see remove_dotenv_var ANTHROPIC_AUTH_TOKEN below).
-migrate_legacy_deepseek_env() {
-  local key url model base lowered anthropic_url openai_url
-  key="${DEEPSEEK_API_KEY:-$(read_dotenv_var DEEPSEEK_API_KEY || true)}"
-  url="${DEEPSEEK_BASE_URL:-$(read_dotenv_var DEEPSEEK_BASE_URL || true)}"
-  model="${DEEPSEEK_MODEL:-$(read_dotenv_var DEEPSEEK_MODEL || true)}"
-  if [ -z "$key" ] && [ -z "$url" ]; then
-    return 0
-  fi
-  # Adopt the gateway whole or not at all. Anything already on the Anthropic
-  # side means the retired variables are stale leftovers: half-adopting them
-  # would send an explicit Anthropic credential to DeepSeek's host.
-  if [ -n "${ANTHROPIC_BASE_URL:-$(read_dotenv_var ANTHROPIC_BASE_URL || true)}" ] \
-     || [ -n "${ANTHROPIC_API_KEY:-$(read_dotenv_var ANTHROPIC_API_KEY || true)}" ] \
-     || [ -n "${ANTHROPIC_AUTH_TOKEN:-$(read_dotenv_var ANTHROPIC_AUTH_TOKEN || true)}" ] \
-     || [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-$(read_dotenv_var CLAUDE_CODE_OAUTH_TOKEN || true)}" ]; then
-    warn "DEEPSEEK_* is retired and ignored here: the Anthropic side is already configured"
-    return 0
-  fi
-
-  # Match the trailing segment case-insensitively (AMD spells it /Anthropic)
-  # and swap it with ${base%/*}, which drops the final segment whatever its
-  # casing. Same algorithm as dual_protocol_endpoint_pair().
-  base="${url%/}"
-  lowered="$(printf '%s' "$base" | tr '[:upper:]' '[:lower:]')"
-  case "$lowered" in
-    "")           anthropic_url="https://api.deepseek.com/anthropic"; openai_url="https://api.deepseek.com/v1" ;;
-    */anthropic)  anthropic_url="$base"; openai_url="${base%/*}/v1" ;;
-    */v1)         anthropic_url="${base%/*}/anthropic"; openai_url="$base" ;;
-    https://api.deepseek.com|http://api.deepseek.com)
-                  anthropic_url="${base}/anthropic"; openai_url="${base}/v1" ;;
-    *)            anthropic_url="$base"; openai_url="${base}/v1" ;;
-  esac
-  model="${model:-deepseek-v4-pro}"
-
-  # The guard above already proved the Anthropic side is free, so these are
-  # unconditional. ANTHROPIC_AUTH_TOKEN is not written: .env only ever persists
-  # the API-key spelling (see remove_dotenv_var ANTHROPIC_AUTH_TOKEN below).
-  export ANTHROPIC_BASE_URL="$anthropic_url"
-  [ -n "$key" ] && export ANTHROPIC_API_KEY="$key"
-  [ -n "${CLAUDE_MODEL:-}" ] || export CLAUDE_MODEL="$model"
-  # GEAKv4 follows whichever Claude model is actually in effect.
-  [ -n "${GEAK_CLAUDE_MODEL:-}" ] || export GEAK_CLAUDE_MODEL="${CLAUDE_MODEL:-$model}"
-  # The OpenAI side is adopted only when it is entirely free; otherwise some
-  # other gateway already runs there and keeps its own key and model.
-  if [ -z "${OPENAI_BASE_URL:-}" ] && [ -z "${OPENAI_API_KEY:-}" ]; then
-    export OPENAI_BASE_URL="$openai_url"
-    [ -n "$key" ] && export OPENAI_API_KEY="$key"
-    [ -n "${CODEX_MODEL:-}" ] || export CODEX_MODEL="$model"
-  fi
-  unset DEEPSEEK_API_KEY DEEPSEEK_BASE_URL DEEPSEEK_MODEL
-  LEGACY_DEEPSEEK_MIGRATED=1
-  warn "DEEPSEEK_* is retired; migrated to ANTHROPIC_BASE_URL=${anthropic_url} + OPENAI_BASE_URL=${openai_url}"
 }
 
 # Resolve the Anthropic entrypoint (plus the OpenAI side of a dual-protocol
@@ -2478,7 +2407,7 @@ resolve_credentials() {
   local anthropic_key anthropic_token anthropic_url
   local oauth_token dv_oauth_token
   local dv_anthropic_key dv_anthropic_token dv_anthropic_url dv_codex_secret dv_codex_url
-  local has_url=0 has_key=0 setup_env_authoritative=0 setup_llm_mode=""
+  local setup_env_authoritative=0 anthropic_only=0
 
   if [ ! -f "$DOTENV" ] && [ "$CHECK_ONLY" -eq 0 ] && [ "$DRY_RUN" -eq 0 ]; then
     if [ -f "$ENV_TEMPLATE" ]; then
@@ -2499,10 +2428,6 @@ resolve_credentials() {
     fi
   fi
 
-  # Retire DEEPSEEK_* before anything else reads credentials, so the rest of
-  # this function only ever sees the two protocol sides.
-  migrate_legacy_deepseek_env
-
   # .env fallbacks (used only for values missing from process env).
   dv_anthropic_key="$(read_dotenv_var ANTHROPIC_API_KEY || true)"
   dv_anthropic_token="$(read_dotenv_var ANTHROPIC_AUTH_TOKEN || true)"
@@ -2510,24 +2435,17 @@ resolve_credentials() {
   dv_anthropic_url="$(read_dotenv_var ANTHROPIC_BASE_URL || true)"
   dv_codex_secret="$(read_dotenv_var OPENAI_API_KEY || true)"
   dv_codex_url="$(read_dotenv_var OPENAI_BASE_URL || true)"
-  setup_llm_mode="$(read_dotenv_var HYPERLOOM_LLM_MODE || true)"
-  setup_llm_mode="$(echo "$setup_llm_mode" | tr '[:upper:]' '[:lower:]')"
-  # ``deepseek`` was a mode of its own; it is now an Anthropic-side endpoint value.
-  [ "$setup_llm_mode" = "deepseek" ] && setup_llm_mode="anthropic"
   if [ "${HYPERLOOM_SETUP_ENV_AUTHORITATIVE:-}" = "1" ]; then
     setup_env_authoritative=1
   fi
-  if [ "$setup_env_authoritative" -eq 1 ] && [ -z "$setup_llm_mode" ]; then
+  if [ "$setup_env_authoritative" -eq 1 ]; then
     if [ -n "$dv_anthropic_key" ] || [ -n "$dv_anthropic_token" ] || [ -n "$dv_oauth_token" ] || [ -n "$dv_anthropic_url" ]; then
       # A complete, distinct OpenAI route is intentional even when it lives on
       # another host. Only infer Anthropic-only mode for a stale/absent route.
       if [ -z "$dv_codex_url" ] || [ -z "$dv_codex_secret" ] || [ "$dv_codex_url" = "$dv_anthropic_url" ]; then
-        setup_llm_mode="anthropic"
+        anthropic_only=1
       fi
     fi
-  fi
-  if [ "$setup_env_authoritative" -eq 1 ] && [ -n "$setup_llm_mode" ]; then
-    export HYPERLOOM_SETUP_LLM_MODE="$setup_llm_mode"
   fi
 
   # Precedence: process env > .env.
@@ -2539,7 +2457,7 @@ resolve_credentials() {
   # A gateway with two routes can share a host, while two providers can use
   # separate hosts. Either complete OpenAI route survives the write-back.
   local dual_url dual_secret
-  if [ "$LEGACY_DEEPSEEK_MIGRATED" -eq 1 ] || [ "$setup_env_authoritative" -eq 0 ]; then
+  if [ "$setup_env_authoritative" -eq 0 ]; then
     dual_url="${OPENAI_BASE_URL:-$(read_dotenv_var OPENAI_BASE_URL || true)}"
     dual_secret="${OPENAI_API_KEY:-$(read_dotenv_var OPENAI_API_KEY || true)}"
   else
@@ -2562,7 +2480,7 @@ resolve_credentials() {
   # In the interactive setup flow, .env is the source of truth the user just
   # confirmed. Clear stale OpenAI credentials only for Anthropic-only mode;
   # complete OpenAI routes on either the same or a different host must survive.
-  if [ "$setup_env_authoritative" -eq 1 ] && [ "$setup_llm_mode" = "anthropic" ]; then
+  if [ "$anthropic_only" -eq 1 ]; then
     unset LLM_GATEWAY_KEY
     if [ "$DUAL_PROTOCOL_GATEWAY" -eq 0 ]; then
       unset OPENAI_API_KEY OPENAI_BASE_URL OPENAI_CUSTOM_HEADERS
@@ -2575,27 +2493,11 @@ resolve_credentials() {
     read -rsp "[install-baremetal] Enter Anthropic API key (or leave blank if already configured): " anthropic_key; echo >&2
   fi
 
-  # Reject one provider's base URL paired with only the other provider's key,
-  # matching the CLI preflight.
-  local _x_akey _x_aend _x_conflict=""
-  _x_akey="${anthropic_key:-${anthropic_token:-${oauth_token:-}}}"
-  _x_aend="${anthropic_url:-}"
-  # A subscription token only validates against Anthropic itself, so it implies
-  # the official endpoint and needs no ANTHROPIC_BASE_URL.
-  if [ -z "$_x_aend" ] && [ -n "$oauth_token" ]; then
-    _x_aend="https://api.anthropic.com"
-  fi
-  if [ -n "${OPENAI_BASE_URL:-}" ] && [ -z "${OPENAI_API_KEY:-}" ] && [ -n "$_x_akey" ]; then
-    _x_conflict="OPENAI_BASE_URL is set without an OPENAI_API_KEY, while an Anthropic-side key is configured"
-  elif [ -n "$anthropic_url" ] && [ -z "$_x_akey" ] && [ -n "${OPENAI_API_KEY:-}" ]; then
-    _x_conflict="ANTHROPIC_BASE_URL is set without an Anthropic-side key, while an OPENAI_API_KEY is configured"
-  elif [ -n "${OPENAI_BASE_URL:-}" ] && [ -n "$_x_akey" ] && [ -z "$_x_aend" ]; then
-    _x_conflict="an Anthropic-side key is configured without ANTHROPIC_BASE_URL, while the OpenAI side points at OPENAI_BASE_URL"
-  # Only an explicit ANTHROPIC_BASE_URL signals a gateway-shaped deploy whose
-  # OPENAI_API_KEY is likely a gateway key missing its own URL.
-  elif [ -n "$anthropic_url" ] && [ -n "${OPENAI_API_KEY:-}" ] && [ -z "${OPENAI_BASE_URL:-}" ]; then
-    _x_conflict="OPENAI_API_KEY is configured without OPENAI_BASE_URL, while the Anthropic side points at ANTHROPIC_BASE_URL"
-  fi
+  # The CLI preflight's rules, on the values resolved above.
+  local _x_conflict _x_usable
+  _x_conflict="$(ANTHROPIC_API_KEY="$anthropic_key" ANTHROPIC_AUTH_TOKEN="$anthropic_token" \
+    CLAUDE_CODE_OAUTH_TOKEN="$oauth_token" ANTHROPIC_BASE_URL="$anthropic_url" \
+    runtime_env_llm_config credential_shape_conflict)" || die "credential check failed under PYTHON=${PYTHON:-python3}"
   if [ -n "$_x_conflict" ]; then
     if [ "$CHECK_ONLY" -eq 1 ] || [ "$DRY_RUN" -eq 1 ]; then
       warn "conflicting LLM credentials: ${_x_conflict} (continuing: --check-only / --dry-run)"
@@ -2604,8 +2506,6 @@ resolve_credentials() {
     fi
   fi
 
-  { [ -n "$anthropic_url" ] || [ -n "$oauth_token" ]; } && has_url=1
-  { [ -n "$anthropic_key" ] || [ -n "$anthropic_token" ] || [ -n "$oauth_token" ]; } && has_key=1
   # The codex backend drives the OpenAI side on its own, which ``llm_config.has_openai_side`` and the CLI's
   # ``_provider_only_mode`` both already accept, so that pair is a complete credential here and not only a rider.
   local has_openai_side=0
@@ -2614,11 +2514,14 @@ resolve_credentials() {
     export OPENAI_BASE_URL="$dual_url"
     export OPENAI_API_KEY="$dual_secret"
   fi
-  if { [ "$has_url" -eq 0 ] || [ "$has_key" -eq 0 ]; } && [ "$has_openai_side" -eq 0 ]; then
+  _x_usable="$(ANTHROPIC_API_KEY="$anthropic_key" ANTHROPIC_AUTH_TOKEN="$anthropic_token" \
+    CLAUDE_CODE_OAUTH_TOKEN="$oauth_token" ANTHROPIC_BASE_URL="$anthropic_url" OPENAI_API_KEY="$dual_secret" \
+    runtime_env_llm_config has_usable_provider_side)" || die "credential check failed under PYTHON=${PYTHON:-python3}"
+  if [ "$_x_usable" != True ]; then
     if [ "$CHECK_ONLY" -eq 1 ] || [ "$DRY_RUN" -eq 1 ]; then
       warn "LLM credentials not fully resolved (continuing: --check-only / --dry-run)"
     else
-      die "no usable LLM endpoint: for the claude backend configure ANTHROPIC_BASE_URL + ANTHROPIC_API_KEY/ANTHROPIC_AUTH_TOKEN, or a Claude subscription token (CLAUDE_CODE_OAUTH_TOKEN); for the codex backend configure OPENAI_BASE_URL + OPENAI_API_KEY. A dual-protocol gateway serves both sides from one host and sets all four."
+      die "no usable LLM endpoint: for the claude backend configure ANTHROPIC_API_KEY/ANTHROPIC_AUTH_TOKEN (with ANTHROPIC_BASE_URL unless it is Anthropic's own), a Claude subscription token (CLAUDE_CODE_OAUTH_TOKEN) or CLAUDE_CODE_USE_BEDROCK; for the codex backend configure OPENAI_API_KEY (with OPENAI_BASE_URL unless it is OpenAI's own). A dual-protocol gateway serves both sides from one host and sets all four."
     fi
   fi
 
@@ -2658,20 +2561,13 @@ resolve_credentials() {
       [ -n "${OPENAI_API_KEY:-}" ] && upsert_dotenv_var OPENAI_API_KEY "$OPENAI_API_KEY"
       [ -n "${CLAUDE_MODEL:-}" ] && upsert_dotenv_var CLAUDE_MODEL "$CLAUDE_MODEL"
       [ -n "${CODEX_MODEL:-}" ] && upsert_dotenv_var CODEX_MODEL "$CODEX_MODEL"
-    elif [ "$setup_env_authoritative" -eq 1 ] && [ "$setup_llm_mode" = "anthropic" ]; then
+    elif [ "$anthropic_only" -eq 1 ]; then
       # Anthropic-only deployment: scrub the other provider's entries. The
       # custom header belongs to that side, so it leaves with its URL and key --
       # a complete second route takes the branch above and keeps all three.
       remove_dotenv_var OPENAI_API_KEY
       remove_dotenv_var OPENAI_BASE_URL
       remove_dotenv_var OPENAI_CUSTOM_HEADERS
-    fi
-    # Drop the retired keys only now: dropping them inside the migration would
-    # discard the operator's only copy if validation above had bailed out.
-    if [ "$LEGACY_DEEPSEEK_MIGRATED" -eq 1 ]; then
-      remove_dotenv_var DEEPSEEK_API_KEY
-      remove_dotenv_var DEEPSEEK_BASE_URL
-      remove_dotenv_var DEEPSEEK_MODEL
     fi
     remove_dotenv_var LLM_GATEWAY_KEY
     remove_dotenv_var ANTHROPIC_AUTH_TOKEN
@@ -2752,8 +2648,6 @@ write_runtime_dotenv() {
   [ -n "${SGLANG_ROCM_PYPI_VERSION:-}" ] && upsert_dotenv_var SGLANG_ROCM_PYPI_VERSION "$SGLANG_ROCM_PYPI_VERSION"
   [ -n "${AITER_REF:-}" ] && upsert_dotenv_var AITER_REF "$AITER_REF"
   [ -n "${KERNEL_OPT_BACKEND_ORDER:-}" ] && upsert_dotenv_var KERNEL_OPT_BACKEND_ORDER "$KERNEL_OPT_BACKEND_ORDER"
-  [ -n "${HYPERLOOM_WHEEL_REPO:-}" ] && upsert_dotenv_var HYPERLOOM_WHEEL_REPO "$HYPERLOOM_WHEEL_REPO"
-  [ -n "${HYPERLOOM_WHEEL_TAG:-}" ] && upsert_dotenv_var HYPERLOOM_WHEEL_TAG "$HYPERLOOM_WHEEL_TAG"
   [ -n "${HYPERLOOM_SKILL_PATH:-}" ] && upsert_dotenv_var HYPERLOOM_SKILL_PATH "$HYPERLOOM_SKILL_PATH"
   [ -n "${SGLANG_USE_AITER:-}" ] && upsert_dotenv_var SGLANG_USE_AITER "$SGLANG_USE_AITER"
   enable_vllm_aiter_when_available "$detected_framework"
@@ -2837,16 +2731,7 @@ main() {
   else
     user_data="${USER_DATA_PATH_ARG:-${USER_DATA_PATH:-$dotenv_user_data}}"
   fi
-# Container images ship a writable /workspace; a bare-metal host off root has
-# neither it nor permission to create it, so the mkdir below would abort.
-_default_workspace_root() {
-  # The nearest existing ancestor decides: -w is false for a path that does not
-  # exist yet, which would divert root off a /workspace it can still create.
-  _ws_probe=/workspace
-  while [ ! -e "$_ws_probe" ] && [ "$_ws_probe" != / ]; do _ws_probe=$(dirname "$_ws_probe"); done
-  if [ -w "$_ws_probe" ]; then printf '%s' /workspace/hyperloom; else printf '%s' "$(pwd -P)/session"; fi
-}
-  user_data="${user_data:-$(_default_workspace_root)}"
+  user_data="${user_data:-$(runtime_env_default_workspace_root)}"
   if [ "${USER_DATA_PATH:-}" != "$user_data" ]; then
     [ "$readonly_root" -eq 0 ] || die "readonly USER_DATA_PATH conflicts with the selected workspace root"
     USER_DATA_PATH="$user_data"
@@ -2862,7 +2747,6 @@ _default_workspace_root() {
   export KERNEL_OPT_BACKEND_ORDER="${KERNEL_OPT_BACKEND_ORDER:-$(read_dotenv_var KERNEL_OPT_BACKEND_ORDER)}"
 
   if [ -n "$DEPS_ROOT_ARG" ]; then
-    export HYPERLOOM_DEPS_ROOT="$DEPS_ROOT_ARG"
     export HYPERLOOM_CACHE_DIR="$DEPS_ROOT_ARG"
   fi
 

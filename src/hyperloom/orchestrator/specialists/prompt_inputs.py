@@ -29,9 +29,6 @@ class SpecialistPromptInputs:
     target_gap_notes: str = ""
     # Already-proven warm-recipe optimizations the research scout should skip.
     already_proven: list[dict[str, str]] = field(default_factory=list)
-    # Curated recipe-site URL templates the research scout may mine for
-    # verified serve flags / envs; empty falls back to the built-in defaults.
-    recipe_sites: tuple[str, ...] = ()
     # Advisory research-hint block.
     research_hints: str = ""
     # Workload context mirrored from SharedState; renders in section 2.
@@ -62,7 +59,7 @@ class SpecialistPromptInputs:
     # Experience service ``prompt_block`` read for this dispatch; empty when no Experience was rendered.
     experience_kb_block: str = ""
 
-    # Roofline / TraceLens evidence from ``SharedState.last_trace_analyze``;
+    # Roofline / trace digest evidence from ``SharedState.last_trace_analyze``;
     # empty dict renders a placeholder.
     roofline_evidence: dict[str, Any] = field(default_factory=dict)
     # Rendered runtime findings of the current best's server log; empty omits the section.

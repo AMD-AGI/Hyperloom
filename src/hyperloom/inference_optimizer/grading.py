@@ -11,7 +11,7 @@ from hyperloom.common.perf_metric import GRADED_INTVTY, intvty_serving_grading_e
 
 from . import framework_registry
 
-__all__ = ["recorded_grading", "resolved_grading"]
+__all__ = ["recorded_grading", "resolved_grading", "session_grading"]
 
 
 def recorded_grading(recorded: Any) -> tuple[bool, float | None] | None:
@@ -32,13 +32,21 @@ def resolved_grading(state: Any) -> tuple[bool, float | None]:
     export driven from CLOSE. A state that records none (the blank one ``--reset-state`` leaves) derives, reporting a
     null band because the band it applied was never recorded.
     """
-    recorded = recorded_grading(getattr(state, "grading", None))
+    return session_grading(
+        getattr(state, "grading", None),
+        framework=getattr(state, "framework", None),
+        benchmark_mode=str(getattr(state, "benchmark_mode", "") or ""),
+    )
+
+
+def session_grading(grading: Any, *, framework: str | None, benchmark_mode: str) -> tuple[bool, float | None]:
+    """:func:`resolved_grading` of a session's recorded ``grading`` block, its framework and its benchmark mode."""
+    recorded = recorded_grading(grading)
     if recorded is not None:
         return recorded
     return (
         intvty_serving_grading_enabled(
-            scriptable=framework_registry.is_scriptable(getattr(state, "framework", None)),
-            benchmark_mode=str(getattr(state, "benchmark_mode", "") or ""),
+            scriptable=framework_registry.is_scriptable(framework), benchmark_mode=benchmark_mode
         ),
         None,
     )

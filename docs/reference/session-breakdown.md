@@ -73,7 +73,7 @@ types: they were already stripped before export and never appeared on the wire.
 Four keys that only ever carried a constant are removed with the disposition
 `removed in 6.1, constant`: `roofline` event
 `ext.actions[].kernel_roofline.kernels[].roofline_measured` (always `false`;
-`roofline_source` states whether a row's bound is analytical or a placeholder),
+every row of the table carries a computed bound),
 `baseline` event `ext.actions[].convergence` (always `insufficient_rounds`), and
 `conc_sweep` `budget.raised` (always `false`) and `budget.granted_total_sec`
 (always equal to `budget.declared_total_sec`).
@@ -110,10 +110,38 @@ release, are removed with the disposition `removed in 6.1, producer removed`:
   `roofline` event `ext.actions[].analysis.effective_run` and `kernel_agent`
   `trace_analyze_runs[]`: only the `bypass` route varied them.
 
-The value `bypass` is no longer written either: `route` is `agent` or
-`non-llm` and `tool` is `tracelens`, `metadata.versions.tools` has no `bypass`
-entry, a trace certificate's `usable_by` names only `tracelens`, and the
-warning code `bypass_graph_under_recorded` is now `graph_under_recorded`.
+The value `bypass` is no longer written either, and the warning code
+`bypass_graph_under_recorded` is now `graph_under_recorded`.
+
+Hyperloom's own trace digest replaces the TraceLens analysis. In the
+`roofline` event's `ext.actions[].analysis` blocks, `tool` is `trace_digest`
+and `duration_sec` is new; `route`, `tool_run_id`, `steady_state`,
+`preflight`, `split`, `selection`, `steps` and `route_ext`, and the artifact
+keys `analysis_report_path`, `tracelens_summary_path` and `cli_log_path`, are
+removed with the disposition `removed in 6.1, producer removed`. `artifacts`
+gains `ops_csv_path` and `trace_digest_path`, and `trace_report_path` names
+the digest's `digest.md`. `metadata.versions.tools` has no `tracelens` entry. A
+trace certificate's `usable_by` names `trace_digest`, its
+`file_count_by_role` has no `split_chunk`, and it writes no
+`split_chunk_annotations`, `steady_state_split_naming`, `sglang_shape_profiler`
+or `instrumentation_preflight` check. In `ext.actions[].kernel_roofline`,
+`schema_version` and `trace_input_type`, and on its `kernels[]` rows
+`bottleneck`, `compute_utilization_pct`, `bandwidth_utilization_pct`,
+`roofline_name`, `roofline_source`, `suggestion` and `recommended_actions`, are
+removed with the same disposition. Sessions recorded before keep the old
+values.
+On `kernel_agent` `ext.forge.discovered_kernels[]` rows the keys stay, but
+the digest's rows carry no bottleneck, utilization, suggestion or
+recommendation: `bottleneck` and `optimization_notes` are empty,
+`bandwidth_util_pct` and `compute_util_pct` are null,
+`recommended_backends` and `recommended_actions` are empty lists, and
+`selected` now means `reusable_native_kernel`.
+
+The PerfModel now rests on the card's vendor peak rather than TraceLens'
+measured achievable peak, so its key is renamed. Disposition: `roofline` event
+`ext.actions[].outcome.snapshot.perfmodel_breakdown.peak_achievable_tflops` →
+`perfmodel_breakdown.peak_tflops`. Snapshots recorded before keep the old key,
+so readers must accept both.
 
 Orchestration can no longer request a trace analysis of the kernel agent, so
 `kernel_agent` `ext.forge.trace_analyze_runs` is removed with the disposition
@@ -215,6 +243,15 @@ fields of that earlier block; its header does not: `concs` and `concs_source`
 replace `concs_requested`, the budget keys, `was_skipped` and the report paths
 are gone, `estimated_sec` and `cancel_reason` are new, and `status` is one of
 `in_progress`, `succeeded`, `partial`, `failed`, `skipped` or `cancelled`.
+A multi-branch sweep whose FINAL chose no commit beside the root that gained
+sweeps the root alone: `status` is judged on the baseline points, the
+`optimized` arm is `{"commit": null, "points": [], "skip_reason":
+"no_optimization"}`, `comparison` is empty and the `summary` pairs are 0. The
+whole sweep reports `skipped` only with one of these `skip_reason`s:
+`no_optimization` (the session closed with no FINAL), `no_source_launches` (an
+InferenceX base frozen before it recorded a launch per concurrency) and
+`no_sweep_points` (any other base, swept without `--conc-sweep-concs`). A frozen
+base that cannot be read writes no summary: the sweep ends with a usage error.
 
 A multi-branch breakdown carries it the same way, from
 `MB-reports/conc_sweep_summary.json`, and its arms differ in shape: a
@@ -572,7 +609,7 @@ The following example shows a complete `session_breakdown.json` for a finished G
       "schema_version": "hyperloom.session_breakdown.v6.1",
       "hyperloom": "a1b2c3d",
       "framework": "sglang",
-      "framework_version": "0.5.23",
+      "framework_version": "1.0.0",
       "tools": {
         "geak": { "tool": "geak", "root_dir": "/opt/geak", "commit": "9f8e7d6", "version": "0.4.2" }
       }
@@ -592,8 +629,8 @@ The following example shows a complete `session_breakdown.json` for a finished G
       "session_dir": "/workspace/hyperloom/GLM-5-FP8/20260517T113000Z",
       "user_data_path": "/workspace",
       "tick_count": 89,
-      "image": "lmsysorg/sglang-rocm:v0.5.23-rocm10-mi30x-20261102",
-      "image_id": "sglang-rocm:v0.5.23-rocm10-mi30x-20261102",
+      "image": "lmsysorg/sglang-rocm:v1.0.0-rocm10-mi30x-20261206",
+      "image_id": "sglang-rocm:v1.0.0-rocm10-mi30x-20261206",
       "recovery": {
         "recovered": false,
         "crash_count": 0,
@@ -605,7 +642,7 @@ The following example shows a complete `session_breakdown.json` for a finished G
     },
     "task_config": {
       "framework_name": "sglang",
-      "framework_version": "0.5.23",
+      "framework_version": "1.0.0",
       "model_name": "GLM-5-FP8",
       "model_path": "/models/GLM-5-FP8",
       "gpu_type": "mi355x",

@@ -75,30 +75,12 @@ class ResolveStageMixin:
         params: dict[str, Any],
         extra: dict[str, Any],
     ) -> dict[str, Any] | None:
-        """Guards (multi-node, task-id, workspace) + param normalisation.
+        """Guards (task-id, workspace) + param normalisation.
 
         Returns an early-exit result dict on failure, or None to continue.
         Resolved inputs belong to this attempt, not to the runner context.
         """
-        from .._multi_node_env import is_multi_node
-
         shared_state = extra.get("shared_state")
-        if is_multi_node():
-            return {
-                "status": "skipped",
-                "skipped_reason": "multi_node_unsupported",
-                "specialist_task_id": str(params.get("specialist_task_id") or "").strip(),
-                "patches_applied": [],
-                "patches_reverted": [],
-                "reason": (
-                    "specialist integrate_patch is not supported in "
-                    "multi-node mode (no git-diff pod fan-out); skipped "
-                    "without applying any patch. Other actions "
-                    "(baseline/profile/explore/roofline) continue "
-                    "normally. Use the kernel-agent integrate path (which "
-                    "fans out via `multi_node apply-patch`) or run single-node."
-                ),
-            }
         pending = getattr(shared_state, "pending_integrate", None)
         if isinstance(pending, dict) and pending and pending["recovery"].get("phase") not in ("restored", "accepted"):
             return {

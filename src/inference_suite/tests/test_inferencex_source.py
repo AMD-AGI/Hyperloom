@@ -25,6 +25,7 @@ import pytest
 import yaml
 
 from inference_suite.contracts import LaunchQuery, SourceKind, Workload
+from inference_suite.frameworks import Framework, framework_facts
 from inference_suite.pins import INFERENCEX_CLIENT_COMMIT, INFERENCEX_REPO_URL
 from inference_suite.recipe import inferencex
 from inference_suite.recipe.inferencex import (
@@ -38,14 +39,12 @@ from inference_suite.recipe.inferencex import (
     srtctl_cli_args,
 )
 from inference_suite.recipe.model import (
-    ATOM_RUNNER_OWNED,
-    SGLANG_RUNNER_OWNED,
-    VLLM_RUNNER_OWNED,
     InferencexSnapshot,
     RepoBundle,
     RecipeSourceError,
     SourceLaunch,
     SourceMiss,
+    runner_owned,
 )
 
 _FIXTURES = Path(__file__).parent / "fixtures" / "inferencex"
@@ -155,23 +154,120 @@ def test_argv_renders_role_args_as_srtctl_does():
         engine = selection.recipe["engine"]
         engine = engine["type"] if isinstance(engine, dict) else engine
 
-        assert list(srtctl_cli_args(engine, selection.recipe["roles"]["agg"]["args"])) == recorded[key], key
+        rules = framework_facts(Framework(engine)).srtctl
+
+        assert list(srtctl_cli_args(rules, selection.recipe["roles"]["agg"]["args"])) == recorded[key], key
+
+
+def _recipe_launches(engine: str, args: dict, *, gpus: int = 8, frontend: dict | None = None):
+    """The DeepSeek-R1 TP8 fixed query's answer when every point it serves selects an ``engine`` worker of ``args``."""
+    snapshot, query = _main(), _fixed(tp=8)
+    keys = {point.key for point in served_points(query, snapshot.bundle).points}
+    recipe = {"engine": engine, "roles": {"agg": {"args": args, "gpus": gpus}}, "frontend": frontend or {}}
+    selections = {
+        key: replace(selection, recipe=recipe, golden_overrides=()) if key in keys else selection
+        for key, selection in snapshot.selections.items()
+    }
+    return inferencex_launches(query, replace(snapshot, selections=selections))
 
 
 @pytest.mark.parametrize(
-    ("owned", "own"),
+    ("args", "tp"),
+    [
+        ({"max_num_seqs": 4}, "8"),
+        ({"pipeline_parallel_size": 2, "max_num_seqs": 4}, "4"),
+        ({"prefill-context-parallel-size": 2, "pipeline_parallel_size": 2}, "2"),
+        ({"pipeline_parallel_size": None, "prefill_context_parallel_size": False}, "8"),
+    ],
+)
+def test_an_atom_worker_takes_the_gpus_its_stages_leave_as_its_tp_and_keeps_its_keys_spelling(args, tp):
+    [launch] = _launches_of(_recipe_launches("atom", args))
+    kept = tuple(
+        token
+        for key, value in sorted(args.items())
+        if value is not None and value is not False
+        for token in (f"--{key}", str(value))
+    )
+
+    assert launch.entrypoint == ("python3", "-m", "atom.entrypoints.openai_server")
+    assert launch.args == ("-tp", tp, *kept)
+
+
+@pytest.mark.parametrize(("gpus", "stages"), [(8, 3), (6, 4), (8, 0)])
+def test_an_atom_worker_its_gpus_cannot_split_into_its_stages_is_refused(gpus, stages):
+    with pytest.raises(RecipeSourceError, match=f"an ATOM worker of {gpus} GPUs cannot split into {stages} stages"):
+        _recipe_launches("atom", {"pipeline_parallel_size": stages}, gpus=gpus)
+
+
+@pytest.mark.parametrize("key", ["kv_transfer_config", "kv-transfer-config"])
+def test_a_vllm_worker_takes_its_kv_transfer_config_as_json_text_and_its_other_keys_dashed(key):
+    config = {"kv_connector": "MoRIIOConnector", "kv_role": "kv_both"}
+    [launch] = _launches_of(_recipe_launches("vllm", {key: config, "max_num_seqs": 4}))
+
+    assert launch.entrypoint == ("vllm", "serve")
+    assert launch.args == ("--kv-transfer-config", json.dumps(config), "--max-num-seqs", "4")
+
+
+@pytest.mark.parametrize(
+    ("engine", "key"),
+    [
+        ("vllm", "connector"),
+        ("atom", "tp"),
+        ("atom", "tensor_parallel_size"),
+        ("atom", "kv_transfer_config"),
+        ("atom", "extra-kv-connectors"),
+    ],
+)
+def test_an_arg_srtctl_renders_from_its_job_topology_is_not_reproduced(engine, key):
+    miss = _recipe_launches(engine, {key: 1})
+
+    assert isinstance(miss, SourceMiss), miss
+    assert f"srtctl renders {key} from its job topology" in miss.reason
+
+
+def test_an_sglang_worker_reproduces_the_args_srtctl_renders_from_its_topology_for_the_others():
+    [launch] = _launches_of(_recipe_launches("sglang", {"tp": 8, "connector": "x"}))
+
+    assert launch.args == ("--connector", "x", "--tp", "8")
+
+
+@pytest.mark.parametrize(
+    ("engine", "frontend"), [("sglang", "atomesh"), ("vllm", "sglang"), ("atom", "sglang"), ("atom", "vllm")]
+)
+def test_a_worker_behind_another_engines_frontend_is_not_reproduced(engine, frontend):
+    miss = _recipe_launches(engine, {}, frontend={"type": frontend})
+
+    assert isinstance(miss, SourceMiss), miss
+    assert f"it serves through the {frontend} frontend" in miss.reason
+
+
+@pytest.mark.parametrize("engine", ["llamacpp", "xdit", "custom", "trt", "SGLANG"])
+def test_an_engine_srtctl_does_not_start_is_not_reproduced(engine):
+    miss = _recipe_launches(engine, {"tp": 8})
+
+    assert isinstance(miss, SourceMiss), miss
+    assert f"it runs engine {engine}" in miss.reason
+
+
+def _launches_of(found):
+    assert not isinstance(found, SourceMiss), found
+    return found
+
+
+@pytest.mark.parametrize(
+    ("framework", "own"),
     [
         (
-            SGLANG_RUNNER_OWNED,
+            Framework.SGLANG,
             {"model-path", "port", "enable-metrics", "nccl-port", "grpc-http-sidecar-port", "smg-http-sidecar-port"},
         ),
-        (VLLM_RUNNER_OWNED, {"model", "port", "headless", "master-addr", "nnodes", "node-rank"}),
-        (ATOM_RUNNER_OWNED, {"model", "server-port"}),
+        (Framework.VLLM, {"model", "port", "headless", "master-addr", "nnodes", "node-rank"}),
+        (Framework.ATOM, {"model", "server-port"}),
     ],
     ids=("sglang", "vllm", "atom"),
 )
-def test_a_recipe_keeps_none_of_the_flags_the_runner_sets_on_every_round(owned, own):
-    assert owned == {"host", "served-model-name", *own}
+def test_a_recipe_keeps_none_of_the_flags_the_runner_sets_on_every_round(framework, own):
+    assert runner_owned(framework) == {"host", "served-model-name", *own}
 
 
 def test_dsr1_fixed_launch_is_the_selected_variant_without_runner_owned_flags():

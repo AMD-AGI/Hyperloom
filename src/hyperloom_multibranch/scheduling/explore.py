@@ -13,16 +13,14 @@ hands the toolbox the quota again, which takes a stopped branch
 out once the tests it was left to finish have ended, stops the repair branches that used up their time and the branches
 whose specialist gave up, once no candidate of theirs waits for its confirm, moves the forks and repairs queued on the
 fork desk onto the free slots, has the rule gate land each admitted fork and starts the admitted forks and repairs, and
-every judge interval asks the judge, applies what it decided and rebuilds the dashboard. A slot the judge's stops free
+every judge interval asks the judge and applies what it decided. A slot the judge's stops free
 goes to the queued requests first and only then to the branches the judge opens. The judge is asked at once, not at its
 next interval, when the scheduler itself frees a slot: a repair branch stopped at its time limit, a branch whose
 specialist gave up, a fork the gate did not land, or an admitted fork or repair that failed to start; and when an event
 changes what the branches are worth: a merge that moved the integration head by a large gain, the bottleneck of the
 profile taken of the integration head after such a merge moving, or a quarantined measurement node. A branch the
 judge opens after the opening batch starts from the integration head, briefed on a focus; in a session that plays a
-playbook, one opens while the open areas leave no op open only on a focus the judge names. While directions of the
-session are left that no branch has held, every judge round opens a branch with no focus for each, within the free
-slots, whatever the judge answers (:func:`~hyperloom_multibranch.scheduling.judge.coverage_floor`). The judge reads the
+playbook, one opens while the open areas leave no op open only on a focus the judge names. The judge reads the
 frontier-scored progress, how similar archived sessions went, which running branches made much the same change, the
 events since its last call, how far each branch lies behind the integration head, which branches lead it while their
 commits fail to merge, whether a profile of the integration head runs, the GPU hours (tests' GPU time plus card
@@ -73,14 +71,12 @@ from hyperloom_multibranch.scheduling.agent_map import render_map
 from hyperloom_multibranch.scheduling.budget import MB_SECONDS_PER_HOUR
 from hyperloom_multibranch.scheduling.branches import (
     SPECIALIST_START_SECONDS,
-    UNFOCUSED,
     BatchStart,
     BranchControl,
     BranchFocus,
 )
 from hyperloom_multibranch.scheduling.build_waits import waiting_builds
 from hyperloom_multibranch.scheduling.context import SchedulerContext
-from hyperloom_multibranch.scheduling.dashboard import SessionDashboard
 from hyperloom_multibranch.scheduling.decisions import Decision, DecisionKind
 from hyperloom_multibranch.scheduling.events import SessionEvents, behind_integration_pct
 from hyperloom_multibranch.scheduling.integrator import Integrator
@@ -185,18 +181,16 @@ class ExploreWindow:
 @dataclass(frozen=True)
 class Steering:
     """How the judge steers EXPLORE: the judge, how often it is asked, the frontier-scored progress it reads, against
-    the archived sessions that progress holds, the dashboard rebuilt once the opening batch is open and after every
-    later judge call, the signals of whether a branch opened now would still pay off, which running branches made
-    much the same change, the events that have the judge asked at once, the specialist lifecycle, which reports
-    each running branch's specialist, the toolbox the native builds each branch's tests wait for are read from, the
-    session's dev sandboxes, whose line holds a waiting branch (``None`` when it lends none), and the scheduling
-    playbook the session plays, ``None`` for a session that plays none, with the session's manifest a
-    fallback from it is recorded in, and the session's workload, which the judge's view carries."""
+    the archived sessions that progress holds, the signals of whether a branch opened now would still pay off, which
+    running branches made much the same change, the events that have the judge asked at once, the specialist
+    lifecycle, which reports each running branch's specialist, the toolbox the native builds each branch's tests wait
+    for are read from, the session's dev sandboxes, whose line holds a waiting branch (``None`` when it lends none),
+    and the scheduling playbook the session plays, ``None`` for a session that plays none, with the session's manifest
+    a fallback from it is recorded in, and the session's workload, which the judge's view carries."""
 
     judge: Judge
     interval_seconds: float
     progress: FrontierScoring
-    dashboard: SessionDashboard
     widening: Widening
     similarity: BranchSimilarity
     events: SessionEvents
@@ -255,7 +249,6 @@ class Explorer:
         self._progress = steering.progress
         self._metric = steering.progress.policy.metric
         self._blackboard = context.blackboard
-        self._dashboard = steering.dashboard
         self._decisions = context.decisions
         self._interval = steering.interval_seconds
         self._clock = context.clock
@@ -291,7 +284,6 @@ class Explorer:
                 self._events.start_profiling(window.start_commit, window.root_commit)
             reason = await self._opened(window)
             if reason is None:
-                await self._dashboard.refresh()
                 merging = asyncio.ensure_future(self._merge_forever())
                 reason = await self._steer(window, merging)
             await self._stopper.end_exploration(reason)
@@ -379,7 +371,6 @@ class Explorer:
                 decision = await self._ask(window, opening=False)
                 if decision is not None and await self._apply(decision, await self._refill(window)):
                     return SessionStopReason.JUDGE_STOPPED
-                await self._dashboard.refresh()
             await self._clock.sleep(min(EXPLORE_TICK_SECONDS, window.explore_end - now))
         return SessionStopReason.TIME_EXHAUSTED
 
@@ -458,7 +449,6 @@ class Explorer:
         snapshot = await self._blackboard.snapshot()
         specialists = await self._specialist_states()
         await self._record_probations(snapshot, progress)
-        opens_on = window.start_commit if opening else await self._branches.integration_head()
         view = JudgeView(
             now=now,
             explore_remaining_seconds=max(window.explore_end - now, 0.0),
@@ -489,7 +479,6 @@ class Explorer:
             queued=queued_intents(snapshot.records, snapshot.intents),
             building=await waiting_builds(self._toolbox, snapshot.records),
             focus={node.branch: node.focus for node in snapshot.lineage.branches if node.focus},
-            undealt=await self._specialists.undealt_directions(opens_on),
             workload=self._workload,
         )
         view = self._with_playbook(view, snapshot)
@@ -505,8 +494,7 @@ class Explorer:
 
     def _with_playbook(self, view: JudgeView, snapshot: BlackboardSnapshot) -> JudgeView:
         """``view`` with the playbook the session plays and where a new branch could open under it in what is left of
-        EXPLORE, kept for the round's opens, and with no direction to deal at a steering call the playbook lets no
-        unfocused branch open at (:meth:`_playbook_room`); as it is for a session that plays none."""
+        EXPLORE, kept for the round's opens; as it is for a session that plays none."""
 
         if self._play is None:
             return view
@@ -515,8 +503,6 @@ class Explorer:
             snapshot, self._progress.history, self._metric, seconds_left=left, playbook=playbook
         )
         self._areas_profile = snapshot.op_shares.get(self._areas.profiled)
-        if not view.opening and (self._areas.too_late or self._areas.exhausted):
-            view = replace(view, undealt=())
         return replace(view, open_areas=self._areas.render(), playbook=self._play.render())
 
     async def _specialist_states(self) -> dict[str, SpecialistStatus]:
@@ -597,7 +583,6 @@ class Explorer:
                 decision.session_stop or "applied",
                 detail={
                     "open": decision.open_count,
-                    "unfocused": decision.unfocused,
                     "k": {order.branch: order.k for order in decision.k},
                     "stop": {order.branch: order.reason for order in decision.stop},
                     "held": {order.branch: order.reason.value for order in decision.held},
@@ -663,20 +648,18 @@ class Explorer:
         await asyncio.to_thread(_record_versions, self._manifest, played)
 
     async def _focus(self, decision: JudgeDecision, start: BatchStart) -> tuple[BranchFocus, ...]:
-        """The focus of each branch opened from ``start`` after the opening batch: none for the first ones, which the
-        decision opens for the directions no branch has held, then, in a session that plays a playbook, the profile
-        op the judge named for it, else the round's open areas in turn, and only the named ones while those areas
-        leave no op open; in one that plays none, as :meth:`SessionEvents.focus_on` gives it."""
+        """The focus of each branch opened from ``start`` after the opening batch: in a session that plays a playbook,
+        the profile op the judge named for it, else the round's open areas in turn, and only the named ones while
+        those areas leave no op open; in one that plays none, as :meth:`SessionEvents.focus_on` gives it."""
 
-        asked = decision.open_count - decision.unfocused
         if self._areas is None:
-            focus = await self._events.focus_on(start.start_commit, decision.focus, asked)
+            focus = await self._events.focus_on(start.start_commit, decision.focus, decision.open_count)
         else:
             ranked = [item.op for item in self._areas.ops]
-            focus = refill_focus(decision.focus, asked, self._areas_profile, ranked)
+            focus = refill_focus(decision.focus, decision.open_count, self._areas_profile, ranked)
             if self._areas.exhausted:
                 return tuple(aim for aim in focus if aim.text)
-        return (UNFOCUSED,) * decision.unfocused + focus
+        return focus
 
     async def _open_batch(
         self, count: int, start: BatchStart, focus: tuple[BranchFocus, ...] = ()

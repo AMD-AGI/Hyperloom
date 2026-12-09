@@ -128,6 +128,17 @@ def _envs(csv_path: Path) -> dict[str, str]:
 
 
 class TestFmoeCoverageGate:
+    def test_dense_bf16_miss_does_not_trigger_table_not_consulted(self, tmp_path):
+        _integrate_log(tmp_path, "\n".join([AITER_BF16_MISS, SYNTHETIC_SERVED]))
+        csv_path = _candidate_csv(tmp_path)
+        phase = _phase(tmp_path)
+
+        report = phase._gemm_tuned_config_coverage("fmoe_ck", _envs(csv_path))
+
+        assert report is not None
+        assert report["artifact_applied"] is True
+        assert report.get("not_applied_reason") != "artifact_table_not_consulted"
+
     def test_minimax_default_blocks_even_when_merged_csv_has_shape(self, tmp_path):
         _integrate_log(tmp_path, MINIMAX_DEFAULT)
         env = _merged_env(tmp_path, candidate_row=_CANDIDATE_ROW, merged_row=_MINIMAX_SHAPE_ROW)
@@ -154,6 +165,17 @@ class TestFmoeCoverageGate:
             "kernel_name_mismatch",
         }
 
+    def test_exact_candidate_kernel_hit_is_served(self, tmp_path):
+        _integrate_log(tmp_path, SYNTHETIC_SERVED)
+        csv_path = _candidate_csv(tmp_path)
+        phase = _phase(tmp_path)
+
+        report = phase._gemm_tuned_config_coverage("fmoe_ck", _envs(csv_path))
+
+        assert report is not None
+        assert report["artifact_applied"] is True
+        assert report["covered"] == 1
+
     def test_fourteen_col_key_or_kernel_mismatch_blocks(self, tmp_path):
         _integrate_log(
             tmp_path,
@@ -179,6 +201,14 @@ class TestFmoeCoverageGate:
         assert report["artifact_applied"] is False
         assert report.get("not_applied_reason") == "no_fused_moe_dispatch"
         assert report["conclusive"] is True
+
+    def test_missing_server_log_stays_inconclusive(self, tmp_path):
+        csv_path = _candidate_csv(tmp_path)
+        phase = _phase(tmp_path)
+
+        report = phase._gemm_tuned_config_coverage("fmoe_ck", _envs(csv_path))
+
+        assert report is None
 
     def test_merged_env_without_bare_candidate_is_inconclusive(self, tmp_path):
         _integrate_log(tmp_path, SYNTHETIC_SERVED)
@@ -230,3 +260,49 @@ class TestFmoeCoverageGate:
         assert report["artifact_applied"] is False
         assert report["not_applied_reason"] == reason
         assert report.get("conclusive") is False
+
+    def test_minimax_default_embedded_replay_blocks(self, tmp_path):
+        from hyperloom.orchestrator.kernel.gemm_shape_coverage import (
+            fmoe_tuned_config_coverage,
+            parse_aiter_fused_moe_dispatches,
+            tuned_fmoe_csv_rows,
+        )
+
+        candidate = tmp_path / "candidate_fmoe.csv"
+        candidate.write_text(_FMOE_HEADER + _MINIMAX_SHAPE_ROW, encoding="utf-8")
+        dispatches = parse_aiter_fused_moe_dispatches(MINIMAX_DEFAULT)
+        assert dispatches
+        assert all(d["descriptor"] == "default" for d in dispatches)
+
+        report = fmoe_tuned_config_coverage(tuned_fmoe_csv_rows(candidate), dispatches)
+        assert report["covered"] == 0
+        assert report["runtime_default"] >= 1
+
+
+class TestFmoeApplyVerdict:
+    @pytest.mark.asyncio
+    async def test_a_dense_table_miss_does_not_block_a_served_fmoe_ck_artifact(self, tmp_path):
+        _integrate_log(tmp_path, "\n".join([AITER_BF16_MISS, SYNTHETIC_SERVED]))
+        env = _envs(_candidate_csv(tmp_path))
+
+        blockers, _cand = await _phase(tmp_path)._gemm_apply_blockers({"tuner": "fmoe_ck"}, env, gain_pct=5.0)
+
+        assert blockers == []
+
+
+class TestFmoeEmbeddedReplay:
+    def test_glm_descriptor_embedded_replay_does_not_hit_candidate(self, tmp_path):
+        from hyperloom.orchestrator.kernel.gemm_shape_coverage import (
+            fmoe_tuned_config_coverage,
+            parse_aiter_fused_moe_dispatches,
+            tuned_fmoe_csv_rows,
+        )
+
+        candidate = tmp_path / "candidate_fmoe.csv"
+        candidate.write_text(_FMOE_HEADER + _CANDIDATE_ROW, encoding="utf-8")
+        dispatches = parse_aiter_fused_moe_dispatches(GLM_KERNEL_DESCRIPTOR)
+        assert dispatches
+        assert all(d["descriptor"] != "default" for d in dispatches)
+
+        report = fmoe_tuned_config_coverage(tuned_fmoe_csv_rows(candidate), dispatches)
+        assert report["covered"] == 0

@@ -247,6 +247,24 @@ def test_the_proxy_goes_through_the_apps_proxy_with_its_login_except_where_no_pr
     assert exempt == b"HTTP/1.1 200 Connection established\r\n\r\necho" and direct_taken == [b"x"]
 
 
+def test_the_apps_proxy_is_read_in_lower_case_where_the_upper_case_spelling_is_unset(listeners, bridges):
+    upstream, upstream_taken = listeners(_tunnel_ok)
+    ignored, ignored_taken = listeners(_tunnel_ok)
+    direct, direct_taken = listeners(_echo)
+    reach = Reach(remote=frozenset({("gw.example.test", 443), ("127.0.0.1", direct)}))
+    lower = bridges(reach, {"https_proxy": f"http://127.0.0.1:{upstream}", "no_proxy": "127.0.0.1"})
+    both = bridges(reach, {"HTTPS_PROXY": f"http://127.0.0.1:{upstream}", "https_proxy": f"http://127.0.0.1:{ignored}"})
+
+    for bridge in (lower, both):
+        through = _ask(bridge, "proxy.sock", b"CONNECT gw.example.test:443 HTTP/1.1\r\n\r\n")
+        assert through == b"HTTP/1.1 200 Connection established\r\n\r\n"
+    exempt = _ask(lower, "proxy.sock", f"CONNECT 127.0.0.1:{direct} HTTP/1.1\r\n\r\nx".encode())
+
+    assert [head.split(b"\r\n")[0] for head in upstream_taken] == [b"CONNECT gw.example.test:443 HTTP/1.1"] * 2
+    assert ignored_taken == [], "the upper-case spelling wins where both are set"
+    assert exempt == b"HTTP/1.1 200 Connection established\r\n\r\necho" and direct_taken == [b"x"]
+
+
 def test_through_the_apps_proxy_an_ipv6_endpoint_is_named_in_brackets(listeners, bridges):
     upstream, upstream_taken = listeners(_tunnel_ok)
     env = {

@@ -14,17 +14,17 @@ any candidate test alike):
 2. the top-level module of each component the stack patches is imported from a farm of the patched package laid the way
    the runner lays it (:func:`~hyperloom.measure.farm.build_farm`), by the interpreter the test's server runs with (the
    point's ``HYPERLOOM_FRAMEWORK_PYTHON``, else the interpreter the toolbox compiled the stack against). The child sees
-   no GPU (``ROCR_VISIBLE_DEVICES``, ``HIP_VISIBLE_DEVICES`` and ``CUDA_VISIBLE_DEVICES`` are empty: the first is
-   ROCm's runtime-level mask, beneath HIP's, so a code path that reaches the ROCm runtime without HIP would still see the
-   host's cards if it were left set), writes no bytecode, launches no server and is stopped at
-   :attr:`MergeSmoke.timeout_sec`.
+   no GPU (every GPU mask is empty, the ROCm runtime-level ones beneath HIP's included, so a code path that reaches the
+   ROCm runtime without HIP does not see the host's cards either), writes no bytecode, launches no server and is
+   stopped at :attr:`MergeSmoke.timeout_sec`.
 
 A file that does not compile, or a module whose import fails with an error judged below while the image's own copy
 imports, is the candidate's error: :meth:`MergeSmoke.check` returns its first line, and the executor ends the test as a
 candidate failure with the reason ``merge_smoke``. A check that cannot run (no interpreter, a blob missing, a farm that cannot be laid, a child that
 timed out or died) raises :class:`SmokeNotRun`, which the executor reports as an infrastructure failure
 (``smoke_not_run``), so an environment fault never bars a good commit. A module the image's own copy cannot import
-either here (a framework that needs a GPU to import) is not judged: the test goes on to be measured as before.
+either here (a framework that needs a GPU to import, beyond the arch it is told) is not judged: the test goes on to be
+measured as before.
 
 What is judged is an error the patched files raise about each other, since the image's own copy never runs the patch's
 new lines and so cannot clear one: a ``SyntaxError`` in a file the stack patched; an ``ImportError`` (not a
@@ -36,7 +36,9 @@ else (a ``NameError``, a missing module, a name or attribute an unpatched module
 as one the image defines only where a GPU is seen or a device query that returns ``None``, a ``RuntimeError`` of a
 device probe, a ``KeyError`` of a variable the host lacks) is logged and not judged, and the test goes on to its
 sandbox. The import child gets every variable the point launches its server with, over the host's environment, still
-with every GPU hidden.
+with every GPU hidden. A framework that probes the card's arch at import when ``GPU_ARCHS`` is unset (aiter asks
+``rocminfo``, which finds no GPU here; xDiT imports aiter) would fail to import even from the image's copy, so both import
+children get ``GPU_ARCHS`` naming the session card's arch (:attr:`MergeSmoke.gpu_archs`) unless the point sets it.
 
 Not checked: native and kernel sources (``.cu``, ``.hip``, Triton's JIT), anything that fails only at run time, and the
 modules a top-level import does not reach. A runtime root (a stack whose native build the test waits for) has its
@@ -63,14 +65,17 @@ from typing import Any, NamedTuple
 
 import yaml
 
-from hyperloom.common.outside_facts import AITER_META_DIR_ENV, AITER_META_WHEEL_DIR, ROCR_VISIBLE_DEVICES_ENV
+from hyperloom.common.outside_facts import AITER_META_DIR_ENV, AITER_META_WHEEL_DIR
 from hyperloom.measure.compile import BlobError, CompiledEnvironment, LocalBlobStore
 from hyperloom.measure.farm import FarmError, build_farm, named_python, prepend_pythonpath, server_environment
 from hyperloom.measure.jit.native.needs import BUILT_ROOT_KINDS
 from hyperloom.measure.spec import EnvRoot as SheetRoot
+from hyperloom_common.gpu_card import GpuCard
+from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 
 __all__ = [
     "MERGE_SMOKE",
+    "GPU_ARCHS_ENV",
     "MERGE_SMOKE_ENV",
     "SMOKE_HIDDEN_DEVICES",
     "SMOKE_NOT_RUN",
@@ -90,9 +95,10 @@ SMOKE_NOT_RUN = "smoke_not_run"
 MERGE_SMOKE_ENV = "HYPERLOOM_MERGE_SMOKE"
 #: How long one child of the smoke (the compile, the import, the image's import) may run.
 SMOKE_TIMEOUT_SEC = 120.0
-#: The variables that hide every GPU from the smoke's children, each set empty. ``ROCR_VISIBLE_DEVICES`` is ROCm's
-#: runtime-level mask, applied beneath HIP's, so leaving the host's value would keep its cards visible to the runtime.
-SMOKE_HIDDEN_DEVICES = (ROCR_VISIBLE_DEVICES_ENV, "HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES")
+#: The variables that hide every GPU from the smoke's children, each set empty.
+SMOKE_HIDDEN_DEVICES = GPU_MASK_ENV_NAMES
+#: aiter's variable naming the arch it builds and selects kernels for; unset, it asks ``rocminfo`` at import.
+GPU_ARCHS_ENV = "GPU_ARCHS"
 _UPSERT = "upsert"
 _DETAIL_CHARS = 400
 _UTF8 = "utf-8"
@@ -180,12 +186,14 @@ class MergeSmoke:
     """The merge smoke of one toolbox.
 
     ``default_python`` is the interpreter a point that names none is smoked with: the toolbox's own, which the compile
-    found the image's packages with. Each check lays its farm in a directory of its own under the host's temporary
-    directory and removes it after the check.
+    found the image's packages with. ``gpu_archs`` is the arch of the session's card, which the import children's
+    ``GPU_ARCHS`` names when the point sets none (empty: not set). Each check lays its farm in a directory of its own
+    under the host's temporary directory and removes it after the check.
     """
 
     timeout_sec: float = SMOKE_TIMEOUT_SEC
     default_python: str = sys.executable
+    gpu_archs: str = ""
 
     def check(self, environment: object, points: Sequence[Path]) -> str | None:
         """The first error of the candidate's patched Python, or ``None`` when it compiles and imports (or carries no
@@ -236,7 +244,9 @@ class MergeSmoke:
         if not modules:
             return None
         sheet = [SheetRoot.parse(root.to_document(), "environment.roots") for root in roots]
-        yaml_envs = {name: str(value) for name, value in server_environment(config).items() if value is not None}
+        card = {GPU_ARCHS_ENV: self.gpu_archs} if self.gpu_archs else {}
+        served = {name: str(value) for name, value in server_environment(config).items() if value is not None}
+        yaml_envs = {**card, **served}
         image_env = _smoke_env(os.environ, yaml_envs)
         try:
             farm = build_farm(
@@ -340,8 +350,9 @@ class MergeSmoke:
         return answer.get("error") if isinstance(answer, dict) else None
 
 
-def merge_smoke_from(environ: Mapping[str, str]) -> MergeSmoke | None:
-    """The smoke the host's environment asks for: on unless :data:`MERGE_SMOKE_ENV` is ``off``.
+def merge_smoke_from(environ: Mapping[str, str], card: GpuCard | None = None) -> MergeSmoke | None:
+    """The smoke the host's environment asks for: on unless :data:`MERGE_SMOKE_ENV` is ``off``; its import children name
+    the arch of ``card``, the session's card, as ``GPU_ARCHS`` (:attr:`MergeSmoke.gpu_archs`).
 
     Raises:
         ValueError: When the variable holds anything but ``on``, ``off`` or nothing.
@@ -349,7 +360,7 @@ def merge_smoke_from(environ: Mapping[str, str]) -> MergeSmoke | None:
 
     value = environ.get(MERGE_SMOKE_ENV, "").strip().lower()
     if value in ("", "on"):
-        return MergeSmoke()
+        return MergeSmoke(gpu_archs=card.gfx if card is not None else "")
     if value == "off":
         return None
     raise ValueError(f"{MERGE_SMOKE_ENV}={value!r}: expected 'on' or 'off'")

@@ -6,9 +6,6 @@
 * Failure tiers: a failed test of a branch's concern is ``same_state`` when it was tried on the branch head itself,
   ``ancestor`` when on a commit the head builds on, ``elsewhere`` otherwise. A later commit of the same intent on the
   same state redeems it.
-* Direction occupancy: per direction (target, mechanism, layer), the states it was tried on and how, the running
-  branches whose head carries one of its commits, and the branches holding a live claim on it.
-* Hypothesis ledger: the latest version of every hypothesis a specialist logged, following ``supersedes``.
 
 Whether two branches converge is the scheduler's call and is not analysed here.
 """
@@ -20,11 +17,9 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import Enum
 
-from hyperloom_multibranch.contracts.blackboard.peers import BranchLogType, HypothesisStatus, Intent, IntentLayer
-from hyperloom_multibranch.contracts.blackboard.records import BlackboardSnapshot, TestRecord
-from hyperloom_multibranch.contracts.blackboard.vocab import COMMITTING, ClaimStatus, Conclusion
+from hyperloom_multibranch.contracts.blackboard.records import BlackboardSnapshot
+from hyperloom_multibranch.contracts.blackboard.vocab import COMMITTING, Conclusion
 from hyperloom_multibranch.blackboard.knowledge.lessons import LessonKind, lesson_of
-from hyperloom_multibranch.rulegate.agentx import partial_window
 
 _REDEEMING = COMMITTING | {Conclusion.MERGED}
 _FAILING = frozenset({LessonKind.FAILED, LessonKind.PITFALL})
@@ -86,116 +81,9 @@ def repeated_failures(failures: Sequence[FailedTest]) -> tuple[tuple[str, int], 
     return tuple((direction, count) for direction, count in counts.most_common() if count > 1)
 
 
-@dataclass(frozen=True)
-class DirectionCoverage:
-    """How the session has covered one direction."""
-
-    target: str
-    mechanism: str
-    layer: IntentLayer
-    tried_on: tuple[str, ...]
-    outcomes: tuple[str, ...]
-    committed_on: tuple[str, ...]
-    claimed_by: tuple[str, ...]
-    best_gain_pct: float | None
-
-
-def _coverage(
-    intent: Intent, records: Sequence[TestRecord], snapshot: BlackboardSnapshot, heads: dict[str, set[str]]
-) -> DirectionCoverage:
-    outcomes = tuple(
-        lesson.text for lesson in (lesson_of(record, snapshot) for record in records) if lesson is not None
-    )
-    commits = {record.commit_id for record in records if record.commit_id}
-    gains = [
-        record.judgement.gain_pct
-        for record in records
-        if record.judgement is not None and not partial_window(record.judgement)
-    ]
-    return DirectionCoverage(
-        target=intent.target,
-        mechanism=intent.mechanism,
-        layer=intent.layer,
-        tried_on=tuple(dict.fromkeys(record.request.parent_commit for record in records)),
-        outcomes=outcomes,
-        committed_on=tuple(sorted(branch for branch, ancestry in heads.items() if commits & ancestry)),
-        claimed_by=tuple(
-            sorted(
-                {
-                    claim.intent.branch
-                    for claim in snapshot.claims
-                    if claim.status is ClaimStatus.HELD and claim.intent.fingerprint == intent.fingerprint
-                }
-            )
-        ),
-        best_gain_pct=max(gains) if gains else None,
-    )
-
-
-def direction_occupancy(snapshot: BlackboardSnapshot) -> tuple[DirectionCoverage, ...]:
-    """Every direction an intent named, in the order it was first claimed."""
-
-    running = {row.branch for row in snapshot.progress if row.running}
-    heads = {
-        node.branch: set(snapshot.lineage.ancestry(node.head_commit))
-        for node in snapshot.lineage.branches
-        if node.branch in running
-    }
-    return tuple(
-        _coverage(
-            intent,
-            [record for record in snapshot.records if record.request.intent_fingerprint == fingerprint],
-            snapshot,
-            heads,
-        )
-        for fingerprint, intent in snapshot.intents.items()
-    )
-
-
-@dataclass(frozen=True)
-class HypothesisRow:
-    """The latest version of one hypothesis; ``first_entry`` is the entry that posted it."""
-
-    first_entry: str
-    latest_entry: str
-    branch: str
-    statement: str
-    status: HypothesisStatus
-    evidence: tuple[str, ...]
-    updated_at: float
-
-
-def hypothesis_ledger(snapshot: BlackboardSnapshot) -> tuple[HypothesisRow, ...]:
-    """Every hypothesis in the order it was first posted, each at its latest version."""
-
-    rows: dict[str, HypothesisRow] = {}
-    first_of: dict[str, str] = {}
-    for branch, log in snapshot.branch_logs.items():
-        for record in log:
-            entry = record.entry
-            if entry.kind is not BranchLogType.HYPOTHESIS:
-                continue
-            first = first_of.get(entry.supersedes or "", record.entry_id)
-            first_of[record.entry_id] = first
-            rows[first] = HypothesisRow(
-                first_entry=first,
-                latest_entry=record.entry_id,
-                branch=branch,
-                statement=entry.content,
-                status=entry.hypothesis_status or HypothesisStatus.OPEN,
-                evidence=entry.request_ids,
-                updated_at=record.at,
-            )
-    return tuple(rows.values())
-
-
 __all__ = [
-    "DirectionCoverage",
     "FailedTest",
     "FailureTier",
-    "HypothesisRow",
-    "direction_occupancy",
     "failures_at",
-    "hypothesis_ledger",
     "repeated_failures",
 ]

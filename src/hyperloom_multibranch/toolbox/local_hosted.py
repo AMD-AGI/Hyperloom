@@ -48,6 +48,7 @@ from pathlib import Path
 from typing import Final
 
 from hyperloom.agents.framework.sources.github import token_configured
+from hyperloom_common import hf_cache
 from hyperloom.common.confinement import credential_paths
 from hyperloom.common.outside_facts import ROCR_VISIBLE_DEVICES_ENV
 from hyperloom.common.outside_facts.rule_pack import PACK_ENV, rule_pack_identity
@@ -68,7 +69,6 @@ from hyperloom.measure.jit.native.config import BUILD_STORE_ENV, BUILD_TRUST_ENV
 from hyperloom.measure.local_templates import (
     host_hf_env,
     host_prefetch_env,
-    image_env,
     launch_env,
     local_runner_template,
 )
@@ -82,8 +82,8 @@ from hyperloom.sandbox.card_occupancy import (
     CardGuard,
     CardReading,
     card_guard,
-    read_holders,
     read_listed,
+    read_settled_holders,
 )
 from hyperloom.sandbox.gated_pool import GatedPool
 from hyperloom.sandbox.gpu_pool import GpuPool
@@ -124,8 +124,7 @@ from hyperloom_multibranch.toolbox.tools import (
     AsyncTool,
     UpstreamPrSearch,
     knob_tune_tool,
-    roofline_tool,
-    tracelens_tool,
+    trace_tool,
 )
 from hyperloom_multibranch.toolbox.toolbox import AcceptanceSetup, ToolboxTuning
 
@@ -166,8 +165,6 @@ RUNNER_READS: Final = (
     *HOST_TOOL_REPO_ENVS,
 )
 _FILE_URL = "file://"
-_HUB = "hub"
-_HUGGINGFACE = "huggingface"
 #: A Hugging Face hub repository's directory starts so; its snapshots' files, nested ones too, link into its ``blobs``.
 _HUB_REPOS = ("models--", "datasets--", "spaces--")
 _BLOBS = "blobs"
@@ -364,12 +361,10 @@ class LocalOptions:
     each one after a failure that is not the node's (:class:`~.attempts.InfraBackoff`) and ``poll_interval_sec`` how
     often the backend polls a runner for its result. ``tools`` are the asynchronous tools ``start_analysis``
     may reach; ``None``
-    is the local set: TraceLens, the roofline of a profile test's trace (``non-llm`` analysis, no model, and a leased card
-    only to measure a board TraceLens has no arch spec for), the
+    is the local set: the digest of a profile test's trace (no model and no card), the
     upstream PR search (GitHub is asked from this process, never from a sandbox) and ``knob_tune`` where the native builds
     pin a component with a kernel knob compiled for the session's GPU architecture and the pool can spare a card for it
-    without leaving fewer than one test needs (it leases the card from the pool the branches' sandboxes lease from). The orchestrator's own
-    roofline profiles on a host card outside the card leases, so it is not offered.
+    without leaving fewer than one test needs (it leases the card from the pool the branches' sandboxes lease from).
     ``framework_configs`` is the directory of aiter's tuned tables that every test reads private
     copies of, snapshotted below ``session_dir/framework`` as the toolbox is built: the image's when omitted, ``""`` for
     none (the tests then share the tables). ``jit_store`` is the directory of the shared compiled-code cache: the
@@ -411,7 +406,7 @@ class LocalOptions:
     framework_configs: str | None = None
     jit_store: Path | None = None
     card_guard: CardGuard | None = None
-    card_holders: Callable[[Sequence[int]], CardReading] = read_holders
+    card_holders: Callable[[Sequence[int]], CardReading] = read_settled_holders
     card_memory: Callable[[Sequence[int]], CardReading] = read_listed
     long_context: LongContextSetup | None = None
     tests_end_by: float | None = None
@@ -462,18 +457,8 @@ def hub_cache(environ: Mapping[str, str] | None = None) -> Path | None:
     """This host's Hugging Face hub cache, where a model's snapshot links point: ``HF_HUB_CACHE``, else ``hub`` below
     ``HF_HOME``, ``$XDG_CACHE_HOME/huggingface`` or ``~/.cache/huggingface``; ``None`` when that is not a directory.
     Never the login files beside it."""
-    source = os.environ if environ is None else environ
-    if source.get("HF_HUB_CACHE"):
-        hub = Path(source["HF_HUB_CACHE"])
-    elif source.get("HF_HOME"):
-        hub = Path(source["HF_HOME"], _HUB)
-    elif source.get("XDG_CACHE_HOME"):
-        hub = Path(source["XDG_CACHE_HOME"], _HUGGINGFACE, _HUB)
-    elif source.get("HOME"):
-        hub = Path(source["HOME"], ".cache", _HUGGINGFACE, _HUB)
-    else:
-        return None
-    return hub if hub.is_absolute() and hub.is_dir() else None
+    hub = hf_cache.hub_cache(os.environ if environ is None else environ)
+    return hub if hub is not None and hub.is_dir() else None
 
 
 def _named_path(value: str) -> Path | None:
@@ -697,10 +682,10 @@ def _provider(
 def _local_tools(
     leases: BranchLeases, options: LocalOptions, native: NativeBuilds | None, directory: Path
 ) -> Sequence[AsyncTool]:
-    """What ``options`` serves: its own tools, or TraceLens, the roofline, the upstream PR search and, where the native
-    builds pin a component with a kernel knob compiled for their GPU architecture, the knob sweep (its builds laid below
-    ``directory``); the last is served only where a card can be spared for it. The first three read a trace that is already there, or
-    ask GitHub from this process; the roofline leases a card from ``leases`` only to measure a board's arch spec."""
+    """What ``options`` serves: its own tools, or the trace digest, the upstream PR search and, where the native builds
+    pin a component with a kernel knob compiled for their GPU architecture, the knob sweep (its builds laid below
+    ``directory``); the last is served only where a card can be spared for it. The first two read a trace that is
+    already there, or ask GitHub from this process."""
     if options.tools is not None:
         return options.tools
     tuners: list[AsyncTool] = []
@@ -715,7 +700,7 @@ def _local_tools(
             "environment, so it asks GitHub anonymously, which allows this address few requests "
             '(docs/how-to/run-multibranch.md, "Upstream pull-request search")'
         )
-    return (tracelens_tool(), roofline_tool(leases), UpstreamPrSearch(), *tuners)
+    return (trace_tool(), UpstreamPrSearch(), *tuners)
 
 
 def _accepting_local_kinds(acceptance: AcceptanceSetup) -> AcceptanceSetup:
@@ -783,11 +768,10 @@ def build_local_toolbox(
         jit_store=jit_store,
     )
     template = _runner_template(session, options, launch_env())
-    # An agent's lease takes the image's variables of this process alone, not the operator's or the Pod's others.
-    lease_envs = _runner_template(session, options, image_env()).envs
     if jit_root is None:  # a refused store is not read either, whatever the runner environment names
         template = replace(template, envs={name: v for name, v in template.envs.items() if name != JIT_CACHE_ENV})
-        lease_envs = {name: v for name, v in lease_envs.items() if name != JIT_CACHE_ENV}
+    # An agent's lease starts where a test's runner does, so what it tries on its cards runs as the test will measure it.
+    lease_envs = template.envs
     shared_dirs = {**_shared_dirs(jit_root, os.environ), **(native.runner_envs if native else {})}
     acceptance = replace(acceptance, aiter_builds_missing=aiter_builds_missing({**template.envs, **shared_dirs}))
     base_bins = base_bins_env(native, directory / _BASE_BUILDS)
@@ -802,7 +786,7 @@ def build_local_toolbox(
         boot_budget_sec=options.boot_budget_sec,
         workload_kind=acceptance.workload_kind,
     )
-    executor.smoke = merge_smoke_from(os.environ)
+    executor.smoke = merge_smoke_from(os.environ, spec.card)
     toolbox = LocalHostedToolbox(
         session_stores(blackboard, directory, session.run_id, native.driver if native else None),
         executor,

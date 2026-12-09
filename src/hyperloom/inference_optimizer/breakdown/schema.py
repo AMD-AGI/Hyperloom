@@ -460,7 +460,12 @@ class V6BaselineExt(TypedDict, total=False):
 
 
 class V6RooflineExt(TypedDict, total=False):
-    """``timeline[type=roofline].ext`` — one entry per analysis the event owns."""
+    """``timeline[type=roofline].ext`` — one entry per analysis the event owns.
+
+    Sessions recorded by earlier releases may also carry ``analysis.compute_bound_reprofile`` on an action,
+    ``compute_bound_reprofile`` as a run's ``attempt_reason``, and ``instrumentation`` on a profile run; nothing
+    writes them now, and readers ignore them.
+    """
 
     actions: list[dict[str, Any]]
 
@@ -498,9 +503,7 @@ class V6RooflineKernel(TypedDict, total=False):
     Recorded by reading the sidecar the analyzer wrote, at the moment the action
     that produced it settles. The table is not truncated by GPU share, because
     the kernel worth optimizing is often a cheap one running at low efficiency,
-    which is exactly what a top-N-by-cost cut removes.
-
-    ``roofline_source`` says whether a row's bound came from a model or is a placeholder."""
+    which is exactly what a top-N-by-cost cut removes."""
 
     kernel_id: str
     name: str
@@ -509,27 +512,18 @@ class V6RooflineKernel(TypedDict, total=False):
     gpu_pct: float | None
     duration_us: float | None
     call_count: int | None
-    bottleneck: str | None
     bound_type: str | None
     arithmetic_intensity: float | None
     flops_per_byte: float | None
     efficiency_percent: float | None
-    compute_utilization_pct: float | None
-    bandwidth_utilization_pct: float | None
-    roofline_name: str | None
-    roofline_source: str
-    suggestion: str
-    recommended_actions: list[str]
     reusable_native_kernel: bool
 
 
 class V6RooflineKernelTable(TypedDict, total=False):
     """A roofline action's per-kernel table with the provenance of its source."""
 
-    schema_version: str | None
     source: str
     trace_input: str
-    trace_input_type: str
     analysis_md_path: str
     kernel_candidates_path: str
     path: str
@@ -621,7 +615,6 @@ class V6BaselineProgress(TypedDict, total=False):
 
     failure_streak: int
     total_failures: int
-    arg_error_streak: int
 
 
 class V6GeakCandidate(TypedDict, total=False):

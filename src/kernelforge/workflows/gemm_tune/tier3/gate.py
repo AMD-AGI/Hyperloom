@@ -3,29 +3,22 @@
 
 """Decide whether a generated tuner may run.
 
-The gate requires enablement, an uncovered result, sufficient demand, and
-describable keys. It returns reasons so callers can distinguish routing,
+The gate requires an uncovered result, sufficient demand, and describable
+keys. It returns reasons so callers can distinguish routing,
 coverage, and configuration failures.
 """
 
 from __future__ import annotations
 
 import logging
-import os
 from dataclasses import dataclass, field
 from typing import Any
 
-from hyperloom_common.env import env_bool
 
 from .coverage import CoverageGap
 
 log = logging.getLogger(__name__)
 
-# Comma-separated table names to restrict generation to.
-ALLOW_ENV = "FORGE_TIER3_ALLOW"
-# The kill switch.
-DISABLE_ENV = "FORGE_TIER3_DISABLE"
-MIN_MISSES_ENV = "FORGE_TIER3_MIN_MISSES"
 DEFAULT_MIN_MISSES = 25
 
 
@@ -45,27 +38,8 @@ class GateDecision:
         }
 
 
-def _allowed_tables() -> set[str]:
-    raw = os.environ.get(ALLOW_ENV, "").strip()
-    return {t.strip() for t in raw.split(",") if t.strip()}
-
-
-def _disabled() -> bool:
-    return env_bool(DISABLE_ENV)
-
-
 def should_generate(gaps: list[CoverageGap]) -> GateDecision:
     """Pick the one gap worth generating a tuner for, if any."""
-    if _disabled():
-        return GateDecision(False, None, [f"{DISABLE_ENV} is set; generation is off"])
-    allow = _allowed_tables()
-
-    try:
-        floor = int(os.environ.get(MIN_MISSES_ENV, "").strip() or DEFAULT_MIN_MISSES)
-    except ValueError:
-        floor = DEFAULT_MIN_MISSES
-    floor = max(floor, 1)
-
     reasons: list[str] = []
     for gap in sorted(gaps, key=lambda g: -g.miss_count):
         if not gap.warrants_generated_tuner:
@@ -74,11 +48,8 @@ def should_generate(gaps: list[CoverageGap]) -> GateDecision:
                 f"routed to, so the fix is there and not a generated one"
             )
             continue
-        if allow and "*" not in allow and gap.table not in allow:
-            reasons.append(f"{gap.table}: {ALLOW_ENV} is set and does not list it")
-            continue
-        if gap.miss_count < floor:
-            reasons.append(f"{gap.table}: {gap.miss_count} misses is below the floor of {floor}")
+        if gap.miss_count < DEFAULT_MIN_MISSES:
+            reasons.append(f"{gap.table}: {gap.miss_count} misses is below the floor of {DEFAULT_MIN_MISSES}")
             continue
         if not gap.key_schema:
             reasons.append(f"{gap.table}: no key schema to write a tuner against")

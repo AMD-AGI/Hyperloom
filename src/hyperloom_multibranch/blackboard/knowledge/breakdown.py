@@ -56,6 +56,7 @@ from hyperloom.inference_optimizer.session.session_paths import (
     RESOURCES_RELATIVE_PATH,
     SPECIALIST_RECORD_KIND,
 )
+from hyperloom.measure.pins import IMAGE_REF_VAR
 from hyperloom_multibranch.contracts.blackboard.peers import SandboxFacts
 from hyperloom_multibranch.contracts.blackboard.records import SECONDS_PER_HOUR, BlackboardSnapshot, TestRecord
 from hyperloom_multibranch.blackboard.codec import encode
@@ -68,10 +69,11 @@ SCHEMA_VERSION = "multibranch-2"
 EXPORTER_VERSION = "hyperloom-multibranch-breakdown-2"
 FILENAME = "session_breakdown.json"
 #: The environment variables a hosted run's ``metadata.session`` reads, by key; a run Claw did not host leaves them null.
-#: ``image`` is the framework image the CampaignSpec names, which Pulse keys its leaderboard on.
+#: ``image`` is the reference of the framework image the session runs (the active image), which Pulse keys its
+#: leaderboard on.
 SESSION_VARIABLES = {
     "claw_session_id": "CLAW_SESSION_ID",
-    "image": "HYPERLOOM_IMAGE",
+    "image": IMAGE_REF_VAR,
     "node_name": "NODE_NAME",
 }
 #: The :data:`SESSION_VARIABLES` key of the Claw session a hosted run belongs to, which the manifest records too.

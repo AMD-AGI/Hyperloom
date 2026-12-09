@@ -631,9 +631,9 @@ def _evidence_notes(
             "framework source"
         )
     if any((r.get("truncated") or {}).get("host_calls") for r in reports):
-        notes.append("host-call site table hit its cap on at least one rank; raise HYPERLOOM_HOST_PROBE_MAX_SITES")
+        notes.append("host-call site table hit its cap on at least one rank")
     if any((r.get("truncated") or {}).get("framework_calls") for r in reports):
-        notes.append("framework-call table hit its cap on at least one rank; raise HYPERLOOM_HOST_PROBE_MAX_SITES")
+        notes.append("framework-call table hit its cap on at least one rank")
     if timestamped and hot_loop_start is None:
         notes.append(
             "no dominant call site, so the hot loop's start could not be located and "

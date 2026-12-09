@@ -165,6 +165,18 @@ def test_correctness_timeout(tmp_path):
     assert "TIMEOUT" in result["message"]
 
 
+def test_correctness_driver_never_sees_hyperlooms_own_credentials(tmp_path, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-secret")
+    monkeypatch.setenv("HF_TOKEN", "hf-download")
+    drv = _write_driver(
+        tmp_path,
+        "d.py",
+        "import os\nprint(os.environ.get('ANTHROPIC_API_KEY', '-'), os.environ.get('HF_TOKEN', '-'))\nprint('SNR: 1 dB')\n",
+    )
+    result = asyncio.run(run_correctness(drv, snr_threshold=30.0))
+    assert "- hf-download" in result["output"]
+
+
 # ─── bench_wallclock ───
 
 

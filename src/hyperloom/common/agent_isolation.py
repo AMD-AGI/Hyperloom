@@ -52,10 +52,10 @@ from hyperloom.common.env_safety import (
     SPECIALIST_USER_ENV,
     RunAs,
     RunAsError,
-    is_secret_shaped_env_name,
     missing_launch_capabilities,
     resolve_run_as,
 )
+from hyperloom_common.credential_names import is_credential_env_name
 
 __all__ = [
     "ACCOUNT",
@@ -160,7 +160,7 @@ class BwrapIsolation:
             IsolationRefused: ``policy`` names a problem for this bubblewrap's version (nothing was started).
             ValueError: a mark's name is secret-shaped.
         """
-        secret = [name for name in marks if is_secret_shaped_env_name(name)]
+        secret = [name for name in marks if is_credential_env_name(name)]
         if secret:
             raise ValueError(f"marks show in bubblewrap's command line, so never a secret: {', '.join(secret)}")
         child_env = dict(env)

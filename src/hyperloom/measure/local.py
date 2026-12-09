@@ -48,14 +48,11 @@ from hyperloom.common.outside_facts import (
 )
 from hyperloom.common.perf_metric import DATASET_PATH_ENV
 from hyperloom.contracts.measurement import SandboxFacts
+from hyperloom.inference_optimizer.framework_registry import SESSION_FRAMEWORK_ENV
 from hyperloom.measure.boot_watch import BootGuard, boot_limit_sec
 from hyperloom.measure.failures import (
     Disposition,
     decides_test,
-)
-from hyperloom.measure.farm import (
-    FarmError,
-    place_host_copies,
 )
 from hyperloom.measure.framework.copies import PrivateFramework, private_framework
 from hyperloom.measure.framework.rows import RowsOnlyRefused
@@ -79,7 +76,7 @@ from hyperloom.measure.phases import (
     TEARDOWN,
     PhaseRecorder,
 )
-from hyperloom.measure.points import AMBIENT_SHAPE_ENVS, launch_carriers
+from hyperloom.measure.points import launch_carriers
 from hyperloom.measure.profile_traces import PROFILE_DIR, collect_traces, round_has_traces
 from hyperloom.measure.repro import ReproError, find_case, run_case
 from hyperloom.measure import second_tracer
@@ -112,9 +109,6 @@ _TIMEOUT_CLASSES = frozenset({FailedStep.ROUND_TIMEOUT.value})
 _OUTPUT_POLL_SEC = 5.0
 _UTF8 = "utf-8"
 _PROFILE = "profile"
-#: The ``/start_profile`` body of the benchmark client. It reads it from its own process environment, not from the
-#: point's ``envs``; without it the client sends its built-in body, which captures one step per stage.
-_PROFILE_BODY_ENV = "PROFILE_EXTRA_BODY"
 _REPRO = "repro"
 _GRID = "grid"
 #: How long a repro case may run, and the share of what is left of the test's time it may take: a case that hangs must
@@ -212,10 +206,8 @@ def _staged(outcome: TestOutcome, call: TestCall, phases: PhaseRecorder) -> Test
 def _measure(call: TestCall, phases: PhaseRecorder, tracer: _Tracer | None, notes: list[str]) -> Run:
     """Lay out the test's environment, run its rounds and give what they produced; ``tracer`` traces the server of a
     profile, when it can be given the points (a note says why not)."""
-    with (
-        _framework_tables(call) as private,
-        _patched_server(private.call) as call,
-    ):
+    with _framework_tables(call) as private:
+        call = private.call
         with _test_environment(call) as unset_envs:
             call, tracer = _traced(call, tracer, notes)
             run = Run(call, [name for name in unset_envs if name not in private.redirected], phases=phases)
@@ -334,24 +326,6 @@ def _check_sweep_levels(points: Sequence[Path]) -> None:
         raise TestCallRefused(f"every sweep point names its own CONC, got {levels}")
 
 
-@contextlib.contextmanager
-def _patched_server(call: TestCall) -> Iterator[TestCall]:
-    """The call whose profile server imports its framework with TraceLens's patch from this host's copy (a point may
-    have been rendered on another host), refused when a point asks for what only the patch adds and none can be laid."""
-    if call.kind != _PROFILE:
-        yield call
-        return
-    work = Path(tempfile.mkdtemp(prefix="hl-profile-"))
-    try:
-        try:
-            points = place_host_copies(call.points, work)
-        except FarmError as exc:
-            raise TestCallRefused(str(exc)) from exc
-        yield dataclasses.replace(call, points=points)
-    finally:
-        shutil.rmtree(work, ignore_errors=True)
-
-
 # --- the process environment --------------------------------------------------------------------------------------
 
 
@@ -370,8 +344,6 @@ def _test_environment(call: TestCall) -> Iterator[list[str]]:
         settings["INFERENCE_OPTIMIZER_BENCHMARK_SILENCE_TIMEOUT_SEC"] = str(call.silence_timeout_sec)
     if facts is not None and facts.inferencex_path:
         settings["INFERENCEX_PATH"] = facts.inferencex_path
-    if call.kind == _PROFILE and (body := _point(call.points[0]).envs.get(_PROFILE_BODY_ENV)):
-        settings[_PROFILE_BODY_ENV] = str(body)
     settings.update({str(key): str(value) for key, value in call.env_overrides.items()})
     # The boot budget is the backend's own: only the call sets it, and a test without one runs with it removed, so a
     # value the operator or the sheet exported never reaches its rounds.
@@ -380,10 +352,14 @@ def _test_environment(call: TestCall) -> Iterator[list[str]]:
         settings[BOOT_BUDGET_ENV] = str(call.boot_budget_sec)
     # Rendering and the server's context window read the prompt dataset from the process, so it holds the point's: a
     # runner started where another one, or none, is exported measures what the session's points name.
+    first = _point(call.points[0])
     settings.pop(DATASET_PATH_ENV, None)
-    if dataset := _point(call.points[0]).envs.get(DATASET_PATH_ENV):
+    if dataset := first.envs.get(DATASET_PATH_ENV):
         settings[DATASET_PATH_ENV] = str(dataset)
-    cleared = (*AMBIENT_SHAPE_ENVS, BOOT_BUDGET_ENV, DATASET_PATH_ENV)
+    # The rounds read the session's framework from the process; a runner starts from its launch environment, which
+    # names none, so it is the framework the points are rendered for.
+    settings[SESSION_FRAMEWORK_ENV] = first.framework
+    cleared = (BOOT_BUDGET_ENV, DATASET_PATH_ENV)
     saved = {key: os.environ.get(key) for key in (*cleared, *settings)}
     for key in cleared:
         os.environ.pop(key, None)

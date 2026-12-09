@@ -5,14 +5,12 @@
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 import pytest
 
 from hyperloom.orchestrator.tests.mock_backend import MockBackend, ScriptedPlan
 from hyperloom.orchestrator.loop.coordinator import Coordinator
-from hyperloom.inference_optimizer.cli import preflight as cli_preflight
 from hyperloom.inference_optimizer.cli import preflight_env as cli_preflight_env
 from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
 from hyperloom.orchestrator.state.shared_state import SharedState
@@ -29,8 +27,108 @@ def _backends_full() -> dict[str, object]:
     }
 
 
+@pytest.mark.asyncio
+async def test_fresh_session_is_not_resume(session_dir):
+    c = Coordinator(session_dir, backends=_backends_full())
+    try:
+        info = c.writeback.resumed_from
+        assert info == {"is_resume": False, "rebuilt": False}
+    finally:
+        await c.stop()
+
+
+@pytest.mark.asyncio
+async def test_existing_state_json_triggers_resume(session_dir):
+    SharedState(session_id="resumed").save(session_dir)
+    c = Coordinator(session_dir, backends=_backends_full())
+    try:
+        assert c.writeback.resumed_from["is_resume"] is True
+    finally:
+        await c.stop()
+
+
 class TestAClosedSessionIsReopenedOnResume:
     """CLOSE has no way out, so a leg that loads it would tick in it to the end."""
+
+    @pytest.mark.asyncio
+    async def test_a_session_stopped_in_close_starts_the_next_leg_at_the_entrance(
+        self,
+        session_dir,
+    ):
+        SharedState(session_id="closed", phase="CLOSE").save(session_dir)
+
+        coordinator = Coordinator(session_dir, backends=_backends_full())
+        try:
+            assert coordinator.shared_state.phase == "PRELUDE"
+        finally:
+            await coordinator.stop()
+
+    @pytest.mark.asyncio
+    async def test_the_reopening_is_recorded_as_the_transition_it_is(self, session_dir):
+        """A phase the run did not reach by working its way there needs saying so."""
+        SharedState(session_id="closed", phase="CLOSE").save(session_dir)
+
+        coordinator = Coordinator(session_dir, backends=_backends_full())
+        try:
+            latest = coordinator.shared_state.phase_history[-1]
+        finally:
+            await coordinator.stop()
+
+        assert latest["from_phase"] == "CLOSE"
+        assert latest["to_phase"] == "PRELUDE"
+        assert latest["evidence"]["trigger"] == "resumed_from_close"
+
+    @pytest.mark.asyncio
+    async def test_the_earlier_legs_close_sequence_does_not_count_for_this_one(
+        self,
+        session_dir,
+    ):
+        """The flag means \"the sequencer already wrote the breakdown\"."""
+        SharedState(session_id="closed", phase="CLOSE", close_sequence_done=True).save(session_dir)
+
+        coordinator = Coordinator(session_dir, backends=_backends_full())
+        try:
+            assert coordinator.shared_state.close_sequence_done is False
+        finally:
+            await coordinator.stop()
+
+    @pytest.mark.asyncio
+    async def test_a_session_stopped_anywhere_else_resumes_where_it_stopped(self, session_dir):
+        """Only the phase with no exit is reopened; the rest can still make progress."""
+        SharedState(session_id="mid", phase="FRAMEWORK_AGENT").save(session_dir)
+
+        coordinator = Coordinator(session_dir, backends=_backends_full())
+        try:
+            assert coordinator.shared_state.phase == "FRAMEWORK_AGENT"
+            assert coordinator.shared_state.phase_history == []
+        finally:
+            await coordinator.stop()
+
+    @pytest.mark.asyncio
+    async def test_the_reopened_leg_may_actually_measure_the_baseline_it_reopened_for(
+        self,
+        session_dir,
+    ):
+        """Reopening the phase is only half of it; the round has to be admissible."""
+        SharedState(
+            session_id="cold",
+            phase="CLOSE",
+            baseline_tput=1000.0,
+            baseline_measure_round_dropped=True,
+        ).save(session_dir)
+
+        coordinator = Coordinator(session_dir, backends=_backends_full())
+        try:
+            assert coordinator.shared_state.phase == "PRELUDE"
+            coordinator.policy.validate_intent(
+                "orchestration",
+                Intent(
+                    type=IntentType.DELEGATE,
+                    payload={"action_name": "baseline", "params": {}},
+                ),
+            )
+        finally:
+            await coordinator.stop()
 
     @pytest.mark.asyncio
     async def test_the_reopened_pass_is_a_new_macro_cycle_whose_kernel_round_is_still_to_run(self, session_dir):
@@ -56,6 +154,42 @@ class TestAClosedSessionIsReopenedOnResume:
 
 
 @pytest.mark.asyncio
+async def test_existing_events_triggers_resume(session_dir):
+    c1 = Coordinator(session_dir, backends=_backends_full())
+    c1.orch_prompt.set("orchestration", "SYSTEM PROMPT")
+    try:
+        await c1.tick(1)
+    finally:
+        await c1.stop()
+    c2 = Coordinator(session_dir, backends=_backends_full())
+    try:
+        assert c2.writeback.resumed_from["is_resume"] is True
+    finally:
+        await c2.stop()
+
+
+@pytest.mark.asyncio
+async def test_resume_preserves_pruned_families(session_dir):
+    c1 = Coordinator(session_dir, backends=_backends_full())
+    try:
+        await c1.router.handle_intent(
+            "orchestration",
+            Intent(
+                type=IntentType.PRUNE_BRANCH,
+                payload={"family": "deep_kernel", "reason": "x"},
+            ),
+        )
+    finally:
+        await c1.stop()
+
+    c2 = Coordinator(session_dir, backends=_backends_full())
+    try:
+        assert c2.shared_state.is_pruned("deep_kernel")
+    finally:
+        await c2.stop()
+
+
+@pytest.mark.asyncio
 async def test_tick_lazily_runs_replay_on_resume(session_dir):
     """The first tick() triggers replay so resume callers needn't call it manually."""
     c1 = Coordinator(session_dir, backends=_backends_full())
@@ -69,6 +203,62 @@ async def test_tick_lazily_runs_replay_on_resume(session_dir):
         assert c2.writeback.resumed_from["rebuilt"] is True
     finally:
         await c2.stop()
+
+
+class TestN23ResumePerSession:
+    """``--resume-from`` addresses a session inside the N17 per-session layout."""
+
+    @pytest.fixture(autouse=True)
+    def _isolate_env(self, monkeypatch, tmp_path):
+        from hyperloom.inference_optimizer.session import paths as _paths
+
+        monkeypatch.setenv(_paths.ENV_USER_DATA_PATH, str(tmp_path))
+        monkeypatch.delenv(_paths.ENV_CURRENT_SESSION_DIR, raising=False)
+
+    def test_resume_does_not_mutate_user_data_path(self, tmp_path):
+        from hyperloom.inference_optimizer.session import paths as _paths
+
+        sd = _paths.make_session_dir(model_name="Qwen3-32B")
+        import os as _os
+
+        assert _os.environ[_paths.ENV_USER_DATA_PATH] == str(tmp_path)
+        assert _os.environ[_paths.ENV_CURRENT_SESSION_DIR] == str(sd)
+        assert _paths.workspace_root() == tmp_path
+        assert tmp_path in sd.parents
+
+    def test_resume_from_explicit_path_must_be_under_workspace_root(
+        self,
+        tmp_path,
+        monkeypatch,
+    ):
+        from hyperloom.inference_optimizer.session import paths as _paths
+
+        sd = _paths.make_session_dir(model_name="Qwen3-32B")
+        assert tmp_path.resolve() in sd.resolve().parents
+
+        foreign = tmp_path.parent / "stranger_workspace" / "sess"
+        foreign.mkdir(parents=True)
+        try:
+            foreign.resolve().relative_to(tmp_path.resolve())
+            assert False, "foreign path should not be under workspace_root"
+        except ValueError:
+            pass
+
+    @pytest.mark.parametrize(
+        "argv",
+        [
+            ["optimize", "--resume"],
+            # Historical automatic-resume invocations remain unsupported.
+            ["optimize", "--resume", "--resume-from", "/tmp/sess"],
+        ],
+    )
+    def test_no_session_can_be_resumed_without_naming_it(self, argv):
+        """``--resume`` cannot start a run; it exits instead of choosing a session."""
+        from hyperloom.inference_optimizer.cli.parser import _build_parser
+
+        with pytest.raises(SystemExit) as exc:
+            _build_parser().parse_args(argv)
+        assert exc.value.code == 2
 
 
 def _installed_env_file(tmp_path, monkeypatch) -> Path:
@@ -87,10 +277,11 @@ class TestN24KernelAgentEnvHardFail:
     """A missing/empty ``kernel-agent.env.sh`` aborts with sys.exit(2)."""
 
     @pytest.fixture(autouse=True)
-    def _isolate_env(self, monkeypatch):
+    def _isolate_env(self, monkeypatch, process_environ):
         for var in (
             "KERNEL_AGENT_ENV",
             "USER_DATA_PATH",
+            "GEAK_CLAUDE_MODEL",
         ):
             monkeypatch.delenv(var, raising=False)
 
@@ -101,6 +292,15 @@ class TestN24KernelAgentEnvHardFail:
         err = capsys.readouterr().err
         assert "USER_DATA_PATH" in err
         assert "install.sh" in err
+
+    def test_aborts_when_env_file_missing(self, tmp_path, monkeypatch, capsys):
+        env_file = _installed_env_file(tmp_path, monkeypatch)
+        with pytest.raises(SystemExit) as excinfo:
+            cli_preflight_env._load_kernel_agent_env_fallback()
+        assert excinfo.value.code == 2
+        err = capsys.readouterr().err
+        assert "install.sh" in err
+        assert str(env_file) in err
 
     @pytest.mark.parametrize(
         "contents",
@@ -122,67 +322,95 @@ class TestN24KernelAgentEnvHardFail:
         assert "malformed or stale" in err
         assert "install.sh" in err
 
-
-# A stale/placeholder TRACELENS_ROOT is corrected from the installer-written env file; template placeholders are
-# treated as unset.
-class TestTracelensRootEnvCorrection:
-    @pytest.fixture(autouse=True)
-    def _isolate_env(self, monkeypatch):
-        import os
-
-        snapshot = dict(os.environ)
-        for var in (
-            "KERNEL_AGENT_ENV",
-            "USER_DATA_PATH",
-            "TRACELENS_ROOT",
-            "INFERENCEX_PATH",
-        ):
-            monkeypatch.delenv(var, raising=False)
-        try:
-            yield
-        finally:
-            os.environ.clear()
-            os.environ.update(snapshot)
-
-    def _write_env_file(self, tmp_path, monkeypatch, tracelens_dir):
+    def test_sources_vars_on_success(self, tmp_path, monkeypatch, capsys):
         _installed_env_file(tmp_path, monkeypatch).write_text(
-            f"export TRACELENS_ROOT='{tracelens_dir}'\n",
+            "# valid env file\nexport GEAK_CLAUDE_MODEL=file-model\n",
             encoding="utf-8",
         )
-
-    def test_corrects_invalid_inherited_root_from_env_file(self, tmp_path, monkeypatch, capsys):
-        """An inherited TRACELENS_ROOT that points nowhere is corrected from the file."""
-        good = tmp_path / "deps" / "TraceLens"
-        good.mkdir(parents=True)
-        self._write_env_file(tmp_path, monkeypatch, good)
-        monkeypatch.setenv("TRACELENS_ROOT", str(tmp_path / "ghost" / "TraceLens"))
-
-        outcome = cli_preflight_env._load_kernel_agent_env_fallback()
-
+        cli_preflight_env._load_kernel_agent_env_fallback()
         import os as _os
 
-        assert _os.environ["TRACELENS_ROOT"] == str(good)
-        assert outcome["detail"]["corrected_keys"] == ["TRACELENS_ROOT"]
-        assert "TRACELENS_ROOT" in capsys.readouterr().err
+        assert _os.environ["GEAK_CLAUDE_MODEL"] == "file-model"
+        out = capsys.readouterr().out
+        assert "loaded" in out
+        assert "kernel-agent" in out
 
-    def test_placeholder_path_to_your_is_unset(self):
-        assert cli_preflight_env._is_placeholder_tracelens_path("/path/to/your/TraceLens") is True
-        assert cli_preflight_env._is_placeholder_tracelens_path("<your-tracelens>") is True
-        assert cli_preflight_env._is_placeholder_tracelens_path("/tmp/hyperloom/TraceLens") is False
+    def test_env_wins_over_file(self, tmp_path, monkeypatch, capsys):
+        _installed_env_file(tmp_path, monkeypatch).write_text(
+            "export GEAK_CLAUDE_MODEL=file-model\n",
+            encoding="utf-8",
+        )
+        monkeypatch.setenv("GEAK_CLAUDE_MODEL", "shell-model")
+        cli_preflight_env._load_kernel_agent_env_fallback()
+        import os as _os
 
-    def test_check_root_exits_when_an_installer_checkout_is_behind_the_pin(self, tmp_path, monkeypatch):
-        script = (cli_preflight._ASSETS / "install_kernel_tools.sh").read_text(encoding="utf-8")
-        pin = re.search(r'^TRACELENS_REF="([0-9a-f]{40})"$', script, re.M).group(1)
-        pinned = tmp_path / f"TraceLens@{pin}"
-        stale = tmp_path / "TraceLens@0000000"
-        pinned.mkdir()
-        stale.mkdir()
-        monkeypatch.setenv("TRACELENS_ROOT", str(pinned))
-        cli_preflight._check_tracelens_root_exists()
-        monkeypatch.setenv("TRACELENS_ROOT", str(stale))
-        with pytest.raises(SystemExit) as excinfo:
-            cli_preflight._check_tracelens_root_exists()
-        assert excinfo.value.code == 2
+        assert _os.environ["GEAK_CLAUDE_MODEL"] == "shell-model"
+
+    def test_credential_fallback_block_parses_without_warnings(
+        self,
+        tmp_path,
+        monkeypatch,
+        capsys,
+    ):
+        """The installer emits credentials as a conditional block (#1169)."""
+        _installed_env_file(tmp_path, monkeypatch).write_text(
+            'if [ -n "${ANTHROPIC_API_KEY:-}" ]; then\n'
+            "  [ \"${ANTHROPIC_API_KEY}\" = 'ak-install-time' ] || \\\n"
+            "    echo '[kernel-agent] ANTHROPIC_API_KEY differs' >&2\n"
+            "else\n"
+            "  export ANTHROPIC_API_KEY='ak-install-time'\n"
+            "fi\n",
+            encoding="utf-8",
+        )
+        monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+        import os as _os
+
+        try:
+            cli_preflight_env._load_kernel_agent_env_fallback()
+            loaded_key = _os.environ.get("ANTHROPIC_API_KEY")
+        finally:
+            # The loader writes straight into os.environ, which monkeypatch cannot roll back; a leaked credential
+            # reshapes later auth tests.
+            _os.environ.pop("ANTHROPIC_API_KEY", None)
+
+        assert loaded_key == "ak-install-time"
+        assert "unsupported kernel-agent env key" not in capsys.readouterr().err
+
+    def test_explicit_kernel_agent_env_overrides_user_data_path(
+        self,
+        tmp_path,
+        monkeypatch,
+    ):
+        custom = tmp_path / "custom-loc.sh"
+        custom.write_text(
+            "export GEAK_CLAUDE_MODEL=file-model\n",
+            encoding="utf-8",
+        )
+        monkeypatch.setenv("KERNEL_AGENT_ENV", str(custom))
+        monkeypatch.setenv("USER_DATA_PATH", "/nonexistent/should-not-be-used")
+        outcome = cli_preflight_env._load_kernel_agent_env_fallback()
+
+        assert outcome["detail"]["env_file"] == str(custom)
+
+
+@pytest.mark.asyncio
+async def test_resume_preserves_custom_workload_paths(session_dir):
+    """Coordinator reload must not drop the paths a custom resume re-exports."""
+    SharedState(
+        session_id="custom-resume",
+        framework="custom",
+        bypass_scripts_dir="/opt/worldplay/scripts",
+        framework_repo_path="/opt/worldplay/src",
+    ).save(session_dir)
+
+    coordinator = Coordinator(session_dir, backends=_backends_full())
+    try:
+        state = coordinator.shared_state
+        assert state.framework == "custom"
+        assert state.bypass_scripts_dir == "/opt/worldplay/scripts"
+        assert state.framework_repo_path == "/opt/worldplay/src"
+    finally:
+        await coordinator.stop()
 
 
 class TestAnUnsettledCycleEndIsReenteredOnResume:
@@ -220,6 +448,21 @@ class TestAnUnsettledCycleEndIsReenteredOnResume:
             await resumed.phase_cycle_end.resume_unsettled_cycle_end()
             assert entries == ["resume"]
             assert resumed.shared_state.cycle_end_settled_cycle == 1
+            assert resumed.shared_state.phase != "CYCLE_END"
+        finally:
+            await resumed.stop()
+
+    @pytest.mark.asyncio
+    async def test_a_resume_after_the_cycle_settled_does_not_re_enter(self, session_dir):
+        SharedState(
+            session_id="mid", phase="CYCLE_END", baseline_tput=800.0, macro_cycle=1, cycle_end_settled_cycle=1
+        ).save(session_dir)
+
+        resumed = Coordinator(session_dir, backends=_backends_full())
+        try:
+            entries = self._count_entries(resumed)
+            await self._resume(resumed)
+            assert entries == []
             assert resumed.shared_state.phase != "CYCLE_END"
         finally:
             await resumed.stop()

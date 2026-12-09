@@ -44,7 +44,47 @@ def test_reasoning_output_tokens_absent_is_none():
 # ---- normalize_usage ----
 
 
+@pytest.mark.parametrize(
+    "usage",
+    [None, {}, "nope", {"unrelated": 1}],
+    ids=["none", "empty", "not_a_dict", "no_token_keys"],
+)
+def test_normalize_usage_none_and_empty(usage):
+    assert pu.normalize_usage(usage) is None
+
+
+def test_normalize_usage_valid():
+    out = pu.normalize_usage({"input_tokens": 10, "output_tokens": "20", "extra": 1})
+    assert out == {
+        "input_tokens": 10,
+        "output_tokens": 20,
+        "cache_creation_input_tokens": None,
+        "cache_read_input_tokens": None,
+    }
+
+
 # ---- parse_claude_stream_json_turn_usages ----
+
+
+def test_parse_turn_usages_missing(tmp_path):
+    assert pu.parse_claude_stream_json_turn_usages(tmp_path / "no.log") == []
+
+
+def test_parse_turn_usages_one_row_per_response_in_order(tmp_path):
+    log = tmp_path / "p.log"
+    log.write_text(
+        '{"type": "assistant", "message": {"id": "msg_1", "usage": {"input_tokens": 10, "output_tokens": 1}}}\n'
+        "garbled\n"
+        '{"type": "assistant", "message": {"id": "msg_2", "usage": {"input_tokens": 20, "output_tokens": 2}}}\n'
+        '{"type": "result", "usage": {"input_tokens": 30, "output_tokens": 500}}\n',
+        encoding="utf-8",
+    )
+    usages = pu.parse_claude_stream_json_turn_usages(log)
+    assert len(usages) == 2
+    assert usages[0]["input_tokens"] == 10 and usages[1]["input_tokens"] == 20
+    # The start-of-stream placeholders (1, 2) give way to the result row's 500, which lands on the final turn.
+    assert usages[0]["output_tokens"] is None
+    assert usages[1]["output_tokens"] == 500
 
 
 def test_parse_turn_usages_collapses_the_content_blocks_of_one_response(tmp_path):
@@ -84,6 +124,18 @@ def test_parse_turn_usages_prefers_model_usage_over_result_usage(tmp_path):
     assert [u["output_tokens"] for u in usages] == [None, 450]
 
 
+def test_parse_turn_usages_falls_back_to_result_usage_without_model_usage(tmp_path):
+    log = tmp_path / "p.log"
+    log.write_text(
+        '{"type": "assistant", "message": {"id": "msg_1", "usage": {"output_tokens": 1}}}\n'
+        '{"type": "assistant", "message": {"id": "msg_2", "usage": {"output_tokens": 1}}}\n'
+        '{"type": "result", "usage": {"output_tokens": 300}, "modelUsage": {}}\n',
+        encoding="utf-8",
+    )
+    usages = pu.parse_claude_stream_json_turn_usages(log)
+    assert [u["output_tokens"] for u in usages] == [None, 300]
+
+
 def test_parse_turn_usages_defers_to_cumulative_row_without_message_ids(tmp_path):
     """Unidentifiable rows could be duplicates; the caller must use the total."""
     log = tmp_path / "p.log"
@@ -109,6 +161,38 @@ def test_parse_turn_usages_keeps_per_turn_output_that_reconciles(tmp_path):
     assert [u["output_tokens"] for u in usages] == [4, 6]
 
 
+def test_parse_turn_usages_drops_placeholder_output_without_a_result_row(tmp_path):
+    log = tmp_path / "p.log"
+    log.write_text(
+        '{"type": "assistant", "message": {"id": "msg_1", "usage": {"input_tokens": 10, "output_tokens": 1}}}\n'
+        '{"type": "assistant", "message": {"id": "msg_2", "usage": {"input_tokens": 20, "output_tokens": 2}}}\n',
+        encoding="utf-8",
+    )
+    usages = pu.parse_claude_stream_json_turn_usages(log)
+    assert [u["input_tokens"] for u in usages] == [10, 20]
+    assert [u["output_tokens"] for u in usages] == [None, None]
+
+
+def test_parse_turn_usages_defers_to_cumulative_row_when_turns_are_zeroed(tmp_path):
+    """A gateway that zeroes every streamed usage must not book the session at zero tokens."""
+    zeroed = '{"input_tokens": 0, "output_tokens": 0, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}'
+    log = tmp_path / "p.log"
+    log.write_text(
+        f'{{"type": "assistant", "message": {{"id": "msg_1", "usage": {zeroed}}}}}\n'
+        f'{{"type": "assistant", "message": {{"id": "msg_2", "usage": {zeroed}}}}}\n'
+        '{"type": "result", "usage": {"input_tokens": 50632, "cache_read_input_tokens": 291392, '
+        '"cache_creation_input_tokens": 0, "output_tokens": 7542}}\n',
+        encoding="utf-8",
+    )
+    assert pu.parse_claude_stream_json_turn_usages(log) == []
+    assert pu.parse_claude_stream_json_usage(log) == {
+        "input_tokens": 50632,
+        "output_tokens": 7542,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 291392,
+    }
+
+
 def test_parse_turn_usages_none_when_no_per_message_usage(tmp_path):
     log = tmp_path / "p.log"
     log.write_text(
@@ -120,6 +204,10 @@ def test_parse_turn_usages_none_when_no_per_message_usage(tmp_path):
 
 
 # ---- parse_claude_stream_json_tool_calls ----
+
+
+def test_parse_tool_calls_missing(tmp_path):
+    assert pu.parse_claude_stream_json_tool_calls(tmp_path / "no.log") == []
 
 
 def test_parse_tool_calls_extracts_in_order(tmp_path):
@@ -149,7 +237,90 @@ def test_parse_tool_calls_extracts_in_order(tmp_path):
     assert '"q"' in calls[1]["query"]
 
 
+def test_parse_tool_calls_none_when_no_tools(tmp_path):
+    log = tmp_path / "p.log"
+    log.write_text(
+        '{"type": "assistant", "message": {"content": [{"type": "text", "text": "no tools here"}]}}\n',
+        encoding="utf-8",
+    )
+    assert pu.parse_claude_stream_json_tool_calls(log) == []
+
+
+def test_summarize_tool_input_clips_long():
+    out = pu._summarize_tool_input({"query": "a" * 500})
+    assert out.endswith("…")
+    assert len(out) <= 241
+
+
+def test_summarize_tool_input_redacts_bearer_and_assignment():
+    """Shell commands in the intel ledger must not keep credential values."""
+    bearer_header = ": ".join(("Authorization", "Bearer secret-token-value"))
+    bearer = pu._summarize_tool_input({"command": f"{bearer_header} https://x"})
+    assert "secret-token-value" not in bearer
+    assert "[REDACTED]" in bearer
+
+    assigned = pu._summarize_tool_input({"command": "OPENAI_API_KEY=sk-live-abcdef curl https://x"})
+    assert "sk-live-abcdef" not in assigned
+    assert "[REDACTED]" in assigned
+
+    # Quoting the value is the common shell shape, so it must mask too.
+    quoted = pu._summarize_tool_input({"command": 'export MYAPP_PASSWORD="hunter2" && ./run.sh'})
+    assert "hunter2" not in quoted
+    assert "[REDACTED]" in quoted
+
+
+def test_summarize_tool_input_redacts_before_clipping():
+    """A secret near the clip boundary is masked on the full string first."""
+    bearer_header = ": ".join(("Authorization", "Bearer secret-token-value"))
+    cmd = f"{bearer_header} " + ("x" * 300)
+    out = pu._summarize_tool_input({"command": cmd})
+    assert "secret-token-value" not in out
+    assert "[REDACTED]" in out
+    assert out.endswith("…")
+    assert len(out) <= 241
+
+
+def test_summarize_tool_input_redacts_past_clip_inside_scan_window():
+    """A secret past the 240 clip but inside the 4096 scan window is still masked."""
+    cmd = ("x" * 300) + " OPENAI_API_KEY=sk-live-abcdef"
+    out = pu._summarize_tool_input({"command": cmd}, limit=400)
+    assert "sk-live-abcdef" not in out
+    assert "[REDACTED]" in out
+
+
+def test_summarize_tool_input_bounds_scan_on_huge_write_dump():
+    """A megabyte Write input is still a 240-char summary, with leading secrets masked."""
+    out = pu._summarize_tool_input({"content": "OPENAI_API_KEY=sk-live-abcdef " + ("a" * 50_000)})
+    assert "sk-live-abcdef" not in out
+    assert "[REDACTED]" in out
+    assert out.endswith("…")
+    assert len(out) <= 241
+
+
 # ---- parse_claude_stream_json_usage ----
+
+
+def test_parse_claude_usage_missing(tmp_path):
+    assert pu.parse_claude_stream_json_usage(tmp_path / "no.log") is None
+
+
+def test_parse_claude_usage_result_row(tmp_path):
+    log = tmp_path / "p.log"
+    log.write_text(
+        '{"type": "assistant", "usage": {"input_tokens": 1}}\n'
+        "garbled line\n"
+        '{"type": "result", "usage": {"input_tokens": 5, "output_tokens": 9}}\n',
+        encoding="utf-8",
+    )
+    out = pu.parse_claude_stream_json_usage(log)
+    assert out["input_tokens"] == 5
+    assert out["output_tokens"] == 9
+
+
+def test_parse_claude_usage_no_usage(tmp_path):
+    log = tmp_path / "p.log"
+    log.write_text('{"type": "result"}\n', encoding="utf-8")
+    assert pu.parse_claude_stream_json_usage(log) is None
 
 
 # ---- parse_claude_stream_json_response ----
@@ -163,6 +334,26 @@ def test_parse_claude_response_result_wins(tmp_path):
         encoding="utf-8",
     )
     assert pu.parse_claude_stream_json_response(log) == "final answer"
+
+
+def test_parse_claude_response_assistant_fallback(tmp_path):
+    log = tmp_path / "p.log"
+    log.write_text(
+        '{"type": "assistant", "message": {"content": [{"type": "text", "text": "a"}]}}\n'
+        '{"type": "assistant", "message": {"content": [{"type": "text", "text": "b"}]}}\n',
+        encoding="utf-8",
+    )
+    assert pu.parse_claude_stream_json_response(log) == "a\nb"
+
+
+def test_parse_claude_response_missing(tmp_path):
+    assert pu.parse_claude_stream_json_response(tmp_path / "no.log") is None
+
+
+def test_parse_claude_response_no_text(tmp_path):
+    log = tmp_path / "p.log"
+    log.write_text('{"type": "system"}\n', encoding="utf-8")
+    assert pu.parse_claude_stream_json_response(log) is None
 
 
 # ---- parse_codex_jsonl_error ----
@@ -200,6 +391,19 @@ def test_parse_codex_error_reads_official_exec_event_shapes(tmp_path, event, exp
     assert pu.parse_codex_jsonl_error(log) == expected
 
 
+def test_parse_codex_error_is_separate_from_existing_parsers(tmp_path):
+    log = tmp_path / "codex.jsonl"
+    log.write_text(
+        '{"type":"turn.failed","error":{"message":"gateway authentication failed"}}\n',
+        encoding="utf-8",
+    )
+
+    assert pu.parse_codex_jsonl_usage(log) is None
+    assert pu.parse_codex_jsonl_response(log) is None
+    assert pu.parse_codex_jsonl_tool_calls(log) == []
+    assert pu.parse_codex_jsonl_error(log) == "gateway authentication failed"
+
+
 def test_parse_codex_error_prefers_turn_failure_over_later_lower_authority_events(tmp_path):
     log = tmp_path / "codex.jsonl"
     events = [
@@ -216,6 +420,17 @@ def test_parse_codex_error_prefers_turn_failure_over_later_lower_authority_event
     assert pu.parse_codex_jsonl_error(log) == "model access is not permitted"
 
 
+def test_parse_codex_error_uses_last_failure_at_same_authority(tmp_path):
+    log = tmp_path / "codex.jsonl"
+    log.write_text(
+        '{"type":"turn.failed","error":{"message":"first turn failed"}}\n'
+        '{"type":"turn.failed","error":{"message":"second turn failed"}}\n',
+        encoding="utf-8",
+    )
+
+    assert pu.parse_codex_jsonl_error(log) == "second turn failed"
+
+
 def test_parse_codex_error_tolerates_sdk_error_wrapper(tmp_path):
     log = tmp_path / "codex.jsonl"
     log.write_text(
@@ -224,3 +439,48 @@ def test_parse_codex_error_tolerates_sdk_error_wrapper(tmp_path):
     )
 
     assert pu.parse_codex_jsonl_error(log) == "nested gateway timeout"
+
+
+def test_parse_codex_error_skips_malformed_lines_and_ordinary_messages(tmp_path):
+    log = tmp_path / "codex.jsonl"
+    log.write_text(
+        '{"type":"item.completed","item":{"id":"item_1","type":"reasoning","text":"Could be an auth error"}}\n'
+        '{"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":"Error: try another model"}}\n'
+        '{"type":"error","message":"gateway unavailable"}\n'
+        '{"type":"turn.failed","error":\n'
+        "not-json\n",
+        encoding="utf-8",
+    )
+
+    assert pu.parse_codex_jsonl_error(log) == "gateway unavailable"
+
+
+def test_parse_codex_error_returns_none_for_missing_file(tmp_path):
+    assert pu.parse_codex_jsonl_error(tmp_path / "missing.jsonl") is None
+
+
+def test_parse_codex_error_redacts_credentials_and_ignores_request_payload(tmp_path):
+    message_secret = "sk-proj-messageSecret123456"
+    payload_secret = "sk-proj-requestSecret987654"
+    bearer_secret = "gatewayBearerSecret123456"
+    event = {
+        "type": "turn.failed",
+        "error": {
+            "message": (f"Gateway rejected OPENAI_API_KEY={message_secret}; Authorization: Bearer {bearer_secret}"),
+            "request": {
+                "headers": {"Authorization": f"Bearer {payload_secret}"},
+                "config": {"api_key": payload_secret},
+            },
+        },
+    }
+    log = tmp_path / "codex.jsonl"
+    log.write_text(json.dumps(event) + "\n", encoding="utf-8")
+
+    parsed = pu.parse_codex_jsonl_error(log)
+
+    assert parsed is not None
+    assert "[REDACTED]" in parsed
+    assert message_secret not in parsed
+    assert bearer_secret not in parsed
+    assert payload_secret not in parsed
+    assert "request" not in parsed

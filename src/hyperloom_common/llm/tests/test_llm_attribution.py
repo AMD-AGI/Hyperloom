@@ -200,13 +200,14 @@ class TestMergePreservesExistingSetting:
         assert parse_custom_headers(env[_ANTHROPIC], env={})["x-litellm-tags"].endswith("phase=B")
 
 
-class TestOpenAIFallbackIsNotBroken:
-    """resolve_openai_client_config reads Anthropic headers only while the OpenAI variable parses empty; creating it would drop gateway auth."""
+class TestBothSidesCarryAttribution:
+    """Each side sends only its own headers, so each variable carries the tag."""
 
-    def test_openai_variable_is_not_created_when_it_would_end_the_fallback(self) -> None:
+    def test_the_openai_variable_is_created_beside_an_anthropic_one(self) -> None:
         env = {_ANTHROPIC: "Ocp-Apim-Subscription-Key: secret"}
         llm_attribution.inject_env(env, component="geak", source=_env())
-        assert _OPENAI not in env
+        assert "x-litellm-tags" in parse_custom_headers(env[_OPENAI], env={})
+        assert "Ocp-Apim-Subscription-Key" not in parse_custom_headers(env[_OPENAI], env={})
 
     def test_existing_openai_variable_is_still_enriched(self) -> None:
         env = {_ANTHROPIC: "Ocp-Apim-Subscription-Key: secret", _OPENAI: "X-Other: 1"}
@@ -215,7 +216,7 @@ class TestOpenAIFallbackIsNotBroken:
         assert parsed["X-Other"] == "1"
         assert "x-litellm-tags" in parsed
 
-    def test_openai_variable_is_created_when_no_fallback_could_apply(self) -> None:
+    def test_openai_variable_is_created_when_neither_is_set(self) -> None:
         env: dict[str, str] = {}
         llm_attribution.inject_env(env, component="geak", source=_env())
         assert "x-litellm-tags" in parse_custom_headers(env[_OPENAI], env={})
@@ -483,7 +484,9 @@ class TestSdkEnvOverlay:
         monkeypatch.setenv(_CLAW, "claw-abc")
         monkeypatch.setenv(_ANTHROPIC, "Ocp-Apim-Subscription-Key: secret")
         monkeypatch.delenv(_OPENAI, raising=False)
-        assert set(llm_attribution.sdk_env_overlay(component="framework")) == {_ANTHROPIC}
+        assert set(llm_attribution.sdk_env_overlay(component="framework")) == {_ANTHROPIC, _OPENAI}
+        monkeypatch.delenv(_ATTR)
+        assert llm_attribution.sdk_env_overlay(component="framework") == {}
 
 
 class TestConfigurationIsReadFromTheParent:
@@ -504,9 +507,9 @@ class TestConfigurationIsReadFromTheParent:
     def test_a_process_the_specialist_spawns_keeps_the_task(self) -> None:
         child: dict[str, str] = {}
         llm_attribution.inject_env(child, component="specialist", task="t-42", source=_env())
-        llm_attribution.inject_env(child, component="tracelens", source={_ATTR: "litellm"})
+        llm_attribution.inject_env(child, component="geak", source={_ATTR: "litellm"})
         tags = parse_custom_headers(child[_ANTHROPIC], env={})["x-litellm-tags"]
-        assert "component=tracelens" in tags
+        assert "component=geak" in tags
         assert "task=t-42" in tags
 
 

@@ -162,7 +162,7 @@ CLOCK = Clock(now=lambda: 7.0, sleep=_no_wait)
 
 
 class _Shares:
-    """The blackboard's op shares by commit, as the TraceLens results put them there, a commit no analysis left any of
+    """The blackboard's op shares by commit, as the trace digests put them there, a commit no analysis left any of
     its own taking the latest of its recipe (``recipes`` names, for a commit, the commit whose recipe it holds), and the
     records of the tests ``toolbox`` holds."""
 
@@ -355,7 +355,7 @@ class _HeadRecipes:
 
 
 class _AnalysingToolbox(FakeToolbox):
-    """The toolbox module's fake with an analysis route: a TraceLens job that runs until ``finish`` puts its op shares
+    """The toolbox module's fake with an analysis route: a trace job that runs until ``finish`` puts its op shares
     in the blackboard; not a placeholder, the fake has no tool jobs of its own."""
 
     def __init__(self, shares: _Shares, repo: _HeadRecipes | None = None, **options: Any) -> None:
@@ -429,7 +429,7 @@ async def test_a_large_merge_profiles_the_integration_head_and_a_moved_bottlenec
         INTEGRATION_BRANCH,
         "c-merged",
     )
-    assert toolbox.analyses == [(INTEGRATION_BRANCH, "tracelens", {}, request_id)]
+    assert toolbox.analyses == [(INTEGRATION_BRANCH, "trace", {}, request_id)]
     assert toolbox.results[request_id].profile_location
     assert events.profiling and not await events.detect() and "c-merged" not in shares.reads
 
@@ -559,7 +559,7 @@ async def test_a_head_whose_recipe_a_branch_is_profiling_waits_for_that_profile_
     assert not await events.detect()
 
     assert list(toolbox.requests) == [branch_profile]
-    assert toolbox.analyses == [(INTEGRATION_BRANCH, "tracelens", {}, branch_profile)]
+    assert toolbox.analyses == [(INTEGRATION_BRANCH, "trace", {}, branch_profile)]
     [profile] = [row for row in _logged(log) if row["kind"] == "profile"]
     assert (profile["reason"], profile["detail"]["request_id"], profile["detail"]["job_id"]) == (
         PROFILE_EXISTS,

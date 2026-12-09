@@ -5,12 +5,12 @@
 
 from __future__ import annotations
 
-import json
 import os
 from pathlib import Path
 from typing import Any, Mapping
 
 from hyperloom.common import codex_session
+from hyperloom_common.env import env_int
 from hyperloom_common.llm import llm_config
 
 from . import forge_fusion
@@ -58,17 +58,6 @@ def _resolve_fusion_decode_trace(state) -> str:
         reverse=True,
     )
     return str(captures[0]) if captures else ""
-
-
-def _write_fusion_hints(state: Any, workspace: Path) -> str:
-    """Write TraceLens' fusion findings as forge-fuse's advisory ``--fusion-hints``; ``""`` when there are none."""
-    last_trace_analyze = getattr(state, "last_trace_analyze", None)
-    findings = last_trace_analyze.get("fusion_findings") if isinstance(last_trace_analyze, dict) else None
-    if not findings:
-        return ""
-    path = workspace / "fusion_hints.json"
-    path.write_text(json.dumps(findings, indent=2), encoding="utf-8")
-    return str(path)
 
 
 def _active_forge_fusion_env_flags(state: Any) -> dict[str, str]:
@@ -177,8 +166,7 @@ async def run_fusion_handler(payload: dict, *, session_dir: Path) -> HandlerResu
     which returns the fusion contract result. A KEPT fusion carries a source patch + env flags
     and ``requires_e2e_validation`` so the integrate gate confirms the
     end-to-end gain. Reuses the PRELUDE decode trace (no re-profiling); only
-    ``payload['task_id']`` is read, to name the workspace. TraceLens' fusion findings
-    reach discovery as advisory hints; the LLM still chooses the chains.
+    ``payload['task_id']`` is read, to name the workspace.
     """
     from ..state.shared_state import SharedState
 
@@ -204,7 +192,6 @@ async def run_fusion_handler(payload: dict, *, session_dir: Path) -> HandlerResu
 
     workspace = session_dir / "runs" / "fusion" / str(payload.get("task_id") or "kernel_entry_fusion")
     workspace.mkdir(parents=True, exist_ok=True)
-    fusion_hints = _write_fusion_hints(state, workspace)
     result = await forge_fusion.run_forge_fusion(
         {
             "trace_path": trace_path,
@@ -212,11 +199,10 @@ async def run_fusion_handler(payload: dict, *, session_dir: Path) -> HandlerResu
             "framework": framework,
             "output_dir": str(workspace),
             "discover_mode": "llm",
-            "fusion_hints": fusion_hints,
             "agent_backend": agent_backend,
             "llm_model": llm_model,
             "agent_sandbox_mode": agent_sandbox_mode,
-            "max_turns": int(os.environ.get("FORGE_FUSION_MAX_TURNS") or 100),
+            "max_turns": env_int("FORGE_FUSION_MAX_TURNS", 100),
             "gpu": "0",
             "timeout": _forge_fusion_timeout_sec(lane_budget_sec=fusion_lane.budget_sec),
             # How many recipes the lane's share pays for. Omitted when none could be
@@ -234,7 +220,6 @@ async def run_fusion_handler(payload: dict, *, session_dir: Path) -> HandlerResu
         "agent_backend": agent_backend,
         "llm_model": llm_model,
         "agent_sandbox_mode": agent_sandbox_mode,
-        "fusion_hints": fusion_hints,
         "source": "forge_fusion",
         **result,
     }

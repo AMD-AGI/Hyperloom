@@ -100,7 +100,7 @@ harness requests, on the round's `PORT`, which the harness is given.
 
 | Variable | Default | Description |
 |---|---|---|
-| `HYPERLOOM_AGENTIC_BACKEND` | — | `mlperf` selects the separate MLPerf client together with `HYPERLOOM_AGENTX=1`. Otherwise `HYPERLOOM_AGENTX=1` selects native AgentX; an explicit AgentX YAML also selects it. |
+| `HYPERLOOM_AGENTIC_BACKEND` | — | `mlperf` selects the separate MLPerf client together with `HYPERLOOM_AGENTX=1`; `inferencex` or unset does not, and any other value is refused. Otherwise `HYPERLOOM_AGENTX=1` selects native AgentX; an explicit AgentX YAML also selects it. |
 | `MLPERF_ENDPOINTS_DIR` | `/opt/mlperf-endpoints` | Checkout of `mlcommons/endpoints` holding `utility/run_agentic.sh`. Checked at preflight. |
 | `AGENTIC_DATASET_PATH` | — (required) | Path to `agentic_combined_v6.jsonl`. Checked at preflight; its stem is recorded as the corpus. |
 | `MLPERF_TOKENIZER_DIR` | — (required) | Kimi-K3 fast-tokenizer directory the harness counts tokens with. Checked at preflight. |
@@ -138,14 +138,12 @@ workload pins as its launch would, so a rung whose config spells one the reader
 refuses (`HYPERLOOM_AGENTX=maybe`) is recorded as failed with error class
 `benchmark_cap_error` and the sweep carries on with the next rung.
 
-Native AgentX profiling shares TraceLens patch and kernel-shape-tool preparation with
-fixed-sequence profiling. Configure capture steps and delay through
+Native AgentX profiling shares its profiler setup with fixed-sequence profiling. Configure capture steps and delay through
 `benchmark.profiler.torch_profiler` (`num_steps`, `start_seconds`); a missing setting
 becomes one capture of 256 steps, starting 300 seconds after measurement. A profile round
 captures one window, so a YAML whose `num_profiles` is not 1 is refused when the session
-starts. A profile round adds the profiler layer and the shape-tool
-environment to the round's launch, preserving the server's runtime paths, and opens its
+starts. A profile round adds the profiler layer to the round's launch, preserving the server's runtime paths, and opens its
 capture window once the replay reaches measurement. InferenceSuite owns the profiler
-flags and the capture and flush; each window remains a separate TraceLens input.
+flags and the capture and flush; the trace digest reads each window's trace.
 Profile reports are diagnostic only and cannot supply KEEP evidence.
 See [Optimize an AgentX workload](../../how-to/optimize.md#optimize-an-agentx-workload).

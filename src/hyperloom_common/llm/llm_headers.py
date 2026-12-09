@@ -85,13 +85,16 @@ def parse_unexpanded_headers(raw: str | None) -> dict[str, str]:
     return _from_lines(raw) if headers is None else headers
 
 
-def parse_custom_headers(raw: str | None, *, env: Mapping[str, str] | None = None) -> dict[str, str]:
+def parse_custom_headers(
+    raw: str | None, *, env: Mapping[str, str] | None = None, only: Collection[str] | None = None
+) -> dict[str, str]:
     """Parse custom LLM headers: a JSON object, or ``Name: value`` lines.
 
     Args:
         raw: The variable's value, before ``${VAR}`` expansion.
         env: Mapping the ``${VAR}`` references resolve against; the process
             environment when omitted.
+        only: The names a reference may expand; any other is left as written.
 
     Returns:
         Header name to value, both stripped. Empty when *raw* is empty or names
@@ -99,7 +102,7 @@ def parse_custom_headers(raw: str | None, *, env: Mapping[str, str] | None = Non
     """
     if not raw:
         return {}
-    headers = parse_unexpanded_headers(expand_env_refs(raw, env))
+    headers = parse_unexpanded_headers(expand_env_refs(raw, env, only=only))
     for name, value in headers.items():
         # An empty value usually means an unresolved ${VAR}; a blank subscription key still 401s at the gateway, so
         # surface it rather than fail silently.

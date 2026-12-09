@@ -109,8 +109,6 @@ def optimized_arm(state: SharedState) -> Arm | None:
 
 def decline_reason(state: SharedState) -> str | None:
     """Why the session's workload gets no sweep, or ``None`` when it does."""
-    if state.nodes > 1:
-        return "multi_node"
     if is_scriptable(state.framework):
         return "non_serving_workload"
     if native_component(state.framework) is not None:

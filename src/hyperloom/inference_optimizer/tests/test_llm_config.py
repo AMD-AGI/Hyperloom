@@ -18,22 +18,50 @@ import hyperloom
 from hyperloom_common.llm import llm_config
 from hyperloom_common.llm.llm_config import (
     ANTHROPIC_CREDENTIAL_ENV_ORDER,
+    DEFAULT_ANTHROPIC_BASE_URL,
     DEFAULT_ANTHROPIC_VERSION,
     LLMConfigError,
+    achat_completion,
     chat_completion,
     apply_reasoning_effort,
     build_http_timeout,
     claude_sdk_env_options,
     get_anthropic_client,
+    has_anthropic_side,
+    has_openai_side,
+    is_anthropic_only,
+    is_openai_only,
     get_async_anthropic_client,
     get_async_openai_client,
     get_openai_client,
+    DEFAULT_CLAUDE_MODEL,
+    DEFAULT_CODEX_MODEL,
+    DEFAULT_DEEPSEEK_HARNESS_MODEL,
     provider_model_defaults,
+    resolve_forge_llm_model,
     resolve_openai_client_config,
 )
+from hyperloom_common.llm.llm_headers import parse_custom_headers
 
-_LEGACY_KEY = "_".join(("DEEPSEEK", "API", "KEY"))
 _OPENAI_KEY = "_".join(("OPENAI", "API", "KEY"))
+
+
+def test_apply_reasoning_effort_is_noop_without_env():
+    params = {"model": "m", "messages": []}
+    out = apply_reasoning_effort(params, env={})
+    assert "reasoning_effort" not in out
+    assert out is params  # mutates in place
+
+
+@pytest.mark.parametrize(
+    ("env", "expected"),
+    [
+        pytest.param({"HYPERLOOM_REASONING_EFFORT": "MEDIUM"}, "medium", id="hyperloom_env_case_folded"),
+        pytest.param({"HYPERLOOM_REASONING_EFFORT": " XHigh "}, "xhigh", id="top_of_the_ladder_padded"),
+    ],
+)
+def test_apply_reasoning_effort_injects_recognized_value(env, expected):
+    assert apply_reasoning_effort({"model": "m"}, env=env)["reasoning_effort"] == expected
 
 
 def test_apply_reasoning_effort_sends_max_as_the_gateway_level():
@@ -42,10 +70,103 @@ def test_apply_reasoning_effort_sends_max_as_the_gateway_level():
     assert out["reasoning_effort"] == "xhigh"
 
 
+@pytest.mark.parametrize("value", ["turbo", "minimal", "none"])
+def test_apply_reasoning_effort_refuses_an_off_ladder_value(value):
+    """Only the shared levels are levels; anything else is refused by name rather than sent or dropped.
+
+    This gateway accepts ``minimal`` and ``none``, but the Claude CLI does not
+    know either and there is no Claude level below ``low`` to project them
+    onto, so neither is a level of the shared vocabulary.
+    """
+    with pytest.raises(ValueError, match="HYPERLOOM_REASONING_EFFORT"):
+        apply_reasoning_effort({"model": "m"}, env={"HYPERLOOM_REASONING_EFFORT": value})
+
+
+def test_parse_custom_headers_accepts_anthropic_env_format():
+    headers = parse_custom_headers("Ocp-Apim-Subscription-Key: ak-test\nX-Team: hyperloom")
+    assert headers == {
+        "Ocp-Apim-Subscription-Key": "ak-test",
+        "X-Team": "hyperloom",
+    }
+
+
+def test_parse_custom_headers_expands_env_references():
+    headers = parse_custom_headers(
+        "Ocp-Apim-Subscription-Key: ${ANTHROPIC_API_KEY}",
+        env={"ANTHROPIC_API_KEY": "ak-from-env"},
+    )
+    assert headers == {"Ocp-Apim-Subscription-Key": "ak-from-env"}
+
+
+@pytest.mark.parametrize(
+    ("configured", "expected"),
+    [
+        ("https://llm-api.amd.com/Anthropic", "https://llm-api.amd.com/Anthropic"),
+        ("https://api.anthropic.com", "https://api.anthropic.com"),
+        # A LiteLLM proxy publishes its base with the version already on it.
+        ("https://gw.example/llm-proxy/v1", "https://gw.example/llm-proxy"),
+        ("https://gw.example/llm-proxy/v1/", "https://gw.example/llm-proxy"),
+        # The whole endpoint pasted out of a curl command.
+        ("https://gw.example/llm-proxy/v1/messages", "https://gw.example/llm-proxy"),
+    ],
+)
+def test_the_anthropic_base_url_loses_only_the_path_its_clients_append(configured, expected):
+    assert llm_config.normalize_anthropic_base_url(configured) == expected
+    assert llm_config.resolve_anthropic_base_url({"ANTHROPIC_BASE_URL": configured}) == expected
+
+
+def test_an_unset_anthropic_base_url_is_anthropics_own():
+    assert llm_config.resolve_anthropic_base_url({}) == DEFAULT_ANTHROPIC_BASE_URL
+
+
+def test_openai_kwargs_reads_openai_custom_headers():
+    """The OpenAI/Codex client applies OPENAI_CUSTOM_HEADERS verbatim."""
+    kwargs = resolve_openai_client_config(
+        env={
+            "_".join(("OPENAI", "API", "KEY")): "openai-token",
+            "OPENAI_BASE_URL": "https://llm.example.invalid/Unified/v1",
+            "OPENAI_CUSTOM_HEADERS": "Ocp-Apim-Subscription-Key: ak-header",
+        }
+    ).as_kwargs()
+    assert kwargs["default_headers"] == {"Ocp-Apim-Subscription-Key": "ak-header"}
+
+
+def test_openai_kwargs_ignores_anthropic_custom_headers():
+    """The OpenAI/Codex client never reads ANTHROPIC_CUSTOM_HEADERS, and explicit OpenAI-side config wins over the Anthropic host."""
+    kwargs = resolve_openai_client_config(
+        env={
+            "_".join(("OPENAI", "API", "KEY")): "openai-token",
+            "OPENAI_BASE_URL": "https://api.openai.com/v1",
+            "_".join(("ANTHROPIC", "API", "KEY")): "ak-anthropic",
+            "ANTHROPIC_BASE_URL": "https://llm.example.invalid/anthropic",
+            "ANTHROPIC_CUSTOM_HEADERS": "Ocp-Apim-Subscription-Key: ak-header",
+        }
+    ).as_kwargs()
+    assert kwargs["api_key"] == "openai-token"
+    assert kwargs["base_url"] == "https://api.openai.com/v1"
+    # Empty headers are omitted from kwargs entirely.
+    assert "default_headers" not in kwargs
+
+
+# ---- the three deployment shapes ---- Anthropic-only, codex-only (OpenAI-compatible only), and both configured.
+_ANTHROPIC_ONLY_ENV = {
+    "_".join(("ANTHROPIC", "AUTH", "TOKEN")): "gateway-token",
+    "_".join(("ANTHROPIC", "API", "KEY")): "ak-anthropic",
+    "ANTHROPIC_BASE_URL": "https://llm-api.amd.com/Anthropic",
+    # AMD's gateway rejects a call without this, and the setup skill only ever writes it here -- so the shape is not
+    # realistic without it.
+    "ANTHROPIC_CUSTOM_HEADERS": "Ocp-Apim-Subscription-Key: ${ANTHROPIC_API_KEY}",
+}
 _CODEX_ONLY_ENV = {
     "_".join(("OPENAI", "API", "KEY")): "openai-token",
     "OPENAI_BASE_URL": "https://llm-api.amd.com/Unified/v1",
 }
+
+
+def test_an_anthropic_only_deployment_has_no_openai_client():
+    """The OpenAI side reads only its own variables: no Anthropic key, endpoint or header stands in for them."""
+    with pytest.raises(LLMConfigError, match="OPENAI_API_KEY"):
+        resolve_openai_client_config(env=dict(_ANTHROPIC_ONLY_ENV))
 
 
 def test_codex_only_deployment_is_unchanged():
@@ -54,6 +175,76 @@ def test_codex_only_deployment_is_unchanged():
         "api_key": "openai-token",
         "base_url": "https://llm-api.amd.com/Unified/v1",
     }
+
+
+def test_both_configured_reads_only_the_openai_side():
+    kwargs = resolve_openai_client_config(env={**_ANTHROPIC_ONLY_ENV, **_CODEX_ONLY_ENV}).as_kwargs()
+    assert kwargs == {
+        "api_key": "openai-token",
+        "base_url": "https://llm-api.amd.com/Unified/v1",
+    }
+
+
+@pytest.mark.parametrize("blank", ["", "   "])
+def test_a_blank_openai_key_is_no_key(blank):
+    with pytest.raises(LLMConfigError):
+        resolve_openai_client_config(env={**_CODEX_ONLY_ENV, "_".join(("OPENAI", "API", "KEY")): blank})
+
+
+def test_an_openai_key_without_a_base_url_takes_the_sdk_default_endpoint():
+    """The base URL is used exactly as configured, and never derived from the Anthropic side."""
+    key_only = resolve_openai_client_config(
+        env={**_ANTHROPIC_ONLY_ENV, "_".join(("OPENAI", "API", "KEY")): "openai-token"}
+    ).as_kwargs()
+    assert key_only == {"api_key": "openai-token"}
+
+
+_SUBSCRIPTION_HEADER = "Ocp-Apim-Subscription-Key"
+
+
+# ---- credential-shape predicates ----
+def test_shape_predicates_classify_all_three_deployments():
+    """One shape test for backend selection and the kernel_backend."""
+    assert is_anthropic_only(_ANTHROPIC_ONLY_ENV)
+    assert not is_openai_only(_ANTHROPIC_ONLY_ENV)
+
+    assert is_openai_only(_CODEX_ONLY_ENV)
+    assert not is_anthropic_only(_CODEX_ONLY_ENV)
+
+    both = {**_ANTHROPIC_ONLY_ENV, **_CODEX_ONLY_ENV}
+    assert not is_anthropic_only(both)
+    assert not is_openai_only(both)
+
+
+def test_shape_predicates_report_no_side_on_an_empty_env():
+    """Neither shape holds when nothing is configured; both sides read false."""
+    assert not has_anthropic_side({})
+    assert not has_openai_side({})
+    assert not is_anthropic_only({})
+    assert not is_openai_only({})
+
+
+@pytest.mark.parametrize("key", ["ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"])
+def test_any_anthropic_variable_alone_marks_that_side_configured(key):
+    assert has_anthropic_side({key: "value"})
+
+
+@pytest.mark.parametrize("key", ["OPENAI_BASE_URL", "OPENAI_API_KEY"])
+def test_any_openai_variable_alone_marks_that_side_configured(key):
+    assert has_openai_side({key: "value"})
+
+
+def test_openai_agent_credential_requires_a_key_not_a_bare_base_url():
+    assert not llm_config.openai_agent_credentialed({"OPENAI_BASE_URL": "https://gw/v1"})
+    assert llm_config.openai_agent_credentialed({"OPENAI_API_KEY": "sk-test"})
+
+
+def test_a_managed_gateway_drives_the_claude_cli_without_naming_a_key():
+    """It authenticates the CLI, but hands no key to the callers that need one."""
+    env = {"CLAUDE_CODE_USE_BEDROCK": "1"}
+    assert llm_config.anthropic_agent_credentialed(env)
+    assert not llm_config.has_anthropic_credential(env)
+    assert not llm_config.has_anthropic_side(env)
 
 
 @pytest.mark.parametrize(
@@ -90,6 +281,34 @@ def test_preferred_agent_backend_ranks_credentials_then_sdk(
     assert llm_config.preferred_agent_backend(env) == expected
 
 
+def test_openai_custom_headers_are_the_openai_sides_only_headers():
+    """An operator whose gateway needs a subscription header sets it on this side too."""
+    kwargs = resolve_openai_client_config(
+        env={**_ANTHROPIC_ONLY_ENV, **_CODEX_ONLY_ENV, "OPENAI_CUSTOM_HEADERS": f"{_SUBSCRIPTION_HEADER}: openai-sub"}
+    ).as_kwargs()
+    assert kwargs["default_headers"] == {_SUBSCRIPTION_HEADER: "openai-sub"}
+
+
+def test_openai_kwargs_preserves_explicit_openai_config():
+    kwargs = resolve_openai_client_config(
+        env={
+            "_".join(("OPENAI", "API", "KEY")): "openai-token",
+            "OPENAI_BASE_URL": "https://api.openai.com/v1",
+            "_".join(("ANTHROPIC", "API", "KEY")): "ak-anthropic",
+            "ANTHROPIC_BASE_URL": "https://llm.example.invalid/anthropic",
+        }
+    ).as_kwargs()
+    assert kwargs == {
+        "api_key": "openai-token",
+        "base_url": "https://api.openai.com/v1",
+    }
+
+
+def test_openai_kwargs_requires_a_key():
+    with pytest.raises(LLMConfigError):
+        resolve_openai_client_config(env={"ANTHROPIC_BASE_URL": "https://llm.example.invalid/anthropic"}).as_kwargs()
+
+
 def test_provider_model_defaults_supplies_a_model_for_a_known_gateway():
     """A gateway serving only its own models must not get the AMD Claude id."""
     defaults = provider_model_defaults(
@@ -107,24 +326,148 @@ def test_provider_model_defaults_supplies_a_model_for_a_known_gateway():
     }
 
 
-def test_provider_model_defaults_resolves_a_retired_config_too():
-    """The legacy spelling must reach the same model, without preflight."""
-    defaults = provider_model_defaults({_LEGACY_KEY: "sk-ds"})
-    assert defaults["CLAUDE_MODEL"] == "deepseek-v4-pro"
-    assert defaults["CODEX_MODEL"] == "deepseek-v4-pro"
-
-
-def test_claude_sdk_env_options_from_deepseek_key_only():
-    opts = claude_sdk_env_options(
-        model="deepseek-v4-pro",
-        env={"_".join(("DEEPSEEK", "API", "KEY")): "deepseek-token"},
+def test_provider_model_defaults_never_overrides_explicit_models():
+    defaults = provider_model_defaults(
+        {
+            "ANTHROPIC_BASE_URL": "https://api.deepseek.com/anthropic",
+            "OPENAI_BASE_URL": "https://api.deepseek.com/v1",
+            "CLAUDE_MODEL": "my-claude",
+            "CODEX_MODEL": "my-codex",
+        }
     )
-    assert opts["setting_sources"] == []
+    assert "CLAUDE_MODEL" not in defaults
+    assert "CODEX_MODEL" not in defaults
+    # GEAKv4 still follows the Anthropic-side model in effect.
+    assert defaults["GEAK_CLAUDE_MODEL"] == "my-claude"
+
+
+@pytest.mark.parametrize(
+    ("env", "geak_model"),
+    [
+        ({"ANTHROPIC_BASE_URL": "https://api.anthropic.com"}, DEFAULT_CLAUDE_MODEL),
+        ({"OPENAI_BASE_URL": "https://api.openai.com/v1"}, None),
+        (
+            {
+                "ANTHROPIC_BASE_URL": "https://llm.amd.example/Anthropic",
+                "OPENAI_BASE_URL": "https://llm.amd.example/Unified/v1",
+            },
+            DEFAULT_CLAUDE_MODEL,
+        ),
+        ({}, None),
+    ],
+)
+def test_provider_model_defaults_is_silent_for_unknown_gateways(env, geak_model):
+    """Only hosts we know the catalog of get a model; GEAK, which runs on the Anthropic side, gets the Claude model."""
+    assert provider_model_defaults(env) == ({"GEAK_CLAUDE_MODEL": geak_model} if geak_model else {})
+
+
+def test_a_known_gateway_host_names_the_model_when_its_variable_is_unset():
+    assert resolve_forge_llm_model("claude", env={"ANTHROPIC_BASE_URL": "https://api.deepseek.com/anthropic"}) == (
+        "deepseek-v4-pro"
+    )
+    assert resolve_forge_llm_model("codex", env={"OPENAI_BASE_URL": "https://api.deepseek.com/v1"}) == (
+        "deepseek-v4-pro"
+    )
+    assert resolve_forge_llm_model("deepseek", env={"ANTHROPIC_BASE_URL": "https://api.deepseek.com/anthropic"}) == (
+        DEFAULT_DEEPSEEK_HARNESS_MODEL
+    )
+
+
+def test_the_harness_model_comes_from_dsh_model_alone():
+    assert resolve_forge_llm_model("deepseek", env={"DSH_MODEL": "deepseek-v4-pro"}) == "deepseek-v4-pro"
+    assert resolve_forge_llm_model("deepseek", env={}) == DEFAULT_DEEPSEEK_HARNESS_MODEL
+
+
+def test_resolve_forge_llm_model_falls_back_to_orchestration_and_default():
+    assert resolve_forge_llm_model("claude", env={"CLAUDE_MODEL": "claude-orch"}) == "claude-orch"
+    assert resolve_forge_llm_model("codex", env={}) == DEFAULT_CODEX_MODEL
+    assert resolve_forge_llm_model("claude", env={}) == DEFAULT_CLAUDE_MODEL
+    assert (
+        resolve_forge_llm_model(
+            "claude",
+            env={"CLAUDE_MODEL": "claude-orchestration"},
+            explicit="claude-payload",
+        )
+        == "claude-payload"
+    )
+
+
+def test_claude_sdk_env_options_never_synthesizes_api_keys_from_oauth_token():
+    """The subscription token must stay env-passthrough only."""
+    oauth_env = "_".join(("CLAUDE", "CODE", "OAUTH", "TOKEN"))
+    opts = claude_sdk_env_options(env={oauth_env: "sk-ant-oat01-fake"})
     child_env = opts["env"]
-    assert child_env["ANTHROPIC_BASE_URL"] == "https://api.deepseek.com/anthropic"
-    assert child_env["_".join(("ANTHROPIC", "API", "KEY"))] == "deepseek-token"
-    assert child_env["_".join(("ANTHROPIC", "AUTH", "TOKEN"))] == "deepseek-token"
-    assert child_env["ANTHROPIC_MODEL"] == "deepseek-v4-pro"
+    assert child_env[oauth_env] == "sk-ant-oat01-fake"
+    assert "_".join(("ANTHROPIC", "API", "KEY")) not in child_env
+    assert "_".join(("ANTHROPIC", "AUTH", "TOKEN")) not in child_env
+
+
+def test_claude_sdk_env_options_isolates_settings_for_oauth_only_env():
+    """OAuth alone is a gateway signal, so the run still gets an isolated env."""
+    opts = claude_sdk_env_options(env={"_".join(("CLAUDE", "CODE", "OAUTH", "TOKEN")): "sk-ant-oat01-fake"})
+    assert opts["setting_sources"] == []
+
+
+def test_claude_sdk_env_options_forwards_anthropic_custom_headers():
+    """The Claude subprocess forwards ANTHROPIC_CUSTOM_HEADERS verbatim."""
+    opts = claude_sdk_env_options(
+        env={
+            "_".join(("ANTHROPIC", "API", "KEY")): "ak-anthropic",
+            "ANTHROPIC_BASE_URL": "https://llm.example.invalid/anthropic",
+            "ANTHROPIC_CUSTOM_HEADERS": "Ocp-Apim-Subscription-Key: operator-key",
+        }
+    )
+    headers = parse_custom_headers(opts["env"]["ANTHROPIC_CUSTOM_HEADERS"])
+    assert headers["Ocp-Apim-Subscription-Key"] == "operator-key"
+
+
+def test_claude_sdk_env_options_expands_anthropic_custom_header_reference():
+    opts = claude_sdk_env_options(
+        env={
+            "_".join(("ANTHROPIC", "API", "KEY")): "ak-anthropic",
+            "ANTHROPIC_BASE_URL": "https://llm-api.amd.com/anthropic",
+            "ANTHROPIC_CUSTOM_HEADERS": "Ocp-Apim-Subscription-Key: ${ANTHROPIC_API_KEY}",
+        }
+    )
+    headers = parse_custom_headers(opts["env"]["ANTHROPIC_CUSTOM_HEADERS"])
+    assert headers["Ocp-Apim-Subscription-Key"] == "ak-anthropic"
+
+
+def test_claude_sdk_env_options_leaves_a_header_reference_outside_the_allowlist_as_written():
+    opts = claude_sdk_env_options(
+        env={
+            "_".join(("ANTHROPIC", "API", "KEY")): "ak-anthropic",
+            "ANTHROPIC_BASE_URL": "https://llm-api.amd.com/anthropic",
+            "ANTHROPIC_CUSTOM_HEADERS": "X-Token: ${GITHUB_TOKEN}",
+            "GITHUB_TOKEN": "gh-secret",
+        }
+    )
+
+    assert opts["env"]["ANTHROPIC_CUSTOM_HEADERS"] == "X-Token: ${GITHUB_TOKEN}"
+
+
+def test_claude_sdk_env_options_no_header_auto_injection():
+    """A gateway without an explicit ANTHROPIC_CUSTOM_HEADERS gets NO auto-injected subscription header."""
+    opts = claude_sdk_env_options(
+        env={
+            "_".join(("ANTHROPIC", "API", "KEY")): "ak-anthropic",
+            "ANTHROPIC_BASE_URL": "https://llm.example.invalid/anthropic",
+        }
+    )
+    headers = parse_custom_headers(opts["env"].get("ANTHROPIC_CUSTOM_HEADERS"))
+    assert "Ocp-Apim-Subscription-Key" not in headers
+
+
+def test_claude_sdk_env_options_does_not_copy_openai_custom_headers():
+    """OPENAI_CUSTOM_HEADERS is NOT copied onto the Claude (Anthropic) side; the claude path reads only ANTHROPIC_CUSTOM_HEADERS."""
+    opts = claude_sdk_env_options(
+        env={
+            "_".join(("ANTHROPIC", "API", "KEY")): "ak-anthropic",
+            "ANTHROPIC_BASE_URL": "https://llm.example.invalid/anthropic",
+            "OPENAI_CUSTOM_HEADERS": "Ocp-Apim-Subscription-Key: openai-key",
+        }
+    )
+    assert "ANTHROPIC_CUSTOM_HEADERS" not in opts["env"]
 
 
 # ---- client construction (get_openai_client / get_async_openai_client) ----
@@ -153,10 +496,42 @@ def _install_fake_openai_sdk(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "openai", module)
 
 
+def test_get_openai_client_resolves_credentials_and_headers(monkeypatch):
+    _install_fake_openai_sdk(monkeypatch)
+    client = get_openai_client(
+        env={
+            _OPENAI_KEY: "openai-token",
+            "OPENAI_BASE_URL": "https://llm.example.invalid/Unified/v1",
+            "OPENAI_CUSTOM_HEADERS": "Ocp-Apim-Subscription-Key: ak-header",
+        }
+    )
+    assert client.kind == "OpenAI"
+    assert client.kwargs == {
+        "api_key": "openai-token",
+        "base_url": "https://llm.example.invalid/Unified/v1",
+        "default_headers": {"Ocp-Apim-Subscription-Key": "ak-header"},
+    }
+
+
 def test_get_client_omits_timeout_when_unset(monkeypatch):
     """No ``timeout`` kwarg at all, so the SDK applies its own default."""
     _install_fake_openai_sdk(monkeypatch)
     assert "timeout" not in get_async_openai_client(env={_OPENAI_KEY: "tok"}).kwargs
+
+
+def test_get_client_forwards_timeout_verbatim(monkeypatch):
+    _install_fake_openai_sdk(monkeypatch)
+    sentinel = object()
+    client = get_async_openai_client(env={_OPENAI_KEY: "tok"}, timeout=sentinel)
+    assert client.kwargs["timeout"] is sentinel
+
+
+def test_get_client_is_never_cached(monkeypatch):
+    """An AsyncOpenAI's httpx pool binds to one event loop, so sharing is unsafe."""
+    _install_fake_openai_sdk(monkeypatch)
+    env = {_OPENAI_KEY: "tok"}
+    assert get_async_openai_client(env=env) is not get_async_openai_client(env=env)
+    assert get_openai_client(env=env) is not get_openai_client(env=env)
 
 
 def test_get_client_raises_clearly_without_the_openai_sdk(monkeypatch):
@@ -165,6 +540,12 @@ def test_get_client_raises_clearly_without_the_openai_sdk(monkeypatch):
         get_async_openai_client(env={_OPENAI_KEY: "tok"})
     with pytest.raises(LLMConfigError, match="openai SDK not installed"):
         get_openai_client(env={_OPENAI_KEY: "tok"})
+
+
+def test_get_client_requires_some_gateway_key(monkeypatch):
+    _install_fake_openai_sdk(monkeypatch)
+    with pytest.raises(LLMConfigError, match="OPENAI_API_KEY"):
+        get_async_openai_client(env={"OPENAI_BASE_URL": "https://api.openai.com/v1"})
 
 
 # ---- Anthropic client construction ----
@@ -197,11 +578,84 @@ _ANTHROPIC_KEY = "_".join(("ANTHROPIC", "API", "KEY"))
 _ANTHROPIC_TOKEN = "_".join(("ANTHROPIC", "AUTH", "TOKEN"))
 
 
+def test_get_anthropic_client_sets_auth_version_and_base_url(monkeypatch):
+    _install_fake_httpx(monkeypatch)
+    client = get_anthropic_client(
+        env={_ANTHROPIC_KEY: "ak-anthropic", "ANTHROPIC_BASE_URL": "https://llm-api.amd.com/Anthropic/"}
+    )
+    assert client.kind == "Client"
+    # The Anthropic base URL is used as-is; only the OpenAI side derives.
+    assert client.kwargs["base_url"] == "https://llm-api.amd.com/Anthropic"
+    assert client.kwargs["headers"]["x-api-key"] == "ak-anthropic"
+    assert client.kwargs["headers"]["anthropic-version"] == DEFAULT_ANTHROPIC_VERSION
+    assert client.kwargs["headers"]["Content-Type"] == "application/json"
+
+
+def test_get_async_anthropic_client_defaults_the_public_base_url(monkeypatch):
+    _install_fake_httpx(monkeypatch)
+    client = get_async_anthropic_client(env={_ANTHROPIC_KEY: "ak-anthropic"})
+    assert client.kind == "AsyncClient"
+    assert client.kwargs["base_url"] == DEFAULT_ANTHROPIC_BASE_URL
+
+
+def test_get_anthropic_client_falls_back_to_the_auth_token(monkeypatch):
+    _install_fake_httpx(monkeypatch)
+    client = get_anthropic_client(env={_ANTHROPIC_TOKEN: "gateway-token"})
+    assert client.kwargs["headers"]["x-api-key"] == "gateway-token"
+
+
+def test_get_anthropic_client_merges_custom_gateway_headers(monkeypatch):
+    """AMD's gateway requires ANTHROPIC_CUSTOM_HEADERS; dropping them is a regression."""
+    _install_fake_httpx(monkeypatch)
+    client = get_anthropic_client(
+        env={
+            _ANTHROPIC_KEY: "ak-anthropic",
+            "ANTHROPIC_CUSTOM_HEADERS": "Ocp-Apim-Subscription-Key: ${ANTHROPIC_API_KEY}\nX-Team: hyperloom",
+        }
+    )
+    assert client.kwargs["headers"]["Ocp-Apim-Subscription-Key"] == "ak-anthropic"
+    assert client.kwargs["headers"]["X-Team"] == "hyperloom"
+
+
+def test_hyperloom_own_clients_expand_only_the_allowlisted_header_references(monkeypatch):
+    """A header reference to any other variable is sent as written, as children receive it: expanding it would send the
+    gateway a secret such as a GitHub token."""
+    _install_fake_httpx(monkeypatch)
+    env = {
+        _ANTHROPIC_KEY: "ak-anthropic",
+        "GITHUB_TOKEN": "ghp-secret",
+        "ANTHROPIC_CUSTOM_HEADERS": "X-Key: ${ANTHROPIC_API_KEY}\nX-Other: ${GITHUB_TOKEN}",
+        "_".join(("OPENAI", "API", "KEY")): "openai-token",
+        "OPENAI_BASE_URL": "https://llm.example.invalid/v1",
+        "OPENAI_CUSTOM_HEADERS": "X-Key: ${OPENAI_API_KEY}\nX-Other: ${GITHUB_TOKEN}",
+    }
+    anthropic_headers = get_anthropic_client(env=env).kwargs["headers"]
+    openai_headers = resolve_openai_client_config(env=env).default_headers
+    for headers, key in ((anthropic_headers, "ak-anthropic"), (openai_headers, "openai-token")):
+        assert (headers["X-Key"], headers["X-Other"]) == (key, "${GITHUB_TOKEN}")
+
+
+def test_custom_headers_can_override_the_api_version(monkeypatch):
+    """Merged last on purpose: a gateway pinned to another version stays reachable."""
+    _install_fake_httpx(monkeypatch)
+    client = get_anthropic_client(
+        env={_ANTHROPIC_KEY: "ak-anthropic", "ANTHROPIC_CUSTOM_HEADERS": "anthropic-version: 2099-01-01"}
+    )
+    assert client.kwargs["headers"]["anthropic-version"] == "2099-01-01"
+
+
 def test_get_anthropic_client_timeout_plumbing(monkeypatch):
     _install_fake_httpx(monkeypatch)
     assert "timeout" not in get_anthropic_client(env={_ANTHROPIC_KEY: "k"}).kwargs
     sentinel = object()
     assert get_async_anthropic_client(env={_ANTHROPIC_KEY: "k"}, timeout=sentinel).kwargs["timeout"] is sentinel
+
+
+def test_get_anthropic_client_is_never_cached(monkeypatch):
+    _install_fake_httpx(monkeypatch)
+    env = {_ANTHROPIC_KEY: "k"}
+    assert get_anthropic_client(env=env) is not get_anthropic_client(env=env)
+    assert get_async_anthropic_client(env=env) is not get_async_anthropic_client(env=env)
 
 
 def test_get_anthropic_client_requires_a_key(monkeypatch):
@@ -291,6 +745,68 @@ class _FakeAnthropicTransport:
         return self._response
 
 
+class _FakeClosingTransport(_FakeAnthropicTransport):
+    def __enter__(self) -> Any:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        return None
+
+
+class _FakeAsyncClosingTransport(_FakeAnthropicTransport):
+    async def __aenter__(self) -> Any:
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        return None
+
+
+def _record_anthropic_client_timeouts(monkeypatch: pytest.MonkeyPatch) -> list[object]:
+    seen: list[object] = []
+
+    def builder(transport: type[_FakeAnthropicTransport]) -> Any:
+        def build(*, env: Any = None, timeout: object | None = None) -> Any:
+            seen.append(timeout)
+            return transport(_FakeAnthropicResponse(body=_MESSAGE_BODY))
+
+        return build
+
+    monkeypatch.setattr(llm_config, "get_anthropic_client", builder(_FakeClosingTransport))
+    monkeypatch.setattr(llm_config, "get_async_anthropic_client", builder(_FakeAsyncClosingTransport))
+    return seen
+
+
+def test_a_one_shot_http_completion_waits_the_callers_timeout_s(monkeypatch):
+    seen = _record_anthropic_client_timeouts(monkeypatch)
+    llm_config.anthropic_completion(
+        request=llm_config.AnthropicCompletionRequest(model="m", messages=[], max_tokens=16, timeout_s=60.0),
+        env={_ANTHROPIC_KEY: "k"},
+    )
+    assert seen == [60.0]
+
+
+@pytest.mark.asyncio
+async def test_an_async_one_shot_http_completion_waits_the_callers_timeout_s(monkeypatch):
+    seen = _record_anthropic_client_timeouts(monkeypatch)
+    await llm_config.aanthropic_completion(
+        request=llm_config.AnthropicCompletionRequest(model="m", messages=[], max_tokens=16, timeout_s=60.0),
+        env={_ANTHROPIC_KEY: "k"},
+    )
+    assert seen == [60.0]
+
+
+def test_an_explicit_http_timeout_outranks_timeout_s(monkeypatch):
+    seen = _record_anthropic_client_timeouts(monkeypatch)
+    sentinel = object()
+    llm_config.anthropic_completion(
+        request=llm_config.AnthropicCompletionRequest(
+            model="m", messages=[], max_tokens=16, timeout=sentinel, timeout_s=60.0
+        ),
+        env={_ANTHROPIC_KEY: "k"},
+    )
+    assert seen == [sentinel]
+
+
 def test_anthropic_version_is_defined_once_in_llm_config():
     """The header value must live here alone; four modules used to hardcode it."""
     source = Path(llm_config.__file__).read_text(encoding="utf-8")
@@ -342,6 +858,20 @@ _GATEWAY_ENV = {_ANTHROPIC_KEY: "k", "ANTHROPIC_BASE_URL": "https://gw.invalid"}
 _BUDGET_S = 0.05
 
 
+@pytest.mark.parametrize("proxy", [None, "http://proxy.invalid:8080"])
+def test_anthropic_messages_redials_a_connection_that_never_came_up(monkeypatch, proxy):
+    """``httpx`` re-dials only on its unproxied branch, so the re-dial sits here, above the route."""
+    httpx = pytest.importorskip("httpx")
+    _proxy_env(monkeypatch, proxy)
+    dials = _record_dials(monkeypatch, httpx, failures=llm_config.ANTHROPIC_CONNECT_RETRIES)
+    client = get_anthropic_client(env=_GATEWAY_ENV)
+    # The proxied client routes through its env-configured mount; the direct one has none.
+    assert bool(client._mounts) is (proxy is not None)
+    result = llm_config.anthropic_messages(client, model="claude")
+    assert result.text == "hello world"
+    assert len(dials) == llm_config.ANTHROPIC_CONNECT_RETRIES + 1
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("proxy", [None, "http://proxy.invalid:8080"])
 async def test_aanthropic_messages_redials_the_same_way(monkeypatch, proxy):
@@ -353,6 +883,25 @@ async def test_aanthropic_messages_redials_the_same_way(monkeypatch, proxy):
     result = await llm_config.aanthropic_messages(client, model="claude")
     assert result.text == "hello world"
     assert len(dials) == llm_config.ANTHROPIC_CONNECT_RETRIES + 1
+
+
+def test_anthropic_messages_lets_the_last_connect_failure_through(monkeypatch):
+    httpx = pytest.importorskip("httpx")
+    _proxy_env(monkeypatch, None)
+    dials = _record_dials(monkeypatch, httpx, failures=llm_config.ANTHROPIC_CONNECT_RETRIES + 1)
+    with pytest.raises(httpx.ConnectError):
+        llm_config.anthropic_messages(get_anthropic_client(env=_GATEWAY_ENV), model="claude")
+    assert len(dials) == llm_config.ANTHROPIC_CONNECT_RETRIES + 1
+
+
+def test_anthropic_messages_never_redials_a_request_that_was_sent(monkeypatch):
+    """A read timeout may have reached the model; replaying it would bill and run a second completion."""
+    httpx = pytest.importorskip("httpx")
+    _proxy_env(monkeypatch, None)
+    dials = _record_dials(monkeypatch, httpx, failures=1, failure=httpx.ReadTimeout)
+    with pytest.raises(httpx.ReadTimeout):
+        llm_config.anthropic_messages(get_anthropic_client(env=_GATEWAY_ENV), model="claude")
+    assert len(dials) == 1
 
 
 def test_anthropic_messages_stops_redialling_at_its_deadline(monkeypatch):
@@ -382,6 +931,12 @@ def test_anthropic_messages_stops_redialling_at_its_deadline(monkeypatch):
     assert time.monotonic() - started < llm_config._ANTHROPIC_CONNECT_BACKOFF_S
 
 
+# ---- build_http_timeout ----
+def test_build_http_timeout_defaults_write_and_pool_to_read():
+    timeout = build_http_timeout(connect=3.0, read=7.0)
+    assert (timeout.connect, timeout.read, timeout.write, timeout.pool) == (3.0, 7.0, 7.0, 7.0)
+
+
 def test_build_http_timeout_takes_explicit_write_and_pool():
     timeout = build_http_timeout(connect=1.0, read=2.0, write=3.0, pool=4.0)
     assert (timeout.write, timeout.pool) == (3.0, 4.0)
@@ -392,6 +947,53 @@ def test_build_http_timeout_without_httpx_degrades_to_sdk_defaults(monkeypatch, 
     with caplog.at_level(logging.WARNING, logger="hyperloom_common.llm.llm_config"):
         assert build_http_timeout(connect=1.0, read=2.0) is None
     assert "httpx unavailable" in caplog.text
+
+
+# ---- achat_completion ----
+class _StubCompletions:
+    def __init__(self, outcome: Any) -> None:
+        self._outcome = outcome
+        self.calls: list[dict[str, Any]] = []
+
+    async def create(self, **params: Any) -> Any:
+        self.calls.append(params)
+        if isinstance(self._outcome, BaseException):
+            raise self._outcome
+        return self._outcome
+
+
+class _StubClient:
+    def __init__(self, outcome: Any) -> None:
+        self.completions = _StubCompletions(outcome)
+        self.chat = types.SimpleNamespace(completions=self.completions)
+
+
+@pytest.mark.asyncio
+async def test_achat_completion_flattens_choice_and_keeps_usage_verbatim():
+    usage = types.SimpleNamespace(prompt_tokens=11, completion_tokens=7)
+    choice = types.SimpleNamespace(message=types.SimpleNamespace(content="hello"), finish_reason="stop")
+    client = _StubClient(types.SimpleNamespace(choices=[choice], usage=usage))
+    result = await achat_completion(client, model="m", messages=[])
+    assert (result.text, result.finish_reason) == ("hello", "stop")
+    assert result.usage is usage
+    assert client.completions.calls == [{"model": "m", "messages": []}]
+
+
+@pytest.mark.asyncio
+async def test_achat_completion_tolerates_missing_content_finish_and_usage():
+    choice = types.SimpleNamespace(message=types.SimpleNamespace(content=None))
+    client = _StubClient(types.SimpleNamespace(choices=[choice]))
+    result = await achat_completion(client, model="m")
+    assert result.text == ""
+    assert result.finish_reason is None
+    assert result.usage is None
+
+
+@pytest.mark.asyncio
+async def test_achat_completion_propagates_transport_errors():
+    """A dead gateway must reach the caller that tags it with role context."""
+    with pytest.raises(RuntimeError, match="gateway down"):
+        await achat_completion(_StubClient(RuntimeError("gateway down")), model="m")
 
 
 # ---- chat_completion ----
@@ -421,6 +1023,29 @@ def test_chat_completion_flattens_choice_and_keeps_usage_verbatim():
     assert (result.text, result.finish_reason) == ("hello", "stop")
     assert result.usage is usage
     assert client.completions.calls == [{"model": "m", "messages": []}]
+
+
+def test_chat_completion_tolerates_missing_content_finish_and_usage():
+    choice = types.SimpleNamespace(message=types.SimpleNamespace(content=None))
+    client = _SyncStubClient(types.SimpleNamespace(choices=[choice]))
+    result = chat_completion(client, model="m")
+    assert result.text == ""
+    assert result.finish_reason is None
+    assert result.usage is None
+
+
+def test_chat_completion_propagates_transport_errors():
+    """A dead gateway must reach the caller that tags it with role context."""
+    with pytest.raises(RuntimeError, match="gateway down"):
+        chat_completion(_SyncStubClient(RuntimeError("gateway down")), model="m")
+
+
+def test_chat_completion_does_not_request_a_stream():
+    """The non-streaming entry point must not turn into a streamed request."""
+    choice = types.SimpleNamespace(message=types.SimpleNamespace(content="x"))
+    client = _SyncStubClient(types.SimpleNamespace(choices=[choice]))
+    chat_completion(client, model="m", messages=[])
+    assert "stream" not in client.completions.calls[0]
 
 
 # ---- client-ownership guard ----
@@ -562,6 +1187,17 @@ def test_anthropic_transport_ready_is_false_without_a_credential():
     assert llm_config.anthropic_transport_ready({}) is False
 
 
+def test_anthropic_transport_ready_skips_the_sdk_probe_on_the_http_transport(monkeypatch):
+    """An API key needs no Claude CLI, so an absent SDK must not disable it."""
+    from hyperloom_common.llm import claude_oneshot
+
+    def _missing() -> None:
+        raise RuntimeError("claude_agent_sdk not installed")
+
+    monkeypatch.setattr(claude_oneshot, "ensure_available", _missing)
+    assert llm_config.anthropic_transport_ready({_ANTHROPIC_KEY: "sk-ant-key"}) is True
+
+
 def test_ensure_available_rejects_a_missing_cli_binary(monkeypatch):
     """The SDK only spawns `claude`; an importable package with no reachable binary still cannot serve a call, and failing here beats failing at the first call."""
     from hyperloom_common.llm import claude_oneshot
@@ -597,6 +1233,22 @@ def test_ensure_available_accepts_either_bundled_binary_name(monkeypatch, tmp_pa
 
     claude_oneshot.ensure_available()
     assert claude_oneshot._locate_cli(fake_sdk) == str(bundled / binary_name)
+
+
+def test_ensure_available_ignores_non_binary_bundled_entries(monkeypatch, tmp_path):
+    """A bundle carrying only its .gitignore is not a usable transport."""
+    from hyperloom_common.llm import claude_oneshot
+
+    bundled = tmp_path / "_bundled"
+    bundled.mkdir()
+    (bundled / ".gitignore").write_text("*\n", encoding="utf-8")
+    monkeypatch.setattr(
+        claude_oneshot, "_load_sdk", lambda: types.SimpleNamespace(__file__=str(tmp_path / "__init__.py"))
+    )
+    monkeypatch.setattr(claude_oneshot.shutil, "which", lambda _name: None)
+
+    with pytest.raises(RuntimeError, match="claude CLI is not available"):
+        claude_oneshot.ensure_available()
 
 
 @pytest.mark.parametrize(
@@ -637,6 +1289,20 @@ def test_anthropic_completion_posts_to_the_messages_api_when_a_key_is_configured
     assert client.closed, "the HTTP client must be closed once the completion returns"
 
 
+def test_anthropic_completion_omits_an_absent_system_prompt(monkeypatch):
+    client = _ClosingAnthropicTransport(_FakeAnthropicResponse(body=_MESSAGE_BODY))
+    monkeypatch.setattr(llm_config, "get_anthropic_client", lambda **_kw: client)
+
+    llm_config.anthropic_completion(
+        request=llm_config.AnthropicCompletionRequest(
+            model="claude-opus-5", messages=[{"role": "user", "content": "hi"}], max_tokens=8
+        ),
+        env={_ANTHROPIC_KEY: "sk-ant-key"},
+    )
+
+    assert "system" not in client.calls[0]["json"]
+
+
 def test_anthropic_completion_drives_the_claude_cli_for_a_subscription_token(monkeypatch, fake_one_shot):
     def _refuse(**_kw: Any) -> Any:
         raise AssertionError("a subscription token must not reach the Messages API")
@@ -666,6 +1332,44 @@ def test_anthropic_completion_drives_the_claude_cli_for_a_subscription_token(mon
     }
 
 
+def test_anthropic_completion_hands_the_cli_the_caller_env(fake_one_shot):
+    """The CLI resolves its own credential from the environment it is given, so an explicit mapping must reach it instead of being dropped for the ambient one — otherwise a caller that resolved credentials from provider-specific variables silently authenticates as something else."""
+    caller_env = {_OAUTH_ENV: _OAUTH_VALUE, "ANTHROPIC_BASE_URL": "https://gw.example"}
+
+    llm_config.anthropic_completion(
+        request=llm_config.AnthropicCompletionRequest(
+            model="claude-opus-5", messages=[{"role": "user", "content": "hi"}], max_tokens=8
+        ),
+        env=caller_env,
+    )
+
+    assert fake_one_shot.instances[0].env == caller_env
+
+
+@pytest.mark.asyncio
+async def test_aanthropic_completion_hands_the_cli_the_caller_env(fake_one_shot):
+    caller_env = {_OAUTH_ENV: _OAUTH_VALUE}
+
+    await llm_config.aanthropic_completion(
+        request=llm_config.AnthropicCompletionRequest(
+            model="claude-opus-5", messages=[{"role": "user", "content": "hi"}], max_tokens=8
+        ),
+        env=caller_env,
+    )
+
+    assert fake_one_shot.instances[0].env == caller_env
+
+
+def test_anthropic_completion_keeps_the_cli_default_budget_when_unset(fake_one_shot):
+    llm_config.anthropic_completion(
+        request=llm_config.AnthropicCompletionRequest(
+            model="claude-opus-5", messages=[{"role": "user", "content": "hi"}], max_tokens=8
+        ),
+        env={_OAUTH_ENV: _OAUTH_VALUE},
+    )
+    assert fake_one_shot.instances[0].timeout_s == 60.0
+
+
 def test_anthropic_completion_raises_when_no_credential_is_configured():
     with pytest.raises(LLMConfigError) as excinfo:
         llm_config.anthropic_completion(
@@ -677,6 +1381,23 @@ def test_anthropic_completion_raises_when_no_credential_is_configured():
     message = str(excinfo.value)
     for name in ANTHROPIC_CREDENTIAL_ENV_ORDER:
         assert name in message, f"the error must name every credential form: {name}"
+
+
+@pytest.mark.asyncio
+async def test_aanthropic_completion_posts_to_the_messages_api_and_closes(monkeypatch):
+    client = _ClosingAsyncAnthropicTransport(_FakeAnthropicResponse(body=_MESSAGE_BODY))
+    monkeypatch.setattr(llm_config, "get_async_anthropic_client", lambda **_kw: client)
+
+    result = await llm_config.aanthropic_completion(
+        request=llm_config.AnthropicCompletionRequest(
+            model="claude-opus-5", messages=[{"role": "user", "content": "hi"}], max_tokens=64
+        ),
+        env={_ANTHROPIC_KEY: "sk-ant-key"},
+    )
+
+    assert result.text == "hello world"
+    assert client.calls[0]["path"] == "/v1/messages"
+    assert client.closed
 
 
 @pytest.mark.asyncio
@@ -706,6 +1427,20 @@ async def test_aanthropic_completion_raises_when_no_credential_is_configured():
             ),
             env={},
         )
+
+
+def test_anthropic_completion_reads_the_ambient_environment_by_default(monkeypatch, fake_one_shot):
+    for name in ANTHROPIC_CREDENTIAL_ENV_ORDER:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv(_OAUTH_ENV, _OAUTH_VALUE)
+
+    result = llm_config.anthropic_completion(
+        request=llm_config.AnthropicCompletionRequest(
+            model="claude-opus-5", messages=[{"role": "user", "content": "hi"}], max_tokens=8
+        )
+    )
+
+    assert result.text == "cli reply"
 
 
 def test_claude_sdk_env_options_disables_advisor_tool_by_default():

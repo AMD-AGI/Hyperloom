@@ -117,13 +117,12 @@ PRELUDE establishes the session baseline:
    invocation needed to reproduce it.
 3. `roofline` or `profile` captures the first performance analysis.
    `roofline` is the preferred composite path when enabled; it wraps
-   profiling, trace analysis, and `analysis.md` snapshot publication.
+   profiling, trace analysis, and snapshot publication.
 
-The `roofline` executor makes no LLM call of its own. It runs the profile and
-the TraceLens analysis, and stores TraceLens's report (`analysis.md`, or
-`analysis.json` when the session analyses traces without an LLM) verbatim with
-the snapshot. Orchestration's prompt carries a digest of the snapshot
-(`profiler_digest`) and names the report's file on its `analysis_md=` line.
+The `roofline` executor makes no LLM call. It runs the profile and the trace
+digest, and records the digest's `digest.md` with the snapshot. Orchestration's
+prompt carries a summary of the snapshot (`profiler_digest`) and names
+`digest.md` on its `analysis_md=` line.
 
 `model_class` is supplied by the launcher or derived once from model
 metadata at boot. There is no separate live `classify` action.
@@ -131,10 +130,10 @@ metadata at boot. There is no separate live `classify` action.
 ## ENABLEMENT
 
 ENABLEMENT is entered when a baseline fails and enablement is admitted
-(`--enablement` is not `off` and the run is not multi-node). It is skipped
-entirely on runs where the baseline boots on the first attempt. A baseline the
-harness refused to launch because the host lacked the idle GPUs it needs never
-enters it: no server started, so the run stops on the first refusal with
+(`--enablement` is not `off`). It is skipped entirely on runs where the
+baseline boots on the first attempt. A baseline the harness refused to launch
+because the host lacked the idle GPUs it needs never enters it: no server
+started, so the run stops on the first refusal with
 `stop_reason='host_gpus_unavailable'`.
 
 Admission is controlled by `--enablement {off,launch,eval,all}`,
@@ -307,8 +306,7 @@ launch; `--gpu-power-cap-w`, `--gpu-perf-level` and `--gpu-sclk-max-mhz` then
 assert them, the way `--compute-partition-mode` asserts a partition mode: the
 session refuses to start (and to resume) if a card it uses is at a different
 value. The observed cap, perf level and sclk limit are recorded in the platform
-fingerprint whether or not they are asserted. None can be checked on a
-multi-node session, so asserting one there refuses. The sclk limit is read from
+fingerprint whether or not they are asserted. The sclk limit is read from
 `amd-smi metric --clock`, where a limit set with `-L` shows; it is a ceiling,
 not a locked clock, so under load a card may run below it. The limit is only
 ever asserted: `--apply-gpu-power-settings` sets the cap and perf level, not the
@@ -338,8 +336,7 @@ card, as everywhere else, even if its tensor parallelism uses fewer.
 `--allow-shared-npm-node` measures anyway and records the cards left out as a
 list of amd-smi indices under `shared_npm_node` (`null` when the mask's cards
 cannot be named). Like `--apply-gpu-power-settings`, the permission is not kept:
-pass it again on resume. A node with NPM disabled, or without it, and a
-multi-node session are not checked.
+pass it again on resume. A node with NPM disabled, or without it, is not checked.
 
 ### Applying the power settings (opt-in)
 
@@ -367,7 +364,6 @@ refuses, with nothing left changed:
   change the sibling partitions, which other sessions may use;
 - when the declared cap is not a whole number of watts, which `amd-smi set`
   does not take;
-- on multi-node;
 - on a masked card `amd-smi` does not report, or whose current value cannot be
   read, since nothing could restore it;
 - on a card that already holds more than 2 GB of VRAM before the session
@@ -450,8 +446,7 @@ The session refuses to start (exit 2) if a listed GPU is not one it can use
 (its visible-device mask, or every card `amd-smi` reports when there is no
 mask), or if the per-GPU limits add up to more than `--max-power-w`. Either
 budget is refused, at launch and on resume, when no round could be measured: on
-a multi-node session (the sampler reads only its own host's cards), on a
-scriptable framework (`xdit`, `custom`: the sampler follows a server's measured
+a scriptable framework (`xdit`, `custom`: the sampler follows a server's measured
 phase, and a scriptable round runs no server), with
 `HYPERLOOM_GPU_POWER_SAMPLING=0`, or without `amd-smi` on `PATH`. Resuming with
 different values is refused.

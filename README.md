@@ -7,9 +7,9 @@
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://github.com/AMD-AGI/Hyperloom/blob/main/pyproject.toml)
 
 **ROCm™ Hyperloom** is a multi-agent harness that autonomously optimizes inference
-on AMD Instinct™ GPUs. It profiles each workload, searches framework and kernel
-optimizations, validates every candidate end to end, and carries proven results
-into a recipe knowledge base — without per-model human tuning.
+on AMD Instinct™ and AMD Radeon™ GPUs. It profiles each workload, searches framework
+and kernel optimizations, validates every candidate end to end, and carries proven
+results into a recipe knowledge base — without per-model human tuning.
 
 It supports text generation, image generation, and custom pipelines on vLLM,
 SGLang, and xDiT.
@@ -112,10 +112,10 @@ version, precision) so a close match can warm-start the next run. Past failures
 are evidence in prompt context, not hard disqualifiers; what *enters* the KB is
 strict, because a bad entry outlives the run that created it.
 
-Profiling and bottleneck analysis are backed by
-[TraceLens](https://github.com/AMD-AGI/TraceLens), with traces collected by the
-profile rounds of [InferenceSuite](docs/reference/inference-suite.md), the in-tree
-package that runs every benchmark round. Long-horizon search and
+Profiling and bottleneck analysis are Hyperloom's own trace digest, over traces
+collected by the profile rounds of
+[InferenceSuite](docs/reference/inference-suite.md), the in-tree package that
+runs every benchmark round. Long-horizon search and
 the knowledge base are described further in
 [Arbor](https://arxiv.org/abs/2606.12563).
 
@@ -124,7 +124,7 @@ the knowledge base are described further in
 | Feature | Options |
 |------|-------|
 | Workload | Text generation, image generation, and custom / scriptable pipelines |
-| Platform | MI300X, MI325X, MI355X validated; any AMD GPU `amd-smi` describes runs (see [compatibility](docs/compatibility.rst)) |
+| Platform | Instinct MI300X, MI325X, MI355X validated; Radeon AI PRO R9700, Radeon AI PRO R9600D and Radeon PRO W7900D with the frameworks the [compatibility matrix](docs/compatibility.rst) lists for each; any other AMD GPU `amd-smi` describes runs untested |
 | Framework | SGLang, vLLM, xDiT |
 | Kernel language | HIP, Triton, FlyDSL |
 | Kernel backends | GEAK, KernelForge |

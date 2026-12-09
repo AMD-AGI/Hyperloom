@@ -85,7 +85,7 @@ _TOO_DEEP = f"spec.config.yaml: nests more than {_MAX_YAML_DEPTH} levels deep"
 #: ``NCCL_MIN_NCHANNELS`` changes how every RCCL collective is split, so a sandbox without the Pod's value measures
 #: under other conditions than the local run. The interface-selection variables (``NCCL_SOCKET_IFNAME``,
 #: ``NCCL_IB_HCA``, ``NCCL_IB_GID_INDEX``, ``GLOO_SOCKET_IFNAME``) are not listed: on one node they do not touch the
-#: data path, and a sheet without them would delete them where a multi-node job needs them.
+#: data path, and omitting them from this allow-list keeps a sheet from clearing host-chosen interface selection.
 PLATFORM_ENV_NAMES = (
     "HSA_ENABLE_SDMA",
     "NCCL_CHECKS_DISABLE",

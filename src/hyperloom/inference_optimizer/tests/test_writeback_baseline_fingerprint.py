@@ -34,17 +34,13 @@ def test_parse_baseline_workload_extra_full(tmp_path):
     assert out["enable_torch_compile"] is True
 
 
-def test_parse_baseline_workload_extra_torch_compile_env(tmp_path):
+def test_parse_baseline_workload_extra_chunked_prefill_and_seqs(tmp_path):
     yaml_path = tmp_path / "base.yaml"
     yaml_path.write_text(
-        "benchmark:\n"
-        "  envs:\n"
-        "    ENABLE_TORCH_COMPILE: 'true'\n"
-        "    EXTRA_SGLANG_ARGS: '--disable-chunked-prefill --max-num-seqs 32'\n",
+        "benchmark:\n  envs:\n    EXTRA_SGLANG_ARGS: '--disable-chunked-prefill --max-num-seqs 32'\n",
         encoding="utf-8",
     )
     out = _parse_baseline_workload_extra(str(yaml_path))
-    assert out["enable_torch_compile"] is True
     assert out["chunked_prefill_enabled"] is False
     assert out["max_num_seqs"] == 32
 

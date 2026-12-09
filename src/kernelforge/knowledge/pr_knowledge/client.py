@@ -5,7 +5,6 @@ from __future__ import annotations
 import http.client
 import json
 import logging
-import os
 import time
 import urllib.error
 import urllib.parse
@@ -14,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from typing import Any
 
-from hyperloom_common.pr_monitor_urls import pr_monitor_base_url, pr_monitor_enabled
+from hyperloom_common.pr_monitor_urls import pr_monitor_base_url
 
 log = logging.getLogger(__name__)
 
@@ -66,8 +65,6 @@ class FetchOutcome:
 
 def normalize_base_url(raw: str = "") -> str:
     """Return the service root without a trailing ``/v1``."""
-    if not pr_monitor_enabled():
-        return ""
     base = (raw or pr_monitor_base_url()).strip()
     base = base.rstrip("/")
     if base.endswith("/v1"):
@@ -103,10 +100,10 @@ class PRMonitorClient:
         timeout_sec: float = 0.0,
         budget_sec: float = 0.0,
     ) -> None:
-        """Configure endpoint and budgets, using ``PR_KB_*`` env defaults."""
+        """Configure endpoint and budgets; zero means 10 s per request and 30 s overall."""
         self._base = normalize_base_url(base_url)
-        self._timeout = timeout_sec or float(os.environ.get("PR_KB_TIMEOUT_SEC", "10") or 10)
-        self._budget = budget_sec or float(os.environ.get("PR_KB_BUDGET_SEC", "30") or 30)
+        self._timeout = timeout_sec or 10.0
+        self._budget = budget_sec or 30.0
 
     @property
     def base_url(self) -> str:
@@ -116,8 +113,6 @@ class PRMonitorClient:
     def _url(self, path: str, params: dict[str, Any] | None = None) -> str:
         """Build one absolute ``/v1`` URL, dropping parameters left as None."""
         if not self._base:
-            if not pr_monitor_enabled():
-                raise PRMonitorError("PR Monitor is disabled by runtime preflight")
             raise PRMonitorError("KB_STORE_URL is required when PR Monitor knowledge is enabled")
         url = f"{self._base}/v1{path}"
         if params:

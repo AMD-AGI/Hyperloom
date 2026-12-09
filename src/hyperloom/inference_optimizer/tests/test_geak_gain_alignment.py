@@ -11,12 +11,15 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from hyperloom.inference_optimizer.breakdown.recorder.assembler import event_parts
+from hyperloom.inference_optimizer.breakdown.recorder.sections import STACK_EVENT_SECTIONS
 from hyperloom.orchestrator.loop.coordinator import Coordinator
 from hyperloom.orchestrator.kernel.geak_config import (
     _geak_result_has_artifact,
     _geak_rebench_confirms,
     _normalize_geak_overlay_dir,
 )
+from hyperloom.inference_optimizer.session.session_binding import session_scope
 from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom.orchestrator.state.task_registry import Task
 
@@ -63,6 +66,12 @@ def test_normalize_geak_overlay_dir_picks_overlay_subdir(tmp_path: Path) -> None
     final = tmp_path / "final"
     (final / "overlay").mkdir(parents=True)
     assert _normalize_geak_overlay_dir(str(final)) == str(final / "overlay")
+
+
+def test_normalize_geak_overlay_dir_keeps_real_overlay(tmp_path: Path) -> None:
+    overlay = tmp_path / "final" / "overlay"
+    overlay.mkdir(parents=True)
+    assert _normalize_geak_overlay_dir(str(overlay)) == str(overlay)
 
 
 # ── Shared Coordinator fixture ───────────────────────────────────────────────
@@ -240,7 +249,196 @@ def _revalidate_task(*, expected_hash: str, recipe_generation: int | None = None
     )
 
 
+@pytest.mark.asyncio
+async def test_2b_stamps_validated_from_orchestrator_rebench(tmp_path: Path) -> None:
+    """decision==validated → validated == (measured − baseline)/baseline, same harness."""
+    base, measured = 2844.209, 3270.0  # ~+14.97%, engaged + identity matches
+    coord = _coord(tmp_path, baseline=base, best_tput=3236.489)
+    coord.shared_state.optimization_stack = [{"action": "geak_e2e", "variant_name": "geak_e2e", "tput": 3236.489}]
+    set_resume_pending(coord.shared_state, True)
+
+    result = {
+        "output_throughput": measured,
+        "best_variant": {
+            "fingerprint": "abc",
+            "workspace": "/runs/rebench",
+            "server_log_path": "/runs/rebench/server.log",
+            "launch_evidence_path": "/runs/rebench/launch_evidence.json",
+            "launch_evidence": {
+                "framework": "sglang",
+                "actual_server_log_path": "/runs/rebench/server.log",
+                "observed_server_identity": {"model_path": "/models/gemma", "tp_size": 1},
+            },
+        },
+        "winners": [],
+    }
+    await coord.writeback.promote_to_shared_state("explore", result, task=_revalidate_task(expected_hash="abc"))
+
+    ss = coord.shared_state
+    expected_pct = (measured - base) / base * 100.0
+    assert ss.cumulative_gain_validated == pytest.approx(expected_pct, abs=1e-6)
+    assert resume_pending(ss) is False
+    assert ss.cumulative_gain_validated_stack_len == 1
+    assert ss.current_best_measurement["server_log_path"] == "/runs/rebench/server.log"
+    assert ss.current_best_measurement["launch_evidence_path"] == "/runs/rebench/launch_evidence.json"
+    assert ss.current_best_measurement["observed_server_identity"] == {
+        "model_path": "/models/gemma",
+        "tp_size": 1,
+    }
+
+
+@pytest.mark.asyncio
+async def test_2b_no_promote_when_rebench_loses_to_current_best(tmp_path: Path) -> None:
+    """A GEAK rebench that beats baseline but loses to current_best is measured, not a KEEP."""
+    base, current_best, measured = 7380.7, 10067.9, 9623.0
+    coord = _coord(tmp_path, baseline=base, best_tput=current_best)
+    coord.shared_state.optimization_stack = [
+        {"action": "explore", "variant_name": "kv-cache-fp8", "tput": current_best}
+    ]
+    set_resume_pending(coord.shared_state, True)
+    coord.shared_state.geak_pending = {"status": "awaiting_rebench"}
+
+    result = {
+        "output_throughput": measured,
+        "best_variant": {"fingerprint": "abc"},
+        "winners": [],
+    }
+    await coord.writeback.promote_to_shared_state("explore", result, task=_revalidate_task(expected_hash="abc"))
+
+    ss = coord.shared_state
+    assert ss.current_best["tput"] == pytest.approx(current_best)
+    assert ss.cumulative_gain_validated == pytest.approx(0.0)
+    assert not any(e.get("action") == "geak_e2e" for e in ss.optimization_stack)
+    assert resume_pending(ss) is True
+    assert not ss.geak_pending
+    assert ss.geak_result["revalidation_status"] == "no_promote"
+
+
 # ── Rebench-first: candidate recorded, headline deferred to measured rebench ──
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reason", ["accuracy_drop", "accuracy_unavailable", "intvty_regression"])
+@pytest.mark.parametrize("expected_hash", ["abc", ""])
+async def test_2b_native_revert_is_conclusive(tmp_path: Path, reason: str, expected_hash: str) -> None:
+    coord = _coord(tmp_path, baseline=100.0, best_tput=110.0)
+    coord.shared_state.geak_result = {
+        **_ok_result(final=150.0),
+        "kernel_journey_path": _journey_with_validated_keeps(tmp_path, [1.5]),
+    }
+    set_resume_pending(coord.shared_state, True)
+
+    result = {
+        "status": "succeeded",
+        "output_throughput": None,
+        "winners": [],
+        "per_variant_outcomes": [{"outcome": "REVERT", "reason": reason, "fingerprint": "abc"}],
+    }
+    await coord.writeback.promote_to_shared_state("explore", result, task=_revalidate_task(expected_hash=expected_hash))
+
+    assert coord.shared_state.current_best["tput"] == 110.0
+    assert coord.shared_state.cumulative_gain_validated == 0.0
+    assert not coord.shared_state.optimization_stack
+    assert not coord.shared_state.geak_pending
+    assert resume_pending(coord.shared_state)
+    assert coord.shared_state.geak_result["revalidation_status"] == "no_promote"
+    assert coord.shared_state.geak_result["revalidation_error"] == reason
+
+
+@pytest.mark.asyncio
+async def test_2b_revert_of_another_config_is_refused(tmp_path: Path) -> None:
+    coord = _coord(tmp_path, baseline=100.0, best_tput=110.0)
+    set_resume_pending(coord.shared_state, True)
+    await coord.writeback.promote_to_shared_state(
+        "explore",
+        {
+            "output_throughput": None,
+            "winners": [],
+            "per_variant_outcomes": [{"outcome": "REVERT", "reason": "accuracy_drop", "fingerprint": "different"}],
+        },
+        task=_revalidate_task(expected_hash="abc"),
+    )
+    assert coord.shared_state.current_best["tput"] == 110.0
+    assert coord.shared_state.geak_result["revalidation_status"] == "no_promote"
+
+
+def _ok_result(*, final: float, base_for_gain: float | None = None) -> dict:
+    return {
+        "status": "ok",
+        "final_throughput_tok_s": final,
+        "final_throughput_basis": "cold",
+        "throughput_speedup": 1.088,
+        "accepted_config": {"flags": "--max-num-batched-tokens 24576", "env": "VLLM_ROCM_USE_AITER=0"},
+        "final_overlay": "",
+        "final_launch_script": "/x/launch.sh",
+        "bench_script": "/x/bench.sh",
+        "eval_dir": "/x/eval",
+        "alignment_metrics": {"cold_geak_speedup": 1.088, "final_basis": "cold"},
+    }
+
+
+def test_record_candidate_writes_pending_not_headline(tmp_path: Path) -> None:
+    """`_record_geak_candidate` stores an audit-only pending candidate and leaves current_best / optimization_stack / the gain ledger untouched."""
+    base = 2844.209
+    coord = _coord(tmp_path, baseline=base, best_tput=3042.941)
+    before_best = dict(coord.shared_state.current_best)
+    coord.phase_kernel._record_geak_candidate(_ok_result(final=3236.489))
+
+    ss = coord.shared_state
+    # Headline is UNCHANGED — no premature promote.
+    assert ss.current_best == before_best
+    assert ss.cumulative_gain_validated == pytest.approx(0.0)
+    assert not any(e.get("action") == "geak_e2e" for e in ss.optimization_stack)
+    # The candidate is recorded as pending with audit-only self-reported numbers.
+    pend = ss.geak_pending
+    assert pend.get("status") == "awaiting_rebench"
+    assert pend.get("self_reported_tput") == pytest.approx(3236.489)
+    assert pend.get("self_reported_gain_pct") == pytest.approx((3236.489 - base) / base * 100.0)
+    assert pend.get("accepted_flags") == "--max-num-batched-tokens 24576"
+    assert pend.get("accepted_envs") == {"VLLM_ROCM_USE_AITER": "0"}
+
+
+def test_promote_from_candidate_writes_measured_headline(tmp_path: Path) -> None:
+    """`promote_geak_from_candidate` lifts the headline from a MEASURED tput (never the self-reported number) and clears the pending candidate."""
+    base = 2844.209
+    measured = 3270.0
+    coord = _coord(tmp_path, baseline=base, best_tput=3042.941)
+    result = _ok_result(final=3236.489)  # self-reported win
+    coord.shared_state.geak_result = result
+    coord.phase_kernel._record_geak_candidate(result)
+    assert coord.shared_state.geak_pending.get("status") == "awaiting_rebench"
+    coord.phase_kernel.promote_geak_from_candidate(
+        result, measured_tput=measured, measurement_provenance={"tput": measured}, overlay_loaded=False
+    )
+    ss = coord.shared_state
+    expected_pct = (measured - base) / base * 100.0
+    # Headline uses the MEASURED tput, not the self-reported 3236.489.
+    assert ss.current_best["tput"] == pytest.approx(measured)
+    assert ss.current_best["extra_server_args"] == "--max-num-batched-tokens 24576"
+    assert ss.current_best["extra_envs"].get("VLLM_ROCM_USE_AITER") == "0"
+    assert ss.cumulative_gain_validated == pytest.approx(expected_pct)
+    assert resume_pending(ss) is False
+    geak_entry = next(e for e in ss.optimization_stack if e.get("action") == "geak_e2e")
+    # A flags/env win with no proven overlay moved the CONFIG lever. Stamping
+    # ``kernel`` from the task kind alone would credit a lever the measurement
+    # never proved.
+    assert geak_entry["lever_kind"] == "config"
+    assert not ss.geak_pending
+
+
+def test_promote_with_a_proven_overlay_stamps_the_kernel_lever(tmp_path: Path) -> None:
+    """The lever follows the overlay proof, not the task kind."""
+    base = 2844.209
+    coord = _coord(tmp_path, baseline=base, best_tput=3042.941)
+    result = _ok_result(final=3236.489)
+    result["accepted_kernels"] = ["fused_moe"]
+    coord.shared_state.geak_result = result
+    coord.phase_kernel.promote_geak_from_candidate(
+        result, measured_tput=3270.0, measurement_provenance={"tput": 3270.0}, overlay_loaded=True
+    )
+
+    entry = next(e for e in coord.shared_state.optimization_stack if e.get("action") == "geak_e2e")
+    assert entry["lever_kind"] == "kernel"
 
 
 def _journey_with_validated_keeps(tmp_path: Path, ratios: list[float]) -> str:
@@ -275,6 +473,41 @@ def _journey_with_validated_keeps(tmp_path: Path, ratios: list[float]) -> str:
     return str(path)
 
 
+def test_the_route_level_lift_is_claimed_once_from_the_anchor_it_beat(tmp_path: Path) -> None:
+    """The route-level lift is recorded once, anchored on the figure it beat.
+
+    The per-kernel KEEPs in the journey do not shrink that claim: in V6 the
+    attribution total is summed from the stack ledger alone, so the route row
+    owns the whole measured delta and the per-kernel ledger is a disjoint
+    account of WHICH kernels rode in on it.
+    """
+    coord = _coord(tmp_path, baseline=2844.209, best_tput=3000.0)
+    result = _ok_result(final=3236.489)
+    result["accepted_kernels"] = ["fused_moe"]
+    result["kernel_journey_path"] = _journey_with_validated_keeps(tmp_path, [1.05])
+
+    with session_scope(tmp_path):
+        coord.phase_kernel.promote_geak_from_candidate(
+            result, measured_tput=3400.0, measurement_provenance={"tput": 3400.0}, overlay_loaded=True
+        )
+        rows = [
+            r
+            for r in event_parts(STACK_EVENT_SECTIONS).get("stack_adoption") or []
+            if isinstance(r, dict) and str(r.get("action") or "") == "geak_e2e"
+        ]
+
+    # Once, not once per kernel that rode in on it.
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["throughput_after"] == pytest.approx(3400.0)
+    # The anchor is current_best, the figure the promotion had to beat.
+    assert row["throughput_before"] == pytest.approx(3000.0)
+    assert row["local_gain_pct"] == pytest.approx((3400.0 - 3000.0) / 3000.0 * 100.0)
+    # ...while the contribution every bucket sums shares the session baseline
+    # as its denominator, which is what makes the parts add up to the chain.
+    assert row["contribution_pct"] == pytest.approx((3400.0 - 3000.0) / 2844.209 * 100.0)
+
+
 # ── 2b material guard: same-config rebench noise must not stamp kernel gain ───
 
 
@@ -287,6 +520,47 @@ def test_2b_empty_geak_result_is_not_measured(tmp_path: Path) -> None:
         "skipped": True,
         "reason": "geak_no_material",
     }
+
+
+@pytest.mark.asyncio
+async def test_2b_config_delta_candidate_still_promotes(tmp_path: Path) -> None:
+    """GEAK shipped no overlay/patch/kernel list, but its accepted_config adds a new flag vs the pre-KERNEL current_best (a kernel enabled via a config switch)."""
+    base, current_best, measured = 8668.5946, 8900.0, 9600.0
+    coord = _coord(tmp_path, baseline=base, best_tput=current_best)
+    coord.shared_state.current_best["extra_server_args"] = "--max-num-batched-tokens 24576"
+    coord.shared_state.current_best["extra_envs"] = {"VLLM_ROCM_USE_AITER": "1"}
+    coord.shared_state.optimization_stack = [
+        {"action": "explore", "variant_name": "kv-cache-fp8", "tput": current_best}
+    ]
+    set_resume_pending(coord.shared_state, True)
+    # accepted_config adds VLLM_ROCM_USE_AITER_FP4_ASM_GEMM=1 (a new kernel switch).
+    result_blob = {
+        "status": "ok",
+        "accepted_config": {
+            "flags": "--max-num-batched-tokens 24576",
+            "env": "VLLM_ROCM_USE_AITER=1 VLLM_ROCM_USE_AITER_FP4_ASM_GEMM=1",
+        },
+        "accepted_kernels": [],
+        "accepted_heads": [],
+        "final_overlay": "",
+        "final_patch": "",
+    }
+    coord.shared_state.geak_result = result_blob
+    coord.phase_kernel._record_geak_candidate(result_blob)
+
+    result = {
+        "output_throughput": measured,
+        "best_variant": {"fingerprint": "abc"},
+        "winners": [],
+    }
+    await coord.writeback.promote_to_shared_state("explore", result, task=_revalidate_task(expected_hash="abc"))
+
+    ss = coord.shared_state
+    expected_pct = (measured - base) / base * 100.0
+    assert ss.current_best["tput"] == pytest.approx(measured)
+    assert ss.cumulative_gain_validated == pytest.approx(expected_pct)
+    assert any(e.get("action") == "geak_e2e" for e in ss.optimization_stack)
+    assert not ss.geak_pending
 
 
 # ── artifact helper unit boundaries ──────────────────────────────────────────
@@ -307,3 +581,45 @@ def test_geak_result_has_artifact_boundaries(result, expected) -> None:
 
 
 # ── B5: a stack entry may only name kernels the overlay was proven to carry ──
+
+
+def test_promote_with_dead_overlay_leaves_no_kernel_names_in_stack_entry(tmp_path: Path) -> None:
+    """A promote whose overlay was proven NOT loaded is a config gain.
+
+    GEAK self-reports ``accepted_kernels`` / ``accepted_heads`` whether or not the
+    overlay carrying them survived to the measurement. The per-kernel ledger
+    refuses to credit them without proof, and the stack entry must agree: a
+    rebench that stripped a dead overlay cannot be filed under ``kernel``.
+    """
+    base = 2844.209
+    measured = 3270.0
+    coord = _coord(tmp_path, baseline=base, best_tput=3042.941)
+    result = _ok_result(final=3236.489)
+    result["accepted_kernels"] = ["c0_triton"]
+    result["accepted_heads"] = ["fused_moe_kernel"]
+
+    coord.phase_kernel.promote_geak_from_candidate(
+        result, measured_tput=measured, measurement_provenance={"tput": measured}, overlay_loaded=False
+    )
+
+    entry = next(e for e in coord.shared_state.optimization_stack if e.get("action") == "geak_e2e")
+    # ``lift_to_current_best`` drops empty values, so "no proof" reads as no lane at all rather than an empty one --
+    # either way there is no name to credit.
+    assert not entry.get("accepted_kernels")
+    assert not entry.get("accepted_heads")
+    assert entry["overlay_loaded"] is False
+
+
+def test_promote_with_loaded_overlay_keeps_kernel_names_in_stack_entry(tmp_path: Path) -> None:
+    """The mirror case: proof present, so the lanes travel and the row is joint."""
+    coord = _coord(tmp_path, baseline=2844.209, best_tput=3042.941)
+    result = _ok_result(final=3236.489)
+    result["accepted_kernels"] = ["c0_triton"]
+
+    coord.phase_kernel.promote_geak_from_candidate(
+        result, measured_tput=3270.0, measurement_provenance={"tput": 3270.0}, overlay_loaded=True
+    )
+
+    entry = next(e for e in coord.shared_state.optimization_stack if e.get("action") == "geak_e2e")
+    assert entry["accepted_kernels"] == ["c0_triton"]
+    assert entry["overlay_loaded"] is True

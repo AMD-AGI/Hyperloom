@@ -23,6 +23,29 @@ class Framework(str, Enum):
     CUSTOM = "custom"
 
 
+class Cookbook(Enum):
+    """A framework project's own published launches, which the recipe layer fetches and reads.
+
+    Its values are :class:`~inference_suite.contracts.base_launch.SourceKind`'s for the same sources; it is not that
+    enum because the contracts import this module.
+    """
+
+    SGLANG_COOKBOOK = "sglang_cookbook"
+    VLLM_RECIPES = "vllm_recipes"
+    ATOM_CATALOG = "atom_catalog"
+
+
+class DraftSpelling(Enum):
+    """How a server's argv names its speculative draft, which the recipe layer reads as InferenceX reads it."""
+
+    #: ``--speculative-algorithm`` and the step or token flags of that algorithm.
+    ALGORITHM_FLAGS = "algorithm_flags"
+    #: One ``--speculative-config`` JSON object.
+    SPECULATIVE_CONFIG = "speculative_config"
+    #: ``--method`` beside its token count and draft model flags.
+    METHOD_FLAGS = "method_flags"
+
+
 class FrameworkKind(str, Enum):
     #: Runs an OpenAI-compatible server that a load client drives.
     SERVING = "serving"
@@ -114,10 +137,14 @@ class ServerCommand:
     ``entrypoint`` is the command the recipes spell, resolved through ``PATH``, which a base records as provenance.
     ``module`` runs that same server under a named interpreter, so the server runs in the install the version probe
     and the parser check read; ``None`` for a native server, which runs as its entrypoint and is probed as one.
+    A launch script starts it with ``-m`` and a module whose name starts with ``script_module``, or as the program
+    ``serve_cli`` with ``serve``; ``None`` when a script does not start it that way.
     """
 
     entrypoint: tuple[str, ...]
     module: tuple[str, ...] | None
+    script_module: str | None = None
+    serve_cli: str | None = None
 
     @property
     def native(self) -> bool:
@@ -127,6 +154,56 @@ class ServerCommand:
     def argv(self, python: str) -> tuple[str, ...]:
         """The server command under ``python``; a native server runs as its entrypoint whatever ``python`` is."""
         return self.entrypoint if self.module is None else (python, *self.module)
+
+
+@dataclass(frozen=True)
+class AdminKey:
+    """How a server gates its profiler behind an admin key: the ``flag`` naming the key, which it takes over the
+    ``env`` variable. It takes no key while ``listener_flag`` or ``listener_env`` turns on a listener that bypasses
+    HTTP auth, and refuses to start with one."""
+
+    flag: str
+    env: str
+    listener_flag: str
+    listener_env: str
+
+
+@dataclass(frozen=True)
+class ServerProfiler:
+    """How a server's torch profiler is pointed at the trace dir and its capture window bounded.
+
+    The dir goes in ``dir_env``, after ``dir_flag``, or as a key of the ``config_flag`` options, which then bound the
+    window in engine steps as well; ``window_keys`` are the ``/start_profile`` body keys that bound it instead. With
+    neither, the window is the time between ``/start_profile`` and ``/stop_profile``. ``timeout_env`` is the
+    variable, in seconds, after which ``/stop_profile`` stops waiting for the trace to be written.
+    ``script_dir_env`` is the variable a server-less script running the framework reads the trace dir from.
+    """
+
+    dir_env: str | None = None
+    dir_flag: str | None = None
+    config_flag: str | None = None
+    window_keys: tuple[str, str] | None = None
+    timeout_env: str | None = None
+    admin_key: AdminKey | None = None
+    script_dir_env: str | None = None
+
+
+@dataclass(frozen=True)
+class SrtctlRules:
+    """How srtctl starts the framework's aggregated single-node worker.
+
+    ``frontend`` is the frontend it serves through. ``unported`` are arguments whose rendering needs the srtctl job
+    topology (compared in srtctl's spelling with ``_`` read as ``-``). ``verbatim_keys`` keeps a config key's spelling
+    in its flag, for an engine whose options mix ``_`` and ``-``; ``json_args`` are the arguments whose mapping is
+    written as JSON text; ``sizes_tp`` writes the TP size from the worker's GPUs over its pipeline and
+    prefill-context stages.
+    """
+
+    frontend: str
+    unported: frozenset[str] = frozenset()
+    verbatim_keys: bool = False
+    json_args: frozenset[str] = frozenset()
+    sizes_tp: bool = False
 
 
 class ModelFileError(ValueError):
@@ -150,6 +227,16 @@ class FrameworkFacts:
     the requests the server runs at once, ``None`` when it has none that a load past it only queues behind.
     ``crash_dump_env`` is the switch, on unless set to ``0``, with which a crashing server has its workers write GPU
     core dumps and waits for them before it exits; ``None`` when it has none.
+    ``tensor_parallel`` is every spelling of the TP size option, the first the one written; empty when it has none.
+    ``allocated_flags`` are the options a launcher sets on each worker beside the runner's guard (ports it allocates,
+    the node's rank and rendezvous), which the runner owns as well. ``profiler`` is ``None`` when the server has no
+    profiler a round turns on. ``adaptive_verification`` is whether its speculative config can turn on adaptive
+    verification, under which InferenceX simulates no acceptance.
+    ``release_repo`` is the repository its releases are tagged in, which a cookbook kept there is read from as well;
+    ``None`` when none is read. ``cookbook`` is where its project publishes launches, ``None`` when it publishes none.
+    ``draft_spelling`` is how its argv names a speculative draft, ``None`` when it drafts none InferenceX reads.
+    ``srtctl`` is how srtctl starts it, ``None`` when srtctl starts no worker of it. ``agentx`` is whether AgentX
+    launches are published for it, by InferenceX or by its cookbook.
     """
 
     kind: FrameworkKind
@@ -164,6 +251,15 @@ class FrameworkFacts:
     model_file: str | None = None
     request_slots: RequestSlotsFlag | None = None
     crash_dump_env: str | None = None
+    tensor_parallel: tuple[str, ...] = ()
+    allocated_flags: tuple[str, ...] = ()
+    profiler: ServerProfiler | None = None
+    adaptive_verification: bool = False
+    release_repo: str | None = None
+    cookbook: Cookbook | None = None
+    draft_spelling: DraftSpelling | None = None
+    srtctl: SrtctlRules | None = None
+    agentx: bool = False
 
     def served_model(self, model_path: str) -> str:
         """What the server's model flag names for the model at ``model_path``: the path itself, or the one
@@ -261,6 +357,10 @@ _SERVED_MODEL_NAME_FLAG = "--served-model-name"
 _MAX_MODEL_LEN = ContextLengthFlag(("--max-model-len",))
 #: The expert-parallel switch vLLM and ATOM share.
 _VLLM_STYLE_EP_SWITCH = "--enable-expert-parallel"
+#: The spelling sglang, vLLM and ATOM share for the TP size.
+_TENSOR_PARALLEL_SIZE = "--tensor-parallel-size"
+SGLANG_PROFILER_DIR_ENV = "SGLANG_TORCH_PROFILER_DIR"
+_SGLANG_SERVER_MODULE = "sglang.launch_server"
 
 _FACTS: dict[Framework, FrameworkFacts] = {
     Framework.SGLANG: FrameworkFacts(
@@ -269,7 +369,12 @@ _FACTS: dict[Framework, FrameworkFacts] = {
         server_flags=ServerFlags(
             "--model-path", _HOST_FLAG, _PORT_FLAG, _SERVED_MODEL_NAME_FLAG, ContextLengthFlag(("--context-length",))
         ),
-        server_command=ServerCommand(("python3", "-m", "sglang.launch_server"), ("-m", "sglang.launch_server")),
+        server_command=ServerCommand(
+            ("python3", "-m", _SGLANG_SERVER_MODULE),
+            ("-m", _SGLANG_SERVER_MODULE),
+            script_module=_SGLANG_SERVER_MODULE,
+            serve_cli=Framework.SGLANG.value,
+        ),
         expert_parallel=ExpertParallelFlag("--ep-size", ("--ep-size", "--expert-parallel-size", "--ep"), True),
         data_parallel=DataParallelFlag(("--data-parallel-size", "--dp-size"), shares_tp=("--enable-dp-attention",)),
         parser_source=_SGLANG_PARSER_SOURCE,
@@ -279,29 +384,70 @@ _FACTS: dict[Framework, FrameworkFacts] = {
         ready_timeout_env="SGLANG_WARMUP_TIMEOUT",
         # Its crash handler waits 60 s for the dumps (``SGLANG_CUDA_COREDUMP_BEFORE_CRASH_WAIT_SECS``).
         crash_dump_env="SGLANG_CUDA_COREDUMP_BEFORE_CRASH",
+        tensor_parallel=(_TENSOR_PARALLEL_SIZE, "--tp-size", "--tp"),
+        allocated_flags=("--nccl-port", "--grpc-http-sidecar-port", "--smg-http-sidecar-port"),
+        profiler=ServerProfiler(
+            dir_env=SGLANG_PROFILER_DIR_ENV,
+            window_keys=("start_step", "num_steps"),
+            admin_key=AdminKey("--admin-api-key", "SGLANG_ADMIN_API_KEY", "--grpc-port", "SGLANG_GRPC_PORT"),
+            script_dir_env=SGLANG_PROFILER_DIR_ENV,
+        ),
+        release_repo="https://github.com/sgl-project/sglang",
+        cookbook=Cookbook.SGLANG_COOKBOOK,
+        draft_spelling=DraftSpelling.ALGORITHM_FLAGS,
+        srtctl=SrtctlRules(frontend="sglang"),
+        agentx=True,
     ),
     Framework.VLLM: FrameworkFacts(
         kind=FrameworkKind.SERVING,
         python_package=Framework.VLLM.value,
         server_flags=ServerFlags(_MODEL_FLAG, _HOST_FLAG, _PORT_FLAG, _SERVED_MODEL_NAME_FLAG, _MAX_MODEL_LEN),
         # The ``vllm`` console script is ``vllm.entrypoints.cli.main:main``.
-        server_command=ServerCommand(("vllm", "serve"), ("-m", "vllm.entrypoints.cli.main", "serve")),
+        server_command=ServerCommand(
+            ("vllm", "serve"), ("-m", "vllm.entrypoints.cli.main", "serve"), serve_cli=Framework.VLLM.value
+        ),
         expert_parallel=ExpertParallelFlag(_VLLM_STYLE_EP_SWITCH, (_VLLM_STYLE_EP_SWITCH, "-ep"), False),
         data_parallel=DataParallelFlag(("--data-parallel-size", "-dp")),
         parser_source=_VLLM_PARSER_SOURCE,
         # How long the frontend waits for the engine cores to report ready (600 s unset), the Rust frontend's
         # ``engine_ready_timeout_secs`` included.
         ready_timeout_env="VLLM_ENGINE_READY_TIMEOUT_S",
+        tensor_parallel=(_TENSOR_PARALLEL_SIZE, "-tp"),
+        allocated_flags=("--headless", "--master-addr", "--nnodes", "--node-rank"),
+        profiler=ServerProfiler(config_flag="--profiler-config.", script_dir_env="VLLM_TORCH_PROFILER_DIR"),
+        adaptive_verification=True,
+        release_repo="https://github.com/vllm-project/vllm",
+        cookbook=Cookbook.VLLM_RECIPES,
+        draft_spelling=DraftSpelling.SPECULATIVE_CONFIG,
+        srtctl=SrtctlRules(
+            frontend="vllm", unported=frozenset({"connector"}), json_args=frozenset({"kv-transfer-config"})
+        ),
+        agentx=True,
     ),
     Framework.ATOM: FrameworkFacts(
         kind=FrameworkKind.SERVING,
         python_package=Framework.ATOM.value,
         server_flags=ServerFlags(_MODEL_FLAG, _HOST_FLAG, "--server-port", _SERVED_MODEL_NAME_FLAG, _MAX_MODEL_LEN),
         server_command=ServerCommand(
-            ("python3", "-m", "atom.entrypoints.openai_server"), ("-m", "atom.entrypoints.openai_server")
+            ("python3", "-m", "atom.entrypoints.openai_server"),
+            ("-m", "atom.entrypoints.openai_server"),
+            script_module="atom.entrypoints",
         ),
         expert_parallel=ExpertParallelFlag(_VLLM_STYLE_EP_SWITCH, (_VLLM_STYLE_EP_SWITCH,), False),
         parser_source=_ATOM_PARSER_SOURCE,
+        tensor_parallel=("-tp", _TENSOR_PARALLEL_SIZE),
+        # The server's wait for its engine to write the trace (300 s unset) is set to the round's own.
+        profiler=ServerProfiler(dir_flag="--torch-profiler-dir", timeout_env="ATOM_PROFILER_TIMEOUT"),
+        release_repo="https://github.com/ROCm/ATOM",
+        cookbook=Cookbook.ATOM_CATALOG,
+        draft_spelling=DraftSpelling.METHOD_FLAGS,
+        srtctl=SrtctlRules(
+            frontend="atomesh",
+            unported=frozenset({"tp", "tensor-parallel-size", "kv-transfer-config", "extra-kv-connectors"}),
+            verbatim_keys=True,
+            sizes_tp=True,
+        ),
+        agentx=True,
     ),
     Framework.LLAMACPP: FrameworkFacts(
         kind=FrameworkKind.SERVING,
@@ -312,6 +458,7 @@ _FACTS: dict[Framework, FrameworkFacts] = {
         server_command=ServerCommand(("llama-server",), None),
         model_file=".gguf",
         request_slots=RequestSlotsFlag(("-np", "--parallel")),
+        # No TP size: llama-server spreads one replica's layers over every card it sees, so every launch reads tp 1.
     ),
     Framework.XDIT: FrameworkFacts(kind=FrameworkKind.SCRIPTABLE, python_package="xfuser"),
     Framework.CUSTOM: FrameworkFacts(kind=FrameworkKind.SCRIPTABLE, python_package=None),
@@ -323,9 +470,21 @@ def framework_facts(framework: Framework) -> FrameworkFacts:
     return _FACTS[framework]
 
 
+def framework_named(name: str) -> Framework | None:
+    """The framework ``name`` spells, ``None`` when it spells none."""
+    try:
+        return Framework(name)
+    except ValueError:
+        return None
+
+
 __all__ = [
+    "SGLANG_PROFILER_DIR_ENV",
+    "AdminKey",
     "ContextLengthFlag",
+    "Cookbook",
     "DataParallelFlag",
+    "DraftSpelling",
     "ExpertParallelFlag",
     "Framework",
     "FrameworkFacts",
@@ -334,5 +493,8 @@ __all__ = [
     "RequestSlotsFlag",
     "ServerCommand",
     "ServerFlags",
+    "ServerProfiler",
+    "SrtctlRules",
     "framework_facts",
+    "framework_named",
 ]

@@ -269,7 +269,7 @@ without reaching an agent, so the selection can be checked before anything is sp
 | `--framework-root <dir>` | auto-detect | Explicit framework source root, else the installed package is located. |
 | `--decode-batch <n>` | `16` | Representative decode batch size (T) for shapes. |
 | `--decode-steps <n>` | `0` | Decode steps captured in the trace, used to normalize kernels/step. |
-| `--attn-tp <n>` | `1` | Attention tensor-parallel size, mirroring the model's `attn_tp_size`. Local shape dims are divided by it, for example `n_local_heads = num_attention_heads // attn_tp`, and for DeepSeek-V4 `n_local_groups = o_groups // attn_tp`. With `--enable-dp-attention` the workload's serving `--tp` is DP, so `attn_tp` is `1`; without it, set `attn_tp` to the attention shard count. |
+| `--attn-tp <n>` | `1` | Attention tensor-parallel size, mirroring the model's `attn_tp_size`. Local shape dims are divided by it, for example `n_local_heads = num_attention_heads // attn_tp`, and for DeepSeek-V4 `n_local_groups = o_groups // attn_tp`. With SGLang's `--attn-dp-size <n>` the workload's serving `--tp` is split into `n` attention DP groups, so `attn_tp` is `tp // n` (`1` when `n` equals `--tp`); without it, set `attn_tp` to the attention shard count. |
 
 ### Discovery and authoring
 
@@ -278,7 +278,7 @@ without reaching an agent, so the selection can be checked before anything is sp
 | `--discover <mode>` | `patterns` | `patterns` (template library), `llm` (the LLM reads trace and source, autonomous), or `anchored` (fuse around the kernel `--fuse-kernel` names). |
 | `--repo-scope` / `--no-repo-scope` | off | Give discovery and authoring the whole framework repository instead of one resolved file. Discovery embeds no source, explores the tree with its own read/search tools, and might return a fusion whose call sites span several files; authoring might edit all of them. Use when the chain is not in the arch-class model file and you do not want to name its location. Requires `--discover llm` or `--discover anchored`. |
 | `--fuse-kernel <name>` | `''` | Full GPU kernel name, exactly as the trace spells it. Fusion is then built around that kernel and whatever the trace shows running beside it, instead of a ranked guess. Implies `--discover anchored`. A name the trace does not contain is a usage error listing the closest ones; a fragment is not a name. |
-| `--fusion-hints <file>` | `''` | JSON list of unfused kernel runs another profiler flagged (Hyperloom writes TraceLens' `fusion_optimizations` here). Each entry may carry `kind`, `operation`, `projected_e2e_pct` and `members[]` with `kernel_names` and `kernel_launcher_path`. `llm` discovery shows them to the model as advisory leads to verify against the trace and source; they never pick the recipe and do not bypass the launch-bound diagnosis. Requires `--discover llm`; an unreadable or malformed file is a usage error. |
+| `--fusion-hints <file>` | `''` | JSON list of unfused kernel runs another profiler flagged. Each entry may carry `kind`, `operation`, `projected_e2e_pct` and `members[]` with `kernel_names` and `kernel_launcher_path`. `llm` discovery shows them to the model as advisory leads to verify against the trace and source; they never pick the recipe and do not bypass the launch-bound diagnosis. Requires `--discover llm`; an unreadable or malformed file is a usage error. |
 | `--dry-run` | off | Diagnose and locate only; emit a manifest with a recipe skeleton, no authoring or validation. |
 | `--author` / `--no-author` | on | Author the fused kernel using the LLM. Non-dry-run only. |
 | `--fuse-all-confirmed` | off | Author ALL source-confirmed patterns together rather than only the top one, and A/B all their flags. A compile-pass candidate cannot be authored with them, so it is claimed alone and the rest wait for a later round. |
@@ -347,7 +347,7 @@ Shape sources, in descending priority — `--demand` wins, then
 |:--|:--|:--|
 | `--demand <file>` | `''` | `demand.json` from `kernelforge gemm-tune evidence`; the highest-priority shape source. |
 | `--shapes-manifest <file>` | `''` | Weighted `TraceShapeManifest` JSON; the preferred dense-shape source when set. |
-| `--shapes-json <file>` | `''` | Shapes JSON from TraceLens or Hyperloom. |
+| `--shapes-json <file>` | `''` | Shapes JSON from Hyperloom. |
 | `--untuned-csv <file>` | `''` | Input untuned CSV for the dense aiter tuners. |
 | `--moe-untuned-csv <file>` | `''` | Input untuned CSV for the MoE tuner, keyed on the tuple aiter dispatched at run time. |
 | `--tunableop-input <file>` | `''` | PyTorch TunableOp shape file. |
@@ -369,7 +369,7 @@ Search and execution:
 | `--min-improvement-pct <p>` | `3.0` | Minimum improvement threshold, in percent. |
 | `--timeout <s>` | `10800` | Per-tuner timeout. The first run includes JIT compilation. The aiter dense and sglang bf16 tuners tune in chunks, each sized by the wall time the chunks before it took, until this deadline; a chunk killed at it loses only its own shapes. `FORGE_DEMAND_MAX_SHAPES` caps the shapes instead. |
 | `--global-timeout <s>` | `0` (unlimited) | Timeout for the entire session. |
-| `--mp <n>` | `0` | GPUs to tune on in parallel. `0` is every GPU the process can see: `--gpu-ids`, else the device mask (`ROCR_VISIBLE_DEVICES`, `HIP_VISIBLE_DEVICES`, `CUDA_VISIBLE_DEVICES`), else what torch counts. |
+| `--mp <n>` | `0` | GPUs to tune on in parallel. `0` is every GPU the process can see: `--gpu-ids`, else the cards its device masks leave it (`HIP_VISIBLE_DEVICES`, else `CUDA_VISIBLE_DEVICES`, counted inside `ROCR_VISIBLE_DEVICES`; a blank mask leaves none), else what torch counts. |
 | `--gpu-ids <a,b>` | all | Comma-separated GPU IDs to use. |
 | `--skip-gpu-check` | off | Skip the `rocm-smi` preflight check. |
 | `--kb-current-lib <v>` | `''` | Current backend `lib_version`, recorded as artifact provenance. |
@@ -529,10 +529,9 @@ printed to stdout wrapped in `__FORGE_ROOFLINE_CEILING_RESULT__` sentinels.
 ## export-runs
 
 Writes the runs found under one or more directories as one JSON document,
-`{"runs": [...], "raw_logs": ["raw-logs-not-collected.log"]}`, for
+`{"runs": [...]}`, for
 `hyperloom-kb-collect --mapping kernelforge-v1` (see
-{doc}`Experience collection </reference/experience-kb-collect>`), and an empty
-`raw-logs-not-collected.log` beside it. A run is a plain `forge-loop` run's
+{doc}`Experience collection </reference/experience-kb-collect>`). A run is a plain `forge-loop` run's
 `forge_experiments/` directory, which holds `campaign_config.json` and
 `run_state.json`. A directory that never wrote those two files is not a run
 this export reports. Each candidate the run archived
@@ -565,17 +564,10 @@ stops with an error and writes nothing when it cannot list a directory under
 the log roots or read a file it needs, such as a JSON record, a plan, a
 lesson, or a log, naming that path.
 
-The document names the empty file, relative to itself, as the raw log of every
-Experience collected from it, and no run log goes with an Experience: the
-global KB refuses a complete Experience without raw logs, and KernelForge's run
-logs are not collected yet. Keep the file beside the document: collection reads
-that name from the document's directory and skips every candidate when the file
-is missing. The export empties any file of that name already there. A document
-without a top-level `raw_logs`, such as one an earlier `export-runs` wrote,
-gives Experiences the global KB refuses: export its runs again before
-collecting them.
+No run log goes with an Experience: KernelForge's run logs are not collected
+yet.
 
 | Argument / option | Default | Meaning |
 |:--|:--|:--|
 | `LOG_ROOT...` | required | One or more directories to read runs from, in the order given. |
-| `--output <file>` / `-o` | required | Where to write the JSON document. The empty `raw-logs-not-collected.log` is written beside it. |
+| `--output <file>` / `-o` | required | Where to write the JSON document. |

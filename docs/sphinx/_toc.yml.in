@@ -117,16 +117,10 @@ subtrees:
         title: Fusion lane
       - file: reference/environment-variables/env-vars-kernel-lane.md
         title: KERNEL lane behaviour
-      - file: reference/environment-variables/env-vars-collective-extraction.md
-        title: Collective candidate extraction
-      - file: reference/environment-variables/env-vars-kernel-source-resolution.md
-        title: Kernel source resolution
       - file: reference/environment-variables/env-vars-codex-sandbox.md
         title: Codex (OpenAI) agent sandbox
       - file: reference/environment-variables/env-vars-compute-partitioning.md
         title: Compute partitioning
-      - file: reference/environment-variables/env-vars-multinode-pd.md
-        title: Multi-node / prefill-decode
       - file: reference/environment-variables/env-vars-quantization.md
         title: Quantization prelude
       - file: reference/environment-variables/env-vars-enablement.md
@@ -143,6 +137,8 @@ subtrees:
         title: EXPLORE pre-filters
       - file: reference/environment-variables/env-vars-reactor-budgets.md
         title: Reactor budgets
+      - file: reference/environment-variables/env-vars-tracelens-report.md
+        title: Optional TraceLens report
       - file: reference/environment-variables/env-vars-tracelens-route.md
         title: TraceLens analysis route
       - file: reference/environment-variables/env-vars-tracelens-budgets.md
@@ -191,8 +187,6 @@ subtrees:
     title: Experience schema
   - file: reference/operator-scripts.md
     title: Operator scripts
-  - file: reference/multi-node.md
-    title: Multi-node inference optimization
   - file: reference/primatune-predictor.md
     title: PrimaTune predictor
   - file: reference/troubleshooting.md

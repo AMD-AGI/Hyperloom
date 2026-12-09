@@ -7,6 +7,7 @@ mode), timeout handling, the conversational session capture, and SDK-stream erro
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -15,7 +16,7 @@ from types import SimpleNamespace
 import pytest
 
 from hyperloom.orchestrator.roles import claude as cl
-from hyperloom.orchestrator.roles.base import BackendError
+from hyperloom.orchestrator.roles.base import BackendError, LLMCallFailed, RetryPolicy
 
 from .conftest import call_emit_intent
 
@@ -83,6 +84,44 @@ def test_import_sdk_incomplete(monkeypatch):
         cl._import_sdk()
 
 
+# ---- __post_init__ --------------------------------------------------------
+async def test_backend_runs_the_turn_on_the_sdk_it_imports(claude_sdk):
+    seen: list[tuple[str, object]] = []
+
+    async def _recording_query(*, prompt, options):
+        seen.append((prompt, options))
+        await call_emit_intent(options, _EMIT_INPUT)
+        yield _Msg(content=[_emit_tool_block()])
+
+    claude_sdk.query = _recording_query
+    b = cl.ClaudeBackend()
+    result = await b.run("hi")
+
+    assert len(result.intents) == 1
+    assert [type(options) for _prompt, options in seen] == [claude_sdk.ClaudeAgentOptions]
+    server = seen[0][1].kwargs["mcp_servers"][cl.MCP_SERVER_NAME]
+    assert server["name"] == cl.MCP_SERVER_NAME
+    assert [tool.name for tool in server["tools"]] == [cl.EMIT_INTENT_TOOL_NAME]
+
+
+async def test_an_emit_intent_server_that_cannot_be_built_fails_the_turn(claude_sdk, monkeypatch):
+    monkeypatch.setattr(
+        cl, "build_emit_intent_server", lambda sdk, accepted: (_ for _ in ()).throw(RuntimeError("boom"))
+    )
+    b = _backend(claude_sdk, retry_policy=RetryPolicy(max_attempts=1))
+    with pytest.raises(LLMCallFailed, match="boom"):
+        await b.run("hi")
+
+
+# ---- set_context_provider -------------------------------------------------
+def test_set_context_provider_failure_raises(claude_sdk, monkeypatch):
+    monkeypatch.setattr(cl, "build_context_tools_server", lambda sdk, provider: (_ for _ in ()).throw(ValueError("x")))
+    b = _backend(claude_sdk)
+    with pytest.raises(ValueError, match="^x$"):
+        b.set_context_provider(SimpleNamespace())
+    assert b._context_server_config is None
+
+
 # ---- _build_options -------------------------------------------------------
 def test_build_options_model_and_system_prompt(claude_sdk):
     b = _backend(claude_sdk, model="claude-x")
@@ -120,6 +159,40 @@ async def test_cli_stderr_lines_go_to_the_debug_log(claude_sdk, caplog):
     assert [(r.levelno, r.getMessage()) for r in stderr_records] == [(logging.DEBUG, "claude CLI stderr: error line")]
 
 
+# ---- run(): timeout -------------------------------------------------------
+async def test_run_timeout(claude_sdk):
+    async def _slow_query(*, prompt, options):
+        await asyncio.sleep(0.5)
+        yield _Msg()
+
+    b = _backend(claude_sdk)
+    claude_sdk.query = _slow_query
+    b.call_timeout_s = 0.01
+    with pytest.raises(BackendError, match="timed out"):
+        await b.run("hi")
+
+
+# ---- run(): idle timeout tolerates a slow-but-live stream -----
+async def test_run_idle_timeout_allows_slow_but_live_stream(claude_sdk):
+    """A model that keeps streaming (gaps < idle budget) must NOT be killed, even when the TOTAL turn wall-clock
+    exceeds ``call_timeout_s``.
+    """
+
+    async def _slow_live(*, prompt, options):
+        for _ in range(4):
+            # Per-message gap stays under the idle budget while cumulative time exceeds it, proving the guard is
+            # idle-based, not a total wall-clock cap.
+            await asyncio.sleep(0.03)
+            await call_emit_intent(options, _EMIT_INPUT)
+            yield _Msg(content=[_emit_tool_block()])
+
+    b = _backend(claude_sdk)
+    claude_sdk.query = _slow_live
+    b.call_timeout_s = 0.05
+    res = await b.run("hi")
+    assert len(res.intents) == 4
+
+
 # ---- run(): no intents ----------------------------------------------------
 async def test_run_without_intents_returns_an_empty_result(claude_sdk):
     msg = _Msg(content=[TextBlock("just text")], result="hi")
@@ -135,6 +208,13 @@ def test_gateway_endpoint_drops_url_userinfo(claude_sdk, monkeypatch):
     """The diagnostic is appended to an on-disk trace, and a base URL of the form ``https://user:key@gw/...`` puts the key in netloc."""
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://user:s3cret@gw.example.com:8443/api/v1")
     assert _backend(claude_sdk)._gateway_endpoint_identifier() == "gw.example.com"
+
+
+def test_gateway_endpoint_without_an_anthropic_base_url_is_anthropics_own(claude_sdk, monkeypatch):
+    """The OpenAI side's gateway is not the Claude CLI's endpoint."""
+    monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://openai-gw.example.com/v1")
+    assert _backend(claude_sdk)._gateway_endpoint_identifier() == "api.anthropic.com"
 
 
 # ---- _invoke_and_collect: error-result-success tolerance ------------------
@@ -205,6 +285,13 @@ async def test_context_peak_falls_back_to_a_per_turn_estimate(claude_sdk):
     assert res.metadata["context_tokens_peak"] == 100_000
 
 
+async def test_context_peak_is_zero_without_any_usage(claude_sdk):
+    b = _backend(claude_sdk)
+    claude_sdk.query = _query([_Msg(content=[TextBlock("hi")], result="hi")])
+    res = await b.run("hi")
+    assert res.metadata["context_tokens_peak"] == 0
+
+
 # ---- stop_reason passthrough ---------------------------------------------
 @dataclass
 class _StopMsg(_Msg):
@@ -218,6 +305,25 @@ async def test_stop_reason_reaches_metadata(claude_sdk):
     claude_sdk.query = _query(stream)
     res = await b.run("hi")
     assert res.metadata["stop_reason"] == "max_tokens"
+
+
+async def test_stop_reason_is_none_when_the_sdk_omits_it(claude_sdk):
+    b = _backend(claude_sdk)
+    claude_sdk.query = _query([_Msg(content=[TextBlock("hi")], result="hi")])
+    res = await b.run("hi")
+    assert res.metadata["stop_reason"] is None
+
+
+async def test_last_reported_stop_reason_wins(claude_sdk):
+    """Per-message stop reasons stream in order; the terminal one describes the call."""
+    stream = [
+        _StopMsg(content=[TextBlock("a")], stop_reason="tool_use"),
+        _StopMsg(content=[TextBlock("b")], result="ab", stop_reason="end_turn"),
+    ]
+    b = _backend(claude_sdk)
+    claude_sdk.query = _query(stream)
+    res = await b.run("hi")
+    assert res.metadata["stop_reason"] == "end_turn"
 
 
 # ---- mcp_emit_intent: handler + validation branches -----------------------
@@ -246,3 +352,13 @@ from hyperloom.inference_optimizer.protocol.intent import (
 def test_validate_emit_intent_input_rejects(tool_input, error_match):
     with pytest.raises(IntentValidationError, match=error_match):
         mei.validate_emit_intent_input(tool_input)
+
+
+@pytest.mark.asyncio
+async def test_emit_intent_handler_validation_error_returns_is_error(claude_sdk):
+    accepted: list = []
+    server = mei.build_emit_intent_server(claude_sdk, accepted)
+    res = await server["tools"][0].handler({"intent_type": "bogus", "payload": {}})
+    assert res["is_error"] is True
+    assert "validation_error" in res["content"][0]["text"]
+    assert accepted == []

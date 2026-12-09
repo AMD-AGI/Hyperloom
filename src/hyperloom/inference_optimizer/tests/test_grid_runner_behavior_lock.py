@@ -12,10 +12,8 @@ import subprocess
 from unittest.mock import patch
 
 import pytest
-import yaml
 
 from hyperloom.orchestrator.actions.executors.grid import _grid_runner as gr
-from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
 from hyperloom.orchestrator.actions.executors.grid._grid_runner import (
     GridVariant,
     run_grid,
@@ -25,18 +23,6 @@ from hyperloom.orchestrator.actions.executors.grid._grid_runner import (
 from hyperloom.inference_optimizer.trace.task_progress import progress_scope
 
 from hyperloom.orchestrator.actions.executors.workload._workload_envs import BenchmarkTarget
-
-
-@pytest.fixture(autouse=True)
-def _no_multi_node_warmup(monkeypatch):
-    # Multi-node client warmup is orthogonal noise; keep it off so the mocked ``run_with_session_kill`` call counts
-    # are unambiguous.
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_MN_BENCH_WARMUP", "0")
-
-
-@pytest.fixture(autouse=True)
-def _single_node_default(monkeypatch):
-    monkeypatch.setattr(mne, "is_multi_node", lambda: False)
 
 
 # Variant-boundary progress matrix
@@ -63,27 +49,6 @@ def client_servers():
         if server.poll() is None:
             server.kill()
         server.wait(timeout=5)
-
-
-# _resolve_mn_effective_server_args: prefer the materialized variant YAML; fall back to recomposing from the base YAML
-# when the variant read fails.
-class TestResolveMnEffectiveServerArgs:
-    def test_reads_the_materialized_variant_yaml(self, tmp_path):
-        cfg = tmp_path / "variant.yaml"
-        cfg.write_text(
-            yaml.safe_dump(
-                {"benchmark": {"framework": "sglang", "envs": {"EXTRA_SGLANG_ARGS": "--tp 8 --chunked-prefill 4096"}}}
-            ),
-            encoding="utf-8",
-        )
-
-        assert gr._resolve_mn_effective_server_args(cfg) == "--tp 8 --chunked-prefill 4096"
-
-    def test_variant_env_absent_returns_empty(self, tmp_path):
-        cfg = tmp_path / "variant.yaml"
-        cfg.write_text(yaml.safe_dump({"benchmark": {"framework": "sglang", "envs": {}}}), encoding="utf-8")
-
-        assert gr._resolve_mn_effective_server_args(cfg) == ""
 
 
 # Per-variant progress heartbeat
