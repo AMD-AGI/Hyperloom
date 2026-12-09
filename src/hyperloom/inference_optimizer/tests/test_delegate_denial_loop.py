@@ -15,6 +15,7 @@ from hyperloom.orchestrator.tests.mock_backend import MockBackend, ScriptedPlan
 from hyperloom.inference_optimizer.protocol.action_surfaces import FULL_ENABLED_ACTIONS
 from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
 from hyperloom.inference_optimizer.session.paths import make_session_dir
+from hyperloom.orchestrator.state.shared_state import SharedState
 
 
 def _silent_coordinator(session_dir) -> Coordinator:
@@ -281,7 +282,6 @@ async def test_a_policy_denial_is_a_row_of_the_open_phase_event(session_dir):
 # Mission summary: the stack-changed warning
 def test_the_stack_changed_hint_names_an_action_orchestration_is_offered():
     """Orchestration echoes the named action back as ``action_name``; a retired name would only earn a policy denial."""
-    from hyperloom.orchestrator.state.shared_state import SharedState
 
     s = SharedState(
         baseline_tput=100.0,
@@ -294,7 +294,6 @@ def test_the_stack_changed_hint_names_an_action_orchestration_is_offered():
 
 
 def test_mission_summary_flags_a_stack_that_outgrew_its_validation():
-    from hyperloom.orchestrator.state.shared_state import SharedState
 
     s = SharedState(
         baseline_tput=100.0,
@@ -383,7 +382,7 @@ async def test_delegate_explore_grid_already_measured_on_this_stack_is_denied(se
                     "extra_server_args": "--max-running-requests 48",
                     "extra_envs": {},
                     "outcome": "REVERT",
-                    "workload_signature": workload_signature(),
+                    "workload_signature": workload_signature(c.shared_state),
                     "measured_against": {
                         "throughput": 800.0,
                         "extra_server_args": "",
@@ -426,7 +425,7 @@ async def test_delegate_explore_grid_refused_on_throughput_is_admitted_once_the_
                     "outcome": "REVERT",
                     "reason": "gain_below_threshold",
                     "graded_gain_pct": 0.7,
-                    "workload_signature": workload_signature(),
+                    "workload_signature": workload_signature(c.shared_state),
                     "measured_against": {
                         "throughput": 800.0,
                         "extra_server_args": "",
@@ -552,8 +551,9 @@ def test_explore_grid_coverage_tells_a_variant_removal_from_the_base_one():
     kept = {"name": "keeps_foo", "extra_args": "--foo 1 --b 1", "args_mode": "replace"}
     removes = {**kept, "name": "removes_foo", "remove_args": ["--foo"]}
     queued = [SimpleNamespace(kind="explore", params={**base, "grid": [kept]})]
-    assert explore_grid_already_covered({**base, "grid": [removes]}, queued, {}) is None
-    assert explore_grid_already_covered({**base, "grid": [dict(kept, name="again")]}, queued, {}) is not None
+    state = SharedState()
+    assert explore_grid_already_covered({**base, "grid": [removes]}, queued, state) is None
+    assert explore_grid_already_covered({**base, "grid": [dict(kept, name="again")]}, queued, state) is not None
 
 
 def test_explore_grid_coverage_refuses_a_grid_made_only_of_known_dead_changes():
@@ -569,27 +569,27 @@ def test_explore_grid_coverage_refuses_a_grid_made_only_of_known_dead_changes():
     death = {
         "name": "v00",
         "outcome": "FAILED",
-        "workload_signature": workload_signature(),
+        "workload_signature": workload_signature(SharedState()),
         "extra_server_args": "",
         "extra_envs": dict(aiter_on),
         "error_class": "server_init_dead",
         "error_excerpt": "ValueError: Unquantized MoE backend 'ROCm AITER' is unsupported",
     }
-    ledger = {"tested": {"fp-v00": death}}
+    state = SharedState(explore_search={"tested": {"fp-v00": death}})
     base = {"base_tput": 800.0}
     sibling = {"name": "v02", "extra_envs": {**aiter_on, "HL_KNOB": "1"}}
     new = {"name": "v01", "extra_envs": {"HL_KNOB": "1"}}
 
-    denied = explore_grid_already_covered({**base, "grid": [sibling]}, [], ledger)
+    denied = explore_grid_already_covered({**base, "grid": [sibling]}, [], state)
     assert denied is not None and denied.rule == "explore_grid_already_covered"
     assert str(denied) == (
         "delegate{action_name='explore'} adds nothing new: v02 carrying a change the framework refused at start"
     )
     queued = [SimpleNamespace(kind="explore", params={**base, "grid": [new]})]
-    mixed = explore_grid_already_covered({**base, "grid": [new, sibling]}, queued, ledger)
+    mixed = explore_grid_already_covered({**base, "grid": [new, sibling]}, queued, state)
     assert str(mixed) == (
         "delegate{action_name='explore'} adds nothing new: v01 already measured, queued or running on the current "
         "stack; v02 carrying a change the framework refused at start"
     )
-    assert explore_grid_already_covered({**base, "grid": [sibling, new]}, [], ledger) is None
-    assert explore_grid_already_covered({**base, "source": "stack_revalidate", "grid": [sibling]}, [], ledger) is None
+    assert explore_grid_already_covered({**base, "grid": [sibling, new]}, [], state) is None
+    assert explore_grid_already_covered({**base, "source": "stack_revalidate", "grid": [sibling]}, [], state) is None

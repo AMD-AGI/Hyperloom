@@ -81,7 +81,6 @@ _PRUNED_DIR_NAMES = frozenset(
         "venv",
         "_audit_artifacts",
         "_bypass_repo_scan_fixture",  # ephemeral kernel-resolver test fixture
-        "TraceLens-internal",
         "InferenceX",
     }
 )

@@ -27,9 +27,13 @@ from hyperloom.common import rocm_smi
 #: matched on its entrypoint alone: its per-rank workers are
 #: ``multiprocessing.spawn`` children carrying no identifying argv, so only
 #: descent from the wrapper reaches them, which is teardown's job and not this
-#: scan's.
+#: scan's. A multi-branch session is matched on its console script and package
+#: name, whatever the subcommand: its scheduler holds no VRAM, so between two
+#: benchmark servers the VRAM check reads the session's cards as free.
 STALE_PROCESS_PATTERNS = (
     "hyperloom optimize",
+    "hyperloom-multibranch",
+    "hyperloom_multibranch",
     "atom.entrypoints",
     "sglang.launch_server",
     "sglang::",

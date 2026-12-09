@@ -26,6 +26,7 @@ from inference_suite.load.fixed import (
     FixedRound,
     client_argv,
     run_fixed,
+    warmup_pass,
 )
 from inference_suite.runtime.phases import Phase, PhaseClock
 from inference_suite.runtime.server import Server
@@ -98,8 +99,8 @@ def dataset(tmp_path: Path) -> Path:
 
 
 def _workload(dataset: Path, **changes: object):
-    return replace(_FIXED, concurrency=2, osl=64, num_prompts=6, num_warmups=2, **changes,
-                   dataset=PromptDataset(str(dataset)))  # fmt: skip
+    shape = {"concurrency": 2, "osl": 64, "num_prompts": 6, "num_warmups": 2, **changes}
+    return replace(_FIXED, **shape, dataset=PromptDataset(str(dataset)))
 
 
 def _run_client(base_url: str, dataset: Path, result: Path, prompts: int = 6) -> int:
@@ -111,7 +112,7 @@ def _run_client(base_url: str, dataset: Path, result: Path, prompts: int = 6) ->
 
 def test_a_dataset_pass_runs_at_the_workload_s_concurrency_on_its_own_seed(dataset: Path):
     target = ClientTarget("http://h:1", "/models/m", "m")
-    argv = client_argv(ClientTool("/py", "/ix"), target, _workload(dataset), ClientPass(7, 5, None))
+    argv = client_argv(ClientTool("/py", "/ix"), target, _workload(dataset), ClientPass(7, 5, Path("/r/result.json")))
     assert (argv[argv.index("--max-concurrency") + 1], argv[argv.index("--seed") + 1]) == ("2", "7")
 
 
@@ -144,15 +145,16 @@ def test_a_measured_pass_with_fewer_prompts_than_its_concurrency_says_the_level_
     assert "sends 1 prompts at concurrency 2" in warning
 
 
-def test_a_warmup_pass_below_its_concurrency_warns_of_nothing(server, dataset, capsys):
-    _, base_url = server
-    argv = client_argv(
-        ClientTool(sys.executable, "/unused"), ClientTarget(base_url, "/models/m", "m"), _workload(dataset),
-        ClientPass(1, 1, None),
-    )  # fmt: skip
+def test_a_warmup_pass_sends_random_prompts_so_it_primes_none_of_the_dataset_the_measured_pass_sends(dataset: Path):
+    tool, target, workload = ClientTool("/py", "/ix"), ClientTarget("http://h:1", "/models/m", "m"), _workload(dataset)
+    without = replace(workload, dataset=None)
+    random = client_argv(tool, target, without, warmup_pass(without))
 
-    assert dataset_client.main(list(argv[2:])) == 0
-    assert "WARNING" not in capsys.readouterr().err
+    warmup = client_argv(tool, target, workload, warmup_pass(workload))
+    measured = client_argv(tool, target, workload, ClientPass(0, 6, Path("/r/result.json")))
+
+    assert warmup == random and "--dataset" not in warmup
+    assert measured[1] == str(fixed.DATASET_CLIENT) and measured[measured.index("--dataset") + 1] == str(dataset)
 
 
 def test_one_seed_sends_one_order_and_another_seed_another():
@@ -212,9 +214,9 @@ def test_percentiles_interpolate_as_numpy_does():
     assert [dataset_client.percentile(values, p) for p in (50, 90, 99)] == pytest.approx([3.0, 7.6, 9.76])
 
 
-def test_a_fixed_round_drives_the_dataset_client_through_warmup_and_measured_pass(tmp_path, server, dataset):
+def test_a_fixed_round_drives_the_dataset_client_through_its_measured_pass(tmp_path, server, dataset):
     fake, base_url = server
-    config = _round_config(tmp_path, WorkloadKind.FIXED, fixed=_workload(dataset))
+    config = _round_config(tmp_path, WorkloadKind.FIXED, fixed=_workload(dataset, num_warmups=0))
     (tmp_path / "run" / "client").mkdir(parents=True)
     clock = PhaseClock()
     fake_server = Server(base_url, True, None, lambda: True)
@@ -222,8 +224,8 @@ def test_a_fixed_round_drives_the_dataset_client_through_warmup_and_measured_pas
     outcome = run_fixed(FixedRound(config, ClientTool(sys.executable, "/unused"), fake_server, gate, clock))
 
     assert outcome.stop is None, outcome.stop
-    assert [mark.phase for mark in clock.marks] == [Phase.WARMUP, Phase.MEASURED, Phase.FINISHED]
-    assert len(fake.bodies) == 2 + 6
+    assert [mark.phase for mark in clock.marks] == [Phase.MEASURED, Phase.FINISHED]
+    assert len(fake.bodies) == 6
     metrics = outcome.metrics.to_document()
     assert (metrics["requested_requests"], metrics["completed_requests"], metrics["failed_requests"]) == (6, 6, 0)
     assert metrics["total_output_tokens"] == 24 and outcome.timed is not None

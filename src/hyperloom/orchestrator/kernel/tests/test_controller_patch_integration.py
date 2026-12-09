@@ -1371,11 +1371,12 @@ async def test_controller_entry_uses_session_writeback_for_every_mode(tmp_path, 
 
     async def capture_callback(**kwargs):
         callbacks.append(kwargs["session"].record_keep)
-        return integration.ControllerIntegrationSummary("completed", (), 0, 0, 0, "")
+        return integration.ControllerIntegrationSummary("completed", (), 0, 0, 0)
 
     monkeypatch.setattr(integration, "integrate_controller_patches", capture_callback)
     await phase._run_kernel_rewrite_controller(tmp_path / "handoff", tmp_path / "output", {})
 
+    assert coordinator.shared_state.kernel_rewrite_controller_result["integration"]["status"] == "completed"
     assert len(callbacks) == 1
     assert callbacks[0].__func__ is WritebackCollaborator.record_integrate_keep
     assert callbacks[0].__self__.shared_state is coordinator.shared_state
@@ -1414,7 +1415,7 @@ async def test_a_controller_the_orchestrator_cancelled_is_not_this_cycles_result
 
     async def _integrate(**kwargs):
         integrated.append(kwargs)
-        return integration.ControllerIntegrationSummary("completed", (), 0, 0, 0, "")
+        return integration.ControllerIntegrationSummary("completed", (), 0, 0, 0)
 
     monkeypatch.setattr(integration, "integrate_controller_patches", _integrate)
     await phase._run_kernel_rewrite_controller(tmp_path / "handoff", output, {})

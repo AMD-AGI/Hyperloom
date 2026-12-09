@@ -4,6 +4,7 @@
 import asyncio
 import json
 import math
+import os
 import tempfile
 from dataclasses import replace
 from pathlib import Path
@@ -1063,6 +1064,43 @@ async def test_a_stopped_session_keeps_a_busy_dev_lease_and_a_released_one_gives
     await session_rig.session.stop()
     await session_rig.session.release()
     assert session_rig.held.reclaimed == [("unless busy", B1), ("all", B1)]
+
+
+def test_a_confined_lease_s_commands_start_from_the_lease_s_environment_and_the_forwarded_not_the_app_s(
+    tmp_path, monkeypatch
+):
+    """The image's settings reach a confined command whatever their name, as they reach a test's runner, but not the
+    Pod's job topology, XDG directories or git settings; of the app's own environment only its search paths and what
+    the sandbox forwards (the LLM gateway's key): neither another credential nor what the app set for itself."""
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "forwarded-key")
+    monkeypatch.setenv("GH_TOKEN", "app-secret")
+    monkeypatch.setenv("HYPERLOOM_SET_BY_THE_APP", "1")
+    worktree = SimpleNamespace(path=tmp_path / "worktree", linked=(), admin=None, holds=lambda _c: False)
+    worktree.path.mkdir()
+    isolation = BwrapIsolation(BwrapProbe("/usr/bin/bwrap", (0, 13, 1), ()))
+    dropped = {
+        "MASTER_ADDR": "10.0.0.2",
+        "PET_NNODES": "2",
+        "GIT_DIR": "/app/.git",
+        "XDG_CONFIG_HOME": "/root/.config",
+    }
+    lease = BranchLease(
+        "lease-1", B1, (0,), tmp_path / "lease-1", {"ROCPROFILER_QUEUE_INTERPOSITION": "0", **dropped}, 0
+    )
+
+    sandbox = local_dev_sandboxes(lambda branch: worktree, processes=None, limits=LIMITS, choose=lambda: isolation)(
+        B1, lease
+    )
+    try:
+        env = sandbox.env({})
+    finally:
+        asyncio.run(sandbox.stop())
+
+    assert sandbox.isolation is isolation
+    assert env["ROCPROFILER_QUEUE_INTERPOSITION"] == "0"
+    assert not set(dropped) & set(env)
+    assert env["ANTHROPIC_API_KEY"] == "forwarded-key" and env["PATH"].endswith(os.environ["PATH"])
+    assert "GH_TOKEN" not in env and "HYPERLOOM_SET_BY_THE_APP" not in env
 
 
 def test_where_bubblewrap_sandboxes_an_agent_a_lease_writes_its_root_and_reads_its_worktree_links_and_git(tmp_path):

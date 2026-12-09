@@ -35,21 +35,18 @@ from inference_suite.contracts import (
     VersionBasis,
     Workload,
 )
+from inference_suite.frameworks import Framework, framework_facts
 from inference_suite.golden import golden_owned_settings
 from inference_suite.pins import INFERENCEX_CLIENT_COMMIT, INFERENCEX_TOOL
 from inference_suite.recipe.defaults import TABLE_PATH, default_table
 from inference_suite.recipe.golden_curve import GoldenLength, golden_requests
 from inference_suite.recipe.image_version import recipe_image_facts, tag_version
 from inference_suite.recipe.model import (
-    ATOM_TOPOLOGY,
-    SGLANG_ENTRYPOINT,
-    SGLANG_TOPOLOGY,
-    VLLM_ENTRYPOINT,
-    VLLM_TOPOLOGY,
     InferencexSnapshot,
     RecipeSourceError,
     RepoBundle,
     SourceLaunch,
+    TopologySpelling,
 )
 from inference_suite.recipe import resolve
 from inference_suite.recipe.resolve import Miss, SourceSnapshot, UnreadSource, resolve_base
@@ -156,6 +153,7 @@ def test_the_client_commit_is_the_pin_whatever_inferencex_main_is_at():
 def test_a_shell_user_file_wins_over_every_recipe():
     script = (
         b"export SGLANG_USE_AITER=1\nexport HF_TOKEN=$TOKEN\nexport HIP_VISIBLE_DEVICES=0,1,2,3\n"
+        b"export HSA_VISIBLE_DEVICES=0\nexport GPU_DEVICE_ORDINAL=0\n"
         b"python3 -m sglang.launch_server --model-path /models/r1 --tp 4 --mem-fraction-static 0.7 --port 30000\n"
     )
     user_file = parse_user_file("launch.sh", script, framework="sglang")
@@ -169,7 +167,7 @@ def test_a_shell_user_file_wins_over_every_recipe():
         Topology(4),
     )
     assert base.image.version_basis is VersionBasis.NOT_APPLICABLE
-    assert {"--port", "HIP_VISIBLE_DEVICES"} <= set(base.stripped)
+    assert {"--port", "HIP_VISIBLE_DEVICES", "HSA_VISIBLE_DEVICES", "GPU_DEVICE_ORDINAL"} <= set(base.stripped)
     assert base.warnings == ("launch.sh exports HF_TOKEN from shell variables; the base carries none of them",)
 
 
@@ -434,7 +432,7 @@ def _only_launch(monkeypatch, framework: str, args: tuple[str, ...]) -> None:
     launch = SourceLaunch(
         source=_base(_fixed()).source,
         framework=framework,
-        entrypoint=VLLM_ENTRYPOINT if framework == "vllm" else SGLANG_ENTRYPOINT,
+        entrypoint=framework_facts(Framework(framework)).server_command.entrypoint,
         topology=Topology(2),
         conc=64,
         exact=True,
@@ -643,7 +641,7 @@ _ROWS = [
     ("sglang", {"gfx950"}, "--trust-remote-code --mem-fraction-static 0.8",
      {"SGLANG_USE_AITER": "1"}),
     ("sglang", {"gfx1151"},
-     "--trust-remote-code --mem-fraction-static 0.5 --attention-backend triton --disable-cuda-graph",
+     "--trust-remote-code --mem-fraction-static 0.5 --attention-backend triton --disable-decode-cuda-graph --disable-prefill-cuda-graph",
      {"SGLANG_USE_AITER": "0"}),
     ("sglang", {"gfx1201"},
      "--trust-remote-code --mem-fraction-static 0.9 --attention-backend triton",
@@ -651,10 +649,10 @@ _ROWS = [
     ("sglang", set(), "--trust-remote-code", {}),
     ("vllm", {"gfx942", "gfx950"}, "--trust-remote-code --gpu-memory-utilization 0.95",
      {"VLLM_ROCM_USE_AITER": "1"}),
-    ("vllm", {"gfx1201"}, "--trust-remote-code --gpu-memory-utilization 0.9",
-     {"VLLM_ROCM_USE_AITER": "0", "FLASH_ATTENTION_TRITON_AMD_ENABLE": "TRUE"}),
-    ("vllm", {"gfx1100", "gfx1151"}, "--trust-remote-code --gpu-memory-utilization 0.95",
-     {"VLLM_ROCM_USE_AITER": "0", "VLLM_ROCM_USE_AITER_MHA": "0", "VLLM_ROCM_USE_AITER_RMSNORM": "0"}),
+    ("vllm", {"gfx1201"}, "--trust-remote-code --gpu-memory-utilization 0.9 --attention-backend ROCM_AITER_UNIFIED_ATTN",
+     {"VLLM_ROCM_USE_AITER": "1", "VLLM_ROCM_USE_AITER_RMSNORM": "0", "FLASH_ATTENTION_TRITON_AMD_ENABLE": "TRUE"}),
+    ("vllm", {"gfx1100", "gfx1151"}, "--trust-remote-code --gpu-memory-utilization 0.95 --attention-backend ROCM_AITER_UNIFIED_ATTN",
+     {"VLLM_ROCM_USE_AITER": "1", "VLLM_ROCM_USE_AITER_RMSNORM": "0", "FLASH_ATTENTION_TRITON_AMD_ENABLE": "TRUE"}),
     ("vllm", set(), "--trust-remote-code", {}),
     ("atom", {"gfx942", "gfx950"}, "--trust-remote-code", {}),
     ("atom", set(), "--trust-remote-code", {}),
@@ -800,17 +798,17 @@ def test_a_user_file_is_the_base_whatever_source_could_not_be_read():
 
 
 @pytest.mark.parametrize(
-    ("spelling", "args", "topology"),
+    ("framework", "args", "topology"),
     [
-        (SGLANG_TOPOLOGY, ("--tp-size", "4", "--ep-size", "2"), Topology(4, 2)),
-        (VLLM_TOPOLOGY, ("-tp", "4", "--data-parallel-size", "2", "--enable-expert-parallel"), Topology(4, 8)),
-        (VLLM_TOPOLOGY, ("-tp", "4", "-ep"), Topology(4, 4)),
-        (ATOM_TOPOLOGY, ("-tp", "8", "--enable-expert-parallel"), Topology(8, 8)),
-        (VLLM_TOPOLOGY, ("--max-num-seqs", "8"), Topology(1, 1)),
+        (Framework.SGLANG, ("--tp-size", "4", "--ep-size", "2"), Topology(4, 2)),
+        (Framework.VLLM, ("-tp", "4", "--data-parallel-size", "2", "--enable-expert-parallel"), Topology(4, 8)),
+        (Framework.VLLM, ("-tp", "4", "-ep"), Topology(4, 4)),
+        (Framework.ATOM, ("-tp", "8", "--enable-expert-parallel"), Topology(8, 8)),
+        (Framework.VLLM, ("--max-num-seqs", "8"), Topology(1, 1)),
     ],
 )
-def test_each_framework_reads_its_topology_spellings(spelling, args, topology):
-    assert spelling.read(args) == topology
+def test_each_framework_reads_its_topology_spellings(framework, args, topology):
+    assert TopologySpelling.of(framework).read(args) == topology
 
 
 def test_a_snapshot_missing_the_framework_cookbook_is_refused():
@@ -836,7 +834,7 @@ def test_vllm_short_expert_parallel_reads_the_same_topology_from_a_recipe_and_th
 
     assert (recipe.source.kind, default.source.kind) == (SourceKind.VLLM_RECIPES, SourceKind.DEFAULT_TABLE)
     for base in (recipe, default):
-        assert base.topology == VLLM_TOPOLOGY.read(base.args) == Topology(4, 4)
+        assert base.topology == TopologySpelling.of(Framework.VLLM).read(base.args) == Topology(4, 4)
 
 
 def test_a_base_records_the_revision_each_source_was_read_at():

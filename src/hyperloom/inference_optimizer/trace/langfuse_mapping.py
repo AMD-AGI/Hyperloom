@@ -11,14 +11,8 @@ from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from hyperloom_common.credential_names import SENSITIVE_ENV_NAME_MARKERS
-
-from hyperloom.common.env_safety import (
-    BENCHMARK_SECRET_ENV_NAMES,
-    is_secret_shaped_env_name,
-    redact_secret_env_values,
-    redact_secret_values,
-)
+from hyperloom.common.env_safety import redact_secret_env_values, redact_secret_values
+from hyperloom_common.credential_names import is_credential_env_name
 
 from .llm_trace import LLM_STATUS_OK
 
@@ -196,14 +190,9 @@ def redact_env(environ: Mapping[str, str]) -> dict[str, str]:
     """Snapshot the process environment with secret values redacted."""
     out: dict[str, str] = {}
     for key, value in environ.items():
-        upper = key.upper()
-        if (
-            upper in BENCHMARK_SECRET_ENV_NAMES
-            or is_secret_shaped_env_name(upper)
-            or any(marker in upper for marker in SENSITIVE_ENV_NAME_MARKERS)
-        ):
+        if is_credential_env_name(key):
             out[key] = _REDACTED
-        elif upper in _JSON_ENV_MAP_NAMES and value:
+        elif key.upper() in _JSON_ENV_MAP_NAMES and value:
             out[key] = _redact_json_env_map(value)
         else:
             out[key] = redact_secret_values(value) if value else value

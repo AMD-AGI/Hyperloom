@@ -60,8 +60,8 @@ skip the user-approval step (#1314).
 Suggested Docker images:
 
 - `vllm`: `docker.io/vllm/vllm-openai-rocm:v0.34.0-rocm100`
-- `sglang` MI300X: `docker.io/lmsysorg/sglang-rocm:v0.5.23-rocm10-mi30x-20261111`
-- `sglang` MI355X: `docker.io/lmsysorg/sglang-rocm:v0.5.23-rocm10-mi35x-20261111`
+- `sglang` MI300X: `docker.io/lmsysorg/sglang-rocm:v1.0.0-rocm10-mi30x-20261206`
+- `sglang` MI355X: `docker.io/lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261206`
 - `atom`: see [ATOM Docker container](#atom-docker-container)
 
 In Docker mode, start a long-running container on `HYPERLOOM_DOCKER_TARGET_HOST`
@@ -243,8 +243,8 @@ and the stop reason. Never print API keys, tokens, or custom header values.
 ATOM is an AMD out-of-tree serving engine that Hyperloom launches as
 `python3 -m atom.entrypoints.openai_server`. The subsections below replace the
 generic execution shell, run mode, setup, runtime install and launch command for
-`FRAMEWORK=atom`; everything else above applies unchanged. ATOM is single-node
-(IR-8 in the optimizer skill). The KERNEL_AGENT phase runs GEAK, the same backend
+`FRAMEWORK=atom`; everything else above applies unchanged. See IR-8 in the
+optimizer skill. The KERNEL_AGENT phase runs GEAK, the same backend
 every other framework gets when the operator names none; preserve an explicit
 `KERNEL_OPT_BACKEND_ORDER` from the caller or `.env` rather than clearing it. For
 the per-kernel KernelForge backend use the

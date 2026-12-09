@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 import time
 from collections.abc import Iterator
@@ -397,6 +398,86 @@ def test_a_pending_timeout_of_a_create_without_a_key_is_asked_again_without_one(
         False,
         False,
     ]
+
+
+# -- metadata the host adds to every create ------------------------------------------------------------------------
+#: What a host adds; the value is recognisable, so a leak into a log or an error is found by a substring search.
+ADDED = {"agent-sandbox.io/workspace": "sentinel-workspace-4242", "team.example/cost-center": "cc-7"}
+
+
+def _metadata_sent(service: _Service) -> list[dict[str, str]]:
+    return [call.body["metadata"] for call in service.calls("POST", "/v2/sandboxes")]
+
+
+@pytest.fixture
+def adding(service: _Service) -> E2BSandboxProvider:
+    keys = {"dev": KEY_DEV, "measurement": KEY_MEASUREMENT}
+    return E2BSandboxProvider(keys, api_url=service.url, sandbox_url=service.url, retry=FAST, metadata=dict(ADDED))
+
+
+def test_the_added_metadata_is_on_every_send_of_a_create_beside_the_callers_own(
+    service: _Service, adding: E2BSandboxProvider, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The first send, its replay after a cut and the send under a fresh key after a pending timeout all carry it."""
+    caplog.set_level(logging.DEBUG)
+    service.reply("POST", "/v2/sandboxes", GATEWAY_CUTS[0], PENDING_TIMEOUT_REFUSAL, (201, SANDBOX))
+    given = {IDEMPOTENCY_KEY: "k-1", "hyperloom.run-id": "run-1"}
+    sb = _create(adding, metadata=given, options=CreateOptions(wait_sec=5))
+    assert sb.sandbox_id == "sbx-1"
+    assert _keys_sent(service) == ["k-1", "k-1", "k-1:p1"]
+    for sent in _metadata_sent(service):
+        assert {key: sent[key] for key in ADDED} == ADDED
+        assert sent["hyperloom.run-id"] == "run-1" and PENDING_TIMEOUT_KEY in sent
+        assert set(sent) == {*ADDED, IDEMPOTENCY_KEY, PENDING_TIMEOUT_KEY, "hyperloom.run-id"}
+    assert given == {IDEMPOTENCY_KEY: "k-1", "hyperloom.run-id": "run-1"}, "the caller's mapping is not changed"
+    assert ADDED["agent-sandbox.io/workspace"] not in caplog.text + repr(adding)
+
+
+def test_without_added_metadata_a_create_sends_what_it_always_did(
+    service: _Service, provider: E2BSandboxProvider
+) -> None:
+    service.reply("POST", "/v2/sandboxes", (201, SANDBOX))
+    _create(provider, metadata={IDEMPOTENCY_KEY: "k-1", "a": "b"}, options=CreateOptions(wait_sec=5))
+    assert _metadata_sent(service) == [{IDEMPOTENCY_KEY: "k-1", "a": "b", PENDING_TIMEOUT_KEY: "5"}]
+
+
+def test_a_key_the_caller_also_sends_is_the_callers(service: _Service) -> None:
+    """The host cannot supply a key Hyperloom writes; should a caller send one the host added, the caller's wins."""
+    shared = {"team.example/shared": "host"}
+    keys = {"dev": KEY_DEV}
+    provider = E2BSandboxProvider(keys, api_url=service.url, sandbox_url=service.url, retry=FAST, metadata=shared)
+    service.reply("POST", "/v2/sandboxes", (201, SANDBOX))
+    _create(provider, metadata={"team.example/shared": "caller"})
+    assert _metadata_sent(service)[0]["team.example/shared"] == "caller"
+
+
+def test_find_does_not_carry_the_added_metadata(service: _Service, adding: E2BSandboxProvider) -> None:
+    """A sandbox made before the host set it is still this run's, so a find matches on the caller's pairs alone."""
+    service.reply("GET", "/v2/sandboxes", (200, [_listed("sbx-a", {"k": "v"})]))
+    assert [info.sandbox_id for info in adding.find({"k": "v"}, role="dev")] == ["sbx-a"]
+    (call,) = service.calls("GET", "/v2/sandboxes")
+    assert unquote(call.query["metadata"][0]) == "k=v"
+
+
+_URLS = {"api_url": "http://api.invalid", "sandbox_url": "http://sandboxes.invalid"}
+
+
+@pytest.mark.parametrize(
+    ("added", "named"),
+    [
+        ({IDEMPOTENCY_KEY: "fixed"}, IDEMPOTENCY_KEY),
+        ({PENDING_TIMEOUT_KEY: "60"}, PENDING_TIMEOUT_KEY),
+        ({"hyperloom.purpose": "dev"}, "hyperloom.purpose"),
+        ({"team.example/n": 3}, "team.example/n"),
+    ],
+    ids=["idempotency_key", "pending_timeout", "hyperloom_prefix", "not_a_string"],
+)
+def test_the_provider_refuses_added_metadata_that_breaks_a_rule_naming_the_key(
+    added: dict[str, object], named: str
+) -> None:
+    with pytest.raises(ValueError, match=re.escape(named)) as refused:
+        E2BSandboxProvider({"dev": KEY_DEV}, **_URLS, metadata=added)  # type: ignore[arg-type]
+    assert str(next(iter(added.values()))) not in str(refused.value)
 
 
 @pytest.mark.parametrize(

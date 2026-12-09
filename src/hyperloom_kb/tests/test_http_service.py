@@ -16,7 +16,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from email.message import Message
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import Any
 
 import pytest
 
@@ -225,16 +225,6 @@ def _client(url: str, tmp_path: Path) -> RemoteClient:
     return RemoteClient(RemoteConfig(url, TOKEN, spool_root=tmp_path / "spool"))
 
 
-def _fetched(client: RemoteClient, sha256: str) -> bytes:
-    received: list[bytes] = []
-
-    def receive(size: int, stream: BinaryIO) -> None:
-        received.append(stream.read(size))
-
-    client.fetch_file(sha256, receive)
-    return b"".join(received)
-
-
 def _record_json(prompt_block: str, experience_id: str) -> dict[str, Any]:
     block = prompt_block.split(f"Experience {experience_id}\n", 1)[1]
     record = block.split("\nRecord:\n", 1)[1]
@@ -360,7 +350,6 @@ def test_a_file_field_is_kept_by_the_kb_and_a_read_renders_the_path_it_is_read_f
         receipt = session.publish()
         artifact.unlink()
         read = client.read(ReadQuery(DECISION, _read_context()))
-        fetched = _fetched(client, hashlib.sha256(content).hexdigest())
         held = client.missing_files(session.record.files())
 
     ref = FileRef("profile.json", hashlib.sha256(content).hexdigest(), len(content))
@@ -370,7 +359,7 @@ def test_a_file_field_is_kept_by_the_kb_and_a_read_renders_the_path_it_is_read_f
     assert rendered == {"file": "profile.json", "bytes": len(content), "path": str(app.file_path(ref))}
     assert Path(rendered["path"]).read_bytes() == content
     assert content.decode() not in read.prompt_block
-    assert (fetched, held) == (content, ())
+    assert held == ()
 
 
 def test_raw_logs_are_kept_by_the_kb_with_their_record_and_a_read_renders_where_they_are_read(tmp_path: Path) -> None:
@@ -430,7 +419,6 @@ def test_a_write_naming_a_file_the_kb_lacks_is_refused_until_its_bytes_arrive(tm
         bad_name = _put_bytes(url, "not-a-digest", b"[1, 2, 3]\n")
         written = client.write(experience, files={ref.sha256: artifact})
         again = _put_bytes(url, ref.sha256, artifact.read_bytes())
-        absent = _http(url, "GET", f"/v1/files/{'0' * 64}")
 
     assert refused[0] == 409
     assert (refused[1]["error"], refused[1]["missing"]) == ("missing_files", [ref.sha256])
@@ -439,7 +427,6 @@ def test_a_write_naming_a_file_the_kb_lacks_is_refused_until_its_bytes_arrive(tm
     assert "hash to" in wrong_bytes[1]["detail"]
     assert written.status == "created"
     assert again == (200, {"status": "unchanged", "sha256": ref.sha256, "bytes": ref.bytes})
-    assert absent[0] == 404
 
 
 def test_notes_written_outside_the_schema_are_kept_and_rendered_like_other_text(tmp_path: Path) -> None:
@@ -647,16 +634,16 @@ def test_a_restarted_sqlite_service_exports_a_schema_it_has_not_read_since_witho
         objectives=(ObjectiveDeclaration("latency@v1", "Minimize latency."),),
         identity=(FieldDeclaration("model", "Model."),),
     )
-    pulled = _declaration()
+    other = _declaration()
     ExperienceHTTPService(HTTPServiceConfig(home, TOKEN), served, None, database=open_database(home)).write(
-        _experience(pulled), pulled
+        _experience(other), other
     )
     restarted = ExperienceHTTPService(HTTPServiceConfig(home, TOKEN), served, None, database=open_database(home))
 
-    page = restarted.export(schema_ref=pulled.schema_ref)
+    page = restarted.export(schema_ref=other.schema_ref)
 
-    assert page["declaration"] == pulled.to_dict()
-    assert [item["experience"]["id"] for item in page["items"]] == [_experience(pulled).id]
+    assert page["declaration"] == other.to_dict()
+    assert [item["experience"]["id"] for item in page["items"]] == [_experience(other).id]
 
 
 def test_invalid_requests_are_rejected(tmp_path: Path) -> None:
@@ -754,7 +741,6 @@ def test_every_endpoint_requires_the_service_token(tmp_path: Path) -> None:
         ("POST", "/v1/read", {"decision": DECISION, "context": {}}),
         ("PUT", f"/v1/experiences/{experience.id}", {"experience": experience.to_dict()}),
         ("POST", "/v1/files/missing", {"files": []}),
-        ("GET", f"/v1/files/{digest}", None),
         ("PUT", f"/v1/files/{digest}", {}),
         ("GET", "/v1/unknown", None),
     )
@@ -812,10 +798,11 @@ def test_a_spooled_write_keeps_its_own_copy_of_each_file_it_names(tmp_path: Path
     spooled = offline.publish(experience, files={ref.sha256: artifact})
     artifact.unlink()
 
-    with RunningServer(_app(tmp_path / "service", schema)) as url:
+    app = _app(tmp_path / "service", schema)
+    with RunningServer(app) as url:
         online = RemoteClient(RemoteConfig(url, TOKEN, spool_root=spool))
         flushed = online.flush_spool()
-        fetched = _fetched(online, ref.sha256)
+    fetched = app.file_path(ref).read_bytes()
 
     assert spooled.status == "spooled"
     assert [item.status for item in flushed] == ["created"]

@@ -38,6 +38,7 @@ from packaging.specifiers import InvalidSpecifier, SpecifierSet
 
 from inference_suite.client_env import ClientEnvError, pinned_python
 from inference_suite.contracts.base_launch import LaunchQuery, UpstreamRevision, UpstreamSource, Workload
+from inference_suite.frameworks import Cookbook, framework_facts, framework_named
 from inference_suite.recipe.atom_catalog import ATOM_REPO, CATALOG, RECIPES_DIR
 from inference_suite.recipe.golden_curve import GoldenLength, GoldenRequest, golden_requests
 from inference_suite.recipe.image_version import release_version
@@ -66,12 +67,10 @@ from inference_suite.recipe.vllm_recipes import VllmRecipesSnapshot, vllm_recipe
 
 #: The only branch a source is read from unless InferenceX is pinned: what it has merged, never a pull request or a tag.
 MAIN = "main"
-VLLM_REPO = "https://github.com/vllm-project/vllm"
 HF_MODELS_API = "https://huggingface.co/api/models"
 #: The srt-slurm submodule InferenceX pins, under its project; its commit pins srtctl.
 SRT_SLURM = f"{PROJECT}/utils/srt-slurm"
 
-_FRAMEWORK_REPOS = {"sglang": SGLANG_REPO, "vllm": VLLM_REPO, "atom": ATOM_REPO}
 _INFERENCEX_SOURCE = "InferenceX"
 # What git says when the remote holds no object for the sha asked for, as opposed to failing to reach it.
 _NO_SUCH_OBJECT = re.compile(r"not our ref|unadvertised object")
@@ -103,9 +102,23 @@ _INFERENCEX_API: Mapping[str, tuple[str, ...]] = {
     "infx.srt_slurm.workload": ("NATIVE_TELEMETRY_BLOCK", "SHARED_BLOCKS"),
 }
 
+#: InferenceX's answer to one :class:`~inference_suite.recipe.golden_curve.GoldenRequest` document, as a
+#: :class:`~inference_suite.recipe.golden_curve.GoldenLength` document; source for a child that has imported
+#: ``GOLDEN_DIR``, ``curve_name`` and ``golden_length`` from ``infx.golden_al_distribution``. A ValueError is how
+#: InferenceX refuses a draft config, so it is the answer.
+GOLDEN_ANSWER_SOURCE = """
+def golden(asked):
+    try:
+        value = golden_length(asked["model_prefix"], asked["spec"], asked["thinking"], GOLDEN_DIR, asked["verify"])
+        curve = curve_name(asked["model_prefix"], asked["spec"], GOLDEN_DIR, asked["verify"])
+    except ValueError as error:
+        return {"value": None, "curve": None, "error": str(error)}
+    return {"value": value, "curve": curve, "error": None}
+"""
+
 # Run as ``python -I -c`` in the project directory of an InferenceX checkout: reads a request on stdin and writes the
 # answers as JSON on stdout. Upstream output is sent to stderr so stdout carries the answers alone. A ValueError is
-# how InferenceX refuses a point or a draft config, so it is recorded as the answer.
+# how InferenceX refuses a point, so it is recorded as the answer.
 _INFERENCEX_CHILD = (
     """
 import hashlib
@@ -147,15 +160,9 @@ def selection(recipe_path, environment):
         "golden_curve": curve,
     }
 
-
-def golden(asked):
-    try:
-        value = golden_length(asked["model_prefix"], asked["spec"], asked["thinking"], GOLDEN_DIR, asked["verify"])
-        curve = curve_name(asked["model_prefix"], asked["spec"], GOLDEN_DIR, asked["verify"])
-    except ValueError as error:
-        return {"value": None, "curve": None, "error": str(error)}
-    return {"value": value, "curve": curve, "error": None}
-
+"""
+    + GOLDEN_ANSWER_SOURCE
+    + """
 
 selections, rejections = {}, {}
 for point in request["points"]:
@@ -467,38 +474,45 @@ def _nested_statements(statement: ast.stmt) -> list[ast.stmt]:
     return []
 
 
-def _sglang_cookbook(into: Path) -> RepoBundle:
-    checkout = checkout_main(SGLANG_REPO, (CONFIG_DIR, AGENTX_DIR, COOKBOOK_DIR), into)
-    return checkout.bundle(
+def _with_sglang_cookbook(snapshot: SourceSnapshot, query: LaunchQuery, scratch: Path) -> SourceSnapshot:
+    checkout = checkout_main(SGLANG_REPO, (CONFIG_DIR, AGENTX_DIR, COOKBOOK_DIR), scratch / query.framework)
+    bundle = checkout.bundle(
         (
             *checkout.paths(CONFIG_DIR, ".jsx"),
             *checkout.paths(AGENTX_DIR, ".jsx"),
             *checkout.paths(COOKBOOK_DIR, ".mdx"),
         )
     )
+    return dataclasses.replace(snapshot, sglang_cookbook=bundle)
 
 
-def _atom_catalog(into: Path) -> RepoBundle:
-    checkout = checkout_main(ATOM_REPO, (str(Path(CATALOG).parent), RECIPES_DIR), into)
-    return checkout.bundle((CATALOG, *checkout.paths(RECIPES_DIR, ".md", nested=False)))
+def _with_atom_catalog(snapshot: SourceSnapshot, query: LaunchQuery, scratch: Path) -> SourceSnapshot:
+    checkout = checkout_main(ATOM_REPO, (str(Path(CATALOG).parent), RECIPES_DIR), scratch / query.framework)
+    bundle = checkout.bundle((CATALOG, *checkout.paths(RECIPES_DIR, ".md", nested=False)))
+    return dataclasses.replace(snapshot, atom_catalog=bundle)
 
 
-def _vllm_recipes(query: LaunchQuery) -> VllmRecipesSnapshot:
-    snapshot = VllmRecipesSnapshot({})
-    while urls := vllm_recipes_requests(query, snapshot):
-        snapshot = VllmRecipesSnapshot({**snapshot.responses, **{url: fetch_response(url) for url in urls}})
-    return snapshot
+def _with_vllm_recipes(snapshot: SourceSnapshot, query: LaunchQuery, scratch: Path) -> SourceSnapshot:
+    """The recipes site is fetched page by page, so ``scratch`` holds nothing of it."""
+    recipes = VllmRecipesSnapshot({})
+    while urls := vllm_recipes_requests(query, recipes):
+        recipes = VllmRecipesSnapshot({**recipes.responses, **{url: fetch_response(url) for url in urls}})
+    return dataclasses.replace(snapshot, vllm_recipes=recipes)
+
+
+#: How each cookbook is read into a snapshot.
+_COOKBOOKS: Mapping[Cookbook, Callable[[SourceSnapshot, LaunchQuery, Path], SourceSnapshot]] = {
+    Cookbook.SGLANG_COOKBOOK: _with_sglang_cookbook,
+    Cookbook.VLLM_RECIPES: _with_vllm_recipes,
+    Cookbook.ATOM_CATALOG: _with_atom_catalog,
+}
 
 
 def _with_cookbook(snapshot: SourceSnapshot, query: LaunchQuery, scratch: Path) -> SourceSnapshot:
     """``snapshot`` carrying the cookbook of the query's framework."""
-    if query.framework == "sglang":
-        return dataclasses.replace(snapshot, sglang_cookbook=_sglang_cookbook(scratch / "sglang"))
-    if query.framework == "vllm":
-        return dataclasses.replace(snapshot, vllm_recipes=_vllm_recipes(query))
-    if query.framework == "atom":
-        return dataclasses.replace(snapshot, atom_catalog=_atom_catalog(scratch / "atom"))
-    return snapshot
+    framework = framework_named(query.framework)
+    cookbook = None if framework is None else framework_facts(framework).cookbook
+    return snapshot if cookbook is None else _COOKBOOKS[cookbook](snapshot, query, scratch)
 
 
 def _with_model_card(snapshot: SourceSnapshot, model_id: str) -> SourceSnapshot:
@@ -539,7 +553,8 @@ def latest_release(repo: str) -> str | None:
 
 
 def _latest_releases(framework: str) -> dict[str, str]:
-    repo = _FRAMEWORK_REPOS.get(framework)
+    named = framework_named(framework)
+    repo = None if named is None else framework_facts(named).release_repo
     release = None if repo is None else latest_release(repo)
     return {} if release is None else {framework: release}
 
@@ -671,7 +686,6 @@ __all__ = [
     "HF_MODELS_API",
     "MAIN",
     "SRT_SLURM",
-    "VLLM_REPO",
     "Checkout",
     "InferencexAnswers",
     "InferencexCommitRefused",

@@ -6,11 +6,9 @@
 from __future__ import annotations
 
 import logging
-import os
 from pathlib import Path
 from typing import Any
 
-from hyperloom_common.env import env_bool
 
 log = logging.getLogger(__name__)
 
@@ -48,26 +46,16 @@ def _align_forge_shapes_for_aiter(
     """
     if forge_framework not in _AITER_CSV_TUNER_FRAMEWORKS:
         return shapes_json, None
-    if not env_bool("HYPERLOOM_GEMM_ALIGN_SHAPES", True):
-        return shapes_json, None
 
     from .gemm_shape_coverage import align_shapes_to_aiter_keys, load_shapes_json, write_shapes_json
 
     observed = load_shapes_json(shapes_json)
     if not observed:
         return shapes_json, None
-    try:
-        max_shapes = int(os.environ.get("HYPERLOOM_GEMM_ALIGN_MAX_SHAPES") or 64)
-    except (TypeError, ValueError):
-        max_shapes = 64
-    max_shapes = max(1, max_shapes)
+    max_shapes = 64
     if budget_sec > 0:
-        try:
-            per_shape = int(os.environ.get("HYPERLOOM_GEMM_TUNE_SEC_PER_SHAPE") or _AITER_TUNE_SEC_PER_SHAPE)
-        except (TypeError, ValueError):
-            per_shape = _AITER_TUNE_SEC_PER_SHAPE
         # Reserve a third of the window for JIT builds and the report step.
-        affordable = int(budget_sec * 0.66 * max(1, mp) // max(1, per_shape))
+        affordable = int(budget_sec * 0.66 * max(1, mp) // _AITER_TUNE_SEC_PER_SHAPE)
         max_shapes = min(max_shapes, max(len(observed), affordable))
     aligned, report = align_shapes_to_aiter_keys(observed, max_shapes=max_shapes)
     if not aligned or report.get("unchanged"):

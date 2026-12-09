@@ -134,15 +134,6 @@ def preflight_probe(session_dir: Path, task_id: str, *, reaped: Sequence[int]) -
     return out
 
 
-def drain_instrumentation(executor: Any) -> dict[str, Any] | None:
-    """Take the profile executor's per-attempt instrumentation report, if it keeps one."""
-    drain = getattr(executor, "drain_instrumentation_report", None)
-    if not callable(drain):
-        return None
-    report = drain()
-    return report if isinstance(report, dict) else None
-
-
 _SERVER_DIED_STEPS = frozenset({FailedStep.SERVER_DIED, FailedStep.SERVER_EXITED_BEFORE_READY})
 
 

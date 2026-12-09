@@ -54,11 +54,10 @@ from hyperloom.measure.jit.native.config import BUILD_STORE_ENV, BUILD_TRUST_ENV
 from hyperloom.measure.runner.native.builder import BUILD_PYTHON_ENV
 from hyperloom.measure.runner.native.recipes import native_recipes
 from hyperloom.measure.runner.native.session import pinned_checkouts
+from hyperloom_multibranch.frameworks.sglang import COMMIT_ENV, IMAGE_CHECKOUT, IMAGE_COMPONENT
 from hyperloom_multibranch.toolbox.build_preflight import (
     FULL_COMMIT,
     IMAGE_CHECKOUTS,
-    IMAGE_SGLANG_CHECKOUT,
-    SGL_KERNEL,
     PreflightSite,
     git_head,
     image_upstreams,
@@ -71,7 +70,6 @@ from hyperloom_multibranch.toolbox.build_preflight import (
 from hyperloom_multibranch.toolbox.native_builds import (
     BUILD_GFX_ENV,
     BUILD_IMAGE_ROOT_ENV,
-    BUILD_SGLANG_REF_ENV,
     BUILD_SIGNING_KEY_ENV,
     BUILD_SOURCES_ENV,
     BUILDER_IMAGE_ENV,
@@ -211,17 +209,18 @@ def _framework(setup: BuildSetup) -> dict[str, str]:
 def _clones(setup: BuildSetup) -> list[_Clone]:
     """The checkout of each upstream the image installs (``--sglang-ref`` and ``--sglang-repo`` override sglang's)."""
     own = dict(setup.image_checkouts)
+    component = IMAGE_COMPONENT
     if setup.sglang_repo and Path(setup.sglang_repo).is_dir():
-        own[SGL_KERNEL] = Path(setup.sglang_repo)
+        own[component] = Path(setup.sglang_repo)
     clones = {
         up.component: _Clone(up.component, up.ref, None if up.checkout is None else str(up.checkout))
         for up in image_upstreams(setup.image_root, own)
     }
-    found = clones.get(SGL_KERNEL)
+    found = clones.get(component)
     repo = setup.sglang_repo or (found.repo if found else None)
     ref = _full_commit(setup.sglang_ref, repo) if setup.sglang_ref else (found.ref if found else None)
     if ref is not None:
-        clones[SGL_KERNEL] = _Clone(SGL_KERNEL, ref, repo)
+        clones[component] = _Clone(component, ref, repo)
     try:
         pinned_clones = pinned_checkouts(native_recipes(), _framework(setup))
     except BuildStoreConfigError as exc:
@@ -274,9 +273,9 @@ def _environment(setup: BuildSetup, clones: Sequence[_Clone]) -> dict[str, str]:
     }
     if setup.builder_image:
         variables[BUILDER_IMAGE_ENV] = setup.builder_image
-    overridden = [clone.ref for clone in clones if clone.component == SGL_KERNEL]
+    overridden = [clone.ref for clone in clones if clone.component == IMAGE_COMPONENT]
     if overridden and (setup.sglang_ref or setup.sglang_repo):
-        variables[BUILD_SGLANG_REF_ENV] = overridden[0]
+        variables[COMMIT_ENV] = overridden[0]
     return variables
 
 
@@ -353,7 +352,7 @@ def _parser() -> argparse.ArgumentParser:
         "--sglang-ref",
         help="the image's sglang commit: a full id, or a name the local checkout resolves (default: read from the image)",
     )
-    parser.add_argument("--sglang-repo", help=f"where to clone sglang from (default: {IMAGE_SGLANG_CHECKOUT})")
+    parser.add_argument("--sglang-repo", help=f"where to clone sglang from (default: {IMAGE_CHECKOUT})")
     parser.add_argument(
         "--framework-repo",
         type=Path,

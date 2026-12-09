@@ -96,13 +96,13 @@ def test_off_shared_storage_the_ledger_and_a_result_stay_the_owners_alone(tmp_pa
 
 def test_a_file_copied_back_from_the_scratch_directory_to_shared_storage_is_the_groups(tmp_path: Path) -> None:
     scratch, workdir = tmp_path / "scratch", _shared(tmp_path / "toolbox") / "job"
-    report = scratch / "out" / "analysis.md"
+    report = scratch / "out" / "digest.md"
     report.parent.mkdir(parents=True)
     report.write_text("report", encoding="utf-8")
     report.chmod(OWNER_ONLY)
 
-    out = _copy_back({"analysis_md_path": str(report)}, scratch, workdir)
+    out = _copy_back({"digest_md_path": str(report)}, scratch, workdir)
 
-    landed = Path(out["analysis_md_path"])
-    assert landed == workdir / "out" / "analysis.md" and landed.read_text(encoding="utf-8") == "report"
+    landed = Path(out["digest_md_path"])
+    assert landed == workdir / "out" / "digest.md" and landed.read_text(encoding="utf-8") == "report"
     assert (_mode(landed), _mode(landed.parent), _mode(workdir)) == (SHARED_FILE_MODE, SHARED_DIR_MODE, SHARED_DIR_MODE)

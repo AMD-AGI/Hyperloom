@@ -16,7 +16,6 @@ from hyperloom_common.timeutil import now_iso
 
 from .inferencex_client import (
     DEFAULT_BASE_URL,
-    base_url,
     fetch_agentic_interactivity,
     fetch_rows,
     find_reference_rows,
@@ -321,7 +320,7 @@ def analyze(*, session_dir: Path, request: TargetAnalysisRequest) -> BaselineSum
         benchmark_mode=request.benchmark_mode,
     )
     now = now_iso(timespec="seconds", z_suffix=True)
-    source = base_url()
+    source = DEFAULT_BASE_URL
 
     def _skip(status: str, reason: BaselineReason, warning: str) -> BaselineSummary:
         """Persist and return a no-data summary (skipped / no_match cases)."""

@@ -30,10 +30,9 @@ _LOAD_META_PATH = "hyperloom.orchestrator.conc_sweep.report.load_model_meta"
 
 
 @pytest.fixture(autouse=True)
-def _session_card(monkeypatch, tmp_path_factory) -> None:
-    """The session's card is an MI355X that TraceLens has measured no peak for."""
+def _session_card(monkeypatch) -> None:
+    """The session's card is an MI355X."""
     publish_card(monkeypatch, MI355X_CARD)
-    monkeypatch.setenv("TRACELENS_ROOT", str(tmp_path_factory.mktemp("tracelens")))
 
 
 def _make_state(

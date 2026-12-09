@@ -7,6 +7,7 @@ from __future__ import annotations
 import types
 
 import kernelforge.workflows.gemm_tune.tuners._aiter_dense_common as ac
+from kernelforge.tests.workflows.gemm_tune._fake_aiter import no_splitk_trial
 from kernelforge.workflows.gemm_tune.tuners.base import TuneContext
 
 _HDR = "gfx,cu_num,M,N,K,libtype,kernelId,splitK,us,kernelName,tflops,bw,errRatio"
@@ -35,7 +36,7 @@ def _ctx(tmp_path):
 def _prep_and_mock(tmp_path, monkeypatch, splitk):
     # The serve-safe splitK cap trials the real a8w8_blockscale CK kernel when a GPU is present, which JIT-builds
     # aiter modules and turns this pure wiring test into a multi-minute (observed: hanging) build.
-    monkeypatch.setenv("FORGE_SPLITK_TRIAL", "0")
+    no_splitk_trial(monkeypatch)
     (tmp_path / "in.csv").write_text("M,N,K\n64,5120,5120\n")
     row = f"gfx950,256,64,5120,5120,ck,8,{splitk},16.0,knl,100,1000,0.0\n"
     # the tuned artifact the tuner "produced" + its full-candidate profile

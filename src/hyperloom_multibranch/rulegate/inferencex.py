@@ -98,9 +98,9 @@ class DispersionThreshold:
 
 @dataclass(frozen=True)
 class InferenceXReading:
-    """One bench-eval-bench test: its graded throughput, the eval score measured in the same sandbox (``None`` for an
-    explore that skipped the eval), the requests its graded rounds sent but did not complete, and whether its
-    long-context check dropped below the root's."""
+    """One test's reading: the throughput of its measured round (a warmup bench, then the measured bench, then the eval,
+    all on one server), the eval score from that server (``None`` for an explore that skipped the eval), the requests
+    its graded rounds sent but did not complete, and whether its long-context check dropped below the root's."""
 
     throughput: float
     accuracy: float | None

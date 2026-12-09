@@ -8,12 +8,12 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import os
 import re
 import tempfile
 import time
 from pathlib import Path
 
+from hyperloom_common.rocm import rocm_root
 from kernelforge.kernel_backends.assembly.compiler import (
     AssemblyError,
     _require_artifact,
@@ -76,7 +76,7 @@ def compile_hip(
     owns the kernel symbol, argument ABI, launch geometry and stream. This does
     not extract or replace kernels inside an already-linked Python extension.
     """
-    binary, _ = _compile(Path(source), gpu_target, flags, Path(os.environ.get("ROCM_PATH", "/opt/rocm")), timeout_sec)
+    binary, _ = _compile(Path(source), gpu_target, flags, Path(rocm_root()), timeout_sec)
     output = Path(output).resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_bytes(binary)
@@ -103,7 +103,7 @@ class HIPAssembly:
     ) -> Path:
         if _target_parts(gpu_target) != _target_parts(self.target):
             raise AssemblyError("HIP build target does not match the assembly campaign")
-        rocm = Path(os.environ.get("ROCM_PATH", "/opt/rocm"))
+        rocm = Path(rocm_root())
         binary, isa = _compile(Path(source), gpu_target, flags, rocm, timeout_sec)
         normalized = re.sub(r"^\s*\.(?:file|loc)\s+.*$", "", isa, flags=re.MULTILINE)
         fingerprint = hashlib.sha256(normalized.encode()).hexdigest()

@@ -204,24 +204,16 @@ def test_a_boot_budget_no_longer_than_the_share_keeps_the_share(timeout: int, bu
     assert boot_limit_sec(_benchmark("sglang", timeout), timeout, boot_budget_sec=budget) == BOOT_SHARE * timeout
 
 
-def test_the_backend_watches_a_boot_for_the_budget_its_call_gives(monkeypatch, tmp_path) -> None:
+# A budget longer than the 2 s half of the 4 s timeout is watched; a shorter one keeps that half.
+@pytest.mark.parametrize(("budget", "limit"), [(3, 3.0), (1, 2.0)])
+def test_the_backend_watches_a_boot_for_the_budget_its_call_gives(monkeypatch, tmp_path, budget, limit) -> None:
     monkeypatch.setattr(local, "run_grid", _ServerGrid(READY_SERVER))
     watched = _record_watches(monkeypatch)
-    call = replace(_call(tmp_path, _point(tmp_path)), boot_budget_sec=3)
+    call = replace(_call(tmp_path, _point(tmp_path)), boot_budget_sec=budget)
 
     LocalMeasurementBackend().run_test(call)
 
-    assert watched and set(watched) == {3.0}, "not the 2 s half of the 4 s timeout"
-
-
-def test_the_backend_keeps_the_share_of_a_boot_when_the_budget_its_call_gives_is_shorter(monkeypatch, tmp_path) -> None:
-    monkeypatch.setattr(local, "run_grid", _ServerGrid(READY_SERVER))
-    watched = _record_watches(monkeypatch)
-    call = replace(_call(tmp_path, _point(tmp_path)), boot_budget_sec=1)
-
-    LocalMeasurementBackend().run_test(call)
-
-    assert watched and set(watched) == {2.0}, "the 2 s half of the 4 s timeout, not the 1 s budget"
+    assert watched and set(watched) == {limit}
 
 
 @pytest.mark.parametrize("framework", ["custom", "xdit", ""])

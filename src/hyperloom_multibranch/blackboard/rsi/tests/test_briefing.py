@@ -816,7 +816,7 @@ async def _stopped_on(w: Writers, branch: str, focus: str, tests: tuple[str, ...
     for request_id in tests:
         await w.measure(branch, request_id, intent(branch, "c1", ACT_MUL, request_id), delta(f"--{request_id}"))
     if exhausted:
-        record = {"direction": "Fusion", "head": "c1", "tried": list(tests), **exhausted}
+        record = {"head": "c1", "tried": list(tests), **exhausted}
         entry = BranchLogEntry(branch, BranchLogType.RESULT, EXHAUSTED_PREFIX + json.dumps(record))
         await w.as_role(Role.SPECIALIST_RUNTIME, branch).append_branch_log(entry)
     await scheduler.record_lineage(LineageEvent(LineageKind.STOP, branch, reason=GAVE_UP))

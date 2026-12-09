@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from hyperloom_common.aiter_jit_cache import (
+    cpp_itfs_build_dir,
     invalidate_jit_cache,
     resolve_jit_build_dir,
     resolve_package_root,
@@ -90,9 +91,7 @@ def probe_aiter_jit_cache() -> dict[str, Any]:
         "probe_status": "not_found",
     }
     try:
-        context = resolve_serving_context(
-            os.environ.get("INFERENCE_OPTIMIZER_AITER_JIT_DIR"), jit_probe_paths=AITER_JIT_PROBE_PATHS
-        )
+        context = _serving_context()
         if context is None:
             return info
         # aiter keeps the serving ``module_*.so`` next to ``build/``, so the cache root is what counts.
@@ -212,6 +211,13 @@ def _dedupe_existing_dirs(candidates: list[Path], unreadable: list[str] | None =
     return resolved
 
 
+def _serving_context() -> tuple[Path, Path] | None:
+    """This process's aiter package root and runtime ``jit/build``; ``INFERENCE_OPTIMIZER_AITER_JIT_DIR`` names both."""
+    return resolve_serving_context(
+        os.environ.get("INFERENCE_OPTIMIZER_AITER_JIT_DIR"), jit_probe_paths=AITER_JIT_PROBE_PATHS
+    )
+
+
 def _runtime_jit_dirs() -> list[Path]:
     """The runtime JIT cache root aiter compiles into, and the ``build/`` tree inside it.
 
@@ -233,14 +239,9 @@ def _resolve_lock_sweep_dirs(aiter_jit_dir: Path | None, unreadable: list[str] |
     if aiter_jit_dir is not None:
         return [aiter_jit_dir]
 
-    candidates: list[Path] = []
+    candidates = [cpp_itfs_build_dir()]
     aiter_root = os.environ.get("AITER_ROOT_DIR", "").strip()
-    if aiter_root:
-        candidates.append(Path(aiter_root) / "build")
-    else:
-        home = os.environ.get("HOME", "").strip()
-        if home:
-            candidates.append(Path(home) / ".aiter" / "build")
+    if not aiter_root:
         candidates.extend(Path(path) for path in AITER_CPP_BUILD_PROBE_PATHS)
 
     if aiter_root and os.environ.get("AITER_JIT_DIR", ""):
@@ -904,9 +905,7 @@ def prepare_serving_so_for_csvs(
         ``targets`` the rows were read for, and ``invalidate`` the ``variables`` whose tables outran the modules, the
         aiter ``package`` and the ``backup`` directory the modules went to.
     """
-    context = resolve_serving_context(
-        os.environ.get("INFERENCE_OPTIMIZER_AITER_JIT_DIR"), jit_probe_paths=AITER_JIT_PROBE_PATHS
-    )
+    context = _serving_context()
     if context is None:
         return {"action": "noop", "reason": "aiter jit dir not found"}
     package_root, jit_build = context
@@ -981,9 +980,7 @@ def drop_serving_so_for_envs(
             kernel belongs to a variable this round never set. Without them an env
             that maps to no module invalidates none and the retry repeats the failure.
     """
-    context = resolve_serving_context(
-        os.environ.get("INFERENCE_OPTIMIZER_AITER_JIT_DIR"), jit_probe_paths=AITER_JIT_PROBE_PATHS
-    )
+    context = _serving_context()
     if context is None:
         return {"action": "noop", "reason": "aiter jit dir not found"}
     package_root, jit_build = context

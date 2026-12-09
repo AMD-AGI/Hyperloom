@@ -14,7 +14,9 @@ from hyperloom_multibranch.contracts.blackboard.vocab import UsageSource
 from hyperloom_multibranch.specialist.agent_onboard import cli_onboard
 from hyperloom_multibranch.specialist.agent_onboarding import AttemptFailed, GatewayDown, ModelRefused
 from hyperloom_multibranch.specialist.agent_session import AgentCommand
+from hyperloom.orchestrator.specialists.launch_env import CODEX_BYPASS_FLAG
 from hyperloom_multibranch.specialist.backends.claude import ALLOWED_TOOLS, TOOLS
+from hyperloom_multibranch.specialist.backends.codex import MODULE as CODEX_CLI
 from hyperloom_multibranch.specialist.backends.dsh import MODULE as DSH_CLI
 from hyperloom_multibranch.specialist.backends.dsh import PACKAGES as APP_PACKAGES
 
@@ -148,26 +150,23 @@ def test_a_run_reads_and_nothing_else() -> None:
     assert "--model" not in AgentCommand("claude", "claude").onboard_argv()
 
 
-def test_codex_is_refused() -> None:
-    with pytest.raises(ValueError, match="codex"):
-        cli_onboard(AgentCommand("codex", "codex"), {}, "b07", _Usage())
+@pytest.mark.parametrize(("backend", "bridge"), [("deepseek", DSH_CLI), ("codex", CODEX_CLI)])
+def test_a_bridged_run_is_its_bridge_s_one_shot_that_only_reads(backend: str, bridge: str) -> None:
+    argv = AgentCommand(backend, sys.executable, HARNESS_MODEL).onboard_argv()
+
+    assert argv == (sys.executable, "-m", bridge, "--print", "--read-only", "--model", HARNESS_MODEL)
+    assert "--mcp-config" not in argv and "--system-prompt-file" not in argv and CODEX_BYPASS_FLAG not in argv
 
 
-def test_a_deepseek_harness_run_is_its_bridge_s_one_shot_in_the_composition_that_only_reads() -> None:
-    argv = AgentCommand("deepseek", sys.executable, HARNESS_MODEL).onboard_argv()
-
-    assert argv == (sys.executable, "-m", DSH_CLI, "--print", "--read-only", "--model", HARNESS_MODEL)
-    assert "--mcp-config" not in argv and "--system-prompt-file" not in argv
-
-
-# Stands in for the harness's bridge run as `python -m ... --print --read-only`: records how it was run, the home it
-# was given and that it could write there, then streams what the bridge streams for FAKE_MODE.
+# Stands in for a bridge run as `python -m ... --print --read-only`: records how it was run, the home it was given,
+# whether it was there already and that it could write there, then streams what the bridge streams for FAKE_MODE.
 FAKE_BRIDGE = """#!{python}
 import json, os, pathlib, sys
 
-home = pathlib.Path(os.environ["DSH_HOME"])
+home = pathlib.Path(os.environ["{home_env}"])
+existed = home.is_dir()
 (home / "sessions").mkdir(parents=True)
-record = {{"argv": sys.argv[1:], "cwd": os.getcwd(), "stdin": sys.stdin.read(), "home": str(home)}}
+record = {{"argv": sys.argv[1:], "cwd": os.getcwd(), "stdin": sys.stdin.read(), "home": str(home), "existed": existed}}
 record["imports"] = os.environ.get("PYTHONPATH")
 with open(os.environ["FAKE_RECORD"], "w") as handle:
     json.dump(record, handle)
@@ -183,18 +182,29 @@ if mode == "ok":
 if mode == "unreachable":
     for attempt in range(1, 6):
         print(json.dumps({{"type": "system", "subtype": "api_retry", "attempt": attempt, "max_retries": 5}}))
-    failed = {{"result": "TRANSPORT: DeepSeek Messages transport failed"}}
+    failed = {{"result": "{unreachable}"}}
 else:
     failed = {{"result": "AUTH: invalid key", "api_error_status": 401}}
 print(json.dumps({{"type": "result", "is_error": True, "num_turns": 1, "session_id": "s-1", **failed}}))
 sys.exit(1)
 """
 HARNESS_MODEL = "deepseek-v4-flash"
+#: Each bridge's home variable, and how it words a model call that never reached the gateway.
+BRIDGES = {
+    "deepseek": ("DSH_HOME", "TRANSPORT: DeepSeek Messages transport failed"),
+    "codex": (
+        "CODEX_HOME",
+        "httpConnectionFailed: error sending request for url (https://gateway.invalid/v1/responses)",
+    ),
+}
 
 
-def _harness(tmp_path: Path, mode: str = "ok") -> tuple[AgentCommand, dict[str, str], Path, Path]:
-    script = FAKE_BRIDGE.format(python=sys.executable, model=HARNESS_MODEL)
-    return _stand_in(tmp_path, script, AgentCommand("deepseek", str(tmp_path / "python"), HARNESS_MODEL), mode)
+def _harness(
+    tmp_path: Path, mode: str = "ok", backend: str = "deepseek"
+) -> tuple[AgentCommand, dict[str, str], Path, Path]:
+    home_env, unreachable = BRIDGES[backend]
+    script = FAKE_BRIDGE.format(python=sys.executable, model=HARNESS_MODEL, home_env=home_env, unreachable=unreachable)
+    return _stand_in(tmp_path, script, AgentCommand(backend, str(tmp_path / "python"), HARNESS_MODEL), mode)
 
 
 async def test_a_deepseek_harness_answers_from_a_home_of_the_run_s_own_that_goes_with_it(tmp_path: Path) -> None:
@@ -216,13 +226,31 @@ async def test_a_deepseek_harness_answers_from_a_home_of_the_run_s_own_that_goes
     assert recorded.cost_usd == pytest.approx(price_of(HARNESS_MODEL).cost_usd(TokenCounts(10, 40, 30)))
 
 
-async def test_a_deepseek_harness_that_could_not_reach_the_gateway_is_the_gateway_s_failure(tmp_path: Path) -> None:
-    command, env, checkout, record = _harness(tmp_path, "unreachable")
+async def test_codex_answers_from_a_home_of_the_run_s_own_that_goes_with_it(tmp_path: Path) -> None:
+    command, env, checkout, record = _harness(tmp_path, backend="codex")
+    usage = _Usage()
+
+    answer = await cli_onboard(command, env, "b07", usage)(checkout, "read the checkout")
+
+    assert answer == '{"source": "agent"}'
+    ran = json.loads(record.read_text(encoding="utf-8"))
+    assert ran["argv"] == ["-m", CODEX_CLI, "--print", "--read-only", "--model", HARNESS_MODEL]
+    # Codex refuses a home that does not exist, so the run's is made before it starts and removed after it ended.
+    assert ran["home"] == str(tmp_path / "agent" / "onboard-1.codex") and not Path(ran["home"]).exists()
+    assert ran["existed"]
+    assert ran["imports"] == str(APP_PACKAGES)
+    [recorded] = usage.recorded
+    assert (recorded.branch, recorded.tokens) == ("b07", TokenCounts(10, 40, 30))
+
+
+@pytest.mark.parametrize("backend", ["deepseek", "codex"])
+async def test_a_bridge_that_could_not_reach_the_gateway_is_the_gateway_s_failure(tmp_path: Path, backend: str) -> None:
+    command, env, checkout, record = _harness(tmp_path, "unreachable", backend)
 
     with pytest.raises(GatewayDown) as failed:
         await cli_onboard(command, env, "b07", _Usage())(checkout, "p")
 
-    assert str(failed.value) == "the onboarding model's call failed: TRANSPORT: DeepSeek Messages transport failed"
+    assert str(failed.value) == f"the onboarding model's call failed: {BRIDGES[backend][1]}"
     assert not Path(json.loads(record.read_text(encoding="utf-8"))["home"]).exists()
 
 

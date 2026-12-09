@@ -18,6 +18,7 @@ from hyperloom.contracts.measurement import Purpose, TestKind, TestRequest
 from hyperloom.hosted.mcp_server import McpPrincipal, ReplyCall
 from hyperloom.contracts.recipe import ComponentPatches, ConfigDelta, LaunchConfig, Recipe, RecipeDelta, apply
 from hyperloom.orchestrator.specialists.agent_runner import AgentEnded, AgentHandle, AgentStatus, LocalAgentRunner
+from hyperloom.orchestrator.specialists.launch_env import CODEX_BYPASS_FLAG, without_codex_sandbox
 from hyperloom_multibranch.contracts.branch_log import BranchLogEntry, BranchLogType
 from hyperloom_multibranch.contracts.judgement import Verdict
 from hyperloom_multibranch.contracts.lifecycle import BranchTask
@@ -41,6 +42,7 @@ from hyperloom_multibranch.specialist.agent_session import (
 )
 from hyperloom_multibranch.specialist.dev_sandbox import DevLeases, DevLimits, LeaseTerm
 from hyperloom_multibranch.specialist.backends.dsh import MODULE as DSH_CLI
+from hyperloom_multibranch.specialist.backends.codex import MODULE as CODEX_CLI
 from hyperloom_multibranch.specialist.backends.dsh import PACKAGES as APP_PACKAGES
 from hyperloom_multibranch.specialist.judging import NOTICE
 from hyperloom_multibranch.specialist.runtime import SessionCrashed, SessionIdle, SessionStart, restart_notice
@@ -67,7 +69,7 @@ class _Clock:
 
 
 def _text(line: str) -> str:
-    """The text of a stream-json user message, or ``line`` itself when it is not one (codex reads plain text)."""
+    """The text of a stream-json user message, or ``line`` itself when it is not one."""
     try:
         message = json.loads(line)
     except json.JSONDecodeError:
@@ -349,7 +351,7 @@ async def test_a_runtime_notice_written_while_the_turn_is_over_reaches_the_cli(r
 
 
 def _exhausted(why: str, detail: str) -> BranchLogEntry:
-    record = {"direction": "Fusion", "head": "a" * 40, "tried": ["r0"], "why": why, "detail": detail, "reopen_if": "-"}
+    record = {"head": "a" * 40, "tried": ["r0"], "why": why, "detail": detail, "reopen_if": "-"}
     return BranchLogEntry(BRANCH, BranchLogType.PLAN, f"Fusion is done. EXHAUSTED {json.dumps(record)}")
 
 
@@ -365,7 +367,7 @@ async def test_an_exhausted_record_its_turn_wrote_with_no_tried_path_is_refused_
     await session.stop()
     await asyncio.wait_for(running, 1)
 
-    assert "EXHAUSTED record of 'Fusion' was refused" in rig.runner.sent[0]
+    assert "EXHAUSTED record was refused" in rig.runner.sent[0]
     assert "names no file or call you tried and no error it gave" in rig.runner.sent[0]
     logged = [record.entry.content for record in await rig.blackboard.branch_log(BRANCH)]
     assert sum(content.startswith(NOTICE) and "was refused" in content for content in logged) == 1
@@ -764,13 +766,26 @@ async def test_a_session_that_errs_or_ends_within_minutes_is_raised(rig, status,
     assert not raised.value.lost
 
 
-def test_codex_reads_its_role_with_the_prompt(tmp_path):
-    codex = AgentCommand("codex", "codex", model="gpt-5")
-
-    assert codex.stdin("ROLE", "PROMPT") == "ROLE\n\nPROMPT"
-    assert codex.argv(tmp_path / "role.md", tmp_path / "wt")[-3:] == ("-m", "gpt-5", "-")
+def test_a_backend_no_specialist_runs_is_refused():
     with pytest.raises(ValueError, match="claude, codex or deepseek"):
         AgentCommand("gemini", "gemini")
+
+
+def test_codex_is_run_as_its_bridge_with_no_approval_or_sandbox_of_its_own(tmp_path):
+    codex = AgentCommand("codex", sys.executable, model="gpt-6-astra")
+    role, worktree = tmp_path / "role.md", tmp_path / "wt"
+
+    fresh = codex.argv(role, worktree, session_id="a1")
+    resumed = codex.argv(role, worktree, resume_id="a1")
+
+    bridge = (sys.executable, "-m", CODEX_CLI, "--system-prompt-file", str(role), "--model", "gpt-6-astra")
+    assert fresh == (*bridge, "--session-id", "a1", CODEX_BYPASS_FLAG)
+    assert resumed == (*bridge, "--resume", "a1", CODEX_BYPASS_FLAG)
+    # A launch in a bubblewrap sandbox turns Codex's own sandbox off, which the command line already does.
+    assert without_codex_sandbox(fresh) == list(fresh)
+    # Its bridge is a module of this app, which the session's own environment does not say where to import from.
+    assert codex.cli.launch_env({"HOME": "/h"}) == {"HOME": "/h", "PYTHONPATH": str(APP_PACKAGES)}
+    assert (APP_PACKAGES / CODEX_CLI.replace(".", os.sep)).with_suffix(".py").is_file()
 
 
 def test_the_deepseek_harness_is_run_as_a_cli_that_takes_message_after_message(tmp_path):
@@ -782,8 +797,7 @@ def test_the_deepseek_harness_is_run_as_a_cli_that_takes_message_after_message(t
 
     bridge = (sys.executable, "-m", DSH_CLI, "--system-prompt-file", str(role), "--model", "deepseek-v4-flash")
     assert fresh == (*bridge, "--session-id", "a1") and resumed == (*bridge, "--resume", "a1")
-    assert harness.interactive
-    assert _text(harness.stdin("ROLE", "PROMPT")) == "PROMPT" == _text(harness.message("PROMPT"))
+    assert _text(harness.message("PROMPT")) == "PROMPT"
 
 
 def test_the_deepseek_harness_s_bridge_is_told_where_the_app_it_is_a_module_of_is_imported_from():
@@ -1189,16 +1203,18 @@ async def test_a_deepseek_harness_conversation_is_named_at_launch_and_resumed_af
     assert "--session-id" not in second and "exited 1" in rig.runner.prompts[1]
 
 
-async def test_codex_never_resumes(rig):
-    session = rig.session(command=AgentCommand("codex", "codex"))
-    running = asyncio.create_task(session.run())
-    await _until(lambda: len(rig.runner.specs) == 1, "the launch")
-    rig.runner.end(1, CRASHED, 3600.0)
-    with pytest.raises(SessionCrashed) as crashed:
-        await asyncio.wait_for(running, 1)
+async def test_a_codex_conversation_is_named_at_launch_and_resumed_after_a_crash(rig):
+    bridged = AgentCommand("codex", sys.executable, model="gpt-6-astra")
+    crashed = await _crash_after_a_turn(rig, rig.session(command=bridged), 1)
 
-    assert not crashed.value.resumable and not (rig.workspace / CLI_SESSION_FILE).exists()
-    assert "--session-id" not in rig.runner.specs[0].argv
+    session, running = await _next_launch(rig, 2, command=bridged)
+    await session.stop()
+    await asyncio.wait_for(running, 1)
+
+    first, second = (spec.argv for spec in rig.runner.specs)
+    assert crashed.resumable and rig.runner.specs[0].stdin_open and rig.runner.specs[0].backend.name == "codex"
+    assert _flag(second, "--resume") == _flag(first, "--session-id") == rig.runner.states[1]["session_id"]
+    assert "--session-id" not in second and "exited 1" in rig.runner.prompts[1]
 
 
 _IDLE_RESTART = (

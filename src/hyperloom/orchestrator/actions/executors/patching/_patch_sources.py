@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +18,7 @@ from hyperloom.inference_optimizer.framework_paths import (
     resolve_session_framework_root,
 )
 
+from hyperloom.inference_optimizer.framework_registry import session_framework
 from ....specialists.patch_safety import resolve_patch_apply_root
 from ._nogit_patch import _is_within
 
@@ -239,10 +239,7 @@ def _resolve_framework_root(
     session_root = resolve_session_framework_root()
     if session_root and Path(session_root).is_dir():
         return Path(session_root)
-    framework = os.environ.get("FRAMEWORK", "")
-    if not framework:
-        return None
-    tree = framework_apply_tree(resolve_framework_tree(framework))
+    tree = framework_apply_tree(resolve_framework_tree(session_framework()))
     return tree.root if tree is not None else None
 
 

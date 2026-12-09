@@ -24,7 +24,7 @@ from hyperloom.inference_optimizer.breakdown.recorder.assembler import assemble_
 from hyperloom.inference_optimizer.breakdown.recorder.sections import PHASE_EVENT_SECTIONS
 from hyperloom.inference_optimizer.protocol.action_surfaces import ACTION_CATALOGUE
 from hyperloom.inference_optimizer.session.sbd_v6 import read_timeline_events
-from hyperloom.orchestrator.knowledge.config import KnowledgeConfig, KnowledgeStoreMode
+from kernelforge.config import KnowledgeConfig, KnowledgeStoreMode
 from hyperloom.orchestrator.tests.mock_backend import MockBackend, MockTurn, ScriptedPlan
 from hyperloom.orchestrator.loop.coordinator import AdvisoryServices, Coordinator, RunOptions
 from hyperloom.orchestrator.phases import machine_state
@@ -548,7 +548,6 @@ async def test_close_sequencer_runs_all_steps_in_order_happy_path(
     assert steps == [
         "sequencer_started",
         "stack_revalidation",
-        "post_opt_roofline",
         "fact_finalize",
         "report",
         "session_breakdown",
@@ -558,8 +557,6 @@ async def test_close_sequencer_runs_all_steps_in_order_happy_path(
     ]
     by_step = {r["step"]: r for r in rows}
     assert by_step["stack_revalidation"]["status"] == "done"
-    # No kernel patch in optimization_stack → post-opt roofline is skipped in a param-search session.
-    assert by_step["post_opt_roofline"]["status"] == "skipped"
     assert by_step["report"]["status"] == "done"
     assert by_step["session_breakdown"]["status"] == "done"
     # fact_finalize now runs first and writes optimization_journal.json, so the artifact package has a curated file to
@@ -608,7 +605,6 @@ async def test_close_sequencer_records_its_own_verdict_and_artifacts(
     assert [row["step"] for row in recorded["steps"]] == [
         "sequencer_started",
         "stack_revalidation",
-        "post_opt_roofline",
         "fact_finalize",
         "report",
         "session_breakdown",
@@ -1133,19 +1129,10 @@ class TestEveryTerminalReachesAWrittenReport:
             await coord.stop()
 
     @pytest.mark.asyncio
-    async def test_deadline_report_is_created_in_close_and_reused(self, tmp_path, monkeypatch):
+    async def test_deadline_report_is_created_in_close_and_reused(self, tmp_path):
         coord = self._coordinator(tmp_path / "session")
         state = coord.shared_state
         state.max_minutes = 60
-        roofline_contexts = []
-        original_roofline = coord.phase_close._maybe_run_close_post_opt_roofline
-
-        async def _roofline():
-            roofline_contexts.append(state.closing_phase)
-            return await original_roofline()
-
-        monkeypatch.setattr(coord.phase_close, "_session_integrated_kernel_patch", lambda: True)
-        monkeypatch.setattr(coord.phase_close, "_maybe_run_close_post_opt_roofline", _roofline)
         try:
             deadline = await coord.phase_close.enter_closing_phase(grace_sec=30)
             assert deadline.remaining() > 0
@@ -1165,7 +1152,6 @@ class TestEveryTerminalReachesAWrittenReport:
             coord._closing_deadline = deadline
             await coord.await_within_session_bound(coord.phase_machine.advance_phase_if_needed, stage="advance_phase")
             assert state.close_sequence_done is True
-            assert roofline_contexts == [True]
             receipts = state.phase_history[-1]["evidence"]["close_steps"]
             assert next(row for row in receipts if row["step"] == "report")["task_id"] == report.task_id
             assert len(state.phase_history) == history_count
@@ -1432,7 +1418,7 @@ def _remote_knowledge_plane_coordinator(tmp_path: Path) -> Coordinator:
     backends = {"orchestration": MockBackend(idle_plan)}
     config = KnowledgeConfig(
         mode=KnowledgeStoreMode.REMOTE,
-        local_root=str(tmp_path / "knowledge"),
+        local_root=tmp_path / "knowledge",
     )
     return Coordinator(
         session_dir=session_dir,
@@ -1502,7 +1488,7 @@ async def test_recipe_kb_t4_hook_local_skips_without_recipe_kb(
     backends = {"orchestration": MockBackend(idle_plan)}
     config = KnowledgeConfig(
         mode=KnowledgeStoreMode.LOCAL,
-        local_root=str(tmp_path / "knowledge"),
+        local_root=tmp_path / "knowledge",
     )
     coord = Coordinator(
         session_dir=session_dir,

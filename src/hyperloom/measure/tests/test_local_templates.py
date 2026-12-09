@@ -7,17 +7,34 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from collections.abc import Callable, Mapping
+from pathlib import Path
 
 import pytest
 
+from hyperloom.measure import local_templates
 from hyperloom.measure.local_templates import (
     host_hf_env,
     host_prefetch_env,
-    image_env,
+    launch_env,
     local_runner_command,
     local_runner_template,
 )
 from hyperloom_common.weight_prefetch import WEIGHT_PREFETCH_ENV
+
+Launch = Callable[[Mapping[str, str]], None]
+
+
+@pytest.fixture
+def launched(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Launch:
+    """``launched(env)``: this process reads ``env`` as the environment it was launched with."""
+
+    def launch(env: Mapping[str, str]) -> None:
+        environ = tmp_path / "environ"
+        environ.write_bytes(b"".join(f"{name}={value}".encode() + b"\0" for name, value in env.items()))
+        monkeypatch.setattr(local_templates, "_LAUNCH_ENVIRON", environ)
+
+    return launch
 
 
 def _expanded(command: tuple[str, ...], root: str) -> str:
@@ -87,40 +104,83 @@ IMAGE = {
 }
 
 
-def test_the_image_variables_are_taken_by_name_and_nothing_else() -> None:
-    environ = {**IMAGE, "HOME": "/root", "PATH": "/bin", "KUBERNETES_SERVICE_HOST": "10.0.0.1", "AWS_REGION": "x"}
-    assert image_env(environ) == IMAGE
-
-
-def test_a_credential_shaped_name_is_left_out_even_when_a_prefix_matches() -> None:
-    secrets = {
+def test_a_test_runner_starts_from_every_launch_variable_the_sandbox_platform_and_credentials_do_not_own(
+    launched: Launch,
+) -> None:
+    """Every variable the container, the Pod or the operator's shell set reaches a test's runner, as it does a hosted
+    one, whatever its name. The sandbox's own search paths and home, the platform's names (a template naming one is
+    refused) and the card masks (an inherited one names more cards than the sandbox leased) are the sandbox's; a
+    start-up hook, a host-only input a hosted run removes once read, and a credential but ``HF_TOKEN`` are no
+    test's."""
+    kept = {
+        **IMAGE,
+        "ROCPROFILER_QUEUE_INTERPOSITION": "0",
+        "KINETO_CONFIG": "/app/libkineto.conf",
+        "NCCL_SOCKET_IFNAME": "eth0",
+        "SAFETENSORS_FAST_GPU": "1",
+        "MASTER_ADDR": "10.0.0.2",
+        "HF_TOKEN": "t",
+    }
+    owned = {"PATH": "/usr/bin", "PYTHONPATH": "/app", "HOME": "/root", "SGLANG_JIT_CACHE_DIR": "/cache"}
+    platform = {
+        "NODE_NAME": "node-1",
+        "HIP_VISIBLE_DEVICES": "0,1,2,3",
+        "HSA_VISIBLE_DEVICES": "0,1,2,3",
+        "ROCR_VISIBLE_DEVICES": "0,1,2,3",
+    }
+    hooks = {"LD_PRELOAD": "/lib/hook.so", "PYTHONSTARTUP": "/etc/startup.py"}
+    host_inputs = {"HYPERLOOM_STATE_DIR": "/state", "HYPERLOOM_RUN_ID": "run-1", "E2B_API_URL": "https://e2b.example"}
+    credentials = {
+        "ANTHROPIC_API_KEY": "k",
+        "AWS_ACCESS_KEY_ID": "a",
+        "GITHUB_TOKEN": "g",
+        "GH_TOKEN": "g",
+        "INFERENCE_OPTIMIZER_EXTRA_ENV": "HF_TOKEN=t",
         "SGLANG_API_KEY": "k",
         "HIP_ACCESS_TOKEN": "t",
-        "AITER_SECRET": "s",
         "TRITON_PASSWORD": "p",
         "ROCM_CUSTOM_HEADERS": "h",
     }
-    assert image_env({**IMAGE, **secrets}) == IMAGE
+    launched({**kept, **owned, **platform, **hooks, **host_inputs, **credentials})
+
+    assert launch_env() == kept
 
 
-def test_the_gpu_masks_are_left_out_even_when_a_prefix_matches() -> None:
-    """The image's profile exports masks for all eight cards; the sandbox's mask for its leased cards must be the only
-    one, or torch refuses: HIP_VISIBLE_DEVICES contains more devices than ROCR_VISIBLE_DEVICES."""
-    masks = {
-        "HIP_VISIBLE_DEVICES": "0,1,2,3,4,5,6,7",
-        "HSA_VISIBLE_DEVICES": "0,1,2,3,4,5,6,7",
-        "ROCR_VISIBLE_DEVICES": "0,1,2,3,4,5,6,7",
-    }
-    assert image_env({**IMAGE, **masks}) == IMAGE
+def test_the_launch_environment_is_the_block_exec_gave_the_process_whatever_it_changed_since() -> None:
+    """What a process adds to, changes in or removes from ``os.environ`` after it started is not its launch
+    environment."""
+    script = (
+        "import os\n"
+        "from hyperloom.measure.local_templates import launch_env\n"
+        "os.environ['ADDED_LATER'] = '1'\n"
+        "os.environ['SGLANG_USE_AITER'] = 'changed'\n"
+        "os.environ.pop('ROCPROFILER_QUEUE_INTERPOSITION')\n"
+        "env = launch_env()\n"
+        "print('ADDED_LATER' in env, env['SGLANG_USE_AITER'], env['ROCPROFILER_QUEUE_INTERPOSITION'])\n"
+    )
+    environ = {"PATH": "/usr/bin:/bin", "PYTHONPATH": ":".join(sys.path), "SGLANG_USE_AITER": "1"}
+    done = subprocess.run(
+        [sys.executable, "-c", script],
+        env={**environ, "ROCPROFILER_QUEUE_INTERPOSITION": "0"},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert done.stdout.split() == ["False", "1", "0"]
 
 
-def test_a_template_without_envs_carries_the_image_variables_of_this_process(monkeypatch) -> None:
-    for name, value in IMAGE.items():
-        monkeypatch.setenv(name, value)
-    monkeypatch.setenv("SGLANG_API_KEY", "k")
-    template = local_runner_template()
-    assert {k: v for k, v in template.envs.items() if k in IMAGE} == IMAGE
-    assert "SGLANG_API_KEY" not in template.envs
+def test_the_multi_branch_process_imports_nothing_that_rewrites_its_launch_environment() -> None:
+    """``setproctitle`` writes the process title over the memory ``/proc/self/environ`` reads, so a launch
+    environment read after it would be garbage; the multi-branch entry point and its local toolbox must not load it.
+    Only a machine that has the module installed can show it loaded."""
+    pytest.importorskip("setproctitle")
+    script = (
+        "import sys\n"
+        "import hyperloom_multibranch.cli, hyperloom_multibranch.toolbox.local_hosted\n"
+        "print('setproctitle' in sys.modules)\n"
+    )
+    done = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=True)
+    assert done.stdout.split()[-1] == "False"
 
 
 def test_explicit_envs_replace_the_image_variables(monkeypatch) -> None:

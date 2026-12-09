@@ -15,7 +15,7 @@ from __future__ import annotations
 import hashlib
 from typing import Any, Mapping
 
-from hyperloom.common.env_safety import is_secret_shaped_env_name
+from hyperloom_common.credential_names import is_credential_env_name
 from hyperloom.orchestrator.enablement.runtime import targeted_build
 
 from .credentials import classify_credential_value, detect_credential_channels
@@ -34,7 +34,6 @@ _DRIVER_OVERWRITTEN_ENV: dict[str, frozenset[str]] = {
             "AITER_ROOT_DIR",
             "INFERENCE_OPTIMIZER_AITER_JIT_DIR",
             "AITER_REBUILD",
-            "AITER_ROCM_ARCH",
             "PYTORCH_ROCM_ARCH",
             "MAX_JOBS",
         }
@@ -80,12 +79,12 @@ def _digest_pairs(env: Mapping[str, str]) -> str:
     env *value* would emit byte-identical inputs -- so the digest separates them
     while emitting no value.
     """
-    pairs = [f"{key}=" if is_secret_shaped_env_name(key) else f"{key}={value}" for key, value in sorted(env.items())]
+    pairs = [f"{key}=" if is_credential_env_name(key) else f"{key}={value}" for key, value in sorted(env.items())]
     return f"sha256:{hashlib.sha256(chr(10).join(pairs).encode('utf-8')).hexdigest()}"
 
 
 def _visible_keys(env: Mapping[str, str]) -> list[str]:
-    return sorted(key for key in env if not is_secret_shaped_env_name(key))
+    return sorted(key for key in env if not is_credential_env_name(key))
 
 
 def ambient_closure(env: Mapping[str, str], *, component: str) -> dict[str, str]:

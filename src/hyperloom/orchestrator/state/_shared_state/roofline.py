@@ -5,13 +5,11 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 from pathlib import Path
 from typing import Any
 
-from hyperloom.common.tracelens_report import fusion_findings, system_findings
 from hyperloom_common.coerce import to_int
 from hyperloom_common.timeutil import now_iso
 
@@ -31,25 +29,6 @@ def first_positive_tput(d: Any) -> float:
 # How many hot kernels ``record_trace_analyze`` keeps in the trace summary (matches the ``*_top15`` field names).
 _TRACE_HOT_KERNEL_TOP_N = 15
 
-# A projected hot-kernel row carries roofline evidence when any of these is populated.
-_ROOFLINE_SIGNAL_KEYS: tuple[str, ...] = (
-    "bound_type",
-    "arithmetic_intensity",
-    "flops_per_byte",
-    "efficiency_percent",
-    "compute_utilization_pct",
-    "bandwidth_utilization_pct",
-    "suggestion",
-    "roofline_name",
-)
-
-
-def _tracelens_findings(analysis_md_path: str) -> dict[str, list[dict[str, Any]]]:
-    """TraceLens' fusion and system findings from the ``analysis.json`` beside ``analysis_md_path``; none without one."""
-    if not analysis_md_path:
-        return {"fusion_findings": [], "system_findings": []}
-    return {"fusion_findings": fusion_findings(analysis_md_path), "system_findings": system_findings(analysis_md_path)}
-
 
 def _saturation_delta(sat: dict[str, Any], prev_sat: dict[str, Any], key: str) -> float | None:
     current, previous = sat.get(key), prev_sat.get(key)
@@ -59,45 +38,30 @@ def _saturation_delta(sat: dict[str, Any], prev_sat: dict[str, Any], key: str) -
 
 
 def _hot_kernel_row(entry: dict[str, Any]) -> dict[str, Any]:
-    arithmetic_intensity = entry.get("arithmetic_intensity")
-    if arithmetic_intensity is None:
-        arithmetic_intensity = entry.get("flops_per_byte")
-    efficiency_percent = entry.get("efficiency_percent")
-    if efficiency_percent is None:
-        efficiency_percent = entry.get("efficiency_pct")
     return {
         "kernel_id": entry.get("kernel_id"),
         "name": entry.get("name"),
-        # TraceLens kernel_category bucket ("" when absent).
+        "kernel_name": entry.get("kernel_name") or "",
+        "module": entry.get("module") or "",
+        "op": entry.get("op") or "",
+        "phase": entry.get("phase") or "",
         "kernel_category": entry.get("kernel_category") or "",
         "gpu_pct": entry.get("gpu_pct"),
         "call_count": entry.get("call_count"),
         "duration_us": entry.get("duration_us"),
-        "shapes": entry.get("shapes") or [],
-        "tracelens_pitem_rank": entry.get("tracelens_pitem_rank"),
-        "impact_score": entry.get("impact_score"),
-        "bottleneck": entry.get("bottleneck"),
-        "bound_type": entry.get("bound_type"),
-        "arithmetic_intensity": arithmetic_intensity,
+        "shapes": [
+            " x ".join(map(str, item.get("inputs") or []))
+            for item in entry.get("input_shapes") or []
+            if isinstance(item, dict)
+        ],
+        "bound_type": entry.get("bound_type") or "",
+        "arithmetic_intensity": entry.get("flops_per_byte"),
         "flops_per_byte": entry.get("flops_per_byte"),
-        "efficiency_percent": efficiency_percent,
-        "compute_utilization_pct": entry.get("compute_utilization_pct"),
-        "bandwidth_utilization_pct": entry.get("bandwidth_utilization_pct"),
-        "suggestion": entry.get("suggestion") or "",
-        "roofline_name": entry.get("roofline_name"),
-        "source_file": entry.get("source_file"),
+        "efficiency_percent": entry.get("efficiency_percent"),
+        "source_file": entry.get("source_file") or "",
         "reusable_native_kernel": bool(entry.get("reusable_native_kernel")),
-        "is_multigpu": entry.get("is_multigpu") is True,
-        # Names the deterministic extractor the row came from.
-        "candidate_source": entry.get("candidate_source") or "",
-        "recommended_backends": entry.get("recommended_backends") or [],
-        "recommended_actions": entry.get("recommended_actions") or [],
     }
 
-
-# Session-level kernel-roofline report the analyzer writes for a non-close run; read back when the trace_analyze
-# envelope arrives without its payload keys.
-_DEFAULT_ROOFLINE_REPORT_NAME = "kernel_roofline_current.json"
 
 # roofline_snapshots history cap (record_trace_analyze).
 _ROOFLINE_SNAPSHOTS_CAP = 50
@@ -129,38 +93,23 @@ class _RooflineStateMixin:
         """Write ``last_trace_analyze`` (single writer); ``roofline_snapshot_id`` increments from the previous nested value, restarting from 1 when the cache was cleared."""
         if not isinstance(result, dict):
             return
-        result = dict(result)
-        # Both callers build the payload as a dict.
-        task = payload
-        artifacts = result.get("artifact_paths")
-        if not isinstance(artifacts, dict):
-            artifacts = {}
-        candidates_path, kernel_roofline_path = self._recover_from_roofline_report(
-            result,
-            task,
-            candidates_path=result.get("candidates_path") or artifacts.get("kernel_candidates") or "",
-            kernel_roofline_path=result.get("kernel_roofline_path") or artifacts.get("kernel_roofline") or "",
-        )
-        steady_state_trace = result.get("steady_state_trace") or artifacts.get("tracelens_steady_state_trace") or ""
-        summary, kernel_roofline, reusable_ids = self._build_hot_kernel_summaries(result)
+        summary, reusable_ids = self._build_hot_kernel_summaries(result)
         warning_rows = result.get("trace_health_warnings")
         warning_rows = warning_rows if isinstance(warning_rows, list) else []
         # Monotonic snapshot counter: read previous value + 1.
         recorded = self.last_trace_analyze if isinstance(self.last_trace_analyze, dict) else {}
         analysis_md_path = str(result.get("trace_report_path") or "")
         self.last_trace_analyze = {
-            "trace_input": str(task.get("trace_input") or task.get("trace_dir") or ""),
-            "steady_state_trace": str(steady_state_trace),
-            "candidates_path": str(candidates_path),
-            "kernel_roofline_path": str(kernel_roofline_path),
+            "trace_input": str(payload.get("trace_input") or ""),
+            "steady_state_trace": str(result.get("steady_state_trace") or ""),
+            "candidates_path": str(result.get("candidates_path") or ""),
+            "kernel_roofline_path": str(result.get("kernel_roofline_path") or ""),
             "hot_kernels_top15": summary,
-            "kernel_roofline_top15": kernel_roofline,
             "reusable_native_kernel_ids": reusable_ids,
             "trace_health_warnings": [dict(e) for e in warning_rows if isinstance(e, dict) and e.get("code")],
             "analysis_md_path": analysis_md_path,
             # The path can outlive its file; this is whether the report held anything when this roofline was recorded.
             "has_analysis_md": os.path.isfile(analysis_md_path) and os.path.getsize(analysis_md_path) > 0,
-            **_tracelens_findings(analysis_md_path),
             "roofline_snapshot_id": to_int(recorded.get("roofline_snapshot_id"), 0) + 1,
             "roofline_baseline_gain_at_snapshot": float(self.cumulative_gain_validated),
             "ts": now_iso(),
@@ -168,75 +117,22 @@ class _RooflineStateMixin:
 
         self._append_roofline_snapshot_history(payload)
 
-    def _recover_from_roofline_report(
-        self,
-        result: dict[str, Any],
-        task: dict[str, Any],
-        *,
-        candidates_path: Any,
-        kernel_roofline_path: Any,
-    ) -> tuple[Any, Any]:
-        """Fill what the envelope lost from the session roofline report; the candidates and roofline paths after it."""
-        disk = self._read_session_roofline_report(task, kernel_roofline_path)
-        if not disk:
-            return candidates_path, kernel_roofline_path
-        report = disk["payload"]
-        kernel_roofline_path = kernel_roofline_path or str(disk["path"])
-        candidates_path = candidates_path or str(report.get("kernel_candidates_path") or "")
-        result["trace_report_path"] = result.get("trace_report_path") or str(report.get("analysis_md_path") or "")
-        if not (result.get("hot_kernels") or result.get("hot_kernels_top15")):
-            result["hot_kernels"] = disk["kernels"]
-            log.warning(
-                "record_trace_analyze: envelope carried no hot kernels; "
-                "recovered %d from %s. The analysis succeeded — the result "
-                "envelope lost its payload in transit.",
-                len(disk["kernels"]),
-                disk["path"],
-            )
-        return candidates_path, kernel_roofline_path
-
-    def _read_session_roofline_report(
-        self,
-        payload: dict[str, Any],
-        kernel_roofline_path: str,
-    ) -> "dict[str, Any] | None":
-        """Read the session-level kernel-roofline report written by TraceLens."""
-        path = Path(kernel_roofline_path) if kernel_roofline_path else None
-        if path is None:
-            session_dir = getattr(self, "_session_dir", None)
-            if not session_dir:
-                return None
-            name = str((payload or {}).get("roofline_output_name") or "").strip()
-            path = Path(session_dir) / "reports" / (name or _DEFAULT_ROOFLINE_REPORT_NAME)
-        try:
-            report = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return None
-        if not isinstance(report, dict):
-            return None
-        rows = [row for row in (report.get("kernels") or []) if isinstance(row, dict)]
-        rows.sort(key=lambda row: float(row.get("gpu_pct") or 0.0), reverse=True)
-        return {"path": path, "payload": report, "kernels": rows}
-
     def _build_hot_kernel_summaries(
         self,
         result: dict[str, Any],
-    ) -> "tuple[list[dict[str, Any]], list[dict[str, Any]], list[str]]":
-        """Build ``(summary, kernel_roofline, reusable_ids)`` from the top-N hot kernels."""
+    ) -> "tuple[list[dict[str, Any]], list[str]]":
+        """Build ``(summary, reusable_ids)`` from the top-N hot kernels."""
         hot = result.get("hot_kernels")
         summary: list[dict[str, Any]] = []
-        kernel_roofline: list[dict[str, Any]] = []
         reusable_ids: list[str] = []
         for entry in hot[:_TRACE_HOT_KERNEL_TOP_N] if isinstance(hot, list) else []:
             if not isinstance(entry, dict):
                 continue
             row = _hot_kernel_row(entry)
             summary.append(row)
-            if any(row.get(key) not in (None, "", []) for key in _ROOFLINE_SIGNAL_KEYS):
-                kernel_roofline.append(dict(row))
             if row["reusable_native_kernel"] and row["kernel_id"]:
                 reusable_ids.append(str(row["kernel_id"]))
-        return summary, kernel_roofline, reusable_ids
+        return summary, reusable_ids
 
     def _append_roofline_snapshot_history(self, payload: dict[str, Any]) -> None:
         """Append a compact roofline snapshot of ``last_trace_analyze`` for report-side comparison.
@@ -249,6 +145,7 @@ class _RooflineStateMixin:
             attach_perfmodel_breakdown,
             build_roofline_snapshot,
         )
+        from hyperloom.orchestrator.trace_analysis.hl_trace.digest import workload_summary
 
         latest = self.last_trace_analyze
         snapshot_id = latest["roofline_snapshot_id"]
@@ -274,7 +171,7 @@ class _RooflineStateMixin:
         history_entry = build_roofline_snapshot(
             snapshot_id=snapshot_id,
             ts=latest["ts"],
-            analysis_md_path=analysis_md_path,
+            workload=workload_summary(Path(analysis_md_path)) if analysis_md_path else None,
             reading=RooflineReading(
                 # Primary decode ceiling plus memory/compute sides (PerfModel bottom-up).
                 ceiling=compute_roofline_breakdown_from_state(self, arm=snapshot_arm),

@@ -7,12 +7,14 @@ from __future__ import annotations
 
 import pytest
 
+from hyperloom_common.env import EnvValueError
 from hyperloom_common.llm.reasoning_effort import (
     DEFAULT_REASONING_EFFORT,
     gateway_reasoning_effort,
     REASONING_EFFORT_LEVELS,
     REASONING_EFFORT_RANK,
     normalize_reasoning_effort,
+    resolve_reasoning_effort,
 )
 
 
@@ -80,3 +82,27 @@ def test_gateway_projection_lands_max_on_the_deepest_level_it_has(raw: str, expe
     asked for. Everything else passes through normalization unchanged.
     """
     assert gateway_reasoning_effort(raw) == expected
+
+
+@pytest.mark.parametrize(
+    ("env", "expected"),
+    [
+        ({}, "high"),
+        ({"HYPERLOOM_REASONING_EFFORT": " Max "}, "max"),
+        ({"HYPERLOOM_REASONING_EFFORT": "low", "FORGE_AGENT_REASONING_EFFORT": "xhigh"}, "xhigh"),
+        ({"HYPERLOOM_REASONING_EFFORT": "low", "FORGE_AGENT_REASONING_EFFORT": " "}, "low"),
+    ],
+)
+def test_resolve_reasoning_effort_reads_the_override_then_the_shared_setting(env, expected) -> None:
+    assert resolve_reasoning_effort(env, override_env="FORGE_AGENT_REASONING_EFFORT") == expected
+
+
+def test_resolve_reasoning_effort_leaves_an_unset_setting_to_the_callers_default() -> None:
+    assert resolve_reasoning_effort({}, default="") == ""
+    assert resolve_reasoning_effort({}, default="medium") == "medium"
+
+
+@pytest.mark.parametrize("value", ["turbo", "minimal"])
+def test_resolve_reasoning_effort_refuses_an_off_ladder_value_by_name(value: str) -> None:
+    with pytest.raises(EnvValueError, match=f"HYPERLOOM_REASONING_EFFORT={value!r}"):
+        resolve_reasoning_effort({"HYPERLOOM_REASONING_EFFORT": value})

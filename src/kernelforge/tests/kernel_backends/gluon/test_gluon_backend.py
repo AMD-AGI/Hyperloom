@@ -183,10 +183,6 @@ def add_kernel(x_ptr, y_ptr, n, BLOCK: tl.constexpr):
 class TestInferKernelBackend:
     """Gluon must be recognized ahead of Triton, and on evidence not vocabulary."""
 
-    @pytest.fixture(autouse=True)
-    def _no_env_override(self, monkeypatch):
-        monkeypatch.delenv("FORGE_KERNEL_BACKEND", raising=False)
-
     def test_a_gluon_kernel_infers_the_gluon_kernel_backend(self, tmp_path):
         path = tmp_path / "kernel.py"
         path.write_text(_GLUON_KERNEL)

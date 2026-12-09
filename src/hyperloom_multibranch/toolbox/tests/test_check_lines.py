@@ -23,6 +23,7 @@ from hyperloom.contracts.recipe import (
 )
 from hyperloom.measure.long_context.plan import LongContextPlan
 from hyperloom.measure.points import AcceptedMeasurement
+from hyperloom.measure.tests.hosted_fixtures import point_yaml
 from hyperloom_multibranch.toolbox.acceptance import Acceptance, AcceptanceSetup
 from hyperloom_multibranch.toolbox.check_triggers import no_patch_files, touch_lines
 from hyperloom_multibranch.toolbox.long_context import LongContextSetup, decide
@@ -264,7 +265,7 @@ def _prepare(
 
 
 def _accepted(tmp_path: Path) -> AcceptedMeasurement:
-    return AcceptedMeasurement(None, (tmp_path / "point.yaml",))  # type: ignore[arg-type]
+    return AcceptedMeasurement(None, (point_yaml(tmp_path),))  # type: ignore[arg-type]
 
 
 def test_acceptance_hands_the_executor_the_plan_with_the_accepted_measurement(tmp_path):

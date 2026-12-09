@@ -89,14 +89,9 @@ _MAX_ROOFLINE_KERNELS = 512
 # individual times round to nothing.
 _MAX_PERFMODEL_OPS = 64
 
-# Every profile run row names why it ran, so the initial profile and a compute-bound
-# re-profile can be told apart without log text.
+# Every run row names why it ran.
 PROFILE_ATTEMPT_INITIAL = "initial"
-PROFILE_ATTEMPT_COMPUTE_BOUND = "compute_bound_reprofile"
-
 ANALYSIS_ATTEMPT_INITIAL = "initial"
-ANALYSIS_ATTEMPT_N26_RETRY = "n26_steady_state_retry"
-ANALYSIS_ATTEMPT_COMPUTE_BOUND = "compute_bound_reprofile"
 
 # The two halves of a roofline action, named because ``failed_substep`` reports which one failed and the crash path
 # has only the in-flight half to go on.
@@ -107,14 +102,11 @@ SUBSTEP_ANALYSIS = "analysis"
 _ANALYSIS_PHASES = frozenset({SUBSTEP_ANALYSIS, "trace_analyze"})
 
 __all__ = [
-    "ANALYSIS_ATTEMPT_COMPUTE_BOUND",
     "ANALYSIS_ATTEMPT_INITIAL",
-    "ANALYSIS_ATTEMPT_N26_RETRY",
     "EVENT_COMPONENT",
     "EVENT_KIND",
     "EVENT_TYPE",
     "PRODUCER",
-    "PROFILE_ATTEMPT_COMPUTE_BOUND",
     "PROFILE_ATTEMPT_INITIAL",
     "SECTION_ACTION",
     "SECTION_ANALYSIS_RUN",
@@ -169,17 +161,14 @@ def _rank_of(path: str) -> str:
 def _kernel_roofline_row(entry: Mapping[str, Any]) -> dict[str, Any] | None:
     """Normalize one row of the analyzer's kernel-roofline table.
 
-    ``roofline_source`` says whether a row's bound came from a model or is a
-    placeholder. A row carrying no kernel identity cannot be joined to anything
-    and yields ``None``.
+    A row carrying no kernel identity cannot be joined to anything and yields
+    ``None``.
     """
     kernel_id = _text_or_none(entry.get("kernel_id"))
     name = _text_or_none(entry.get("name"))
     if not kernel_id and not name:
         return None
-    intensity = entry.get("arithmetic_intensity")
-    if intensity is None:
-        intensity = entry.get("flops_per_byte")
+    intensity = _float_or_none(entry.get("flops_per_byte"))
     return {
         "kernel_id": kernel_id or "",
         "name": _clip(name or ""),
@@ -188,17 +177,10 @@ def _kernel_roofline_row(entry: Mapping[str, Any]) -> dict[str, Any] | None:
         "gpu_pct": _float_or_none(entry.get("gpu_pct")),
         "duration_us": _float_or_none(entry.get("duration_us")),
         "call_count": _int_or_none(entry.get("call_count")),
-        "bottleneck": _text_or_none(entry.get("bottleneck")),
         "bound_type": _text_or_none(entry.get("bound_type")),
-        "arithmetic_intensity": _float_or_none(intensity),
-        "flops_per_byte": _float_or_none(entry.get("flops_per_byte")),
+        "arithmetic_intensity": intensity,
+        "flops_per_byte": intensity,
         "efficiency_percent": _float_or_none(entry.get("efficiency_percent")),
-        "compute_utilization_pct": _float_or_none(entry.get("compute_utilization_pct")),
-        "bandwidth_utilization_pct": _float_or_none(entry.get("bandwidth_utilization_pct")),
-        "roofline_name": _text_or_none(entry.get("roofline_name")),
-        "roofline_source": str(entry.get("roofline_source") or ""),
-        "suggestion": _clip(entry.get("suggestion") or ""),
-        "recommended_actions": [str(item) for item in _as_list(entry.get("recommended_actions"))],
         "reusable_native_kernel": bool(entry.get("reusable_native_kernel")),
     }
 
@@ -206,8 +188,7 @@ def _kernel_roofline_row(entry: Mapping[str, Any]) -> dict[str, Any] | None:
 def read_kernel_roofline(path: Any) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Read the kernel-roofline sidecar the analyzer wrote for one run.
 
-    The analyzer runs in a subprocess and cannot hold a recorder, so it leaves
-    the table on disk. Reading it here -- in the orchestrator, at the moment the
+    The analyzer leaves the table on disk. Reading it here -- in the orchestrator, at the moment the
     action that produced it settles -- is what makes the table a recorded fact
     rather than something the exporter re-derives from whatever files survived
     to the end of the session.
@@ -236,10 +217,8 @@ def read_kernel_roofline(path: Any) -> tuple[dict[str, Any], list[dict[str, Any]
             rows.append(row)
     rows.sort(key=lambda row: (-(row.get("gpu_pct") or 0.0), row.get("kernel_id") or ""))
     header = {
-        "schema_version": _text_or_none(payload.get("schema_version")),
         "source": str(payload.get("source") or ""),
         "trace_input": str(payload.get("trace_input") or ""),
-        "trace_input_type": str(payload.get("trace_input_type") or ""),
         "analysis_md_path": str(payload.get("analysis_md_path") or ""),
         "kernel_candidates_path": str(payload.get("kernel_candidates_path") or ""),
         "path": text,
@@ -470,20 +449,12 @@ class ProfileRunOutcome:
     indistinguishable from a clean run by the result dict alone, so the row
     carries the server's fate next to the wall clock rather than leaving it to
     be inferred.
-
-    ``instrumentation`` is which patchers ran on this attempt and what they
-    returned. It is stored on the run row rather than folded into ``validate``
-    because ``validate`` only exists once a trace was produced and certified,
-    and the attempts that never got that far are exactly the ones whose patch
-    state is in question.
     """
 
     status: str
-    disable_cuda_graph: bool
     profile_result: dict[str, Any] | None = None
     failure: dict[str, Any] | None = None
     server_liveness: Mapping[str, Any] | None = None
-    instrumentation: Mapping[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -492,7 +463,6 @@ class AnalysisRunOutcome:
 
     status: str
     trace_input: str
-    requested_steady_state_mode: str = ""
     ta_result: dict[str, Any] | None = None
     failure: dict[str, Any] | None = None
 
@@ -624,18 +594,11 @@ class RooflineEventRecorder:
             run_index,
             outcome.status,
             {
-                "disable_cuda_graph": bool(outcome.disable_cuda_graph),
                 "failure": outcome.failure,
                 "server_liveness": dict(outcome.server_liveness) if outcome.server_liveness else None,
-                "instrumentation": dict(outcome.instrumentation) if outcome.instrumentation else None,
                 "validate": _summarize_validate(_as_dict(outcome.profile_result)),
             },
         )
-        # An action-level rollup of the per-run flag. Roofline does not fall back to eager on a capture failure,
-        # so this only latches when the arm or the operator override asked for graph capture to be off -- which
-        # matters downstream, because kernel shapes differ between eager and captured execution.
-        if outcome.disable_cuda_graph:
-            self._record_action({"graph_capture_disabled": True})
 
     def adopt_profile_run(
         self,
@@ -686,11 +649,7 @@ class RooflineEventRecorder:
             run_index,
             outcome.status,
             {
-                "route": str(meta.get("route") or ""),
                 "tool": str(meta.get("tool") or ""),
-                "requested_steady_state_mode": str(
-                    outcome.requested_steady_state_mode or meta.get("steady_state_mode") or ""
-                ),
                 "trace_input": str(outcome.trace_input or ""),
                 "hot_kernel_count": len(
                     [row for row in _as_list(result.get("hot_kernels_top15") or result.get("hot_kernels")) if row]
@@ -713,27 +672,10 @@ class RooflineEventRecorder:
             "analysis_effective_run": {
                 "run_index": int(run_index),
                 "trace_input": str(trace_input or ""),
-                "orchestrator_mode": str(result.get("orchestrator_mode") or ""),
-                "orchestrator_error": _clip(result.get("orchestrator_error")),
                 **_analysis_detail(result),
             },
         }
-        n26 = _as_dict(result.get("n26_auto_retry"))
-        if n26:
-            payload["n26_auto_retry"] = n26
         self._record_action(payload)
-
-    def record_compute_bound_reprofile(self, *, attempted: bool, adopted: bool, reason: str = "") -> None:
-        """Record the multi-node compute-bound re-profile decision."""
-        self._record_action(
-            {
-                "compute_bound_reprofile": {
-                    "attempted": bool(attempted),
-                    "adopted": bool(adopted),
-                    "reason": _clip(reason),
-                }
-            }
-        )
 
     def finish_succeeded(self, conclusion: RooflineConclusion) -> None:
         """Close the action as succeeded and record the promoted artifacts.
@@ -907,16 +849,12 @@ def assemble_roofline_actions(
                     "attempt_count": len(profile_runs),
                     "effective_run_index": profile_index,
                     "recovered": bool(row.get("recovered")),
-                    "graph_capture_disabled": bool(row.get("graph_capture_disabled")),
                     "runs": profile_runs,
                     "effective_run": _as_dict(row.get("profile_effective_run")),
                 },
                 "analysis": {
                     "attempt_count": len(analysis_runs),
                     "effective_run_index": analysis_index,
-                    "n26_auto_retry": row.get("n26_auto_retry"),
-                    "compute_bound_reprofile": _as_dict(row.get("compute_bound_reprofile"))
-                    or {"attempted": False, "adopted": False, "reason": ""},
                     "runs": analysis_runs,
                     "effective_run": _as_dict(row.get("analysis_effective_run")),
                 },

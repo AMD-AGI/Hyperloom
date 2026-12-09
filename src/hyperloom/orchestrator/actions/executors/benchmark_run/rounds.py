@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import logging
-import os
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -24,6 +23,7 @@ from hyperloom.inference_optimizer.breakdown.recorder.baseline_event import (
     BaselineRound,
 )
 from hyperloom.inference_optimizer.trace.task_progress import report_progress
+from hyperloom.inference_optimizer.framework_registry import session_framework
 from ....measurement.integrate_performance import assess_integrate_performance
 from ...stop_attribution import SESSION_TIME_EXHAUSTED_CLASS, STOPPED_BY_THE_RUN
 from ..serving import _server_lifecycle as _lifecycle
@@ -633,7 +633,7 @@ class _BenchmarkRoundsMixin:
         from .._accuracy_gate import eval_probe_summary, parse_eval_results, read_eval_probe
 
         # Parse accuracy eval results (GSM8K for serving, or the image-quality gate for scriptable frameworks).
-        eval_framework = (report or {}).get("framework") or os.environ.get("FRAMEWORK") or None
+        eval_framework = (report or {}).get("framework") or session_framework()
         shared_state = round_.ctx_extra.get("shared_state") or self.shared_state
         benchmark_mode = str(getattr(shared_state, _BENCHMARK_MODE_ATTR, "") or "")
         # RUN_EVAL gates ONLY the serving lm-eval GSM8K run.

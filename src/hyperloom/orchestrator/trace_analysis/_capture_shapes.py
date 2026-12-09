@@ -55,8 +55,6 @@ def is_capture_fragment(path: str | Path, root: str | Path | None = None) -> boo
 
 
 def _holds_capture_traces(folder: Path) -> bool:
-    # TraceLens reads every .json / .json.gz in the capture folder as a capture trace, and when there is none it
-    # exits 0 without writing any report.
     try:
         return any(child.is_file() and child.name.endswith((".json", ".json.gz")) for child in folder.iterdir())
     except OSError:

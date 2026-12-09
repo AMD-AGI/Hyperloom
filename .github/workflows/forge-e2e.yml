@@ -221,18 +221,14 @@ jobs:
           DISPATCH_UID_FILE: ${{ runner.temp }}/forge_e2e_session_uid
           GPUS: ${{ vars.FORGE_E2E_GPUS || '1' }}
           MAX_HOURS: ${{ vars.FORGE_E2E_MAX_HOURS || '1.0' }}
-          GPU_TARGET: ${{ vars.FORGE_E2E_GPU_TARGET || 'gfx950' }}
-          FORGE_MODEL: ${{ vars.FORGE_E2E_MODEL }}
           CI_E2E_USER_NAME: ${{ secrets.CI_E2E_USER_NAME }}
           CI_E2E_PR_CHECK_BASE: ${{ secrets.CI_E2E_PR_CHECK_BASE }}
           CI_E2E_INSECURE: ${{ secrets.CI_E2E_INSECURE || '0' }}
-          CI_E2E_CACERT: ${{ secrets.CI_E2E_CACERT }}
           PR_NUMBER: ${{ needs.resolve.outputs.pr_number }}
           HEAD_REF: ${{ needs.resolve.outputs.head_ref }}
           HEAD_SHA: ${{ needs.resolve.outputs.head_sha }}
           BASE_REPO_URL: https://github.com/${{ github.repository }}.git
           PR_PULL_REF: ${{ needs.resolve.outputs.pr_number && format('refs/pull/{0}/head', needs.resolve.outputs.pr_number) || '' }}
-          GITHUB_TOKEN: ${{ github.token }}
           GH_STATUS_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_STATUS_REPO: ${{ github.repository }}
           GH_STATUS_SHA: ${{ needs.resolve.outputs.head_sha }}
@@ -243,7 +239,6 @@ jobs:
           # How long to wait for a GPU. Counted separately from the run, so a busy
           # cluster ends the check as "no capacity" instead of spending the run's time.
           QUEUE_TIMEOUT_S: ${{ vars.FORGE_E2E_QUEUE_TIMEOUT_S || '14400' }}
-          CI_E2E_DELETE_ON_TIMEOUT: ${{ vars.FORGE_E2E_DELETE_ON_TIMEOUT || '0' }}
         run: |
           chmod +x .github/scripts/forge-ci-e2e-dispatch.sh
           .github/scripts/forge-ci-e2e-dispatch.sh

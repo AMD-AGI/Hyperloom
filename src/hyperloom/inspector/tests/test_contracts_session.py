@@ -163,13 +163,17 @@ def test_redact_text_masks_what_hyperloom_masks(shape: str) -> None:
 
 
 def test_redact_masks_every_hyperloom_secret_env_name() -> None:
-    from hyperloom.common.env_safety import BENCHMARK_SECRET_ENV_NAMES
+    from hyperloom_common.credential_names import CONTROL_PLANE_CREDENTIAL_ENV_NAMES
+
     from hyperloom.inspector.redact import redact, redact_text
 
-    as_key = [n for n in sorted(BENCHMARK_SECRET_ENV_NAMES) if redact({n: _VALUE})[n] == _VALUE]
-    as_text = [n for n in sorted(BENCHMARK_SECRET_ENV_NAMES) if _VALUE in redact_text(f"{n}={_VALUE}")]
+    names = sorted(CONTROL_PLANE_CREDENTIAL_ENV_NAMES)
+    as_key = [n for n in names if redact({n: _VALUE})[n] == _VALUE]
+    as_text = [n for n in names if _VALUE in redact_text(f"{n}={_VALUE}")]
     assert not as_key and not as_text, contract_message(
-        "env_safety.BENCHMARK_SECRET_ENV_NAMES", _REDACT, f"unmasked as a key: {as_key}; as NAME=value: {as_text}"
+        "credential_names.CONTROL_PLANE_CREDENTIAL_ENV_NAMES",
+        _REDACT,
+        f"unmasked as a key: {as_key}; as NAME=value: {as_text}",
     )
 
 
@@ -560,6 +564,13 @@ def test_ledger_status_vocabulary() -> None:
 _SRC = Path(__file__).resolve().parents[3]
 
 
+_SESSION_LAYOUT = (
+    "hyperloom.inference_optimizer.session.paths",
+    "hyperloom.inference_optimizer.session.session_paths",
+    "hyperloom.inference_optimizer.session.optimization_journal",
+)
+
+
 def _loaded_modules(*imports: str) -> list[str]:
     """The modules a fresh interpreter has loaded after importing *imports* (none: what it loads by itself)."""
     probe = "".join(f"import {name}\n" for name in ("json", "sys", *imports)) + "print(json.dumps(sorted(sys.modules)))"
@@ -609,14 +620,14 @@ def test_the_inspector_command_line_loads_only_the_stdlib_the_session_layout_and
     # What the interpreter loads before any import of the probe's (``__main__``, ``sitecustomize``, the modules a
     # ``.pth`` file pulls in, such as setuptools' ``_distutils_hack``) is no import of the Inspector's.
     bare = set(_loaded_modules())
+    layout = set(_loaded_modules(*_SESSION_LAYOUT))
     loaded = _loaded_modules("hyperloom.inspector.__main__")
     others = [
         m
         for m in loaded
         if m.split(".")[0] not in sys.stdlib_module_names
-        and m not in bare
-        and m not in ("hyperloom", "hyperloom.inference_optimizer")
-        and not m.startswith(("hyperloom.inspector", "hyperloom.inference_optimizer.session", "hyperloom_common"))
+        and m not in bare | layout
+        and not m.startswith(("hyperloom.inspector", "hyperloom_common"))
     ]
     assert not others, contract_message("(the Inspector's own promise)", "cli.py, __main__.py", f"loads: {others[:8]}")
 

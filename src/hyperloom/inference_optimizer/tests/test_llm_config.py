@@ -26,8 +26,6 @@ from hyperloom_common.llm.llm_config import (
     apply_reasoning_effort,
     build_http_timeout,
     claude_sdk_env_options,
-    deepseek_compat_env,
-    derive_openai_base_url,
     get_anthropic_client,
     has_anthropic_side,
     has_openai_side,
@@ -45,7 +43,6 @@ from hyperloom_common.llm.llm_config import (
 )
 from hyperloom_common.llm.llm_headers import parse_custom_headers
 
-_LEGACY_KEY = "_".join(("DEEPSEEK", "API", "KEY"))
 _OPENAI_KEY = "_".join(("OPENAI", "API", "KEY"))
 
 
@@ -60,7 +57,6 @@ def test_apply_reasoning_effort_is_noop_without_env():
     ("env", "expected"),
     [
         pytest.param({"HYPERLOOM_REASONING_EFFORT": "MEDIUM"}, "medium", id="hyperloom_env_case_folded"),
-        pytest.param({"OPENAI_REASONING_EFFORT": "high"}, "high", id="openai_env"),
         pytest.param({"HYPERLOOM_REASONING_EFFORT": " XHigh "}, "xhigh", id="top_of_the_ladder_padded"),
     ],
 )
@@ -75,15 +71,15 @@ def test_apply_reasoning_effort_sends_max_as_the_gateway_level():
 
 
 @pytest.mark.parametrize("value", ["turbo", "minimal", "none"])
-def test_apply_reasoning_effort_ignores_off_ladder_value(value):
-    """Only the shared four levels are injected; the rest are no-ops.
+def test_apply_reasoning_effort_refuses_an_off_ladder_value(value):
+    """Only the shared levels are levels; anything else is refused by name rather than sent or dropped.
 
     This gateway accepts ``minimal`` and ``none``, but the Claude CLI does not
     know either and there is no Claude level below ``low`` to project them
     onto, so neither is a level of the shared vocabulary.
     """
-    out = apply_reasoning_effort({"model": "m"}, env={"HYPERLOOM_REASONING_EFFORT": value})
-    assert "reasoning_effort" not in out
+    with pytest.raises(ValueError, match="HYPERLOOM_REASONING_EFFORT"):
+        apply_reasoning_effort({"model": "m"}, env={"HYPERLOOM_REASONING_EFFORT": value})
 
 
 def test_parse_custom_headers_accepts_anthropic_env_format():
@@ -102,16 +98,25 @@ def test_parse_custom_headers_expands_env_references():
     assert headers == {"Ocp-Apim-Subscription-Key": "ak-from-env"}
 
 
-def test_derive_openai_base_url_from_amd_anthropic_endpoint():
-    assert derive_openai_base_url("https://llm.example.invalid/anthropic") == "https://llm.example.invalid/Unified/v1"
+@pytest.mark.parametrize(
+    ("configured", "expected"),
+    [
+        ("https://llm-api.amd.com/Anthropic", "https://llm-api.amd.com/Anthropic"),
+        ("https://api.anthropic.com", "https://api.anthropic.com"),
+        # A LiteLLM proxy publishes its base with the version already on it.
+        ("https://gw.example/llm-proxy/v1", "https://gw.example/llm-proxy"),
+        ("https://gw.example/llm-proxy/v1/", "https://gw.example/llm-proxy"),
+        # The whole endpoint pasted out of a curl command.
+        ("https://gw.example/llm-proxy/v1/messages", "https://gw.example/llm-proxy"),
+    ],
+)
+def test_the_anthropic_base_url_loses_only_the_path_its_clients_append(configured, expected):
+    assert llm_config.normalize_anthropic_base_url(configured) == expected
+    assert llm_config.resolve_anthropic_base_url({"ANTHROPIC_BASE_URL": configured}) == expected
 
 
-def test_derive_openai_base_url_is_case_insensitive():
-    # AMD's default endpoint uses a capitalized "/Anthropic" segment (issue #929); match case-insensitively so the
-    # OpenAI base URL is still derived.
-    assert derive_openai_base_url("https://llm-api.amd.com/Anthropic") == "https://llm-api.amd.com/Unified/v1"
-    # A lowercase "/unified" segment is normalized to the canonical "/Unified/v1".
-    assert derive_openai_base_url("https://llm-api.amd.com/unified") == "https://llm-api.amd.com/Unified/v1"
+def test_an_unset_anthropic_base_url_is_anthropics_own():
+    assert llm_config.resolve_anthropic_base_url({}) == DEFAULT_ANTHROPIC_BASE_URL
 
 
 def test_openai_kwargs_reads_openai_custom_headers():
@@ -158,18 +163,10 @@ _CODEX_ONLY_ENV = {
 }
 
 
-def test_anthropic_only_deployment_resolves_through_derivation():
-    """No OpenAI-side config at all: derive the base URL, auth with the gateway token."""
-    kwargs = resolve_openai_client_config(env=dict(_ANTHROPIC_ONLY_ENV)).as_kwargs()
-    assert kwargs["base_url"] == "https://llm-api.amd.com/Unified/v1"
-    assert kwargs["api_key"] == "gateway-token"
-
-
-def test_anthropic_only_deployment_falls_back_to_anthropic_api_key():
-    """ANTHROPIC_AUTH_TOKEN is preferred, but ANTHROPIC_API_KEY alone also authenticates."""
-    env = dict(_ANTHROPIC_ONLY_ENV)
-    del env["_".join(("ANTHROPIC", "AUTH", "TOKEN"))]
-    assert resolve_openai_client_config(env=env).as_kwargs()["api_key"] == "ak-anthropic"
+def test_an_anthropic_only_deployment_has_no_openai_client():
+    """The OpenAI side reads only its own variables: no Anthropic key, endpoint or header stands in for them."""
+    with pytest.raises(LLMConfigError, match="OPENAI_API_KEY"):
+        resolve_openai_client_config(env=dict(_ANTHROPIC_ONLY_ENV))
 
 
 def test_codex_only_deployment_is_unchanged():
@@ -180,8 +177,7 @@ def test_codex_only_deployment_is_unchanged():
     }
 
 
-def test_both_configured_prefers_the_explicit_openai_side():
-    """With both shapes present the Anthropic fallback must never be consulted."""
+def test_both_configured_reads_only_the_openai_side():
     kwargs = resolve_openai_client_config(env={**_ANTHROPIC_ONLY_ENV, **_CODEX_ONLY_ENV}).as_kwargs()
     assert kwargs == {
         "api_key": "openai-token",
@@ -189,19 +185,18 @@ def test_both_configured_prefers_the_explicit_openai_side():
     }
 
 
-def test_explicit_openai_side_wins_key_and_url_independently():
-    """A half-configured OpenAI side takes what it has and derives only the rest."""
+@pytest.mark.parametrize("blank", ["", "   "])
+def test_a_blank_openai_key_is_no_key(blank):
+    with pytest.raises(LLMConfigError):
+        resolve_openai_client_config(env={**_CODEX_ONLY_ENV, "_".join(("OPENAI", "API", "KEY")): blank})
+
+
+def test_an_openai_key_without_a_base_url_takes_the_sdk_default_endpoint():
+    """The base URL is used exactly as configured, and never derived from the Anthropic side."""
     key_only = resolve_openai_client_config(
         env={**_ANTHROPIC_ONLY_ENV, "_".join(("OPENAI", "API", "KEY")): "openai-token"}
     ).as_kwargs()
-    assert key_only["api_key"] == "openai-token"
-    assert key_only["base_url"] == "https://llm-api.amd.com/Unified/v1"
-
-    url_only = resolve_openai_client_config(
-        env={**_ANTHROPIC_ONLY_ENV, "OPENAI_BASE_URL": "https://explicit.example.invalid/v1"}
-    ).as_kwargs()
-    assert url_only["api_key"] == "gateway-token"
-    assert url_only["base_url"] == "https://explicit.example.invalid/v1"
+    assert key_only == {"api_key": "openai-token"}
 
 
 _SUBSCRIPTION_HEADER = "Ocp-Apim-Subscription-Key"
@@ -209,7 +204,7 @@ _SUBSCRIPTION_HEADER = "Ocp-Apim-Subscription-Key"
 
 # ---- credential-shape predicates ----
 def test_shape_predicates_classify_all_three_deployments():
-    """One shape test for backend selection, the TraceLens runner and the kernel_backend."""
+    """One shape test for backend selection and the kernel_backend."""
     assert is_anthropic_only(_ANTHROPIC_ONLY_ENV)
     assert not is_openai_only(_ANTHROPIC_ONLY_ENV)
 
@@ -239,26 +234,14 @@ def test_any_openai_variable_alone_marks_that_side_configured(key):
     assert has_openai_side({key: "value"})
 
 
-def test_shape_predicates_ignore_the_retired_deepseek_variables():
-    """DeepSeek is migrated onto the standard pair, so it is not a third side."""
-    legacy = {_LEGACY_KEY: "dk", "DEEPSEEK_BASE_URL": "https://api.deepseek.com"}
-    assert not has_anthropic_side(legacy)
-    assert not has_openai_side(legacy)
-    assert not is_anthropic_only(legacy)
-    # With DeepSeek ignored, an OpenAI side alongside it is still openai-only -- the kernel backend previously read
-    # these keys and answered False here.
-    assert is_openai_only({**legacy, **_CODEX_ONLY_ENV})
-
-
 def test_openai_agent_credential_requires_a_key_not_a_bare_base_url():
     assert not llm_config.openai_agent_credentialed({"OPENAI_BASE_URL": "https://gw/v1"})
     assert llm_config.openai_agent_credentialed({"OPENAI_API_KEY": "sk-test"})
 
 
-@pytest.mark.parametrize("gateway", ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"])
-def test_a_managed_gateway_drives_the_claude_cli_without_naming_a_key(gateway):
+def test_a_managed_gateway_drives_the_claude_cli_without_naming_a_key():
     """It authenticates the CLI, but hands no key to the callers that need one."""
-    env = {gateway: "1"}
+    env = {"CLAUDE_CODE_USE_BEDROCK": "1"}
     assert llm_config.anthropic_agent_credentialed(env)
     assert not llm_config.has_anthropic_credential(env)
     assert not llm_config.has_anthropic_side(env)
@@ -298,37 +281,12 @@ def test_preferred_agent_backend_ranks_credentials_then_sdk(
     assert llm_config.preferred_agent_backend(env) == expected
 
 
-def test_derived_base_url_carries_the_anthropic_gateway_headers():
-    """An anthropic-only deployment must still send the gateway's subscription key."""
-    kwargs = resolve_openai_client_config(env=dict(_ANTHROPIC_ONLY_ENV)).as_kwargs()
-    assert kwargs["base_url"] == "https://llm-api.amd.com/Unified/v1"
-    assert kwargs["default_headers"] == {_SUBSCRIPTION_HEADER: "ak-anthropic"}
-
-
-def test_explicit_openai_base_url_does_not_borrow_anthropic_headers():
-    """An explicit OpenAI URL may be a different host, whose headers we cannot guess."""
+def test_openai_custom_headers_are_the_openai_sides_only_headers():
+    """An operator whose gateway needs a subscription header sets it on this side too."""
     kwargs = resolve_openai_client_config(
-        env={**_ANTHROPIC_ONLY_ENV, "OPENAI_BASE_URL": "https://other-host.example/v1"}
-    ).as_kwargs()
-    assert kwargs["base_url"] == "https://other-host.example/v1"
-    assert "default_headers" not in kwargs
-
-
-def test_openai_custom_headers_win_over_the_derived_gateway_headers():
-    """An operator who set the OpenAI side explicitly keeps that exact header set."""
-    kwargs = resolve_openai_client_config(
-        env={**_ANTHROPIC_ONLY_ENV, "OPENAI_CUSTOM_HEADERS": f"{_SUBSCRIPTION_HEADER}: openai-sub"}
+        env={**_ANTHROPIC_ONLY_ENV, **_CODEX_ONLY_ENV, "OPENAI_CUSTOM_HEADERS": f"{_SUBSCRIPTION_HEADER}: openai-sub"}
     ).as_kwargs()
     assert kwargs["default_headers"] == {_SUBSCRIPTION_HEADER: "openai-sub"}
-
-
-def test_openai_kwargs_error_names_every_searched_key():
-    """The message has to list what was actually searched, Anthropic side included."""
-    with pytest.raises(LLMConfigError) as excinfo:
-        resolve_openai_client_config(env={"ANTHROPIC_BASE_URL": "https://llm.example.invalid/anthropic"}).as_kwargs()
-    message = str(excinfo.value)
-    for name in ("OPENAI_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"):
-        assert name in message
 
 
 def test_openai_kwargs_preserves_explicit_openai_config():
@@ -351,83 +309,6 @@ def test_openai_kwargs_requires_a_key():
         resolve_openai_client_config(env={"ANTHROPIC_BASE_URL": "https://llm.example.invalid/anthropic"}).as_kwargs()
 
 
-def test_deepseek_compat_env_is_empty_without_legacy_vars():
-    assert deepseek_compat_env({}) == {}
-    assert deepseek_compat_env({"ANTHROPIC_BASE_URL": "https://api.anthropic.com"}) == {}
-
-
-def test_deepseek_compat_env_key_only_fills_both_protocol_sides():
-    """One key, two endpoints: DeepSeek is a gateway, not a third provider."""
-    updates = deepseek_compat_env({_LEGACY_KEY: "deepseek-token"})
-    assert updates["ANTHROPIC_BASE_URL"] == "https://api.deepseek.com/anthropic"
-    assert updates["OPENAI_BASE_URL"] == "https://api.deepseek.com/v1"
-    assert updates["_".join(("ANTHROPIC", "API", "KEY"))] == "deepseek-token"
-    assert updates["_".join(("OPENAI", "API", "KEY"))] == "deepseek-token"
-    assert updates["CLAUDE_MODEL"] == "deepseek-v4-pro"
-    assert updates["CODEX_MODEL"] == "deepseek-v4-pro"
-    assert updates["GEAK_CLAUDE_MODEL"] == "deepseek-v4-pro"
-
-
-@pytest.mark.parametrize(
-    ("legacy_url", "anthropic_url", "openai_url"),
-    [
-        ("https://gw.example/anthropic", "https://gw.example/anthropic", "https://gw.example/v1"),
-        ("https://gw.example/v1", "https://gw.example/anthropic", "https://gw.example/v1"),
-        ("https://gw.example/anthropic/", "https://gw.example/anthropic", "https://gw.example/v1"),
-        ("https://gw.example", "https://gw.example", "https://gw.example/v1"),
-    ],
-)
-def test_deepseek_compat_env_derives_the_sibling_endpoint(legacy_url, anthropic_url, openai_url):
-    """The legacy URL named only one side; the other is derived, never guessed wrong."""
-    updates = deepseek_compat_env({_LEGACY_KEY: "t", "DEEPSEEK_BASE_URL": legacy_url})
-    assert updates["ANTHROPIC_BASE_URL"] == anthropic_url
-    assert updates["OPENAI_BASE_URL"] == openai_url
-
-
-def test_deepseek_compat_env_bare_known_host_gets_both_segments():
-    """``https://api.deepseek.com`` is the documented OpenAI base, not a root."""
-    updates = deepseek_compat_env({_LEGACY_KEY: "t", "DEEPSEEK_BASE_URL": "https://api.deepseek.com"})
-    assert updates["ANTHROPIC_BASE_URL"] == "https://api.deepseek.com/anthropic"
-    assert updates["OPENAI_BASE_URL"] == "https://api.deepseek.com/v1"
-
-
-@pytest.mark.parametrize(
-    "configured",
-    [
-        {"_".join(("ANTHROPIC", "API", "KEY")): "sk-explicit"},
-        {"_".join(("ANTHROPIC", "AUTH", "TOKEN")): "sk-explicit"},
-        {"ANTHROPIC_BASE_URL": "https://api.anthropic.com"},
-    ],
-)
-def test_deepseek_compat_env_ignores_leftovers_once_anthropic_side_exists(configured):
-    """A stale legacy key must never re-point an explicit Anthropic credential."""
-    assert deepseek_compat_env({**configured, _LEGACY_KEY: "sk-legacy"}) == {}
-
-
-def test_deepseek_compat_env_leaves_official_anthropic_endpoint_alone():
-    """Regression: an explicit key alone still implies the OFFICIAL endpoint."""
-    env = {"_".join(("ANTHROPIC", "API", "KEY")): "sk-real-anthropic", _LEGACY_KEY: "sk-legacy"}
-    updates = deepseek_compat_env(env)
-    assert "ANTHROPIC_BASE_URL" not in updates
-    assert "OPENAI_BASE_URL" not in updates
-    assert "CLAUDE_MODEL" not in updates
-
-
-def test_claude_sdk_env_options_does_not_mix_legacy_and_explicit_keys():
-    """End-to-end guard for the same hazard through the Claude SDK options."""
-    api_key_var = "_".join(("ANTHROPIC", "API", "KEY"))
-    auth_token_var = "_".join(("ANTHROPIC", "AUTH", "TOKEN"))
-    child_env = claude_sdk_env_options(
-        env={
-            api_key_var: "sk-explicit",
-            "ANTHROPIC_BASE_URL": "https://llm.example.invalid/anthropic",
-            _LEGACY_KEY: "sk-legacy",
-        }
-    )["env"]
-    assert child_env[api_key_var] == "sk-explicit"
-    assert child_env[auth_token_var] == "sk-explicit"
-
-
 def test_provider_model_defaults_supplies_a_model_for_a_known_gateway():
     """A gateway serving only its own models must not get the AMD Claude id."""
     defaults = provider_model_defaults(
@@ -443,13 +324,6 @@ def test_provider_model_defaults_supplies_a_model_for_a_known_gateway():
         "CODEX_MODEL": "deepseek-v4-pro",
         "GEAK_CLAUDE_MODEL": "deepseek-v4-pro",
     }
-
-
-def test_provider_model_defaults_resolves_a_retired_config_too():
-    """The legacy spelling must reach the same model, without preflight."""
-    defaults = provider_model_defaults({_LEGACY_KEY: "sk-ds"})
-    assert defaults["CLAUDE_MODEL"] == "deepseek-v4-pro"
-    assert defaults["CODEX_MODEL"] == "deepseek-v4-pro"
 
 
 def test_provider_model_defaults_never_overrides_explicit_models():
@@ -468,66 +342,40 @@ def test_provider_model_defaults_never_overrides_explicit_models():
 
 
 @pytest.mark.parametrize(
-    "env",
+    ("env", "geak_model"),
     [
-        {"ANTHROPIC_BASE_URL": "https://api.anthropic.com"},
-        {"OPENAI_BASE_URL": "https://api.openai.com/v1"},
-        {
-            "ANTHROPIC_BASE_URL": "https://llm.amd.example/Anthropic",
-            "OPENAI_BASE_URL": "https://llm.amd.example/Unified/v1",
-        },
-        {},
+        ({"ANTHROPIC_BASE_URL": "https://api.anthropic.com"}, DEFAULT_CLAUDE_MODEL),
+        ({"OPENAI_BASE_URL": "https://api.openai.com/v1"}, None),
+        (
+            {
+                "ANTHROPIC_BASE_URL": "https://llm.amd.example/Anthropic",
+                "OPENAI_BASE_URL": "https://llm.amd.example/Unified/v1",
+            },
+            DEFAULT_CLAUDE_MODEL,
+        ),
+        ({}, None),
     ],
 )
-def test_provider_model_defaults_is_silent_for_unknown_gateways(env):
-    """Only hosts we know the catalog of get a model; everything else is left alone."""
-    assert provider_model_defaults(env) == {}
+def test_provider_model_defaults_is_silent_for_unknown_gateways(env, geak_model):
+    """Only hosts we know the catalog of get a model; GEAK, which runs on the Anthropic side, gets the Claude model."""
+    assert provider_model_defaults(env) == ({"GEAK_CLAUDE_MODEL": geak_model} if geak_model else {})
 
 
-def test_deepseek_compat_env_never_overrides_explicit_values():
-    updates = deepseek_compat_env(
-        {
-            _LEGACY_KEY: "deepseek-token",
-            "OPENAI_BASE_URL": "https://gateway.example/v1",
-            "_".join(("OPENAI", "API", "KEY")): "gateway-token",
-            "CLAUDE_MODEL": "claude-opus-4-8",
-        }
+def test_a_known_gateway_host_names_the_model_when_its_variable_is_unset():
+    assert resolve_forge_llm_model("claude", env={"ANTHROPIC_BASE_URL": "https://api.deepseek.com/anthropic"}) == (
+        "deepseek-v4-pro"
     )
-    assert "OPENAI_BASE_URL" not in updates
-    assert "_".join(("OPENAI", "API", "KEY")) not in updates
-    assert "CLAUDE_MODEL" not in updates
-    assert updates["ANTHROPIC_BASE_URL"] == "https://api.deepseek.com/anthropic"
-
-
-def test_deepseek_compat_env_leaves_a_foreign_openai_side_alone():
-    """Another gateway on the OpenAI side keeps its own key AND its own model."""
-    updates = deepseek_compat_env(
-        {
-            _LEGACY_KEY: "sk-legacy",
-            "OPENAI_BASE_URL": "https://gateway.example/v1",
-            "_".join(("OPENAI", "API", "KEY")): "sk-gateway",
-        }
+    assert resolve_forge_llm_model("codex", env={"OPENAI_BASE_URL": "https://api.deepseek.com/v1"}) == (
+        "deepseek-v4-pro"
     )
-    assert "OPENAI_BASE_URL" not in updates
-    assert "_".join(("OPENAI", "API", "KEY")) not in updates
-    assert "CODEX_MODEL" not in updates
-    # The Anthropic side is still free, so it is adopted.
-    assert updates["ANTHROPIC_BASE_URL"] == "https://api.deepseek.com/anthropic"
-
-
-def test_deepseek_compat_env_geak_model_follows_explicit_claude_model():
-    """GEAKv4 must not be pointed at a model the operator overrode."""
-    updates = deepseek_compat_env({_LEGACY_KEY: "sk-legacy", "CLAUDE_MODEL": "claude-opus-5"})
-    assert "CLAUDE_MODEL" not in updates
-    assert updates["GEAK_CLAUDE_MODEL"] == "claude-opus-5"
+    assert resolve_forge_llm_model("deepseek", env={"ANTHROPIC_BASE_URL": "https://api.deepseek.com/anthropic"}) == (
+        DEFAULT_DEEPSEEK_HARNESS_MODEL
+    )
 
 
 def test_the_harness_model_comes_from_dsh_model_alone():
-    """One knob: the retired provider variable no longer names the harness's model."""
     assert resolve_forge_llm_model("deepseek", env={"DSH_MODEL": "deepseek-v4-pro"}) == "deepseek-v4-pro"
-    assert resolve_forge_llm_model("deepseek", env={"DEEPSEEK_MODEL": "deepseek-v4-pro"}) == (
-        DEFAULT_DEEPSEEK_HARNESS_MODEL
-    )
+    assert resolve_forge_llm_model("deepseek", env={}) == DEFAULT_DEEPSEEK_HARNESS_MODEL
 
 
 def test_resolve_forge_llm_model_falls_back_to_orchestration_and_default():
@@ -544,25 +392,6 @@ def test_resolve_forge_llm_model_falls_back_to_orchestration_and_default():
     )
 
 
-def test_deepseek_compat_env_is_idempotent():
-    env = {_LEGACY_KEY: "deepseek-token"}
-    env.update(deepseek_compat_env(env))
-    assert deepseek_compat_env(env) == {}
-
-
-def test_claude_sdk_env_options_from_deepseek_key_only():
-    opts = claude_sdk_env_options(
-        model="deepseek-v4-pro",
-        env={"_".join(("DEEPSEEK", "API", "KEY")): "deepseek-token"},
-    )
-    assert opts["setting_sources"] == []
-    child_env = opts["env"]
-    assert child_env["ANTHROPIC_BASE_URL"] == "https://api.deepseek.com/anthropic"
-    assert child_env["_".join(("ANTHROPIC", "API", "KEY"))] == "deepseek-token"
-    assert child_env["_".join(("ANTHROPIC", "AUTH", "TOKEN"))] == "deepseek-token"
-    assert child_env["ANTHROPIC_MODEL"] == "deepseek-v4-pro"
-
-
 def test_claude_sdk_env_options_never_synthesizes_api_keys_from_oauth_token():
     """The subscription token must stay env-passthrough only."""
     oauth_env = "_".join(("CLAUDE", "CODE", "OAUTH", "TOKEN"))
@@ -577,18 +406,6 @@ def test_claude_sdk_env_options_isolates_settings_for_oauth_only_env():
     """OAuth alone is a gateway signal, so the run still gets an isolated env."""
     opts = claude_sdk_env_options(env={"_".join(("CLAUDE", "CODE", "OAUTH", "TOKEN")): "sk-ant-oat01-fake"})
     assert opts["setting_sources"] == []
-
-
-def test_claude_sdk_env_options_keeps_explicit_deepseek_base_url():
-    opts = claude_sdk_env_options(
-        model="deepseek-v4-pro",
-        env={
-            "_".join(("DEEPSEEK", "API", "KEY")): "deepseek-token",
-            "DEEPSEEK_BASE_URL": "https://deepseek.example/anthropic",
-        },
-    )
-    child_env = opts["env"]
-    assert child_env["ANTHROPIC_BASE_URL"] == "https://deepseek.example/anthropic"
 
 
 def test_claude_sdk_env_options_forwards_anthropic_custom_headers():
@@ -614,6 +431,19 @@ def test_claude_sdk_env_options_expands_anthropic_custom_header_reference():
     )
     headers = parse_custom_headers(opts["env"]["ANTHROPIC_CUSTOM_HEADERS"])
     assert headers["Ocp-Apim-Subscription-Key"] == "ak-anthropic"
+
+
+def test_claude_sdk_env_options_leaves_a_header_reference_outside_the_allowlist_as_written():
+    opts = claude_sdk_env_options(
+        env={
+            "_".join(("ANTHROPIC", "API", "KEY")): "ak-anthropic",
+            "ANTHROPIC_BASE_URL": "https://llm-api.amd.com/anthropic",
+            "ANTHROPIC_CUSTOM_HEADERS": "X-Token: ${GITHUB_TOKEN}",
+            "GITHUB_TOKEN": "gh-secret",
+        }
+    )
+
+    assert opts["env"]["ANTHROPIC_CUSTOM_HEADERS"] == "X-Token: ${GITHUB_TOKEN}"
 
 
 def test_claude_sdk_env_options_no_header_auto_injection():
@@ -785,6 +615,24 @@ def test_get_anthropic_client_merges_custom_gateway_headers(monkeypatch):
     )
     assert client.kwargs["headers"]["Ocp-Apim-Subscription-Key"] == "ak-anthropic"
     assert client.kwargs["headers"]["X-Team"] == "hyperloom"
+
+
+def test_hyperloom_own_clients_expand_only_the_allowlisted_header_references(monkeypatch):
+    """A header reference to any other variable is sent as written, as children receive it: expanding it would send the
+    gateway a secret such as a GitHub token."""
+    _install_fake_httpx(monkeypatch)
+    env = {
+        _ANTHROPIC_KEY: "ak-anthropic",
+        "GITHUB_TOKEN": "ghp-secret",
+        "ANTHROPIC_CUSTOM_HEADERS": "X-Key: ${ANTHROPIC_API_KEY}\nX-Other: ${GITHUB_TOKEN}",
+        "_".join(("OPENAI", "API", "KEY")): "openai-token",
+        "OPENAI_BASE_URL": "https://llm.example.invalid/v1",
+        "OPENAI_CUSTOM_HEADERS": "X-Key: ${OPENAI_API_KEY}\nX-Other: ${GITHUB_TOKEN}",
+    }
+    anthropic_headers = get_anthropic_client(env=env).kwargs["headers"]
+    openai_headers = resolve_openai_client_config(env=env).default_headers
+    for headers, key in ((anthropic_headers, "ak-anthropic"), (openai_headers, "openai-token")):
+        assert (headers["X-Key"], headers["X-Other"]) == (key, "${GITHUB_TOKEN}")
 
 
 def test_custom_headers_can_override_the_api_version(monkeypatch):

@@ -101,19 +101,11 @@ def test_stack_applies_in_order_and_records_creates_and_deletes(tmp_path, blobs,
     assert entries["srt/old.py"].op == "delete"
 
 
-def test_second_patch_alone_does_not_apply_so_order_and_content_matter(tmp_path, blobs, base):
-    second = patch_of(tmp_path, "p2", {"srt/a.py": NEW_A}, {"srt/a.py": "z = 3\n"})
-    recipe = recipe_with((put_patch(blobs, "2.patch", second),))
-
-    with pytest.raises(PatchApplyError, match="does not apply to the installed package"):
-        compile_with(recipe, RecipeDelta(), blobs, base)
-
-
 def test_a_patch_made_against_other_source_is_refused_not_skipped(tmp_path, blobs, base):
     drifted = patch_of(tmp_path, "p", {"srt/a.py": "something else\n"}, {"srt/a.py": "patched\n"})
     recipe = recipe_with((put_patch(blobs, "d.patch", drifted),))
 
-    with pytest.raises(PatchApplyError, match="d.patch does not apply"):
+    with pytest.raises(PatchApplyError, match="d.patch does not apply to the installed package"):
         compile_with(recipe, RecipeDelta(), blobs, base)
 
 

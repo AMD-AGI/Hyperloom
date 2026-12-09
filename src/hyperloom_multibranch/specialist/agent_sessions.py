@@ -144,6 +144,7 @@ class LocalAgentSandboxes:
                 isolation=self.isolation,
                 paths=paths,
                 forwarded=forwarded_env(os.environ),
+                lease_env=lease.env,
             )
         self._made[place.workspace] = made
         return made

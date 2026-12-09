@@ -18,8 +18,8 @@ handlers and integrating external components.
 | Topic | Source of truth |
 |---|---|
 | Optimization loop, phase chain, orchestration model | [`docs/conceptual/optimization-loop.md`](docs/conceptual/optimization-loop.md) |
-| Profiling → TraceLens → kernel value chain | [`docs/reference/kernel-execution-path.md`](docs/reference/kernel-execution-path.md) |
-| External components (TraceLens, GEAK, IntelliKit, AgentKernelArena) | [`docs/components/`](docs/components/) |
+| Profiling → trace digest → kernel value chain | [`docs/reference/kernel-execution-path.md`](docs/reference/kernel-execution-path.md) |
+| Components (TraceLens, GEAK, KernelForge) | [`docs/components/`](docs/components/) |
 | Benchmark rounds: base launch resolution, server lifecycle, run directory, `report.json` | [`docs/reference/inference-suite.md`](docs/reference/inference-suite.md) |
 | Agent instructions / runtime behavior | [`src/hyperloom/inference_optimizer/SKILL.md`](src/hyperloom/inference_optimizer/SKILL.md) |
 | Workflow & PR process | [`CONTRIBUTING.md`](CONTRIBUTING.md) |
@@ -104,7 +104,7 @@ doc is the authority on where that boundary lives.
   docs-only changes, are exempt — say which in the PR description rather than leaving
   the omission to be guessed at.
 - **Fix upstream, not around it.** When the root cause is inside a component (GEAK,
-  TraceLens, IntelliKit) or a framework, fix it there and pin the fix — don't paper over it
+  TraceLens) or a framework, fix it there and pin the fix — don't paper over it
   with a local workaround.
 - **New framework or platform?** Work bring-up through the owning components before
   integration code lands — see [`CONTRIBUTING.md`](CONTRIBUTING.md) § *Proposing a new

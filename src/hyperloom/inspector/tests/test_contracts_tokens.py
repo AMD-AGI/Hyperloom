@@ -93,23 +93,14 @@ def test_benchmark_result_written_by_the_dataset_client_is_a_point(tmp_path: Pat
     )
 
 
-def _discarded_rounds() -> list:
-    return [
-        pytest.param("grid._grid_base", "WARMUP_ROUND_DIR", id="grid-warmup"),
-        pytest.param("grid._grid_base", "MN_WARMUP_DIR", id="grid-mn-warmup"),
-    ]
+def test_the_warmup_round_is_not_a_point(tmp_path: Path) -> None:
+    from hyperloom.orchestrator.actions.executors.grid._grid_base import WARMUP_ROUND_DIR
 
-
-@pytest.mark.parametrize(("module", "constant"), _discarded_rounds())
-def test_discarded_rounds_are_not_points(tmp_path: Path, module: str, constant: str) -> None:
-    import importlib
-
-    discarded = getattr(importlib.import_module(f"hyperloom.orchestrator.actions.executors.{module}"), constant)
     session = producers.new_session(tmp_path)
-    path = _result_path(session, "t-exp", "v", discarded)
+    path = _result_path(session, "t-exp", "v", WARMUP_ROUND_DIR)
     parts = path.relative_to(session / "runs").parts
     point = derive.benchmark_point(parts, producers.dataset_client_result(), None)
-    assert point is None, contract_message(f"{module}.{constant}", _BENCH, f"{'/'.join(parts)} is plotted")
+    assert point is None, contract_message("grid._grid_base.WARMUP_ROUND_DIR", _BENCH, f"{'/'.join(parts)} is plotted")
 
 
 def test_baseline_rounds_are_left_to_the_baseline_point() -> None:

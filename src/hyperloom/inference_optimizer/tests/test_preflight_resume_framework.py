@@ -67,7 +67,6 @@ def _run_preflight_to_serving_check(monkeypatch, args) -> list[tuple[str, str]]:
     monkeypatch.setattr(preflight, "_resolve_framework_build", fake_resolve_build)
     monkeypatch.setattr(preflight, "_run_install_step", run_install_step)
     monkeypatch.setattr(preflight, "_export_llm_endpoints", lambda: ("", ""))
-    monkeypatch.setattr(preflight, "_normalize_hip_visible_devices", lambda: None)
     monkeypatch.delenv(preflight.SKIP_FRAMEWORK_CHECK_ENV, raising=False)
     monkeypatch.delenv("BENCHMARK_BASE_URL", raising=False)
     with pytest.raises(_ReachedServingCheck):
@@ -154,7 +153,6 @@ def test_resume_carries_the_persisted_kernel_toggle(tmp_path, kernel_enabled, ex
     preflight._pin_resumed_session_args(args)
 
     assert args.no_kernel is expected_no_kernel
-    assert preflight._tracelens_required_at_preflight(args.no_kernel, False) is (not expected_no_kernel)
 
 
 @pytest.mark.parametrize(

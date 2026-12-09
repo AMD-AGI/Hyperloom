@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import os
 import sys
 from typing import Any
 
@@ -52,8 +51,4 @@ def build_command(args: dict[str, Any]) -> list[str]:
     tokens = str(args.get("tokens") or "").strip()
     if tokens:
         cmd.extend(["--tokens", tokens])
-    # The backend lib version recorded as artifact provenance.
-    cur_lib = os.environ.get("FORGE_GEMM_TUNE_KB_CURRENT_LIB", "").strip()
-    if cur_lib:
-        cmd.extend(["--kb-current-lib", cur_lib])
     return cmd

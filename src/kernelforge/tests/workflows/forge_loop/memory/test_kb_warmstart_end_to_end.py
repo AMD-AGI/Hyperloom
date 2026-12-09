@@ -63,7 +63,7 @@ _KNOWLEDGE_ROOT: Path | None = None
 
 def _run_config(gpu_type: str = "mi355x") -> Config:
     """A runtime config pointed at this test's own on-disk KB Store."""
-    knowledge = KnowledgeConfig.from_env({}, mode="local", local_root=_KNOWLEDGE_ROOT)
+    knowledge = KnowledgeConfig.from_env({"KNOWLEDGE_LOCAL_ROOT": str(_KNOWLEDGE_ROOT)}, mode="local")
     return Config.from_env(
         workspace=str(_KNOWLEDGE_ROOT),
         gpu_target="gfx950",

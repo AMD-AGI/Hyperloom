@@ -10,7 +10,7 @@ import os
 from dataclasses import dataclass
 from typing import Final
 
-from hyperloom.common.provenance import framework_distribution_version
+from hyperloom.common.provenance import framework_distribution_version, pinned_framework_version
 
 log = logging.getLogger(__name__)
 
@@ -39,7 +39,7 @@ def _slug(value: str, default: str) -> str:
     return cleaned if cleaned.strip(".") else default
 
 
-def _architectures_slug(value: "str | list[str]") -> str:
+def architectures_slug(value: "str | list[str]") -> str:
     """Serialize an architectures value into a stable slug for canonical_id."""
     if isinstance(value, list):
         parts = sorted(_slug(v, "") for v in value if (v or "").strip())
@@ -70,7 +70,7 @@ def recipe_canonical_id(identity: RecipeIdentity, scheme: str = "inference") -> 
         f"{_slug(identity.hardware, DEFAULT_HARDWARE_SLUG)}:"
         f"{_slug(identity.framework_name, DEFAULT_FRAMEWORK_SLUG)}:"
         f"{_slug(identity.model_type, DEFAULT_MODEL_TYPE_SLUG)}:"
-        f"{_architectures_slug(identity.architectures)}:"
+        f"{architectures_slug(identity.architectures)}:"
         f"{_slug(identity.framework_version, DEFAULT_FRAMEWORK_VERSION_SLUG)}:"
         f"{_slug(identity.precision, DEFAULT_PRECISION_SLUG)}"
     )
@@ -91,27 +91,31 @@ def _partition_mode_slug(mode: str) -> str:
 
 @dataclass(frozen=True)
 class KbTopology:
-    """The serving topology a recipe's hardware dimension encodes."""
+    """The serving shape a recipe's hardware dimension encodes."""
 
-    nodes: int = 1
-    gpus_per_node: int = 8
-    pd_mode: str = "aggregated"
-    pd_prefill_nodes: int = 0
-    pd_decode_nodes: int = 0
-    tp: int = 0
     ep: int = 0
     partition_mode: str = ""
-    backend: str = ""
+
+
+def resolve_kb_topology(*, session_ep: int) -> KbTopology:
+    """This run's KB topology: the session's EP and the published compute-partition mode."""
+    from hyperloom.common.gpu_partition import published_shape
+
+    try:
+        ep = int(session_ep)
+    except (TypeError, ValueError):
+        ep = 0
+    mode = str((published_shape() or {}).get("mode") or "").strip().upper()
+    return KbTopology(ep=ep, partition_mode=mode)
 
 
 def kb_hardware_slug(gpu_type: str, topology: KbTopology = KbTopology()) -> str:
     """Topology-aware hardware dimension for the recipe ``canonical_id``.
 
-    ``ep`` and ``partition_mode`` suffix at any node count, because neither is decided by the node count: a card
-    divided into CPX partitions is a different machine than a whole one, and experts split across ranks is a
-    different formation than dense. Both are fixed at launch rather than explored, so a ``best_config`` tuned under
-    one is invalid under the other -- which is the same argument ``_tp{tp}`` already makes. Encoding them here makes
-    the mismatch unrepresentable instead of something a reader has to notice and refuse.
+    ``ep`` and ``partition_mode`` suffix the GPU label: a card divided into CPX partitions is a different machine
+    than a whole one, and experts split across ranks is a different formation than dense. Both are fixed at launch
+    rather than explored, so a ``best_config`` tuned under one is invalid under the other. ``tp`` is deliberately
+    absent -- almost every run sets it, so encoding it would re-key the whole corpus.
 
     Every suffix is omitted for the default shape (``ep <= 1``, SPX or unpublished mode), so a key recorded before
     these dimensions existed stays byte-identical and nothing in the corpus moves.
@@ -122,45 +126,8 @@ def kb_hardware_slug(gpu_type: str, topology: KbTopology = KbTopology()) -> str:
     except (TypeError, ValueError):
         ep_i = 0
     part = _partition_mode_slug(topology.partition_mode)
-    try:
-        n = int(topology.nodes)
-    except (TypeError, ValueError):
-        return base
-    if n < 2:
-        # Single node still carries the shape suffixes, but nothing else: world size, PD split, tp and backend all
-        # describe a cluster. ``tp`` is deliberately absent -- almost every single-node run sets it, so encoding it
-        # would re-key the whole corpus rather than only the rows whose shape currently collides.
-        slug = f"{base}_ep{ep_i}" if ep_i > 1 else base
-        return f"{slug}_{part}" if part else slug
-    try:
-        ws = n * int(topology.gpus_per_node)
-    except (TypeError, ValueError):
-        return base
-    if ws <= 0:
-        return base
-    slug = f"{base}_ws{ws}"
-    if str(topology.pd_mode or "").strip().lower() == "disaggregated":
-        try:
-            pn = int(topology.pd_prefill_nodes)
-            dn = int(topology.pd_decode_nodes)
-        except (TypeError, ValueError):
-            pn = dn = 0
-        if pn > 0 and dn > 0:
-            slug = f"{slug}_pd{pn}p{dn}d"
-    try:
-        tp_i = int(topology.tp)
-    except (TypeError, ValueError):
-        tp_i = 0
-    if tp_i > 0:
-        slug = f"{slug}_tp{tp_i}"
-    if ep_i > 1:
-        slug = f"{slug}_ep{ep_i}"
-    if part:
-        slug = f"{slug}_{part}"
-    be = _slug(topology.backend, "")
-    if be:
-        slug = f"{slug}_{be}"
-    return slug
+    slug = f"{base}_ep{ep_i}" if ep_i > 1 else base
+    return f"{slug}_{part}" if part else slug
 
 
 # framework_name slug -> python package whose __version__ answers when the serving interpreter does not.
@@ -172,14 +139,16 @@ _FRAMEWORK_VERSION_MODULES: Final[dict[str, str]] = {
 
 
 def detect_framework_version(framework_name: str) -> str:
-    """Best-effort installed version of ``framework_name``.
-
-    Read from the interpreter preflight resolved to serve it, else by importing its top-level package and reading
+    """Best-effort version of ``framework_name``: its pin (:func:`pinned_framework_version`), else the version
+    installed in the interpreter preflight resolved to serve it, else by importing its top-level package and reading
     ``__version__``.
     """
     fw_slug = _slug(framework_name, "")
     if not fw_slug:
         return DEFAULT_FRAMEWORK_VERSION_SLUG
+    pinned = pinned_framework_version(os.environ, fw_slug)
+    if pinned:
+        return _slug(pinned, DEFAULT_FRAMEWORK_VERSION_SLUG)
     module_name = _FRAMEWORK_VERSION_MODULES.get(fw_slug)
     if not module_name:
         return DEFAULT_FRAMEWORK_VERSION_SLUG
@@ -212,8 +181,10 @@ __all__ = [
     "DEFAULT_FRAMEWORK_VERSION_SLUG",
     "DEFAULT_PRECISION_SLUG",
     "RecipeIdentity",
+    "architectures_slug",
     "recipe_canonical_id",
     "KbTopology",
+    "resolve_kb_topology",
     "kb_hardware_slug",
     "detect_framework_version",
 ]
