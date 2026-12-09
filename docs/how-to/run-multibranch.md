@@ -215,9 +215,14 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
 
 `hyperloom-multibranch run --help` has the full text of each option.
 
-- **Workload:** `--model`, the one option `run` requires; `--framework` (default `sglang`), `--gpu-type`,
-  `--workload` (`inferencex`, `agentx` or `scriptable`; default `inferencex`, or `agentx` when `HYPERLOOM_AGENTX` is
-  on), `--tp` and `--ep` (default 1 each, or the topology of the base launch record `--reference-script` names),
+- **Workload:** `--model`, the one option `run` requires; `--framework` (default the one a base launch record given
+  as `--reference-script` was resolved for, else the one whose package this machine holds; a machine holding none or
+  several is a usage error asking for it), `--gpu-type`, `--workload` (`inferencex`, `agentx` or `scriptable`; default
+  the record's, else `inferencex`, or `agentx` when `HYPERLOOM_AGENTX` is on; a `--framework` or `--workload` that
+  contradicts the record is a usage error), `--tp` (default the TP the session's base launch resolves to on this
+  machine's cards, as for `hyperloom optimize`: `--reference-script`'s, else the recipe's, else the default table's 1;
+  a model no source serves, as an `agentx` one with no recipe, is refused before anything is created; 1 for
+  `scriptable`) and `--ep` (default the base launch's when `--tp` is not given or `--reference-script` is, else 1),
   `--conc` (default 64 for `inferencex` and 1 for `scriptable`; an `agentx` workload must give it), `--precision`
   (default the precision the checkpoint's `config.json` names: its quantization method, else `torch_dtype` or `dtype`;
   `bf16` when it names none; one given that the checkpoint contradicts is kept, with a warning); `--isl`/`--osl` for
@@ -235,7 +240,7 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
 - **GPU type and card:** `--gpu-type` is the label the session files its results under (recipes and the Recipe KB),
   in any case; any name is accepted. Not given, it is the label of this machine's cards (`mi355x` for an AMD Instinct
   MI355X), and a machine whose cards cannot be described is a usage error asking for it; `--measurement hosted` must
-  give it. The facts come from the card itself: when
+  give it, and `--framework` and `--tp` too where no `--reference-script` record names them. The facts come from the card itself: when
   the session starts it reads the cards it measures on (`amd-smi`, else `rocm-smi`, else torch; in a hosted session,
   the recording `HYPERLOOM_RUNNER_GPU_CARD` names) and every test's base launch, roofline and measurement sheet follow
   that card's arch, compute units, memory and clocks. Cards of more than one kind, or cards no probe describes, refuse the

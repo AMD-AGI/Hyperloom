@@ -8,7 +8,7 @@ optimizer its recipes are scoped to, and the hard limits the judge works within.
 required: the other options take the values :mod:`~hyperloom_multibranch.run_defaults` gives, logged with where each
 came from. ``--workload`` names the workload
 kind: ``inferencex`` takes ``--isl`` and ``--osl``, and ``agentx`` refuses them, as the trace it replays fixes its
-requests; either takes ``--ep``, the expert-parallel size its server runs at, 1 when not given; ``agentx`` takes
+requests; either takes ``--ep``, the expert-parallel size its server runs at; ``agentx`` takes
 ``--agentx-duration-sec``, the trace window its tests replay (the measuring harness's default when not given), and
 ``--agentx-objective``, the axis it is graded on (``p50_interactivity`` when not given, or
 ``total_token_throughput``), and ``inferencex`` refuses both. An agentx session serves its
@@ -687,7 +687,7 @@ def _run_settings(args: argparse.Namespace, grant: HandedGrant | None) -> RunSet
     if grant is None:
         return settings_from(args)
     fits = grant_tests_that_fit(grant.host)
-    settings = replace(settings_from(args, fits, card_label=None), max_hours=grant.max_hours)
+    settings = replace(settings_from(args, fits, machine=None), max_hours=grant.max_hours)
     refuse_unhosted_branches(settings, grant.host, os.environ)
     return settings
 

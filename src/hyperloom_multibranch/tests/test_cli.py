@@ -45,15 +45,9 @@ from typing import NoReturn
 import pytest
 
 from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV
-from hyperloom.common.workload_defaults import (
-    DEFAULT_CONC,
-    DEFAULT_EP,
-    DEFAULT_ISL,
-    DEFAULT_OSL,
-    DEFAULT_PRECISION,
-    DEFAULT_TP,
-)
-from hyperloom.inference_optimizer.framework_registry import DEFAULT_FRAMEWORK
+from hyperloom.common.workload_defaults import DEFAULT_CONC, DEFAULT_ISL, DEFAULT_OSL
+from hyperloom.inference_optimizer.cli import base_launch as cli_base_launch
+from hyperloom.inference_optimizer.cli.base_launch import SessionLaunch
 from hyperloom.common.preflight import model_catalog
 from hyperloom.orchestrator.tests._fixtures import MI355X_CARD
 from hyperloom_common import bwrap as bwrap_module
@@ -81,7 +75,7 @@ from hyperloom.hosted.tests.test_campaign import MINIMAL
 from hyperloom.common.outside_facts.rule_pack import rule_pack_identity
 from hyperloom.measure import compile as compile_module
 from hyperloom.measure import points
-from hyperloom.measure.compile import PackageBase
+from hyperloom.measure.compile import ComponentLayout, PackageBase, UnsupportedComponentError
 from hyperloom.measure.points import PointError
 from hyperloom.measure.runner.cache_build import CacheBuildError
 from hyperloom.orchestrator.state.base_launch import frozen_base
@@ -149,8 +143,9 @@ from hyperloom_multibranch.scheduling.stops import SessionStopReason
 from hyperloom_multibranch.scheduling import specialist_reach
 from hyperloom_multibranch.scheduling.specialist_reach import ProbeResult
 from hyperloom_multibranch.tests.agent_rig import install_stand_in
-from hyperloom_multibranch.tests.base_records import write_record
+from hyperloom_multibranch.tests.base_records import MODEL_ID, base_record, write_record
 from hyperloom_multibranch.tests.staging_rig import verified_tool_cache
+from inference_suite.contracts import BaseLaunch, Topology
 from inference_suite.recipe import sources
 
 #: What the session's launcher sets to name the image the session runs on.
@@ -166,6 +161,14 @@ ANOTHER_POD = "0" * 32 + ":1:1"
 AGENTX_ARGS = [
     "--model", "/models/Llama-3-8B", "--framework", "vllm", "--tp", "2", "--conc", "16", "--precision", "fp8",
     "--workload", "agentx", "--gpu-type", "mi300x",
+]  # fmt: skip
+
+
+#: The workload the base launch record of :func:`~hyperloom_multibranch.tests.base_records.write_record` was resolved
+#: for.
+RECORD_ARGS = [
+    "--model", MODEL_ID, "--framework", "vllm", "--tp", "2", "--conc", "8", "--precision", "fp8", "--workload", "agentx",
+    "--gpu-type", "mi355x",
 ]  # fmt: skip
 
 
@@ -674,20 +677,27 @@ def test_an_unfilled_template_is_a_usage_error(tmp_path: Path) -> None:
     "agent", [[], ["--autonomous-agent", "/agents/component"]], ids=["specialists-only", "component-agent"]
 )
 @pytest.mark.parametrize(
-    "launch",
+    ("launch", "workload"),
     [
-        lambda path: write_record(path.with_suffix(".json")),
-        lambda path: path.write_text("vllm serve /models/Llama-3-8B --tensor-parallel-size 2\n") and path,
+        (lambda path: write_record(path.with_suffix(".json")), RECORD_ARGS),
+        (
+            lambda path: path.write_text("vllm serve /models/Llama-3-8B --tensor-parallel-size 2\n") and path,
+            WORKLOAD_ARGS,
+        ),
     ],
     ids=["record", "shell"],
 )
 def test_a_reference_script_is_kept_by_its_absolute_path_with_or_without_an_agent(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, agent: list[str], launch: Callable[[Path], Path]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    agent: list[str],
+    launch: Callable[[Path], Path],
+    workload: list[str],
 ) -> None:
     monkeypatch.chdir(tmp_path)
     name = launch(tmp_path / "launch.sh").name
 
-    settings = _settings(*agent, "--reference-script", name)
+    settings = _settings(*agent, "--reference-script", name, workload=workload)
 
     assert settings.reference_script == str(tmp_path / name)
     assert (settings.agent_launch, _settings(*agent).reference_script) == ("", "")
@@ -726,7 +736,13 @@ def test_an_agent_launch_beside_a_reference_script_is_a_usage_error(tmp_path: Pa
         ValueError, match="--agent-launch is not taken with --reference-script: the agents are served the frozen base"
     ):
         _settings(
-            "--autonomous-agent", "/agents/component", "--reference-script", str(record), "--agent-launch", str(launch)
+            "--autonomous-agent",
+            "/agents/component",
+            "--reference-script",
+            str(record),
+            "--agent-launch",
+            str(launch),
+            workload=RECORD_ARGS,
         )
 
 
@@ -2248,32 +2264,80 @@ def test_run_without_resume_still_requires_the_model(
     assert not any(tmp_path.iterdir())
 
 
+def _installed(monkeypatch: pytest.MonkeyPatch, *frameworks: str) -> None:
+    """This machine holds the packages of ``frameworks`` alone."""
+
+    def locate(layout: ComponentLayout) -> PackageBase:
+        if layout.import_name not in frameworks:
+            raise UnsupportedComponentError(f"package {layout.import_name} is not installed in this image")
+        return PackageBase(layout.import_name, Path("/site-packages") / layout.import_name, None, None)
+
+    monkeypatch.setattr(compile_module, "locate_installed_package", locate)
+
+
 @pytest.mark.usefixtures("ready_environment")
-def test_a_run_given_only_the_model_takes_the_defaults_and_this_machines_gpu_type_and_logs_where_each_came_from(
+def test_a_run_given_only_the_model_takes_the_defaults_and_what_the_machine_checkpoint_and_recipe_tell(
     agent_cli: list[RunSettings], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
+    """The framework is the one whose package this machine holds, the precision the checkpoint's, the GPU type this
+    machine's cards', and the TP and EP those of the base launch the recipe sources resolve on its eight cards."""
     monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
     monkeypatch.delenv("MAX_MODEL_LEN", raising=False)
+    _installed(monkeypatch, "vllm")
+    (Path(os.environ["HL_MODEL_BASE"]) / "Llama-3-8B" / "config.json").write_text('{"torch_dtype": "bfloat16"}')
+    asked: list[SessionLaunch] = []
+
+    def recipe(launch: SessionLaunch) -> BaseLaunch:
+        asked.append(launch)
+        return base_record(query=replace(base_record().query, tp=None), topology=Topology(tp=8, ep=8))
+
+    monkeypatch.setattr(cli_base_launch, "resolve_server_base", recipe)
 
     with caplog.at_level(logging.INFO):
         assert cli.main(["run", "--model", "/models/Llama-3-8B"]) == 0
 
+    [launch] = asked
+    assert (launch.framework, launch.tp, launch.ep, launch.gpus) == ("vllm", None, None, 8)
     [settings] = agent_cli
     workload = settings.workload
     assert (workload.kind, workload.framework, workload.tp, workload.ep, workload.conc) == (
         WorkloadKind.INFERENCEX,
-        DEFAULT_FRAMEWORK,
-        DEFAULT_TP,
-        DEFAULT_EP,
+        "vllm",
+        8,
+        8,
         DEFAULT_CONC,
     )
     assert (workload.inferencex.isl, workload.inferencex.osl) == (DEFAULT_ISL, DEFAULT_OSL)
-    assert (workload.precision, workload.gpu_type) == (DEFAULT_PRECISION, "mi355x")
+    assert (workload.precision, workload.gpu_type) == ("bf16", "mi355x")
     assert (
-        f"workload: workload=inferencex (default), framework={DEFAULT_FRAMEWORK} (default), tp={DEFAULT_TP} (default),"
-        f" ep={DEFAULT_EP} (default), conc={DEFAULT_CONC} (default), isl={DEFAULT_ISL} (default),"
-        f" osl={DEFAULT_OSL} (default), precision={DEFAULT_PRECISION} (default), gpu-type=mi355x (detected)"
+        "workload: workload=inferencex (default), framework=vllm (detected), tp=8 (detected), ep=8 (detected),"
+        f" conc={DEFAULT_CONC} (default), isl={DEFAULT_ISL} (default), osl={DEFAULT_OSL} (default),"
+        " precision=bf16 (detected), gpu-type=mi355x (detected)"
     ) in caplog.text
+
+
+@pytest.mark.parametrize(("installed", "found"), [((), "none"), (("sglang", "vllm"), "sglang, vllm")])
+@pytest.mark.usefixtures("ready_environment")
+def test_a_framework_this_machine_does_not_tell_must_be_given_before_anything_is_created(
+    installed: tuple[str, ...],
+    found: str,
+    agent_cli: list[RunSettings],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+    _installed(monkeypatch, *installed)
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["run", *_without(WORKLOAD_ARGS, "--framework")])
+
+    assert exc.value.code == cli.EXIT_USAGE
+    assert (
+        f"the framework cannot be told from the packages this machine holds ({found}); pass --framework"
+        in capsys.readouterr().err
+    )
+    assert agent_cli == [] and not any(tmp_path.iterdir())
 
 
 @pytest.mark.parametrize(
@@ -2298,7 +2362,7 @@ def test_a_run_takes_its_precision_from_the_checkpoint_unless_it_is_given(
     (tmp_path / "Llama-3-8B").mkdir()
     (tmp_path / "Llama-3-8B" / "config.json").write_text(json.dumps(config), encoding="utf-8")
     monkeypatch.setenv("HL_MODEL_BASE", str(tmp_path))
-    argv = ["run", "--model", "/models/Llama-3-8B", "--gpu-type", "mi355x", *given]
+    argv = ["run", "--model", "/models/Llama-3-8B", "--framework", "vllm", "--tp", "1", "--gpu-type", "mi355x", *given]
 
     settings = cli_options.settings_from(cli_options.build_parser().parse_args(argv))
 
@@ -2311,7 +2375,7 @@ def test_an_agentx_workload_is_the_default_when_the_operator_switches_agentx_on_
 ) -> None:
     monkeypatch.setenv(AGENTX_ENV, "1")
     parse = cli_options.build_parser().parse_args
-    model = ["run", "--model", "/models/Llama-3-8B", "--gpu-type", "mi355x"]
+    model = ["run", *_without(_without(AGENTX_ARGS, "--workload"), "--conc")]
 
     with pytest.raises(ValueError, match="--conc is required for an agentx workload"):
         cli_options.settings_from(parse(model))
@@ -2326,16 +2390,24 @@ def test_a_scriptable_workload_takes_the_one_concurrency_its_script_runs_at() ->
     assert (workload.kind, workload.conc) == (WorkloadKind.SCRIPTABLE, 1)
 
 
-def test_a_base_launch_record_gives_the_topology_the_run_does_not_name(tmp_path: Path) -> None:
+def test_a_base_launch_record_gives_the_framework_workload_and_topology_the_run_does_not_name(tmp_path: Path) -> None:
+    """Whatever packages this machine holds: the record names the framework."""
     record = str(write_record(tmp_path / "base_launch.json"))
     parse = cli_options.build_parser().parse_args
-    agentx = ["run", "--model", "/models/Llama-3-8B", "--workload", "agentx", "--conc", "8", "--gpu-type", "mi355x"]
-    agentx += ["--framework", "vllm", "--reference-script", record]
+    run = ["run", *_without(_without(_without(RECORD_ARGS, "--framework"), "--workload"), "--tp")]
+    run += ["--reference-script", record]
 
-    workload = cli_options.settings_from(parse(agentx)).workload
+    workload = cli_options.settings_from(parse(run)).workload
 
-    assert (workload.tp, workload.ep) == (2, 1)
-    assert cli_options.settings_from(parse([*agentx, "--tp", "4"])).workload.tp == 4
+    assert (workload.framework, workload.kind, workload.tp, workload.ep) == ("vllm", WorkloadKind.AGENTX, 2, 1)
+    with pytest.raises(ValueError, match="the query asks for tp 4, the launch runs 2"):
+        cli_options.settings_from(parse([*run, "--tp", "4"]))
+    for option, given, recorded in (("--framework", "sglang", "vllm"), ("--workload", "inferencex", "agentx")):
+        with pytest.raises(
+            ValueError,
+            match=f"{option} {given} is not the {recorded} the base launch record --reference-script names was resolved",
+        ):
+            cli_options.settings_from(parse([*run, option, given]))
 
 
 @pytest.mark.usefixtures("ready_environment")
@@ -2350,7 +2422,7 @@ def test_a_gpu_type_this_machine_cannot_tell_must_be_given_before_anything_is_cr
     monkeypatch.setattr(gpu_card, "read_cards", no_cards)
 
     with pytest.raises(SystemExit) as exc:
-        cli.main(["run", "--model", "/models/Llama-3-8B"])
+        cli.main(["run", *_without(WORKLOAD_ARGS, "--gpu-type")])
 
     assert exc.value.code == cli.EXIT_USAGE
     err = capsys.readouterr().err

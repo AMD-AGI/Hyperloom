@@ -14,20 +14,22 @@ from collections.abc import Callable
 from pathlib import Path
 
 from hyperloom.common.model_paths import resolve_serving_model_path
-from hyperloom.inference_optimizer.framework_registry import (
-    DEFAULT_FRAMEWORK,
-    is_scriptable,
-    is_supported,
-    model_name_env,
-)
+from hyperloom.inference_optimizer.framework_registry import is_scriptable, is_supported, model_name_env
 from hyperloom.common.perf_metric import DATASET_PATH_ENV
 from hyperloom.common.url_userinfo import CREDENTIALED_URL_RE
-from hyperloom.common.workload_defaults import DEFAULT_CONC, DEFAULT_EP, DEFAULT_ISL, DEFAULT_OSL, DEFAULT_TP
+from hyperloom.common.workload_defaults import DEFAULT_CONC, DEFAULT_EP, DEFAULT_ISL, DEFAULT_OSL
 from hyperloom.common.concurrencies import parse_concurrencies
 from hyperloom_multibranch.blackboard.knowledge.reference_leads import INFERENCEX_REFERENCE
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind
 from hyperloom_multibranch.rulegate.agentx import AgentXObjective
-from hyperloom_multibranch.run_defaults import SCRIPTABLE_CONC, fill_run_defaults, local_card_label, workload_line
+from hyperloom_multibranch.run_defaults import (
+    SCRIPTABLE_CONC,
+    THIS_MACHINE,
+    ThisMachine,
+    fill_run_defaults,
+    settle_topology,
+    workload_line,
+)
 from hyperloom_multibranch.scheduling import review
 from hyperloom_multibranch.scheduling.budget import MB_DEFAULT_MAX_HOURS
 from hyperloom_multibranch.scheduling.local_peers import machine_parallel_tests
@@ -186,11 +188,38 @@ def _add_agentx_options(run: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_topology_options(run: argparse.ArgumentParser) -> None:
+    run.add_argument(
+        "--tp",
+        type=int,
+        help=(
+            "Tensor-parallel size; must fit the machine's cards. Default the one the session's base launch resolves"
+            " to on this machine's cards: --reference-script's, else the recipe's. Required with --measurement hosted."
+        ),
+    )
+    run.add_argument(
+        "--ep",
+        type=int,
+        default=None,
+        help=(
+            "Expert-parallel size the server runs at; default the base launch's when --tp is not given or"
+            f" --reference-script is, else {DEFAULT_EP}."
+        ),
+    )
+
+
 def _add_workload_shape_options(run: argparse.ArgumentParser) -> None:
     """The workload's options besides the model, each with the default it takes when not given
     (:mod:`~hyperloom_multibranch.run_defaults`)."""
 
-    run.add_argument("--framework", help=f"Inference framework, e.g. vllm or sglang; default {DEFAULT_FRAMEWORK}.")
+    record = "the base launch record --reference-script names"
+    run.add_argument(
+        "--framework",
+        help=(
+            f"Inference framework, e.g. vllm or sglang; default the one {record} was resolved for, else the one whose"
+            " package this machine holds. Required with --measurement hosted."
+        ),
+    )
     run.add_argument(
         "--gpu-type",
         type=str.lower,
@@ -202,15 +231,10 @@ def _add_workload_shape_options(run: argparse.ArgumentParser) -> None:
     run.add_argument(
         "--workload",
         choices=[kind.value for kind in WorkloadKind],
-        help="Workload kind; default inferencex, or agentx when HYPERLOOM_AGENTX is on.",
+        help=f"Workload kind; default the one {record} was resolved for, else inferencex, or agentx when"
+        " HYPERLOOM_AGENTX is on.",
     )
-    record = "or the topology of the base launch record --reference-script names"
-    run.add_argument(
-        "--tp", type=int, help=f"Tensor-parallel size; must fit the machine's cards. Default {DEFAULT_TP}, {record}."
-    )
-    run.add_argument(
-        "--ep", type=int, default=None, help=f"Expert-parallel size the server runs at; default {DEFAULT_EP}, {record}."
-    )
+    _add_topology_options(run)
     run.add_argument(
         "--conc",
         type=int,
@@ -760,27 +784,30 @@ def _references(specs: list[str]) -> tuple[ReferenceSource, ...]:
 def settings_from(
     args: argparse.Namespace,
     tests_that_fit: Callable[[int], int] = machine_parallel_tests,
-    card_label: Callable[[], str] | None = local_card_label,
+    machine: ThisMachine | None = THIS_MACHINE,
 ) -> RunSettings:
     """The run's settings, the workload options not given filled with their defaults and logged with where each came
     from (:func:`~hyperloom_multibranch.run_defaults.fill_run_defaults`); raises ValueError naming the invalid options.
     :class:`RosterCaps` checks the caps.
 
     ``tests_that_fit`` says how many tests of a TP run at once where the session measures, raising ValueError when one
-    does not fit: this machine's cards for ``run``, the grant for ``hosted run``. ``card_label`` reads the GPU type of
-    the cards the session measures on, ``None`` where they are not this machine's."""
+    does not fit: this machine's cards for ``run``, the grant for ``hosted run``. ``machine`` tells what defaults only
+    this machine's cards tell, ``None`` where the session does not measure on them."""
 
     if args.extend_hours is not None:
         raise ValueError("--extend-hours extends the session --resume continues; it is given beside --resume only")
     missing = [f"--{name.replace('_', '-')}" for name in RUN_REQUIRED if getattr(args, name) is None]
     if missing:
         raise ValueError(f"the following arguments are required: {', '.join(missing)}")
-    log.info("%s", workload_line(args, fill_run_defaults(args, card_label)))
+    sources = fill_run_defaults(args, machine)
     sizes = tuple(name for name in ("tp", "ep", "conc") if getattr(args, name) is not None)
     errors = _shape_errors(args) + _agentx_only_errors(args) + _scriptable_errors(args) + _positive(args, sizes)
     errors += _limit_errors(args)
     if errors:
         raise ValueError("; ".join(errors))
+    reference_script = _reference_script(args.reference_script, args.framework)
+    settle_topology(args, sources, machine)
+    log.info("%s", workload_line(args, sources))
     parallel = _parallel_tests(args, tests_that_fit)
     workload = Workload(
         _workload_model(args),
@@ -809,7 +836,7 @@ def settings_from(
         user_directions=_user_directions(prompts, caps.max_branches),
         agents=_agents(agents, caps.max_branches - len(prompts)),
         references=_references(args.references or []),
-        reference_script=_reference_script(args.reference_script, args.framework),
+        reference_script=reference_script,
         dev_leases=args.dev_leases,
         playbook=PlaybookMode(args.playbook),
         agent_directions=_agent_directions(args.agent_directions, agents),
