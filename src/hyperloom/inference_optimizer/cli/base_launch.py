@@ -219,7 +219,13 @@ def _scriptable_base(launch: SessionLaunch, args: argparse.Namespace) -> BaseLau
 
 
 def _apply_qwen35_rocm_model_default(base: BaseLaunch) -> BaseLaunch:
-    """Keep radix caching usable for Qwen3.5 hybrid models on the gfx1100 and gfx1201 default launch."""
+    """Keep radix caching usable for Qwen3.5 hybrid models on the gfx1100 and gfx1201 default launch.
+
+    Limited to the architectures of the default table's RDNA SGLang row (``recipe/defaults/table.yaml``, Triton
+    attention), where a Qwen3.5 hybrid with radix cache and the overlap schedule selects SGLang's Mamba
+    ``extra_buffer`` strategy and fails to start. Whether Instinct launches need it has not been checked, so an
+    architecture added to that row has to be added to ``_QWEN35_HYBRID_OVERRIDE_GFX`` too.
+    """
     if (
         base.source.kind is not SourceKind.DEFAULT_TABLE
         or base.framework != "sglang"

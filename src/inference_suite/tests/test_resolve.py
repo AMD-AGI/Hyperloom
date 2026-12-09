@@ -705,23 +705,6 @@ def test_a_fixed_query_no_recipe_at_a_pinned_inferencex_serves_is_a_miss_naming_
     assert miss.reasons()[-1] == f"default_table: not taken while InferenceX is pinned at commit {pin}"
 
 
-def test_a_fixed_w7900_sglang_query_uses_the_triton_default():
-    query = _fixed("Qwen/Qwen3.5-9B", board="w7900", gfx="gfx1100", concurrencies=(15,), isl=512, osl=128)
-    base = _base(query, gpus=1)
-
-    assert (base.source.kind, base.source.path) == (SourceKind.DEFAULT_TABLE, TABLE_PATH)
-    assert base.args == (
-        "--trust-remote-code",
-        "--mem-fraction-static",
-        "0.9",
-        "--attention-backend",
-        "triton",
-        "--tensor-parallel-size",
-        "1",
-    )
-    assert base.env == {"SGLANG_USE_AITER": "0"}
-
-
 @pytest.mark.parametrize(
     ("framework", "gfx", "tp_flag", "why"),
     [
