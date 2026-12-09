@@ -477,12 +477,6 @@ a blank number means the default. Check the launchers and environment files that
   `HYPERLOOM_MEASUREMENT_MAX_AGE_DAYS`, `CU_NUM` (prewarm), `HYPERLOOM_EXPLORE_PROJECTION_TOP_K` (negative refused) and
   the two `HYPERLOOM_EXPLORE_PROJECTION_*MARGIN_PCT` (non-positive refused, no longer defaulted).
 
-### Required: a Slurm job needs `HL_SHARED_MOUNT`
-
-`run_hyperloom.sbatch` no longer defaults it to a `/path` placeholder and stops when it is unset (`HL_SHARED_MOUNT not
-set (pass submit.sh --shared-mount <path>)`): pass `submit.sh --shared-mount <path>` or export it. Keep `--model-base`
-under the shared mount (`HL_EXTRA_MOUNTS` was never read). See [Slurm](../install/slurm.md).
-
 ### Required: a session's workload, topology and model come from its flags and state
 
 * `optimize --resume-from` runs the recorded `TP`/`EP`/`CONC`/`ISL`/`OSL`/`MAX_MODEL_LEN`/`PRECISION`: a `--tp`,
@@ -861,7 +855,7 @@ that bundle read are ignored: `HL_ALLOW_DANGEROUS_AGENT_PERMISSIONS`,
 `HL_CONF_DIR`, `HL_CONTAINER_RUNTIME`, `HL_SHARED_MOUNT`, `HL_DATA_ROOT`,
 `HL_GPU_TYPE_OVERRIDE`, `HL_PROXY_ENABLED`, `HL_CA_BUNDLE_HOST`,
 `HL_CA_BUNDLE_CONTAINER`, `HL_SHM_SIZE`, `HL_ORPHAN_MIN_AGE_S`,
-`HL_HOST_ALIAS_IP`, `HL_HOST_ALIAS_NAME`, `HL_CODEX_WIRE_API`, `HL_CI_E2E`,
+`HL_HOST_ALIAS_IP`, `HL_HOST_ALIAS_NAME`, `HL_CI_E2E`,
 `HYPERLOOM_SOURCE_DIR` and `HYPERLOOM_SOURCE_REF`; drop them from scripts and
 `.env`. `/hyperloom-setup` in docker mode no longer looks for a
 Slurm allocation and no longer writes `HYPERLOOM_DOCKER_TARGET_HOST`; the demo
