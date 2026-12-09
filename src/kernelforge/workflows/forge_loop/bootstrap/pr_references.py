@@ -91,35 +91,6 @@ def _collect_pr_references(workspace_dir: str, query: PrReferenceQuery, budget_s
         return None
 
 
-def _write_pr_provenance(
-    *,
-    workspace_dir: str,
-    surfaced: tuple[str, ...],
-    winning_iteration: int,
-    experiment_id: str = "",
-) -> None:
-    """Write exposure data for the references injected into this run."""
-    if not surfaced:
-        return
-
-    from kernelforge.knowledge.pr_knowledge.references import (
-        PR_KB_RECOVERABLE,
-        write_provenance,
-    )
-
-    try:
-        write_provenance(
-            workspace_dir,
-            {
-                "experiment_id": experiment_id,
-                "winning_iteration": winning_iteration,
-                "surfaced": list(surfaced),
-            },
-        )
-    except PR_KB_RECOVERABLE as error:
-        print(f"Warning: failed to write PR provenance: {error}", file=sys.stderr)
-
-
 def _collect_pr_kb_context(run: _ForgeRun) -> tuple[str, str]:
     """Inject PR references into the loop's prompt context, and say which repo they came from.
 

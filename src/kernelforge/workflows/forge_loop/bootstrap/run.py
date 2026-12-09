@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Sequence
 
 from kernelforge.workflows.forge_loop.bootstrap.errors import ForgeLoopError, ForgeLoopUsageError, InvalidOptionValue
 from kernelforge.workflows.forge_loop.bootstrap.lanes import LaneBinding
-from kernelforge.workflows.forge_loop.bootstrap.pr_references import _collect_pr_kb_context, _write_pr_provenance
+from kernelforge.workflows.forge_loop.bootstrap.pr_references import _collect_pr_kb_context
 from kernelforge.workflows.forge_loop.bootstrap.preparation import (
     _AssemblyPreparation,
     _prepare_assembly_task,
@@ -834,10 +834,4 @@ def _publish(run: _ForgeRun, loop_runner: IterationLoop, reporter: _RunReporter)
     if result_json:
         atomic_write_json(result_json, result, fmt=JsonFormat(trailing_newline=True), options=DURABLE)
     run.publish_result(result)
-    _write_pr_provenance(
-        workspace_dir=run.request.campaign.workspace_dir,
-        surfaced=run.iter_config.pr_reference_labels,
-        winning_iteration=int(result.get("best_iteration") or 0),
-        experiment_id=str(result.get("experiment_id") or ""),
-    )
     return result

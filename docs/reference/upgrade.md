@@ -206,6 +206,7 @@ finds it missing.
   no longer carries `task_id`, `backend`, `kernel_backend`, `description`,
   `target_wall_ms`, `created_at`, `ended_at`, `changes_reverted` or
   `iterations`; an `iteration_count` counts the iterations instead.
+- forge-loop no longer writes `forge_experiments/pr_refs/provenance.json`.
 
 ### Required: `phase_report`, `PHASE_ORDER` and `socket_versions` are removed
 

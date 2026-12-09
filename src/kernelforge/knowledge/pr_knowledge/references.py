@@ -47,7 +47,6 @@ log = logging.getLogger(__name__)
 PR_REFS_REL = Path("forge_experiments") / "pr_refs"
 SNAPSHOT_NAME = "snapshot.json"
 INDEX_NAME = "index.md"
-PROVENANCE_NAME = "provenance.json"
 
 DEFAULT_MAX_BYTES = 4096
 # Five 700-byte entries plus the disclaimer fit within 4 KiB.
@@ -606,10 +605,3 @@ def _ranked_from_snapshot(snapshot: Snapshot, context: PRQueryContext) -> list[P
     relevant = filter_references_by_relevance(references, interest)
     ranked = rank_references(relevant, components_of_interest=interest)
     return ranked[:DEFAULT_TOP_K]
-
-
-def write_provenance(workspace_dir: str, payload: dict[str, Any]) -> Path:
-    """Write PR reference exposure data beside the best-artifact manifest."""
-    path = refs_dir(workspace_dir) / PROVENANCE_NAME
-    atomic_write_text(path, json.dumps(payload, indent=2, sort_keys=True), options=DURABLE)
-    return path
