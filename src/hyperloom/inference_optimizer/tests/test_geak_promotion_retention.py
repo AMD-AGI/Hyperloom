@@ -348,3 +348,29 @@ def test_geak_promotion_honours_the_power_budget(promotion, power_w, promoted):
     )
     if promoted:
         assert coord.shared_state.current_best["gpu_power_by_gpu_w"] == {"4": power_w}
+
+
+def test_geak_promotion_keeps_nothing_whose_launch_breaks_a_pinned_flag(promotion):
+    """Every round starts from the kept launch, so the lift refuses one that breaks a pin and GEAK closes the candidate.
+
+    The rebench row records no launch of its own, so the kept launch is GEAK's accepted config.
+    """
+    coord, result, _ = promotion
+    state = coord.shared_state
+    state.operator_pinned_args = "--max-running-requests 128"
+    result["accepted_config"] = {"flags": "--max-running-requests 64"}
+    before = deepcopy(state.current_best)
+
+    assert not coord.phase_kernel.promote_geak_from_candidate(
+        result, measured_tput=120.0, measurement_provenance={"output_throughput": 120.0}, overlay_loaded=False
+    )
+
+    assert state.current_best == before
+    assert state.optimization_stack == [{"action": "explore", "variant_name": "anchor", "tput": 110.0}]
+    assert state.geak_result["revalidation_status"] == "no_promote"
+    assert state.geak_result["final_validation"] == {
+        "decision": "REJECTED",
+        "reason": "graded_comparison_rejected",
+        "measured_tput": 120.0,
+        "current_best_tput": 110.0,
+    }

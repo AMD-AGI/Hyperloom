@@ -182,6 +182,7 @@ class OrchestrationPromptContext:
     agentx_corpus_shape: Mapping[str, Any] | None = None
     agentx_grading: Mapping[str, Any] | None = None
     agentx_backend: str = ""
+    operator_pinned_args: str = ""
 
 
 def _build_orchestration_prompt(
@@ -212,6 +213,7 @@ def _build_orchestration_prompt(
             agentx_corpus_shape=context.agentx_corpus_shape,
             agentx_grading=context.agentx_grading,
             agentx_backend=context.agentx_backend,
+            operator_pinned_args=context.operator_pinned_args,
         ),
         cycle=PromptCycle(macro_cycle=int(macro_cycle), cycle_directive=cycle_directive, phase=phase),
         assets=PromptAssets(rules_fragment_path=_orchestration_rules_fragment_path()),
@@ -551,8 +553,7 @@ async def _resume_session(args: argparse.Namespace) -> _SessionStart:
     _reexport_session_environment(
         args,
         state,
-        session_dir=session_dir,
-        session_id=str(session.manifest.get("session_id") or ""),
+        session=session,
         launch_shape=_OperatorLaunchShape(server_args=_resume_server_args, extra_env=_resume_extra_env),
     )
     # After the re-export, not before: both read the card and the framework it put back.
@@ -675,6 +676,7 @@ def _install_system_prompts(
         agentx_corpus_shape=state.agentx_corpus_shape,
         agentx_grading=state.grading,
         agentx_backend=state.agentx_backend,
+        operator_pinned_args=state.operator_pinned_args,
     )
     prompts = {
         "orchestration": args.orch_prompt

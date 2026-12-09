@@ -46,6 +46,15 @@ def test_expert_parallel_flag_is_unchanged(framework):
     assert fr.expert_parallel_flag(framework) == _EP[framework]
 
 
+def test_only_vllm_and_atom_launch_max_model_len_as_their_context_flag():
+    assert {fw: fr.launcher_context_flag(Framework(fw)) for fw in ("vllm", "atom", "sglang", "xdit")} == {
+        "vllm": "--max-model-len",
+        "atom": "--max-model-len",
+        "sglang": None,
+        "xdit": None,
+    }
+
+
 def test_an_unknown_framework_reads_as_the_default_serving_one():
     assert fr.is_scriptable("tensorrt") is False
     with pytest.raises(KeyError):

@@ -34,6 +34,7 @@ from hyperloom.inference_optimizer.grading import session_grading
 from ..mcp_tool_names import qualified_context_tool_name
 from . import read_rules_fragment as _read_rules_fragment
 from .agentx_context import agentx_session_lines, reference_out_of_mode
+from .proposal_schemas import operator_pinned_args_lines
 from .transport import TRANSPORTS, TRANSPORT_STRUCTURED_OUTPUT, TRANSPORT_TOOLS
 
 
@@ -120,6 +121,7 @@ class SessionContext:
         agentx_corpus_shape: The session's ``agentx_corpus_shape``, supplying the corpus numbers.
         agentx_grading: The session's recorded ``grading``, naming the axis the grading block describes.
         agentx_backend: The session's recorded ``agentx_backend``.
+        operator_pinned_args: The session's ``operator_pinned_args``; the SESSION CONTEXT names them only when set.
     """
 
     framework: str = "sglang"
@@ -135,6 +137,7 @@ class SessionContext:
     agentx_corpus_shape: Mapping[str, Any] | None = None
     agentx_grading: Mapping[str, Any] | None = None
     agentx_backend: str = ""
+    operator_pinned_args: str = ""
 
 
 @dataclass(frozen=True)
@@ -204,6 +207,7 @@ def _section_session_context(session: SessionContext, *, kernel_enabled: bool) -
         f"- graded_axis      : {_graded_axis(session)}",
         f"- max_minutes      : {session.max_minutes}",
         *tree_lines,
+        *operator_pinned_args_lines(session.operator_pinned_args),
         f"- framework_source_roots: {roots_line}  (source roots to search)",
     ]
     if is_agentx_mode(session.benchmark_mode):
@@ -454,7 +458,8 @@ def _format_grid_injection_hint(name: str) -> str | None:
             "are benched once; any prior fingerprint may be re-proposed, except one carrying a change the "
             "framework refused at start on a configuration error (skipped as `known_dead_change`). "
             "Use remove_args/unset_envs to ablate harmful base flags; "
-            "args_mode='replace' to drop inherited server args. "
+            "args_mode='replace' to drop inherited server args; neither may "
+            "touch a flag SESSION CONTEXT lists as pinned by the operator. "
             "provenance values: 'llm_direct', 'default_grid', "
             "'specialist:<domain-or-tag>' (audit/advisory, not a gate). "
             "SIZE: target 4 variants, hard maximum 6. "
@@ -709,7 +714,8 @@ def _idea_generation_lines() -> list[str]:
         "   `known_dead_change`: change the dead setting instead of re-proposing it.",
         "4. **Ablate harmful base config** — when a user/base flag or env may",
         "   be slowing the workload, emit a variant with `remove_args` and/or",
-        "   `unset_envs` instead of only adding more knobs.",
+        "   `unset_envs` instead of only adding more knobs. Never a flag SESSION",
+        "   CONTEXT lists as pinned by the operator.",
         "",
         "A row starting the stack's own server is skipped; rows starting the same server run once.",
         "`extra_server_args` is framework-neutral (routed to EXTRA_SGLANG_ARGS",

@@ -211,7 +211,7 @@ class ResumeRecoveryMixin:
             return True
         marker = _integrate_marker_of(self.session_dir, pending, task)
         if marker.verdict == "retained":
-            appended = self._replay_keep_from_result(marker.outcome or {})
+            appended = self._replay_keep_from_result(marker.outcome or {}, report)
             report["fixes"].append(
                 {"kind": "replayed_pending_integrate", "task_id": task_id, "appended": bool(appended)}
             )

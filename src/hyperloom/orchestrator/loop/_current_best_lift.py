@@ -6,9 +6,10 @@
 from __future__ import annotations
 
 import logging
+import shlex
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Mapping, NamedTuple
+from typing import Any, Mapping, NamedTuple, Sequence
 
 from hyperloom_common.coerce import to_str_list
 from hyperloom.inference_optimizer.grid_server_args import (
@@ -17,8 +18,11 @@ from hyperloom.inference_optimizer.grid_server_args import (
     merge_cumulative_extra_server_args,
     strip_benchmark_harness_flags,
 )
+from hyperloom.inference_optimizer.pinned_change import LaunchChange, pin_break, round_context_length
 from hyperloom.inference_optimizer.session.optimization_journal import classify_change_kind, operation_kind_for
 from hyperloom.orchestrator.lever import lever_kind_for_task
+from inference_suite.contracts import FailedStep
+from inference_suite.frameworks import Framework
 
 from ..launch_controls import LAUNCH_CONTROL_KEYS, kept_launch_controls
 from ..measurement.runtime_findings import KEEP_REASON_CORRECTNESS_FIX
@@ -95,15 +99,21 @@ def _stacked_controls(previous: Mapping[str, Any], bv: Mapping[str, Any]) -> dic
     return {_REMOVE_ARGS: _both(_REMOVE_ARGS), _UNSET_ENVS: _both(_UNSET_ENVS), _ARGS_MODE: previous.get(_ARGS_MODE)}
 
 
-def _resolved_launch(previous: Mapping[str, Any], bv: Mapping[str, Any], *, agentx: bool) -> _ResolvedLaunch:
-    candidate_args = strip_benchmark_harness_flags(bv.get("candidate_extra_server_args") or bv.get("extra_server_args"))
-    full_args = strip_benchmark_harness_flags(bv.get("extra_server_args"))
+def _resolved_launch(
+    previous: Mapping[str, Any], bv: Mapping[str, Any], *, agentx: bool, pinned: Sequence[str]
+) -> _ResolvedLaunch:
+    """The launch keeping ``bv`` leaves; ``pinned`` is the session's pinned argv, whose flags are kept even when they
+    are harness flags."""
+    candidate_args = strip_benchmark_harness_flags(
+        bv.get("candidate_extra_server_args") or bv.get("extra_server_args"), pinned
+    )
+    full_args = strip_benchmark_harness_flags(bv.get("extra_server_args"), pinned)
     replaces = _replaces(agentx, previous, bv)
     if replaces:
         full_args = dedupe_extra_server_args(full_args)
     else:
         full_args = _stacked_args(
-            strip_benchmark_harness_flags(previous.get("extra_server_args")),
+            strip_benchmark_harness_flags(previous.get("extra_server_args"), pinned),
             candidate_args,
             full_args,
             to_str_list(bv.get(_REMOVE_ARGS)),
@@ -115,6 +125,11 @@ def _resolved_launch(previous: Mapping[str, Any], bv: Mapping[str, Any], *, agen
         overlay=str(bv.get("final_overlay") or "").strip() or str(previous.get("final_overlay") or "").strip(),
         replaces=replaces,
     )
+
+
+def _kept_args(launch: _ResolvedLaunch) -> dict[str, str]:
+    """The server args a stack entry keeps for ``launch``: its own change beside the launch it leaves."""
+    return {"candidate_extra_server_args": launch.candidate_args, "extra_server_args": launch.full_args}
 
 
 def _graded_source(measurement: Mapping[str, Any], output_tput: float) -> dict[str, Any]:
@@ -245,7 +260,8 @@ class CurrentBestLiftMixin:
 
         Returns:
             ``True`` when the configuration was accepted, ``False`` when a
-            performance winner was not comparable or did not beat the anchor.
+            performance winner was not comparable or did not beat the anchor,
+            or when keeping it would break a server flag the operator pinned.
         """
         cand_source = _graded_source(bv, best_tput)
         graded = (
@@ -261,9 +277,13 @@ class CurrentBestLiftMixin:
         if graded is not None and self._refuses_graded_winner(task_kind, bv, graded):
             return False
         previous = self.shared_state.current_best
-        from hyperloom.common.perf_metric import agentx_active
-
-        launch = _resolved_launch(previous, bv, agentx=agentx_active(benchmark_mode=self.shared_state.benchmark_mode))
+        launch = self._kept_launch(bv)
+        broken = self._kept_pin_break(bv, launch)
+        if broken is not None:
+            reason = f"{FailedStep.PINNED_ARG_CHANGED.value}: {broken}"
+            refusal = f"{task_kind} winner {launch.variant_name!r} not kept: {reason}"
+            log.warning("current_best held: %s", refusal)
+            return False
         request = _LiftRequest(
             task_kind=task_kind,
             tput=float(best_tput),
@@ -275,6 +295,37 @@ class CurrentBestLiftMixin:
             self._append_stack_entry(request, launch, graded)
         self._write_current_best(request, launch, cand_source, previous)
         return True
+
+    def kept_pin_break(self, bv: Mapping[str, Any]) -> str | None:
+        """Why lifting the winner ``bv`` would keep a launch that breaks a server flag the operator pinned; ``None``
+        when the kept launch serves every pin, or the session pins nothing.
+
+        Every round starts from what the lift keeps, so such a launch would have every later round refused. The lift
+        refuses it; a KEEP replayed on resume, which no round composed under this leg's pins, asks first, to name the pin
+        in the resume report.
+
+        Raises:
+            ValueError: When the session pins flags and the kept args start with a value.
+        """
+        return self._kept_pin_break(bv, self._kept_launch(bv))
+
+    def _kept_launch(self, bv: Mapping[str, Any]) -> _ResolvedLaunch:
+        from hyperloom.common.perf_metric import agentx_active
+
+        return _resolved_launch(
+            self.shared_state.current_best,
+            bv,
+            agentx=agentx_active(benchmark_mode=self.shared_state.benchmark_mode),
+            pinned=shlex.split(self.shared_state.operator_pinned_args),
+        )
+
+    def _kept_pin_break(self, bv: Mapping[str, Any], launch: _ResolvedLaunch) -> str | None:
+        """:meth:`kept_pin_break` of ``bv`` resolved as ``launch``, read as the stack entry the lift writes for it."""
+        pinned = shlex.split(self.shared_state.operator_pinned_args)
+        if not pinned:
+            return None
+        change = LaunchChange.of_kept({**bv, **_kept_args(launch)})
+        return pin_break(pinned, Framework(self.shared_state.framework), change, round_context_length())
 
     def _refuses_graded_winner(self, task_kind: str, bv: Mapping[str, Any], graded: "GradedComparison") -> bool:
         from hyperloom.common.perf_metric import VERDICT_KEEP
@@ -344,9 +395,8 @@ class CurrentBestLiftMixin:
             "stack_entry_id": uuid.uuid4().hex,
             "action": request.task_kind,
             "variant_name": launch.variant_name,
-            "candidate_extra_server_args": launch.candidate_args,
+            **_kept_args(launch),
             "candidate_extra_envs": dict(bv.get("candidate_extra_envs") or {}),
-            "extra_server_args": launch.full_args,
             "extra_envs": dict(bv.get("extra_envs") or {}),
             # Carry the promoting lane's accuracy verdict onto the stack so CLOSE
             # reads one place instead of reconstructing which lane promoted the

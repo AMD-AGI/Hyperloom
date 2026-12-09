@@ -516,7 +516,8 @@ def sweep_plan(layout: SessionLayout, settings: RunSettings) -> SweepPlan | str:
     if document["final"] is None:
         return NO_OPTIMIZATION
     chosen = _gaining_commit(decode(FinalChoice, document["final"]))
-    from hyperloom.orchestrator.state.base_launch import BaseLaunchMismatch, frozen_base
+    from hyperloom.inference_optimizer.session.base_launch import BaseLaunchMismatch
+    from hyperloom.orchestrator.state.base_launch import frozen_base
     from inference_suite.contracts import BaseLaunchError
 
     try:

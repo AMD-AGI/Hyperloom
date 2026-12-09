@@ -18,7 +18,8 @@ import yaml
 from hyperloom.common.agentx_workload import is_agentx_client_script, is_mlperf_backend
 from hyperloom.common.benchmark_config import read_benchmark_point
 from hyperloom.common.perf_metric import agentx_enabled
-from hyperloom.orchestrator.state.base_launch import BaseLaunchMismatch, frozen_session_base
+from hyperloom.inference_optimizer.session.base_launch import BaseLaunchMismatch
+from hyperloom.orchestrator.state.base_launch import frozen_session_base
 
 from .subprocess_kill import (
     BENCHMARK_TIMEOUT_ENV,

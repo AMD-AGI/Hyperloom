@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from hyperloom.common.failure_signature import classify_failure
@@ -131,6 +133,21 @@ def test_build_rich_user_prompt_sections():
     assert "mcp__pr_monitor__" in user_p
     assert "/src/vllm" in user_p
     assert "NOTES FROM ORCHESTRATION" in user_p
+
+
+def test_the_mandate_names_pinned_server_flags_for_an_agent_that_proposes_server_args():
+    pins = "--max-model-len 131072 --enable-prefix-caching"
+    unpinned = build_specialist_prompts(_rich_inputs())[1]
+    _, user_p = build_specialist_prompts(_rich_inputs(operator_pinned_args=pins))
+    assert f"- operator_pinned_args: {pins}" in user_p
+    assert "must not change, remove, negate or replace them away" in user_p
+    assert user_p.index("operator_pinned_args") < user_p.index("Judged by:")
+    assert "pinned" not in unpinned
+
+    discovery = _rich_inputs(domain=get_domain("candidate_discovery_specialist"))
+    assert build_specialist_prompts(replace(discovery, operator_pinned_args=pins)) == build_specialist_prompts(
+        discovery
+    )
 
 
 def test_pr_monitor_unavailable():

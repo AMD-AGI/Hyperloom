@@ -483,6 +483,32 @@ def test_the_resume_exports_its_pins_again_after_the_topology_step_rewrote_them(
     assert os.environ["SKIP_VARIANTS"] == "pinned"
 
 
+def test_a_resume_writes_its_launch_info_with_the_sessions_manifest(tmp_path, monkeypatch, request):
+    import asyncio
+
+    from hyperloom.inference_optimizer.cli import _build_parser, _run_optimize
+
+    cli_mod = "hyperloom.inference_optimizer.cli"
+    resume_dir = _prepare_resume_session(tmp_path, monkeypatch, request, name="launch-info")
+    launch_info = tmp_path / "launch.json"
+
+    def past_the_reexport(*a, **kw):
+        raise RuntimeError("resume passed its environment re-export")
+
+    # The first call after ``_reexport_session_environment`` in ``_resume_session``.
+    monkeypatch.setattr(f"{cli_mod}._restore_platform_state", past_the_reexport)
+    args = _build_parser().parse_args(
+        ["optimize", "--resume-from", str(resume_dir), "--launch-info-file", str(launch_info)]
+    )
+
+    with pytest.raises(RuntimeError, match="resume passed its environment re-export"):
+        asyncio.run(_run_optimize(args))
+
+    written = json.loads(launch_info.read_text(encoding="utf-8"))
+    assert written["manifest"] == str(resume_dir / "manifest.json")
+    assert written["session_id"] == "resume-launch-info"
+
+
 def test_parse_operator_extra_env_keeps_pairs_and_drops_junk():
     """``NAME=VALUE`` pins survive; entries without ``=`` or with a blank name do not."""
     args = _ns(extra_env=["SGLANG_USE_AITER=0", "EMPTY=", "novalue", "=blank"])

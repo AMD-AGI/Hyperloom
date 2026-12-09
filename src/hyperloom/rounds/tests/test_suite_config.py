@@ -11,13 +11,15 @@ The launch the translation must produce is spelled out per framework: the base's
 from __future__ import annotations
 
 import json
+import shlex
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 import yaml
 
-from hyperloom.rounds.suite.config import RoundSettings, fixed_workload, launcher_context_flag, suite_config
+from hyperloom.inference_optimizer.cli.pinned_server_args import PinSources, resolve_pins
+from hyperloom.rounds.suite.config import RoundSettings, fixed_workload, suite_config
 from hyperloom.rounds.suite.rounds import point_server
 from hyperloom.rounds.workload.workload_envs import (
     BenchmarkTarget,
@@ -37,13 +39,13 @@ from inference_suite.contracts import (
     LifecycleMode,
     PromptDataset,
     RunPaths,
+    SourceKind,
     SuiteConfig,
     Telemetry,
     Workload,
     WorkloadKind,
 )
 from inference_suite.contracts.launch import Launch, LayerSource, VersionCheck
-from inference_suite.frameworks import Framework
 from inference_suite.recipe.resolve import UnreadSource
 
 _MODEL = "/models/Qwen3-8B"
@@ -612,10 +614,12 @@ def _materialized(
     framework: str = "sglang",
     operator_args: str = "",
     pinned: tuple[str, ...] = (),
+    base: BaseLaunch | None = None,
 ) -> Launch | Refusal:
-    """What a round composes from a point the main flow materialized under the operator's args and pins."""
+    """What a round composes from a point the main flow materialized on ``base`` (the framework's resolved base by
+    default) under the operator's args and pins."""
     session = tmp_path / "session"
-    base = freeze_base(session, _base(framework))
+    base = freeze_base(session, base or _base(framework))
     monkeypatch.setenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", str(session))
     monkeypatch.setenv("INFERENCE_OPTIMIZER_SERVER_ARGS", operator_args)
     recipe = _point(framework)
@@ -673,10 +677,36 @@ def test_a_vllm_round_without_the_flag_serves_its_max_model_len_which_a_pin_hold
     assert isinstance(other, Refusal) and "the user layer sets --max-model-len 8192" in other.detail
 
 
-def test_only_vllm_and_atom_launch_max_model_len_as_their_context_flag() -> None:
-    assert {fw: launcher_context_flag(Framework(fw)) for fw in ("vllm", "atom", "sglang", "xdit")} == {
-        "vllm": "--max-model-len",
-        "atom": "--max-model-len",
-        "sglang": None,
-        "xdit": None,
-    }
+_JSON_OVERRIDE = "--json-model-override-args"
+
+
+@pytest.mark.parametrize(
+    "operator_args",
+    [
+        f'{_JSON_OVERRIDE} {{"rope_type":"1"}}',
+        f'{_JSON_OVERRIDE} {{"url":"http://h:1"}}',
+        f'{_JSON_OVERRIDE}={{"rope_type":"1"}}',
+        "--chunked-prefill-size=4096",
+    ],
+    ids=["json-numeric-string", "json-with-colon", "json-assigned", "assigned"],
+)
+def test_a_pin_taken_from_the_operators_server_args_is_the_value_the_round_serves(tmp_path, monkeypatch, operator_args):
+    name = canonical_flag_name(operator_args.split()[0].partition("=")[0])
+    pins = tuple(shlex.split(resolve_pins((name,), PinSources("sglang", operator_args, None, None))))
+
+    launch = _materialized(tmp_path, monkeypatch, LaunchLayer(), operator_args=operator_args, pinned=pins)
+
+    assert isinstance(launch, Launch), launch
+    assert (name, pins[1:]) in _flags(launch.argv[len(launch.entrypoint) :])
+
+
+def test_a_json_pin_taken_from_the_reference_script_is_the_value_the_round_serves(tmp_path, monkeypatch) -> None:
+    resolved = _base("sglang")
+    base = replace(resolved, args=(*resolved.args, _JSON_OVERRIDE, '{"rope_type":"1"}'))
+    script = replace(base, source=replace(base.source, kind=SourceKind.USER_FILE))
+    pins = tuple(shlex.split(resolve_pins(("json-model-override-args",), PinSources("sglang", "", script, None))))
+
+    launch = _materialized(tmp_path, monkeypatch, LaunchLayer(), pinned=pins, base=base)
+
+    assert pins == (_JSON_OVERRIDE, '{"rope_type":"1"}')
+    assert isinstance(launch, Launch), launch

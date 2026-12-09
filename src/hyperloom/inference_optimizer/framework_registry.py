@@ -34,6 +34,9 @@ class FrameworkSpec:
     workload_options: tuple[str, ...] = ()
     # The variable a scriptable framework's script reads the model's registry name from; ``None`` for none.
     model_name_env: str | None = None
+    # Whether a round passes the framework's context flag on every launch whose args name none; sglang's launcher
+    # leaves the context to the host.
+    launcher_sets_context: bool = False
 
 
 SERVING = FrameworkKind.SERVING.value
@@ -55,6 +58,7 @@ FRAMEWORKS: dict[str, FrameworkSpec] = {
         repo_url="https://github.com/ROCm/vllm.git",
         source_root="/sgl-workspace/vllm/",
         throughput_unit="tok/s",
+        launcher_sets_context=True,
     ),
     Framework.ATOM.value: FrameworkSpec(
         name=Framework.ATOM.value,
@@ -62,6 +66,7 @@ FRAMEWORKS: dict[str, FrameworkSpec] = {
         repo_url="https://github.com/ROCm/ATOM.git",
         source_root="/app/ATOM/atom/",
         throughput_unit="tok/s",
+        launcher_sets_context=True,
     ),
     Framework.XDIT.value: FrameworkSpec(
         name=Framework.XDIT.value,
@@ -262,6 +267,16 @@ def expert_parallel_flag(framework: str | None) -> tuple[str, tuple[str, ...], b
 def model_name_env(framework: str) -> str | None:
     """Return the variable ``framework``'s shipped script reads the model's registry name from, ``None`` for none."""
     return _registered_spec(framework).model_name_env
+
+
+def launcher_context_flag(framework: Framework) -> str | None:
+    """The context flag a round passes ``$MAX_MODEL_LEN`` (else its default) to when the point's args name none;
+    ``None`` when the launcher leaves the context to the host, as sglang's does."""
+    spec = _registered_spec(framework.value)
+    server_flags = _facts(spec).server_flags
+    if server_flags is None or not spec.launcher_sets_context:
+        return None
+    return server_flags.context_length.aliases[0]
 
 
 def throughput_unit(framework: str | None) -> str:

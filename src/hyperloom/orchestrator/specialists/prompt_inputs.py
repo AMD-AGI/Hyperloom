@@ -47,6 +47,8 @@ class SpecialistPromptInputs:
     agentx_corpus_shape: dict[str, Any] = field(default_factory=dict)
     agentx_grading: dict[str, Any] = field(default_factory=dict)
     agentx_backend: str = ""
+    # ``SharedState.operator_pinned_args``: the pinned server flags with values, as one argv string; "" => none.
+    operator_pinned_args: str = ""
 
     # --no-source-changes: only server arguments and environment variables will be kept.
     no_source_changes: bool = False

@@ -477,7 +477,7 @@ def test_an_inferencex_base_frozen_before_it_recorded_its_launches_is_not_swept(
 
 
 def test_a_frozen_base_that_no_longer_loads_refuses_the_sweep(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    from hyperloom.orchestrator.state.base_launch import BaseLaunchMismatch
+    from hyperloom.inference_optimizer.session.base_launch import BaseLaunchMismatch
 
     def mismatch(_toolbox: Path) -> None:
         raise BaseLaunchMismatch("digest differs")

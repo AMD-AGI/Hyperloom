@@ -194,6 +194,7 @@ def _workload_prompt_fields(params: dict[str, Any]) -> dict[str, Any]:
         "agentx_corpus_shape": _param(params, "agentx_corpus_shape", dict),
         "agentx_grading": _param(params, "agentx_grading", dict),
         "agentx_backend": _param(params, "agentx_backend", str),
+        "operator_pinned_args": _param(params, "operator_pinned_args", str),
         # Runtime fingerprint to flag version-mismatched lessons.
         "framework_version": _param(params, "framework_version", str),
         "notes": _param(params, "notes", str),

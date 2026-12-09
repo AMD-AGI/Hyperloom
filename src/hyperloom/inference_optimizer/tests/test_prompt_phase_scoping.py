@@ -59,6 +59,36 @@ def test_the_cycle_directive_replaces_the_default_arc(registry):
     assert "Default arc" not in directed
 
 
+def _session_context_section(prompt: str) -> str:
+    return prompt.split("## 2. SESSION CONTEXT", 1)[1].split("\n## 3.", 1)[0]
+
+
+def test_session_context_names_the_pinned_server_flags_only_when_set():
+    from hyperloom.inference_optimizer.cli import OrchestrationPromptContext, _build_orchestration_prompt
+    from hyperloom.orchestrator.state.objective import build_objective
+
+    def prompt(pinned: str) -> str:
+        return _build_orchestration_prompt(
+            OrchestrationPromptContext(
+                no_kernel=False,
+                framework="sglang",
+                objective=build_objective({"MAX_HOURS": 1}),
+                max_minutes=60,
+                operator_pinned_args=pinned,
+            ),
+            phase="FRAMEWORK_AGENT",
+        )
+
+    pinned = _session_context_section(prompt("--max-model-len 131072 --enable-prefix-caching"))
+    assert "- operator_pinned_args: --max-model-len 131072 --enable-prefix-caching" in pinned
+    assert "must not change, remove, negate or replace them away" in pinned
+    assert "`pinned_arg_changed`" in pinned
+
+    unpinned = _session_context_section(prompt(""))
+    assert "pinned" not in unpinned
+    assert unpinned == "\n".join(line for line in pinned.split("\n") if "pinned" not in line)
+
+
 # Phase-scoped modules render only where the behaviour exists
 def test_the_stop_step_asks_for_report_only_where_the_phase_admits_it(registry):
     """Outside CLOSE a delegated ``report`` is refused at admission, so the prompt must not ask for one."""
