@@ -14,13 +14,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from hyperloom_common import gpu_card
+from hyperloom.common.launch_info import LaunchInfo, emit_launch_info
 
 from ..model_config_utils import summarize_model_config
 from ..session.manifest import load_manifest
 from .bootstrap import (
-    LaunchInfo,
     _begin_resume_leg,
-    _emit_launch_info,
     _resume_budget_lines,
 )
 from .custom_specialist import _apply_custom_specialist_resume
@@ -194,11 +193,12 @@ def _reexport_session_environment(
         session_dir=session_dir,
         session_id=session_id,
         run_log=os.environ.get("INFERENCE_OPTIMIZER_RUN_LOG", ""),
+        manifest=session_dir / "manifest.json",
         gpu_type=state.gpu_type or "",
         framework=state.framework,
         model=str(state.model_path or ""),
     )
-    _emit_launch_info(info, launch_info_file=getattr(args, "launch_info_file", None))
+    emit_launch_info(info, launch_info_file=getattr(args, "launch_info_file", None))
     _seed_env_from_resumed_state(state, launch_shape.extra_env)
     # The seeding above puts the recorded workload on the environment rung, so it outranks a shell export while an
     # explicit --isl/--conc/... on this resume still wins. The resolved values are then projected back into env so

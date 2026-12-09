@@ -83,13 +83,13 @@ from hyperloom_multibranch.scheduling.peers import PeerFactory, Peers, PeerSetup
 from hyperloom_multibranch.scheduling.session_base import freeze_session_base, served_launch
 from hyperloom_multibranch.scheduling.settings import AGENT_PORT, Workload
 from hyperloom_multibranch.specialist.backends import BACKENDS, AgentBackend, BackendUnavailable
-from hyperloom_multibranch.specialist.directions import session_directions
 from hyperloom_multibranch.specialist.fix_check import FixChecking
 from hyperloom_multibranch.specialist.fix_tools import register_fix_tools
 from hyperloom_multibranch.specialist.judging import Judging
-from hyperloom_multibranch.specialist.runtime import RuntimePacing, SessionFactory, SpecialistRuntime
+from hyperloom_multibranch.specialist.runtime import RuntimePacing, SpecialistRuntime
 
 if TYPE_CHECKING:
+    from hyperloom.orchestrator.actions.executors import GoldenLookup
     from hyperloom_multibranch.specialist.agent_onboarding import AgentSpec
     from hyperloom_multibranch.specialist.gate_client import GateClient
     from pathlib import Path
@@ -123,6 +123,7 @@ POINTS_DIR = "points"
 BENCHMARK_FILE = "benchmark.yaml"
 #: A claim's lease on the specialist tools: the runtime renews it every 10 minutes.
 CLAIM_TTL_SECONDS = 1800.0
+_RUNTIME_PACING = RuntimePacing(claim_ttl_seconds=CLAIM_TTL_SECONDS)
 #: Where a machine's render nodes are, one ``renderD*`` for every card a process there can open.
 RENDER_NODE_DIR = "/dev/dri"
 #: The switch the main flow and the measurement renderer read an AgentX workload from
@@ -460,7 +461,7 @@ def local_peers(host: MeasurementHost, sessions: SpecialistSessions, setup: Peer
     runner = ReproRunner(toolbox, gate_blackboard, toolbox)
     fixes = FixChecking(runner, setup.critic, setup.blobs, _specialist_role(workload))
     judging = Judging(gate, toolbox, rule, setup.blobs, fixes)
-    runtime = _specialist_runtime(workload, runtime_blackboard, judging, built.factory)
+    runtime = SpecialistRuntime(runtime_blackboard, judging, built.factory, pacing=_RUNTIME_PACING)
     mcp.start()
     gate_service = GateService(gate_blackboard, toolbox, rule, toolbox)
     regression = RegressionSet(gate_blackboard, runner, repo, pool=session_cases(host.image.digest, gate_blackboard))
@@ -477,20 +478,6 @@ def local_peers(host: MeasurementHost, sessions: SpecialistSessions, setup: Peer
         isolation,
         built.dossier_pass,
         leases,
-    )
-
-
-def _specialist_runtime(
-    workload: Workload, blackboards: Callable[[str], LocalBlackboard], judging: Judging, sessions: SessionFactory
-) -> SpecialistRuntime:
-    """The specialists' runtime, which deals the directions of a server built as ``workload``'s framework is."""
-
-    return SpecialistRuntime(
-        blackboards,
-        judging,
-        sessions,
-        pacing=RuntimePacing(claim_ttl_seconds=CLAIM_TTL_SECONDS),
-        directions=session_directions(_checkout_built((workload.framework,)), workload.kind),
     )
 
 
@@ -578,9 +565,27 @@ def _toolbox(
     if workload.kind is WorkloadKind.AGENTX:
         checkpoint = CheckpointReferences(setup.agentx_early_stop, workload.agentx_objective, blackboard)
     acceptance = AcceptanceSetup(
-        repo, planner, image.digest, workload_kind=workload.kind, explore_accuracy=False, checkpoint=checkpoint
+        repo,
+        planner,
+        image.digest,
+        workload_kind=workload.kind,
+        explore_accuracy=False,
+        checkpoint=checkpoint,
+        golden=_golden_lookup(layout.toolbox, workload),
     )
     return host.backend.toolbox(setup, blackboard, acceptance, spec)
+
+
+def _golden_lookup(toolbox_dir: Path, workload: Workload) -> GoldenLookup | None:
+    """How acceptance reads the golden acceptance of a draft a candidate turns on: from the staged InferenceX, for the
+    model of the base launch frozen in ``toolbox_dir``; ``None`` for an AgentX workload and for one that sends a
+    prompt dataset, whose prompts are real."""
+
+    from hyperloom.orchestrator.actions.executors import session_golden_lookup
+
+    if workload.inferencex is None or workload.inferencex.dataset:
+        return None
+    return session_golden_lookup(toolbox_dir, workload.framework)
 
 
 def _specialist_briefs(setup: PeerSetup, repo: GitExperimentRepo) -> SessionBriefs:
