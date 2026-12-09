@@ -272,6 +272,27 @@ it.
   lives in a separate venv is still refused at its start. See
   [Run a multi-branch session](how-to/run-multibranch.md).
 
+- **A multi-branch session on this machine's cards starts without an RSI
+  archive or a runner cache named.** `hyperloom-multibranch` refused to start
+  without `HYPERLOOM_RSI_ARCHIVE`, and took `/runner-cache` as its runner
+  cache, which an account other than root cannot create and which failed only
+  once the session directory existed. Unset, the archive is now `rsi-archive`
+  and the runner cache `runner-cache` in the workspace (`USER_DATA_PATH`),
+  each made when missing, logged when the session starts and checked for a
+  write before the session directory is created. A runner cache
+  `HYPERLOOM_RUNNER_CACHE` names is made and checked the same way, so a
+  session whose named cache its account cannot write is now refused when it
+  starts, where it ran if the cache already held the staging. A workspace's
+  own archive is read and written by that workspace's sessions alone: name
+  one directory in `HYPERLOOM_RSI_ARCHIVE` for every workspace whose sessions
+  should learn from each other. A session records the archive it uses in
+  `MB-manifest.json` (`rsi_archive`), and a `run --resume`, `final-only` or
+  `conc-sweep` of it that leaves the variable unset, which used to be
+  refused, takes the recorded one, wherever it is run from; a leg that names
+  another archive takes it and logs a warning, and one over a session that
+  recorded none is still refused. A hosted session still requires both
+  variables. See [Upgrade](reference/upgrade.md).
+
 - **Hyperloom's own trace digest analyses every profile; TraceLens is
   optional.** No session needs TraceLens, and no profile round patches the
   framework. The digest reads the profile's trace in process, with no model,

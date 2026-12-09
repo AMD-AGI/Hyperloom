@@ -259,7 +259,7 @@ its roles run on Claude, when the gateway's model catalog does not list
 `CLAUDE_MODEL` or cannot be read. Set the credentials in the shell or `.env`,
 and `CLAUDE_MODEL` to a model the gateway lists.
 
-### Recommended: name the RSI archive and runner cache a local multi-branch session should use
+### Recommended: name the RSI archive a local multi-branch session should use
 
 A `hyperloom-multibranch` session measured on the host's own cards no longer
 refuses to start without `HYPERLOOM_RSI_ARCHIVE`: unset, it uses `rsi-archive`
@@ -268,11 +268,41 @@ only from the sessions of that workspace. Keep exporting it to share one
 archive across workspaces; a named directory that does not exist is still
 refused, and a hosted session still requires it.
 
-Its runner cache, unset, is now `runner-cache` in the workspace rather than
-`/runner-cache`, made when missing and checked for a write before the session
-directory is created. A host that kept the staging in `/runner-cache` either
-sets `HYPERLOOM_RUNNER_CACHE=/runner-cache` or lets the next session publish
-it again in the workspace, which fetches it once.
+A session now records the archive it uses in `MB-manifest.json`
+(`rsi_archive`). A `run --resume`, `final-only` or `conc-sweep` of it that
+leaves the variable unset was refused and now takes the recorded archive,
+wherever it is run from; a recorded archive that was moved or removed is
+refused, so name the archive in the variable then. A leg that names another
+archive than the recorded one takes it and logs a warning: unless that archive
+already holds the session's tree, its CLOSE archives the tree there and runs
+the knowledge steps, again when an earlier CLOSE ran them on the recorded
+one. A session an earlier release wrote records none. `run --resume` and
+`final-only` are refused over it whatever is named
+([finish in-flight sessions before upgrading](#required-finish-in-flight-sessions-before-upgrading));
+a `conc-sweep` over it that leaves the variable unset is refused as before, so
+keep naming the archive that session used.
+
+### Required: a local multi-branch session's runner cache is the workspace's own, and must be writable
+
+Unset, the runner cache of a `hyperloom-multibranch` session measured on the
+host's own cards is now `runner-cache` in the workspace (`USER_DATA_PATH`)
+rather than `/runner-cache`. A host that kept the staging in `/runner-cache`
+sets `HYPERLOOM_RUNNER_CACHE=/runner-cache`, or lets the next session publish
+it again in the workspace. That fetches it once more: a session that cannot
+fetch it fails when it publishes. The model's own long-context prompt set is
+staged again in the workspace's cache as well. A set `HYPERLOOM_LONG_CONTEXT`
+names is only read: one built into `/runner-cache` is not found in the
+workspace's cache, and the session stops when it builds its toolbox, saying
+that the set is not staged. Set `HYPERLOOM_RUNNER_CACHE=/runner-cache` for
+such a set, or build it into the new cache.
+
+Named or not, the directory is made when missing and checked for a write, by
+creating and removing a file in it, before the session directory is created;
+the command exits 1 naming the variable when it cannot be made, with the
+error the make met, or written. Before, the cache was not checked when the
+session started: a session whose named cache already held the staging ran
+even where its account could not write the cache. Give the account write
+access to the cache, or leave the variable unset.
 
 ### Required: the preflight modules moved out of `hyperloom.inference_optimizer.cli`
 

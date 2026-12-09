@@ -70,20 +70,26 @@ Anthropic gateway's model catalog must list the model they run on; a catalog tha
 too. Either failure exits 1 with the reason on stderr, before anything is created. `conc-sweep`, which calls no LLM,
 checks neither.
 
-Every variable below is checked before anything is created: a missing or malformed one fails the command with no
-session directory left behind. Two steps run later, in the new session before PRELUDE: the read of
+Every variable below is checked before the session directory is created: a missing or malformed one fails the command
+with no session directory left behind. A session on this machine's cards may by then have made the two directories it
+takes where `HYPERLOOM_RSI_ARCHIVE` and `HYPERLOOM_RUNNER_CACHE` are unset, and they stay in the workspace.
+Two steps run later, in the new session before PRELUDE: the read of
 the session's card (from the machine, or the recording `HYPERLOOM_RUNNER_GPU_CARD` names with `--measurement
 hosted`), which fails the command (exit 1) with the session directory left behind when the cards cannot be described
 or are not one kind; and on a local session the publish of the inference_suite staging into the runner cache, which
 fails it the same way when the staging cannot be fetched or built.
 
-A session on this machine's cards logs, when it starts, the RSI archive and the runner cache it uses and whether a
-variable named them.
+A session on this machine's cards logs, when it starts, the RSI archive and the runner cache it uses. The archive's
+line says where it comes from: the variable, the workspace, or for a command over an existing session, that session's
+record; the runner cache's says when the variable names it. A variable the loaders skipped counts as unset: a `.env`
+another account can write lends neither of the two, so a session that names them only there takes the workspace's own
+directories, where it used to be refused for want of an archive. The loaders name each skipped key on stderr; export
+the variables in the shell there.
 
 | Variable | Required | Meaning |
 | --- | --- | --- |
-| `HYPERLOOM_RSI_ARCHIVE` | with `--measurement hosted` | Writable directory the session reads its predecessors from and archives its search tree in. A directory named here that does not exist is refused. Hosted: no default. Local: `rsi-archive` in the workspace (`USER_DATA_PATH`) when unset, made when missing; then only the sessions of that workspace learn from each other, so name one directory for every workspace that should share what its sessions learn. |
-| `HYPERLOOM_RUNNER_CACHE` | with `--measurement hosted` | This host's runner cache directory, which holds the inference_suite staging every test runs, and which must be writable. Hosted: an absolute path on storage the measurement sandboxes mount, no default. Local: `runner-cache` in the workspace when unset; made when missing, named or not. |
+| `HYPERLOOM_RSI_ARCHIVE` | with `--measurement hosted` | Writable directory the session reads its predecessors from and archives its search tree in. A directory named here that does not exist is refused. Hosted: no default. Local: `rsi-archive` in the workspace (`USER_DATA_PATH`) when unset, made when missing; then only the sessions of that workspace learn from each other, so name one directory for every workspace that should share what its sessions learn. A session records the archive it uses, and a `run --resume`, `final-only` or `conc-sweep` over it takes the recorded one when this is unset (see [Resuming a stopped session](#resuming-a-stopped-session)). |
+| `HYPERLOOM_RUNNER_CACHE` | with `--measurement hosted` | This host's runner cache directory, which holds the inference_suite staging every test runs, and which must be writable. Hosted: an absolute path on storage the measurement sandboxes mount, no default. Local: `runner-cache` in the workspace when unset; made when missing, named or not, and the command fails naming the variable when it cannot be made or written. |
 | `HYPERLOOM_RUNNER_GPU_CARD` | with `--measurement hosted` | A recording of `amd-smi static --json` on a node the measurement sandboxes run on, which the session takes its card from (see `--gpu-type` below and [Run hosted multi-branch on a new cluster](hosted-multibranch-new-cluster.md#app-host)). Read in the new session, as said above. A local session reads its own cards and ignores it. |
 | `INFERENCE_SUITE_TOOL_CACHE` | no | The tool cache `install.sh` staged the pinned InferenceX client in, which every test runs. Default `inference-suite-tools` under the dependency cache. Without a staging there that verifies, the command fails, naming `python -m inference_suite stage --tool-cache <dir>`. |
 | `KB_STORE_URL`, `KB_STORE_TOKEN` | no | The Recipe KB PRELUDE reads warm-start leads from and CLOSE writes the final recipe back to. Both set: the KB Store's. Neither set: the local Recipe KB in `multibranch` under `KNOWLEDGE_LOCAL_ROOT` (see below); with `--measurement hosted` or `hosted run`, no Recipe KB. Only one set is refused. Each leg of a session (`run`, `run --resume`, `final-only`) takes the Recipe KB its own environment names; `conc-sweep`, which runs no PRELUDE or CLOSE, reads no Recipe KB and neither variable. A leg given `--degraded-kb` has no Recipe KB and reads neither these nor `KNOWLEDGE_LOCAL_ROOT`. |
@@ -399,6 +405,20 @@ the profile and the root commit are the ones the first PRELUDE recorded.
   steps: no RSI archive, playbook proposal or lesson curation. Each is reported `skipped` with the reason
   `an earlier CLOSE of this session archived its search tree`. This holds for every later CLOSE of that session, a
   second `--resume` or a `final-only` included, and also when the earlier CLOSE's exports failed after it archived.
+- **RSI archive:** a session records the archive it uses as the top-level `rsi_archive` of `MB-manifest.json`, an
+  absolute path. A `--resume`, a `final-only` or a `conc-sweep` run with `HYPERLOOM_RSI_ARCHIVE` unset takes the
+  recorded archive, whatever its own `USER_DATA_PATH`, and logs that it does. A recorded archive that is no longer
+  there is refused (exit 1) before the session directory is touched, and none is made in its place: name the archive
+  to use in the variable. A session an earlier build wrote records none, having named its archive in the variable. A
+  `--resume` and a `final-only` do not run over a session another tree wrote (see the refusals below), so this is
+  the case of a `conc-sweep`, or of two builds the manifest cannot tell apart: a leg that leaves the variable unset
+  is refused the same way, naming the variable, so name that archive again. A leg given `HYPERLOOM_RSI_ARCHIVE`
+  takes the archive it names, and a `--resume` or a `final-only` records it. When that is not the recorded one the
+  leg logs a warning: it reads the named archive's predecessors, and unless that archive already holds the session's
+  search tree, as the recorded archive moved to another place does once a CLOSE archived it, its CLOSE archives the
+  tree there and runs the knowledge steps, again when an earlier CLOSE ran them on the recorded one.
+- **Runner cache:** each leg takes it from its own environment, not from the session's records: the directory
+  `HYPERLOOM_RUNNER_CACHE` names, else `runner-cache` in the leg's own `USER_DATA_PATH`.
 - **Refusals (exit 2, nothing changed):** `SESSION_DIR` is not a directory or holds no session that ran; the session
   was written by another tree than this one (the package version and commit `MB-manifest.json` records),
   already chose in FINAL, failed in PRELUDE or recorded no baseline, was
