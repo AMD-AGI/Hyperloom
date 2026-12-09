@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import threading
 import time
 import zipfile
@@ -1606,3 +1607,37 @@ async def test_the_daemon_thread_package_hands_back_its_result_and_its_error(
     assert await _package_on_daemon_thread(tmp_path, "sid") == tmp_path / "sid.zip"
     with pytest.raises(OSError, match="disk gone"):
         await _package_on_daemon_thread(tmp_path, "broken")
+
+
+@pytest.mark.asyncio
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")  # the SystemExit, by design
+async def test_the_daemon_thread_package_fails_the_waiter_when_the_thread_exits_without_an_outcome(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from hyperloom.inference_optimizer import breakdown
+
+    def _exit(session_dir, *, session_id=""):
+        raise SystemExit(1)
+
+    monkeypatch.setattr(breakdown, "package_session_artifacts", _exit)
+    with pytest.raises(RuntimeError, match="ended without an outcome"):
+        await asyncio.wait_for(_package_on_daemon_thread(tmp_path, "sid"), timeout=10)
+    for thread in threading.enumerate():  # its SystemExit is reported to this test, not the next one
+        if thread.name == "hl-session-package":
+            thread.join(timeout=10)
+
+
+@pytest.mark.asyncio
+async def test_the_daemon_thread_package_logs_its_error_with_the_traceback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from hyperloom.inference_optimizer import breakdown
+
+    def _broken(session_dir, *, session_id=""):
+        raise OSError("disk gone")
+
+    monkeypatch.setattr(breakdown, "package_session_artifacts", _broken)
+    with caplog.at_level(logging.ERROR, logger="hyperloom.orchestrator.phases.close"), pytest.raises(OSError):
+        await _package_on_daemon_thread(tmp_path, "sid")
+    failed = [r for r in caplog.records if "session package of" in r.getMessage() and "failed" in r.getMessage()]
+    assert failed and failed[0].exc_info is not None

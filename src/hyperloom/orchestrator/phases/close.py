@@ -108,7 +108,7 @@ async def _package_on_daemon_thread(session_dir: Path, session_id: str) -> Path 
     loop = asyncio.get_running_loop()
     outcome: asyncio.Future[Path | None] = loop.create_future()
 
-    def _settle(result: Path | None, error: BaseException | None) -> None:
+    def _settle(result: Path | None, error: Exception | None) -> None:
         if outcome.done():  # the waiter was cancelled
             return
         if error is None:
@@ -118,15 +118,20 @@ async def _package_on_daemon_thread(session_dir: Path, session_id: str) -> Path 
 
     def _work() -> None:
         result: Path | None = None
-        error: BaseException | None = None
+        # What the waiter gets when the thread ends on neither a result nor an Exception (SystemExit, say), so the
+        # awaiting CLOSE step fails instead of waiting forever.
+        error: Exception | None = RuntimeError(f"session package of {session_dir} ended without an outcome")
         try:
             result = package_session_artifacts(session_dir, session_id=session_id)
-        except BaseException as exc:  # noqa: BLE001 - handed to the waiter, which re-raises it
+            error = None
+        except Exception as exc:  # handed to the waiter, which re-raises it
+            log.exception("session package of %s failed", session_dir)
             error = exc
-        try:
-            loop.call_soon_threadsafe(_settle, result, error)
-        except RuntimeError:  # the loop is closed: nobody is waiting
-            log.warning("session package of %s finished after its run had ended", session_dir)
+        finally:
+            try:
+                loop.call_soon_threadsafe(_settle, result, error)
+            except RuntimeError:  # the loop is closed: nobody is waiting
+                log.warning("session package of %s finished after its run had ended", session_dir)
 
     threading.Thread(target=_work, name="hl-session-package", daemon=True).start()
     return await outcome
