@@ -1570,20 +1570,33 @@ def test_without_the_kb_store_the_recipe_kb_is_the_local_one_under_the_local_kno
 
 
 @pytest.mark.usefixtures("ready_environment", "agent_cli")
-def test_a_local_recipe_kb_that_cannot_be_written_fails_naming_the_variable_before_anything_is_created(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize("blocked", ["a file in the path", "a read-only parent"])
+def test_a_local_recipe_kb_that_cannot_be_made_fails_naming_the_variable_and_the_cause_before_anything_is_created(
+    blocked: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    workspace, blocker = tmp_path / "workspace", tmp_path / "a-file"
+    workspace, blocker = tmp_path / "workspace", tmp_path / "blocker"
     workspace.mkdir()
-    blocker.write_text("")
+    if blocked == "a file in the path":
+        blocker.write_text("")
+        cause = "not a directory"
+    else:
+        if os.geteuid() == 0:
+            pytest.skip("root writes through a read-only mode")
+        blocker.mkdir()
+        blocker.chmod(0o555)
+        cause = "Permission denied"
     monkeypatch.setenv("USER_DATA_PATH", str(workspace))
     monkeypatch.setenv("KNOWLEDGE_LOCAL_ROOT", str(blocker / "knowledge"))
 
-    assert cli.main(["run", *WORKLOAD_ARGS]) == cli.EXIT_FAILED
+    try:
+        assert cli.main(["run", *WORKLOAD_ARGS]) == cli.EXIT_FAILED
+    finally:
+        if blocker.is_dir():
+            blocker.chmod(0o755)
 
     captured = capsys.readouterr()
-    assert f"KNOWLEDGE_LOCAL_ROOT {blocker / 'knowledge' / 'multibranch'}: ENOTDIR" in captured.err
-    assert "Recipe KB" in captured.err
+    assert f"KNOWLEDGE_LOCAL_ROOT {blocker / 'knowledge' / 'multibranch'} cannot be made" in captured.err
+    assert cause in captured.err and "Recipe KB" in captured.err
     assert not any(workspace.iterdir())
 
 

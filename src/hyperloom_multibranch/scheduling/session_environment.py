@@ -9,7 +9,6 @@ Each check raises ValueError when the environment contradicts the command line (
 
 from __future__ import annotations
 
-import contextlib
 import logging
 import os
 from collections.abc import Mapping
@@ -98,19 +97,22 @@ def recipe_kb_or_local() -> RemoteRecipeClient:
     """The Recipe KB of :func:`recipe_kb_from_env`, and without ``KB_STORE_URL`` and ``KB_STORE_TOKEN`` the local one
     in ``multibranch`` under the local knowledge root (:func:`knowledge_local_root`). Raises
     :class:`EnvironmentIncomplete` when only one of the two is set, or naming ``KNOWLEDGE_LOCAL_ROOT`` when the local
-    directory cannot be made or written: it is made when missing and probed with a file made and removed, as the
-    session's other local storage is, since its first write comes only when the session closes."""
+    directory cannot be made or written: it is made when missing and probed with a file made and removed, since its
+    first write comes only when the session closes."""
 
     client = recipe_kb_from_env()
     if client is not None:
         return client
     root = knowledge_local_root() / "multibranch"
-    with contextlib.suppress(OSError):  # one that cannot be made is named by the write check
+    try:
         make_shared_dirs(root)
-    problems = writable_problems({"KNOWLEDGE_LOCAL_ROOT": root})
-    if problems:
+    except OSError as exc:
+        problem = f"KNOWLEDGE_LOCAL_ROOT {root} cannot be made: {exc}"
+    else:
+        problem = next(iter(writable_problems({"KNOWLEDGE_LOCAL_ROOT": root})), "")
+    if problem:
         raise EnvironmentIncomplete(
-            f"the local Recipe KB {root} cannot be written: {problems[0]}; set KNOWLEDGE_LOCAL_ROOT to a writable"
+            f"the local Recipe KB {root} cannot be used: {problem}; set KNOWLEDGE_LOCAL_ROOT to a writable"
             " directory, or KB_STORE_URL and KB_STORE_TOKEN to use the KB Store"
         )
     log.info("Recipe KB: the local one in %s", root)

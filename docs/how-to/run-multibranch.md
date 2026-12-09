@@ -114,7 +114,7 @@ before the session's own log is opened (`Recipe KB: the local one in ...`). It a
 PRELUDE reads the champions of the session's identity and scope as warm-start leads and replays the best one's launch
 config, patches and kernel files; CLOSE writes the final recipe and its files back when it beats the scope's champion
 (`close.kb_write_back` in `session_breakdown.json` is `written`, `skipped` with `not_better_than_champion`, or
-`failed`, as for the KB Store). The directory is created by the first write, not when the session starts.
+`failed`, as for the KB Store). The command makes the directory when it starts, if it is missing.
 
 - It is not `hyperloom optimize`'s local Recipe KB: the two hold different records and neither reads the other's.
   Both live under one `KNOWLEDGE_LOCAL_ROOT`; the multi-branch records sit in its `multibranch` sub-directory.

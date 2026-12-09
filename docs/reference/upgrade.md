@@ -843,9 +843,8 @@ beats the scope's champion. A session with both variables set uses the KB Store
 as before, one with only one set is still refused, and a hosted session
 (`--measurement hosted`, `hosted run`) without them still has no Recipe KB.
 
-- A session whose local Recipe KB directory, or its nearest existing parent,
-  cannot be written now fails before anything is created, naming
-  `KNOWLEDGE_LOCAL_ROOT`.
+- A session whose local Recipe KB directory cannot be made or written now
+  fails before a session directory is created, naming `KNOWLEDGE_LOCAL_ROOT`.
 - The second session on an identity and scope now starts from the first one's
   champion, which moves what it measures. A comparison that must start cold, or
   must not be steered by sessions it does not control, sets
