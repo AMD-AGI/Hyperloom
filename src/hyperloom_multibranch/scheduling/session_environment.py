@@ -188,8 +188,8 @@ def name_local_storage(env: MutableMapping[str, str], workspace: Path, session: 
     :func:`require_writable_storage` refuses the leg until it is named again. The runner cache is the one ``env``
     names, else its own default in ``workspace``. The workspace's archive is the sessions of that workspace alone,
     where a deployment's shared one is all of its sessions. Each is made when missing, but an archive ``env`` names or
-    a session recorded: that one must exist. One that cannot be made is left for :func:`require_writable_storage` to
-    name."""
+    a session recorded: that one must exist. Raises :class:`EnvironmentIncomplete` naming the variable, the directory
+    and the error when one cannot be made."""
 
     recorded = None if session is None else read_manifest(session.manifest).rsi_archive
     archive = env.get(ARCHIVE_ENV, "").strip()
@@ -209,14 +209,14 @@ def name_local_storage(env: MutableMapping[str, str], workspace: Path, session: 
         env[ARCHIVE_ENV] = recorded
         log.info("the RSI archive is %s, which the session recorded: %s names none", recorded, ARCHIVE_ENV)
     elif session is None:
-        env[ARCHIVE_ENV] = str(_made(workspace.absolute() / LOCAL_ARCHIVE_DIR))
+        env[ARCHIVE_ENV] = str(_made(ARCHIVE_ENV, workspace.absolute() / LOCAL_ARCHIVE_DIR))
         log.info(
             "the RSI archive is %s, this workspace's own: %s names no archive shared with other workspaces",
             env[ARCHIVE_ENV],
             ARCHIVE_ENV,
         )
     named = bool(env.get(RUNNER_CACHE_ENV, "").strip())
-    env[RUNNER_CACHE_ENV] = str(_made(local_runner_cache(env, workspace.absolute())))
+    env[RUNNER_CACHE_ENV] = str(_made(RUNNER_CACHE_ENV, local_runner_cache(env, workspace.absolute())))
     log.info("the runner cache is %s%s", env[RUNNER_CACHE_ENV], f", which {RUNNER_CACHE_ENV} names" if named else "")
 
 
@@ -230,9 +230,15 @@ def local_runner_cache(env: Mapping[str, str], workspace: Path) -> Path:
     return Path(named).expanduser() if named else workspace / LOCAL_RUNNER_CACHE_DIR
 
 
-def _made(directory: Path) -> Path:
-    with contextlib.suppress(OSError):  # one that cannot be made is named by the write check
+def _made(variable: str, directory: Path) -> Path:
+    """``directory``, made when missing. Raises :class:`EnvironmentIncomplete` naming ``variable``, the directory and
+    the error the make met: the write check that follows could only report a directory that was never made as
+    missing."""
+
+    try:
         make_shared_dirs(directory)
+    except OSError as exc:
+        raise EnvironmentIncomplete(f"{variable} {directory} cannot be made: {exc}") from exc
     return directory
 
 

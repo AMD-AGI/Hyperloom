@@ -2063,34 +2063,41 @@ def test_an_unset_runner_cache_is_the_workspaces_own_which_the_runners_are_told(
 
 
 @pytest.mark.usefixtures("ready_environment", "agent_cli")
-def test_a_runner_cache_that_cannot_be_written_fails_before_the_session_directory_is_created(
+def test_a_runner_cache_that_cannot_be_made_fails_naming_the_variable_and_the_cause_before_anything_is_created(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
-    monkeypatch.delenv("HYPERLOOM_RUNNER_CACHE")
-    (tmp_path / "runner-cache").write_text("")
+    workspace, blocker = tmp_path / "workspace", tmp_path / "blocker"
+    blocker.write_text("")
+    monkeypatch.setenv("USER_DATA_PATH", str(workspace))
+    monkeypatch.setenv("HYPERLOOM_RUNNER_CACHE", str(blocker / "runner-cache"))
 
     assert cli.main(["run", *WORKLOAD_ARGS]) == cli.EXIT_FAILED
 
     captured = capsys.readouterr()
-    assert f"HYPERLOOM_RUNNER_CACHE {tmp_path / 'runner-cache'}: ENOTDIR" in captured.err
-    assert captured.out == ""
-    assert [entry.name for entry in tmp_path.iterdir()] == ["runner-cache"]
+    assert f"HYPERLOOM_RUNNER_CACHE {blocker / 'runner-cache'} cannot be made" in captured.err
+    assert "not a directory" in captured.err.lower() and captured.out == ""
+    assert not workspace.exists()
 
 
 @pytest.mark.usefixtures("ready_environment", "agent_cli")
-def test_a_named_runner_cache_that_cannot_be_written_is_refused_before_the_session_directory_is_created(
+def test_a_runner_cache_this_account_cannot_write_is_refused_before_the_session_directory_is_created(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    if os.geteuid() == 0:
+        pytest.skip("root writes through a read-only mode")
     named, workspace = tmp_path / "named-cache", tmp_path / "workspace"
-    named.write_text("")
+    named.mkdir()
+    named.chmod(0o555)
     monkeypatch.setenv("USER_DATA_PATH", str(workspace))
     monkeypatch.setenv("HYPERLOOM_RUNNER_CACHE", str(named))
 
-    assert cli.main(["run", *WORKLOAD_ARGS]) == cli.EXIT_FAILED
+    try:
+        assert cli.main(["run", *WORKLOAD_ARGS]) == cli.EXIT_FAILED
+    finally:
+        named.chmod(0o755)
 
     captured = capsys.readouterr()
-    assert f"HYPERLOOM_RUNNER_CACHE {named}: ENOTDIR" in captured.err
+    assert f"HYPERLOOM_RUNNER_CACHE {named}: EACCES" in captured.err and "0555)" in captured.err
     assert captured.out == "" and not workspace.exists()
 
 
