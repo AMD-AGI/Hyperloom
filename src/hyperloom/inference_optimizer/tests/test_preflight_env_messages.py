@@ -11,7 +11,9 @@ loaders name every variable they set, never its value.
 from __future__ import annotations
 
 import os
+import shlex
 import subprocess
+import sys
 from pathlib import Path
 from unittest import mock
 
@@ -142,7 +144,7 @@ def test_the_dotenv_loader_names_the_variables_it_set_and_not_their_values(tmp_p
 def test_the_kernel_agent_loader_names_the_variables_it_set_and_not_their_values(tmp_path, capsys):
     env_file = _private_file(
         tmp_path / "private" / "kernel-agent.env.sh",
-        f"ANTHROPIC_API_KEY={_SECRET}\nGEAK_RUN_MODE=local\n",
+        f"ANTHROPIC_API_KEY={_SECRET}\nGEAK_CLAUDE_MODEL=claude-sample\n",
     )
 
     with mock.patch.dict(os.environ, _clean_env(KERNEL_AGENT_ENV=str(env_file)), clear=True):
@@ -150,8 +152,8 @@ def test_the_kernel_agent_loader_names_the_variables_it_set_and_not_their_values
     out = capsys.readouterr().out
 
     assert outcome["detail"]["vars_loaded"] == 2
-    assert f"loaded 2 kernel-agent var(s) from {env_file} (env wins): ANTHROPIC_API_KEY, GEAK_RUN_MODE" in out
-    assert _SECRET not in out
+    assert f"loaded 2 kernel-agent var(s) from {env_file} (env wins): ANTHROPIC_API_KEY, GEAK_CLAUDE_MODEL" in out
+    assert _SECRET not in out and "claude-sample" not in out
 
 
 def test_install_sh_names_the_dotenv_variables_it_loaded_once_and_not_their_values(tmp_path):
@@ -163,10 +165,15 @@ def test_install_sh_names_the_dotenv_variables_it_loaded_once_and_not_their_valu
         f"VLLM_LOGGING_LEVEL=DEBUG\nHF_TOKEN={_SECRET}\nANTHROPIC_BASE_URL=https://gateway.invalid\n"
         f"ANTHROPIC_API_KEY={_SECRET}-anthropic\nHF_HOME=/from/dotenv\nOPENAI_API_KEY=\nHF_TOKEN=again\n",
     )
-    # An interpreter that cannot import hyperloom stops the check right after preflight, before any network step.
+    # The credentials preflight asks llm_config under $PYTHON (runtime_env_llm_config), so that one query runs on this
+    # interpreter; every other call fails as an interpreter that cannot import hyperloom would, which stops the check
+    # right after preflight, before any network step.
     python = tmp_path / "bin" / "python"
     python.parent.mkdir()
-    python.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    python.write_text(
+        f'#!/bin/sh\ncase "$1:$2" in\n  -c:*llm_config*) exec {shlex.quote(sys.executable)} "$@" ;;\nesac\nexit 1\n',
+        encoding="utf-8",
+    )
     python.chmod(0o755)
     (tmp_path / "home").mkdir()
     (tmp_path / "tmp").mkdir()

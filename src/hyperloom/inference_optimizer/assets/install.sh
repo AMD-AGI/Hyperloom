@@ -458,9 +458,8 @@ acquire_install_lock() {
 # downgrades the die to a warn (introspection mode, no install runs).
 preflight_load_dotenv() {
   local elsewhere
-  # The top-level load already set every variable .env lends and logged their names. This one sets again only a
-  # variable left empty (an empty value in .env, which the shell loader treats as a gap), so it logs nothing: a line
-  # naming that alone would read as all .env lent.
+  # The top-level load already set every variable .env lends and logged their names. The loader keeps a variable
+  # that is set, even to an empty value, so this one finds nothing left to set and logs nothing.
   load_dotenv_no_clobber
   # A checkout another account can write keeps no credentials in .env: write_env_file put them in this container's
   # kernel-agent env file alone, so a re-install here takes them from there, as preflight does.

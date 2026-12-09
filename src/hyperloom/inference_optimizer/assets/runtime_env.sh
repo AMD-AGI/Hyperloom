@@ -595,7 +595,7 @@ runtime_env_dotenv_lent() {
 # _load_dotenv_fallback in cli/preflight_env.py.
 load_dotenv_no_clobber() {
   DOTENV_LOADED_COUNT=0
-  # shellcheck disable=SC2034 # read by install.sh preflight_load_dotenv
+  # shellcheck disable=SC2034 # read by install.sh after its top-level load
   DOTENV_LOADED_KEYS=""
   # shellcheck disable=SC2034 # read by install.sh preflight_load_dotenv
   DOTENV_SKIPPED_CREDENTIAL_COUNT=0
@@ -678,7 +678,7 @@ load_dotenv_no_clobber() {
     done < "$REPO_ROOT/.env"
   done
   DOTENV_LOADED_COUNT="$loaded"
-  # shellcheck disable=SC2034 # read by install.sh preflight_load_dotenv
+  # shellcheck disable=SC2034 # read by install.sh after its top-level load
   DOTENV_LOADED_KEYS="$loaded_keys"
   # shellcheck disable=SC2034 # read by install.sh preflight_load_dotenv
   DOTENV_SKIPPED_CREDENTIAL_COUNT="$skipped"
