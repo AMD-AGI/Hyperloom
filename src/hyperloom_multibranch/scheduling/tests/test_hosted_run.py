@@ -490,22 +490,6 @@ def test_a_hosted_run_with_no_account_and_a_real_layer_bubblewrap_measures_here_
     )
 
 
-@pytest.mark.parametrize("given", [True, False])
-def test_a_spec_that_carries_make_before_break_is_accepted_and_the_key_ignored_with_one_warning(
-    given: bool, caplog: pytest.LogCaptureFixture
-) -> None:
-    """A hosted session restarts by parsing its spec again, so a spec written for a build that read the key must
-    still start."""
-    plain = dataclasses.replace(_spec("hosted"), multibranch={"workload": "inferencex"})
-    spec = dataclasses.replace(plain, multibranch={"workload": "inferencex", "make_before_break": given})
-    with caplog.at_level(logging.WARNING):
-        argv = run_argv(spec, 1.0, 8)
-    assert argv == run_argv(plain, 1.0, 8)
-    assert [record.getMessage() for record in caplog.records] == [
-        "multibranch.make_before_break is ignored: a test's sandbox is closed when the test ends"
-    ]
-
-
 def test_the_operator_asks_for_the_conc_sweep_and_its_points_in_the_spec() -> None:
     section = {"workload": "inferencex", "conc_sweep": True, "conc_sweep_concs": [64, 4]}
     argv = run_argv(dataclasses.replace(_spec("hosted"), multibranch=section), 1.0, 8)
@@ -539,6 +523,13 @@ def test_an_agentx_spec_forwards_its_trace_window_objective_and_boot_budget() ->
     assert {"--agentx-duration-sec=7200", "--agentx-objective=total_token_throughput", "--boot-budget-sec=5400"} <= set(
         argv
     )
+
+
+def test_a_scriptable_spec_forwards_the_model_name_its_script_asks_for() -> None:
+    given = {"workload": "scriptable", "xdit_model_name": "black-forest-labs/FLUX.2-dev"}
+    spec = _spec("hosted", workload=AGENTX_WORKLOAD, multibranch=given)
+
+    assert "--xdit-model-name=black-forest-labs/FLUX.2-dev" in run_argv(spec, 1.0, 8)
 
 
 def test_a_spec_that_names_none_of_them_leaves_them_to_runs_defaults() -> None:

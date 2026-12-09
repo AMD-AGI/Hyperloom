@@ -9,15 +9,12 @@ directory and an InferenceX git repository the runner fetches the client commit 
 (``inference_suite.pins.INFERENCEX_CLIENT_COMMIT``); set ``HL_GPU_MODEL``, ``HL_GPU_INFERENCEX`` and ``HL_GPU_OUT`` (an
 empty directory), and optionally ``HL_GPU_CARDS`` (default ``6,7``). Anywhere else the module is skipped. Each session
 freezes the base launch a multibranch session of its workload would, so resolving it reads the launch sources.
-The profile test also needs a TraceLens checkout (``TRACELENS_ROOT``), the agent runtime credentials the TraceLens
-skill route runs on, and ``HL_GPU_CARDS`` to be exactly two cards. ``HL_GPU_OUT`` must be on a filesystem that accepts
-``:`` in file names.
+The profile test also needs ``HL_GPU_CARDS`` to be exactly two cards.
 """
 
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 import os
 import re
@@ -35,7 +32,6 @@ from hyperloom.measure.compile import (
     locate_installed_package,
 )
 from hyperloom.measure.hosted_spec import SpecContext
-from hyperloom.inference_optimizer.session import paths as session_paths
 from hyperloom.measure.points import default_canonical
 from hyperloom.measure.profile_traces import PROFILE_DIR
 from hyperloom.measure.spec import DEFAULT_MAX_TOTAL_BYTES
@@ -214,13 +210,13 @@ async def test_a_concurrency_sweep_is_one_server_and_one_round_per_level() -> No
         await toolbox.close()
 
 
-def _marker_patch(workdir: Path, marker: Path) -> tuple[bytes, str]:
-    """The patch that makes ``launch_server.py`` log its own path, and the text of the patched file."""
+def _marker_patch(workdir: Path, marker: Path) -> bytes:
+    """The patch that makes ``launch_server.py`` log its own path."""
     layout = COMPONENT_LAYOUTS["sglang"]
     original = (locate_installed_package(layout).path / TARGET).read_text()
     code = f"with open({str(marker)!r}, 'a', encoding='utf-8') as _hl_f:\n    _hl_f.write(__file__ + '\\n')\n"
     key = f"{layout.upstream_prefix}/{TARGET}"
-    return git_patch(workdir, {key: original}, {key: code + original}), code + original
+    return git_patch(workdir, {key: original}, {key: code + original})
 
 
 async def test_a_patched_recipe_goes_through_the_planner_and_is_measured_on_the_rebuilt_framework() -> None:
@@ -228,43 +224,32 @@ async def test_a_patched_recipe_goes_through_the_planner_and_is_measured_on_the_
     toolbox, blackboard, blobs = _toolbox(root, "kinds-patched")
     try:
         marker = root / "marker.txt"
-        diff, patched = _marker_patch(root / "patch-repo", marker)
+        diff = _marker_patch(root / "patch-repo", marker)
         patch = put_patch(blobs, "marker.patch", diff)
         delta = RecipeDelta(components=(ComponentChange("sglang", add_patches=(patch,)),))
         request_id, result, landed = await _submit(toolbox, blackboard, req(change=delta), root)
-        inventory = json.loads(next(landed.rglob("farm_inventory.json")).read_text())
         imported = set(marker.read_text().split())
         _probe(
             "patched",
             request_id=request_id,
             spec_fingerprint=result.spec_fingerprint,
             imported=sorted(imported),
-            inventory=inventory,
             throughput=[r.metrics.get("output_throughput") for r in result.rounds],
         )
         (farm_file,) = imported
         assert "/farm/site/sglang/" + TARGET in farm_file
-        # the sandbox, and with it the rebuilt file, is gone by now: the signed inventory carries the file's hash
         assert toolbox.backend.journal.latest(request_id).sandbox_id in farm_file
-        (root_entry,) = inventory["roots"].values()
-        assert root_entry["upserts"][TARGET] == hashlib.sha256(patched.encode()).hexdigest()
     finally:
         await toolbox.close()
 
 
 PROFILE_TRACE = "*.trace.json.gz"  # SGLang writes <ts>-TP-<r>-<DECODE|EXTEND>.trace.json.gz and a merged one
-TRACELENS_JOB_SEC = 1800
+TRACE_JOB_SEC = 1800
 MIN_TOTAL_SHARE = 50.0  # percent of the GPU time the (at most 50) kept ops must add up to
 
 
 def _tree_bytes(directory: Path) -> int:
     return sum(path.stat().st_size for path in directory.rglob("*") if path.is_file())
-
-
-def _require_tracelens() -> None:
-    """The analysis must run the real TraceLens: a missing checkout fails the test, it never skips it."""
-    root = session_paths.tracelens_root()
-    assert (root / ".git").exists(), f"no TraceLens git checkout at {root}: set TRACELENS_ROOT to one"
 
 
 class _Pointers:
@@ -292,11 +277,10 @@ def _assert_profile_landed(session: Path, result: TestResult) -> list[Path]:
     return traces
 
 
-async def test_a_profile_on_two_cards_is_analysed_by_the_real_tracelens_into_op_shares(
+async def test_a_profile_on_two_cards_is_digested_into_op_shares(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     assert len(CARDS) == 2, f"the profile test runs on exactly two cards, HL_GPU_CARDS is {CARDS}"
-    _require_tracelens()
     monkeypatch.setenv("TP", "2")
     root = _run_root("profile")
     toolbox, blackboard, _ = _toolbox(root, "kinds-profile", tp=2)
@@ -305,8 +289,8 @@ async def test_a_profile_on_two_cards_is_analysed_by_the_real_tracelens_into_op_
         request = req(kind=TestKind.PROFILE, purpose=Purpose.PROFILE, change=RecipeDelta())
         request_id, result, _ = await _submit(toolbox, blackboard, request, root)
         traces = _assert_profile_landed(root / "session", result)
-        job = await toolbox.submit_analysis(request.branch_id, "tracelens", {"framework": "sglang"}, request_id)
-        status = await asyncio.wait_for(toolbox._tools.wait(job), TRACELENS_JOB_SEC)  # type: ignore[union-attr]
+        job = await toolbox.submit_analysis(request.branch_id, "trace", {}, request_id)
+        status = await asyncio.wait_for(toolbox._tools.wait(job), TRACE_JOB_SEC)  # type: ignore[union-attr]
         (pointer,) = [p for p in pointers.seen if p.job_id == job]
         _probe(
             "profile",
@@ -317,8 +301,8 @@ async def test_a_profile_on_two_cards_is_analysed_by_the_real_tracelens_into_op_
             summary=pointer.summary,
             top_op_shares=sorted(pointer.op_shares.items(), key=lambda item: -item[1])[:5],
         )
-        assert DEGRADED_NOTICE not in pointer.summary, f"TraceLens report is degraded: {pointer.summary}"
-        assert pointer.op_shares, f"TraceLens left no op shares: {pointer.summary}"
+        assert DEGRADED_NOTICE not in pointer.summary, f"the digest is degraded: {pointer.summary}"
+        assert pointer.op_shares, f"the digest left no op shares: {pointer.summary}"
         assert pointer.commit_id == request.parent_commit and pointer.profile_request_id == request_id
         assert all(0.0 < share <= 100.0 for share in pointer.op_shares.values())
         # the complete per-op GPU time table, not the few optimisation tasks: the top ops cover most of the time

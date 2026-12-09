@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-from hyperloom_common.env import env_bool
 from hyperloom_common.timeutil import now_iso
 
 
@@ -17,9 +16,9 @@ class _RunSignalsMixin:
         self,
         value: str,
         *,
-        strict: bool | None = None,
+        strict: bool = False,
     ) -> str:
-        """Validated writer for :attr:`stop_reason` (Inv-8.3 closed vocab): values outside ``STOP_REASON_VOCAB`` map to ``\"unknown\"`` (lenient) or raise (``strict=True``, default env ``INFERENCE_OPTIMIZER_STRICT_STOP_REASON``). Returns value written."""
+        """Validated writer for :attr:`stop_reason` (Inv-8.3 closed vocab): values outside ``STOP_REASON_VOCAB`` map to ``\"unknown\"`` (lenient) or raise (``strict=True``). Returns value written."""
         from hyperloom.inference_optimizer.breakdown.stop_reasons import STOP_REASON_VOCAB, is_valid_stop_reason
 
         text = str(value or "").strip()
@@ -29,19 +28,12 @@ class _RunSignalsMixin:
             return ""
         if is_valid_stop_reason(text):
             return self._commit_stop_reason(text)
-        if strict is None:
-            strict = env_bool("INFERENCE_OPTIMIZER_STRICT_STOP_REASON")
         if strict:
             raise ValueError(f"stop_reason={text!r} not in STOP_REASON_VOCAB ({sorted(STOP_REASON_VOCAB)!r})")
         # Lenient: map to "unknown" and warn.
         import logging as _logging
 
-        _logging.getLogger(__name__).warning(
-            "stop_reason=%r not in STOP_REASON_VOCAB; mapped to 'unknown' "
-            ". Set "
-            "INFERENCE_OPTIMIZER_STRICT_STOP_REASON=1 to fail-fast.",
-            text,
-        )
+        _logging.getLogger(__name__).warning("stop_reason=%r not in STOP_REASON_VOCAB; mapped to 'unknown'", text)
         return self._commit_stop_reason("unknown")
 
     def _commit_stop_reason(self, reason: str) -> str:

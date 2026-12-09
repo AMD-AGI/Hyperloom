@@ -49,7 +49,7 @@ _STACK_FINGERPRINT_ENVS: dict[str, tuple[str, ...]] = {
 # state that is only ever written, never cleared, so on its own it cannot say
 # whether the tree it names still holds the framework. It stays in play through
 # preflight, which leads with it and probes it -- and that is the right answer
-# either way, because ``_derive_runtime_paths`` also puts that root at the head
+# either way, because ``derive_runtime_paths`` also puts that root at the head
 # of ``PATH`` and vLLM starts as a bare ``vllm serve``, so a root that still
 # holds a working vLLM *is* what serves. A root that no longer does fails the
 # probe and the scan moves on, where reading it directly would have recorded a
@@ -67,16 +67,8 @@ RESOLVED_FRAMEWORK_PYTHON_ENV: str = "HYPERLOOM_RESOLVED_FRAMEWORK_PYTHON"
 #: vLLM answer reports "unknown" for a vLLM this process can see.
 RESOLVED_FRAMEWORK_ENV: str = "HYPERLOOM_RESOLVED_FRAMEWORK"
 
-#: Runtime-arch overrides only. ``PYTORCH_ROCM_ARCH`` is deliberately absent:
-#: it names the archs a wheel is *compiled* for, not the installed device, and
-#: ``enablement/runtime/targeted_build.py`` sets it for exactly that purpose.
-_GFX_ENVS = ("HYPERLOOM_GFX_ARCH", "GFX_ARCH")
-_GRAPH_MODE_ENVS = ("HYPERLOOM_GRAPH_MODE", "GRAPH_MODE")
-_SERVER_ARGS_ENVS = ("HYPERLOOM_SERVER_ARGS", "SERVER_ARGS")
-_IMAGE_ENVS = ("HYPERLOOM_IMAGE", "CONTAINER_IMAGE", "IMAGE")
-_CODE_REV_ENVS = ("HYPERLOOM_CODE_REVISION", "HYPERLOOM_GIT_SHA")
+_IMAGE_ENVS = ("IMAGE",)
 
-_GFX_RE = re.compile(r"gfx\d+[a-z0-9]*", re.IGNORECASE)
 _CONTAINER_ID_RE = re.compile(r"[0-9a-f]{12,64}")
 _PID1_CGROUP = Path("/proc/1/cgroup")
 
@@ -101,20 +93,6 @@ def _arg_first(args: Any, *names: str) -> Any:
     return None
 
 
-def detect_gfx_arch(env: Mapping[str, str]) -> str | None:
-    """The gfx arch (e.g. ``gfx950``) to record: an operator override, else the session card's; ``None`` for neither."""
-    raw = _env_first(env, *_GFX_ENVS)
-    if raw:
-        m = _GFX_RE.search(raw)
-        return m.group(0).lower() if m else raw
-    return session_gfx(env) or None
-
-
-def detect_graph_mode(env: Mapping[str, str]) -> str | None:
-    """Return the graph-execution mode hint (``graph_capture``/``eager``/...)."""
-    return _env_first(env, *_GRAPH_MODE_ENVS)
-
-
 def _read_first_line(path: Path) -> str:
     """First non-empty stripped line of a file, or ``""`` when unreadable."""
     try:
@@ -129,11 +107,21 @@ def _read_first_line(path: Path) -> str:
     return ""
 
 
+def pinned_framework_version(env: Mapping[str, str], framework: str) -> str:
+    """The version pinned for ``framework``: ``FRAMEWORK_VERSION`` when it is the session's (``FRAMEWORK``), then its
+    own ``<FW>_VERSION``; ``""`` for no pin."""
+    name = framework.strip().lower()
+    session = (_env_first(env, "FRAMEWORK") or "").strip().lower()
+    names = ("FRAMEWORK_VERSION",) if name and session == name else ()
+    return _env_first(env, *names, *_STACK_FINGERPRINT_ENVS.get(name, ())) or ""
+
+
 def detect_stack_fingerprint(env: Mapping[str, str], *, probe: bool = True) -> dict[str, str]:
-    """Best-effort stack fingerprint: env -> rocm marker -> installed pkg."""
+    """Best-effort stack fingerprint: env -> rocm marker -> installed pkg. A framework's pin is
+    :func:`pinned_framework_version`, the one ``framework_version`` reads too."""
     out: dict[str, str] = {}
-    for component, env_vars in _STACK_FINGERPRINT_ENVS.items():
-        val = _env_first(env, *env_vars) or ""
+    for component in _STACK_FINGERPRINT_ENVS:
+        val = pinned_framework_version(env, component)
         if not val and probe and component == "rocm":
             for marker in ("/opt/rocm/.info/version", "/opt/rocm/.info/version-utils"):
                 v = _read_first_line(Path(marker))
@@ -190,9 +178,9 @@ def _interpreter_sys_path(python_exe: str) -> tuple[str, ...]:
 
 
 def framework_distribution_version(env: Mapping[str, str], framework: str) -> str:
-    """Installed version of ``framework`` in the interpreter preflight resolved to serve it, or ``""``."""
-    site_packages = _framework_site_packages(env, framework)
-    return _probe_pkg_version(framework, site_packages) if site_packages is not None else ""
+    """Installed version of ``framework`` in the interpreter that serves it: the venv preflight resolved, else this
+    process's own (preflight resolved this interpreter, or none); ``""`` when that interpreter has none."""
+    return _probe_pkg_version(framework, _framework_site_packages(env, framework))
 
 
 #: Kineto names its GPU backend in the trace's top-level metadata, which PyTorch writes ahead of ``traceEvents``, so
@@ -269,7 +257,7 @@ def detect_code_revision(env: Mapping[str, str], *, probe: bool = True) -> str:
                 return out.stdout.strip()
         except (FileNotFoundError, PermissionError, OSError, subprocess.TimeoutExpired):
             pass
-    return _env_first(env, *_CODE_REV_ENVS) or ""
+    return _env_first(env, "HYPERLOOM_CODE_REVISION") or ""
 
 
 def _cgroup_container_image() -> str | None:
@@ -300,11 +288,9 @@ def detect_image(env: Mapping[str, str], *, probe: bool = True) -> str | None:
     return _cgroup_container_image()
 
 
-def _server_args_list(args: Any, env: Mapping[str, str]) -> list[str]:
-    """Normalize server args (from args attr or env) into a list of tokens."""
+def _server_args_list(args: Any) -> list[str]:
+    """Normalize the server args attribute of ``args`` into a list of tokens."""
     raw = _arg_first(args, "server_args", "extra_server_args")
-    if raw is None:
-        raw = _env_first(env, *_SERVER_ARGS_ENVS)
     if raw is None:
         return []
     if isinstance(raw, (list, tuple)):
@@ -336,26 +322,24 @@ def build_provenance(
         model_name = Path(model_path).name
     model_name = str(model_name) if model_name else None
 
-    server_args = _server_args_list(args, env)
-    gpu_type = _arg_first(args, "gpu_type") or _env_first(env, "TARGET_GPU_TYPE", "GPU_TYPE")
+    server_args = _server_args_list(args)
+    gpu_type = _arg_first(args, "gpu_type") or _env_first(env, "GPU_TYPE")
 
     return {
         "provenance_version": PROVENANCE_VERSION,
         # model identity
         "model_name": model_name,
         "model_path": model_path,
-        "model_revision": _arg_first(args, "model_revision") or _env_first(env, "MODEL_REVISION"),
         # framework / stack
         "framework": (_arg_first(args, "framework") or _env_first(env, "FRAMEWORK")),
         "code_revision": detect_code_revision(env, probe=probe),
         "stack_fingerprint": detect_stack_fingerprint(env, probe=probe),
         "image": detect_image(env, probe=probe),
-        # hardware / parallelism / graph
+        # hardware / parallelism
         "gpu_type": gpu_type,
-        "gfx_arch": detect_gfx_arch(env),
+        "gfx_arch": session_gfx(env) or None,
         "tp": to_int(_arg_first(args, "tp") or _env_first(env, ENV_TP)),
         "ep": to_int(_arg_first(args, "ep") or _env_first(env, ENV_EP)),
-        "graph_mode": (_arg_first(args, "graph_mode") or detect_graph_mode(env)),
         # dtype / workload
         "dtype": (_arg_first(args, "precision", "dtype") or _env_first(env, "PRECISION")),
         "concurrency": to_int(_arg_first(args, "conc", "concurrency") or _env_first(env, ENV_CONC, "CONCURRENCY")),
@@ -374,10 +358,9 @@ __all__ = [
     "RESOLVED_FRAMEWORK_PYTHON_ENV",
     "build_provenance",
     "server_args_hash",
-    "detect_gfx_arch",
-    "detect_graph_mode",
     "detect_stack_fingerprint",
     "framework_distribution_version",
+    "pinned_framework_version",
     "detect_code_revision",
     "detect_image",
 ]

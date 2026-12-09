@@ -59,21 +59,6 @@ def test_prompt_names_the_active_framework():
     assert "custom" in _focus_text("custom")
 
 
-# reference document
-
-
-def _reference_path() -> Path:
-    """Return the bundled rewrite-pattern reference path."""
-    from hyperloom.inference_optimizer.session.paths import asset_root
-
-    return asset_root() / "references" / "framework_rewrite_patterns.md"
-
-
-def test_reference_document_is_bundled():
-    """The long-form taxonomy ships so a specialist can read past the summary."""
-    assert _reference_path().is_file()
-
-
 # phase routing
 
 

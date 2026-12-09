@@ -18,7 +18,6 @@ from hyperloom_common.bwrap import SYSTEM_ROOTS, BwrapPolicyError, BwrapProbe, S
 
 from hyperloom.common import confinement
 from hyperloom.common.confinement import (
-    PRIVATE_PATHS,
     Confinement,
     PrivatePaths,
     credential_paths,
@@ -251,10 +250,6 @@ def test_this_processs_own_credential_locations_are_masked_whatever_the_child_is
     assert policy.masked == ()
     assert str(tools / "bin") in policy.read_only, "what is beside the login is bound entry by entry"
     assert not any(kube.is_relative_to(path) for path in map(Path, policy.read_only)), "the login is not bound"
-
-
-def test_the_process_registry_starts_empty():
-    assert isinstance(PRIVATE_PATHS, PrivatePaths)
 
 
 # ---- the toolchain ----

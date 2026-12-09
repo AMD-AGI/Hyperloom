@@ -1,24 +1,18 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The per-op shares of a TraceLens analysis, for the ``tracelens`` tool.
+"""The per-op shares of a trace digest, for the ``trace`` tool.
 
-The shares come from the table the report names (``kernel_shares_path``: the kernels of a graded wave, the decode and
-prefill windows weighted by the time each takes, :mod:`~.phase_mix`), not from TraceLens' ``ops_summary.csv``: TraceLens'
-per-op durations are wrong on a decode window after a graph replay. Nor is it the ``analysis.json`` task list, which holds
-only the few optimisation tasks the report recommends (a few percent of the time) and would hide GEMM and attention from
-the Amdahl ceiling. A tool that produced no table, or whose request does not name the commit the profile ran on, reports
-no shares: they are never guessed. The kernel table does not rest on TraceLens' op decomposition, so a report TraceLens
-marked degraded (its deterministic fallback, or a poor trace) still gives its kernel shares, and the summary says the op
-decomposition is degraded: for a model that spends most of its time in graph replays, kernel names and their share of
-the time are the best ranking there is. No shares come from a table the report itself found hollow
+The shares come from the table the digest names (``kernel_shares_path``: the kernels of a graded wave, the decode and
+prefill steps weighted by the time each takes, :mod:`hyperloom.orchestrator.trace_analysis.hl_trace.phase_mix`), read from the
+trace's own GPU events. A digest that wrote no table, or whose request does not name the commit the profile ran on,
+reports no shares: they are never guessed, and none come from a table the digest itself found hollow
 (``window_degraded_reason``).
 """
 
 from __future__ import annotations
 
 import csv
-import json
 import logging
 import math
 from collections.abc import Mapping
@@ -26,66 +20,32 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from hyperloom.orchestrator.trace_analysis.hl_trace.phase_mix import (
+    EXCLUDED_CLAIMED_KEY,
+    EXCLUDED_EVENTS_KEY,
+    KERNEL_SHARES_KEY,
+    NAME_COLUMN,
+    OWN_DEGRADED_KEY,
+    PHASE_NOTE_KEY,
+    SHARE_COLUMN,
+)
 from hyperloom_multibranch.contracts.blackboard.records import MAX_OP_SHARES
 from hyperloom_multibranch.toolbox.tools.base import ToolOutput, ToolRequest
 
 log = logging.getLogger(__name__)
 
-ANALYSIS_JSON = "analysis.json"
-OPS_SUMMARY = "perf_report_csvs/ops_summary.csv"
-NAME_COLUMN, SHARE_COLUMN = "name", "Percentage (%)"
 COMMIT_PARAM = "commit_id"
 PROFILE_REQUEST_PARAM = "profile_request_id"
-_REPORT_KEYS = ("trace_report_path", "analysis_md_path")
-#: The reason the report route gives when its own check, not TraceLens', found the report hollow.
-OWN_DEGRADED_KEY = "window_degraded_reason"
-#: The report route's table of the window's kernels and their shares; empty when the window gives none.
-KERNEL_SHARES_KEY = "kernel_shares_path"
 #: A second tracer's table of the profile's GPU time by module and step kind, beside the profile; absent when none
 #: traced it (``hyperloom.measure.second_tracer``). The op shares never come from it.
 MODULE_SHARES_KEY = "module_shares_path"
-#: How many GPU events of the window the report route left out of its kernel shares, and the time they claim.
-EXCLUDED_EVENTS_KEY, EXCLUDED_CLAIMED_KEY = "excluded_events", "excluded_claimed_ms"
-#: What the report route says of a graded mix in which one window stands for the wave alone (``phase_mix``).
-PHASE_NOTE_KEY = "phase_note"
-DEGRADED_MODE = "deterministic-fallback"
-POOR_QUALITY = "poor"
-DEGRADED_NOTICE = "TraceLens report is degraded, so no op shares were taken from it"
-KERNEL_SHARES_NOTICE = "TraceLens op decomposition is degraded, so the shares are kernel shares from the report route"
-
-
-def _report_dir(result: Mapping[str, Any]) -> Path | None:
-    for key in _REPORT_KEYS:
-        text = str(result.get(key) or "").strip()
-        if text:
-            return Path(text).parent
-    return None
+DEGRADED_NOTICE = "the trace digest gives no op shares"
 
 
 def degraded_reason(result: Mapping[str, Any]) -> str:
     """Why the shares of the analysis ``result`` cannot be taken: the report's own finding about its kernel table; empty
     if they can."""
     return str(result.get(OWN_DEGRADED_KEY) or "").strip()
-
-
-def _tracelens_reason(result: Mapping[str, Any]) -> str:
-    """The degraded reason of the ``report_info`` in the ``analysis.json`` beside the report; empty when it is not (or unreadable)."""
-    directory = _report_dir(result)
-    if directory is None:
-        return ""
-    try:
-        report = json.loads((directory / ANALYSIS_JSON).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return ""
-    info = report.get("report_info") if isinstance(report, dict) else None
-    if not isinstance(info, dict):
-        return ""
-    mode, quality = str(info.get("mode") or ""), str(info.get("trace_quality") or "")
-    if mode != DEGRADED_MODE and quality != POOR_QUALITY:
-        return ""
-    warnings = info.get("warnings")
-    detail = " ".join(str(w) for w in warnings) if isinstance(warnings, list) else ""
-    return " ".join(f"mode={mode or '?'} trace_quality={quality or '?'}: {detail}".split())
 
 
 def _table_rows(path: Path) -> list[dict[str, str]]:
@@ -135,11 +95,7 @@ def with_op_shares(output: ToolOutput, request: ToolRequest) -> ToolOutput:
         reason = degraded_reason(output.result) if commit and output.ok else ""
         return replace(output, summary=f"{output.summary} | {DEGRADED_NOTICE} ({reason})") if reason else output
     profile = str(request.params.get(PROFILE_REQUEST_PARAM) or "").strip()
-    summary = _with_notes(output)
-    decomposition = _tracelens_reason(output.result)
-    if decomposition:
-        summary = f"{summary} | {KERNEL_SHARES_NOTICE} ({decomposition})"
-    return replace(output, summary=summary, commit_id=commit, profile_request_id=profile, op_shares=shares)
+    return replace(output, summary=_with_notes(output), commit_id=commit, profile_request_id=profile, op_shares=shares)
 
 
 def _with_notes(output: ToolOutput) -> str:

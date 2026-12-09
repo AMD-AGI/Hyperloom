@@ -1,5 +1,5 @@
 # Profile benchmark point for $FRAMEWORK=atom: baseline_atom.yaml with the torch profiler on, so the round
-# writes a torch_trace dir TraceLens and the kernel agent read. `benchmark.model` is a placeholder: the
+# writes a torch_trace dir the trace analysis and the kernel agent read. `benchmark.model` is a placeholder: the
 # executor replaces it with --model / $MODEL_PATH.
 #
 # ATOM profiler wiring (IR-8):
@@ -7,8 +7,9 @@
 #     /stop_profile; atom writes *.pt.trace.json.gz under <torch_profiler_dir>/rank_<N>/.
 #   - ATOM cannot bound the capture by step count (no --profiler-config.* or start_step/num_steps body),
 #     so _workload_envs sets NUM_PROMPTS=CONC on a profile round; extra prompts only grow the trace.
-#   - --mark-trace, ATOM_ENABLE_DETAILED_ANNOTATION=1 and ATOM_PROFILER_MORE=1 are added at materialize
-#     time only when a probe of the installed atom reports them: an older argparse rejects --mark-trace.
+#   - _profile_setup adds ATOM_ENABLE_DETAILED_ANNOTATION=1 (step and layer annotations) and ATOM_PROFILER_MORE=1
+#     (shapes and stacks). Not --mark-trace: on gfx942 it faults the first warmup forward of a dense FP8 model, so
+#     graph replays are labelled by kernel name only.
 
 benchmark:
   framework: atom

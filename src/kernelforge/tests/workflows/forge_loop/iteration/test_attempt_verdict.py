@@ -130,7 +130,7 @@ def _git_workspace(path: Path) -> Path:
 
 
 def _canonical_workspace(tmp_path, command: str) -> Path:
-    # A task config shaped the way the arena's evaluator reads one. Only the
+    # A task config shaped the way the acceptance suite reads one. Only the
     # assembly backend asks the engine to run it; for every other backend its
     # presence must not move a verdict the driver has already reached.
     tmp_path.joinpath("config.yaml").write_text(
@@ -310,7 +310,7 @@ def test_agent_error_is_reduced_and_persisted(tmp_path, monkeypatch):
     history = (workspace / "forge_experiments" / "optimization_history.md").read_text()
     assert "Iteration 1 — AGENT_ERROR" in history
     assert loop.archive.load_index() == []
-    assert loop.tracker.get(loop.experiment.experiment_id).iterations == []
+    assert loop.tracker.get(loop.experiment.experiment_id).iteration_count == 0
 
 
 def test_agent_error_with_diff_is_handed_to_outer_validation(tmp_path, monkeypatch):
@@ -430,7 +430,7 @@ def test_no_change_attempt_is_reduced_and_persisted(tmp_path, monkeypatch):
     assert lesson.strip().startswith("SCOPE: measured on ")
     assert "OUTCOME: NO_CHANGES" in lesson
     assert loop.archive.load_index() == []
-    assert loop.tracker.get(loop.experiment.experiment_id).iterations == []
+    assert loop.tracker.get(loop.experiment.experiment_id).iteration_count == 0
 
 
 def test_decision_label_matches_every_outcome():

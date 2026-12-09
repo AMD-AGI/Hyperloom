@@ -15,12 +15,13 @@ from typing import Any
 log = logging.getLogger(__name__)
 
 RECOVER_HELP = (
-    "Rebuild + push the session_breakdown for a session that exited abnormally (crash / SIGKILL) so its breakdown "
-    "lands on Langfuse; or, with --confirm-scope-gone / --confirm-stopped, record the cleanup confirmation a refused "
-    "--resume-from asks for."
+    "Rebuild the session_breakdown and artifact package for a session that exited abnormally (crash / SIGKILL) "
+    "from its local session state; or, with --confirm-scope-gone / --confirm-stopped, record the cleanup "
+    "confirmation a refused --resume-from asks for."
 )
 RECOVER_DESCRIPTION = (
-    "Without a confirmation option, rebuild and push the session_breakdown of a session that exited abnormally. "
+    "Without a confirmation option, rebuild the session_breakdown and artifact package of a session that exited "
+    "abnormally. "
     "With --confirm-scope-gone OWNER_SCOPE (an execution environment that no longer exists) or --confirm-stopped "
     "TASK_ID (one blocked task that names no owner scope), plus --confirmation-reason, instead record the cleanup "
     "confirmation a refused --resume-from asks for; nothing is rebuilt. Exit codes: 0 success, 1 breakdown rebuild "
@@ -68,7 +69,7 @@ def add_recover_subparser(sub: argparse._SubParsersAction, common: argparse.Argu
     rec.add_argument(
         "--force",
         action="store_true",
-        help="Re-run even when the session already looks complete (close_sequence_done / breakdown already recorded).",
+        help="Re-run even when the session already looks complete (close_sequence_done and breakdown written).",
     )
     add_cleanup_confirmation_arguments(rec)
 
@@ -89,19 +90,10 @@ def _session_recovery_status(session_dir: Path) -> dict[str, Any]:
 
     breakdown_exists = (session_dir / BREAKDOWN_FILENAME).exists()
 
-    from ..trace.langfuse_emitter import read_receipt
-
-    receipt = read_receipt(session_dir) or {}
-    counts = receipt.get("counts") or {}
-    breakdown_recorded = bool(counts.get("breakdown_recorded"))
-    counts_final = bool(receipt.get("counts_final"))
-
     return {
         "close_done": close_done,
         "breakdown_exists": breakdown_exists,
-        "breakdown_recorded": breakdown_recorded,
-        "counts_final": counts_final,
-        "looks_complete": close_done and breakdown_recorded and breakdown_exists,
+        "looks_complete": close_done and breakdown_exists,
     }
 
 
@@ -170,12 +162,10 @@ def _run_recover_session(args: argparse.Namespace) -> int:
     print(
         f"recover           : {session_dir}\n"
         f"  close_sequence_done={status['close_done']} "
-        f"breakdown_exists={status['breakdown_exists']} "
-        f"breakdown_recorded={status['breakdown_recorded']} "
-        f"counts_final={status['counts_final']}"
+        f"breakdown_exists={status['breakdown_exists']}"
     )
     if status["looks_complete"] and not args.force:
-        print("  -> already complete (breakdown built and recorded to Langfuse); pass --force to rebuild anyway.")
+        print("  -> already complete (close sequence done and breakdown built); pass --force to rebuild anyway.")
         return 0
 
     # 1) Rebuild/merge the breakdown from whatever fragments survived the crash.
@@ -187,30 +177,5 @@ def _run_recover_session(args: argparse.Namespace) -> int:
     except Exception:
         log.exception("recover: breakdown rebuild failed")
         return 1
-
-    # 2) Reconcile + flush Langfuse, splice the final receipt, attach the SBD.
-    try:
-        from ..breakdown import patch_breakdown_langfuse
-        from ..trace.langfuse_emitter import (
-            flush_session,
-            record_session_breakdown,
-        )
-
-        flush_session(session_dir)
-        patch_breakdown_langfuse(session_dir)
-        record_session_breakdown(session_dir)
-        print("  langfuse          : flushed + breakdown attached")
-    except (OSError, ValueError):
-        log.exception("recover: langfuse push failed (non-fatal)")
-
-    # 3) Re-package the artifact bundle so it carries the recovered SBD.
-    try:
-        from ..breakdown import package_session_artifacts
-
-        pkg_path = package_session_artifacts(session_dir)
-        if pkg_path is not None:
-            print(f"  artifact package  : {pkg_path}")
-    except (OSError, ValueError):
-        log.exception("recover: artifact package failed (non-fatal)")
 
     return 0

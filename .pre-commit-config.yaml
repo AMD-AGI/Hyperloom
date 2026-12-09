@@ -122,14 +122,3 @@ repos:
         additional_dependencies: ["import-linter==2.15"]
         pass_filenames: false
         files: ^(src/.*\.py|\.importlinter)$
-
-  # Enable once the mypy backlog is manageable (config in pyproject.toml):
-  # - repo: local
-  #   hooks:
-  #     - id: mypy
-  #       name: mypy (src/hyperloom)
-  #       entry: mypy src/hyperloom
-  #       language: system
-  #       types: [python]
-  #       pass_filenames: false
-  #       require_serial: true

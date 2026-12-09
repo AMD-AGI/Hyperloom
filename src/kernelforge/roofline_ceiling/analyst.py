@@ -188,7 +188,7 @@ def _writable_only_within(directories: Sequence[str]) -> AgentHooks:
     """
     roots = [Path(directory).resolve() for directory in directories if str(directory).strip()]
 
-    async def _bound_writes(input_data: dict, tool_use_id: Any, context: Any) -> dict:
+    async def _bound_writes(input_data: dict, _tool_use_id: Any, context: Any) -> dict:
         if str(input_data.get("tool_name") or "") not in _WRITE_TOOLS:
             return {}
         target = str((input_data.get("tool_input") or {}).get("file_path") or "").strip()

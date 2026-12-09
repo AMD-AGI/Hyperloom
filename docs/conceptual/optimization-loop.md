@@ -105,25 +105,16 @@ transition itself.
 
 PRELUDE establishes the session baseline:
 
-1. `target_analysis` writes the reference summary and source-backed
-   `competitor_target.json`. With no external GPU configured, it writes a
-   no-target marker and clears the competitor target. Advisory and final-report
-   comparisons read the same target file; missing targets remain unavailable.
-   AgentX uses accepted `current_best` metrics, normalized by `state.tp` and
-   matched at `state.conc`, without rereading benchmark artifacts.
-   `--no-target-advisory` disables prompt hints, not the final comparison.
-   External references never change Objective, scoring, or KEEP/REVERT.
-2. `baseline` measures the starting throughput and records the benchmark
+1. `baseline` measures the starting throughput and records the benchmark
    invocation needed to reproduce it.
-3. `roofline` or `profile` captures the first performance analysis.
+2. `roofline` or `profile` captures the first performance analysis.
    `roofline` is the preferred composite path when enabled; it wraps
-   profiling, trace analysis, and `analysis.md` snapshot publication.
+   profiling, trace analysis, and snapshot publication.
 
-The `roofline` executor makes no LLM call of its own. It runs the profile and
-the TraceLens analysis, and stores TraceLens's report (`analysis.md`, or
-`analysis.json` when the session analyses traces without an LLM) verbatim with
-the snapshot. Orchestration's prompt carries a digest of the snapshot
-(`profiler_digest`) and names the report's file on its `analysis_md=` line.
+The `roofline` executor makes no LLM call. It runs the profile and the trace
+digest, and records the digest's `digest.md` with the snapshot. Orchestration's
+prompt carries a summary of the snapshot (`profiler_digest`) and names
+`digest.md` on its `analysis_md=` line.
 
 `model_class` is supplied by the launcher or derived once from model
 metadata at boot. There is no separate live `classify` action.
@@ -131,10 +122,10 @@ metadata at boot. There is no separate live `classify` action.
 ## ENABLEMENT
 
 ENABLEMENT is entered when a baseline fails and enablement is admitted
-(`--enablement` is not `off` and the run is not multi-node). It is skipped
-entirely on runs where the baseline boots on the first attempt. A baseline the
-harness refused to launch because the host lacked the idle GPUs it needs never
-enters it: no server started, so the run stops on the first refusal with
+(`--enablement` is not `off`). It is skipped entirely on runs where the
+baseline boots on the first attempt. A baseline the harness refused to launch
+because the host lacked the idle GPUs it needs never enters it: no server
+started, so the run stops on the first refusal with
 `stop_reason='host_gpus_unavailable'`.
 
 Admission is controlled by `--enablement {off,launch,eval,all}`,
@@ -149,7 +140,7 @@ revalidation window is closed, and all in-flight enablement work is drained.
 It exits terminally on `server_argv_invalid`, `environment_fault`, or
 `enablement_attempts_exhausted` (eight consecutive failed rounds).
 
-Only the enablement lane authors rounds here; the LLM proposes `target_analysis`.
+Only the enablement lane authors rounds here; the LLM proposes no action.
 A round that reaches its executor after the lane stopped taking rounds is skipped.
 
 A KEEP or an advance ends the held round whoever authored it, since the wall
@@ -307,8 +298,7 @@ launch; `--gpu-power-cap-w`, `--gpu-perf-level` and `--gpu-sclk-max-mhz` then
 assert them, the way `--compute-partition-mode` asserts a partition mode: the
 session refuses to start (and to resume) if a card it uses is at a different
 value. The observed cap, perf level and sclk limit are recorded in the platform
-fingerprint whether or not they are asserted. None can be checked on a
-multi-node session, so asserting one there refuses. The sclk limit is read from
+fingerprint whether or not they are asserted. The sclk limit is read from
 `amd-smi metric --clock`, where a limit set with `-L` shows; it is a ceiling,
 not a locked clock, so under load a card may run below it. The limit is only
 ever asserted: `--apply-gpu-power-settings` sets the cap and perf level, not the
@@ -338,8 +328,7 @@ card, as everywhere else, even if its tensor parallelism uses fewer.
 `--allow-shared-npm-node` measures anyway and records the cards left out as a
 list of amd-smi indices under `shared_npm_node` (`null` when the mask's cards
 cannot be named). Like `--apply-gpu-power-settings`, the permission is not kept:
-pass it again on resume. A node with NPM disabled, or without it, and a
-multi-node session are not checked.
+pass it again on resume. A node with NPM disabled, or without it, is not checked.
 
 ### Applying the power settings (opt-in)
 
@@ -367,7 +356,6 @@ refuses, with nothing left changed:
   change the sibling partitions, which other sessions may use;
 - when the declared cap is not a whole number of watts, which `amd-smi set`
   does not take;
-- on multi-node;
 - on a masked card `amd-smi` does not report, or whose current value cannot be
   read, since nothing could restore it;
 - on a card that already holds more than 2 GB of VRAM before the session
@@ -450,8 +438,7 @@ The session refuses to start (exit 2) if a listed GPU is not one it can use
 (its visible-device mask, or every card `amd-smi` reports when there is no
 mask), or if the per-GPU limits add up to more than `--max-power-w`. Either
 budget is refused, at launch and on resume, when no round could be measured: on
-a multi-node session (the sampler reads only its own host's cards), on a
-scriptable framework (`xdit`, `custom`: the sampler follows a server's measured
+a scriptable framework (`xdit`, `custom`: the sampler follows a server's measured
 phase, and a scriptable round runs no server), with
 `HYPERLOOM_GPU_POWER_SAMPLING=0`, or without `amd-smi` on `PATH`. Resuming with
 different values is refused.
@@ -582,19 +569,7 @@ queued, running, or has already benchmarked the deliverable is refused as a
 duplicate, and one naming a specialist that has not ended with a result, or
 that left nothing to integrate, is denied.
 
-With a [PrimaTune](../reference/primatune-predictor.md) endpoint configured,
-the phase also asks that predictor for a launch recipe once per decision point:
-the macro cycle, the stack depth, and the number of profiles taken. At entry it
-asks after the phase's own first dispatch and, in `active` mode, waits up to
-five minutes for the answer before Orchestration's first turn, so the first
-grid can carry it. Every tick then files an answer that has arrived and asks
-again once a KEEP or a new profile has moved the decision point. The answer
-joins the untested-proposal queue ahead of the specialists' rows and counts as
-the phase's work; a source change it proposes is offered as a mandate a patch
-specialist takes by id. `shadow` asks and only logs; without an endpoint, or in
-`off`, nothing is asked and nothing waits.
-
-Executable proposals from specialists and the predictor wait in the macro
+Executable proposals from specialists wait in the macro
 cycle's untested-proposal queue. Whenever no explore task is queued or running,
 the Coordinator benches the head of that queue, four proposals per grid. A
 proposal an automatic grid carried to its end without a verdict leaves the queue

@@ -31,7 +31,8 @@ from functools import partial
 from pathlib import Path
 from typing import Any, TypeVar
 
-from hyperloom.common.env_safety import GPU_MASK_ENV_NAMES, is_secret_shaped_env_name, scrub_benchmark_process_env
+from hyperloom.common.env_safety import GPU_MASK_ENV_NAMES
+from hyperloom_common.child_env import without_credentials
 from hyperloom.common.outside_facts import ROCR_VISIBLE_DEVICES_ENV, kernel_knobs
 from hyperloom.common.outside_facts.kernel_knob import KnobSpecError
 from hyperloom.measure.runner.native.backend_ops import check_cases, time_cases
@@ -70,7 +71,7 @@ _COPIES_PARAM = "copies"
 _PARAMS = frozenset({_KNOB_PARAM, _AXES_PARAM, _VALUES_PARAM, _SHAPES_PARAM, _ROUNDS_PARAM, _COPIES_PARAM})
 _DEFAULT_ROUNDS = 5
 _CARDS = 1
-#: The holder prefix of a tool job's lease, as ``roofline``'s.
+#: The holder prefix of a tool job's lease.
 _HOLDER_PREFIX = "tool:"
 _PARALLEL_BUILDS = 2
 _RUN_TIMEOUT_SEC = 300
@@ -126,14 +127,11 @@ def _unless_cancelled(scope: CancelScope | None, step: Callable[..., _T], *args:
 
 
 def _card_env(cards: Sequence[int]) -> dict[str, str]:
-    """This process's environment without credentials, hooks or a mask of the visible cards, masked to ``cards``."""
-    env = {
-        name: value
-        for name, value in os.environ.items()
-        if name not in GPU_MASK_ENV_NAMES and not is_secret_shaped_env_name(name)
-    }
+    """This process's environment as a measured child gets it (:func:`~hyperloom_common.child_env.without_credentials`),
+    masked to ``cards`` alone."""
+    env = without_credentials({name: value for name, value in os.environ.items() if name not in GPU_MASK_ENV_NAMES})
     env[ROCR_VISIBLE_DEVICES_ENV] = ",".join(map(str, cards))
-    return scrub_benchmark_process_env(env)
+    return env
 
 
 class KnobTuneTool:

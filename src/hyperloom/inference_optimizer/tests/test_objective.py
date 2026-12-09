@@ -29,8 +29,6 @@ from hyperloom.orchestrator.state.objective import (
 )
 from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom.inference_optimizer.session.paths import make_session_dir
-from hyperloom.inference_optimizer.session.session_paths import target_baseline_json
-
 from .conftest import make_coordinator
 
 
@@ -290,24 +288,8 @@ def test_closing_grace_default_scales_with_max_hours():
     assert effective_closing_grace_sec(120.0, 0.0) == 0.0
 
 
-def _write_marker_target_baseline(session_dir: Path) -> None:
-    path = target_baseline_json(session_dir)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(
-            {
-                "status": "no_target",
-                "reason": "no_target_gpu_configured",
-                "row_count": 0,
-            }
-        ),
-        encoding="utf-8",
-    )
-
-
 @pytest.mark.asyncio
 async def test_run_closing_phase_writes_report_on_time_exhausted(session_dir):
-    _write_marker_target_baseline(session_dir)
     c = make_coordinator(session_dir)
     c.sub.register_executor("report", report_executor)
     c.shared_state.baseline_tput = 100.0
@@ -329,8 +311,6 @@ async def test_run_closing_phase_writes_report_on_time_exhausted(session_dir):
 
 @pytest.mark.asyncio
 async def test_run_closing_phase_skips_reactor(session_dir):
-    _write_marker_target_baseline(session_dir)
-
     class _SpyBackend(MockBackend):
         def __init__(self, *args, **kwargs):
             super().__init__(*args, **kwargs)

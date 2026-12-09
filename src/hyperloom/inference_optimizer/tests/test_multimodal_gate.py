@@ -273,9 +273,8 @@ def test_preflight_allows_missing_config(tmp_path, monkeypatch):
 
 
 # 3. stop_reason vocabulary registration
-def test_preflight_persists_stop_reason_under_strict_env(tmp_path, monkeypatch):
-    """Under strict mode the preflight must still persist the stop_reason."""
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_STRICT_STOP_REASON", "1")
+def test_preflight_persists_the_canonical_stop_reason(tmp_path, monkeypatch):
+    """The preflight persists the registered stop_reason, not ``unknown``."""
     model = tmp_path / "gemma3strict"
     _write_config(
         model,
@@ -450,7 +449,7 @@ def test_report_renders_degraded_mode_section():
             "detail": "DEGRADED MODE: ...",
         }
     ]
-    summary = report._build_summary_dict(state, {}, [], external_baseline=None)
+    summary = report._build_summary_dict(state, {}, [])
     assert summary["degraded_mode"] is True
     assert len(summary["model_warnings"]) == 1
 
@@ -465,7 +464,7 @@ def test_report_no_degraded_section_when_clean():
     from hyperloom.orchestrator.state.shared_state import SharedState
 
     state = SharedState(session_id="s", model_name="llama", model_path="/m/llama")
-    summary = report._build_summary_dict(state, {}, [], external_baseline=None)
+    summary = report._build_summary_dict(state, {}, [])
     assert summary["degraded_mode"] is False
     md = report._format_md(summary)
     assert "## Degraded mode" not in md

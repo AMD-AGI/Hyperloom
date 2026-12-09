@@ -26,6 +26,8 @@ import subprocess  # nosec B404 - local interpreter probe, argv-only, no shell.
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping, Sequence
+from hyperloom.inference_optimizer.framework_registry import session_framework
+from hyperloom_common.child_env import without_credentials
 
 log = logging.getLogger(__name__)
 
@@ -184,10 +186,11 @@ def probe_environment_closure(
 
 
 def _keep_probe_env(override: Mapping[str, Any] | None) -> dict[str, str]:
-    """Return the inherited environment with the graded override applied."""
+    """Return the inherited environment as a measured server gets it
+    (:func:`~hyperloom_common.child_env.without_credentials`), with the graded override applied."""
     from hyperloom.inference_optimizer.runtime_environment import apply_runtime_override
 
-    env = dict(os.environ)
+    env = without_credentials(os.environ)
     if override:
         apply_runtime_override(env, dict(override))
     return env
@@ -207,9 +210,7 @@ def graded_framework(params: Mapping[str, Any], materialized_config: str) -> str
         declared = config_point(materialized_config).framework.strip().lower()
         if declared:
             return declared
-    from hyperloom.inference_optimizer.framework_registry import DEFAULT_FRAMEWORK
-
-    return str(params.get("framework") or os.environ.get("FRAMEWORK") or DEFAULT_FRAMEWORK).strip().lower()
+    return str(params.get("framework") or session_framework()).strip().lower()
 
 
 def graded_launch_env(override: Mapping[str, Any] | None, materialized_config: str) -> dict[str, str]:

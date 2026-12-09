@@ -4,7 +4,7 @@
 """The runner's card watch in a container shown only some GPUs (a one-GPU pod, whose other GPUs' topology nodes read
 ``permission denied``). A view that still reads its own card's node is watched as any pod is: the server counts,
 a foreign holder is caught. A view refused the list for its cards is ``unobservable``, never ``clean``; enforcing, it is
-refused before the test starts unless the one switch, ``REFUSE_UNOBSERVABLE``, says to keep it with a note."""
+refused before the test starts, and observing, it is kept with a note."""
 
 from __future__ import annotations
 
@@ -14,13 +14,12 @@ from pathlib import Path
 import pytest
 
 from hyperloom.contracts.measurement import CARD_CLEAN, CARD_FOREIGN, CARD_UNOBSERVABLE
-from hyperloom.measure.failures import CARDS_UNOBSERVABLE, Disposition, classify_test_failure
-from hyperloom.measure.manifest import ResultManifest
-from hyperloom.measure.runner import card_watch
+from hyperloom.measure.failures import CARDS_UNOBSERVABLE
 from hyperloom.measure.runner import run as runner
 from hyperloom.measure.runner.card_watch import AFTER_TEST, BEFORE_TEST, DURING_TEST, CardWatch
 from hyperloom.measure.runner.service import RunnerFailure
 from hyperloom.measure.runner.tests.test_run import _Backend, _go, _ok, _sheet, _status, env, key  # noqa: F401 - fixtures
+from hyperloom.measure.runner.tests.test_run_cards import ok_backend  # noqa: F401 - a fixture
 from hyperloom.sandbox import card_occupancy
 from hyperloom.sandbox.card_occupancy import CARD_GUARD_ENV, METHOD_CENSUS_FDINFO, CardGuard, OwnProcesses
 from hyperloom.sandbox.card_occupancy import read_holders as read_the_machine
@@ -59,12 +58,6 @@ def blind(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> KernelTree:
 
 def _watch(guard: CardGuard, procfs: Path) -> CardWatch:
     return CardWatch((0,), OwnProcesses(frozenset({100}), procfs=procfs), guard)
-
-
-@pytest.fixture
-def keep_unobservable(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The switch turned off: an enforcing guard keeps an unobservable result."""
-    monkeypatch.setattr(card_watch, "REFUSE_UNOBSERVABLE", False)
 
 
 def _server(pod: KernelTree) -> None:
@@ -124,23 +117,6 @@ def test_a_view_refused_every_gpu_node_is_unobservable_never_clean_and_an_enforc
     assert str(refused.value).startswith("the test's cards cannot be looked at: every one of the 8 GPU nodes")
 
 
-def test_the_switch_refuses_by_default_and_turned_off_keeps_the_result_unobservable_with_a_note(
-    blind: KernelTree, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    assert card_watch.REFUSE_UNOBSERVABLE is True
-    monkeypatch.setattr(card_watch, "REFUSE_UNOBSERVABLE", False)
-    kept = _watch(CardGuard.ENFORCE, blind.procfs)
-    kept.check(BEFORE_TEST)
-    kept.check(AFTER_TEST)
-
-    kept.enforce_guard()
-
-    statement = kept.statement()
-    assert statement is not None and statement.state == CARD_UNOBSERVABLE
-    note = kept.observation()
-    assert note is not None and note.startswith(_COULD_NOT_LOOK) and "permission denied" in note
-
-
 def test_an_observing_guard_keeps_an_unobservable_result_and_says_so(blind: KernelTree) -> None:
     watch = _watch(CardGuard.OBSERVE, blind.procfs)
     watch.check(BEFORE_TEST)
@@ -165,23 +141,11 @@ def test_one_refused_look_among_read_ones_leaves_the_result_unobservable_not_cle
     assert statement.reason is not None and "process list" in statement.reason
 
 
-def test_an_unobservable_refusal_is_a_program_error_not_retried_in_a_sandbox_that_would_be_refused_alike() -> None:
-    verdict = classify_test_failure(returncode=1, error_class=CARDS_UNOBSERVABLE)
-
-    assert (verdict.disposition, verdict.failure_class, verdict.failure_reason) == (
-        Disposition.PROGRAM_ERROR,
-        None,
-        CARDS_UNOBSERVABLE,
-    )
-
-
 @pytest.fixture
-def blind_runner(env, blind: KernelTree, monkeypatch: pytest.MonkeyPatch) -> _Backend:
+def blind_runner(env, blind: KernelTree, monkeypatch: pytest.MonkeyPatch, ok_backend: _Backend) -> _Backend:
     env[CARD_GUARD_ENV] = "enforce"
     monkeypatch.setattr(runner, "CardWatch", functools.partial(CardWatch, poll_sec=0.01))
-    backend = _Backend(_ok)
-    monkeypatch.setattr(runner, "LocalMeasurementBackend", backend)
-    return backend
+    return ok_backend
 
 
 def test_a_runner_whose_view_is_refused_its_cards_refuses_the_test_before_any_of_it_runs(
@@ -192,13 +156,3 @@ def test_a_runner_whose_view_is_refused_its_cards_refuses_the_test_before_any_of
     status = _status(tmp_path)
     assert (status["state"], status["error_class"]) == ("failed", CARDS_UNOBSERVABLE)
     assert blind_runner.calls == [] and not (tmp_path / "out" / "manifest.json").exists()
-
-
-def test_a_runner_with_the_refusal_switched_off_signs_unobservable_and_notes_it(
-    tmp_path, env, blind_runner: _Backend, keep_unobservable: None
-) -> None:
-    assert _go(tmp_path, env, _sheet()) == 0
-
-    occupancy = ResultManifest.from_bytes((tmp_path / "out" / "manifest.json").read_bytes()).runner.card_occupancy
-    assert occupancy is not None and occupancy.state == CARD_UNOBSERVABLE and occupancy.reason
-    assert _COULD_NOT_LOOK in _status(tmp_path)["message"]

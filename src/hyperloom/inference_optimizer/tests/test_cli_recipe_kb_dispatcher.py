@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom.inference_optimizer.cli.kb import _build_recipe_kb_dispatcher
-from hyperloom.orchestrator.knowledge.config import KnowledgeConfig
+from kernelforge.config import KnowledgeConfig
 from hyperloom.orchestrator.knowledge.recipe_kb import (
     LocalRecipeStore,
     RecipeKB,
@@ -39,14 +39,14 @@ def test_default_local_root_is_user_data_path_knowledge(
 ) -> None:
     """Shared default: ``$USER_DATA_PATH/knowledge``."""
     monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
-    assert Path(KnowledgeConfig.from_env().local_root) == tmp_path / "knowledge"
+    assert KnowledgeConfig.from_env().local_root == tmp_path / "knowledge"
 
 
 def test_default_local_root_falls_back_to_user_cache(
     env_clean: None,
 ) -> None:
     """Shared fallback: the user's Hyperloom cache."""
-    assert Path(KnowledgeConfig.from_env().local_root).as_posix().endswith("/.cache/hyperloom/knowledge")
+    assert KnowledgeConfig.from_env().local_root.as_posix().endswith("/.cache/hyperloom/knowledge")
 
 
 def test_knowledge_local_root_selects_the_store_root(
@@ -57,7 +57,7 @@ def test_knowledge_local_root_selects_the_store_root(
     """``KNOWLEDGE_LOCAL_ROOT`` wins over the ``USER_DATA_PATH`` default and is not created by resolution."""
     monkeypatch.setenv("USER_DATA_PATH", str(tmp_path / "user"))
     monkeypatch.setenv("KNOWLEDGE_LOCAL_ROOT", str(tmp_path / "explicit"))
-    assert Path(KnowledgeConfig.from_env().local_root) == tmp_path / "explicit"
+    assert KnowledgeConfig.from_env().local_root == tmp_path / "explicit"
     assert not (tmp_path / "explicit").exists()
 
 

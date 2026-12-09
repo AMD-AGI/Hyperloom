@@ -22,8 +22,8 @@ first — it does not survive a new shell.
 
 Hyperloom needs at most two classes of configuration:
 
-- **LLM gateway credentials**: At least one provider side, configured with both
-   its base URL and its own key (see
+- **LLM gateway credentials**: At least one provider side, configured with its
+   own key and, unless that key is for the provider's own endpoint, its base URL (see
    [LLM gateway credentials](#llm-gateway-credentials)).
 - **Path / workspace layout**: Run bare-metal setup from the installed
    Hyperloom target directory. You normally only set `USER_DATA_PATH`
@@ -31,18 +31,15 @@ Hyperloom needs at most two classes of configuration:
    is writable, otherwise to `session/` under the current directory); setup
    writes the runtime env files and updates `.env`.
 
-Hyperloom never borrows one provider's key or endpoint for the other. A side is
-configured by `ANTHROPIC_BASE_URL` + `ANTHROPIC_API_KEY`, or by
-`OPENAI_BASE_URL` + `OPENAI_API_KEY`, or both. A side you leave unset
-disables the features that speak its protocol; a half-configured side fails
+A side is configured by `ANTHROPIC_BASE_URL` + `ANTHROPIC_API_KEY`, or by
+`OPENAI_BASE_URL` + `OPENAI_API_KEY`, or both. A half-configured side fails
 preflight rather than being silently completed from the other provider.
 
-No key is derived for you under any other name. The one value the inference
-optimizer CLI preflight still fills is `LLM_API_BASE`, which addresses an
-OpenAI-protocol endpoint rather than authenticating to one, and which it takes
-from the resolved OpenAI-side URL. `GEAK_API_KEY` / `GEAK_BASE_URL` are never
-filled from either side: GEAK runs on the Anthropic side, so set them only to
-point GEAK at something else.
+No key, endpoint or header is ever taken from the other side, and none is derived for
+you under any other name. The DeepSeek Harness takes the OpenAI side's endpoint
+and key, and speaks the Anthropic Messages protocol to that gateway. GEAK runs on the
+Anthropic side: it takes that side's endpoint and key, and reads no
+`GEAK_BASE_URL` or `GEAK_API_KEY` (a retired spelling, see below).
 
 ---
 
@@ -58,8 +55,12 @@ checkout another account can write:
 | `$KERNEL_AGENT_ENV` (container-local)       | Only for the Anthropic-side credentials missing from the shell, when `.env` keeps none and lends none ([below](#a-checkout-another-account-can-write)). |
 
 Shell environment variables always win over `.env`.
-Both the inference optimizer CLI dotenv loader and
-`src/hyperloom/inference_optimizer/assets/install.sh` honor this rule. Do *not*
+`hyperloom optimize`, every `hyperloom-multibranch` command but `hosted run`
+and `review`, and `src/hyperloom/inference_optimizer/assets/install.sh` honor
+this rule. `hyperloom optimize` requires the `$KERNEL_AGENT_ENV` file
+`install.sh` writes; `hyperloom-multibranch` reads it when it is there and runs
+without it when it is not. Both read `$REPO_ROOT/.env`, else the `.env` of the
+checkout or `pip install --target` workspace they run from. Do *not*
 manually `source .env` from chat: it inverts the precedence and can
 overwrite an exported key with a stale value from disk.
 
@@ -67,11 +68,13 @@ A key is considered "set" in `.env` if the line is uncommented and the
 value is non-empty. Empty / commented lines are ignored; the
 shell-exported value (if any) is kept.
 
-If neither source supplies a usable LLM endpoint (at least one of
-`OPENAI_BASE_URL` / `ANTHROPIC_BASE_URL` and at least one of
-`OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` /
-`DEEPSEEK_API_KEY` / `CLAUDE_CODE_OAUTH_TOKEN`), the CLI fails fast at startup
-with a message naming the missing pieces.
+If neither source supplies a provider side that can authenticate (one of
+`ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` / `CLAUDE_CODE_OAUTH_TOKEN` /
+`CLAUDE_CODE_USE_BEDROCK`, or `OPENAI_API_KEY`), the CLI, `install.sh` and
+`install_baremetal.sh` fail fast with a message naming the missing pieces. The
+installers apply the CLI's rules, not a copy of them. `hyperloom-multibranch`
+applies the same rule and fails with exit code 1, before it creates the session
+directory.
 
 Preflight also rejects a *mispaired* configuration: a base URL whose only key
 belongs to the other provider, or a key whose only endpoint would come from the
@@ -85,7 +88,7 @@ The Anthropic-side credentials `install.sh` persists (`ANTHROPIC_BASE_URL`,
 you put in `.env`) stay out of the checkout's `.env` when another account can
 write it: the checkout directory or `.env` is writable by a group or others,
 belongs to another account, or `.env` is a link. A source directory bind-mounted
-from shared storage, as the Slurm job's `--source-dir` is, is the usual case.
+from shared storage is the usual case.
 There another account could read or rewrite them, so `install.sh` writes them
 into the container-local `kernel-agent.env.sh` (`KERNEL_AGENT_ENV`) alone. The
 checkout is judged where it is, so one you reach through your own link (`~/hl ->
@@ -95,7 +98,8 @@ container started without `--user` on your bind-mounted checkout, as in
 owns the checkout as its own: a checkout only you can write keeps the
 credentials in `.env` for root too. In a checkout another account can write,
 `install.sh` also removes those an earlier install, you or another account left
-in `.env`, with their retired spellings (`ANTHROPIC_AUTH_TOKEN`, `DEEPSEEK_*`,
+in `.env`, with their retired spellings (`ANTHROPIC_AUTH_TOKEN`, retired only
+as a `.env` line and still read from the shell,
 `SAFE_API_KEY`, `AMD_LLM_API_KEY`, `LLM_GATEWAY_KEY`, `GEAK_API_KEY`), and every
 other line such a `.env` does not lend (below): it rebuilds `.env` from the
 assignments it lends alone, each written afresh as `NAME=VALUE`, and keeps no
@@ -116,7 +120,7 @@ Readers that took the credentials from `.env` take them from that file instead,
 after the shell: `install.sh` itself, so a re-install in the same
 container keeps them, and the CLI preflight, which counts them as `.env`'s when
 it decides whether a single provider side is configured. The documented `source`
-line and the Slurm job load that file anyway. A new container has no such file,
+line loads that file anyway. A new container has no such file,
 so export the credentials in the shell that runs `install.sh` there; to rotate a
 key, export the new one and re-run `install.sh`.
 
@@ -125,14 +129,13 @@ or see your traffic. `install.sh` and the CLI preflight take from it only a few
 choices among values Hyperloom ships, each with one of its listed values:
 `FRAMEWORK` (`atom`, `custom`, `llamacpp`, `sglang`, `vllm`, `xdit`), `HF_HUB_OFFLINE` and
 `HF_DATASETS_OFFLINE` (`0`, `1`), `HYPERLOOM_RUN_MODE` (`baremetal`, `docker`),
-`HYPERLOOM_LLM_MODE` (`anthropic`, `deepseek`, `openai`),
 `HYPERLOOM_FRAMEWORK_ENV` (`isolated`, `shared`) and `HYPERLOOM_DOTENV_CREDENTIALS`
 (`kernel-agent-env`).
 Every other line is skipped: the loader and interpreter variables (`LD_PRELOAD`,
 `PYTHONPATH`, `NODE_OPTIONS`, `BASH_ENV`, ...), the proxies, what an install
 fetches or runs (`GEAK_REPO`, `GEAK_REF`, `VLLM_ROCM_INDEX`, the `*_REPO` names,
 the interpreter and `*_ROOT` paths), where your key goes (`OPENAI_BASE_URL`,
-`OPENAI_CUSTOM_HEADERS`, `GEAK_BASE_URL`), the model names, the tuning knobs
+`OPENAI_CUSTOM_HEADERS`), the model names, the tuning knobs
 and `USER_DATA_PATH`. Each skipped key is named in a warning, never its value;
 export any you need in the shell. Such a `.env` never selects the workspace
 either, even with a `HYPERLOOM_RUN_MODE` line: the `USER_DATA_PATH` you export
@@ -274,6 +277,16 @@ stricter AMD Claude allowlist (`claude-opus-5-5` preferred, `claude-opus-5` /
 A gateway that exposes no `/models` route cannot be probed; preflight warns and
 proceeds instead of refusing to start, so no opt-in is needed for that case.
 
+`hyperloom-multibranch` asks the same catalog for the model its roles run on
+when they run on Claude, and is stricter: a catalog that does not list
+`CLAUDE_MODEL` refuses the session rather than falling back to another model,
+and so does a catalog that cannot be read (a network, certificate or
+authentication failure), exit code 1 before anything is created. It asks only
+the Anthropic side's catalog: a gateway with no `/models` route, and an
+Anthropic side with no API key (a subscription token), are not probed, even
+with an OpenAI key beside it. A session whose roles run on Codex or the
+DeepSeek Harness asks no catalog.
+
 ### Gateways that require extra headers
 
 Some enterprise gateways authenticate on a header of their own — Azure API
@@ -286,8 +299,9 @@ you pick that gateway. Supply it per side with `ANTHROPIC_CUSTOM_HEADERS` or
 `Name: value` form, and a JSON object as a convenience for launchers that already
 store structured values.
 
-`${VAR}` references are expanded by Hyperloom from the same environment, so a
-single copy of the secret is enough. Quote the value so the space and the colon
+`${ANTHROPIC_API_KEY}`, `${ANTHROPIC_AUTH_TOKEN}` and `${OPENAI_API_KEY}`
+references are expanded by Hyperloom from the same environment, so a single copy
+of the secret is enough; a reference to any other variable is sent as written. Quote the value so the space and the colon
 survive: use single quotes when exporting in a shell, and double quotes in
 `.env`, which setup and the launch scripts might load with `source`.
 
@@ -297,14 +311,10 @@ export ANTHROPIC_API_KEY=ak-your-gateway-apikey
 export ANTHROPIC_CUSTOM_HEADERS='Ocp-Apim-Subscription-Key: ${ANTHROPIC_API_KEY}'
 ```
 
-The Anthropic side reads only `ANTHROPIC_CUSTOM_HEADERS`. The OpenAI side reads
-`OPENAI_CUSTOM_HEADERS` whenever you set `OPENAI_BASE_URL` explicitly — that
-endpoint might be a different host, whose headers Hyperloom will not guess at. Only
-when the OpenAI base URL was *derived* from `ANTHROPIC_BASE_URL` (one gateway, no
-explicit OpenAI endpoint) does the OpenAI client fall back to
-`ANTHROPIC_CUSTOM_HEADERS`, because then both protocols are the same host and the
-subscription header was only ever written to the Anthropic variable. Headers are
-operator-supplied either way and are never synthesized from the configured keys.
+The Anthropic side reads only `ANTHROPIC_CUSTOM_HEADERS` and the OpenAI side only
+`OPENAI_CUSTOM_HEADERS`: one gateway serving both protocols needs its subscription
+header on both. Headers are operator-supplied and are never synthesized from the
+configured keys.
 
 Both survive in `.env` across setup runs. An Anthropic-only deployment is the one
 exception: setup scrubs the whole OpenAI side there, header included, because that
@@ -315,7 +325,7 @@ side is a second provider rather than part of the same gateway credential.
 ## Path environment
 
 These are *not* secrets. You normally do not hand-export
-`TRACELENS_ROOT` or `INFERENCE_SUITE_TOOL_CACHE` — `install.sh` and its chained
+`INFERENCE_SUITE_TOOL_CACHE` — `install.sh` and its chained
 kernel-agent installer clone, stage and pin the open-source tools when missing.
 Runtime paths are persisted into `.env` by the installer; the CLI preflight
 loads them and derives `PATH` / `LD_LIBRARY_PATH` from `ROCM_PATH` /
@@ -341,10 +351,8 @@ explicit path pointing at a missing directory fails preflight.
 
 | Variable                     | Set by operator? | Default / auto-clone target                                | Description                                                                                                         |
 |------------------------------|------------------|------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------|
-| `HYPERLOOM_CACHE_DIR`        | rarely           | `$REPO_ROOT/.cache`                                        | Writable, repo-local root for open-source deps: TraceLens and GEAK, cloned per revision as `<name>@<sha>`, and the InferenceSuite tool cache. |
+| `HYPERLOOM_CACHE_DIR`        | rarely           | `$REPO_ROOT/.cache`                                        | Writable, repo-local root for open-source deps: GEAK, cloned per revision as `<name>@<sha>`, and the InferenceSuite tool cache. |
 | `INFERENCEX_PATH`            | optional         | unset                                                      | An [SemiAnalysisAI/InferenceX](https://github.com/SemiAnalysisAI/InferenceX) checkout of your own, read for reference launch scripts. Benchmark rounds run the client staged in `INFERENCE_SUITE_TOOL_CACHE` instead; nothing clones it. |
-| `TRACELENS_ROOT`             | optional override | `${HYPERLOOM_CACHE_DIR:-$REPO_ROOT/.cache}/TraceLens@<sha>` | [AMD-AGI/TraceLens](https://github.com/AMD-AGI/TraceLens) for profiling and kernel detection; the kernel-agent installer clones and pins it when unset. |
-| `TRACELENS_INTERNAL_ROOT`    | optional         | unset (MAF measured on-device)                             | Optional internal TraceLens extension that backfills MAF without an on-device benchmark. When unset, Hyperloom measures MAF on an idle GPU (microbenchmark) — roofline gap / MI355+ MAF analysis is still produced, just measured locally. In a multi-branch session the microbenchmark runs on a card leased from the toolbox, waiting for one and holding back new tests while the tests need every card; a toolbox with no card pool of its own measures nothing and the roofline reads vendor peaks. Hyperloom never clones it. |
 | `INFERENCE_SUITE_TOOL_CACHE` | rarely            | `${HYPERLOOM_CACHE_DIR:-$REPO_ROOT/.cache}/inference-suite-tools`| Tool cache holding the pinned InferenceX client, GSM8K task and AgentX harness that every benchmark round reads; `install.sh` stages it.                |
 
 ---
@@ -357,13 +365,13 @@ The AMD primus-safe gateway accepts both header styles natively.
 At preflight, the inference optimizer CLI:
 
 - Resolves Anthropic and OpenAI base URLs.
-- Writes `~/.claude/config.json`: `customApiUrl` is set to the resolved
-  Anthropic-side base URL, and `primaryApiKey` to the Anthropic-side key
-  (explicit `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` wins, else
-  `OPENAI_API_KEY`). A `CLAUDE_CODE_OAUTH_TOKEN` is never written here.
-- Sets `LLM_API_BASE` to the resolved OpenAI-side URL. No key is filled: the
-  per-provider primary keys and the GEAK aliases all stay as the operator left
-  them.
+- Writes `~/.claude/config.json`, as `install.sh` does with the same code:
+  `customApiUrl` is set to the resolved Anthropic-side base URL without the
+  `/v1` or `/v1/messages` the CLI appends itself, and `primaryApiKey` to
+  `ANTHROPIC_API_KEY`, else `ANTHROPIC_AUTH_TOKEN`. A `CLAUDE_CODE_OAUTH_TOKEN`
+  is never written here.
+- Fills no other key or endpoint: the per-provider primary keys and the GEAK
+  aliases all stay as the operator left them.
 
 **401 recovery:**
 

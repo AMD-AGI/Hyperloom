@@ -39,7 +39,6 @@ def test_build_for_each_domain_and_framework(domain_key, framework):
             osl=512,
             max_model_len=8192,
             arch_notes="MoE 8x7B",
-            target_gap_notes="competitor at 2x",
             gap_canonical_id="gap.x",
             gap_layer="kernel_agent",
             gap_symptom="slow",
@@ -66,7 +65,6 @@ def _rich_inputs(**overrides):
         osl=512,
         max_model_len=8192,
         arch_notes="MoE",
-        target_gap_notes="target gap note",
         gap_canonical_id="gap.x",
         gap_layer="kernel_agent",
         gap_symptom="slow decode",
@@ -121,7 +119,7 @@ def _rich_inputs(**overrides):
 
 def test_build_rich_user_prompt_sections():
     sys_p, user_p = build_specialist_prompts(_rich_inputs())
-    assert "TraceLens snapshot #7" in user_p
+    assert "Roofline snapshot #7" in user_p
     assert "Executive Summary" in user_p
     assert "`h1`" in user_p
     assert "find-recipe result" in user_p

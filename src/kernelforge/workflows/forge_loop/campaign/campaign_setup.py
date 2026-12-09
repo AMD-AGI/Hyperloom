@@ -15,7 +15,6 @@ from kernelforge.workflows.forge_loop.campaign.campaign_config import (
     CampaignConfigStore,
     CampaignInputs,
     create_campaign_config,
-    env_backend_override,
     resolve_kernel_backend_override,
     validate_pending_campaign_head,
 )
@@ -61,7 +60,7 @@ def resolve_campaign(
     pending_retry = not resume and campaign_store.exists() and not state_path.is_file()
     # ``normalize_kernel_backend_name`` already returns the bare backend key, so this is the name the operator
     # asked for, spelled canonically.
-    requested_backend = inputs.kernel_backend.strip() or env_backend_override()
+    requested_backend = inputs.kernel_backend.strip()
     resolved_kernel_backend = resolve_kernel_backend_override(requested_backend) if requested_backend else ""
     if resolved_kernel_backend != requested_backend:
         print(

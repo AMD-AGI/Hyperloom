@@ -11,13 +11,13 @@ import subprocess
 import sys
 from pathlib import Path
 
+from hyperloom.common.preflight.preflight_env import dotenv_is_authoritative
+
 _ASSETS_DIR = Path(__file__).resolve().parent / "assets"
 _INSTALL_BAREMETAL_SH = _ASSETS_DIR / "install_baremetal.sh"
 _PACKAGE_SKILL = Path(__file__).resolve().parent / "SKILL.md"
 
-# ``DEEPSEEK_`` is retired as a provider but still scrubbed so an ambient legacy export cannot override the .env the
-# operator just confirmed.
-_AMBIENT_LLM_ENV_PREFIXES = ("ANTHROPIC_", "OPENAI_", "DEEPSEEK_")
+_AMBIENT_LLM_ENV_PREFIXES = ("ANTHROPIC_", "OPENAI_")
 _AMBIENT_LLM_ENV_KEYS = {
     "LLM_GATEWAY_KEY",
     "CLAUDE_MODEL",
@@ -28,10 +28,6 @@ _AMBIENT_RUNTIME_ENV_KEYS = {
     "USER_DATA_PATH",
     "HYPERLOOM_RUNTIME_DIR",
     "KERNEL_AGENT_ENV",
-    "HYPERLOOM_ROOT",
-    "HYPERLOOM_KERNEL_AGENT_ROOT",
-    "KERNEL_AGENT_ROOT",
-    "FRAMEWORK_AGENT_ROOT",
     "HYPERLOOM_SKILL_PATH",
     "PYTHONPATH",
 }
@@ -56,21 +52,8 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _setup_dotenv_is_authoritative(env_file: Path) -> bool:
-    """Whether .env came from the interactive setup skill flow."""
-    if not env_file.is_file():
-        return False
-    try:
-        dotenv_text = env_file.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return False
-    return "HYPERLOOM_RUN_MODE=" in dotenv_text
-
-
-def _scrub_ambient_setup_env(env: dict[str, str], env_file: Path) -> None:
+def _scrub_ambient_setup_env(env: dict[str, str]) -> None:
     """Keep the setup skill's freshly-written .env authoritative."""
-    if not _setup_dotenv_is_authoritative(env_file):
-        return
     for key in list(env):
         if (
             key in _AMBIENT_LLM_ENV_KEYS
@@ -90,11 +73,11 @@ def main(argv: list[str] | None = None) -> int:
     root = Path.cwd().resolve()
     env_file = root / ".env"
     env = os.environ.copy()
-    _scrub_ambient_setup_env(env, env_file)
+    if dotenv_is_authoritative(env_file):
+        _scrub_ambient_setup_env(env)
+        env["HYPERLOOM_SETUP_ENV_AUTHORITATIVE"] = "1"
     env["REPO_ROOT"] = str(root)
     env["HYPERLOOM_SKILL_PATH"] = str(_PACKAGE_SKILL)
-    if _setup_dotenv_is_authoritative(env_file):
-        env["HYPERLOOM_SETUP_ENV_AUTHORITATIVE"] = "1"
 
     cmd: list[str] = ["bash", str(installer)]
     if args.check_only:

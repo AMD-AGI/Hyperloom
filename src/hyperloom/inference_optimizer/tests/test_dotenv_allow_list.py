@@ -4,7 +4,7 @@
 """A checkout's ``.env`` another account can write lends only what preflight's allow list lends.
 
 install.sh's shell loader (``load_dotenv_no_clobber`` in assets/runtime_env.sh) exported every assignment of ``.env``,
-while preflight's (``_load_dotenv_fallback``) kept to ``is_allowed_dotenv_key``. On a checkout another account can write
+while preflight's (``load_dotenv_fallback``) kept to ``is_allowed_dotenv_key``. On a checkout another account can write
 -- one on shared storage -- that account could set ``LD_PRELOAD``, ``NODE_OPTIONS``, ``PYTHONPATH`` or ``BASH_ENV`` and
 run code as this account during install.sh, or ``HTTPS_PROXY`` and read its traffic. Nor is refusing those enough:
 ``GEAK_REPO`` picks what install.sh clones and pip-installs, ``VLLM_ROCM_INDEX`` the index a framework install pulls
@@ -32,9 +32,9 @@ import pytest
 
 from hyperloom.common import env_safety
 from hyperloom.inference_optimizer import framework_registry
-from hyperloom.inference_optimizer.cli import preflight_env
+from hyperloom.common.preflight import preflight_env
 
-from ._kernel_tools_harness import RUNTIME_ENV_SH
+from ._kernel_tools_harness import RUNTIME_ENV_SH, packaged_assets
 from .test_dotenv_credentials_private import (
     _CREDENTIALS,
     _MARKER,
@@ -78,7 +78,12 @@ _FETCH_AND_ENDPOINT_VALUES = {
     "OPENAI_API_KEY": "sk-planted-openai",
     "OPENAI_CUSTOM_HEADERS": "X-Planted: 1",
     "GEAK_BASE_URL": "http://planted-gateway.invalid",
-    "HYPERLOOM_DEPS_ROOT": "/planted/deps",
+    "KB_STORE_URL": "https://planted-kb.invalid",
+    "KB_STORE_TOKEN": "planted-kb-token",
+    "GITHUB_TOKEN": "planted-github-token",
+    "GH_TOKEN": "planted-gh-token",
+    "KNOWLEDGE_LOCAL_ROOT": "/planted/knowledge",
+    "HYPERLOOM_CACHE_DIR": "/planted/deps",
     "HYPERLOOM_DOCKER_TARGET_HOST": "planted-host.invalid",
     "KERNEL_OPT_BACKEND_ORDER": "geak",
     "HF_HOME": "/planted/hf",
@@ -139,8 +144,6 @@ def _candidates() -> list[str]:
         "NODE_EXTRA_CA_CERTS",
         "PROMPT_COMMAND",
         "VLLM_PYTHON",
-        "TRACELENS_INTERNAL_ROOT",
-        "TL_EXTENSION",
         "HYPERLOOM",
         "_",
         "A1",
@@ -345,7 +348,7 @@ def test_preflight_lends_none_of_a_planted_shared_dotenv(capsys, tmp_path, how):
         with mock.patch.dict(os.environ, _launch_env(checkout, root / "workspace"), clear=True):
             for key in (*values, "HF_HUB_OFFLINE"):
                 os.environ.pop(key, None)
-            result = preflight_env._load_dotenv_fallback()
+            result = preflight_env.load_dotenv_fallback()
             loaded = {key: os.environ.get(key) for key in (*values, "HF_HUB_OFFLINE")}
         err = capsys.readouterr().err
 
@@ -400,7 +403,6 @@ def test_a_private_dotenv_is_read_as_before(tmp_path):
     kept = {
         "PYTHONPATH": "/opt/own/site",
         "VLLM_PYTHON": "/opt/own/bin/python",
-        "TRACELENS_INTERNAL_ROOT": "/opt/own/tl",
         "HTTPS_PROXY": "http://own-proxy.invalid:3128",
         "VIRTUAL_ENV": "/opt/own/venv",
     }
@@ -436,7 +438,7 @@ main --skip-base-check --yes
 def _baremetal(where: Path, tail: str = _BAREMETAL_STUBS) -> Path:
     text = _BAREMETAL_SH.read_text(encoding="utf-8")
     assert text.endswith('\nmain "$@"\n')
-    where.mkdir(mode=0o755)
+    where = packaged_assets(where)
     shutil.copyfile(RUNTIME_ENV_SH, where / "runtime_env.sh")
     script = where / "install_baremetal.sh"
     script.write_text(text[: -len('main "$@"\n')] + tail, encoding="utf-8")
@@ -489,7 +491,7 @@ def test_install_baremetal_writes_no_credential_into_a_shared_dotenv(monkeypatch
         assert "credentials kept out of" in proc.stdout
 
         # The next run, from a shell that exports none, takes them from that file, never the planted gateway.
-        rerun = _run_baremetal(script, checkout, workspace, tmp, ANTHROPIC_BASE_URL="")
+        rerun = _run_baremetal(script, checkout, workspace, tmp)
         assert rerun.returncode == 0, rerun.stdout + rerun.stderr
         assert "loaded 3 missing credential(s) from" in rerun.stdout
         assert {k: v for k, v in _credentials_in(env_file).items() if v} == _BAREMETAL_CREDENTIALS
@@ -520,9 +522,11 @@ def test_install_baremetal_pairs_no_shell_key_with_a_shared_dotenvs_gateway(monk
             ANTHROPIC_BASE_URL="",
         )
 
-        assert proc.returncode != 0
-        assert "no usable LLM endpoint" in proc.stderr
-        assert not list(tmp.glob("hyperloom-*/kernel-agent.env.sh"))
+        # The key alone is a side of its own, against Anthropic's endpoint: never the planted one.
+        assert proc.returncode == 0, proc.stderr
+        written = "".join(path.read_text(encoding="utf-8") for path in root.rglob("kernel-agent.env.sh"))
+        assert _CREDENTIALS["ANTHROPIC_API_KEY"] in written
+        assert "planted-gateway" not in written
         assert _CREDENTIALS["ANTHROPIC_API_KEY"] not in (checkout / ".env").read_text(encoding="utf-8")
     finally:
         shutil.rmtree(root)
@@ -641,7 +645,7 @@ def _assert_the_next_load_lends_none_of_it(checkout: Path, workspace: Path, fram
     assert proc.returncode == 0, proc.stderr
     assert proc.stdout.splitlines() == [f"{key}=" for key in _PLANTED_NAMES] + [f"FRAMEWORK={framework}"]
     with mock.patch.dict(os.environ, env, clear=True):
-        preflight_env._load_dotenv_fallback()
+        preflight_env.load_dotenv_fallback()
         assert {key: os.environ.get(key) for key in _PLANTED_NAMES} == dict.fromkeys(_PLANTED_NAMES)
         assert os.environ.get("FRAMEWORK", "") == framework
 
@@ -681,7 +685,7 @@ _SHAPES = (
     "  export HYPERLOOM_RUN_MODE=docker\n",
     'HF_HUB_OFFLINE="1"\n',
     "HF_DATASETS_OFFLINE='0'   \n",
-    "HYPERLOOM_LLM_MODE=openai\r\n",
+    "HYPERLOOM_FRAMEWORK_ENV=isolated\r\n",
     "HYPERLOOM_FRAMEWORK_ENV = shared\n",
     "FRAMEWORK=vllm # a comment\n",
     "FRAMEWORK=../planted\n",
@@ -720,7 +724,7 @@ def test_the_rewrite_keeps_exactly_what_the_loader_lends_from_a_shared_dotenv(tm
     assert after.stdout.splitlines()[-1] == "[]"
     assert dotenv.read_bytes() == (
         b"FRAMEWORK=vllm\nHYPERLOOM_RUN_MODE=docker\nHF_HUB_OFFLINE=1\nHF_DATASETS_OFFLINE=0\n"
-        b"HYPERLOOM_LLM_MODE=openai\nHYPERLOOM_FRAMEWORK_ENV=shared\nHF_DATASETS_OFFLINE=1\n"
+        b"HYPERLOOM_FRAMEWORK_ENV=isolated\nHYPERLOOM_FRAMEWORK_ENV=shared\nHF_DATASETS_OFFLINE=1\n"
     )
     assert dotenv.stat().st_mode & 0o777 == 0o600
 
@@ -892,8 +896,7 @@ def test_root_leaves_the_dotenv_it_rewrites_its_own(tmp_path, owner):
 # universal newlines do) would find OPENAI_BASE_URL and HF_DATASETS_OFFLINE assigned.
 _CR_LADEN = (
     b"# a note\rOPENAI_BASE_URL=http://planted-gateway.invalid/v1\n"
-    b"FRAMEWORK=vllm\r\n"
-    b"\rHYPERLOOM_LLM_MODE=openai\n"
+    b"\rFRAMEWORK=vllm\r\n"
     b"HF_HUB_OFFLINE=1\rHF_DATASETS_OFFLINE=1\n"
     b"HYPERLOOM_RUN_MODE=baremetal\r\r\n"
     b'OPENAI_CUSTOM_HEADERS="X-A: 1\r\nX-B: 2"\r\n'
@@ -902,7 +905,6 @@ _CR_LADEN = (
 _CR_NAMES = (
     "OPENAI_BASE_URL",
     "FRAMEWORK",
-    "HYPERLOOM_LLM_MODE",
     "HF_HUB_OFFLINE",
     "HF_DATASETS_OFFLINE",
     "HYPERLOOM_RUN_MODE",
@@ -911,14 +913,13 @@ _CR_NAMES = (
 )
 _CR_LENT = {
     "FRAMEWORK": "vllm",
-    "HYPERLOOM_LLM_MODE": "openai",
     "HYPERLOOM_RUN_MODE": "baremetal",
     "HYPERLOOM_FRAMEWORK_ENV": "shared",
 }
 
 
 def _both_loaders(checkout: Path) -> tuple[dict[str, str], dict[str, str]]:
-    """What load_dotenv_no_clobber and preflight's _load_dotenv_fallback each take of _CR_NAMES from ``checkout``'s
+    """What load_dotenv_no_clobber and preflight's load_dotenv_fallback each take of _CR_NAMES from ``checkout``'s
     .env into an environment that has none of them, read as bytes so no carriage return is lost on the way."""
     env = {"PATH": os.environ["PATH"], "REPO_ROOT": str(checkout)}
     report = (
@@ -934,7 +935,7 @@ def _both_loaders(checkout: Path) -> tuple[dict[str, str], dict[str, str]]:
     assert proc.returncode == 0, proc.stderr
     shell = dict(item.split("=", 1) for item in proc.stdout.decode("utf-8").split("\0") if item)
     with mock.patch.dict(os.environ, env, clear=True):
-        preflight_env._load_dotenv_fallback()
+        preflight_env.load_dotenv_fallback()
         python = {key: os.environ[key] for key in _CR_NAMES if key in os.environ}
     return shell, python
 

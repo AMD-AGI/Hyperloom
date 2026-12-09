@@ -1,8 +1,8 @@
 ---
 myst:
     html_meta:
-        "description": "Step-by-step migration guide for upgrading Hyperloom. Covers required and recommended changes from 0.5.x to 0.6.0 and the generic upgrade procedure."
-        "keywords": "Hyperloom, upgrade, migration, version, release notes, 0.6.0, USER_DATA_PATH, GEAK, TraceLens, Ray, AMD GPU, ROCm, session, inference optimizer"
+        "description": "Step-by-step migration guide for upgrading Hyperloom. Covers the required, recommended and optional changes for each release and the generic upgrade procedure."
+        "keywords": "Hyperloom, upgrade, migration, version, release notes, USER_DATA_PATH, GEAK, TraceLens, Ray, AMD GPU, ROCm, session, inference optimizer"
 ---
 # Upgrade Hyperloom version
 
@@ -43,7 +43,7 @@ host the CLI defaults to `session/` under the current directory instead. Prefer
 
 ---
 
-## Upgrading from 1.2.x
+## Upgrading from 1.2.1
 
 ### Required: finish in-flight sessions before upgrading
 
@@ -90,6 +90,52 @@ Nothing else is compared, so these are not refused:
   measure alike.
 * A `state.json` another tree wrote beside such a database loads with the keys
   this release does not know dropped.
+
+### Required: multi-node optimization is removed
+
+A session runs on one node. These are unrecognized arguments or unknown
+commands, so drop them:
+
+* `--nodes`, `--mn-backend`, `--mn-image`, `--cpus-per-node` and `--mem-per-node`.
+* `--pd-mode` and the PD shape flags (`--pd-prefill-*`, `--pd-decode-*`,
+  `--pd-transfer-backend`, `--pd-ib-device`).
+* `hyperloom multi-node` and `python -m inference_suite multinode`.
+
+`HYPERLOOM_MN_*` variables are no longer read. Multi-node archives, including
+`variant_*/mn_warmup/` directories, are no longer read by report tools.
+
+### Required: multi-branch specialists are dealt no session directions
+
+A multi-branch session no longer hands its branches a direction from a built-in
+list, and its scheduler no longer opens a branch for each direction no branch
+has held. `--specialist-prompt` is unchanged. Nothing inside Hyperloom reads
+what is removed; importing a removed name fails with `ImportError`, and passing
+or reading a removed attribute fails with `TypeError` or `AttributeError`.
+
+- `hyperloom_multibranch.specialist.directions` is gone, with `DIRECTIONS`,
+  `CHECKOUT_DIRECTIONS`, `SCRIPTABLE_DIRECTIONS`, `session_directions`,
+  `session_direction` and `direction_name`, and `SpecialistRuntime` no longer
+  takes `directions=`.
+- `hyperloom_multibranch.scheduling.judge.coverage_floor`, `JudgeView.undealt`,
+  `JudgeDecision.unfocused`, `SpecialistLifecycle.undealt_directions` and
+  `BranchTask.focus` are gone. The judge's state no longer carries
+  `undealt_directions`, and a judge row of `MB-scheduling/MB-decisions.jsonl`
+  no longer carries `detail.unfocused`.
+- An EXHAUSTED branch-log record no longer has a `direction` key:
+  `Exhausted.direction` is gone, and a record written with the key still
+  reads, the key ignored. `exhausted_records` is gone: use `latest_exhausted`.
+- While EXPLORE has time for a new branch, the opening batch fills every free
+  branch slot; before, it opened one branch for each built-in direction not
+  yet held, within the free slots (5 directions for a server built from its
+  checkout or a scriptable session, 11 for an installed framework), and never
+  fewer than tests run at once. A session with more slots than that and fewer
+  tests at once than slots starts more branches: `--max-branches 8` with
+  `--max-parallel-tests 2` on llama.cpp opened 5 and now opens 8. The default
+  4 branches on one test at a time opened 4 and still do. After the opening
+  batch a free slot is filled only when the judge asks for a branch: a judge
+  that answers `open: 0` leaves it empty, where before the scheduler also
+  refilled it while a built-in direction had not been held.
+
 ### Required: a kernel phase on a gfx1100 card needs a GEAK that names it
 
 With the kernel phase on, a start or resume on a gfx1100 card now exits with
@@ -104,6 +150,965 @@ leg opens, unless the GEAK checkout's `scripts/gpu_identity.py` names the card
 * On any other gfx1100 card, which GEAK does not take: pass `--no-kernel`.
 * When the helper itself stops (cards of two kinds, no `rocminfo`): fix what it
   reports, or pass `--no-kernel`.
+
+### Required: unread result-manifest and resource fields and duplicate Python contracts are removed
+
+Nothing inside Hyperloom read any of these. A removed document field is no
+longer written; importing a removed name fails with `ImportError`, and passing
+or reading a removed attribute fails with `TypeError` or `AttributeError`.
+
+- The result manifest (`measurement_result.v2`) no longer carries
+  `runner.ecc_delta` or `timing.runner_started_unix`,
+  `timing.spec_received_unix`, `timing.server_ready_unix`,
+  `timing.finished_unix`, `timing.jit_compile_sec` and
+  `timing.model_load_sec`; `timing` holds only `phases`. The schema keeps its
+  version and no longer lists these keys, and a manifest an older runner
+  signed with them is refused (`unknown key`). For the time a test spent,
+  read `timing.phases`; for its compile seconds, read
+  `jit_cache.jit_compile_sec`. In Python, `hyperloom.measure.manifest.EccDelta`,
+  `RunnerFacts.ecc_delta` and those six `Timing` attributes are gone.
+- A `specialist_resources` record in the session's `agents/resources.jsonl`
+  (and in the breakdown's `specialist_resources`) no longer carries
+  `worktree_disk_bytes` or `selfcheck_venv_disk_bytes`: the agent runner
+  measured paths under the agent's workspace that no launch creates, so both
+  were always `null`. Records written before still carry them.
+  `hyperloom.orchestrator.specialists.resources.dir_usage_bytes`, which only
+  they used, is gone, with no replacement.
+- `hyperloom.measure.jit.native.laying.NamedBuild` is gone, and
+  `hyperloom.measure.spec` no longer defines a `BuildRef` of its own: use
+  `hyperloom.measure.jit.native.needs.BuildRef` (the same three fields,
+  `root_id`, `key` and `manifest_sha256`), which `spec.Environment.builds`,
+  `CompiledEnvironment.build_refs` and `sheet_builds` now hold and take.
+  `spec.BuildRef` still imports, as that same class, but `BuildRef.parse` is
+  gone; parse a sheet with `MeasurementSpec` or `Environment.parse`.
+- `hyperloom.measure.jit.session.Contribution` and `KindReport` are gone:
+  `JitCacheReport.kinds` holds `hyperloom.measure.manifest.JitKindFacts`,
+  whose `contribution` is a `JitContribution`, with the same fields;
+  `KindReport.document()` is `JitKindFacts.to_document()`.
+- `hyperloom.measure.runner.jit.ColdStart` and `cold_start` are gone: use
+  `server_builds(files)`, which returns the `BuildLog` that was
+  `ColdStart.builds`.
+- `hyperloom.orchestrator.knowledge.config` is gone: import `KnowledgeConfig`
+  and `KnowledgeStoreMode` from `kernelforge.config`, whose `local_root` is a
+  `Path`. Its `from_env` no longer takes `local_root`, `kb_store_url` or
+  `kb_store_token`; put `KNOWLEDGE_LOCAL_ROOT`, `KB_STORE_URL` and
+  `KB_STORE_TOKEN` in the mapping it reads.
+
+### Required: files and fields nothing read are no longer written
+
+Nothing inside Hyperloom, nor any tool we know of, read these. A reader of one
+finds it missing.
+
+- `kernelforge gemm-tune run` no longer writes `tuning_artifact_manifest.json`.
+- A forge-loop KB Store kernel record's value no longer carries `dtypes`, and
+  its `experience.md` no longer lists "Input dtypes".
+- A forge-loop experiment record (`forge_experiments/<experiment_id>.json`)
+  no longer carries `task_id`, `backend`, `kernel_backend`, `description`,
+  `target_wall_ms`, `created_at`, `ended_at`, `changes_reverted` or
+  `iterations`; an `iteration_count` counts the iterations instead.
+- forge-loop no longer writes `forge_experiments/pr_refs/provenance.json`.
+- A multi-branch session no longer writes `MB-reports/frontier.jsonl`; the
+  frontier scores the judge read stay in its prompts in
+  `MB-scheduling/MB-judge.jsonl`. In Python, `FrontierScoring` no longer takes
+  `log`, and `FRONTIER_LOG`, `FRONTIER_LOG_FORMAT` and `frontier_log_line` are
+  gone.
+- A measured test's signed output no longer contains `farm_inventory.json`.
+- `report.json` is `inference-suite-report/4` and drops `base_digest` and
+  `launch_digest` (read them from `launch.json`), `agentx.error_rate_definition`,
+  `agentx.request_export`, `agentx.pairing_key`, `scriptable.result_file`,
+  `mlperf.result_file`, `power.file`, `power.window_s` and, from `profile`,
+  `has_step_traces`, `window_open_unix`, `window_close_unix` and
+  `running_requests_in_window`; `profile/capture.json` drops `window_open_unix`
+  and `running_requests_in_window`, and an AgentX profile round no longer
+  scrapes `/metrics` when its window opens. A `/3` report is refused.
+
+### Required: `phase_report`, `PHASE_ORDER` and `socket_versions` are removed
+
+Importing a removed name fails with `ImportError`.
+
+- `python -m hyperloom_multibranch.toolbox.phase_report <session_dir>
+  [--json]`: the command now fails with `No module named
+  hyperloom_multibranch.toolbox.phase_report`. Each measured test's `phases`
+  and `unaccounted_seconds` stay in the session's
+  `toolbox/submissions.jsonl`; sum them from there.
+- `hyperloom.measure.phases.PHASE_ORDER`: no replacement; the phase names are
+  the ones each test's `phases` carries.
+- `hyperloom.measure.versions.socket_versions`: no replacement. A new
+  multi-branch session no longer hashes the measurement and sandbox sources,
+  and its manifest fingerprint's `sockets` (in `session_breakdown.json`) is
+  always empty.
+
+### Required: `hyperloom-multibranch` reads `.env` and checks the LLM credentials and model
+
+Every `hyperloom-multibranch` command but `hosted run` and `review` now takes
+what its shell leaves unset from the checkout's `.env` and from the
+kernel-agent env file `install.sh` wrote, when there is one, as `hyperloom
+optimize` does; the shell still wins. A variable that was only in `.env` now
+takes effect: `HYPERLOOM_KB_URL` and `HYPERLOOM_KB_TOKEN` there start the
+Experience KB, `KB_STORE_URL` and `KB_STORE_TOKEN` the Recipe KB; a
+`HYPERLOOM_AGENTX` there must agree with `--workload` and a
+`HYPERLOOM_BENCHMARK_CONFIG` there is refused, as either is from the shell. Drop the `load_dotenv_no_clobber` step from launch scripts, or
+keep it: it changes nothing.
+
+Before it creates the session directory, a session (every command but
+`conc-sweep`, which calls no LLM) now exits 1 when the LLM
+credentials are ones `hyperloom optimize` refuses (no usable endpoint and key,
+or one provider's key with the other's endpoint), so a CLI logged in by other
+means with no credential in the environment no longer starts one; and, when
+its roles run on Claude, when the gateway's model catalog does not list
+`CLAUDE_MODEL` or cannot be read. Set the credentials in the shell or `.env`,
+and `CLAUDE_MODEL` to a model the gateway lists.
+
+### Required: the preflight modules moved out of `hyperloom.inference_optimizer.cli`
+
+`hyperloom.inference_optimizer.cli.preflight_env`, `.credentials` and
+`.model_catalog` are now `hyperloom.common.preflight.preflight_env`,
+`.credentials` and `.model_catalog`, so `hyperloom-multibranch` runs the same
+checks without importing the optimize entry point. The old paths fail with
+`ImportError`. The functions and constants another module used lost their
+leading underscore: `load_dotenv_fallback`, `load_kernel_agent_env_fallback`,
+`derive_runtime_paths`, `apply_gateway_model_defaults`, `provider_only_mode`,
+`restore_provider_only_mode`, `PROVIDER_FALLBACK_KEYS`,
+`ANTHROPIC_FALLBACK_KEYS`, `validate_credentials`, `resolve_llm_endpoints` and
+`resolve_models_for_run`. What `hyperloom optimize` prints and its exit codes
+are unchanged.
+
+### Required: an enablement no longer writes replay scripts, a replay recipe or a byte snapshot
+
+A session that enabled a combo no longer writes
+`reports/enablement/enablement_setup.sh`,
+`reports/enablement/enablement_setting.sh` or `reports/enablement/setup_files/`,
+and no longer copies the accepted stack's files to
+`optimization_stack/enablement/`. The schema of `session_breakdown.json` stays
+`v6.1`, but its `enablement` event no longer carries `ext.recipe`, with the
+`replay_sufficiency` verdict under it. Read the enablement from `enablement`
+in `state.json` instead: `kept_rounds` lists the accepted rounds in order, each
+round's patches are under `reports/enablement/<task_id>/patches`,
+`setup_commands` are the installs that ran, and `accepted_config` is the launch
+configuration. The other keys the event drops are listed under Versioning in
+[`session_breakdown.json` integration in Hyperloom](session-breakdown.md).
+
+### Required: TraceLens is no longer the trace analysis
+
+Hyperloom's own trace digest now reads the profile's trace in process, with no
+model; see [Trace analysis](kernel-execution-path.md#trace-analysis). No
+session needs [TraceLens](https://github.com/AMD-AGI/TraceLens), and none
+installs or runs it unless asked to.
+
+* **Install.** `install.sh` clones and installs TraceLens only with
+  `HYPERLOOM_TRACELENS_REPORT=1`, and preflight no longer checks for its CLI or
+  its checkout.
+* **Optional TraceLens report.** To keep TraceLens's analysis, set
+  `HYPERLOOM_TRACELENS_REPORT=1` before `install.sh` and the session: each
+  digest then also starts TraceLens's analysis of the same trace in the
+  background, into `tracelens/` beside the digest. A single-branch session's
+  takes the `agent` route by default, as its analysis did before, so GEAK's
+  profiler again finds an `analysis.md` once the report has written it; see
+  [Optional TraceLens report](environment-variables/env-vars-tracelens-report.md).
+* **Moved modules.** TraceLens's analysis moved from
+  `hyperloom.orchestrator.trace_analysis.<module>` to
+  `hyperloom.orchestrator.trace_analysis.tracelens.<module>`
+  (`python -m hyperloom.orchestrator.trace_analysis.tracelens.tracelens_analysis`),
+  and `hyperloom.common.kernel_source_contract` and
+  `hyperloom.common.tracelens_report` moved into that package too.
+* **Environment variables read only by that report.** `TRACELENS_ROOT`,
+  `TRACELENS_INTERNAL_ROOT`, `TL_EXTENSION`, `TRACELENS_MIRROR_DIR`,
+  `HYPERLOOM_TRACE_ANALYSIS_ROUTE`,
+  `HYPERLOOM_TRACELENS_STREAM_IDLE_TIMEOUT_SEC`,
+  `HYPERLOOM_TRACELENS_TOOL_IDLE_TIMEOUT_SEC`,
+  `HYPERLOOM_STRICT_GATEWAY_MARKERS` and
+  `HYPERLOOM_COLLECTIVE_ALLOW_INFERRED_SHAPES` no longer change the session's
+  analysis; with the report off, nothing reads them. The TraceLens split,
+  capture-folder, benchmark-timeout, threshold and repository variables are
+  not read at all (see
+  [Recommended: drop variables Hyperloom no longer reads](#recommended-drop-variables-hyperloom-no-longer-reads)).
+* **Environment variables no longer read.** Drop these from `.env` and your
+  launchers: `HYPERLOOM_MN_PD_GATE_POLICY`, `HYPERLOOM_ENABLE_PATCH`,
+  `HYPERLOOM_SGLANG_PATCH_EXACT_VERSIONS`,
+  `HYPERLOOM_SGLANG_PATCH_ALLOWED_MINORS`,
+  `HYPERLOOM_VLLM_PATCH_EXACT_VERSIONS`, `HYPERLOOM_SGLANG_VERSION_PIN`,
+  `HYPERLOOM_PROFILE_SHAPE_DISCOVERY`,
+  `HYPERLOOM_PROFILE_SHAPE_DISCOVERY_FORCE`,
+  `HYPERLOOM_PROFILE_AUTO_COMPUTE_BOUND` and
+  `HYPERLOOM_MN_PROFILE_COMPUTE_BOUND`.
+* **No runtime patches.** No profile round patches vLLM, SGLang or xDiT, and
+  the multi-node `apply-tracelens-patch` command is gone. A rendered point YAML
+  no longer carries `HYPERLOOM_TRACELENS_PATCH_STATUS`,
+  `TRACELENS_SHAPE_DISCOVERY` or `--enable-shape-discovery-for-cuda-graph-profile`,
+  and a test record no longer gets the `profile_patch_not_laid` note.
+* **Only the latest framework versions are supported for profiling**: those the
+  [compatibility matrix](https://rocm.docs.amd.com/projects/hyperloom/en/latest/compatibility.html)
+  recommends (SGLang 1.0.0, vLLM 0.34.0, ATOM at its pinned commit). On an
+  older version that lacks the step annotations or capture traces the digest
+  reads, the digest covers less of the trace and warns.
+* **xDiT profiles are digested in one window.** xDiT annotates no serving
+  step, so its trace is one `whole` window with no prefill/decode split, and
+  the digest warns `no_step_annotations`, which marks the roofline degraded
+  (kernel work still dispatches on it, labelled). An xDiT profile round no
+  longer adds `--profile_capture_phase --profile_with_stack`, which only the
+  TraceLens patch of a known xDiT commit made available, so the trace carries
+  no Python stack and few kernels get a module.
+* **Profile rounds.** A vLLM profile round now passes
+  `--profiler-config.torch_profiler_record_shapes True` and, on vLLM 0.26 or
+  later (whose profiler config has the field; an older one refuses it),
+  `detailed_trace_annotation True`, so its trace carries shapes and detailed
+  step annotations; on an older vLLM the digest reads the plain annotation.
+  An ATOM profile round sets `ATOM_ENABLE_DETAILED_ANNOTATION=1`
+  and `ATOM_PROFILER_MORE=1` for step annotations and shapes, but not
+  `--mark-trace`: on gfx942 it faults the first warmup forward of a dense FP8
+  model, so ATOM graph replays are labelled by kernel name only. A multi-node roofline whose
+  trace is GPU-idle is no longer profiled again with DP attention stripped.
+* **Single-branch analysis files.** A roofline writes `digest.md`, `ops.csv`,
+  `trace_digest.json` and `kernel_candidates.json` under
+  `kernel-agent/runs/trace_digest/<timestamp>_<id>/`. `analysis.md`,
+  `analysis.json`, `perf_report.xlsx`, the `tracelens/` directory (with
+  `summary.json`, `tracelens_report.json`, `perf_report_csvs/`,
+  `category_findings/` and `system_findings/`) and
+  `kernel_source_resolution.json` are no longer written.
+  `last_trace_analyze.analysis_md_path` names
+  `digest.md`. A candidate row's `source_file` is empty: the agent that
+  rewrites a kernel locates its source. A trace with high GPU idle or low
+  compute still lists its hot kernels.
+* **Candidate rows.** A `kernel_candidates.json` row and its
+  `last_trace_analyze.hot_kernels_top15` projection no longer carry
+  `tracelens_pitem_rank`, `impact_score`, `bottleneck`, `suggestion`,
+  `recommended_backends`, `recommended_actions`, `is_multigpu` or
+  `candidate_source`. They gain `kernel_name`, `module`, `op` and `phase`, and
+  a candidate row also `phase_pct`, its share of its phase. `gpu_pct` is a
+  share of the stepped kernel time of all phases together. Dtypes are the
+  trace's raw tokens (`c10::BFloat16`, not `bf16`), and
+  `reusable_native_kernel` follows the kernel-name rule. A candidate row's
+  `input_shapes` holds one entry per distinct call shape,
+  `{"inputs": [...], "call_num": n}`, its tensors in argument order.
+  `last_trace_analyze` no longer has `kernel_roofline_top15`; the roofline
+  fields are on the `hot_kernels_top15` rows.
+* **Fusion and system findings are gone.** `last_trace_analyze` no longer has
+  `fusion_findings` or `system_findings`, the specialist evidence section no
+  longer shows them, and forge-fuse is no longer given fusion hints.
+* **Lower efficiencies.** A GEMM's efficiency, and every roofline ceiling, is
+  computed against the card's vendor peak, not TraceLens' measured achievable
+  peak, so the same kernel reads a lower efficiency than before. A roofline
+  snapshot's `perfmodel_breakdown.peak_achievable_tflops` is now
+  `peak_tflops`, and a multi-branch session's `roofline_ceiling` rests on
+  vendor peaks. The `gpu_arch_json_vendor_peak` warning no longer occurs.
+* **Warnings.** The digest's warnings reach `trace_health_warnings` under
+  their own codes: `no_step_annotations`, `no_graph_captures`, `speculative_decoding` and
+  `low_<coverage>` (`low_stepped`, `low_graph_labelled`, `low_with_shapes`,
+  `low_with_module`).
+* **Warnings no longer written.** `steady_state_chunk_missing`, `steady_state_chunk_low_quality`,
+  `trace_split_phase_unconfirmed`, `trace_split_manifest_missing`,
+  `high_gpu_idle_pct`, `kernel_source_unresolved` and
+  `tracelens_analysis_failed` no longer occur, and a roofline is no longer
+  retried for a missing steady-state chunk.
+* **Multi-branch tools.** The `tracelens` and `roofline` tools are one tool,
+  `trace`; a `start_analysis` that names either old tool is refused. Its result
+  names `digest_md_path`, `ops_csv_path`, `trace_digest_path` and, when the
+  graded wave is not degraded, `kernel_shares_path`, and its pointer still
+  carries the op shares.
+* **`session_breakdown.json`.** The schema stays `v6.1`; see
+  [the dispositions](session-breakdown.md) for the analysis keys it no longer
+  writes.
+
+### Recommended: drop `HYPERLOOM_SHORT_PROMPTS`; the short-prompt consistency check is removed
+
+No test runs the short-prompt check any more. What it wrote is gone, and
+what asked for it is ignored or refused; a consumer of yours that reads the
+removed outputs should stop.
+
+* `HYPERLOOM_SHORT_PROMPTS` is no longer read and is silently ignored, so drop
+  it. `HYPERLOOM_LONG_CONTEXT` and the long-context check are unchanged.
+* `python -m hyperloom.measure.short_prompts.build` is removed and fails with
+  `No module named`; drop it from a cluster's setup. Prompt sets it staged in
+  the runner cache (`evalsets/short-prompts-*`) are no longer read and may be
+  deleted.
+* A test result no longer carries `short_prompt_consistency`, its bundle no
+  longer holds `short_prompts/outputs.json`, its phases no longer include
+  `short_prompts`, and the session directory no longer gains
+  `short_prompt_pool.jsonl`. A result an earlier build wrote still loads, the
+  key ignored.
+* An instruction sheet that carries `procedure.short_prompts` is refused
+  (`unknown key`); a test request's `consistency_check` is not read. The local
+  and hosted toolbox builders no longer take a `short_prompts` option.
+* A retraction (an autonomous branch's import that undoes a change) now
+  counts when its forced long-context check ran to the end; it no longer
+  needs a short-prompt check too.
+* A rule pack named by `HYPERLOOM_RULE_PACK` still loads: the
+  `short_prompt_check` and `short_prompt_touch` entries keep their ids and
+  now say when the long-context check runs. Their `max_new_tokens` and
+  `phase_cap_sec` names are no longer read and may be dropped.
+
+### Required: an AgentX test runs no long-context check; the check server is removed
+
+The local backend no longer runs a long-context check on an AgentX test. An
+instruction sheet that carries `procedure.long_context` for an AgentX point
+now records the check as not held (its prompts `not_run`), as before the
+check server was added, instead of asking the measured server or booting a
+real-acceptance check server. The toolbox never planned that check for an
+AgentX campaign, so only a hand-written sheet changes; the InferenceX
+long-context check is unchanged.
+
+These names are removed:
+
+| Removed | Replacement |
+| --- | --- |
+| `LongContextResult.server`, and `server` in a test's `long_context/outputs.json` | None: the only check that still runs, the InferenceX one, always asks the test's held server. A file an earlier build wrote with `server` is refused. |
+| `hyperloom.contracts.long_context.LONG_CONTEXT_HELD`, `LONG_CONTEXT_REAL_ACCEPTANCE`, `LONG_CONTEXT_SERVERS` | None. |
+| `hyperloom.measure.long_context.rounds.CheckServer`, and `run_long_context(..., server=CheckServer(served_context, kind))` | `run_long_context(..., served_context=...)`, the context the point's launch serves (`None` when it states none). |
+| InferenceSuite `GoldenUse.REAL_ACCEPTANCE` (`golden: real_acceptance` in a config) | `apply` or `exclude`; a config naming `real_acceptance` is refused. To launch without the acceptance simulation, pass the args and env through `inference_suite.golden.real_acceptance`, which stays. |
+| `hyperloom.orchestrator.actions.executors.CHECK_SERVER_ENVS`, and `HYPERLOOM_RUN_PHASE=check_server` as a check-server boot | None: an AgentX test boots no check server. |
+
+### Required: LLM configuration: retired inputs, and each provider side reads only its own variables
+
+`DEEPSEEK_API_KEY`, `DEEPSEEK_BASE_URL`, `DEEPSEEK_MODEL`, `HYPERLOOM_LLM_MODE` and `CLAUDE_CODE_USE_VERTEX` are no
+longer read: a setup configured only through them has no LLM credential and preflight stops. The OpenAI side (Codex in
+Hyperloom and Forge, one-shot OpenAI calls, the KB planner, the DeepSeek Harness) no longer borrows the Anthropic key,
+a `/Unified/v1` URL derived from `ANTHROPIC_BASE_URL` or `ANTHROPIC_CUSTOM_HEADERS`, and a Forge relay profile uses only
+its own provider's line.
+
+* DeepSeek: replace the `DEEPSEEK_*` lines with the standard ones (the Harness child interface is unchanged;
+  `deepseek-v4-pro` is still implied on `api.deepseek.com`):
+
+  ```bash
+  ANTHROPIC_BASE_URL=https://api.deepseek.com/anthropic
+  ANTHROPIC_API_KEY=<key>
+  OPENAI_BASE_URL=https://api.deepseek.com/v1
+  OPENAI_API_KEY=<key>
+  ```
+
+* Anthropic-only setups that used the OpenAI side (derived URL, or the DeepSeek Harness): set `OPENAI_BASE_URL`,
+  `OPENAI_API_KEY` and, for a gateway that needs a subscription header, `OPENAI_CUSTOM_HEADERS` (the same header as
+  `ANTHROPIC_CUSTOM_HEADERS`).
+* `HYPERLOOM_LLM_MODE`: delete it; `install_baremetal.sh` always infers Anthropic-only, as when it was unset (to drop an
+  OpenAI route, delete its `OPENAI_*` lines).
+* `CLAUDE_CODE_USE_VERTEX`: Vertex is unsupported (a Vertex-only host picked Claude and every specialist failed); set
+  `ANTHROPIC_BASE_URL` and a key. `CLAUDE_CODE_USE_BEDROCK` is unchanged.
+* Forge's `--agent-options-json` no longer takes `gateway`; Codex takes its gateway from `OPENAI_*`.
+* `customApiUrl` in `~/.claude/config.json` and the Anthropic one-shot client drop a trailing `/v1` or `/v1/messages`
+  from `ANTHROPIC_BASE_URL`.
+
+### Required: rename `XDIT_QUALITY_REF` to `HYPERLOOM_QUALITY_REF`
+
+`XDIT_QUALITY_REF` / `XDIT_QUALITY_REF_WRITE` are neither read nor set; the quality gate, a round's environment and the
+shipped `xdit.sh` use only `HYPERLOOM_QUALITY_REF` / `HYPERLOOM_QUALITY_REF_WRITE`. Rename them in your launchers and
+scripts.
+
+### Required: boolean variables read `0`, `false` and `off` as off
+
+`1`, `true`, `yes`, `on` mean on; `0`, `false`, `no`, `off` and blank (`NAME=`) mean off, case-insensitive; unset keeps
+the default.
+
+| Variable | Default | 1.2.1 | Now |
+| --- | --- | --- | --- |
+| `HYPERLOOM_SKIP_FRAMEWORK_CHECK` | off | any non-empty value, `0` and `false` included, skipped the framework/ROCm gate | only an on value skips it |
+| `FORGE_FUSION_SERVING_CHECK` | on | only `0` turned it off | any off value, blank included, turns it off |
+| `HYPERLOOM_ENABLEMENT_DISABLE_TARGETED_BUILD` | off | only `1` turned it on | any on value turns it on |
+| `HYPERLOOM_RSI_WRITE_ONLY` | off | only `1` turned it on | any on value turns it on |
+| `HYPERLOOM_WEIGHT_PREFETCH` | off | an unrecognised value meant off | an unrecognised value is refused |
+| `AITER_LOG_TUNED_CONFIG` (Forge GEMM-tune demand parse) | off | any value but blank and `0` meant on | any off value means off; an unrecognised one too |
+| `HYPERLOOM_VLLM_IMAGE_SOURCE` | off | only `1` turned it on | any on value turns it on; an unrecognised value is refused |
+| `HYPERLOOM_QUANT_STRICT_VALIDATION` | on | `off` and any unrecognised value meant on | `off` turns it off; an unrecognised value is refused |
+| `HYPERLOOM_EXPLORE_PROJECTION` | off | an unrecognised value meant off | an unrecognised value is refused |
+| `HYPERLOOM_INFERASIM_HARVEST` | on | blank and any unrecognised value meant on | blank turns it off; an unrecognised value is refused |
+| `HYPERLOOM_TRACELENS_REPORT` and `HYPERLOOM_COLLECTIVE_ALLOW_INFERRED_SHAPES` | off | an unrecognised value meant off | an unrecognised value is refused |
+| `INFERENCE_OPTIMIZER_REQUIRE_KERNEL_ACCURACY` and `HYPERLOOM_GPU_POWER_SAMPLING` | on | an unrecognised value meant on | an unrecognised value is refused |
+
+A refused value raises an `EnvValueError` naming the variable (`FORGE_FUSION_SERVING_CHECK='y' is not a boolean;
+expected 1/true/yes/on or 0/false/no/off (or blank for off)`): at launch for `HYPERLOOM_SKIP_FRAMEWORK_CHECK`, else in
+the step that reads it (enablement build, fusion lane, RSI archive, server boot, ...). Check launchers and `.env` for
+`HYPERLOOM_SKIP_FRAMEWORK_CHECK=0` (now keeps the check) and for a blanked default-on switch.
+
+### Required: malformed numeric and choice values stop the run
+
+These now refuse, with an `EnvValueError` naming the variable, a value they used to ignore or replace with the default;
+a blank number means the default. Check the launchers and environment files that set them:
+
+* `HYPERLOOM_AGENTIC_BACKEND`: `mlperf`, `inferencex`, or unset/blank (`inferencex`); 1.2.1 ran InferenceX for any
+  other value. The `aiperf` value that releases before #2614 recorded in session state is refused too.
+* `GEAK_FLUSH_GRACE_S`: an integer; `0` now means no flush grace (1.2.1 used 180 for a non-integer or non-positive
+  value).
+* `KNOWLEDGE_STORE_MODE`: `local` or `remote`, case-insensitive, in every reader (Hyperloom, Forge, the PR-monitor URL,
+  the keep column; some treated another value as `local`). A blank `KNOWLEDGE_LOCAL_ROOT=` now means unset (in 1.2.1
+  every Forge controller exited 1).
+* `LOCAL_KB_PLANNER_TIMEOUT_SECONDS` (`nan` and `inf` refused too) and `LOCAL_KB_PLANNER_MAX_OUTPUT_TOKENS`.
+* `HYPERLOOM_GEMM_SHAPE_CAPTURE_TIMEOUT_SEC`, `FORGE_FUSION_MAX_TURNS`,
+  `FORGE_PREPARE_{MAX_ATTEMPTS,MAX_WALL,ATTEMPT_CAP,MIN_RETRY}` and
+  `FORGE_PREFLIGHT_{CORRECTNESS_TIMEOUT,BENCH_TIMEOUT,GRAPH_TIMEOUT,DIAG_CHARS}` (read when the Forge module loads, so
+  a bad value stops the command at start).
+* `TP`, `EP`, `CONC`, `ISL`, `OSL`, `MAX_MODEL_LEN` and `RANDOM_RANGE_RATIO` wherever the launch shape or a fallback
+  reads them (a negative pin is refused; `0` still means unset).
+* `HYPERLOOM_KERNEL_OPT_GATE_TOP_N`, `HYPERLOOM_INFERASIM_HARVEST_{GPUS,TIMEOUT_SEC}`,
+  `HYPERLOOM_MEASUREMENT_MAX_AGE_DAYS`, `CU_NUM` (prewarm), `HYPERLOOM_EXPLORE_PROJECTION_TOP_K` (negative refused) and
+  the two `HYPERLOOM_EXPLORE_PROJECTION_*MARGIN_PCT` (non-positive refused, no longer defaulted).
+
+### Required: a session's workload, topology and model come from its flags and state
+
+* `optimize --resume-from` runs the recorded `TP`/`EP`/`CONC`/`ISL`/`OSL`/`MAX_MODEL_LEN`/`PRECISION`: a `--tp`,
+  `--conc`, ... or `--extra-env` pin naming another value exits 2 (it used to win; `--tp` then failed every round).
+  Start a new session to change the workload.
+* An exported `RANDOM_RANGE_RATIO` or `PORT` no longer reaches the rendered rounds: pin it with `--extra-env`.
+* `PROFILE_OSL` is not read: pass `--profile-osl`. `TARGET_GPU_TYPE` is neither read nor exported: use `--gpu-type` or
+  `GPU_TYPE`.
+* `hyperloom optimize` no longer exports `EP` or `MAX_MODEL_LEN`: a script
+  it starts takes them from its point or its arguments.
+* `--framework-path` (and `--benchmark-scripts-dir`, `--xdit-model-name`) wins over a stale `FRAMEWORK_REPO_PATH`,
+  `<FW>_REPO_PATH` or `<FW>_DIR`; a resume keeps the tree the session recorded (the tree it patched).
+* A hosted app no longer copies `INFERENCE_OPTIMIZER_EXTRA_ENV` / `INFERENCE_OPTIMIZER_SERVER_ARGS` into the
+  measurement spec.
+
+### Required: workspace, cache and install paths
+
+* `hyperloom optimize` without `USER_DATA_PATH` exports the workspace it defaulted to, so the local KB is
+  `<workspace>/knowledge` and Forge's state `<workspace>/kernelforge`, not `~/.cache/hyperloom/...`: move the old
+  directories there, or set `KNOWLEDGE_LOCAL_ROOT` / `KERNELFORGE_PROJECT_ROOT` to them. A blank `USER_DATA_PATH` counts
+  as unset everywhere.
+* An absolute `XDG_CACHE_HOME` replaces `~/.cache` for the KB and Forge state defaults, the KB spool, the DeepSeek and
+  Codex homes and the GEMM script-probe cache.
+* Reverting a kernel patch also clears the directories `TRITON_CACHE_DIR` and `TORCHINDUCTOR_CACHE_DIR` name, and the
+  Triton and Inductor caches under an absolute `XDG_CACHE_HOME`: point them at caches only Hyperloom uses.
+* Forge fusion source backups and serving-smoke logs move from `$USER_DATA_PATH/forge_fusion` (or `/tmp/forge_fusion`)
+  to `<forge project root>/forge_fusion` (`KERNELFORGE_PROJECT_ROOT`).
+* Forge's assembly and HIP compiles and a targeted vLLM build take the ROCm root from the first non-blank of
+  `ROCM_HOME`, `CUDA_HOME`, `ROCM_PATH`, `HIP_PATH` (else `/opt/rocm`), as native recipes do; Forge read only
+  `ROCM_PATH`, and the targeted build let a blank `ROCM_HOME` hide `ROCM_PATH`.
+* Without `REPO_ROOT`, preflight, `install_baremetal.sh` and `local_setup.sh` in a `pip install --target` workspace use
+  its own `.env`, as `install.sh` does (they looked one directory up).
+* `install.sh` and the shell recipes keep a variable exported empty (`NAME=`), as preflight does, instead of filling it
+  from `.env` or the kernel-agent env file (only an empty `HYPERLOOM_RUN_MODE` is still filled): unset it to take the
+  file's value.
+* `local_setup.sh --user-data-path` keeps an exported `HYPERLOOM_RUNTIME_DIR` and `LOCAL_SETUP_ENV`.
+* `hyperloom setup` treats `.env` as authoritative (dropping the shell's LLM and workspace variables) only when it is
+  this account's alone and a line starts `HYPERLOOM_RUN_MODE=` or `HYPERLOOM_SETUP_ENV_AUTHORITATIVE=1` is set, as
+  preflight and `install.sh` do; a commented-out run mode no longer counts.
+
+### Required: LLM settings that now take effect, or take effect differently
+
+* `HYPERLOOM_REASONING_EFFORT` sets the Claude orchestrator's effort (`medium` when unset) and Codex sessions' and
+  specialists'; an unrecognized value is refused everywhere (it was ignored, or ran the orchestrator at `medium`).
+  `INFERENCE_OPTIMIZER_CLAUDE_{EFFORT,ORCHESTRATION_EFFORT,THINKING}` and `OPENAI_REASONING_EFFORT` are gone.
+* `INFERENCE_OPTIMIZER_STRICT_STOP_REASON` is gone: an unknown stop reason is recorded as `unknown` with a warning.
+* `${VAR}` in `ANTHROPIC_CUSTOM_HEADERS` / `OPENAI_CUSTOM_HEADERS` expands only `ANTHROPIC_API_KEY`,
+  `ANTHROPIC_AUTH_TOKEN` and `OPENAI_API_KEY`, on every path including Forge.
+* A `CLAUDE_CODE_USE_BEDROCK`-only host passes the credential preflight (it exited 2). `install.sh` and
+  `install_baremetal.sh` apply the CLI's credential rules, so a key for the provider's own endpoint, or Bedrock, needs no
+  `*_BASE_URL` there either; `install.sh` checks once it has found Python.
+* Forge and TraceLens run the model a known gateway host serves (`deepseek-v4-pro` on `api.deepseek.com`) when
+  `CLAUDE_MODEL` / `CODEX_MODEL` is unset. `ANTHROPIC_MODEL` no longer names TraceLens's model: set `CLAUDE_MODEL`.
+* `install.sh` writes `GEAK_CLAUDE_MODEL` to `.env` and `kernel-agent.env.sh` only when you set it; preflight derives it
+  per run. Delete a `GEAK_CLAUDE_MODEL=claude-opus-5-5` line an earlier install wrote (on a DeepSeek host it pins a model
+  the gateway does not serve).
+* `HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=0` in `kernel-agent.env` is honoured (`install.sh` no longer resets it).
+* A `CLAUDE_MODEL` / `CODEX_MODEL` or provider side set only in `.env` reaches orchestration and the specialists (they
+  read only the shell's).
+* `AITER_ROOT_DIR` is only aiter's build/cache root; Forge finds the aiter source where `aiter` imports from.
+
+### Required: one rule decides which variables are credentials, and what a child inherits
+
+* A name is a credential when Hyperloom names it (its gateway, sandbox and signing keys) or it contains `SECRET`,
+  `PASSWORD`, `PASSWD`, `CREDENTIAL`, `API_KEY`, `ACCESS_KEY`, `PRIVATE_KEY`, `AUTH`, `HEADERS` or `SIGNATURE`, ends in
+  a `KEY` segment, or has a word ending in `TOKEN`. Token-count knobs (`*_TOKENS`, `*_PER_TOKEN`) are not: they now
+  reach multi-branch lease commands, `knob_tune` and prewarm builds. A name
+  only another rule matched before is now withheld and masked: rename a knob that collides.
+* A benchmark server and client, a hosted runner, a multi-branch lease command, `knob_tune`, a prewarm build and an
+  enablement's KEEP probe inherit no credential but `HF_TOKEN`, no start-up hook (`LD_PRELOAD`, `BASH_ENV`, ...) and no
+  `INFERENCE_OPTIMIZER_EXTRA_ENV`: a launch that read `GITHUB_TOKEN` or a reference script's
+  `VLLM_API_KEY` export from the host no longer gets it.
+* KernelForge's generated GEMM tuner, benchmark and correctness drivers and sweep runs, and an enablement's replayed
+  setup commands, run without Hyperloom's own credentials (gateway, provider, KB, sandbox and signing keys), start-up
+  hooks or `INFERENCE_OPTIMIZER_EXTRA_ENV`.
+* A confined or remote multi-branch sandbox gets the specialist's names: now also the AWS credentials and profile,
+  `CLAW_SESSION_ID` and `CLAUDE_CODE_*PROMPT_CACHE_TTL`, and `HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=0` withholds every
+  provider and gateway credential from it; a confined one still gets `HF_TOKEN` from its lease, as a measured child
+  does. A specialist also gets `GEAK_CLAUDE_MODEL`, `CURL_CA_BUNDLE` and `GIT_SSL_CAINFO`.
+* A hosted runner no longer passes `LOCAL_RANK`, `LOCAL_WORLD_SIZE`, `NODE_RANK`, `GROUP_RANK`, `ROLE_RANK`, `SLURM_*`,
+  `OMPI_*`, `PMIX_*`, `PMI_*` or `TORCHELASTIC_*` to its benchmark children; a confined sandbox drops the scheduler
+  prefixes too.
+* An enablement runtime override's `runtime_env` drops, with a warning, what a variant may not set (`NODE_OPTIONS`,
+  `PYTHONHOME`, `PYTHONUSERBASE`, `PERL5OPT`, `GIT_SSH_COMMAND`, `CDPATH`, `IFS`, Hyperloom's credentials).
+
+### Required: GPU masks are read the way ROCm reads them
+
+`ROCR_VISIBLE_DEVICES` slices the cards and `HIP_VISIBLE_DEVICES` (else `CUDA_VISIBLE_DEVICES`) picks positions inside
+that slice, in every reader:
+
+* `ROCR_VISIBLE_DEVICES=0,1` + `HIP_VISIBLE_DEVICES=1` is card 1 for the GPU count, the specialist pool, the card a
+  round's server runs on and the multi-branch scheduler (1.2.1: cards 0 and 1).
+* Preflight no longer rewrites `HIP_VISIBLE_DEVICES` to `0..N-1`. A HIP mask naming physical cards beside a ROCr mask
+  (`ROCR=3` + `HIP=3`) leaves no GPU and the launch refuses: set HIP to positions inside the ROCr mask, or unset it.
+* A mask naming a card twice (`1,1`) is no card. A blank mask (`ROCR_VISIBLE_DEVICES=`) leaves the session no card
+  (`GPU card        : none (...)`, identified by `--gpu-type`; 1.2.1 read every card), and the TraceLens arch
+  microbenchmark finds no candidate GPU.
+* A child pinned to cards (GPU specialist, multi-branch sandbox, a round's server or script, a partition-sweep
+  process) gets only `ROCR_VISIBLE_DEVICES` (its cards) and `HIP_VISIBLE_DEVICES` (`0..N-1`); other masks are dropped.
+* Preflight no longer warns about `$TP` against `rocm-smi`'s count, and `check_gpu_visibility` is gone from the install
+  record; the base launch refuses a base the visible cards cannot hold, now also when a mask leaves none.
+* `HSA_VISIBLE_DEVICES` and `GPU_DEVICE_ORDINAL` select no card on current ROCm and no longer count as a GEAK handoff
+  pin.
+* Forge's `gemm-tune --mp 0`, rewrite-dispatcher rank check and split-K trial compose the same way: a blank HIP mask is
+  no card (it fell through to `CUDA_VISIBLE_DEVICES`, which the tuner copied into HIP), and a generated tuner script
+  pins its own card only when it inherits no HIP or CUDA mask.
+
+### Required: framework, version and gfx-target settings
+
+* A session module run by hand (an executor, a recipe write, a profile helper) stops with `RuntimeError: FRAMEWORK is
+  not set: ...` instead of assuming SGLang (or none): export `FRAMEWORK` first. `hyperloom optimize` and
+  `hyperloom conc-sweep` export the session's.
+* `FRAMEWORK_VERSION` (`--framework-version`) now also names the framework version in the provenance stack
+  fingerprint, and `SGLANG_VERSION` / `SGL_VERSION` / `VLLM_VERSION` the recorded `framework_version` when neither is
+  given; drop a stale `<FW>_VERSION` export naming another version.
+* `GFX_ARCH` is not read: rename it to `HYPERLOOM_GFX_ARCH`, which now stands in for the card's arch everywhere (recipe
+  KB identity, enablement builds, quantization's scheme check, Forge tuning keys), not only provenance, the platform
+  fingerprint and native builds. A value naming no gfx target is ignored. The native prewarm's `--gfx` /
+  `HYPERLOOM_BUILD_GFX` / `GPU_ARCHS` are reduced to one target (`gfx942:sramecc+` and `gfx942;gfx950` are `gfx942`).
+
+### Required: `card_watch.REFUSE_UNOBSERVABLE` is removed
+
+`hyperloom.measure.runner.card_watch.REFUSE_UNOBSERVABLE` is gone, with no
+replacement; importing it fails with `ImportError`. It was a module constant,
+always `True` outside tests. An enforcing card guard now always refuses a
+result whose cards the runner's view of the machine refused it a look at
+(`unobservable`), as the infrastructure failure `cards_unobservable`: before
+the test starts when the first look is refused, once it ends when a later one
+is. There is no way left to keep such a result while enforcing.
+With `HYPERLOOM_CARD_GUARD=observe` the result is kept, says `unobservable`
+and why, and carries a warning, as before.
+
+### Required: the global Experience KB is removed
+
+Each workspace keeps only its local Experience KB. Drop `HYPERLOOM_GLOBAL_KB_URL`, `HYPERLOOM_GLOBAL_KB_TOKEN` and
+`HYPERLOOM_KB_DATABASE_URL` (the service is SQLite only; the `kb-service` extra that installed `psycopg` is gone).
+
+* `experience_kb_service push`/`pull` and `hyperloom-kb push`/`pull`/`rebind` exit 2 (`invalid choice`); the service
+  answers 404 to `POST /v1/push`, `/v1/pull`, `/v1/rebind` and `GET /v1/files/{sha256}`.
+* Export pages drop `after_id`, `next_cursor_id` and `state`; log lines drop `client_kb_id` and `client_name`;
+  `hyperloom_kb_sync_batches_total` is gone.
+* The first start migrates the database to version 2, dropping the push/pull tables and `writes` and keeping every
+  Experience, label and exclusion; Experiences pulled earlier now show in `list` and `export`. An earlier release
+  refuses the migrated database (`newer than this code's 1`).
+* `include` of an Experience a restore already let back answers `not_excluded` and adds no history entry.
+* `kernelforge export-runs` no longer writes the empty `raw-logs-not-collected.log` or a top-level `raw_logs`, and the
+  `kernelforge-v1` mapping links no raw log. Re-collecting a KernelForge Experience collected under 1.2.1 (which holds
+  that empty log) conflicts with HTTP 409 and leaves the stored one as it is.
+### Required: a local sandbox's account options are removed
+
+A local sandbox's processes always run as the provider's own account: nothing
+inside Hyperloom ever named another, so nothing a session does changes.
+Passing a removed keyword fails with `TypeError`; reading a removed attribute
+fails with `AttributeError`.
+
+- `hyperloom.sandbox.local.ProcessUsers` options `sealed_user` and
+  `unsealed_user`: no replacement. To keep one sandbox's processes from
+  another's files and signing key, give the provider a plan
+  (`ProcessUsers(plan=...)`), which runs them in bubblewrap where the host
+  allows it. `ProcessUsers` keeps `launcher_python` and `plan`; pass them by
+  keyword, since `plan` is now its second field.
+- `hyperloom.sandbox.local_sandbox.SandboxRuntime.user`: no replacement.
+  `SandboxRuntime` takes `on_end`, `launcher_python` and `confiner`.
+- `hyperloom.sandbox.identity.generate_signing_identity(owner=)`: no
+  replacement; the key file and its directory stay with the calling account.
+
+Two checks that no Hyperloom caller could fail are gone too:
+`LocalSandboxProvider` no longer refuses two templates of the same name (the
+later one is kept), and `hyperloom.measure.hosted.HostedMeasurementBackend.start()`
+no longer checks that `HostedConfig.archive`, a required field, is not `None`.
+Give each template its own name, and an archive.
+
+### Recommended: a `p50_interactivity` session also guards decode speed
+
+A multi-branch or single-lineage AgentX session graded on P50 interactivity now
+also refuses a candidate whose P50 decode speed, `1000 / tpot_p50_ms` in tokens
+per second per user, falls more than the guard band
+(`HYPERLOOM_PERF_NOISE_PCT`, default 5%) below its parent's. The refusal is
+`decode_speed_regressed`; like the other guards it holds a gain back for a
+retest and refuses a candidate short of the bar outright. A multi-branch
+judgement's `recorded_value` gains `decode_speed_p50` and `tpot_p50_ms`, and a
+root test that reports no `tpot_p50_ms` sets no baseline. The session also
+refuses a candidate whose P50 decode speed falls more than a fixed 5% below the
+root's baseline as `decode_speed_below_root`, a bound on the whole chain of
+commits that the guard band does not move: in a multi-branch session against
+the PRELUDE baseline, every candidate but the root itself; in a single-lineage
+session against the baseline measurement, at a KEEP and a correctness-fix KEEP
+alike. Match both new refusals wherever you match `p90_regressed` or
+`total_regressed`. A `total_token_throughput` session is unchanged.
+
+### Recommended: denial rules, skip reasons and a note that no longer occur
+
+A `policy_denied` event no longer carries the rules `specialist_domain_in_flight`
+or `extend_lease_bounds`; an explore result no longer skips a variant as
+`compatibility_filter` for a model-class flag; and a specialist result no
+longer carries the note `patch_safety_forbidden_fields`. Stop matching on them.
+
+### Recommended: CLOSE no longer runs a post-optimization roofline
+
+CLOSE no longer profiles the final stack once more after a kernel-level
+optimization landed. `close.steps` in `session_breakdown.json` no longer has a
+`post_opt_roofline` step, `reports/kernel_roofline_opt.json` is no longer
+written, `state.json` drops `roofline_runtime_sec`, and the workflow-evaluation
+contract digest changes with it. The report's Roofline Comparison still sets
+the PRELUDE snapshot against the latest roofline the session ran. Stop reading
+the step and the file.
+
+### Recommended: records nothing wrote or read are removed
+
+These were always empty, always zero, or written and never read. Stop reading
+them:
+
+* `close.baseline_progress.arg_error_streak` in `session_breakdown.json`, and
+  `baseline_arg_error_streak` and `leg_ended_ts` in `state.json`.
+* The `ndjson_drain` close step, which the workflow-evaluation contract still
+  listed though no session recorded it. New sessions stamp the contract digest
+  `b9418b6e89703bb38c7f39a642d4233a1fb7b76291f66d21f8ab5f6b25582427`.
+* `integration/summary.json` and `integration/results/*.json` under
+  `kernel-agent/forge/`, and `results_dir` in the integration summary the
+  KERNEL phase records; the summary itself still carries every patch's result.
+* `runtime/recipe_kb/.kb_pitfalls.json` and `.kb_lessons.json` in the session
+  directory; the matched rows are still in `state.json` as
+  `warm_start_pitfalls` and `warm_start_lessons`.
+* `baseline.source` and `baseline.wall_seconds` in a multi-branch
+  `MB-reports/session_breakdown.json`, always `""` and `null`.
+
+### Recommended: a multi-branch session no longer writes a dashboard
+
+A multi-branch session no longer writes `MB-dashboard/`: EXPLORE no longer
+rebuilds `dashboard.json` and `dashboard.html` after each judge call, and CLOSE
+and `final-only` no longer write them. `MB-report.json` drops
+`exports.dashboard`, and `MB-report.md` drops its `Dashboard:` line. Stop
+reading the directory and the field; `MB-reports/session_breakdown.json` and
+`MB-scheduling/MB-decisions.jsonl` are written as before. The
+`hyperloom_multibranch.blackboard.dashboard` package and
+`hyperloom_multibranch.scheduling.dashboard` are removed, with
+`SessionLayout.dashboard`, `ExportSources.dashboard`, `CloseExports.dashboard`
+and the helpers only the dashboard called: `direction_occupancy` and
+`hypothesis_ledger` in `hyperloom_multibranch.blackboard.rsi.analysis`, and
+`PENDING_CONFIRM_HOLD` in `hyperloom_multibranch.blackboard.rsi.frontier`.
+
+### Recommended: hosted runners are served the compiled-code cache
+
+A hosted multi-branch session with `HYPERLOOM_JIT_STORE` set now serves the
+cache to its runners in the grant's measurement sandboxes, and publishes into
+the store what those tests compiled when they succeed, so the store grows from
+hosted tests. A candidate that patches aiter's `csrc` or `hsa`, refused as
+`preflight_mismatch` on a hosted runner until now, is measured when the app
+offered the cache, unless its sheet keeps the aiter cache from being used (it
+sets `AITER_JIT_DIR` itself, say). To deploy:
+
+1. Upgrade the app, so that the `HYPERLOOM_SOURCE_SHA` it passes on every
+   create names this release, with that commit's runner-cache entry built. A
+   hosted runner runs that commit from that entry, so a session's app and its
+   runners always run the same release.
+2. Then remove `HYPERLOOM_JIT_CACHE` from the `measurement` template, with any
+   directory of the store (or an interim path) it mounted or named. A runner
+   with the variable set reads that directory and does not ask the app, and a
+   store a sandbox can write is one a candidate can poison. Do it only after
+   step 1: a runner on the previous release that loses the variable builds
+   cold and refuses `csrc` patches. See
+   [the hosted guide](../how-to/hosted-multibranch-new-cluster.md).
+
+### Recommended: drop variables Hyperloom no longer reads
+
+Nothing reads these; each setting keeps its unset default. Drop them from launchers, `.env` and `kernel-agent.env`:
+
+* Optimizer and preflight: `INFERENCE_OPTIMIZER_{CATALOG_PROBE_URL,CATALOG_PROBE_TIMEOUT_SEC,EXPECTED_FRAMEWORK,RUN_LOG,SATURATION_WITHIN_PCT}`,
+  `EXPECTED_FRAMEWORK`, `MN_BACKEND`, `HYPERLOOM_DUAL_CHUNK_BACKEND`, `SGLANG_WATCHDOG_TIMEOUT`, `SGLANG_CONTEXT_*`,
+  `INFERENCEX_{BASE_URL,TIMEOUT_SEC,MAX_ATTEMPTS}`, `GEAK_CONFIG`, `GEAK_BASE_URL`, `FRAMEWORK_EXPLORER_DISK_MIN_GB`,
+  `GEAK_{RUN_MODE,SCORE_TARGET,SKIP_PROFILE,MAX_BENCHMARK_SHAPES}` (GEAK no longer reads them; the installer stops
+  writing them).
+* Profiling and TraceLens: `HYPERLOOM_PROFILE_{MAX_ITERS,DELAY_ITERS,DISABLE_CUDA_GRAPH}`, `HYPERLOOM_RECIPE_SITES`,
+  `HYPERLOOM_HOST_PROBE_{MAX_SITES,ARG_SAMPLES}`,
+  `TRACELENS_SPLIT_*`, `TRACELENS_{CAPTURE_FOLDER,ARCH_BENCHMARK_TIMEOUT_SEC,REPO,REF}`, `HYPERLOOM_TRACELENS_*_THRESHOLD`,
+  `INFERENCE_OPTIMIZER_{KV_METRICS,KV_SCRAPE_INTERVAL_SEC,RUN_GRID_WARMUP,STEADY_STATE_MODE,CHUNK_QUALITY_MIN_BUSY_RATIO,AITER_CONFIG_CACHE_DIR,TRAJECTORY_LLM_REVIEW,SPECIALIST_AUTO_RETRY*}`,
+  `DSL2_ROOT`, and `GPU_MEMORY_UTILIZATION` / `ENABLE_TORCH_COMPILE` as fallbacks.
+* GEMM kernel lane: `FORGE_GEMM_TUNE_{MP,KB_CURRENT_LIB}`, `HYPERLOOM_GEMM_{TUNING_TIMEOUT_SEC,ALIGN_*,TUNE_SEC_PER_SHAPE}`,
+  `HL_KERNEL_PATCH_BUDGET`.
+* KernelForge: `FORGE_AGENT_API_*`, `FORGE_AGENT_{TIMEOUT_SEC,PRECHECK,FALLBACK_PROVIDER,OPTIONS_JSON}`,
+  `FORGE_FUSION_{AGENT_TIMEOUT_SEC,AUTHOR_ATTEMPTS,DISCOVERY_TURNS,LLM_ATTEMPTS,LLM_RETRY_BASE_SEC,LLM_RETRY_MAX_SEC,VENDOR}`, `FORGE_LLM_RETRY_DEADLINE_SEC`, `FORGE_KB_WARMSTART_*`,
+  `PR_KB_{CANDIDATE_CAP,FALLBACK_MIN_WORTH,MAX_BYTES,MIN_WORTH,TIMEOUT_SEC,TOP_K}`,
+  `FORGE_TIER3_{ALLOW,DISABLE,MIN_MISSES}` (`FORGE_TIER3_TRUSTED` stays), `FORGE_PERMISSION_MODE`, `FORGE_KERNEL_BACKEND`
+  (use `--kernel-backend`), `FORGE_PROFILE_TIMEOUT_SEC` (use `--profile-timeout-sec`), `KERNEL_WORKSPACE` (use
+  `--workspace`), `KERNELFORGE_DEFER_KNOWLEDGE_MAPS`, and `FORGE_{FINALIZE_RESERVE_SEC,SALVAGE_RESERVE,TUNE_TASK_TIMEOUT,FAULTED_BLOCKLIST,MOE_DEMAND_DISABLE,MOE_TRITON_MAX_CONFIGS,SCRIPT_PROBE_CACHE,SPLITK_TRIAL,MAX_SPLITK,LOCAL_KNOWLEDGE,MAX_FUSIONS,FUSION_VENDOR,HARNESS_ALIGN_ATTEMPTS}`,
+  `HL_TUNABLEOP_*`.
+* Knowledge base, hosted and provenance: `HYPERLOOM_KB_AUTO_PUSH`,
+  `HYPERLOOM_PR_MONITOR_ENABLED` (always on), `HYPERLOOM_{GRAPH_MODE,SERVER_ARGS,GIT_SHA,IMAGE}`, `GRAPH_MODE`,
+  `SERVER_ARGS`, `MODEL_REVISION`, `CONTAINER_IMAGE` (the breakdown `image` now comes from `HYPERLOOM_ACTIVE_IMAGE_REF`).
+* Install and Slurm: `HYPERLOOM_DEPS_ROOT` (set `HYPERLOOM_CACHE_DIR` or pass `--deps-root`; `local-setup.env.sh` no
+  longer exports it), `HYPERLOOM_ROOT`, `HYPERLOOM_GEAK_SRC` (`install-geak` uses `--geak-src`, else `$GEAK_ROOT`),
+  `HYPERLOOM_{CACHE_KEEP,CLAUDE_CODE_VERSION,GEAK_NODE_VERSION}`, `HL_EXTRA_MOUNTS`, `HL_CODEX_WIRE_API` (codex
+  speaks only `responses`), and `LLM_MODEL`, `CURSOR_DEFAULT_MODEL`, `GBRAIN_*` in the Slurm `proxy.env`.
+
+Hyperloom also stops writing `LLM_API_BASE`, `VLLM_IMAGE_{UPSTREAM,BASELINE}_SHA`, `HYPERLOOM_SETUP_LLM_MODE`,
+`HYPERLOOM_WHEEL_{REPO,TAG}` (to `.env`) and `HYPERLOOM_QUANTIZATION_SKIPPED` (read the `QUANTIZATION_SKIPPED:` stdout
+line instead).
+
+### Recommended: always-empty record fields are removed
+
+Nothing set them; stop reading `graph_mode` in `manifest.json` and `model_revision` in its provenance record;
+`config.disable_cuda_graph` and `config.env_disable_cuda_graph` in `diagnostics/roofline_cuda_graph_capture_*.json`;
+and the roofline breakdown event's `disable_cuda_graph` and `profile.graph_capture_disabled`. `run_log` in
+`hyperloom optimize`'s `HYPERLOOM_LAUNCH` line is always empty (`INFERENCE_OPTIMIZER_RUN_LOG` is not read).
+
+### Required: a conc sweep with no gaining commit sweeps the root alone
+
+The concurrency sweep after CLOSE (`--enable-conc-sweep`, `conc-sweep
+SESSION_DIR`, a hosted `flow: "conc_sweep"`) no longer skips a session whose
+FINAL chose the root, chose nothing, or chose a commit whose reproduction did
+not gain over the baseline: it sweeps the root alone. Such a
+`conc_sweep_summary.json` (and the breakdown's `conc_sweep_summary`) has a
+`status` judged on the baseline points (`succeeded`, `partial`, `failed` or
+`cancelled`), its measured `baseline` arm, an `optimized` arm of
+`{"commit": null, "points": [], "skip_reason": "no_optimization"}`, an empty
+`comparison` and `summary` pairs of 0; `schema_version` stays `2.1`. Only a
+session that closed with no FINAL still reports `status` `skipped` with
+`skip_reason` `no_optimization`. A reader that took top-level
+`skip_reason == "no_optimization"` to mean "no gain to report" reads
+`optimized.skip_reason` instead. A hosted standalone sweep's `stop_reason` in
+`exit.json` becomes `conc_sweep_<status>` where it was
+`conc_sweep_skipped:no_optimization`, and a sweep whose baseline points all
+fail now exits failed where the skip exited 0, as does a hosted restart that
+sweeps such a session again. Each such session now spends one baseline sweep
+after CLOSE; turn the sweep off (`--no-enable-conc-sweep`, hosted
+`multibranch.conc_sweep: false`) where that time is not wanted.
+
+### Required: `hyperloom-multibranch` exits 3, not 2, for a session another process holds
+
+`hyperloom-multibranch run --resume`, `final-only` and `conc-sweep` now exit 3 when another run holds the session's
+lock file `MB-final-only.lock`, and the first two also when the session is still running. They exited 2, the usage-error code, until now,
+and printed the usage line for a session still running. A launcher that retried on 2 to wait for a session to be
+free must retry on 3 instead, and can now treat 2 as an error to fix. See
+[Launcher contract](../how-to/run-multibranch.md#launcher-contract).
+
+### Optional: `hyperloom-multibranch` prints a launch line and takes `--launch-info-file`
+
+`hyperloom-multibranch run`, `run --resume`, `final-only`, `conc-sweep` and `hosted run` now print a
+`HYPERLOOM_LAUNCH` line with the keys `hyperloom optimize` prints, after the line that carries the session directory,
+and all but `hosted run` take `--launch-info-file PATH`. `conc-sweep` did not print the session directory before. A
+script that reads the whole of stdout as the session directory must read its first line, or `session_dir` of the
+launch line.
+
+### Recommended: a multi-branch session without the KB Store warm-starts from a local Recipe KB
+
+A `hyperloom-multibranch` session on this machine (`run`, `run --resume`,
+`final-only`) that sets neither `KB_STORE_URL` nor
+`KB_STORE_TOKEN` used to run with no Recipe KB: PRELUDE logged `no Recipe KB is
+configured` and CLOSE recorded `kb_write_back` as `disabled`. It now reads and
+writes a local Recipe KB in the `multibranch` sub-directory of the local
+knowledge root, `KNOWLEDGE_LOCAL_ROOT`: PRELUDE reads the
+champions an earlier session on the same identity and scope wrote as warm-start
+leads and replays the best one, and CLOSE writes the final recipe back when it
+beats the scope's champion. A session with both variables set uses the KB Store
+as before, one with only one set is still refused, and a hosted session
+(`--measurement hosted`, `hosted run`) without them still has no Recipe KB.
+
+- A session whose local Recipe KB directory cannot be made or written now
+  fails before a session directory is created, naming `KNOWLEDGE_LOCAL_ROOT`.
+- The second session on an identity and scope now starts from the first one's
+  champion, which moves what it measures. A comparison that must start cold, or
+  must not be steered by sessions it does not control, runs each leg with
+  `--degraded-kb`, which `run`, `run --resume` and `final-only` now take with
+  the meaning `hyperloom optimize` gives it: no Recipe KB, and neither
+  `KB_STORE_*` nor `KNOWLEDGE_LOCAL_ROOT` read. `conc-sweep` accepts it too.
+- `conc-sweep`, and the conc sweep of a hosted run, run no PRELUDE or CLOSE and
+  no longer read `KB_STORE_*`: only one of them set no longer refuses a sweep.
+- Nothing in the directory expires: remove an identity's directory to retire
+  its records. See
+  [Run multi-branch sessions](../how-to/run-multibranch.md#local-recipe-kb).
+- `hyperloom_multibranch.blackboard.knowledge.warm_start` no longer exports
+  `IDENTITY_LABELS`, `MODEL_LABEL`, `MODEL_TYPE_LABEL`,
+  `FRAMEWORK_VERSION_LABEL` and `labels_of`; import them from
+  `hyperloom_common.kb_store`.
+
+### Required: the PrimaTune predictor is removed
+
+FRAMEWORK_AGENT no longer asks a PrimaTune service for launch proposals, and
+the untested-proposal queue holds specialist proposals only.
+
+* `optimize --primatune-endpoint` and `--primatune-mode` are rejected with
+  `unrecognized arguments`: drop them.
+* `HYPERLOOM_PREDICTOR_ENDPOINT`, `HYPERLOOM_PREDICTOR_MODE` and
+  `HYPERLOOM_PREDICTOR_TIMEOUT_SEC` are no longer read and are silently
+  ignored, so drop them from scripts and `.env`.
+* A specialist delegate's `primatune_mandate_id` is no longer resolved: the
+  dispatch runs on the `task_description` it carries, and the
+  `unknown_primatune_mandate` denial no longer occurs.
+* `state.json` drops `predictor_asked_keys`; a file an earlier build wrote
+  still loads, the key ignored. A FRAMEWORK event in `session_breakdown.json`
+  no longer records the producer `primatune` or a config-arm run for a
+  predictor answer.
+* `hyperloom.orchestrator.predictor` and `hyperloom.common.predictor_config`
+  are removed; importing them fails with `No module named`.
+
+### Recommended: the `ast`, `claude` and `runtime` extras are removed
+
+Nothing imported what they installed (`libcst`, `patch-ng`; `claude-agent-sdk`, which `[llm]` carries). Drop them from
+`pip install` lines; pip only warns about an extra the package does not provide. `[forge]` no longer installs
+`anthropic`, and `[test]` no longer installs `libcst`, `patch-ng`, `respx` or `requests`. Replace `[runtime]` with
+`[llm,forge]`, what `install.sh` installs; `[forge]` carries the PyYAML `[runtime]` added.
+
+### Optional: the quick-start image build context is removed
+
+`src/hyperloom/inference_optimizer/assets/quick-start/` (`Dockerfile`, `setup_env.sh`, `check_env.sh`) is gone. Build
+from a supported framework image and install Hyperloom as [Install](../install/install.md) describes.
+
+### Optional: drop `multibranch.make_before_break` from a campaign spec
+
+It is no longer read, like any other key `run` has no option for: a spec that
+keeps it starts without the warning it used to log.
+
+### Required: Slurm support is removed
+
+The Slurm submission bundle under
+`src/hyperloom/inference_optimizer/assets/slurm/` (`submit.sh`,
+`submit-vultr.sh`, `run_hyperloom.sbatch`, `_incontainer.sh.in`, `models.tsv`,
+`proxy.env.template`) is removed, no longer ships in the wheel, and the
+"Install on a Slurm cluster" guide is gone. A script that calls `submit.sh` or
+submits `run_hyperloom.sbatch` now fails with file not found. The variables only
+that bundle read are ignored: `HL_ALLOW_DANGEROUS_AGENT_PERMISSIONS`,
+`HL_CONF_DIR`, `HL_CONTAINER_RUNTIME`, `HL_SHARED_MOUNT`, `HL_DATA_ROOT`,
+`HL_GPU_TYPE_OVERRIDE`, `HL_PROXY_ENABLED`, `HL_CA_BUNDLE_HOST`,
+`HL_CA_BUNDLE_CONTAINER`, `HL_SHM_SIZE`, `HL_ORPHAN_MIN_AGE_S`,
+`HL_HOST_ALIAS_IP`, `HL_HOST_ALIAS_NAME`, `HL_CI_E2E`,
+`HYPERLOOM_SOURCE_DIR` and `HYPERLOOM_SOURCE_REF`; drop them from scripts and
+`.env`. `/hyperloom-setup` in docker mode no longer looks for a
+Slurm allocation and no longer writes `HYPERLOOM_DOCKER_TARGET_HOST`; the demo
+skills run Docker on the current host. To run Docker on another host, add
+`HYPERLOOM_DOCKER_TARGET_HOST=<host>` to `.env` yourself: setup keeps keys it
+does not write. To run on a Slurm node,
+allocate it yourself and follow [Install](../install/install.md) on that node.
+
+### Required: `--compare-against-gpu` and the external GPU comparison are removed
+
+`hyperloom optimize` no longer compares a session with an InferenceX reference
+GPU. `--compare-against-gpu`, `--target-advisory` and `--no-target-advisory`
+are gone, and passing any of them fails with `unrecognized arguments`: drop
+them from your launchers. `INFERENCEX_BASE_URL`, `INFERENCEX_TIMEOUT_SEC` and
+`INFERENCEX_MAX_ATTEMPTS` are no longer read; drop them from `.env`.
+
+* `optimize` no longer prints the `Target advisory : ENABLED (External target
+  gap injected into prompts; advisory-only)` or `Target advisory : DISABLED
+  (--no-target-advisory)` start-up line, nor the `[target_analysis] no
+  --compare-against-gpu set` hint on stderr.
+* The `target_analysis` action is gone. PRELUDE offers only `baseline`,
+  ENABLEMENT offers the orchestrator no action, and a delegated
+  `target_analysis` is refused as `phase_incompatible`. The workflow-evaluation
+  contract drops it from its action lists, and its digest changes with it.
+* A session no longer writes `target_analysis/target_baseline.json`,
+  `target_analysis/target_analysis_report.md` or `competitor_target.json`.
+  `final.json` no longer has
+  `external_baseline`, and `final.md` no longer has an External baseline
+  section. `state.json` drops `target_advisory_enabled`.
+* The orchestration prompt no longer carries `=== External target gap
+  (advisory) ===`, specialist prompts no longer carry the target gap, and a
+  `=== Priors-match (advisory ordering) ===` row no longer says
+  `aligns-with-latency-gap`; it lists only the research hints a variant matches.
+* `hyperloom.inference_optimizer.baseline_comparison` and
+  `hyperloom.orchestrator.actions.executors.TargetAnalysisExecutor` are
+  removed. The research scout's hints, still written to `research_hints.md` and
+  `research_hints.json`, moved to
+  `hyperloom.inference_optimizer.session.research_hints`.
+
+### Required: the session package is removed
+
+`hyperloom optimize`, `hyperloom recover` and `hyperloom conc-sweep` no longer
+write the session package: no `hyperloom-session-packages/<session id>.zip`,
+no loose copies and no `PACKAGE_MANIFEST.json` / `PACKAGE_MANIFEST.txt` under
+`<session dir>/archive/` or the destination you named. Read the files from the
+session directory itself.
+
+* `state.json` in the session directory carries `operator_extra_env`, the
+  `--extra-env` values, unmasked: the package held the only copy with them
+  masked. Whatever copies a session out of its directory must leave
+  `state.json` behind or mask `operator_extra_env` itself.
+* The completeness record of `PACKAGE_MANIFEST.json` (`complete`,
+  `dropped_files`, `failed_files`, `refused_files`) is gone with it.
+* `HYPERLOOM_SESSION_PACKAGE_DEST` and `HYPERLOOM_SESSION_PACKAGE_LOOSE` are no
+  longer read and are silently ignored; drop them from scripts and `.env`.
+* CLOSE no longer runs the `artifact_package` step: `close.steps` in
+  `session_breakdown.json` no longer lists it, `close.artifacts` drops
+  `artifact_package_path`, and the workflow-evaluation contract digest changes
+  with it. The CLOSE refresh of the breakdown's `close` section still runs.
+* The `Artifact package` line of `optimize` and the `artifact package` line of
+  `recover` are no longer printed.
+* `hyperloom.inference_optimizer.breakdown.package_session_artifacts` and the
+  `session_package` module are removed, with `ARCHIVE_DIRNAME`,
+  `PRIVATE_SESSION_SUBDIRS` and `archive_root` in
+  `hyperloom.inference_optimizer.session.paths`; importing them fails with
+  `ImportError`.
+
+### Required: Langfuse tracing, `hyperloom session backfill` and the trajectory ledger are removed
+
+Hyperloom no longer sends a session's trace to Langfuse, live or after the
+fact, and no longer writes the trajectory ledger that only Langfuse read.
+`llm_calls.jsonl`, `conversations.jsonl` and `decision_trace.jsonl` under
+`reports/trace/` are written as before.
+
+* `hyperloom session backfill` is removed: it now prints the `hyperloom` usage
+  and exits 2, and `python -m hyperloom.inference_optimizer.tools.backfill_langfuse`
+  fails with `No module named`. Drop it from your scripts.
+* `HYPERLOOM_LANGFUSE_ENABLE`, `LANGFUSE_HOST`, `LANGFUSE_PUBLIC_KEY`,
+  `LANGFUSE_SECRET_KEY` and `LANGFUSE_FLUSH_INTERVAL` are no longer read and
+  are silently ignored; drop them from `.env` and your launchers. `install.sh`
+  no longer installs the `langfuse` SDK, and the package's `trace` extra is
+  gone.
+* `hyperloom recover` reads only the session directory. It rebuilds
+  `session_breakdown.json`, and treats a session as complete when
+  `state.json` has `close_sequence_done` and `session_breakdown.json` is on
+  disk. Its status line no longer prints
+  `breakdown_recorded` or `counts_final`. A cleanly closed session now
+  reports "already complete" and is left as it is; before, with Langfuse
+  off, every `recover` rebuilt its `session_breakdown.json`. A script that
+  relies on that rebuild must pass `--force`.
+* `session_breakdown.json` no longer carries `metadata.langfuse`,
+  `close.steps` no longer has a `langfuse_flush` step, and the
+  workflow-evaluation contract digest changes with it. A session no longer
+  writes `reports/trace/langfuse_receipt.json` or the
+  `reports/trace/.session_start.claim` and `.session_breakdown.claim` markers.
+* In Python, `hyperloom.inference_optimizer.trace.langfuse_emitter`,
+  `langfuse_mapping`, `trace_env` and `trajectory_projection`,
+  `hyperloom.inference_optimizer.breakdown.patch_breakdown_langfuse`,
+  `breakdown.collectors.collect_langfuse` and `langfuse_block`,
+  `breakdown.recorder.record_metadata_langfuse` and
+  `breakdown.schema.V6MetadataLangfuse` are gone, with no replacement.
+* A session no longer writes `reports/trace/trajectory/*.jsonl` (the
+  `session`, `phase`, `intent`, `task`, `task.retry`, `llm.call`,
+  `llm.request`, `tool`, `prompt.snapshot` and `context.compaction` events).
+  A failed orchestration call is still a `status=error` row in
+  `llm_calls.jsonl` and a warning in the coordinator log. The token usage of
+  the TraceLens agent run was recorded only there and is no longer recorded.
+  The TraceLens analysis CLI no longer takes `--trajectory-session-dir`,
+  `--trajectory-phase`, `--trajectory-tick`, `--trajectory-task-id` or
+  `--trajectory-parent-span-id`; passing one now fails with an argparse error.
+* In Python, `hyperloom.inference_optimizer.trace.trajectory_trace`,
+  `tool_events`, `context_events` and `request_events`,
+  `hyperloom.orchestrator.roles.claude_requests`,
+  `hyperloom.inference_optimizer.session.session_paths.trajectory_dir`,
+  `hyperloom_common.llm.llm_request_hooks` (its `AnthropicStream` now lives in
+  `hyperloom_common.llm.llm_config`, without an observation argument) and
+  `hyperloom_common.llm.token_usage.anthropic_usage_counts` are gone, with no
+  replacement.
+* A session no longer writes `runtime/recipe_snapshot/.audit.jsonl`, the
+  audit of Recipe KB reads and remote KB Store publish attempts, and
+  `decision_trace.jsonl` rows no longer carry `decision_id`. In Python,
+  `hyperloom.inference_optimizer.session.session_paths.recipe_snapshot_audit_jsonl`,
+  `hyperloom.orchestrator.knowledge.remote_publish.record_remote_recipe_audit`
+  and `RemoteRecipeAudit`, `hyperloom.orchestrator.knowledge.remote_recipe.audit`
+  and `hyperloom_common.timeutil.elapsed_ms` are gone, with no replacement.
+
+## Upgrading from 1.2.0
+
+### Required: finish sessions started by 1.2.0 before upgrading
+
+The session database loses the `lane_capacity` and `round_events` tables, the
+`in_reply_to` column of `events` and the `bringup_round` rows of `leases` (the
+entries below say what replaces each), and there are no in-place migrations.
+`--resume-from` refuses a session an earlier release wrote before anything is
+read from its state or written to it, exit 2, naming the first table that
+differs:
+
+```text
+ERROR: --resume-from coordinator.db was written by another Hyperloom release (table events: columns in_reply_to differ). A session is resumed only by the release that wrote it: finish it under that release, or start a new session.
+```
+
+`hyperloom recover` refuses such a session with the same reason. No version is
+recorded in the database; see *Required: finish in-flight sessions before
+upgrading* under *Upgrading from 1.2.1* above.
 
 ### Required: removed flags
 
@@ -123,6 +1128,16 @@ These flags are rejected with `unrecognized arguments`:
   `--implementation`, `--abi` and `--platform`: name the image's interpreter
   and platform with `--wheel-target` instead, for example
   `--wheel-target cp314-manylinux_2_28_x86_64`.
+* `--phase-budget-sweep-pct` and `--conc-sweep-total-budget-sec` (the SWEEP
+  phase is gone): drop them. See
+  [`SWEEP` is renamed `CYCLE_END`](#required-sweep-is-renamed-cycle_end-and-runs-no-concurrency-sweep).
+* `--plug-profile`, `--manifest`, `--plug` and `--plug-config` (the plug
+  kernel is removed): drop them.
+
+`python -m hyperloom.measure.consistency` and
+`python -m hyperloom.measure.consistency_resume`, the local-versus-hosted
+consistency check, are removed and fail with `No module named`; nothing in
+Hyperloom runs them, so drop any script that does.
 
 A campaign spec may keep `multibranch.make_before_break`, which is ignored with a
 warning. Where the grant fits three or more tests, a hosted session now runs one more
@@ -193,13 +1208,8 @@ ran the single-session flow; that default is gone.
   every child). The single flow's MCP host tools and progress events are gone,
   and the Coordinator no longer reads `hosted/control/stop.json`; stop a run
   with a signal.
-* `options.conc_sweep` is no longer part of the spec: it switched the single
-  flow's sweep, and like any unknown field it is now accepted and ignored.
-  Turn a multi-branch run's sweep off with `"multibranch": {"conc_sweep": false}`.
-  The single flow's two other sweep behaviours go with it: restarted, the
-  hosted entry no longer runs the unfinished sweep of a closed single-flow
-  session, and that sweep no longer warns when its estimate outlasts the
-  hosted grant.
+* A hosted multi-branch run sweeps after CLOSE unless its spec turns the
+  sweep off with `"multibranch": {"conc_sweep": false}`.
 
 ### Required: `session_breakdown.json` drops the held Critic verdict
 
@@ -216,7 +1226,7 @@ one it acted on.
 The schema stays `v6.1`, but `critic_review` on a phase or framework proposal
 no longer carries `variants`. A `review_verdict` rules on a proposal with one
 `verdict`; its per-variant `verdict_map` form had no producer and is now
-rejected as a `review_verdict` with no `verdict`. 1.2.x wrote `variants` as an
+rejected as a `review_verdict` with no `verdict`. 1.2.0 wrote `variants` as an
 empty list on every reviewed phase proposal. Consumers that read it should stop.
 
 ### Required: `state.json` drops the policy denial log
@@ -250,6 +1260,13 @@ Do these first:
   reads `CRITIC_WEB_TOOLS_ENABLED`, and the `web` packaging extra
   (`markdownify`, `cachetools`) is removed, so drop `web` from any install
   command that names it.
+* Drop the Critic's knowledge-base settings, which are no longer read:
+  `CRITIC_KB_CLIENT_MODE`, `KB_BASE_URL`, `KB_READ_ENABLED`,
+  `KB_WRITE_ENABLED`, `KB_TIMEOUT_MS`, `KB_RETRY_MAX`, `KB_DEAD_LETTER_DIR`,
+  `KB_SERVICE_TOKEN`, `CRITIC_PRIOR_CACHE_TTL_SECONDS`,
+  `CRITIC_KB_PRIOR_LIMIT`, `CRITIC_KB_BREAKER_THRESHOLD` and
+  `CRITIC_KB_BREAKER_COOLDOWN_SECONDS`. `optimize` no longer exits 2 on an
+  unknown `CRITIC_KB_CLIENT_MODE`, or on `live` without `KB_BASE_URL`.
 * Stop calling `python -m hyperloom.agents.critic.runtime.cli`: the
   `hyperloom.agents.critic` package is deleted.
 * Finish in-flight sessions under the build that started them: resuming a
@@ -272,7 +1289,7 @@ What a proposal and a specialist deliverable now do:
 * Nothing waits for a review. Orchestration queues every action with a
   `delegate`, which passes PolicyGate and the admission chain and is queued in
   the same step, announced by a `task_queued` event. The `propose_action`
-  intent, which 1.2.x held until the Critic ruled, is removed: see
+  intent, which 1.2.0 held until the Critic ruled, is removed: see
   [`propose_action` is removed](#required-propose_action-is-removed-and-delegate-queues-every-task).
 * When a specialist finishes with a patch or a routable artifact, or an
   ENABLEMENT round finishes with a config-only deliverable, the Coordinator
@@ -326,7 +1343,7 @@ Update anything that matches on the following, which no longer occur:
 
 Three observations are renamed:
 
-| 1.2.x | Now |
+| 1.2.0 | Now |
 |---|---|
 | `specialist_patch_autosubmitted_for_review` | `specialist_patch_integrate_queued` |
 | `framework_config_autosubmitted_for_review` | `enablement_config_integrate_queued` |
@@ -361,6 +1378,165 @@ A session no longer writes `critic-workdir/`, `critic-session-memory/`,
 `reports/trace/llm_calls.jsonl` has no `component=critic` rows and no
 `reviewed_msg_ids` key, and the trajectory ledger has no `proposal` event type.
 
+### Required: pass `--workspace-path` to `tracelens_analysis`
+
+`python -m hyperloom.orchestrator.trace_analysis.tracelens_analysis` now
+requires `--workspace-path` and exits 2 without it; it no longer falls back to
+`$USER_DATA_PATH`, `$WORKSPACE_PATH` or the workspace root. Scripts that run
+the tool directly must pass the root its output lands under
+(`<workspace_path>/kernel-agent/runs/<session_id>/`); the optimizer's
+`trace_analyze` step already passes the session directory.
+
+### Required: the multi-branch image check is removed
+
+A multi-branch session no longer checks the rule pack's facts against its
+environment before PRELUDE.
+
+`HYPERLOOM_IMAGE_CHECK` is no longer read and is silently ignored, so drop it:
+`strict` no longer stops a session before PRELUDE, and a value that is no mode
+is no longer refused as a usage error.
+
+`python -m hyperloom.common.outside_facts.image_check` is removed. A session no
+longer writes the `image_check` field of `MB-manifest.json` or
+`MB-reports/image_check.json`; consumers that read them should stop. A manifest
+an earlier session wrote with the field still reads.
+
+A rule pack named by `HYPERLOOM_RULE_PACK` must drop the `image_check` block of
+every entry: a pack that keeps one fails every import of
+`hyperloom.common.outside_facts` with `RulePackError`. The shipped pack
+no longer holds `aiter_merged_view`; see
+[a rule pack of your own](#required-a-rule-pack-of-your-own-follows-the-shipped-pack).
+
+### Required: a rule pack of your own follows the shipped pack
+
+A rule pack named by `HYPERLOOM_RULE_PACK` is checked when
+`hyperloom.common.outside_facts` is imported, so a pack that misses an entry
+the code reads fails every command. The shipped pack moves from version 24 to
+29. Start again from it, or make these changes to your own:
+
+* Drop the `image_check` block of every entry (see above).
+* Name `llamacpp` under `upstream_pr_repos` (the shipped pack maps it to
+  `ggml-org/llama.cpp`).
+* Add `component_layout_llamacpp`, `llamacpp_backend_ops_bench`,
+  `native_serving_llamacpp`, `native_request_timing_llamacpp` and
+  `native_speculative_stats_llamacpp`: without one, the import fails with
+  `has no entry '<name>', which the code reads`.
+* `kernel_knob` entries are optional. `sglang_cuda_graph_decode_bs`,
+  `forge_rel_norm_err` and the `kernel_tune` entries are no longer read.
+
+### Required: stop the local Ray head and end running sessions
+
+A single-node `hyperloom optimize` no longer uses Ray: serving rounds and GPU
+specialists run as local subprocesses, and GPU specialists get their GPUs from
+the session's GPU pool. The installer no longer installs Ray or starts a Ray
+head, and preflight no longer checks Ray. A head that an earlier installer
+started keeps running until you stop it, so run this once on each host or
+container that ran an earlier version:
+
+```bash
+ray stop --force
+```
+
+There is no migration for a session in flight: end running `optimize` sessions
+before upgrading. These environment variables are no longer read and can be
+removed from `.env` and launchers: `INFERENCE_OPTIMIZER_RAY_EXEC`,
+`INFERENCE_OPTIMIZER_RAY_GPU_PENDING_LIMIT`,
+`INFERENCE_OPTIMIZER_RAY_SERVING_PRIORITY`,
+`INFERENCE_OPTIMIZER_RAY_ROUND_WAIT_SEC`, `INFERENCE_OPTIMIZER_RAY_NUM_GPUS`,
+`INFERENCE_OPTIMIZER_RAY_SPECIALIST_SCHED_TIMEOUT_SEC`,
+`HYPERLOOM_RAY_{CONNECT_PROBE,READY,STATUS,STOP,INIT}_TIMEOUT_SEC`,
+`HL_RAY_HEAD_PORT`, `RAY_MIN_NOFILE`, `RAY_VERSION`, `RAY_NUM_GPUS` and
+`SKIP_RAY_START`. The failure classes `ray_round_unplaced`,
+`ray_cluster_infeasible` and `ray_actor_error` and the return codes -913 and
+-916 no longer occur, and `session_breakdown.json` no longer reports the
+conc-sweep arm strategy `serving_lease_held` or the `ensure_ray` install step.
+
+### Required: name the session package destination if you collect it from `/workspace`
+
+The session package is removed; see *Upgrading from 1.2.1* above.
+
+### Required: set `HYPERLOOM_RUNNER_GPU_CARD` on a hosted multi-branch app host
+
+A hosted multi-branch session reads its card from the recording of
+`amd-smi static --json` that `HYPERLOOM_RUNNER_GPU_CARD` names on the app host,
+and stops before any test when the variable is unset or the recording
+describes no one kind of card. Upgrade the app and its runners together: a
+runner of an earlier build refuses the new measurement sheet with
+`spec.hardware: unknown key 'card'`. See
+[Run hosted multi-branch on a new cluster](../how-to/hosted-multibranch-new-cluster.md).
+
+### Required: the DeepSeek Harness gateway answers Anthropic Messages
+
+The DeepSeek Harness now reaches its gateway through the `llm-pi-ai` route. It
+drops a trailing `/v1` from `OPENAI_BASE_URL` and posts to
+`<root>/v1/messages`, so the gateway must answer Anthropic Messages requests
+there; a gateway that answers only the OpenAI protocol no longer works. With
+`HYPERLOOM_DSH_MAX_TOKENS` unset, a request's output cap is 128000.
+
+### Required: forge-loop options and campaigns from 1.2.0
+
+* `kernelforge forge-loop --merge-stacking`, `--specialist-probe` and
+  `--specialist-probe-{max,budget-sec,scratch-root}` are removed; passing one
+  is an error. `FORGE_SPECIALIST_PROBE*` and `FORGE_PREFLIGHT_PROFILE_TIMEOUT`
+  are no longer read.
+* `--resume` does not resume a campaign started by 1.2.0: its
+  `run_state.json` carries fields the loader rejects. Finish the campaign on
+  the build that started it.
+* A driver needs no `--profile-run` mode. `rocpc_profile.py --driver` is
+  removed: pass the command to profile after `--`.
+* `kernelforge export-runs` no longer emits `plan_file`, `plan` or
+  `analysis_report`, and writes one unit per round. Experiences collected
+  from now on carry a new `schema_ref`.
+
+### Required: a kernel-rewrite-controller handoff names its repositories
+
+`kernelforge kernel-rewrite-controller --handoff-dir DIR` now requires
+`DIR/repositories.json`: `{"repositories": ["<absolute Git top-level>", ...]}`
+with at least one entry, and optionally `"served_trees": {"<repository>":
+"<installed package directory>"}`. The controller edits only those
+repositories and refuses a task that names any other. Hyperloom writes the
+file itself; add it to a handoff you build by hand.
+
+### Recommended: expect specialists under bubblewrap after reinstalling
+
+`install.sh` now installs `bubblewrap` with apt when `bwrap` is missing and
+the install runs as root. On a local host that had no `bwrap`, specialists then
+run in the bubblewrap sandbox, as they already do wherever `bwrap` works: each
+reaches only the LLM endpoints and MCP servers its launch names. A Codex
+orchestration run on a host where `bwrap` cannot create the sandbox now stops
+at preflight with exit 2: install bubblewrap, run the container with
+`--cap-add SYS_ADMIN --security-opt apparmor=unconfined`, or set
+`HYPERLOOM_CODEX_SANDBOX_MODE=bypass`.
+
+### Recommended: drop variables the optimizer no longer reads
+
+These are no longer read and are silently ignored, so drop them:
+
+* `SWEEP_VARIANT_TIMEOUT_SEC`: it bounded the replay of a GEAK candidate on
+  GEAK's own harness, which is removed; only an InferenceSuite round can
+  promote a GEAK candidate.
+* `INFERENCE_OPTIMIZER_FA_KB_PATH`, `HL_HONEST_E2E`,
+  `HL_CONFIRM_SOURCE_IMPORTED` and `HL_CONFIRM_SOURCE_IMPORTED_STRICT`. The
+  framework lessons ledger (`lessons.jsonl` under the framework KB) is neither
+  written nor read; no KEEP is downgraded with `source_not_confirmed_imported`,
+  so match `error_class` `patch_outside_served_roots` instead.
+
+### Recommended: the model gate no longer refuses models by name
+
+`hyperloom optimize` still refuses a model whose input is broken (a corrupt
+`config.json`, missing tokenizer files, an adapter without base weights and the
+like) and a checkpoint that is not a text-generation model
+(`unsupported_model_arch`, exit 2), but no longer refuses model types from
+hand-kept lists. Such a model now boots, and the baseline fails with the
+framework's own error if it cannot serve it. A launcher that relied on the
+gate to skip a listed model type skips it itself.
+
+### Recommended: accept `inference-suite-report/3`
+
+`report.json` is written as `inference-suite-report/3`, with
+`agentx.dataset_cache_hit`. A script that checks the schema string must accept
+it; `/1` and `/2` reports still read.
+
 ### Required: `SWEEP` is renamed `CYCLE_END` and runs no concurrency sweep
 
 The phase between `KERNEL_AGENT` and `CLOSE` is now `CYCLE_END`. It integrates
@@ -370,9 +1546,9 @@ dispatches a `conc_sweep` task. Update anything that matches on the old names:
 * The phase is `CYCLE_END` in `state.json`, `phase_history` and
   `session_breakdown.json`.
 * It has no phase budget and no budget flag: the session budget alone gates it.
-  The SWEEP budget flag is rejected with `unrecognized arguments`, and so is
-  `--conc-sweep-total-budget-sec`. The share SWEEP held moves to the
-  optimisation phases: `FRAMEWORK_AGENT` defaults to 0.40 and `KERNEL_AGENT` to
+  `--phase-budget-sweep-pct` is rejected with `unrecognized arguments`, and so
+  is `--conc-sweep-total-budget-sec`. The share SWEEP held moves to the
+  optimization phases: `FRAMEWORK_AGENT` defaults to 0.40 and `KERNEL_AGENT` to
   0.50, what a session with the sweep off already ran with.
 * Its exit is `cycle_end_done` (also the stop reason when no further cycle
   runs); the SWEEP stop reasons no longer occur.
@@ -399,12 +1575,26 @@ The sweep also adds its report to `session_breakdown.json` as the top-level
 `conc_sweep_summary`, rewritten after every point. A consumer that read the
 sweep from the `conc_sweep` timeline event reads it there instead, and has to
 read the breakdown again after CLOSE to see it. The key is the one breakdowns
-carried the sweep under before #1455, but the section is the schema `2.0`
+carried the sweep under before #1455, but the section is the schema `2.1`
 report: its point rows, `comparison` and `summary` keep their fields, while its
 header names the ladder `concs`, drops the budget keys, `was_skipped` and the
 report paths, and adds `partial`, `in_progress` and `cancelled` to `status`.
 Both lineages' shapes are in
 [`session_breakdown.json` integration in Hyperloom](session-breakdown.md).
+
+The sweep's points are no longer a fixed ladder. In 1.2.0 a fixed workload
+swept `256,128,64,32,16,8,4,2` (an MLPerf one `1,4,8,10,14,20,28`) unless
+`--conc-sweep-concs` named others; now the points are those of the InferenceX
+arm the base came from, each launched as the recipe launches that
+concurrency, and a session whose base is a cookbook, the default table or a
+`--reference-script` is skipped as `no_sweep_points` unless
+`--conc-sweep-concs` names them. `--conc-sweep-concs` replaces the recipe's
+points. The sweep is now on by default for native AgentX sessions, and is
+skipped for the MLPerf AgentX backend
+(`mlperf_backend`). A session whose frozen InferenceX base predates
+per-concurrency launches is skipped as `no_source_launches`. A
+`conc_sweep_summary.json` of an earlier schema is set aside as
+`conc_sweep_summary.<version>.json` and its points are measured again.
 
 ### Required: the hosted application image's `Dockerfile` and `build.sh` are removed
 
@@ -483,44 +1673,6 @@ Every runner that writes a v2 manifest already writes both; a manifest without
 them is now refused as invalid instead of being read as one an older runner
 signed. A tool that writes result manifests must write both fields.
 
-### Required: unread result-manifest and resource fields and duplicate Python contracts are removed
-
-Nothing inside Hyperloom read any of these. A removed document field is no
-longer written; importing a removed name fails with `ImportError`, and passing
-or reading a removed attribute fails with `TypeError` or `AttributeError`.
-
-- The result manifest (`measurement_result.v2`) no longer carries
-  `runner.ecc_delta` or `timing.runner_started_unix`,
-  `timing.spec_received_unix`, `timing.server_ready_unix`,
-  `timing.finished_unix`, `timing.jit_compile_sec` and
-  `timing.model_load_sec`; `timing` holds only `phases`. The schema keeps its
-  version and marks these keys deprecated, and a manifest an older runner
-  signed with them still loads, the keys ignored. For the time a test spent,
-  read `timing.phases`; for its compile seconds, read
-  `jit_cache.jit_compile_sec`. In Python, `hyperloom.measure.manifest.EccDelta`,
-  `RunnerFacts.ecc_delta` and those six `Timing` attributes are gone.
-- A `specialist_resources` record in the session's `agents/resources.jsonl`
-  (and in the breakdown's `specialist_resources`) no longer carries
-  `worktree_disk_bytes` or `selfcheck_venv_disk_bytes`: the agent runner
-  measured paths under the agent's workspace that no launch creates, so both
-  were always `null`. Records written before still carry them.
-  `hyperloom.orchestrator.specialists.resources.dir_usage_bytes`, which only
-  they used, is gone, with no replacement.
-- `hyperloom.measure.jit.native.laying.NamedBuild` is gone, and
-  `hyperloom.measure.spec` no longer defines a `BuildRef` of its own: use
-  `hyperloom.measure.jit.native.needs.BuildRef` (the same three fields,
-  `root_id`, `key` and `manifest_sha256`), which `spec.Environment.builds`,
-  `CompiledEnvironment.build_refs` and `sheet_builds` now hold and take.
-  `spec.BuildRef` still imports, as that same class, but `BuildRef.parse` is
-  gone; parse a sheet with `MeasurementSpec` or `Environment.parse`.
-- `hyperloom.measure.jit.session.Contribution` and `KindReport` are gone:
-  `JitCacheReport.kinds` holds `hyperloom.measure.manifest.JitKindFacts`,
-  whose `contribution` is a `JitContribution`, with the same fields;
-  `KindReport.document()` is `JitKindFacts.to_document()`.
-- `hyperloom.measure.runner.jit.ColdStart` and `cold_start` are gone: use
-  `server_builds(files)`, which returns the `BuildLog` that was
-  `ColdStart.builds`.
-
 ### Required: `hyperloom session report` is removed
 
 `hyperloom session report` (and `python -m
@@ -557,21 +1709,6 @@ round, and that search is removed:
   multi-node it also no longer writes a merged `gpu_metrics.csv` at the top of
   those files; each round's run directory still gets its own.
 
-### Required: an enablement no longer writes replay scripts, a replay recipe or a byte snapshot
-
-A session that enabled a combo no longer writes
-`reports/enablement/enablement_setup.sh`,
-`reports/enablement/enablement_setting.sh` or `reports/enablement/setup_files/`,
-and no longer copies the accepted stack's files to
-`optimization_stack/enablement/`. The schema of `session_breakdown.json` stays
-`v6.1`, but its `enablement` event no longer carries `ext.recipe`, with the
-`replay_sufficiency` verdict under it. Read the enablement from `enablement`
-in `state.json` instead: `kept_rounds` lists the accepted rounds in order, each
-round's patches are under `reports/enablement/<task_id>/patches`,
-`setup_commands` are the installs that ran, and `accepted_config` is the launch
-configuration. The other keys the event drops are listed under Versioning in
-[`session_breakdown.json` integration in Hyperloom](session-breakdown.md).
-
 ### Recommended: drop `INFERENCE_OPTIMIZER_RESCUE_PATHS` and `INFERENCE_OPTIMIZER_BASELINE_SERVER_READY_SEC`
 
 Both are no longer read and are silently ignored. Since 1.2.0 the first has
@@ -603,9 +1740,7 @@ and `integrate` tasks now ignore it, whatever its value:
   repeated `workspace`, which still names the round's run directory.
 * The baseline fingerprint, which decides whether a proposed baseline repeats
   one already queued or measured, is six parameters instead of seven. Two
-  proposals that differ only in `result_dir` are now the same baseline. In a
-  session resumed across the upgrade, a baseline proposed again is not matched
-  with one measured before the upgrade and runs once more.
+  proposals that differ only in `result_dir` are now the same baseline.
 
 Custom workload scripts are not affected: a script is still run with
 `RESULT_DIR` in its environment and writes its result there.
@@ -620,6 +1755,7 @@ own harness has a `benchmark_report.json` per replayed point under
 files out. They stay in the session directory. A round's `report.json`,
 `launch.json`, `config.yaml`, `phase_marks.json` and
 `inferencex_result.json` are collected as before.
+
 ### Required: the `trace_analyze` kernel request is removed
 
 Orchestration can no longer ask the kernel agent to analyse a trace. A
@@ -682,8 +1818,7 @@ only to fill the removed `kernel_params` and `kernel_contract`.
 * `state.json`: `last_trace_analyze` no longer has `task_groups` or
   `skipped_kernels_top`, its hot-kernel rows drop `kernel_contract`,
   `patch_strategy` and the `vendor_playbook_*` fields, and a queued kernel
-  integration drops `legacy_task_group_keys`. A session written by an earlier
-  release still resumes: the retired keys are ignored.
+  integration drops `legacy_task_group_keys`.
 * mori EP dispatch and combine kernels are classified like any other row, by
   the source the trace resolved for them. They are compiled bindings, so they
   come out `reusable_native_kernel: false` and no longer hold
@@ -692,105 +1827,11 @@ only to fill the removed `kernel_params` and `kernel_contract`.
 * The wheel no longer ships
   `hyperloom/orchestrator/trace_analysis/vendor_operator_playbooks.json`.
 
-### Recommended: drop `HYPERLOOM_SHORT_PROMPTS`; the short-prompt consistency check is removed
-
-No test runs the short-prompt check any more. What it wrote is gone, and
-what asked for it is ignored, so nothing fails; a consumer of yours that reads
-the removed outputs should stop.
-
-* `HYPERLOOM_SHORT_PROMPTS` is no longer read and is silently ignored, so drop
-  it. `HYPERLOOM_LONG_CONTEXT` and the long-context check are unchanged.
-* `python -m hyperloom.measure.short_prompts.build` is removed and fails with
-  `No module named`; drop it from a cluster's setup. Prompt sets it staged in
-  the runner cache (`evalsets/short-prompts-*`) are no longer read and may be
-  deleted.
-* A test result no longer carries `short_prompt_consistency`, its bundle no
-  longer holds `short_prompts/outputs.json`, its phases no longer include
-  `short_prompts`, and the session directory no longer gains
-  `short_prompt_pool.jsonl`. A result an earlier build wrote still loads, the
-  key ignored.
-* An instruction sheet's `procedure.short_prompts` and a test request's
-  `consistency_check` are read and ignored. The local and hosted toolbox
-  builders no longer take a `short_prompts` option.
-* A retraction (an autonomous branch's import that undoes a change) now
-  counts when its forced long-context check ran to the end; it no longer
-  needs a short-prompt check too.
-* A rule pack named by `HYPERLOOM_RULE_PACK` still loads: the
-  `short_prompt_check` and `short_prompt_touch` entries keep their ids and
-  now say when the long-context check runs. Their `max_new_tokens` and
-  `phase_cap_sec` names are no longer read and may be dropped.
-
-### Required: an AgentX test runs no long-context check; the check server is removed
-
-The local backend no longer runs a long-context check on an AgentX test. An
-instruction sheet that carries `procedure.long_context` for an AgentX point
-now records the check as not held (its prompts `not_run`), as before the
-check server was added, instead of asking the measured server or booting a
-real-acceptance check server. The toolbox never planned that check for an
-AgentX campaign, so only a hand-written sheet changes; the InferenceX
-long-context check is unchanged.
-
-These names are removed:
-
-| Removed | Replacement |
-| --- | --- |
-| `LongContextResult.server`, and `server` in a test's `long_context/outputs.json` | None: the only check that still runs, the InferenceX one, always asks the test's held server. A file an earlier build wrote with `"server": "held"` still loads, the key ignored; one with `"server": "real_acceptance"`, which only a check server wrote, is refused. |
-| `hyperloom.contracts.long_context.LONG_CONTEXT_HELD`, `LONG_CONTEXT_REAL_ACCEPTANCE`, `LONG_CONTEXT_SERVERS` | None. |
-| `hyperloom.measure.long_context.rounds.CheckServer`, and `run_long_context(..., server=CheckServer(served_context, kind))` | `run_long_context(..., served_context=...)`, the context the point's launch serves (`None` when it states none). |
-| InferenceSuite `GoldenUse.REAL_ACCEPTANCE` (`golden: real_acceptance` in a config) | `apply` or `exclude`; a config naming `real_acceptance` is refused. To launch without the acceptance simulation, pass the args and env through `inference_suite.golden.real_acceptance`, which stays. |
-| `hyperloom.orchestrator.actions.executors.CHECK_SERVER_ENVS`, and `HYPERLOOM_RUN_PHASE=check_server` as a check-server boot | None: an AgentX test boots no check server. |
-
-### Recommended: denial rules, skip reasons and a note that no longer occur
-
-A `policy_denied` event no longer carries the rules `specialist_domain_in_flight`
-or `extend_lease_bounds`; an explore result no longer skips a variant as
-`compatibility_filter` for a model-class flag; and a specialist result no
-longer carries the note `patch_safety_forbidden_fields`. Stop matching on them.
-
-### Recommended: hosted runners are served the compiled-code cache
-
-A hosted multi-branch session with `HYPERLOOM_JIT_STORE` set now serves the
-cache to its runners in the grant's measurement sandboxes, and publishes into
-the store what those tests compiled when they succeed, so the store grows from
-hosted tests. A candidate that patches aiter's `csrc` or `hsa`, refused as
-`preflight_mismatch` on a hosted runner until now, is measured when the app
-offered the cache, unless its sheet keeps the aiter cache from being used (it
-sets `AITER_JIT_DIR` itself, say). To deploy:
-
-1. Upgrade the app, so that the `HYPERLOOM_SOURCE_SHA` it passes on every
-   create names this release, with that commit's runner-cache entry built. A
-   hosted runner runs that commit from that entry, so a session's app and its
-   runners always run the same release.
-2. Then remove `HYPERLOOM_JIT_CACHE` from the `measurement` template, with any
-   directory of the store (or an interim path) it mounted or named. A runner
-   with the variable set reads that directory and does not ask the app, and a
-   store a sandbox can write is one a candidate can poison. Do it only after
-   step 1: a runner on the previous release that loses the variable builds
-   cold and refuses `csrc` patches. See
-   [the hosted guide](../how-to/hosted-multibranch-new-cluster.md).
-
-### Required: finish sessions started by 1.2.x before upgrading
-
-The session database loses the `lane_capacity` and `round_events` tables, the
-`in_reply_to` column of `events` and the `bringup_round` rows of `leases` (the
-entries below say what replaces each), and there are no in-place migrations.
-`--resume-from` refuses a session an earlier release wrote before anything is
-read from its state or written to it, exit 2, naming the first table that
-differs:
-
-```text
-ERROR: --resume-from coordinator.db was written by another Hyperloom release (table events: columns in_reply_to differ). A session is resumed only by the release that wrote it: finish it under that release, or start a new session.
-```
-
-`hyperloom recover` refuses such a session with the same reason. No version is
-recorded in the database; see *Required: finish in-flight sessions before
-upgrading* above.
-
 ### Recommended: stop matching the `role` and `custom_specialist_only` denial rules
 
 A `policy_denied` observation, and the `denials` row it becomes on a phase
 event in `session_breakdown.json`, no longer carries rule `role` or rule
-`custom_specialist_only`. Neither could fire in 1.2.x once Orchestration was
+`custom_specialist_only`. Neither could fire in 1.2.0 once Orchestration was
 the only agent taking turns: `role` refused an unknown agent or an intent type
 outside an agent's set, and Orchestration's set was every intent type;
 `custom_specialist_only` refused Orchestration's `specialist`, `explore` and
@@ -862,26 +1903,26 @@ Five behaviours change at the edges:
   repeats the same query later in that tick. If the reconciler's query fails
   on a database error, the reclaim is retried on the next tick instead of
   later in the same one. The failure charged for such a task (`error_class`
-  `dead_holder_reaped`) ends `task reclaimed by the reconciler`; 1.2.x ended
+  `dead_holder_reaped`) ends `task reclaimed by the reconciler`; 1.2.0 ended
   it `task reclaimed by dead_holder_pump`.
 * A delegate whose key names a task another author created is answered like
   any other repeated key: with `duplicate_idempotency_key` or
   `duplicate_idempotency_key_running`, or with a new task under
-  `<key>-retry<n>` when the earlier one ended unmeasured. 1.2.x raised
+  `<key>-retry<n>` when the earlier one ended unmeasured. 1.2.0 raised
   `idempotent task dispatch_class mismatch`, recorded as a
   `handle_intent_exception` observation. The existing task keeps the dispatch
   class it was created with.
 * `get_inbox` shows the text of Orchestration's own `alert` as it was written;
-  1.2.x rewrote prompt-structure markers in it. Orchestration is the only
+  1.2.0 rewrote prompt-structure markers in it. Orchestration is the only
   author of an `alert`, and its own rows are not part of the inbox it is sent
   each turn.
 * A baseline result whose `output_throughput` is a numeric string anchors as
-  the number it spells. 1.2.x admitted such a result to promotion and then
+  the number it spells. 1.2.0 admitted such a result to promotion and then
   recorded it `discarded`, neither anchoring it nor counting a failure. The
   optimizer's own executors report the throughput as a number.
 * A `claude-agent-sdk` that lacks `tool` or `create_sdk_mcp_server` ends
   `hyperloom optimize` at start-up with `claude_agent_sdk loaded but missing
-  ...`. 1.2.x started the session without the `emit_intent` tool, and it ended
+  ...`. 1.2.0 started the session without the `emit_intent` tool, and it ended
   later on turns that emitted no intent. Every SDK the `llm` extra allows
   (`>=0.2.110`) has both.
 
@@ -911,7 +1952,7 @@ report and in the crash-safe one. `optimization_stack_len` stays.
 `storage/coordinator.db` no longer has a `lane_capacity` table. The capacity of
 `research_lane` is the session's `--research-lane-capacity`, held in
 `state.json` as `research_lane_capacity`; every other lane admits one holder.
-Editing the table during a session, which 1.2.x read on every lease, no longer
+Editing the table during a session, which 1.2.0 read on every lease, no longer
 changes a capacity.
 
 The Orchestration prompt changes with them:
@@ -920,7 +1961,7 @@ The Orchestration prompt changes with them:
   is gone.
 * `elapsed=` in the `=== Time budget ===` block is the time the session has
   been charged across every run of it, so `elapsed` plus `remaining` is the
-  budget on a resumed session. 1.2.x printed the time since the current
+  budget on a resumed session. 1.2.0 printed the time since the current
   process started next to a `remaining` that already counted earlier runs.
 * The `=== Shared session state ===` block has no `params_no_promote_streak=`
   or `gain_gated_action_count=` line, and the first line under
@@ -929,7 +1970,7 @@ The Orchestration prompt changes with them:
 
 Six behaviours change:
 
-* No `<workload>#explore_plateau` gap is created. 1.2.x added it to
+* No `<workload>#explore_plateau` gap is created. 1.2.0 added it to
   `state.json` `gaps`, the `=== Current gaps ===` block, `get_gaps` and the
   `remaining_gaps` of a published recipe after three explore tasks in a row
   set no new `current_best` and none of the last five recorded winners had a
@@ -937,10 +1978,10 @@ Six behaviours change:
   `attempts`, and the plateau advisory still reports it.
 * A research-scout task's `params` have no `seen_pr_ids`; the specialist was
   never shown them. Its `already_proven` list names the warm recipe's proven
-  items and the explore variants on `optimization_stack`; 1.2.x listed every
+  items and the explore variants on `optimization_stack`; 1.2.0 listed every
   winner an explore round reported, adopted or not.
 * FRAMEWORK candidate discovery drops a proposed pull request as already known
-  only when an earlier discovery batch holds it. 1.2.x also dropped one whose
+  only when an earlier discovery batch holds it. 1.2.0 also dropped one whose
   URL a research hint gave as its `source`, a specialist proposal cited in
   `pr_evidence` or `source_evidence`, or a specialist listed in the `research`
   block of its result (`prs_fetched`, `pr_diffs_read`, `nvidia_refs`), so a
@@ -949,14 +1990,14 @@ Six behaviours change:
   longer says the Coordinator de-duplicates by pull-request id.
 * The `trigger` block of the enablement event in `session_breakdown.json`
   reports `observed_accuracy: null` when the failed baseline eval scored
-  nothing (an `eval_runtime_failure`, for example). 1.2.x reported `0.0`.
+  nothing (an `eval_runtime_failure`, for example). 1.2.0 reported `0.0`.
 * A queued task that still holds a row on a lane it needs is dispatched; the
-  lease refreshes its row. 1.2.x counted the task's own row against the lane
+  lease refreshes its row. 1.2.0 counted the task's own row against the lane
   and left it queued on every pass. Two tasks that need the same lane, or
   lanes that exclude each other, still never run together.
 * `explore_search.rejected` is removed as well (see the section on a task's
   result below), so a variant that a later round measures KEEP has one row,
-  its `tested` row, and that row says KEEP. In 1.2.x its `rejected` row
+  its `tested` row, and that row says KEEP. In 1.2.0 its `rejected` row
   stayed behind whenever the KEEP came from a stack-revalidation round.
 
 The log no longer prints `depth: aggregated N new research reference(s) into
@@ -974,14 +2015,14 @@ keeping a record of it.
   `last_discarded_escalate_hint_ts`. `pending_escalate_hint` stays, and is
   empty after every phase transition, as before.
 * The Orchestration prompt has no `=== Discarded escalation hint (advisory)
-  ===` section. 1.2.x showed it for one turn after a phase transition dropped
+  ===` section. 1.2.0 showed it for one turn after a phase transition dropped
   a pending hint, and asked for the hint to be sent again. By then the session
   had left the phase the hint was about, so a re-sent `skip_to_kernel` was
   denied (`escalate_hint_phase`); and the section also reported a
   `skip_to_sweep` the Coordinator had set itself as Orchestration's own. The
   Phase block reports the transition.
 * `escalate_strategy_change{next_action_hint='skip_to_sweep'}` from
-  Orchestration is denied with rule `escalate_hint_not_in_vocab`. 1.2.x
+  Orchestration is denied with rule `escalate_hint_not_in_vocab`. 1.2.0
   accepted it in every phase, and in FRAMEWORK_AGENT it ended the phase with
   no round run, which `skip_to_kernel` does not. The Coordinator still sets
   `skip_to_sweep` itself when a custom-specialist-only cycle
@@ -1003,7 +2044,7 @@ keeping a record of it.
 number of seconds. `INFERENCE_OPTIMIZER_LLM_RETRY_ATTEMPTS`, `_BASE_S`,
 `_MAX_S`, `_MULT` and `_JITTER_S` must be a non-negative finite number. Any
 other value ends `hyperloom optimize` with an `EnvValueError` that names the
-variable, when the Orchestration backend is built at start-up. 1.2.x logged a
+variable, when the Orchestration backend is built at start-up. 1.2.0 logged a
 warning and ran on the default, so a session could run to its end on a
 timeout its operator had not set. Unset and blank still mean the default, and
 `INFERENCE_OPTIMIZER_LLM_RETRY_ATTEMPTS=0` still means one attempt.
@@ -1020,7 +2061,7 @@ a JSON string, or its `payload` as one.
 
 An `emit_intent` call is now decided once. The tool validates the input,
 keeps the intent it validated, and answers `ok`; the Coordinator routes
-exactly those intents after the turn. 1.2.x answered the call from the tool
+exactly those intents after the turn. 1.2.0 answered the call from the tool
 and then read the intents a second time out of the message stream with a
 looser rule, so three inputs were answered with an error and routed anyway: a
 whole input sent as a JSON string, a `payload` sent as a JSON string, and an
@@ -1042,7 +2083,7 @@ What a deployment behind such a gateway sees after upgrading:
 * The 50th turn in a row without an intent writes one high-severity
   `no_intent_streak` observation and stops the session with
   `stop_reason=backend_unhealthy`. There is no time limit of its own: the
-  session ends after the time those 50 turns take. 1.2.x ran every intent of
+  session ends after the time those 50 turns take. 1.2.0 ran every intent of
   such a session, some of them twice.
 
 What to do: route the Anthropic side (`ANTHROPIC_BASE_URL`) through a gateway
@@ -1080,10 +2121,16 @@ Checks that refused an intent for its shape, or that repeated a decision
 another component owns, are removed. Each input is now handled by the code
 that acts on it, and none of them is recorded as a failed action.
 
+* A delegated Coordinator-managed action (`roofline`, `profile`,
+  `replay_warm_recipe`, `targeted_build`, `kernel_agent`), or a tool name sent
+  as an action, is denied with rule `phase_incompatible` and a hint listing
+  what the phase offers. Match that instead of `coordinator_managed_action`,
+  or `tool_whitelist_role` for an action (a kernel request still gets
+  `tool_whitelist_role`). `request_role` no longer occurs.
 * `send_message` is never denied with rule `payload`. A blank `topic` is
   stored under `observation`, as an unknown topic already was. A `to` that is
   an empty string or an empty list broadcasts. Any other `to` is addressed as
-  written: one message per list entry, each name converted to a string. 1.2.x
+  written: one message per list entry, each name converted to a string. 1.2.0
   denied a blank topic, and a `to` that was neither a non-empty string nor a
   non-empty list of them.
 * `prune_branch` is never denied with rule `prune_scope`. `scope='family'`,
@@ -1111,7 +2158,7 @@ that acts on it, and none of them is recorded as a failed action.
   `not validating` warning in the log. A current one still restamps
   `cumulative_gain_validated`, which is where a lower re-measurement shows.
 * The Claude backend keeps every `emit_intent` call of a turn that was
-  answered `ok`. 1.2.x dropped a call whose input arrived in Claude Code's
+  answered `ok`. 1.2.0 dropped a call whose input arrived in Claude Code's
   `__unparsedToolInput` wrapper when the turn had already carried the same
   intent, and logged `claude fallback intent deduped`. The wrapper is still
   accepted when it holds one JSON object.
@@ -1122,6 +2169,10 @@ Orchestration's read-only context server no longer mounts five tools. Four
 returned a block every turn's prompt already carries, and the fifth returned a
 file the prompt now names. A model that calls one gets a tool error inside its
 turn; no session state changes.
+
+`get_proposal_scores` (with the advisory proposal scorer) and `why_denied`
+(with the policy denial log) are removed as well, so an `--orch-prompt` that
+names either needs the same change.
 
 | Removed tool (`mcp__inference_optimizer_context__...`) | Where the same content is |
 |---|---|
@@ -1147,7 +2198,7 @@ turn; no session state changes.
   `last_trace_analyze.analysis_md_path`. The new
   `last_trace_analyze.has_analysis_md` is `true` when that file held anything
   at the time the roofline was recorded, and `false` for a report that was
-  missing or empty, which 1.2.x stored as an empty `analysis_md_text`.
+  missing or empty, which 1.2.0 stored as an empty `analysis_md_text`.
 * In the session-state block, the `analysis_md=` line of a session with a
   TraceLens snapshot ends `Report file: <path>` where it named the tool.
   Before the first snapshot the line said that `roofline` and `profile` could
@@ -1178,14 +2229,14 @@ changes what the Coordinator admits or dispatches:
 ### Recommended: stop reading the pruning counts; the session database keeps every row
 
 The Coordinator no longer deletes anything from `storage/coordinator.db`.
-1.2.x deleted rows on every maintenance pass (every 30 minutes) and at the
+1.2.0 deleted rows on every maintenance pass (every 30 minutes) and at the
 start of each macro-cycle: the rows of `events` older than the newest 5,000,
 except a `proposal` the Critic had not ruled on yet, and every `succeeded` or
 `cancelled` row of `tasks` but the 2,000 most recently updated.
 
 The 5,000 counted events of every topic, so in a session that wrote more, the
 deleted rows included `delegated_result`, the record of what each task
-returned. In 1.2.x `--resume-from` read those rows to replay a KEEP whose
+returned. In 1.2.0 `--resume-from` read those rows to replay a KEEP whose
 promotion a crash interrupted, and `reports/final.json` counts them: such a
 session resumed without its earlier results and reported only its newest
 events.
@@ -1199,7 +2250,7 @@ action could have been queued a second time.
 * A session that runs for about three days or longer is packaged without its
   database. The must-ship files of a session package share a ceiling of 64 MB,
   and `storage/coordinator.db` is left out once it is larger than that. In
-  1.2.x the two limits kept the file under the ceiling (it levelled off near
+  1.2.0 the two limits kept the file under the ceiling (it levelled off near
   54 MB at the row sizes of one recorded session); at 20 MB a day it now
   passes 64 MB on the fourth day. The package says so: `PACKAGE_MANIFEST.json`
   has `complete: false`, `truncated: true` and `reserved_overflow: true` and
@@ -1215,7 +2266,7 @@ action could have been queued a second time.
   {...}` line of the log and from the payload of the `cycle_soft_restart`
   observation. Stop parsing them; the other keys are unchanged.
 * `event_counts_by_topic` and the highlights of `reports/final.json` and
-  `reports/final.md` are taken from the newest 10,000 events. In 1.2.x they
+  `reports/final.md` are taken from the newest 10,000 events. In 1.2.0 they
   covered what the last pass had left: the newest 5,000 events and those
   written since.
 * `hyperloom session events --all` counts every event of the session, where it
@@ -1293,7 +2344,7 @@ In `reports/`:
 
 * Each `delegated_result` entry of `highlights` in `final.json` has the
   three-key payload above, and its `summary` is `kind=<kind> state=<state>`.
-  1.2.x embedded the whole result in `payload` and ended the summary with
+  1.2.0 embedded the whole result in `payload` and ended the summary with
   `tput=` and `decision=`.
 * The stop report of a `baseline_failed` session (`failure_summary` in
   `final.json`) is built from `last_baseline`, which holds the same fields as
@@ -1308,14 +2359,14 @@ In `reports/`:
   When the round was booked while an Orchestration turn was running, the
   exception is only the log line `turn_pump: the dispatcher pump beside a
   reactor turn raised; paused until the turn ends`, with its traceback, and
-  nothing is written to `state.json`. 1.2.x logged it at debug level and
+  nothing is written to `state.json`. 1.2.0 logged it at debug level and
   kept the copy in `state.json`.
 
 In `session_breakdown.json`, `outcome.stage_reached` of a session that ended in
 PRELUDE with no typed timeline event no longer counts a `profile` task that
 failed, which PRELUDE runs in place of the roofline under
 `--no-enable-roofline`: a session whose only profile failed reports the stage
-before it (`warm_replay` or `baseline`), where 1.2.x reported `profile` from
+before it (`warm_replay` or `baseline`), where 1.2.0 reported `profile` from
 the failed attempt's row. A roofline that failed is still reported as
 `roofline`, from `roofline_failure_streak`.
 
@@ -1334,9 +2385,9 @@ What Orchestration reads changes with them:
   `last_gemm_tuning=` stay. The first line under `explore_search=` has no
   `rejected=N`.
 * The `=== Acceptance threshold (advisory) ===` block lists each measured
-  variant once. 1.2.x listed every variant that was not a KEEP twice, and
+  variant once. 1.2.0 listed every variant that was not a KEEP twice, and
   listed the warm recipe's failed rows that carried a gain.
-* `get_failure` returns any packet of the session. 1.2.x answered `not in
+* `get_failure` returns any packet of the session. 1.2.0 answered `not in
   memory` for all but the 30 newest and named the file to read.
   `get_variant_failures` lists from the same files, newest first, up to
   `top_k` (50 at most), so it also reaches past the 30 newest.
@@ -1352,7 +2403,7 @@ What Orchestration reads changes with them:
 Four behaviours change on `--resume-from`:
 
 * A KEEP whose promotion a crash interrupted is adopted from the task row and
-  the `pending_integrate` sentinel alone. This is where 1.2.x looked second;
+  the `pending_integrate` sentinel alone. This is where 1.2.0 looked second;
   it first searched every `delegated_result` event for a `kept` result. The
   row is written before the event and holds the same result, so the same
   KEEPs are adopted, and one whose event was never written is too. The
@@ -1372,13 +2423,13 @@ Four behaviours change on `--resume-from`:
   `hyperloom KEEP`), and nothing in the new state records them:
   `optimization_stack` starts empty, no stack rebench is queued, the next
   baseline is measured on a tree that carries them, and the recipe the
-  session publishes has no step for them. 1.2.x adopted them again from the
+  session publishes has no step for them. 1.2.0 adopted them again from the
   event log and queued a rebench of the stack. Put the framework tree back
   to what it was before the session before you pass `--reset-state`; the
   `optimization_stack` of the backup `state.json.preReset.<unix time>` lists
   what was kept. Otherwise the new baseline includes those patches.
 * A database error while the open integrate window is read ends the start-up
-  with that error, and no stop reason is set. 1.2.x ended it with `pending
+  with that error, and no stop reason is set. 1.2.0 ended it with `pending
   integrate recovery is incomplete; refusing resume before measurement` and
   `stop_reason=patch_recovery_incomplete`. Either way the window is left as
   it was.
@@ -1389,7 +2440,7 @@ Four behaviours change on `--resume-from`:
 ### Required: `propose_action` is removed and `delegate` queues every task
 
 Orchestration had two intents that queue an action. `propose_action` waited
-for the Critic in 1.2.x; with the Critic gone it created the same task as
+for the Critic in 1.2.0; with the Critic gone it created the same task as
 `delegate`, seeded and keyed a little differently, and for a `specialist` it
 skipped the specialist contract and took only `research_lane`, so a bench
 specialist sent that way could start beside a serving benchmark. `delegate` is
@@ -1411,7 +2462,7 @@ Do these first:
   `predicted_gain_pct` on each row the task writes to
   `optimization_journal.json`, on the KEEP and REVERT decisions of
   `reports/trace/decision_trace.jsonl`, and as the Langfuse score
-  `predicted_gain_pct`. 1.2.x required the estimate on every `propose_action`,
+  `predicted_gain_pct`. 1.2.0 required the estimate on every `propose_action`,
   so the rows of a proposed `baseline` or `target_analysis` carried one too;
   those rows now carry none, and neither do an `explore` round's when its
   delegate sends no estimate. A prompt that wants it on another action asks
@@ -1425,7 +2476,7 @@ Do these first:
   `specialist_freeform_empty_description`; beside a `task_description` the
   list is not read. A delegate that names a `domain` and a
   `gap_canonical_id` and carries `tasks` was a wave of freeform tasks in
-  1.2.x too: it is now one specialist of that domain on that gap, the list
+  1.2.0 too: it is now one specialist of that domain on that gap, the list
   is not read, and nothing is denied. `task_summary` is not read on any
   delegate: only the wave read it, and the prompt's free-form example no
   longer sends it.
@@ -1437,18 +2488,18 @@ the Coordinator:
 | Delegate | Key | What it is taken over |
 |---|---|---|
 | `integrate_patch` naming a specialist | `integrate_patch:<specialist_task_id>` | The deliverable, as before. |
-| `baseline` | `baseline:<16 hex>` | The seven launch fields: `benchmark_script`, `result_dir`, `extra_server_args`, `extra_envs`, `model_path`, `gpu_type`, `config_path`. |
-| `explore` | `explore:<16 hex>` (1.2.x: `explore:<10 hex>`) | The grid with the stack, KEEP bar and round cursor the Coordinator seeds it with, as before. |
-| `specialist` | `specialist:<16 hex>` | The params as delegated, with its owner and a cited predictor mandate resolved, before the dispatch is warmed with session context. |
+| `baseline` | `baseline:<16 hex>` | The six launch fields: `benchmark_script`, `extra_server_args`, `extra_envs`, `model_path`, `gpu_type`, `config_path`. |
+| `explore` | `explore:<16 hex>` (1.2.0: `explore:<10 hex>`) | The grid with the stack, KEEP bar and round cursor the Coordinator seeds it with, as before. |
+| `specialist` | `specialist:<16 hex>` | The params as delegated, with its owner resolved, before the dispatch is warmed with session context. |
 | any other action | `<action>:<16 hex>` | Its `params`. |
 
-For a `delegate` other than an `explore`, 1.2.x took the `idempotency_key`
+For a `delegate` other than an `explore`, 1.2.0 took the `idempotency_key`
 Orchestration sent, and without one used
 `orchestration:<action>:t<tick>:<10 hex>`, which changed every tick. What
 that changes:
 
 * A `delegate` that repeats work whose task is still queued or running is
-  denied with rule `duplicate_idempotency_key_running`. In 1.2.x a `baseline`
+  denied with rule `duplicate_idempotency_key_running`. In 1.2.0 a `baseline`
   delegated again on a later tick was a second bring-up, and a specialist
   delegated again with the same params was a second task. A refused
   specialist is not warmed: it reads no Experience KB and adds no row to
@@ -1471,10 +2522,10 @@ Update anything that matches on the following, which no longer occur:
 * The observation `proposal_materialize_skipped` and its reasons. A refused
   repeat is a `policy_denied` observation instead:
 
-  | 1.2.x reason | Now, rule of the `policy_denied` |
+  | 1.2.0 reason | Now, rule of the `policy_denied` |
   |---|---|
   | `duplicate_proposal_content` | `duplicate_idempotency_key_running` |
-  | `baseline_already_succeeded`, `integrate_patch_already_measured` | `duplicate_idempotency_key` |
+  | `baseline_already_succeeded` | `duplicate_idempotency_key` |
   | `idempotency_key_exhausted` | `duplicate_idempotency_key`, reason `... idempotency_key exhausted retries for '<key>'` |
 
 * The observations `proposal_pruned_advisory` and `proposal_rejected`; a
@@ -1493,13 +2544,13 @@ task itself. The task, its key, its lanes and its owner are what they were.
 What you can see change:
 
 * Its dispatch row in `ext.actions.rows[]` has `dispatch_class` `coordinator`;
-  1.2.x recorded `llm`.
+  1.2.0 recorded `llm`.
 * No `task_queued` event and no `delegate_pruned_advisory` observation is
   written for it.
 * When the admission chain refuses it, the log line
   `custom specialist: dispatch <key> refused (<rule>); not retried this cycle`
   names the rule and one `custom_specialist_refused` observation carries
-  `rule` and `reason`. 1.2.x recorded that refusal as a `policy_denied`
+  `rule` and `reason`. 1.2.0 recorded that refusal as a `policy_denied`
   observation addressed to Orchestration, for an intent it had not sent, and
   as a `denials` row of the phase event with actor `orchestration`; neither
   is written now.
@@ -1508,7 +2559,7 @@ Two smaller changes:
 
 * A patch-mode specialist refused because no git source tree backs it leaves
   a row in `last_action_failures` whose `task_id` is empty. No task exists for
-  it; 1.2.x copied the `idempotency_key` Orchestration had sent into that
+  it; 1.2.0 copied the `idempotency_key` Orchestration had sent into that
   field.
 * The Orchestration prompt shows `EMIT: delegate{action_name='<action>',
   params?={...}}` for `baseline`, `target_analysis`, `explore`, `report` and
@@ -1524,7 +2575,7 @@ Two smaller changes:
 
 The gap ledger (`gaps` in `state.json`, the `=== Current gaps ===` block of
 the Orchestration prompt, the `get_gaps` tool, and `remaining_gaps` of a
-published recipe) restated four facts the prompt already shows. 1.2.x
+published recipe) restated four facts the prompt already shows. 1.2.0
 re-derived the first three rows below after every baseline, explore round and
 specialist round, and upserted one row per research hint after every
 specialist round that returned findings; it no longer does either:
@@ -1546,18 +2597,19 @@ A gap row has no `severity`. The removed objective and failure rows were the
 only ones that set anything but `medium`, so the field said nothing. It is
 gone from the rows of `gaps` in `state.json`; from the rows of the
 `=== Current gaps ===` block and of `get_gaps`, which read
-`<canonical_id> [<layer>] <symptom>` where 1.2.x wrote
+`<canonical_id> [<layer>] <symptom>` where 1.2.0 wrote
 `[<layer>/<severity>]`; from the `gap_evidence` the Coordinator fills for a
 specialist from a ledger row, which is `{"recent_attempts": [...]}`; and
 from the rows of `=== Untested proposals (current cycle) ===`, which start
-`• <name> [<domain>]` where 1.2.x wrote `[<domain>·<severity>]`.
+`• <name> [<domain>]` where 1.2.0 wrote `[<domain>·<severity>]`.
 
 What changes for a session:
 
 * A specialist `delegate` no longer needs a `gap_canonical_id`, and any id
-  is accepted. An id the ledger does not hold gives the dispatch nothing: name the
+  is accepted. `params.gap` is no longer read as an alias of
+  `gap_canonical_id`: send `gap_canonical_id`. An id the ledger does not hold gives the dispatch nothing: name the
   `domain` (or `tags`) on the delegate, and pass `gap_symptom`, `gap_layer`
-  and `gap_evidence` when the specialist should see them. In 1.2.x a delegate
+  and `gap_evidence` when the specialist should see them. In 1.2.0 a delegate
   that cited one of the removed rows and no domain took the row's domain
   (`system_specialist` for `#baseline_unstable` and a failed baseline,
   `kernel_switch_specialist` for a failed kernel, profile or roofline action,
@@ -1567,21 +2619,21 @@ What changes for a session:
   one with no `scope` runs as a freeform specialist on its
   `task_description`. The round's outcome is recorded as a gap attempt only
   when the ledger holds the id.
-* `=== Untested proposals (current cycle) ===` lists predictor rows first,
-  then the proposals of the most recent specialist round first. 1.2.x ranked
+* `=== Untested proposals (current cycle) ===` lists the proposals of the
+  most recent specialist round first. 1.2.0 ranked
   specialist rounds by the severity of the gap each cited before it looked
   at recency: a round that cited the `high` `#throughput_below_target` row
   first, a round whose gap id the ledger did not hold last. The Coordinator
   benches the head of this list, so the order it benches specialist
   proposals in changes with it.
 * The operator-defined specialist (`--custom-specialist-prompt-file`) is sent
-  at the least-attempted, then oldest, gap on the ledger; 1.2.x put the
+  at the least-attempted, then oldest, gap on the ledger; 1.2.0 put the
   highest severity first, so it went to the `high` target row when there was
   one. With an empty ledger it still takes the session gap, which is now
   also the case for a session whose ledger held research-hint rows only.
 * A published recipe's `what_failed` no longer lists a variant as
   `{"name": "<variant>", "reason": "reverted"}` when it failed before it
-  measured anything. 1.2.x labelled every `last_action_failures` row
+  measured anything. 1.2.0 labelled every `last_action_failures` row
   `REVERT` on its `#fail:` gap and published each one that named a variant
   that way. The failure still reaches `what_failed` as
   `{"name": "<action>", "reason": "<error_class>"}` from the ten most recent
@@ -1589,13 +2641,13 @@ What changes for a session:
   the KEEP bar is still listed as `reverted`. The next session's warm start
   counts fewer `avoid` rows.
 * A published recipe's `what_worked` row no longer takes a research hint's
-  `source`. 1.2.x copied it from the hint's gap row when a KEEP was recorded
+  `source`. 1.2.0 copied it from the hint's gap row when a KEEP was recorded
   against that row. A KEEP recorded against a static-recon gap still gives
   the row that gap's predicate file as its `source`. The help of
   `--recipe-sediment` says so, and the help of `--research-scout` no longer
   says the scout seeds gaps.
 * The ledger still holds at most 50 rows and still drops the least recently
-  updated one. In 1.2.x a research scout that returned more than 50 hints
+  updated one. In 1.2.0 a research scout that returned more than 50 hints
   filled it and pushed out the rows carrying explore and specialist
   outcomes, because every harvest re-stamped every hint as the newest row;
   with no hint rows that no longer happens.
@@ -1656,10 +2708,10 @@ Rules that stay and read live state:
 * `enablement_round_in_flight` asks the round store when the `baseline`
   delegate is handled and again when a queued `baseline` is dispatched. A
   round opened during the Orchestration turn now refuses the baseline of that
-  turn, and a round settled during the turn no longer refuses it; 1.2.x
+  turn, and a round settled during the turn no longer refuses it; 1.2.0
   answered both from the rounds open at the start of the tick.
 * `specialist_gpu_request_exceeds_capacity` compares the count the
-  dispatcher will lease with the size of the pool it will lease from. 1.2.x
+  dispatcher will lease with the size of the pool it will lease from. 1.2.0
   sized the request a second time with different defaults, so a request could
   be admitted and then wait for cards for good: a `needs_gpu` research
   specialist with `bench=true` was judged at its own `gpu_count` and leased
@@ -1680,7 +2732,7 @@ and the denial row in `session_breakdown.json` are unchanged, but the
 `intent` event in the trajectory ledger (`trajectory/*.jsonl`) of a `baseline`
 refused by `enablement_round_in_flight`, or of a `specialist` refused by
 `specialist_gpu_request_exceeds_capacity`, now carries `admitted: true` and
-no `denied` attribute; 1.2.x wrote `admitted: false` with the reason.
+no `denied` attribute; 1.2.0 wrote `admitted: false` with the reason.
 `admitted` on that event says only that PolicyGate passed the intent.
 
 One `policy_<rule>` cancellation remains at dispatch. `error_class`
@@ -1702,7 +2754,7 @@ What moved in front of the work it guards:
   `{"status": "skipped", "reason": "target is outside the Session framework
   root ...: <path>"}`, the warm-replay event in `session_breakdown.json`
   lists it as not applied with that reason, and the replay runs with the
-  remaining items. 1.2.x applied the patch first and refused the replay task
+  remaining items. 1.2.0 applied the patch first and refused the replay task
   afterwards, which left the patch in the tree and `warm_replay_outcome` at
   `in_flight`. In a session that names no framework checkout
   (`--framework-path`) every kernel patch is left out this way.
@@ -1713,7 +2765,7 @@ What moved in front of the work it guards:
   `specialist_task_id`, `rule` (`path_outside_session_dir`) and `error`, and
   a `deliverable not queued` warning in the log; an `integrate_patch`
   delegate that names that specialist is denied with
-  `path_outside_session_dir`. 1.2.x queued the task and cancelled it at
+  `path_outside_session_dir`. 1.2.0 queued the task and cancelled it at
   dispatch.
 
 Smaller changes:
@@ -1725,17 +2777,17 @@ Smaller changes:
   dispatch check, and an intent that carries a key of that name is no longer
   walked for it.
 * A kernel item whose recorded checkout is a directory inside the session's
-  framework checkout is replayed. 1.2.x applied it and then cancelled the
+  framework checkout is replayed. 1.2.0 applied it and then cancelled the
   replay as `warm_replay_patch_target_mismatch`.
 * `serving_disjoint_gpu_pool=` and `whole_machine_gpu_pool=` in the
   `=== Resource pools ===` block of the Orchestration prompt print the size
   of the two pools carved at launch, which are the pools a request is
-  admitted against. 1.2.x recomputed both from the environment on every
+  admitted against. 1.2.0 recomputed both from the environment on every
   turn.
 * The `specialist` line of the prompt's action list no longer names
-  `max_turns`; 1.2.x wrote `max_turns?=<int<=1000 or 0=unbounded>`.
+  `max_turns`; 1.2.0 wrote `max_turns?=<int<=1000 or 0=unbounded>`.
 * The log line that reports a bench specialist floored to serving TP starts
-  `specialist: bench=true with gpu_count=` (1.2.x named the task id) and is
+  `specialist: bench=true with gpu_count=` (1.2.0 named the task id) and is
   also written when the delegate is admitted. `specialist dispatch
   gpu_count=... not an integer` is no longer logged; such a value takes the
   default count.
@@ -1751,12 +2803,11 @@ Rows that are no longer written:
 
 * `backend_error` (one per failed Orchestration call), `backend_unhealthy`
   (once, when a run of failed calls reached a threshold) and
-  `reactor_exception`, all `observation` rows. 1.2.x put them in the inbox of
+  `reactor_exception`, all `observation` rows. 1.2.0 put them in the inbox of
   the agent whose call had failed, where each counted as something for it to
-  act on. A failed call is the `failed` `llm.call` row of
-  `reports/trace/trajectory/*.jsonl`; its `error_type` and `error_message`
-  carry the error the observation's `error` held, cut at 500 characters. A
-  provider failure is also a `status=error` row of
+  act on. The `failed` `llm.call` row of `reports/trace/trajectory/*.jsonl`
+  that recorded a failed call is removed; see *Upgrading from 1.2.1* above. A
+  provider failure is a `status=error` row of
   `reports/trace/llm_calls.jsonl`, and an unexpected exception is
   `last_tick_exception` (stage `reactor_pass`) in `state.json` and counts in
   `crash_count`, both as before. The call is asked again exactly as it was:
@@ -1778,19 +2829,19 @@ Rows that are no longer written:
   charged. `baseline_failure_streak=`, `last_baseline=`,
   `last_action_failures=` and `stop_reason=` of the session-state block
   carry the same facts on every turn, as before. A baseline the previous
-  process left running books no result, so in 1.2.x this event was what
+  process left running books no result, so in 1.2.0 this event was what
   admitted a turn able to read its failure. The failure of a task the
   previous process left running, of any kind, is now charged at the start of
   the tick, before Orchestration's turn is composed: the first turn after a
-  restart already carries it, where 1.2.x charged it after that turn. It is
-  also charged on a tick that is already stopping, where 1.2.x did not
+  restart already carries it, where 1.2.0 charged it after that turn. It is
+  also charged on a tick that is already stopping, where 1.2.0 did not
   charge it at all.
 
 Rows that change:
 
 * A `send_message` from Orchestration is always stored under the topic
   `observation`, and the topic it named stays in the row's payload as
-  `topic`. 1.2.x stored it under the named topic when that was a bus topic
+  `topic`. 1.2.0 stored it under the named topic when that was a bus topic
   (`event`, `decision`, `alert`, `delegated_result`, `request`, `response`,
   `strategy_change`), so a message that named `delegated_result` or
   `response` was read back as a booked result or a kernel reply by
@@ -1800,7 +2851,7 @@ Rows that change:
   lists a message that named `decision`, and no row has the topic
   `decision`: only Orchestration's own choice of topic ever produced one.
 * An inbox line (the `=== Inbox for orchestration ===` block, `get_inbox`,
-  `get_recent_outcomes`) starts `seq=<n> from=<agent> topic=<topic>`. 1.2.x
+  `get_recent_outcomes`) starts `seq=<n> from=<agent> topic=<topic>`. 1.2.0
   printed `msg_id=<32 hex>` after `seq`, an id nothing Orchestration can send
   refers to.
 
@@ -1839,7 +2890,7 @@ are strict, so a command that still carries one exits with
 | `python -m hyperloom.orchestrator.trace_analysis.bypass_trace_analysis` | Use `tracelens_analysis --route non-llm`. |
 | `python -m hyperloom.inference_optimizer.framework_deps` | Nothing replaces it; its installer assets were already gone, so it did nothing. |
 | A `--benchmark-config` YAML whose `profiler.torch_profiler.num_profiles` is not `1` | Refused at launch: a profile round captures one window. Drop the key. |
-| Imports of `hyperloom.common.{aiter_jit_cache, checkpoint_quant, coerce, env, fs_utils, git_safety, gpu_identity, io, jsonio, pr_monitor_urls, proctree, timeutil, unified_diff}` and of `hyperloom.common.{llm_config, llm_headers, llm_attribution, llm_request_hooks, llm_stability_env, token_usage, reasoning_effort, claude_oneshot}` | Import them from `hyperloom_common` and `hyperloom_common.llm`; no aliases are kept. `kernelforge.tools.durable_io` is removed: use `hyperloom_common.io`. |
+| Imports of `hyperloom.common.{aiter_jit_cache, checkpoint_quant, coerce, env, fs_utils, git_safety, gpu_identity, io, jsonio, pr_monitor_urls, proctree, timeutil, unified_diff}` and of `hyperloom.common.{llm_config, llm_headers, llm_attribution, llm_request_hooks, llm_stability_env, token_usage, reasoning_effort, claude_oneshot}` | Import them from `hyperloom_common` and `hyperloom_common.llm`; no aliases are kept. `llm_request_hooks` is removed; see *Upgrading from 1.2.1* above. `kernelforge.tools.durable_io` is removed: use `hyperloom_common.io`. |
 | KernelForge modules under `kernelforge.loop`, `kernelforge.gemm_tune`, `kernelforge.fusion`, `kernelforge.orchestrator`, `kernelforge.assembly`, `kernelforge.llm`, `kernelforge.tracker`, `kernelforge.tools`, `kernelforge.kernel_rewrite_controller` and `kernelforge.rewrite_by_flydsl` | They move under `kernelforge.workflows`, `kernelforge.kernel_backends`, `kernelforge.agent_backends`, `kernelforge.utils` and `kernelforge.config`, with no compatibility modules. A hand-written MCP configuration that runs `python -m kernelforge.orchestrator.specialist_probe_server`, the path 1.1.5 named, needs `kernelforge.workflows.forge_loop.roles.specialist_probe_server`; `kernelforge.evaluation.benchmark.runner` and `kernelforge.knowledge.pr_knowledge.mcp_server` keep their paths. No `kernelforge` subcommand is removed. |
 
 ### Removed and changed environment variables
@@ -1977,6 +3028,19 @@ The same command behaves differently with these defaults and gates:
   adds `pydantic>=2.0`. No console script is removed; `hyperloom-multibranch`
   is new.
 
+### Recommended: clean up what earlier releases installed for Magpie
+
+Nothing has to be uninstalled before upgrading. Releases 1.0.0 through 1.1.5
+pip-installed `magpie-eval` into `$PYTHON` and wrote `MAGPIE_PATH` into
+`.env`; Hyperloom no longer imports Magpie or reads any `MAGPIE_*` variable,
+so what is left is unused and harmless. To clean up, delete the `MAGPIE_*`
+lines from `.env` and, optionally, run
+`"$PYTHON" -m pip uninstall magpie-eval`.
+
+When upgrading from 1.0.x or 1.1.x, install into a new workspace and follow
+this page's sections for each release in between; sessions started by an
+earlier release cannot be resumed.
+
 ### Session and report consumer changes
 
 - Each round directory is an InferenceSuite run directory with `report.json`,
@@ -2048,10 +3112,10 @@ launchers, skills and scripts:
 | `... recover-session --session-dir S` | `hyperloom recover --session-dir S` |
 | `python -m hyperloom.inference_optimizer.setup ...` / `hyperloom --check-only` | `hyperloom setup ...` / `hyperloom setup --check-only` |
 | `quantization-agent ...` | `hyperloom quantize ...` |
-| `python -m hyperloom.inference_optimizer.multi_node SUB ...` | `hyperloom multi-node SUB ...` |
+| `python -m hyperloom.inference_optimizer.multi_node SUB ...` | removed; see *Upgrading from 1.2.1* above |
 | `python -m hyperloom.inference_optimizer.tools.dump_session_breakdown` | `hyperloom session breakdown` |
-| `python -m hyperloom.inference_optimizer.tools.dump_session_report` | removed; see *Upgrading from 1.2.x* above |
-| `python -m hyperloom.inference_optimizer.tools.backfill_langfuse` | `hyperloom session backfill` |
+| `python -m hyperloom.inference_optimizer.tools.dump_session_report` | removed; see *Upgrading from 1.2.0* above |
+| `python -m hyperloom.inference_optimizer.tools.backfill_langfuse` | removed; see *Upgrading from 1.2.1* above |
 | `.../tools/event_counts.py` | `hyperloom session events` |
 | `.../tools/read_optimizer_state.py` | `hyperloom session state` |
 | `.../tools/preflight_optimizer.py MODEL_PATH` | `hyperloom check MODEL_PATH` |
@@ -2068,7 +3132,7 @@ These flags are rejected with `unrecognized arguments`:
 * `--max-minutes-{prelude,framework,explore,kernel,sweep,close}-pct` and
   `--phase-budget-explore-pct`: use `--phase-budget-<phase>-pct`
   (`--phase-budget-framework-pct` covers what the explore spelling set).
-* `recover --backfill-trace`: run `hyperloom session backfill --session-dir S`.
+* `recover --backfill-trace`: removed; see *Upgrading from 1.2.1* above.
 * On the rayjob backend, `--pd-prefill-ep`, `--pd-decode-ep` and
   `--pd-*-extra-args` now fail the server restart instead of being ignored;
   they are supported on infera only.
@@ -2082,10 +3146,6 @@ These flags are rejected with `unrecognized arguments`:
   `--precision` fed the removed diffusion latency roofline: drop them.
 * `python -m hyperloom.orchestrator.trace_analysis.bypass_trace_analysis` is
   removed and fails with `No module named`; use `tracelens_analysis --route non-llm`.
-* `python -m hyperloom.measure.consistency` and
-  `python -m hyperloom.measure.consistency_resume`, the local-versus-hosted
-  consistency check, are removed and fail with `No module named`; nothing in
-  Hyperloom runs them, so drop any script that does.
 
 ### Required: the `bypass` trace-analysis route is replaced by `non-llm`
 
@@ -2103,15 +3163,6 @@ These are no longer read and are silently ignored, so drop them:
   `model_path`, `precision` and `analysis_mode`.
 * `KERNEL_AGENT_USE_LLM_ORCHESTRATOR`; the agent route always runs unless
   `--route non-llm` is given.
-
-### Required: pass `--workspace-path` to `tracelens_analysis`
-
-`python -m hyperloom.orchestrator.trace_analysis.tracelens_analysis` now
-requires `--workspace-path` and exits 2 without it; it no longer falls back to
-`$USER_DATA_PATH`, `$WORKSPACE_PATH` or the workspace root. Scripts that run
-the tool directly must pass the root its output lands under
-(`<workspace_path>/kernel-agent/runs/<session_id>/`); the optimizer's
-`trace_analyze` step already passes the session directory.
 
 ### Required: sessions created before this release do not resume
 
@@ -2137,95 +3188,12 @@ or the `bypass` route produced; read `ceiling_available` instead of
 Versioning in [`session_breakdown.json` integration in Hyperloom](session-breakdown.md).
 The trace certificate's `production_*` keys go with them; read `selected_role`.
 
-### Required: the Critic's knowledge-base client is removed
-
-`python -m hyperloom.agents.critic.runtime.cli replay-dead-letter` is removed
-and exits 2 as an unknown subcommand; there was never anything to replay.
-
-These are no longer read and are silently ignored, so drop them:
-
-* `CRITIC_KB_CLIENT_MODE` and `KB_BASE_URL`; `optimize` no longer exits 2 on
-  an unknown mode, or on `live` without a base URL.
-* `KB_READ_ENABLED`, `KB_WRITE_ENABLED`, `KB_TIMEOUT_MS`, `KB_RETRY_MAX`,
-  `KB_DEAD_LETTER_DIR` and `KB_SERVICE_TOKEN`.
-* `CRITIC_PRIOR_CACHE_TTL_SECONDS`, `CRITIC_KB_PRIOR_LIMIT`,
-  `CRITIC_KB_BREAKER_THRESHOLD` and `CRITIC_KB_BREAKER_COOLDOWN_SECONDS`.
-
-`session_breakdown.json` drops `kb_priors` from critic iteration rows and `kb`
-from `critic_review` on framework proposals. Consumers that read them should
-stop.
-
-### Required: the Critic stops writing unread session memory
-
-`critic-session-memory/<session_id>/decisions.jsonl` and `context.json` are no
-longer written. Every verdict is still in `critic-workdir/<NNNNNN>/emit.json`,
-which keeps the newest 50 turns, and the applied ones are in the session
-breakdown's phase-event `proposal` rows under `critic_review`.
-`judge_bundle.json` renames `merged_context` to `context` and drops
-`missing_context`; it, `emit.json` and the `reviewed_msg_ids.json` entries
-drop the always-null `decision_id`. Consumers that read them should stop.
-
-`python -m hyperloom.agents.critic.runtime.cli` ignores a request's
-`proposals`, `options` and `decision_id`, and no longer fills an empty
-`context` from the prompt's `Shared session state` section: a request
-without `context` now lists `model` and `framework` in `required_context`.
-Pass `context` explicitly.
-
-`hyperloom optimize` no longer sets `WORKSPACE_PATH`, which nothing read.
-
-### Required: the multi-branch image check is removed
-
-A multi-branch session no longer checks the rule pack's facts against its
-environment before PRELUDE.
-
-`HYPERLOOM_IMAGE_CHECK` is no longer read and is silently ignored, so drop it:
-`strict` no longer stops a session before PRELUDE, and a value that is no mode
-is no longer refused as a usage error.
-
-`python -m hyperloom.common.outside_facts.image_check` is removed. A session no
-longer writes the `image_check` field of `MB-manifest.json` or
-`MB-reports/image_check.json`; consumers that read them should stop. A manifest
-an earlier session wrote with the field still reads.
-
-A rule pack named by `HYPERLOOM_RULE_PACK` must drop the `image_check` block of
-every entry: a pack that keeps one fails every import of
-`hyperloom.common.outside_facts` with `RulePackError`. The shipped pack is
-version 25 and no longer holds `aiter_merged_view`.
-
 ### Required: quantization failure exits 4
 
 A failed `--quantize` prelude now exits 4 instead of 3; exit 3 means only
 that another optimizer holds the session lock. Launchers that branch on the
 exit code should treat 4 as a non-retryable failure. See also
 [operations.md](operations.md) for the full exit-code table.
-
-### Required: stop the local Ray head and end running sessions
-
-A single-node `hyperloom optimize` no longer uses Ray: serving rounds and GPU
-specialists run as local subprocesses, and GPU specialists get their GPUs from
-the session's GPU pool. The installer no longer installs Ray or starts a Ray
-head, and preflight no longer checks Ray. A head that an earlier installer
-started keeps running until you stop it, so run this once on each host or
-container that ran an earlier version:
-
-```bash
-ray stop --force
-```
-
-There is no migration for a session in flight: end running `optimize` sessions
-before upgrading. These environment variables are no longer read and can be
-removed from `.env` and launchers: `INFERENCE_OPTIMIZER_RAY_EXEC`,
-`INFERENCE_OPTIMIZER_RAY_GPU_PENDING_LIMIT`,
-`INFERENCE_OPTIMIZER_RAY_SERVING_PRIORITY`,
-`INFERENCE_OPTIMIZER_RAY_ROUND_WAIT_SEC`, `INFERENCE_OPTIMIZER_RAY_NUM_GPUS`,
-`INFERENCE_OPTIMIZER_RAY_SPECIALIST_SCHED_TIMEOUT_SEC`,
-`HYPERLOOM_RAY_{CONNECT_PROBE,READY,STATUS,STOP,INIT}_TIMEOUT_SEC`,
-`HL_RAY_HEAD_PORT`, `RAY_MIN_NOFILE`, `RAY_VERSION`, `RAY_NUM_GPUS` and
-`SKIP_RAY_START`. The failure classes `ray_round_unplaced`,
-`ray_cluster_infeasible` and `ray_actor_error` and the return codes -913 and
--916 no longer occur, and `session_breakdown.json` no longer reports the
-conc-sweep arm strategy `serving_lease_held` or the `ensure_ray` install step.
-Multi-node runs (RayJob through the Ray Dashboard) are unchanged.
 
 ### Recommended: commands that stay outside `hyperloom.cli`
 
@@ -2245,157 +3213,6 @@ only the optimizer-family commands moved under `hyperloom`):
 
 There is no `hyperloom kb` subcommand in 1.1.x; keep using
 `experience_kb_service`, `hyperloom-kb`, or the `hyperloom-kb-*` console scripts above.
-
----
-
-## Upgrading from 0.5.x → 0.6.0
-
-Apply the following changes in order. Required steps must be completed before running; recommended and optional steps improve behavior or unlock new features.
-
-### Required: rename multi-node image / GPU flags and envs
-
-The `optimize` CLI multi-node image and per-node GPU flags were renamed
-and the legacy names are no longer accepted (no alias). Any launcher that
-passes the old flags will fail with `unrecognized arguments`. The image
-is platform-owned and `--mn-image` is accepted but ignored; the per-node GPU
-count is set through `--gpus-per-node`. The previous
-`INFERENCE_OPTIMIZER_RAYJOB_IMAGE` env is no longer read.
-
-```diff
-# run launchers, k8s ConfigMaps, .env
-- --rayjob-image harbor/...
-+ --mn-image harbor/...
-- --rayjob-gpus-per-node 8
-+ --gpus-per-node 8
-- INFERENCE_OPTIMIZER_RAYJOB_IMAGE=harbor/...
-```
-
-The new flags cover both multi-node backends (`rayjob` head+workers and
-`infera` worker/prefill/decode pods), which is why they dropped the
-`rayjob`-specific prefix.
-
-### Recommended: review `--model-class` if you relied on live classification
-
-The live `classify` action was removed. Current Coordinator boot still infers
-and persists `model_class` from model metadata or model-path family keywords
-when possible, but launchers that know the class should pass it explicitly to
-avoid a generic fallback:
-
-```diff
-python3 -m hyperloom optimize \
-    --model /path/to/GLM-5-FP8 \
-    --framework sglang \
-    --gpu-type mi355x \
-+   --model-class moe_mla_nsa \
-    --isl 1024 --osl 1024 \
-    --max-hours 2.0
-```
-
-Recognised `--model-class` values (case-insensitive, with `-`/`+`/space
-tolerated; see [Inference Optimizer Skill](https://github.com/AMD-AGI/Hyperloom/blob/main/src/hyperloom/inference_optimizer/SKILL.md)):
-`dense`, `moe_mla`, `moe_swa`, `moe_mla_nsa`.
-
-If `--model-class` is omitted and inference cannot determine the family, the
-Coordinator falls back to a generic dense prior, likely suboptimal for mixture of experts (MoE) /
-multi-head latent attention (MLA) / native sparse attention (NSA) models.
-
-### Required: pass `--compare-against-gpu` to opt into InferenceX reference fetching
-
-The `classify` action used to derive this implicitly. Without
-`--compare-against-gpu`, `target_analysis` writes a
-`no_target_gpu_configured` marker and the run proceeds without an
-external reference (the optimisation still works; you just don't get
-the "vs B200" comparison number).
-
-```diff
-+ --compare-against-gpu B200
-```
-
-### Required: setup is no longer an in-loop action
-
-Earlier launchers might have waited for the Coordinator to emit a
-`setup` action. Move all setup work to before the
-`python -m hyperloom optimize` call:
-
-```diff
-# launcher.sh
-- python3 -m hyperloom.inference_optimizer.cli optimize ... # expects setup as first action
-+ bash "$REPO_ROOT/hyperloom/inference_optimizer/assets/install.sh"
-+ kernel_agent_env_file="$(. "$REPO_ROOT/hyperloom/inference_optimizer/assets/runtime_env.sh"; runtime_env_kernel_agent_env_path)" && . "$kernel_agent_env_file"
-+ ray stop --force; ulimit -Sn "${RAY_MIN_NOFILE:-65536}" 2>/dev/null || true; ray start --head --num-gpus="$RAY_NUM_GPUS" --include-dashboard=false --resources='{"serving_slot":1}'
-+ python3 -m hyperloom optimize ...
-```
-
-### Recommended: review the `KERNEL_OPT_BACKEND_ORDER` default
-
-Bare-metal installs now default `KERNEL_OPT_BACKEND_ORDER` to `geak`. If you
-had a custom order hard-coded, confirm it is still intentional.
-
-### Recommended: stop expecting `standalone_analysis.md` or `tracelens_report.md`
-
-The kernel-agent no longer aliases the TraceLens v0.3 report. The
-canonical analysis path is now surfaced by the `trace_analyze` request
-handler as `trace_report_path` and forwarded to the lifecycle as
-`analysis_report_path` (pointing at
-`$SESSION_DIR/kernel-agent/runs/<session_id>/tracelens/analysis.md`).
-The `--compat-report-path` argument was removed.
-
-### Roofline is now on by default (no PMC env toggle)
-
-There is no `HYPERLOOM_ENABLE_PMC_ROOFLINE` environment variable. Roofline
-analysis (the composite `profile` + `trace_analyze` + `analysis.md` path) is
-controlled by the CLI flag `--enable-roofline`, which defaults on. Pass
-`--no-enable-roofline` for a profile-only run. See
-[Environment variables](environment-variables.md).
-
-### Schema compatibility
-
-`session_breakdown.json` emits `hyperloom.session_breakdown.v6.1`. 6.1 changes
-three things inside the 6 major, a declared exception to the major-bump rule: it
-renames `throughput_tok_s_per_gpu` in `outcome.baseline`, `outcome.final` and
-the `baseline` event's `measurement` to `output_throughput` (the old key is no
-longer written), removes keys no producer populated, that only carried a
-constant or whose producer was removed, and reports two unmeasured figures as null. Archived 6.0 documents and documents exported by 1.1.x keep
-the old key, so readers must accept both keys or migrate.
-Re-exporting a 6.0 session directory emits a null
-`outcome.baseline.output_throughput` and the `contract_digest` recorded at
-session creation, and the default output overwrites the archived
-`<session_dir>/session_breakdown.json`. The removed keys (disposition: removed
-in 6.1, never populated) are `policy.force_exit_budget_pct`,
-`policy.variant_timeout_sec`, `policy.overtime_kill_ratio`,
-`trace_validate_ref`, `critic_review.iteration`, `geak.product.cfg_hash`,
-`geak.product.final_overlay_digest`, `entry.budget_remaining_sec` and the
-roofline rows' `rocprof_roofline`; the roofline rows' `roofline_measured` and the
-baseline action's `convergence` (disposition: removed in 6.1, constant) are
-removed as well.
-`attributed_gain_pct`, `unattributed_gain_pct` and run `empty` are null when
-unmeasured or not provided.
-
-V6 was the preceding cutover, for the timeline: each action records its own event as it
-runs, so an event's `start_time` is when the work started rather than when its
-artefacts were written, and the KERNEL and BASELINE projections are no longer
-emitted. Ordering that relied on the old collapsed windows changes as a result.
-
-V5 was the preceding cutover, for optimization results: adopted optimizations
-are reported only through `optimizations`, and the `optimization_stack`,
-`attribution`, GEAK invocation, Forge invocation, and GEMM-tuning projections
-are no longer emitted. Consumers reading archived v2 / v3 / v4 / v5 documents
-need a downstream migration, as described in
-[`session_breakdown.json` integration in Hyperloom](session-breakdown.md).
-
----
-
-## Upgrading from pre-0.5 (training and MLPerf-training)
-
-Hyperloom is inference-only since v0.4. If you are still on a
-training-mode build:
-
-* The training-mode TraceLens CLI
-  (`TraceLens_generate_perf_report_pytorch_training`) is no longer
-  accepted by `install.sh`. Use the `_inference` variant.
-* Training and MLPerf-training skills have been removed from this
-  repo. There is no in-place migration; switch to the inference flow
-  documented in the [setup and examples guide](../../examples/README.md).
 
 ---
 

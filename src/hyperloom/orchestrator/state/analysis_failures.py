@@ -26,7 +26,6 @@ log = logging.getLogger(__name__)
 #: Task param carrying the identity of the recipe a roofline profiles.
 RECIPE_PARAM = "recipe_generation"
 
-_TRACE_SPLIT = "trace_split_no_steady_state"
 _ANALYSIS_TIMEOUT_CLASS = "subprocess_timeout"
 _TIMEOUT_FAILURE = "analysis_timeout"
 _ERROR_EXCERPT_CHARS = 500
@@ -40,8 +39,6 @@ def recurring_failure_class(result: Mapping[str, Any]) -> str:
     sub = result.get("sub_result")
     layers = [result, sub] if isinstance(sub, Mapping) else [result]
     classes = {str(layer.get(key) or "") for layer in layers for key in ("error_class", "phase")}
-    if _TRACE_SPLIT in classes or any(_TRACE_SPLIT in str(layer.get("error") or "") for layer in layers):
-        return _TRACE_SPLIT
     if _ANALYSIS_TIMEOUT_CLASS in classes:
         return _TIMEOUT_FAILURE
     if ENGINE_EXECUTE_TIMEOUT in classes:

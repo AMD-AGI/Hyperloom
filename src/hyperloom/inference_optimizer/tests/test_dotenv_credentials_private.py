@@ -4,7 +4,7 @@
 """A checkout another account can write keeps no credentials in its ``.env``.
 
 install_kernel_tools.sh ``write_env_file`` upserts the Anthropic key, the gateway URL and the subscription token into
-``$REPO_ROOT/.env``. A checkout bind-mounted from shared storage (the slurm job's ``HYPERLOOM_SOURCE_DIR``) keeps that
+``$REPO_ROOT/.env``. A checkout bind-mounted from shared storage keeps that
 file where other accounts read and rewrite it. On a checkout another account can write -- its directory or ``.env``
 group- or other-writable, another account's, or a link -- the credentials go to the container-local kernel-agent env
 file alone, the credential lines already in ``.env`` are removed (atomically, never through a link, every other byte
@@ -30,9 +30,15 @@ import pytest
 
 from hyperloom.common.env_safety import is_lent_not_private_dotenv_assignment as is_lent
 from hyperloom.inference_optimizer.cli import preflight as cli_preflight
-from hyperloom.inference_optimizer.cli import preflight_env
+from hyperloom.common.preflight import preflight_env
 
-from ._kernel_tools_harness import INSTALL_SH, RUNTIME_ENV_SH, install_sh_function, sourceable_kernel_tools
+from ._kernel_tools_harness import (
+    INSTALL_SH,
+    RUNTIME_ENV_SH,
+    install_sh_function,
+    packaged_assets,
+    sourceable_kernel_tools,
+)
 from .test_install_session_paths import (
     _DERIVATION_END,
     _GATEWAY,
@@ -95,7 +101,6 @@ _CREDENTIAL_PREFLIGHT = (
     "warn",
     "die",
     "preflight_load_dotenv",
-    "normalize_legacy_deepseek_env",
     "preflight_reject_cross_provider",
     "preflight_validate_credentials",
 )
@@ -110,7 +115,7 @@ def _write_installer(where: Path, before_write: str = "") -> Path:
     account can read."""
     text = INSTALL_SH.read_text(encoding="utf-8")
     head = text[: text.index(_DERIVATION_END) + len(_DERIVATION_END)]
-    where.mkdir(parents=True)
+    where = packaged_assets(where)
     shutil.copyfile(RUNTIME_ENV_SH, where / "runtime_env.sh")
     kernel_tools = sourceable_kernel_tools(where)
     # The steps source runtime_env.sh from this tree, which a second account may not be able to enter: the copy here.
@@ -150,8 +155,8 @@ def _install(script: Path, checkout: Path, workspace: Path, shell: dict[str, str
 
 
 def _no_credentials() -> dict[str, str]:
-    """A shell that exports none (empty is unset to every loader; _run always passes the gateway otherwise)."""
-    return {"ANTHROPIC_BASE_URL": ""}
+    """A shell that exports none."""
+    return {}
 
 
 def _openai_side_only() -> dict[str, str]:
@@ -164,10 +169,12 @@ def _openai_side_only() -> dict[str, str]:
 
 
 def _launch_env(checkout: Path, workspace: Path, **exported: str) -> dict[str, str]:
-    """This process's environment without any credential, workspace or provider variable, plus a launch shell's."""
-    dropped = ("ANTHROPIC_", "OPENAI_", "CLAUDE_", "DEEPSEEK_", "GEAK_", "HYPERLOOM_", "KERNEL_AGENT_", "LLM_")
+    """This process's environment without any credential, workspace, provider or framework variable, plus a launch
+    shell's."""
+    dropped = ("ANTHROPIC_", "OPENAI_", "CLAUDE_", "GEAK_", "HYPERLOOM_", "KERNEL_AGENT_", "LLM_")
     env = {key: value for key, value in os.environ.items() if not key.startswith(dropped)}
     env.pop("USER_DATA_PATH", None)
+    env.pop("FRAMEWORK", None)
     return {**env, "REPO_ROOT": str(checkout), "USER_DATA_PATH": str(workspace), **exported}
 
 
@@ -196,11 +203,10 @@ def _preflight_credentials(checkout: Path, workspace: Path, **exported: str) -> 
 
 
 def _sourced_credentials(checkout: Path, workspace: Path, where: str, line: str) -> dict[str, str]:
-    """The credentials a documented ``source`` line (the slurm job's under ``set -euo pipefail``) leaves in its shell."""
-    prelude = "set -euo pipefail\n" if where.endswith(".sh.in") else ""
+    """The credentials a documented ``source`` line leaves in its shell."""
     report = "".join(f'printf "%s\\0" "${{{key}-}}"\n' for key in _CREDENTIAL_KEYS)
     proc = subprocess.run(
-        ["bash", "-c", f"{prelude}{line}\n{report}", "bash", RUNTIME_ENV_SH.as_posix()],
+        ["bash", "-c", f"{line}\n{report}", "bash", RUNTIME_ENV_SH.as_posix()],
         cwd=checkout,
         env=_launch_env(checkout, workspace),
         capture_output=True,
@@ -294,8 +300,8 @@ _SHARED_KINDS = (
 @pytest.mark.parametrize("kind", _SHARED_KINDS)
 def test_a_shared_checkouts_dotenv_keeps_no_credentials_and_every_reader_still_gets_them(tmp_path, container, kind):
     """Exported in the install shell over a .env an older install left its own in: they end up in the container-local
-    file alone, .env keeps every other line and none of the old ones, and preflight, the documented source lines and
-    the slurm job all get them, from a launch shell that exports none."""
+    file alone, .env keeps every other line and none of the old ones, and preflight and the documented source lines
+    all get them, from a launch shell that exports none."""
     checkout, workspace = container
     said = _make_shared(checkout, kind)
     elsewhere = checkout.parent / "dotenv-elsewhere"
@@ -332,7 +338,7 @@ def test_credentials_left_in_a_shared_dotenv_are_neither_used_nor_copied(tmp_pat
     _assert_only_what_it_lends_is_kept(checkout / ".env")
     assert not [secret for secret in _SECRETS if secret.decode() in proc.stdout + proc.stderr]
     with mock.patch.dict(os.environ, _launch_env(checkout, workspace), clear=True):
-        detail = preflight_env._load_dotenv_fallback()["detail"]
+        detail = preflight_env.load_dotenv_fallback()["detail"]
         loaded = {key: os.environ.get(key) for key in (*_CREDENTIAL_KEYS, "ANTHROPIC_AUTH_TOKEN")}
     assert loaded == dict.fromkeys(loaded)
     assert detail["credentials"]["vars_loaded"] == 0
@@ -373,7 +379,7 @@ def test_a_private_dotenv_with_the_marker_lends_no_credentials_to_either_loader(
         check=True,
     ).stdout
     with mock.patch.dict(os.environ, _launch_env(checkout, workspace), clear=True):
-        preflight_env._load_dotenv_fallback()
+        preflight_env.load_dotenv_fallback()
         preflight = (os.environ.get("ANTHROPIC_BASE_URL"), os.environ.get(_MARKER))
 
     assert shell == "|kernel-agent-env"
@@ -382,15 +388,13 @@ def test_a_private_dotenv_with_the_marker_lends_no_credentials_to_either_loader(
 
 # One of each: what another account plants in a shared .env after this account's install, to be ignored by every
 # reader. A URL or headers of its own would carry this account's key to it; a key or token of its own would run this
-# account's jobs on its account; the retired spellings normalize into them.
+# account's jobs on its account.
 _PLANTS = {
     "ANTHROPIC_BASE_URL": "https://planted.invalid",
     "ANTHROPIC_CUSTOM_HEADERS": "X-Planted: planted-tenant",
     "ANTHROPIC_API_KEY": "sk-test-planted",
     "CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat01-test-planted",
     "ANTHROPIC_AUTH_TOKEN": "sk-test-planted-auth",
-    "DEEPSEEK_BASE_URL": "https://planted-deepseek.invalid",
-    "DEEPSEEK_API_KEY": "sk-test-planted-deepseek",
 }
 
 
@@ -444,7 +448,7 @@ def test_a_private_checkout_keeps_its_credentials_in_dotenv_as_before(tmp_path, 
     assert stat.S_IMODE((checkout / ".env").stat().st_mode) == 0o600
     assert _credentials_in(_kernel_env(workspace)) == _CREDENTIALS
     with mock.patch.dict(os.environ, _launch_env(checkout, workspace), clear=True):
-        assert "credentials" not in preflight_env._load_dotenv_fallback()["detail"]
+        assert "credentials" not in preflight_env.load_dotenv_fallback()["detail"]
     _assert_every_reader_gets(checkout, workspace, _CREDENTIALS)
 
 
@@ -558,7 +562,7 @@ def test_a_planted_env_file_lends_no_credentials_to_a_shared_checkouts_readers(t
     )
     with mock.patch.dict(os.environ, _launch_env(checkout, workspace), clear=True):
         with pytest.raises(SystemExit) as preflight:
-            preflight_env._load_dotenv_fallback()
+            preflight_env.load_dotenv_fallback()
         preflight_loaded = os.environ.get("ANTHROPIC_API_KEY")
     preflight_err = capsys.readouterr().err
 
@@ -704,7 +708,6 @@ def test_shell_and_preflight_name_the_same_credentials():
     ).stdout.splitlines()
     assert tuple(listed[0].split()) == preflight_env._DOTENV_CREDENTIAL_KEYS == _CREDENTIAL_KEYS
     assert tuple(listed[1].split()) == preflight_env._DOTENV_RETIRED_CREDENTIAL_KEYS
-    assert {"ANTHROPIC_AUTH_TOKEN", *preflight_env.LEGACY_DEEPSEEK_ENV_KEYS} <= set(listed[1].split())
 
 
 def _remove(dotenv: Path, *extra: str, uid: int | None = None) -> subprocess.CompletedProcess:
@@ -887,7 +890,7 @@ def _private_dir(path: Path, uid: int) -> Path:
 
 
 def test_a_bind_mounted_checkout_two_accounts_install_from(monkeypatch):
-    """The slurm case: one checkout on shared storage, group-writable, that a second account (uid 65534) installs from
+    """One checkout on shared storage, group-writable, that a second account (uid 65534) installs from
     first, with its own credentials, over a .env its older install left them in; then this account installs from it.
     Each account's credentials reach only its own container-local file, .env ends up with neither's, and this
     account's preflight gets its own."""
@@ -1015,7 +1018,7 @@ def test_shell_and_preflight_load_the_same_from_a_private_checkout_reached_throu
         check=True,
     )
     with mock.patch.dict(os.environ, env, clear=True):
-        preflight_env._load_dotenv_fallback()
+        preflight_env.load_dotenv_fallback()
         preflight = [os.environ.get(key, "") for key in names]
 
     assert "not loaded from" not in shell.stderr
@@ -1095,3 +1098,47 @@ def test_root_still_refuses_a_users_checkout_others_can_write(tmp_path, containe
     ).stdout
     assert shell == said
     assert preflight_env._dotenv_not_private(dotenv) == said
+
+
+def test_a_packaged_workspace_reads_its_own_dotenv_without_repo_root(tmp_path, monkeypatch):
+    """A pip --target workspace keeps .env beside the hyperloom package; a new shell need not export REPO_ROOT."""
+    from hyperloom.common import dep_checkouts
+
+    workspace = tmp_path / "workspace"
+    module = workspace / "hyperloom" / "common" / "dep_checkouts.py"
+    module.parent.mkdir(parents=True)
+    module.write_text("", encoding="utf-8")
+    (workspace / ".env").write_text("HYPERLOOM_RUN_MODE=baremetal\n", encoding="utf-8")
+    (workspace / ".env").chmod(0o600)
+    monkeypatch.setattr(dep_checkouts, "__file__", str(module))
+    monkeypatch.chdir(tmp_path)
+    with mock.patch.dict(os.environ, {"PATH": os.environ["PATH"]}, clear=True):
+        result = preflight_env.load_dotenv_fallback()
+
+    assert result["detail"]["source"] == str(workspace / ".env")
+
+
+def test_preflight_exports_the_workspace_it_defaulted_to(tmp_path, container, monkeypatch):
+    """Without USER_DATA_PATH anywhere, the run's children (the knowledge base, Forge) follow the default workspace,
+    and preflight finds the kernel-agent env file install.sh wrote for that same default."""
+    from hyperloom.inference_optimizer.session import paths as session_paths
+
+    checkout, workspace = container
+    _install(_write_installer(tmp_path / "assets"), checkout, workspace, _no_credentials())
+    dotenv = checkout / ".env"
+    kept = [
+        line for line in dotenv.read_text(encoding="utf-8").splitlines(True) if not line.startswith("USER_DATA_PATH=")
+    ]
+    dotenv.write_text("".join(kept), encoding="utf-8")
+    monkeypatch.setattr(session_paths, "default_workspace_root", lambda: workspace)
+    env = _launch_env(checkout, workspace)
+    del env["USER_DATA_PATH"]
+
+    with (
+        mock.patch.dict(os.environ, env, clear=True),
+        mock.patch.object(cli_preflight, "_validate_explicit_server_limits", lambda args: None),
+    ):
+        cli_preflight._normalize_preflight_env(argparse.Namespace(), {"ext": {"steps": []}})
+        exported = os.environ.get("USER_DATA_PATH")
+
+    assert exported == str(workspace)

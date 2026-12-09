@@ -42,7 +42,7 @@ From the agent terminal in that workspace, install the published release wheel
 into the current directory:
 
 ```bash
-pip install hyperloom-inference-optimizer==1.2.0 --target .
+pip install hyperloom-inference-optimizer==1.2.1 --target .
 ```
 
 It is normal for the current directory to contain many Python package directories
@@ -79,8 +79,7 @@ Setup writes placeholders for missing secrets and preserves existing
 non-placeholder credentials. Fill in secrets directly in `.env`, never in chat.
 It also asks for `USER_DATA_PATH` (recommended: `<workspace>/session`), reuses a
 valid run mode from the shell or workspace `.env`, or asks you to choose
-`docker` or `baremetal`. It records the Docker target host when applicable.
-Demo skills reuse these settings.
+`docker` or `baremetal`. Demo skills reuse these settings.
 
 See the installed setup skill for backend-specific configuration choices.
 
@@ -150,22 +149,6 @@ Requirements:
 
 In this scenario, `/hyperloom-setup` writes `.env` only and does **not** start a
 container. The selected demo skill owns the container lifecycle.
-
-If Slurm is available, setup also checks the current user's allocation so Docker
-runs on the intended single GPU host instead of a login host. The user chooses
-whether Docker should run on:
-
-- the current host;
-- one allocated Slurm host;
-- a custom host.
-
-The chosen host is written to `.env`:
-
-```bash
-HYPERLOOM_DOCKER_TARGET_HOST=<hostname>
-```
-
-The demo skill reads this value to target the chosen host.
 
 ## Run a Demo
 

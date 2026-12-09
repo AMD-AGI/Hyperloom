@@ -44,16 +44,6 @@ RESERVED_NAMES = ("manifest.json", "manifest.sig")
 _FINGERPRINT_RE = re.compile(r"[0-9a-f]{16}")
 #: How many of the runner's notes a manifest carries, and how long each may be.
 MAX_NOTES, MAX_NOTE_CHARS = 64, 2000
-#: Keys an older runner wrote that nothing reads: a manifest that carries them still loads, and they are passed over.
-_RETIRED_RUNNER_KEYS = ("ecc_delta",)
-_RETIRED_TIMING_KEYS = (
-    "runner_started_unix",
-    "spec_received_unix",
-    "server_ready_unix",
-    "finished_unix",
-    "jit_compile_sec",
-    "model_load_sec",
-)
 
 
 @dataclass(frozen=True)
@@ -74,8 +64,8 @@ class RulePackFacts:
 
 @dataclass(frozen=True)
 class CardOccupancyFacts:
-    """What the runner says of who else used its cards: ``clean``, ``foreign`` with the process it saw (the guard only
-    observed it) or ``unknown`` with the reason it could not look, how many looks read the list, and ``method``, how a
+    """What the runner says of who else used its cards: ``clean``, ``foreign`` with the process it saw (the guard observed
+    it, or, enforcing, first saw it after a test that completed) or ``unknown`` with the reason it could not look, how many looks read the list, and ``method``, how a
     look told a holder from the test's own (``None`` when the runner states none)."""
 
     state: str
@@ -117,7 +107,6 @@ class RunnerFacts:
     @classmethod
     def parse(cls, value: Any, path: str) -> "RunnerFacts":
         r = Reader(value, path)
-        _pass_over(r, _RETIRED_RUNNER_KEYS)
         occupancy = r.optional("card_occupancy")
         facts = cls(
             sandbox_id=r.text("sandbox_id") or "",
@@ -213,16 +202,9 @@ class Timing:
     @classmethod
     def parse(cls, value: Any, path: str) -> "Timing":
         r = Reader(value, path)
-        _pass_over(r, _RETIRED_TIMING_KEYS)
         timing = cls(phases=_phases(r.raw("phases"), r.at("phases")))
         r.done()
         return timing
-
-
-def _pass_over(reader: Reader, keys: Sequence[str]) -> None:
-    """Accept ``keys`` an older runner wrote without reading their values."""
-    for key in keys:
-        reader.optional(key)
 
 
 @dataclass(frozen=True)

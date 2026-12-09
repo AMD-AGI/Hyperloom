@@ -22,7 +22,6 @@ except ModuleNotFoundError:
 
 _SOURCE_SEGMENTS = {
     "src/hyperloom": ["/hyperloom/"],
-    "OOB": ["/OOB/", "/agent_mcp_server/"],
 }
 
 

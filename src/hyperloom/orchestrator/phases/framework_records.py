@@ -122,7 +122,7 @@ def _recorder(coord: Any):
 def _record_run(coord: Any, task: "Task | str", *, role: str, status: str, **fields: Any) -> None:
     """Record one specialist dispatch, or its completion.
 
-    ``role`` is one of ``discovery``, ``authoring`` or ``config`` -- not
+    ``role`` is one of ``discovery`` or ``authoring`` -- not
     derivable from the arm, since the source arm dispatches twice per
     candidate. Dispatch and terminal status land on one row keyed by the task
     id; a falsy id records nothing rather than keying a row on the empty
@@ -132,11 +132,7 @@ def _record_run(coord: Any, task: "Task | str", *, role: str, status: str, **fie
     if recorder is None:
         return
     from hyperloom_common.timeutil import now_iso
-    from hyperloom.inference_optimizer.breakdown.recorder.framework_event import (
-        ARM_CONFIG,
-        ARM_SOURCE,
-        ROLE_CONFIG,
-    )
+    from hyperloom.inference_optimizer.breakdown.recorder.framework_event import ARM_SOURCE
 
     task_id = task if isinstance(task, str) else task.task_id
     if not task_id:
@@ -145,7 +141,7 @@ def _record_run(coord: Any, task: "Task | str", *, role: str, status: str, **fie
     recorder.record_run(
         task_id,
         role=role,
-        arm=ARM_CONFIG if role == ROLE_CONFIG else ARM_SOURCE,
+        arm=ARM_SOURCE,
         status=status,
         **fields,
     )

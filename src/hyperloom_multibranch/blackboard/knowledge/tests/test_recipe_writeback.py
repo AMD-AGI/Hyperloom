@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""CLOSE writes the final recipe, its files and the session's lessons to the Recipe KB, only past the champion."""
+"""CLOSE writes the final recipe, its files and the session's lessons to the Recipe KB, only past the champion; what
+it writes to the local Recipe KB, the next session's PRELUDE reads back."""
 
 from __future__ import annotations
 
@@ -26,10 +27,12 @@ from hyperloom.contracts.recipe import (
     with_unexpressed,
 )
 from hyperloom.measure.compile import LocalBlobStore
+from hyperloom.measure.pins import ImageSource
 from hyperloom.orchestrator.knowledge.remote_recipe import KBStoreError
 from hyperloom.orchestrator.knowledge.remote_recipe.client import RemoteRecipeClient
 from hyperloom.orchestrator.knowledge.remote_recipe.values import knowledge_to_warm_recipe
 from hyperloom.orchestrator.tests._fixtures import MI355X_CARD, publish_card
+from hyperloom_common.kb_store_local import LocalKBStore
 from hyperloom_multibranch.contracts.blackboard.records import BlackboardSnapshot
 from hyperloom_multibranch.contracts.repo import ResolvedPatch
 from hyperloom_multibranch.blackboard.knowledge.recipe_kb import from_recipe_kb_value, to_recipe_kb_value
@@ -42,7 +45,9 @@ from hyperloom_multibranch.blackboard.knowledge.recipe_writeback import (
     publish_final_recipe as _publish_final_recipe,
     recipe_identity,
 )
+from hyperloom_multibranch.blackboard.knowledge import warm_start
 from hyperloom_multibranch.blackboard.knowledge.tests.fakes import FakeRecipeStore
+from hyperloom_multibranch.blackboard.knowledge.warm_start import ReplayTarget, replay_leads, warm_leads
 from hyperloom_multibranch.blackboard.tests.factories import profile
 from hyperloom_multibranch.blackboard.tests.sessions import METRIC
 
@@ -84,7 +89,7 @@ def final(tmp_path: Path) -> FinalRecipe:
         ),
         kernels=(KernelArtifact(KernelKind.GEMM, "moe_e8", "kernel/gemm/moe.json", _sha(KERNEL)),),
     )
-    return FinalRecipe("i1", recipe, checkout, METRIC)
+    return FinalRecipe("i1", recipe, checkout, METRIC, ImageSource.STACK)
 
 
 def _champion(value: float) -> dict[str, object]:
@@ -115,7 +120,8 @@ def test_a_session_past_the_champion_writes_its_recipe_files_and_lessons(
     provenance = knowledge["provenance"]
     assert (provenance["commit_id"], provenance["recipe_digest"]) == ("i1", final.recipe.digest())
     assert provenance["rule_pack"] == RULE_PACK
-    assert not {"warmup_round_seed", "synthesized_patches", "outputs_checked"} & provenance.keys()
+    assert provenance["base_image_source"] == "stack"
+    assert not {"synthesized_patches", "outputs_checked"} & provenance.keys()
     replayed = from_recipe_kb_value(knowledge["value"], base_image_digest=provenance["base_image_digest"])
     assert replayed == final.recipe
     warm = knowledge_to_warm_recipe({"knowledge": knowledge, "session_id": "sess-1"})
@@ -165,13 +171,118 @@ def test_a_patch_a_model_wrote_during_a_merge_is_named_in_the_provenance(
     assert store.knowledge["value"] == to_recipe_kb_value(final.recipe)
 
 
-def test_a_session_short_of_the_champion_writes_nothing(snapshot: BlackboardSnapshot, final: FinalRecipe) -> None:
-    store = FakeRecipeStore(champion=_champion(2000.0))
+@pytest.fixture
+def local_kb(tmp_path: Path) -> RemoteRecipeClient:
+    """The Recipe KB of a session without the KB Store: the client over a local directory."""
 
-    outcome = publish_final_recipe(RemoteRecipeClient(store), snapshot, final)
+    return RemoteRecipeClient(LocalKBStore(tmp_path / "recipe-kb"))
+
+
+def _replay_target(final: FinalRecipe, tmp_path: Path) -> ReplayTarget:
+    """A later session's root on the image of ``final``: its components unpatched, no kernels, its own launch."""
+
+    components = tuple(dataclasses.replace(component, patches=()) for component in final.recipe.components)
+    root = dataclasses.replace(
+        final.recipe, launch=LaunchConfig("--max-num-seqs 128"), components=components, kernels=()
+    )
+    return ReplayTarget(root, LocalBlobStore(tmp_path / "next-blobs"), tmp_path / "next-warm")
+
+
+def test_what_close_writes_to_the_local_recipe_kb_the_next_prelude_replays_whole(
+    snapshot: BlackboardSnapshot, final: FinalRecipe, local_kb: RemoteRecipeClient, tmp_path: Path
+) -> None:
+    written = publish_final_recipe(local_kb, snapshot, final)
+    target = _replay_target(final, tmp_path)
+    [lead] = replay_leads(local_kb, snapshot.profile, warm_leads(local_kb, snapshot.profile), target)
+
+    assert (written.status, written.reason, written.primary_value) == ("written", "", 1041.0)
+    assert (lead.canonical_id, lead.session_id, dict(lead.differing)) == (written.canonical_id, "sess-1", {})
+    assert lead.gain_pct == pytest.approx(4.1) and lead.replay is not None
+    assert (lead.replay.recipe, lead.replay.reason) == (final.recipe, "")
+    assert (target.blobs.get(_sha(PATCH)), target.blobs.get(_sha(KERNEL))) == (PATCH, KERNEL)
+
+
+def test_a_session_short_of_the_local_champion_writes_nothing(
+    snapshot: BlackboardSnapshot, final: FinalRecipe, local_kb: RemoteRecipeClient, tmp_path: Path
+) -> None:
+    canonical_id, scope = recipe_identity(snapshot.profile)
+    local_kb.store.set_champion(canonical_id, "older", metric=KB_METRIC, value=2000.0, scope=scope.as_dict())
+
+    outcome = publish_final_recipe(local_kb, snapshot, final)
 
     assert (outcome.status, outcome.reason) == ("skipped", "not_better_than_champion")
-    assert (store.uploads, store.knowledge, store.promoted) == ({}, None, None)
+    assert list((tmp_path / "recipe-kb").rglob("sess-1")) == []
+    assert local_kb.store.get_rollup(canonical_id, scope=scope.as_dict())["champion"]["session_id"] == "older"
+
+
+def test_a_local_champion_promoted_while_a_session_writes_stays_champion_over_a_lesser_one(
+    snapshot: BlackboardSnapshot, final: FinalRecipe, local_kb: RemoteRecipeClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    canonical_id, scope = recipe_identity(snapshot.profile)
+    store, put_dir = local_kb.store, local_kb.store.put_dir
+
+    def promoted_meanwhile(*args: Any) -> dict[str, str]:
+        store.set_champion(canonical_id, "faster", metric=KB_METRIC, value=2000.0, scope=scope.as_dict())
+        return put_dir(*args)
+
+    monkeypatch.setattr(store, "put_dir", promoted_meanwhile)
+
+    outcome = publish_final_recipe(local_kb, snapshot, final)
+
+    assert (outcome.status, outcome.reason) == ("written", "champion_not_promoted")
+    assert store.get_rollup(canonical_id, scope=scope.as_dict())["champion"]["session_id"] == "faster"
+
+
+def test_the_local_recipe_kb_keeps_a_champion_per_scope_and_reads_its_identity_on_another_framework_release(
+    snapshot: BlackboardSnapshot, final: FinalRecipe, local_kb: RemoteRecipeClient
+) -> None:
+    def session(**changes: object) -> BlackboardSnapshot:
+        return dataclasses.replace(snapshot, profile=dataclasses.replace(snapshot.profile, **changes))
+
+    publish_final_recipe(local_kb, snapshot, final)
+    other_scope = publish_final_recipe(local_kb, session(session_id="sess-2", conc=128), final)
+    publish_final_recipe(local_kb, session(session_id="sess-3", model="Qwen/Qwen3-8B"), final)
+    leads = warm_leads(local_kb, session(framework_version="0.12.0").profile)
+
+    assert (other_scope.status, other_scope.reason) == ("written", "")
+    assert [(lead.canonical_id, lead.session_id) for lead in leads] == [
+        (recipe_identity(snapshot.profile)[0], "sess-1")
+    ]
+    lead = leads[0]
+    assert dict(lead.differing) == {"framework_version": (snapshot.profile.framework_version, "0.12.0")}
+
+
+def _never_waits(seconds: float) -> None:
+    raise AssertionError(f"a local Recipe KB read was asked again after {seconds}s")
+
+
+@pytest.mark.parametrize("spoiled", ["knowledge.json", "moe.json"])
+def test_a_local_record_that_cannot_be_read_is_no_lead_or_replay_and_is_not_asked_again(
+    snapshot: BlackboardSnapshot,
+    final: FinalRecipe,
+    local_kb: RemoteRecipeClient,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    spoiled: str,
+) -> None:
+    publish_final_recipe(local_kb, snapshot, final)
+    [path] = (tmp_path / "recipe-kb").rglob(spoiled)
+    if spoiled == "knowledge.json":
+        path.write_text("{")
+    else:
+        path.unlink()
+    monkeypatch.setattr(warm_start.time, "sleep", _never_waits)
+
+    leads = replay_leads(
+        local_kb, snapshot.profile, warm_leads(local_kb, snapshot.profile), _replay_target(final, tmp_path)
+    )
+
+    if spoiled == "knowledge.json":
+        assert leads == ()
+    else:
+        [lead] = leads
+        assert lead.replay is not None and lead.replay.recipe is None
+        assert "local Recipe KB download" in lead.replay.reason
 
 
 class _ReadOnlyStore(FakeRecipeStore):
@@ -342,30 +453,6 @@ def test_a_total_throughput_session_writes_no_record_beside_the_interactivity_ch
 
     assert (outcome.status, outcome.reason) == ("skipped", "objective_not_partitioned")
     assert (store.knowledge, store.promoted) == (None, None)
-
-
-@pytest.mark.parametrize(
-    ("notes", "seed"),
-    [
-        (("run_grid_warmup_discarded_first", "warmup_round_seed:1"), "1"),
-        (("warmup_round_seed:1", "run_grid_warmup_seed_unpatched"), "unpatched"),
-    ],
-)
-def test_the_record_names_how_the_warmup_behind_the_final_commit_ran(
-    snapshot: BlackboardSnapshot, final: FinalRecipe, notes: tuple[str, ...], seed: str
-) -> None:
-    store = FakeRecipeStore(champion=_champion(1000.0))
-    records = tuple(
-        dataclasses.replace(record, result=dataclasses.replace(record.result, nonfatal_warnings=notes))
-        if record.request_id == "m1" and record.result is not None
-        else record
-        for record in snapshot.records
-    )
-
-    publish_final_recipe(RemoteRecipeClient(store), dataclasses.replace(snapshot, records=records), final)
-
-    assert store.knowledge is not None
-    assert store.knowledge["provenance"]["warmup_round_seed"] == seed
 
 
 def _recorded_with(snapshot: BlackboardSnapshot, commit_id: str, digest: str) -> BlackboardSnapshot:

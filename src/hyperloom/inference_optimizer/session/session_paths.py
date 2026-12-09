@@ -10,8 +10,6 @@ from pathlib import Path
 
 from ..protocol.action_surfaces import ACTION_CATALOGUE
 
-# Named because session_package.py needs them as glob strings, where a Path helper
-# does not fit.
 BRINGUP_SEGMENT: str = "bringup"
 ENABLEMENT_SEGMENT: str = "enablement"
 
@@ -125,11 +123,6 @@ def kernel_patch_backup_root(session_dir: Path, kernel_id: str) -> Path:
     return patches_dir(session_dir, kernel_id) / _KERNEL_PATCH_BACKUPS
 
 
-def kernel_patch_backup_roots(session_dir: Path) -> list[Path]:
-    """Every :func:`kernel_patch_backup_root` in the session."""
-    return sorted((Path(session_dir) / "patches").glob(f"*/{_KERNEL_PATCH_BACKUPS}"))
-
-
 # Session-breakdown record fragments (recorder write-side spool).
 def breakdown_parts_dir(session_dir: Path) -> Path:
     """``<sd>/runtime/breakdown/parts/`` — per-producer breakdown record fragments."""
@@ -199,19 +192,9 @@ def llm_calls_path(session_dir: Path) -> Path:
     return trace_dir(session_dir) / "llm_calls.jsonl"
 
 
-def trajectory_dir(session_dir: Path) -> Path:
-    """``<sd>/reports/trace/trajectory/`` — one ``<writer>.jsonl`` event shard per writing process; the append-only source of truth for the session trajectory (Langfuse spans are a projection of it)."""
-    return trace_dir(session_dir) / "trajectory"
-
-
 def decision_trace_path(session_dir: Path) -> Path:
     """``<sd>/reports/trace/decision_trace.jsonl`` — collector output joining every decision to its LLM token spend along the phase→tick timeline."""
     return trace_dir(session_dir) / "decision_trace.jsonl"
-
-
-def forge_steps_path(session_dir: Path) -> Path:
-    """``<sd>/reports/trace/forge_steps.jsonl`` — append-only audit of the Kernel-Forge autonomous loop's key steps (per-iteration rationale / validation / bench / keep-revert + a run summary), recovered from the forge kernel-backend stdout."""
-    return trace_dir(session_dir) / "forge_steps.jsonl"
 
 
 def gemm_tuning_steps_path(session_dir: Path) -> Path:
@@ -235,7 +218,7 @@ def research_hints_md(session_dir: Path) -> Path:
 
 
 def research_hints_json(session_dir: Path) -> Path:
-    """``<sd>/research_hints.json`` — structured mirror of the research hints (machine-readable; advisory gap-scoring reads this)."""
+    """``<sd>/research_hints.json`` — structured mirror of the research hints (machine-readable)."""
     return Path(session_dir) / "research_hints.json"
 
 
@@ -263,11 +246,6 @@ def next_forge_attempt_dir(session_dir: Path, macro_cycle: int) -> Path:
             except ValueError:
                 continue
     return forge_attempt_dir(session_dir, macro_cycle, highest + 1)
-
-
-def competitor_target_json(session_dir: Path) -> Path:
-    """``<sd>/competitor_target.json`` — LLM-authored competitor target numbers (each per-concurrency entry carries its own source)."""
-    return Path(session_dir) / "competitor_target.json"
 
 
 # Per-agent artefacts
@@ -304,63 +282,10 @@ def agent_mcp_setup_path(session_dir: Path, role: str) -> Path:
     return agent_dir(session_dir, role) / "mcp_setup.json"
 
 
-# External baseline comparison artefacts.
-def target_analysis_dir(session_dir: Path) -> Path:
-    """``<sd>/target_analysis/`` — external baseline artefacts."""
-    return Path(session_dir) / "target_analysis"
-
-
-def target_baseline_json(session_dir: Path) -> Path:
-    """Compute the path to the machine-readable target ``BaselineSummary``."""
-    return target_analysis_dir(session_dir) / "target_baseline.json"
-
-
-def target_analysis_report_md(session_dir: Path) -> Path:
-    """Compute the path to the short human-readable target-analysis note."""
-    return target_analysis_dir(session_dir) / "target_analysis_report.md"
-
-
-# Recipe KB integration paths — single source of truth for every file under ``<sd>/runtime/recipe_kb/``.
-
-
-def recipe_kb_dir(session_dir: Path) -> Path:
-    """Compute ``<sd>/runtime/recipe_kb/``, the Recipe KB per-session bookkeeping root.
-
-    This directory holds only *derived* bookkeeping — the authoritative recipe
-    store is the local KB root (``$KNOWLEDGE_LOCAL_ROOT``,
-    mirrored to gbrain), which lives outside the session tree. The snapshots
-    here (``.kb_pitfalls.json`` / ``.kb_lessons.json``) are rewritten by every
-    T0 anchor, so a session that predates the ``runtime/cortex`` ->
-    ``runtime/recipe_kb`` rename simply regenerates them; no migration is needed.
-
-    Args:
-        session_dir (Path): The session root directory.
-
-    Returns:
-        Path: The absolute path to ``<session_dir>/runtime/recipe_kb``.
-    """
-    return Path(session_dir) / "runtime" / "recipe_kb"
-
-
-def recipe_kb_pitfalls_json(session_dir: Path) -> Path:
-    """Compute the path to ``.kb_pitfalls.json``, the T0 ``traps`` snapshot."""
-    return recipe_kb_dir(session_dir) / ".kb_pitfalls.json"
-
-
-def recipe_kb_lessons_json(session_dir: Path) -> Path:
-    """Compute the path to ``.kb_lessons.json``, the T0 ``lessons`` snapshot."""
-    return recipe_kb_dir(session_dir) / ".kb_lessons.json"
-
-
 # recipe-snapshot per-session bookkeeping.
 def recipe_snapshot_dir(session_dir: Path) -> Path:
     """Compute ``<sd>/runtime/recipe_snapshot/``, the dispatcher bookkeeping root."""
     return Path(session_dir) / "runtime" / "recipe_snapshot"
-
-
-def recipe_snapshot_audit_jsonl(session_dir: Path) -> Path:
-    """``<sd>/runtime/recipe_snapshot/.audit.jsonl`` — append-only audit of local Recipe operations and remote KB Store publish attempts."""
-    return recipe_snapshot_dir(session_dir) / ".audit.jsonl"
 
 
 def session_failures_dir(session_dir: Path) -> Path:
@@ -383,13 +308,8 @@ __all__ = [
     "agent_mcp_setup_path",
     "agent_prompt_snapshot",
     "breakdown_parts_dir",
-    "competitor_target_json",
     "conversations_path",
-    "recipe_kb_dir",
-    "recipe_kb_lessons_json",
-    "recipe_kb_pitfalls_json",
     "decision_trace_path",
-    "forge_steps_path",
     "gemm_tuning_steps_path",
     "llm_calls_path",
     "manifest_path",
@@ -413,9 +333,5 @@ __all__ = [
     "sbd_v6_timeline_event_path",
     "sbd_v6_write_warnings_path",
     "state_path",
-    "target_analysis_dir",
-    "target_analysis_report_md",
-    "target_baseline_json",
     "trace_dir",
-    "trajectory_dir",
 ]

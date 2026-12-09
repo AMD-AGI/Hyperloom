@@ -42,7 +42,6 @@ RUNNER_SOURCE_DIR = "MB-runner-source"
 TOOLBOX_DIR = "MB-toolbox"
 INTEGRATION_DIR = "MB-integration"
 FINAL_DIR = "MB-final"
-DASHBOARD_DIR = "MB-dashboard"
 REPORTS_DIR = "MB-reports"
 LOGS_DIR = "MB-logs"
 PIDS_FILE = "MB-pids.jsonl"
@@ -58,6 +57,8 @@ MERGES_FILE = "MB-merges.jsonl"
 REPORT_FILE = "MB-report.json"
 REPORT_MARKDOWN_FILE = "MB-report.md"
 SCHEDULER_LOG_FILE = "MB-scheduler.log"
+#: The facts of the software stack a session whose launcher named no image runs on, in its toolbox directory.
+STACK_IDENTITY_FILE = "stack-identity.json"
 
 SESSION_SUBDIRS: tuple[str, ...] = (
     SCHEDULING_DIR,
@@ -69,7 +70,6 @@ SESSION_SUBDIRS: tuple[str, ...] = (
     TOOLBOX_DIR,
     INTEGRATION_DIR,
     FINAL_DIR,
-    DASHBOARD_DIR,
     REPORTS_DIR,
     LOGS_DIR,
 )
@@ -151,16 +151,16 @@ class SessionLayout:
         return self.root / TOOLBOX_DIR
 
     @property
+    def stack_identity(self) -> Path:
+        return self.toolbox / STACK_IDENTITY_FILE
+
+    @property
     def integration(self) -> Path:
         return self.root / INTEGRATION_DIR
 
     @property
     def final(self) -> Path:
         return self.root / FINAL_DIR
-
-    @property
-    def dashboard(self) -> Path:
-        return self.root / DASHBOARD_DIR
 
     @property
     def reports(self) -> Path:

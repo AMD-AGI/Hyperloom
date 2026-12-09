@@ -21,6 +21,7 @@ from typing import Any
 import pytest
 import pytest_asyncio
 
+from hyperloom.measure import local_templates
 from hyperloom.measure.tests.hosted_fixtures import freeze_session_base, point_yaml, runner_template, spec_context
 from hyperloom.sandbox.card_occupancy import CardGuard, Holder, read_holders, read_listed
 from hyperloom.sandbox.socket import SandboxUnavailable
@@ -62,9 +63,11 @@ async def local(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         return replace(runner_template(name, gpus=gpus), envs=dict(envs or {}))
 
     monkeypatch.setattr(local_hosted, "local_runner_template", fake_runner)
-    # The image's variables are this process's own (ROCM_PATH, LD_LIBRARY_PATH, HIP_* on a GPU machine): a test's
-    # toolbox starts from ``runner_envs`` alone, so what a test asserts does not depend on the machine it runs on.
-    monkeypatch.setattr(local_hosted, "image_env", dict)
+    # The launch environment is this process's own: a test's toolbox starts from an empty one and ``runner_envs``, so
+    # what a test asserts does not depend on the machine it runs on.
+    launched = tmp_path / "launched-environ"
+    launched.write_bytes(b"")
+    monkeypatch.setattr(local_templates, "_LAUNCH_ENVIRON", launched)
     monkeypatch.setattr(local_hosted, "host_hf_env", dict)
     # The same for the host's tool repositories, which a local runner's template carries when the host sets them.
     for name in local_hosted.HOST_TOOL_REPO_ENVS:
@@ -305,7 +308,9 @@ async def test_a_lease_still_waiting_when_the_toolbox_closes_is_refused_its_card
         await asyncio.wait_for(waiting, 30)
 
 
-async def test_the_lease_env_is_the_image_env_without_secrets_or_a_mask_of_other_cards(local: Make) -> None:
+async def test_the_lease_env_is_the_runner_env_without_secrets_but_hf_token_or_a_mask_of_other_cards(
+    local: Make,
+) -> None:
     image = {
         "SGLANG_USE_AITER": "1",
         "PYTORCH_TUNABLEOP_ENABLED": "0",
@@ -322,8 +327,27 @@ async def test_the_lease_env_is_the_image_env_without_secrets_or_a_mask_of_other
     assert dict(lease.env) == {
         "SGLANG_USE_AITER": "1",
         "PYTORCH_TUNABLEOP_ENABLED": "0",
+        "HF_TOKEN": "hf_secret",
         "HIP_VISIBLE_DEVICES": ",".join(map(str, lease.gpu_ids)),
-    }
+        "HYPERLOOM_ACTIVE_IMAGE_REF": "registry.invalid/fw@sha256:" + "22" * 32,
+        "HYPERLOOM_ACTIVE_IMAGE_DIGEST": "sha256:" + "22" * 32,
+    }, "the runner's own environment, the image the session pinned included"
+
+
+async def test_the_runner_and_a_lease_start_from_the_launch_environment(
+    local: Make, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The measurement runner and an agent's lease carry what the process was launched with, whatever its name:
+    ``ROCPROFILER_QUEUE_INTERPOSITION=0`` is what keeps the vLLM ROCm image's torch profile from hanging, in a test and
+    in what an agent tries on its cards alike."""
+    launched = tmp_path / "environ"
+    launched.write_bytes(b"ROCPROFILER_QUEUE_INTERPOSITION=0\0")
+    monkeypatch.setattr(local_templates, "_LAUNCH_ENVIRON", launched)
+    box = await local(cards=2)
+    [runner] = [template for template in box.provider._templates.values() if template.role == "measurement"]
+    lease = await box.lease_branch_sandbox("b02", 1)
+    assert runner.envs["ROCPROFILER_QUEUE_INTERPOSITION"] == "0"
+    assert lease.env["ROCPROFILER_QUEUE_INTERPOSITION"] == "0"
 
 
 async def test_a_toolbox_without_cards_of_its_own_refuses_a_lease(tmp_path: Path) -> None:

@@ -404,76 +404,6 @@ def test_read_safetensors_header_parses_and_rejects(tmp_path):
     assert model_compat._read_safetensors_header(short) is None
 
 
-# Gemma2 detection helpers (model_config_utils)
-@pytest.mark.parametrize(
-    "name,expected",
-    [
-        ("gemma2", True),
-        ("gemma2-9b", True),
-        ("google-gemma-2-9b-it", True),
-        ("gemma_2_2b", True),
-        ("llama-gemma2-test", True),
-        ("gemma-3-12b", False),
-        ("gemma3-12b", False),
-        ("gemma25", False),
-        ("notgemma2", False),
-        ("mygemma2", False),
-        ("gemma12-model", False),
-        ("", False),
-    ],
-)
-def test_path_looks_like_gemma2(name, expected):
-    from hyperloom.inference_optimizer import model_config_utils as mcu
-
-    assert mcu._path_looks_like_gemma2(name) is expected
-
-
-def test_model_is_gemma2_falls_back_to_path_on_residual_config(tmp_path):
-    # config.json present but empty (no model_type/architectures) -> the path heuristic decides; a gemma-2 path is
-    # still detected.
-    from hyperloom.inference_optimizer import model_config_utils as mcu
-
-    m = tmp_path / "google-gemma-2-9b-it"
-    m.mkdir()
-    (m / "config.json").write_text("{}", encoding="utf-8")
-    assert mcu.model_is_gemma2(str(m)) is True
-
-
-def test_model_is_gemma2_trusts_identified_non_gemma_config(tmp_path):
-    # config clearly identifies llama; even a gemma-2 path must NOT override it.
-    from hyperloom.inference_optimizer import model_config_utils as mcu
-
-    m = tmp_path / "gemma-2-distill-llama"
-    m.mkdir()
-    (m / "config.json").write_text(
-        json.dumps(
-            {
-                "model_type": "llama",
-                "architectures": ["LlamaForCausalLM"],
-            }
-        ),
-        encoding="utf-8",
-    )
-    assert mcu.model_is_gemma2(str(m)) is False
-
-
-def test_model_is_gemma2_detects_nested_text_config(tmp_path):
-    from hyperloom.inference_optimizer import model_config_utils as mcu
-
-    m = tmp_path / "wrapper"
-    m.mkdir()
-    (m / "config.json").write_text(
-        json.dumps(
-            {
-                "model_type": "wrapper",
-                "text_config": {"model_type": "gemma2"},
-            }
-        ),
-        encoding="utf-8",
-    )
-    assert mcu.model_is_gemma2(str(m)) is True
-
-
 # _preflight_model_config_compat — persistence + return contract
 def test_preflight_blocks_and_persists(tmp_path, monkeypatch):
     model = tmp_path / "bad"
@@ -520,8 +450,7 @@ def test_preflight_blocks_amd_unsupported_arch_on_a_session_with_a_card(
     assert final["stop_reason"] == "model_config_incompatible"
 
 
-def test_preflight_persists_under_strict_env(tmp_path, monkeypatch):
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_STRICT_STOP_REASON", "1")
+def test_preflight_persists_the_canonical_stop_reason(tmp_path, monkeypatch):
     model = tmp_path / "bad_strict"
     _write_corrupt_config(model)
     sd = tmp_path / "session_strict"
@@ -710,98 +639,6 @@ def test_gguf_with_pytorch_model_bin_not_blocked(tmp_path):
     (m / "model.gguf").write_text("dummy", encoding="utf-8")
     (m / "pytorch_model.bin").write_text("dummy", encoding="utf-8")
     assert model_compat._detect_incompatible_model_config(str(m)) is None
-
-
-# Langfuse parity on fail-fast — pre-flight gates exit before the normal Langfuse flush point, so each must push the
-# breakdown to Langfuse itself.
-def _spy_langfuse_emit(monkeypatch) -> dict[str, list]:
-    calls: dict[str, list] = {"flush": [], "patch": [], "record": []}
-    from hyperloom.inference_optimizer import breakdown as bd
-    from hyperloom.inference_optimizer.trace import langfuse_emitter as lfe
-
-    monkeypatch.setattr(lfe, "flush_session", lambda sd: calls["flush"].append(Path(sd)))
-    monkeypatch.setattr(bd, "patch_breakdown_langfuse", lambda sd: calls["patch"].append(Path(sd)))
-    monkeypatch.setattr(
-        lfe,
-        "record_session_breakdown",
-        lambda sd, *a, **k: calls["record"].append(Path(sd)),
-    )
-    return calls
-
-
-def test_model_config_fail_fast_emits_to_langfuse(tmp_path, monkeypatch):
-    model = tmp_path / "bad_lf"
-    _write_corrupt_config(model)
-    sd = tmp_path / "session_lf"
-    _seed_state(sd, monkeypatch)
-    calls = _spy_langfuse_emit(monkeypatch)
-
-    assert cli._preflight_model_config_compat(_args(str(model)), sd) is True
-    # written to disk AND pushed to Langfuse in flush -> patch -> record order.
-    assert (sd / "session_breakdown.json").exists()
-    assert calls["flush"] == [sd]
-    assert calls["patch"] == [sd]
-    assert calls["record"] == [sd]
-
-
-def test_unsupported_model_fail_fast_emits_to_langfuse(tmp_path, monkeypatch):
-    model = tmp_path / "vlm_lf"
-    _write_config(
-        model,
-        model_type="llava",
-        architectures=["LlavaForConditionalGeneration"],
-        max_position_embeddings=4096,
-    )
-    sd = tmp_path / "session_vlm_lf"
-    _seed_state(sd, monkeypatch)
-    calls = _spy_langfuse_emit(monkeypatch)
-
-    assert cli._preflight_unsupported_model_arch(_args(str(model)), sd) is True
-    assert calls["record"] == [sd]
-
-
-def test_context_window_fail_fast_emits_to_langfuse(tmp_path, monkeypatch):
-    model = tmp_path / "ctx_lf"
-    _write_config(model, model_type="llama", max_position_embeddings=128)
-    sd = tmp_path / "session_ctx_lf"
-    _seed_state(sd, monkeypatch)
-    calls = _spy_langfuse_emit(monkeypatch)
-
-    # ISL+OSL (1024+1024) + headroom >> 128 -> fail fast.
-    assert cli._preflight_context_window(_args(str(model)), sd) is True
-    assert calls["record"] == [sd]
-
-
-def test_emit_to_langfuse_is_best_effort(tmp_path, monkeypatch):
-    # A Langfuse outage must never turn a clean fail-fast into a crash, nor mask the persisted stop reason.
-    model = tmp_path / "bad_raise"
-    _write_corrupt_config(model)
-    sd = tmp_path / "session_raise"
-    _seed_state(sd, monkeypatch)
-
-    from hyperloom.inference_optimizer.trace import langfuse_emitter as lfe
-
-    def _boom(*a, **k):
-        raise OSError("langfuse down")
-
-    monkeypatch.setattr(lfe, "flush_session", _boom)
-
-    assert cli._preflight_model_config_compat(_args(str(model)), sd) is True
-    state = json.loads((sd / "state.json").read_text())
-    assert state["stop_reason"] == "model_config_incompatible"
-
-
-def test_healthy_model_does_not_emit_to_langfuse(tmp_path, monkeypatch):
-    # A passing pre-flight must not touch Langfuse — the normal end-of-session path owns that for runs that actually
-    # start.
-    model = tmp_path / "good_lf"
-    _write_config(model, model_type="llama", max_position_embeddings=8192)
-    sd = tmp_path / "session_good_lf"
-    _seed_state(sd, monkeypatch)
-    calls = _spy_langfuse_emit(monkeypatch)
-
-    assert cli._preflight_model_config_compat(_args(str(model)), sd) is False
-    assert calls["record"] == []
 
 
 def test_declared_standard_quant_with_scales_index_not_blocked(tmp_path):

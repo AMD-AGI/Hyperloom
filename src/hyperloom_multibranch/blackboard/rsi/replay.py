@@ -46,8 +46,8 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 
 from hyperloom_common.jsonio import extract_last_json_with_key
+from hyperloom_common.kb_store import MODEL_TYPE_LABEL
 from hyperloom_multibranch.contracts.blackboard.vocab import CommitOrigin
-from hyperloom_multibranch.blackboard.knowledge.warm_start import MODEL_TYPE_LABEL
 from hyperloom_multibranch.blackboard.rsi.archive import SearchTree, TreeBranch
 from hyperloom_multibranch.blackboard.rsi.history import (
     MAX_POSITION,

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import stat
 import sys
 import tempfile
@@ -18,9 +19,10 @@ from hyperloom.common.agent_isolation import HOST_LAYER_ENV
 from hyperloom.hosted import entry, host_info
 from hyperloom.hosted.host_info import Var
 from hyperloom.hosted.tests.test_campaign import FULL, MINIMAL
+from hyperloom.hosted.tests.test_host_info import SECRET_VARS
 
 INSTALL_REAL = Path(entry.INSTALL_SCRIPT)
-_SECRETS = {name: f"sentinel-secret-{index}" for index, name in enumerate(host_info.SECRET_VARS)}
+_SECRETS = {name: f"sentinel-secret-{index}" for index, name in enumerate(SECRET_VARS)}
 _IMAGE = "registry.example/sglang:v0.5.4-rocm"
 
 
@@ -74,8 +76,8 @@ def run(tmp_path, monkeypatch):
     installer.write_text("#!/bin/bash\necho stub installer ran\n")
     monkeypatch.setattr(entry, "INSTALL_SCRIPT", installer)  # the real installer is never run by a unit test
     handed = Exec()
-    monkeypatch.setattr(entry.shutil, "which", lambda name: "/usr/bin/" + name)
-    monkeypatch.setattr(entry.os, "execvp", handed)
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/" + name)
+    monkeypatch.setattr(os, "execvp", handed)
     probed: list[object] = []
     monkeypatch.setattr(agent_isolation, "bwrap_probe", lambda path: probed.append(path))
     inject()
@@ -136,31 +138,6 @@ def test_a_sweep_spec_is_handed_over_like_any_other(run):
     assert len(run.handed.calls) == 1
 
 
-def test_a_spec_naming_the_retired_single_flow_is_refused_finally_naming_why(run):
-    _break_spec(run, {**MINIMAL, "flow": "single"})
-    assert entry.main(["run"]) == 2
-    assert _exit(run) == {
-        "final": True,
-        "returncode": 2,
-        "error": "campaign spec refused: flow 'single' is retired; leave flow out or set it to 'multibranch'",
-    }
-    assert run.handed.calls == [] and not (run.state / entry.INSTALL_LOG).exists()
-
-
-def test_an_unchanged_single_spec_of_1_2_0_without_flow_or_multibranch_is_refused_finally_naming_why(run):
-    doc = {key: value for key, value in MINIMAL.items() if key != "multibranch"}
-    _break_spec(run, doc)
-    assert entry.main(["run"]) == 2
-    assert _exit(run) == {
-        "final": True,
-        "returncode": 2,
-        "error": "campaign spec refused: a spec with neither flow nor multibranch ran the single flow, which is"
-        " retired; set flow to 'multibranch' and add a multibranch section with workload, and give workload.conc"
-        " and workload.precision",
-    }
-    assert run.handed.calls == [] and not (run.state / entry.INSTALL_LOG).exists()
-
-
 def test_the_installer_runs_before_the_exec_without_host_secrets(run):
     run.installer.write_text(
         f'#!/bin/bash\necho "installer $#" >> {run.work}/order\necho "${{HYPERLOOM_SANDBOX_KEY_DEV:-unset}}" >> {run.work}/order\n'
@@ -171,7 +148,7 @@ def test_the_installer_runs_before_the_exec_without_host_secrets(run):
 
 
 def test_without_its_command_the_run_is_final_with_return_code_2(run, monkeypatch):
-    monkeypatch.setattr(entry.shutil, "which", lambda name: None)
+    monkeypatch.setattr(shutil, "which", lambda name: None)
     assert entry.main(["run"]) == 2
     written = _exit(run)
     assert (written["final"], written["returncode"]) == (True, 2) and "hyperloom-multibranch" in written["error"]
@@ -181,7 +158,7 @@ def test_a_command_that_cannot_start_is_final_with_return_code_2(run, monkeypatc
     def refuse(file, argv):
         raise PermissionError(13, "Permission denied")
 
-    monkeypatch.setattr(entry.os, "execvp", refuse)
+    monkeypatch.setattr(os, "execvp", refuse)
     assert entry.main(["run"]) == 2
     assert _exit(run)["error"] == "could not start hyperloom-multibranch: Permission denied"
 
@@ -195,6 +172,18 @@ def test_a_command_that_cannot_start_is_final_with_return_code_2(run, monkeypatc
         (lambda r, m: m.delenv(Var.RUN_ID), Var.RUN_ID),
         (lambda r, m: m.setenv(Var.E2B_API_URL, "not a url"), Var.E2B_API_URL),
         (lambda r, m: m.setenv("USER_DATA_PATH", "relative"), "USER_DATA_PATH must be set to an absolute path"),
+        pytest.param(
+            lambda r, m: _break_spec(r, {**MINIMAL, "flow": "single"}),
+            "campaign spec refused: flow 'single' is retired; leave flow out or set it to 'multibranch'",
+            id="the-retired-single-flow",
+        ),
+        pytest.param(
+            lambda r, m: _break_spec(r, {key: value for key, value in MINIMAL.items() if key != "multibranch"}),
+            "campaign spec refused: a spec with neither flow nor multibranch ran the single flow, which is retired;"
+            " set flow to 'multibranch' and add a multibranch section with workload, and give workload.conc and"
+            " workload.precision",
+            id="an-unchanged-single-spec-of-1.2.0",
+        ),
     ],
 )
 def test_a_refused_request_is_final_with_return_code_2_and_is_never_handed_over(run, monkeypatch, mutate, message):
@@ -202,7 +191,7 @@ def test_a_refused_request_is_final_with_return_code_2_and_is_never_handed_over(
     assert entry.main(["run"]) == 2
     written = _exit(run)
     assert (written["final"], written["returncode"]) == (True, 2) and message in written["error"]
-    assert run.handed.calls == []
+    assert run.handed.calls == [] and not (run.state / entry.INSTALL_LOG).exists()
     assert not any(secret in json.dumps(written) for secret in _SECRETS.values())
 
 

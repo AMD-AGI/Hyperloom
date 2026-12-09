@@ -73,7 +73,7 @@ types: they were already stripped before export and never appeared on the wire.
 Four keys that only ever carried a constant are removed with the disposition
 `removed in 6.1, constant`: `roofline` event
 `ext.actions[].kernel_roofline.kernels[].roofline_measured` (always `false`;
-`roofline_source` states whether a row's bound is analytical or a placeholder),
+every row of the table carries a computed bound),
 `baseline` event `ext.actions[].convergence` (always `insufficient_rounds`), and
 `conc_sweep` `budget.raised` (always `false`) and `budget.granted_total_sec`
 (always equal to `budget.declared_total_sec`).
@@ -110,10 +110,38 @@ release, are removed with the disposition `removed in 6.1, producer removed`:
   `roofline` event `ext.actions[].analysis.effective_run` and `kernel_agent`
   `trace_analyze_runs[]`: only the `bypass` route varied them.
 
-The value `bypass` is no longer written either: `route` is `agent` or
-`non-llm` and `tool` is `tracelens`, `metadata.versions.tools` has no `bypass`
-entry, a trace certificate's `usable_by` names only `tracelens`, and the
-warning code `bypass_graph_under_recorded` is now `graph_under_recorded`.
+The value `bypass` is no longer written either, and the warning code
+`bypass_graph_under_recorded` is now `graph_under_recorded`.
+
+Hyperloom's own trace digest replaces the TraceLens analysis. In the
+`roofline` event's `ext.actions[].analysis` blocks, `tool` is `trace_digest`
+and `duration_sec` is new; `route`, `tool_run_id`, `steady_state`,
+`preflight`, `split`, `selection`, `steps` and `route_ext`, and the artifact
+keys `analysis_report_path`, `tracelens_summary_path` and `cli_log_path`, are
+removed with the disposition `removed in 6.1, producer removed`. `artifacts`
+gains `ops_csv_path` and `trace_digest_path`, and `trace_report_path` names
+the digest's `digest.md`. `metadata.versions.tools` has no `tracelens` entry. A
+trace certificate's `usable_by` names `trace_digest`, its
+`file_count_by_role` has no `split_chunk`, and it writes no
+`split_chunk_annotations`, `steady_state_split_naming`, `sglang_shape_profiler`
+or `instrumentation_preflight` check. In `ext.actions[].kernel_roofline`,
+`schema_version` and `trace_input_type`, and on its `kernels[]` rows
+`bottleneck`, `compute_utilization_pct`, `bandwidth_utilization_pct`,
+`roofline_name`, `roofline_source`, `suggestion` and `recommended_actions`, are
+removed with the same disposition. Sessions recorded before keep the old
+values.
+On `kernel_agent` `ext.forge.discovered_kernels[]` rows the keys stay, but
+the digest's rows carry no bottleneck, utilization, suggestion or
+recommendation: `bottleneck` and `optimization_notes` are empty,
+`bandwidth_util_pct` and `compute_util_pct` are null,
+`recommended_backends` and `recommended_actions` are empty lists, and
+`selected` now means `reusable_native_kernel`.
+
+The PerfModel now rests on the card's vendor peak rather than TraceLens'
+measured achievable peak, so its key is renamed. Disposition: `roofline` event
+`ext.actions[].outcome.snapshot.perfmodel_breakdown.peak_achievable_tflops` →
+`perfmodel_breakdown.peak_tflops`. Snapshots recorded before keep the old key,
+so readers must accept both.
 
 Orchestration can no longer request a trace analysis of the kernel agent, so
 `kernel_agent` `ext.forge.trace_analyze_runs` is removed with the disposition
@@ -175,6 +203,11 @@ hold. These keys are removed with the same disposition:
 - `ext.builds`, with its `count`, `failed` and `rows[]`: read
   `enablement.build_manifest` in `state.json`.
 
+Live Langfuse tracing is removed, so `metadata.langfuse`, with every key under
+it, is removed with the disposition `removed in 6.1, producer removed`, and
+`close.steps` no longer has a `langfuse_flush` step. Nothing replaces them; the
+local `reports/trace/*.jsonl` ledger is written as before.
+
 Two figures are null instead of a fabricated default when they were not
 measured or not provided. `outcome.validation.attributed_gain_pct` and
 `unattributed_gain_pct` are null when no adoption could be measured, rather than
@@ -205,16 +238,25 @@ The concurrency sweep that runs after CLOSE (`--enable-conc-sweep` or
 verbatim, rewritten after every point. A breakdown of a session that ran no
 sweep has no such key. The copy is best effort: a breakdown the sweep cannot
 read or replace keeps its earlier content, and the report stays in `reports/`.
-Because the sweep runs after CLOSE, the breakdown CLOSE sends to Langfuse never
-carries it, and a consumer that read the breakdown at CLOSE has to read it again
-for the sweep.
+Because the sweep runs after CLOSE, the breakdown CLOSE writes never carries
+it, and a consumer that read the breakdown at CLOSE has to read it again for the
+sweep.
 
-The section is the schema `2.0` report, under the key breakdowns carried the
+The section is the schema `2.1` report, under the key breakdowns carried the
 sweep under before #1455. Its point rows, `comparison` and `summary` keep the
 fields of that earlier block; its header does not: `concs` and `concs_source`
 replace `concs_requested`, the budget keys, `was_skipped` and the report paths
 are gone, `estimated_sec` and `cancel_reason` are new, and `status` is one of
 `in_progress`, `succeeded`, `partial`, `failed`, `skipped` or `cancelled`.
+A multi-branch sweep whose FINAL chose no commit beside the root that gained
+sweeps the root alone: `status` is judged on the baseline points, the
+`optimized` arm is `{"commit": null, "points": [], "skip_reason":
+"no_optimization"}`, `comparison` is empty and the `summary` pairs are 0. The
+whole sweep reports `skipped` only with one of these `skip_reason`s:
+`no_optimization` (the session closed with no FINAL), `no_source_launches` (an
+InferenceX base frozen before it recorded a launch per concurrency) and
+`no_sweep_points` (any other base, swept without `--conc-sweep-concs`). A frozen
+base that cannot be read writes no summary: the sweep ends with a usage error.
 
 A multi-branch breakdown carries it the same way, from
 `MB-reports/conc_sweep_summary.json`, and its arms differ in shape: a
@@ -238,12 +280,10 @@ The round ledger arrives inside v6, as an added section of `enablement` rather
 than a new version: the round lifecycle is read from the durable round ledger
 in `storage/coordinator.db` — the only record that outlives the process that
 took a round — and is reported through `rounds[]` and its counters. The three
-state-sourced fields that ledger replaces are no longer emitted; each one's
-disposition is under
-[`enablement`](#enablement--admission-round-lifecycle-builds--attempt-runtimes).
-That block reports on the runtime a session built rather than on its results,
-and is emitted as `{}` on every session that ran no enablement, so it has never
-carried a field a consumer could gate on.
+state-sourced fields that ledger replaces are no longer emitted. The
+`enablement` block reports on the runtime a session built rather than on its
+results, and is emitted as `{}` on every session that ran no enablement, so it
+has never carried a field a consumer could gate on.
 
 V5 was the preceding cutover, for optimization results: consumers read only
 `optimizations`; the old `optimization_stack`, attribution, GEAK invocation,
@@ -287,7 +327,7 @@ The following JSON structure shows all top-level fields in `session_breakdown.js
   "exported_at_utc": "2026-05-17T12:34:56.789Z",
   "exporter_version": "session-breakdown-1.0.0",
 
-  "metadata":           { /* §3  Session identity, launch config, versions, Langfuse, warnings */ },
+  "metadata":           { /* §3  Session identity, launch config, versions, warnings */ },
   "outcome":            { /* terminal result — SaFE contract core */ },
   "timeline":           [ /* the run itself: one event per stage, in order */ ],
   "close":              { /* what the session settled at close */ },
@@ -330,8 +370,8 @@ started, …).
 ## `metadata` — `V6Metadata`
 
 Task identity, recorded as each fact is decided rather than re-derived at
-export. Five blocks: `session`, `task_config`, `grading`, `versions` and
-`langfuse`, plus the export's own `exported_at_utc` and `warnings`, and
+export. Four blocks: `session`, `task_config`, `grading` and `versions`,
+plus the export's own `exported_at_utc` and `warnings`, and
 `base_launch` when the session froze a base.
 
 `metadata.session` — identity and lifecycle:
@@ -404,10 +444,6 @@ recorded.
 and its version, and a `tools` map carrying `{tool, root_dir, commit, version}`
 per external tool.
 
-`metadata.langfuse` — the live-Langfuse entrypoint: `enabled`,
-`disabled_reason`, `trace_id`, `session_id`, `trace_url` and push `counts`. The
-local trace jsonl is always written regardless.
-
 `metadata.base_launch` — the `source`, `image` and `topology` of the session's
 frozen `base_launch.json`; the base's args and env stay in the file. `source`
 says where the base was resolved from, by `kind`: for an InferenceX recipe,
@@ -467,8 +503,9 @@ tensor-parallel degree is known. The set is
 `common/perf_metric.py:GRADED_AXIS_KEYS`, which both publishing projections
 read, and it is grouped as:
 
-* the objective and its two guards — `e2e_norm_intvty_p50`,
-  `e2e_norm_intvty_p90`, `output_tput_per_gpu`;
+* the objective and its guards — `e2e_norm_intvty_p50`,
+  `e2e_norm_intvty_p90`, `output_tput_per_gpu`; the decode-speed guard,
+  `1000 / tpot_p50_ms`, is published as the `tpot_p50_ms` below;
 * the comparability inputs a candidate/anchor pair is refused on —
   `duration_seconds`, `request_error_rate`. A pair is graded only when both
   replayed a window of the same length and the candidate's error rate exceeds
@@ -571,7 +608,7 @@ The following example shows a complete `session_breakdown.json` for a finished G
       "schema_version": "hyperloom.session_breakdown.v6.1",
       "hyperloom": "a1b2c3d",
       "framework": "sglang",
-      "framework_version": "0.5.23",
+      "framework_version": "1.0.0",
       "tools": {
         "geak": { "tool": "geak", "root_dir": "/opt/geak", "commit": "9f8e7d6", "version": "0.4.2" }
       }
@@ -591,8 +628,8 @@ The following example shows a complete `session_breakdown.json` for a finished G
       "session_dir": "/workspace/hyperloom/GLM-5-FP8/20260517T113000Z",
       "user_data_path": "/workspace",
       "tick_count": 89,
-      "image": "lmsysorg/sglang-rocm:v0.5.23-rocm10-mi30x-20261102",
-      "image_id": "sglang-rocm:v0.5.23-rocm10-mi30x-20261102",
+      "image": "lmsysorg/sglang-rocm:v1.0.0-rocm10-mi30x-20261206",
+      "image_id": "sglang-rocm:v1.0.0-rocm10-mi30x-20261206",
       "recovery": {
         "recovered": false,
         "crash_count": 0,
@@ -604,7 +641,7 @@ The following example shows a complete `session_breakdown.json` for a finished G
     },
     "task_config": {
       "framework_name": "sglang",
-      "framework_version": "0.5.23",
+      "framework_version": "1.0.0",
       "model_name": "GLM-5-FP8",
       "model_path": "/models/GLM-5-FP8",
       "gpu_type": "mi355x",
@@ -624,7 +661,6 @@ The following example shows a complete `session_breakdown.json` for a finished G
       "objective": "output_throughput",
       "tput_guard": { "enabled": false, "noise_pct": 5.0 }
     },
-    "langfuse": { "enabled": false, "disabled_reason": "no_credentials", "trace_url": null, "counts": {} },
     "warnings": []
   },
 

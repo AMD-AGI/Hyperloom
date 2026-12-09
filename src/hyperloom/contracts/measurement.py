@@ -178,8 +178,7 @@ class TestRequest:
 
     ``request_id`` is empty until the toolbox accepts the request; :meth:`accepted` returns the accepted copy.
     ``priority`` of ``None`` lets the toolbox pick the default of ``purpose``. ``concurrency`` empty means the active
-    main operating point. ``diff_ref`` points at the stored diff the blackboard shows for the request. A document written
-    while the short-prompt consistency check existed may carry ``consistency_check``; ``from_document`` leaves it out.
+    main operating point. ``diff_ref`` points at the stored diff the blackboard shows for the request.
     """
 
     __test__ = False
@@ -318,8 +317,9 @@ class SandboxFacts:
     """Where one attempt ran; ``backend`` tells local measurement on one host from hosted measurement.
 
     ``card_occupancy`` is what the runner's signed result says of who else used the attempt's cards: ``clean`` when every
-    look at them found no process outside the test, ``foreign`` (with ``card_occupancy_reason`` naming the process, the card
-    and when) when one was seen and the card guard only observes, ``unknown`` (with its reason) when it could not look,
+    look at them found no process outside the test (enforcing, none that was still there when read again), ``foreign`` (with ``card_occupancy_reason`` naming the process, the card
+    and when) when one was seen and the result kept (the guard observes, or, enforcing, it was first seen after a test
+    that completed), ``unknown`` (with its reason) when it could not look,
     ``unobservable`` (with its reason) when its view of the machine refused it the look, and empty when the attempt did not say (an attempt that failed before a result, a sandbox with no card, a runner that
     predates it). It is never ``clean`` for a result nobody looked at. ``card_occupancy_method`` says how the runner told a
     process outside the test from the test's own (empty when it did not say).

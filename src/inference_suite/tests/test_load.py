@@ -39,6 +39,7 @@ from inference_suite.contracts import (
     WorkloadKind,
 )
 from inference_suite.contracts.launch import ClientInvocation
+from inference_suite.frameworks import Framework, framework_facts
 from inference_suite.load.fixed import (
     ClientPass,
     ClientTarget,
@@ -278,6 +279,7 @@ def test_script_env_takes_params_and_keeps_run_scoped_names_for_the_round(tmp_pa
         "MODEL": "/models/GLM-5.3",
         "TP": "8",
         "ROCR_VISIBLE_DEVICES": "0,1,2,3,4,5,6,7",
+        "HIP_VISIBLE_DEVICES": "0,1,2,3,4,5,6,7",
         "QUALITY_REFERENCE": "/refs/cat.png",
     }
 
@@ -288,6 +290,86 @@ def test_a_profile_round_hands_the_script_its_trace_directory(tmp_path: Path):
     trace = str(layout.profile_torch_trace)
     assert env["PROFILE"] == "1"
     assert env["VLLM_TORCH_PROFILER_DIR"] == trace and env["SGLANG_TORCH_PROFILER_DIR"] == trace
+
+
+#: Stands in for the xDiT CLI: what it writes to its output directory, as xDiT does, for a timed run or a profiled one.
+_FAKE_XDIT = """\
+#!/usr/bin/env python3
+import json, os, sys
+argv = sys.argv[1:]
+out = argv[argv.index("--output_directory") + 1]
+print("ARGV " + " ".join(argv))
+if "--profile" in argv:
+    open(os.path.join(out, "profile_trace_rank_0.json.gz"), "wb").write(b"trace")
+    os.makedirs(os.path.join(out, "capture_traces"))
+else:
+    json.dump([1.23456, 1.23454], open(os.path.join(out, "timings.json"), "w"))
+    print("Average time over 2 runs: 1.23s")
+"""
+
+
+def _run_xdit_script(tmp_path: Path, profile: bool, **envs: str) -> tuple[dict, subprocess.CompletedProcess]:
+    bins = tmp_path / "bin"
+    bins.mkdir()
+    (bins / "xdit").write_text(_FAKE_XDIT)
+    (bins / "xdit").chmod(0o755)
+    trace_dir = tmp_path / "trace"
+    env = {
+        "PATH": f"{bins}:/usr/bin:/bin",
+        "RESULT_DIR": str(tmp_path / "client"),
+        "RESULT_FILENAME": "result",
+        "MODEL": "/models/FLUX.2-dev",
+        "TP": "1",
+        **({"PROFILE": "1", "VLLM_TORCH_PROFILER_DIR": str(trace_dir)} if profile else {}),
+        **envs,
+    }
+    done = subprocess.run(
+        ["bash", str(ShippedScript.XDIT.path)], env=env, capture_output=True, text=True, check=True, timeout=60
+    )
+    return json.loads((tmp_path / "client" / "result.json").read_text()), done
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the script runs under a POSIX shell")
+def test_the_xdit_script_reads_its_latency_from_the_timed_runs_at_full_precision(tmp_path: Path):
+    result, done = _run_xdit_script(tmp_path, profile=False)
+    assert result["latency_source"] == "timings" and result["mean_e2el_ms"] == pytest.approx(1234.55)
+    assert result["output_throughput"] == pytest.approx(1 / 1.23455, abs=1e-6)
+    assert "--profile" not in done.stdout
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the script runs under a POSIX shell")
+@pytest.mark.parametrize(("envs", "port"), [({"PORT": "31234"}, "31234"), ({}, "29500")])
+def test_the_xdit_script_rendezvous_on_the_port_its_round_names_and_on_torchruns_default_without_one(
+    tmp_path: Path, envs: dict[str, str], port: str
+):
+    _, done = _run_xdit_script(tmp_path, profile=False, **envs)
+    argv = next(line for line in done.stdout.splitlines() if line.startswith("ARGV ")).split()
+    assert argv[argv.index("--master_port") + 1] == port
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the script runs under a POSIX shell")
+def test_the_xdit_script_profiles_a_profile_round_into_its_trace_directory(tmp_path: Path):
+    _, done = _run_xdit_script(tmp_path, profile=True)
+    assert " --profile" in done.stdout
+    trace_dir = tmp_path / "trace"
+    assert (trace_dir / "profile_trace_rank_0.json.gz").is_file() and (trace_dir / "capture_traces").is_dir()
+    assert not list((tmp_path / "client").rglob("profile_trace_rank_*"))
+
+
+def test_a_profile_round_names_its_trace_directory_after_the_run_names_under_each_frameworks_script_variable(
+    tmp_path: Path,
+):
+    layout = RunLayout(tmp_path / "run")
+    env = script_env(ScriptableWorkload(), _scriptable_config(tmp_path, ScriptableWorkload()).server, layout, True)
+    named = [
+        profiler.script_dir_env
+        for profiler in (framework_facts(framework).profiler for framework in Framework)
+        if profiler is not None and profiler.script_dir_env
+    ]
+
+    assert named
+    assert list(env)[-3:] == ["PROFILE", "VLLM_TORCH_PROFILER_DIR", "SGLANG_TORCH_PROFILER_DIR"]
+    assert all(env[name] == str(layout.profile_torch_trace) for name in named)
 
 
 def _script(tmp_path: Path, body: str) -> Path:
@@ -308,10 +390,7 @@ def test_scriptable_keeps_the_result_the_script_writes(tmp_path: Path):
     outcome, clock = _run_script(tmp_path, body)
     assert outcome.stop is None and outcome.returncode == 0
     assert outcome.invocation.argv == ("bash", str(tmp_path / "bench.sh"))
-    assert outcome.result.to_document() == {
-        "result_file": "client/inferencex_result.json",
-        "result": {"img_per_s": 2.5, "steps": 3},
-    }
+    assert outcome.result.to_document() == {"result": {"img_per_s": 2.5, "steps": 3}}
     assert [mark.phase for mark in clock.marks] == [Phase.MEASURED, Phase.FINISHED]
 
 

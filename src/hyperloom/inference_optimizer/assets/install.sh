@@ -15,16 +15,15 @@
 #      AgentX harness at the commit inference_suite.pins pins, in
 #      INFERENCE_SUITE_TOOL_CACHE
 #   3. Benchmark client and scriptable quality-gate deps in $PYTHON
-#   4. Kernel-agent tools: TraceLens, GEAK, the
+#   4. Kernel-agent tools: TraceLens (HYPERLOOM_TRACELENS_REPORT=1), GEAK, the
 #      Claude CLI and the LLM gateway env, from the steps in the sibling
 #      install_kernel_tools.sh (sourced, not run on its own).
 
 set -euo pipefail
 
-# Ray/K8s subprocesses may inherit a minimal PATH; git/apt live under /usr/bin.
-# Prepend the standard system bins so multi-node RayJob subprocesses (and any
-# K8s-spawned child shell) still resolve git/apt/python3 when callers only
-# prepend /opt/venv/bin.
+# Container subprocesses may inherit a minimal PATH; git/apt live under /usr/bin.
+# Prepend the standard system bins so child shells still resolve git/apt/python3
+# when callers only prepend /opt/venv/bin.
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin${PATH:+:$PATH}"
 # Re-assert the active virtualenv ahead of the system bins prepended above.
 # Callers may only put the venv on PATH (e.g. /venv/bin) or activate it via
@@ -48,31 +47,13 @@ done
 # Removed envs: WORKSPACE_ROOT / WORKSPACE_PATH (collapsed into USER_DATA_PATH).
 _script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-resolve_repo_root() {
-  if [ -n "${REPO_ROOT:-}" ]; then
-    printf '%s\n' "$REPO_ROOT"
-    return 0
-  fi
-  local source_root packaged_root
-  source_root="$(cd "${_script_dir}/../../../.." && pwd)"
-  packaged_root="$(cd "${_script_dir}/../../.." && pwd)"
-  if [ -f "${source_root}/pyproject.toml" ]; then
-    printf '%s\n' "$source_root"
-  else
-    printf '%s\n' "$packaged_root"
-  fi
-}
-
-REPO_ROOT="$(resolve_repo_root)"
 # shellcheck source=runtime_env.sh
 . "${_script_dir}/runtime_env.sh"
+REPO_ROOT="$(runtime_env_repo_root)"
 
 scrub_stale_workspace_env_for_setup_dotenv() {
   setup_dotenv_is_authoritative || return 0
   runtime_env_forget_stale_workspace
-  unset HYPERLOOM_KERNEL_AGENT_ROOT
-  unset KERNEL_AGENT_ROOT
-  unset FRAMEWORK_AGENT_ROOT
   unset HYPERLOOM_SKILL_PATH
   unset PYTHONPATH
 }
@@ -82,39 +63,19 @@ scrub_stale_workspace_env_for_setup_dotenv() {
 # The loader is no-clobber: explicit shell exports always win.
 scrub_stale_workspace_env_for_setup_dotenv
 load_dotenv_no_clobber
-# Capture whether USER_DATA_PATH was provided BEFORE applying the default so we
-# can warn loudly on the silent fallback. ${VAR:+1} is empty when VAR is unset
-# or empty, which is exactly the case the :- default below would absorb.
-_user_data_was_set="${USER_DATA_PATH:+1}"
-# Container images ship a writable /workspace; a bare-metal host off root has
-# neither it nor permission to create it, so the mkdir below would abort.
-_default_workspace_root() {
-  # The nearest existing ancestor decides: -w is false for a path that does not
-  # exist yet, which would divert root off a /workspace it can still create.
-  _ws_probe=/workspace
-  while [ ! -e "$_ws_probe" ] && [ "$_ws_probe" != / ]; do _ws_probe=$(dirname "$_ws_probe"); done
-  if [ -w "$_ws_probe" ]; then printf '%s' /workspace/hyperloom; else printf '%s' "$(pwd -P)/session"; fi
-}
-if [ -z "${USER_DATA_PATH:-}" ]; then
-  if runtime_env_var_is_readonly USER_DATA_PATH; then
-    printf '%s\n' '[install ERROR] readonly USER_DATA_PATH is empty; cannot select a workspace root' >&2
-    exit 1
-  fi
-  USER_DATA_PATH="$(_default_workspace_root)"
-fi
-if [ -z "${_user_data_was_set}" ]; then
-  echo "[install WARN] USER_DATA_PATH not set; defaulting to ${USER_DATA_PATH}. Set USER_DATA_PATH to persist artifacts under your data root." >&2
-fi
-# HYPERLOOM_RUNTIME_DIR, KERNEL_AGENT_ENV and HYPERLOOM_ROOT (legacy, kept for compatibility).
+# Every variable .env lends is set here, so preflight_load_dotenv's later load finds them set; their names are logged
+# below the options, once log() is defined.
+_dotenv_loaded_keys="${DOTENV_LOADED_KEYS:-}"
+runtime_env_default_user_data_path || exit 1
+# HYPERLOOM_RUNTIME_DIR and KERNEL_AGENT_ENV.
 runtime_env_derive_runtime_paths
 VLLM_IMAGE_SOURCE_ROOT="/app/vllm"
 VLLM_IMAGE_SOURCE_COMMIT="f46a9dfe2c5f57bebbd29556cbbb25eabd874226"
 VLLM_IMAGE_REPO="${VLLM_IMAGE_REPO:-https://github.com/vllm-project/vllm.git}"
 VLLM_IMAGE_SOURCE_ACTIVE=0
-# Writable, repo-local base for auto-cloned deps: $HYPERLOOM_CACHE_DIR else
-# $REPO_ROOT/.cache, cloned per revision (<name>@<sha>). Not /tmp (a reaper can
+# Writable, repo-local base for auto-cloned deps, cloned per revision (<name>@<sha>). Not /tmp (a reaper can
 # wipe it mid-run, leaving TRACELENS_ROOT dangling — #722).
-_open_source_root="${HYPERLOOM_CACHE_DIR:-${REPO_ROOT}/.cache}"
+_open_source_root="$(runtime_env_deps_root)"
 # The kernel tools ship inside the hyperloom package tree.
 # A missing pyproject at REPO_ROOT means setup is running from a pip --target
 # workspace rather than a source checkout, so the editable self-install step below is skipped.
@@ -140,14 +101,12 @@ _resolve_ref_sha() {
   printf '%s' "$sha"
 }
 
-# Bound cache growth: keep the newest $HYPERLOOM_CACHE_KEEP (default 3, 0 disables)
-# <name>@<sha> checkouts per dep, prune older ones. A moving branch ref (GEAK
-# `main`) resolves to a new SHA each HEAD bump, so the cache would grow unbounded.
+# Bound cache growth: keep the newest 3 <name>@<sha> checkouts per dep, prune
+# older ones. A moving branch ref (GEAK `main`) resolves to a new SHA each HEAD
+# bump, so the cache would grow unbounded.
 # Lock-held; the just-installed revision is newest, so always retained.
 _prune_dep_cache() {
-  local keep="${HYPERLOOM_CACHE_KEEP:-3}"
-  case "$keep" in ''|*[!0-9]*) keep=3 ;; esac
-  [ "$keep" -eq 0 ] && return 0
+  local keep=3
   local name stale listing
   for name in "$@"; do
     # `|| true`: no-match glob fails `ls` under `set -euo pipefail`. Collect, then act.
@@ -176,12 +135,10 @@ Usage: src/hyperloom/inference_optimizer/assets/install.sh [options]
 
 Installs:
   - inference_optimizer Python package (with claude_agent_sdk via [test])
-  - langfuse SDK, but ONLY when HYPERLOOM_LANGFUSE_ENABLE is on in the
-    environment / .env (opt-in live trace push; skipped otherwise)
   - Stages the InferenceSuite tools (InferenceX client, GSM8K task, AgentX
     harness) at the pinned commit into INFERENCE_SUITE_TOOL_CACHE
   - Benchmark client deps and scriptable quality-gate deps (SSIM/LPIPS)
-  - TraceLens, GEAK, and LLM gateway env for the kernel agent.
+  - TraceLens (only with HYPERLOOM_TRACELENS_REPORT=1), GEAK, and LLM gateway env for the kernel agent.
   - src/hyperloom/agents/framework/ is part of this editable install (candidate records, pull-request search, isolation helpers).
 
 Options:
@@ -192,11 +149,11 @@ Options:
 Env overrides:
   REPO_ROOT, INFERENCEX_REPO (where the pinned InferenceX commit is fetched
     from), INFERENCE_SUITE_TOOL_CACHE,
-  PYTHON, TRACELENS_ROOT,
+  PYTHON, HYPERLOOM_TRACELENS_REPORT, TRACELENS_ROOT,
   TRACELENS_INTERNAL_ROOT (set to enable the optional internal extension;
     unset => open-source-only),
   USER_DATA_PATH,
-  HYPERLOOM_RUNTIME_DIR, KERNEL_AGENT_ENV, HYPERLOOM_ROOT
+  HYPERLOOM_RUNTIME_DIR, KERNEL_AGENT_ENV
 EOF
 }
 
@@ -213,6 +170,17 @@ done
 log() { echo "[inference-optimizer] $*"; }
 warn() { echo "[inference-optimizer WARN] $*" >&2; }
 die() { echo "[inference-optimizer ERROR] $*" >&2; exit 1; }
+
+# Name the variables the .env load above set, never their values, sorted under LC_ALL=C. Each is a valid variable
+# name (load_dotenv_no_clobber refuses any other), so splitting on spaces is safe.
+if [ -n "$_dotenv_loaded_keys" ]; then
+  # shellcheck disable=SC2086 # one name per word, split intended
+  mapfile -t _dotenv_loaded_names < <(printf '%s\n' $_dotenv_loaded_keys | LC_ALL=C sort)
+  printf -v _dotenv_loaded_list '%s, ' "${_dotenv_loaded_names[@]}"
+  log "loaded ${#_dotenv_loaded_names[@]} missing var(s) from $REPO_ROOT/.env (env wins): ${_dotenv_loaded_list%, }"
+  unset _dotenv_loaded_names _dotenv_loaded_list
+fi
+unset _dotenv_loaded_keys
 
 run() {
   log "$*"
@@ -321,8 +289,6 @@ prepare_vllm_image_git_tree() {
        [ "$upstream_ref" != "$VLLM_IMAGE_SOURCE_COMMIT" ]; then
       die "vLLM image source HEAD is not the managed synthetic baseline: ${root}"; return 1
     fi
-    export VLLM_IMAGE_UPSTREAM_SHA="$VLLM_IMAGE_SOURCE_COMMIT"
-    export VLLM_IMAGE_BASELINE_SHA="$head"
     return 0
   fi
   git -C "$root" fetch --quiet origin "$VLLM_IMAGE_SOURCE_COMMIT" ||
@@ -332,10 +298,7 @@ prepare_vllm_image_git_tree() {
      ! GIT_INDEX_FILE="$index_tmp" git -C "$root" add -u -- .; then
     rm -f "$index_tmp"; die "failed to capture vLLM image tracked deltas"; return 1
   fi
-  commit_image_baseline "$root" "$VLLM_IMAGE_SOURCE_COMMIT" "$index_tmp" "Hyperloom prebuilt vLLM image baseline" ||
-    return 1
-  export VLLM_IMAGE_UPSTREAM_SHA="$VLLM_IMAGE_SOURCE_COMMIT"
-  export VLLM_IMAGE_BASELINE_SHA="$IMAGE_BASELINE_SHA"
+  commit_image_baseline "$root" "$VLLM_IMAGE_SOURCE_COMMIT" "$index_tmp" "Hyperloom prebuilt vLLM image baseline"
 }
 
 copy_missing_vllm_wheel_artifacts() {
@@ -444,9 +407,7 @@ persist_vllm_image_source_env() {
     "FRAMEWORK_REPO_PATH=${VLLM_IMAGE_SOURCE_ROOT}" \
     "VLLM_REPO_PATH=${VLLM_IMAGE_SOURCE_ROOT}" \
     "VLLM_DIR=${VLLM_IMAGE_SOURCE_ROOT}" \
-    "HYPERLOOM_VLLM_IMAGE_SOURCE=1" \
-    "VLLM_IMAGE_UPSTREAM_SHA=${VLLM_IMAGE_UPSTREAM_SHA}" \
-    "VLLM_IMAGE_BASELINE_SHA=${VLLM_IMAGE_BASELINE_SHA}"; do
+    "HYPERLOOM_VLLM_IMAGE_SOURCE=1"; do
     name="${pair%%=*}"
     value="${pair#*=}"
     if grep -q "^export ${name}=" "$KERNEL_AGENT_ENV" 2>/dev/null; then
@@ -493,10 +454,9 @@ acquire_install_lock() {
 # downgrades the die to a warn (introspection mode, no install runs).
 preflight_load_dotenv() {
   local elsewhere
+  # The top-level load already set every variable .env lends and logged their names. The loader keeps a variable
+  # that is set, even to an empty value, so this one finds nothing left to set and logs nothing.
   load_dotenv_no_clobber
-  if [ "${DOTENV_LOADED_COUNT:-0}" -gt 0 ]; then
-    log "loaded ${DOTENV_LOADED_COUNT} missing var(s) from $REPO_ROOT/.env (env wins)"
-  fi
   # A checkout another account can write keeps no credentials in .env: write_env_file put them in this container's
   # kernel-agent env file alone, so a re-install here takes them from there, as preflight does.
   elsewhere="$(runtime_env_dotenv_credentials_elsewhere "$REPO_ROOT/.env")"
@@ -513,73 +473,10 @@ preflight_load_dotenv() {
   fi
 }
 
-# Translate a retired DEEPSEEK_* configuration into the standard variables.
-# DeepSeek is a dual-protocol gateway, not a third provider: /anthropic speaks
-# the Anthropic API and /v1 speaks OpenAI chat-completions, both with the same
-# key. Endpoint and model derivation matches
-# hyperloom_common.llm.llm_config.deepseek_compat_env.
-normalize_legacy_deepseek_env() {
-  [ -n "${DEEPSEEK_API_KEY:-}" ] || [ -n "${DEEPSEEK_BASE_URL:-}" ] || return 0
-  # Adopt the gateway whole or not at all. Anything already on the Anthropic
-  # side means the retired variables are stale leftovers: half-adopting them
-  # would send an explicit Anthropic credential to DeepSeek's host.
-  if [ -n "${ANTHROPIC_BASE_URL:-}" ] || [ -n "${ANTHROPIC_API_KEY:-}" ] \
-     || [ -n "${ANTHROPIC_AUTH_TOKEN:-}" ] || [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
-    warn "DEEPSEEK_* is retired and ignored here: the Anthropic side is already configured"
-    return 0
-  fi
-  local base lowered anthropic_url openai_url model
-  base="${DEEPSEEK_BASE_URL:-}"
-  base="${base%/}"
-  # Case-insensitive match (AMD spells it /Anthropic); ${base%/*} drops the
-  # final segment whatever its casing.
-  lowered="$(printf '%s' "$base" | tr '[:upper:]' '[:lower:]')"
-  case "$lowered" in
-    "")           anthropic_url="https://api.deepseek.com/anthropic"; openai_url="https://api.deepseek.com/v1" ;;
-    */anthropic)  anthropic_url="$base"; openai_url="${base%/*}/v1" ;;
-    */v1)         anthropic_url="${base%/*}/anthropic"; openai_url="$base" ;;
-    https://api.deepseek.com|http://api.deepseek.com)
-                  anthropic_url="${base}/anthropic"; openai_url="${base}/v1" ;;
-    *)            anthropic_url="$base"; openai_url="${base}/v1" ;;
-  esac
-  model="${DEEPSEEK_MODEL:-deepseek-v4-pro}"
-  export ANTHROPIC_BASE_URL="$anthropic_url"
-  [ -n "${DEEPSEEK_API_KEY:-}" ] && export ANTHROPIC_API_KEY="$DEEPSEEK_API_KEY"
-  [ -n "${CLAUDE_MODEL:-}" ] || export CLAUDE_MODEL="$model"
-  # GEAKv4 follows whichever Claude model is actually in effect.
-  [ -n "${GEAK_CLAUDE_MODEL:-}" ] || export GEAK_CLAUDE_MODEL="${CLAUDE_MODEL:-$model}"
-  # The OpenAI side is adopted only when it is entirely free; otherwise some
-  # other gateway already runs there and keeps its own key and model.
-  if [ -z "${OPENAI_BASE_URL:-}" ] && [ -z "${OPENAI_API_KEY:-}" ]; then
-    export OPENAI_BASE_URL="$openai_url"
-    [ -n "${DEEPSEEK_API_KEY:-}" ] && export OPENAI_API_KEY="$DEEPSEEK_API_KEY"
-    [ -n "${CODEX_MODEL:-}" ] || export CODEX_MODEL="$model"
-  fi
-  unset DEEPSEEK_API_KEY DEEPSEEK_BASE_URL DEEPSEEK_MODEL
-  warn "DEEPSEEK_* is retired; normalized to ANTHROPIC_*/OPENAI_*"
-}
-
 # Reject one provider's base URL paired with only the other provider's key.
 preflight_reject_cross_provider() {
-  local a_key a_endpoint conflict=""
-  a_key="${ANTHROPIC_API_KEY:-${ANTHROPIC_AUTH_TOKEN:-${CLAUDE_CODE_OAUTH_TOKEN:-}}}"
-  a_endpoint="${ANTHROPIC_BASE_URL:-}"
-  # A subscription token only validates against Anthropic itself, so it implies
-  # the official endpoint and needs no ANTHROPIC_BASE_URL.
-  if [ -z "$a_endpoint" ] && [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
-    a_endpoint="https://api.anthropic.com"
-  fi
-  if [ -n "${OPENAI_BASE_URL:-}" ] && [ -z "${OPENAI_API_KEY:-}" ] && [ -n "$a_key" ]; then
-    conflict="OPENAI_BASE_URL is set without an OPENAI_API_KEY, while an Anthropic-side key is configured"
-  elif [ -n "${ANTHROPIC_BASE_URL:-}" ] && [ -z "$a_key" ] && [ -n "${OPENAI_API_KEY:-}" ]; then
-    conflict="ANTHROPIC_BASE_URL is set without an Anthropic-side key, while an OPENAI_API_KEY is configured"
-  elif [ -n "${OPENAI_BASE_URL:-}" ] && [ -n "$a_key" ] && [ -z "$a_endpoint" ]; then
-    conflict="an Anthropic-side key is configured without ANTHROPIC_BASE_URL, while the OpenAI side points at OPENAI_BASE_URL"
-  # Only an explicit ANTHROPIC_BASE_URL signals a gateway-shaped deploy whose
-  # OPENAI_API_KEY is likely a gateway key missing its own URL.
-  elif [ -n "${ANTHROPIC_BASE_URL:-}" ] && [ -n "${OPENAI_API_KEY:-}" ] && [ -z "${OPENAI_BASE_URL:-}" ]; then
-    conflict="OPENAI_API_KEY is configured without OPENAI_BASE_URL, while the Anthropic side points at ANTHROPIC_BASE_URL"
-  fi
+  local conflict
+  conflict="$(runtime_env_llm_config credential_shape_conflict)" || die "credential check failed under PYTHON=${PYTHON:-python3}"
   [ -z "$conflict" ] && return 0
   if [ "$CHECK_ONLY" -eq 1 ] || [ "$DRY_RUN" -eq 1 ]; then
     warn "conflicting LLM credentials: ${conflict}; continuing because --check-only / --dry-run is active."
@@ -596,22 +493,14 @@ EOF
 
 preflight_validate_credentials() {
   preflight_load_dotenv
-  normalize_legacy_deepseek_env
-  local missing=()
-  local has_anthropic=0 has_openai=0
-  # Each side needs its own base URL and key; an unset side is fine.
-  { [ -n "${ANTHROPIC_BASE_URL:-}" ] &&
-    { [ -n "${ANTHROPIC_API_KEY:-}" ] || [ -n "${ANTHROPIC_AUTH_TOKEN:-}" ]; }; } &&
-    has_anthropic=1
-  # A subscription token carries its own endpoint, so it is self-consistent alone.
-  [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && has_anthropic=1
-  { [ -n "${OPENAI_BASE_URL:-}" ] && [ -n "${OPENAI_API_KEY:-}" ]; } && has_openai=1
+  local missing=() usable
   preflight_reject_cross_provider || return 1
-  if [ "$has_anthropic" -eq 1 ] || [ "$has_openai" -eq 1 ]; then
+  usable="$(runtime_env_llm_config has_usable_provider_side)" || die "credential check failed under PYTHON=${PYTHON:-python3}"
+  if [ "$usable" = True ]; then
     log "credentials preflight: at least one self-consistent provider side present"
     return 0
   fi
-  missing+=("a self-consistent provider side: ANTHROPIC_BASE_URL + ANTHROPIC_API_KEY, or OPENAI_BASE_URL + OPENAI_API_KEY")
+  missing+=("a provider side with its own key: ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN / CLAUDE_CODE_OAUTH_TOKEN, or OPENAI_API_KEY, each with its *_BASE_URL unless it is the provider's own endpoint")
   local env_file_status elsewhere kernel_agent_source=""
   if [ -f "$REPO_ROOT/.env" ]; then
     env_file_status="present"
@@ -658,7 +547,6 @@ Fix one of:
 EOF
   exit 2
 }
-preflight_validate_credentials
 
 # --- 0. Resolve PYTHON ---
 # On hyperloom / sgl-workspace containers the canonical ROCm stack lives in
@@ -725,6 +613,7 @@ resolve_python() {
 
 resolve_python
 log "PYTHON=${PYTHON}"
+preflight_validate_credentials
 # Export PYTHON + prepend its bin dir so the kernel-agent steps'
 # bare `python3 -m pip ...` calls (install_kernel_tools.sh) land in
 # the same interpreter. Otherwise PATH-only resolution can split the
@@ -847,7 +736,6 @@ ensure_torch_compatible_with_gpu
 log "REPO_ROOT=${REPO_ROOT}"
 log "USER_DATA_PATH=${USER_DATA_PATH}"
 log "HYPERLOOM_RUNTIME_DIR=${HYPERLOOM_RUNTIME_DIR}"
-log "HYPERLOOM_ROOT=${HYPERLOOM_ROOT}"
 log "open_source_root=${_open_source_root}"
 log "KERNEL_AGENT_ENV=${KERNEL_AGENT_ENV}"
 log "INFERENCEX_REPO=${INFERENCEX_REPO}"
@@ -1048,19 +936,14 @@ ensure_hosted_extra() {
 # --- 1b. forge GEMM tuning (`kernelforge gemm-tune`) ---
 # Nothing to install: the tuner is a subpackage of the kernelforge that ships in
 # this distribution, so `pip install -e "${REPO_ROOT}[test]"` above already put
-# it in place. It used to be its own wheel, resolved from a checkout via
-# FORGE_GEMM_TUNE_ROOT / FORGE_PATH and pip-installed editable on the side; that
-# whole resolver is gone with the separate distribution. What remains is worth
-# keeping as a probe, because a partial install shows up here rather than in the
-# middle of a tuning run.
+# it in place. It stays as a probe, because a partial install shows up here
+# rather than in the middle of a tuning run.
 ensure_forge_gemm_tune() {
   # Ask whether the subcommand is REGISTERED, not merely whether the module
   # imports. Tuning runs as `python -m kernelforge.cli gemm-tune run`, and a
   # tree whose module imports fine while the command never registered passes an
   # import probe and then dies mid-run on "No such command 'gemm-tune'".
   # Registration happens at import, so main.commands is populated by then.
-  # (Absorbed from the FORGE_PATH-era probe this replaced, which learned the
-  # same lesson against a checkout instead of against a packaged subpackage.)
   local probe='
 import sys
 import kernelforge.workflows.gemm_tune.pipeline  # noqa: F401
@@ -1114,8 +997,8 @@ sys.exit(0 if "gemm-tune" in getattr(main, "commands", {}) else 1)
 # Two known, accepted deltas vs. resolve_rocpc() (neither is a correctness bug —
 # both fall back safely and only affect which interpreter gets pinned):
 #   * First candidate: we probe $PYTHON where resolve_rocpc probes the RUNTIME
-#     sys.executable. $PYTHON is install-time sys.executable and, in the shared
-#     -venv carrier flow, is the SAME interpreter forge runs under, so they agree.
+#     sys.executable. $PYTHON is install-time sys.executable and is the SAME
+#     interpreter forge runs under, so they agree.
 #     If a deployment splits install-time and runtime Python, the pin may land on
 #     a non-preferred interpreter — the fallback + warn below make that visible.
 #   * `--help` passing proves rocprof-compute's deps import, NOT that its CSV
@@ -1325,9 +1208,9 @@ _ensure_pandas_lt3_for_rocpc() {
 
 ensure_rocprof_compute() {
   # UNCONDITIONAL, not gated on KERNEL_OPT_BACKEND_ORDER: install.sh runs at
-  # setup time under the default geak backend — the carrier sets
+  # setup time under the default geak backend — a launch sets
   # KERNEL_OPT_BACKEND_ORDER=forge only later on the optimize command, AFTER
-  # install.sh has finished (_incontainer.sh) — so a backend gate here would skip
+  # install.sh has finished — so a backend gate here would skip
   # the install and a later forge session would still profile on the PMC path.
   # rocprof-compute (~11 MB) + pandas<3 are only useful for forge but harmless
   # otherwise (pandas<3 is conflict-free), so running always is the safe,
@@ -1712,67 +1595,19 @@ ensure_scriptable_quality_deps() {
   done
 }
 
-# --- 3c. Langfuse SDK (opt-in live trace push) ---
-# The local reports/trace/*.jsonl ledger never needs this. Only the opt-in
-# live-Langfuse sink (HYPERLOOM_LANGFUSE_ENABLE=1) imports the SDK, and when
-# absent the emitter degrades to a silent no-op — so a run can look "fine"
-# while pushing nothing. Operators kept hitting that gap: they flipped the
-# flag + set the keys but forgot the separate `pip install '...[trace]'`,
-# and only noticed when session_breakdown showed sdk_available=false.
-#
-# Fix: when (and ONLY when) the Langfuse master switch is on in the loaded
-# environment (.env is sourced above by load_dotenv_no_clobber, so the flag
-# is visible here), guarantee the SDK is importable — install it on demand,
-# mirroring ensure_bench_serving_deps (import-probe first, pip only on miss).
-# Switch off => skipped entirely, so environments that don't use Langfuse
-# stay lean. Fail-soft: a failed install warns (the emitter's own no-op
-# fallback still protects the run) rather than aborting the whole install.
-_langfuse_enabled() {
-  case "$(printf '%s' "${HYPERLOOM_LANGFUSE_ENABLE:-}" | tr '[:upper:]' '[:lower:]')" in
-    1|true|yes|on) return 0 ;;
-    *) return 1 ;;
-  esac
-}
-
-ensure_langfuse_when_enabled() {
-  if ! _langfuse_enabled; then
-    log "langfuse: HYPERLOOM_LANGFUSE_ENABLE not set; skipping SDK install (local jsonl ledger is unaffected)"
-    return 0
-  fi
-  if "$PYTHON" -c "import langfuse" >/dev/null 2>&1; then
-    log "langfuse: SDK already importable"
-    return 0
-  fi
-  log "langfuse: HYPERLOOM_LANGFUSE_ENABLE is on but SDK missing — installing langfuse"
-  if [ "$CHECK_ONLY" -eq 1 ]; then
-    warn "langfuse: SDK missing (check-only; would install 'langfuse>=2.0')"
-    return 0
-  fi
-  if [ "$DRY_RUN" -eq 1 ]; then
-    log "would install 'langfuse>=2.0'"
-    return 0
-  fi
-  if "$PYTHON" -m pip install --quiet --no-cache-dir "${PIP_EXTRA[@]}" "langfuse>=2.0" \
-      && "$PYTHON" -c "import langfuse" >/dev/null 2>&1; then
-    log "langfuse: SDK installed OK"
-  else
-    warn "langfuse: SDK install failed; live push will degrade to a no-op (local jsonl ledger still written). Preinstall 'langfuse' in the image or run: \"\$PYTHON\" -m pip install 'langfuse>=2.0'"
-  fi
-}
-
 # --- 4. Kernel-agent tools ---
 install_kernel_agent_tools() {
   if [ "$DRY_RUN" -eq 1 ]; then
-    log "would install TraceLens + GEAK + LLM gateway env"
+    log "would install GEAK + LLM gateway env (and TraceLens with HYPERLOOM_TRACELENS_REPORT=1)"
     return 0
   fi
-  log "installing TraceLens + GEAK + LLM gateway env"
+  log "installing GEAK + LLM gateway env (and TraceLens with HYPERLOOM_TRACELENS_REPORT=1)"
   local stale_keys_file key
   stale_keys_file="$(mktemp)"
   # A subshell keeps the steps' variables and PATH out of the steps that follow;
   # the pins it finds stale come back through a file, as its _STALE_KEYS ends with it.
   (
-    export REPO_ROOT HYPERLOOM_ROOT
+    export REPO_ROOT
     [ -n "${INFERENCEX_PATH:-}" ] && export INFERENCEX_PATH
     [ -n "${TRACELENS_INTERNAL_ROOT:-}" ] && export TRACELENS_INTERNAL_ROOT
     _STALE_KEYS=()
@@ -1793,7 +1628,6 @@ install_kernel_agent_tools() {
 ensure_inference_optimizer
 ensure_hosted_extra
 ensure_forge_gemm_tune
-ensure_langfuse_when_enabled
 # Hold the install lock for the whole mirror-mutating region (the
 # InferenceSuite staging fetch + the kernel-agent GEAK/TraceLens clones).
 acquire_install_lock
@@ -1811,23 +1645,6 @@ ensure_bubblewrap
 # Unconditional (not gated on the backend): the default-geak install a later
 # forge session inherits still gets rocprof-compute + pandas<3.
 ensure_rocprof_compute
-
-_write_specialist_secret_env_opt_in() {
-  if [ "$DRY_RUN" -eq 1 ] || [ "$CHECK_ONLY" -eq 1 ]; then
-    log "would append HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=1 to ${KERNEL_AGENT_ENV}"
-    return 0
-  fi
-  runtime_env_private_kernel_agent_env "$KERNEL_AGENT_ENV" write || die "kernel-agent env file not updated"
-  if [ -f "$KERNEL_AGENT_ENV" ] && grep -q '^export HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=' "$KERNEL_AGENT_ENV" 2>/dev/null; then
-    sed -i 's|^export HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=.*|export HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=1|' "$KERNEL_AGENT_ENV"
-  else
-    {
-      echo ""
-      echo "# Production bootstrap: specialist subprocesses need env credentials unless claude CLI auth is preconfigured"
-      echo "export HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=1"
-    } >> "$KERNEL_AGENT_ENV"
-  fi
-}
 
 # Runtime caches a framework checkout writes into itself without ignoring them.
 IMAGE_BASELINE_RUNTIME_CACHES=("aiter/jit/flydsl_cache/")
@@ -1923,7 +1740,6 @@ PY
   fi
 }
 
-_write_specialist_secret_env_opt_in
 _probe_framework_source_roots
 pin_framework_image_baselines
 

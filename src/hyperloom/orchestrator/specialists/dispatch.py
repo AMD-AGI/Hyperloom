@@ -6,13 +6,11 @@
 from __future__ import annotations
 
 import asyncio
-import csv
 import logging as _logging
-import os
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, NamedTuple
 
-from hyperloom_common.env import env_flag
 from hyperloom.orchestrator.lever import patch_lever_kind, patch_owner_phase
 
 from ..collaborator import CoordinatorCollaborator
@@ -20,7 +18,6 @@ from ..measurement.runtime_findings import render_runtime_findings
 from ..state.shared_state import KbInjection
 from ..state.task_registry import TaskSpec
 from ..phases import machine_state as _phase_state
-from hyperloom.inference_optimizer.trace.trajectory_trace import EVENT_TASK_RETRY, record_event, trajectory_scope
 from .failure_class import SpecialistFailureType, classify_specialist_failure
 from .runner import specialist_patch_preflight_error
 
@@ -44,7 +41,7 @@ _ADMISSION_DROPS: tuple[tuple[str, str], ...] = (
 _MODEL_INFO_DOMAINS: frozenset[str] = frozenset({"static_recon_specialist", "speculative_decoding_specialist"})
 
 #: The ``last_trace_analyze`` lists a specialist's roofline evidence carries.
-_ROOFLINE_EVIDENCE_LISTS: tuple[str, ...] = ("hot_kernels_top15", "fusion_findings", "system_findings")
+_ROOFLINE_EVIDENCE_LISTS: tuple[str, ...] = ("hot_kernels_top15",)
 
 
 #: ``(SharedState attribute, param key, conversion)`` for the values a specialist is warmed with. The converted value
@@ -98,20 +95,6 @@ class ClassifiedFailure(NamedTuple):
 
     ftype: SpecialistFailureType
     error: str
-
-
-def _auto_retry_cap() -> int:
-    """How many infra-failure retries a specialist gets; the default when the override is not an integer."""
-    try:
-        cap = int(
-            os.environ.get(
-                "INFERENCE_OPTIMIZER_SPECIALIST_AUTO_RETRY_MAX",
-                str(SPECIALIST_AUTO_RETRY_MAX),
-            )
-        )
-    except (TypeError, ValueError):
-        cap = SPECIALIST_AUTO_RETRY_MAX
-    return cap
 
 
 def _auto_retry_key(task: "Task", next_attempt: int) -> str:
@@ -261,27 +244,16 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
         self._warm_progress(params)
 
         # Pack bottleneck signals into roofline_evidence for the specialist.
-        # Hot kernels alone are enough: a trace whose quality gate withheld
-        # analysis.md still names where device time goes.
+        # Hot kernels alone are enough: they name where device time goes.
         last_ta = getattr(state, "last_trace_analyze", None) or {}
         has_evidence = isinstance(last_ta, dict) and bool(
             last_ta.get("has_analysis_md") or last_ta.get("hot_kernels_top15")
         )
         if has_evidence and "roofline_evidence" not in params:
-            from hyperloom.inference_optimizer.roofline_snapshot import extract_workload_summary
+            from hyperloom.orchestrator.trace_analysis.hl_trace.digest import workload_summary
 
             analysis_path = str(last_ta.get("analysis_md_path") or "")
-            executive_summary: dict[str, Any] = {}
-            if analysis_path:
-                try:
-                    executive_summary = extract_workload_summary(analysis_path)
-                except (ValueError, csv.Error) as exc:
-                    log.warning(
-                        "specialist warmup: extract_workload_summary(%s) failed: %r",
-                        analysis_path,
-                        exc,
-                    )
-                    executive_summary = {}
+            executive_summary = await asyncio.to_thread(workload_summary, Path(analysis_path)) if analysis_path else {}
             params["roofline_evidence"] = {
                 "analysis_md_path": analysis_path,
                 "roofline_snapshot_id": last_ta.get("roofline_snapshot_id"),
@@ -360,13 +332,8 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
             if _dirs:
                 params["source_hint_directories"] = list(_dirs)
 
-        if "target_gap_notes" not in params:
-            _gap_notes = self._coord.conversation.target_gap_advisory_block()
-            if _gap_notes:
-                params["target_gap_notes"] = _gap_notes
-
         if "research_hints" not in params:
-            from hyperloom.inference_optimizer.baseline_comparison import research_hints as _research_hints
+            from hyperloom.inference_optimizer.session import research_hints as _research_hints
 
             _hints_block = _research_hints.summarise_for_prompt(self.session_dir)
             if _hints_block:
@@ -450,8 +417,7 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
         this attempt's delegated_result + bookkeeping). Only infra failures
         (timeout / crash / stale-heartbeat / dead holder, per ``classify_specialist_failure``)
         are retried, capped at :data:`SPECIALIST_AUTO_RETRY_MAX`; the failure
-        reason is injected into the retry prompt. Disabled when
-        ``INFERENCE_OPTIMIZER_SPECIALIST_AUTO_RETRY`` is set to ``0``.
+        reason is injected into the retry prompt.
 
         Args:
             task: The specialist task whose attempt just failed.
@@ -462,9 +428,7 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
             ``True`` when a retry was scheduled (caller must skip this
             attempt's bookkeeping); ``False`` otherwise.
         """
-        if not env_flag("INFERENCE_OPTIMIZER_SPECIALIST_AUTO_RETRY", default=True):
-            return False
-        cap = _auto_retry_cap()
+        cap = SPECIALIST_AUTO_RETRY_MAX
         if cap <= 0:
             return False
         result_dict = result.result if isinstance(result.result, dict) else {}
@@ -496,17 +460,16 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
 
         retry_key = _auto_retry_key(task, next_attempt)
 
-        with trajectory_scope(parent_span_id=task.task_id):
-            new_task, was_existing = await self.tasks.create_or_return_existing(
-                TaskSpec(
-                    kind="specialist",
-                    params=retry_params,
-                    idempotency_key=retry_key,
-                    requires_lanes=lanes,
-                    lease_ttl_sec=ttl,
-                    dispatch_class="coordinator",
-                )
+        new_task, was_existing = await self.tasks.create_or_return_existing(
+            TaskSpec(
+                kind="specialist",
+                params=retry_params,
+                idempotency_key=retry_key,
+                requires_lanes=lanes,
+                lease_ttl_sec=ttl,
+                dispatch_class="coordinator",
             )
+        )
         if was_existing:
             # Retry slot already taken: let normal bookkeeping record this attempt.
             await self._record_specialist_retry_exhausted(
@@ -531,21 +494,8 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
         attempt: int,
         cap: int,
     ) -> None:
-        """Record the retry on the trajectory and the bus, and log it."""
+        """Record the retry on the bus, and log it."""
         ftype, error = failure.ftype, failure.error
-        record_event(
-            EVENT_TASK_RETRY,
-            task_id=task.task_id,
-            parent_span_id=task.task_id,
-            attributes={
-                "name": "specialist",
-                "retry_task_id": retry_task.task_id,
-                "attempt": attempt,
-                "max_attempts": cap,
-                "failure_type": ftype.value,
-                "reason": error[:200],
-            },
-        )
         await self.bus.record_observation(
             "coordinator",
             "observation",
@@ -861,15 +811,10 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
     async def _harvest_specialist_findings(self, done_payload: dict[str, Any]) -> None:
         """Persist a specialist round's sourced findings as research hints.
 
-        Any ``competitor_target`` numbers emitted are intentionally ignored here:
-        measured competitor baselines are sourced from InferenceX, not authored
-        by specialists, so LLM-written numbers must never be persisted as a
-        consumable target.
-
         Args:
             done_payload: The completed specialist task payload.
         """
-        from hyperloom.inference_optimizer.baseline_comparison import research_hints as _research_hints
+        from hyperloom.inference_optimizer.session import research_hints as _research_hints
 
         hints = done_payload.get("new_findings") or []
         if not isinstance(hints, list):

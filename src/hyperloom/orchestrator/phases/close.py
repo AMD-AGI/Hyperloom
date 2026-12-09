@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""CLOSE phase handler: the close sequencer, post-opt roofline, and the closing-grace / report-terminal helpers used by ``Coordinator.run``."""
+"""CLOSE phase handler: the close sequencer and the closing-grace / report-terminal helpers used by ``Coordinator.run``."""
 
 from __future__ import annotations
 import asyncio
@@ -96,85 +96,9 @@ class CloseArtifact(NamedTuple):
 class ClosePhase(CoordinatorCollaborator):
     """CLOSE phase sequencer: runs the fixed 7-step shutdown sequence and marks close_sequence_done."""
 
-    # Floor on the post-opt roofline; the bound scales to the slowest roofline this session already ran.
-    CLOSE_POST_OPT_ROOFLINE_TIMEOUT_SEC: float = 600.0
-    _POST_OPT_ROOFLINE_HEADROOM: float = 1.25
     # Floor on the full-stack revalidation wait; the bound scales to two baseline runtimes and explore's session-deadline
     # check keeps it inside the run's budget.
     CLOSE_STACK_REVALIDATION_TIMEOUT_SEC: float = 600.0
-    # Pure param-search (explore) is excluded from the post-opt roofline.
-    _POST_OPT_ROOFLINE_ACTIONS = frozenset({"integrate", "integrate_patch", "gemm_tuning", "geak_e2e"})
-
-    def _session_integrated_kernel_patch(self) -> bool:
-        """True iff this session landed a kernel-level optimization (optimization_stack has an integrate/gemm_tuning/geak_e2e entry). Gates the CLOSE post-opt roofline so pure param-search sessions skip the extra profile."""
-        stack = self.shared_state.optimization_stack or []
-        if not isinstance(stack, list):
-            return False
-        for entry in stack:
-            if isinstance(entry, dict) and str(entry.get("action") or "") in self._POST_OPT_ROOFLINE_ACTIONS:
-                return True
-        return False
-
-    async def _post_opt_roofline_timeout_sec(self, step: str) -> float | None:
-        """How long to wait: the floor or the slowest roofline run, with headroom, capped by the time left.
-
-        ``None``, recorded as skipped, when the time left cannot fit the slowest roofline this session ran."""
-        needed_sec = float(self.shared_state.roofline_runtime_sec or 0.0) * self._POST_OPT_ROOFLINE_HEADROOM
-        deadline = self.shared_state.session_deadline()
-        if deadline is None:
-            return max(self.CLOSE_POST_OPT_ROOFLINE_TIMEOUT_SEC, needed_sec)
-        remaining_sec = deadline.remaining()
-        if remaining_sec > 0.0 and remaining_sec >= needed_sec:
-            return min(max(self.CLOSE_POST_OPT_ROOFLINE_TIMEOUT_SEC, needed_sec), remaining_sec)
-        detail = f"insufficient_session_time remaining={max(0.0, remaining_sec):.0f}s needed={needed_sec:.0f}s"
-        await self._record_close_step(step, status="skipped", detail=detail)
-        return None
-
-    async def _maybe_run_close_post_opt_roofline(self) -> None:
-        """Best-effort: run one final post-opt roofline at CLOSE when a kernel/source patch was integrated."""
-        step = "post_opt_roofline"
-        if not self._session_integrated_kernel_patch():
-            await self._record_close_step(step, status="skipped", detail="no_integrated_kernel_patch")
-            return
-        if bool(self.shared_state.closing_phase):
-            log.info("CLOSE step 0: skipped post-opt roofline (wall-clock closing grace window)")
-            await self._record_close_step(step, status="skipped", detail="closing_phase")
-            return
-        if str(self.shared_state.stop_reason or "") == PATCH_RECOVERY_INCOMPLETE_STOP_REASON:
-            log.info("CLOSE step 0: skipped post-opt roofline (patch recovery incomplete)")
-            await self._record_close_step(step, status="skipped", detail=PATCH_RECOVERY_INCOMPLETE_STOP_REASON)
-            return
-        if self._coord.phase_prelude.internal_analysis_kind() != "roofline":
-            await self._record_close_step(step, status="skipped", detail="roofline_disabled")
-            return
-        timeout_sec = await self._post_opt_roofline_timeout_sec(step)
-        if timeout_sec is None:
-            return
-        task = await self._coord.phase_prelude.enqueue_internal_analysis_task(reason="close_post_opt")
-        if task is None:
-            await self._record_close_step(step, status="skipped", detail="task_not_enqueued")
-            return
-        log.info("CLOSE step 0: running post-opt roofline task=%s (timeout=%.0fs)", task.task_id, timeout_sec)
-        try:
-            result = await asyncio.wait_for(
-                self._coord.dispatcher.run_task_registered(task),
-                timeout=timeout_sec,
-            )
-        except asyncio.TimeoutError:
-            log.warning(
-                "CLOSE step 0: post-opt roofline timed out after %.0fs; skipping (no post-opt snapshot)",
-                timeout_sec,
-            )
-            await self._abandon_close_task(task, reason="close_post_opt_roofline_timeout")
-            await self._record_close_step(step, status="failed", task_id=task.task_id, detail="timeout")
-            return
-        state = getattr(result, "state", None)
-        log.info("CLOSE step 0: post-opt roofline finished (state=%s)", state)
-        await self._record_close_step(
-            step,
-            status="done" if state not in ("failed", "cancelled") else "failed",
-            task_id=task.task_id,
-        )
 
     def _close_stack_revalidation_timeout_sec(self) -> float:
         """How long CLOSE waits for its full-stack revalidation to settle."""
@@ -307,7 +231,6 @@ class ClosePhase(CoordinatorCollaborator):
             self.session_dir,
             failure_streak=state.baseline_failure_streak,
             total_failures=state.baseline_total_failures,
-            arg_error_streak=state.baseline_arg_error_streak,
         )
 
     async def _record_close_final_recipe(self) -> None:
@@ -421,52 +344,8 @@ class ClosePhase(CoordinatorCollaborator):
                 detail=f"task_state={terminal_state!r}",
             )
 
-    async def _do_langfuse_flush(self) -> None:
-        """Flush the Langfuse trace and splice the receipt back into session_breakdown.json."""
-        from hyperloom.inference_optimizer.trace.langfuse_emitter import (
-            flush_session,
-            record_session_breakdown,
-        )
-
-        flush_session(self.session_dir)
-        from hyperloom.inference_optimizer.breakdown import patch_breakdown_langfuse
-
-        patch_breakdown_langfuse(self.session_dir)
-        # Attach the final breakdown JSON to the trace (no-op when live push is disabled).
-        record_session_breakdown(self.session_dir)
-        await self._record_close_step("langfuse_flush", status="done")
-
-    async def _do_artifact_package(self) -> Path | None:
-        """Bundle session artifacts into a zip under the package destination.
-
-        Returns the package path (or None when nothing was written) so the caller
-        can pass it directly to the post-sequencer close-section rebuild.
-        """
-        session_id = str(self.shared_state.session_id or "")
-        from hyperloom.inference_optimizer.breakdown import package_session_artifacts
-
-        # Zipping a large session walks thousands of files; off the loop so it does not stall the Coordinator's
-        # other shutdown work.
-        pkg_path = await asyncio.to_thread(
-            package_session_artifacts,
-            self.session_dir,
-            session_id=session_id,
-        )
-        if pkg_path is not None:
-            # The ZIP digest cannot live inside the SBD that same ZIP bundles without a self-reference, so the
-            # receipt names the path only.
-            _close_out.record_close_artifacts(self.session_dir, artifact_package_path=pkg_path)
-            await self._record_close_step(
-                "artifact_package", status="done", detail=str(pkg_path), artifact=CloseArtifact(path=str(pkg_path))
-            )
-        else:
-            await self._record_close_step(
-                "artifact_package", status="skipped", detail="no artifacts matched or session dir missing"
-            )
-        return pkg_path
-
     async def on_enter_close(self, tr: Transition) -> None:
-        """CLOSE sequencer (fixed order): stack revalidation → post-opt roofline → fact_finalize → report → session_breakdown → langfuse flush → artifact_package → mark close_sequence_done. Best-effort steps; final done step always runs. The ``CLOSE step N`` log labels are non-contiguous for historical reasons."""
+        """CLOSE sequencer (fixed order): stack revalidation → fact_finalize → report → session_breakdown → mark close_sequence_done. Best-effort steps; final done step always runs. The ``CLOSE step N`` log labels are non-contiguous for historical reasons."""
         from_phase = tr.from_phase
         log.info("CLOSE entered (from=%s); starting 7-step close sequence", from_phase or "<unknown>")
         # Opened before anything can record a step into it. It stands at
@@ -475,13 +354,9 @@ class ClosePhase(CoordinatorCollaborator):
         _close_out.record_close_opened(self.session_dir)
         await self._record_close_step("sequencer_started", status="running")
 
-        # Ahead of the roofline and every close-section record, so they all
+        # Ahead of every close-section record, so they all
         # describe the stack after its last validation settled.
         await self._run_close_step("stack_revalidation", self._revalidate_stack_for_close())
-
-        # Post-optimization roofline (best-effort): profile the final optimized service once so the before/after
-        # kernel roofline chart has its "after" column.
-        await self._run_close_step("post_opt_roofline", self._maybe_run_close_post_opt_roofline())
 
         # Recorded here rather than derived by the exporter: this is the first
         # moment each of these is final, and the snapshot history the exporter
@@ -492,8 +367,8 @@ class ClosePhase(CoordinatorCollaborator):
         # is stated here or nowhere.
         await self._run_close_step("final_recipe", self._record_close_final_recipe())
 
-        # Fact finalize (Recipe KB commit): publish before report/breakdown/Langfuse so the terminal outcome and
-        # audit row are captured by the session's final telemetry.
+        # Fact finalize (Recipe KB commit): publish before report/breakdown so the terminal outcome is captured by
+        # the session's final telemetry.
         await self._run_close_step("fact_finalize", self._do_fact_finalize())
 
         # Report.
@@ -501,19 +376,6 @@ class ClosePhase(CoordinatorCollaborator):
 
         # Session breakdown.
         await self._run_close_step("session_breakdown", self._do_session_breakdown())
-
-        # Langfuse flush + receipt splice: must run before the artifact package so flush_session flips the receipt
-        # to final counts and patch_breakdown_langfuse splices it back into session_breakdown.json.
-        await self._run_close_step("langfuse_flush", self._do_langfuse_flush())
-
-        # Artifact package: bundle the curated result/report/analysis files into a single zip under the destination
-        # ``session_package._dest_root`` resolves.
-        pkg_path: Path | None = None
-        try:
-            pkg_path = await self._do_artifact_package()
-        except Exception as exc:  # isolation boundary: the artifact_package CLOSE step
-            log.exception("CLOSE step %r failed", "artifact_package")
-            await self._record_close_step("artifact_package", status="failed", detail=repr(exc)[:240])
 
         # Mark done.
         self.shared_state.close_sequence_done = True
@@ -538,36 +400,13 @@ class ClosePhase(CoordinatorCollaborator):
         # only the close-out up to itself. Splices one key, last, after stop_reason
         # and close_sequence_done are settled; an unreadable breakdown is logged below,
         # any other failure leaves the close entry.
-        #
-        # Re-package when that changed something: ``session_breakdown.json`` is
-        # bundled into the zip and the package is what external sync ships. The
-        # refresh has to come after ``artifact_package`` has an outcome to
-        # report, so the bundle is rebuilt rather than reordered. A rebuild that
-        # fails leaves the shipped zip holding the step-2 snapshot, and there is
-        # no close step to record that against -- the rebuild rewrites the path
-        # ``artifact_package`` already names -- so it is said in the log, at a
-        # level the default configuration prints.
         try:
             from hyperloom.inference_optimizer.breakdown import patch_breakdown_close
 
-            if patch_breakdown_close(self.session_dir) and pkg_path is not None:
-                from hyperloom.inference_optimizer.breakdown import package_session_artifacts
-
-                session_id = str(self.shared_state.session_id or "")
-                rebuilt = await asyncio.to_thread(
-                    package_session_artifacts,
-                    self.session_dir,
-                    session_id=session_id,
-                )
-                if rebuilt is None:
-                    log.warning(
-                        "CLOSE step 6: close section refreshed but the artifact package rebuild produced "
-                        "nothing; %s still carries the pre-refresh close section",
-                        pkg_path,
-                    )
+            patch_breakdown_close(self.session_dir)
         except (OSError, ValueError):
             log.warning(
-                "CLOSE step 6 (close section refresh) failed; the artifact package may still carry "
+                "CLOSE step 6 (close section refresh) failed; session_breakdown.json may still carry "
                 "the pre-refresh close section",
                 exc_info=True,
             )

@@ -48,6 +48,7 @@ ENSURE_TIMEOUT_SECONDS = 120.0
 TEST_MAPPINGS: dict[WorkloadKind, tuple[Path, ...]] = {
     WorkloadKind.AGENTX: (experience.MULTIBRANCH_MAPPING_PATH,),
     WorkloadKind.INFERENCEX: (experience.MAPPING_PATH, experience.MULTIBRANCH_MAPPING_PATH),
+    WorkloadKind.SCRIPTABLE: (experience.MULTIBRANCH_MAPPING_PATH,),
 }
 
 

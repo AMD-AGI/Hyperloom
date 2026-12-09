@@ -158,20 +158,22 @@ def test_parse_diff_target_reads_plus_header(tmp_path: Path) -> None:
     assert PreludePhase._parse_diff_target(str(patch)) == "pkg/foo.py"
 
 
-def test_warm_kernel_envs_point_the_recorded_var_at_the_local_file() -> None:
+def test_warm_kernel_envs_point_the_recorded_var_at_the_local_file(tmp_path: Path) -> None:
+    local = tmp_path / "tunableop_results.csv"
+    local.write_text("Validator,PT_VERSION,2.0.0\n", encoding="utf-8")
     entry = {
         "column": "gemm",
-        "source_paths": ["/local/dl/tunableop_results.csv"],
+        "source_paths": [str(local)],
         "meta": {
-            "recommended_env": {"HL_TUNABLEOP_MODE": "candidate"},
+            "recommended_env": {"PYTORCH_TUNABLEOP_ENABLED": "1"},
             "e2e_results": {"kept": [{"env_var": "PYTORCH_TUNABLEOP_FILENAME"}]},
         },
     }
 
     envs = PreludePhase._warm_kernel_extra_envs(entry)
 
-    assert envs["PYTORCH_TUNABLEOP_FILENAME"] == "/local/dl/tunableop_results.csv"
-    assert envs["HL_TUNABLEOP_MODE"] == "candidate"
+    assert envs["PYTORCH_TUNABLEOP_FILENAME"] == str(local)
+    assert envs["PYTORCH_TUNABLEOP_ENABLED"] == "1"
 
 
 def test_warm_kernel_envs_empty_without_a_recorded_env_var() -> None:
@@ -238,6 +240,87 @@ def test_warm_kernel_plan_downloads_every_config_table_the_env_names(tmp_path: P
     assert all(path.is_file() for path in paths)
     envs = PreludePhase._warm_kernel_extra_envs(plan[0])
     assert envs["AITER_CONFIG_GEMM_BF16"] == ":".join(str(path) for path in paths)
+
+
+def _tunableop_candidate_env(monkeypatch, tmp_path: Path, table: bytes) -> dict[str, str]:
+    """The env the TunableOp tuner hands the gemm lane for a results file holding ``table``."""
+    from kernelforge.workflows.gemm_tune.candidates import per_tuner_candidates
+    from kernelforge.workflows.gemm_tune.model_analyzer import ModelProfile
+    from kernelforge.workflows.gemm_tune.tuners import vllm_dense_tunableop
+    from kernelforge.workflows.gemm_tune.tuners.base import TuneContext
+
+    untuned = tmp_path / "untuned.csv"
+    untuned.write_text("GemmTunableOp_BFloat16_TN,tn_1024_64_1024_ld_1024_1024_1024\n", encoding="utf-8")
+    tuner = vllm_dense_tunableop.VllmDenseTunableopTuner(
+        TuneContext(
+            profile=ModelProfile(model_path="/models/Qwen3-8B", hidden_size=4096),
+            framework="vllm",
+            precision="bf16",
+            quant_type="none",
+            gpu_type="mi355x",
+            tp=1,
+            conc=8,
+            tokens=[8],
+            mp=1,
+            output_dir=tmp_path / "forge",
+            iters=20,
+            warmup=5,
+            min_improvement_pct=1.0,
+            timeout_s=3600,
+            tunableop_input=untuned,
+        )
+    )
+
+    def _tuning_script(_cmd, *, timeout_s, log_file):
+        (tuner.work_dir / "tunableop_results.csv").write_bytes(table)
+        return 0, '{"status": "ok", "tuned_shapes": 3}', ""
+
+    monkeypatch.setattr(vllm_dense_tunableop, "run_subprocess", _tuning_script)
+    (candidate,) = per_tuner_candidates([tuner.run()])
+    return candidate.env
+
+
+def test_a_published_tunableop_keep_replays_with_its_table_loaded(monkeypatch, tmp_path: Path) -> None:
+    """Persist, publish and replay a TunableOp KEEP: the replay launches with TunableOp on, tuning off, and the
+    results file this run downloaded under the name every device ordinal reads it by."""
+    import importlib.util
+    import shutil
+    import types
+
+    from hyperloom.common.outside_facts import TUNABLEOP_ENABLED_ENV, TUNABLEOP_TABLE_ENV, TUNABLEOP_TUNING_ENV
+    from hyperloom.measure.tests.tunableop_table import NODE_CARDS, TUNABLEOP_TABLE, tunableop_reads
+    from hyperloom.orchestrator.kernel._forge_gemm_tuning import _persist_forge_gemm_csv_durably
+    from hyperloom.orchestrator.knowledge.agent_kb import DraftArtifactSink
+    from hyperloom.orchestrator.knowledge.remote_recipe.sanitize import sanitize_shared_knowledge
+    from hyperloom.orchestrator.knowledge.remote_recipe.values import build_kernel_gemm_value
+
+    env = _tunableop_candidate_env(monkeypatch, tmp_path, TUNABLEOP_TABLE)
+    aiter_pkg = tmp_path / "aiter"
+    aiter_pkg.mkdir()
+    monkeypatch.setattr(
+        importlib.util,
+        "find_spec",
+        lambda name: types.SimpleNamespace(origin=str(aiter_pkg / "__init__.py")) if name == "aiter" else None,
+    )
+    durable, _snapshot = _persist_forge_gemm_csv_durably(env, model_path="/models/Qwen3-8B", session_dir=tmp_path)
+    shutil.rmtree(tmp_path / "forge")  # the tuner's workspace is not kept for the publish
+    keep = {"action": "gemm_tuning", "extra_envs": durable, "tuned_file": durable[TUNABLEOP_TABLE_ENV]}
+    sink = DraftArtifactSink()
+    published = sanitize_shared_knowledge(
+        {"gemm": build_kernel_gemm_value(SimpleNamespace(optimization_stack=[keep], last_gemm_tuning={}), sink)}
+    )
+    record = _kernel_record(tmp_path / "replay", published, {ref: content.decode() for ref, content in sink.members})
+    stub = _StubPrelude(tmp_path, reader=_kernel_reader(record))
+
+    (entry,) = stub._collect_warm_kernel_plan(stub._open_warm_kernel_section())
+    envs = PreludePhase._warm_kernel_extra_envs(entry)
+
+    assert envs.keys() == {TUNABLEOP_ENABLED_ENV, TUNABLEOP_TUNING_ENV, TUNABLEOP_TABLE_ENV}
+    assert (envs[TUNABLEOP_ENABLED_ENV], envs[TUNABLEOP_TUNING_ENV]) == ("1", "0")
+    table = Path(envs[TUNABLEOP_TABLE_ENV])
+    assert table.is_relative_to(record), "the variable names this run's download, not the publishing host's file"
+    for ordinal in range(NODE_CARDS):
+        assert tunableop_reads(str(table), ordinal).read_bytes() == TUNABLEOP_TABLE, f"device {ordinal}"
 
 
 def test_warm_kernel_apply_prefers_deploy_patch_over_source_snapshot(

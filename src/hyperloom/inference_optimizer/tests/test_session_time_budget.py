@@ -355,7 +355,7 @@ class TestTheLeaseCoversTheExpectedCost:
     def test_a_session_with_no_baseline_yet_reads_the_catalogue_lease(self, coord: Coordinator, kind: str):
         assert coord.dispatcher.registry_lanes_ttl(kind)[1] == ACTION_CATALOGUE[kind].lease_ttl_sec
 
-    @pytest.mark.parametrize("kind", ["report", "specialist", "target_analysis"])
+    @pytest.mark.parametrize("kind", ["report", "specialist", "session_breakdown"])
     def test_an_action_that_never_benches_keeps_its_catalogue_lease(self, coord: Coordinator, kind: str):
         coord.shared_state.baseline_runtime_sec = _SLOW_BASELINE_SEC
         assert coord.dispatcher.registry_lanes_ttl(kind)[1] == ACTION_CATALOGUE[kind].lease_ttl_sec
@@ -1451,7 +1451,7 @@ class TestTheSessionBudgetIsSummedForwardOverLegs:
         from inference_suite.frameworks import Framework
         from inference_suite.runtime.process import ServerPidfile, spawn
 
-        run_dir = coord.session_dir / "runs" / "roofline" / "post_opt"
+        run_dir = coord.session_dir / "runs" / "roofline" / "cycle_start"
         run_dir.mkdir(parents=True, exist_ok=True)
         spawned = spawn(
             (sys.executable, "-c", "import time; time.sleep(120)"), dict(os.environ), run_dir / "server.log"

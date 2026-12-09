@@ -35,12 +35,12 @@ from unittest import mock
 import pytest
 
 from hyperloom.inference_optimizer import cli
-from hyperloom.inference_optimizer.cli import preflight_env
+from hyperloom.common.preflight import preflight_env
 
 from ._kernel_tools_harness import ASSETS, INSTALL_SH, RUNTIME_ENV_SH, sourceable_kernel_tools
 
 _DERIVATION_END = "\nruntime_env_derive_runtime_paths\n"
-_DERIVED_KEYS = ("HYPERLOOM_RUNTIME_DIR", "KERNEL_AGENT_ENV", "HYPERLOOM_ROOT")
+_DERIVED_KEYS = ("HYPERLOOM_RUNTIME_DIR", "KERNEL_AGENT_ENV")
 _PINNED_GEAK_REF = "0" * 40
 _GATEWAY = "https://gateway.invalid"
 
@@ -158,11 +158,7 @@ def test_runtime_paths_an_older_install_left_in_dotenv_are_ignored_and_purged(tm
     _install(tmp_path, checkout, c16)
     first = _kernel_env(c16).read_bytes()
     with (checkout / ".env").open("a", encoding="utf-8") as fh:
-        fh.write(
-            f"HYPERLOOM_RUNTIME_DIR={c16}/runtime\n"
-            f"KERNEL_AGENT_ENV={_legacy_env(c16)}\n"
-            f"HYPERLOOM_ROOT={c16}/runtime/source-mirrors\n"
-        )
+        fh.write(f"HYPERLOOM_RUNTIME_DIR={c16}/runtime\nKERNEL_AGENT_ENV={_legacy_env(c16)}\n")
 
     _install(tmp_path, checkout, c4)
 
@@ -200,20 +196,19 @@ def test_preflight_takes_runtime_paths_from_the_callers_workspace(tmp_path):
     (checkout / ".env").write_text(
         "USER_DATA_PATH=/c16/workspace\n"
         "HYPERLOOM_RUNTIME_DIR=/c16/workspace/runtime\n"
-        "KERNEL_AGENT_ENV=/c16/workspace/runtime/kernel-agent.env.sh\n"
-        "HYPERLOOM_ROOT=/c16/workspace/runtime/source-mirrors\n",
+        "KERNEL_AGENT_ENV=/c16/workspace/runtime/kernel-agent.env.sh\n",
         encoding="utf-8",
     )
     base = {key: value for key, value in os.environ.items() if key not in (*_DERIVED_KEYS, "USER_DATA_PATH")}
     base["REPO_ROOT"] = str(checkout)
 
     with mock.patch.dict(os.environ, {**base, "USER_DATA_PATH": "/c4/workspace"}, clear=True):
-        preflight_env._load_dotenv_fallback()
+        preflight_env.load_dotenv_fallback()
         assert os.environ["USER_DATA_PATH"] == "/c4/workspace"
         assert not any(key in os.environ for key in _DERIVED_KEYS)
 
     with mock.patch.dict(os.environ, base, clear=True):
-        preflight_env._load_dotenv_fallback()
+        preflight_env.load_dotenv_fallback()
         assert os.environ["KERNEL_AGENT_ENV"] == "/c16/workspace/runtime/kernel-agent.env.sh"
 
 
@@ -227,8 +222,8 @@ def _caller_env(checkout: Path, shell: dict[str, str]) -> dict[str, str]:
 def _preflight_env_file(checkout: Path, shell: dict[str, str]) -> str:
     """Run preflight's two env fallbacks as `hyperloom optimize` does and return the env file it loaded."""
     with mock.patch.dict(os.environ, _caller_env(checkout, shell), clear=True):
-        preflight_env._load_dotenv_fallback()
-        outcome = preflight_env._load_kernel_agent_env_fallback()
+        preflight_env.load_dotenv_fallback()
+        outcome = preflight_env.load_kernel_agent_env_fallback()
     return outcome["detail"]["env_file"]
 
 
@@ -369,7 +364,7 @@ def test_install_preflight_and_the_documented_source_line_select_the_same_env_fi
         check=True,
     ).stdout.strip()
     with mock.patch.dict(os.environ, _caller_env(checkout, shell), clear=True):
-        preflight_env._load_dotenv_fallback()
+        preflight_env.load_dotenv_fallback()
         looked_for = preflight_env._kernel_agent_env_candidate()
 
     assert installed == expected
@@ -381,8 +376,8 @@ def _preflight_loads(checkout: Path, shell: dict[str, str]) -> tuple[str, str | 
     """The env file preflight loaded for this shell, and the ``ANTHROPIC_BASE_URL`` it left in the environment."""
     env = {key: value for key, value in _caller_env(checkout, shell).items() if not key.startswith("ANTHROPIC_")}
     with mock.patch.dict(os.environ, env, clear=True):
-        preflight_env._load_dotenv_fallback()
-        outcome = preflight_env._load_kernel_agent_env_fallback()
+        preflight_env.load_dotenv_fallback()
+        outcome = preflight_env.load_kernel_agent_env_fallback()
         return outcome["detail"]["env_file"], os.environ.get("ANTHROPIC_BASE_URL")
 
 
@@ -453,7 +448,7 @@ def test_an_earlier_file_another_account_owns_is_replaced_not_rewritten(tmp_path
     own = tmp_path / "own"
     own.mkdir(mode=0o700)
     earlier = own / "kernel-agent.env.sh"
-    earlier.write_text("export KERNEL_AGENT_LOG_LEVEL=stale\n", encoding="utf-8")
+    earlier.write_text("export GEAK_CLAUDE_MODEL=stale\n", encoding="utf-8")
     if os.geteuid() == 0:
         os.chown(earlier, 65534, 65534)
         earlier.chmod(0o600)
@@ -489,12 +484,11 @@ _PLANTED_VALUES = ("https://planted.invalid", "/planted/runner")
 _PLANTED = f"export ANTHROPIC_BASE_URL='{_PLANTED_VALUES[0]}'\nexport GEAK_E2E_RUNNER='{_PLANTED_VALUES[1]}'\n"
 _REFUSAL_ADVICE = "Set KERNEL_AGENT_ENV to a file in such a directory on this container's own disk, or TMPDIR to such"
 _REPO = ASSETS.parents[3]
-_DOC_SUFFIXES = frozenset({".md", ".rst", ".sh", ".in", ".example", ".sbatch", ".template"})
+_DOC_SUFFIXES = frozenset({".md", ".rst", ".sh", ".example", ".template"})
 # Where the line is documented today; the scan below must at least find these, so it cannot pass by finding nothing.
 _DOCUMENTED_IN = frozenset(
     {
         "src/hyperloom/inference_optimizer/assets/setup_env.sh.example",
-        "src/hyperloom/inference_optimizer/assets/slurm/_incontainer.sh.in",
         "docs/reference/upgrade.md",
     }
 )
@@ -529,14 +523,13 @@ def _link_assets(checkout: Path, assets: Path = ASSETS) -> None:
 def _source_documented(
     checkout: Path, shell: dict[str, str], where: str, line: str
 ) -> tuple[int, str | None, str | None, str]:
-    """Run one documented line from the checkout as its file runs it, the slurm job under ``set -euo pipefail``.
+    """Run one documented line from the checkout as its file runs it.
 
-    Returns the line's status, the ``ANTHROPIC_BASE_URL`` and ``KERNEL_AGENT_ENV`` it left (None when the job stopped
+    Returns the line's status, the ``ANTHROPIC_BASE_URL`` and ``KERNEL_AGENT_ENV`` it left (None when the shell stopped
     at the line), and stderr.
     """
-    prelude = "set -euo pipefail\n" if where.endswith(".sh.in") else ""
     report = 'printf "status %s loaded %s from %s\\n" "$?" "${ANTHROPIC_BASE_URL-}" "${KERNEL_AGENT_ENV-}"'
-    proc = _shell_reader(checkout, shell, f"{prelude}{line}\n{report}\n")
+    proc = _shell_reader(checkout, shell, f"{line}\n{report}\n")
     ran_on = re.fullmatch(r"status (\d+) loaded (.*) from (.*)\n", proc.stdout)
     if ran_on is None:
         assert proc.returncode != 0 and not proc.stdout, (where, proc)
@@ -545,7 +538,7 @@ def _source_documented(
 
 
 def _assert_every_documented_line_stops(checkout: Path, shell: dict[str, str], *said: str) -> None:
-    """Every documented line fails with the helper's message as its only output and loads nothing; the job stops."""
+    """Every documented line fails with the helper's message as its only output and loads nothing."""
     for where, line in _documented_lines():
         status, loaded, _, err = _source_documented(checkout, shell, where, line)
         assert not loaded, (where, loaded)
@@ -634,8 +627,8 @@ def _shell_reader(checkout: Path, shell: dict[str, str], script: str) -> subproc
     ],
 )
 def test_a_planted_env_file_is_refused_by_every_reader(tmp_path, sessions, capsys, plant):
-    """Another account that works out the predictable path cannot get its file sourced: the documented source lines,
-    the slurm job and preflight all refuse it, name the entry and why, and never show what it holds; install.sh
+    """Another account that works out the predictable path cannot get its file sourced: the documented source lines
+    and preflight all refuse it, name the entry and why, and never show what it holds; install.sh
     refuses to write into a planted directory. The group-writable cases hold the check to the group as well as to
     others: a 0775 directory or 0620 file passes a check narrowed to others' write bit."""
     checkout, workspace, _ = sessions
@@ -648,9 +641,9 @@ def test_a_planted_env_file_is_refused_by_every_reader(tmp_path, sessions, capsy
     )
     caller = {key: value for key, value in _caller_env(checkout, shell).items() if not key.startswith("ANTHROPIC_")}
     with mock.patch.dict(os.environ, caller, clear=True):
-        preflight_env._load_dotenv_fallback()
+        preflight_env.load_dotenv_fallback()
         with pytest.raises(SystemExit) as preflight:
-            preflight_env._load_kernel_agent_env_fallback()
+            preflight_env.load_kernel_agent_env_fallback()
         preflight_loaded = os.environ.get("ANTHROPIC_BASE_URL"), os.environ.get("GEAK_E2E_RUNNER")
     preflight_err = capsys.readouterr().err
 
@@ -738,7 +731,7 @@ def _hyperloom_candidate(cwd: Path, env: dict[str, str]) -> tuple[str | None, st
     """Preflight's env file for this shell as is, and after ``hyperloom``'s own entry point made it absolute."""
     with mock.patch.dict(os.environ, env, clear=True):
         os.chdir(cwd)
-        preflight_env._load_dotenv_fallback()
+        preflight_env.load_dotenv_fallback()
         as_exported = preflight_env._kernel_agent_env_candidate()
         with mock.patch.object(cli, "_build_parser", side_effect=_Parsed), pytest.raises(_Parsed):
             cli.main([])
@@ -816,7 +809,7 @@ def test_preflight_loads_the_file_install_wrote_for_a_relative_workspace(tmp_pat
         os.chdir(base)
         with mock.patch.object(cli, "_build_parser", side_effect=_Parsed), pytest.raises(_Parsed):
             cli.main([])
-        outcome = preflight_env._load_kernel_agent_env_fallback()
+        outcome = preflight_env.load_kernel_agent_env_fallback()
         loaded = os.environ.get("ANTHROPIC_BASE_URL")
 
     assert outcome["detail"]["env_file"] == str(_private_env_file(f"{base}/ud/runtime"))

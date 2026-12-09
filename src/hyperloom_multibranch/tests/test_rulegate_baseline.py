@@ -7,12 +7,14 @@ import pytest
 
 from hyperloom.common.gain_math import ACCURACY_METRICS
 from hyperloom.common.perf_metric import (
+    DECODE_SPEED_P50,
     GRADED_DURATION,
     GRADED_ERROR_RATE,
     GRADED_INTVTY,
     GRADED_INTVTY_P50,
     GRADED_OUTPUT,
     TOTAL_TOKEN_THROUGHPUT,
+    TPOT_P50_MS,
 )
 from hyperloom.contracts.measurement import AccuracyValue, Purpose, RoundValue, TestKind, TestRequest
 from hyperloom.contracts.recipe import RecipeDelta
@@ -41,7 +43,10 @@ AGENTX = {
     GRADED_DURATION: 600.0,
     GRADED_ERROR_RATE: 1.0,
     TOTAL_TOKEN_THROUGHPUT: 4000.0,
+    TPOT_P50_MS: 25.0,
 }
+#: What the gate reads from ``AGENTX``: the round metrics and the decode speed derived from their TPOT.
+AGENTX_READING = {**AGENTX, DECODE_SPEED_P50: 40.0}
 
 
 class _Session:
@@ -124,17 +129,16 @@ async def test_an_agentx_baseline_is_its_one_root_test(session):
 
     record = await write_agentx_baseline(session.gate, ROOT, root_test, AgentXObjective.P50_INTERACTIVITY)
 
-    assert (record.values, record.request_ids, record.dispersion_pct) == (AGENTX, ("b0",), {})
+    assert (record.values, record.request_ids, record.dispersion_pct) == (AGENTX_READING, ("b0",), {})
     assert record.threshold_pct == {GRADED_INTVTY_P50: 2.0}
-    assert (record.source, record.wall_seconds) == ("", None)
     assert await session.gate.baseline() == record
 
 
 @pytest.mark.parametrize(
     ("objective", "dropped"),
     [
-        *((AgentXObjective.P50_INTERACTIVITY, key) for key in AGENTX if key != GRADED_OUTPUT),
-        *((AgentXObjective.TOTAL_TOKEN_THROUGHPUT, key) for key in AGENTX if key != GRADED_OUTPUT),
+        *((AgentXObjective.P50_INTERACTIVITY, key) for key in AGENTX if key not in (GRADED_OUTPUT, TPOT_P50_MS)),
+        *((AgentXObjective.TOTAL_TOKEN_THROUGHPUT, key) for key in AGENTX if key not in (GRADED_OUTPUT, TPOT_P50_MS)),
     ],
 )
 async def test_an_agentx_root_test_without_what_every_comparison_reads_anchors_nothing(session, objective, dropped):
@@ -151,6 +155,22 @@ async def test_an_agentx_root_test_without_output_throughput_still_anchors_the_s
 
     record = await write_agentx_baseline(session.gate, ROOT, root_test, objective)
 
+    assert record.values == {**partial, DECODE_SPEED_P50: 40.0}
+
+
+async def test_a_p50_interactivity_root_test_without_a_tpot_has_no_decode_speed_and_anchors_nothing(session):
+    partial = {key: value for key, value in AGENTX.items() if key != TPOT_P50_MS}
+    root_test = await session.measured("b0", metrics=partial)
+    with pytest.raises(UnreadableResult, match=DECODE_SPEED_P50):
+        await write_agentx_baseline(session.gate, ROOT, root_test, AgentXObjective.P50_INTERACTIVITY)
+
+
+async def test_a_total_throughput_root_test_without_a_tpot_still_anchors_the_session(session):
+    partial = {key: value for key, value in AGENTX.items() if key != TPOT_P50_MS}
+    root_test = await session.measured("b0", metrics=partial)
+
+    record = await write_agentx_baseline(session.gate, ROOT, root_test, AgentXObjective.TOTAL_TOKEN_THROUGHPUT)
+
     assert record.values == partial
 
 
@@ -163,11 +183,8 @@ async def test_a_total_throughput_agentx_baseline_sets_its_bar_on_total_token_th
     assert record.values[TOTAL_TOKEN_THROUGHPUT] == 5000.0
 
 
-def test_a_baseline_written_before_it_named_a_source_reads_back_with_none():
-    """An older record: no source or wall time, and the short-prompt floor the gate no longer writes."""
-
+def test_a_baseline_written_with_the_short_prompt_floor_reads_back_without_it():
     stored = codec.encode(BaselineRecord(ROOT, AGENTX, {}, {GRADED_INTVTY_P50: 1.0}, ("b0",)))
-    del stored["source"], stored["wall_seconds"]
     stored["short_prompt_floor"] = 3
 
     decoded = codec.decode(BaselineRecord, stored)

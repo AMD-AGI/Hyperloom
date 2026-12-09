@@ -5,16 +5,9 @@
 # Local Mode bootstrap for a fresh Hyperloom checkout.
 #
 # Scope: write local-setup.env.sh, the env file every later step sources
-# (REPO_ROOT / USER_DATA_PATH / HYPERLOOM_RUNTIME_DIR / HYPERLOOM_DEPS_ROOT /
-# HYPERLOOM_CACHE_DIR). Open-source deps (the InferenceSuite tools / TraceLens /
-# GEAK) are owned by install.sh.
-#
-# It used to also clone the private KernelForge repo and export $FORGE_PATH,
-# because the forge kernel backend lived in that separate checkout. forge now
-# ships inside this distribution as the `kernelforge` package, so there is
-# nothing to clone and nothing left to point at: no code reads $FORGE_PATH any
-# more, and it is not on env_safety's forwarding allowlist either. The dev
-# override that replaced it is $KERNELFORGE_PROJECT_ROOT.
+# (REPO_ROOT / USER_DATA_PATH / HYPERLOOM_RUNTIME_DIR / HYPERLOOM_CACHE_DIR). Open-source deps (the InferenceSuite tools /
+# GEAK) are owned by install.sh. forge ships inside this distribution as the
+# `kernelforge` package, so there is nothing to clone for it.
 
 set -euo pipefail
 
@@ -23,37 +16,16 @@ CHECK_ONLY=0
 PRINT_NEXT_STEPS=1
 
 _script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="${REPO_ROOT:-$(cd "${_script_dir}/../../../.." && pwd)}"
-# Capture whether USER_DATA_PATH was provided BEFORE applying the default so we
-# can warn loudly on the silent fallback. ${VAR:+1} is empty when VAR is unset
-# or empty, which is exactly the case the :- default below would absorb.
-_user_data_was_set="${USER_DATA_PATH:+1}"
-# Container images ship a writable /workspace; a bare-metal host off root has
-# neither it nor permission to create it, so the mkdir below would abort.
-_default_workspace_root() {
-  # The nearest existing ancestor decides: -w is false for a path that does not
-  # exist yet, which would divert root off a /workspace it can still create.
-  _ws_probe=/workspace
-  while [ ! -e "$_ws_probe" ] && [ "$_ws_probe" != / ]; do _ws_probe=$(dirname "$_ws_probe"); done
-  if [ -w "$_ws_probe" ]; then printf '%s' /workspace/hyperloom; else printf '%s' "$(pwd -P)/session"; fi
-}
-USER_DATA_PATH="${USER_DATA_PATH:-$(_default_workspace_root)}"
-if [ -z "${_user_data_was_set}" ]; then
-  echo "[install WARN] USER_DATA_PATH not set; defaulting to ${USER_DATA_PATH}. Set USER_DATA_PATH to persist artifacts under your data root." >&2
-fi
-HYPERLOOM_RUNTIME_DIR="${HYPERLOOM_RUNTIME_DIR:-${USER_DATA_PATH}/runtime}"
-# Pod-local base for dependency checkouts. Keep it decoupled from
-# USER_DATA_PATH so shared (WekaFS) workspaces never collocate pod checkouts.
-HYPERLOOM_DEPS_ROOT="${HYPERLOOM_DEPS_ROOT:-${HYPERLOOM_CACHE_DIR:-${REPO_ROOT}/.cache}}"
-_open_source_root="${HYPERLOOM_DEPS_ROOT}"
-LOCAL_SETUP_ENV="${LOCAL_SETUP_ENV:-${HYPERLOOM_RUNTIME_DIR}/local-setup.env.sh}"
+# shellcheck source=runtime_env.sh
+. "${_script_dir}/runtime_env.sh"
+REPO_ROOT="$(runtime_env_repo_root)"
 
 usage() {
   cat <<'EOF'
 Usage: src/hyperloom/inference_optimizer/assets/local_setup.sh [options]
 
 Writes the local env file every later step sources. Open-source deps
-(the InferenceSuite tools / TraceLens / GEAK) are installed by install.sh, not here; the
+(the InferenceSuite tools / GEAK) are installed by install.sh, not here; the
 forge kernel backend ships in this distribution and needs no checkout.
 
 Options:
@@ -66,7 +38,7 @@ Options:
   -h, --help            Show this help
 
 Advanced env overrides:
-  REPO_ROOT, USER_DATA_PATH, HYPERLOOM_DEPS_ROOT, LOCAL_SETUP_ENV
+  REPO_ROOT, USER_DATA_PATH, HYPERLOOM_CACHE_DIR, LOCAL_SETUP_ENV
 EOF
 }
 
@@ -77,15 +49,13 @@ while [ "$#" -gt 0 ]; do
     --deps-root)
       [ "$#" -ge 2 ] || { echo "[local-setup] ERROR: --deps-root requires PATH" >&2; exit 2; }
       shift
-      HYPERLOOM_DEPS_ROOT="${1:-}"
+      HYPERLOOM_CACHE_DIR="${1:-}"
       ;;
     --user-data-path|--session-dir)
       [ "$#" -ge 2 ] || { echo "[local-setup] ERROR: $1 requires PATH" >&2; exit 2; }
       shift
       USER_DATA_PATH="${1:-}"
-      HYPERLOOM_RUNTIME_DIR="${USER_DATA_PATH}/runtime"
       # Deps root stays pod-local and does NOT follow --session-dir.
-      LOCAL_SETUP_ENV="${HYPERLOOM_RUNTIME_DIR}/local-setup.env.sh"
       ;;
     --no-next-steps) PRINT_NEXT_STEPS=0 ;;
     -h|--help) usage; exit 0 ;;
@@ -94,11 +64,14 @@ while [ "$#" -gt 0 ]; do
   shift
 done
 
-# Re-sync after arg parsing: --deps-root may have changed HYPERLOOM_DEPS_ROOT.
-_open_source_root="${HYPERLOOM_DEPS_ROOT}"
-# Export the canonical open-source-root key so same-shell install.sh / optimize
-# invocations resolve the same default open-source dependency paths.
-export HYPERLOOM_CACHE_DIR="${_open_source_root}"
+runtime_env_default_user_data_path || exit 1
+HYPERLOOM_RUNTIME_DIR="${HYPERLOOM_RUNTIME_DIR:-${USER_DATA_PATH}/runtime}"
+LOCAL_SETUP_ENV="${LOCAL_SETUP_ENV:-${HYPERLOOM_RUNTIME_DIR}/local-setup.env.sh}"
+# Pod-local base for dependency checkouts. Keep it decoupled from
+# USER_DATA_PATH so shared (WekaFS) workspaces never collocate pod checkouts.
+# Exported so same-shell install.sh / optimize invocations resolve the same checkouts.
+HYPERLOOM_CACHE_DIR="$(runtime_env_deps_root)"
+export HYPERLOOM_CACHE_DIR
 
 log() { echo "[local-setup] $*"; }
 warn() { echo "[local-setup WARN] $*" >&2; }
@@ -125,13 +98,7 @@ write_local_env() {
     write_export REPO_ROOT "$REPO_ROOT"
     write_export USER_DATA_PATH "$USER_DATA_PATH"
     write_export HYPERLOOM_RUNTIME_DIR "$HYPERLOOM_RUNTIME_DIR"
-    write_export HYPERLOOM_DEPS_ROOT "$HYPERLOOM_DEPS_ROOT"
-    # Also export the canonical open-source-root key so install.sh /
-    # hyperloom.inference_optimizer.session.paths / the handler / the tool resolve the SAME
-    # default open-source dep paths when this env file is sourced. Without it, a
-    # --deps-root / HYPERLOOM_DEPS_ROOT override would leave those consumers on
-    # the $REPO_ROOT/.cache default and mis-classify managed vs override (#722).
-    write_export HYPERLOOM_CACHE_DIR "$_open_source_root"
+    write_export HYPERLOOM_CACHE_DIR "$HYPERLOOM_CACHE_DIR"
   } > "$LOCAL_SETUP_ENV"
   chmod 600 "$LOCAL_SETUP_ENV"
   log "wrote ${LOCAL_SETUP_ENV}"
@@ -177,10 +144,10 @@ EOF
 main() {
   log "REPO_ROOT=${REPO_ROOT}"
   log "USER_DATA_PATH=${USER_DATA_PATH}"
-  log "HYPERLOOM_DEPS_ROOT=${HYPERLOOM_DEPS_ROOT}"
+  log "HYPERLOOM_CACHE_DIR=${HYPERLOOM_CACHE_DIR}"
 
   if [ "$DRY_RUN" -eq 0 ] && [ "$CHECK_ONLY" -eq 0 ]; then
-    mkdir -p "$HYPERLOOM_DEPS_ROOT" "$HYPERLOOM_RUNTIME_DIR"
+    mkdir -p "$HYPERLOOM_CACHE_DIR" "$HYPERLOOM_RUNTIME_DIR"
   fi
 
   write_local_env

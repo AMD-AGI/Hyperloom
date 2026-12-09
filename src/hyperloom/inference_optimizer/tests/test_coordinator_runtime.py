@@ -16,7 +16,6 @@ from typing import Any
 import pytest
 
 
-from hyperloom.orchestrator.actions.executors.serving import _multi_node_restart_settings
 from hyperloom.orchestrator.actions.executors import report_executor
 from hyperloom.orchestrator.roles import Backend, ClaudeBackend
 from hyperloom.orchestrator.tests.mock_backend import MockBackend, MockTurn, ScriptedPlan
@@ -41,7 +40,6 @@ from hyperloom.orchestrator.bus.resource_lock import (
     SqliteLeaseBackend,
 )
 from hyperloom.orchestrator.loop.dispatcher import DispatcherCollaborator
-from hyperloom.inference_optimizer.session.session_paths import target_baseline_json
 from hyperloom.orchestrator.bus.storage.connection import SqliteConnection
 from ._dispatch_helpers import pump_until_settled
 from .conftest import call_emit_intent, make_coordinator
@@ -241,8 +239,6 @@ async def test_stop_signals_follow_the_normal_terminal_path(session_dir, stop_si
             close_calls,
             finalize_calls,
         ) == ("signal", True, 1, 1)
-        state = json.loads((session_dir / "state.json").read_text(encoding="utf-8"))
-        assert not state.get("leg_ended_ts")
     finally:
         await c.stop()
 
@@ -615,11 +611,9 @@ async def _loop_failure_observations(c: Coordinator) -> list[str]:
 
 
 @pytest.mark.asyncio
-async def test_a_failed_backend_call_is_on_the_trajectory_and_not_in_the_agents_inbox(session_dir, monkeypatch):
-    """The loop's own failure is not news for the agent whose call failed: nothing is written to its inbox, the
-    turn is asked again because it never settled, and the error text is on the call's trajectory row."""
-    from hyperloom.inference_optimizer.trace import trajectory_trace as tt
-
+async def test_a_failed_backend_call_is_not_in_the_agents_inbox(session_dir, monkeypatch):
+    """The loop's own failure is not news for the agent whose call failed: nothing is written to its inbox, and the
+    turn is asked again because it never settled."""
     monkeypatch.setattr("hyperloom.orchestrator.loop.coordinator._BACKEND_RETRY_BASE_SEC", 0)
     failing = _AlwaysFailingBackend("orchestration")
     c = Coordinator(session_dir, backends={"orchestration": failing})
@@ -631,13 +625,6 @@ async def test_a_failed_backend_call_is_on_the_trajectory_and_not_in_the_agents_
         assert c._backend_error_streak == 6
         assert await _loop_failure_observations(c) == []
         assert not await c.bus.has_actionable_inbox("orchestration", after_seq=0)
-        calls = [
-            row
-            for row in tt.load_events(session_dir)
-            if row["event_type"] == tt.EVENT_LLM_CALL and row["status"] == tt.STATUS_FAILED
-        ]
-        assert [row["attributes"]["error_type"] for row in calls] == ["BackendError"] * 6
-        assert calls[0]["attributes"]["error_message"] == "simulated orchestration subprocess crash #1"
     finally:
         await c.stop()
 
@@ -1553,8 +1540,7 @@ def _eval_failed_result() -> dict:
 
 
 @pytest.mark.asyncio
-async def test_handle_unpromotable_baseline_eval_pending_suppresses_stop_single_node(session_dir, monkeypatch):
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_NODES", raising=False)
+async def test_handle_unpromotable_baseline_eval_pending_suppresses_stop_single_node(session_dir):
     c = Coordinator(session_dir, backends=_silent_backends())
     _mute_action_scoring(c)
     try:
@@ -1573,22 +1559,7 @@ async def test_handle_unpromotable_baseline_eval_pending_suppresses_stop_single_
 
 
 @pytest.mark.asyncio
-async def test_handle_unpromotable_baseline_eval_pending_multi_node_still_stops(session_dir, monkeypatch):
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_NODES", "2")
-    c = Coordinator(session_dir, backends=_silent_backends())
-    _mute_action_scoring(c)
-    try:
-        c.shared_state.enablement_mode = "eval"
-        for i in range(3):
-            await c.writeback.handle_unpromotable_result(_mk_task("baseline", f"t-mn-{i}"), _eval_failed_result())
-        assert c.shared_state.stop_reason == "baseline_failed"
-    finally:
-        await c.stop()
-
-
-@pytest.mark.asyncio
-async def test_handle_unpromotable_baseline_eval_fails_fast_without_eval_lane(session_dir, monkeypatch):
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_NODES", raising=False)
+async def test_handle_unpromotable_baseline_eval_fails_fast_without_eval_lane(session_dir):
     c = Coordinator(session_dir, backends=_silent_backends())
     _mute_action_scoring(c)
     try:
@@ -1601,8 +1572,7 @@ async def test_handle_unpromotable_baseline_eval_fails_fast_without_eval_lane(se
 
 
 @pytest.mark.asyncio
-async def test_handle_unpromotable_baseline_fails_fast_when_enablement_off(session_dir, monkeypatch):
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_NODES", raising=False)
+async def test_handle_unpromotable_baseline_fails_fast_when_enablement_off(session_dir):
     c = Coordinator(session_dir, backends=_silent_backends())
     _mute_action_scoring(c)
     try:
@@ -1667,8 +1637,7 @@ async def test_promote_baseline_unrelated_baseline_does_not_consume_pending(sess
 
 
 @pytest.mark.asyncio
-async def test_persist_eval_failure_clears_pending(session_dir, monkeypatch):
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_NODES", raising=False)
+async def test_persist_eval_failure_clears_pending(session_dir):
     c = Coordinator(session_dir, backends=_silent_backends())
     _mute_action_scoring(c)
     try:
@@ -1696,9 +1665,8 @@ def _eval_unavailable_result() -> dict:
 
 
 @pytest.mark.asyncio
-async def test_eval_less_baseline_does_not_downgrade_measured_trigger(session_dir, monkeypatch):
+async def test_eval_less_baseline_does_not_downgrade_measured_trigger(session_dir):
     """An eval-less re-baseline must not overwrite a measured enablement trigger."""
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_NODES", raising=False)
     c = Coordinator(session_dir, backends=_silent_backends())
     _mute_action_scoring(c)
     try:
@@ -1723,9 +1691,8 @@ async def test_eval_less_baseline_does_not_downgrade_measured_trigger(session_di
 
 
 @pytest.mark.asyncio
-async def test_measured_trigger_overwrites_earlier_unavailable(session_dir, monkeypatch):
+async def test_measured_trigger_overwrites_earlier_unavailable(session_dir):
     """The guard is one-way: a real measurement still replaces an empty trigger."""
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_NODES", raising=False)
     c = Coordinator(session_dir, backends=_silent_backends())
     _mute_action_scoring(c)
     try:
@@ -1749,9 +1716,8 @@ async def test_measured_trigger_overwrites_earlier_unavailable(session_dir, monk
 
 
 @pytest.mark.asyncio
-async def test_revalidation_boot_failure_clears_pending_and_rearmes(session_dir, monkeypatch):
+async def test_revalidation_boot_failure_clears_pending_and_rearmes(session_dir):
     """Any revalidation failure (including plain boot failures) clears pending and charges the ledger."""
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_NODES", raising=False)
     c = Coordinator(session_dir, backends=_silent_backends())
     _mute_action_scoring(c)
     try:
@@ -1771,9 +1737,8 @@ async def test_revalidation_boot_failure_clears_pending_and_rearmes(session_dir,
 
 
 @pytest.mark.asyncio
-async def test_a_reaped_revalidation_leaves_the_window_open_for_a_resume(session_dir, monkeypatch):
+async def test_a_reaped_revalidation_leaves_the_window_open_for_a_resume(session_dir):
     """Nothing else reopens the window, so the stop must not close it."""
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_NODES", raising=False)
     c = Coordinator(session_dir, backends=_silent_backends())
     _mute_action_scoring(c)
     try:
@@ -1808,9 +1773,8 @@ async def _cancelled_revalidation_row(c: Coordinator, *, gen: int) -> Task:
 
 
 @pytest.mark.asyncio
-async def test_a_revalidation_the_budget_cannot_fit_is_not_enqueued(session_dir, monkeypatch):
+async def test_a_revalidation_the_budget_cannot_fit_is_not_enqueued(session_dir):
     """Opening a row the dispatcher would cancel on sight is what wedges the window."""
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_NODES", raising=False)
     c = Coordinator(session_dir, backends=_silent_backends())
     try:
         st = c.shared_state
@@ -1832,9 +1796,8 @@ async def test_a_revalidation_the_budget_cannot_fit_is_not_enqueued(session_dir,
 
 
 @pytest.mark.asyncio
-async def test_a_revalidation_key_spent_on_a_cancelled_row_opens_the_next_one(session_dir, monkeypatch):
+async def test_a_revalidation_key_spent_on_a_cancelled_row_opens_the_next_one(session_dir):
     """A terminal row is a spent generation, not an enqueue."""
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_NODES", raising=False)
     c = Coordinator(session_dir, backends=_silent_backends())
     try:
         st = c.shared_state
@@ -1852,9 +1815,8 @@ async def test_a_revalidation_key_spent_on_a_cancelled_row_opens_the_next_one(se
 
 
 @pytest.mark.asyncio
-async def test_resume_still_closes_a_revalidation_window_that_had_its_chance(session_dir, monkeypatch):
+async def test_resume_still_closes_a_revalidation_window_that_had_its_chance(session_dir):
     """A row that is terminal for any other reason is evidence, and still charged."""
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_NODES", raising=False)
     c = Coordinator(session_dir, backends=_silent_backends())
     try:
         st = c.shared_state
@@ -2205,26 +2167,7 @@ async def test_handle_unpromotable_baseline_records_fingerprint(session_dir):
         await c.stop()
 
 
-def test_default_health_timeout_is_900s_not_1800s():
-    assert _multi_node_restart_settings.DEFAULT_HEALTH_TIMEOUT_S == 900
-
-
 # Coordinator silent-tick early-closing.
-def _write_marker_target_baseline(session_dir: Path) -> None:
-    path = target_baseline_json(session_dir)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(
-            {
-                "status": "no_target",
-                "reason": "no_target_gpu_configured",
-                "row_count": 0,
-            }
-        ),
-        encoding="utf-8",
-    )
-
-
 @pytest.mark.asyncio
 async def test_idle_run_reaches_max_ticks_without_closing(session_dir):
     """An idle run keeps ticking until max_ticks rather than self-closing on silence."""
@@ -2416,7 +2359,6 @@ async def _async_return(value: Any) -> Any:
 @pytest.mark.asyncio
 async def test_report_success_does_not_stop_run(session_dir):
     """A successful mid-run ``report`` task no longer sets ``stop_reason``; the run continues."""
-    _write_marker_target_baseline(session_dir)
     c = Coordinator(session_dir, backends=_silent_backends())
     c.sub.register_executor("report", report_executor)
     c.shared_state.baseline_tput = 100.0
@@ -2439,7 +2381,6 @@ async def test_report_success_does_not_stop_run(session_dir):
 
 @pytest.mark.asyncio
 async def test_report_success_does_not_overwrite_prior_stop_reason(session_dir):
-    _write_marker_target_baseline(session_dir)
     c = Coordinator(session_dir, backends=_silent_backends())
     c.sub.register_executor("report", report_executor)
     c.shared_state.baseline_tput = 100.0
@@ -2514,7 +2455,6 @@ async def test_a_queued_task_whose_kind_has_no_executor_fails_on_dispatch(sessio
 @pytest.mark.asyncio
 async def test_target_reached_routes_through_cycle_end_then_close(session_dir):
     """A met objective goes to CYCLE_END first, then closes on the target."""
-    _write_marker_target_baseline(session_dir)
     c = make_coordinator(session_dir)
     c.dispatcher.poll_sec = 0.01
     c.sub.register_executor("report", report_executor)
@@ -2530,32 +2470,7 @@ async def test_target_reached_routes_through_cycle_end_then_close(session_dir):
         assert c.shared_state.crash_count == 0
         assert ("CLOSE", "target_reached") in hops
         assert c.shared_state.close_sequence_done is True
-    finally:
-        await c.stop()
-
-
-@pytest.mark.asyncio
-async def test_target_reached_close_still_runs_the_post_opt_roofline(session_dir):
-    """A met target must not be treated as a wall-clock rescue."""
-    _write_marker_target_baseline(session_dir)
-    c = make_coordinator(session_dir)
-    c.dispatcher.poll_sec = 0.01
-    c.sub.register_executor("report", report_executor)
-    c.shared_state.baseline_tput = 100.0
-    c.shared_state.cumulative_gain_validated = 50.0
-    c.shared_state.optimization_stack = [{"action": "integrate", "kernel_id": "k1", "tput": 150.0}]
-    c.shared_state.save(session_dir)
-
-    ran: list[str] = []
-
-    async def _record_roofline() -> None:
-        ran.append(str(c.shared_state.closing_phase))
-
-    c.phase_close._maybe_run_close_post_opt_roofline = _record_roofline  # type: ignore[method-assign]
-    try:
-        reason = await c.run(objective=TargetGainObjective(target_gain_pct=10.0), options=RunOptions(max_ticks=6))
-        assert reason == "target_reached"
-        assert ran == ["False"], f"post-opt roofline saw closing_phase={ran}"
-        assert c.shared_state.crash_count == 0
+        # A met target is not a wall-clock rescue: CLOSE still revalidates the stack.
+        assert c.shared_state.closing_phase is False
     finally:
         await c.stop()

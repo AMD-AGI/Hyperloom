@@ -20,12 +20,11 @@ from typing import Any, Awaitable
 from urllib.parse import urlsplit
 
 from hyperloom.common.agent_cli import resolve_claude_executable
-from hyperloom_common.llm.llm_config import claude_sdk_env_options
-from hyperloom_common.llm.reasoning_effort import REASONING_EFFORT_RANK
+from hyperloom_common.llm.llm_config import claude_sdk_env_options, resolve_anthropic_base_url
+from hyperloom_common.llm.reasoning_effort import resolve_reasoning_effort
 from hyperloom.inference_optimizer.protocol.intent import Intent
 from ..prompts.transport import TRANSPORT_TOOLS
 from hyperloom.inference_optimizer.trace.llm_trace import new_call_id
-from hyperloom.inference_optimizer.trace.trajectory_trace import current_context
 from hyperloom_common.coerce import to_int
 from .base import (
     BackendError,
@@ -35,7 +34,6 @@ from .base import (
     parse_call_timeout_env,
     retry_with_backoff,
 )
-from .claude_requests import ClaudeRequestTracker
 from .mcp_context_tools import (
     CONTEXT_TOOL_NAMES,
     CONTEXT_TOOL_QUALIFIED_NAMES,
@@ -99,7 +97,7 @@ Tool input shape — these two keys only, nothing beside them:
   top-level tool input keys and never as a tool of their own.
 
 Keep payload bodies focused on NEW information. Do not restate context already
-in SharedState, your inbox, or analysis.md — reference it and summarize only
+in SharedState, your inbox, or the trace digest (digest.md) — reference it and summarize only
 what changed. Match length to substance.
 ==== END OUTPUT FORMAT ====
 """.strip()
@@ -254,12 +252,6 @@ class _StreamedTurn:
             self.usages.append(dict(usage))
 
 
-# Env-driven reasoning effort / extended thinking.
-_EFFORT_ENV: str = "INFERENCE_OPTIMIZER_CLAUDE_EFFORT"
-_EFFORT_ENV_ORCH: str = "INFERENCE_OPTIMIZER_CLAUDE_ORCHESTRATION_EFFORT"
-_THINKING_ENV: str = "INFERENCE_OPTIMIZER_CLAUDE_THINKING"
-
-
 #: What this backend calls on the SDK: the turn, its options, and the two halves of an in-process MCP server.
 _SDK_NAMES: tuple[str, ...] = ("query", "ClaudeAgentOptions", "tool", "create_sdk_mcp_server")
 
@@ -355,7 +347,6 @@ class ClaudeBackend:
                 full_prompt,
                 turn_kwargs,
                 idle_timeout_s=idle_timeout_s,
-                attempt=attempt_state["n"],
                 turn_stop=turn_stop,
             )
 
@@ -408,8 +399,8 @@ class ClaudeBackend:
             metadata={
                 "model": self.model,
                 # Pairs this turn's token row with its conversation row; both halves are written from this one
-                # metadata dict. A caller that opened an ``llm.call`` trajectory span owns the id.
-                "call_id": current_context().call_id or new_call_id(),
+                # metadata dict.
+                "call_id": new_call_id(),
                 # Why the model stopped ("end_turn" / "max_tokens" / ...).
                 "stop_reason": collected.stop_reason,
                 "cache_creation_input_tokens": cache_creation,
@@ -454,13 +445,9 @@ class ClaudeBackend:
             "allowed_tools": list(self._palette_kwargs.get("allowed_tools", [])),
         }
 
-    def _gateway_endpoint_identifier(self) -> str | None:
-        raw = (os.environ.get("ANTHROPIC_BASE_URL") or os.environ.get("OPENAI_BASE_URL") or "").strip()
-        if not raw:
-            return None
-        parts = urlsplit(raw)
+    def _gateway_endpoint_identifier(self) -> str:
         # hostname, not netloc: netloc carries any ``user:secret@`` userinfo.
-        return parts.hostname or "configured"
+        return urlsplit(resolve_anthropic_base_url()).hostname or "configured"
 
     def _option_kwargs(
         self,
@@ -496,7 +483,8 @@ class ClaudeBackend:
         turn_marker: str | None,
     ) -> dict[str, Any]:
         """The SDK options every turn carries, whatever it is allowed to do: model, CLI, prompt, environment, effort."""
-        # Stream events are what time each model request inside the call (see ``claude_requests``).
+        # Without partial messages the CLI emits a content block only once it is complete, so one long block
+        # would trip the per-message idle timeout; its stream events arrive throughout the reply.
         kwargs: dict[str, Any] = {"max_turns": self.max_turns_default, "include_partial_messages": True}
         if self.model:
             kwargs["model"] = self.model
@@ -551,18 +539,10 @@ class ClaudeBackend:
             )
         )
 
-    def _resolve_effort(self) -> str:
-        """Reasoning-effort tier: the orchestration override, else the shared override, else ``medium``."""
-        return (os.environ.get(_EFFORT_ENV_ORCH) or os.environ.get(_EFFORT_ENV) or "medium").strip().lower()
-
     def _apply_effort_options(self, kwargs: dict[str, Any]) -> None:
-        """Add env-driven reasoning effort + adaptive thinking to the options."""
-        effort = self._resolve_effort()
-        if effort in REASONING_EFFORT_RANK:
-            kwargs["effort"] = effort
-        thinking = (os.environ.get(_THINKING_ENV) or "adaptive").strip().lower()
-        if thinking and thinking != "off":
-            kwargs["thinking"] = {"type": thinking}
+        """Add the ``HYPERLOOM_REASONING_EFFORT`` effort (``medium`` when unset) + adaptive thinking."""
+        kwargs["effort"] = resolve_reasoning_effort(default="medium")
+        kwargs["thinking"] = {"type": "adaptive"}
 
     def _instantiate_options(self, kwargs: dict[str, Any]) -> Any:
         """Build the SDK options."""
@@ -652,15 +632,9 @@ class ClaudeBackend:
         turn_kwargs: dict[str, Any],
         *,
         idle_timeout_s: float,
-        attempt: int,
         turn_stop: _TurnStop,
     ) -> _StreamedTurn:
-        """Stream the SDK's messages for one attempt and collect what they carry.
-
-        Each model request of the attempt, finished or cut off, lands on the trajectory ledger as an ``llm.request``
-        row.
-        """
-        requests = ClaudeRequestTracker()
+        """Stream the SDK's messages for one attempt and collect what they carry."""
         collected = _StreamedTurn()
         stream = self._sdk.query(prompt=prompt, options=self._build_options(turn_kwargs, collected.intents))
         try:
@@ -674,7 +648,6 @@ class ClaudeBackend:
                     break
                 # A stop whose cancellation was lost in the wait above (see ``_TurnStop``) is raised here.
                 turn_stop.raise_if_requested()
-                requests.observe(message)
                 self._record_cli_status(message)
                 self._collect_text(message, collected)
                 collected.absorb(message)
@@ -683,7 +656,6 @@ class ClaudeBackend:
                 raise
             self._record_sdk_boundary_error(exc, collected)
         finally:
-            requests.record_trajectory(attempt=attempt, fallback_model=self.model)
             await self._close_stream(stream)
         return collected
 

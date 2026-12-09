@@ -15,10 +15,10 @@ no test, FINAL's included, could run. A toolbox that does not know its cards nev
 
 A large gain is read off the merge reports alone, against the bar each merge was judged by, so it follows the bar of
 whatever metric the gate judges. A merged foundation fix moves the head whatever its gain: it changes what every
-branch builds on. Nothing here scores the frontier, which logs a round every time it is read.
+branch builds on. Nothing here scores the frontier.
 
 After the integration head moved, :class:`IntegrationProfiler` profiles it, one profile at a time, in a task of its own:
-a PROFILE test of the head, then a TraceLens analysis of that test's trace, whose op shares the bottleneck is read from.
+a PROFILE test of the head, then a digest of that test's trace, whose op shares the bottleneck is read from.
 PRELUDE has it profile the root the same way, and waits for it. An AgentX root's analysis is submitted only once the
 baseline measurement has ended: its point names no prompt and output length, so the analysis weights its prefill and
 decode windows by the lengths the baseline measured (``toolbox/analysis.py``), and an analysis submitted before the rule
@@ -80,7 +80,7 @@ PROFILE_NOT_ANALYSED = "integration head profiled, its trace not analysed"
 #: The PROFILE test ran, and its trace holds nothing any analysis can read: a property of the profiled configuration,
 #: which every later head inherits, so no head is profiled again in this session.
 TRACE_UNUSABLE = "integration head profiled, its trace holds nothing to analyse"
-#: The TraceLens analysis's error classes for such a trace (``toolbox.tools.tracelens_report``): no GPU kernel in it, or
+#: The trace digest's error classes for such a trace (``toolbox.tools.trace``): no GPU kernel in it, or
 #: nothing but CUDA-graph capture sidecars.
 UNUSABLE_TRACE_CLASSES = frozenset({"trace_without_gpu_kernels", "trace_without_serving_steps"})
 PROFILE_EXISTS = "integration head already profiled"
@@ -221,7 +221,7 @@ class IntegrationProfiler:
     for PRELUDE.
 
     The profile is a PROFILE test of the head through ``tests``, at the default priority of its purpose, then a
-    TraceLens analysis of that test, whose op shares the ``records`` hold once the analysis has ended. Its bottleneck is
+    digest of that test's trace, whose op shares the ``records`` hold once the analysis has ended. Its bottleneck is
     compared with the shares of the previous profile, or else with those of the head the move started from. Once a
     profile shows the backend cannot profile, no profile starts again. A head the toolbox refuses to profile, because a
     profile of its recipe exists, waits for that profile and takes its recipe's shares, analysing it when none exist.
@@ -362,13 +362,13 @@ class IntegrationProfiler:
     async def _analyse(
         self, request_id: str, before: OpShares | None, detail: dict[str, object], reason: str
     ) -> ProfileOutcome:
-        """The outcome ``reason`` of a TraceLens analysis of the PROFILE ``request_id``, which ended successfully, with
+        """The outcome ``reason`` of a trace digest of the PROFILE ``request_id``, which ended successfully, with
         the shares it left; ``detail`` holds the decision's facts so far."""
 
         from hyperloom_multibranch.toolbox.tools.base import JobStatus
-        from hyperloom_multibranch.toolbox.tools.roofline import TRACELENS_TOOL
+        from hyperloom_multibranch.toolbox.tools.trace import TRACE_TOOL
 
-        job = await self._toolbox.submit_analysis(INTEGRATION_BRANCH, TRACELENS_TOOL, {}, request_id)
+        job = await self._toolbox.submit_analysis(INTEGRATION_BRANCH, TRACE_TOOL, {}, request_id)
         while self._toolbox.tool_status(job) is JobStatus.RUNNING:
             await self._clock.sleep(ANALYSIS_POLL_SECONDS)
         # A job's status turns final just before its result is pushed to the blackboard, so the shares are read a poll

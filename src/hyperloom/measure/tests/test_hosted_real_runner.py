@@ -23,7 +23,7 @@ from hyperloom.measure import hosted
 from hyperloom.measure.failures import FRAMEWORK_VERSION_MISMATCH, OUTPUT_TOO_LARGE
 from hyperloom.measure.hosted_log import STATE_FINISHED
 from hyperloom.measure.hosted_logs import PREFIX
-from hyperloom.measure.local_templates import image_env
+from hyperloom.measure.local_templates import launch_env
 from hyperloom.measure.runner.cache_layout import CACHE_ENV
 from hyperloom.measure.runner.tools import INFERENCEX_STORE, TOOL_CHECKOUTS_DIR
 from hyperloom.measure.tests.bundle_factory import STAGING, base_launch, stage_into
@@ -113,7 +113,7 @@ def _rigs(tmp_path: Path, command: tuple[str, ...]):
             gpus=1,
             sealed=True,
             signing=True,
-            envs={**image_env(), "INFERENCEX_REPO": str(repo), CACHE_ENV: str(runner_cache), **(envs or {})},
+            envs={**launch_env(), "INFERENCEX_REPO": str(repo), CACHE_ENV: str(runner_cache), **(envs or {})},
         )
         r = make_rig(
             tmp_path,
@@ -235,20 +235,20 @@ def test_a_sheet_the_real_runner_refuses_is_a_refused_sheet_not_a_failed_candida
     r = request.getfixturevalue(fixture)()
     built = hosted.build_spec
 
-    def serving_nothing(*args: Any, **kwargs: Any) -> MeasurementSpec:
-        """The sheet the backend writes names a framework that serves nothing, which only the runner refuses."""
+    def unknown_framework(*args: Any, **kwargs: Any) -> MeasurementSpec:
+        """The sheet the backend writes names a framework inference_suite does not run, which only the runner refuses."""
         document = built(*args, **kwargs).to_document()
-        text = document["config"][0]["yaml"].replace("framework: sglang", "framework: custom")
-        assert "framework: custom" in text
+        text = document["config"][0]["yaml"].replace("framework: sglang", "framework: nonesuch")
+        assert "framework: nonesuch" in text
         document["config"] = [{"yaml": text, "sha256": hashlib.sha256(text.encode()).hexdigest()}]
         return MeasurementSpec.from_document(document)
 
-    monkeypatch.setattr(hosted, "build_spec", serving_nothing)
+    monkeypatch.setattr(hosted, "build_spec", unknown_framework)
     call = _call(tmp_path, point=_point(tmp_path), timeout_sec=120)
     outcome = r.backend.run_test(call)
     assert outcome.returncode == HOSTED_SPEC_REJECTED_RC
     assert outcome.failure_class is None
-    assert "spec_rejected" in outcome.stderr and "serves nothing" in outcome.stderr
+    assert "spec_rejected" in outcome.stderr and "is no framework" in outcome.stderr
     assert r.provider.find({}, role="measurement") == [], "the sandbox is closed after the refusal"
 
 

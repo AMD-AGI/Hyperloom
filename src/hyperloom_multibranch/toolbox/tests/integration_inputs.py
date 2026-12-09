@@ -13,12 +13,15 @@ import pytest
 from hyperloom.contracts.recipe import ComponentChange, Recipe, RecipeDelta
 from hyperloom.measure.compile import COMPONENT_LAYOUTS, LocalBlobStore
 from hyperloom.measure.tests._recipes import IMAGE, git_patch, put_patch, recipe_with
+from hyperloom.orchestrator.actions.executors import WorkloadShape
 from hyperloom_multibranch.toolbox.tests.integration_round import Probe, RoundProbes, config_delta
 
 PATCHED_FILE = "launch_server.py"
-_WORKLOAD = {"FRAMEWORK": "sglang", "ISL": "256", "OSL": "64"}
+_WORKLOAD = {"FRAMEWORK": "sglang"}
+#: The request shape the canonical point and the request points are rendered at.
+WORKLOAD_SHAPE = WorkloadShape(isl=256, osl=64)
 _CLEARED = ("CONC", "RUN_EVAL", "TP", "EP", "PORT", "MAX_MODEL_LEN", "PRECISION", "RANDOM_RANGE_RATIO")
-__all__ = ["IMAGE", "PATCHED_FILE", "baseline_recipe", "probes", "set_workload_environment"]
+__all__ = ["IMAGE", "PATCHED_FILE", "WORKLOAD_SHAPE", "baseline_recipe", "probes", "set_workload_environment"]
 
 
 def baseline_recipe() -> Recipe:

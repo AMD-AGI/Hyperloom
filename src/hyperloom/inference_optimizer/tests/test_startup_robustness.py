@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import time
 from dataclasses import replace
@@ -15,8 +14,8 @@ import pytest
 
 from hyperloom_common.llm import llm_config
 from hyperloom.inference_optimizer import cli
-from hyperloom.inference_optimizer.cli import credentials as cli_credentials
-from hyperloom.inference_optimizer.cli import model_catalog
+from hyperloom.common.preflight import credentials as cli_credentials
+from hyperloom.common.preflight import model_catalog
 from hyperloom.inference_optimizer.cli import session_setup
 from hyperloom.orchestrator.tests._fixtures import MI355X_CARD
 
@@ -26,7 +25,7 @@ _ANTHROPIC_KEY = "_".join(("ANTHROPIC", "API", "KEY"))
 _ANTHROPIC_TOKEN = "_".join(("ANTHROPIC", "AUTH", "TOKEN"))
 
 
-# _validate_credentials
+# validate_credentials
 @pytest.fixture
 def clean_creds_env(monkeypatch):
     for var in (
@@ -35,9 +34,8 @@ def clean_creds_env(monkeypatch):
         "_".join(("OPENAI", "API", "KEY")),
         "_".join(("ANTHROPIC", "API", "KEY")),
         "_".join(("ANTHROPIC", "AUTH", "TOKEN")),
-        "_".join(("DEEPSEEK", "API", "KEY")),
-        "DEEPSEEK_BASE_URL",
         _OAUTH_ENV,
+        "CLAUDE_CODE_USE_BEDROCK",
     ):
         monkeypatch.delenv(var, raising=False)
     return monkeypatch
@@ -55,6 +53,7 @@ def clean_creds_env(monkeypatch):
         pytest.param({_ANTHROPIC_KEY: "anthropic-fake-token"}, id="official-anthropic-key-only"),
         pytest.param({_OPENAI_KEY: "openai-fake-token"}, id="official-openai-key-only"),
         pytest.param({_OAUTH_ENV: "sk-ant-oat01-fake"}, id="oauth-token-only"),
+        pytest.param({"CLAUDE_CODE_USE_BEDROCK": "1"}, id="bedrock-only"),
         pytest.param(
             {_OAUTH_ENV: "sk-ant-oat01-fake", _OPENAI_KEY: "ak-openai", "OPENAI_BASE_URL": "https://gw.example.com/v1"},
             id="oauth-alongside-configured-openai-side",
@@ -83,7 +82,7 @@ def test_validate_credentials_accepts_each_legal_shape(clean_creds_env, env):
     """Every configured side has its own key, plus its own base URL or the official one that key implies."""
     for name, value in env.items():
         clean_creds_env.setenv(name, value)
-    cli_credentials._validate_credentials()
+    cli_credentials.validate_credentials()
 
 
 @pytest.mark.parametrize(
@@ -124,7 +123,7 @@ def test_validate_credentials_rejects_a_cross_provider_pairing(clean_creds_env, 
     for name, value in env.items():
         clean_creds_env.setenv(name, value)
     with pytest.raises(SystemExit) as exc_info:
-        cli_credentials._validate_credentials()
+        cli_credentials.validate_credentials()
     assert exc_info.value.code == 2
     assert "Conflicting LLM credentials" in capsys.readouterr().err
 
@@ -134,21 +133,20 @@ def test_validate_credentials_rejects_a_cross_provider_pairing(clean_creds_env, 
     [
         pytest.param(("_".join(("ANTHROPIC", "API", "KEY")), "sk-ant-api"), id="api-key"),
         pytest.param((_OAUTH_ENV, "sk-ant-oat01-fake"), id="oauth-token"),
-        pytest.param(("_".join(("DEEPSEEK", "API", "KEY")), "sk-deepseek"), id="deepseek-key"),
     ],
 )
 def test_validate_credentials_accepts_implied_endpoints_on_both_sides(clean_creds_env, anthropic_env):
     """A key that implies its own official endpoint never borrows the other side's, so it pairs with a bare OPENAI_API_KEY."""
     clean_creds_env.setenv(*anthropic_env)
     clean_creds_env.setenv("_".join(("OPENAI", "API", "KEY")), "ak-openai")
-    cli_credentials._validate_credentials()
+    cli_credentials.validate_credentials()
 
 
 def test_validate_credentials_warns_when_api_key_shadows_oauth(clean_creds_env, capsys):
     """The Claude CLI prefers the API key, so the subscription would go unused."""
     clean_creds_env.setenv(_OAUTH_ENV, "sk-ant-oat01-fake")
     clean_creds_env.setenv("_".join(("ANTHROPIC", "API", "KEY")), "sk-ant-api")
-    cli_credentials._validate_credentials()
+    cli_credentials.validate_credentials()
     err = capsys.readouterr().err
     assert "WARNING" in err
     assert _OAUTH_ENV in err
@@ -160,7 +158,7 @@ def test_validate_credentials_warns_when_oauth_widens_an_openai_only_deploy(clea
     clean_creds_env.setenv(_OAUTH_ENV, "sk-ant-oat01-fake")
     clean_creds_env.setenv("_".join(("OPENAI", "API", "KEY")), "ak-openai")
     clean_creds_env.setenv("OPENAI_BASE_URL", "https://gw.example.com/v1")
-    cli_credentials._validate_credentials()
+    cli_credentials.validate_credentials()
     err = capsys.readouterr().err
     assert "WARNING" in err
     assert "OPENAI_BASE_URL" in err
@@ -173,13 +171,13 @@ def test_validate_credentials_does_not_warn_when_anthropic_side_was_intended(cle
     clean_creds_env.setenv("_".join(("ANTHROPIC", "API", "KEY")), "sk-ant-api")
     clean_creds_env.setenv("_".join(("OPENAI", "API", "KEY")), "ak-openai")
     clean_creds_env.setenv("OPENAI_BASE_URL", "https://gw.example.com/v1")
-    cli_credentials._validate_credentials()
+    cli_credentials.validate_credentials()
     assert "orchestration runs on the Claude subscription" not in capsys.readouterr().err
 
 
 def test_validate_credentials_oauth_only_is_not_warned_about(clean_creds_env, capsys):
     clean_creds_env.setenv(_OAUTH_ENV, "sk-ant-oat01-fake")
-    cli_credentials._validate_credentials()
+    cli_credentials.validate_credentials()
     assert "WARNING" not in capsys.readouterr().err
 
 
@@ -187,7 +185,7 @@ def test_validate_credentials_exits_2_when_no_key(clean_creds_env, capsys):
     """A base URL without any key is rejected."""
     clean_creds_env.setenv("OPENAI_BASE_URL", "https://gateway.example/v1")
     with pytest.raises(SystemExit) as exc_info:
-        cli_credentials._validate_credentials()
+        cli_credentials.validate_credentials()
     assert exc_info.value.code == 2
     err = capsys.readouterr().err
     assert "usable endpoint/key pair" in err
@@ -195,7 +193,7 @@ def test_validate_credentials_exits_2_when_no_key(clean_creds_env, capsys):
 
 def test_validate_credentials_names_the_missing_pair(clean_creds_env, capsys):
     with pytest.raises(SystemExit):
-        cli_credentials._validate_credentials()
+        cli_credentials.validate_credentials()
     err = capsys.readouterr().err
     missing_line = err.split("Missing required credential(s):")[1].split("\n")[0]
     assert "usable endpoint/key pair" in missing_line
@@ -203,7 +201,7 @@ def test_validate_credentials_names_the_missing_pair(clean_creds_env, capsys):
     assert "CLAUDE_CODE_OAUTH_TOKEN" in missing_line
 
 
-# _resolve_llm_endpoints
+# resolve_llm_endpoints
 @pytest.mark.parametrize(
     ("env", "anthropic_url", "openai_url"),
     [
@@ -276,7 +274,7 @@ def test_resolve_llm_endpoints_reads_each_side_from_its_own_env(clean_creds_env,
     """Each side resolves to its own base URL, else to the official one its own key implies, else to nothing."""
     for name, value in env.items():
         clean_creds_env.setenv(name, value)
-    assert cli_credentials._resolve_llm_endpoints() == (anthropic_url, openai_url)
+    assert cli_credentials.resolve_llm_endpoints() == (anthropic_url, openai_url)
 
 
 def test_openai_key_only_makes_claude_follow_codex_before_preflight(clean_creds_env):
@@ -399,63 +397,6 @@ def test_session_label_is_the_given_name_on_a_card_without_one_with_a_warn(capsy
     assert "reports no model name" in capsys.readouterr().err
 
 
-# _emit_launch_info
-def test_emit_launch_info_prints_kv_sentinel(tmp_path, capsys):
-    session_dir = tmp_path / "model" / "20260101T000000Z"
-    session_dir.mkdir(parents=True)
-    cli._emit_launch_info(
-        cli.LaunchInfo(
-            pid=12345,
-            session_dir=session_dir,
-            session_id="sess-xyz",
-            run_log="/tmp/run.log",
-            gpu_type="mi355x",
-            framework="sglang",
-            model="/models/qwen3",
-        ),
-        launch_info_file=None,
-    )
-    out = capsys.readouterr().out
-    assert "HYPERLOOM_LAUNCH " in out
-    line = [ln for ln in out.splitlines() if ln.startswith("HYPERLOOM_LAUNCH")][0]
-    body = line[len("HYPERLOOM_LAUNCH ") :]
-    parsed = dict(token.split("=", 1) for token in body.split(" "))
-    assert parsed["pid"] == "12345"
-    assert parsed["session_dir"] == str(session_dir)
-    assert parsed["session_id"] == "sess-xyz"
-    assert parsed["gpu_type"] == "mi355x"
-    assert parsed["framework"] == "sglang"
-    assert parsed["model"] == "/models/qwen3"
-
-
-def test_emit_launch_info_writes_json_file(tmp_path, capsys):
-    session_dir = tmp_path / "sess"
-    session_dir.mkdir()
-    out_file = tmp_path / "subdir" / "launch.json"
-    cli._emit_launch_info(
-        cli.LaunchInfo(
-            pid=7777,
-            session_dir=session_dir,
-            session_id="sid",
-            run_log="",
-            gpu_type="mi300x",
-            framework="vllm",
-            model="m",
-        ),
-        launch_info_file=str(out_file),
-    )
-    assert out_file.exists()
-    data = json.loads(out_file.read_text())
-    assert data["pid"] == 7777
-    assert data["session_dir"] == str(session_dir)
-    assert data["session_id"] == "sid"
-    assert data["framework"] == "vllm"
-    assert data["manifest"] == str(session_dir / "manifest.json")
-    out = capsys.readouterr().out
-    assert "Launch info file" in out
-    assert str(out_file) in out
-
-
 def test_launch_info_is_emitted_on_resume_too():
     """``--resume-from`` reuses the launch template, so its ``--launch-info-file`` must be honoured.
 
@@ -465,7 +406,7 @@ def test_launch_info_is_emitted_on_resume_too():
     from .conftest import cli_call_sequence
 
     for path in ("_resume_session", "_seed_fresh_session"):
-        assert "_emit_launch_info" in cli_call_sequence(path), f"{path} does not emit launch info"
+        assert "emit_launch_info" in cli_call_sequence(path), f"{path} does not emit launch info"
 
 
 # clean_stale_aiter_locks

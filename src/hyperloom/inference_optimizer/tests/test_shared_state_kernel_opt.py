@@ -196,30 +196,21 @@ def test_untried_hot_kernels_reproduces_log1_session_164910Z(state: SharedState)
     assert "k006" not in untried  # non-reusable despite 15.6%
 
 
-def test_untried_hot_kernels_rank_on_tracelens_order_via_real_projection(state: SharedState, monkeypatch):
-    """TraceLens' task priority beats a hotter kernel, equal priorities order by impact, and an unranked collective
-    keeps a slot of its own past the cap."""
+def test_untried_hot_kernels_rank_on_gpu_share_via_real_projection(state: SharedState, monkeypatch):
+    """The hottest reusable kernel first, one row per kernel (its rows in other phases collapse onto it), capped."""
     hot = [
-        {"kernel_id": kid, "gpu_pct": pct, "tracelens_pitem_rank": rank, "impact_score": score}
-        for kid, pct, rank, score in [
-            ("k001", 20.0, 2, 7.6),
-            ("k002", 5.5, 1, 3.3),
-            ("k003", 5.2, 1, 3.6),
-            ("k004", 15.0, 0, 0.0),
+        {"kernel_id": kid, "name": name, "gpu_pct": pct, "reusable_native_kernel": True}
+        for kid, name, pct in [
+            ("k001", "fused_moe", 20.0),
+            ("k002", "rmsnorm", 15.0),
+            ("k003", "fused_moe", 12.0),
+            ("k004", "silu_and_mul", 11.0),
         ]
     ]
-    for row in hot:
-        row.update(reusable_native_kernel=True, source_file=f"/p/{row['kernel_id']}.py")
-    state.record_trace_analyze(
-        {"trace_input": "/tmp/trace.json"},
-        {
-            "status": "ok",
-            "hot_kernels": hot,
-        },
-    )
-    assert kd.untried_hot_reusable_kernels(state) == ["k003", "k002", "k001", "k004"]
+    state.record_trace_analyze({"trace_input": "/tmp/trace.json"}, {"status": "ok", "hot_kernels": hot})
+    assert kd.untried_hot_reusable_kernels(state) == ["k001", "k002", "k004"]
     monkeypatch.setenv("HYPERLOOM_KERNEL_OPT_GATE_TOP_N", "1")
-    assert kd.untried_hot_reusable_kernels(state) == ["k003", "k004"]
+    assert kd.untried_hot_reusable_kernels(state) == ["k001"]
 
 
 def test_untried_hot_kernels_skips_when_source_file_integrated(state: SharedState):

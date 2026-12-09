@@ -244,9 +244,7 @@ def test_an_install_step_that_reports_no_status_is_recorded_applied():
     install_event._run_install_step(
         event, step_id="validate_credentials", category="check", action=lambda: None, detail={"exit_code": 0}
     )
-    install_event._run_install_step(
-        event, step_id="check_gpu_visibility", category="check", action=lambda: {"status": ""}
-    )
+    install_event._run_install_step(event, step_id="check_shm_disk", category="check", action=lambda: {"status": ""})
 
     assert event["ext"]["steps"] == [
         {
@@ -256,7 +254,7 @@ def test_an_install_step_that_reports_no_status_is_recorded_applied():
             "skip_reason": None,
             "detail": {"exit_code": 0},
         },
-        {"step_id": "check_gpu_visibility", "category": "check", "status": "applied", "skip_reason": None},
+        {"step_id": "check_shm_disk", "category": "check", "status": "applied", "skip_reason": None},
     ]
 
 
@@ -410,14 +408,14 @@ def test_unwrapped_preflight_failure_is_persisted_as_failed(tmp_path, monkeypatc
         "clean_stale_aiter_locks",
         lambda: {"dir": "", "deleted": 0, "skipped_fresh": 0, "errors": 0},
     )
-    monkeypatch.setattr(preflight, "_load_dotenv_fallback", lambda: None)
-    monkeypatch.setattr(preflight, "_provider_only_mode", lambda: "")
-    monkeypatch.setattr(preflight, "_load_kernel_agent_env_fallback", lambda: None)
+    monkeypatch.setattr(preflight, "load_dotenv_fallback", lambda: None)
+    monkeypatch.setattr(preflight, "provider_only_mode", lambda: "")
+    monkeypatch.setattr(preflight, "load_kernel_agent_env_fallback", lambda: None)
 
     def fail_runtime_paths():
         raise RuntimeError("runtime path resolution failed")
 
-    monkeypatch.setattr(preflight, "_derive_runtime_paths", fail_runtime_paths)
+    monkeypatch.setattr(preflight, "derive_runtime_paths", fail_runtime_paths)
     args = optimizer_cli._build_parser().parse_args(["optimize", "--model", str(model)])
 
     with pytest.raises(RuntimeError, match="runtime path resolution failed"):
@@ -735,17 +733,15 @@ def _stub_preflight_steps(tmp_path, monkeypatch):
     monkeypatch.setattr(
         preflight.subprocess, "run", lambda argv, **_kwargs: subprocess.CompletedProcess(argv, 0, b"", b"")
     )
-    monkeypatch.setattr(preflight, "_provider_only_mode", lambda: "")
-    monkeypatch.setattr(preflight, "_load_dotenv_fallback", lambda: None)
-    monkeypatch.setattr(preflight, "_load_kernel_agent_env_fallback", lambda: None)
-    monkeypatch.setattr(preflight, "_derive_runtime_paths", lambda: None)
-    monkeypatch.setattr(preflight, "_restore_provider_only_mode", lambda *_args: None)
-    monkeypatch.setattr(preflight, "_normalize_legacy_deepseek_env", lambda: None)
-    monkeypatch.setattr(preflight, "_validate_credentials", lambda: None)
+    monkeypatch.setattr(preflight, "provider_only_mode", lambda: "")
+    monkeypatch.setattr(preflight, "load_dotenv_fallback", lambda: None)
+    monkeypatch.setattr(preflight, "load_kernel_agent_env_fallback", lambda: None)
+    monkeypatch.setattr(preflight, "derive_runtime_paths", lambda: None)
+    monkeypatch.setattr(preflight, "restore_provider_only_mode", lambda *_args: None)
+    monkeypatch.setattr(preflight, "apply_gateway_model_defaults", lambda: None)
+    monkeypatch.setattr(preflight, "validate_credentials", lambda: None)
     monkeypatch.setattr(preflight, "_ensure_python_sdks", lambda *_args: None)
     monkeypatch.setattr(preflight, "_export_llm_endpoints", lambda: ("", ""))
-    monkeypatch.setattr(preflight, "_normalize_hip_visible_devices", lambda: None)
-    monkeypatch.setattr(preflight, "_check_gpu_visibility", lambda: None)
     monkeypatch.setattr(preflight, "_check_shm_disk", lambda: None)
     monkeypatch.setattr(preflight, "_check_platform_tuning", lambda: None)
     monkeypatch.setattr(preflight, "_ensure_bench_serving_deps", lambda *_args: None)
@@ -785,17 +781,14 @@ def test_preflight_records_install_steps_in_execution_order(tmp_path, monkeypatc
         "load_dotenv",
         "load_kernel_agent_env",
         "validate_server_args",
-        "normalize_legacy_deepseek_env",
+        "apply_gateway_model_defaults",
         "validate_credentials",
         "ensure_python_sdks",
-        "check_gpu_visibility",
         "check_shm_disk",
         "check_platform_tuning",
         "ensure_bench_serving_deps",
         "check_serving_framework",
         "check_kernel_tuning_clis",
-        "check_tracelens_cli",
-        "check_tracelens_root",
         "ir3_pr_monitor_probe",
         "diagnostics_snapshot",
     ]
@@ -879,7 +872,6 @@ def test_each_model_gate_failure_is_written_to_final_sbd(
 ):
     from hyperloom.inference_optimizer.cli import model_gate
 
-    monkeypatch.setattr(model_gate, "_emit_breakdown_to_langfuse", lambda _session_dir: None)
     model = tmp_path / scenario
     if scenario == "unsupported":
         _write_model_config(
@@ -1027,7 +1019,6 @@ def test_fail_fast_writers_that_raise_do_not_mask_the_context_gate(tmp_path, mon
     from hyperloom.inference_optimizer.session import sbd_v6
     from hyperloom.orchestrator.actions.executors import report
 
-    monkeypatch.setattr(model_gate, "_emit_breakdown_to_langfuse", lambda _session_dir: None)
     model = tmp_path / "short-context"
     _write_model_config(
         model,

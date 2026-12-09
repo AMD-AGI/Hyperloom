@@ -135,7 +135,7 @@ def stack_of_measured(against: Mapping[str, Any]) -> dict[str, Any]:
     )
 
 
-def explore_grid_already_covered(params: Mapping[str, Any], active: Iterable[Any], ledger: Any) -> PolicyDenied | None:
+def explore_grid_already_covered(params: Mapping[str, Any], active: Iterable[Any], state: Any) -> PolicyDenied | None:
     """Deny an explore grid every variant of which is already measured, queued, running or a known-dead change.
 
     ``active`` is the queued and running tasks. Two grids that differ only in variant names launch the same work, so
@@ -147,7 +147,7 @@ def explore_grid_already_covered(params: Mapping[str, Any], active: Iterable[Any
         return None
     now = MeasuredOn(
         stack_of(params),
-        workload_signature(),
+        workload_signature(state),
         float(params.get("keep_threshold_pct", DEFAULT_KEEP_THRESHOLD_PCT)),
     )
     pending = {
@@ -157,6 +157,7 @@ def explore_grid_already_covered(params: Mapping[str, Any], active: Iterable[Any
         for key in _launch_keys(task.params or {})
     }
     grid = list(params.get("grid") or ())
+    ledger = state.explore_search
     dead = _session_dead_changes(params, ledger, now.workload_signature)
     covered: list[str] = []
     carrying_dead: list[str] = []

@@ -28,6 +28,8 @@ from hyperloom.common.owner_scope import local_owner_scope
 from hyperloom.common.outside_facts.rule_pack import rule_pack_identity
 from hyperloom.contracts.recipe import LaunchConfig, Recipe
 from hyperloom.measure.compile import LocalBlobStore
+from hyperloom.measure.pins import ActiveImage, PinnedImage
+from hyperloom.measure.stack_identity import StackIdentity
 from hyperloom.orchestrator.knowledge.remote_recipe import KBStoreError
 from hyperloom.orchestrator.knowledge.remote_recipe.client import RemoteRecipeClient
 from hyperloom.contracts.recipe import PatchRef
@@ -45,7 +47,6 @@ from hyperloom_multibranch.blackboard.knowledge.tests.test_recipe_writeback impo
 from hyperloom_multibranch.blackboard.rsi.archive import ARCHIVE_ENV, ARCHIVED, SKIPPED
 from hyperloom_multibranch.blackboard.rsi.authoring import PLAYBOOK_SYSTEM_PROMPT
 from hyperloom_multibranch.blackboard.rsi.lesson_curation import NO_LESSONS
-from hyperloom_multibranch.blackboard.rsi.frontier import FrontierPolicy, FrontierScoring
 from hyperloom_multibranch.blackboard.knowledge.warm_start import PreparedReplay, WarmLead
 from hyperloom_multibranch.blackboard.rsi.session import (
     DISABLED,
@@ -62,12 +63,12 @@ from hyperloom_multibranch.blackboard.tests.sessions import METRIC, scripted_ses
 from hyperloom_multibranch.scheduling.close import (
     CloseReport,
     Closer,
+    SessionBusy,
     ended_before_final,
     report_document,
     report_markdown,
 )
 from hyperloom_multibranch.scheduling.clock import Clock
-from hyperloom_multibranch.scheduling.dashboard import SessionDashboard
 from hyperloom_multibranch.scheduling.decisions import Decision, DecisionKind, DecisionLog
 from hyperloom_multibranch.scheduling.exports import (
     CloseAuthoring,
@@ -90,6 +91,7 @@ from hyperloom_multibranch.scheduling.launch_isolation import LaunchIsolation
 from hyperloom_multibranch.scheduling.layout import SessionLayout, create_session
 from hyperloom_multibranch.scheduling.manifest import CodeVersion, SessionManifest
 from hyperloom_multibranch.scheduling.roster import RosterCaps
+from hyperloom_multibranch.scheduling.session_image import record_stack
 from hyperloom_multibranch.scheduling.settings import InferenceXShape, KernelOptimizer, RunSettings, Workload
 from hyperloom_multibranch.scheduling.processes import SCHEDULER_BRANCH, ProcessRecord
 from hyperloom_multibranch.scheduling.stops import SessionStopReason, StopReport
@@ -190,13 +192,6 @@ class ChosenRepo:
         return self.final.recipe
 
 
-class AfterStopToolbox:
-    """A toolbox already closed by the stop; CLOSE must not ask it for its queue. A failure double."""
-
-    async def queue_state(self) -> QueueState:
-        raise AssertionError("CLOSE rebuilds the dashboard with the queue the stop reported")
-
-
 class UnreachableStore(FakeRecipeStore):
     """A Recipe KB store that cannot be reached; a failure double, not a placeholder."""
 
@@ -253,15 +248,13 @@ def _closer(
 
     author = author or ScriptedCompletion()
     curator = curator or ScriptedCompletion()
-    progress = FrontierScoring(blackboard, FrontierPolicy(metric=METRIC))  # type: ignore[arg-type]
     blobs = LocalBlobStore(layout.blobs)
     for path in (
         *(patch.path for component in recipe.recipe.components for patch in component.patches),
         *(kernel.ref for kernel in recipe.recipe.kernels),
     ):
         blobs.put((recipe.files_root / path).read_bytes())
-    dashboard = SessionDashboard(blackboard, progress, AfterStopToolbox(), METRIC, layout.dashboard)  # type: ignore[arg-type]
-    sources = ExportSources(blackboard, ChosenRepo(recipe), blobs, dashboard, warm_leads)
+    sources = ExportSources(blackboard, ChosenRepo(recipe), blobs, warm_leads)
     services = ExportServices(kb_client, CloseAuthoring(author, AUTHOR_MODEL), CloseAuthoring(curator, AUTHOR_MODEL))
     exports = SessionExports(layout, sources, METRIC, BUDGET_SECONDS, services)  # type: ignore[arg-type]
     return Closer(layout, stopper, exports, CLOCK, ISOLATION)  # type: ignore[arg-type]
@@ -271,14 +264,21 @@ def _clean() -> RecordingStopper:
     return RecordingStopper(StopReport((), QueueState()))
 
 
+@pytest.mark.parametrize(
+    ("stack", "source"), [(None, "declared"), (StackIdentity("vllm", "0.9.0", {"vllm.version": "0.9.0"}), "stack")]
+)
 async def test_close_publishes_the_final_recipe_exports_and_stops_everything(
     layout: SessionLayout,
     blackboard: LocalBlackboard,
     final: FinalRecipe,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    stack: StackIdentity | None,
+    source: str,
 ) -> None:
     monkeypatch.setenv(ARCHIVE_ENV, str(tmp_path / "archive"))
+    if stack is not None:
+        record_stack(layout, PinnedImage(ActiveImage(stack.ref, stack.digest), stack))
     store = FakeRecipeStore(champion={"metric": "optimized_throughput", "session_id": "older", "value": 1000.0})
     stopper = _clean()
     author, curator = ScriptedCompletion(), ScriptedCompletion()
@@ -293,6 +293,7 @@ async def test_close_publishes_the_final_recipe_exports_and_stops_everything(
     assert store.promoted is not None and store.promoted[2] == 1041.0
     assert store.knowledge is not None
     assert store.knowledge["provenance"]["rule_pack"] == dict(rule_pack_identity())
+    assert store.knowledge["provenance"]["base_image_source"] == source
     recipe_files = sorted(path.read_bytes() for path in final.files_root.rglob("*") if path.is_file())
     assert sorted(store.uploads.values()) == recipe_files and not any(layout.final.iterdir())
     assert (stopper.reasons, stopper.events) == ([SessionStopReason.TIME_EXHAUSTED], [f"stop by {HARD_STOP}"])
@@ -313,11 +314,6 @@ async def test_close_publishes_the_final_recipe_exports_and_stops_everything(
     assert breakdown["close"]["final"]["commit_id"] == CHOSEN
     assert breakdown["close"]["selection"]["chosen"]["commit"] == CHOSEN
     assert (breakdown["close"]["selection"]["metric"], breakdown["close"]["selection"]["primary_conc"]) == (METRIC, 64)
-    files = report.exports.dashboard
-    assert (files.json.parent, files.html.parent) == (layout.dashboard, layout.dashboard)
-    dashboard = json.loads(files.json.read_text())
-    assert dashboard["queue"]["running_by_branch"] == {} and dashboard["queue"]["queued_by_branch"] == {}
-    assert any(row.get("frontier") for row in dashboard["branches"])
     written = json.loads(layout.report.read_text())
     assert (written["stop_reason"], written["stop"]["clean"]) == ("time_exhausted", True)
     assert written["final"]["chosen"]["commit"] == CHOSEN and written["exports"]["knowledge"] == knowledge
@@ -674,7 +670,7 @@ def test_a_session_killed_before_it_could_close_ended_killed(layout: SessionLayo
 
 
 def test_a_session_whose_processes_still_run_here_is_refused(layout: SessionLayout) -> None:
-    with pytest.raises(ValueError, match=f"still running as .{os.getpid()}."):
+    with pytest.raises(SessionBusy, match=f"still running as .{os.getpid()}."):
         ended_before_final(_recorded(layout, _this_process(SCHEDULER_BRANCH)))
 
 
@@ -683,7 +679,7 @@ def test_a_closed_session_a_process_of_outlived_its_report_is_refused(layout: Se
 
     closed = _written(layout, SessionStopReason.TIME_EXHAUSTED, None)
 
-    with pytest.raises(ValueError, match=f"still running as .{os.getpid()}."):
+    with pytest.raises(SessionBusy, match=f"still running as .{os.getpid()}."):
         ended_before_final(_recorded(closed, _this_process("b01")))
 
 
