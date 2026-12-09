@@ -849,6 +849,11 @@ the untested-proposal queue holds specialist proposals only.
 * `hyperloom.orchestrator.predictor` and `hyperloom.common.predictor_config`
   are removed; importing them fails with `No module named`.
 
+### Optional: the quick-start image build context is removed
+
+`src/hyperloom/inference_optimizer/assets/quick-start/` (`Dockerfile`, `setup_env.sh`, `check_env.sh`) is gone. Build
+from a supported framework image and install Hyperloom as [Install](../install/install.md) describes.
+
 ## Upgrading from 1.2.0
 
 ### Required: finish sessions started by 1.2.0 before upgrading
