@@ -2315,21 +2315,6 @@ class TestRunGemmTuningHandler:
         assert result["shape_count"] == 0
         assert "shapes_json" not in result
 
-    def test_multi_node_vllm_block_fp8_preserves_existing_no_capture_behavior(self, monkeypatch):
-        from hyperloom.orchestrator.actions.executors import _multi_node_env
-
-        monkeypatch.setattr(_multi_node_env, "is_multi_node", lambda: True)
-
-        assert (
-            shape_capture._vllm_block_fp8_profile_capture_required(
-                framework="vllm",
-                precision="fp8",
-                quant_type="blockscale",
-                supplied=shape_capture.SuppliedShapes(shapes_json="", tunableop_input=""),
-            )
-            is False
-        )
-
     def test_shape_capture_kill_switch_disables_dense_and_block_fp8(self, tmp_path, monkeypatch):
         monkeypatch.setenv("HYPERLOOM_GEMM_SHAPE_CAPTURE", "0")
         model = tmp_path / "model"
@@ -2414,23 +2399,6 @@ class TestRunGemmTuningHandler:
                 framework=framework,
                 model_path=str(model),
                 supplied=shape_capture.SuppliedShapes(shapes_json=shapes_json, tunableop_input=tunableop_input),
-            )
-            is False
-        )
-
-    def test_multi_node_vllm_preserves_existing_no_capture_behavior(self, tmp_path, monkeypatch):
-        from hyperloom.orchestrator.actions.executors import _multi_node_env
-
-        model = tmp_path / "model"
-        model.mkdir()
-        (model / "config.json").write_text(json.dumps({"hidden_size": 5120, "intermediate_size": 17408}))
-        monkeypatch.setattr(_multi_node_env, "is_multi_node", lambda: True)
-
-        assert (
-            shape_capture._vllm_dense_shape_capture_required(
-                framework="vllm",
-                model_path=str(model),
-                supplied=shape_capture.SuppliedShapes(shapes_json="", tunableop_input=""),
             )
             is False
         )

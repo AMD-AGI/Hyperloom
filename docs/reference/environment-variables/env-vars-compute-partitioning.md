@@ -43,11 +43,6 @@ serving framework and no partition flags, the shape is recorded and nothing is
 refused, because nothing in that session places work per partition and, since
 whole cards enumerate before partitions, its benchmark may not even land on one.
 
-Multi-node sessions (`--nodes >= 2`) record no shape at all. The card this
-process can read is not the card the benchmark runs on, and a shape recorded from
-the wrong node is the exact mislabelling this feature exists to prevent. A
-declared mode there is a usage error rather than a silently unchecked assertion.
-
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `HYPERLOOM_PARTITION_GPU` | `0` | Which GPU's partition state describes this session. A value that is not a GPU id falls back to `0` with a warning rather than silently — the fallback reads a different card, and every number the session files afterwards would carry that card's shape. |

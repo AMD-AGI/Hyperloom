@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Which GPUs a ROCm process sees: the visible-devices mask variables, their parsing and the device count.
 
-Standard library only: every package reads it, and it is copied onto multi-node pods beside the launcher.
+Standard library only: every package reads it.
 
 Two levels select cards. ``ROCR_VISIBLE_DEVICES`` slices the host's cards and renumbers them ``0..N-1``;
 ``HIP_VISIBLE_DEVICES`` (``CUDA_VISIBLE_DEVICES`` when HIP's is unset) indexes into whatever ROCr exposed, so its ids

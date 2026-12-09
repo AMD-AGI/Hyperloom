@@ -7,8 +7,7 @@
 then calls the validator, which passes ``preapplied_git_patch``. The patch is a
 unified diff, so it cannot serve as replacement source; the already-applied
 worktree is handed to apply as its final-content snapshot instead, which keeps
-the cache invalidation, multi-node fan-out and rebuild that the re-baseline
-depends on.
+the cache invalidation and rebuild that the re-baseline depends on.
 """
 
 from __future__ import annotations
@@ -159,7 +158,7 @@ async def test_preapplied_patch_reaches_the_rebaseline(session_dir, applied, pat
 async def test_preapplied_patch_still_goes_through_the_real_apply(
     session_dir, applied, patch_file, stop_at_rebaseline, through_apply
 ):
-    """Bypassing apply also bypasses the invalidation, fan-out and rebuild it owns."""
+    """Bypassing apply also bypasses the invalidation and rebuild it owns."""
     with pytest.raises(ReachedRebaseline):
         await krh.integrate_handler(
             _controller_payload(applied, patch_file),
@@ -309,13 +308,13 @@ def test_settling_a_manifestless_apply_does_nothing(settle_calls):
 
 
 def test_an_incomplete_settle_is_reported(monkeypatch):
-    """A silent failure here leaves a pod patched with its backups already gone."""
+    """A silent failure here leaves the tree patched with its backups already gone."""
     monkeypatch.setattr(
         kernel_agent_tool,
         "_maybe_revert_kernel_patch",
-        lambda _apply_result: {"status": "failed", "error": "pod unreachable"},
+        lambda _apply_result: {"status": "failed", "error": "revert unreachable"},
     )
 
     note = cpi._settle_apply_manifest({"apply_result": {"manifest_path": "/tmp/m.json"}}, kept=False)
 
-    assert note == " (patch revert incomplete: pod unreachable)"
+    assert note == " (patch revert incomplete: revert unreachable)"

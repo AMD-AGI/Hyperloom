@@ -677,8 +677,7 @@ variables, report fields and defaults move; see the
   inference_suite multinode resolve`, `start`, `restart` and `stop`. For the
   `infera` backend, `HYPERLOOM_MN_EXT_ROUTER_IPS` (`infera.router_ips` in a
   topology file) names frontend pods on which each restart starts
-  `python3 -m infera.server` unless it already runs. See
-  [Multi-node inference optimization](reference/multi-node.md).
+  `python3 -m infera.server` unless it already runs.
 
 - **A node-list PD session profiles each engine and analyzes all its nodes in
   one TraceLens run.** A profiling round starts and stops torch profiling on

@@ -184,11 +184,8 @@ def _explain_stop_reason(stop_reason) -> str:
 
 
 def _platform_fingerprint() -> dict[str, Any]:
-    """Platform record for the run report, scoped to this session's node count."""
-    # Local import keeps this free of executor import order.
-    from ._multi_node_env import is_multi_node
-
-    return platform_fingerprint(multi_node=is_multi_node())
+    """Platform record for the run report, scoped to this single-node session."""
+    return platform_fingerprint()
 
 
 def _format_composite_perf_section(summary: dict[str, Any]) -> list[str]:
@@ -392,13 +389,7 @@ def _format_run_summary_section(summary: dict[str, Any]) -> list[str]:
         lines.append("")
         return lines
 
-    if plat.get("multi_node_session"):
-        lines.append(
-            f"- platform scope : ⚠ multi-node session — sampled on `{plat.get('host')}` "
-            f"(the orchestrator), which may not be the benchmark node"
-        )
-    else:
-        lines.append(f"- host           : {plat.get('host', 'unknown')}")
+    lines.append(f"- host           : {plat.get('host', 'unknown')}")
 
     def _q(value: Any) -> str:
         """Render an unresolved field as '?' rather than the word None."""

@@ -312,38 +312,6 @@ class _cancelled_scope:
         return False
 
 
-def test_a_multi_node_variant_restarts_the_cluster_and_measures_it_externally_after_a_discarded_pass(
-    monkeypatch, suite
-):
-    from hyperloom.orchestrator.actions.executors import _multi_node_env
-
-    monkeypatch.setattr(suite_rounds, "client_only_server_url", lambda: "http://10.0.0.2:30000")
-    monkeypatch.setattr(_multi_node_env, "is_multi_node", lambda: True)
-    restarts: list[str] = []
-
-    async def restart(run, at, rounds):
-        restarts.append(at.variant.name)
-
-    monkeypatch.setattr(_grid_runner, "_restart_multi_node_server", restart)
-
-    row, calls, slot = _play(
-        monkeypatch,
-        suite,
-        LaunchAttempt(outcome=READY, metrics=_COLD),
-        LaunchAttempt(outcome=READY, metrics=_HOT),
-        launch=GridLaunch(warmup_before_measure=False),
-    )
-
-    assert row.status == "succeeded", row
-    assert row.output_throughput == pytest.approx(_HOT["output_throughput"])
-    assert restarts == ["vA"]
-    warm, measured = (call.config for call in calls)
-    assert {warm.lifecycle.mode, measured.lifecycle.mode} == {LifecycleMode.EXTERNAL}
-    assert (measured.server.host, measured.server.port) == ("10.0.0.2", 30000)
-    assert (warm.fixed.seed, measured.fixed.seed) == (WARMUP_SEED, MEASURED_SEED)
-    assert Path(warm.paths.run_dir).parent == slot / "mn_warmup"
-
-
 @pytest.mark.parametrize(("agentx", "rounds"), [(False, 2), (True, 1)], ids=["inferencex", "agentx"])
 def test_a_grid_asked_to_warm_up_plans_a_warmup_round_unless_its_point_is_measured_once(
     monkeypatch, suite, agentx, rounds
