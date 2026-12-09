@@ -323,7 +323,7 @@ def workload_shape(workload: Workload) -> WorkloadShape:
         ep=workload.ep,
         conc=workload.conc,
         precision=workload.precision,
-        benchmark_mode="agentx" if workload.agentx else "synthetic",
+        benchmark_mode=workload.benchmark_mode,
         **lengths,
         **context,
     )
