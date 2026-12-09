@@ -77,8 +77,10 @@ the line's keys to PATH as JSON. Every command but ``hosted run`` and ``review``
 its environment leaves unset from the checkout's ``.env`` and the kernel-agent env file install.sh wrote, if there is
 one, as ``hyperloom optimize`` does
 (:func:`~hyperloom_multibranch.scheduling.session_environment.load_operator_env`). The environment and the peers a
-session needs are checked before anything is created, so a missing one fails the command without leaving a session
-directory behind: LLM credentials ``hyperloom optimize`` refuses, and for roles that run on Claude a gateway whose model
+session needs are checked before the session directory is created (a session on this machine's cards may by then have
+made the two workspace directories it takes by default, named below, and they stay), so a missing one fails the command
+without leaving a session directory behind: LLM credentials ``hyperloom optimize`` refuses, and for roles that run on
+Claude a gateway whose model
 catalog cannot be read or does not list their model, are refused, except by ``conc-sweep``, which calls no LLM; the
 Recipe KB that PRELUDE reads warm-start leads from and CLOSE writes the final recipe back to is the KB Store's when
 ``KB_STORE_URL`` and ``KB_STORE_TOKEN`` are both set, one alone being refused, and without them the local one in
@@ -126,7 +128,7 @@ also what its exit code says: a session that did not run its course stays a fail
 session that was killed with its machine wrote no report at all; it ends for ``killed``, and so fails too. The
 search tree the session's own CLOSE archived is left as it was. It is refused with exit code 2, having written
 nothing, when the directory is no session that ran, was written by another tree than this one, committed no
-root or already chose in FINAL, and with exit code 3, having written nothing, when the session is still
+root or already chose in FINAL, and with exit code 3, having written nothing in it, when the session is still
 running -- any process ``MB-pids.jsonl`` records, the scheduler included, still alive in this environment -- or
 another run over it holds its lock file.
 ``run --resume SESSION_DIR`` continues such a session on its manifest's settings and no option but ``-v``,

@@ -176,7 +176,8 @@ def require_llm_access(env: Mapping[str, str]) -> None:
 
 def name_local_storage(env: MutableMapping[str, str], workspace: Path) -> None:
     """Name in ``env`` the RSI archive and the runner cache of a session measured on this machine's cards, so that every
-    reader in the session and every process it starts finds the same ones, and log which they are: the ones ``env``
+    reader in the session finds the same ones (a test's runner, which starts from the environment the command was
+    launched with, is told the runner cache by its template), and log which they are: the ones ``env``
     names, else :data:`~hyperloom_multibranch.blackboard.rsi.archive.LOCAL_ARCHIVE_DIR` and the runner cache's own
     default in ``workspace``. The workspace's archive is the sessions of that workspace alone, where a deployment's
     shared one is all of its sessions. Each is made when missing, but an archive ``env`` names: that one must exist.
