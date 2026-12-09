@@ -144,10 +144,6 @@ ci = [
     # The datasets cache tests load through the real library; the runner lock's pin.
     "datasets==5.1.0",
 ]
-# Opt-in Langfuse trace sink (HYPERLOOM_LANGFUSE_ENABLE=1).
-trace = [
-    "langfuse>=2.0",
-]
 # framework-agent patch-authoring / isolation path.
 ast = [
     "libcst>=1.0",
@@ -288,14 +284,6 @@ hyperloom = [
     # PYTHONPATH prefix (see _framework_rewrite_evidence). Shipped so wheel
     # installs can arm it.
     "assets/host_probe/*.py",
-    # Slurm submission bundle (see docs/install/slurm.md).
-    "assets/slurm/*.sh",
-    "assets/slurm/*.sbatch",
-    "assets/slurm/*.tsv",
-    "assets/slurm/*.template",
-    # run_hyperloom.sbatch copies this template into the container at launch,
-    # so it has to ship alongside the .sbatch that references it.
-    "assets/slurm/*.sh.in",
     "references/*.md",
 ]
 "hyperloom.agents.quantization" = [

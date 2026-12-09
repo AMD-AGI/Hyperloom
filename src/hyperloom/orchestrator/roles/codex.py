@@ -26,7 +26,6 @@ from hyperloom.inference_optimizer.protocol.intent import (
 )
 from ..prompts.transport import TRANSPORT_STRUCTURED_OUTPUT
 from hyperloom.inference_optimizer.trace.llm_trace import new_call_id
-from hyperloom.inference_optimizer.trace.trajectory_trace import current_context
 from hyperloom_common.llm.llm_config import DEFAULT_CODEX_MODEL
 from hyperloom_common.coerce import to_int
 from .base import (
@@ -170,9 +169,8 @@ class CodexBackend:
         reasoning_tokens = to_int(usage.get("reasoning_output_tokens"), 0)
         metadata: dict[str, Any] = {
             "model": self.model,
-            # Pairs this turn's token row with its conversation row. A caller that opened an ``llm.call`` trajectory
-            # span owns the id.
-            "call_id": current_context().call_id or new_call_id(),
+            # Pairs this turn's token row with its conversation row.
+            "call_id": new_call_id(),
             "input_tokens": input_tokens,
             "output_tokens": output_tokens,
             "cache_creation_input_tokens": 0,

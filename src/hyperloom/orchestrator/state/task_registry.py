@@ -16,28 +16,10 @@ from hyperloom_common.timeutil import now_iso
 from hyperloom.orchestrator.bus.resource_lock import CLEANUP_CONFIRMED_KEY, SqliteLeaseBackend
 from hyperloom.orchestrator.bus.storage.connection import SqliteConnection
 from hyperloom.orchestrator.state.task_states import TERMINAL_STATES, TRANSITIONS
-from hyperloom.inference_optimizer.trace.trajectory_trace import (
-    EVENT_TASK,
-    STATUS_CANCELLED,
-    STATUS_COMPLETED,
-    STATUS_FAILED,
-    STATUS_QUEUED,
-    STATUS_STARTED,
-    EventSpan,
-    record_event,
-    scalar_attributes,
-)
 
 
 TASK_STATES = tuple(TRANSITIONS)
 
-_TRAJECTORY_STATUS: dict[str, str] = {
-    "queued": STATUS_QUEUED,
-    "running": STATUS_STARTED,
-    "succeeded": STATUS_COMPLETED,
-    "failed": STATUS_FAILED,
-    "cancelled": STATUS_CANCELLED,
-}
 
 # Progress notes a task's ``history`` retains, oldest dropped first.
 _MAX_PROGRESS_NOTES = 120
@@ -247,25 +229,6 @@ class TaskNotFound(RuntimeError):
     """Raised when a task lookup by ``task_id`` finds no row."""
 
 
-def _record_task_state(
-    task_id: str,
-    kind: str,
-    state: str,
-    *,
-    evidence: dict[str, Any] | None = None,
-    **attributes: Any,
-) -> None:
-    """Put one task state change on the trajectory; ``queued`` is parented to the scope that created the task."""
-    context: dict[str, Any] = {} if state == "queued" else {"parent_span_id": None}
-    record_event(
-        EVENT_TASK,
-        span=EventSpan(span_id=task_id, status=_TRAJECTORY_STATUS[state]),
-        task_id=task_id,
-        attributes={**scalar_attributes(evidence), **attributes, "name": kind, "kind": kind},
-        **context,
-    )
-
-
 def _insert_queued_task(cur: Any, spec: TaskSpec) -> Task:
     """INSERT one ``queued`` row on ``cur`` and return the task it holds.
 
@@ -316,14 +279,6 @@ def _insert_queued_task(cur: Any, spec: TaskSpec) -> Task:
             task.created_at,
             task.updated_at,
         ),
-    )
-    # A rolled-back insert leaves an open row that never closes, and open rows never project.
-    _record_task_state(
-        task.task_id,
-        task.kind,
-        "queued",
-        requires_lanes=task.requires_lanes,
-        **({"dispatch_class": dispatch_class} if dispatch_class else {}),
     )
     return task
 
@@ -498,7 +453,6 @@ class TaskRegistry:
                 "UPDATE tasks SET state=?, history=?, updated_at=? WHERE task_id=?",
                 (new_state, json.dumps(history), now, task_id),
             )
-        _record_task_state(task_id, row["kind"], new_state, evidence=evidence)
         return await self.get(task_id)
 
     async def record_progress(
@@ -614,10 +568,9 @@ class TaskRegistry:
         """Fail running tasks whose lease-holder process is provably dead."""
         reason = "reconciler_dead_holder"
         reclaimed: list[str] = []
-        reclaimed_rows: list[tuple[str, str, int]] = []
         async with self.db.transaction() as cur:
             cur.execute(
-                "SELECT t.task_id, t.kind, t.history, l.pid, l.owner_scope "
+                "SELECT t.task_id, t.history, l.pid, l.owner_scope "
                 "FROM tasks t JOIN leases l ON l.task_id = t.task_id "
                 "WHERE t.state='running' AND l.pid > 0"
             )
@@ -644,9 +597,6 @@ class TaskRegistry:
                     (json.dumps(history), ts_now, task_id),
                 )
                 reclaimed.append(task_id)
-                reclaimed_rows.append((task_id, rows[0]["kind"], pid))
-        for task_id, kind, pid in reclaimed_rows:
-            _record_task_state(task_id, kind, "failed", reason=reason, dead_pid=pid)
         return reclaimed
 
     async def cancel_family(
@@ -661,23 +611,19 @@ class TaskRegistry:
             return []
         spared = {str(t or "").strip() for t in exclude_task_ids if str(t or "").strip()}
         cancelled: list[str] = []
-        kinds: dict[str, str] = {}
         async with self.db.transaction() as cur:
             placeholders = ",".join("?" * len(family_kinds))
             cur.execute(
-                f"SELECT task_id, kind, history FROM tasks WHERE state='queued' AND kind IN ({placeholders})",  # nosec B608 - generated placeholders only.
+                f"SELECT task_id, history FROM tasks WHERE state='queued' AND kind IN ({placeholders})",  # nosec B608 - generated placeholders only.
                 family_kinds,
             )
-            rows = [(r["task_id"], r["kind"], r["history"]) for r in cur.fetchall()]
+            rows = [(r["task_id"], r["history"]) for r in cur.fetchall()]
             now = now_iso()
-            for task_id, kind, history_json in rows:
+            for task_id, history_json in rows:
                 if str(task_id or "").strip() in spared:
                     continue
                 _cancel_queued_row(cur, task_id, history_json, now=now, reason=reason)
                 cancelled.append(task_id)
-                kinds[task_id] = kind
-        for task_id in cancelled:
-            _record_task_state(task_id, kinds[task_id], "cancelled", reason=reason)
         return cancelled
 
     async def cancel_if_queued(self, task_id: str, *, kind: str, reason: str) -> bool:
@@ -688,7 +634,6 @@ class TaskRegistry:
             if row is None:
                 return False
             _cancel_queued_row(cur, task_id, row["history"], now=now_iso(), reason=reason)
-        _record_task_state(task_id, kind, "cancelled", reason=reason)
         return True
 
     async def cancel_queued(
@@ -700,7 +645,6 @@ class TaskRegistry:
         """Bulk-cancel queued tasks whose kind is not in ``allowed_kinds``."""
         allowed = {str(kind or "").strip() for kind in allowed_kinds if str(kind or "").strip()}
         cancelled: list[str] = []
-        kinds: dict[str, str] = {}
         async with self.db.transaction() as cur:
             cur.execute("SELECT task_id, kind, history FROM tasks WHERE state='queued'")
             rows = [(r["task_id"], r["kind"], r["history"]) for r in cur.fetchall()]
@@ -710,9 +654,6 @@ class TaskRegistry:
                     continue
                 _cancel_queued_row(cur, task_id, history_json, now=now, reason=reason)
                 cancelled.append(task_id)
-                kinds[task_id] = kind
-        for task_id in cancelled:
-            _record_task_state(task_id, kinds[task_id], "cancelled", reason=reason)
         return cancelled
 
 

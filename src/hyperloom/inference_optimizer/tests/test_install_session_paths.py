@@ -484,12 +484,11 @@ _PLANTED_VALUES = ("https://planted.invalid", "/planted/runner")
 _PLANTED = f"export ANTHROPIC_BASE_URL='{_PLANTED_VALUES[0]}'\nexport GEAK_E2E_RUNNER='{_PLANTED_VALUES[1]}'\n"
 _REFUSAL_ADVICE = "Set KERNEL_AGENT_ENV to a file in such a directory on this container's own disk, or TMPDIR to such"
 _REPO = ASSETS.parents[3]
-_DOC_SUFFIXES = frozenset({".md", ".rst", ".sh", ".in", ".example", ".sbatch", ".template"})
+_DOC_SUFFIXES = frozenset({".md", ".rst", ".sh", ".example", ".template"})
 # Where the line is documented today; the scan below must at least find these, so it cannot pass by finding nothing.
 _DOCUMENTED_IN = frozenset(
     {
         "src/hyperloom/inference_optimizer/assets/setup_env.sh.example",
-        "src/hyperloom/inference_optimizer/assets/slurm/_incontainer.sh.in",
         "docs/reference/upgrade.md",
     }
 )
@@ -524,14 +523,13 @@ def _link_assets(checkout: Path, assets: Path = ASSETS) -> None:
 def _source_documented(
     checkout: Path, shell: dict[str, str], where: str, line: str
 ) -> tuple[int, str | None, str | None, str]:
-    """Run one documented line from the checkout as its file runs it, the slurm job under ``set -euo pipefail``.
+    """Run one documented line from the checkout as its file runs it.
 
-    Returns the line's status, the ``ANTHROPIC_BASE_URL`` and ``KERNEL_AGENT_ENV`` it left (None when the job stopped
+    Returns the line's status, the ``ANTHROPIC_BASE_URL`` and ``KERNEL_AGENT_ENV`` it left (None when the shell stopped
     at the line), and stderr.
     """
-    prelude = "set -euo pipefail\n" if where.endswith(".sh.in") else ""
     report = 'printf "status %s loaded %s from %s\\n" "$?" "${ANTHROPIC_BASE_URL-}" "${KERNEL_AGENT_ENV-}"'
-    proc = _shell_reader(checkout, shell, f"{prelude}{line}\n{report}\n")
+    proc = _shell_reader(checkout, shell, f"{line}\n{report}\n")
     ran_on = re.fullmatch(r"status (\d+) loaded (.*) from (.*)\n", proc.stdout)
     if ran_on is None:
         assert proc.returncode != 0 and not proc.stdout, (where, proc)
@@ -540,7 +538,7 @@ def _source_documented(
 
 
 def _assert_every_documented_line_stops(checkout: Path, shell: dict[str, str], *said: str) -> None:
-    """Every documented line fails with the helper's message as its only output and loads nothing; the job stops."""
+    """Every documented line fails with the helper's message as its only output and loads nothing."""
     for where, line in _documented_lines():
         status, loaded, _, err = _source_documented(checkout, shell, where, line)
         assert not loaded, (where, loaded)
@@ -629,8 +627,8 @@ def _shell_reader(checkout: Path, shell: dict[str, str], script: str) -> subproc
     ],
 )
 def test_a_planted_env_file_is_refused_by_every_reader(tmp_path, sessions, capsys, plant):
-    """Another account that works out the predictable path cannot get its file sourced: the documented source lines,
-    the slurm job and preflight all refuse it, name the entry and why, and never show what it holds; install.sh
+    """Another account that works out the predictable path cannot get its file sourced: the documented source lines
+    and preflight all refuse it, name the entry and why, and never show what it holds; install.sh
     refuses to write into a planted directory. The group-writable cases hold the check to the group as well as to
     others: a 0775 directory or 0620 file passes a check narrowed to others' write bit."""
     checkout, workspace, _ = sessions

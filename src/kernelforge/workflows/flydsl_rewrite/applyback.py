@@ -292,7 +292,7 @@ def _deny_tool_use(reason: str) -> dict:
 def _make_applyback_hooks(*, deadline_monotonic: float) -> AgentHooks:
     """Bound shell work and stop all tools during finalization reserve."""
 
-    async def _bound_bash(input_data: dict, tool_use_id, context) -> dict:
+    async def _bound_bash(input_data: dict, _tool_use_id, context) -> dict:
         remaining = deadline_monotonic - time.monotonic()
         finalization_reserve = DEFAULT_REWRITE_BUDGET.applyback_agent_finalization_reserve_sec
         if remaining <= finalization_reserve:

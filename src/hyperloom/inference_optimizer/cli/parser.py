@@ -327,27 +327,6 @@ def _add_model_context_arguments(opt: argparse.ArgumentParser) -> None:
             "is injected into prompts but drives no gating."
         ),
     )
-    opt.add_argument(
-        "--compare-against-gpu",
-        type=str,
-        default=None,
-        help=(
-            "Reference GPU hardware key for external baseline comparison "
-            "(e.g. b300 / mi355x / h200). target_analysis ALWAYS runs first, "
-            "before baseline, and always writes "
-            "$SESSION_DIR/target_analysis/target_baseline.json + a short "
-            "MD report. When this flag is set, the JSON carries the "
-            "matching InferenceX (https://inferencex.semianalysis.com) "
-            "reference data point; when unset, the JSON carries a "
-            "structured reason='no_target_gpu_configured' marker so the "
-            "report still has a deterministic 'External baseline' "
-            "section. The reference is API-measured and never influences "
-            "the Objective, scoring, or any KEEP/REVERT gate; a matching "
-            "row is surfaced to the gap advisory as direction only. "
-            "Other dimensions (model / framework / precision / ISL / OSL) "
-            "are derived from the corresponding CLI arguments."
-        ),
-    )
     opt.add_argument("--max-ticks", type=int, default=None, help="Hard tick cap (None = unlimited; mostly for tests)")
     opt.add_argument(
         "--tick-interval-sec",

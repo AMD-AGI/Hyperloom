@@ -29,13 +29,6 @@ from hyperloom.inference_optimizer.session.session_paths import runs_dir, specia
 from ..state.experience_citations import normalize_citations, shown_ids
 from hyperloom.inference_optimizer.trace.conversation_trace import ConversationRecord, append_conversation
 from hyperloom.inference_optimizer.trace.llm_trace import LLMCallRecord, LLMCallSite, append_llm_call, new_call_id
-from hyperloom.inference_optimizer.trace.trajectory_trace import (
-    EVENT_LLM_CALL,
-    STATUS_COMPLETED,
-    STATUS_FAILED,
-    llm_call_summary,
-    trajectory_span,
-)
 from .domains import (
     CUSTOM_SPECIALIST_KEY,
     FREEFORM_DOMAIN,
@@ -97,21 +90,12 @@ def _worktree_source(params: dict[str, Any], *, framework_repo_path: str = "") -
     )
 
 
-def _subprocess_call_outcome(result: SpecialistSubprocessResult) -> tuple[str, dict[str, Any]]:
-    """The terminal status and attributes of a specialist subprocess's ``llm.call`` span."""
-    attributes: dict[str, Any] = {
-        **llm_call_summary(result.trace.usage),
-        "exit_code": result.exit_code,
-        "timed_out": result.timed_out,
-    }
+def _subprocess_latency_ms(result: SpecialistSubprocessResult) -> int | None:
+    """The measured wall-clock of a specialist subprocess, in ms; ``None`` when it reported none."""
     try:
-        attributes["latency_ms"] = int(float(result.elapsed_seconds) * 1000)
+        return int(float(result.elapsed_seconds) * 1000)
     except (TypeError, ValueError):
-        pass
-    if result.error or result.timed_out:
-        attributes["error_message"] = (result.error or "timed out")[:500]
-        return STATUS_FAILED, attributes
-    return STATUS_COMPLETED, attributes
+        return None
 
 
 def _subprocess_backend_error(result: SpecialistSubprocessResult) -> str:
@@ -196,7 +180,6 @@ def _workload_prompt_fields(params: dict[str, Any]) -> dict[str, Any]:
         "gpu_type": _param(params, "gpu_type", str),
         "tp": _param(params, "tp", int),
         "arch_notes": _param(params, "arch_notes", str),
-        "target_gap_notes": _param(params, "target_gap_notes", str),
         "already_proven": _param_dicts(params, "already_proven"),
         "research_hints": _param(params, "research_hints", str),
         # Workload context warmed from SharedState.
@@ -671,35 +654,24 @@ class SpecialistRunner:
         write_heartbeat(workspace, turn=1, status="subprocess_starting")
         deadline = _ctx_deadline(ctx)
         call_id = new_call_id()
-        # The subprocess's tool and compaction events are parsed inside this span, so they inherit the specialist's
-        # component/agent and hang off its llm.call rather than the coordinator's session scope.
-        with trajectory_span(
-            EVENT_LLM_CALL,
-            call_id=call_id,
-            component="specialist",
-            agent=domain.key,
-            attributes={"name": domain.key},
-        ) as call_span:
-            # A sandbox shows the model when it is a local path.
-            sub_result: SpecialistSubprocessResult = await self.subprocess_dispatcher.run(
-                SpecialistSpawn(
-                    task_id=ctx.task.task_id,
-                    workspace=workspace,
-                    worktree=prep.worktree,
-                    worktree_base=prep.worktree_base,
-                    worktree_admin=prep.worktree_admin,
-                    system_prompt=prep.system_prompt,
-                    user_prompt=prep.user_prompt,
-                    disallowed_tools=SPECIALIST_TOOL_DENYLIST,
-                    gpu_ids=tuple(ctx.extra.get("gpu_ids") or ()),
-                    deadline=deadline,
-                    progress_cb=ctx.extra.get("specialist_progress_cb"),
-                    readable=await asyncio.to_thread(model_dirs.session_reads, self.session_dir, ctx.task.params),
-                )
+        # A sandbox shows the model when it is a local path.
+        sub_result: SpecialistSubprocessResult = await self.subprocess_dispatcher.run(
+            SpecialistSpawn(
+                task_id=ctx.task.task_id,
+                workspace=workspace,
+                worktree=prep.worktree,
+                worktree_base=prep.worktree_base,
+                worktree_admin=prep.worktree_admin,
+                system_prompt=prep.system_prompt,
+                user_prompt=prep.user_prompt,
+                disallowed_tools=SPECIALIST_TOOL_DENYLIST,
+                gpu_ids=tuple(ctx.extra.get("gpu_ids") or ()),
+                deadline=deadline,
+                progress_cb=ctx.extra.get("specialist_progress_cb"),
+                readable=await asyncio.to_thread(model_dirs.session_reads, self.session_dir, ctx.task.params),
             )
-            call_status, call_attributes = _subprocess_call_outcome(sub_result)
-            call_span.finish(call_status, **call_attributes)
-        self._record_subprocess_run(ctx, prep, sub_result, call_id, call_attributes.get("latency_ms"))
+        )
+        self._record_subprocess_run(ctx, prep, sub_result, call_id, _subprocess_latency_ms(sub_result))
         return await asyncio.to_thread(self._finalize, ctx=ctx, prep=prep, sub_result=sub_result)
 
     def _record_subprocess_run(

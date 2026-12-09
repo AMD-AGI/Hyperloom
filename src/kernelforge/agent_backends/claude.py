@@ -362,7 +362,7 @@ def _session_env_defaults() -> dict[str, str]:
     return {key: value for key, value in defaults.items() if key not in os.environ}
 
 
-async def _refuse_described_only_tool(input_data: dict, tool_use_id: str | None, context: Any) -> dict:
+async def _refuse_described_only_tool(input_data: dict, _tool_use_id: str | None, context: Any) -> dict:
     """Deny a tool the session describes only because the conversation it continues used it."""
     return {
         "hookSpecificOutput": {

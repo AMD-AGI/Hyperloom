@@ -296,7 +296,7 @@ def test_a_leg_sends_the_prompts_its_workload_records_whatever_its_shell_exports
     else:
         monkeypatch.setenv("DATASET_PATH", exported)
 
-    _export_workload(workload, tmp_path, IMAGE.ref)
+    _export_workload(workload, tmp_path, IMAGE)
 
     assert os.environ.get("DATASET_PATH") == sent
 

@@ -44,13 +44,10 @@ decaying session threshold does not apply to it. Output throughput is recorded
 but guards nothing: it follows the replayed window's output-length mix, not the
 server.
 
-Hyperloom reads `e2e_norm_intvty_p90` from the accepted `current_best` for both
-grading and advisory comparison. This is aiperf's summary P10 of the
+Hyperloom reads `e2e_norm_intvty_p90` from the accepted `current_best` for
+grading. This is aiperf's summary P10 of the
 per-request rate `OSL / E2EL_s`, representing the slow tail for a
-`LARGER_IS_BETTER` metric. Comparison does not recompute request-level metrics.
-The external reference uses `1 / P90(E2EL_s / OSL)`; finite-sample linear
-interpolation means the estimators need not be numerically identical.
-The comparison is advisory and does not change KEEP/REVERT.
+`LARGER_IS_BETTER` metric.
 
 TTFT is included in E2EL, unlike per-user `1/ITL`; on a ~114k-prompt replay TTFT
 is most of what a user waits for so grading on `1/ITL` would miss it.

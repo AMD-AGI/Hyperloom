@@ -22,9 +22,9 @@ import bisect
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
+from hyperloom_common.kb_store import FRAMEWORK_VERSION_LABEL, MODEL_TYPE_LABEL
 from hyperloom_multibranch.contracts.blackboard.peers import IntentLayer
 from hyperloom_multibranch.blackboard.families import Family, family_of
-from hyperloom_multibranch.blackboard.knowledge.warm_start import FRAMEWORK_VERSION_LABEL, MODEL_TYPE_LABEL
 from hyperloom_multibranch.blackboard.rsi.archive import SearchTree, TreeDirection
 from hyperloom_multibranch.blackboard.rsi.history import OTHER_MODEL_WEIGHT
 from hyperloom_multibranch.blackboard.rsi.report import table

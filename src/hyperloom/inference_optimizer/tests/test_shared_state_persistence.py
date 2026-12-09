@@ -260,7 +260,7 @@ async def test_pruned_family_survives_coordinator_restart(session_dir):
             "orchestration",
             Intent(
                 type=IntentType.PRUNE_BRANCH,
-                payload={"family": "target_analysis", "reason": "expensive"},
+                payload={"family": "baseline", "reason": "expensive"},
             ),
         )
     finally:
@@ -269,12 +269,12 @@ async def test_pruned_family_survives_coordinator_restart(session_dir):
     # Fresh Coordinator must still observe the prune after restart.
     c2 = Coordinator(session_dir, backends=_backends_full())
     try:
-        assert c2.shared_state.is_pruned("target_analysis")
+        assert c2.shared_state.is_pruned("baseline")
         # Prune is advisory: a delegate the phase allows still queues its task.
         await c2.router.handle_intent(
-            "orchestration", Intent(type=IntentType.DELEGATE, payload={"action_name": "target_analysis"})
+            "orchestration", Intent(type=IntentType.DELEGATE, payload={"action_name": "baseline"})
         )
-        assert [t.kind for t in await c2.tasks.queued()] == ["target_analysis"]
+        assert [t.kind for t in await c2.tasks.queued()] == ["baseline"]
         obs = await c2.bus.tail(topic="observation")
         assert any(m.payload.get("kind") == "delegate_pruned_advisory" for m in obs)
     finally:

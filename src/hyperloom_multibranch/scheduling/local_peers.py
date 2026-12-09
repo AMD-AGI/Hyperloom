@@ -13,9 +13,10 @@ briefs recall past sessions' tests from that Experience KB too
 (:func:`~hyperloom_multibranch.scheduling.experience_kb.experience_readers`). Every test is measured on a
 :class:`MeasurementHost`: the :class:`ToolboxBackend` its tests run on -- this machine's cards
 (:class:`LocalCards`), or the host's sandbox service for a hosted session
-(:class:`~hyperloom_multibranch.scheduling.hosted_peers.HostedSandboxes`) --, the image the launcher names in
-``HYPERLOOM_ACTIVE_IMAGE_REF`` and ``HYPERLOOM_ACTIVE_IMAGE_DIGEST``, and the InferenceX client inference_suite
-staged at its pin (:class:`InferenceXCheckout`), which every round of either workload runs; the canonical
+(:class:`~hyperloom_multibranch.scheduling.hosted_peers.HostedSandboxes`) --, the image ``HYPERLOOM_ACTIVE_IMAGE_REF``
+and ``HYPERLOOM_ACTIVE_IMAGE_DIGEST`` name, which the launcher sets or a local session pins to its stack
+(:mod:`~hyperloom_multibranch.scheduling.session_image`), and the InferenceX client inference_suite staged at its pin
+(:class:`InferenceXCheckout`), which every round of either workload runs; the canonical
 measurement is rendered with the workload's model and GPU type and that client, from the shipped baseline of an
 InferenceX workload and from the AgentX benchmark the session writes for an AgentX one. The gate's session service and the
 specialist runtime judge on one rule, :func:`workload_rule`; the runtime settles through a rule gate that asks the
@@ -343,12 +344,13 @@ def attempt_timeout_sec(workload: Workload) -> int:
     return max(default, trace + OUTSIDE_BOOT_SEC + workload.boot_budget_sec)
 
 
-def _export_workload(workload: Workload, toolbox_dir: Path, image_ref: str) -> None:
+def _export_workload(workload: Workload, toolbox_dir: Path, image: ActiveImage) -> None:
     """Export :func:`workload_environment` into this process, and remove a ``DATASET_PATH`` the workload does not name:
     a leg resumed in another shell sends what the first leg sent. For an AgentX workload, also write the AgentX benchmark
     ``hyperloom optimize`` generates for it to :data:`BENCHMARK_FILE` in ``toolbox_dir`` and name it in
     ``HYPERLOOM_BENCHMARK_CONFIG``: the canonical measurement is rendered from it. The benchmark serves at the
-    workload's EP and names ``image_ref``, the image the session runs on, as its image. It pins the model's directory
+    workload's EP and names ``image``, the image the session runs on, as its image, and none when that is a stack's
+    identity, which no registry serves. It pins the model's directory
     when the model is one, which the command line names by its resolved path."""
 
     exported = workload_environment(workload)
@@ -358,6 +360,7 @@ def _export_workload(workload: Workload, toolbox_dir: Path, image_ref: str) -> N
     if not workload.agentx:
         return
     from hyperloom.inference_optimizer.cli.benchmark_config import AgentXWorkload, write_agentx_benchmark
+    from hyperloom.measure.pins import ImageSource
 
     path = toolbox_dir / BENCHMARK_FILE
     benchmark = AgentXWorkload(
@@ -368,7 +371,7 @@ def _export_workload(workload: Workload, toolbox_dir: Path, image_ref: str) -> N
         ep=workload.ep,
         conc=workload.conc,
         model_path=workload.model,
-        docker_image=image_ref,
+        docker_image=image.ref if image.source is ImageSource.DECLARED else None,
         duration_sec=workload.agentx_duration_sec,
     )
     write_agentx_benchmark(path, benchmark)
@@ -437,7 +440,7 @@ def local_peers(host: MeasurementHost, sessions: SpecialistSessions, setup: Peer
     from hyperloom_multibranch.specialist.tools import register_worktree_tools
 
     layout, workload = setup.layout, setup.workload
-    _export_workload(workload, layout.toolbox, host.image.ref)
+    _export_workload(workload, layout.toolbox, host.image)
     card = _publish_session_card(host.backend, workload)
     frozen = freeze_session_base(layout.toolbox, workload, setup.reference_script, setup.inferencex_commit)
     base, setup = server_base(frozen.launch), replace(setup, agent_launch=served_launch(frozen, setup.agent_launch))
