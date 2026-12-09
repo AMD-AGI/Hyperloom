@@ -200,9 +200,11 @@ it.
   this machine's cards no longer need `HYPERLOOM_ACTIVE_IMAGE_REF` and
   `HYPERLOOM_ACTIVE_IMAGE_DIGEST`; with neither set, the session runs on the
   identity of its software stack: a `sha256` over the Python, ROCm and `hipcc`
-  versions and the version and `RECORD` hash of the installed torch, Triton,
-  aiter and framework distributions, with the git `HEAD`, diff and untracked
-  files of an editable install, under the reference
+  versions (ROCm's read under the root `hipconfig --rocmpath` prints, so ROCm
+  installed as Python wheels is identified too) and the version and `RECORD`
+  hash of the installed torch, Triton, aiter and framework distributions, with
+  the git `HEAD`, diff and untracked files of an editable install, under the
+  reference
   `hyperloom-stack/<framework>-<version>`. The session logs which image it runs
   on and sets both variables to it as it starts, and a new session records the
   stack's facts in `MB-toolbox/stack-identity.json`. Its recipes carry that
@@ -210,9 +212,10 @@ it.
   regression cases are shared with sessions on the same stack, the Recipe KB
   write-back's provenance says `base_image_source: stack` (`declared` for a
   named image), and an AgentX benchmark it writes names no `docker_image`. A
-  stack fact that cannot be probed, such as no `hipcc` on `PATH` or an aiter
-  installed by a legacy `setup.py develop` (no `RECORD`), refuses the session
-  as one variable without the other always did. The same image named
+  stack fact that cannot be probed, such as no `hipcc` or `hipconfig` on
+  `PATH`, no `.info/version` under that root, or an aiter installed by a legacy
+  `setup.py develop` (no `RECORD`), refuses the session as one variable without
+  the other always did. The same image named
   by its digest and identified by its stack is two images to the caches and
   the Recipe KB, so a container should keep naming its image. `run --resume`,
   `final-only` and `conc-sweep` now refuse, exit 1, before any test, a session

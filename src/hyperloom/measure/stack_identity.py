@@ -5,13 +5,13 @@
 
 A local multi-branch session whose launcher names no image (:mod:`hyperloom.measure.pins`) stands its stack in for one:
 a sha256 over a canonical JSON document of facts probed on this machine, never read from a variable an operator sets.
-The facts are the Python version, ROCm's version and that of the ``hipcc`` on ``PATH``, and for each of torch, Triton,
-aiter and the session's framework, every installed distribution that provides its import name: its version and the
-hash of its ``RECORD``, which lists the hash of every file a non-editable install wrote. An editable install (PEP 610
-``direct_url.json``) is its source tree: the tree's git ``HEAD``, the hash of ``git diff HEAD`` and that of its untracked
-files git does not ignore. The same stack gives the same identity on any machine and at every start; a change to any of
-these facts gives another. A fact that cannot be probed refuses the identity: no fact is recorded as unknown, which
-would let two different stacks share one.
+The facts are the Python version, the version of the ROCm whose root the ``hipconfig`` on ``PATH`` prints, that of the
+``hipcc`` on ``PATH``, and for each of torch, Triton, aiter and the session's framework, every installed distribution
+that provides its import name: its version and the hash of its ``RECORD``, which lists the hash of every file a
+non-editable install wrote. An editable install (PEP 610 ``direct_url.json``) is its source tree: the tree's git
+``HEAD``, the hash of ``git diff HEAD`` and that of its untracked files git does not ignore. The same stack gives the
+same identity on any machine and at every start; a change to any of these facts gives another. A fact that cannot be
+probed refuses the identity: no fact is recorded as unknown, which would let two different stacks share one.
 """
 
 from __future__ import annotations
@@ -43,8 +43,9 @@ SCHEMA_VERSION = 1
 STACK_REF_PREFIX = "hyperloom-stack/"
 #: The components every stack covers besides the session's framework.
 BASE_COMPONENTS = ("torch", "triton", "aiter")
-#: Where a ROCm install states its version, below the root of its tree: the nearest directory above the ``hipcc``, which
-#: may lie in the tree's ``bin`` or ``lib/llvm/bin``.
+#: Where a ROCm install states its version, below the root ``hipconfig --rocmpath`` prints. ROCm installed as Python
+#: wheels puts console-script wrappers for ``hipcc`` and ``hipconfig`` on ``PATH`` outside its tree, so the root is
+#: asked for, not inferred from where a tool lies.
 ROCM_VERSION_FILE = Path(".info") / "version"
 #: How long one probe command may take before the fact counts as unreadable.
 PROBE_TIMEOUT_SEC = 60.0
@@ -75,7 +76,7 @@ class StackIdentity:
 
 def stack_identity(framework: str) -> StackIdentity:
     """The stack of ``framework`` this interpreter runs; raises :class:`StackProbeError` naming the fact that cannot
-    be probed. Blocks: it runs ``hipcc`` and git."""
+    be probed. Blocks: it runs ``hipconfig``, ``hipcc`` and git."""
 
     providers = importlib.metadata.packages_distributions()
     facts = {"python": platform.python_version(), **_rocm()}
@@ -88,15 +89,18 @@ def stack_identity(framework: str) -> StackIdentity:
 
 
 def _rocm() -> dict[str, str]:
-    """ROCm's version and the version lines of ``hipcc --version``, of the ROCm the ``hipcc`` on ``PATH`` is in."""
+    """ROCm's version, read below the root ``hipconfig --rocmpath`` prints, and the version lines of ``hipcc --version``,
+    of the ``hipconfig`` and ``hipcc`` on ``PATH``."""
 
-    hipcc = shutil.which("hipcc")
-    if hipcc is None:
-        raise StackProbeError("no hipcc is on PATH")
-    real = Path(hipcc).resolve()
-    marker = next((root / ROCM_VERSION_FILE for root in real.parents if (root / ROCM_VERSION_FILE).is_file()), None)
-    if marker is None:
-        raise StackProbeError(f"no directory above {real} holds a ROCm version file {ROCM_VERSION_FILE}")
+    hipcc, hipconfig = shutil.which("hipcc"), shutil.which("hipconfig")
+    if hipcc is None or hipconfig is None:
+        raise StackProbeError(f"no {'hipcc' if hipcc is None else 'hipconfig'} is on PATH")
+    root = os.fsdecode(_run(hipconfig, "--rocmpath")).strip()
+    marker = Path(root) / ROCM_VERSION_FILE
+    if not root or not marker.is_file():
+        raise StackProbeError(
+            f"{hipconfig} --rocmpath printed {root!r}, which holds no ROCm version file {ROCM_VERSION_FILE}"
+        )
     try:
         rocm = marker.read_text(encoding="utf-8").strip()
     except OSError as exc:

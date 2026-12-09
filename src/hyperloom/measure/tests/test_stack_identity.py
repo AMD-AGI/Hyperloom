@@ -41,20 +41,28 @@ def _git(repo: Path, *args: str) -> None:
     )
 
 
+def _rocm_tools(bin_dir: Path, root: Path) -> None:
+    """A ``hipcc`` and a ``hipconfig`` in ``bin_dir``, the latter printing ``root`` as ROCm's."""
+
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    scripts = {
+        "hipcc": "echo 'HIP version: 6.4.43484'\necho 'AMD clang version 19.0.0git'\necho 'Target: x'\n",
+        "hipconfig": f"[ \"$1\" = --rocmpath ] && printf '%s' '{root}'\n",
+    }
+    for name, body in scripts.items():
+        (bin_dir / name).write_text("#!/bin/sh\n" + body)
+        (bin_dir / name).chmod(0o755)
+
+
 @pytest.fixture
 def site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A ROCm whose ``bin/hipcc``, first on ``PATH``, links to the one in its ``lib/llvm/bin``, and a site directory first
-    on ``sys.path`` holding a vLLM stack."""
+    """A ROCm whose ``bin``, first on ``PATH``, holds its ``hipcc`` and ``hipconfig``, and a site directory first on
+    ``sys.path`` holding a vLLM stack."""
 
     rocm = tmp_path / "rocm"
-    (rocm / "lib" / "llvm" / "bin").mkdir(parents=True)
-    (rocm / "bin").mkdir()
-    (rocm / ".info").mkdir()
+    (rocm / ".info").mkdir(parents=True)
     (rocm / ".info" / "version").write_text("6.4.1-120\n")
-    hipcc = rocm / "lib" / "llvm" / "bin" / "hipcc"
-    (rocm / "bin" / "hipcc").symlink_to(Path("..") / "lib" / "llvm" / "bin" / "hipcc")
-    hipcc.write_text("#!/bin/sh\necho 'HIP version: 6.4.43484'\necho 'AMD clang version 19.0.0git'\necho 'Target: x'\n")
-    hipcc.chmod(0o755)
+    _rocm_tools(rocm / "bin", rocm)
     monkeypatch.setenv("PATH", f"{rocm / 'bin'}:/usr/bin:/bin")
     site = tmp_path / "site-packages"
     for dist in PROVIDED:
@@ -137,9 +145,38 @@ def test_an_editable_tree_is_identified_the_same_whatever_the_account_configures
     assert stack_identity("vllm").digest == unconfigured
 
 
-def test_a_stack_missing_a_component_or_its_rocm_is_not_identified(site: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_rocm_installed_as_wheels_is_identified_by_the_root_hipconfig_prints(
+    site: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conventional = stack_identity("vllm")
+    tree = site / "_rocm_sdk_devel"
+    (tree / ".info").mkdir(parents=True)
+    (tree / ".info" / "version").write_text("10.0.0\n")
+    _rocm_tools(tmp_path / "venv" / "bin", tree)
+    monkeypatch.setenv("PATH", f"{tmp_path / 'venv' / 'bin'}:/usr/bin:/bin")
+
+    wheels = stack_identity("vllm")
+
+    assert wheels.facts["rocm"] == "10.0.0" and conventional.facts["rocm"] == "6.4.1-120"
+    assert wheels.digest != conventional.digest
+
+
+def test_a_stack_missing_a_component_or_its_rocm_is_not_identified(
+    site: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     with pytest.raises(StackProbeError, match=r"no installed distribution provides xfuser"):
         stack_identity("xdit")
+
+    _rocm_tools(tmp_path / "bare" / "bin", tmp_path / "bare")
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bare' / 'bin'}:/usr/bin:/bin")
+    with pytest.raises(
+        StackProbeError, match=r"hipconfig --rocmpath printed '.*/bare', which holds no ROCm version file"
+    ):
+        stack_identity("vllm")
+
+    (tmp_path / "bare" / "bin" / "hipconfig").unlink()
+    with pytest.raises(StackProbeError, match="no hipconfig is on PATH"):
+        stack_identity("vllm")
 
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
     with pytest.raises(StackProbeError, match="no hipcc is on PATH"):

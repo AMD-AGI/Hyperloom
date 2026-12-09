@@ -144,8 +144,8 @@ The backend runs `install_baremetal.sh` in five phases:
 A multi-branch session (`hyperloom-multibranch run`) on bare metal needs no image
 named: it runs on the identity of the host's software stack (see
 [Run a multi-branch session](../how-to/run-multibranch.md)), which needs `hipcc`
-on `PATH` and the ROCm version file `.info/version` at the root of the ROCm tree
-that `hipcc` is in. It still looks for the framework
+and `hipconfig` on `PATH` and the ROCm version file `.info/version` under the
+root `hipconfig --rocmpath` prints. It still looks for the framework
 only in the interpreter it runs under, in `site-packages` or as an editable
 tree inside the image roots, so a vLLM in the isolated framework venv is not
 found and the session is refused at its start.
