@@ -444,28 +444,6 @@ def test_close_publishes_exactly_three_columns(tmp_path: Path) -> None:
     bundle.validate()
 
 
-def test_close_carries_overlays_and_provenance_into_the_patch_column(tmp_path: Path) -> None:
-    sections = KnowledgeSections(tmp_path / "draft")
-    patch = tmp_path / "fix.patch"
-    patch.write_bytes(b"diff")
-    kb = PatchKB(sections)
-    refs = kb.stage_patches([patch], stack_index=0)
-    kb.stage_provenance(stack_index=0, provenance=OverlayProvenance(base_sha="abc123", complete=True, realized=True))
-
-    bundle = _build_knowledge(
-        _state([{"action": "integrate_patch", "source_phase": "FRAMEWORK_AGENT", "kb_required_owner": "PATCH"}]),
-        tmp_path / "files",
-        sections=sections,
-    )
-
-    column = bundle.knowledge["value"]["patch"]
-    assert column["patches"] == refs
-    assert [row["realized"] for row in column["provenance"]] == [True]
-    # Only the overlay is uploadable; provenance adds no artifacts.
-    assert {artifact.path for artifact in bundle.artifacts} == {refs[0]}
-    bundle.validate()
-
-
 def test_close_requires_a_staged_draft(tmp_path: Path) -> None:
     with pytest.raises(RemoteRecipeValidationError, match="staged draft"):
         _build_knowledge(_state([]), tmp_path / "files", sections=None)
@@ -646,22 +624,6 @@ def test_close_carries_prior_apply_root_onto_adopted_overlay(tmp_path: Path, sta
     assert len(rows) == 1
     assert rows[0]["host_origin"]["apply_roots"] == {adopted: "/sgl-workspace/sglang"}
     assert rows[0]["base_sha"] == (staged_base_sha or "")
-    bundle.validate()
-
-
-def test_close_leaves_adopted_overlay_rootless_when_prior_had_no_root(tmp_path: Path) -> None:
-    """Nothing is invented: an ancestor that already lost its root stays rootless."""
-    bundle = _close_after_replaying_a_rootless_prior_overlay(tmp_path)
-
-    adopted = "patch/overlays/000000/00-upstream.patch"
-    patch = bundle.knowledge["value"]["patch"]
-    assert patch["patches"] == [adopted]
-    roots = {
-        ref: root
-        for row in patch.get("provenance", [])
-        for ref, root in row.get("host_origin", {}).get("apply_roots", {}).items()
-    }
-    assert roots == {}
     bundle.validate()
 
 

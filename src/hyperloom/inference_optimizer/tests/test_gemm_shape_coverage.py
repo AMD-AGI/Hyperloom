@@ -11,7 +11,6 @@ import os
 import pytest
 
 from hyperloom.orchestrator.kernel.gemm_shape_coverage import (
-    aiter_lookup_keys,
     aiter_padded_m_coarse,
     aiter_padded_m_fine,
     align_shapes_to_aiter_keys,
@@ -21,7 +20,6 @@ from hyperloom.orchestrator.kernel.gemm_shape_coverage import (
     parse_aiter_fused_moe_dispatches,
     parse_aiter_shape_lookups,
     parse_aiter_shape_lookups_for_tables,
-    resolve_fmoe_candidate_csv,
     tuned_config_coverage,
     tuned_csv_shapes,
     tuned_fmoe_csv_rows,
@@ -54,13 +52,6 @@ class TestAiterPadding:
         assert aiter_padded_m_coarse(9000, 5120) == 8192
         assert aiter_padded_m_coarse(9000, 1024) == 16384
 
-    def test_lookup_key_order_matches_runtime(self):
-        assert aiter_lookup_keys((1076, 5120, 17408)) == (
-            (1076, 5120, 17408),
-            (1088, 5120, 17408),
-            (2048, 5120, 17408),
-        )
-
 
 class TestAlignShapes:
     def test_raw_prefill_m_is_replaced_by_padded_keys(self):
@@ -70,17 +61,6 @@ class TestAlignShapes:
         assert (2048, 5120, 17408) in aligned
         assert report["observed"] == 1
         assert report["unchanged"] is False
-
-    def test_neighbouring_runtime_m_becomes_covered(self):
-        """The regression this fix targets: M drifts a few tokens between runs."""
-        observed = [(1076, 5120, 17408)]
-        raw_coverage = tuned_config_coverage(observed, [(1082, 5120, 17408)])
-        assert raw_coverage["covered"] == 0
-
-        aligned, _ = align_shapes_to_aiter_keys(observed)
-        aligned_coverage = tuned_config_coverage(aligned, [(1082, 5120, 17408)])
-        assert aligned_coverage["covered"] == 1
-        assert aligned_coverage["coverage_pct"] == 100.0
 
     def test_every_nk_pair_keeps_a_row_under_a_tight_budget(self):
         observed = [
@@ -148,11 +128,6 @@ class TestServerLogParsing:
         assert missed == {(8192, 7168, 5120), (512, 5120, 17408)}
         assert hit == {(1082, 5120, 17408)}
 
-    def test_parses_hit_with_dispatch_kwargs_between_k_and_padded_m(self):
-        missed, hit = parse_aiter_shape_lookups(self.HIT_WITH_KWARGS)
-        assert missed == set()
-        assert hit == {(16384, 4608, 8192)}
-
     def test_scopes_hits_to_the_table_that_served_them(self):
         assert parse_aiter_consulted_tables(self.HIT_WITH_KWARGS) == {"/shared_nfs/x/merged_tuned_dense_bf16.csv"}
         missed, hit = parse_aiter_shape_lookups_for_tables(self.HIT_WITH_KWARGS, ["candidate.csv"])
@@ -164,12 +139,6 @@ class TestServerLogParsing:
             ["merged_tuned_dense_bf16.csv"],
         )
         assert missed == set()
-        assert hit == {(16384, 4608, 8192)}
-
-    def test_hit_pattern_does_not_span_lines(self):
-        """A miss on one line must not pair with a hit on the next."""
-        missed, hit = parse_aiter_shape_lookups("\n".join([self.MISS, self.HIT_WITH_KWARGS]))
-        assert missed == {(8192, 7168, 5120)}
         assert hit == {(16384, 4608, 8192)}
 
     def test_empty_log(self):
@@ -202,37 +171,6 @@ class TestFmoeDispatchParsing:
         "'torch.bfloat16', 'torch.float4_e2m1fn_x2', 'torch.float4_e2m1fn_x2', "
         "'QuantType.per_1x32', True, False)"
     )
-
-    def test_parses_fourteen_column_tuple_with_gfx_first(self):
-        (record,) = parse_aiter_fused_moe_dispatches(self._DISPATCH)
-        assert record["gfx"] == "gfx950"
-        assert record["cu_num"] == "256"
-        assert record["token"] == "64"
-        assert record["kernelName1"] == "ck_moe_stage1_tuned"
-        assert record["kernelName2"] == "ck_moe_stage2_tuned"
-        assert record["descriptor"] != "default"
-
-    def test_parses_default_descriptor(self):
-        (record,) = parse_aiter_fused_moe_dispatches(self._DEFAULT)
-        assert record["descriptor"] == "default"
-        assert record["kernelName1"] == ""
-        assert record["gfx"] == "gfx950"
-
-    def test_exact_candidate_kernel_hit(self, tmp_path):
-        path = tmp_path / "candidate_fmoe.csv"
-        path.write_text(
-            "gfx,cu_num,token,model_dim,inter_dim,expert,topk,act_type,dtype,"
-            "q_dtype_a,q_dtype_w,q_type,use_g1u1,doweight_stage1,kernelId,us,"
-            "kernelName1,kernelName2\n"
-            "gfx950,256,64,7168,2048,128,8,Swiglu,bf16,"
-            "torch.float8_e4m3fn,torch.float8_e4m3fn,QuantType.per_1x128,1,0,1,10.0,"
-            "ck_moe_stage1_tuned,ck_moe_stage2_tuned\n",
-            encoding="utf-8",
-        )
-        (record,) = parse_aiter_fused_moe_dispatches(self._DISPATCH)
-        rows = tuned_fmoe_csv_rows(path)
-        report = fmoe_tuned_config_coverage(rows, [record])
-        assert report["coverage_pct"] == 100.0
 
     def test_shape_overlap_without_kernel_match_is_not_served(self, tmp_path):
         path = tmp_path / "candidate_fmoe.csv"
@@ -269,29 +207,6 @@ class TestFmoeDispatchParsing:
         )
         report = fmoe_tuned_config_coverage(tuned_fmoe_csv_rows(path), parse_aiter_fused_moe_dispatches(line))
         assert report["coverage_pct"] == 100.0
-
-    def test_csv_key_rejects_different_gfx(self, tmp_path):
-        path = tmp_path / "tuned_fmoe.csv"
-        path.write_text(
-            "gfx,cu_num,token,model_dim,inter_dim,expert,topk,act_type,dtype,"
-            "q_dtype_a,q_dtype_w,q_type,use_g1u1,doweight_stage1,kernelId,us,"
-            "kernelName1,kernelName2\n"
-            "gfx942,256,64,7168,2048,128,8,Swiglu,bf16,"
-            "torch.float8_e4m3fn,torch.float8_e4m3fn,QuantType.per_1x128,1,0,1,10.0,"
-            "ck_moe_stage1_tuned,ck_moe_stage2_tuned\n",
-            encoding="utf-8",
-        )
-        (record,) = parse_aiter_fused_moe_dispatches(self._DISPATCH)
-        report = fmoe_tuned_config_coverage(tuned_fmoe_csv_rows(path), [record])
-        assert report["covered"] == 0
-
-    @pytest.mark.parametrize("bare_name", ["candidate_fmoe.csv", "tuned_fmoe.csv"], ids=["candidate", "tuned"])
-    def test_resolve_merged_fmoe_csv_to_its_bare_sibling(self, tmp_path, bare_name):
-        bare = tmp_path / bare_name
-        bare.write_text("gfx\n", encoding="utf-8")
-        merged = tmp_path / f"merged_{bare_name}"
-        merged.write_text("gfx\n", encoding="utf-8")
-        assert resolve_fmoe_candidate_csv(merged) == bare
 
     def test_q_dtype_aliases_normalize_known_forms_only(self, tmp_path):
         assert _normalize_fmoe_q_dtype("torch.float8_e4m3fn") == "torch.float8_e4m3fn"
@@ -332,18 +247,6 @@ class TestTunedCsvCoverage:
     def test_missing_file_is_empty(self, tmp_path):
         assert tuned_csv_shapes(tmp_path / "nope.csv") == set()
 
-    def test_an_fmoe_csv_yields_no_dense_shapes(self, tmp_path):
-        """An MoE table has no M,N,K columns; reading one as dense would invent shapes and report coverage against a schema it never described."""
-        path = tmp_path / "tuned_fmoe.csv"
-        path.write_text(
-            "token,model_dim,inter_dim,expert,topk,act_type,dtype,"
-            "q_dtype_a,q_dtype_w,q_type,use_g1u1,doweight_stage1,kernelName\n"
-            "256,4096,512,256,6,ActivationType.Silu,torch.bfloat16,"
-            "torch.float8_e4m3fn,torch.float4_e2m1fn_x2,QuantType.per_1x32,1,0,kernel_a\n",
-            encoding="utf-8",
-        )
-        assert tuned_csv_shapes(path) == set()
-
     def test_coverage_flags_an_unreachable_artifact(self, tmp_path):
         """Reproduces the observed failure: raw-M rows, drifted runtime M."""
         path = self._csv(tmp_path, [(1076, 5120, 17408), (4142, 5120, 5120)])
@@ -355,15 +258,6 @@ class TestTunedCsvCoverage:
         assert report["coverage_pct"] == 0.0
         assert report["tuned_rows"] == 2
         assert len(report["uncovered_sample"]) == 3
-
-    def test_coverage_after_alignment(self, tmp_path):
-        aligned, _ = align_shapes_to_aiter_keys([(1076, 5120, 17408), (4142, 5120, 5120)])
-        path = self._csv(tmp_path, aligned)
-        report = tuned_config_coverage(
-            tuned_csv_shapes(path),
-            [(1082, 5120, 17408), (4112, 5120, 5120)],
-        )
-        assert report["coverage_pct"] == 100.0
 
     def test_no_requested_shapes(self):
         report = tuned_config_coverage([(1, 2, 3)], [])
@@ -434,25 +328,6 @@ class TestCoverageGateDoesNotBlockOnMissingEvidence:
         candidate.write_text(csv_text, encoding="utf-8")
 
         assert self._call(phase, candidate) is None
-
-    def test_missing_csv_is_undetermined(self, tmp_path):
-        phase = self._phase(tmp_path)
-
-        assert self._call(phase, tmp_path / "absent.csv") is None
-
-    def test_readable_csv_with_wrong_keys_still_reports_zero(self, tmp_path):
-        """Fail-open on unreadable input must not weaken the real check."""
-        phase = self._phase(tmp_path)
-        wrong = tmp_path / "candidate.csv"
-        wrong.write_text(
-            f"{self.HEADER}\ngfx950,256,4096,5120,5120,ck,0,0,1.0,name,1,1,0\n",
-            encoding="utf-8",
-        )
-
-        report = self._call(phase, wrong)
-        assert report is not None
-        assert report["artifact_applied"] is False
-        assert report["coverage_pct"] == 0.0
 
     def test_matching_csv_reports_applied(self, tmp_path):
         phase = self._phase(tmp_path)

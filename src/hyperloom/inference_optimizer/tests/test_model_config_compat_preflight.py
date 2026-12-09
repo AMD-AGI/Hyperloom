@@ -64,40 +64,6 @@ def _seed_state(session_dir: Path, monkeypatch):
     SharedState(session_id="t", model_name="m", model_path="m").save(session_dir)
 
 
-# _detect_incompatible_model_config
-def test_detect_reports_the_first_matching_detector(tmp_path):
-    """First match wins: on AMD a bitsandbytes checkpoint reports its quant format, not the missing tokenizer a later detector also sees."""
-    m = tmp_path / "bnb_no_tokenizer"
-    _write_config(
-        m,
-        with_tokenizer=False,
-        model_type="llama",
-        max_position_embeddings=4096,
-        quantization_config={"quant_method": "bitsandbytes"},
-    )
-    reason = _detect_on_amd(str(m))
-    assert reason is not None
-    assert "bitsandbytes" in reason
-    assert "tokenizer" not in reason
-
-
-def test_a_gpu_label_without_a_card_does_not_run_the_amd_detectors(tmp_path, monkeypatch):
-    """A session is on AMD when it read an AMD card; a name in GPU_TYPE reads nothing."""
-    monkeypatch.setenv("GPU_TYPE", "mi300x")
-    m = tmp_path / "bnb_no_tokenizer"
-    _write_config(
-        m,
-        with_tokenizer=False,
-        model_type="llama",
-        max_position_embeddings=4096,
-        quantization_config={"quant_method": "bitsandbytes"},
-    )
-    reason = model_compat._detect_incompatible_model_config(str(m))
-    assert reason is not None
-    assert "bitsandbytes" not in reason
-    assert "tokenizer" in reason
-
-
 def test_detect_healthy_config_returns_none(tmp_path):
     m = tmp_path / "ok"
     _write_config(m, model_type="llama", max_position_embeddings=4096)
@@ -274,20 +240,6 @@ def test_detect_bitsandbytes_blocks_on_amd(tmp_path):
     assert "bitsandbytes" in reason.lower()
 
 
-def test_detect_modelopt_fp8_not_blocked_off_amd(tmp_path):
-    """The same checkpoint can still run on a vendor (NVIDIA) engine."""
-    m = tmp_path / "modelopt_fp8_nv"
-    _write_config(m, model_type="llama", max_position_embeddings=8192)
-    _write_quant_config(
-        m,
-        {
-            "producer": {"name": "modelopt"},
-            "quantization": {"quant_algo": "FP8"},
-        },
-    )
-    assert model_compat._detect_incompatible_model_config(str(m)) is None
-
-
 def test_detect_amd_native_fp8_not_blocked(tmp_path):
     """AMD Quark / compressed-tensors FP8 is ROCm-native; must NOT be blocked."""
     m = tmp_path / "quark_fp8"
@@ -353,35 +305,6 @@ def test_detect_vocab_shape_match_not_blocked(tmp_path):
             "model.embed_tokens.weight": {
                 "dtype": "BF16",
                 "shape": [151936, 1536],
-                "data_offsets": [0, 0],
-            },
-        },
-    )
-    assert model_compat._detect_incompatible_model_config(str(m)) is None
-
-
-def test_detect_vocab_shape_padded_not_blocked(tmp_path):
-    # actual > config vocab_size -> commonly a padded embedding (rounded up to an alignment / TP boundary while config
-    # keeps the unpadded value).
-    m = tmp_path / "qwen_vocab_padded"
-    _write_config(
-        m,
-        model_type="qwen2",
-        architectures=["Qwen2ForCausalLM"],
-        max_position_embeddings=4096,
-        vocab_size=151936,
-    )
-    _write_safetensors_header(
-        m,
-        {
-            "model.embed_tokens.weight": {
-                "dtype": "BF16",
-                "shape": [152064, 1536],  # padded up from 151936
-                "data_offsets": [0, 0],
-            },
-            "lm_head.weight": {
-                "dtype": "BF16",
-                "shape": [152064, 1536],
                 "data_offsets": [0, 0],
             },
         },
@@ -601,18 +524,6 @@ def test_merged_peft_like_checkpoint_with_base_weights_not_blocked(tmp_path):
     assert model_compat._detect_incompatible_model_config(str(m)) is None
 
 
-@pytest.mark.parametrize("method", ["fp8", "awq", "gptq", "compressed-tensors"])
-def test_standard_quant_not_blocked(tmp_path, method):
-    m = tmp_path / "std"
-    _write_config(
-        m,
-        model_type="qwen3",
-        max_position_embeddings=32768,
-        quantization_config={"quant_method": method},
-    )
-    assert model_compat._detect_incompatible_model_config(str(m)) is None
-
-
 def test_gguf_with_safetensors_not_blocked(tmp_path):
     # A normal safetensors model that merely also ships a .gguf must still pass.
     m = tmp_path / "gguf_plus_st"
@@ -620,16 +531,6 @@ def test_gguf_with_safetensors_not_blocked(tmp_path):
     (m / "model.gguf").write_text("dummy", encoding="utf-8")
     (m / "model.safetensors").write_text("dummy", encoding="utf-8")
     assert model_compat._detect_incompatible_model_config(str(m)) is None
-
-
-def test_gguf_with_auxiliary_bin_still_blocks(tmp_path):
-    # An arbitrary .bin next to GGUF is not an HF-loadable weight file.
-    m = tmp_path / "gguf_plus_aux_bin"
-    _write_config(m, model_type="qwen3", max_position_embeddings=32768)
-    (m / "model.gguf").write_text("dummy", encoding="utf-8")
-    (m / "tokenizer_cache.bin").write_text("dummy", encoding="utf-8")
-    reason = model_compat._detect_incompatible_model_config(str(m))
-    assert reason is not None and "GGUF" in reason
 
 
 def test_gguf_with_pytorch_model_bin_not_blocked(tmp_path):

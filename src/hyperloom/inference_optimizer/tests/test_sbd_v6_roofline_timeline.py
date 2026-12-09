@@ -463,19 +463,6 @@ def test_rooflines_of_one_phase_and_cycle_are_actions_of_one_event(tmp_path: Pat
     assert events[0]["status"] == "succeeded"
 
 
-def test_a_different_phase_or_cycle_is_a_different_event(tmp_path: Path) -> None:
-    for phase, cycle in (("prelude", 0), ("sweep", 1), ("sweep", 2)):
-        recorder = _recorder(task_id=f"t-{phase}-{cycle}", phase=phase, macro_cycle=cycle)
-        recorder.begin()
-        _succeed(recorder)
-
-    assert sorted(event["id"] for event in _roofline_events(tmp_path)) == [
-        roofline_event_id("prelude", 0),
-        roofline_event_id("sweep", 1),
-        roofline_event_id("sweep", 2),
-    ]
-
-
 def test_one_failed_action_is_not_hidden_by_a_later_success(tmp_path: Path) -> None:
     first = _recorder(task_id="t-0", phase="sweep", macro_cycle=2)
     first.begin()

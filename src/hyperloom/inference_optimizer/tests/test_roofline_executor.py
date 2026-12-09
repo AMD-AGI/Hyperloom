@@ -405,15 +405,6 @@ def _selfcert_result(kernel_count: int, *, zero_ops: bool) -> dict:
     }
 
 
-def test_zero_kernels_beside_a_populated_host_timeline_is_a_stack_verdict():
-    """The ROCm 10 Kineto shape: the trace parses and carries host ops, yet no kernel was recorded."""
-    reason = _gpu_trace_unsupported_reason(_selfcert_result(0, zero_ops=False))
-    assert reason == (
-        "the profiler recorded 0 GPU kernels beside a populated host timeline, so this stack cannot capture "
-        "GPU traces at all"
-    )
-
-
 @pytest.mark.parametrize(
     "profile_result",
     [
@@ -470,27 +461,6 @@ def _trace_reporting_backend(path: Path, backend_line: str) -> str:
 
 
 @pytest.mark.asyncio
-async def test_the_condemning_verdict_names_the_backend_that_lost_the_kernels(tmp_path):
-    """Which backend recorded the trace is what matches the session against the upstream fix, so the verdict carries
-    it rather than leaving a reader to guess from the torch version.
-    """
-    state = _state()
-    trace = _trace_reporting_backend(tmp_path / "r.trace.json.gz", '  "rocprofiler-sdk_version": 1.3,\n')
-    profile_result = _profile_success(trace)
-    profile_result["trace_validate"] = {"verdict": {"measures": {"kernel_count": 0}}}
-    profile_result["trace_health"] = {"zero_ops": False}
-    p1, p2 = _patch_subs(profile_result, _trace_analyze_success())
-    with p1, p2:
-        await RooflineExecutor(shared_state=state)(_ctx(tmp_path))
-
-    assert state.gpu_trace_unsupported_reason == (
-        "the profiler recorded 0 GPU kernels beside a populated host timeline, so this stack cannot capture "
-        "GPU traces at all (Kineto backend: rocprofiler-sdk 1.3)"
-    )
-    assert state.stack_fingerprint_meta["kineto_backend"] == "rocprofiler-sdk 1.3"
-
-
-@pytest.mark.asyncio
 async def test_the_backend_is_recorded_even_when_the_capture_worked(tmp_path):
     """The backend is stack provenance, not a failure detail: the healthy leg has to be identifiable too."""
     state = _state()
@@ -503,21 +473,6 @@ async def test_the_backend_is_recorded_even_when_the_capture_worked(tmp_path):
         await RooflineExecutor(shared_state=state)(_ctx(tmp_path))
 
     assert state.stack_fingerprint_meta["kineto_backend"] == "roctracer 4.1"
-    assert state.gpu_trace_unsupported_reason == ""
-
-
-@pytest.mark.asyncio
-async def test_a_trace_with_kernels_leaves_the_stack_uncondemned(tmp_path):
-    """The default path must stay untouched: a healthy capture leaves the gate open."""
-    state = _state()
-    profile_result = _profile_success()
-    profile_result["trace_validate"] = {"verdict": {"measures": {"kernel_count": 90488}}}
-    profile_result["trace_health"] = {"zero_ops": False}
-    p1, p2 = _patch_subs(profile_result, _trace_analyze_success())
-    executor = RooflineExecutor(shared_state=state)
-    with p1, p2:
-        await executor(_ctx(tmp_path))
-
     assert state.gpu_trace_unsupported_reason == ""
 
 

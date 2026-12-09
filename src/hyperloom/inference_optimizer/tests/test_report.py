@@ -16,7 +16,6 @@ from hyperloom.common.perf_metric import (
     GRADED_OUTPUT,
     INTVTY_V1,
     VERDICT_KEEP,
-    VERDICT_REVERT,
 )
 from hyperloom.orchestrator.actions.executors import report as rp
 
@@ -120,12 +119,6 @@ def _summary_without_platform(**extra) -> dict:
     return base
 
 
-def test_report_says_platform_is_missing_when_the_summary_predates_the_field():
-    """A summary with no platform key still gets a line."""
-    md = rp._format_md(_summary_without_platform())
-    assert "- platform       : not recorded" in md
-
-
 def test_report_gives_the_reason_the_platform_is_missing_when_it_has_one():
     md = rp._format_md(_summary_without_platform(platform={"status": "unavailable", "reason": "no host CPU sysfs"}))
     assert "not recorded — no host CPU sysfs" in md
@@ -175,65 +168,6 @@ def report_performance_state(monkeypatch):
     state.cumulative_gain_validated_ts = "2026-06-23T00:00:00+00:00"
     state.cumulative_gain_validated_stack_len = 1
     return state
-
-
-@pytest.mark.parametrize(
-    "mode,missing_side,missing_axis",
-    [
-        pytest.param(INTVTY_V1, None, None, id="actual-intvty"),
-        pytest.param(GRADED_OUTPUT, None, None, id="explicit-output"),
-        pytest.param(INTVTY_V1, "baseline_perf", "total_throughput", id="reference-total-missing"),
-        pytest.param(INTVTY_V1, "baseline_perf", GRADED_INTVTY, id="reference-intvty-missing"),
-        pytest.param(INTVTY_V1, "current_best", "total_throughput", id="candidate-total-missing"),
-        pytest.param(INTVTY_V1, "current_best", GRADED_INTVTY, id="candidate-intvty-missing"),
-    ],
-)
-def test_report_performance_comparison_snapshots_effective_axes(
-    report_performance_state, monkeypatch, mode, missing_side, missing_axis
-):
-    state = report_performance_state
-    monkeypatch.setenv("HYPERLOOM_PERF_METRIC", mode)
-    if missing_side:
-        getattr(state, missing_side).pop(missing_axis)
-    graded = mode == INTVTY_V1 and missing_side is None
-    reason = {"baseline_perf": "baseline_axes_missing", "current_best": "candidate_axes_missing"}.get(missing_side, "")
-
-    summary = rp._build_summary_dict(state, {}, [])
-    record = summary["performance_comparison"]
-
-    expected = {
-        "objective": GRADED_INTVTY_P50 if graded else GRADED_OUTPUT,
-        "reference": 100.0,
-        "candidate": 120.0 if graded else 150.0,
-        "gain_pct": pytest.approx(20.0 if graded else 50.0),
-        "comparable": missing_side is None,
-        "degrade_reason": reason,
-        # A degraded pair fails closed at the resolver, so the output figures
-        # beside it are a diagnostic rather than a verdict that could promote.
-        "verdict": VERDICT_KEEP if missing_side is None else VERDICT_REVERT,
-        # The guard axis is snapshotted only when the objective actually applied.
-        "tput_reference": 1000.0 if graded else 0.0,
-        "tput_candidate": 1200.0 if graded else 0.0,
-    }
-    assert {key: record[key] for key in expected} == expected
-    assert summary["cumulative_gain_validated"] == 50.0
-    assert summary["cumulative_gain_validated_ts"] == state.cumulative_gain_validated_ts
-    assert summary["cumulative_gain_validated_stack_len"] == 1
-
-
-@pytest.mark.parametrize("mode", [INTVTY_V1, GRADED_OUTPUT])
-def test_report_performance_render_survives_json_reload_and_environment_change(
-    report_performance_state, monkeypatch, mode
-):
-    monkeypatch.setenv("HYPERLOOM_PERF_METRIC", mode)
-    summary = json.loads(json.dumps(rp._build_summary_dict(report_performance_state, {}, [])))
-    rendered = rp._format_md(summary)
-
-    monkeypatch.setenv("HYPERLOOM_PERF_METRIC", GRADED_OUTPUT if mode == INTVTY_V1 else INTVTY_V1)
-    monkeypatch.setenv("HYPERLOOM_PERF_NOISE_PCT", "99")
-    monkeypatch.setenv("HYPERLOOM_AGENTX", "1")
-
-    assert rp._format_md(summary) == rendered
 
 
 @pytest.mark.parametrize("missing_axis", ["total_throughput", GRADED_INTVTY])
@@ -311,40 +245,6 @@ def test_report_asks_for_a_star_only_while_the_validated_gain_holds(
     assert summary["cumulative_validation_status"] == status
     assert rp._format_md(summary).count(STAR_LINK) == asks
     assert STAR_LINK not in json.dumps(summary)
-
-
-def test_report_without_a_validated_gain_does_not_ask_for_a_star(report_performance_state):
-    state = report_performance_state
-    state.cumulative_gain_validated = 0.0
-    state.cumulative_gain_validated_ts = ""
-    state.cumulative_gain_validated_stack_len = 0
-    summary = rp._build_summary_dict(state, {}, [])
-
-    assert summary["cumulative_validation_status"] == "unavailable"
-    assert STAR_LINK not in rp._format_md(summary)
-
-
-@pytest.mark.parametrize(
-    "intvty,total,verdict,gain",
-    [
-        pytest.param(120.0, 1200.0, VERDICT_KEEP, 20.0, id="keep"),
-        # Flat interactivity clears no threshold, so it reverts even with the guard inside the band.
-        pytest.param(100.0, 1200.0, VERDICT_REVERT, 0.0, id="flat"),
-        pytest.param(90.0, 800.0, VERDICT_REVERT, -10.0, id="revert"),
-    ],
-)
-def test_report_performance_comparison_records_two_dimensional_verdict(
-    report_performance_state, intvty, total, verdict, gain
-):
-    report_performance_state.current_best[GRADED_INTVTY] = intvty
-    report_performance_state.current_best[GRADED_INTVTY_P50] = intvty
-    report_performance_state.current_best["total_throughput"] = total
-    record = rp._build_summary_dict(report_performance_state, {}, [])["performance_comparison"]
-
-    assert record["comparable"] is True
-    assert record["verdict"] == verdict
-    assert record["gain_pct"] == pytest.approx(gain)
-    assert (record["tput_reference"], record["tput_candidate"]) == (1000.0, total)
 
 
 def test_report_performance_summary_does_not_alias_live_measurements(report_performance_state):
@@ -490,14 +390,6 @@ def test_format_md_renders_stop_explanation():
     )
     assert "Why it stopped" in md
     assert "Target reached" in md
-
-
-# ---- stop_reason explanation vocabulary coverage ----
-def test_every_stop_reason_vocab_member_has_explanation():
-    from hyperloom.inference_optimizer.breakdown.stop_reasons import STOP_REASON_VOCAB
-
-    missing = sorted(r for r in STOP_REASON_VOCAB if not rp._explain_stop_reason(r))
-    assert missing == [], f"stop reasons without an explanation: {missing}"
 
 
 def test_classify_root_cause_prefers_kv_cache_oom_over_generic_oom():

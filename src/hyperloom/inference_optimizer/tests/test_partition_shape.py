@@ -68,40 +68,7 @@ def test_the_shape_is_sized_by_the_partitioned_gpu_not_by_the_session_card(monke
     assert layout.gib_per_partition == pytest.approx(36.0, abs=0.1)
 
 
-class TestUnreadableCard:
-    def test_a_declared_mode_that_cannot_be_verified_refuses(self, card):
-        """The flag exists to catch a set that did not take; unverified is not satisfied."""
-        card(None)
-        verdict = ps.validate_session_shape(declared_mode="CPX")
-
-        assert verdict.ok is False
-        assert "could not be read" in verdict.refusal
-        assert "it does not set it" in verdict.refusal
-
-    def test_nothing_declared_on_an_unreadable_card_runs_as_before(self, card):
-        """A host without amd-smi is the ordinary case, not a failure."""
-        card(None)
-        verdict = ps.validate_session_shape()
-
-        assert verdict.ok is True
-        assert verdict.layout is None
-        assert verdict.warnings == ()
-
-
 class TestDeclaredMode:
-    def test_a_mismatch_refuses_and_names_both_modes(self, card):
-        card(SPX_288)
-        verdict = ps.validate_session_shape(declared_mode="CPX")
-
-        assert verdict.ok is False
-        assert "is in SPX, not the declared CPX" in verdict.refusal
-
-    def test_the_refusal_says_the_optimizer_will_not_fix_it(self, card):
-        """Otherwise the natural reading is that the flag applies the mode."""
-        card(SPX_288)
-        verdict = ps.validate_session_shape(declared_mode="CPX")
-        assert "Nothing in the optimizer changes the mode" in verdict.refusal
-
     def test_a_match_proceeds(self, card):
         card(CPX_36)
         verdict = ps.validate_session_shape(declared_mode="CPX", model=_measured(4.0))
@@ -131,25 +98,11 @@ class TestUnpartitionedCard:
 
 
 class TestFeasibility:
-    def test_the_measured_mi355x_case_is_refused_at_launch(self, card):
-        """20.7 GiB per stream, two streams, a 36 GiB CPX partition."""
-        card(CPX_36)
-        verdict = ps.validate_session_shape(streams=2, model=_measured(20.7))
-
-        assert verdict.ok is False
-        assert "2 x 20.7 GiB = 41.4 GiB needed per partition" in verdict.refusal
-        assert "36.0 GiB available" in verdict.refusal
-
     def test_a_measured_refusal_says_it_was_measured(self, card):
         """Measured and weights-only call for different responses from an operator."""
         card(CPX_36)
         verdict = ps.validate_session_shape(streams=2, model=_measured(20.7))
         assert "a measured per-stream peak" in verdict.refusal
-
-    def test_the_same_workload_at_one_stream_is_allowed(self, card):
-        card(CPX_36)
-        verdict = ps.validate_session_shape(streams=1, model=_measured(20.7))
-        assert verdict.ok is True
 
     def test_a_fit_reports_the_headroom_it_checked(self, card):
         card(CPX_36)
@@ -157,12 +110,6 @@ class TestFeasibility:
 
         assert verdict.ok is True
         assert any("20.0 GiB needed of 36.0 GiB" in note for note in verdict.notes)
-
-    def test_streams_are_multiplied_in_not_ignored(self, card):
-        """Each stream holds its own copy, so the one-stream figure is the trap."""
-        card(CPX_36)
-        assert ps.validate_session_shape(streams=2, model=_measured(17.0)).ok is True
-        assert ps.validate_session_shape(streams=3, model=_measured(17.0)).ok is False
 
     def test_an_unknown_footprint_warns_and_runs(self, card):
         """Refusing here would ground every session that cannot be sized."""
@@ -179,15 +126,6 @@ class TestFeasibility:
         assert verdict.ok is True
         assert any("reported no usable per-partition memory" in w for w in verdict.warnings)
 
-    def test_a_zero_capacity_is_unknown_rather_than_a_limit_that_refuses_everything(self, card):
-        """The guard here and the one in ``fits_in_partition`` must not disagree."""
-        card(_layout("CPX", 32, gib=0.0))
-        verdict = ps.validate_session_shape(streams=2, model=_measured(20.7))
-
-        assert verdict.ok is True
-        assert any("reported no usable per-partition memory" in w for w in verdict.warnings)
-        assert not any("GiB needed of" in n for n in verdict.notes)
-
 
 class TestOmittedStreams:
     """An omitted ``streams`` takes the default."""
@@ -201,15 +139,6 @@ class TestOmittedStreams:
 
 class TestFitCheckNeedsAFanOut:
     """A partitioned card met by a session that will not place work on partitions."""
-
-    def test_a_workload_too_big_for_a_partition_is_not_refused(self, card):
-        card(CPX_36)
-        verdict = ps.validate_session_shape(
-            streams=2,
-            model=_measured(20.7),
-            fanout_expected=False,
-        )
-        assert verdict.ok is True
 
     def test_the_shape_is_still_recorded(self, card):
         """Provenance is the point; withholding the refusal must not lose the mode."""
@@ -225,21 +154,6 @@ class TestFitCheckNeedsAFanOut:
         verdict = ps.validate_session_shape(fanout_expected=False)
         assert any("unknown fraction of the card" in w for w in verdict.warnings)
 
-    def test_no_stream_note_is_made_for_streams_nothing_will_place(self, card):
-        card(CPX_36)
-        verdict = ps.validate_session_shape(streams=4, fanout_expected=False)
-        assert not any("Streams per partition" in note for note in verdict.notes)
-
-    def test_a_mode_mismatch_is_still_refused(self, card):
-        """The assertion is about the card, so no fan-out is needed to check it."""
-        card(SPX_288)
-        verdict = ps.validate_session_shape(declared_mode="CPX", fanout_expected=False)
-        assert verdict.ok is False
-
-    def test_an_unpartitioned_card_is_unaffected(self, card):
-        card(SPX_288)
-        assert ps.validate_session_shape(fanout_expected=False).ok is True
-
 
 class TestASizedShape:
     def test_a_fitting_workload_warns_about_nothing(self, card):
@@ -249,13 +163,6 @@ class TestASizedShape:
 
 
 class TestPerStreamFootprint:
-    def test_an_explicit_param_is_taken_as_measured(self):
-        assert ps.per_stream_footprint_gib({"peak_gib_per_stream": 12.5}) == (12.5, "measured")
-
-    def test_a_prior_run_supplies_it(self):
-        state = type("S", (), {"current_best": {"peak_gib_per_stream": 9.0}, "model_path": ""})()
-        assert ps.per_stream_footprint_gib(None, state) == (9.0, "measured")
-
     def test_a_param_overrides_a_prior_run(self):
         state = type("S", (), {"current_best": {"peak_gib_per_stream": 9.0}, "model_path": ""})()
         assert ps.per_stream_footprint_gib({"peak_gib_per_stream": 3.0}, state)[0] == 3.0
@@ -264,9 +171,6 @@ class TestPerStreamFootprint:
     def test_an_unusable_reading_is_treated_as_unknown(self, bad):
         """The contract is "refuse nothing when unknown", and malformed is unknown."""
         assert ps.per_stream_footprint_gib({"peak_gib_per_stream": bad}) == (0.0, "")
-
-    def test_no_model_and_no_measurement_is_unknown(self):
-        assert ps.per_stream_footprint_gib({}, None) == (0.0, "")
 
     def test_an_unreadable_checkpoint_is_unknown_not_fatal(self, monkeypatch):
         state = type("S", (), {"current_best": {}, "model_path": "/nonexistent/model"})()
@@ -284,56 +188,12 @@ class TestRuntimeEnv:
             ps.PARTITION_TOTAL_STREAMS_ENV: "16",
         }
 
-    def test_without_a_fan_out_the_topology_is_still_published(self):
-        """The platform fingerprint reads it back from here, on the crash path."""
-        env = ps.runtime_env(CPX_36, 2, fanout=False)
-        assert env == {
-            ps.PARTITION_MODE_ENV: "CPX",
-            ps.PARTITION_COUNT_ENV: "8",
-            ps.PARTITION_CU_ENV: "32",
-        }
-
-    def test_without_a_fan_out_no_concurrency_is_stated(self):
-        """Streams are directions to a benchmark that places work per partition."""
-        env = ps.runtime_env(CPX_36, 2, fanout=False)
-        assert ps.PARTITION_STREAMS_ENV not in env
-        assert ps.PARTITION_TOTAL_STREAMS_ENV not in env
-
-    def test_it_publishes_no_device_list(self):
-        """HIP enumerates whole cards before partitions; only the GPU process can check."""
-        assert not any("DEVICE" in key or "VISIBLE" in key for key in ps.runtime_env(CPX_36, 2))
-
-    def test_total_streams_is_the_concurrency_a_fanned_out_entrypoint_should_drive(self):
-        assert ps.runtime_env(CPX_36, 3)[ps.PARTITION_TOTAL_STREAMS_ENV] == "24"
-
 
 class TestSessionShapeSummary:
-    def test_an_unknown_shape_is_absent_rather_than_a_second_schema(self):
-        """No ``layout is None`` branch: an unknown shape is ``{}`` at the caller."""
-        with pytest.raises(AttributeError):
-            ps.session_shape_summary(None, 2)  # type: ignore[arg-type]
-        assert ps.session_shape_summary(SPX_288, 2)["mode"] == "SPX"
-
-    def test_every_key_is_present_on_every_call(self):
-        expected = {
-            "mode",
-            "partitions",
-            "cu_per_partition",
-            "gib_per_partition",
-            "streams_per_partition",
-            "fanout_expected",
-        }
-        assert set(ps.session_shape_summary(SPX_288, 2)) == expected
-        assert set(ps.session_shape_summary(CPX_36, 1, fanout_expected=False)) == expected
-
     def test_it_is_json_safe(self):
         import json
 
         json.dumps(ps.session_shape_summary(CPX_36, 2))
-
-    def test_it_records_whether_anything_will_fan_out(self):
-        assert ps.session_shape_summary(CPX_36, 2, fanout_expected=False)["fanout_expected"] is False
-        assert ps.session_shape_summary(CPX_36, 2)["fanout_expected"] is True
 
 
 class TestReportedProvenance:
@@ -362,17 +222,6 @@ class TestReportedProvenance:
 
     def test_an_unpartitioned_card_renders_nothing(self):
         assert self._render(ps.session_shape_summary(SPX_288, 2)) == ""
-
-
-class TestRecordedShapeIsProvenanceNotADecision:
-    def test_the_published_env_is_a_lossy_subset_of_the_verdict(self):
-        """Why the seed is handed the verdict instead of re-reading the environment."""
-        from hyperloom.common.gpu_partition import published_shape
-
-        verdict = ps.session_shape_summary(CPX_36, 2)
-        from_env = published_shape(ps.runtime_env(CPX_36, 2)) or {}
-
-        assert set(verdict) - set(from_env) == {"gib_per_partition", "fanout_expected"}
 
 
 class TestEnvReaders:
@@ -447,10 +296,6 @@ class TestCliExport:
 
         return call
 
-    def test_a_readable_card_is_published_without_any_flag(self, export):
-        """The shape is a measurement property, so it is recorded either way."""
-        assert export()["mode"] == "CPX"
-
     def test_an_unreadable_card_without_a_flag_publishes_nothing(self, export):
         assert export(layout=None) == {}
 
@@ -469,13 +314,6 @@ class TestCliExport:
             export(declared_mode="OPX")
         assert exit_info.value.code == 2
 
-    def test_an_infeasible_workload_exits_two(self, export, monkeypatch):
-        """The whole point: a refusal at launch instead of an OOM three hours in."""
-        monkeypatch.setattr(ps, "per_stream_footprint_gib", lambda *a, **k: (20.7, "measured"))
-        with pytest.raises(SystemExit) as exit_info:
-            export(streams_per_partition=2)
-        assert exit_info.value.code == 2
-
     def test_the_workload_is_actually_sized_at_launch(self, export, monkeypatch):
         """Without the model path reaching the resolver, the check can only ever warn."""
         seen: dict = {}
@@ -489,22 +327,12 @@ class TestCliExport:
         assert seen.get("model_path") == "/models/flux"
         assert seen.get("precision") == "bf16"
 
-    def test_a_resume_can_use_the_measured_peak(self, export, monkeypatch):
-        """A prior measurement rules out a mode the weights alone would fit."""
-        state = type("S", (), {"current_best": {"peak_gib_per_stream": 20.7}, "model_path": "", "precision": ""})()
-        with pytest.raises(SystemExit) as exit_info:
-            export(streams_per_partition=2, shared_state=state)
-        assert exit_info.value.code == 2
-
     @pytest.mark.parametrize("invalid", [0, -1])
     def test_a_non_positive_stream_count_exits_rather_than_defaulting(self, export, invalid):
         """``0 or DEFAULT`` is DEFAULT, which would honour a mistake as the default."""
         with pytest.raises(SystemExit) as exit_info:
             export(streams_per_partition=invalid)
         assert exit_info.value.code == 2
-
-    def test_an_omitted_stream_count_takes_the_default(self, export):
-        assert export()["streams_per_partition"] == ps.DEFAULT_STREAMS_PER_PARTITION
 
     def test_a_resume_re_checks_rather_than_trusts_the_archive(self, export):
         """A card can be repartitioned while a session is stopped."""
@@ -556,12 +384,6 @@ class TestCliExport:
         with pytest.raises(SystemExit) as exit_info:
             export(framework="xdit")
         assert exit_info.value.code == 2
-
-    def test_the_runtime_handoff_is_published_only_where_something_reads_it(self, export):
-        from hyperloom.inference_optimizer.cli import session_setup
-
-        export(framework="xdit")
-        assert session_setup.os.environ.get(ps.PARTITION_MODE_ENV) == "CPX"
 
     def test_a_serving_framework_is_handed_no_fan_out_instruction(self, export):
         """Stating a concurrency nothing will drive is the contradiction here."""

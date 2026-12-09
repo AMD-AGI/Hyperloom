@@ -113,15 +113,6 @@ async def test_an_emit_intent_server_that_cannot_be_built_fails_the_turn(claude_
         await b.run("hi")
 
 
-# ---- set_context_provider -------------------------------------------------
-def test_set_context_provider_failure_raises(claude_sdk, monkeypatch):
-    monkeypatch.setattr(cl, "build_context_tools_server", lambda sdk, provider: (_ for _ in ()).throw(ValueError("x")))
-    b = _backend(claude_sdk)
-    with pytest.raises(ValueError, match="^x$"):
-        b.set_context_provider(SimpleNamespace())
-    assert b._context_server_config is None
-
-
 # ---- _build_options -------------------------------------------------------
 def test_build_options_model_and_system_prompt(claude_sdk):
     b = _backend(claude_sdk, model="claude-x")

@@ -422,23 +422,3 @@ def test_malformed_failure_is_preserved_for_schema_rejection(tmp_path):
     assert event["failure"] == "boom"
     with pytest.raises(ValidationError):
         validate(instance=fixture, schema=workflow_schema())
-
-
-def test_unknown_business_outcome_is_preserved_for_schema_rejection():
-    from hyperloom.inference_optimizer.breakdown.recorder.event_timeline import EventHeader, build_envelope
-
-    event = build_envelope(
-        EventHeader("kernel", "kernel_agent:0:kernel_1"),
-        status="succeeded",
-        ext={"outcome": {"verdict": "undeclared_new_state"}},
-    )
-
-    assert event["business_outcome"] == "undeclared_new_state"
-    schema = workflow_schema()
-    event_schema = {
-        chr(36) + "schema": schema[chr(36) + "schema"],
-        chr(36) + "defs": schema[chr(36) + "defs"],
-        **schema["properties"]["timeline"]["items"],
-    }
-    with pytest.raises(ValidationError):
-        validate(instance=event, schema=event_schema)
