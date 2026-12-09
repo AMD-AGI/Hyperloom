@@ -23,11 +23,6 @@ from ..specialists.wall_budget import grant_wall_budget_extension
 from ..state.shared_state import inject_stack_base_params
 from ..state.experience_citations import merge_citations, normalize_citations, shown_ids
 from ..state.task_registry import TERMINAL_STATES, IllegalTransition, TaskNotFound, confirmed_result
-from hyperloom.inference_optimizer.trace.trajectory_trace import (
-    EVENT_INTENT,
-    record_event,
-    trajectory_scope,
-)
 from ..kernel.request_handlers import KERNEL_REQUEST_HANDLERS
 from ..collaborator import CoordinatorCollaborator
 from .kernel_request import KernelRequest, remembered_outcome, run_kernel_handler
@@ -181,20 +176,13 @@ class IntentRouter(CoordinatorCollaborator):
         return True
 
     async def handle_intent(self, source: str, intent: Intent) -> None:
-        """Validate an emitted intent through PolicyGate, then route it under its trajectory event."""
-        attributes = {"name": intent.type.value, "source": source}
-        action_name = (intent.payload or {}).get("action_name")
-        if isinstance(action_name, str) and action_name:
-            attributes["action_name"] = action_name
+        """Validate an emitted intent through PolicyGate, then route it."""
         try:
             self.policy.validate_intent(source, intent)
         except PolicyDenied as denied:
-            record_event(EVENT_INTENT, attributes={**attributes, "admitted": False, "denied": str(denied)[:200]})
             await self.record_policy_denied(source, intent, denied)
             return
-        intent_span_id = record_event(EVENT_INTENT, attributes={**attributes, "admitted": True})
-        with trajectory_scope(parent_span_id=intent_span_id):
-            await self._route_intent(source, intent)
+        await self._route_intent(source, intent)
 
     async def _route_intent(self, source: str, intent: Intent) -> None:
         """Run the handler for an admitted intent; a handler failure is recorded, never raised."""

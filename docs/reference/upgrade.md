@@ -446,7 +446,7 @@ the default.
 | `HYPERLOOM_QUANT_STRICT_VALIDATION` | on | `off` and any unrecognised value meant on | `off` turns it off; an unrecognised value is refused |
 | `HYPERLOOM_EXPLORE_PROJECTION` | off | an unrecognised value meant off | an unrecognised value is refused |
 | `HYPERLOOM_INFERASIM_HARVEST` | on | blank and any unrecognised value meant on | blank turns it off; an unrecognised value is refused |
-| `HYPERLOOM_LANGFUSE_ENABLE`, `HYPERLOOM_TRACELENS_REPORT` and `HYPERLOOM_COLLECTIVE_ALLOW_INFERRED_SHAPES` | off | an unrecognised value meant off | an unrecognised value is refused |
+| `HYPERLOOM_TRACELENS_REPORT` and `HYPERLOOM_COLLECTIVE_ALLOW_INFERRED_SHAPES` | off | an unrecognised value meant off | an unrecognised value is refused |
 | `INFERENCE_OPTIMIZER_REQUIRE_KERNEL_ACCURACY` and `HYPERLOOM_GPU_POWER_SAMPLING` | on | an unrecognised value meant on | an unrecognised value is refused |
 
 A refused value raises an `EnvValueError` naming the variable (`FORGE_FUSION_SERVING_CHECK='y' is not a boolean;
@@ -543,11 +543,11 @@ a blank number means the default. Check the launchers and environment files that
 * A name is a credential when Hyperloom names it (its gateway, sandbox and signing keys) or it contains `SECRET`,
   `PASSWORD`, `PASSWD`, `CREDENTIAL`, `API_KEY`, `ACCESS_KEY`, `PRIVATE_KEY`, `AUTH`, `HEADERS` or `SIGNATURE`, ends in
   a `KEY` segment, or has a word ending in `TOKEN`. Token-count knobs (`*_TOKENS`, `*_PER_TOKEN`) are not: they now
-  reach multi-branch lease commands, `knob_tune` and prewarm builds and are unmasked in the Langfuse snapshot. A name
+  reach multi-branch lease commands, `knob_tune` and prewarm builds. A name
   only another rule matched before is now withheld and masked: rename a knob that collides.
 * A benchmark server and client, a hosted runner, a multi-branch lease command, `knob_tune`, a prewarm build and an
   enablement's KEEP probe inherit no credential but `HF_TOKEN`, no start-up hook (`LD_PRELOAD`, `BASH_ENV`, ...) and no
-  `INFERENCE_OPTIMIZER_EXTRA_ENV`: a launch that read `GITHUB_TOKEN`, `LANGFUSE_*` or a reference script's
+  `INFERENCE_OPTIMIZER_EXTRA_ENV`: a launch that read `GITHUB_TOKEN` or a reference script's
   `VLLM_API_KEY` export from the host no longer gets it.
 * KernelForge's generated GEMM tuner, benchmark and correctness drivers and sweep runs, and an enablement's replayed
   setup commands, run without Hyperloom's own credentials (gateway, provider, KB, sandbox and signing keys), start-up
@@ -691,11 +691,9 @@ them:
 
 * `close.baseline_progress.arg_error_streak` in `session_breakdown.json`, and
   `baseline_arg_error_streak` and `leg_ended_ts` in `state.json`.
-* `forge_steps_read` in the Langfuse receipt's counts; nothing writes the
-  `reports/trace/forge_steps.jsonl` it counted.
 * The `ndjson_drain` close step, which the workflow-evaluation contract still
   listed though no session recorded it. New sessions stamp the contract digest
-  `e3acca258775c22403aea16972022e895cbdce32a01369c970ae19c04c4d5c3e`.
+  `b9418b6e89703bb38c7f39a642d4233a1fb7b76291f66d21f8ab5f6b25582427`.
 * `integration/summary.json` and `integration/results/*.json` under
   `kernel-agent/forge/`, and `results_dir` in the integration summary the
   KERNEL phase records; the summary itself still carries every patch's result.
@@ -922,6 +920,65 @@ session directory itself.
   `PRIVATE_SESSION_SUBDIRS` and `archive_root` in
   `hyperloom.inference_optimizer.session.paths`; importing them fails with
   `ImportError`.
+
+### Required: Langfuse tracing, `hyperloom session backfill` and the trajectory ledger are removed
+
+Hyperloom no longer sends a session's trace to Langfuse, live or after the
+fact, and no longer writes the trajectory ledger that only Langfuse read.
+`llm_calls.jsonl`, `conversations.jsonl` and `decision_trace.jsonl` under
+`reports/trace/` are written as before.
+
+* `hyperloom session backfill` is removed: it now prints the `hyperloom` usage
+  and exits 2, and `python -m hyperloom.inference_optimizer.tools.backfill_langfuse`
+  fails with `No module named`. Drop it from your scripts.
+* `HYPERLOOM_LANGFUSE_ENABLE`, `LANGFUSE_HOST`, `LANGFUSE_PUBLIC_KEY`,
+  `LANGFUSE_SECRET_KEY` and `LANGFUSE_FLUSH_INTERVAL` are no longer read and
+  are silently ignored; drop them from `.env` and your launchers. `install.sh`
+  no longer installs the `langfuse` SDK, and the package's `trace` extra is
+  gone.
+* `hyperloom recover` reads only the session directory. It rebuilds
+  `session_breakdown.json`, and treats a session as complete when
+  `state.json` has `close_sequence_done` and `session_breakdown.json` is on
+  disk. Its status line no longer prints
+  `breakdown_recorded` or `counts_final`. A cleanly closed session now
+  reports "already complete" and is left as it is; before, with Langfuse
+  off, every `recover` rebuilt its `session_breakdown.json`. A script that
+  relies on that rebuild must pass `--force`.
+* `session_breakdown.json` no longer carries `metadata.langfuse`,
+  `close.steps` no longer has a `langfuse_flush` step, and the
+  workflow-evaluation contract digest changes with it. A session no longer
+  writes `reports/trace/langfuse_receipt.json` or the
+  `reports/trace/.session_start.claim` and `.session_breakdown.claim` markers.
+* In Python, `hyperloom.inference_optimizer.trace.langfuse_emitter`,
+  `langfuse_mapping`, `trace_env` and `trajectory_projection`,
+  `hyperloom.inference_optimizer.breakdown.patch_breakdown_langfuse`,
+  `breakdown.collectors.collect_langfuse` and `langfuse_block`,
+  `breakdown.recorder.record_metadata_langfuse` and
+  `breakdown.schema.V6MetadataLangfuse` are gone, with no replacement.
+* A session no longer writes `reports/trace/trajectory/*.jsonl` (the
+  `session`, `phase`, `intent`, `task`, `task.retry`, `llm.call`,
+  `llm.request`, `tool`, `prompt.snapshot` and `context.compaction` events).
+  A failed orchestration call is still a `status=error` row in
+  `llm_calls.jsonl` and a warning in the coordinator log. The token usage of
+  the TraceLens agent run was recorded only there and is no longer recorded.
+  The TraceLens analysis CLI no longer takes `--trajectory-session-dir`,
+  `--trajectory-phase`, `--trajectory-tick`, `--trajectory-task-id` or
+  `--trajectory-parent-span-id`; passing one now fails with an argparse error.
+* In Python, `hyperloom.inference_optimizer.trace.trajectory_trace`,
+  `tool_events`, `context_events` and `request_events`,
+  `hyperloom.orchestrator.roles.claude_requests`,
+  `hyperloom.inference_optimizer.session.session_paths.trajectory_dir`,
+  `hyperloom_common.llm.llm_request_hooks` (its `AnthropicStream` now lives in
+  `hyperloom_common.llm.llm_config`, without an observation argument) and
+  `hyperloom_common.llm.token_usage.anthropic_usage_counts` are gone, with no
+  replacement.
+* A session no longer writes `runtime/recipe_snapshot/.audit.jsonl`, the
+  audit of Recipe KB reads and remote KB Store publish attempts, and
+  `decision_trace.jsonl` rows no longer carry `decision_id`. In Python,
+  `hyperloom.inference_optimizer.session.session_paths.recipe_snapshot_audit_jsonl`,
+  `hyperloom.orchestrator.knowledge.remote_publish.record_remote_recipe_audit`
+  and `RemoteRecipeAudit`, `hyperloom.orchestrator.knowledge.remote_recipe.audit`
+  and `hyperloom_common.timeutil.elapsed_ms` are gone, with no replacement.
 
 ## Upgrading from 1.2.0
 
@@ -2637,10 +2694,9 @@ Rows that are no longer written:
   (once, when a run of failed calls reached a threshold) and
   `reactor_exception`, all `observation` rows. 1.2.0 put them in the inbox of
   the agent whose call had failed, where each counted as something for it to
-  act on. A failed call is the `failed` `llm.call` row of
-  `reports/trace/trajectory/*.jsonl`; its `error_type` and `error_message`
-  carry the error the observation's `error` held, cut at 500 characters. A
-  provider failure is also a `status=error` row of
+  act on. The `failed` `llm.call` row of `reports/trace/trajectory/*.jsonl`
+  that recorded a failed call is removed; see *Upgrading from 1.2.1* above. A
+  provider failure is a `status=error` row of
   `reports/trace/llm_calls.jsonl`, and an unexpected exception is
   `last_tick_exception` (stage `reactor_pass`) in `state.json` and counts in
   `crash_count`, both as before. The call is asked again exactly as it was:
@@ -2723,7 +2779,7 @@ are strict, so a command that still carries one exits with
 | `python -m hyperloom.orchestrator.trace_analysis.bypass_trace_analysis` | Use `tracelens_analysis --route non-llm`. |
 | `python -m hyperloom.inference_optimizer.framework_deps` | Nothing replaces it; its installer assets were already gone, so it did nothing. |
 | A `--benchmark-config` YAML whose `profiler.torch_profiler.num_profiles` is not `1` | Refused at launch: a profile round captures one window. Drop the key. |
-| Imports of `hyperloom.common.{aiter_jit_cache, checkpoint_quant, coerce, env, fs_utils, git_safety, gpu_identity, io, jsonio, pr_monitor_urls, proctree, timeutil, unified_diff}` and of `hyperloom.common.{llm_config, llm_headers, llm_attribution, llm_request_hooks, llm_stability_env, token_usage, reasoning_effort, claude_oneshot}` | Import them from `hyperloom_common` and `hyperloom_common.llm`; no aliases are kept. `kernelforge.tools.durable_io` is removed: use `hyperloom_common.io`. |
+| Imports of `hyperloom.common.{aiter_jit_cache, checkpoint_quant, coerce, env, fs_utils, git_safety, gpu_identity, io, jsonio, pr_monitor_urls, proctree, timeutil, unified_diff}` and of `hyperloom.common.{llm_config, llm_headers, llm_attribution, llm_request_hooks, llm_stability_env, token_usage, reasoning_effort, claude_oneshot}` | Import them from `hyperloom_common` and `hyperloom_common.llm`; no aliases are kept. `llm_request_hooks` is removed; see *Upgrading from 1.2.1* above. `kernelforge.tools.durable_io` is removed: use `hyperloom_common.io`. |
 | KernelForge modules under `kernelforge.loop`, `kernelforge.gemm_tune`, `kernelforge.fusion`, `kernelforge.orchestrator`, `kernelforge.assembly`, `kernelforge.llm`, `kernelforge.tracker`, `kernelforge.tools`, `kernelforge.kernel_rewrite_controller` and `kernelforge.rewrite_by_flydsl` | They move under `kernelforge.workflows`, `kernelforge.kernel_backends`, `kernelforge.agent_backends`, `kernelforge.utils` and `kernelforge.config`, with no compatibility modules. A hand-written MCP configuration that runs `python -m kernelforge.orchestrator.specialist_probe_server`, the path 1.1.5 named, needs `kernelforge.workflows.forge_loop.roles.specialist_probe_server`; `kernelforge.evaluation.benchmark.runner` and `kernelforge.knowledge.pr_knowledge.mcp_server` keep their paths. No `kernelforge` subcommand is removed. |
 
 ### Removed and changed environment variables
@@ -2948,7 +3004,7 @@ launchers, skills and scripts:
 | `python -m hyperloom.inference_optimizer.multi_node SUB ...` | removed; see *Upgrading from 1.2.1* above |
 | `python -m hyperloom.inference_optimizer.tools.dump_session_breakdown` | `hyperloom session breakdown` |
 | `python -m hyperloom.inference_optimizer.tools.dump_session_report` | removed; see *Upgrading from 1.2.0* above |
-| `python -m hyperloom.inference_optimizer.tools.backfill_langfuse` | `hyperloom session backfill` |
+| `python -m hyperloom.inference_optimizer.tools.backfill_langfuse` | removed; see *Upgrading from 1.2.1* above |
 | `.../tools/event_counts.py` | `hyperloom session events` |
 | `.../tools/read_optimizer_state.py` | `hyperloom session state` |
 | `.../tools/preflight_optimizer.py MODEL_PATH` | `hyperloom check MODEL_PATH` |
@@ -2965,7 +3021,7 @@ These flags are rejected with `unrecognized arguments`:
 * `--max-minutes-{prelude,framework,explore,kernel,sweep,close}-pct` and
   `--phase-budget-explore-pct`: use `--phase-budget-<phase>-pct`
   (`--phase-budget-framework-pct` covers what the explore spelling set).
-* `recover --backfill-trace`: run `hyperloom session backfill --session-dir S`.
+* `recover --backfill-trace`: removed; see *Upgrading from 1.2.1* above.
 * On the rayjob backend, `--pd-prefill-ep`, `--pd-decode-ep` and
   `--pd-*-extra-args` now fail the server restart instead of being ignored;
   they are supported on infera only.

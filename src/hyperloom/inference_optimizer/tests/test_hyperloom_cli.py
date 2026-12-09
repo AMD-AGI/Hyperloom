@@ -46,10 +46,6 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, list[str]]]:
             ["session", "breakdown", "--session-dir", "s"],
             ("hyperloom.inference_optimizer.tools.dump_session_breakdown", ["--session-dir", "s"]),
         ),
-        (
-            ["session", "backfill", "--session-dir", "s"],
-            ("hyperloom.inference_optimizer.tools.backfill_langfuse", ["--session-dir", "s"]),
-        ),
         (["session", "events", "s"], ("hyperloom.inference_optimizer.tools.event_counts", ["s"])),
         (["session", "state", "s"], ("hyperloom.inference_optimizer.tools.read_optimizer_state", ["s"])),
     ],

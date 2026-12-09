@@ -192,11 +192,6 @@ def llm_calls_path(session_dir: Path) -> Path:
     return trace_dir(session_dir) / "llm_calls.jsonl"
 
 
-def trajectory_dir(session_dir: Path) -> Path:
-    """``<sd>/reports/trace/trajectory/`` — one ``<writer>.jsonl`` event shard per writing process; the append-only source of truth for the session trajectory (Langfuse spans are a projection of it)."""
-    return trace_dir(session_dir) / "trajectory"
-
-
 def decision_trace_path(session_dir: Path) -> Path:
     """``<sd>/reports/trace/decision_trace.jsonl`` — collector output joining every decision to its LLM token spend along the phase→tick timeline."""
     return trace_dir(session_dir) / "decision_trace.jsonl"
@@ -293,11 +288,6 @@ def recipe_snapshot_dir(session_dir: Path) -> Path:
     return Path(session_dir) / "runtime" / "recipe_snapshot"
 
 
-def recipe_snapshot_audit_jsonl(session_dir: Path) -> Path:
-    """``<sd>/runtime/recipe_snapshot/.audit.jsonl`` — append-only audit of local Recipe operations and remote KB Store publish attempts."""
-    return recipe_snapshot_dir(session_dir) / ".audit.jsonl"
-
-
 def session_failures_dir(session_dir: Path) -> Path:
     """Compute ``<sd>/reports/failures/`` — durable failure evidence store."""
     return reports_dir(session_dir) / "failures"
@@ -344,5 +334,4 @@ __all__ = [
     "sbd_v6_write_warnings_path",
     "state_path",
     "trace_dir",
-    "trajectory_dir",
 ]

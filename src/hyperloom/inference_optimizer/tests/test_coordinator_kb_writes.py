@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import pytest
@@ -933,14 +932,6 @@ def test_finalize_recipe_reaches_agentx_remote_kb(native_benchmark, tmp_path, mo
     out = coord.recipe_journal.finalize_recipe_and_journal(source="close")
     assert out["status"] == "written"
     assert calls and calls[0][0].startswith("agentx:")
-    from hyperloom.inference_optimizer.session.session_paths import (
-        recipe_snapshot_audit_jsonl,
-    )
-
-    audit = json.loads(recipe_snapshot_audit_jsonl(coord.session_dir).read_text(encoding="utf-8"))
-    assert audit["result"]["primary_metric"] == "interactivity_gain_pct"
-    assert audit["result"]["primary_value"] == 20.0
-    assert "best_throughput" not in audit["result"]
 
 
 def test_agentx_remote_kb_never_receives_a_gain_measured_for_an_older_recipe(
@@ -1013,15 +1004,6 @@ def test_agentx_remote_skip_audit_does_not_invent_throughput_metric(native_bench
     monkeypatch.setattr("hyperloom.orchestrator.knowledge.remote_recipe.write_final_remote_recipe", _write)
     out = coord.recipe_journal.finalize_recipe_and_journal(source="close")
     assert out["status"] == "skipped"
-
-    from hyperloom.inference_optimizer.session.session_paths import (
-        recipe_snapshot_audit_jsonl,
-    )
-
-    audit = json.loads(recipe_snapshot_audit_jsonl(coord.session_dir).read_text(encoding="utf-8"))
-    assert "primary_metric" not in audit["result"]
-    assert "primary_value" not in audit["result"]
-    assert "best_throughput" not in audit["result"]
 
 
 def test_finalize_gate_honours_persisted_mode_without_the_env_var(tmp_path, monkeypatch) -> None:

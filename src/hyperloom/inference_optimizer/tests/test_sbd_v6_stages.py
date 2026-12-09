@@ -32,7 +32,7 @@ from hyperloom.inference_optimizer.session.sbd_v6 import write_timeline_event_at
 
 #: The sequence the CLOSE sequencer runs, in order. The breakdown is written by
 #: ``session_breakdown``, so only the steps up to it exist when it is built.
-_CLOSE_STEPS = ("sequencer_started", "fact_finalize", "report", "session_breakdown", "langfuse_flush", "done")
+_CLOSE_STEPS = ("sequencer_started", "fact_finalize", "report", "session_breakdown", "done")
 
 #: Where the sequence stands when ``session_breakdown`` writes the breakdown.
 _STEPS_AT_BREAKDOWN = _CLOSE_STEPS[:4]

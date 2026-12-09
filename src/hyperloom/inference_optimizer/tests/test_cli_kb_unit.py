@@ -23,21 +23,17 @@ def _args(**over):
     return argparse.Namespace(**base)
 
 
-def test_attach_recipe_audit_hook_appends_jsonl(tmp_path) -> None:
-    import json
-
+def test_attach_recipe_audit_hook_feeds_the_warm_start_event(tmp_path, monkeypatch) -> None:
+    from hyperloom.inference_optimizer.breakdown.recorder import warm_start_event
     from hyperloom.orchestrator.knowledge.recipe_kb import LocalRecipeStore, RecipeKB
-    from hyperloom.inference_optimizer.session.session_paths import recipe_snapshot_audit_jsonl
 
+    seen: list[tuple[object, dict]] = []
+    monkeypatch.setattr(warm_start_event, "record_read", lambda session_dir, event: seen.append((session_dir, event)))
     kb = RecipeKB(local=LocalRecipeStore(root=tmp_path / "kb"))
     cli_kb._attach_recipe_audit_hook(kb, tmp_path)
-    assert callable(kb.audit_hook)
-    kb.audit_hook({"method": "get_recipe", "resolution": "local", "hit": False})
-    path = recipe_snapshot_audit_jsonl(tmp_path)
-    assert path.exists()
-    row = json.loads(path.read_text(encoding="utf-8").strip())
-    assert row["method"] == "get_recipe"
-    assert "ts" in row
+    event = {"method": "get_recipe", "resolution": "local", "hit": False}
+    kb.audit_hook(event)
+    assert seen == [(tmp_path, event)]
 
 
 def test_bootstrap_recipe_kb_degraded_returns_none(tmp_path, monkeypatch, capsys) -> None:
@@ -177,23 +173,3 @@ def test_bootstrap_knowledge_plane_degraded_bypasses_remote_validation(monkeypat
 
     assert plane.kb_disabled is True
     assert plane.recipe_kb is None
-
-
-def test_attach_recipe_audit_hook_write_error_is_swallowed(tmp_path, monkeypatch) -> None:
-    """A write failure inside the hook is swallowed, not raised."""
-    from hyperloom.orchestrator.knowledge.recipe_kb import LocalRecipeStore, RecipeKB
-    from hyperloom.inference_optimizer.session import session_paths as sp
-
-    kb = RecipeKB(local=LocalRecipeStore(root=tmp_path / "kb"))
-
-    class _BadPath:
-        parent = None
-
-        def mkdir(self, *_a, **_k):
-            raise OSError("boom")
-
-    bad = _BadPath()
-    bad.parent = bad  # type: ignore[assignment]
-    monkeypatch.setattr(sp, "recipe_snapshot_audit_jsonl", lambda _sd: bad)
-    cli_kb._attach_recipe_audit_hook(kb, tmp_path)
-    kb.audit_hook({"method": "search"})

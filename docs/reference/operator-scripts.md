@@ -124,9 +124,6 @@ shows many `kernel_request:*` and few `kernel_response:*`.
 The same tools package also contains smaller utilities that are useful during
 incident response or launch validation:
 
-* `backfill_langfuse.py`: replay one finished session's `reports/trace/` into
-  Langfuse after the fact:
-  `python -m hyperloom session backfill --session-dir <SD> [--dry-run]`.
 * `preflight_optimizer.py`: launcher-side local preflight for running or
   leftover optimizer sessions (`hyperloom optimize` and multi-branch) and serving
   processes, torch/ROCm device visibility, GPU VRAM occupancy (exits non-zero

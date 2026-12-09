@@ -99,7 +99,6 @@ async def test_a_kept_launch_only_round_saves_the_session_state(tmp_path, monkey
     ex = IntegratePatchExecutor(session_dir=session)
     params = _params_base(session)
 
-    monkeypatch.setenv("HYPERLOOM_LANGFUSE_ENABLE", "0")
     state = SharedState.load_or_init(session)
     state.phase = "ENABLEMENT"
 

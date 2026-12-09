@@ -120,7 +120,7 @@ def test_redact_secret_env_values_keeps_token_count_knobs_visible():
     assert common_env_safety.redact_secret_env_values(knobs) == knobs
 
 
-def test_redact_secret_env_values_masks_every_langfuse_marker_and_scrubs_kept_values():
+def test_redact_secret_env_values_masks_every_sensitive_marker_and_scrubs_kept_values():
     env = {
         "HF_TOKEN": "plaintext",
         "GITHUB_TOKEN": "plaintext",
@@ -152,17 +152,6 @@ def test_redact_secret_env_values_masks_every_langfuse_marker_and_scrubs_kept_va
             assert redacted[name] == "[REDACTED]", name
     assert redacted["EXTRA_ARGS"] == "--header Bearer [REDACTED]"
     assert redacted["WORKERS"] == 4
-
-
-def test_langfuse_env_snapshot_masks_credentials_and_keeps_token_count_knobs():
-    from hyperloom.inference_optimizer.trace import langfuse_mapping
-
-    snapshot = {"MAX_NUM_BATCHED_TOKENS": "8192", "HYPERLOOM_SANDBOX_KEY_DEV": "k", "SERVICE_PASSWD": "p"}
-    assert langfuse_mapping.redact_env(snapshot) == {
-        "MAX_NUM_BATCHED_TOKENS": "8192",
-        "HYPERLOOM_SANDBOX_KEY_DEV": "***redacted***",
-        "SERVICE_PASSWD": "***redacted***",
-    }
 
 
 def test_variant_env_key_allows_workload_pins_and_blocks_hijacks():

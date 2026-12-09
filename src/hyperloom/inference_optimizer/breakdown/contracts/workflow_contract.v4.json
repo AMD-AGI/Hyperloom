@@ -215,7 +215,6 @@
       {"step": "fact_finalize", "optional": true},
       {"step": "report", "optional": false},
       {"step": "session_breakdown", "optional": false},
-      {"step": "langfuse_flush", "optional": true},
       {"step": "done", "optional": false}
     ]
   },
