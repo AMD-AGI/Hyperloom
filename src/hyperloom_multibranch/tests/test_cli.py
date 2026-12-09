@@ -1566,7 +1566,7 @@ def test_without_the_kb_store_the_recipe_kb_is_the_local_one_under_the_local_kno
     assert chosen is not None and isinstance(chosen.store, LocalKBStore)
     assert (default.store.root, chosen.store.root) == (workspace / "knowledge" / "multibranch", named / "multibranch")
     assert configured is not None and isinstance(configured.store, KBStoreClient)
-    assert not any(workspace.iterdir()) and not named.exists(), "the first record makes the directory, not the check"
+    assert default.store.root.is_dir() and chosen.store.root.is_dir(), "made when missing, then probed"
 
 
 @pytest.mark.usefixtures("ready_environment", "agent_cli")
@@ -1582,7 +1582,8 @@ def test_a_local_recipe_kb_that_cannot_be_written_fails_naming_the_variable_befo
     assert cli.main(["run", *WORKLOAD_ARGS]) == cli.EXIT_FAILED
 
     captured = capsys.readouterr()
-    assert f"KNOWLEDGE_LOCAL_ROOT {blocker}: ENOTDIR" in captured.err and "Recipe KB" in captured.err
+    assert f"KNOWLEDGE_LOCAL_ROOT {blocker / 'knowledge' / 'multibranch'}: ENOTDIR" in captured.err
+    assert "Recipe KB" in captured.err
     assert not any(workspace.iterdir())
 
 

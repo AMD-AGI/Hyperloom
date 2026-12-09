@@ -9,6 +9,7 @@ Each check raises ValueError when the environment contradicts the command line (
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 from collections.abc import Mapping
@@ -18,7 +19,7 @@ from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV, benchmark_co
 from hyperloom_common.env import EnvValueError, knowledge_local_root
 from hyperloom_common.kb_store_local import LocalKBStore
 from hyperloom_common.llm.llm_config import resolve_agent_backend
-from hyperloom_common.shared_storage import setgid_warnings, writable_problems
+from hyperloom_common.shared_storage import make_shared_dirs, setgid_warnings, writable_problems
 from hyperloom.common.perf_metric import agentx_enabled
 from hyperloom.measure.long_context.staging import CACHE_ENV as RUNNER_CACHE_ENV
 from hyperloom.orchestrator.knowledge.remote_recipe.client import RemoteRecipeClient, RemoteRecipeConfigurationError
@@ -97,15 +98,16 @@ def recipe_kb_or_local() -> RemoteRecipeClient:
     """The Recipe KB of :func:`recipe_kb_from_env`, and without ``KB_STORE_URL`` and ``KB_STORE_TOKEN`` the local one
     in ``multibranch`` under the local knowledge root (:func:`knowledge_local_root`). Raises
     :class:`EnvironmentIncomplete` when only one of the two is set, or naming ``KNOWLEDGE_LOCAL_ROOT`` when the local
-    directory cannot be made or written: its nearest existing directory is probed with a file made and removed, so
-    nothing is left behind before the session writes its first record."""
+    directory cannot be made or written: it is made when missing and probed with a file made and removed, as the
+    session's other local storage is, since its first write comes only when the session closes."""
 
     client = recipe_kb_from_env()
     if client is not None:
         return client
     root = knowledge_local_root() / "multibranch"
-    existing = next(directory for directory in (root, *root.parents) if directory.exists())
-    problems = writable_problems({"KNOWLEDGE_LOCAL_ROOT": existing})
+    with contextlib.suppress(OSError):  # one that cannot be made is named by the write check
+        make_shared_dirs(root)
+    problems = writable_problems({"KNOWLEDGE_LOCAL_ROOT": root})
     if problems:
         raise EnvironmentIncomplete(
             f"the local Recipe KB {root} cannot be written: {problems[0]}; set KNOWLEDGE_LOCAL_ROOT to a writable"
