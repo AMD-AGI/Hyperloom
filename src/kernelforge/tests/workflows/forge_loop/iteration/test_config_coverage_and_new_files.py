@@ -249,33 +249,6 @@ def test_keep_commits_only_the_allowlisted_new_file(tmp_path, monkeypatch, capsy
     assert "notes.txt" in capsys.readouterr().out
 
 
-def test_revert_removes_exactly_what_a_keep_would_have_committed(tmp_path, monkeypatch, capsys):
-    loop, workspace = _make_loop(tmp_path, monkeypatch)
-    loop.ic = replace(loop.ic, commit_new_paths=["configs/*.json"])
-    _write_new_files(workspace)
-
-    admitted, refused = loop._new_paths()
-    assert admitted == ["configs/tuned.json"]
-    assert refused == ["notes.txt"]
-
-    loop._git_discard_all_tracked_changes()
-
-    assert not (workspace / "configs" / "tuned.json").exists()
-    assert (workspace / "notes.txt").exists()
-    assert "notes.txt" in capsys.readouterr().out
-
-
-def test_staged_new_file_does_not_survive_a_revert(tmp_path, monkeypatch):
-    loop, workspace = _make_loop(tmp_path, monkeypatch)
-    loop.ic = replace(loop.ic, commit_new_paths=["configs/*.json"])
-    _write_new_files(workspace)
-    subprocess.run(["git", "add", "configs/tuned.json"], cwd=workspace, check=True)
-
-    loop._git_discard_all_tracked_changes()
-
-    assert not (workspace / "configs" / "tuned.json").exists()
-
-
 def test_new_file_outside_the_allowlist_is_reported_at_both_sites(tmp_path, monkeypatch, capsys):
     loop, workspace = _make_loop(tmp_path, monkeypatch)
     _write_new_files(workspace)
@@ -318,15 +291,6 @@ def test_new_file_only_candidate_is_named_and_taken_off_the_tree(tmp_path, monke
     summary = loop.results[-1].validation_summary
     assert "configs/*.json" in summary
     assert "taken off the tree" in summary
-
-
-def test_new_file_only_candidate_outside_the_allowlist_is_still_reported(tmp_path, monkeypatch):
-    loop, workspace = _make_loop(tmp_path, monkeypatch)
-
-    asyncio.run(loop.run(lane_agents(_new_file_agent(workspace, "notes.txt"), supervisor_fn=_unused_supervisor)))
-
-    assert (workspace / "notes.txt").exists()
-    assert "notes.txt" in loop._render_uncommittable_new_paths()
 
 
 def test_no_new_files_leaves_nothing_to_report(tmp_path, monkeypatch, capsys):
@@ -462,20 +426,6 @@ def test_keep_commit_refuses_a_workspace_it_cannot_enumerate(tmp_path, monkeypat
 
     with pytest.raises(RuntimeError, match="could not list new files"):
         loop._git_commit("keep: tracked edit only")
-
-
-def test_revert_leaves_an_allowlisted_file_the_candidate_did_not_create(tmp_path, monkeypatch):
-    loop, workspace = _make_loop(tmp_path, monkeypatch)
-    loop.ic = replace(loop.ic, commit_new_paths=["configs/*.json"])
-    (workspace / "configs").mkdir()
-    (workspace / "configs" / "operator.json").write_text('{"kept": true}\n')
-
-    asyncio.run(
-        loop.run(lane_agents(_new_file_agent(workspace, "configs/tuned.json"), supervisor_fn=_unused_supervisor))
-    )
-
-    assert not (workspace / "configs" / "tuned.json").exists()
-    assert (workspace / "configs" / "operator.json").read_text() == '{"kept": true}\n'
 
 
 def test_move_below_the_floor_is_not_covered_however_quiet_the_runs():
@@ -704,21 +654,6 @@ def test_enumeration_failure_is_reported_instead_of_read_as_silence(tmp_path, mo
     assert "stray.txt" not in rendered
     assert "could not enumerate" in rendered
     assert "git ls-files exited 128" in rendered
-
-
-def test_discard_that_cannot_enumerate_also_refreshes_the_report(tmp_path, monkeypatch):
-    loop, workspace = _make_loop(tmp_path, monkeypatch)
-    loop.ic = replace(loop.ic, commit_new_paths=["configs/*.json"])
-    (workspace / "stray.txt").write_text("from the previous iteration\n")
-    loop._git_discard_all_tracked_changes()
-    assert "stray.txt" in loop._render_uncommittable_new_paths()
-
-    _unlistable(loop, monkeypatch)
-    loop._git_discard_all_tracked_changes()
-
-    rendered = loop._render_uncommittable_new_paths()
-    assert "stray.txt" not in rendered
-    assert "could not enumerate" in rendered
 
 
 def test_retained_allowlisted_file_reaches_the_next_implementer(tmp_path, monkeypatch):

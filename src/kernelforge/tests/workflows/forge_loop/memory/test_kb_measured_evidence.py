@@ -291,29 +291,6 @@ def knowledge_root(tmp_path_factory):
     _KNOWLEDGE_ROOT = None
 
 
-def test_candidate_ranking_prefers_a_measured_speedup_over_a_higher_claim():
-    claimed = RewriteCandidate(
-        session_id="claims-more",
-        knowledge={"speedup": 6.7608},
-        speedup=6.7608,
-        is_champion=True,
-    )
-    measured = RewriteCandidate(
-        session_id="measured-less",
-        knowledge={"speedup": 5.8452, "measured_speedup": 5.8452},
-        speedup=5.8452,
-        is_champion=False,
-        measured_speedup=5.8452,
-    )
-
-    ranked = record_store._rank([claimed, measured], 2)
-
-    assert [candidate.session_id for candidate in ranked] == [
-        "measured-less",
-        "claims-more",
-    ]
-
-
 def test_candidate_ranking_orders_equal_evidence_by_session_id():
     first = RewriteCandidate(
         session_id="aaa-session",

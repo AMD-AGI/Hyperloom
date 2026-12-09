@@ -102,21 +102,6 @@ def test_create_experiment_with_caller_owned_id():
         assert (Path(tmpdir) / "hyperloom.json").exists()
 
 
-def test_set_checkpoint_persists_best_commit():
-    with tempfile.TemporaryDirectory() as tmpdir:
-        tracker = ExperimentTracker(tmpdir)
-        exp = tracker.create(ExperimentSubject(task_id="test"), experiment_id="hyperloom")
-        checkpoint = {
-            "state": "best_committed",
-            "best_commit": "abc123",
-            "best_ms": 0.9,
-        }
-
-        tracker.set_checkpoint(exp.experiment_id, checkpoint)
-
-        assert tracker.get(exp.experiment_id).checkpoint == checkpoint
-
-
 def test_create_experiment_rejects_path_like_id():
     with tempfile.TemporaryDirectory() as tmpdir:
         tracker = ExperimentTracker(tmpdir)

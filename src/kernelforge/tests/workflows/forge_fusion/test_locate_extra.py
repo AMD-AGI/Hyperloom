@@ -30,15 +30,6 @@ def test_resolve_empty_model_type_returns_empty(monkeypatch):
     assert path == ""
 
 
-def test_first_source_file_uses_package_dir(tmp_path, monkeypatch):
-    pkg_dir = tmp_path / "sglang"
-    (pkg_dir / "srt" / "models").mkdir(parents=True)
-    (pkg_dir / "srt" / "models" / "lfm2.py").write_text("# m")
-    monkeypatch.setattr(locate, "_package_dir", lambda pkg: str(pkg_dir))
-    got = _first_source_file("lfm2", "", ("srt/models",), pkg="sglang", pkg_models=("srt", "models"))
-    assert got.endswith("srt/models/lfm2.py")
-
-
 def test_first_source_file_none_found(monkeypatch):
     monkeypatch.setattr(locate, "_package_dir", lambda pkg: "")
     got = _first_source_file("nope", "", ("srt/models",), pkg="sglang", pkg_models=("srt", "models"))

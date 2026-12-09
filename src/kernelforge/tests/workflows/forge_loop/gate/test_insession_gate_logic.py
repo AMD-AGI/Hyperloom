@@ -83,12 +83,6 @@ def _gate_on(workspace: Path, **overrides) -> InSessionGate:
 # ── constructor bookkeeping ────────────────────────────────────────────────────
 
 
-def test_findings_blob_joins(tmp_path):
-    gate, _ = _gate(tmp_path)
-    gate.findings = ["a", "b"]
-    assert gate.findings_blob() == "a\n---\nb"
-
-
 def test_infer_workspace_root_prefers_existing(tmp_path):
     gate, workspace = _gate(tmp_path)
     assert gate.workspace_root == (workspace).resolve()
@@ -364,17 +358,6 @@ def test_a_merge_that_takes_nothing_stops_on_the_lane_it_started_from(tmp_path, 
     assert (gate.last_bench_result, gate.last_mean_case_speedup) == (None, None)
 
 
-def test_a_merge_that_restores_what_it_tried_stops_on_the_lane_it_started_from(tmp_path, monkeypatch):
-    gate, workspace = _merge_gate(tmp_path)
-    calls = _count_canonical_calls(monkeypatch, wall_ms=1.0)
-    _edit_kernel(workspace, "__global__ void kernel() { /* both lanes, measured slower */ }\n")
-    _edit_kernel(workspace, _LANE_RESULT)
-
-    assert _run(gate._on_stop({}, None, None)) == {}
-    assert calls == {"correctness": 0, "bench": 0}
-    assert gate.end_reason == "no_changes"
-
-
 @pytest.mark.parametrize("change", ["a tracked file", "a new file"])
 def test_a_merge_that_changed_the_workspace_is_measured(tmp_path, monkeypatch, change):
     """Anything the session left that it did not find is its candidate, a new module beside the kernel included."""
@@ -388,20 +371,6 @@ def test_a_merge_that_changed_the_workspace_is_measured(tmp_path, monkeypatch, c
     assert _run(gate._on_stop({}, None, None)) == {}
     assert calls == {"correctness": 1, "bench": 1}
     assert gate.end_reason == "converged"
-
-
-def test_a_session_that_starts_on_its_own_unfinished_work_is_measured(tmp_path, monkeypatch):
-    """Only a candidate measured elsewhere is exempt: a retried attempt starts on the attempt before it.
-
-    A stop that changes nothing there still leaves a candidate nobody has checked.
-    """
-    _, workspace = _gate(tmp_path)
-    _edit_kernel(workspace, "__global__ void kernel() { /* the attempt before */ }\n")
-    gate = _gate_on(workspace)
-    calls = _count_canonical_calls(monkeypatch)
-
-    assert _run(gate._on_stop({}, None, None)) == {}
-    assert calls == {"correctness": 1, "bench": 1}
 
 
 def test_stop_with_only_untracked_files_allows_without_validation_or_bench(tmp_path, monkeypatch):

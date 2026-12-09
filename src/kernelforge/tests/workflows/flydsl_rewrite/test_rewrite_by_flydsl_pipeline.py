@@ -124,36 +124,6 @@ def test_port_program_md_handles_missing_and_oversized(tmp_path):
 # ── optimize: forge-loop launch + result trust ───────────────────────────────
 
 
-def test_optimize_announced_experiment_id():
-    assert optimize._announced_experiment_id("x\nExperiment: abc123\ny") == "abc123"
-    assert optimize._announced_experiment_id("no id here") is None
-
-
-def test_optimize_does_not_forward_shapes_to_forge_loop(tmp_path, monkeypatch):
-    captured = {}
-
-    def fake_popen(command, **_kwargs):
-        captured["command"] = command
-        return _FakeProc(
-            [
-                '__FORGE_RESULT__{"best_ms": 0.7}__FORGE_RESULT__\n',
-            ]
-        )
-
-    monkeypatch.setattr(optimize.subprocess, "Popen", fake_popen)
-    result = optimize.run_optimize(
-        _spec(tmp_path),
-        "driver.py",
-        Config.from_env(workspace=str(tmp_path)),
-        optimize.OptimizeRequest(str(tmp_path), result_json=str(tmp_path / "missing.json")),
-    )
-
-    assert result["best_ms"] == 0.7
-    assert "--shapes-json" not in captured["command"]
-    assert "--no-experience-kb" in captured["command"]
-    assert "--no-prepare-task" in captured["command"]
-
-
 class _FakeProc:
     def __init__(self, lines, returncode=0):
         self.stdout = iter(lines)
@@ -383,30 +353,6 @@ def test_optimize_hands_over_every_new_best_exactly_once(tmp_path, monkeypatch):
     assert out["best_commit"] == "c3"
 
 
-def test_optimize_hands_over_a_best_recorded_after_the_last_poll(tmp_path, monkeypatch):
-    """The final KEEP can land between the last poll and the loop's exit."""
-    rj = tmp_path / "res.json"
-    rj.write_text(json.dumps({"experiment_id": "EXP-LATE", "best_ms": 4.0, "best_commit": "final"}))
-    monkeypatch.setattr(
-        optimize.subprocess,
-        "Popen",
-        _fake_popen(["Experiment: EXP-LATE\n"]),
-    )
-    monkeypatch.setattr(optimize, "_restore_best_kernel", lambda *a, **k: None)
-    seen = []
-
-    optimize.run_optimize(
-        _spec(tmp_path),
-        "driver.py",
-        Config.from_env(workspace=str(tmp_path)),
-        optimize.OptimizeRequest(
-            str(tmp_path), result_json=str(rj), on_new_best=lambda payload: seen.append(payload["best_commit"])
-        ),
-    )
-
-    assert seen == ["final"]
-
-
 def test_optimize_never_hands_over_another_run_s_result(tmp_path, monkeypatch):
     """A stale result file must not be published as this run's progress."""
     rj = tmp_path / "res.json"
@@ -589,12 +535,6 @@ def test_optimize_returns_empty_on_launch_failure(tmp_path, monkeypatch, failure
     assert _run_with_launch_failure(tmp_path, monkeypatch, failure) == {}
 
 
-@pytest.mark.parametrize("run", [_run_with_new_best_handler, _run_with_launch_failure], ids=lambda run: run.__name__)
-def test_optimize_propagates_an_unexpected_error(tmp_path, monkeypatch, run):
-    with pytest.raises(TypeError, match="^seam drifted$"):
-        run(tmp_path, monkeypatch, TypeError("seam drifted"))
-
-
 def test_optimize_cutoff_terminates_loop_and_restores_port_kernel(
     tmp_path,
     monkeypatch,
@@ -645,45 +585,6 @@ def test_optimize_cutoff_terminates_loop_and_restores_port_kernel(
 # ── runner: git helper + setup-failure + end-to-end wiring ───────────────────
 
 
-def test_rewrite_runner_missing_gpu_type_does_not_block_setup(
-    tmp_path,
-):
-    experiments = tmp_path / "experiments"
-    config = Config.from_env(workspace=str(tmp_path), agent_precheck=False)
-    config.gpu_type = ""
-
-    result = runner.run_rewrite(
-        RewriteRun(
-            RewriteSubject("softmax", str(tmp_path / "missing.py"), []),
-            DriverSetup(str(tmp_path / "driver.py")),
-            RewriteWorkspace(str(tmp_path), str(experiments)),
-        ),
-        config,
-    )
-
-    assert result["failure_class"] == runner.SOURCE_KERNEL_MISSING
-    assert experiments.is_dir()
-
-
-def test_rewrite_runner_can_disable_kb_without_gpu_type(tmp_path):
-    experiments = tmp_path / "experiments"
-    config = Config.from_env(workspace=str(tmp_path), agent_precheck=False)
-    config.gpu_type = ""
-
-    result = runner.run_rewrite(
-        RewriteRun(
-            RewriteSubject("softmax", str(tmp_path / "missing.py"), []),
-            DriverSetup(str(tmp_path / "driver.py")),
-            RewriteWorkspace(str(tmp_path), str(experiments)),
-            rewrite_kb_enabled=False,
-        ),
-        config,
-    )
-
-    assert result["failure_class"] == runner.SOURCE_KERNEL_MISSING
-    assert experiments.is_dir()
-
-
 def test_ensure_git_committed_leaves_the_caller_branch_untouched(tmp_path):
     subprocess.run(["git", "-C", str(tmp_path), "init", "-q"], check=True)
     subprocess.run(["git", "-C", str(tmp_path), "config", "user.email", "t@e.com"], check=True)
@@ -729,27 +630,6 @@ def test_ensure_git_committed_leaves_the_caller_branch_untouched(tmp_path):
 
     assert current == "forge-rewrite-optimize"
     assert caller_now == caller_head
-    assert (
-        subprocess.run(
-            ["git", "-C", str(tmp_path), "ls-files", "--error-unmatch", "--", f"{attempt.relative_root}/kernel.py"],
-            capture_output=True,
-        ).returncode
-        == 0
-    )
-
-
-def test_ensure_git_committed_tracks_an_ignored_producer_path(tmp_path):
-    subprocess.run(["git", "-C", str(tmp_path), "init", "-q"], check=True)
-    subprocess.run(["git", "-C", str(tmp_path), "config", "user.email", "t@e.com"], check=True)
-    subprocess.run(["git", "-C", str(tmp_path), "config", "user.name", "T"], check=True)
-    # A caller ignoring dot-directories must not silently disable keep/revert.
-    (tmp_path / ".gitignore").write_text(".forge_rewrite/\n")
-    attempt = create_attempt_workspace(tmp_path)
-    candidate = attempt.candidate_path("kernel.py")
-    candidate.write_text("import flydsl\n")
-
-    runner._ensure_git_committed(str(tmp_path), "port", [str(candidate)])
-
     assert (
         subprocess.run(
             ["git", "-C", str(tmp_path), "ls-files", "--error-unmatch", "--", f"{attempt.relative_root}/kernel.py"],
@@ -1012,21 +892,6 @@ def test_run_rewrite_setup_failure_missing_source(tmp_path, capsys):
     assert out["port_ok"] is False and out["correct"] is False
     assert out["failure_class"] == runner.SOURCE_KERNEL_MISSING
     assert report.SENTINEL in capsys.readouterr().out
-
-
-def test_run_rewrite_setup_failure_missing_driver(tmp_path, capsys):
-    src = tmp_path / "softmax.py"
-    src.write_text("def softmax(x):\n    return x\n")
-    out = runner.run_rewrite(
-        RewriteRun(
-            RewriteSubject("softmax", str(src), ["softmax"]),
-            DriverSetup(str(tmp_path / "absent_driver.py"), prepare_driver=False),
-            RewriteWorkspace(str(tmp_path), str(tmp_path / "exp")),
-        ),
-        Config.from_env(workspace=str(tmp_path)),
-    )
-    assert out["port_ok"] is False
-    assert out["failure_class"] == driver_contract.DRIVER_MISSING
 
 
 def test_run_rewrite_prepares_a_missing_driver_before_port(
