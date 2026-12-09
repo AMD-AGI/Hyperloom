@@ -238,6 +238,41 @@ Importing a removed name fails with `ImportError`.
   and its manifest fingerprint's `sockets` (in `session_breakdown.json`) is
   always empty.
 
+### Required: `hyperloom-multibranch` reads `.env` and checks the LLM credentials and model
+
+Every `hyperloom-multibranch` command but `hosted run` and `review` now takes
+what its shell leaves unset from the checkout's `.env` and from the
+kernel-agent env file `install.sh` wrote, when there is one, as `hyperloom
+optimize` does; the shell still wins. A variable that was only in `.env` now
+takes effect: `HYPERLOOM_KB_URL` and `HYPERLOOM_KB_TOKEN` there start the
+Experience KB, `KB_STORE_URL` and `KB_STORE_TOKEN` the Recipe KB; a
+`HYPERLOOM_AGENTX` there must agree with `--workload` and a
+`HYPERLOOM_BENCHMARK_CONFIG` there is refused, as either is from the shell. Drop the `load_dotenv_no_clobber` step from launch scripts, or
+keep it: it changes nothing.
+
+Before it creates the session directory, a session (every command but
+`conc-sweep`, which calls no LLM) now exits 1 when the LLM
+credentials are ones `hyperloom optimize` refuses (no usable endpoint and key,
+or one provider's key with the other's endpoint), so a CLI logged in by other
+means with no credential in the environment no longer starts one; and, when
+its roles run on Claude, when the gateway's model catalog does not list
+`CLAUDE_MODEL` or cannot be read. Set the credentials in the shell or `.env`,
+and `CLAUDE_MODEL` to a model the gateway lists.
+
+### Required: the preflight modules moved out of `hyperloom.inference_optimizer.cli`
+
+`hyperloom.inference_optimizer.cli.preflight_env`, `.credentials` and
+`.model_catalog` are now `hyperloom.common.preflight.preflight_env`,
+`.credentials` and `.model_catalog`, so `hyperloom-multibranch` runs the same
+checks without importing the optimize entry point. The old paths fail with
+`ImportError`. The functions and constants another module used lost their
+leading underscore: `load_dotenv_fallback`, `load_kernel_agent_env_fallback`,
+`derive_runtime_paths`, `apply_gateway_model_defaults`, `provider_only_mode`,
+`restore_provider_only_mode`, `PROVIDER_FALLBACK_KEYS`,
+`ANTHROPIC_FALLBACK_KEYS`, `validate_credentials`, `resolve_llm_endpoints` and
+`resolve_models_for_run`. What `hyperloom optimize` prints and its exit codes
+are unchanged.
+
 ### Required: an enablement no longer writes replay scripts, a replay recipe or a byte snapshot
 
 A session that enabled a combo no longer writes

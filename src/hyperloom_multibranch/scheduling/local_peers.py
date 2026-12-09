@@ -97,6 +97,7 @@ if TYPE_CHECKING:
     from hyperloom.hosted.mcp_server import McpServer
     from hyperloom.orchestrator.actions.executors import WorkloadShape
     from inference_suite.contracts import BaseLaunch
+    from hyperloom.measure.compile import ComponentLayout
     from hyperloom.measure.hosted_spec import SpecContext
     from hyperloom.measure.pins import ActiveImage
     from hyperloom.measure.points import CanonicalMeasurement
@@ -790,16 +791,9 @@ def require_framework_package(framework: str) -> None:
     its checkout cannot be built."""
 
     from hyperloom.common.outside_facts.component_layout import CHECKOUT_BASE
-    from hyperloom.measure.compile import COMPONENT_LAYOUTS, UnsupportedComponentError, locate_source
     from hyperloom.measure.jit.native.config import BUILD_STORE_ENV
 
-    layout = COMPONENT_LAYOUTS.get(framework)
-    if layout is None:
-        raise PeersUnavailable(f"the framework {framework} has no package layout the specialists' worktrees can use")
-    try:
-        locate_source(layout)
-    except UnsupportedComponentError as exc:
-        raise PeersUnavailable(f"the {framework} source the specialists change cannot be laid out: {exc}") from exc
+    layout = _framework_source(framework)
     if layout.spec.source_base == CHECKOUT_BASE and not os.environ.get(BUILD_STORE_ENV, "").strip():
         raise PeersUnavailable(
             f"{framework} is built from its checkout and this host has no build store ({BUILD_STORE_ENV}): source the"
@@ -1108,6 +1102,44 @@ def require_local_model(workload: Workload) -> None:
         )
 
 
+def served_frameworks() -> tuple[str, ...]:
+    """The frameworks whose source the specialists' worktrees branch off this host holds
+    (:func:`require_framework_package`), in the framework registry's order."""
+
+    from hyperloom.inference_optimizer.framework_registry import names
+
+    served = []
+    for framework in names():
+        try:
+            _framework_source(framework)
+        except PeersUnavailable:
+            continue
+        served.append(framework)
+    return tuple(served)
+
+
+def _framework_source(framework: str) -> ComponentLayout:
+    """The layout of ``framework``'s package, whose source this host holds; raises :class:`PeersUnavailable` when it
+    has none, or its source cannot be a base."""
+
+    from hyperloom.measure.compile import COMPONENT_LAYOUTS, UnsupportedComponentError, locate_source
+
+    layout = COMPONENT_LAYOUTS.get(framework)
+    if layout is None:
+        raise PeersUnavailable(
+            f"the framework {framework} has no package layout the specialists' worktrees can use; --framework names the"
+            " one this host serves"
+        )
+    try:
+        locate_source(layout)
+    except UnsupportedComponentError as exc:
+        raise PeersUnavailable(
+            f"the {framework} source the specialists change cannot be laid out: {exc}; --framework names the one this"
+            " host serves"
+        ) from exc
+    return layout
+
+
 def peers_on(host: MeasurementHost, workload: Workload) -> PeerFactory:
     """The factory of the real peers of a session of ``workload`` measured on ``host``; raises
     :class:`PeersUnavailable` when the image lacks the framework's package or the agent CLI is not installed. Creates
@@ -1140,6 +1172,7 @@ __all__ = [
     "peers_on",
     "render_nodes",
     "require_framework_package",
+    "served_frameworks",
     "specialist_command",
     "specialist_env",
     "specialist_model",

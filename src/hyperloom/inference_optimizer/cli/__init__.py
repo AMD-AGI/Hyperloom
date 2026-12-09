@@ -63,7 +63,7 @@ from hyperloom.orchestrator.actions.executors._aiter_jit import clean_stale_aite
 from hyperloom.common.launch_info import LaunchInfo, emit_launch_info
 from hyperloom.common.perf_metric import agentx_enabled as _agentx_enabled
 
-from .model_catalog import _resolve_models_for_run
+from hyperloom.common.preflight.model_catalog import resolve_models_for_run
 from .launch_shape import (
     _export_operator_launch_shape,
     _launch_pins,
@@ -747,7 +747,7 @@ async def _prepare_run(args: argparse.Namespace) -> _ProviderIntent:
     )
     # Model resolution makes blocking LLM calls; the subscription-token client refuses to run inside this loop.
     await asyncio.to_thread(
-        _resolve_models_for_run,
+        resolve_models_for_run,
         args,
         resolved_urls,
         claude_follows_codex=claude_follows_codex,

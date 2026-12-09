@@ -16,10 +16,12 @@ its spec says `placement.measurement: local`, on the app container's own cards; 
 
 ```bash
 export HYPERLOOM_RSI_ARCHIVE=/mnt/shared/hyperloom/rsi-archive
-hyperloom-multibranch run --model /models/Llama-3-8B --framework vllm --gpu-type mi355x \
-  --workload inferencex --tp 2 --conc 16 --isl 1024 --osl 512 --precision fp8 --max-hours 6
+hyperloom-multibranch run --model /models/Llama-3-8B --framework vllm --tp 2 --conc 16 --isl 1024 --osl 512
 ```
 
+Only `--model` is required: each workload option not given takes its default or is read from the checkpoint or the
+machine's cards (see [Options of `run`](#options-of-run)), and the session logs one line naming every value and
+whether it was passed, a default or detected. Environment variables such as `TP` or `FRAMEWORK` are not read.
 The session directory is created under `USER_DATA_PATH` and its path is printed when it starts, followed by the
 launch line a launcher reads (see [Launcher contract](#launcher-contract)).
 
@@ -52,6 +54,23 @@ hyperloom run --model /models/Llama-3-8B --framework vllm --gpu-type mi355x \
 
 ## Environment
 
+Every command but `hosted run` and `review` first takes each variable its shell leaves unset from the checkout's
+`.env` (`$REPO_ROOT/.env`, else the `.env` of the checkout or `pip install --target` workspace it runs from) and
+from the kernel-agent env file `install.sh` wrote in this container, when there is one, by the rules
+`hyperloom optimize` uses: the shell wins, a `.env` another account can write lends no credential, and a variable
+outside the `.env` allow list is named on stderr and skipped (see
+[Credential precedence](../reference/authentication.md#credential-precedence)). What these loaders report goes to
+stderr; stdout carries the session directory alone. A test's runner on this machine starts from the environment the
+command was launched with, plus the image's own variables (`SGLANG_*`, `AITER_*`, `HIP_*`, `HSA_*`, `ROCM*`,
+`PYTORCH_*`, `TORCH*`, `TRITON_*`, `LD_LIBRARY_PATH`) and the Hugging Face cache variables: another server setting
+that only `.env` names does not reach it, so export it in the shell.
+
+The LLM credentials are then held to the rule `hyperloom optimize` holds them to (one provider's key never paired with
+the other's endpoint, and at least one usable endpoint and key), and when the session's roles run on Claude, the
+Anthropic gateway's model catalog must list the model they run on; a catalog that cannot be read refuses the session
+too. Either failure exits 1 with the reason on stderr, before anything is created. `conc-sweep`, which calls no LLM,
+checks neither.
+
 Every variable below is checked before anything is created: a missing or malformed one fails the command with no
 session directory left behind. Two steps run later, in the new session before PRELUDE: the read of
 the session's card (from the machine, or the recording `HYPERLOOM_RUNNER_GPU_CARD` names with `--measurement
@@ -67,7 +86,7 @@ fails it the same way when that directory cannot be written.
 | `INFERENCE_SUITE_TOOL_CACHE` | no | The tool cache `install.sh` staged the pinned InferenceX client in, which every test runs. Default `inference-suite-tools` under the dependency cache. Without a staging there that verifies, the command fails, naming `python -m inference_suite stage --tool-cache <dir>`. |
 | `KB_STORE_URL`, `KB_STORE_TOKEN` | no | The Recipe KB PRELUDE reads warm-start leads from and CLOSE writes the final recipe back to. Both set: the KB Store's. Neither set: the local Recipe KB in `multibranch` under `KNOWLEDGE_LOCAL_ROOT` (see below); with `--measurement hosted` or `hosted run`, no Recipe KB. Only one set is refused. Each leg of a session (`run`, `run --resume`, `final-only`) takes the Recipe KB its own environment names; `conc-sweep`, which runs no PRELUDE or CLOSE, reads no Recipe KB and neither variable. A leg given `--degraded-kb` has no Recipe KB and reads neither these nor `KNOWLEDGE_LOCAL_ROOT`. |
 | `KNOWLEDGE_LOCAL_ROOT` | no | The local knowledge root ([knowledge base variables](../reference/environment-variables/env-vars-knowledge-base.md)); a session without `KB_STORE_*` reads and writes its local Recipe KB in its `multibranch` sub-directory. Not read by a hosted session or by `conc-sweep`. The command makes that directory when it is missing and fails naming the variable when it cannot be made or written. A session made with another directory, an empty one included, starts cold. Not read with `--degraded-kb`. See [Local Recipe KB](#local-recipe-kb). |
-| `HYPERLOOM_KB_URL`, `HYPERLOOM_KB_TOKEN` | no | The Experience KB: the workspace's loopback service, whose URL and token `hyperloom-setup` writes into the workspace `.env`. Export them as the other variables here: `hyperloom-multibranch` reads no `.env`. Set: the briefs and the learnings tool recall past sessions' tests and learnings from it, and CLOSE writes this session's there; what the service does not take waits in the spool beside its data. A loopback service that is not serving is started before the session and left serving after it; one serving with other settings is not restarted. A service that cannot start, or a URL without its token, logs a warning and the session runs without it. Unset: no Experience KB. |
+| `HYPERLOOM_KB_URL`, `HYPERLOOM_KB_TOKEN` | no | The Experience KB: the workspace's loopback service, whose URL and token `hyperloom-setup` writes into the workspace `.env`, where the session reads them. Set: the briefs and the learnings tool recall past sessions' tests and learnings from it, and CLOSE writes this session's there; what the service does not take waits in the spool beside its data. A loopback service that is not serving is started before the session and left serving after it; one serving with other settings is not restarted. A service that cannot start, or a URL without its token, logs a warning and the session runs without it. Unset: no Experience KB. |
 | `HYPERLOOM_AGENTX_EARLY_STOP` | no | AgentX checkpoint mode: `shadow` (default here), `enforce` or `off`. Read once when the session starts and kept in `MB-manifest.json`, so a resumed session keeps it. Any other value is a usage error. |
 | `GITHUB_TOKEN` | no | Not checked when the session starts. The GitHub token this process asks GitHub with when a specialist searches an upstream repository's pull requests. `GH_TOKEN` is read when it is unset. Without either the session runs, logs one WARNING when its toolbox is built and asks GitHub anonymously, which GitHub refuses once the address's small quota is spent. See [Upstream pull-request search](#upstream-pull-request-search). |
 
@@ -201,26 +220,18 @@ To give the session a token:
    private repository.
 2. Put it in the workspace `.env`, which git ignores, as `GITHUB_TOKEN=<token>`, on one line. Never commit it, and
    never write it into a command: a command line is readable by every account of the machine.
-3. `hyperloom-multibranch` reads its process environment, not `.env`. Load `.env` into the shell that starts the
-   session:
-
-   ```bash
-   export REPO_ROOT="${REPO_ROOT:-$(pwd -P)}"
-   INSTALL_SH="$REPO_ROOT/hyperloom/inference_optimizer/assets/install.sh"
-   [ -f "$INSTALL_SH" ] || INSTALL_SH="$REPO_ROOT/src/hyperloom/inference_optimizer/assets/install.sh"
-   . "${INSTALL_SH%/*}/runtime_env.sh"
-   load_dotenv_no_clobber
-   ```
-
-   A `.env` another account can write lends no token, and the loader names the variable it refused. Read the token
+3. `hyperloom-multibranch` reads it from `.env` when the shell does not set it (see [Environment](#environment)). A
+   `.env` another account can write lends no token, and the session names the variable it refused. Read the token
    into the shell there, without echo: `read -rs GITHUB_TOKEN && export GITHUB_TOKEN`.
-4. Check it before a long run, in the shell that will start the session. This prints `5000` with a token GitHub
-   accepts and `60` with none, and ends in `HTTP Error 401` for one GitHub rejects; the token is in no command line
-   and is not printed:
+4. Check it before a long run, in the shell that will start the session; the check reads `.env` as the session
+   does. This prints `5000` with a token GitHub accepts and `60` with none, and ends in `HTTP Error 401` for one
+   GitHub rejects; the token is in no command line and is not printed:
 
    ```bash
    python3 - <<'EOF'
    import json, os, urllib.request
+   from hyperloom.common.preflight.preflight_env import load_dotenv
+   load_dotenv()
    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
    ask = urllib.request.Request(
        "https://api.github.com/rate_limit", headers={"Authorization": f"Bearer {token}"} if token else {}
@@ -251,19 +262,33 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
 
 `hyperloom-multibranch run --help` has the full text of each option.
 
-- **Workload:** `--model`, `--framework`, `--gpu-type`, `--workload` (`inferencex`, `agentx` or `scriptable`), `--tp`,
-  `--ep` (expert-parallel size, default 1), `--conc`, `--precision`; `--isl`/`--osl` for `inferencex` only,
+- **Workload:** `--model`, the one option `run` requires; `--framework` (default the one a base launch record given
+  as `--reference-script` was resolved for, else the one whose package this machine holds; a machine holding none or
+  several is a usage error asking for it), `--gpu-type`, `--workload` (`inferencex`, `agentx` or `scriptable`; default
+  the record's, else `inferencex`, or `agentx` when `HYPERLOOM_AGENTX` is on; a `--framework` or `--workload` that
+  contradicts the record is a usage error), `--tp` (default the TP the session's base launch resolves to on this
+  machine's cards, as for `hyperloom optimize`: `--reference-script`'s, else the recipe's, else the default table's 1;
+  a model no source serves, as an `agentx` one with no recipe, is refused before anything is created; 1 for
+  `scriptable`) and `--ep` (default the base launch's when `--tp` is not given or `--reference-script` is, else 1),
+  `--conc` (default 64 for `inferencex` and 1 for `scriptable`; an `agentx` workload must give it), `--precision`
+  (default the precision the checkpoint's `config.json` names: its quantization method, else `torch_dtype` or `dtype`;
+  a checkpoint whose config this machine cannot read, or that names none, is a usage error asking for it; one given
+  that the checkpoint contradicts is kept, with a warning); `--isl`/`--osl` for `inferencex` only (default 1024
+  each),
   `--agentx-duration-sec` (the trace window each test replays, the harness's default when not given) and
   `--agentx-objective` for `agentx` only; `--kernel-optimizer`;
   `--xdit-model-name` (the model's Hugging Face id, e.g. `black-forest-labs/FLUX.2-dev`) for `scriptable` only, which
   it requires. A `scriptable` workload runs `--framework xdit`'s shipped `xdit.sh`, graded on images per second with
-  its image-quality gate against the BF16 reference image the baseline makes as the accuracy check; it takes
-  `--conc 1` and refuses `--isl`/`--osl`, `--reference-script`, `--conc-sweep-concs` and `--autonomous-agent`;
+  its image-quality gate against the BF16 reference image the baseline makes as the accuracy check; it needs
+  `--framework xdit` given, takes `--conc 1` and refuses `--isl`/`--osl`, `--reference-script`, `--conc-sweep-concs`
+  and `--autonomous-agent`;
   `--boot-budget-sec` (see **Boot budget** below);
   `--inferencex-commit SHA` to resolve the session's base launch from InferenceX at that commit instead of `main`
   (see [Base launch](../reference/inference-suite.md#base-launch)).
 - **GPU type and card:** `--gpu-type` is the label the session files its results under (recipes and the Recipe KB),
-  in any case; any name is accepted. The facts come from the card itself: when
+  in any case; any name is accepted. Not given, it is the label of this machine's cards (`mi355x` for an AMD Instinct
+  MI355X), and a machine whose cards cannot be described is a usage error asking for it; `--measurement hosted` must
+  give it and `--tp`, and `--framework` where no `--reference-script` record names it. The facts come from the card itself: when
   the session starts it reads the cards it measures on (`amd-smi`, else `rocm-smi`, else torch; in a hosted session,
   the recording `HYPERLOOM_RUNNER_GPU_CARD` names) and every test's base launch, roofline and measurement sheet follow
   that card's arch, compute units, memory and clocks. Cards of more than one kind, or cards no probe describes, refuse the
