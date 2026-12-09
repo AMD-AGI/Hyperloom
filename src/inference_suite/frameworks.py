@@ -228,6 +228,8 @@ class FrameworkFacts:
     ``crash_dump_env`` is the switch, on unless set to ``0``, with which a crashing server has its workers write GPU
     core dumps and waits for them before it exits; ``None`` when it has none.
     ``tensor_parallel`` is every spelling of the TP size option, the first the one written; empty when it has none.
+    ``published_prefixes`` are the prefixes of an option its project publishes launches with, each listed among that
+    option's spellings here; its parser takes any unambiguous prefix, and a launch is refused every other one.
     ``allocated_flags`` are the options a launcher sets on each worker beside the runner's guard (ports it allocates,
     the node's rank and rendezvous), which the runner owns as well. ``profiler`` is ``None`` when the server has no
     profiler a round turns on. ``adaptive_verification`` is whether its speculative config can turn on adaptive
@@ -252,6 +254,7 @@ class FrameworkFacts:
     request_slots: RequestSlotsFlag | None = None
     crash_dump_env: str | None = None
     tensor_parallel: tuple[str, ...] = ()
+    published_prefixes: tuple[str, ...] = ()
     allocated_flags: tuple[str, ...] = ()
     profiler: ServerProfiler | None = None
     adaptive_verification: bool = False
@@ -385,6 +388,7 @@ _FACTS: dict[Framework, FrameworkFacts] = {
         # Its crash handler waits 60 s for the dumps (``SGLANG_CUDA_COREDUMP_BEFORE_CRASH_WAIT_SECS``).
         crash_dump_env="SGLANG_CUDA_COREDUMP_BEFORE_CRASH",
         tensor_parallel=(_TENSOR_PARALLEL_SIZE, "--tp-size", "--tp"),
+        published_prefixes=("--tp",),
         allocated_flags=("--nccl-port", "--grpc-http-sidecar-port", "--smg-http-sidecar-port"),
         profiler=ServerProfiler(
             dir_env=SGLANG_PROFILER_DIR_ENV,

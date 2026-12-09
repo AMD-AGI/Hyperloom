@@ -7,6 +7,10 @@ The parser runs in the serving interpreter with the launch environment, after ev
 effect, so a flag a patch adds is known. A flag the parser still does not have is refused, never dropped, and the
 refusal names the layer that set it: a candidate's flag costs the candidate, a base or user flag stops the line.
 
+The parser resolves an unambiguous prefix of an option to that option, and everything that reads a launch by its
+flags knows an option by its whole name only. So a flag the parser takes by a prefix is refused as well, naming the
+option it stands for, unless the framework publishes its launches with that prefix.
+
 A native server has no parser this interpreter can run, so its launch is held to the flags its own ``--help`` lists
 instead; a flag the help marks removed is refused with the help's word on what replaced it.
 """
@@ -40,8 +44,9 @@ _PARSE_PROGRAM = (
     "import json, re, sys\n"
     "\n"
     "\n"
-    "def _emit(status, message='', unknown=()):\n"
-    "    print(json.dumps({'status': status, 'message': str(message)[-4000:], 'unknown': list(unknown)}))\n"
+    "def _emit(status, message='', unknown=(), options=()):\n"
+    "    answer = {'status': status, 'message': str(message)[-4000:], 'unknown': list(unknown)}\n"
+    "    print(json.dumps({**answer, 'options': sorted(options)}))\n"
     "    raise SystemExit(0)\n"
     "\n"
     "\n"
@@ -66,7 +71,7 @@ _PARSE_PROGRAM = (
     "except _Rejected as exc:\n"
     "    leftover = re.search(r'unrecognized arguments:\\s*(.*)', str(exc), re.S)\n"
     "    _emit('invalid', exc, leftover.group(1).split() if leftover else ())\n"
-    "_emit('ok')\n"
+    "_emit('ok', options=parser._option_string_actions)\n"
 )
 
 #: How argparse names the argument whose value it rejected: ``argument --tp/--tensor-parallel-size: ...``.
@@ -95,13 +100,14 @@ class ParserAnswer:
     """What the installed parser said about one argv.
 
     ``unknown_flags`` are the flags it does not have; ``rejected_option`` is every spelling of the one argument
-    whose value it refused, empty when it named none.
+    whose value it refused, empty when it named none. ``options`` is every option spelling of a parser that accepted.
     """
 
     status: ParseStatus
     detail: str
     unknown_flags: tuple[str, ...] = ()
     rejected_option: tuple[str, ...] = ()
+    options: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -154,12 +160,16 @@ def read_answer(answer: Mapping[str, object]) -> ParserAnswer:
     if status not in {item.value for item in ParseStatus}:
         raise ParserCheckError(detail or f"parser probe reported {status!r}")
     unknown = answer.get("unknown")
+    options = answer.get("options")
+    if status == ParseStatus.ACCEPTED.value and not isinstance(options, list):
+        raise ParserCheckError("parser probe accepted the launch without listing the parser's options")
     rejected = _REJECTED_ARGUMENT.search(message)
     return ParserAnswer(
         status=ParseStatus(status),
         detail=detail,
         unknown_flags=_flag_names(unknown if isinstance(unknown, list) else ()),
         rejected_option=tuple(rejected.group(1).split("/")) if rejected else (),
+        options=frozenset(map(str, options if isinstance(options, list) else ())),
     )
 
 
@@ -174,6 +184,24 @@ def _refused_flags(launch: Launch, answer: ParserAnswer) -> tuple[RefusedFlag, .
     if answer.unknown_flags:
         return tuple(RefusedFlag(flag, _carrier(launch, flag).source) for flag in answer.unknown_flags)
     return tuple(RefusedFlag(arg.flag, arg.source) for arg in launch.args if arg.flag in answer.rejected_option)
+
+
+def _abbreviation_refusal(launch: Launch, options: frozenset[str], published: Sequence[str]) -> FlagRefusal | None:
+    """The refusal of every flag of ``launch`` an accepting parser took by a prefix of one of its ``options``, other
+    than the ``published`` prefixes; ``None`` when it took each flag whole."""
+    refused: list[RefusedFlag] = []
+    reasons: list[str] = []
+    for arg in launch.args:
+        # vLLM reads ``--a_b`` as ``--a-b`` and ``--group.field`` as a field of ``--group``.
+        name = arg.flag.partition(".")[0]
+        spellings = (name, name.replace("_", "-"))
+        if name in published or not options.isdisjoint(spellings):
+            continue
+        stands_for = sorted(option for option in options if option.startswith(spellings))
+        if stands_for:
+            refused.append(RefusedFlag(arg.flag, arg.source))
+            reasons.append(f"{arg.flag} abbreviates {' or '.join(stands_for)}: spell the option in full")
+    return FlagRefusal(flags=tuple(refused), detail="; ".join(reasons)) if refused else None
 
 
 @dataclass(frozen=True)
@@ -247,7 +275,8 @@ def _check_native(launch: Launch, program: str, env: Mapping[str, str], *, cwd: 
 
 def check(launch: Launch, python: str, env: Mapping[str, str], *, cwd: Path) -> FlagRefusal | None:
     """Run the installed parser over ``launch``'s server flags in ``python`` with ``env``, started in ``cwd``; ``None``
-    when it accepts. A native server's flags are held to its ``--help`` instead, whatever ``python`` is.
+    when it takes each flag as a whole option. A native server's flags are held to its ``--help`` instead, whatever
+    ``python`` is.
 
     Raises:
         ParserCheckError: The framework has no parser, or the parser's answer cannot be read.
@@ -255,16 +284,17 @@ def check(launch: Launch, python: str, env: Mapping[str, str], *, cwd: Path) -> 
             launch ``PATH`` or cannot print its ``--help``.
     """
     framework = launch.framework.name
-    command = framework_facts(framework).server_command
+    facts = framework_facts(framework)
+    command = facts.server_command
     if command is not None and command.native:
         return _check_native(launch, command.entrypoint[0], env, cwd=cwd)
     probe = parser_probe(framework, [token for arg in launch.args for token in arg.tokens()])
     if probe is None:
         raise ParserCheckError(f"{framework.value} has no server parser to hold the launch to")
     answer = read_answer(run_probe(python, probe.program, probe.args, env, cwd=cwd))
-    if answer.status is ParseStatus.ACCEPTED:
-        return None
-    return FlagRefusal(flags=_refused_flags(launch, answer), detail=answer.detail)
+    if answer.status is ParseStatus.REJECTED:
+        return FlagRefusal(flags=_refused_flags(launch, answer), detail=answer.detail)
+    return _abbreviation_refusal(launch, answer.options, facts.published_prefixes)
 
 
 __all__ = [
