@@ -13,7 +13,6 @@ import re
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import Callable
 
 from kernelforge.workflows.forge_loop.campaign.schema import (
     EXPERIMENT_COMPLETED,
@@ -21,8 +20,6 @@ from kernelforge.workflows.forge_loop.campaign.schema import (
     EXPERIMENT_RUNNING,
     CampaignSegment,
     Experiment,
-    ExperimentSubject,
-    Iteration,
 )
 from hyperloom_common.io import DURABLE, atomic_write_text
 
@@ -33,27 +30,14 @@ class ExperimentTracker:
     def __init__(self, experiments_dir: str | Path):
         self.dir = Path(experiments_dir)
         self.dir.mkdir(parents=True, exist_ok=True)
-        self._on_complete_callbacks: list[Callable[[Experiment], None]] = []
-
-    def on_complete(self, callback: Callable[[Experiment], None]) -> None:
-        """Register a callback to run when an experiment completes."""
-        self._on_complete_callbacks.append(callback)
 
     def mark_complete(self, experiment_id: str) -> Experiment:
-        """Mark an experiment complete once and fire callbacks once."""
-        transitioned = False
+        """Mark an experiment complete unless it already ended."""
         with self._experiment_lock(experiment_id):
             exp = self._load(experiment_id)
             if exp.status not in {EXPERIMENT_COMPLETED, EXPERIMENT_INTERRUPTED}:
                 exp.status = EXPERIMENT_COMPLETED
-                exp.ended_at = datetime.now().isoformat()
                 self._save(exp)
-                transitioned = True
-
-        if not transitioned:
-            return exp
-        for cb in self._on_complete_callbacks:
-            cb(exp)
         return exp
 
     def _mark_interrupted_locked(self, exp: Experiment) -> Experiment:
@@ -61,7 +45,6 @@ class ExperimentTracker:
         if exp.status in {EXPERIMENT_COMPLETED, EXPERIMENT_INTERRUPTED}:
             return exp
         exp.status = EXPERIMENT_INTERRUPTED
-        exp.ended_at = datetime.now().isoformat()
         self._save(exp)
         return exp
 
@@ -120,35 +103,25 @@ class ExperimentTracker:
 
     def create(
         self,
-        subject: ExperimentSubject = ExperimentSubject(),
         *,
         segment: CampaignSegment = CampaignSegment(),
         experiment_id: str | None = None,
+        baseline_wall_ms: float | None = None,
     ) -> Experiment:
         """Create a new experiment and persist it."""
-        started_at = datetime.now().isoformat()
         exp = Experiment(
             experiment_id=experiment_id or str(uuid.uuid4())[:8],
-            task_id=subject.task_id,
-            backend=subject.backend,
-            kernel_backend=subject.kernel_backend,
-            description=subject.description,
-            target_wall_ms=subject.target_wall_ms,
-            baseline_wall_ms=subject.baseline_wall_ms,
+            baseline_wall_ms=baseline_wall_ms,
             campaign_id=segment.campaign_id,
             segment_index=segment.segment_index,
             parent_experiment_id=segment.parent_experiment_id,
             status=EXPERIMENT_RUNNING,
-            started_at=started_at,
+            started_at=datetime.now().isoformat(),
         )
         self._save(exp)
         return exp
 
-    def create_segment(
-        self,
-        segment: CampaignSegment,
-        subject: ExperimentSubject = ExperimentSubject(),
-    ) -> Experiment:
+    def create_segment(self, segment: CampaignSegment, *, baseline_wall_ms: float | None = None) -> Experiment:
         """Create a linked campaign segment and close an abandoned parent."""
         campaign_id = (segment.campaign_id or "").strip()
         segment_index = segment.segment_index
@@ -184,21 +157,20 @@ class ExperimentTracker:
                 raise ValueError("segment index must be 1 when no parent is provided")
 
             return self.create(
-                subject,
                 segment=CampaignSegment(campaign_id, segment_index, parent_experiment_id),
+                baseline_wall_ms=baseline_wall_ms,
             )
 
     def get(self, experiment_id: str) -> Experiment:
         """Load an experiment by ID."""
         return self._load(experiment_id)
 
-    def log_iteration(self, experiment_id: str, **kwargs) -> Iteration:
-        """Add a new iteration to an experiment and persist."""
+    def count_iteration(self, experiment_id: str) -> None:
+        """Count one finished iteration on an experiment and persist."""
         with self._experiment_lock(experiment_id):
             exp = self._load(experiment_id)
-            iteration = exp.add_iteration(**kwargs)
+            exp.iteration_count += 1
             self._save(exp)
-            return iteration
 
     def set_llm_usage(self, experiment_id: str, usage: dict) -> None:
         """Persist the run's total LLM token spend onto the experiment."""

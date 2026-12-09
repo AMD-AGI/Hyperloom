@@ -202,6 +202,10 @@ finds it missing.
 - `kernelforge gemm-tune run` no longer writes `tuning_artifact_manifest.json`.
 - A forge-loop KB Store kernel record's value no longer carries `dtypes`, and
   its `experience.md` no longer lists "Input dtypes".
+- A forge-loop experiment record (`forge_experiments/<experiment_id>.json`)
+  no longer carries `task_id`, `backend`, `kernel_backend`, `description`,
+  `target_wall_ms`, `created_at`, `ended_at`, `changes_reverted` or
+  `iterations`; an `iteration_count` counts the iterations instead.
 
 ### Required: `phase_report`, `PHASE_ORDER` and `socket_versions` are removed
 

@@ -24,7 +24,8 @@ it.
 
 - **Files and fields nothing read are no longer written.** **Breaking** for an outside reader of one:
   `kernelforge gemm-tune run` writes no `tuning_artifact_manifest.json`; a forge-loop KB kernel record has no
-  `dtypes`. See [Upgrade](reference/upgrade.md).
+  `dtypes`; a forge-loop experiment record keeps an `iteration_count` instead of `iterations` and drops its
+  unread descriptive keys. See [Upgrade](reference/upgrade.md).
 - **A resumed multi-branch session can be given more time.**
   `hyperloom-multibranch run --resume SESSION_DIR --extend-hours N` moves the
   session's deadline N hours later, on top of the time it was down; `resume`

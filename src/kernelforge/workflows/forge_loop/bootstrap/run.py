@@ -39,7 +39,6 @@ from hyperloom_common.io import DURABLE, JsonFormat, atomic_write_json
 from kernelforge.utils.git import git_head
 from kernelforge.utils.import_root import import_path_first
 from kernelforge.utils.gpu_arch import Profiler, arch_profile
-from kernelforge.workflows.forge_loop.campaign.schema import ExperimentSubject
 
 if TYPE_CHECKING:
     from kernelforge.workflows.forge_loop.search.agent_relay import AgentAvailabilitySnapshot, AgentRelayConfig
@@ -191,17 +190,14 @@ def _record_experiment_accounting(tracker, *, experiment_id, llm_usage: dict, kb
         print(f"Warning: failed to record KB experience for experiment {experiment_id}: {exc}", file=sys.stderr)
 
 
-def _ensure_recovery_experiment(tracker, caller_experiment_id: str, *, kernel: str) -> None:
+def _ensure_recovery_experiment(tracker, caller_experiment_id: str) -> None:
     """Make sure the caller-owned recovery record exists, so a hard kill still has one to recover from."""
     if not caller_experiment_id:
         return
     try:
         tracker.get(caller_experiment_id)
     except FileNotFoundError:
-        tracker.create(
-            ExperimentSubject(Path(kernel).stem, description=f"External recovery channel for {caller_experiment_id}"),
-            experiment_id=caller_experiment_id,
-        )
+        tracker.create(experiment_id=caller_experiment_id)
 
 
 def _program_context(
@@ -665,7 +661,7 @@ def _new_run(
     # The caller-owned experiment ID is an EXTERNAL recovery channel, deliberately independent of the internal
     # per-segment experiment identity (each resume segment gets a fresh ID so the campaign parent/child chain stays
     # intact).
-    _ensure_recovery_experiment(tracker, run.caller_experiment_id, kernel=iter_config.kernel_file)
+    _ensure_recovery_experiment(tracker, run.caller_experiment_id)
     return run
 
 
