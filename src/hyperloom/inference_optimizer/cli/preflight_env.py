@@ -460,6 +460,15 @@ def _workspace_selection() -> Mapping[str, str]:
     return _parse_env_assignments(text)
 
 
+def _ignored_kernel_agent_env() -> str | None:
+    """The ``KERNEL_AGENT_ENV`` that ``_kernel_agent_env_candidate`` drops as the file's legacy place, else None."""
+    selection = _workspace_selection()
+    user_data = selection.get("USER_DATA_PATH") or ""
+    runtime_dir = selection.get("HYPERLOOM_RUNTIME_DIR") or (f"{user_data}/runtime" if user_data else "")
+    explicit = selection.get("KERNEL_AGENT_ENV")
+    return explicit if explicit and explicit in _legacy_kernel_agent_env(runtime_dir, user_data) else None
+
+
 def _kernel_agent_env_candidate() -> str | None:
     """The kernel-agent env file path, derived as ``runtime_env_derive_runtime_paths`` derives it for install.sh.
 
@@ -510,7 +519,9 @@ def _kernel_agent_env_remedy() -> str:
         f"${{TMPDIR:-/tmp}}/hyperloom-<uid>-<hash of the runtime dir>/{_KERNEL_AGENT_ENV_NAME}, the runtime dir being "
         f"$HYPERLOOM_RUNTIME_DIR, else $USER_DATA_PATH/runtime; or (b) set $KERNEL_AGENT_ENV to a file of this "
         f"account's that its group and others cannot write, in a directory they cannot write either, setting at least "
-        f"one of {', '.join(sorted(_KERNEL_AGENT_ENV_FILE_KEYS))}. --no-kernel does not skip this step: the file can "
+        f"one of {', '.join(sorted(_KERNEL_AGENT_ENV_FILE_KEYS))}; not $HYPERLOOM_RUNTIME_DIR/{_KERNEL_AGENT_ENV_NAME} "
+        f"or $USER_DATA_PATH/runtime/{_KERNEL_AGENT_ENV_NAME}, the file's old place in the workspace, which this check "
+        f"ignores. --no-kernel does not skip this step: the file can "
         f"carry the agent credentials, and the install always prepares the full runtime."
     )
 
@@ -537,9 +548,18 @@ def _kernel_agent_env_path() -> Path:
             continue
         _require_private_kernel_agent_env(env_path, entry, entry_stat, is_dir=is_dir)
     if not env_path.is_file():
+        ignored = _ignored_kernel_agent_env()
+        ignored_note = (
+            ""
+            if ignored is None
+            else f"$KERNEL_AGENT_ENV is set to {ignored}, which is ignored: that is where install.sh wrote the file "
+            f"before it moved it out of the workspace, which other hosts and pods of the workspace can rewrite, and the "
+            f"file carries credentials and is sourced. Move the file to a private place outside the workspace's "
+            f"runtime dir and point $KERNEL_AGENT_ENV at it, or unset $KERNEL_AGENT_ENV and re-run install.sh. "
+        )
         print(
             f"Preflight: ERROR — kernel-agent env file not found at "
-            f"{env_path}. install.sh writes it into the temporary directory of "
+            f"{env_path}. {ignored_note}install.sh writes it into the temporary directory of "
             f"the host or container it runs in, never onto shared storage, so "
             f"one that did not run it has none. "
             f"{_kernel_agent_env_remedy()} "

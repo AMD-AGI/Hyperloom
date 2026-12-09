@@ -492,10 +492,14 @@ acquire_install_lock() {
 # Strict mode by design: --check-only / --dry-run is the only path that
 # downgrades the die to a warn (introspection mode, no install runs).
 preflight_load_dotenv() {
-  local elsewhere
+  local elsewhere names
   load_dotenv_no_clobber
   if [ "${DOTENV_LOADED_COUNT:-0}" -gt 0 ]; then
-    log "loaded ${DOTENV_LOADED_COUNT} missing var(s) from $REPO_ROOT/.env (env wins)"
+    # The names it set, never their values, sorted as preflight's _load_dotenv_fallback lists them; each is a valid
+    # variable name (load_dotenv_no_clobber refuses any other), so splitting on spaces is safe.
+    # shellcheck disable=SC2086 # one name per word, split intended
+    names="$(printf '%s\n' ${DOTENV_LOADED_KEYS:-} | LC_ALL=C sort | paste -sd, - | sed 's/,/, /g')"
+    log "loaded ${DOTENV_LOADED_COUNT} missing var(s) from $REPO_ROOT/.env (env wins): ${names}"
   fi
   # A checkout another account can write keeps no credentials in .env: write_env_file put them in this container's
   # kernel-agent env file alone, so a re-install here takes them from there, as preflight does.

@@ -555,10 +555,13 @@ runtime_env_dotenv_lent() {
 load_dotenv_no_clobber() {
   DOTENV_LOADED_COUNT=0
   # shellcheck disable=SC2034 # read by install.sh preflight_load_dotenv
+  DOTENV_LOADED_KEYS=""
+  # shellcheck disable=SC2034 # read by install.sh preflight_load_dotenv
   DOTENV_SKIPPED_CREDENTIAL_COUNT=0
   DOTENV_REFUSED_KEYS=""
   [ -f "$REPO_ROOT/.env" ] || return 0
   local loaded=0 skipped=0 authoritative=0 readonly_root=0 caller_root=0 skip_credentials=0 not_private refused=""
+  local loaded_keys=""
   not_private="$(runtime_env_dotenv_not_private "$REPO_ROOT/.env")"
   [ -z "$not_private" ] || skip_credentials=1
   [ "${HYPERLOOM_DOTENV_CREDENTIALS:-}" != kernel-agent-env ] || skip_credentials=1
@@ -628,10 +631,13 @@ load_dotenv_no_clobber() {
       if [ -z "${!key:-}" ]; then
         export "$key=$value" || return 1
         loaded=$((loaded + 1))
+        [[ " $loaded_keys " == *" $key "* ]] || loaded_keys+="${loaded_keys:+ }$key"
       fi
     done < "$REPO_ROOT/.env"
   done
   DOTENV_LOADED_COUNT="$loaded"
+  # shellcheck disable=SC2034 # read by install.sh preflight_load_dotenv
+  DOTENV_LOADED_KEYS="$loaded_keys"
   # shellcheck disable=SC2034 # read by install.sh preflight_load_dotenv
   DOTENV_SKIPPED_CREDENTIAL_COUNT="$skipped"
   # shellcheck disable=SC2034 # for the caller; the warning below names them too
