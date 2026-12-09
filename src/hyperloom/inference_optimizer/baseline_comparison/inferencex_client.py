@@ -9,7 +9,6 @@ import gzip
 import json
 import logging
 import math
-import os
 import socket
 import ssl
 import urllib.request
@@ -35,33 +34,6 @@ class InferenceXFetchError(Exception):
     """Raised on any InferenceX fetch failure (unsupported URL scheme, non-200 status, network or transport error)."""
 
 
-def base_url() -> str:
-    """Resolve the API base URL from the environment."""
-    return os.environ.get("INFERENCEX_BASE_URL", "").strip() or DEFAULT_BASE_URL
-
-
-def _timeout_sec() -> float:
-    """Resolve the per-request timeout from the environment."""
-    raw = os.environ.get("INFERENCEX_TIMEOUT_SEC", "").strip()
-    if not raw:
-        return DEFAULT_TIMEOUT_SEC
-    try:
-        return max(0.5, float(raw))
-    except ValueError:
-        return DEFAULT_TIMEOUT_SEC
-
-
-def _max_attempts() -> int:
-    """Resolve the retry attempt budget from the environment."""
-    raw = os.environ.get("INFERENCEX_MAX_ATTEMPTS", "").strip()
-    if not raw:
-        return DEFAULT_MAX_ATTEMPTS
-    try:
-        return max(1, int(raw))
-    except ValueError:
-        return DEFAULT_MAX_ATTEMPTS
-
-
 def _fetch_raw(url: str) -> bytes:
     """Single HTTP GET with gzip support."""
     require_http_url(url, error=InferenceXFetchError)
@@ -73,7 +45,7 @@ def _fetch_raw(url: str) -> bytes:
         },
     )
     try:
-        with urllib.request.urlopen(req, timeout=_timeout_sec()) as resp:  # nosec B310 - URL scheme checked above.
+        with urllib.request.urlopen(req, timeout=DEFAULT_TIMEOUT_SEC) as resp:  # nosec B310 - URL scheme checked above.
             status = resp.getcode()
             if status != 200:
                 raise InferenceXFetchError(f"HTTP {status}")
@@ -96,8 +68,8 @@ def fetch_rows(model_api_name: str) -> list[dict] | None:
     name = str(model_api_name or "").strip()
     if not name:
         return None
-    url = f"{base_url()}/benchmarks?model={quote(name)}"
-    attempts = _max_attempts()
+    url = f"{DEFAULT_BASE_URL}/benchmarks?model={quote(name)}"
+    attempts = DEFAULT_MAX_ATTEMPTS
     last_exc: Exception | None = None
     for _ in range(attempts):
         try:
@@ -146,10 +118,10 @@ def fetch_agentic_interactivity(benchmark_ids: list[str | int]) -> dict[str, flo
     """Fetch exact P90 by benchmark ID; None means fetch/schema failure, not missing data."""
     ids = list(dict.fromkeys(normalize_benchmark_id(value) for value in benchmark_ids))
     result: dict[str, float | None] = {}
-    attempts = _max_attempts()
+    attempts = DEFAULT_MAX_ATTEMPTS
     for start in range(0, len(ids), _DERIVED_BATCH_SIZE):
         batch = ids[start : start + _DERIVED_BATCH_SIZE]
-        url = f"{base_url()}/derived-agentic-metrics?ids={','.join(batch)}"
+        url = f"{DEFAULT_BASE_URL}/derived-agentic-metrics?ids={','.join(batch)}"
         for attempt in range(attempts):
             try:
                 body = _fetch_raw(url)
@@ -221,7 +193,6 @@ __all__ = [
     "DEFAULT_TIMEOUT_SEC",
     "DEFAULT_MAX_ATTEMPTS",
     "InferenceXFetchError",
-    "base_url",
     "fetch_rows",
     "fetch_agentic_interactivity",
     "find_reference_rows",

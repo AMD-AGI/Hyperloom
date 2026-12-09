@@ -116,7 +116,7 @@ def test_only_the_measured_round_is_judged_not_the_warmup_or_the_evaluation(monk
     _Server(monkeypatch)
     point = _point(tmp_path, "p", run_eval="true")
     call = _call(tmp_path, point, accuracy=True, checkpoint=_plan(EarlyStopMode.SHADOW))
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_RUN_GRID_WARMUP", "1")
+    monkeypatch.setattr(local, "run_grid_warmup_enabled", lambda: True)
 
     _run(call)
 

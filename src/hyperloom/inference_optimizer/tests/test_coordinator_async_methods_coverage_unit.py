@@ -895,22 +895,20 @@ def _result(state="failed", result=None, error=None):
 
 
 @pytest.mark.asyncio
-async def test_auto_retry_disabled_by_env(coord: Coordinator, monkeypatch) -> None:
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_SPECIALIST_AUTO_RETRY", "0")
+async def test_auto_retry_disabled_by_a_zero_cap(coord: Coordinator, monkeypatch) -> None:
+    monkeypatch.setattr("hyperloom.orchestrator.specialists.dispatch.SPECIALIST_AUTO_RETRY_MAX", 0)
     assert await coord.specialist_dispatch.maybe_auto_retry_specialist(_spec_task(), _result()) is False
 
 
 @pytest.mark.asyncio
-async def test_auto_retry_not_eligible(coord: Coordinator, monkeypatch) -> None:
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_SPECIALIST_AUTO_RETRY", "1")
+async def test_auto_retry_not_eligible(coord: Coordinator) -> None:
     res = _result(result={"runner_status": "empty_synthesised"}, error="no_output")
     assert await coord.specialist_dispatch.maybe_auto_retry_specialist(_spec_task(), res) is False
 
 
 @pytest.mark.asyncio
 async def test_auto_retry_caps_attempts(coord: Coordinator, monkeypatch) -> None:
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_SPECIALIST_AUTO_RETRY", "1")
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_SPECIALIST_AUTO_RETRY_MAX", "1")
+    monkeypatch.setattr("hyperloom.orchestrator.specialists.dispatch.SPECIALIST_AUTO_RETRY_MAX", 1)
     res = _result(result={"runner_status": "stale"}, error="timeout")
     task = _spec_task(_auto_retry_attempt=1)
     assert await coord.specialist_dispatch.maybe_auto_retry_specialist(task, res) is False

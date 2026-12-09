@@ -78,11 +78,7 @@ class TestBuildReport:
             tuner_name="vllm_dense_tunableop",
             status="ok",
             artifact_path="/path/to/tunableop_results.csv",
-            env_vars={
-                "PYTHONPATH": "/path/to/runtime_sitecustomize",
-                "HL_TUNABLEOP_MODE": "candidate",
-                "HL_TUNABLEOP_FILE": "/path/to/tunableop_results.csv",
-            },
+            env_vars={"PYTORCH_TUNABLEOP_ENABLED": "1", "PYTORCH_TUNABLEOP_TUNING": "0"},
             improved_shapes=3,
             total_shapes=3,
             candidate=True,
@@ -104,18 +100,18 @@ class TestBuildReport:
             total_elapsed_s=80.0,
         )
         assert report.micro_decision == "candidate"
-        assert report.recommended_env["HL_TUNABLEOP_MODE"] == "candidate"
-        assert report.recommended_env["PYTHONPATH"] == "/path/to/runtime_sitecustomize"
+        assert report.recommended_env["PYTORCH_TUNABLEOP_ENABLED"] == "1"
+        assert report.recommended_env["PYTORCH_TUNABLEOP_TUNING"] == "0"
 
     def test_tune_result_serializes_env_vars_and_candidate(self):
         result = TuneResult(
             tuner_name="vllm_dense_tunableop",
             status="ok",
-            env_vars={"HL_TUNABLEOP_MODE": "candidate"},
+            env_vars={"PYTORCH_TUNABLEOP_ENABLED": "1"},
             candidate=True,
         )
         data = result.to_dict()
-        assert data["env_vars"] == {"HL_TUNABLEOP_MODE": "candidate"}
+        assert data["env_vars"] == {"PYTORCH_TUNABLEOP_ENABLED": "1"}
         assert data["candidate"] is True
 
     def test_no_improvement(self):

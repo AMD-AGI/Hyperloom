@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from kernelforge.workflows.gemm_tune import aiter_preflight as ap
 from kernelforge.workflows.gemm_tune.aiter_preflight import classify, collect, is_aligned, serve_aiter_path
 
 
@@ -64,7 +65,7 @@ def test_classify_misaligned_is_hard():
 def test_classify_unset_root_and_commit_are_soft():
     hard, soft = classify("/opt/aiter/aiter", None, None)
     assert hard == []
-    assert any("AITER_ROOT_DIR" in m for m in soft)
+    assert any("aiter source root not found" in m for m in soft)
     assert any("AITER_COMMIT" in m for m in soft)
 
 
@@ -78,10 +79,9 @@ def test_collect_aligned(monkeypatch, tmp_path):
     root.mkdir()
     serve = root / "aiter"
     serve.mkdir()
-    monkeypatch.setattr(
-        "kernelforge.workflows.gemm_tune.aiter_preflight.serve_aiter_path", lambda: os.path.realpath(str(serve))
-    )
-    st = collect({"AITER_ROOT_DIR": str(root), "AITER_COMMIT": "abc123"})
+    monkeypatch.setattr(ap, "serve_aiter_path", lambda: os.path.realpath(str(serve)))
+    monkeypatch.setattr(ap, "resolve_aiter_root", lambda: root)
+    st = collect({"AITER_COMMIT": "abc123"})
     assert st["aligned"] is True
     assert st["hard"] == [] and st["soft"] == []
     assert st["aiter_commit"] == "abc123"
@@ -90,8 +90,9 @@ def test_collect_aligned(monkeypatch, tmp_path):
 def test_collect_misaligned_reports_hard(monkeypatch, tmp_path):
     root = tmp_path / "aiter_src"
     root.mkdir()
-    monkeypatch.setattr("kernelforge.workflows.gemm_tune.aiter_preflight.serve_aiter_path", lambda: "/usr/local/aiter")
-    st = collect({"AITER_ROOT_DIR": str(root)})
+    monkeypatch.setattr(ap, "serve_aiter_path", lambda: "/usr/local/aiter")
+    monkeypatch.setattr(ap, "resolve_aiter_root", lambda: root)
+    st = collect({})
     assert st["aligned"] is False
     assert any("MISALIGNED" in h for h in st["hard"])
     assert any("AITER_COMMIT" in s for s in st["soft"])  # commit unset -> soft warn
@@ -100,58 +101,55 @@ def test_collect_misaligned_reports_hard(monkeypatch, tmp_path):
 def test_collect_falls_back_to_package_version_when_commit_unset(monkeypatch, tmp_path):
     # AITER_COMMIT unset must still yield a real provenance pin (not None), and the value must be unmistakably a
     # distribution version, never a fake sha.
-    from kernelforge.workflows.gemm_tune import aiter_preflight as ap
-
     root = tmp_path / "aiter_src"
     root.mkdir()
     (root / "aiter").mkdir()
     monkeypatch.setattr(ap, "serve_aiter_path", lambda: os.path.realpath(str(root / "aiter")))
+    monkeypatch.setattr(ap, "resolve_aiter_root", lambda: root)
     monkeypatch.setattr(ap, "_installed_aiter_version", lambda: "amd-aiter==0.1.13.post1")
-    st = collect({"AITER_ROOT_DIR": str(root)})
+    st = collect({})
     assert st["aiter_commit"] == "amd-aiter==0.1.13.post1"
     # the operator is still nudged to set an exact commit
     assert any("AITER_COMMIT" in s for s in st["soft"])
 
 
 def test_collect_commit_env_wins_over_package_version(monkeypatch, tmp_path):
-    from kernelforge.workflows.gemm_tune import aiter_preflight as ap
-
     root = tmp_path / "aiter_src"
     root.mkdir()
     (root / "aiter").mkdir()
     monkeypatch.setattr(ap, "serve_aiter_path", lambda: os.path.realpath(str(root / "aiter")))
+    monkeypatch.setattr(ap, "resolve_aiter_root", lambda: root)
     monkeypatch.setattr(ap, "_installed_aiter_version", lambda: "amd-aiter==0.1.13.post1")
-    st = collect({"AITER_ROOT_DIR": str(root), "AITER_COMMIT": "abc123"})
+    st = collect({"AITER_COMMIT": "abc123"})
     assert st["aiter_commit"] == "abc123"
     assert st["soft"] == []
 
 
 def test_collect_commit_is_none_when_nothing_resolvable(monkeypatch, tmp_path):
-    from kernelforge.workflows.gemm_tune import aiter_preflight as ap
-
     root = tmp_path / "aiter_src"
     root.mkdir()
     (root / "aiter").mkdir()
     monkeypatch.setattr(ap, "serve_aiter_path", lambda: os.path.realpath(str(root / "aiter")))
+    monkeypatch.setattr(ap, "resolve_aiter_root", lambda: root)
     monkeypatch.setattr(ap, "_installed_aiter_version", lambda: None)
-    assert collect({"AITER_ROOT_DIR": str(root)})["aiter_commit"] is None
+    assert collect({})["aiter_commit"] is None
 
 
 def test_collect_wheel_layout_is_not_reported_as_misaligned(monkeypatch, tmp_path):
     # End-to-end guard for the false HARD alarm: a wheel-shaped install must come back aligned with no hard problems.
-    from kernelforge.workflows.gemm_tune import aiter_preflight as ap
-
     sp = tmp_path / "dist-packages"
     (sp / "aiter").mkdir(parents=True)
     (sp / "aiter_meta" / "csrc").mkdir(parents=True)
     monkeypatch.setattr(ap, "serve_aiter_path", lambda: os.path.realpath(str(sp / "aiter")))
-    st = collect({"AITER_ROOT_DIR": str(sp / "aiter_meta"), "AITER_COMMIT": "abc123"})
+    monkeypatch.setattr(ap, "resolve_aiter_root", lambda: sp / "aiter_meta")
+    st = collect({"AITER_COMMIT": "abc123"})
     assert st["aligned"] is True
     assert st["hard"] == []
 
 
 def test_collect_no_serve_aiter_is_hard(monkeypatch):
-    monkeypatch.setattr("kernelforge.workflows.gemm_tune.aiter_preflight.serve_aiter_path", lambda: None)
+    monkeypatch.setattr(ap, "serve_aiter_path", lambda: None)
+    monkeypatch.setattr(ap, "resolve_aiter_root", lambda: None)
     st = collect({})
     assert st["aligned"] is False
     assert any("not importable" in h for h in st["hard"])

@@ -59,14 +59,6 @@ def _bound_session(tmp_path):
         yield tmp_path
 
 
-@pytest.fixture(autouse=True)
-def _single_node(monkeypatch):
-    """The lane is a no-op on multi-node, which is not what is under test."""
-    from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
-
-    monkeypatch.setattr(mne, "is_multi_node", lambda: False)
-
-
 def _events(session_dir: Path) -> list[dict[str, Any]]:
     return [event for event in read_timeline_events(session_dir) if event.get("type") == "enablement"]
 

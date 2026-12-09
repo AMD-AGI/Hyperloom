@@ -7,11 +7,9 @@ Returns ``(system_prompt, user_prompt)``: the system prompt carries the
 immutable contract (identity / output protocol / iron rules) so the
 backend can cache it across specialists; the user prompt carries per-task
 context (hardware / gap / KB / recipe / PR / source hint). Most sections
-render a ``(none)`` placeholder when empty; the execution-budget and
-PD-disaggregation sections are omitted entirely. Not pure: the PD section
-reads multi-node state (env + on-disk ``multi_node_state.json``) and the
-enablement section builds the enablement mandate, which probes framework
-source roots on disk.
+render a ``(none)`` placeholder when empty; the execution-budget section
+is omitted entirely. Not pure: the enablement section builds the
+enablement mandate, which probes framework source roots on disk.
 """
 
 from __future__ import annotations
@@ -810,62 +808,13 @@ def _section_enablement_playbook(inp: SpecialistPromptInputs) -> list[str]:
     return rows
 
 
-# Section 1a — PD-disaggregation
-def _section_pd_disaggregation(inp: SpecialistPromptInputs) -> list[str]:
-    """§1a — PD-disaggregation context (omitted unless pd_mode==disaggregated).
-
-    Surfaces the prefill/decode split so the specialist targets each role's
-    distinct bottleneck (prefill: compute / TTFT; decode: memory-bandwidth /
-    TPOT) and the KV-transfer path, instead of treating the server as one pool.
-    Reads the multi-node state directly; returns ``[]`` on the single-node /
-    aggregated paths so the section is dropped.
-
-    Args:
-        inp (SpecialistPromptInputs): The assembled prompt inputs (unused; the
-            PD topology is read from multi-node state).
-
-    Returns:
-        list[str]: The PD-disaggregation section lines, or ``[]`` when not
-        disaggregated.
-    """
-    from hyperloom.orchestrator.actions.executors._multi_node_env import (
-        pd_topology_from_state,
-    )
-
-    pd = pd_topology_from_state()
-    if not pd:
-        return []
-    tb = pd.get("transfer_backend") or "the KV transfer backend"
-    return [
-        "## 1a. PD-DISAGGREGATION (prefill/decode separated)",
-        "",
-        "This deployment runs **prefill/decode disaggregation**: prefill and "
-        "decode execute on SEPARATE GPU nodes, exchanging KV cache via "
-        f"`{tb}`. Optimize each role for its OWN bottleneck — do NOT treat the "
-        "server as a single pool:",
-        "",
-        f"- **Prefill** ({pd.get('prefill_nodes')} node(s), tp={pd.get('prefill_tp')}, "
-        f"ep={pd.get('prefill_ep')}): compute-bound; drives **TTFT**. Levers: "
-        "chunked-prefill size, attention backend for long ISL, MoE dispatch, "
-        "prefill token/batch budget.",
-        f"- **Decode** ({pd.get('decode_nodes')} node(s), tp={pd.get('decode_tp')}, "
-        f"ep={pd.get('decode_ep')}): memory-bandwidth-bound; drives **TPOT/ITL**. "
-        "Levers: KV-cache / mem-fraction, max-running-requests, dp-attention, "
-        "decode MoE a2a backend.",
-        f"- **KV transfer** (`{tb}`): watch bootstrap / transfer stalls; RDMA/IB "
-        "device selection affects decode start latency.",
-        "- **Balance**: tune the prefill:decode node/TP ratio to the workload shape "
-        + "— a saturated role caps end-to-end throughput.",
-    ]
-
-
 # Top-level assembler
 def build_specialist_prompts(inp: SpecialistPromptInputs) -> tuple[str, str]:
     """Assemble the full specialist prompt from its section builders.
 
     The system prompt carries the immutable contract (identity, output
     protocol, iron rules) and the user prompt carries the per-task context
-    (hardware, optional PD-disaggregation, execution budget, gap, KB,
+    (hardware, execution budget, gap, KB,
     roofline, recipe, lessons, pitfalls, PR feed, source hint and
     orchestration notes). The split lets the LLM backend cache the system
     prompt across specialists.
@@ -890,7 +839,6 @@ def build_specialist_prompts(inp: SpecialistPromptInputs) -> tuple[str, str]:
         user_sections = [
             _section_mandate(inp),
             _section_hardware(inp),
-            _section_pd_disaggregation(inp),  # § 1a (omitted unless disaggregated)
             _section_execution_budget(inp),  # omitted when no budget
             _section_gap(inp),
             _section_enablement_playbook(inp),  # § 1b (mandate + ladder book)
@@ -903,7 +851,6 @@ def build_specialist_prompts(inp: SpecialistPromptInputs) -> tuple[str, str]:
         user_sections = [
             _section_mandate(inp),
             _section_hardware(inp),
-            _section_pd_disaggregation(inp),
             _section_execution_budget(inp),
             _section_gap(inp),
             _section_experience_kb(inp),
@@ -914,7 +861,6 @@ def build_specialist_prompts(inp: SpecialistPromptInputs) -> tuple[str, str]:
         user_sections = [
             _section_mandate(inp),
             _section_hardware(inp),
-            _section_pd_disaggregation(inp),  # § 1a (PD-disaggregation; omitted unless disaggregated)
             _section_execution_budget(inp),  # omitted when no budget
             _section_gap(inp),
             _section_kb_context(inp),

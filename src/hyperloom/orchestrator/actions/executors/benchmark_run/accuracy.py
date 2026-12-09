@@ -322,12 +322,9 @@ class _BaselineAccuracyMixin:
     def _eval_enablement_active(self, ctx: RunnerContext) -> bool:
         """Whether an eval failure should route into enablement this run."""
         from .._accuracy_gate import eval_enablement_allowed
-        from .._multi_node_env import is_multi_node
 
         extra = getattr(ctx, "extra", None) or {}
         if not eval_enablement_allowed(self._resolve_shared_state(extra.get("shared_state"))):
-            return False
-        if is_multi_node():
             return False
         return _should_establish_quality_ref(getattr(ctx.task, "kind", ""), ctx.task.params or {})
 

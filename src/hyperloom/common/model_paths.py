@@ -160,10 +160,10 @@ def resolve_session_model_path(
     params: dict[str, Any] | None = None,
     state_model_path: str = "",
 ) -> str:
-    """The session's model path, resolved for serving: params, then ``$MODEL_PATH``, then the state's."""
+    """The session's model path, resolved for serving: params, then the state's, then ``$MODEL_PATH``."""
     raw = (
         str((params or {}).get("model_path") or "").strip()
-        or os.environ.get("MODEL_PATH", "").strip()
         or str(state_model_path or "").strip()
+        or os.environ.get("MODEL_PATH", "").strip()
     )
     return resolve_serving_model_path(raw)

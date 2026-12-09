@@ -14,6 +14,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from hyperloom_common.paths import user_cache_root, user_data_path
+
 _PACKAGE_ROOT = Path(__file__).resolve().parents[1]
 
 _PACKAGED_ROOTS = {
@@ -69,15 +71,15 @@ def default_project_root() -> Path:
     precedence mirrors ``kernelforge.config.KnowledgeConfig.from_env``:
 
     ``$KERNELFORGE_PROJECT_ROOT`` -> ``$USER_DATA_PATH/kernelforge`` ->
-    ``~/.cache/hyperloom/kernelforge``
+    ``<user cache>/hyperloom/kernelforge`` (``$XDG_CACHE_HOME`` or ``~/.cache``)
     """
     configured = os.environ.get("KERNELFORGE_PROJECT_ROOT", "").strip()
     if configured:
         return Path(configured).expanduser().resolve()
-    user_data_path = os.environ.get("USER_DATA_PATH", "").strip()
-    if user_data_path:
-        return (Path(user_data_path).expanduser() / _STATE_DIR_NAME).resolve()
-    return (Path("~/.cache/hyperloom").expanduser() / _STATE_DIR_NAME).resolve()
+    workspace = user_data_path()
+    if workspace:
+        return (workspace / _STATE_DIR_NAME).resolve()
+    return (user_cache_root() / "hyperloom" / _STATE_DIR_NAME).resolve()
 
 
 def assert_sandbox_grant(path: str | Path, *, what: str) -> Path:

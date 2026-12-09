@@ -13,7 +13,6 @@ from typing import Any
 import pytest
 
 from hyperloom.orchestrator.actions.executors.integrate import _integrate_bench as integrate_bench
-from hyperloom.orchestrator.actions.executors import _multi_node_env
 from hyperloom.orchestrator.actions.executors import _setup_replay
 from hyperloom.orchestrator.actions.executors._integrate_attempt import IntegrateAttempt
 from hyperloom.orchestrator.actions.executors.integrate._integrate_resolve import source_change_skip
@@ -60,7 +59,6 @@ def _forbidden(*_args, **_kwargs):
 @pytest.fixture(autouse=True)
 def _nothing_runs(monkeypatch, tmp_path):
     patch_integrate_patch_roots(monkeypatch, tmp_path)
-    monkeypatch.setattr(_multi_node_env, "is_multi_node", lambda: False)
     monkeypatch.setattr(integrate_bench, "run_grid", _forbidden)
     monkeypatch.setattr(_setup_replay, "run_setup_commands", _forbidden)
     monkeypatch.setattr(

@@ -10,7 +10,7 @@ import os
 
 from hyperloom.common.agent_isolation import NONE, agent_isolation_report
 from hyperloom.common.outside_facts import kernel_knobs
-from hyperloom.common.provenance import detect_gfx_arch
+from hyperloom_common.gpu_card import session_gfx
 from hyperloom.inference_optimizer.framework_registry import native_component
 from hyperloom.inference_optimizer.session.paths import session_dir
 from hyperloom.inference_optimizer.session.session_paths import runs_root
@@ -63,7 +63,7 @@ def _knob_tune_block(inp: SpecialistPromptInputs) -> list[str]:
     # Its result is a patch, which a ``--no-source-changes`` session never applies.
     if inp.no_source_changes:
         return []
-    gfx = detect_gfx_arch(os.environ)
+    gfx = session_gfx(os.environ)
     declared = any(knob.component == component and gfx in knob.archs for knob in kernel_knobs().values())
     if not declared or not inp.allocated_gpu_ids or inp.mode != MODE_PATCH or not inp.worktree_base:
         return []

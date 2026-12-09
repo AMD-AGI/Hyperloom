@@ -174,7 +174,7 @@ class TestEnqueueNominatedPatch:
     def test_the_patch_budget_caps_dispatched_siblings(self, monkeypatch):
         from hyperloom.orchestrator.kernel.kernel_decisions import enqueue_nominated_patch
 
-        monkeypatch.setenv("HL_KERNEL_PATCH_BUDGET", "2")
+        monkeypatch.setattr(kd, "DEFAULT_PATCH_BUDGET", 2)
         state = SharedState()
         for i in range(4):
             enqueue_nominated_patch(state, patch=self._patch(f"k{i}", f"/repo/f{i}.py", micro=1.0 + i))

@@ -9,7 +9,6 @@ import contextlib
 import dataclasses
 import hashlib
 import logging
-import os
 import re
 import shutil
 from pathlib import Path
@@ -20,7 +19,7 @@ from .campaign import CampaignBrief, build_campaign_program_md
 from .harness_contract import harness_contract
 from .shapes import harness_group_dim_mismatch
 from .validate import HarnessKernelRunner, eager_trace_alignment
-from .agent_selection import _agent_timeout_sec
+from .agent_selection import _AGENT_TIMEOUT_SEC
 
 log = logging.getLogger("forge_fusion")
 
@@ -107,14 +106,8 @@ def _finish_author_harness(author_harness_path: str, harness_path: str, *, autho
     return ok, reason
 
 
-def _harness_alignment_attempts() -> int:
-    """How many times the harness may be re-authored onto the right code path."""
-    raw = os.environ.get("FORGE_HARNESS_ALIGN_ATTEMPTS", "3")
-    try:
-        return max(1, int(raw))
-    except ValueError:
-        log.warning("bad FORGE_HARNESS_ALIGN_ATTEMPTS=%r; using 3", raw)
-        return 3
+# How many times the harness may be re-authored onto the right code path.
+_HARNESS_ALIGN_ATTEMPTS = 3
 
 
 def _probe_eager_alignment(
@@ -184,7 +177,7 @@ def _author_baseline_harness(
     code path from the one the trace recorded: a wrong baseline is not a smaller
     version of a right one, and every later stage inherits it.
     """
-    attempts = _harness_alignment_attempts()
+    attempts = _HARNESS_ALIGN_ATTEMPTS
     feedback = ""
 
     for attempt in range(1, attempts + 1):
@@ -205,7 +198,7 @@ def _author_baseline_harness(
         rc = run_author(
             prompt,
             AuthorWorkspace(workdir=repo_root or ".", log_path=str(out / "harness_author.log"), target_files=[target]),
-            dataclasses.replace(agent, timeout_s=_agent_timeout_sec()),
+            dataclasses.replace(agent, timeout_s=_AGENT_TIMEOUT_SEC),
         )
         published, error = _finish_author_harness(staging, harness_path, author_ok=rc == 0)
         if rc != 0:

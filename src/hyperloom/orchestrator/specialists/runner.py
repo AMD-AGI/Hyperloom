@@ -180,11 +180,6 @@ def _param_dicts(params: dict[str, Any], key: str) -> list[dict[str, Any]]:
     return [entry for entry in (params.get(key) or []) if isinstance(entry, dict)]
 
 
-def _param_texts(params: dict[str, Any], key: str) -> tuple[str, ...]:
-    """The non-blank, stripped entries of the ``params[key]`` list."""
-    return tuple(str(entry).strip() for entry in (params.get(key) or ()) if str(entry).strip())
-
-
 def _workload_prompt_fields(params: dict[str, Any]) -> dict[str, Any]:
     """Prompt inputs read off the task params: model, enablement context, hardware, workload and bench state."""
     return {
@@ -203,7 +198,6 @@ def _workload_prompt_fields(params: dict[str, Any]) -> dict[str, Any]:
         "arch_notes": _param(params, "arch_notes", str),
         "target_gap_notes": _param(params, "target_gap_notes", str),
         "already_proven": _param_dicts(params, "already_proven"),
-        "recipe_sites": _param_texts(params, "recipe_sites"),
         "research_hints": _param(params, "research_hints", str),
         # Workload context warmed from SharedState.
         "precision": _param(params, "precision", str),

@@ -5,12 +5,12 @@
 
 from __future__ import annotations
 
-import os
 import sqlite3
 from typing import TYPE_CHECKING, Any
 
 from hyperloom_common import gpu_card
 from hyperloom_common.coerce import first_text
+from hyperloom_common.env import env_bool
 from hyperloom_common.fs_utils import read_text_nofollow
 from hyperloom.orchestrator.lever import LEVER_ENABLEMENT
 
@@ -52,12 +52,8 @@ _ROUTING_FIELDS: tuple[str, ...] = ("routed", "probe_task_id")
 
 
 def _targeted_build_unavailable() -> bool:
-    """The operator switched targeted builds off, or the run is multi-node, where none is attempted."""
-    if os.environ.get("HYPERLOOM_ENABLEMENT_DISABLE_TARGETED_BUILD", "").strip() == "1":
-        return True
-    from ..actions.executors._multi_node_env import is_multi_node
-
-    return is_multi_node()
+    """The operator switched targeted builds off."""
+    return env_bool("HYPERLOOM_ENABLEMENT_DISABLE_TARGETED_BUILD")
 
 
 def _compiled_gap_component(framework: str, symbol: str, launch_log: str) -> str:
@@ -105,7 +101,7 @@ class EnablementBuild(CoordinatorCollaborator):
     """Escalates to a compiled build and routes the result back into the lane."""
 
     def _targeted_builds_off(self) -> bool:
-        """No targeted build starts this session: switched off, multi-node, or ``--no-source-changes``.
+        """No targeted build starts this session: switched off, or ``--no-source-changes``.
 
         Under ``--no-source-changes`` a build can only end in a launch-only round on the built runtime, which
         integrate_patch skips.

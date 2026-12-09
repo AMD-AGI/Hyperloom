@@ -43,13 +43,14 @@ from inference_suite.recipe.model import (
     adaptive_verification_reason,
     runner_owned,
 )
+from inference_suite.staging import GOLDEN_PACKAGE, INFERENCEX_PROJECT_DIR, MASTER_CONFIG
 
 INFERENCEX_REPO = "https://github.com/SemiAnalysisAI/InferenceX"
 #: The InferenceX project inside the repository; recipe and variant paths are relative to it.
-PROJECT = "inferencex-e2e"
-MASTER = f"{PROJECT}/configs/amd-master.yaml"
+PROJECT = INFERENCEX_PROJECT_DIR
+MASTER = f"{PROJECT}/{MASTER_CONFIG}"
 RUNNERS = f"{PROJECT}/configs/runners.yaml"
-GOLDEN_DIR = f"{PROJECT}/infx/golden_al_distribution"
+GOLDEN_DIR = f"{PROJECT}/{GOLDEN_PACKAGE}"
 
 # The values below are InferenceX's at the pinned commit: infx/matrix/validation.py (recipe directory),
 # infx/matrix/generate.py (CPU DRAM offload) and infx/srt_slurm/generate.py (the launcher's point environment).
@@ -312,11 +313,11 @@ def _arm_points(arm: _Arm, runners: Mapping[str, Any]) -> Iterator[InferencexPoi
         )
 
 
-def srtctl_cli_args(rules: SrtctlRules | None, config: Mapping[str, Any]) -> tuple[str, ...]:
+def srtctl_cli_args(rules: SrtctlRules, config: Mapping[str, Any]) -> tuple[str, ...]:
     """srtctl's ``_config_to_cli_args`` for an engine of ``rules``: keys sorted, ``True`` a bare flag, ``False`` and
     ``None`` left out, a list one flag with several values, each key with ``_`` as ``-`` unless the engine keeps its
-    spelling. ``rules`` is ``None`` for the args of no engine srtctl starts, a frontend's."""
-    verbatim = rules is not None and rules.verbatim_keys
+    spelling."""
+    verbatim = rules.verbatim_keys
     args: list[str] = []
     for key, value in sorted(config.items()):
         flag = f"--{key if verbatim else key.replace('_', '-')}"

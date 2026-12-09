@@ -406,7 +406,7 @@ def test_benchmark_mode_calibrates_against_the_anchor(tmp_path, monkeypatch):
 # ── reading a materialized config on its own ─────────────────────────────────
 
 
-def test_ambient_env_is_ignored_when_asked(monkeypatch):
+def test_the_spec_reads_the_point_alone(monkeypatch):
     """Comparing two materialized configs must not let an exported CONC flatten them."""
     monkeypatch.setenv("CONC", "8")
     monkeypatch.setenv("TP", "1")
@@ -415,10 +415,8 @@ def test_ambient_env_is_ignored_when_asked(monkeypatch):
         "model": "/models/gpt-oss-120b",
         "envs": {"TP": 8, "CONC": 128, "EXTRA_VLLM_ARGS": "--kv-cache-dtype fp8"},
     }
-    ambient = _point_spec(bench)
-    alone = _point_spec(bench, ambient=False)
-    assert (ambient.tp, ambient.conc) == (1, 8)
-    assert (alone.tp, alone.conc, alone.kv_cache_dtype) == (8, 128, "fp8")
+    spec = _point_spec(bench)
+    assert (spec.tp, spec.conc, spec.kv_cache_dtype) == (8, 128, "fp8")
 
 
 # ── harvest on a miss, fail closed otherwise ─────────────────────────────────
@@ -802,7 +800,7 @@ def test_launches_that_differ_in_an_env_lever_keep_separate_anchors(anchor_store
             "model": "/models/gpt-oss-120b",
             "envs": {"TP": "8", "CONC": "64", "SGLANG_USE_AITER": aiter, "RESULT_DIR": "/out"},
         }
-        return _point_spec(bench, ambient=False)
+        return _point_spec(bench)
 
     on, off = spec("1"), spec("0")
     assert on.launch and on.launch != off.launch
