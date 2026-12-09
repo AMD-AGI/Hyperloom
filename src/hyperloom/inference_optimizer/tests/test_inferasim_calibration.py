@@ -68,16 +68,32 @@ def test_the_installer_s_packages_are_found_beside_the_checkout(tmp_path: Path) 
 
 def test_hints_carry_the_room_and_the_worthwhile_techniques() -> None:
     report = {
-        "room": {"areas": [
-            {"label": "Dense GEMMs", "measured_ms": 3.4, "floor_ms": 1.9, "room_ms": 1.5},
-            {"label": "Norms", "measured_ms": 0.3, "floor_ms": 0.02, "room_ms": 0.28},
-        ]},
+        "room": {
+            "areas": [
+                {"label": "Dense GEMMs", "measured_ms": 3.4, "floor_ms": 1.9, "room_ms": 1.5},
+                {"label": "Norms", "measured_ms": 0.3, "floor_ms": 0.02, "room_ms": 0.28},
+            ]
+        },
         "ceiling": {"tput_per_gpu": 28690},
         "techniques": [
-            {"id": "a", "title": "Tile attention", "check": "grid", "area": "attn_full", "expected_gain_pct": 9.8,
-             "simulated_gain_pct": 15.0, "reach": 0.65, "ceiling_gain_pct": 15.0},
-            {"id": "b", "title": "Too small", "area": "norm", "expected_gain_pct": 0.4, "simulated_gain_pct": 0.6,
-             "reach": 0.66},
+            {
+                "id": "a",
+                "title": "Tile attention",
+                "check": "grid",
+                "area": "attn_full",
+                "expected_gain_pct": 9.8,
+                "simulated_gain_pct": 15.0,
+                "reach": 0.65,
+                "ceiling_gain_pct": 15.0,
+            },
+            {
+                "id": "b",
+                "title": "Too small",
+                "area": "norm",
+                "expected_gain_pct": 0.4,
+                "simulated_gain_pct": 0.6,
+                "reach": 0.66,
+            },
         ],
     }
     hints = cal._hints(report)

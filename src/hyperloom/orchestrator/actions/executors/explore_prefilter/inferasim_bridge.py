@@ -687,7 +687,7 @@ def _build_argv(
         argv += ["--hbm-capacity-gb", str(hbm_gb)]
 
     if mode == MODE_SIMULATE:
-        from .inferasim_calibration import trusted_calibration
+        from ._calibration_files import trusted_calibration
 
         calibration = trusted_calibration()
         if calibration:
@@ -723,7 +723,7 @@ def _provenance(mode: str, point: Any, anchor: AnchorChoice | None) -> dict[str,
         "estimator": ESTIMATOR_DES if point is not None else ESTIMATOR_ANALYTICAL,
     }
     if mode == MODE_SIMULATE:
-        from .inferasim_calibration import trusted_calibration
+        from ._calibration_files import trusted_calibration
 
         calibration = trusted_calibration()
         if calibration:
@@ -737,6 +737,11 @@ def _provenance(mode: str, point: Any, anchor: AnchorChoice | None) -> dict[str,
         out["anchor_real_weights"] = anchor.real_weights
         out["anchor_served"] = anchor.served
     return out
+
+
+def _calibrated(extras: dict[str, Any]) -> bool:
+    """Whether a measurement pins the projection: a warmup anchor, or the stack's own fitted calibration."""
+    return bool(extras.get("benchmark_calibrated", 0.0) or extras.get("kernel_calibration"))
 
 
 def _metrics_from_results(
@@ -786,7 +791,7 @@ def _metrics_from_results(
         decode_tps_per_gpu=float(getattr(perf, "decode_throughput_tps_per_gpu", 0.0) or 0.0),
         memory_per_gpu_gb=mem_gb,
         max_concurrency=max_conc,
-        calibrated=bool(extras.get("benchmark_calibrated", 0.0) or extras.get("kernel_calibration")),
+        calibrated=_calibrated(extras),
         replica_gpus=replica_gpus,
         extras=extras,
     )

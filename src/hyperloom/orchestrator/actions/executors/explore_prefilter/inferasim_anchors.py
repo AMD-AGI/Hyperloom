@@ -570,7 +570,7 @@ def resolve_mode(spec: ServingSpec) -> str:
     mode = projection_mode()
     if mode != MODE_AUTO:
         return mode
-    from .inferasim_calibration import trusted_calibration
+    from ._calibration_files import trusted_calibration
 
     if trusted_calibration():
         # The stack's own fitted calibration prices every area of the step; it is applied in simulate mode.

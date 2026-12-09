@@ -27,7 +27,10 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from ._calibration_files import calibration_dir, trusted_calibration
 from .inferasim_bridge import ENV_ROOT, inferasim_deps, resolve_preset
+
+__all__ = ["calibration_dir", "enabled", "run_after_roofline", "trusted_calibration"]
 
 log = logging.getLogger(__name__)
 
@@ -39,7 +42,6 @@ ENV_CALIBRATION_MODEL = "HYPERLOOM_INFERASIM_CALIBRATION_MODEL"
 ENV_CALIBRATION_PYTHON = "HYPERLOOM_INFERASIM_CALIBRATION_PYTHON"
 ENV_CALIBRATION_TIMEOUT = "HYPERLOOM_INFERASIM_CALIBRATION_TIMEOUT_SEC"
 DEFAULT_TIMEOUT_SEC = 1800
-DIRNAME = "inferasim_calibration"
 #: A technique expected to give less than this is not worth a hint.
 MIN_HINT_GAIN_PCT = 1.0
 MAX_HINTS = 6
@@ -48,27 +50,6 @@ HINT_SOURCE = "inferasim-calibration (inferasim_calibration/preflight.json)"
 
 def enabled() -> bool:
     return str(os.environ.get(ENV_CALIBRATE) or "").strip().lower() in {"1", "true", "yes", "on"}
-
-
-def calibration_dir(session_dir: Path) -> Path:
-    return Path(session_dir) / DIRNAME
-
-
-def trusted_calibration(session_dir: Path | None = None) -> str | None:
-    """The fitted calibration of the session's stack, or ``None`` when there is none that passed its check."""
-    if session_dir is None:
-        from hyperloom.inference_optimizer.session.session_binding import bound_session_or_none
-
-        session_dir = bound_session_or_none()
-    if session_dir is None:
-        return None
-    d = calibration_dir(session_dir)
-    try:
-        report = json.loads((d / "preflight.json").read_text())
-    except (OSError, ValueError):
-        return None
-    path = d / "calibration.json"
-    return str(path) if report.get("trusted") and path.is_file() else None
 
 
 def _baseline_report(session_dir: Path) -> Path | None:
@@ -118,9 +99,7 @@ def _hints(report: dict[str, Any]) -> list[dict[str, Any]]:
     hints: list[dict[str, Any]] = []
     areas = sorted((report.get("room") or {}).get("areas") or [], key=lambda a: -(a.get("room_ms") or 0))
     if areas:
-        parts = [
-            f"{a['label']} {a['measured_ms']:.2f} ms (floor {a.get('floor_ms') or 0:.2f})" for a in areas[:4]
-        ]
+        parts = [f"{a['label']} {a['measured_ms']:.2f} ms (floor {a.get('floor_ms') or 0:.2f})" for a in areas[:4]]
         hints.append(
             {
                 "what": "Where the decode step's time goes, measured against its physical floor: " + "; ".join(parts),
@@ -149,54 +128,97 @@ def _hints(report: dict[str, Any]) -> list[dict[str, Any]]:
     return hints
 
 
+_SKIPPED = "skipped"
+_FAILED = "failed"
+
+
+def _skipped(why: str) -> dict[str, Any]:
+    log.warning("inferasim calibration: skipped, %s", why)
+    return {"status": _SKIPPED, "why": why}
+
+
+def _command(inputs: dict[str, Path], model: list[str], out: Path, precision: str) -> list[str]:
+    python = os.environ.get(ENV_CALIBRATION_PYTHON) or sys.executable
+    cmd = [
+        python,
+        "-m",
+        "infera.projection.calibration",
+        "hyperloom",
+        "--baseline-report",
+        str(inputs["baseline_report"]),
+    ]
+    cmd += [
+        "--launch",
+        str(inputs["launch"]),
+        "--trace",
+        str(inputs["trace"]),
+        "--server-log",
+        str(inputs["server_log"]),
+    ]
+    cmd += [*model, "--out", str(out)]
+    return cmd + (["--precision", precision] if precision else [])
+
+
+def _calibrate(root: str, cmd: list[str], out: Path) -> dict[str, Any]:
+    """Run the calibration; its report, or why there is none (``status`` ``failed``)."""
+    path = (root, inferasim_deps(root), os.environ.get("PYTHONPATH"))
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(p for p in path if p)}
+    timeout = int(os.environ.get(ENV_CALIBRATION_TIMEOUT) or DEFAULT_TIMEOUT_SEC)
+    try:
+        with open(out / "calibrate.log", "wb") as fh:
+            done = subprocess.run(
+                cmd, cwd=root, env=env, stdout=fh, stderr=subprocess.STDOUT, timeout=timeout, check=False
+            )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        log.warning("inferasim calibration: did not finish (%s)", exc)
+        return {"status": _FAILED, "why": str(exc)}
+    try:
+        return json.loads((out / "preflight.json").read_text())
+    except (OSError, ValueError):
+        log.warning("inferasim calibration: exited %s with no report; see %s", done.returncode, out / "calibrate.log")
+        return {"status": _FAILED, "why": f"exit {done.returncode}, no preflight.json"}
+
+
+def _summary(report: dict[str, Any], out: Path) -> dict[str, Any]:
+    check = next(
+        (c for c in report.get("checks") or [] if str(c.get("check", "")).startswith("simulated vs measured")), {}
+    )
+    summary = {
+        "status": "trusted" if report.get("trusted") else "untrusted",
+        "dir": str(out),
+        "error_pct": check.get("error_pct"),
+        "simulated": check.get("simulated"),
+        "measured": check.get("measured"),
+    }
+    log.info(
+        "inferasim calibration: %s (simulated %s against measured %s, %s%%)",
+        summary["status"],
+        summary["simulated"],
+        summary["measured"],
+        summary["error_pct"],
+    )
+    return summary
+
+
 def run_after_roofline(session_dir: Path, workspace: Path | None, precision: str) -> dict[str, Any] | None:
     """Calibrate InferaSim to the profile just taken; ``None`` when calibration is off."""
     if not enabled():
         return None
     root = os.environ.get(ENV_ROOT)
     if not root or workspace is None:
-        why = f"needs {ENV_ROOT} and a profile workspace"
-        log.warning("inferasim calibration: skipped, %s", why)
-        return {"status": "skipped", "why": why}
+        return _skipped(f"needs {ENV_ROOT} and a profile workspace")
     inputs = _inputs(session_dir, Path(workspace))
     if isinstance(inputs, str):
-        log.warning("inferasim calibration: skipped, %s", inputs)
-        return {"status": "skipped", "why": inputs}
+        return _skipped(inputs)
     model = _model_args(inputs["launch"])
     if isinstance(model, str):
-        log.warning("inferasim calibration: skipped, %s", model)
-        return {"status": "skipped", "why": model}
+        return _skipped(model)
     out = calibration_dir(session_dir)
     out.mkdir(parents=True, exist_ok=True)
-    python = os.environ.get(ENV_CALIBRATION_PYTHON) or sys.executable
-    cmd = [python, "-m", "infera.projection.calibration", "hyperloom",
-           "--baseline-report", str(inputs["baseline_report"]), "--launch", str(inputs["launch"]),
-           "--trace", str(inputs["trace"]), "--server-log", str(inputs["server_log"]),
-           *model, "--out", str(out)]
-    if precision:
-        cmd += ["--precision", precision]
-    path = (root, inferasim_deps(root), os.environ.get("PYTHONPATH"))
-    env = {**os.environ, "PYTHONPATH": os.pathsep.join(p for p in path if p)}
-    timeout = int(os.environ.get(ENV_CALIBRATION_TIMEOUT) or DEFAULT_TIMEOUT_SEC)
-    try:
-        with open(out / "calibrate.log", "wb") as fh:
-            done = subprocess.run(cmd, cwd=root, env=env, stdout=fh, stderr=subprocess.STDOUT, timeout=timeout,
-                                  check=False)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        log.warning("inferasim calibration: did not finish (%s)", exc)
-        return {"status": "failed", "why": str(exc)}
-    try:
-        report = json.loads((out / "preflight.json").read_text())
-    except (OSError, ValueError):
-        log.warning("inferasim calibration: exited %s with no report; see %s", done.returncode, out / "calibrate.log")
-        return {"status": "failed", "why": f"exit {done.returncode}, no preflight.json"}
-    check = next((c for c in report.get("checks") or [] if str(c.get("check", "")).startswith("simulated vs measured")),
-                 {})
-    summary = {"status": "trusted" if report.get("trusted") else "untrusted", "dir": str(out),
-               "error_pct": check.get("error_pct"), "simulated": check.get("simulated"),
-               "measured": check.get("measured")}
-    log.info("inferasim calibration: %s (simulated %s against measured %s, %s%%)", summary["status"],
-             summary["simulated"], summary["measured"], summary["error_pct"])
+    report = _calibrate(root, _command(inputs, model, out, precision), out)
+    if report.get("status") == _FAILED:
+        return report
+    summary = _summary(report, out)
     if report.get("trusted"):
         from hyperloom.inference_optimizer.baseline_comparison import research_hints
 
