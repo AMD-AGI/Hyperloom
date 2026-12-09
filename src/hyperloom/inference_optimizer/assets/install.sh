@@ -63,6 +63,9 @@ scrub_stale_workspace_env_for_setup_dotenv() {
 # The loader is no-clobber: explicit shell exports always win.
 scrub_stale_workspace_env_for_setup_dotenv
 load_dotenv_no_clobber
+# Every variable .env lends is set here, so preflight_load_dotenv's later load finds them set; their names are logged
+# below the options, once log() is defined.
+_dotenv_loaded_keys="${DOTENV_LOADED_KEYS:-}"
 runtime_env_default_user_data_path || exit 1
 # HYPERLOOM_RUNTIME_DIR and KERNEL_AGENT_ENV.
 runtime_env_derive_runtime_paths
@@ -169,6 +172,17 @@ done
 log() { echo "[inference-optimizer] $*"; }
 warn() { echo "[inference-optimizer WARN] $*" >&2; }
 die() { echo "[inference-optimizer ERROR] $*" >&2; exit 1; }
+
+# Name the variables the .env load above set, never their values, sorted under LC_ALL=C. Each is a valid variable
+# name (load_dotenv_no_clobber refuses any other), so splitting on spaces is safe.
+if [ -n "$_dotenv_loaded_keys" ]; then
+  # shellcheck disable=SC2086 # one name per word, split intended
+  mapfile -t _dotenv_loaded_names < <(printf '%s\n' $_dotenv_loaded_keys | LC_ALL=C sort)
+  printf -v _dotenv_loaded_list '%s, ' "${_dotenv_loaded_names[@]}"
+  log "loaded ${#_dotenv_loaded_names[@]} missing var(s) from $REPO_ROOT/.env (env wins): ${_dotenv_loaded_list%, }"
+  unset _dotenv_loaded_names _dotenv_loaded_list
+fi
+unset _dotenv_loaded_keys
 
 run() {
   log "$*"
@@ -442,10 +456,9 @@ acquire_install_lock() {
 # downgrades the die to a warn (introspection mode, no install runs).
 preflight_load_dotenv() {
   local elsewhere
+  # The top-level load already set every variable .env lends and logged their names. The loader keeps a variable
+  # that is set, even to an empty value, so this one finds nothing left to set and logs nothing.
   load_dotenv_no_clobber
-  if [ "${DOTENV_LOADED_COUNT:-0}" -gt 0 ]; then
-    log "loaded ${DOTENV_LOADED_COUNT} missing var(s) from $REPO_ROOT/.env (env wins)"
-  fi
   # A checkout another account can write keeps no credentials in .env: write_env_file put them in this container's
   # kernel-agent env file alone, so a re-install here takes them from there, as preflight does.
   elsewhere="$(runtime_env_dotenv_credentials_elsewhere "$REPO_ROOT/.env")"

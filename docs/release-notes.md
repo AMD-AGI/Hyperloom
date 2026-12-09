@@ -234,6 +234,36 @@ it.
   the service ignores the metadata for it, so a hosted run on a grant should
   leave it unset. See [Environment
   variables](reference/environment-variables.md).
+- **A local multi-branch session starts without a named image.**
+  `hyperloom-multibranch run`, `run --resume`, `final-only` and `conc-sweep` on
+  this machine's cards no longer need `HYPERLOOM_ACTIVE_IMAGE_REF` and
+  `HYPERLOOM_ACTIVE_IMAGE_DIGEST`; with neither set, the session runs on the
+  identity of its software stack: a `sha256` over the Python, ROCm and `hipcc`
+  versions (ROCm's read under the root `hipconfig --rocmpath` prints, so ROCm
+  installed as Python wheels is identified too) and the version and `RECORD`
+  hash of the installed torch, Triton, aiter and framework distributions, with
+  the git `HEAD`, diff and untracked files of an editable install, under the
+  reference
+  `hyperloom-stack/<framework>-<version>`. The session logs which image it runs
+  on and sets both variables to it as it starts, and a new session records the
+  stack's facts in `MB-toolbox/stack-identity.json`. Its recipes carry that
+  digest as their base image, its compiled-code cache, native builds and
+  regression cases are shared with sessions on the same stack, the Recipe KB
+  write-back's provenance says `base_image_source: stack` (`declared` for a
+  named image), and an AgentX benchmark it writes names no `docker_image`. A
+  stack fact that cannot be probed, such as no `hipcc` or `hipconfig` on
+  `PATH`, no `.info/version` under that root, or an aiter installed by a legacy
+  `setup.py develop` (no `RECORD`), refuses the session as one variable without
+  the other always did. The same image named
+  by its digest and identified by its stack is two images to the caches and
+  the Recipe KB, so a container should keep naming its image. `run --resume`,
+  `final-only` and `conc-sweep` now refuse, exit 1, before any test, a session
+  whose root was committed on another image than the one pinned now, named
+  image or stack, naming both and the stack facts that changed; such a session
+  used to have every test refused as built on another image. `--measurement hosted`
+  and `hosted run` still need both variables. A bare-metal host whose framework
+  lives in a separate venv is still refused at its start. See
+  [Run a multi-branch session](how-to/run-multibranch.md).
 
 - **Hyperloom's own trace digest analyses every profile; TraceLens is
   optional.** No session needs TraceLens, and no profile round patches the
@@ -593,6 +623,12 @@ it.
   and `configs/amd-master.yaml`, so a tool cache staged before is staged again
   once, and a shared runner cache publishes a new staging directory beside the
   old one.
+- **`install.sh` names the variables it loads from `.env`.** It logs the
+  names of the variables its `.env` load set (never their values) after the
+  count, once, for the load at its start that sets them, so a `.env` that sets
+  `HF_TOKEN`, `ANTHROPIC_BASE_URL` or a proxy shows it in the log. It used to
+  log a count only when its credentials preflight found a variable still
+  empty.
 
 - **The validated SGLang stack is 1.0.0.** The recommended images are
   `lmsysorg/sglang-rocm:v1.0.0-rocm10-mi30x-20261206` and

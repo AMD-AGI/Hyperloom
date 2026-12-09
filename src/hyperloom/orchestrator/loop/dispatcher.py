@@ -395,8 +395,8 @@ class DispatcherCollaborator(AdmissionMixin, DeadHolderAccountingMixin, Coordina
     async def wait_for_running_work_or_stop(self, stop: asyncio.Event, *, timeout: float) -> None:
         """Wait until a running action finishes, ``stop`` is set, or ``timeout`` elapses, even when none runs.
 
-        Only the handles in :attr:`_inflight_actions` wake it: work outside them -- the predictor's own request, an
-        execution still settling after its caller was cancelled -- is seen when ``timeout`` elapses.
+        Only the handles in :attr:`_inflight_actions` wake it: work outside them -- an execution still settling
+        after its caller was cancelled -- is seen when ``timeout`` elapses.
         """
         running = [entry.atask for entry in self._inflight_actions.values() if not entry.atask.done()]
         stopped = asyncio.ensure_future(stop.wait())
