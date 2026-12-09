@@ -941,7 +941,10 @@ fact, and no longer writes the trajectory ledger that only Langfuse read.
 * `hyperloom recover` reads only the session directory. It rebuilds
   `session_breakdown.json`, and treats a session as complete when `state.json` has `close_sequence_done` and
   `session_breakdown.json` is on disk. Its status line no longer prints
-  `breakdown_recorded` or `counts_final`.
+  `breakdown_recorded` or `counts_final`. A cleanly closed session now
+  reports "already complete" and is left as it is; before, with Langfuse
+  off, every `recover` rebuilt its `session_breakdown.json`. A script that
+  relies on that rebuild must pass `--force`.
 * `session_breakdown.json` no longer carries `metadata.langfuse`,
   `close.steps` no longer has a `langfuse_flush` step, and the
   workflow-evaluation contract digest changes with it. A session no longer
@@ -957,8 +960,9 @@ fact, and no longer writes the trajectory ledger that only Langfuse read.
   `session`, `phase`, `intent`, `task`, `task.retry`, `llm.call`,
   `llm.request`, `tool`, `prompt.snapshot` and `context.compaction` events).
   A failed orchestration call is still a `status=error` row in
-  `llm_calls.jsonl` and a warning in the coordinator log. The TraceLens
-  analysis CLI no longer takes `--trajectory-session-dir`,
+  `llm_calls.jsonl` and a warning in the coordinator log. The token usage of
+  the TraceLens agent run was recorded only there and is no longer recorded.
+  The TraceLens analysis CLI no longer takes `--trajectory-session-dir`,
   `--trajectory-phase`, `--trajectory-tick`, `--trajectory-task-id` or
   `--trajectory-parent-span-id`; passing one now fails with an argparse error.
 * In Python, `hyperloom.inference_optimizer.trace.trajectory_trace`,
@@ -969,6 +973,13 @@ fact, and no longer writes the trajectory ledger that only Langfuse read.
   `hyperloom_common.llm.llm_config`, without an observation argument) and
   `hyperloom_common.llm.token_usage.anthropic_usage_counts` are gone, with no
   replacement.
+* A session no longer writes `runtime/recipe_snapshot/.audit.jsonl`, the
+  audit of Recipe KB reads and remote KB Store publish attempts, and
+  `decision_trace.jsonl` rows no longer carry `decision_id`. In Python,
+  `hyperloom.inference_optimizer.session.session_paths.recipe_snapshot_audit_jsonl`,
+  `hyperloom.orchestrator.knowledge.remote_publish.record_remote_recipe_audit`
+  and `RemoteRecipeAudit`, `hyperloom.orchestrator.knowledge.remote_recipe.audit`
+  and `hyperloom_common.timeutil.elapsed_ms` are gone, with no replacement.
 
 ## Upgrading from 1.2.0
 
@@ -2684,10 +2695,9 @@ Rows that are no longer written:
   (once, when a run of failed calls reached a threshold) and
   `reactor_exception`, all `observation` rows. 1.2.0 put them in the inbox of
   the agent whose call had failed, where each counted as something for it to
-  act on. A failed call is the `failed` `llm.call` row of
-  `reports/trace/trajectory/*.jsonl`; its `error_type` and `error_message`
-  carry the error the observation's `error` held, cut at 500 characters. A
-  provider failure is also a `status=error` row of
+  act on. The `failed` `llm.call` row of `reports/trace/trajectory/*.jsonl`
+  that recorded a failed call is removed; see *Upgrading from 1.2.1* above. A
+  provider failure is a `status=error` row of
   `reports/trace/llm_calls.jsonl`, and an unexpected exception is
   `last_tick_exception` (stage `reactor_pass`) in `state.json` and counts in
   `crash_count`, both as before. The call is asked again exactly as it was:
@@ -2770,7 +2780,7 @@ are strict, so a command that still carries one exits with
 | `python -m hyperloom.orchestrator.trace_analysis.bypass_trace_analysis` | Use `tracelens_analysis --route non-llm`. |
 | `python -m hyperloom.inference_optimizer.framework_deps` | Nothing replaces it; its installer assets were already gone, so it did nothing. |
 | A `--benchmark-config` YAML whose `profiler.torch_profiler.num_profiles` is not `1` | Refused at launch: a profile round captures one window. Drop the key. |
-| Imports of `hyperloom.common.{aiter_jit_cache, checkpoint_quant, coerce, env, fs_utils, git_safety, gpu_identity, io, jsonio, pr_monitor_urls, proctree, timeutil, unified_diff}` and of `hyperloom.common.{llm_config, llm_headers, llm_attribution, llm_request_hooks, llm_stability_env, token_usage, reasoning_effort, claude_oneshot}` | Import them from `hyperloom_common` and `hyperloom_common.llm`; no aliases are kept. `kernelforge.tools.durable_io` is removed: use `hyperloom_common.io`. |
+| Imports of `hyperloom.common.{aiter_jit_cache, checkpoint_quant, coerce, env, fs_utils, git_safety, gpu_identity, io, jsonio, pr_monitor_urls, proctree, timeutil, unified_diff}` and of `hyperloom.common.{llm_config, llm_headers, llm_attribution, llm_request_hooks, llm_stability_env, token_usage, reasoning_effort, claude_oneshot}` | Import them from `hyperloom_common` and `hyperloom_common.llm`; no aliases are kept. `llm_request_hooks` is removed; see *Upgrading from 1.2.1* above. `kernelforge.tools.durable_io` is removed: use `hyperloom_common.io`. |
 | KernelForge modules under `kernelforge.loop`, `kernelforge.gemm_tune`, `kernelforge.fusion`, `kernelforge.orchestrator`, `kernelforge.assembly`, `kernelforge.llm`, `kernelforge.tracker`, `kernelforge.tools`, `kernelforge.kernel_rewrite_controller` and `kernelforge.rewrite_by_flydsl` | They move under `kernelforge.workflows`, `kernelforge.kernel_backends`, `kernelforge.agent_backends`, `kernelforge.utils` and `kernelforge.config`, with no compatibility modules. A hand-written MCP configuration that runs `python -m kernelforge.orchestrator.specialist_probe_server`, the path 1.1.5 named, needs `kernelforge.workflows.forge_loop.roles.specialist_probe_server`; `kernelforge.evaluation.benchmark.runner` and `kernelforge.knowledge.pr_knowledge.mcp_server` keep their paths. No `kernelforge` subcommand is removed. |
 
 ### Removed and changed environment variables
@@ -2995,7 +3005,7 @@ launchers, skills and scripts:
 | `python -m hyperloom.inference_optimizer.multi_node SUB ...` | removed; see *Upgrading from 1.2.1* above |
 | `python -m hyperloom.inference_optimizer.tools.dump_session_breakdown` | `hyperloom session breakdown` |
 | `python -m hyperloom.inference_optimizer.tools.dump_session_report` | removed; see *Upgrading from 1.2.0* above |
-| `python -m hyperloom.inference_optimizer.tools.backfill_langfuse` | `hyperloom session backfill` |
+| `python -m hyperloom.inference_optimizer.tools.backfill_langfuse` | removed; see *Upgrading from 1.2.1* above |
 | `.../tools/event_counts.py` | `hyperloom session events` |
 | `.../tools/read_optimizer_state.py` | `hyperloom session state` |
 | `.../tools/preflight_optimizer.py MODEL_PATH` | `hyperloom check MODEL_PATH` |
@@ -3012,7 +3022,7 @@ These flags are rejected with `unrecognized arguments`:
 * `--max-minutes-{prelude,framework,explore,kernel,sweep,close}-pct` and
   `--phase-budget-explore-pct`: use `--phase-budget-<phase>-pct`
   (`--phase-budget-framework-pct` covers what the explore spelling set).
-* `recover --backfill-trace`: run `hyperloom session backfill --session-dir S`.
+* `recover --backfill-trace`: removed; see *Upgrading from 1.2.1* above.
 * On the rayjob backend, `--pd-prefill-ep`, `--pd-decode-ep` and
   `--pd-*-extra-args` now fail the server restart instead of being ignored;
   they are supported on infera only.
