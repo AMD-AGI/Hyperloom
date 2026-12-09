@@ -8,7 +8,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
-import os
 from collections.abc import Mapping
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -27,15 +26,10 @@ from ..kernel.lane_budget import INSUFFICIENT_BUDGET
 log = logging.getLogger(__name__)
 
 
-def _gemm_candidate_runtime(tuner_name: str, env: Mapping[str, str]) -> dict[str, str]:
-    """Startup runtime needed to activate a tuner's saved candidate."""
-    if tuner_name != "vllm_dense_tunableop":
-        return {}
-    return {"pythonpath_prefix": env.get("PYTHONPATH", "").split(os.pathsep)[0]}
-
-
 # Last-resort location of the aiter checkout inside the standard serving container.
 _CONTAINER_AITER_CONFIG_DIR = Path("/sgl-workspace/aiter/aiter/configs")
+#: Where aiter writes the merged runtime config tables it loads.
+_AITER_RUNTIME_CONFIG_DIR = Path("/tmp/aiter_configs")
 #: What the lane says it does while it holds this host's preflight lock (``_aiter_serving_once``), moving serving modules
 #: aside: never while a launch preflight of another session builds or installs them.
 _GEMM_LANE_MOVE = "the GEMM tuning lane's move of serving modules"
@@ -483,9 +477,6 @@ class _GemmTuningMixin:
         import importlib.util
 
         config_dirs: list[Path] = []
-        explicit_root = os.environ.get("AITER_ROOT_DIR", "").strip()
-        if explicit_root:
-            config_dirs.extend((Path(explicit_root) / "aiter" / "configs", Path(explicit_root) / "configs"))
         try:
             spec = importlib.util.find_spec("aiter")
         except (ImportError, ValueError):
@@ -505,8 +496,7 @@ class _GemmTuningMixin:
         config_dirs: list[Path], *, runtime_filename: str, tuned_stem: str, untuned_stem: str
     ) -> tuple[list[Path], Path | None]:
         # The complete runtime tables to merge the candidate into, plus the dir that defines their keys.
-        cache_dir = os.environ.get("INFERENCE_OPTIMIZER_AITER_CONFIG_CACHE_DIR", "/tmp/aiter_configs")
-        runtime_path = Path(cache_dir) / runtime_filename
+        runtime_path = _AITER_RUNTIME_CONFIG_DIR / runtime_filename
         if runtime_path.is_file():
             keys_from = next((d for d in config_dirs if (d / f"{untuned_stem}.csv").is_file()), None)
             return [runtime_path], keys_from
@@ -830,7 +820,6 @@ class _GemmTuningMixin:
             "model_path": resolve_session_model_path(state_model_path=str(self.shared_state.model_path or "")),
             "extra_server_args": self._gemm_candidate_server_args(tuner_name),
             "extra_envs": test_envs,
-            "runtime_override": _gemm_candidate_runtime(tuner_name, test_envs),
             "keep_threshold_pct": 1.0,
             "mode": "env_only",
         }
@@ -985,7 +974,6 @@ class _GemmTuningMixin:
                 "name": f"{backend}_{tuner_name}",
                 "candidate_extra_server_args": self._gemm_candidate_server_args(tuner_name),
                 "extra_envs": dict(env),
-                "final_overlay": _gemm_candidate_runtime(tuner_name, env).get("pythonpath_prefix", ""),
                 "source_phase": "KERNEL_AGENT",
                 **integrate_measurement_fields(verdict.get("bench_result") or verdict),
             },

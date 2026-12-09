@@ -15,7 +15,8 @@ import shlex
 from dataclasses import dataclass, field
 from typing import Any
 
-from hyperloom.common.env_safety import is_allowed_external_env_key, is_credential_name
+from hyperloom.common.env_safety import is_allowed_external_env_key
+from hyperloom_common.credential_names import is_credential_env_name
 from hyperloom.common.overlay import validate_overlay_pythonpath
 from hyperloom.inference_optimizer.framework_registry import native_server, served_model
 
@@ -120,7 +121,7 @@ def _exports(launch: LaunchSettings, target: ServingTarget) -> list[str]:
         if not str(k).strip():
             continue
         # The artifact is archived and uploaded, so a credential-shaped value is named but never written out.
-        if is_credential_name(k):
+        if is_credential_env_name(k):
             lines.append(f"# export {k}=<redacted; supply manually>")
         else:
             lines.append(f"export {k}={shlex.quote(str(v))}")

@@ -50,3 +50,22 @@ def test_clears_active_vllm_compile_cache_with_triton_sources(tmp_path, monkeypa
     assert not compiled.exists()
     assert str(compiled) in result["removed"]
     assert retained.read_text() == "retain"
+
+
+@pytest.mark.parametrize("variable", ["TRITON_CACHE_DIR", "TORCHINDUCTOR_CACHE_DIR"])
+def test_clears_the_compiler_cache_the_environment_names(tmp_path, monkeypatch, variable):
+    """Kernels compiled from the reverted source must not outlive the revert where the operator moved the cache."""
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
+    monkeypatch.setattr(patch_restore.tempfile, "gettempdir", lambda: str(tmp_path / "isolated-tmp"))
+    named = tmp_path / "named-cache"
+    (named / "kernel.so").parent.mkdir(parents=True)
+    (named / "kernel.so").write_text("compiled")
+    monkeypatch.setenv(variable, str(named))
+    target = tmp_path / "kernel.py"
+    target.write_text("VALUE = 1\n")
+
+    result = patch_restore.clear_python_kernel_caches(target)
+
+    assert not named.exists()
+    assert str(named) in result["removed"]

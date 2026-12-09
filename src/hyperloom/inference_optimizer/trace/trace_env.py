@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import os
 
-from hyperloom_common.env import env_flag
+from hyperloom_common.env import env_bool
 
 # Master switch for live Langfuse push.
 ENV_LANGFUSE_ENABLE = "HYPERLOOM_LANGFUSE_ENABLE"
@@ -24,7 +24,7 @@ _DEFAULT_FLUSH_INTERVAL = "1"
 
 def langfuse_live_enabled() -> bool:
     """Report whether the live-Langfuse master switch is on (default off)."""
-    return env_flag(ENV_LANGFUSE_ENABLE, default=False)
+    return env_bool(ENV_LANGFUSE_ENABLE, default=False)
 
 
 def langfuse_credentials() -> dict[str, str]:

@@ -128,3 +128,26 @@ def test_a_sweep_of_a_session_that_archived_no_card_reads_this_machines(
     cli._publish_session_card(session_dir)
 
     assert gpu_card.session_card() == MI355X_CARD
+
+
+def test_the_command_serves_the_framework_its_session_recorded(
+    session_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from hyperloom.inference_optimizer.framework_registry import session_framework
+
+    served: list[str] = []
+
+    async def run_conc_sweep(path: Path, **_: Any) -> dict[str, Any]:
+        served.append(session_framework())
+        return {"status": "succeeded"}
+
+    SharedState(session_id="abcd1234", framework="vllm").save(session_dir)
+    monkeypatch.setenv("FRAMEWORK", "")
+    monkeypatch.delenv("FRAMEWORK")
+    monkeypatch.setattr(cli, "run_conc_sweep", run_conc_sweep)
+    monkeypatch.setattr(cli, "package_session_artifacts", lambda *_, **__: None)
+    _manifest(session_dir, gpu_card=dataclasses.asdict(MI325X_CARD))
+
+    assert cli.main([str(session_dir)]) == 0
+
+    assert served == ["vllm"]

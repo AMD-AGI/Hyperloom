@@ -398,7 +398,16 @@ def test_the_guard_masks_the_servers_cards_for_rocr_and_numbers_them_from_zero_f
     assert {"ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES"} <= guard
 
 
-@pytest.mark.parametrize("name", ["ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "ROCR_VISIBLE_DEVICES",
+        "HSA_VISIBLE_DEVICES",
+        "HIP_VISIBLE_DEVICES",
+        "CUDA_VISIBLE_DEVICES",
+        "GPU_DEVICE_ORDINAL",
+    ],
+)
 @pytest.mark.parametrize("layer", ["user", "candidate"])
 def test_no_layer_may_set_a_device_mask_beside_the_guards(name, layer):
     refusal = _refusal(**{layer: LaunchDelta(env_set={name: "0"})})

@@ -22,7 +22,7 @@ from pathlib import Path
 import pytest
 
 import inference_suite
-from hyperloom.common import visible_devices
+from hyperloom_common import visible_devices
 from hyperloom.inference_optimizer.cli import base_launch as bl
 from hyperloom.inference_optimizer.cli.lineup_banners import print_lineup_banners
 from hyperloom.inference_optimizer.cli.parser import _build_parser
@@ -76,6 +76,8 @@ def _no_io(monkeypatch):
 @pytest.fixture(autouse=True)
 def visible_gpus(monkeypatch) -> list[int]:
     """The GPU count this host reports, ``0`` (cannot tell) unless a test sets it."""
+    for name in visible_devices.GPU_MASK_ENV_NAMES:
+        monkeypatch.delenv(name, raising=False)
     count = [0]
     monkeypatch.setattr(bl, "detect_gpu_count", lambda: count[0])
     return count
@@ -84,7 +86,6 @@ def visible_gpus(monkeypatch) -> list[int]:
 @pytest.fixture(autouse=True)
 def _session_topology_env(monkeypatch) -> None:
     monkeypatch.setenv("TP", "1")
-    monkeypatch.setenv("EP", "1")
 
 
 @pytest.fixture
@@ -471,7 +472,7 @@ def test_an_open_topology_is_chosen_by_the_recipe_for_eight_gpus_and_the_session
     assert base is not None and base.source.kind is SourceKind.INFERENCEX
     assert base.topology.tp == 8
     assert (args.tp, args.ep) == (base.topology.tp, base.topology.ep)
-    assert (os.environ["TP"], os.environ["EP"]) == (str(base.topology.tp), str(base.topology.ep))
+    assert os.environ["TP"] == str(base.topology.tp)
 
 
 def test_an_open_topology_takes_the_largest_recipe_that_fits_the_gpus_per_node(tmp_path, fetched):
@@ -510,6 +511,14 @@ def test_a_single_node_session_whose_base_needs_more_gpus_than_the_host_sees_exi
     err = _refused(tmp_path, _args(**overrides), capsys)
 
     assert f"needs {needed} GPUs" in err and "this host sees 1" in err
+
+
+def test_a_mask_that_leaves_no_gpu_refuses_the_base(tmp_path, fetched, monkeypatch, capsys):
+    monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "")
+
+    err = _refused(tmp_path, _args(model="Kimi-K2.6", gpu_type="mi300x", operator_tp=2), capsys)
+
+    assert "needs 2 GPUs" in err and "this host sees 0" in err
 
 
 def test_a_host_that_sees_the_cards_the_base_needs_runs_it(tmp_path, fetched, visible_gpus):

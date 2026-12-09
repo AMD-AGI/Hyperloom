@@ -19,6 +19,8 @@ from hyperloom_common.env import is_truthy
 from hyperloom.common.env_safety import operator_extra_env
 
 from hyperloom.common.failure_signature import SERVE_FLAG
+from hyperloom.inference_optimizer.session.paths import session_dir
+from hyperloom.orchestrator.state.shared_state import SharedState
 
 from ._grid_base import (
     GridVariant,
@@ -116,10 +118,7 @@ def apply_multi_node_invalid_variants(
 
     if not is_multi_node():
         return grid, []
-    try:
-        conc = int(os.environ.get("CONC", "64") or 64)
-    except ValueError:
-        conc = 64
+    conc = SharedState.load_or_init(session_dir()).conc
     kept: list["GridVariant"] = []
     dropped: list[dict] = []
     for v in grid:

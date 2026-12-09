@@ -36,7 +36,7 @@ def test_pd_restart_against_an_aggregated_state_fails_instead_of_reporting_succe
     )
 
     with pytest.raises(inf._mn_cli.ConfigurationError, match="no prefill or decode pods"):
-        inf._infera_restart_server(_restart_args(pd_mode="disaggregated"))
+        inf._infera_restart_server(_restart_args(pd_mode="disaggregated"), inf._mn_cli.RoundForward())
 
     assert fanout_calls == []
 
@@ -79,7 +79,7 @@ def test_missing_gpu_pods_names_the_mode_that_chose_the_list(monkeypatch: pytest
     message = str(excinfo.value)
     assert "pd_mode='aggregated'" in message
     assert "HYPERLOOM_MN_EXT_WORKER_IPS" in message
-    assert "PD_MODE=disaggregated" in message
+    assert "--pd-mode disaggregated" in message
 
 
 def test_resolve_pd_node_counts_infers_from_pod_lists() -> None:

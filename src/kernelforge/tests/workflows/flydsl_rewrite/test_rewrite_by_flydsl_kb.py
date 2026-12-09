@@ -17,7 +17,7 @@ from kernelforge.knowledge.kb_store.identity.kernel_recipe import (
     kernel_recipe_canonical_id,
 )
 from kernelforge.workflows.flydsl_rewrite import driver_contract, identity as rewrite_identity, kb
-from kernelforge.knowledge.kb_store import record_store
+from kernelforge.knowledge.kb_store import record_store, warmstart_policy
 from kernelforge.knowledge.kb_store.recipe import (
     KernelRecipeKB,
     candidate_session_id as build_candidate_session_id,
@@ -38,12 +38,9 @@ VLLM_VERSION = framework_version("vllm")
 SOFTMAX_IDENTITY = f"kernel:flydsl:softmax:vllm:{VLLM_VERSION}:flydsl:mi355x"
 
 
-def _local_config(tmp_path, spec, **knowledge_kwargs):
+def _local_config(tmp_path, spec, **ambient_env):
     knowledge = KnowledgeConfig.from_env(
-        {},
-        mode="local",
-        local_root=tmp_path / "local-knowledge",
-        **knowledge_kwargs,
+        {"KNOWLEDGE_LOCAL_ROOT": str(tmp_path / "local-knowledge"), **ambient_env}, mode="local"
     )
     return knowledge, Config.from_env(
         workspace=spec.workspace,
@@ -206,11 +203,12 @@ def test_the_same_port_on_another_gpu_is_a_different_identity(tmp_path, monkeypa
     store = _use_in_memory_kb_store(monkeypatch)
     spec, driver = _spec(tmp_path)
     knowledge = KnowledgeConfig.from_env(
-        {},
+        {
+            "KNOWLEDGE_LOCAL_ROOT": str(tmp_path / "knowledge"),
+            "KB_STORE_URL": "http://in-memory",
+            "KB_STORE_TOKEN": "token",
+        },
         mode="remote",
-        local_root=tmp_path / "knowledge",
-        kb_store_url="http://in-memory",
-        kb_store_token="token",
     )
     other_gpu = Config.from_env(
         workspace=str(tmp_path),
@@ -813,7 +811,7 @@ def test_one_trial_cannot_spend_the_whole_search_budget(tmp_path, monkeypatch):
     _use_in_memory_kb_store(monkeypatch)
     spec, driver = _spec(tmp_path)
     config = _remote_config(tmp_path)
-    monkeypatch.setenv("FORGE_KB_WARMSTART_BUDGET_SEC", "60")
+    monkeypatch.setattr(warmstart_policy, "BUDGET_SEC", 60)
 
     _publish_ranked_candidates(spec, driver, config, [(1, 10.0, 5.0)])
     stage_timeouts: list[int] = []
@@ -848,8 +846,8 @@ def test_local_mode_stores_the_same_record_shape_on_disk(tmp_path, monkeypatch):
     knowledge, config = _local_config(
         tmp_path,
         spec,
-        kb_store_url="https://ambient.invalid",
-        kb_store_token="ambient-secret",
+        KB_STORE_URL="https://ambient.invalid",
+        KB_STORE_TOKEN="ambient-secret",
     )
 
     written = kb.write_flydsl_kb_solution(
@@ -908,11 +906,7 @@ def test_config_defaults_and_normalizes_gpu_type_independently_from_target(
     monkeypatch,
     tmp_path,
 ):
-    knowledge = KnowledgeConfig.from_env(
-        {},
-        mode="local",
-        local_root=tmp_path / "knowledge",
-    )
+    knowledge = KnowledgeConfig.from_env({"KNOWLEDGE_LOCAL_ROOT": str(tmp_path / "knowledge")}, mode="local")
     monkeypatch.setenv("GPU_TYPE", "mi300x")
 
     from_environment = Config.from_env(

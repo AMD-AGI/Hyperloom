@@ -29,7 +29,8 @@ from hyperloom.inference_optimizer.protocol.action_surfaces import (
     KERNEL_AGENT_OWNED_ACTIONS,
     NO_KERNEL_AGENT_ENABLED_ACTIONS,
 )
-from hyperloom.common.perf_metric import graded_metric_key, is_agentx_mode
+from hyperloom.common.perf_metric import GRADED_INTVTY, GRADED_OUTPUT, is_agentx_mode
+from hyperloom.inference_optimizer.grading import session_grading
 from ..mcp_tool_names import qualified_context_tool_name
 from . import read_rules_fragment as _read_rules_fragment
 from .agentx_context import agentx_session_lines, reference_out_of_mode
@@ -164,6 +165,14 @@ class PromptAssets:
     references_dir: Path | None = None
 
 
+def _graded_axis(session: SessionContext) -> str:
+    """The curve-row field the session's speedups are measured on, as the session's grading records it."""
+    on_intvty, _ = session_grading(
+        session.agentx_grading, framework=session.framework, benchmark_mode=session.benchmark_mode
+    )
+    return GRADED_INTVTY if on_intvty else GRADED_OUTPUT
+
+
 def _section_session_context(session: SessionContext, *, kernel_enabled: bool) -> list[str]:
     """Build the SESSION CONTEXT section lines.
 
@@ -190,7 +199,7 @@ def _section_session_context(session: SessionContext, *, kernel_enabled: bool) -
         f"- kernel_enabled   : {'true' if kernel_enabled else 'false'}",
         f"- optimize_enabled : {'true' if session.framework_agent_phase_enabled else 'false'}",
         f"- objective        : {obj}",
-        f"- graded_axis      : {graded_metric_key(benchmark_mode=session.benchmark_mode)}",
+        f"- graded_axis      : {_graded_axis(session)}",
         f"- max_minutes      : {session.max_minutes}",
         *tree_lines,
         f"- framework_source_roots: {roots_line}  (source roots to search)",

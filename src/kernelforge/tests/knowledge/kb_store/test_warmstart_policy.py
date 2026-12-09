@@ -1,50 +1,8 @@
-"""How the shared warm-start search bounds resolve."""
+"""Which claimed speedups the shared warm-start search refuses to try."""
 
 from __future__ import annotations
 
-import pytest
-
 from kernelforge.knowledge.kb_store import warmstart_policy as policy
-
-
-def test_the_defaults_are_what_ships():
-    assert policy.top_k() == 10
-    assert policy.min_claimed_speedup() == pytest.approx(0.3)
-    assert policy.budget_sec() == pytest.approx(1800.0)
-
-
-@pytest.mark.parametrize(
-    ("variable", "resolve", "value", "expected"),
-    [
-        ("FORGE_KB_WARMSTART_TOP_K", policy.top_k, "4", 4),
-        ("FORGE_KB_WARMSTART_MIN_SPEEDUP", policy.min_claimed_speedup, "0.75", 0.75),
-        ("FORGE_KB_WARMSTART_BUDGET_SEC", policy.budget_sec, "600", 600.0),
-    ],
-)
-def test_each_bound_can_be_overridden(monkeypatch, variable, resolve, value, expected):
-    monkeypatch.setenv(variable, value)
-    assert resolve() == pytest.approx(expected)
-
-
-@pytest.mark.parametrize("junk", ["", "   ", "not-a-number", "0", "-3"])
-@pytest.mark.parametrize(
-    ("variable", "resolve", "default"),
-    [
-        ("FORGE_KB_WARMSTART_TOP_K", policy.top_k, 10),
-        ("FORGE_KB_WARMSTART_MIN_SPEEDUP", policy.min_claimed_speedup, 0.3),
-        ("FORGE_KB_WARMSTART_BUDGET_SEC", policy.budget_sec, 1800.0),
-    ],
-)
-def test_an_unusable_override_falls_back_to_the_default(
-    monkeypatch,
-    junk,
-    variable,
-    resolve,
-    default,
-):
-    """A zero or negative bound would disable the search, not widen it."""
-    monkeypatch.setenv(variable, junk)
-    assert resolve() == pytest.approx(default)
 
 
 def test_a_claim_under_the_floor_is_refused():

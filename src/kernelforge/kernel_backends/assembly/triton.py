@@ -8,12 +8,12 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
-import os
 import re
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from hyperloom_common.rocm import rocm_root
 import yaml
 
 from kernelforge.kernel_backends.assembly.compiler import AssemblyError, _validate_source, assemble
@@ -155,7 +155,7 @@ class TritonAssembly:
             compiled,
             self.source,
             gpu_target=self.target,
-            toolchain_dir=Path(os.environ.get("ROCM_PATH", "/opt/rocm")) / "llvm/bin",
+            toolchain_dir=Path(rocm_root()) / "llvm/bin",
         )
 
 

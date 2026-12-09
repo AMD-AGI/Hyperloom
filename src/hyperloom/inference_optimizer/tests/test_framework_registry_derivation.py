@@ -55,3 +55,18 @@ def test_an_unknown_framework_reads_as_the_default_serving_one():
 def test_the_kind_names_keep_their_values():
     assert fr.SERVING == "serving"
     assert fr.SCRIPTABLE == "scriptable"
+
+
+@pytest.mark.parametrize("value", [None, "", "  "])
+def test_a_process_outside_a_session_has_no_session_framework(monkeypatch, value):
+    if value is None:
+        monkeypatch.delenv("FRAMEWORK", raising=False)
+    else:
+        monkeypatch.setenv("FRAMEWORK", value)
+    with pytest.raises(RuntimeError, match="FRAMEWORK is not set"):
+        fr.session_framework()
+
+
+def test_the_session_framework_is_the_settled_name(monkeypatch):
+    monkeypatch.setenv("FRAMEWORK", " VLLM ")
+    assert fr.session_framework() == "vllm"

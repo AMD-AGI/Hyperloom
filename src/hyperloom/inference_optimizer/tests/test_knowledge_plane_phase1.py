@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom.inference_optimizer.cli import kb as cli_kb
-from hyperloom.orchestrator.knowledge.config import (
+from kernelforge.config import (
     KnowledgeConfig,
     KnowledgeStoreMode,
 )
@@ -24,10 +24,10 @@ from hyperloom.orchestrator.knowledge.recipe_kb import (
 def test_config_defaults_local_under_user_data_path() -> None:
     config = KnowledgeConfig.from_env({"USER_DATA_PATH": "/data/user"})
     assert config.mode is KnowledgeStoreMode.LOCAL
-    assert config.local_root == "/data/user/knowledge"
+    assert config.local_root == Path("/data/user/knowledge")
 
 
-@pytest.mark.parametrize("mode", ["REMOTE", "hybrid"])
+@pytest.mark.parametrize("mode", ["hybrid", "local_remote"])
 def test_config_rejects_unknown_mode(mode: str) -> None:
     with pytest.raises(ValueError, match="invalid KNOWLEDGE_STORE_MODE"):
         KnowledgeConfig.from_env({"KNOWLEDGE_STORE_MODE": mode})

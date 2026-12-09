@@ -35,13 +35,11 @@ benchmark:
     # Image-quality gate: the script writes quality_gate.{lpips,ssim,mse} raw
     # against a fixed BF16 reference, and _accuracy_gate judges them against
     # SCRIPTABLE_QUALITY_LIMITS (D2: no threshold reaches the script).
-    # Reference image path — informational only: the materializer reads
-    # $XDIT_QUALITY_REF from the process env, not this key, and overwrites
-    # both REF and REF_WRITE. Empty auto-derives
+    # The materializer sets the reference path from $HYPERLOOM_QUALITY_REF in
+    # the process env; unset auto-derives
     # <session_dir>/storage/quality_ref/baseline.png: baseline WRITES it,
     # every other variant COMPARES against it. The gate is skipped only on
     # profile / roofline runs.
-    XDIT_QUALITY_REF: ""
     # The xdit script runs bare `python3` and `xdit`; put the venv ahead of the
     # system so the xDiT/torch(ROCm) install is picked up rather than /usr/bin/python3.
     # /opt/rocm/bin is REQUIRED so AITER's runtime JIT (module_fmha_v3_fwd) can

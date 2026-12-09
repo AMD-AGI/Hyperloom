@@ -10,14 +10,17 @@ import logging
 import os
 import re
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from hyperloom_common.env import env_flag
+from hyperloom_common.env import env_bool, env_int
 from hyperloom_common.io import safe_mtime, safe_size
 from inference_suite.multinode import PD_ROLES
 
 from .._multi_node_env import _read_state
 from ._multi_node_restart_settings import PROFILE_START_TIMEOUT_S, ServerRestartFailed, profile_stop_timeout
+
+if TYPE_CHECKING:
+    from hyperloom.inference_optimizer.multi_node.cluster_access import RoundForward
 
 log = logging.getLogger(__name__)
 
@@ -35,17 +38,18 @@ _RANK_TRACE_RE = re.compile(r"\A(?P<batch>.+)-TP-(?P<rank>\d+)(?:-(?P<stage>[A-Z
 _ROLE_STAGE = {"prefill": "EXTEND", "decode": "DECODE"}
 
 
-async def restart_pd_round(extra_server_args: str, poll_timeout_s: int) -> None:
+async def restart_pd_round(extra_server_args: str, poll_timeout_s: int, forward: RoundForward) -> None:
     """Restart a PD session's cluster with the round's args over its frozen launch; both roles get them.
 
-    The caller has validated the args and holds the restart lock, the round's forwarded env and its trace dir.
+    The caller has validated the args and holds the restart lock; ``forward`` is the round's forwarded env and its
+    trace dir.
     """
     from hyperloom.inference_optimizer.multi_node.cli import restart_pd_round as restart_cluster
     from hyperloom.inference_optimizer.multi_node.pd_session import PdSessionError
 
     log.info("restart_server_for_round: PD cluster, round args=%r", extra_server_args)
     try:
-        await asyncio.to_thread(restart_cluster, extra_server_args, poll_timeout_s)
+        await asyncio.to_thread(restart_cluster, extra_server_args, poll_timeout_s, forward)
     except PdSessionError as exc:
         raise ServerRestartFailed(str(exc)) from exc
 
@@ -121,7 +125,7 @@ def pd_profile_mode() -> str:
 def _pd_step_window(role: str) -> dict[str, Any]:
     """The step-window fields of ``role``'s start body: its step count, stage split and shape recording."""
     env_key, default_steps, by_stage = _PD_ROLE_PROFILE_STEPS[role]
-    steps = int(os.environ.get(env_key, "") or default_steps)
+    steps = env_int(env_key, default_steps)
     return {"num_steps": max(1, steps), "profile_by_stage": by_stage, "record_shapes": True}
 
 
@@ -158,7 +162,7 @@ async def trigger_pd_engine_profile(
     starting = action == "start"
     route = "start_profile" if starting else "stop_profile"
     output_dir = str((body or {}).get("output_dir") or "").strip() if starting else ""
-    with_stack = env_flag("HYPERLOOM_MN_PROFILE_WITH_STACK", default=False)
+    with_stack = env_bool("HYPERLOOM_MN_PROFILE_WITH_STACK", default=False)
     by_steps = pd_profile_mode() == PD_PROFILE_MODE_STEPS
 
     async def _post(client: Any, role: str, worker: int, base_url: str) -> bool:

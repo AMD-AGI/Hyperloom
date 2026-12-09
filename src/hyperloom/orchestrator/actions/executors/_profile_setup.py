@@ -38,7 +38,7 @@ _TRUE = "True"
 # serialization-safe on a large TP=8 MoE. Tunable via
 # HYPERLOOM_PROFILE_MAX_STEPS_CAP.
 _DEFAULT_PROFILE_MAX_STEPS = 128
-# Default profile OSL ceiling when --profile-osl / PROFILE_OSL is unset: the
+# Default profile OSL ceiling when --profile-osl is unset: the
 # profile reuses min(served OSL, this) so its trace stays light.
 _PROFILE_DEFAULT_OSL = 1024
 # Speculative-decoding flags: SGLang ``--speculative-*``, vLLM ``--speculative-config`` (JSON or dotted keys),
@@ -52,10 +52,9 @@ _SPECULATIVE_BOUNDS = (
     (re.compile(r"--speculative[-_]num[-_]draft[-_]tokens[=\s]+(\d+)"), 0),
 )
 _SPECULATIVE_FALLBACK_TOKENS_PER_STEP = 8
-# vLLM ``--profiler-config`` keys that bound the capture window, and the delay an operator-set window defaults to.
+# vLLM ``--profiler-config`` keys that bound the capture window.
 _DELAY_ITERATIONS = "delay_iterations"
 _MAX_ITERATIONS = "max_iterations"
-_DEFAULT_PROFILE_DELAY_ITERS = 8
 #: The ``PROFILE_EXTRA_BODY`` keys that bound SGLang's capture window, in engine forward steps: its delay and length.
 SGLANG_START_STEP, SGLANG_NUM_STEPS = "start_step", "num_steps"
 _VLLM_DELAY_FLAG = re.compile(r"(--profiler-config\.delay_iterations[=\s]+)\d+")
@@ -125,30 +124,6 @@ def _profile_steps_cap(policy_env: Mapping[str, Any]) -> int:
     return cap if cap > 0 else _DEFAULT_PROFILE_MAX_STEPS
 
 
-def _explicit_capture_window(policy_env: Mapping[str, Any]) -> int:
-    """The operator's ``HYPERLOOM_PROFILE_MAX_ITERS``, or 0 when the window is computed."""
-    override = str(policy_env.get("HYPERLOOM_PROFILE_MAX_ITERS") or "").strip()
-    return int(override) if override.isdigit() else 0
-
-
-def _profile_capture_window(
-    policy_env: Mapping[str, Any], *, cap: int, delay_iters: int = 0, steady_floor: int | None = None
-) -> tuple[int, int]:
-    """Resolve the synthetic workload's capture steps and delay."""
-    max_iters = _explicit_capture_window(policy_env)
-    if max_iters <= 0:
-        return delay_iters, cap
-    try:
-        delay_iters = max(0, int(policy_env.get("HYPERLOOM_PROFILE_DELAY_ITERS") or _DEFAULT_PROFILE_DELAY_ITERS))
-    except ValueError:
-        delay_iters = _DEFAULT_PROFILE_DELAY_ITERS
-    if steady_floor is not None and max_iters < steady_floor:
-        log.warning("HYPERLOOM_PROFILE_MAX_ITERS=%d is below the steady-state floor of %d", max_iters, steady_floor)
-    elif max_iters > cap:
-        log.warning("HYPERLOOM_PROFILE_MAX_ITERS=%d exceeds the serialization-safe cap of %d", max_iters, cap)
-    return delay_iters, max_iters
-
-
 class ProfileInstrumentation(NamedTuple):
     """What one profile setup wrote, so later steps can restore it."""
 
@@ -157,9 +132,10 @@ class ProfileInstrumentation(NamedTuple):
     vllm_cap: int
 
 
-def prepare_profile(bench: dict[str, Any], envs: dict[str, Any]) -> ProfileInstrumentation:
-    """Prepare the fixed-sequence capture workload and the profiled server's flags."""
-    plan = _capture_plan(envs)
+def prepare_profile(bench: dict[str, Any], envs: dict[str, Any], *, profile_osl: int) -> ProfileInstrumentation:
+    """Prepare the fixed-sequence capture workload and the profiled server's flags; a positive ``profile_osl`` is the
+    session's ``--profile-osl``."""
+    plan = _capture_plan(envs, profile_osl)
     envs["OSL"] = plan.osl
     return _apply_framework_profile(bench, envs, plan)
 
@@ -178,7 +154,7 @@ class CapturePlan(NamedTuple):
     num_prompts: int
 
 
-def _capture_plan(envs: dict[str, Any]) -> CapturePlan:
+def _capture_plan(envs: dict[str, Any], profile_osl: int) -> CapturePlan:
     """Return delay steps, captured steps, profile output length, and prompt count."""
     try:
         ratio = float(envs.get("RANDOM_RANGE_RATIO", 1.0))
@@ -188,24 +164,15 @@ def _capture_plan(envs: dict[str, Any]) -> CapturePlan:
     conc_val = int(envs.get("CONC") or DEFAULT_CONC)
     safe_conc = max(conc_val, 1)
     cap = _profile_steps_cap(os.environ)
-    profile_osl_raw = os.environ.get("PROFILE_OSL", "").strip()
-    profile_osl_explicit = profile_osl_raw.isdigit() and int(profile_osl_raw) > 0
+    profile_osl_explicit = profile_osl > 0
     if profile_osl_explicit:
-        osl_val = int(profile_osl_raw)
+        osl_val = profile_osl
     else:
         osl_val = min(osl_val, _PROFILE_DEFAULT_OSL)
     osl_val = _fit_profile_osl(osl_val, cap=cap, ratio=ratio, safe_conc=safe_conc, explicit=profile_osl_explicit)
     safe_osl = max(osl_val, 1)
-    steady_floor = math.ceil(safe_osl * (1.0 + ratio) / (2.0 * safe_conc))
-    delay_iters, max_iters = _profile_capture_window(
-        os.environ,
-        cap=cap,
-        delay_iters=max(0, int(osl_val * (ratio + 1) * 3 - cap / 2)),
-        steady_floor=steady_floor,
-    )
-    return CapturePlan(
-        delay_iters, max_iters, osl_val, _prompts_for_steps(delay_iters + max_iters, safe_conc, safe_osl)
-    )
+    delay_iters = max(0, int(osl_val * (ratio + 1) * 3 - cap / 2))
+    return CapturePlan(delay_iters, cap, osl_val, _prompts_for_steps(delay_iters + cap, safe_conc, safe_osl))
 
 
 def _prompts_for_steps(steps: int, conc: int, osl: int) -> int:
@@ -241,11 +208,10 @@ def fit_capture_to_speculative(envs: dict[str, Any], framework_env: str) -> None
     ``/start_profile`` and writes no trace. The delay is divided by that upper bound, and the prompt count is
     raised so the run still outlasts the window even when every draft token is accepted. Runs after every
     server-args merge, because the speculative flags usually arrive with the reference recipe or the candidate.
-    An operator-set window (``HYPERLOOM_PROFILE_MAX_ITERS``) is left as written.
     """
     server_args = str(envs.get(framework_env, ""))
     tokens = speculative_tokens_per_step(server_args)
-    if tokens == 1 or _explicit_capture_window(os.environ) > 0:
+    if tokens == 1:
         return
     body = _profile_extra_body(envs)
     vllm_delay = _profiler_flag_value(server_args, _DELAY_ITERATIONS)
@@ -276,7 +242,7 @@ def _fit_profile_osl(osl: int, *, cap: int, ratio: float, safe_conc: int, explic
         return osl
     if explicit:
         log.warning(
-            "PROFILE_OSL=%d needs %d captured steps to reach steady "
+            "--profile-osl %d needs %d captured steps to reach steady "
             "state, above the profile cap of %d; the trace may lack a "
             "steady-state window. Lower "
             "--profile-osl or raise HYPERLOOM_PROFILE_MAX_STEPS_CAP.",

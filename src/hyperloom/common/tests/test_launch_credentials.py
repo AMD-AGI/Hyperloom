@@ -14,7 +14,8 @@ from dataclasses import replace
 
 import pytest
 
-from hyperloom.common.env_safety import credential_arg_indices, is_credential_name
+from hyperloom.common.env_safety import credential_arg_indices
+from hyperloom_common.credential_names import is_credential_env_name
 from hyperloom.common.launch_credentials import credentials_in_the_clear, redact_credential_env
 from hyperloom.measure.tests.bundle_factory import base_launch
 from inference_suite.contracts import GoldenAcceptance, GoldenCurve, Redacted
@@ -60,14 +61,14 @@ def test_a_credential_named_env_is_frozen_as_its_sha256_and_never_reported_in_th
     ],
 )
 def test_a_tuning_knob_is_not_a_credential(name):
-    assert not is_credential_name(name)
+    assert not is_credential_env_name(name)
 
 
 @pytest.mark.parametrize("name", PROBE_ENV_NAMES + RUN_TOGETHER_CREDENTIAL_NAMES)
 def test_an_env_and_a_flag_of_the_same_name_are_both_credentials(name):
     flag = "--" + name.lower().replace("_", "-")
 
-    assert is_credential_name(name) and is_credential_name(flag)
+    assert is_credential_env_name(name) and is_credential_env_name(flag)
     assert credential_arg_indices((flag, "opaque")) == [1]
     assert credential_arg_indices((f"{flag}=opaque",)) == [0]
 
@@ -96,7 +97,7 @@ def test_no_knob_in_the_shipped_recipe_snapshots_is_a_credential():
         _names_in(json.loads(gzip.decompress(snapshot.read_bytes())), names)
 
     assert len(names) > 300
-    assert {n for n in names if is_credential_name(n)} == _SNAPSHOT_CREDENTIALS
+    assert {n for n in names if is_credential_env_name(n)} == _SNAPSHOT_CREDENTIALS
 
 
 @pytest.mark.parametrize(

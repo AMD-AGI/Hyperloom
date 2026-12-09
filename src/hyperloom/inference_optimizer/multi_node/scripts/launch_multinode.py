@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import ray
+from visible_devices import GPU_MASK_ENV_NAMES
 from ray.util.scheduling_strategies import NodeAffinitySchedulingStrategy
 from server_args_safety import find_denied_flags, find_unsafe_flag_values
 
@@ -27,7 +28,7 @@ _INFERENCE_PORT = 8888
 # external URL is mode-independent).
 _PD_PREFILL_PORT = 30000
 _PD_DECODE_PORT = 30001
-# Default collective port ($RAYJOB_DIST_INIT_PORT else 29500).
+# Default collective port.
 _DEFAULT_DIST_INIT_PORT = 29500
 # vLLM PD connectors named in ``--pd-transfer-backend`` help.
 _VLLM_KV_CONNECTORS: frozenset[str] = frozenset(
@@ -47,11 +48,10 @@ def _pd_decode_dist_init_port(prefill_dist_init_port: int) -> int:
 
 # sglang PD bootstrap (KV transfer rendezvous) port; override via --pd-bootstrap-port.
 _PD_DEFAULT_BOOTSTRAP_PORT = 8998
-# Max seconds to wait for ray.nodes() to surface every expected pod; raise it when pods queue behind a busy scheduler
-# or a cold image pull.
-_NODES_DISCOVERY_TIMEOUT_SEC = int(os.environ.get("RAY_NODES_DISCOVERY_TIMEOUT_SEC", "120"))
+# Max seconds to wait for ray.nodes() to surface every expected pod.
+_NODES_DISCOVERY_TIMEOUT_SEC = 120
 # rank-0 /health probe budget (cold MoE can exceed it; --no-wait-health to bypass).
-_HEALTH_PROBE_TIMEOUT_SEC = int(os.environ.get("SGLANG_HEALTH_PROBE_TIMEOUT_SEC", "1800"))
+_HEALTH_PROBE_TIMEOUT_SEC = 1800
 
 
 def _log(msg: str) -> None:
@@ -243,15 +243,18 @@ def _subprocess_env() -> dict[str, str]:
     env = dict(os.environ)
     # Strip Ray's empty *_VISIBLE_DEVICES mask so the detached framework child re-discovers all GPUs; honour non-empty
     # overrides.
-    for _vis in ("ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES", "GPU_DEVICE_ORDINAL"):
+    for _vis in GPU_MASK_ENV_NAMES:
         if _vis in env and env[_vis].strip() == "":
             env.pop(_vis, None)
-    # Prevent the MI300X fused-decode-MLA crash.
-    env["SGLANG_ROCM_FUSED_DECODE_MLA"] = "0"
+    # Prevent the MI300X fused-decode-MLA crash (the sglang image sets 1) unless the round forwards its own value.
+    if "SGLANG_ROCM_FUSED_DECODE_MLA" not in json.loads(env.get("HYPERLOOM_MN_EXTRA_FWD_ENV") or "{}"):
+        env["SGLANG_ROCM_FUSED_DECODE_MLA"] = "0"
     env.setdefault("SGLANG_USE_AITER", "1")
-    env.setdefault("SGLANG_AITER_MLA_PERSIST", "1")
     if "HSA_NO_SCRATCH_RECLAIM" not in env and _probe_mec_firmware_lt_177():
         env["HSA_NO_SCRATCH_RECLAIM"] = "1"
+    # The round's unsets (cli._forward_runtime_env) win over the pod env and the defaults above.
+    for key in json.loads(env.get("HYPERLOOM_MN_UNSET_FWD_ENV") or "[]"):
+        env.pop(key, None)
     venv_bin = "/opt/venv/bin"
     cur_path = env.get("PATH", "")
     parts = cur_path.split(":") if cur_path else []
@@ -331,9 +334,7 @@ def _spawn_remote(group: _ServerGroup, node_rank: int, dirs: _LaunchDirs, *, pid
     log_file = Path(dirs.log_dir) / log_fname
 
     sub_env = _subprocess_env()
-    # Fall back to $HYPERLOOM_MN_PROFILE_TRACE_DIR so traces still reach a shared dir when a reused server skips this
-    # launch.
-    tpd = (dirs.torch_profiler_dir or "").strip() or os.environ.get("HYPERLOOM_MN_PROFILE_TRACE_DIR", "").strip()
+    tpd = (dirs.torch_profiler_dir or "").strip()
     if tpd:
         # Pin profiler output to a shared dir; mkdir failure is non-fatal.
         try:
@@ -660,9 +661,8 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--dist-init-port",
         type=int,
-        default=int(os.environ.get("RAYJOB_DIST_INIT_PORT") or _DEFAULT_DIST_INIT_PORT),
-        help=f"sglang collective rendezvous port (default {_DEFAULT_DIST_INIT_PORT}, "
-        f"resolution: --dist-init-port > $RAYJOB_DIST_INIT_PORT > {_DEFAULT_DIST_INIT_PORT})",
+        default=_DEFAULT_DIST_INIT_PORT,
+        help=f"sglang collective rendezvous port (default {_DEFAULT_DIST_INIT_PORT})",
     )
     p.add_argument("--no-wait-health", action="store_true", help="don't poll /health on rank 0 before returning")
     p.add_argument("--extra-args", default="", help="extra args appended verbatim to the framework launcher")
@@ -670,8 +670,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--torch-profiler-dir",
         default="",
         help="when set, exported as SGLANG_TORCH_PROFILER_DIR on every "
-        "rank's framework subprocess; intended for a wekafs path "
-        "shared with the sandbox (see HYPERLOOM_MN_PROFILE_TRACE_DIR)",
+        "rank's framework subprocess; intended for a path shared with the sandbox",
     )
     p.add_argument(
         "--ep",

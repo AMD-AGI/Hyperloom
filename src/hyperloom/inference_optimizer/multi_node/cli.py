@@ -8,7 +8,6 @@ from __future__ import annotations
 import argparse
 import base64
 import json
-import os
 import tempfile
 import traceback
 from pathlib import Path
@@ -17,6 +16,7 @@ from typing import Any
 import httpx
 
 from hyperloom_common.env import EnvValueError
+from hyperloom.common.env_safety import filter_untrusted_env_mapping, is_allowed_variant_env_key
 
 from ._internal.log import info, warn, err
 from ._internal.pd_handoff import is_ssh_backed
@@ -32,14 +32,13 @@ from .cluster_access import (
     _DEFAULT_POLL_TIMEOUT_S,
     _TERMINAL_OK_STATUSES,
     _load_state,
-    _multinode_server_log_dir,
     _normalize_extra_args,
     _poll_timeout_from_args,
     _ray_dashboard_client,
     _require_state,
     _save_state,
     _short_poll,
-    per_round_forward_overrides,
+    RoundForward,
     resolve_poll_timeout_s,
 )
 from .pod_entrypoints import (
@@ -57,15 +56,14 @@ from .pod_entrypoints import (
     read_pod_script,
 )
 from .restart_pd_args import add_restart_pd_role_arguments, add_restart_pd_shape_arguments
-from ._internal.env_safety import filter_forward_env
+from .state_paths import server_log_dir
 from ._internal.graph_captures import drop_graph_captures
 from ._internal.serving_probe import cluster_is_serving
 
 
 # Overall budget for the HTTP serving probe, spanning every request it makes: one /health per leg, /v1/models, then a
 # /v1/completions that has to generate real tokens.
-_RESUME_PROBE_TIMEOUT_ENV = "HYPERLOOM_MN_RESUME_PROBE_TIMEOUT_S"
-_DEFAULT_RESUME_PROBE_TIMEOUT_S = 30
+_RESUME_PROBE_TIMEOUT_S = 30
 
 
 # Infera idle-pod backend helpers
@@ -200,8 +198,20 @@ def _exec_kill_submission(
 
 
 def _forward_runtime_env(overrides: dict[str, Any]) -> dict[str, Any] | None:
-    """Build the Ray runtime_env carrying per-round env overrides to every rank."""
-    env_vars = filter_forward_env(dict(overrides.get("set") or {}))
+    """Build the Ray runtime_env carrying per-round env overrides to every rank.
+
+    A runtime_env cannot unset a variable, so the unset names (less any the round also sets) travel as
+    HYPERLOOM_MN_UNSET_FWD_ENV and launch_multinode drops them from the server env. The set itself also travels
+    as HYPERLOOM_MN_EXTRA_FWD_ENV, so launch_multinode can tell a round's value from the pod's.
+    """
+    env_vars, dropped = filter_untrusted_env_mapping(overrides.get("set"), allow_predicate=is_allowed_variant_env_key)
+    if dropped:
+        warn(f"not forwarding disallowed env keys to the ranks: {sorted(dropped)}")
+    unset = [key for key in overrides.get("unset") or [] if key not in env_vars and is_allowed_variant_env_key(key)]
+    if env_vars:
+        env_vars["HYPERLOOM_MN_EXTRA_FWD_ENV"] = json.dumps(env_vars)
+    if unset:
+        env_vars["HYPERLOOM_MN_UNSET_FWD_ENV"] = json.dumps(unset)
     if not env_vars:
         return None
     info(f"forwarding per-round env to all ranks: {sorted(env_vars)}")
@@ -381,14 +391,6 @@ def cmd_finalize_patch(args: argparse.Namespace) -> int:
     return rc
 
 
-def _resume_probe_timeout_s() -> int:
-    """Overall budget for the HTTP serving probe, across all of its requests."""
-    try:
-        return max(1, int(os.environ.get(_RESUME_PROBE_TIMEOUT_ENV, "") or _DEFAULT_RESUME_PROBE_TIMEOUT_S))
-    except ValueError:
-        return _DEFAULT_RESUME_PROBE_TIMEOUT_S
-
-
 def _rayjob_topology_fingerprint(
     args: argparse.Namespace,
     nnodes: int,
@@ -454,21 +456,17 @@ def _reject_unsupported_restart_args(args: argparse.Namespace) -> int:
     return 0
 
 
-def _resume_prior_launch(args: argparse.Namespace, state: dict, *, topology: dict[str, Any]) -> tuple[str, bool]:
+def _resume_prior_launch(
+    args: argparse.Namespace, state: dict, *, topology: dict[str, Any], resume_running: bool
+) -> tuple[str, bool]:
     """Reuse a prior launch when the whole topology record matches and it is still good.
 
     Returns the submission id to keep polling, and whether the resume was granted
     because the cluster is already serving -- which in PD means its router is up
-    and must not be rebuilt. ``("", False)`` asks for a full KILL+LAUNCH.
+    and must not be rebuilt. ``("", False)`` asks for a full KILL+LAUNCH, as does ``resume_running`` false.
     """
-    resume_enabled = os.environ.get("MULTI_NODE_RESTART_RESUME_RUNNING", "1").lower() not in (
-        "0",
-        "false",
-        "no",
-        "off",
-    )
     prev_sub = str(state.get("last_restart_submission_id") or "").strip()
-    if not resume_enabled or not prev_sub or state.get("last_restart_topology") != topology:
+    if not resume_running or not prev_sub or state.get("last_restart_topology") != topology:
         return "", False
     prev_status = ""
     try:
@@ -488,7 +486,7 @@ def _resume_prior_launch(args: argparse.Namespace, state: dict, *, topology: dic
         return "", False
     # The driver waits for the servers it spawned before exiting, so a terminal-OK status means this
     # cluster served once.
-    if cluster_is_serving(state, pd_mode=topology["pd_mode"], timeout_s=_resume_probe_timeout_s()):
+    if cluster_is_serving(state, pd_mode=topology["pd_mode"], timeout_s=_RESUME_PROBE_TIMEOUT_S):
         info(
             f"resume: prior launch_sub={prev_sub} SUCCEEDED and every leg serves generated tokens; skipping KILL+LAUNCH"
         )
@@ -554,25 +552,27 @@ def _persist_multinode_restart(state: dict, args: argparse.Namespace, *, router_
     _save_state(state)
 
 
-def _restart_multinode(args: argparse.Namespace, state: dict, nnodes: int) -> int:
+def _restart_multinode(args: argparse.Namespace, state: dict, nnodes: int, forward: RoundForward) -> int:
     """Restart the server group across every node, with a dir-based PID/log layout (one file per rank)."""
     pid_dir = args.pid_file or state.get("last_server_pid_dir") or str(Path(tempfile.gettempdir()) / "multi_node_pids")
-    log_dir = args.log_file or state.get("last_server_log_dir") or _multinode_server_log_dir()
+    log_dir = args.log_file or state.get("last_server_log_dir") or server_log_dir()
     info(f"restart-server (multi-node): framework={args.framework} model={args.model} tp={args.tp} nnodes={nnodes}")
 
     kill_ep = _build_multinode_kill_entrypoint(pid_dir)
-    launch_ep = _build_multinode_launch_entrypoint(args, nnodes, pid_dir, log_dir)
+    launch_ep = _build_multinode_launch_entrypoint(args, nnodes, pid_dir, log_dir, trace_dir=forward.trace_dir)
 
     # Collected once: the same runtime_env decides both whether the prior launch can be resumed and what the
     # launch below actually sends. extra_args is normalized on both sides so whitespace alone does not miss the
     # fast path, and it is part of the record because it carries every variant flag.
-    runtime_env = _forward_runtime_env(per_round_forward_overrides())
+    runtime_env = _forward_runtime_env(forward.overrides)
     topology = _rayjob_topology_fingerprint(args, nnodes, dict((runtime_env or {}).get("env_vars") or {}))
-    launch_sub, resumed_serving = _resume_prior_launch(args, state, topology=topology)
+    launch_sub, resumed_serving = _resume_prior_launch(
+        args, state, topology=topology, resume_running=forward.resume_running
+    )
 
     if not launch_sub:
         _exec_kill_submission(state, kill_ep, label="restart kill", args=args)
-        drop_graph_captures()
+        drop_graph_captures(forward.trace_dir)
 
     with _ray_dashboard_client(state) as ray:
         if not launch_sub:
@@ -678,7 +678,7 @@ def _restart_single_node(args: argparse.Namespace, state: dict) -> int:
     return 0
 
 
-def restart_pd_round(shared_args: str, ready_timeout_s: int) -> Any:
+def restart_pd_round(shared_args: str, ready_timeout_s: int, forward: RoundForward) -> Any:
     """Restart this PD session's cluster with one round's args over its frozen launch and record the pods of the
     launch as run in the state file; returns the launch as run.
 
@@ -689,18 +689,18 @@ def restart_pd_round(shared_args: str, ready_timeout_s: int) -> Any:
     from .pd_session import launch_options, restart_round
 
     state = _load_state()
-    drop_graph_captures()
-    ran = restart_round(state, shared_args, launch_options(_collect_forward_env(), ready_timeout_s))
+    drop_graph_captures(forward.trace_dir)
+    ran = restart_round(state, shared_args, launch_options(_collect_forward_env(forward), ready_timeout_s))
     _save_state(state)
     return ran
 
 
-def _pd_restart_server(args: argparse.Namespace) -> int:
+def _pd_restart_server(args: argparse.Namespace, forward: RoundForward) -> int:
     """Restart a PD session's cluster with ``--extra-args`` over its frozen launch."""
     from .pd_session import PdSessionError
 
     try:
-        ran = restart_pd_round(str(args.extra_args or ""), int(args.poll_timeout))
+        ran = restart_pd_round(str(args.extra_args or ""), int(args.poll_timeout), forward)
     except PdSessionError as exc:
         err(f"restart-server: {exc}")
         return 1
@@ -721,22 +721,27 @@ def _pd_kill_inference(state: dict[str, Any]) -> int:
     return 0
 
 
-def cmd_restart_server(args: argparse.Namespace) -> int:
-    """Kill any prior vllm/sglang server and launch a new one."""
+def cmd_restart_server(args: argparse.Namespace, forward: RoundForward | None = None) -> int:
+    """Kill any prior vllm/sglang server and launch a new one.
+
+    ``forward`` is what the restart hands the ranks on top of its args; the command, which is not given one, reads it
+    from its environment.
+    """
     from .pd_session import is_pd_state
 
+    forward = forward or RoundForward.from_env()
     state = _load_state()
     if is_pd_state(state):
-        return _pd_restart_server(args)
+        return _pd_restart_server(args, forward)
     if state.get("backend") == "infera":
-        return _infera_restart_server(args)
+        return _infera_restart_server(args, forward)
     rejected = _reject_unsupported_restart_args(args)
     if rejected:
         return rejected
     state = _require_state("head_pod_ip")
     nnodes = int(state.get("nodes") or 1)
     if nnodes >= 2:
-        return _restart_multinode(args, state, nnodes)
+        return _restart_multinode(args, state, nnodes, forward)
     return _restart_single_node(args, state)
 
 
@@ -915,9 +920,7 @@ def _add_install_geak_parser(sub: argparse._SubParsersAction) -> None:
     sp.add_argument(
         "--geak-src",
         default=None,
-        help="GEAK source dir on the shared mount (default: "
-        "$HYPERLOOM_GEAK_SRC > $HYPERLOOM_ROOT/geak > "
-        "$USER_DATA_PATH/runtime/geak)",
+        help="GEAK source dir on the shared mount (default: $GEAK_ROOT)",
     )
     sp.add_argument("--print-logs", action="store_true")
     _add_common_poll_flags(sp)

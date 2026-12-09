@@ -11,7 +11,7 @@ from unittest.mock import patch
 import pytest
 
 from hyperloom_common.gpu_card import SESSION_CARD_ENV
-from hyperloom.common.visible_devices import VISIBLE_DEVICE_VARS as _VISIBLE_DEVICE_VARS
+from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES as _VISIBLE_DEVICE_VARS
 from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, MI355X_CARD, publish_card
 from hyperloom.orchestrator.trace_analysis.tracelens import tracelens_arch_benchmark as tab
 
@@ -50,11 +50,12 @@ def test_list_candidate_physical_gpus_from_env(monkeypatch: pytest.MonkeyPatch) 
     assert tab.list_candidate_physical_gpus() == [2, 5]
 
 
-def test_list_candidate_physical_gpus_reads_legacy_rocr_mask(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_list_candidate_physical_gpus_finds_none_under_a_blank_mask(monkeypatch: pytest.MonkeyPatch) -> None:
     for var in _VISIBLE_DEVICE_VARS:
         monkeypatch.delenv(var, raising=False)
-    monkeypatch.setenv("HSA_VISIBLE_DEVICES", "4,5")
-    assert tab.list_candidate_physical_gpus() == [4, 5]
+    monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "")
+    monkeypatch.setenv("HIP_VISIBLE_DEVICES", "0")
+    assert tab.list_candidate_physical_gpus() == []
 
 
 def test_list_candidate_physical_gpus_applies_hip_mask_within_rocr(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -457,31 +458,6 @@ def test_write_vendor_peak_arch_spec_writes_the_session_card(tmp_path: Path, mon
     monkeypatch.delenv(SESSION_CARD_ENV)
     assert not tab.write_vendor_peak_arch_spec(tmp_path / "none.json", "MI325X", lambda _m: None)
     assert not (tmp_path / "none.json").exists()
-
-
-@pytest.mark.parametrize(
-    ("raw", "expected"),
-    [
-        (None, 600),  # unset -> floor
-        ("", 600),  # empty -> floor
-        ("   ", 600),  # whitespace -> floor
-        ("abc", 600),  # non-numeric -> floor (no ValueError)
-        ("12.5", 600),  # float string -> floor (int() would raise)
-        ("0", 600),  # below floor -> clamped up
-        ("-5", 600),  # negative -> clamped up to floor
-        ("300", 600),  # under floor -> floor
-        ("600", 600),  # exactly floor
-        ("1800", 1800),  # valid override
-        ("  900  ", 900),  # surrounding whitespace tolerated
-    ],
-)
-def test_resolve_arch_benchmark_timeout_s(tla, monkeypatch: pytest.MonkeyPatch, raw, expected) -> None:
-    """Malformed TRACELENS_ARCH_BENCHMARK_TIMEOUT_SEC falls back to the 600s floor instead of raising ValueError before the microbenchmark."""
-    if raw is None:
-        monkeypatch.delenv(tla.ARCH_BENCHMARK_TIMEOUT_ENV, raising=False)
-    else:
-        monkeypatch.setenv(tla.ARCH_BENCHMARK_TIMEOUT_ENV, raw)
-    assert tla._resolve_arch_benchmark_timeout_s() == expected
 
 
 def test_sanitize_drops_zero_maf_keys(tmp_path: Path) -> None:

@@ -10,6 +10,7 @@ from dataclasses import replace
 
 import pytest
 
+from hyperloom_common.env import EnvValueError
 from hyperloom.orchestrator.kernel import apply_kernel_patch as akp
 from hyperloom.orchestrator.kernel import patch_restore
 
@@ -26,9 +27,10 @@ def test_is_multi_node_false_when_unset_or_single(monkeypatch):
     assert akp._is_multi_node() is False
 
 
-def test_is_multi_node_false_on_non_numeric(monkeypatch):
+def test_a_non_numeric_node_count_stops_naming_it(monkeypatch):
     monkeypatch.setenv("INFERENCE_OPTIMIZER_NODES", "not-an-int")
-    assert akp._is_multi_node() is False
+    with pytest.raises(EnvValueError, match="INFERENCE_OPTIMIZER_NODES"):
+        akp._is_multi_node()
 
 
 def test_is_multi_node_ignores_planted_state_file(monkeypatch, tmp_path):

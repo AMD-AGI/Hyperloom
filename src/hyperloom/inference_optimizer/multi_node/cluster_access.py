@@ -9,16 +9,15 @@ import argparse
 import json
 import os
 import subprocess
-import tempfile
 import time
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 import httpx
 
-from hyperloom_common.env import env_int
+from hyperloom_common.env import env_bool, env_int
 from inference_suite.multinode import is_host_key_error
 
 from ._internal import ray_dashboard
@@ -82,26 +81,11 @@ def _infera_ssh_dir() -> Path:
     return _state_file().parent / "mn_ssh"
 
 
-def _multinode_server_log_dir() -> str:
-    """Resolve a cross-node-visible directory for the per-rank server logs."""
-    explicit = os.path.expandvars(os.environ.get("HYPERLOOM_MN_SERVER_LOG_DIR", "").strip())
-    if explicit.startswith("/") and "$" not in explicit:
-        return explicit
-    try:
-        return str(_state_file().parent / "server_logs")
-    except RuntimeError:  # state file unresolvable (dev/single box)
-        return str(Path(tempfile.gettempdir()) / "multi_node_logs")
-
-
 def _load_state() -> dict[str, Any]:
     """Load the CLI state file as a dict."""
     state = load_multi_node_state()
     if not external_service_url():
-        try:
-            nodes = int(os.environ.get("INFERENCE_OPTIMIZER_NODES", "") or 1)
-        except ValueError:
-            nodes = 1
-        if nodes >= 2 or state.get("external"):
+        if env_int("INFERENCE_OPTIMIZER_NODES", 1) >= 2 or state.get("external"):
             raise ConfigurationError(
                 "multi-node state requested without a cluster hand-off: "
                 "HYPERLOOM_MN_EXT_SERVICE_URL is unset"
@@ -253,7 +237,7 @@ def per_round_forward_overrides() -> dict[str, Any]:
 
     Both multi-node backends launch from these, so they are parsed once here rather than
     once per backend. What each backend then does with them differs: the RayJob path
-    filters the set through :func:`filter_forward_env`, while the Infera SSH path forwards
+    filters the set through :func:`~hyperloom.common.env_safety.is_allowed_variant_env_key`, while the Infera SSH path forwards
     it verbatim.
     """
     raw = os.environ.get("HYPERLOOM_MN_EXTRA_FWD_ENV", "").strip()
@@ -281,3 +265,36 @@ def per_round_forward_overrides() -> dict[str, Any]:
             unset = sorted({str(k).strip() for k in parsed_unset if str(k).strip()})
 
     return {"set": overrides, "unset": unset}
+
+
+@dataclass(frozen=True)
+class RoundForward:
+    """What one server restart hands the ranks on top of its server args.
+
+    The coordinator builds one for each restart; the ``restart-server`` command reads it from its own environment
+    (:meth:`from_env`).
+    """
+
+    #: The round's env, ``{"set": {...}, "unset": [...]}`` as :func:`per_round_forward_overrides` parses it.
+    overrides: dict[str, Any] = field(default_factory=lambda: {"set": {}, "unset": []})
+    #: The shared dir the servers write torch traces to; ``""`` on a round that does not profile.
+    trace_dir: str = ""
+    #: Whether a launch matching the last one may be kept instead of killed and relaunched.
+    resume_running: bool = True
+    #: ``AITER_REBUILD`` for the SSH-launched servers: set, aiter wipes its build dir and recompiles the patched
+    #: runtime-compiled (cpp_itfs) kernels on import.
+    aiter_rebuild: str = ""
+
+    @classmethod
+    def from_env(cls) -> RoundForward:
+        """The forwarding the ``restart-server`` command was started with."""
+        return cls(
+            overrides=per_round_forward_overrides(),
+            resume_running=resume_running_from_env(),
+            aiter_rebuild=os.environ.get("AITER_REBUILD", "").strip(),
+        )
+
+
+def resume_running_from_env() -> bool:
+    """``$MULTI_NODE_RESTART_RESUME_RUNNING``: whether a restart may keep a matching launch (default yes)."""
+    return env_bool("MULTI_NODE_RESTART_RESUME_RUNNING", True)

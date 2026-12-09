@@ -26,11 +26,12 @@ from typing import NoReturn
 
 from hyperloom_common import gpu_card
 from hyperloom.common.agentx_workload import is_mlperf_backend
-from hyperloom.common.env_safety import BLOCKED_EXTERNAL_ENV_NAMES, is_credential_name
+from hyperloom.common.env_safety import BLOCKED_EXTERNAL_ENV_NAMES
+from hyperloom_common.credential_names import is_credential_env_name
 from hyperloom.common.launch_credentials import credentials_in_the_clear, redact_credential_env
 from hyperloom.common.model_paths import hf_repo_id
 from hyperloom.common.perf_metric import is_agentx_mode
-from hyperloom.common.visible_devices import detect_gpu_count
+from hyperloom_common.visible_devices import detect_gpu_count, effective_devices
 from inference_suite import (
     InferencexCommitRefused,
     LaunchQuery,
@@ -171,17 +172,17 @@ def _session_gpus(args: argparse.Namespace) -> int:
 def _run_at_base_topology(args: argparse.Namespace, base: BaseLaunch) -> None:
     """Settle the session's TP and EP on ``base``, which chose them wherever the operator left them open.
 
-    The executors size their GPU masks and launches from ``$TP`` and ``$EP``, and the manifest and state record them.
+    The manifest and state record them; ``$TP`` is exported for component scripts that fall back on it.
     """
     args.tp, args.ep = base.topology.tp, base.topology.ep
-    os.environ["TP"], os.environ["EP"] = str(base.topology.tp), str(base.topology.ep)
+    os.environ["TP"] = str(base.topology.tp)
 
 
 def _refused_env(base: BaseLaunch) -> list[str]:
     """The env names of ``base`` no launch may take from a source: a loader, a path, a traffic route or a workload key.
     A credential among them is frozen as its sha256 and filled by the runner, so it is not one."""
     layers = {**base.env, **(base.golden_al.env if base.golden_al is not None else {})}
-    return [f"env {name}" for name in layers if name in BLOCKED_EXTERNAL_ENV_NAMES and not is_credential_name(name)]
+    return [f"env {name}" for name in layers if name in BLOCKED_EXTERNAL_ENV_NAMES and not is_credential_env_name(name)]
 
 
 def _frozen_form(base: BaseLaunch) -> BaseLaunch:
@@ -316,13 +317,14 @@ def _refuse_a_base_this_host_cannot_hold(args: argparse.Namespace, base: BaseLau
     """Exit 2 when a single-node session's base needs more GPUs than this host sees.
 
     Every round of the session runs at the base's topology, so a host short of its cards can run none of them. A host
-    whose GPUs cannot be counted may be planning a session that runs elsewhere, and a multi-node base spans other
-    hosts' cards, so neither is checked.
+    whose GPUs cannot be counted (no mask, and rocm-smi shows none) may be planning a session that runs elsewhere, and
+    a multi-node base spans other hosts' cards, so neither is checked; a mask that leaves no card is a count.
     """
     if int(args.nodes) >= 2:
         return
     visible = detect_gpu_count()
-    if 0 < visible < base.cards:
+    counted = visible > 0 or effective_devices(os.environ) is not None
+    if counted and visible < base.cards:
         _refuse(
             f"the base launch runs TP {base.topology.tp} and needs {base.cards} GPUs, but this host sees {visible} "
             "(its visible-device mask, else rocm-smi); expose more GPUs, or pass --tp or --gpus-per-node to resolve a "

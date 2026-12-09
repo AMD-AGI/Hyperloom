@@ -154,6 +154,7 @@ def test_cards_of_more_than_one_kind_or_none_are_refused_listing_each_kind():
 
 def test_a_published_card_is_read_back_and_publishing_none_withdraws_it(monkeypatch):
     monkeypatch.setenv("HYPERLOOM_GPU_CARD", "")
+    monkeypatch.delenv("HYPERLOOM_GFX_ARCH", raising=False)
     assert (session_card(), session_gfx()) == (None, "")
 
     publish_session_card(_MI325X)
@@ -161,6 +162,14 @@ def test_a_published_card_is_read_back_and_publishing_none_withdraws_it(monkeypa
 
     publish_session_card(None)
     assert session_card() is None
+
+
+def test_the_operators_gfx_target_stands_in_for_the_cards(monkeypatch):
+    publish_session_card(_MI325X)
+    monkeypatch.setenv("HYPERLOOM_GFX_ARCH", "gfx950:sramecc+")
+    assert session_gfx() == "gfx950"
+    publish_session_card(None)
+    assert session_gfx() == "gfx950"
 
 
 def _amd_smi_answers(monkeypatch, *, static, listed):
