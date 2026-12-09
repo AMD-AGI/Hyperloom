@@ -1231,6 +1231,168 @@ facts:
               return 1;
           }
 
+  kernel_knob_llamacpp_mmvq_nwarps_rdna4:
+    kind: kernel_knob
+    project: llama.cpp
+    reason: >-
+      ggml's HIP backend compiles its quantized matrix-vector kernel (ggml/src/ggml-cuda/mmvq.cu, used for 1 to 8
+      columns of activations) once per weight type and number of columns (ncols_dst), with the warps of a block chosen
+      by calc_nwarps from a per-architecture table; on RDNA4 (gfx1200, gfx1201: MMVQ_PARAMETERS_RDNA4) it gives 8 warps
+      to eleven simple vec_dot types at one column and 1 warp everywhere else. The host launch and the device instance
+      both read calc_nwarps, so a line returning a value at the top of the RDNA4 branch changes the warps of exactly
+      that instance; the rows per block stay 1 on RDNA4.
+    component: llamacpp
+    file: ggml/src/ggml-cuda/mmvq.cu
+    anchor: "    if (table_id == MMVQ_PARAMETERS_RDNA4) {"
+    insert: "        if (type == GGML_TYPE_${type} && ncols_dst == ${ncols}) { return ${value}; }"
+    axes:
+      type: [Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, IQ4_NL, IQ4_XS]
+      ncols: ["1", "2", "3", "4", "5", "6", "7", "8"]
+    values: ["1", "2", "4", "8"]
+    archs: [gfx1200, gfx1201]
+    bench: {type_a: "${type}", n: "${ncols}"}
+    examples:
+      - source: |
+          static constexpr __host__ __device__ int calc_nwarps(ggml_type type, int ncols_dst, mmvq_parameter_table_id table_id) {
+              if (table_id == MMVQ_PARAMETERS_RDNA4) {
+                  if (ncols_dst == 1) {
+                      return 8;
+                  }
+                  return 1;
+              }
+              return 1;
+          }
+        settings:
+          - {type: Q4_K, ncols: "4", value: "2"}
+          - {type: Q4_K, ncols: "1", value: "4"}
+        expected: |
+          static constexpr __host__ __device__ int calc_nwarps(ggml_type type, int ncols_dst, mmvq_parameter_table_id table_id) {
+              if (table_id == MMVQ_PARAMETERS_RDNA4) {
+                  if (type == GGML_TYPE_Q4_K && ncols_dst == 1) { return 4; }
+                  if (type == GGML_TYPE_Q4_K && ncols_dst == 4) { return 2; }
+                  if (ncols_dst == 1) {
+                      return 8;
+                  }
+                  return 1;
+              }
+              return 1;
+          }
+
+  kernel_knob_llamacpp_mmvq_rows_rdna4:
+    kind: kernel_knob
+    project: llama.cpp
+    reason: >-
+      Each block of ggml's quantized matrix-vector kernel (ggml/src/ggml-cuda/mmvq.cu, one instance per weight type and
+      number of columns, ncols_dst) computes the rows of the weight that calc_rows_per_block returns for the instance.
+      On RDNA4 (gfx1200, gfx1201: MMVQ_PARAMETERS_RDNA4) calc_rows_per_block falls through to 1 at every type and column
+      count. The host launch and the device instance both read calc_rows_per_block, so a line returning a value for the
+      RDNA4 table at the top of the function changes the rows of exactly that instance, and of no other table's.
+    component: llamacpp
+    file: ggml/src/ggml-cuda/mmvq.cu
+    anchor: "static constexpr __host__ __device__ int calc_rows_per_block(ggml_type type, int ncols_dst, int table_id, bool small_k = false, int nwarps = 1) {"
+    insert: "    if (table_id == MMVQ_PARAMETERS_RDNA4 && type == GGML_TYPE_${type} && ncols_dst == ${ncols}) { return ${value}; }"
+    axes:
+      type: [Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, IQ4_NL, IQ4_XS]
+      ncols: ["1", "2", "3", "4", "5", "6", "7", "8"]
+    values: ["1", "2", "4"]
+    archs: [gfx1200, gfx1201]
+    bench: {type_a: "${type}", n: "${ncols}"}
+    examples:
+      - source: |
+          static constexpr __host__ __device__ int calc_rows_per_block(ggml_type type, int ncols_dst, int table_id, bool small_k = false, int nwarps = 1) {
+              if (table_id == MMVQ_PARAMETERS_GENERIC) {
+                  return ncols_dst == 1 ? 1 : 2;
+              }
+              return 1;
+          }
+        settings:
+          - {type: Q4_K, ncols: "4", value: "2"}
+          - {type: Q4_K, ncols: "2", value: "4"}
+        expected: |
+          static constexpr __host__ __device__ int calc_rows_per_block(ggml_type type, int ncols_dst, int table_id, bool small_k = false, int nwarps = 1) {
+              if (table_id == MMVQ_PARAMETERS_RDNA4 && type == GGML_TYPE_Q4_K && ncols_dst == 2) { return 4; }
+              if (table_id == MMVQ_PARAMETERS_RDNA4 && type == GGML_TYPE_Q4_K && ncols_dst == 4) { return 2; }
+              if (table_id == MMVQ_PARAMETERS_GENERIC) {
+                  return ncols_dst == 1 ? 1 : 2;
+              }
+              return 1;
+          }
+
+  kernel_knob_llamacpp_mmq_nthreads_rdna4:
+    kind: kernel_knob
+    project: llama.cpp
+    reason: >-
+      ggml's quantized matrix-matrix kernel (MMQ, used for batched decode and prefill) picks its per-tile launch
+      configuration on RDNA4 (gfx1200, gfx1201) from ggml_cuda_mmq_get_config_rdna4 in
+      ggml/src/ggml-cuda/mmq-config-rdna4.cuh. Upstream pairs nthreads=128 with I=64 for J <= 64 and nthreads=256 with
+      I=128 for J >= 80 (occupancy=2, K_vram=MMQ_ITER_K, stream_k=false; fallback=true exists only for J in
+      {16, 32, 64, 128}). Because AMD WMMA uses 16 rows per 32-thread warp, pairing I=(nthreads)/2 keeps one tile row
+      per warp across both 128 and 256 threads; Q2_K is excluded because upstream omits Q2_K entries for J > 80. Both
+      host dispatch and device compilation read ggml_cuda_mmq_get_config_rdna4, and test-backend-ops with n=J selects
+      J_best=J.
+    component: llamacpp
+    file: ggml/src/ggml-cuda/mmq-config-rdna4.cuh
+    anchor: "static constexpr __host__ __device__ ggml_cuda_mmq_config ggml_cuda_mmq_get_config_rdna4(ggml_type type, int J, bool fallback) {"
+    insert: "    if (type == GGML_TYPE_${type} && J == ${J} && (!fallback || J == 16 || J == 32 || J == 64 || J == 128)) { return ggml_cuda_mmq_config(type, ${value}, 2, (${value})/2, J, type == GGML_TYPE_Q3_K ? GGML_CUDA_MMQ_SRAM_LAYOUT_Q3_K : type == GGML_TYPE_Q6_K ? GGML_CUDA_MMQ_SRAM_LAYOUT_Q6_K : (type == GGML_TYPE_Q4_1 || type == GGML_TYPE_Q5_1 || type == GGML_TYPE_Q4_K || type == GGML_TYPE_Q5_K) ? GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_1 : GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, fallback); }"
+    axes:
+      type: [Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q3_K, Q4_K, Q5_K, Q6_K, IQ4_NL, IQ4_XS]
+      J: ["16", "32", "48", "64", "80", "96", "112", "128"]
+    values: ["128", "256"]
+    archs: [gfx1200, gfx1201]
+    bench: {type_a: "${type}", n: "${J}"}
+    examples:
+      - source: |
+          static constexpr __host__ __device__ ggml_cuda_mmq_config ggml_cuda_mmq_get_config_rdna4(ggml_type type, int J, bool fallback) {
+              CASE(GGML_TYPE_Q4_K, 128, 2,  64,  16, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_1, MMQ_ITER_K, false, false);
+              return ggml_cuda_mmq_config(GGML_TYPE_COUNT, 256, 2, 128, 64, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, 256, false, true);
+          }
+        settings:
+          - {type: Q4_K, J: "80", value: "128"}
+          - {type: Q4_K, J: "16", value: "256"}
+        expected: |
+          static constexpr __host__ __device__ ggml_cuda_mmq_config ggml_cuda_mmq_get_config_rdna4(ggml_type type, int J, bool fallback) {
+              if (type == GGML_TYPE_Q4_K && J == 16 && (!fallback || J == 16 || J == 32 || J == 64 || J == 128)) { return ggml_cuda_mmq_config(type, 256, 2, (256)/2, J, type == GGML_TYPE_Q3_K ? GGML_CUDA_MMQ_SRAM_LAYOUT_Q3_K : type == GGML_TYPE_Q6_K ? GGML_CUDA_MMQ_SRAM_LAYOUT_Q6_K : (type == GGML_TYPE_Q4_1 || type == GGML_TYPE_Q5_1 || type == GGML_TYPE_Q4_K || type == GGML_TYPE_Q5_K) ? GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_1 : GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, fallback); }
+              if (type == GGML_TYPE_Q4_K && J == 80 && (!fallback || J == 16 || J == 32 || J == 64 || J == 128)) { return ggml_cuda_mmq_config(type, 128, 2, (128)/2, J, type == GGML_TYPE_Q3_K ? GGML_CUDA_MMQ_SRAM_LAYOUT_Q3_K : type == GGML_TYPE_Q6_K ? GGML_CUDA_MMQ_SRAM_LAYOUT_Q6_K : (type == GGML_TYPE_Q4_1 || type == GGML_TYPE_Q5_1 || type == GGML_TYPE_Q4_K || type == GGML_TYPE_Q5_K) ? GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_1 : GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, fallback); }
+              CASE(GGML_TYPE_Q4_K, 128, 2,  64,  16, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_1, MMQ_ITER_K, false, false);
+              return ggml_cuda_mmq_config(GGML_TYPE_COUNT, 256, 2, 128, 64, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, 256, false, true);
+          }
+
+  kernel_knob_llamacpp_mmq_occupancy_rdna4:
+    kind: kernel_knob
+    project: llama.cpp
+    reason: >-
+      ggml's quantized matrix-matrix kernel (MMQ) passes the occupancy field of ggml_cuda_mmq_get_config_rdna4 in
+      ggml/src/ggml-cuda/mmq-config-rdna4.cuh directly to __launch_bounds__, trading per-thread VGPR budget against
+      wavefront occupancy on RDNA4 (gfx1200, gfx1201). Upstream sets occupancy=2 for every RDNA4 entry (while RDNA3
+      uses 1 for fallback=false). Returning a config at the top of ggml_cuda_mmq_get_config_rdna4 with RDNA4's default
+      nthreads/I pairing (128/64 for J <= 64, 256/128 for J >= 80) sweeps occupancy for exactly one (type, J) instance.
+    component: llamacpp
+    file: ggml/src/ggml-cuda/mmq-config-rdna4.cuh
+    anchor: "static constexpr __host__ __device__ ggml_cuda_mmq_config ggml_cuda_mmq_get_config_rdna4(ggml_type type, int J, bool fallback) {"
+    insert: "    if (type == GGML_TYPE_${type} && J == ${J} && (!fallback || J == 16 || J == 32 || J == 64 || J == 128)) { return ggml_cuda_mmq_config(type, J <= 64 ? 128 : 256, ${value}, J <= 64 ? 64 : 128, J, type == GGML_TYPE_Q3_K ? GGML_CUDA_MMQ_SRAM_LAYOUT_Q3_K : type == GGML_TYPE_Q6_K ? GGML_CUDA_MMQ_SRAM_LAYOUT_Q6_K : (type == GGML_TYPE_Q4_1 || type == GGML_TYPE_Q5_1 || type == GGML_TYPE_Q4_K || type == GGML_TYPE_Q5_K) ? GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_1 : GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, fallback); }"
+    axes:
+      type: [Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q3_K, Q4_K, Q5_K, Q6_K, IQ4_NL, IQ4_XS]
+      J: ["16", "32", "48", "64", "80", "96", "112", "128"]
+    values: ["1", "2", "3", "4"]
+    archs: [gfx1200, gfx1201]
+    bench: {type_a: "${type}", n: "${J}"}
+    examples:
+      - source: |
+          static constexpr __host__ __device__ ggml_cuda_mmq_config ggml_cuda_mmq_get_config_rdna4(ggml_type type, int J, bool fallback) {
+              CASE(GGML_TYPE_Q4_K, 128, 2,  64,  16, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_1, MMQ_ITER_K, false, false);
+              return ggml_cuda_mmq_config(GGML_TYPE_COUNT, 256, 2, 128, 64, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, 256, false, true);
+          }
+        settings:
+          - {type: Q4_K, J: "64", value: "1"}
+          - {type: Q4_K, J: "16", value: "4"}
+        expected: |
+          static constexpr __host__ __device__ ggml_cuda_mmq_config ggml_cuda_mmq_get_config_rdna4(ggml_type type, int J, bool fallback) {
+              if (type == GGML_TYPE_Q4_K && J == 16 && (!fallback || J == 16 || J == 32 || J == 64 || J == 128)) { return ggml_cuda_mmq_config(type, J <= 64 ? 128 : 256, 4, J <= 64 ? 64 : 128, J, type == GGML_TYPE_Q3_K ? GGML_CUDA_MMQ_SRAM_LAYOUT_Q3_K : type == GGML_TYPE_Q6_K ? GGML_CUDA_MMQ_SRAM_LAYOUT_Q6_K : (type == GGML_TYPE_Q4_1 || type == GGML_TYPE_Q5_1 || type == GGML_TYPE_Q4_K || type == GGML_TYPE_Q5_K) ? GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_1 : GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, fallback); }
+              if (type == GGML_TYPE_Q4_K && J == 64 && (!fallback || J == 16 || J == 32 || J == 64 || J == 128)) { return ggml_cuda_mmq_config(type, J <= 64 ? 128 : 256, 1, J <= 64 ? 64 : 128, J, type == GGML_TYPE_Q3_K ? GGML_CUDA_MMQ_SRAM_LAYOUT_Q3_K : type == GGML_TYPE_Q6_K ? GGML_CUDA_MMQ_SRAM_LAYOUT_Q6_K : (type == GGML_TYPE_Q4_1 || type == GGML_TYPE_Q5_1 || type == GGML_TYPE_Q4_K || type == GGML_TYPE_Q5_K) ? GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_1 : GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, fallback); }
+              CASE(GGML_TYPE_Q4_K, 128, 2,  64,  16, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_1, MMQ_ITER_K, false, false);
+              return ggml_cuda_mmq_config(GGML_TYPE_COUNT, 256, 2, 128, 64, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, 256, false, true);
+          }
+
   native_serving_llamacpp:
     kind: names
     project: llama.cpp

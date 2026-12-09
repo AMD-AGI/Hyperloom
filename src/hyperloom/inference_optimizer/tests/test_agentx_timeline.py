@@ -231,8 +231,8 @@ def test_rows_learn_how_much_was_in_flight(tmp_path):
 
     Repeating the ids on every row copied the same set dozens of times over -- a
     trajectory lasts minutes, rows are seconds apart -- and made 65% of a 4.6 MB
-    artifact that ships in the session bundle. The spans in the timeline answer
-    the same question exactly, and without a truncation cap.
+    artifact. The spans in the timeline answer the same question exactly, and
+    without a truncation cap.
     """
     records = parse_profile_export(
         _export(
@@ -318,10 +318,3 @@ def test_timeline_is_written_as_one_json_object_per_line(tmp_path):
     lines = out.read_text(encoding="utf-8").splitlines()
     assert len(lines) == len(events)
     assert all(isinstance(json.loads(line), dict) for line in lines)
-
-
-def test_artifact_is_in_the_package_globs():
-    """It lives in the round workspace, which the bundle does not otherwise reach."""
-    from hyperloom.inference_optimizer.breakdown.session_package import PACKAGE_GLOBS
-
-    assert "runs/**/agentx_timeline.jsonl" in PACKAGE_GLOBS

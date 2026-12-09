@@ -994,7 +994,7 @@ async def test_prune_branch_on_a_catalogue_family_cancels_every_member_action(co
 
         await c.router.handle_intent(
             "orchestration",
-            Intent(type=IntentType.DELEGATE, payload={"action_name": "target_analysis"}),
+            Intent(type=IntentType.DELEGATE, payload={"action_name": "baseline"}),
         )
         obs = await c.bus.tail(topic="observation")
         assert any(m.payload.get("kind") == "delegate_pruned_advisory" for m in obs)

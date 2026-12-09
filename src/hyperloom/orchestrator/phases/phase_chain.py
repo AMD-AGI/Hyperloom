@@ -46,7 +46,6 @@ _ENABLEMENT_LANE_ACTIONS = frozenset({"baseline", "specialist", "integrate_patch
 PHASE_ALLOWED_ACTIONS: dict[str, frozenset[str]] = {
     PHASE_PRELUDE: frozenset(
         {
-            "target_analysis",
             "baseline",
             "roofline",
             "profile",
@@ -54,8 +53,7 @@ PHASE_ALLOWED_ACTIONS: dict[str, frozenset[str]] = {
             "replay_warm_recipe",
         }
     ),
-    PHASE_ENABLEMENT: frozenset({"target_analysis", "roofline", "profile", "targeted_build"})
-    | _ENABLEMENT_LANE_ACTIONS,
+    PHASE_ENABLEMENT: frozenset({"roofline", "profile", "targeted_build"}) | _ENABLEMENT_LANE_ACTIONS,
     # Three levers: configuration grids (``explore``), investigation and authoring (``specialist``), and landing a
     # patch from any source (``integrate_patch``).
     PHASE_FRAMEWORK_AGENT: frozenset(

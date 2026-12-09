@@ -15,7 +15,7 @@ app pins what :data:`~hyperloom_common.git_safety.NO_PROGRAMS` pins for the sing
 config key git starts a program from, and one that reads or writes a work tree also blanks every driver program the
 config it reads defines (:func:`blank_driver_programs`), since an attributes file in the tree can apply a driver of any
 name to any path. Git is allowed no transport (:data:`~hyperloom_common.git_safety.NO_TRANSPORT`) and fetches no object
-lazily (:data:`NO_LAZY_FETCH`): a config can turn a repository into a partial clone whose promisor remote's transport is
+lazily (:data:`~hyperloom_common.git_safety.NO_LAZY_FETCH`): a config can turn a repository into a partial clone whose promisor remote's transport is
 a program. A repository nested in a tree is another config these do not reach; the callers keep git out of one. Nothing
 here trusts a repository by its owner or its mode.
 
@@ -33,15 +33,8 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from hyperloom_common import git_safety
-from hyperloom_common.git_safety import NO_PROGRAMS, NO_TRANSPORT
+from hyperloom_common.git_safety import git_argv, git_env
 
-#: The operator's excludes file kept out: command-line scope outranks every config file, and the excludes file
-#: defaults to ``$XDG_CONFIG_HOME/git/ignore`` even when no global config is read. The attributes file and the hooks
-#: are pinned by :data:`~hyperloom_common.git_safety.NO_PROGRAMS`.
-NO_EXCLUDES_FILE = ("-c", f"core.excludesFile={os.devnull}")
-#: No object is fetched behind a command's back: a config can make a repository a partial clone whose promisor
-#: remote's transport (an ssh command, a local ``uploadpack`` program) runs when an object is missing.
-NO_LAZY_FETCH = {"GIT_NO_LAZY_FETCH": "1"}
 #: The identity of every commit the session makes, whoever runs the session: the operator's git config never decides
 #: it.
 SESSION_IDENTITY = {
@@ -61,26 +54,6 @@ AGENT_IDENTITY = {
 #: ``git init`` with no template directory, so no hook or ``info/exclude`` is copied in.
 INIT = ("init", "--template=")
 _CONFIG_TIMEOUT_S = 60.0
-
-
-def git_argv(*args: str) -> list[str]:
-    """The command line of ``git <args>``."""
-    return ["git", *NO_EXCLUDES_FILE, *NO_PROGRAMS, *args]
-
-
-def git_env(**pinned: str) -> dict[str, str]:
-    """The environment of a git command: the process's without any ``GIT_*``, allowing no transport, then ``pinned``."""
-    inherited = {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")}
-    return {
-        **inherited,
-        "GIT_CONFIG_NOSYSTEM": "1",
-        "GIT_CONFIG_GLOBAL": os.devnull,
-        "GIT_ATTR_NOSYSTEM": "1",
-        "LC_ALL": "C",
-        **NO_LAZY_FETCH,
-        **NO_TRANSPORT,
-        **pinned,
-    }
 
 
 def leading_options(args: Sequence[str]) -> list[str]:
@@ -111,7 +84,7 @@ def blank_driver_programs(cwd: Path, env: Mapping[str, str], *prefix: str) -> li
     Raises:
         OSError: The config could not be read, or names a driver ``-c`` cannot address (its name holds ``=``).
     """
-    git = ["git", *NO_EXCLUDES_FILE, *NO_PROGRAMS, *prefix]
+    git = git_argv(*prefix)
     return git_safety.blank_driver_programs(git, cwd, dict(env), _CONFIG_TIMEOUT_S)
 
 
@@ -141,12 +114,8 @@ def pinned_git(cwd: Path, *args: str, timeout: float = _CONFIG_TIMEOUT_S) -> sub
 __all__ = [
     "AGENT_IDENTITY",
     "INIT",
-    "NO_EXCLUDES_FILE",
-    "NO_LAZY_FETCH",
     "SESSION_IDENTITY",
     "blank_driver_programs",
-    "git_argv",
-    "git_env",
     "leading_options",
     "pinned_git",
     "trusting",

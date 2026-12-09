@@ -94,11 +94,6 @@ it to `$USER_DATA_PATH/runtime`, which follows the shared mount). See
 
 ## Kubernetes layout
 
-```{seealso}
-To run the same workload under a batch scheduler instead of Kubernetes, see
-[Install for Slurm](../install/slurm.md).
-```
-
 Hyperloom does not ship its own Helm chart. Recommended layout for
 self-hosters:
 
@@ -339,7 +334,7 @@ task recorded under a nonempty owner scope. It confirms one task at a time,
 after you have verified that task's whole process tree and any remote workers
 have stopped.
 
-To rebuild only the `session_breakdown` (and push it to Langfuse) for a run
+To rebuild only the `session_breakdown` and the artifact package for a run
 that exited abnormally — without re-running the optimization loop — use the
 dedicated subcommand instead of `--resume-from`:
 
@@ -347,9 +342,9 @@ dedicated subcommand instead of `--resume-from`:
   python3 -m hyperloom recover --session-dir "$SESSION_DIR" [--force]
 ```
 
-`--force` re-runs even when the session already looks complete. To replay
-`reports/trace/llm_calls.jsonl` as Langfuse generations (only when the live
-emitter never ran), use `hyperloom session backfill --session-dir "$SESSION_DIR"`.
+`recover` reads only the local session directory. `--force` re-runs even when
+the session already looks complete (`close_sequence_done` in `state.json` and a
+`session_breakdown.json` on disk).
 `--resume-from` = keep optimizing; `recover` = rebuild the breakdown artifact,
 or, with `--confirm-scope-gone` / `--confirm-stopped`, record a cleanup
 confirmation that lets a refused resume proceed.

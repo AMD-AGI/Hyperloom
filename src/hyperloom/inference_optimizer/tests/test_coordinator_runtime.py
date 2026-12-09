@@ -40,7 +40,6 @@ from hyperloom.orchestrator.bus.resource_lock import (
     SqliteLeaseBackend,
 )
 from hyperloom.orchestrator.loop.dispatcher import DispatcherCollaborator
-from hyperloom.inference_optimizer.session.session_paths import target_baseline_json
 from hyperloom.orchestrator.bus.storage.connection import SqliteConnection
 from ._dispatch_helpers import pump_until_settled
 from .conftest import call_emit_intent, make_coordinator
@@ -612,11 +611,9 @@ async def _loop_failure_observations(c: Coordinator) -> list[str]:
 
 
 @pytest.mark.asyncio
-async def test_a_failed_backend_call_is_on_the_trajectory_and_not_in_the_agents_inbox(session_dir, monkeypatch):
-    """The loop's own failure is not news for the agent whose call failed: nothing is written to its inbox, the
-    turn is asked again because it never settled, and the error text is on the call's trajectory row."""
-    from hyperloom.inference_optimizer.trace import trajectory_trace as tt
-
+async def test_a_failed_backend_call_is_not_in_the_agents_inbox(session_dir, monkeypatch):
+    """The loop's own failure is not news for the agent whose call failed: nothing is written to its inbox, and the
+    turn is asked again because it never settled."""
     monkeypatch.setattr("hyperloom.orchestrator.loop.coordinator._BACKEND_RETRY_BASE_SEC", 0)
     failing = _AlwaysFailingBackend("orchestration")
     c = Coordinator(session_dir, backends={"orchestration": failing})
@@ -628,13 +625,6 @@ async def test_a_failed_backend_call_is_on_the_trajectory_and_not_in_the_agents_
         assert c._backend_error_streak == 6
         assert await _loop_failure_observations(c) == []
         assert not await c.bus.has_actionable_inbox("orchestration", after_seq=0)
-        calls = [
-            row
-            for row in tt.load_events(session_dir)
-            if row["event_type"] == tt.EVENT_LLM_CALL and row["status"] == tt.STATUS_FAILED
-        ]
-        assert [row["attributes"]["error_type"] for row in calls] == ["BackendError"] * 6
-        assert calls[0]["attributes"]["error_message"] == "simulated orchestration subprocess crash #1"
     finally:
         await c.stop()
 
@@ -2178,21 +2168,6 @@ async def test_handle_unpromotable_baseline_records_fingerprint(session_dir):
 
 
 # Coordinator silent-tick early-closing.
-def _write_marker_target_baseline(session_dir: Path) -> None:
-    path = target_baseline_json(session_dir)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(
-            {
-                "status": "no_target",
-                "reason": "no_target_gpu_configured",
-                "row_count": 0,
-            }
-        ),
-        encoding="utf-8",
-    )
-
-
 @pytest.mark.asyncio
 async def test_idle_run_reaches_max_ticks_without_closing(session_dir):
     """An idle run keeps ticking until max_ticks rather than self-closing on silence."""
@@ -2384,7 +2359,6 @@ async def _async_return(value: Any) -> Any:
 @pytest.mark.asyncio
 async def test_report_success_does_not_stop_run(session_dir):
     """A successful mid-run ``report`` task no longer sets ``stop_reason``; the run continues."""
-    _write_marker_target_baseline(session_dir)
     c = Coordinator(session_dir, backends=_silent_backends())
     c.sub.register_executor("report", report_executor)
     c.shared_state.baseline_tput = 100.0
@@ -2407,7 +2381,6 @@ async def test_report_success_does_not_stop_run(session_dir):
 
 @pytest.mark.asyncio
 async def test_report_success_does_not_overwrite_prior_stop_reason(session_dir):
-    _write_marker_target_baseline(session_dir)
     c = Coordinator(session_dir, backends=_silent_backends())
     c.sub.register_executor("report", report_executor)
     c.shared_state.baseline_tput = 100.0
@@ -2482,7 +2455,6 @@ async def test_a_queued_task_whose_kind_has_no_executor_fails_on_dispatch(sessio
 @pytest.mark.asyncio
 async def test_target_reached_routes_through_cycle_end_then_close(session_dir):
     """A met objective goes to CYCLE_END first, then closes on the target."""
-    _write_marker_target_baseline(session_dir)
     c = make_coordinator(session_dir)
     c.dispatcher.poll_sec = 0.01
     c.sub.register_executor("report", report_executor)

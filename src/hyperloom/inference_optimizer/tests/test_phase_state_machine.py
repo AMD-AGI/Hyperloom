@@ -872,22 +872,6 @@ def test_explore_elapsed_accumulates_completed_and_live_segments():
     assert phase_state.phase_cumulative_seconds(s, phase=phase_state.PHASE_FRAMEWORK_AGENT, now_unix=310.0) == 150.0
 
 
-def test_langfuse_status_includes_explore_runtime_and_kb_hit():
-    s = SharedState()
-    s.start_ts = "2026-05-19T00:00:00+00:00"
-    s.phase = phase_state.PHASE_FRAMEWORK_AGENT
-    s.phase_started_unix = 100.0
-    s.phase_elapsed_totals = {phase_state.PHASE_FRAMEWORK_AGENT: 120.0}
-    s.warm_start_context = {"status": "hit"}
-
-    summary = s._langfuse_status_summary()
-
-    assert summary["kb_hit"] == "hit"
-    assert summary["explore_elapsed_s"] >= 120
-    assert "explore_ratio" in summary
-    assert "session_elapsed_s" in summary
-
-
 def test_policy_gate_admits_a_baseline_delegate():
     intent = Intent(type=IntentType.DELEGATE, payload={"action_name": "baseline"})
     PolicyGate().validate_intent("orchestration", intent)  # no exception
