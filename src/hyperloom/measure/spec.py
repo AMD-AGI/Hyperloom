@@ -709,7 +709,7 @@ def _load_yaml(text: str) -> Any:
         import yaml
     except ModuleNotFoundError as exc:
         raise DocumentError(
-            "the spec fingerprint needs PyYAML: install hyperloom[runtime] or hyperloom[runner]"
+            "the spec fingerprint needs PyYAML: install hyperloom-inference_optimizer[forge] or [runner]"
         ) from exc
     try:
         value = yaml.safe_load(text)

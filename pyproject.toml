@@ -16,7 +16,7 @@ license = "MIT"
 license-files = ["LICENSE"]
 # Intentionally empty: the bare wheel carries no third-party runtime deps, so a
 # ``pip install --target`` workspace stays clean. Runtime deps come from the
-# ``runtime`` extra, installed by the packaged install.sh.
+# ``llm`` and ``forge`` extras, installed by the packaged install.sh.
 dependencies = []
 
 [project.urls]
@@ -42,11 +42,6 @@ llm = [
 deepseek = [
     "deepseek-harness-sdk>=0.2.2rc2",
 ]
-# Full runtime dependency set installed by the packaged install.sh.
-runtime = [
-    "PyYAML>=6.0",
-    "hyperloom-inference_optimizer[llm,forge]",
-]
 # Built-in kernel-opt agent (``kernelforge``). ``torch`` is deliberately absent:
 # the ROCm build is supplied by the container image and a bare specifier would
 # resolve to the CUDA wheel from PyPI.
@@ -54,8 +49,7 @@ runtime = [
 # ``llm`` is a hard requirement, not a convenience: forge's agent backends
 # lazy-import ``claude_agent_sdk`` and ``openai_codex`` at the first agent turn,
 # so a ``[forge]``-only install imports cleanly and then fails minutes into a
-# campaign. It only looked self-contained because ``runtime`` happens to pull
-# ``[llm,forge]`` together.
+# campaign.
 forge = [
     "click>=8.0",
     "PyYAML>=6.0",
@@ -113,7 +107,7 @@ runner = [
     "tenacity",
 ]
 test = [
-    "hyperloom-inference_optimizer[runtime]",
+    "hyperloom-inference_optimizer[llm,forge]",
     "hyperloom-inference_optimizer[hosted]",
     "hyperloom-inference_optimizer[ci]",
     "pytest>=8.0",

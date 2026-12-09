@@ -851,9 +851,12 @@ the untested-proposal queue holds specialist proposals only.
 
 ### Recommended: the `ast` and `claude` extras are removed
 
+### Recommended: the `ast`, `claude` and `runtime` extras are removed
+
 Nothing imported what they installed (`libcst`, `patch-ng`; `claude-agent-sdk`, which `[llm]` carries). Drop them from
 `pip install` lines; pip only warns about an extra the package does not provide. `[forge]` no longer installs
-`anthropic`, and `[test]` no longer installs `libcst`, `patch-ng`, `respx` or `requests`.
+`anthropic`, and `[test]` no longer installs `libcst`, `patch-ng`, `respx` or `requests`. Replace `[runtime]` with
+`[llm,forge]`, what `install.sh` installs; `[forge]` carries the PyYAML `[runtime]` added.
 
 ### Optional: the quick-start image build context is removed
 
