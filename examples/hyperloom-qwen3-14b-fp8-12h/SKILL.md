@@ -243,8 +243,8 @@ and the stop reason. Never print API keys, tokens, or custom header values.
 ATOM is an AMD out-of-tree serving engine that Hyperloom launches as
 `python3 -m atom.entrypoints.openai_server`. The subsections below replace the
 generic execution shell, run mode, setup, runtime install and launch command for
-`FRAMEWORK=atom`; everything else above applies unchanged. ATOM is single-node
-(IR-8 in the optimizer skill). The KERNEL_AGENT phase runs GEAK, the same backend
+`FRAMEWORK=atom`; everything else above applies unchanged. See IR-8 in the
+optimizer skill. The KERNEL_AGENT phase runs GEAK, the same backend
 every other framework gets when the operator names none; preserve an explicit
 `KERNEL_OPT_BACKEND_ORDER` from the caller or `.env` rather than clearing it. For
 the per-kernel KernelForge backend use the

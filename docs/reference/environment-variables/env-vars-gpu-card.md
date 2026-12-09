@@ -8,8 +8,7 @@ myst:
 
 A session reads its GPUs once per process start, fresh launch and resume
 alike: the cards of this host the first set visible-device mask names (all of
-them without one), or, for `--nodes >= 2`, the cards of a remote node through
-the cluster hand-off. It asks, in turn, until one describes a card:
+them without one). It asks, in turn, until one describes a card:
 
 1. `amd-smi static --json`: every fact.
 2. `rocm-smi --showproductname --showmeminfo vram --json`: name, arch and

@@ -6,7 +6,6 @@
 #   - EXTRA_ATOM_ARGS includes --trust-remote-code because most production
 #     atom-served models ship their modeling code in the model dir
 #     (e.g. modeling_deepseek.py + configuration_deepseek.py).
-#   - Multi-node is unsupported; the CLI rejects --framework atom with --nodes>=2.
 
 benchmark:
   framework: atom

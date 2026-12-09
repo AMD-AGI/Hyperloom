@@ -35,7 +35,6 @@ Each group of variables has its own reference page:
 | [KERNEL lane behaviour](environment-variables/env-vars-kernel-lane.md) | Tick cadence, idle policy, and lane scheduling |
 | [Codex (OpenAI) agent sandbox](environment-variables/env-vars-codex-sandbox.md) | OpenAI Codex agent execution environment |
 | [Compute partitioning](environment-variables/env-vars-compute-partitioning.md) | Partition mode, hand-off variables, and sweep script |
-| [Multi-node / prefill-decode](environment-variables/env-vars-multinode-pd.md) | Multi-node topology and cluster hand-off variables |
 | [Quantization prelude](environment-variables/env-vars-quantization.md) | Quantization format and calibration settings |
 | [Enablement admission](environment-variables/env-vars-enablement.md) | Phase and feature enablement gates |
 | [Benchmark deadlines](environment-variables/env-vars-benchmark-deadlines.md) | Timeout and deadline controls for benchmark rounds |

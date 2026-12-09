@@ -109,8 +109,6 @@ def _validate_agentx_options(args: argparse.Namespace) -> None:
         raise ValueError(
             f"AgentX optimization supports {', '.join(supported[:-1])} or {supported[-1]}, not {framework}"
         )
-    if int(getattr(args, "nodes", 1)) != 1:
-        raise ValueError("AgentX optimization requires one node")
     if any(getattr(args, key, None) is not None and int(getattr(args, key)) <= 0 for key in ("tp", "ep", "conc")):
         raise ValueError("AgentX TP, EP and CONC must be positive")
     conflicting = [

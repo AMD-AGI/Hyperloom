@@ -3,96 +3,9 @@
 
 from __future__ import annotations
 
-import argparse
 from pathlib import Path
 
 import pytest
-
-from .test_common_utils import _restart_args
-
-
-def test_pd_restart_against_an_aggregated_state_fails_instead_of_reporting_success(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A restart that touches nothing must not report that it launched servers."""
-    import hyperloom.inference_optimizer.multi_node.commands.infera as inf
-
-    state = {
-        "backend": "infera",
-        "framework": "sglang",
-        "nodes": 2,
-        "pd_mode": "aggregated",
-        "worker_pod_ips": ["10.0.1.0", "10.0.1.1"],
-        "ssh_key_path": "/tmp/k",
-        "ssh_port": 2222,
-    }
-    fanout_calls: list[str] = []
-    monkeypatch.setattr(inf, "_infera_require_state", lambda: dict(state))
-    monkeypatch.setattr(inf._mn_cli, "_save_state", lambda _payload: None)
-    monkeypatch.setattr(
-        inf,
-        "_infera_fanout_launch",
-        lambda st, args, targets, **kw: fanout_calls.append(kw["label"]) or (0, [{"ok": True}]),
-    )
-
-    with pytest.raises(inf._mn_cli.ConfigurationError, match="no prefill or decode pods"):
-        inf._infera_restart_server(_restart_args(pd_mode="disaggregated"), inf._mn_cli.RoundForward())
-
-    assert fanout_calls == []
-
-
-@pytest.mark.parametrize(
-    ("state", "match"),
-    [
-        ({"backend": "rayjob"}, "backend is not 'infera'"),
-        ({"backend": "infera", "pd_mode": "aggregated"}, "no GPU pod IPs"),
-        ({"backend": "infera", "worker_pod_ips": ["10.0.1.0"]}, "no ssh_key_path"),
-    ],
-)
-def test_infera_state_errors_are_config_errors_not_transient(
-    monkeypatch: pytest.MonkeyPatch,
-    state: dict,
-    match: str,
-) -> None:
-    """Rerunning cannot supply an SSH key, so these must not read as retryable."""
-    import hyperloom.inference_optimizer.multi_node.commands.infera as inf
-
-    monkeypatch.setattr(inf._mn_cli, "_load_state", lambda: dict(state))
-
-    with pytest.raises(inf._mn_cli.ConfigurationError, match=match):
-        inf._infera_require_state()
-
-
-def test_missing_gpu_pods_names_the_mode_that_chose_the_list(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The message has to explain why IPs that ARE set look absent."""
-    import hyperloom.inference_optimizer.multi_node.commands.infera as inf
-
-    monkeypatch.setattr(
-        inf._mn_cli,
-        "_load_state",
-        lambda: {"backend": "infera", "pd_mode": "aggregated", "prefill_pod_ips": ["10.0.2.0"]},
-    )
-
-    with pytest.raises(inf._mn_cli.ConfigurationError) as excinfo:
-        inf._infera_require_state()
-
-    message = str(excinfo.value)
-    assert "pd_mode='aggregated'" in message
-    assert "HYPERLOOM_MN_EXT_WORKER_IPS" in message
-    assert "--pd-mode disaggregated" in message
-
-
-def test_resolve_pd_node_counts_infers_from_pod_lists() -> None:
-    """PD node counts fall back to discovered pod-list lengths when CLI is unset."""
-    import hyperloom.inference_optimizer.multi_node.commands.infera as inf
-
-    args = argparse.Namespace(pd_prefill_nodes=0, pd_decode_nodes=0)
-    state = {"prefill_pod_ips": ["10.0.1.1", "10.0.1.2"], "decode_pod_ips": ["10.0.2.1"]}
-    assert inf._resolve_pd_node_counts(args, state) == (2, 1)
-    assert inf._resolve_pd_node_counts(
-        argparse.Namespace(pd_prefill_nodes=3, pd_decode_nodes=0),
-        state,
-    ) == (3, 1)
 
 
 def test_server_lifecycle_remaining_resolution_branches(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

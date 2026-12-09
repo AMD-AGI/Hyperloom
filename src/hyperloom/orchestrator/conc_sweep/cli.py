@@ -75,7 +75,7 @@ def _publish_session_card(session_dir: Path) -> None:
     if archived:
         gpu_card.publish_session_card(GpuCard(**archived))
     else:
-        gpu_card.publish_session_card(read_session_card(SharedState.load_or_init(session_dir).nodes or 1))
+        gpu_card.publish_session_card(read_session_card())
 
 
 def _export_session_framework(session_dir: Path) -> None:

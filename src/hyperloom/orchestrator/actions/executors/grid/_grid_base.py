@@ -65,8 +65,6 @@ TS_SKIPPED_DEDUP = "SKIPPED_DEDUP"
 VARIANT_CONFIG_FILE = "config.yaml"
 #: The directory of a variant's slot that its discarded warmup round runs in.
 WARMUP_ROUND_DIR = "warmup_round"
-#: The directory of a variant's slot that its discarded multi-node client warmup pass runs in.
-MN_WARMUP_DIR = "mn_warmup"
 _SLOT_PREFIX = "variant_"
 
 
@@ -94,7 +92,7 @@ def grid_run_dirs(output_root: Path) -> list[Path]:
     """
     found: list[Path] = []
     for slot in _subdirectories(output_root, f"{_SLOT_PREFIX}*"):
-        for parent in (slot / WARMUP_ROUND_DIR, slot / MN_WARMUP_DIR, slot):
+        for parent in (slot / WARMUP_ROUND_DIR, slot):
             found.extend(_subdirectories(parent, f"{RUN_DIR_PREFIX}*"))
     return found
 

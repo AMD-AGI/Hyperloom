@@ -30,7 +30,6 @@ from .model_gate import _record_resumed_model_gate
 from .session_setup import (
     _SessionStart,
     _acquire_session_lock_or_exit,
-    _apply_atom_auto_tighten,
     _apply_default_budget,
     _apply_operator_supplied_paths,
     _persist_operator_supplied_paths,
@@ -159,14 +158,12 @@ def _reexport_session_identity(args: argparse.Namespace, state, session_dir: Pat
     )
     os.environ["FRAMEWORK"] = state.framework
     print(f"  re-exported FRAMEWORK : {state.framework}")
-    if state.framework == "atom":
-        _apply_atom_auto_tighten(args)
     if state.gpu_type:
         os.environ["GPU_TYPE"] = state.gpu_type
         print(f"  re-exported GPU_TYPE  : {state.gpu_type}")
     # Read again rather than restored: the facts are the machine's this leg runs on.
-    gpu_card.publish_session_card(read_session_card(int(args.nodes)))
-    check_geak_target(args, nodes=int(args.nodes))
+    gpu_card.publish_session_card(read_session_card())
+    check_geak_target(args)
 
 
 def _reexport_recorded_workload(state) -> None:

@@ -15,7 +15,7 @@ internal-only — do not set them by hand:
   tier inflates host time by design, so setting it by hand distorts any trace
   collected alongside it.
 
-Hyperloom also sets these for a process it starts (a KernelForge worker or rewrite driver, a multi-node host script,
+Hyperloom also sets these for a process it starts (a KernelForge worker or rewrite driver,
 the multi-branch remote sandbox's launch script, a repro case, the measurement runner and its server, a session's
 agents and tools, the InferaSim workload template, a Slurm job script), which reads them back:
 `FORGE_AITER_CACHE_{OWNER_PID,ROOT}`, `FORGE_{CAMPAIGN,SESSION}_OWNER`, `FORGE_FUSION_FRAMEWORK_ROOT`,

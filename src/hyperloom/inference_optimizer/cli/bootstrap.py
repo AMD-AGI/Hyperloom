@@ -38,7 +38,7 @@ from hyperloom.common.workload_defaults import (
 from ..session.paths import _SESSION_SKELETON
 from ..framework_paths import resolve_session_framework_root
 from ..session.base_launch import shared_state_fields
-from .base_launch import resolve_base_launch, server_session_query
+from .base_launch import resolve_base_launch
 from .executors import _build_specialist_executor, _register_executors
 from .model_gate import _load_model_arch, _load_model_config_tags
 from ..model_config_utils import summarize_model_config
@@ -245,7 +245,7 @@ def per_gpu_power_budget_resume_conflict(state: Any, requested: dict[str, float]
 
 
 def power_budget_unmeasurable_error(
-    *, total_w: float | None, per_gpu_w: dict[str, float] | None, nodes: int, framework: str | None
+    *, total_w: float | None, per_gpu_w: dict[str, float] | None, framework: str | None
 ) -> str:
     """Why a power budget could never be measured on this session, or ``""``; checked at launch and on resume.
 
@@ -254,11 +254,6 @@ def power_budget_unmeasurable_error(
     """
     if not (total_w and float(total_w) > 0) and not per_gpu_w:
         return ""
-    if nodes >= 2:
-        return (
-            "--max-power-w / --max-per-gpu-power-w cannot be measured on a multi-node session: the GPU power sampler "
-            "reads only this host's cards"
-        )
     from .. import framework_registry
 
     if framework_registry.is_scriptable(framework):
@@ -305,7 +300,6 @@ def per_gpu_power_budget_error(
 _MAX_LATENCY_MS = "max_latency_ms"
 _MAX_POWER_W = "max_power_w"
 _MAX_PER_GPU_POWER_W = "max_per_gpu_power_w"
-_NODES = "nodes"
 _GPU_POWER_CAP_W = "gpu_power_cap_w"
 _GPU_PERF_LEVEL = "gpu_perf_level"
 _GPU_SCLK_MAX_MHZ = "gpu_sclk_max_mhz"
@@ -340,14 +334,13 @@ def constraint_budget_resume_conflict(args: Any, state: Any) -> str:
         or power_budget_unmeasurable_error(
             total_w=getattr(state, "power_budget_w", 0.0),
             per_gpu_w=getattr(state, "power_budget_per_gpu_w", None),
-            nodes=max(int(getattr(args, _NODES, 1) or 1), int(getattr(state, _NODES, 1) or 1)),
             framework=state.framework,
         )
     )
 
 
 def _established_gpu_power_settings(
-    declared: Any, *, nodes: int, apply: bool, owner: str, allow_shared_npm_node: bool
+    declared: Any, *, apply: bool, owner: str, allow_shared_npm_node: bool
 ) -> tuple[dict[str, Any], str]:
     """Apply the declared settings when permitted, then check and record them; ``(record, error)``.
 
@@ -361,12 +354,12 @@ def _established_gpu_power_settings(
     applied: dict[str, Any] = {}
     try:
         if apply:
-            applied = gpu_power_apply.apply_for_session(declared, nodes=nodes, owner=owner)
+            applied = gpu_power_apply.apply_for_session(declared, owner=owner)
         else:
             gpu_power_apply.warn_about_orphaned_cards()
     except AmdSmiError as exc:
         return {}, f"cannot apply the declared GPU power settings: {exc}"
-    record, error = resolve_gpu_power_settings(declared, nodes=nodes, just_applied=bool(applied))
+    record, error = resolve_gpu_power_settings(declared, just_applied=bool(applied))
     if applied:
         record["applied"] = applied
     outside, shared = _shared_npm_node(record.get("node"))
@@ -411,7 +404,7 @@ def _per_gpu_launch_error(args: Any, available_gpus: set[int] | None) -> str:
     )
 
 
-def resolve_launch_gpu_power(args: Any, *, nodes: int, owner: str) -> dict[str, Any]:
+def resolve_launch_gpu_power(args: Any, *, owner: str) -> dict[str, Any]:
     """The launch's GPU power settings record; exits 2 before anything runs when the declared settings cannot be
     applied or a requested power budget cannot be measured or checked. Nothing is applied when a budget is refused."""
     from hyperloom_common.amd_smi import AmdSmiError
@@ -423,7 +416,6 @@ def resolve_launch_gpu_power(args: Any, *, nodes: int, owner: str) -> dict[str, 
     error = power_budget_unmeasurable_error(
         total_w=getattr(args, _MAX_POWER_W, None),
         per_gpu_w=getattr(args, _MAX_PER_GPU_POWER_W, None),
-        nodes=nodes,
         framework=_requested_framework(args),
     )
     if not error and getattr(args, _MAX_PER_GPU_POWER_W, None):
@@ -442,7 +434,6 @@ def resolve_launch_gpu_power(args: Any, *, nodes: int, owner: str) -> dict[str, 
                 npm=getattr(args, _NODE_POWER_MANAGEMENT, None) or "",
                 node_power_limit_w=getattr(args, _NODE_POWER_LIMIT_W, None),
             ),
-            nodes=nodes,
             apply=bool(getattr(args, "apply_gpu_power_settings", False)),
             owner=owner,
             allow_shared_npm_node=bool(getattr(args, _ALLOW_SHARED_NPM_NODE, False)),
@@ -472,7 +463,6 @@ def resume_gpu_power_settings(args: Any, state: Any) -> tuple[dict[str, Any], st
             npm=getattr(args, _NODE_POWER_MANAGEMENT, None) or declared.get("npm") or "",
             node_power_limit_w=getattr(args, _NODE_POWER_LIMIT_W, None) or declared.get("node_power_limit_w"),
         ),
-        nodes=max(int(getattr(args, _NODES, 1) or 1), int(getattr(state, _NODES, 1) or 1)),
         apply=apply,
         owner=str(getattr(state, "session_id", "") or ""),
         allow_shared_npm_node=bool(getattr(args, _ALLOW_SHARED_NPM_NODE, False)),
@@ -509,7 +499,6 @@ def _node_power_settings(declared: DeclaredPowerSettings) -> tuple[dict[str, Any
 def resolve_gpu_power_settings(
     declared_settings: DeclaredPowerSettings,
     *,
-    nodes: int,
     just_applied: bool = False,
 ) -> tuple[dict[str, Any], str]:
     """Read the cards' and the node's power settings and check the declared ones; ``(record, error)``.
@@ -525,14 +514,6 @@ def resolve_gpu_power_settings(
     from hyperloom.common.gpu_power_settings import read_gpu_power_settings, visible_gpu_indices
 
     declared = declared_settings.as_record()
-    if nodes >= 2:
-        if declared:
-            return {}, (
-                "--gpu-power-cap-w / --gpu-perf-level / --gpu-sclk-max-mhz / --node-power-management / "
-                "--node-power-limit-w cannot be checked on a multi-node session: they describe the benchmark nodes' "
-                "cards, which this process cannot read, and an unverifiable assertion is not a satisfied one"
-            )
-        return {}, ""
     # The node's settings need neither the cards' reading nor the mask, so only a card declaration refuses without them.
     cards_declared = any(declared_settings.card_row().values())
     try:
@@ -757,26 +738,13 @@ def _benchmark_mode() -> str:
 
 def resolve_session_base(session_dir: Path, args: argparse.Namespace, *, framework: str) -> BaseLaunch:
     """Resolve a fresh session's base launch at its CONC; it settles the TP and EP the manifest and the seeded state
-    record.
-
-    A PD session has no single-node base: it freezes its PD launch and returns the client base its rounds measure it
-    with.
-    """
-    from .multi_node import freeze_pd_session_launch, is_pd_session
-
-    benchmark_mode = _benchmark_mode()
-    concurrencies = (int(args.conc),)
-    if is_pd_session(args):
-        query, inferencex_commit = server_session_query(
-            args, framework=framework, benchmark_mode=benchmark_mode, concurrencies=concurrencies
-        )
-        return freeze_pd_session_launch(session_dir, args, query, inferencex_commit)
+    record."""
     return resolve_base_launch(
         args,
         session_dir,
         framework=framework,
-        benchmark_mode=benchmark_mode,
-        concurrencies=concurrencies,
+        benchmark_mode=_benchmark_mode(),
+        concurrencies=(int(args.conc),),
     )
 
 
@@ -834,7 +802,6 @@ def _seed_shared_state(
         framework_repo_path=resolve_session_framework_root(),
         xdit_model_name=os.environ.get("XDIT_MODEL_NAME", "").strip(),
         compute_partition=dict(settled.compute_partition),
-        nodes=max(1, int(getattr(args, _NODES, 1) or 1)),
         **_warm_replay_fields(args),
         max_minutes=int((args.max_hours or 0) * 60),
         research_lane_capacity=resolve_research_lane_capacity(args),

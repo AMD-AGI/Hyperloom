@@ -91,6 +91,19 @@ Nothing else is compared, so these are not refused:
 * A `state.json` another tree wrote beside such a database loads with the keys
   this release does not know dropped.
 
+### Required: multi-node optimization is removed
+
+A session runs on one node. These are unrecognized arguments or unknown
+commands, so drop them:
+
+* `--nodes`, `--mn-backend`, `--mn-image`, `--cpus-per-node` and `--mem-per-node`.
+* `--pd-mode` and the PD shape flags (`--pd-prefill-*`, `--pd-decode-*`,
+  `--pd-transfer-backend`, `--pd-ib-device`).
+* `hyperloom multi-node` and `python -m inference_suite multinode`.
+
+`HYPERLOOM_MN_*` variables are no longer read. Multi-node archives, including
+`variant_*/mn_warmup/` directories, are no longer read by report tools.
+
 ### Required: multi-branch specialists are dealt no session directions
 
 A multi-branch session no longer hands its branches a direction from a built-in
@@ -429,14 +442,12 @@ the default.
 | `HYPERLOOM_RSI_WRITE_ONLY` | off | only `1` turned it on | any on value turns it on |
 | `HYPERLOOM_WEIGHT_PREFETCH` | off | an unrecognised value meant off | an unrecognised value is refused |
 | `AITER_LOG_TUNED_CONFIG` (Forge GEMM-tune demand parse) | off | any value but blank and `0` meant on | any off value means off; an unrecognised one too |
-| `SGLANG_USE_AITER` (multi-node health budget) | off | only `1`, `true`, `True` meant on | any on value means on; anything else off |
-| `MULTI_NODE_RESTART_RESUME_RUNNING` | on | blank and any unrecognised value meant on | blank turns it off; an unrecognised value is refused |
 | `HYPERLOOM_VLLM_IMAGE_SOURCE` | off | only `1` turned it on | any on value turns it on; an unrecognised value is refused |
 | `HYPERLOOM_QUANT_STRICT_VALIDATION` | on | `off` and any unrecognised value meant on | `off` turns it off; an unrecognised value is refused |
 | `HYPERLOOM_EXPLORE_PROJECTION` | off | an unrecognised value meant off | an unrecognised value is refused |
 | `HYPERLOOM_INFERASIM_HARVEST` | on | blank and any unrecognised value meant on | blank turns it off; an unrecognised value is refused |
-| `HYPERLOOM_LANGFUSE_ENABLE`, `HYPERLOOM_TRACELENS_REPORT`, `HYPERLOOM_COLLECTIVE_ALLOW_INFERRED_SHAPES`, `HYPERLOOM_MN_PROFILE_WITH_STACK` | off | an unrecognised value meant off | an unrecognised value is refused |
-| `INFERENCE_OPTIMIZER_REQUIRE_KERNEL_ACCURACY`, `HYPERLOOM_GPU_POWER_SAMPLING`, `HYPERLOOM_SESSION_PACKAGE_LOOSE`, `HYPERLOOM_MN_RESTART_RECLAIM_RETRY`, `HYPERLOOM_MN_WORKER_WEDGE_FASTFAIL` | on | an unrecognised value meant on | an unrecognised value is refused |
+| `HYPERLOOM_LANGFUSE_ENABLE`, `HYPERLOOM_TRACELENS_REPORT` and `HYPERLOOM_COLLECTIVE_ALLOW_INFERRED_SHAPES` | off | an unrecognised value meant off | an unrecognised value is refused |
+| `INFERENCE_OPTIMIZER_REQUIRE_KERNEL_ACCURACY`, `HYPERLOOM_GPU_POWER_SAMPLING` and `HYPERLOOM_SESSION_PACKAGE_LOOSE` | on | an unrecognised value meant on | an unrecognised value is refused |
 
 A refused value raises an `EnvValueError` naming the variable (`FORGE_FUSION_SERVING_CHECK='y' is not a boolean;
 expected 1/true/yes/on or 0/false/no/off (or blank for off)`): at launch for `HYPERLOOM_SKIP_FRAMEWORK_CHECK`, else in
@@ -460,11 +471,8 @@ a blank number means the default. Check the launchers and environment files that
   `FORGE_PREPARE_{MAX_ATTEMPTS,MAX_WALL,ATTEMPT_CAP,MIN_RETRY}` and
   `FORGE_PREFLIGHT_{CORRECTNESS_TIMEOUT,BENCH_TIMEOUT,GRAPH_TIMEOUT,DIAG_CHARS}` (read when the Forge module loads, so
   a bad value stops the command at start).
-* `TP`, `EP`, `CONC`, `ISL`, `OSL`, `MAX_MODEL_LEN` and `RANDOM_RANGE_RATIO` wherever the launch shape, a fallback or a
-  multi-node round reads them (a negative pin is refused; `0` still means unset).
-* Multi-node: `INFERENCE_OPTIMIZER_NODES`, `INFERENCE_OPTIMIZER_GPUS_PER_NODE`, `HYPERLOOM_MN_EXT_SSH_PORT`,
-  `HYPERLOOM_MN_PD_{PREFILL,DECODE}_PROFILE_STEPS`, `HYPERLOOM_MN_PROFILE_{WARMUP_S,WINDOW_S,WARMUP_MAX_S}` and
-  `HYPERLOOM_MN_STOP_PROFILE_TIMEOUT_S`.
+* `TP`, `EP`, `CONC`, `ISL`, `OSL`, `MAX_MODEL_LEN` and `RANDOM_RANGE_RATIO` wherever the launch shape or a fallback
+  reads them (a negative pin is refused; `0` still means unset).
 * `HYPERLOOM_KERNEL_OPT_GATE_TOP_N`, `HYPERLOOM_INFERASIM_HARVEST_{GPUS,TIMEOUT_SEC}`,
   `HYPERLOOM_MEASUREMENT_MAX_AGE_DAYS`, `CU_NUM` (prewarm), `HYPERLOOM_EXPLORE_PROJECTION_TOP_K` (negative refused) and
   the two `HYPERLOOM_EXPLORE_PROJECTION_*MARGIN_PCT` (non-positive refused, no longer defaulted).
@@ -480,14 +488,10 @@ under the shared mount (`HL_EXTRA_MOUNTS` was never read). See [Slurm](../instal
 * `optimize --resume-from` runs the recorded `TP`/`EP`/`CONC`/`ISL`/`OSL`/`MAX_MODEL_LEN`/`PRECISION`: a `--tp`,
   `--conc`, ... or `--extra-env` pin naming another value exits 2 (it used to win; `--tp` then failed every round).
   Start a new session to change the workload.
-* `PD_MODE`, `PD_PREFILL_*`, `PD_DECODE_*`, `PD_TRANSFER_BACKEND` and `PD_IB_DEVICE` are not read (nor as
-  `restart-server` defaults): pass the `--pd-*` flags, which `optimize` records in the session's multi-node state. A
-  standalone `hyperloom-mn` subcommand on a PD hand-off takes the recorded mode, and the KB hardware key takes PD split
-  and TP/EP from that state first, so a session whose environment disagreed files new rows under another key.
 * An exported `RANDOM_RANGE_RATIO` or `PORT` no longer reaches the rendered rounds: pin it with `--extra-env`.
 * `PROFILE_OSL` is not read: pass `--profile-osl`. `TARGET_GPU_TYPE` is neither read nor exported: use `--gpu-type` or
   `GPU_TYPE`.
-* `hyperloom optimize` no longer exports `EP`, `MAX_MODEL_LEN` or, on a multi-node run, `BENCHMARK_BASE_URL`: a script
+* `hyperloom optimize` no longer exports `EP` or `MAX_MODEL_LEN`: a script
   it starts takes them from its point or its arguments.
 * `--framework-path` (and `--benchmark-scripts-dir`, `--xdit-model-name`) wins over a stale `FRAMEWORK_REPO_PATH`,
   `<FW>_REPO_PATH` or `<FW>_DIR`; a resume keeps the tree the session recorded (the tree it patched).
@@ -506,8 +510,6 @@ under the shared mount (`HL_EXTRA_MOUNTS` was never read). See [Slurm](../instal
   Triton and Inductor caches under an absolute `XDG_CACHE_HOME`: point them at caches only Hyperloom uses.
 * Forge fusion source backups and serving-smoke logs move from `$USER_DATA_PATH/forge_fusion` (or `/tmp/forge_fusion`)
   to `<forge project root>/forge_fusion` (`KERNELFORGE_PROJECT_ROOT`).
-* Multi-node server logs, and a failed restart's worker-log post-mortems (were `<session>/server_logs`), are in
-  `<session>/runtime/server_logs` on every backend; `HYPERLOOM_MN_SERVER_LOG_DIR` no longer moves them.
 * Forge's assembly and HIP compiles and a targeted vLLM build take the ROCm root from the first non-blank of
   `ROCM_HOME`, `CUDA_HOME`, `ROCM_PATH`, `HIP_PATH` (else `/opt/rocm`), as native recipes do; Forge read only
   `ROCM_PATH`, and the targeted build let a blank `ROCM_HOME` hide `ROCM_PATH`.
@@ -541,7 +543,6 @@ under the shared mount (`HL_EXTRA_MOUNTS` was never read). See [Slurm](../instal
 * A `CLAUDE_MODEL` / `CODEX_MODEL` or provider side set only in `.env` reaches orchestration and the specialists (they
   read only the shell's).
 * `AITER_ROOT_DIR` is only aiter's build/cache root; Forge finds the aiter source where `aiter` imports from.
-* RayJob applies `HYPERLOOM_MN_UNSET_FWD_ENV` and a round's forwarded `SGLANG_ROCM_FUSED_DECODE_MLA`.
 
 ### Required: one rule decides which variables are credentials, and what a child inherits
 
@@ -564,8 +565,6 @@ under the shared mount (`HL_EXTRA_MOUNTS` was never read). See [Slurm](../instal
 * A hosted runner no longer passes `LOCAL_RANK`, `LOCAL_WORLD_SIZE`, `NODE_RANK`, `GROUP_RANK`, `ROLE_RANK`, `SLURM_*`,
   `OMPI_*`, `PMIX_*`, `PMI_*` or `TORCHELASTIC_*` to its benchmark children; a confined sandbox drops the scheduler
   prefixes too.
-* A multi-node round's env overrides reach its pods only where a single-node variant may set them: Hyperloom's
-  credentials are dropped with a warning (refused on the SSH script path); names compare case-insensitively.
 * An enablement runtime override's `runtime_env` drops, with a warning, what a variant may not set (`NODE_OPTIONS`,
   `PYTHONHOME`, `PYTHONUSERBASE`, `PERL5OPT`, `GIT_SSH_COMMAND`, `CDPATH`, `IFS`, Hyperloom's credentials).
 
@@ -773,14 +772,6 @@ Nothing reads these; each setting keeps its unset default. Drop them from launch
   (use `--kernel-backend`), `FORGE_PROFILE_TIMEOUT_SEC` (use `--profile-timeout-sec`), `KERNEL_WORKSPACE` (use
   `--workspace`), `KERNELFORGE_DEFER_KNOWLEDGE_MAPS`, and `FORGE_{FINALIZE_RESERVE_SEC,SALVAGE_RESERVE,TUNE_TASK_TIMEOUT,FAULTED_BLOCKLIST,MOE_DEMAND_DISABLE,MOE_TRITON_MAX_CONFIGS,SCRIPT_PROBE_CACHE,SPLITK_TRIAL,MAX_SPLITK,LOCAL_KNOWLEDGE,MAX_FUSIONS,FUSION_VENDOR,HARNESS_ALIGN_ATTEMPTS}`,
   `HL_TUNABLEOP_*`.
-* Multi-node: `HYPERLOOM_MN_{WORKER_PORT,SERVER_LOG_PATH,RESUME_PROBE_TIMEOUT_S,POD_PYTHON,KILL_WAIT_S,GPU_SAMPLE_INTERVAL_S}`,
-  `HYPERLOOM_MN_PROFILE_TRACE_DIR` (a profile round's torch traces go to `<workspace>/profile-traces/`; a standalone
-  `restart-server` gives its servers no trace directory),
-  `INFERENCE_OPTIMIZER_MN_BENCH_WARMUP`, `RAY_NODES_DISCOVERY_TIMEOUT_SEC`, `SGLANG_HEALTH_PROBE_TIMEOUT_SEC`,
-  `RAYJOB_DIST_INIT_PORT` (`--dist-init-port` still overrides), and the readiness settings
-  `HYPERLOOM_MN_{HEALTH_WAIT_AITER_S,HEALTH_POLL_S,WORKER_WEDGE_GRACE_S,WORKER_CRASH_GRACE_S,MODELS_EMPTY_GRACE_S,COMPLETIONS_GRACE_S}`,
-  `HYPERLOOM_MN_COMPLETION_PROBE_{COUNT,TOKENS,MIN_TOKENS}` and
-  `HYPERLOOM_MN_PUBLISHED_{READY_S,READY_OK_STREAK,DNS_SKIP_AFTER}` (`HYPERLOOM_MN_HEALTH_WAIT_S` stays).
 * Knowledge base, hosted and provenance: `HYPERLOOM_KB_AUTO_PUSH`,
   `HYPERLOOM_PR_MONITOR_ENABLED` (always on), `HYPERLOOM_{GRAPH_MODE,SERVER_ARGS,GIT_SHA,IMAGE}`, `GRAPH_MODE`,
   `SERVER_ARGS`, `MODEL_REVISION`, `CONTAINER_IMAGE` (the breakdown `image` now comes from `HYPERLOOM_ACTIVE_IMAGE_REF`).
@@ -1226,7 +1217,6 @@ removed from `.env` and launchers: `INFERENCE_OPTIMIZER_RAY_EXEC`,
 `ray_cluster_infeasible` and `ray_actor_error` and the return codes -913 and
 -916 no longer occur, and `session_breakdown.json` no longer reports the
 conc-sweep arm strategy `serving_lease_held` or the `ensure_ray` install step.
-Multi-node runs (RayJob through the Ray Dashboard) are unchanged.
 
 ### Required: name the session package destination if you collect it from `/workspace`
 
@@ -1372,7 +1362,7 @@ concurrency, and a session whose base is a cookbook, the default table or a
 `--reference-script` is skipped as `no_sweep_points` unless
 `--conc-sweep-concs` names them. `--conc-sweep-concs` replaces the recipe's
 points. The sweep is now on by default for native AgentX sessions, and is
-skipped for multi-node sessions (`multi_node`) and the MLPerf AgentX backend
+skipped for the MLPerf AgentX backend
 (`mlperf_backend`). A session whose frozen InferenceX base predates
 per-concurrency launches is skipped as `no_source_launches`. A
 `conc_sweep_summary.json` of an earlier schema is set aside as
@@ -2895,7 +2885,7 @@ launchers, skills and scripts:
 | `... recover-session --session-dir S` | `hyperloom recover --session-dir S` |
 | `python -m hyperloom.inference_optimizer.setup ...` / `hyperloom --check-only` | `hyperloom setup ...` / `hyperloom setup --check-only` |
 | `quantization-agent ...` | `hyperloom quantize ...` |
-| `python -m hyperloom.inference_optimizer.multi_node SUB ...` | `hyperloom multi-node SUB ...` |
+| `python -m hyperloom.inference_optimizer.multi_node SUB ...` | removed; see *Upgrading from 1.2.1* above |
 | `python -m hyperloom.inference_optimizer.tools.dump_session_breakdown` | `hyperloom session breakdown` |
 | `python -m hyperloom.inference_optimizer.tools.dump_session_report` | removed; see *Upgrading from 1.2.0* above |
 | `python -m hyperloom.inference_optimizer.tools.backfill_langfuse` | `hyperloom session backfill` |
