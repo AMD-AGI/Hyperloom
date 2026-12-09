@@ -133,7 +133,7 @@ def test_dsr1_style_low_quality_chunk_emits_warning(tl_module, split_dir):
     assert result["busy_ratio"] < 0.01
     assert "prefilldecode" in result["non_empty_modes"]
     # Remediation must point at the roofline parameter the retry consumes.
-    assert "steady_state_mode" in result["remediation"]
+    assert "--steady-state-mode" in result["remediation"]
     assert "prefilldecode" in result["remediation"]
 
 
