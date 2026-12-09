@@ -145,7 +145,6 @@ class AgentRuntimeOptions:
     agent_reasoning_effort: str | None
     agent_sandbox_mode: str | None
     agent_fallback_provider: str | None
-    agent_precheck: bool | None
     agent_options: dict | None
 
 
@@ -159,7 +158,6 @@ def agent_runtime_overrides(options: AgentRuntimeOptions) -> dict:
         "agent_reasoning_effort": options.agent_reasoning_effort,
         "agent_sandbox_mode": options.agent_sandbox_mode,
         "agent_fallback_provider": options.agent_fallback_provider,
-        "agent_precheck": options.agent_precheck,
         "agent_options": options.agent_options,
     }
     return {key: value for key, value in values.items() if value is not None}

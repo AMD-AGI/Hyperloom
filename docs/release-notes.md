@@ -146,6 +146,11 @@ it.
   `INFERENCE_OPTIMIZER_STRICT_STOP_REASON` is removed: an unknown stop reason is recorded as `unknown` with a warning.
   `manifest.json` drops `graph_mode` and provenance `model_revision`, both always empty. See
   [Upgrade](reference/upgrade.md) for the full list.
+- **KernelForge options nothing passed are removed.** **Breaking:** `kernelforge forge-loop --agent-precheck` /
+  `--no-agent-precheck` and `kernelforge gemm-tune run --kb-current-lib` fail with `No such option`. The provider
+  preflight runs where it ran by default; `tuning_artifact_manifest.json` drops the always-empty
+  `provenance.tuner_lib_version` and its `invalidation.keys` entry, and the aiter a tuning run used stays in
+  `aiter_preflight.json`. See [Upgrade](reference/upgrade.md).
 - **One knowledge-store configuration.** Hyperloom reads the store through KernelForge's `KnowledgeConfig`
   (`hyperloom.orchestrator.knowledge.config` is gone); a remote store without `KB_STORE_URL` / `KB_STORE_TOKEN` gets the
   same refusal, naming `GBRAIN_*`, everywhere. See [Upgrade](reference/upgrade.md).

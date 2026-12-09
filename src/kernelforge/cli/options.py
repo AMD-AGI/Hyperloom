@@ -149,11 +149,6 @@ _agent_runtime_options = option_group(
         "cannot run, and 'none' refuses to start a session that has no profile to resume on any other member",
     ),
     click.option(
-        "--agent-precheck/--no-agent-precheck",
-        default=None,
-        help="Enable provider preflight and capability probe",
-    ),
-    click.option(
         "--agent-options-json",
         "agent_options",
         default=None,

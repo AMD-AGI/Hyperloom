@@ -655,6 +655,19 @@ later one is kept), and `hyperloom.measure.hosted.HostedMeasurementBackend.start
 no longer checks that `HostedConfig.archive`, a required field, is not `None`.
 Give each template its own name, and an archive.
 
+### Required: removed `kernelforge` options
+
+These options are rejected with `No such option`:
+
+* `kernelforge forge-loop --agent-precheck` and `--no-agent-precheck`: drop them. The sessions that read them run
+  the provider preflight, as they did by default, and no option skips it.
+* `kernelforge gemm-tune run --kb-current-lib`: drop it. Nothing has passed it since Hyperloom's GEMM lane stopped
+  forwarding `FORGE_GEMM_TUNE_KB_CURRENT_LIB`, and it only filled `provenance.tuner_lib_version` in
+  `tuning_artifact_manifest.json` (see
+  [always-empty record fields are removed](#recommended-always-empty-record-fields-are-removed)). The aiter a run
+  tuned against is recorded as `aiter_commit` in its `aiter_preflight.json`: `AITER_COMMIT`, else the installed
+  aiter version.
+
 ### Recommended: a `p50_interactivity` session also guards decode speed
 
 A multi-branch or single-lineage AgentX session graded on P50 interactivity now
@@ -788,7 +801,9 @@ line instead).
 
 Nothing set them; stop reading `graph_mode` in `manifest.json` and `model_revision` in its provenance record;
 `config.disable_cuda_graph` and `config.env_disable_cuda_graph` in `diagnostics/roofline_cuda_graph_capture_*.json`;
-and the roofline breakdown event's `disable_cuda_graph` and `profile.graph_capture_disabled`. `run_log` in
+the roofline breakdown event's `disable_cuda_graph` and `profile.graph_capture_disabled`; and
+`provenance.tuner_lib_version` in `kernelforge gemm-tune run`'s `tuning_artifact_manifest.json`, which
+`invalidation.keys` no longer lists. `run_log` in
 `hyperloom optimize`'s `HYPERLOOM_LAUNCH` line is always empty (`INFERENCE_OPTIMIZER_RUN_LOG` is not read).
 
 ### Required: a conc sweep with no gaining commit sweeps the root alone

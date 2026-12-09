@@ -65,7 +65,6 @@ def build_artifact_manifest(
     results: list,
     *,
     shape_manifest_path: str | Path | None = None,
-    tuner_lib_version: str = "",
 ) -> dict[str, Any]:
     """Assemble the TuningArtifactManifest dict from a TuneReport + results; provenance is the report's run context."""
     source_block, manifest = _source_manifest_block(shape_manifest_path)
@@ -102,7 +101,6 @@ def build_artifact_manifest(
             "precision": report.precision or None,
             "quant_type": report.quant_type or None,
             "tp": report.tp,
-            "tuner_lib_version": tuner_lib_version or None,
         },
         "recommended_env": dict(getattr(report, "recommended_env", {}) or {}),
         "source_manifest": source_block,
@@ -115,7 +113,6 @@ def build_artifact_manifest(
                 "provenance.precision",
                 "provenance.quant_type",
                 "provenance.tp",
-                "provenance.tuner_lib_version",
                 "source_manifest.manifest_hash",
             ],
         },

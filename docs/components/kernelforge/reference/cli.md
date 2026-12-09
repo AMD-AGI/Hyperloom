@@ -154,7 +154,6 @@ and passing one alongside `--resume` is refused rather than silently ignored.
 | `--agent-reasoning-effort <v>` | provider default | Provider reasoning effort value. |
 | `--agent-sandbox-mode <v>` | provider default | Provider sandbox mode. |
 | `--agent-fallback-provider <name>` | provider default | Fallback provider name, or `none`. Under model relay it is the member a session prefers when the primary cannot run, and `none` refuses to start a session that has no profile to resume on any other member. |
-| `--agent-precheck` / `--no-agent-precheck` | on | Provider preflight and capability probe. |
 | `--agent-options-json <json>` | none | Provider extension options as a JSON object. |
 | `--permission-mode <v>` | provider default | Provider permission mode, where the provider supports one. |
 
@@ -372,7 +371,6 @@ Search and execution:
 | `--mp <n>` | `0` | GPUs to tune on in parallel. `0` is every GPU the process can see: `--gpu-ids`, else the cards its device masks leave it (`HIP_VISIBLE_DEVICES`, else `CUDA_VISIBLE_DEVICES`, counted inside `ROCR_VISIBLE_DEVICES`; a blank mask leaves none), else what torch counts. |
 | `--gpu-ids <a,b>` | all | Comma-separated GPU IDs to use. |
 | `--skip-gpu-check` | off | Skip the `rocm-smi` preflight check. |
-| `--kb-current-lib <v>` | `''` | Current backend `lib_version`, recorded as artifact provenance. |
 | `--verbose` / `-v` | off | Verbose logging. |
 
 ### gemm-tune plan

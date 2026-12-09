@@ -738,7 +738,6 @@ def test_shared_model_option_is_provider_neutral() -> None:
             agent_reasoning_effort=None,
             agent_sandbox_mode=None,
             agent_fallback_provider=None,
-            agent_precheck=None,
             agent_options=None,
         )
     )

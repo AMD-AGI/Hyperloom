@@ -641,7 +641,6 @@ class TuneRequest:
     choice: TunerChoice
     sources: ShapeSources
     gpus: GpuSelection
-    kb_current_lib: str
     verbose: bool
 
     def tune_context(
@@ -762,7 +761,6 @@ def run_tuning(request: TuneRequest) -> TuneReport:
             results,
             output_path,
             shape_manifest_path=sources.shapes_manifest or None,
-            tuner_lib_version=request.kb_current_lib,
         )
     return report
 
