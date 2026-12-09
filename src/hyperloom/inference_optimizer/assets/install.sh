@@ -82,6 +82,9 @@ scrub_stale_workspace_env_for_setup_dotenv() {
 # The loader is no-clobber: explicit shell exports always win.
 scrub_stale_workspace_env_for_setup_dotenv
 load_dotenv_no_clobber
+# Every variable .env lends is set here, so preflight_load_dotenv's later load finds them set; their names are logged
+# below the options, once log() is defined.
+_dotenv_loaded_keys="${DOTENV_LOADED_KEYS:-}"
 # Capture whether USER_DATA_PATH was provided BEFORE applying the default so we
 # can warn loudly on the silent fallback. ${VAR:+1} is empty when VAR is unset
 # or empty, which is exactly the case the :- default below would absorb.
@@ -213,6 +216,18 @@ done
 log() { echo "[inference-optimizer] $*"; }
 warn() { echo "[inference-optimizer WARN] $*" >&2; }
 die() { echo "[inference-optimizer ERROR] $*" >&2; exit 1; }
+
+# Name the variables the .env load above set, never their values, as preflight's _load_dotenv_fallback lists them:
+# sorted under LC_ALL=C. Each is a valid variable name (load_dotenv_no_clobber refuses any other), so splitting on
+# spaces is safe.
+if [ -n "$_dotenv_loaded_keys" ]; then
+  # shellcheck disable=SC2086 # one name per word, split intended
+  mapfile -t _dotenv_loaded_names < <(printf '%s\n' $_dotenv_loaded_keys | LC_ALL=C sort)
+  printf -v _dotenv_loaded_list '%s, ' "${_dotenv_loaded_names[@]}"
+  log "loaded ${#_dotenv_loaded_names[@]} missing var(s) from $REPO_ROOT/.env (env wins): ${_dotenv_loaded_list%, }"
+  unset _dotenv_loaded_names _dotenv_loaded_list
+fi
+unset _dotenv_loaded_keys
 
 run() {
   log "$*"
@@ -492,15 +507,11 @@ acquire_install_lock() {
 # Strict mode by design: --check-only / --dry-run is the only path that
 # downgrades the die to a warn (introspection mode, no install runs).
 preflight_load_dotenv() {
-  local elsewhere names
+  local elsewhere
+  # The top-level load already set every variable .env lends and logged their names. This one sets again only a
+  # variable left empty (an empty value in .env, which the shell loader treats as a gap), so it logs nothing: a line
+  # naming that alone would read as all .env lent.
   load_dotenv_no_clobber
-  if [ "${DOTENV_LOADED_COUNT:-0}" -gt 0 ]; then
-    # The names it set, never their values, sorted as preflight's _load_dotenv_fallback lists them; each is a valid
-    # variable name (load_dotenv_no_clobber refuses any other), so splitting on spaces is safe.
-    # shellcheck disable=SC2086 # one name per word, split intended
-    names="$(printf '%s\n' ${DOTENV_LOADED_KEYS:-} | LC_ALL=C sort | paste -sd, - | sed 's/,/, /g')"
-    log "loaded ${DOTENV_LOADED_COUNT} missing var(s) from $REPO_ROOT/.env (env wins): ${names}"
-  fi
   # A checkout another account can write keeps no credentials in .env: write_env_file put them in this container's
   # kernel-agent env file alone, so a re-install here takes them from there, as preflight does.
   elsewhere="$(runtime_env_dotenv_credentials_elsewhere "$REPO_ROOT/.env")"

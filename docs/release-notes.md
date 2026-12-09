@@ -430,11 +430,13 @@ it.
   once, and a shared runner cache publishes a new staging directory beside the
   old one.
 - **Preflight names the variables it loads from `.env`, and its kernel-agent
-  env errors say how to fix them outside a container checkout.** The `.env`
-  and kernel-agent env loaders, and `install.sh`'s own `.env` loader, list the
-  names of the variables they set (never their values) after the count, so a
-  `.env` that sets `HF_TOKEN`,
-  `ANTHROPIC_BASE_URL` or a proxy shows it in the log. A missing, unresolvable
+  env errors say how to fix them outside a container checkout.** Preflight's
+  `.env` and kernel-agent env loaders list the names of the variables they set
+  (never their values) after the count, so a `.env` that sets `HF_TOKEN`,
+  `ANTHROPIC_BASE_URL` or a proxy shows it in the log. `install.sh` now logs
+  the same line once, for the `.env` load at its start that sets them, where
+  it logged a count only when its credentials preflight found a variable still
+  empty. A missing, unresolvable
   or unusable kernel-agent env file now names the `install.sh` shipped beside
   the installed package instead of a `src/` path only a checkout has, where the
   file is looked for (`$KERNEL_AGENT_ENV`, else the per-runtime-dir file under
