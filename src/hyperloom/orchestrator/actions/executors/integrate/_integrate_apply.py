@@ -23,11 +23,11 @@ from ..patching._apply_feedback import ApplyFeedback, PresenceCheck, build_apply
 from ..framework_change._enablement_config import _established_enablement_config, _merge_established_server_args
 from .._integrate_attempt import IntegrateAttempt
 from ._integrate_refusals import (
+    UNDECLARED_SETTING_ADVISORY,
     UNSWITCHED_BRIDGE_ADVISORY,
-    UNTUNABLE_VALUE_ADVISORY,
     _preflight_missing_targets,
+    _undeclared_setting_refusal,
     _unswitched_bridge_refusal,
-    _untunable_value_refusal,
 )
 from ._integrate_results import (
     _Deliverable,
@@ -222,25 +222,25 @@ def _refuse_unswitched_bridge(
     )
 
 
-def _refuse_untunable_value(
+def _refuse_undeclared_setting(
     attempt: IntegrateAttempt, params: dict[str, Any], deliverable: _Deliverable
 ) -> dict[str, Any] | None:
-    """The refusal of a patch that fixes a tuning value it does not declare; None when the round may go on."""
-    untunable = _untunable_value_refusal(
+    """The refusal of a patch that adds a numeric env setting it does not declare; None when the round may go on."""
+    undeclared = _undeclared_setting_refusal(
         params, patch_paths=deliverable.patch_paths, tunable_settings=deliverable.tunable_settings
     )
-    if not untunable:
+    if not undeclared:
         return None
-    reason = f"patch fixes tuning value(s) explore cannot change: {untunable}"
+    reason = f"patch adds numeric env setting(s) it does not declare: {undeclared}"
     # As for an unswitched bridge: the re-author reads the refusal from retry_feedback.
     refusal = ApplyFeedback(
         patch=str(deliverable.patch_paths[0]),
-        channel="tuning_value_hardcoded",
-        stderr=f"Refused before benching: {reason}.\n{UNTUNABLE_VALUE_ADVISORY}",
+        channel="tunable_setting_undeclared",
+        stderr=f"Refused before benching: {reason}.\n{UNDECLARED_SETTING_ADVISORY}",
     )
     return _apply_failed(
         attempt,
-        "tuning_value_hardcoded",
+        "tunable_setting_undeclared",
         reason,
         **_reauthor_fields(params, deliverable.patch_paths, feedback=(refusal,)),
     )
@@ -284,7 +284,7 @@ class ApplyStageMixin:
                     "non-placeholder rows for the target GPU architecture and CU count"
                 ),
             )
-        lever_refusal = _refuse_unswitched_bridge(attempt, params, deliverable) or _refuse_untunable_value(
+        lever_refusal = _refuse_unswitched_bridge(attempt, params, deliverable) or _refuse_undeclared_setting(
             attempt, params, deliverable
         )
         if lever_refusal is not None:

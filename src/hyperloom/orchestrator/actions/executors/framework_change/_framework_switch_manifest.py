@@ -475,17 +475,6 @@ SETTING_SOURCE = "setting"
 # Values explore tries per setting; each one is a benchmark run.
 MAX_SETTING_VALUES = 6
 
-_NUMBER = r"-?\d[\d_]*(?:\.\d*)?(?:[eE][-+]?\d+)?"
-# A module-level ``NAME = 1024`` / ``NAME: int = 1024`` / ``NAME = (16, 32)`` on an added line.
-_NUMERIC_CONSTANT = re.compile(
-    rf"^(_?[A-Z][A-Z0-9_]*)\s*(?::\s*[\w\[\], .]+)?=\s*(?:{_NUMBER}|\(\s*{_NUMBER}(?:\s*,\s*{_NUMBER})*\s*,?\s*\))"
-    r"\s*(?:#.*)?$"
-)
-# Name words that mark a constant as a performance choice rather than a fact such as ``LOG2E``.
-_TUNING_WORD = re.compile(
-    r"(?:^|_)(?:MIN|MAX|THRESHOLD|THRESH|LIMIT|CUTOFF|TILE|BLOCK|BLOCKS|CHUNK|SPLIT|SPLITS|HEADS|WARPS|STAGES"
-    r"|TOKENS|BATCH|BUCKET|SIZE)(?:_|$)"
-)
 # A numeric env setting the patch defines: SGLang ``NAME = EnvInt(...)``, or a read with a numeric default other
 # than the ``"0"`` / ``"1"`` of an on/off gate.
 _NUMERIC_SETTING = (
@@ -502,7 +491,9 @@ def parse_settings(raw: Any, *, reserved: set[str]) -> list[dict[str, Any]]:
             continue
         name = str(entry.get("setting") or entry.get("switch") or "").strip().upper()
         values = list(dict.fromkeys(_clean_list(entry.get("values"))))[:MAX_SETTING_VALUES]
-        unusable = not (values and valid_env_key(name)) or is_secret_shaped_env_name(name)
+        # As for a switch: a credential-shaped name is usable only with values no credential can be.
+        credential = is_credential_env_name(name) and not all(_LITERAL_VALUE.fullmatch(value) for value in values)
+        unusable = not (values and valid_env_key(name)) or credential
         if unusable or name in accepted or name in reserved or name in BLOCKED_EXTERNAL_ENV_NAMES:
             log.warning("integrate_patch: dropped tunable setting %r (values %s)", name, values)
             continue
@@ -537,26 +528,32 @@ def _added_source_lines(patch_paths: list[Path]) -> Iterator[str]:
                 yield line[1:]
 
 
-def untunable_values(patch_paths: list[Path], *, declared: set[str]) -> list[str]:
-    """Tuning values the patches fix that explore cannot change: threshold constants and undeclared settings."""
+def undeclared_settings(patch_paths: list[Path], *, declared: set[str]) -> list[str]:
+    """The numeric env settings the patches add that are not in ``declared``.
+
+    Only an env read is taken for a setting. A constant is not: its name cannot tell a tuning value from a fact
+    such as a wavefront size, so the prompt rule alone asks the author to expose it.
+    """
     found: set[str] = set()
     for line in _added_source_lines(patch_paths):
-        constant = _NUMERIC_CONSTANT.match(line)
-        if constant and _TUNING_WORD.search(constant.group(1).lstrip("_")):
-            found.add(constant.group(1))
         for pattern in _NUMERIC_SETTING:
             found.update(name for name in pattern.findall(line) if name not in declared)
     return sorted(found)
 
 
 def setting_variants(levers: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """One explore variant per value of each setting among ``levers``, with the switches it depends on turned on."""
+    """One explore variant per unmeasured value of each setting among ``levers``, with the switches it depends on on.
+
+    A value with a gain on its row already has its verdict, so a round cut short resumes with the rest.
+    """
     switches = [entry for entry in levers if not entry.get("values")]
     variants: list[dict[str, Any]] = []
     for entry in (entry for entry in levers if entry.get("values")):
         gates = set().union(*(transitive_closure(dep, switches, _DEPENDS_ON) for dep in entry.get("depends_on") or []))
         envs = switch_env(switches, only=gates)
         for value in entry["values"]:
+            if value in (entry.get("value_gains") or {}):
+                continue
             note = f"tunable setting {entry['switch']}={value}"
             variants.append(
                 {
@@ -572,17 +569,6 @@ def setting_variants(levers: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return variants
 
 
-def best_per_setting(attributions: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """One attribution per setting, its best-gaining value; switch attributions pass through unchanged."""
-    best: dict[str, dict[str, Any]] = {}
-    for row in attributions:
-        if row["source"] == SETTING_SOURCE and row["gain_pct"] > best.get(row["switch"], {}).get(
-            "gain_pct", float("-inf")
-        ):
-            best[row["switch"]] = row
-    return [row for row in attributions if row["source"] != SETTING_SOURCE] + list(best.values())
-
-
 __all__ = [
     "DEFAULT_SWITCH_VALUE",
     "KNOWN_CATEGORIES",
@@ -592,7 +578,6 @@ __all__ = [
     "SETTINGS_KEY",
     "SETTING_SOURCE",
     "additive_variants",
-    "best_per_setting",
     "leave_one_out_variants",
     "parse_manifest",
     "parse_settings",
@@ -603,5 +588,5 @@ __all__ = [
     "transitive_closure",
     "unarmed_env_reads",
     "unattributed_arms",
-    "untunable_values",
+    "undeclared_settings",
 ]

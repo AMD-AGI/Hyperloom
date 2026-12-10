@@ -79,6 +79,7 @@ class ExplorePromotionMixin:
             self.shared_state.record_framework_lever_attribution(
                 str(attribution.get("switch") or ""),
                 gain_pct=attribution.get("gain_pct"),
+                value=str(attribution.get("value") or ""),
             )
 
     def _warn_on_stale_revalidation(self, task: "Task") -> bool:

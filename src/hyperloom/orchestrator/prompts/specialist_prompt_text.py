@@ -73,9 +73,9 @@ PATCH_FIELD_LINES: tuple[str, ...] = (
     "  count — must be a setting, not a literal. Read it from a new environment variable whose unset default is the",
     "  value you chose, and list it as ``{setting, values, depends_on, target, evidence}`` with up to six alternative",
     "  ``values`` (``depends_on``: the switches that must be on for it to matter). Your pick was right for the shapes",
-    "  you measured; explore benches each value on the target workload. Integration refuses a patch that hardcodes",
-    "  one, or defines a numeric setting it does not list. Keep TOKEN, KEY, SECRET, PASSWORD and CREDENTIAL out of",
-    "  the name (``_MIN_SEQS``, not ``_MIN_TOKENS``): a credential-shaped name is dropped and never set.",
+    "  you measured; explore benches each value on the target workload. A fact of the hardware or the format, such",
+    "  as a wavefront size, stays a constant. Integration refuses a patch that adds a numeric environment setting",
+    "  it does not list.",
 )
 
 

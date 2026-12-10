@@ -40,7 +40,7 @@ from ..framework_change._framework_switch_manifest import (
     MAX_SETTING_VALUES,
     SETTINGS_KEY,
     reserved_env,
-    untunable_values,
+    undeclared_settings,
 )
 from ..patching._patch_sources import _done_field
 
@@ -142,28 +142,26 @@ def _unswitched_bridge_refusal(
     return f"it bridges {gap}" if gap.startswith(STATIC_RECON_GAP_PREFIX) else ""
 
 
-UNTUNABLE_VALUE_ADVISORY = (
-    f"Read each tuning value from a new environment variable whose unset default is the value you chose, and list "
-    f"it in {SETTINGS_KEY} as {{setting, values, depends_on, target, evidence}} with up to {MAX_SETTING_VALUES} "
-    f"alternative values for explore to try; depends_on names the switches that must be on for it to matter. Keep "
-    f"TOKEN, KEY, SECRET, PASSWORD and CREDENTIAL out of the name (say _MIN_SEQS, not _MIN_TOKENS): a "
-    f"credential-shaped name is never set."
+UNDECLARED_SETTING_ADVISORY = (
+    f"List each numeric environment setting the patch adds in {SETTINGS_KEY} as {{setting, values, depends_on, "
+    f"target, evidence}} with up to {MAX_SETTING_VALUES} alternative values for explore to try; depends_on names "
+    f"the switches that must be on for it to matter."
 )
 
 
-def _untunable_value_refusal(
+def _undeclared_setting_refusal(
     params: Mapping[str, Any], *, patch_paths: list[Path], tunable_settings: list[dict[str, Any]]
 ) -> str:
-    """The tuning values the patches fix where explore cannot change them; empty when there are none.
+    """The numeric env settings the patches add without declaring them; empty when there are none.
 
-    A threshold or tile size the author picked was measured on one workload; as a setting explore sweeps it on the
-    measured one. Env the benchmark already sets cannot be declared, and an enablement round is judged on
-    runnability alone, so neither is refused here.
+    The value the author picked for one was measured on one workload; declared, explore sweeps it on the measured
+    one. Env the benchmark already sets cannot be declared, and an enablement round is judged on runnability alone,
+    so neither is refused here.
     """
     if params.get("enablement"):
         return ""
     declared = {entry["switch"] for entry in tunable_settings} | reserved_env(params)
-    return ", ".join(untunable_values(patch_paths, declared=declared))
+    return ", ".join(undeclared_settings(patch_paths, declared=declared))
 
 
 _FIX_ACCURACY_UNAVAILABLE = "accuracy result unavailable"
