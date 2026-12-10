@@ -318,6 +318,14 @@ class TestBaselineFailsClosedAtTheBoundary:
         assert state.set_stop_reason("baseline_over_latency_budget") == "baseline_over_latency_budget"
         assert state.stop_reason == "baseline_over_latency_budget"
 
+    def test_its_explanation_names_the_field_a_workload_writes(self):
+        """A round reads ``mean_e2el_ms`` from the workload's result and files it as ``e2el_mean_ms``; an operator
+        told to write the second writes a field no round reads."""
+        from hyperloom.orchestrator.measurement.baseline_budget import BASELINE_BUDGET_STOP_EXPLANATIONS
+
+        explanation = BASELINE_BUDGET_STOP_EXPLANATIONS["baseline_over_latency_budget"]
+        assert "make the workload's entrypoint write mean_e2el_ms;" in explanation
+
 
 class TestCliValidation:
     """The switch on a fail-closed gate must not itself fail open."""

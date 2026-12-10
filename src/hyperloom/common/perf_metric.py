@@ -494,7 +494,7 @@ BASELINE_OVER_LATENCY_BUDGET_EXPLANATION = (
     "ceiling or without a measured latency, and the reference the run is measured against already fails it — no "
     "candidate built on it could have been promoted, so continuing would have spent the whole time budget "
     "refusing every winner in turn. If the baseline reported no latency, make the workload's entrypoint write "
-    "e2el_mean_ms; otherwise either the ceiling is lower than this workload's floor on this hardware, or the "
+    "mean_e2el_ms; otherwise either the ceiling is lower than this workload's floor on this hardware, or the "
     "baseline configuration itself is the thing to fix. Relaunch with a ceiling the baseline can meet, or "
     "without one, to see what the search finds."
 )
