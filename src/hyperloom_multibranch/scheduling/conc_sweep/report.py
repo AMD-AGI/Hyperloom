@@ -18,7 +18,6 @@ from typing import TYPE_CHECKING, Any
 
 from hyperloom_common import io as _common_io
 from hyperloom_common.gpu_card import session_card
-from hyperloom.inference_optimizer.breakdown import patch_breakdown_conc_sweep
 from hyperloom.roofline.roofline_ceiling import (
     ComputeTarget,
     DecodeShape,
@@ -27,7 +26,8 @@ from hyperloom.roofline.roofline_ceiling import (
     select_peak_and_bound,
 )
 from hyperloom.roofline.roofline_model_meta import load_model_meta
-from hyperloom.inference_optimizer.session.session_paths import CONC_SWEEP_SUMMARY_FILENAME, reports_dir
+from hyperloom.inference_optimizer.session.session_paths import reports_dir
+from hyperloom_multibranch.blackboard.knowledge.breakdown import FILENAME as BREAKDOWN_FILENAME, carry_conc_sweep
 
 from .plot import ConcCurveOptions, render_conc_sweep_curve
 from .points import SCHEMA_VERSION, point_launches
@@ -35,10 +35,11 @@ from .points import SCHEMA_VERSION, point_launches
 if TYPE_CHECKING:
     from hyperloom.rounds.grid.grid_runner import VariantResult
     from hyperloom.orchestrator.state.shared_state import SharedState
+    from inference_suite.contracts import BaseLaunch
 
 log = logging.getLogger(__name__)
 
-SUMMARY_FILE = CONC_SWEEP_SUMMARY_FILENAME
+SUMMARY_FILE = "conc_sweep_summary.json"
 RAW_FILE = "conc_sweep_raw.csv"
 CURVE_FILE = "conc_sweep_curve.png"
 FINAL_FILE = "final.json"
@@ -47,18 +48,10 @@ _ENCODING = "utf-8"
 SETTLED = frozenset({"succeeded", "partial", "skipped"})
 
 
-def run_facts(session: Path) -> dict[str, Any]:
-    """The report header's provenance: the cards, image and recipe of the base the session at ``session`` froze (none
-    where it froze none or its base fails its checks, which a skip reports), where its points' launches come from, and
-    the host and process writing the report, with when -- a report still ``in_progress`` whose
-    process is gone was cut short."""
-    from hyperloom.launch import session_base
-
-    try:
-        frozen = session_base.frozen_base(session)
-    except session_base.BaseLaunchMismatch:
-        frozen = None
-    base = None if frozen is None else frozen.launch
+def run_facts(base: BaseLaunch | None) -> dict[str, Any]:
+    """The report header's provenance: the cards, image and recipe of the session's frozen ``base`` (``None`` where it
+    froze none or its base fails its checks), where its points' launches come from, and the host and process writing
+    the report, with when -- a report still ``in_progress`` whose process is gone was cut short."""
     source = None if base is None else base.source
     recipe = None
     if source is not None:
@@ -274,26 +267,25 @@ def read_summary(reports: Path) -> dict[str, Any] | None:
     return json.loads(path.read_text(encoding=_ENCODING)) if path.is_file() else None
 
 
-def write_report(payload: dict[str, Any], reports: Path, *, breakdown: Path) -> None:
-    """Atomically write the summary JSON and the raw CSV into ``reports``, and carry the summary in ``breakdown``.
-
-    ``breakdown`` is the session's ``session_breakdown.json``: CLOSE wrote it before the sweep began, and it is the
-    document a session's results are ingested from.
-    """
+def write_report(payload: dict[str, Any], reports: Path) -> None:
+    """Atomically write the summary JSON and the raw CSV into ``reports``, and carry the summary in the session
+    breakdown there: CLOSE wrote it before the sweep began, and it is the document a session's results are ingested
+    from."""
     reports.mkdir(parents=True, exist_ok=True)
     _common_io.atomic_write_text(reports / SUMMARY_FILE, json.dumps(payload, indent=2, ensure_ascii=False, default=str))
     _write_csv(reports / RAW_FILE, [*payload["baseline"]["points"], *payload["optimized"]["points"]])
-    _carry_in_breakdown(payload, breakdown)
+    _carry_in_breakdown(payload, reports)
 
 
-def _carry_in_breakdown(payload: dict[str, Any], breakdown: Path) -> None:
-    """Copy the report into ``breakdown``, best effort: a breakdown that is missing or cannot be read or replaced costs
-    the copy, not the sweep, as it costs the breakdown's other post-write patches only their own section."""
+def _carry_in_breakdown(payload: dict[str, Any], reports: Path) -> None:
+    """Copy the report into the breakdown in ``reports``, best effort: a breakdown that is missing or cannot be read or
+    replaced costs the copy, not the sweep."""
+    breakdown = reports / BREAKDOWN_FILENAME
     if not breakdown.is_file():
         log.warning("conc_sweep: no breakdown at %s; the report stays in %s only", breakdown, SUMMARY_FILE)
         return
     try:
-        patch_breakdown_conc_sweep(breakdown, payload)
+        carry_conc_sweep(reports, payload)
     except (OSError, ValueError):
         log.warning(
             "conc_sweep: could not carry the report in %s; it stays in %s only", breakdown, SUMMARY_FILE, exc_info=True

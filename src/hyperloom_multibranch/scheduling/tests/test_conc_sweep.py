@@ -23,7 +23,7 @@ from hyperloom.launch import session_base
 from hyperloom_multibranch import cli
 from hyperloom_multibranch.blackboard.codec import encode
 from hyperloom_multibranch.contracts.toolbox import TestWithdrawn
-from hyperloom_multibranch.scheduling.conc_sweep.points import SweepPoints
+from hyperloom_multibranch.scheduling.conc_sweep.points import LAUNCHES_SESSION, SweepPoints
 from hyperloom_multibranch.scheduling import final
 from hyperloom_multibranch.scheduling.final import CandidateCheck, FinalCandidate, FinalChoice
 from hyperloom_multibranch.scheduling.layout import SessionLayout
@@ -239,6 +239,55 @@ def test_a_skipped_sweep_is_carried_in_the_session_breakdown(tmp_path: Path):
     final.write_skipped(layout, WORKLOAD, final.NO_OPTIMIZATION)
 
     assert json.loads(breakdown.read_text())["conc_sweep_summary"]["skip_reason"] == final.NO_OPTIMIZATION
+
+
+@pytest.mark.parametrize("content", ["{truncated", "[]"], ids=["unparseable", "not_an_object"])
+def test_a_breakdown_the_sweep_cannot_carry_its_report_in_does_not_stop_the_sweep(
+    tmp_path: Path, inferencex_base: None, content: str
+):
+    layout = _layout(tmp_path)
+    breakdown = layout.reports / "session_breakdown.json"
+    breakdown.write_text(content)
+
+    payload = asyncio.run(_sweep(layout, _settings(), _Tests()).run(_never()))
+
+    assert payload["status"] == "succeeded" and _summary(layout)["status"] == "succeeded"
+    assert breakdown.read_text() == content
+
+
+def test_a_breakdown_that_cannot_be_replaced_does_not_stop_the_sweep(
+    tmp_path: Path, inferencex_base: None, monkeypatch: pytest.MonkeyPatch
+):
+    from hyperloom_multibranch.blackboard.knowledge import breakdown as breakdown_module
+
+    layout = _layout(tmp_path)
+    breakdown = layout.reports / "session_breakdown.json"
+    breakdown.write_text(json.dumps({"schema_version": "multibranch-2"}))
+
+    def refuse(path: Path, _document: object) -> None:
+        raise PermissionError(13, "Permission denied", str(path))
+
+    monkeypatch.setattr(breakdown_module, "atomic_write_json", refuse)
+
+    payload = asyncio.run(_sweep(layout, _settings(), _Tests()).run(_never()))
+
+    assert payload["status"] == "succeeded" and _summary(layout)["status"] == "succeeded"
+    assert json.loads(breakdown.read_text()) == {"schema_version": "multibranch-2"}
+
+
+def test_a_session_without_a_breakdown_still_gets_its_report(
+    tmp_path: Path, inferencex_base: None, caplog: pytest.LogCaptureFixture
+):
+    layout = _layout(tmp_path)
+    logger = "hyperloom_multibranch.scheduling.conc_sweep.report"
+
+    with caplog.at_level(logging.WARNING, logger=logger):
+        asyncio.run(_sweep(layout, _settings(), _Tests()).run(_never()))
+
+    assert _summary(layout)["status"] == "succeeded"
+    assert not (layout.reports / "session_breakdown.json").exists()
+    missing = [record for record in caplog.records if record.name == logger]
+    assert missing and all("no breakdown at" in r.getMessage() and r.exc_info is None for r in missing)
 
 
 def test_an_agentx_point_is_a_test_of_its_own(tmp_path: Path, inferencex_base: None):
@@ -486,6 +535,20 @@ def test_a_frozen_base_that_no_longer_loads_refuses_the_sweep(tmp_path: Path, mo
 
     with pytest.raises(final.FrozenBaseUnusable, match="digest differs"):
         final.sweep_plan(_layout(tmp_path), _settings())
+
+
+def test_a_report_header_names_no_base_where_the_frozen_base_fails_its_checks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    def mismatch(_toolbox: Path) -> None:
+        raise session_base.BaseLaunchMismatch("digest differs")
+
+    monkeypatch.setattr(session_base, "frozen_base", mismatch)
+
+    header = final._header(_layout(tmp_path), WORKLOAD)
+
+    assert header["gpu_count"] == WORKLOAD.tp, "the workload's, not a base's cards"
+    assert (header["base_image"], header["recipe"], header["point_launches"]) == (None, None, LAUNCHES_SESSION)
 
 
 BASELINE_ONLY_ARM = {"commit": None, "points": [], "skip_reason": final.NO_OPTIMIZATION}
