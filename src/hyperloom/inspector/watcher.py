@@ -31,6 +31,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from hyperloom_common.amd_smi import AmdSmiError
+
 from hyperloom.inference_optimizer.session.optimization_journal import journal_path
 from hyperloom.inference_optimizer.session.session_paths import (
     conversations_path,
@@ -50,7 +52,6 @@ from hyperloom.inspector.collectors import (
     ENDED_STATES,
     ChangedFiles,
     CoordinatorDb,
-    GpuMetricsError,
     JsonlTail,
     container_memory,
     coordinator_db,
@@ -78,6 +79,26 @@ _METRIC_SAMPLES = 4000
 _METRIC_EVERY_SEC = 5.0
 _INDEX_EVERY_SEC = 10.0
 _ACTIVE_SEC = 600.0
+
+
+@dataclass(frozen=True)
+class _ResourceSample:
+    """One reading of this machine's memory and GPUs; *gpu_problem* says why there are no GPU readings when
+    ``amd-smi`` is there and gave none."""
+
+    t: float
+    memory: dict
+    gpus: list[dict]
+    gpu_problem: str | None
+
+
+def _read_resources() -> _ResourceSample:
+    t, memory = time.time(), container_memory()
+    try:
+        return _ResourceSample(t, memory, gpu_metrics(), None)
+    except AmdSmiError as exc:
+        warn_once("inspector: GPU metrics unavailable: %s", exc)
+        return _ResourceSample(t, memory, [], str(exc))
 
 
 def item_time(rec: dict) -> float | None:
@@ -258,8 +279,6 @@ class Watcher:
         with self.lock:
             changed = self._poll_files()
             changed |= self._poll_db()
-            if self.sample_metrics:
-                changed |= self._sample_metrics()
             now = time.monotonic()
             if not self._last_index or (changed and now - self._last_index > _INDEX_EVERY_SEC):
                 self.artifact_index = artifacts_mod.index(self.session_dir, self.task_nodes())
@@ -267,6 +286,15 @@ class Watcher:
             self._update_range()
             if changed:
                 self.version += 1
+            # Asked after the poll, which reads the pod history that says where the optimizer runs.
+            due = self.sample_metrics and self._sample_due()
+        if not due:
+            return
+        # amd-smi can take seconds, so it runs without the lock that page requests take.
+        sample = _read_resources()
+        with self.lock:
+            self._record_sample(sample)
+            self.version += 1
 
     def _poll_files(self) -> bool:
         changed = False
@@ -319,33 +347,23 @@ class Watcher:
             self.results = {task_id: r for task_id, r in found if r is not None}
         return changed or self.db.error != error
 
-    def _sample_metrics(self) -> bool:
-        """Memory and GPU use of this machine, every few seconds; none while the optimizer is known to run on another
-        host, whose resources they would not be."""
+    def _sample_due(self) -> bool:
+        """Whether to sample this machine's memory and GPU use now: every few seconds, and never while the optimizer is
+        known to run on another host, whose resources they would not be."""
         now = time.time()
         if now - self._last_sample < _METRIC_EVERY_SEC:
             return False
         self._last_sample = now
-        if self.optimizer_status().get("host"):
-            return False
-        sample = {"memory": container_memory(), "gpus": self._gpu_sample()}
+        return not self.optimizer_status().get("host")
+
+    def _record_sample(self, sample: _ResourceSample) -> None:
+        self.gpu_problem = sample.gpu_problem
+        row = {"memory": sample.memory, "gpus": sample.gpus}
         stream = self.streams[_METRICS_STREAM]
-        stream.add(sample, now)
+        stream.add(row, sample.t)
         stream.trim(_METRIC_SAMPLES)
         if self.history is not None:
-            self.history.append({"t": now, **sample})
-        return True
-
-    def _gpu_sample(self) -> list[dict]:
-        """The GPUs' readings; none, with the reason kept for a badge, when ``amd-smi`` is there and gave none."""
-        try:
-            gpus = gpu_metrics()
-        except GpuMetricsError as exc:
-            warn_once("inspector: GPU metrics unavailable: %s", exc)
-            self.gpu_problem = str(exc)
-            return []
-        self.gpu_problem = None
-        return gpus
+            self.history.append({"t": sample.t, **row})
 
     def _update_range(self) -> None:
         # Resource samples can come from the history file and outlive the run, so they don't set the range.

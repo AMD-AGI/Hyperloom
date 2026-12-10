@@ -291,12 +291,14 @@ def test_resource_history_backfills_and_records_outside_the_session(session_dir,
 
 
 def test_a_failing_amd_smi_is_logged_once_and_shown_as_a_badge(session_dir, monkeypatch, caplog):
+    from hyperloom_common.amd_smi import AmdSmiError
+
     from hyperloom.inspector import watcher as watcher_mod
 
     failure = "amd-smi exited 1: driver not loaded (test_a_failing_amd_smi)"
 
     def failing_gpu_metrics():
-        raise collectors.GpuMetricsError(failure)
+        raise AmdSmiError(failure)
 
     monkeypatch.setattr(watcher_mod, "container_memory", lambda: {"used_bytes": 2, "limit_bytes": 4})
     monkeypatch.setattr(watcher_mod, "gpu_metrics", failing_gpu_metrics)
@@ -313,6 +315,34 @@ def test_a_failing_amd_smi_is_logged_once_and_shown_as_a_badge(session_dir, monk
     w._last_sample = 0.0
     w.poll()
     assert not [b for b in w.snapshot()["badges"] if "GPU metrics" in b["text"]]
+
+
+def test_a_page_request_does_not_wait_for_amd_smi(session_dir, monkeypatch):
+    import threading
+
+    from hyperloom.inspector import watcher as watcher_mod
+
+    running, release = threading.Event(), threading.Event()
+
+    def slow_gpu_metrics():
+        running.set()
+        release.wait(10)
+        return []
+
+    monkeypatch.setattr(watcher_mod, "container_memory", dict)
+    monkeypatch.setattr(watcher_mod, "gpu_metrics", slow_gpu_metrics)
+    monkeypatch.setattr(watcher_mod.socket, "gethostname", lambda: "pod-a")  # the optimizer's host
+    w = Watcher(session_dir)
+    poller = threading.Thread(target=w.poll)
+    poller.start()
+    try:
+        assert running.wait(10)
+        assert w.lock.acquire(timeout=1), "the watcher lock is held while amd-smi runs"
+        w.lock.release()
+    finally:
+        release.set()
+        poller.join(10)
+    assert len(w.streams["metrics"].items) == 1
 
 
 def test_no_resources_are_sampled_while_the_optimizer_runs_on_another_host(session_dir, monkeypatch):
