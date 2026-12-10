@@ -82,6 +82,7 @@ from hyperloom.measure import points, stack_identity
 from hyperloom.measure.compile import ComponentLayout, PackageBase, UnsupportedComponentError
 from hyperloom.measure.pins import ActiveImage, PinnedImage
 from hyperloom.measure.points import PointError
+from hyperloom.measure.long_context.staging import cache_root
 from hyperloom.measure.runner.cache_build import CacheBuildError
 from hyperloom.measure.stack_identity import StackIdentity
 from hyperloom.orchestrator.state.base_launch import frozen_base
@@ -94,7 +95,7 @@ from hyperloom_multibranch.contracts.blackboard.records import BaselineRecord
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind
 from hyperloom_multibranch.blackboard.codec import encode
 from hyperloom_multibranch.blackboard.knowledge.reference_leads import INFERENCEX_REFERENCE
-from hyperloom_multibranch.blackboard.rsi.archive import ARCHIVE_ENV
+from hyperloom_multibranch.blackboard.rsi.archive import ARCHIVE_ENV, TreeArchive
 from hyperloom_multibranch.scheduling.budget import (
     MB_CLOSE_GRACE_CAP_SECONDS,
     MB_DEFAULT_MAX_HOURS,
@@ -155,6 +156,7 @@ from hyperloom_multibranch.scheduling.specialist_reach import ProbeResult
 from hyperloom_multibranch.tests.agent_rig import install_stand_in
 from hyperloom_multibranch.tests.base_records import MODEL_ID, base_record, write_record
 from hyperloom_multibranch.tests.staging_rig import verified_tool_cache
+from hyperloom_multibranch.toolbox.local_hosted import runner_cache_dir
 from inference_suite.contracts import BaseLaunch, Topology
 from inference_suite.recipe import sources
 
@@ -1083,9 +1085,9 @@ def test_a_benchmark_yaml_the_operator_names_exits_two(
 def ready_environment(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
     """No Experience KB, no KB Store, so a local Recipe KB outside the test's workspace, the launcher's image named, the
     InferenceX client staged in the application's tool cache, a model the price sheet lists, a writable RSI archive
-    outside the test's workspace, the framework's package installed in the image, the workloads' checkpoints under
-    ``HL_MODEL_BASE``, and eight MI355Xs on this machine, whose card the session publishes and leaves unpublished
-    afterwards."""
+    and runner cache outside the test's workspace, the framework's package installed in the image, the workloads'
+    checkpoints under ``HL_MODEL_BASE``, and eight MI355Xs on this machine, whose card the session publishes and
+    leaves unpublished afterwards."""
 
     monkeypatch.setattr(gpu_card, "read_cards", lambda: [MI355X_CARD] * 8)
     monkeypatch.setenv(SESSION_CARD_ENV, "")
@@ -1099,6 +1101,7 @@ def ready_environment(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.
     monkeypatch.setenv("KNOWLEDGE_LOCAL_ROOT", str(tmp_path_factory.mktemp("knowledge")))
     monkeypatch.setenv("CLAUDE_MODEL", DEFAULT_CLAUDE_MODEL)
     monkeypatch.setenv(ARCHIVE_ENV, str(tmp_path_factory.mktemp("rsi-archive")))
+    monkeypatch.setenv("HYPERLOOM_RUNNER_CACHE", str(tmp_path_factory.mktemp("runner-cache")))
     installed = PackageBase("vllm", tmp_path_factory.mktemp("site-packages") / "vllm", "vllm", "0.0.0")
     monkeypatch.setattr(compile_module, "locate_installed_package", lambda layout: installed)
     models = tmp_path_factory.mktemp("models")
@@ -1916,18 +1919,202 @@ def test_a_local_recipe_kb_that_cannot_be_made_fails_naming_the_variable_and_the
     assert not any(workspace.iterdir())
 
 
-@pytest.mark.usefixtures("ready_environment", "agent_cli")
-def test_an_unset_rsi_archive_is_refused_naming_the_variable_before_anything_is_created(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+@pytest.mark.usefixtures("ready_environment")
+def test_an_unset_rsi_archive_is_the_workspaces_own_which_the_session_reads_and_archives_in(
+    agent_cli: list[RunSettings], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+    archive = tmp_path / "rsi-archive"
+
+    for _ in range(2):  # the second command starts in the workspace where the first made the archive
+        monkeypatch.delenv(ARCHIVE_ENV)
+        with caplog.at_level(logging.INFO):
+            assert cli.main(["run", *WORKLOAD_ARGS]) == 0
+        named = TreeArchive.from_env()
+        assert named is not None and named.root == archive / "trees", "where every reader and CLOSE take it from"
+
+    assert len(agent_cli) == 2 and archive.is_dir()
+    assert caplog.text.count(f"the RSI archive is {archive}, this workspace's own") == 2
+
+
+#: The commands that run over a session that exists, each given its directory.
+LEGS = [["final-only"], ["run", "--resume"], ["conc-sweep"]]
+LEG_IDS = ["final-only", "run --resume", "conc-sweep"]
+
+
+@pytest.mark.parametrize("command", LEGS, ids=LEG_IDS)
+@pytest.mark.usefixtures("ready_environment", "agent_cli")
+def test_a_leg_over_a_session_takes_the_archive_the_session_recorded_where_none_is_named(
+    command: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    recorded, workspace = tmp_path / "first-workspace" / "rsi-archive", tmp_path / "workspace"
+    recorded.mkdir(parents=True)
+    monkeypatch.setenv("USER_DATA_PATH", str(workspace))
     monkeypatch.delenv(ARCHIVE_ENV)
+    layout = _ended_before_final(tmp_path / "elsewhere" / "session")
+    _manifest(layout, rsi_archive=str(recorded))
+    monkeypatch.setattr(cli, "conc_sweep", lambda *_, **__: 0)
+
+    with caplog.at_level(logging.INFO):
+        assert cli.main([*command, str(layout.root)]) == 0
+
+    assert os.environ[ARCHIVE_ENV] == str(recorded), "where the session archived, not the leg's own workspace"
+    assert not (workspace / "rsi-archive").exists()
+    assert f"the RSI archive is {recorded}, which the session recorded" in caplog.text
+
+
+@pytest.mark.parametrize("command", LEGS, ids=LEG_IDS)
+@pytest.mark.usefixtures("ready_environment", "agent_cli")
+def test_a_leg_over_a_session_that_recorded_no_archive_is_refused_where_none_is_named(
+    command: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    workspace = tmp_path / "workspace"
+    monkeypatch.setenv("USER_DATA_PATH", str(workspace))
+    monkeypatch.delenv(ARCHIVE_ENV)
+    layout = _ended_before_final(tmp_path / "elsewhere" / "session")
+    document = json.loads(layout.manifest.read_text(encoding="utf-8"))
+    del document["rsi_archive"]  # the manifest of a build that recorded none
+    _write(layout.manifest, document)
+    before = _tree(layout.root)
+
+    assert cli.main([*command, str(layout.root)]) == cli.EXIT_FAILED
+
+    captured = capsys.readouterr()
+    assert f"{ARCHIVE_ENV} is not set" in captured.err and captured.out == ""
+    assert ARCHIVE_ENV not in os.environ and not (workspace / "rsi-archive").exists(), "the workspace's is not taken"
+    assert _tree(layout.root) == before, "the session directory is as it was"
+
+
+@pytest.mark.parametrize(
+    ("named", "warned"),
+    [("other-archive", True), ("first-archive", False), ("other-archive/../first-archive", False)],
+    ids=["another", "same", "same by another path"],
+)
+@pytest.mark.usefixtures("ready_environment", "agent_cli")
+def test_a_leg_takes_the_archive_it_is_given_and_is_warned_when_the_session_recorded_another(
+    named: str, warned: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    recorded, given = tmp_path / "first-archive", tmp_path / named
+    recorded.mkdir()
+    (tmp_path / "other-archive").mkdir()
+    monkeypatch.setenv(ARCHIVE_ENV, str(given))
+    layout = _ended_before_final(tmp_path / "session")
+    _manifest(layout, rsi_archive=str(recorded))
+
+    with caplog.at_level(logging.WARNING):
+        assert cli.main(["final-only", str(layout.root)]) == 0
+
+    assert os.environ[ARCHIVE_ENV] == str(given)
+    assert (f"names the RSI archive {given}, not {recorded}, which the session recorded" in caplog.text) is warned
+
+
+@pytest.mark.parametrize("command", LEGS, ids=LEG_IDS)
+@pytest.mark.usefixtures("ready_environment", "agent_cli")
+def test_a_leg_over_a_session_whose_recorded_archive_is_gone_is_refused_and_makes_none_in_its_place(
+    command: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    gone, workspace = tmp_path / "gone-archive", tmp_path / "workspace"
+    monkeypatch.setenv("USER_DATA_PATH", str(workspace))
+    monkeypatch.delenv(ARCHIVE_ENV)
+    layout = _ended_before_final(tmp_path / "session")
+    _manifest(layout, rsi_archive=str(gone))
+    before = _tree(layout.root)
+
+    assert cli.main([*command, str(layout.root)]) == cli.EXIT_FAILED
+
+    captured = capsys.readouterr()
+    assert f"{ARCHIVE_ENV} {gone}: ENOENT" in captured.err and captured.out == ""
+    assert not gone.exists() and not (workspace / "rsi-archive").exists()
+    assert _tree(layout.root) == before, "the session directory is as it was"
+
+
+@pytest.mark.usefixtures("ready_environment", "agent_cli")
+def test_an_archive_and_a_runner_cache_the_dotenv_names_are_taken_and_not_the_workspaces_own(
+    operator_env: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    archive, cache, workspace = tmp_path / "shared-archive", tmp_path / "shared-cache", tmp_path / "workspace"
+    archive.mkdir()
+    monkeypatch.setenv("USER_DATA_PATH", str(workspace))
+    monkeypatch.delenv(ARCHIVE_ENV)
+    monkeypatch.delenv("HYPERLOOM_RUNNER_CACHE")
+    _private_file(operator_env / ".env", f"{ARCHIVE_ENV}={archive}\nHYPERLOOM_RUNNER_CACHE={cache}\n")
+
+    assert cli.main(["run", *WORKLOAD_ARGS]) == 0
+
+    assert (os.environ[ARCHIVE_ENV], os.environ["HYPERLOOM_RUNNER_CACHE"]) == (str(archive), str(cache))
+    assert cache.is_dir(), "a named runner cache is made when missing"
+    assert not (workspace / "rsi-archive").exists() and not (workspace / "runner-cache").exists()
+
+
+@pytest.mark.usefixtures("ready_environment")
+def test_an_unset_runner_cache_is_the_workspaces_own_which_the_runners_are_told(
+    agent_cli: list[RunSettings], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace = tmp_path / "workspace"  # not there yet, and neither directory named: a new workspace's first command
+    monkeypatch.setenv("USER_DATA_PATH", str(workspace))
+    monkeypatch.delenv("HYPERLOOM_RUNNER_CACHE")
+    monkeypatch.delenv(ARCHIVE_ENV)
+
+    assert cli.main(["run", *WORKLOAD_ARGS]) == 0
+
+    cache = workspace / "runner-cache"
+    assert len(agent_cli) == 1 and cache.is_dir() and (workspace / "rsi-archive").is_dir()
+    assert runner_cache_dir(os.environ) == cache_root(os.environ).resolve() == cache.resolve()
+
+
+@pytest.mark.usefixtures("ready_environment", "agent_cli")
+def test_a_runner_cache_that_cannot_be_made_fails_naming_the_variable_and_the_cause_before_anything_is_created(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    workspace, blocker = tmp_path / "workspace", tmp_path / "blocker"
+    blocker.write_text("")
+    monkeypatch.setenv("USER_DATA_PATH", str(workspace))
+    monkeypatch.setenv("HYPERLOOM_RUNNER_CACHE", str(blocker / "runner-cache"))
 
     assert cli.main(["run", *WORKLOAD_ARGS]) == cli.EXIT_FAILED
 
-    assert f"{ARCHIVE_ENV} is not set" in capsys.readouterr().err
-    assert ARCHIVE_ENV not in os.environ, "no archive is assumed on the deployment's behalf"
-    assert not any(tmp_path.iterdir())
+    captured = capsys.readouterr()
+    assert f"HYPERLOOM_RUNNER_CACHE {blocker / 'runner-cache'} cannot be made" in captured.err
+    assert "not a directory" in captured.err.lower() and captured.out == ""
+    assert not workspace.exists()
+
+
+@pytest.mark.usefixtures("ready_environment", "agent_cli")
+def test_a_runner_cache_this_account_cannot_write_is_refused_before_the_session_directory_is_created(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    if os.geteuid() == 0:
+        pytest.skip("root writes through a read-only mode")
+    named, workspace = tmp_path / "named-cache", tmp_path / "workspace"
+    named.mkdir()
+    named.chmod(0o555)
+    monkeypatch.setenv("USER_DATA_PATH", str(workspace))
+    monkeypatch.setenv("HYPERLOOM_RUNNER_CACHE", str(named))
+
+    try:
+        assert cli.main(["run", *WORKLOAD_ARGS]) == cli.EXIT_FAILED
+    finally:
+        named.chmod(0o755)
+
+    captured = capsys.readouterr()
+    assert f"HYPERLOOM_RUNNER_CACHE {named}: EACCES" in captured.err and "0555)" in captured.err
+    assert captured.out == "" and not workspace.exists()
+
+
+@pytest.mark.usefixtures("ready_environment")
+def test_a_runner_cache_named_below_the_home_directory_is_made_and_checked_where_the_session_reads_it(
+    agent_cli: list[RunSettings], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path / "workspace"))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("HYPERLOOM_RUNNER_CACHE", "~/cache")  # as a .env line gives it: no shell expanded it
+    monkeypatch.chdir(tmp_path)
+
+    assert cli.main(["run", *WORKLOAD_ARGS]) == 0
+
+    cache = tmp_path / "home" / "cache"
+    assert len(agent_cli) == 1 and cache.is_dir() and not (tmp_path / "~").exists()
+    assert runner_cache_dir(os.environ) == cache_root(os.environ) == cache
 
 
 @pytest.mark.usefixtures("ready_environment", "agent_cli")
@@ -1992,7 +2179,8 @@ def _killed_in_prelude(root: Path) -> SessionLayout:
 
 
 def _manifest(layout: SessionLayout, **fields: object) -> None:
-    """The manifest a run of :func:`_settings` wrote, with ``fields`` written over it to damage one of them."""
+    """The manifest a run of :func:`_settings` wrote, with ``fields`` written over it: to damage one of them, or to
+    record what a run that named an RSI archive would."""
 
     settings = _settings()
     document = encode(
@@ -4153,6 +4341,19 @@ def test_a_hosted_run_names_every_shared_directory_it_cannot_write_in_one_messag
     assert f"HYPERLOOM_RUNNER_CACHE {blocker / 'runner-cache'}: ENOTDIR" in line
     assert f"{ARCHIVE_ENV} {tmp_path / 'no-such-archive'}: ENOENT" in line
     assert not handed.sessions
+
+
+@pytest.mark.usefixtures("ready_environment")
+def test_a_hosted_run_handed_a_grant_takes_no_workspace_archive_and_is_refused_where_none_is_named(
+    handed: Started, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv(ARCHIVE_ENV)
+
+    assert cli.main(["run", *WORKLOAD_ARGS, "--measurement", "hosted"]) == cli.EXIT_FAILED
+
+    assert f"{ARCHIVE_ENV} is not set" in capsys.readouterr().err
+    assert ARCHIVE_ENV not in os.environ and not (tmp_path / "workspace" / "rsi-archive").exists()
+    assert not handed.sessions and not handed.stops
 
 
 @pytest.mark.usefixtures("ready_environment")

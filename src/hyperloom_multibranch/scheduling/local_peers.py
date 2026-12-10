@@ -28,7 +28,8 @@ runner the regression set uses and has the setup's critic review it. The runtime
 its own, briefed by the session's :class:`SessionBriefs`, whose warm-start leads the session binds once PRELUDE has read
 them and which reads the repository for a replay's branch head. :func:`load_peers` reads the measurement host, checks
 the workload's model is a directory here, that the image holds the framework package those worktrees branch off and
-resolves that CLI first, and refuses when any cannot be had, so the command line fails before it creates anything.
+resolves that CLI first, and refuses when any cannot be had, so the command line fails before it creates a session
+directory.
 
 On either backend a test of an AgentX workload may run for its trace window and the boot and warmup around it
 (:func:`attempt_timeout_sec`).
