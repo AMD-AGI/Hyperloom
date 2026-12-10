@@ -356,6 +356,36 @@ def _sweep(
     return booked, {"name": best, "gain_pct": faster[best], **variants[best]}
 
 
+def _keep(
+    report: dict[str, Any], records: dict[str, dict[str, Any] | None], tier: str, booked: dict[str, Any] | str
+) -> bool:
+    """Keep a tier's window record, or the reason it was not booked in the report; whether it was booked."""
+
+    if isinstance(booked, str):
+        report[f"{tier}_skipped"] = booked
+        return False
+    records[tier] = booked
+    return True
+
+
+def _window_tier(
+    options: argparse.Namespace,
+    windows: _Windows,
+    proxy: Layout,
+    search: Layout,
+    root: dict[str, Any],
+    arms: tuple[Arm, Arm],
+) -> dict[str, Any] | str:
+    """The root and the kept tree at the window proxy's scale, its loss checked."""
+
+    hours = window_hours(at_depth(root, proxy.num_layers / search.num_layers), len(arms), options.repeats, True)
+    plan = WindowPlan(
+        "t2", options.window_nodes, options.cluster, arms, options.account, max(1.0, math.ceil(2 * hours)),
+        repeats=options.repeats, loss_iters=options.window_loss_iters,
+    )  # fmt: skip
+    return windows.book(plan, windows.scaled(layout_args(proxy)), hours)
+
+
 def _target_window(
     options: argparse.Namespace,
     windows: _Windows,
@@ -495,42 +525,18 @@ def run_funnel(options: argparse.Namespace) -> dict[str, Any]:
     arms = (Arm("root", t1 / "root-tree"), Arm("kept", t1 / "workspace"))
     records: dict[str, dict[str, Any] | None] = {"t2": None, "sweep": None, "t3": None}
     if promoted["promote"]:
-        hours = window_hours(
-            at_depth(root, window.proxy.num_layers / search.proxy.num_layers), len(arms), options.repeats, True
-        )
-        plan = WindowPlan(
-            "t2", options.window_nodes, options.cluster, arms, options.account, max(1.0, math.ceil(2 * hours)),
-            repeats=options.repeats, loss_iters=options.window_loss_iters,
-        )  # fmt: skip
-        booked = windows.book(plan, windows.scaled(layout_args(window.proxy)), hours)
-        if isinstance(booked, str):
-            report["t2_skipped"] = booked
-        else:
-            records["t2"] = booked
+        booked = _window_tier(options, windows, window.proxy, search.proxy, root, arms)
+        if _keep(report, records, "t2", booked):
             _calibrate(windows, booked, promoted["predicted_target_pct"], calibration_file, options.recipe)
     variant: dict[str, Any] = {}
     if options.sweep and _confirmed(records["t2"]):
-        booked, variant = _sweep(
-            options,
-            windows,
-            target,
-            window.proxy,
-            at_depth(root, target.num_layers / search.proxy.num_layers),
-            root,
-            t1 / "workspace",
-        )
-        if isinstance(booked, str):
-            report["sweep_skipped"] = booked
-        else:
-            records["sweep"] = booked
+        deep = at_depth(root, target.num_layers / search.proxy.num_layers)
+        booked, variant = _sweep(options, windows, target, window.proxy, deep, root, t1 / "workspace")
+        _keep(report, records, "sweep", booked)
         report["host_settings"] = variant or None
     if options.t3_cluster and _confirmed(records["t2"]):
         kept = Arm("kept", t1 / "workspace", _with_variant(layout_args(target), variant))
-        booked = _target_window(options, windows, target, root, search.proxy, (arms[0], kept))
-        if isinstance(booked, str):
-            report["t3_skipped"] = booked
-        else:
-            records["t3"] = booked
+        _keep(report, records, "t3", _target_window(options, windows, target, root, search.proxy, (arms[0], kept)))
     report["t2"], report["t3"] = _summary_of(records["t2"]), _summary_of(records["t3"])
     report["sweep"] = _summary_of(records["sweep"])
     report["calibration"] = calibration(calibration_file, "T1->T2")
