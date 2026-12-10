@@ -6,14 +6,18 @@ from __future__ import annotations
 import dataclasses
 import json
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import Any
 
 import pytest
 from hyperloom_common import amd_smi
 from hyperloom_common.amd_smi import AmdSmiError
 
 from hyperloom.common import kfd_topology
+from hyperloom.common.gpu_power_settings import DeclaredPowerSettings
+from hyperloom.contracts.power_settings import CardSettings, ObservedSettings
+from hyperloom.measure.declared_hardware import DeclaredHardware
 from hyperloom.measure.runner import hardware
 from hyperloom.measure.runner.hardware import (
     EccCounts,
@@ -21,6 +25,7 @@ from hyperloom.measure.runner.hardware import (
     amd_smi_or_none,
     busy_gpus,
     check_hardware,
+    check_settings,
     ecc_counts,
     read_gpu_facts,
 )
@@ -362,3 +367,244 @@ def test_a_card_s_pci_address_is_the_domain_and_location_its_node_states(contain
     (container.node(5) / "properties").write_text("drm_render_minor 168\ndomain 2\nlocation_id 62730\n")
 
     assert kfd_topology.card_pci_addresses([0, 1]) == {0: "0000:35:00.0", 1: "0002:f5:01.2"}
+
+
+# --- the settings a sheet declares its cards run at -----------------------------------------------------------------
+
+#: The KFD node of each card, by ``amd-smi`` index, on a node ROCm and ``amd-smi`` number alike and on one they number
+#: differently: ROCm numbers cards in node order, so its cards 0 and 1 on the second are ``amd-smi``'s 3 and 0.
+SAME_ORDER = (2, 3, 4, 5)
+OTHER_ORDER = (3, 5, 4, 2, 7, 9, 8, 6)
+NPM_OFF, NPM_ON = ("DISABLED", 0), ("ENABLED", 8000)
+
+
+def node_amd_smi(
+    nodes: Sequence[int] = SAME_ORDER,
+    *,
+    caps: Sequence[float] | None = None,
+    modes: Sequence[str] | None = None,
+    npm: tuple[str, float] = NPM_OFF,
+) -> dict[str, Any]:
+    """What a node's ``amd-smi`` 26 prints, by command: its cards capped at ``caps`` watts (1400 each) and in ``modes``
+    (SPX each), all at perf level auto with a 2400 MHz clock limit, and the node's power management ``npm``."""
+    gpus = range(len(nodes))
+    caps, modes = caps or [1400] * len(nodes), modes or ["SPX"] * len(nodes)
+    slot = {"clk": {"value": 94, "unit": "MHz"}, "max_clk": {"value": 2400, "unit": "MHz"}}
+    status, limit = npm
+    return {
+        "list": [{"gpu": gpu, "node_id": nodes[gpu], "partition_id": 0} for gpu in gpus],
+        "static --limit": {
+            "gpu_data": [
+                {"gpu": gpu, "limit": {"ppt0": {"socket_power_limit": {"value": caps[gpu], "unit": "W"}}}}
+                for gpu in gpus
+            ]
+        },
+        "metric --perf-level": {"gpu_data": [{"gpu": gpu, "perf_level": "AMDSMI_DEV_PERF_LEVEL_AUTO"} for gpu in gpus]},
+        "metric --clock": {"gpu_data": [{"gpu": gpu, "clock": {f"gfx_{n}": slot for n in range(8)}} for gpu in gpus]},
+        "partition": {
+            "current_partition": [{"gpu_id": gpu, "memory": "NPS1", "accelerator_type": modes[gpu]} for gpu in gpus]
+        },
+        "node --power-management": [
+            {"node": {"power_management": {"limit": {"value": limit, "unit": "W"}, "status": status}}}
+        ],
+    }
+
+
+def answering(printed: dict[str, Any]) -> Callable[..., subprocess.CompletedProcess]:
+    """``subprocess.run`` on a node whose ``amd-smi`` prints ``printed[command]`` and knows no other command; every
+    other program runs as it would."""
+    real = subprocess.run
+
+    def run(cmd, *args, **kwargs):
+        if cmd[0] != "amd-smi":
+            return real(cmd, *args, **kwargs)
+        command = " ".join(cmd[1:-1])
+        if command not in printed:
+            return subprocess.CompletedProcess(cmd, 2, "", f"invalid choice: {cmd[1]!r}")
+        return subprocess.CompletedProcess(cmd, 0, json.dumps(printed[command]), "")
+
+    return run
+
+
+def _without(command: str, printed: dict[str, Any] | None = None) -> dict[str, Any]:
+    """``printed`` (:func:`node_amd_smi`'s) as an ``amd-smi`` that lacks ``command`` prints it."""
+    return {name: answer for name, answer in (printed or node_amd_smi()).items() if name != command}
+
+
+def _check(monkeypatch, declared=DeclaredHardware(), *, mask: str | None = "0", printed: dict[str, Any] | None = None):
+    """The settings check of a test whose ``ROCR_VISIBLE_DEVICES`` is ``mask``, on the node of ``printed``."""
+    monkeypatch.setattr(amd_smi.subprocess, "run", answering(node_amd_smi() if printed is None else printed))
+    return check_settings(declared, {} if mask is None else {"ROCR_VISIBLE_DEVICES": mask})
+
+
+def _card(gpu: int, cap: float | None = 1400.0, mode: str = "SPX") -> CardSettings:
+    """What a card of :func:`node_amd_smi`'s node reads as."""
+    return CardSettings(gpu, cap, "auto", 2400.0, mode)
+
+
+def _power(**declared: Any) -> DeclaredHardware:
+    """A sheet's declaration of power settings alone."""
+    return DeclaredHardware(DeclaredPowerSettings(**declared))
+
+
+AS_THE_NODE_IS = DeclaredHardware(
+    DeclaredPowerSettings(power_cap_w=1400.0, perf_level="auto", sclk_max_mhz=2400, npm="disabled"),
+    partition_mode="SPX",
+)
+
+
+@pytest.mark.parametrize("declared", [AS_THE_NODE_IS, DeclaredHardware()], ids=["as declared", "nothing declared"])
+def test_cards_at_what_the_sheet_declares_are_no_problem_and_what_they_read_as_is_recorded_either_way(
+    monkeypatch, declared
+):
+    check = _check(monkeypatch, declared, mask="0,1")
+
+    assert (check.problems, check.notes) == ((), ())
+    assert check.settings == ObservedSettings((_card(0), _card(1)), npm="disabled", node_power_limit_w=0.0)
+
+
+@pytest.mark.parametrize(
+    ("declared", "problem"),
+    [
+        (_power(power_cap_w=1000.0), "GPU 0 power cap is 1400.0 W, declared 1000 W"),
+        (_power(perf_level="high"), "GPU 0 perf level is 'auto', declared 'high'"),
+        (_power(sclk_max_mhz=2000), "GPU 0 sclk max is 2400.0 MHz, declared 2000 MHz"),
+        (_power(npm="enabled"), "node power management is 'disabled', declared 'enabled'"),
+        (_power(node_power_limit_w=6000.0), "node power limit is 0.0 W, declared 6000 W"),
+        (DeclaredHardware(partition_mode="CPX"), "GPU 0 compute-partition mode is 'SPX', declared 'CPX'"),
+    ],
+)
+def test_a_setting_that_is_not_what_the_sheet_declares_is_a_problem_naming_the_card_and_both_values(
+    monkeypatch, declared, problem
+):
+    assert _check(monkeypatch, declared).problems == (problem,)
+
+
+UNREADABLE = [
+    ("static --limit", _power(power_cap_w=1400.0), "GPU power settings", "--json exited 2: invalid choice: 'static'"),
+    ("metric --clock", _power(sclk_max_mhz=2400), "GPU power settings", "--json exited 2: invalid choice: 'metric'"),
+    (
+        "partition",
+        DeclaredHardware(partition_mode="SPX"),
+        "compute-partition mode",
+        "failed (2): invalid choice: 'partition'",
+    ),
+    (
+        "node --power-management",
+        _power(npm="disabled"),
+        "node power management settings",
+        "--json exited 2: invalid choice: 'node'",
+    ),
+    ("list", _power(power_cap_w=1400.0), "settings of the test's cards", "--json exited 2: invalid choice: 'list'"),
+]
+
+
+@pytest.mark.parametrize(("command", "declared", "what", "failure"), UNREADABLE, ids=[row[0] for row in UNREADABLE])
+def test_a_declared_setting_amd_smi_cannot_read_is_a_problem_and_an_undeclared_one_only_a_note(
+    monkeypatch, command, declared, what, failure
+):
+    why = f"amd-smi {command} {failure}"
+
+    assert _check(monkeypatch, declared, printed=_without(command)).problems == (
+        f"the declared {what} cannot be checked: {why}",
+    )
+    undeclared = _check(monkeypatch, printed=_without(command))
+    assert undeclared.problems == ()
+    assert undeclared.notes == (f"undeclared settings that could not be read: the {what} ({why})",)
+
+
+def test_what_amd_smi_cannot_read_is_recorded_as_unread_and_a_node_it_reads_nothing_of_has_no_reading(monkeypatch):
+    partly = _check(monkeypatch, printed=_without("static --limit"))
+
+    assert partly.settings == ObservedSettings(
+        (CardSettings(0, partition_mode="SPX"),), npm="disabled", node_power_limit_w=0.0
+    )
+    nothing = _check(monkeypatch, printed={})
+    assert nothing.settings is None and nothing.problems == ()
+    assert nothing.notes == (
+        "undeclared settings that could not be read: "
+        "the settings of the test's cards (amd-smi list --json exited 2: invalid choice: 'list'); "
+        "the node power management settings (amd-smi node --power-management --json exited 2: invalid choice: 'node')",
+    )
+
+
+def test_a_card_of_the_test_that_amd_smi_reports_no_power_settings_of_is_not_at_what_the_sheet_declares(monkeypatch):
+    printed = node_amd_smi()
+    for command in ("static --limit", "metric --perf-level", "metric --clock"):
+        printed[command]["gpu_data"].pop()
+
+    check = _check(monkeypatch, _power(power_cap_w=1400.0), mask="3", printed=printed)
+
+    assert check.problems == ("GPU 3 power cap is unreadable W, declared 1400 W",)
+    assert check.settings is not None and check.settings.cards == (CardSettings(3, partition_mode="SPX"),)
+
+
+def test_a_reading_no_card_can_be_at_is_recorded_as_unread(monkeypatch):
+    check = _check(monkeypatch, printed=node_amd_smi(caps=[-1, 1400, 1400, 1400]))
+
+    assert check.settings is not None and check.settings.cards == (_card(0, None),)
+
+
+def test_a_mask_number_is_a_rocm_number_and_the_test_s_cards_are_read_by_their_amd_smi_index(monkeypatch):
+    """ROCm's cards 0 and 1 are ``amd-smi``'s 3 and 0 on this node: those two are capped at 1000 W, the rest at 750 W."""
+    printed = node_amd_smi(OTHER_ORDER, caps=[1000, 750, 750, 1000, 750, 750, 750, 750])
+
+    check = _check(monkeypatch, _power(power_cap_w=1000.0), mask="0,1", printed=printed)
+
+    assert check.problems == ()
+    assert check.settings is not None and check.settings.cards == (_card(0, 1000.0), _card(3, 1000.0))
+    assert _check(monkeypatch, _power(power_cap_w=1000.0), mask="1,2", printed=printed).problems == (
+        "GPU 2 power cap is 750.0 W, declared 1000 W",
+    )
+
+
+def test_a_test_with_no_device_mask_has_every_card_amd_smi_lists_and_needs_no_list_to_name_them(monkeypatch):
+    check = _check(monkeypatch, AS_THE_NODE_IS, mask=None, printed=_without("list"))
+
+    assert (check.problems, check.notes) == ((), ())
+    assert check.settings is not None and [card.gpu for card in check.settings.cards] == [0, 1, 2, 3]
+
+
+def test_cards_split_into_compute_partitions_are_a_problem_when_the_sheet_declares_no_mode(monkeypatch):
+    printed = node_amd_smi(modes=["CPX", "CPX", "SPX", "TPX"])
+
+    assert _check(monkeypatch, mask="0,1", printed=printed).problems == (
+        "GPU(s) 0, 1 are split into compute partitions (CPX) and the sheet declares no compute-partition mode: "
+        "a session on partitioned cards declares their mode",
+    )
+    assert _check(monkeypatch, DeclaredHardware(partition_mode="CPX"), mask="0,1", printed=printed).problems == ()
+    # a whole card, and a card in a mode no sheet can declare, are recorded as they read
+    others = _check(monkeypatch, mask="2,3", printed=printed)
+    assert others.problems == () and others.settings is not None
+    assert [card.partition_mode for card in others.settings.cards] == ["SPX", "TPX"]
+
+
+def test_a_node_with_power_management_enabled_is_a_problem_for_a_test_on_part_of_it_unless_the_sheet_allows_it(
+    monkeypatch,
+):
+    printed = node_amd_smi(npm=NPM_ON)
+    declared = _power(npm="enabled", node_power_limit_w=8000.0)
+
+    (problem,) = _check(monkeypatch, declared, mask="0,1", printed=printed).problems
+    assert problem.startswith("node power management is enabled and GPU(s) 2, 3 are outside the test: ")
+    allowed = _check(
+        monkeypatch, dataclasses.replace(declared, allow_shared_npm_node=True), mask="0,1", printed=printed
+    )
+    assert allowed.problems == () and allowed.settings is not None and allowed.settings.shared_npm_node == (2, 3)
+    whole = _check(monkeypatch, declared, mask="0,1,2,3", printed=printed)
+    assert whole.problems == () and whole.settings is not None and whole.settings.shared_npm_node == ()
+    assert (whole.settings.npm, whole.settings.node_power_limit_w) == ("enabled", 8000.0)
+
+
+def test_a_node_with_power_management_enabled_whose_cards_cannot_be_told_apart_is_a_problem_unless_allowed(
+    monkeypatch,
+):
+    printed = _without("list", node_amd_smi(npm=NPM_ON))
+    untold = "the test's cards cannot be told from the node's others (amd-smi list --json exited 2: "
+
+    (problem,) = _check(monkeypatch, printed=printed).problems
+    assert problem.startswith(f"node power management is enabled and {untold}")
+    allowed = _check(monkeypatch, DeclaredHardware(allow_shared_npm_node=True), printed=printed)
+    assert allowed.problems == () and allowed.settings is not None and allowed.settings.shared_npm_node == ()
+    assert allowed.notes[0].startswith(f"node power management is enabled and {untold}")
+    assert allowed.notes[0].endswith("; the sheet allows a shared node")

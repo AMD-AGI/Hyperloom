@@ -9,24 +9,45 @@ card and the kernel's list of the processes holding it (:mod:`hyperloom.common.k
 address instead: an amd-smi row is a card's by its KFD node (:func:`~hyperloom_common.amd_smi.gpus_in_rocm_order`), a
 rocm-smi row by the PCI address the card's node of the topology states. Each is ``None`` when it cannot be read. A value
 that could not be read is never filled in, and a check that needs it is not made (the runner records that it was not).
+A setting the sheet declares is the exception: one that cannot be read counts as differing from the declaration. The
+settings check (:func:`check_settings`) finds the test's cards by the same KFD nodes and names each, in its problems
+and in what it records, by its amd-smi index: the number ``amd-smi set`` takes.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 import shutil
 import subprocess
 import time
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
 from typing import Any
 
-from hyperloom_common.amd_smi import AmdSmiError, gpu_rows, gpus_in_rocm_order, run_amd_smi
+from hyperloom_common.amd_smi import NPM_ENABLED, AmdSmiError, gpu_rows, gpus_in_rocm_order, run_amd_smi
 from hyperloom_common.gpu_card import GpuCard, cards_of
-from hyperloom.common.gpu_power_settings import socket_power_cap_w
+from hyperloom.common.gpu_partition import MODE_PARTITION_COUNTS, PartitionError, read_partition_modes
+from hyperloom.common.gpu_power_settings import (
+    NODE_POWER_LIMIT_W,
+    NPM,
+    PERF_LEVEL,
+    POWER_CAP_W,
+    SCLK_MAX_MHZ,
+    DeclaredPowerSettings,
+    declared_node_problems,
+    declared_setting_problems,
+    gpus_outside_session,
+    read_gpu_power_settings,
+    read_node_power_settings,
+    socket_power_cap_w,
+    visible_gpu_indices,
+)
 from hyperloom.common.kfd_topology import KfdUnreadable, card_pci_addresses, card_vram, vram_busy
+from hyperloom.contracts.power_settings import CardSettings, ObservedSettings
+from hyperloom.measure.declared_hardware import DeclaredHardware
 
 log = logging.getLogger(__name__)
 
@@ -34,14 +55,20 @@ __all__ = [
     "CARD_RELEASE_WAIT_SEC",
     "EccCounts",
     "GpuFacts",
+    "SettingsCheck",
     "busy_gpus",
     "check_hardware",
+    "check_settings",
     "ecc_counts",
     "read_gpu_facts",
     "released_gpus",
 ]
 
 _JSON = "--json"
+_PARTITION_MODE = "partition_mode"
+_UNREADABLE = "unreadable"
+#: The power settings of a card ``amd-smi`` did not report them for.
+_UNREAD_CARD: dict[str, Any] = dict.fromkeys((POWER_CAP_W, PERF_LEVEL, SCLK_MAX_MHZ))
 #: How long a visible card that holds memory before the test is read again. A server that crashed in the test before on
 #: the card frees its memory only once its processes are torn down, and a retry that starts at once finds the card still
 #: held and fails; a holder that lasts longer is not the last test's. The card watch's settle (``EXCESS_SETTLE_SEC``) is for
@@ -251,3 +278,172 @@ def check_hardware(
         if card is not None and not gpu.card.same_kind(card):
             problems.append(f"GPU {gpu.index} is {gpu.card.describe()}, not {card.describe()}")
     return problems
+
+
+@dataclass(frozen=True)
+class SettingsCheck:
+    """What the test's cards and their node read as before the test, held to what its sheet declares: ``settings`` is
+    ``None`` when nothing could be read, ``problems`` say where the machine is not as declared, and ``notes`` what
+    could not be read that the sheet does not declare."""
+
+    settings: ObservedSettings | None = None
+    problems: tuple[str, ...] = ()
+    notes: tuple[str, ...] = ()
+
+
+@dataclass
+class _Found:
+    """The problems and notes of a settings check, gathered as its readings are made."""
+
+    problems: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+    #: The readings that failed and that the sheet declares nothing of, each with why; one note names them all.
+    undeclared: list[str] = field(default_factory=list)
+
+    def unread(self, what: str, why: Exception, declared: object) -> None:
+        """``what`` could not be read: a problem when the sheet declares it, part of the check's note when it does not."""
+        if declared:
+            self.problems.append(f"the declared {what} cannot be checked: {why}")
+        else:
+            self.undeclared.append(f"the {what} ({why})")
+
+    def all_notes(self) -> tuple[str, ...]:
+        """The notes, with the one that names every undeclared reading that failed."""
+        if not self.undeclared:
+            return tuple(self.notes)
+        return (*self.notes, f"undeclared settings that could not be read: {'; '.join(self.undeclared)}")
+
+
+def _reading(value: Any) -> float | None:
+    """A numeric reading as the result states it: ``None`` unless it is a finite number that is not negative."""
+    numeric = isinstance(value, (int, float)) and not isinstance(value, bool)
+    return float(value) if numeric and math.isfinite(value) and value >= 0 else None
+
+
+def _power_rows(declared: DeclaredPowerSettings, found: _Found) -> dict[int, dict[str, Any]] | None:
+    """The power cap, performance level and clock limit of every card ``amd-smi`` lists; ``None`` when it cannot say."""
+    try:
+        settings = read_gpu_power_settings()
+    except AmdSmiError as exc:
+        found.unread("GPU power settings", exc, any(declared.card_row().values()))
+        return None
+    return {
+        gpu: {
+            POWER_CAP_W: _reading(row.get(POWER_CAP_W)),
+            PERF_LEVEL: row.get(PERF_LEVEL) or None,
+            SCLK_MAX_MHZ: _reading(row.get(SCLK_MAX_MHZ)),
+        }
+        for gpu, row in settings.items()
+    }
+
+
+def _partition_modes(declared: str, found: _Found) -> dict[int, str] | None:
+    """The compute-partition mode of every card ``amd-smi`` lists; ``None`` when it cannot say."""
+    try:
+        return read_partition_modes()
+    except PartitionError as exc:
+        found.unread("compute-partition mode", exc, declared)
+        return None
+
+
+def _mode_problems(rows: Mapping[int, Mapping[str, Any]], declared: str) -> list[str]:
+    """Why the cards are not in the declared compute-partition mode. With none declared, cards split into partitions
+    are the problem: a partition does not measure what a whole card does, and a session files its results under the
+    mode it declares."""
+    if declared:
+        return [
+            f"GPU {gpu} compute-partition mode is {row[_PARTITION_MODE] or _UNREADABLE!r}, declared {declared!r}"
+            for gpu, row in rows.items()
+            if row[_PARTITION_MODE] != declared
+        ]
+    split = {
+        gpu: row[_PARTITION_MODE] for gpu, row in rows.items() if MODE_PARTITION_COUNTS.get(row[_PARTITION_MODE], 1) > 1
+    }
+    if not split:
+        return []
+    return [
+        f"GPU(s) {', '.join(map(str, split))} are split into compute partitions "
+        f"({', '.join(sorted(set(split.values())))}) and the sheet declares no compute-partition mode: "
+        "a session on partitioned cards declares their mode"
+    ]
+
+
+def _card_rows(cards: set[int] | None, declared: DeclaredHardware, found: _Found) -> dict[int, dict[str, Any]]:
+    """The settings of ``cards`` by ``amd-smi`` index, held to ``declared``: of every card listed for ``None``, and of
+    none when neither the power settings nor the partition modes can be read."""
+    power, modes = _power_rows(declared.power, found), _partition_modes(declared.partition_mode, found)
+    if power is None and modes is None:
+        return {}
+    power_of, mode_of = power or {}, modes or {}
+    rows = {
+        gpu: {**_UNREAD_CARD, **power_of.get(gpu, {}), _PARTITION_MODE: mode_of.get(gpu)}
+        for gpu in sorted({*power_of, *mode_of} if cards is None else cards)
+    }
+    if power is not None:
+        found.problems += declared_setting_problems(rows, declared.power)
+    if modes is not None:
+        found.problems += _mode_problems(rows, declared.partition_mode)
+    return rows
+
+
+def _node_row(declared: DeclaredPowerSettings, found: _Found) -> dict[str, Any]:
+    """The node's power management state and limit, held to ``declared``; empty when ``amd-smi`` cannot read them."""
+    try:
+        node = read_node_power_settings()
+    except AmdSmiError as exc:
+        found.unread("node power management settings", exc, any(declared.node_row().values()))
+        return {}
+    found.problems += declared_node_problems(node, declared)
+    return {NPM: node.get(NPM) or None, NODE_POWER_LIMIT_W: _reading(node.get(NODE_POWER_LIMIT_W))}
+
+
+def _cards_outside(
+    node: Mapping[str, Any], declared: DeclaredHardware, environ: Mapping[str, str], found: _Found
+) -> tuple[int, ...]:
+    """The cards a node with power management enabled has outside the test: a problem unless the sheet allows them,
+    because the node's firmware moves power between all of its cards."""
+    if node.get(NPM) != NPM_ENABLED:
+        return ()
+    try:
+        outside = tuple(gpus_outside_session(environ))
+    except AmdSmiError as exc:
+        outside, shared = (), f"the test's cards cannot be told from the node's others ({exc})"
+    else:
+        shared = f"GPU(s) {', '.join(map(str, outside))} are outside the test" if outside else ""
+    if shared and not declared.allow_shared_npm_node:
+        found.problems.append(
+            f"node power management is enabled and {shared}: firmware shares one power budget across every card on "
+            "the node, so work on the others moves this test's measurements; a session holds every GPU of such a node "
+            "or declares that it may share it"
+        )
+    elif shared and not outside:
+        found.notes.append(f"node power management is enabled and {shared}; the sheet allows a shared node")
+    return outside
+
+
+def check_settings(declared: DeclaredHardware, environ: Mapping[str, str]) -> SettingsCheck:
+    """Read the power settings and compute-partition mode of the cards the visible-device masks in ``environ`` expose
+    (of every card ``amd-smi`` lists, when it sets none) and the node's power management, and hold them to ``declared``.
+
+    A mask number is a ROCm number, so the cards are named through ``amd-smi list``, never taken as ``amd-smi``
+    indices. A declared value that differs, or cannot be read, is a problem; one the sheet does not declare is recorded
+    when it can be read and noted when it cannot. Nothing is set.
+    """
+    found = _Found()
+    rows: dict[int, dict[str, Any]] = {}
+    try:
+        cards = visible_gpu_indices(environ)
+    except AmdSmiError as exc:
+        declares_cards = declared.partition_mode or any(declared.power.card_row().values())
+        found.unread("settings of the test's cards", exc, declares_cards)
+    else:
+        rows = _card_rows(cards, declared, found)
+    node = _node_row(declared.power, found)
+    settings = ObservedSettings(
+        cards=tuple(CardSettings(gpu, **row) for gpu, row in rows.items()),
+        npm=node.get(NPM),
+        node_power_limit_w=node.get(NODE_POWER_LIMIT_W),
+        shared_npm_node=_cards_outside(node, declared, environ, found),
+    )
+    read = settings != ObservedSettings()
+    return SettingsCheck(settings if read else None, tuple(found.problems), found.all_notes())
