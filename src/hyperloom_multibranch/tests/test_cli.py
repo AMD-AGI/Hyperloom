@@ -86,6 +86,8 @@ from hyperloom.measure.long_context.staging import cache_root
 from hyperloom.measure.runner.cache_build import CacheBuildError
 from hyperloom.measure.stack_identity import StackIdentity
 from hyperloom.launch.session_base import base_launch_path, frozen_base
+from hyperloom.measure.tests._user_trees import operator_checkout
+from hyperloom.measure.user_tree import USER_TREE_DIR, USER_TREE_ENV, load_snapshot
 from hyperloom_multibranch import cli
 from hyperloom_multibranch import cli_options
 from hyperloom_multibranch import run_defaults
@@ -119,7 +121,12 @@ from hyperloom_multibranch.scheduling import review
 from hyperloom_multibranch.scheduling.layout import REVIEW_DIR, SessionLayout, create_session
 from hyperloom_multibranch.scheduling import lifecycle
 from hyperloom_multibranch.scheduling import resumption
-from hyperloom_multibranch.scheduling.resumption import PersistedRun, ResumeDeadline, ResumeRefused, persisted_run
+from hyperloom_multibranch.scheduling.resumption import (
+    PersistedRun,
+    ResumeDeadline,
+    ResumeRefused,
+    persisted_run,
+)
 from hyperloom_multibranch.scheduling.session_image import record_stack
 from hyperloom_multibranch.scheduling.session_types import SessionOutcome
 from hyperloom_multibranch.rulegate.agentx import AgentXObjective
@@ -141,8 +148,10 @@ from hyperloom_multibranch.scheduling.settings import (
     SHARE_MINUTES,
     InferenceXShape,
     KernelOptimizer,
+    OperatorScript,
     PlaybookMode,
     RunSettings,
+    ScriptableShape,
     Workload,
 )
 from hyperloom_multibranch.scheduling.session_base import freeze_session_base
@@ -371,7 +380,11 @@ def test_a_scriptable_run_asks_its_script_for_the_model_by_its_registry_name() -
         ([*SCRIPTABLE_ARGS, "--isl", "1024"], "--isl is not taken by a scriptable workload"),
         ([*_without(SCRIPTABLE_ARGS, "--conc"), "--conc", "4"], "--conc must be 1 for a scriptable workload"),
         ([*_without(SCRIPTABLE_ARGS, "--framework"), "--framework", "vllm"], "--framework vllm ships no script"),
-        ([*_without(SCRIPTABLE_ARGS, "--framework"), "--framework", "custom"], "--framework custom ships no script"),
+        (
+            [*_without(SCRIPTABLE_ARGS, "--framework"), "--framework", "custom"],
+            "--framework-path is required for --framework custom",
+        ),
+        ([*SCRIPTABLE_ARGS, "--extra-env", "STEPS=4"], "--extra-env is taken by --framework custom only"),
         (
             [*SCRIPTABLE_ARGS, "--agentx-objective", "p50_interactivity"],
             "--agentx-objective is not taken by a scriptable workload",
@@ -391,6 +404,208 @@ def test_a_framework_that_runs_a_script_runs_only_a_scriptable_workload() -> Non
         _settings("--xdit-model-name", "black-forest-labs/FLUX.2-dev")
 
 
+def _custom_args(tmp_path: Path, *extra: str) -> list[str]:
+    """A scriptable run of the operator's own script: a checkout and a scripts directory with the mi300x script."""
+
+    (tmp_path / "tree").mkdir(exist_ok=True)
+    (tmp_path / "scripts").mkdir(exist_ok=True)
+    (tmp_path / "scripts" / "custom_mi300x.sh").write_text("#!/bin/bash\n", encoding="utf-8")
+    (tmp_path / "scripts" / "custom_mi355x.sh").write_text("#!/bin/bash\n", encoding="utf-8")
+    base = _without(_without(SCRIPTABLE_ARGS, "--framework"), "--xdit-model-name")
+    paths = ["--framework-path", str(tmp_path / "tree"), "--benchmark-scripts-dir", str(tmp_path / "scripts")]
+    return [*base, "--framework", "custom", *paths, *extra]
+
+
+def test_a_custom_run_records_the_operators_checkout_scripts_directory_and_pins_in_order(tmp_path: Path) -> None:
+    workload = _settings(workload=_custom_args(tmp_path, "--extra-env", "STEPS=4", "--extra-env", "OUT=a=b")).workload
+
+    assert workload.kind is WorkloadKind.SCRIPTABLE and workload.scriptable is not None
+    assert workload.scriptable == ScriptableShape(
+        operator=OperatorScript(
+            str((tmp_path / "tree").resolve()), str((tmp_path / "scripts").resolve()), (("STEPS", "4"), ("OUT", "a=b"))
+        )
+    )
+
+
+def test_a_custom_run_records_its_pins_as_given_even_a_link_whose_name_matters(tmp_path: Path) -> None:
+    """A hub snapshot's file is a link to a blob named by its hash: a pin naming it, or naming the checkout through a
+    link, keeps the name it was given; only a test's relocation and binds resolve it."""
+    (tmp_path / "home").symlink_to(tmp_path, target_is_directory=True)
+    (tmp_path / "blobs").mkdir()
+    (tmp_path / "blobs" / "0123abcd").write_text("weights")
+    (tmp_path / "snapshots").mkdir()
+    (tmp_path / "snapshots" / "model.safetensors").symlink_to(tmp_path / "blobs" / "0123abcd")
+    weights = str(tmp_path / "snapshots" / "model.safetensors")
+    path_list = f"{tmp_path / 'home' / 'tree' / 'src'}{os.pathsep}rel{os.pathsep}/opt/../opt/lib"
+    pins = ["--extra-env", f"PYTHONPATH={path_list}", "--extra-env", f"WEIGHTS={weights}"]
+
+    workload = _settings(workload=_custom_args(tmp_path, *pins)).workload
+
+    assert workload.operator is not None
+    assert workload.operator.extra_env == (("PYTHONPATH", path_list), ("WEIGHTS", weights))
+
+
+@pytest.mark.parametrize(
+    ("extra", "message"),
+    [
+        (["--xdit-model-name", "x"], "--xdit-model-name is not taken by --framework custom, which ships no script"),
+        (["--extra-env", "STEPS"], "--extra-env 'STEPS' is not NAME=VALUE"),
+        (["--extra-env", "A=1", "--extra-env", "A=2"], "--extra-env 'A=2' is not NAME=VALUE with a NAME of its own"),
+        (["--extra-env", "LPIPS_MAX=0.1"], "--extra-env: the scriptable param LPIPS_MAX is a threshold"),
+        (["--extra-env", "TP=8"], "--extra-env: the scriptable param TP is set by the round"),
+        (["--extra-env", "1X=1"], "--extra-env: "),
+        (["--extra-env", "ISL=1024"], "--extra-env sets ISL, which the measurement or the options own"),
+        (["--extra-env", "CUSTOM_DIR=/x"], "--extra-env sets CUSTOM_DIR, which the measurement or the options own"),
+        (["--extra-env", "HF_TOKEN=hf_x"], "--extra-env sets HF_TOKEN, a credential"),
+    ],
+)
+def test_a_custom_run_refuses_what_its_script_may_not_be_given(tmp_path: Path, extra: list[str], message: str) -> None:
+    with pytest.raises(ValueError, match=re.escape(message)):
+        _settings(workload=_custom_args(tmp_path, *extra))
+
+
+def test_a_custom_run_needs_both_of_its_directories_and_a_script_for_its_gpu_type(tmp_path: Path) -> None:
+    args = _custom_args(tmp_path)
+    with pytest.raises(ValueError, match="--benchmark-scripts-dir is required for --framework custom"):
+        _settings(workload=_without(args, "--benchmark-scripts-dir"))
+    with pytest.raises(ValueError, match="--framework-path .*missing is no directory"):
+        _settings(workload=[*_without(args, "--framework-path"), "--framework-path", str(tmp_path / "missing")])
+    with pytest.raises(ValueError, match=r"holds no custom_mi325x.sh and not exactly one \.sh"):
+        _settings(workload=[*_without(args, "--gpu-type"), "--gpu-type", "mi325x"])
+
+
+def test_the_operators_options_are_refused_beside_another_workload(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="--framework-path is taken by a scriptable workload only"):
+        _settings("--framework-path", str(tmp_path))
+
+
+def test_a_custom_run_is_refused_where_the_session_does_not_measure_on_this_machine_s_cards(tmp_path: Path) -> None:
+    args = cli_options.build_parser().parse_args(["run", *_custom_args(tmp_path)])
+
+    with pytest.raises(ValueError, match="only a session measured on this machine's cards reads"):
+        cli_options.settings_from(args, lambda tp: 1, machine=None)
+
+
+def test_a_custom_run_takes_none_of_its_options_beside_resume(tmp_path: Path) -> None:
+    args = cli_options.build_parser().parse_args(["run", "--resume", str(tmp_path), "--extra-env", "STEPS=4"])
+
+    with pytest.raises(ValueError, match="given: extra_env"):
+        cli_options.refuse_options_beside_resume(args)
+
+
+def test_a_resumed_custom_session_keeps_its_operators_script(tmp_path: Path) -> None:
+    settings = _settings(workload=_custom_args(tmp_path, "--extra-env", "STEPS=4"))
+    manifest = SessionManifest(
+        code_version=code_version(),
+        rule_pack=dict(rule_pack_identity()),
+        session_id="MB-x",
+        started_at=0.0,
+        deadline=3600.0,
+        settings=settings,
+        metric=settings.workload.metric,
+        policy_versions={},
+    )
+    manifest.write(tmp_path / "MB-manifest.json")
+
+    assert read_manifest(tmp_path / "MB-manifest.json").settings.workload == settings.workload
+
+
+@pytest.mark.parametrize("command", [["run", "--resume"], ["final-only"], ["conc-sweep"]], ids=lambda c: c[-1])
+@pytest.mark.usefixtures("ready_environment")
+def test_a_custom_session_taken_up_without_the_snapshot_it_took_is_refused_and_never_takes_one(
+    command: list[str],
+    agent_cli: list[RunSettings],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    swept: list[SessionLayout] = []
+    monkeypatch.setattr(cli, "conc_sweep", lambda layout, *_: swept.append(layout) or 0)
+    operator_checkout(tmp_path / "args", {"f.py": ""})
+    settings = _settings(workload=_custom_args(tmp_path / "args"))
+    layout = _ended_before_final(tmp_path / "MB-20300102T030405Z-0123abcd")
+    _killed(layout, ANOTHER_POD)
+    _manifest(layout, settings=encode(settings))
+
+    assert cli.main([*command, str(layout.root)]) == cli.EXIT_FAILED
+
+    err = " ".join(capsys.readouterr().err.split())
+    assert "has no snapshot of its --framework-path checkout" in err and "start a new session" in err, err
+    assert agent_cli == [] and swept == [] and not (layout.toolbox / USER_TREE_DIR).exists()
+
+
+@pytest.mark.usefixtures("ready_environment", "agent_binaries")
+def test_a_new_custom_session_snapshots_its_checkout_before_it_is_announced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path / "workspace"))
+    monkeypatch.setenv(USER_TREE_ENV, "")
+    (Path(os.environ["HL_MODEL_BASE"]) / "FLUX.2-dev").mkdir()
+    operator_checkout(tmp_path, {"f.py": ""})
+    announced: list[bool] = []
+
+    def run_session(settings: RunSettings, peer_factory: PeerFactory, services: object, announce: Callable, *_: object):
+        layout = SessionLayout(tmp_path / "workspace" / "MB-session")
+        announce(layout, settings.workload)
+        announced.append(load_snapshot(layout.toolbox / USER_TREE_DIR).origin == (tmp_path / "tree").resolve())
+        return 0
+
+    monkeypatch.setattr(cli, "run_session", run_session)
+
+    assert cli.main(["run", *_custom_args(tmp_path)]) == 0
+    assert announced == [True] and os.environ[USER_TREE_ENV].endswith(USER_TREE_DIR)
+
+
+@pytest.mark.usefixtures("ready_environment", "agent_binaries")
+def test_a_new_custom_session_whose_stack_cannot_be_pinned_leaves_no_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path / "workspace"))
+    monkeypatch.setenv(USER_TREE_ENV, "")
+    (Path(os.environ["HL_MODEL_BASE"]) / "FLUX.2-dev").mkdir()
+    operator_checkout(tmp_path, {"f.py": ""})
+    layout = SessionLayout(tmp_path / "workspace" / "MB-session")
+
+    def run_session(settings: RunSettings, peer_factory: PeerFactory, services: object, announce: Callable, *_: object):
+        layout.toolbox.mkdir(parents=True)
+        announce(layout, settings.workload)
+        return 0
+
+    def unpinned(*_: object) -> None:
+        assert (layout.toolbox / USER_TREE_DIR).is_dir(), "the stack is pinned on the snapshot"
+        raise PeersUnavailable("no image")
+
+    monkeypatch.setattr(cli, "run_session", run_session)
+    monkeypatch.setattr(cli, "pin_local_image", unpinned)
+
+    assert cli.main(["run", *_custom_args(tmp_path)]) == cli.EXIT_FAILED
+    assert not layout.root.exists()
+
+
+@pytest.mark.parametrize(
+    ("inside", "message"),
+    [
+        ("--benchmark-scripts-dir", "keep the benchmark scripts outside the framework checkout"),
+        ("USER_DATA_PATH", "keep the session directory outside the framework checkout"),
+    ],
+)
+def test_a_custom_run_keeps_its_scripts_and_sessions_outside_its_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, inside: str, message: str
+) -> None:
+    args = _custom_args(tmp_path)
+    nested = tmp_path / "tree" / "sub"
+    (nested / "custom_mi300x.sh").parent.mkdir()
+    (nested / "custom_mi300x.sh").write_text("#!/bin/bash\n", encoding="utf-8")
+    (tmp_path / "link").symlink_to(tmp_path / "tree")
+    if inside == "USER_DATA_PATH":
+        monkeypatch.setenv(inside, str(tmp_path / "link" / "sub"))
+    else:
+        args = [*_without(args, inside), inside, str(tmp_path / "link" / "sub")]
+
+    with pytest.raises(ValueError, match=re.escape(message)):
+        _settings(workload=args)
+
+
 def test_a_resumed_scriptable_session_keeps_its_workload(tmp_path: Path) -> None:
     settings = _settings(workload=SCRIPTABLE_ARGS)
     manifest = SessionManifest(
@@ -408,8 +623,12 @@ def test_a_resumed_scriptable_session_keeps_its_workload(tmp_path: Path) -> None
     assert read_manifest(tmp_path / "MB-manifest.json").settings.workload == settings.workload
 
 
-def test_a_scriptable_session_records_its_latency_budget_and_judges_every_test_on_it(tmp_path: Path) -> None:
-    settings = _settings("--max-latency-ms", "1200.5", workload=SCRIPTABLE_ARGS)
+@pytest.mark.parametrize("custom", [False, True], ids=["xdit", "custom"])
+def test_a_scriptable_session_records_its_latency_budget_and_judges_every_test_on_it(
+    tmp_path: Path, custom: bool
+) -> None:
+    asked = _custom_args(tmp_path) if custom else SCRIPTABLE_ARGS
+    settings = _settings("--max-latency-ms", "1200.5", workload=asked)
     manifest = SessionManifest(
         code_version=code_version(),
         rule_pack=dict(rule_pack_identity()),
@@ -424,6 +643,7 @@ def test_a_scriptable_session_records_its_latency_budget_and_judges_every_test_o
 
     resumed = read_manifest(tmp_path / "MB-manifest.json").settings.workload
     assert resumed.scriptable is not None and resumed.scriptable.latency_budget_ms == 1200.5
+    assert resumed.operator == settings.workload.operator and (resumed.operator is not None) == custom
     assert local_peers.workload_rule(resumed, None).latency_budget_ms == 1200.5
     assert _settings(workload=SCRIPTABLE_ARGS).workload.scriptable.latency_budget_ms == 0.0
 
@@ -446,7 +666,7 @@ def test_the_latency_budget_help_names_only_the_frameworks_a_scriptable_workload
     (subcommands,) = (a for a in cli_options.build_parser()._actions if isinstance(a, argparse._SubParsersAction))
     (budget,) = (a for a in subcommands.choices["run"]._actions if "--max-latency-ms" in a.option_strings)
 
-    assert budget.help.startswith("Scriptable frameworks (xdit) only.")
+    assert budget.help.startswith("Scriptable frameworks (xdit, custom) only.")
 
 
 def test_a_resumed_session_keeps_the_objective_its_manifest_recorded(tmp_path: Path) -> None:

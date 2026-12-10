@@ -481,7 +481,7 @@ def test_the_role_names_native_sources_only_when_the_session_lays_them_out(tmp_p
 
 
 def test_the_role_tells_a_specialist_of_a_checkout_built_framework_which_trees_it_may_change():
-    server = RoleServer(checkouts=("llamacpp",), test_outputs=_TEST_OUTPUTS)
+    server = RoleServer(components=("llamacpp",), test_outputs=_TEST_OUTPUTS)
     prompt = " ".join(role_prompt(WORKLOAD, server=server).split())
 
     assert "llamacpp's source: your worktree holds the llamacpp repository" in prompt
@@ -490,8 +490,16 @@ def test_the_role_tells_a_specialist_of_a_checkout_built_framework_which_trees_i
     assert "llamacpp's source" not in role_prompt(WORKLOAD)
 
 
+def test_the_role_tells_a_specialist_of_the_operator_s_checkout_the_component_it_is_and_where_it_lies():
+    prompt = " ".join(role_prompt(WORKLOAD, server=RoleServer(components=("custom",))).split())
+
+    assert "your worktree's root holds the operator's own checkout" in prompt
+    assert "as the component named custom" in prompt and 'pass component "custom" to worktree_check' in prompt
+    assert "custom's source" not in role_prompt(WORKLOAD) and "llamacpp's source" not in prompt
+
+
 def test_what_a_specialist_of_a_checkout_built_server_or_a_scriptable_script_is_told_names_no_answer(tmp_path):
-    server = RoleServer(checkouts=("llamacpp",), test_outputs=_inventory(tmp_path).parent, profiled=False)
+    server = RoleServer(components=("llamacpp",), test_outputs=_inventory(tmp_path).parent, profiled=False)
     role = role_prompt(WORKLOAD, server=server)
 
     assert _handed_over(role) == set()

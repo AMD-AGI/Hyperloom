@@ -15,10 +15,17 @@ from pathlib import Path
 from typing import NamedTuple
 
 from hyperloom.common.model_paths import resolve_serving_model_path
+from hyperloom.frameworks.framework_paths import (
+    OPERATOR_SCRIPTS_DIR_ENV,
+    benchmark_script_in,
+    framework_root_env_names,
+)
 from hyperloom.frameworks.framework_registry import is_scriptable, is_supported, model_name_env
 from hyperloom.frameworks.framework_registry import names as framework_names
+from hyperloom.common.workspace import ENV_USER_DATA_PATH, workspace_root
 from hyperloom.common.perf_metric import DATASET_PATH_ENV, add_latency_budget_argument
 from hyperloom.common.url_userinfo import CREDENTIALED_URL_RE
+from hyperloom_common.credential_names import is_credential_env_name
 from hyperloom.common.workload_defaults import DEFAULT_CONC, DEFAULT_EP, DEFAULT_ISL, DEFAULT_OSL
 from hyperloom.common.concurrencies import parse_concurrencies
 from hyperloom.launch.context_length import resolve_run_max_model_len
@@ -48,6 +55,7 @@ from hyperloom_multibranch.scheduling.settings import (
     SHARE_MINUTES,
     InferenceXShape,
     KernelOptimizer,
+    OperatorScript,
     PlaybookMode,
     RunSettings,
     ScriptableShape,
@@ -56,7 +64,7 @@ from hyperloom_multibranch.scheduling.settings import (
 )
 from hyperloom_multibranch.specialist.component_agent import AgentRefused, dossier_lacks, read_launch
 from inference_suite import UserFileError, parse_inferencex_commit, parse_user_file
-from inference_suite.contracts import BaseLaunchError
+from inference_suite.contracts import BaseLaunchError, ConfigError, ScriptableWorkload
 
 log = logging.getLogger(__name__)
 
@@ -66,6 +74,7 @@ DEFAULT_MAX_BRANCHES = 4
 DEFAULT_JUDGE_INTERVAL_SECONDS = 600.0
 ENCODING = "utf-8"
 FILE_METAVAR = "FILE"
+DIR_METAVAR = "DIR"
 #: The options ``run`` requires unless it is given ``--resume``, by their argparse names; the others of the workload
 #: have defaults (:mod:`~hyperloom_multibranch.run_defaults`).
 RUN_REQUIRED = ("model",)
@@ -215,7 +224,38 @@ def _add_scriptable_options(run: argparse.ArgumentParser) -> None:
             " other."
         ),
     )
-    add_latency_budget_argument(run, filter(_ships_script, framework_names()))
+    run.add_argument(
+        "--framework-path",
+        type=Path,
+        default=None,
+        metavar=DIR_METAVAR,
+        help=(
+            "The checkout a scriptable workload of --framework custom runs, as for hyperloom optimize; required for"
+            " it, refused for any other. Only a session measured on this machine's cards takes it."
+        ),
+    )
+    run.add_argument(
+        "--benchmark-scripts-dir",
+        type=Path,
+        default=None,
+        metavar=DIR_METAVAR,
+        help=(
+            "The directory of the operator's script a scriptable workload of --framework custom runs as its base:"
+            " custom_<gpu-type>.sh, else its only .sh; required for --framework custom, refused for any other."
+        ),
+    )
+    run.add_argument(
+        "--extra-env",
+        action=REPEATABLE,
+        default=None,
+        metavar="NAME=VALUE",
+        help=(
+            "A variable every test of --framework custom gives the operator's script, as for hyperloom optimize;"
+            " repeatable. Refused for any other framework, and for a name the round, the measurement or the"
+            " options above set, or one that reads as an acceptance threshold."
+        ),
+    )
+    add_latency_budget_argument(run, filter(is_scriptable, framework_names()))
 
 
 def _add_agentx_options(run: argparse.ArgumentParser) -> None:
@@ -652,26 +692,129 @@ def _ships_script(framework: str) -> bool:
     return is_supported(framework) and model_name_env(framework) is not None
 
 
+#: The options that name the operator's own script, which a scriptable workload of ``custom`` runs, by argparse name.
+OPERATOR_OPTIONS = ("framework_path", "benchmark_scripts_dir", "extra_env")
+
+
 def _scriptable_errors(args: argparse.Namespace) -> list[str]:
     """What a scriptable workload's options say wrong, or any other's that only a scriptable one takes: its script
     makes one image at a time and launches no server, so it takes no launch file."""
 
+    operator_given = [f"--{name.replace('_', '-')}" for name in OPERATOR_OPTIONS if getattr(args, name) is not None]
     if WorkloadKind(args.workload) is not WorkloadKind.SCRIPTABLE:
         runs_script = f"--framework {args.framework} runs a script: give --workload scriptable"
         checks = (
             (not is_scriptable(args.framework), runs_script),
             (not args.xdit_model_name, "--xdit-model-name is taken by a scriptable workload only"),
             (args.max_latency_ms is None, "--max-latency-ms is taken by a scriptable workload only"),
+            *((False, f"{option} is taken by a scriptable workload only") for option in operator_given),
         )
     else:
-        ships = _ships_script(args.framework)
         checks = (
-            (ships, f"--framework {args.framework} ships no script a scriptable workload runs; xdit does"),
-            (bool(args.xdit_model_name), "--xdit-model-name is required for a scriptable workload"),
+            *_script_errors(args, operator_given),
             (args.conc == SCRIPTABLE_CONC, f"--conc must be {SCRIPTABLE_CONC} for a scriptable workload"),
             (not args.reference_script, "--reference-script is a server launch; a scriptable workload launches none"),
         )
     return [message for holds, message in checks if not holds]
+
+
+def _script_errors(args: argparse.Namespace, operator_given: list[str]) -> tuple[tuple[bool, str], ...]:
+    """Whether a scriptable workload names its script as its framework takes it: the script a framework ships by the
+    model's registry name, the operator's own (``custom``, which ships none) by its checkout and directory."""
+
+    framework = args.framework
+    ships = _ships_script(framework)
+    if ships or not is_scriptable(framework):
+        return (
+            (ships, f"--framework {framework} ships no script a scriptable workload runs; xdit does"),
+            (bool(args.xdit_model_name), "--xdit-model-name is required for a scriptable workload"),
+            *((False, f"{option} is taken by --framework custom only") for option in operator_given),
+        )
+    return (
+        (not args.xdit_model_name, f"--xdit-model-name is not taken by --framework {framework}, which ships no script"),
+        (args.framework_path is not None, f"--framework-path is required for --framework {framework}"),
+        (args.benchmark_scripts_dir is not None, f"--benchmark-scripts-dir is required for --framework {framework}"),
+    )
+
+
+def _scriptable_shape(args: argparse.Namespace, machine: ThisMachine | None) -> ScriptableShape | None:
+    """What a scriptable workload's script is asked for, ``None`` for any other workload; raises ValueError for the
+    operator's own script (:func:`_operator_script`) where the session does not measure on this machine's cards
+    (``machine`` ``None``), which alone read the operator's files."""
+
+    if WorkloadKind(args.workload) is not WorkloadKind.SCRIPTABLE:
+        return None
+    operator = _operator_script(args)
+    if operator is not None and machine is None:
+        raise ValueError(
+            f"--framework {args.framework} runs the operator's script and checkout, which only a session measured on"
+            " this machine's cards reads"
+        )
+    return ScriptableShape(
+        model_name=args.xdit_model_name or "", latency_budget_ms=args.max_latency_ms or 0.0, operator=operator
+    )
+
+
+def _operator_script(args: argparse.Namespace) -> OperatorScript | None:
+    """The operator's script a scriptable workload of ``custom`` runs, ``None`` for any other workload; raises
+    ValueError when a directory is none, the scripts directory or the session's workspace lies in the checkout (a
+    test reads the scripts directory, and writes its copy of the checkout below the workspace, where the checkout
+    itself is unreadable), the scripts directory holds no script for the GPU type, or a pin is refused
+    (:func:`_extra_env`)."""
+
+    if args.framework_path is None:
+        return None
+    framework_path = _directory("--framework-path", args.framework_path)
+    scripts_dir = _directory("--benchmark-scripts-dir", args.benchmark_scripts_dir)
+    if scripts_dir.is_relative_to(framework_path):
+        raise ValueError(
+            f"--benchmark-scripts-dir {scripts_dir} lies in the --framework-path checkout {framework_path}: keep the"
+            " benchmark scripts outside the framework checkout"
+        )
+    if (workspace := workspace_root().resolve()).is_relative_to(framework_path):
+        raise ValueError(
+            f"the sessions' workspace {workspace} ({ENV_USER_DATA_PATH}) lies in the --framework-path checkout"
+            f" {framework_path}: keep the session directory outside the framework checkout"
+        )
+    if benchmark_script_in(scripts_dir, args.framework, args.gpu_type) is None:
+        raise ValueError(
+            f"--benchmark-scripts-dir {scripts_dir} holds no {args.framework}_{args.gpu_type}.sh and not exactly one .sh"
+        )
+    return OperatorScript(str(framework_path), str(scripts_dir), _extra_env(args.extra_env or [], args.framework))
+
+
+def _directory(option: str, path: Path) -> Path:
+    resolved = path.expanduser().resolve()
+    if not resolved.is_dir():
+        raise ValueError(f"{option} {path} is no directory")
+    return resolved
+
+
+def _extra_env(items: list[str], framework: str) -> tuple[tuple[str, str], ...]:
+    """The ``NAME=VALUE`` pins, in order, each value as given: a link's name may matter to the script (a hub snapshot's
+    file), so a path is resolved only to decide where it lies. Raises ValueError for one that is no such pair, or that
+    names what its script may not be given
+    (:class:`~inference_suite.contracts.ScriptableWorkload`: a name the round sets, or one that reads as an acceptance
+    threshold), what the measurement fixes, what the options name, or a credential."""
+
+    from hyperloom.measure.surface import measurement_envs
+
+    pins: dict[str, str] = {}
+    for item in items:
+        name, separator, value = item.partition("=")
+        if not separator or name in pins:
+            raise ValueError(f"--extra-env {item!r} is not NAME=VALUE with a NAME of its own")
+        pins[name] = value
+    try:
+        ScriptableWorkload(params=pins)
+    except ConfigError as exc:
+        raise ValueError(f"--extra-env: {exc}") from exc
+    owned = {*framework_root_env_names(framework), OPERATOR_SCRIPTS_DIR_ENV}
+    if refused := [*measurement_envs(pins), *sorted(owned & set(pins))]:
+        raise ValueError(f"--extra-env sets {', '.join(refused)}, which the measurement or the options own")
+    if credentials := [name for name in pins if is_credential_env_name(name)]:
+        raise ValueError(f"--extra-env sets {', '.join(credentials)}, a credential, which the session would record")
+    return tuple(pins.items())
 
 
 def _workload_shape(args: argparse.Namespace) -> InferenceXShape | None:
@@ -681,12 +824,6 @@ def _workload_shape(args: argparse.Namespace) -> InferenceXShape | None:
     served = resolve_serving_model_path(args.model)
     max_model_len, _ = resolve_run_max_model_len(served, args.isl, args.osl, lengths_from_data=bool(dataset))
     return InferenceXShape(args.isl, args.osl, dataset, max_model_len)
-
-
-def _scriptable_shape(args: argparse.Namespace) -> ScriptableShape | None:
-    if WorkloadKind(args.workload) is not WorkloadKind.SCRIPTABLE:
-        return None
-    return ScriptableShape(args.xdit_model_name, args.max_latency_ms or 0.0)
 
 
 def _workload_model(args: argparse.Namespace) -> str:
@@ -886,7 +1023,7 @@ def _asked_workload(
         args.agentx_duration_sec,
         AgentXObjective(args.agentx_objective or DEFAULT_AGENTX_OBJECTIVE),
         args.boot_budget_sec,
-        _scriptable_shape(args),
+        _scriptable_shape(args, machine),
     )
     commit = parse_inferencex_commit(args.inferencex_commit) if args.inferencex_commit else ""
     return AskedWorkload(workload, reference_script, commit)

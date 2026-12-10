@@ -7,7 +7,8 @@ The root is the checkout the operator named in :data:`MB_FRAMEWORK_REPO_ENV`, at
 flow launches it, without a patch (:func:`launched_root`); a session that names no checkout, its framework installed as
 a package, is pinned to nothing. A base launch measured in an environment that holds what no recipe carries, such as
 patches an enablement left applied in place, names it as unexpressed, and so does the root: the session's recipes are
-then incomplete, and none is written back to the Recipe KB.
+then incomplete, and none is written back to the Recipe KB. A session of the operator's own checkout is pinned to the
+commit its snapshot was taken at (:mod:`hyperloom.measure.user_tree`), whatever the checkout holds since.
 """
 
 from __future__ import annotations
@@ -17,12 +18,15 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from hyperloom.common.outside_facts import component_layouts
+from hyperloom.common.outside_facts.component_layout import TREE_BASE
 from hyperloom.common.url_userinfo import strip_url_userinfo
 from hyperloom.contracts.recipe import ComponentPatches, Recipe, RecipeError
 from hyperloom.inference_optimizer.recipe_snapshot_constants import (
     DEFAULT_FRAMEWORK_VERSION_SLUG,
     detect_framework_version,
 )
+from hyperloom.measure.user_tree import UserTreeError, session_tree
 
 #: How long one read-only git command may take before the checkout counts as unreadable.
 GIT_TIMEOUT_SECONDS = 60.0
@@ -52,11 +56,20 @@ class UpstreamPin:
 def launched_root(
     framework: str, env: Mapping[str, str], base_image_digest: str, unexpressed: tuple[str, ...] = ()
 ) -> Recipe:
-    """The root recipe of a session run with ``env``: the framework checkout ``env`` names, at its ``HEAD``, on
-    ``base_image_digest``, naming as ``unexpressed`` what the session's base launch names. Raises
-    :class:`PreludeReadError`. Blocks."""
+    """The root recipe of a session run with ``env``: the framework checkout ``env`` names, at its ``HEAD``, or, for a
+    framework whose layout lies over the session's snapshot of the operator's checkout, the commit of the snapshot
+    ``env`` names (:func:`~hyperloom.measure.user_tree.session_tree`), on ``base_image_digest``, naming as
+    ``unexpressed`` what the session's base launch names. Raises :class:`PreludeReadError`. Blocks."""
 
-    pin = framework_pin(_checkout(env.get(MB_FRAMEWORK_REPO_ENV, "")))
+    layout = component_layouts().get(framework)
+    if layout is not None and layout.source_base == TREE_BASE:
+        try:
+            tree = session_tree(env)
+        except UserTreeError as exc:
+            raise PreludeReadError(str(exc)) from exc
+        pin: UpstreamPin | None = UpstreamPin(tree.repo_url, tree.ref)
+    else:
+        pin = framework_pin(_checkout(env.get(MB_FRAMEWORK_REPO_ENV, "")))
     return root_recipe(framework, pin, base_image_digest, unexpressed)
 
 

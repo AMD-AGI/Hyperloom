@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from hyperloom.common.outside_facts import UPSTREAM_PR_REPO_OF, kernel_knobs
+from hyperloom.common.outside_facts.component_layout import CHECKOUT_BASE, TREE_BASE
 from hyperloom.measure.compile import COMPONENT_LAYOUTS
 from hyperloom.measure.runner.native.recipes import NATIVE_BUILD_REFUSE
 from hyperloom.measure.runner.native.server_options import inventory_path, read_inventory
@@ -660,13 +661,14 @@ class RoleWorkload:
 @dataclass(frozen=True)
 class RoleServer:
     """What a role is told of the server a session's tests run: ``base`` the server half of the session's frozen base
-    launch, which every recipe changes (none: not shown), ``checkouts`` the components its worktrees hold as the
-    checkout each is built from, ``test_outputs`` the directory a
-    test result's ``output_dir`` is relative to, which a role with ``checkouts`` names, ``profiled`` whether the
-    server runs under a profiler: one that does not is told that its profile steps read the step budget instead."""
+    launch, which every recipe changes (none: not shown), ``components`` the framework components its worktrees hold
+    (each one built from its checkout, or laid out from the operator's own checkout, has a section of its own),
+    ``test_outputs`` the directory a test result's ``output_dir`` is relative to, which a role with a component built
+    from its checkout names, ``profiled`` whether the server runs under a profiler: one that does not is told that its
+    profile steps read the step budget instead."""
 
     base: ServerBase | None = None
-    checkouts: Sequence[str] = ()
+    components: Sequence[str] = ()
     test_outputs: Path | None = None
     profiled: bool = True
 
@@ -683,33 +685,44 @@ def role_prompt(
     ``references`` the reference material the session was given, each source's name and the directory it was copied
     to, ``server`` what it is told of the server its tests run, ``dev_leases`` how many dev sandboxes the session
     lends at once (none: the specialist has no GPU), and ``native`` the native trees its worktrees hold, by component
-    (none: native code is not built); a role with ``checkouts`` hands over the file the session wrote the options of
-    its server to in ``test_outputs``, when it wrote one, with the review it asks for.
+    (none: native code is not built); a role with a component built from its checkout hands over the file the session
+    wrote the options of its server to in ``test_outputs``, when it wrote one, with the review it asks for.
 
     Raises:
-        ValueError: ``workload`` names nothing, or ``checkouts`` come without ``test_outputs``.
+        ValueError: ``workload`` names nothing, or a component built from its checkout comes without ``test_outputs``.
     """
     named = " ".join(workload.named.split())
     if not named:
         raise ValueError("a specialist's role names the workload its session optimizes")
     gpu_rule = _DEV_SANDBOX if dev_leases > 0 else _NO_GPU
+    checkouts = _laid_over(server.components, CHECKOUT_BASE)
     role = _ROLE.format(
         workload=named,
         fake_gains=_fake_gains(),
-        first_idea=_FIRST_IDEA_CHECKOUT if server.checkouts else _FIRST_IDEA_INSTALLED,
+        first_idea=_FIRST_IDEA_CHECKOUT if checkouts else _FIRST_IDEA_INSTALLED,
         gpu_rule=gpu_rule,
         **asdict(workload.grading),
         wait_slots=workload.wait_slots,
     )
     sections = (
         _native(native or {}),
-        _checkouts(server.checkouts, server.test_outputs),
+        _checkouts(checkouts, server.test_outputs),
+        "".join(_TREE.format(component=component) for component in _laid_over(server.components, TREE_BASE)),
         workload.levers,
         "" if server.profiled else _UNPROFILED,
         _references(references or {}),
         _base(server.base),
     )
     return role + "".join(sections)
+
+
+def _laid_over(components: Sequence[str], base: str) -> tuple[str, ...]:
+    """Those of ``components`` whose source lies over ``base``."""
+    return tuple(name for name in components if COMPONENT_LAYOUTS[name].spec.source_base == base)
+
+
+_TREE = """
+{component}'s source: your worktree's root holds the operator's own checkout of the framework, at the commit the session took its snapshot of, as the component named {component}: every file there outside another component's tree is {component}'s, so pass component "{component}" to worktree_check and worktree_patch. Each test runs a copy of that snapshot with your change laid over it, and no build of the checkout exists, so only Python takes effect: a change to a compiled file, a C, C++, CUDA, HIP or Cython source or a build definition is refused."""
 
 
 _NATIVE = """

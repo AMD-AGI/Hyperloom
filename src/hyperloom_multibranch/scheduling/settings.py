@@ -6,6 +6,7 @@ hard limits."""
 
 from __future__ import annotations
 
+import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
@@ -14,6 +15,8 @@ from pathlib import Path
 from hyperloom.common.agentx_early_stop import EarlyStopMode, early_stop_mode
 from hyperloom.common.perf_metric import GRADED_OUTPUT
 from hyperloom.common.workload_defaults import DEFAULT_EP
+from hyperloom.frameworks.framework_paths import framework_root_env_names
+from hyperloom_common.fs_utils import lies_within
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind
 from hyperloom_multibranch.rulegate.agentx import AgentXObjective
 from hyperloom_multibranch.scheduling.reference import ReferenceSource
@@ -82,13 +85,39 @@ class InferenceXShape:
 
 
 @dataclass(frozen=True)
-class ScriptableShape:
-    """What a scriptable workload's script (xDiT's) is asked for beside the model directory: ``model_name``, the name
-    the framework's own registry knows the model by (``XDIT_MODEL_NAME``); and ``latency_budget_ms``, the ceiling
-    ``--max-latency-ms`` puts on the mean end-to-end latency of every test it is judged on, 0 for none."""
+class OperatorScript:
+    """The operator's own script a ``custom`` scriptable workload runs: ``framework_path`` is the checkout it runs
+    from, ``scripts_dir`` the directory its entrypoint is found in
+    (:func:`~hyperloom.frameworks.framework_paths.benchmark_script_in`), and ``extra_env`` the pins, by name,
+    every test's script is given (``--extra-env``)."""
 
-    model_name: str
+    framework_path: str
+    scripts_dir: str
+    extra_env: tuple[tuple[str, str], ...] = ()
+
+    def host_reads(self) -> dict[str, str]:
+        """What the script reads on this host besides the model, each path by what names it: the scripts directory, and
+        each absolute path a pin names, an element of a path list too, outside ``framework_path`` by its name and by
+        the path it resolves to (a test reads one inside on its copy of the checkout)."""
+
+        reads = {self.scripts_dir: "--benchmark-scripts-dir"}
+        for name, value in self.extra_env:
+            for element in value.split(os.pathsep):
+                if os.path.isabs(element) and not lies_within(element, self.framework_path):
+                    reads.setdefault(os.path.normpath(element), f"--extra-env {name}")
+        return reads
+
+
+@dataclass(frozen=True)
+class ScriptableShape:
+    """What a scriptable workload's script is asked for beside the model directory: for the script a framework ships
+    (xDiT's), ``model_name``, the name the framework's own registry knows the model by (``XDIT_MODEL_NAME``); for the
+    operator's own, ``operator``; and ``latency_budget_ms``, the ceiling ``--max-latency-ms`` puts on the mean end-to-end
+    latency of every test it is judged on, 0 for none."""
+
+    model_name: str = ""
     latency_budget_ms: float = 0.0
+    operator: OperatorScript | None = None
 
 
 @dataclass(frozen=True)
@@ -123,6 +152,21 @@ class Workload:
     def __post_init__(self) -> None:
         if self.inferencex is not None and self.scriptable is not None:
             raise ValueError("a workload is an InferenceX one or a scriptable one, not both")
+
+    @property
+    def operator(self) -> OperatorScript | None:
+        """The operator's own script the workload runs; ``None`` for the script a framework ships and for a server."""
+        return None if self.scriptable is None else self.scriptable.operator
+
+    @property
+    def pinned_envs(self) -> frozenset[str]:
+        """What the renderer pins in every point of a workload of the operator's own script: its ``--extra-env`` pins,
+        and its checkout under every name a resolver reads it by; nothing for any other workload."""
+
+        if self.operator is None:
+            return frozenset()
+        pins = (name for name, _ in self.operator.extra_env)
+        return frozenset({*pins, *framework_root_env_names(self.framework)})
 
     @property
     def model_basename(self) -> str:
@@ -276,6 +320,7 @@ __all__ = [
     "SWEEP_FACTORS",
     "InferenceXShape",
     "KernelOptimizer",
+    "OperatorScript",
     "PlaybookMode",
     "RunSettings",
     "ScriptableShape",
