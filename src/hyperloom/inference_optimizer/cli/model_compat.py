@@ -15,9 +15,9 @@ from hyperloom_common import gpu_card
 
 from .. import framework_registry
 from ...common.model_paths import resolve_local_model_dir
-from ..model_config_utils import (
+from hyperloom.model_facts.model_config_utils import (
     load_model_config_dict,
-    _model_has_dual_chunk_attention,
+    model_has_dual_chunk_attention,
 )
 
 
@@ -371,7 +371,7 @@ def _detect_missing_tokenizer_files(model_path: str, data: dict) -> str | None:
 
 def _detect_amd_dual_chunk_attention(model_path: str) -> str | None:
     """Return a reason when a model needs the AMD-unsupported dual-chunk backend."""
-    if not _model_has_dual_chunk_attention(model_path):
+    if not model_has_dual_chunk_attention(model_path):
         return None
     return (
         "model declares dual_chunk_attention_config but sglang requires "

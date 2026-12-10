@@ -51,7 +51,7 @@ from inference_suite.contracts import BaseLaunch, BaseLaunchError, LaunchModel, 
 
 from ..framework_paths import operator_benchmark_script
 from ..framework_registry import is_scriptable
-from ..model_config_utils import load_model_config_dict
+from hyperloom.model_facts.model_config_utils import load_model_config_dict
 from ..session.base_launch import write_base_launch
 
 _HTTP_OK = 200

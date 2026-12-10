@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 
-from hyperloom.inference_optimizer.model_config_utils import infer_model_class
+from hyperloom.model_facts.model_config_utils import infer_model_class
 
 
 def test_infer_model_class_dense_empty():

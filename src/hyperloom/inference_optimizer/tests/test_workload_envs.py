@@ -321,7 +321,7 @@ def test_mimo_v2_attention_pin_is_not_suppressed_by_a_compound_backend_flag(monk
 
 
 def test_sparse_block_size_is_not_suppressed_by_a_json_key(monkeypatch):
-    monkeypatch.setattr(we, "_sparse_kv_block_size", lambda _model: 128)
+    monkeypatch.setattr(we, "sparse_kv_block_size", lambda _model: 128)
     bench = {
         "framework": "vllm",
         "envs": {"EXTRA_VLLM_ARGS": '--speculative-config {"method":"mtp","block_size":4}'},
@@ -331,7 +331,7 @@ def test_sparse_block_size_is_not_suppressed_by_a_json_key(monkeypatch):
 
 
 def test_sparse_block_size_keeps_an_operator_pin(monkeypatch):
-    monkeypatch.setattr(we, "_sparse_kv_block_size", lambda _model: 128)
+    monkeypatch.setattr(we, "sparse_kv_block_size", lambda _model: 128)
     bench = {"framework": "vllm", "envs": {"EXTRA_VLLM_ARGS": "--block_size=64"}}
     we._pin_model_launch_workarounds(bench, "/models/sparse")
     assert bench["envs"]["EXTRA_VLLM_ARGS"] == "--block_size=64"

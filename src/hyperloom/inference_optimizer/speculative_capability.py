@@ -27,7 +27,7 @@ from typing import Any
 from inference_suite.argv import flag_occurrences, last_alias_value, speculative_config
 
 from .grid_server_args import SERVED_MODEL_FLAGS, TENSOR_PARALLEL_FLAGS
-from .model_config_utils import summarize_model_config
+from hyperloom.model_facts.model_config_utils import summarize_model_config
 
 CAPABILITY_UNSUPPORTED = "capability_unsupported"
 DRAFT_LIMITS_KEY = "speculative_draft_limits"

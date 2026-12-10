@@ -16,7 +16,7 @@ from typing import Any
 from hyperloom_common import gpu_card
 from hyperloom_common.checkpoint_quant import checkpoint_format
 from hyperloom_common.env import is_truthy
-from hyperloom.inference_optimizer.model_config_utils import load_model_config_dict
+from hyperloom.model_facts.model_config_utils import load_model_config_dict
 
 from . import forge_gemm_tuning
 from ._integrate_payload import _normalize_precision, _state_framework, _state_setting

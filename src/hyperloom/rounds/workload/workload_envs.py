@@ -95,10 +95,10 @@ from .framework_runtime import (
     _sync_repo_aliases,
     apply_scriptable_runtime_defaults,
 )
-from hyperloom.inference_optimizer.model_config_utils import (
-    _fp8_is_per_channel_per_token,
+from hyperloom.model_facts.model_config_utils import (
+    fp8_is_per_channel_per_token,
     load_model_config_dict,
-    _sparse_kv_block_size,
+    sparse_kv_block_size,
 )
 
 log = logging.getLogger(__name__)
@@ -643,7 +643,7 @@ def _pin_model_launch_workarounds(bench: dict[str, Any], model_path: str | None)
     # any duplicate last-wins anyway. Config unreadable (e.g. an uncached
     # hub-id) -> None -> no injection, prior behaviour preserved.
     if "vllm" in str(bench.get("framework") or "").lower():
-        if _sparse_bs := _sparse_kv_block_size(str(model_path or bench.get("model") or "")):
+        if _sparse_bs := sparse_kv_block_size(str(model_path or bench.get("model") or "")):
             add_server_arg_unless_pinned(
                 envs,
                 bench.get("framework"),
@@ -722,7 +722,7 @@ def _pin_runtime_build_envs(bench: dict[str, Any], model_path: str | None, flyds
         and str(bench.get("precision") or "").strip().lower() == "fp8"
         and card is not None
         and card.gfx == "gfx942"
-        and _fp8_is_per_channel_per_token(str(model_path or os.environ.get("MODEL_PATH", "")))
+        and fp8_is_per_channel_per_token(str(model_path or os.environ.get("MODEL_PATH", "")))
     ):
         envs.setdefault("SGLANG_USE_AITER_FP8_PER_TOKEN", "1")
 

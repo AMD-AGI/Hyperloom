@@ -41,7 +41,7 @@ from ..session.base_launch import shared_state_fields
 from .base_launch import resolve_base_launch
 from .executors import _build_specialist_executor, _register_executors
 from .model_gate import _load_model_arch, _load_model_config_tags
-from ..model_config_utils import summarize_model_config
+from hyperloom.model_facts.model_config_utils import summarize_model_config
 from ..native_builds import NativeBuildsRefused, record_server_options, start_candidate_builds
 from inference_suite import FrameworkProbeError
 

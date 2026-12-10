@@ -759,7 +759,7 @@ class _GemmTuningMixin:
         self._replace_latest_gemm_tuning_attempt(result)
 
     def _gemm_candidate_skip_reason(self, tuner_name: str, *, triton_moe_inert: bool) -> str:
-        from hyperloom.inference_optimizer.model_config_utils import model_supports_aiter_ck_fused_moe
+        from hyperloom.model_facts.model_config_utils import model_supports_aiter_ck_fused_moe
 
         if tuner_name == "vllm_moe_triton" and triton_moe_inert:
             log.warning(

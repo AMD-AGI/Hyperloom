@@ -21,10 +21,10 @@ from .. import framework_registry
 from ...common.model_paths import resolve_local_model_dir
 from ..session import sbd_v6
 from hyperloom_common.timeutil import now_iso
-from ..model_config_utils import (
-    _config_architectures,
+from hyperloom.model_facts.model_config_utils import (
+    config_architectures,
     load_model_config_dict,
-    _load_model_max_position_embeddings,
+    load_model_max_position_embeddings,
 )
 from .model_compat import _detect_incompatible_model_config
 
@@ -195,7 +195,7 @@ def _load_model_config_tags(model_path: str) -> dict:
     if data is None:
         return {}
     out: dict = {}
-    arches = _config_architectures(data)
+    arches = config_architectures(data)
     if arches:
         out["architectures"] = arches
     model_type = str(data.get("model_type") or "").strip()
@@ -223,7 +223,7 @@ def _config_declares_text_decoder(config: dict, architectures: list[str], model_
         nested = config.get(key)
         if not isinstance(nested, dict):
             continue
-        nested_architectures = _config_architectures(nested)
+        nested_architectures = config_architectures(nested)
         if any(_arch_is_supported_text_generation(a) for a in nested_architectures):
             return True
 
@@ -262,7 +262,7 @@ def _detect_unsupported_model(model_path: str) -> dict | None:
     nested = config.get("text_config")
     nested = nested if isinstance(nested, dict) else {}
     # Wrapper models may nest the real arch under text_config.
-    architectures = list(dict.fromkeys(_config_architectures(config) + _config_architectures(nested)))
+    architectures = list(dict.fromkeys(config_architectures(config) + config_architectures(nested)))
     first_arch = architectures[0] if architectures else ""
     model_type = str(config.get("model_type") or "").strip()
     model_type_l = model_type.lower()
@@ -510,7 +510,7 @@ def _context_headroom_tokens() -> int:
 def _resolve_max_model_len(isl: int, osl: int, model_path: str) -> int:
     """Resolve ``MAX_MODEL_LEN`` = ISL+OSL+headroom, clamped to ``max_position_embeddings`` (never stretch context)."""
     desired = int(isl) + int(osl) + _MAX_MODEL_LEN_HEADROOM
-    maxpos = _load_model_max_position_embeddings(model_path)
+    maxpos = load_model_max_position_embeddings(model_path)
     if maxpos:
         return min(desired, maxpos)
     return desired
@@ -635,7 +635,7 @@ def _preflight_context_window(args: argparse.Namespace, session_dir: Path) -> bo
     if isl <= 0 or osl <= 0:
         _record_context_window_unset(args, session_dir, isl=isl, osl=osl)
         return False
-    maxpos = _load_model_max_position_embeddings(str(getattr(args, "model", "") or ""))
+    maxpos = load_model_max_position_embeddings(str(getattr(args, "model", "") or ""))
     if not maxpos:
         headroom = _context_headroom_tokens()
         _record_model_gate_check(
@@ -868,7 +868,7 @@ def _preflight_unsupported_model_arch(
     if hit is None:
         config = load_model_config_dict(model)
         passed = config is not None
-        architectures = _config_architectures(config) if passed else []
+        architectures = config_architectures(config) if passed else []
         _record_model_gate_check(
             args,
             session_dir,
