@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from hyperloom.orchestrator.actions.executors._subprocess_kill import resolve_benchmark_timeouts
+from hyperloom.rounds.subprocess_kill import resolve_benchmark_timeouts
 from hyperloom.orchestrator.phases import machine_state as ps
 
 SESSION_LEFT = 40000.0

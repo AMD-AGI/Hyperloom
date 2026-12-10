@@ -15,17 +15,16 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from ....state.failure_evidence import FAILURE_ATTRIBUTION_ENVIRONMENT
+from hyperloom.rounds.failure_evidence import FAILURE_ATTRIBUTION_ENVIRONMENT
 from .._integrate_attempt import IntegrateAttempt
-from ..candidate_builds import CandidateBuilds, TreeBuildStatus
-from ..patching._patch_snapshot import _patch_touched_paths
+from hyperloom.rounds.candidate_builds import (
+    NATIVE_BUILD_INFRA_CLASS,
+    NATIVE_COMPILE_ERROR_CLASS,
+    CandidateBuilds,
+    TreeBuildStatus,
+)
 
 log = logging.getLogger(__name__)
-
-#: Error class of a candidate whose tree did not build: the candidate's failure, reverted without a bench.
-_NATIVE_COMPILE_ERROR_CLASS = "native_compile_error"
-#: Error class of a build the machine failed: no verdict on the candidate.
-_NATIVE_BUILD_INFRA_CLASS = "native_build_infra"
 
 
 class BuildStageMixin:
@@ -45,10 +44,7 @@ class BuildStageMixin:
                 attempt,
                 f"the candidate changed {root or 'no tree'}, and the session builds its server from {native.checkout}",
             )
-        paths = _patch_touched_paths(root, attempt.applied) + [
-            str(entry["rel_target"]) for entry in attempt.applied_artifacts if entry.get("rel_target")
-        ]
-        build = await asyncio.to_thread(native.build_tree, paths)
+        build = await asyncio.to_thread(native.build_tree, [write.path for write in attempt.written(root)])
         attempt.native_build = build
         log.info(
             "integrate_patch: native build of task=%s: %s key=%s reused=%s",
@@ -63,7 +59,7 @@ class BuildStageMixin:
             return _build_failed(attempt, build.detail)
         return {
             "status": "reverted",
-            "error_class": _NATIVE_COMPILE_ERROR_CLASS,
+            "error_class": NATIVE_COMPILE_ERROR_CLASS,
             "error": build.detail,
             "reason": f"the candidate does not build: {build.detail[-500:]}",
             "specialist_task_id": attempt.specialist_task_id,
@@ -81,7 +77,7 @@ def _build_failed(attempt: IntegrateAttempt, detail: str) -> dict[str, Any]:
     """The result of a candidate the machine could not build: no verdict on it."""
     return {
         "status": "failed",
-        "error_class": _NATIVE_BUILD_INFRA_CLASS,
+        "error_class": NATIVE_BUILD_INFRA_CLASS,
         "failure_attribution": FAILURE_ATTRIBUTION_ENVIRONMENT,
         "error": detail,
         "reason": f"the candidate could not be built here: {detail[-500:]}",

@@ -268,10 +268,8 @@ class LineageEvent:
 class BaselineRecord:
     """The PRELUDE baseline the rule gate measured, per metric; every recorded value is anchored to it.
 
-    ``request_ids`` are the root tests it anchored on. An AgentX session that ran a PRELUDE child anchored on that
-    child's own run instead, with no root test: its record's ``source`` names the run and ``wall_seconds`` is how long
-    it took. Nothing writes either any more; they are read back from those sessions' blackboards. A record an older
-    session wrote with a ``short_prompt_floor`` reads as one without it.
+    ``request_ids`` are the root tests it anchored on. A record an older session wrote with a ``short_prompt_floor``
+    reads as one without it.
     """
 
     root_commit: str
@@ -279,8 +277,6 @@ class BaselineRecord:
     dispersion_pct: Mapping[str, float]
     threshold_pct: Mapping[str, float]
     request_ids: tuple[str, ...]
-    source: str = ""
-    wall_seconds: float | None = None
 
     @property
     def bar_pct(self) -> float | None:

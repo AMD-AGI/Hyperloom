@@ -94,9 +94,7 @@ def runner_owned(framework: Framework) -> frozenset[str]:
     metrics switch it turns on when the round scrapes ``/metrics`` and the flags a launcher allocates beside them, as
     the framework's facts spell them."""
     facts = framework_facts(framework)
-    guard = facts.server_flags.guarded() if facts.server_flags is not None else ()
-    flags = (*facts.allocated_flags, *guard, facts.metrics_flag)
-    return frozenset(canonical_flag_name(flag) for flag in flags if flag)
+    return frozenset(map(canonical_flag_name, (*facts.allocated_flags, *facts.round_flags())))
 
 
 @dataclass(frozen=True)

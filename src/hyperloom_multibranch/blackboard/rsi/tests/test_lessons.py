@@ -252,6 +252,7 @@ def test_a_person_lists_shows_revises_retires_and_purges_lessons_from_the_comman
     assert [head.author for head in pool.lessons()[other].heads] == ["x"] and pool.lessons()[other].retired is not None
     assert LESSON not in pool.lessons() and [item.author for item in pool.purges()] == [human_author("curator")]
     assert main(["list"]) == 2
+    assert f"set {ARCHIVE_ENV}; a session started with {ARCHIVE_ENV} unset used rsi-archive" in capsys.readouterr().err
 
 
 def test_a_purge_cut_short_after_its_record_is_written_is_finished_by_running_it_again(

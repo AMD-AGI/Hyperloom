@@ -106,7 +106,12 @@ transition itself.
 PRELUDE establishes the session baseline:
 
 1. `baseline` measures the starting throughput and records the benchmark
-   invocation needed to reproduce it.
+   invocation needed to reproduce it. On a single node a served fixed
+   workload is tested in two rounds on one server: a bench that boots the
+   server and is discarded, then the measured bench, which the accuracy eval
+   follows. Every later test of a candidate runs in the same order, so a
+   candidate and the anchor it is graded against are measured on a server no
+   eval has loaded.
 2. `roofline` or `profile` captures the first performance analysis.
    `roofline` is the preferred composite path when enabled; it wraps
    profiling, trace analysis, and snapshot publication.
@@ -138,7 +143,11 @@ A KEEP in ENABLEMENT is graded on runnability and the accuracy floor, not
 throughput. The phase exits normally when `baseline_tput > 0`, the
 revalidation window is closed, and all in-flight enablement work is drained.
 It exits terminally on `server_argv_invalid`, `environment_fault`, or
-`enablement_attempts_exhausted` (eight consecutive failed rounds).
+`enablement_attempts_exhausted` (eight consecutive failed rounds). Under
+`--no-source-changes` it also exits on
+`enablement_blocked_by_no_source_changes`, at the first round whose fix is a
+source, file or runtime change: the session refuses that fix, and another round
+would author one that is refused again.
 
 Only the enablement lane authors rounds here; the LLM proposes no action.
 A round that reaches its executor after the lane stopped taking rounds is skipped.
@@ -523,19 +532,59 @@ One phase, two levers worked in parallel:
 
 A patch whose context an earlier KEEP moved is merged rather than dropped. On
 a git tree, a patch the strict `git apply` refuses, and that the tree does not
-already hold, is merged onto HEAD, which carries every KEEP so far: first with
-`git apply -3` (strategy `three_way`), then by keeping both sides of every
-conflict region whose merge base is empty (strategy `union_disjoint`). A union
-must keep every line the patch adds and, in a `.py` file, must parse and define
-no module-level name twice unless HEAD already does. A merged patch is
+already hold, is merged onto the tree, which carries every KEEP so far. The
+merge is computed on copies: each file's base is the blob the patch's `index`
+line names, and the patch applied to it is merged with the file as it stands
+(strategy `three_way`), then by keeping both sides of every conflict region
+whose merge base is empty (strategy `union_disjoint`). A union must keep every
+line the patch adds and, in a `.py` file, must parse and define no module-level
+name twice unless the file already does. A merged patch is written to the tree,
 benchmarked like any other and listed under `patches_merged` in the result,
 with its strategy and merge steps. A region where both sides changed the same
-lines is declined, never resolved: the files the merge touched are restored to
-HEAD and the round ends `apply_failed`, its `error` carrying the strict apply
-error plus the merge steps. A `perf_framework` or `perf_explore` patch is then
-re-authored on the kept stack, within the authored-lane retry cap. A tree that
-is not a git checkout has no merge step: a patch that does not apply ends the
-round `apply_failed`.
+lines is declined, never resolved: nothing is written and the round ends
+`apply_failed`, its `error` carrying the strict apply error plus the merge
+steps. A `perf_framework` or `perf_explore` patch is then
+re-authored on the kept stack, within the authored-lane retry cap. A tree no
+checkout tracks has no merge step: a patch that does not apply exactly there
+is tried once more with GNU `patch` and its default fuzz, and ends the round
+`apply_failed` when that is refused too.
+
+A candidate is measured on the checkout's `HEAD` plus its own files:
+uncommitted work in the checkout is set aside first. A REVERT, a cancelled
+round and a resume after a kill restore every file the candidate wrote: files
+it created are removed whether or not git ignores them, and the uncommitted
+work is back as it was, the index untouched. A KEEP commits exactly the
+candidate's files and puts the uncommitted work back on top; work that does
+not merge stops the session with `patch_recovery_incomplete`, and the resume
+takes the KEEP back and returns the file. No stash entry is made, and the tree
+is never reset or cleaned.
+
+`--no-source-changes` keeps the second lever to launch configuration: every
+route that can change a source tree or the installed environment lands through
+`integrate_patch`, which skips such a round (`skipped_reason=no_source_changes`)
+before anything is applied. A server argument or environment variable whose
+value names a file under the session directory is such a change, since the file
+is what would be kept: `integrate_patch` skips that round, a specialist's
+proposal with such a setting is dropped when its result is admitted
+(`proposal_names_session_file`), an `explore` whose grid or base layer holds
+one is denied at admission (`explore_names_session_file`), and an explore round
+skips any variant with one, whoever recorded it and when (`names_session_file`).
+Specialists still run and their configuration
+proposals are still benched, but work only that gate would refuse is not
+started: a specialist that would author a patch without a bench loop runs as
+read-only research, no targeted build is started, and an upstream pull request's
+own diff is not queued (a candidate with no authoring route ends `skipped`).
+Framework authoring rounds (an upstream-PR port, the local-exploration arm)
+still run and are told only configuration is kept: a patch they deliver is
+skipped by that gate, a configuration proposal is benched.
+`--no-framework-local-explore` remains the switch that saves the
+local-exploration arm's budget. The kernel phase and the PRELUDE warm replay
+never reach that gate, so the flag turns both off as well, as `--no-kernel` and
+`--no-warm-replay` do: the one flag gives a result that holds only server
+arguments and environment variables. Passed on a resume, the flag holds from
+that leg on and removes nothing the session kept before it: a source patch stays
+on the stack, and a session that kept an install or a runtime in enablement has
+its next enablement round refused.
 
 `specialist` serves both levers — investigation, patch authoring, and
 candidate discovery are all dispatches of the one specialist action. An

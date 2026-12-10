@@ -16,7 +16,7 @@ import pytest
 from hyperloom.common.outside_facts.kernel_knob import KnobSpecError
 from hyperloom.measure.runner.native.backend_ops import BackendOpsError
 from hyperloom.measure.runner.native.knob_sweep import SweepError, SweepHooks, SweepTiming, plan_sweep, run_sweep
-from hyperloom.orchestrator.actions.executors.candidate_builds import TreeBuild, TreeBuildStatus
+from hyperloom.rounds.candidate_builds import TreeBuild, TreeBuildStatus
 
 _ANCHOR = "    if (table_id == MMVQ_PARAMETERS_RDNA3_0) {"
 _MMVQ = "int calc_nwarps(int type, int ncols_dst, int table_id) {\n" + _ANCHOR + "\n        return 1;\n    }\n}\n"

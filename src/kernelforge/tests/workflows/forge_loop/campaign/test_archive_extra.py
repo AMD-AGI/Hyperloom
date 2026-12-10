@@ -90,6 +90,11 @@ def test_load_meta_missing_is_empty(tmp_path):
     assert archive.load_meta(9) == {}
 
 
+def test_read_candidate_file_missing_is_empty(tmp_path):
+    archive = CandidateArchive(str(tmp_path))
+    assert archive.read_candidate_file(9, "change.diff") == ""
+
+
 # ── digest ──────────────────────────────────────────────────────────────────────
 
 

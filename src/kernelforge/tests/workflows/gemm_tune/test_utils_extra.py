@@ -110,6 +110,14 @@ def test_check_gpu_status_nonzero_rc(monkeypatch):
     assert check_gpu_status() == []
 
 
+def test_check_gpu_status_not_found(monkeypatch):
+    def boom(*a, **k):
+        raise FileNotFoundError("rocm-smi")
+
+    monkeypatch.setattr(utils.subprocess, "run", boom)
+    assert check_gpu_status() == []
+
+
 def test_check_gpu_status_bad_json(monkeypatch):
     monkeypatch.setattr(utils.subprocess, "run", lambda *a, **k: _Proc(stdout="not json"))
     assert check_gpu_status() == []

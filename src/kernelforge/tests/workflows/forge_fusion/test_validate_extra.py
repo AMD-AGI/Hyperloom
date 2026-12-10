@@ -146,6 +146,29 @@ def test_serving_smoke_tp_exposes_enough_gpus(monkeypatch, tmp_path):
     assert captured["cmd"][captured["cmd"].index("--tensor-parallel-size") + 1] == "8"
 
 
+def test_serving_smoke_vllm_uses_vllm_launcher_and_probe(monkeypatch, tmp_path):
+    _patch_smoke_common(monkeypatch, tmp_path)
+    captured = {}
+
+    def fake_popen(cmd, *a, **k):
+        captured["cmd"] = cmd
+        return _FakeServer([None, None])
+
+    monkeypatch.setattr(serving_smoke_mod.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(serving_smoke_mod, "_tail_text", lambda *a, **k: "Application startup complete.\n")
+    # vLLM path must NOT use sglang.bench_serving; it uses the HTTP decode probe.
+    monkeypatch.setattr(serving_smoke_mod, "_vllm_decode_probe", lambda *a, **k: (True, "3 decode completions ok"))
+    import time
+
+    monkeypatch.setattr(time, "sleep", lambda *_: None)
+    ok, reason = serving_smoke(
+        SmokeServer("/m", {"F": "1"}, framework="vllm"), timeout_s=5, log_path=str(tmp_path / "v.log")
+    )
+    assert ok is True and "survives" in reason
+    assert captured["cmd"][:2] == ["vllm", "serve"]
+    assert not any("sglang" in str(c) for c in captured["cmd"])
+
+
 def _recipe(**over) -> Recipe:
     base = dict(
         pattern_id="p",

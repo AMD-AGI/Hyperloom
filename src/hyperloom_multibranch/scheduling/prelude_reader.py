@@ -5,7 +5,9 @@
 
 The root is the checkout the operator named in :data:`MB_FRAMEWORK_REPO_ENV`, at its ``HEAD``, launched as the main
 flow launches it, without a patch (:func:`launched_root`); a session that names no checkout, its framework installed as
-a package, is pinned to nothing.
+a package, is pinned to nothing. A base launch measured in an environment that holds what no recipe carries, such as
+patches an enablement left applied in place, names it as unexpressed, and so does the root: the session's recipes are
+then incomplete, and none is written back to the Recipe KB.
 """
 
 from __future__ import annotations
@@ -47,11 +49,15 @@ class UpstreamPin:
     ref: str
 
 
-def launched_root(framework: str, env: Mapping[str, str], base_image_digest: str) -> Recipe:
+def launched_root(
+    framework: str, env: Mapping[str, str], base_image_digest: str, unexpressed: tuple[str, ...] = ()
+) -> Recipe:
     """The root recipe of a session run with ``env``: the framework checkout ``env`` names, at its ``HEAD``, on
-    ``base_image_digest``. Raises :class:`PreludeReadError`. Blocks."""
+    ``base_image_digest``, naming as ``unexpressed`` what the session's base launch names. Raises
+    :class:`PreludeReadError`. Blocks."""
 
-    return root_recipe(framework, framework_pin(_checkout(env.get(MB_FRAMEWORK_REPO_ENV, ""))), base_image_digest)
+    pin = framework_pin(_checkout(env.get(MB_FRAMEWORK_REPO_ENV, "")))
+    return root_recipe(framework, pin, base_image_digest, unexpressed)
 
 
 def launched_framework_version(framework: str, env: Mapping[str, str]) -> str:
@@ -79,13 +85,15 @@ def framework_pin(root: Path | None) -> UpstreamPin | None:
     return UpstreamPin(repo_url=url, ref=_git(root, "rev-parse", "HEAD"))
 
 
-def root_recipe(framework: str, pin: UpstreamPin | None, base_image_digest: str) -> Recipe:
+def root_recipe(
+    framework: str, pin: UpstreamPin | None, base_image_digest: str, unexpressed: tuple[str, ...] = ()
+) -> Recipe:
     """The baseline as a recipe on ``base_image_digest``: the main flow's own launch, and ``framework`` at ``pin``
-    without a patch."""
+    without a patch; ``unexpressed`` names what the environment holds that the recipe does not carry."""
 
     try:
         components = () if pin is None else (ComponentPatches(framework, pin.repo_url, pin.ref),)
-        return Recipe(base_image_digest=base_image_digest, components=components)
+        return Recipe(base_image_digest=base_image_digest, components=components, unexpressed=unexpressed)
     except RecipeError as exc:
         raise PreludeReadError(f"the framework checkout is not a valid root recipe: {exc}") from exc
 

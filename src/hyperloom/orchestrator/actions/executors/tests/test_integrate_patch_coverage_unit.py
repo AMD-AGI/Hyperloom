@@ -17,16 +17,17 @@ import pytest
 
 from hyperloom.orchestrator.tests._helpers import patch_integrate_patch_roots
 
-from hyperloom.orchestrator.actions.executors import _accuracy_gate
+from hyperloom.rounds import accuracy_gate
 from hyperloom.orchestrator.actions.executors.integrate import _integrate_apply as integrate_apply
 from hyperloom.orchestrator.actions.executors.patching import _patch_sources as patch_sources
-from hyperloom.orchestrator.actions.executors import integrate_patch as ip
 from hyperloom.orchestrator.actions.executors.patching import _patch_artifacts as patch_artifacts
 from hyperloom.orchestrator.actions.executors.integrate import _integrate_results as integrate_results
 
 from hyperloom.orchestrator.tests._helpers import integrate_extra, variant_result
 from hyperloom.orchestrator.actions.executors.integrate_patch import IntegratePatchExecutor
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import (
+from hyperloom.orchestrator.delivery import change
+from hyperloom.orchestrator.delivery.change import ChangeWindow
+from hyperloom.rounds.workload.workload_envs import (
     FrameworkScriptMismatchError,
 )
 from hyperloom.orchestrator.loop.sub_agent_runner import RunnerContext
@@ -459,7 +460,7 @@ async def test_bench_patch_missing_baseline_skips_with_warning(tmp_path, monkeyp
 
     monkeypatch.setattr(integrate_bench, "run_grid", _fake_run_grid)
     monkeypatch.setattr(integrate_bench, "parse_eval_results", _passing_eval_results)
-    monkeypatch.setattr(_accuracy_gate, "parse_eval_results", _passing_eval_results)
+    monkeypatch.setattr(accuracy_gate, "parse_eval_results", _passing_eval_results)
     ex = IntegratePatchExecutor(session_dir=tmp_path)
     with caplog.at_level("WARNING"):
         _, gate = await ex._bench_patch(
@@ -487,16 +488,16 @@ async def test_bench_patch_config_not_found(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_artifact_install_failed_restores_user_stash(tmp_path, monkeypatch):
-    # An artifact-install failure with a dirty tree must restore the auto-stash;
-    # otherwise the untracked user file stays trapped in the git stash.
+async def test_artifact_install_failed_gives_the_uncommitted_work_back(tmp_path, monkeypatch):
+    # An artifact-install failure on a dirty tree still gives back the work that
+    # was set aside; otherwise the untracked user file stays under the session.
     session = tmp_path / "s"
     session.mkdir()
     repo = tmp_path / "fw"
     _init_git_repo(repo)
     _write_workspace(session, "spec")
 
-    # Dirty the tree with an untracked file so integrate_patch auto-stashes (-u).
+    # Dirty the tree with an untracked file, which integrate_patch sets aside.
     scratch = repo / "user_scratch.txt"
     scratch.write_text("user work in progress\n", encoding="utf-8")
 
@@ -519,11 +520,14 @@ async def test_artifact_install_failed_restores_user_stash(tmp_path, monkeypatch
         )
         return [spec], []
 
-    def _fake_apply(self, specs, *, backup_root):
-        return [], [{"artifact": "tuned.json", "error": "disk full"}]
+    set_aside_at_install: list[bool] = []
+
+    def _fake_install(_window, _source, _target, _root):
+        set_aside_at_install.append(not scratch.exists())
+        raise OSError("disk full")
 
     monkeypatch.setattr(integrate_results, "_resolve_artifact_specs", _fake_resolve)
-    monkeypatch.setattr(IntegratePatchExecutor, "_apply_artifacts", _fake_apply)
+    monkeypatch.setattr(ChangeWindow, "install", _fake_install)
 
     ex = IntegratePatchExecutor(session_dir=session)
     res = await ex(
@@ -535,10 +539,10 @@ async def test_artifact_install_failed_restores_user_stash(tmp_path, monkeypatch
 
     assert res["status"] == "apply_failed"
     assert res["error_class"] == "artifact_install_failed"
-    # The user's untracked file must be back in the working tree, not stranded
-    # in the stash. This is the regression the fix guards against.
-    assert scratch.exists(), "user auto-stash was not restored after artifact_install_failed"
+    assert set_aside_at_install == [True]
+    assert scratch.exists(), "the set-aside work was not given back after artifact_install_failed"
     assert scratch.read_text(encoding="utf-8") == "user work in progress\n"
+    assert (repo / "src.py").read_text(encoding="utf-8") == "def f():\n    return 1\n"
 
 
 _UNAPPLIABLE_PATCH = """\
@@ -607,10 +611,9 @@ async def test_a_patch_failing_before_the_artifact_install_is_not_a_restore_faul
     """A planned artifact must not turn a normal apply failure into a stop.
 
     The plan is recorded before the apply, so a patch that fails leaves an
-    artifact phase that never installed anything. Reading the plan as an
-    obligation made the revert report a missing artifact ledger, which is graded
-    ``integrate_restore_incomplete`` and stops the whole session -- while the
-    patch that did land stayed in the framework tree.
+    artifact that was never installed. Reading the plan as an obligation would
+    grade the revert ``integrate_restore_incomplete`` and stop the whole session
+    -- while the patch that did land stayed in the framework tree.
     """
     session = tmp_path / "s"
     session.mkdir()
@@ -629,78 +632,70 @@ async def test_a_patch_failing_before_the_artifact_install_is_not_a_restore_faul
     assert "recovery_errors" not in res
     assert (repo / "src.py").read_text(encoding="utf-8") == "def f():\n    return 1\n"
     assert not artifact_target.exists()
-    assert list(session.glob("runs/integrate_patch/**/artifact_backups/backup_ledger.jsonl")), (
-        "the artifact preimages were not committed before the patches ran"
-    )
 
 
-@_needs_patch_cli
+def _tree_files(root: Path) -> dict[str, str]:
+    return {path.name: path.read_text(encoding="utf-8") for path in sorted(root.iterdir())}
+
+
 @pytest.mark.asyncio
-async def test_a_later_patch_failing_to_prepare_still_reverts_the_earlier_one(tmp_path, monkeypatch):
-    """One ledger serves every patch, so the second one's tail is uncommitted.
-
-    The first patch is applied with its preimage committed; the second cannot
-    copy its second target and so never runs at all. Refusing the whole ledger
-    over that uncommitted tail left the first patch in the framework tree and
-    graded an untouched-but-for-that tree as an environment fault.
-    """
-    from hyperloom.orchestrator.actions.executors.patching import _nogit_patch
-
+async def test_a_later_patch_that_cannot_be_recorded_still_reverts_the_earlier_one(tmp_path, monkeypatch):
+    """One window serves every patch of the attempt. The first patch is written with its files recorded; the second
+    cannot be recorded, so none of its files is written, and the undo takes the first one back out. A disk that
+    cannot hold the record is the host's fault, not the patch's: it is raised, not sent back to be re-authored."""
     session = tmp_path / "s"
     session.mkdir()
     repo = _nogit_tree(tmp_path / "fw")
+    before = _tree_files(repo)
     _write_two_patch_workspace(session, "spec", _TWO_TARGET_PATCH)
-    real_copy2 = shutil.copy2
+    real_record = change.record_writes
+    recorded: list[list[str]] = []
 
-    def refuse_third(src, dst, *args, **kwargs):
-        if Path(src).name == "third.py":
+    def refuse_the_second(directory, writes):
+        if recorded:
             raise OSError("no space left on device")
-        return real_copy2(src, dst, *args, **kwargs)
+        recorded.append([write.path for write in writes])
+        real_record(directory, writes)
 
-    monkeypatch.setattr(_nogit_patch.shutil, "copy2", refuse_third)
+    monkeypatch.setattr(change, "record_writes", refuse_the_second)
 
-    res = await IntegratePatchExecutor(session_dir=session)(
-        _make_ctx("t", {"specialist_task_id": "spec", "framework_source_root": str(repo)})
-    )
+    with pytest.raises(OSError, match="no space left"):
+        await IntegratePatchExecutor(session_dir=session)(
+            _make_ctx("t", {"specialist_task_id": "spec", "framework_source_root": str(repo)})
+        )
 
-    assert res["status"] == "apply_failed"
-    assert res["error_class"] == "git_apply_failed"
-    assert "recovery_errors" not in res
-    assert (repo / "src.py").read_text(encoding="utf-8") == "def f():\n    return 1\n"
-    assert (repo / "other.py").read_text(encoding="utf-8") == "other\n"
-    assert (repo / "third.py").read_text(encoding="utf-8") == "third\n"
+    assert recorded == [["src.py"]]
+    assert _tree_files(repo) == before
+    assert change.open_windows(session) == ()
 
 
-@_needs_patch_cli
 @pytest.mark.asyncio
-async def test_a_crash_while_preparing_a_later_patch_still_reverts_the_earlier_one(tmp_path, monkeypatch):
-    """The same tail, reached by losing the process rather than by returning."""
-    from hyperloom.orchestrator.actions.executors.patching import _nogit_patch
-
+async def test_a_crash_while_writing_a_later_patch_still_reverts_the_earlier_one(tmp_path, monkeypatch):
+    """The same series, cut short by losing the task between the two files of the second patch."""
     session = tmp_path / "s"
     session.mkdir()
     repo = _nogit_tree(tmp_path / "fw")
+    before = _tree_files(repo)
     _write_two_patch_workspace(session, "spec", _TWO_TARGET_PATCH)
-    real_append = _nogit_patch.append_record
-    appended: list[str] = []
+    real_place = change.place_file
+    placed: list[str] = []
 
-    def lose_the_process(backup_root, record):
-        if len(appended) == 2:
+    def lose_the_task(source, target, temp):
+        if len(placed) == 2:
             raise asyncio.CancelledError
-        appended.append(str(record.get("target")))
-        return real_append(backup_root, record)
+        placed.append(target.name)
+        real_place(source, target, temp)
 
-    monkeypatch.setattr(_nogit_patch, "append_record", lose_the_process)
+    monkeypatch.setattr(change, "place_file", lose_the_task)
 
     with pytest.raises(asyncio.CancelledError):
         await IntegratePatchExecutor(session_dir=session)(
             _make_ctx("t", {"specialist_task_id": "spec", "framework_source_root": str(repo)})
         )
 
-    assert [Path(t).name for t in appended] == ["src.py", "other.py"]
-    assert (repo / "src.py").read_text(encoding="utf-8") == "def f():\n    return 1\n"
-    assert (repo / "other.py").read_text(encoding="utf-8") == "other\n"
-    assert (repo / "third.py").read_text(encoding="utf-8") == "third\n"
+    assert placed == ["src.py", "other.py"]
+    assert _tree_files(repo) == before
+    assert change.open_windows(session) == ()
 
 
 @pytest.mark.asyncio
@@ -896,8 +891,8 @@ async def test_cancel_preserves_cancellation_when_recovery_save_fails(tmp_path, 
     assert state.pending_integrate
 
 
-async def _apply_only_with_failing_first_save(tmp_path, error):
-    """Run an apply-only integrate whose first state save (the pending sentinel) raises ``error``."""
+async def _integrate_with_failing_first_save(tmp_path, error, bench):
+    """Run an integrate whose first state save (the pending sentinel) raises ``error``; ``bench`` answers its bench."""
     from types import SimpleNamespace
 
     session = tmp_path / "session"
@@ -917,77 +912,48 @@ async def _apply_only_with_failing_first_save(tmp_path, error):
         current_best={},
         save=save,
     )
-    params = {"specialist_task_id": "spec", "framework_source_root": str(repo), "apply_only": True}
-    return await IntegratePatchExecutor(session_dir=session)(_make_ctx("task", params, {"shared_state": state}))
+    params = {"specialist_task_id": "spec", "framework_source_root": str(repo), "base_tput": 100.0}
+    executor = IntegratePatchExecutor(session_dir=session)
+    executor._bench_patch = bench
+    try:
+        return await executor(_make_ctx("task", params, {"shared_state": state}))
+    finally:
+        assert state.pending_integrate == {}
 
 
 @pytest.mark.asyncio
-async def test_a_failed_sentinel_write_does_not_stop_the_apply(tmp_path):
-    result = await _apply_only_with_failing_first_save(tmp_path, OSError("disk full"))
-    assert result["status"] == "applied_no_bench"
+@pytest.mark.parametrize("error", [OSError("disk full"), TypeError("not JSON serializable")], ids=["disk", "bug"])
+async def test_a_sentinel_that_cannot_be_saved_aborts_before_the_tree_is_touched(tmp_path, error):
+    """A tree written behind a sentinel that never reached disk is one no resume would know to take back."""
+    (tmp_path / "fw").mkdir()
+    operator_file = tmp_path / "fw" / "notes.txt"
+    operator_file.write_text("uncommitted\n")
 
+    async def bench(_bench_leg, **_kwargs):
+        pytest.fail("the round was benched after its sentinel could not be written")
 
-@pytest.mark.asyncio
-async def test_a_sentinel_serialization_bug_aborts_before_the_tree_is_touched(tmp_path):
-    with pytest.raises(TypeError, match="not JSON serializable"):
-        await _apply_only_with_failing_first_save(tmp_path, TypeError("not JSON serializable"))
+    with pytest.raises(type(error), match=str(error)):
+        await _integrate_with_failing_first_save(tmp_path, error, bench)
+
     assert (tmp_path / "fw" / "src.py").read_text() == "def f():\n    return 1\n"
+    assert operator_file.read_text() == "uncommitted\n"
+    assert change.open_windows(tmp_path / "session") == ()
 
 
 @pytest.mark.asyncio
-async def test_apply_only_restores_user_stash_but_resume_refuses_unproven_user_merge(tmp_path):
-    from types import SimpleNamespace
-
-    session = tmp_path / "session"
-    repo = tmp_path / "fw"
-    _init_git_repo(repo)
-    _write_workspace(session, "spec")
-    user = repo / "user.txt"
-    user.write_text("USER")
-    state = SimpleNamespace(
-        phase="FRAMEWORK_AGENT",
-        enablement=EnablementRound(),
-        current_best={},
-        save=lambda _path: None,
-    )
-    result = await IntegratePatchExecutor(session_dir=session)(
-        _make_ctx(
-            "task",
-            {
-                "specialist_task_id": "spec",
-                "framework_source_root": str(repo),
-                "apply_only": True,
-            },
-            {"shared_state": state},
-        )
-    )
-    assert result["status"] == "applied_no_bench"
-    assert user.read_text() == "USER"
-    assert ip.restore_pending_integrate(state.pending_integrate)["failed"]
-    assert user.read_text() == "USER"
-    assert (repo / "src.py").read_text().endswith("return 2\n")
-
-
-@pytest.mark.asyncio
-async def test_cancel_mid_non_git_apply_restores_prepared_ledger_without_returned_records(tmp_path, monkeypatch):
-    from hyperloom.orchestrator.actions.executors.patching import _nogit_patch
-
+async def test_cancel_with_a_file_half_written_restores_it(tmp_path, monkeypatch):
+    """The record of a file is durable before the file is touched, so a write cut short is still taken back."""
     session = tmp_path / "session"
     repo = tmp_path / "fw"
     repo.mkdir()
     (repo / "src.py").write_text("def f():\n    return 1\n")
     _write_workspace(session, "spec")
-    real_run = subprocess.run
 
-    def interrupt(cmd, *args, **kwargs):
-        if cmd[0] == "patch":
-            if "--dry-run" in cmd:
-                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
-            (repo / "src.py").write_text("partial\n")
-            raise asyncio.CancelledError
-        return real_run(cmd, *args, **kwargs)
+    def interrupt(_source, target, _temp):
+        target.write_text("partial\n")
+        raise asyncio.CancelledError
 
-    monkeypatch.setattr(_nogit_patch.subprocess, "run", interrupt)
+    monkeypatch.setattr(change, "place_file", interrupt)
     with pytest.raises(asyncio.CancelledError):
         await IntegratePatchExecutor(session_dir=session)(
             _make_ctx(

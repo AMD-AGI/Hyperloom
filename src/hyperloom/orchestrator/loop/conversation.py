@@ -22,7 +22,7 @@ from ..specialists.reap_watch import newest_activity, specialist_activity_paths
 from ..roles.base import BackendTurnResult
 from ..bus.message_bus import Message
 from hyperloom.inference_optimizer.trace.conversation_trace import ConversationRecord, append_conversation
-from ..state.failure_evidence import UNMEASURED_OUTCOMES, render_failure_line
+from hyperloom.rounds.failure_evidence import UNMEASURED_OUTCOMES, render_failure_line
 from ..state.shared_state import KbInjection
 from hyperloom_common.coerce import to_str_list, to_unix
 from hyperloom.common.env_safety import redact_secret_values

@@ -334,7 +334,7 @@ def _add_model_context_arguments(opt: argparse.ArgumentParser) -> None:
         default=0.0,
         help="Wait after each tick, ended early when a running action finishes or a stop arrives (0 = none)",
     )
-    # Unset defaults resolve once preflight has loaded .env (_resolve_models_for_run).
+    # Unset defaults resolve once preflight has loaded .env (resolve_models_for_run).
     opt.add_argument("--claude-model", type=str, default=None)
     opt.add_argument("--codex-model", type=str, default=None)
 

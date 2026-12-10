@@ -112,6 +112,22 @@ def _nongit_pkg(tmp_path):
     return repo, src, tmp_path / "out"
 
 
+def test_export_nongit_uses_pristine_snapshot(tmp_path):
+    """Repro: a non-git framework (pip install) must STILL produce a patch."""
+    repo, src, out = _nongit_pkg(tmp_path)
+    # author edits the source in place (env-gated fusion)
+    src.write_text(
+        "import os\nFUSED = os.environ.get('QWEN3_FUSED', '0') == '1'\ndef forward(x):\n    return x\n",
+        encoding="utf-8",
+    )
+    arts = export_artifacts(str(repo), FusionFiles(str(src)), out / "fusion.patch", pristine_dir=str(out / ".pristine"))
+    assert arts.patch is not None, "non-git export must still produce a patch"
+    patch_text = (out / "fusion.patch").read_text()
+    assert "diff --git a/models/qwen3.py b/models/qwen3.py" in patch_text
+    assert "+FUSED = os.environ" in patch_text
+    assert any(c["path"] == "models/qwen3.py" for c in arts.changes)
+
+
 def test_export_nongit_without_snapshot_returns_empty(tmp_path):
     """No pristine snapshot -> nothing to diff against -> empty (documents the need)."""
     repo, src, out = _nongit_pkg(tmp_path)
@@ -268,6 +284,15 @@ def test_export_nongit_scopes_to_this_recipes_fused_module(tmp_path):
     assert paths == {"models/qwen3.py", "models/qwen3_fused_recipe_two.py"}
     patch_text = (out / "fusion_two.patch").read_text()
     assert "qwen3_fused_recipe_one" not in patch_text, "another recipe's module leaked into this sibling's patch"
+
+
+def test_export_nongit_without_fused_module_still_discovers_by_name(tmp_path):
+    """Salvage / compile-pass callers have no recipe in hand, so the name-based discovery has to stay for them."""
+    repo, src, out = _nongit_pkg(tmp_path)
+    new_mod = repo / "models" / "qwen3_fused_kernel.py"
+    new_mod.write_text("def fused(): return 1\n", encoding="utf-8")
+    arts = export_artifacts(str(repo), FusionFiles(str(src)), out / "fusion.patch", pristine_dir=str(out / ".pristine"))
+    assert any(c["path"] == "models/qwen3_fused_kernel.py" for c in arts.changes)
 
 
 def test_export_nongit_named_fused_module_absent_is_not_an_error(tmp_path):

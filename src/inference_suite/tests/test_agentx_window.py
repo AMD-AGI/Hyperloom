@@ -22,11 +22,6 @@ from inference_suite.runtime.watch import Stop
 
 _START = 1_800_000_000.0
 _PROFILE = ProfileConfig(enabled=True, agentx_open_after_sec=30, agentx_duration_sec=60)
-_METRICS = (
-    'sglang:num_running_reqs{tp_rank="0",dp_rank="0"} 7\n'
-    'sglang:num_running_reqs{tp_rank="1",dp_rank="0"} 7\n'
-    'sglang:num_running_reqs{tp_rank="0",dp_rank="1"} 6\n'
-)
 
 
 class _Server:
@@ -47,10 +42,6 @@ class _Server:
                 self.send_response(status)
                 self.end_headers()
                 self.wfile.write(body)
-
-            def do_GET(self) -> None:
-                server.requests.append((self.path, None))
-                self._answer(_METRICS.encode())
 
             def do_POST(self) -> None:
                 length = int(self.headers["Content-Length"])
@@ -93,19 +84,17 @@ def test_the_window_opens_its_offset_after_the_measured_mark_not_after_the_warmu
     assert served.requests == []
     window.hear(_START + 30)
 
-    assert served.requests == [("/start_profile", {}), ("/metrics", None)]
+    assert served.requests == [("/start_profile", {})]
     assert clock.first(Phase.PROFILE_OPEN).mono == _START + 30
     window.hear(_START + 89)
-    assert [path for path, _ in served.requests][-1] == "/metrics"
+    assert served.requests == [("/start_profile", {})]
     window.hear(_START + 90)
     assert served.requests[-1] == ("/stop_profile", {})
     assert clock.first(Phase.PROFILE_CLOSE).mono == _START + 90
 
     capture = window.finish(RunLayout(tmp_path))
-    assert capture.window_open_unix - capture.profiling_start_unix == pytest.approx(30, abs=1e-3)
-    assert capture.window_close_unix - capture.window_open_unix == pytest.approx(60, abs=1e-3)
-    assert capture.window_open_unix == clock.first(Phase.PROFILE_OPEN).ts
-    assert capture.running_requests_in_window == 13
+    assert capture.window_close_unix - capture.profiling_start_unix == pytest.approx(90, abs=1e-3)
+    assert capture.window_close_unix == clock.first(Phase.PROFILE_CLOSE).ts
     assert capture.error is None
     assert json.loads((tmp_path / "profile" / "capture.json").read_text()) == capture.to_document()
 
@@ -135,7 +124,7 @@ def test_a_replay_that_finishes_before_the_offset_opens_no_window(engine, tmp_pa
     capture = window.finish(RunLayout(tmp_path))
 
     assert served.requests == []
-    assert capture.window_open_unix is None and capture.window_close_unix is None
+    assert capture.window_close_unix is None
 
 
 def test_a_replay_that_never_reaches_profiling_opens_no_window(engine, tmp_path) -> None:
@@ -148,7 +137,7 @@ def test_a_replay_that_never_reaches_profiling_opens_no_window(engine, tmp_path)
     capture = window.finish(RunLayout(tmp_path))
 
     assert served.requests == []
-    assert capture.window_open_unix is None and capture.profiling_start_unix is None
+    assert capture.window_close_unix is None and capture.profiling_start_unix is None
 
 
 @pytest.mark.parametrize("engine", ["/start_profile"], indirect=True)
@@ -162,7 +151,7 @@ def test_a_refused_start_ends_the_round_with_the_servers_answer_and_is_never_ret
     assert stops == [refused, None, None]
     assert [path for path, _ in served.requests] == ["/start_profile"]
     capture = window.finish(RunLayout(tmp_path))
-    assert capture.window_open_unix is None and capture.error == refused.detail
+    assert capture.window_close_unix is None and capture.error == refused.detail
 
 
 def test_an_unanswered_start_is_recorded_and_leaves_the_round_to_its_server_watch(tmp_path) -> None:
@@ -170,10 +159,10 @@ def test_an_unanswered_start_is_recorded_and_leaves_the_round_to_its_server_watc
 
     assert window.hear(_START + 30) is None
     capture = window.finish(RunLayout(tmp_path))
-    assert capture.window_open_unix is None and capture.error.startswith("/start_profile: <urlopen error")
+    assert capture.window_close_unix is None and capture.error.startswith("/start_profile: <urlopen error")
 
 
-def test_the_window_sends_the_servers_admin_key_with_its_control_requests_only(engine) -> None:
+def test_the_window_sends_the_servers_admin_key_with_its_control_requests(engine) -> None:
     served, url = engine
     clock = _measured(PhaseClock())
     window = AgentxWindow(_PROFILE, Framework.SGLANG, url, clock, "k3y")
@@ -181,7 +170,7 @@ def test_the_window_sends_the_servers_admin_key_with_its_control_requests_only(e
     window.hear(_START + 30)
     window.hear(_START + 90)
 
-    assert served.authorization == {"/start_profile": "Bearer k3y", "/metrics": None, "/stop_profile": "Bearer k3y"}
+    assert served.authorization == {"/start_profile": "Bearer k3y", "/stop_profile": "Bearer k3y"}
 
 
 def test_sglang_carries_the_configured_start_body(engine) -> None:

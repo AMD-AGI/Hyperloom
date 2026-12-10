@@ -23,7 +23,7 @@ from hyperloom.measure.local import LocalMeasurementBackend
 from hyperloom.measure.long_context.outputs import read_outputs
 from hyperloom.measure.long_context.tests.support import PROMPTS, FakeServer, free_port, staged_plan
 from hyperloom.measure.socket import TestCall
-from hyperloom.orchestrator.actions.executors import VariantResult
+from hyperloom.rounds.grid.grid_base import VariantResult
 from hyperloom_multibranch.toolbox.long_context import LongContextSetup
 from hyperloom_multibranch.toolbox.tests.test_check_lines import _accepted, _prepare, _purposed
 

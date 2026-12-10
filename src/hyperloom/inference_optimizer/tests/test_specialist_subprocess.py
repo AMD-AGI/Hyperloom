@@ -60,7 +60,7 @@ from hyperloom.orchestrator.state.task_registry import Task
 
 def test_a_specialist_s_rebench_resolves_the_session_s_baseline_from_its_environment(monkeypatch):
     """The rebench helper a GPU specialist runs renders the session's framework from the env the specialist gets."""
-    from hyperloom.orchestrator.actions.executors.workload._workload_envs import default_baseline_config
+    from hyperloom.rounds.workload.workload_envs import default_baseline_config
 
     monkeypatch.setenv("FRAMEWORK", "vllm")
     monkeypatch.delenv("INFERENCE_OPTIMIZER_BENCHMARK_CONFIG", raising=False)

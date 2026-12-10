@@ -18,10 +18,10 @@ from hyperloom.measure.spec import MeasurementSpec
 from hyperloom.measure.tests.bundle_factory import spec_document
 from hyperloom.measure.tests.test_local_backend import _call, _Grid, _point, _run, _Server, _agentx_point
 from hyperloom.measure.tests.test_spec import _validator
-from hyperloom.orchestrator.actions.executors import VariantResult
-from hyperloom.orchestrator.actions.executors.workload import _agentx_checkpoint
-from hyperloom.orchestrator.actions.executors.workload._agentx_checkpoint import CheckpointJudge
-from hyperloom.orchestrator.actions.executors._subprocess_kill import (
+from hyperloom.rounds.grid.grid_base import VariantResult
+from hyperloom.rounds.workload import agentx_checkpoint
+from hyperloom.rounds.workload.agentx_checkpoint import CheckpointJudge
+from hyperloom.rounds.subprocess_kill import (
     AGENTX_EARLY_STOP_ERROR_CLASS,
     AGENTX_EARLY_STOP_RETURNCODE,
     AgentxCheckpointMissed,
@@ -68,8 +68,8 @@ class _JudgedGrid(_Grid):
 def grid(monkeypatch, tmp_path) -> _JudgedGrid:
     fake = _JudgedGrid(tmp_path)
     monkeypatch.setattr(local, "run_grid", fake)
-    monkeypatch.setattr(_agentx_checkpoint, "AGENTX_CHECKPOINT_SEC", 0.0)
-    monkeypatch.setattr(_agentx_checkpoint, "workspace_checkpoint_p50", lambda root: 90.0)
+    monkeypatch.setattr(agentx_checkpoint, "AGENTX_CHECKPOINT_SEC", 0.0)
+    monkeypatch.setattr(agentx_checkpoint, "workspace_checkpoint_p50", lambda root: 90.0)
     return fake
 
 
@@ -116,7 +116,7 @@ def test_only_the_measured_round_is_judged_not_the_warmup_or_the_evaluation(monk
     _Server(monkeypatch)
     point = _point(tmp_path, "p", run_eval="true")
     call = _call(tmp_path, point, accuracy=True, checkpoint=_plan(EarlyStopMode.SHADOW))
-    monkeypatch.setattr(local, "run_grid_warmup_enabled", lambda: True)
+    monkeypatch.setattr(local, "_warms_by_default", lambda: True)
 
     _run(call)
 

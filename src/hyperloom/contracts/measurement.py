@@ -178,8 +178,7 @@ class TestRequest:
 
     ``request_id`` is empty until the toolbox accepts the request; :meth:`accepted` returns the accepted copy.
     ``priority`` of ``None`` lets the toolbox pick the default of ``purpose``. ``concurrency`` empty means the active
-    main operating point. ``diff_ref`` points at the stored diff the blackboard shows for the request. A document written
-    while the short-prompt consistency check existed may carry ``consistency_check``; ``from_document`` leaves it out.
+    main operating point. ``diff_ref`` points at the stored diff the blackboard shows for the request.
     """
 
     __test__ = False

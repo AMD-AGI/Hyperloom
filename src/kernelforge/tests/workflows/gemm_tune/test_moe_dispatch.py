@@ -39,6 +39,22 @@ _CAND = {"backend": "aiter_fmoe", "config": f"block_m=32;ksplit=0;kernelName1={_
 
 
 class TestTheShapeKey:
+    def test_it_round_trips_the_whole_dispatch_key(self):
+        assert dp.moe_shape_key(_SHAPE) == _KEY
+
+    def test_it_keeps_schema_order_whatever_order_it_was_written_in(self):
+        # Downstream writes these into a CSV column by column, so the order the
+        # author happened to use must not reach it.
+        shuffled = "|".join(f"{k}={_KEY[k]}" for k in reversed(list(_KEY)))
+        assert list(dp.moe_shape_key(shuffled)) == list(MOE_KEY_FIELDS)
+
+    @pytest.mark.parametrize("value", ["torch.float4_e2m1fn_x2", "QuantType.per_1x32"])
+    def test_values_containing_dots_and_x_survive(self, value):
+        # The reason this is not MxNxK: two of the twelve values contain an "x"
+        # and four contain a ".", so every obvious positional encoding is
+        # ambiguous against the data it has to carry.
+        assert value in dp.moe_shape_key(_SHAPE).values()
+
     def test_a_missing_field_says_which_one(self):
         partial = "|".join(f"{k}={v}" for k, v in _KEY.items() if k != "topk")
         with pytest.raises(ValueError, match="topk"):
@@ -70,6 +86,28 @@ class TestTheCandidateBecomesARow:
         monkeypatch.setattr(adapter, "_gfx", lambda: "gfx950")
         monkeypatch.setattr(adapter, "_cu_num", lambda: 256)
         return adapter
+
+    def test_the_row_is_the_key_plus_the_kernels(self, monkeypatch):
+        adapter = self._adapter(monkeypatch)
+        path, kn1, kn2 = adapter._candidate_csv(_SHAPE, _CAND)
+        header, row = path.read_text(encoding="utf-8").splitlines()
+        cells = dict(zip(header.split(","), row.split(","), strict=True))
+        assert (kn1, kn2) == (_KN1, _KN2)
+        assert cells["kernelName1"] == _KN1
+        assert cells["gfx"] == "gfx950" and cells["cu_num"] == "256"
+        for field, value in _KEY.items():
+            assert cells[field] == value
+
+    def test_the_header_is_the_one_aiter_reads(self, monkeypatch):
+        # Transcribed from a file aiter's own tuner wrote on gfx950. A column
+        # out of place here is a config aiter silently declines to match.
+        adapter = self._adapter(monkeypatch)
+        path, _, _ = adapter._candidate_csv(_SHAPE, _CAND)
+        assert path.read_text(encoding="utf-8").splitlines()[0] == (
+            "gfx,cu_num,token,model_dim,inter_dim,expert,topk,act_type,dtype,q_dtype_a,q_dtype_w,"
+            "q_type,use_g1u1,doweight_stage1,block_m,ksplit,us1,kernelName1,err1,us2,kernelName2,"
+            "err2,us,run_1stage,xbf16,flat,tflops,bw"
+        )
 
     def test_a_verified_winner_is_deployed_as_the_row_it_was_dispatched_through(self, monkeypatch, tmp_path):
         from kernelforge.workflows.gemm_tune.tier3.referee import Judgement, PairedTiming
@@ -138,6 +176,17 @@ class TestThePairAiterWillActuallyRun:
 class TestAPairThatNamesOneKernelAndRunsAnother:
     """Reject silent tile substitution and incompatible ``block_m`` values."""
 
+    def test_a_tile_that_divides_is_fine(self):
+        assert (
+            dp.flydsl_pair_misconfigured(
+                "flydsl_moe1_afp4_wfp4_bf16_t32x128x256_w2",
+                "flydsl_moe2_afp4_wfp4_bf16_t32x128x128_atomic",
+                32,
+                384,
+            )
+            == ""
+        )
+
     def test_stage_one_tile_n_that_does_not_divide_inter_dim(self):
         # 384 % 256 -- aiter's resolve_flydsl_stage1_tile_n would run 128.
         assert "stage-1 tile N=256" in dp.flydsl_pair_misconfigured(
@@ -153,6 +202,19 @@ class TestAPairThatNamesOneKernelAndRunsAnother:
             "flydsl_moe2_afp4_wfp4_bf16_t32x128x256_atomic",
             32,
             384,
+        )
+
+    def test_the_same_tile_is_legal_when_it_does_divide(self):
+        # The constraint is on the shape, not on the number: inter_dim=512
+        # makes both of the above legal.
+        assert (
+            dp.flydsl_pair_misconfigured(
+                "flydsl_moe1_afp4_wfp4_bf16_t32x256x256",
+                "flydsl_moe2_afp4_wfp4_bf16_t32x128x256_atomic",
+                32,
+                512,
+            )
+            == ""
         )
 
     def test_block_m_below_the_tile(self):
@@ -206,6 +268,29 @@ class TestReadingBackWhatAiterServed:
         monkeypatch.setattr(adapter, "_torch", staticmethod(_FakeTorch))
         served = adapter._resolved_kernels(
             self._emitting(f"[fused_moe] using 2stage (kernelName1='{_KN1}', kernelName2='{_KN2}') for (...)")
+        )
+        assert served == (_KN1, _KN2)
+
+    def test_the_heuristic_fallback_names_no_pair(self, monkeypatch):
+        # This is the line the baseline produces. Reading it as a match would
+        # make every unreachable key look like a candidate that ran.
+        adapter = dp._FusedMoeAdapter()
+        monkeypatch.setattr(adapter, "_torch", staticmethod(_FakeTorch))
+        assert (
+            adapter._resolved_kernels(
+                self._emitting("[fused_moe] no tuned FlyDSL config for (...), using heuristic FlyDSL fallback")
+            )
+            is None
+        )
+
+    def test_the_last_dispatch_wins_over_an_earlier_one(self, monkeypatch):
+        adapter = dp._FusedMoeAdapter()
+        monkeypatch.setattr(adapter, "_torch", staticmethod(_FakeTorch))
+        served = adapter._resolved_kernels(
+            self._emitting(
+                "[fused_moe] using 2stage (kernelName1='stale1', kernelName2='stale2') for (...)",
+                f"[fused_moe] using 2stage (kernelName1='{_KN1}', kernelName2='{_KN2}') for (...)",
+            )
         )
         assert served == (_KN1, _KN2)
 
@@ -280,6 +365,13 @@ class TestTheAttemptPutsTheProcessBack:
         """
         os.environ["AITER_CONFIG_FMOE"] = str(adapter._workdir / "candidate.csv")
 
+    def test_a_variable_that_was_set_comes_back(self, monkeypatch):
+        monkeypatch.setenv("AITER_CONFIG_FMOE", "/etc/production.csv")
+        adapter = dp._FusedMoeAdapter()
+        self._dirty(adapter)
+        adapter.close()
+        assert os.environ["AITER_CONFIG_FMOE"] == "/etc/production.csv"
+
     def test_a_variable_that_was_unset_stays_unset(self, monkeypatch):
         monkeypatch.delenv("AITER_CONFIG_FMOE", raising=False)
         adapter = dp._FusedMoeAdapter()
@@ -310,6 +402,26 @@ class TestTheAttemptPutsTheProcessBack:
         ):
             monkeypatch.setitem(sys.modules, name, module)
         return dp._FusedMoeAdapter()
+
+    @pytest.mark.parametrize(
+        "failure",
+        [
+            ImportError("no module named aiter"),
+            OSError("libamdhip64.so.6: cannot open shared object file"),
+            RuntimeError("Get GPU arch from rocminfo failed: [Errno 2] No such file or directory: 'rocminfo'"),
+        ],
+        ids=lambda failure: type(failure).__name__,
+    )
+    def test_an_aiter_that_cannot_load_leaves_nothing_to_drop(self, monkeypatch, failure):
+        adapter = self._adapter_whose_cache_import_raises(monkeypatch, failure)
+        adapter.close()
+        assert not adapter._workdir.exists()
+
+    def test_an_unexpected_cache_drop_error_is_not_swallowed(self, monkeypatch):
+        adapter = self._adapter_whose_cache_import_raises(monkeypatch, TypeError("aiter config API drifted"))
+        with pytest.raises(TypeError, match="^aiter config API drifted$"):
+            adapter.close()
+        assert not adapter._workdir.exists()
 
     def test_it_works_as_a_context_manager(self, monkeypatch):
         monkeypatch.setenv("AITER_CONFIG_FMOE", "/etc/production.csv")

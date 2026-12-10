@@ -21,7 +21,7 @@ from inference_suite.contracts.launch import Launch, LayerSource
 from inference_suite.contracts.layout import RunLayout
 
 from hyperloom.inference_optimizer.framework_registry import session_framework
-from ..actions.executors import read_round_launch
+from hyperloom.rounds.round_folder import read_round_launch
 from ..kernel.geak_config import _geak_overlay_digest
 from ._keep_patch_column import _source_snapshot_layers
 

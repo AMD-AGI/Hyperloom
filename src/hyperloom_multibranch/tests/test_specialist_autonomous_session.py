@@ -1175,7 +1175,7 @@ async def test_the_agent_s_ledger_facts_and_dead_ends_become_the_branch_s_learni
     await rig.session.preflight()
     running = asyncio.create_task(rig.session.run())
     await _until(lambda: rig.toolbox.requests, "the first import")
-    learnt = await rig.blackboard.learnings(branch=BRANCH)
+    learnt = (await rig.blackboard.snapshot()).learnings
     assert [(record.learning.kind.value, record.learning.content) for record in learnt] == [
         ("insight", f"FACT gemm-untuned: {first[0]['claim']}"),
         ("pitfall", f"DEAD_END triton-slower: {first[1]['claim']}"),
@@ -1186,11 +1186,11 @@ async def test_the_agent_s_ledger_facts_and_dead_ends_become_the_branch_s_learni
     with pytest.raises(SessionFinished):
         await asyncio.wait_for(running, 10)
 
-    revised, long = (await rig.blackboard.learnings(branch=BRANCH))[2:]
+    revised, long = (await rig.blackboard.snapshot()).learnings[2:]
     assert revised.learning.content == f"FACT gemm-untuned: {second[0]['claim']}"
     assert revised.learning.supersedes == learnt[0].entry_id
     assert long.learning.content.startswith("FACT long: xxx") and len(long.learning.content) == LEARNING_MAX_CHARS
-    assert len(await rig.blackboard.learnings(branch=BRANCH)) == 4
+    assert len((await rig.blackboard.snapshot()).learnings) == 4
 
 
 KEPT = "the decode GEMMs miss the tuned CSV"
@@ -1212,7 +1212,7 @@ async def test_ledger_findings_written_after_the_last_keep_are_learnt_when_the_b
     await asyncio.gather(running, return_exceptions=True)
     await rig.session.stop()
 
-    learnt = [record.learning.content for record in await rig.blackboard.learnings(branch=BRANCH)]
+    learnt = [record.learning.content for record in (await rig.blackboard.snapshot()).learnings]
     assert learnt == [f"FACT a: {KEPT}", f"DEAD_END b: {AFTER}"]
 
 
@@ -1245,7 +1245,7 @@ async def test_a_finding_learnt_as_the_agent_finished_is_not_learnt_again_when_t
         await asyncio.wait_for(running, 10)
     await rig.session.stop()
 
-    learnt = [record.learning.content for record in await rig.blackboard.learnings(branch=BRANCH)]
+    learnt = [record.learning.content for record in (await rig.blackboard.snapshot()).learnings]
     assert learnt == [f"FACT a: {KEPT}", f"DEAD_END b: {AFTER}"]
 
 

@@ -55,7 +55,8 @@ from hyperloom.measure.compile import (
 )
 from hyperloom.measure.hosted_spec import SpecContext
 from hyperloom.measure.pins import ActiveImage
-from hyperloom.orchestrator.actions.executors import TOOL_CACHE_ENV, WorkloadShape
+from hyperloom.rounds.suite.rounds import TOOL_CACHE_ENV
+from hyperloom.rounds.workload.workload_envs import WorkloadShape
 from hyperloom_multibranch.contracts.gate import RegressionOutcome
 from hyperloom_multibranch.contracts.llm_prices import price_of
 from hyperloom_multibranch.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer
@@ -700,7 +701,9 @@ def test_a_framework_whose_source_cannot_be_laid_out_refuses_the_peers(
 
     monkeypatch.setattr(compile_module, "locate_installed_package", not_installed)
 
-    with pytest.raises(PeersUnavailable, match=f"{framework} .*(no package layout|not installed in this image)"):
+    with pytest.raises(
+        PeersUnavailable, match=f"{framework} .*(no package layout|not installed in this image).*; --framework names"
+    ):
         require_framework_package(framework)
 
 

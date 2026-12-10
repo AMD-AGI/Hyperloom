@@ -188,8 +188,7 @@ def run_scriptable(config: SuiteConfig, base: BaseLaunch, gate: RoundGate, clock
     document = read_result(layout.inferencex_result, _WHAT)
     if isinstance(document, Stop):
         return ScriptableOutcome(invocation, returncode, None, document)
-    result_file = str(layout.inferencex_result.relative_to(layout.root))
-    return ScriptableOutcome(invocation, returncode, ScriptableResult(result_file, document), None)
+    return ScriptableOutcome(invocation, returncode, ScriptableResult(document), None)
 
 
 __all__ = [

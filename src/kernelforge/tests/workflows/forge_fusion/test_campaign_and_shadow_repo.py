@@ -137,6 +137,56 @@ def _make_checkout(root: Path) -> str:
 
 
 class TestShadowRepo:
+    def test_the_framework_tree_receives_no_git_data(self, tmp_path):
+        """The shadow leaves only a pointer file, no git objects, in the tree."""
+        root, source = _framework_tree(tmp_path)
+
+        shadow = ensure_git_workspace(str(root), str(source), git_dir=str(tmp_path / "out" / "shadow.git"))
+
+        assert shadow is not None
+        # The tree now has a .git POINTER FILE (one line pointing to shadow.git).
+        git_entry = root / ".git"
+        assert git_entry.is_file(), "expected a .git pointer file, not a directory"
+        assert not git_entry.is_dir()
+        assert not (root / ".gitignore").exists()
+        assert (tmp_path / "out" / "shadow.git").is_dir()
+        # Tracked in OUR repository, which is the point: keep/revert can see it.
+        assert "sglang/layers/lfm2.py" in _git_out(shadow, "ls-files")
+
+    def test_pointer_file_is_removed_on_dispose(self, tmp_path):
+        """dispose() leaves the framework tree exactly as it was found."""
+        root, source = _framework_tree(tmp_path)
+        shadow = ensure_git_workspace(str(root), str(source), git_dir=str(tmp_path / "out" / "shadow.git"))
+        assert shadow is not None
+        assert (root / ".git").is_file(), "pointer file should exist before dispose"
+
+        shadow.dispose()
+
+        assert not (root / ".git").exists(), "pointer file should be gone after dispose"
+        assert not (tmp_path / "out" / "shadow.git").exists(), "git dir should be gone after dispose"
+
+    def test_existing_git_dir_uses_env_fallback_and_keeps_history(self, tmp_path):
+        """If the tree already has a .git (editable checkout), don't move its objects."""
+        root, source = _framework_tree(tmp_path)
+        user_head = _make_checkout(root)
+
+        shadow = ensure_git_workspace(str(root), str(source), git_dir=str(tmp_path / "out" / "shadow.git"))
+        # The env-fallback was used: the developer's .git is still a directory.
+        assert shadow is not None
+        assert (root / ".git").is_dir(), "developer .git must remain a directory"
+        # Our shadow's env carries GIT_DIR so its git calls go to shadow.git.
+        assert shadow.env.get("GIT_DIR", "").endswith("shadow.git")
+        # dispose() must not touch the developer's .git.
+        shadow.dispose()
+        assert (root / ".git").is_dir(), "disposal must not touch a real repository"
+        after = subprocess.run(
+            ["git", "-C", str(root), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+        )
+        assert after.returncode == 0
+        assert after.stdout.strip() == user_head, "developer's HEAD was altered"
+
     def test_only_the_framework_package_is_indexed(self, tmp_path):
         """A pip install sits beside gigabytes that are no campaign's business."""
         root, source = _framework_tree(tmp_path)
@@ -151,6 +201,91 @@ class TestShadowRepo:
         assert not any(
             path.startswith("torch") for path in _git_out(shadow, "ls-files", "--others", "--exclude-standard").split()
         )
+
+    def test_diff_paths_stay_package_relative(self, tmp_path):
+        """The knowledge base replays a patch against the package, not below it."""
+        root, source = _framework_tree(tmp_path)
+        shadow = ensure_git_workspace(str(root), str(source), git_dir=str(tmp_path / "out" / "shadow.git"))
+        source.write_text("def forward(x):\n    return fused(x)\n", encoding="utf-8")
+
+        diff = _git_out(shadow, "diff", "HEAD")
+
+        assert "b/sglang/layers/lfm2.py" in diff
+
+    def test_a_developer_checkout_keeps_its_own_history(self, tmp_path):
+        """The loop's commits are its deliverable, but not into someone's repo."""
+        root, source = _framework_tree(tmp_path)
+        user_head = _make_checkout(root)
+        # With an existing .git dir, ensure_git_workspace uses the env fallback.
+
+        shadow = ensure_git_workspace(str(root), str(source), git_dir=str(tmp_path / "out" / "shadow.git"))
+        assert shadow is not None
+        source.write_text("def forward(x):\n    return fused(x)\n", encoding="utf-8")
+        _git_out(shadow, "add", "-u")
+        _git_out(
+            shadow,
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "user.name=t",
+            "commit",
+            "-q",
+            "-m",
+            "keep",
+            "--no-gpg-sign",
+        )
+
+        after = subprocess.run(
+            ["git", "-C", str(root), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        assert after == user_head, "a keep commit landed in the developer's repository"
+        shadow.dispose()
+        assert (root / ".git").is_dir(), "disposal must not touch a real repository"
+
+    def test_the_fused_module_is_tracked_before_the_campaign_starts(self, tmp_path):
+        """``git add -u`` can only ever commit what was tracked at the baseline."""
+        root, source = _framework_tree(tmp_path)
+        fused = source.parent / "lfm2_fused_residual.py"
+
+        shadow = ensure_git_workspace(
+            str(root),
+            str(source),
+            git_dir=str(tmp_path / "out" / "shadow.git"),
+            extra_paths=(str(fused),),
+        )
+
+        assert fused.is_file() and fused.read_text(encoding="utf-8") == ""
+        # The author fills it in; the loop's keep must carry it.
+        fused.write_text("def fused(x):\n    return x\n", encoding="utf-8")
+        _git_out(shadow, "add", "-u")
+        _git_out(
+            shadow,
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "user.name=t",
+            "commit",
+            "-q",
+            "-m",
+            "keep",
+            "--no-gpg-sign",
+        )
+        patch = _git_out(shadow, "diff", shadow.base_commit, "HEAD")
+        assert "sglang/layers/lfm2_fused_residual.py" in patch
+        assert "def fused(x):" in patch
+
+    def test_the_baseline_is_not_left_on_a_trunk_branch(self, tmp_path):
+        """``create_campaign_config`` refuses an unnamed, main or master branch."""
+        root, source = _framework_tree(tmp_path)
+
+        shadow = ensure_git_workspace(str(root), str(source), git_dir=str(tmp_path / "out" / "shadow.git"))
+
+        branch = _git_out(shadow, "branch", "--show-current").strip()
+        assert branch and branch not in {"main", "master"}
+        # The branch has to point AT the baseline, not at an unborn HEAD.
+        assert _git_out(shadow, "rev-parse", "HEAD").strip() == shadow.base_commit
 
     def test_the_loop_accepts_the_workspace_the_shadow_hands_it(self, tmp_path, monkeypatch):
         """Run the loop's own campaign resolution against a real shadow tree."""
@@ -196,6 +331,89 @@ class TestShadowRepo:
             "sglang/layers/lfm2.py",
             "sglang/layers/lfm2_fused_residual.py",
         ]
+
+    def test_a_crashed_runs_leftover_does_not_become_the_baseline(self, tmp_path):
+        """The baseline is the UNFUSED framework, whatever was on disk."""
+        root, source = _framework_tree(tmp_path)
+        leftover = source.parent / "lfm2_fused_residual.py"
+        leftover.write_text("REJECTED = 1\n", encoding="utf-8")
+
+        shadow = ensure_git_workspace(
+            str(root),
+            str(source),
+            git_dir=str(tmp_path / "out" / "shadow.git"),
+            extra_paths=(str(leftover),),
+        )
+
+        rel = leftover.relative_to(shadow.root).as_posix()
+        assert leftover.read_text(encoding="utf-8") == ""
+        assert _git_out(shadow, "show", f"{shadow.base_commit}:{rel}") == ""
+
+    def test_a_flat_framework_still_tracks_its_placeholder(self, tmp_path):
+        """A source directly under the export root has no package to admit."""
+        root = tmp_path / "framework"
+        root.mkdir()
+        source = root / "lfm2.py"
+        source.write_text("def forward(x):\n    return x\n", encoding="utf-8")
+        fused = root / "lfm2_fused_residual.py"
+
+        shadow = ensure_git_workspace(
+            str(root),
+            str(source),
+            git_dir=str(tmp_path / "out" / "shadow.git"),
+            extra_paths=(str(fused),),
+        )
+
+        assert "lfm2_fused_residual.py" in _git_out(shadow, "ls-files").split()
+        fused.write_text("FUSED = 1\n", encoding="utf-8")
+        _git_out(shadow, "add", "-u")
+        _git_out(
+            shadow,
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "user.name=t",
+            "commit",
+            "-q",
+            "-m",
+            "keep",
+            "--no-gpg-sign",
+        )
+        assert "FUSED = 1" in _git_out(shadow, "diff", shadow.base_commit, "HEAD")
+
+    def test_a_reset_undoes_the_previous_campaign_entirely(self, tmp_path):
+        """The next recipe has to measure its baseline on unfused code."""
+        root, source = _framework_tree(tmp_path)
+        fused = source.parent / "lfm2_fused_residual.py"
+        shadow = ensure_git_workspace(
+            str(root),
+            str(source),
+            git_dir=str(tmp_path / "out" / "shadow.git"),
+            extra_paths=(str(fused),),
+        )
+        source.write_text("def forward(x):\n    return fused(x)\n", encoding="utf-8")
+        fused.write_text("def fused(x):\n    return x\n", encoding="utf-8")
+        _git_out(shadow, "add", "-u")
+        _git_out(
+            shadow,
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "user.name=t",
+            "commit",
+            "-q",
+            "-m",
+            "keep",
+            "--no-gpg-sign",
+        )
+        stray = source.parent / "lfm2_fusion_helper.py"
+        stray.write_text("junk\n", encoding="utf-8")
+
+        assert shadow.reset_to_base() is True
+
+        assert source.read_text(encoding="utf-8") == "def forward(x):\n    return x\n"
+        assert fused.read_text(encoding="utf-8") == ""
+        assert not stray.exists(), "an author-created stray must not reach the next recipe"
 
     def test_disposal_removes_an_unused_placeholder_but_not_an_authored_one(self, tmp_path):
         """The export still has to read a module the author actually wrote."""
@@ -453,6 +671,18 @@ class TestDriverShim:
         assert "BENCH MISSING" not in proc.stdout
 
 
+class TestFusedModulePath:
+    def test_the_path_is_derived_from_the_recipe(self):
+        path = fused_module_path(_recipe())
+        assert path == "/sgl/models/lfm2_fused_residual_add_rmsnorm.py"
+
+    def test_a_combined_recipe_still_yields_one_importable_name(self):
+        """``_combined_recipe`` joins pattern ids with ``+``, which is not a name."""
+        path = Path(fused_module_path(_recipe(pattern_id="a+b")))
+        assert path.name == "lfm2_fused_a_b.py"
+        assert path.stem.isidentifier()
+
+
 class TestCampaignCommand:
     def test_the_loop_is_told_who_owns_what(self, tmp_path):
         cmd = build_forge_loop_command(
@@ -616,6 +846,15 @@ class TestCampaignCommand:
     def test_unanchored_discovery_renders_no_trace_section(self):
         """An empty heading would read as "the trace recorded nothing"."""
         assert "GROUND TRUTH" not in build_campaign_program_md(_recipe(), CampaignBrief(harness_path=""))
+
+    def test_the_task_document_demands_the_call_site_be_rewired(self):
+        """A fused module nothing calls is the failure this text exists to stop."""
+        program = build_campaign_program_md(
+            _recipe(), CampaignBrief(harness_path="/out/kernel_harness.py", fused_module="/sgl/models/lfm2_fused.py")
+        )
+
+        assert "REPLACE the original call site" in program
+        assert "__forge_fused_entry__" in program
 
     def test_a_campaign_writes_its_driver_and_task_document(self, tmp_path, monkeypatch):
         monkeypatch.setattr(
@@ -997,6 +1236,35 @@ class TestCampaignCommand:
 
         assert outcome.result.fused_us == 99.0
         assert outcome.result.max_abs_err == 1e-06
+
+    def test_the_driver_stamps_the_identity_the_campaign_matches_on(self, tmp_path):
+        """One tree id, named from the worktree by one side and from the commit by the other."""
+        recipe, commit = _committed_candidate(tmp_path)
+        harness = tmp_path / "kernel_harness.py"
+        harness.write_text(
+            "import json\nprint(json.dumps({'compiled': True, 'parity': [{'snr_db': 44.0}], 'fused_us': 90.0}))\n",
+            encoding="utf-8",
+        )
+        report_log = tmp_path / "reports.jsonl"
+        driver = tmp_path / "driver.py"
+        driver.write_text(
+            render_driver(
+                DriverSpec(
+                    str(harness),
+                    (),
+                    report_log=str(report_log),
+                    case_id="decode",
+                    fused_module=fused_module_path(recipe),
+                    workspace=str(tmp_path),
+                )
+            ),
+            encoding="utf-8",
+        )
+        proc = subprocess.run([sys.executable, str(driver)], capture_output=True, text=True, cwd=tmp_path)
+
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        recorded = json.loads(report_log.read_text(encoding="utf-8").splitlines()[-1])
+        assert recorded["tracked_tree"] == committed_tree_id(str(tmp_path), commit)
 
     def test_an_edit_the_recipe_never_named_is_a_different_attempt(self, tmp_path):
         """Identity is the measured tree, so a tracked edit outside the recipe's files moves it."""

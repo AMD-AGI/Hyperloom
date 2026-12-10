@@ -33,6 +33,8 @@ pytestmark = pytest.mark.skipif(
 _READY = "import sys; sys.stdout.write('ready\\n'); sys.stdout.flush(); "
 _SLEEPS = _READY + "import time; time.sleep(120)"
 _IGNORES_SIGTERM = "import signal; signal.signal(signal.SIGTERM, signal.SIG_IGN); " + _SLEEPS
+# Announces and falls off the end, leaving a zombie until its parent reaps it.
+_EXITS = _READY
 # The same, with a status worth reading back: what an owner loses if something else collects its child first is the
 # exit code, not the death.
 _EXITS_WITH_7 = _READY + "raise SystemExit(7)"
@@ -193,6 +195,21 @@ async def _wait_zombie(pid: int) -> None:
         await asyncio.sleep(0.01)
 
 
+async def test_a_child_in_the_workspace_is_found_and_reaped(tmp_path, spawn):
+    child = spawn(tmp_path)
+
+    assert child.pid in processes_under(str(tmp_path))
+
+    report = await _reap_workspace_processes(str(tmp_path))
+
+    # The canonical measurement starts the moment this returns, so "reaped" has to mean nothing is left working in the
+    # workspace by then, not merely signalled.
+    assert processes_under(str(tmp_path)) == set()
+    assert child.wait(timeout=10) != 0
+    assert child.pid in report.reaped
+    assert report.contended is False
+
+
 async def test_a_child_in_a_subdirectory_is_reaped_too(tmp_path, spawn):
     """The agent builds and benches from subdirectories of its workspace."""
     nested = tmp_path / "workspace" / "build"
@@ -234,6 +251,41 @@ async def test_the_callers_own_process_group_is_never_signalled(tmp_path, spawn,
 
     assert attached.poll() is None
     assert report.contended is False
+
+
+async def test_a_child_that_ignores_sigterm_is_killed_within_the_grace_window(tmp_path, spawn):
+    """A hung driver never handles SIGTERM; SIGKILL is what frees the device."""
+    child = spawn(tmp_path, _IGNORES_SIGTERM)
+
+    started = time.monotonic()
+    report = await _reap_workspace_processes(str(tmp_path))
+    elapsed = time.monotonic() - started
+
+    assert processes_under(str(tmp_path)) == set()
+    assert child.wait(timeout=10) != 0
+    assert report.contended is False
+    # SIGTERM gets a 2s grace window and the SIGKILL that follows needs only scheduling: the caller is blocked for
+    # that, and must not be held past it.
+    assert elapsed < 5.0
+
+
+async def test_an_orphaned_grandchild_is_still_this_campaign_s_to_reap(tmp_path, spawn):
+    """The case that cwd-based ownership got right for the wrong reason."""
+    if not install_child_subreaper():
+        pytest.skip("this kernel does not support PR_SET_CHILD_SUBREAPER")
+    parent = spawn(tmp_path, _starts_a_child_in(tmp_path, then_exits=True))
+    orphan = parent.announced[0]
+    assert parent.wait(timeout=10) == 0
+    await _wait_gone(parent.pid)
+
+    reparented = _read_proc(orphan)
+    assert reparented is not None
+    assert reparented.ppid == os.getpid()
+
+    report = await _reap_workspace_processes(str(tmp_path))
+
+    assert orphan in report.reaped
+    assert processes_under(str(tmp_path)) == set()
 
 
 async def test_a_process_of_ours_that_moved_out_of_the_workspace_is_reaped(tmp_path, spawn):
@@ -338,6 +390,20 @@ async def test_a_process_that_appears_during_the_grace_window_is_asked_first(
     assert unkillable == ()
 
 
+async def test_a_zombie_is_not_mistaken_for_something_holding_the_device(tmp_path, spawn):
+    """Being a subreaper means collecting orphans, and orphans become zombies."""
+    child = spawn(tmp_path, _EXITS)
+    await _wait_zombie(child.pid)
+
+    assert processes_under(str(tmp_path)) == set()
+
+    report = await _reap_workspace_processes(str(tmp_path))
+
+    assert report.contended is False
+    assert report.foreign == ()
+    assert report.reaped == ()
+
+
 def test_installing_the_reaper_tags_the_children_it_will_have(monkeypatch):
     """The tag is the half of ownership that works without the kernel's help."""
     monkeypatch.setenv(process_reaping._OWNER_ENV, "stale-value")
@@ -383,6 +449,16 @@ async def test_collecting_orphans_leaves_this_process_s_own_children_alone(tmp_p
     assert process_reaping._reap_inherited_orphans() == ()
 
     assert child.wait(timeout=10) == 7
+
+
+async def test_a_child_started_through_asyncio_is_recorded_before_it_can_die():
+    """The transport waits on its own child, so the record has to cover it."""
+    install_child_subreaper()
+    proc = await asyncio.create_subprocess_exec(sys.executable, "-c", "raise SystemExit(7)")
+
+    assert proc.pid in process_reaping._spawned_children
+
+    assert await proc.wait() == 7
 
 
 def _exits_with_7() -> None:
@@ -460,6 +536,23 @@ def test_a_missing_proc_answers_empty_rather_than_raising(tmp_path, monkeypatch)
 # ── what one session started, wherever it went ────────────────────────────────
 
 
+async def test_what_a_session_started_is_reaped_outside_its_workspace(tmp_path, spawn):
+    """A profiler started from a scratch directory is the session's as much as a benchmark in its workspace."""
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    mark = SessionMark()
+    stray = spawn(scratch, mark=mark)
+    assert stray.pid not in processes_under(str(workspace))
+
+    report = await _reap_session_processes(mark, str(workspace))
+
+    assert stray.wait(timeout=10) != 0
+    assert stray.pid in report.reaped
+    assert report.contended is False
+
+
 async def test_another_sessions_processes_beside_it_are_left_running(tmp_path, spawn):
     """Sessions that share a directory do not share what they started."""
     mark = SessionMark()
@@ -484,6 +577,19 @@ async def test_a_session_process_in_the_callers_own_group_is_reached(tmp_path, s
 
     assert attached.wait(timeout=10) != 0
     assert attached.pid in report.reaped
+
+
+async def test_a_detached_process_is_still_the_sessions_after_the_shell_that_started_it_has_gone(tmp_path, spawn):
+    """Reparented and in a session of its own, only its environment still names where it came from."""
+    mark = SessionMark()
+    shell = spawn(tmp_path, _starts_a_child_in(tmp_path, then_exits=True), mark=mark)
+    orphan = shell.announced[0]
+    shell.wait(timeout=10)
+
+    report = await _reap_session_processes(mark, str(tmp_path))
+
+    await _wait_gone(orphan)
+    assert orphan in report.reaped
 
 
 async def test_a_session_process_that_ignores_sigterm_is_killed(tmp_path, spawn):

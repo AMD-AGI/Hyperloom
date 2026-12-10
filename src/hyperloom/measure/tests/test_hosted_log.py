@@ -72,7 +72,7 @@ def test_sheets_are_kept_per_attempt_and_the_request_id_cannot_climb_out(tmp_pat
 
 
 def test_the_stop_code_is_the_one_the_local_flow_uses() -> None:
-    from hyperloom.orchestrator.actions.executors._subprocess_kill import ORCHESTRATOR_CANCELLED_RETURNCODE
+    from hyperloom.rounds.subprocess_kill import ORCHESTRATOR_CANCELLED_RETURNCODE
 
     assert STOPPED_RETURNCODE == ORCHESTRATOR_CANCELLED_RETURNCODE
 

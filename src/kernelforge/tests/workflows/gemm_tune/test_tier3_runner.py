@@ -73,6 +73,27 @@ class TestSandbox:
         p.write_text(body, encoding="utf-8")
         return p
 
+    def test_expected_files_decide_the_outcome_not_the_exit_code(self, tmp_path):
+        # The aiter tuners in this same pipeline exit 1 on complete success, so a script's return code cannot be the
+        # signal here either.
+        out = tmp_path / "out.csv"
+        script = self._script(
+            tmp_path,
+            f"""
+import sys
+open({str(out)!r}, "w").write("done\\n")
+sys.exit(1)
+""",
+        )
+        r = sandbox.run_generated_tuner(script, tmp_path, expect=[out], limits=sandbox.SandboxLimits(timeout_s=60))
+        assert r.ok and r.returncode == 1
+
+    def test_a_script_that_writes_nothing_fails(self, tmp_path):
+        out = tmp_path / "out.csv"
+        script = self._script(tmp_path, "print('I did nothing')\n")
+        r = sandbox.run_generated_tuner(script, tmp_path, expect=[out], limits=sandbox.SandboxLimits(timeout_s=60))
+        assert not r.ok and out.name not in "".join(r.produced)
+
     def test_stale_output_from_a_previous_attempt_is_cleared(self, tmp_path):
         out = tmp_path / "out.csv"
         out.write_text("last week's rows\n", encoding="utf-8")
@@ -92,6 +113,13 @@ time.sleep(30)
         )
         r = sandbox.run_generated_tuner(script, tmp_path, expect=[out], limits=sandbox.SandboxLimits(timeout_s=3))
         assert r.timed_out and r.ok, "partial output is the contract check's to judge"
+
+    def test_a_crash_is_a_result_not_an_exception(self, tmp_path):
+        script = self._script(tmp_path, "raise SystemExit(139)\n")
+        r = sandbox.run_generated_tuner(
+            script, tmp_path, expect=[tmp_path / "out.csv"], limits=sandbox.SandboxLimits(timeout_s=60)
+        )
+        assert not r.ok and r.returncode == 139
 
     def test_the_child_is_confined_to_one_device(self, tmp_path):
         out = tmp_path / "env.txt"
@@ -281,6 +309,22 @@ class TestLedger:
         assert not ledger.is_trusted("d1"), "only an operator grants trust"
         monkeypatch.setenv(ledger.TRUST_ENV, "d1")
         assert ledger.is_trusted("d1")
+
+    def test_the_ledger_survives_a_corrupt_file(self, tmp_path):
+        path = tmp_path / "ledger.json"
+        path.write_text("{not json", encoding="utf-8")
+        r = ledger.record_outcome(
+            path,
+            ledger.TunerUse(
+                digest="d",
+                table="t.csv",
+                model="a",
+                improved=True,
+                speedup=1.1,
+            ),
+        )
+        assert r.successes == 1
+        assert json.loads(path.read_text(encoding="utf-8"))["d"]["successes"] == 1
 
 
 class TestPlanPreviewsWhatRunDoes:

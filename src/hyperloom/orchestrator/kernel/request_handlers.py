@@ -5,7 +5,7 @@
 
 Handler signature::
 
-    async def handler(payload: dict, *, session_dir: Path) -> dict:
+    async def handler(payload: dict, *, session_dir: Path, native: CandidateBuilds | None) -> dict:
 
 Dispatch table is exposed via :data:`KERNEL_REQUEST_HANDLERS` for test monkey-patching.
 """
@@ -20,8 +20,10 @@ from typing import Any, Awaitable, Callable
 from hyperloom.inference_optimizer.protocol.action_surfaces import AGENT_REQUESTABLE_KERNEL_REQUEST_KINDS
 
 from ..actions.executors._kernel_agent_tool import HandlerResult, _maybe_revert_kernel_patch
+from hyperloom.rounds.candidate_builds import CandidateBuilds, served_by
 from ._forge_fusion_run import run_fusion_handler
 from ._forge_gemm_tuning import _run_forge_gemm_tuning
+from ._integrate_native import build_native_candidate
 from .integrate_accuracy import _integrate_accuracy_verdict
 from ._integrate_outcomes import (
     _applied_patch_result,
@@ -30,6 +32,7 @@ from ._integrate_outcomes import (
     _integrate_request_refusal,
     _integrate_result,
     _IntegrateVerdict,
+    _patch_written_paths,
     _request_overrides_serving_controls,
     _settled_patch,
     _unapplied_patch_failure,
@@ -83,6 +86,7 @@ async def integrate_handler(
     *,
     session_dir: Path,
     preapplied_git_patch: bool = False,
+    native: CandidateBuilds | None = None,
 ) -> HandlerResult:
     """Apply a kernel patch + re-baseline + KEEP/REVERT decision.
 
@@ -91,7 +95,12 @@ async def integrate_handler(
     re-baseline's accuracy holds (source + artifacts are backed up first so
     non-KEEP can restore without a rebuild). Accuracy is graded only for a
     candidate that already cleared the throughput bar -- see
-    :func:`grade_integrate_accuracy`.
+    :func:`grade_integrate_accuracy`. A framework whose server is built from
+    its checkout (``native``, the session's builds the entry point opened)
+    gets no rebuild from the apply: the checkout is built as the patch left
+    it, and the re-baseline runs that build. A KEEP makes it the session's
+    accepted build here; a pre-applied patch's commit owner accepts it after
+    its commit (:mod:`._integrate_native`).
 
     Payload: ``base_tput`` must be > 0 at decision time, but is auto-filled from
     SharedState when a baseline has been recorded, so a bare ``{kernel_id}`` (or
@@ -121,12 +130,16 @@ async def integrate_handler(
     # Coordinator-internal: config-only measurements opt in explicitly; agent
     # integrate requests retain main's patch-resolution contract.
     mode = _integrate_mode(payload)
-    if mode != "env_only":
+    applies_patch = mode != "env_only"
+    if applies_patch:
         payload, missing_inputs = _resolve_integrate_payload(payload, session_dir=session_dir)
         if missing_inputs is not None:
             return missing_inputs
 
     state = SharedState.load_or_init(session_dir)
+    builds = native if applies_patch else None
+    if builds is not None:
+        payload = {**payload, "skip_rebuild": True}
     apply_result = _apply_for_integrate(
         payload, session_dir=session_dir, mode=mode, preapplied_git_patch=preapplied_git_patch
     )
@@ -135,7 +148,13 @@ async def integrate_handler(
         return unapplied
 
     try:
-        return await _measure_applied_integration(
+        build = None
+        if builds is not None:
+            build, build_failure = await build_native_candidate(builds, payload, apply_result)
+            if build_failure is not None:
+                return build_failure
+            payload = {**payload, "runtime_override": served_by(payload.get("runtime_override"), build)}
+        result = await _measure_applied_integration(
             payload,
             state,
             apply_result,
@@ -149,6 +168,9 @@ async def integrate_handler(
         if reverted.get("status") not in {"ok", "skipped"}:
             log.error("integrate_handler: raised after the apply and its revert failed: %s", reverted)
         raise
+    if builds is not None and build is not None and not preapplied_git_patch and result.get("decision") == "KEEP":
+        builds.accept(build)
+    return result
 
 
 async def _measure_applied_integration(
@@ -160,7 +182,7 @@ async def _measure_applied_integration(
     preapplied_git_patch: bool,
 ) -> HandlerResult:
     """Re-baseline an applied patch and grade it; a failure it returns has reverted the apply."""
-    from ..actions.executors.benchmark_result import is_valid_measurement
+    from hyperloom.rounds.benchmark_result import is_valid_measurement
 
     base_tput = float(payload.get("base_tput", 0.0))
     performance_policy = {
@@ -168,9 +190,7 @@ async def _measure_applied_integration(
         "keep_threshold_pct": float(payload.get("keep_threshold_pct", 1.0)),
         "stack_incremental_keep_threshold_pct": STACK_INCREMENTAL_KEEP_THRESHOLD_PCT,
     }
-    rebaseline = _integrate_rebaseline(
-        payload, state, session_dir=session_dir, performance_policy=performance_policy, apply_result=apply_result
-    )
+    rebaseline = _integrate_rebaseline(payload, state, session_dir=session_dir, apply_result=apply_result)
     try:
         bench_result = await _run_integrate_rebaseline_with_lock_retry(
             rebaseline.executor,
@@ -181,7 +201,7 @@ async def _measure_applied_integration(
     except Exception as exc:  # isolation boundary: one integrate rebaseline, recorded as a REVERT
         log.warning("integrate_handler: rebaseline failed: %s", exc, exc_info=True)
         return _integrate_failure(payload, apply_result, _FailureVerdict("rebaseline_exception", repr(exc), "REVERT"))
-    if not is_valid_measurement(bench_result):
+    if not is_valid_measurement(bench_result) or bench_result.get("measure_round_dropped"):
         return _unmeasured_integration_failure(payload, apply_result=apply_result, bench_result=bench_result)
 
     rebuild_check = _cpp_itfs_rebuild_check(apply_result)
@@ -258,15 +278,14 @@ async def _graded_integration(
     preapplied_git_patch: bool,
 ) -> HandlerResult:
     """Grade a measured integration on throughput and accuracy into its KEEP/REVERT result."""
-    from ..actions.executors._accuracy_gate import EVAL_KIND_CONTEXT_TOO_SMALL
+    from hyperloom.rounds.accuracy_gate import EVAL_KIND_CONTEXT_TOO_SMALL
     from ..measurement.integrate_performance import assess_integrate_performance
 
     payload = measured.payload
     apply_result = measured.apply_result
     rebaseline = measured.rebaseline
     bench_result = measured.bench_result
-    written = apply_result.get("touched") or [str(apply_result.get("target_file") or "")]
-    unserved = unserved_writes(written, round_import_roots(bench_result.get("workspace")))
+    unserved = unserved_writes(_patch_written_paths(apply_result), round_import_roots(bench_result.get("workspace")))
     if unserved:
         error = f"the measured server imports another copy of what the patch wrote: {', '.join(unserved)}"
         return _integrate_failure(payload, apply_result, _FailureVerdict(PATCH_OUTSIDE_SERVED_ROOTS, error, "REVERT"))

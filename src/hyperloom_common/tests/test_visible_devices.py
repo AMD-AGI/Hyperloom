@@ -4,9 +4,15 @@
 
 from __future__ import annotations
 
+import json
+import shutil
+import subprocess
+from types import SimpleNamespace
+
 import pytest
 
 from hyperloom_common.visible_devices import (
+    GPU_MASK_ENV_NAMES,
     detect_gpu_count,
     effective_devices,
     effective_mask_tokens,
@@ -107,6 +113,32 @@ def test_detect_gpu_count_counts_hip_inside_rocr(monkeypatch: pytest.MonkeyPatch
     monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "0,1")
     monkeypatch.setenv("HIP_VISIBLE_DEVICES", "1")
     assert detect_gpu_count() == 1
+
+
+def test_detect_gpu_count_counts_the_cards_amd_smi_lists_where_there_is_no_rocm_smi(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An image that ships ``amd-smi`` and no ``rocm-smi`` (vllm-openai-rocm v0.35.0-rocm101) still shows its cards."""
+    for name in GPU_MASK_ENV_NAMES:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/amd-smi" if name == "amd-smi" else None)
+    asked: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **_kwargs: object) -> SimpleNamespace:
+        asked.append(cmd)
+        rows = [{"gpu": gpu, "node_id": 7 - gpu} for gpu in range(4)]
+        return SimpleNamespace(returncode=0, stdout=json.dumps({"gpu_data": rows}), stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    assert detect_gpu_count() == 4
+    assert asked == [["amd-smi", "list", "--json"]]
+
+
+def test_detect_gpu_count_is_zero_where_neither_smi_tool_exists(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in GPU_MASK_ENV_NAMES:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(shutil, "which", lambda _name: None)
+    assert detect_gpu_count() == 0
 
 
 def test_pinning_cards_names_them_at_rocr_and_counts_them_at_hip() -> None:

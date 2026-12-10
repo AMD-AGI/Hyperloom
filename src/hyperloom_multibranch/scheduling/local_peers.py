@@ -28,7 +28,8 @@ runner the regression set uses and has the setup's critic review it. The runtime
 its own, briefed by the session's :class:`SessionBriefs`, whose warm-start leads the session binds once PRELUDE has read
 them and which reads the repository for a replay's branch head. :func:`load_peers` reads the measurement host, checks
 the workload's model is a directory here, that the image holds the framework package those worktrees branch off and
-resolves that CLI first, and refuses when any cannot be had, so the command line fails before it creates anything.
+resolves that CLI first, and refuses when any cannot be had, so the command line fails before it creates a session
+directory.
 
 On either backend a test of an AgentX workload may run for its trace window and the boot and warmup around it
 (:func:`attempt_timeout_sec`).
@@ -89,14 +90,15 @@ from hyperloom_multibranch.specialist.judging import Judging
 from hyperloom_multibranch.specialist.runtime import RuntimePacing, SpecialistRuntime
 
 if TYPE_CHECKING:
-    from hyperloom.orchestrator.actions.executors import GoldenLookup
+    from hyperloom.orchestrator.actions.executors.explore_prefilter.spec_decode_golden import GoldenLookup
     from hyperloom_multibranch.specialist.agent_onboarding import AgentSpec
     from hyperloom_multibranch.specialist.gate_client import GateClient
     from pathlib import Path
 
     from hyperloom.hosted.mcp_server import McpServer
-    from hyperloom.orchestrator.actions.executors import WorkloadShape
+    from hyperloom.rounds.workload.workload_envs import WorkloadShape
     from inference_suite.contracts import BaseLaunch
+    from hyperloom.measure.compile import ComponentLayout
     from hyperloom.measure.hosted_spec import SpecContext
     from hyperloom.measure.pins import ActiveImage
     from hyperloom.measure.points import CanonicalMeasurement
@@ -311,7 +313,7 @@ def workload_shape(workload: Workload) -> WorkloadShape:
     """The topology, concurrency and precision every point of ``workload`` is rendered at, and for an InferenceX
     workload its sequence lengths and the context it was settled at."""
 
-    from hyperloom.orchestrator.actions.executors import WorkloadShape
+    from hyperloom.rounds.workload.workload_envs import WorkloadShape
 
     request = workload.inferencex
     lengths = {} if request is None else {"isl": request.isl, "osl": request.osl}
@@ -602,7 +604,7 @@ def _golden_lookup(toolbox_dir: Path, workload: Workload) -> GoldenLookup | None
     model of the base launch frozen in ``toolbox_dir``; ``None`` for an AgentX workload and for one that sends a
     prompt dataset, whose prompts are real."""
 
-    from hyperloom.orchestrator.actions.executors import session_golden_lookup
+    from hyperloom.orchestrator.actions.executors.explore_prefilter.spec_decode_golden import session_golden_lookup
 
     if workload.inferencex is None or workload.inferencex.dataset:
         return None
@@ -728,7 +730,7 @@ def staged_client() -> InferenceXCheckout:
     """The InferenceX client inference_suite staged in this application's tool cache at its pin, which every round of
     either workload runs; raises :class:`PeersUnavailable` when the cache holds no staging that verifies."""
 
-    from hyperloom.orchestrator.actions.executors import staged_tool_cache
+    from hyperloom.rounds.suite.rounds import staged_tool_cache
     from inference_suite import INFERENCEX_CLIENT_COMMIT, inferencex_root, verified_manifest_sha256
 
     tool_cache = staged_tool_cache()
@@ -790,16 +792,9 @@ def require_framework_package(framework: str) -> None:
     its checkout cannot be built."""
 
     from hyperloom.common.outside_facts.component_layout import CHECKOUT_BASE
-    from hyperloom.measure.compile import COMPONENT_LAYOUTS, UnsupportedComponentError, locate_source
     from hyperloom.measure.jit.native.config import BUILD_STORE_ENV
 
-    layout = COMPONENT_LAYOUTS.get(framework)
-    if layout is None:
-        raise PeersUnavailable(f"the framework {framework} has no package layout the specialists' worktrees can use")
-    try:
-        locate_source(layout)
-    except UnsupportedComponentError as exc:
-        raise PeersUnavailable(f"the {framework} source the specialists change cannot be laid out: {exc}") from exc
+    layout = _framework_source(framework)
     if layout.spec.source_base == CHECKOUT_BASE and not os.environ.get(BUILD_STORE_ENV, "").strip():
         raise PeersUnavailable(
             f"{framework} is built from its checkout and this host has no build store ({BUILD_STORE_ENV}): source the"
@@ -929,7 +924,7 @@ def _gate_client(wiring: SessionWiring) -> GateClient:
     """The gate's client of the session's rendered canonical configuration, an AgentX replay bounded as one attempt of
     a test is; raises :class:`PeersUnavailable` when the session's base or staged tools cannot run one."""
 
-    from hyperloom.orchestrator.actions.executors import SuiteRoundRefused
+    from hyperloom.rounds.suite.rounds import SuiteRoundRefused
     from hyperloom_multibranch.specialist.gate_client import read_gate_client
 
     try:
@@ -1108,6 +1103,44 @@ def require_local_model(workload: Workload) -> None:
         )
 
 
+def served_frameworks() -> tuple[str, ...]:
+    """The frameworks whose source the specialists' worktrees branch off this host holds
+    (:func:`require_framework_package`), in the framework registry's order."""
+
+    from hyperloom.inference_optimizer.framework_registry import names
+
+    served = []
+    for framework in names():
+        try:
+            _framework_source(framework)
+        except PeersUnavailable:
+            continue
+        served.append(framework)
+    return tuple(served)
+
+
+def _framework_source(framework: str) -> ComponentLayout:
+    """The layout of ``framework``'s package, whose source this host holds; raises :class:`PeersUnavailable` when it
+    has none, or its source cannot be a base."""
+
+    from hyperloom.measure.compile import COMPONENT_LAYOUTS, UnsupportedComponentError, locate_source
+
+    layout = COMPONENT_LAYOUTS.get(framework)
+    if layout is None:
+        raise PeersUnavailable(
+            f"the framework {framework} has no package layout the specialists' worktrees can use; --framework names the"
+            " one this host serves"
+        )
+    try:
+        locate_source(layout)
+    except UnsupportedComponentError as exc:
+        raise PeersUnavailable(
+            f"the {framework} source the specialists change cannot be laid out: {exc}; --framework names the one this"
+            " host serves"
+        ) from exc
+    return layout
+
+
 def peers_on(host: MeasurementHost, workload: Workload) -> PeerFactory:
     """The factory of the real peers of a session of ``workload`` measured on ``host``; raises
     :class:`PeersUnavailable` when the image lacks the framework's package or the agent CLI is not installed. Creates
@@ -1140,6 +1173,7 @@ __all__ = [
     "peers_on",
     "render_nodes",
     "require_framework_package",
+    "served_frameworks",
     "specialist_command",
     "specialist_env",
     "specialist_model",

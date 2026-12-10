@@ -69,9 +69,6 @@ class ReferenceLead:
         where = "".join(f", {key} {theirs} (here {ours})" for key, (theirs, ours) in self.differing.items())
         return f"InferenceX {self.config}{pin}: {script}, written for {written}{where}; not measured here"
 
-    def render(self) -> str:
-        return f"- {self.describe()}"
-
 
 def reference_leads(checkout: Path, profile: SessionProfile, revision: str = "") -> tuple[ReferenceLead, ...]:
     """The leads of ``checkout``'s matrices for ``profile``'s model, at most :data:`MAX_REFERENCE_LEADS`, closest

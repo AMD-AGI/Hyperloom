@@ -140,12 +140,6 @@ class Discrimination:
     tests: int
     commits: int
 
-    @property
-    def tells_apart(self) -> bool:
-        """Whether the families tell the tests apart better than their layers alone, so a menu may rank by them."""
-
-        return self.family_auc is not None and self.layer_auc is not None and self.family_auc > self.layer_auc
-
     def render(self) -> str:
         def shown(value: float | None) -> str:
             return "n/a" if value is None else f"{value:.3f}"

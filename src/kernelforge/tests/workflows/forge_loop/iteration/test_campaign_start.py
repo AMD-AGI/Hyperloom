@@ -271,6 +271,72 @@ def test_reconcile_skips_republishing_a_best_the_manifest_already_names(
     assert loop.persistence_errors == []
 
 
+def test_reconcile_republishes_a_best_a_stale_manifest_does_not_name(
+    tmp_path,
+    monkeypatch,
+):
+    """A manifest that names a different commit is exactly what reconcile repairs."""
+    loop, workspace = _make_loop(tmp_path, monkeypatch)
+    loop.best_publisher = campaign_runtime.BestResultPublisher(str(workspace))
+    loop.archive = campaign_runtime.CandidateArchive(str(workspace), loop.ic.kernel_file)
+    stale_commit = loop._git("rev-parse", "HEAD").strip()
+    loop.best_publisher.publish(
+        KeepIdentity(
+            campaign_id="campaign",
+            session_index=1,
+            experiment_id="experiment-one",
+            iteration=1,
+            commit_hash=stale_commit,
+            plan="earlier keep",
+        ),
+        KeepScore(
+            baseline_wall_ms=1.0,
+            best_wall_ms=0.9,
+            mean_case_speedup=1.1,
+            search_start_mean_case_speedup=1.0,
+            snr_db=None,
+        ),
+        KeepBundle(
+            validation_text="canonical correctness passed",
+            benchmark={"median_ms": 0.9},
+            changed_files=["kernel.py"],
+            patch="earlier patch\n",
+        ),
+    )
+    kernel = workspace / "kernel.py"
+    kernel.write_text("def kernel():\n    return 3\n")
+    subprocess.run(["git", "add", "kernel.py"], cwd=workspace, check=True)
+    subprocess.run(
+        ["git", "commit", "-m", "newer best"],
+        cwd=workspace,
+        check=True,
+        capture_output=True,
+    )
+    head = loop._git("rev-parse", "HEAD").strip()
+    loop.run_state = RunState(campaign_id="campaign", session_index=2)
+    loop.run_state.baseline_wall_ms = 1.0
+    loop.run_state.best = BestRecord(
+        iteration=1,
+        wall_ms=0.7,
+        mean_case_speedup=1.5,
+        commit_hash=head,
+        source="iteration",
+    )
+    republished: list[dict] = []
+
+    def _record(keep, _score, _bundle, **_kwargs):
+        republished.append(keep)
+        return {"iteration": keep.iteration}
+
+    monkeypatch.setattr(loop.best_publisher, "publish", _record)
+
+    loop._reconcile_best_publication()
+
+    assert len(republished) == 1
+    assert republished[0].commit_hash == head
+    assert loop.persistence_degraded is False
+
+
 def test_resume_publication_diff_failure_degrades_persistence_without_propagating(
     tmp_path,
     monkeypatch,

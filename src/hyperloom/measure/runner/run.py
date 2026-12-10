@@ -91,7 +91,7 @@ from hyperloom.measure.runner.rebuild_watchdog import raise_rebuild_watchdog
 from hyperloom.measure.runner.aiperf_gzip import gzip_aiperf_diagnostics
 from hyperloom.measure.runner.trace_fit import fit_failed_output, fit_traces
 from hyperloom.measure.runner.own_tmp import own_tmpdir
-from hyperloom.measure.runner.inventory import OutputRejected, drop_agentx_runtime, inventory, write_farm_inventory
+from hyperloom.measure.runner.inventory import OutputRejected, drop_agentx_runtime, inventory
 from hyperloom.measure.runner.platform_env import align_platform_env, take_topology
 from hyperloom.measure.runner.rewrite import Placement, rewrite_config
 from hyperloom.measure.runner.rounds import write_rounds
@@ -108,9 +108,9 @@ from hyperloom.measure.runner.tools import (
 from hyperloom.measure.socket import RoundPlan, SessionFacts, TestCall
 from hyperloom.measure.spec import SPEC_SCHEMA, MeasurementSpec, fingerprint, spec_sha256
 from hyperloom.measure.surface import extract_surface
-from hyperloom.orchestrator.actions.cancel_channel import CancelScope
-from hyperloom.orchestrator.actions.executors import TOOL_CACHE_ENV
-from hyperloom.orchestrator.actions.executors._aiter_serving_once import build_image_own_once
+from hyperloom.rounds.cancel_channel import CancelScope
+from hyperloom.rounds.suite.rounds import TOOL_CACHE_ENV
+from hyperloom.rounds.aiter_serving_once import build_image_own_once
 from hyperloom.sandbox.card_occupancy import card_guard, own_sandbox_processes
 from inference_suite.contracts import NormalisedManifest
 from inference_suite.frameworks import Framework
@@ -556,7 +556,7 @@ def _drop_compile_dir(ctx: _Context) -> None:
 def _build_image_own_once() -> None:
     """Check aiter's serving modules against the image's own tables for this card before the test's servers are given
     their JIT directories, and build what that moves aside once for this container
-    (:func:`~hyperloom.orchestrator.actions.executors._aiter_serving_once.build_image_own_once` with
+    (:func:`~hyperloom.rounds.aiter_serving_once.build_image_own_once` with
     :func:`~hyperloom.measure.runner.native.prewarm.preflight_build`): each test's servers build into a directory of
     their own, so a module only they built would be built again by every later test. The test's directories, made after
     this, link what was built. The test's own tables and build variables are not what is checked: the test is not given
@@ -663,7 +663,6 @@ def _run_sheet(ctx: _Context, spec_path: Path, key, progress: Progress) -> None:
     progress.phase("collecting")
     drop_agentx_runtime(ctx.files)
     _check_node(ctx, before, hardware.ecc_counts(visible), visible, facts)
-    write_farm_inventory(ctx.files, farm)
     write_rounds(ctx.files, outcome)
     document = _outcome_document(outcome, timed_out)
     files = _inventory(ctx, spec, document)

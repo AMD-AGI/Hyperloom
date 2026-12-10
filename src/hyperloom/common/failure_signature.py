@@ -55,7 +55,7 @@ RESOURCE_CONSTRAINT = "resource_constraint"
 # is a kernel's own launch configuration, and the tool that reports it names the
 # fix ("reducing block sizes or num_stages may help").
 KERNEL_RESOURCE_LIMIT = "kernel_resource_limit"
-# Accuracy-eval triggers (values match _accuracy_gate EVAL_KIND_*): a booting baseline whose accuracy is below the
+# Accuracy-eval triggers (values match hyperloom.rounds.accuracy_gate EVAL_KIND_*): a booting baseline whose accuracy is below the
 # floor, an eval cut short because generation never terminated, and a crashed eval run.
 ACCURACY_BELOW_FLOOR = "accuracy_below_floor"
 EVAL_GENERATION_PATHOLOGY = "eval_generation_pathology"

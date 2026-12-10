@@ -213,8 +213,8 @@ ANALYSIS_TIMEOUT_SEC = 7200
             "share the campaign's GPU: every command that needs it waits its "
             "turn, so a wider round spends more of each session waiting. Above "
             "1 needs a provider that declares session_env and is refused on "
-            "one that does not; a provider without stop_hooks runs and is "
-            "warned.",
+            "one that does not; a provider without stop_hooks, or one that "
+            "cannot refuse a kill by name, runs and is warned.",
         ),
         click.option(
             "--bench-repeat",
