@@ -18,6 +18,7 @@ _COMMANDS: dict[str, tuple[str, tuple[str, ...], str]] = {
     "optimize": (f"{_IO}.cli", ("optimize",), "Run a multi-agent optimization session"),
     "run": (_MULTIBRANCH, ("run",), "Run a multi-branch session, one branch by default ('run --resume' continues one)"),
     "final-only": (_MULTIBRANCH, ("final-only",), "Finish a multi-branch session that ended before FINAL"),
+    "review": (_MULTIBRANCH, ("review",), "Show a multi-branch session's review, or approve or reject its agent map"),
     "recover": (f"{_IO}.cli", ("recover",), "Rebuild a crashed session's artifacts, or confirm cleanup for a resume"),
     "conc-sweep": (
         "hyperloom.orchestrator.conc_sweep.cli",

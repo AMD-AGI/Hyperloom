@@ -3,9 +3,9 @@
 
 """Hand a command line to the multi-branch package, which this package runs by name and never imports.
 
-``hyperloom run`` and ``hyperloom final-only`` are that package's ``run`` and ``final-only``, with one default of
-``run`` stated on the command line handed over: one branch, unless ``--max-branches`` or ``--resume`` is given.  The
-process is replaced, not wrapped: its pid and its signals are the session's.
+``hyperloom run``, ``hyperloom final-only`` and ``hyperloom review`` are that package's ``run``, ``final-only`` and
+``review``, with one default of ``run`` stated on the command line handed over: one branch, unless ``--max-branches``
+or ``--resume`` is given.  The process is replaced, not wrapped: its pid and its signals are the command's.
 """
 
 from __future__ import annotations

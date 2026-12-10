@@ -217,14 +217,16 @@ it.
 - **`hyperloom run` starts a multi-branch session, one branch by default.**
   `hyperloom run` takes the options of `hyperloom-multibranch run`,
   `--resume SESSION_DIR` included, and `hyperloom final-only SESSION_DIR` is
-  `hyperloom-multibranch final-only`. Until now no `hyperloom` command started
+  `hyperloom-multibranch final-only`. `hyperloom review` is
+  `hyperloom-multibranch review`, the command the session prints for a review
+  of its agent map. Until now no `hyperloom` command started
   such a session on this machine. The one difference is the default of
   `--max-branches`: 1 under `hyperloom run`, still 4 under
   `hyperloom-multibranch run` and for a hosted spec that names none, so the
   same command line gives a different session under each name. With one
   branch a new branch opens only after the only one is stopped, and
   `--specialist-prompt` and `--autonomous-agent` together may be given once
-  unless `--max-branches` makes room. Both commands replace themselves with
+  unless `--max-branches` makes room. These commands replace themselves with
   `python -m hyperloom_multibranch` on the running interpreter; `hyperloom run` adds `--max-branches 1` to the
   command line it hands over unless that line gives `--max-branches` or
   `--resume`. `hyperloom optimize` is unchanged. See
