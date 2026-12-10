@@ -77,7 +77,7 @@ def write_scriptable_run_dir(directory: Path, quality_gate: Mapping[str, object]
         eval=None,
         fixed=None,
         workload_kind=WorkloadKind.SCRIPTABLE,
-        scriptable=ScriptableResult("client/r.json", result),
+        scriptable=ScriptableResult(result),
     )
     directory.mkdir(parents=True, exist_ok=True)
     RunLayout(directory).report.write_text(json.dumps(report.to_document()), encoding="utf-8")

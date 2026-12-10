@@ -62,6 +62,8 @@ log = logging.getLogger(__name__)
 TREE_FORMAT = "multibranch.search-tree.v1"
 SOURCE_BLACKBOARD = "multibranch-notebook"
 ARCHIVE_ENV = "HYPERLOOM_RSI_ARCHIVE"
+#: The archive of a session measured on this machine's cards, in its workspace, where :data:`ARCHIVE_ENV` names none.
+LOCAL_ARCHIVE_DIR = "rsi-archive"
 #: The time the archive is read as of, for sessions run as repeats or as pairs. Lessons and playbooks are read by
 #: when they were written, a tree by its nominal end, its session's start plus its budget, not by when CLOSE wrote
 #: it: a tree that ended by this time and that CLOSE writes after it is read by a session that loads the archive
@@ -312,12 +314,9 @@ def session_start(snapshot: BlackboardSnapshot) -> float:
 
 def longest_root_test_seconds(snapshot: BlackboardSnapshot) -> float | None:
     """The longest start-to-finish time of the root tests the baseline anchored on, the one PRELUDE logs; ``None``
-    before a baseline or when none of them recorded both times. A baseline read from the PRELUDE child's run anchors on
-    no root test: that run's wall time stands in."""
+    before a baseline or when none of them recorded both times."""
 
     baseline = snapshot.baseline
-    if baseline is not None and not baseline.request_ids:
-        return baseline.wall_seconds
     anchored = set(baseline.request_ids) if baseline is not None else set()
     walls = [
         record.result.finished_at - record.result.started_at
@@ -528,7 +527,7 @@ def tree_from_snapshot(
         branches=tuple(reading.branch(node) for node in snapshot.lineage.branches),
         noise=MeasurementNoise(
             dispersion_pct=baseline.dispersion_pct.get(metric),
-            samples=len(baseline.request_ids) or (1 if baseline.source else 0),
+            samples=len(baseline.request_ids),
             environment=_environment(snapshot),
         ),
         policy_versions=dict(snapshot.fingerprints[-1].policy_versions) if snapshot.fingerprints else {},
@@ -562,6 +561,18 @@ def as_of_from_env(env: Mapping[str, str] | None = None) -> float | None:
         return datetime.fromisoformat(raw).timestamp()
 
 
+def _archive_variable(env: Mapping[str, str] | None) -> str:
+    return str((os.environ if env is None else env).get(ARCHIVE_ENV) or "").strip()
+
+
+def named_archive(env: Mapping[str, str]) -> str | None:
+    """The directory :data:`ARCHIVE_ENV` names, absolute, as a session's manifest records it for the legs that take
+    the session up again; ``None`` when it names none."""
+
+    root = _archive_variable(env)
+    return str(Path(root).absolute()) if root else None
+
+
 class TreeArchive:
     """The shared folder of archived search trees; with ``as_of``, only the trees of sessions whose budget ran out by
     then, whenever CLOSE wrote them (:data:`AS_OF_ENV`). Every archive beside it, the lesson pool and the playbook
@@ -576,7 +587,7 @@ class TreeArchive:
         """The archive :data:`ARCHIVE_ENV` names, read as of the time :data:`AS_OF_ENV` names; ``None`` when it names
         none."""
 
-        root = str((os.environ if env is None else env).get(ARCHIVE_ENV) or "").strip()
+        root = _archive_variable(env)
         return cls(Path(root), as_of_from_env(env)) if root else None
 
     @classmethod
@@ -689,6 +700,7 @@ __all__ = [
     "AS_OF_ENV",
     "NO_ARCHIVE",
     "ARCHIVE_ENV",
+    "LOCAL_ARCHIVE_DIR",
     "SINGLE_HOST",
     "SKIPPED",
     "SOURCE_BLACKBOARD",
@@ -706,6 +718,7 @@ __all__ = [
     "archive_session",
     "as_of_from_env",
     "longest_root_test_seconds",
+    "named_archive",
     "session_start",
     "tree_document",
     "tree_from_document",

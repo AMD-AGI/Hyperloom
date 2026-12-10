@@ -85,6 +85,11 @@ _LANE_PROVIDER_REQUIREMENTS = (
 # It is an advisory rather than a refusal because a campaign's published numbers do not rest on it: a lane's patch
 # that touches the measurement surface is refused before it reaches the canonical tree, the canonical driver is
 # re-checked byte-for-byte after the patch applies, and a KEEP is decided by the canonical measurement alone.
+#
+# ``kill_by_name_denied`` is not covered by that reasoning. A lane runs as the campaign's user on the campaign's
+# host, and the campaign's command line names the driver the lane runs, so a lane's ``pkill -f`` of a hung benchmark
+# ends the campaign and no later check gets to run. It is an advisory all the same: a refusal would stop every
+# campaign of such a provider at the default lane count, so its operator is told the risk before the first round.
 _LANE_PROVIDER_ADVISORIES = (
     (
         "stop_hooks",
@@ -93,6 +98,14 @@ _LANE_PROVIDER_ADVISORIES = (
         "be saved, and denies a command that selects a device around the queue "
         "its siblings wait in. Without them a lane can lose its whole session "
         "at the boundary check",
+    ),
+    (
+        "kill_by_name_denied",
+        "refuse a lane's command that signals processes it chose by name "
+        "(`pkill`, `killall`, a `kill` fed by `pgrep`). The campaign and its "
+        "other lanes run as the same user on the same host, and the campaign's "
+        "command line names the driver every lane runs, so one such command "
+        "can end the whole campaign",
     ),
 )
 

@@ -1,8 +1,8 @@
 ---
 myst:
     html_meta:
-        "description": "Step-by-step migration guide for upgrading Hyperloom. Covers required and recommended changes from 0.5.x to 0.6.0 and the generic upgrade procedure."
-        "keywords": "Hyperloom, upgrade, migration, version, release notes, 0.6.0, USER_DATA_PATH, GEAK, TraceLens, Ray, AMD GPU, ROCm, session, inference optimizer"
+        "description": "Step-by-step migration guide for upgrading Hyperloom. Covers the required, recommended and optional changes for each release and the generic upgrade procedure."
+        "keywords": "Hyperloom, upgrade, migration, version, release notes, USER_DATA_PATH, GEAK, TraceLens, Ray, AMD GPU, ROCm, session, inference optimizer"
 ---
 # Upgrade Hyperloom version
 
@@ -162,8 +162,8 @@ or reading a removed attribute fails with `TypeError` or `AttributeError`.
   `timing.spec_received_unix`, `timing.server_ready_unix`,
   `timing.finished_unix`, `timing.jit_compile_sec` and
   `timing.model_load_sec`; `timing` holds only `phases`. The schema keeps its
-  version and marks these keys deprecated, and a manifest an older runner
-  signed with them still loads, the keys ignored. For the time a test spent,
+  version and no longer lists these keys, and a manifest an older runner
+  signed with them is refused (`unknown key`). For the time a test spent,
   read `timing.phases`; for its compile seconds, read
   `jit_cache.jit_compile_sec`. In Python, `hyperloom.measure.manifest.EccDelta`,
   `RunnerFacts.ecc_delta` and those six `Timing` attributes are gone.
@@ -194,6 +194,34 @@ or reading a removed attribute fails with `TypeError` or `AttributeError`.
   `kb_store_token`; put `KNOWLEDGE_LOCAL_ROOT`, `KB_STORE_URL` and
   `KB_STORE_TOKEN` in the mapping it reads.
 
+### Required: files and fields nothing read are no longer written
+
+Nothing inside Hyperloom, nor any tool we know of, read these. A reader of one
+finds it missing.
+
+- `kernelforge gemm-tune run` no longer writes `tuning_artifact_manifest.json`.
+- A forge-loop KB Store kernel record's value no longer carries `dtypes`, and
+  its `experience.md` no longer lists "Input dtypes".
+- A forge-loop experiment record (`forge_experiments/<experiment_id>.json`)
+  no longer carries `task_id`, `backend`, `kernel_backend`, `description`,
+  `target_wall_ms`, `created_at`, `ended_at`, `changes_reverted` or
+  `iterations`; an `iteration_count` counts the iterations instead.
+- forge-loop no longer writes `forge_experiments/pr_refs/provenance.json`.
+- A multi-branch session no longer writes `MB-reports/frontier.jsonl`; the
+  frontier scores the judge read stay in its prompts in
+  `MB-scheduling/MB-judge.jsonl`. In Python, `FrontierScoring` no longer takes
+  `log`, and `FRONTIER_LOG`, `FRONTIER_LOG_FORMAT` and `frontier_log_line` are
+  gone.
+- A measured test's signed output no longer contains `farm_inventory.json`.
+- `report.json` is `inference-suite-report/4` and drops `base_digest` and
+  `launch_digest` (read them from `launch.json`), `agentx.error_rate_definition`,
+  `agentx.request_export`, `agentx.pairing_key`, `scriptable.result_file`,
+  `mlperf.result_file`, `power.file`, `power.window_s` and, from `profile`,
+  `has_step_traces`, `window_open_unix`, `window_close_unix` and
+  `running_requests_in_window`; `profile/capture.json` drops `window_open_unix`
+  and `running_requests_in_window`, and an AgentX profile round no longer
+  scrapes `/metrics` when its window opens. A `/3` report is refused.
+
 ### Required: `phase_report`, `PHASE_ORDER` and `socket_versions` are removed
 
 Importing a removed name fails with `ImportError`.
@@ -209,6 +237,86 @@ Importing a removed name fails with `ImportError`.
   multi-branch session no longer hashes the measurement and sandbox sources,
   and its manifest fingerprint's `sockets` (in `session_breakdown.json`) is
   always empty.
+
+### Required: `hyperloom-multibranch` reads `.env` and checks the LLM credentials and model
+
+Every `hyperloom-multibranch` command but `hosted run` and `review` now takes
+what its shell leaves unset from the checkout's `.env` and from the
+kernel-agent env file `install.sh` wrote, when there is one, as `hyperloom
+optimize` does; the shell still wins. A variable that was only in `.env` now
+takes effect: `HYPERLOOM_KB_URL` and `HYPERLOOM_KB_TOKEN` there start the
+Experience KB, `KB_STORE_URL` and `KB_STORE_TOKEN` the Recipe KB; a
+`HYPERLOOM_AGENTX` there must agree with `--workload` and a
+`HYPERLOOM_BENCHMARK_CONFIG` there is refused, as either is from the shell. Drop the `load_dotenv_no_clobber` step from launch scripts, or
+keep it: it changes nothing.
+
+Before it creates the session directory, a session (every command but
+`conc-sweep`, which calls no LLM) now exits 1 when the LLM
+credentials are ones `hyperloom optimize` refuses (no usable endpoint and key,
+or one provider's key with the other's endpoint), so a CLI logged in by other
+means with no credential in the environment no longer starts one; and, when
+its roles run on Claude, when the gateway's model catalog does not list
+`CLAUDE_MODEL` or cannot be read. Set the credentials in the shell or `.env`,
+and `CLAUDE_MODEL` to a model the gateway lists.
+
+### Recommended: name the RSI archive a local multi-branch session should use
+
+A `hyperloom-multibranch` session measured on the host's own cards no longer
+refuses to start without `HYPERLOOM_RSI_ARCHIVE`: unset, it uses `rsi-archive`
+in the workspace (`USER_DATA_PATH`), made when missing, so its sessions learn
+only from the sessions of that workspace. Keep exporting it to share one
+archive across workspaces; a named directory that does not exist is still
+refused, and a hosted session still requires it.
+
+A session now records the archive it uses in `MB-manifest.json`
+(`rsi_archive`). A `run --resume`, `final-only` or `conc-sweep` of it that
+leaves the variable unset was refused and now takes the recorded archive,
+wherever it is run from; a recorded archive that was moved or removed is
+refused, so name the archive in the variable then. A leg that names another
+archive than the recorded one takes it and logs a warning: unless that archive
+already holds the session's tree, its CLOSE archives the tree there and runs
+the knowledge steps, again when an earlier CLOSE ran them on the recorded
+one. A session an earlier release wrote records none. `run --resume` and
+`final-only` are refused over it whatever is named
+([finish in-flight sessions before upgrading](#required-finish-in-flight-sessions-before-upgrading));
+a `conc-sweep` over it that leaves the variable unset is refused as before, so
+keep naming the archive that session used.
+
+### Required: a local multi-branch session's runner cache is the workspace's own, and must be writable
+
+Unset, the runner cache of a `hyperloom-multibranch` session measured on the
+host's own cards is now `runner-cache` in the workspace (`USER_DATA_PATH`)
+rather than `/runner-cache`. A host that kept the staging in `/runner-cache`
+sets `HYPERLOOM_RUNNER_CACHE=/runner-cache`, or lets the next session publish
+it again in the workspace. That fetches it once more: a session that cannot
+fetch it fails when it publishes. The model's own long-context prompt set is
+staged again in the workspace's cache as well. A set `HYPERLOOM_LONG_CONTEXT`
+names is only read: one built into `/runner-cache` is not found in the
+workspace's cache, and the session stops when it builds its toolbox, saying
+that the set is not staged. Set `HYPERLOOM_RUNNER_CACHE=/runner-cache` for
+such a set, or build it into the new cache.
+
+Named or not, the directory is made when missing and checked for a write, by
+creating and removing a file in it, before the session directory is created;
+the command exits 1 naming the variable when it cannot be made, with the
+error the make met, or written. Before, the cache was not checked when the
+session started: a session whose named cache already held the staging ran
+even where its account could not write the cache. Give the account write
+access to the cache, or leave the variable unset.
+
+### Required: the preflight modules moved out of `hyperloom.inference_optimizer.cli`
+
+`hyperloom.inference_optimizer.cli.preflight_env`, `.credentials` and
+`.model_catalog` are now `hyperloom.common.preflight.preflight_env`,
+`.credentials` and `.model_catalog`, so `hyperloom-multibranch` runs the same
+checks without importing the optimize entry point. The old paths fail with
+`ImportError`. The functions and constants another module used lost their
+leading underscore: `load_dotenv_fallback`, `load_kernel_agent_env_fallback`,
+`derive_runtime_paths`, `apply_gateway_model_defaults`, `provider_only_mode`,
+`restore_provider_only_mode`, `PROVIDER_FALLBACK_KEYS`,
+`ANTHROPIC_FALLBACK_KEYS`, `validate_credentials`, `resolve_llm_endpoints` and
+`resolve_models_for_run`. What `hyperloom optimize` prints and its exit codes
+are unchanged.
 
 ### Required: an enablement no longer writes replay scripts, a replay recipe or a byte snapshot
 
@@ -349,8 +457,8 @@ installs or runs it unless asked to.
 ### Recommended: drop `HYPERLOOM_SHORT_PROMPTS`; the short-prompt consistency check is removed
 
 No test runs the short-prompt check any more. What it wrote is gone, and
-what asked for it is ignored, so nothing fails; a consumer of yours that reads
-the removed outputs should stop.
+what asked for it is ignored or refused; a consumer of yours that reads the
+removed outputs should stop.
 
 * `HYPERLOOM_SHORT_PROMPTS` is no longer read and is silently ignored, so drop
   it. `HYPERLOOM_LONG_CONTEXT` and the long-context check are unchanged.
@@ -363,9 +471,9 @@ the removed outputs should stop.
   `short_prompts`, and the session directory no longer gains
   `short_prompt_pool.jsonl`. A result an earlier build wrote still loads, the
   key ignored.
-* An instruction sheet's `procedure.short_prompts` and a test request's
-  `consistency_check` are read and ignored. The local and hosted toolbox
-  builders no longer take a `short_prompts` option.
+* An instruction sheet that carries `procedure.short_prompts` is refused
+  (`unknown key`); a test request's `consistency_check` is not read. The local
+  and hosted toolbox builders no longer take a `short_prompts` option.
 * A retraction (an autonomous branch's import that undoes a change) now
   counts when its forced long-context check ran to the end; it no longer
   needs a short-prompt check too.
@@ -388,7 +496,7 @@ These names are removed:
 
 | Removed | Replacement |
 | --- | --- |
-| `LongContextResult.server`, and `server` in a test's `long_context/outputs.json` | None: the only check that still runs, the InferenceX one, always asks the test's held server. A file an earlier build wrote with `"server": "held"` still loads, the key ignored; one with `"server": "real_acceptance"`, which only a check server wrote, is refused. |
+| `LongContextResult.server`, and `server` in a test's `long_context/outputs.json` | None: the only check that still runs, the InferenceX one, always asks the test's held server. A file an earlier build wrote with `server` is refused. |
 | `hyperloom.contracts.long_context.LONG_CONTEXT_HELD`, `LONG_CONTEXT_REAL_ACCEPTANCE`, `LONG_CONTEXT_SERVERS` | None. |
 | `hyperloom.measure.long_context.rounds.CheckServer`, and `run_long_context(..., server=CheckServer(served_context, kind))` | `run_long_context(..., served_context=...)`, the context the point's launch serves (`None` when it states none). |
 | InferenceSuite `GoldenUse.REAL_ACCEPTANCE` (`golden: real_acceptance` in a config) | `apply` or `exclude`; a config naming `real_acceptance` is refused. To launch without the acceptance simulation, pass the args and env through `inference_suite.golden.real_acceptance`, which stays. |
@@ -700,6 +808,8 @@ them:
 * `runtime/recipe_kb/.kb_pitfalls.json` and `.kb_lessons.json` in the session
   directory; the matched rows are still in `state.json` as
   `warm_start_pitfalls` and `warm_start_lessons`.
+* `baseline.source` and `baseline.wall_seconds` in a multi-branch
+  `MB-reports/session_breakdown.json`, always `""` and `null`.
 
 ### Recommended: a multi-branch session no longer writes a dashboard
 
@@ -708,10 +818,7 @@ rebuilds `dashboard.json` and `dashboard.html` after each judge call, and CLOSE
 and `final-only` no longer write them. `MB-report.json` drops
 `exports.dashboard`, and `MB-report.md` drops its `Dashboard:` line. Stop
 reading the directory and the field; `MB-reports/session_breakdown.json` and
-`MB-scheduling/MB-decisions.jsonl` are written as before.
-`MB-reports/frontier.jsonl` no longer gets a second line after each judge call,
-which the EXPLORE rebuild appended when it scored the branches again, so a
-reader that counts its lines sees about half as many. The
+`MB-scheduling/MB-decisions.jsonl` are written as before. The
 `hyperloom_multibranch.blackboard.dashboard` package and
 `hyperloom_multibranch.scheduling.dashboard` are removed, with
 `SessionLayout.dashboard`, `ExportSources.dashboard`, `CloseExports.dashboard`
@@ -887,6 +994,23 @@ the untested-proposal queue holds specialist proposals only.
   predictor answer.
 * `hyperloom.orchestrator.predictor` and `hyperloom.common.predictor_config`
   are removed; importing them fails with `No module named`.
+
+### Recommended: the `ast`, `claude` and `runtime` extras are removed
+
+Nothing imported what they installed (`libcst`, `patch-ng`; `claude-agent-sdk`, which `[llm]` carries). Drop them from
+`pip install` lines; pip only warns about an extra the package does not provide. `[forge]` no longer installs
+`anthropic`, and `[test]` no longer installs `libcst`, `patch-ng`, `respx` or `requests`. Replace `[runtime]` with
+`[llm,forge]`, what `install.sh` installs; `[forge]` carries the PyYAML `[runtime]` added.
+
+### Optional: the quick-start image build context is removed
+
+`src/hyperloom/inference_optimizer/assets/quick-start/` (`Dockerfile`, `setup_env.sh`, `check_env.sh`) is gone. Build
+from a supported framework image and install Hyperloom as [Install](../install/install.md) describes.
+
+### Optional: drop `multibranch.make_before_break` from a campaign spec
+
+It is no longer read, like any other key `run` has no option for: a spec that
+keeps it starts without the warning it used to log.
 
 ### Required: Slurm support is removed
 
@@ -3149,149 +3273,6 @@ only the optimizer-family commands moved under `hyperloom`):
 
 There is no `hyperloom kb` subcommand in 1.1.x; keep using
 `experience_kb_service`, `hyperloom-kb`, or the `hyperloom-kb-*` console scripts above.
-
----
-
-## Upgrading from 0.5.x → 0.6.0
-
-Apply the following changes in order. Required steps must be completed before running; recommended and optional steps improve behavior or unlock new features.
-
-### Required: rename multi-node image / GPU flags and envs
-
-The `optimize` CLI multi-node image and per-node GPU flags were renamed
-and the legacy names are no longer accepted (no alias). Any launcher that
-passes the old flags will fail with `unrecognized arguments`. The image
-is platform-owned and `--mn-image` is accepted but ignored; the per-node GPU
-count is set through `--gpus-per-node`. The previous
-`INFERENCE_OPTIMIZER_RAYJOB_IMAGE` env is no longer read.
-
-```diff
-# run launchers, k8s ConfigMaps, .env
-- --rayjob-image harbor/...
-+ --mn-image harbor/...
-- --rayjob-gpus-per-node 8
-+ --gpus-per-node 8
-- INFERENCE_OPTIMIZER_RAYJOB_IMAGE=harbor/...
-```
-
-The new flags cover both multi-node backends (`rayjob` head+workers and
-`infera` worker/prefill/decode pods), which is why they dropped the
-`rayjob`-specific prefix.
-
-### Recommended: review `--model-class` if you relied on live classification
-
-The live `classify` action was removed. Current Coordinator boot still infers
-and persists `model_class` from model metadata or model-path family keywords
-when possible, but launchers that know the class should pass it explicitly to
-avoid a generic fallback:
-
-```diff
-python3 -m hyperloom optimize \
-    --model /path/to/GLM-5-FP8 \
-    --framework sglang \
-    --gpu-type mi355x \
-+   --model-class moe_mla_nsa \
-    --isl 1024 --osl 1024 \
-    --max-hours 2.0
-```
-
-Recognised `--model-class` values (case-insensitive, with `-`/`+`/space
-tolerated; see [Inference Optimizer Skill](https://github.com/AMD-AGI/Hyperloom/blob/main/src/hyperloom/inference_optimizer/SKILL.md)):
-`dense`, `moe_mla`, `moe_swa`, `moe_mla_nsa`.
-
-If `--model-class` is omitted and inference cannot determine the family, the
-Coordinator falls back to a generic dense prior, likely suboptimal for mixture of experts (MoE) /
-multi-head latent attention (MLA) / native sparse attention (NSA) models.
-
-### Required: pass `--compare-against-gpu` to opt into InferenceX reference fetching
-
-`--compare-against-gpu` and the InferenceX reference comparison are removed; see *Upgrading from 1.2.1* above.
-
-### Required: setup is no longer an in-loop action
-
-Earlier launchers might have waited for the Coordinator to emit a
-`setup` action. Move all setup work to before the
-`python -m hyperloom optimize` call:
-
-```diff
-# launcher.sh
-- python3 -m hyperloom.inference_optimizer.cli optimize ... # expects setup as first action
-+ bash "$REPO_ROOT/hyperloom/inference_optimizer/assets/install.sh"
-+ kernel_agent_env_file="$(. "$REPO_ROOT/hyperloom/inference_optimizer/assets/runtime_env.sh"; runtime_env_kernel_agent_env_path)" && . "$kernel_agent_env_file"
-+ ray stop --force; ulimit -Sn "${RAY_MIN_NOFILE:-65536}" 2>/dev/null || true; ray start --head --num-gpus="$RAY_NUM_GPUS" --include-dashboard=false --resources='{"serving_slot":1}'
-+ python3 -m hyperloom optimize ...
-```
-
-### Recommended: review the `KERNEL_OPT_BACKEND_ORDER` default
-
-Bare-metal installs now default `KERNEL_OPT_BACKEND_ORDER` to `geak`. If you
-had a custom order hard-coded, confirm it is still intentional.
-
-### Recommended: stop expecting `standalone_analysis.md` or `tracelens_report.md`
-
-The kernel-agent no longer aliases the TraceLens v0.3 report. The
-canonical analysis path is now surfaced by the `trace_analyze` request
-handler as `trace_report_path` and forwarded to the lifecycle as
-`analysis_report_path` (pointing at
-`$SESSION_DIR/kernel-agent/runs/<session_id>/tracelens/analysis.md`).
-The `--compat-report-path` argument was removed.
-
-### Roofline is now on by default (no PMC env toggle)
-
-There is no `HYPERLOOM_ENABLE_PMC_ROOFLINE` environment variable. Roofline
-analysis (the composite `profile` + `trace_analyze` + `analysis.md` path) is
-controlled by the CLI flag `--enable-roofline`, which defaults on. Pass
-`--no-enable-roofline` for a profile-only run. See
-[Environment variables](environment-variables.md).
-
-### Schema compatibility
-
-`session_breakdown.json` emits `hyperloom.session_breakdown.v6.1`. 6.1 changes
-three things inside the 6 major, a declared exception to the major-bump rule: it
-renames `throughput_tok_s_per_gpu` in `outcome.baseline`, `outcome.final` and
-the `baseline` event's `measurement` to `output_throughput` (the old key is no
-longer written), removes keys no producer populated, that only carried a
-constant or whose producer was removed, and reports two unmeasured figures as null. Archived 6.0 documents and documents exported by 1.1.x keep
-the old key, so readers must accept both keys or migrate.
-Re-exporting a 6.0 session directory emits a null
-`outcome.baseline.output_throughput` and the `contract_digest` recorded at
-session creation, and the default output overwrites the archived
-`<session_dir>/session_breakdown.json`. The removed keys (disposition: removed
-in 6.1, never populated) are `policy.force_exit_budget_pct`,
-`policy.variant_timeout_sec`, `policy.overtime_kill_ratio`,
-`trace_validate_ref`, `critic_review.iteration`, `geak.product.cfg_hash`,
-`geak.product.final_overlay_digest`, `entry.budget_remaining_sec` and the
-roofline rows' `rocprof_roofline`; the roofline rows' `roofline_measured` and the
-baseline action's `convergence` (disposition: removed in 6.1, constant) are
-removed as well.
-`attributed_gain_pct`, `unattributed_gain_pct` and run `empty` are null when
-unmeasured or not provided.
-
-V6 was the preceding cutover, for the timeline: each action records its own event as it
-runs, so an event's `start_time` is when the work started rather than when its
-artefacts were written, and the KERNEL and BASELINE projections are no longer
-emitted. Ordering that relied on the old collapsed windows changes as a result.
-
-V5 was the preceding cutover, for optimization results: adopted optimizations
-are reported only through `optimizations`, and the `optimization_stack`,
-`attribution`, GEAK invocation, Forge invocation, and GEMM-tuning projections
-are no longer emitted. Consumers reading archived v2 / v3 / v4 / v5 documents
-need a downstream migration, as described in
-[`session_breakdown.json` integration in Hyperloom](session-breakdown.md).
-
----
-
-## Upgrading from pre-0.5 (training and MLPerf-training)
-
-Hyperloom is inference-only since v0.4. If you are still on a
-training-mode build:
-
-* The training-mode TraceLens CLI
-  (`TraceLens_generate_perf_report_pytorch_training`) is no longer
-  accepted by `install.sh`. Use the `_inference` variant.
-* Training and MLPerf-training skills have been removed from this
-  repo. There is no in-place migration; switch to the inference flow
-  documented in the [setup and examples guide](../../examples/README.md).
 
 ---
 

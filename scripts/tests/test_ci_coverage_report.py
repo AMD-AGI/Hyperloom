@@ -22,12 +22,12 @@ _SPEC.loader.exec_module(report)
 _REPORT_TEXT = """Name                                  Stmts   Miss   Cover
 ----------------------------------------------------------
 src/hyperloom/example.py                  10      1  90.00%
-/checkout/OOB/example.py                  10      0 100.00%
+src/kernelforge/example.py                10      0 100.00%
 ----------------------------------------------------------
 TOTAL                                    20      1  95.00%
 """
 _CONFIG = """[tool.coverage.run]
-source = ["src/hyperloom", "OOB", "src/kernelforge"]
+source = ["src/hyperloom", "src/kernelforge"]
 [tool.coverage.report]
 fail_under = 90
 precision = 2
@@ -82,7 +82,6 @@ def test_report_runs_once_and_defers_native_status(
         "| Tree | Line coverage (TOTAL) |\n"
         "|------|----------------------|\n"
         "| `src/hyperloom` | 90.00% |\n"
-        "| `OOB` | 100.00% |\n"
         "| `src/kernelforge` | n/a |\n"
     )
 
@@ -177,20 +176,19 @@ def test_summary_without_github_files_prints_to_log(
     assert "## Coverage (UT)\n\nNo `.coverage` data." in capsys.readouterr().out
 
 
-def test_report_parsers_preserve_path_spaces_and_source_aliases() -> None:
+def test_report_parsers_preserve_path_spaces() -> None:
     text = """Name Stmts Miss Cover
 ----------------------------------------
 C:/checkout with spaces/src/hyperloom/a.py 10 2 80.00%
-/venv/site-packages/agent_mcp_server/a.py 20 1 95.00%
-OOB/a.py 10 2 80.00%
+/venv/site-packages/hyperloom/b.py 10 1 90.00%
 src/kernelforge/a.py 10 0 100.00%
 invalid row
-TOTAL 50 5 90.00%
+TOTAL 30 3 90.00%
 """
     assert report.extract_total(text) == "90.00%"
     assert report.extract_total("No data to report.") == "unknown"
-    assert report.per_tree_totals(text) == {"src/hyperloom": "80.00%", "OOB": "90.00%"}
-    assert report.per_tree_totals("No data to report.") == {"src/hyperloom": "n/a", "OOB": "n/a"}
+    assert report.per_tree_totals(text) == {"src/hyperloom": "85.00%"}
+    assert report.per_tree_totals("No data to report.") == {"src/hyperloom": "n/a"}
 
 
 @pytest.mark.parametrize(

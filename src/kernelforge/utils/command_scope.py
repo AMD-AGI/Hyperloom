@@ -15,7 +15,7 @@ import string
 
 
 # Shell verbs that WRITE their path arguments (vs reading / executing them).
-_BASH_WRITE_VERBS = frozenset(
+BASH_WRITE_VERBS = frozenset(
     {
         "rm",
         "rmdir",
@@ -68,7 +68,7 @@ _INLINE_SIGNAL = re.compile(r"\bkill(?:pg)?\b|\.send_signal\b|\.terminate\b")
 _SHELL_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 # In-process (python/perl) WRITE APIs — there is no shell verb to key off, so these are detected textually and paired
 # with a protected-file mention below.
-_INLINE_WRITE_INTENT = re.compile(
+INLINE_WRITE_INTENT = re.compile(
     r"\b(?:write_text|write_bytes)\b"
     r"|\bshutil\.(?:copy\w*|move|rmtree)\b"
     r"|\b(?:open|io\.open|Path\s*\([^)]*\)\.open)\s*\("
@@ -78,7 +78,7 @@ _INLINE_WRITE_INTENT = re.compile(
 )
 # ``shutil`` helpers that write their path arguments; ``rmtree`` writes only the first.
 _SHUTIL_WRITE_CALLS = frozenset({"copy", "copy2", "copyfile", "move", "rmtree"})
-_BASH_REDIRECT_TARGET = re.compile(r"(?:^|\s)(?<!<)(?:\d*>>?|\d*>\||&>>?)\s*([^\s;&|]+)")
+BASH_REDIRECT_TARGET = re.compile(r"(?:^|\s)(?<!<)(?:\d*>>?|\d*>\||&>>?)\s*([^\s;&|]+)")
 _PYTHON_HEREDOC = re.compile(
     r"<<\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?\s*\n(.*?)\n\1(?:\s|$)",
     re.DOTALL,
@@ -97,14 +97,14 @@ _PAYLOAD_WORD_BODY = {
     '"': re.compile(r'(?:[^"\\]|\\.)*', re.DOTALL),
     "": re.compile(r"[^\s;&|]*"),
 }
-# An interpreter as a simple command's verb, which _simple_commands has already reduced to a basename, so
+# An interpreter as a simple command's verb, which simple_commands has already reduced to a basename, so
 # `/usr/bin/python3.11` arrives here as `python3.11`.
 _PYTHON_VERB = re.compile(r"^python(?:\d+(?:\.\d+)*)?$")
 # A shell whose ``-c`` argument is another command line rather than one of its own.
 _SHELL_VERBS = frozenset({"sh", "bash", "zsh", "dash", "ksh"})
 
 
-def _unquote(token: str) -> str:
+def unquote(token: str) -> str:
     """Strip surrounding whitespace and one layer of shell quoting."""
     return token.strip().strip("'\"")
 
@@ -144,7 +144,7 @@ def _operator_segments(text: str) -> Iterator[str]:
         yield shlex.join(segment) if segment else ""
 
 
-def _simple_commands(text: str) -> Iterator[tuple[str, list[str]]]:
+def simple_commands(text: str) -> Iterator[tuple[str, list[str]]]:
     """Split shell text into simple commands, each as its verb and arguments."""
     for segment in _operator_segments(text):
         try:
@@ -153,16 +153,16 @@ def _simple_commands(text: str) -> Iterator[tuple[str, list[str]]]:
             words = segment.split()
         index = 0
         while index < len(words) and (
-            _SHELL_ASSIGNMENT.match(words[index]) or os.path.basename(_unquote(words[index])) in _BASH_CMD_WRAPPERS
+            _SHELL_ASSIGNMENT.match(words[index]) or os.path.basename(unquote(words[index])) in _BASH_CMD_WRAPPERS
         ):
             index += 1
         if index >= len(words):
             continue
-        yield os.path.basename(_unquote(words[index])), words[index + 1 :]
+        yield os.path.basename(unquote(words[index])), words[index + 1 :]
         if index:
             for position in range(index + 1, len(words)):
                 yield (
-                    os.path.basename(_unquote(words[position])),
+                    os.path.basename(unquote(words[position])),
                     words[position + 1 :],
                 )
 
@@ -276,7 +276,7 @@ def _blank_quoted_payloads(text: str, spans: Sequence[tuple[int, int]]) -> str:
     return "".join(chars)
 
 
-def _is_disposable_redirect_target(raw: str) -> bool:
+def is_disposable_redirect_target(raw: str) -> bool:
     """Whether a redirect destination is a scratch sink that no protected file can hide behind."""
     target = raw.strip().strip("'\"")
     return not target or target == "/dev/null" or target.startswith(("/tmp/", "$tmp", "${tmp"))
@@ -407,12 +407,12 @@ class _WriteTargetSet:
                 self.paths.add(resolved)
 
 
-def _python_write_targets(source: str) -> tuple[set[str], bool, bool]:
+def python_write_targets(source: str) -> tuple[set[str], bool, bool]:
     """Return resolved write targets, ambiguity, and whether writes were found."""
     try:
         tree = ast.parse(source)
     except SyntaxError:
-        return set(), True, bool(_INLINE_WRITE_INTENT.search(source))
+        return set(), True, bool(INLINE_WRITE_INTENT.search(source))
 
     constants: dict[str, str] = {}
     written = _WriteTargetSet()
@@ -499,9 +499,9 @@ def _shell_commands(text: str) -> Iterator[tuple[str, list[str]]]:
     outer = list(text)
     for _source, start, end in payloads:
         outer[start:end] = "x" * (end - start)
-    for verb, args in _simple_commands("".join(outer)):
+    for verb, args in simple_commands("".join(outer)):
         while verb in _SHELL_KEYWORDS and args:
-            verb, args = os.path.basename(_unquote(args[0])), args[1:]
+            verb, args = os.path.basename(unquote(args[0])), args[1:]
         yield verb, args
         if verb in _SHELL_VERBS:
             yield from _shell_commands(_short_option_value(args, "c"))

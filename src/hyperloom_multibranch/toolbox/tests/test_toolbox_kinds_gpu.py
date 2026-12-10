@@ -15,7 +15,6 @@ The profile test also needs ``HL_GPU_CARDS`` to be exactly two cards.
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 import os
 import re
@@ -211,13 +210,13 @@ async def test_a_concurrency_sweep_is_one_server_and_one_round_per_level() -> No
         await toolbox.close()
 
 
-def _marker_patch(workdir: Path, marker: Path) -> tuple[bytes, str]:
-    """The patch that makes ``launch_server.py`` log its own path, and the text of the patched file."""
+def _marker_patch(workdir: Path, marker: Path) -> bytes:
+    """The patch that makes ``launch_server.py`` log its own path."""
     layout = COMPONENT_LAYOUTS["sglang"]
     original = (locate_installed_package(layout).path / TARGET).read_text()
     code = f"with open({str(marker)!r}, 'a', encoding='utf-8') as _hl_f:\n    _hl_f.write(__file__ + '\\n')\n"
     key = f"{layout.upstream_prefix}/{TARGET}"
-    return git_patch(workdir, {key: original}, {key: code + original}), code + original
+    return git_patch(workdir, {key: original}, {key: code + original})
 
 
 async def test_a_patched_recipe_goes_through_the_planner_and_is_measured_on_the_rebuilt_framework() -> None:
@@ -225,26 +224,21 @@ async def test_a_patched_recipe_goes_through_the_planner_and_is_measured_on_the_
     toolbox, blackboard, blobs = _toolbox(root, "kinds-patched")
     try:
         marker = root / "marker.txt"
-        diff, patched = _marker_patch(root / "patch-repo", marker)
+        diff = _marker_patch(root / "patch-repo", marker)
         patch = put_patch(blobs, "marker.patch", diff)
         delta = RecipeDelta(components=(ComponentChange("sglang", add_patches=(patch,)),))
         request_id, result, landed = await _submit(toolbox, blackboard, req(change=delta), root)
-        inventory = json.loads(next(landed.rglob("farm_inventory.json")).read_text())
         imported = set(marker.read_text().split())
         _probe(
             "patched",
             request_id=request_id,
             spec_fingerprint=result.spec_fingerprint,
             imported=sorted(imported),
-            inventory=inventory,
             throughput=[r.metrics.get("output_throughput") for r in result.rounds],
         )
         (farm_file,) = imported
         assert "/farm/site/sglang/" + TARGET in farm_file
-        # the sandbox, and with it the rebuilt file, is gone by now: the signed inventory carries the file's hash
         assert toolbox.backend.journal.latest(request_id).sandbox_id in farm_file
-        (root_entry,) = inventory["roots"].values()
-        assert root_entry["upserts"][TARGET] == hashlib.sha256(patched.encode()).hexdigest()
     finally:
         await toolbox.close()
 

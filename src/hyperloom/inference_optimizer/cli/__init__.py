@@ -63,7 +63,7 @@ from hyperloom.orchestrator.actions.executors._aiter_jit import clean_stale_aite
 from hyperloom.common.launch_info import LaunchInfo, emit_launch_info
 from hyperloom.common.perf_metric import agentx_enabled as _agentx_enabled
 
-from .model_catalog import _resolve_models_for_run
+from hyperloom.common.preflight.model_catalog import resolve_models_for_run
 from .launch_shape import (
     _export_operator_launch_shape,
     _launch_pins,
@@ -121,6 +121,7 @@ from .preflight import (
 )
 from .session_resume import (
     _OperatorLaunchShape,
+    _keep_launch_config_only,
     _open_next_leg,
     _open_resumed_session,
     _reexport_session_environment,
@@ -173,6 +174,7 @@ class OrchestrationPromptContext:
     objective: Objective
     max_minutes: int
     no_framework_agent: bool = False
+    no_source_changes: bool = False
     transport: str = TRANSPORT_TOOLS
     benchmark_mode: str = ""
     agentx_corpus_shape: Mapping[str, Any] | None = None
@@ -197,6 +199,7 @@ def _build_orchestration_prompt(
         session=SessionContext(
             framework=framework,
             framework_agent_phase_enabled=not no_framework_agent,
+            no_source_changes=context.no_source_changes,
             objective_kind=kind,
             objective_value=value,
             max_minutes=int(context.max_minutes),
@@ -219,6 +222,7 @@ def _reset_state_file(session_dir: Path, state: SharedState) -> None:
     The fresh state keeps ``framework``, the measurement identity and the workload shape of *state*: the session is
     single-framework and keeps its measurement path and shape, nothing after this point re-derives them, the rounds
     render the recorded shape, and a later resume checks the identity and the shape.
+    It keeps ``--no-source-changes`` too, with the phases that flag turns off: a resume never turns it off.
     """
     state_path = session_dir / "state.json"
     if not state_path.exists():
@@ -229,9 +233,10 @@ def _reset_state_file(session_dir: Path, state: SharedState) -> None:
     except OSError as exc:
         log.warning("--reset-state: could not move %s → %s: %s", state_path, backup_path, exc)
         return
-    SharedState(framework=state.framework, **fresh_measurement_fields(state), **recorded_session_shape(state)).save(
-        session_dir
-    )
+    fresh = SharedState(framework=state.framework, **fresh_measurement_fields(state), **recorded_session_shape(state))
+    if state.no_source_changes:
+        _keep_launch_config_only(fresh)
+    fresh.save(session_dir)
     log.info(
         "--reset-state: backed up state.json to %s; session starts blank except for framework=%s.",
         backup_path.name,
@@ -650,6 +655,7 @@ def _install_system_prompts(
     prompt_context = OrchestrationPromptContext(
         no_kernel=lineup.no_kernel,
         no_framework_agent=lineup.no_framework_agent,
+        no_source_changes=state.no_source_changes,
         framework=state.framework,
         objective=objective,
         max_minutes=int(round(float(args.max_hours) * 60)),
@@ -747,7 +753,7 @@ async def _prepare_run(args: argparse.Namespace) -> _ProviderIntent:
     )
     # Model resolution makes blocking LLM calls; the subscription-token client refuses to run inside this loop.
     await asyncio.to_thread(
-        _resolve_models_for_run,
+        resolve_models_for_run,
         args,
         resolved_urls,
         claude_follows_codex=claude_follows_codex,

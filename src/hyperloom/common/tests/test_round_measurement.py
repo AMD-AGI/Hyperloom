@@ -206,7 +206,7 @@ def test_an_error_rate_at_the_threshold_is_still_valid() -> None:
 
 
 def test_a_profiled_agentx_round_is_diagnostic_only_and_succeeds() -> None:
-    profiled = _agentx(profile=ProfileResult(trace_dirs=("profile/torch_trace",), has_step_traces=False))
+    profiled = _agentx(profile=ProfileResult(trace_dirs=("profile/torch_trace",)))
     measurement = round_measurement(profiled, None)
     assert measurement["diagnostic_only"] is True
     assert measurement["valid_measurement"] is False
@@ -231,9 +231,7 @@ def test_a_scriptable_round_maps_its_script_result_and_carries_its_quality_gate(
         "throughput_unit": "img/s",
         "quality_gate": quality,
     }
-    report = _fixed(
-        workload_kind=WorkloadKind.SCRIPTABLE, fixed=None, scriptable=ScriptableResult("client/r.json", result)
-    )
+    report = _fixed(workload_kind=WorkloadKind.SCRIPTABLE, fixed=None, scriptable=ScriptableResult(result))
     measurement = round_measurement(report, None)
     assert (measurement["output_throughput"], measurement["completed_requests"]) == (0.5, 4)
     assert (measurement["latency_s"], measurement["throughput_unit"]) == (2.0, "img/s")
@@ -277,7 +275,6 @@ def _mlperf(**result: object):
     section = MlperfResult(
         "client/mlperf_artifacts/run/result_summary.json",
         None,
-        "client/inferencex_result.json",
         {**_MLPERF_RESULT, **result},
     )
     return _report(workload_kind=WorkloadKind.MLPERF, fixed=None, profile=None, eval=None, mlperf=section)

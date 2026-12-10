@@ -464,6 +464,16 @@ def test_a_command_line_refusal_without_a_detail_is_still_a_candidate_serve_flag
     assert (verdict.failure_class, verdict.failure_reason) == (FailureClass.CANDIDATE, "serve_flag")
 
 
+def test_a_launch_the_suite_refused_for_breaking_a_pin_is_a_candidate_failure_quoting_the_pin() -> None:
+    detail = "--max-model-len 131072 is pinned; the candidate layer sets --max-model-len 4096"
+    verdict = classify_test_failure(
+        returncode=1,
+        evidence=FailureEvidence(step_failure=StepFailure(FailedStep.PINNED_ARG_CHANGED, detail)),
+    )
+    assert (verdict.failure_class, verdict.failure_reason) == (FailureClass.CANDIDATE, f"pinned_arg_changed: {detail}")
+    assert decides_test(verdict)
+
+
 def _unknown_framework(detail: str, framework_changed: bool, logs: tuple[str, ...] = ()) -> FailureClassification:
     return classify_test_failure(
         returncode=1,

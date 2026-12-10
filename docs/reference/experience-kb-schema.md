@@ -44,9 +44,8 @@ over the limit fails validation and names the fix: declare the field as a file.
 
 A file's `name` is a relative path for display; its content is named by its
 SHA-256. A service stores each content once, under `<kb_id>/files/<sha256>`, and
-refuses a record that names a file it does not hold. Push sends a record's
-files with it and pull brings them back, so a read always renders a path on the
-host that serves it. See [Files](experience-kb.md#files).
+refuses a record that names a file it does not hold, so a read always renders a
+path on the host that serves it. See [Files](experience-kb.md#files).
 
 ## Field attributes and roles
 

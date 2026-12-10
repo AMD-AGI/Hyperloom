@@ -18,7 +18,11 @@ A fresh session resolves its base launch once, at launch, and freezes it as
 that file and resolves nothing. An InferenceX base also records, under `point`,
 the concurrencies its arm publishes (`source_concs`) and the launch the arm binds
 at each (`source_launches`: `conc`, `args`, `env`, laid out as the base's own),
-which the concurrency sweep seeds each point with; neither enters the digest. Sources are tried in this order, and the first that
+which the concurrency sweep seeds each point with; neither enters the digest. A base
+measured in an environment that holds what no launch carries lists it under
+`unexpressed` (an enablement that left patches, installed files or setup commands
+in place writes `patch`, `kept_artifacts`, `setup_commands`); the field is absent
+otherwise and does not enter the digest. Sources are tried in this order, and the first that
 holds a launch for the session's model, board, workload, concurrency, TP and EP
 gives the base:
 
@@ -195,6 +199,55 @@ timeout and the core-dump switch are the exception: recipes raise the timeout
 for a slow start and a round's operator layer re-states its base's environment,
 so whatever a layer sets, the guard's value replaces it and `launch.json`
 records whose value it replaced.
+
+A server config may pin flags: `server.pinned_args` lists `--flag [value...]`
+groups (long flags only, each pinned once; `--flag=value` reads as `--flag
+value`) that the composed launch must end with exactly as given. The check reads
+the last copy of each flag after every layer, the runner's and the profiler's
+included. A launch that serves another value, or no longer carries the flag, is
+refused before the server starts (`pinned_arg_changed`), and the refusal names
+the layer that set the other value or removed the flag, or says that no layer
+sets it. A pin compares the values as written: `128k` and `131072` are different
+values to it, and a pinned switch is broken by a copy that carries a value. A
+pinned switch is also broken by its negation (`--no-x` for a pinned `--x`, and
+the reverse, and, as vLLM pairs them, `--disable-x` for a pinned `--enable-x`
+and the reverse, with or without `--no-`): the last of the two decides. A `--x.<key>` flag, which vLLM merges
+into the JSON object of `--x`, breaks a pin on `--x` wherever it stands. The
+spellings of the framework's context flag (llama.cpp's `--ctx-size` and `-c`)
+are one flag to a pin: the last copy under any of them holds or breaks it. So
+are the spellings of every other option a framework records more than one of:
+the TP, expert- and data-parallel sizes (`-tp`, SGLang's `--tp-size`), llama.cpp's
+`-np` and `--parallel`, and each short spelling vLLM 0.33.0 registers (`-q`,
+`-pp`, `-cc` and more) and its `-O`, read with a number attached (`-O3`) as
+`--optimization-level 3`. A one-letter flag is read with its case, so
+llama.cpp's `-C` (a CPU mask) is not the context flag. SGLang, vLLM and ATOM
+parse their flags with argparse, which takes an unambiguous prefix of a long
+option as that option (`--context-len` for `--context-length`), so a long flag whose name is a strict prefix of a
+pinned long flag (or, for a switch, of its negation; `--x.<key>` included) is
+read as that flag: with another value it breaks the pin, and it never holds one
+by itself. The check cannot tell such a prefix from another option of the
+server that shares it, so a launch that sets vLLM's `--tokenizer` beside a
+pinned `--tokenizer-mode` is refused; the flags the runner owns (the guard's,
+its metrics flag and those a launcher allocates, such as SGLang's
+`--nccl-port`) and the spellings above are known options and never read as
+prefixes. A config with no
+pins writes no `pinned_args` key.
+
+`server.pinned_unset` lists long flags (`--max-num-seqs`, each a whole option
+without a value or a `.<key>`, pinned once and not also in `pinned_args`) that
+no layer of the composed launch may set, so the server keeps choosing them
+itself. Any group that may set one refuses the launch (`pinned_arg_changed`),
+whatever it carries: the flag under any of its spellings, a negation of it as a
+switch, a `--x.<key>` flag, an abbreviation of any of them and a one-letter
+spelling with a number attached, read as for a pin above. The refusal names the
+layer and the group (`--max-num-seqs is pinned unset; the candidate layer sets
+--max-num-seqs 64`); a layer that removes the flag keeps it unset. As for a
+pin, a long flag whose name is a strict prefix of the unset flag's is read as
+its abbreviation, so another option of the server that shares the prefix
+refuses the launch too (SGLang's `--disable-cuda-graph` beside an unset
+`--disable-cuda-graph-padding`); the flags the runner owns and the spellings
+above are known options, never read as prefixes. A config
+with none writes no `pinned_unset` key.
 
 The golden layer carries a base's golden acceptance length (speculative decoding
 draft and simulation settings) as its own record. An AgentX session runs a GSM8K
@@ -390,7 +443,7 @@ One round writes one run directory and leaves it unchanged once the round ends.
 |---|---|
 | `config.yaml` | The round's config (`inference-suite-config/1`), stored verbatim. |
 | `launch.json` | The exact launch (`inference-suite-launch/1`), with the base it was composed on. |
-| `report.json` | What the round measured, or the step it failed at (`inference-suite-report/3`). Written last. |
+| `report.json` | What the round measured, or the step it failed at (`inference-suite-report/4`). Written last. |
 | `server.log` | The server's log. A `boot` or `reuse` round copies the bytes logged during the round and records their range. |
 | `server_ready_at` | `<ready unix time> <boot seconds>`; `0` boot seconds for a reused server. |
 | `server_boot_active_at` | `<unix time>`: the last time the booting server was seen working without a log line: its processes used at least a quarter of a CPU, or grew their resident memory (`VmRSS`) or the bytes they read (`rchar` + `read_bytes`) by at least 64 MiB per 10 s. The round rewrites it on each such sighting, so a watcher of the run directory sees the boot write. Memory or read growth is progress: it restarts the silence like a log line, and only the boot budget bounds it (memory is read because pre-faulting a file mapped from a network filesystem grows neither IO counter). A boot that neither logs, grows nor uses a quarter of a CPU for `pre_ready_silence_sec` ends as `server_silent_before_ready`; so does one that neither logs nor grows for 3600 s however busy its processes are, as a spinning collective is busy too. A reading that cannot be taken never counts. |
@@ -488,7 +541,7 @@ A round that did not complete names one `failed_step`:
 
 | Stage | `failed_step` |
 |---|---|
-| Before start | `config_invalid`, `base_digest_mismatch`, `framework_version_too_old`, `framework_version_unknown`, `reuse_not_owned`, `eval_context_too_short`, `staging_missing`, `source_files_changed`, `flag_unknown`, `golden_owned_touched`, `port_in_use`, `gpus_unavailable` |
+| Before start | `config_invalid`, `base_digest_mismatch`, `framework_version_too_old`, `framework_version_unknown`, `reuse_not_owned`, `eval_context_too_short`, `staging_missing`, `source_files_changed`, `flag_unknown`, `golden_owned_touched`, `pinned_arg_changed`, `port_in_use`, `gpus_unavailable` |
 | Server | `server_exited_before_ready`, `server_silent_before_ready`, `server_boot_timeout`, `server_stalled`, `server_died` |
 | Client | `client_failed`, `client_output_missing` |
 | Eval | `eval_failed` |

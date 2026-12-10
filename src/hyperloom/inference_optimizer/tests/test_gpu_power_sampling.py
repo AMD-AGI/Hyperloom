@@ -9,7 +9,6 @@ import pytest
 
 from hyperloom_common import gpu_telemetry
 from inference_suite.contracts import PowerSummary
-from inference_suite.contracts.layout import POWER
 from hyperloom.orchestrator.actions.executors.gpu._gpu_power import POWER_FIELDS, round_power_fields
 
 
@@ -40,7 +39,7 @@ def _power_summary(*, valid: bool = True, cards: int = 4) -> PowerSummary:
         figures = {key for key in energy if key.endswith(("_w", "_j", "_token", "_query"))}
         energy.update(dict.fromkeys(figures), power_valid=0, reasons=["sampling_gap_exceeded"])
     scope = {"serving_gpus": list(range(cards)), "energy_gpus": list(range(cards)), "unread_gpus": []}
-    return PowerSummary.of(POWER, {"started_unix": 1000.0, "scope": scope, "energy": energy, "phases": {}})
+    return PowerSummary.of({"started_unix": 1000.0, "scope": scope, "energy": energy, "phases": {}})
 
 
 def test_a_rounds_power_fields_carry_the_windows_power_energy_and_joules_per_token():
