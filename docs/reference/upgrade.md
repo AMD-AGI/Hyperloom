@@ -763,6 +763,10 @@ These options are rejected with `No such option`:
 
 * `kernelforge forge-loop --agent-precheck` and `--no-agent-precheck`: drop them. The sessions that read them run
   the provider preflight, as they did by default, and no option skips it.
+* `kernelforge forge-loop --agent-timeout-sec` and `--agent-reasoning-effort`: drop them. The first bounded only the
+  supervisor and the provider checks, never an implementer or Analysis session (those have `--session-timeout-sec`
+  and `--profile-timeout-sec`), and they keep its 1800 s default. For the second, set `FORGE_AGENT_REASONING_EFFORT`,
+  which every Forge session reads.
 * `kernelforge gemm-tune run --kb-current-lib`: drop it. Nothing has passed it since Hyperloom's GEMM lane stopped
   forwarding `FORGE_GEMM_TUNE_KB_CURRENT_LIB`, and it has done nothing since the run stopped writing
   `tuning_artifact_manifest.json` (see

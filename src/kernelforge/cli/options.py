@@ -126,17 +126,6 @@ _agent_runtime_options = option_group(
         help="Provider executable path or command",
     ),
     click.option(
-        "--agent-timeout-sec",
-        type=click.IntRange(min=1),
-        default=None,
-        help="Timeout for one Agent session",
-    ),
-    click.option(
-        "--agent-reasoning-effort",
-        default=None,
-        help="Provider reasoning effort value",
-    ),
-    click.option(
         "--agent-sandbox-mode",
         default=None,
         help="Provider sandbox mode",

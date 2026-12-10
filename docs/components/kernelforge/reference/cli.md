@@ -119,7 +119,6 @@ and passing one alongside `--resume` is refused rather than silently ignored.
 | `--max-hours <h>` | `1.0` | Runtime budget in hours; the loop is time-driven. Minimum `1.0`. A round is started only when what remains can finish it, so the run ends before the budget does. Above 2 hours this also enables Analysis profiling. |
 | `--deadline-unix <t>` | `0` | Absolute UNIX deadline shared by task preparation and optimization. |
 | `--session-timeout-sec <s>` | from `--max-hours` | Wall-clock budget for one implementer session. The claude backend cuts the session at this deadline and the session is told about it. Under `--roofline-ceiling on` it also bounds the ceiling analyst session. |
-| `--agent-timeout-sec <s>` | provider default | Timeout for one Agent session. |
 | `--profile-timeout-sec <s>` | `7200` | Time box for the single complete Analysis Agent session. The session is told to treat it as its budget and to write its brief as soon as the first evidence supports it. Phase and case artifacts are persisted for resume when the deadline is reached. |
 
 ### Hardware and measurement
@@ -130,7 +129,6 @@ and passing one alongside `--resume` is refused rather than silently ignored.
 | `--gpu-type <sku>` | from the arch | Hardware SKU used in knowledge-base identities. When omitted it follows the resolved GPU arch (`gfx950` → `mi355x`, `gfx942` → `mi300x`). |
 | `--nproc-per-node <n>` | `1` | Ranks the driver self-launches using torchrun, for collective tasks such as all-reduce. Above 1, EVERY rank is profiled in its own rocprofv3 session — wrapping the driver would only profile the launcher process, which runs no kernel. |
 | `--bench-repeat <n>` | `1` | How many times each bench repeats its measurement in-process, reporting the per-case median. Above 1 shrinks run-to-run spread and requires a driver that accepts `--repeat`; the flag is omitted entirely when this is 1. |
-| `--case-aggregate <arithmetic\|geometric>` | `arithmetic` | How one measurement's per-case speedups combine into the score every KEEP, in-session gate and report is judged on. Every case weighs the same under both; `arithmetic` counts a large gain on one case in full, `geometric` counts its ratio. Choose the one whoever consumes the result scores by. Immutable per campaign: it is snapshotted into `campaign_config.json`, read back on `--resume`, and named in the result as `case_aggregate`. |
 | `--case-aggregate <arithmetic\|geometric>` | `arithmetic` | How one measurement's per-case speedups combine into the score every KEEP, in-session gate and report is judged on. Every case weighs the same under both; `arithmetic` counts a large gain on one case in full, `geometric` counts its ratio. Choose the one whoever consumes the result scores by. Immutable per campaign: it is snapshotted into `campaign_config.json`, read back on `--resume`, and named in the result as `case_aggregate`. |
 | `--aiter-cache-max-gb <g>` | `4.0` | Per-attempt AITER cache soft limit in GiB. LRU pruning targets 75% of the limit; `0` disables in-run pruning. |
 | `--profiling` / `--no-profiling` | on | Allow Analysis hardware profiling and Implementer self-profiling guidance on long-horizon runs (>2 hours). Shorter runs keep Analysis static-only regardless. `--no-profiling` disables collection for every duration. |
@@ -151,7 +149,6 @@ and passing one alongside `--resume` is refused rather than silently ignored.
 | `--supervisor-backend <name>` | follows the active Agent profile | Registered provider for the AVO supervisor, run at a model-relay blockage when no other Agent profile is available. Omit it so one `--agent-backend` controls every local agent. |
 | `--agent-cli <path>` | provider default | Provider executable path or command. |
 | `--model <name>` | provider default | Model of the primary Agent profile for this session, on resume as well. |
-| `--agent-reasoning-effort <v>` | provider default | Provider reasoning effort value. |
 | `--agent-sandbox-mode <v>` | provider default | Provider sandbox mode. |
 | `--agent-fallback-provider <name>` | provider default | Fallback provider name, or `none`. Under model relay it is the member a session prefers when the primary cannot run, and `none` refuses to start a session that has no profile to resume on any other member. |
 | `--agent-options-json <json>` | none | Provider extension options as a JSON object. |
