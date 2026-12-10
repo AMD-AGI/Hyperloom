@@ -304,13 +304,11 @@ def is_flag_value(flag: str, token: str) -> bool:
 
 
 def canonical_flag_name(flag: str) -> str:
-    """``flag`` with no leading dashes and underscores as dashes, a ``--`` flag in lower case: one key per option.
+    """``flag`` with no leading dashes and underscores as dashes: one key per option.
 
-    A single-dash flag keeps its case, as the engines read it: llama-server's ``-c`` sets the context size and ``-C``
-    the CPU mask. A name with no dash is canonical already and comes back as it is.
+    The case stays, as the engines read it: llama-server's ``-c`` sets the context size and ``-C`` the CPU mask.
     """
-    name = flag.lstrip("-").replace("_", "-")
-    return name.lower() if flag.startswith("--") else name
+    return flag.lstrip("-").replace("_", "-")
 
 
 # SGLang 1.0 rejects ``--disable-cuda-graph`` at argument parsing; the two flags below switch the graphs off.
