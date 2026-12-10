@@ -239,7 +239,8 @@ def read_kept_change(
         _assignments(envs, source) if isinstance(envs, str) else {str(name): str(value) for name, value in envs.items()}
     )
     if tables_only:
-        args, named = "", {name: value for name, value in named.items() if _loads_table(name)}
+        tables = {name: value for name, value in named.items() if _loads_table(name)}
+        args, named = "", {name: value for name, value in tables.items() if value != served.server_env.get(name)}
     elif source.unparsed:
         named = {**_unparsed(state, source.unparsed, served.server_env), **named}
     since = ("", {}) if source.adds or tables_only else (served.server_flags, served.server_env)

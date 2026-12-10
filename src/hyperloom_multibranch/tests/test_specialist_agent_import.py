@@ -173,12 +173,14 @@ async def test_geak_s_result_imports_only_what_it_accepted_over_the_served_launc
 
 async def test_a_geak_result_salvaged_from_its_run_directory_imports_only_its_kernel_tables(tmp_path: Path) -> None:
     """A run GEAK's budget cut, recovered from its tuning artifacts, reports only what tuning added: read as the whole
-    launch, it would remove every served flag. Its table still goes in, as rows over the image's."""
+    launch, it would remove every served flag. Its table still goes in, as rows over the image's; one it was served
+    with is no change."""
 
     table = tmp_path / "geak" / "tuning" / "tuned.csv"
     table.parent.mkdir(parents=True)
     table.write_text("M,N,K\n64,5120,5120\n", encoding="utf-8")
-    env_map = {TABLE_ENV: str(table), "SGLANG_B": "1"}
+    image = {"AITER_CONFIG_GEMM_BF16": "/image/bf16.csv"}
+    env_map = {TABLE_ENV: str(table), "SGLANG_B": "1", **image}
     accepted = {
         "flags": "--page-size 16",
         "env": shlex.join(f"{k}={v}" for k, v in env_map.items()),
@@ -186,12 +188,13 @@ async def test_a_geak_result_salvaged_from_its_run_directory_imports_only_its_ke
     }
     state = {
         "status": "timeout",
-        "result_source": "disk_tuning_skillset_overlay_provisional",
+        "result_source": "disk_tuning_skillset_tuning_result_provisional",
         "accepted_config": accepted,
     }
     start = Recipe(ROOT.base_image_digest, launch=START_LAUNCH, components=ROOT.components)
 
-    kept = read_kept_change(_started(START_LAUNCH), state, RESULT_CONFIG, SERVED, SGLANG_FRAMEWORK)
+    served = ResolvedLaunch(SERVED.server_flags, {**SERVED.server_env, **image})
+    kept = read_kept_change(_started(START_LAUNCH), state, RESULT_CONFIG, served, SGLANG_FRAMEWORK)
     kept = with_own_files(kept, (tmp_path,))
     delta = await import_delta(kept, root=start, head=start, components=("sglang",), stores=_stores(Store(), _table))
 
