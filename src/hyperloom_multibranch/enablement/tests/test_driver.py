@@ -441,6 +441,28 @@ def test_a_run_cut_short_puts_back_the_whole_files_its_kept_rounds_installed(tmp
     assert (ending.verdict.stop_reason, ending.verdict.rounds) == (StopReason.SIGNAL, 2)
 
 
+def test_a_run_cut_short_while_a_round_is_being_kept_puts_its_whole_files_back(tmp_path: Path) -> None:
+    made, target = _artifact_rig(tmp_path, [dies(IMPORT_FAILURE), dies(WEIGHT_FAILURE)])
+    keeping = asyncio.Event()
+
+    async def keep(change: object) -> None:
+        keeping.set()
+        await asyncio.Event().wait()
+
+    made.bench.keep = keep  # type: ignore[method-assign]
+
+    async def cut_short() -> None:
+        repair = asyncio.ensure_future(made.driver.run())
+        await keeping.wait()
+        repair.cancel()
+        await asyncio.gather(repair, return_exceptions=True)
+        made.driver.stopped(StopReason.SIGNAL, "stopped by signal 15")
+
+    asyncio.run(cut_short())
+
+    assert target.read_text(encoding="utf-8") == "installed"
+
+
 @pytest.mark.parametrize(
     "fate", [Fate(infra="gpu_fault: a card fell off the bus"), Fate(refusal="base_image_mismatch")]
 )

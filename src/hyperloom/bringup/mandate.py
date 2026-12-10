@@ -73,9 +73,9 @@ ENABLEMENT_PATCH_INVARIANTS: tuple[str, ...] = (
     "delivered. A serve-flag, env-var, or dependency-install fix requires no "
     "source edit at all — record the change in ``proposal_set`` (for env/flag) "
     "or ``setup_commands`` (for installs).",
-    "Keep *source edits* to the code of the source roots listed below; changing "
+    "Keep *source edits* to the code of the source roots listed above; changing "
     "any other code is outside this mandate. (Environment setup via ENVIRONMENT "
-    "SETUP below is separate and allowed.)",
+    "SETUP above is separate and allowed.)",
     "Do NOT fabricate throughput/latency/accuracy numbers, and do NOT alter the "
     "eval dataset/task/metric/limit or the result parsing to inflate a score — the "
     "gate here is RUNNABILITY (server boots + minimal inference) or, for an "
@@ -83,7 +83,7 @@ ENABLEMENT_PATCH_INVARIANTS: tuple[str, ...] = (
     "Prefer the smallest bridging change that makes the combo run correctly — or, "
     "when that is out of reach this round, the SMALLEST CHANGE (patch, serve flag, "
     "env var, or install) that ADVANCES past the current failure (a deeper boot gap, "
-    "or a real accuracy gain toward the floor) (see PROGRESS DELIVERABLE below); "
+    "or a real accuracy gain toward the floor) (see PROGRESS DELIVERABLE above); "
     "do not refactor unrelated code.",
     "If an upstream PR already implements the fix, adapt/backport it rather than authoring from scratch.",
 )
@@ -215,7 +215,7 @@ ENABLEMENT_REQUEST_RULES: tuple[str, ...] = (
 _LADDER_TWO_AXES: tuple[str, ...] = (
     "DIAGNOSE ONCE, THEN CLIMB ONLY AS FAR AS NEEDED. Enablement has two axes:",
     "  - Diagnosis: work out WHICH capability layer is missing. Read the failure "
-    "signature below, read the model's config.json architecture, check the "
+    "signature above, read the model's config.json architecture, check the "
     "framework's supported-architecture registry and installed version, and check "
     "upstream (WebSearch / mcp__pr_monitor__*) whether the capability already "
     "exists and in which version/PR. This picks your ENTRY rung.",

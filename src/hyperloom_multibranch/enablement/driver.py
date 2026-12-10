@@ -226,6 +226,9 @@ class Driver:
         try:
             after = await self._graded(delivered.change)
             outcome = grade(self._last.observation, after)
+            if outcome is not RoundOutcome.DISCARDED:
+                await self.bench.keep(delivered.change)
+                self._kept += replaced
         except BaseException:
             restore(replaced)
             raise
@@ -237,8 +240,6 @@ class Driver:
                     f"the round's install is in this environment, and its test moved nothing: {after.failure}",
                 )
             return self._discarded(number, after.failure)
-        await self.bench.keep(delivered.change)
-        self._kept += replaced
         if replaced:
             self.bench.source_changed()
         self._last, self._note = after, ""
