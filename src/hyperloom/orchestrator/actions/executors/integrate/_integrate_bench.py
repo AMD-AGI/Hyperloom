@@ -18,6 +18,7 @@ from hyperloom.rounds.workload.workload_envs import prepare_grid_benchmark_confi
 
 from hyperloom.frameworks.framework_registry import session_framework
 from hyperloom.bringup import write_boot_observation
+from hyperloom.inference_optimizer.session.session_paths import bringup_dir
 from ....state.workload_shape import session_workload_shape
 from hyperloom.rounds.accuracy_gate import (
     AccuracyReference,
@@ -184,10 +185,11 @@ class BenchStageMixin:
             server_log=read.text,
             wrapper_stderr=str(bench.get("error") or ""),
             session_dir=self.session_dir,
+            records=bringup_dir(self.session_dir),
         )
         return write_boot_observation(
             verdict.observation,
-            session_dir=self.session_dir,
+            records=bringup_dir(self.session_dir),
             output_dir=slot,
             attempt=open_bringup_attempt(slot),
         )
