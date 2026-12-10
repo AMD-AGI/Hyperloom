@@ -120,7 +120,8 @@ def _maybe_apply_kernel_patch(
             "status": "skipped",
             "reason": "missing patch_path or target_file/source_file",
         }
-    from hyperloom.inference_optimizer.session.session_paths import fs_safe_id, kernel_patch_backup_root
+    from hyperloom.inference_optimizer.session.session_paths import kernel_patch_backup_root
+    from hyperloom.common.path_segment import fs_safe_id
 
     kid = str(kernel_id or payload.get("kernel_id") or "")
     # Same fold as the integrate workspace: a fusion sibling keys this dir by its
