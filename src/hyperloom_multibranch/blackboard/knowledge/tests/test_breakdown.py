@@ -15,7 +15,7 @@ from hyperloom.contracts.measurement import BuildCharge, BuildPayment
 from hyperloom.contracts.recipe import LaunchConfig, Recipe
 from hyperloom.launch.session_base import freeze_base
 from hyperloom.measure.pins import ImageSource
-from hyperloom.orchestrator.knowledge.remote_recipe.models import RemoteWriteResult
+from hyperloom.recipe_kb.models import RemoteWriteResult
 from inference_suite import LaunchQuery, SourceSnapshot, resolve_base
 from inference_suite.contracts import BaseLaunch, Workload
 from inference_suite.recipe.resolve import UnreadSource

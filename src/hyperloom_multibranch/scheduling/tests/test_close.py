@@ -31,8 +31,8 @@ from hyperloom.contracts.recipe import LaunchConfig, Recipe
 from hyperloom.measure.compile import LocalBlobStore
 from hyperloom.measure.pins import ActiveImage, PinnedImage
 from hyperloom.measure.stack_identity import StackIdentity
-from hyperloom.orchestrator.knowledge.remote_recipe import KBStoreError
-from hyperloom.orchestrator.knowledge.remote_recipe.client import RemoteRecipeClient
+from hyperloom_common.kb_store import KBStoreError
+from hyperloom.recipe_kb.client import RemoteRecipeClient
 from hyperloom.contracts.recipe import PatchRef
 from hyperloom_multibranch.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer
 from hyperloom_multibranch.contracts.blackboard.records import BlackboardSnapshot

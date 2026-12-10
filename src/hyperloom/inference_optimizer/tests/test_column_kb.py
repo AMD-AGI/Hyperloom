@@ -18,7 +18,7 @@ from hyperloom.orchestrator.knowledge.agent_kb import (
     PatchKB,
 )
 from hyperloom.orchestrator.knowledge.remote_recipe.sections import KnowledgeSections
-from hyperloom.orchestrator.knowledge.remote_recipe.document import (
+from hyperloom.recipe_kb.document import (
     CURRENT_KNOWLEDGE_SCHEMA_VERSION,
     RECORD_KIND_HYPERLOOM_RECIPE,
     knowledge_to_warm_recipe,
@@ -32,7 +32,7 @@ from hyperloom.orchestrator.phases.prelude_warm_kernel import _merge_named_curre
 
 def _build_knowledge(state, files_dir, *, sections):
     from hyperloom.orchestrator.knowledge.remote_recipe import recipe_scope_from_state
-    from hyperloom.orchestrator.knowledge.remote_recipe.models import KBSelectionProfile
+    from hyperloom.recipe_kb.models import KBSelectionProfile
 
     profile = KBSelectionProfile(recipe_scope_from_state(state), "optimized_throughput", 1.0, "single_throughput", {})
     return build_remote_knowledge(state, files_dir, sections=sections, profile=profile, session_id="s")

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.inference_optimizer.recipe_snapshot_constants import RecipeIdentity
+from hyperloom.recipe_kb.identity import RecipeIdentity
 from hyperloom.orchestrator.knowledge.recipe_kb import (
     RecipeUpsert,
     LocalRecipeStore,

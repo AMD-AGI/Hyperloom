@@ -291,7 +291,7 @@ def test_a_published_tunableop_keep_replays_with_its_table_loaded(monkeypatch, t
     from hyperloom.measure.tests.tunableop_table import NODE_CARDS, TUNABLEOP_TABLE, tunableop_reads
     from hyperloom.orchestrator.kernel._forge_gemm_tuning import _persist_forge_gemm_csv_durably
     from hyperloom.orchestrator.knowledge.agent_kb import DraftArtifactSink
-    from hyperloom.orchestrator.knowledge.remote_recipe.sanitize import sanitize_shared_knowledge
+    from hyperloom.recipe_kb.sanitize import sanitize_shared_knowledge
     from hyperloom.orchestrator.knowledge.remote_recipe.values import build_kernel_gemm_value
 
     env = _tunableop_candidate_env(monkeypatch, tmp_path, TUNABLEOP_TABLE)

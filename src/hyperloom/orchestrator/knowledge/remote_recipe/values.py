@@ -35,7 +35,7 @@ from hyperloom.orchestrator.lever import (
     patch_owner_phase,
 )
 from hyperloom_common.kb_store import KBStoreError
-from .models import (
+from hyperloom.recipe_kb.models import (
     CONFIG_SECTION,
     KERNEL_SECTION,
     MAX_FILE_BYTES,
@@ -49,8 +49,8 @@ from .models import (
     extract_knowledge_artifact_refs,
     validate_relative_path,
 )
-from .document import CURRENT_KNOWLEDGE_SCHEMA_VERSION, RECORD_KIND_HYPERLOOM_RECIPE
-from .sanitize import (
+from hyperloom.recipe_kb.document import CURRENT_KNOWLEDGE_SCHEMA_VERSION, RECORD_KIND_HYPERLOOM_RECIPE
+from hyperloom.recipe_kb.sanitize import (
     HOST_ORIGIN_KEY,
     sanitize_publish_env_mapping,
     sanitize_publish_server_args,

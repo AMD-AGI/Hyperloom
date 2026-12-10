@@ -37,7 +37,7 @@ exclude_type_checking_imports = True
 
 
 [importlinter:contract:hl-top-layers]
-name = hyperloom top-level layers (cli > orchestrator > rounds > agents > contracts > inference_optimizer > roofline, trace_analysis > launch > frameworks, model_facts > common)
+name = hyperloom top-level layers (cli > orchestrator > rounds > agents > contracts > inference_optimizer > roofline, trace_analysis, recipe_kb > launch > frameworks, model_facts > common)
 type = layers
 layers =
     hyperloom.cli
@@ -46,7 +46,7 @@ layers =
     hyperloom.agents
     hyperloom.contracts
     hyperloom.inference_optimizer
-    hyperloom.roofline | hyperloom.trace_analysis
+    hyperloom.roofline | hyperloom.trace_analysis | hyperloom.recipe_kb
     hyperloom.launch
     hyperloom.frameworks | hyperloom.model_facts
     hyperloom.common
@@ -224,6 +224,7 @@ source_modules =
     hyperloom.inference_optimizer
     hyperloom.roofline
     hyperloom.trace_analysis
+    hyperloom.recipe_kb
     hyperloom.launch
     hyperloom.frameworks
     hyperloom.model_facts

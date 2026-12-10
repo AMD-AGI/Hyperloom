@@ -14,7 +14,7 @@ import httpx
 import pytest
 
 from hyperloom.common.preflight import model_catalog
-from hyperloom.inference_optimizer.recipe_snapshot_constants import (
+from hyperloom.recipe_kb.identity import (
     DEFAULT_FRAMEWORK_VERSION_SLUG,
     detect_framework_version,
 )

@@ -34,12 +34,12 @@ from hyperloom.common.perf_metric import GRADED_OUTPUT
 from hyperloom.contracts.measurement import Purpose, TestRequest, TestResult
 from hyperloom.contracts.recipe import ComponentPatches, ConfigDelta, PatchRef, Recipe, RecipeDelta, apply
 from hyperloom.measure.compile import BlobStore
-from hyperloom.orchestrator.knowledge.remote_recipe.client import KBStoreError
-from hyperloom.orchestrator.knowledge.remote_recipe.models import RecipeScope
-from hyperloom.orchestrator.knowledge.remote_recipe.document import (
+from hyperloom.recipe_kb.models import RecipeScope
+from hyperloom.recipe_kb.document import (
     CURRENT_KNOWLEDGE_SCHEMA_VERSION,
     RECORD_KIND_HYPERLOOM_RECIPE,
 )
+from hyperloom_common.kb_store import KBStoreError
 from hyperloom_multibranch.contracts.fork import (
     ForkAdmission,
     ForkAdmissionService,

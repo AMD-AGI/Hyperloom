@@ -16,7 +16,7 @@ from hyperloom.contracts.recipe import (
     Recipe,
     RecipeError,
 )
-from hyperloom.orchestrator.knowledge.remote_recipe import document as kb_document
+from hyperloom.recipe_kb import document as kb_document
 from hyperloom_multibranch.blackboard.knowledge.recipe_kb import from_recipe_kb_value, overlay_ref, to_recipe_kb_value
 
 IMAGE = "rocm/vllm@sha256:" + "c" * 64

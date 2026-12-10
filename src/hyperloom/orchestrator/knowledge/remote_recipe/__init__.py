@@ -12,24 +12,16 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from hyperloom_common.kb_store import KBStoreError
-
-from .client import (
-    RemoteRecipeClient,
-    RemoteRecipeConfigurationError,
-    _deactivate_destination,
-)
-from .models import (
+from hyperloom.recipe_kb.client import RemoteRecipeClient, deactivate_destination
+from hyperloom.recipe_kb.document import knowledge_to_warm_recipe
+from hyperloom.recipe_kb.models import (
     KBSelectionProfile,
     RecipeScope,
     RemoteRecipeValidationError,
     RemoteWriteResult,
 )
-from .document import (
-    CURRENT_KNOWLEDGE_SCHEMA_VERSION,
-    RECORD_KIND_HYPERLOOM_RECIPE,
-    knowledge_to_warm_recipe,
-)
+from hyperloom_common.kb_store import KBStoreError
+
 from .sections import KnowledgeSections
 from .values import (
     build_remote_knowledge,
@@ -210,10 +202,10 @@ class RemoteWarmRecipeAdapter:
                 document = self._client.read(canonical_id, self._destination, scope=self._scope)
                 row = None if document is None else knowledge_to_warm_recipe(document)
             except Exception:
-                _deactivate_destination(self._destination)
+                deactivate_destination(self._destination)
                 raise
             if row is None:
-                _deactivate_destination(self._destination)
+                deactivate_destination(self._destination)
                 self._cache[canonical_id] = None
             else:
                 try:
@@ -231,7 +223,7 @@ class RemoteWarmRecipeAdapter:
                         canonical_id,
                         exc,
                     )
-                    _deactivate_destination(self._destination)
+                    deactivate_destination(self._destination)
                     replay_material = False
                 row["replay_material_available"] = replay_material
                 self._cache[canonical_id] = row
@@ -383,15 +375,15 @@ class RemoteWarmRecipeAdapter:
             envelope=envelope,
         )
         if document is None:
-            _deactivate_destination(self._destination)
+            deactivate_destination(self._destination)
             return False
         try:
             if not self._candidate_has_replay_material(self._destination):
-                _deactivate_destination(self._destination)
+                deactivate_destination(self._destination)
                 return False
             selected = knowledge_to_warm_recipe(document)
         except Exception:
-            _deactivate_destination(self._destination)
+            deactivate_destination(self._destination)
             raise
         selected.update(
             {
@@ -416,16 +408,11 @@ class RemoteWarmRecipeAdapter:
 
 
 __all__ = [
-    "CURRENT_KNOWLEDGE_SCHEMA_VERSION",
-    "RECORD_KIND_HYPERLOOM_RECIPE",
-    "KBStoreError",
     "KnowledgeSections",
-    "RemoteRecipeClient",
-    "RemoteRecipeConfigurationError",
-    "RecipeScope",
     "RemoteWarmRecipeAdapter",
     "build_remote_knowledge",
-    "knowledge_to_warm_recipe",
     "has_new_keep",
+    "recipe_scope_from_state",
+    "selection_profile_from_state",
     "write_final_remote_recipe",
 ]

@@ -180,6 +180,8 @@ __all__ = [
     "DEFAULT_FRAMEWORK_SLUG",
     "DEFAULT_FRAMEWORK_VERSION_SLUG",
     "DEFAULT_PRECISION_SLUG",
+    "DEFAULT_MODEL_TYPE_SLUG",
+    "DEFAULT_ARCHITECTURES_SLUG",
     "RecipeIdentity",
     "architectures_slug",
     "recipe_canonical_id",

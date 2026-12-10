@@ -21,7 +21,7 @@ from pathlib import Path
 from hyperloom.common.outside_facts import component_layouts
 from hyperloom.common.outside_facts.component_layout import TREE_BASE
 from hyperloom.contracts.recipe import ComponentPatches, Recipe, RecipeError
-from hyperloom.inference_optimizer.recipe_snapshot_constants import (
+from hyperloom.recipe_kb.identity import (
     DEFAULT_FRAMEWORK_VERSION_SLUG,
     detect_framework_version,
 )

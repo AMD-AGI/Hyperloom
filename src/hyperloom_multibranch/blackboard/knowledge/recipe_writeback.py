@@ -41,17 +41,12 @@ from hyperloom_common import gpu_card
 from hyperloom_common.timeutil import epoch_iso
 from hyperloom.common.perf_metric import GRADED_INTVTY_P50, GRADED_TOTAL, TOTAL_TOKEN_THROUGHPUT
 from hyperloom.contracts.recipe import Recipe, RecipeError
-from hyperloom.inference_optimizer.recipe_snapshot_constants import (
-    KbTopology,
-    RecipeIdentity,
-    kb_hardware_slug,
-    recipe_canonical_id,
-)
+from hyperloom.recipe_kb.identity import KbTopology, RecipeIdentity, kb_hardware_slug, recipe_canonical_id
 from hyperloom.measure.compile import BlobStore
 from hyperloom.measure.pins import ImageSource
-from hyperloom.orchestrator.knowledge.remote_recipe import KBStoreError
-from hyperloom.orchestrator.knowledge.remote_recipe.client import RemoteRecipeClient
-from hyperloom.orchestrator.knowledge.remote_recipe.models import (
+from hyperloom_common.kb_store import KBStoreError
+from hyperloom.recipe_kb.client import RemoteRecipeClient
+from hyperloom.recipe_kb.models import (
     Artifact,
     KBSelectionProfile,
     KnowledgeBundle,
@@ -59,8 +54,8 @@ from hyperloom.orchestrator.knowledge.remote_recipe.models import (
     RemoteRecipeValidationError,
     RemoteWriteResult,
 )
-from hyperloom.orchestrator.knowledge.remote_recipe.sanitize import sanitize_shared_knowledge
-from hyperloom.orchestrator.knowledge.remote_recipe.document import (
+from hyperloom.recipe_kb.sanitize import sanitize_shared_knowledge
+from hyperloom.recipe_kb.document import (
     CURRENT_KNOWLEDGE_SCHEMA_VERSION,
     RECORD_KIND_HYPERLOOM_RECIPE,
 )

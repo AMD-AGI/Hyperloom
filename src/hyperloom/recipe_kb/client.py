@@ -194,7 +194,7 @@ def _validate_download_listing(
     return manifest
 
 
-def _deactivate_destination(path: Path) -> None:
+def deactivate_destination(path: Path) -> None:
     """Remove a destination without following a symlink."""
     if path.is_symlink() or (path.exists() and not path.is_dir()):
         path.unlink(missing_ok=True)
@@ -208,12 +208,12 @@ def _activate_generation(generation: Path, root: Path, recipe_json: str) -> None
     for generated in list(generation.iterdir()):
         if generated.name == "files":
             continue
-        _deactivate_destination(generated)
+        deactivate_destination(generated)
     (generation / "recipe.json").write_text(
         recipe_json,
         encoding="utf-8",
     )
-    _deactivate_destination(root)
+    deactivate_destination(root)
     generation.replace(root)
 
 
@@ -285,11 +285,11 @@ class RemoteRecipeClient:
         generation: Path | None = None
         if root.parent.is_dir():
             for stale_generation in root.parent.glob(f".{root.name}.generation-*"):
-                _deactivate_destination(stale_generation)
+                deactivate_destination(stale_generation)
         try:
             selected = envelope if envelope is not None else self.get_view(canonical_id, scope)
             if selected is None:
-                _deactivate_destination(root)
+                deactivate_destination(root)
                 return None
             session_id = str(selected.get("session_id") or "").strip()
             view_manifest = _view_artifact_manifest(selected)
@@ -302,10 +302,10 @@ class RemoteRecipeClient:
                 allow_nan=False,
             )
         except (TypeError, ValueError) as exc:
-            _deactivate_destination(root)
+            deactivate_destination(root)
             raise RemoteRecipeValidationError(f"downloaded recipe is not strict JSON: {exc}") from exc
         except Exception:
-            _deactivate_destination(root)
+            deactivate_destination(root)
             raise
 
         try:
@@ -327,9 +327,9 @@ class RemoteRecipeClient:
             _activate_generation(generation, root, recipe_json)
             return document
         except Exception:
-            _deactivate_destination(root)
+            deactivate_destination(root)
             if generation is not None:
-                _deactivate_destination(generation)
+                deactivate_destination(generation)
             raise
 
     def search_identities(
@@ -452,4 +452,5 @@ class RemoteRecipeClient:
 __all__ = [
     "RemoteRecipeClient",
     "RemoteRecipeConfigurationError",
+    "deactivate_destination",
 ]

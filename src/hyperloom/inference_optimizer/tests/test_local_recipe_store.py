@@ -17,7 +17,7 @@ from typing import Any
 import pytest
 
 import hyperloom
-from hyperloom.inference_optimizer.recipe_snapshot_constants import RecipeIdentity
+from hyperloom.recipe_kb.identity import RecipeIdentity
 from hyperloom.orchestrator.knowledge.recipe_kb import (
     RecipeUpsert,
     HISTORY_DIRNAME,
