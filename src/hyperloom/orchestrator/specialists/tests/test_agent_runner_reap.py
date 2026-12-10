@@ -22,7 +22,8 @@ import pytest
 from hyperloom_common.proctree import REAP_MARK_ENV, proc_identity, running
 from hyperloom.orchestrator.specialists import agent_runner
 from hyperloom.orchestrator.specialists.agent_runner import Liveness
-from hyperloom.orchestrator.specialists import subprocess_ as ss
+from hyperloom.orchestrator.specialists import reap as reap_module
+from hyperloom.orchestrator.specialists.reap import ExecutionCleanupUnconfirmed
 from hyperloom.orchestrator.specialists import launch_env
 from hyperloom.common.agent_isolation import AccountIsolation
 from hyperloom.orchestrator.specialists.tests._agent_fixtures import make_runner, make_spec, wait_finished
@@ -114,19 +115,21 @@ async def _end(runner, handles: list) -> None:
 
 
 def _kill_left_unconfirmed(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The tree kill kills, then cannot confirm it, as when a re-parented descendant is out of its reach."""
-    kill = ss.SpecialistSubprocessDispatcher._kill
+    """The tree kill kills, then cannot confirm it, as when a re-parented descendant is out of its reach: in the reap
+    loop and in the runner's own teardown alike."""
+    kill = reap_module.kill_tree_of
 
     def kill_then_doubt(proc: Any) -> bool:
         kill(proc)
-        raise ss.ExecutionCleanupUnconfirmed(f"specialist pid={proc.pid}: tree cleanup unconfirmed")
+        raise ExecutionCleanupUnconfirmed(f"specialist pid={proc.pid}: tree cleanup unconfirmed")
 
-    monkeypatch.setattr(ss.SpecialistSubprocessDispatcher, "_kill", staticmethod(kill_then_doubt))
+    monkeypatch.setattr(reap_module, "kill_tree_of", kill_then_doubt)
+    monkeypatch.setattr(agent_runner, "kill_tree_of", kill_then_doubt)
 
 
 def _fail_the_reaper_once_the_sleep_is_started(monkeypatch: pytest.MonkeyPatch, workspace: Path) -> None:
     """The reap loop's look (not ``poll``'s) raises once the stand-in CLI has started its sleep."""
-    look = ss.cli_alive
+    look = reap_module.cli_alive
 
     def look_that_fails(*args: Any, **kwargs: Any) -> bool:
         pid_file = workspace / "sleep.pid"
@@ -134,7 +137,7 @@ def _fail_the_reaper_once_the_sleep_is_started(monkeypatch: pytest.MonkeyPatch, 
             raise RuntimeError("the reaper's look failed")
         return look(*args, **kwargs)
 
-    monkeypatch.setattr(ss, "cli_alive", look_that_fails)
+    monkeypatch.setattr(reap_module, "cli_alive", look_that_fails)
 
 
 @pytest.mark.parametrize("how", ["group", "session", "detached"])
@@ -170,13 +173,13 @@ async def test_what_a_cli_detached_does_not_outlive_its_done_file(
     tmp_path: Path, started: _Started, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     graces: list[int] = []
-    grace = ss.SpecialistSubprocessDispatcher._reap_after_done_file
+    grace = reap_module._reap_after_done_file
 
-    async def counted(self, proc, now, scope) -> None:
+    async def counted(proc, now, scope) -> None:
         graces.append(proc.pid)
-        await grace(self, proc, now, scope)
+        await grace(proc, now, scope)
 
-    monkeypatch.setattr(ss.SpecialistSubprocessDispatcher, "_reap_after_done_file", counted)
+    monkeypatch.setattr(reap_module, "_reap_after_done_file", counted)
     ws = tmp_path / "w"
     then = "pathlib.Path('specialist_done.json').write_text('{}')\nimport time; time.sleep(0.5)\n"
     runner = make_runner(tmp_path / "session")
@@ -274,7 +277,7 @@ async def test_a_tree_kill_left_unconfirmed_at_teardown_is_logged_with_its_trace
         sleep_pid, status = await started.finish(runner, handle, ws)
     unconfirmed = [r for r in caplog.records if "tree cleanup unconfirmed" in r.getMessage()]
     assert "tree cleanup unconfirmed" in status.error
-    assert unconfirmed and all(r.exc_info and r.exc_info[0] is ss.ExecutionCleanupUnconfirmed for r in unconfirmed)
+    assert unconfirmed and all(r.exc_info and r.exc_info[0] is ExecutionCleanupUnconfirmed for r in unconfirmed)
     assert not running(sleep_pid)
 
 

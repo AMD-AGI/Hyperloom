@@ -357,7 +357,8 @@ def test_a_caller_that_gave_up_on_its_action_can_still_stop_the_dispatcher(tmp_p
 
 @pytest.mark.parametrize("outcome", ["succeeded", "failed", "cancelled"])
 def test_cleanup_unconfirmed_preserves_outcome_without_completion(tmp_path, outcome):
-    from hyperloom.orchestrator.loop.sub_agent_runner import ExecutionCleanupUnconfirmed, SubAgentResult
+    from hyperloom.orchestrator.loop.sub_agent_runner import SubAgentResult
+    from hyperloom.orchestrator.specialists.reap import ExecutionCleanupUnconfirmed
 
     dispatcher = _dispatcher(tmp_path)
     payload = {"status": "ok", "decision": "KEEP", "nested": {"answer": [42]}}
@@ -409,7 +410,8 @@ def test_cleanup_unconfirmed_preserves_outcome_without_completion(tmp_path, outc
 
 
 def test_executor_cleanup_unconfirmed_keeps_result_and_frees_lanes(tmp_path):
-    from hyperloom.orchestrator.loop.sub_agent_runner import ExecutionCleanupUnconfirmed, SubAgentResult
+    from hyperloom.orchestrator.loop.sub_agent_runner import SubAgentResult
+    from hyperloom.orchestrator.specialists.reap import ExecutionCleanupUnconfirmed
 
     dispatcher = _dispatcher(tmp_path)
     close = AsyncMock(return_value=True)
@@ -451,7 +453,8 @@ def test_an_unconfirmed_cleanup_records_the_group_for_the_operator(tmp_path, nam
     survives the process that saw it, and the only way a human learns where to
     look. A raise site with no local group to name records none.
     """
-    from hyperloom.orchestrator.loop.sub_agent_runner import ExecutionCleanupUnconfirmed, SubAgentResult
+    from hyperloom.orchestrator.loop.sub_agent_runner import SubAgentResult
+    from hyperloom.orchestrator.specialists.reap import ExecutionCleanupUnconfirmed
 
     dispatcher = _dispatcher(tmp_path)
 
@@ -582,7 +585,8 @@ def test_shutdown_drain_closes_after_clean_callback_failure(tmp_path, monkeypatc
 
 
 def test_terminal_race_preserves_unconfirmed_outcome(tmp_path):
-    from hyperloom.orchestrator.loop.sub_agent_runner import ExecutionCleanupUnconfirmed, SubAgentResult
+    from hyperloom.orchestrator.loop.sub_agent_runner import SubAgentResult
+    from hyperloom.orchestrator.specialists.reap import ExecutionCleanupUnconfirmed
 
     dispatcher = _dispatcher(tmp_path)
 
@@ -642,8 +646,7 @@ def test_unknown_runner_exit_retains_execution_ownership(tmp_path, monkeypatch, 
 def test_local_unknown_cleanup_cannot_use_empty_gpu_release_ack(tmp_path, monkeypatch):
     from unittest.mock import Mock
 
-    from hyperloom.orchestrator.loop.sub_agent_runner import ExecutionCleanupUnconfirmed
-    from hyperloom.orchestrator.specialists import subprocess_ as ss
+    from hyperloom.orchestrator.specialists.reap import ExecutionCleanupUnconfirmed, kill_tree_of
 
     dispatcher = _dispatcher(tmp_path)
     proc = Mock(pid=4242)
@@ -653,7 +656,7 @@ def test_local_unknown_cleanup_cannot_use_empty_gpu_release_ack(tmp_path, monkey
     monkeypatch.setattr(dispatcher.locks, "release", release)
 
     async def execute(_ctx):
-        ss.SpecialistSubprocessDispatcher._kill(proc)
+        kill_tree_of(proc)
 
     async def run():
         dispatcher.sub.register_executor("shutdown_test", execute)

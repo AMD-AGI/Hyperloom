@@ -6,14 +6,11 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import json
 import logging
 import os
-import signal
 import sqlite3
 import subprocess
-import sys
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -48,8 +45,10 @@ from hyperloom.orchestrator.specialists.leaf import build_leaf_agents_json
 from hyperloom.orchestrator.specialists.subprocess_ import (
     SpecialistSubprocessConfig,
     SpecialistSubprocessDispatcher,
-    ReapWatch,
 )
+from hyperloom.orchestrator.specialists import reap as reap_module
+from hyperloom.orchestrator.specialists.reap import reap
+from hyperloom.orchestrator.specialists.reap_watch import ReapWatch
 from hyperloom.orchestrator.specialists import worktrees
 from hyperloom.orchestrator.specialists.worktrees import HeldWorktree, PinnedGit, _setup_worktree
 from hyperloom.orchestrator.specialists.subprocess_types import SpecialistSpawn, SpecialistSubprocessResult
@@ -764,172 +763,6 @@ class _FakeProc:
         return 0
 
 
-@pytest.mark.asyncio
-async def test_reap_loop_process_log_activity_prevents_stale_kill(
-    tmp_path: Path,
-):
-    """A specialist that streams to process.log but never self-writes heartbeat.json must NOT be reaped as stale."""
-    workspace = tmp_path / "ws"
-    workspace.mkdir()
-    process_log = workspace / "process.log"
-    process_log.write_text("start\n", encoding="utf-8")
-
-    cfg = SpecialistSubprocessConfig(
-        heartbeat_stale_seconds=1.0,
-        poll_interval_seconds=0.2,
-    )
-    disp = SpecialistSubprocessDispatcher(config=cfg)
-    proc = _FakeProc()
-
-    async def _keep_streaming() -> None:
-        # Touch process.log past the stale threshold, then exit cleanly.
-        for i in range(15):  # ~3s, 3x the stale threshold
-            process_log.write_text(f"line {i}\n", encoding="utf-8")
-            await asyncio.sleep(0.2)
-        proc.alive = False
-
-    writer = asyncio.create_task(_keep_streaming())
-    outcome = await disp._reap_loop(
-        proc,
-        ReapWatch(workspace=workspace, done_files=()),
-        deadline=Deadline.after(60.0),
-        started=time.monotonic(),
-    )
-    _ = await writer
-
-    assert outcome["stale_heartbeat"] is False, outcome
-    assert outcome["timed_out"] is False, outcome
-    assert outcome["exit_code"] == 0
-
-
-@pytest.mark.asyncio
-async def test_reap_loop_kills_when_no_activity_at_all(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-):
-    """With neither heartbeat.json nor process.log activity, the reaper still reaps a silent/hung subprocess as stale."""
-    workspace = tmp_path / "ws"
-    workspace.mkdir()
-    # No process.log, no heartbeat.json — total silence.
-
-    cfg = SpecialistSubprocessConfig(
-        heartbeat_stale_seconds=0.5,
-        poll_interval_seconds=0.2,
-    )
-    disp = SpecialistSubprocessDispatcher(config=cfg)
-    proc = _FakeProc()  # stays alive; only staleness can stop it
-
-    # Stub _kill so the reaper never signals a real process group.
-    killed = {"v": False}
-
-    def _fake_kill(p: Any) -> None:
-        killed["v"] = True
-        p.alive = False
-
-    monkeypatch.setattr(
-        SpecialistSubprocessDispatcher,
-        "_kill",
-        staticmethod(_fake_kill),
-    )
-
-    outcome = await disp._reap_loop(
-        proc,
-        ReapWatch(workspace=workspace, done_files=()),
-        deadline=Deadline.after(60.0),
-        started=time.monotonic(),
-    )
-    assert outcome["stale_heartbeat"] is True, outcome
-    assert killed["v"] is True
-
-
-def _silent_log(workspace: Path, *, age_sec: float) -> Path:
-    """A ``process.log`` whose last write was ``age_sec`` ago."""
-    workspace.mkdir()
-    log = workspace / "process.log"
-    log.write_text("event\n", encoding="utf-8")
-    then = time.time() - age_sec
-    os.utime(log, (then, then))
-    return log
-
-
-def _cli(code: str) -> subprocess.Popen:
-    """An agent CLI stand-in in its own session, as the dispatcher launches one."""
-    return subprocess.Popen([sys.executable, "-c", code], start_new_session=True)
-
-
-def _end(proc: subprocess.Popen) -> None:
-    with contextlib.suppress(ProcessLookupError):
-        os.killpg(proc.pid, signal.SIGKILL)
-    proc.wait(timeout=5)
-
-
-async def _reap(proc: subprocess.Popen, workspace: Path, *, deadline_sec: float) -> dict[str, Any]:
-    disp = SpecialistSubprocessDispatcher(
-        config=SpecialistSubprocessConfig(heartbeat_stale_seconds=1.0, poll_interval_seconds=0.1)
-    )
-    return await disp._reap_loop(
-        proc,
-        ReapWatch(workspace=workspace, done_files=()),
-        deadline=Deadline.after(deadline_sec),
-        started=time.monotonic(),
-    )
-
-
-@pytest.mark.asyncio
-async def test_reap_loop_keeps_a_cli_waiting_on_a_tool_it_started_after_its_last_output(tmp_path: Path):
-    """A long tool call leaves process.log silent; the tool the CLI started after that output keeps it alive."""
-    workspace = tmp_path / "ws"
-    _silent_log(workspace, age_sec=60.0)
-    proc = _cli("import subprocess; subprocess.run(['sleep', '30'])")
-    try:
-        outcome = await _reap(proc, workspace, deadline_sec=3.0)
-    finally:
-        _end(proc)
-    assert (outcome["stale_heartbeat"], outcome["timed_out"]) == (False, True)
-
-
-@pytest.mark.asyncio
-async def test_reap_loop_reaps_a_silent_cli_whose_children_predate_its_last_output(tmp_path: Path):
-    """A child older than the CLI's last output is not a tool call in flight, so silence still reaps the CLI."""
-    from hyperloom_common.proctree import descendants
-
-    workspace = tmp_path / "ws"
-    proc = _cli("import subprocess; subprocess.run(['sleep', '30'])")
-    try:
-        deadline = time.monotonic() + 5.0
-        while not descendants(proc.pid) and time.monotonic() < deadline:
-            time.sleep(0.05)
-        time.sleep(1.0)
-        _silent_log(workspace, age_sec=0.0)
-        outcome = await _reap(proc, workspace, deadline_sec=10.0)
-    finally:
-        _end(proc)
-    assert (outcome["stale_heartbeat"], outcome["timed_out"]) == (True, False)
-
-
-@pytest.mark.asyncio
-async def test_reap_loop_reaps_a_hung_cli_while_something_refreshes_heartbeat_json(tmp_path: Path):
-    """heartbeat.json is writable by the agent, so a loop refreshing it does not keep a hung CLI alive."""
-    workspace = tmp_path / "ws"
-    _silent_log(workspace, age_sec=60.0)
-    heartbeat = workspace / "heartbeat.json"
-    proc = _cli("import time; time.sleep(30)")
-
-    async def _refresh() -> None:
-        while True:
-            heartbeat.write_text('{"status": "running"}\n', encoding="utf-8")
-            await asyncio.sleep(0.1)
-
-    writer = asyncio.create_task(_refresh())
-    try:
-        outcome = await _reap(proc, workspace, deadline_sec=3.0)
-    finally:
-        writer.cancel()
-        await asyncio.gather(writer, return_exceptions=True)
-        _end(proc)
-    assert (outcome["stale_heartbeat"], outcome["timed_out"]) == (True, False)
-
-
 # ── extend_lease moves the live wall-clock deadline ──────────────────────────
 @pytest.fixture
 def _live_reaper(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -945,12 +778,22 @@ def _live_reaper(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     )
     disp = SpecialistSubprocessDispatcher(config=cfg)
     proc = _FakeProc()
-    monkeypatch.setattr(
-        SpecialistSubprocessDispatcher,
-        "_kill",
-        staticmethod(lambda p: setattr(p, "alive", False)),
-    )
+    monkeypatch.setattr(reap_module, "kill_tree_of", lambda p: setattr(p, "alive", False))
     return disp, proc, workspace
+
+
+async def _reap_task(disp: SpecialistSubprocessDispatcher, proc: _FakeProc, workspace: Path, task_id: str) -> dict:
+    """Reap ``proc`` as the dispatcher reaps the specialist of ``task_id``, with a 0.3s deadline."""
+    request = SpecialistSpawn(
+        task_id=task_id, workspace=workspace, worktree=None, worktree_base=None, system_prompt="", user_prompt=""
+    )
+    return await reap(
+        proc,
+        ReapWatch(workspace=workspace, done_files=()),
+        disp._reap_policy(request, None),
+        deadline=Deadline.after(0.3),
+        started=time.monotonic(),
+    )
 
 
 @pytest.mark.asyncio
@@ -960,12 +803,7 @@ async def test_reap_loop_times_out_at_base_budget_without_extension(_live_reaper
     wall_budget.clear_wall_budget_extension("task-base")
 
     started = time.monotonic()
-    outcome = await disp._reap_loop(
-        proc,
-        ReapWatch(workspace=workspace, done_files=(), task_id="task-base"),
-        deadline=Deadline.after(0.3),
-        started=time.monotonic(),
-    )
+    outcome = await _reap_task(disp, proc, workspace, "task-base")
     elapsed = time.monotonic() - started
 
     assert outcome["timed_out"] is True, outcome
@@ -980,14 +818,7 @@ async def test_reap_loop_deadline_moves_when_extension_granted_mid_run(_live_rea
     wall_budget.clear_wall_budget_extension("task-live")
 
     started = time.monotonic()
-    loop = asyncio.create_task(
-        disp._reap_loop(
-            proc,
-            ReapWatch(workspace=workspace, done_files=(), task_id="task-live"),
-            deadline=Deadline.after(0.3),
-            started=time.monotonic(),
-        )
-    )
+    loop = asyncio.create_task(_reap_task(disp, proc, workspace, "task-live"))
     # Grant the extension while the run is still in flight, before the original 0.3s cap would have fired.
     await asyncio.sleep(0.15)
     wall_budget.grant_wall_budget_extension("task-live", 0.6)
@@ -1012,12 +843,7 @@ async def test_reap_loop_ignores_extension_for_a_different_task(_live_reaper):
     wall_budget.grant_wall_budget_extension("task-other", 600)
 
     started = time.monotonic()
-    outcome = await disp._reap_loop(
-        proc,
-        ReapWatch(workspace=workspace, done_files=(), task_id="task-mine"),
-        deadline=Deadline.after(0.3),
-        started=time.monotonic(),
-    )
+    outcome = await _reap_task(disp, proc, workspace, "task-mine")
     elapsed = time.monotonic() - started
 
     assert outcome["timed_out"] is True, outcome

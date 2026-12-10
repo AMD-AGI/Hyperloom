@@ -34,7 +34,8 @@ from hyperloom.common.agent_isolation import (
 from hyperloom.common.env_safety import RunAs
 from hyperloom_common.proctree import REAP_MARK_ENV, running
 from hyperloom.orchestrator.specialists import launch_env
-from hyperloom.orchestrator.specialists import subprocess_ as ss
+from hyperloom.orchestrator.specialists import reap as reap_module
+from hyperloom.orchestrator.specialists.reap import kill_tree_of
 from hyperloom.orchestrator.specialists.agent_cli_config import SpecialistAgentUnavailableError
 from hyperloom.orchestrator.specialists.launch_env import (
     CLAUDE_LOGIN_REFUSAL,
@@ -601,10 +602,10 @@ def _marked_child(tmp_path: Path, mark: str, code: str = _TRAPPED) -> tuple[subp
 def test_the_kill_asks_a_sandboxed_agent_to_stop_before_it_ends_bubblewraps_tree(tmp_path, monkeypatch):
     mark = f"b3-graceful-{os.getpid()}"
     child, stopped = _marked_child(tmp_path, mark)
-    monkeypatch.setattr(ss, "kill_tree", lambda *args, **kwargs: pytest.fail("the agent stopped on its own"))
+    monkeypatch.setattr(reap_module, "kill_tree", lambda *args, **kwargs: pytest.fail("the agent stopped on its own"))
     status = LaunchStatus.pipe()
     try:
-        assert ss.SpecialistSubprocessDispatcher._kill(SandboxedProcess(child, mark, status)) is True
+        assert kill_tree_of(SandboxedProcess(child, mark, status)) is True
     finally:
         status.close()
         if child.poll() is None:
@@ -621,7 +622,7 @@ def test_an_agent_that_ignores_the_term_is_killed_with_bubblewraps_tree(tmp_path
     try:
         process = SandboxedProcess(child, mark, status)
         assert process.stop_agent(grace_sec=0.3) is False
-        assert ss.SpecialistSubprocessDispatcher._kill(process) is True
+        assert kill_tree_of(process) is True
     finally:
         status.close()
         if child.poll() is None:

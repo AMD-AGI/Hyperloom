@@ -11,18 +11,15 @@ import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
 from hyperloom.common.deadline import Deadline, seconds_until
 from hyperloom.orchestrator.rehearsal import VirtualClock, installed_clock
-from hyperloom.orchestrator.specialists import subprocess_ as subprocess_module
-from hyperloom.orchestrator.specialists.subprocess_ import (
-    ReapWatch,
-    SpecialistSubprocessConfig,
-    SpecialistSubprocessDispatcher,
-)
-from hyperloom.orchestrator.specialists.subprocess_types import UNBOUNDED_REAP_CAP_SEC
+from hyperloom.orchestrator.specialists import reap as reap_module
+from hyperloom.orchestrator.specialists.reap import UNBOUNDED_REAP_CAP_SEC, ReapPolicy, reap
+from hyperloom.orchestrator.specialists.reap_watch import ReapWatch
 from hyperloom.orchestrator.state.shared_state import SharedState
 
 
@@ -44,11 +41,8 @@ class _NeverExits:
         return self.returncode
 
 
-def _dispatcher() -> SpecialistSubprocessDispatcher:
-    """A dispatcher whose only live stop is the deadline."""
-    return SpecialistSubprocessDispatcher(
-        config=SpecialistSubprocessConfig(heartbeat_stale_seconds=10 * UNBOUNDED_REAP_CAP_SEC),
-    )
+#: The dispatcher's poll, and a quiet window long enough that the only live stop is the deadline.
+_POLICY = ReapPolicy(poll_interval_seconds=5.0, quiet_window_seconds=10 * UNBOUNDED_REAP_CAP_SEC)
 
 
 async def _reap(deadline: Deadline | None, clock: VirtualClock, workspace: Path) -> dict:
@@ -62,20 +56,20 @@ async def _reap(deadline: Deadline | None, clock: VirtualClock, workspace: Path)
     Returns:
         dict: The reaper's outcome.
     """
-    dispatcher = _dispatcher()
     proc = _NeverExits()
 
     def _kill(target: object) -> None:
         target.returncode = -9  # type: ignore[attr-defined]
         target.killed = True  # type: ignore[attr-defined]
 
-    dispatcher._kill = _kill  # type: ignore[assignment,method-assign]
-    return await dispatcher._reap_loop(
-        proc,
-        ReapWatch(workspace=workspace, done_files=(), task_id="t"),
-        deadline=deadline,
-        started=clock.monotonic(),
-    )
+    with mock.patch.object(reap_module, "kill_tree_of", _kill):
+        return await reap(
+            proc,
+            ReapWatch(workspace=workspace, done_files=()),
+            _POLICY,
+            deadline=deadline,
+            started=clock.monotonic(),
+        )
 
 
 class TestASpentBudgetTightens:
@@ -110,7 +104,7 @@ class TestASpentBudgetTightens:
     @pytest.mark.asyncio
     async def test_the_reaper_kills_a_spent_budget_at_once(self, tmp_path):
         clock = VirtualClock()
-        with installed_clock(clock, subprocess_module):
+        with installed_clock(clock, reap_module):
             outcome = await _reap(Deadline.after(0.0), clock, tmp_path)
 
         assert outcome["timed_out"] is True
@@ -119,7 +113,7 @@ class TestASpentBudgetTightens:
     @pytest.mark.asyncio
     async def test_the_reaper_kills_a_live_budget_at_its_instant(self, tmp_path):
         clock = VirtualClock()
-        with installed_clock(clock, subprocess_module):
+        with installed_clock(clock, reap_module):
             outcome = await _reap(Deadline.after(1_800.0), clock, tmp_path)
 
         assert outcome["timed_out"] is True
@@ -128,7 +122,7 @@ class TestASpentBudgetTightens:
     @pytest.mark.asyncio
     async def test_an_unbounded_dispatch_still_stops_at_a_finite_cap(self, tmp_path):
         clock = VirtualClock()
-        with installed_clock(clock, subprocess_module):
+        with installed_clock(clock, reap_module):
             outcome = await _reap(None, clock, tmp_path)
 
         assert outcome["timed_out"] is True
