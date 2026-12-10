@@ -114,6 +114,15 @@ def test_a_keep_counter_counts_the_matching_items_of_its_field() -> None:
         KeepSignal("s.json", "keeps", {"decision": "KEEP"}).count({"keeps": 5})
 
 
+def test_a_keep_field_holding_an_object_shows_a_keep_per_change_of_the_object_not_of_the_file() -> None:
+    keep, state = KeepSignal("r.json", "accepted_config"), {"status": "ok", "accepted_config": {"flags": "--tp 1"}}
+    rewritten, changed = {**state, "kb_write": {"ok": True}}, {**state, "accepted_config": {"flags": "--tp 2"}}
+
+    marks = [keep.mark(json.dumps(written).encode()) for written in (state, rewritten, changed)]
+
+    assert marks[0] == marks[1] != marks[2]
+
+
 SNAPSHOTS = {"session": "sessions/b01"}
 
 

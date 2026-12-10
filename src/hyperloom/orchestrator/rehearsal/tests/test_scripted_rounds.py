@@ -14,6 +14,7 @@ import pytest
 
 import inference_suite
 from hyperloom.common.bringup import LadderStage
+from hyperloom.rounds.accuracy_gate import parse_eval_results, read_eval_probe
 from hyperloom.orchestrator.bringup import observe_bringup
 from hyperloom.orchestrator.rehearsal import (
     DIED_SILENTLY,
@@ -34,6 +35,7 @@ from inference_suite.contracts import (
     FailedStep,
     Lifecycle,
     LifecycleMode,
+    ProbeOutcome,
     ProfileConfig,
     Report,
     RunPaths,
@@ -47,6 +49,7 @@ from inference_suite.tests.test_config_contract import _FIXED, _SHA, _config, _e
 
 _HARD_TIMEOUT = 1800.0
 _METRICS = {"output_throughput": 1234.5, "completed_requests": 640}
+_SCORES = {"exact_match,strict-match": 0.62, "exact_match,flexible-extract": 0.71}
 
 
 def _fixed_config(run_dir: Path, **changes: object) -> SuiteConfig:
@@ -159,7 +162,7 @@ def test_a_served_fixed_round_leaves_the_run_dir_a_real_round_leaves(tmp_path):
     assert report.run_status is RunStatus.COMPLETED
     assert report.fixed is not None and report.fixed.values["output_throughput"] == 1234.5
     assert report.codes.client == 0
-    assert report.launch_digest == launch.digest()
+    assert json.loads(layout.launch.read_text(encoding="utf-8")) == launch.to_document()
     assert layout.launch.exists() and layout.config.exists() and (layout.root / "extra.json").exists()
     assert report.server is not None and report.server.reused is False and report.server.log_range is None
     stamp = layout.read_ready_stamp()
@@ -205,9 +208,8 @@ def test_a_scriptable_round_keeps_its_script_result_and_records_no_server_or_lau
 
     scriptable = result.report.scriptable
     assert scriptable is not None and scriptable.result == {"latency_s": 3.5}
-    assert (result.layout.root / scriptable.result_file) == result.layout.inferencex_result
-    assert result.layout.inferencex_result.exists()
-    assert result.report.server is None and result.report.launch_digest is None
+    assert json.loads(result.layout.inferencex_result.read_text(encoding="utf-8")) == scriptable.result
+    assert result.report.server is None
     assert not result.layout.launch.exists() and not result.layout.server_log.exists()
 
 
@@ -217,7 +219,7 @@ def test_an_unknown_flag_is_refused_before_a_launch_is_composed(tmp_path):
     )
 
     assert result.report.failed_step is FailedStep.FLAG_UNKNOWN
-    assert result.report.server is None and result.report.launch_digest is None
+    assert result.report.server is None
     assert not result.layout.launch.exists() and not result.layout.server_log.exists()
 
 
@@ -320,10 +322,9 @@ def test_one_round_past_the_end_of_the_scenario_is_an_error_not_a_repeat(tmp_pat
     "changes",
     [
         {"workload": WorkloadKind.AGENTX, "fixed": None, "agentx": _config().agentx},
-        {"eval": _eval()},
         {"profile": ProfileConfig(True, num_prompts=8, delay_iters=2, max_iters=4)},
     ],
-    ids=["agentx", "eval", "profile"],
+    ids=["agentx", "profile"],
 )
 def test_a_round_the_double_does_not_script_is_refused_before_it_plays(tmp_path, changes):
     rounds = _rounds(LaunchAttempt(outcome=READY))
@@ -332,6 +333,40 @@ def test_a_round_the_double_does_not_script_is_refused_before_it_plays(tmp_path,
         rounds.run_round(_fixed_config(tmp_path / "run", **changes))
 
     assert not rounds.calls
+
+
+def test_an_evaluating_round_scores_after_its_load_and_leaves_the_eval_output_its_readers_find(tmp_path):
+    rounds = _rounds(LaunchAttempt(outcome=READY, metrics=_METRICS, eval_scores=_SCORES), launch=_launch())
+
+    result = rounds.run_round(_fixed_config(tmp_path / "run", eval=_eval()))
+
+    layout, report = result.layout, result.report
+    assert report == Report.from_document(json.loads(layout.report.read_text(encoding="utf-8")))
+    assert report.run_status is RunStatus.COMPLETED
+    assert report.fixed is not None and report.fixed.values["output_throughput"] == 1234.5
+    assert (report.codes.client, report.codes.eval) == (0, 0)
+    assert report.eval is not None and report.eval.scores == _SCORES
+    results_file = layout.root / report.eval.results_file
+    assert sorted(layout.eval_dir.rglob("results_*.json")) == [results_file]
+    assert json.loads(results_file.read_text(encoding="utf-8"))["results"][report.eval.task] == _SCORES
+    assert ProbeOutcome.from_document(json.loads(layout.eval_probe.read_text(encoding="utf-8"))) == report.eval.probe
+    read = parse_eval_results(layout.root)
+    assert (read["accuracy"], read["source_file"]) == (0.62, str(results_file))
+    assert read["definition_digest"] == report.eval.definition_digest
+    assert read_eval_probe(layout.root) is None
+
+
+def test_a_failed_eval_ends_the_round_eval_failed_and_keeps_the_load_it_measured(tmp_path):
+    attempt = LaunchAttempt(outcome=READY, metrics=_METRICS, eval_scores=_SCORES, eval_failed=True)
+
+    result = _rounds(attempt).run_round(_fixed_config(tmp_path / "run", eval=_eval()))
+
+    report = result.report
+    assert (report.run_status, report.failed_step) == (RunStatus.PARTIAL, FailedStep.EVAL_FAILED)
+    assert report.fixed is not None and report.fixed.values["output_throughput"] == 1234.5
+    assert (report.codes.client, report.codes.eval) == (0, 1)
+    assert report.eval is None and not result.layout.eval_dir.exists()
+    assert parse_eval_results(result.layout.root)["accuracy"] is None
 
 
 def test_the_virtual_clock_moves_only_when_something_charges_it():

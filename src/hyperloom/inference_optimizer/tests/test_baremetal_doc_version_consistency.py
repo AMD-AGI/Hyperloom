@@ -35,7 +35,7 @@ def test_baremetal_defaults_match_compat_doc():
     sglang_ref = _default("SGLANG_REF", sh)  # e.g. v0.5.17
     sglang_rocm_extra = _sglang_extra_for_rocm72(sh)  # e.g. rocm724
 
-    # compatibility.rst documents e.g. "v0.34.0 source build" and the wheel-route override
+    # compatibility.rst documents e.g. "v0.35.0 source build" and the wheel-route override
     # "VLLM_ROCM_VARIANT=rocm72"; keep both in lockstep with the script defaults.
     assert "v%s source build" % vllm_version in doc, (
         "docs/compatibility.rst must document vLLM 'v%s source build' to match "

@@ -46,7 +46,7 @@ from ..native_builds import NativeBuildsRefused, record_server_options, start_ca
 from inference_suite import FrameworkProbeError
 
 if TYPE_CHECKING:
-    from hyperloom.orchestrator.actions.executors.candidate_builds import CandidateBuilds
+    from hyperloom.rounds.candidate_builds import CandidateBuilds
     from hyperloom.orchestrator.loop.coordinator import Coordinator
     from inference_suite.contracts import BaseLaunch
 
@@ -591,11 +591,12 @@ def _install_executors(
             session_dir=session_dir,
             knowledge_plane=knowledge_plane,
         )
+    coordinator.native_builds = _start_native_builds(coordinator, session_dir)
     _register_executors(
         coordinator,
         session_dir=session_dir,
         specialist_executor=specialist_executor,
-        native=_start_native_builds(coordinator, session_dir),
+        native=coordinator.native_builds,
     )
 
 
@@ -706,6 +707,7 @@ def _phase_toggle_fields(args: argparse.Namespace) -> dict[str, Any]:
         "framework_agent_phase_enabled": not bool(getattr(args, "no_framework_agent", False)),
         # FRAMEWORK local-exploration arm; --no-framework-local-explore opts out.
         "framework_local_explore_enabled": not bool(getattr(args, "no_framework_local_explore", False)),
+        "no_source_changes": bool(getattr(args, "no_source_changes", False)),
         # Enablement self-heal lanes; --enablement off opts out.
         "enablement_mode": str(getattr(args, "enablement", "all")),
         "research_scout_enabled": bool(getattr(args, "research_scout", True)),

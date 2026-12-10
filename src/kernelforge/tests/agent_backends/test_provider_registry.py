@@ -138,6 +138,21 @@ def test_only_a_hook_running_provider_declares_stop_hooks() -> None:
     assert not get_agent_provider("codex").capabilities.stop_hooks
 
 
+def test_the_providers_that_refuse_a_kill_by_name_also_mark_their_sessions() -> None:
+    """A provider is told the process rule only when both hold, and a lane without the refusal can end a campaign.
+
+    Claude refuses one in the hooks it runs. Codex runs none of them and has its own check started before every
+    command, so it declares the refusal without declaring ``stop_hooks``. Each marks its sessions, which is what the
+    scoped kill the refusal points to selects by. The DeepSeek Harness does neither.
+    """
+    refusing = {name for name in list_agent_providers() if get_agent_provider(name).capabilities.kill_by_name_denied}
+    marking = {name for name in list_agent_providers() if get_agent_provider(name).capabilities.session_process_mark}
+
+    assert {"claude", "codex"} <= refusing
+    assert "deepseek" not in refusing
+    assert refusing <= marking
+
+
 def test_only_claude_declares_a_shared_prompt_cache() -> None:
     """The lane round starts its siblings after the first only when the provider reads a shared prefix back."""
     assert get_agent_provider("claude").capabilities.shared_prompt_cache

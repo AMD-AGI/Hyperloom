@@ -13,7 +13,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from hyperloom.common.launch_log_evidence import observed_server_identity_from_log
-from hyperloom.orchestrator.actions.executors.workload._launch_evidence import RequestedLaunch, build_launch_evidence
+from hyperloom.rounds.workload.launch_evidence import RequestedLaunch, build_launch_evidence
 
 MODEL = "/models/DeepSeek-V4-Pro"
 

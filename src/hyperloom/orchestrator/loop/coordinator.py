@@ -79,6 +79,8 @@ log = logging.getLogger(__name__)
 if TYPE_CHECKING:
     from hyperloom.inference_optimizer.experience_kb import ExperienceKBIntegration
 
+    from hyperloom.rounds.candidate_builds import CandidateBuilds
+
 
 def reap_orphaned_servers_best_effort(session_dir: Path, *, phase: str) -> None:
     """Stop the single-node servers this session's ``server.pid`` files still record.
@@ -89,7 +91,7 @@ def reap_orphaned_servers_best_effort(session_dir: Path, *, phase: str) -> None:
     co-located session's server and a recycled pid are never touched.
     """
     try:
-        from ..actions.executors.serving._server_lifecycle import reap_orphaned_servers
+        from hyperloom.rounds.serving.server_lifecycle import reap_orphaned_servers
 
         reaped = reap_orphaned_servers(session_dir)
         if reaped:
@@ -162,6 +164,10 @@ class TickOutcome:
 
 class Coordinator:
     """The single Coordinator instance per session."""
+
+    #: The session's builds of its framework's server when it is built from source, opened once by the entry point
+    #: before any round runs; ``None`` when the server is the image's.
+    native_builds: CandidateBuilds | None = None
 
     def __init__(
         self,

@@ -14,9 +14,9 @@ from unittest.mock import patch
 import pytest
 import yaml
 
-from hyperloom.orchestrator.actions.executors._suite.config import fixed_workload
-from hyperloom.orchestrator.actions.executors.grid._grid_inputs import sanitize_script_name
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import (
+from hyperloom.rounds.suite.config import fixed_workload
+from hyperloom.rounds.grid.grid_inputs import sanitize_script_name
+from hyperloom.rounds.workload.workload_envs import (
     materialize_config_with_envs,
     BenchmarkTarget,
     LaunchLayer,

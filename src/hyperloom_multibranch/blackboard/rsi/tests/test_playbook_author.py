@@ -188,7 +188,11 @@ def test_the_author_reads_the_numbers_the_champion_the_audit_the_new_branches_an
 
     assert "- stall_tests: default (bounds 4 to 10)" in prompt and H0.render() in prompt
     assert f"This session, {tree.session_id}, played h0." in prompt and "# Stop audit of" in prompt
-    assert "How its new branches opened:" in prompt
+    assert (
+        "How its new branches opened:\n"
+        "- s1: opened at 0 min, first commit after 0 min, 1 commits; running at the end\n"
+        "- s2: opened at 0 min, no commit, 0 commits; no progress"
+    ) in prompt
     assert (
         "- later-stops (of h0, changing stall_tests): later; aims at stop_value; retired: no more probations committed"
         in prompt

@@ -4,7 +4,7 @@
 """This session's learnings, matched to what a branch is about to decide; what the blackboard tools find on their own.
 
 A learning is about a direction family (:mod:`blackboard.families`): that of the first test it cites, else of the
-direction or the words it gives (:func:`learning_family`). A query matches a learning no later one superseded by its
+direction or the words it gives (:func:`family_of_learning`). A query matches a learning no later one superseded by its
 family first, the same family before the same target (:func:`kinship`), then by the words they share, a word of the
 direction the learning is about counting double; among equals the newer comes first. A word is lower-cased, and a
 compound one, such as a server flag, also counts as each of its parts, so ``--cuda-graph-max-bs`` matches a query for
@@ -228,12 +228,6 @@ def family_of_learning(
     return note_family(learning.target, learning.mechanism, learning.layer, learning.content)
 
 
-def learning_family(record: LearningRecord, snapshot: BlackboardSnapshot) -> Family | None:
-    """The family one of the session's learnings is about (:func:`family_of_learning`)."""
-
-    return family_of_learning(record.learning, snapshot.records, snapshot.intents)
-
-
 def note_score(wanted: set[str], content: str, target: str, mechanism: str) -> int:
     """The words ``wanted`` a note shares with its text, and twice those it shares with the direction it names."""
 
@@ -260,7 +254,8 @@ def session_scored(
     for record in current_learnings(snapshot):
         learning = record.learning
         score = note_score(wanted, learning.content, learning.target, learning.mechanism)
-        kin = kinship(family, learning_family(record, snapshot)) if family is not None else 0
+        about = family_of_learning(learning, snapshot.records, snapshot.intents) if family is not None else None
+        kin = kinship(family, about)
         if kin or score:
             found.append((Match(kin, score, record.at), record))
     return found
@@ -383,7 +378,6 @@ __all__ = [
     "family_of_learning",
     "fit_lines",
     "kinship",
-    "learning_family",
     "names",
     "note_lines",
     "notes_within",

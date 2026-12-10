@@ -28,9 +28,10 @@ from hyperloom_multibranch.specialist.agent_import import (
     KeptChange,
     import_delta,
     read_kept_change,
-    with_tables,
+    with_own_files,
 )
 from hyperloom_multibranch.specialist.agent_manifest import AgentManifest
+from hyperloom_multibranch.specialist.component_agent import ResolvedLaunch
 from hyperloom_multibranch.toolbox.kernel_artifacts import mint_kernel_artifact
 from hyperloom_multibranch.toolbox.tests.kernel_rows import ENV, HEADER, install
 
@@ -91,13 +92,13 @@ async def _no_patch(_component: str, _text: str) -> PatchRef:
     raise AssertionError("no patch was expected")
 
 
-async def _no_source(imported: tuple[PatchRef, ...], cumulative: str) -> str:
+async def _no_source(component: str, imported: tuple[PatchRef, ...], cumulative: str) -> str:
     return cumulative
 
 
 async def _imported(kept: KeptChange, tables: Tables) -> Recipe:
     stores = KeepStores(_no_patch, tables.put, _no_source)
-    delta = await import_delta(kept, root=BASE, head=BASE, component="sglang", stores=stores)
+    delta = await import_delta(kept, root=BASE, head=BASE, components=("sglang",), stores=stores)
     assert delta is not None
     return apply(BASE, delta)
 
@@ -122,7 +123,7 @@ async def test_a_table_listed_in_a_launch_value_merges_with_integration_s_into_o
     tables = Tables(tmp_path / "blobs")
     kept = KeptChange(1, "", START.server_args, {ENV: ":".join([*DEFAULTS, str(table)])})
 
-    candidate = await _imported(with_tables(kept, (table.parent,)), tables)
+    candidate = await _imported(with_own_files(kept, (table.parent,)), tables)
     head = _with(tables.artifact(HEAD))
     merged = apply(head, carry("i1", BASE, candidate, head, tables.stored(configs)).delta)
 
@@ -190,8 +191,10 @@ async def test_a_table_an_agent_reports_in_its_result_file_is_imported_as_an_art
     assert manifest.keep is not None and manifest.config_source is not None
     assert manifest.keep.count(json.loads(json.dumps(result))) == 1
 
-    kept = read_kept_change(KeptChange(1, "", START.server_args, dict(START.envs)), result, manifest.config_source)
-    candidate = await _imported(with_tables(kept, (tmp_path / "b02" / "worktree", checkout.parent)), tables)
+    started = KeptChange(1, "", START.server_args, dict(START.envs))
+    served = ResolvedLaunch(START.server_args, START.envs)
+    kept = read_kept_change(started, result, manifest.config_source, served, "sglang")
+    candidate = await _imported(with_own_files(kept, (tmp_path / "b02" / "worktree", checkout.parent)), tables)
     head = _with(tables.artifact(HEAD))
     merged = apply(head, carry("i1", BASE, candidate, head, tables.stored(configs)).delta)
 

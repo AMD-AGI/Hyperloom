@@ -20,7 +20,9 @@ that mode, its host, the absolute deadline and the commit its keeps are read aga
 its session that holds the root's op shares (:data:`PROFILE_FILE`). An agent an installed adapter recognises is not
 onboarded by the model: its checkout says what it is, and the adapter writes its manifest and config from the spec,
 which MB then sets as it sets any agent's in that mode. A config refused then, by the adapter's check or by the agent
-as it starts, is the last attempt (:class:`ConfigRefused`): another would write the same config.
+as it starts, is the last attempt (:class:`ConfigRefused`): another would write the same config. A GEAK checkout is
+onboarded by the model for its handoff and install only: how it is launched and how its keeps are read are MB's
+(:mod:`geak_interface`).
 
 The agent runs commands, not containers: a ``docker`` on its ``PATH`` (:data:`DOCKER_SHIM`) runs ``docker exec`` and
 ``docker cp`` in place, for an agent written to drive a container, and refuses everything else.
@@ -73,6 +75,7 @@ from hyperloom_multibranch.specialist.component_agent import (
     adapter_for,
     refused_reasons,
 )
+from hyperloom_multibranch.specialist.geak_interface import geak_prompt, runs_geak_interface, with_geak_interface
 from hyperloom_multibranch.specialist.runtime import PreflightFailed
 from hyperloom_multibranch.specialist.worktree import keep_git_files_own
 
@@ -261,7 +264,7 @@ def gateway_wait(spec: AgentSpec) -> float:
     """How long the preflight for ``spec`` waits for a gateway that is down: :data:`GATEWAY_WAIT_SECONDS`, and no more
     than half of the agent's time, so that it still runs for the other half."""
 
-    return min(GATEWAY_WAIT_SECONDS, spec.seconds / 2) if spec.seconds else GATEWAY_WAIT_SECONDS
+    return min(GATEWAY_WAIT_SECONDS, spec.seconds / 2)
 
 
 async def _attempt(
@@ -269,19 +272,23 @@ async def _attempt(
 ) -> ReadyAgent:
     checkout = agent_dir / SOURCE_DIR
     commit = await fetch_source(source, checkout)
-    agent = adapter_for(checkout)
+    agent, fetched = adapter_for(checkout), AgentCheckout(source, commit, checkout)
     adapted = agent is not None
     if agent is not None:
         try:
-            manifest = await asyncio.to_thread(agent.manifest, spec, AgentCheckout(source, commit, checkout), setup.run)
+            manifest = await asyncio.to_thread(agent.manifest, spec, fetched, setup.run)
         except AgentRefused as error:
             raise ConfigRefused(f"{agent.name} would refuse the config written for it: {error}") from error
     else:
-        answer = await setup.onboard(checkout, onboarding_prompt(spec, source, checkout, commit, failures))
+        geak = await asyncio.to_thread(runs_geak_interface, checkout)
+        interface = geak_prompt(spec, checkout) if geak else ""
+        answer = await setup.onboard(checkout, onboarding_prompt(spec, fetched, failures, interface))
         try:
-            manifest = AgentManifest.read(_json_object(answer))
+            manifest = _answered(_json_object(answer))
         except (ManifestError, ValueError) as error:
             raise AttemptFailed(f"the manifest: {error}") from error
+        if geak:
+            manifest = with_geak_interface(manifest, spec, checkout)
     if manifest.snapshots is not None:
         profile = root_profile(spec.root_shares, checkout / manifest.snapshots.session, spec.root_shares_source)
         manifest = replace(manifest, config=component_config(manifest.config, spec, profile))
@@ -554,6 +561,15 @@ def agent_env(agent_dir: Path) -> dict[str, str]:
     return {"PATH": f"{shim.parent}{os.pathsep}{os.environ.get('PATH', '')}"}
 
 
+def _answered(document: object) -> AgentManifest:
+    """The manifest the onboarding model answered with, without what only MB sets: its config source's ``unparsed``."""
+
+    manifest = AgentManifest.read(document)
+    if manifest.config_source is None:
+        return manifest
+    return replace(manifest, config_source=replace(manifest.config_source, unparsed=""))
+
+
 def _json_object(answer: str) -> object:
     """The JSON object the onboarding answer holds, inside a code fence or not."""
 
@@ -569,13 +585,20 @@ def tail(output: str) -> str:
     return " | ".join(line.strip() for line in output.strip().splitlines()[-TAIL_LINES:])
 
 
-def onboarding_prompt(spec: AgentSpec, source: str, checkout: Path, commit: str, failures: tuple[str, ...]) -> str:
-    """What the onboarding model is asked: read the agent's ``checkout`` of ``source`` and answer with its manifest for
-    ``spec``."""
+def onboarding_prompt(spec: AgentSpec, agent: AgentCheckout, failures: tuple[str, ...], interface: str) -> str:
+    """What the onboarding model is asked: read ``agent``'s checkout and answer with its manifest for ``spec``, told
+    ``interface`` of an agent MB runs through an interface it knows (``""`` for any other)."""
 
     earlier = "\n".join(f"- {line}" for line in failures) or "- none"
     document = json.dumps(spec.to_document(), indent=2)
-    return ONBOARDING_PROMPT.format(source=source, checkout=checkout, commit=commit, spec=document, failures=earlier)
+    return ONBOARDING_PROMPT.format(
+        source=agent.source,
+        checkout=agent.path,
+        commit=agent.commit,
+        spec=document,
+        interface=interface,
+        failures=earlier,
+    )
 
 
 ONBOARDING_PROMPT = """\
@@ -584,9 +607,10 @@ directory is the agent's checkout, {checkout}, fetched from {source}, at commit 
 points before you answer. Every file the agent writes (its config, the packs or scripts the install adds, its session
 and run directories) must be in that checkout or in "workspace", never in {source}: give absolute paths under them.
 
-It will optimize this workload, and every value its config needs must come from here, not be invented. "server_args" and
-"envs" are what the recipe the branch starts on adds to a server of "model" at "tp"; the agent's own model, host, port
-and TP flags come on top of them:
+It will optimize this workload, and every value its config needs must come from here, not be invented. "served_args"
+and "served_envs" are the whole server arguments and environment the gate serves the commit the branch starts on with:
+make the agent start every server, its baseline's included, from exactly them, only its model, host and port on top, and
+change only what it optimizes:
 {spec}
 
 The sandbox:
@@ -599,24 +623,28 @@ The sandbox:
 - shares the host with other servers: `pkill`, `pgrep` and `killall` reach only the agent's own processes, but turn
   off any other sweep that kills what holds GPU memory, and give the agent's servers a port no one else uses;
 - the agent edits the framework source in "workspace", in place, and launches its servers from it;
-- "seconds" is how long the agent may run, 0 when MB stops it: then give it a time budget it cannot reach.
+- "seconds" is how long the agent may run.
 
 If the agent can run inside a host (a component mode its own documentation describes: an absolute deadline, the
 commit its patches are made against, and a snapshot directory written for each kept change), run it in that mode: MB
 sets its "mode", "docker_container", "component.deadline" ("deadline"), "component.root" ("root") and, when the
 session's root was profiled, "component.profile" itself; set everything else that documentation asks of a host, give
 its session a directory in the checkout, and answer "snapshots".
-
+{interface}
 MB judges every change the agent keeps by measuring it with "client", the gate's own benchmark client, against a
 server on "port"; another client sends other prompts and ranks changes otherwise. Unless "client" is empty, make the
-agent measure every A/B, its baseline included, with exactly that command, changing only the port of --base-url to the
-server it measures and --result-dir to a directory of its own: no other client, dataset, prompt count or warmup, even
-when the agent ships a benchmark of its own. "baseline" is what the gate measured of "metric" on the session's root
-with it, which the agent's own measurement of that recipe should come close to.
+agent measure every A/B, its baseline included, with exactly that command, changing only the port it measures
+(--base-url's, or server.port in an AgentX replay's --config file) and its result directory (--result-dir, or
+--run-dir, a new empty one for each measurement): no other client, dataset, prompt count or warmup, even when the agent
+ships a benchmark of its own. Read "metric" from the field "metric_field" of the file "metric_file" the command writes
+in that result directory. "baseline" is what the gate measured of "metric" on the session's root with it,
+which the agent's own measurement of that recipe should come close to. When "workload" names a "duration_s", give the
+agent that trace window as the length of the workload it measures.
 
 "knowledge" is a markdown file MB rewrites whenever the session's integration branch takes a change from another
-branch: its server arguments, environment, patches and the changes merged into it. Make the agent read it at the start
-of every iteration, through its goal, notes or instructions, and never redo a change it lists.
+branch: what its recipe changes of the base launch "served_args" and "served_envs" hold, its patches and the changes
+merged into it. Make the agent read it at the start of every iteration, through its goal, notes or instructions, and
+never redo a change it lists.
 
 Answer with one JSON object and nothing else, with exactly these fields:
 - "source": "{source}", "commit": "{commit}";
@@ -631,11 +659,11 @@ Answer with one JSON object and nothing else, with exactly these fields:
 - "config_source": where the agent keeps the server arguments and environment of what it kept, {{"path": a JSON file,
   "root": "workspace" when the path is relative to "workspace", "checkout" when relative to the checkout, "server_args":
   the dotted field of the arguments string, "envs": the dotted field of the environment, an object or one string of
-  NAME=VALUE words, "adds": true when the two hold only what the agent accepted on top of the "server_args" and "envs"
-  it was started with, false when they are its whole config}}. A tuned kernel table the agent deploys through an
-  environment variable (an AITER_CONFIG_* path) is a change it keeps: when its result file reports the accepted
-  environment (for example accepted_config.env beside accepted_config.flags), name that file here. null only when the
-  agent keeps neither arguments nor environment of its own;
+  NAME=VALUE words, "adds": true when the two hold only what the agent accepted on top of the "served_args" and
+  "served_envs" it was started with, false when they are its whole config}}. A tuned kernel table the agent deploys
+  through an environment variable (an AITER_CONFIG_* path) is a change it keeps: when its result file reports the
+  accepted environment (for example accepted_config.env beside accepted_config.flags), name that file here. null only
+  when the agent keeps neither arguments nor environment of its own;
 - "summary_field": dotted path in the keep file to the agent's own words for its latest keep (an integer step indexes
   a list, -1 its last item), "" when none;
 - "needs": what it requires, from "anthropic", "openai", "network", "docker";

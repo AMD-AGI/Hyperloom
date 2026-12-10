@@ -15,7 +15,7 @@ from typing import Any, Callable
 from kernelforge.workflows.rewrite_controller import ControllerLayout, published_operator_dirs
 
 from hyperloom_common.llm.llm_attribution import inject_env
-from hyperloom.orchestrator.actions.executors._subprocess_kill import (
+from hyperloom.rounds.subprocess_kill import (
     ORCHESTRATOR_CANCELLED_RETURNCODE,
     RoundWatch,
     run_with_session_kill,

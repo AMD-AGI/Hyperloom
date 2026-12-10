@@ -9,7 +9,7 @@ import logging as _logging
 from typing import TYPE_CHECKING, Any
 
 from ..collaborator import CoordinatorCollaborator
-from ..state.failure_evidence import UNMEASURED_OUTCOMES, failure_from_variant_outcome
+from hyperloom.rounds.failure_evidence import UNMEASURED_OUTCOMES, failure_from_variant_outcome
 from ..state.failure_packets import write_failure
 
 if TYPE_CHECKING:

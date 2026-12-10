@@ -581,13 +581,30 @@ def test_lanes_run_on_a_provider_that_declares_both():
     assert cli_lanes._require_lane_provider_capabilities("fullcli", 2) is None
 
 
-def test_a_provider_that_declares_both_is_warned_about_nothing(capsys):
+def test_a_provider_that_declares_every_guarantee_is_warned_about_nothing(capsys):
     """The advisory is about a missing guarantee, not a note on every run."""
-    _register_provider("fullcli", stop_hooks=True, session_env=True)
+    _register_provider("fullcli", stop_hooks=True, session_env=True, kill_by_name_denied=True)
 
     cli_lanes._require_lane_provider_capabilities("fullcli", 2)
 
     assert capsys.readouterr().out == ""
+
+
+def test_lanes_on_a_provider_that_cannot_refuse_a_kill_by_name_are_told_what_one_can_end(capsys):
+    """A lane's `pkill -f driver.py` matched the campaign's own command line and ended it.
+
+    The other advisory is about a lane wasting its session, which the canonical re-measurement survives. This one is
+    not survivable, so the operator is told which commands and what they reach, in words of its own.
+    """
+    _register_provider("killcli", stop_hooks=True, session_env=True)
+
+    assert cli_lanes._require_lane_provider_capabilities("killcli", 2) is None
+
+    warning = capsys.readouterr().out
+    assert "WARNING: agent provider 'killcli' does not declare kill_by_name_denied" in warning
+    assert "`pkill`" in warning
+    assert "can end the whole campaign" in warning
+    assert "stop_hooks" not in warning
 
 
 def test_the_builtin_hook_capable_provider_passes_the_lane_check():
@@ -601,9 +618,10 @@ def test_the_builtin_hook_capable_provider_passes_the_lane_check():
 
 
 def test_the_builtin_codex_provider_runs_concurrent_lanes(capsys):
-    """Codex applies the session environment; hooks stay off the lane path."""
+    """Codex applies the session environment and refuses a kill by name; the other hooks stay off the lane path."""
     assert cli_lanes._require_lane_provider_capabilities("codex", 2) is None
     warning = capsys.readouterr().out
     assert "codex" in warning
     assert "stop_hooks" in warning
     assert "WARNING" in warning
+    assert "kill_by_name_denied" not in warning

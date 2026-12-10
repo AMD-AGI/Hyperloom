@@ -169,7 +169,7 @@ def _require_custom_entrypoint(framework: str, gpu_type: str | None = None) -> N
     """Fail at launch when a custom framework has no entrypoint."""
     if str(framework or "").strip().lower() != "custom":
         return
-    from hyperloom.orchestrator.actions.executors.workload._framework_runtime import (
+    from hyperloom.rounds.workload.framework_runtime import (
         apply_scriptable_runtime_defaults,
     )
     from hyperloom.orchestrator.actions.executors.explore_prefilter.declared_levers import (

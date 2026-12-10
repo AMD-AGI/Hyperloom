@@ -44,14 +44,14 @@ IMPORT_ERROR_REASON = f"{failure_signature.IMPORT_ERROR}: ModuleNotFoundError: N
 def test_the_hosted_return_codes_are_distinct_negative_and_clear_of_the_local_sentinels() -> None:
     codes = sorted(returncodes.HOSTED_RETURNCODES)
     assert len(codes) == 5 and all(code < 0 for code in codes)
-    mod = importlib.import_module("hyperloom.orchestrator.actions.executors._subprocess_kill")
+    mod = importlib.import_module("hyperloom.rounds.subprocess_kill")
     local = {v for k, v in vars(mod).items() if k.endswith(("_RC", "_RETURNCODE")) and isinstance(v, int)}
     assert local, "no local sentinel found: the collection is stale"
     assert not local & set(codes)
 
 
 def test_the_literal_sentinels_in_failures_equal_their_definitions() -> None:
-    kill = importlib.import_module("hyperloom.orchestrator.actions.executors._subprocess_kill")
+    kill = importlib.import_module("hyperloom.rounds.subprocess_kill")
     from hyperloom.measure import failures
 
     assert failures._SESSION_TIME_EXHAUSTED_RC == kill.SESSION_TIME_EXHAUSTED_RETURNCODE
@@ -462,6 +462,16 @@ def test_a_command_line_the_suite_refused_before_boot_is_a_candidate_serve_flag_
 def test_a_command_line_refusal_without_a_detail_is_still_a_candidate_serve_flag(step) -> None:
     verdict = classify_test_failure(returncode=1, evidence=FailureEvidence(step_failure=StepFailure(step)))
     assert (verdict.failure_class, verdict.failure_reason) == (FailureClass.CANDIDATE, "serve_flag")
+
+
+def test_a_launch_the_suite_refused_for_breaking_a_pin_is_a_candidate_failure_quoting_the_pin() -> None:
+    detail = "--max-model-len 131072 is pinned; the candidate layer sets --max-model-len 4096"
+    verdict = classify_test_failure(
+        returncode=1,
+        evidence=FailureEvidence(step_failure=StepFailure(FailedStep.PINNED_ARG_CHANGED, detail)),
+    )
+    assert (verdict.failure_class, verdict.failure_reason) == (FailureClass.CANDIDATE, f"pinned_arg_changed: {detail}")
+    assert decides_test(verdict)
 
 
 def _unknown_framework(detail: str, framework_changed: bool, logs: tuple[str, ...] = ()) -> FailureClassification:

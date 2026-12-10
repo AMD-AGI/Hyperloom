@@ -14,7 +14,7 @@ from hyperloom.inference_optimizer.grid_server_args import (
     DEFAULT_SGLANG_WATCHDOG_TIMEOUT_SEC,
     inject_sglang_watchdog_timeout,
 )
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import (
+from hyperloom.rounds.workload.workload_envs import (
     materialize_config_with_envs,
     LaunchLayer,
 )

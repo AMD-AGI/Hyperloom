@@ -34,7 +34,7 @@ from hyperloom.measure.tests.bundle_factory import base_launch, lm_eval_at_its_p
 from hyperloom.measure.tests.gpu_free_host import IDLE_CARDS_PYTHON
 from hyperloom.orchestrator.state import base_launch as state_base_launch
 from hyperloom.orchestrator.state.base_launch import freeze_base
-from hyperloom.orchestrator.actions.executors import GoldenLookup
+from hyperloom.orchestrator.actions.executors.explore_prefilter.spec_decode_golden import GoldenLookup
 from hyperloom.contracts.recipe import ConfigDelta, Recipe, RecipeDelta, RecipeError
 from hyperloom_multibranch.contracts.gate import ResultUnverified
 from hyperloom_multibranch.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer

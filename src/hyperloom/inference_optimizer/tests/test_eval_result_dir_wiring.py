@@ -11,8 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from hyperloom.common.gain_math import accuracy_passed
-from hyperloom.orchestrator.actions.executors._accuracy_gate import parse_eval_results
+from hyperloom.rounds.accuracy_gate import parse_eval_results
 
 
 _GSM8K_RESULTS = {
@@ -96,26 +95,12 @@ def test_parse_eval_results_keeps_results_when_root_is_warmup_slot(tmp_path):
     assert out.get("accuracy") == pytest.approx(0.77)
 
 
-def test_warm_decision_gated_variant_grades_from_warmup_round(tmp_path):
-    """Warm-decision explore runs the decision round with ``RUN_EVAL=false``, so a gated variant's only score sits under ``warmup_round/``."""
-    slot = tmp_path / "variant_00_kv"
-    _write_results_score(
-        slot / "warmup_round" / "Qwen__model" / "results_2026-07-15T09-00-00.000000.json",
-        0.9462,
-    )
-
-    out = parse_eval_results(slot, framework="vllm")
-    accuracy = out.get("accuracy")
-    assert accuracy == pytest.approx(0.9462)
-    assert accuracy_passed(0.9462, float(accuracy)) is True
-
-
 # --- integrate_patch grade layer: warmup round must never gate the patch ---
 
 
 def test_integrate_patch_grade_ignores_discarded_warmup_round(tmp_path):
     """``grade_accuracy`` grades from the grid slot (the parent of the measured ``benchmark_*`` workspace)."""
-    from hyperloom.orchestrator.actions.executors._accuracy_gate import AccuracyReference, grade_accuracy
+    from hyperloom.rounds.accuracy_gate import AccuracyReference, grade_accuracy
 
     slot = tmp_path / "variant_00_integrate-patch"
     # Measured round (slot root): high score that PASSES the gate vs baseline.

@@ -35,6 +35,7 @@ __all__ = ["SpecialistDispatchCollaborator"]
 _ADMISSION_DROPS: tuple[tuple[str, str], ...] = (
     ("patches_ungrounded", "patch_targets_ungrounded"),
     ("proposals_env_ungrounded", "proposal_env_file_missing"),
+    ("proposals_naming_session_file", "proposal_names_session_file"),
 )
 
 #: Domains whose focus reads the target's ``config.json`` summary from ``model_info``.
@@ -218,8 +219,9 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
         plane = self.knowledge_plane
 
         from .domains import dispatch_domain, gap_backfilled_domain
-        from .profile import resolve_specialist_profile
+        from .profile import apply_session_policy, resolve_specialist_profile
 
+        apply_session_policy(params, no_source_changes=state.no_source_changes)
         # Bench-capable specialists run a real serving + benchmark loop, so
         # default needs_gpu to route them through the gpu_specialist_pool.
         if resolve_specialist_profile(params).reserves_benchmark_lane:
@@ -801,11 +803,14 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
                     "proposals_total": round_entry["proposals_total"],
                 },
             )
-        if bool((task.params or {}).get("enablement")) and isinstance(done_payload.get("needs_targeted_build"), dict):
+        enablement = bool((task.params or {}).get("enablement"))
+        if enablement and isinstance(done_payload.get("needs_targeted_build"), dict):
             await self._coord.enablement_build.maybe_enqueue_specialist_requested_build(
                 task_id=str(task.task_id or ""),
                 payload=done_payload,
             )
+        if enablement and done_payload.get("proposals_naming_session_file"):
+            self.shared_state.enablement.note_refused_session_file_proposal()
         await self._coord.phase_framework.integrate_specialist_deliverable(task=task, done_payload=done_payload)
 
     async def _harvest_specialist_findings(self, done_payload: dict[str, Any]) -> None:
