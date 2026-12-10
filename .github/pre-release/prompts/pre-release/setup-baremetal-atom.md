@@ -54,8 +54,7 @@ interactive questions; use the values already in `.env` and the environment:
   must say `FRAMEWORK=atom`. Otherwise report the failure.
 - **LLM provider / model / `USER_DATA_PATH`:** use the values already in `.env`;
   do not change them.
-- Do **not** change `FRAMEWORK`. Do **not** unset or rewrite
-  `KERNEL_OPT_BACKEND_ORDER` if `.env` already carries `forge`.
+- Do **not** change `FRAMEWORK`.
 
 ## Hard constraints (automated release gate)
 

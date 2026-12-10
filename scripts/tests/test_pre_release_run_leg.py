@@ -5,7 +5,8 @@
 
 The runner is driven end to end with stub ``claude`` and ``pip`` executables on
 PATH, so the setup/demo loop, the .env it hands the agent and the PASS/FAIL it
-derives from state.json are exercised without a GPU or an LLM.
+derives from a multi-branch session's MB-report.json are exercised without a GPU or an
+LLM.
 """
 
 from __future__ import annotations
@@ -15,12 +16,13 @@ import re
 import stat
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
 
-from hyperloom.inference_optimizer.breakdown.stop_reasons import SUCCESS_STOP_REASONS
 from hyperloom.common.preflight.preflight_env import _dotenv_not_private
+from hyperloom_multibranch.scheduling.stops import COMPLETED_REASONS
 
 ROOT = Path(__file__).resolve().parents[2]
 PRE_RELEASE = ROOT / ".github/pre-release"
@@ -34,12 +36,8 @@ LEGS = {
     "baremetal-vllm-12h": ("setup-baremetal-vllm.md", "demo-12h.md", "Qwen3-14B-FP8"),
     "docker-sglang-12h": ("setup-image-sglang.md", "demo-12h.md", "Qwen3-14B-FP8"),
     "docker-vllm-12h": ("setup-image-vllm.md", "demo-12h.md", "Qwen3-14B-FP8"),
-    "docker-sglang-forge-12h": ("setup-image-sglang.md", "demo-12h-forge.md", "Qwen3-14B-FP8"),
-    "docker-vllm-forge-12h": ("setup-image-vllm.md", "demo-12h-forge.md", "Qwen3-14B-FP8"),
-    "baremetal-atom-12h": ("setup-baremetal-atom.md", "demo-12h-atom.md", "Qwen3-14B-FP8"),
-    "docker-atom-12h": ("setup-image-atom.md", "demo-12h-atom.md", "Qwen3-14B-FP8"),
-    "baremetal-atom-forge-12h": ("setup-baremetal-atom.md", "demo-12h-atom-forge.md", "Qwen3-14B-FP8"),
-    "docker-atom-forge-12h": ("setup-image-atom.md", "demo-12h-atom-forge.md", "Qwen3-14B-FP8"),
+    "baremetal-atom-12h": ("setup-baremetal-atom.md", "demo-12h.md", "Qwen3-14B-FP8"),
+    "docker-atom-12h": ("setup-image-atom.md", "demo-12h.md", "Qwen3-14B-FP8"),
     "baremetal-sglang-3h": ("setup-baremetal-sglang.md", "demo-3h.md", "Qwen3-8B"),
     "baremetal-vllm-3h": ("setup-baremetal-vllm.md", "demo-3h.md", "Qwen3-8B"),
     "docker-sglang-3h": ("setup-image-sglang.md", "demo-3h.md", "Qwen3-8B"),
@@ -49,11 +47,11 @@ LEGS = {
 }
 
 # Stub claude: turn 1 (--session-id) prints the setup completion line for the
-# backend in .env; a resumed turn fed a demo prompt writes the session (manifest.json
-# naming the inherited CLAW_SESSION_ID, and the state.json that STUB_STOP_REASON
-# names). STUB_SETUP=never keeps setup from completing. STUB_OWN=none skips this
-# run's session; STUB_FOREIGN=<stop_reason> also writes, later and with a future
-# mtime, another run's session under the same root, as a shared root would hold.
+# backend in .env; a resumed turn fed a demo prompt writes a multi-branch session
+# (an MB-report.json ending for STUB_STOP_REASON) and the launch-info.json naming it;
+# the knobs in session() shape that report. STUB_SETUP=never keeps setup from
+# completing. STUB_OWN=none skips this run's session; STUB_FOREIGN=<stop_reason> also
+# writes, later and with a future mtime, another run's session under the same root.
 # Every turn appends its background-task switch, CLAW_SESSION_ID and Experience KB
 # home to turns.log.
 STUB_CLAUDE = r"""#!/usr/bin/env bash
@@ -64,22 +62,33 @@ echo "bg_disabled=${CLAUDE_CODE_DISABLE_BACKGROUND_TASKS:-unset} claw=${CLAW_SES
 echo "${HYPERLOOM_CODE_REVISION:-unset}" >> revisions.log
 echo "$(command -v python3)" >> pythons.log
 backend="$(sed -n 's/^FRAMEWORK=//p' .env)"
-session() {  # session <dir> <claw id> <stop_reason>
-  mkdir -p "$1/reports"
-  printf '{"claw_session_id": "%s"}' "$2" > "$1/manifest.json"
-  printf '{"stop_reason": "%s", "close_sequence_done": true}' "$3" > "$1/state.json"
-  echo '{}' > "$1/reports/final.json"
+# session <dir> <stop_reason>. STUB_REPORT=none: no report. STUB_CHOSEN=none,
+# STUB_FINAL=none: FINAL chose nothing, did not run. STUB_ERROR, STUB_CLEAN: the
+# report's error and stop.clean. The launch-info pid is STUB_PID, else an exited one.
+session() {
+  mkdir -p "$1/MB-reports"
+  [ "${STUB_REPORT:-}" = none ] && return 0
+  local final='{"chosen": {"commit": "0123abc"}}'
+  [ "${STUB_CHOSEN:-}" = none ] && final='{"chosen": null}'
+  [ "${STUB_FINAL:-}" = none ] && final=null
+  printf '{"stop_reason": "%s", "error": "%s", "final": %s, "stop": {"clean": %s}}' \
+    "$2" "${STUB_ERROR:-}" "$final" "${STUB_CLEAN:-true}" > "$1/MB-reports/MB-report.json"
 }
 case "$(printf '%s\n' "$prompt" | head -n1)" in
   "# "*demo*|"Your previous turn ended without"*)
-    d="$USER_DATA_PATH/qwen/20260101T000000Z-own"
-    [ "${STUB_OWN:-}" = none ] || session "$d" "${CLAW_SESSION_ID:-}" "$STUB_STOP_REASON"
+    d="$USER_DATA_PATH/qwen/MB-20260101T000000Z-0000000a"
+    if [ "${STUB_OWN:-}" != none ]; then
+      session "$d" "$STUB_STOP_REASON"
+      pid="${STUB_PID:-}"
+      [ -n "$pid" ] || { sh -c 'exit 0' & pid=$!; wait "$pid"; }
+      printf '{"pid": %s, "session_dir": "%s"}' "$pid" "$d" > "$REPO_ROOT/launch-info.json"
+    fi
     if [ -n "${STUB_FOREIGN:-}" ]; then
-      f="$USER_DATA_PATH/qwen/20260101T000001Z-other"
-      session "$f" other-claw-session "$STUB_FOREIGN"
+      f="$USER_DATA_PATH/qwen/MB-20260101T000001Z-0000000b"
+      session "$f" "$STUB_FOREIGN"
       find "$f" -exec touch -d '+1 hour' {} +
     fi
-    echo "launched; state.json at $d" ;;
+    echo "launched; session at $d" ;;
   *)
     [ "${STUB_SETUP:-}" = never ] && { echo "still installing"; exit 0; }
     if [ -n "${STUB_VENV:-}" ]; then
@@ -123,7 +132,7 @@ def leg_env(tmp_path: Path) -> dict[str, str]:
         "ANTHROPIC_API_KEY": FAKE_KEY,
         "ANTHROPIC_BASE_URL": "https://llm.example.test",
         "CLAUDE_MODEL": "test-model",
-        "STUB_STOP_REASON": "cycle_end_done",
+        "STUB_STOP_REASON": "time_exhausted",
         "LEG_TURN_GAP_S": "0",
         "LEG_WAIT_INTERVAL_S": "1",
     }
@@ -147,7 +156,12 @@ def test_every_matrix_leg_resolves_to_shipped_prompts(leg: str) -> None:
 
 @pytest.mark.parametrize(
     "leg",
-    ["docker-vllm-forge-3h", "baremetal-atom-forge-3h", "docker-sglang-4h", "kube-vllm-3h", "docker-vllm-3h;id"],
+    [
+        "docker-sglang-forge-12h",
+        "docker-sglang-4h",
+        "kube-vllm-3h",
+        "docker-vllm-3h;id",
+    ],
 )
 def test_legs_outside_the_matrix_are_rejected(leg: str) -> None:
     result = _run(["--resolve", leg], {"PATH": os.environ["PATH"]})
@@ -171,10 +185,10 @@ def test_a_model_dir_without_config_json_is_refused(leg_env: dict[str, str], tmp
     assert "config.json" in result.stderr
 
 
-def test_clean_stop_reason_passes_and_the_key_does_not_outlive_the_leg(leg_env: dict[str, str]) -> None:
+def test_a_completed_session_passes_and_the_key_does_not_outlive_the_leg(leg_env: dict[str, str]) -> None:
     result = _run(["docker-vllm-3h"], leg_env)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "PASS: stop_reason=cycle_end_done" in result.stdout
+    assert "PASS: stop_reason=time_exhausted" in result.stdout
     workspace = Path(leg_env["LEG_WORK_DIR"]) / "attempt-1/docker-vllm-3h"
     dotenv = workspace / ".env"
     assert stat.S_IMODE(dotenv.stat().st_mode) == 0o600
@@ -183,7 +197,6 @@ def test_clean_stop_reason_passes_and_the_key_does_not_outlive_the_leg(leg_env: 
     assert "HYPERLOOM_RUN_MODE=baremetal" in lines
     assert f"MODEL_PATH={leg_env['LEG_MODELS_DIR']}/Qwen3-8B" in lines
     assert f"USER_DATA_PATH={leg_env['USER_DATA_PATH']}" in lines
-    assert not any(line.startswith("KERNEL_OPT_BACKEND_ORDER=") for line in lines)
     for text in (dotenv.read_text(encoding="utf-8"), result.stdout, result.stderr):
         assert FAKE_KEY not in text
 
@@ -208,36 +221,56 @@ def test_a_group_writable_work_root_still_gives_setup_a_private_dotenv(leg_env: 
     assert _dotenv_not_private(workspace / ".env") is None
 
 
-def test_forge_leg_selects_the_forge_kernel_backend(leg_env: dict[str, str]) -> None:
-    result = _run(["docker-sglang-forge-12h"], leg_env)
-    assert result.returncode == 0, result.stdout + result.stderr
-    dotenv = Path(leg_env["LEG_WORK_DIR"]) / "attempt-1/docker-sglang-forge-12h/.env"
-    lines = dotenv.read_text(encoding="utf-8").splitlines()
-    assert "KERNEL_OPT_BACKEND_ORDER=forge" in lines
-    assert f"MODEL_PATH={leg_env['LEG_MODELS_DIR']}/Qwen3-14B-FP8" in lines
-
-
-def test_atom_12h_leg_without_forge_leaves_the_kernel_backend_to_geak(leg_env: dict[str, str]) -> None:
-    result = _run(["docker-atom-12h"], leg_env)
-    assert result.returncode == 0, result.stdout + result.stderr
-    dotenv = Path(leg_env["LEG_WORK_DIR"]) / "attempt-1/docker-atom-12h/.env"
-    lines = dotenv.read_text(encoding="utf-8").splitlines()
-    assert not any(line.startswith("KERNEL_OPT_BACKEND_ORDER=") for line in lines)
-    assert "FRAMEWORK=atom" in lines
-    assert f"MODEL_PATH={leg_env['LEG_MODELS_DIR']}/Qwen3-14B-FP8" in lines
-
-
-@pytest.mark.parametrize("stop_reason", ["baseline_failed", "signal", "enablement_failed"])
-def test_unclean_stop_reason_fails_the_leg(leg_env: dict[str, str], stop_reason: str) -> None:
-    result = _run(["baremetal-atom-3h"], {**leg_env, "STUB_STOP_REASON": stop_reason})
+def test_a_session_that_did_not_run_its_course_fails_the_leg(leg_env: dict[str, str]) -> None:
+    result = _run(["baremetal-atom-3h"], {**leg_env, "STUB_STOP_REASON": "signal"})
     assert result.returncode == 1
-    assert f"FAIL: stop_reason={stop_reason}" in result.stdout
+    assert "FAIL: stop_reason=signal: the session did not run its course" in result.stdout
 
 
-def test_closed_run_without_a_stop_reason_is_not_a_pass(leg_env: dict[str, str]) -> None:
-    result = _run(["docker-vllm-3h"], {**leg_env, "STUB_STOP_REASON": "", "LEG_DEADLINE_S": "2"})
+@pytest.mark.parametrize(
+    ("stub", "why"),
+    [
+        ({"STUB_CHOSEN": "none"}, "FINAL chose no commit"),
+        ({"STUB_FINAL": "none"}, "FINAL did not run"),
+        ({"STUB_ERROR": "boom"}, "error=boom"),
+        ({"STUB_CLEAN": "false"}, "stop.clean is false"),
+    ],
+)
+def test_a_completed_stop_reason_is_not_enough_to_pass(leg_env: dict[str, str], stub: dict[str, str], why: str) -> None:
+    result = _run(["docker-vllm-3h"], {**leg_env, **stub})
     assert result.returncode == 1
-    assert "no terminal stop_reason within 2s" in result.stdout
+    assert f"FAIL: stop_reason=time_exhausted: {why}" in result.stdout
+
+
+def test_a_session_killed_before_close_fails_without_waiting_out_the_deadline(leg_env: dict[str, str]) -> None:
+    result = _run(["docker-vllm-3h"], {**leg_env, "STUB_REPORT": "none", "LEG_DEADLINE_S": "600"})
+    assert result.returncode == 1
+    assert "left no MB-report.json: killed before CLOSE" in result.stdout, result.stdout
+
+
+def test_a_zombie_session_process_counts_as_killed(leg_env: dict[str, str]) -> None:
+    # A container's PID 1 may never reap the detached session: its exited process keeps
+    # a /proc entry, and the leg must not wait out the deadline on it.
+    zombie = subprocess.Popen(["true"])
+    try:
+        stat_file = Path(f"/proc/{zombie.pid}/stat")
+        for _ in range(500):
+            if stat_file.read_text(encoding="utf-8").rsplit(")", 1)[1].split()[0] == "Z":
+                break
+            time.sleep(0.01)
+        env = {**leg_env, "STUB_REPORT": "none", "STUB_PID": str(zombie.pid), "LEG_DEADLINE_S": "5"}
+        result = _run(["docker-vllm-3h"], env)
+    finally:
+        zombie.wait()
+    assert result.returncode == 1
+    assert "killed before CLOSE" in result.stdout, result.stdout
+
+
+def test_a_running_session_without_a_report_is_waited_for(leg_env: dict[str, str]) -> None:
+    env = {**leg_env, "STUB_REPORT": "none", "STUB_PID": str(os.getpid()), "LEG_DEADLINE_S": "2"}
+    result = _run(["docker-vllm-3h"], env)
+    assert result.returncode == 1
+    assert "no MB-report.json within 2s" in result.stdout, result.stdout
 
 
 def test_relative_workspace_is_refused(leg_env: dict[str, str]) -> None:
@@ -256,7 +289,7 @@ def test_setup_that_never_completes_fails_after_its_turn_budget(leg_env: dict[st
 
 
 def test_every_claude_turn_runs_without_background_tasks(leg_env: dict[str, str]) -> None:
-    # A turn's background shell ends with the turn: optimize must not be started there.
+    # A turn's background shell ends with the turn: the session must not be started there.
     env = {**leg_env, "CLAW_SESSION_ID": "claw-own", "STUB_SETUP": "never", "LEG_SETUP_MAX_TURNS": "2"}
     _run(["docker-vllm-3h"], env)
     turns = (Path(leg_env["LEG_WORK_DIR"]) / "attempt-1/docker-vllm-3h/turns.log").read_text(encoding="utf-8")
@@ -285,7 +318,7 @@ def test_legs_sharing_a_session_root_keep_separate_experience_kb_homes(leg_env: 
 
 
 @pytest.mark.parametrize(
-    ("own", "foreign", "verdict"), [("signal", "cycle_end_done", 1), ("cycle_end_done", "signal", 0)]
+    ("own", "foreign", "verdict"), [("signal", "time_exhausted", 1), ("time_exhausted", "signal", 0)]
 )
 def test_a_shared_session_root_judges_only_this_runs_session(
     leg_env: dict[str, str], own: str, foreign: str, verdict: int
@@ -295,29 +328,29 @@ def test_a_shared_session_root_judges_only_this_runs_session(
     result = _run(["docker-vllm-3h"], env)
     assert result.returncode == verdict, result.stdout + result.stderr
     assert f"stop_reason={own}" in result.stdout
-    assert "20260101T000000Z-own" in result.stdout
+    assert "MB-20260101T000000Z-0000000a" in result.stdout
     run_log = Path(leg_env["LEG_WORK_DIR"]) / "attempt-1/docker-vllm-3h/run-leg.log"
     assert f"stop_reason={own}" in run_log.read_text(encoding="utf-8")
 
 
 def test_another_runs_progress_does_not_hold_off_the_relaunch(leg_env: dict[str, str]) -> None:
-    # Only a foreign session is being written: this leg has no optimizer, so it is
+    # Only a foreign session is being written: this leg has no session, so it is
     # re-driven and then failed, instead of waiting out the whole deadline.
     env = {
         **leg_env,
         "CLAW_SESSION_ID": "claw-own",
         "STUB_OWN": "none",
-        "STUB_FOREIGN": "cycle_end_done",
+        "STUB_FOREIGN": "time_exhausted",
         "LEG_STALL_GRACE_S": "1",
         "LEG_DEMO_REDRIVES": "1",
         "LEG_DEADLINE_S": "20",
     }
     result = _run(["docker-vllm-3h"], env)
     assert result.returncode == 1
-    assert "no state.json after 1 demo re-drive(s)" in result.stdout, result.stdout
+    assert "no launch-info.json after 1 demo re-drive(s)" in result.stdout, result.stdout
 
 
-def test_the_optimizer_is_told_the_checkouts_revision(leg_env: dict[str, str]) -> None:
+def test_the_session_is_told_the_checkouts_revision(leg_env: dict[str, str]) -> None:
     # The wheel installed into the workspace is not a checkout, so without this the
     # session's manifest carries no code revision.
     head = subprocess.run(
@@ -365,13 +398,14 @@ def test_path_prefix_puts_the_images_interpreter_first_for_every_turn(leg_env: d
     assert f"{image_bin}/python3" not in pythons
 
 
-def test_runner_success_set_matches_the_optimizer() -> None:
-    line = next(x for x in RUN_LEG.read_text(encoding="utf-8").splitlines() if x.startswith("CLEAN_STOP_REASONS="))
-    assert set(line.split("=", 1)[1].strip('"').split()) == set(SUCCESS_STOP_REASONS)
+def test_runner_completed_set_matches_the_session() -> None:
+    line = next(x for x in RUN_LEG.read_text(encoding="utf-8").splitlines() if x.startswith("COMPLETED_REASONS="))
+    assert set(line.split("=", 1)[1].strip('"').split()) == {reason.value for reason in COMPLETED_REASONS}
 
 
 # The leg definition is public and site-neutral: every host, address and path
-# comes from the caller's env. nodejs.org is the one public download it names.
+# comes from the caller's env. nodejs.org is the one public download it names, and
+# /proc the one system path it reads.
 _HOSTNAME = re.compile(r"\b(?:[a-z0-9-]+\.)+(?:com|net|org|io|ai|dev|cloud|internal|local)\b", re.IGNORECASE)
 _IPV4 = re.compile(r"\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b")
 _ABSOLUTE_PATH = re.compile(r"(?:^|[\s\"'=(`:-])(/[A-Za-z_][\w.-]*/)", re.MULTILINE)
@@ -379,8 +413,7 @@ _LEG_DEFINITION = [
     RUN_LEG,
     *sorted(PROMPTS.glob("setup-image-*.md")),
     PROMPTS / "setup-baremetal-atom.md",
-    PROMPTS / "demo-12h-atom.md",
-    PROMPTS / "demo-12h-atom-forge.md",
+    *sorted(PROMPTS.glob("demo-*.md")),
 ]
 
 
@@ -389,4 +422,4 @@ def test_leg_definition_names_no_site_host_address_or_path(path: Path) -> None:
     text = path.read_text(encoding="utf-8")
     assert set(_HOSTNAME.findall(text)) <= {"nodejs.org"}
     assert _IPV4.findall(text) == []
-    assert _ABSOLUTE_PATH.findall(text) == []
+    assert set(_ABSOLUTE_PATH.findall(text)) <= {"/proc/"}
