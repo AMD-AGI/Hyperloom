@@ -379,14 +379,14 @@ def test_resolve_trees_skips_absent_roots_and_groups_by_root(tmp_path: Path) -> 
     assert resolved[0].root == str(package)
 
 
-def test_trees_round_trip_through_the_session_artifact(tmp_path: Path) -> None:
+def test_trees_round_trip_through_the_records_artifact(tmp_path: Path) -> None:
     package = tmp_path / "sglang"
     package.mkdir()
     pinned = trees.resolve_trees([str(package)])
 
-    written = trees.write_trees(pinned, session_dir=tmp_path)
+    written = trees.write_trees(pinned, tmp_path)
 
-    assert written == tmp_path / "reports" / "bringup" / "trees.json"
+    assert written == tmp_path / "trees.json"
     assert trees.read_trees(tmp_path) == pinned
 
 

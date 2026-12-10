@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 from hyperloom_common.env import is_truthy
 from hyperloom.bringup.log_reader import read_bringup_log
+from hyperloom.inference_optimizer.session.session_paths import bringup_dir
 from hyperloom.common.model_paths import resolve_session_model_path
 from hyperloom.common.env_safety import redact_secret_values
 from hyperloom.inference_optimizer.breakdown.recorder.baseline_event import BaselineInvocation
@@ -351,7 +352,7 @@ class _BenchmarkLaunchMixin:
 
         round_.capture_meta["boot_observation_path"] = write_boot_observation(
             argv_invalid_observation(detail, session_dir=self.session_dir),
-            session_dir=self.session_dir,
+            records=bringup_dir(self.session_dir),
             output_dir=round_.output_dir,
             attempt=attempt_index,
         )
@@ -374,10 +375,11 @@ class _BenchmarkLaunchMixin:
             wrapper_stderr=wrapper_stderr,
             wrapper_stdout=wrapper_stdout,
             session_dir=self.session_dir,
+            records=bringup_dir(self.session_dir),
         )
         round_.capture_meta["boot_observation_path"] = write_boot_observation(
             verdict.observation,
-            session_dir=self.session_dir,
+            records=bringup_dir(self.session_dir),
             output_dir=round_.output_dir,
             attempt=attempt_index,
         )

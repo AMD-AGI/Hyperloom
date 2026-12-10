@@ -15,9 +15,6 @@ from typing import Any
 
 from hyperloom_common.git_safety import repo_root, safe_directory_args
 from hyperloom_common.io import SHARED, JsonFormat, atomic_write_json
-from hyperloom.inference_optimizer.session import paths as session_paths
-from hyperloom.inference_optimizer.session import session_paths as session_layout
-from hyperloom.inference_optimizer.session.session_paths import BRINGUP_SEGMENT
 from hyperloom.inference_optimizer.framework_paths import resolve_kernel_search_roots
 
 #: Seconds allowed for the commit probe run against a candidate tree.
@@ -161,42 +158,29 @@ def tree_roots(trees: Sequence[TreeIdentity]) -> tuple[str, ...]:
     return tuple(sorted(out, key=len, reverse=True))
 
 
-def trees_path(session_dir: Path | None = None) -> Path:
-    """Return ``<session_dir>/reports/bringup/trees.json``.
-
-    Args:
-        session_dir: Session root; defaults to the current session.
-    """
-    sd = session_dir if session_dir is not None else session_paths.session_dir()
-    return session_layout.reports_dir(sd) / BRINGUP_SEGMENT / "trees.json"
+def trees_path(records: Path) -> Path:
+    """Return ``<records>/trees.json``, in the directory a session keeps its bring-up records in."""
+    return records / "trees.json"
 
 
-def write_trees(trees: Sequence[TreeIdentity], *, session_dir: Path | None = None) -> Path:
-    """Write the pinned trees to their session artifact, returning its path.
-
-    Args:
-        trees: Pinned trees to record.
-        session_dir: Session root; defaults to the current session.
-    """
-    target = trees_path(session_dir)
+def write_trees(trees: Sequence[TreeIdentity], records: Path) -> Path:
+    """Write the pinned trees to ``records``, returning the artifact's path."""
+    target = trees_path(records)
     atomic_write_json(
         target, {"trees": [t.to_dict() for t in trees]}, fmt=JsonFormat(trailing_newline=True), options=SHARED
     )
     return target
 
 
-def read_trees(session_dir: Path | None = None) -> tuple[TreeIdentity, ...]:
-    """Read the pinned trees back, empty when no session pinned any.
-
-    Args:
-        session_dir: Session root; defaults to the current session.
+def read_trees(records: Path) -> tuple[TreeIdentity, ...]:
+    """Read the trees pinned in ``records`` back, empty when the session pinned none.
 
     Raises:
         ValueError: When the artifact exists and does not decode; reading it as
             no trees would re-key every digest taken against it.
         KeyError: When it decodes without the fields :func:`write_trees` writes.
     """
-    target = trees_path(session_dir)
+    target = trees_path(records)
     try:
         raw = json.loads(target.read_text(encoding="utf-8"))
     except FileNotFoundError:

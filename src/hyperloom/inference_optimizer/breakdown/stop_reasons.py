@@ -5,11 +5,10 @@
 
 from __future__ import annotations
 
+from hyperloom.common.bringup import ENV_FAULT
+
 #: The argv the installed CLI parser refuses (a bring-up bad-args terminal).
 ARGV_INVALID = "server_argv_invalid"
-
-#: The host cannot run the combo (a bring-up environment-fault terminal).
-ENV_FAULT = "environment_fault"
 
 #: The benchmark harness refused to launch a baseline because the host has fewer
 #: idle GPUs than the round needs: another workload holds them, or they are not

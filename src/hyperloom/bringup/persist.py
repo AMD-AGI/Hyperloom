@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Write one bring-up attempt's observation to the session, and read it back."""
+"""Write one bring-up attempt's observation to its session's bring-up records, and read it back."""
 
 from __future__ import annotations
 
@@ -11,7 +11,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from hyperloom.common.bringup import BootObservation
-from hyperloom.inference_optimizer.session.session_paths import BRINGUP_SEGMENT, reports_dir
 from hyperloom.bringup.ladder import observation_summary
 from hyperloom.bringup.trees import path_slug
 
@@ -40,16 +39,16 @@ class LoadedObservation:
     degraded: str = ""
 
 
-def _observation_path(session_dir: Path, output_dir: Path, attempt: int) -> Path:
-    """Return ``<session_dir>/reports/bringup/<slot>-<digest>-<attempt>.json``."""
+def _observation_path(records: Path, output_dir: Path, attempt: int) -> Path:
+    """Return ``<records>/<slot>-<digest>-<attempt>.json``."""
     slug = path_slug(str(output_dir), fallback="round")
-    return reports_dir(session_dir) / BRINGUP_SEGMENT / f"{slug}-{attempt:03d}.json"
+    return records / f"{slug}-{attempt:03d}.json"
 
 
 def write_boot_observation(
     observation: BootObservation,
     *,
-    session_dir: Path,
+    records: Path,
     output_dir: Path,
     attempt: int,
 ) -> str:
@@ -57,7 +56,7 @@ def write_boot_observation(
 
     Args:
         observation: The ``BootObservation`` to record.
-        session_dir: The session root directory.
+        records: The directory the session keeps its bring-up records in.
         output_dir: The per-round workspace slot the attempt ran in.
         attempt: The attempt's index within that slot.
 
@@ -70,7 +69,7 @@ def write_boot_observation(
     from hyperloom.common.session_files import shared_options
     from hyperloom_common.io import JsonFormat, atomic_write_json
 
-    target = _observation_path(session_dir, output_dir, attempt)
+    target = _observation_path(records, output_dir, attempt)
     summary = observation_summary(observation)
     atomic_write_json(target, summary, fmt=JsonFormat(trailing_newline=True), options=shared_options(summary))
     return str(target)

@@ -30,7 +30,7 @@ def _persist(tmp_path):
     slot = tmp_path / "round"
     slot.mkdir(parents=True)
     verdict = observe_bringup(server_log=_IMPORT_FAILURE, session_dir=session)
-    path = write_boot_observation(verdict.observation, session_dir=session, output_dir=slot, attempt=0)
+    path = write_boot_observation(verdict.observation, records=session / "bringup", output_dir=slot, attempt=0)
     return verdict, path
 
 

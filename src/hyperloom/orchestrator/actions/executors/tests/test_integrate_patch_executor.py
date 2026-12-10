@@ -1004,11 +1004,12 @@ async def test_executor_accepts_explicit_server_args_and_envs(tmp_path: Path, mo
 def _persist_observation(session_dir: Path, slot: str, log_text: str) -> str:
     """Observe ``log_text`` as a server log and persist it the way a round does."""
     from hyperloom.bringup import observe_bringup, write_boot_observation
+    from hyperloom.inference_optimizer.session.session_paths import bringup_dir
 
     out = session_dir / slot
     out.mkdir(parents=True, exist_ok=True)
     verdict = observe_bringup(server_log=log_text, session_dir=session_dir)
-    return write_boot_observation(verdict.observation, session_dir=session_dir, output_dir=out, attempt=0)
+    return write_boot_observation(verdict.observation, records=bringup_dir(session_dir), output_dir=out, attempt=0)
 
 
 async def _run_enablement_integrate(
