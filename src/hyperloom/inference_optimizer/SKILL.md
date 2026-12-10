@@ -1648,4 +1648,4 @@ Report concise status:
 - any new `experience_kb_injections` entry: each injected Experience's summary and its section of `prompt_block`
 - whether the process is still running or stopped and why
 - unless the sweep is off (`--no-enable-conc-sweep`), the sweep's `status`, points and best speedup from `reports/conc_sweep_summary.json`;
-  the sweep runs after CLOSE (`hyperloom conc-sweep SESSION_DIR` reruns the points not yet measured)
+  the sweep runs after CLOSE and no command reruns it (`hyperloom conc-sweep` sweeps a multi-branch session)
