@@ -12,7 +12,7 @@ from __future__ import annotations
 import pytest
 
 from hyperloom.frameworks import framework_registry
-from hyperloom.inference_optimizer.agentx.preflight import (
+from hyperloom.rounds.workload.agentx_preflight import (
     AgentXPreflightError,
     _check_mlperf_framework,
 )

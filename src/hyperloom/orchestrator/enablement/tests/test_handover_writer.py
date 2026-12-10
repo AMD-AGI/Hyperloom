@@ -13,7 +13,7 @@ import pytest
 
 from hyperloom.contracts.recipe import Recipe
 from hyperloom.inference_optimizer.cli.base_launch import SessionLaunch, resolve_server_base
-from hyperloom.inference_optimizer.runtime_environment import apply_runtime_override
+from hyperloom.rounds.runtime_environment import apply_runtime_override
 from hyperloom.orchestrator.enablement.artifacts import archived_patch
 from hyperloom.orchestrator.enablement.handover.writer import (
     BASE_LAUNCH_FILE,

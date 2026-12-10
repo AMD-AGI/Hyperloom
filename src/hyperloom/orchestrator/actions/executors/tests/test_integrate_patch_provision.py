@@ -14,7 +14,7 @@ import yaml
 
 from hyperloom.orchestrator.actions.executors import integrate_patch as ip
 from hyperloom.rounds.grid.grid_runner import GridVariant, build_variant_yaml, GridRecipe
-from hyperloom.inference_optimizer.runtime_environment import apply_runtime_override
+from hyperloom.rounds.runtime_environment import apply_runtime_override
 from hyperloom.orchestrator.enablement.runtime.stack_actions import (
     EnablementStackAction,
     FrameworkRuntime,

@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.inference_optimizer.agentx.report import replayed_trace
+from hyperloom.rounds.workload.agentx_report import replayed_trace
 
 _FULL = "semianalysis_cc_traces_weka_062126"
 _SHAPE = {

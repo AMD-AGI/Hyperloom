@@ -188,7 +188,7 @@ def probe_environment_closure(
 def _keep_probe_env(override: Mapping[str, Any] | None) -> dict[str, str]:
     """Return the inherited environment as a measured server gets it
     (:func:`~hyperloom_common.child_env.without_credentials`), with the graded override applied."""
-    from hyperloom.inference_optimizer.runtime_environment import apply_runtime_override
+    from hyperloom.rounds.runtime_environment import apply_runtime_override
 
     env = without_credentials(os.environ)
     if override:

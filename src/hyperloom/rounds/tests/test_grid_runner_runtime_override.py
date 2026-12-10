@@ -11,7 +11,7 @@ from pathlib import Path
 
 
 from hyperloom.rounds.grid.grid_runner import GridVariant, build_variant_yaml, GridRecipe
-from hyperloom.inference_optimizer.runtime_environment import apply_runtime_override
+from hyperloom.rounds.runtime_environment import apply_runtime_override
 
 
 def _base_yaml(tmp_path: Path, framework: str = "vllm") -> Path:

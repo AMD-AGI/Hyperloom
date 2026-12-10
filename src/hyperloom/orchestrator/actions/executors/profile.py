@@ -646,7 +646,7 @@ class ProfileExecutor(BenchmarkRunExecutor):
         or ``""`` when the probe is not armed.
         """
         from .framework_change import _framework_rewrite_evidence as _evidence
-        from hyperloom.inference_optimizer.runtime_environment import prepend_launch_path
+        from hyperloom.rounds.runtime_environment import prepend_launch_path
 
         asset_dir = _evidence.probe_asset_dir()
         if not asset_dir.is_dir():
