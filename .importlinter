@@ -332,17 +332,17 @@ forbidden_modules =
 ignore_imports =
     hyperloom.**.tests.** -> **
     hyperloom_multibranch.**.tests.** -> **
-    hyperloom.measure.accuracy -> hyperloom.orchestrator.actions.executors
-    hyperloom.measure.checkpoint -> hyperloom.orchestrator.actions.executors
-    hyperloom.measure.fake_gain -> hyperloom.orchestrator.actions.executors
-    hyperloom.measure.farm -> hyperloom.orchestrator.actions.executors.agentx_point
-    hyperloom.measure.local -> hyperloom.orchestrator.actions.executors
+    hyperloom.measure.fake_gain -> hyperloom.orchestrator.actions.executors.explore_prefilter.spec_decode_golden
     hyperloom.measure.local -> hyperloom.orchestrator.state.base_launch
-    hyperloom.measure.local_outcome -> hyperloom.orchestrator.actions.executors
-    hyperloom.measure.points -> hyperloom.orchestrator.actions.executors
-    hyperloom.measure.points -> hyperloom.orchestrator.actions.executors.agentx_point
     hyperloom.measure.points -> hyperloom.orchestrator.state.base_launch
     hyperloom.measure.runner.native.session_options -> hyperloom.orchestrator.state.base_launch
+    hyperloom.rounds.agentx_point -> hyperloom.orchestrator.state.base_launch
+    hyperloom.rounds.benchmark_config -> hyperloom.orchestrator.state.base_launch
+    hyperloom.rounds.grid.grid_inputs -> hyperloom.orchestrator.phases.machine_state
+    hyperloom.rounds.suite.rounds -> hyperloom.orchestrator.state.base_launch
+    hyperloom.rounds.workload.benchmark_runtime -> hyperloom.orchestrator.state.base_launch
+    hyperloom.rounds.workload.workload_envs -> hyperloom.orchestrator.state.base_launch
+    hyperloom.rounds.workload.workload_envs -> hyperloom.orchestrator.state.shared_state
     hyperloom_multibranch.blackboard.knowledge.recipe_kb -> hyperloom.orchestrator.knowledge.remote_recipe.models
     hyperloom_multibranch.blackboard.knowledge.recipe_writeback -> hyperloom.orchestrator.knowledge.remote_recipe
     hyperloom_multibranch.blackboard.knowledge.recipe_writeback -> hyperloom.orchestrator.knowledge.remote_recipe.client
@@ -354,7 +354,7 @@ ignore_imports =
     hyperloom_multibranch.enablement.bench -> hyperloom.orchestrator.specialists.agent_runner
     hyperloom_multibranch.enablement.bench -> hyperloom.orchestrator.state.base_launch
     hyperloom_multibranch.scheduling.local_peers -> hyperloom.inference_optimizer.cli.benchmark_config
-    hyperloom_multibranch.scheduling.local_peers -> hyperloom.orchestrator.actions.executors
+    hyperloom_multibranch.scheduling.local_peers -> hyperloom.orchestrator.actions.executors.explore_prefilter.spec_decode_golden
     hyperloom_multibranch.scheduling.local_peers -> hyperloom.orchestrator.specialists.agent_runner
     hyperloom_multibranch.scheduling.local_peers -> hyperloom.orchestrator.specialists.model_dirs
     hyperloom_multibranch.scheduling.local_peers -> hyperloom.orchestrator.state.base_launch
@@ -362,18 +362,11 @@ ignore_imports =
     hyperloom_multibranch.scheduling.session_base -> hyperloom.orchestrator.state.base_launch
     hyperloom_multibranch.scheduling.session_environment -> hyperloom.orchestrator.knowledge.remote_recipe.client
     hyperloom_multibranch.specialist.agent_session -> hyperloom.orchestrator.specialists.agent_runner
-    hyperloom_multibranch.specialist.agent_sessions -> hyperloom.orchestrator.actions.executors
     hyperloom_multibranch.specialist.backends.codex -> hyperloom.orchestrator.specialists.agent_runner
     hyperloom_multibranch.specialist.component_agent -> hyperloom.orchestrator.state.base_launch
-    hyperloom_multibranch.specialist.gate_client -> hyperloom.orchestrator.actions.executors
-    hyperloom_multibranch.specialist.prompts -> hyperloom.orchestrator.actions.executors
     hyperloom_multibranch.specialist.prompts -> hyperloom.orchestrator.prompts.specialist_prompt_builder
-    hyperloom_multibranch.toolbox.hosted_executor -> hyperloom.orchestrator.actions.executors
     hyperloom_multibranch.toolbox.hosted_executor -> hyperloom.orchestrator.state.base_launch
-    hyperloom_multibranch.toolbox.local_hosted -> hyperloom.orchestrator.actions.executors
     hyperloom_multibranch.toolbox.resume_guard -> hyperloom.orchestrator.state.base_launch
-    hyperloom_multibranch.toolbox.tools.base -> hyperloom.orchestrator.actions.executors
-    hyperloom_multibranch.toolbox.tools.baseline_lengths -> hyperloom.orchestrator.actions.executors
     hyperloom_multibranch.toolbox.tools.executor_tool -> hyperloom.orchestrator.state.shared_state
 unmatched_ignore_imports_alerting = error
 
