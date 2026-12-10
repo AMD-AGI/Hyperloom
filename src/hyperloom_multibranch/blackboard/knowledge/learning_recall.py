@@ -6,7 +6,8 @@
 :class:`LearningRecall` is the session's one ``LearningFinder`` with a knowledge base: this session's learnings first
 (``blackboard.learning_search``), then a read of the Experience KB's ``multibranch-learning-v1`` schema with this
 session's conditions. Each past learning says whether it was learnt under every one of them (model, GPU, framework,
-TP, concurrency, sequence lengths), whether tests backed it, and whether it was learnt in the other kind of session:
+TP, concurrency, sequence lengths, the compute-partition mode of the cards), whether tests backed it, and whether it
+was learnt in the other kind of session:
 an AgentX session queries no sequence lengths, so only that label tells it an InferenceX session's learning apart. Each query is read once a session, since a read plans
 with an LLM; until some session has published learnings the service does not know the schema, and the read says it is
 unavailable. Given a ``RetrievalLog``, each retrieval is one line of it, this session's and past sessions' learnings
@@ -24,8 +25,14 @@ from typing import Any
 
 from hyperloom_kb import ReadStatus
 from hyperloom_multibranch.contracts.blackboard.records import LearningRecord, BlackboardSnapshot, SessionProfile
-from hyperloom_multibranch.blackboard.knowledge.experience import DATASET_KEY, experience_identity
-from hyperloom_multibranch.blackboard.knowledge.recall import WORKLOAD_KEYS, ExperienceReader, IdentityIndex, classify
+from hyperloom_multibranch.blackboard.knowledge.experience import DATASET_KEY, PARTITION_KEY, experience_identity
+from hyperloom_multibranch.blackboard.knowledge.recall import (
+    WORKLOAD_KEYS,
+    ExperienceReader,
+    IdentityIndex,
+    classify,
+    on_its_cards,
+)
 from hyperloom_multibranch.blackboard.families import Family
 from hyperloom_multibranch.blackboard.learning_search import (
     SAME_FAMILY,
@@ -42,7 +49,7 @@ from hyperloom_multibranch.blackboard.learning_search import (
 
 LEARNING_DECISION = "Choose the next step of one branch of a multi-branch LLM inference optimization session."
 LEARNING_OBJECTIVE = "specialist_learning@v1"
-LEARNING_CONDITIONS = ("model", "gpu", "framework", "tp", "conc", "isl", "osl", DATASET_KEY)
+LEARNING_CONDITIONS = ("model", "gpu", "framework", "tp", "conc", "isl", "osl", PARTITION_KEY, DATASET_KEY)
 PAST_HEADING = "Past sessions' learnings:"
 MEASURED = "measured"
 CACHE_SIZE = 64
@@ -94,9 +101,10 @@ class PastLearnings:
 
 
 def learning_conditions(profile: SessionProfile) -> dict[str, object]:
-    """The conditions a past learning must share with this session to count as learnt under the same ones."""
+    """The conditions a past learning must share with this session to count as learnt under the same ones, the
+    compute-partition mode of its cards among them: whole cards unless the session declares them divided."""
 
-    identity = experience_identity(profile)
+    identity = on_its_cards(experience_identity(profile))
     return {key: identity[key] for key in LEARNING_CONDITIONS if key in identity}
 
 

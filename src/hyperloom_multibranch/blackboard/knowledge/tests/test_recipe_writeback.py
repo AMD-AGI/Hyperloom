@@ -496,3 +496,16 @@ def test_the_identity_follows_the_profile_and_agentx_has_its_own_scheme() -> Non
     assert inference_id.startswith("inference:") and agentx_id.startswith("agentx:")
     assert scope.as_dict() == {"kernel_optimizer": "forge", "tp": 8, "conc": 64, "isl": 1024, "osl": 1024}
     assert agentx_scope.as_dict() == {"kernel_optimizer": "forge", "tp": 8, "conc": 64}
+
+
+def test_a_session_on_divided_cards_is_filed_under_the_gpu_type_with_their_mode_and_one_on_whole_cards_under_it_alone() -> (
+    None
+):
+    whole, _ = recipe_identity(profile())
+    filed = {mode: recipe_identity(profile(partition_mode=mode))[0] for mode in ("SPX", "DPX", "QPX", "CPX")}
+    agentx, _ = recipe_identity(profile(isl=None, osl=None, partition_mode="CPX"))
+
+    assert whole.split(":")[2] == "mi355x" and filed["SPX"] == whole
+    assert [filed[mode].split(":")[2] for mode in ("DPX", "QPX", "CPX")] == ["mi355x_dpx", "mi355x_qpx", "mi355x_cpx"]
+    assert filed["CPX"] == whole.replace(":mi355x:", ":mi355x_cpx:")
+    assert agentx.split(":")[:3] == ["agentx", "deepseek-r1", "mi355x_cpx"]
