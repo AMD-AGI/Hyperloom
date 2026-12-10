@@ -459,7 +459,6 @@ configuration file, and cases the driver tags `unscored` get no ceiling.
 | `--agent-provider <name>` | auto-selected | Agent provider for the analyst session. |
 | `--agent-model <name>` | provider default | Analyst model. |
 | `--agent-timeout-sec <s>` | `3600` | Wall-clock budget for the analyst session. |
-| `--agent-sandbox-mode <mode>` | `FORGE_AGENT_SANDBOX_MODE` | Provider sandbox mode for the analyst session, as for every other session; `read-only` is widened to `workspace-write` so the analyst can write its answer. |
 | `--run-timeout-sec <s>` | `1800` | Wall-clock budget for each measurement subprocess. |
 
 Two files are published. `performance_ceiling.json` is the answer and nothing
@@ -505,8 +504,9 @@ every later measurement runs in, outlives the campaign, and is recorded
 nowhere. Only that instruction prevents it; the guard covers the workspace and
 nothing outside it.
 
-The session runs in the deployment's sandbox (`--agent-sandbox-mode`, or
-`FORGE_AGENT_SANDBOX_MODE`), like every other session, widened from `read-only`
+The session runs in the deployment's sandbox (`FORGE_AGENT_SANDBOX_MODE`, or
+forge-loop's `--agent-sandbox-mode` for a campaign's own ceiling), like every
+other session, widened from `read-only`
 to `workspace-write` because the analyst writes its answer. A sandbox that hides
 the GPU device nodes leaves the profiler without a device; the derivation then
 says its roofs were recalled, attainment reads low, and a target is slower to

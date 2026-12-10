@@ -769,6 +769,9 @@ These options are rejected with `No such option`:
   which every Forge session reads.
 * `kernelforge forge-fuse --decode-steps`: drop it. It only divided the `kernels_per_step` the diagnosis reports, and
   no verdict reads that figure; it is the trace's kernel count, as it was whenever the option was left at `0`.
+* `kernelforge roofline-ceiling --agent-sandbox-mode`: drop it, and set `FORGE_AGENT_SANDBOX_MODE`, which the analyst
+  ran in whenever the option was not given. A campaign's own ceiling keeps following forge-loop's
+  `--agent-sandbox-mode`.
 * `kernelforge gemm-tune run --kb-current-lib`: drop it. Nothing has passed it since Hyperloom's GEMM lane stopped
   forwarding `FORGE_GEMM_TUNE_KB_CURRENT_LIB`, and it has done nothing since the run stopped writing
   `tuning_artifact_manifest.json` (see
