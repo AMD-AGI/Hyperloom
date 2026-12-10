@@ -26,6 +26,7 @@ from hyperloom.common.benchmark_config import BenchmarkPoint, BenchmarkPointErro
 from hyperloom.common.outside_facts import ROCR_VISIBLE_DEVICES_ENV
 from hyperloom.common.outside_facts.rule_pack import rule_pack_identity
 from hyperloom.contracts.measurement import AttachmentRef, FailureClass
+from hyperloom.contracts.power_settings import ObservedSettings
 from hyperloom.measure import signing
 from hyperloom.measure.docs import DocumentError
 from hyperloom.measure.failures import (
@@ -154,6 +155,8 @@ class _Context:
     compile: Path | None = None
     #: The normalised manifest of the published inference_suite staging this runner ran a v2 sheet on (:func:`_prepare`).
     staging: NormalisedManifest | None = None
+    #: What the test's cards and their node read as before the test (:func:`_preflight`); the signed result states it.
+    settings: ObservedSettings | None = None
 
     @property
     def files(self) -> Path:
@@ -267,6 +270,10 @@ def _preflight(ctx: _Context, spec: MeasurementSpec, visible: list[int]):
         ctx.notes.append("the GPUs' card could not be read; it was not compared")
     else:
         problems += hardware.check_hardware(facts, card=spec.hardware.card, gpu_count=spec.hardware.gpu_count)
+    check = hardware.check_settings(spec.hardware.declared, ctx.environ)
+    ctx.settings = check.settings
+    ctx.notes.extend(check.notes)
+    problems += check.problems
     if problems:
         raise RunnerFailure("preflight_mismatch", "; ".join(problems))
     return facts
@@ -523,6 +530,7 @@ def _write_bundle(ctx: _Context, signed: _Signed, outcome: dict, found: _Finding
                 "gpu_ids": visible,
                 "rule_pack": rule_pack_identity(),
                 "card_occupancy": None if statement is None else statement.to_document(),
+                **({} if ctx.settings is None else {"power_settings": ctx.settings.to_document()}),
             },
             "platform_env_changed": list(changed),
             "timing": timing,
