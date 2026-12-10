@@ -14,13 +14,13 @@ from typing import Any
 import pytest
 import yaml
 
+from hyperloom.bringup.environment_closure import probe_environment_closure
 from hyperloom.rounds.serving.server_argv import ConfigUnreadable
 from hyperloom.orchestrator.enablement.recipe.keep_probe import (
     KeepEvidence,
     graded_framework,
     graded_launch_env,
     keep_assertion_packages,
-    probe_environment_closure,
     probe_keep_environment,
     resolve_keep_interpreter,
 )
