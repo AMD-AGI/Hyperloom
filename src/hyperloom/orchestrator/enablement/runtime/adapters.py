@@ -18,7 +18,16 @@ from hyperloom.agents.framework.isolation import checkout_ref, create_venv
 from hyperloom.inference_optimizer import framework_registry
 
 from .build_actions import resolve_build_ref
-from .build_utils import ROCM_CONSTRAINTS_FILE, VLLM_ROCM_PROBE, sglang_rocm_install_target, write_rocm_constraints
+from .build_utils import (
+    ROCM_CONSTRAINTS_FILE,
+    VLLM_ROCM_PROBE,
+    WHEELS_DIR,
+    WheelBuild,
+    collect_wheels,
+    pip_wheel_argv,
+    sglang_rocm_install_target,
+    write_rocm_constraints,
+)
 from .stack_actions import EnablementStackAction, FrameworkRuntime, ProvisionResult, RuntimeRequest
 
 
@@ -32,6 +41,7 @@ _PROVISION_TIMEOUT_SEC = 1800
 _FAILURE_TAIL_CHARS = 1500
 
 _PROVISION_LOG = "provision.log"
+_TORCH = "torch"
 
 
 # Injectable subprocess shim: (argv, env, cwd) -> CompletedProcess.
@@ -184,6 +194,52 @@ class BaseAdapter:
         """
         return ProvisionResult(ok=False, error=f"{self.framework or 'null'} adapter does not provision")
 
+    def _logged_run(self, argv: list[str], attempt_dir: Path) -> subprocess.CompletedProcess:
+        """Run ``argv`` and append its command, exit code and full output to the attempt's provision log."""
+        cp = self._run(argv, dict(os.environ), None)
+        with (attempt_dir / _PROVISION_LOG).open("a", encoding="utf-8") as fh:
+            fh.write(f"$ {shlex.join(argv)}\nrc={cp.returncode}\n")
+            fh.write(f"{cp.stdout or ''}{cp.stderr or ''}\n")
+        return cp
+
+    def _pip_install(
+        self,
+        python_path: Path,
+        specs: list[str],
+        attempt_dir: Path,
+        *,
+        index_url: str = "",
+        editable: str = "",
+    ) -> subprocess.CompletedProcess:
+        """Run one ``pip install`` into ``python_path``, held to the attempt's ROCm constraints."""
+        argv = [str(python_path), "-m", "pip", "install", "--constraint", str(attempt_dir / ROCM_CONSTRAINTS_FILE)]
+        if index_url:
+            argv += ["--extra-index-url", index_url]
+        if editable:
+            argv += ["-e", editable]
+        argv += list(specs)
+        return self._logged_run(argv, attempt_dir)
+
+    def resolved_packages(self, python_path: str, names: list[str]) -> dict[str, dict[str, str]]:
+        """``{name: {version, artifact_digest}}`` of each of ``names`` that ``python_path`` imports."""
+        return _resolved_packages(python_path, names, run=self._run)
+
+    def rocm_failure(self, python_path: str) -> str:
+        """Why ``python_path`` no longer runs this framework's ROCm stack, ``""`` when it does."""
+        return "" if verify_torch_is_rocm(python_path, run=self._run) else "torch is no longer a ROCm build"
+
+    def install_in_place(self, python_path: str, pip_args: list[str], attempt_dir: Path, *, index_url: str = "") -> str:
+        """Run one ``pip install`` of ``pip_args`` into ``python_path``, the interpreter the server runs, held to the
+        ROCm constraints the attempt in ``attempt_dir`` was tried under; returns why it failed, ``""`` when it did
+        not. Nothing puts the interpreter back as it was. Blocking."""
+        cp = self._pip_install(Path(python_path), pip_args, attempt_dir, index_url=index_url)
+        return "" if getattr(cp, "returncode", 1) == 0 else f"pip install failed: {_failure_tail(cp)}"
+
+    def checkout_wheel(self, attempt_dir: Path) -> WheelBuild:
+        """Build the checkout an ``editable_ref`` attempt in ``attempt_dir`` installed into a wheel under its
+        :data:`WHEELS_DIR`."""
+        return WheelBuild(error=f"{self.framework or 'null'} adapter installs no checkout")
+
     def source_import_root(self, framework_root: str) -> str:
         """Return the import root relative to a source snapshot's ``files/`` dir.
 
@@ -254,32 +310,6 @@ class _VenvProvisionMixin(BaseAdapter):
         )
         return bin_dir, bin_dir / "python"
 
-    def _logged_run(self, argv: list[str], attempt_dir: Path) -> subprocess.CompletedProcess:
-        """Run ``argv`` and append its command, exit code and full output to the attempt's provision log."""
-        cp = self._run(argv, dict(os.environ), None)
-        with (attempt_dir / _PROVISION_LOG).open("a", encoding="utf-8") as fh:
-            fh.write(f"$ {shlex.join(argv)}\nrc={cp.returncode}\n")
-            fh.write(f"{cp.stdout or ''}{cp.stderr or ''}\n")
-        return cp
-
-    def _pip_install(
-        self,
-        python_path: Path,
-        specs: list[str],
-        attempt_dir: Path,
-        *,
-        index_url: str = "",
-        editable: str = "",
-    ) -> subprocess.CompletedProcess:
-        """Run one ``pip install`` into the attempt venv, held to the attempt's ROCm constraints."""
-        argv = [str(python_path), "-m", "pip", "install", "--constraint", str(attempt_dir / ROCM_CONSTRAINTS_FILE)]
-        if index_url:
-            argv += ["--extra-index-url", index_url]
-        if editable:
-            argv += ["-e", editable]
-        argv += list(specs)
-        return self._logged_run(argv, attempt_dir)
-
     def _checkout(self, repo_url: str, ref: str, dest: Path, attempt_dir: Path) -> subprocess.CompletedProcess:
         """Shallow-fetch ``ref`` of ``repo_url`` into ``dest`` and detach on it; returns the first failing step."""
         dest.mkdir(parents=True, exist_ok=True)
@@ -311,6 +341,12 @@ class VllmRocmAdapter(_VenvProvisionMixin):
             return None
         return super().build_stack_action(request)
 
+    def rocm_failure(self, python_path: str) -> str:
+        failure = super().rocm_failure(python_path)
+        if failure or verify_vllm_rocm(python_path, run=self._run):
+            return failure
+        return "vLLM no longer reports a ROCm platform"
+
     def provision(self, action: EnablementStackAction, attempt_dir: Path) -> ProvisionResult:
         """Create an attempt venv, pip-install the requested packages, verify ROCm.
 
@@ -340,7 +376,7 @@ class VllmRocmAdapter(_VenvProvisionMixin):
 
         versions = {
             "vllm": _installed_version(str(python_path), "vllm", run=self._run),
-            "torch": _installed_version(str(python_path), "torch", run=self._run),
+            _TORCH: _installed_version(str(python_path), _TORCH, run=self._run),
         }
         resolved_packages = _resolved_packages(str(python_path), list(action.packages), run=self._run)
         runtime = FrameworkRuntime(
@@ -388,7 +424,7 @@ class SglangAdapter(_VenvProvisionMixin):
                     log_path=log_path,
                     error=f"git checkout of {action.ref} failed: {_failure_tail(fetched)}",
                 )
-            torch_version = _installed_version(str(python_path), "torch", run=self._run)
+            torch_version = _installed_version(str(python_path), _TORCH, run=self._run)
             try:
                 with sglang_rocm_install_target(checkout / "python", torch_version) as target:
                     cp = self._pip_install(python_path, list(action.packages), attempt_dir, editable=target)
@@ -432,6 +468,20 @@ class SglangAdapter(_VenvProvisionMixin):
             resolved_ref=resolved_ref,
             resolved_packages=resolved_packages,
         )
+
+    def checkout_wheel(self, attempt_dir: Path) -> WheelBuild:
+        python_path, dest = str(attempt_dir / "venv" / "bin" / "python"), attempt_dir / WHEELS_DIR
+        torch_version = _installed_version(python_path, _TORCH, run=self._run)
+        try:
+            with sglang_rocm_install_target(attempt_dir / "src" / "python", torch_version) as target:
+                return collect_wheels(
+                    pip_wheel_argv(python_path, target, dest),
+                    dest,
+                    cwd=attempt_dir,
+                    run=lambda argv, **kwargs: self._run(argv, dict(os.environ), kwargs.get("cwd")),
+                )
+        except (OSError, ValueError) as exc:
+            return WheelBuild(error=f"no ROCm wheel of the checkout: {exc}")
 
 
 class AtomAdapter(BaseAdapter):

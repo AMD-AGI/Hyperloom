@@ -344,3 +344,71 @@ def test_the_import_root_is_the_directory_above_the_package(tmp_path, framework,
     assert adapter.source_import_root(str(tmp_path)) == ""
     (tmp_path / layout).mkdir(parents=True)
     assert adapter.source_import_root(str(tmp_path)) == import_root
+
+
+# an attempt's result installed into the interpreter the server runs
+
+
+def test_an_in_place_install_is_held_to_the_attempts_rocm_constraints_and_logged(tmp_path):
+    run = _FakeRun()
+    attempt = tmp_path / "attempt"
+    attempt.mkdir()
+
+    failure = SglangAdapter(run=run).install_in_place(
+        "/image/python", ["transformers==4.57.1"], attempt, index_url="https://idx.example/simple"
+    )
+
+    assert failure == ""
+    assert run.calls == [
+        [
+            "/image/python", "-m", "pip", "install", "--constraint", str(attempt / "rocm_constraints.txt"),
+            "--extra-index-url", "https://idx.example/simple", "transformers==4.57.1",
+        ]
+    ]  # fmt: skip
+    assert "transformers==4.57.1" in (attempt / "provision.log").read_text(encoding="utf-8")
+
+
+def test_an_in_place_install_that_fails_reports_pips_error(tmp_path):
+    run = _FakeRun(rules=[("-m pip install", 1, "", "ERROR: ResolutionImpossible")])
+    (tmp_path / "attempt").mkdir()
+
+    failure = SglangAdapter(run=run).install_in_place("/image/python", ["x==1"], tmp_path / "attempt")
+
+    assert failure == "pip install failed: ERROR: ResolutionImpossible"
+
+
+@pytest.mark.parametrize(
+    ("adapter", "failing", "failure"),
+    [
+        (SglangAdapter, "torch.version", "torch is no longer a ROCm build"),
+        (VllmRocmAdapter, "vllm.platforms", "vLLM no longer reports a ROCm platform"),
+        (VllmRocmAdapter, "nothing fails", ""),
+    ],
+)
+def test_the_rocm_stack_of_an_interpreter_is_checked_for_its_framework(adapter, failing, failure):
+    assert adapter(run=_FakeRun(rules=[(failing, 1, "", "")])).rocm_failure("/image/python") == failure
+
+
+def test_a_sglang_checkout_is_built_into_a_wheel_with_its_rocm_dependency_set(tmp_path):
+    attempt, dest = tmp_path / "attempt", tmp_path / "attempt" / "wheels"
+    _sglang_checkout(attempt)
+    run = _FakeRun(rules=[_TORCH_PROBE])
+    wrote = run.__call__
+
+    def writing(argv, env, cwd):
+        if "wheel" in argv:
+            (dest / "sglang-0.5.9-py3-none-any.whl").write_bytes(b"wheel")
+        return wrote(argv, env, cwd)
+
+    built = SglangAdapter(run=writing).checkout_wheel(attempt)
+
+    assert built.error == "" and built.wheels == (str(dest / "sglang-0.5.9-py3-none-any.whl"),)
+    assert run.calls[-1] == [
+        str(attempt / "venv" / "bin" / "python"), "-m", "pip", "wheel", "--no-deps", "--wheel-dir", str(dest),
+        f"{attempt / 'src' / 'python'}[srt_hip]",
+    ]  # fmt: skip
+    assert "srt_hip" in (attempt / "src" / "python" / "pyproject.toml").read_text(encoding="utf-8")
+
+
+def test_a_framework_that_installs_no_checkout_builds_no_wheel(tmp_path):
+    assert "installs no checkout" in VllmRocmAdapter(run=_FakeRun()).checkout_wheel(tmp_path).error
