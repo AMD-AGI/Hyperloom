@@ -328,7 +328,8 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
   `hyperloom optimize`; the session freezes it as its base, a record without reading any recipe source. Without it
   the base comes from the recipe sources. Every component agent is served the frozen base unless `--agent-launch`
   gives a launch file. To start from a combo an enablement repaired, give the record it wrote,
-  `<session>/reports/enablement/handover/base_launch.json`, in the environment the enablement ran in. When that
+  `<session>/reports/enablement/handover/base_launch.json`, in the environment the enablement ran in; an enablement
+  whose repair runs on a provisioned runtime or an overlay writes none. When that
   record names something as `unexpressed` (patches, installed files or setup commands the enablement left in place),
   the session's recipes name it too, and CLOSE writes none back to the Recipe KB (`incomplete_recipe`).
 - **Limits:** `--max-hours` (default 2, 0 for none), `--max-gpu-hours` and `--max-llm-usd` (0 for none),

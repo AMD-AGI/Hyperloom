@@ -6,13 +6,15 @@
 from __future__ import annotations
 
 import dataclasses
+import logging
 from pathlib import Path
 
 import pytest
 
 from hyperloom.contracts.recipe import Recipe
+from hyperloom.inference_optimizer.cli.base_launch import SessionLaunch, resolve_server_base
+from hyperloom.inference_optimizer.runtime_environment import apply_runtime_override
 from hyperloom.orchestrator.enablement.artifacts import archived_patch
-from hyperloom.orchestrator.enablement.handover.launch import LaunchNotHandedOver
 from hyperloom.orchestrator.enablement.handover.writer import (
     BASE_LAUNCH_FILE,
     PATCHES_DIR,
@@ -22,8 +24,7 @@ from hyperloom.orchestrator.enablement.handover.writer import (
 from hyperloom.orchestrator.state.base_launch import server_base, server_base_at
 from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom.orchestrator.state.tests._session_base import freeze_base, session_base
-from inference_suite import parse_user_file
-from inference_suite.contracts import BaseLaunch, LaunchPoint, Redacted, SourcePointLaunch
+from inference_suite.contracts import BaseLaunch, LaunchPoint, Redacted, SourcePointLaunch, Workload
 from inference_suite.contracts.launch import LaunchArg, LaunchEnv, LayerSource
 
 from ._handover_session import baseline_run_dir
@@ -57,14 +58,36 @@ def _keep(session: Path, state: SharedState, task_id: str, patches: dict[str, st
 
 
 def _handed_launch(session: Path) -> BaseLaunch:
-    """The written record, read by the parser ``--reference-script`` reads a launch file with."""
-    path = handover_dir(session) / BASE_LAUNCH_FILE
-    launch = parse_user_file(str(path), path.read_bytes(), framework="sglang").launch
-    assert isinstance(launch, BaseLaunch)
-    return launch
+    """The base a session given the written record as ``--reference-script`` resolves."""
+    return resolve_server_base(
+        SessionLaunch(
+            model="/models/model",
+            framework="sglang",
+            board="mi355x",
+            workload=Workload.FIXED,
+            concurrencies=(4,),
+            gpus=8,
+            isl=1024,
+            osl=1024,
+            model_display_name="org/model",
+            reference=str(handover_dir(session) / BASE_LAUNCH_FILE),
+        )
+    )
 
 
-def test_a_repair_with_an_overlay_and_a_removed_flag_is_a_record_reference_script_takes(tmp_path: Path) -> None:
+def _user_env(env: dict[str, str]) -> list[LaunchEnv]:
+    """``env`` as a single-branch round composes its ``benchmark.envs``: whole, on the user layer."""
+    return [LaunchEnv(name, value, LayerSource.USER) for name, value in env.items()]
+
+
+def _runtime_env() -> dict[str, str]:
+    """The env a round on a runtime the enablement provisioned is given."""
+    env: dict[str, str] = {"SGLANG_USE_AITER": "0"}
+    apply_runtime_override(env, {"path_prefix": "/session/attempt/venv/bin", "pythonpath_prefix": "/session/attempt"})
+    return env
+
+
+def test_a_repair_with_a_removed_flag_is_a_record_reference_script_takes(tmp_path: Path) -> None:
     state, base = _session(tmp_path)
     run_dir = baseline_run_dir(tmp_path, base, REPAIRED_ARGS, REPAIRED_ENV)
 
@@ -138,7 +161,33 @@ def test_a_lane_that_ends_again_leaves_only_what_it_hands_over_now(tmp_path: Pat
     assert [path.name for path in directory.iterdir()] == [BASE_LAUNCH_FILE]
 
 
-def test_a_credential_is_frozen_in_the_env_and_refused_in_the_args(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("env", "named"),
+    [
+        pytest.param(_runtime_env(), "env PATH, env PYTHONPATH", id="provisioned-runtime"),
+        pytest.param({"PYTHONPATH": "/session/overlay"}, "env PYTHONPATH", id="overlay"),
+    ],
+)
+def test_a_repair_that_runs_through_a_path_env_writes_its_patches_and_no_record(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, env: dict[str, str], named: str
+) -> None:
+    state, base = _session(tmp_path)
+    _keep(tmp_path, state, "round-1", {"0001-a.patch": SGLANG_PATCH.replace("srt/a.py", "python/sglang/srt/a.py")})
+    write_handover(tmp_path, state, baseline_run_dir(tmp_path, base, REPAIRED_ARGS, REPAIRED_ENV))
+    directory = handover_dir(tmp_path)
+    assert (directory / BASE_LAUNCH_FILE).is_file()
+
+    with caplog.at_level(logging.WARNING):
+        write_handover(tmp_path, state, baseline_run_dir(tmp_path / "second", base, REPAIRED_ARGS, _user_env(env)))
+
+    assert [path.name for path in directory.iterdir()] == [PATCHES_DIR]
+    assert [record.levelno for record in caplog.records] == [logging.WARNING]
+    assert f"the measured launch sets {named}," in caplog.text
+
+
+def test_a_credential_is_frozen_in_the_env_and_not_written_in_the_args(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     state, base = _session(tmp_path)
     secret_env = [LaunchEnv("HF_TOKEN", "hf_secretsecretsecret", LayerSource.USER)]
     write_handover(tmp_path, state, baseline_run_dir(tmp_path, base, [], secret_env))
@@ -147,5 +196,8 @@ def test_a_credential_is_frozen_in_the_env_and_refused_in_the_args(tmp_path: Pat
     assert "hf_secretsecretsecret" not in (handover_dir(tmp_path) / BASE_LAUNCH_FILE).read_text()
 
     secret_arg = [LaunchArg("--api-key", ("sk-secretsecretsecretsecret",), LayerSource.USER)]
-    with pytest.raises(LaunchNotHandedOver, match="credential"):
+    with caplog.at_level(logging.WARNING):
         write_handover(tmp_path, state, baseline_run_dir(tmp_path / "second", base, secret_arg, []))
+
+    assert not (handover_dir(tmp_path) / BASE_LAUNCH_FILE).exists()
+    assert "the measured launch holds a credential in arg" in caplog.text

@@ -34,7 +34,7 @@ def baseline_run_dir(session: Path, base: BaseLaunch, args: list[LaunchArg], env
         env_sources=(
             *env,
             LaunchEnv("ROCR_VISIBLE_DEVICES", "0", LayerSource.GUARD),
-            LaunchEnv("PYTHONPATH", "/session/overlay", LayerSource.RUNNER),
+            LaunchEnv("RUNNER_ENV", "1", LayerSource.RUNNER),
         ),
         framework=FrameworkCheck("sglang", "0.5.21", "/usr/bin/python3", None, VersionCheck.NOT_APPLICABLE),
         tools=ToolPins("0" * 64),

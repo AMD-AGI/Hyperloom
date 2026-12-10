@@ -16,7 +16,11 @@ from __future__ import annotations
 
 import dataclasses
 
-from hyperloom.common.launch_credentials import credentials_in_the_clear, redact_credential_env
+from hyperloom.common.launch_credentials import (
+    credentials_in_the_clear,
+    env_no_source_may_set,
+    redact_credential_env,
+)
 from hyperloom.inference_optimizer.grid_server_args import merge_server_args, server_arg_groups, server_args_delta
 from inference_suite.argv import remove_server_args
 from inference_suite.contracts import BaseLaunch, LaunchPoint
@@ -41,8 +45,11 @@ def measured_base(launch: Launch, left_in_place: tuple[str, ...] = ()) -> BaseLa
     ``left_in_place`` names what the enablement left in the environment that no launch carries; the base names it as
     unexpressed, beside what the session's own base already names.
 
+    A launch that sets an env no base may take from a source is not written without it: the repair may reach the server
+    only through that variable, as a runtime the enablement provisioned and an overlay do through a path prefix.
+
     Raises:
-        LaunchNotHandedOver: The measured launch holds a credential outside its env.
+        LaunchNotHandedOver: The measured launch holds a credential outside its env, or sets an env no base launch may.
         ValueError: The measured layers do not form a base launch.
     """
     source = launch.base
@@ -60,6 +67,12 @@ def measured_base(launch: Launch, left_in_place: tuple[str, ...] = ()) -> BaseLa
     found = credentials_in_the_clear(base)
     if found:
         raise LaunchNotHandedOver(f"the measured launch holds a credential in {', '.join(found)}")
+    refused = env_no_source_may_set(base)
+    if refused:
+        raise LaunchNotHandedOver(
+            f"the measured launch sets {', '.join(refused)}, which no base launch may carry; without it the launch "
+            "is not the one that was measured"
+        )
     return dataclasses.replace(base, point=_repaired_point(source, base))
 
 

@@ -27,8 +27,10 @@ it.
   `reports/enablement/handover/base_launch.json`, the launch its baseline was measured with, and
   `reports/enablement/handover/patches/<component>/`, the kept patches relative to each upstream repository in the
   order they were applied. Before, the repaired launch was only in `current_setting.sh`, which `--reference-script`
-  refuses whenever the repair used an overlay, a removed flag or replaced args, so a multi-branch session could not
-  start from it. A record written after patches, installed files or setup commands were left in place lists them
+  refuses whenever the repair used a removed flag or replaced args, so a multi-branch session could not
+  start from it. A repair that runs on a provisioned runtime or an overlay reaches the server through `PATH`,
+  `PYTHONPATH` or `LD_LIBRARY_PATH`, which no launch file may set: the session logs a WARNING and writes the patches
+  without a record. A record written after patches, installed files or setup commands were left in place lists them
   under `unexpressed`; a multi-branch session that starts from it marks its recipes incomplete and writes none back
   to the Recipe KB. See [Choose the base launch](how-to/optimize.md#choose-the-base-launch).
 - **Files and fields nothing read are no longer written.** **Breaking** for an outside reader of one:

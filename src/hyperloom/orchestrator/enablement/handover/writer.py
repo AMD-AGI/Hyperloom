@@ -6,7 +6,8 @@
 ``base_launch.json`` is the launch the baseline that showed the combo enabled was measured with, a base launch record
 a later session takes as ``--reference-script``. ``patches/<component>/`` holds the kept patches, each relative to its
 component's upstream repository and numbered in the order they were applied. The patches stay applied in the session's
-environment; the record names them, and the other things the enablement left there, as unexpressed.
+environment; the record names them, and the other things the enablement left there, as unexpressed. A launch that
+``--reference-script`` would refuse is not written: the patches are exported without a record.
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ from inference_suite.contracts.launch import Launch
 
 from ...state.shared_state import SharedState
 from ..artifacts import archived_patch
-from .launch import measured_base
+from .launch import LaunchNotHandedOver, measured_base
 from .patches import NamedPatch, sort_patches
 
 log = logging.getLogger(__name__)
@@ -78,17 +79,23 @@ def write_handover(session_dir: Path, state: SharedState, baseline_run_dir: str)
     """Write the launch the baseline in ``baseline_run_dir`` was measured with and the kept patches by component, into
     :func:`handover_dir`, emptied first so it holds what this end of the lane hands over and nothing older.
 
+    A launch no base launch record can hold is logged as a WARNING and left unwritten; the patches still are.
+
     Raises:
         OSError: The baseline's ``launch.json`` or a round's archive cannot be read, or the directory written.
-        ValueError: The measured launch cannot be written as a base launch.
+        ValueError: The measured layers do not form a base launch.
     """
     launch = Launch.from_document(read_json_strict(RunLayout(Path(baseline_run_dir)).launch))
-    base = measured_base(launch, _left_in_place(state))
     directory = handover_dir(session_dir)
     if directory.exists():
         shutil.rmtree(directory)
     directory.mkdir(parents=True)
-    atomic_write_json(directory / BASE_LAUNCH_FILE, base.to_document())
+    try:
+        base = measured_base(launch, _left_in_place(state))
+    except LaunchNotHandedOver as refused:
+        log.warning("ENABLEMENT: the repaired launch is not written as a base launch record: %s", refused)
+    else:
+        atomic_write_json(directory / BASE_LAUNCH_FILE, base.to_document())
     kept, missing = _kept_patches(session_dir, state)
     sorted_patches = sort_patches(kept, _package_dir(state.enablement.framework_root))
     for component, stack in sorted_patches.stacks.items():

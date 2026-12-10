@@ -161,7 +161,10 @@ to the next session as `--reference-script`
 patches the enablement kept are beside it, under `patches/<component>/`, each
 relative to the component's upstream repository and numbered in the order they
 were applied; they stay applied in the environment, so the next session runs in
-that environment.
+that environment. A repair that reaches the server through a variable no launch
+file may set (the `PATH`, `PYTHONPATH` or `LD_LIBRARY_PATH` prefix of a runtime
+the enablement provisioned, or of an overlay) has no record: the session logs a
+WARNING naming the variables and writes the patches only.
 
 ---
 
