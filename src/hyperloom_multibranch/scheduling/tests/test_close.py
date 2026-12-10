@@ -41,7 +41,7 @@ from hyperloom_multibranch.contracts.repo import RebasedPatch, ReplacedPatch, Re
 from hyperloom_multibranch.contracts.toolbox import QueueState
 from hyperloom_multibranch.blackboard import LocalBlackboard
 from hyperloom_multibranch.blackboard.knowledge.recipe_writeback import FinalRecipe
-from hyperloom.launch.session_base import write_base_launch
+from hyperloom.launch.session_base import freeze_base
 from hyperloom_multibranch.blackboard.knowledge.tests.fakes import FakeRecipeStore
 from hyperloom_multibranch.blackboard.knowledge.tests.test_breakdown import frozen_base_launch
 from hyperloom_multibranch.blackboard.knowledge.tests.test_recipe_writeback import final
@@ -408,7 +408,7 @@ async def test_the_close_breakdown_reports_the_base_frozen_in_the_toolbox(
 ) -> None:
     layout.toolbox.mkdir(parents=True, exist_ok=True)
     base = frozen_base_launch()
-    write_base_launch(layout.toolbox, base)
+    freeze_base(layout.toolbox, base)
 
     closed = await _closer(layout, blackboard, _clean(), final, None).close(
         SessionStopReason.TIME_EXHAUSTED, CHOICE, "", HARD_STOP

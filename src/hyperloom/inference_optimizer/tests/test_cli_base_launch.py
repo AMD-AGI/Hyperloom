@@ -27,7 +27,7 @@ from hyperloom.inference_optimizer.cli import base_launch as bl
 from hyperloom.inference_optimizer.cli.lineup_banners import print_lineup_banners
 from hyperloom.inference_optimizer.cli.parser import _build_parser
 from hyperloom.frameworks.framework_paths import OPERATOR_SCRIPTS_DIR_ENV
-from hyperloom.launch.session_base import BASE_LAUNCH_FILE, read_base_launch, shared_state_fields
+from hyperloom.launch.session_base import BASE_LAUNCH_FILE, FrozenBase, frozen_base, read_base_launch
 from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
 from hyperloom.orchestrator.policy import gate as policy
 from hyperloom.orchestrator.state.shared_state import SharedState
@@ -153,7 +153,7 @@ def test_a_fresh_session_freezes_the_recipe_base_it_resolves(tmp_path, fetched, 
     assert read_base_launch(tmp_path) == base
     assert (base.model.id, base.model.path) == (_DSR1, _DSR1)
     assert "Base launch     : inferencex" in capsys.readouterr().out
-    assert shared_state_fields(base) == {"base_launch_digest": base.digest()}
+    assert frozen_base(tmp_path) == FrozenBase(tmp_path / BASE_LAUNCH_FILE, base)
 
 
 def test_the_query_carries_what_the_session_card_reports(tmp_path, fetched, monkeypatch):
@@ -167,7 +167,7 @@ def test_the_query_carries_what_the_session_card_reports(tmp_path, fetched, monk
 def test_a_new_session_state_carries_no_reference_launch(tmp_path, fetched):
     base = _resolve(tmp_path, _args())
 
-    state = SharedState(session_id="s", **shared_state_fields(base))
+    state = SharedState(session_id="s", base_launch_digest=base.digest())
     state.save(tmp_path)
     saved = json.loads((tmp_path / "state.json").read_text())
 
@@ -178,7 +178,7 @@ def test_a_new_session_state_carries_no_reference_launch(tmp_path, fetched):
 def test_the_seeded_state_names_the_frozen_file_by_its_digest_across_a_resume(tmp_path, fetched):
     base = _resolve(tmp_path, _args())
 
-    state = SharedState(session_id="s", **shared_state_fields(base))
+    state = SharedState(session_id="s", base_launch_digest=base.digest())
     state.save(tmp_path)
     resumed = SharedState.from_dict(json.loads((tmp_path / "state.json").read_text()))
 
@@ -186,10 +186,6 @@ def test_the_seeded_state_names_the_frozen_file_by_its_digest_across_a_resume(tm
     assert frozen is not None
     assert resumed.base_launch_digest == frozen.digest() == base.digest()
     assert resumed.base_launch_digest == json.loads((tmp_path / BASE_LAUNCH_FILE).read_text())["digest"]
-
-
-def test_a_session_that_froze_no_base_seeds_no_base_fields():
-    assert shared_state_fields(None) == {}
 
 
 def _banner_err(session_dir: Path, monkeypatch, capsys) -> str:

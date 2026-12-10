@@ -37,7 +37,6 @@ from hyperloom.common.workload_defaults import (
 )
 from ..session.paths import _SESSION_SKELETON
 from hyperloom.frameworks.framework_paths import resolve_session_framework_root
-from hyperloom.launch.session_base import shared_state_fields
 from .base_launch import resolve_base_launch
 from .executors import _build_specialist_executor, _register_executors
 from .model_gate import _load_model_arch, _load_model_config_tags
@@ -779,7 +778,7 @@ def _seed_shared_state(
         agentx_corpus_shape=_build_agentx_corpus_shape_seed() if is_agentx_mode(benchmark_mode) else {},
         baseline_tput=0.0,
         cumulative_gain_validated=0.0,
-        **shared_state_fields(settled.base),
+        base_launch_digest=settled.base.digest() if settled.base is not None else "",
         # Operator launch shape; the process env carries it for one process only, so a resume re-exports it from here
         # rather than from argv.
         operator_server_args=str(getattr(args, "server_args", "") or "").strip(),

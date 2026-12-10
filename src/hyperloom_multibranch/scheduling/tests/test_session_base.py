@@ -18,7 +18,7 @@ import pytest
 from hyperloom.inference_optimizer.cli import base_launch as cli_base_launch
 from hyperloom.measure.tests.bundle_factory import base_launch
 from hyperloom.frameworks.framework_paths import OPERATOR_SCRIPTS_DIR_ENV
-from hyperloom.launch.session_base import FrozenBase, freeze_base, frozen_base, write_base_launch
+from hyperloom.launch.session_base import BASE_LAUNCH_FILE, FrozenBase, freeze_base, frozen_base
 from hyperloom_multibranch.scheduling.peers import PeersUnavailable
 from hyperloom_multibranch.scheduling.session_base import freeze_session_base, served_launch
 from hyperloom_multibranch.scheduling.settings import InferenceXShape, KernelOptimizer, ScriptableShape, Workload
@@ -115,7 +115,8 @@ def test_a_resumed_session_keeps_the_base_it_froze_and_reads_no_source(tmp_path:
 
 def test_a_session_whose_frozen_base_was_changed_after_it_froze_is_refused(tmp_path: Path, asked: list) -> None:
     freeze_base(tmp_path / "replaced", base_launch())
-    write_base_launch(tmp_path / "replaced", dataclasses.replace(base_launch(), args=("--edited",)))
+    another = dataclasses.replace(base_launch(), args=("--edited",))
+    (tmp_path / "replaced" / BASE_LAUNCH_FILE).write_text(json.dumps(another.to_document()))
     frozen = freeze_base(tmp_path / "edited", base_launch())
     frozen.path.write_text(json.dumps({**base_launch().to_document(), "args": ["--edited"]}))
 

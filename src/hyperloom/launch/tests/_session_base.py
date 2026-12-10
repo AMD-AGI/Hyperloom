@@ -63,10 +63,10 @@ def freeze_session_base(
     env: Mapping[str, str | Redacted] | None = None,
     golden: GoldenAcceptance | None = None,
 ) -> BaseLaunch:
-    """Write ``base_launch.json`` into ``session_dir`` and record its digest in the session's state."""
+    """Freeze a minimal base in ``session_dir``."""
     return freeze_base(session_dir, session_base(args, env, golden))
 
 
 def freeze_base(session_dir: Path, base: BaseLaunch) -> BaseLaunch:
-    """Write ``base`` as ``session_dir``'s ``base_launch.json`` and record its digest in the session's state."""
+    """Freeze ``base`` in ``session_dir``; returns it."""
     return launch_session_base.freeze_base(session_dir, base).launch

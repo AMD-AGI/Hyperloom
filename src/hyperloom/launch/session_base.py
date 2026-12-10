@@ -5,10 +5,10 @@
 
 A fresh launch resolves the base once and freezes it here; every later read, a resume's included, takes it from this
 file and never resolves it again. Every round's server starts from the base: its argv sits below the round's own args
-(last wins) and its environment below the round's envs. The file must be the one ``SharedState`` recorded by digest;
-a session that froze no base (a scriptable workload) starts from nothing. A round runs the client this install
-stages, which is keyed by the InferenceX pin, so a base whose client names another commit is refused rather than
-measured with one client and signed with the other.
+(last wins) and its environment below the round's envs. The file must be the one the freeze recorded by digest in
+``base_launch.digest`` beside it; a session that froze no base (a scriptable workload) starts from nothing. A round
+runs the client this install stages, which is keyed by the InferenceX pin, so a base whose client names another commit
+is refused rather than measured with one client and signed with the other.
 """
 
 from __future__ import annotations
@@ -26,12 +26,14 @@ from hyperloom.common.session_files import shared_options
 from hyperloom.common.url_userinfo import strip_url_userinfo
 from hyperloom.common.workspace import session_dir
 from hyperloom.launch.server_args import server_arg_groups
-from hyperloom_common.io import atomic_write_json
+from hyperloom_common.io import atomic_write_json, atomic_write_text
 from inference_suite import INFERENCEX_CLIENT_COMMIT, runner_owned
 from inference_suite.argv import canonical_flag_name
 from inference_suite.contracts import BaseLaunch, RunnerOwned, SourceKind
 
 BASE_LAUNCH_FILE = "base_launch.json"
+#: Holds the digest of the base the session froze, so a file that is another base, or gone, is told from the frozen one.
+BASE_LAUNCH_DIGEST_FILE = "base_launch.digest"
 #: The parts of the frozen base a session breakdown reports: where it was resolved from (with the sha256 of each file
 #: read), the image it named and the topology it runs at. Its args and env stay in the file.
 BASE_LAUNCH_METADATA_KEYS = ("source", "image", "topology")
@@ -39,15 +41,6 @@ BASE_LAUNCH_METADATA_KEYS = ("source", "image", "topology")
 
 def base_launch_path(session: Path) -> Path:
     return Path(session) / BASE_LAUNCH_FILE
-
-
-def write_base_launch(session: Path, base: BaseLaunch) -> Path:
-    """Freeze ``base`` as the session's base launch, ``664`` below shared storage unless it holds a credential;
-    returns the file written."""
-    path = base_launch_path(session)
-    document = base.to_document()
-    atomic_write_json(path, document, options=shared_options(document))  # a later leg may be another account
-    return path
 
 
 def read_base_launch(session: Path) -> BaseLaunch | None:
@@ -113,13 +106,6 @@ def _redacted_source(source: Any) -> Any:
     if isinstance(files, dict):
         redacted["files"] = {_redacted_location(path, drop_query=drop_query): sha256 for path, sha256 in files.items()}
     return redacted
-
-
-def shared_state_fields(base: BaseLaunch | None) -> dict[str, Any]:
-    """The ``SharedState`` fields a fresh session seeds from its frozen ``base``: the digest naming the frozen file."""
-    if base is None:
-        return {}
-    return {"base_launch_digest": base.digest()}
 
 
 class BaseLaunchMismatch(RuntimeError):
@@ -213,9 +199,7 @@ def frozen_base(session: Path) -> FrozenBase | None:
         BaseLaunchMismatch: The file and the digest the session recorded disagree, or the base's client is off the
             InferenceX pin.
     """
-    from hyperloom.orchestrator.state.shared_state import SharedState
-
-    recorded = SharedState.load_or_init(session).base_launch_digest
+    recorded = _recorded_digest(session)
     base = read_base_launch(session)
     found = base.digest() if base is not None else ""
     if found != recorded:
@@ -231,15 +215,22 @@ def frozen_base(session: Path) -> FrozenBase | None:
     return None if base is None else FrozenBase(base_launch_path(session), base)
 
 
-def freeze_base(session: Path, base: BaseLaunch) -> FrozenBase:
-    """Freeze ``base`` as the base of the session at ``session``: its ``base_launch.json`` and the digest its state
-    records, so :func:`frozen_base` reads it back."""
-    from hyperloom.orchestrator.state.shared_state import SharedState
+def _recorded_digest(session: Path) -> str:
+    try:
+        return (Path(session) / BASE_LAUNCH_DIGEST_FILE).read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return ""
 
-    path = write_base_launch(session, base)
-    state = SharedState.load_or_init(session)
-    state.base_launch_digest = base.digest()
-    state.save(session)
+
+def freeze_base(session: Path, base: BaseLaunch) -> FrozenBase:
+    """Freeze ``base`` as the base of the session at ``session``: its ``base_launch.json``, ``664`` below shared
+    storage unless it holds a credential, and its digest beside it, so :func:`frozen_base` reads it back."""
+    path = base_launch_path(session)
+    document = base.to_document()
+    digest = base.digest()
+    # shared: a later leg of the session may be another account
+    atomic_write_json(path, document, options=shared_options(document))
+    atomic_write_text(Path(session) / BASE_LAUNCH_DIGEST_FILE, f"{digest}\n", options=shared_options(digest))
     return FrozenBase(path, base)
 
 
@@ -271,6 +262,7 @@ def session_server_base() -> ServerBase:
 
 
 __all__ = [
+    "BASE_LAUNCH_DIGEST_FILE",
     "BASE_LAUNCH_FILE",
     "BASE_LAUNCH_METADATA_KEYS",
     "BaseLaunchMismatch",
@@ -289,6 +281,4 @@ __all__ = [
     "session_cards",
     "session_runner_owned",
     "session_server_base",
-    "shared_state_fields",
-    "write_base_launch",
 ]

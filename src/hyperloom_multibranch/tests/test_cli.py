@@ -86,8 +86,7 @@ from hyperloom.measure.points import PointError
 from hyperloom.measure.long_context.staging import cache_root
 from hyperloom.measure.runner.cache_build import CacheBuildError
 from hyperloom.measure.stack_identity import StackIdentity
-from hyperloom.launch.session_base import frozen_base
-from hyperloom.orchestrator.state.shared_state import SharedState
+from hyperloom.launch.session_base import base_launch_path, frozen_base
 from hyperloom_multibranch import cli
 from hyperloom_multibranch import cli_options
 from hyperloom_multibranch.blackboard import LocalBlackboard
@@ -3942,12 +3941,12 @@ def test_a_restart_that_cannot_read_the_session_before_its_baseline_leaves_it_an
     damage: str,
 ) -> None:
     layout = _killed_in_prelude(tmp_path / "session")
-    state = SharedState.state_path(layout.toolbox)
+    state = base_launch_path(layout.toolbox)
     state.parent.mkdir(parents=True, exist_ok=True)
     state.write_text("{" if damage == "not-json" else "{}", encoding="utf-8")
     if (
         damage == "another-accounts"
-    ):  # the owner-only state.json another account of the group left, as the OS refuses it
+    ):  # the owner-only base_launch.json another account of the group left, as the OS refuses it
         reads = Path.read_text
 
         def refused(path: Path, *args: object, **kwargs: object) -> str:

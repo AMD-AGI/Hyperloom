@@ -386,7 +386,8 @@ class SharedState(
     current_best: dict[str, Any] = field(default_factory=dict)
     # Immutable measurement evidence captured with the current-best promotion.
     current_best_measurement: dict[str, Any] = field(default_factory=dict)
-    # Digest of the session's frozen ``base_launch.json``; empty when the session froze none.
+    # Digest of the session's frozen ``base_launch.json``, a copy of ``base_launch.digest`` for the launch identity;
+    # empty when the session froze none.
     base_launch_digest: str = ""
     # Operator launch shape, persisted so a bare --resume serves the same contract.
     operator_server_args: str = ""
