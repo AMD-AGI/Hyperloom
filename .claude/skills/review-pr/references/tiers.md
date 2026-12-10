@@ -22,7 +22,7 @@ a failure surfaces, not by file size or churn.
 | 2 | `protocol/intent.py` | The intent schema every role backend validates its reply against (`validate_envelope`). A change reaches every emitter and the gate at once; a reply that stops validating is discarded mid-session, not caught at import |
 | 2 | `hyperloom_common/llm/llm_config.py`, `common/perf_metric.py` | Gateway env resolution and client construction for every role; `graded_axes_of` is what the phase handlers and writeback grade against |
 | 2 | `breakdown/schema.py`, `schema_framework.py`, `schema_kernel.py` | Typed shape of the persisted `session_breakdown.json`. Zero import fan-in, so nothing catches writer/reader drift |
-| 2 | `inference_optimizer/framework_paths.py` | Three non-interchangeable resolvers. Patches land in the wrong tree, or the session optimizes a tree it is not measuring |
+| 2 | `hyperloom/frameworks/framework_paths.py` | Three non-interchangeable resolvers. Patches land in the wrong tree, or the session optimizes a tree it is not measuring |
 | 2 | `kernelforge/cli/`, `kernelforge/config/` | Dispatched as `python -m kernelforge.cli` — a subprocess contract |
 | 3 | everything else | one phase handler, one executor helper, one agent tool, one KB view |
 
