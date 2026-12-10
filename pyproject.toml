@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+# The distribution keeps Hyperloom 1.x's name: 2.0 is a new tree behind the same package.
+name = "hyperloom-inference_optimizer"
+version = "2.0.0.dev0"
+description = "Hyperloom 2.0 (in development): workflows, plugins and CPU/GPU orchestration around the engine."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/AMD-AGI/Hyperloom"
+Source = "https://github.com/AMD-AGI/Hyperloom"
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+# Only hyperloom/ is packaged. hyperloom-1.0/ is a reference, and arbor/ is the engine's own repository.
+[tool.setuptools.packages.find]
+include = ["hyperloom", "hyperloom.*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

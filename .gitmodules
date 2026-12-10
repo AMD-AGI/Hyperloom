@@ -1,0 +1,4 @@
+[submodule "arbor"]
+	path = arbor
+	url = https://github.com/AMD-AGI/Arbor.git
+	branch = main

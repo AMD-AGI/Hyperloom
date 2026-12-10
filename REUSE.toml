@@ -1,0 +1,16 @@
+version = 1
+
+# The files of the 2.0 tree that cannot carry the SPDX lines themselves. Source files under hyperloom/ and tests/
+# carry them. hyperloom-1.0/ has its own REUSE.toml, and arbor/ is another repository: neither is named here, so
+# that this file adds no notice to what it does not own.
+[[annotations]]
+path = [
+    "README.md",
+    "pyproject.toml",
+    ".gitignore",
+    ".gitmodules",
+    "hyperloom/**/*.md",
+]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Advanced Micro Devices, Inc."
+SPDX-License-Identifier = "MIT"
