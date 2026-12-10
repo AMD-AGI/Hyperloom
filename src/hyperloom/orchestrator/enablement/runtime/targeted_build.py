@@ -266,10 +266,6 @@ class _TargetedRecipe:
         #: The environment the install step compiled in, which packaging its tree as wheels compiles in again.
         self.build_env: dict[str, str] = {}
 
-    def wheels(self, dest: Path) -> WheelBuild:
-        """Package what a successful :meth:`run` built as wheels under ``dest``."""
-        raise NotImplementedError
-
     def _run_argv(self, argv: Any, **kw: Any) -> Any:
         return self._run_argv_impl(argv, run=self._run, **kw)
 
@@ -413,6 +409,7 @@ class _AiterBuild(_TargetedRecipe):
         return self._autoselect(pip, env, sort_tags_desc)
 
     def wheels(self, dest: Path) -> WheelBuild:
+        """Package what a successful :meth:`run` built as a wheel under ``dest``."""
         argv = pip_wheel_argv(self.attempt_py, str(self.worktree_dir), dest)
         return collect_wheels(argv, dest, cwd=self.worktree_dir, env=self.build_env, run=self._run)
 
@@ -676,6 +673,7 @@ class _VllmBuild(_TargetedRecipe):
         return self._probed_success()
 
     def wheels(self, dest: Path) -> WheelBuild:
+        """Package what a successful :meth:`run` built as a wheel under ``dest``, with the packages its venv has."""
         argv = pip_wheel_argv(self.attempt_py, str(self.worktree_dir), dest, isolated=False)
         return collect_wheels(argv, dest, cwd=self.worktree_dir, env=self.build_env, run=self._run)
 
@@ -746,7 +744,7 @@ def run_vllm_source_build(
 
 # A build with the wheels of what it built
 
-_RECIPES: dict[str, type[_TargetedRecipe]] = {
+_RECIPES: dict[str, type[_AiterBuild] | type[_SglKernelBuild] | type[_VllmBuild]] = {
     "aiter": _AiterBuild,
     "framework_ext": _AiterBuild,
     "sgl_kernel": _SglKernelBuild,
@@ -765,17 +763,12 @@ class BuiltWheels:
 
 
 def build_wheels(
-    action: TargetedBuildAction,
-    attempt_root: str,
-    *,
-    run: Callable[..., Any] = subprocess.run,
-    git: Callable[..., Any] | None = None,
-    disk_preflight_fn: Callable[..., Any] | None = None,
+    action: TargetedBuildAction, attempt_root: str, *, run: Callable[..., Any] = subprocess.run
 ) -> BuiltWheels:
     """Run the isolated build of ``action.component``, one of :data:`BUILD_COMPONENTS`, and package what it built as
     wheels under the :data:`WHEELS_DIR` of ``attempt_root``; a build whose tree cannot be packaged is a failed one.
     Blocking."""
-    recipe = _RECIPES[action.component](action, attempt_root, run=run, git=git, disk_preflight_fn=disk_preflight_fn)
+    recipe = _RECIPES[action.component](action, attempt_root, run=run, git=None, disk_preflight_fn=None)
     result = recipe.run()
     if not result.ok:
         return BuiltWheels(result)

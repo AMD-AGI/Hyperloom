@@ -126,8 +126,7 @@ def _exact(requirement: str, resolved: Mapping[str, Mapping[str, str]]) -> str:
 class Installer:
     """Tries and installs the requests of a run of ``framework``; ``directory`` holds each round's trial, ``run``
     runs every command (as ``subprocess.run`` does), and ``python`` is the interpreter whose packages the server
-    runs on, this one.
-    ``touched`` says an install into that interpreter was started, whether or not it ended."""
+    runs on, this one. ``touched`` says an install into that interpreter was started, whether or not it ended."""
 
     framework: str
     directory: Path
@@ -210,11 +209,11 @@ class Installer:
         ours, theirs = (
             adapter.resolved_packages(python, list(UNLABELLED_ROCM_DISTRIBUTIONS)) for python in (self.python, venv)
         )
-        swapped = sorted(name for name in ours if theirs.get(name) != ours[name])
+        swapped = sorted(name for name in ours.keys() | theirs.keys() if theirs.get(name) != ours.get(name))
         if swapped:
             raise InstallRefused(
-                f"the install would replace {', '.join(swapped)} with an index's build, which is not a ROCm one; "
-                f"pick a version that runs on the installed {', '.join(swapped)}, or ask for a build of it"
+                f"the install would bring in an index's build of {', '.join(swapped)}, which is not a ROCm one; "
+                "pick a version that runs on what is installed, or ask for a build of it"
             )
         wheels: tuple[str, ...] = ()
         if action.acquisition_method == _EDITABLE_REF:

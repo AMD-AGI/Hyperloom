@@ -112,13 +112,16 @@ def test_a_trial_that_fails_leaves_the_servers_interpreter_untouched(
     assert not [call for call in shell.calls if call[0] == IMAGE_PYTHON and "install" in call]
 
 
-def test_a_trial_that_would_swap_an_unlabelled_rocm_build_for_an_index_build_is_refused(
-    tmp_path: Path, shell: Shell
+@pytest.mark.parametrize("pulled", ["amd-aiter", "sglang-kernel"])
+def test_a_trial_that_would_bring_in_an_index_build_of_an_unlabelled_rocm_package_is_refused(
+    tmp_path: Path, shell: Shell, pulled: str
 ) -> None:
-    shell.venv = {"sglang": "0.6.0", "amd-aiter": "0.2.0"}
+    shell.venv = {"sglang": "0.6.0", pulled: "0.2.0"}
 
-    with pytest.raises(InstallRefused, match="would replace amd-aiter with an index's build"):
+    with pytest.raises(InstallRefused, match=f"an index's build of {pulled}"):
         _installer(tmp_path, shell).try_out(1, InstallRequest(RUNTIME, {"packages": ["sglang==0.6.0"]}), ())
+
+    assert shell.installs() == []
 
 
 @pytest.mark.parametrize(
