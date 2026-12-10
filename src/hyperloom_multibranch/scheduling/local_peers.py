@@ -90,13 +90,13 @@ from hyperloom_multibranch.specialist.judging import Judging
 from hyperloom_multibranch.specialist.runtime import RuntimePacing, SpecialistRuntime
 
 if TYPE_CHECKING:
-    from hyperloom.orchestrator.actions.executors import GoldenLookup
+    from hyperloom.orchestrator.actions.executors.explore_prefilter.spec_decode_golden import GoldenLookup
     from hyperloom_multibranch.specialist.agent_onboarding import AgentSpec
     from hyperloom_multibranch.specialist.gate_client import GateClient
     from pathlib import Path
 
     from hyperloom.hosted.mcp_server import McpServer
-    from hyperloom.orchestrator.actions.executors import WorkloadShape
+    from hyperloom.rounds.workload.workload_envs import WorkloadShape
     from inference_suite.contracts import BaseLaunch
     from hyperloom.measure.compile import ComponentLayout
     from hyperloom.measure.hosted_spec import SpecContext
@@ -313,7 +313,7 @@ def workload_shape(workload: Workload) -> WorkloadShape:
     """The topology, concurrency and precision every point of ``workload`` is rendered at, and for an InferenceX
     workload its sequence lengths and the context it was settled at."""
 
-    from hyperloom.orchestrator.actions.executors import WorkloadShape
+    from hyperloom.rounds.workload.workload_envs import WorkloadShape
 
     request = workload.inferencex
     lengths = {} if request is None else {"isl": request.isl, "osl": request.osl}
@@ -604,7 +604,7 @@ def _golden_lookup(toolbox_dir: Path, workload: Workload) -> GoldenLookup | None
     model of the base launch frozen in ``toolbox_dir``; ``None`` for an AgentX workload and for one that sends a
     prompt dataset, whose prompts are real."""
 
-    from hyperloom.orchestrator.actions.executors import session_golden_lookup
+    from hyperloom.orchestrator.actions.executors.explore_prefilter.spec_decode_golden import session_golden_lookup
 
     if workload.inferencex is None or workload.inferencex.dataset:
         return None

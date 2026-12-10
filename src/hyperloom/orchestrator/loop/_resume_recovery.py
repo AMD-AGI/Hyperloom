@@ -66,8 +66,7 @@ class ResumeRecoveryMixin:
             ``unrestored_operator_files`` the uncommitted work set aside there, which stays in the window's directory.
         """
         summary: dict[str, Any] = {"reversed": [], "artifacts_reverted": [], "restored": [], "failed": []}
-        recovery = pending.get("recovery")
-        window_id = str(recovery.get("window") or "") if isinstance(recovery, dict) else ""
+        window_id = str(pending["recovery"].get("window") or "")
         if not window_id:
             if pending.get("patches") or pending.get("artifacts") or pending.get("attempt_venv_root"):
                 summary["failed"].append("pending integration names no change window")

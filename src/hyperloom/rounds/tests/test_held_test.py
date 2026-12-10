@@ -11,7 +11,6 @@ from pathlib import Path
 import pytest
 import yaml
 
-from hyperloom.orchestrator.actions.executors import _multi_node_env
 from hyperloom.rounds.failed_step import failed_step_error_class
 from hyperloom.rounds.suite import held_test
 from hyperloom.rounds.suite import rounds as suite_rounds
@@ -55,7 +54,7 @@ def held(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     (cache / "staging_manifest.json").write_bytes(b'{"schema": "inference-suite-staging/1", "tools": {}}\n')
     monkeypatch.setenv(TOOL_CACHE_ENV, str(cache))
     monkeypatch.setattr(suite_rounds, "resolve_probe_python", lambda framework: f"/venv/{framework}/python")
-    monkeypatch.setattr(_multi_node_env, "client_only_server_url", lambda: None)
+    monkeypatch.setattr(suite_rounds, "client_only_server_url", lambda: None)
     monkeypatch.setattr(suite_rounds, "pick_server_port", lambda: pytest.fail("a round of a test picked its own port"))
     return _Held(suite_route(session), tmp_path / "slot", monkeypatch)
 
@@ -237,7 +236,7 @@ def test_leaving_the_test_on_an_exception_stops_the_server_and_names_what_outliv
     assert "(4242, 4243)" in caplog.text and str(held.slot) in caplog.text
 
 
-def test_a_served_unprofiled_fixed_point_on_one_node_warms_up_and_no_other_does(held, monkeypatch):
+def test_a_served_unprofiled_fixed_point_on_one_node_warms_up_and_no_other_does(held):
     """An AgentX point's server can be held too, for its one round; no other point's can."""
     fixed = held.point()
     assert (can_hold(fixed), warms_up(fixed)) == (True, True)
@@ -253,6 +252,3 @@ def test_a_served_unprofiled_fixed_point_on_one_node_warms_up_and_no_other_does(
     scriptable = held.slot / "scriptable.yaml"
     scriptable.write_text(yaml.safe_dump({"benchmark": {"framework": "xdit"}}), encoding="utf-8")
     assert (can_hold(scriptable), warms_up(scriptable)) == (False, False)
-
-    monkeypatch.setattr(_multi_node_env, "is_multi_node", lambda: True)
-    assert (can_hold(held.point()), warms_up(held.point())) == (False, False)

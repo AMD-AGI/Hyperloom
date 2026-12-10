@@ -56,6 +56,22 @@ def _forbidden(*_args, **_kwargs):
     pytest.fail("a skipped round must not provision, apply, replay or measure anything")
 
 
+class _ReachedTheBench(Exception):
+    """Raised in place of the bench: the round passed the gate, and nothing after the bench is under test."""
+
+
+def _stop_at_the_bench(monkeypatch) -> list[Any]:
+    """Let a round through to its bench and end it there; the returned list holds the variant it would measure."""
+    benched: list[Any] = []
+
+    async def bench(*, grid, **_kwargs):
+        benched.extend(grid)
+        raise _ReachedTheBench
+
+    monkeypatch.setattr(integrate_bench, "run_grid", bench)
+    return benched
+
+
 @pytest.fixture(autouse=True)
 def _nothing_runs(monkeypatch, tmp_path):
     patch_integrate_patch_roots(monkeypatch, tmp_path)
@@ -243,36 +259,38 @@ async def test_a_setting_that_names_a_file_of_the_session_is_skipped(tmp_path, f
     table.parent.mkdir(parents=True)
     table.write_text("M,N,K\n", encoding="utf-8")
     state = _state()
-    result = await _integrate(session, state, {"specialist_task_id": _SPEC, "apply_only": True, **setting(table)})
+    result = await _integrate(session, state, {"specialist_task_id": _SPEC, **setting(table)})
     _assert_skipped(result, state, framework_tree, "a session file named by")
 
 
-async def test_a_setting_that_names_a_file_outside_the_session_passes_the_gate(tmp_path, framework_tree):
+async def test_a_setting_that_names_a_file_outside_the_session_passes_the_gate(tmp_path, framework_tree, monkeypatch):
     session = tmp_path / "session"
     _specialist(session)
     shipped = tmp_path / "image" / "default.csv"
     shipped.parent.mkdir()
     shipped.write_text("M,N,K\n", encoding="utf-8")
-    params = {"specialist_task_id": _SPEC, "apply_only": True, "extra_envs": {"AITER_CONFIG_GEMM_BF16": str(shipped)}}
-    result = await _integrate(session, _state(), params)
-    assert result["status"] == "applied_no_bench"
+    benched = _stop_at_the_bench(monkeypatch)
+    params = {"specialist_task_id": _SPEC, "extra_envs": {"AITER_CONFIG_GEMM_BF16": str(shipped)}}
+    with pytest.raises(_ReachedTheBench):
+        await _integrate(session, _state(), params)
+    (variant,) = benched
+    assert variant.extra_envs == {"AITER_CONFIG_GEMM_BF16": str(shipped)}
 
 
-async def test_launch_configuration_passes_the_gate(tmp_path, framework_tree):
+async def test_launch_configuration_passes_the_gate(tmp_path, framework_tree, monkeypatch):
     session = tmp_path / "session"
     _specialist(session)
-    result = await _integrate(
-        session,
-        _state(),
-        {
-            "specialist_task_id": _SPEC,
-            "extra_server_args": "--max-num-seqs 256",
-            "extra_envs": {"VLLM_ROCM_USE_AITER": "1"},
-            "apply_only": True,
-        },
-    )
-    assert result["status"] == "applied_no_bench"
-    assert result["extra_envs_applied"] == {"VLLM_ROCM_USE_AITER": "1"}
+    benched = _stop_at_the_bench(monkeypatch)
+    params = {
+        "specialist_task_id": _SPEC,
+        "extra_server_args": "--max-num-seqs 256",
+        "extra_envs": {"VLLM_ROCM_USE_AITER": "1"},
+    }
+    with pytest.raises(_ReachedTheBench):
+        await _integrate(session, _state(), params)
+    (variant,) = benched
+    assert variant.extra_server_args == "--max-num-seqs 256"
+    assert variant.extra_envs == {"VLLM_ROCM_USE_AITER": "1"}
 
 
 def test_an_enablement_round_with_only_flags_passes_the_gate(tmp_path):
@@ -284,13 +302,19 @@ def test_an_enablement_round_with_only_flags_passes_the_gate(tmp_path):
     assert source_change_skip(attempt, params, tmp_path) is None
 
 
-async def test_without_the_flag_a_patch_is_applied(tmp_path, framework_tree):
+async def test_without_the_flag_a_patch_is_applied(tmp_path, framework_tree, monkeypatch):
     session = tmp_path / "session"
     _specialist(session, patches=[_PATCH])
-    result = await _integrate(
-        session,
-        _state(no_source_changes=False),
-        {"specialist_task_id": _SPEC, "framework_source_root": str(framework_tree), "apply_only": True},
-    )
-    assert result["status"] == "applied_no_bench"
-    assert (framework_tree / "src.py").read_text(encoding="utf-8").endswith("return 2\n")
+    source = framework_tree / "src.py"
+    at_the_bench: list[str] = []
+
+    async def bench(**_kwargs):
+        at_the_bench.append(source.read_text(encoding="utf-8"))
+        raise _ReachedTheBench
+
+    monkeypatch.setattr(integrate_bench, "run_grid", bench)
+    params = {"specialist_task_id": _SPEC, "framework_source_root": str(framework_tree)}
+    with pytest.raises(_ReachedTheBench):
+        await _integrate(session, _state(no_source_changes=False), params)
+    (measured,) = at_the_bench
+    assert measured.endswith("return 2\n")

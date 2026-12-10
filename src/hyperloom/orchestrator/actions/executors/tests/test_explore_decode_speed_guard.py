@@ -13,11 +13,11 @@ import pytest
 
 from hyperloom.common.perf_metric import DECODE_SPEED_P50, GRADED_INTVTY, TPOT_P50_MS, VERDICT_KEEP
 from hyperloom.orchestrator.actions.executors.explore import _ExploreRound
-from hyperloom.orchestrator.actions.executors.grid._grid_base import GridVariant
-from hyperloom.orchestrator.actions.executors.grid._variant_rows import _measured_row, _VariantOutcome, _VariantSlot
+from hyperloom.rounds.grid.grid_base import GridVariant
+from hyperloom.rounds.grid.variant_rows import _measured_row, _VariantOutcome, _VariantSlot
 from hyperloom.orchestrator.actions.executors.integrate._integrate_bench import _bench_row
 from hyperloom.orchestrator.actions.executors.integrate._integrate_perf_gate import _GateBasis, _grade_throughput
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import LaunchLayer
+from hyperloom.rounds.workload.workload_envs import LaunchLayer
 
 # The session's anchor: a full round's measurement, as baseline promotion and current_best hold it.
 _ANCHOR = {

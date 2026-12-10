@@ -395,7 +395,7 @@ class TestFailedStepClasses:
     def test_a_broken_pin_is_a_candidate_failure_of_its_own_class(self):
         from inference_suite.contracts import FailedStep
 
-        from hyperloom.orchestrator.actions.executors._failed_step import failed_step_error_class
+        from hyperloom.rounds.failed_step import failed_step_error_class
 
         error_class = failed_step_error_class(FailedStep.PINNED_ARG_CHANGED)
         assert error_class == "pinned_arg_changed"

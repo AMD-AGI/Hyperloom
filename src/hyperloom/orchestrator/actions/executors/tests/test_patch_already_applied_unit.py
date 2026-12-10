@@ -319,7 +319,7 @@ async def test_a_patch_held_at_another_line_is_present_on_every_kind_of_tree(tmp
         "patches": [str(patch)],
     }
 
-    result = await executor(_make_ctx("t-offset", params, _approved_state()))
+    result = await executor(_make_ctx("t-offset", params, SharedState()))
 
     assert result["status"] == "already_present"
     assert result["already_present"] == [{"patch": str(patch), "check": PresenceCheck.GIT_REVERSE_APPLY.value}]

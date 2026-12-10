@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .candidate_builds import served_by
+from hyperloom.rounds.candidate_builds import served_by
 
 if TYPE_CHECKING:
     from hyperloom.common.deadline import Deadline

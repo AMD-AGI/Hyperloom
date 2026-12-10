@@ -16,7 +16,7 @@ from unittest.mock import AsyncMock
 import pytest
 import yaml
 
-from hyperloom.orchestrator.actions.executors.candidate_builds import TreeBuild, TreeBuildStatus
+from hyperloom.rounds.candidate_builds import TreeBuild, TreeBuildStatus
 from hyperloom.orchestrator.kernel import request_handlers as krh
 from hyperloom.orchestrator.actions.executors.report import ReportExecutor
 from hyperloom.orchestrator.tests.mock_backend import MockBackend, ScriptedPlan

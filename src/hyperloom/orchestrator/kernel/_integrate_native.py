@@ -19,14 +19,14 @@ from pathlib import Path
 from typing import Any
 
 from ..actions.executors._kernel_agent_tool import HandlerResult
-from ..actions.executors.candidate_builds import (
+from hyperloom.rounds.candidate_builds import (
     NATIVE_BUILD_INFRA_CLASS,
     NATIVE_COMPILE_ERROR_CLASS,
     CandidateBuilds,
     TreeBuild,
     TreeBuildStatus,
 )
-from ..state.failure_evidence import FAILURE_ATTRIBUTION_ENVIRONMENT
+from hyperloom.rounds.failure_evidence import FAILURE_ATTRIBUTION_ENVIRONMENT
 from ._integrate_outcomes import _FailureVerdict, _integrate_failure, _patch_written_paths
 from .served_imports import PATCH_OUTSIDE_SERVED_ROOTS
 

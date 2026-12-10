@@ -95,7 +95,7 @@ facts:
     names:
       env: ROCR_VISIBLE_DEVICES
     examples:
-      - "hyperloom.orchestrator.actions.executors.gpu._gpu_pin: a benchmark point's cards are pinned through it"
+      - "hyperloom.rounds.gpu.gpu_pin: a benchmark point's cards are pinned through it"
       - "hyperloom.measure.runner.run: the runner reads the ordinals its sandbox's mask lists"
 
   kfd_process_listing:

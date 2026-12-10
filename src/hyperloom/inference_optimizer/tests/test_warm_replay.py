@@ -3374,7 +3374,7 @@ diff --git a/python/sglang/srt/environ.py b/python/sglang/srt/environ.py
 -SGLANG_Y = 0
 +SGLANG_Y = 1
 """
-_KERNEL_PATCH = """\
+_REPLAYED_KERNEL_PATCH = """\
 diff --git a/pkg/kernel.py b/pkg/kernel.py
 --- a/pkg/kernel.py
 +++ b/pkg/kernel.py
@@ -3397,7 +3397,7 @@ def _combined_replay_whose_overlay_fails(tmp_path: Path) -> tuple[Coordinator, P
         (root / "pkg").mkdir(parents=True)
         (root / "pkg" / "kernel.py").write_text(text, encoding="utf-8")
     kernel_patch = tmp_path / "kernel.patch"
-    kernel_patch.write_text(_KERNEL_PATCH, encoding="utf-8")
+    kernel_patch.write_text(_REPLAYED_KERNEL_PATCH, encoding="utf-8")
     kernel_file = kernel_root / "pkg" / "kernel.py"
     applied = _maybe_apply_kernel_patch(
         {

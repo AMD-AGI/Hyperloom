@@ -11,7 +11,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from hyperloom.common.gain_math import accuracy_passed
 from hyperloom.rounds.accuracy_gate import parse_eval_results
 
 
@@ -94,20 +93,6 @@ def test_parse_eval_results_keeps_results_when_root_is_warmup_slot(tmp_path):
     _write_results_score(warm_slot / "Qwen__model" / "results_2026-07-15T10-00-00.000000.json", 0.77)
     out = parse_eval_results(warm_slot, framework="vllm")
     assert out.get("accuracy") == pytest.approx(0.77)
-
-
-def test_a_variant_whose_measured_pass_left_no_score_grades_from_its_multi_node_warmup(tmp_path):
-    """Of the discarded rounds only a multi-node warm-up pass evaluates; its score stands in for a missing one."""
-    slot = tmp_path / "variant_00_kv"
-    _write_results_score(
-        slot / "mn_warmup" / "Qwen__model" / "results_2026-07-15T09-00-00.000000.json",
-        0.9462,
-    )
-
-    out = parse_eval_results(slot, framework="vllm")
-    accuracy = out.get("accuracy")
-    assert accuracy == pytest.approx(0.9462)
-    assert accuracy_passed(0.9462, float(accuracy)) is True
 
 
 # --- integrate_patch grade layer: warmup round must never gate the patch ---

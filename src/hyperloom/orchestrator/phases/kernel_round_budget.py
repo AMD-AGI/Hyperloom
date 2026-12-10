@@ -12,7 +12,7 @@ from hyperloom.rounds.stop_attribution import PHASE_TIME_EXHAUSTED_CLASS, STOPPE
 from . import machine_state as _phase_state
 
 if TYPE_CHECKING:
-    from ..actions.executors.candidate_builds import CandidateBuilds
+    from hyperloom.rounds.candidate_builds import CandidateBuilds
 
 
 def measurement_round_sec(state: Any) -> float:
