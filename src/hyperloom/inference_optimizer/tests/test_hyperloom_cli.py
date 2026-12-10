@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import importlib
 import os
-import shutil
 import subprocess
 import sys
 import types
@@ -69,31 +68,42 @@ def test_unknown_or_missing_subcommand_prints_usage(
 def test_help_lists_commands(calls: list[tuple[str, list[str]]], capsys: pytest.CaptureFixture[str]) -> None:
     assert cli.main(["--help"]) == 0
     out = capsys.readouterr().out
-    for name in ("setup", "check", "optimize", "run", "final-only", "recover", "quantize", "session", "hosted"):
+    for name in (
+        "setup",
+        "check",
+        "optimize",
+        "run",
+        "final-only",
+        "review",
+        "recover",
+        "quantize",
+        "session",
+        "hosted",
+    ):
         assert f"  {name}" in out
 
 
 @pytest.fixture
 def handed(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, list[str], str]]:
-    """Stands in for ``os.execvp`` with every command installed: each hand-over and the ``PATH`` it would run with."""
+    """Stands in for ``os.execv``: each hand-over and the ``PATH`` it would run with.  No ``hyperloom-multibranch`` is
+    on ``PATH``, as in a ``pip install --target`` workspace, whose console scripts land in a ``bin`` no ``PATH`` names."""
     handovers: list[tuple[str, list[str], str]] = []
-    monkeypatch.setenv("PATH", "/usr/bin")
-    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
-    monkeypatch.setattr(os, "execvp", lambda file, argv: handovers.append((file, list(argv), os.environ["PATH"])))
+    monkeypatch.setenv("PATH", "/opt/elsewhere/bin")
+    monkeypatch.setattr(os, "execv", lambda file, argv: handovers.append((file, list(argv), os.environ["PATH"])))
     return handovers
 
 
-COMMAND = "hyperloom-multibranch"
+MODULE = [sys.executable, "-m", "hyperloom_multibranch"]
 WORKLOAD = ["--model", "m", "--max-hours", "6"]
 
 
-def test_run_replaces_the_process_with_a_one_branch_run_of_the_multibranch_command_of_this_interpreter(
+def test_run_replaces_the_process_with_a_one_branch_run_of_the_multibranch_package_on_this_interpreter(
     handed: list[tuple[str, list[str], str]],
 ) -> None:
     assert cli.main(["run", *WORKLOAD]) == 0
 
-    one_branch = [COMMAND, "run", *WORKLOAD, "--max-branches", "1"]
-    assert handed == [(COMMAND, one_branch, f"{Path(sys.executable).parent}{os.pathsep}/usr/bin")]
+    one_branch = [*MODULE, "run", *WORKLOAD, "--max-branches", "1"]
+    assert handed == [(sys.executable, one_branch, f"{Path(sys.executable).parent}{os.pathsep}/opt/elsewhere/bin")]
 
 
 @pytest.mark.parametrize(
@@ -105,25 +115,15 @@ def test_run_replaces_the_process_with_a_one_branch_run_of_the_multibranch_comma
         ["run", "--resume", "s"],
         ["run", "--res=s"],
         ["final-only", "s"],
+        ["review", "--session", "s", "approve"],
     ],
 )
-def test_a_run_that_gives_its_branch_count_or_a_session_and_final_only_are_handed_over_as_given(
+def test_a_run_that_gives_its_branch_count_or_a_session_final_only_and_review_are_handed_over_as_given(
     handed: list[tuple[str, list[str], str]], argv: list[str]
 ) -> None:
     assert cli.main(argv) == 0
 
-    assert [handover[1] for handover in handed] == [[COMMAND, *argv]]
-
-
-def test_run_without_the_multibranch_command_exits_two_naming_it(
-    handed: list[tuple[str, list[str], str]], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    monkeypatch.setattr(shutil, "which", lambda name: None)
-
-    assert cli.main(["run", "--model", "m"]) == 2
-
-    assert COMMAND in capsys.readouterr().err
-    assert handed == []
+    assert [handover[1] for handover in handed] == [[*MODULE, *argv]]
 
 
 def test_python_dash_m_hyperloom_runs_the_dispatcher() -> None:
