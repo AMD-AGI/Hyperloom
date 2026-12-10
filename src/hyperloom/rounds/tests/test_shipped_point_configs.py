@@ -11,8 +11,8 @@ import pytest
 import yaml
 
 from hyperloom.common.benchmark_config import BenchmarkPoint
-from hyperloom.frameworks.framework_registry import is_scriptable, shipped_config_name
-from hyperloom.inference_optimizer.session.paths import asset_root
+from hyperloom.frameworks.framework_registry import is_scriptable
+from hyperloom.rounds.shipped_configs import shipped_config
 from hyperloom.rounds.suite.config import scriptable_workload
 
 _FRAMEWORKS = ("atom", "sglang", "vllm", "xdit")
@@ -30,7 +30,7 @@ _GRAPH_REPLAY_ENV = {
 
 
 def _text(kind: str, framework: str) -> str:
-    return (asset_root() / "assets" / "configs" / shipped_config_name(kind, framework)).read_text("utf-8")
+    return shipped_config(kind, framework).read_text("utf-8")
 
 
 def _block(kind: str, framework: str) -> dict[str, Any]:

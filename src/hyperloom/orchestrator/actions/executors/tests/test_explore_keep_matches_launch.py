@@ -15,10 +15,11 @@ from hyperloom.launch.server_args import server_arg_groups
 from hyperloom.rounds.agentx_point import LaunchChanges, apply_launch_changes
 from hyperloom.orchestrator.actions.executors.explore import _ExploreRound
 from hyperloom.rounds.grid.grid_runner import GridRecipe, GridVariant, build_variant_yaml
+from hyperloom.rounds.shipped_configs import shipped_config
 from hyperloom.rounds.workload.workload_envs import LaunchLayer
 
 _INHERITED_ARGS = "--tensor-parallel-size 1"
-_BASELINE_VLLM = Path(__file__).parents[4] / "inference_optimizer" / "assets" / "configs" / "baseline_vllm.yaml"
+_BASELINE_VLLM = shipped_config("baseline", "vllm")
 _MTP2 = '--speculative-config {"method":"mtp","num_speculative_tokens":2}'
 _MTP3 = '--speculative-config {"method":"mtp","num_speculative_tokens":3}'
 

@@ -84,7 +84,7 @@ whose glob matches it (`*` crosses `/`); a path no row matches is `medium`.
 | high | `scripts/code_metrics*.py`, `scripts/pr_hygiene.py`, `scripts/ci_code_changed.py`, `.importlinter`, `.pre-commit-config.yaml`, `.gitleaks.toml` | the gates, and what decides which of them run |
 | high | `pyproject.toml`, `docs/compatibility.rst` | dependency pins and gate limits (rule X7) |
 | high | `*install*.sh`, `*local_setup.sh` | install and launch scripts: they run only on GPU hosts, and pr-hygiene sizes them at zero |
-| high | `*assets/configs/baseline_*` | the baseline benchmark configs every gain is measured against |
+| high | `*rounds/configs/baseline_*` | the baseline benchmark configs every gain is measured against |
 | medium | `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `docs/contributing/*` | the authoring contract agents load |
 | medium | `docs/reference/*` | pages the runtime agent is told to read (`inference_optimizer/SKILL.md`) |
 | medium | `.env.template`, `examples/skills/*`, `examples/*/SKILL.md` | copied to `.env` at install; agent skills amd/skills federates or the wheel installs (`pyproject.toml`) |

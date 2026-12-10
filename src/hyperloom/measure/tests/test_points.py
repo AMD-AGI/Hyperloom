@@ -24,7 +24,7 @@ from hyperloom.measure.compile import (
     LocalBlobStore,
     PackageBase,
 )
-from hyperloom.inference_optimizer.session.paths import asset_root
+from hyperloom.rounds.shipped_configs import SHIPPED_CONFIGS_DIR
 from hyperloom.measure import points
 from hyperloom.measure.points import (
     AGENTX_PROFILE_STEPS,
@@ -345,7 +345,7 @@ def test_a_profile_point_names_the_c_stacks_of_its_snapshot_dump_without_addr2li
 def test_every_shipped_profile_configuration_replays_graphs_node_by_node_and_no_baseline_does(framework):
     """The setting is the HIP runtime's, so the vLLM and ATOM profiles carry it as the SGLang one does."""
 
-    configs = asset_root() / "assets" / "configs"
+    configs = SHIPPED_CONFIGS_DIR
     profile = load(configs / f"profile_{framework}.yaml")["benchmark"]["envs"]
     baseline = load(configs / f"baseline_{framework}.yaml")["benchmark"]["envs"]
 
@@ -354,7 +354,7 @@ def test_every_shipped_profile_configuration_replays_graphs_node_by_node_and_no_
 
 
 def test_a_framework_that_runs_no_torch_profiler_has_no_profile_point(tmp_path, model, blobs):
-    config = asset_root() / "assets" / "configs" / "baseline_llamacpp.yaml"
+    config = SHIPPED_CONFIGS_DIR / "baseline_llamacpp.yaml"
     canonical = default_canonical(
         tmp_path / "canonical", primary_concurrency=8, config_path=config, model_path=str(model), shape=WorkloadShape()
     )

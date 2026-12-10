@@ -931,10 +931,10 @@ do not continue to `python -m hyperloom optimize`.
 Default configs live here:
 
 ```bash
-src/hyperloom/inference_optimizer/assets/configs/baseline_sglang.yaml
-src/hyperloom/inference_optimizer/assets/configs/baseline_vllm.yaml
-src/hyperloom/inference_optimizer/assets/configs/profile_sglang.yaml
-src/hyperloom/inference_optimizer/assets/configs/profile_vllm.yaml
+src/hyperloom/rounds/configs/baseline_sglang.yaml
+src/hyperloom/rounds/configs/baseline_vllm.yaml
+src/hyperloom/rounds/configs/profile_sglang.yaml
+src/hyperloom/rounds/configs/profile_vllm.yaml
 ```
 
 `benchmark.model` is **fallback only**: the optimizer overrides it at
@@ -1192,15 +1192,11 @@ and ROCm/TileLang envs (`SGLANG_OPT_USE_MULTI_STREAM_OVERLAP`,
 (`SGLANG_ENABLE_SPEC_V2` / `--speculative-*`) is model-specific — only
 where a draft/MTP path exists, benchmarked with chat-formatted prompts.
 
-### Per-Run Asset Override (advanced)
+### Per-Run Config Override (advanced)
 
-To override shipped configs without editing them, materialize a per-run asset
-root and `export INFERENCE_OPTIMIZER_ASSET_ROOT="$ASSET_ROOT"` (env var, not a
-CLI flag; `asset_root()` raises `AssetRootNotFound` if the dir is missing).
-`mkdir -p "$ASSET_ROOT/assets/configs"`, `ln -sfn` `orchestrator/` from
-`$REPO_ROOT/src/hyperloom/`, then
-copy + edit the relevant `baseline_*.yaml` / `profile_*.yaml`. Reach for this
-only when `rounds.workload.workload_envs.materialize_config_with_envs` defaults don't fit
+To override a shipped baseline config without editing it, copy the relevant
+`baseline_*.yaml`, edit the copy and pass it with `--benchmark-config`. Reach
+for this only when `rounds.workload.workload_envs.materialize_config_with_envs` defaults don't fit
 (e.g. per-yaml `profiler.torch_profiler.enabled`); otherwise `--model` /
 `--gpu-type` overrides are enough.
 
