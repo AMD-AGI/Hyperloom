@@ -30,6 +30,7 @@ import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from typing import TypeVar
 
 from hyperloom.contracts.recipe import Recipe
 from hyperloom.common.outside_facts.component_layout import CHECKOUT_BASE
@@ -69,6 +70,10 @@ from hyperloom_multibranch.repo.isolated_git import (
 )
 
 logger = logging.getLogger(__name__)
+
+_Built = TypeVar("_Built")
+#: The component every session's source base lays out beside the framework when the image has a develop install of it.
+AITER = "aiter"
 
 #: The file in a base's git directory that names the paths each worktree links rather than holds.
 LINKED_PATHS = "hyperloom-third-party"
@@ -712,6 +717,22 @@ def _with_checkout(component: str, package: PackageBase, layout: ComponentLayout
     return package.path
 
 
+def with_optional_aiter(
+    build: Callable[[tuple[str, ...]], _Built], source: Path, framework: str, native: Sequence[str]
+) -> _Built:
+    """What ``build`` makes over a source base laid out at ``source`` from ``framework``, aiter and the ``native``
+    components, or without aiter when the base refuses it: not installed in the image, or installed with an upstream
+    commit :func:`installed_upstream` cannot resolve. The session's start checked the framework, and the toolbox's
+    build preflight the native checkouts, so a refusal is aiter's. The native components come last: one may lie
+    inside the framework's tree."""
+    try:
+        return build((framework, AITER, *native))
+    except UnsupportedComponentError as refused:
+        logger.warning("the specialists' source base leaves aiter out, so they cannot change it: %s", refused)
+        shutil.rmtree(source)
+        return build((framework, *native))
+
+
 @dataclass(frozen=True)
 class Changes:
     """The files a worktree's change writes and deletes, relative to the worktree's root."""
@@ -958,4 +979,5 @@ __all__ = [
     "keep_git_files_own",
     "source_unkept",
     "linked_paths",
+    "with_optional_aiter",
 ]
