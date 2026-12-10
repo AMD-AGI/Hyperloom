@@ -15,7 +15,6 @@ from hyperloom.common.preflight.preflight_env import dotenv_is_authoritative
 
 _ASSETS_DIR = Path(__file__).resolve().parent / "assets"
 _INSTALL_BAREMETAL_SH = _ASSETS_DIR / "install_baremetal.sh"
-_PACKAGE_SKILL = Path(__file__).resolve().parent / "SKILL.md"
 
 _AMBIENT_LLM_ENV_PREFIXES = ("ANTHROPIC_", "OPENAI_")
 _AMBIENT_LLM_ENV_KEYS = {
@@ -28,7 +27,6 @@ _AMBIENT_RUNTIME_ENV_KEYS = {
     "USER_DATA_PATH",
     "HYPERLOOM_RUNTIME_DIR",
     "KERNEL_AGENT_ENV",
-    "HYPERLOOM_SKILL_PATH",
     "PYTHONPATH",
 }
 
@@ -77,7 +75,6 @@ def main(argv: list[str] | None = None) -> int:
         _scrub_ambient_setup_env(env)
         env["HYPERLOOM_SETUP_ENV_AUTHORITATIVE"] = "1"
     env["REPO_ROOT"] = str(root)
-    env["HYPERLOOM_SKILL_PATH"] = str(_PACKAGE_SKILL)
 
     cmd: list[str] = ["bash", str(installer)]
     if args.check_only:
