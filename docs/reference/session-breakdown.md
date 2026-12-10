@@ -21,6 +21,8 @@ consumer (results service, notebooks, custom
 dashboards). One file per session, written to
 `$SESSION_DIR/session_breakdown.json` at session end (and on
 operator demand using [`dump_session_breakdown.py`](operator-scripts.md)).
+A multi-branch session writes its own, under `MB-reports/`; see
+[Multi-branch sessions](#multi-branch-sessions).
 
 The authoritative source of truth for the wire shape is
 [`src/hyperloom/inference_optimizer/breakdown/schema.py`](https://github.com/AMD-AGI/Hyperloom/blob/main/src/hyperloom/inference_optimizer/breakdown/schema.py),
@@ -1017,6 +1019,67 @@ The following example shows a complete `session_breakdown.json` for a finished G
 All three paths share the same builder
 (`hyperloom.inference_optimizer.breakdown.build`), so the output is identical
 regardless of producer.
+
+---
+
+## Multi-branch sessions
+
+A `hyperloom-multibranch` session writes its breakdown to
+`MB-reports/session_breakdown.json` in its session directory, beside
+`MB-report.json`. CLOSE writes it once, after it has stopped everything; a
+later CLOSE (a `run --resume`, a `final-only`) rebuilds it, and the
+concurrency sweep after CLOSE adds `conc_sweep_summary` as
+[Versioning](#versioning) describes. Nothing writes it while the session runs.
+
+A tree of branches is not one lineage of phases, so the file has its own
+`schema_version`, `multibranch-2`, and `exporter_version`,
+`hyperloom-multibranch-breakdown-3`. `schema_version` is what tells the two
+flows apart; it has no `vN` prefix to parse. The contract core reads as
+follows:
+
+| Field | In a multi-branch breakdown |
+|---|---|
+| `schema_version`, `exporter_version`, `exported_at_utc` | The same keys, with the versions above. |
+| `metadata.session.session_id`, `claw_session_id`, `code_revision` | The same keys. The block also has `created_at_utc` and `ended_at_utc`: when the session started and when it last stopped everything. |
+| `metadata.task_config` fields, `metadata.grading.benchmark_mode` | The single-lineage keys and value formats, as far as the session profile PRELUDE records fills them. `task_config.workload_signature` is the digest a single-lineage session of the same workload carries, and `metadata.versions` names the framework. A session that stopped before PRELUDE recorded its profile has no `task_config`, `grading` or `versions`. |
+| `outcome.status` | `completed` exactly when the session exits 0; `aborted` when it stopped for `signal`, `killed` or `no_measurement_cards`; `failed` otherwise: an error the session does not handle (stop reason `aborted`), a failed PRELUDE baseline, a FINAL that chose nothing, or a stop that left a process or a test behind. |
+| `outcome.stop_reason` | The multi-branch vocabulary: `time_exhausted`, `gpu_hours_exhausted`, `llm_budget_exhausted`, `judge_stopped`, `finished_after_restart`, `mapped`, `review_rejected`, `signal`, `killed`, `no_measurement_cards`, `prelude_baseline_failed` or `aborted`. |
+| `outcome.stage_reached` | The furthest of `prelude`, `explore` and `final` the session entered, `""` when it entered none; never `close`. |
+| `outcome.baseline` | The root's recorded baseline as `output_throughput` and `perf`, laid out as a single-lineage baseline is; no other key. |
+| `outcome.final` | `output_throughput`, `perf`, `gain_pct` and `graded_on`: FINAL's reproduced value of the commit it chose, on the session's metric alone. A session graded on the output axis has it under `output_throughput`, every `perf` axis null; any other, an AgentX session included, has a null `output_throughput` and the value under `perf` on the axis `graded_on` names. Every figure is null when FINAL chose nothing. |
+
+A second stop signal can still cut CLOSE short after the breakdown is
+written, so `MB-report.json` stays authoritative for how CLOSE ended.
+
+The single-lineage sections a tree of branches has nothing for are left out
+rather than written empty, under the missing-data rule above:
+
+- `timeline`, `metadata.workflow` and `outcome.stage_reached_recorded`: the
+  branches run concurrently, so there is no single sequence of stages.
+  Without them a multi-branch breakdown does not validate against the
+  workflow-evaluation JSON Schema, and is not meant to.
+- `outcome.validation`, `variants`, `anchoring_eval` and
+  `derived_from_event_ids`, and `outcome.final.action_path`: each describes
+  one linear stack of adopted changes. A multi-branch commit's ancestry is a
+  graph, and the gain of each `committed` row is over its parent.
+- `close.status`, `steps`, `artifacts` and `close_sequence_done`, and the
+  progress blocks: the breakdown is written before CLOSE ends, and
+  `MB-report.json` records how it ended.
+- `metadata.session.tick_count`, `pid` and `recovery`: there is no tick loop.
+
+The rest of the file is the multi-branch flow's own: `baseline` (the root's
+recorded values, their dispersion and the thresholds), `lineage`, `branches`,
+`committed`, `spend`, `card_holds`, `tests`, `measurement_nodes`, `builds`,
+`environment_changes` and `agent_manifests`, and `session_profile`,
+`manifest_fingerprints` and `base_launch` under `metadata`; the
+[multi-branch exporter](https://github.com/AMD-AGI/Hyperloom/blob/main/src/hyperloom_multibranch/blackboard/knowledge/breakdown.py)
+describes each. `close` keeps its name with another shape: the commit FINAL
+chose and its recipe (`final`), how the scheduler chose it (`selection`), the
+Recipe KB write-back (`kb_write_back`, which shares `status`, `canonical_id`
+and `session_id` with the single-lineage block and names what it wrote in
+`primary_metric` and `primary_value`), and, when CLOSE ran them, its
+knowledge steps (`knowledge`), merges (`merges`) and stranded leads
+(`stranded`).
 
 ---
 
