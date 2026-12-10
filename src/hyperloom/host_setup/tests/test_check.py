@@ -20,7 +20,7 @@ _TOTAL_MIB = 288 * 1024.0
 
 @pytest.fixture
 def preflight() -> ModuleType:
-    """Load the tool by path; it ships as an operator script, not as a module."""
+    """Load the tool by path, under a name no other test imports."""
     path = Path(__file__).resolve().parents[1] / "check.py"
     spec = importlib.util.spec_from_file_location("_preflight_under_test", path)
     assert spec is not None and spec.loader is not None

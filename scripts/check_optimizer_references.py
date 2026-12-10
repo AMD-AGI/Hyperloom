@@ -21,10 +21,11 @@ Usage:
 
 from __future__ import annotations
 
+import argparse
 import re
 import subprocess
-import sys
 from pathlib import Path
+from typing import NamedTuple
 
 _THIS_REPO = Path(__file__).resolve().parents[1]
 _PACKAGE_DIRS = ("src/hyperloom/orchestrator/", "src/hyperloom/inference_optimizer/")
@@ -81,8 +82,15 @@ def read_list(path: Path) -> dict[str, int]:
     return {name: int(count) for name, count in entries}
 
 
-def check(root: Path) -> tuple[list[str], list[str]]:
-    """What the tree holds beyond the lists, and what the lists hold beyond the tree, as one line per file."""
+class Drift(NamedTuple):
+    """Where the tree and the lists differ, one line per file."""
+
+    grown: list[str]
+    stale: list[str]
+
+
+def check(root: Path) -> Drift:
+    """The files that hold more references than their line allows (``grown``) and fewer (``stale``)."""
     grown: list[str] = []
     stale: list[str] = []
     for name, counts in count_references(root).items():
@@ -93,7 +101,7 @@ def check(root: Path) -> tuple[list[str], list[str]]:
                 grown.append(f"{path}: {found} references to the optimizer packages, {allowed} in {name}")
             elif found < allowed:
                 stale.append(f"{path}: {found} references to the optimizer packages, {allowed} in {name}")
-    return grown, stale
+    return Drift(grown, stale)
 
 
 def shrink(root: Path) -> None:
@@ -104,7 +112,9 @@ def shrink(root: Path) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = sys.argv[1:] if argv is None else argv
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--shrink", action="store_true", help="lower the lists to what the tree holds")
+    args = parser.parse_args(argv)
     grown, stale = check(_THIS_REPO)
     for line in grown:
         print(line)
@@ -114,7 +124,7 @@ def main(argv: list[str] | None = None) -> int:
             f"move the code out of them. The lists in {LISTS_DIR}/ are never raised."
         )
         return 1
-    if args == ["--shrink"]:
+    if args.shrink:
         shrink(_THIS_REPO)
         return 0
     for line in stale:
