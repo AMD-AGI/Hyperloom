@@ -68,18 +68,7 @@ def test_unknown_or_missing_subcommand_prints_usage(
 def test_help_lists_commands(calls: list[tuple[str, list[str]]], capsys: pytest.CaptureFixture[str]) -> None:
     assert cli.main(["--help"]) == 0
     out = capsys.readouterr().out
-    for name in (
-        "setup",
-        "check",
-        "optimize",
-        "run",
-        "final-only",
-        "review",
-        "recover",
-        "quantize",
-        "session",
-        "hosted",
-    ):
+    for name in "setup check optimize run final-only review recover conc-sweep quantize session hosted".split():
         assert f"  {name}" in out
 
 
@@ -116,9 +105,10 @@ def test_run_replaces_the_process_with_a_one_branch_run_of_the_multibranch_packa
         ["run", "--res=s"],
         ["final-only", "s"],
         ["review", "--session", "s", "approve"],
+        ["conc-sweep", "s", "--conc-sweep-concs", "1,2"],
     ],
 )
-def test_a_run_that_gives_its_branch_count_or_a_session_final_only_and_review_are_handed_over_as_given(
+def test_a_run_that_gives_its_branch_count_or_a_session_and_the_other_commands_are_handed_over_as_given(
     handed: list[tuple[str, list[str], str]], argv: list[str]
 ) -> None:
     assert cli.main(argv) == 0

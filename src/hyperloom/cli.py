@@ -21,9 +21,9 @@ _COMMANDS: dict[str, tuple[str, tuple[str, ...], str]] = {
     "review": (_MULTIBRANCH, ("review",), "Show a multi-branch session's review, or approve or reject its agent map"),
     "recover": (f"{_IO}.cli", ("recover",), "Rebuild a crashed session's artifacts, or confirm cleanup for a resume"),
     "conc-sweep": (
-        "hyperloom.orchestrator.conc_sweep.cli",
-        (),
-        "Sweep a finished session's baseline and optimized launch over CONC",
+        _MULTIBRANCH,
+        ("conc-sweep",),
+        "Sweep a closed multi-branch session's root and FINAL's choice over CONC",
     ),
     "quantize": ("hyperloom.agents.quantization.cli", (), "Quantize a model with AMD Quark"),
     "hosted": ("hyperloom.hosted.entry", (), "Run a campaign that a hosting platform handed over ('hosted run')"),

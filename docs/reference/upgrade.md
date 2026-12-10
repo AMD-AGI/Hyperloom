@@ -92,6 +92,44 @@ Nothing else is compared, so these are not refused:
 * A `state.json` another tree wrote beside such a database loads with the keys
   this release does not know dropped.
 
+### Required: the install scripts moved to `hyperloom/host_setup/assets/`
+
+`hyperloom setup`, `hyperloom check` and the install scripts no longer live in
+the `hyperloom.inference_optimizer` package. The two commands, their options,
+output and exit codes are unchanged. A script, image or document that names an
+install script by path has to name the new one, in a wheel install and in a
+source checkout (`src/` in front) alike:
+
+| Before | Now |
+|---|---|
+| `hyperloom/inference_optimizer/assets/install.sh` | `hyperloom/host_setup/assets/install.sh` |
+| `hyperloom/inference_optimizer/assets/install_baremetal.sh` | `hyperloom/host_setup/assets/install_baremetal.sh` |
+| `hyperloom/inference_optimizer/assets/install_kernel_tools.sh` | `hyperloom/host_setup/assets/install_kernel_tools.sh` |
+| `hyperloom/inference_optimizer/assets/runtime_env.sh` | `hyperloom/host_setup/assets/runtime_env.sh` |
+| `hyperloom/inference_optimizer/assets/local_setup.sh` | `hyperloom/host_setup/assets/local_setup.sh` |
+| `hyperloom/inference_optimizer/assets/setup_env.sh.example` | `hyperloom/host_setup/assets/setup_env.sh.example` |
+
+The old paths are gone, not forwarded: `bash` reports `No such file or
+directory`. The modules behind the two commands are `hyperloom.host_setup.setup`
+and `hyperloom.host_setup.check`.
+
+### Required: `hyperloom conc-sweep` sweeps a multi-branch session
+
+`hyperloom conc-sweep SESSION_DIR` is now `hyperloom-multibranch conc-sweep
+SESSION_DIR`: it sweeps the root of a closed multi-branch session and the commit
+FINAL chose (see [Concurrency sweep after CLOSE](../how-to/run-multibranch.md#concurrency-sweep-after-close)).
+Before, it swept a finished `hyperloom optimize` session.
+
+- The directory of an optimize session is refused, exit 2:
+  `hyperloom-multibranch: error: SESSION_DIR is no multi-branch session that ran: ...`.
+  The sweep `hyperloom optimize` runs after CLOSE is unchanged, and no command
+  runs it by hand any more.
+- `--conc-sweep-concs` means what it did. `--conc-sweep-parallel`,
+  `--launch-info-file`, `--degraded-kb` and `-v` are accepted as well.
+- A session another run holds exits 3; it exited 2.
+- `hyperloom-multibranch conc-sweep` on a directory without a session manifest
+  ended in a `FileNotFoundError` traceback; it now exits 2 with the line above.
+
 ### Required: multi-node optimization is removed
 
 A session runs on one node. These are unrecognized arguments or unknown
