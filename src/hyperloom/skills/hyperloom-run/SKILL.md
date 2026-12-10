@@ -264,8 +264,12 @@ Pin GPUs with `ROCR_VISIBLE_DEVICES` when the user asks for it; do not set
 
 ### 3. Host check
 
+Run it in a shell where `MODEL_PATH` is set, and on ATOM the `PYTHON` the ATOM demo
+selects: an empty model path checks the current directory instead, and another
+interpreter has no framework to find.
+
 ```bash
-python3 -m hyperloom check "$MODEL_PATH"
+"${PYTHON:-python3}" -m hyperloom check "${MODEL_PATH:?MODEL_PATH missing}"
 ```
 
 A non-zero exit means the GPU state is unknown or a requirement is not met: report it
@@ -349,11 +353,12 @@ export RUN_LOG="$RUN_DIR/run_${RUN_TAG}.log"
 export PID_FILE="$RUN_DIR/run_${RUN_TAG}.pid"
 export LAUNCH_INFO_FILE="$RUN_DIR/launch_${RUN_TAG}.json"
 mkdir -p "$RUN_DIR"
-# Later checks run in other shells; they source this file. One per Claw session
-# (else per host): set RUN_ENV yourself first if two runs share a host.
+# Later checks run in other shells; they source this file, which also keeps the
+# interpreter the session runs on. One per Claw session (else per host): set RUN_ENV
+# yourself first if two runs share a host.
 export RUN_ENV="${RUN_ENV:-$RUN_DIR/run_env_${CLAW_SESSION_ID:-$(hostname)}.sh}"
-printf 'export RUN_TAG=%q RUN_DIR=%q RUN_LOG=%q PID_FILE=%q LAUNCH_INFO_FILE=%q\n' \
-  "$RUN_TAG" "$RUN_DIR" "$RUN_LOG" "$PID_FILE" "$LAUNCH_INFO_FILE" > "$RUN_ENV"
+printf 'export RUN_TAG=%q RUN_DIR=%q RUN_LOG=%q PID_FILE=%q LAUNCH_INFO_FILE=%q PYTHON=%q\n' \
+  "$RUN_TAG" "$RUN_DIR" "$RUN_LOG" "$PID_FILE" "$LAUNCH_INFO_FILE" "$PYTHON" > "$RUN_ENV"
 
 RUN_FLAGS=()  # replace with the flags from "Workload flags", or a demo's preset
 "$PYTHON" -m hyperloom run \
@@ -365,11 +370,11 @@ RUN_FLAGS=()  # replace with the flags from "Workload flags", or a demo's preset
 
 **Docker.** Run the block above in the container through one attached `docker exec`
 that reads it as its script; it holds single quotes, so do not wrap it in `bash -lc
-'...'`. The script inherits nothing from the host shell, so export `MODEL_PATH` (and for
-a resume, `SESSION_DIR`) at its top:
+'...'`. The script inherits nothing from the host shell but `CLAW_SESSION_ID`, which
+names `RUN_ENV` and the session's owner, so export `MODEL_PATH` at its top:
 
 ```bash
-docker exec -i -w "$REPO_ROOT" "${HYPERLOOM_CONTAINER_NAME:-hyperloom-local}" bash -s <<'LAUNCH'
+docker exec -i -e CLAW_SESSION_ID -w "$REPO_ROOT" "${HYPERLOOM_CONTAINER_NAME:-hyperloom-local}" bash -s <<'LAUNCH'
 export MODEL_PATH=/path/to/the/model
 # the launch block above
 LAUNCH
@@ -515,10 +520,17 @@ Resuming is the user's decision: ask first, and never start a fresh session to c
 a stopped one -- a new session measures a new baseline in a new directory. Run the GPU
 probe again before either command.
 
-Both commands name the session by `SESSION_DIR`: the `session_dir` in that session's
-`launch_*.json` under `run-launches/`. The launch block starts a fresh `$RUN_ENV`, so
-set `SESSION_DIR` at the top of the block (in docker mode, in the script the container
-runs).
+Both commands run as the session's launch did, in the same shell setup (on ATOM, the
+ATOM shell and its Python selection) and through the launch block. Put this line in the
+block right after `load_dotenv_no_clobber`; it restores the `SESSION_DIR` and `PYTHON`
+of the session's launch before the block writes a fresh `RUN_ENV`:
+
+```bash
+. "${RUN_ENV:-$USER_DATA_PATH/run-launches/run_env_${CLAW_SESSION_ID:-$(hostname)}.sh}"
+```
+
+To resume another session than the last one launched here, set `SESSION_DIR` after
+that line to the `session_dir` of its `launch_*.json` under `run-launches/`.
 
 - **Resume** continues a session that stopped before FINAL, on the settings its manifest
   holds, with new branches from the integration head:
@@ -578,6 +590,26 @@ start a new session with the same workload and agents, without `--stop-after-map
 (refused beside a given map), adding `--agent-directions <map> --no-review-gate`, and
 `--agent-dossier <dossier>` unless `dossier` is empty.
 
+## Concurrency sweep points left
+
+A sweep that ended `partial` or `cancelled` measures only the points not yet measured
+when it runs again. It runs for hours on the GPUs, so run the GPU probe first, then put
+this block in the background as [Launch](#launch) says (inside the container in
+`docker` mode) and [health-check](#health-check) it the same way. Not
+`hyperloom conc-sweep`: that command sweeps a single-lineage session.
+
+```bash
+RUN_ENV="${RUN_ENV:-${USER_DATA_PATH:?USER_DATA_PATH missing}/run-launches/run_env_${CLAW_SESSION_ID:-$(hostname)}.sh}"
+. "$RUN_ENV"
+export PYTHONPATH="${REPO_ROOT}${PYTHONPATH:+:$PYTHONPATH}"
+RUN_TAG="conc-sweep-$(date +%Y%m%d_%H%M%S)"
+RUN_LOG="$RUN_DIR/run_${RUN_TAG}.log" PID_FILE="$RUN_DIR/run_${RUN_TAG}.pid" LAUNCH_INFO_FILE="$RUN_DIR/launch_${RUN_TAG}.json"
+printf 'export RUN_TAG=%q RUN_LOG=%q PID_FILE=%q LAUNCH_INFO_FILE=%q\n' \
+  "$RUN_TAG" "$RUN_LOG" "$PID_FILE" "$LAUNCH_INFO_FILE" >> "$RUN_ENV"
+"${PYTHON:-python3}" -m hyperloom_multibranch conc-sweep "${SESSION_DIR:?SESSION_DIR missing}" \
+  --launch-info-file "$LAUNCH_INFO_FILE" > "$RUN_LOG" 2>&1 < /dev/null
+```
+
 ## Report
 
 When the session ends, report:
@@ -587,9 +619,8 @@ When the session ends, report:
 - `stop_reason`, `error` and whether the stop was clean;
 - the final selection from `MB-report.md`: the chosen commit and its gain over the
   baseline, or why none was chosen;
-- unless the sweep was off, the `status` in `MB-reports/conc_sweep_summary.json`. To
-  measure the points a sweep did not reach, run
-  `python3 -m hyperloom_multibranch conc-sweep "$SESSION_DIR"`.
+- unless the sweep was off, the `status` in `MB-reports/conc_sweep_summary.json`; for
+  the points it did not reach, see [Concurrency sweep points left](#concurrency-sweep-points-left).
 
 Include the contaminated-baseline warning when it applies. Never print API keys, tokens
 or custom header values.

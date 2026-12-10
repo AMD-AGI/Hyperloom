@@ -11,6 +11,7 @@ skill runs rather than against the one it is given to.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import shlex
@@ -136,24 +137,46 @@ def test_health_check_tells_a_starting_session_from_one_that_exited(tmp_path: Pa
     assert "starting=false" in _health_check(tmp_path, run_env).splitlines()
 
 
-def test_the_review_block_runs_in_a_later_shell_of_its_own(tmp_path: Path) -> None:
-    """An agent shows the review hours after the launch, in a new shell: the execution shell and the review block
-    alone reach the multi-branch review command, with the session from ``RUN_ENV`` and the workspace's packages."""
-    session = tmp_path / "MB-session"
-    session.mkdir()
-    run_env = tmp_path / "run_env.sh"
-    run_env.write_text(f"export SESSION_DIR={shlex.quote(str(session))}\n", encoding="utf-8")
-    (block,) = _section_blocks("Agent map review")
-    env = {
-        "PATH": f"{Path(sys.executable).parent}{os.pathsep}/usr/bin{os.pathsep}/bin",
-        "HOME": str(tmp_path),
-        "REPO_ROOT": str(REPO_ROOT / "src"),
-        "USER_DATA_PATH": str(tmp_path),
-        "RUN_ENV": str(run_env),
-    }
+#: Each block an agent runs in a later shell of its own, with the command line it must reach there.
+LATER_SHELLS = {
+    "Agent map review": ["-m", "hyperloom", "review", "show", "--session", "{session}"],
+    "Concurrency sweep points left": ["-m", "hyperloom_multibranch", "conc-sweep", "{session}", "--launch-info-file"],
+}
 
-    done = subprocess.run(
-        ["bash", "-c", _first_block("Execution shell") + block], cwd=tmp_path, env=env, capture_output=True, text=True
+
+def test_later_shells_take_the_session_and_interpreter_of_the_launch(tmp_path: Path) -> None:
+    """The launch, the health check and each later block run in shells of their own, as an agent runs them hours
+    apart: the later ones find the session directory and the interpreter the session was launched with through the
+    ``RUN_ENV`` the launch named, with nothing carried over."""
+    workspace, session, calls = tmp_path / "workspace", tmp_path / "data" / "m" / "MB-t", tmp_path / "calls.jsonl"
+    assets = workspace / "src" / "hyperloom" / "inference_optimizer" / "assets"
+    assets.mkdir(parents=True)
+    (assets / "install.sh").touch()
+    (assets / "runtime_env.sh").write_bytes((REPO_ROOT / assets.relative_to(workspace) / "runtime_env.sh").read_bytes())
+    (workspace / ".env").write_text(f"USER_DATA_PATH={tmp_path / 'data'}\n", encoding="utf-8")
+    python = tmp_path / "selected" / "python3"
+    python.parent.mkdir()
+    python.write_text(
+        f"#!{sys.executable}\nimport json, os, sys\nargs = sys.argv[1:]\n"
+        f"with open({str(calls)!r}, 'a') as f:\n"
+        "    f.write(json.dumps([args, os.environ.get('PYTHONPATH', '')]) + '\\n')\n"
+        "if '--launch-info-file' in args:\n"
+        "    with open(args[args.index('--launch-info-file') + 1], 'w') as f:\n"
+        f"        json.dump({{'pid': os.getpid(), 'session_dir': {str(session)!r}}}, f)\n",
+        encoding="utf-8",
     )
+    python.chmod(0o755)
+    shell = _first_block("Execution shell")
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "REPO_ROOT": str(workspace)}
 
-    assert (done.returncode, f"no review in {session / 'MB-review'}" in done.stderr) == (2, True), done.stderr
+    def run(script: str, **extra: str) -> None:
+        subprocess.run(["bash", "-c", script], cwd=workspace, env={**env, **extra}, check=True, capture_output=True)
+
+    launch = _first_block("Launch").replace("RUN_FLAGS=()", "RUN_FLAGS=(--tp 1)")
+    run(launch, PYTHON=str(python), MODEL_PATH=str(tmp_path / "model"))
+    run(shell + _first_block("Health check").replace("sleep 30\n", ""))
+    for heading, expected in LATER_SHELLS.items():
+        run(shell + _first_block(heading))
+        args, pythonpath = json.loads(calls.read_text(encoding="utf-8").splitlines()[-1])
+        assert args[: len(expected)] == [arg.format(session=session) for arg in expected], heading
+        assert pythonpath.split(os.pathsep)[0] == str(workspace), heading
