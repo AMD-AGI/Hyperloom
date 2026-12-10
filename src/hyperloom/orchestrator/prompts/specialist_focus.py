@@ -293,11 +293,11 @@ def _focus_enablement_specialist(
         "meeting the accuracy floor — not throughput.",
         "",
         "Your deliverable is the smallest **runnable delta** that advances the",
-        "boot (or the accuracy) — which may be a serve flag, an in-tree source patch, a",
-        "``needs_runtime`` request for another version, or a ``needs_targeted_build`` request. Do NOT",
+        "boot (or the accuracy) — which may be a serve flag, an in-tree source patch or",
+        "a dependency install. Do NOT",
         "stop at a token registration / two-line alias when the diagnosis says the",
         "architecture is genuinely new: advancing one boot step counts, and a",
-        "compiled or from-source need should be requested, not faked. Follow the",
+        "need for another version or a compiled build is named in your summary, not faked. Follow the",
         "ENABLEMENT PLAYBOOK in the task context for the tiered methodology.",
     ]
 
