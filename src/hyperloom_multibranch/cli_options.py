@@ -11,6 +11,7 @@ import logging
 import math
 import os
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import NamedTuple
 
@@ -22,6 +23,7 @@ from hyperloom.common.url_userinfo import CREDENTIALED_URL_RE
 from hyperloom.common.workload_defaults import DEFAULT_CONC, DEFAULT_EP, DEFAULT_ISL, DEFAULT_OSL
 from hyperloom.common.concurrencies import parse_concurrencies
 from hyperloom.launch.context_length import resolve_run_max_model_len
+from hyperloom_multibranch import cli_power_options
 from hyperloom_multibranch.blackboard.knowledge.reference_leads import INFERENCEX_REFERENCE
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind
 from hyperloom_multibranch.enablement.settings import EnablementSettings
@@ -150,6 +152,8 @@ def _add_run_options(run: argparse.ArgumentParser) -> None:
         help="Beside --resume: move the session's deadline N hours later, on top of the time it was down.",
     )
     _add_workload_options(run)
+    cli_power_options.add_gpu_settings_options(run)
+    cli_power_options.add_node_power_options(run)
     _add_budget_options(run)
     _add_specialist_input_options(run)
     _add_concurrency_options(run)
@@ -973,14 +977,15 @@ def _enablement_errors(args: argparse.Namespace) -> list[str]:
 
 def _run_errors(args: argparse.Namespace) -> list[str]:
     """What is wrong with the options only ``run`` takes: those a scriptable workload, which launches no server,
-    refuses, and the session's limits."""
+    refuses, the session's limits and the GPU settings it declares."""
 
     checks = (
         (not args.conc_sweep_concs, "--conc-sweep-concs are a server's; a scriptable workload serves none"),
         (not args.agents, "--autonomous-agent is served the session's server; a scriptable workload launches none"),
     )
     scriptable = WorkloadKind(args.workload) is WorkloadKind.SCRIPTABLE
-    return [*(message for holds, message in checks if scriptable and not holds), *_limit_errors(args)]
+    refused = [message for holds, message in checks if scriptable and not holds]
+    return [*refused, *_limit_errors(args), *cli_power_options.declared_errors(args)]
 
 
 def settings_from(
@@ -999,6 +1004,7 @@ def settings_from(
     if args.extend_hours is not None:
         raise ValueError("--extend-hours extends the session --resume continues; it is given beside --resume only")
     workload, reference_script, inferencex_commit = _asked_workload(args, machine, _run_errors)
+    workload = replace(workload, declared=cli_power_options.declared_hardware(args))
     parallel = _parallel_tests(args, tests_that_fit)
     caps = RosterCaps(args.max_branches, parallel if args.max_k_per_branch is None else args.max_k_per_branch, parallel)
     prompts, agents = args.specialist_prompts or [], args.agents or []

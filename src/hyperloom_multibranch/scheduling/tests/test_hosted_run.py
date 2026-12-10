@@ -543,6 +543,59 @@ def test_an_inferencex_spec_forwards_its_boot_budget() -> None:
     assert "--boot-budget-sec=5400" in run_argv(spec, 1.0, 8)
 
 
+#: What a spec declares its session's cards run at, and the options of ``run`` that say the same.
+DECLARED = {
+    "gpu_power_cap_w": 1400,
+    "gpu_perf_level": "auto",
+    "gpu_sclk_max_mhz": 2400,
+    "compute_partition_mode": "SPX",
+    "node_power_management": "disabled",
+    "node_power_limit_w": 8000.5,
+    "allow_shared_npm_node": True,
+}
+DECLARED_OPTIONS = {
+    "--gpu-power-cap-w=1400",
+    "--gpu-perf-level=auto",
+    "--gpu-sclk-max-mhz=2400",
+    "--compute-partition-mode=SPX",
+    "--node-power-management=disabled",
+    "--node-power-limit-w=8000.5",
+    "--allow-shared-npm-node",
+}
+
+
+def test_a_spec_forwards_the_gpu_settings_it_declares_and_one_that_declares_none_forwards_none() -> None:
+    declared = run_argv(_spec("hosted", multibranch={"workload": "inferencex", **DECLARED}), 1.0, 8)
+    unshared = {"workload": "inferencex", "allow_shared_npm_node": False}
+
+    assert DECLARED_OPTIONS <= set(declared)
+    for spec in (_spec("hosted"), _spec("hosted", multibranch=unshared)):
+        argv = run_argv(spec, 1.0, 8)
+        assert not [arg for arg in argv if arg.startswith(("--gpu-p", "--gpu-s", "--node-", "--compute-", "--allow-"))]
+
+
+@pytest.mark.parametrize(
+    ("given", "refusal"),
+    [
+        *(
+            ({field: value}, f"multibranch.{field} must be a number")
+            for field in ("gpu_power_cap_w", "gpu_sclk_max_mhz", "node_power_limit_w")
+            for value in ("1400", True, [1400])
+        ),
+        *(
+            ({field: value}, f"multibranch.{field} must be a non-empty string")
+            for field in ("gpu_perf_level", "node_power_management", "compute_partition_mode")
+            for value in ("", 1, ["auto"])
+        ),
+        ({"allow_shared_npm_node": "yes"}, "multibranch.allow_shared_npm_node must be true or false"),
+    ],
+)
+def test_a_declared_gpu_setting_of_the_wrong_kind_is_refused_naming_it(given: dict[str, object], refusal: str) -> None:
+    spec = _spec("hosted", multibranch={"workload": "inferencex", **given})
+    with pytest.raises(HostedRefused, match=refusal):
+        run_argv(spec, 1.0, 8)
+
+
 @pytest.mark.parametrize(
     ("given", "refusal"),
     [

@@ -43,6 +43,7 @@ from hyperloom_common.gpu_card import GpuCard, session_card
 from hyperloom_common.env import forge_explicitly_enabled
 from hyperloom_common.llm import llm_config
 from hyperloom_common.llm.llm_config import DEFAULT_DEEPSEEK_HARNESS_MODEL
+from hyperloom.common.gpu_power_settings import DeclaredPowerSettings
 from hyperloom.common.perf_metric import agentx_enabled
 from hyperloom_common import visible_devices
 from hyperloom_common.visible_devices import VISIBLE_DEVICE_VARS
@@ -54,8 +55,10 @@ from hyperloom.measure.compile import (
     PackageBase,
     UnsupportedComponentError,
 )
+from hyperloom.measure.declared_hardware import DeclaredHardware
 from hyperloom.measure.hosted_spec import SpecContext
 from hyperloom.measure.pins import ActiveImage
+from hyperloom.measure.runner.tests.test_hardware import NPM_ON, answering, node_amd_smi
 from hyperloom.rounds.suite.rounds import TOOL_CACHE_ENV
 from hyperloom.rounds.workload.workload_envs import WorkloadShape
 from hyperloom_multibranch.contracts.gate import RegressionOutcome
@@ -135,7 +138,7 @@ from hyperloom_multibranch.scheduling.local_peers import (
     _specialist_role,
     specialist_readable,
 )
-from hyperloom_multibranch.scheduling.peers import Peers, PeerSetup, PeersUnavailable
+from hyperloom_multibranch.scheduling.peers import Peers, PeerSetup, PeersUnavailable, require_declared_settings
 from hyperloom_multibranch.scheduling.processes import ProcessRegistry
 from hyperloom_multibranch.scheduling.roster import Roster, RosterCaps
 from hyperloom_multibranch.scheduling.settings import (
@@ -921,6 +924,77 @@ def test_cards_amd_smi_cannot_read_refuse_the_peers_saying_why(monkeypatch: pyte
         LOCAL.card()
 
 
+DECLARED = DeclaredHardware(
+    DeclaredPowerSettings(power_cap_w=1400.0, perf_level="auto", sclk_max_mhz=2400, npm="disabled"),
+    partition_mode="SPX",
+)
+AS_DECLARED = replace(WORKLOAD, declared=DECLARED)
+
+
+def _node(monkeypatch: pytest.MonkeyPatch, **node: Any) -> None:
+    """This machine's ``amd-smi`` answers for a node of four cards as ``test_hardware`` describes it, ``node`` its
+    cards' power caps and partition modes and its power management where they are not that node's."""
+    monkeypatch.setattr(subprocess, "run", answering(node_amd_smi(**node)))
+
+
+def test_cards_at_the_settings_the_session_declares_start_it_and_so_do_any_cards_of_one_that_declares_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _node(monkeypatch)
+
+    require_declared_settings(AS_DECLARED, (0, 1, 2, 3))
+    _node(monkeypatch, caps=[1000, 750, 600, 500])
+    require_declared_settings(WORKLOAD, (0, 1, 2, 3))
+
+
+def test_cards_that_are_not_at_the_settings_the_session_declares_refuse_the_peers_naming_each_and_the_options(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _node(monkeypatch, caps=[1400, 1400, 1000, 1400])
+
+    with pytest.raises(PeersUnavailable) as refused:
+        require_declared_settings(AS_DECLARED, (0, 1, 2, 3))
+
+    said = str(refused.value)
+    assert said.startswith("this machine's GPUs are not at the settings the session declares (--gpu-power-cap-w, ")
+    assert said.endswith("which a session asserts and never sets: GPU 2 power cap is 1000.0 W, declared 1400 W")
+    require_declared_settings(AS_DECLARED, (0, 1))  # the session's cards are held to it, not the node's others
+
+
+def test_cards_split_into_compute_partitions_refuse_the_peers_of_a_session_that_does_not_declare_their_mode(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _node(monkeypatch, modes=["CPX"] * 4)
+
+    with pytest.raises(PeersUnavailable, match=r"--compute-partition-mode.*GPU\(s\) 0, 1 are split into .* \(CPX\)"):
+        require_declared_settings(WORKLOAD, (0, 1))
+    require_declared_settings(replace(WORKLOAD, declared=DeclaredHardware(partition_mode="CPX")), (0, 1))
+
+
+def test_settings_amd_smi_cannot_read_refuse_the_peers_only_of_a_session_that_declares_them() -> None:
+    require_declared_settings(WORKLOAD, (0, 1))
+
+    with pytest.raises(PeersUnavailable, match="the declared settings of the test's cards cannot be checked: amd-smi"):
+        require_declared_settings(AS_DECLARED, (0, 1))
+
+
+def test_a_node_with_power_management_enabled_refuses_the_peers_of_tests_on_part_of_it_unless_the_session_allows_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The node has four cards and the workload's tests hold two."""
+    _node(monkeypatch, npm=NPM_ON)
+    allowed = replace(WORKLOAD, declared=DeclaredHardware(allow_shared_npm_node=True))
+
+    with pytest.raises(PeersUnavailable, match="a test holds 2 of the session's 4 cards.*--allow-shared-npm-node"):
+        require_declared_settings(WORKLOAD, (0, 1, 2, 3))
+    with pytest.raises(PeersUnavailable) as part:
+        require_declared_settings(WORKLOAD, (0, 1, 2))
+    assert "GPU(s) 3 are outside the test" in str(part.value) and "a test holds" not in str(part.value)
+    require_declared_settings(replace(WORKLOAD, tp=4), (0, 1, 2, 3))
+    require_declared_settings(allowed, (0, 1, 2, 3))
+    require_declared_settings(allowed, (0, 1))
+
+
 @dataclass(frozen=True)
 class _Built:
     layout: SessionLayout
@@ -1648,6 +1722,24 @@ async def test_the_session_publishes_the_card_its_tests_run_on_and_every_instruc
             assert [spec.card for spec in specs] == [MI355X_CARD]
 
     assert "call themselves" not in caplog.text, "the GPU type is the card's own label"
+
+
+@pytest.mark.parametrize("declared", [DECLARED, DeclaredHardware()], ids=["declared", "nothing declared"])
+async def test_every_instruction_sheet_carries_the_gpu_settings_the_session_declares(
+    declared: DeclaredHardware, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    specs: list[SpecContext] = []
+    build = local_hosted.build_local_toolbox
+
+    def signed(*args: object, **options: object) -> LocalHostedToolbox:
+        specs.append(args[-1])
+        return build(*args, **options)
+
+    monkeypatch.setattr(local_hosted, "build_local_toolbox", signed)
+    monkeypatch.delenv("HL_MODEL_BASE", raising=False)
+
+    async with _peers(tmp_path, monkeypatch, replace(WORKLOAD, declared=declared)):
+        assert [spec.declared for spec in specs] == [declared]
 
 
 async def test_a_gpu_type_other_than_the_cards_own_label_stays_the_sessions_and_both_are_said(
