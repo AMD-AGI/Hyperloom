@@ -999,9 +999,7 @@ class AutonomousSession:
             self._unread = f"the keep file {manifest.keep.path} cannot be read ({error.strerror})"
             return None
         except (ValueError, KeyError, IndexError) as error:
-            self._unread = (
-                f"the keep file {manifest.keep.path} holds no keep count at {manifest.keep.counter!r} ({error!r})"
-            )
+            self._unread = f"the keep file {manifest.keep.path} holds no keeps at {manifest.keep.counter!r} ({error!r})"
             return None
         self._unread = ""
         return mark
