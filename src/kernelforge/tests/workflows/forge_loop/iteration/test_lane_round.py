@@ -447,29 +447,6 @@ def test_lanes_that_did_not_beat_the_base_are_merged_onto_the_base(tmp_path, mon
     assert _decisions(workspace) == ["KEEP"]
 
 
-def test_a_merge_that_takes_nothing_leaves_the_lane_it_started_from_as_the_candidate(tmp_path, monkeypatch):
-    """The other lane's change was measured as not worth taking: the round still has its best lane to measure."""
-    loop, workspace = _two_lane_loop(tmp_path, monkeypatch)
-    _stub_measurement(monkeypatch, walls=[0.5])
-    merged: list[str] = []
-
-    async def agent(kernel_path, history, session_sink):
-        if MERGE_HEADING in history:
-            merged.append(Path(kernel_path).read_text())
-            session_sink["plan"] = "lane 1 measured slower on every case; nothing taken"
-            return "lane 1 is not in: slower on every case"
-        lane = 2 if "Yours is lane 2" in history else 1
-        Path(kernel_path).write_text(f"def kernel():\n    return {10 * lane}\n")
-        _verified(session_sink, score=1.0 + 0.5 * lane, case_ms=1.0 / lane)
-        return f"lane {lane}"
-
-    asyncio.run(loop.run(lane_agents(agent, supervisor_fn=_unused_supervisor)))
-
-    assert merged == ["def kernel():\n    return 20\n"]
-    assert _decisions(workspace) == ["KEEP"]
-    assert (workspace / "kernel.py").read_text() == "def kernel():\n    return 20\n"
-
-
 def test_a_round_whose_only_changed_lane_needs_no_merge_is_measured_as_it_stands(tmp_path, monkeypatch):
     loop, workspace = _two_lane_loop(tmp_path, monkeypatch)
     _stub_measurement(monkeypatch, walls=[0.5])

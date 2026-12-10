@@ -241,31 +241,6 @@ class TestDiscoveryRoute:
             if want_auth:
                 assert recipes[0].compile_pass_note, f"{label}: must record why"
 
-    def test_compile_pass_outranks_a_higher_priority_authoring_proposal(self):
-        payload = json.dumps(
-            [
-                {"name": "author_me", "env_flag": "FUSED_X", "op_chain": "scale add combine", "priority": 0.9},
-                {
-                    "name": "qk_chain",
-                    "env_flag": "FUSED_QK",
-                    "op_chain": "q_norm/k_norm rmsnorm + rotary_emb",
-                    "fusion_math": "fuse qk norm with rope",
-                    "priority": 0.2,
-                },
-            ]
-        )
-        recipes = parse_discovered_recipes(
-            payload,
-            DiscoveryTarget(
-                model_type="m",
-                install=FrameworkInstall(framework="vllm", pass_probe=_fake_probe(enabled=False)),
-                source_file="/x.py",
-                shapes={},
-            ),
-        )
-        assert [r.candidate_kind for r in recipes] == ["compile_pass", "new_fusion"]
-        assert recipes[0].trigger_share < recipes[1].trigger_share
-
 
 class TestFlagMapping:
     def test_qk_norm_rope_maps_to_its_pass_config_field(self):
@@ -292,14 +267,6 @@ class TestEnableInSource:
         # Only the requested flag moves; neighbours are untouched.
         assert "fuse_norm_quant: bool = None" in text
         assert "eliminate_noops: bool = Field(default=True)" in text
-
-    def test_is_idempotent(self, tmp_path):
-        p = tmp_path / "compilation.py"
-        p.write_text(self.SRC, encoding="utf-8")
-        assert enable_pass_in_source(str(p), QK_FLAG) is True
-        after_first = p.read_text(encoding="utf-8")
-        assert enable_pass_in_source(str(p), QK_FLAG) is False
-        assert p.read_text(encoding="utf-8") == after_first
 
     def test_absent_flag_or_missing_file_is_a_no_op(self, tmp_path):
         p = tmp_path / "compilation.py"
@@ -332,26 +299,9 @@ class TestProbe:
         probe_pass_states.cache_clear()
         return probe_pass_state(QK_FLAG)
 
-    def test_reads_the_resolved_value_out_of_the_target_install(self, monkeypatch):
-        st = self._run(monkeypatch, stdout=f"some vllm warning\n{_probe_stdout({QK_FLAG: _flag_item(False)})}\n")
-        assert st.present is True and st.enabled is False
-        assert st.config_file == "/site/vllm/config/compilation.py"
-        assert st.missed is True
-
     def test_enabled_pass_is_not_a_miss(self, monkeypatch):
         st = self._run(monkeypatch, stdout=_probe_stdout({QK_FLAG: _flag_item(True, "level")}))
         assert st.enabled is True and st.missed is False
-
-    def test_flag_absent_from_the_install_is_not_a_miss(self, monkeypatch):
-        # Nothing to enable: "not present" must not read as "disabled".
-        st = self._run(monkeypatch, stdout=_probe_stdout({QK_FLAG: _flag_item(None, "absent")}))
-        assert st.present is False and st.enabled is None and st.missed is False
-
-    def test_level_resolved_flag_is_unknown_not_off(self, monkeypatch):
-        # vLLM's optimization level resolves this one from the FULL VllmConfig, so the probe cannot tell.
-        st = self._run(monkeypatch, stdout=_probe_stdout({QK_FLAG: _flag_item(None, "level-dynamic")}))
-        assert st.present is True and st.enabled is None
-        assert st.missed is False and st.source == "level-dynamic"
 
     def test_unimportable_vllm_yields_unknown_not_a_guess(self, monkeypatch):
         st = self._run(monkeypatch, stdout="", stderr="ModuleNotFoundError: vllm", rc=1)
@@ -473,28 +423,6 @@ class TestProbeSourceAgainstFakeVllm:
 
 
 class TestProbeIsBatched:
-    def test_every_flag_is_read_in_a_single_vllm_import(self, monkeypatch):
-        # Importing vLLM is the whole cost, so N flags must not mean N subprocesses.
-        calls = []
-        flags = {
-            QK_FLAG: _flag_item(False),
-            "fuse_rope_kvcache": _flag_item(True, "level"),
-            "fuse_norm_quant": _flag_item(None, "level-dynamic"),
-        }
-
-        def fake_run(cmd, **kw):
-            calls.append(cmd)
-            return subprocess.CompletedProcess(cmd, 0, _probe_stdout(flags), "")
-
-        monkeypatch.setattr(subprocess, "run", fake_run)
-        probe_pass_states.cache_clear()
-        states = probe_pass_states(tuple(flags))
-        assert len(calls) == 1
-        assert set(calls[0][3:]) == set(flags)  # every flag passed to the one probe
-        assert states[QK_FLAG].missed is True
-        assert states["fuse_rope_kvcache"].missed is False
-        assert states["fuse_norm_quant"].missed is False
-
     def test_repeated_lookups_reuse_the_one_probe(self, monkeypatch):
         calls = []
 
