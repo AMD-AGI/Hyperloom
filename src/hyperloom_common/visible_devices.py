@@ -45,6 +45,8 @@ VISIBLE_DEVICE_VARS: tuple[str, ...] = ROCR_LEVEL_VARS + HIP_LEVEL_VARS
 #: Every name that has selected hardware, the legacy ones included, for env scrubbing and hiding.
 GPU_MASK_ENV_NAMES: tuple[str, ...] = VISIBLE_DEVICE_VARS + ("HSA_VISIBLE_DEVICES", "GPU_DEVICE_ORDINAL")
 
+_ROCM_SMI = "rocm-smi"
+
 
 def is_rocr_level(var: str) -> bool:
     """Does ``var`` slice and renumber the device set (rather than index it)?
@@ -173,11 +175,11 @@ def rocm_smi_gpu_count() -> int:
     import shutil
     import subprocess
 
-    if shutil.which("rocm-smi") is None and shutil.which("amd-smi") is not None:
+    if shutil.which(_ROCM_SMI) is None and shutil.which("amd-smi") is not None:
         return _amd_smi_gpu_count()
-    proc = subprocess.run(["rocm-smi", "--showid"], capture_output=True, text=True, timeout=5)
+    proc = subprocess.run([_ROCM_SMI, "--showid"], capture_output=True, text=True, timeout=5)
     if proc.returncode != 0:
-        raise subprocess.CalledProcessError(proc.returncode, "rocm-smi")
+        raise subprocess.CalledProcessError(proc.returncode, _ROCM_SMI)
     indices: set[str] = set()
     for line in (proc.stdout or "").splitlines():
         stripped = line.strip()
