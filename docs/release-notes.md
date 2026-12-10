@@ -22,6 +22,53 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **A multi-branch session declares the GPU settings its cards run at, and
+  every test is held to them.** `hyperloom-multibranch run` takes
+  `--gpu-power-cap-w`, `--gpu-perf-level`, `--gpu-sclk-max-mhz`,
+  `--compute-partition-mode`, `--node-power-management`,
+  `--node-power-limit-w` and `--allow-shared-npm-node`, with the names and
+  values `hyperloom optimize` takes; a hosted run takes them as the
+  `multibranch` fields of those names. Each is an assertion, and a session
+  sets no card. Before a test measures, its runner reads the cards the test
+  holds and their node with `amd-smi`, finding the cards of its
+  visible-device mask through `amd-smi list`, and a declared value that
+  differs or cannot be read fails the test with `preflight_mismatch`, naming
+  each card (`GPU 3 power cap is 1400.0 W, declared 1000 W`). A session
+  measured on this machine checks all of its cards the same way when the
+  command starts, on `run`, `run --resume`, `final-only` and `conc-sweep`
+  alike, and exits 1 where they differ, with no session directory created
+  and an existing one unchanged. With Node Power
+  Management enabled, a test that holds only some of the node's cards is
+  refused unless `--allow-shared-npm-node` is given, which the session
+  keeps, so a resume needs no option.
+  Declared or not, a result manifest records what its runner read, per card
+  and for the node, as `runner.power_settings`, and the test's record carries
+  it as `sandbox.power_settings`, in `session_breakdown.json` too; the
+  manifest's `runner.power_cap_w` and `runner.partition_mode` are unchanged.
+  This brings back, now that a session writes them, the comparison 1.2.1
+  removed because nothing wrote the sheet's fields: a measurement sheet's
+  `hardware.power_cap_w` and `hardware.partition_mode` take values again,
+  beside the new optional `perf_level`, `sclk_max_mhz`, `npm`,
+  `node_power_limit_w` and `allow_shared_npm_node`. A sheet that declares
+  nothing is byte for byte what it was, so spec fingerprints and JIT cache
+  keys do not change.
+  Three things change for a session that declares nothing. Cards divided
+  into compute partitions (DPX, QPX, CPX) are refused until
+  `--compute-partition-mode` declares their mode, where before the session
+  ran and filed its results as a whole card's. On a node with Node Power
+  Management enabled, a test that holds only some of the node's cards is
+  refused until `--allow-shared-npm-node` is given, where before it ran. And
+  what a session on whole cards recalls from the Experience KB that was
+  recorded on partitioned cards is marked `compute_partition_mode differ`,
+  an Experience as a lead to re-verify, where before it read as recorded
+  under the session's conditions. With DPX, QPX or CPX declared, the session
+  reads and writes the Recipe KB under the GPU type with the mode
+  (`mi355x_cpx`, as `hyperloom optimize` does), its Experiences and learnings
+  carry `compute_partition_mode` and `partitions`, and what it recalls from
+  whole cards, or from another mode, is marked the same way; whole cards are
+  one mode whether a record names SPX or none. See
+  [Running a multi-branch session](how-to/run-multibranch.md#declared-gpu-settings)
+  and [Upgrade](reference/upgrade.md).
 - **A multi-branch breakdown says how the session ended, in the
   single-lineage shape.** `MB-reports/session_breakdown.json` gains
   `outcome`: `stop_reason`, `status`, `stage_reached` (the furthest of
