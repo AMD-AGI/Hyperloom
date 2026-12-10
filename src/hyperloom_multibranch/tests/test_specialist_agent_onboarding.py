@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 
 from hyperloom_multibranch.specialist import agent_onboarding
+from hyperloom_multibranch.specialist.agent_manifest import AgentManifest, KeepSignal
 from hyperloom_multibranch.specialist.agent_onboard import cli_onboard
 from hyperloom_multibranch.specialist.agent_onboarding import (
     ATTEMPTS,
@@ -32,6 +33,8 @@ from hyperloom_multibranch.specialist.agent_onboarding import (
     split_source,
 )
 from hyperloom_multibranch.specialist.agent_session import AgentCommand
+from hyperloom_multibranch.specialist.component_agent import AgentCheckout
+from hyperloom_multibranch.specialist.geak_interface import RESULT_CONFIG
 from hyperloom_multibranch.specialist.runtime import PreflightFailed
 from hyperloom_multibranch.tests.agent_rig import Onboarder, Process, Sandbox, _setup
 
@@ -111,13 +114,65 @@ def test_the_prompt_has_every_a_b_measured_with_the_gate_s_client_and_the_integr
     client = "python3 /cache/InferenceX/utils/bench_serving/benchmark_serving.py --backend vllm --ignore-eos"
     spec = replace(SPEC, client=client, baseline=6290.7, knowledge="/b01/agent/mb-integration.md")
 
-    prompt = onboarding_prompt(spec, "agent", Path("/b01/agent/src"), "c", ())
+    prompt = onboarding_prompt(spec, AgentCheckout("agent", "c", Path("/b01/agent/src")), (), "")
 
     document = json.loads(prompt[prompt.index("{\n") : prompt.index("\n}\n") + 2])
     assert (document["client"], document["baseline"], document["knowledge"]) == (
         client, 6290.7, "/b01/agent/mb-integration.md",
     )  # fmt: skip
     assert "every A/B" in prompt and "every iteration" in prompt
+
+
+def _geak_repo(tmp_path: Path, schema: int) -> Path:
+    repo = tmp_path / "geak"
+    (repo / "interface").mkdir(parents=True)
+    (repo / "interface" / "run_e2e.py").write_text(f"import json\n\nSCHEMA_VERSION = {schema}\n", encoding="utf-8")
+    for argv in (
+        ["git", "init", "-q"],
+        ["git", "add", "."],
+        ["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init"],
+    ):
+        subprocess.run(argv, cwd=repo, check=True)
+    return repo
+
+
+GEAK_SPEC = replace(SPEC, served_args="--tp 1 --mem-fraction-static 0.9", served_envs={"SGLANG_USE_AITER": "1"})
+
+
+async def test_a_geak_checkout_runs_through_its_interface_with_the_keep_and_config_mb_reads_its_result_by(
+    tmp_path: Path,
+) -> None:
+    """The model writes GEAK's handoff; where it goes, how GEAK runs and how its result is read are MB's own."""
+
+    sandbox, onboard = Sandbox([Process(None)]), Onboarder([_manifest(config={"exp_root": "/x/geak", "tp": 1})])
+
+    ready = await make_ready(str(_geak_repo(tmp_path, 2)), GEAK_SPEC, tmp_path / "agent", _setup(sandbox, onboard))
+
+    result = "hyperloom-mb/geak-result.json"
+    launch = f"python3 interface/run_e2e.py hyperloom-mb/geak-handoff.json {result} --timeout-s 3600"
+    assert (ready.manifest.launch, sandbox.ran[-1][0]) == (launch, launch)
+    assert ready.manifest.keep == KeepSignal(result)
+    assert ready.manifest.config_source == RESULT_CONFIG and RESULT_CONFIG.path == result
+    handoff = json.loads((ready.source_dir / "hyperloom-mb" / "geak-handoff.json").read_text())
+    assert handoff == {
+        "exp_root": "/x/geak",
+        "tp": 1,
+        "accepted_flags": "--tp 1 --mem-fraction-static 0.9",
+        "accepted_env": "SGLANG_USE_AITER=1",
+    }
+    assert launch in onboard.prompts[0]
+
+
+async def test_a_geak_checkout_whose_runner_declares_another_result_schema_is_onboarded_as_any_agent_with_a_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    sandbox, onboard = Sandbox([Process(None)], keep="run/session.json"), Onboarder([_manifest()])
+
+    ready = await make_ready(str(_geak_repo(tmp_path, 3)), GEAK_SPEC, tmp_path / "agent", _setup(sandbox, onboard))
+
+    assert ready.manifest == AgentManifest.read(json.loads(_manifest().split("```json\n")[1].split("\n```")[0]))
+    assert "declares result schema 3, not the result schema 2" in caplog.text
+    assert "This checkout is GEAK" not in onboard.prompts[0]
 
 
 async def test_each_failed_attempt_reaches_the_next_prompt_and_three_give_up(tmp_path: Path) -> None:

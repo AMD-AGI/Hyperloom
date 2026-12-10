@@ -20,7 +20,9 @@ that mode, its host, the absolute deadline and the commit its keeps are read aga
 its session that holds the root's op shares (:data:`PROFILE_FILE`). An agent an installed adapter recognises is not
 onboarded by the model: its checkout says what it is, and the adapter writes its manifest and config from the spec,
 which MB then sets as it sets any agent's in that mode. A config refused then, by the adapter's check or by the agent
-as it starts, is the last attempt (:class:`ConfigRefused`): another would write the same config.
+as it starts, is the last attempt (:class:`ConfigRefused`): another would write the same config. A GEAK checkout is
+onboarded by the model for its handoff and install only: how it is launched and how its keeps are read are MB's
+(:mod:`geak_interface`).
 
 The agent runs commands, not containers: a ``docker`` on its ``PATH`` (:data:`DOCKER_SHIM`) runs ``docker exec`` and
 ``docker cp`` in place, for an agent written to drive a container, and refuses everything else.
@@ -73,6 +75,7 @@ from hyperloom_multibranch.specialist.component_agent import (
     adapter_for,
     refused_reasons,
 )
+from hyperloom_multibranch.specialist.geak_interface import geak_prompt, runs_geak_interface, with_geak_interface
 from hyperloom_multibranch.specialist.runtime import PreflightFailed
 from hyperloom_multibranch.specialist.worktree import keep_git_files_own
 
@@ -269,19 +272,23 @@ async def _attempt(
 ) -> ReadyAgent:
     checkout = agent_dir / SOURCE_DIR
     commit = await fetch_source(source, checkout)
-    agent = adapter_for(checkout)
+    agent, fetched = adapter_for(checkout), AgentCheckout(source, commit, checkout)
     adapted = agent is not None
     if agent is not None:
         try:
-            manifest = await asyncio.to_thread(agent.manifest, spec, AgentCheckout(source, commit, checkout), setup.run)
+            manifest = await asyncio.to_thread(agent.manifest, spec, fetched, setup.run)
         except AgentRefused as error:
             raise ConfigRefused(f"{agent.name} would refuse the config written for it: {error}") from error
     else:
-        answer = await setup.onboard(checkout, onboarding_prompt(spec, source, checkout, commit, failures))
+        geak = await asyncio.to_thread(runs_geak_interface, checkout)
+        interface = geak_prompt(spec) if geak else ""
+        answer = await setup.onboard(checkout, onboarding_prompt(spec, fetched, failures, interface))
         try:
             manifest = AgentManifest.read(_json_object(answer))
         except (ManifestError, ValueError) as error:
             raise AttemptFailed(f"the manifest: {error}") from error
+        if geak:
+            manifest = with_geak_interface(manifest, spec)
     if manifest.snapshots is not None:
         profile = root_profile(spec.root_shares, checkout / manifest.snapshots.session, spec.root_shares_source)
         manifest = replace(manifest, config=component_config(manifest.config, spec, profile))
@@ -569,13 +576,20 @@ def tail(output: str) -> str:
     return " | ".join(line.strip() for line in output.strip().splitlines()[-TAIL_LINES:])
 
 
-def onboarding_prompt(spec: AgentSpec, source: str, checkout: Path, commit: str, failures: tuple[str, ...]) -> str:
-    """What the onboarding model is asked: read the agent's ``checkout`` of ``source`` and answer with its manifest for
-    ``spec``."""
+def onboarding_prompt(spec: AgentSpec, agent: AgentCheckout, failures: tuple[str, ...], interface: str) -> str:
+    """What the onboarding model is asked: read ``agent``'s checkout and answer with its manifest for ``spec``, told
+    ``interface`` of an agent MB runs through an interface it knows (``""`` for any other)."""
 
     earlier = "\n".join(f"- {line}" for line in failures) or "- none"
     document = json.dumps(spec.to_document(), indent=2)
-    return ONBOARDING_PROMPT.format(source=source, checkout=checkout, commit=commit, spec=document, failures=earlier)
+    return ONBOARDING_PROMPT.format(
+        source=agent.source,
+        checkout=agent.path,
+        commit=agent.commit,
+        spec=document,
+        interface=interface,
+        failures=earlier,
+    )
 
 
 ONBOARDING_PROMPT = """\
@@ -607,7 +621,7 @@ commit its patches are made against, and a snapshot directory written for each k
 sets its "mode", "docker_container", "component.deadline" ("deadline"), "component.root" ("root") and, when the
 session's root was profiled, "component.profile" itself; set everything else that documentation asks of a host, give
 its session a directory in the checkout, and answer "snapshots".
-
+{interface}
 MB judges every change the agent keeps by measuring it with "client", the gate's own benchmark client, against a
 server on "port"; another client sends other prompts and ranks changes otherwise. Unless "client" is empty, make the
 agent measure every A/B, its baseline included, with exactly that command, changing only the port it measures

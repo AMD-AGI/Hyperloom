@@ -3,6 +3,7 @@
 
 import hashlib
 import json
+import shlex
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -37,6 +38,7 @@ from hyperloom_multibranch.specialist import agent_import
 from hyperloom_multibranch.specialist.agent_import import SourceIncrement
 from hyperloom_multibranch.specialist.agent_manifest import ConfigSource
 from hyperloom_multibranch.specialist.component_agent import ResolvedLaunch
+from hyperloom_multibranch.specialist.geak_interface import RESULT_CONFIG
 from hyperloom_multibranch.specialist import worktree as worktree_module
 from hyperloom_multibranch.specialist.worktree import BranchWorktree, SourceBase, Upstream
 
@@ -147,6 +149,23 @@ async def test_a_whole_config_without_a_flag_of_the_base_removes_it() -> None:
 )
 async def test_a_whole_config_that_writes_a_served_flag_otherwise_changes_nothing(served: str, runs: str) -> None:
     assert await _whole_config_imported(served, runs, {}) is None
+
+
+async def test_geak_s_result_imports_only_what_it_accepted_over_the_served_launch_mb_seeds_its_handoff_with() -> None:
+    """GEAK grows ``accepted_config`` from the handoff's ``accepted_flags`` and ``accepted_env``, which MB sets to the
+    launch the agent is served, and reports it twice: ``env`` as shell words, ``env_map`` split."""
+
+    env_map = {**SERVED.server_env, "SGLANG_B": "1"}
+    env = shlex.join(f"{name}={value}" for name, value in env_map.items())
+    state = {"accepted_config": {"flags": f"{SERVED.server_flags} --page-size 16", "env": env, "env_map": env_map}}
+    start = Recipe(ROOT.base_image_digest, launch=START_LAUNCH, components=ROOT.components)
+
+    kept = read_kept_change(_started(START_LAUNCH), state, RESULT_CONFIG, SERVED, SGLANG_FRAMEWORK)
+    delta = await import_delta(kept, root=start, head=start, components=("sglang",), stores=_stores(Store()))
+
+    assert _start_after(delta) == LaunchConfig(
+        "--mem-fraction-static 0.8 --page-size 16", {"SGLANG_A": "1", "SGLANG_B": "1"}
+    )
 
 
 #: A vLLM base that writes the TP size short, as InferenceX's ATOM and vLLM launches do, under a start recipe's flag.
