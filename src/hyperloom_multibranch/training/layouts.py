@@ -60,10 +60,12 @@ class LayoutSpace:
     pp: tuple[int, ...] = (1, 2, 4)
     ep: tuple[int, ...] = (8, 16, 32)
     micro_batch: tuple[int, ...] = (1, 2)
+    vpp: tuple[int, ...] = (1,)
 
 
 def name_of(layout: Layout) -> str:
-    return f"tp{layout.tp}-pp{layout.pp}-ep{layout.ep}-cp{layout.cp}-mb{layout.micro_batch}"
+    vpp = f"-vpp{layout.vpp}" if layout.vpp > 1 else ""
+    return f"tp{layout.tp}-pp{layout.pp}{vpp}-ep{layout.ep}-cp{layout.cp}-mb{layout.micro_batch}"
 
 
 def _legal(layout: Layout) -> bool:
@@ -79,8 +81,8 @@ def candidates(target: Layout, space: LayoutSpace) -> list[Layout]:
     """Every layout of ``space`` the target's GPUs, depth and global batch admit, the target's own first."""
 
     out = [target]
-    for tp, pp, ep, mb in itertools.product(space.tp, space.pp, space.ep, space.micro_batch):
-        layout = dataclasses.replace(target, tp=tp, pp=pp, ep=ep, micro_batch=mb)
+    for tp, pp, ep, mb, vpp in itertools.product(space.tp, space.pp, space.ep, space.micro_batch, space.vpp):
+        layout = dataclasses.replace(target, tp=tp, pp=pp, ep=ep, micro_batch=mb, vpp=vpp)
         if layout not in out and _legal(layout):
             out.append(layout)
     return out

@@ -434,7 +434,7 @@ def _layout_search(options: argparse.Namespace, recipe: Layout) -> LayoutSearch:
     )
     space = LayoutSpace(
         tp=tuple(options.layout_tp), pp=tuple(options.layout_pp), ep=tuple(options.layout_ep),
-        micro_batch=tuple(options.layout_micro_batch),
+        micro_batch=tuple(options.layout_micro_batch), vpp=tuple(options.layout_vpp),
     )  # fmt: skip
     depths = (options.proxy_layers, 2 * options.proxy_layers)
     nodes = recipe.nodes if options.layouts_at_target else options.window_nodes
@@ -454,6 +454,7 @@ def _target(options: argparse.Namespace) -> Layout:
         options.micro_batch,
         options.global_batch,
         options.num_layers,
+        options.vpp,
     )
 
 
@@ -621,6 +622,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--pp", type=int, default=1)
     parser.add_argument("--ep", type=int, default=1)
     parser.add_argument("--cp", type=int, default=1)
+    parser.add_argument("--vpp", type=int, default=1, help="virtual pipeline stages per pipeline rank (1: none)")
     parser.add_argument("--micro-batch", type=int, required=True)
     parser.add_argument("--global-batch", type=int, required=True)
     parser.add_argument("--num-layers", type=int, required=True, help="the target model's layers")
@@ -643,6 +645,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--layout-pp", type=int, nargs="+", default=[1, 2, 4])
     parser.add_argument("--layout-ep", type=int, nargs="+", default=[8, 16, 32])
     parser.add_argument("--layout-micro-batch", type=int, nargs="+", default=[1, 2])
+    parser.add_argument("--layout-vpp", type=int, nargs="+", default=[1])
     parser.add_argument("--layout-arms", type=int, default=2, help="the projected layouts the layout window measures")
     parser.add_argument(
         "--layouts-at-target",

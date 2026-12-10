@@ -46,7 +46,8 @@ SHAPE_KEYS = frozenset(
 
 @dataclass(frozen=True)
 class Layout:
-    """A training layout: its nodes and GPUs, its parallel sizes, its batch and its depth."""
+    """A training layout: its nodes and GPUs, its parallel sizes, its batch and its depth, and the virtual pipeline
+    stages each pipeline rank holds (1: no interleaving)."""
 
     nodes: int
     gpus_per_node: int
@@ -57,6 +58,7 @@ class Layout:
     micro_batch: int
     global_batch: int
     num_layers: int
+    vpp: int = 1
 
     @property
     def gpus(self) -> int:
@@ -83,6 +85,11 @@ class Layout:
             )
         if self.num_layers < self.pp:
             raise ValueError(f"{self.num_layers} layers cannot fill {self.pp} pipeline stages")
+        if self.vpp > 1 and (self.pp == 1 or self.num_layers % (self.pp * self.vpp) or self.microbatches % self.pp):
+            raise ValueError(
+                f"{self.vpp} virtual stages need a pipeline whose stages split {self.num_layers} layers evenly and "
+                f"micro-batches ({self.microbatches}) a multiple of its {self.pp} stages"
+            )
         if self.global_batch % (self.micro_batch * self.dp):
             raise ValueError(
                 f"global batch {self.global_batch} is not a multiple of micro batch {self.micro_batch} x DP {self.dp}"
@@ -112,6 +119,7 @@ def layout_args(layout: Layout) -> str:
     args = [
         f"--tensor_model_parallel_size {layout.tp}",
         f"--pipeline_model_parallel_size {layout.pp}",
+        f"--virtual_pipeline_model_parallel_size {layout.vpp if layout.vpp > 1 else None}",
         f"--expert_model_parallel_size {layout.ep}",
         # Experts are never tensor-parallel here: Primus-Turbo's grouped GEMM runs them whole.
         "--expert_tensor_parallel_size 1",
@@ -168,6 +176,7 @@ def build_proxy(target: Layout, proxy_nodes: int, *, num_layers: int | None = No
     # same per-GPU work, without the pipeline.
     pp = target.pp if (proxy_gpus // target.pp) % target.ep == 0 and layers >= target.pp else 1
     proxy_dp = proxy_gpus // (target.tp * pp * target.cp)
+    vpp = target.vpp if pp == target.pp and layers % (pp * target.vpp) == 0 else 1
     proxy = Layout(
         proxy_nodes,
         target.gpus_per_node,
@@ -178,6 +187,7 @@ def build_proxy(target: Layout, proxy_nodes: int, *, num_layers: int | None = No
         target.micro_batch,
         target.micro_batch * target.microbatches * proxy_dp,
         layers,
+        vpp,
     )
     proxy.check()
     deviations = []

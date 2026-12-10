@@ -85,3 +85,16 @@ def test_an_uneven_pipeline_gives_its_first_and_last_stages_fewer_layers():
     args = layout_args(Layout(8, 8, 1, 4, 8, 1, 1, 1024, 94))
     assert "--pipeline_model_parallel_size 4" in args and "--global_batch_size 1024" in args
     assert args.endswith("--decoder_first_pipeline_num_layers 23 --decoder_last_pipeline_num_layers 23")
+
+
+def test_virtual_pipeline_stages_need_an_even_split_and_go_where_the_pipeline_goes():
+    # GPT-OSS-120B at 8 nodes: 36 layers, two stages of two virtual stages each.
+    target = Layout(8, 8, 1, 2, 8, 1, 8, 1024, 36, vpp=2)
+    target.check()
+    assert "--virtual_pipeline_model_parallel_size 2" in layout_args(target)
+    assert "--virtual_pipeline_model_parallel_size None" in layout_args(Layout(8, 8, 1, 1, 8, 1, 8, 1024, 36))
+    with pytest.raises(ValueError, match="virtual stages"):
+        Layout(8, 8, 1, 4, 8, 1, 8, 1024, 36, vpp=2).check()
+    assert build_proxy(target, 1, num_layers=12).proxy.vpp == 1
+    assert build_proxy(target, 2, num_layers=10).proxy.vpp == 1
+    assert build_proxy(target, 2, num_layers=12).proxy.vpp == 2
