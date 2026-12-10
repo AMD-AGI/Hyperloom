@@ -543,6 +543,7 @@ source_modules =
     hyperloom.cli
     hyperloom.common
     hyperloom.contracts
+    hyperloom.host_setup
     hyperloom.hosted
     hyperloom.measure
     hyperloom.multibranch_entry

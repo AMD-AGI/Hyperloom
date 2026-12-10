@@ -15,7 +15,7 @@ last PUBLISHED release's metadata. An extra introduced in the version under
 development is then invisible, so a packaged install never gets it.
 
 The failure is silent in both directions: the neighbouring
-`import hyperloom.inference_optimizer` guard runs as `python -` (cwd on
+`import hyperloom.host_setup` guard runs as `python -` (cwd on
 sys.path), so it passes from REPO_ROOT even when pip cannot see the wheel.
 """
 
@@ -28,7 +28,7 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
-INSTALL_SH = REPO_ROOT / "src" / "hyperloom" / "inference_optimizer" / "assets" / "install.sh"
+INSTALL_SH = REPO_ROOT / "src" / "hyperloom" / "host_setup" / "assets" / "install.sh"
 
 DIST = "hyperloom-inference_optimizer"
 

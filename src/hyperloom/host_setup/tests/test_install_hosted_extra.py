@@ -32,7 +32,7 @@ else:  # pragma: no cover - 3.10
     from pip._vendor import tomli as tomllib
 
 SOURCE_ROOT = Path(__file__).resolve().parents[4]
-INSTALL_SH = SOURCE_ROOT / "src" / "hyperloom" / "inference_optimizer" / "assets" / "install.sh"
+INSTALL_SH = SOURCE_ROOT / "src" / "hyperloom" / "host_setup" / "assets" / "install.sh"
 DIST = "hyperloom-inference_optimizer"
 HOSTED_EXTRA = "hosted"
 END = "REACHED_END"

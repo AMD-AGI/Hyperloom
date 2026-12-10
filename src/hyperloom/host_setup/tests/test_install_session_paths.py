@@ -488,7 +488,7 @@ _DOC_SUFFIXES = frozenset({".md", ".rst", ".sh", ".example", ".template"})
 # Where the line is documented today; the scan below must at least find these, so it cannot pass by finding nothing.
 _DOCUMENTED_IN = frozenset(
     {
-        "src/hyperloom/inference_optimizer/assets/setup_env.sh.example",
+        "src/hyperloom/host_setup/assets/setup_env.sh.example",
         "docs/reference/upgrade.md",
     }
 )
@@ -516,8 +516,8 @@ def _documented_lines() -> list[tuple[str, str]]:
 def _link_assets(checkout: Path, assets: Path = ASSETS) -> None:
     """Put ``assets`` where the documented lines look from the checkout: the src layout, and the docs' older one."""
     for package in (checkout / "src" / "hyperloom", checkout / "hyperloom"):
-        (package / "inference_optimizer").mkdir(parents=True)
-        (package / "inference_optimizer" / "assets").symlink_to(assets)
+        (package / "host_setup").mkdir(parents=True)
+        (package / "host_setup" / "assets").symlink_to(assets)
 
 
 def _source_documented(

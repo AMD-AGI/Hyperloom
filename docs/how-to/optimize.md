@@ -41,7 +41,7 @@ Optimize inference for this workload:
 Before launch, run exactly:
 export REPO_ROOT="$(pwd -P)"
 export USER_DATA_PATH='/path/to/hyperloom-run'
-bash "$REPO_ROOT/hyperloom/inference_optimizer/assets/install.sh"
+bash "$REPO_ROOT/hyperloom/host_setup/assets/install.sh"
 # The optimizer preflight loads the generated runtime environment in process.
 
 Requirements:

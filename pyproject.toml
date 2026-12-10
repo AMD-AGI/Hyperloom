@@ -243,12 +243,16 @@ hyperloom = [
     # The reference rule pack a session reads when HYPERLOOM_RULE_PACK names no other; importing outside_facts fails without it.
     "common/outside_facts/packs/*.yaml",
 ]
+# Release-contract shell installers.
+"hyperloom.host_setup" = [
+    "assets/*.sh",
+    "assets/*.example",
+]
 "hyperloom.inference_optimizer" = [
     "SKILL.md",
     "README.md",
-    # Release-contract shell installers.
+    # preflight_kb.sh, which the optimize preflight runs.
     "assets/*.sh",
-    "assets/*.example",
     # Host-side evidence probe, injected into the benchmark process via a
     # PYTHONPATH prefix (see _framework_rewrite_evidence). Shipped so wheel
     # installs can arm it.
@@ -370,6 +374,7 @@ omit = [
     "src/hyperloom/inference_optimizer/breakdown/collectors/*",
     # Operator CLIs, not library code.
     "src/hyperloom/inference_optimizer/tools/*",
+    "src/hyperloom/host_setup/check.py",
     # Subprocess-heavy benchmark drivers.
     "src/hyperloom/orchestrator/actions/executors/profile.py",
     "src/hyperloom/orchestrator/actions/executors/baseline.py",

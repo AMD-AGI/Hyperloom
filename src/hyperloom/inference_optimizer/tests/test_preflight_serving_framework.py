@@ -601,7 +601,7 @@ def test_in_container_prefers_container_when_no_signal_is_readable(monkeypatch):
     assert framework_probe._in_container() is True
 
 
-_SETUP_INSTALLER = "inference_optimizer/assets/install_baremetal.sh"
+_SETUP_INSTALLER = "host_setup/assets/install_baremetal.sh"
 
 
 def test_atom_missing_build_is_blocked_with_the_setup_install_remedy(monkeypatch, capsys):

@@ -12,10 +12,10 @@ import sys
 from pathlib import Path
 
 from hyperloom.common.preflight.preflight_env import dotenv_is_authoritative
+from hyperloom.host_setup import ASSETS_DIR
 
-_ASSETS_DIR = Path(__file__).resolve().parent / "assets"
-_INSTALL_BAREMETAL_SH = _ASSETS_DIR / "install_baremetal.sh"
-_PACKAGE_SKILL = Path(__file__).resolve().parent / "SKILL.md"
+_INSTALL_BAREMETAL_SH = ASSETS_DIR / "install_baremetal.sh"
+_PACKAGE_SKILL = Path(__file__).resolve().parents[1] / "inference_optimizer" / "SKILL.md"
 
 _AMBIENT_LLM_ENV_PREFIXES = ("ANTHROPIC_", "OPENAI_")
 _AMBIENT_LLM_ENV_KEYS = {

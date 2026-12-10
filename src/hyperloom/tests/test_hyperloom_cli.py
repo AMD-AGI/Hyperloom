@@ -35,8 +35,8 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, list[str]]]:
 @pytest.mark.parametrize(
     ("argv", "expected"),
     [
-        (["setup", "--check-only"], ("hyperloom.inference_optimizer.setup", ["--check-only"])),
-        (["check", "/models/x"], ("hyperloom.inference_optimizer.tools.preflight_optimizer", ["/models/x"])),
+        (["setup", "--check-only"], ("hyperloom.host_setup.setup", ["--check-only"])),
+        (["check", "/models/x"], ("hyperloom.host_setup.check", ["/models/x"])),
         (["optimize", "--model", "m"], ("hyperloom.inference_optimizer.cli", ["optimize", "--model", "m"])),
         (["recover", "--session-dir", "s"], ("hyperloom.inference_optimizer.cli", ["recover", "--session-dir", "s"])),
         (["quantize", "--workspace", "w"], ("hyperloom.agents.quantization.cli", ["--workspace", "w"])),

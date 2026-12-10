@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
-INSTALL_SH = REPO_ROOT / "src" / "hyperloom" / "inference_optimizer" / "assets" / "install.sh"
+INSTALL_SH = REPO_ROOT / "src" / "hyperloom" / "host_setup" / "assets" / "install.sh"
 
 APT_LOG = "apt-calls"
 

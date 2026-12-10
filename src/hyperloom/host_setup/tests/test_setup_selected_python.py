@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.inference_optimizer import setup
+from hyperloom.host_setup import setup
 
 _INSTALLER = Path(setup.__file__).resolve().parent / "assets" / "install_baremetal.sh"
 _CHECK_ARGS = ("--check-only", "--install-framework", "none", "--frameworks", "atom", "--require-frameworks")

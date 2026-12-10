@@ -8,7 +8,7 @@ import re
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
-INSTALLER = REPO_ROOT / "src/hyperloom/inference_optimizer/assets/install_baremetal.sh"
+INSTALLER = REPO_ROOT / "src/hyperloom/host_setup/assets/install_baremetal.sh"
 COMPAT = REPO_ROOT / "docs/compatibility.rst"
 
 

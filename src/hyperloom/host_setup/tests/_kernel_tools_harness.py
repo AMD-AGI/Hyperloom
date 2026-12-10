@@ -60,7 +60,7 @@ def packaged_assets(root: Path) -> Path:
     The installers import ``hyperloom_common`` from beside the tree they run from for their credential checks
     (``runtime_env_llm_config``), so a copy of them runs only from such a tree. It is a copy any account can read.
     """
-    assets = root / "hyperloom" / "inference_optimizer" / "assets"
+    assets = root / "hyperloom" / "host_setup" / "assets"
     assets.mkdir(parents=True)
     shutil.copytree(_HYPERLOOM_COMMON, root / "hyperloom_common", ignore=shutil.ignore_patterns("tests", "__pycache__"))
     for directory in (root, root / "hyperloom", assets.parent, assets):

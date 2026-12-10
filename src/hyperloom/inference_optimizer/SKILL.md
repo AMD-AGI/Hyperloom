@@ -114,7 +114,7 @@ and where a patch may land is decided when `integrate_patch` applies it.
 session optimises and `resolve_kernel_search_roots` the trees worth searching;
 `$INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS` (colon-separated) supplements the
 latter and is auto-probed by
-`src/hyperloom/inference_optimizer/assets/install.sh`.
+`src/hyperloom/host_setup/assets/install.sh`.
 
 Always prefer `manifest.json` / `state.json` / `coordinator.db` under the
 **session dir** over guessing from terminal logs.
@@ -166,9 +166,9 @@ processes in *other* containers; the host namespace is the superset (#1314).
 ```bash
 set -e
 export REPO_ROOT="${REPO_ROOT:-$(pwd -P)}"
-INSTALL_SH="${REPO_ROOT}/hyperloom/inference_optimizer/assets/install.sh"
+INSTALL_SH="${REPO_ROOT}/hyperloom/host_setup/assets/install.sh"
 if [ ! -f "$INSTALL_SH" ]; then
-  INSTALL_SH="${REPO_ROOT}/src/hyperloom/inference_optimizer/assets/install.sh"
+  INSTALL_SH="${REPO_ROOT}/src/hyperloom/host_setup/assets/install.sh"
 fi
 . "${INSTALL_SH%/*}/runtime_env.sh"
 load_dotenv_no_clobber
@@ -196,7 +196,7 @@ echo "prior_pid_live=${PRIOR_PID_LIVE}"
 echo "prior_launch_info=${LATEST_LAUNCH_INFO:-none}"
 echo "prior_session=${PRIOR_SESSION:-none}"
 
-# Foreign processes — host-level pgrep (patterns match preflight_optimizer.py).
+# Foreign processes — host-level pgrep (patterns match `hyperloom check`).
 # Both framework spellings are needed: a round launches `vllm serve`, and vLLM
 # then renames its own processes to VLLM::APIServer / VLLM::EngineCore /
 # VLLM::Worker_TP<n>, which no `vllm\.entrypoints` scan can see. An orphan that
@@ -525,9 +525,9 @@ the shell that runs `install.sh` in each new container.
 ```bash
 set -e
 export REPO_ROOT="$(pwd -P)"   # workspace containing .env and a wheel or source install
-INSTALL_SH="${REPO_ROOT}/hyperloom/inference_optimizer/assets/install.sh"
+INSTALL_SH="${REPO_ROOT}/hyperloom/host_setup/assets/install.sh"
 if [ ! -f "$INSTALL_SH" ]; then
-  INSTALL_SH="${REPO_ROOT}/src/hyperloom/inference_optimizer/assets/install.sh"
+  INSTALL_SH="${REPO_ROOT}/src/hyperloom/host_setup/assets/install.sh"
 fi
 . "${INSTALL_SH%/*}/runtime_env.sh"
 load_dotenv_no_clobber
@@ -535,10 +535,10 @@ export USER_DATA_PATH
 bash "$INSTALL_SH"
 ```
 
-`src/hyperloom/inference_optimizer/assets/install.sh` is the only install entrypoint for
+`src/hyperloom/host_setup/assets/install.sh` is the only install entrypoint for
 full inference optimization. It installs the optimizer and stages the InferenceSuite tools
 first, then the kernel optimization environment from the steps in
-`src/hyperloom/inference_optimizer/assets/install_kernel_tools.sh`.
+`src/hyperloom/host_setup/assets/install_kernel_tools.sh`.
 
 The install phase always initializes the full Hyperloom runtime. Even if the
 user later passes `--no-kernel` at runtime, the installer still prepares
@@ -546,7 +546,7 @@ kernel-agent / GEAK; `--no-kernel` only means
 that this `optimize` run skips the kernel optimization phase.
 
 `install.sh` installs everything in one shot (no `--with-*` flags to
-remember). Direct steps in `src/hyperloom/inference_optimizer/assets/install.sh`:
+remember). Direct steps in `src/hyperloom/host_setup/assets/install.sh`:
 
 | Component | Provided by |
 |---|---|
@@ -554,8 +554,8 @@ remember). Direct steps in `src/hyperloom/inference_optimizer/assets/install.sh`
 | InferenceSuite tool cache: the InferenceX client at the commit `inference_suite.pins` pins, the GSM8K task and the AgentX harness, staged into `$INFERENCE_SUITE_TOOL_CACHE` (default `${HYPERLOOM_CACHE_DIR:-$REPO_ROOT/.cache}/inference-suite-tools`), and the pinned lm-eval installed into `$PYTHON`. A round fetches nothing and refuses with `staging_missing` when the cache lacks a tool or holds one off its pin, or `$PYTHON` lacks the pinned lm-eval | `ensure_inference_suite_staging` |
 | `INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS` appended to `kernel-agent.env.sh` | `_probe_framework_source_roots` |
 
-Kernel-agent steps in `src/hyperloom/inference_optimizer/assets/install_kernel_tools.sh` (run at the end
-of `src/hyperloom/inference_optimizer/assets/install.sh`):
+Kernel-agent steps in `src/hyperloom/host_setup/assets/install_kernel_tools.sh` (run at the end
+of `src/hyperloom/host_setup/assets/install.sh`):
 
 | Component | Provided by |
 |---|---|
@@ -657,8 +657,8 @@ Prompt fields naming read-only source trees consumed by sandbox-side
 
 | Prompt field | Env name | Consumer |
 |---|---|---|
-| `INFERENCE_SUITE_TOOL_CACHE: <path>` | `$INFERENCE_SUITE_TOOL_CACHE` | `src/hyperloom/inference_optimizer/assets/install.sh:ensure_inference_suite_staging` |
-| `INFERENCEX_PATH: <path>` (optional) | `$INFERENCEX_PATH` | `src/hyperloom/inference_optimizer/assets/install_kernel_tools.sh:write_env_file`; the research scout reads reference launch scripts under it, benchmark rounds do not |
+| `INFERENCE_SUITE_TOOL_CACHE: <path>` | `$INFERENCE_SUITE_TOOL_CACHE` | `src/hyperloom/host_setup/assets/install.sh:ensure_inference_suite_staging` |
+| `INFERENCEX_PATH: <path>` (optional) | `$INFERENCEX_PATH` | `src/hyperloom/host_setup/assets/install_kernel_tools.sh:write_env_file`; the research scout reads reference launch scripts under it, benchmark rounds do not |
 
 ### Step 1.5 — Write the advisory `model_arch` profile (best-effort)
 
@@ -886,8 +886,8 @@ If `_preflight()` itself fails, run install in `--check-only` mode to see
 which piece is missing, then re-run full install:
 
 ```bash
-bash "$REPO_ROOT/src/hyperloom/inference_optimizer/assets/install.sh" --check-only
-bash "$REPO_ROOT/src/hyperloom/inference_optimizer/assets/install.sh"
+bash "$REPO_ROOT/src/hyperloom/host_setup/assets/install.sh" --check-only
+bash "$REPO_ROOT/src/hyperloom/host_setup/assets/install.sh"
 ```
 
 If install repeatedly fails while building GEAK / `mini-swe-agent` with
@@ -1207,7 +1207,7 @@ root** (parent of per-session dirs). The CLI creates
 `$USER_DATA_PATH/<model_basename>/<UTC_ts>/` via `make_session_dir`.
 Launcher stdout / PID files go under that session's `optimizer_runs/`.
 For sandboxes that don't persist `export`s across shell calls (Cursor agents),
-copy `src/hyperloom/inference_optimizer/assets/setup_env.sh.example` to a
+copy `src/hyperloom/host_setup/assets/setup_env.sh.example` to a
 **session-scoped** path:
 `$USER_DATA_PATH/optimizer_runs/setup_env_${CLAW_SESSION_ID:-$(date +%s)}.sh`,
 fill in the workload block, and `.` it each call.
@@ -1235,9 +1235,9 @@ anything outside the process knows it exists.
 ```bash
 set -e
 cd "$REPO_ROOT"
-INSTALL_SH="${REPO_ROOT}/hyperloom/inference_optimizer/assets/install.sh"
+INSTALL_SH="${REPO_ROOT}/hyperloom/host_setup/assets/install.sh"
 if [ ! -f "$INSTALL_SH" ]; then
-  INSTALL_SH="${REPO_ROOT}/src/hyperloom/inference_optimizer/assets/install.sh"
+  INSTALL_SH="${REPO_ROOT}/src/hyperloom/host_setup/assets/install.sh"
 fi
 . "${INSTALL_SH%/*}/runtime_env.sh"
 load_dotenv_no_clobber

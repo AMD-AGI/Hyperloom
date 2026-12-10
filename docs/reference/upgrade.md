@@ -3619,13 +3619,13 @@ migrated; `--local-kb-root` and `HYPERLOOM_LOCAL_KB_ROOT` are removed, so use
 For any minor or patch upgrade:
 
 1. Pull the new Hyperloom revision into `$REPO_ROOT`.
-2. Re-run `bash "$REPO_ROOT/hyperloom/inference_optimizer/assets/install.sh"`. The
+2. Re-run `bash "$REPO_ROOT/hyperloom/host_setup/assets/install.sh"`. The
    installer is idempotent: it picks up new GEAK / TraceLens versions,
    refreshes generated LLM gateway aliases, and regenerates `kernel-agent.env.sh`.
 3. Re-source the env file. `runtime_env.sh` prints it only when `install.sh` wrote it in this
    container and no other account could have changed it; otherwise it says why and nothing is sourced:
    ```bash
-   kernel_agent_env_file="$(. "$REPO_ROOT/hyperloom/inference_optimizer/assets/runtime_env.sh"; runtime_env_kernel_agent_env_path)" && . "$kernel_agent_env_file"
+   kernel_agent_env_file="$(. "$REPO_ROOT/hyperloom/host_setup/assets/runtime_env.sh"; runtime_env_kernel_agent_env_path)" && . "$kernel_agent_env_file"
    ```
 4. Finish ongoing sessions before the upgrade: a session is resumed by the
    release that wrote it, and resuming one an earlier release wrote is not

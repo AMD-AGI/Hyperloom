@@ -81,7 +81,7 @@ _open_source_root="$(runtime_env_deps_root)"
 # workspace rather than a source checkout, so the editable self-install step below is skipped.
 _hyperloom_pkg_root="$(cd "${_script_dir}/../.." && pwd)"
 HYPERLOOM_PACKAGED_INSTALL=0
-if [ ! -f "${REPO_ROOT}/pyproject.toml" ] && [ -d "${_hyperloom_pkg_root}/orchestrator/trace_analysis" ]; then
+if [ ! -f "${REPO_ROOT}/pyproject.toml" ] && [ -f "${_hyperloom_pkg_root}/__init__.py" ]; then
   HYPERLOOM_PACKAGED_INSTALL=1
 fi
 # Resolve a git ref to a commit SHA: 7-40 hex passes through; branch/tag via
@@ -131,7 +131,7 @@ _STALE_KEYS=()
 
 usage() {
   cat <<'EOF'
-Usage: src/hyperloom/inference_optimizer/assets/install.sh [options]
+Usage: src/hyperloom/host_setup/assets/install.sh [options]
 
 Installs:
   - inference_optimizer Python package (with claude_agent_sdk via [test])
@@ -781,8 +781,8 @@ ensure_inference_optimizer() {
     # The bare wheel ships with empty base deps (pip --target stays clean), so
     # the runtime deps are installed here. The parent package imports with no
     # third-party dep, so this import check runs before the pip install below.
-    "$PYTHON" - <<'PY' || die "hyperloom.inference_optimizer not importable from installed wheel"
-import hyperloom.inference_optimizer  # noqa: F401
+    "$PYTHON" - <<'PY' || die "hyperloom.host_setup not importable from installed wheel"
+import hyperloom.host_setup  # noqa: F401
 PY
     if [ "$CHECK_ONLY" -eq 0 ] && [ "$DRY_RUN" -eq 0 ]; then
       # The bare wheel ships with empty base deps, so the runtime set is
@@ -817,8 +817,8 @@ PY
   if [ "$CHECK_ONLY" -eq 0 ] && [ "$DRY_RUN" -eq 0 ]; then
     "$PYTHON" -m pip install --quiet "${PIP_EXTRA[@]}" -e "${REPO_ROOT}[test]"
   fi
-  "$PYTHON" - <<'PY' || die "hyperloom.inference_optimizer not importable after install"
-import hyperloom.inference_optimizer  # noqa: F401
+  "$PYTHON" - <<'PY' || die "hyperloom.host_setup not importable after install"
+import hyperloom.host_setup  # noqa: F401
 PY
   if "$PYTHON" -c "import claude_agent_sdk" >/dev/null 2>&1; then
     log "claude_agent_sdk OK"

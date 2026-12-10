@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
-"""Launcher-side preflight for hyperloom.inference_optimizer.
+"""Launcher-side preflight for a Hyperloom session.
 
 Usage:
     hyperloom check MODEL_PATH

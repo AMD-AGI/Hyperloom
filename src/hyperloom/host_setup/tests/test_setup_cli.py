@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.inference_optimizer import setup
+from hyperloom.host_setup import setup
 
 from ._kernel_tools_harness import RUNTIME_ENV_SH
 
@@ -2567,12 +2567,12 @@ def test_packaged_install_sh_resolves_target_workspace_root(tmp_path: Path):
     runtime_env = Path(setup.__file__).resolve().parent / "assets" / "runtime_env.sh"
 
     source_root = tmp_path / "source"
-    source_assets = source_root / "src" / "hyperloom" / "inference_optimizer" / "assets"
+    source_assets = source_root / "src" / "hyperloom" / "host_setup" / "assets"
     source_assets.mkdir(parents=True)
     (source_root / "pyproject.toml").write_text("[build-system]\n", encoding="utf-8")
 
     target_root = tmp_path / "target"
-    packaged_assets = target_root / "hyperloom" / "inference_optimizer" / "assets"
+    packaged_assets = target_root / "hyperloom" / "host_setup" / "assets"
     packaged_assets.mkdir(parents=True)
 
     def resolved(assets: Path) -> str:

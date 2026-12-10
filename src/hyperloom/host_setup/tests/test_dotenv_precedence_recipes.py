@@ -34,7 +34,7 @@ SETUP_DOC = REPO_ROOT / "src" / "hyperloom" / "skills" / "hyperloom-setup" / "SK
 
 # In-package docs ship in the wheel; examples/ only exists in a source checkout.
 RECIPE_DOCS = (
-    PKG_ROOT / "SKILL.md",
+    PKG_ROOT.parent / "inference_optimizer" / "SKILL.md",
     REPO_ROOT / "examples" / "hyperloom-custom-advanced" / "SKILL.md",
     REPO_ROOT / "examples" / "hyperloom-qwen3-8b-3h" / "SKILL.md",
     ATOM_DOC,
@@ -83,7 +83,7 @@ def _run_recipe(
     layout: str = "src",
 ) -> dict[str, str]:
     """Run the shipped asset via documented wheel/source discovery, without installing."""
-    assets = tmp_path / layout / "hyperloom" / "inference_optimizer" / "assets"
+    assets = tmp_path / layout / "hyperloom" / "host_setup" / "assets"
     assets.mkdir(parents=True, exist_ok=True)
     (assets / "install.sh").touch()
     (assets / "runtime_env.sh").write_bytes((PKG_ROOT / "assets" / "runtime_env.sh").read_bytes())

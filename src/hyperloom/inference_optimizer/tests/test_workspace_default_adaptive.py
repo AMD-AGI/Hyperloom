@@ -10,7 +10,7 @@ from pathlib import Path
 
 from hyperloom.common.workspace import default_workspace_root
 
-from ._kernel_tools_harness import RUNTIME_ENV_SH
+from hyperloom.host_setup.tests._kernel_tools_harness import RUNTIME_ENV_SH
 
 
 def test_the_installers_default_is_the_python_default(tmp_path, monkeypatch):

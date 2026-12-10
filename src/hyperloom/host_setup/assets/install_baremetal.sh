@@ -111,7 +111,7 @@ DEPS_ROOT_ARG=""
 
 usage() {
   cat <<'EOF'
-Usage: src/hyperloom/inference_optimizer/assets/install_baremetal.sh [options]
+Usage: src/hyperloom/host_setup/assets/install_baremetal.sh [options]
 
 Set up a bare-metal host with ROCm + ROCm torch for Hyperloom. Verifies the base,
 optionally installs SGLang/vLLM/ATOM, resolves credentials, and writes the

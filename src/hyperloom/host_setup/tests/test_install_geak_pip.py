@@ -14,7 +14,7 @@ from ._kernel_tools_harness import sourceable_kernel_tools
 
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
-INSTALL_SH = REPO_ROOT / "src" / "hyperloom" / "inference_optimizer" / "assets" / "install_kernel_tools.sh"
+INSTALL_SH = REPO_ROOT / "src" / "hyperloom" / "host_setup" / "assets" / "install_kernel_tools.sh"
 
 
 def _git(cwd: Path, *args: str) -> str:
