@@ -61,6 +61,11 @@ ACCURACY_BELOW_FLOOR = "accuracy_below_floor"
 EVAL_GENERATION_PATHOLOGY = "eval_generation_pathology"
 EVAL_RUNTIME_FAILURE = "eval_runtime_failure"
 UNKNOWN = "unknown"
+# Two refusals of a round that also end a session, so the round library names its error classes and the session its
+# stop reasons with them: an argv the installed CLI parser refuses, and a host with fewer idle GPUs than the round
+# needs (another workload holds them, or they are not there).
+ARGV_INVALID = "server_argv_invalid"
+HOST_GPUS_UNAVAILABLE = "host_gpus_unavailable"
 
 #: A vLLM start-time capacity error: the card holds less than the launch asked for (Mamba cache blocks, KV cache memory).
 ENGINE_CAPACITY_LINE = re.compile(
@@ -548,6 +553,7 @@ def framework_unimportable_line(detail: str) -> str | None:
 
 __all__ = [
     "ACCURACY_BELOW_FLOOR",
+    "ARGV_INVALID",
     "CAPABILITY_DISABLED",
     "DEVICE_MEMORY_SHORTFALL_LINE",
     "EVAL_GENERATION_PATHOLOGY",
@@ -556,6 +562,7 @@ __all__ = [
     "EXCEPTION_NAME_START",
     "HIP_KERNEL_MISSING",
     "HIP_RUNTIME_ERROR",
+    "HOST_GPUS_UNAVAILABLE",
     "IMPORT_ERROR",
     "IMPORT_FAILURE_LINE",
     "MISSING_MODEL_ARCH",

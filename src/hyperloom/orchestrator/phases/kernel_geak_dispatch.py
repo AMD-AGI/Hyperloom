@@ -26,7 +26,7 @@ from .kernel_round_budget import rebench_round_sec
 from hyperloom_common.env import env_float, env_int
 from hyperloom_common.jsonio import read_json
 from hyperloom.common.benchmark_config import BenchmarkPoint, BenchmarkPointError, read_benchmark_point
-from hyperloom.inference_optimizer.agentx.report import replayed_trace
+from hyperloom.rounds.workload.agentx_report import replayed_trace
 from inference_suite import CLIENT_ROOT_ENV, CLIENT_SCRIPT, inferencex_root
 from hyperloom.rounds.round_folder import read_round_launch
 from hyperloom.rounds.suite.rounds import staged_tool_cache

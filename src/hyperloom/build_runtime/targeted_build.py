@@ -131,7 +131,7 @@ def kill_build_pgroup(pgid: int, *, sig: int = signal.SIGTERM) -> None:
 
 def classify_build_exit(handle: BuildHandle, rc: int) -> BuildResult:
     """Turn an exited build into a :class:`BuildResult`; the driver writes ``result.json`` before it exits 0."""
-    rich = _load_result_json(handle.attempt_root)
+    rich = load_result_json(handle.attempt_root)
     if rich is not None:
         return rich
     summary = f"build command exited {int(rc)}"
@@ -161,7 +161,7 @@ def ensure_build_dead(handle: BuildHandle) -> bool:
     return True
 
 
-def _load_result_json(attempt_root: str) -> BuildResult | None:
+def load_result_json(attempt_root: str) -> BuildResult | None:
     """Try to load a ``result.json`` written by the driver; return None on miss."""
     import json
 
@@ -200,15 +200,15 @@ def _read_build_system_requires(worktree_dir: Any) -> list[str]:
 # AITER real-build recipe
 
 # Default AITER upstream; overridable via TargetedBuildAction.repo_url.
-_AITER_DEFAULT_REPO = "https://github.com/ROCm/aiter"
+AITER_DEFAULT_REPO = "https://github.com/ROCm/aiter"
 # Headroom for a full AITER compile + build cache (GB).
 _AITER_DISK_PER_CANDIDATE_GB = 6.0
 # Max parallel compile jobs.
-_AITER_DEFAULT_MAX_JOBS = 8
+AITER_DEFAULT_MAX_JOBS = 8
 
-_VLLM_DEFAULT_REPO = "https://github.com/ROCm/vllm"
+VLLM_DEFAULT_REPO = "https://github.com/ROCm/vllm"
 _VLLM_DISK_PER_CANDIDATE_GB = 20.0  # raised headroom for the full vLLM build cache
-_VLLM_DEFAULT_MAX_JOBS = 8
+VLLM_DEFAULT_MAX_JOBS = 8
 
 
 class _TargetedRecipe:
@@ -355,8 +355,8 @@ class _AiterBuild(_TargetedRecipe):
     """Isolated AITER compile: shared setup, then pinned-ref or tag-descending install."""
 
     disk_gb = _AITER_DISK_PER_CANDIDATE_GB
-    default_repo = _AITER_DEFAULT_REPO
-    default_max_jobs = _AITER_DEFAULT_MAX_JOBS
+    default_repo = AITER_DEFAULT_REPO
+    default_max_jobs = AITER_DEFAULT_MAX_JOBS
     replacing = "amd-aiter"
     gpu_arch_error = None
 
@@ -480,17 +480,17 @@ def run_aiter_build(
 
 # sgl-kernel recipe
 
-_SGLANG_DEFAULT_REPO = "https://github.com/sgl-project/sglang"
+SGLANG_DEFAULT_REPO = "https://github.com/sgl-project/sglang"
 _SGLANG_DISK_PER_CANDIDATE_GB = 8.0
-_SGLANG_DEFAULT_MAX_JOBS = 8
+SGLANG_DEFAULT_MAX_JOBS = 8
 
 
 class _SglKernelBuild(_TargetedRecipe):
     """Isolated sgl-kernel compile and SGLang ROCm install."""
 
     disk_gb = _SGLANG_DISK_PER_CANDIDATE_GB
-    default_repo = _SGLANG_DEFAULT_REPO
-    default_max_jobs = _SGLANG_DEFAULT_MAX_JOBS
+    default_repo = SGLANG_DEFAULT_REPO
+    default_max_jobs = SGLANG_DEFAULT_MAX_JOBS
     replacing = "sglang-kernel"
     gpu_arch_error = "gpu_arch must be set explicitly for sgl-kernel (L6)"
 
@@ -578,8 +578,8 @@ class _VllmBuild(_TargetedRecipe):
     """Isolated vLLM-from-source compile: shared setup, then pip + ROCm probes."""
 
     disk_gb = _VLLM_DISK_PER_CANDIDATE_GB
-    default_repo = _VLLM_DEFAULT_REPO
-    default_max_jobs = _VLLM_DEFAULT_MAX_JOBS
+    default_repo = VLLM_DEFAULT_REPO
+    default_max_jobs = VLLM_DEFAULT_MAX_JOBS
     replacing = "vllm"
     gpu_arch_error = "gpu_arch must be set explicitly for vLLM source (L6)"
 
@@ -774,11 +774,11 @@ __all__ = [
     "SglKernelBuild",
     "VllmBuild",
     "_driver_main",
-    "_load_result_json",
     "classify_build_exit",
     "default_budget_sec",
     "ensure_build_dead",
     "kill_build_pgroup",
+    "load_result_json",
     "run_aiter_build",
     "run_sgl_kernel_build",
     "run_vllm_source_build",

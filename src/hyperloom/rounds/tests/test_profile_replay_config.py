@@ -8,9 +8,9 @@ from __future__ import annotations
 import pytest
 import yaml
 
-from hyperloom.inference_optimizer.session.paths import asset_root
+from hyperloom.rounds.shipped_configs import SHIPPED_CONFIGS_DIR
 
-_CONFIGS = asset_root() / "assets" / "configs"
+_CONFIGS = SHIPPED_CONFIGS_DIR
 # One switch per HIP runtime line; each runtime reads only the one it defines.
 _GRAPH_REPLAY_ENVS = {
     "DEBUG_CLR_GRAPH_PACKET_CAPTURE": "0",  # ROCm 7.1.0-7.2.3

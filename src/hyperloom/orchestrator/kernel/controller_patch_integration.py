@@ -34,7 +34,7 @@ from hyperloom.rounds.stop_attribution import StoppedByTheRun
 from hyperloom.orchestrator.delivery.change import ChangeWindow, Unsettled, open_window
 from hyperloom.orchestrator.delivery.checkout import Checkout, checkout_of, dirty_paths, read_blob
 from hyperloom.orchestrator.delivery.ledger import WrittenFile
-from hyperloom.orchestrator.enablement.runtime.adapters import get_adapter
+from hyperloom.build_runtime.adapters import get_adapter
 from hyperloom.orchestrator.source_snapshot import MANIFEST_NAME, SourceLayer, snapshot_source_layer
 
 from .campaign_baseline import RepoBaseline

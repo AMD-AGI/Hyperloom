@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from hyperloom.orchestrator.enablement.runtime.build_utils import (
+from hyperloom.build_runtime.build_utils import (
     ABI_PROBE_MARKER,
     VLLM_ROCM_PROBE,
     AbiMismatchError,

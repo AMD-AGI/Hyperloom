@@ -25,7 +25,7 @@ from hyperloom.common.deadline import Deadline
 from hyperloom.common.env_safety import redact_secret_values
 
 from hyperloom.rounds import failure_evidence
-from hyperloom.inference_optimizer.trace.task_progress import heartbeat_while_output_flows, report_progress
+from hyperloom.rounds.task_progress import heartbeat_while_output_flows, report_progress
 from ..stop_attribution import (
     ORCHESTRATOR_CANCELLED_CLASS,
     PHASE_TIME_EXHAUSTED_CLASS,
@@ -55,7 +55,7 @@ from hyperloom.common.agentx_workload import pin_mlperf_round_concurrency
 from hyperloom.common.benchmark_config import BenchmarkPoint, read_benchmark_point
 from hyperloom_common.coerce import to_str_list
 from hyperloom.launch import speculative
-from hyperloom.inference_optimizer.runtime_environment import apply_runtime_override, prepend_launch_path
+from hyperloom.rounds.runtime_environment import apply_runtime_override, prepend_launch_path
 from hyperloom.common.workspace import session_dir
 from ..serving.server_argv import seal_server_argv
 from ..serving.server_lifecycle import inject_lifecycle_settings

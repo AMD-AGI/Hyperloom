@@ -261,7 +261,7 @@ class PerfGateMixin:
         if framework_root is None:
             return evidence
         try:
-            from ....enablement.runtime.adapters import get_adapter
+            from hyperloom.build_runtime.adapters import get_adapter
             from ....source_snapshot import MANIFEST_NAME, SourceLayer, snapshot_source_layer
             from ....delivery.checkout import checkout_of, realized_diff
 

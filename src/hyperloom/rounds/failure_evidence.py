@@ -20,8 +20,13 @@ from inference_suite.server_log import cause_line
 
 from hyperloom.common.env_safety import redact_secret_values
 from hyperloom.common.prompt_safety import flatten_for_prompt
-from hyperloom.common.failure_signature import SERVE_FLAG, framework_unimportable_line, is_engine_capacity_error
-from hyperloom.inference_optimizer.breakdown.stop_reasons import ARGV_INVALID, HOST_GPUS_UNAVAILABLE
+from hyperloom.common.failure_signature import (
+    ARGV_INVALID,
+    HOST_GPUS_UNAVAILABLE,
+    SERVE_FLAG,
+    framework_unimportable_line,
+    is_engine_capacity_error,
+)
 
 FAILURE_STAGE_WARMUP: str = "warmup"
 FAILURE_STAGE_DECISION: str = "decision"

@@ -285,7 +285,7 @@ use `--ep` for expert parallelism. Prepare any quantized checkpoint before this 
 and start a separate session for another concurrency.
 
 To define the workload in a file, pass a YAML. Start with
-`src/hyperloom/inference_optimizer/assets/configs/agentx_sglang.yaml`:
+`src/hyperloom/rounds/configs/agentx_sglang.yaml`:
 
 ```bash
 hyperloom optimize --benchmark-config /workspace/agentx.yaml --max-hours 12

@@ -11,7 +11,7 @@ from pathlib import Path
 
 
 from hyperloom.rounds.grid.grid_runner import GridVariant, build_variant_yaml, GridRecipe
-from hyperloom.inference_optimizer.runtime_environment import apply_runtime_override
+from hyperloom.rounds.runtime_environment import apply_runtime_override
 
 
 def _base_yaml(tmp_path: Path, framework: str = "vllm") -> Path:
@@ -243,7 +243,7 @@ def test_runtime_python_exe_overrides_framework_python():
 
 def test_extended_framework_runtime_lands_in_yaml(tmp_path):
     """An extended FrameworkRuntime.to_runtime_override lands end-to-end in YAML."""
-    from hyperloom.orchestrator.enablement.runtime.stack_actions import FrameworkRuntime
+    from hyperloom.build_runtime.stack_actions import FrameworkRuntime
 
     base_yaml = _base_yaml(tmp_path)
     (tmp_path / "pkg").mkdir()

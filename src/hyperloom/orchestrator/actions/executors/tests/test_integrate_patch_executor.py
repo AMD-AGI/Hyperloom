@@ -129,7 +129,7 @@ def _stub_external_integrate_operations(monkeypatch):
     from types import SimpleNamespace
 
     from hyperloom.orchestrator.enablement.recipe import keep_probe
-    from hyperloom.orchestrator.enablement.runtime import adapters
+    from hyperloom.build_runtime import adapters
 
     def forbidden(*_args, **_kwargs):
         pytest.fail("external integration operations must be stubbed by the test")
@@ -421,8 +421,8 @@ async def test_same_executor_second_attempt_does_not_reuse_runtime(tmp_path, mon
     from types import SimpleNamespace
 
     from hyperloom.agents.framework import isolation
-    from hyperloom.orchestrator.enablement.runtime import adapters
-    from hyperloom.orchestrator.enablement.runtime.stack_actions import (
+    from hyperloom.build_runtime import adapters
+    from hyperloom.build_runtime.stack_actions import (
         EnablementStackAction,
         FrameworkRuntime,
         ProvisionResult,
@@ -510,8 +510,8 @@ async def test_a_cancelled_provision_is_discarded_once_the_adapter_returns(tmp_p
     from types import SimpleNamespace
 
     from hyperloom.agents.framework import isolation
-    from hyperloom.orchestrator.enablement.runtime import adapters
-    from hyperloom.orchestrator.enablement.runtime.stack_actions import (
+    from hyperloom.build_runtime import adapters
+    from hyperloom.build_runtime.stack_actions import (
         EnablementStackAction,
         FrameworkRuntime,
         ProvisionResult,

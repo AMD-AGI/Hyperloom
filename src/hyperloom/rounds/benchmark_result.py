@@ -53,7 +53,7 @@ def extract_benchmark_measurement(run_dir: Path) -> dict[str, Any]:
 
 def _add_agentx_timeline_fields(measurement: dict[str, Any], workspace: Path | None) -> None:
     """The checkpoint median and the replayed corpus shape, both read from the aiperf exports under ``workspace``."""
-    from hyperloom.inference_optimizer.agentx.report import measured_corpus_shape
+    from hyperloom.rounds.workload.agentx_report import measured_corpus_shape
 
     from .workload.agentx_checkpoint import workspace_checkpoint_p50
 

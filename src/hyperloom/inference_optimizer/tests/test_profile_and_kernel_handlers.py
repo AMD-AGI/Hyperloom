@@ -53,12 +53,13 @@ from hyperloom.orchestrator.loop.sub_agent_runner import (
     SubAgentRunner,
 )
 from hyperloom.inference_optimizer.session.manifest import build_manifest
-from hyperloom.inference_optimizer.session.paths import asset_root, make_session_dir
+from hyperloom.inference_optimizer.session.paths import make_session_dir
+from hyperloom.rounds.shipped_configs import SHIPPED_CONFIGS_DIR
 from hyperloom.orchestrator.bus.storage.connection import SqliteConnection
 from hyperloom.orchestrator.kernel import _integrate_payload as integrate_payload
 
-_PROFILE_SGLANG_CONFIG = asset_root() / "assets" / "configs" / "profile_sglang.yaml"
-_PROFILE_VLLM_CONFIG = asset_root() / "assets" / "configs" / "profile_vllm.yaml"
+_PROFILE_SGLANG_CONFIG = SHIPPED_CONFIGS_DIR / "profile_sglang.yaml"
+_PROFILE_VLLM_CONFIG = SHIPPED_CONFIGS_DIR / "profile_vllm.yaml"
 
 
 # fixtures
