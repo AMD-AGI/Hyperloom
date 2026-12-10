@@ -601,7 +601,9 @@ def render(report: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def parse(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    """The funnel's options from its command line."""
+
     parser = argparse.ArgumentParser(prog="python -m hyperloom_multibranch.training.funnel", description=__doc__)
     parser.add_argument("--session", type=Path, required=True)
     parser.add_argument("--state", type=Path, required=True, help="the cluster's baseline, quarantine, calibration")
@@ -664,7 +666,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         "settings, bucket sizes, overlap; the fastest found faster goes to the target window",
     )
     parser.add_argument("--foreground", action="store_true", help="stay attached to this shell")
-    options = parser.parse_args(argv)
+    return parser.parse_args(argv)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    options = parse(argv)
     if not options.foreground and not detach(options.session.resolve() / "funnel.log"):
         return 0
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
