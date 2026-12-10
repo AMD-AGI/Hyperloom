@@ -93,8 +93,8 @@ class RunnerConfig:
     """What every run of a campaign shares: the framework, the rgpu session (its cluster, the file its id is kept in,
     the owner its runs go by, the account, the hours an allocation asks for), the bench script directory, the
     environment every run is given (the recipe, the loss mode's data, a proxy's scale), the run timeouts, the tree's
-    root commit, the nodes every run spans, and for a proxy of a larger target, the target's GPU memory and the
-    root's estimated peak there (0 and None: no memory gate)."""
+    root commit, the nodes every run spans, for a proxy of a larger target the target's GPU memory and the root's
+    estimated peak there (0 and None: no memory gate), and the hosts an allocation must leave out."""
 
     framework: str
     cluster: str
@@ -109,11 +109,13 @@ class RunnerConfig:
     nodes: int = 1
     memory_gb: float = 0.0
     root_target_gb: float | None = None
+    exclude: tuple[str, ...] = ()
 
     @classmethod
     def load(cls, path: Path) -> RunnerConfig:
         document = json.loads(path.read_text())
-        return cls(**{**document, "timeouts": TrainingTimeouts(**document.get("timeouts", {}))})
+        timeouts = TrainingTimeouts(**document.get("timeouts", {}))
+        return cls(**{**document, "timeouts": timeouts, "exclude": tuple(document.get("exclude", ()))})
 
     def dump(self, path: Path) -> None:
         path.write_text(json.dumps(asdict(self), indent=1) + "\n")
@@ -196,7 +198,9 @@ def transport_of(config: RunnerConfig, home: Path) -> Transport:
 
     if not config.cluster:
         return LocalTransport(home / "local-runs")
-    plan = RgpuSessionPlan(config.cluster, config.hours, "90m", Path(config.record), config.account, config.nodes)
+    plan = RgpuSessionPlan(
+        config.cluster, config.hours, "90m", Path(config.record), config.account, config.nodes, config.exclude
+    )
     return RgpuTransport(plan, owner=config.owner)
 
 

@@ -6,11 +6,13 @@ and given back.
 
 A window measures its arms, the root first, on the same nodes (:func:`run_window`):
 
-1. **Book.** One rgpu session of :attr:`WindowPlan.nodes` nodes on the plan's cluster.
+1. **Book.** One rgpu session of :attr:`WindowPlan.nodes` nodes on the plan's cluster, its quarantined nodes left
+   out.
 2. **Preflight.** Primus's node smoke on every node and, across several nodes, its inter-node all-reduce and all-to-all
    bandwidth (the bench script's ``smoke`` and ``netcheck`` modes), judged by :func:`~.preflight.window_verdict`
    against the cluster's :class:`~.preflight.NetBaseline` and :class:`~.preflight.Quarantine`. A window that fails is
-   NOT MEASURED: its failing nodes are quarantined, nothing is measured, and the nodes are given back at once.
+   NOT MEASURED: its failing nodes are quarantined (the next booking leaves them out), nothing is measured, and the
+   nodes are given back at once.
 3. **Warm-up.** One short throughput run of the root, discarded: the container's first run compiles. A root that
    fails it twice (out of memory, a layout the framework refuses) stops the window: every run would fail the same way.
 4. **Measure.** :attr:`WindowPlan.repeats` rounds of one throughput run of every arm, each round's order rotated so no
@@ -325,6 +327,7 @@ def _held(plan: WindowPlan, config: RunnerConfig, state: WindowState, out: Path,
         hours=plan.hours,
         record=str(out / "rgpu_session"),
         memory_gb=0.0,
+        exclude=tuple(sorted(state.quarantine.hosts())),
     )
     transport = transport_of(config, out)
     base = Runner(config, transport, out)

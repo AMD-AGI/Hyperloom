@@ -45,6 +45,8 @@
 #                   e.g. a proxy's --num_layers 12 --global_batch_size 128 (proxy.py)
 #   HL_TARGET_NODES, HL_TARGET_ARGS  the memory mode's target: its nodes, and the overrides that make the recipe its
 #                   layout (e.g. --global_batch_size 1024)
+#   HL_STALL_SECONDS  how long a training run's log may stay silent before the run is taken as hung (default 1200):
+#                   its ranks' stacks are written to train.log and it exits 124
 #   HL_CACHE_ROOT   where the compile caches every container and node of the session shares live (default
 #                   $HL_ROOT/caches when HL_ROOT is set): Triton's and inductor's, keyed by the image's torch and
 #                   Triton, so a new window's first run finds the kernels an earlier one compiled
@@ -274,9 +276,29 @@ esac
 # shellcheck disable=SC2206
 MODE_ARGS=(${HL_SCALE_ARGS:-} "${MODE_ARGS[@]}")
 
+# A run whose log stays silent for HL_STALL_SECONDS (default 20 minutes) is hung: every rank is sent SIGABRT, on
+# which Python's fault handler writes each thread's stack to the log, and the run exits 124, as a timeout does.
+echo "export PYTHONFAULTHANDLER=1" >> "$OVERLAY/turbo.env"
 TRAINED=0
 ./primus-cli direct "${LAUNCH_ARGS[@]}" -- train pretrain --config "$CONFIG" \
-  --train_iters "$ITERS" "${MODE_ARGS[@]}" "$@" || { TRAINED=$?; echo "primus-cli exit $TRAINED" >&2; }
+  --train_iters "$ITERS" "${MODE_ARGS[@]}" "$@" &
+RUN=$!
+STALL=${HL_STALL_SECONDS:-1200}
+while kill -0 "$RUN" 2>/dev/null; do
+  sleep 30
+  [ -f "$OUT/train.log" ] || continue
+  SILENT=$(( $(date +%s) - $(stat -c %Y "$OUT/train.log") ))
+  if [ "$SILENT" -gt "$STALL" ]; then
+    echo "stalled: train.log silent for ${SILENT}s; dumping every rank's stack" | tee -a "$OUT/train.log" >&2
+    pkill -ABRT -f "primus/cli/main.py" || true
+    sleep 60
+    kill "$RUN" 2>/dev/null || true
+    touch "$OUT/stalled"
+    break
+  fi
+done
+wait "$RUN" || { TRAINED=$?; echo "primus-cli exit $TRAINED" >&2; }
+if [ -f "$OUT/stalled" ]; then exit 124; fi
 # A multi-node run (NNODES, NODE_RANK) logs its iterations on the last rank, on the last node: the other nodes report
 # only whether their part of the training ended well.
 if [ "${NNODES:-1}" -gt 1 ] && [ "${NODE_RANK:-0}" -ne $((NNODES - 1)) ]; then

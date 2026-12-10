@@ -190,8 +190,8 @@ class LocalTransport:
 class RgpuSessionPlan:
     """The nodes a session holds through rgpu: the cluster, how long the allocation runs (``None``: the cluster's
     limit), after how long idle rgpu gives it back, the file the session id is kept in, so a resumed session finds
-    its nodes again, the Slurm account it is charged to (``""``: rgpu's default for the cluster) and how many nodes it
-    holds."""
+    its nodes again, the Slurm account it is charged to (``""``: rgpu's default for the cluster), how many nodes it
+    holds, and the hosts it must not be given (a cluster's quarantined nodes)."""
 
     cluster: str
     hours: float | None
@@ -199,6 +199,7 @@ class RgpuSessionPlan:
     record: Path
     account: str = ""
     nodes: int = 1
+    exclude: tuple[str, ...] = ()
 
 
 #: How often the release at close is tried, and the seconds between tries.
@@ -260,7 +261,10 @@ class RgpuTransport:
         note = ("--note", "hyperloom training session")
         account = ("--account", self._plan.account) if self._plan.account else ()
         nodes = ("--nodes", str(self._plan.nodes)) if self._plan.nodes > 1 else ()
-        allocated = self._call("alloc", self._plan.cluster, *nodes, *hours, *account, "--idle", self._plan.idle, *note)
+        exclude = ("--exclude", ",".join(self._plan.exclude)) if self._plan.exclude else ()
+        allocated = self._call(
+            "alloc", self._plan.cluster, *nodes, *hours, *account, *exclude, "--idle", self._plan.idle, *note
+        )
         match = _SESSION_LINE.match(allocated.stdout.strip().splitlines()[-1]) if allocated.stdout.strip() else None
         if allocated.returncode != 0 or match is None:
             raise RuntimeError(

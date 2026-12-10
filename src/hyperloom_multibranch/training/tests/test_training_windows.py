@@ -77,6 +77,11 @@ def test_a_node_that_fails_its_smoke_check_leaves_the_window_unmeasured_and_is_q
     assert Quarantine(tmp_path / "state" / "quarantine.json").hosts() == {"fabric-8"}
     assert _modes(cluster["home"]) == ["smoke"]
     assert _released(cluster["home"])
+    # The next window's booking leaves the quarantined node out.
+    run_window(_plan(cluster), cluster["config"], cluster["state"], tmp_path / "w2b")
+    allocs = [json.loads(line)["args"] for line in (cluster["home"] / "calls.jsonl").read_text().splitlines()]
+    second = [args for args in allocs if args[0] == "alloc"][1]
+    assert second[second.index("--exclude") + 1] == "fabric-8"
 
 
 def test_a_window_whose_network_is_below_the_cluster_s_baseline_is_not_measured(cluster, tmp_path, monkeypatch):
