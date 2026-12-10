@@ -480,7 +480,7 @@ def run_funnel(options: argparse.Namespace) -> dict[str, Any]:
         if chosen.get("chosen"):
             target = layout_of(chosen)
     search = build_proxy(target, 1, num_layers=options.proxy_layers)
-    window = build_proxy(target, options.window_nodes, num_layers=options.proxy_layers)
+    window = build_proxy(target, options.window_nodes, num_layers=options.window_layers or options.proxy_layers)
     (session / "proxy.json").write_text(
         json.dumps({"search": search.to_document(), "window": window.to_document()}, indent=1) + "\n"
     )
@@ -495,10 +495,12 @@ def run_funnel(options: argparse.Namespace) -> dict[str, Any]:
     arms = (Arm("root", t1 / "root-tree"), Arm("kept", t1 / "workspace"))
     records: dict[str, dict[str, Any] | None] = {"t2": None, "sweep": None, "t3": None}
     if promoted["promote"]:
-        hours = window_hours(root, len(arms), options.repeats, loss_check=True)
+        hours = window_hours(
+            at_depth(root, window.proxy.num_layers / search.proxy.num_layers), len(arms), options.repeats, True
+        )
         plan = WindowPlan(
             "t2", options.window_nodes, options.cluster, arms, options.account, max(1.0, math.ceil(2 * hours)),
-            repeats=options.repeats,
+            repeats=options.repeats, loss_iters=options.window_loss_iters,
         )  # fmt: skip
         booked = windows.book(plan, windows.scaled(layout_args(window.proxy)), hours)
         if isinstance(booked, str):
@@ -616,7 +618,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--micro-batch", type=int, required=True)
     parser.add_argument("--global-batch", type=int, required=True)
     parser.add_argument("--num-layers", type=int, required=True, help="the target model's layers")
-    parser.add_argument("--proxy-layers", type=int, required=True, help="the proxies' layers")
+    parser.add_argument("--proxy-layers", type=int, required=True, help="the search proxy's layers")
+    parser.add_argument(
+        "--window-layers", type=int, help="the window proxy's layers (default --proxy-layers; the target's: full depth)"
+    )
+    parser.add_argument("--window-loss-iters", type=int, default=10, help="the iterations of a window's loss runs")
     parser.add_argument("--memory-gb", type=float, required=True, help="one target GPU's memory")
     parser.add_argument("--projection", type=Path, help="a projection performance log of the target")
     parser.add_argument("--t1-hours", type=float, default=6.0)
