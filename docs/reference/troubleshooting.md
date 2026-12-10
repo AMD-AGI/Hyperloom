@@ -301,30 +301,27 @@ detailed resolver and mode contracts.
 
 ## How do I tell what's actually happening right now?
 
-Three commands give you a fast situation report:
+Take the session directory from the launch line (`session_dir=`) or the
+`--launch-info-file` JSON, never from the newest directory under
+`USER_DATA_PATH`. Three files give a fast situation report:
 
 ```bash
-# Resolve the active session dir first (from launch-info or a running shell).
-# Defaults to INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR when set.
-SD="${INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR:-$SESSION_DIR}"
+SD="$SESSION_DIR"
 
-# 1. Are events landing?
-python -m hyperloom session events "$SD"
+# 1. Is the scheduler still writing? Its log, newest lines last.
+tail -n 50 "$SD/MB-logs/MB-scheduler.log"
 
-# 2. What was the last action's outcome?
-jq '.optimization_stack | last' "$SD/state.json"
+# 2. What did it decide last: phases, judge calls, opened and stopped branches.
+tail -n 5 "$SD/MB-scheduling/MB-decisions.jsonl"
 
-# 3. What phase, lifecycle events, and stop reason are persisted?
-python -m hyperloom session state "$SD"
+# 3. How did it end? Written by CLOSE; absent while the session runs.
+jq '{stop_reason, error, chosen: .final.chosen}' "$SD/MB-reports/MB-report.json"
 ```
 
-See [Hyperloom operator scripts](operator-scripts.md) for the full set of
-inspection tools.
-
-If the `hyperloom optimize` process itself looks frozen (no new log lines, no new
-events), `kill -USR1 <pid>` writes every thread's Python stack to its stderr without
-stopping it. It works while the process is stuck in native code that holds the GIL,
-where `py-spy` may be missing and nothing in Python runs.
+A session with no `MB-report.json` whose `pid` (from the launch line) is gone
+was killed: finish it with `hyperloom final-only "$SD"`, or continue it with
+`hyperloom run --resume "$SD"` (see
+[Resuming a stopped session](../how-to/run-multibranch.md#resuming-a-stopped-session)).
 
 ---
 

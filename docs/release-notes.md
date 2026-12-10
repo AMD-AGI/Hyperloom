@@ -58,7 +58,7 @@ it.
   `PYTHONPATH` or `LD_LIBRARY_PATH`, which no launch file may set: the session logs a WARNING and writes the patches
   without a record. A record written after patches, installed files or setup commands were left in place lists them
   under `unexpressed`; a multi-branch session that starts from it marks its recipes incomplete and writes none back
-  to the Recipe KB. See [Choose the base launch](how-to/optimize.md#choose-the-base-launch).
+  to the Recipe KB. See [Base launch](reference/inference-suite.md#base-launch).
 - **Files and fields nothing read are no longer written.** **Breaking** for an outside reader of one:
   `kernelforge gemm-tune run` writes no `tuning_artifact_manifest.json`; a forge-loop KB kernel record has no
   `dtypes`; a forge-loop experiment record keeps an `iteration_count` instead of `iterations` and drops its unread
@@ -2860,7 +2860,7 @@ gone.
   Upgrade note: a session whose state predates `base_launch.json`
   cannot be resumed; start a new one. A `current_setting.sh` that records
   launch controls no longer re-feeds as `--reference-script`. See
-  [Choose the base launch](how-to/optimize.md#choose-the-base-launch).
+  [Base launch](reference/inference-suite.md#base-launch).
   A local checkpoint that records no Hugging Face id is looked up by the
   InferenceX model whose `org/repo` ends in its directory name (compared
   without case), and every later recipe source is read by that id.

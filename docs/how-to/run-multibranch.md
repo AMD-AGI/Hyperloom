@@ -523,8 +523,10 @@ has: a point that would end past the grant's tests' end is not started and reads
 with `status` `succeeded`, `partial`, `failed`, `skipped` or `cancelled` (a stop signal; the measured points stay;
 a root-only sweep is judged on its baseline points), and
 carries the summary each time as `conc_sweep_summary` in `MB-reports/session_breakdown.json`; its header adds the image the tests ran (`run_image`) beside the base's. A base frozen before it recorded its per-concurrency
-launches is skipped (`no_source_launches`) until they are backfilled (see the single-lineage
-[optimize guide](optimize.md#sweep-concurrency-after-the-session)). A
+launches (`point.source_launches` in `base_launch.json`) is skipped (`no_source_launches`) until they are backfilled:
+rerun `python -m inference_suite resolve` with the base's own `query`, `--inferencex-commit <source.commit>` and its
+cards as `--gpus`, check the new file's `digest` is the base's, and copy its `point.source_concs` and
+`point.source_launches` into the base. A
 later run measures only the points not yet measured, and a hosted restart of a session that closed before its sweep
 finished sweeps it again before it writes `exit.json`.
 

@@ -9,10 +9,9 @@ myst:
 ```{note}
 This page is for integrators and downstream consumers — teams building
 dashboards, reporting pipelines, or services
-that read Hyperloom session output programmatically. If you just ran an
-optimization and want to check your results, read the three headline fields
-described in [Run a Hyperloom optimization](../how-to/optimize.md#output-and-artifacts)
-first.
+that read Hyperloom session output programmatically. If you just ran a
+session and want to check your results, read `MB-reports/MB-report.md` in its
+session directory first (see [Run a Hyperloom session](../how-to/run-multibranch.md)).
 ```
 
 `session_breakdown.json` is the single external contract between
@@ -20,7 +19,7 @@ the `inference_optimizer` runtime (producer) and any downstream
 consumer (results service, notebooks, custom
 dashboards). One file per session, written to
 `$SESSION_DIR/session_breakdown.json` at session end (and on
-operator demand using [`dump_session_breakdown.py`](operator-scripts.md)).
+operator demand using `dump_session_breakdown.py`).
 A multi-branch session writes its own, under `MB-reports/`; see
 [Multi-branch sessions](#multi-branch-sessions).
 
@@ -1008,8 +1007,7 @@ The following example shows a complete `session_breakdown.json` for a finished G
 
 * **Live, in-session**: The Coordinator emits the `session_breakdown`
   action and the `cli.py` finally-block as a safety net.
-* **Offline and historical**: See
-  [Hyperloom operator scripts](operator-scripts.md):
+* **Offline and historical**:
   ```bash
   python -m hyperloom session breakdown \
       --session-dir /path/to/session \
@@ -1109,7 +1107,6 @@ alerting.
 
 Use the following resources for related reference information.
 
-* [Hyperloom operator scripts](operator-scripts.md): How to produce a breakdown from a finished session directory.
 * [Hyperloom self-hosting and operations guide](operations.md): Retention recommendations.
 * [`src/hyperloom/inference_optimizer/breakdown/schema.py`](https://github.com/AMD-AGI/Hyperloom/blob/main/src/hyperloom/inference_optimizer/breakdown/schema.py): TypedDict source of truth.
 * [`src/hyperloom/inference_optimizer/breakdown/schema_framework.py`](https://github.com/AMD-AGI/Hyperloom/blob/main/src/hyperloom/inference_optimizer/breakdown/schema_framework.py): FRAMEWORK_AGENT timeline event shapes.

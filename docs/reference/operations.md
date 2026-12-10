@@ -189,6 +189,17 @@ or the split Anthropic/OpenAI credentials.
 
 ---
 
+## Host readiness check
+
+Before a launcher starts a session, `hyperloom check MODEL_PATH` checks the
+host: running or leftover Hyperloom sessions and serving processes, torch/ROCm
+device visibility, GPU VRAM occupancy (it exits non-zero when the kernel lists a
+process with more than 1 GiB on any card; where that cannot be read, when a card
+uses more than 1% of its total capacity and more than 1 GiB), and that the model
+path exists. A non-zero exit must abort the launch.
+
+---
+
 ## Launcher contract
 
 Launchers can rely on these outputs of `hyperloom optimize`. `hyperloom-multibranch` gives the same launch line,

@@ -70,16 +70,14 @@ subtrees:
 
 - caption: How to
   entries:
-  - file: how-to/optimize.md
-    title: Run a Hyperloom optimization
+  - file: how-to/run-multibranch.md
+    title: Run a Hyperloom session
   - file: how-to/optimize-custom-workload.md
     title: Optimize your own workload
   - file: how-to/quantization-quark.md
-    title: Enable quantization with AMD Quark
+    title: Quantize a model with AMD Quark before a session
   - file: how-to/hosted-multibranch-new-cluster.md
     title: Run hosted multi-branch on a new cluster
-  - file: how-to/run-multibranch.md
-    title: Run a multi-branch session
   - file: how-to/multibranch-review-gate.md
     title: Review the agent map before the agent branches open
   - file: how-to/framework-from-checkout.md
@@ -179,8 +177,6 @@ subtrees:
     title: Experience collection
   - file: reference/experience-kb-schema.md
     title: Experience schema
-  - file: reference/operator-scripts.md
-    title: Operator scripts
   - file: reference/troubleshooting.md
     title: Troubleshooting
 

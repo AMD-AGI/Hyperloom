@@ -45,7 +45,7 @@ llama-server -ngl 99 -fa on -np 1 -c 32768 --jinja
 
 The runner sets the model file, host, port and alias every round: the script may leave them out, and the ones it
 names are dropped. A flag `llama-server --help` of the built server does not list is refused before the server
-starts. The rules every reference script follows are in [Choose the base launch](optimize.md#choose-the-base-launch).
+starts. The rules every reference script follows are in [Base launch](../reference/inference-suite.md#base-launch).
 
 A file the launch names with `--spec-draft-model` (`-md`, `--model-draft`) by an absolute path, such as
 `-md /models/drafts/my-model-draft.gguf`, is an auxiliary model. The specialists are shown its directory and look
@@ -113,7 +113,7 @@ over and the build site, `store` holds the builds, `checks` and `tunes` those of
 and `current` links to the executables of the build it accepted last. `<session dir>/server_options.json` lists the options the built server takes, read against the base launch.
 A candidate that changes the checkout is compiled before its benchmark, and one that does not compile is reverted.
 The report and the other artifacts are those of any session: see
-[Output and artifacts](optimize.md#output-and-artifacts).
+[Run a Hyperloom session](run-multibranch.md).
 
 A multi-branch session writes `MB-report.md` and `MB-report.json` under `MB-reports` in its session directory, as
 for any framework. A test that changes llama.cpp's source waits for its build holding no card, and a compile error
