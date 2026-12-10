@@ -229,7 +229,6 @@ the same `__FORGE_RESULT__` contract as `forge-loop`.
 | `--gpu-type <sku>` | from the arch | Hardware SKU for rewrite KB identities. When omitted it follows the resolved GPU arch (`gfx950` → `mi355x`, `gfx942` → `mi300x`). |
 | `--model <name>` | provider default | LLM model; overrides `CLAUDE_MODEL`/`CODEX_MODEL`/`DSH_MODEL`. |
 | `--permission-mode <v>` | `acceptEdits` | Claude permission mode. |
-| `--supervisor-backend <name>` | `codex` | OPTIMIZE supervisor backend on stall: `codex` or `claude`. |
 | `--rewrite-kb` / `--no-rewrite-kb` | on | Read and publish rewrite recipes. |
 | `--result-json <file>` | none | Write the result dict here as well as printing it. |
 
