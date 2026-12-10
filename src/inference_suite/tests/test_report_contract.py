@@ -175,6 +175,7 @@ def test_failed_step_is_a_closed_list() -> None:
         "source_files_changed",
         "flag_unknown",
         "golden_owned_touched",
+        "pinned_arg_changed",
         "port_in_use",
         "gpus_unavailable",
         "server_exited_before_ready",
