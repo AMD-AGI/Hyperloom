@@ -94,7 +94,7 @@ from hyperloom_multibranch.scheduling.budget import (
     FinalWork,
 )
 from hyperloom_multibranch.scheduling.final import sweep_unfinished
-from hyperloom.orchestrator.conc_sweep.report import read_summary
+from hyperloom_multibranch.scheduling.conc_sweep.report import read_summary
 from hyperloom_multibranch.scheduling.launch_isolation import launch_isolation
 from hyperloom_multibranch.scheduling.layout import SessionLayout
 from hyperloom_multibranch.scheduling.manifest import read_manifest

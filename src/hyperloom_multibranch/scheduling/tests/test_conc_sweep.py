@@ -23,7 +23,7 @@ from hyperloom.launch import session_base
 from hyperloom_multibranch import cli
 from hyperloom_multibranch.blackboard.codec import encode
 from hyperloom_multibranch.contracts.toolbox import TestWithdrawn
-from hyperloom.orchestrator.conc_sweep.points import SweepPoints
+from hyperloom_multibranch.scheduling.conc_sweep.points import SweepPoints
 from hyperloom_multibranch.scheduling import final
 from hyperloom_multibranch.scheduling.final import CandidateCheck, FinalCandidate, FinalChoice
 from hyperloom_multibranch.scheduling.layout import SessionLayout
@@ -466,7 +466,7 @@ def test_under_a_deadline_a_test_of_several_points_runs_those_that_fit_and_skips
 def test_an_inferencex_base_frozen_before_it_recorded_its_launches_is_not_swept(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    from hyperloom.orchestrator.conc_sweep.points import NO_SOURCE_LAUNCHES
+    from hyperloom_multibranch.scheduling.conc_sweep.points import NO_SOURCE_LAUNCHES
 
     point = SimpleNamespace(source_concs=(4, 32), source_launches=())
     source = SimpleNamespace(kind=SourceKind.INFERENCEX, repo="InferenceX", commit="c22b4b2", entry="e", locator="l")

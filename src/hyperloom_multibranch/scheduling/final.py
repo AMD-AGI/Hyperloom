@@ -55,18 +55,7 @@ from typing import TYPE_CHECKING, Any
 
 from hyperloom.common.gain_math import conc_pair_comparison, gain_pct
 from hyperloom.contracts.measurement import Purpose, TestKind, TestResult, Validity
-from hyperloom.orchestrator.conc_sweep.plot import ConcCurveOptions
 from hyperloom.measure.pins import ImagePinError, active_image
-from hyperloom.orchestrator.conc_sweep.points import SCHEMA_VERSION, SweepPoints, ladder, launches_missing, sweep_points
-from hyperloom.orchestrator.conc_sweep.report import (
-    SETTLED,
-    keep_measured_summary,
-    read_summary,
-    run_facts,
-    take_earlier_summary,
-    write_curve,
-    write_report,
-)
 from hyperloom_common.jsonio import read_json_strict
 from hyperloom_multibranch.contracts.gate import NotMeasured
 from hyperloom_multibranch.contracts.blackboard import INTEGRATION_BRANCH, Blackboard
@@ -77,6 +66,23 @@ from hyperloom_multibranch.blackboard.changes import same_recipe
 from hyperloom_multibranch.blackboard.codec import decode
 from hyperloom_multibranch.blackboard.knowledge.breakdown import FILENAME as BREAKDOWN_FILENAME
 from hyperloom_multibranch.scheduling.budget import FinalWork
+from hyperloom_multibranch.scheduling.conc_sweep.plot import ConcCurveOptions
+from hyperloom_multibranch.scheduling.conc_sweep.points import (
+    SCHEMA_VERSION,
+    SweepPoints,
+    ladder,
+    launches_missing,
+    sweep_points,
+)
+from hyperloom_multibranch.scheduling.conc_sweep.report import (
+    SETTLED,
+    keep_measured_summary,
+    read_summary,
+    run_facts,
+    take_earlier_summary,
+    write_curve,
+    write_report,
+)
 from hyperloom_multibranch.scheduling.explore import integration_row
 from hyperloom_multibranch.scheduling.integrator import defects_beyond_gain
 from hyperloom_multibranch.scheduling.layout import SessionLayout
