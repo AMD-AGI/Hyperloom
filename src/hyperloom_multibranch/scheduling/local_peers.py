@@ -80,6 +80,7 @@ from hyperloom_multibranch.scheduling.experience_kb import experience_readers
 from hyperloom_multibranch.scheduling.launch_isolation import announce_launch_isolation, launch_isolation
 from hyperloom_multibranch.scheduling.peers import MeasuredSetup, PeerFactory, Peers, PeerSetup, PeersUnavailable
 from hyperloom_multibranch.scheduling.session_base import freeze_session_base, served_launch
+from hyperloom_multibranch.scheduling.session_image import require_image_names_environment
 from hyperloom_multibranch.scheduling.settings import AGENT_PORT, Workload
 from hyperloom_multibranch.specialist.backends import BACKENDS, AgentBackend, BackendUnavailable
 from hyperloom_multibranch.specialist.fix_check import FixChecking
@@ -445,6 +446,7 @@ def measured_session(host: MeasurementHost, setup: MeasuredSetup) -> MeasuredSes
     _export_workload(workload, layout.toolbox, host.image)
     card = _publish_session_card(host.backend, workload)
     frozen = freeze_session_base(layout.toolbox, workload, setup.reference_script, setup.inferencex_commit)
+    require_image_names_environment(host.image, frozen.launch)
     native = native_trees(os.environ)
     repo = GitExperimentRepo(layout.repo, setup.blobs, native=native)
     canonical = _canonical(layout.toolbox / CANONICAL_DIR, workload, host, frozen.launch)

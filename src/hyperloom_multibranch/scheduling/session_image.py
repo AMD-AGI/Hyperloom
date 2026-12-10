@@ -12,6 +12,10 @@ A new session on a stack records the stack's facts in its toolbox directory once
 (:func:`record_stack`), which is how the session tells, to its end, where its image was named (:func:`image_source`). A session taken up again -- ``run --resume``, ``final-only`` or ``conc-sweep`` -- is refused
 before it tests anything when the image pinned now is not the one its root recipe was committed on: every test would be
 refused as built on another image. The refusal names both, and, when both are stacks, the facts that changed.
+
+An image the launcher names is its statement that the environment is that image's. A base launch an enablement
+handed over after it installed packages in place says otherwise (:func:`require_image_names_environment`): the
+session's compiled-code cache, native builds and RSI cases would be kept under an image the environment no longer is.
 """
 
 from __future__ import annotations
@@ -24,11 +28,23 @@ from collections.abc import Mapping
 from hyperloom_common.io import SHARED, atomic_write_json
 from hyperloom_common.jsonio import read_json_strict
 from hyperloom.contracts.recipe import Recipe
-from hyperloom.measure.pins import ImagePinError, ImageSource, PinnedImage, pin_session_image
+from hyperloom.measure.pins import (
+    IMAGE_DIGEST_VAR,
+    IMAGE_REF_VAR,
+    ActiveImage,
+    ImagePinError,
+    ImageSource,
+    PinnedImage,
+    pin_session_image,
+)
 from hyperloom_multibranch.scheduling.layout import SessionLayout
 from hyperloom_multibranch.scheduling.peers import PeersUnavailable
+from inference_suite.contracts import BaseLaunch
 
 log = logging.getLogger(__name__)
+
+#: How a base launch names packages an enablement installed into the environment it was measured in.
+_INSTALLED_IN_PLACE = "environment_closure"
 
 
 def pin_local_image(framework: str, session: SessionLayout | None) -> PinnedImage:
@@ -52,6 +68,20 @@ def pin_local_image(framework: str, session: SessionLayout | None) -> PinnedImag
     if session is not None:
         _require_root_on(session, pinned)
     return pinned
+
+
+def require_image_names_environment(image: ActiveImage, base: BaseLaunch) -> None:
+    """Refuse a session on ``image`` and ``base`` when a launcher named the image and ``base`` was measured after an
+    enablement installed packages in place; raises :class:`PeersUnavailable` saying how to start it."""
+
+    if image.source is ImageSource.STACK or _INSTALLED_IN_PLACE not in {e.partition(":")[0] for e in base.unexpressed}:
+        return
+    raise PeersUnavailable(
+        f"the base launch was measured after an enablement installed packages into its environment"
+        f" ({_INSTALLED_IN_PLACE}), so the environment is not the image {image.ref}@{image.digest} that"
+        f" {IMAGE_REF_VAR} and {IMAGE_DIGEST_VAR} name. Unset both to run the session under the identity of the"
+        " software stack this machine runs, after the handover's rebuild.sh when the container was restarted."
+    )
 
 
 def record_stack(layout: SessionLayout, pinned: PinnedImage) -> None:
@@ -93,4 +123,4 @@ def _changed(recorded: Mapping[str, str], now: Mapping[str, str]) -> list[str]:
     return sorted(name for name in recorded.keys() | now.keys() if recorded.get(name) != now.get(name))
 
 
-__all__ = ["image_source", "pin_local_image", "record_stack"]
+__all__ = ["image_source", "pin_local_image", "record_stack", "require_image_names_environment"]
