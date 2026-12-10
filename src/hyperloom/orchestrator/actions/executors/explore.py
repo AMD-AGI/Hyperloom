@@ -96,8 +96,8 @@ from .grid._explore_variants import (
     variant_fingerprint,
     variant_with_eval_off,
 )
-from hyperloom.rounds.grid.grid_inputs import SessionDirField, session_grid_bounds
-from hyperloom.rounds.grid.grid_inputs import sanitize_script_name
+from .grid._grid_inputs import SessionDirField, session_grid_bounds
+from .grid._grid_inputs import sanitize_script_name
 from hyperloom.rounds.grid.grid_runner import (
     GridLaunch,
     GridRecipe,

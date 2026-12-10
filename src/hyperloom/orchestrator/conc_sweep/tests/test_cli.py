@@ -16,7 +16,7 @@ import pytest
 
 from hyperloom.inference_optimizer.session.manifest import manifest_path
 from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
-from hyperloom.rounds.grid.grid_inputs import _resolve_session_dir
+from hyperloom.orchestrator.actions.executors.grid._grid_inputs import _resolve_session_dir
 from hyperloom.orchestrator.conc_sweep import cli
 from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, MI355X_CARD, publish_card

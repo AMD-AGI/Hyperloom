@@ -20,7 +20,7 @@ from hyperloom.inference_optimizer.breakdown.recorder.baseline_event import Base
 from hyperloom.inference_optimizer.trace.task_progress import heartbeat_while_output_flows
 from inference_suite import RoundResult
 from inference_suite.contracts import FailedStep, Lifecycle, LifecycleMode, RunLayout
-from hyperloom.rounds.grid.grid_inputs import sanitize_script_name
+from ..grid._grid_inputs import sanitize_script_name
 from hyperloom.rounds.workload.launch_evidence import (
     RequestedLaunch,
     build_launch_evidence,

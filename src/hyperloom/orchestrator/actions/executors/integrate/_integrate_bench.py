@@ -26,7 +26,7 @@ from hyperloom.rounds.accuracy_gate import (
     parse_eval_results,
     read_eval_probe,
 )
-from hyperloom.rounds.grid.grid_inputs import sanitize_script_name
+from ..grid._grid_inputs import sanitize_script_name
 from hyperloom.rounds.grid.grid_runner import (
     GridRecipe,
     GridStop,

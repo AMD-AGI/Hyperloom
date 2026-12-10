@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 
-from hyperloom.orchestrator.phases import machine_state as _phase_state
+from ....phases import machine_state as _phase_state
 
 
 def _resolve_session_dir() -> Path:

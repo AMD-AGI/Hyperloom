@@ -29,7 +29,7 @@ from hyperloom.rounds.accuracy_gate import (
     parse_eval_results,
 )
 from hyperloom.rounds.failed_step import failed_step_error_class
-from hyperloom.rounds.grid.grid_inputs import session_grid_bounds
+from ..grid._grid_inputs import session_grid_bounds
 from hyperloom.rounds.subprocess_kill import resolve_benchmark_timeouts
 from hyperloom.rounds.suite.rounds import (
     AccuracyRound,

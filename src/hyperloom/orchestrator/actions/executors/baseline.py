@@ -37,7 +37,7 @@ from hyperloom.rounds.suite.rounds import SuiteRoundRefused, suite_route
 
 # The grid module is the namespace the helpers both benching arms share ended up in: how a round's cap is clamped to
 # the budget, how the two session bounds are resolved, and the hygiene every launch needs.
-from hyperloom.rounds.grid.grid_inputs import SessionDirField, session_grid_bounds
+from .grid._grid_inputs import SessionDirField, session_grid_bounds
 from hyperloom.rounds.grid.grid_base import sync_benchmark_timeout
 from hyperloom.rounds.subprocess_kill import (
     AGENTX_PREFLIGHT_ERROR_CLASS,

@@ -101,7 +101,6 @@ ignore_imports =
     # Session state the round library still reads for itself; a pair goes when a round's inputs are explicit.
     hyperloom.rounds.agentx_point -> hyperloom.orchestrator.state.base_launch
     hyperloom.rounds.benchmark_config -> hyperloom.orchestrator.state.base_launch
-    hyperloom.rounds.grid.grid_inputs -> hyperloom.orchestrator.phases.machine_state
     hyperloom.rounds.suite.rounds -> hyperloom.orchestrator.state.base_launch
     hyperloom.rounds.workload.benchmark_runtime -> hyperloom.orchestrator.state.base_launch
     hyperloom.rounds.workload.workload_envs -> hyperloom.orchestrator.state.base_launch
@@ -476,6 +475,7 @@ ignore_imports =
     hyperloom.orchestrator.actions.executors._kernel_agent_tool -> hyperloom.orchestrator.kernel.apply_kernel_patch
     hyperloom.orchestrator.actions.executors.baseline -> hyperloom.orchestrator.loop.sub_agent_runner
     hyperloom.orchestrator.actions.executors.baseline -> hyperloom.orchestrator.phases.machine_state
+    hyperloom.orchestrator.actions.executors.grid._grid_inputs -> hyperloom.orchestrator.phases.machine_state
     hyperloom.orchestrator.actions.executors.report -> hyperloom.orchestrator.kernel.attempt_summary
     hyperloom.orchestrator.actions.executors.report -> hyperloom.orchestrator.kernel.kernel_decisions
     hyperloom.orchestrator.actions.executors.roofline -> hyperloom.orchestrator.loop.sub_agent_runner
@@ -517,7 +517,6 @@ ignore_imports =
     # Session state the round library still reads for itself; a pair goes when a round's inputs are explicit.
     hyperloom.rounds.agentx_point -> hyperloom.orchestrator.state.base_launch
     hyperloom.rounds.benchmark_config -> hyperloom.orchestrator.state.base_launch
-    hyperloom.rounds.grid.grid_inputs -> hyperloom.orchestrator.phases.machine_state
     hyperloom.rounds.suite.rounds -> hyperloom.orchestrator.state.base_launch
     hyperloom.rounds.workload.benchmark_runtime -> hyperloom.orchestrator.state.base_launch
     hyperloom.rounds.workload.workload_envs -> hyperloom.orchestrator.state.base_launch
