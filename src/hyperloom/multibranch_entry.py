@@ -12,9 +12,9 @@ from __future__ import annotations
 
 import sys
 
-from hyperloom.common.console_script import ConsoleScriptError, exec_console_script, put_interpreter_first_on_path
+from hyperloom.common.python_module import PythonModuleError, exec_python_module, put_interpreter_first_on_path
 
-MULTIBRANCH_COMMAND = "hyperloom-multibranch"
+MULTIBRANCH_MODULE = "hyperloom_multibranch"
 _RUN = "run"
 #: The options of ``run`` that settle the branch count: the count itself, and the session whose manifest holds one.
 _BRANCH_COUNT_OPTIONS = ("--max-branches", "--resume")
@@ -26,8 +26,8 @@ def main(argv: list[str]) -> int:
         argv = [*argv, "--max-branches", "1"]
     put_interpreter_first_on_path()
     try:
-        exec_console_script(MULTIBRANCH_COMMAND, argv)
-    except ConsoleScriptError as exc:
+        exec_python_module(MULTIBRANCH_MODULE, argv)
+    except PythonModuleError as exc:
         print(f"hyperloom: {exc}", file=sys.stderr)
         return 2
     return 0

@@ -225,7 +225,7 @@ it.
   branch a new branch opens only after the only one is stopped, and
   `--specialist-prompt` and `--autonomous-agent` together may be given once
   unless `--max-branches` makes room. Both commands replace themselves with
-  `hyperloom-multibranch`; `hyperloom run` adds `--max-branches 1` to the
+  `python -m hyperloom_multibranch` on the running interpreter; `hyperloom run` adds `--max-branches 1` to the
   command line it hands over unless that line gives `--max-branches` or
   `--resume`. `hyperloom optimize` is unchanged. See
   [Starting a session with `hyperloom run`](how-to/run-multibranch.md#starting-a-session-with-hyperloom-run).

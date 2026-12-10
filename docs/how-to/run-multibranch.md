@@ -42,12 +42,13 @@ hyperloom run --model /models/Llama-3-8B --framework vllm --gpu-type mi355x \
 - **Resume and finish:** `hyperloom run --resume SESSION_DIR` and `hyperloom final-only SESSION_DIR` are
   `hyperloom-multibranch run --resume` and `final-only`. Either name continues or finishes a session the other
   started, on the branch count its manifest holds.
-- **The command behind it:** `hyperloom run` and `hyperloom final-only` replace themselves with the
-  `hyperloom-multibranch` command installed beside the running interpreter, so the process an operator started is
-  the session's, and help and error messages are that command's. `hyperloom run` adds `--max-branches 1` to the
+- **The command behind it:** `hyperloom run` and `hyperloom final-only` replace themselves with
+  `python -m hyperloom_multibranch` on the running interpreter, so the process an operator started is the session's,
+  help and error messages are `hyperloom-multibranch`'s, and no console script needs to be on `PATH` (a
+  `pip install --target` workspace has its scripts in a `bin` no `PATH` names). `hyperloom run` adds `--max-branches 1` to the
   command line it hands over unless that line gives `--max-branches` or `--resume`, in any spelling
   `hyperloom-multibranch` reads as one of them (`--max-b 2`, `--res=DIR`); `final-only` is handed over as given.
-  They exit 2, naming the command, when it is not installed.
+  They exit 2, naming the package, when it is not installed.
 
 `hyperloom optimize` is unchanged and is not a multi-branch session.
 

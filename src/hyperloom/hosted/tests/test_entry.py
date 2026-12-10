@@ -5,9 +5,9 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
-import shutil
 import stat
 import sys
 import tempfile
@@ -27,7 +27,7 @@ _IMAGE = "registry.example/sglang:v0.5.4-rocm"
 
 
 class Exec:
-    """Stands in for ``os.execvp``: records each hand-over and the environment it would have run in, and returns."""
+    """Stands in for ``os.execv``: records each hand-over and the environment it would have run in, and returns."""
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, list[str], dict[str, str]]] = []
@@ -62,7 +62,9 @@ def run(tmp_path, monkeypatch):
         # Set first so that monkeypatch restores it: what the entry sets in os.environ must not outlive the test.
         monkeypatch.setenv(name, "")
         monkeypatch.delenv(name)
-    monkeypatch.setenv("PATH", os.environ.get("PATH", ""))  # the entry edits it
+    no_scripts = tmp_path / "no-scripts"  # no hyperloom-multibranch on PATH, as in a pip install --target workspace
+    no_scripts.mkdir()
+    monkeypatch.setenv("PATH", str(no_scripts))  # the entry edits it
     container_tmp = tmp_path / "container-tmp"
     container_tmp.mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(container_tmp))  # the container's own disk
@@ -76,8 +78,7 @@ def run(tmp_path, monkeypatch):
     installer.write_text("#!/bin/bash\necho stub installer ran\n")
     monkeypatch.setattr(entry, "INSTALL_SCRIPT", installer)  # the real installer is never run by a unit test
     handed = Exec()
-    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/" + name)
-    monkeypatch.setattr(os, "execvp", handed)
+    monkeypatch.setattr(os, "execv", handed)
     probed: list[object] = []
     monkeypatch.setattr(agent_isolation, "bwrap_probe", lambda path: probed.append(path))
     inject()
@@ -106,16 +107,16 @@ def _break_spec(run, doc):
 
 
 # -- the hand-over -----------------------------------------------------------------------------------------------
-def test_a_spec_without_a_flow_execs_into_the_multibranch_command_with_the_environment_unchanged_but_for_path(run):
+def test_a_spec_without_a_flow_execs_into_the_multibranch_package_with_the_environment_unchanged_but_for_path(run):
     before = dict(os.environ)
     assert entry.main(["run"]) == 0
     assert [(c[0], c[1]) for c in run.handed.calls] == [
-        ("hyperloom-multibranch", ["hyperloom-multibranch", "hosted", "run"])
+        (sys.executable, [sys.executable, "-m", "hyperloom_multibranch", "hosted", "run"])
     ]
     environment = run.handed.calls[0][2]
     bin_dir = str(Path(sys.executable).parent)
     path = environment.pop("PATH")
-    assert path.split(os.pathsep)[0] == bin_dir  # the installer's interpreter resolves the command
+    assert path.split(os.pathsep)[0] == bin_dir  # what the command starts by name resolves beside the interpreter
     before.pop("PATH", None)
     runtime = environment.pop(entry.ENV_RUNTIME_DIR)
     assert Path(runtime).parent == run.container_tmp
@@ -147,20 +148,25 @@ def test_the_installer_runs_before_the_exec_without_host_secrets(run):
     assert len(run.handed.calls) == 1
 
 
-def test_without_its_command_the_run_is_final_with_return_code_2(run, monkeypatch):
-    monkeypatch.setattr(shutil, "which", lambda name: None)
+def test_without_its_package_the_run_is_final_with_return_code_2(run, monkeypatch):
+    find_spec = importlib.util.find_spec
+    monkeypatch.setattr(
+        importlib.util,
+        "find_spec",
+        lambda name, *rest: None if name == "hyperloom_multibranch" else find_spec(name, *rest),
+    )
     assert entry.main(["run"]) == 2
     written = _exit(run)
-    assert (written["final"], written["returncode"]) == (True, 2) and "hyperloom-multibranch" in written["error"]
+    assert (written["final"], written["returncode"]) == (True, 2) and "hyperloom_multibranch" in written["error"]
 
 
 def test_a_command_that_cannot_start_is_final_with_return_code_2(run, monkeypatch):
     def refuse(file, argv):
         raise PermissionError(13, "Permission denied")
 
-    monkeypatch.setattr(os, "execvp", refuse)
+    monkeypatch.setattr(os, "execv", refuse)
     assert entry.main(["run"]) == 2
-    assert _exit(run)["error"] == "could not start hyperloom-multibranch: Permission denied"
+    assert _exit(run)["error"] == f"could not start {sys.executable} -m hyperloom_multibranch: Permission denied"
 
 
 # -- refusals ----------------------------------------------------------------------------------------------------
