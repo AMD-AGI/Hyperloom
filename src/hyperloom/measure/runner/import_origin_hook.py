@@ -13,7 +13,15 @@ and the directory the notes go to. In every Python process started with that ``P
 packages is executed the hook writes ``<pid>-<package>.json`` with the file it was loaded from. It changes nothing the
 import does; what it cannot do it leaves undone, and it never stops a process from starting.
 
-The file is standalone (standard library only) and runs in every Python process of the server.
+A test of the operator's own checkout runs a copy of it, which no import name tells apart from the checkout. The watch
+file then also names the directories no file the test runs may come from (the checkout and the session's snapshot of
+it), the snapshot's files the copy links to, and the copy. The hook notes ``<pid>-forbidden-read.json`` with the first
+other file below one of those directories the process opens, and ``<pid>-copy-read.json`` with the first file below the
+copy it opens: every source file Python executes is opened through ``io.open_code``, which raises the ``open`` audit
+event as ``open`` does, so a process that ran a file of the copy left the second note.
+
+The file is standalone (standard library only) and runs in every Python process of the server, which need not have
+Hyperloom installed: it names a path by both of its names (as named and as it resolves) itself.
 """
 
 from __future__ import annotations
@@ -25,6 +33,13 @@ import sys
 WATCH_FILE = "hyperloom-import-watch.json"
 PACKAGES_KEY = "packages"
 NOTES_KEY = "notes"
+FORBIDDEN_KEY = "forbidden"
+EXEMPT_KEY = "exempt"
+COPY_KEY = "copy"
+#: What a note of a file opened below a forbidden directory names in place of a package.
+FORBIDDEN_READ = "forbidden-read"
+#: What a note of a file opened below the test's copy of the operator's checkout names in place of a package.
+COPY_READ = "copy-read"
 PACKAGE_FIELD = "package"
 ORIGIN_FIELD = "origin"
 _HERE = os.path.dirname(os.path.realpath(__file__))
@@ -74,6 +89,31 @@ class OriginFinder:
                 yield find(fullname, path, target)
 
 
+def watch_reads(notes: str, forbidden: list[str], exempt: frozenset[str], copy: str) -> None:
+    """Note the first file this process opens below one of the ``forbidden`` directories, an ``exempt`` one aside, and
+    the first it opens below ``copy``, each by the path it names or the one that resolves to."""
+    pending = {
+        FORBIDDEN_READ: (tuple(os.path.join(root, "") for root in forbidden), exempt),
+        COPY_READ: ((os.path.join(copy, ""),), frozenset()),
+    }
+
+    def audit(event, args):
+        if event != "open" or not pending or isinstance(args[0], int):
+            return
+        try:
+            named = os.path.abspath(os.fsdecode(args[0]))
+            paths = dict.fromkeys((named, os.path.realpath(named)))
+        except (TypeError, ValueError, OSError):
+            return
+        for note, (below, skipped) in list(pending.items()):
+            read = next((path for path in paths if path.startswith(below) and path not in skipped), None)
+            if read is not None:
+                del pending[note]
+                note_import(notes, note, read)
+
+    sys.addaudithook(audit)
+
+
 def _chain() -> None:
     """Run the ``sitecustomize`` this file shadows: the first one on ``sys.path`` after the directory of this one."""
     folders = [os.path.realpath(entry) for entry in sys.path if entry]
@@ -92,8 +132,12 @@ def _install() -> None:
         with open(os.path.join(_HERE, WATCH_FILE), encoding="utf-8") as handle:
             watch = json.load(handle)
         packages, notes = frozenset(watch[PACKAGES_KEY]), str(watch[NOTES_KEY])
+        forbidden, exempt = list(watch.get(FORBIDDEN_KEY, ())), frozenset(watch.get(EXEMPT_KEY, ()))
+        copy = str(watch.get(COPY_KEY, ""))
     except (OSError, ValueError, KeyError, TypeError):
         return
+    if copy:
+        watch_reads(notes, forbidden, exempt, copy)
     for package in packages & set(sys.modules):
         note_import(notes, package, getattr(sys.modules[package], "__file__", None))
     sys.meta_path.insert(0, OriginFinder(packages, notes))
