@@ -26,8 +26,8 @@ from typing import TYPE_CHECKING
 
 from hyperloom.bringup import resolve_trees
 from hyperloom.common.launch_info import LaunchInfo, emit_launch_info
-from hyperloom.inference_optimizer.session.paths import workspace_root
-from hyperloom.inference_optimizer.session.session_paths import fs_safe_id
+from hyperloom.common.path_segment import fs_safe_id
+from hyperloom.common.workspace import workspace_root
 from hyperloom.measure.compile import LocalBlobStore
 from hyperloom.measure.pins import PinnedImage
 from hyperloom.measure.stack_identity import StackProbeError, stack_identity
