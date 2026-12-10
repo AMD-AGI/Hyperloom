@@ -1051,11 +1051,11 @@ class AutonomousSession:
         patch = without_file("".join(diffs), manifest)
         source = manifest.config_source
         kept = KeptChange(seq, patch, self._root.server_args, dict(self._root.envs), self._summary(manifest))
+        served = self._setup.served(with_start_tables(self._root, self._start_tables))
         if source is not None:
             where = workspace if source.root == WORKSPACE else self._agent_dir / SOURCE_DIR
-            served = self._setup.served(with_start_tables(self._root, self._start_tables))
             kept = read_kept_change(kept, read_json(where / source.path), source, served, self._setup.component)
-        kept = with_image_tables(kept, self._setup.aiter_configs, self._place.worktree, self._start_tables)
+        kept = with_image_tables(kept, self._setup.aiter_configs, self._place.worktree, served.server_env)
         if source is None:
             return kept
         return with_tables(from_start_tables(kept, self._start_tables), (workspace, self._agent_dir))

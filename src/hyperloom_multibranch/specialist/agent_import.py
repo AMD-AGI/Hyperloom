@@ -12,7 +12,7 @@ only its own change to a merge; a keep the gate rejected is not on the head and 
 kernel table the agent loads from files of its own goes in as a kernel artifact, the text the files held at the keep: an
 aiter variable's value may list the image's default tables before them, which the artifact's rows are read over at a
 test as they were in the agent's run, so it carries only the agent's rows. Rows the agent added in place to the image's
-aiter tables of a variable its launch leaves unset go in the same way (:func:`with_image_tables`).
+aiter tables of a variable the launch it was served leaves unset go in the same way (:func:`with_image_tables`).
 
 An agent run as a component writes each keep whole instead, as a snapshot directory (:func:`read_snapshot`, the layout
 of component mode): ``keep.json`` names the keep before it and the commits it was made on and made, its
@@ -723,14 +723,15 @@ def with_tables(kept: KeptChange, owned: Sequence[Path]) -> KeptChange:
     return replace(kept, tables={**kept.tables, **_kernel_tables(kept.envs, read)})
 
 
-def with_image_tables(kept: KeptChange, configs: Path, worktree: BranchWorktree, given: Collection[str]) -> KeptChange:
-    """``kept`` with each aiter variable its launch leaves unset loading, as a table of its own, the rows the agent
-    added to the image's aiter tables at ``configs``: of the tables aiter reads for the variable then (its default and
-    per-model tables), each that differs from the one ``worktree``'s source base laid out from the image gives the
-    rows the laid-out one lacks. A variable the agent was ``given`` a start table for is left out: its servers read
-    that table, never the image's. ``kept`` itself when the base laid out no aiter, as then nothing says what the image
-    held. An agent whose servers import the image's aiter, as an SGLang image's do, tunes those tables in place (GEAK
-    through ``aiter.__file__``), and its rows are nowhere else.
+def with_image_tables(kept: KeptChange, configs: Path, worktree: BranchWorktree, served: Collection[str]) -> KeptChange:
+    """``kept`` with each aiter variable that neither it nor the launch the agent was ``served`` sets loading, as a
+    table of its own, the rows the agent added to the image's aiter tables at ``configs``: of the tables aiter reads for
+    the variable then (its default and per-model tables), each that differs from the one ``worktree``'s source base
+    laid out from the image gives the rows the laid-out one lacks. A variable either sets is left out, the base's and
+    the start tables' included: the agent's servers read the table it names, never the image's. ``kept`` itself when
+    the base laid out no aiter, as then nothing says what the image held. An agent whose servers import the image's
+    aiter, as an SGLang image's do, tunes those tables in place (GEAK through ``aiter.__file__``), and its rows are
+    nowhere else.
 
     Raises :class:`KeptChangeError` for such a table that cannot be read, or tables of one variable under other headers.
     """
@@ -741,7 +742,7 @@ def with_image_tables(kept: KeptChange, configs: Path, worktree: BranchWorktree,
     unset = {
         name: {Path(path).relative_to(package).as_posix(): Path(path) for path in default_tables(package, variable)}
         for name, variable in read_variables(package / "jit" / "core.py").items()
-        if name not in kept.envs and name not in given
+        if name not in kept.envs and name not in served
     }
     before = worktree.laid_otherwise(AITER, package, [relative for files in unset.values() for relative in files])
     envs, tables = dict(kept.envs), dict(kept.tables)

@@ -516,6 +516,27 @@ async def test_rows_tuned_into_the_image_s_aiter_for_a_table_the_agent_was_start
     assert (request.delta.add_kernels, request.delta.remove_kernels) == ((), ())
 
 
+@pytest.mark.parametrize("config_source", [None, ACCEPTED], ids=["started", "accepted"])
+async def test_rows_tuned_into_the_image_s_aiter_for_a_table_the_base_launch_sets_are_not_imported(
+    tmp_path: Path, config_source: dict[str, object] | None
+) -> None:
+    """The session's base launch sets the variable though the start commit does not, so the agent's servers read the
+    base's table, never the image's."""
+
+    image = tmp_path / "site-packages" / "aiter"
+    table = str(image / "configs" / "tuned_gemm.csv")
+    agent = Agent(keeps=(256,), table="M,N,K\n1,8,8\n{seqs},8,8\n", table_at=table, config_source=config_source)
+    base = ResolvedLaunch("", {"AITER_CONFIG_GEMM": "/base/tuned_gemm.csv"})
+    rig = await _rig(tmp_path, agent, laid_aiter=True, aiter=image / "configs", base=base)
+    (image / "jit").mkdir()
+    (image / "jit" / "core.py").write_text(GEMM_CORE, encoding="utf-8")
+
+    request = await _imported(rig)
+
+    assert request.delta.add_kernels == ()
+    assert "AITER_CONFIG_GEMM" not in request.delta.config.envs
+
+
 #: vLLM as the image installs it from a wheel: its version names an abbreviated commit, and no checkout holds it.
 WHEEL = PackageBase("vllm", Path("/usr/lib/python3/site-packages/vllm"), "vllm", "0.33.0rc1.dev711+gdd4e40142.rocm100")
 

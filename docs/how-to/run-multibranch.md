@@ -375,9 +375,11 @@ branch of its own accord, and there is no other GEAK switch for a session.
   (`AITER_CONFIG_*`, `PYTORCH_TUNABLEOP_FILENAME`), and any change GEAK left in the branch's worktree to the
   framework or to aiter. GEAK tunes aiter's tables in place, in the aiter its processes import. On a vLLM image that
   is the worktree's, so the tables go in as an aiter patch. On an SGLang image it is the image's installed aiter
-  (`/sgl-workspace/aiter`), outside the worktree: for each `AITER_CONFIG_*` variable GEAK's launch leaves unset, and
-  no table of the branch's start commit sets, the rows GEAK added to the tables aiter then reads for it go in as a
-  kernel table of their own, read over the image's default tables as at the session's start.
+  (`/sgl-workspace/aiter`), outside the worktree: for each `AITER_CONFIG_*` variable that neither GEAK's keep nor
+  the launch it was served sets (the session's base launch and the branch's start commit, its tables included), the
+  rows GEAK added to the tables aiter then reads for it go in as a kernel table of their own, read over the image's
+  default tables as at the session's start. A variable that launch sets is left out, as GEAK's servers read the table
+  it names, not the image's.
 - **A run cut by its time budget:** GEAK then writes `result.json` with status `timeout`, and its
   `workflow_return.json` only when its own recovery salvages an accepted result from its run directory. A GEAK run
   that exits 0 while the file its manifest counts keeps in, or the one its last keep reads the accepted launch from,

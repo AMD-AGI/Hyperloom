@@ -240,9 +240,10 @@ it.
   servers import that aiter, so tables it tunes in place there are
   measured). On an SGLang image, whose servers import the image's installed
   aiter, the rows an agent adds to that aiter's tables for an
-  `AITER_CONFIG_*` variable its launch leaves unset, and no table of the
-  branch's start commit sets, are imported as a kernel table of their own,
-  read over the image's default tables, where they used to be left out. See
+  `AITER_CONFIG_*` variable that neither its keep nor the launch it was
+  served sets (the session's base launch and the branch's start commit) are
+  imported as a kernel table of their own, read over the image's default
+  tables, where they used to be left out. See
   [GEAK on an autonomous
   branch](how-to/run-multibranch.md#geak-on-an-autonomous-branch).
 
