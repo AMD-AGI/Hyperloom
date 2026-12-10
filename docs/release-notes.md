@@ -22,6 +22,32 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **A multi-branch breakdown says how the session ended, in the
+  single-lineage shape.** `MB-reports/session_breakdown.json` gains
+  `outcome`: `stop_reason`, `status`, `stage_reached` (the furthest of
+  `prelude`, `explore` and `final`), the root's baseline, and FINAL's
+  reproduced value of the chosen commit on the session's metric with its
+  `gain_pct` and `graded_on`, null when FINAL chose nothing. `status` is
+  `completed` exactly when the session exits 0, `aborted` when it stopped for
+  `signal`, `killed` or `no_measurement_cards`, and `failed` otherwise: an
+  unhandled error (stop reason `aborted`), a failed PRELUDE baseline, a FINAL
+  that chose nothing, or a stop that left a process or a test behind. The
+  baseline and the final value are laid out as single-lineage ones are, the
+  output axis under `output_throughput` and the graded axes under `perf`;
+  FINAL's value is on the session's metric alone, so an AgentX session's final
+  `output_throughput` is null and its value is under `perf.<axis>`, the axis
+  `graded_on` names. `metadata` gains `task_config`, `grading` and
+  `versions`, and `metadata.session` gains `created_at_utc` and
+  `ended_at_utc`, with the single-lineage keys and value formats;
+  `task_config.workload_signature` is the digest a single-lineage session of
+  the same workload carries. The single-lineage sections a tree of branches
+  has nothing for, such as `timeline` and `outcome.validation`, stay absent.
+  `exporter_version` moves to `hyperloom-multibranch-breakdown-3`;
+  `schema_version` stays `multibranch-2`. Before, a reader had to open
+  `MB-report.json` and redo the exit rule to learn whether a session
+  completed, and found no workload or framework block to group sessions by. A
+  second stop signal can still cut CLOSE short after the breakdown is written,
+  so `MB-report.json` stays authoritative for how CLOSE ended.
 - **An enablement writes the repaired launch as a record `--reference-script` takes, and its kept patches by
   component.** A session whose enablement lane ends on a combo that boots writes
   `reports/enablement/handover/base_launch.json`, the launch its baseline was measured with, and
@@ -772,6 +798,18 @@ it.
   Each card's static block in `power.json` names the file read as
   `power_channel`; an `_average` reading is smoothed by the firmware.
 
+- **The `install` and `model_gate` events in `session_breakdown.json` carry
+  the event envelope.** They carry `id` (`install:0:install` and
+  `model_gate:0:model_gate`), `process_status`, `business_outcome` (`null`),
+  `failure` and `blocked_by` (`null`) like every other timeline event, so a
+  real export validates against the packaged workflow-evaluation schema; it
+  did not before, failing on these two events. A failed install's `failure`
+  names the preflight step as its `stage`, and a refused model gate's names
+  the gate as its `stage` and the stop reason as its `error_class`, beside the
+  gate's own `gate_id`, `stop_reason`, `exit_code`, `message` and `artifacts`;
+  the install event's `ext` carries the same `failure`, and the gate's
+  `ext.failure` gains `stage` and `error_class`. See
+  [`session_breakdown.json` integration in Hyperloom](reference/session-breakdown.md).
 - **The validated vLLM stack is 0.35.0 (ROCm 10.1 docker image and source
   build).** The recommended image is
   `docker.io/vllm/vllm-openai-rocm:v0.35.0-rocm101` (docs, examples,
