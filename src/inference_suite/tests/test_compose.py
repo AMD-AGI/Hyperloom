@@ -664,6 +664,15 @@ def test_a_native_server_runs_as_its_entrypoint_on_the_one_model_file_of_its_dir
     assert ("--alias", ("glm",), "guard", ()) in _sources(launch)
 
 
+def test_short_flags_that_differ_only_in_case_are_two_flags(tmp_path):
+    """llama-server's ``-c`` is the context size and ``-C`` the CPU mask."""
+    (tmp_path / "Qwen-Q8_0.gguf").write_text("")
+    launch = _llamacpp_compose(tmp_path, ("-ngl", "99", "-c", "8192"), user=LaunchDelta(args_add=("-C", "ff")))
+
+    assert isinstance(launch, Launch), launch
+    assert {("-c", ("8192",), "base", ()), ("-C", ("ff",), "user", ())} <= set(_sources(launch))
+
+
 @pytest.mark.parametrize("files", [(), ("a.gguf", "b.gguf")])
 def test_a_model_directory_without_one_model_file_is_refused(tmp_path, files):
     for name in files:
@@ -776,9 +785,7 @@ _VLLM_PINS = (
         pytest.param(("--x.y", "a"), ("--x.y", "a"), ("--x", '{"y":"b"}'), (), True, True, id="dotted-pin-exact"),
         pytest.param(_CTX_PIN, ("-c", "8192"), ("-c", "4096"), (), False, False, id="alias-other-value"),
         pytest.param(_CTX_PIN, _CTX_PIN, ("-c", "8192"), (), True, True, id="alias-same-value"),
-        pytest.param(_CTX_PIN, ("-c", "8192"), ("-C", "ff"), (), False, False, id="cpu-mask-beside-c"),
-        # The change rule cannot see that the launch spells the context --ctx-size, which -C does not drop.
-        pytest.param(_CTX_PIN, _CTX_PIN, ("-C", "ff"), (), True, False, id="cpu-mask-beside-ctx-size"),
+        pytest.param(_CTX_PIN, ("-c", "8192"), ("-C", "ff"), (), True, True, id="cpu-mask-beside-c"),
         pytest.param(_SEQS, _SEQS, (), ("--max-num-seqs",), False, False, id="removal"),
         pytest.param(_SEQS, _SEQS, _SEQS, ("--max-num-seqs",), True, True, id="removal-plus-restate"),
         pytest.param(_CTX_PIN, _CTX_PIN, ("-c", "8192"), ("--ctx-size",), True, True, id="replaced-in-other-spelling"),
