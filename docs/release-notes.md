@@ -43,7 +43,8 @@ it.
   that exits non-zero when the environment is not the recorded one. Before, a combo that only another version or a
   compiled build enables could be repaired only inside a `hyperloom optimize` session, which kept the runtime in a
   venv no base launch record can name, so it could not be handed to a multi-branch session. The enablement mandate
-  carries the guidance for both requests again, worded for an install that is not undone.
+  carries the guidance for both requests again, for `hyperloom optimize --enablement` too; that an install is made
+  in place and is not undone is told to the command's specialist alone.
 - **A base launch measured after an in-place install is refused under a named image.** `hyperloom run` and
   `hyperloom enablement` refuse to start on a record that names `environment_closure` while
   `HYPERLOOM_ACTIVE_IMAGE_REF` or `HYPERLOOM_ACTIVE_IMAGE_DIGEST` is set: the image they name is no longer what the

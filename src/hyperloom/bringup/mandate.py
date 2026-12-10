@@ -143,8 +143,8 @@ ENABLEMENT_PROGRESS_GUIDANCE: tuple[str, ...] = (
 
 
 # Rung 5 contract: the specialist names the compiled component and, when it found one, the ref that carries the fix.
-# The build runs in an isolated venv and tree under the image's ROCm pins; what it built is installed into the
-# environment the server runs in only once the build compiled and imports.
+# The build runs in an isolated venv and tree under the image's ROCm pins. Where what it built is put for the server
+# is the caller's to say: ``hyperloom optimize`` and ``hyperloom enablement`` differ, and both render this text.
 ENABLEMENT_BUILD_REQUEST_GUIDANCE: tuple[str, ...] = (
     "REQUESTING A COMPILED / FROM-SOURCE BUILD. If clearing this gap needs a "
     "*compiled* component (a new AITER FP4/MLA/NSA op, sgl-kernel) or a "
@@ -164,14 +164,11 @@ ENABLEMENT_BUILD_REQUEST_GUIDANCE: tuple[str, ...] = (
     "is a one-line evidence summary.",
     "The build compiles in an isolated venv and source tree, pinned to the "
     "image's ROCm stack; a build that fails to compile or import changes "
-    "nothing and the round is discarded. One that succeeds is packaged as "
-    "wheels and INSTALLED INTO THE ENVIRONMENT THE SERVER RUNS IN, where it "
-    "replaces the image's build of that component, and the round's test then "
-    "runs on it. See the install rules below.",
+    "nothing.",
 )
 
-# Rung 3 contract: the specialist names the version that carries the fix. It is resolved in a throwaway venv pinned to
-# the image's ROCm stack, and what resolved there is installed into the environment the server runs in.
+# Rung 3 contract: the specialist names the version that carries the fix. It is resolved in a venv pinned to the
+# image's ROCm stack. Where it is put for the server is the caller's to say, as for a build.
 ENABLEMENT_RUNTIME_REQUEST_GUIDANCE: tuple[str, ...] = (
     "REQUESTING ANOTHER VERSION. When the fix already exists in another "
     "version — a newer framework release, an upstream PR, or a newer pure-Python "
@@ -181,7 +178,7 @@ ENABLEMENT_RUNTIME_REQUEST_GUIDANCE: tuple[str, ...] = (
     "setting, no failure-kind gate.",
     "``needs_runtime`` schema: ``{ref, repo_url, packages, index_url, "
     "capability, reason}``, with at least one of ``ref`` / ``packages``. ``ref`` "
-    "is framework source to check out, build and install: a GitHub PR URL, "
+    "is framework source to check out and install: a GitHub PR URL, "
     "``PR:1234``, a tag, a branch, or a FULL commit sha (a shallow fetch cannot "
     "resolve a short one). ``repo_url`` defaults to the framework's upstream "
     "repo. ``packages`` are pip requirement strings installed beside the "
@@ -189,21 +186,17 @@ ENABLEMENT_RUNTIME_REQUEST_GUIDANCE: tuple[str, ...] = (
     "exact versions. ``index_url`` is an extra pip index, named without a "
     "credential. vLLM accepts ``packages`` only: a vLLM checkout compiles, so "
     "ask for it via ``needs_targeted_build``.",
-    "The request is first resolved in a throwaway venv layered over the "
-    "installed stack. A request that does not resolve or import there changes "
-    "nothing and the round is discarded. One that does is INSTALLED INTO THE "
-    "ENVIRONMENT THE SERVER RUNS IN — the checkout as a wheel built from it, "
-    "each package at the version the venv resolved — and the round's test then "
-    "runs on it. See the install rules below.",
-    "TORCH / ROCm RISK — check before you pick a version. The install pins "
+    "The request is resolved in a venv layered over the installed stack. A "
+    "request that does not resolve or import there changes nothing.",
+    "TORCH / ROCm RISK — check before you pick a version. The venv pins "
     "the image's ROCm builds: torch, torchvision, torchaudio, triton, and every "
     "package whose version carries a ROCm label (``+rocm...``). A ref or package "
     "that needs a different torch / triton fails in the venv with a pip conflict "
     "instead of swapping the GPU stack. PyPI serves only CUDA builds of torch, "
     "triton, sgl-kernel and vllm — never request those from PyPI.",
     "Compiled ROCm packages WITHOUT a ROCm label — sglang-kernel (sgl-kernel) "
-    "and amd-aiter — cannot be pinned, so a request whose resolution would "
-    "replace either with an index build is refused. A framework ref far ahead "
+    "and amd-aiter — cannot be pinned, and an index serves no ROCm build of "
+    "either. A framework ref far ahead "
     "of the installed one usually requires a newer sglang-kernel / aiter the "
     "image does not have. Prefer the ref closest to the installed version that "
     "carries the fix (a backport PR, or the release just after it), and compare "
@@ -211,24 +204,11 @@ ENABLEMENT_RUNTIME_REQUEST_GUIDANCE: tuple[str, ...] = (
     "first.",
 )
 
-# What holds for either request once it is installed: nothing undoes it.
-ENABLEMENT_INSTALL_RULES: tuple[str, ...] = (
-    "AN INSTALL IS NOT UNDONE. It replaces packages of the environment every "
-    "later round, and every session started from this repair, runs on. The "
-    "round's test runs AFTER the install: if it does not pass or stop at a "
-    "deeper failure than before, the whole repair ENDS there, with the "
-    "environment changed. Ask for an install only when no lower rung can clear "
-    "the failure, and only for a version or ref you have evidence carries the "
-    "fix.",
-    "A round carries ``needs_runtime`` or ``needs_targeted_build``, not both; "
-    "ask for the other in a later round. Launch changes (``proposal_set``) may "
-    "accompany it.",
-    "A round that asks for an install delivers NO source patch: your worktree "
-    "holds the packages the install replaces. Patch what was installed in the "
-    "next round, whose worktree holds it. An install that replaces a component "
-    "an earlier kept patch is cut against is refused, so when both are needed, "
-    "ask for the install first.",
-    "An install counts as a real deliverable: the round is tested on it even with an empty ``proposal_set``.",
+# What holds for either request wherever it is carried out.
+ENABLEMENT_REQUEST_RULES: tuple[str, ...] = (
+    "A round carries ``needs_runtime`` or ``needs_targeted_build``, not both; ask for the other in a later round.",
+    "A request counts as a real deliverable: do NOT return an empty result "
+    "when you emit one, and it needs no ``proposal_set`` beside it.",
 )
 
 
@@ -260,12 +240,11 @@ _LADDER_RUNGS: tuple[str, ...] = (
     "build-backend files defers to Rung 5.",
     "Rung 3 - Another version: the capability lives in a DIFFERENT version of the "
     "framework or of a pure-Python dependency — request that ref / those "
-    "packages via needs_runtime (see below). It is tried in a throwaway venv, "
-    "then installed into the environment the server runs in. No compile.",
+    "packages via needs_runtime (see below). It is resolved in a venv pinned "
+    "to the image's ROCm stack. No compile.",
     "Rung 5 - Compiled build: AITER / sgl-kernel / vLLM-from-source, built in an "
-    "isolated venv with the same ROCm pins as Rung 3, then installed into the "
-    "environment the server runs in. Request it via needs_targeted_build (see "
-    "below); do not compile inline.",
+    "isolated venv with the same ROCm pins as Rung 3. Request it via "
+    "needs_targeted_build (see below); do not compile inline.",
 )
 
 _LADDER_KIND_TO_RUNG: tuple[str, ...] = (
@@ -320,7 +299,7 @@ _GUIDANCE_SECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "COMPILED BUILD (request a compiled / from-source component when a patch cannot deliver it):",
         ENABLEMENT_BUILD_REQUEST_GUIDANCE,
     ),
-    ("INSTALL RULES (for a needs_runtime or needs_targeted_build request):", ENABLEMENT_INSTALL_RULES),
+    ("EITHER REQUEST (needs_runtime or needs_targeted_build):", ENABLEMENT_REQUEST_RULES),
     ("HEURISTICS (judgment calls worth weighing before you reach for a fix):", ENABLEMENT_HEURISTICS),
 )
 
@@ -411,9 +390,9 @@ def build_mandate(
 __all__ = [
     "ENABLEMENT_BUILD_REQUEST_GUIDANCE",
     "ENABLEMENT_HEURISTICS",
-    "ENABLEMENT_INSTALL_RULES",
     "ENABLEMENT_PATCH_INVARIANTS",
     "ENABLEMENT_PROGRESS_GUIDANCE",
+    "ENABLEMENT_REQUEST_RULES",
     "ENABLEMENT_RUNTIME_REQUEST_GUIDANCE",
     "ENABLEMENT_SETUP_GUIDANCE",
     "build_enablement_ladder_book",

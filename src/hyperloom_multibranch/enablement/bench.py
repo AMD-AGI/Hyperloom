@@ -112,8 +112,20 @@ When you are done, write `{done}` as one JSON object and end your session:
   "setup_commands": a list of package or tool installs, each one shell command.
   "artifacts_written": a list of whole files to install, each an object with "source" (a path in your worktree or in
     {workspace}) and "target" (the absolute path it is written to, inside a source tree the mandate lists).
-  "needs_runtime" or "needs_targeted_build": one install, as the mandate describes each. It is made in the
-    environment the server runs in and is not undone, and a session that asks for one delivers no patch.
+  "needs_runtime" or "needs_targeted_build": one install, as the mandate describes each request.
+
+An install here is NOT UNDONE. A request that resolves, builds and imports in its throwaway venv is installed into
+the environment the server runs in (a ref and a build as wheels, a package at the version the venv resolved), where
+it replaces packages every later round, and every session started from this repair, runs on. Your change is tested
+AFTER the install: if that test does not pass or stop at a deeper failure than before, the whole repair ENDS there,
+with the environment changed. So:
+
+- Ask for an install only when no lower rung can clear the failure, and only for a version or ref you have evidence
+  carries the fix. A request that would bring in an index's build of amd-aiter or sglang-kernel is refused.
+- A session that asks for an install delivers NO source patch: your worktree holds the packages the install
+  replaces. Patch what was installed in the next session, whose worktree holds it. An install that replaces a
+  component an earlier kept patch is cut against is refused, so when both are needed, ask for the install first.
+- Launch changes ("proposal_set") and whole files may accompany an install.
 """
 
 

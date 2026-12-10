@@ -442,10 +442,10 @@ What to do:
   session started from it writes no recipe back to the Recipe KB (`incomplete_recipe`), as for any `unexpressed`
   entry.
 
-The enablement mandate tells the specialist how to ask for either and that an install is not undone. `hyperloom
-optimize --enablement` shares the mandate, so its specialist reads the same guidance; an optimize session still
-carries a request out in a venv or a tree of its session, and still escalates a compiled-code failure to a build by
-itself.
+The enablement mandate tells the specialist how to ask for either, and says nothing of where the result is put:
+`hyperloom optimize --enablement` shares it, and an optimize session still carries a request out in a venv or a tree
+of its session, and still escalates a compiled-code failure to a build by itself. That an install is made in place
+and is not undone is told to the command's specialist alone, in its own instructions.
 
 ### Required: TraceLens is no longer the trace analysis
 

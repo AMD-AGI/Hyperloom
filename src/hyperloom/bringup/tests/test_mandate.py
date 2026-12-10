@@ -151,14 +151,14 @@ def test_ladder_book_folds_setup_and_progress_guidance() -> None:
     assert "PROGRESS DELIVERABLE" in book
 
 
-def test_ladder_book_asks_for_another_version_and_a_build_as_installs_that_are_not_undone() -> None:
-    """Both requests are named with their schema, and the book says where an install lands and what it costs."""
+def test_ladder_book_asks_for_another_version_and_a_build_without_saying_where_either_lands() -> None:
+    """Both requests are named with their schema. The book is read by the optimizer's specialist, whose request stays
+    in a venv of its session, and by the enablement command's, whose request is installed in place: it says neither."""
     book = build_enablement_ladder_book()
     assert "ANOTHER VERSION" in book and "``needs_runtime`` schema" in book
     assert "COMPILED BUILD" in book and "``needs_targeted_build`` schema" in book
-    assert "INSTALLED INTO THE ENVIRONMENT THE SERVER RUNS IN" in book
-    assert "AN INSTALL IS NOT UNDONE" in book
-    assert "shared environment is untouched" not in book
+    for one_callers in ("ENVIRONMENT THE SERVER RUNS IN", "NOT UNDONE", "shared environment is untouched", "NO source"):
+        assert one_callers not in book
 
 
 def test_ladder_book_personalizes_from_signature_kind() -> None:

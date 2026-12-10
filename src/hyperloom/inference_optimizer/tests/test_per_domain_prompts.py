@@ -116,12 +116,13 @@ def test_enablement_user_prompt_keeps_the_gap_and_the_tools_to_find_a_fix():
         assert tool.removeprefix("mcp__pr_monitor__") in user, tool
 
 
-def test_enablement_prompt_never_asks_for_a_runtime_or_a_build():
-    """The identity and the playbook agree: neither tells the specialist to request another version or a build."""
+def test_enablement_prompt_asks_for_a_runtime_or_a_build_and_says_nothing_of_the_commands_install():
+    """The identity and the playbook agree that both requests exist, and neither carries the rules of
+    ``hyperloom enablement``, whose install lands in the server's environment: a session keeps it in a venv."""
     text = _build("enablement_specialist")
     assert "ENABLEMENT METHODOLOGY" in text
-    assert "needs_runtime" not in text and "needs_targeted_build" not in text
-    assert "should be requested" not in text
+    assert "``needs_runtime`` request for another version" in text and "``needs_targeted_build`` schema" in text
+    assert "NOT UNDONE" not in text and "ENVIRONMENT THE SERVER RUNS IN" not in text
 
 
 def test_enablement_user_prompt_strips_perf_only_sections():
