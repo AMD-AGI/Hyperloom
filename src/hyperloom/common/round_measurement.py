@@ -27,6 +27,7 @@ from inference_suite.contracts import (
 )
 from inference_suite.contracts.launch import Launch
 from inference_suite.contracts.layout import REPORT_FILE
+from inference_suite.contracts.report import AGENTX_INTVTY_KEYS
 
 #: Where every latency figure of a round report comes from: the report itself, never a derivation.
 LATENCY_SOURCE = REPORT_FILE
@@ -47,6 +48,8 @@ _AGENTX_THROUGHPUT = {
     TOTAL_TOKEN_THROUGHPUT: "total_tokens_per_second",
     _DURATION_SECONDS: _DURATION_SECONDS,
 }
+#: Each AgentX interactivity figure, by the measurement key it fills.
+_AGENTX_INTVTY = {f"e2e_norm_intvty_{stat}": stat for stat in AGENTX_INTVTY_KEYS}
 
 #: Each figure a scriptable script's result carries, by the measurement key it fills, with its coercion.
 _SCRIPTABLE_FIELDS = (
@@ -129,9 +132,17 @@ def _agentx_metrics(result: AgentxResult) -> dict[str, Any]:
     metrics[_REQUEST_ERROR_RATE] = _agentx_error_rate_pct(result.counts)
     for key, seconds in result.latency_seconds.items():
         metrics[f"{key}_ms"] = None if seconds is None else seconds * _MS_PER_SECOND
-    metrics.update({f"e2e_norm_intvty_{stat}": value for stat, value in result.e2e_norm_intvty.items()})
+    metrics.update({key: result.e2e_norm_intvty[stat] for key, stat in _AGENTX_INTVTY.items()})
     metrics["agentx_counts"] = dict(result.counts)
     return metrics
+
+
+def agentx_report_field(metric: str) -> str:
+    """The dotted field of an AgentX round's ``report.json`` its measurement's ``metric`` is read from as it stands;
+    ``KeyError`` for a metric derived from several (the error rate) or converted (a latency in ms)."""
+    if metric in _AGENTX_INTVTY:
+        return f"agentx.e2e_norm_intvty.{_AGENTX_INTVTY[metric]}"
+    return f"agentx.throughput.{_AGENTX_THROUGHPUT[metric]}"
 
 
 def _agentx_warnings(result: AgentxResult) -> list[str]:
@@ -188,7 +199,6 @@ def _round_facts(report: Report, launch: Launch | None) -> dict[str, Any]:
         "conc": report.concurrency,
         "workload_kind": report.workload_kind.value,
         "workload_identity": report.workload_digest,
-        "launch_digest": report.launch_digest,
         "throughput_unit": None,
         "quality_gate": None,
         "latency_s": None,
@@ -204,12 +214,17 @@ def _positive(value: object) -> bool:
     return isinstance(value, (int, float)) and value > 0
 
 
+def load_measured(report: Report) -> bool:
+    """Whether the round's load ran to its end, whatever a step after it did."""
+    return report.run_status in _LOAD_MEASURED
+
+
 def _load_valid(report: Report, measurement: Mapping[str, Any]) -> bool:
     """A round whose load ran and served: positive throughput, and a request served unless a script measured it.
 
     An AgentX round is judged by its counts instead, and an MLPerf round also by the harness's submission verdict.
     """
-    if report.run_status not in _LOAD_MEASURED or not _positive(measurement[_OUTPUT_THROUGHPUT]):
+    if not load_measured(report) or not _positive(measurement[_OUTPUT_THROUGHPUT]):
         return False
     if report.agentx is not None:
         return _agentx_valid(report.agentx, measurement)
@@ -236,4 +251,11 @@ def round_measurement(report: Report, launch: Launch | None) -> dict[str, Any]:
     return measurement
 
 
-__all__ = ["AGENTX_CONTEXT_OVERFLOW_SKIPPED", "AGENTX_ERROR_OSL_NOT_EXPORTED", "LATENCY_SOURCE", "round_measurement"]
+__all__ = [
+    "AGENTX_CONTEXT_OVERFLOW_SKIPPED",
+    "AGENTX_ERROR_OSL_NOT_EXPORTED",
+    "LATENCY_SOURCE",
+    "agentx_report_field",
+    "load_measured",
+    "round_measurement",
+]

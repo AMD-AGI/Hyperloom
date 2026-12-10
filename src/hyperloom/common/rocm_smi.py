@@ -17,7 +17,9 @@ import shutil
 import subprocess
 from typing import Any, NamedTuple
 
+from hyperloom_common.amd_smi import AmdSmiError, gpu_rows, gpus_in_rocm_order, metric_value, read_amd_smi_json
 from hyperloom_common.kfd import KFD_ROOT, KfdUnreadable, gpu_ids_by_pci_bus, resident_pids
+from hyperloom_common.power_sources import bdf_by_gpu
 
 _TIMEOUT_SEC = 20.0
 
@@ -61,9 +63,40 @@ def _held(buses: list[str | None]) -> list[bool | None]:
 
 
 def gpu_vram_usage() -> list[GpuVram] | None:
-    """Return per-GPU VRAM usage via rocm-smi, or None when it cannot be read."""
-    if not shutil.which("rocm-smi"):
+    """Return per-GPU VRAM usage in ROCm's card order via rocm-smi, or via amd-smi on a host that has no rocm-smi (the
+    vLLM ROCm 10.1 image); None when it cannot be read."""
+    if shutil.which("rocm-smi"):
+        return _rocm_smi_vram()
+    if shutil.which("amd-smi"):
+        return _amd_smi_vram()
+    return None
+
+
+def _amd_smi_vram() -> list[GpuVram] | None:
+    """The VRAM of each card from ``amd-smi metric --mem-usage``, in the order ROCm numbers the cards (amd-smi numbers
+    them in PCI order), with each card's PCI address from ``amd-smi static --bus``."""
+    try:
+        order = gpus_in_rocm_order()
+        memory = {row["gpu"]: row.get("mem_usage") for row in gpu_rows(read_amd_smi_json("metric", "--mem-usage"))}
+        bdfs = bdf_by_gpu(read_amd_smi_json("static", "--bus"))
+    except AmdSmiError:
         return None
+    result: list[GpuVram] = []
+    for gpu in order:
+        mem = memory.get(gpu)
+        if not isinstance(mem, dict):
+            return None
+        used, total = metric_value(mem.get("used_vram")), metric_value(mem.get("total_vram"))
+        if used is None or total is None or total <= 0.0:
+            return None
+        result.append(GpuVram(used, total))
+    if not result:
+        return None
+    held = _held([bdfs.get(gpu) for gpu in order])
+    return [usage._replace(held=flag) for usage, flag in zip(result, held)]
+
+
+def _rocm_smi_vram() -> list[GpuVram] | None:
     try:
         proc = subprocess.run(
             ["rocm-smi", "--showmeminfo", "vram", "--showbus", "--json"],

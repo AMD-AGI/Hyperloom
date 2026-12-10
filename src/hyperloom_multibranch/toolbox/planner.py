@@ -94,7 +94,7 @@ class HostedPlanner:
         out_dir = self._root / uuid.uuid4().hex
         canonical = self._canonical
         if not (request.kind is TestKind.SWEEP and request.purpose is Purpose.HEALTH):
-            canonical = replace(canonical, frozen_base=None)
+            canonical = canonical.seeded_by_session()
         if self._quality is not None:
             canonical = replace(canonical, quality=self._quality.gate(request))
         return accept_measurement(request, parent, self._compiler, canonical, out_dir)  # type: ignore[arg-type]

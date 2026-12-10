@@ -89,7 +89,7 @@ def test_the_specialist_round_reason_alone_marks_the_task_unhealthy(ending: str)
 
 
 async def test_failed_variant_outcome_is_matched_to_its_progress_note(tmp_path: Path) -> None:
-    from hyperloom.orchestrator.actions.executors.grid._grid_base import TS_FAILED
+    from hyperloom.rounds.grid.grid_base import TS_FAILED
 
     session = producers.new_session(tmp_path)
     notes = producers.variant_progress_notes(["a", "b"], ["succeeded", "failed"], [100.0, None])
@@ -101,7 +101,7 @@ async def test_failed_variant_outcome_is_matched_to_its_progress_note(tmp_path: 
     failed = [u for u in row["progress"]["units"] if u["status"] == "failed"]
     assert [(u["label"], u.get("reason"), u.get("stage")) for u in failed] == [("b", "server died", "server_start")], (
         contract_message(
-            "_grid_base.TS_FAILED / _variant_progress_note / SubAgentRunner (the outcome on the task row)",
+            "grid_base.TS_FAILED / _variant_progress_note / SubAgentRunner (the outcome on the task row)",
             "derive.py (task_progress, recorded_result)",
             row["progress"],
         )
@@ -112,7 +112,7 @@ async def test_failed_variant_outcome_is_matched_to_its_progress_note(tmp_path: 
 @pytest.mark.parametrize("name", ["mnbt_8192", "max-num-seqs=64 tp=2"])
 async def test_a_failed_variant_s_server_log_is_found(tmp_path: Path, name: str, kind: str) -> None:
     from hyperloom.inference_optimizer.session.session_paths import runs_dir, variant_slug
-    from hyperloom.orchestrator.actions.executors.grid._grid_base import variant_slot
+    from hyperloom.rounds.grid.grid_base import variant_slot
 
     session = producers.new_session(tmp_path)
     notes = producers.variant_progress_notes([name], ["failed"], [None])
@@ -128,7 +128,7 @@ async def test_a_failed_variant_s_server_log_is_found(tmp_path: Path, name: str,
     log.write_text("INFO start\nRuntimeError: HIP out of memory\n", encoding="utf-8")
     units = producers.watch(session).tasks_at(float("inf"))[0]["progress"]["units"]
     assert units and units[0]["error"] == "RuntimeError: HIP out of memory", contract_message(
-        "explore.py slot / _grid_base.variant_slot", "watcher.py (_unit_dirs)", units
+        "explore.py slot / grid_base.variant_slot", "watcher.py (_unit_dirs)", units
     )
 
 

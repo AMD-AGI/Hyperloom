@@ -164,7 +164,7 @@ async def test_request_response_visible_in_next_prompt(session_dir, monkeypatch)
     """The response to a kernel request reaches the requester's next prompt."""
     from hyperloom.orchestrator.kernel import request_handlers as krh
 
-    async def fake_handler(payload, *, session_dir):
+    async def fake_handler(payload, *, session_dir, native=None):
         return {"status": "ok", "decision": "NEEDS_REVIEW", "kernel_id": "k001"}
 
     monkeypatch.setitem(krh.KERNEL_REQUEST_HANDLERS, "integrate", fake_handler)

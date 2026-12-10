@@ -182,7 +182,7 @@ async def test_the_opening_batch_is_recorded_started_and_given_quota(tmp_path: P
     assert bench.sessions.started == {"b01": bench.root, "b02": bench.root}
     assert bench.sessions.k == {"b01": 2, "b02": 2}
     assert [await bench.repo.head(branch) for branch in ("b01", "b02")] == [bench.root, bench.root]
-    view = await bench.blackboard.lineage()
+    view = (await bench.blackboard.snapshot()).lineage
     assert {branch.branch: branch.start_commit for branch in view.branches}["b02"] == bench.root
     assert dict(bench.toolbox.policies[-1].branch_k) == {INTEGRATION_BRANCH: 1, "b01": 2, "b02": 2}
     assert bench.sessions.quota_at_start == {"b01": 2, "b02": 2}
@@ -226,7 +226,7 @@ async def test_a_batch_briefs_and_logs_the_judges_focus_as_written_and_names_its
         ("b01", ASKED),
         ("b02", ""),
     ]
-    view = {branch.branch: branch.focus for branch in (await bench.blackboard.lineage()).branches}
+    view = {branch.branch: branch.focus for branch in (await bench.blackboard.snapshot()).lineage.branches}
     assert (view["b01"], view["b02"]) == ("aiter::add_rmsnorm_quant_kernel", "")
 
 
@@ -292,7 +292,7 @@ async def test_the_blackboard_records_an_agent_branch_as_autonomous_and_a_user_b
     await bench.control.open_agent_branches(("https://github.com/acme/agent@v1",), bench.root, OPEN_BY)
     await _runs_started()
 
-    drivers = {node.branch: node.driver for node in (await bench.blackboard.lineage()).branches}
+    drivers = {node.branch: node.driver for node in (await bench.blackboard.snapshot()).lineage.branches}
     assert (drivers["b01"], drivers["b02"]) == (BranchDriver.SPECIALIST, BranchDriver.AUTONOMOUS)
 
 
@@ -352,7 +352,7 @@ async def test_an_admitted_repair_is_cut_and_opens_at_its_commit_with_its_k_its_
     assert (bench.sessions.started["b02"], bench.sessions.k["b02"]) == (fix, 2)
     assert bench.sessions.repairs == {"b02": repair}
     assert bench.sessions.quota_at_start["b02"] == 2
-    view = {branch.branch: branch for branch in (await bench.blackboard.lineage()).branches}
+    view = {branch.branch: branch for branch in (await bench.blackboard.snapshot()).lineage.branches}
     assert (view["b02"].start_commit, view["b02"].origin, view["b02"].repairs, view["b02"].focus) == (
         fix,
         LineageKind.OPEN,
@@ -397,7 +397,7 @@ async def test_a_repair_branch_is_stopped_for_its_time_limit_two_hours_after_its
     assert bench.roster.entry("b02").stop == expected
     assert bench.roster.entry("b01").stop is None
     assert bench.sessions.stopped == ["b02"] and bench.toolbox.tool_cancels == ["b02"]
-    stops = {branch.branch: branch.stop_reason for branch in (await bench.blackboard.lineage()).branches}
+    stops = {branch.branch: branch.stop_reason for branch in (await bench.blackboard.snapshot()).lineage.branches}
     assert stops["b02"] == "repair_time_limit: a repair branch runs at most 2 hours"
     logged = json.loads((tmp_path / "MB-decisions.jsonl").read_text().splitlines()[-1])
     assert (logged["kind"], logged["branch"], logged["reason"]) == ("stop", "b02", expected.summary)
@@ -416,7 +416,7 @@ async def test_a_fork_the_gate_landed_opens_at_its_fix(tmp_path: Path) -> None:
     await _runs_started()
 
     assert (bench.sessions.started["b02"], bench.sessions.k["b02"]) == (fix, 2)
-    view = {branch.branch: branch for branch in (await bench.blackboard.lineage()).branches}
+    view = {branch.branch: branch for branch in (await bench.blackboard.snapshot()).lineage.branches}
     assert (view["b02"].origin, view["b02"].from_branch, view["b02"].focus) == (LineageKind.SPLIT, "b01", "")
     logged = json.loads((tmp_path / "MB-decisions.jsonl").read_text().splitlines()[-1])
     assert (logged["kind"], logged["branch"], logged["detail"]["from_branch"]) == ("fork", "b02", "b01")
@@ -505,7 +505,7 @@ async def test_a_failing_specialist_stop_is_returned_and_still_withdraws_and_rec
 
     assert bench.toolbox.tool_cancels == ["b01"]
     assert "b01" not in bench.toolbox.policies[-1].branch_k
-    stops = {branch.branch: branch.stop_reason for branch in (await bench.blackboard.lineage()).branches}
+    stops = {branch.branch: branch.stop_reason for branch in (await bench.blackboard.snapshot()).lineage.branches}
     assert stops["b01"] == "judge: flat"
     logged = json.loads((tmp_path / "MB-decisions.jsonl").read_text().splitlines()[-1])
     assert logged["detail"]["failures"] == ["RuntimeError: the runtime refused to stop b01"]
@@ -527,8 +527,8 @@ async def test_stopping_a_branch_withdraws_it_once_and_its_admitted_fork_never_s
     await bench.control.start_admitted(AdmittedBranch("b02", bench.root), OPEN_BY)
     await _runs_started()
     assert "b02" not in bench.sessions.started
-    assert "b02" not in {branch.branch for branch in (await bench.blackboard.lineage()).branches}
-    stops = {branch.branch: branch.stop_reason for branch in (await bench.blackboard.lineage()).branches}
+    assert "b02" not in {branch.branch for branch in (await bench.blackboard.snapshot()).lineage.branches}
+    stops = {branch.branch: branch.stop_reason for branch in (await bench.blackboard.snapshot()).lineage.branches}
     assert stops["b01"] == "judge: flat"
     assert "b01" not in bench.toolbox.policies[-1].branch_k
 
@@ -624,7 +624,7 @@ async def test_a_specialist_that_does_not_start_is_withdrawn_without_a_stop_and_
         "RuntimeError: no GPU left for b01",
     )
     assert bench.roster.entry("b02").stop is None and bench.roster.entry("b02").k == 2
-    stops = {branch.branch: branch.stop_reason for branch in (await bench.blackboard.lineage()).branches}
+    stops = {branch.branch: branch.stop_reason for branch in (await bench.blackboard.snapshot()).lineage.branches}
     assert stops["b01"] == "start_failed: RuntimeError: no GPU left for b01" and stops["b02"] is None
     logged = [json.loads(line) for line in (tmp_path / "MB-decisions.jsonl").read_text().splitlines()]
     assert [row["detail"]["failure"] for row in logged if row["kind"] == "set_k"] == [

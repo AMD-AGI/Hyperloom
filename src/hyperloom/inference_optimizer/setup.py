@@ -11,7 +11,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from hyperloom.inference_optimizer.cli.preflight_env import dotenv_is_authoritative
+from hyperloom.common.preflight.preflight_env import dotenv_is_authoritative
 
 _ASSETS_DIR = Path(__file__).resolve().parent / "assets"
 _INSTALL_BAREMETAL_SH = _ASSETS_DIR / "install_baremetal.sh"

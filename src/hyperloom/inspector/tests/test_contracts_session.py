@@ -378,7 +378,7 @@ async def test_task_history_written_by_registry_drives_progress(tmp_path: Path) 
     progress = derive.task_progress(row["history"], None, parse_ts)
     labels = [(u["label"], u["status"], u["output_throughput"]) for u in progress.get("units", [])]
     assert labels == [("a", "succeeded", 100.0), ("b", "succeeded", 110.0)], contract_message(
-        "TaskRegistry.record_progress / _grid_runner._variant_progress_note", "derive.py (task_progress)", progress
+        "TaskRegistry.record_progress / grid_runner._variant_progress_note", "derive.py (task_progress)", progress
     )
 
 

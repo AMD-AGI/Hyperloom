@@ -17,7 +17,7 @@ import pytest
 
 from hyperloom.measure import hosted, local_outcome
 from hyperloom.measure.accuracy import read_accuracy
-from hyperloom.orchestrator.actions.executors import VariantResult
+from hyperloom.rounds.grid.grid_base import VariantResult
 from inference_suite.contracts import ExitCodes, Report, RunLayout
 from inference_suite.tests.test_report_contract import _report
 

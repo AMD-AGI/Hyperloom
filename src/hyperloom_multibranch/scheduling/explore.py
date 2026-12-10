@@ -388,7 +388,7 @@ class Explorer:
     async def _budget_spent(self, window: ExploreWindow) -> SessionStopReason | None:
         """The budget the session used up, if any: the GPU seconds EXPLORE has, tests' and leases' alike, then the
         session's LLM dollars.
-        Reads the blackboard's own progress: a frontier-scored read appends a round to the frontier log."""
+        Reads the blackboard's own progress."""
 
         gpu_limited = window.explore_gpu_seconds != math.inf
         if gpu_limited and spent_gpu_seconds(await self._blackboard.progress()) >= window.explore_gpu_seconds:

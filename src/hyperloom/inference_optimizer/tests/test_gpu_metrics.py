@@ -13,7 +13,7 @@ import json
 import logging
 from typing import Any
 
-from hyperloom.orchestrator.actions.executors.gpu._gpu_metrics import (
+from hyperloom.rounds.gpu.gpu_metrics import (
     GPU_ARTIFACT_NAME,
     gpu_metrics_from_report,
     write_gpu_metrics_from_report,

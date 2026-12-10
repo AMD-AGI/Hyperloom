@@ -79,7 +79,7 @@ async def test_drain_pending_keep_integrates_records_result_once(
     seed_kernel_keep(c.shared_state, "k004", micro=4.21, source_file="/tmp/kernel.cu", artifact="/tmp/optimized.cu")
     calls: list[str] = []
 
-    async def _fake_integrate_handler(payload, *, session_dir):
+    async def _fake_integrate_handler(payload, *, session_dir, native=None):
         calls.append(payload["kernel_id"])
         return {
             "status": "ok",
@@ -151,7 +151,7 @@ def _patch_stack_validation_internals(monkeypatch, *, new_tput: float, revert_st
     """Stub apply/revert/bench so the real stack-validation decision path runs."""
     import hyperloom.orchestrator.actions.executors._kernel_agent_tool as kernel_agent_tool
     import hyperloom.orchestrator.actions.executors.baseline as baseline_mod
-    import hyperloom.orchestrator.actions.executors.benchmark_result as br
+    import hyperloom.rounds.benchmark_result as br
 
     def _fake_apply(payload, *, session_dir, kernel_id):
         return {"status": "ok", "kernel_id": kernel_id, "manifest_path": None}
@@ -751,7 +751,7 @@ async def test_drain_uses_current_best_tput_not_baseline(
     seed_kernel_keep(c.shared_state, "k_new", micro=2.0, source_file="/tmp/new.cu", artifact="/tmp/new_opt.cu")
     captured_payloads = []
 
-    async def _fake_integrate_handler(payload, *, session_dir):
+    async def _fake_integrate_handler(payload, *, session_dir, native=None):
         captured_payloads.append(payload)
         return {
             "status": "ok",
@@ -995,7 +995,7 @@ async def test_integrate_handler_revert_partial_becomes_failed(
     """Non-KEEP + partial revert must set top-level status='failed'."""
     from hyperloom.orchestrator.kernel import _integrate_outcomes as integrate_outcomes
     import hyperloom.orchestrator.actions.executors.baseline as baseline_mod
-    import hyperloom.orchestrator.actions.executors.benchmark_result as br
+    import hyperloom.rounds.benchmark_result as br
 
     monkeypatch.setattr(
         integrate_outcomes,
@@ -1350,7 +1350,7 @@ def _stub_python_cache_clear(monkeypatch) -> None:
 def _stub_stack_benchmark(monkeypatch, *, new_tput: float) -> None:
     """Replace only the E2E measurement; apply, revert and manifests stay real."""
     import hyperloom.orchestrator.actions.executors.baseline as baseline_mod
-    import hyperloom.orchestrator.actions.executors.benchmark_result as br
+    import hyperloom.rounds.benchmark_result as br
 
     async def _benchmark(self, ctx):
         return {"output_throughput": new_tput, "workspace": "/tmp/stack-bench"}

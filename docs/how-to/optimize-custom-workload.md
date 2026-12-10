@@ -216,9 +216,8 @@ Because a scriptable framework has no server, the authoring arm dispatches
 `framework_rewrite_specialist` rather than `serving_specialist`. The two share no
 optimization surface: an autoregressive video rollout has no scheduler, no
 continuous batching and no KV-cache admission policy, and its wins are the
-redundant work its loop structure creates. The specialist works from the pattern
-catalog in
-[`framework_rewrite_patterns.md`](https://github.com/AMD-AGI/Hyperloom/blob/main/src/hyperloom/inference_optimizer/references/framework_rewrite_patterns.md).
+redundant work its loop structure creates. The specialist's prompt carries the
+rewrite-pattern taxonomy it labels that evidence with.
 
 ### Evidence: the host probe
 

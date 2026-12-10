@@ -13,7 +13,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
-from ..actions.executors import read_round_launch
+from hyperloom.rounds.round_folder import read_round_launch
 
 #: The integrate failure of a patch that wrote into a copy of a package the measured server does not import.
 PATCH_OUTSIDE_SERVED_ROOTS = "patch_outside_served_roots"

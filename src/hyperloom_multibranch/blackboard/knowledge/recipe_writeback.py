@@ -22,9 +22,6 @@ digest, a recipe with another digest is skipped
 (``recipe_digest_mismatch``): CLOSE was handed some other commit's recipe. A recipe that names anything as unexpressed
 does not rebuild what was measured, so it is skipped as well (``incomplete_recipe``).
 
-The provenance names how the warmup of the measurements behind the final commit ran (``warmup_round_seed``): the seed
-run_grid noted, or ``unpatched`` when its patch did not apply. Results from before the warmup had a seed of its own
-note neither, and the key is left out: their warmup replayed the measured prompts, which reads high.
 CLOSE copies the session's rule-pack identity (version and digest from the manifest) into provenance as ``rule_pack``;
 the pack itself is not read again at write-back. A patch of the final recipe that a model wrote during a merge
 is listed in provenance as ``synthesized_patches``, with the patch it replaced, the model, the prompt version and the
@@ -72,8 +69,6 @@ KB_METRIC = "optimized_throughput"
 GAIN_METRIC = "validated_e2e_gain"
 OBJECTIVE_SCHEMA = "single_throughput"
 AGENTX_OBJECTIVE_SCHEMA = "agentx_keep"
-WARMUP_SEED_NOTE = "warmup_round_seed:"
-WARMUP_SEED_UNPATCHED = "run_grid_warmup_seed_unpatched"
 PRODUCER = "hyperloom-multibranch"
 SKIPPED = "skipped"
 AGENTX = "agentx"
@@ -159,24 +154,6 @@ def _metrics(snapshot: BlackboardSnapshot, final: FinalRecipe, scope: RecipeScop
     return metrics
 
 
-def _warmup_seed(snapshot: BlackboardSnapshot, commit_id: str) -> dict[str, str]:
-    """The ``warmup_round_seed`` the measurements behind ``commit_id``'s recorded value noted, as provenance."""
-
-    made = next((record for record in snapshot.records if record.commit_id == commit_id), None)
-    if made is not None and made.judgement is not None:
-        request_ids = made.judgement.request_ids
-    else:
-        request_ids = snapshot.baseline.request_ids if snapshot.baseline else ()
-    results = {record.request_id: record.result for record in snapshot.records if record.result is not None}
-    notes = [
-        note for request_id in request_ids if request_id in results for note in results[request_id].nonfatal_warnings
-    ]
-    seeds = sorted({note.removeprefix(WARMUP_SEED_NOTE) for note in notes if note.startswith(WARMUP_SEED_NOTE)})
-    if WARMUP_SEED_UNPATCHED in notes:
-        return {"warmup_round_seed": "unpatched"}
-    return {"warmup_round_seed": ",".join(seeds)} if seeds else {}
-
-
 def knowledge_document(
     snapshot: BlackboardSnapshot,
     profile: SessionProfile,
@@ -217,7 +194,6 @@ def knowledge_document(
                 "runtime_snapshot": final.recipe.runtime_snapshot,
                 "generated_at": epoch_iso(snapshot.taken_at),
                 "rule_pack": dict(rule_pack),
-                **_warmup_seed(snapshot, final.commit_id),
                 **_synthesized(snapshot, final.recipe),
                 **_outputs(scope),
             },

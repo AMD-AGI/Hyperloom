@@ -15,6 +15,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from hyperloom.orchestrator.lever import LEVER_CONFIG
+from hyperloom.orchestrator.delivery.change import open_window
 from hyperloom.inference_optimizer.session.optimization_journal import OUTCOME_NO_PROMOTE, OUTCOME_RECORDED, Verdict
 from hyperloom.orchestrator.loop.coordinator import Coordinator
 from hyperloom.orchestrator.loop.sub_agent_runner import SubAgentResult
@@ -41,6 +42,13 @@ def session_dir(tmp_path, monkeypatch) -> Path:
 
 def _coord(session_dir: Path) -> Coordinator:
     return Coordinator(session_dir, backends=silent_backends())
+
+
+def _accepted_window(coord: Coordinator) -> dict:
+    """The ``recovery`` of a pending integration whose change window was accepted."""
+    window = open_window(coord.session_dir, "integrate_patch", "marker")
+    window.accept()
+    return {"window": window.id}
 
 
 def _resume_pending(state) -> bool:
@@ -374,7 +382,7 @@ async def test_promote_integrate_patch_kept_lifts_and_clears_pending(session_dir
     coord = _coord(session_dir)
     s = coord.shared_state
     s.baseline_tput = 100.0
-    s.pending_integrate = {"task_id": "t1", "recovery": {"phase": "accepted"}}
+    s.pending_integrate = {"task_id": "t1", "recovery": _accepted_window(coord)}
 
     await coord.writeback.promote_to_shared_state(
         "integrate_patch",
@@ -636,7 +644,6 @@ async def test_promote_integrate_patch_refuses_a_keep_below_the_anchor(session_d
         ("kept_inert", 201.0, Verdict.RECORDED),
         ("apply_failed", None, Verdict.FAILED),
         ("no_patches", None, Verdict.FAILED),
-        ("applied_no_bench", None, Verdict.FAILED),
         ("failed", None, Verdict.FAILED),
         ("skipped", None, Verdict.FAILED),
     ],
@@ -923,7 +930,7 @@ async def test_prebaseline_enablement_patch_is_config_only_not_gain(session_dir,
     s.framework = "sglang"
     s.benchmark_mode = benchmark_mode
     s.baseline_tput = 0.0
-    s.pending_integrate = {"task_id": "t-enable", "recovery": {"phase": "accepted"}}
+    s.pending_integrate = {"task_id": "t-enable", "recovery": _accepted_window(coord)}
     validate = Mock()
     watermark = AsyncMock()
     monkeypatch.setattr(coord.writeback, "validate", validate)
@@ -1855,7 +1862,7 @@ async def test_lift_copies_source_snapshot_into_stack_entry(session_dir):
 @pytest.mark.asyncio
 async def test_drain_cancels_queued_baselines_but_spares_revalidation(session_dir):
     """A succeeded baseline drains its backlog; the enablement revalidation survives."""
-    from hyperloom.orchestrator.actions.executors._accuracy_gate import (
+    from hyperloom.rounds.accuracy_gate import (
         ENABLEMENT_REVALIDATION_REASON,
     )
 

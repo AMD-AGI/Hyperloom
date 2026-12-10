@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Protocol, cast
 from hyperloom.inference_optimizer import framework_registry
 
 if TYPE_CHECKING:
-    from hyperloom.orchestrator.actions.executors.candidate_builds import CandidateBuilds
+    from hyperloom.rounds.candidate_builds import CandidateBuilds
 
 __all__ = [
     "NativeBuildsRefused",

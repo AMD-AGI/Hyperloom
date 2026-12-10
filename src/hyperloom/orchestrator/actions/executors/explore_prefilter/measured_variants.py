@@ -12,7 +12,7 @@ from hyperloom_common.coerce import to_str_list
 from hyperloom.inference_optimizer.canonical_fingerprint import workload_signature
 from ....policy.denial import PolicyDenied
 
-from ..grid._grid_base import DEFAULT_KEEP_THRESHOLD_PCT
+from hyperloom.rounds.grid.grid_base import DEFAULT_KEEP_THRESHOLD_PCT
 from ._remeasure import is_stack_revalidation
 from .dead_changes import DeadChange, carried_dead_change, dead_changes
 from .._proposal_identity import (

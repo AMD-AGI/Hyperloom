@@ -617,9 +617,6 @@
           },
           "description": "The session's frozen base launch (hyperloom-base-launch/1) whole; a reader recomputes its digest and refuses a mismatch. At most 65536 bytes as canonical JSON."
         },
-        "short_prompts": {
-          "description": "Ignored: the short-prompt consistency check a sheet written before its removal may carry. A reader leaves it out."
-        },
         "long_context": {
           "type": "object",
           "additionalProperties": false,

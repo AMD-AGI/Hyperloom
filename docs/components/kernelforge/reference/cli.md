@@ -141,7 +141,7 @@ and passing one alongside `--resume` is refused rather than silently ignored.
 
 | Option | Default | Meaning |
 |:--|:--|:--|
-| `--lanes <n>` | `3` | The most Implementer lanes a round runs side by side (1–8). The Analysis Agent is told this number and divides its evidence into at most that many focuses — different optimization directions, or different scored cases — and each focus is one lane: a session in its own copy of the workspace, choosing its own direction inside the focus. A merge session on the canonical tree then combines what the lanes left into the one candidate the round measures; a round in which one lane changed the kernel measures that lane's change as it stands. At 1, or when the Analysis divides nothing, a round is one session with no focus, working in the workspace itself. The division stays in force until the next Analysis. The lanes share the campaign's GPU: every command that needs it goes through the lane's device runner and waits its turn, so a wider round spends more of each session waiting. Above 1 needs a provider declaring `session_env`; refused on one that does not, because lanes sharing a build cache measure each other's binaries. A provider without `stop_hooks` runs and is warned: it loses in-session denial, so a lane can waste its session, but it cannot misreport one. |
+| `--lanes <n>` | `3` | The most Implementer lanes a round runs side by side (1–8). The Analysis Agent is told this number and divides its evidence into at most that many focuses — different optimization directions, or different scored cases — and each focus is one lane: a session in its own copy of the workspace, choosing its own direction inside the focus. A merge session on the canonical tree then combines what the lanes left into the one candidate the round measures; a round in which one lane changed the kernel measures that lane's change as it stands. At 1, or when the Analysis divides nothing, a round is one session with no focus, working in the workspace itself. The division stays in force until the next Analysis. The lanes share the campaign's GPU: every command that needs it goes through the lane's device runner and waits its turn, so a wider round spends more of each session waiting. Above 1 needs a provider declaring `session_env`; refused on one that does not, because lanes sharing a build cache measure each other's binaries. A provider without `stop_hooks` runs and is warned: it loses in-session denial, so a lane can waste its session, but it cannot misreport one. A provider that does not declare `kill_by_name_denied` runs and is warned as well: nothing refuses a lane's `pkill`, which can end the campaign and every other lane. |
 
 ### Agent provider
 
@@ -372,7 +372,7 @@ Search and execution:
 | `--mp <n>` | `0` | GPUs to tune on in parallel. `0` is every GPU the process can see: `--gpu-ids`, else the cards its device masks leave it (`HIP_VISIBLE_DEVICES`, else `CUDA_VISIBLE_DEVICES`, counted inside `ROCR_VISIBLE_DEVICES`; a blank mask leaves none), else what torch counts. |
 | `--gpu-ids <a,b>` | all | Comma-separated GPU IDs to use. |
 | `--skip-gpu-check` | off | Skip the `rocm-smi` preflight check. |
-| `--kb-current-lib <v>` | `''` | Current backend `lib_version`, recorded as artifact provenance. |
+| `--kb-current-lib <v>` | `''` | Ignored: nothing records the backend `lib_version` any more. |
 | `--verbose` / `-v` | off | Verbose logging. |
 
 ### gemm-tune plan

@@ -15,7 +15,7 @@ no test, FINAL's included, could run. A toolbox that does not know its cards nev
 
 A large gain is read off the merge reports alone, against the bar each merge was judged by, so it follows the bar of
 whatever metric the gate judges. A merged foundation fix moves the head whatever its gain: it changes what every
-branch builds on. Nothing here scores the frontier, which logs a round every time it is read.
+branch builds on. Nothing here scores the frontier.
 
 After the integration head moved, :class:`IntegrationProfiler` profiles it, one profile at a time, in a task of its own:
 a PROFILE test of the head, then a digest of that test's trace, whose op shares the bottleneck is read from.

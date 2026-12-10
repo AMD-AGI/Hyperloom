@@ -120,6 +120,7 @@ _GIT_HEADER_LINE = re.compile(r"(?m)^diff --git (.+)$")
 _QUOTED_NAME = re.compile(r'"(?:[^"\\]|\\.)*"')
 _QUOTED_PIECE = re.compile(r"\\([0-3][0-7]{2}|.?)|[^\\]+")
 _C_ESCAPES = dict(zip('abtnvfr"\\', b'\a\b\t\n\v\f\r"\\'))
+_OLD_BLOB = re.compile(r"(?m)^index ([0-9a-f]{4,64})\.\.[0-9a-f]{4,64}(?: \d+)?\r?$")
 _HUNK_HEADER = re.compile(r"@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@")
 # Old- and new-side lines each hunk body line uses up, by its first character; ``git apply`` reads an empty line
 # as empty context.
@@ -277,14 +278,56 @@ def parse_patch_manifest(patch_text: str) -> list[PatchTarget]:
         ValueError: The patch is empty, a section's target path cannot be determined, or a quoted path does not
             decode.
     """
+    return [target for block in _sections(patch_text) for target in _section_targets(block)]
+
+
+def _sections(patch_text: str) -> list[str]:
+    """The per-file sections of a diff, whichever of the two header styles it uses."""
     if not patch_text.strip():
         raise ValueError("empty patch: nothing to apply")
-
     if _GIT_HEADER_LINE.search(patch_text):
         blocks = re.split(r"(?m)^(?=diff --git )", patch_text)
     else:
         blocks = _non_git_sections(patch_text)
-    return [target for block in blocks if block.strip() for target in _section_targets(block)]
+    return [block for block in blocks if block.strip()]
+
+
+def named_paths(patch_text: str) -> list[str]:
+    """Every header path a diff names, still prefixed and in diff order: the files applying it reads or writes.
+
+    Beyond the targets of :func:`parse_patch_manifest` that is the source a ``copy`` section reads, and the old-side
+    name of a section whose two sides are named differently (``x.orig`` against ``x``), which the tool applying the
+    diff may pick as the file to change.
+
+    Raises:
+        ValueError: As :func:`parse_patch_manifest`.
+    """
+    names: list[str] = []
+    for block in _sections(patch_text):
+        names += [target.path for target in _section_targets(block)]
+        names += [_moved_header_paths(block, "copy")[0], _header_path(block, _OLD_FILE)]
+    return [name for name in dict.fromkeys(names) if name and name != _DEV_NULL]
+
+
+def base_blobs(patch_text: str) -> dict[str, str]:
+    """The blob each file a diff rewrites was diffed against: its header path, still prefixed, to the old id on its
+    section's ``index`` line, as full or as abbreviated as written there.
+
+    A section that creates, removes, renames or copies a file has no entry, nor has one without an ``index`` line,
+    which is every section of a diff git did not write.
+
+    Raises:
+        ValueError: As :func:`parse_patch_manifest`.
+    """
+    blobs: dict[str, str] = {}
+    for block in re.split(r"(?m)^(?=diff --git )", patch_text):
+        named = _OLD_BLOB.search(block) if block.startswith("diff --git ") else None
+        if named is None or not named[1].strip("0"):
+            continue
+        targets = _section_targets(block)
+        if len(targets) == 1 and targets[0].op is PatchOp.WRITE and not targets[0].is_new:
+            blobs[targets[0].path] = named[1]
+    return blobs
 
 
 def repo_relative_manifest(patch_text: str) -> list[PatchTarget]:
@@ -296,6 +339,8 @@ __all__ = [
     "FileChange",
     "PatchOp",
     "PatchTarget",
+    "base_blobs",
+    "named_paths",
     "parse_patch_manifest",
     "parse_unified_diff",
     "repo_relative_manifest",
