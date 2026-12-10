@@ -13,9 +13,10 @@ from pathlib import Path
 
 import pytest
 
+from hyperloom.bringup import load_boot_observation
 from hyperloom.bringup.launch import BASE_LAUNCH_FILE, PATCHES_DIR
 from hyperloom.bringup.setup_ledger import command_digest
-from hyperloom.bringup.trees import TreeIdentity
+from hyperloom.bringup.trees import TreeIdentity, read_trees, trees_path
 from hyperloom.contracts.recipe import ComponentChange, ConfigDelta, PatchRef
 from hyperloom.inference_optimizer.cli.base_launch import SessionLaunch, resolve_server_base
 from hyperloom_multibranch.enablement.deliverable import BUILD, RUNTIME, ArtifactRequest, Deliverable, InstallRequest
@@ -120,6 +121,24 @@ def test_a_flag_and_a_variable_that_repair_the_boot_are_in_the_record(tmp_path: 
     assert launch.args == ("--attention-backend", "triton", "--disable-cuda-graph")
     assert launch.env == {"BASE_ENV": "1", "SGLANG_USE_AITER": "0"} and launch.unexpressed == ()
     assert "FAILURE CLASS: import_error" in made.bench.tasks[0]
+
+
+def test_a_failed_test_is_recorded_beside_the_trees_the_run_pinned_and_read_against_them(tmp_path: Path) -> None:
+    root = "/opt/venv/lib/python3.10/site-packages/sglang"
+    crash = (
+        "Traceback (most recent call last):\n"
+        f'  File "{root}/srt/model_loader.py", line 884, in load_model\n'
+        "    self._load()\n"
+        "RuntimeError: could not allocate 4096 bytes\n"
+    )
+    pinned = (TreeIdentity("tree", root),)
+    records = tmp_path / "bringup"
+
+    _ended(rig(tmp_path, [dies(crash), serves()], [FLAG], trees=pinned))
+
+    assert read_trees(records) == pinned
+    (filed,) = set(records.iterdir()) - {trees_path(records)}
+    assert load_boot_observation(filed).observation.terminal_frame.file_rel == "srt/model_loader.py"
 
 
 def test_a_rounds_task_asks_for_nothing_the_command_does_not_read(tmp_path: Path) -> None:

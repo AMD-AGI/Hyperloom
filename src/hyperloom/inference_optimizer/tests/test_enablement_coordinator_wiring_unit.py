@@ -230,6 +230,15 @@ def _enqueue_self(tmp_path, **state_kw):
     return coord
 
 
+def test_a_session_pins_its_source_trees_in_its_bringup_records_at_boot(tmp_path):
+    from hyperloom.bringup.trees import trees_path
+    from hyperloom.inference_optimizer.session.session_paths import bringup_dir
+
+    make_coordinator(tmp_path)
+
+    assert trees_path(bringup_dir(tmp_path)).is_file()
+
+
 def _observation_at(root: Path, name: str, stage: LadderStage, *, detail: str) -> str:
     """Write a boot observation artifact and return its path.
 

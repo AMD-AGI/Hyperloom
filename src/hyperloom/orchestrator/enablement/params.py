@@ -16,7 +16,6 @@ from hyperloom.common.model_paths import resolve_local_model_dir
 from hyperloom.orchestrator.lever import LEVER_ENABLEMENT
 
 from hyperloom.bringup import recorded_verdict, session_root
-from hyperloom.inference_optimizer.session.session_paths import bringup_dir
 from ..collaborator import CoordinatorCollaborator
 
 import logging as _logging
@@ -244,12 +243,10 @@ class EnablementParams(CoordinatorCollaborator):
         # Dispatch a specialist for ANY non-blank launch log, even one that
         # classifies as ``UNKNOWN``: ``kind`` is advisory (it labels the
         # mandate), not a gate.
-        root = session_root(self)
         verdict, loaded = recorded_verdict(
             state.enablement.launch_observation_path,
             wrapper_text=text,
-            session_dir=root,
-            records=bringup_dir(root) if root is not None else None,
+            session_dir=session_root(self),
         )
         signature = verdict.signature
         if loaded.degraded:

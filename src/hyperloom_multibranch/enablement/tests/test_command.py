@@ -6,6 +6,9 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
+import json
+import logging
 import os
 import signal
 from pathlib import Path
@@ -13,14 +16,16 @@ from types import SimpleNamespace
 
 import pytest
 
+from hyperloom.bringup.trees import trees_path
 from hyperloom.measure.pins import IMAGE_DIGEST_VAR, IMAGE_REF_VAR, ActiveImage, PinnedImage
 from hyperloom.measure.stack_identity import StackIdentity
 from hyperloom_multibranch import cli, cli_options
 from hyperloom_multibranch.enablement import bench as bench_module
 from hyperloom_multibranch.enablement import command
 from hyperloom_multibranch.enablement.driver import STALLED_ROUNDS
+from hyperloom_multibranch.enablement.handover import VERDICT_FILE, handover_dir
 from hyperloom_multibranch.enablement.settings import EnablementSettings
-from hyperloom_multibranch.enablement.tests.rig import dies, rig, serves
+from hyperloom_multibranch.enablement.tests.rig import FakeBench, dies, rig, serves, workload
 from hyperloom_multibranch.enablement.verdict import StopReason
 from hyperloom_multibranch.scheduling.budget import MB_DEFAULT_MAX_HOURS
 from hyperloom_multibranch.scheduling.peers import PeersUnavailable
@@ -233,3 +238,35 @@ async def test_after_an_install_the_image_is_pinned_again_as_the_stack_and_measu
         command, "stack_identity", lambda framework: StackIdentity("vllm", "0.11.1", {"vllm.version": "0.11.1"})
     )
     assert stages.stack_changed() == "vllm.version"
+
+
+async def test_a_run_leaves_its_verdict_its_log_and_one_working_directory_holding_its_records(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = tmp_path / "out"
+    out.mkdir()
+    made = rig(tmp_path / "bench", [serves()])
+    closed: list[bool] = []
+
+    async def on(stage: object, agent: object, restage: object) -> FakeBench:
+        return made.bench
+
+    async def close() -> None:
+        closed.append(True)
+
+    made.bench.close = close  # type: ignore[attr-defined]
+    monkeypatch.setattr(bench_module.LocalBench, "on", on)
+    monkeypatch.setattr(bench_module, "stage_on", lambda host, setup, base=None: SimpleNamespace(setup=setup))
+    monkeypatch.setattr(command, "require_specialist_reach", lambda branches: None)
+    monkeypatch.setattr(command, "resolve_trees", lambda: ())
+    monkeypatch.setattr(logging.getLogger(), "handlers", [])
+    image = PinnedImage(ActiveImage("registry.test/vllm:rocm7.2", "sha256:" + "a" * 64), None)
+    settings = dataclasses.replace(_settings(), workload=workload())
+    ready = command.Prepared(settings, out, host=None, pinned=image, command=None)  # type: ignore[arg-type]
+
+    code = await command._run(ready, None)
+
+    verdict = json.loads((handover_dir(out) / VERDICT_FILE).read_text(encoding="utf-8"))
+    assert (code, verdict["enabled"], closed) == (0, True, [True])
+    assert sorted(path.name for path in out.iterdir()) == sorted([command.LOG_FILE, "handover", "work"])
+    assert [path.relative_to(out).parts[0] for path in out.rglob(trees_path(Path()).name)] == ["work"]
