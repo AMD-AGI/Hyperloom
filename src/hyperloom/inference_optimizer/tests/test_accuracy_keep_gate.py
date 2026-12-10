@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 from hyperloom.orchestrator.state.shared_state import SharedState
-from hyperloom.orchestrator.actions.executors._accuracy_gate import (
+from hyperloom.rounds.accuracy_gate import (
     BASELINE_ACCURACY_STOP_REASON,
     accuracy_keep_block,
     request_baseline_accuracy_stop,

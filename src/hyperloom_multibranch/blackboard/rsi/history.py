@@ -37,6 +37,7 @@ from hyperloom_common.kb_store import MODEL_TYPE_LABEL
 from hyperloom_multibranch.contracts.blackboard import NotRecorded
 from hyperloom_multibranch.contracts.blackboard.records import BlackboardSnapshot
 from hyperloom_multibranch.contracts.blackboard.vocab import CommitOrigin, LineageKind
+from hyperloom_multibranch.blackboard.learning_search import fit_lines
 from hyperloom_multibranch.blackboard.rsi.archive import SearchTree, TreeBranch, tree_from_snapshot
 from hyperloom_multibranch.blackboard.rsi.similarity import TaskConditions, workload_kind
 
@@ -130,13 +131,7 @@ class StallOdds:
     def render(self, max_chars: int = MAX_CHARS) -> str:
         """The odds as prompt text of at most ``max_chars``; a line that does not fit is left out, never cut."""
 
-        kept: list[str] = []
-        used = 0
-        for line in _lines(self):
-            if used + len(line) + 1 <= max_chars:
-                kept.append(line)
-                used += len(line) + 1
-        return "\n".join(kept)
+        return "\n".join(fit_lines(_lines(self), max_chars))
 
 
 def judged_tests(branch: TreeBranch) -> list[float]:
@@ -153,9 +148,7 @@ def _committing(branch: TreeBranch, judged: Sequence[float]) -> set[int]:
     judged before each."""
 
     found = set()
-    for commit in branch.commits:
-        if commit.origin is not CommitOrigin.COMMIT or commit.merge_failed:
-            continue
+    for commit in branch.own_commits:
         before = [index for index, when in enumerate(judged) if when <= commit.t_s]
         if before:
             found.add(before[-1])
@@ -189,7 +182,9 @@ def new_branch_observations(branch: TreeBranch) -> Iterator[tuple[int, bool]]:
             return
 
 
-def _first_commit_minutes(branch: TreeBranch) -> float | None:
+def first_commit_minutes(branch: TreeBranch) -> float | None:
+    """The minutes from ``branch``'s opening to the first commit it made itself; ``None`` before one."""
+
     own = [commit.t_s for commit in branch.commits if commit.origin is CommitOrigin.COMMIT]
     return (min(own) - branch.opened_s) / _SECONDS_PER_MINUTE if own else None
 
@@ -227,7 +222,7 @@ class _Tally:
                     self.new_branch = _added(self.new_branch, position, seen)
                 else:
                     self.opening_branch = _added(self.opening_branch, position, seen)
-            minutes = _first_commit_minutes(branch)
+            minutes = first_commit_minutes(branch)
             if mid_session and minutes is not None and branch.origin is not LineageKind.ROOT:
                 self.first_commits.append((minutes, weight))
 
@@ -383,6 +378,7 @@ __all__ = [
     "PRIOR_TESTS",
     "Odds",
     "StallOdds",
+    "first_commit_minutes",
     "hazard_observations",
     "judged_tests",
     "new_branch_observations",

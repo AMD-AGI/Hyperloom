@@ -12,11 +12,11 @@ from types import SimpleNamespace
 import pytest
 
 from hyperloom.common.kfd_topology import GpuVram, KfdUnreadable
-from hyperloom.orchestrator.actions.executors.serving import _server_lifecycle as sl
-from hyperloom.orchestrator.actions.executors.gpu._gpu_pin import (
-    _resolve_handoff_gpu_ids,
-    _resolve_handoff_gpu_ids_space,
-    _resolve_handoff_physical_gpus,
+from hyperloom.rounds.serving import server_lifecycle as sl
+from hyperloom.rounds.gpu.gpu_pin import (
+    resolve_handoff_gpu_ids,
+    resolve_handoff_gpu_ids_space,
+    resolve_handoff_physical_gpus,
     resolve_gpu_pin,
 )
 
@@ -130,7 +130,7 @@ def test_unresolved_cards_still_reap_but_verify_nothing(host, tmp_path):
 def test_physical_cards_follow_the_handoff_coordinates(environ, tp, cards):
     """The cards checked are the ones GEAK's servers land on, whichever coordinate system ``gpu_ids`` is in."""
     pin = resolve_gpu_pin(recipe_envs={}, environ=environ)
-    gpu_ids = _resolve_handoff_gpu_ids(gpu_pin=pin, tp=tp)
-    space = _resolve_handoff_gpu_ids_space(gpu_pin=pin)
+    gpu_ids = resolve_handoff_gpu_ids(gpu_pin=pin, tp=tp)
+    space = resolve_handoff_gpu_ids_space(gpu_pin=pin)
 
-    assert _resolve_handoff_physical_gpus(gpu_ids=gpu_ids, gpu_ids_space=space, gpu_pin=pin) == cards
+    assert resolve_handoff_physical_gpus(gpu_ids=gpu_ids, gpu_ids_space=space, gpu_pin=pin) == cards

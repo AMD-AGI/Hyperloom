@@ -189,6 +189,7 @@ _LITERALS: dict[str, str | list[str] | dict[str, str]] = {
         "ROCm/aiter",
         "pytorch/pytorch",
         "ggml-org/llama.cpp",
+        "ROCm/ATOM",
     ],
     "UPSTREAM_PR_REPO_OF": {
         "sglang": "sgl-project/sglang",
@@ -196,6 +197,7 @@ _LITERALS: dict[str, str | list[str] | dict[str, str]] = {
         "aiter": "ROCm/aiter",
         "pytorch": "pytorch/pytorch",
         "llamacpp": "ggml-org/llama.cpp",
+        "atom": "ROCm/ATOM",
     },
 }
 

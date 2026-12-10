@@ -14,9 +14,10 @@ A candidate that turns speculative decoding on over a base that runs none is ref
 the acceptance length InferenceX records for its own draft (:func:`inference_suite.candidate_golden`): a real draft is
 told the value to force, a forced value that differs from it is told the recorded one, and a draft InferenceX records
 nothing for is refused, since its gain cannot be graded on this benchmark until the model's acceptance is measured.
-A context-copying draft is refused by :mod:`.._spec_decode_context_copy`, a base that simulates acceptance pins its draft
-(:mod:`.._spec_decode_pin`), and a base that verifies a real draft is the operator's choice. AgentX sessions benchmark
-real traces, and a session that sends a prompt dataset sends real prompts; both are out of scope.
+A context-copying draft is refused by :mod:`hyperloom.rounds.spec_decode_context_copy`, a base that simulates
+acceptance pins its draft (:mod:`hyperloom.rounds.spec_decode_pin`), and a base that verifies a real draft is the
+operator's choice. AgentX sessions benchmark real traces, and a session that sends a prompt dataset sends real prompts;
+both are out of scope.
 """
 
 from __future__ import annotations
@@ -29,15 +30,16 @@ from typing import Any
 from inference_suite import GoldenLookupError, SourceGolden, candidate_golden
 from inference_suite.argv import tokenize_server_args_preserving_json
 
-from ....state.base_launch import frozen_base
-from ..framework_change._spec_decode_context_copy import CONTEXT_COPY_REFUSAL, context_copy_method, context_copy_refusal
-from ..framework_change._spec_decode_pin import (
+from hyperloom.rounds.spec_decode_context_copy import CONTEXT_COPY_REFUSAL, context_copy_method, context_copy_refusal
+from hyperloom.rounds.spec_decode_pin import (
     canonical_value,
     configures_a_draft,
     simulates_acceptance,
     speculative_identity,
 )
-from .._suite.rounds import staged_tool_cache
+from hyperloom.rounds.suite.rounds import staged_tool_cache
+
+from ....state.base_launch import frozen_base
 
 __all__ = [
     "GOLDEN_ACCEPTANCE_REFUSAL",

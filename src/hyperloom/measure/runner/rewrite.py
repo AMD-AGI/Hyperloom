@@ -17,7 +17,7 @@ from hyperloom.common.outside_facts import ROCR_VISIBLE_DEVICES_ENV
 from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 from hyperloom.measure.attachments import substitute
 from hyperloom.measure.farm import Farm, place_farm
-from hyperloom.orchestrator.actions.executors import QUALITY_REF_WRITE_ENV
+from hyperloom.rounds.workload.workload_envs import QUALITY_REF_WRITE_ENV
 
 __all__ = ["Placement", "rewrite_config"]
 

@@ -95,7 +95,7 @@ facts:
     names:
       env: ROCR_VISIBLE_DEVICES
     examples:
-      - "hyperloom.orchestrator.actions.executors.gpu._gpu_pin: a benchmark point's cards are pinned through it"
+      - "hyperloom.rounds.gpu.gpu_pin: a benchmark point's cards are pinned through it"
       - "hyperloom.measure.runner.run: the runner reads the ordinals its sandbox's mask lists"
 
   kfd_process_listing:
@@ -716,7 +716,7 @@ facts:
 
   upstream_pr_repos:
     kind: names
-    project: SGLang, vLLM, aiter, PyTorch, llama.cpp
+    project: SGLang, vLLM, aiter, PyTorch, llama.cpp, ATOM
     reason: >-
       The GitHub repositories whose pull requests a specialist may search for a change that looks relevant to the
       measurement in hand (the upstream_pr_search analysis tool). The search runs in the toolbox host process and, when
@@ -728,6 +728,7 @@ facts:
       aiter: ROCm/aiter
       pytorch: pytorch/pytorch
       llamacpp: ggml-org/llama.cpp
+      atom: ROCm/ATOM
     examples:
       - "hyperloom_multibranch.toolbox.tools.upstream_pr: a search names a repository by its GitHub URL, and is refused unless the owner/name of that URL is one of these"
 

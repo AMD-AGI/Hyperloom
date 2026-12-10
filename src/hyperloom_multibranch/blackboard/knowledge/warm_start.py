@@ -418,9 +418,6 @@ class WarmLead:
         unchecked = f"; not checked against acceptance: {self.unchecked}" if self.unchecked else ""
         return f"{self.summary()}{replay}{unchecked}"
 
-    def render(self) -> str:
-        return f"- {self.describe()}"
-
 
 def identity_labels(profile: SessionProfile) -> dict[str, str]:
     """The session's seven serving dimensions, as the KB labels them; ``ValueError`` as :func:`labels_of` raises it."""

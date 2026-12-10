@@ -10,7 +10,7 @@ import pytest
 
 from hyperloom.orchestrator.actions.executors.baseline import BaselineExecutor
 from hyperloom.orchestrator.actions.executors.profile import ProfileExecutor
-from hyperloom.orchestrator.actions.executors.workload._agentx_switch import apply_agentx_switch
+from hyperloom.rounds.workload.agentx_switch import apply_agentx_switch
 
 
 def _clear(monkeypatch):
@@ -89,6 +89,6 @@ async def test_a_round_of_a_point_that_names_no_timeout_runs_under_the_executors
         ctx=SimpleNamespace(extra={}),
     )
 
-    await executor._run_single_benchmark(attempt, config_path=config, output_dir=tmp_path / "round")
+    await executor._run_single_benchmark(attempt, output_dir=tmp_path / "round")
 
     assert seen["timeout_seconds"] == attempt.timeout_sec

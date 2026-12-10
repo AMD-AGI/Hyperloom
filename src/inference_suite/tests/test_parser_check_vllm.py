@@ -10,19 +10,25 @@ from __future__ import annotations
 import os
 import sys
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
+from inference_suite.contracts.launch import LaunchArg, LayerSource
 from inference_suite.framework_probe import FrameworkProbeError, run_probe
 from inference_suite.frameworks import Framework
-from inference_suite.parser_check import ParserAnswer, ParseStatus, parser_probe, read_answer
+from inference_suite.parser_check import ParserAnswer, ParseStatus, RefusedFlag, check, parser_probe, read_answer
+from inference_suite.tests.test_compose import _VLLM_BASE, _launch
 
 _FLEXIBLE_PARSER = """
 import argparse
 
 class FlexibleArgumentParser(argparse.ArgumentParser):
-    pass
+    def parse_args(self, args=None, namespace=None):
+        # As vLLM reads them: ``--a_b`` is ``--a-b``, and ``--group.field`` sets a field of ``--group``.
+        named = [arg.replace("_", "-").partition(".")[0] if arg.startswith("--") else arg for arg in args]
+        return super().parse_args(named, namespace)
 """
 
 
@@ -90,3 +96,20 @@ def test_an_install_with_no_serve_parser_is_a_probe_error(vllm):
 
     with pytest.raises(FrameworkProbeError, match="vllm.entrypoints.openai"):
         _judge(("--model", "m"), env)
+
+
+@pytest.mark.parametrize(
+    ("flag", "stands_for"),
+    [("--max_model_len", None), ("--max_model_l", "--max-model-len"), ("--spec-conf.method", "--spec-config")],
+)
+def test_a_flag_taken_by_a_prefix_is_refused_and_one_vllm_rewrites_whole_is_not(vllm, flag, stands_for):
+    env = vllm(common=_cli_args("--max-model-len", "--spec-config"))
+    args = (LaunchArg("--model", ("m",), LayerSource.GUARD), LaunchArg(flag, ("8192",), LayerSource.USER))
+
+    refusal = check(replace(_launch(_VLLM_BASE), args=args), sys.executable, env, cwd=Path("/"))
+
+    if stands_for is None:
+        assert refusal is None
+    else:
+        assert refusal.flags == (RefusedFlag(flag, LayerSource.USER),)
+        assert f"{flag} abbreviates {stands_for}" in refusal.detail

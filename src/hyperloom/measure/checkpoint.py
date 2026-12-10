@@ -4,7 +4,7 @@
 """The AgentX checkpoint a test's measured round is held to, as the sheet carries it, and the ruling it leaves.
 
 The caller decides whether a test is judged and in which mode; the sandbox only follows the sheet. The local backend
-judges with the single-lineage :class:`~hyperloom.orchestrator.actions.executors.AgentxCheckpoint`, so both flows
+judges with the single-lineage :class:`~hyperloom.rounds.workload.agentx_checkpoint.AgentxCheckpoint`, so both flows
 compute the same median against the same allowed drop and write the same ``agentx_checkpoint.json`` into the round's
 slot.
 """
@@ -22,7 +22,7 @@ from hyperloom.contracts.measurement import AgentxCheckpointRuling, MeasurementE
 from hyperloom.measure.docs import DocumentError, Reader
 
 if TYPE_CHECKING:
-    from hyperloom.orchestrator.actions.executors import AgentxCheckpoint
+    from hyperloom.rounds.workload.agentx_checkpoint import AgentxCheckpoint
 
 __all__ = ["CheckpointPlan", "read_ruling"]
 
@@ -46,7 +46,7 @@ class CheckpointPlan:
 
     def on(self, measured: bool) -> AgentxCheckpoint | None:
         """The checkpoint a round runs under: a test's measured round is judged, its warmup and evaluation are not."""
-        from hyperloom.orchestrator.actions.executors import AgentxCheckpoint  # not at the top: see read_ruling
+        from hyperloom.rounds.workload.agentx_checkpoint import AgentxCheckpoint  # not at the top: see read_ruling
 
         return AgentxCheckpoint(self.reference_p50, enforce=self.mode is EarlyStopMode.ENFORCE) if measured else None
 
@@ -72,7 +72,7 @@ def read_ruling(output_dir: Path) -> AgentxCheckpointRuling | None:
         ValueError: The test left more than one ruling, or one that is not a ruling.
     """
     # Here, not at the top: the sheet's readers, which the scheduler imports, must not load the single-lineage flow.
-    from hyperloom.orchestrator.actions.executors import CHECKPOINT_ARTIFACT_NAME
+    from hyperloom.rounds.workload.agentx_checkpoint import CHECKPOINT_ARTIFACT_NAME
 
     found = sorted(Path(output_dir).glob(f"*/{CHECKPOINT_ARTIFACT_NAME}"))
     if not found:

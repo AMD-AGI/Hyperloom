@@ -205,7 +205,7 @@ TUNED_LIBTYPE_COLUMN = _PACK.names("aiter_tuned_row_columns", "libtype_column")[
 #: The GitHub repository (``owner/name``) whose pull requests upstream_pr_search may search, by the project's key in the
 #: pack, which is the component's name for a component built from its checkout.
 UPSTREAM_PR_REPO_OF: Mapping[str, str] = MappingProxyType(
-    _PACK.names("upstream_pr_repos", "sglang", "vllm", "aiter", "pytorch", "llamacpp")
+    _PACK.names("upstream_pr_repos", "sglang", "vllm", "aiter", "pytorch", "llamacpp", "atom")
 )
 UPSTREAM_PR_REPOS = tuple(UPSTREAM_PR_REPO_OF.values())
 
