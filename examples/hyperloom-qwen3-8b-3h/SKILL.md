@@ -72,7 +72,7 @@ docker exec -w "$REPO_ROOT" "${HYPERLOOM_CONTAINER_NAME:-hyperloom-local}" bash 
 
 Setup inside the container writes the image's framework to `FRAMEWORK` in `.env`.
 Run every remaining command for this demo inside the same container with
-`docker exec -w "$REPO_ROOT" ...`; `hyperloom-run` § Launch says how to launch through
+`docker exec -e CLAW_SESSION_ID -w "$REPO_ROOT" ...`; `hyperloom-run` § Launch says how to launch through
 `docker exec`.
 
 When the demo is finished, ask the user whether to stop the container. If they say yes, run:

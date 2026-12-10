@@ -80,7 +80,7 @@ docker exec -w "$REPO_ROOT" "${HYPERLOOM_CONTAINER_NAME:-hyperloom-local}" bash 
 
 Setup inside the container writes the image's framework to `FRAMEWORK` in `.env`.
 Run every remaining command for this demo inside the same container with
-`docker exec -w "$REPO_ROOT" ...`; `hyperloom-run` § Launch says how to launch through
+`docker exec -e CLAW_SESSION_ID -w "$REPO_ROOT" ...`; `hyperloom-run` § Launch says how to launch through
 `docker exec`.
 
 When the demo is finished, ask the user whether to stop the container. If they say yes, run:
@@ -352,10 +352,13 @@ Run [Run It](#run-it) in the ATOM execution shell, with the Python selected abov
 `hyperloom-run` § Launch takes `$PYTHON` as it is, and the preset's `--framework`
 reads the `atom` that shell exports. Start the script of every launch, a resume or
 `final-only` included, with the ATOM execution shell, the Python selection and these
-lines, then the launch block:
+lines, which stop it when that Python has no ATOM or the shell is not ATOM's, then the
+launch block:
 
 ```bash
-: "${PYTHON:?select the ATOM Python in this shell}"
+# < /dev/null: in a `bash -s` script, standard input is the rest of the script.
+"$PYTHON" -c 'import importlib.util, sys; sys.exit(importlib.util.find_spec("atom") is None)' < /dev/null \
+  || { echo "PYTHON=$PYTHON has no ATOM: select the ATOM Python in this shell" >&2; exit 1; }
 [ "$FRAMEWORK" = atom ] || { echo "FRAMEWORK is '$FRAMEWORK', not atom: run the ATOM execution shell first" >&2; exit 1; }
 ```
 

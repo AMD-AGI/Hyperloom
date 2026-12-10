@@ -349,6 +349,25 @@ def test_demo_preset_refuses_a_workspace_without_a_framework(tmp_path: Path, doc
     assert not (tmp_path / "launch.json").exists()
 
 
+@pytest.mark.parametrize(
+    ("atom_importable", "framework", "refusal"),
+    [(False, "atom", "has no ATOM"), (True, "sglang", "not atom"), (True, "atom", None)],
+    ids=["python-without-atom", "not-the-atom-shell", "atom"],
+)
+def test_atom_launch_guard_stops_outside_the_atom_python_and_shell(
+    tmp_path: Path, atom_importable: bool, framework: str, refusal: str | None
+) -> None:
+    site = tmp_path / "site"
+    (site / "atom").mkdir(parents=True)
+    (site / "atom" / "__init__.py").touch()
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "PYTHON": sys.executable, "FRAMEWORK": framework}
+    env |= {"PYTHONNOUSERSITE": "1", "PYTHONPATH": str(site) if atom_importable else ""}
+    guard = "\n".join(_atom_section_blocks("ATOM launch")[0])
+    done = subprocess.run(["bash", "-c", "set -e\n" + guard], cwd=tmp_path, env=env, capture_output=True, text=True)
+    assert done.returncode == (0 if refusal is None else 1), done.stderr
+    assert refusal is None or refusal in done.stderr
+
+
 def test_launch_requires_a_model_path(tmp_path: Path) -> None:
     fragment = "launch_probe() { : > launch-reached; }\n" + _launch_with("RUN_FLAGS=()")
     with pytest.raises(subprocess.CalledProcessError) as exc:
