@@ -757,9 +757,10 @@ later one is kept), and `hyperloom.measure.hosted.HostedMeasurementBackend.start
 no longer checks that `HostedConfig.archive`, a required field, is not `None`.
 Give each template its own name, and an archive.
 
-### Required: removed `kernelforge` options
+### Required: removed command-line options
 
-These options are rejected with `No such option`:
+These options are rejected, the `kernelforge` ones with `No such option` and the others with
+`unrecognized arguments`:
 
 * `kernelforge forge-loop --agent-precheck` and `--no-agent-precheck`: drop them. The sessions that read them run
   the provider preflight, as they did by default, and no option skips it.
@@ -781,6 +782,8 @@ These options are rejected with `No such option`:
   [files and fields nothing read are no longer written](#required-files-and-fields-nothing-read-are-no-longer-written)).
   The aiter a run tuned against is recorded as `aiter_commit` in its `aiter_preflight.json`: `AITER_COMMIT`, else
   the installed aiter version.
+* `hyperloom-kb-serve --seed-jsonl`: drop it, and write Experiences to the running service, for example with
+  `hyperloom-kb-collect`. The service imports nothing before it starts serving.
 
 ### Recommended: a `p50_interactivity` session also guards decode speed
 
