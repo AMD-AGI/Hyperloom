@@ -1246,7 +1246,9 @@ def test_a_run_takes_what_the_shell_leaves_unset_from_the_checkouts_dotenv_and_t
     }
     captured = capsys.readouterr()
     assert captured.out == "", "stdout carries the session directory alone"
-    assert f"loaded 4 missing var(s) from {operator_env / '.env'}" in captured.err
+    names = "ANTHROPIC_API_KEY, GITHUB_TOKEN, KB_STORE_TOKEN, KB_STORE_URL"
+    assert f"loaded 4 missing var(s) from {operator_env / '.env'} (env wins): {names}\n" in captured.err
+    assert not any(value in captured.err for value in ("dotenv-key", "kb-token", "gh-token")), "names, never values"
 
 
 @pytest.mark.parametrize(

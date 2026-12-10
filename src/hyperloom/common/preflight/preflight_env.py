@@ -132,18 +132,18 @@ _DOTENV_RETIRED_CREDENTIAL_KEYS: tuple[str, ...] = (
 _DOTENV_CREDENTIALS_MARKER = "HYPERLOOM_DOTENV_CREDENTIALS"
 
 
-def _load_missing_env_vars(file_vars: dict[str, str]) -> int:
-    """Fill gaps without importing host Python choices into an explicit Docker run."""
+def _load_missing_env_vars(file_vars: dict[str, str]) -> list[str]:
+    """Fill gaps without importing host Python choices into an explicit Docker run; return the names set."""
     mode = (os.environ.get("HYPERLOOM_RUN_MODE") or file_vars.get("HYPERLOOM_RUN_MODE", "")).strip().lower()
-    loaded = 0
+    loaded = []
     if mode and not os.environ.get("HYPERLOOM_RUN_MODE"):
         os.environ["HYPERLOOM_RUN_MODE"] = mode
-        loaded += 1
+        loaded.append("HYPERLOOM_RUN_MODE")
     for key, value in file_vars.items():
         if key in os.environ or (mode == "docker" and key in _HOST_PYTHON_ENV_KEYS):
             continue
         os.environ[key] = value
-        loaded += 1
+        loaded.append(key)
     return loaded
 
 
@@ -193,9 +193,11 @@ def load_dotenv() -> dict[str, Any]:
     safe_vars = _allowed_dotenv_vars(env_file, parsed)
     if os.environ.get("USER_DATA_PATH", "").strip():
         safe_vars = {key: value for key, value in safe_vars.items() if key not in _WORKSPACE_DERIVED_ENV_KEYS}
-    loaded = _load_missing_env_vars(safe_vars)
-    if loaded:
-        print(f"Preflight: loaded {loaded} missing var(s) from {env_file} (env wins)")
+    names = _load_missing_env_vars(safe_vars)
+    loaded = len(names)
+    if names:
+        # The names, never their values, sorted as install.sh's line sorts them (LC_ALL=C), so both loaders agree.
+        print(f"Preflight: loaded {loaded} missing var(s) from {env_file} (env wins): {', '.join(sorted(names))}")
     detail: dict[str, Any] = {"vars_loaded": loaded, "source": str(env_file)}
     moved = None if elsewhere is None else _load_moved_dotenv_credentials(env_file, elsewhere)
     if moved is not None:
@@ -246,7 +248,7 @@ def _load_moved_dotenv_credentials(env_file: Path, elsewhere: str) -> dict[str, 
     ``preflight_load_dotenv`` does the same in shell (``runtime_env_load_kernel_agent_credentials``).
     """
     env_path, credentials = _kernel_agent_env_credentials()
-    loaded = _load_missing_env_vars(credentials)
+    loaded = len(_load_missing_env_vars(credentials))
     if loaded:
         print(
             f"Preflight: loaded {loaded} missing credential(s) from {env_path} (env wins): {env_file} keeps none, "
@@ -685,7 +687,7 @@ def _load_kernel_agent_env() -> dict[str, Any]:
             f"variables. The env file is malformed or stale. Re-run "
             f"src/hyperloom/inference_optimizer/assets/install.sh to regenerate it."
         )
-    loaded = _load_missing_env_vars(file_vars)
+    loaded = len(_load_missing_env_vars(file_vars))
     print(f"Preflight: loaded {loaded} kernel-agent var(s) from {env_path} (env wins)")
     return {
         "status": "applied" if loaded else "already_present",
