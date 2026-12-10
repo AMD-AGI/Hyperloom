@@ -68,10 +68,10 @@ def run_in_shell(command: str, env: dict[str, str]) -> tuple[int, str]:
 
 @dataclass
 class SetupRunner:
-    """Runs the rounds' setup commands and keeps their ledger in ``directory``."""
+    """Runs the rounds' setup commands with ``run`` and keeps their ledger in ``directory``."""
 
     directory: Path
-    run: RunCommand = run_in_shell
+    run: RunCommand
     executed: int = 0
 
     def run_round(self, round_number: int, commands: Sequence[str]) -> SetupRun:
