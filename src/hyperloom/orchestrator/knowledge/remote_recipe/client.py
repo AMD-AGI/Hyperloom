@@ -28,7 +28,7 @@ from .models import (
     validate_relative_path,
 )
 from .sanitize import sanitize_shared_knowledge
-from .values import has_replay_material
+from .document import has_replay_material
 
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 log = logging.getLogger(__name__)

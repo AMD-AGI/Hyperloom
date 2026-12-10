@@ -60,7 +60,7 @@ from hyperloom.orchestrator.knowledge.remote_recipe.models import (
     RemoteWriteResult,
 )
 from hyperloom.orchestrator.knowledge.remote_recipe.sanitize import sanitize_shared_knowledge
-from hyperloom.orchestrator.knowledge.remote_recipe.values import (
+from hyperloom.orchestrator.knowledge.remote_recipe.document import (
     CURRENT_KNOWLEDGE_SCHEMA_VERSION,
     RECORD_KIND_HYPERLOOM_RECIPE,
 )

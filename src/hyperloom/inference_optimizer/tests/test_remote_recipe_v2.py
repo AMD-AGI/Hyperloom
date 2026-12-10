@@ -27,6 +27,8 @@ from hyperloom.orchestrator.knowledge.remote_recipe import (
     build_remote_knowledge,
     has_new_keep,
     knowledge_to_warm_recipe,
+    recipe_scope_from_state,
+    selection_profile_from_state,
     write_final_remote_recipe,
 )
 from hyperloom.orchestrator.knowledge.remote_recipe.client import (
@@ -48,10 +50,8 @@ from hyperloom.orchestrator.knowledge.remote_recipe.sanitize import (
     sanitize_publish_server_args,
     sanitize_shared_knowledge,
 )
-from hyperloom.orchestrator.knowledge.remote_recipe.values import (
-    build_publishable_recipe_config,
-    has_replay_material,
-)
+from hyperloom.orchestrator.knowledge.remote_recipe.document import has_replay_material
+from hyperloom.orchestrator.knowledge.remote_recipe.values import build_publishable_recipe_config
 from hyperloom.orchestrator.knowledge.recipe_journal import RecipeJournalCollaborator
 from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, publish_card
 from hyperloom.orchestrator.knowledge.remote_publish import remote_result_type
@@ -86,7 +86,7 @@ def _build(state, files_dir, *, sections=None):
         state,
         files_dir,
         sections=sections,
-        profile=KBSelectionProfile.from_state(state, scope=RecipeScope.from_state(state)),
+        profile=selection_profile_from_state(state, scope=recipe_scope_from_state(state)),
         session_id=str(getattr(state, "recipe_kb_session_id", "") or getattr(state, "session_id", "")),
     )
 
@@ -1905,7 +1905,7 @@ def test_agentx_selection_rejects_incomplete_baseline_axes(tmp_path: Path) -> No
     )
 
     with pytest.raises(RemoteRecipeValidationError, match="baseline_axes_missing"):
-        KBSelectionProfile.from_state(state, scope=RecipeScope.from_state(state))
+        selection_profile_from_state(state, scope=recipe_scope_from_state(state))
 
     store = _FakeStore(metric="interactivity_gain_pct")
     result = write_final_remote_recipe(
@@ -2520,7 +2520,7 @@ def test_nonfinite_selection_metrics_are_rejected(tmp_path: Path) -> None:
     state.current_best["tput"] = float("nan")
     state.cumulative_gain_validated = float("inf")
     with pytest.raises(RemoteRecipeValidationError, match="optimized_throughput"):
-        KBSelectionProfile.from_state(state, scope=RecipeScope.from_state(state))
+        selection_profile_from_state(state, scope=recipe_scope_from_state(state))
 
 
 def _current_knowledge(*, timeline: list[str] | None = None) -> dict:

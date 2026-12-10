@@ -36,7 +36,7 @@ from hyperloom.contracts.recipe import ComponentPatches, ConfigDelta, PatchRef, 
 from hyperloom.measure.compile import BlobStore
 from hyperloom.orchestrator.knowledge.remote_recipe.client import KBStoreError
 from hyperloom.orchestrator.knowledge.remote_recipe.models import RecipeScope
-from hyperloom.orchestrator.knowledge.remote_recipe.values import (
+from hyperloom.orchestrator.knowledge.remote_recipe.document import (
     CURRENT_KNOWLEDGE_SCHEMA_VERSION,
     RECORD_KIND_HYPERLOOM_RECIPE,
 )

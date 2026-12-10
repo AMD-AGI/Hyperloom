@@ -67,7 +67,7 @@ from hyperloom.orchestrator.knowledge.remote_recipe.models import (
     RecipeScope,
     RemoteRecipeValidationError,
 )
-from hyperloom.orchestrator.knowledge.remote_recipe.values import knowledge_to_warm_recipe
+from hyperloom.orchestrator.knowledge.remote_recipe.document import knowledge_to_warm_recipe
 from hyperloom_common.kb_store import FRAMEWORK_VERSION_LABEL, labels_of
 from hyperloom_multibranch.contracts.blackboard.peers import IntentLayer
 from hyperloom_multibranch.contracts.blackboard.records import REPLAY_TOOL, SessionProfile, WarmReplay

@@ -30,7 +30,7 @@ from hyperloom.measure.compile import LocalBlobStore
 from hyperloom.measure.pins import ImageSource
 from hyperloom.orchestrator.knowledge.remote_recipe import KBStoreError
 from hyperloom.orchestrator.knowledge.remote_recipe.client import RemoteRecipeClient
-from hyperloom.orchestrator.knowledge.remote_recipe.values import knowledge_to_warm_recipe
+from hyperloom.orchestrator.knowledge.remote_recipe.document import knowledge_to_warm_recipe
 from hyperloom.orchestrator.tests._fixtures import MI355X_CARD, publish_card
 from hyperloom_common.kb_store_local import LocalKBStore
 from hyperloom_multibranch.contracts.blackboard.records import BlackboardSnapshot
