@@ -37,7 +37,6 @@ from inference_suite.argv import (
     flag_groups,
     negation_names,
     normalize_argv,
-    pin_key,
     unset_pin_setter,
 )
 from inference_suite.contracts import BaseLaunch, SourceKind
@@ -60,8 +59,8 @@ class PinError(ValueError):
 def pin_names(text: str) -> tuple[str, ...]:
     """``--pin-server-args``: comma-separated flag names (``max-model-len,max-num-seqs``), as canonical names.
 
-    A canonical name loses a one-letter flag's case, which the servers read (llama-server's ``-c`` is the context size,
-    ``-C`` a CPU mask), so a one-letter flag is pinned by its long name.
+    A name stands for the long flag ``--<name>``, so a one-letter flag is pinned by its long name. The case stays, as
+    the servers read it, so a name is spelled as the server spells the flag: ``Enforce-Eager`` names no vLLM flag.
     """
     names: list[str] = []
     for item in (part.strip() for part in text.split(",")):
@@ -69,7 +68,9 @@ def pin_names(text: str) -> tuple[str, ...]:
         if len(name) == 1:
             raise argparse.ArgumentTypeError(f"pin a one-letter flag by its long name, got {item!r}")
         if not _PIN_NAME.fullmatch(name):
-            raise argparse.ArgumentTypeError(f"name a server flag without its value, got {item!r}")
+            raise argparse.ArgumentTypeError(
+                f"name a server flag as the server spells it, in lowercase and without its value, got {item!r}"
+            )
         if name in names:
             raise argparse.ArgumentTypeError(f"{item!r} is pinned twice")
         names.append(name)
@@ -261,9 +262,9 @@ def _pinned_flag(name: str, framework: Framework) -> str:
 
 
 def _option_names(flag: str, framework: Framework) -> frozenset[str]:
-    """The names, read by the pin rule, of every spelling of the server option ``flag`` spells."""
-    key = pin_key(flag)
-    spellings = (frozenset(map(pin_key, spelled)) for spelled in framework_facts(framework).options())
+    """The canonical names of every spelling of the server option ``flag`` spells."""
+    key = canonical_flag_name(flag)
+    spellings = (frozenset(map(canonical_flag_name, spelled)) for spelled in framework_facts(framework).options())
     return next((names for names in spellings if key in names), frozenset({key}))
 
 
@@ -363,10 +364,10 @@ def _server_argv(server_args: str) -> tuple[str, ...]:
 
 
 def _copies(argv: Sequence[str], spellings: Sequence[str]) -> list[tuple[str, ...]]:
-    """Every group of ``argv`` that sets the flag under any of ``spellings``, as ``(flag, *values)``, read by the pin
-    rule's names (a one-letter flag by its case)."""
-    keys = frozenset(map(pin_key, spellings))
-    return [(flag, *values) for flag, values in flag_groups(normalize_argv(argv)) if pin_key(flag) in keys]
+    """Every group of ``argv`` that sets the flag under any of ``spellings``, as ``(flag, *values)``, read by canonical
+    name, case kept."""
+    keys = frozenset(map(canonical_flag_name, spellings))
+    return [(flag, *values) for flag, values in flag_groups(normalize_argv(argv)) if canonical_flag_name(flag) in keys]
 
 
 __all__ = [

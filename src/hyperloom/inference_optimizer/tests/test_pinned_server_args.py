@@ -50,7 +50,9 @@ def test_pin_names_are_canonical_flag_names_in_order():
         ("max-model-len=4096", "without its value"),
         ("max-model-len,", "without its value"),
         ("ab,--ab", "pinned twice"),
-        # A name cannot carry a one-letter flag's case, which the servers read: llama-server's -C is no -c.
+        # The servers read the case: --Enforce-Eager is no vLLM flag.
+        ("Enforce-Eager", "as the server spells it"),
+        # A name stands for a long flag: llama-server's -C is no --C.
         ("C", "pin a one-letter flag by its long name, got 'C'"),
         ("-t", "pin a one-letter flag by its long name, got '-t'"),
     ],

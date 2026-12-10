@@ -188,8 +188,9 @@ itself otherwise. Any spelling of the context flag counts as that flag: on
 llama.cpp, `-c 8192` in `--server-args` pins `--ctx-size 8192` (`-C`, a CPU
 mask, is not it), and a later `-c` with another value breaks the pin. A
 one-letter flag is pinned by its long name (`ctx-size`, or `max-model-len`):
-a name cannot carry the case that tells `-c` from `-C`, so `--pin-server-args c`
-exits 2. Pinning a flag that `--server-args`, or the reference script it is
+a name stands for the long flag `--<name>`, so `--pin-server-args c` exits 2.
+Names are read with their case, as the servers read flags, so spell a name as
+the server spells the flag: `Enforce-Eager` exits 2. Pinning a flag that `--server-args`, or the reference script it is
 read from, gives more than once in any of its spellings exits 2: a server may
 apply every copy of such an option, which one pinned value cannot hold, so give
 it once. Two names of one option (`max-model-len,ctx-size` on llama.cpp,
