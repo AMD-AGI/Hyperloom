@@ -164,10 +164,13 @@ it.
   `INFERENCE_OPTIMIZER_STRICT_STOP_REASON` is removed: an unknown stop reason is recorded as `unknown` with a warning.
   `manifest.json` drops `graph_mode` and provenance `model_revision`, both always empty. See
   [Upgrade](reference/upgrade.md) for the full list.
-- **KernelForge options nothing passed are removed.** **Breaking:** `kernelforge forge-loop --agent-precheck` /
-  `--no-agent-precheck` and `kernelforge gemm-tune run --kb-current-lib` fail with `No such option`. The provider
-  preflight runs where it ran by default, and the aiter a tuning run used stays in `aiter_preflight.json`. See
-  [Upgrade](reference/upgrade.md).
+- **Command-line options nothing passed are removed.** **Breaking:** `kernelforge forge-loop --agent-precheck` /
+  `--no-agent-precheck`, `--agent-timeout-sec` and `--agent-reasoning-effort`, `kernelforge forge-fuse
+  --decode-steps`, `kernelforge forge-rewrite --supervisor-backend`, `kernelforge roofline-ceiling
+  --agent-sandbox-mode` and `kernelforge gemm-tune run --kb-current-lib` fail with `No such option`;
+  `hyperloom quantize --model-id` and `hyperloom-kb-serve --seed-jsonl` with `unrecognized arguments`. Each run does
+  what it did without the option, except that a `forge-rewrite` OPTIMIZE campaign's supervisor now follows the active
+  Agent profile instead of always running on Codex. See [Upgrade](reference/upgrade.md).
 - **One knowledge-store configuration.** Hyperloom reads the store through KernelForge's `KnowledgeConfig`
   (`hyperloom.orchestrator.knowledge.config` is gone); a remote store without `KB_STORE_URL` / `KB_STORE_TOKEN` gets the
   same refusal, naming `GBRAIN_*`, everywhere. See [Upgrade](reference/upgrade.md).
