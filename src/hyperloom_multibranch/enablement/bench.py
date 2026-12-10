@@ -188,7 +188,8 @@ class LocalBench:
         self._head = await self._measured.repo.commit(INTEGRATION_BRANCH, self._head, self._accepted, "kept round")
 
     def source_changed(self) -> None:
-        shutil.rmtree(self._source.path, ignore_errors=True)
+        if self._source.path.exists():
+            shutil.rmtree(self._source.path)
         self._source = SourceBase(self._source.path, native=self._measured.native)
         self._compiler = EnvironmentCompiler(self._setup.blobs, self._accepted.base_image_digest, locate_source)
 

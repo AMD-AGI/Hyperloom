@@ -10,13 +10,15 @@
 #     pip install "import-linter==2.15"
 #     PYTHONPATH=src lint-imports --no-cache
 #
-# Two contracts carry a baseline of existing violations as exact
-# `importer -> imported` lines under ignore_imports (hl-top-layers and
-# acyclic). Both set unmatched_ignore_imports_alerting = error: an import
+# Three contracts carry a baseline of existing violations as exact
+# `importer -> imported` lines under ignore_imports (hl-top-layers,
+# enablement-no-coordinator and acyclic). Each sets
+# unmatched_ignore_imports_alerting = error: an import
 # that is removed must also be deleted from its list here, or the check fails
-# with "No matches for ignored import". Both lists also carry the imports the
-# round library (hyperloom.rounds) makes upward into the Coordinator's
-# package, in two commented groups that each name what retires them.
+# with "No matches for ignored import". hl-top-layers and acyclic also carry
+# the imports the round library (hyperloom.rounds) makes upward into the
+# Coordinator's package, in two commented groups that each name what retires
+# them.
 # Never add a line to a baseline to get a new import through; fix the
 # direction instead (move the code down a layer, or invert the dependency).
 #
