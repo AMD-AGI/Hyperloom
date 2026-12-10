@@ -41,7 +41,7 @@ Optimize inference for this workload:
 Before launch, run exactly:
 export REPO_ROOT="$(pwd -P)"
 export USER_DATA_PATH='/path/to/hyperloom-run'
-bash "$REPO_ROOT/hyperloom/inference_optimizer/assets/install.sh"
+bash "$REPO_ROOT/hyperloom/host_setup/assets/install.sh"
 # The optimizer preflight loads the generated runtime environment in process.
 
 Requirements:
@@ -187,12 +187,14 @@ pipeline, or downstream integration on top of this file — see
 ## Sweep concurrency after the session
 
 A concurrency sweep runs once the session closes, apart from its time budget
-(on by default; `--no-enable-conc-sweep` turns it off); `hyperloom conc-sweep SESSION_DIR` runs the same sweep by
-hand on a finished session. It runs only when the session kept a validated
+(on by default; `--no-enable-conc-sweep` turns it off). `hyperloom conc-sweep`
+sweeps a [multi-branch session](run-multibranch.md#concurrency-sweep-after-close)
+and refuses the directory of an optimize session, so this sweep has no command
+that runs it by hand. It runs only when the session kept a validated
 gain, and measures the baseline and the optimized launch at every concurrency
 the session's InferenceX recipe publishes for its workload (its TP and EP, and
 its ISL/OSL or agentic scenario), with the session's own `--conc` among them.
-`--conc-sweep-concs C1,C2,...`, on `optimize` or on `conc-sweep`, sweeps those
+`--conc-sweep-concs C1,C2,...` sweeps those
 concurrencies instead; a base from `--reference-script` has no recipe points and
 needs them.
 

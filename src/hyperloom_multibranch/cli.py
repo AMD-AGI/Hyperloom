@@ -230,6 +230,7 @@ from hyperloom_multibranch.scheduling.processes import ProcessRegistry, adopting
 from hyperloom_multibranch.scheduling.resumption import (
     PersistedRun,
     ResumeDeadline,
+    manifest_of_run,
     persisted_run,
     resumable_run,
     resume_deadline,
@@ -777,7 +778,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == CONC_SWEEP_COMMAND:
             swept = SessionLayout(args.session_dir)
             settings = _with_sweep_options(
-                read_manifest(swept.manifest).settings, args.conc_sweep_concs, args.conc_sweep_parallel
+                manifest_of_run(swept).settings, args.conc_sweep_concs, args.conc_sweep_parallel
             )
         elif args.command == FINAL_ONLY_COMMAND:
             persisted = persisted_run(args.session_dir)

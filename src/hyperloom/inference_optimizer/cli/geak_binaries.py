@@ -86,6 +86,6 @@ def check_geak_binaries() -> dict[str, Any]:
     _refuse(
         f"{listed} is neither an executable file nor a command on PATH (an unset variable stands for the "
         f"command GEAK runs by default). GEAK runs it in the kernel phase, so the session would fail there, hours in. "
-        f"Re-run src/hyperloom/inference_optimizer/assets/install.sh and source $KERNEL_AGENT_ENV, or point the "
+        f"Re-run src/hyperloom/host_setup/assets/install.sh and source $KERNEL_AGENT_ENV, or point the "
         f"variable at the installed binary."
     )

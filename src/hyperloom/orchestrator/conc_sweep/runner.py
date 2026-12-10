@@ -17,7 +17,7 @@ import logging
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Mapping
 
 from hyperloom.common.gain_math import conc_pair_comparison
 from hyperloom.common.model_paths import resolve_session_model_path
@@ -504,9 +504,8 @@ async def _run_held_arm(sweep: _Sweep, arm: Arm, lifecycle: Mapping[str, Any]) -
             log.error("conc_sweep: arm=%s pids %s outlived SIGKILL; %s keeps them", arm.name, survivors, pid_dir)
 
 
-async def run_conc_sweep(session_dir: Path, *, concs: Sequence[int] = ()) -> dict[str, Any]:
-    """Sweep the finished session in ``session_dir`` over ``concs`` when given, and return the report it wrote to
-    ``reports/``."""
+async def run_conc_sweep(session_dir: Path) -> dict[str, Any]:
+    """Sweep the finished session in ``session_dir`` and return the report it wrote to ``reports/``."""
     state = SharedState.load_or_init(session_dir)
     reason = decline_reason(state)
     if reason is not None:
@@ -520,7 +519,7 @@ async def run_conc_sweep(session_dir: Path, *, concs: Sequence[int] = ()) -> dic
     base = None if frozen is None else frozen.launch
     if (missing := launches_missing(base)) is not None:
         return _skipped(state, session_dir, missing)
-    points = sweep_points(base, state.conc, concs or state.conc_sweep_concs)
+    points = sweep_points(base, state.conc, state.conc_sweep_concs)
     if points is None:
         return _skipped(state, session_dir, "no_sweep_points")
     setup = _prepare(state, session_dir)

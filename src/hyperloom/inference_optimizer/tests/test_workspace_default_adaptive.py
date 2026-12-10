@@ -10,14 +10,14 @@ from pathlib import Path
 
 from hyperloom.common.workspace import default_workspace_root
 
-from ._kernel_tools_harness import RUNTIME_ENV_SH
+from hyperloom.host_setup import ASSETS_DIR
 
 
 def test_the_installers_default_is_the_python_default(tmp_path, monkeypatch):
     """install.sh, install_baremetal.sh and local_setup.sh take the default from runtime_env.sh."""
     monkeypatch.chdir(tmp_path)
     shell = subprocess.run(
-        ["bash", "-c", '. "$1" && runtime_env_default_workspace_root', "bash", str(RUNTIME_ENV_SH)],
+        ["bash", "-c", '. "$1" && runtime_env_default_workspace_root', "bash", str(ASSETS_DIR / "runtime_env.sh")],
         capture_output=True,
         text=True,
         check=True,

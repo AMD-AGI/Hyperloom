@@ -2434,6 +2434,20 @@ def test_a_run_over_a_session_tells_its_launcher_once_it_holds_the_session(
     assert json.loads(info_file.read_text(encoding="utf-8"))["pid"] == os.getpid()
 
 
+@pytest.mark.usefixtures("ready_environment")
+def test_a_conc_sweep_of_a_directory_no_multibranch_session_ran_in_is_refused_as_usage(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An optimize session's directory, for one: it has no session manifest, and the sweep says so in one line."""
+    (tmp_path / "state.json").write_text("{}", encoding="utf-8")
+
+    with pytest.raises(SystemExit) as refused:
+        cli.main(["conc-sweep", str(tmp_path)])
+
+    assert refused.value.code == cli.EXIT_USAGE
+    assert f"error: {tmp_path} is no multi-branch session that ran" in capsys.readouterr().err
+
+
 @pytest.mark.usefixtures("ready_environment", "agent_binaries")
 def test_a_conc_sweep_calls_no_llm_so_it_runs_without_llm_credentials(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

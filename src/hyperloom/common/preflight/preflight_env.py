@@ -483,7 +483,7 @@ def _kernel_agent_env_path() -> Path:
         raise PreflightRefused(
             "Preflight: ERROR — none of $KERNEL_AGENT_ENV, $HYPERLOOM_RUNTIME_DIR, $USER_DATA_PATH is set. Cannot "
             "resolve kernel-agent.env.sh. Run "
-            "src/hyperloom/inference_optimizer/assets/install.sh and export "
+            "src/hyperloom/host_setup/assets/install.sh and export "
             "USER_DATA_PATH=/path/to/sessions first."
         )
     env_path = Path(candidate)
@@ -499,7 +499,7 @@ def _kernel_agent_env_path() -> Path:
             f"{env_path}. install.sh writes it into this container's "
             f"temporary directory, never onto shared storage, so it does "
             f"not outlive the container. Either "
-            f"(a) re-run src/hyperloom/inference_optimizer/assets/install.sh from this checkout in "
+            f"(a) re-run src/hyperloom/host_setup/assets/install.sh from this checkout in "
             f"this container with the same USER_DATA_PATH (it writes the file where this check looks), or "
             f"(b) set $KERNEL_AGENT_ENV to point at an existing file. "
             f"Aborting now (was: silently warning and "
@@ -685,7 +685,7 @@ def _load_kernel_agent_env() -> dict[str, Any]:
         raise PreflightRefused(
             f"Preflight: ERROR — {env_path} sets no supported kernel-agent "
             f"variables. The env file is malformed or stale. Re-run "
-            f"src/hyperloom/inference_optimizer/assets/install.sh to regenerate it."
+            f"src/hyperloom/host_setup/assets/install.sh to regenerate it."
         )
     loaded = len(_load_missing_env_vars(file_vars))
     print(f"Preflight: loaded {loaded} kernel-agent var(s) from {env_path} (env wins)")

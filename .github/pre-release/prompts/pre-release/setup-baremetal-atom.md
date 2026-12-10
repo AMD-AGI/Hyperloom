@@ -30,7 +30,7 @@ interactive questions; use the values already in `.env` and the environment:
   ```
 
 - **Framework:** ATOM, installed by setup. Run the setup backend exactly as (through
-  `-m hyperloom setup`: `-m hyperloom.inference_optimizer.setup` only imports
+  `-m hyperloom setup`: `-m hyperloom.host_setup.setup` only imports
   the module and exits 0 without running the installer):
 
   ```bash
