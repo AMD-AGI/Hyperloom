@@ -296,7 +296,7 @@ def _default_config(kind: str):
 
 
 def _per_framework_tables() -> dict[str, dict]:
-    from hyperloom.orchestrator.enablement.runtime import adapters
+    from hyperloom.build_runtime import adapters
     from inference_suite.frameworks import Framework, framework_facts
 
     return {

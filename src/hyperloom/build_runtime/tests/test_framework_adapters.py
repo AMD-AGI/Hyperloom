@@ -10,15 +10,15 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.orchestrator.enablement.runtime import adapters as ad
-from hyperloom.orchestrator.enablement.runtime.adapters import (
+from hyperloom.build_runtime import adapters as ad
+from hyperloom.build_runtime.adapters import (
     AtomAdapter,
     NullAdapter,
     SglangAdapter,
     VllmRocmAdapter,
     get_adapter,
 )
-from hyperloom.orchestrator.enablement.runtime.stack_actions import EnablementStackAction, RuntimeRequest
+from hyperloom.build_runtime.stack_actions import EnablementStackAction, RuntimeRequest
 
 _PINS = "torch==2.11.0+rocm7.2\ntriton==3.7.0+amd.rocm7.2.0"
 

@@ -16,7 +16,7 @@ import hashlib
 from typing import Any, Mapping
 
 from hyperloom_common.credential_names import is_credential_env_name
-from hyperloom.orchestrator.enablement.runtime import targeted_build
+from hyperloom.build_runtime import targeted_build
 
 from .credentials import classify_credential_value, detect_credential_channels
 from hyperloom.common.url_userinfo import strip_url_userinfo

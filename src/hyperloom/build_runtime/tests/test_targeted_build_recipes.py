@@ -15,9 +15,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from hyperloom.orchestrator.enablement.runtime.build_actions import TargetedBuildAction
-from hyperloom.orchestrator.enablement.runtime.build_utils import ABI_PROBE_MARKER
-from hyperloom.orchestrator.enablement.runtime.targeted_build import (
+from hyperloom.build_runtime.build_actions import TargetedBuildAction
+from hyperloom.build_runtime.build_utils import ABI_PROBE_MARKER
+from hyperloom.build_runtime.targeted_build import (
     _driver_main,
     _load_result_json,
     _read_build_system_requires,
@@ -37,7 +37,7 @@ def _completed(stdout="", stderr="", returncode=0):
 @pytest.fixture(autouse=True)
 def _host_independent_toolchain(monkeypatch):
     """Keep these tests independent of the host's ROCm install."""
-    from hyperloom.orchestrator.enablement.runtime import build_utils
+    from hyperloom.build_runtime import build_utils
 
     monkeypatch.setattr(
         build_utils,
@@ -444,8 +444,8 @@ def test_run_aiter_build_no_source_pr_url_when_empty(monkeypatch, tmp_path):
 
 def test_result_json_round_trip_through_classify_build_exit(tmp_path):
     """Driver writes result.json; the classifier reads it as a rich BuildResult."""
-    from hyperloom.orchestrator.enablement.runtime.build_actions import BuildResult, FrameworkRuntime
-    from hyperloom.orchestrator.enablement.runtime.targeted_build import BuildHandle, classify_build_exit
+    from hyperloom.build_runtime.build_actions import BuildResult, FrameworkRuntime
+    from hyperloom.build_runtime.targeted_build import BuildHandle, classify_build_exit
 
     root = tmp_path / "attempt"
     root.mkdir()
@@ -489,10 +489,10 @@ def test_driver_main_writes_result_json(monkeypatch, tmp_path):
     action = _aiter_action(ref="v0.1.0")
     (root / "plan.json").write_text(json.dumps(action.to_state()), encoding="utf-8")
 
-    from hyperloom.orchestrator.enablement.runtime import targeted_build as tb
+    from hyperloom.build_runtime import targeted_build as tb
 
     def _fake_recipe(action, attempt_root, **kw):
-        from hyperloom.orchestrator.enablement.runtime.build_actions import BuildResult
+        from hyperloom.build_runtime.build_actions import BuildResult
 
         return BuildResult(ok=True, attempt_root=attempt_root, failure_class="ok")
 
@@ -509,7 +509,7 @@ def test_driver_main_records_a_recipe_that_raises_in_result_json(monkeypatch, tm
     root.mkdir()
     (root / "plan.json").write_text(json.dumps(_aiter_action(ref="v0.1.0").to_state()), encoding="utf-8")
 
-    from hyperloom.orchestrator.enablement.runtime import targeted_build as tb
+    from hyperloom.build_runtime import targeted_build as tb
 
     full = OSError(28, "No space left on device")
 
@@ -997,10 +997,10 @@ def test_driver_main_routes_sgl_kernel(monkeypatch, tmp_path):
     action = _sgl_action()
     (root / "plan.json").write_text(json.dumps(action.to_state()), encoding="utf-8")
 
-    from hyperloom.orchestrator.enablement.runtime import targeted_build as tb
+    from hyperloom.build_runtime import targeted_build as tb
 
     def _fake_sgl(action, attempt_root, **kw):
-        from hyperloom.orchestrator.enablement.runtime.build_actions import BuildResult
+        from hyperloom.build_runtime.build_actions import BuildResult
 
         return BuildResult(ok=True, attempt_root=attempt_root, failure_class="ok")
 
@@ -1018,10 +1018,10 @@ def test_driver_main_routes_vllm_source(monkeypatch, tmp_path):
     action = _vllm_action()
     (root / "plan.json").write_text(json.dumps(action.to_state()), encoding="utf-8")
 
-    from hyperloom.orchestrator.enablement.runtime import targeted_build as tb
+    from hyperloom.build_runtime import targeted_build as tb
 
     def _fake_vllm(action, attempt_root, **kw):
-        from hyperloom.orchestrator.enablement.runtime.build_actions import BuildResult
+        from hyperloom.build_runtime.build_actions import BuildResult
 
         return BuildResult(ok=True, attempt_root=attempt_root, failure_class="ok")
 
@@ -1045,7 +1045,7 @@ def test_aiter_build_e2e_real_rocm(tmp_path):
     except ImportError:
         pytest.skip("torch not importable — skipping real AITER compile")
 
-    from hyperloom.orchestrator.enablement.runtime.targeted_build import run_aiter_build
+    from hyperloom.build_runtime.targeted_build import run_aiter_build
 
     action = TargetedBuildAction(
         framework="vllm",
@@ -1069,7 +1069,7 @@ def test_a_requirement_string_still_resolves_to_its_distribution():
     """
     import sys
 
-    from hyperloom.orchestrator.enablement.runtime.adapters import _resolved_packages
+    from hyperloom.build_runtime.adapters import _resolved_packages
 
     resolved = _resolved_packages(sys.executable, ["pytest>=7", "pytest[extra]", "pytest"])
 
