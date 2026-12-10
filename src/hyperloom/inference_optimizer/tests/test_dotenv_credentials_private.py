@@ -30,7 +30,7 @@ import pytest
 
 from hyperloom.common.env_safety import is_lent_not_private_dotenv_assignment as is_lent
 from hyperloom.inference_optimizer.cli import preflight as cli_preflight
-from hyperloom.inference_optimizer.cli import preflight_env
+from hyperloom.common.preflight import preflight_env
 
 from ._kernel_tools_harness import (
     INSTALL_SH,
@@ -338,7 +338,7 @@ def test_credentials_left_in_a_shared_dotenv_are_neither_used_nor_copied(tmp_pat
     _assert_only_what_it_lends_is_kept(checkout / ".env")
     assert not [secret for secret in _SECRETS if secret.decode() in proc.stdout + proc.stderr]
     with mock.patch.dict(os.environ, _launch_env(checkout, workspace), clear=True):
-        detail = preflight_env._load_dotenv_fallback()["detail"]
+        detail = preflight_env.load_dotenv_fallback()["detail"]
         loaded = {key: os.environ.get(key) for key in (*_CREDENTIAL_KEYS, "ANTHROPIC_AUTH_TOKEN")}
     assert loaded == dict.fromkeys(loaded)
     assert detail["credentials"]["vars_loaded"] == 0
@@ -379,7 +379,7 @@ def test_a_private_dotenv_with_the_marker_lends_no_credentials_to_either_loader(
         check=True,
     ).stdout
     with mock.patch.dict(os.environ, _launch_env(checkout, workspace), clear=True):
-        preflight_env._load_dotenv_fallback()
+        preflight_env.load_dotenv_fallback()
         preflight = (os.environ.get("ANTHROPIC_BASE_URL"), os.environ.get(_MARKER))
 
     assert shell == "|kernel-agent-env"
@@ -448,7 +448,7 @@ def test_a_private_checkout_keeps_its_credentials_in_dotenv_as_before(tmp_path, 
     assert stat.S_IMODE((checkout / ".env").stat().st_mode) == 0o600
     assert _credentials_in(_kernel_env(workspace)) == _CREDENTIALS
     with mock.patch.dict(os.environ, _launch_env(checkout, workspace), clear=True):
-        assert "credentials" not in preflight_env._load_dotenv_fallback()["detail"]
+        assert "credentials" not in preflight_env.load_dotenv_fallback()["detail"]
     _assert_every_reader_gets(checkout, workspace, _CREDENTIALS)
 
 
@@ -562,7 +562,7 @@ def test_a_planted_env_file_lends_no_credentials_to_a_shared_checkouts_readers(t
     )
     with mock.patch.dict(os.environ, _launch_env(checkout, workspace), clear=True):
         with pytest.raises(SystemExit) as preflight:
-            preflight_env._load_dotenv_fallback()
+            preflight_env.load_dotenv_fallback()
         preflight_loaded = os.environ.get("ANTHROPIC_API_KEY")
     preflight_err = capsys.readouterr().err
 
@@ -1018,7 +1018,7 @@ def test_shell_and_preflight_load_the_same_from_a_private_checkout_reached_throu
         check=True,
     )
     with mock.patch.dict(os.environ, env, clear=True):
-        preflight_env._load_dotenv_fallback()
+        preflight_env.load_dotenv_fallback()
         preflight = [os.environ.get(key, "") for key in names]
 
     assert "not loaded from" not in shell.stderr
@@ -1113,7 +1113,7 @@ def test_a_packaged_workspace_reads_its_own_dotenv_without_repo_root(tmp_path, m
     monkeypatch.setattr(dep_checkouts, "__file__", str(module))
     monkeypatch.chdir(tmp_path)
     with mock.patch.dict(os.environ, {"PATH": os.environ["PATH"]}, clear=True):
-        result = preflight_env._load_dotenv_fallback()
+        result = preflight_env.load_dotenv_fallback()
 
     assert result["detail"]["source"] == str(workspace / ".env")
 

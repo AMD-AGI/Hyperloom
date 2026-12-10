@@ -13,7 +13,7 @@ import math
 
 import pytest
 
-from hyperloom.orchestrator.actions.executors import _subprocess_kill as sk
+from hyperloom.rounds import subprocess_kill as sk
 from inference_suite.contracts.layout import KV_METRICS
 from inference_suite.telemetry.kv_poll import KvSample
 from inference_suite.telemetry.kv_record import KvMetricsRecorder, counter_delta

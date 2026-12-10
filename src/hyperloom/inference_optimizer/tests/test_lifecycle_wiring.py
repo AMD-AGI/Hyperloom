@@ -137,7 +137,7 @@ async def test_handle_request_emits_start_and_end(session_dir, monkeypatch):
         patch_path = str(session_dir / "k001.patch")
         report_path = str(session_dir / "integrate_report.json")
 
-        async def fake_handler(payload, *, session_dir):
+        async def fake_handler(payload, *, session_dir, native=None):
             return {"status": "ok", "decision": "NEEDS_REVIEW", "kernel_id": "k001", "report_path": report_path}
 
         monkeypatch.setitem(kernel_request_handlers.KERNEL_REQUEST_HANDLERS, "integrate", fake_handler)
@@ -171,7 +171,7 @@ async def test_handle_request_failed_handler_emits_error(session_dir, monkeypatc
 
         c.shared_state.baseline_tput = 100.0
 
-        async def boom_handler(payload, *, session_dir):
+        async def boom_handler(payload, *, session_dir, native=None):
             raise RuntimeError("kaboom")
 
         monkeypatch.setitem(kernel_request_handlers.KERNEL_REQUEST_HANDLERS, "integrate", boom_handler)

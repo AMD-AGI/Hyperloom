@@ -408,14 +408,14 @@ def test_unwrapped_preflight_failure_is_persisted_as_failed(tmp_path, monkeypatc
         "clean_stale_aiter_locks",
         lambda: {"dir": "", "deleted": 0, "skipped_fresh": 0, "errors": 0},
     )
-    monkeypatch.setattr(preflight, "_load_dotenv_fallback", lambda: None)
-    monkeypatch.setattr(preflight, "_provider_only_mode", lambda: "")
-    monkeypatch.setattr(preflight, "_load_kernel_agent_env_fallback", lambda: None)
+    monkeypatch.setattr(preflight, "load_dotenv_fallback", lambda: None)
+    monkeypatch.setattr(preflight, "provider_only_mode", lambda: "")
+    monkeypatch.setattr(preflight, "load_kernel_agent_env_fallback", lambda: None)
 
     def fail_runtime_paths():
         raise RuntimeError("runtime path resolution failed")
 
-    monkeypatch.setattr(preflight, "_derive_runtime_paths", fail_runtime_paths)
+    monkeypatch.setattr(preflight, "derive_runtime_paths", fail_runtime_paths)
     args = optimizer_cli._build_parser().parse_args(["optimize", "--model", str(model)])
 
     with pytest.raises(RuntimeError, match="runtime path resolution failed"):
@@ -727,19 +727,19 @@ def test_timeline_writer_does_not_migrate_flat_files(tmp_path):
 
 def _stub_preflight_steps(tmp_path, monkeypatch):
     from hyperloom.inference_optimizer.cli import preflight
-    from hyperloom.orchestrator.actions.executors import _benchmark_interpreter
+    from hyperloom.rounds import benchmark_interpreter
 
-    monkeypatch.setattr(_benchmark_interpreter, "_resolve_probe_python", lambda *_args, **_kwargs: "python")
+    monkeypatch.setattr(benchmark_interpreter, "resolve_probe_python", lambda *_args, **_kwargs: "python")
     monkeypatch.setattr(
         preflight.subprocess, "run", lambda argv, **_kwargs: subprocess.CompletedProcess(argv, 0, b"", b"")
     )
-    monkeypatch.setattr(preflight, "_provider_only_mode", lambda: "")
-    monkeypatch.setattr(preflight, "_load_dotenv_fallback", lambda: None)
-    monkeypatch.setattr(preflight, "_load_kernel_agent_env_fallback", lambda: None)
-    monkeypatch.setattr(preflight, "_derive_runtime_paths", lambda: None)
-    monkeypatch.setattr(preflight, "_restore_provider_only_mode", lambda *_args: None)
-    monkeypatch.setattr(preflight, "_apply_gateway_model_defaults", lambda: None)
-    monkeypatch.setattr(preflight, "_validate_credentials", lambda: None)
+    monkeypatch.setattr(preflight, "provider_only_mode", lambda: "")
+    monkeypatch.setattr(preflight, "load_dotenv_fallback", lambda: None)
+    monkeypatch.setattr(preflight, "load_kernel_agent_env_fallback", lambda: None)
+    monkeypatch.setattr(preflight, "derive_runtime_paths", lambda: None)
+    monkeypatch.setattr(preflight, "restore_provider_only_mode", lambda *_args: None)
+    monkeypatch.setattr(preflight, "apply_gateway_model_defaults", lambda: None)
+    monkeypatch.setattr(preflight, "validate_credentials", lambda: None)
     monkeypatch.setattr(preflight, "_ensure_python_sdks", lambda *_args: None)
     monkeypatch.setattr(preflight, "_export_llm_endpoints", lambda: ("", ""))
     monkeypatch.setattr(preflight, "_check_shm_disk", lambda: None)

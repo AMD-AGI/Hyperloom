@@ -18,7 +18,6 @@ import os
 import re
 import shutil
 import sqlite3
-import subprocess  # nosec B404 - runs amd-smi with a fixed argv only.
 import threading
 import time
 from contextlib import closing
@@ -26,6 +25,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+
+from hyperloom_common.amd_smi import gpu_rows, metric_value, read_amd_smi_json
 
 from hyperloom.inference_optimizer.session import paths
 from hyperloom.inspector.redact import redact, redact_text
@@ -40,7 +41,8 @@ _MIB = _KIB * _KIB
 _ENCODING = "utf-8"
 _DECODE_ERRORS = "replace"
 _ASSISTANT = "assistant"
-_GPU_ERROR_CHARS = 200
+# Short, since a sample is due every few seconds: a hung amd-smi holds the watcher's poll up this long at most.
+_GPU_METRICS_TIMEOUT_SEC = 8.0
 
 _warned: set[str] = set()
 _warned_lock = threading.Lock()
@@ -422,46 +424,25 @@ def container_memory() -> dict:
     return {}
 
 
-def _metric_value(obj: Any) -> float | None:
-    if isinstance(obj, dict):
-        obj = obj.get("value")
-    return float(obj) if isinstance(obj, (int, float)) else None
+def gpu_metrics() -> list[dict]:
+    """Per-GPU utilisation and VRAM from ``amd-smi metric``; empty on a host without ``amd-smi``.
 
-
-class GpuMetricsError(RuntimeError):
-    """``amd-smi`` is on this host but gave no readable metrics."""
-
-
-def gpu_metrics(timeout: float = 8.0) -> list[dict]:
-    """Per-GPU utilisation and VRAM from ``amd-smi metric --json``; empty on a host without ``amd-smi``.
-
-    Raises :class:`GpuMetricsError` when ``amd-smi`` is there and does not run, times out or prints no JSON.
+    Raises :class:`~hyperloom_common.amd_smi.AmdSmiError` when ``amd-smi`` is there and does not run, times out or
+    prints no JSON.
     """
-    exe = shutil.which("amd-smi") or ("/opt/rocm/bin/amd-smi" if Path("/opt/rocm/bin/amd-smi").exists() else None)
-    if not exe:
+    if shutil.which("amd-smi") is None:
         return []
-    try:
-        proc = subprocess.run(  # nosec B603 - fixed argv, no caller input.
-            [exe, "metric", "-u", "-m", "--json"], capture_output=True, text=True, timeout=timeout, check=False
-        )
-    except (subprocess.SubprocessError, OSError) as exc:
-        raise GpuMetricsError(f"{exe} did not run: {exc}") from exc
-    try:
-        data = json.loads(proc.stdout)
-    except json.JSONDecodeError as exc:
-        detail = (proc.stderr or proc.stdout).strip()[:_GPU_ERROR_CHARS] or exc.msg
-        raise GpuMetricsError(f"{exe} exited {proc.returncode} without JSON: {detail}") from exc
-    gpus = data.get("gpu_data", data) if isinstance(data, dict) else data
+    rows = gpu_rows(read_amd_smi_json("metric", "-u", "-m", timeout=_GPU_METRICS_TIMEOUT_SEC))
     out = []
-    for g in gpus if isinstance(gpus, list) else []:
+    for g in rows:
         usage, mem = g.get("usage") or {}, g.get("mem_usage") or {}
         out.append(
             {
-                "gpu": g.get("gpu"),
-                "gfx_pct": _metric_value(usage.get("gfx_activity")),
-                "umc_pct": _metric_value(usage.get("umc_activity")),
-                "vram_used_mb": _metric_value(mem.get("used_vram")),
-                "vram_total_mb": _metric_value(mem.get("total_vram")),
+                "gpu": g["gpu"],
+                "gfx_pct": metric_value(usage.get("gfx_activity")),
+                "umc_pct": metric_value(usage.get("umc_activity")),
+                "vram_used_mb": metric_value(mem.get("used_vram")),
+                "vram_total_mb": metric_value(mem.get("total_vram")),
             }
         )
     return out

@@ -179,8 +179,8 @@ class BaseAdapter:
     def provision(self, action: EnablementStackAction, attempt_dir: Path) -> ProvisionResult:
         """Provision ``action`` into an attempt-local venv under ``attempt_dir``.
 
-        Blocking (venv/pip, 1800s cap); call via ``asyncio.to_thread``.
-        Cancel of the await is fire-and-forget for an in-flight pip install.
+        Blocking (venv/pip, 1800s cap) and not interruptible: call it off the event loop, and
+        discard ``attempt_dir`` only once it has returned.
         """
         return ProvisionResult(ok=False, error=f"{self.framework or 'null'} adapter does not provision")
 

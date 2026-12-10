@@ -19,10 +19,13 @@ from hyperloom_multibranch.contracts.blackboard.vocab import INTEGRATION_BRANCH,
 from hyperloom_multibranch.blackboard import LocalBlackboard
 from hyperloom_multibranch.repo.git_repo import GitExperimentRepo
 from hyperloom_multibranch.specialist import worktree as worktree_module
-from hyperloom_multibranch.specialist.worktree import SourceBase
+from hyperloom_multibranch.specialist.worktree import SourceBase, Upstream
 
 #: What the installed package's one file holds at the root.
 ROOT_CONFIG = b"max_num_seqs = 128\n"
+#: aiter's one tuned table at the root, when the base lays aiter out, and where that aiter was built from.
+AITER_TABLE = b"M,N,K\n1,8,8\n"
+AITER_UPSTREAM = Upstream("https://github.com/ROCm/aiter", "3" * 40)
 
 
 @dataclass(frozen=True)
@@ -33,17 +36,26 @@ class BranchRig:
     blackboard: LocalBlackboard
 
 
-async def branch_rig(tmp_path: Path, recipe: Recipe, branch: str) -> BranchRig:
-    """``branch`` opened at the root ``recipe`` commits, and the branch's runtime handle on the blackboard."""
+async def branch_rig(tmp_path: Path, recipe: Recipe, branch: str, *, aiter: bool = False) -> BranchRig:
+    """``branch`` opened at the root ``recipe`` commits, and the branch's runtime handle on the blackboard; with
+    ``aiter``, the source base lays out an installed aiter beside vLLM, built from :data:`AITER_UPSTREAM`."""
 
     package = tmp_path / "site-packages" / "vllm"
     package.mkdir(parents=True)
     (package / "config.py").write_bytes(ROOT_CONFIG)
     installed = PackageBase("vllm", package, None, None)
+    packages = {"vllm": installed}
+    if aiter:
+        tables = tmp_path / "site-packages" / "aiter" / "configs"
+        tables.mkdir(parents=True)
+        (tables.parent / "__init__.py").write_bytes(b"")
+        (tables / "tuned_gemm.csv").write_bytes(AITER_TABLE)
+        packages["aiter"] = PackageBase("aiter", tables.parent, "amd-aiter", None)
     base = SourceBase(tmp_path / "source")
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(worktree_module, "locate_source", lambda _layout: installed)
-        base.build(["vllm"])
+        patch.setattr(worktree_module, "locate_source", lambda layout: packages[layout.import_name])
+        patch.setattr(worktree_module, "installed_upstream", lambda _package: AITER_UPSTREAM)
+        base.build(list(packages))
     repo = GitExperimentRepo(
         tmp_path / "experiments.git", LocalBlobStore(tmp_path / "blobs"), lambda _layout: installed
     )

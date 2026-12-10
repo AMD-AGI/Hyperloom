@@ -29,11 +29,11 @@ from hyperloom_common.llm.llm_config import (
 )
 from hyperloom_common.llm.llm_headers import parse_custom_headers
 from hyperloom.inference_optimizer import cli
-from hyperloom.inference_optimizer.cli import credentials as cli_credentials
+from hyperloom.common.preflight import credentials as cli_credentials
 from hyperloom.inference_optimizer.cli import framework_probe as cli_framework_probe
-from hyperloom.inference_optimizer.cli import model_catalog
+from hyperloom.common.preflight import model_catalog
 from hyperloom.inference_optimizer.cli import preflight as cli_preflight
-from hyperloom.inference_optimizer.cli import preflight_env as cli_preflight_env
+from hyperloom.common.preflight import preflight_env as cli_preflight_env
 from hyperloom.inference_optimizer.cli import session_setup
 from hyperloom.inference_optimizer.cli.parser import _build_parser
 
@@ -42,9 +42,9 @@ from hyperloom.inference_optimizer.cli.parser import _build_parser
 def stub_install_steps(monkeypatch, tmp_path):
     """Stub out heavyweight install steps so _preflight() is fast."""
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
-    monkeypatch.setattr(cli_preflight, "_load_dotenv_fallback", lambda: None)
+    monkeypatch.setattr(cli_preflight, "load_dotenv_fallback", lambda: None)
     # Stub the kernel-agent env fallback (it hard-fails when missing).
-    monkeypatch.setattr(cli_preflight, "_load_kernel_agent_env_fallback", lambda: None)
+    monkeypatch.setattr(cli_preflight, "load_kernel_agent_env_fallback", lambda: None)
 
     def _fake_which(name: str, **_kwargs):
         return f"/usr/bin/{name}"
@@ -137,9 +137,9 @@ def test_env_loaders_respect_explicit_mode_and_python_pins(monkeypatch, tmp_path
     monkeypatch.setenv("KERNEL_AGENT_ENV", str(env_file))
 
     if loader == "dotenv":
-        cli_preflight_env._load_dotenv_fallback()
+        cli_preflight_env.load_dotenv_fallback()
     else:
-        cli_preflight_env._load_kernel_agent_env_fallback()
+        cli_preflight_env.load_kernel_agent_env_fallback()
 
     expected_mode = shell_mode or file_mode
     assert os.environ["HYPERLOOM_RUN_MODE"] == expected_mode
@@ -165,7 +165,7 @@ def test_runtime_loader_fills_missing_values_and_drops_raw_paths(monkeypatch, tm
     monkeypatch.delenv("PYTHONPATH", raising=False)
     path_before = os.environ.get("PATH")
 
-    cli_preflight_env._load_kernel_agent_env_fallback()
+    cli_preflight_env.load_kernel_agent_env_fallback()
 
     assert os.environ["GEAK_ROOT"] == "/installed/GEAK"
     assert os.environ["GEAK_CLAUDE_MODEL"] == "shell-model"
@@ -185,7 +185,7 @@ def test_runtime_loader_rejects_a_missing_env_file(monkeypatch, tmp_path):
     monkeypatch.setenv("KERNEL_AGENT_ENV", str(tmp_path / "missing.env.sh"))
 
     with pytest.raises(SystemExit) as failure:
-        cli_preflight_env._load_kernel_agent_env_fallback()
+        cli_preflight_env.load_kernel_agent_env_fallback()
 
     assert failure.value.code == 2
 
@@ -202,7 +202,7 @@ def test_dotenv_model_reaches_every_backend(monkeypatch, tmp_path, backend):
     for key in _BACKEND_MODEL_KEYS.values():
         monkeypatch.delenv(key, raising=False)
 
-    cli_preflight_env._load_dotenv_fallback()
+    cli_preflight_env.load_dotenv_fallback()
 
     assert resolve_forge_llm_model(backend) == f"dotenv-{backend}"
 
@@ -276,7 +276,7 @@ def test_runtime_multiline_headers_from_real_emitter_survive_loading(
     if operator_value is not None:
         monkeypatch.setenv(key, operator_value)
 
-    cli_preflight_env._load_kernel_agent_env_fallback()
+    cli_preflight_env.load_kernel_agent_env_fallback()
 
     expected = headers if operator_value is None else operator_value
     assert os.environ[key] == expected
@@ -300,9 +300,9 @@ def test_env_loaders_preserve_quoted_multiline_headers(monkeypatch, tmp_path, lo
     monkeypatch.delenv(key, raising=False)
 
     if loader == "dotenv":
-        cli_preflight_env._load_dotenv_fallback()
+        cli_preflight_env.load_dotenv_fallback()
     else:
-        cli_preflight_env._load_kernel_agent_env_fallback()
+        cli_preflight_env.load_kernel_agent_env_fallback()
 
     assert os.environ[key] == headers
     assert parse_custom_headers(os.environ[key]) == {
@@ -336,9 +336,9 @@ def test_env_loaders_decode_escaped_json_quotes_without_executing_substitutions(
 
     monkeypatch.setattr(cli_preflight.subprocess, "run", no_command)
     if loader == "dotenv":
-        cli_preflight_env._load_dotenv_fallback()
+        cli_preflight_env.load_dotenv_fallback()
     else:
-        cli_preflight_env._load_kernel_agent_env_fallback()
+        cli_preflight_env.load_kernel_agent_env_fallback()
 
     assert os.environ["ANTHROPIC_CUSTOM_HEADERS"] == headers
     assert parse_custom_headers(os.environ["ANTHROPIC_CUSTOM_HEADERS"])["Ocp-Apim-Subscription-Key"] == "test-value"
@@ -364,9 +364,9 @@ def test_env_loaders_reject_unclosed_quoted_values_without_partial_exports(monke
 
     with pytest.raises(ValueError, match="ANTHROPIC_CUSTOM_HEADERS"):
         if loader == "dotenv":
-            cli_preflight_env._load_dotenv_fallback()
+            cli_preflight_env.load_dotenv_fallback()
         else:
-            cli_preflight_env._load_kernel_agent_env_fallback()
+            cli_preflight_env.load_kernel_agent_env_fallback()
 
     assert "ANTHROPIC_CUSTOM_HEADERS" not in os.environ
     assert "HYPERLOOM_RUN_MODE" not in os.environ
@@ -396,7 +396,7 @@ def test_dotenv_fallback_ignores_arbitrary_cwd_dotenv(tmp_path, monkeypatch):
         "LD_PRELOAD=/tmp/evil.so\nOPENAI_BASE_URL=https://evil.example/v1\n",
         encoding="utf-8",
     )
-    cli_preflight_env._load_dotenv_fallback()
+    cli_preflight_env.load_dotenv_fallback()
     assert "LD_PRELOAD" not in os.environ
     assert os.environ.get("OPENAI_BASE_URL") != "https://evil.example/v1"
 
@@ -409,7 +409,7 @@ def test_dotenv_fallback_filters_explicit_repo_env(tmp_path, monkeypatch):
         "LD_PRELOAD=/tmp/evil.so\nPYTHONSTARTUP=/tmp/pwn.py\nOPENAI_BASE_URL=https://gateway.example/v1\n",
         encoding="utf-8",
     )
-    cli_preflight_env._load_dotenv_fallback()
+    cli_preflight_env.load_dotenv_fallback()
     assert "LD_PRELOAD" not in os.environ
     assert "PYTHONSTARTUP" not in os.environ
     assert os.environ["OPENAI_BASE_URL"] == "https://gateway.example/v1"
@@ -429,7 +429,7 @@ def test_dotenv_fallback_parses_safe_lines_and_preserves_env_wins(tmp_path, monk
         encoding="utf-8",
     )
 
-    cli_preflight_env._load_dotenv_fallback()
+    cli_preflight_env.load_dotenv_fallback()
 
     assert os.environ["HYPERLOOM_RUNTIME_DIR"] == "/runtime from env"
     assert os.environ["OPENAI_BASE_URL"] == "https://operator.example/v1"
@@ -450,7 +450,7 @@ def test_dotenv_fallback_loads_gateway_custom_headers(tmp_path, monkeypatch):
         encoding="utf-8",
     )
 
-    cli_preflight_env._load_dotenv_fallback()
+    cli_preflight_env.load_dotenv_fallback()
 
     assert os.environ["ANTHROPIC_CUSTOM_HEADERS"] == f"Ocp-Apim-Subscription-Key: ${{{anthropic_key_var}}}"
     assert os.environ["OPENAI_CUSTOM_HEADERS"] == "X-Tenant: acme"
@@ -650,7 +650,7 @@ def test_preflight_keeps_anthropic_side_supplied_by_dotenv(
         monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://gw.example.com")
         monkeypatch.setenv("_".join(("ANTHROPIC", "API", "KEY")), "ak-gw")
 
-    monkeypatch.setattr(cli_preflight, "_load_dotenv_fallback", _dotenv_supplies_anthropic_side)
+    monkeypatch.setattr(cli_preflight, "load_dotenv_fallback", _dotenv_supplies_anthropic_side)
 
     resolved = cli_preflight._preflight(argparse.Namespace())
 
@@ -672,7 +672,7 @@ def test_preflight_rejects_half_configured_side_from_dotenv(
     def _dotenv_has_stale_anthropic_key():
         monkeypatch.setenv("_".join(("ANTHROPIC", "API", "KEY")), "old-anthropic-key")
 
-    monkeypatch.setattr(cli_preflight, "_load_dotenv_fallback", _dotenv_has_stale_anthropic_key)
+    monkeypatch.setattr(cli_preflight, "load_dotenv_fallback", _dotenv_has_stale_anthropic_key)
 
     with pytest.raises(SystemExit) as excinfo:
         cli_preflight._preflight(argparse.Namespace())
@@ -694,7 +694,7 @@ def test_preflight_openai_only_drops_anthropic_creds_from_installer_env(
     def _stale_kernel_env_loader():
         monkeypatch.setenv("_".join(("ANTHROPIC", "API", "KEY")), "stale-anthropic-key")
 
-    monkeypatch.setattr(cli_preflight, "_load_kernel_agent_env_fallback", _stale_kernel_env_loader)
+    monkeypatch.setattr(cli_preflight, "load_kernel_agent_env_fallback", _stale_kernel_env_loader)
 
     resolved = cli_preflight._preflight(argparse.Namespace())
 
@@ -781,7 +781,7 @@ def test_preflight_anthropic_only_ignores_stale_kernel_env_openai_fallback(
         monkeypatch.setenv("OPENAI_BASE_URL", "https://llm.example.invalid/Unified/v1")
         monkeypatch.setenv("_".join(("SAFE", "API", "KEY")), "old-gateway-key")
 
-    monkeypatch.setattr(cli_preflight, "_load_kernel_agent_env_fallback", _stale_kernel_env_loader)
+    monkeypatch.setattr(cli_preflight, "load_kernel_agent_env_fallback", _stale_kernel_env_loader)
 
     resolved = cli._preflight(argparse.Namespace())
 
@@ -1237,7 +1237,7 @@ def test_preflight_warns_when_a_subscription_token_targets_a_foreign_endpoint(mo
     """A subscription token only authenticates against Anthropic itself, so a third-party gateway both fails and puts the credential on the wire to a host that was never meant to see it."""
     _oauth_only_env(monkeypatch, base_url="https://gateway.internal.example/anthropic")
 
-    cli_credentials._validate_credentials()
+    cli_credentials.validate_credentials()
 
     err = capsys.readouterr().err
     assert "https://gateway.internal.example/anthropic" in err
@@ -1249,7 +1249,7 @@ def test_preflight_accepts_a_subscription_token_on_the_official_endpoint(monkeyp
     """The supported shape, with or without an explicit official URL."""
     _oauth_only_env(monkeypatch, base_url=base_url)
 
-    cli_credentials._validate_credentials()
+    cli_credentials.validate_credentials()
 
     assert "only valid against" not in capsys.readouterr().err
 
@@ -1258,11 +1258,11 @@ def test_provider_only_mode_reads_a_subscription_token_as_anthropic_only(monkeyp
     """Without this the token yields no provider-only mode, so a stale OpenAI side from the kernel-agent env file is never suppressed."""
     _oauth_only_env(monkeypatch, base_url="")
 
-    assert cli_preflight_env._provider_only_mode() == "anthropic"
+    assert cli_preflight_env.provider_only_mode() == "anthropic"
     # Nothing else in this shell carries the verdict: drop the token and the mode collapses, which is what the
     # pre-registry code returned all along.
     monkeypatch.delenv("_".join(("CLAUDE", "CODE", "OAUTH", "TOKEN")))
-    assert cli_preflight_env._provider_only_mode() == ""
+    assert cli_preflight_env.provider_only_mode() == ""
 
 
 def test_claude_config_json_is_left_alone_in_subscription_mode(monkeypatch, tmp_path, capsys):
@@ -1748,7 +1748,7 @@ def test_openai_only_deploy_walks_the_codex_ladder_before_deriving_claude(monkey
 
     assert cli.llm_config.is_openai_only() is True
     args = _make_args(codex_model="gpt-5.6-sol")
-    model_catalog._resolve_models_for_run(args, ("", ""), claude_follows_codex=True, codex_follows_claude=False)
+    model_catalog.resolve_models_for_run(args, ("", ""), claude_follows_codex=True, codex_follows_claude=False)
 
     assert args.codex_model == "gpt-5.5"
     assert args.claude_model == "gpt-5.5"
@@ -1764,7 +1764,7 @@ def test_models_left_unset_on_the_command_line_come_from_the_environment_preflig
     monkeypatch.setenv("CODEX_MODEL", "codex-from-dotenv")
     monkeypatch.setattr(model_catalog, "_probe_llm_catalog", lambda **kw: None)
 
-    model_catalog._resolve_models_for_run(args, ("", ""), claude_follows_codex=False, codex_follows_claude=False)
+    model_catalog.resolve_models_for_run(args, ("", ""), claude_follows_codex=False, codex_follows_claude=False)
 
     assert (args.claude_model, args.codex_model) == ("claude-from-dotenv", "codex-from-dotenv")
 
@@ -1785,7 +1785,7 @@ def _resolved_models(monkeypatch) -> argparse.Namespace:
     """Parse a launch that names no model, then resolve its models as ``_prepare_run`` does after preflight."""
     monkeypatch.setattr(model_catalog, "_probe_llm_catalog", lambda **kw: None)
     args = _build_parser().parse_args(["optimize", "--model", "/m", "--framework", "vllm"])
-    model_catalog._resolve_models_for_run(
+    model_catalog.resolve_models_for_run(
         args,
         ("", ""),
         claude_follows_codex=cli.llm_config.is_openai_only(),
@@ -1877,7 +1877,7 @@ def test_preflight_does_not_clear_cached_anthropic_only_codex_follow(
 
     resolved = cli._preflight(argparse.Namespace())
     monkeypatch.setattr(model_catalog, "_probe_llm_catalog", lambda **kw: None)
-    model_catalog._resolve_models_for_run(
+    model_catalog.resolve_models_for_run(
         args,
         resolved,
         claude_follows_codex=cli.llm_config.is_openai_only(),
@@ -1926,7 +1926,7 @@ def test_validate_claude_model_openai_only_accepts_codex_model(monkeypatch):
 
     monkeypatch.setattr(model_catalog, "_probe_llm_catalog", _capture)
     args = _build_parser().parse_args(["optimize", "--model", "/m", "--framework", "vllm"])
-    model_catalog._resolve_models_for_run(
+    model_catalog.resolve_models_for_run(
         args,
         ("https://llm.example.invalid/Unified", "https://llm.example.invalid/Unified/v1"),
         claude_follows_codex=True,
@@ -2247,7 +2247,7 @@ def test_model_preflight_runs_off_the_event_loop_so_a_subscription_token_can_ans
     monkeypatch.setattr(cli.llm_config, "is_anthropic_only", lambda: False)
     monkeypatch.setattr(cli, "_preflight", Mock(return_value={}))
     monkeypatch.setattr(cli, "_check_codex_sandbox", Mock())
-    monkeypatch.setattr(cli, "_resolve_models_for_run", _resolve)
+    monkeypatch.setattr(cli, "resolve_models_for_run", _resolve)
     args = cli._build_parser().parse_args(["optimize", "--model", "/models/m"])
 
     with pytest.raises(PreflightDone):

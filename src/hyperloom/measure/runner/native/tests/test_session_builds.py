@@ -16,7 +16,7 @@ import pytest
 from hyperloom.measure.runner.native import recipes as recipes_module
 from hyperloom.measure.runner.native.isolated import Isolation
 from hyperloom.measure.runner.native.session import open_session
-from hyperloom.orchestrator.actions.executors.candidate_builds import TreeBuildStatus
+from hyperloom.rounds.candidate_builds import TreeBuildStatus
 from hyperloom.measure.runner.native import session_builds
 from hyperloom.inference_optimizer.native_builds import NativeBuildsRefused
 from hyperloom.measure.runner.native.session_builds import (

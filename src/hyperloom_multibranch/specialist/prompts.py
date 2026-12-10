@@ -541,7 +541,7 @@ _INFERENCEX_GRADING = _Grading(
 def _scriptable_grading() -> _Grading:
     """How a scriptable session is graded; the main flow's executors are imported here, not by the session's command."""
 
-    from hyperloom.orchestrator.actions.executors import SCRIPTABLE_QUALITY_LIMITS
+    from hyperloom.rounds.accuracy_gate import SCRIPTABLE_QUALITY_LIMITS
 
     limits = ", ".join(
         f"{key.rsplit('_', 1)[0].upper()} {'at least' if key.endswith('_min') else 'at most'} {limit:g}"

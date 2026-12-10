@@ -24,7 +24,6 @@ def test_from_dict_defaults_for_missing_keys():
     assert fb.channel == "nogit"
     assert fb.tried_levels == []
     assert fb.stderr == ""
-    assert fb.rejected_hunks == ""
     assert fb.source_context == ""
 
 
@@ -34,7 +33,6 @@ def test_to_dict_from_dict_roundtrip():
         channel="git",
         tried_levels=[1, 0],
         stderr="err",
-        rejected_hunks="rej",
         source_context="ctx",
     )
     restored = ApplyFeedback.from_dict(fb.to_dict())
@@ -47,7 +45,6 @@ def test_format_for_mandate_minimal_only_header_and_channel():
     assert "only.patch" in block
     assert "Channel: nogit" in block
     assert "stderr" not in block
-    assert "Rejected hunks" not in block
     assert "Source context" not in block
 
 
@@ -57,13 +54,11 @@ def test_format_for_mandate_all_sections():
         channel="git",
         tried_levels=[1],
         stderr="boom",
-        rejected_hunks="@@ -1 +1 @@",
         source_context="  1| code",
     )
     block = fb.format_for_mandate()
     assert "Tried strip levels: [1]" in block
     assert "boom" in block
-    assert "Rejected hunks" in block
     assert "Source context" in block
 
 

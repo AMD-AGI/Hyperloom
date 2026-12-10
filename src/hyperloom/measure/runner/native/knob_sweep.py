@@ -44,7 +44,7 @@ from typing import Any, ContextManager
 from hyperloom.common.outside_facts import LLAMACPP_BACKEND_OPS, kernel_knobs
 from hyperloom.common.outside_facts.kernel_knob import KernelKnobSpec, KnobKey, KnobSpecError
 from hyperloom.measure.runner.native.backend_ops import CHECK_OK, BackendOpsError, MulMatCase, case_file
-from hyperloom.orchestrator.actions.executors.candidate_builds import TreeBuild
+from hyperloom.rounds.candidate_builds import TreeBuild
 
 __all__ = [
     "DEFAULT_COPIES",

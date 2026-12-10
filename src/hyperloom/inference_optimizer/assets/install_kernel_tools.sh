@@ -250,7 +250,7 @@ ensure_python() {
 
 # Pin `git` and `patch`: applying a kernel or recipe patch to a framework tree
 # runs `git apply`, and `patch` where the tree is not a git checkout
-# (orchestrator/actions/executors/patching/). Stripped upstream runtime images
+# (hyperloom_common/patch_apply.py). Stripped upstream runtime images
 # sometimes ship without one or both.
 ensure_patch_tools() {
   log "ensuring git + patch (required to apply kernel and recipe patches)"
@@ -653,7 +653,7 @@ write_env_file() {
   # (with their retired spellings) are removed first, before any write below copies .env; a link there is replaced, or
   # removed when it points at anything but a regular file. They were never loaded (load_dotenv_no_clobber skips them
   # in such a .env), so none of them, another account's included, reached the file above. Readers that took them from
-  # .env take them from that file instead (install.sh preflight_load_dotenv, preflight's _load_dotenv_fallback).
+  # .env take them from that file instead (install.sh preflight_load_dotenv, preflight's load_dotenv_fallback).
   # Asked before the first write below, which replaces .env with a file of this account's.
   # Every other line such a .env would not lend goes with them (runtime_env_keep_lent_dotenv_lines): the writes below
   # leave a file of this account's, which the next reader may find private, so a line another account planted
@@ -840,7 +840,7 @@ ensure_claude_cli() {
     return 0
   fi
   HOME="$_claude_home" "${PYTHON:-python3}" -c \
-    'from hyperloom.inference_optimizer.cli.credentials import write_claude_config; write_claude_config()' \
+    'from hyperloom.common.preflight.credentials import write_claude_config; write_claude_config()' \
     || warn "~/.claude/config.json not written"
 }
 

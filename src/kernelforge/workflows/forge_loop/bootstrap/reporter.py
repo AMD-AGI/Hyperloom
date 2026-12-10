@@ -183,7 +183,7 @@ class _RunReporter:
         except FileNotFoundError:
             # An incomplete run has no tracker record; the result must still be emitted so callers can reject it.
             return
-        result["iteration_count"] = len(completed_experiment.iterations)
+        result["iteration_count"] = completed_experiment.iteration_count
         result["checkpoint"] = completed_experiment.checkpoint
 
     def write_result_json(self, result: dict) -> None:

@@ -5,11 +5,19 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 
 from hyperloom.common.gain_math import AGENTX_ERROR_RATE_THRESHOLD_PCT
-from hyperloom.common.round_measurement import AGENTX_CONTEXT_OVERFLOW_SKIPPED, LATENCY_SOURCE, round_measurement
-from hyperloom.orchestrator.actions.executors.benchmark_result import is_valid_measurement
+from hyperloom.common.agentx_objective import AgentXObjective
+from hyperloom.common.round_measurement import (
+    AGENTX_CONTEXT_OVERFLOW_SKIPPED,
+    LATENCY_SOURCE,
+    agentx_report_field,
+    round_measurement,
+)
+from hyperloom.rounds.benchmark_result import is_valid_measurement
 from inference_suite.contracts import (
     FIXED_METRIC_KEYS,
     AgentxResult,
@@ -134,6 +142,17 @@ def test_an_agentx_round_maps_its_throughput_and_latency_in_milliseconds() -> No
     assert measurement["round_succeeded"] is True
 
 
+@pytest.mark.parametrize("objective", list(AgentXObjective))
+def test_the_report_field_of_each_agentx_objective_holds_what_the_measurement_reads(
+    objective: AgentXObjective,
+) -> None:
+    report = _agentx()
+    document: Any = report.to_document()
+    for name in agentx_report_field(objective.metric).split("."):
+        document = document[name]
+    assert document == round_measurement(report, None)[objective.metric]
+
+
 def test_the_agentx_error_rate_leaves_warmup_drops_out() -> None:
     # (dropped - warmup) / (successful + errors): (22 - 14) / (90 + 10).
     assert round_measurement(_agentx(), None)["request_error_rate"] == pytest.approx(8.0)
@@ -206,7 +225,7 @@ def test_an_error_rate_at_the_threshold_is_still_valid() -> None:
 
 
 def test_a_profiled_agentx_round_is_diagnostic_only_and_succeeds() -> None:
-    profiled = _agentx(profile=ProfileResult(trace_dirs=("profile/torch_trace",), has_step_traces=False))
+    profiled = _agentx(profile=ProfileResult(trace_dirs=("profile/torch_trace",)))
     measurement = round_measurement(profiled, None)
     assert measurement["diagnostic_only"] is True
     assert measurement["valid_measurement"] is False
@@ -231,9 +250,7 @@ def test_a_scriptable_round_maps_its_script_result_and_carries_its_quality_gate(
         "throughput_unit": "img/s",
         "quality_gate": quality,
     }
-    report = _fixed(
-        workload_kind=WorkloadKind.SCRIPTABLE, fixed=None, scriptable=ScriptableResult("client/r.json", result)
-    )
+    report = _fixed(workload_kind=WorkloadKind.SCRIPTABLE, fixed=None, scriptable=ScriptableResult(result))
     measurement = round_measurement(report, None)
     assert (measurement["output_throughput"], measurement["completed_requests"]) == (0.5, 4)
     assert (measurement["latency_s"], measurement["throughput_unit"]) == (2.0, "img/s")
@@ -277,7 +294,6 @@ def _mlperf(**result: object):
     section = MlperfResult(
         "client/mlperf_artifacts/run/result_summary.json",
         None,
-        "client/inferencex_result.json",
         {**_MLPERF_RESULT, **result},
     )
     return _report(workload_kind=WorkloadKind.MLPERF, fixed=None, profile=None, eval=None, mlperf=section)

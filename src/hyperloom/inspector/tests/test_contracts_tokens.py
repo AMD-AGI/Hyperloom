@@ -63,8 +63,8 @@ def test_baseline_raw_result_is_read_from_its_measure_round(tmp_path: Path) -> N
 
 def _result_path(session: Path, task_id: str, name: str, *below: str, kind: str = "explore") -> Path:
     from hyperloom.inference_optimizer.session.session_paths import runs_dir, variant_slug
-    from hyperloom.orchestrator.actions.executors._suite.rounds import RUN_DIR_PREFIX
-    from hyperloom.orchestrator.actions.executors.grid._grid_base import variant_slot
+    from hyperloom.rounds.grid.grid_base import variant_slot
+    from hyperloom.rounds.suite.rounds import RUN_DIR_PREFIX
 
     grid_root = runs_dir(session, kind, task_id)
     if kind == "explore":
@@ -85,7 +85,7 @@ def test_benchmark_result_written_by_the_dataset_client_is_a_point(tmp_path: Pat
     points = producers.watch(session).streams["benchmark"].items
     where = "derive.py (benchmark_point)"
     assert len(points) == 1 and points[0]["variant"] == variant_slug("tp=2 mnbt"), contract_message(
-        "explore.py slot / _grid_base.variant_slot", where, points
+        "explore.py slot / grid_base.variant_slot", where, points
     )
     missing = [f"{s}_{k}" for k, stats in points[0]["latency"].items() for s, v in stats.items() if v is None]
     assert not missing and points[0]["ts"] == 1004.0, contract_message(
@@ -94,19 +94,19 @@ def test_benchmark_result_written_by_the_dataset_client_is_a_point(tmp_path: Pat
 
 
 def test_the_warmup_round_is_not_a_point(tmp_path: Path) -> None:
-    from hyperloom.orchestrator.actions.executors.grid._grid_base import WARMUP_ROUND_DIR
+    from hyperloom.rounds.grid.grid_base import WARMUP_ROUND_DIR
 
     session = producers.new_session(tmp_path)
     path = _result_path(session, "t-exp", "v", WARMUP_ROUND_DIR)
     parts = path.relative_to(session / "runs").parts
     point = derive.benchmark_point(parts, producers.dataset_client_result(), None)
-    assert point is None, contract_message("grid._grid_base.WARMUP_ROUND_DIR", _BENCH, f"{'/'.join(parts)} is plotted")
+    assert point is None, contract_message("grid_base.WARMUP_ROUND_DIR", _BENCH, f"{'/'.join(parts)} is plotted")
 
 
 def test_baseline_rounds_are_left_to_the_baseline_point() -> None:
     from hyperloom.orchestrator.actions.executors.benchmark_run import records
 
-    for name in (records._WARMUP_ROUND_DIR, records._MEASURE_ROUND_DIR, records._ACCURACY_ROUND_DIR):
+    for name in records._DOUBLE_RUN_ROUND_DIRS:
         parts = ("baseline", "t-base", name, "benchmark_vllm_1", "inferencex_result.json")
         assert derive.benchmark_point(parts, producers.dataset_client_result(), None) is None, contract_message(
             "benchmark_run.records", _BENCH, f"baseline round {name} plotted twice"

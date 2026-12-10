@@ -47,13 +47,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from hyperloom.common.agentx_objective import AgentXObjective
-from hyperloom_multibranch.contracts.blackboard.vocab import CommitOrigin, LineageKind
-from hyperloom_multibranch.blackboard.codec import encode
-from hyperloom_multibranch.blackboard.knowledge.warm_start import MODEL_LABEL as MODEL
-from hyperloom_multibranch.blackboard.local.files import encode_json, publish_once
+from hyperloom_common.kb_store import MODEL_LABEL as MODEL
+from hyperloom_multibranch.contracts.blackboard.vocab import LineageKind
 from hyperloom_multibranch.blackboard.rsi.archive import SearchTree, written_by
-from hyperloom_multibranch.blackboard.rsi.history import judged_tests, stall_odds
-from hyperloom_multibranch.blackboard.rsi.lessons import published_records
+from hyperloom_multibranch.blackboard.rsi.history import first_commit_minutes, judged_tests, stall_odds
+from hyperloom_multibranch.blackboard.rsi.lessons import publish_record, published_records
 from hyperloom_multibranch.blackboard.rsi.playbook import (
     Crowned,
     Playbook,
@@ -73,6 +71,7 @@ from hyperloom_multibranch.blackboard.rsi.replay import (
     PolicyRow,
     SchedulingComparison,
     compare,
+    compare_both_ways,
     stops_in,
     variants,
 )
@@ -151,6 +150,18 @@ def r0(candidate: Playbook, parent: Playbook | None) -> Rung:
     return Rung("R0", not found, "; ".join(found) or "within its bounds, one change of its parent")
 
 
+def _beside(
+    candidate: Playbook, champion: Playbook, trees: Sequence[SearchTree], runs: int
+) -> tuple[PolicyRow, PolicyRow]:
+    """``candidate``'s row of the scheduling replay of ``trees`` beside ``champion``, with ``h(k)`` optimistic beyond
+    the data, then pessimistic."""
+
+    pair = {champion.label: champion, candidate.label: candidate}
+    found = compare_both_ways(trees, pair, runs, champion.label)
+    held, dropped = (next(row for row in comparison.rows if row.label == candidate.label) for comparison in found)
+    return held, dropped
+
+
 def r1(candidate: Playbook, champion: Playbook, trees: Sequence[SearchTree], *, runs: int = REPLAY_RUNS) -> Rung:
     """R1: ``candidate`` beside ``champion`` in the scheduling replay of ``trees``, both ways beyond the data; over
     fewer than :data:`MIN_REPLAYED_SESSIONS` trees it cannot tell, and does not pass."""
@@ -161,12 +172,8 @@ def r1(candidate: Playbook, champion: Playbook, trees: Sequence[SearchTree], *, 
     unplayed = [name for name in changed if name not in REPLAYED_NUMBERS]
     if unplayed:
         return Rung("R1", True, f"{', '.join(unplayed)}: the replay does not play it", skipped=True)
-    lows = []
-    pair = {champion.label: champion, candidate.label: candidate}
-    for beyond in (OPTIMISTIC, PESSIMISTIC):
-        found = compare(trees, pair, baseline=champion.label, drawn=Draws(runs=runs, beyond=beyond))
-        row = next(item for item in found.rows if item.label == candidate.label)
-        lows.append((beyond, row.gain_difference, row.difference_low))
+    rows = zip((OPTIMISTIC, PESSIMISTIC), _beside(candidate, champion, trees, runs))
+    lows = [(beyond, row.gain_difference, row.difference_low) for beyond, row in rows]
     passed = all(low > 0 for _, _, low in lows)
     said = "; ".join(f"{beyond} {gain:+.2f} points (low {low:+.2f})" for beyond, gain, low in lows)
     if len(trees) < MIN_REPLAYED_SESSIONS:
@@ -196,7 +203,7 @@ def _stall_at(tree: SearchTree, name: str, t_s: float) -> tuple[int, bool] | Non
     branch = next((item for item in tree.branches if item.name == name), None)
     if branch is None:
         return None
-    own = [c.t_s for c in branch.commits if c.origin is CommitOrigin.COMMIT and not c.merge_failed and c.t_s <= t_s]
+    own = [commit.t_s for commit in branch.own_commits if commit.t_s <= t_s]
     since = max(own, default=branch.opened_s)
     return sum(1 for when in judged_tests(branch) if since < when <= t_s), bool(own)
 
@@ -364,11 +371,7 @@ def session_measures(tree: SearchTree, audit: StopAudit) -> dict[str, float]:
     committed, and its best gain per GPU hour."""
 
     opened = [branch for branch in tree.branches if branch.steered and branch.origin is not LineageKind.ROOT]
-    firsts = [
-        (min(c.t_s for c in branch.commits if c.origin is CommitOrigin.COMMIT) - branch.opened_s) / _MINUTE
-        for branch in opened
-        if any(c.origin is CommitOrigin.COMMIT for c in branch.commits)
-    ]
+    firsts = [minutes for minutes in map(first_commit_minutes, opened) if minutes is not None]
     gpu_hours = sum(branch.gpu_seconds for branch in tree.branches if branch.steered) / 3600.0
     found: dict[str, float] = {"early_stops": float(audit.early_stops)}
     if audit.probations:
@@ -386,7 +389,7 @@ def session_measures(tree: SearchTree, audit: StopAudit) -> dict[str, float]:
 
 def _keep(folder: Path, session_id: str, fmt: str, record: object) -> bool:
     path = folder / f"{re.sub(r'[^A-Za-z0-9._-]+', '-', session_id)}.json"
-    return publish_once(path, encode_json({"format": fmt, "record": encode(record)}))
+    return publish_record(path, fmt, record)
 
 
 def record_trial(pool: PlaybookPool, trial: Trial) -> bool:
@@ -661,10 +664,7 @@ def replay_standing(
 
     champion = pool.champion()
     playbooks = {**variants(), **{playbook.label: playbook for playbook in pool.on_trial()}, champion.label: champion}
-    found = tuple(
-        compare(trees, playbooks, baseline=champion.label, drawn=Draws(runs=CLOSE_REPLAY_RUNS, beyond=beyond))
-        for beyond in (OPTIMISTIC, PESSIMISTIC)
-    )
+    found = compare_both_ways(trees, playbooks, CLOSE_REPLAY_RUNS, champion.label)
     held, dropped = ({row.label: row for row in comparison.rows} for comparison in found)
     rows = tuple(
         _standing_row(label, row, dropped[label], playbooks.get(label), len(trees))
@@ -682,25 +682,8 @@ def r1_reading(candidate: Playbook, champion: Playbook, trees: Sequence[SearchTr
     changed = changes(champion, candidate)
     if not trees or not changed or any(name not in REPLAYED_NUMBERS for name in changed):
         return None
-    pair = {champion.label: champion, candidate.label: candidate}
-    found = [
-        next(
-            row
-            for row in compare(
-                trees, pair, baseline=champion.label, drawn=Draws(runs=CLOSE_REPLAY_RUNS, beyond=beyond)
-            ).rows
-            if row.label == candidate.label
-        )
-        for beyond in (OPTIMISTIC, PESSIMISTIC)
-    ]
-    return StandingRow(
-        candidate.label,
-        Difference.of(found[0]),
-        Difference.of(found[1]),
-        candidate.numbers,
-        candidate.rules,
-        len(trees),
-    )
+    held, dropped = _beside(candidate, champion, trees, CLOSE_REPLAY_RUNS)
+    return _standing_row(candidate.label, held, dropped, candidate, len(trees))
 
 
 def record_standing(pool: PlaybookPool, standing: ReplayStanding) -> bool:

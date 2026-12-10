@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, Mapping
 from hyperloom_common.coerce import to_float
 from hyperloom.inference_optimizer.protocol.intent import IntentType
 from hyperloom.orchestrator.lever import LEVER_CONFIG
-from ..actions.executors.benchmark_result import is_valid_measurement
+from hyperloom.rounds.benchmark_result import is_valid_measurement
 from ..actions.executors.integrate._integrate_vocabulary import RESULT_BENCHED
 from ..phases import machine_state as _phase_state
 from ..policy.denial import PolicyDenied

@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Land a Controller patch whose context an already-kept patch has moved.
+"""Merge a patch whose context an already-kept patch has moved, in scratch: the tree is read and never written.
 
 Controller lanes run in parallel from one pinned base commit, so two lanes that
 touch the same file each ship a diff written against that same base.
@@ -15,16 +15,22 @@ Observed in the Kimi-K3 session of 2026-09-13, where ``flydsl_moe_stage2``
 touched disjoint functions and defined disjoint module-level symbols; they
 collided only because each inserted its own sweep helpers at the same anchor.
 
-A stale diff is resolved here in three escalating steps: ``git apply -3``,
-which settles pure line drift; keeping both sides of every conflict region
-whose merge base is empty, which is what two independent insertions at one
-anchor look like; and an LLM for the regions where the lanes genuinely edited
-the same lines. Anything the last two steps reconstruct must still contain
-every line either side added, or it is discarded.
+A stale diff is merged file by file. The base of a file is the blob the diff's
+``index`` line names, read from the repository; theirs is the diff applied to
+the bases; ours is the file as it stands. ``git merge-file`` settles pure line
+drift. What it leaves conflicted is resolved in two escalating steps: keeping
+both sides of every conflict region whose merge base is empty, which is what
+two independent insertions at one anchor look like; and a resolver for the
+regions where the lanes genuinely edited the same lines. Anything those two
+steps reconstruct must still contain every line either side added, or the merge
+is refused. A file whose blob the repository lacks has the file as it stands
+for a base, so the diff has to apply to it as written.
 
-Nothing here decides a KEEP. The E2E gate downstream still measures and still
-reverts, so a bad merge costs what a dropped patch already costs -- the patch
-does not land -- and can never produce an unmeasured KEEP.
+The outcome is a change with both images of each file in scratch, for the
+caller to place, or a refusal. Nothing here decides a KEEP. The E2E gate
+downstream still measures and still reverts, so a bad merge costs what a
+dropped patch already costs -- the patch does not land -- and can never produce
+an unmeasured KEEP.
 """
 
 from __future__ import annotations
@@ -32,19 +38,24 @@ from __future__ import annotations
 import ast
 import logging
 import re
-import subprocess
-from collections.abc import Sequence
+import shutil
+import stat
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
-from hyperloom_common.unified_diff import parse_unified_diff
-from hyperloom.orchestrator.actions.executors.patching._patch_snapshot import (
-    _commit_strip_level,
-    _patch_touched_paths,
+from hyperloom_common.git_safety import scratch_git
+from hyperloom_common.patch_apply import (
+    STRIP_LEVELS,
+    Change,
+    ChangedFile,
+    Refusal,
+    Refused,
+    compute_change,
+    stage_named_files,
 )
-from hyperloom.orchestrator.actions.executors.patching._patch_git import _git_apply, _git_restore_to_head
-from hyperloom.orchestrator.specialists.patch_safety import patch_file_targets
+from hyperloom_common.unified_diff import base_blobs, parse_unified_diff, strip_path_components
 
 log = logging.getLogger(__name__)
 
@@ -58,6 +69,8 @@ _LLM_CONNECT_TIMEOUT_S = 15.0
 _LLM_MAX_TOKENS = 8000
 #: Lines of unconflicted source shown either side of a region, for context.
 _CONTEXT_LINES = 40
+
+_OURS, _BASE, _THEIRS = "ours", "base", "theirs"
 
 _MARKER_RE = re.compile(r"^(<<<<<<< |\|\|\|\|\|\|\||=======$|>>>>>>> )", re.MULTILINE)
 _CONFLICT_RE = re.compile(
@@ -79,21 +92,36 @@ Rules:
 5. Indent as the region does. The reply is spliced in exactly where the markers are."""
 
 
-@dataclass(frozen=True)
-class PatchMergeOutcome:
-    """What the resolution managed, and how much of the patch it had to rebuild."""
+def _note(steps: Sequence[str]) -> str:
+    return " (" + "; ".join(steps) + ")" if steps else ""
 
-    applied: bool
-    strategy: str = ""
-    error: str = ""
+
+@dataclass(frozen=True)
+class Merged:
+    """A patch merged onto the tree: the change that lands it, each file with the image it has and the one it gets.
+
+    ``strategy`` is the furthest step any file needed and ``steps`` what was done, for the round's record.
+    """
+
+    change: Change
+    strategy: str
     steps: tuple[str, ...] = ()
-    #: Set when the patch could not be reconciled with the worktree, as opposed
-    #: to git failing to write a patch that had already passed ``--check``.
-    conflicted: bool = False
 
     def note(self) -> str:
         """The steps taken, as a suffix for the integration result's reason."""
-        return " (" + "; ".join(self.steps) + ")" if self.steps else ""
+        return _note(self.steps)
+
+
+@dataclass(frozen=True)
+class MergeRefused:
+    """A patch that could not be reconciled with the tree: why, after which steps."""
+
+    error: str
+    steps: tuple[str, ...] = ()
+
+    def note(self) -> str:
+        """The steps taken and the refusal they ended in, as a suffix for the strict apply's error."""
+        return _note((*self.steps, self.error))
 
 
 @dataclass(frozen=True)
@@ -122,6 +150,13 @@ class ConflictQuery:
     labels: MergeLabels
 
 
+class ConflictResolver(Protocol):
+    """Resolves one conflicted region."""
+
+    async def __call__(self, query: ConflictQuery) -> str | None:
+        """Return the lines that replace ``query.region``, or ``None`` to decline."""
+
+
 @dataclass(frozen=True)
 class LandingContext:
     """What a patch is landed alongside, named for the resolver and held to by the merge.
@@ -131,29 +166,27 @@ class LandingContext:
         landed_operator_ids: Operators already committed.
         landed_patches: Their diffs. Every line they added must survive a merge.
         intent: What the incoming patch optimizes.
+        resolver: Resolves a region both sides rewrote; without one such a region refuses the merge.
     """
 
     operator_id: str = ""
     landed_operator_ids: Sequence[str] = ()
     landed_patches: Sequence[Path] = ()
     intent: str = ""
+    resolver: ConflictResolver | None = None
 
 
-class ConflictResolver(Protocol):
-    """Resolves one conflicted region."""
-
-    async def __call__(self, query: ConflictQuery) -> str | None:
-        """Return the lines that replace ``query.region``, or ``None`` to decline."""
+#: Reads the blob an ``index`` line names, by its full or abbreviated id; ``None`` when the repository has no such blob.
+BaseReader = Callable[[str], bytes | None]
 
 
-def _run_git(repo: Path, *args: str, timeout: float = 120.0) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["git", "-C", str(repo), *args],
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        check=False,
-    )
+@dataclass(frozen=True)
+class _MergedFile:
+    """One file both the tree and the patch hold: the copy of it as it stands, and its merge in scratch."""
+
+    path: str
+    standing: Path
+    merged: Path
 
 
 def _first_line(text: str) -> str:
@@ -161,51 +194,6 @@ def _first_line(text: str) -> str:
         if line.strip():
             return line.strip()
     return ""
-
-
-def _unmerged_paths(repo: Path) -> list[str]:
-    completed = _run_git(repo, "diff", "--name-only", "--diff-filter=U")
-    return [line.strip() for line in completed.stdout.splitlines() if line.strip()]
-
-
-def _staged_additions(repo: Path) -> list[str]:
-    """Paths staged by the attempt that HEAD does not carry."""
-    completed = _run_git(repo, "diff", "--cached", "--name-only", "--diff-filter=A", "HEAD")
-    return [line.strip() for line in completed.stdout.splitlines() if line.strip()]
-
-
-def _abandon_attempt(repo: Path, touched: Sequence[str]) -> None:
-    """Undo everything a refused attempt wrote, index included.
-
-    ``git apply -3`` implies ``--index``, so a refused attempt leaves its work
-    staged. The next lane's KEEP stages its own paths and then commits the
-    whole index, which would publish this lane's leftovers under that lane's
-    name. ``touched`` alone does not cover them: it is read before the patch
-    runs, and a file the patch creates does not exist yet to be named.
-    """
-    created = _staged_additions(repo)
-    for relative in created:
-        (repo / relative).unlink(missing_ok=True)
-    paths = list(dict.fromkeys([*touched, *created, *_unmerged_paths(repo)]))
-    if not paths:
-        _git_restore_to_head(repo)
-        return
-    # Unstage first: `checkout --force HEAD --` cannot clear an index entry for
-    # a path HEAD has never carried, and refuses the whole pathspec over it.
-    _run_git(repo, "reset", "-q", "--", *paths)
-    survivors = [path for path in paths if path not in created]
-    if survivors:
-        _git_restore_to_head(repo, survivors)
-
-
-def _strip_level(repo: Path, patch_path: Path) -> int:
-    """The ``-p`` level for a patch, chosen by which paths exist.
-
-    ``--check`` probing cannot pick a level for the patch this module exists to
-    handle, because that patch fails the check at every level.
-    """
-    pairs = patch_file_targets(patch_path.read_text(encoding="utf-8", errors="replace"))
-    return _commit_strip_level(repo, pairs) if pairs else 1
 
 
 def _added_lines(patch_text: str) -> set[str]:
@@ -218,23 +206,33 @@ def _added_lines(patch_text: str) -> set[str]:
     return {body for body in bodies if len(body) >= 4}
 
 
-def _missing_additions(repo: Path, patch_path: Path) -> list[str]:
-    """Lines ``patch_path`` adds that the worktree does not carry.
+def _lines(files: Sequence[Path]) -> set[str]:
+    """Every non-blank line of ``files``, whitespace-normalized."""
+    return {
+        " ".join(line.split())
+        for file in files
+        for line in file.read_text(encoding="utf-8", errors="replace").splitlines()
+        if line.strip()
+    }
 
-    Set-based on purpose: two lanes that inserted byte-identical boilerplate are
-    correctly merged by keeping one copy, and that copy witnesses both sides.
+
+def _dropped_additions(
+    text: str, landed_patches: Sequence[Path], held: Sequence[Path], carried: Sequence[Path]
+) -> list[str]:
+    """Lines either side added that the files ``carried`` after the merge lack: the first side that lost any, sorted.
+
+    The incoming side is every line ``text`` adds; the landed side is what a landed patch added and the files
+    ``held`` before the merge. Set-based on purpose: two lanes that inserted byte-identical boilerplate are correctly
+    merged by keeping one copy, and that copy witnesses both sides.
     """
-    wanted = _added_lines(patch_path.read_text(encoding="utf-8", errors="replace"))
-    if not wanted:
-        return []
-    present: set[str] = set()
-    for relative in _patch_touched_paths(repo, [patch_path]):
-        try:
-            text = (repo / relative).read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue
-        present |= {" ".join(line.split()) for line in text.splitlines() if line.strip()}
-    return sorted(wanted - present)
+    after, before = _lines(carried), _lines(held)
+    lost = sorted(_added_lines(text) - after)
+    for landed in landed_patches:
+        if lost:
+            break
+        added = _added_lines(landed.read_text(encoding="utf-8", errors="replace"))
+        lost = sorted((added & before) - after)
+    return lost
 
 
 def _module_level_names(text: str) -> list[str]:
@@ -257,22 +255,6 @@ def _tally(names: Sequence[str]) -> dict[str, int]:
     return counts
 
 
-def _head_text(repo: Path, relative: str) -> str:
-    completed = _run_git(repo, "show", f"HEAD:{relative}")
-    return completed.stdout if completed.returncode == 0 else ""
-
-
-def _rewrite_with_base_markers(repo: Path, relative: str) -> str:
-    """Re-render one conflicted file with the merge base between the markers.
-
-    ``git apply -3`` writes two-way markers, which cannot distinguish "both
-    sides inserted here" from "both sides rewrote what was here". The index
-    still holds all three stages, so ask git to render them.
-    """
-    _run_git(repo, "checkout", "--merge", "--conflict=diff3", "--", relative)
-    return (repo / relative).read_text(encoding="utf-8", errors="replace")
-
-
 def _union_disjoint(text: str) -> tuple[str, int, int]:
     """Keep both sides of every conflict region whose merge base is empty.
 
@@ -285,19 +267,19 @@ def _union_disjoint(text: str) -> tuple[str, int, int]:
 
     def replace(match: re.Match[str]) -> str:
         nonlocal unioned, overlapping
-        if match.group("base").strip():
+        if match.group(_BASE).strip():
             overlapping += 1
             return match.group(0)
         unioned += 1
-        ours, theirs = match.group("ours"), match.group("theirs")
+        ours, theirs = match.group(_OURS), match.group(_THEIRS)
         separator = "" if ours.endswith("\n\n") or not theirs.strip() else "\n"
         return f"{ours}{separator}{theirs}"
 
     return _CONFLICT_RE.sub(replace, text), unioned, overlapping
 
 
-def _reject_reason(repo: Path, relative: str, resolved: str) -> str:
-    """Why this resolution is not a merge, or ``""`` if it is one."""
+def _reject_reason(relative: str, resolved: str, standing: str) -> str:
+    """Why this resolution is not a merge of the file that read ``standing``, or ``""`` if it is one."""
     if _MARKER_RE.search(resolved):
         return f"{relative}: conflict markers survived"
     if not resolved.strip():
@@ -309,7 +291,7 @@ def _reject_reason(repo: Path, relative: str, resolved: str) -> str:
     except SyntaxError as error:
         return f"{relative}: merged source does not parse ({error.msg}, line {error.lineno})"
     try:
-        before = _tally(_module_level_names(_head_text(repo, relative)))
+        before = _tally(_module_level_names(standing))
     except SyntaxError:
         before = {}
     shadowed = sorted(name for name, count in _tally(merged_names).items() if count > 1 and count > before.get(name, 0))
@@ -375,7 +357,7 @@ def _resolver_prompt(query: ConflictQuery) -> str:
     )
 
 
-def _conflict_resolver() -> ConflictResolver | None:
+def deployment_resolver() -> ConflictResolver | None:
     """A resolver on whichever backend this deployment runs, or ``None``."""
     from hyperloom_common.llm.llm_config import AGENT_BACKEND_CLAUDE, AGENT_BACKEND_CODEX
 
@@ -498,17 +480,18 @@ async def _resolve_regions(
 
 
 async def _resolve_conflicts(
-    repo: Path,
-    conflicted: Sequence[str],
+    conflicted: Sequence[_MergedFile],
     *,
     resolver: ConflictResolver | None,
     labels: MergeLabels,
     steps: list[str],
 ) -> tuple[str, str]:
-    """Write a resolution for every conflicted file. Returns (strategy, error)."""
+    """Rewrite every conflicted file in scratch as its resolution. Returns (strategy, error)."""
     strategy = STRATEGY_UNION
-    for relative in conflicted:
-        marked = _rewrite_with_base_markers(repo, relative)
+    for file in conflicted:
+        relative = file.path
+        marked = file.merged.read_text(encoding="utf-8", errors="replace")
+        standing = file.standing.read_text(encoding="utf-8", errors="replace")
         resolved, unioned, overlapping = _union_disjoint(marked)
         if unioned:
             steps.append(f"{relative}: kept both sides of {unioned} disjoint insertion(s)")
@@ -517,7 +500,7 @@ async def _resolve_conflicts(
         # own copy of a helper -- is not a merge either, and it is exactly what
         # the resolver's fourth rule exists to reconcile. Hand it the marked
         # file rather than ending the ladder on a rejection.
-        rejection = "" if unresolved else _reject_reason(repo, relative, resolved)
+        rejection = "" if unresolved else _reject_reason(relative, resolved, standing)
         if unresolved or rejection:
             if resolver is None:
                 return strategy, rejection or f"{relative}: {overlapping} overlapping region(s), no resolver available"
@@ -531,94 +514,202 @@ async def _resolve_conflicts(
                     labels=labels,
                 )
             # The resolver is an injected callable reaching a network and an
-            # optional SDK; its failures share no base class, and an escape
-            # would abort integration with a marked-up tree still on disk.
+            # optional SDK; its failures share no base class, and one of them
+            # costs this patch its merge and nothing else.
             except Exception as failure:  # isolation boundary: one lane patch's conflict resolution
                 log.warning("conflict resolver failed for %s: %s", relative, failure, exc_info=True)
                 return strategy, f"{relative}: resolver call failed ({failure!r})"
             if error:
                 return strategy, error
             strategy = STRATEGY_LLM
-            rejection = _reject_reason(repo, relative, resolved)
+            rejection = _reject_reason(relative, resolved, standing)
 
         if rejection:
             return strategy, rejection
-        (repo / relative).write_text(resolved, encoding="utf-8")
-        _run_git(repo, "add", "--", relative)
+        file.merged.write_text(resolved, encoding="utf-8")
     return strategy, ""
 
 
-async def apply_patch_resolving_conflicts(
-    repo: Path,
-    patch_path: Path,
-    context: LandingContext = LandingContext(),
+@dataclass(frozen=True)
+class _Sides:
+    """A patch laid out for merging: the files it names as they stand, and what it changes in their bases."""
+
+    ours: Path
+    theirs: Change
+
+
+def _sides(tree: Path, text: str, scratch: Path, read_base: BaseReader) -> _Sides | MergeRefused:
+    """Stage the files the patch names as they stand, their bases, and the patch applied to the bases.
+
+    The patch is read at the first strip level at which the tree holds every file it names a blob for.
+    """
+    try:
+        blobs = base_blobs(text)
+    except ValueError as unreadable:
+        return MergeRefused(f"unreadable patch: {unreadable}")
+    if not blobs:
+        return MergeRefused("no merge base: the patch names no blob for a file it rewrites")
+    for level in STRIP_LEVELS:
+        ours = scratch / f"p{level}"
+        refused = stage_named_files(tree, text, level, ours)
+        if refused is None and all((ours / strip_path_components(path, level)).is_file() for path in blobs):
+            break
+        if refused is not None and refused.reason is not Refusal.DOES_NOT_APPLY:
+            return MergeRefused(f"{refused.reason.value}: {refused.detail}")
+    else:
+        return MergeRefused("no strip level at which the tree holds every file the patch rewrites")
+
+    base = scratch / _BASE
+    shutil.copytree(ours, base)
+    held = 0
+    for path, blob in blobs.items():
+        content = read_base(blob)
+        if content is not None:
+            (base / strip_path_components(path, level)).write_bytes(content)
+            held += 1
+    if not held:
+        return MergeRefused("no merge base: the repository holds none of the blobs the patch names")
+    theirs = compute_change(base, text, scratch / _THEIRS)
+    if isinstance(theirs, Refused):
+        return MergeRefused(f"the patch does not apply to its base: {_first_line(theirs.detail)}")
+    if theirs.level != level:
+        return MergeRefused(
+            f"the patch applies to its base at -p{theirs.level}, and names the tree's files at -p{level}"
+        )
+    return _Sides(ours, theirs)
+
+
+class _NotMergeable(Exception):
+    """A file both sides changed that git cannot merge; the message says why."""
+
+
+def _same_file(one: Path, other: Path) -> bool:
+    executable = [bool(path.stat().st_mode & stat.S_IXUSR) for path in (one, other)]
+    return executable[0] == executable[1] and one.read_bytes() == other.read_bytes()
+
+
+def _merge_file(file: _MergedFile, base: Path, theirs: Path) -> int:
+    """Leave at ``file.merged`` the merge of the standing file with what the patch made of ``base``, with the
+    permissions the patch gives it. Returns the number of regions left conflicted, each marked with its base.
+
+    Raises:
+        _NotMergeable: Git does not merge such a file, a binary one for example; the message is what it said.
+    """
+    file.merged.parent.mkdir(parents=True, exist_ok=True)
+    if base.read_bytes() == file.standing.read_bytes():
+        shutil.copyfile(theirs, file.merged)
+        conflicts = 0
+    else:
+        shutil.copyfile(file.standing, file.merged)
+        # Git rewrites the first file in place, byte for byte: output read through a pipe is decoded as text.
+        labels = ("-L", _OURS, "-L", _BASE, "-L", _THEIRS)
+        done = scratch_git(
+            file.merged.parent, "merge-file", "--diff3", *labels, file.merged.name, str(base), str(theirs)
+        )
+        conflicts = done.returncode
+        if not 0 <= conflicts < 128:
+            raise _NotMergeable(f"{file.path}: {_first_line(done.stderr) or 'git merge-file failed'}")
+    file.merged.chmod(stat.S_IMODE(theirs.stat().st_mode))
+    return conflicts
+
+
+@dataclass(frozen=True)
+class _Merges:
+    """The files of a patch merged one by one: those it creates or removes whole, those it rewrites merged with
+    the file as it stands, and which of these git left conflicted."""
+
+    whole: tuple[ChangedFile, ...]
+    merged: tuple[_MergedFile, ...]
+    conflicted: tuple[_MergedFile, ...]
+
+
+def _merge_files(sides: _Sides, into: Path) -> _Merges | MergeRefused:
+    whole: list[ChangedFile] = []
+    merged: list[_MergedFile] = []
+    conflicted: list[_MergedFile] = []
+    for changed in sides.theirs.files:
+        standing = sides.ours / changed.path
+        if changed.pre is None or changed.post is None:
+            whole.append(ChangedFile(changed.path, standing if changed.post is None else None, changed.post))
+            continue
+        file = _MergedFile(changed.path, standing, into / changed.path)
+        try:
+            if _merge_file(file, changed.pre, changed.post):
+                conflicted.append(file)
+        except _NotMergeable as why:
+            return MergeRefused(str(why))
+        merged.append(file)
+    return _Merges(tuple(whole), tuple(merged), tuple(conflicted))
+
+
+async def merge_onto(
+    tree: Path,
+    text: str,
+    scratch: Path,
     *,
-    resolver: ConflictResolver | None = None,
-) -> PatchMergeOutcome:
-    """Apply ``patch_path`` into ``repo``, rebuilding it if its context has moved.
+    read_base: BaseReader,
+    context: LandingContext = LandingContext(),
+) -> Merged | MergeRefused:
+    """Merge the patch ``text``, which no longer applies to ``tree`` as written, onto the files as they stand.
 
     Args:
-        repo: The integration checkout, at the commit carrying every KEEP so far.
-        patch_path: The publication's diff, written against the pinned base.
-        context: The incoming operator and what already landed beside it.
-        resolver: Overrides this deployment's resolver; tests inject here.
+        tree: The tree the patch is for, carrying every KEEP so far. It is read, never written.
+        text: The diff, written against the base its ``index`` lines name; decoded as for
+            :func:`hyperloom_common.patch_apply.compute_change`.
+        scratch: A directory of this call's own, empty or not there yet. The images of the change stay in it.
+        read_base: Reads a blob from the repository that tracks ``tree``.
+        context: The incoming operator, what already landed beside it, and who resolves a region both rewrote.
 
     Returns:
-        A :class:`PatchMergeOutcome`. Whenever ``applied`` is false the worktree
-        has been restored to HEAD, which carries every KEEP landed so far.
+        The change that lands the patch, or why there is none.
+
+    Raises:
+        GitUnavailable: Git could not be started, or did not answer in time.
+        OSError: The tree or a landed patch could not be read, or scratch written.
     """
-    touched = _patch_touched_paths(repo, [patch_path])
-    applies, strict_error = _git_apply(repo, patch_path, check_only=True)
-    if applies:
-        applied, error = _git_apply(repo, patch_path, check_only=False)
-        if applied:
-            return PatchMergeOutcome(applied=True, strategy=STRATEGY_STRICT)
-        _abandon_attempt(repo, touched)
-        return PatchMergeOutcome(applied=False, error=error or "git apply failed")
+    sides = _sides(tree, text, scratch, read_base)
+    if isinstance(sides, MergeRefused):
+        return sides
+    merges = _merge_files(sides, scratch / "merged")
+    if isinstance(merges, MergeRefused):
+        return merges
 
-    strict_error = strict_error or "git apply check failed"
-    steps = [f"verbatim apply refused: {_first_line(strict_error)}"]
-
-    def give_up(step: str) -> PatchMergeOutcome:
-        _abandon_attempt(repo, touched)
-        return PatchMergeOutcome(applied=False, error=strict_error, steps=(*steps, step), conflicted=True)
-
-    three_way = _run_git(repo, "apply", "-3", f"-p{_strip_level(repo, patch_path)}", str(patch_path))
-    conflicted = _unmerged_paths(repo)
-    if not conflicted:
-        if three_way.returncode != 0:
-            return give_up(f"three-way apply failed: {_first_line(three_way.stderr)}")
+    steps: list[str] = []
+    strategy = STRATEGY_THREE_WAY
+    if not merges.conflicted:
         # Not put through the added-line check below: git merged the hunks
-        # itself, and it cannot drop a side without leaving the path unmerged.
-        # That check exists for the two rungs that reconstruct a file instead.
+        # itself, and it cannot drop a side without marking a conflict. That
+        # check exists for the two steps that reconstruct a file instead.
         steps.append("three-way merge absorbed the drift")
-        return PatchMergeOutcome(applied=True, strategy=STRATEGY_THREE_WAY, steps=tuple(steps))
+    else:
+        steps.append(f"three-way left conflicts in {', '.join(file.path for file in merges.conflicted)}")
+        strategy, error = await _resolve_conflicts(
+            merges.conflicted,
+            resolver=context.resolver,
+            labels=MergeLabels(
+                ours_label=", ".join(context.landed_operator_ids) or "previously kept patches",
+                theirs_label=context.operator_id or "the incoming patch",
+                intent=context.intent,
+            ),
+            steps=steps,
+        )
+        if error:
+            return MergeRefused(error, tuple(steps))
+        held = [file.standing for file in merges.merged]
+        carried = [file.merged for file in merges.merged] + [file.post for file in merges.whole if file.post]
+        lost = _dropped_additions(text, context.landed_patches, held, carried)
+        if lost:
+            return MergeRefused(f"merge dropped {len(lost)} added line(s), first: {lost[0][:80]}", tuple(steps))
+        if strategy == STRATEGY_LLM:
+            steps.append("resolver merged the overlapping region(s)")
 
-    steps.append(f"three-way left conflicts in {', '.join(conflicted)}")
-    if resolver is None:
-        resolver = _conflict_resolver()
-    strategy, error = await _resolve_conflicts(
-        repo,
-        conflicted,
-        resolver=resolver,
-        labels=MergeLabels(
-            ours_label=", ".join(context.landed_operator_ids) or "previously kept patches",
-            theirs_label=context.operator_id or patch_path.stem,
-            intent=context.intent,
-        ),
-        steps=steps,
-    )
-    if error:
-        return give_up(error)
-
-    for source in (patch_path, *context.landed_patches):
-        missing = _missing_additions(repo, Path(source))
-        if missing:
-            return give_up(f"merge dropped {len(missing)} added line(s), first: {missing[0][:80]}")
-
-    if strategy == STRATEGY_LLM:
-        steps.append("resolver merged the overlapping region(s)")
-    return PatchMergeOutcome(applied=True, strategy=strategy, steps=tuple(steps))
+    rewritten = [
+        ChangedFile(file.path, file.standing, file.merged)
+        for file in merges.merged
+        if not _same_file(file.standing, file.merged)
+    ]
+    files = sorted([*merges.whole, *rewritten], key=lambda file: file.path)
+    return Merged(Change(sides.theirs.level, tuple(files)), strategy, tuple(steps))
 
 
 __all__ = [
@@ -626,10 +717,13 @@ __all__ = [
     "STRATEGY_STRICT",
     "STRATEGY_THREE_WAY",
     "STRATEGY_UNION",
+    "BaseReader",
     "ConflictQuery",
     "ConflictResolver",
     "LandingContext",
     "MergeLabels",
-    "PatchMergeOutcome",
-    "apply_patch_resolving_conflicts",
+    "MergeRefused",
+    "Merged",
+    "deployment_resolver",
+    "merge_onto",
 ]

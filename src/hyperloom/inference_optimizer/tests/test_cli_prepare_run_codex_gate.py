@@ -56,7 +56,7 @@ def _prepare_run(
     monkeypatch.setattr(cli, "_check_codex_sandbox", checked)
     monkeypatch.setattr(
         cli,
-        "_resolve_models_for_run",
+        "resolve_models_for_run",
         lambda *_a, **follows: steps.append(f"models:{sorted(name for name, on in follows.items() if on)}"),
     )
     monkeypatch.setattr(cli, "_start_experience_kb", lambda: None)

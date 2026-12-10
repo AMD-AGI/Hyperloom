@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Any
 
 from hyperloom_common.jsonio import read_jsonl
-from hyperloom_multibranch.contracts.blackboard.peers import Intent, TestKind
+from hyperloom_multibranch.contracts.blackboard.peers import TestKind
 from hyperloom_multibranch.contracts.blackboard.records import Learning, BlackboardSnapshot, Writer, is_lesson_id
 from hyperloom_multibranch.contracts.blackboard.vocab import COMMITTING, LearningKind, Role
 from hyperloom_multibranch.blackboard.families import Family, Mechanism, family_of
@@ -131,14 +131,12 @@ HERE, PAST = "here", "past"
 
 @dataclass(frozen=True)
 class BranchTest:
-    """One test a branch requested: when, in which direction, whether it committed, whether it ended with a result,
-    the words of its change, and its families: of what it changed, and of what its intent says."""
+    """One test a branch requested: when, whether it committed, the words of its change, and its families: of what
+    it changed, and of what its intent says."""
 
     at: float
-    intent: Intent | None
     committed: bool
     change: frozenset[str] = frozenset()
-    ended: bool = False
     families: frozenset[Family] = frozenset()
 
 
@@ -151,15 +149,13 @@ def branch_tests(snapshot: BlackboardSnapshot) -> dict[str, list[BranchTest]]:
             intent = snapshot.intents.get(record.request.intent_fingerprint)
             change = frozenset(str(change_document(record.request.delta)["summary"]).split())
             committed = record.conclusion in COMMITTING and not record.landed_retraction
-            ended = record.result is not None
             families: frozenset[Family] = frozenset()
             if intent is not None:
                 said = family_of(intent.target, intent.mechanism, intent.layer)
                 families = frozenset(
                     {family_of(intent.target, intent.mechanism, intent.layer, record.request.delta), said}
                 )
-            test = BranchTest(record.requested_at, intent, committed, change, ended, families)
-            found[record.request.branch].append(test)
+            found[record.request.branch].append(BranchTest(record.requested_at, committed, change, families))
     return found
 
 

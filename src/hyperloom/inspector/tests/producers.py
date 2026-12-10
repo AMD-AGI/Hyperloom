@@ -201,9 +201,9 @@ async def announce_result(coord: Coordinator, task: Any) -> None:
 
 
 def variant_progress_notes(names: list[str], statuses: list[str], throughputs: list[float | None]) -> list[dict]:
-    """The grid runner's progress notes for variants that landed (``_grid_runner._variant_progress_note``)."""
-    grid_base = Upstream("hyperloom.orchestrator.actions.executors.grid._grid_base")
-    progress_note = Upstream("hyperloom.orchestrator.actions.executors.grid._grid_runner")._variant_progress_note
+    """The grid runner's progress notes for variants that landed (``grid_runner._variant_progress_note``)."""
+    grid_base = Upstream("hyperloom.rounds.grid.grid_base")
+    progress_note = Upstream("hyperloom.rounds.grid.grid_runner")._variant_progress_note
     grid = [grid_base.GridVariant(name=n, extra_server_args="", extra_envs={}) for n in names]
     landed = [
         grid_base.VariantResult(name=n, extra_server_args="", extra_envs={}, status=s, output_throughput=t)

@@ -17,7 +17,7 @@ from ..policy.denial import PolicyDenied
 from ..policy.gate import SPECIALIST_ACTION_NAME
 from ..policy.projection import gpu_specialist_ceiling, serving_tp_for_policy
 from ..specialists.profile import is_authoring_specialist, requires_gpu, uses_whole_machine_gpu_lane
-from ._explore_grid import explore_grid_denial
+from ._explore_grid import explore_grid_denial, explore_session_file_denial
 from ._untested_backlog import untested_backlog_denial
 from ..state.task_registry import IllegalTransition, Task, TaskNotFound
 from .time_budget import (
@@ -222,6 +222,7 @@ class AdmissionMixin:
             or untested_backlog_denial(action_name, params, self.shared_state, self.tasks)
             # Last: a session out of time is told so before an explore is told its grid is missing.
             or explore_grid_denial(action_name, params, self.shared_state)
+            or explore_session_file_denial(action_name, params, self.shared_state, self.session_dir)
         )
 
     async def _cancel_queued_task_over_budget(self, task: Task) -> bool:

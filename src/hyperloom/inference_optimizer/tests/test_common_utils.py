@@ -112,22 +112,22 @@ def test_llm_config_parse_edges() -> None:
     assert claude_sdk_env_options(env={}) == {}
 
 
-# inference_optimizer.cli.credentials
+# hyperloom.common.preflight.credentials
 
 
 def test_credentials_validate_and_reset_claude_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from hyperloom.inference_optimizer.cli import credentials
+    from hyperloom.common.preflight import credentials
 
     for key in ("OPENAI_BASE_URL", "ANTHROPIC_BASE_URL", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("REPO_ROOT", str(tmp_path))
     with pytest.raises(SystemExit) as exc:
-        credentials._validate_credentials()
+        credentials.validate_credentials()
     assert exc.value.code == 2
 
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://anthropic.example")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "anthropic-test-key")
-    credentials._validate_credentials()
+    credentials.validate_credentials()
 
     monkeypatch.setenv("HOME", str(tmp_path))
     credentials._reset_claude_config_to_upstream("anthropic-test-key", "https://anthropic.example")
@@ -141,7 +141,7 @@ def test_credentials_validate_and_reset_claude_config(tmp_path: Path, monkeypatc
 
 def test_reset_claude_config_leaves_file_alone_for_oauth_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """primaryApiKey is API-credits billing; with only a subscription token there is no key to write, so the installers' no-op behaviour applies here too."""
-    from hyperloom.inference_optimizer.cli import credentials
+    from hyperloom.common.preflight import credentials
 
     oauth_env = "_".join(("CLAUDE", "CODE", "OAUTH", "TOKEN"))
     monkeypatch.setenv(oauth_env, "sk-ant-oat01-fake")
@@ -162,7 +162,7 @@ def test_reset_claude_config_refuses_a_token_that_also_sits_in_the_key_var(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The one shape where this guard is the only thing standing in the way."""
-    from hyperloom.inference_optimizer.cli import credentials
+    from hyperloom.common.preflight import credentials
 
     token = "sk-ant-oat01-same"
     monkeypatch.setenv("_".join(("CLAUDE", "CODE", "OAUTH", "TOKEN")), token)
@@ -181,7 +181,7 @@ def test_reset_claude_config_preserves_existing_file_for_oauth_only(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An operator's logged-in Claude config survives an oauth-only preflight."""
-    from hyperloom.inference_optimizer.cli import credentials
+    from hyperloom.common.preflight import credentials
 
     oauth_env = "_".join(("CLAUDE", "CODE", "OAUTH", "TOKEN"))
     monkeypatch.setenv(oauth_env, "sk-ant-oat01-fake")
@@ -408,12 +408,12 @@ def test_coerce_bool_and_infer_scope() -> None:
     assert profile.scope == sp.SCOPE_FREEFORM
 
 
-# orchestrator.actions.executors._accuracy_gate
+# hyperloom.rounds.accuracy_gate
 
 
 def test_parse_quality_gate_paths(tmp_path: Path) -> None:
     from hyperloom.measure.tests.run_dirs import write_scriptable_run_dir
-    from hyperloom.orchestrator.actions.executors import _accuracy_gate as ag
+    from hyperloom.rounds import accuracy_gate as ag
 
     assert ag.parse_quality_gate(tmp_path)["quality_gate"] is None
 

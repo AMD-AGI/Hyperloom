@@ -71,7 +71,7 @@ def _agent_sessions() -> AgentSessions:
     spec = AgentSpec("/models/m", "vllm", 1, "bf16", "mi355x", {}, "output_throughput", "", {}, "", (), 3600.0, 31100)
     command = AgentCommand("claude", "claude", model="claude-opus-5-5")
     return AgentSessions(
-        spec, command, {}, object(), object(), LocalAgentSandboxes(object(), choose=lambda: UNCONFINED)
+        spec, command, {}, object(), object(), LocalAgentSandboxes(object(), choose=lambda: UNCONFINED), object()
     )
 
 
@@ -241,18 +241,27 @@ def test_each_agent_is_given_the_client_the_gate_measures_with_on_its_own_port(t
     assert float(measured["--random-range-ratio"]) == 1
     assert "--ignore-eos" in measured and "--trust-remote-code" in measured
     assert "http://0.0.0.0:31100" in first._setup.spec.client
+    assert (first._setup.spec.metric_file, first._setup.spec.metric_field) == (
+        "inferencex_result.json",
+        "output_throughput",
+    )
 
 
 def test_each_agentx_agent_is_given_the_gate_s_replay_on_its_own_port_bounded_as_the_gate_s_round(
     tmp_path, monkeypatch
 ):
-    from hyperloom.orchestrator.actions.executors import TOOL_CACHE_ENV
+    from hyperloom.rounds.suite.rounds import TOOL_CACHE_ENV
     from hyperloom_multibranch.tests.test_specialist_gate_client import _agentx_session
     from inference_suite.cli import read_config
 
     monkeypatch.setenv(TOOL_CACHE_ENV, str(tmp_path / "tools"))
     canonical, _ = _agentx_session(tmp_path, tmp_path / "tools")
-    agents = replace(_agent_sessions(), client=read_gate_client(canonical, canonical.parent.parent, 4800))
+    agents = _agent_sessions()
+    agents = replace(
+        agents,
+        spec=replace(agents.spec, metric="total_token_throughput"),
+        client=read_gate_client(canonical, canonical.parent.parent, 4800),
+    )
     places = [
         BranchPlace(SimpleNamespace(path=tmp_path / branch / "worktree"), object(), tmp_path / branch / "session")
         for branch in ("a1", "a2")
@@ -267,6 +276,7 @@ def test_each_agentx_agent_is_given_the_gate_s_replay_on_its_own_port_bounded_as
         words = shlex.split(spec.client)
         config = read_config(Path(words[words.index("--config") + 1]), tmp_path / "out")
         assert (config.server.port, spec.client_seconds) == (spec.port, 4800)
+        assert (spec.metric_file, spec.metric_field) == ("report.json", "agentx.throughput.total_tokens_per_second")
     assert [spec.port for spec in specs] == [31100, 31110]
 
 
