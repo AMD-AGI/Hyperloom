@@ -39,6 +39,8 @@ correctness; the eight with the largest measured effect are above.
 [Upstream optimizations merged into vLLM and SGLang](https://github.com/AMD-AGI/Hyperloom/blob/main/docs/upstream-results.md)
 has the full list, the per-row caveats, and the rule for what enters it.
 
+If Hyperloom is useful to you, starring this repository helps others find it.
+
 ## Why Hyperloom
 
 Serving efficiency determines hardware capacity, latency, and operating cost.
