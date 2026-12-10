@@ -109,8 +109,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     return 0
 
 
+__all__ = ["ENVIRONMENT_FILE", "ENVIRONMENT_SCHEMA", "EnvironmentRecord", "differences", "main"]
+
+
 if __name__ == "__main__":
     sys.exit(main())
-
-
-__all__ = ["ENVIRONMENT_FILE", "ENVIRONMENT_SCHEMA", "EnvironmentRecord", "differences", "main"]

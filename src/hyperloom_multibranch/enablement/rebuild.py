@@ -95,12 +95,13 @@ def write_rebuild(directory: Path, left: Left, framework: str, stack: Mapping[st
         OSError: A wheel or a file cannot be copied, or the directory cannot be written.
     """
     lines: list[str] = []
-    installs = [step for step in left.steps if isinstance(step, Installed)]
+    installs: list[Installed] = []
     for step in left.steps:
         if isinstance(step, str):
             lines += _setup_lines(step)
         else:
-            lines += _install_lines(directory, installs.index(step) + 1, step)
+            installs.append(step)
+            lines += _install_lines(directory, len(installs), step)
     lines += _file_lines(directory, left.files)
     record = EnvironmentRecord(
         framework,
