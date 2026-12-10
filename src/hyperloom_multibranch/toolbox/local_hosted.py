@@ -174,7 +174,7 @@ _FILE_URL = "file://"
 #: A Hugging Face hub repository's directory starts so; its snapshots' files, nested ones too, link into its ``blobs``.
 _HUB_REPOS = ("models--", "datasets--", "spaces--")
 _BLOBS = "blobs"
-#: What lies at the top of a Python virtual environment, and of a conda environment.
+#: What lies at the top of a conda environment.
 _CONDA_MARKER = "conda-meta"
 _SANDBOXES = "sandboxes"
 _BRANCH_SANDBOXES = "branch-sandboxes"

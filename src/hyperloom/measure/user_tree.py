@@ -27,7 +27,7 @@ import stat
 import subprocess
 import uuid
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -38,12 +38,16 @@ from hyperloom_common.git_safety import git_argv, git_env
 
 __all__ = [
     "CARRIED_CAP_BYTES",
+    "GIT_TIMEOUT_SECONDS",
+    "GitRead",
     "USER_TREE_DIR",
     "USER_TREE_ENV",
     "UserTree",
     "UserTreeError",
+    "check_checkout_top",
     "load_snapshot",
     "relocate",
+    "remote_url",
     "session_tree",
     "take_snapshot",
 ]
@@ -57,6 +61,8 @@ CARRIED_CAP_BYTES = 8 << 30
 #: How long one read-only git command may take before the checkout counts as unreadable.
 GIT_TIMEOUT_SECONDS = 60.0
 DEFAULT_REMOTE = "origin"
+#: Runs ``git -C root args`` and answers its standard output: each reader of a checkout runs git its own way.
+GitRead = Callable[..., str]
 _TREE = "tree"
 _MANIFEST = "manifest.json"
 _WRITABLE = stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH
@@ -114,32 +120,33 @@ class UserTree:
         ]
 
 
-def _checkout_top(checkout: Path) -> Path:
-    """``checkout`` resolved; refused when it is not the top of a checkout git can read, so a session never roots on an
-    enclosing repository by accident."""
+def check_checkout_top(checkout: Path, git: GitRead) -> None:
+    """Refuse ``checkout`` (:class:`UserTreeError`) when it is not the top of a checkout ``git`` can read, so a session
+    never roots on an enclosing repository by accident."""
 
-    root = checkout.resolve()
-    top = Path(_git(root, "rev-parse", "--show-toplevel").strip())
-    if top.resolve() != root:
+    top = Path(git(checkout, "rev-parse", "--show-toplevel").strip())
+    if top.resolve() != checkout.resolve():
         raise UserTreeError(f"{checkout} is not the top of its git checkout {top}")
-    return root
 
 
-def _remote_url(root: Path) -> str:
-    """The URL of ``root``'s remote, ``origin`` when it has one, else its first, without its userinfo."""
-    remotes = _git(root, "remote").split()
+def remote_url(root: Path, git: GitRead) -> str:
+    """The URL of ``root``'s remote, ``origin`` when it has one, else its first, without its userinfo, as ``git``
+    reads it; raises :class:`UserTreeError` when it has no remote."""
+
+    remotes = git(root, "remote").split()
     if not remotes:
         raise UserTreeError(f"{root} has no git remote to pin the framework to")
     remote = DEFAULT_REMOTE if DEFAULT_REMOTE in remotes else remotes[0]
-    return strip_url_userinfo(_git(root, "remote", "get-url", remote).strip())
+    return strip_url_userinfo(git(root, "remote", "get-url", remote).strip())
 
 
 def take_snapshot(checkout: Path, directory: Path, layout: ComponentLayoutSpec) -> UserTree:
     """Snapshot ``checkout`` into ``directory``, which must not exist, carrying and linking by ``layout``'s ``refuse``
     patterns (see the module). Raises :class:`UserTreeError` when the checkout is refused. Blocks: it copies the tree."""
 
-    root = _checkout_top(checkout)
-    repo_url, ref = _remote_url(root), _git(root, "rev-parse", "HEAD").strip()
+    check_checkout_top(checkout, _git)
+    root = checkout.resolve()
+    repo_url, ref = remote_url(root, _git), _git(root, "rev-parse", "HEAD").strip()
     changed = _git(root, "status", "--porcelain", "--untracked-files=no", "--ignore-submodules=untracked").strip()
     if changed:
         raise UserTreeError(

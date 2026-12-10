@@ -606,6 +606,24 @@ def test_a_custom_run_keeps_its_scripts_and_sessions_outside_its_checkout(
         _settings(workload=args)
 
 
+@pytest.mark.parametrize("activated", ["PATH", "sys.prefix"])
+def test_a_custom_run_refuses_a_python_environment_inside_its_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, activated: str
+) -> None:
+    args = _custom_args(tmp_path)
+    venv = tmp_path / "tree" / ".venv"
+    (venv / "bin").mkdir(parents=True)
+    (venv / "bin" / "python3").write_text("#!/bin/sh\n", encoding="utf-8")
+    (venv / "bin" / "python3").chmod(0o755)
+    if activated == "PATH":
+        monkeypatch.setenv("PATH", f"{venv / 'bin'}{os.pathsep}{os.environ['PATH']}")
+    else:
+        monkeypatch.setattr(sys, "prefix", str(venv))
+
+    with pytest.raises(ValueError, match="keep the environment outside the framework checkout"):
+        _settings(workload=args)
+
+
 def test_a_resumed_scriptable_session_keeps_its_workload(tmp_path: Path) -> None:
     settings = _settings(workload=SCRIPTABLE_ARGS)
     manifest = SessionManifest(

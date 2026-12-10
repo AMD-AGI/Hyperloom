@@ -20,16 +20,18 @@ from pathlib import Path
 
 from hyperloom.common.outside_facts import component_layouts
 from hyperloom.common.outside_facts.component_layout import TREE_BASE
-from hyperloom.common.url_userinfo import strip_url_userinfo
 from hyperloom.contracts.recipe import ComponentPatches, Recipe, RecipeError
 from hyperloom.inference_optimizer.recipe_snapshot_constants import (
     DEFAULT_FRAMEWORK_VERSION_SLUG,
     detect_framework_version,
 )
-from hyperloom.measure.user_tree import UserTreeError, session_tree
-
-#: How long one read-only git command may take before the checkout counts as unreadable.
-GIT_TIMEOUT_SECONDS = 60.0
+from hyperloom.measure.user_tree import (
+    GIT_TIMEOUT_SECONDS,
+    UserTreeError,
+    check_checkout_top,
+    remote_url,
+    session_tree,
+)
 
 #: The framework checkout the operator names, the variable the main flow seeds ``framework_repo_path`` from
 #: (src/hyperloom/inference_optimizer/cli/bootstrap.py).
@@ -38,7 +40,6 @@ MB_FRAMEWORK_REPO_ENV = "FRAMEWORK_REPO_PATH"
 #: (``resolve_framework_version`` of src/hyperloom/inference_optimizer/cli/bootstrap.py, which the scheduler may not
 #: import: it loads the main flow's command line).
 MB_FRAMEWORK_VERSION_ENV = "FRAMEWORK_VERSION"
-DEFAULT_REMOTE = "origin"
 
 
 class PreludeReadError(RuntimeError):
@@ -90,11 +91,10 @@ def framework_pin(root: Path | None) -> UpstreamPin | None:
 
     if root is None:
         return None
-    remotes = _git(root, "remote").split()
-    if not remotes:
-        raise PreludeReadError(f"{root} has no git remote to pin the framework to")
-    remote = DEFAULT_REMOTE if DEFAULT_REMOTE in remotes else remotes[0]
-    url = strip_url_userinfo(_git(root, "remote", "get-url", remote))
+    try:
+        url = remote_url(root, _git)
+    except UserTreeError as exc:
+        raise PreludeReadError(str(exc)) from exc
     return UpstreamPin(repo_url=url, ref=_git(root, "rev-parse", "HEAD"))
 
 
@@ -118,9 +118,10 @@ def _checkout(path: str) -> Path | None:
     if not path.strip():
         return None
     root = Path(path.strip())
-    top = Path(_git(root, "rev-parse", "--show-toplevel"))
-    if top.resolve() != root.resolve():
-        raise PreludeReadError(f"{root} is not the top of its git checkout {top}")
+    try:
+        check_checkout_top(root, _git)
+    except UserTreeError as exc:
+        raise PreludeReadError(str(exc)) from exc
     return root
 
 

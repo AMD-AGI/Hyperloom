@@ -10,6 +10,8 @@ import json
 import logging
 import math
 import os
+import shutil
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
@@ -26,6 +28,7 @@ from hyperloom.common.workspace import ENV_USER_DATA_PATH, workspace_root
 from hyperloom.common.perf_metric import DATASET_PATH_ENV, add_latency_budget_argument
 from hyperloom.common.url_userinfo import CREDENTIALED_URL_RE
 from hyperloom_common.credential_names import is_credential_env_name
+from hyperloom_common.fs_utils import lies_within
 from hyperloom.common.workload_defaults import DEFAULT_CONC, DEFAULT_EP, DEFAULT_ISL, DEFAULT_OSL
 from hyperloom.common.concurrencies import parse_concurrencies
 from hyperloom.launch.context_length import resolve_run_max_model_len
@@ -757,10 +760,10 @@ def _scriptable_shape(args: argparse.Namespace, machine: ThisMachine | None) -> 
 
 def _operator_script(args: argparse.Namespace) -> OperatorScript | None:
     """The operator's script a scriptable workload of ``custom`` runs, ``None`` for any other workload; raises
-    ValueError when a directory is none, the scripts directory or the session's workspace lies in the checkout (a
-    test reads the scripts directory, and writes its copy of the checkout below the workspace, where the checkout
-    itself is unreadable), the scripts directory holds no script for the GPU type, or a pin is refused
-    (:func:`_extra_env`)."""
+    ValueError when a directory is none, the scripts directory, the session's workspace or the Python environment
+    lies in the checkout (a test reads the scripts directory, and writes its copy of the checkout below the workspace,
+    where the checkout itself is unreadable and the copy holds no environment), the scripts directory holds no script
+    for the GPU type, or a pin is refused (:func:`_extra_env`)."""
 
     if args.framework_path is None:
         return None
@@ -776,11 +779,24 @@ def _operator_script(args: argparse.Namespace) -> OperatorScript | None:
             f"the sessions' workspace {workspace} ({ENV_USER_DATA_PATH}) lies in the --framework-path checkout"
             f" {framework_path}: keep the session directory outside the framework checkout"
         )
+    if python := _python_in(framework_path):
+        raise ValueError(
+            f"the Python environment {python} lies in the --framework-path checkout {framework_path}: a test runs a"
+            " copy of the checkout, which holds no environment; keep the environment outside the framework checkout"
+        )
     if benchmark_script_in(scripts_dir, args.framework, args.gpu_type) is None:
         raise ValueError(
             f"--benchmark-scripts-dir {scripts_dir} holds no {args.framework}_{args.gpu_type}.sh and not exactly one .sh"
         )
     return OperatorScript(str(framework_path), str(scripts_dir), _extra_env(args.extra_env or [], args.framework))
+
+
+def _python_in(checkout: Path) -> str | None:
+    """The Python this session runs in or its script finds first on ``PATH`` when it lies in ``checkout``, by either
+    of its names: a virtual environment in the checkout activated by ``PATH``."""
+
+    found = (sys.prefix, shutil.which("python3"), shutil.which("python"))
+    return next((python for python in found if python and lies_within(python, checkout)), None)
 
 
 def _directory(option: str, path: Path) -> Path:
