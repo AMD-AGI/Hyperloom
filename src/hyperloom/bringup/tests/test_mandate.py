@@ -136,13 +136,18 @@ def test_ladder_book_carries_kind_to_rung_table() -> None:
     assert "resource_constraint" in book
 
 
-def test_ladder_book_folds_setup_progress_and_build_guidance() -> None:
-    """The three former guidance blocks are folded into the book."""
+def test_ladder_book_folds_setup_and_progress_guidance() -> None:
+    """The setup and progress guidance blocks are folded into the book."""
     book = build_enablement_ladder_book()
     assert "ENVIRONMENT SETUP" in book
     assert "PROGRESS DELIVERABLE" in book
-    assert "TARGETED BUILD" in book
-    assert "needs_targeted_build" in book
+
+
+def test_ladder_book_asks_for_no_runtime_and_no_build() -> None:
+    """No round installs another version or builds from source, so the book names neither request."""
+    book = build_enablement_ladder_book()
+    assert "needs_runtime" not in book
+    assert "needs_targeted_build" not in book
 
 
 def test_ladder_book_personalizes_from_signature_kind() -> None:
