@@ -214,6 +214,7 @@ Imports between packages point one way, and CI enforces it: the `import-linter (
 | `kf-backends-independent` | `kernelforge.kernel_backends.*` packages do not import each other |
 | `kf-entry-protected` | `hyperloom.agents`, `inference_optimizer`, the packages below it (`roofline`, `launch`, `frameworks`, `model_facts`) and `common` do not import `kernelforge` directly; the orchestrator and `hyperloom.cli` are the way in |
 | `kf-public-interfaces` | `hyperloom` imports a kernelforge package only through what its `__init__` exports (or `kernelforge.workflows.forge_loop.api` for the loop), never one of its modules |
+| `enablement-no-coordinator` | `hyperloom_multibranch.enablement` and `hyperloom.bringup` import nothing of the Coordinator (`orchestrator.loop`, `.phases`, `.bus`, `.collaborator`, `.state.shared_state`, `.enablement.lane`) or of `hyperloom.inference_optimizer.cli` directly |
 | `acyclic` | no import cycle between sibling packages anywhere under `hyperloom` or `kernelforge` |
 | `optimizer-not-imported` | the packages that stay when `hyperloom.orchestrator` and `hyperloom.inference_optimizer` are removed do not import either of them |
 
