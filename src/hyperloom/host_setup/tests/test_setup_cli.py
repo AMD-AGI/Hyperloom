@@ -14,7 +14,7 @@ import pytest
 
 from hyperloom.host_setup import setup
 
-from ._kernel_tools_harness import RUNTIME_ENV_SH
+from .kernel_tools_harness import RUNTIME_ENV_SH
 
 
 class _Completed:

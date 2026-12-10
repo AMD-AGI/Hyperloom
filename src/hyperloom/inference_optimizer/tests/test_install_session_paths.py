@@ -37,7 +37,7 @@ import pytest
 from hyperloom.inference_optimizer import cli
 from hyperloom.common.preflight import preflight_env
 
-from ._kernel_tools_harness import ASSETS, INSTALL_SH, RUNTIME_ENV_SH, sourceable_kernel_tools
+from hyperloom.host_setup.tests.kernel_tools_harness import ASSETS, INSTALL_SH, RUNTIME_ENV_SH, sourceable_kernel_tools
 
 _DERIVATION_END = "\nruntime_env_derive_runtime_paths\n"
 _DERIVED_KEYS = ("HYPERLOOM_RUNTIME_DIR", "KERNEL_AGENT_ENV")

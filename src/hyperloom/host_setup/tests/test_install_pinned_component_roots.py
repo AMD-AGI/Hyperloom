@@ -17,7 +17,7 @@ import pytest
 
 from hyperloom.orchestrator.trace_analysis.tracelens.report import TRACELENS_REPORT_ENV, report_enabled
 
-from ._kernel_tools_harness import KERNEL_TOOLS_SH, install_sh_function, sourceable_kernel_tools
+from .kernel_tools_harness import KERNEL_TOOLS_SH, install_sh_function, sourceable_kernel_tools
 
 
 def _source_kernel_tools(tmp_path: Path, exports: dict[str, Path], then: str) -> str:

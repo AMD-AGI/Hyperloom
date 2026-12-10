@@ -34,7 +34,7 @@ from hyperloom.common import env_safety
 from hyperloom.frameworks import framework_registry
 from hyperloom.common.preflight import preflight_env
 
-from ._kernel_tools_harness import RUNTIME_ENV_SH, packaged_assets
+from hyperloom.host_setup.tests.kernel_tools_harness import RUNTIME_ENV_SH, packaged_assets
 from .test_dotenv_credentials_private import (
     _CREDENTIALS,
     _MARKER,

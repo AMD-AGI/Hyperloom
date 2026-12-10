@@ -10,7 +10,7 @@ import shlex
 import subprocess
 from pathlib import Path
 
-from ._kernel_tools_harness import sourceable_kernel_tools
+from .kernel_tools_harness import sourceable_kernel_tools
 
 
 REPO_ROOT = Path(__file__).resolve().parents[4]

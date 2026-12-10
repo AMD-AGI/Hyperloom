@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ._kernel_tools_harness import sourceable_kernel_tools
+from .kernel_tools_harness import sourceable_kernel_tools
 
 
 INSTALL_SCRIPT = Path(__file__).resolve().parents[1] / "assets" / "install_kernel_tools.sh"

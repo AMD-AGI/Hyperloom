@@ -19,7 +19,7 @@ import pytest
 
 import hyperloom_common
 
-from ._kernel_tools_harness import sourceable_kernel_tools
+from .kernel_tools_harness import sourceable_kernel_tools
 
 
 INSTALL_SH = Path(__file__).resolve().parents[1] / "assets" / "install_kernel_tools.sh"

@@ -15,7 +15,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ._kernel_tools_harness import sourceable_kernel_tools
+from .kernel_tools_harness import sourceable_kernel_tools
 
 
 class WriteEnvFileRocmPathTest(unittest.TestCase):

@@ -11,7 +11,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from ._kernel_tools_harness import INSTALL_SH
+from .kernel_tools_harness import INSTALL_SH
 
 _SECRET = "sk-not-for-the-log"
 

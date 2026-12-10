@@ -16,7 +16,7 @@ import pytest
 
 from hyperloom_common.llm.llm_config import ANTHROPIC_CREDENTIAL_ENV_ORDER
 
-from ._kernel_tools_harness import sourceable_kernel_tools
+from .kernel_tools_harness import sourceable_kernel_tools
 
 _SRC = Path(__file__).resolve().parents[3]
 _ARCH = {"x86_64": "x64", "aarch64": "arm64", "arm64": "arm64"}[platform.machine()]

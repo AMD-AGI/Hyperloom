@@ -9,7 +9,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from ._kernel_tools_harness import sourceable_kernel_tools
+from .kernel_tools_harness import sourceable_kernel_tools
 
 
 def test_exported_geak_claude_model_wins_over_dotenv(tmp_path: Path) -> None:
