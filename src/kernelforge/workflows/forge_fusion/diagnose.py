@@ -314,12 +314,7 @@ def diagnose_from_shares(
     return _diag(True, f"launch_bound_elementwise_dominant{busy_note}")
 
 
-def diagnose_trace(
-    trace_path: str | Path,
-    *,
-    decode_steps: int = 0,
-    **kwargs: Any,
-) -> Diagnosis:
+def diagnose_trace(trace_path: str | Path, **kwargs: Any) -> Diagnosis:
     """Full stage-1 entry point: categorize a trace and return the verdict."""
     # Distinguish a missing/unreadable trace (user error) from a present trace that is simply not launch-bound, so the
     # verdict reason is actionable.
@@ -327,8 +322,7 @@ def diagnose_trace(
         return Diagnosis(0.0, None, [], 0.0, {}, False, f"trace_unreadable: file not found: {trace_path}")
     shares, busy, n_kernels = load_op_busy_from_kineto_trace(trace_path)
     bytes_share = load_op_bytes_from_kineto_trace(trace_path)
-    kps = n_kernels / decode_steps if decode_steps > 0 else n_kernels
     return diagnose_from_shares(
-        TraceProfile(shares, busy_fraction_of_wall=busy, kernels_per_step=kps, category_bytes_share=bytes_share),
+        TraceProfile(shares, busy_fraction_of_wall=busy, kernels_per_step=n_kernels, category_bytes_share=bytes_share),
         **kwargs,
     )

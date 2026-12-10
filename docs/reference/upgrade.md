@@ -984,6 +984,39 @@ later one is kept), and `hyperloom.measure.hosted.HostedMeasurementBackend.start
 no longer checks that `HostedConfig.archive`, a required field, is not `None`.
 Give each template its own name, and an archive.
 
+### Required: removed command-line options
+
+These options are rejected, the `kernelforge` ones with `No such option` and the others with
+`unrecognized arguments`:
+
+* `kernelforge forge-loop --agent-precheck` and `--no-agent-precheck`: drop them. The sessions that read them run
+  the provider preflight, as they did by default, and no option skips it.
+* `kernelforge forge-loop --agent-timeout-sec` and `--agent-reasoning-effort`: drop them. The first bounded only the
+  supervisor and the provider checks, never an implementer or Analysis session (those have `--session-timeout-sec`
+  and `--profile-timeout-sec`), and they keep its 1800 s default. For the second, set `FORGE_AGENT_REASONING_EFFORT`,
+  which every Forge session reads.
+* `kernelforge forge-fuse --decode-steps`: drop it. It only divided the `kernels_per_step` the diagnosis reports, and
+  no verdict reads that figure; it is the trace's kernel count, as it was whenever the option was left at `0`.
+* `kernelforge forge-rewrite-by-flydsl --supervisor-backend`: drop it. The OPTIMIZE campaign a rewrite starts no longer gets
+  `--supervisor-backend codex`: its supervisor follows the active Agent profile, as a forge-loop campaign's does, so
+  on a box without Codex it runs on the provider the campaign runs on.
+* `kernelforge roofline-ceiling --agent-sandbox-mode`: drop it, and set `FORGE_AGENT_SANDBOX_MODE`, which the analyst
+  ran in whenever the option was not given. A campaign's own ceiling keeps following forge-loop's
+  `--agent-sandbox-mode`.
+* `kernelforge gemm-tune run --kb-current-lib`: drop it. Nothing has passed it since Hyperloom's GEMM lane stopped
+  forwarding `FORGE_GEMM_TUNE_KB_CURRENT_LIB`, and it has done nothing since the run stopped writing
+  `tuning_artifact_manifest.json` (see
+  [files and fields nothing read are no longer written](#required-files-and-fields-nothing-read-are-no-longer-written)).
+  The aiter a run tuned against is recorded as `aiter_commit` in its `aiter_preflight.json`: `AITER_COMMIT`, else
+  the installed aiter version.
+* `kernelforge gemm-tune run --gpu-ids`: drop it, and set `HIP_VISIBLE_DEVICES` to the cards the run may use. The
+  option counted the cards for `--mp 0` and chose the card the in-process split-K checks ran on, but left the aiter
+  tuner subprocesses on whatever the process could see; the mask confines them as well.
+* `hyperloom quantize --model-id`: drop it. The session runs on the Claude Agent SDK's default model, as it did
+  without the option; a Python caller still names one with `QuantSkillRunOptions(model=...)`.
+* `hyperloom-kb-serve --seed-jsonl`: drop it, and write Experiences to the running service, for example with
+  `hyperloom-kb-collect`. The service imports nothing before it starts serving.
+
 ### Recommended: a `p50_interactivity` session also guards decode speed
 
 A multi-branch or single-lineage AgentX session graded on P50 interactivity now
