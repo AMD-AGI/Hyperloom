@@ -26,7 +26,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict, astuple, dataclass
+from dataclasses import asdict, astuple, dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -49,6 +49,14 @@ from hyperloom_multibranch.contracts.sources import NativeTree
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind
 from hyperloom_multibranch.rulegate.agentx import DECODE_SPEED_BELOW_ROOT, DECODE_SPEED_FLOOR_PCT, AgentXObjective
 from hyperloom_multibranch.rulegate.fix_case import CASE_SCRIPT
+from hyperloom_multibranch.rulegate.power import (
+    GPU_POWER_BUDGET_EXCEEDED,
+    GPU_POWER_MAX_W,
+    GPU_POWER_TOTAL_W,
+    POWER_BUDGET_EXCEEDED,
+    POWER_UNMEASURED,
+    PowerBudget,
+)
 from hyperloom_multibranch.specialist.following import REROOT
 from hyperloom_multibranch.specialist.judging import NOTICE
 from hyperloom_multibranch.specialist.runtime import SessionStart, restart_notice
@@ -639,6 +647,32 @@ def _agentx_grading(objective: AgentXObjective) -> _Grading:
     )
 
 
+#: What a session's power budget adds to the role: to the bar, the ceilings its tests are held to and where a test's
+#: power is read, and, to what blocks a gain, the three ways a test breaks the budget.
+_POWER_BAR = (
+    " its test must also keep the session's power budget, {ceilings}, as their mean power over its measured rounds"
+    f" ({GPU_POWER_TOTAL_W} and {GPU_POWER_MAX_W} among each round's metrics in test_result), and a test that reports"
+    " no such power does not keep it;"
+)
+_POWER_BLOCKED = (
+    f", or the session's power budget: its serving GPUs together over it ({POWER_BUDGET_EXCEEDED}), one of them over"
+    f" its own ceiling ({GPU_POWER_BUDGET_EXCEEDED}), or their power not measured ({POWER_UNMEASURED})"
+)
+
+
+def _held_to(grading: _Grading, budget: PowerBudget) -> _Grading:
+    """``grading`` with what the session's power ``budget`` adds to it; as it is when the budget sets no ceiling."""
+    ceilings = []
+    if budget.total_w is not None:
+        ceilings.append(f"at most {budget.total_w:g} W for its serving GPUs together")
+    if budget.per_gpu_w is not None:
+        ceilings.append(f"at most {budget.per_gpu_w:g} W for each of them")
+    if not ceilings:
+        return grading
+    bar = grading.bar + _POWER_BAR.format(ceilings=" and ".join(ceilings))
+    return replace(grading, bar=bar, blocked_by=grading.blocked_by + _POWER_BLOCKED)
+
+
 #: What an AgentX session's wait_test adds to the role: its replies tell the branch's free slots.
 _AGENTX_WAIT_SLOTS = (
     " Every wait_test reply gives your K (branch_k), the slots of it your running tests leave free "
@@ -652,14 +686,15 @@ _AGENTX_WAIT_SLOTS = (
 class RoleWorkload:
     """What a session optimizes, as its specialists' role tells it: the workload in words, its kind, the objective
     an AgentX session is graded on (given for an AgentX session alone), a scriptable session's latency cap in ms
-    (0 for none), and whether its script is the operator's own (``--framework custom``) rather than one a framework
-    ships, whose grading and levers name that framework's."""
+    (0 for none), whether its script is the operator's own (``--framework custom``) rather than one a framework
+    ships, whose grading and levers name that framework's, and the power budget its tests are held to."""
 
     named: str
     kind: WorkloadKind = WorkloadKind.INFERENCEX
     objective: AgentXObjective | None = None
     latency_budget_ms: float = 0.0
     operator_script: bool = False
+    power_budget: PowerBudget = PowerBudget()
 
     @property
     def grading(self) -> _Grading:
@@ -724,7 +759,7 @@ def role_prompt(
         fake_gains=_fake_gains(),
         first_idea=_FIRST_IDEA_CHECKOUT if checkouts else _FIRST_IDEA_INSTALLED,
         gpu_rule=gpu_rule,
-        **asdict(workload.grading),
+        **asdict(_held_to(workload.grading, workload.power_budget)),
         wait_slots=workload.wait_slots,
     )
     sections = (
@@ -1033,7 +1068,7 @@ def prompt_versions() -> dict[str, str]:
     checkout = (*checkout, _FIRST_IDEA_CHECKOUT, _UNPROFILED)
     discovery = (_CHECKOUT_CARRIED, _CHECKOUT_LOGS, *DISCOVERY_TEXTS)
     settings = (_DEV_SANDBOX, _NATIVE, *checkout, *discovery, _REFERENCES, _BASE, *_HOLDS.values(), *agentx)
-    settings += (*astuple(_scriptable_grading(0.0)), _LATENCY_CAP, _SCRIPTABLE_LEVERS)
+    settings += (*astuple(_scriptable_grading(0.0)), _LATENCY_CAP, _SCRIPTABLE_LEVERS, _POWER_BAR, _POWER_BLOCKED)
     settings += astuple(_operator_script_grading(0.0))
     texts = {
         "specialist_role": "\n".join((role, *settings)),

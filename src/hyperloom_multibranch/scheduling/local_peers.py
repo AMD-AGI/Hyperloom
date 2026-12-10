@@ -394,13 +394,13 @@ def _export_workload(workload: Workload, toolbox_dir: Path, image: ActiveImage) 
 
 def workload_rule(workload: Workload, blackboard: CommitQuery) -> Rule:
     """The rule a session of ``workload`` is judged on: InferenceX throughput at the workload's conc against the
-    PRELUDE bar ``blackboard`` holds, or the AgentX objective with its guards."""
+    PRELUDE bar ``blackboard`` holds, or the AgentX objective with its guards; either within its power budget."""
 
     if workload.agentx:
-        return AgentXRule(workload.agentx_objective)
+        return AgentXRule(workload.agentx_objective, workload.power_budget)
     if workload.scriptable is not None:
         return ScriptableRule(blackboard, workload.conc, workload.latency_budget_ms)
-    return InferenceXRule(blackboard, workload.conc)
+    return InferenceXRule(blackboard, workload.conc, workload.power_budget)
 
 
 def _canonical(out_dir: Path, workload: Workload, host: MeasurementHost, frozen: BaseLaunch) -> CanonicalMeasurement:
@@ -907,11 +907,11 @@ def model_backed_sessions(command: AgentCommand) -> SpecialistSessions:
         layout, workload = wiring.setup.layout, wiring.setup.workload
         profiled = torch_profiled(workload.framework)
         objective = workload.agentx_objective if workload.agentx else None
-        own = workload.operator is not None
+        named, own = _specialist_role(workload), workload.operator is not None
         agent = AgentSetup(
             command=command,
             role=role_prompt(
-                RoleWorkload(_specialist_role(workload), workload.kind, objective, workload.latency_budget_ms, own),
+                RoleWorkload(named, workload.kind, objective, workload.latency_budget_ms, own, workload.power_budget),
                 references=wiring.setup.references,
                 server=RoleServer(wiring.base, (workload.framework,), layout.toolbox, profiled),
                 dev_leases=wiring.dev_leases.limits.cap if wiring.dev_leases else 0,
