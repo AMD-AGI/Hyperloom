@@ -158,7 +158,7 @@ from hyperloom_multibranch.specialist.remote_sandbox import RemoteAgentSandbox
 from hyperloom_multibranch.tests.fakes import RefusingCritic
 from hyperloom_multibranch.tests.staging_rig import verified_tool_cache
 from hyperloom.inference_optimizer.cli import base_launch as cli_base_launch
-from hyperloom.inference_optimizer.session.paths import ENV_CURRENT_SESSION_DIR, ENV_USER_DATA_PATH
+from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR, ENV_USER_DATA_PATH
 from hyperloom.measure.farm import BASE_BINS_ENV
 from hyperloom.measure.runner import suite_publish
 from hyperloom.measure.runner.native.server_options import SERVER_OPTIONS_FILE, read_inventory

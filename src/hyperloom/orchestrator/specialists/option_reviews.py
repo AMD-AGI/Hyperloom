@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from hyperloom.inference_optimizer.native_builds import OptionVerdict, server_options
-from hyperloom.inference_optimizer.session.paths import session_dir
+from hyperloom.common.workspace import session_dir
 
 from .profile import MODE_RESEARCH
 from .prompt_inputs import SpecialistPromptInputs

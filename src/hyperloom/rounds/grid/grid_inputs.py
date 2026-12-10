@@ -15,7 +15,7 @@ from hyperloom.orchestrator.phases import machine_state as _phase_state
 
 def _resolve_session_dir() -> Path:
     """Resolve the active session_dir for executors that need an output root."""
-    from hyperloom.inference_optimizer.session.paths import session_dir as _sd
+    from hyperloom.common.workspace import session_dir as _sd
 
     return _sd()
 

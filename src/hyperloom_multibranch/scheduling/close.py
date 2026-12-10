@@ -31,7 +31,7 @@ from hyperloom_multibranch.scheduling.final import FinalChoice
 from hyperloom_multibranch.scheduling.launch_isolation import LaunchIsolation
 from hyperloom_multibranch.scheduling.layout import SessionLayout
 from hyperloom_multibranch.scheduling.processes import live_processes
-from hyperloom_multibranch.scheduling.stops import SessionStopper, SessionStopReason, StopReport
+from hyperloom_multibranch.scheduling.stops import SessionStopper, SessionStopReason, StopReport, session_status
 
 logger = logging.getLogger(__name__)
 
@@ -231,12 +231,15 @@ class Closer:
     async def close(
         self, stop_reason: SessionStopReason, final: FinalChoice | None, error: str, hard_stop_at: float
     ) -> CloseReport:
-        """Stop everything, then export by ``hard_stop_at``; the report is written whatever became of the exports."""
+        """Stop everything, then export by ``hard_stop_at`` how the session ended once the stop settled it; the report
+        is written whatever became of the exports."""
 
         stop = await self._stopper.stop_everything(stop_reason, hard_stop_at)
+        status = session_status(stop_reason, final is not None and final.chosen is not None, error, stop.clean)
         exports = None
         try:
-            exports = await self._clock.wait_for(self._exports.export(final), hard_stop_at - self._clock.now())
+            export = self._exports.export(final, stop_reason, status)
+            exports = await self._clock.wait_for(export, hard_stop_at - self._clock.now())
         except EXPORT_FAILURES:
             logger.exception("the CLOSE exports did not finish")
         finally:

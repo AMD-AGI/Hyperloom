@@ -20,7 +20,7 @@ from hyperloom.rounds.workload.workload_envs import (
     LaunchLayer,
 )
 from hyperloom.rounds.agentx_point import bind_source_evidence, enable_profile
-from hyperloom.inference_optimizer.session.paths import ENV_CURRENT_SESSION_DIR
+from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
 from hyperloom.orchestrator.state.tests._session_base import freeze_session_base
 
 

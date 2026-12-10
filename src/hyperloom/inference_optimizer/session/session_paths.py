@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 from ..protocol.action_surfaces import ACTION_CATALOGUE
@@ -72,12 +71,6 @@ def _validate_id_component(value: str, *, field: str) -> str:
     if not v or v == "." or "/" in v or "\\" in v or ".." in Path(v).parts or Path(v).is_absolute():
         raise ValueError(f"{field}: unsafe path component {value!r}")
     return v
-
-
-def fs_safe_id(value: str, *, fallback: str = "anon") -> str:
-    """Fold an identifier into a single path segment every filesystem accepts."""
-    folded = re.sub(r"[^A-Za-z0-9._-]+", "-", str(value or "")).strip("-._")
-    return folded or fallback
 
 
 def runs_root(session_dir: Path) -> Path:

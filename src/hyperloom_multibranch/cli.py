@@ -162,7 +162,7 @@ from hyperloom_common.shared_storage import open_shared_append
 from hyperloom.hosted.campaign import FLOW_CONC_SWEEP, MEASUREMENT_LOCAL, CampaignSpec
 from hyperloom.hosted.host_info import HostGroup, HostInfo, take_host_info
 from hyperloom.hosted.toolbox_inputs import ToolboxInputsError
-from hyperloom.inference_optimizer.session.paths import workspace_root
+from hyperloom.common.workspace import workspace_root
 from hyperloom.measure.pins import PinnedImage
 from hyperloom.measure.runner.cache_build import CacheBuildError
 from hyperloom.orchestrator.knowledge.remote_recipe.client import RemoteRecipeClient

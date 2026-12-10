@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 
 from hyperloom.inference_optimizer.session.manifest import manifest_path
-from hyperloom.inference_optimizer.session.paths import ENV_CURRENT_SESSION_DIR
+from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
 from hyperloom.rounds.grid.grid_inputs import _resolve_session_dir
 from hyperloom.orchestrator.conc_sweep import cli
 from hyperloom.orchestrator.state.shared_state import SharedState

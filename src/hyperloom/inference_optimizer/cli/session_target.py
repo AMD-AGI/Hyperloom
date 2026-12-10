@@ -8,7 +8,8 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from ..session.paths import SESSION_FILES, is_path_within, workspace_root
+from ..session.paths import SESSION_FILES, is_path_within
+from hyperloom.common.workspace import workspace_root
 
 
 def session_dir_target(value: str) -> Path:

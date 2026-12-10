@@ -18,7 +18,7 @@ from hyperloom.inference_optimizer.cli import launch_shape
 from hyperloom.common.model_paths import resolve_serving_model_path
 from hyperloom.inference_optimizer.cli import preflight, session_resume
 from hyperloom.inference_optimizer.cli.bootstrap import parse_operator_extra_env
-from hyperloom.inference_optimizer.session.paths import ENV_CURRENT_SESSION_DIR
+from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
 from hyperloom.inference_optimizer.session.sbd_v6 import read_timeline_events
 from hyperloom.orchestrator.state.shared_state import SharedState
 

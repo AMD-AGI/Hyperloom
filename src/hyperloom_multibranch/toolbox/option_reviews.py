@@ -32,7 +32,7 @@ from pathlib import Path
 from hyperloom.contracts.measurement import TestKind, TestRequest
 from hyperloom.contracts.recipe import ConfigDelta, RecipeDelta
 from hyperloom.inference_optimizer.native_builds import OptionVerdict
-from hyperloom.inference_optimizer.session.session_paths import fs_safe_id
+from hyperloom.common.path_segment import fs_safe_id
 from hyperloom.measure.runner.native.server_options import OptionInventory
 from hyperloom_common.io import atomic_write_json
 from hyperloom_multibranch.contracts.toolbox import RequestRejected

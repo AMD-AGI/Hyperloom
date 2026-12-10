@@ -270,6 +270,14 @@ class FinalChoice:
     primary_conc: int
     degradation_pct: float = MB_SWEEP_DEGRADATION_PCT
 
+    @property
+    def chosen_check(self) -> CandidateCheck | None:
+        """The check of the candidate FINAL chose, ``None`` when it chose none."""
+
+        if self.chosen is None:
+            return None
+        return next(check for check in self.checks if check.candidate == self.chosen)
+
 
 def _degraded(mine: Mapping[int, float], other: Mapping[int, float], primary_conc: int) -> set[int]:
     floor = 1.0 - MB_SWEEP_DEGRADATION_PCT / 100.0
@@ -502,11 +510,10 @@ class FrozenBaseUnusable(ValueError):
 
 def _gaining_commit(choice: FinalChoice) -> str | None:
     """The commit ``choice`` chose when it is not the root and its reproduction gained over the baseline."""
-    chosen = choice.chosen
-    if chosen is None or chosen.root:
+    check = choice.chosen_check
+    if check is None or check.candidate.root:
         return None
-    check = next(check for check in choice.checks if check.candidate == chosen)
-    return chosen.commit if (check.gain_pct or 0.0) > 0 else None
+    return check.candidate.commit if (check.gain_pct or 0.0) > 0 else None
 
 
 def sweep_plan(layout: SessionLayout, settings: RunSettings) -> SweepPlan | str:
@@ -568,7 +575,7 @@ def _header(layout: SessionLayout, workload: Workload) -> dict[str, Any]:
     return {
         "schema_version": SCHEMA_VERSION,
         "session_id": layout.session_id,
-        "benchmark_mode": "agentx" if workload.agentx else "synthetic",
+        "benchmark_mode": workload.benchmark_mode,
         "framework": workload.framework,
         "precision": workload.precision,
         "gpu_type": workload.gpu_type,

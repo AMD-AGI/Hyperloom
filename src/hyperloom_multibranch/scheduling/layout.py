@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from hyperloom.inference_optimizer.session.session_paths import fs_safe_id
+from hyperloom.common.path_segment import fs_safe_id
 from hyperloom_common.shared_storage import SHARED_DIR_MODE, make_shared_dirs, share_new_directory
 from hyperloom_multibranch.scheduling.clock import Clock
 
