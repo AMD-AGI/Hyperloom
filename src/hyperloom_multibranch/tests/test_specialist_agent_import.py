@@ -157,7 +157,8 @@ async def test_geak_s_result_imports_only_what_it_accepted_over_the_served_launc
 
     env_map = {**SERVED.server_env, "SGLANG_B": "1"}
     env = shlex.join(f"{name}={value}" for name, value in env_map.items())
-    state = {"accepted_config": {"flags": f"{SERVED.server_flags} --page-size 16", "env": env, "env_map": env_map}}
+    accepted = {"flags": f"{SERVED.server_flags} --page-size 16", "env": env, "env_map": env_map}
+    state = {"result_source": "workflow_return", "accepted_config": accepted}
     start = Recipe(ROOT.base_image_digest, launch=START_LAUNCH, components=ROOT.components)
 
     kept = read_kept_change(_started(START_LAUNCH), state, RESULT_CONFIG, SERVED, SGLANG_FRAMEWORK)
@@ -166,6 +167,23 @@ async def test_geak_s_result_imports_only_what_it_accepted_over_the_served_launc
     assert _start_after(delta) == LaunchConfig(
         "--mem-fraction-static 0.8 --page-size 16", {"SGLANG_A": "1", "SGLANG_B": "1"}
     )
+
+
+def test_a_geak_result_salvaged_from_its_run_directory_holds_no_launch() -> None:
+    """A run GEAK's budget cut, recovered from its tuning artifacts, reports only what tuning added: read as the whole
+    launch, it would remove every served flag."""
+
+    tuned = {TABLE_ENV: "/geak/e2e/tuning/tuned.csv"}
+    accepted = {"flags": "", "env": shlex.join(f"{k}={v}" for k, v in tuned.items()), "env_map": tuned}
+    state = {
+        "status": "timeout",
+        "result_source": "disk_tuning_skillset_overlay_provisional",
+        "recovered_from_disk": True,
+        "accepted_config": accepted,
+    }
+
+    with pytest.raises(KeptChangeError, match="disk_tuning_skillset_overlay_provisional"):
+        read_kept_change(_started(START_LAUNCH), state, RESULT_CONFIG, SERVED, SGLANG_FRAMEWORK)
 
 
 #: A vLLM base that writes the TP size short, as InferenceX's ATOM and vLLM launches do, under a start recipe's flag.

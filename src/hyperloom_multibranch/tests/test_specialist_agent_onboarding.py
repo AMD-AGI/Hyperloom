@@ -7,6 +7,7 @@ import os
 import stat
 import subprocess
 import sys
+import time
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -142,25 +143,31 @@ GEAK_SPEC = replace(SPEC, served_args="--tp 1 --mem-fraction-static 0.9", served
 async def test_a_geak_checkout_runs_through_its_interface_with_the_keep_and_config_mb_reads_its_result_by(
     tmp_path: Path,
 ) -> None:
-    """The model writes GEAK's handoff; where it goes, how GEAK runs and how its result is read are MB's own."""
+    """The model writes GEAK's handoff; where it goes, where GEAK runs, its seed, how GEAK is started and how its result
+    is read are MB's own."""
 
-    sandbox, onboard = Sandbox([Process(None)]), Onboarder([_manifest(config={"exp_root": "/x/geak", "tp": 1})])
+    config = {"exp_root": "/work/experiment/geak", "tp": 1, "baseline_env_spec": {}, "launch_recipe": "/r.sh"}
+    sandbox, onboard = Sandbox([Process(None)]), Onboarder([_manifest(config=config)])
+    spec = replace(GEAK_SPEC, deadline=time.time() + 600)
 
-    ready = await make_ready(str(_geak_repo(tmp_path, 2)), GEAK_SPEC, tmp_path / "agent", _setup(sandbox, onboard))
+    ready = await make_ready(str(_geak_repo(tmp_path, 2)), spec, tmp_path / "agent", _setup(sandbox, onboard))
 
     result = "hyperloom-mb/geak-result.json"
-    launch = f"python3 interface/run_e2e.py hyperloom-mb/geak-handoff.json {result} --timeout-s 3600"
-    assert (ready.manifest.launch, sandbox.ran[-1][0]) == (launch, launch)
+    launch = ready.manifest.launch
+    assert sandbox.ran[-1][0] == launch and launch in onboard.prompts[0]
+    assert launch.startswith(f"python3 interface/run_e2e.py hyperloom-mb/geak-handoff.json {result} --timeout-s ")
+    budget = subprocess.run(["bash", "-c", launch.replace("python3", "echo", 1)], capture_output=True, text=True)
+    assert 590 <= int(budget.stdout.split()[-1]) <= 600
     assert ready.manifest.keep == KeepSignal(result)
     assert ready.manifest.config_source == RESULT_CONFIG and RESULT_CONFIG.path == result
+    assert AgentManifest.read(ready.manifest.to_document()) == ready.manifest, "a resumed branch reads it back"
     handoff = json.loads((ready.source_dir / "hyperloom-mb" / "geak-handoff.json").read_text())
     assert handoff == {
-        "exp_root": "/x/geak",
+        "exp_root": str(ready.source_dir / "hyperloom-mb" / "geak"),
         "tp": 1,
         "accepted_flags": "--tp 1 --mem-fraction-static 0.9",
         "accepted_env": "SGLANG_USE_AITER=1",
     }
-    assert launch in onboard.prompts[0]
 
 
 async def test_a_geak_checkout_whose_runner_declares_another_result_schema_is_onboarded_as_any_agent_with_a_warning(

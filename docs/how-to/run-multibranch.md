@@ -366,12 +366,15 @@ other GEAK switch for a session.
 - **How it runs:** MB recognises a GEAK checkout by its `interface/run_e2e.py`, whose `SCHEMA_VERSION` must declare
   the result schema 2. The onboarding model writes GEAK's handoff for the branch's spec, and the install; MB writes
   that handoff to `hyperloom-mb/geak-handoff.json` in the checkout, with `accepted_flags` and `accepted_env` set to the
-  launch the gate serves the branch's start commit with, and runs
+  launch the gate serves the branch's start commit with, `exp_root` set to `hyperloom-mb/geak` in the checkout, and
+  any `baseline_env_spec` or `launch_recipe` left out, since either lays a launch of its own under that seed. It runs
   `python3 interface/run_e2e.py hyperloom-mb/geak-handoff.json hyperloom-mb/geak-result.json --timeout-s SECONDS`,
-  `SECONDS` being the branch's time. Each write of `geak-result.json` is a keep, and its `accepted_config`
-  (`flags`, and `env_map`) is read as GEAK's whole launch, which grows from that seed: only what it changes of the
-  served launch is imported. A checkout whose `run_e2e.py` declares another schema, or none, is onboarded by the
-  model alone, as any other source, with a WARNING naming what it declares.
+  `SECONDS` being the time left to the branch's deadline when GEAK starts, a restart after a crash included. Each
+  write of `geak-result.json` is a keep (GEAK writes it when its run ends, and may write it up to twice more to add
+  its knowledge-base receipts); the `accepted_config` (`flags`, and `env_map`) of a result of GEAK's own workflow
+  return (`result_source` `workflow_return`) is read as GEAK's whole launch, which grows from that seed, so only what
+  it changes of the served launch is imported. A checkout whose `run_e2e.py` declares another schema, or none, is
+  onboarded by the model alone, as any other source, with a WARNING naming what it declares.
 - **Concurrency:** the agent's branch is one of `--max-branches`. With two or more slots GEAK runs while the
   specialists fill the others; with `--max-branches 1` only GEAK runs.
 - **Prerequisites:** at least twice `--tp` GPUs on the host, as GEAK's sandbox leases `--tp` cards for its own
@@ -389,13 +392,15 @@ other GEAK switch for a session.
   rows GEAK added to the tables aiter then reads for it go in as a kernel table of their own, read over the image's
   default tables as at the session's start. A variable that launch sets is left out, as GEAK's servers read the table
   it names, not the image's. Any other variable GEAK accepted whose value names a path in its checkout or the
-  branch's worktree (`GEAK_A8W8_BS_TUNED_JSON`, for one) is not imported, since a recipe does not carry that file and
-  a test runs where it is not; the branch log names each one.
-- **A run cut by its time budget:** GEAK then writes its result with status `timeout`, holding `accepted_config`
-  only when its own recovery salvages an accepted result from its run directory. A GEAK run that exits 0 while its
-  result, or the `accepted_config` in it, cannot be read has what it left in its worktree and in the image's aiter
-  tables taken as its last keep, with the launch it was started with, and the branch log names what could not be read.
-  The server arguments and environment GEAK accepted are imported only from a result that holds them.
+  branch's worktree (as `GEAK_A8W8_BS_TUNED_JSON`, which GEAK's agent set for a file it wrote in one run) is not
+  imported, since a recipe does not carry that file and a test runs where it is not: the branch keeps the value its
+  head has, if any, and the branch log names each one.
+- **A run cut by its time budget:** GEAK then writes its result with status `timeout`, salvaged from its run
+  directory when its own recovery finds an accepted result there. A salvaged result (any `result_source` but
+  `workflow_return`) is read as no launch: its `accepted_config` holds what the recovery could find, often only what
+  tuning added. A GEAK run that exits 0 while its result holds no launch MB reads has what it left in its worktree and
+  in the image's aiter tables taken as its last keep, with the launch it was started with, and the branch log says
+  why its result was not read.
 
 ## Resuming a stopped session
 

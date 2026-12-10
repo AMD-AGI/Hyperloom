@@ -245,14 +245,16 @@ it.
   imported as a kernel table of their own, read over the image's default
   tables, where they used to be left out. A variable a keep runs with whose
   value names a path in the agent's checkout or the branch's worktree, and
-  that loads no kernel table the import carries, is now left out and named
-  in the branch log, where it used to go into the recipe naming a file no
-  test has. A GEAK checkout whose `interface/run_e2e.py` declares result
+  that loads no kernel table the import carries, is now left out, keeping
+  the value the branch head has, and named in the branch log, where it used
+  to go into the recipe naming a file no test has. A GEAK checkout whose `interface/run_e2e.py` declares result
   schema 2 is now launched and read by MB itself: the onboarding model
   writes only GEAK's handoff and install, MB seeds the handoff with the
-  launch the gate serves, runs `run_e2e.py` with its result at
-  `hyperloom-mb/geak-result.json`, and reads each write of that result as a
-  keep and its `accepted_config` as the launch; the model used to pick the
+  launch the gate serves and its run directory in the checkout, runs
+  `run_e2e.py` with its result at `hyperloom-mb/geak-result.json` and the
+  time left to the branch's deadline, and reads each write of that result
+  as a keep and, for a result of GEAK's own workflow return, its
+  `accepted_config` as the launch; the model used to pick the
   keep file and the config source, differently from run to run, sometimes
   one GEAK never wrote. Another schema is onboarded as before, with a
   WARNING. See

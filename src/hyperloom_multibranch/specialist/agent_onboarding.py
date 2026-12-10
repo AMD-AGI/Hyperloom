@@ -281,14 +281,14 @@ async def _attempt(
             raise ConfigRefused(f"{agent.name} would refuse the config written for it: {error}") from error
     else:
         geak = await asyncio.to_thread(runs_geak_interface, checkout)
-        interface = geak_prompt(spec) if geak else ""
+        interface = geak_prompt(spec, checkout) if geak else ""
         answer = await setup.onboard(checkout, onboarding_prompt(spec, fetched, failures, interface))
         try:
             manifest = AgentManifest.read(_json_object(answer))
         except (ManifestError, ValueError) as error:
             raise AttemptFailed(f"the manifest: {error}") from error
         if geak:
-            manifest = with_geak_interface(manifest, spec)
+            manifest = with_geak_interface(manifest, spec, checkout)
     if manifest.snapshots is not None:
         profile = root_profile(spec.root_shares, checkout / manifest.snapshots.session, spec.root_shares_source)
         manifest = replace(manifest, config=component_config(manifest.config, spec, profile))

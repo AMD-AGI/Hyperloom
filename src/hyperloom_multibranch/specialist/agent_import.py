@@ -220,8 +220,12 @@ def read_kept_change(
     ``served`` (``source.adds``) is laid over ``started``'s launch. A whole config is what it changes from ``served``
     laid over ``started``'s launch: a flag of ``served`` beyond the recipe's that the agent runs without, or that a
     variable of it needs off, is removed (:attr:`KeptChange.removed`), and a variable of the base it runs without stays,
-    since a recipe unsets none of the base's."""
+    since a recipe unsets none of the base's. A ``state`` that does not match ``source.where`` holds no launch, and
+    raises :class:`KeptChangeError` saying so."""
 
+    held = {key: state.get(key) if isinstance(state, Mapping) else None for key in source.where}
+    if held != dict(source.where):
+        raise KeptChangeError(f"{source.path} holds a launch only where {dict(source.where)}, not where {held}")
     try:
         args, envs = read_field(state, source.server_args), read_field(state, source.envs)
     except (KeyError, IndexError, ValueError, TypeError) as exc:

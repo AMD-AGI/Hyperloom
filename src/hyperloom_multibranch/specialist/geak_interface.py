@@ -4,12 +4,16 @@
 """GEAK's end-to-end interface, through which an autonomous branch runs a GEAK checkout.
 
 GEAK's ``interface/run_e2e.py <handoff.json> <result.json>`` (its ``interface/run_e2e.md``) reads a handoff and writes
-its result when its run ends, in the result schema its ``SCHEMA_VERSION`` declares. The result's ``accepted_config``
-is what its servers run the accepted state with: ``flags``, and ``env_map``, its environment split and checked, both
-grown from the handoff's ``accepted_flags`` and ``accepted_env``. MB sets those two to the launch the agent is served,
-so that config is whole, and fixes the rest of what the result is read by, whatever the onboarding model answers:
-where the handoff and the result are, the command, every write of the result as a keep, and the result as the keep's
-config. The model writes what takes reading the spec: the handoff's other fields and the install.
+its result when its run ends, in the result schema its ``SCHEMA_VERSION`` declares. A result of the workflow's own
+return (``result_source`` ``workflow_return``) has in ``accepted_config`` what its servers run the accepted state
+with: ``flags``, and ``env_map``, its environment split and checked, both grown from the handoff's ``accepted_flags``
+and ``accepted_env``, unless a ``baseline_env_spec`` or ``launch_recipe`` lays its own launch under them. MB sets the
+two to the launch the agent is served and leaves the other two out, so that config is whole. A result GEAK salvaged
+from its run directory holds what its recovery could find, often only what tuning added, and is read as no launch.
+MB also fixes the rest of what the result is read by, whatever the onboarding model answers: where the handoff, the
+result and GEAK's run directory (``exp_root``) are, the command, its budget, every write of the result as a keep, and
+the result as the keep's config. The model writes what takes reading the spec: the handoff's other fields and the
+install.
 
 A checkout with GEAK's runner that declares another result schema is onboarded as any agent, with a WARNING.
 """
@@ -17,7 +21,6 @@ A checkout with GEAK's runner that declares another result schema is onboarded a
 from __future__ import annotations
 
 import logging
-import math
 import re
 import shlex
 from dataclasses import replace
@@ -34,8 +37,19 @@ RUNNER = "interface/run_e2e.py"
 RESULT_SCHEMA = 2
 HANDOFF_FILE = f"{MB_DIR}/geak-handoff.json"
 RESULT_FILE = f"{MB_DIR}/geak-result.json"
-#: Where a keep's launch is read: the result's ``accepted_config``, whole over the seed MB gives.
-RESULT_CONFIG = ConfigSource(RESULT_FILE, "accepted_config.flags", "accepted_config.env_map", CHECKOUT)
+#: Where GEAK's runs go, below the checkout, where the agent's own files are read from; GEAK wants it named ``geak``.
+RUN_DIR = f"{MB_DIR}/geak"
+#: Where a keep's launch is read: the result's ``accepted_config``, whole over the seed MB gives, of the workflow's own
+#: return only.
+RESULT_CONFIG = ConfigSource(
+    RESULT_FILE,
+    "accepted_config.flags",
+    "accepted_config.env_map",
+    CHECKOUT,
+    where={"result_source": "workflow_return"},
+)
+#: The handoff fields that lay a launch of their own under ``accepted_flags`` and ``accepted_env``.
+_OWN_LAUNCH = ("baseline_env_spec", "launch_recipe")
 _DECLARED = re.compile(r"^SCHEMA_VERSION = (\d+)$", re.MULTILINE)
 
 
@@ -59,20 +73,22 @@ def runs_geak_interface(checkout: Path) -> bool:
     return False
 
 
-def geak_prompt(spec: AgentSpec) -> str:
-    """What the onboarding model is told of a GEAK checkout for ``spec``."""
+def geak_prompt(spec: AgentSpec, checkout: Path) -> str:
+    """What the onboarding model is told of the GEAK ``checkout`` for ``spec``."""
 
-    return GEAK_PROMPT.format(runner=RUNNER, handoff=HANDOFF_FILE, launch=_launch(spec))
+    return GEAK_PROMPT.format(runner=RUNNER, handoff=HANDOFF_FILE, runs=checkout / RUN_DIR, launch=_launch(spec))
 
 
-def with_geak_interface(manifest: AgentManifest, spec: AgentSpec) -> AgentManifest:
-    """``manifest``, the onboarding model's for a GEAK checkout, run through GEAK's interface for ``spec``."""
+def with_geak_interface(manifest: AgentManifest, spec: AgentSpec, checkout: Path) -> AgentManifest:
+    """``manifest``, the onboarding model's for the GEAK ``checkout``, run through GEAK's interface for ``spec``."""
 
     served = shlex.join(f"{name}={value}" for name, value in spec.served_envs.items())
+    given = {name: value for name, value in manifest.config.items() if name not in _OWN_LAUNCH}
+    seeded = {"accepted_flags": spec.served_args, "accepted_env": served, "exp_root": str(checkout / RUN_DIR)}
     return replace(
         manifest,
         config_file=HANDOFF_FILE,
-        config={**manifest.config, "accepted_flags": spec.served_args, "accepted_env": served},
+        config={**given, **seeded},
         launch=_launch(spec),
         resume="",
         keep=KeepSignal(RESULT_FILE),
@@ -82,16 +98,18 @@ def with_geak_interface(manifest: AgentManifest, spec: AgentSpec) -> AgentManife
 
 
 def _launch(spec: AgentSpec) -> str:
-    budget = ["--timeout-s", str(math.ceil(spec.seconds))] if spec.seconds else []
-    return shlex.join(["python3", RUNNER, HANDOFF_FILE, RESULT_FILE, *budget])
+    """GEAK's command, its budget the time left to ``spec``'s deadline as it starts, a resume's included."""
+
+    return f"{shlex.join(['python3', RUNNER, HANDOFF_FILE, RESULT_FILE])} --timeout-s $(( {int(spec.deadline)} - $(date +%s) ))"
 
 
 GEAK_PROMPT = """
 This checkout is GEAK, which MB runs through its end-to-end interface, {runner} (interface/run_e2e.md documents it).
 Your "config" is the handoff.json it reads, for the spec above. MB writes it to "{handoff}", sets its "accepted_flags"
-and "accepted_env" to "served_args" and "served_envs", runs `{launch}` from the checkout, and reads each keep from the
-result file, whatever your answer says of "config_file", "launch", "resume", "keep", "config_source" and
-"summary_field". Make "install" ready everything that command needs.
+and "accepted_env" to "served_args" and "served_envs" and its "exp_root" to {runs}, leaves out any "baseline_env_spec"
+and "launch_recipe", runs `{launch}` from the checkout, and reads each keep from the result file, whatever your answer
+says of "config_file", "launch", "resume", "keep", "config_source" and "summary_field". Make "install" ready
+everything that command needs.
 """
 
 
@@ -101,6 +119,7 @@ __all__ = [
     "RESULT_CONFIG",
     "RESULT_FILE",
     "RESULT_SCHEMA",
+    "RUN_DIR",
     "RUNNER",
     "geak_prompt",
     "runs_geak_interface",

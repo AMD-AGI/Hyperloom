@@ -143,29 +143,36 @@ class ConfigSource:
     """Where the agent keeps what it launches the server with: the JSON file ``path`` in its workspace (``root``
     :data:`WORKSPACE`) or in its own checkout (:data:`CHECKOUT`), with the server arguments as one string under
     ``server_args`` and the environment under ``envs``, as an object or as one string of ``NAME=VALUE`` words. With
-    ``adds`` the two hold only what the agent accepted on top of the arguments and environment it was started with."""
+    ``adds`` the two hold only what the agent accepted on top of the arguments and environment it was started with.
+    The file holds them only while its top-level fields match every pair of ``where``."""
 
     path: str
     server_args: str
     envs: str
     root: str = WORKSPACE
     adds: bool = False
+    where: Mapping[str, object] = field(default_factory=dict)
 
     @classmethod
     def read(cls, document: object) -> ConfigSource:
-        fields = _fields(document, _CONFIG_SOURCE_FIELD, {_PATH_FIELD, "server_args", "envs", "root", "adds"})
+        names = {_PATH_FIELD, "server_args", "envs", "root", "adds", "where"}
+        fields = _fields(document, _CONFIG_SOURCE_FIELD, names)
         root = fields.get("root", WORKSPACE)
         if root not in (WORKSPACE, CHECKOUT):
             raise ManifestError(f"config_source.root must be {WORKSPACE!r} or {CHECKOUT!r}, got {root!r}")
         adds = fields.get("adds", False)
         if not isinstance(adds, bool):
             raise ManifestError(f"config_source.adds must be true or false, got {adds!r}")
+        where = fields.get("where", {})
+        if not isinstance(where, Mapping):
+            raise ManifestError(f"config_source.where must be an object, got {where!r}")
         return cls(
             _relative(fields.get("path"), "config_source.path"),
             _text(fields.get("server_args"), "config_source.server_args"),
             _text(fields.get("envs"), "config_source.envs"),
             root,
             adds,
+            dict(where),
         )
 
     def to_document(self) -> dict[str, object]:
@@ -175,6 +182,7 @@ class ConfigSource:
             "envs": self.envs,
             "root": self.root,
             "adds": self.adds,
+            "where": dict(self.where),
         }
 
 
