@@ -15,7 +15,8 @@ use the `main` branch (1.x).
   - [`hyperloom/workflow/`](hyperloom/workflow/): arranges campaigns into a workflow;
   - [`hyperloom/plugins/`](hyperloom/plugins/): code that plugs in to a campaign at the engine's named places;
   - [`hyperloom/orchestration/`](hyperloom/orchestration/): keeps work that needs a GPU apart from work that does not.
-- **`arbor/`** runs one campaign. It is a submodule while both are developed.
+- **`arbor/`** runs one campaign. It is a submodule while both are developed, and it follows the engine's own
+  `hyperloom-2.0` branch: `git submodule update --remote arbor` moves it to that branch's tip.
 - **`hyperloom-1.0/`** is not built or run from this branch. Change 1.x on `main`, not here. When 2.0 takes code
   from it, the code is copied into `hyperloom/` and changed there.
 
