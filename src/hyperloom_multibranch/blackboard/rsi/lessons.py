@@ -229,7 +229,9 @@ def published_records(folder: Path, kind: type[Kept], name: str, what: str) -> l
     return [item for item in found if item is not None]
 
 
-def _publish(path: Path, name: str, record: object) -> bool:
+def publish_record(path: Path, name: str, record: object) -> bool:
+    """``record`` published once at ``path`` as a record of format ``name``; ``False`` when ``path`` is there already."""
+
     return publish_once(path, encode_json({_FORMAT: name, _RECORD: encode(record)}))
 
 
@@ -326,21 +328,21 @@ class LessonPool:
             held = self.revision(superseded)
             if held is None or held.lesson_id != revision.lesson_id:
                 raise ValueError(f"{superseded} is no revision of lesson {revision.lesson_id}")
-        return _publish(self.root / _REVISIONS / f"{revision.revision_id}{_SUFFIX}", REVISION_FORMAT, revision)
+        return publish_record(self.root / _REVISIONS / f"{revision.revision_id}{_SUFFIX}", REVISION_FORMAT, revision)
 
     def retire(self, retirement: LessonRetirement) -> bool:
         """``retirement``, written once; ``False`` when the lesson was retired already."""
 
         _check_lesson_id(retirement.lesson_id)
         path = self.root / _RETIRED / f"{retirement.lesson_id}{_SUFFIX}"
-        return _publish(path, RETIREMENT_FORMAT, retirement)
+        return publish_record(path, RETIREMENT_FORMAT, retirement)
 
     def purge(self, purge: LessonPurge) -> int:
         """Record ``purge``, then delete its lesson's revisions and retirement; how many revisions it deleted. The
         record comes first, so a reader in between already finds the lesson gone."""
 
         _check_lesson_id(purge.lesson_id)
-        _publish(self.root / _PURGED / f"{purge.lesson_id}{_SUFFIX}", PURGE_FORMAT, purge)
+        publish_record(self.root / _PURGED / f"{purge.lesson_id}{_SUFFIX}", PURGE_FORMAT, purge)
         doomed = [
             path
             for path in sorted((self.root / _REVISIONS).glob(_JSON))
@@ -358,7 +360,7 @@ class LessonPool:
         if not _SESSION_FILE.fullmatch(standings.session_id):
             raise ValueError(f"session id {standings.session_id!r} cannot name a standings file")
         path = self.root / _STANDINGS / f"{standings.session_id}{_SUFFIX}"
-        return _publish(path, STANDINGS_FORMAT, standings)
+        return publish_record(path, STANDINGS_FORMAT, standings)
 
     def standings(self) -> tuple[SessionStandings, ...]:
         """Every session's standings, the earliest written first."""
@@ -599,6 +601,7 @@ __all__ = [
     "lesson_id_for",
     "main",
     "normal_content",
+    "publish_record",
     "published_records",
     "retirement_proposals",
     "revision_id_for",

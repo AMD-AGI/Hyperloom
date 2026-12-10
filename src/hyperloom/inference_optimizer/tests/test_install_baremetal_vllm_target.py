@@ -331,10 +331,10 @@ _GATE_STUBS = 'warn() { echo "WARN $*" >&2; }; die() { echo "$*" >&2; return 1; 
 
 def test_wheel_gate_rejects_a_release_the_index_does_not_publish() -> None:
     with _wheel_index(404) as index:
-        body = f'{_GATE_STUBS}\nVLLM_VERSION=0.34.0; VLLM_ROCM_VARIANT=rocm72; VLLM_ROCM_INDEX={index}\nassert_vllm_wheel_published "{sys.executable}"'
+        body = f'{_GATE_STUBS}\nVLLM_VERSION=0.35.0; VLLM_ROCM_VARIANT=rocm72; VLLM_ROCM_INDEX={index}\nassert_vllm_wheel_published "{sys.executable}"'
         result = _bash(("assert_vllm_wheel_published",), body)
     assert result.returncode != 0
-    assert "vllm==0.34.0+rocm72 is not published" in result.stderr
+    assert "vllm==0.35.0+rocm72 is not published" in result.stderr
     assert "VLLM_VERSION=0.33.0" in result.stderr
 
 
@@ -366,7 +366,7 @@ log() {{ :; }}; warn() {{ :; }}; die() {{ echo "$*" >&2; exit 1; }}
 resolve_python() {{ echo "{sys.executable}"; }}; route_vllm_install_method() {{ VLLM_INSTALL_METHOD=wheel; }}
 ensure_openmpi_runtime() {{ echo MUTATION; }}; assert_vllm_glibc_compatible() {{ :; }}
 FRAMEWORK_ENV=isolated; VLLM_VENV_ROOT="{venv}"; CHECK_ONLY={check}; DRY_RUN={dry}
-VLLM_VERSION=0.34.0; VLLM_ROCM_VARIANT=rocm72; VLLM_ROCM_INDEX={index}
+VLLM_VERSION=0.35.0; VLLM_ROCM_VARIANT=rocm72; VLLM_ROCM_INDEX={index}
 install_vllm_framework
 """
         result = _bash(("install_vllm_framework", "assert_vllm_wheel_published"), body)

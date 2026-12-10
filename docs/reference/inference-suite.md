@@ -131,8 +131,11 @@ the installed framework:
   assumed_not_held`.
 - **Flags.** The composed launch is parsed by the installed framework's own argument
   parser, after every patch on the server's path has taken effect. A flag the parser
-  does not know is refused, never dropped (`flag_unknown`). A candidate's flag fails
-  the candidate; a flag from the base or the operator stops the session.
+  does not know is refused, never dropped (`flag_unknown`). A flag the parser would
+  take only as a prefix of an option (`--por` for `--port`) is refused the same way,
+  naming the option to spell in full; SGLang's `--tp` is the one prefix that passes.
+  A candidate's flag fails the candidate; a flag from the base or the operator stops
+  the session.
 - **Import roots.** The same probe records, under `framework.import_roots` in
   `launch.json`, the directory the interpreter imports the framework package from,
   and each package the server config names in `import_packages` that it can import.
@@ -350,6 +353,11 @@ A round holds its server in one of four modes:
 | `boot` | Starts the server with its live log and `server.pid` in a separate `pid_dir`, and leaves it running for later rounds. |
 | `reuse` | Runs against the server `pid_dir` records, once it has shown it owns that server (`reuse_not_owned` otherwise). |
 | `external` | Runs the client only, against a server something else starts and stops. Rounds given a `BENCHMARK_BASE_URL` use it. |
+
+A round runs its load and then, when its config enables it, the accuracy eval.
+`hyperloom optimize` tests a single-node fixed workload in a `boot` round whose
+load is discarded and which runs no eval, then a `reuse` round whose load is the
+measurement and which the eval follows.
 
 Before `own` or `boot` starts a server, the round refuses a port something already
 listens on (`port_in_use`) and GPUs that `amd-smi` does not list or that another

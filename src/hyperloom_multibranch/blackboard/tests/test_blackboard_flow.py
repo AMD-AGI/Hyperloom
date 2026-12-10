@@ -90,7 +90,7 @@ async def session(open_as: Callable[..., LocalBlackboard]) -> Session:
 
 
 async def test_a_committed_test_becomes_a_commit_and_the_merge_brings_it_into_integration(session: Session) -> None:
-    view = await session.scheduler.lineage()
+    view = (await session.scheduler.snapshot()).lineage
 
     commits = {node.commit_id: node for node in view.commits}
     assert {commit_id: node.origin for commit_id, node in commits.items()} == {
@@ -239,7 +239,7 @@ async def test_a_stopped_branch_reads_as_stopped_and_gives_up_its_claims(session
     released = await session.scheduler.release_branch("s2")
 
     progress = {row.branch: row for row in await session.scheduler.progress()}
-    view = await session.scheduler.lineage()
+    view = (await session.scheduler.snapshot()).lineage
 
     assert not progress["s2"].running and progress["s1"].running
     assert {branch.branch: branch.stop_reason for branch in view.branches}["s2"] == "no progress"
@@ -254,7 +254,7 @@ async def test_the_split_branch_is_the_same_whichever_the_gate_writes_first(sess
     split = LineageEvent(LineageKind.SPLIT, "s1-fix", commit_id="c2", from_commit="c1", from_branch="s1", reason="fix")
     await session.gate.record_lineage(split)
 
-    view = await session.scheduler.lineage()
+    view = (await session.scheduler.snapshot()).lineage
 
     branch = {node.branch: node for node in view.branches}["s1-fix"]
     assert (branch.origin, branch.start_commit, branch.from_branch, branch.head_commit) == (
@@ -284,7 +284,7 @@ async def test_a_correctness_fix_that_costs_performance_splits_and_its_case_guar
     await session.gate.write_judgement(JudgementWrite("r3", slower, Conclusion.SPLIT_COMMITTED, "c2"))
     await session.gate.add_regression_case(RegressionCase("repro/fp8_overflow.py", "c2", "r4"))
 
-    view = await session.scheduler.lineage()
+    view = (await session.scheduler.snapshot()).lineage
     committed = await session.integrator.committed()
     inbox = await session.s1.poll("s1")
 

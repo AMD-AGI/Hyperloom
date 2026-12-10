@@ -20,7 +20,7 @@ from typing import Any, Awaitable, Callable
 from hyperloom.inference_optimizer.protocol.action_surfaces import AGENT_REQUESTABLE_KERNEL_REQUEST_KINDS
 
 from ..actions.executors._kernel_agent_tool import HandlerResult, _maybe_revert_kernel_patch
-from ..actions.executors.candidate_builds import CandidateBuilds, served_by
+from hyperloom.rounds.candidate_builds import CandidateBuilds, served_by
 from ._forge_fusion_run import run_fusion_handler
 from ._forge_gemm_tuning import _run_forge_gemm_tuning
 from ._integrate_native import build_native_candidate
@@ -182,7 +182,7 @@ async def _measure_applied_integration(
     preapplied_git_patch: bool,
 ) -> HandlerResult:
     """Re-baseline an applied patch and grade it; a failure it returns has reverted the apply."""
-    from ..actions.executors.benchmark_result import is_valid_measurement
+    from hyperloom.rounds.benchmark_result import is_valid_measurement
 
     base_tput = float(payload.get("base_tput", 0.0))
     performance_policy = {
@@ -190,9 +190,7 @@ async def _measure_applied_integration(
         "keep_threshold_pct": float(payload.get("keep_threshold_pct", 1.0)),
         "stack_incremental_keep_threshold_pct": STACK_INCREMENTAL_KEEP_THRESHOLD_PCT,
     }
-    rebaseline = _integrate_rebaseline(
-        payload, state, session_dir=session_dir, performance_policy=performance_policy, apply_result=apply_result
-    )
+    rebaseline = _integrate_rebaseline(payload, state, session_dir=session_dir, apply_result=apply_result)
     try:
         bench_result = await _run_integrate_rebaseline_with_lock_retry(
             rebaseline.executor,
@@ -203,7 +201,7 @@ async def _measure_applied_integration(
     except Exception as exc:  # isolation boundary: one integrate rebaseline, recorded as a REVERT
         log.warning("integrate_handler: rebaseline failed: %s", exc, exc_info=True)
         return _integrate_failure(payload, apply_result, _FailureVerdict("rebaseline_exception", repr(exc), "REVERT"))
-    if not is_valid_measurement(bench_result):
+    if not is_valid_measurement(bench_result) or bench_result.get("measure_round_dropped"):
         return _unmeasured_integration_failure(payload, apply_result=apply_result, bench_result=bench_result)
 
     rebuild_check = _cpp_itfs_rebuild_check(apply_result)
@@ -280,7 +278,7 @@ async def _graded_integration(
     preapplied_git_patch: bool,
 ) -> HandlerResult:
     """Grade a measured integration on throughput and accuracy into its KEEP/REVERT result."""
-    from ..actions.executors._accuracy_gate import EVAL_KIND_CONTEXT_TOO_SMALL
+    from hyperloom.rounds.accuracy_gate import EVAL_KIND_CONTEXT_TOO_SMALL
     from ..measurement.integrate_performance import assess_integrate_performance
 
     payload = measured.payload

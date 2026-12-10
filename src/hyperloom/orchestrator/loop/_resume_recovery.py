@@ -14,6 +14,8 @@ from typing import Any
 from hyperloom.inference_optimizer.breakdown.recorder import enablement_event
 from hyperloom.inference_optimizer.session.resume_guard import confirmed_stopped_scope
 
+from ..actions.executors.benchmark_run.warm_patches import RECIPE_WINDOW_KEY
+from ..delivery.change import INSTALLED, Phase, Unsettled, open_windows, reopen_window
 from ..state.task_registry import (
     TERMINAL_STATES,
     IllegalTransition,
@@ -48,25 +50,83 @@ def _covered_step_task(pending: dict[str, Any]) -> Task | None:
 class ResumeRecoveryMixin:
     """Recovering the work in flight when the coordinator died."""
 
-    def _resume_rollback_pending_integrate(self, pending: dict[str, Any], gone_scope: str | None) -> dict[str, Any]:
-        """Restore a pending integration from its durable file and stash evidence.
+    def _resume_rollback_pending_integrate(self, pending: dict[str, Any]) -> dict[str, Any]:
+        """Undo the change window a pending integration wrote through.
 
-        Incomplete evidence or an unverifiable restore remains pending; the
-        resume entry point refuses to continue to measurement in that state.
+        A window that cannot be read or undone remains pending; the resume entry point refuses to continue to
+        measurement in that state.
 
         Args:
             pending: The ``pending_integrate`` sentinel dict.
-            gone_scope: What an operator confirmed stopped with the task (``confirmed_stopped_scope``), if anything.
 
         Returns:
-            A summary ``{"reversed": [...], "failed": [...]}``.
+            A summary: ``reversed`` (the patches, when a file of theirs had to be taken back out),
+            ``artifacts_reverted``, ``restored`` (every file written back, the operator's set-aside work included)
+            and ``failed``; ``tree_replaced`` names each root found to be another tree than the one written, and
+            ``unrestored_operator_files`` the uncommitted work set aside there, which stays in the window's directory.
         """
-        from ..actions.executors.patching._patch_git import restore_pending_integrate
-        from ..actions.executors.source_tree_identity import settle_replaced_tree, tree_replaced
+        summary: dict[str, Any] = {"reversed": [], "artifacts_reverted": [], "restored": [], "failed": []}
+        window_id = str(pending["recovery"].get("window") or "")
+        if not window_id:
+            if pending.get("patches") or pending.get("artifacts") or pending.get("attempt_venv_root"):
+                summary["failed"].append("pending integration names no change window")
+            return summary
+        try:
+            window = reopen_window(self.session_dir, window_id)
+            if window.record.phase in (Phase.ACCEPTED, Phase.RESTORED):
+                return summary
+            outcome = window.undo()
+        except (OSError, ValueError) as error:
+            outcome = Unsettled((), (str(error),))
+        if isinstance(outcome, Unsettled):
+            summary["failed"] = list(outcome.errors)
+            return summary
+        taken_out = [write for write in window.written() if str(write.target) in outcome.restored]
+        if any(write.patch for write in taken_out):
+            summary["reversed"] = list(reversed(pending.get("patches") or []))
+        summary["artifacts_reverted"] = [write.path for write in taken_out if write.landing == INSTALLED]
+        summary["restored"] = list(outcome.restored)
+        if outcome.replaced:
+            summary["tree_replaced"] = list(outcome.replaced)
+        if outcome.kept_aside:
+            summary["unrestored_operator_files"] = {"window": str(window.directory), "files": list(outcome.kept_aside)}
+        return summary
 
-        if tree_replaced(pending, gone_scope):
-            return settle_replaced_tree(pending)
-        return restore_pending_integrate(pending)
+    def _resume_undo_open_change_windows(self, report: dict[str, Any]) -> bool:
+        """Take back every change a killed process left written into a live tree and undecided.
+
+        The window a pending warm replay names is left to that replay's recovery, which takes its kernel half back
+        with it.
+
+        Returns:
+            Whether every such window is settled; ``False`` means a tree still holds a change nobody judged.
+        """
+        try:
+            windows = open_windows(self.session_dir)
+        except (OSError, ValueError) as error:
+            report["warnings"].append({"kind": "change_window_undo_failed", "errors": [str(error)]})
+            return False
+        replay_window = (self.shared_state.warm_replay_pending or {}).get(RECIPE_WINDOW_KEY)
+        settled = True
+        for record in windows:
+            if record.id == replay_window:
+                continue
+            window = {"window": record.id, "owner": record.owner}
+            try:
+                outcome = reopen_window(self.session_dir, record.id).undo()
+            except (OSError, ValueError) as error:
+                outcome = Unsettled((), (str(error),))
+            if isinstance(outcome, Unsettled):
+                settled = False
+                report["warnings"].append(
+                    {"kind": "change_window_undo_failed", **window, "errors": list(outcome.errors)}
+                )
+                continue
+            fix = {"kind": "undid_open_change_window", **window, "restored": list(outcome.restored)}
+            if outcome.replaced:
+                fix["tree_replaced"] = list(outcome.replaced)
+            report["fixes"].append(fix)
+        return settled
 
     @staticmethod
     def _gc_attempt_runtime(attempt_dir: str) -> bool:
@@ -149,7 +209,7 @@ class ResumeRecoveryMixin:
             state.save(self.session_dir)
             report["fixes"].append({"kind": "retained_promoted_pending_integrate", "task_id": task_id})
             return True
-        marker = _integrate_marker_of(pending, task)
+        marker = _integrate_marker_of(self.session_dir, pending, task)
         if marker.verdict == "retained":
             appended = self._replay_keep_from_result(marker.outcome or {})
             report["fixes"].append(
@@ -162,7 +222,7 @@ class ResumeRecoveryMixin:
         if self._clear_settled_integrate_window(pending, report, marker):
             return True
         if marker.phase == "accepted":
-            # A KEEP verdict left the candidate in the tree on purpose and popped the user's stash, so neither rollback
+            # A KEEP verdict left the candidate in the tree on purpose and gave the set-aside work back, so neither rollback
             # nor clear is correct here. Hold the obligation: dropping it would strand unrecorded candidate code, and
             # standing in a baseline number for the lost measurement would poison current_best and misattribute the
             # candidate's gain on the next stack rebench.
@@ -209,12 +269,12 @@ class ResumeRecoveryMixin:
         if await self._recover_pending_integrate_from_task(pending, task, report):
             return
         gone_scope = confirmed_stopped_scope(task.history if task is not None else None)
-        summary = self._resume_rollback_pending_integrate(pending, gone_scope)
+        summary = self._resume_rollback_pending_integrate(pending)
         if summary.get("failed"):
             report["warnings"].append({"kind": "pending_integrate_rollback_failed", "task_id": task_id, **summary})
             state.save(self.session_dir)
             return
-        if summary.get("reversed") or summary.get("artifacts_reverted") or summary.get("tree_replaced"):
+        if any(summary.get(key) for key in ("reversed", "artifacts_reverted", "restored", "tree_replaced")):
             report["fixes"].append({"kind": "rolled_back_pending_integrate", "task_id": task_id, **summary})
         else:
             report["fixes"].append({"kind": "cleared_stale_pending_integrate", "task_id": task_id})
@@ -373,7 +433,7 @@ class ResumeRecoveryMixin:
 
         jit_dir = str(pending.get("aiter_jit_dir") or "").strip()
         if jit_dir:
-            from ..actions.executors._aiter_jit import sweep_stale_aiter_locks_if_dead
+            from hyperloom.rounds.aiter_jit import sweep_stale_aiter_locks_if_dead
 
             sweep_stale_aiter_locks_if_dead(aiter_jit_dir=Path(jit_dir))
             summary["swept_jit_dir"] = jit_dir

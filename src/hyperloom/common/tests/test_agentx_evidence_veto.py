@@ -13,7 +13,7 @@ import pytest
 from hyperloom.common.perf_metric import constraint_fields, constraint_veto_reason
 from hyperloom.common.round_measurement import round_measurement
 from hyperloom.common.tests.test_round_measurement import _agentx, _agentx_result
-from hyperloom.orchestrator.actions.executors.benchmark_result import is_valid_measurement
+from hyperloom.rounds.benchmark_result import is_valid_measurement
 from inference_suite.contracts import ProfileResult
 
 _AGENTX_SESSION = {"benchmark_mode": "agentx", "agentx_backend": "inferencex"}

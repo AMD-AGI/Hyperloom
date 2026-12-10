@@ -15,8 +15,8 @@ from pathlib import Path, PurePosixPath
 
 from hyperloom.common.gain_math import ACCURACY_METRICS
 from hyperloom.contracts.measurement import AccuracyValue
-from hyperloom.orchestrator.actions.executors import RoundFolder, is_round_folder
-from hyperloom.orchestrator.actions.executors import SCRIPTABLE_QUALITY_LIMITS, quality_gate_passed
+from hyperloom.rounds.accuracy_gate import SCRIPTABLE_QUALITY_LIMITS, quality_gate_passed
+from hyperloom.rounds.round_folder import RoundFolder, is_round_folder
 from inference_suite.contracts import EvalResult, ScriptableResult
 
 __all__ = [

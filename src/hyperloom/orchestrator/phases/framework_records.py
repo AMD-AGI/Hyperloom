@@ -17,7 +17,7 @@ from hyperloom.orchestrator.lever import LEVER_SOURCE_PATCH, LEVER_UPSTREAM_PR, 
 from ..actions.executors.integrate import _integrate_vocabulary
 from ..actions.executors import is_executable, normalize_proposal
 from ..state.attempt_ledger import AttemptRow, record_attempt_row
-from ..state.failure_evidence import UNMEASURED_OUTCOMES, classify_failure_attribution
+from hyperloom.rounds.failure_evidence import UNMEASURED_OUTCOMES, classify_failure_attribution
 from ..state.task_registry import TaskNotFound, recorded_outcome
 from .config_levers import config_lever_from_proposal
 

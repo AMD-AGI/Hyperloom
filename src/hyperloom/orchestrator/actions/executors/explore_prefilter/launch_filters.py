@@ -15,12 +15,12 @@ import yaml
 
 from hyperloom_common.coerce import to_str_list
 from hyperloom.common.launch_log_evidence import settings_the_engine_rewrote
-from ..framework_change._spec_decode_context_copy import CONTEXT_COPY_REFUSAL, context_copy_refusal
-from ..framework_change._spec_decode_pin import simulates_acceptance, speculative_identity
+from hyperloom.rounds.spec_decode_context_copy import CONTEXT_COPY_REFUSAL, context_copy_refusal
+from hyperloom.rounds.spec_decode_pin import simulates_acceptance, speculative_identity
 from ..grid._explore_variants import variant_fingerprint
-from ..grid._grid_base import GridVariant
-from ..grid._grid_runner import GridRecipe, _build_variant_yaml
-from ..serving._server_argv import ConfigUnreadable, config_server_argv
+from hyperloom.rounds.grid.grid_base import GridVariant
+from hyperloom.rounds.grid.grid_runner import GridRecipe, build_variant_yaml
+from hyperloom.rounds.serving.server_argv import ConfigUnreadable, config_server_argv
 from ..workload._launch_restatement import Launch, config_envs, launch_change, read_launch
 from ._remeasure import _is_config_replay_variant
 from .spec_decode_golden import GoldenLookup, synthetic_draft_refusal
@@ -59,7 +59,7 @@ _NOOP_PROBE_BASE_NAME = "__baseline_noop_probe_base__"
 
 def _materialized_launch(recipe: GridRecipe, gv: GridVariant, output_subdir: Path) -> tuple[str, dict[str, str]]:
     """The server argv and benchmark envs ``run_grid`` would launch *gv* with."""
-    out_path = _build_variant_yaml(recipe, gv, output_subdir=output_subdir)
+    out_path = build_variant_yaml(recipe, gv, output_subdir=output_subdir)
     return config_server_argv(out_path).text, config_envs(out_path)
 
 
@@ -81,7 +81,7 @@ def launch_forces_acceptance(recipe: GridRecipe, gv: GridVariant) -> bool:
 
 def _probe_launch(recipe: GridRecipe, gv: GridVariant, output_subdir: Path) -> Launch:
     """The whole launch ``run_grid`` would start *gv* with on ``recipe``'s base."""
-    out_path = _build_variant_yaml(recipe, gv, output_subdir=output_subdir)
+    out_path = build_variant_yaml(recipe, gv, output_subdir=output_subdir)
     return read_launch(out_path, [*to_str_list(recipe.base.unset_envs), *to_str_list(gv.unset_envs)])
 
 
@@ -95,7 +95,7 @@ _DraftFilter = tuple[list[GridVariant], list[tuple[str, str, str]]]
 def _filter_drafts(grid: list[GridVariant], recipe: GridRecipe, judge: _DraftJudge) -> _DraftFilter:
     """``grid`` split into the variants ``judge`` passes and ``(name, reason code, detail)`` for each it refuses.
 
-    Each variant and its base are materialized through ``_build_variant_yaml``, the way ``run_grid`` builds the round,
+    Each variant and its base are materialized through ``build_variant_yaml``, the way ``run_grid`` builds the round,
     so a draft reached through args, replace mode, envs or a server-args env counts. A launch that cannot be
     materialized is judged on the variant's own args and envs against an empty base.
     """
@@ -166,7 +166,7 @@ def filter_baseline_noop_variants(
 ) -> tuple[list[GridVariant], list[tuple[str, str]]]:
     """Drop variants that would launch the server the stack is already running.
 
-    The baseline and each variant are materialized through ``_build_variant_yaml`` and read back whole, so a
+    The baseline and each variant are materialized through ``build_variant_yaml`` and read back whole, so a
     removal, a replaced argv, an overlay or an AgentX launch override shows as the change it is; ``launch_change``
     then discounts what the observed server already resolved. A variant whose launch cannot be read always runs;
     a stack revalidation round never reaches this filter.

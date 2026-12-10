@@ -181,7 +181,7 @@ async def test_unpromotable_baseline_agentx_preflight_stops_immediately(
     coord: Coordinator,
 ) -> None:
     """A missing AgentX client is a supply gap, not a code gap."""
-    from hyperloom.orchestrator.actions.executors._subprocess_kill import (
+    from hyperloom.rounds.subprocess_kill import (
         AGENTX_PREFLIGHT_ERROR_CLASS,
     )
     from hyperloom.inference_optimizer.breakdown.stop_reasons import AGENTX_PREFLIGHT_STOP_REASON

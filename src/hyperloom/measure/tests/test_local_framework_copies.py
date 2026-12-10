@@ -48,7 +48,7 @@ from hyperloom.measure.tests.framework_fixtures import (
     make_framework,
     make_installed_aiter,
 )
-from hyperloom.orchestrator.actions.executors import VariantResult
+from hyperloom.rounds.grid.grid_base import VariantResult
 
 
 @pytest.fixture(autouse=True)

@@ -7,7 +7,6 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import replace
-from pathlib import Path
 
 import pytest
 
@@ -32,7 +31,6 @@ from hyperloom_multibranch.blackboard.tests.factories import (
     request,
     result,
 )
-from hyperloom_multibranch.blackboard.tests.sessions import scripted_session
 
 Open = Callable[..., LocalBlackboard]
 GEMM = MapDirection("m-gemm", "Dense GEMMs: tuned kernels", "open", holder="b02", ops=("gemm_a8w8.kd",))
@@ -62,7 +60,7 @@ async def test_manifest_fingerprints_keep_every_activity_in_order(open_as: Open)
     await scheduler.write_manifest_fingerprint(first)
     await scheduler.write_manifest_fingerprint(second)
 
-    assert await open_as(Role.OBSERVER).manifest_fingerprints() == (first, second)
+    assert (await open_as(Role.OBSERVER).snapshot()).fingerprints == (first, second)
     assert [hit.summary for hit in await open_as(Role.OBSERVER).search("manifest")] == [
         "manifest of act-2: 0 prompts, 0 policies",
         "manifest of act-1: 1 prompts, 1 policies",
@@ -108,12 +106,6 @@ async def test_a_map_with_a_direction_without_an_id_or_with_anothers_is_refused_
     with pytest.raises(ValueError, match="id"):
         await scheduler.write_agent_map(directions)
     assert (await scheduler.snapshot()).agent_map == ()
-
-
-async def test_a_blackboard_written_without_an_agent_map_reads_an_empty_one_held_by_nobody(tmp_path: Path) -> None:
-    snap = await (await scripted_session(tmp_path / "blackboard", FakeClock())).snapshot()
-
-    assert (snap.agent_map, snap.map_holders()) == ((), {})
 
 
 async def test_an_open_direction_is_held_while_its_holder_runs_and_free_once_it_stops(open_as: Open) -> None:
@@ -188,3 +180,4 @@ async def test_an_empty_blackboard_has_an_empty_snapshot(open_as: Open) -> None:
 
     assert (snap.profile, snap.records, snap.claims, snap.baseline) == (None, (), (), None)
     assert snap.lineage.commits == () and snap.branch_logs == {}
+    assert (snap.agent_map, snap.map_holders()) == ((), {})

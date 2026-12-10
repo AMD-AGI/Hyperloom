@@ -25,7 +25,7 @@ from hyperloom.measure.runner import run as runner_flow
 from hyperloom.measure.tests.bundle_factory import lm_eval_at_its_pin
 from hyperloom.measure.tests.phase_rounds import result
 from hyperloom.measure.tests.run_dirs import write_run_dir
-from hyperloom.orchestrator.actions.executors import VariantResult
+from hyperloom.rounds.grid.grid_base import VariantResult
 from hyperloom.sandbox import card_occupancy
 from hyperloom.sandbox.card_occupancy import CardReading
 

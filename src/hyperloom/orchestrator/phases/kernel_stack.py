@@ -593,7 +593,7 @@ class KernelStackPhase(CoordinatorCollaborator):
     def _grade_stacked_measurement(self, bench_result: Any, stack_id: str) -> _StackGrade:
         """Grade a stacked-patch measurement against current_best and decide the stack's fate."""
         # Lazy (re-)import so tests can monkeypatch it on the source module.
-        from ..actions.executors.benchmark_result import is_valid_measurement
+        from hyperloom.rounds.benchmark_result import is_valid_measurement
 
         if not is_valid_measurement(bench_result):
             return _StackGrade("REVERT", VERDICT_REVERT, 0.0, -100.0, -100.0, None, "")
@@ -620,7 +620,7 @@ class KernelStackPhase(CoordinatorCollaborator):
 
     def _accuracy_gate_withholds_keep(self, bench_result: dict[str, Any], workspace: Path, stack_id: str) -> bool:
         """Whether the accuracy gate refuses a stack the KEEP its throughput earned."""
-        from ..actions.executors._accuracy_gate import AccuracyReference
+        from hyperloom.rounds.accuracy_gate import AccuracyReference
         from ..kernel.integrate_accuracy import grade_integrate_accuracy
 
         accuracy_gate = grade_integrate_accuracy(

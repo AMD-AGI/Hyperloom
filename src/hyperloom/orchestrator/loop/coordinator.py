@@ -79,7 +79,7 @@ log = logging.getLogger(__name__)
 if TYPE_CHECKING:
     from hyperloom.inference_optimizer.experience_kb import ExperienceKBIntegration
 
-    from ..actions.executors.candidate_builds import CandidateBuilds
+    from hyperloom.rounds.candidate_builds import CandidateBuilds
 
 
 def reap_orphaned_servers_best_effort(session_dir: Path, *, phase: str) -> None:
@@ -91,7 +91,7 @@ def reap_orphaned_servers_best_effort(session_dir: Path, *, phase: str) -> None:
     co-located session's server and a recycled pid are never touched.
     """
     try:
-        from ..actions.executors.serving._server_lifecycle import reap_orphaned_servers
+        from hyperloom.rounds.serving.server_lifecycle import reap_orphaned_servers
 
         reaped = reap_orphaned_servers(session_dir)
         if reaped:

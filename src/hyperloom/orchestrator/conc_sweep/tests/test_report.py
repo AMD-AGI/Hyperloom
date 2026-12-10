@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 import pytest
 
-from hyperloom.orchestrator.actions.executors.grid._grid_runner import VariantResult
+from hyperloom.rounds.grid.grid_runner import VariantResult
 from hyperloom.orchestrator.conc_sweep.report import (
     RAW_FILE,
     ArmCurves,

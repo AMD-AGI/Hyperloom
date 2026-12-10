@@ -13,7 +13,7 @@ import pytest
 import yaml
 
 from hyperloom.orchestrator.actions.executors import integrate_patch as ip
-from hyperloom.orchestrator.actions.executors.grid._grid_runner import GridVariant, _build_variant_yaml, GridRecipe
+from hyperloom.rounds.grid.grid_runner import GridVariant, build_variant_yaml, GridRecipe
 from hyperloom.inference_optimizer.runtime_environment import apply_runtime_override
 from hyperloom.orchestrator.enablement.runtime.stack_actions import (
     EnablementStackAction,
@@ -230,6 +230,22 @@ async def test_provision_fail_returns_reverted_and_gcs_the_venv_but_keeps_its_lo
     assert (attempt / "provision.log").read_text(encoding="utf-8").startswith("$ pip install")
 
 
+async def test_a_provision_fault_no_result_describes_is_raised_with_the_venv_gone(_executor, monkeypatch):
+    class _Faulty(_FakeAdapter):
+        def provision(self, action, attempt_dir):
+            super().provision(action, attempt_dir)
+            raise ValueError("unreadable probe output")
+
+    adapter = _Faulty(ProvisionResult(ok=False))
+    monkeypatch.setattr("hyperloom.orchestrator.enablement.runtime.adapters.get_adapter", lambda _fw: adapter)
+    attempt = _attempt(kept=_candidate())
+    with pytest.raises(ValueError, match="unreadable probe output"):
+        await _executor._stage_provision_attempt_runtime(attempt, _params(), "t-1")
+    assert attempt.provision_result is None
+    attempt_dir = _executor.session_dir / "enablement" / "stacks" / "vllm" / "t-1"
+    assert [child.name for child in attempt_dir.iterdir()] == ["provision.log"]
+
+
 async def test_disk_preflight_failure_returns_reverted(_executor, monkeypatch):
     import hyperloom.agents.framework.isolation as iso
 
@@ -341,7 +357,7 @@ def test_provisioned_runtime_lands_in_yaml_not_process_env(tmp_path, monkeypatch
     variant.runtime_override = runtime.to_runtime_override()
 
     env_before = dict(os.environ)
-    out_yaml = _build_variant_yaml(GridRecipe(base_yaml_path=base), variant, output_subdir=tmp_path / "out")
+    out_yaml = build_variant_yaml(GridRecipe(base_yaml_path=base), variant, output_subdir=tmp_path / "out")
     assert dict(os.environ) == env_before  # os.environ untouched
 
     materialized = yaml.safe_load(out_yaml.read_text(encoding="utf-8"))

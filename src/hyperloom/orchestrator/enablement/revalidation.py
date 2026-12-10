@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from hyperloom.inference_optimizer.breakdown.recorder import enablement_event
 
-from ..actions.executors._accuracy_gate import ENABLEMENT_REVALIDATION_REASON
+from hyperloom.rounds.accuracy_gate import ENABLEMENT_REVALIDATION_REASON
 from ..collaborator import CoordinatorCollaborator
 from ..launch_controls import kept_launch_controls
 from ..state.task_registry import TERMINAL_STATES, TaskSpec, create_in_cursor, task_dispatch_origin

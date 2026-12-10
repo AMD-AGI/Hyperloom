@@ -53,7 +53,7 @@ from hyperloom.measure.jit.native.laying import NativeLayError, SheetBuilds
 from hyperloom.measure.jit.native.needs import EXECUTABLE_ROOT, RUNTIME_ROOT
 from hyperloom.measure.jit.native.record import BuildRecord
 from hyperloom.measure.spec import EnvEntry, EnvRoot
-from hyperloom.orchestrator.actions.executors.agentx_point import apply_native_runtime
+from hyperloom.rounds.agentx_point import apply_native_runtime
 
 __all__ = [
     "BASE_BINS_ENV",

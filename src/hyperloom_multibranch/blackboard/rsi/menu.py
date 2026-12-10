@@ -447,16 +447,6 @@ class DirectionMenu:
     def lists(self) -> dict[str, tuple[MenuItem, ...]]:
         return {SETTINGS: self.settings, CODE: self.code}
 
-    @property
-    def items(self) -> tuple[MenuItem, ...]:
-        return (*self.settings, *self.code)
-
-    def lines(self, listed: str) -> tuple[str, ...]:
-        """What the brief shows of the list ``listed``, :data:`SETTINGS` or :data:`CODE`: nothing to a control
-        branch."""
-
-        return () if self.control else tuple(line for item in self.lists[listed] for line in item.lines())
-
 
 @dataclass(frozen=True)
 class MenuEvidence:

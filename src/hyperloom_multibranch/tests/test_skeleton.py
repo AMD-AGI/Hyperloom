@@ -704,12 +704,12 @@ async def test_a_session_runs_every_phase_and_leaves_nothing_behind(tmp_path: Pa
     assert (outcome.stop_reason, outcome.error, outcome.exit_code) == (SessionStopReason.TIME_EXHAUSTED, "", 0)
     assert (stage.setup.workload, stage.setup.processes) == (WORKLOAD, stage.processes)
     observer = stage.handle(Role.OBSERVER)
-    lineage = await observer.lineage()
+    lineage = (await observer.snapshot()).lineage
     branches = {branch.branch: branch for branch in lineage.branches}
     root, c1, c2 = await stage.root(), await stage.repo.head("b01"), await stage.repo.head("b02")
     assert lineage.commit(root) is not None and (await stage.repo.read_recipe(root)).components
     assert (await observer.session_profile()).session_id == stage.layout.session_id
-    [fingerprint] = await observer.manifest_fingerprints()
+    [fingerprint] = (await observer.snapshot()).fingerprints
     assert fingerprint.policy_versions["judge_prompt"] == JUDGE_PROMPT_VERSION
     assert fingerprint.policy_versions["scheduling"] == policy_version(SCHEDULING_POLICY)
     assert fingerprint.policy_versions[GRACE_KEY] == str(judge.session_grace(None))
@@ -982,7 +982,7 @@ async def test_a_session_with_an_rsi_archive_plays_the_champion_playbook_and_clo
     outcome = await stage.run()
 
     assert outcome.exit_code == 0
-    [fingerprint] = await stage.handle(Role.OBSERVER).manifest_fingerprints()
+    [fingerprint] = (await stage.handle(Role.OBSERVER).snapshot()).fingerprints
     assert fingerprint.policy_versions[PLAYBOOK_KEY] == H0.label and FALLBACK_KEY not in fingerprint.policy_versions
     [chosen] = [row for row in _decisions(stage) if row["reason"] == "scheduling playbook"]
     assert chosen["detail"] == {"playbook": H0.label, "champion": H0.label, "challenger": False}
@@ -2139,7 +2139,9 @@ async def test_final_only_validates_the_branches_a_session_that_never_reached_fi
     assert float(str(final["at"])) > SessionBudget.from_hours(SETTINGS.max_hours, START).deadline
     # The session that opened the integration branch recorded its STOP; a second one is a conflicting write.
     assert [row["branch"] for row in _decisions(stage) if row["kind"] == "stop"].count(INTEGRATION_BRANCH) == 1
-    branches_by_name = {branch.branch: branch for branch in (await recovery.handle(Role.OBSERVER).lineage()).branches}
+    branches_by_name = {
+        branch.branch: branch for branch in (await recovery.handle(Role.OBSERVER).snapshot()).lineage.branches
+    }
     assert branches_by_name[INTEGRATION_BRANCH].stop_reason == f"session_end: {SessionStopReason.TIME_EXHAUSTED.value}"
     assert json.loads(stage.layout.roster.read_text()) == before
     assert json.loads(stage.layout.manifest.read_text())["policy_versions"] == policies
@@ -2513,7 +2515,7 @@ async def test_a_resume_after_a_stop_signal_continues_explore_on_new_branches_an
     assert {"b01", "b02"} < roster.keys() and roster["b03"]["origin"] == BranchOrigin.FIRST_BATCH.value
     # The resumed leg's judge sizes two branches; the opening batch fills the third slot.
     assert resumed.sessions.started == dict.fromkeys(("b03", "b04", "b05"), await stage.root())
-    lineage = {branch.branch: branch for branch in (await resumed.handle(Role.OBSERVER).lineage()).branches}
+    lineage = {branch.branch: branch for branch in (await resumed.handle(Role.OBSERVER).snapshot()).lineage.branches}
     assert lineage[INTEGRATION_BRANCH].stop_reason == f"session_end: {SessionStopReason.TIME_EXHAUSTED.value}"
     report = json.loads(stage.layout.report.read_text())
     knowledge = report["exports"]["knowledge"]

@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Per-patch apply results, and the structured failure feedback used for reauthoring."""
+"""The structured feedback of a failed patch apply, used for reauthoring, and how a present change was found."""
 
 from __future__ import annotations
 
@@ -21,8 +21,6 @@ class PresenceCheck(Enum):
 
     #: ``git apply -R --check`` passes: every hunk's post-image is in the checkout.
     GIT_REVERSE_APPLY = "git_reverse_apply_check"
-    #: ``patch -R --fuzz=0 --dry-run`` passes with no offset: the same proof without git.
-    PATCH_REVERSE_DRY_RUN = "patch_reverse_dry_run"
 
 
 @dataclass
@@ -33,7 +31,6 @@ class ApplyFeedback:
     channel: str
     tried_levels: list[int] = field(default_factory=list)
     stderr: str = ""
-    rejected_hunks: str = ""
     source_context: str = ""
 
     def to_dict(self) -> dict[str, Any]:
@@ -43,7 +40,6 @@ class ApplyFeedback:
             "channel": self.channel,
             "tried_levels": self.tried_levels,
             "stderr": self.stderr,
-            "rejected_hunks": self.rejected_hunks,
             "source_context": self.source_context,
         }
 
@@ -55,7 +51,6 @@ class ApplyFeedback:
             channel=str(d.get("channel") or "nogit"),
             tried_levels=list(d.get("tried_levels") or []),
             stderr=str(d.get("stderr") or ""),
-            rejected_hunks=str(d.get("rejected_hunks") or ""),
             source_context=str(d.get("source_context") or ""),
         )
 
@@ -67,25 +62,9 @@ class ApplyFeedback:
             parts.append(f"Tried strip levels: {self.tried_levels}")
         if self.stderr:
             parts.append(f"\n### stderr\n```\n{self.stderr.strip()}\n```")
-        if self.rejected_hunks:
-            parts.append(f"\n### Rejected hunks (.rej)\n```diff\n{self.rejected_hunks.strip()}\n```")
         if self.source_context:
             parts.append(f"\n### Source context\n```\n{self.source_context.strip()}\n```")
         return "\n".join(parts)
-
-
-@dataclass(frozen=True)
-class PatchApplyResult:
-    """What applying one patch did: changed the tree, found it already there, or failed."""
-
-    ok: bool
-    error: str = ""
-    #: Backup records the plain-``patch`` channel wrote before changing files; a git apply keeps none.
-    backups: list[dict[str, Any]] = field(default_factory=list)
-    #: Reauthoring feedback for a failure.
-    feedback: ApplyFeedback | None = None
-    #: The check that found every hunk already in the tree, when the apply changed nothing.
-    present_by: PresenceCheck | None = None
 
 
 def read_patch_source_context(
@@ -216,7 +195,6 @@ def build_apply_feedback(
 
 __all__ = [
     "ApplyFeedback",
-    "PatchApplyResult",
     "PresenceCheck",
     "build_apply_feedback",
     "read_patch_source_context",
