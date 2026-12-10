@@ -194,12 +194,12 @@ authoring specialist's prompt. The rungs, in increasing complexity:
    the server imports: register the arch, a small forward/config/tokenizer
    bridge, or backport a merged PR. Pure Python, no compile; a change that
    touches compiled or build-backend files is left to Rung 5.
-- **Rung 3 — attempt-scoped runtime.** The mandate no longer asks the
-   specialist for one: it is told to name the version that carries the fix
-   in its summary and deliver what a lower rung can. A `needs_runtime`
-   request a specialist still writes in its `specialist_done` is carried
-   out as before: a framework ref (PR, tag, branch or sha) installed
-   editable, pip packages, or both. No operator setting or failure kind
+- **Rung 3 — attempt-scoped runtime.** The specialist asks for one with a
+   `needs_runtime` request in its `specialist_done`: a framework ref (PR,
+   tag, branch or sha) installed editable, pip packages, or both. The
+   mandate it reads is shared with `hyperloom enablement`, which installs
+   such a request into the environment the server runs in and does not undo
+   it; an optimize session carries it out as described here. No operator setting or failure kind
    gates it, and vLLM accepts packages only, since a vLLM checkout compiles
    (Rung 5). `integrate_patch` installs the request into an isolated
    per-attempt venv that sees the installed stack, with pip held to the
@@ -215,9 +215,8 @@ authoring specialist's prompt. The rungs, in increasing complexity:
    is re-provisioned for every later round, whatever that round's failure or
    request.
 - **Rung 5 — off-loop compiled build.** Perform a compiled-component build
-   (AITER kernels, sgl-kernel, or vLLM-from-source). The mandate no longer
-   asks the specialist to request one; a build starts from a
-   `needs_targeted_build` a specialist still writes, or from the
+   (AITER kernels, sgl-kernel, or vLLM-from-source). A build starts from a
+   `needs_targeted_build` request of the specialist, or from the
    auto-escalation below. Builds run *off* the
    coordinator tick loop on a dedicated single-slot build lane: each build
    is spawned detached and reaped across later ticks against a wall-clock
