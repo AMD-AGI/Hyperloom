@@ -310,7 +310,7 @@ def test_install_event_stays_pending_until_session_creation(tmp_path):
 def test_expected_preflight_exit_does_not_create_session(tmp_path, monkeypatch, failure):
     import hyperloom.inference_optimizer.cli as optimizer_cli
     from hyperloom.inference_optimizer.cli import install_event
-    from hyperloom.inference_optimizer.session.paths import ENV_CURRENT_SESSION_DIR
+    from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
 
     workspace = tmp_path / "sessions"
     model = tmp_path / "Qwen-Test"
@@ -351,7 +351,7 @@ def test_expected_preflight_exit_does_not_create_session(tmp_path, monkeypatch, 
 def test_expected_resume_preflight_exit_does_not_mutate_session(tmp_path, monkeypatch, failure):
     import hyperloom.inference_optimizer.cli as optimizer_cli
     from hyperloom.inference_optimizer.cli import install_event
-    from hyperloom.inference_optimizer.session.paths import ENV_CURRENT_SESSION_DIR
+    from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
 
     workspace = tmp_path / "sessions"
     resume_dir = workspace / "Qwen-Test" / "existing-session"
@@ -397,7 +397,7 @@ def test_expected_resume_preflight_exit_does_not_mutate_session(tmp_path, monkey
 def test_unwrapped_preflight_failure_is_persisted_as_failed(tmp_path, monkeypatch):
     import hyperloom.inference_optimizer.cli as optimizer_cli
     from hyperloom.inference_optimizer.cli import preflight
-    from hyperloom.inference_optimizer.session.paths import ENV_CURRENT_SESSION_DIR
+    from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
 
     workspace = tmp_path / "sessions"
     model = tmp_path / "Qwen-Test"
@@ -458,7 +458,7 @@ def _resume_into_a_failing_preflight(monkeypatch, resume_dir: Path) -> None:
 
 
 def test_resume_preflight_failure_uses_isolated_session(tmp_path, monkeypatch):
-    from hyperloom.inference_optimizer.session.paths import ENV_CURRENT_SESSION_DIR
+    from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
 
     workspace = tmp_path / "sessions"
     resume_dir = workspace / "Qwen-Test" / "active-session"
@@ -492,7 +492,7 @@ def test_resume_preflight_failure_uses_isolated_session(tmp_path, monkeypatch):
 
 
 def test_resume_preflight_failure_does_not_overwrite_completed_outcome(tmp_path, monkeypatch):
-    from hyperloom.inference_optimizer.session.paths import ENV_CURRENT_SESSION_DIR
+    from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
     from hyperloom.orchestrator.state.shared_state import SharedState
 
     workspace = tmp_path / "sessions"
@@ -541,7 +541,7 @@ def test_invalid_resume_preflight_failure_does_not_mutate_requested_directory(
 ):
     import hyperloom.inference_optimizer.cli as optimizer_cli
     from hyperloom.inference_optimizer.cli import install_event
-    from hyperloom.inference_optimizer.session.paths import ENV_CURRENT_SESSION_DIR
+    from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
 
     workspace = tmp_path / "sessions"
     resume_dir = workspace / "not-a-session"

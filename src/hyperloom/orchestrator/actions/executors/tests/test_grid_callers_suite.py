@@ -31,7 +31,7 @@ import yaml
 
 from hyperloom.common.deadline import Deadline
 from hyperloom.orchestrator.conc_sweep import runner as conc_sweep
-from hyperloom.inference_optimizer.session.paths import ENV_CURRENT_SESSION_DIR
+from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
 from hyperloom.rounds.serving import server_lifecycle
 from hyperloom.rounds.grid.grid_base import TS_SKIPPED_DEDUP, VariantResult
 from hyperloom.rounds.failed_step import failed_step_error_class

@@ -17,6 +17,7 @@ import pytest
 from hyperloom.inference_optimizer.cli import session_resume
 from hyperloom.inference_optimizer.cli.parser import _build_parser
 from hyperloom.inference_optimizer.session import paths
+from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR, ENV_USER_DATA_PATH
 
 
 _SRC = str(Path(paths.__file__).parents[3])
@@ -24,8 +25,8 @@ _SRC = str(Path(paths.__file__).parents[3])
 
 @pytest.fixture
 def workspace(tmp_path, monkeypatch):
-    monkeypatch.setenv(paths.ENV_USER_DATA_PATH, str(tmp_path))
-    monkeypatch.delenv(paths.ENV_CURRENT_SESSION_DIR, raising=False)
+    monkeypatch.setenv(ENV_USER_DATA_PATH, str(tmp_path))
+    monkeypatch.delenv(ENV_CURRENT_SESSION_DIR, raising=False)
     return tmp_path
 
 
@@ -77,7 +78,7 @@ def test_make_session_dir_creates_exactly_the_target_and_its_skeleton(workspace)
     assert made == target
     assert (target / "storage").is_dir() and (workspace / "logs").is_dir()
     assert sorted(p.name for p in (workspace / "model").iterdir()) == ["run-1"]
-    assert os.environ[paths.ENV_CURRENT_SESSION_DIR] == str(target)
+    assert os.environ[ENV_CURRENT_SESSION_DIR] == str(target)
 
 
 def test_make_session_dir_refuses_a_target_outside_the_workspace(workspace, tmp_path_factory):

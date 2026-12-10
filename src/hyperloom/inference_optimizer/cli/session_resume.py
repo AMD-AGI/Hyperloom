@@ -252,7 +252,8 @@ def _open_resumed_session(args: argparse.Namespace) -> _SessionStart:
 
     ``--resume-from`` names a subdirectory under the workspace root; USER_DATA_PATH itself stays where it is.
     """
-    from ..session.paths import ENV_CURRENT_SESSION_DIR, ensure_session_skeleton, is_path_within, workspace_root
+    from ..session.paths import ensure_session_skeleton, is_path_within
+    from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR, workspace_root
 
     ws = workspace_root()
     session_dir = Path(args.resume_from).expanduser().resolve()

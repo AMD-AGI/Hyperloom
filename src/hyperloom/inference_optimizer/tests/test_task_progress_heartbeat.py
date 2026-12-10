@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 
 from hyperloom.inference_optimizer.session import paths
+from hyperloom.common.workspace import ENV_USER_DATA_PATH
 from hyperloom.orchestrator.bus.resource_lock import SqliteLeaseBackend
 from hyperloom.orchestrator.bus.storage.connection import SqliteConnection
 from hyperloom.orchestrator.loop.sub_agent_runner import (
@@ -36,7 +37,7 @@ from ._lease_helpers import lane_holders
 
 
 def _runner(tmp_path: Path, monkeypatch) -> SubAgentRunner:
-    monkeypatch.setenv(paths.ENV_USER_DATA_PATH, str(tmp_path))
+    monkeypatch.setenv(ENV_USER_DATA_PATH, str(tmp_path))
     sd = paths.make_session_dir()
     db = SqliteConnection(tmp_path / "coord.db")
     return SubAgentRunner(SqliteLeaseBackend(db), TaskRegistry(db), RoundStore(db), session_dir=sd)

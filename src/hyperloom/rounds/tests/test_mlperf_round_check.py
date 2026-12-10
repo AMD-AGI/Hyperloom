@@ -13,7 +13,7 @@ import yaml
 
 from hyperloom.inference_optimizer.agentx import preflight
 from hyperloom.inference_optimizer.agentx.preflight import AgentXPreflightError
-from hyperloom.inference_optimizer.session.paths import ENV_CURRENT_SESSION_DIR
+from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
 from hyperloom.rounds import benchmark_config as ms
 from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom.orchestrator.state.tests._session_base import freeze_session_base

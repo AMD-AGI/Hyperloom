@@ -64,7 +64,8 @@ session path example::
 
 ### Path resolution (do not guess)
 
-`session/paths.py` is the single authority for Hyperloom paths. The launching
+`hyperloom/common/workspace.py` is the single authority for the workspace root and
+the session dir; `session/paths.py` owns the session skeleton and asset paths. The launching
 agent does not need to recreate that logic in shell; it only needs to run
 `install.sh` and read the session dir printed by the CLI. CLI preflight loads
 the generated `kernel-agent.env.sh` (`$KERNEL_AGENT_ENV`) in-process; it carries
@@ -72,8 +73,8 @@ credentials, so it is kept on the container's own disk, never under `$USER_DATA_
 
 | Concept | Env / helper | Meaning |
 |---|---|---|
-| Workspace root | ``$USER_DATA_PATH`` → ``session.paths.workspace_root()`` | Shared ``runtime/`` + ``logs/`` and parent of all sessions |
-| Session dir | ``$INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR`` → ``session.paths.session_dir()`` | Per-run directory containing ``manifest.json`` / ``state.json`` / ``storage/coordinator.db`` |
+| Workspace root | ``$USER_DATA_PATH`` → ``hyperloom.common.workspace.workspace_root()`` | Shared ``runtime/`` + ``logs/`` and parent of all sessions |
+| Session dir | ``$INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR`` → ``hyperloom.common.workspace.session_dir()`` | Per-run directory containing ``manifest.json`` / ``state.json`` / ``storage/coordinator.db`` |
 
 **Launcher rule:** do not hand-build, create, delete, or repair paths
 under ``$USER_DATA_PATH/runtime/``.
