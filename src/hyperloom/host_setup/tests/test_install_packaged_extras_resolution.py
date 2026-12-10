@@ -23,8 +23,11 @@ from __future__ import annotations
 
 import re
 import subprocess
+import sys
 import textwrap
 from pathlib import Path
+
+import pytest
 
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -147,3 +150,32 @@ def test_source_checkout_branch_still_installs_from_the_local_path() -> None:
     assert '-e "${REPO_ROOT}[test]"' in body, "the source-checkout branch must install the local project"
     code = "\n".join(ln for ln in body.splitlines() if not ln.lstrip().startswith("#"))
     assert code.count(f'"{DIST}[') == 1, f"only the packaged branch may name {DIST} by distribution:\n{code}"
+
+
+def test_both_branches_probe_a_module_the_wheel_ships_without_third_party_deps() -> None:
+    probes = re.findall(r"^import (hyperloom[\w.]*)  # noqa: F401$", _extract_func("ensure_inference_optimizer"), re.M)
+    assert len(probes) == 2, probes
+    for module in probes:
+        subprocess.run(
+            [sys.executable, "-S", "-c", f"import {module}"], check=True, env={"PYTHONPATH": str(REPO_ROOT / "src")}
+        )
+
+
+@pytest.mark.parametrize(
+    ("pyproject", "package", "packaged"), [(False, True, "1"), (True, True, "0"), (False, False, "0")]
+)
+def test_a_packaged_install_is_a_hyperloom_package_with_no_pyproject_at_the_root(
+    tmp_path: Path, pyproject: bool, package: bool, packaged: str
+) -> None:
+    text = INSTALL_SH.read_text(encoding="utf-8")
+    detection = re.search(r"^_hyperloom_pkg_root=.*?^fi$", text, re.S | re.M)
+    assert detection, "install.sh no longer derives HYPERLOOM_PACKAGED_INSTALL"
+    script_dir = tmp_path / "hyperloom" / "host_setup" / "assets"
+    script_dir.mkdir(parents=True)
+    if pyproject:
+        (tmp_path / "pyproject.toml").touch()
+    if package:
+        (tmp_path / "hyperloom" / "__init__.py").touch()
+    shell = f'_script_dir="{script_dir}"\nREPO_ROOT="{tmp_path}"\n{detection.group(0)}\necho "$HYPERLOOM_PACKAGED_INSTALL"\n'
+
+    assert subprocess.run(["bash", "-c", shell], check=True, capture_output=True, text=True).stdout.strip() == packaged

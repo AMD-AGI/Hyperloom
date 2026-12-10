@@ -2872,6 +2872,11 @@ def test_kernel_env_persists_geak_claude_model_to_dotenv(tmp_path: Path):
     assert "GEAK_CLAUDE_MODEL=claude-opus-4-8" in dotenv_text
 
 
+def test_the_installer_and_the_skill_setup_hands_over_are_shipped_files():
+    assert setup._INSTALL_BAREMETAL_SH.is_file()
+    assert setup._PACKAGE_SKILL.is_file()
+
+
 def test_setup_cli_reports_missing_installer(tmp_path: Path, monkeypatch, capsys):
     missing = tmp_path / "missing.sh"
     monkeypatch.setattr(setup, "_INSTALL_BAREMETAL_SH", missing)
