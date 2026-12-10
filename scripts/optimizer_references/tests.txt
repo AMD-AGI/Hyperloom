@@ -7,7 +7,12 @@ scripts/tests/test_review_pr_risk.py 5
 src/hyperloom/common/tests/test_agentx_evidence_veto.py 1
 src/hyperloom/common/tests/test_llm_client_architecture.py 1
 src/hyperloom/common/tests/test_round_measurement.py 1
-src/hyperloom/hosted/tests/test_entry.py 1
+src/hyperloom/host_setup/tests/test_dotenv_allow_list.py 1
+src/hyperloom/host_setup/tests/test_dotenv_credentials_private.py 2
+src/hyperloom/host_setup/tests/test_dotenv_precedence_recipes.py 1
+src/hyperloom/host_setup/tests/test_install_pinned_component_roots.py 1
+src/hyperloom/host_setup/tests/test_install_session_paths.py 1
+src/hyperloom/host_setup/tests/test_setup_cli.py 2
 src/hyperloom/hosted/tests/test_hosted_import_guard.py 2
 src/hyperloom/measure/jit/tests/test_prewarmed.py 1
 src/hyperloom/measure/runner/native/tests/test_compile_policy.py 1
@@ -44,6 +49,7 @@ src/hyperloom/measure/tests/test_round_marks.py 3
 src/hyperloom/measure/tests/test_suite_round_readers.py 1
 src/hyperloom/measure/tests/warnings_runner_entry.py 1
 src/hyperloom/sandbox/tests/test_parallel_card_isolation.py 1
+src/hyperloom/tests/test_hyperloom_cli.py 7
 src/hyperloom_multibranch/blackboard/knowledge/tests/test_breakdown.py 2
 src/hyperloom_multibranch/blackboard/knowledge/tests/test_recipe_kb.py 1
 src/hyperloom_multibranch/blackboard/knowledge/tests/test_recipe_writeback.py 4
@@ -99,4 +105,3 @@ src/hyperloom_multibranch/toolbox/tools/tests/test_trace_tool.py 2
 src/hyperloom_multibranch/toolbox/tools/tests/test_upstream_pr.py 1
 src/inference_suite/tests/test_report_contract.py 1
 src/inference_suite/tests/test_server_log.py 1
-src/inference_suite/tests/test_staging.py 1
