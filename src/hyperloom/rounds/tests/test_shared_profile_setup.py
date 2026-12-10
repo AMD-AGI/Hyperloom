@@ -14,7 +14,12 @@ import yaml
 from hyperloom.inference_optimizer.session.paths import asset_root
 from hyperloom.rounds.profile_setup import prepare_profile, speculative_tokens_per_step
 from hyperloom.common.provenance import RESOLVED_FRAMEWORK_ENV, RESOLVED_FRAMEWORK_PYTHON_ENV
-from hyperloom.rounds.workload.workload_envs import LaunchLayer, materialize_config_with_envs
+from hyperloom.rounds.workload.workload_envs import (
+    LaunchLayer,
+    materialize_config_with_envs,
+    MaterializeOptions,
+    WorkloadShape,
+)
 from hyperloom.rounds.agentx_point import enable_profile
 
 
@@ -137,7 +142,9 @@ def test_fixed_sequence_materialization_keeps_its_capture_plan(tmp_path):
     config["benchmark"]["envs"].update({"TP": 1, "CONC": 4, "ISL": 256, "OSL": 8192})
     path = tmp_path / "fixed.yaml"
     path.write_text(yaml.safe_dump(config))
-    rendered = load_benchmark(materialize_config_with_envs(path, tmp_path / "fixed-run"))
+    rendered = load_benchmark(
+        materialize_config_with_envs(path, tmp_path / "fixed-run", options=MaterializeOptions(shape=WorkloadShape()))
+    )
     assert json.loads(rendered["envs"]["PROFILE_EXTRA_BODY"]) == json.loads(fixed["envs"]["PROFILE_EXTRA_BODY"])
     assert int(rendered["envs"]["OSL"]) == 512
 
@@ -232,7 +239,7 @@ def _materialized_profile(tmp_path: Path, framework: str, server_args: str, args
     path.write_text(yaml.safe_dump(config))
     out = tmp_path / f"{framework}-{args_mode}-{len(server_args)}"
     launch = LaunchLayer(extra_server_args=server_args, args_mode=args_mode)
-    rendered = materialize_config_with_envs(path, out, launch=launch)
+    rendered = materialize_config_with_envs(path, out, launch=launch, options=MaterializeOptions(shape=WorkloadShape()))
     return load_benchmark(rendered)["envs"]
 
 

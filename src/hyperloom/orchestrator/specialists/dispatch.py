@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any, Callable, NamedTuple
 from hyperloom.orchestrator.lever import patch_lever_kind, patch_owner_phase
 
 from ..collaborator import CoordinatorCollaborator
-from ..measurement.runtime_findings import render_runtime_findings
+from hyperloom.rounds.runtime_findings import render_runtime_findings
 from ..state.shared_state import KbInjection
 from ..state.task_registry import TaskSpec
 from ..phases import machine_state as _phase_state

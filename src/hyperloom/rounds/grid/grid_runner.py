@@ -56,6 +56,7 @@ from hyperloom.common.benchmark_config import BenchmarkPoint, read_benchmark_poi
 from hyperloom_common.coerce import to_str_list
 from hyperloom.inference_optimizer import speculative_capability
 from hyperloom.inference_optimizer.runtime_environment import apply_runtime_override, prepend_launch_path
+from hyperloom.common.workspace import session_dir
 from ..serving.server_argv import seal_server_argv
 from ..serving.server_lifecycle import inject_lifecycle_settings
 from ..agentx_point import ServerArgvInvalidError, materialize_grid_variant
@@ -85,7 +86,6 @@ from hyperloom.inference_optimizer.grid_server_args import (
     refuse_harness_flag_change,
 )
 from .capability_probe import unsupported_capability_reason
-from .grid_inputs import _resolve_session_dir
 from .round_report import (
     _existing_log_path,
     measurement_server_log_path,
@@ -339,7 +339,7 @@ async def _reported_round(run: _GridRun, at: _VariantSlot, label: str, bench_rou
     ) as activity:
         unset = frozenset(at.variant.unset_envs)
         try:
-            route = await asyncio.to_thread(suite_route, _resolve_session_dir())
+            route = await asyncio.to_thread(suite_route, session_dir())
             ended = await asyncio.to_thread(
                 run_grid_suite_round, route, bench_round, env_drop=unset, on_poll=activity.note
             )

@@ -56,6 +56,7 @@ _AGENTX_SESSION = we.MaterializeOptions(shape=we.WorkloadShape(benchmark_mode="a
 
 
 def _materialize(src, out, **kw):
+    kw.setdefault("options", we.MaterializeOptions(shape=we.WorkloadShape()))
     res = we.materialize_config_with_envs(src, out, **kw)
     return yaml.safe_load(res.read_text())["benchmark"]
 
@@ -124,7 +125,10 @@ from hyperloom.rounds.workload import workload_envs as we
 
 assert not agentx_enabled()
 we.materialize_config_with_envs(
-    Path(sys.argv[1]), Path(sys.argv[2]), target=we.BenchmarkTarget(gpu_type="mi300x", model_path="/m")
+    Path(sys.argv[1]),
+    Path(sys.argv[2]),
+    target=we.BenchmarkTarget(gpu_type="mi300x", model_path="/m"),
+    options=we.MaterializeOptions(shape=we.WorkloadShape()),
 )
 leaked = [m for m in sys.modules if m.startswith("hyperloom.inference_optimizer.agentx")]
 assert not leaked, "agentx package imported on OFF path: %r" % (leaked,)

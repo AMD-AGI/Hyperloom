@@ -89,7 +89,7 @@ from hyperloom_multibranch.specialist.judging import Judging
 from hyperloom_multibranch.specialist.runtime import RuntimePacing, SpecialistRuntime
 
 if TYPE_CHECKING:
-    from hyperloom.orchestrator.actions.executors.explore_prefilter.spec_decode_golden import GoldenLookup
+    from hyperloom.rounds.spec_decode_golden import GoldenLookup
     from hyperloom_multibranch.specialist.agent_onboarding import AgentSpec
     from hyperloom_multibranch.specialist.gate_client import GateClient
     from pathlib import Path
@@ -611,7 +611,7 @@ def _golden_lookup(toolbox_dir: Path, workload: Workload) -> GoldenLookup | None
     model of the base launch frozen in ``toolbox_dir``; ``None`` for an AgentX workload and for one that sends a
     prompt dataset, whose prompts are real."""
 
-    from hyperloom.orchestrator.actions.executors.explore_prefilter.spec_decode_golden import session_golden_lookup
+    from hyperloom.orchestrator.state.golden_lookup import session_golden_lookup
 
     if workload.inferencex is None or workload.inferencex.dataset:
         return None

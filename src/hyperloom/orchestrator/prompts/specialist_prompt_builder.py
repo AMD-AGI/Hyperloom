@@ -39,7 +39,7 @@ from .specialist_prompt_text import (
     PATCH_FIELD_LINES,
     PROPOSAL_SET_RULES,
 )
-from ..measurement.runtime_findings import CORRECTNESS_FIX_MAX_DROP_PCT, CORRECTNESS_FIX_RULES
+from hyperloom.rounds.runtime_findings import CORRECTNESS_FIX_MAX_DROP_PCT, CORRECTNESS_FIX_RULES
 from .bridge_switch_rule import bridge_switch_rule
 
 from ..specialists.domains import domain_for_tag

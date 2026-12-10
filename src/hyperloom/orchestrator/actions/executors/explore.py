@@ -48,6 +48,7 @@ from hyperloom.rounds.failure_evidence import (
     FAILURE_STAGE_WARMUP,
     tail_excerpt,
 )
+from ...state.workload_shape import session_workload_shape
 from ...state.shared_state import (
     first_positive_tput,
     resolve_anchor_with_drift,
@@ -96,8 +97,8 @@ from .grid._explore_variants import (
     variant_fingerprint,
     variant_with_eval_off,
 )
-from hyperloom.rounds.grid.grid_inputs import SessionDirField, session_grid_bounds
-from hyperloom.rounds.grid.grid_inputs import sanitize_script_name
+from .grid._grid_inputs import SessionDirField, session_grid_bounds
+from .grid._grid_inputs import sanitize_script_name
 from hyperloom.rounds.grid.grid_runner import (
     GridLaunch,
     GridRecipe,
@@ -114,7 +115,7 @@ from .grid._grid_variant_filter import (
 )
 from hyperloom.inference_optimizer.framework_registry import is_scriptable, server_args_env_name
 from hyperloom.inference_optimizer.grid_server_args import compose_server_args, removals_absent_from_args
-from .explore_prefilter.spec_decode_golden import session_golden_lookup
+from ...state.golden_lookup import session_golden_lookup
 from hyperloom.rounds.spec_decode_context_copy import CONTEXT_COPY_REFUSAL
 
 from .workload._launch_restatement import observed_launch_after
@@ -171,7 +172,9 @@ def _materialized_round_config(
                 gpu_type=target.gpu_type or None,
                 benchmark_script=target.benchmark_script or None,
             ),
-            options=MaterializeOptions(out_name="explore_base.with_envs.yaml", grading=grading),
+            options=MaterializeOptions(
+                shape=session_workload_shape(), out_name="explore_base.with_envs.yaml", grading=grading
+            ),
         )
     except FrameworkScriptMismatchError as exc:
         raise _RoundRefused("framework_script_mismatch", str(exc)) from exc

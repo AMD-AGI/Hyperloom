@@ -33,6 +33,7 @@ from hyperloom.rounds.grid.grid_base import VariantResult
 from hyperloom.rounds.subprocess_kill import resolve_boot_budget_sec
 from inference_suite.contracts import Deadlines, FailedStep, RunLayout
 from inference_suite.tests import test_config_contract
+from hyperloom.rounds.workload.workload_envs import MaterializeOptions, WorkloadShape
 
 
 def _point(directory: Path, name: str, *, conc: int = 4, run_eval: object = "false", **counts: object) -> Path:
@@ -1365,7 +1366,12 @@ def _agentx_point(tmp_path, monkeypatch, conc: int = 4, **launch_envs: str) -> P
     workload = AgentXWorkload(framework="sglang", model="Qwen/Qwen3-8B", precision="fp8", tp=2, ep=1, conc=conc)
     write_agentx_benchmark(source, workload)
     envs = {**launch_envs, "RUN_EVAL": "false"}
-    return materialize_benchmark_config(source, tmp_path / f"agentx-c{conc}", launch=LaunchLayer(extra_envs=envs))
+    return materialize_benchmark_config(
+        source,
+        tmp_path / f"agentx-c{conc}",
+        launch=LaunchLayer(extra_envs=envs),
+        options=MaterializeOptions(shape=WorkloadShape()),
+    )
 
 
 # --- profile test -------------------------------------------------------------------------------------------------

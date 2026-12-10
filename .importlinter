@@ -16,7 +16,7 @@
 # that is removed must also be deleted from its list here, or the check fails
 # with "No matches for ignored import". Both lists also carry the imports the
 # round library (hyperloom.rounds) makes upward into the Coordinator's
-# package, in two commented groups that each name what retires them.
+# package, in a commented group that names what retires them.
 # Never add a line to a baseline to get a new import through; fix the
 # direction instead (move the code down a layer, or invert the dependency).
 #
@@ -98,15 +98,12 @@ ignore_imports =
     hyperloom.inference_optimizer.cli.session_setup -> hyperloom.orchestrator.actions.executors.gpu._partition_shape
     hyperloom.inference_optimizer.cli.session_setup -> hyperloom.rounds.workload.framework_runtime
     hyperloom.inference_optimizer.cli.session_setup -> hyperloom.orchestrator.actions.executors.explore_prefilter.declared_levers
-    # Session state the round library still reads for itself; a pair goes when a round's inputs are explicit.
+    # The frozen base launch the round library still reads for itself; a pair goes when a round is handed its base.
     hyperloom.rounds.agentx_point -> hyperloom.orchestrator.state.base_launch
     hyperloom.rounds.benchmark_config -> hyperloom.orchestrator.state.base_launch
-    hyperloom.rounds.grid.grid_inputs -> hyperloom.orchestrator.phases.machine_state
     hyperloom.rounds.suite.rounds -> hyperloom.orchestrator.state.base_launch
     hyperloom.rounds.workload.benchmark_runtime -> hyperloom.orchestrator.state.base_launch
-    hyperloom.rounds.workload.launch_evidence -> hyperloom.orchestrator.measurement.runtime_findings
     hyperloom.rounds.workload.workload_envs -> hyperloom.orchestrator.state.base_launch
-    hyperloom.rounds.workload.workload_envs -> hyperloom.orchestrator.state.shared_state
 unmatched_ignore_imports_alerting = error
 
 
@@ -477,6 +474,7 @@ ignore_imports =
     hyperloom.orchestrator.actions.executors._kernel_agent_tool -> hyperloom.orchestrator.kernel.apply_kernel_patch
     hyperloom.orchestrator.actions.executors.baseline -> hyperloom.orchestrator.loop.sub_agent_runner
     hyperloom.orchestrator.actions.executors.baseline -> hyperloom.orchestrator.phases.machine_state
+    hyperloom.orchestrator.actions.executors.grid._grid_inputs -> hyperloom.orchestrator.phases.machine_state
     hyperloom.orchestrator.actions.executors.report -> hyperloom.orchestrator.kernel.attempt_summary
     hyperloom.orchestrator.actions.executors.report -> hyperloom.orchestrator.kernel.kernel_decisions
     hyperloom.orchestrator.actions.executors.roofline -> hyperloom.orchestrator.loop.sub_agent_runner
@@ -494,7 +492,6 @@ ignore_imports =
     hyperloom.orchestrator.knowledge.remote_recipe -> hyperloom.orchestrator.knowledge.agent_kb
     hyperloom.orchestrator.knowledge.remote_recipe.values -> hyperloom.orchestrator.knowledge.agent_kb
     hyperloom.orchestrator.measurement.integrate_performance -> hyperloom.orchestrator.state.shared_state
-    hyperloom.orchestrator.measurement.runtime_findings -> hyperloom.orchestrator.kernel.gemm_shape_coverage
     hyperloom.orchestrator.phases.close -> hyperloom.orchestrator.loop.time_budget
     hyperloom.orchestrator.phases.framework_proposals -> hyperloom.orchestrator.loop.proposals
     hyperloom.orchestrator.phases.kernel_stack -> hyperloom.orchestrator.loop.sub_agent_runner
@@ -516,13 +513,10 @@ ignore_imports =
     kernelforge.workflows.gemm_tune.dense_shapes -> kernelforge.workflows.gemm_tune.tuners._aiter_dense_inputs
     kernelforge.kernel_backends.fusion.prompts -> kernelforge.workflows.forge_fusion.harness_contract
     kernelforge.kernel_backends.fusion.prompts -> kernelforge.workflows.forge_fusion.validate
-    # Session state the round library still reads for itself; a pair goes when a round's inputs are explicit.
+    # The frozen base launch the round library still reads for itself; a pair goes when a round is handed its base.
     hyperloom.rounds.agentx_point -> hyperloom.orchestrator.state.base_launch
     hyperloom.rounds.benchmark_config -> hyperloom.orchestrator.state.base_launch
-    hyperloom.rounds.grid.grid_inputs -> hyperloom.orchestrator.phases.machine_state
     hyperloom.rounds.suite.rounds -> hyperloom.orchestrator.state.base_launch
     hyperloom.rounds.workload.benchmark_runtime -> hyperloom.orchestrator.state.base_launch
-    hyperloom.rounds.workload.launch_evidence -> hyperloom.orchestrator.measurement.runtime_findings
     hyperloom.rounds.workload.workload_envs -> hyperloom.orchestrator.state.base_launch
-    hyperloom.rounds.workload.workload_envs -> hyperloom.orchestrator.state.shared_state
 unmatched_ignore_imports_alerting = error

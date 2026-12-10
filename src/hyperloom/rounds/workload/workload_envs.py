@@ -4,7 +4,7 @@
 """Shared workload-env materialization (single source of truth).
 
 This module is the single source of truth for rendering a point YAML at the
-session's workload shape, so the baseline and grid-runner paths render
+workload shape its caller names, so the baseline and grid-runner paths render
 identical YAML:
 
 * :func:`materialize_config_with_envs` — write a per-run YAML at that shape
@@ -78,7 +78,6 @@ from hyperloom.inference_optimizer import framework_registry
 from hyperloom.inference_optimizer.framework_registry import server_args_env_name
 from hyperloom.orchestrator.state.base_launch import ServerBase, session_cards, session_server_base
 from hyperloom.rounds.failure_evidence import YAML_BUILD_ERROR
-from hyperloom.orchestrator.state.shared_state import SharedState
 from ..gpu.gpu_pin import pin_rocr_visible_devices
 from ..serving.server_argv import (
     NO_TRUST_REMOTE_CODE_FLAGS,
@@ -849,42 +848,26 @@ class WorkloadShape:
         values = (self.conc, self.isl, self.osl, self.max_model_len, self.tp, self.ep)
         return {name: value for name, value in zip(self.ENVS, values, strict=True) if value > 0}
 
-    @classmethod
-    def of_session(cls, session: Path) -> WorkloadShape:
-        """The shape the session at ``session`` recorded."""
-        state = SharedState.load_or_init(session)
-        return cls(
-            state.tp,
-            state.ep,
-            state.conc,
-            state.isl,
-            state.osl,
-            state.max_model_len,
-            state.precision,
-            state.profile_osl,
-            state.benchmark_mode,
-        )
-
 
 @dataclass(frozen=True)
 class MaterializeOptions:
     """Per-run choices for a materialized config beyond its launch layer and target.
 
-    ``server_base`` is the frozen base a launch is seeded with and ``shape`` the shape it runs at; ``None`` reads the
-    current session's, and a renderer outside a session (the multibranch toolbox) names its own and reads no session
-    state, whose directory is then the workspace root and its ``state.json`` another run's: its point runs on that
-    base, on its TP's cards. ``quality_ref`` is the image a scriptable point's quality gate compares with, or writes
-    when it establishes it; ``None`` reads it from the process environment, else derives it below the current
-    session's directory.
+    ``shape`` is the shape the point runs at. ``server_base`` is the frozen base a launch is seeded with; ``None``
+    reads the current session's, and a renderer outside a session (the multibranch toolbox) names its own, since the
+    session directory is then the workspace root and its base another run's: its point runs on that base, on its
+    TP's cards. ``quality_ref`` is the image a scriptable point's quality gate compares with, or writes when it
+    establishes it; ``None`` reads it from the process environment, else derives it below the current session's
+    directory.
     """
 
+    shape: WorkloadShape
     out_name: str = "baseline_config.with_envs.yaml"
     establish_quality_ref: bool = False
     quality_ref: str | None = None
     flydsl_source_dirs: bool = False
     grading: Mapping[str, Any] | None = None
     server_base: ServerBase | None = None
-    shape: WorkloadShape | None = None
 
 
 def prepare_grid_benchmark_config(
@@ -893,7 +876,7 @@ def prepare_grid_benchmark_config(
     *,
     launch: LaunchLayer = LaunchLayer(),
     target: BenchmarkTarget = BenchmarkTarget(),
-    options: MaterializeOptions = MaterializeOptions(),
+    options: MaterializeOptions,
 ) -> Path:
     """Keep the verified native baseline intact until the grid composes its candidate.
 
@@ -916,7 +899,7 @@ def materialize_benchmark_config(
     *,
     launch: LaunchLayer = LaunchLayer(),
     target: BenchmarkTarget = BenchmarkTarget(),
-    options: MaterializeOptions = MaterializeOptions(),
+    options: MaterializeOptions,
 ) -> Path:
     """Resolve the workload owner before applying server candidate changes."""
     import yaml
@@ -977,11 +960,11 @@ def materialize_config_with_envs(
     *,
     launch: LaunchLayer = LaunchLayer(),
     target: BenchmarkTarget = BenchmarkTarget(),
-    options: MaterializeOptions = MaterializeOptions(),
+    options: MaterializeOptions,
 ) -> Path:
     """Render a per-run point YAML with caller-provided overrides.
 
-    The shape (``options.shape``, else the session's) wins over the YAML defaults, a point's own
+    The shape (``options.shape``) wins over the YAML defaults, a point's own
     ``ROCR_VISIBLE_DEVICES`` over the process's (see :func:`pin_rocr_visible_devices`), and the body is the order the
     phases run
     in: what the run launches, the request shape it serves, the server arguments composed
@@ -1000,7 +983,7 @@ def materialize_config_with_envs(
     with config_path.open(encoding="utf-8") as f:
         cfg = yaml.safe_load(f) or {}
     bench = cfg.setdefault("benchmark", {})
-    shape = WorkloadShape.of_session(session_dir()) if options.shape is None else options.shape
+    shape = options.shape
     _pin_benchmark_target(bench, target, shape)
     agentx_run = is_agentx_mode(shape.benchmark_mode)
     envs = bench["envs"] = {k: v for k, v in (bench.get("envs") or {}).items() if agentx_run or k != "RUN_EVAL"}

@@ -19,10 +19,12 @@ from hyperloom.rounds.serving import server_lifecycle
 from hyperloom.rounds.grid.grid_base import GridVariant, VariantResult
 from hyperloom.rounds.workload.launch_evidence import persist_launch_evidence
 from hyperloom.rounds.workload.workload_envs import (
-    materialize_benchmark_config,
-    prepare_grid_benchmark_config,
-    LaunchLayer,
     BenchmarkTarget,
+    LaunchLayer,
+    materialize_benchmark_config,
+    MaterializeOptions,
+    prepare_grid_benchmark_config,
+    WorkloadShape,
 )
 from hyperloom.orchestrator.state.shared_state import SharedState, stack_base_params
 
@@ -85,7 +87,10 @@ def native_session(tmp_path, monkeypatch):
             )
         )
         baseline = materialize_benchmark_config(
-            source, tmp_path / "baseline", launch=LaunchLayer(extra_server_args=appended, extra_envs=initial_env)
+            source,
+            tmp_path / "baseline",
+            launch=LaunchLayer(extra_server_args=appended, extra_envs=initial_env),
+            options=MaterializeOptions(shape=WorkloadShape()),
         )
         evidence = native_receipt(baseline, canonical + shlex.split(appended), initial_env)
         persist_launch_evidence(evidence, slot=baseline.parent)
@@ -249,7 +254,9 @@ async def test_accepted_appended_only_ablation_survives_integrate_patch(native_s
 @pytest.mark.parametrize("option", ["--unrecognized-server-option", "--model-path", "--port"])
 def test_unknown_and_protected_removals_reach_the_launch_validation(native_session, tmp_path, option):
     session = native_session(recipe=_PREFIX + ["--port", "30000"])
-    intermediate = prepare_grid_benchmark_config(session.config, tmp_path / "explore")
+    intermediate = prepare_grid_benchmark_config(
+        session.config, tmp_path / "explore", options=MaterializeOptions(shape=WorkloadShape())
+    )
     variant = grid_runner.build_variant_yaml(
         grid_runner.GridRecipe(base_yaml_path=intermediate),
         GridVariant("remove", remove_args=[option]),

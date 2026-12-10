@@ -18,6 +18,7 @@ from hyperloom.rounds.workload.workload_envs import prepare_grid_benchmark_confi
 
 from hyperloom.inference_optimizer.framework_registry import session_framework
 from ....bringup import write_boot_observation
+from ....state.workload_shape import session_workload_shape
 from hyperloom.rounds.accuracy_gate import (
     AccuracyReference,
     framework_run_eval_envs,
@@ -26,7 +27,7 @@ from hyperloom.rounds.accuracy_gate import (
     parse_eval_results,
     read_eval_probe,
 )
-from hyperloom.rounds.grid.grid_inputs import sanitize_script_name
+from ..grid._grid_inputs import sanitize_script_name
 from hyperloom.rounds.grid.grid_runner import (
     GridRecipe,
     GridStop,
@@ -230,7 +231,7 @@ def _materialize_bench_config(
             args_mode=args_mode,
         ),
         target=target,
-        options=MaterializeOptions(out_name="integrate_patch.with_envs.yaml"),
+        options=MaterializeOptions(shape=session_workload_shape(), out_name="integrate_patch.with_envs.yaml"),
     )
 
 

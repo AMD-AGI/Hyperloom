@@ -27,7 +27,12 @@ from hyperloom.rounds.serving.server_argv import (
     seal_server_argv,
     server_trusts_remote_code,
 )
-from hyperloom.rounds.workload.workload_envs import materialize_config_with_envs, LaunchLayer
+from hyperloom.rounds.workload.workload_envs import (
+    LaunchLayer,
+    materialize_config_with_envs,
+    MaterializeOptions,
+    WorkloadShape,
+)
 
 #: The name every composer ends on.
 SEAL = "seal_server_argv"
@@ -246,7 +251,10 @@ def test_what_the_preflight_reads_back_is_what_the_launch_exports(tmp_path):
     out.mkdir()
 
     config = materialize_config_with_envs(
-        source, out, launch=LaunchLayer(extra_server_args="--attention-backend aiter")
+        source,
+        out,
+        launch=LaunchLayer(extra_server_args="--attention-backend aiter"),
+        options=MaterializeOptions(shape=WorkloadShape()),
     )
 
     sealed = config_server_argv(config)
